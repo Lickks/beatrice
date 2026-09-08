@@ -57,6 +57,7 @@ Beatrice 桌面 ──HTTPS──► Control Plane ──► Execution Node
 beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 ├── README.md                  # 产品总览、目录、快速开始、文档索引
 ├── AGENTS.md                  # 给 coding agent / 协作者的工作区硬约定
+├── CHANGELOG.md               # 每版发了什么、截止 commit、产物与 SHA256（只给开发对账）
 │
 ├── client/                    # 【桌面客户端】Cindy 桌面 fork（不含 Android / iOS）
 │   ├── apps/desktop/          # Electron 主进程 + preload + renderer
@@ -82,7 +83,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │
 ├── docs/                      # 【文档】规范、发版、事故存档、协议、ADR
 │   ├── guides/                # 一直有效的规范与手册（隔离不变量、部署、本地开发、术语）
-│   ├── release/               # 发版说明 / 发版记录 / 各版本公告 JSON
+│   ├── release/               # 发版说明 / 各版本公告 JSON
 │   ├── incidents/             # 一次性事故存档（排查 / 热补手册）
 │   ├── protocol/              # RPC / 事件
 │   └── adr/                   # 架构决策

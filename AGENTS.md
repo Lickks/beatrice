@@ -15,7 +15,8 @@
 | `server/tests/` | Server 全部 Python 用例，`cd server && python -m pytest` |
 | `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、systemd（lab ≠ 生产 env） |
 | `docs/guides/` | 一直有效的规范与手册：隔离不变量、部署、本地开发、上游接入、术语 |
-| `docs/release/` | 发版说明、发版记录、各版本公告 JSON 与模板 |
+| `docs/release/` | 发版说明、各版本公告 JSON 与模板 |
+| `CHANGELOG.md` | 每版发了什么、截止 commit、产物与 SHA256，只给开发对账，不进发布包 |
 | `docs/incidents/` | 一次性事故存档（排查 / 热补手册），不是现行规范 |
 | `docs/adr/` `docs/protocol/` | 架构决策记录、RPC 协议。行为以代码为准，文档随后对齐 |
 | `scripts/smoke/` | 仓库级 smoke / e2e，`smoke_mvp_all` 是总闸 |
@@ -28,7 +29,7 @@
 |---|---|
 | 藏 / 露出任何原版 Cindy 功能入口 | [`docs/guides/AWB-隐藏清单.md`](docs/guides/AWB-隐藏清单.md)，**改完必须同步该清单** |
 | 隔离、供给、env 注入、resume、审批、凭证 | [`docs/guides/隔离不变量.md`](docs/guides/隔离不变量.md)，15 条不变量破坏任一条按 P0 处理 |
-| 客户端 / 服务端发版 | [`docs/release/发版说明.md`](docs/release/发版说明.md)，打包前先写 [`docs/release/发版记录.md`](docs/release/发版记录.md) 并 commit |
+| 客户端 / 服务端发版 | [`docs/release/发版说明.md`](docs/release/发版说明.md)，打包前先写 [`CHANGELOG.md`](CHANGELOG.md) 并 commit |
 | 接入上游 Cindy 改动 | [`docs/guides/Cindy上游接入手册.md`](docs/guides/Cindy上游接入手册.md)，门禁在 `scripts/upstream_gate.py`，成规模的接入交给 `sync-intake` 子 agent |
 | 本地 lab 起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
 | 频道、数字员工（多人多 agent 协作） | [`CONTEXT.md`](CONTEXT.md)，**行为以 `.buzz-upstream/` 的 Buzz 为准**，偏离要记 ADR |

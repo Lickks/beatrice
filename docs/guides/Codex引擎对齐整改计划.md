@@ -259,7 +259,7 @@ codex_host.py:298 _build_daemon_env()
 - [ ] 补齐 F 组点名的测试
 - [ ] smoke 去假绿并接上总闸
 - [ ] 文档同步：`AWB-隐藏清单.md`、`RPC方法.md`、`Codex接入方案.md` §584、ADR-0012 补一句凭证通道已就绪
-- [ ] 写 `docs/release/发版记录.md` 的 Codex 接入条目
+- [ ] 写 `CHANGELOG.md` 的 Codex 接入条目
 
 ## 验证清单
 
