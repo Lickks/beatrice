@@ -236,6 +236,7 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
+        self._root = Path(self._tmpdir.name) / "operator-root"
         self._chown_patch = patch("os.chown", lambda *a, **k: None)
         self._chown_patch.start()
         self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
@@ -243,6 +244,11 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         self._mode_patch = patch.object(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
         self._mode_patch.start()
         codex_auth._oauth_cache = None  # type: ignore[attr-defined]
+
+    def _sync(self, operator_id: str = "op_1", *, gateway_base_url: str | None, gid: int = 30001) -> bool:
+        return codex_auth.sync_credentials_for_operator(
+            operator_id, root=self._root, gid=gid, gateway_base_url=gateway_base_url
+        )
 
     def tearDown(self) -> None:
         self._mode_patch.stop()
@@ -255,27 +261,23 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         auth_path = codex_auth.auth_json_source_path("op_1")
         auth_path.parent.mkdir(parents=True, exist_ok=True)
         auth_path.write_text('{"tokens":{"access_token":"stale"}}', encoding="utf-8")
-        changed = codex_auth.sync_credentials_for_operator(
-            "op_1", gid=30001, gateway_base_url="http://127.0.0.1:1"
-        )
+        changed = self._sync(gateway_base_url="http://127.0.0.1:1")
         self.assertTrue(changed)
         self.assertFalse(auth_path.exists(), "stale auth.json must be removed in gateway mode")
 
     def test_gateway_mode_without_url_fails_closed(self) -> None:
         with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            codex_auth.sync_credentials_for_operator("op_1", gid=30001, gateway_base_url=None)
+            self._sync(gateway_base_url=None)
         self.assertEqual(ctx.exception.code, "codex_gateway_url_missing")
 
     def test_gateway_mode_second_call_is_a_no_op(self) -> None:
-        codex_auth.sync_credentials_for_operator("op_1", gid=30001, gateway_base_url="http://127.0.0.1:1")
-        changed_again = codex_auth.sync_credentials_for_operator(
-            "op_1", gid=30001, gateway_base_url="http://127.0.0.1:1"
-        )
+        self._sync(gateway_base_url="http://127.0.0.1:1")
+        changed_again = self._sync(gateway_base_url="http://127.0.0.1:1")
         self.assertFalse(changed_again, "identical content re-synced must report unchanged")
 
     def test_gateway_mode_url_rotation_is_reported_as_changed(self) -> None:
-        codex_auth.sync_credentials_for_operator("op_1", gid=30001, gateway_base_url="http://127.0.0.1:1")
-        changed = codex_auth.sync_credentials_for_operator("op_1", gid=30001, gateway_base_url="http://127.0.0.1:2")
+        self._sync(gateway_base_url="http://127.0.0.1:1")
+        changed = self._sync(gateway_base_url="http://127.0.0.1:2")
         self.assertTrue(changed)
 
     def test_subscription_mode_without_platform_oauth_fails_closed(self) -> None:
@@ -283,7 +285,7 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         self._mode_patch = patch.object(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
         self._mode_patch.start()
         with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            codex_auth.sync_credentials_for_operator("op_1", gid=30001, gateway_base_url=None)
+            self._sync(gateway_base_url=None)
         self.assertEqual(ctx.exception.code, "codex_subscription_not_configured")
 
     def test_subscription_mode_writes_only_the_whitelisted_fields(self) -> None:
@@ -303,7 +305,7 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
                 "idToken": "idt-live",
             }
         )
-        codex_auth.sync_credentials_for_operator("op_1", gid=30001, gateway_base_url=None)
+        self._sync(gateway_base_url=None)
         derived = json.loads(codex_auth.auth_json_source_path("op_1").read_text(encoding="utf-8"))
         self.assertEqual(
             derived,
@@ -320,22 +322,62 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         self._mode_patch.start()
         codex_auth.save_oauth({"accessToken": "at-live", "accountId": "acct-1"})  # no idToken
         with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            codex_auth.sync_credentials_for_operator("op_1", gid=30001, gateway_base_url=None)
+            self._sync(gateway_base_url=None)
         self.assertEqual(ctx.exception.code, "codex_auth_missing_required_field")
         self.assertFalse(codex_auth.auth_json_source_path("op_1").exists())
 
     def test_extra_ro_bind_pairs_reflect_current_files(self) -> None:
-        root = Path(self._tmpdir.name) / "operator-root"
-        self.assertEqual(codex_auth.extra_ro_bind_pairs_for_operator(root, "op_1"), [])
-        codex_auth.sync_credentials_for_operator("op_1", gid=30001, gateway_base_url="http://127.0.0.1:1")
-        pairs = codex_auth.extra_ro_bind_pairs_for_operator(root, "op_1")
+        self.assertEqual(codex_auth.extra_ro_bind_pairs_for_operator(self._root, "op_1"), [])
+        self._sync(gateway_base_url="http://127.0.0.1:1")
+        pairs = codex_auth.extra_ro_bind_pairs_for_operator(self._root, "op_1")
         # Gateway mode: config.toml only, no auth.json.
         dests = [dest for _src, dest in pairs]
         self.assertTrue(any(dest.endswith("config.toml") for dest in dests))
         self.assertFalse(any(dest.endswith("auth.json") for dest in dests))
         for src, dest in pairs:
             self.assertTrue(os.path.isabs(src))
-            self.assertTrue(dest.startswith(str(root)))
+            self.assertTrue(dest.startswith(str(self._root)))
+
+    def test_plugin_state_merges_into_generated_config_toml(self) -> None:
+        """插件页装/启停走的是 operator 可写的 state.json，config.toml 本身
+        每次都整份重生——这条钉死合并这一步真的发生了,而且不影响原有的
+        provider 锁内容。"""
+        state_path = self._root / "home" / ".codex" / "plugins" / "state.json"
+        state_path.parent.mkdir(parents=True)
+        state_path.write_text(
+            json.dumps({"demo@beatrice-local": True, "off@beatrice-local": False}),
+            encoding="utf-8",
+        )
+        self._sync(gateway_base_url="http://127.0.0.1:1")
+        content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
+        self.assertIn('base_url = "http://127.0.0.1:1/v1"', content)  # provider lock intact
+        self.assertIn('[plugins."demo@beatrice-local"]', content)
+        self.assertIn('[plugins."off@beatrice-local"]', content)
+        # 段落顺序:name 在 dict 里按 sorted(key) 排,off 排在 demo 前面。
+        off_idx = content.index('[plugins."off@beatrice-local"]')
+        self.assertIn("enabled = false", content[off_idx : off_idx + 60])
+        demo_idx = content.index('[plugins."demo@beatrice-local"]')
+        self.assertIn("enabled = true", content[demo_idx : demo_idx + 60])
+
+    def test_plugin_state_missing_file_does_not_break_sync(self) -> None:
+        changed = self._sync(gateway_base_url="http://127.0.0.1:1")
+        self.assertTrue(changed)
+        content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
+        self.assertNotIn("[plugins.", content)
+
+    def test_plugin_state_with_suspicious_key_is_dropped(self) -> None:
+        """state.json 正常只有 fs.py 写得进去,但这里拼的是计量闸门本身的
+        config.toml——防御性丢弃任何带引号/反斜杠的 key,不能让它跑进生成的
+        TOML 里破坏结构。"""
+        state_path = self._root / "home" / ".codex" / "plugins" / "state.json"
+        state_path.parent.mkdir(parents=True)
+        state_path.write_text(
+            json.dumps({'evil"@beatrice-local': True, "no-at-sign": True}), encoding="utf-8"
+        )
+        self._sync(gateway_base_url="http://127.0.0.1:1")
+        content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
+        self.assertNotIn("evil", content)
+        self.assertNotIn("no-at-sign", content)
 
 
 class WriteDerivedAuthJsonValidationTests(unittest.TestCase):

@@ -405,7 +405,7 @@ class CodexHost:
         if proxy is not None:
             gateway_url = proxy.listen_url
         codex_auth.sync_credentials_for_operator(
-            operator_id, gid=ident.unix_gid, gateway_base_url=gateway_url
+            operator_id, root=Path(op.personal_root), gid=ident.unix_gid, gateway_base_url=gateway_url
         )
         ro_bind_pairs = codex_auth.extra_ro_bind_pairs_for_operator(
             Path(op.personal_root), operator_id

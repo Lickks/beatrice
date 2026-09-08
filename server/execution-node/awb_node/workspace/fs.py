@@ -14,11 +14,6 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-try:
-    import tomllib  # py311+
-except ModuleNotFoundError:  # pragma: no cover
-    import tomli as tomllib  # type: ignore
-
 from awb_common.ownership import (
     SSH_KEYS_DIR,
     chown_path_to_operator,
@@ -2161,28 +2156,39 @@ def set_claude_plugin_enabled(
 #
 # Codex 插件和 Claude 插件是两套完全不同的格式，不套用同一份实现：manifest 位置
 # 不同（``.codex-plugin/plugin.json`` vs ``.claude-plugin/plugin.json``），启用
-# 状态存放的文件也不同（``config.toml`` 的 ``[plugins.*]`` 表 vs ``settings.json``
-# 的 ``enabledPlugins``）。桌面客户端的 codex-global-plugins.ts 桥接过真实 codex
+# 状态记账的地方也不同。桌面客户端的 codex-global-plugins.ts 桥接过真实 codex
 # CLI（0.142.5 实测）得到的结论：codex 加载一个本地插件只认两件事——
-#   1. ``<home>/.codex/plugins/cache/<marketplace>/<name>/<version>/`` 的内容；
-#   2. ``config.toml`` 里的 ``[plugins."<name>@<marketplace>"]`` 条目（只看
-#      ``enabled`` 布尔；``[marketplaces.*]`` 注册只影响安装/更新 UI，不影响加载）。
-# Beatrice 导入的插件包统一挂在固定的本地 marketplace 下，version 用官方对本地
-# 来源插件的约定 "local"。
+#   1. ``$CODEX_HOME/plugins/cache/<marketplace>/<name>/<version>/`` 的内容；
+#   2. ``$CODEX_HOME/config.toml`` 里的 ``[plugins."<name>@<marketplace>"]`` 条目
+#      （只看 ``enabled`` 布尔）。
+#
+# 这两个 $CODEX_HOME 都不是这层代码能直接落笔的地方：
+#   - AWB 下 $CODEX_HOME 是隔离出来的独立目录（``.xdt-server/v1/codex-home``），
+#     不等于这里写的 ``<home>/.codex``——插件内容落在 ``<home>/.codex/plugins/``
+#     （这里管），``isolation.py`` 的 ``ensure_os_tree`` 负责在隔离目录里建一条
+#     软链接桥过去（照抄 skills 已有的桥接模式：``codex_home_links``），codex
+#     进程才看得见。
+#   - ``$CODEX_HOME/config.toml`` 更特殊：那是 Beatrice 平台自己管的计量闸门
+#     （锁 provider、锁走不走网关），每次起 codex daemon 前都整份重新生成、
+#     只读挂载进去，operator 自己写不进去、写了也留不住。这里不碰那个文件，
+#     只维护一份 operator 可写的"这个人装了哪些 codex 插件、开关状态"记账
+#     （state.json）；``codex_auth.write_config_toml`` 生成 config.toml 时会
+#     读这份记账，把 ``[plugins.*]`` 一并拼进去（那份闸门锁的逻辑本身不动）。
 _CODEX_PLUGIN_LOCAL_MARKETPLACE = "beatrice-local"
 _CODEX_PLUGIN_LOCAL_VERSION = "local"
-_CODEX_PLUGIN_TABLE_HEADER_RE = re.compile(
-    r'(?m)^\[plugins\.(?P<quote>["\'])(?P<key>[^"\']*)(?P=quote)\][ \t]*$'
-)
-_TOML_TABLE_HEADER_RE = re.compile(r"(?m)^\[")
-
-
-def _codex_plugin_config_path(home: Path) -> Path:
-    return home / ".codex" / "config.toml"
 
 
 def _codex_plugin_cache_root(home: Path) -> Path:
     return home / ".codex" / "plugins" / "cache"
+
+
+def codex_plugin_state_path(home: Path) -> Path:
+    """Operator 可写的 codex 插件启用状态记账文件——不是 config.toml 本身，见
+    上方模块注释。``awb_common.engine.codex_auth`` 独立维护同一相对路径
+    （``<home>/.codex/plugins/state.json``）来读它，两边不共享 import（
+    ``awb_common`` 不依赖 ``awb_node``），改路径要两处一起改。
+    """
+    return home / ".codex" / "plugins" / "state.json"
 
 
 def _find_codex_plugin_manifest(root: Path) -> Path | None:
@@ -2215,128 +2221,49 @@ def _codex_plugin_manifest_from_zip(blob: bytes) -> dict[str, str]:
         return parsed
 
 
-def _codex_plugin_block_span(text: str, key: str) -> tuple[int, int] | None:
-    """定位 text 里这个 plugin key 的 ``[plugins."key"]`` 整块(表头到下一个顶层表头
-    或文件末尾)。只用于 Beatrice 自己写过的、格式固定的块，不解析任意 TOML。
-    """
-    for m in _CODEX_PLUGIN_TABLE_HEADER_RE.finditer(text):
-        if m.group("key") != key:
-            continue
-        start = m.start()
-        nxt = _TOML_TABLE_HEADER_RE.search(text, m.end())
-        end = nxt.start() if nxt else len(text)
-        return start, end
-    return None
-
-
-def _write_text_atomic_if_unchanged(path: Path, content: str, expected: str) -> bool:
-    """tmp + rename，rename 前重读比对——发现文件在这轮读取之后被别的进程改过就
-    放弃、返回 False，绝不覆盖并发写入者。保留原文件权限(config.toml 可能被收紧
-    过、里面可能有 MCP env secrets)；文件不存在时保守用 0600。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _read_codex_plugin_state(home: Path) -> dict[str, bool]:
+    """只读地取 {plugin_key: enabled}；解析失败一律当空——不该因为记账文件
+    写坏了就连插件列表都看不到。"""
     try:
-        mode = stat.S_IMODE(path.stat().st_mode)
-    except OSError:
-        mode = 0o600
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{int(time.time() * 1000)}")
-    tmp.write_text(content, encoding="utf-8")
-    try:
-        tmp.chmod(mode)
-    except OSError:
-        pass
-    try:
-        current = path.read_text(encoding="utf-8") if path.is_file() else ""
-    except OSError:
-        tmp.unlink(missing_ok=True)
-        raise
-    if current != expected:
-        tmp.unlink(missing_ok=True)
-        return False
-    os.replace(tmp, path)
-    return True
-
-
-def _read_codex_plugin_entries(config_path: Path) -> dict[str, Any]:
-    """只读地取 config.toml 顶层 [plugins] 表；解析失败一律当空表——这里只用来
-    判断 enabled 状态，不该因为文件里别的段落写坏了就连插件列表都看不到。
-    """
-    if not config_path.is_file():
+        raw = json.loads(codex_plugin_state_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return {}
-    try:
-        with config_path.open("rb") as f:
-            data = tomllib.load(f)
-    except (tomllib.TOMLDecodeError, OSError):
+    if not isinstance(raw, dict):
         return {}
-    plugins = data.get("plugins")
-    return plugins if isinstance(plugins, dict) else {}
+    return {str(k): bool(v) for k, v in raw.items()}
 
 
-def _write_codex_plugin_enabled(
+def _write_codex_plugin_state(
     home: Path,
-    plugin_name: str,
+    state: dict[str, bool],
     *,
-    marketplace: str,
-    enabled: bool,
     owner_uid: int | None,
     owner_gid: int | None,
 ) -> None:
-    """在 config.toml 里新增或更新 ``[plugins."name@marketplace"]`` 的 enabled 字段。
-
-    只做文本手术，只碰 Beatrice 自己写的这一块——config.toml 同时被这个 operator
-    正在跑的 codex 会话读写(trust 条目等)，不能整份重新序列化，否则会把并发写
-    入的内容连带格式一起冲掉。写之前、写之后都用 tomllib 校验仍是合法 TOML，
-    校验不过直接放弃，不留半成品。
-    """
-    config_path = _codex_plugin_config_path(home)
-    key = f"{plugin_name}@{marketplace}"
-    block = f'[plugins."{key}"]\nenabled = {"true" if enabled else "false"}\n'
-    for _ in range(3):
-        try:
-            current = config_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            current = ""
-        try:
-            tomllib.loads(current)
-        except tomllib.TOMLDecodeError as e:
-            raise FsError(f"codex config.toml 当前内容不是合法 TOML，拒绝写入: {e}", "codex_config_invalid") from e
-        span = _codex_plugin_block_span(current, key)
-        if span is None:
-            sep = "" if not current or current.endswith("\n") else "\n"
-            new_text = f"{current}{sep}{block}"
-        else:
-            start, end = span
-            new_text = f"{current[:start]}{block}{current[end:]}"
-        try:
-            tomllib.loads(new_text)
-        except tomllib.TOMLDecodeError as e:
-            raise FsError(f"生成的 config.toml 校验失败，已放弃写入: {e}", "codex_config_invalid") from e
-        if _write_text_atomic_if_unchanged(config_path, new_text, current):
-            chown_path_to_operator(config_path, uid=owner_uid, gid=owner_gid)
-            return
-    raise FsError("config.toml 并发写入冲突，重试后仍未成功", "codex_config_contended")
+    path = codex_plugin_state_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{int(time.time() * 1000)}")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    chown_path_to_operator(path, uid=owner_uid, gid=owner_gid, mode=0o644)
 
 
-def _remove_codex_plugin_entry(home: Path, plugin_name: str, *, marketplace: str) -> bool:
-    config_path = _codex_plugin_config_path(home)
-    key = f"{plugin_name}@{marketplace}"
-    for _ in range(3):
-        try:
-            current = config_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return False
-        span = _codex_plugin_block_span(current, key)
-        if span is None:
-            return False
-        start, end = span
-        new_text = current[:start] + current[end:]
-        try:
-            tomllib.loads(new_text)
-        except tomllib.TOMLDecodeError as e:
-            raise FsError(f"生成的 config.toml 校验失败，已放弃删除: {e}", "codex_config_invalid") from e
-        if _write_text_atomic_if_unchanged(config_path, new_text, current):
-            return True
-    raise FsError("config.toml 并发写入冲突，重试后仍未成功", "codex_config_contended")
+def _set_codex_plugin_state_entry(
+    home: Path, key: str, enabled: bool, *, owner_uid: int | None, owner_gid: int | None
+) -> None:
+    state = _read_codex_plugin_state(home)
+    state[key] = bool(enabled)
+    _write_codex_plugin_state(home, state, owner_uid=owner_uid, owner_gid=owner_gid)
+
+
+def _remove_codex_plugin_state_entry(
+    home: Path, key: str, *, owner_uid: int | None, owner_gid: int | None
+) -> None:
+    state = _read_codex_plugin_state(home)
+    if key not in state:
+        return
+    del state[key]
+    _write_codex_plugin_state(home, state, owner_uid=owner_uid, owner_gid=owner_gid)
 
 
 def list_codex_plugins(
@@ -2354,7 +2281,7 @@ def list_codex_plugins(
     if home is None:
         return {"plugins": [], "commands": [], "default_scope": "user"}
     cache_root = _codex_plugin_cache_root(home)
-    entries = _read_codex_plugin_entries(_codex_plugin_config_path(home))
+    state = _read_codex_plugin_state(home)
     plugins: list[dict[str, Any]] = []
     if cache_root.is_dir():
         try:
@@ -2392,10 +2319,9 @@ def list_codex_plugins(
                 fields = fields or {}
                 description = str(fields.get("description") or fields.get("name") or "").strip()[:300] or None
                 key = f"{name}@{marketplace}"
-                entry = entries.get(key)
-                # 没有 config.toml 条目 = codex 不会加载(见上方模块注释)，不是
-                # Claude 那种"未显式禁用就默认启用"。
-                enabled = bool(entry.get("enabled", True)) if isinstance(entry, dict) else False
+                # 没有记账条目 = 从没在 config.toml 里声明过 = codex 不会加载
+                # (见上方模块注释)，不是 Claude 那种"未显式禁用就默认启用"。
+                enabled = state.get(key, False)
                 plugins.append(
                     {
                         "name": name,
@@ -2455,11 +2381,10 @@ def install_codex_plugin_package(
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
-    _write_codex_plugin_enabled(
+    _set_codex_plugin_state_entry(
         home,
-        plugin_name,
-        marketplace=_CODEX_PLUGIN_LOCAL_MARKETPLACE,
-        enabled=True,
+        f"{plugin_name}@{_CODEX_PLUGIN_LOCAL_MARKETPLACE}",
+        True,
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
@@ -2481,6 +2406,8 @@ def uninstall_codex_plugin(
     marketplace: str | None = None,
     personal_root: Path | None = None,
     home_dir: Path | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
 ) -> dict[str, Any]:
     plugin_name = _validate_package_name(name, kind="plugin")
     home = _operator_home_dir(personal_root, home_dir)
@@ -2494,7 +2421,9 @@ def uninstall_codex_plugin(
         dest.unlink()
     else:
         shutil.rmtree(dest)
-    _remove_codex_plugin_entry(home, plugin_name, marketplace=market)
+    _remove_codex_plugin_state_entry(
+        home, f"{plugin_name}@{market}", owner_uid=owner_uid, owner_gid=owner_gid
+    )
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
 
@@ -2508,7 +2437,9 @@ def set_codex_plugin_enabled(
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> dict[str, Any]:
-    """Toggle a Codex plugin's ``[plugins."name@marketplace"]`` enabled flag in config.toml."""
+    """Toggle a Codex plugin's enabled state in Beatrice's own state.json
+    (see module comment — real config.toml [plugins.*] is generated from it,
+    not written here)."""
     plugin_name = _validate_package_name(name, kind="plugin")
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
@@ -2517,11 +2448,10 @@ def set_codex_plugin_enabled(
     dest = _codex_plugin_cache_root(home) / market / plugin_name
     if not dest.is_dir():
         raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
-    _write_codex_plugin_enabled(
+    _set_codex_plugin_state_entry(
         home,
-        plugin_name,
-        marketplace=market,
-        enabled=bool(enabled),
+        f"{plugin_name}@{market}",
+        bool(enabled),
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )

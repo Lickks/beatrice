@@ -31,6 +31,7 @@ from awb_common.store.types import Operator  # noqa: E402
 _CODEX_DIR_CHECKS = (
     "dir_home_codex",
     "dir_home_codex_skills",
+    "dir_home_codex_plugins",
     "dir_home_agents",
     "dir_home_agents_skills",
     "dir_state_codex",
@@ -40,6 +41,7 @@ _CODEX_DIR_CHECKS = (
 
 _CODEX_LINK_CHECKS = (
     "link_codex_home_AGENTS.md",
+    "link_codex_home_plugins",
     "link_codex_home_xdt-codex",
     "link_codex_home_xdt-agents",
 )
@@ -60,6 +62,7 @@ def _build_tree(root: Path) -> None:
         "home/.claude/plugins",
         "home/.codex",
         "home/.codex/skills",
+        "home/.codex/plugins",
         "home/.agents",
         "home/.agents/skills",
         "home/.ssh",
@@ -162,7 +165,7 @@ def test_codex_home_links_is_the_single_source(tmp_path: Path) -> None:
     """建链和体检共用同一份链接清单，改了一处另一处不会落下。"""
     root = tmp_path / "alice"
     names = [link.name for link, _ in codex_home_links(root)]
-    assert names == ["AGENTS.md", "xdt-codex", "xdt-agents"]
+    assert names == ["AGENTS.md", "plugins", "xdt-codex", "xdt-agents"]
     for link, target in codex_home_links(root):
         assert link.is_relative_to(codex_home_dir(root))
         assert target.startswith("../")

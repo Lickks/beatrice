@@ -1378,6 +1378,13 @@ CODEX_HOME_SKILL_LINK_NAMES = (
     ("xdt-agents", ".agents/skills"),
 )
 CODEX_HOME_RULES_LINK_NAME = "AGENTS.md"  # source: codex-global-rules.ts
+#: 插件内容同样落在 ``<home>/.codex/plugins``（见 ``workspace/fs.py`` 的 Codex
+#: 插件模块注释），这里整个目录桥一条链接过去——不像 skills 要挑名字避免撞
+#: codex 自己的 ``skills/.system/``，``plugins/`` 下 codex 目前只在 cache/ 写
+#: 东西，同名直接链接即可。config.toml 里的 ``[plugins.*]`` 启用条目走另一条
+#: 路（``engine/codex_auth.py`` 生成 config.toml 时合并），不是这里的软链接能
+#: 解决的——那个文件整份由平台重新生成、只读挂载，不接受任何形式的桥接。
+CODEX_HOME_PLUGINS_LINK_NAME = "plugins"
 _CODEX_HOME_LINK_TARGET_PREFIX = "../../../.codex"  # from codex-home itself (depth 3 below home)
 _CODEX_HOME_SKILLS_LINK_TARGET_PREFIX = "../../../.."  # from codex-home/skills/ (depth 4 below home)
 
@@ -1426,7 +1433,11 @@ def codex_home_links(root: Path) -> tuple[tuple[Path, str], ...]:
         (
             home / CODEX_HOME_RULES_LINK_NAME,
             f"{_CODEX_HOME_LINK_TARGET_PREFIX}/{CODEX_HOME_RULES_LINK_NAME}",
-        )
+        ),
+        (
+            home / CODEX_HOME_PLUGINS_LINK_NAME,
+            f"{_CODEX_HOME_LINK_TARGET_PREFIX}/{CODEX_HOME_PLUGINS_LINK_NAME}",
+        ),
     ]
     for name, target in CODEX_HOME_SKILL_LINK_NAMES:
         links.append(
@@ -1464,6 +1475,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
         root / "home" / ".claude" / "plugins",
         root / "home" / ".codex",
         root / "home" / ".codex" / "skills",
+        root / "home" / ".codex" / "plugins",
         root / "home" / ".agents",
         root / "home" / ".agents" / "skills",
         root / "home" / ".ssh",
@@ -1694,6 +1706,7 @@ def doctor_operator(
             # 与规则的来源，state/codex 放控制 socket。
             ("dir_home_codex", root / "home" / ".codex"),
             ("dir_home_codex_skills", root / "home" / ".codex" / "skills"),
+            ("dir_home_codex_plugins", root / "home" / ".codex" / "plugins"),
             ("dir_home_agents", root / "home" / ".agents"),
             ("dir_home_agents_skills", root / "home" / ".agents" / "skills"),
             ("dir_state_codex", root / "state" / "codex"),

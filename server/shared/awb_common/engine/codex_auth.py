@@ -299,12 +299,57 @@ def _subscription_config_toml() -> str:
     )
 
 
-def write_config_toml(operator_id: str, *, gid: int, mode: str, gateway_base_url: str | None) -> Path:
+def _codex_plugin_state_path(root: Path) -> Path:
+    """Same relative path as ``workspace/fs.py``'s ``codex_plugin_state_path``
+    (``<home>/.codex/plugins/state.json``) — duplicated rather than imported:
+    ``awb_common`` must not depend on ``awb_node``. Keep both in sync if this
+    path ever moves.
+    """
+    return root / "home" / ".codex" / "plugins" / "state.json"
+
+
+def _plugin_config_toml_fragment(root: Path) -> str:
+    """``[plugins."name@marketplace"]`` blocks for every Codex plugin this
+    operator has installed via the AWB plugin page, sourced from their own
+    (operator-writable) state file — never from config.toml itself, which
+    this module owns exclusively. Best-effort read: a missing or corrupt
+    state file just means no plugin entries this round, never blocks the
+    credential lock ``write_config_toml`` exists to enforce.
+    """
+    try:
+        raw = json.loads(_codex_plugin_state_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(raw, dict):
+        return ""
+    lines: list[str] = []
+    for key in sorted(raw):
+        # state.json 正常只由 fs.py 用校验过的插件名/固定 marketplace 常量写
+        # 入，但这里拼的是计量闸门本身的 config.toml——宁可丢一条脏数据也不把
+        # 可疑字符拼进生成的 TOML。
+        if not isinstance(key, str) or '"' in key or "\\" in key or "\n" in key or "@" not in key:
+            continue
+        enabled = "true" if raw[key] else "false"
+        lines.append(f'[plugins."{key}"]')
+        lines.append(f"enabled = {enabled}")
+    return ("\n" + "\n".join(lines) + "\n") if lines else ""
+
+
+def write_config_toml(
+    operator_id: str, *, root: Path, gid: int, mode: str, gateway_base_url: str | None
+) -> Path:
     """Provider lockdown — the actual metering-backdoor gate (契约 §1 / 方案
     §2 第12条 #4). Same ro-bind-not-permission-bits caveat as auth.json: this
     file must ALSO reach $CODEX_HOME via ``extra_ro_bind_pairs_for_operator``,
     not rely on mode 0440 alone — the operator owns $CODEX_HOME and could
     otherwise `rm` and rewrite it exactly like the auth.json case.
+
+    Also carries this operator's enabled Codex plugins (``[plugins.*]``,
+    appended after the provider lock — see ``_plugin_config_toml_fragment``).
+    Codex only ever looks at config.toml to decide whether to load a locally
+    installed plugin, and this file is fully regenerated here on every
+    credential sync, so this is the one place a plugin toggle can actually
+    stick; it does not touch the provider-lock content above it.
     """
     if mode == MODE_SUBSCRIPTION:
         content = _subscription_config_toml()
@@ -315,6 +360,7 @@ def write_config_toml(operator_id: str, *, gid: int, mode: str, gateway_base_url
                 "codex_gateway_url_missing",
             )
         content = _gateway_config_toml(gateway_base_url)
+    content += _plugin_config_toml_fragment(root)
     path = config_toml_source_path(operator_id)
     _atomic_write(path, content, uid=0, gid=gid, mode=0o440)
     return path
@@ -323,6 +369,7 @@ def write_config_toml(operator_id: str, *, gid: int, mode: str, gateway_base_url
 def sync_credentials_for_operator(
     operator_id: str,
     *,
+    root: Path,
     gid: int,
     gateway_base_url: str | None,
 ) -> bool:
@@ -376,7 +423,7 @@ def sync_credentials_for_operator(
             )
 
     before_cfg = _read_text_if_exists(config_toml_source_path(operator_id))
-    write_config_toml(operator_id, gid=gid, mode=mode, gateway_base_url=gateway_base_url)
+    write_config_toml(operator_id, root=root, gid=gid, mode=mode, gateway_base_url=gateway_base_url)
     after_cfg = _read_text_if_exists(config_toml_source_path(operator_id))
     changed = changed or (before_cfg != after_cfg)
     return changed

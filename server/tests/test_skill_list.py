@@ -744,10 +744,10 @@ def test_install_codex_plugin_package_and_list(tmp_path: Path) -> None:
     assert (dest / ".codex-plugin" / "plugin.json").is_file()
     assert (dest / "skills" / "demo" / "SKILL.md").is_file()
 
-    # 装完立刻可加载:config.toml 写了 enabled = true(codex 只认这一条判活)。
-    config_text = (home / ".codex" / "config.toml").read_text(encoding="utf-8")
-    assert '[plugins."demo-plugin@beatrice-local"]' in config_text
-    assert "enabled = true" in config_text
+    # 装完立刻记为启用:真正的 config.toml [plugins.*] 由 codex_auth 生成时
+    # 读这份 state.json 合并进去(见 test_codex_auth.py),这里只管记账本身。
+    state_text = (home / ".codex" / "plugins" / "state.json").read_text(encoding="utf-8")
+    assert json.loads(state_text) == {"demo-plugin@beatrice-local": True}
 
     listed = list_codex_plugins(personal_root=personal, home_dir=home)
     assert len(listed["plugins"]) == 1
@@ -790,7 +790,7 @@ def test_install_codex_plugin_rejects_name_mismatch(tmp_path: Path) -> None:
     assert ei.value.code == "plugin_name_mismatch"
 
 
-def test_set_codex_plugin_enabled_toggles_config_toml(tmp_path: Path) -> None:
+def test_set_codex_plugin_enabled_toggles_state(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
     home.mkdir(parents=True)
@@ -805,36 +805,16 @@ def test_set_codex_plugin_enabled_toggles_config_toml(tmp_path: Path) -> None:
     assert listed["plugins"][0]["enabled"] is True
 
 
-def test_codex_plugin_config_toml_preserves_unrelated_content(tmp_path: Path) -> None:
-    """config.toml 同时被这个 operator 正在跑的 codex 会话读写(trust 条目等)。
-    装/启停/卸载插件必须只动自己那一块,不能把其它内容一起冲掉。"""
+def test_uninstall_codex_plugin_removes_state_entry(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
     home.mkdir(parents=True)
-    config_path = home / ".codex" / "config.toml"
-    config_path.parent.mkdir(parents=True)
-    config_path.write_text(
-        '[history]\npersistence = "save-all"\n\n[projects."/some/path"]\ntrusted = true\n',
-        encoding="utf-8",
-    )
-
     install_codex_plugin_package(archive=_codex_plugin_zip("plugin-a"), personal_root=personal, home_dir=home)
     install_codex_plugin_package(archive=_codex_plugin_zip("plugin-b"), personal_root=personal, home_dir=home)
-    set_codex_plugin_enabled(name="plugin-a", enabled=False, personal_root=personal, home_dir=home)
-
-    text = config_path.read_text(encoding="utf-8")
-    assert 'persistence = "save-all"' in text
-    assert '[projects."/some/path"]' in text
-    assert "trusted = true" in text
-    assert '[plugins."plugin-a@beatrice-local"]' in text
-    assert '[plugins."plugin-b@beatrice-local"]' in text
 
     uninstall_codex_plugin(name="plugin-a", personal_root=personal, home_dir=home)
-    text = config_path.read_text(encoding="utf-8")
-    assert '[plugins."plugin-a@beatrice-local"]' not in text
-    assert '[plugins."plugin-b@beatrice-local"]' in text
-    assert 'persistence = "save-all"' in text
-    assert "trusted = true" in text
+    state = json.loads((home / ".codex" / "plugins" / "state.json").read_text(encoding="utf-8"))
+    assert state == {"plugin-b@beatrice-local": True}
     listed = list_codex_plugins(personal_root=personal, home_dir=home)
     assert {p["name"] for p in listed["plugins"]} == {"plugin-b"}
 
