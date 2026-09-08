@@ -53,6 +53,30 @@ const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_DOCS_MCP_SERVER,
 ]);
 
+/**
+ * 用户自定义、本机命令(stdio)类型的 MCP id —— 由 maker-host 在装配自定义 MCP
+ * 注册表时注入(见 custom-mcp-registry),默认空集。这是这道闸门真正的安全
+ * 边界:节点侧的名字校验只看格式(见 maker-cc-manager 的
+ * isProxyableMcpServerName),真正"这个名字对应的 MCP 是不是真的存在、允许
+ * 被节点触发"由这里现查真实注册表决定 —— 节点上的请求不可信,不能只凭名字
+ * 形状放行。
+ */
+const EMPTY_SERVER_ID_SET: ReadonlySet<string> = new Set();
+let extraProxyableServerIds: () => ReadonlySet<string> = () => EMPTY_SERVER_ID_SET;
+
+/**
+ * 由 maker-host 在自定义 MCP 增删改后注册 —— 与 setDesktopMcpProxyProviderResolver
+ * 同一种接线方式(注入而不是本模块反向 import custom-mcp-store)。未注册时
+ * 视为没有任何自定义本机 MCP,不影响内置 7 个能力的现有行为。
+ */
+export function setProxyableCustomMcpIds(getter: () => ReadonlySet<string>): void {
+  extraProxyableServerIds = getter;
+}
+
+function isProxyableServer(server: string): boolean {
+  return PROXYABLE_SERVERS.has(server) || extraProxyableServerIds().has(server);
+}
+
 /** 能力被关时给模型的话术。按 server 分开写 —— 用户要去点的开关不是同一个。 */
 const DISABLED_HINTS: Record<string, string> = {
   [BEATRICE_BROWSER_MCP_SERVER]:
@@ -94,7 +118,7 @@ export function isDesktopMcpProxyEnabled(
   server: string,
   opts: DesktopMcpSessionIdentity & { sessionId: string },
 ): boolean {
-  if (!PROXYABLE_SERVERS.has(server)) return false;
+  if (!isProxyableServer(server)) return false;
   const provider = resolveProvider(server);
   if (!provider) return false;
   const ctx = buildSessionContext(opts.sessionId, opts);
@@ -242,7 +266,7 @@ export async function handleDesktopMcpProxy(
   const { sessionId, server, op } = params;
   const started = Date.now();
   const listToolsTimeoutMs = opts.listToolsTimeoutMs ?? MCP_PROXY_LIST_TOOLS_TIMEOUT_MS;
-  if (!PROXYABLE_SERVERS.has(server)) {
+  if (!isProxyableServer(server)) {
     return failure('HOST_NOT_READY', `server not proxyable: ${server}`);
   }
   const provider = resolveProvider(server);

@@ -26,8 +26,8 @@ import type {
 import {
   BEATRICE_HELPER_SESSION_ENV,
   BEATRICE_HELPER_SOCK_ENV,
-  CALLBACK_MCP_SERVERS,
   FILE_PREIMAGE_EVENT,
+  isProxyBundleInvocation,
   OPAQUE_WRITE_EVENT,
 } from './protocol.js';
 import { readFile } from 'node:fs/promises';
@@ -457,8 +457,13 @@ export class SessionRegistry {
   }
 
   /**
-   * 给回连型 bundle (CALLBACK_MCP_SERVERS: beatrice_issue / beatrice_browser) 的
-   * stdio 配置补上回连坐标 (socket + sessionId)。
+   * 给回连型 bundle(调用形状是 `node BEATRICE_PROXY_BUNDLE_PATH --server <x>`
+   * 的 stdio 配置,见 {@link isProxyBundleInvocation})补上回连坐标
+   * (socket + sessionId)。
+   *
+   * 判定按调用**形状**,不按 server 名字是否命中一份写死的名单 —— 内置的
+   * beatrice_issue / beatrice_browser 等 8 个能力和用户自定义的本机 MCP
+   * 走的是同一个判定,新增能力不需要 daemon 跟着改代码。
    *
    * 为什么由 daemon 补而不是 desktop 直接写:socket 路径是 daemon 自己启动时
    * 拿到的 (AWB 下它在 operator 的 state 目录, 由 Server 决定路径), desktop
@@ -470,8 +475,8 @@ export class SessionRegistry {
     mcpServers: Record<string, unknown> | undefined,
   ): Record<string, unknown> | undefined {
     if (!mcpServers) return mcpServers;
-    const present = CALLBACK_MCP_SERVERS.filter(
-      (name) => typeof mcpServers[name] === 'object' && mcpServers[name] !== null,
+    const present = Object.keys(mcpServers).filter((name) =>
+      isProxyBundleInvocation(mcpServers[name]),
     );
     if (present.length === 0) return mcpServers;
     const callbackEnv = this.buildCallbackEnv(sessionId);

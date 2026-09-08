@@ -68,6 +68,16 @@
  * session,但节点上的回连型 bundle 仍然连本 socket。旧 daemon 不认这个方法,
  * codex 会话拿不到回连坐标,那八个 bundle 起来就 exit(1)。加法变更,不 bump
  * PROTOCOL_VERSION。
+ *
+ * 0.0.27: 回连型 bundle 的名字校验从"精确匹配 CALLBACK_MCP_SERVERS 这 8 个
+ * 写死的名字"改成"符合自定义 MCP id 的格式即可"(parseServerArg 用
+ * isProxyableMcpServerName);daemon 的 withHelperCallbackEnv 判定一条
+ * mcpServers 条目要不要注入回连坐标,也从"名字在名单里"改成"command/args[0]
+ * 是不是我们自己那两个 bundle 路径之一"(isProxyBundleInvocation)。目的是让
+ * 用户自定义的本机 MCP 以后能复用这条回连通道,不用每加一个新名字就再发一次
+ * Server。旧 daemon 仍按老的精确匹配走,不认新名字,新名字的 bundle 会因为
+ * 拿不到回连坐标而 exit(1)——同 0.0.24 的降级方式,所以照旧必须 bump 让桌面
+ * 触发远端升级。加法变更,不 bump PROTOCOL_VERSION。
  */
 export const PROTOCOL_VERSION = 5 as const;
 
@@ -78,7 +88,7 @@ export const PROTOCOL_VERSION = 5 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.26' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.27' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -651,6 +661,61 @@ export const CALLBACK_MCP_SERVERS: readonly string[] = [
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
 ];
+
+/**
+ * 回连型代理 bundle 在执行节点镜像里的部署路径(`deploy/docker/Dockerfile*`
+ * COPY 到这里)。桌面按 `[BUNDLE_PATH, '--server', name]` 拼 stdio 配置;daemon
+ * 用这个路径识别"这是一次回连型调用"(见 {@link isProxyBundleInvocation}),
+ * 不依赖 server 名字本身在不在某个写死的名单里 —— 这样用户自定义的本机 MCP
+ * 也能复用这条通道,不用每加一个新名字就再发一次 Server。
+ */
+export const BEATRICE_PROXY_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs';
+
+/**
+ * beatrice_issue 专用 bundle 的部署路径。它不走能力型代理(不认 `--server`,
+ * 节点侧 bundle 自己转发确认卡),但同样需要回连坐标去连 daemon socket,所以
+ * {@link isProxyBundleInvocation} 把这条路径也认作"需要注入回连坐标"。
+ */
+export const BEATRICE_HELPER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-helper.cjs';
+
+/**
+ * 自定义 MCP id 的合法格式。与桌面 custom-mcp-store 的 `CUSTOM_MCP_ID_RE`
+ * 必须是同一份规则 —— 那边校验用户输入能不能存进去,这里校验节点侧收到的
+ * `--server` 值像不像一个合法 id,两处一旦漂了,用户存得进去的 id 节点这边
+ * 可能反而拒收。
+ */
+export const PROXYABLE_MCP_SERVER_NAME_RE = /^[a-z0-9_-]{1,40}$/;
+
+/**
+ * 名字是否可能是一次合法的回连型 MCP 调用(内置 8 个能力 + 用户自定义本机 MCP
+ * 共用同一条校验)。这里只做形状校验、不做身份校验 —— 是否真的存在这个
+ * server,由桌面侧现查真实注册表决定;节点侧的调用方(纯壳 bundle 自身)没有
+ * 数据库,也不需要预先知道用户配了哪些自定义 MCP,早失败好过起一个连不上
+ * daemon 的死壳。
+ */
+export function isProxyableMcpServerName(name: string): boolean {
+  return PROXYABLE_MCP_SERVER_NAME_RE.test(name);
+}
+
+/**
+ * 一条 mcpServers 条目是否是"调用我们自己那两个回连型 bundle 之一"的 stdio
+ * 配置 —— 按 `command`/`args[0]` 这个**调用形状**判定,不看 server 名字本身
+ * 在不在某个写死的名单里。daemon 的 withHelperCallbackEnv 用它决定要不要给
+ * 这条条目注入回连坐标(socket + sessionId)。
+ *
+ * 只认这两条固定路径,不认 beatrice_ssh(`beatrice-ssh.cjs`)—— 它管自己的
+ * SSH 凭证,不连 daemon socket,不该被塞进 CC_MGR_SOCK/CC_MGR_SESSION_ID。
+ * 判定与 server 名字解耦之后,新增能力(含用户自定义本机 MCP,一律走
+ * BEATRICE_PROXY_BUNDLE_PATH)不需要节点侧的 daemon 跟着改代码、重新发版。
+ */
+export function isProxyBundleInvocation(cfg: unknown): boolean {
+  if (!cfg || typeof cfg !== 'object') return false;
+  const c = cfg as { command?: unknown; args?: unknown };
+  if (c.command !== 'node') return false;
+  if (!Array.isArray(c.args)) return false;
+  const bundlePath = c.args[0];
+  return bundlePath === BEATRICE_PROXY_BUNDLE_PATH || bundlePath === BEATRICE_HELPER_BUNDLE_PATH;
+}
 
 /** MCP 透传支持的两种操作 —— 就是 MCP 自身的 tools/list 与 tools/call。 */
 export type McpProxyOp = 'listTools' | 'callTool';

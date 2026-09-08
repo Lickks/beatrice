@@ -32,6 +32,7 @@ import {
   handleDesktopMcpProxy,
   isDesktopMcpProxyEnabled,
   setDesktopMcpProxyProviderResolver,
+  setProxyableCustomMcpIds,
 } from '../desktopMcpProxy.js';
 
 /** 一个最小的能力 provider 替身:工具面与调用都真的走 MCP。 */
@@ -78,6 +79,7 @@ function buildProvider(opts: {
 
 beforeEach(() => {
   setDesktopMcpProxyProviderResolver(() => undefined);
+  setProxyableCustomMcpIds(() => new Set());
 });
 
 describe('handleDesktopMcpProxy', () => {
@@ -307,6 +309,23 @@ describe('isDesktopMcpProxyEnabled', () => {
         `${server} 在 CALLBACK_MCP_SERVERS 里但不在 PROXYABLE_SERVERS 里`,
       ).toBe(true);
     }
+  });
+
+  /**
+   * 用户自定义的本机 MCP(未来的 stdio 类型)不在写死的 7 个内置名字里,靠
+   * setProxyableCustomMcpIds 注入的动态集合放行 —— 不注入时(默认空集)不影响
+   * 内置能力的现有行为,注入后未登记的名字依然被拒。
+   */
+  it('自定义 MCP id 经 setProxyableCustomMcpIds 动态放行,未注册的仍被拒', () => {
+    const { provider } = buildProvider({ enabled: () => true, name: 'blender' });
+    setDesktopMcpProxyProviderResolver((name) => (name === 'blender' ? (provider as never) : undefined));
+    const args = { sessionId: 's', workingDir: '', agentKind: 'claude-code', remoteHostId: undefined };
+
+    expect(isDesktopMcpProxyEnabled('blender', args)).toBe(false);
+
+    setProxyableCustomMcpIds(() => new Set(['blender']));
+    expect(isDesktopMcpProxyEnabled('blender', args)).toBe(true);
+    expect(isDesktopMcpProxyEnabled('other-user-mcp', args)).toBe(false);
   });
 });
 

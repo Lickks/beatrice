@@ -1259,6 +1259,40 @@ describe('回连型 bundle 的坐标注入', () => {
     expect(injected.beatrice_ssh).toBeDefined();
     registry.dispose();
   });
+
+  /**
+   * 用户自定义的本机 MCP(例如 blender)不在 CALLBACK_MCP_SERVERS 这个写死的
+   * 名单里,但只要调用形状是"用代理 bundle 起、带 --server",就该和内置能力
+   * 同待遇 —— 这是让自定义本机 MCP 免发版就能用的关键行为。
+   */
+  it('自定义 MCP 名字(不在名单里)只要调用形状对,也能拿到回连坐标', () => {
+    const { factory, seen } = buildCapturingFactory();
+    const registry = new SessionRegistry({
+      sdkQueryFactory: factory,
+      ccMgrSocketPath: '/run/awb/op-7.sock',
+    });
+    registry.create({
+      sessionId: 's1',
+      cwd: '/x',
+      model: 'm',
+      env: {},
+      mcpServers: {
+        ...helperCfg,
+        blender: {
+          type: 'stdio',
+          command: 'node',
+          args: ['/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs', '--server', 'blender'],
+        },
+      },
+    });
+
+    const injected = seen[0]?.mcpServers as Record<string, { env?: Record<string, string> }>;
+    expect(injected.blender.env).toMatchObject({
+      CC_MGR_SOCK: '/run/awb/op-7.sock',
+      CC_MGR_SESSION_ID: 's1',
+    });
+    registry.dispose();
+  });
 });
 
 /* ============================== helpers ============================== */

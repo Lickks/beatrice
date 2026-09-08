@@ -151,7 +151,10 @@ describe('AWB helper MCP injection', () => {
     // 根本不解析 —— 回连型注入必然失败, 模型看不到 submit_feedback。helper 必须
     // 和 beatrice_ssh 同形态: 节点上的 stdio bundle。
     expect(awbCcSource).toContain('BEATRICE_ISSUE_MCP_SERVER');
-    expect(awbCcSource).toContain('/opt/awb/cc-mgr/beatrice-helper.cjs');
+    // 路径字面量的事实源是 @cindy/maker-cc-manager(daemon 侧 withHelperCallbackEnv
+    // 按同一个字符串判定"是不是回连型调用",两处不能各写各的),awb-cc.ts 只导入
+    // 这个符号名、不再重复字面量 —— 断言跟着改成认符号名。
+    expect(awbCcSource).toContain('BEATRICE_HELPER_BUNDLE_PATH');
     expect(awbCcSource).toContain("type: 'stdio'");
     expect(awbCcSource).not.toContain('host.docker.internal');
     expect(awbCcSource).not.toContain('upsert_claude_mcp_server');

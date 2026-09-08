@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  BEATRICE_HELPER_BUNDLE_PATH,
+  BEATRICE_PROXY_BUNDLE_PATH,
   CALLBACK_MCP_SERVERS,
   CC_MGR_BUNDLE_VERSION,
   PROTOCOL_VERSION,
   METHODS,
   NOTIFICATIONS,
+  isProxyableMcpServerName,
+  isProxyBundleInvocation,
   isRpcMessage,
   isRpcRequest,
   isRpcResponse,
@@ -38,7 +42,7 @@ describe('protocol constants', () => {
    * 改完记得把这里的期望值也跟上(0.0.23 那次就漏了,红了一段时间没人管)。
    */
   it('bumps the daemon bundle when the wire contract changes', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.26');
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.27');
   });
 
   /**
@@ -85,6 +89,56 @@ describe('protocol constants', () => {
     expect(NOTIFICATIONS.QUERY_CONTEXT_USAGE).toBe('query/contextUsage');
     expect(NOTIFICATIONS.SESSION_CLOSED).toBe('session/closed');
     expect(NOTIFICATIONS.CLIENT_REPLACED).toBe('client/replaced');
+  });
+});
+
+describe('isProxyableMcpServerName', () => {
+  it('内置能力名与自定义 MCP id 形状都放行', () => {
+    for (const name of CALLBACK_MCP_SERVERS) {
+      expect(isProxyableMcpServerName(name)).toBe(true);
+    }
+    expect(isProxyableMcpServerName('blender')).toBe(true);
+    expect(isProxyableMcpServerName('my-cool_tool-2')).toBe(true);
+  });
+
+  it('拒绝空字符串、超长、非法字符', () => {
+    expect(isProxyableMcpServerName('')).toBe(false);
+    expect(isProxyableMcpServerName('a'.repeat(41))).toBe(false);
+    expect(isProxyableMcpServerName('Blender')).toBe(false); // 大写不合法
+    expect(isProxyableMcpServerName('blender mcp')).toBe(false); // 空格不合法
+    expect(isProxyableMcpServerName('../etc/passwd')).toBe(false);
+  });
+});
+
+describe('isProxyBundleInvocation', () => {
+  it('认代理 bundle(任意 --server 值)与 helper bundle', () => {
+    expect(
+      isProxyBundleInvocation({
+        command: 'node',
+        args: [BEATRICE_PROXY_BUNDLE_PATH, '--server', 'beatrice_browser'],
+      }),
+    ).toBe(true);
+    expect(
+      isProxyBundleInvocation({
+        command: 'node',
+        args: [BEATRICE_PROXY_BUNDLE_PATH, '--server', 'blender'],
+      }),
+    ).toBe(true);
+    expect(isProxyBundleInvocation({ command: 'node', args: [BEATRICE_HELPER_BUNDLE_PATH] })).toBe(
+      true,
+    );
+  });
+
+  it('不认 beatrice_ssh 或其它无关 stdio 配置', () => {
+    expect(
+      isProxyBundleInvocation({ command: 'node', args: ['/opt/awb/cc-mgr/beatrice-ssh.cjs'] }),
+    ).toBe(false);
+    expect(isProxyBundleInvocation({ type: 'http', url: 'https://example.com/mcp' })).toBe(false);
+    expect(isProxyBundleInvocation({ command: 'uvx', args: ['blender-mcp'] })).toBe(false);
+    expect(isProxyBundleInvocation(null)).toBe(false);
+    expect(isProxyBundleInvocation(undefined)).toBe(false);
+    expect(isProxyBundleInvocation({ command: 'node', args: [] })).toBe(false);
+    expect(isProxyBundleInvocation({ command: 'node' })).toBe(false);
   });
 });
 

@@ -22,10 +22,12 @@ import {
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
+  BEATRICE_HELPER_BUNDLE_PATH,
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
+  BEATRICE_PROXY_BUNDLE_PATH,
   BEATRICE_SCHEDULER_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
@@ -84,7 +86,6 @@ export const BEATRICE_SSH_NODE_BIN = 'node';
  * server 名从 @cindy/maker-cc-manager 取 —— daemon 按同一个常量给它注入回连坐标,
  * 两边必须同名。
  */
-export const BEATRICE_HELPER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-helper.cjs';
 export const BEATRICE_HELPER_NODE_BIN = 'node';
 
 /**
@@ -92,8 +93,14 @@ export const BEATRICE_HELPER_NODE_BIN = 'node';
  * —— 连工具面都不知道,tools/list 与 tools/call 原样转回桌面执行(浏览器、登录态、
  * 屏幕、鼠标都在用户那台电脑上)。同一份 bundle 按 `--server` 决定代理谁,
  * server 名与本机会话逐字相同,工具全名因此不变。
+ *
+ * 路径常量(BEATRICE_HELPER_BUNDLE_PATH / BEATRICE_PROXY_BUNDLE_PATH,从
+ * @cindy/maker-cc-manager 导入并在此重新导出给 codex-cc.ts 用)不在本文件定义
+ * —— daemon 侧的 withHelperCallbackEnv 按同一个路径判定"是不是回连型调用",
+ * 两处一旦漂了会导致该 bundle 拿不到回连坐标、静默 exit(1),所以唯一事实源在
+ * maker-cc-manager。
  */
-export const BEATRICE_PROXY_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs';
+export { BEATRICE_HELPER_BUNDLE_PATH, BEATRICE_PROXY_BUNDLE_PATH };
 export const BEATRICE_PROXY_NODE_BIN = 'node';
 
 /** 可透传回桌面的能力。加新能力时这里和协议的 CALLBACK_MCP_SERVERS 一起改。 */
