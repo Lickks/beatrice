@@ -2,86 +2,84 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import Any
 
 from awb_common.node_ops import NodeOperations
 from awb_common.store import Store
 
 
-class _FakeCursor:
-    """记录最后一次 execute 的 SQL 与参数，供断言检查。"""
-
-    def __init__(self, sink: dict[str, Any], rows: list[dict[str, Any]]) -> None:
-        self._sink = sink
+class _FakeResult:
+    def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
 
-    def __enter__(self) -> "_FakeCursor":
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        return None
-
-    def execute(self, query: str, args: tuple = ()) -> None:
-        self._sink["query"] = query
-        self._sink["args"] = args
-
-    def fetchall(self) -> list[dict[str, Any]]:
+    def all(self) -> list[Any]:
         return self._rows
 
-    def fetchone(self) -> dict[str, Any]:
-        return {"c": len(self._rows)}
 
+class _FakeSession:
+    """记录最后一次执行的语句，供断言检查。"""
 
-class _FakeConn:
-    def __init__(self, sink: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+    def __init__(self, sink: dict[str, Any], rows: list[Any]) -> None:
         self._sink = sink
         self._rows = rows
 
-    def __enter__(self) -> "_FakeConn":
-        return self
+    def execute(self, stmt: Any, params: Any = None) -> _FakeResult:
+        self._sink["stmt"] = stmt
+        return _FakeResult(self._rows)
 
-    def __exit__(self, *_: object) -> None:
-        return None
-
-    def cursor(self) -> _FakeCursor:
-        return _FakeCursor(self._sink, self._rows)
+    def scalar(self, stmt: Any) -> int:
+        self._sink["stmt"] = stmt
+        return len(self._rows)
 
 
-def _store(rows: list[dict[str, Any]] | None = None) -> tuple[Store, dict[str, Any]]:
-    """不连库的 Store：只替换 _conn，其余 SQL 拼接逻辑保持真实。"""
+def _store(rows: list[Any] | None = None) -> tuple[Store, dict[str, Any]]:
+    """不连库的 Store：只替换 _session，语句拼接逻辑保持真实。"""
     sink: dict[str, Any] = {}
     store = Store.__new__(Store)
-    store._conn = lambda: _FakeConn(sink, rows if rows is not None else [])  # type: ignore[method-assign]
+
+    @contextmanager
+    def fake_session():
+        yield _FakeSession(sink, rows if rows is not None else [])
+
+    store._session = fake_session  # type: ignore[method-assign]
     return store, sink
+
+
+def _sql(sink: dict[str, Any]) -> str:
+    """编译成带字面值的 SQL：分页参数直接读得出来。"""
+    return " ".join(
+        str(sink["stmt"].compile(compile_kwargs={"literal_binds": True})).split()
+    )
 
 
 def test_不传_limit_时不加_LIMIT_子句() -> None:
     store, sink = _store()
     store.list_sessions_all()
-    assert "LIMIT" not in sink["query"]
-    assert sink["args"] == ()
+    assert "LIMIT" not in _sql(sink)
 
 
-def test_传_limit_时拼上_LIMIT_OFFSET_且参数顺序正确() -> None:
+def test_传_limit_时拼上_LIMIT_OFFSET() -> None:
     store, sink = _store()
     store.list_sessions_all(limit=50, offset=100)
-    assert sink["query"].endswith("LIMIT %s OFFSET %s")
-    assert sink["args"] == (50, 100)
+    assert _sql(sink).endswith("LIMIT 50 OFFSET 100")
 
 
-def test_按账号过滤时_operator_参数排在分页参数之前() -> None:
+def test_按账号过滤和分页可以同时生效() -> None:
     store, sink = _store()
     store.list_sessions_all("alice", limit=20, offset=40)
-    # 顺序错了 SQL 会把 operator 名当成 LIMIT，必须是 (operator, limit, offset)
-    assert sink["args"] == ("alice", 20, 40)
-    assert sink["query"].index("WHERE o.name") < sink["query"].index("LIMIT")
+    sql = _sql(sink)
+    assert "operators.name = 'alice'" in sql
+    assert sql.index("operators.name") < sql.index("LIMIT")
+    assert sql.endswith("LIMIT 20 OFFSET 40")
 
 
 def test_count_不带分页参数() -> None:
-    store, sink = _store([{"id": "a"}, {"id": "b"}])
+    store, sink = _store([("a",), ("b",)])
     assert store.count_sessions_all("alice") == 2
-    assert "LIMIT" not in sink["query"]
-    assert sink["args"] == ("alice",)
+    sql = _sql(sink)
+    assert "LIMIT" not in sql
+    assert "operators.name = 'alice'" in sql
 
 
 class _RecordingStore:

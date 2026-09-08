@@ -7,6 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from sqlalchemy import text
+
 _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
@@ -99,13 +101,13 @@ def test_record_usage_writes_actual_engine_on_fallback_session() -> None:
     # turns 自己也要带 engine：管理端拆 token 归属不该被迫 join sessions 或解析 note。
     assert default_row["engine"] == "claude"
     assert codex_row["engine"] == "codex"
-    with store._conn() as conn:  # noqa: SLF001 — 直接读列，验的就是落库形态
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, engine FROM turns WHERE id IN (%s, %s)",
-                (default_row["turn_id"], codex_row["turn_id"]),
-            )
-            by_id = {r["id"]: r["engine"] for r in cur.fetchall()}
+    with store._session() as s:  # noqa: SLF001 — 直接读列，验的就是落库形态
+        by_id = dict(
+            s.execute(
+                text("SELECT id, engine FROM turns WHERE id IN (:a, :b)"),
+                {"a": default_row["turn_id"], "b": codex_row["turn_id"]},
+            ).all()
+        )
     assert by_id[default_row["turn_id"]] == "claude"
     assert by_id[codex_row["turn_id"]] == "codex"
 

@@ -66,9 +66,8 @@ _store: Any = None
 _settings: Any = None
 
 # Per-key TTL cache for DB reads. model_list / agent_capabilities call
-# _read() (via model_overrides / engine_auth.get_mode) many times per RPC and
-# each miss pays a fresh MySQL connection (store._conn() is pool-less) — that
-# was a ~0.8s fixed cost on every session open. The cache is invalidated on
+# _read() (via model_overrides / engine_auth.get_mode) many times per RPC, and
+# every miss is a round trip to MySQL. The cache is invalidated on
 # _write/_delete, so admin changes apply immediately; a 30s TTL also covers
 # out-of-band DB edits.
 _READ_CACHE_TTL_SEC = 30.0

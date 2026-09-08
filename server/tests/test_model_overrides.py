@@ -632,9 +632,9 @@ def test_default_model_group_catches_ungrouped(monkeypatch) -> None:
 
 
 def _mem_store():
-    from awb_cp.control_store import InMemoryControlStore
+    from test_control_plane import sqlite_control_store
 
-    store = InMemoryControlStore()
+    store = sqlite_control_store()
     store.sync_models([{"id": "gw-opus", "name": "GW Opus"}], origin="gateway")
     return store
 
@@ -694,17 +694,16 @@ def test_probe_never_clobbers_attributes_or_drops_rows() -> None:
 
 def test_legacy_override_import_is_idempotent() -> None:
     """v4→v5 搬迁：从 runtime.config 读旧 JSON 补进表，重复跑不覆盖已有值。"""
-    from awb_cp.control_store import ControlStore, InMemoryControlStore
+    from test_control_plane import sqlite_control_store
 
-    store = InMemoryControlStore()
+    store = sqlite_control_store()
     store.sync_models([{"id": "gw-opus"}], origin="gateway")
     store.set_platform_setting("runtime.config", {"settings": {"model_overrides": {
         "gw-opus": {"display_name": "旧名", "context_window": 200_000},
         "hand-added": {"context_window": 128_000, "oneshot": True},
     }}})
 
-    # 搬迁逻辑只依赖 Protocol 上的几个方法，在内存实现上照跑。
-    ControlStore._import_legacy_model_overrides(store)
+    store._import_legacy_model_overrides()
     assert store.model_override_map() == {
         "gw-opus": {"display_name": "旧名", "context_window": 200_000},
         "hand-added": {"context_window": 128_000, "oneshot": True},
@@ -717,5 +716,5 @@ def test_legacy_override_import_is_idempotent() -> None:
 
     # 再跑一次不覆盖：先改掉一个值，搬迁不应把它改回去
     store.set_model_attributes("gw-opus", display_name_override="新名")
-    ControlStore._import_legacy_model_overrides(store)
+    store._import_legacy_model_overrides()
     assert store.model_override_map()["gw-opus"]["display_name"] == "新名"

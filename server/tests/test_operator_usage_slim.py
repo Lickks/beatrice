@@ -1,7 +1,7 @@
 """operator_usage 的 slim 口径：桌面用量页只要它真正渲染的四组序列。
 
 slim 存在的理由是省查询，所以这里盯的就是「跑了几条 SQL、跑在多长的窗口上」，
-外加管理端口径不能被顺手削掉。不连真库，用假游标把执行过的 SQL 记下来。
+外加管理端口径不能被顺手削掉。不连真库，用假 Session 把执行过的 SQL 记下来。
 """
 
 from contextlib import contextmanager
@@ -12,32 +12,24 @@ import pytest
 from awb_common.store import Store
 
 
-class _FakeCursor:
-    def __init__(self, log: list[tuple[str, tuple]]):
-        self._log = log
-
-    def __enter__(self):
+class _FakeResult:
+    def mappings(self):
         return self
 
-    def __exit__(self, *exc):
-        return False
-
-    def execute(self, sql, args=()):
-        self._log.append((" ".join(sql.split()), args))
-
-    def fetchone(self):
-        return {}
-
-    def fetchall(self):
+    def all(self):
         return []
 
+    def first(self):
+        return None
 
-class _FakeConn:
-    def __init__(self, log):
+
+class _FakeSession:
+    def __init__(self, log: list[tuple[str, dict]]):
         self._log = log
 
-    def cursor(self):
-        return _FakeCursor(self._log)
+    def execute(self, stmt, params=None):
+        self._log.append((" ".join(str(stmt).split()), params or {}))
+        return _FakeResult()
 
 
 class _Op:
@@ -46,14 +38,14 @@ class _Op:
 
 
 def _run(*, slim: bool, days: int = 280):
-    log: list[tuple[str, tuple]] = []
+    log: list[tuple[str, dict]] = []
     store = Store.__new__(Store)
 
     @contextmanager
-    def _conn():
-        yield _FakeConn(log)
+    def _session():
+        yield _FakeSession(log)
 
-    store._conn = _conn  # type: ignore[method-assign]
+    store._session = _session  # type: ignore[method-assign]
     store.get_operator_by_name = lambda name: _Op()  # type: ignore[method-assign]
     data = store.operator_usage("tester", days=days, slim=slim)
     assert data is not None
@@ -97,8 +89,8 @@ def test_slim_把按天乘模型收到三十天_按天汇总仍是整段():
     def span(since: str) -> int:
         return (datetime.now().astimezone() - datetime.fromisoformat(since)).days
 
-    assert span(by_day[1]) == 280
-    assert span(by_model[1]) == 30
+    assert span(by_day["since"]) == 280
+    assert span(by_model["since"]) == 30
 
 
 def test_全量口径下按天乘模型不收窄():
@@ -106,7 +98,7 @@ def test_全量口径下按天乘模型不收窄():
     by_model = next(
         a for sql, a in log if "COALESCE(NULLIF(model" in sql and "LEFT(created_at, 10)" in sql
     )
-    assert (datetime.now().astimezone() - datetime.fromisoformat(by_model[1])).days == 280
+    assert (datetime.now().astimezone() - datetime.fromisoformat(by_model["since"])).days == 280
 
 
 def test_slim_载荷只有四组序列_全量载荷带齐管理端字段():

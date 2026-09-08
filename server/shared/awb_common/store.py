@@ -1,3 +1,9 @@
+"""执行节点的元数据库：表模型 + Store。
+
+节点库和控制面库是两套东西——``schema_meta`` / ``platform_settings`` 在两边是名字
+相同、结构不同的表，所以节点有自己的 :class:`NodeBase`，不和控制面共用模型类。
+"""
+
 from __future__ import annotations
 
 import json
@@ -9,10 +15,30 @@ from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
-import pymysql
-from pymysql.err import IntegrityError
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Double,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    delete,
+    distinct,
+    func,
+    inspect,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session as SASession, mapped_column
+from sqlalchemy.schema import AddConstraint, CreateIndex, CreateTable
 
-from awb_common.db import MysqlConfig, ensure_database
+from awb_common.db import MysqlConfig, ensure_database, make_engine, make_sessionmaker, upsert
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 
 # Product timezone for admin/ops display (China).
@@ -60,12 +86,10 @@ def usage_note(
 #: 进来；MySQL LIKE 只有 ``%`` 和 ``_`` 是通配符，这段模式里都没有。
 USER_TURN_NOTE_LIKE = f"%source={USER_TURN_SOURCE}]%"
 
-#: 拼进 WHERE 的片段（含前导 AND）。模式来自模块常量，不含外部输入。
-#:
-#: ``%`` 必须写成 ``%%``：pymysql 带参数执行时先做一次 Python ``%`` 格式化，裸 ``%s``
-#: 会被当成占位符吃掉一个参数。**只能拼进带参数的查询**，无参数查询里 ``%%`` 不会被
-#: 还原。
-_USER_TURNS_ONLY = " AND note LIKE '" + USER_TURN_NOTE_LIKE.replace("%", "%%") + "'"
+#: 拼进 :func:`sqlalchemy.text` 的 WHERE 片段（含前导 AND）。模式来自模块常量，
+#: 不含外部输入。``%`` 按字面写一遍就好：SQLAlchemy 编译 ``text()`` 时会按方言自己
+#: 处理 DBAPI 的百分号转义。
+_USER_TURNS_ONLY = " AND note LIKE '" + USER_TURN_NOTE_LIKE + "'"
 
 
 def _now() -> str:
@@ -151,6 +175,163 @@ class AuthContext:
     operator: Operator | None = None
 
 
+# --- 表模型 ---
+
+_MYSQL_TABLE_ARGS = {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"}
+
+
+class NodeBase(DeclarativeBase):
+    """执行节点库的 MetaData。控制面有自己的一份，两边不共用模型类。"""
+
+
+class SchemaMetaRow(NodeBase):
+    __tablename__ = "schema_meta"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    component: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class OperatorRow(NodeBase):
+    __tablename__ = "operators"
+    __table_args__ = (UniqueConstraint("name", name="uq_operators_name"), _MYSQL_TABLE_ARGS)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    personal_root: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    unix_user: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    unix_uid: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    unix_gid: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    home_dir: Mapped[str | None] = mapped_column(Text, nullable=True)
+    credential_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="inherit"
+    )
+    lifecycle: Mapped[str] = mapped_column(String(32), nullable=False, server_default="active")
+    created_unix: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    workspace_quota_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    token_quota_5h: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # 建表里有、:class:`Operator` 里没有：只给运维看「这行什么时候被改过」。
+    updated_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class WorkspaceRow(NodeBase):
+    __tablename__ = "workspaces"
+    __table_args__ = (
+        UniqueConstraint("operator_id", "name", name="uq_ws_op_name"),
+        _MYSQL_TABLE_ARGS,
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("operators.id", name="fk_ws_op"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class SessionRow(NodeBase):
+    __tablename__ = "sessions"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("operators.id", name="fk_sess_op"), nullable=False
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("workspaces.id", name="fk_sess_ws"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(512), nullable=False, server_default="")
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="claude")
+    resume_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="idle")
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class TurnRow(NodeBase):
+    __tablename__ = "turns"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("sessions.id", name="fk_turn_sess"), nullable=False
+    )
+    operator_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("operators.id", name="fk_turn_op"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cache_read_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cache_creation_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # DOUBLE 不能写成 Float——MySQL 上 Float 渲染成 FLOAT，单精度存不下分币级的成本。
+    total_cost_usd: Mapped[float | None] = mapped_column(Double, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # 一轮里每个模型一行，同轮共用这个值；NULL 的老行按行本身算一轮。
+    turn_group: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="claude")
+
+
+class ComplianceHitRow(NodeBase):
+    __tablename__ = "compliance_hits"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class PlatformSettingRow(NodeBase):
+    __tablename__ = "platform_settings"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    setting_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    value_json: Mapped[str] = mapped_column(
+        Text().with_variant(MEDIUMTEXT, "mysql"), nullable=False
+    )
+    updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+#: 索引按这个顺序建，别改顺序。MySQL 把索引顺序写进表定义，DDL 比对逐字节；而
+#: ``create_all`` 迭代的 ``Table.indexes`` 是 set，同一份模型两次运行给出的
+#: ``CREATE INDEX`` 顺序都可能不一样。
+NODE_INDEXES = (
+    Index("idx_ws_op", WorkspaceRow.operator_id),
+    Index("idx_sess_op", SessionRow.operator_id),
+    Index("idx_sess_ws", SessionRow.workspace_id),
+    Index("idx_turn_sess", TurnRow.session_id),
+    Index("idx_turn_op", TurnRow.operator_id),
+    Index("idx_turn_op_created", TurnRow.operator_id, TurnRow.created_at),
+    Index("idx_ch_op_created", ComplianceHitRow.operator_id, ComplianceHitRow.created_at),
+)
+
+# 建表不走 create_all，所以漏进这个元组的索引根本不会被建出来，而且不会报错——
+# 只会在某天有人抱怨查询变慢时才被发现。开进程时就当场炸掉。
+assert {i.name for t in NodeBase.metadata.tables.values() for i in t.indexes} == {
+    i.name for i in NODE_INDEXES
+}, "NODE_INDEXES 和模型上声明的索引对不上"
+
+
+def _row_dict(row: Any) -> dict[str, Any]:
+    """ORM 行 → 普通 dict。模型实例不出方法边界，返回值一律是 dict/dataclass。"""
+    return {c.name: getattr(row, c.name) for c in row.__table__.columns}
+
+
 class Store:
     """MySQL-backed metadata store. File trees live under operators_root."""
 
@@ -160,6 +341,8 @@ class Store:
         self.operators_root.mkdir(parents=True, exist_ok=True)
         if self.mysql.create_database:
             self._ensure_database()
+        self.engine = make_engine(self.mysql)
+        self._sessionmaker = make_sessionmaker(self.engine)
         self._init_schema()
 
     def _ensure_database(self) -> None:
@@ -167,128 +350,29 @@ class Store:
         ensure_database(self.mysql, retries=30)
 
     @contextmanager
-    def _conn(self) -> Iterator[pymysql.Connection]:
-        conn = pymysql.connect(**self.mysql.connect_kwargs())
-        try:
-            yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+    def _session(self) -> Iterator[SASession]:
+        """每次调用现建一个 Session，绝不挂到实例上。
+
+        Store 是进程内单例，同步路由跑在线程池里，一个 Session 被多个线程共用会
+        静默串数据。
+        """
+        with self._sessionmaker() as s:
+            try:
+                yield s
+                s.commit()
+            except Exception:
+                s.rollback()
+                raise
+
+    def _columns(self, table: str) -> set[str]:
+        return {c["name"] for c in inspect(self.engine).get_columns(table)}
+
+    def _indexes(self, table: str) -> set[str]:
+        return {str(i.get("name") or "") for i in inspect(self.engine).get_indexes(table)}
 
     def _init_schema(self) -> None:
         self._drop_legacy_auth_tables()
-        ddl = [
-            """
-            CREATE TABLE IF NOT EXISTS schema_meta (
-                component VARCHAR(64) PRIMARY KEY,
-                version INT NOT NULL,
-                updated_at VARCHAR(32) NOT NULL
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS operators (
-                id VARCHAR(64) PRIMARY KEY,
-                name VARCHAR(128) NOT NULL,
-                display_name VARCHAR(256) NOT NULL,
-                personal_root TEXT NOT NULL,
-                created_at VARCHAR(32) NOT NULL,
-                active TINYINT(1) NOT NULL DEFAULT 1,
-                unix_user VARCHAR(128) NULL,
-                unix_uid BIGINT NULL,
-                unix_gid BIGINT NULL,
-                home_dir TEXT NULL,
-                credential_mode VARCHAR(32) NOT NULL DEFAULT 'inherit',
-                lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',
-                created_unix TINYINT(1) NOT NULL DEFAULT 0,
-                workspace_quota_bytes BIGINT NULL,
-                token_quota_5h BIGINT NULL,
-                updated_at VARCHAR(32) NULL,
-                model_group_id VARCHAR(64) NULL,
-                UNIQUE KEY uq_operators_name (name)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS workspaces (
-                id VARCHAR(64) PRIMARY KEY,
-                operator_id VARCHAR(64) NOT NULL,
-                name VARCHAR(128) NOT NULL,
-                path TEXT NOT NULL,
-                created_at VARCHAR(32) NOT NULL,
-                UNIQUE KEY uq_ws_op_name (operator_id, name),
-                KEY idx_ws_op (operator_id),
-                CONSTRAINT fk_ws_op FOREIGN KEY (operator_id) REFERENCES operators(id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS sessions (
-                id VARCHAR(64) PRIMARY KEY,
-                operator_id VARCHAR(64) NOT NULL,
-                workspace_id VARCHAR(64) NOT NULL,
-                title VARCHAR(512) NOT NULL DEFAULT '',
-                engine VARCHAR(64) NOT NULL DEFAULT 'claude',
-                resume_id VARCHAR(256) NULL,
-                status VARCHAR(32) NOT NULL DEFAULT 'idle',
-                created_at VARCHAR(32) NOT NULL,
-                updated_at VARCHAR(32) NOT NULL,
-                KEY idx_sess_op (operator_id),
-                KEY idx_sess_ws (workspace_id),
-                CONSTRAINT fk_sess_op FOREIGN KEY (operator_id) REFERENCES operators(id),
-                CONSTRAINT fk_sess_ws FOREIGN KEY (workspace_id) REFERENCES workspaces(id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS turns (
-                id VARCHAR(64) PRIMARY KEY,
-                session_id VARCHAR(64) NOT NULL,
-                operator_id VARCHAR(64) NOT NULL,
-                status VARCHAR(32) NOT NULL,
-                note TEXT NULL,
-                created_at VARCHAR(32) NOT NULL,
-                finished_at VARCHAR(32) NULL,
-                input_tokens BIGINT NULL,
-                output_tokens BIGINT NULL,
-                cache_read_tokens BIGINT NULL,
-                cache_creation_tokens BIGINT NULL,
-                total_cost_usd DOUBLE NULL,
-                model VARCHAR(128) NULL,
-                turn_group VARCHAR(64) NULL,
-                engine VARCHAR(64) NOT NULL DEFAULT 'claude',
-                KEY idx_turn_sess (session_id),
-                KEY idx_turn_op (operator_id),
-                KEY idx_turn_op_created (operator_id, created_at),
-                CONSTRAINT fk_turn_sess FOREIGN KEY (session_id) REFERENCES sessions(id),
-                CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS compliance_hits (
-                id VARCHAR(64) PRIMARY KEY,
-                operator_id VARCHAR(64) NOT NULL,
-                session_id VARCHAR(64) NOT NULL,
-                engine VARCHAR(64) NOT NULL DEFAULT '',
-                category VARCHAR(64) NOT NULL,
-                explanation TEXT NULL,
-                model VARCHAR(128) NULL,
-                created_at VARCHAR(32) NOT NULL,
-                KEY idx_ch_op_created (operator_id, created_at)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS platform_settings (
-                setting_key VARCHAR(128) PRIMARY KEY,
-                value_json MEDIUMTEXT NOT NULL,
-                updated_at VARCHAR(32) NOT NULL,
-                updated_by VARCHAR(128) NULL
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-        ]
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                for stmt in ddl:
-                    cur.execute(stmt)
+        self._create_tables()
         self._drop_approvals_table()
         self._migrate_turns_usage_columns()
         self._migrate_turns_text_columns()
@@ -298,26 +382,47 @@ class Store:
         self._drop_operator_control_plane_columns()
         self._stamp_schema_version()
 
+    def _create_tables(self) -> None:
+        """建表。索引在建表之后、外键之前发，顺序按 :data:`NODE_INDEXES`。
+
+        外键必须挂在索引之后：InnoDB 在 ADD CONSTRAINT 时找不到可用索引，会自己补一个
+        以约束名命名的冗余索引，表定义就和现有库对不上了。
+        """
+        existing = set(inspect(self.engine).get_table_names())
+        with self.engine.begin() as conn:
+            for table in NodeBase.metadata.sorted_tables:
+                if table.name in existing:
+                    continue
+                conn.execute(CreateTable(table, include_foreign_key_constraints=[]))
+                for index in NODE_INDEXES:
+                    if index.table is table:
+                        conn.execute(CreateIndex(index))
+                for fkc in sorted(table.foreign_key_constraints, key=lambda c: c.name or ""):
+                    conn.execute(AddConstraint(fkc))
+
     def _stamp_schema_version(self) -> None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO schema_meta(component, version, updated_at) VALUES(%s,%s,%s) "
-                    "ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at)",
-                    ("execution-node", SCHEMA_VERSION, _now()),
-                )
+        with self._session() as s:
+            upsert(
+                s,
+                SchemaMetaRow,
+                [
+                    {
+                        "component": "execution-node",
+                        "version": SCHEMA_VERSION,
+                        "updated_at": _now(),
+                    }
+                ],
+                ("version", "updated_at"),
+            )
 
     def ping(self) -> bool:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                row = cur.fetchone()
+        with self._session() as s:
+            row = s.execute(text("SELECT 1")).scalar()
         return bool(row)
 
     def _drop_approvals_table(self) -> None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("DROP TABLE IF EXISTS approvals")
+        with self._session() as s:
+            s.execute(text("DROP TABLE IF EXISTS approvals"))
 
     def _migrate_turns_text_columns(self) -> None:
         """turns 只记用量，不落对话正文。
@@ -325,37 +430,23 @@ class Store:
         老库里 input_text 存的是 `[usage_report source=…]` 备注、output_text 恒为
         空串、error 恒 NULL，改名并删掉后两列。
         """
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'turns'",
-                    (self.mysql.database,),
-                )
-                existing = {r["COLUMN_NAME"] for r in cur.fetchall()}
-                if "input_text" in existing and "note" not in existing:
-                    cur.execute("ALTER TABLE turns CHANGE COLUMN input_text note TEXT NULL")
-                elif "input_text" in existing:
-                    cur.execute("ALTER TABLE turns DROP COLUMN input_text")
-                for column in ("output_text", "error"):
-                    if column in existing:
-                        cur.execute(f"ALTER TABLE turns DROP COLUMN {column}")
+        existing = self._columns("turns")
+        with self._session() as s:
+            if "input_text" in existing and "note" not in existing:
+                s.execute(text("ALTER TABLE turns CHANGE COLUMN input_text note TEXT NULL"))
+            elif "input_text" in existing:
+                s.execute(text("ALTER TABLE turns DROP COLUMN input_text"))
+            for column in ("output_text", "error"):
+                if column in existing:
+                    s.execute(text(f"ALTER TABLE turns DROP COLUMN {column}"))
 
     def _migrate_workspace_quota_column(self) -> None:
         """Add per-operator quota override columns on DBs created before quotas."""
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                for column in ("workspace_quota_bytes", "token_quota_5h"):
-                    cur.execute(
-                        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                        "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
-                        "AND COLUMN_NAME = %s",
-                        (self.mysql.database, column),
-                    )
-                    if not cur.fetchone():
-                        cur.execute(
-                            f"ALTER TABLE operators ADD COLUMN {column} BIGINT NULL"
-                        )
+        existing = self._columns("operators")
+        with self._session() as s:
+            for column in ("workspace_quota_bytes", "token_quota_5h"):
+                if column not in existing:
+                    s.execute(text(f"ALTER TABLE operators ADD COLUMN {column} BIGINT NULL"))
 
     def _migrate_compliance_engine_column(self) -> None:
         """给 compliance_hits 补 engine 列。
@@ -368,44 +459,33 @@ class Store:
         老行没有引擎信息，留空串（不是 ``claude``）——1.1.0 起这张表就同时收
         两种来源，把历史行一律记成 claude 是编数据。
         """
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'compliance_hits' "
-                    "AND COLUMN_NAME = 'engine'",
-                    (self.mysql.database,),
+        if "engine" in self._columns("compliance_hits"):
+            return
+        with self._session() as s:
+            s.execute(
+                text(
+                    "ALTER TABLE compliance_hits "
+                    "ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT '' AFTER session_id"
                 )
-                if not cur.fetchone():
-                    cur.execute(
-                        "ALTER TABLE compliance_hits "
-                        "ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT '' AFTER session_id"
-                    )
+            )
 
     def _drop_operator_control_plane_columns(self) -> None:
         """Remove account and mode fields that belong to the Control Plane."""
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators'",
-                    (self.mysql.database,),
-                )
-                existing = {row["COLUMN_NAME"] for row in cur.fetchall()}
-                for column in ("password_hash", "isolation_mode"):
-                    if column in existing:
-                        cur.execute(f"ALTER TABLE operators DROP COLUMN {column}")
+        existing = self._columns("operators")
+        with self._session() as s:
+            for column in ("password_hash", "isolation_mode"):
+                if column in existing:
+                    s.execute(text(f"ALTER TABLE operators DROP COLUMN {column}"))
 
     def _drop_legacy_auth_tables(self) -> None:
         """Physically remove legacy connection-pack secrets before schema migration."""
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SET FOREIGN_KEY_CHECKS=0")
-                try:
-                    cur.execute("DROP TABLE IF EXISTS claims")
-                    cur.execute("DROP TABLE IF EXISTS tokens")
-                finally:
-                    cur.execute("SET FOREIGN_KEY_CHECKS=1")
+        with self._session() as s:
+            s.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+            try:
+                s.execute(text("DROP TABLE IF EXISTS claims"))
+                s.execute(text("DROP TABLE IF EXISTS tokens"))
+            finally:
+                s.execute(text("SET FOREIGN_KEY_CHECKS=1"))
 
     def _migrate_turns_usage_columns(self) -> None:
         """Add usage columns on existing DBs created before usage tracking."""
@@ -422,30 +502,20 @@ class Store:
             # sessions 或去解析 note 文本。老行没有引擎信息，按 claude 记。
             "engine": "VARCHAR(64) NOT NULL DEFAULT 'claude'",
         }
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'turns'",
-                    (self.mysql.database,),
-                )
-                existing = {r["COLUMN_NAME"] for r in cur.fetchall()}
-                for name, decl in cols.items():
-                    if name not in existing:
-                        cur.execute(f"ALTER TABLE turns ADD COLUMN {name} {decl}")
-                # index for per-operator day aggregates (ignore if exists)
-                cur.execute(
-                    "SELECT INDEX_NAME FROM information_schema.STATISTICS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'turns' AND INDEX_NAME = 'idx_turn_op_created'",
-                    (self.mysql.database,),
-                )
-                if not cur.fetchone():
-                    try:
-                        cur.execute(
-                            "CREATE INDEX idx_turn_op_created ON turns (operator_id, created_at)"
-                        )
-                    except Exception:
-                        pass
+        existing = self._columns("turns")
+        with self._session() as s:
+            for name, decl in cols.items():
+                if name not in existing:
+                    s.execute(text(f"ALTER TABLE turns ADD COLUMN {name} {decl}"))
+        # index for per-operator day aggregates (ignore if exists)
+        if "idx_turn_op_created" not in self._indexes("turns"):
+            try:
+                with self._session() as s:
+                    s.execute(
+                        text("CREATE INDEX idx_turn_op_created ON turns (operator_id, created_at)")
+                    )
+            except Exception:
+                pass
 
     def _migrate_operator_isolation_columns(self) -> None:
         """Add isolation/lifecycle columns on DBs created before OS isolation."""
@@ -460,17 +530,11 @@ class Store:
             "updated_at": "VARCHAR(32) NULL",
             "model_group_id": "VARCHAR(64) NULL",
         }
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators'",
-                    (self.mysql.database,),
-                )
-                existing = {r["COLUMN_NAME"] for r in cur.fetchall()}
-                for name, decl in cols.items():
-                    if name not in existing:
-                        cur.execute(f"ALTER TABLE operators ADD COLUMN {name} {decl}")
+        existing = self._columns("operators")
+        with self._session() as s:
+            for name, decl in cols.items():
+                if name not in existing:
+                    s.execute(text(f"ALTER TABLE operators ADD COLUMN {name} {decl}"))
         self._migrate_operator_unix_uid_unique()
 
     def _migrate_operator_unix_uid_unique(self) -> None:
@@ -480,28 +544,24 @@ class Store:
         rows that cleared the binding do not collide. Duplicate non-NULL values
         (legacy collisions) skip the index until repaired.
         """
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT INDEX_NAME FROM information_schema.STATISTICS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
-                    "AND INDEX_NAME = 'uq_operators_unix_uid'",
-                    (self.mysql.database,),
+        if "uq_operators_unix_uid" in self._indexes("operators"):
+            return
+        with self._session() as s:
+            dupes = s.execute(
+                select(OperatorRow.unix_uid)
+                .where(OperatorRow.unix_uid.is_not(None))
+                .group_by(OperatorRow.unix_uid)
+                .having(func.count() > 1)
+            ).first()
+        if dupes:
+            return
+        try:
+            with self._session() as s:
+                s.execute(
+                    text("CREATE UNIQUE INDEX uq_operators_unix_uid ON operators (unix_uid)")
                 )
-                if cur.fetchone():
-                    return
-                cur.execute(
-                    "SELECT unix_uid, COUNT(*) AS n FROM operators "
-                    "WHERE unix_uid IS NOT NULL GROUP BY unix_uid HAVING n > 1"
-                )
-                if cur.fetchall():
-                    return
-                try:
-                    cur.execute(
-                        "CREATE UNIQUE INDEX uq_operators_unix_uid ON operators (unix_uid)"
-                    )
-                except Exception:
-                    pass
+        except Exception:
+            pass
 
     def ensure_unix_uid_unique_index(self) -> None:
         """Retry unique-index creation after collisions have been repaired."""
@@ -509,45 +569,29 @@ class Store:
 
     def drop_unix_uid_unique_index(self) -> None:
         """Test helper: allow inserting a legacy colliding unix_uid."""
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                try:
-                    cur.execute("DROP INDEX uq_operators_unix_uid ON operators")
-                except Exception:
-                    pass
+        try:
+            with self._session() as s:
+                s.execute(text("DROP INDEX uq_operators_unix_uid ON operators"))
+        except Exception:
+            pass
 
     def used_unix_uids(self, *, exclude_operator_id: str | None = None) -> set[int]:
         """UIDs already bound in the operators table (any lifecycle, non-NULL)."""
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                if exclude_operator_id:
-                    cur.execute(
-                        "SELECT unix_uid FROM operators "
-                        "WHERE unix_uid IS NOT NULL AND id <> %s",
-                        (exclude_operator_id,),
-                    )
-                else:
-                    cur.execute(
-                        "SELECT unix_uid FROM operators WHERE unix_uid IS NOT NULL"
-                    )
-                rows = cur.fetchall()
-        out: set[int] = set()
-        for row in rows:
-            uid = row.get("unix_uid") if isinstance(row, dict) else row[0]
-            if uid is None:
-                continue
-            out.add(int(uid))
-        return out
+        stmt = select(OperatorRow.unix_uid).where(OperatorRow.unix_uid.is_not(None))
+        if exclude_operator_id:
+            stmt = stmt.where(OperatorRow.id != exclude_operator_id)
+        with self._session() as s:
+            uids = s.scalars(stmt).all()
+        return {int(uid) for uid in uids if uid is not None}
 
     def find_operators_by_unix_uid(self, uid: int) -> list[Operator]:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT * FROM operators WHERE unix_uid = %s ORDER BY created_at, name",
-                    (int(uid),),
-                )
-                rows = cur.fetchall()
-        return [self._row_operator(row) for row in rows]
+        with self._session() as s:
+            rows = s.scalars(
+                select(OperatorRow)
+                .where(OperatorRow.unix_uid == int(uid))
+                .order_by(OperatorRow.created_at, OperatorRow.name)
+            ).all()
+            return [self._row_operator(row) for row in rows]
 
     # --- operators ---
 
@@ -580,32 +624,29 @@ class Store:
         (root / "workspaces").mkdir(exist_ok=True)
         dn = name
         created = _now()
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                try:
-                    cur.execute(
-                        "INSERT INTO operators(id, name, display_name, personal_root, created_at, "
-                        "active, unix_user, unix_uid, unix_gid, home_dir, "
-                        "credential_mode, lifecycle, created_unix, workspace_quota_bytes) "
-                        "VALUES(%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (
-                            op_id,
-                            name,
-                            dn,
-                            str(root),
-                            created,
-                            unix_user,
-                            unix_uid,
-                            unix_gid,
-                            home_dir,
-                            credential_mode,
-                            lifecycle,
-                            1 if created_unix else 0,
-                            workspace_quota_bytes,
-                        ),
-                    )
-                except IntegrityError as e:
-                    raise ValueError(f"operator already exists: {name}") from e
+        with self._session() as s:
+            s.add(
+                OperatorRow(
+                    id=op_id,
+                    name=name,
+                    display_name=dn,
+                    personal_root=str(root),
+                    created_at=created,
+                    active=True,
+                    unix_user=unix_user,
+                    unix_uid=unix_uid,
+                    unix_gid=unix_gid,
+                    home_dir=home_dir,
+                    credential_mode=credential_mode,
+                    lifecycle=lifecycle,
+                    created_unix=bool(created_unix),
+                    workspace_quota_bytes=workspace_quota_bytes,
+                )
+            )
+            try:
+                s.flush()
+            except IntegrityError as e:
+                raise ValueError(f"operator already exists: {name}") from e
         return Operator(
             op_id,
             name,
@@ -624,25 +665,19 @@ class Store:
         )
 
     def get_operator_by_name(self, name: str) -> Operator | None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT * FROM operators WHERE name = %s", (name,))
-                row = cur.fetchone()
-        return self._row_operator(row) if row else None
+        with self._session() as s:
+            row = s.scalars(select(OperatorRow).where(OperatorRow.name == name)).first()
+            return self._row_operator(row) if row else None
 
     def get_operator(self, op_id: str) -> Operator | None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT * FROM operators WHERE id = %s", (op_id,))
-                row = cur.fetchone()
-        return self._row_operator(row) if row else None
+        with self._session() as s:
+            row = s.get(OperatorRow, op_id)
+            return self._row_operator(row) if row else None
 
     def list_operators(self) -> list[Operator]:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT * FROM operators ORDER BY name")
-                rows = cur.fetchall()
-        return [self._row_operator(r) for r in rows]
+        with self._session() as s:
+            rows = s.scalars(select(OperatorRow).order_by(OperatorRow.name)).all()
+            return [self._row_operator(r) for r in rows]
 
     def update_operator(
         self,
@@ -655,33 +690,20 @@ class Store:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        sets: list[str] = []
-        vals: list[Any] = []
+        fields: dict[str, Any] = {}
         if display_name is not None:
-            sets.append("display_name = %s")
-            vals.append(display_name)
+            fields["display_name"] = display_name
         if workspace_quota_bytes is not UNCHANGED:
-            if workspace_quota_bytes is None:
-                quota: int | None = None
-            else:
-                quota = int(workspace_quota_bytes)
-            sets.append("workspace_quota_bytes = %s")
-            vals.append(quota)
+            fields["workspace_quota_bytes"] = (
+                None if workspace_quota_bytes is None else int(workspace_quota_bytes)
+            )
         if token_quota_5h is not UNCHANGED:
-            tokens = None if token_quota_5h is None else int(token_quota_5h)
-            sets.append("token_quota_5h = %s")
-            vals.append(tokens)
-        if not sets:
+            fields["token_quota_5h"] = None if token_quota_5h is None else int(token_quota_5h)
+        if not fields:
             return op
-        sets.append("updated_at = %s")
-        vals.append(_now())
-        vals.append(op.id)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    f"UPDATE operators SET {', '.join(sets)} WHERE id = %s",
-                    tuple(vals),
-                )
+        fields["updated_at"] = _now()
+        with self._session() as s:
+            s.execute(update(OperatorRow).where(OperatorRow.id == op.id).values(**fields))
         return self.get_operator(op.id)
 
     def set_operator_model_group(self, name_or_id: str, group_id: str | None) -> Operator | None:
@@ -689,24 +711,22 @@ class Store:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE operators SET model_group_id = %s, updated_at = %s WHERE id = %s",
-                    (group_id or None, _now(), op.id),
-                )
+        with self._session() as s:
+            s.execute(
+                update(OperatorRow)
+                .where(OperatorRow.id == op.id)
+                .values(model_group_id=group_id or None, updated_at=_now())
+            )
         return self.get_operator(op.id)
 
     def set_operator_active(self, name_or_id: str, active: bool) -> Operator | None:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE operators SET active = %s WHERE id = %s",
-                    (1 if active else 0, op.id),
-                )
+        with self._session() as s:
+            s.execute(
+                update(OperatorRow).where(OperatorRow.id == op.id).values(active=bool(active))
+            )
         return self.get_operator(op.id)
 
     def set_operator_lifecycle(self, name_or_id: str, lifecycle: str) -> Operator | None:
@@ -723,18 +743,18 @@ class Store:
         }
         if lifecycle not in allowed:
             raise ValueError(f"invalid lifecycle: {lifecycle}")
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE operators SET lifecycle = %s, updated_at = %s WHERE id = %s",
-                    (lifecycle, _now(), op.id),
-                )
-                # suspended/archived operators cannot authenticate
-                active = 1 if lifecycle == "active" else 0
-                cur.execute(
-                    "UPDATE operators SET active = %s WHERE id = %s",
-                    (active, op.id),
-                )
+        with self._session() as s:
+            s.execute(
+                update(OperatorRow)
+                .where(OperatorRow.id == op.id)
+                .values(lifecycle=lifecycle, updated_at=_now())
+            )
+            # suspended/archived operators cannot authenticate
+            s.execute(
+                update(OperatorRow)
+                .where(OperatorRow.id == op.id)
+                .values(active=lifecycle == "active")
+            )
         return self.get_operator(op.id)
 
     def delete_operator(self, name_or_id: str) -> Operator | None:
@@ -746,12 +766,11 @@ class Store:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM turns WHERE operator_id = %s", (op.id,))
-                cur.execute("DELETE FROM sessions WHERE operator_id = %s", (op.id,))
-                cur.execute("DELETE FROM workspaces WHERE operator_id = %s", (op.id,))
-                cur.execute("DELETE FROM operators WHERE id = %s", (op.id,))
+        with self._session() as s:
+            s.execute(delete(TurnRow).where(TurnRow.operator_id == op.id))
+            s.execute(delete(SessionRow).where(SessionRow.operator_id == op.id))
+            s.execute(delete(WorkspaceRow).where(WorkspaceRow.operator_id == op.id))
+            s.execute(delete(OperatorRow).where(OperatorRow.id == op.id))
         return op
 
     def set_operator_os_binding(
@@ -767,53 +786,50 @@ class Store:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE operators SET unix_user = %s, unix_uid = %s, "
-                    "unix_gid = %s, home_dir = %s, created_unix = %s, updated_at = %s "
-                    "WHERE id = %s",
-                    (
-                        unix_user,
-                        unix_uid,
-                        unix_gid,
-                        home_dir,
-                        1 if created_unix else 0,
-                        _now(),
-                        op.id,
-                    ),
+        with self._session() as s:
+            s.execute(
+                update(OperatorRow)
+                .where(OperatorRow.id == op.id)
+                .values(
+                    unix_user=unix_user,
+                    unix_uid=unix_uid,
+                    unix_gid=unix_gid,
+                    home_dir=home_dir,
+                    created_unix=bool(created_unix),
+                    updated_at=_now(),
                 )
+            )
         return self.get_operator(op.id)
 
     @staticmethod
-    def _row_operator(row: dict[str, Any]) -> Operator:
-        raw_quota = row.get("workspace_quota_bytes")
+    def _row_operator(row: OperatorRow) -> Operator:
         try:
-            quota = int(raw_quota) if raw_quota is not None else None
+            quota = (
+                int(row.workspace_quota_bytes) if row.workspace_quota_bytes is not None else None
+            )
         except (TypeError, ValueError):
             quota = None
-        raw_tokens = row.get("token_quota_5h")
         try:
-            token_quota = int(raw_tokens) if raw_tokens is not None else None
+            token_quota = int(row.token_quota_5h) if row.token_quota_5h is not None else None
         except (TypeError, ValueError):
             token_quota = None
         return Operator(
-            id=row["id"],
-            name=row["name"],
-            display_name=row["display_name"],
-            personal_root=row["personal_root"],
-            created_at=row["created_at"],
-            active=bool(row["active"]),
-            unix_user=row.get("unix_user"),
-            unix_uid=row.get("unix_uid"),
-            unix_gid=row.get("unix_gid"),
-            home_dir=row.get("home_dir"),
-            credential_mode=str(row.get("credential_mode") or "inherit"),
-            lifecycle=str(row.get("lifecycle") or "active"),
-            created_unix=bool(row.get("created_unix")),
+            id=row.id,
+            name=row.name,
+            display_name=row.display_name,
+            personal_root=row.personal_root,
+            created_at=row.created_at,
+            active=bool(row.active),
+            unix_user=row.unix_user,
+            unix_uid=row.unix_uid,
+            unix_gid=row.unix_gid,
+            home_dir=row.home_dir,
+            credential_mode=str(row.credential_mode or "inherit"),
+            lifecycle=str(row.lifecycle or "active"),
+            created_unix=bool(row.created_unix),
             workspace_quota_bytes=quota,
             token_quota_5h=token_quota,
-            model_group_id=row.get("model_group_id") or None,
+            model_group_id=row.model_group_id or None,
         )
 
     def ensure_personal_root(self, op: Operator) -> Path:
@@ -856,60 +872,58 @@ class Store:
             pass
         ws_id = new_id("ws_")
         created = _now()
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                try:
-                    cur.execute(
-                        "INSERT INTO workspaces(id, operator_id, name, path, created_at) "
-                        "VALUES(%s,%s,%s,%s,%s)",
-                        (ws_id, operator.id, name, str(ws_path), created),
-                    )
-                except IntegrityError as e:
-                    raise ValueError(f"workspace already exists: {name}") from e
+        with self._session() as s:
+            s.add(
+                WorkspaceRow(
+                    id=ws_id,
+                    operator_id=operator.id,
+                    name=name,
+                    path=str(ws_path),
+                    created_at=created,
+                )
+            )
+            try:
+                s.flush()
+            except IntegrityError as e:
+                raise ValueError(f"workspace already exists: {name}") from e
         return Workspace(ws_id, operator.id, name, str(ws_path), created)
 
+    @staticmethod
+    def _row_workspace(row: WorkspaceRow) -> Workspace:
+        return Workspace(row.id, row.operator_id, row.name, row.path, row.created_at)
+
     def list_workspaces(self, operator: Operator) -> list[Workspace]:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT * FROM workspaces WHERE operator_id = %s ORDER BY name",
-                    (operator.id,),
-                )
-                rows = cur.fetchall()
-        return [
-            Workspace(r["id"], r["operator_id"], r["name"], r["path"], r["created_at"])
-            for r in rows
-        ]
+        with self._session() as s:
+            rows = s.scalars(
+                select(WorkspaceRow)
+                .where(WorkspaceRow.operator_id == operator.id)
+                .order_by(WorkspaceRow.name)
+            ).all()
+            return [self._row_workspace(r) for r in rows]
 
     def list_workspaces_all(self, operator_name: str | None = None) -> list[dict[str, Any]]:
-        q = (
-            "SELECT w.*, o.name AS operator FROM workspaces w "
-            "JOIN operators o ON o.id = w.operator_id"
+        stmt = (
+            select(WorkspaceRow, OperatorRow.name.label("operator"))
+            .join(OperatorRow, OperatorRow.id == WorkspaceRow.operator_id)
+            .order_by(OperatorRow.name, WorkspaceRow.name)
         )
-        args: tuple = ()
         if operator_name:
-            q += " WHERE o.name = %s"
-            args = (operator_name,)
-        q += " ORDER BY o.name, w.name"
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(q, args)
-                rows = cur.fetchall()
-        return [dict(r) for r in rows]
+            stmt = stmt.where(OperatorRow.name == operator_name)
+        with self._session() as s:
+            return [
+                {**_row_dict(ws), "operator": operator}
+                for ws, operator in s.execute(stmt).all()
+            ]
 
     def get_workspace(self, operator: Operator, name_or_id: str) -> Workspace | None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT * FROM workspaces WHERE operator_id = %s AND (name = %s OR id = %s)",
-                    (operator.id, name_or_id, name_or_id),
+        with self._session() as s:
+            row = s.scalars(
+                select(WorkspaceRow).where(
+                    WorkspaceRow.operator_id == operator.id,
+                    (WorkspaceRow.name == name_or_id) | (WorkspaceRow.id == name_or_id),
                 )
-                row = cur.fetchone()
-        if not row:
-            return None
-        return Workspace(
-            row["id"], row["operator_id"], row["name"], row["path"], row["created_at"]
-        )
+            ).first()
+            return self._row_workspace(row) if row else None
 
     def delete_workspace(self, operator: Operator, name_or_id: str) -> Workspace | None:
         """删除一个工作区：先清挂在上面的 session，再删账本行和磁盘目录。
@@ -921,18 +935,18 @@ class Store:
             return None
         if w.operator_id != operator.id:
             raise ValueError("workspace not owned by operator")
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT id FROM sessions WHERE workspace_id = %s", (w.id,))
-                sess_ids = [r["id"] for r in cur.fetchall()]
-                if sess_ids:
-                    placeholders = ",".join(["%s"] * len(sess_ids))
-                    cur.execute(f"DELETE FROM turns WHERE session_id IN ({placeholders})", sess_ids)
-                    cur.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", sess_ids)
-                cur.execute(
-                    "DELETE FROM workspaces WHERE id = %s AND operator_id = %s",
-                    (w.id, operator.id),
+        with self._session() as s:
+            sess_ids = s.scalars(
+                select(SessionRow.id).where(SessionRow.workspace_id == w.id)
+            ).all()
+            if sess_ids:
+                s.execute(delete(TurnRow).where(TurnRow.session_id.in_(sess_ids)))
+                s.execute(delete(SessionRow).where(SessionRow.id.in_(sess_ids)))
+            s.execute(
+                delete(WorkspaceRow).where(
+                    WorkspaceRow.id == w.id, WorkspaceRow.operator_id == operator.id
                 )
+            )
         ws_path = Path(w.path)
         personal = Path(operator.personal_root).resolve()
         try:
@@ -948,17 +962,16 @@ class Store:
 
     def clear_operator_sessions(self, operator: Operator) -> dict[str, int]:
         """Delete one operator's turns and sessions, preserving workspaces."""
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT id FROM sessions WHERE operator_id = %s", (operator.id,))
-                session_ids = [row["id"] for row in cur.fetchall()]
-                if not session_ids:
-                    return {"turns": 0, "sessions": 0}
-                placeholders = ",".join(["%s"] * len(session_ids))
-                cur.execute(f"DELETE FROM turns WHERE session_id IN ({placeholders})", session_ids)
-                turns = cur.rowcount
-                cur.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", session_ids)
-                sessions = cur.rowcount
+        with self._session() as s:
+            session_ids = s.scalars(
+                select(SessionRow.id).where(SessionRow.operator_id == operator.id)
+            ).all()
+            if not session_ids:
+                return {"turns": 0, "sessions": 0}
+            turns = s.execute(delete(TurnRow).where(TurnRow.session_id.in_(session_ids))).rowcount
+            sessions = s.execute(
+                delete(SessionRow).where(SessionRow.id.in_(session_ids))
+            ).rowcount
         return {"turns": turns, "sessions": sessions}
 
     def clear_operator_workspaces(self, operator: Operator) -> dict[str, int]:
@@ -972,15 +985,9 @@ class Store:
         return {**session_counts, "workspaces": removed}
 
     def get_workspace_by_id(self, workspace_id: str) -> Workspace | None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT * FROM workspaces WHERE id = %s", (workspace_id,))
-                row = cur.fetchone()
-        if not row:
-            return None
-        return Workspace(
-            row["id"], row["operator_id"], row["name"], row["path"], row["created_at"]
-        )
+        with self._session() as s:
+            row = s.get(WorkspaceRow, workspace_id)
+            return self._row_workspace(row) if row else None
 
     # --- sessions / turns ---
 
@@ -1016,26 +1023,40 @@ class Store:
             raise ValueError(f"unknown engine: {engine!r}; expected one of {VALID_ENGINES}")
         sid = new_id("sess_")
         now = _now()
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO sessions(id, operator_id, workspace_id, title, engine, "
-                    "resume_id, status, created_at, updated_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (sid, operator.id, workspace.id, title or "", engine, None, "idle", now, now),
+        with self._session() as s:
+            s.add(
+                SessionRow(
+                    id=sid,
+                    operator_id=operator.id,
+                    workspace_id=workspace.id,
+                    title=title or "",
+                    engine=engine,
+                    resume_id=None,
+                    status="idle",
+                    created_at=now,
+                    updated_at=now,
                 )
+            )
         return self.get_session(operator, sid)  # type: ignore[return-value]
 
+    #: ``s.*`` 之外补的两列，管理端和桌面都直接读这两个键名。
+    _SESSION_WS_COLS = (
+        WorkspaceRow.name.label("workspace_name"),
+        WorkspaceRow.path.label("workspace_path"),
+    )
+
     def list_sessions(self, operator: Operator) -> list[dict[str, Any]]:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path "
-                    "FROM sessions s JOIN workspaces w ON w.id = s.workspace_id "
-                    "WHERE s.operator_id = %s ORDER BY s.updated_at DESC",
-                    (operator.id,),
-                )
-                rows = cur.fetchall()
-        return [dict(r) for r in rows]
+        stmt = (
+            select(SessionRow, *self._SESSION_WS_COLS)
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .where(SessionRow.operator_id == operator.id)
+            .order_by(SessionRow.updated_at.desc())
+        )
+        with self._session() as s:
+            return [
+                {**_row_dict(sess), "workspace_name": ws_name, "workspace_path": ws_path}
+                for sess, ws_name, ws_path in s.execute(stmt).all()
+            ]
 
     def list_sessions_all(
         self,
@@ -1043,53 +1064,51 @@ class Store:
         limit: int | None = None,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        q = (
-            "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path, o.name AS operator "
-            "FROM sessions s "
-            "JOIN workspaces w ON w.id = s.workspace_id "
-            "JOIN operators o ON o.id = s.operator_id"
+        stmt = (
+            select(SessionRow, *self._SESSION_WS_COLS, OperatorRow.name.label("operator"))
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .join(OperatorRow, OperatorRow.id == SessionRow.operator_id)
+            .order_by(SessionRow.updated_at.desc())
         )
-        args: tuple = ()
         if operator_name:
-            q += " WHERE o.name = %s"
-            args = (operator_name,)
-        q += " ORDER BY s.updated_at DESC"
+            stmt = stmt.where(OperatorRow.name == operator_name)
         if limit is not None:
-            q += " LIMIT %s OFFSET %s"
-            args = args + (limit, offset)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(q, args)
-                rows = cur.fetchall()
-        return [dict(r) for r in rows]
+            stmt = stmt.limit(limit).offset(offset)
+        with self._session() as s:
+            return [
+                {
+                    **_row_dict(sess),
+                    "workspace_name": ws_name,
+                    "workspace_path": ws_path,
+                    "operator": op_name,
+                }
+                for sess, ws_name, ws_path, op_name in s.execute(stmt).all()
+            ]
 
     def count_sessions_all(self, operator_name: str | None = None) -> int:
-        q = (
-            "SELECT COUNT(*) AS c FROM sessions s "
-            "JOIN workspaces w ON w.id = s.workspace_id "
-            "JOIN operators o ON o.id = s.operator_id"
+        stmt = (
+            select(func.count())
+            .select_from(SessionRow)
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .join(OperatorRow, OperatorRow.id == SessionRow.operator_id)
         )
-        args: tuple = ()
         if operator_name:
-            q += " WHERE o.name = %s"
-            args = (operator_name,)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(q, args)
-                row = cur.fetchone()
-        return int(row["c"]) if row else 0
+            stmt = stmt.where(OperatorRow.name == operator_name)
+        with self._session() as s:
+            return int(s.scalar(stmt) or 0)
 
     def get_session(self, operator: Operator, session_id: str) -> dict[str, Any] | None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path "
-                    "FROM sessions s JOIN workspaces w ON w.id = s.workspace_id "
-                    "WHERE s.operator_id = %s AND s.id = %s",
-                    (operator.id, session_id),
-                )
-                row = cur.fetchone()
-        return dict(row) if row else None
+        stmt = (
+            select(SessionRow, *self._SESSION_WS_COLS)
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .where(SessionRow.operator_id == operator.id, SessionRow.id == session_id)
+        )
+        with self._session() as s:
+            row = s.execute(stmt).first()
+            if not row:
+                return None
+            sess, ws_name, ws_path = row
+            return {**_row_dict(sess), "workspace_name": ws_name, "workspace_path": ws_path}
 
     def update_session(
         self,
@@ -1108,30 +1127,20 @@ class Store:
         ``resume_id`` sets the column (only when not None); ``clear_resume_id``
         explicitly sets it to NULL — used by desktop ``/clear`` so the next
         message starts a fresh Claude session instead of resuming a stale uuid."""
-        fields: list[str] = ["updated_at = %s"]
-        args: list[Any] = [_now()]
+        fields: dict[str, Any] = {"updated_at": _now()}
         if clear_resume_id:
-            fields.append("resume_id = NULL")
+            fields["resume_id"] = None
         elif resume_id is not None:
-            fields.append("resume_id = %s")
-            args.append(resume_id)
+            fields["resume_id"] = resume_id
         if status is not None:
-            fields.append("status = %s")
-            args.append(status)
+            fields["status"] = status
         if title is not None:
-            fields.append("title = %s")
-            args.append(title)
-        where = "WHERE id = %s"
-        args.append(session_id)
+            fields["title"] = title
+        stmt = update(SessionRow).where(SessionRow.id == session_id).values(**fields)
         if operator_id is not None:
-            where += " AND operator_id = %s"
-            args.append(operator_id)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    f"UPDATE sessions SET {', '.join(fields)} {where}",
-                    tuple(args),
-                )
+            stmt = stmt.where(SessionRow.operator_id == operator_id)
+        with self._session() as s:
+            s.execute(stmt)
 
     def record_usage(
         self,
@@ -1210,32 +1219,26 @@ class Store:
         tid = new_id("turn_")
         now = _now()
         note = usage_note(source, desktop_session_id, session_resume, engine)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO turns(id, session_id, operator_id, status, note, "
-                    "created_at, finished_at, input_tokens, output_tokens, "
-                    "cache_read_tokens, cache_creation_tokens, total_cost_usd, model, "
-                    "turn_group, engine) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (
-                        tid,
-                        sess_id,
-                        operator.id,
-                        "done",
-                        note,
-                        now,
-                        now,
-                        int(input_tokens or 0),
-                        int(output_tokens or 0),
-                        int(cache_read_tokens or 0),
-                        int(cache_creation_tokens or 0),
-                        float(total_cost_usd) if total_cost_usd is not None else None,
-                        (model or None),
-                        (turn_group or None),
-                        engine,
-                    ),
+        with self._session() as s:
+            s.add(
+                TurnRow(
+                    id=tid,
+                    session_id=sess_id,
+                    operator_id=operator.id,
+                    status="done",
+                    note=note,
+                    created_at=now,
+                    finished_at=now,
+                    input_tokens=int(input_tokens or 0),
+                    output_tokens=int(output_tokens or 0),
+                    cache_read_tokens=int(cache_read_tokens or 0),
+                    cache_creation_tokens=int(cache_creation_tokens or 0),
+                    total_cost_usd=float(total_cost_usd) if total_cost_usd is not None else None,
+                    model=(model or None),
+                    turn_group=(turn_group or None),
+                    engine=engine,
                 )
+            )
         return {
             "turn_id": tid,
             "session_id": sess_id,
@@ -1255,37 +1258,41 @@ class Store:
         额度判定走这条：走 (operator_id, created_at) 索引，一次聚合。只算用户自己的
         对话——平台内部的辅助调用（起标题、任务摘要之类）不该啃用户额度。
         """
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
+        with self._session() as s:
+            total = s.execute(
+                text(
                     "SELECT "
                     "COALESCE(SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + "
                     "COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)),0) "
-                    "AS total FROM turns WHERE operator_id = %s AND created_at >= %s"
-                    + _USER_TURNS_ONLY,
-                    (operator_id, since_iso),
-                )
-                row = cur.fetchone() or {}
-        return _as_int(row.get("total"))
+                    "AS total FROM turns WHERE operator_id = :operator_id "
+                    "AND created_at >= :since" + _USER_TURNS_ONLY
+                ),
+                {"operator_id": operator_id, "since": since_iso},
+            ).scalar()
+        return _as_int(total)
 
     def token_usage_since_all(self, since_iso: str) -> dict[str, int]:
         """全账号从 ``since_iso`` 起的 token 总数，口径同 ``token_usage_since``。
 
         管理端额度总表用：一次 GROUP BY 顶掉逐账号查询。没有用量的账号不在返回里。
         """
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT operator_id, "
-                    "COALESCE(SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + "
-                    "COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)),0) "
-                    "AS total FROM turns WHERE created_at >= %s"
-                    + _USER_TURNS_ONLY
-                    + " GROUP BY operator_id",
-                    (since_iso,),
+        with self._session() as s:
+            rows = (
+                s.execute(
+                    text(
+                        "SELECT operator_id, "
+                        "COALESCE(SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + "
+                        "COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)),0) "
+                        "AS total FROM turns WHERE created_at >= :since"
+                        + _USER_TURNS_ONLY
+                        + " GROUP BY operator_id"
+                    ),
+                    {"since": since_iso},
                 )
-                rows = cur.fetchall() or []
-        return {str(row.get("operator_id")): _as_int(row.get("total")) for row in rows}
+                .mappings()
+                .all()
+            )
+        return {str(row["operator_id"]): _as_int(row["total"]) for row in rows}
 
     def operator_usage(
         self,
@@ -1313,117 +1320,165 @@ class Store:
         since = _days_ago_iso(days)
         by_model_since = _days_ago_iso(min(days, 30)) if slim else since
         user_only = _USER_TURNS_ONLY if slim else ""
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                totals: dict[str, Any] = {}
-                if not slim:
-                    cur.execute(
-                        "SELECT "
+        # 「当天」档要 24 根小时柱：created_at 是 ISO 串，把 T 归一成空格好和零填充对齐
+        today_iso = datetime.now(_TZ).date().isoformat()
+        tomorrow_iso = (datetime.now(_TZ).date() + timedelta(days=1)).isoformat()
+        hour_bucket = "REPLACE(LEFT(created_at, 13), 'T', ' ')"
+        with self._session() as s:
+            totals: dict[str, Any] = {}
+            if not slim:
+                row = (
+                    s.execute(
+                        text(
+                            "SELECT "
+                            "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                            "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                            "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                            "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                            "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                            "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
+                            "COUNT(DISTINCT session_id) AS sessions, "
+                            "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL "
+                            "OR output_tokens IS NOT NULL "
+                            "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) "
+                            "AS turns_with_usage "
+                            "FROM turns WHERE operator_id = :op AND created_at >= :since"
+                        ),
+                        {"op": op.id, "since": since},
+                    )
+                    .mappings()
+                    .first()
+                )
+                totals = dict(row or {})
+            daily_rows = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT LEFT(created_at, 10) AS day, "
                         "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                         "COALESCE(SUM(output_tokens),0) AS output_tokens, "
                         "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                         "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                         "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                         "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
-                        "COUNT(DISTINCT session_id) AS sessions, "
-                        "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
-                        "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) AS turns_with_usage "
-                        "FROM turns WHERE operator_id = %s AND created_at >= %s",
-                        (op.id, since),
-                    )
-                    totals = dict(cur.fetchone() or {})
-                cur.execute(
-                    "SELECT LEFT(created_at, 10) AS day, "
-                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
-                    "COUNT(DISTINCT session_id) AS sessions "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s"
-                    + user_only
-                    + " GROUP BY LEFT(created_at, 10) ORDER BY day",
-                    (op.id, since),
+                        "COUNT(DISTINCT session_id) AS sessions "
+                        "FROM turns WHERE operator_id = :op AND created_at >= :since"
+                        + user_only
+                        + " GROUP BY LEFT(created_at, 10) ORDER BY day"
+                    ),
+                    {"op": op.id, "since": since},
                 )
-                daily_rows = [dict(r) for r in cur.fetchall()]
-                cur.execute(
-                    "SELECT LEFT(created_at, 10) AS day, "
-                    "COALESCE(NULLIF(model, ''), 'unknown') AS model, "
-                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s"
-                    + user_only
-                    + " GROUP BY LEFT(created_at, 10), COALESCE(NULLIF(model, ''), 'unknown') "
-                    "ORDER BY day, model",
-                    (op.id, by_model_since),
-                )
-                daily_model_rows = [dict(r) for r in cur.fetchall()]
-                # 「当天」档要 24 根小时柱：created_at 是 ISO 串，把 T 归一成空格好和零填充对齐
-                today_iso = datetime.now(_TZ).date().isoformat()
-                tomorrow_iso = (datetime.now(_TZ).date() + timedelta(days=1)).isoformat()
-                hour_bucket = "REPLACE(LEFT(created_at, 13), 'T', ' ')"
-                cur.execute(
-                    f"SELECT {hour_bucket} AS day, "
-                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
-                    "COUNT(DISTINCT session_id) AS sessions "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s"
-                    + user_only
-                    + f" GROUP BY {hour_bucket} ORDER BY day",
-                    (op.id, today_iso, tomorrow_iso),
-                )
-                hourly_rows = [dict(r) for r in cur.fetchall()]
-                cur.execute(
-                    f"SELECT {hour_bucket} AS day, "
-                    "COALESCE(NULLIF(model, ''), 'unknown') AS model, "
-                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s"
-                    + user_only
-                    + f" GROUP BY {hour_bucket}, COALESCE(NULLIF(model, ''), 'unknown') "
-                    "ORDER BY day, model",
-                    (op.id, today_iso, tomorrow_iso),
-                )
-                hourly_model_rows = [dict(r) for r in cur.fetchall()]
-                model_rows: list[dict[str, Any]] = []
-                recent: list[dict[str, Any]] = []
-                if not slim:
-                    cur.execute(
-                        "SELECT engine, COALESCE(NULLIF(model, ''), 'unknown') AS model, "
+                .mappings()
+                .all()
+            ]
+            daily_model_rows = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT LEFT(created_at, 10) AS day, "
+                        "COALESCE(NULLIF(model, ''), 'unknown') AS model, "
                         "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                         "COALESCE(SUM(output_tokens),0) AS output_tokens, "
                         "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                         "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                         "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                         "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
-                        "FROM turns WHERE operator_id = %s AND created_at >= %s "
-                        "GROUP BY engine, COALESCE(NULLIF(model, ''), 'unknown') "
-                        "ORDER BY (COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0) "
-                        "+ COALESCE(SUM(cache_read_tokens),0) + COALESCE(SUM(cache_creation_tokens),0)) DESC",
-                        (op.id, since),
+                        "FROM turns WHERE operator_id = :op AND created_at >= :since"
+                        + user_only
+                        + " GROUP BY LEFT(created_at, 10), COALESCE(NULLIF(model, ''), 'unknown') "
+                        "ORDER BY day, model"
+                    ),
+                    {"op": op.id, "since": by_model_since},
+                )
+                .mappings()
+                .all()
+            ]
+            hourly_rows = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        f"SELECT {hour_bucket} AS day, "
+                        "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                        "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                        "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                        "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                        "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                        "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
+                        "COUNT(DISTINCT session_id) AS sessions "
+                        "FROM turns WHERE operator_id = :op "
+                        "AND created_at >= :since AND created_at < :until"
+                        + user_only
+                        + f" GROUP BY {hour_bucket} ORDER BY day"
+                    ),
+                    {"op": op.id, "since": today_iso, "until": tomorrow_iso},
+                )
+                .mappings()
+                .all()
+            ]
+            hourly_model_rows = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        f"SELECT {hour_bucket} AS day, "
+                        "COALESCE(NULLIF(model, ''), 'unknown') AS model, "
+                        "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                        "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                        "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                        "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                        "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                        "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
+                        "FROM turns WHERE operator_id = :op "
+                        "AND created_at >= :since AND created_at < :until"
+                        + user_only
+                        + f" GROUP BY {hour_bucket}, COALESCE(NULLIF(model, ''), 'unknown') "
+                        "ORDER BY day, model"
+                    ),
+                    {"op": op.id, "since": today_iso, "until": tomorrow_iso},
+                )
+                .mappings()
+                .all()
+            ]
+            model_rows: list[dict[str, Any]] = []
+            recent: list[dict[str, Any]] = []
+            if not slim:
+                model_rows = [
+                    dict(r)
+                    for r in s.execute(
+                        text(
+                            "SELECT engine, COALESCE(NULLIF(model, ''), 'unknown') AS model, "
+                            "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                            "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                            "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                            "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                            "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                            "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
+                            "FROM turns WHERE operator_id = :op AND created_at >= :since "
+                            "GROUP BY engine, COALESCE(NULLIF(model, ''), 'unknown') "
+                            "ORDER BY (COALESCE(SUM(input_tokens),0) "
+                            "+ COALESCE(SUM(output_tokens),0) "
+                            "+ COALESCE(SUM(cache_read_tokens),0) "
+                            "+ COALESCE(SUM(cache_creation_tokens),0)) DESC"
+                        ),
+                        {"op": op.id, "since": since},
                     )
-                    model_rows = [dict(r) for r in cur.fetchall()]
-                    cur.execute(
-                        "SELECT id, session_id, status, created_at, finished_at, "
-                        "input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
-                        "total_cost_usd, model "
-                        "FROM turns WHERE operator_id = %s ORDER BY created_at DESC LIMIT %s",
-                        (op.id, recent_limit),
+                    .mappings()
+                    .all()
+                ]
+                recent = [
+                    dict(r)
+                    for r in s.execute(
+                        text(
+                            "SELECT id, session_id, status, created_at, finished_at, "
+                            "input_tokens, output_tokens, cache_read_tokens, "
+                            "cache_creation_tokens, total_cost_usd, model "
+                            "FROM turns WHERE operator_id = :op "
+                            "ORDER BY created_at DESC LIMIT :limit"
+                        ),
+                        {"op": op.id, "limit": recent_limit},
                     )
-                    recent = [dict(r) for r in cur.fetchall()]
+                    .mappings()
+                    .all()
+                ]
 
         # fill missing days with zeros for stable charts (Asia/Shanghai calendar days)
         day_map = {r["day"]: r for r in daily_rows if r.get("day")}
@@ -1593,71 +1648,99 @@ class Store:
         bucket = (
             "REPLACE(LEFT(t.created_at, 13), 'T', ' ')" if hourly else "LEFT(t.created_at, 10)"
         )
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT "
-                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
-                    "COUNT(DISTINCT session_id) AS sessions, "
-                    "COUNT(DISTINCT operator_id) AS operators, "
-                    "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
-                    "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) AS turns_with_usage "
-                    "FROM turns WHERE created_at >= %s AND created_at < %s",
-                    (since, until),
+        window = {"since": since, "until": until}
+        with self._session() as s:
+            totals = dict(
+                s.execute(
+                    text(
+                        "SELECT "
+                        "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                        "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                        "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                        "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                        "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                        "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
+                        "COUNT(DISTINCT session_id) AS sessions, "
+                        "COUNT(DISTINCT operator_id) AS operators, "
+                        "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL "
+                        "OR output_tokens IS NOT NULL "
+                        "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) "
+                        "AS turns_with_usage "
+                        "FROM turns WHERE created_at >= :since AND created_at < :until"
+                    ),
+                    window,
                 )
-                totals = dict(cur.fetchone() or {})
-                cur.execute(
-                    f"SELECT {bucket} AS day, "
-                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
-                    "COUNT(DISTINCT session_id) AS sessions "
-                    "FROM turns t WHERE t.created_at >= %s AND t.created_at < %s "
-                    f"GROUP BY {bucket} ORDER BY day",
-                    (since, until),
+                .mappings()
+                .first()
+                or {}
+            )
+            daily_rows = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        f"SELECT {bucket} AS day, "
+                        "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                        "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                        "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                        "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                        "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                        "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
+                        "COUNT(DISTINCT session_id) AS sessions "
+                        "FROM turns t WHERE t.created_at >= :since AND t.created_at < :until "
+                        f"GROUP BY {bucket} ORDER BY day"
+                    ),
+                    window,
                 )
-                daily_rows = [dict(r) for r in cur.fetchall()]
-                cur.execute(
-                    "SELECT t.engine AS engine, "
-                    "COALESCE(NULLIF(t.model, ''), 'unknown') AS model, "
-                    "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
-                    "FROM turns t WHERE t.created_at >= %s AND t.created_at < %s "
-                    "GROUP BY t.engine, COALESCE(NULLIF(t.model, ''), 'unknown') "
-                    "ORDER BY (COALESCE(SUM(t.input_tokens),0) + COALESCE(SUM(t.output_tokens),0) "
-                    "+ COALESCE(SUM(t.cache_read_tokens),0) + COALESCE(SUM(t.cache_creation_tokens),0)) DESC",
-                    (since, until),
+                .mappings()
+                .all()
+            ]
+            model_rows = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT t.engine AS engine, "
+                        "COALESCE(NULLIF(t.model, ''), 'unknown') AS model, "
+                        "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
+                        "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
+                        "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
+                        "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
+                        "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
+                        "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
+                        "FROM turns t WHERE t.created_at >= :since AND t.created_at < :until "
+                        "GROUP BY t.engine, COALESCE(NULLIF(t.model, ''), 'unknown') "
+                        "ORDER BY (COALESCE(SUM(t.input_tokens),0) "
+                        "+ COALESCE(SUM(t.output_tokens),0) "
+                        "+ COALESCE(SUM(t.cache_read_tokens),0) "
+                        "+ COALESCE(SUM(t.cache_creation_tokens),0)) DESC"
+                    ),
+                    window,
                 )
-                model_rows = [dict(r) for r in cur.fetchall()]
-                cur.execute(
-                    f"SELECT COALESCE(o.name, CONCAT('op#', t.operator_id)) AS operator, "
-                    "t.operator_id, "
-                    f"{bucket} AS day, "
-                    "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(t.turn_group, t.id)) AS turns "
-                    "FROM turns t LEFT JOIN operators o ON o.id = t.operator_id "
-                    "WHERE t.created_at >= %s AND t.created_at < %s "
-                    f"GROUP BY t.operator_id, {bucket} "
-                    "ORDER BY operator, day",
-                    (since, until),
+                .mappings()
+                .all()
+            ]
+            op_day_rows = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT COALESCE(o.name, CONCAT('op#', t.operator_id)) AS operator, "
+                        "t.operator_id, "
+                        f"{bucket} AS day, "
+                        "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
+                        "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
+                        "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
+                        "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
+                        "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
+                        "COUNT(DISTINCT COALESCE(t.turn_group, t.id)) AS turns "
+                        "FROM turns t LEFT JOIN operators o ON o.id = t.operator_id "
+                        "WHERE t.created_at >= :since AND t.created_at < :until "
+                        f"GROUP BY t.operator_id, {bucket} "
+                        "ORDER BY operator, day"
+                    ),
+                    window,
                 )
-                op_day_rows = [dict(r) for r in cur.fetchall()]
+                .mappings()
+                .all()
+            ]
 
         def _bucket_tokens(row: dict[str, Any] | None = None) -> dict[str, int]:
             src = row or {}
@@ -1800,23 +1883,19 @@ class Store:
         if engine not in VALID_ENGINES:
             raise ValueError(f"unknown engine: {engine!r}; expected one of {VALID_ENGINES}")
         hit_id = uuid.uuid4().hex
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO compliance_hits "
-                    "(id, operator_id, session_id, engine, category, explanation, model, created_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                    (
-                        hit_id,
-                        operator_id,
-                        session_id[:64],
-                        engine,
-                        category[:64],
-                        (explanation or "")[:2000] or None,
-                        (model or "")[:128] or None,
-                        _now(),
-                    ),
+        with self._session() as s:
+            s.add(
+                ComplianceHitRow(
+                    id=hit_id,
+                    operator_id=operator_id,
+                    session_id=session_id[:64],
+                    engine=engine,
+                    category=category[:64],
+                    explanation=(explanation or "")[:2000] or None,
+                    model=(model or "")[:128] or None,
+                    created_at=_now(),
                 )
+            )
         return hit_id
 
     def compliance_overview(self, *, days: int = 7, limit: int = 200) -> dict[str, Any]:
@@ -1828,78 +1907,84 @@ class Store:
         days = max(0, min(int(days), 3650))
         limit = max(1, min(int(limit), 1000))
         since = _days_ago_iso(days) if days else "0000"
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT c.operator_id, "
-                    "COALESCE(o.name, CONCAT('op#', c.operator_id)) AS operator, "
-                    "COUNT(*) AS total_hits, "
-                    "SUM(CASE WHEN c.created_at >= %s THEN 1 ELSE 0 END) AS recent_hits, "
-                    "MAX(c.created_at) AS last_hit_at "
-                    "FROM compliance_hits c LEFT JOIN operators o ON o.id = c.operator_id "
-                    "GROUP BY c.operator_id, operator "
-                    "HAVING recent_hits > 0 "
-                    "ORDER BY recent_hits DESC, last_hit_at DESC",
-                    (since,),
+        with self._session() as s:
+            per_operator = [
+                {
+                    "operator_id": str(r["operator_id"] or ""),
+                    "operator": str(r["operator"] or "unknown"),
+                    "total_hits": _as_int(r["total_hits"]),
+                    "recent_hits": _as_int(r["recent_hits"]),
+                    "last_hit_at": str(r["last_hit_at"] or ""),
+                }
+                for r in s.execute(
+                    text(
+                        "SELECT c.operator_id, "
+                        "COALESCE(o.name, CONCAT('op#', c.operator_id)) AS operator, "
+                        "COUNT(*) AS total_hits, "
+                        "SUM(CASE WHEN c.created_at >= :since THEN 1 ELSE 0 END) AS recent_hits, "
+                        "MAX(c.created_at) AS last_hit_at "
+                        "FROM compliance_hits c LEFT JOIN operators o ON o.id = c.operator_id "
+                        "GROUP BY c.operator_id, operator "
+                        "HAVING recent_hits > 0 "
+                        "ORDER BY recent_hits DESC, last_hit_at DESC"
+                    ),
+                    {"since": since},
                 )
-                per_operator = [
-                    {
-                        "operator_id": str(r.get("operator_id") or ""),
-                        "operator": str(r.get("operator") or "unknown"),
-                        "total_hits": _as_int(r.get("total_hits")),
-                        "recent_hits": _as_int(r.get("recent_hits")),
-                        "last_hit_at": str(r.get("last_hit_at") or ""),
-                    }
-                    for r in cur.fetchall()
-                ]
-                cur.execute(
-                    "SELECT c.id, c.operator_id, "
-                    "COALESCE(o.name, CONCAT('op#', c.operator_id)) AS operator, "
-                    "c.session_id, c.engine, c.category, c.explanation, c.model, c.created_at "
-                    "FROM compliance_hits c LEFT JOIN operators o ON o.id = c.operator_id "
-                    "WHERE c.created_at >= %s ORDER BY c.created_at DESC LIMIT %s",
-                    (since, limit),
+                .mappings()
+                .all()
+            ]
+            hits = [
+                {
+                    "id": str(r["id"] or ""),
+                    "operator_id": str(r["operator_id"] or ""),
+                    "operator": str(r["operator"] or "unknown"),
+                    "session_id": str(r["session_id"] or ""),
+                    # 补列之前写进来的老行是空串：那时没记引擎，不是 claude。
+                    "engine": str(r["engine"] or ""),
+                    "category": str(r["category"] or ""),
+                    "explanation": str(r["explanation"] or ""),
+                    "model": str(r["model"] or ""),
+                    "created_at": str(r["created_at"] or ""),
+                }
+                for r in s.execute(
+                    text(
+                        "SELECT c.id, c.operator_id, "
+                        "COALESCE(o.name, CONCAT('op#', c.operator_id)) AS operator, "
+                        "c.session_id, c.engine, c.category, c.explanation, c.model, "
+                        "c.created_at "
+                        "FROM compliance_hits c LEFT JOIN operators o ON o.id = c.operator_id "
+                        "WHERE c.created_at >= :since ORDER BY c.created_at DESC LIMIT :limit"
+                    ),
+                    {"since": since, "limit": limit},
                 )
-                hits = [
-                    {
-                        "id": str(r.get("id") or ""),
-                        "operator_id": str(r.get("operator_id") or ""),
-                        "operator": str(r.get("operator") or "unknown"),
-                        "session_id": str(r.get("session_id") or ""),
-                        # 补列之前写进来的老行是空串：那时没记引擎，不是 claude。
-                        "engine": str(r.get("engine") or ""),
-                        "category": str(r.get("category") or ""),
-                        "explanation": str(r.get("explanation") or ""),
-                        "model": str(r.get("model") or ""),
-                        "created_at": str(r.get("created_at") or ""),
-                    }
-                    for r in cur.fetchall()
-                ]
+                .mappings()
+                .all()
+            ]
         return {"days": days, "per_operator": per_operator, "hits": hits}
 
     # --- stats ---
 
     def admin_stats(self) -> dict[str, Any]:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT COUNT(*) AS n FROM operators")
-                op_total = int(cur.fetchone()["n"])
-                cur.execute("SELECT COUNT(*) AS n FROM operators WHERE active = 1")
-                op_active = int(cur.fetchone()["n"])
-                cur.execute("SELECT COUNT(*) AS n FROM workspaces")
-                ws_total = int(cur.fetchone()["n"])
-                cur.execute("SELECT COUNT(*) AS n FROM sessions")
-                sess_total = int(cur.fetchone()["n"])
-                cur.execute(
-                    "SELECT COUNT(*) AS n FROM sessions WHERE status = 'running'"
+        def count(stmt: Any) -> int:
+            return int(s.scalar(stmt) or 0)
+
+        with self._session() as s:
+            op_total = count(select(func.count()).select_from(OperatorRow))
+            op_active = count(
+                select(func.count()).select_from(OperatorRow).where(OperatorRow.active.is_(True))
+            )
+            ws_total = count(select(func.count()).select_from(WorkspaceRow))
+            sess_total = count(select(func.count()).select_from(SessionRow))
+            sess_running = count(
+                select(func.count()).select_from(SessionRow).where(SessionRow.status == "running")
+            )
+            # last 24h turns by string compare on ISO local timestamps
+            since = _days_ago_iso(1)
+            turns_24h = count(
+                select(func.count(distinct(func.coalesce(TurnRow.turn_group, TurnRow.id)))).where(
+                    TurnRow.created_at >= since
                 )
-                sess_running = int(cur.fetchone()["n"])
-                # last 24h turns by string compare on ISO local timestamps
-                since = _days_ago_iso(1)
-                cur.execute(
-                    "SELECT COUNT(DISTINCT COALESCE(turn_group, id)) AS n FROM turns WHERE created_at >= %s", (since,)
-                )
-                turns_24h = int(cur.fetchone()["n"])
+            )
         return {
             "operators_total": op_total,
             "operators_active": op_active,
@@ -1910,10 +1995,11 @@ class Store:
         }
 
     def operator_counts(self) -> list[dict[str, Any]]:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
+        with self._session() as s:
+            rows = (
+                s.execute(
+                    text(
+                        """
                     SELECT o.id, o.name, o.display_name, o.personal_root, o.created_at, o.active,
                       o.unix_user, o.unix_uid, o.unix_gid, o.home_dir,
                       o.lifecycle, o.credential_mode, o.created_unix,
@@ -1922,8 +2008,11 @@ class Store:
                     FROM operators o
                     ORDER BY o.name
                     """
+                    )
                 )
-                rows = cur.fetchall()
+                .mappings()
+                .all()
+            )
         out = []
         for r in rows:
             d = dict(r)
@@ -1938,16 +2027,9 @@ class Store:
         key = str(key or "").strip()
         if not key:
             return None
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT value_json FROM platform_settings WHERE setting_key = %s",
-                    (key,),
-                )
-                row = cur.fetchone()
-        if not row:
-            return None
-        raw = row.get("value_json")
+        with self._session() as s:
+            row = s.get(PlatformSettingRow, key)
+            raw = row.value_json if row else None
         if raw is None:
             return None
         if isinstance(raw, (dict, list)):
@@ -1968,31 +2050,30 @@ class Store:
         if not key:
             raise ValueError("setting key required")
         payload = json.dumps(value, ensure_ascii=False)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO platform_settings(setting_key, value_json, updated_at, updated_by)
-                    VALUES(%s, %s, %s, %s)
-                    ON DUPLICATE KEY UPDATE
-                      value_json = VALUES(value_json),
-                      updated_at = VALUES(updated_at),
-                      updated_by = VALUES(updated_by)
-                    """,
-                    (key, payload, _now(), updated_by),
-                )
+        with self._session() as s:
+            upsert(
+                s,
+                PlatformSettingRow,
+                [
+                    {
+                        "setting_key": key,
+                        "value_json": payload,
+                        "updated_at": _now(),
+                        "updated_by": updated_by,
+                    }
+                ],
+                ("value_json", "updated_at", "updated_by"),
+            )
 
     def delete_platform_setting(self, key: str) -> bool:
         key = str(key or "").strip()
         if not key:
             return False
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "DELETE FROM platform_settings WHERE setting_key = %s",
-                    (key,),
-                )
-                return cur.rowcount > 0
+        with self._session() as s:
+            result = s.execute(
+                delete(PlatformSettingRow).where(PlatformSettingRow.setting_key == key)
+            )
+            return result.rowcount > 0
 
     def wipe_all_tables(self) -> None:
         """Test helper: truncate all app tables."""
@@ -2003,9 +2084,8 @@ class Store:
             "operators",
             "platform_settings",
         ]
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SET FOREIGN_KEY_CHECKS=0")
-                for t in tables:
-                    cur.execute(f"TRUNCATE TABLE `{t}`")
-                cur.execute("SET FOREIGN_KEY_CHECKS=1")
+        with self._session() as s:
+            s.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+            for t in tables:
+                s.execute(text(f"TRUNCATE TABLE `{t}`"))
+            s.execute(text("SET FOREIGN_KEY_CHECKS=1"))

@@ -8,14 +8,24 @@
 from __future__ import annotations
 
 import re
+import sys
+import tempfile
+from pathlib import Path
 
 from awb_common.store import (
     INTERNAL_ONESHOT_SOURCE,
     USER_TURN_NOTE_LIKE,
     USER_TURN_SOURCE,
     _USER_TURNS_ONLY,
+    _days_ago_iso,
     usage_note,
 )
+
+_SERVER = Path(__file__).resolve().parents[1]
+if str(_SERVER) not in sys.path:
+    sys.path.insert(0, str(_SERVER))
+
+from test_mysql_util import store_for_test  # noqa: E402
 
 
 def like(pattern: str, value: str) -> bool:
@@ -65,11 +75,32 @@ def test_future_internal_source_is_excluded_by_default() -> None:
         assert not matches_user_turn(usage_note(source)), source
 
 
-def test_sql_fragment_survives_pymysql_param_formatting() -> None:
-    """pymysql 带参数执行前会做一次 Python ``%`` 格式化，裸 ``%`` 会吃掉参数。
+def test_sql_fragment_keeps_like_pattern_verbatim() -> None:
+    """拼进 ``text()`` 的片段必须原样带着模式，``%`` 不能翻倍。
 
-    漏了转义不是静默出错而是每次额度检查直接抛，连消息都发不出去。
+    DBAPI 那层的百分号转义由 SQLAlchemy 按方言处理。这里自己再翻一遍会让模式变成
+    ``%%source=cc-mgr]%%``，一行都匹配不上——不报错，用量口径静默变成 0。
     """
-    sql = "SELECT 1 FROM turns WHERE operator_id = %s" + _USER_TURNS_ONLY
-    formatted = sql % ("'op_1'",)  # pymysql.cursors.Cursor.mogrify 的等价操作
-    assert formatted.endswith(f"note LIKE '{USER_TURN_NOTE_LIKE}'")
+    assert _USER_TURNS_ONLY == f" AND note LIKE '{USER_TURN_NOTE_LIKE}'"
+    assert "%%" not in _USER_TURNS_ONLY
+
+
+def test_额度口径在真库上只算用户对话() -> None:
+    """字符串比对挡不住 DBAPI 那层的百分号转义，得真跑一次。
+
+    模式被多转义一次不会报错，只会一行都匹配不上——额度静默变成永远用不完。
+    """
+    store = store_for_test(Path(tempfile.mkdtemp(prefix="awb-usage-source-")) / "ops")
+    op = store.create_operator("usagesource", "UsageSource")
+    store.record_usage(op, input_tokens=100, output_tokens=10, source=USER_TURN_SOURCE)
+    store.record_usage(op, input_tokens=7000, source=INTERNAL_ONESHOT_SOURCE)
+
+    since = _days_ago_iso(1)
+    assert store.token_usage_since(op.id, since) == 110
+    assert store.token_usage_since_all(since)[op.id] == 110
+    # slim 是桌面用量页的口径，同样只该看见用户自己的对话。
+    slim = store.operator_usage("usagesource", days=2, slim=True)
+    assert sum(d["total_tokens"] for d in slim["daily"]) == 110
+    # 管理端全量口径照旧带上内部调用。
+    full = store.operator_usage("usagesource", days=2, slim=False)
+    assert full["totals"]["total_tokens"] == 7110

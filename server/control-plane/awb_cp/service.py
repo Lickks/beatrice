@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from awb_cp.control_store import (
     AuthenticationError,
     ConflictError,
-    ControlStoreProtocol,
+    ControlStore,
     NotFoundError,
     hash_secret,
     iso_utc,
@@ -40,7 +40,7 @@ class LoginError(ControlPlaneError):
 
 @dataclass
 class ControlPlaneService:
-    store: ControlStoreProtocol
+    store: ControlStore
     signer: NodeTokenSigner
     control_session_ttl_seconds: int = 30 * 24 * 60 * 60
     node_access_ttl_seconds: int = 15 * 60

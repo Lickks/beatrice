@@ -7,27 +7,28 @@ display_name 曾经把 op.name（也就是 CP 的 user_id）写进 display_name 
 from __future__ import annotations
 
 from contextlib import contextmanager
-from unittest.mock import MagicMock
+from typing import Any
 
 from awb_common.store import Operator, Store
 
 
-def _store_with_capture(op: Operator) -> tuple[Store, list[tuple[str, tuple]]]:
-    store = Store.__new__(Store)  # 不连库：只测 SQL 参数怎么拼
-    calls: list[tuple[str, tuple]] = []
+class _FakeSession:
+    def __init__(self, calls: list[Any]) -> None:
+        self._calls = calls
 
-    cursor = MagicMock()
-    cursor.execute.side_effect = lambda sql, params=(): calls.append((sql, params))
-    cursor.__enter__ = lambda self=cursor: cursor
-    cursor.__exit__ = lambda *a: None
-    conn = MagicMock()
-    conn.cursor.return_value = cursor
+    def execute(self, stmt: Any, params: Any = None) -> None:
+        self._calls.append(stmt)
+
+
+def _store_with_capture(op: Operator) -> tuple[Store, list[Any]]:
+    store = Store.__new__(Store)  # 不连库：只测语句怎么拼
+    calls: list[Any] = []
 
     @contextmanager
-    def fake_conn():
-        yield conn
+    def fake_session():
+        yield _FakeSession(calls)
 
-    store._conn = fake_conn  # type: ignore[method-assign]
+    store._session = fake_session  # type: ignore[method-assign]
     store.get_operator_by_name = lambda _n: op  # type: ignore[method-assign]
     store.get_operator = lambda _i: op  # type: ignore[method-assign]
     return store, calls
@@ -46,14 +47,15 @@ def _op() -> Operator:
 def test_update_operator_writes_the_given_display_name() -> None:
     store, calls = _store_with_capture(_op())
     store.update_operator("op_1", display_name="Alice")
-    update = next(params for sql, params in calls if sql.startswith("UPDATE operators SET"))
-    assert update[0] == "Alice"
-    assert "user_abc123" not in update[:-1]  # 最后一个是 WHERE id
+    stmt = next(s for s in calls if str(s).startswith("UPDATE operators SET"))
+    params = stmt.compile().params
+    assert params["display_name"] == "Alice"
+    assert "user_abc123" not in params.values()
 
 
 def test_update_operator_quota_only_leaves_display_name_alone() -> None:
     store, calls = _store_with_capture(_op())
     store.update_operator("op_1", workspace_quota_bytes=1024)
-    sql, params = next((s, p) for s, p in calls if s.startswith("UPDATE operators SET"))
-    assert "display_name" not in sql
-    assert params[0] == 1024
+    stmt = next(s for s in calls if str(s).startswith("UPDATE operators SET"))
+    assert "display_name" not in str(stmt)
+    assert stmt.compile().params["workspace_quota_bytes"] == 1024

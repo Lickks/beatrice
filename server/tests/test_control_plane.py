@@ -9,23 +9,47 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.pool import StaticPool
 
 from awb_common.config import Settings, load_settings
+from awb_cp import models
 from awb_cp.service import (
     ControlPlaneService,
     ImmutableUsernameError,
     LoginError,
     ValidationError,
 )
-from awb_cp.control_store import AuthenticationError, InMemoryControlStore, SCHEMA_VERSION, hash_secret
+from awb_cp.control_store import AuthenticationError, ControlStore, SCHEMA_VERSION, hash_secret
 from awb_cp.app import create_control_plane_app
 from awb_common.node_tokens import NodeTokenError, NodeTokenSigner, NodeTokenVerifier
 from awb_node.agent import NodeAgent
 
 
+def sqlite_control_store() -> ControlStore:
+    """真的 ControlStore，只把底下的库换成 SQLite 内存库。
+
+    ``StaticPool`` 不能省：``sqlite://`` 每开一条新连接就是一个全新的空库，不共用同一
+    条连接的话建好的表会凭空消失。外键在 SQLite 上默认不生效，也必须显式打开——删分组
+    时账号回落（ON DELETE SET NULL）和绑定行清理（ON DELETE CASCADE）都压在它上面。
+    """
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(dbapi_connection, _record) -> None:
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+    return ControlStore(engine=engine)
+
+
 class ControlPlaneServiceTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.store = InMemoryControlStore()
+        self.store = sqlite_control_store()
         self.signer = NodeTokenSigner(Ed25519PrivateKey.generate())
         self.service = ControlPlaneService(
             self.store,
@@ -38,7 +62,13 @@ class ControlPlaneServiceTests(unittest.TestCase):
     def test_schema_version_matches_store(self) -> None:
         # 本分支把 CP schema 推到 5（模型分组 v4、模型属性入表 v5）。
         self.assertEqual(SCHEMA_VERSION, 5)
-        self.assertEqual(self.store.schema_version, 5)
+        with self.store._session() as session:
+            stamped = session.scalar(
+                select(models.SchemaMeta.version).where(
+                    models.SchemaMeta.component == "control-plane"
+                )
+            )
+        self.assertEqual(stamped, 5)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")
@@ -47,9 +77,11 @@ class ControlPlaneServiceTests(unittest.TestCase):
         self.assertEqual(created["node"]["status"], "offline")
         self.assertEqual(created["warnings"], ["node_offline"])
         self.assertTrue(self.store.authenticate_node_credential(node_id, credential))
-        stored = next(iter(self.store.node_credentials.values()))
-        self.assertEqual(stored["credential_hash"], hash_secret(credential))
-        self.assertNotIn(credential, str(stored))
+        with self.store._session() as session:
+            stored = session.scalars(select(models.NodeCredential)).one()
+            self.assertEqual(stored.credential_hash, hash_secret(credential))
+            # 明文凭据不许落库：整行任何一列都不能包含它。
+            self.assertNotIn(credential, str(stored.__dict__))
 
         registered = self.service.register_node(
             node_id=node_id,
@@ -283,7 +315,7 @@ class NodeTokenTests(unittest.TestCase):
 
 class ControlPlaneHttpContractTests(unittest.TestCase):
     def test_health_stays_live_when_readiness_dependency_fails(self) -> None:
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         store.ping = lambda: (_ for _ in ()).throw(RuntimeError("database unavailable"))  # type: ignore[method-assign]
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
@@ -301,7 +333,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertFalse(ready.json()["dependencies"]["database"])
 
     def test_admin_create_and_username_login_contract(self) -> None:
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore",
             return_value=store,
@@ -410,7 +442,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             def read(self) -> bytes:
                 return json.dumps(self.payload).encode("utf-8")
 
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         requests: list[dict] = []
 
         def urlopen(request, timeout=0):
@@ -520,7 +552,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             def read(self) -> bytes:
                 return json.dumps(self.payload).encode("utf-8")
 
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         requests: list[dict] = []
 
         def urlopen(request, timeout=0):
@@ -601,7 +633,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             )
 
     def test_global_runtime_config_sync_and_failure_status(self) -> None:
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
         ):
@@ -684,7 +716,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
     def test_model_group_http_contract(self) -> None:
         """模型分组的 HTTP 面：增删改、绑模型、挂账号、默认分组、删组后的回落。"""
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         store.sync_models([{"id": "gw-opus"}, {"id": "gw-flash"}], origin="gateway")
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
@@ -749,7 +781,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
     def test_runtime_config_strips_retired_isolation_default_mode(self) -> None:
         from awb_common.node_ops import NodeOperations
 
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
         ):
@@ -812,7 +844,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             def __exit__(self, *_): return None
             def read(self): return json.dumps({"result": {"ok": True}}).encode()
 
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
         ), patch("awb_cp.app.urllib.request.urlopen", return_value=NodeResponse()):
@@ -858,7 +890,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                                   "daily": [{"day": "2026-08-18 09", "total_tokens": 5}]}],
             })
 
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
         ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
@@ -920,7 +952,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 "per_operator": [{"operator": "alice", "total_tokens": 5, "turns": 1, "daily": [{"day": "2026-08-18", "total_tokens": 5}]}],
             })
 
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
         ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
@@ -963,7 +995,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             def read(self):
                 return json.dumps({"result": self.payload}).encode()
 
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         alice_id = ""
 
         def urlopen(request, timeout=0):
@@ -1013,7 +1045,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         self.assertEqual(result["operators"][0]["username"], "alice")
 
     def test_admin_node_list_flattens_resource_snapshot(self) -> None:
-        store = InMemoryControlStore()
+        store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore",
             return_value=store,

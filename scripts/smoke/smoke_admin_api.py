@@ -17,9 +17,9 @@ for _p in (_SERVER / "shared", _SERVER / "control-plane", _SERVER / "execution-n
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from awb_cp.control_store import InMemoryControlStore
 from awb_cp.app import create_control_plane_app
 from awb_common.config import Settings
+from test_control_plane import sqlite_control_store
 
 
 def _rpc(client, token: str, method: str, params: dict | None = None):
@@ -38,7 +38,7 @@ def main() -> int:
         return 2
 
     tmp = Path(tempfile.mkdtemp(prefix="awb-admin-"))
-    store = InMemoryControlStore()
+    store = sqlite_control_store()
     try:
         settings = Settings(
             role="control-plane",

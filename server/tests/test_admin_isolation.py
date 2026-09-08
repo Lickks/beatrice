@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
+from sqlalchemy import inspect, text
+
 _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
@@ -110,43 +112,28 @@ def test_store_startup_physically_drops_legacy_auth_tables() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         _, store, settings = _service(root)
-        with store._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("CREATE TABLE tokens (secret MEDIUMTEXT NOT NULL)")
-                cur.execute("CREATE TABLE claims (payload_json MEDIUMTEXT NOT NULL)")
-                cur.execute("INSERT INTO tokens(secret) VALUES (%s)", ("awb_plaintext",))
-                cur.execute("INSERT INTO claims(payload_json) VALUES (%s)", ('{"access_token":"secret"}',))
+        with store._session() as s:
+            s.execute(text("CREATE TABLE tokens (secret MEDIUMTEXT NOT NULL)"))
+            s.execute(text("CREATE TABLE claims (payload_json MEDIUMTEXT NOT NULL)"))
+            s.execute(text("INSERT INTO tokens(secret) VALUES (:v)"), {"v": "awb_plaintext"})
+            s.execute(
+                text("INSERT INTO claims(payload_json) VALUES (:v)"),
+                {"v": '{"access_token":"secret"}'},
+            )
         Store(settings.mysql_config(), root / "operators")
-        with store._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT TABLE_NAME FROM information_schema.TABLES "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME IN ('tokens', 'claims')",
-                    (settings.mysql_config().database,),
-                )
-                assert cur.fetchall() == ()
+        assert not {"tokens", "claims"} & set(inspect(store.engine).get_table_names())
 
 
 def test_store_startup_drops_control_plane_only_operator_columns() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         _, store, settings = _service(root)
-        with store._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("ALTER TABLE operators ADD COLUMN password_hash VARCHAR(256) NULL")
-                cur.execute(
-                    "ALTER TABLE operators ADD COLUMN isolation_mode VARCHAR(32) NULL"
-                )
+        with store._session() as s:
+            s.execute(text("ALTER TABLE operators ADD COLUMN password_hash VARCHAR(256) NULL"))
+            s.execute(text("ALTER TABLE operators ADD COLUMN isolation_mode VARCHAR(32) NULL"))
         Store(settings.mysql_config(), root / "operators")
-        with store._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
-                    "AND COLUMN_NAME IN ('password_hash', 'isolation_mode')",
-                    (settings.mysql_config().database,),
-                )
-                assert cur.fetchall() == ()
+        columns = {c["name"] for c in inspect(store.engine).get_columns("operators")}
+        assert not {"password_hash", "isolation_mode"} & columns
 
 
 def test_archive_preserves_unix_identity() -> None:
@@ -261,16 +248,14 @@ def test_repair_duplicate_unix_uids_keeps_oldest() -> None:
             unix_gid=30003,
             created_unix=True,
         )
-        with store._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE operators SET created_at = %s WHERE name = %s",
-                    ("2026-08-14T17:09:09+08:00", "smoke"),
-                )
-                cur.execute(
-                    "UPDATE operators SET created_at = %s WHERE name = %s",
-                    ("2026-08-15T17:18:58+08:00", "marcus"),
-                )
+        with store._session() as s:
+            s.execute(
+                text("UPDATE operators SET created_at = :at WHERE name = :name"),
+                [
+                    {"at": "2026-08-14T17:09:09+08:00", "name": "smoke"},
+                    {"at": "2026-08-15T17:18:58+08:00", "name": "marcus"},
+                ],
+            )
         with (
             mock.patch("awb_common.admin.admin_service.allocate_unix_uid", return_value=30004),
             mock.patch(

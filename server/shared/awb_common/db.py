@@ -194,3 +194,40 @@ def make_sessionmaker(engine: Engine) -> sessionmaker[Session]:
     """Session 工厂。调用方每次调用现建一个 Session，不要挂到实例属性上——
     FastAPI 的同步路由跑在线程池里，一个 Session 被多线程共用会静默串数据。"""
     return sessionmaker(bind=engine, expire_on_commit=False, future=True)
+
+
+def upsert(
+    session: Session,
+    table: Any,
+    rows: list[dict[str, Any]],
+    update_columns: tuple[str, ...],
+) -> None:
+    """一条语句完成「有则更新、无则插入」，冲突判定交给主键/唯一键。
+
+    生产库是 MySQL，测试跑 SQLite，两边的 upsert 语法完全不同，而这件事必须是
+    原子的——拆成 SELECT 再 INSERT/UPDATE 会在管理端并发保存时丢写。所以按方言
+    分派，而不是退回读-改-写。
+    """
+    dialect = session.get_bind().dialect.name
+    if dialect == "mysql":
+        from sqlalchemy.dialects.mysql import insert as mysql_insert
+
+        stmt = mysql_insert(table).values(rows)
+        session.execute(
+            stmt.on_duplicate_key_update(
+                **{col: stmt.inserted[col] for col in update_columns}
+            )
+        )
+        return
+    if dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+        stmt = sqlite_insert(table).values(rows)
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[c.name for c in table.__table__.primary_key],
+                set_={col: stmt.excluded[col] for col in update_columns},
+            )
+        )
+        return
+    raise NotImplementedError(f"upsert is not implemented for dialect {dialect!r}")

@@ -92,7 +92,7 @@ def test_create_database_connection_keeps_tls_and_omits_schema(tmp_path: Path) -
     connection = MagicMock()
     connection.cursor.return_value.__enter__.return_value = MagicMock()
 
-    with patch("awb_cp.control_store.pymysql.connect", return_value=connection) as connect:
+    with patch("awb_common.db.pymysql.connect", return_value=connection) as connect:
         ControlStore._ensure_database(MagicMock(mysql=config))
 
     kwargs = connect.call_args.kwargs

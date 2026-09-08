@@ -1,3 +1,10 @@
+"""ControlStore 在真 MySQL 上的方言行为。
+
+其余 CP 用例跑 SQLite 内存库，跑不到这些：``create_all`` 出来的表在 MySQL 上真能建、
+``ON DUPLICATE KEY UPDATE`` 分支真能执行、``Inspector`` 能读到列、以及 UPDATE 的
+rowcount 语义——把一行更新成同一份值时不能被误判成「这行不存在」。
+"""
+
 from __future__ import annotations
 
 import os

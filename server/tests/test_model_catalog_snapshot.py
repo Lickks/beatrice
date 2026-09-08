@@ -9,12 +9,12 @@ from unittest.mock import patch
 
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_cp.model_catalog import ModelCatalogSnapshotManager
-from awb_cp.control_store import InMemoryControlStore
+from test_control_plane import sqlite_control_store
 
 
 class ModelCatalogSnapshotTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.store = InMemoryControlStore()
+        self.store = sqlite_control_store()
         self.now = datetime(2026, 8, 18, 12, 0, tzinfo=timezone.utc)
         self.calls = 0
 
@@ -123,6 +123,10 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
         self.assertNotIn("claude-sonnet-4-5", ids)
         self.assertFalse(switched["catalog_meta"]["ready"])
 
+        # 上面这次 get() 发现桶是空的,已经在后台起了一轮刷新;不等它落地就再 refresh(),
+        # 这次调用会退化成「等别人刷完」,拿到 last_error 直接抛出来。要验的是刷新本身
+        # 的行为,不是这个竞态。
+        manager.wait_for_idle(2)
         manager.refresh()
         after = manager.get()
         ids = [m["id"] for m in (after["catalog"].get("models") or [])]
@@ -183,7 +187,7 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
     """engine 维度分桶不能串味:claude / codex 两份目录必须互不可见。"""
 
     def setUp(self) -> None:
-        self.store = InMemoryControlStore()
+        self.store = sqlite_control_store()
         self.now = datetime(2026, 8, 18, 12, 0, tzinfo=timezone.utc)
 
     def _manager(self, fetch, *, engine: str) -> ModelCatalogSnapshotManager:

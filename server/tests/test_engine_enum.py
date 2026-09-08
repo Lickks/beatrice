@@ -58,7 +58,7 @@ def test_engine_constants_are_single_sourced() -> None:
 def test_create_session_rejects_unknown_engine_before_touching_db() -> None:
     """未知 engine 必须在写库之前就抛。不校验的话 "cODEX" 会原样落库，之后每一处
     按 engine == "codex" 分流的判断都静默走进 claude 分支。"""
-    store = Store.__new__(Store)  # 不建连接：校验发生在 _conn() 之前
+    store = Store.__new__(Store)  # 不建连接：校验发生在 _session() 之前
     operator, workspace = _operator_and_workspace()
 
     for bad in ("cODEX", "Claude", "CODEX", "gpt", "", " claude"):
@@ -76,14 +76,16 @@ def test_turns_engine_column_declared_migrated_and_written() -> None:
     少任何一处的失败方式都不是报错：新库有列但从不写值，或老库升级后 INSERT 报
     unknown column。
     """
-    ddl = inspect.getsource(Store._init_schema)
-    assert "engine VARCHAR(64) NOT NULL DEFAULT 'claude'" in ddl, "turns 建表要带 engine"
+    column = store_mod.TurnRow.__table__.c.engine
+    assert column.type.length == 64, "turns.engine 是 VARCHAR(64)"
+    assert column.nullable is False
+    assert column.server_default.arg == "claude", "turns 建表要带 engine 默认值"
 
     migration = inspect.getsource(Store._migrate_turns_usage_columns)
     assert '"engine"' in migration, "老库升级要补 engine 列"
 
     record = inspect.getsource(Store.record_usage)
-    assert "turn_group, engine)" in record, "INSERT 列表要带 engine"
+    assert "engine=engine," in record, "INSERT 要带 engine"
 
     # schema 版本跟着表结构走，DBA 靠它判断某个库到第几版。
     assert store_mod.SCHEMA_VERSION == 4
