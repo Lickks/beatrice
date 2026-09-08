@@ -21,7 +21,6 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Switch } from '@/components/ui/switch';
 import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendationPreference';
-import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 import { ChatEmbeddingCell } from './ChatEmbeddingCell';
 import { MessageNavRailCell } from './MessageNavRailCell';
@@ -88,9 +87,9 @@ export function TipsSection() {
           />
         </div>
         <SilentEncryptedRetryCell />
-        {/* AWB 产品模式的会话 mode 恒为 local（AWB 登录不建 cloud 会话），单看 mode
-            会把整类 AWB 用户挡在开关外面 —— 那里的 operator 同样是有归属的已签入账号。 */}
-        {mode !== 'local' || isAwbProductModeEnabled() ? <ChatEmbeddingCell /> : null}
+        {/* 对话语义索引依赖 Beatrice 云账号自动下发的网关 Key；AWB 产品模式的
+            operator 身份不走这条下发链路，没有 key 打开也用不了，所以对 AWB 隐藏。 */}
+        {mode !== 'local' ? <ChatEmbeddingCell /> : null}
         <MessageNavRailCell />
       </div>
     </div>
