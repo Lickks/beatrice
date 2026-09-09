@@ -26,6 +26,7 @@ const CALLBACK_ENV = {
   HOME: '/data/operators/alice/home',
   CC_MGR_SOCK: '/data/operators/alice/state/ccmgr/op_alice.sock',
   CC_MGR_SESSION_ID: 's1',
+  AWB_FILESERVICE_SSH_ENABLED: 'true',
 };
 
 vi.mock('../awb-cc.js', () => ({
@@ -140,8 +141,11 @@ describe('buildAwbCodexMcpServersConfig', () => {
     for (const name of ALL_CALLBACK_SERVERS) {
       expect(out[`mcp_servers.${name}.env`]).toEqual(CALLBACK_ENV);
     }
-    // beatrice_ssh 在节点上自食其力, 不需要回连坐标。
-    expect(out['mcp_servers.beatrice_ssh.env']).toBeUndefined();
+    // beatrice_ssh 在节点上自食其力, 不需要回连坐标 —— 只 relay 文件服务开关,
+    // 不整份 callbackEnv。没有开关时它会静默降级 shell, 一直用不上 RPC 提速。
+    expect(out['mcp_servers.beatrice_ssh.env']).toEqual({
+      AWB_FILESERVICE_SSH_ENABLED: 'true',
+    });
   });
 
   it('bundle 路径与 --server 参数按能力分开, 不是同一个壳', async () => {

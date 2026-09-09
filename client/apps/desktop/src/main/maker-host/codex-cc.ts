@@ -139,6 +139,19 @@ export function buildAwbCodexMcpServersConfig(opts: {
   };
   const { callbackEnv } = opts;
   if (!callbackEnv) return config;
+  // beatrice_ssh runs on the node as the operator (not a callback bundle), so it
+  // must NOT get the callback coordinates (CC_MGR_SOCK / CC_MGR_SESSION_ID). But
+  // it still needs the remote-file-service switch from the daemon's callback env:
+  // without AWB_FILESERVICE_SSH_ENABLED the bundle's lifecycle reads undefined and
+  // silently falls back to the shell path, so a Codex session never gets the RPC
+  // boost a Claude session gets. Relay just that one key through the stdio
+  // server's own `.env`.
+  const fileservice = callbackEnv['AWB_FILESERVICE_SSH_ENABLED'];
+  if (typeof fileservice === 'string' && fileservice !== '') {
+    config[`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.env`] = {
+      AWB_FILESERVICE_SSH_ENABLED: fileservice,
+    };
+  }
 
   const addCallbackServer = (name: string, command: string, args: string[]): void => {
     config[`mcp_servers.${name}.command`] = command;

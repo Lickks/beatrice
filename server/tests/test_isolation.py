@@ -597,6 +597,9 @@ def test_build_child_env_disables_anthropic_keepalive() -> None:
     )
     assert "ANTHROPIC_API_KEY" not in out
     assert out["HOME"] == str(Path("/h"))
+    # claude 分支也要 stamp 文件服务开关 —— cc-mgr daemon env 靠 build_child_env
+    # 产生, 而 daemon 再经 buildCallbackEnv + codex-cc.ts 把开关带给 beatrice_ssh MCP。
+    assert out["AWB_FILESERVICE_SSH_ENABLED"] == "false"
 
 
 def test_build_child_env_stamps_fileservice_switch_for_codex() -> None:

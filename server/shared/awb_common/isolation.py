@@ -519,6 +519,14 @@ def build_child_env(
                     "ANTHROPIC_DEFAULT_"
                 ):
                     del out[k]
+    # Remote file-service switch: the beatrice_ssh MCP (shared by both engines)
+    # reads env, not DB. cc-mgr daemon env is built by build_child_env, and the
+    # daemon relays it to MCP children via buildCallbackEnv + codex-cc.ts's
+    # mcp_servers.*.env — so it must be stamped here for the claude branch too,
+    # exactly as the codex branch above does.
+    from awb_common.admin import platform_settings as _ps
+
+    out["AWB_FILESERVICE_SSH_ENABLED"] = "true" if _ps.ssh_fileservice_enabled() else "false"
     return out
 
 
