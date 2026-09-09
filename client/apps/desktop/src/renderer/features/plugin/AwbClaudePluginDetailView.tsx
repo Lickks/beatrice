@@ -114,11 +114,6 @@ export function AwbClaudePluginDetailView({
         ]
       : []),
     {
-      key: 'install',
-      label: '安装方式',
-      value: installLabel(plugin.install),
-    },
-    {
       key: 'source',
       label: '来源',
       value: sourceLabel,
