@@ -28,6 +28,7 @@ interface Ctx {
   socket: net.Socket;
   client: RpcClient;
   notifications: Array<{ method: string; params: unknown }>;
+  handlers: ReturnType<typeof wireSdkHandlers>;
 }
 
 let ctx: Ctx | null = null;
@@ -124,7 +125,7 @@ beforeEach(async () => {
       error: () => undefined,
     },
   });
-  wireSdkHandlers(server, registry);
+  const handlers = wireSdkHandlers(server, registry);
   await server.start();
   const socket = net.connect(socketPath);
   await new Promise<void>((resolve, reject) => {
@@ -136,7 +137,7 @@ beforeEach(async () => {
     onNotification: (n) => notifications.push({ method: n.method, params: n.params }),
   });
   await client.hello();
-  ctx = { server, socketPath, socket, client, notifications };
+  ctx = { server, socketPath, socket, client, notifications, handlers };
 });
 
 afterEach(async () => {
@@ -559,6 +560,23 @@ describe('sdk-handlers end-to-end', () => {
         errorCode: 'HOST_NOT_READY',
         message: expect.any(String),
       });
+    });
+  });
+
+  describe('waitForClientAttach', () => {
+    it('resolves once a client (re)attaches instead of failing on the first blip', async () => {
+      const sessionId = 'wait-attach-live';
+      expect(ctx!.handlers.getAttachedClientCtx(sessionId)).toBeUndefined();
+      const waitPromise = ctx!.handlers.waitForClientAttach(sessionId, 2000);
+      await ctx!.client.request('query/start', { sessionId, cwd: '/tmp', model: 'm', env: {} });
+      const attachedCtx = await waitPromise;
+      expect(attachedCtx).toBeDefined();
+      expect(ctx!.handlers.getAttachedClientCtx(sessionId)).toBe(attachedCtx);
+    });
+
+    it('resolves undefined after the grace period when nobody ever attaches', async () => {
+      const attachedCtx = await ctx!.handlers.waitForClientAttach('nobody-here', 30);
+      expect(attachedCtx).toBeUndefined();
     });
   });
 });

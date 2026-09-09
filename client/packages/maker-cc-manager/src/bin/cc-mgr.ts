@@ -431,10 +431,17 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
   // Order: registry constructor only stores the callback — it's invoked later during
   // SDK canUseTool, by which point wireSdkHandlers has already populated the ctx map.
   let getAttachedClientCtx: ((sessionId: string) => import('../server.js').ClientCtx | undefined) | undefined;
+  let waitForClientAttach:
+    | ((sessionId: string, timeoutMs: number) => Promise<import('../server.js').ClientCtx | undefined>)
+    | undefined;
 
   const idleTtlMs = parseEnvMs('CC_MGR_SESSION_IDLE_MS', 30 * 60_000);
   const maxLiveSessions = parseEnvInt('CC_MGR_MAX_LIVE_SESSIONS', 5);
   const idleReapIntervalMs = parseEnvMs('CC_MGR_IDLE_REAP_INTERVAL_MS', 60_000);
+  // 跨洋 WebSocket 桥判死~60s + 重连退避最长~75s(见 session-registry.ts
+  // DEFAULT_BUFFER_CAPACITY 注释),取整留出余量:桥接抖动期间没找到 attached
+  // client 时,等这么久再判定失败,而不是抖动的第一瞬间就 deny。
+  const noAttachedClientGraceMs = parseEnvMs('CC_MGR_APPROVAL_ATTACH_GRACE_MS', 150_000);
   console.error(
     `[cc-mgr] session policy idleTtlMs=${idleTtlMs} maxLiveSessions=${maxLiveSessions} reapIntervalMs=${idleReapIntervalMs}`,
   );
@@ -446,7 +453,10 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
     maxLiveSessions,
     idleReapIntervalMs,
     onApprovalRequest: async (sessionId: string, params: ApprovalRequestParams): Promise<ApprovalRequestResult> => {
-      const ctx = getAttachedClientCtx?.(sessionId);
+      let ctx = getAttachedClientCtx?.(sessionId);
+      if (!ctx) {
+        ctx = await waitForClientAttach?.(sessionId, noAttachedClientGraceMs);
+      }
       if (!ctx) {
         throw new Error('no attached client for session ' + sessionId);
       }
@@ -464,7 +474,10 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
           return await refreshAwbHostedOAuth(params.staleToken);
         }
       : async (sessionId: string, params: OAuthRefreshParams): Promise<OAuthRefreshResult> => {
-          const ctx = getAttachedClientCtx?.(sessionId);
+          let ctx = getAttachedClientCtx?.(sessionId);
+          if (!ctx) {
+            ctx = await waitForClientAttach?.(sessionId, noAttachedClientGraceMs);
+          }
           if (!ctx) {
             throw new Error('no attached client for session ' + sessionId);
           }
@@ -488,6 +501,7 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
 
   const handlers = wireSdkHandlers(server, registry);
   getAttachedClientCtx = handlers.getAttachedClientCtx;
+  waitForClientAttach = handlers.waitForClientAttach;
 
   server.onClientClose((ctx) => handlers.onClientDisconnected(ctx));
 

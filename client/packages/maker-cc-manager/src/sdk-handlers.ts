@@ -87,12 +87,69 @@ import type { ClientCtx } from './server.js';
 export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry): {
   getAttachedClientCtx: (sessionId: string) => ClientCtx | undefined;
   onClientDisconnected: (ctx: ClientCtx) => void;
+  waitForClientAttach: (sessionId: string, timeoutMs: number) => Promise<ClientCtx | undefined>;
 } {
   // Track per-socket subscriptions. We use the server context's `socket` as the
   // map key (referenced via the ctx the handler receives).
   const subscriptionsByCtx = new WeakMap<object, ClientSubscriptions>();
   // Track which ClientCtx is currently attached to each session (for reverse-request routing).
   const attachedCtxBySession = new Map<string, ClientCtx>();
+  // Resolvers waiting for a (re)attach on a given session — see waitForClientAttach.
+  const attachWaitersBySession = new Map<string, Set<(ctx: ClientCtx) => void>>();
+
+  function resolveAttachedCtx(sessionId: string): ClientCtx | undefined {
+    const ctx = attachedCtxBySession.get(sessionId);
+    if (ctx && ctx.socket.destroyed) {
+      attachedCtxBySession.delete(sessionId);
+      return undefined;
+    }
+    return ctx;
+  }
+
+  function notifyAttachWaiters(sessionId: string, ctx: ClientCtx): void {
+    const waiters = attachWaitersBySession.get(sessionId);
+    if (!waiters || waiters.size === 0) return;
+    attachWaitersBySession.delete(sessionId);
+    for (const resolve of waiters) resolve(ctx);
+  }
+
+  /**
+   * 等一次(重新)attach,而不是在桥接抖动的瞬间就判定"没有客户端"。
+   * ECONNRESET/重连期间 cc-mgr 一时找不到 attached client 是常态(见
+   * session-registry.ts DEFAULT_BUFFER_CAPACITY 注释里同一条跨洋桥重连的
+   * 最坏耗时),给够宽限期让 desktop 重连追上再判定,审批确认才不会被
+   * 静默 deny。
+   */
+  function waitForClientAttach(sessionId: string, timeoutMs: number): Promise<ClientCtx | undefined> {
+    const existing = resolveAttachedCtx(sessionId);
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve) => {
+      let settled = false;
+      const onAttach = (ctx: ClientCtx): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ctx);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const waiters = attachWaitersBySession.get(sessionId);
+        if (waiters) {
+          waiters.delete(onAttach);
+          if (waiters.size === 0) attachWaitersBySession.delete(sessionId);
+        }
+        resolve(undefined);
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      let waiters = attachWaitersBySession.get(sessionId);
+      if (!waiters) {
+        waiters = new Set();
+        attachWaitersBySession.set(sessionId, waiters);
+      }
+      waiters.add(onAttach);
+    });
+  }
 
   function getSubs(ctx: object): ClientSubscriptions {
     let subs = subscriptionsByCtx.get(ctx);
@@ -196,6 +253,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
       registry.attach(session.sessionId, notify, { sinceSeq: 0 });
       getSubs(ctx as never).bySession.set(session.sessionId, notify);
       attachedCtxBySession.set(session.sessionId, ctx as unknown as ClientCtx);
+      notifyAttachWaiters(session.sessionId, ctx as unknown as ClientCtx);
       const result: QueryStartResult = {
         sessionId: session.sessionId,
         ...(session.sdkSessionId ? { sdkSessionId: session.sdkSessionId } : {}),
@@ -343,6 +401,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
       });
       getSubs(ctx as never).bySession.set(p.sessionId!, notify);
       attachedCtxBySession.set(p.sessionId!, ctx as unknown as ClientCtx);
+      notifyAttachWaiters(p.sessionId!, ctx as unknown as ClientCtx);
       const result: SessionAttachResult = {
         sessionId: p.sessionId!,
         currentSeq: r.currentSeq,
@@ -380,6 +439,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     const oldCtx = attachedCtxBySession.get(p.sessionId!);
     if (oldCtx && oldCtx !== ctx) server.rejectPendingForCtx(oldCtx);
     attachedCtxBySession.set(p.sessionId!, ctx as unknown as ClientCtx);
+    notifyAttachWaiters(p.sessionId!, ctx as unknown as ClientCtx);
     return { env } satisfies CallbackAttachResult;
   };
 
@@ -503,19 +563,13 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
   server.setHandler(METHODS.SESSION_KILL, sessionKill);
 
   return {
-    getAttachedClientCtx: (sessionId: string) => {
-      const ctx = attachedCtxBySession.get(sessionId);
-      if (ctx && ctx.socket.destroyed) {
-        attachedCtxBySession.delete(sessionId);
-        return undefined;
-      }
-      return ctx;
-    },
+    getAttachedClientCtx: resolveAttachedCtx,
     onClientDisconnected: (ctx: ClientCtx) => {
       for (const [sid, c] of attachedCtxBySession) {
         if (c === ctx) attachedCtxBySession.delete(sid);
       }
     },
+    waitForClientAttach,
   };
 }
 
