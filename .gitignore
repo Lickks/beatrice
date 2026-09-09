@@ -55,3 +55,8 @@ core.*
 /assets/brand/*.png
 /assets/brand/*-preview.html
 .pytest_cache/
+
+# SSH 走查本机驱动、lab token 与结果，不入库
+/.ssh-walkthrough*
+/.ssh-walk-*
+/.extract-events.mjs
