@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -336,6 +337,61 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
         await agent.heartbeat_once()
         self.assertEqual(seen, ["user-a", "user-b"])
         self.assertEqual(reconciled, [{"user-a", "user-b"}])
+
+    async def test_heartbeat_collection_does_not_stall_the_event_loop(self) -> None:
+        """采集必须在线程里做。
+
+        节点上所有 WebSocket 与心跳共用一个事件循环，采集又是同步重活（逐 operator
+        扫 /proc、walk 工作区、探询 daemon）。直接在循环上调，就是每 15 秒把所有
+        流式输出卡住一次。这条用一个持续打点的协程当探针：采集期间它必须照常被调度。
+        """
+        collect_sec = 0.3
+        settings = SimpleNamespace(
+            node_id="node-1",
+            node_name="worker-a",
+            node_public_url="https://worker.example",
+            node_management_url="http://worker:8788",
+            control_plane_url="https://control.example",
+            node_credential="credential-1",
+            node_heartbeat_interval_sec=3600,
+        )
+
+        def slow_snapshot() -> dict:
+            time.sleep(collect_sec)  # 同步阻塞，模拟 /proc 扫描 + os.walk
+            return {"system": {}}
+
+        agent = NodeAgent(
+            settings,
+            snapshot=slow_snapshot,
+            subscription_status=lambda: {},
+            engine_status=lambda: {},
+            live_sessions=lambda: [],
+            transport=lambda url, payload, credential: {},
+        )
+
+        ticking = True
+        gaps: list[float] = []
+
+        async def ticker() -> None:
+            last = time.monotonic()
+            while ticking:
+                await asyncio.sleep(0.01)
+                now = time.monotonic()
+                gaps.append(now - last)
+                last = now
+
+        probe = asyncio.create_task(ticker())
+        await asyncio.sleep(0.05)  # 让探针先跑起来，拿到基线
+        await agent.heartbeat_once()
+        ticking = False
+        await probe
+
+        # 采集期间探针照常被调度：最长一次空档远小于采集耗时。
+        self.assertLess(
+            max(gaps),
+            collect_sec / 2,
+            f"事件循环被心跳采集卡住了 {max(gaps):.3f}s（采集耗时 {collect_sec}s）",
+        )
 
 
 if __name__ == "__main__":

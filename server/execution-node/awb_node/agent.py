@@ -148,11 +148,12 @@ class NodeAgent:
         self.last_response = response
         return response
 
-    async def heartbeat_once(self) -> dict[str, Any]:
+    def _build_heartbeat_payload(self) -> dict[str, Any]:
+        """采集一次心跳负载。**同步函数，只能在线程里调**，见 heartbeat_once。"""
         subscription = self.subscription_status()
         if hasattr(subscription, "__dict__"):
             subscription = subscription.__dict__
-        payload = {
+        return {
             **self._identity(),
             "resources": self.snapshot(),
             "subscription": subscription,
@@ -164,6 +165,14 @@ class NodeAgent:
             "config_sync_status": self.config_sync_status,
             "config_sync_error": self.config_sync_error,
         }
+
+    async def heartbeat_once(self) -> dict[str, Any]:
+        # 采集必须离开事件循环。这四个回调都是同步重活——资源快照要按 operator
+        # 逐个扫 /proc 求进程树、每分钟还要 walk 一遍各人的工作区算磁盘用量，
+        # 会话清单要挨个探询 daemon。心跳跑在事件循环的一个 task 上，而本节点
+        # 所有 WebSocket（cc-mgr / codex / 终端 / 文件监视）都在同一个循环里，
+        # 直接调就是每 15 秒把所有流式输出卡住一次。
+        payload = await asyncio.to_thread(self._build_heartbeat_payload)
         response = await asyncio.to_thread(
             self.transport,
             self._url("/node/heartbeat"),
