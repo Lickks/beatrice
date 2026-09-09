@@ -127,6 +127,8 @@ class NodeOperations:
         "ccmgr_idle_reap_interval_ms", "upload_max_bytes",
         # ssh:// 项目的文件树能不能往远端机器写文件；默认关。
         "upload_ssh_enabled",
+        # 能不能在登记的 SSH 主机上安装远端文件服务；默认关。
+        "fileservice_ssh_enabled",
         "workspace_quota_enabled",
         "workspace_quota_bytes",
         # 没单独配额度的账号，每档 5 小时的默认 token 上限；0 = 不限。

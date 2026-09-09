@@ -196,8 +196,85 @@ class SshFsForwardingTests(unittest.TestCase):
             "ssh_fs_read_chunk",
             "ssh_fs_write",
             "ssh_fs_grep",
+            "ssh_fileservice_ensure",
         ):
             self.assertIn(name, self.router._methods)
+
+    def test_fileservice_ensure_is_gated_off_without_calling_helper(self) -> None:
+        from awb_common.admin import platform_settings as ps
+
+        original = ps.ssh_fileservice_enabled
+        ps.ssh_fileservice_enabled = lambda: False  # type: ignore[assignment]
+        try:
+            with self.assertRaises(RpcError) as raised:
+                self.router.ssh_fileservice_ensure(self.ctx, {"host": "web-1"})
+            self.assertEqual(raised.exception.code, "ssh_fileservice_disabled")
+            self.assertEqual(raised.exception.http_status, 403)
+            self.assertEqual(self.calls, [])
+        finally:
+            ps.ssh_fileservice_enabled = original  # type: ignore[assignment]
+
+    def test_fileservice_ensure_does_not_403_when_enabled(self) -> None:
+        from awb_common.admin import platform_settings as ps
+
+        original = ps.ssh_fileservice_enabled
+        ps.ssh_fileservice_enabled = lambda: True  # type: ignore[assignment]
+        try:
+            result = self.router.ssh_fileservice_ensure(self.ctx, {"host": "web-1"})
+        finally:
+            ps.ssh_fileservice_enabled = original  # type: ignore[assignment]
+        self.assertEqual(result, {"ok": True, "enabled": True})
+        self.assertEqual(self.calls, [])
+
+    def test_host_remove_uninstalls_remote_fileservice_before_local_delete(self) -> None:
+        from awb_node.workspace import fs as fsmod
+
+        original_remove = fsmod.remove_ssh_host
+
+        def fake_remove(ssh_dir, *, id, **kwargs):
+            self.calls.append(("remove_ssh_host", {"id": id}))
+            return {"ok": True, "id": id}
+
+        fsmod.remove_ssh_host = fake_remove  # type: ignore[assignment]
+        try:
+            self.router.ssh_host_remove(self.ctx, {"id": "web-1"})
+        finally:
+            fsmod.remove_ssh_host = original_remove  # type: ignore[assignment]
+
+        self.assertEqual(len(self.calls), 3)
+        method, args = self.calls[0]
+        self.assertEqual(method, "exec")
+        self.assertEqual(args["host"], "web-1")
+        self.assertIn(".beatrice-fs", args["command"])
+        self.assertIn("kill -0", args["command"])
+        self.assertNotIn("pkill", args["command"])
+        self.assertEqual(self.calls[1], ("remove_ssh_host", {"id": "web-1"}))
+        self.assertEqual(self.calls[2], ("release", {"host": "web-1"}))
+
+    def test_host_remove_still_deletes_when_remote_cleanup_fails(self) -> None:
+        from awb_node.workspace import fs as fsmod
+
+        original_remove = fsmod.remove_ssh_host
+
+        def fake_call(_ctx, method, args=None):
+            self.calls.append((method, dict(args or {})))
+            if method == "exec":
+                raise RuntimeError("host unreachable")
+            return {"ok": True}
+
+        def fake_remove(ssh_dir, *, id, **kwargs):
+            self.calls.append(("remove_ssh_host", {"id": id}))
+            return {"ok": True, "id": id}
+
+        self.router._ssh_call = fake_call  # type: ignore[method-assign]
+        fsmod.remove_ssh_host = fake_remove  # type: ignore[assignment]
+        try:
+            result = self.router.ssh_host_remove(self.ctx, {"id": "web-1"})
+        finally:
+            fsmod.remove_ssh_host = original_remove  # type: ignore[assignment]
+        self.assertEqual(result, {"ok": True, "id": "web-1"})
+        self.assertEqual(self.calls[0][0], "exec")
+        self.assertEqual(self.calls[1], ("remove_ssh_host", {"id": "web-1"}))
 
 
 if __name__ == "__main__":

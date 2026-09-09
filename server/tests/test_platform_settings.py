@@ -34,6 +34,8 @@ class PlatformSettingsTests(unittest.TestCase):
                 "AWB_GITLAB_BASE_URL",
                 "AWB_GITLAB_PROJECT_PATH",
                 "AWB_GITLAB_TOKEN",
+                "AWB_FILESERVICE_SSH_ENABLED",
+                "AWB_UPLOAD_SSH_ENABLED",
             )
         }
         os.environ["ANTHROPIC_BASE_URL"] = "http://env-gw:3000"
@@ -43,6 +45,8 @@ class PlatformSettingsTests(unittest.TestCase):
         os.environ.pop("AWB_GITLAB_BASE_URL", None)
         os.environ.pop("AWB_GITLAB_PROJECT_PATH", None)
         os.environ.pop("AWB_GITLAB_TOKEN", None)
+        os.environ.pop("AWB_FILESERVICE_SSH_ENABLED", None)
+        os.environ.pop("AWB_UPLOAD_SSH_ENABLED", None)
         ps.configure(store=self.store, settings=self.settings)
 
     def tearDown(self) -> None:
@@ -170,6 +174,25 @@ class PlatformSettingsTests(unittest.TestCase):
         self.assertFalse(ps.ssh_upload_enabled())
         ps.apply_to_environ()
         self.assertEqual(os.environ.get("AWB_UPLOAD_SSH_ENABLED"), "false")
+
+    def test_ssh_fileservice_defaults_off_and_db_override(self) -> None:
+        self.assertFalse(ps.ssh_fileservice_enabled())
+        snap = ps.snapshot()
+        self.assertFalse(snap["fileservice"]["ssh_enabled"])
+        self.assertFalse(snap["upload"]["ssh_enabled"])
+        self.assertEqual(snap["sources"]["fileservice_ssh_enabled"], "default")
+        ps.apply_patch({"fileservice_ssh_enabled": True}, actor="admin")
+        self.assertTrue(ps.ssh_fileservice_enabled())
+        snap = ps.snapshot()
+        self.assertTrue(snap["fileservice"]["ssh_enabled"])
+        self.assertFalse(snap["upload"]["ssh_enabled"])
+        self.assertEqual(snap["sources"]["fileservice_ssh_enabled"], "db")
+        ps.apply_to_environ()
+        self.assertEqual(os.environ.get("AWB_FILESERVICE_SSH_ENABLED"), "true")
+        ps.apply_patch({"fileservice_ssh_enabled": False}, actor="admin")
+        self.assertFalse(ps.ssh_fileservice_enabled())
+        ps.apply_to_environ()
+        self.assertEqual(os.environ.get("AWB_FILESERVICE_SSH_ENABLED"), "false")
 
     def test_upload_max_bytes_default_and_db_override(self) -> None:
         # 默认 500MB

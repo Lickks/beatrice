@@ -297,6 +297,13 @@ def _ssh_upload_enabled() -> bool:
     return ps.ssh_upload_enabled()
 
 
+def _ssh_fileservice_enabled() -> bool:
+    """Admin switch for installing a remote file service on SSH hosts; defaults to off."""
+    from awb_common.admin import platform_settings as ps
+
+    return ps.ssh_fileservice_enabled()
+
+
 def alias_models() -> dict[str, str]:
     """Claude Code 的模型别名路由(``ANTHROPIC_DEFAULT_{SONNET,HAIKU,OPUS}_MODEL``)。
 
@@ -864,6 +871,8 @@ def agent_capabilities(agent: str = "claude-code", *, operator: Any = None) -> d
         # Beatrice 管,往上写要管理员在平台设置里明确打开。桌面端据此藏入口,
         # 真正的闸在 ssh_fs_write_chunk / ssh_fs_mkdir。
         "ssh_upload_enabled": _ssh_upload_enabled(),
+        # 能不能在登记的 SSH 主机上安装 ~/.beatrice-fs 远端文件服务。默认关。
+        "ssh_fileservice_enabled": _ssh_fileservice_enabled(),
         # AWB does not support session agent switch yet. Product plan mode is
         # desktop maker.setPlanMode on the live cc-mgr Session (or persist until
         # first spawn).
@@ -943,6 +952,7 @@ def _codex_agent_capabilities(*, operator: Any = None) -> dict[str, Any]:
         ),
         "upload_max_bytes": _upload_max_bytes(),
         "ssh_upload_enabled": _ssh_upload_enabled(),
+        "ssh_fileservice_enabled": _ssh_fileservice_enabled(),
         "supportsSessionAgentSwitch": False,
         "supportsSessionAgentSwitchCas": False,
         # AWB 侧尚未接 codex 的 plan mode / fork / rollback / compact 桥接，如实报

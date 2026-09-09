@@ -33,6 +33,41 @@ PROTECTED_WORKSPACE_NAMES = frozenset({"default"})
 #: ``claude-code``。凡是「这条请求是哪个引擎的」都用这一套，且一律必填。
 AGENT_KINDS = ("claude-code", "codex")
 
+#: Kill the remote file-service daemon (pidfile + identity check, never pkill)
+#: then drop ``$HOME/.beatrice-fs``. Used by ``ssh_host_remove`` even when the
+#: platform switch is off — uninstall is cleanup, not install.
+_SSH_FILESERVICE_UNINSTALL = """
+FS_ROOT="$HOME/.beatrice-fs"
+[ -d "$FS_ROOT" ] || exit 0
+for PIDFILE in "$FS_ROOT"/file-service.pid "$FS_ROOT"/*/file-service.pid; do
+  [ -f "$PIDFILE" ] || continue
+  PID=$(cat "$PIDFILE" 2>/dev/null || true)
+  case "$PID" in
+    *[!0-9]*|'') ;;
+    *)
+      if kill -0 "$PID" 2>/dev/null && (
+        ps -p "$PID" -o command= 2>/dev/null | grep -F -- ".beatrice-fs" | grep -F -- "file-service" \\
+        || (grep -aFq -- ".beatrice-fs" /proc/$PID/cmdline 2>/dev/null && grep -aFq -- "file-service" /proc/$PID/cmdline 2>/dev/null)
+      ); then
+        kill "$PID" >/dev/null 2>&1 || true
+        for i in $(seq 1 15); do
+          kill -0 "$PID" 2>/dev/null || break
+          sleep 0.2
+        done
+        if kill -0 "$PID" 2>/dev/null; then
+          kill -9 "$PID" >/dev/null 2>&1 || true
+          for i in $(seq 1 10); do
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 0.2
+          done
+        fi
+      fi
+      ;;
+  esac
+done
+rm -rf "$FS_ROOT"
+""".strip()
+
 
 def _params(params: Any) -> dict[str, Any]:
     if params is None:
@@ -94,6 +129,7 @@ class RpcRouter:
             "ssh_host_add": self.ssh_host_add,
             "ssh_host_update": self.ssh_host_update,
             "ssh_host_remove": self.ssh_host_remove,
+            "ssh_fileservice_ensure": self.ssh_fileservice_ensure,
             "ssh_host_test": self.ssh_host_test,
             "ssh_host_secret": self.ssh_host_secret,
             "ssh_project_add": self.ssh_project_add,
@@ -1746,10 +1782,42 @@ class RpcRouter:
         fsmod.chown_path_to_operator(target_path, uid=owner["uid"], gid=owner["gid"])
         return {"target": target}
 
+    def ssh_fileservice_ensure(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Gate installing ``~/.beatrice-fs`` on a registered SSH host.
+
+        The real install is lazy (helper's first ssh_read). This RPC is the
+        Server-side lock: desktop hiding the entry is not enough. Off → 403
+        without touching the remote. On → acknowledge; do not install node here.
+        """
+        from awb_common.admin import platform_settings as ps
+
+        if not ps.ssh_fileservice_enabled():
+            raise RpcError(
+                "installing a remote file service on SSH hosts is disabled by the platform admin",
+                "ssh_fileservice_disabled",
+                403,
+            )
+        require_operator(ctx)
+        return {"ok": True, "enabled": True}
+
+    def _ssh_uninstall_fileservice(self, ctx: AuthContext, host_id: str) -> None:
+        """Stop a remote file-service daemon and remove ``~/.beatrice-fs``.
+
+        Runs via helper ``exec`` so it does not depend on a JS uninstall op.
+        Failures are the caller's to swallow — the machine may already be gone.
+        """
+        if not host_id:
+            return
+        self._ssh_call(ctx, "exec", {"host": host_id, "command": _SSH_FILESERVICE_UNINSTALL})
+
     def ssh_host_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
         host_id = str(payload.get("id") or "")
+        try:
+            self._ssh_uninstall_fileservice(ctx, host_id)
+        except Exception as e:  # noqa: BLE001
+            log.warning("remote fileservice cleanup failed for %s: %s", host_id, e)
         try:
             result = fsmod.remove_ssh_host(ssh_dir, id=host_id, **self._ssh_owner(ctx))
         except fsmod.FsError as e:

@@ -44,8 +44,18 @@ CALL_TIMEOUT_SEC = 60.0
 IDLE_EXIT_MS = 30 * 60_000
 
 #: Env keys the helper may inherit. Everything else — DB, admin token, model
-#: credentials — is dropped.
-_ENV_ALLOWLIST = ("PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR")
+#: credentials — is dropped. ``AWB_FILESERVICE_SSH_ENABLED`` is the admin
+#: switch for installing ``~/.beatrice-fs`` on registered SSH hosts; the
+#: helper reads it, so it must be in this list (and is also stamped below).
+_ENV_ALLOWLIST = (
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "AWB_FILESERVICE_SSH_ENABLED",
+)
 
 
 class SshHelperError(Exception):
@@ -108,6 +118,9 @@ class SshHelperHost:
         env["USER"] = op.unix_user or ""
         env["LOGNAME"] = op.unix_user or ""
         env["TMPDIR"] = str(home / "tmp")
+        from awb_common.admin import platform_settings as ps
+
+        env["AWB_FILESERVICE_SSH_ENABLED"] = "true" if ps.ssh_fileservice_enabled() else "false"
         return env
 
     def _prepare_state_dir(self, op: Operator, sock: Path) -> None:
@@ -183,7 +196,11 @@ class SshHelperHost:
                 # Not the agent: keep Claude CLI / cc-mgr daemon off PATH, but
                 # the helper still needs its own bundle and a writable socket.
                 include_agent_tools=False,
-                extra_ro_binds=[str(bundle.parent if bundle.name == "beatrice-ssh.cjs" else bundle), str(bundle)],
+                extra_ro_binds=[
+                    str(bundle.parent if bundle.name == "beatrice-ssh.cjs" else bundle),
+                    str(bundle),
+                    *([str(bundle.with_name("file-service.mjs"))] if bundle.with_name("file-service.mjs").is_file() else []),
+                ],
                 extra_binds=[str(sock.parent)],
             )
         except Exception as e:  # noqa: BLE001

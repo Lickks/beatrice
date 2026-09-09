@@ -984,6 +984,9 @@ class ControlPlaneService:
                 "max_bytes": values.get("upload_max_bytes"),
                 "ssh_enabled": bool(values.get("upload_ssh_enabled")),
             },
+            "fileservice": {
+                "ssh_enabled": bool(values.get("fileservice_ssh_enabled")),
+            },
             "workspace": {
                 "quota_enabled": values.get("workspace_quota_enabled"),
                 "quota_bytes": values.get("workspace_quota_bytes"),
