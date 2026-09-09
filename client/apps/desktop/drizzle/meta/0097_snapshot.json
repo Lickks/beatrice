@@ -1238,38 +1238,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "messages_fts_rows": {
-      "name": "messages_fts_rows",
-      "columns": {
-        "fts_rowid": {
-          "name": "fts_rowid",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": true
-        },
-        "message_id": {
-          "name": "message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "messages_fts_rows_message_id_idx": {
-          "name": "messages_fts_rows_message_id_idx",
-          "columns": [
-            "message_id"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "migration_history": {
       "name": "migration_history",
       "columns": {
@@ -2189,13 +2157,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "remote_host_id": {
-          "name": "remote_host_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "workspace_kind": {
           "name": "workspace_kind",
           "type": "text",
@@ -2326,6 +2287,13 @@
         "expire_at": {
           "name": "expire_at",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "remote_host_id": {
+          "name": "remote_host_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -3059,14 +3027,6 @@
           "autoincrement": false,
           "default": "'6'"
         },
-        "origin": {
-          "name": "origin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'local'"
-        },
         "raw_file_path": {
           "name": "raw_file_path",
           "type": "text",
@@ -3197,6 +3157,14 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'local'"
         }
       },
       "indexes": {
@@ -3206,14 +3174,6 @@
             "analyzer_version",
             "skill_name",
             "skill_document_hash"
-          ],
-          "isUnique": false
-        },
-        "idx_skill_usage_exposures_origin_skill": {
-          "name": "idx_skill_usage_exposures_origin_skill",
-          "columns": [
-            "origin",
-            "skill_name"
           ],
           "isUnique": false
         },
@@ -3228,6 +3188,14 @@
           "name": "idx_skill_usage_exposures_raw_file",
           "columns": [
             "raw_file_path"
+          ],
+          "isUnique": false
+        },
+        "idx_skill_usage_exposures_origin_skill": {
+          "name": "idx_skill_usage_exposures_origin_skill",
+          "columns": [
+            "origin",
+            "skill_name"
           ],
           "isUnique": false
         }
@@ -3260,14 +3228,6 @@
           "primaryKey": true,
           "notNull": true,
           "autoincrement": false
-        },
-        "origin": {
-          "name": "origin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'local'"
         },
         "analyzer_version": {
           "name": "analyzer_version",
@@ -3335,6 +3295,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'local'"
         }
       },
       "indexes": {
@@ -4308,6 +4276,38 @@
           ],
           "isUnique": true,
           "where": "\"wechat_sync_state\".\"is_active\" = 1"
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "messages_fts_rows": {
+      "name": "messages_fts_rows",
+      "columns": {
+        "fts_rowid": {
+          "name": "fts_rowid",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "messages_fts_rows_message_id_idx": {
+          "name": "messages_fts_rows_message_id_idx",
+          "columns": [
+            "message_id"
+          ],
+          "isUnique": true
         }
       },
       "foreignKeys": {},
