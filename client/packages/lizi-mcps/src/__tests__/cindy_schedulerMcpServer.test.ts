@@ -769,16 +769,35 @@ describe('schedule_create / schedule_update — 模型必须在该引擎的可�
     await h.cleanup();
   });
 
-  it('模型在目录里照常创建；只改引擎时原模型不在新引擎目录里 → INVALID_PARAMS', async () => {
+  it('模型在目录里照常创建；显式换引擎又显式给了新模型时按该模型校验', async () => {
+    const h = await makeHarness({ checkModel });
+    const created = await call(h, 'schedule_create', { ...baseCreate, model: 'glm-5.3-flash' });
+    if (!created.ok) throw new Error(created.message);
+    const id = (created.data as Schedule).id;
+    // 换引擎同时显式给了旧引擎的模型 → 仍按新引擎目录校验，拒绝。
+    const bad = await call(h, 'schedule_update', { id, agentKind: 'codex', model: 'glm-5.3-flash' });
+    expect(bad).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
+    expect((await h.scheduler.get(id))?.agentKind).toBe('claude-code');
+    const ok = await call(h, 'schedule_update', { id, agentKind: 'codex', model: 'gpt-5.6-terra' });
+    expect(ok).toMatchObject({ ok: true });
+    await h.cleanup();
+  });
+
+  it('只改引擎、不给新模型 → 不在此处校验旧模型，引擎层丢弃陈旧路由回到默认(#4165)', async () => {
+    // model/providerId/effort 从此不再是"换引擎必须手动带上新值"的必填三件套：
+    // maker-scheduler Scheduler.update 会把上一引擎的路由清空,fire 时 runner 按
+    // defaultModelFor(agentKind) 兜底(model-defaults.ts,与 UI 留空语义一致)。
+    // 这里如果仍拿 existing.model(旧引擎模型)去新引擎目录里校验,会在引擎清空
+    // 之前就把这次合法的"清路由切引擎"操作挡成 INVALID_PARAMS。
     const h = await makeHarness({ checkModel });
     const created = await call(h, 'schedule_create', { ...baseCreate, model: 'glm-5.3-flash' });
     if (!created.ok) throw new Error(created.message);
     const id = (created.data as Schedule).id;
     const env = await call(h, 'schedule_update', { id, agentKind: 'codex' });
-    expect(env).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
-    expect((await h.scheduler.get(id))?.agentKind).toBe('claude-code');
-    const ok = await call(h, 'schedule_update', { id, agentKind: 'codex', model: 'gpt-5.6-terra' });
-    expect(ok).toMatchObject({ ok: true });
+    expect(env).toMatchObject({ ok: true });
+    const updated = await h.scheduler.get(id);
+    expect(updated?.agentKind).toBe('codex');
+    expect(updated?.model).toBeUndefined();
     await h.cleanup();
   });
 });
@@ -1230,6 +1249,63 @@ describe('schedule_update — partial 语义的 JSON 边界翻译', () => {
     expect(env.ok).toBe(true);
     expect(Object.prototype.hasOwnProperty.call(updated.patch ?? {}, 'intervalMs')).toBe(true);
     expect(updated.patch?.intervalMs).toBeUndefined();
+  });
+
+  it('model / providerId / effort / workingDir: null → 带 key 的 undefined(显式清空路由)', async () => {
+    // 此前四个字段 schema 只收 string,agent 想把伙伴接管期钉上的 Codex 路由清掉
+    // 只能拿到 INVALID_ARGS,陈旧 model 永远摘不下来。
+    const { updated, registry } = setup({
+      agentKind: 'codex',
+      model: 'gpt-6-astra',
+      providerId: 'openai',
+      effort: 'medium',
+      workingDir: '/repo',
+    });
+    const env = await callUpdate(registry, {
+      agentKind: 'claude-code',
+      model: null,
+      providerId: null,
+      effort: null,
+      workingDir: null,
+    });
+    expect(env.ok).toBe(true);
+    for (const key of ['model', 'providerId', 'effort', 'workingDir']) {
+      expect(Object.prototype.hasOwnProperty.call(updated.patch ?? {}, key)).toBe(true);
+      expect(updated.patch?.[key]).toBeUndefined();
+    }
+    expect(updated.patch?.agentKind).toBe('claude-code');
+  });
+
+  it('workingDir: null 且任务仍开 useWorktree → 拒绝;同时关 useWorktree → 清目录并回到 dialogue', async () => {
+    // worktree 需要 workingDir 作为基仓,只清目录会留下一条每次 fire 都失败的任务(codex review)
+    const { updated, registry } = setup({ workingDir: '/repo', useWorktree: true });
+    const rejected = await callUpdate(registry, { workingDir: null });
+    expect(rejected.ok).toBe(false);
+    expect(updated.patch).toBeUndefined();
+
+    const ok = await callUpdate(registry, { workingDir: null, useWorktree: false });
+    expect(ok.ok).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(updated.patch ?? {}, 'workingDir')).toBe(true);
+    expect(updated.patch?.workingDir).toBeUndefined();
+    expect(updated.patch?.useWorktree).toBe(false);
+    expect(updated.patch?.workspaceKind).toBe('dialogue');
+
+    // 任务本来没开 worktree → 直接清
+    const plain = setup({ workingDir: '/repo', useWorktree: false });
+    const env = await callUpdate(plain.registry, { workingDir: null });
+    expect(env.ok).toBe(true);
+    expect(plain.updated.patch?.workingDir).toBeUndefined();
+    expect(plain.updated.patch?.workspaceKind).toBe('dialogue');
+  });
+
+  it('省略 model / providerId → patch 不带 key(真 partial);非法 effort 仍被拒', async () => {
+    const { updated, registry } = setup({ model: 'gpt-6-astra', providerId: 'openai' });
+    const env = await callUpdate(registry, { prompt: 'only prompt' });
+    expect(env.ok).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(updated.patch ?? {}, 'model')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(updated.patch ?? {}, 'providerId')).toBe(false);
+    const bad = await callUpdate(registry, { effort: 'turbo' });
+    expect(bad.ok).toBe(false);
   });
 
   it('preRunHook 只改 command → 沿用任务现有 timeoutMs,不再静默清成不限时', async () => {
