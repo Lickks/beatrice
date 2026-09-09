@@ -1,8 +1,8 @@
 /**
  * mapAwbSkillsToSkillhub 的引擎归属回归:`.agents/skills` 是 Claude 与 Codex 共享
- * 的目录(zip 包安装会在那里建符号链接回 `.claude/skills`),命中它的 skill 条目
- * 应该同时挂 codex —— 之前无条件只挂 claude-code,会让 codex 会话里明明能读到的
- * 共享技能在 SkillHub 里显示成"仅 Claude"。
+ * 的目录(skill 安装把真身放在这里,再建符号链接回 `.claude/skills` 迁就 Claude),
+ * 命中它的 skill 条目应该同时挂 codex —— 之前无条件只挂 claude-code,会让 codex
+ * 会话里明明能读到的共享技能在 SkillHub 里显示成"仅 Claude"。
  */
 import { describe, expect, it, vi } from 'vitest';
 
@@ -41,7 +41,7 @@ describe('mapAwbSkillsToSkillhub', () => {
     expect(skill!.linkedEngines.map((e) => e.engine)).toEqual(['claude-code', 'codex']);
   });
 
-  it('keeps a .claude/skills-only entry (text install, no .agents symlink) claude-only', () => {
+  it('keeps a .claude/skills-only entry (hand-authored, no .agents symlink) claude-only', () => {
     const [skill] = mapAwbSkillsToSkillhub([
       {
         name: 'text-only-skill',

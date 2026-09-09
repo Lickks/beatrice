@@ -274,7 +274,7 @@ def test_install_claude_skill_defaults_to_user(tmp_path: Path) -> None:
     assert out["installed"] is True
     assert out["scope"] == "user"
     assert out["name"] == "demo-install"
-    dest = home / ".claude" / "skills" / "demo-install" / "SKILL.md"
+    dest = home / ".agents" / "skills" / "demo-install" / "SKILL.md"
     assert dest.is_file()
     assert "Installed skill" in dest.read_text(encoding="utf-8")
 
@@ -312,15 +312,20 @@ def test_install_claude_skill_project_scope(tmp_path: Path) -> None:
     assert dest.is_file()
 
 
-def test_install_claude_skill_links_into_agents_dir(tmp_path: Path) -> None:
-    """单文件 SKILL.md 安装也要建 .agents/skills 软链接，Codex 才看得见（package 安装已经有这个逻辑）。"""
+def test_install_claude_skill_user_scope_links_claude_dir_to_shared_dir(tmp_path: Path) -> None:
+    """User scope 真身落在共享的 .agents/skills；.claude/skills 是指回去的链接，专门迁就
+    不认识 .agents/ 的 Claude Code —— Codex 原生扫 .agents/skills，不需要任何链接。"""
     personal = tmp_path / "op"
     home = personal / "home"
     home.mkdir(parents=True)
     body = "---\nname: text-install\ndescription: Text install\n---\n\n# T\n"
     install_claude_skill(skill_md=body, personal_root=personal, home_dir=home)
 
-    link = home / ".agents" / "skills" / "text-install"
+    real = home / ".agents" / "skills" / "text-install"
+    assert real.is_dir() and not real.is_symlink()
+    assert (real / "SKILL.md").is_file()
+
+    link = home / ".claude" / "skills" / "text-install"
     assert link.is_symlink()
     assert (link / "SKILL.md").is_file()
 
@@ -380,14 +385,60 @@ def test_install_skill_package_and_uninstall(tmp_path: Path) -> None:
         home_dir=home,
     )
     assert out["name"] == "zip-skill"
-    dest = home / ".claude" / "skills" / "zip-skill"
+    dest = home / ".agents" / "skills" / "zip-skill"
+    assert dest.is_dir() and not dest.is_symlink()
     assert (dest / "SKILL.md").is_file()
     assert (dest / "helper.py").is_file()
+
+    link = home / ".claude" / "skills" / "zip-skill"
+    assert link.is_symlink()
+    assert (link / "helper.py").is_file()
+
     listed = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
     assert any(s["name"] == "zip-skill" for s in listed["skills"])
     gone = uninstall_claude_skill(name="zip-skill", personal_root=personal, home_dir=home)
     assert gone["uninstalled"] is True
     assert not dest.exists()
+    assert not link.exists()
+
+
+def test_install_skill_package_overwrites_old_direction_layout(tmp_path: Path) -> None:
+    """真身/链接方向翻转前装过的 skill（真身在 .claude/skills，链接在 .agents/skills）
+    换成同名新包重装（overwrite）不能崩、不能丢内容——新真身落共享目录，旧目录被正确
+    收编成指回去的链接。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+
+    old_real = home / ".claude" / "skills" / "legacy-skill"
+    old_real.mkdir(parents=True)
+    (old_real / "SKILL.md").write_text(
+        "---\nname: legacy-skill\ndescription: Old direction\n---\n\n# Old\n",
+        encoding="utf-8",
+    )
+    old_link = home / ".agents" / "skills" / "legacy-skill"
+    old_link.parent.mkdir(parents=True, exist_ok=True)
+    old_link.symlink_to(old_real, target_is_directory=True)
+
+    blob = _zip_bytes(
+        {"SKILL.md": "---\nname: legacy-skill\ndescription: New from zip\n---\n\n# New\n"}
+    )
+    out = install_claude_skill_package(
+        archive=blob,
+        name="legacy-skill",
+        personal_root=personal,
+        home_dir=home,
+        overwrite=True,
+    )
+    assert out["installed"] is True
+
+    real = home / ".agents" / "skills" / "legacy-skill"
+    assert real.is_dir() and not real.is_symlink()
+    assert "New from zip" in (real / "SKILL.md").read_text(encoding="utf-8")
+
+    link = home / ".claude" / "skills" / "legacy-skill"
+    assert link.is_symlink()
+    assert "New from zip" in (link / "SKILL.md").read_text(encoding="utf-8")
 
 
 def test_install_plugin_package_and_list(tmp_path: Path) -> None:

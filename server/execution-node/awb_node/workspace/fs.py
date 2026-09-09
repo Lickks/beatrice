@@ -1236,8 +1236,10 @@ def install_claude_skill(
     """
     Install a skill package (SKILL.md body) into operator personal HOME by default.
 
-    Default scope ``user`` → ``$HOME/.claude/skills/<name>/SKILL.md``
-    Optional scope ``project`` → ``<workspace>/.claude/skills/<name>/SKILL.md``
+    Default scope ``user`` → ``$HOME/.agents/skills/<name>/SKILL.md``, linked back
+    from ``$HOME/.claude/skills/<name>`` (Claude doesn't scan ``.agents/`` itself).
+    Optional scope ``project`` → ``<workspace>/.claude/skills/<name>/SKILL.md``,
+    linked forward to ``<workspace>/.agents/skills/<name>`` for Codex.
     """
     scope_norm = str(scope or "user").strip().lower()
     if scope_norm in ("global", "personal", "home"):
@@ -1260,28 +1262,34 @@ def install_claude_skill(
         if root is None:
             raise FsError("operator home not available", "skill_home_missing")
         scope_out = "user"
+        # User scope 对齐上游 Cindy 的方向：真身放共享的 .agents/skills（Codex
+        # 原生认这个目录），.claude/skills 只是指回去的链接，专门迁就不认识
+        # .agents/ 的 Claude Code。
+        real_base = root / ".agents" / "skills"
+        link_base = root / ".claude" / "skills"
     else:
         if workspace_root is None:
             raise FsError("workspace required for project scope", "skill_workspace_required")
         root = Path(workspace_root).resolve()
         scope_out = "project"
+        real_base = root / ".claude" / "skills"
+        link_base = root / ".agents" / "skills"
 
-    base = root / ".claude" / "skills"
-    dest_dir = base / skill_name
+    dest_dir = real_base / skill_name
     dest_file = dest_dir / "SKILL.md"
     if dest_dir.exists() and not overwrite:
         raise FsError(f"skill already exists: {skill_name}", "skill_exists")
 
     dest_dir.mkdir(parents=True, exist_ok=True)
-    # Ensure parents under .claude are operator-owned when uid known.
-    for p in (base.parent, base, dest_dir):
+    # Ensure parents under real_base are operator-owned when uid known.
+    for p in (real_base.parent, real_base, dest_dir):
         chown_path_to_operator(p, uid=owner_uid, gid=owner_gid, mode=0o755)
     dest_file.write_text(body, encoding="utf-8")
     chown_path_to_operator(dest_file, uid=owner_uid, gid=owner_gid, mode=0o644)
 
-    _sync_agents_skill_symlink(
+    _sync_skill_symlink(
         dest_dir,
-        root / ".agents" / "skills" / skill_name,
+        link_base / skill_name,
         overwrite=overwrite,
         owner_uid=owner_uid,
         owner_gid=owner_gid,
@@ -1525,34 +1533,48 @@ def _extract_zip_package(
 
 
 def _replace_dir(dest_dir: Path, *, overwrite: bool) -> None:
-    if dest_dir.exists():
+    if dest_dir.exists() or dest_dir.is_symlink():
         if not overwrite:
             raise FsError(f"already exists: {dest_dir.name}", "package_exists")
-        if dest_dir.is_dir():
-            shutil.rmtree(dest_dir)
-        else:
+        # Symlink check must come first: a symlinked dir passes .is_dir() too
+        # (it follows the link), and shutil.rmtree() refuses to touch a symlink.
+        if dest_dir.is_symlink() or dest_dir.is_file():
             dest_dir.unlink()
+        elif dest_dir.is_dir():
+            shutil.rmtree(dest_dir)
 
 
-def _sync_agents_skill_symlink(
-    dest: Path,
-    agents_dest: Path,
+def _sync_skill_symlink(
+    real_dir: Path,
+    link_path: Path,
     *,
     overwrite: bool,
     owner_uid: int | None,
     owner_gid: int | None,
 ) -> None:
-    """Keep list_agent_skills dual-layout in sync（也让 codex 侧看得见这个技能）。"""
+    """Create/refresh a directory symlink at ``link_path`` pointing to ``real_dir``.
+
+    Keeps list_agent_skills's dual-layout scan (``.claude/skills`` + ``.agents/skills``)
+    finding the same skill from either directory, regardless of which one holds the
+    real content for this particular scope/install path.
+
+    ``real_dir`` and ``link_path`` can collide across install paths that disagree on
+    which side is canonical (e.g. a skill installed before a direction change) — if
+    they already resolve to the same place there is nothing to do, and no existing
+    content should be touched.
+    """
     try:
-        if agents_dest.exists() or agents_dest.is_symlink():
-            if agents_dest.is_symlink() or agents_dest.is_file():
-                agents_dest.unlink()
-            elif agents_dest.is_dir() and overwrite:
-                shutil.rmtree(agents_dest)
-        if not agents_dest.exists():
-            agents_dest.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(dest, agents_dest, target_is_directory=True)
-            chown_path_to_operator(agents_dest, uid=owner_uid, gid=owner_gid)
+        if link_path.exists() and link_path.resolve() == real_dir.resolve():
+            return
+        if link_path.exists() or link_path.is_symlink():
+            if link_path.is_symlink() or link_path.is_file():
+                link_path.unlink()
+            elif link_path.is_dir() and overwrite:
+                shutil.rmtree(link_path)
+        if not link_path.exists():
+            link_path.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(real_dir, link_path, target_is_directory=True)
+            chown_path_to_operator(link_path, uid=owner_uid, gid=owner_gid)
     except OSError:
         pass
 
@@ -1567,7 +1589,8 @@ def install_claude_skill_package(
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> dict[str, Any]:
-    """Install a zip skill package into operator personal ``~/.claude/skills/<name>/``."""
+    """Install a zip skill package into operator personal ``~/.agents/skills/<name>/``,
+    linked back from ``~/.claude/skills/<name>`` (Claude doesn't scan ``.agents/`` itself)."""
     blob = _decode_archive_bytes(archive)
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
@@ -1592,7 +1615,7 @@ def install_claude_skill_package(
                 raise FsError("SKILL.md not found in archive", "package_manifest_missing") from e
             skill_name = _parse_skill_frontmatter_name(text) or (root.rsplit("/", 1)[-1] if root else "")
     skill_name = _validate_skill_name(skill_name)
-    dest = home / ".claude" / "skills" / skill_name
+    dest = home / ".agents" / "skills" / skill_name
     _replace_dir(dest, overwrite=overwrite)
     files = _extract_zip_package(
         blob,
@@ -1601,9 +1624,9 @@ def install_claude_skill_package(
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
-    _sync_agents_skill_symlink(
+    _sync_skill_symlink(
         dest,
-        home / ".agents" / "skills" / skill_name,
+        home / ".claude" / "skills" / skill_name,
         overwrite=overwrite,
         owner_uid=owner_uid,
         owner_gid=owner_gid,

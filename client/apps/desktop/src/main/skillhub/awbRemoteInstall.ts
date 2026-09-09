@@ -42,10 +42,10 @@ export function mapAwbSkillsToSkillhub(remote: Awaited<ReturnType<typeof awbList
     const abs = item.path || `awb://personal/.claude/${kind === 'command' ? 'commands' : 'skills'}/${item.name}`;
     const mdPath = item.path || abs;
     // commands 永远是 Claude 专属(Server 从不扫 .agents/commands)。skill 目录里
-    // 只有落在共享的 .agents/skills 下(zip 包安装会在那里建符号链接回
-    // .claude/skills)才是 Codex 也读得到的 —— 单个 skill_md 文本安装不建这个
-    // 链接,仍然只属于 Claude。engine 保留 'claude-code' 不变(discovery 走的是
-    // Claude 取向的 skill_list RPC),linkedEngines 才是"谁能用"的真实来源。
+    // 只有落在共享的 .agents/skills 下(zip 包和单个 skill_md 文本安装都会把真身
+    // 放在这里,再建符号链接回 .claude/skills 迁就不认识 .agents/ 的 Claude)才是
+    // Codex 也读得到的。engine 保留 'claude-code' 不变(discovery 走的是 Claude
+    // 取向的 skill_list RPC),linkedEngines 才是"谁能用"的真实来源。
     const sharedWithCodex = kind === 'skill' && isAwbSharedAgentsSkillPath(item.path);
     return {
       id: `claude-code:${urlKey}`,
@@ -98,7 +98,7 @@ export async function importLocalFileToAwb(filePath: string, force?: boolean): P
       name: out.name,
       description: '',
       version: '',
-      absolutePath: out.path ?? `awb://personal/.claude/skills/${out.name}`,
+      absolutePath: out.path ?? `awb://personal/.agents/skills/${out.name}`,
     };
   }
   const ext = path.extname(filePath).toLowerCase();
@@ -109,7 +109,7 @@ export async function importLocalFileToAwb(filePath: string, force?: boolean): P
       name: out.name,
       description: '',
       version: '',
-      absolutePath: out.path ?? `awb://personal/.claude/skills/${out.name}`,
+      absolutePath: out.path ?? `awb://personal/.agents/skills/${out.name}`,
     };
   }
   const skillMd = await fs.promises.readFile(filePath, 'utf8');
@@ -118,7 +118,7 @@ export async function importLocalFileToAwb(filePath: string, force?: boolean): P
     name: out.name,
     description: '',
     version: '',
-    absolutePath: out.path ?? `awb://personal/.claude/skills/${out.name}`,
+    absolutePath: out.path ?? `awb://personal/.agents/skills/${out.name}`,
   };
 }
 
@@ -135,7 +135,7 @@ export async function installMarketZipToAwb(opts: {
   });
   return {
     name: out.name,
-    absolutePath: out.path ?? `awb://personal/.claude/skills/${out.name}`,
+    absolutePath: out.path ?? `awb://personal/.agents/skills/${out.name}`,
   };
 }
 
