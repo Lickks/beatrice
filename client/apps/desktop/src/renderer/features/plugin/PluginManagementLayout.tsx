@@ -249,8 +249,7 @@ export function PluginManagementPage({ children, className }: PluginManagementPa
   );
 }
 
-/** Shared pill-tab visual — also used for the engine switch inside the AWB plugin page. */
-export function TabButton({
+function TabButton({
   active,
   label,
   onClick,

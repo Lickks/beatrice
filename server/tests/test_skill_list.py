@@ -619,6 +619,34 @@ def test_plugin_list_manifest_summary(tmp_path: Path) -> None:
     assert item["manifest_summary"]["hooks"] == ["PostToolUse", "PreToolUse"]
 
 
+def test_plugin_list_manifest_summary_reads_hooks_hooks_json(tmp_path: Path) -> None:
+    """真实 Claude 插件把 hooks 声明放在默认自动发现的 hooks/hooks.json 里,
+    包一层顶层 "hooks" 键(跟内嵌在 plugin.json 里的扁平写法不一样)——manifest.json
+    本身没有 "hooks" 键时,也要从这个文件读出来。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    plugin = home / ".claude" / "plugins" / "hook-file-plugin"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "hook-file-plugin", "description": "Hooks via file"}),
+        encoding="utf-8",
+    )
+    (plugin / "hooks").mkdir(parents=True)
+    (plugin / "hooks" / "hooks.json").write_text(
+        json.dumps(
+            {
+                "description": "Format on write",
+                "hooks": {"PostToolUse": [{"matcher": "Write|Edit", "hooks": []}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    item = listed["plugins"][0]
+    assert item["manifest_summary"]["hooks"] == ["PostToolUse"]
+
+
 def test_plugin_set_enabled_toggles_settings(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
@@ -814,9 +842,10 @@ def test_install_codex_plugin_package_and_list(tmp_path: Path) -> None:
 
 
 def test_codex_plugin_manifest_summary_reads_hooks_json(tmp_path: Path) -> None:
-    """Codex 插件的 hooks 声明在独立的 hooks.json 里(事件名 -> 配置的扁平字典),
-    不像 Claude 内嵌在 plugin.json 的 "hooks" 键里——manifest_summary 要从这个
-    文件读。"""
+    """Codex 插件的 hooks 声明默认放在 <plugin>/hooks/hooks.json 里(事件名 ->
+    配置的扁平字典,没有外层 wrapper),不是插件根目录下的 hooks.json,也不像
+    Claude 内嵌在 plugin.json 的 "hooks" 键里——manifest_summary 要从这个文件
+    读。"""
     personal = tmp_path / "op"
     home = personal / "home"
     home.mkdir(parents=True)
@@ -825,7 +854,7 @@ def test_codex_plugin_manifest_summary_reads_hooks_json(tmp_path: Path) -> None:
             "hooked-plugin/.codex-plugin/plugin.json": json.dumps(
                 {"name": "hooked-plugin", "description": "Has hooks"}
             ),
-            "hooked-plugin/hooks.json": json.dumps(
+            "hooked-plugin/hooks/hooks.json": json.dumps(
                 {"PreToolUse": {"command": "echo pre"}, "PostToolUse": {"command": "echo post"}}
             ),
         }

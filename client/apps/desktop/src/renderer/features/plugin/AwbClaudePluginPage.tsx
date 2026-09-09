@@ -14,7 +14,6 @@ import {
   PLUGIN_MANAGEMENT_CARD_GRID_CLASS,
   PluginManagementLayout,
   PluginManagementPage,
-  TabButton,
 } from '@/features/plugin/PluginManagementLayout';
 import {
   AwbClaudePluginDetailView,
@@ -306,25 +305,41 @@ export function AwbClaudePluginPage() {
                 扩展 Beatrice 能力的工具与集成。
               </p>
             </div>
+            <div
+              className="mt-2 flex shrink-0 items-center gap-4"
+              role="tablist"
+              aria-label="插件引擎切换"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeEngine === 'claude-code'}
+                onClick={() => setActiveEngine('claude-code')}
+                className={cn(
+                  'text-13 font-medium transition-colors',
+                  activeEngine === 'claude-code'
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]',
+                )}
+              >
+                Claude Code
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeEngine === 'codex'}
+                onClick={() => setActiveEngine('codex')}
+                className={cn(
+                  'text-13 font-medium transition-colors',
+                  activeEngine === 'codex'
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]',
+                )}
+              >
+                Codex
+              </button>
+            </div>
           </header>
-
-          <div
-            className="plugin-motion-page-section inline-flex w-fit shrink-0 rounded-full border p-0.5 backdrop-blur-md"
-            role="tablist"
-            aria-label="插件引擎切换"
-            style={{
-              background: 'color-mix(in srgb, var(--surface-chip) 62%, transparent)',
-              borderColor: 'color-mix(in srgb, var(--border-default) 52%, transparent)',
-              boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--surface-elevated) 24%, transparent)',
-            }}
-          >
-            <TabButton
-              active={activeEngine === 'claude-code'}
-              label="Claude Code"
-              onClick={() => setActiveEngine('claude-code')}
-            />
-            <TabButton active={activeEngine === 'codex'} label="Codex" onClick={() => setActiveEngine('codex')} />
-          </div>
 
           <AwbPluginEngineSection
             emptyHint={

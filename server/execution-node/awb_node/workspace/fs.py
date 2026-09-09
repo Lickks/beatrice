@@ -1715,11 +1715,24 @@ def _plugin_manifest_fields(root: Path) -> tuple[Path | None, dict[str, Any]]:
     return manifest, data
 
 
-def _manifest_summary(manifest: dict[str, Any]) -> dict[str, list[str]]:
-    """Compact declaration surface of a Claude plugin manifest (detail views).
+def _manifest_summary(manifest: dict[str, Any], plugin_root: Path | None = None) -> dict[str, list[str]]:
+    """Compact declaration surface of a plugin manifest (detail views).
 
     Slash commands/skills live in the ``commands`` catalog (dir scan); this
-    only carries what the manifest itself declares (SDK tools + event hooks).
+    only carries what the manifest itself declares: SDK tools (Claude only —
+    Codex has no static tool declaration, its tools come from .mcp.json and
+    aren't enumerable without connecting to the server) plus hook event names.
+
+    Hooks can be declared in more than one place and neither engine agrees on
+    the shape: Claude's default ``hooks/hooks.json`` wraps events under a
+    top-level ``"hooks"`` key (``{"hooks": {"PreToolUse": [...]}}``); Codex's
+    default ``hooks/hooks.json`` has no wrapper, event names sit at the root
+    (``{"PreToolUse": [...]}``); either engine's ``plugin.json`` can also
+    inline a flat hooks dict directly. ``_collect_hook_names`` below handles
+    all three: it unwraps a ``"hooks"`` key when present, otherwise reads the
+    dict as-is — so passing either shape in produces the same event names.
+    A plugin.json ``"hooks"`` value that is a path string (manifest override)
+    is intentionally not followed here; only the default file + inline dict.
     """
     tools: list[str] = []
     raw_tools = manifest.get("tools")
@@ -1728,13 +1741,22 @@ def _manifest_summary(manifest: dict[str, Any]) -> dict[str, list[str]]:
             name = str(item.get("name") if isinstance(item, dict) else item).strip()
             if name and name not in tools:
                 tools.append(name)
+
     hooks: list[str] = []
-    raw_hooks = manifest.get("hooks")
-    if isinstance(raw_hooks, dict):
-        for event in raw_hooks:
+
+    def _collect_hook_names(raw: Any) -> None:
+        if not isinstance(raw, dict):
+            return
+        events = raw.get("hooks") if isinstance(raw.get("hooks"), dict) else raw
+        for event in events:
             name = str(event).strip()
             if name and name not in hooks:
                 hooks.append(name)
+
+    _collect_hook_names(manifest.get("hooks"))
+    if plugin_root is not None:
+        _collect_hook_names(_load_json_object(plugin_root / "hooks" / "hooks.json"))
+
     return {"tools": sorted(tools), "hooks": sorted(hooks)}
 
 
@@ -1993,7 +2015,7 @@ def list_claude_plugins(
                 "kind": "plugin",
                 "path": str(sub.as_posix()),
                 "manifest": str(manifest.as_posix()) if manifest else None,
-                "manifest_summary": _manifest_summary(fields),
+                "manifest_summary": _manifest_summary(fields, sub),
                 "install": "directory",
                 "plugin_id": name,
                 "marketplace": None,
@@ -2021,7 +2043,7 @@ def list_claude_plugins(
             plugin_id=plugin_id,
             marketplace=str(marketplace) if marketplace else None,
         )
-        summary = _manifest_summary(fields)
+        summary = _manifest_summary(fields, path)
         if not any(summary.values()) and current is not None:
             summary = current.get("manifest_summary") or summary
         item = {
@@ -2345,12 +2367,10 @@ def list_codex_plugins(
                 # 没有记账条目 = 从没在 config.toml 里声明过 = codex 不会加载
                 # (见上方模块注释)，不是 Claude 那种"未显式禁用就默认启用"。
                 enabled = state.get(key, False)
-                # Codex 插件把 hooks 声明放在独立的 hooks.json（事件名 → 配置的
-                # 扁平字典），不像 Claude 内嵌在 plugin.json 的 "hooks" 键里；
-                # tools 没有静态声明（走 .mcp.json，工具要连上 MCP server 才能
-                # 枚举），这里只有 hooks 有得填，复用 Claude 那边同一套抽取逻辑。
-                codex_hooks = _load_json_object(version_dir / "hooks.json") or {}
-                manifest_summary = _manifest_summary({"hooks": codex_hooks})
+                # hooks 默认放在 <plugin>/hooks/hooks.json（Codex 官方约定，扁平
+                # 字典，不像 Claude 那样再包一层 "hooks" 键）；_manifest_summary
+                # 两种形状都认，见其 docstring。
+                manifest_summary = _manifest_summary(fields, version_dir)
                 plugins.append(
                     {
                         "name": name,
