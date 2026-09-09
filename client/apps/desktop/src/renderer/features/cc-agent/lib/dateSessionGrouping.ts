@@ -21,6 +21,10 @@ function toMs(iso: string | null | undefined): number {
   return Number.isFinite(t) ? t : 0;
 }
 
+export function sessionCreatedMs(session: Session): number {
+  return toMs(session.createdAt);
+}
+
 export function sessionActivityMs(session: Session): number {
   // 排序时钟 = max(userSendAt, updatedAt)，即"这个会话最近一次有动静"：
   // 用户按下发送 bump userSendAt，agent 回复落地 / /clear / scheduler fire bump
