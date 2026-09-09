@@ -3899,19 +3899,19 @@
     },
     "mcp": {
       "title": "外部工具",
-      "subtitle": "接入你自己的远程 MCP 服务器。HTTP / Streamable HTTP / SSE 三种协议 Claude 均可调用。",
+      "subtitle": "接入你自己的 MCP 服务器：远程 HTTP / Streamable HTTP / SSE 服务，或本机可执行命令(stdio)均可。",
       "cancel": "取消",
       "save": "保存",
       "editAria": "编辑",
       "deleteAria": "删除",
       "addCustom": {
         "title": "添加 MCP 服务器",
-        "subtitle": "填写远程 MCP 端点(http/sse)"
+        "subtitle": "填写远程端点，或本机可执行命令"
       },
       "dialog": {
         "createTitle": "添加 MCP 服务器",
         "editTitle": "编辑 MCP 服务器",
-        "desc": "仅支持远程 http / sse 型 MCP。保存后新建或重启的 Agent 会话即可调用，正在运行的 Agent 会话不受影响。"
+        "desc": "支持远程 http / sse 服务，或本机可执行命令(stdio)。保存后新建或重启的 Agent 会话即可调用，正在运行的 Agent 会话不受影响。"
       },
       "fields": {
         "name": "显示名称",
@@ -3928,11 +3928,21 @@
         "headerNamePlaceholder": "Header 名",
         "headerValuePlaceholder": "值",
         "addHeader": "添加请求头",
-        "removeRow": "删除此行"
+        "removeRow": "删除此行",
+        "command": "命令",
+        "commandPlaceholder": "如 node、python、uvx",
+        "args": "参数(可选)",
+        "argsPlaceholder": "一行一个参数",
+        "argsHelp": "每行一个参数，不用逗号或空格分隔——路径里带空格也不会拆错。",
+        "env": "环境变量(可选)",
+        "envNamePlaceholder": "变量名",
+        "envValuePlaceholder": "值",
+        "addEnv": "添加环境变量"
       },
       "errors": {
         "nameRequired": "请填写显示名称",
-        "urlInvalid": "请填写合法的 http(s) URL"
+        "urlInvalid": "请填写合法的 http(s) URL",
+        "commandRequired": "请填写命令"
       },
       "toast": {
         "created": "MCP 服务器已添加",

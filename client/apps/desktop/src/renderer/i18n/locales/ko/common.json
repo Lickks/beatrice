@@ -3886,19 +3886,19 @@
     },
     "mcp": {
       "title": "외부 도구",
-      "subtitle": "직접 만든 원격 MCP 서버를 연결합니다. Claude는 HTTP / Streamable HTTP / SSE 프로토콜 모두에서 호출할 수 있습니다.",
+      "subtitle": "직접 만든 MCP 서버를 연결합니다. 원격 HTTP / Streamable HTTP / SSE 서비스 또는 로컬 명령(stdio)을 지원합니다.",
       "cancel": "취소",
       "save": "저장",
       "editAria": "편집",
       "deleteAria": "삭제",
       "addCustom": {
         "title": "MCP 서버 추가",
-        "subtitle": "원격 MCP 엔드포인트(http/sse)를 입력하세요"
+        "subtitle": "원격 엔드포인트 또는 로컬 명령을 입력하세요"
       },
       "dialog": {
         "createTitle": "MCP 서버 추가",
         "editTitle": "MCP 서버 편집",
-        "desc": "원격 http / sse 형식의 MCP만 지원합니다. 저장 후 새 세션에서 호출할 수 있으며 진행 중인 세션에는 영향을 주지 않습니다."
+        "desc": "원격 http / sse 서비스 또는 로컬 명령(stdio)을 지원합니다. 저장 후 새 세션에서 호출할 수 있으며 진행 중인 세션에는 영향을 주지 않습니다."
       },
       "fields": {
         "name": "표시 이름",
@@ -3915,11 +3915,21 @@
         "headerNamePlaceholder": "헤더 이름",
         "headerValuePlaceholder": "값",
         "addHeader": "헤더 추가",
-        "removeRow": "이 행 삭제"
+        "removeRow": "이 행 삭제",
+        "command": "명령",
+        "commandPlaceholder": "예: node, python, uvx",
+        "args": "인수(선택)",
+        "argsPlaceholder": "한 줄에 하나씩 입력",
+        "argsHelp": "한 줄에 인수 하나씩 입력하세요. 경로에 공백이 있어도 괜찮습니다.",
+        "env": "환경 변수(선택)",
+        "envNamePlaceholder": "변수 이름",
+        "envValuePlaceholder": "값",
+        "addEnv": "변수 추가"
       },
       "errors": {
         "nameRequired": "표시 이름을 입력하세요",
-        "urlInvalid": "유효한 http(s) URL을 입력하세요"
+        "urlInvalid": "유효한 http(s) URL을 입력하세요",
+        "commandRequired": "명령을 입력하세요"
       },
       "toast": {
         "created": "MCP 서버가 추가되었습니다",

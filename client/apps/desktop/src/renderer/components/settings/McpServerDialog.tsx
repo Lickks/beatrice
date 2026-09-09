@@ -1,15 +1,17 @@
 /**
  * McpServerDialog —— 自定义 MCP 服务器「新建 / 编辑」表单弹窗。
  *
- * 结构参照 CustomProviderDialog:显示名称 + transport(http/sse)分段 + 端点 URL +
- * 可选 bearer token + 可选请求头(增删行)。
+ * 结构参照 CustomProviderDialog:显示名称 + transport(http/sse/stdio)分段,表单区随
+ * transport 切换 —— http/sse 是端点 URL + 可选 bearer token + 可选请求头(增删行);
+ * stdio 是本机命令 + 可选参数(一行一个)+ 可选环境变量(增删行,复用请求头同款 UI)。
  *
  * 「MCP id」内部句柄由显示名 slug 派生 + 去重,对用户隐藏(= agent 侧 mcpServers[name],
  * 不能含 . 或 /)。配置经 maker IPC 入 localDb;token 经 safeStorage 存(见 lib/customMcpServers)。
  * 编辑态回填已存 token、留空 = 不改;id 不可改。颜色全走主题 token。
  *
- * 说明:transport 仅远程 http/sse。token 在 Claude 端合成 Authorization: Bearer;
- * Codex 端只支持 Bearer 型鉴权,用户自定义的非 Bearer header 仅 Claude 生效。
+ * 说明:token 只用于 http/sse —— Claude 端合成 Authorization: Bearer;Codex 端只支持
+ * Bearer 型鉴权,用户自定义的非 Bearer header 仅 Claude 生效。stdio 没有鉴权概念,
+ * 需要的密钥/口令走 env 字段,由用户自己决定放什么。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -105,6 +107,33 @@ function TextInput({
   );
 }
 
+function TextArea({
+  value,
+  onChange,
+  placeholder,
+  rows = 3,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  rows?: number;
+}) {
+  return (
+    <textarea
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      rows={rows}
+      className={cn(
+        'w-full resize-y rounded-[10px] px-[12px] py-[10px] text-14 outline-none transition-colors',
+        'text-[var(--settings-input-text)] placeholder:text-[var(--settings-input-placeholder)]',
+        'border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] focus:border-[var(--settings-input-border-focus)]',
+      )}
+      style={{ userSelect: 'text', WebkitUserSelect: 'text' }}
+    />
+  );
+}
+
 export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpServerDialogProps) {
   const { t } = useTranslation();
   const editing = !!initial;
@@ -122,6 +151,16 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
         ? Object.entries(initial.headers ?? {}).map(([n, v]) => ({ name: n, value: v }))
         : [{ name: '', value: '' }];
     return initRows.map((r) => ({ ...r, _key: headerKeyRef.current++ }));
+  });
+  const [command, setCommand] = useState(initial?.command ?? '');
+  const [argsText, setArgsText] = useState((initial?.args ?? []).join('\n'));
+  const envKeyRef = useRef(0);
+  const [env, setEnv] = useState<HeaderRow[]>(() => {
+    const initRows =
+      initial && Object.keys(initial.env ?? {}).length > 0
+        ? Object.entries(initial.env ?? {}).map(([n, v]) => ({ name: n, value: v }))
+        : [{ name: '', value: '' }];
+    return initRows.map((r) => ({ ...r, _key: envKeyRef.current++ }));
   });
   const [saving, setSaving] = useState(false);
 
@@ -148,30 +187,45 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
       toast.error(t('settings.mcp.errors.nameRequired'));
       return;
     }
-    const trimmedUrl = url.trim();
-    try {
-      const u = new URL(trimmedUrl);
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    const id = editing && initial ? initial.id : uniqueId(trimmedName, new Set(existingIds ?? []));
+
+    let config: CustomMcpConfig;
+    if (transport === 'stdio') {
+      const trimmedCommand = command.trim();
+      if (!trimmedCommand) {
+        toast.error(t('settings.mcp.errors.commandRequired'));
+        return;
+      }
+      const args = argsText
+        .split('\n')
+        .map((a) => a.trim())
+        .filter(Boolean);
+      const envMap: Record<string, string> = {};
+      for (const e of env) {
+        const n = e.name.trim();
+        if (n) envMap[n] = e.value.trim();
+      }
+      config = { id, name: trimmedName, transport, command: trimmedCommand, args, env: envMap };
+    } else {
+      const trimmedUrl = url.trim();
+      try {
+        const u = new URL(trimmedUrl);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+          toast.error(t('settings.mcp.errors.urlInvalid'));
+          return;
+        }
+      } catch {
         toast.error(t('settings.mcp.errors.urlInvalid'));
         return;
       }
-    } catch {
-      toast.error(t('settings.mcp.errors.urlInvalid'));
-      return;
+      const headerMap: Record<string, string> = {};
+      for (const h of headers) {
+        const n = h.name.trim();
+        if (n) headerMap[n] = h.value.trim();
+      }
+      config = { id, name: trimmedName, transport, url: trimmedUrl, headers: headerMap };
     }
-    const headerMap: Record<string, string> = {};
-    for (const h of headers) {
-      const n = h.name.trim();
-      if (n) headerMap[n] = h.value.trim();
-    }
-    const id = editing && initial ? initial.id : uniqueId(trimmedName, new Set(existingIds ?? []));
-    const config: CustomMcpConfig = {
-      id,
-      name: trimmedName,
-      transport,
-      url: trimmedUrl,
-      headers: headerMap,
-    };
+
     setSaving(true);
     try {
       if (editing) {
@@ -190,7 +244,22 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
       toast.error(ipc?.message ?? t('settings.mcp.toast.saveFailed'));
       setSaving(false);
     }
-  }, [name, url, transport, token, hasToken, headers, editing, initial, existingIds, onSaved, t]);
+  }, [
+    name,
+    url,
+    transport,
+    token,
+    hasToken,
+    headers,
+    command,
+    argsText,
+    env,
+    editing,
+    initial,
+    existingIds,
+    onSaved,
+    t,
+  ]);
 
   const tokenPlaceholder = hasToken
     ? t('settings.mcp.fields.tokenEditPlaceholder')
@@ -277,104 +346,182 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
             </div>
           </div>
 
-          <div
-            className="flex flex-col gap-4 rounded-[12px] p-4"
-            style={{
-              backgroundColor: 'var(--surface)',
-              border: '1px solid var(--settings-theme-card-border)',
-            }}
-          >
-            {/* 端点 URL */}
-            <div className="flex flex-col gap-[7px]">
-              <FieldLabel>{t('settings.mcp.fields.url')}</FieldLabel>
-              <TextInput
-                value={url}
-                onChange={setUrl}
-                placeholder={t('settings.mcp.fields.urlPlaceholder')}
-              />
-            </div>
-
-            {/* bearer token（可选） */}
-            <div className="flex flex-col gap-[7px]">
-              <div className="flex items-center gap-2">
-                <FieldLabel>{t('settings.mcp.fields.token')}</FieldLabel>
-                {hasToken && (
-                  <span
-                    className="flex items-center gap-1 rounded-full px-2 py-0.5 text-11 font-medium"
-                    style={{
-                      backgroundColor: 'var(--settings-btn-secondary-bg)',
-                      color: 'var(--settings-section-desc)',
-                    }}
-                  >
-                    <Check size={11} strokeWidth={2.5} />
-                    {t('settings.mcp.fields.tokenSaved')}
-                  </span>
-                )}
+          {transport !== 'stdio' && (
+            <div
+              className="flex flex-col gap-4 rounded-[12px] p-4"
+              style={{
+                backgroundColor: 'var(--surface)',
+                border: '1px solid var(--settings-theme-card-border)',
+              }}
+            >
+              {/* 端点 URL */}
+              <div className="flex flex-col gap-[7px]">
+                <FieldLabel>{t('settings.mcp.fields.url')}</FieldLabel>
+                <TextInput
+                  value={url}
+                  onChange={setUrl}
+                  placeholder={t('settings.mcp.fields.urlPlaceholder')}
+                />
               </div>
-              <TextInput
-                value={token}
-                onChange={setToken}
-                placeholder={tokenPlaceholder}
-                type={showToken ? 'text' : 'password'}
-                trailing={
-                  <button
-                    type="button"
-                    onClick={() => setShowToken((v) => !v)}
-                    className="absolute right-[12px] top-1/2 -translate-y-1/2 text-[var(--settings-eye-icon)] transition-colors hover:text-[var(--settings-eye-icon-hover)]"
-                    aria-label={showToken ? t('settings.apiKey.hideKey') : t('settings.apiKey.showKey')}
-                  >
-                    {showToken ? <Eye size={16} /> : <EyeOff size={16} />}
-                  </button>
-                }
-              />
-              <span className="text-12 text-[var(--text-tertiary)]">
-                {t('settings.mcp.fields.tokenHelp')}
-              </span>
-            </div>
 
-            {/* 请求头（可选） */}
-            <div className="flex flex-col gap-2">
-              <FieldLabel>{t('settings.mcp.fields.headers')}</FieldLabel>
-              {headers.map((h, i) => (
-                <div key={h._key} className="flex items-center gap-2">
-                  <div className="flex-1">
-                    <TextInput
-                      value={h.name}
-                      onChange={(v) =>
-                        setHeaders((prev) => prev.map((y, j) => (j === i ? { ...y, name: v } : y)))
-                      }
-                      placeholder={t('settings.mcp.fields.headerNamePlaceholder')}
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <TextInput
-                      value={h.value}
-                      onChange={(v) =>
-                        setHeaders((prev) => prev.map((y, j) => (j === i ? { ...y, value: v } : y)))
-                      }
-                      placeholder={t('settings.mcp.fields.headerValuePlaceholder')}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setHeaders((prev) => prev.filter((_, j) => j !== i))}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] transition-colors hover:bg-[var(--surface-hover)]"
-                    aria-label={t('settings.mcp.fields.removeRow')}
-                  >
-                    <Trash2 size={16} />
-                  </button>
+              {/* bearer token（可选） */}
+              <div className="flex flex-col gap-[7px]">
+                <div className="flex items-center gap-2">
+                  <FieldLabel>{t('settings.mcp.fields.token')}</FieldLabel>
+                  {hasToken && (
+                    <span
+                      className="flex items-center gap-1 rounded-full px-2 py-0.5 text-11 font-medium"
+                      style={{
+                        backgroundColor: 'var(--settings-btn-secondary-bg)',
+                        color: 'var(--settings-section-desc)',
+                      }}
+                    >
+                      <Check size={11} strokeWidth={2.5} />
+                      {t('settings.mcp.fields.tokenSaved')}
+                    </span>
+                  )}
                 </div>
-              ))}
-              <button
-                type="button"
-                onClick={() => setHeaders((prev) => [...prev, { name: '', value: '', _key: headerKeyRef.current++ }])}
-                className="flex items-center gap-1.5 self-start py-0.5 text-13 font-medium text-[var(--settings-section-title)]"
-              >
-                <Plus size={14} className="text-[var(--settings-section-desc)]" />
-                {t('settings.mcp.fields.addHeader')}
-              </button>
+                <TextInput
+                  value={token}
+                  onChange={setToken}
+                  placeholder={tokenPlaceholder}
+                  type={showToken ? 'text' : 'password'}
+                  trailing={
+                    <button
+                      type="button"
+                      onClick={() => setShowToken((v) => !v)}
+                      className="absolute right-[12px] top-1/2 -translate-y-1/2 text-[var(--settings-eye-icon)] transition-colors hover:text-[var(--settings-eye-icon-hover)]"
+                      aria-label={showToken ? t('settings.apiKey.hideKey') : t('settings.apiKey.showKey')}
+                    >
+                      {showToken ? <Eye size={16} /> : <EyeOff size={16} />}
+                    </button>
+                  }
+                />
+                <span className="text-12 text-[var(--text-tertiary)]">
+                  {t('settings.mcp.fields.tokenHelp')}
+                </span>
+              </div>
+
+              {/* 请求头（可选） */}
+              <div className="flex flex-col gap-2">
+                <FieldLabel>{t('settings.mcp.fields.headers')}</FieldLabel>
+                {headers.map((h, i) => (
+                  <div key={h._key} className="flex items-center gap-2">
+                    <div className="flex-1">
+                      <TextInput
+                        value={h.name}
+                        onChange={(v) =>
+                          setHeaders((prev) => prev.map((y, j) => (j === i ? { ...y, name: v } : y)))
+                        }
+                        placeholder={t('settings.mcp.fields.headerNamePlaceholder')}
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <TextInput
+                        value={h.value}
+                        onChange={(v) =>
+                          setHeaders((prev) => prev.map((y, j) => (j === i ? { ...y, value: v } : y)))
+                        }
+                        placeholder={t('settings.mcp.fields.headerValuePlaceholder')}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHeaders((prev) => prev.filter((_, j) => j !== i))}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] transition-colors hover:bg-[var(--surface-hover)]"
+                      aria-label={t('settings.mcp.fields.removeRow')}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setHeaders((prev) => [...prev, { name: '', value: '', _key: headerKeyRef.current++ }])}
+                  className="flex items-center gap-1.5 self-start py-0.5 text-13 font-medium text-[var(--settings-section-title)]"
+                >
+                  <Plus size={14} className="text-[var(--settings-section-desc)]" />
+                  {t('settings.mcp.fields.addHeader')}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+
+          {transport === 'stdio' && (
+            <div
+              className="flex flex-col gap-4 rounded-[12px] p-4"
+              style={{
+                backgroundColor: 'var(--surface)',
+                border: '1px solid var(--settings-theme-card-border)',
+              }}
+            >
+              {/* 命令 */}
+              <div className="flex flex-col gap-[7px]">
+                <FieldLabel>{t('settings.mcp.fields.command')}</FieldLabel>
+                <TextInput
+                  value={command}
+                  onChange={setCommand}
+                  placeholder={t('settings.mcp.fields.commandPlaceholder')}
+                />
+              </div>
+
+              {/* 参数（可选） */}
+              <div className="flex flex-col gap-[7px]">
+                <FieldLabel>{t('settings.mcp.fields.args')}</FieldLabel>
+                <TextArea
+                  value={argsText}
+                  onChange={setArgsText}
+                  placeholder={t('settings.mcp.fields.argsPlaceholder')}
+                />
+                <span className="text-12 text-[var(--text-tertiary)]">
+                  {t('settings.mcp.fields.argsHelp')}
+                </span>
+              </div>
+
+              {/* 环境变量（可选） */}
+              <div className="flex flex-col gap-2">
+                <FieldLabel>{t('settings.mcp.fields.env')}</FieldLabel>
+                {env.map((e, i) => (
+                  <div key={e._key} className="flex items-center gap-2">
+                    <div className="flex-1">
+                      <TextInput
+                        value={e.name}
+                        onChange={(v) =>
+                          setEnv((prev) => prev.map((y, j) => (j === i ? { ...y, name: v } : y)))
+                        }
+                        placeholder={t('settings.mcp.fields.envNamePlaceholder')}
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <TextInput
+                        value={e.value}
+                        onChange={(v) =>
+                          setEnv((prev) => prev.map((y, j) => (j === i ? { ...y, value: v } : y)))
+                        }
+                        placeholder={t('settings.mcp.fields.envValuePlaceholder')}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEnv((prev) => prev.filter((_, j) => j !== i))}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-tertiary)] transition-colors hover:bg-[var(--surface-hover)]"
+                      aria-label={t('settings.mcp.fields.removeRow')}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setEnv((prev) => [...prev, { name: '', value: '', _key: envKeyRef.current++ }])}
+                  className="flex items-center gap-1.5 self-start py-0.5 text-13 font-medium text-[var(--settings-section-title)]"
+                >
+                  <Plus size={14} className="text-[var(--settings-section-desc)]" />
+                  {t('settings.mcp.fields.addEnv')}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}

@@ -3886,19 +3886,19 @@
     },
     "mcp": {
       "title": "外部ツール",
-      "subtitle": "独自のリモート MCP サーバーを接続します。Claude は HTTP / Streamable HTTP / SSE のいずれのプロトコルでも呼び出せます。",
+      "subtitle": "独自の MCP サーバーを接続します。リモートの HTTP / Streamable HTTP / SSE サービス、またはローカルコマンド(stdio)に対応。",
       "cancel": "キャンセル",
       "save": "保存",
       "editAria": "編集",
       "deleteAria": "削除",
       "addCustom": {
         "title": "MCP サーバーを追加",
-        "subtitle": "リモート MCP エンドポイント(http/sse)を入力"
+        "subtitle": "リモートエンドポイント、またはローカルコマンドを入力"
       },
       "dialog": {
         "createTitle": "MCP サーバーを追加",
         "editTitle": "MCP サーバーを編集",
-        "desc": "リモート http / sse 型の MCP のみ対応。保存後、新しいセッションから呼び出せます。実行中のセッションには影響しません。"
+        "desc": "リモート http / sse サービス、またはローカルコマンド(stdio)に対応。保存後、新しいセッションから呼び出せます。実行中のセッションには影響しません。"
       },
       "fields": {
         "name": "表示名",
@@ -3915,11 +3915,21 @@
         "headerNamePlaceholder": "ヘッダー名",
         "headerValuePlaceholder": "値",
         "addHeader": "ヘッダーを追加",
-        "removeRow": "この行を削除"
+        "removeRow": "この行を削除",
+        "command": "コマンド",
+        "commandPlaceholder": "例: node、python、uvx",
+        "args": "引数(任意)",
+        "argsPlaceholder": "1 行に 1 つの引数",
+        "argsHelp": "1 行に 1 つの引数を入力してください。パスにスペースが含まれていても問題ありません。",
+        "env": "環境変数(任意)",
+        "envNamePlaceholder": "変数名",
+        "envValuePlaceholder": "値",
+        "addEnv": "変数を追加"
       },
       "errors": {
         "nameRequired": "表示名を入力してください",
-        "urlInvalid": "有効な http(s) URL を入力してください"
+        "urlInvalid": "有効な http(s) URL を入力してください",
+        "commandRequired": "コマンドを入力してください"
       },
       "toast": {
         "created": "MCP サーバーを追加しました",

@@ -3911,19 +3911,19 @@
     },
     "mcp": {
       "title": "外部工具",
-      "subtitle": "接入你自己的遠端 MCP 伺服器。HTTP / Streamable HTTP / SSE 三種協定 Claude 均可呼叫。",
+      "subtitle": "接入你自己的 MCP 伺服器：遠端 HTTP / Streamable HTTP / SSE 服務，或本機可執行命令(stdio)均可。",
       "cancel": "取消",
       "save": "儲存",
       "editAria": "編輯",
       "deleteAria": "刪除",
       "addCustom": {
         "title": "新增 MCP 伺服器",
-        "subtitle": "填寫遠端 MCP 端點(http/sse)"
+        "subtitle": "填寫遠端端點，或本機可執行命令"
       },
       "dialog": {
         "createTitle": "新增 MCP 伺服器",
         "editTitle": "編輯 MCP 伺服器",
-        "desc": "僅支援遠端 http / sse 型 MCP。儲存後新建或重啟的 Agent 會話即可呼叫，正在執行的 Agent 會話不受影響。"
+        "desc": "支援遠端 http / sse 服務，或本機可執行命令(stdio)。儲存後新建或重啟的 Agent 會話即可呼叫，正在執行的 Agent 會話不受影響。"
       },
       "fields": {
         "name": "顯示名稱",
@@ -3940,11 +3940,21 @@
         "headerNamePlaceholder": "Header 名",
         "headerValuePlaceholder": "值",
         "addHeader": "新增請求頭",
-        "removeRow": "刪除此行"
+        "removeRow": "刪除此行",
+        "command": "命令",
+        "commandPlaceholder": "如 node、python、uvx",
+        "args": "參數(可選)",
+        "argsPlaceholder": "一行一個參數",
+        "argsHelp": "每行一個參數，不用逗號或空格分隔——路徑裡帶空格也不會拆錯。",
+        "env": "環境變數(可選)",
+        "envNamePlaceholder": "變數名",
+        "envValuePlaceholder": "值",
+        "addEnv": "新增環境變數"
       },
       "errors": {
         "nameRequired": "請填寫顯示名稱",
-        "urlInvalid": "請填寫合法的 http(s) URL"
+        "urlInvalid": "請填寫合法的 http(s) URL",
+        "commandRequired": "請填寫命令"
       },
       "toast": {
         "created": "MCP 伺服器已新增",

@@ -3900,19 +3900,19 @@
     },
     "mcp": {
       "title": "External tools",
-      "subtitle": "Connect your own remote MCP servers. Claude can call servers over HTTP, Streamable HTTP, or SSE.",
+      "subtitle": "Connect your own MCP servers: remote HTTP / Streamable HTTP / SSE services, or a local command (stdio).",
       "cancel": "Cancel",
       "save": "Save",
       "editAria": "Edit",
       "deleteAria": "Delete",
       "addCustom": {
         "title": "Add MCP server",
-        "subtitle": "Enter a remote MCP endpoint (http/sse)"
+        "subtitle": "Enter a remote endpoint, or a local command"
       },
       "dialog": {
         "createTitle": "Add MCP server",
         "editTitle": "Edit MCP server",
-        "desc": "Remote http / sse MCP only. New sessions can call it after saving; in-flight sessions are unaffected."
+        "desc": "Remote http / sse services, or a local command (stdio). New sessions can call it after saving; in-flight sessions are unaffected."
       },
       "fields": {
         "name": "Display name",
@@ -3929,11 +3929,21 @@
         "headerNamePlaceholder": "Header name",
         "headerValuePlaceholder": "Value",
         "addHeader": "Add header",
-        "removeRow": "Remove row"
+        "removeRow": "Remove row",
+        "command": "Command",
+        "commandPlaceholder": "e.g. node, python, uvx",
+        "args": "Arguments (optional)",
+        "argsPlaceholder": "One argument per line",
+        "argsHelp": "One argument per line — spaces inside a path are fine.",
+        "env": "Environment variables (optional)",
+        "envNamePlaceholder": "Variable name",
+        "envValuePlaceholder": "Value",
+        "addEnv": "Add variable"
       },
       "errors": {
         "nameRequired": "Display name is required",
-        "urlInvalid": "Enter a valid http(s) URL"
+        "urlInvalid": "Enter a valid http(s) URL",
+        "commandRequired": "Command is required"
       },
       "toast": {
         "created": "MCP server added",
