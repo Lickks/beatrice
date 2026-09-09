@@ -599,6 +599,18 @@ def test_build_child_env_disables_anthropic_keepalive() -> None:
     assert out["HOME"] == str(Path("/h"))
 
 
+def test_build_child_env_stamps_fileservice_switch_for_codex() -> None:
+    """Codex 的 beatrice_ssh MCP 读 env 而非 DB；build_child_env 必须把开关 stamp 进去。
+
+    平台开关默认关，所以 codex 子进程应看到 'false'。
+    """
+    settings = make_settings(isolation_env_anthropic_prefix=False)
+    out = build_child_env(
+        settings, unix_user="awb_alice", home_dir=Path("/h"), engine="codex"
+    )
+    assert out["AWB_FILESERVICE_SSH_ENABLED"] == "false"
+
+
 def test_operator_identity_rejects_non_posix() -> None:
     op = make_operator()
     settings = make_settings()

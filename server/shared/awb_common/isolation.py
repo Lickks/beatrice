@@ -473,6 +473,13 @@ def build_child_env(
             from awb_common.engine.gateway_proxy import OPERATOR_DUMMY_TOKEN
 
             out["XDT_CODEX_API_KEY"] = OPERATOR_DUMMY_TOKEN
+        # Remote file-service switch: the beatrice_ssh MCP (shared by both
+        # engines) reads env, not DB. The allowlist only copies a key already
+        # present in the Server env, which this never is — stamp it here, the
+        # same way SshHelperHost._build_env does for the helper daemon.
+        from awb_common.admin import platform_settings as _ps
+
+        out["AWB_FILESERVICE_SSH_ENABLED"] = "true" if _ps.ssh_fileservice_enabled() else "false"
         return out
 
     # Gateway proxy rewrite: strip the real key, point BASE_URL at the local
