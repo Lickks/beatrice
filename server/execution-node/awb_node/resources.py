@@ -21,6 +21,10 @@ _SESSION_TIMEOUT_SEC = 0.8
 _PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 _CLOCK_TICKS = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 
+# 一次 /proc 扫描的结果：(pid → (ppid, ticks, rss_pages), ppid → 子 pid)。
+ProcessTable = tuple[dict[int, tuple[int, int, int]], dict[int, list[int]]]
+_EMPTY_PROCESSES: ProcessTable = ({}, {})
+
 
 def _read_text(path: Path) -> str | None:
     try:
@@ -126,12 +130,18 @@ def _process_stat(proc_root: Path, pid: int) -> tuple[int, int, int] | None:
         return None
 
 
-def _process_tree(proc_root: Path, root_pid: int) -> tuple[int, int, int]:
+def _scan_processes(proc_root: Path) -> ProcessTable:
+    """扫一遍 /proc，返回 (pid → (ppid, ticks, rss_pages), ppid → 子 pid)。
+
+    **一次快照只扫一遍，结果给所有 operator 复用。** 原来是每个进程树各扫一遍，
+    N 个 operator 要扫 2N 遍（claude + codex 各一次）；而单遍的成本本身又随机器上
+    的进程数增长，operator 越多每遍越慢、遍数还越多，合起来是平方级。
+    """
     stats: dict[int, tuple[int, int, int]] = {}
     try:
         entries = list(proc_root.iterdir())
     except OSError:
-        return 0, 0, 0
+        return {}, {}
     for entry in entries:
         if entry.name.isdigit():
             stat = _process_stat(proc_root, int(entry.name))
@@ -140,6 +150,12 @@ def _process_tree(proc_root: Path, root_pid: int) -> tuple[int, int, int]:
     children: dict[int, list[int]] = {}
     for pid, (ppid, _ticks, _rss_pages) in stats.items():
         children.setdefault(ppid, []).append(pid)
+    return stats, children
+
+
+def _process_tree(processes: ProcessTable, root_pid: int) -> tuple[int, int, int]:
+    """从 :func:`_scan_processes` 的结果里求某棵进程树的 (ticks, rss_bytes, 进程数)。"""
+    stats, children = processes
     pending = [root_pid]
     seen: set[int] = set()
     ticks = rss_pages = 0
@@ -229,6 +245,12 @@ class ResourceSnapshotService:
         daemon_by_operator = self._daemon_pids()
         codex_daemon_by_operator = self._daemon_pids_for(self.codex)
         sessions = self._live_sessions(daemon_by_operator)
+        # 没有任何 daemon 就没有进程树要求，别白扫一遍 /proc。
+        processes = (
+            _scan_processes(self.proc_root)
+            if daemon_by_operator or codex_daemon_by_operator
+            else _EMPTY_PROCESSES
+        )
         operator_rows = [
             self._operator_snapshot(
                 op,
@@ -237,6 +259,7 @@ class ResourceSnapshotService:
                 now,
                 cpu_capacity,
                 codex_root_pid=codex_daemon_by_operator.get(op.id),
+                processes=processes,
             )
             for op in operators
         ]
@@ -326,9 +349,10 @@ class ResourceSnapshotService:
         cpu_capacity: float,
         *,
         codex_root_pid: int | None = None,
+        processes: ProcessTable = _EMPTY_PROCESSES,
     ) -> dict[str, Any]:
         ticks, rss_bytes, process_count = (
-            _process_tree(self.proc_root, root_pid) if root_pid is not None else (0, 0, 0)
+            _process_tree(processes, root_pid) if root_pid is not None else (0, 0, 0)
         )
         previous = self._process_samples.get(op.id)
         self._process_samples[op.id] = (now, ticks)
@@ -347,7 +371,7 @@ class ResourceSnapshotService:
             )
 
         codex_ticks, codex_rss_bytes, codex_process_count = (
-            _process_tree(self.proc_root, codex_root_pid) if codex_root_pid is not None else (0, 0, 0)
+            _process_tree(processes, codex_root_pid) if codex_root_pid is not None else (0, 0, 0)
         )
         codex_previous = self._codex_process_samples.get(op.id)
         self._codex_process_samples[op.id] = (now, codex_ticks)

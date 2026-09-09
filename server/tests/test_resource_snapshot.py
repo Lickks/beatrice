@@ -11,6 +11,7 @@ import pytest
 
 from awb_node.session.ccmgr import CcMgrHost
 from awb_common.config import Settings
+from awb_node import resources
 from awb_node.resources import ResourceSnapshotService, _PAGE_SIZE, _proc_cpu_total
 from awb_node.rpc import RpcRouter
 from awb_common.store.types import AuthContext, Operator, Workspace
@@ -164,6 +165,65 @@ def test_resource_snapshot_uses_cgroup_and_aggregates_operator(tmp_path: Path) -
             service._cpu_sample = (1.0, 1_000_000, "cgroup_v2")
             refreshed = service.snapshot(refresh=True)
         assert refreshed["system"]["cpu"]["usage_percent"] == 100.0
+
+
+class FakeCodexHost:
+    """只提供 _daemon_pids_for 要的那个方法。"""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def status(self, only_operator_id=None):
+        rows = [{"operator": "op_1", "pid": self.pid, "alive": True, "socket": "/tmp/c"}]
+        if only_operator_id is not None:
+            rows = [row for row in rows if row["operator"] == only_operator_id]
+        return {"enabled": True, "daemons": rows}
+
+
+def _counting_scan(scans: list[Path]):
+    real = resources._scan_processes
+
+    def counting(proc_root: Path):
+        scans.append(proc_root)
+        return real(proc_root)
+
+    return counting
+
+
+def test_proc_scanned_once_per_snapshot(tmp_path: Path) -> None:
+    """一次快照只扫一遍 /proc，两个引擎的进程树共用这一份结果。
+
+    每棵树各扫一遍时，N 个 operator 要扫 2N 遍（claude + codex 各一次），而单遍
+    的成本本身又随机器上的进程数增长——合起来是平方级，心跳每 15 秒付一次。
+    """
+    service, _store, _ccmgr, _cg = _fixture(tmp_path)
+    service.codex = FakeCodexHost(999)  # type: ignore[assignment]
+    scans: list[Path] = []
+
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False), patch.object(
+        resources, "_scan_processes", _counting_scan(scans)
+    ):
+        snap = service.snapshot(refresh=True)
+
+    assert len(scans) == 1, f"一次快照扫了 {len(scans)} 遍 /proc"
+    op = snap["operators"][0]
+    assert op["claude"]["process_count"] == 2  # pid 100 带一个子进程 101
+    assert op["codex"]["process_count"] == 1  # pid 999 是独苗
+
+
+def test_proc_not_scanned_when_no_daemon_running(tmp_path: Path) -> None:
+    """一个 daemon 都没有就没有进程树要求，别白扫。"""
+    service, _store, _ccmgr, _cg = _fixture(tmp_path)
+    service.ccmgr = None  # type: ignore[assignment]
+    scans: list[Path] = []
+
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False), patch.object(
+        resources, "_scan_processes", _counting_scan(scans)
+    ):
+        snap = service.snapshot(refresh=True)
+
+    assert scans == []
+    assert snap["operators"][0]["claude"]["process_count"] == 0
 
 
 def test_proc_cpu_counter_excludes_idle_and_iowait(tmp_path: Path) -> None:
