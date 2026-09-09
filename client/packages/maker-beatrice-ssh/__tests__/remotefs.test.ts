@@ -20,8 +20,10 @@ import {
   grep,
   joinRemoteHome,
   listDir,
+  readFile,
   readFileChunk,
   tree,
+  writeFile,
 } from '../src/ssh2/remotefs.js';
 import type { HostEntry } from '../src/hoststore.js';
 
@@ -355,6 +357,218 @@ describe('grep', () => {
 });
 
 /**
+ * `readFile` goes through `pool.run()` (`client.shell()`), not
+ * `client.exec()` / `client.sftp()` like the fakes above — it runs on the
+ * shared long-lived shell, the same transport `getRemoteCaps` uses for its
+ * own dialect probe. This fake mirrors command-shell.test.ts's
+ * `FakeShellStream` framing contract: markers echoed back after scripted
+ * output, the shell's own priming `:` answered first.
+ */
+const SHELL_MARKER = /__beatrice_[a-z0-9]+__/;
+
+class FakeShellStream extends EventEmitter {
+  readonly stderr = new EventEmitter();
+  readonly writes: string[] = [];
+  /**
+   * Answer for each write in order. The first write is always the shell's
+   * own priming `:`; `getRemoteCaps` then issues its own probe before a
+   * caller's first real command, so one `readFile` call needs three entries
+   * queued: prime, caps probe, then the read script itself.
+   */
+  script: Array<{ stdout?: string; rc?: number; splitAt?: number }> = [];
+
+  write(data: string): void {
+    this.writes.push(data);
+    const id = SHELL_MARKER.exec(data)?.[0];
+    if (!id) return;
+    const step = this.script.length ? this.script.shift() : { rc: 0 };
+    queueMicrotask(() => {
+      if (step?.stdout) {
+        if (step.splitAt !== undefined) {
+          // Deliver the answer as two separate `data` events — simulates a
+          // TCP chunk boundary landing inside the base64 payload, which must
+          // be harmless (see the UTF-8 round-trip test below).
+          this.emit('data', Buffer.from(step.stdout.slice(0, step.splitAt), 'utf8'));
+          this.emit('data', Buffer.from(step.stdout.slice(step.splitAt), 'utf8'));
+        } else {
+          this.emit('data', Buffer.from(step.stdout, 'utf8'));
+        }
+      }
+      this.emit('data', Buffer.from(`\n${id}${step?.rc ?? 0}\n`));
+      this.stderr.emit('data', Buffer.from(`\n${id}\n`));
+    });
+  }
+  end(): void {}
+  destroy(): void {
+    queueMicrotask(() => this.emit('close'));
+  }
+}
+
+/** ssh2 Client stand-in whose `shell()` hands back one scripted stream. */
+function makeFakeShellClient(stream: FakeShellStream) {
+  const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
+  client.end = () => client.emit('close');
+  client.shell = (_pty: unknown, cb: (err: Error | null, s: unknown) => void) => cb(null, stream);
+  return client as unknown as Client;
+}
+
+function poolWithShell(stream: FakeShellStream): SshPool {
+  return new SshPool({ home: '/home/op', connect: async () => makeFakeShellClient(stream) });
+}
+
+/** `GNU stat` dialect probe answer — every `readFile` test needs one queued. */
+const GNU_PROBE = { stdout: 'GNU 1 2\n', rc: 0 };
+
+describe('readFile', () => {
+  it('reads plain content in exactly one command beyond the caps probe', async () => {
+    const stream = new FakeShellStream();
+    const content = 'hello world\n';
+    const buf = Buffer.from(content, 'utf8');
+    stream.script = [
+      { rc: 0 }, // priming `:`
+      GNU_PROBE, // getRemoteCaps' own probe
+      { stdout: `OK ${buf.length} 1700000000\n${buf.toString('base64')}\n`, rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    const result = await readFile(pool, HOST, '/srv/app/hello.txt');
+
+    expect(result.content).toBe(content);
+    expect(result.size).toBe(buf.length);
+    expect(result.mtime).toBe(1700000000);
+    expect(result.truncated).toBe(false);
+    // prime + caps probe + exactly one read command — no extra round trips.
+    expect(stream.writes).toHaveLength(3);
+    pool.closeAll();
+  });
+
+  it('rejects a directory', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [{ rc: 0 }, GNU_PROBE, { stdout: 'DIR\n', rc: 0 }];
+    const pool = poolWithShell(stream);
+
+    await expect(readFile(pool, HOST, '/srv/app')).rejects.toThrow(/is a directory/);
+    pool.closeAll();
+  });
+
+  it('rejects a missing file with a clear message', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [{ rc: 0 }, GNU_PROBE, { stdout: 'MISSING\n', rc: 0 }];
+    const pool = poolWithShell(stream);
+
+    await expect(readFile(pool, HOST, '/srv/app/gone.txt')).rejects.toThrow(/not found/);
+    pool.closeAll();
+  });
+
+  it('reports NOSTAT and leaves the shared shell usable for the next command', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [
+      { rc: 0 },
+      GNU_PROBE,
+      { stdout: 'NOSTAT\n', rc: 0 },
+      // A follow-up command on the SAME pool proves the shell is still
+      // alive: the script dispatches DIR/MISSING/NOSTAT with plain if/elif
+      // rather than `cmd || { …; exit 1; }` specifically so that no branch
+      // ever runs a bare `exit` inside command-shell.ts's un-subshelled
+      // `{ … }` group, which would otherwise kill the persistent shell.
+      { stdout: 'still alive\n', rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    await expect(readFile(pool, HOST, '/srv/app/weird.txt')).rejects.toThrow(/could not stat/);
+
+    const after = await pool.run(HOST, 'echo still alive');
+    expect(after.stdout).toBe('still alive\n');
+    pool.closeAll();
+  });
+
+  it('refuses binary content instead of returning mangled text', async () => {
+    const stream = new FakeShellStream();
+    const buf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]);
+    stream.script = [
+      { rc: 0 },
+      GNU_PROBE,
+      { stdout: `OK ${buf.length} 1700000000\n${buf.toString('base64')}\n`, rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    await expect(readFile(pool, HOST, '/srv/app/logo.png')).rejects.toThrow(/BINARY_FILE:/);
+    pool.closeAll();
+  });
+
+  it('truncates at the byte cap and returns no more than the cap', async () => {
+    const stream = new FakeShellStream();
+    // The real file is 1000 bytes, but a remote `head -c 10` only ever sends
+    // the first 10 back — the fake mirrors that, independent of what `size`
+    // the stat line itself reports.
+    const capped = Buffer.from('0123456789', 'utf8');
+    stream.script = [
+      { rc: 0 },
+      GNU_PROBE,
+      { stdout: `OK 1000 1700000000\n${capped.toString('base64')}\n`, rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    const result = await readFile(pool, HOST, '/srv/app/big.txt', { maxBytes: 10 });
+
+    expect(result.truncated).toBe(true);
+    expect(Buffer.byteLength(result.content, 'utf8')).toBeLessThanOrEqual(10);
+    expect(result.content).toBe('0123456789');
+    // The requested maxBytes actually reached the remote `head -c`.
+    expect(stream.writes[2]).toContain('head -c 10');
+    pool.closeAll();
+  });
+
+  it('slices by line with offset/limit, feeding the untouched post-processing block', async () => {
+    const stream = new FakeShellStream();
+    const content = 'line1\nline2\nline3\nline4\n';
+    const buf = Buffer.from(content, 'utf8');
+    stream.script = [
+      { rc: 0 },
+      GNU_PROBE,
+      { stdout: `OK ${buf.length} 1700000000\n${buf.toString('base64')}\n`, rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    const result = await readFile(pool, HOST, '/srv/app/multi.txt', { offset: 2, limit: 2 });
+
+    expect(result.content).toBe('line2\nline3');
+    expect(result.startLine).toBe(2);
+    expect(result.totalLines).toBe(4);
+    expect(result.truncated).toBe(true); // more lines exist past the slice
+    pool.closeAll();
+  });
+
+  it('round-trips multi-byte UTF-8 content even when the base64 blob is split mid-character across two TCP chunks', async () => {
+    const content = 'hello 你好 world — 世界';
+    const raw = Buffer.from(content, 'utf8');
+    const b64 = raw.toString('base64');
+    const header = `OK ${raw.length} 1700000000\n`;
+    const full = `${header}${b64}\n`;
+
+    // Locate "你" in the raw UTF-8 bytes, then the base64 quantum (4 chars
+    // encode 3 bytes) that contains it, and split inside that quantum. A
+    // *raw* (non-base64) stream split at the analogous raw-byte offset would
+    // land mid-character and mangle it under command-shell.ts's per-chunk
+    // `toString('utf8')` (see absorb()) — proving this split is harmless
+    // here is exactly what the base64 design is for.
+    const charOffset = raw.indexOf(Buffer.from('你', 'utf8'));
+    const quantumStart = Math.floor(charOffset / 3) * 4;
+    const splitAt = header.length + quantumStart + 2;
+
+    const stream = new FakeShellStream();
+    stream.script = [{ rc: 0 }, GNU_PROBE, { stdout: full, rc: 0, splitAt }];
+    const pool = poolWithShell(stream);
+
+    const result = await readFile(pool, HOST, '/srv/app/unicode.txt');
+
+    expect(result.content).toBe(content);
+    expect(result.size).toBe(raw.length);
+    pool.closeAll();
+  });
+});
+
+/**
  * Chunked binary read — the transport a file download rides on.
  *
  * The failure this guards is silent: SFTP may satisfy a read with fewer bytes
@@ -419,6 +633,283 @@ describe('readFileChunk', () => {
     const chunk = await readFileChunk(pool, HOST, '/srv/app/logo.png', 0, 64);
 
     expect(chunk.data.equals(content)).toBe(true);
+    pool.closeAll();
+  });
+});
+
+/**
+ * `writeFile`'s one-round-trip shape: the overwrite-conflict check (when
+ * requested) and the write itself are the SAME command, dispatched through
+ * the pooled long-lived shell (`pool.run`, going through `client.shell()`),
+ * not a series of SFTP round trips. `getRemoteCaps`'s own probe still costs
+ * its own round trip the first time a host is touched on a pool, so every
+ * case below scripts that probe response ahead of the write's own — see
+ * remote-caps.test.ts, which this fake's framing contract matches.
+ */
+describe('writeFile', () => {
+  const MARKER = /__beatrice_[a-z0-9]+__/;
+
+  /** Same framing contract as remote-caps.test.ts's fake shell stream. */
+  class FakeShellStream extends EventEmitter {
+    readonly stderr = new EventEmitter();
+    readonly writes: string[] = [];
+    /** Answer for each shell write in order; the first is always the shell's own priming `:`. */
+    script: Array<{ stdout?: string; rc?: number }> = [];
+
+    write(data: string): void {
+      this.writes.push(data);
+      const id = MARKER.exec(data)?.[0];
+      if (!id) return;
+      const step = this.script.length ? this.script.shift() : { rc: 0 };
+      queueMicrotask(() => {
+        if (step?.stdout) this.emit('data', Buffer.from(step.stdout));
+        this.emit('data', Buffer.from(`\n${id}${step?.rc ?? 0}\n`));
+        this.stderr.emit('data', Buffer.from(`\n${id}\n`));
+      });
+    }
+    end(): void {}
+    destroy(): void {
+      queueMicrotask(() => this.emit('close'));
+    }
+  }
+
+  /** ssh2 Client stand-in offering both `shell()` (pool.run) and `exec()` (mkdirp's pool.exec). */
+  function makeClient(stream: FakeShellStream, execCommands: string[]) {
+    const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
+    client.end = () => client.emit('close');
+    client.shell = (_pty: unknown, cb: (err: Error | null, s: unknown) => void) => cb(null, stream);
+    client.exec = (command: string, _o: unknown, cb: (err: null, s: unknown) => void) => {
+      execCommands.push(command);
+      const s = new EventEmitter() as EventEmitter & Record<string, unknown>;
+      s.stderr = new EventEmitter();
+      s.write = () => true;
+      s.end = () => {};
+      cb(null, s);
+      setImmediate(() => s.emit('close', 0));
+    };
+    return client as unknown as Client;
+  }
+
+  function poolWith(stream: FakeShellStream, execCommands: string[] = []): SshPool {
+    return new SshPool({ home: '/home/op', connect: async () => makeClient(stream, execCommands) });
+  }
+
+  /** Priming `:` + the GNU-dialect probe `getRemoteCaps` issues before any write. */
+  const primeAndProbe = [{ rc: 0 }, { stdout: 'GNU 1 2\n', rc: 0 }];
+
+  it('writes a new file with no checkConflict and returns fresh mtime/size', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'OK 42 12345\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    const result = await writeFile(pool, HOST, '/srv/app/new.txt', 'hello');
+
+    expect(result).toEqual({ conflict: false, path: '/srv/app/new.txt', bytes: 5, size: 42, mtime: 12345 });
+    // priming + probe + exactly one write command — the whole point of this
+    // rewrite (the old shape cost five-plus SFTP round trips).
+    expect(stream.writes).toHaveLength(3);
+    expect(stream.writes[2]).not.toContain('if [ -e "$f" ]');
+    expect(stream.writes[2]).toContain('head -c 5 > "$tmp" && mv "$tmp" "$f"');
+    pool.closeAll();
+  });
+
+  it('checkConflict with no expected values refuses an existing file as exists-unseen, without writing', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'EXISTS_UNSEEN 100 500\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    const result = await writeFile(pool, HOST, '/srv/app/existing.txt', 'new content', { checkConflict: true });
+
+    expect(result).toEqual({ conflict: true, reason: 'exists-unseen', current: { size: 100, mtime: 500 } });
+    // Nothing beyond the one combined check+write command was sent — no
+    // separate `head -c ... > tmp` round trip after the conflict was found.
+    expect(stream.writes).toHaveLength(3);
+    expect(stream.writes[2]).toContain('if [ -e "$f" ]');
+    expect(stream.writes[2]).toContain('EXISTS_UNSEEN');
+    pool.closeAll();
+  });
+
+  it('leaves the shared shell usable for the next command after every conflict/failure outcome', async () => {
+    // Every branch of buildWriteScript's generated script (EXISTS_UNSEEN,
+    // CHANGED, NOSTAT, WRITEFAIL, WROTE_NOSTAT) must reach its `printf` by
+    // falling through an `outcome` variable, never a bare `exit` — this
+    // script runs inside command-shell.ts's own un-subshelled `{ … }` group
+    // on the persistent shell, so `exit` there would kill the shell itself,
+    // not just this command (exactly the bug `readFile`'s script had to
+    // avoid too). Prove it by driving a real follow-up command afterward.
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'EXISTS_UNSEEN 100 500\n', rc: 0 }, { stdout: 'still alive\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    await writeFile(pool, HOST, '/srv/app/existing.txt', 'x', { checkConflict: true });
+    const after = await pool.run(HOST, 'echo still alive');
+
+    expect(after.stdout).toBe('still alive\n');
+    pool.closeAll();
+  });
+
+  it('checkConflict with matching expected mtime/size writes through', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'OK 11 700\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    const result = await writeFile(pool, HOST, '/srv/app/existing.txt', 'replaced', {
+      checkConflict: true,
+      expectedMtime: 500,
+      expectedSize: 100,
+    });
+
+    expect(result).toEqual({ conflict: false, path: '/srv/app/existing.txt', bytes: 8, size: 11, mtime: 700 });
+    expect(stream.writes[2]).toContain('cur_size" != "100"');
+    expect(stream.writes[2]).toContain('cur_mtime" != "500"');
+    pool.closeAll();
+  });
+
+  it('checkConflict with mismatched expected values refuses as changed, without writing', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'CHANGED 999 111\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    const result = await writeFile(pool, HOST, '/srv/app/existing.txt', 'replaced', {
+      checkConflict: true,
+      expectedMtime: 500,
+      expectedSize: 100,
+    });
+
+    expect(result).toEqual({ conflict: true, reason: 'changed', current: { size: 999, mtime: 111 } });
+    expect(stream.writes).toHaveLength(3);
+    pool.closeAll();
+  });
+
+  it('checkConflict on a file that does not exist yet writes regardless of expected values', async () => {
+    const stream = new FakeShellStream();
+    // Simulates `[ -e "$f" ]` being false on the remote: straight to OK, the
+    // conflict branch (and the expected values embedded in it) never fires.
+    stream.script = [...primeAndProbe, { stdout: 'OK 8 900\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    const result = await writeFile(pool, HOST, '/srv/app/brand-new.txt', 'new-file', {
+      checkConflict: true,
+      expectedMtime: 500,
+      expectedSize: 100,
+    });
+
+    expect(result).toEqual({ conflict: false, path: '/srv/app/brand-new.txt', bytes: 8, size: 8, mtime: 900 });
+    // Structurally guarded: the whole conflict apparatus sits inside
+    // `if [ -e "$f" ]; then … fi`, strictly before the unconditional write
+    // line, so a real shell skips it entirely when the file is new.
+    const sent = stream.writes[2];
+    const guardStart = sent.indexOf('if [ -e "$f" ]');
+    const writeLine = sent.indexOf('head -c 8 > "$tmp"');
+    expect(guardStart).toBeGreaterThanOrEqual(0);
+    expect(writeLine).toBeGreaterThan(guardStart);
+    pool.closeAll();
+  });
+
+  it('rejects content containing a NUL byte before any round trip at all', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'OK 1 1\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    await expect(writeFile(pool, HOST, '/srv/app/bin.dat', 'a\0b')).rejects.toMatchObject({
+      name: 'SshDiagError',
+      code: 'INTERNAL',
+    });
+
+    // No connection was ever even opened — the check runs before getRemoteCaps.
+    expect(pool.size()).toBe(0);
+    expect(stream.writes).toHaveLength(0);
+    pool.closeAll();
+  });
+
+  it('embeds the exact byte length, not a guess, so content with no trailing newline round-trips exactly', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'OK 3 1\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    // No trailing `\n` — the case command-shell.ts's heredoc mechanism would
+    // otherwise silently grow by one byte if this piped content through a
+    // plain `cat` instead of truncating to a known length with `head -c`.
+    await writeFile(pool, HOST, '/srv/app/f.txt', 'abc');
+
+    expect(stream.writes[2]).toContain('head -c 3 > "$tmp"');
+    pool.closeAll();
+  });
+
+  it('embeds the exact byte length for content that DOES end in a newline too', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'OK 4 1\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    await writeFile(pool, HOST, '/srv/app/f.txt', 'abc\n');
+
+    expect(stream.writes[2]).toContain('head -c 4 > "$tmp"');
+    pool.closeAll();
+  });
+
+  it('uses the UTF-8 byte length, not the JS string length, for multi-byte content', async () => {
+    const stream = new FakeShellStream();
+    const content = '你好世界'; // 4 chars, 12 UTF-8 bytes — very different from .length
+    stream.script = [...primeAndProbe, { stdout: 'OK 12 1\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    const result = await writeFile(pool, HOST, '/srv/app/f.txt', content);
+
+    expect(Buffer.byteLength(content, 'utf8')).toBe(12);
+    expect(stream.writes[2]).toContain('head -c 12 > "$tmp"');
+    expect(result).toMatchObject({ bytes: 12 });
+    pool.closeAll();
+  });
+
+  it('creates the parent directory and retries once when the write fails for a missing directory', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'WRITEFAIL\n', rc: 0 }, { stdout: 'OK 7 2000\n', rc: 0 }];
+    const execCommands: string[] = [];
+    const pool = poolWith(stream, execCommands);
+
+    const result = await writeFile(pool, HOST, '/srv/app/new/dir/f.txt', 'content');
+
+    expect(result).toEqual({ conflict: false, path: '/srv/app/new/dir/f.txt', bytes: 7, size: 7, mtime: 2000 });
+    expect(execCommands).toHaveLength(1);
+    expect(execCommands[0]).toContain('mkdir -p');
+    expect(execCommands[0]).toContain("'/srv/app/new/dir'");
+    // priming + probe + failed write + retried write.
+    expect(stream.writes).toHaveLength(4);
+    pool.closeAll();
+  });
+
+  it('throws a clear error when the retry after mkdirp also fails', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'WRITEFAIL\n', rc: 0 }, { stdout: 'WRITEFAIL\n', rc: 0 }];
+    const pool = poolWith(stream, []);
+
+    await expect(writeFile(pool, HOST, '/srv/app/new/dir/f.txt', 'content')).rejects.toMatchObject({
+      name: 'SshDiagError',
+      code: 'INTERNAL',
+    });
+    pool.closeAll();
+  });
+
+  it('throws a clear error instead of defaulting to mtime 0 when the pre-write stat fails', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'NOSTAT\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    await expect(
+      writeFile(pool, HOST, '/srv/app/f.txt', 'x', { checkConflict: true }),
+    ).rejects.toMatchObject({ name: 'SshDiagError', code: 'INTERNAL' });
+    pool.closeAll();
+  });
+
+  it('throws a clear error instead of defaulting to mtime 0 when the post-write stat fails', async () => {
+    const stream = new FakeShellStream();
+    stream.script = [...primeAndProbe, { stdout: 'WROTE_NOSTAT\n', rc: 0 }];
+    const pool = poolWith(stream);
+
+    await expect(writeFile(pool, HOST, '/srv/app/f.txt', 'x')).rejects.toMatchObject({
+      name: 'SshDiagError',
+      code: 'INTERNAL',
+    });
     pool.closeAll();
   });
 });

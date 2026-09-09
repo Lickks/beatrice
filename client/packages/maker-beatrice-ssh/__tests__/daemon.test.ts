@@ -8,13 +8,60 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { startSshDaemon, type RunningDaemon } from '../src/daemon/server.js';
 import { takeLines } from '../src/daemon/protocol.js';
+import type { HostEntry } from '../src/hoststore.js';
+
+/**
+ * fs_read / fs_write just pass through to remotefs.readFile / writeFile (see
+ * those two cases in src/daemon/server.ts). Faking remotefs here — the same
+ * trick __tests__/files.test.ts uses — proves that pass-through stays correct
+ * without opening a real SSH connection, which dispatching those ops for real
+ * would otherwise require.
+ */
+let readCalls: Array<{ path: string }> = [];
+let writeCalls: Array<{ path: string; content: string; opts: unknown }> = [];
+
+vi.mock('../src/ssh2/remotefs.js', async () => {
+  const actual = await vi.importActual<typeof import('../src/ssh2/remotefs.js')>(
+    '../src/ssh2/remotefs.js',
+  );
+  return {
+    ...actual,
+    readFile: async (_pool: unknown, _host: HostEntry, p: string) => {
+      readCalls.push({ path: p });
+      return { path: p, content: 'mock content', size: 12, mtime: 1234, truncated: false };
+    },
+    writeFile: async (
+      _pool: unknown,
+      _host: HostEntry,
+      p: string,
+      content: string,
+      opts?: unknown,
+    ) => {
+      writeCalls.push({ path: p, content, opts });
+      return {
+        conflict: false as const,
+        path: p,
+        bytes: content.length,
+        mtime: 5678,
+        size: content.length,
+      };
+    },
+  };
+});
+
+const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' };
 
 let running: RunningDaemon | null = null;
 let tmpDir: string | null = null;
+
+beforeEach(() => {
+  readCalls = [];
+  writeCalls = [];
+});
 
 afterEach(async () => {
   await running?.close();
@@ -23,9 +70,14 @@ afterEach(async () => {
   tmpDir = null;
 });
 
-async function startDaemon(): Promise<string> {
+/** `hosts`, when given, seeds `.ssh/hosts.json` so fs_* ops can resolve a saved host. */
+async function startDaemon(hosts: HostEntry[] = []): Promise<string> {
   tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'bssh-'));
   const socketPath = path.join(tmpDir, 'ssh.sock');
+  if (hosts.length > 0) {
+    await fs.promises.mkdir(path.join(tmpDir, '.ssh'), { recursive: true });
+    await fs.promises.writeFile(path.join(tmpDir, '.ssh', 'hosts.json'), JSON.stringify(hosts));
+  }
   running = await startSshDaemon({
     home: tmpDir,
     socketPath,
@@ -122,5 +174,45 @@ describe('ssh helper daemon', () => {
     const [res] = await roundTrip(socketPath, [JSON.stringify({ id: 1, op: 'ping' })]);
 
     expect(res).toMatchObject({ ok: true });
+  });
+});
+
+/**
+ * Regression insurance for the fs_read/fs_write pass-through wiring, not a
+ * re-test of remotefs's own internals (covered in __tests__/remotefs.test.ts).
+ */
+describe('fs pass-through (remotefs mocked)', () => {
+  it('fs_read round-trips through remotefs.readFile', async () => {
+    const socketPath = await startDaemon([HOST]);
+
+    const [res] = await roundTrip(socketPath, [
+      JSON.stringify({ id: 1, op: 'fs_read', args: { host: 'web-1', path: '/srv/app/x.conf' } }),
+    ]);
+
+    expect(res).toMatchObject({
+      ok: true,
+      data: { path: '/srv/app/x.conf', content: 'mock content' },
+    });
+    expect(readCalls).toEqual([{ path: '/srv/app/x.conf' }]);
+  });
+
+  it('fs_write round-trips through remotefs.writeFile with no conflict check', async () => {
+    const socketPath = await startDaemon([HOST]);
+
+    const [res] = await roundTrip(socketPath, [
+      JSON.stringify({
+        id: 1,
+        op: 'fs_write',
+        args: { host: 'web-1', path: '/srv/app/x.conf', content: 'new content' },
+      }),
+    ]);
+
+    expect(res).toMatchObject({ ok: true, data: { conflict: false, path: '/srv/app/x.conf' } });
+    // daemon/server.ts's fs_write case calls writeFile with exactly 4 args (no
+    // opts) — an unconditional overwrite, matching a desktop editor save, not
+    // the MCP ssh_write tool's read-before-write policy.
+    expect(writeCalls).toEqual([
+      { path: '/srv/app/x.conf', content: 'new content', opts: undefined },
+    ]);
   });
 });

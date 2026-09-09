@@ -63,30 +63,16 @@ function recordSeen(
 }
 
 /**
- * Decide whether a whole-file overwrite is safe. Returns the reason to refuse,
- * or null to go ahead.
+ * The exact refusal text for a blocked whole-file overwrite, keyed by the
+ * server-side conflict reason `remotefs.writeFile` reports back. The
+ * comparison itself now happens in the same remote command as the write (one
+ * round trip instead of a separate stat before and after) — this just keeps
+ * the two Chinese messages the model already relies on in one place.
  */
-async function overwriteBlocker(
-  seenFiles: SeenFiles,
-  pool: ToolContext['pool'],
-  entry: HostEntry,
-  abs: string,
-): Promise<string | null> {
-  let current: { mtime: number; size: number };
-  try {
-    current = await remotefs.stat(pool, entry, abs);
-  } catch {
-    // Nothing there to destroy — creating a new file is always fine.
-    return null;
-  }
-  const seen = seenFiles.get(seenKey(entry.id, abs));
-  if (!seen) {
-    return `${abs} 已经存在，但本会话没有读过它。先用 ssh_read 看一眼再写，避免覆盖掉不知道的内容（要改其中一段用 ssh_edit）。`;
-  }
-  if (seen.mtime !== current.mtime || seen.size !== current.size) {
-    return `${abs} 在你读过之后被改动了（远端 mtime/大小已变），拒绝覆盖。重新 ssh_read 确认当前内容后再写。`;
-  }
-  return null;
+function overwriteConflictMessage(abs: string, reason: 'exists-unseen' | 'changed'): string {
+  return reason === 'exists-unseen'
+    ? `${abs} 已经存在，但本会话没有读过它。先用 ssh_read 看一眼再写，避免覆盖掉不知道的内容（要改其中一段用 ssh_edit）。`
+    : `${abs} 在你读过之后被改动了（远端 mtime/大小已变），拒绝覆盖。重新 ssh_read 确认当前内容后再写。`;
 }
 
 interface Resolved {
@@ -242,13 +228,15 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
       if (isToolResult(call)) return call;
       try {
         const abs = call.abs(String(p));
-        const blocked = await overwriteBlocker(seenFiles, pool, call.entry, abs);
-        if (blocked) return errorPayload('INTERNAL', blocked);
-        const res = await remotefs.writeFile(pool, call.entry, abs, String(content));
-        // The file we just wrote is now the version this session has seen.
-        const after = await remotefs.stat(pool, call.entry, abs).catch(() => null);
-        if (after) recordSeen(seenFiles, call.entry.id, abs, after);
-        return okPayload({ host: call.entry.id, ...res });
+        const seen = seenFiles.get(seenKey(call.entry.id, abs));
+        const res = await remotefs.writeFile(pool, call.entry, abs, String(content), {
+          checkConflict: true,
+          expectedMtime: seen?.mtime,
+          expectedSize: seen?.size,
+        });
+        if (res.conflict) return errorPayload('INTERNAL', overwriteConflictMessage(abs, res.reason));
+        recordSeen(seenFiles, call.entry.id, abs, { mtime: res.mtime, size: res.size });
+        return okPayload({ host: call.entry.id, path: res.path, bytes: res.bytes });
       } catch (err) {
         return mapSshError(err);
       }
@@ -325,13 +313,17 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
             : content.replace(edit.oldString, edit.newString);
           replaced += edit.replaceAll ? occurrences : 1;
         }
-        const res = await remotefs.writeFile(pool, call.entry, abs, content);
         // No overwrite guard here: this tool read the file moments ago and
-        // matched exact text in it, so it cannot be blindly clobbering. Record
-        // the result so a later ssh_write on the same file is not refused.
-        const after = await remotefs.stat(pool, call.entry, abs).catch(() => null);
-        if (after) recordSeen(seenFiles, call.entry.id, abs, after);
-        return okPayload({ host: call.entry.id, ...res, replaced, edits: batch.length });
+        // matched exact text in it, so it cannot be blindly clobbering.
+        const res = await remotefs.writeFile(pool, call.entry, abs, content);
+        if (res.conflict) {
+          // Unreachable without checkConflict, but the return type is a union
+          // regardless of opts — fail loudly rather than silently miscount.
+          return errorPayload('INTERNAL', `unexpected write conflict while editing ${abs}`);
+        }
+        // Record the result so a later ssh_write on the same file is not refused.
+        recordSeen(seenFiles, call.entry.id, abs, { mtime: res.mtime, size: res.size });
+        return okPayload({ host: call.entry.id, path: res.path, bytes: res.bytes, replaced, edits: batch.length });
       } catch (err) {
         return mapSshError(err);
       }

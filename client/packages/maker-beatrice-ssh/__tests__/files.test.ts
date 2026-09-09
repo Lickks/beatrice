@@ -49,14 +49,45 @@ vi.mock('../src/ssh2/remotefs.js', async () => {
         truncated: false,
       };
     },
-    stat: async (_pool: unknown, _host: HostEntry, p: string) => {
-      if (!(p in remoteFiles)) throw new Error(`no such file: ${p}`);
-      return { path: p, type: 'file', size: remoteFiles[p].length, mtime: remoteMtimes[p] ?? 0 };
-    },
-    writeFile: async (_pool: unknown, _host: HostEntry, p: string, content: string) => {
+    // Mirrors remotefs.writeFile(pool, host, path, content, opts?): no opts
+    // (or checkConflict falsy) always writes — that's daemon/server.ts's
+    // fs_write, an unconditional overwrite. checkConflict true compares
+    // expectedMtime/expectedSize against the file's current state: both
+    // missing means this session never read it (exists-unseen), given-but-
+    // wrong means the remote moved since the read (changed); either way the
+    // write is refused. No conflict — or nothing there yet — writes and
+    // returns the fresh mtime/size in the same call, which is what lets
+    // tools/files.ts skip the separate post-write stat it used to need.
+    writeFile: async (
+      _pool: unknown,
+      _host: HostEntry,
+      p: string,
+      content: string,
+      opts?: { checkConflict?: boolean; expectedMtime?: number; expectedSize?: number },
+    ) => {
+      const exists = p in remoteFiles;
+      if (exists && opts?.checkConflict) {
+        const current = { mtime: remoteMtimes[p] ?? 0, size: remoteFiles[p].length };
+        const bothGiven = opts.expectedMtime !== undefined && opts.expectedSize !== undefined;
+        const matches =
+          bothGiven && opts.expectedMtime === current.mtime && opts.expectedSize === current.size;
+        if (!matches) {
+          return {
+            conflict: true as const,
+            reason: bothGiven ? ('changed' as const) : ('exists-unseen' as const),
+            current,
+          };
+        }
+      }
       writes.push({ path: p, content });
       remoteChange(p, content);
-      return { path: p, bytes: content.length };
+      return {
+        conflict: false as const,
+        path: p,
+        bytes: content.length,
+        mtime: remoteMtimes[p],
+        size: content.length,
+      };
     },
     listDir: async (_pool: unknown, _host: HostEntry, p: string) => ({ path: p, entries: [] }),
   };

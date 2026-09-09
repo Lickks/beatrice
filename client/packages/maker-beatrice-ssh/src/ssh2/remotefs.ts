@@ -19,6 +19,7 @@
 import type { SFTPWrapper, Stats } from 'ssh2';
 
 import { SshDiagError, runExec } from './connect.js';
+import { getRemoteCaps, statSizeMtimeCmd, type RemoteCaps } from './remote-caps.js';
 import { shellQuote } from '../target.js';
 import type { SshPool } from './pool.js';
 import type { HostEntry } from '../hoststore.js';
@@ -256,7 +257,24 @@ export async function stat(
 }
 
 /**
+ * Raw file bytes safely carryable through one `pool.run()` as base64: base64
+ * inflates ~4/3 plus ~1.3% wrap-newline overhead, and command-shell.ts caps
+ * one command's stdout at 512KB. 350KB raw → ~484KB of base64 text, safely
+ * under that cap with margin for the header line and general safety.
+ */
+const SHELL_READ_SAFE_BYTES = 350 * 1024;
+
+/**
  * Read a text file. Binary content is refused rather than mangled.
+ *
+ * One `pool.run()` round trip on the shared shell, not four SFTP calls (stat,
+ * open, read, close). The remote script stats the file, then base64-encodes
+ * the slice before printing it: base64 is pure ASCII, so it cannot be
+ * corrupted by command-shell.ts's per-chunk `toString('utf8')` decode the way
+ * a raw multi-byte UTF-8 read could be — a character split across two TCP
+ * chunks decodes to a mangled half on each side, base64 has no such
+ * multi-byte sequence to split. The tradeoff is a smaller one-shot ceiling
+ * than the old SFTP path's 2MB, see `SHELL_READ_SAFE_BYTES`.
  *
  * `offset` / `limit` slice by line, like the local Read tool: a 4000-line file
  * that only needs one function around line 3000 should not cross the wire
@@ -282,33 +300,77 @@ export async function readFile(
   const target = requireAbsolute(path);
   const maxBytes = Math.min(Math.max(1, opts.maxBytes ?? READ_MAX_BYTES), READ_MAX_BYTES);
   const sliced = opts.offset !== undefined || opts.limit !== undefined;
-  const whole = await pool.withSftp(host, async (sftp) => {
-    const st = await sftpCall<Stats>((cb) => sftp.stat(target, cb as never));
-    if (typeFromMode(st.mode) === 'dir') {
-      throw new SshDiagError('INTERNAL', `path is a directory: ${target}`);
-    }
-    const size = Number(st.size ?? 0);
-    const take = Math.min(size, maxBytes);
-    const buf = Buffer.alloc(take);
-    const handle = await sftpCall<Buffer>((cb) => sftp.open(target, 'r', cb as never));
-    try {
-      if (take > 0) {
-        await sftpCall<number>((cb) => sftp.read(handle, buf, 0, take, 0, cb as never));
-      }
-    } finally {
-      await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
-    }
-    if (buf.includes(0)) {
-      throw new SshDiagError('INTERNAL', `BINARY_FILE: ${target}`);
-    }
-    return {
-      path: target,
-      content: buf.toString('utf8'),
-      size,
-      mtime: Math.floor(Number(st.mtime ?? 0)),
-      truncated: size > take,
-    };
-  });
+
+  // The shell-transport-safe cap is well below the tool-level `maxBytes`
+  // ceiling (2MB) — the smaller of the two always wins.
+  const cap = Math.max(1, Math.floor(Math.min(maxBytes, SHELL_READ_SAFE_BYTES)));
+  const caps = await getRemoteCaps(pool, host);
+  const statCmd = statSizeMtimeCmd(caps, '"$f"');
+  // DIR / MISSING / NOSTAT branch via plain if/elif rather than `cmd || {
+  // …; exit 1; }`: this script runs inside command-shell.ts's own `{ … }`
+  // group on the shared long-lived shell, not a subshell, so a bare `exit`
+  // at this level would kill that persistent shell instead of just failing
+  // this command. `st=$(...)` is a real subshell (command substitution), so
+  // a failure — or an `exit` inside statCmd's own fallback — is safely
+  // contained there.
+  const script = `f=${shellQuote(target)}
+if [ -d "$f" ]; then
+  printf 'DIR\\n'
+elif [ ! -e "$f" ]; then
+  printf 'MISSING\\n'
+elif st=$(${statCmd}) && [ -n "$st" ]; then
+  printf 'OK %s\\n' "$st"
+  head -c ${cap} -- "$f" | base64
+else
+  printf 'NOSTAT\\n'
+fi`;
+  const run = await pool.run(host, script);
+  if (run.truncated) {
+    // command-shell.ts's own 512KB stdout cap fired despite our sizing — the
+    // base64 payload may be mid-stream-cut. Decoding a partial base64 blob
+    // would silently corrupt the tail instead of raising, so refuse outright.
+    throw new SshDiagError(
+      'INTERNAL',
+      `remote read output for ${target} was cut off by the shell transport cap; try a smaller maxBytes or offset/limit`,
+    );
+  }
+
+  const nl = run.stdout.indexOf('\n');
+  const header = nl === -1 ? run.stdout : run.stdout.slice(0, nl);
+  const b64Blob = nl === -1 ? '' : run.stdout.slice(nl + 1);
+
+  if (header === 'DIR') {
+    throw new SshDiagError('INTERNAL', `path is a directory: ${target}`);
+  }
+  if (header === 'MISSING') {
+    throw new SshDiagError('INTERNAL', `remote file not found: ${target}`);
+  }
+  if (header === 'NOSTAT') {
+    throw new SshDiagError(
+      'INTERNAL',
+      `could not stat ${target} on ${host.id} (no working stat dialect)`,
+    );
+  }
+  const okMatch = /^OK (\d+) (-?\d+)$/.exec(header);
+  if (!okMatch) {
+    throw new SshDiagError(
+      'INTERNAL',
+      `unexpected remote read response for ${target}: ${JSON.stringify(header)}`,
+    );
+  }
+  const size = Number(okMatch[1]);
+  const mtime = Math.floor(Number(okMatch[2]));
+  const buf = Buffer.from(b64Blob.replace(/\s+/g, ''), 'base64');
+  if (buf.includes(0)) {
+    throw new SshDiagError('INTERNAL', `BINARY_FILE: ${target}`);
+  }
+  const whole = {
+    path: target,
+    content: buf.toString('utf8'),
+    size,
+    mtime,
+    truncated: size > cap,
+  };
 
   if (!sliced) return whole;
 
@@ -379,54 +441,176 @@ export async function readFileChunk(
   });
 }
 
-/** SFTP's way of saying a path component does not exist. */
-function isMissingPath(err: unknown): boolean {
-  const e = err as { code?: number; message?: string };
-  // 2 = SSH_FX_NO_SUCH_FILE.
-  return e?.code === 2 || /no such file/i.test(String(e?.message ?? ''));
+/** What `ssh_write`'s overwrite guard turns into a refusal message for. */
+export interface WriteConflict {
+  reason: 'exists-unseen' | 'changed';
+  current: { mtime: number; size: number };
+}
+
+export type WriteFileResult =
+  | { conflict: false; path: string; bytes: number; mtime: number; size: number }
+  | ({ conflict: true } & WriteConflict);
+
+/**
+ * Build the one-command write script: an optional server-side conflict check
+ * folded into the same command as the write itself.
+ *
+ * `head -c <exact byte length>` instead of `cat` matters for byte-exact
+ * content: command-shell.ts's heredoc strips a trailing `\n` from `input`
+ * before pushing it, but `lines.join('\n')` always adds one back before the
+ * terminator line — so content that does NOT already end in `\n` gets one
+ * silently appended by the heredoc mechanism. Truncating to the byte length
+ * computed client-side is the only way to round-trip that case exactly, and
+ * it works uniformly for empty content too (`head -c 0` reads/emits zero
+ * bytes no matter what is on stdin), so there is no need to special-case it.
+ *
+ * No branch here ever calls a bare `exit`: this script runs inside
+ * command-shell.ts's own `{ … }` group on the shared long-lived shell, not a
+ * subshell, so `exit` at this level would kill that persistent shell instead
+ * of just failing this one command (the same constraint `readFile`'s script
+ * has to respect). Every outcome instead sets `$outcome` and falls through to
+ * one `printf` at the end — `$(...)` command substitutions are real
+ * subshells, so a failure or `exit` inside `statCmd`'s own fallback stays
+ * safely contained there.
+ */
+function buildWriteScript(
+  target: string,
+  byteLength: number,
+  caps: RemoteCaps,
+  opts: { checkConflict?: boolean; expectedMtime?: number; expectedSize?: number },
+): string {
+  const statCmd = statSizeMtimeCmd(caps, '"$f"');
+  const hasExpected = opts.expectedMtime !== undefined && opts.expectedSize !== undefined;
+  const lines: string[] = [
+    `f=${shellQuote(target)}`,
+    `tmp=${shellQuote(`${target}.beatrice-tmp`)}`,
+    `outcome=''`,
+  ];
+
+  if (opts.checkConflict) {
+    lines.push('if [ -e "$f" ]; then');
+    lines.push(`  if st=$(${statCmd}) && [ -n "$st" ]; then`);
+    lines.push('    cur_size=${st%% *}');
+    lines.push('    cur_mtime=${st##* }');
+    if (hasExpected) {
+      lines.push(
+        `    if [ "$cur_size" != "${Math.floor(Number(opts.expectedSize))}" ] || ` +
+          `[ "$cur_mtime" != "${Math.floor(Number(opts.expectedMtime))}" ]; then`,
+      );
+      lines.push(`      outcome="CHANGED $cur_size $cur_mtime"`);
+      lines.push('    fi');
+    } else {
+      lines.push(`    outcome="EXISTS_UNSEEN $cur_size $cur_mtime"`);
+    }
+    lines.push('  else');
+    lines.push(`    outcome='NOSTAT'`);
+    lines.push('  fi');
+    lines.push('fi');
+  }
+
+  lines.push('if [ -z "$outcome" ]; then');
+  lines.push(`  if head -c ${byteLength} > "$tmp" && mv "$tmp" "$f"; then`);
+  lines.push(`    if st2=$(${statCmd}) && [ -n "$st2" ]; then`);
+  lines.push(`      outcome="OK $st2"`);
+  lines.push('    else');
+  lines.push(`      outcome='WROTE_NOSTAT'`);
+  lines.push('    fi');
+  lines.push('  else');
+  lines.push(`    outcome='WRITEFAIL'`);
+  lines.push('  fi');
+  lines.push('fi');
+  lines.push(`printf '%s\\n' "$outcome"`);
+  return lines.join('\n');
+}
+
+/** Parsed result, or the sentinel telling the caller to `mkdirp` and retry once. */
+function parseWriteResponse(stdout: string, target: string, byteLength: number): WriteFileResult | 'RETRY' {
+  const line = stdout.trim();
+  const ok = /^OK (\d+) (-?\d+)$/.exec(line);
+  if (ok) {
+    return { conflict: false, path: target, bytes: byteLength, size: Number(ok[1]), mtime: Math.floor(Number(ok[2])) };
+  }
+  const changed = /^CHANGED (\d+) (-?\d+)$/.exec(line);
+  if (changed) {
+    return {
+      conflict: true,
+      reason: 'changed',
+      current: { size: Number(changed[1]), mtime: Math.floor(Number(changed[2])) },
+    };
+  }
+  const unseen = /^EXISTS_UNSEEN (\d+) (-?\d+)$/.exec(line);
+  if (unseen) {
+    return {
+      conflict: true,
+      reason: 'exists-unseen',
+      current: { size: Number(unseen[1]), mtime: Math.floor(Number(unseen[2])) },
+    };
+  }
+  if (line === 'WRITEFAIL') return 'RETRY';
+  // Loud on purpose, no silent fallback to mtime 0: overwrite-protection
+  // depends on the mtime this hands back being real.
+  if (line === 'NOSTAT') {
+    throw new SshDiagError('INTERNAL', `could not stat existing file before write: ${target}`);
+  }
+  if (line === 'WROTE_NOSTAT') {
+    throw new SshDiagError('INTERNAL', `wrote ${target} but could not stat the result`);
+  }
+  throw new SshDiagError('INTERNAL', `unexpected response from remote write: ${JSON.stringify(line)}`);
 }
 
 /**
- * Write a file atomically: content lands in a sibling temp file that is then
- * renamed over the target, so a dropped connection cannot leave a half-written
- * config behind on a live machine.
+ * Write a file in one round trip: content lands in a sibling temp file that
+ * is then renamed over the target. `mv` on the same filesystem is a POSIX
+ * `rename()` — atomic, and unlike the old unlink-then-rename SFTP dance it
+ * never leaves a gap where the target briefly does not exist at all.
  *
- * A missing parent directory is created and the write retried, matching
- * `writeFileChunk` below. Done on failure rather than up front: `mkdir -p`
- * costs a round trip, and the directory almost always already exists.
+ * `opts.checkConflict` folds `ssh_write`'s overwrite-protection into the SAME
+ * command instead of a separate `stat` round trip first. Left unset (the
+ * daemon's desktop-editor call shape), the existence check is not even
+ * generated and the file is always written unconditionally — the editor has
+ * its own conflict UI and does not want this policy applied. Set to `true`:
+ * a target that does not exist is always fine to write; one that exists with
+ * no `expectedMtime`/`expectedSize` refuses as `exists-unseen`; a mismatch on
+ * either refuses as `changed`; a match proceeds. `tools/files.ts`'s
+ * `overwriteConflictMessage` is exactly this policy's refusal text, just
+ * resolved server-side.
+ *
+ * A missing parent directory comes back as a `WRITEFAIL` response; `mkdirp`
+ * is the accepted extra round trip in that case, then the whole script is
+ * retried once — matching `writeFileChunk` below.
  */
 export async function writeFile(
   pool: SshPool,
   host: HostEntry,
   path: string,
   content: string,
-): Promise<{ path: string; bytes: number }> {
-  const target = requireAbsolute(path);
-  const data = Buffer.from(content, 'utf8');
-  const tmp = `${target}.beatrice-tmp`;
-  const attempt = (): Promise<{ path: string; bytes: number }> =>
-    pool.withSftp(host, async (sftp) => {
-      const handle = await sftpCall<Buffer>((cb) => sftp.open(tmp, 'w', cb as never));
-      try {
-        if (data.length > 0) {
-          await sftpCall<number>((cb) => sftp.write(handle, data, 0, data.length, 0, cb as never));
-        }
-      } finally {
-        await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
-      }
-      // SFTP rename fails when the target exists on many servers; remove first.
-      await sftpCall<void>((cb) => sftp.unlink(target, cb as never)).catch(() => {});
-      await sftpCall<void>((cb) => sftp.rename(tmp, target, cb as never));
-      return { path: target, bytes: data.length };
-    });
-
-  try {
-    return await attempt();
-  } catch (err) {
-    if (!isMissingPath(err)) throw err;
-    await mkdirp(pool, host, parentDir(target));
-    return attempt();
+  opts: { checkConflict?: boolean; expectedMtime?: number; expectedSize?: number } = {},
+): Promise<WriteFileResult> {
+  // Shell heredocs are not NUL-safe — reject rather than silently corrupt.
+  if (content.includes('\0')) {
+    throw new SshDiagError(
+      'INTERNAL',
+      'ssh_write does not support content containing NUL bytes (binary content) — use ssh_upload instead.',
+    );
   }
+  const target = requireAbsolute(path);
+  const byteLength = Buffer.byteLength(content, 'utf8');
+  const caps = await getRemoteCaps(pool, host);
+
+  const attempt = (): Promise<WriteFileResult | 'RETRY'> =>
+    pool
+      .run(host, buildWriteScript(target, byteLength, caps, opts), { input: content })
+      .then((run) => parseWriteResponse(run.stdout, target, byteLength));
+
+  let result = await attempt();
+  if (result === 'RETRY') {
+    await mkdirp(pool, host, parentDir(target));
+    result = await attempt();
+    if (result === 'RETRY') {
+      throw new SshDiagError('INTERNAL', `remote write failed: ${target}`);
+    }
+  }
+  return result;
 }
 
 /** Staging suffix for uploads; a dropped link leaves this, never a half target. */
