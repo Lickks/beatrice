@@ -1203,9 +1203,8 @@ class RpcRouter:
             return fsmod.list_agent_skills(
                 workspace_root,
                 agent=agent,
-                personal_root=Path(ctx.operator.personal_root),
-                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
                 scopes=scopes,
+                **self._personal_home_kwargs(ctx),
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e

@@ -1116,6 +1116,58 @@ def _agent_skill_layout(agent: str) -> tuple[str, bool]:
     return layout
 
 
+def _repair_claude_agents_skill_links(
+    claude_skills_dir: Path,
+    agents_skills_dir: Path,
+    *,
+    owner_uid: int | None,
+    owner_gid: int | None,
+) -> None:
+    """Best-effort, fire-and-forget: bridge any skill found on only one side
+    so both engines see it — without touching anything already there.
+
+    Mirrors upstream Cindy's own scan-time symlink repair (existing installs
+    can predate the cross-engine bridge, or an agent may have hand-written a
+    SKILL.md directly into one side without going through either install
+    RPC). Only ``.claude/skills`` needs this: Codex's isolation already
+    bridges straight into ``.agents/skills``, so content installed there is
+    Codex-visible with no repair; only the Claude side can be missing a link.
+    """
+
+    def _skill_names(skills_dir: Path) -> list[str]:
+        if not skills_dir.is_dir():
+            return []
+        try:
+            names = os.listdir(skills_dir)
+        except OSError:
+            return []
+        out: list[str] = []
+        for name in names:
+            if name.startswith("."):
+                continue
+            sub = skills_dir / name
+            if sub.is_dir() and any((sub / c).is_file() for c in ("SKILL.md", "skill.md")):
+                out.append(name)
+        return out
+
+    for name in _skill_names(claude_skills_dir):
+        _sync_skill_symlink(
+            claude_skills_dir / name,
+            agents_skills_dir / name,
+            overwrite=False,
+            owner_uid=owner_uid,
+            owner_gid=owner_gid,
+        )
+    for name in _skill_names(agents_skills_dir):
+        _sync_skill_symlink(
+            agents_skills_dir / name,
+            claude_skills_dir / name,
+            overwrite=False,
+            owner_uid=owner_uid,
+            owner_gid=owner_gid,
+        )
+
+
 def list_agent_skills(
     workspace_root: Path | None = None,
     *,
@@ -1123,6 +1175,8 @@ def list_agent_skills(
     personal_root: Path | None = None,
     home_dir: Path | None = None,
     scopes: list[str] | tuple[str, ...] | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
 ) -> dict[str, Any]:
     """
     List one engine's skills/commands for an AWB operator.
@@ -1134,6 +1188,11 @@ def list_agent_skills(
     Optional project scope (workspace)::
 
         <workspace>/<engine dir>/skills  +  <workspace>/.agents/skills
+
+    A Claude-code call also repairs any skill missing its cross-engine
+    symlink before scanning (``owner_uid``/``owner_gid`` are for that write;
+    harmless to omit for a read-only caller, repair then just no-ops on
+    ``OSError``). See ``_repair_claude_agents_skill_links``.
 
     ``agent`` 决定引擎目录与要不要扫 slash 命令，见 ``_AGENT_SKILL_LAYOUT``。
 
@@ -1156,6 +1215,13 @@ def list_agent_skills(
 
     if "user" in wanted and home is not None:
         engine_home = home / engine_dir
+        if engine_dir == ".claude":
+            _repair_claude_agents_skill_links(
+                engine_home / "skills",
+                home / ".agents" / "skills",
+                owner_uid=owner_uid,
+                owner_gid=owner_gid,
+            )
         # Personal skills: scan both the engine layout and the shared agents layout.
         if with_commands:
             discovered.extend(_scan_command_files(engine_home / "commands", "user"))
@@ -1165,6 +1231,13 @@ def list_agent_skills(
     if "project" in wanted and workspace_root is not None:
         root = Path(workspace_root).resolve()
         engine_ws = root / engine_dir
+        if engine_dir == ".claude":
+            _repair_claude_agents_skill_links(
+                engine_ws / "skills",
+                root / ".agents" / "skills",
+                owner_uid=owner_uid,
+                owner_gid=owner_gid,
+            )
         if with_commands:
             discovered.extend(_scan_command_files(engine_ws / "commands", "project"))
         discovered.extend(_scan_skill_dirs(engine_ws / "skills", "project"))
@@ -1723,16 +1796,22 @@ def _manifest_summary(manifest: dict[str, Any], plugin_root: Path | None = None)
     Codex has no static tool declaration, its tools come from .mcp.json and
     aren't enumerable without connecting to the server) plus hook event names.
 
-    Hooks can be declared in more than one place and neither engine agrees on
-    the shape: Claude's default ``hooks/hooks.json`` wraps events under a
-    top-level ``"hooks"`` key (``{"hooks": {"PreToolUse": [...]}}``); Codex's
-    default ``hooks/hooks.json`` has no wrapper, event names sit at the root
-    (``{"PreToolUse": [...]}``); either engine's ``plugin.json`` can also
-    inline a flat hooks dict directly. ``_collect_hook_names`` below handles
-    all three: it unwraps a ``"hooks"`` key when present, otherwise reads the
-    dict as-is — so passing either shape in produces the same event names.
-    A plugin.json ``"hooks"`` value that is a path string (manifest override)
-    is intentionally not followed here; only the default file + inline dict.
+    Hooks declaration has three shapes in the wild, confirmed against a real
+    installed plugin (ponytail) rather than guessed:
+      1. Inline dict directly under manifest["hooks"].
+      2. Manifest override — manifest["hooks"] is a ``./``-relative path
+         string (or a list mixing path strings and inline dicts) naming the
+         actual hooks file; this replaces the default file entirely, it does
+         not merge with it. ponytail's own plugin.json uses exactly this:
+         ``"hooks": "./hooks/claude-codex-hooks.json"``.
+      3. No "hooks" key at all → fall back to the default file, which both
+         engines auto-discover at ``hooks/hooks.json`` under the plugin root.
+
+    Whatever dict is finally loaded may itself be wrapped (Claude: top-level
+    ``"hooks"`` key, e.g. ``{"hooks": {"PreToolUse": [...]}}``) or flat
+    (Codex: event names at the root, e.g. ``{"PreToolUse": [...]}}``).
+    ``_collect_from_dict`` unwraps a ``"hooks"`` key when present, otherwise
+    reads the dict as-is, so either shape yields the same event names.
     """
     tools: list[str] = []
     raw_tools = manifest.get("tools")
@@ -1744,18 +1823,38 @@ def _manifest_summary(manifest: dict[str, Any], plugin_root: Path | None = None)
 
     hooks: list[str] = []
 
-    def _collect_hook_names(raw: Any) -> None:
-        if not isinstance(raw, dict):
-            return
+    def _collect_from_dict(raw: dict[str, Any]) -> None:
         events = raw.get("hooks") if isinstance(raw.get("hooks"), dict) else raw
         for event in events:
             name = str(event).strip()
             if name and name not in hooks:
                 hooks.append(name)
 
-    _collect_hook_names(manifest.get("hooks"))
-    if plugin_root is not None:
-        _collect_hook_names(_load_json_object(plugin_root / "hooks" / "hooks.json"))
+    def _collect_hooks_value(value: Any) -> None:
+        if isinstance(value, dict):
+            _collect_from_dict(value)
+        elif isinstance(value, list):
+            for item in value:
+                _collect_hooks_value(item)
+        elif isinstance(value, str) and plugin_root is not None:
+            rel = value[2:] if value.startswith("./") else value
+            try:
+                root = plugin_root.resolve()
+                target = (root / rel).resolve()
+                target.relative_to(root)
+            except (OSError, ValueError):
+                return
+            data = _load_json_object(target)
+            if isinstance(data, dict):
+                _collect_from_dict(data)
+
+    raw_hooks = manifest.get("hooks")
+    if raw_hooks is not None:
+        _collect_hooks_value(raw_hooks)
+    elif plugin_root is not None:
+        default = _load_json_object(plugin_root / "hooks" / "hooks.json")
+        if isinstance(default, dict):
+            _collect_from_dict(default)
 
     return {"tools": sorted(tools), "hooks": sorted(hooks)}
 

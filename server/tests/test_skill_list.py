@@ -358,6 +358,69 @@ def test_install_claude_skill_project_scope_links_into_agents_dir(tmp_path: Path
     assert any(s["name"] == "proj-text" for s in res["skills"])
 
 
+def test_list_agent_skills_repairs_preexisting_claude_only_skill(tmp_path: Path) -> None:
+    """存量 skill(方向翻转之前装的,或 agent 直接手写的)只有 .claude/skills 真身,
+    .agents/skills 什么都没有——列 claude-code 一次就该自动补上链接,不用重装。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    _write_skill(home, "domain-modeling", "Pre-existing, claude-only")
+
+    listed = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
+    assert any(s["name"] == "domain-modeling" for s in listed["skills"])
+
+    link = home / ".agents" / "skills" / "domain-modeling"
+    assert link.is_symlink()
+    assert (link / "SKILL.md").is_file()
+
+    # Codex 侧现在也看得到了,不用它自己再列一次触发修复。
+    codex_listed = list_agent_skills(None, agent="codex", personal_root=personal, home_dir=home)
+    assert any(s["name"] == "domain-modeling" for s in codex_listed["skills"])
+
+
+def test_list_agent_skills_repairs_preexisting_agents_only_skill(tmp_path: Path) -> None:
+    """反过来:真身只在 .agents/skills(比如上游本地流程装的),.claude/skills 那边
+    补个链接。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    real = home / ".agents" / "skills" / "shared-first"
+    real.mkdir(parents=True)
+    (real / "SKILL.md").write_text(
+        "---\nname: shared-first\ndescription: Agents-only real\n---\n\nx\n", encoding="utf-8"
+    )
+
+    list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
+
+    link = home / ".claude" / "skills" / "shared-first"
+    assert link.is_symlink()
+    assert (link / "SKILL.md").is_file()
+
+
+def test_list_agent_skills_repair_never_clobbers_a_real_name_collision(tmp_path: Path) -> None:
+    """两边同名但内容其实不同(不是一次跨引擎安装的产物)——repair 绝不覆盖已有的
+    真实内容,两边原样保留。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    _write_skill(home, "collide", "Claude-side content")
+    agents_dir = home / ".agents" / "skills" / "collide"
+    agents_dir.mkdir(parents=True)
+    (agents_dir / "SKILL.md").write_text(
+        "---\nname: collide\ndescription: Unrelated agents-side content\n---\n\ny\n",
+        encoding="utf-8",
+    )
+
+    list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
+
+    claude_side = home / ".claude" / "skills" / "collide"
+    agents_side = home / ".agents" / "skills" / "collide"
+    assert not claude_side.is_symlink()
+    assert not agents_side.is_symlink()
+    assert "Claude-side content" in (claude_side / "SKILL.md").read_text(encoding="utf-8")
+    assert "Unrelated agents-side content" in (agents_side / "SKILL.md").read_text(encoding="utf-8")
+
+
 def test_ensure_claude_skill_dirs(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
@@ -647,6 +710,54 @@ def test_plugin_list_manifest_summary_reads_hooks_hooks_json(tmp_path: Path) -> 
     assert item["manifest_summary"]["hooks"] == ["PostToolUse"]
 
 
+def test_plugin_list_manifest_summary_follows_hooks_path_override(tmp_path: Path) -> None:
+    """真实装在 lab 里的 ponytail 插件用的就是这种写法——plugin.json 的 "hooks"
+    不是字典,是指向自定义文件名的相对路径字符串,覆盖默认的 hooks/hooks.json,
+    不是跟它合并。manifest_summary 要跟着这个路径读,而不是只认默认文件名。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    plugin = home / ".claude" / "plugins" / "ponytail"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps(
+            {
+                "name": "ponytail",
+                "description": "Lazy senior dev mode",
+                "hooks": "./hooks/claude-codex-hooks.json",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (plugin / "hooks").mkdir(parents=True)
+    (plugin / "hooks" / "claude-codex-hooks.json").write_text(
+        json.dumps({"hooks": {"SessionStart": [], "UserPromptSubmit": []}}),
+        encoding="utf-8",
+    )
+    # 默认文件名如果也存在,不应该被读到——override 是替换,不是合并。
+    (plugin / "hooks" / "hooks.json").write_text(
+        json.dumps({"hooks": {"Stop": []}}), encoding="utf-8"
+    )
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    item = listed["plugins"][0]
+    assert item["manifest_summary"]["hooks"] == ["SessionStart", "UserPromptSubmit"]
+
+
+def test_plugin_list_manifest_summary_hooks_override_rejects_path_escape(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    plugin = home / ".claude" / "plugins" / "sneaky"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "sneaky", "description": "d", "hooks": "../../../etc/passwd"}),
+        encoding="utf-8",
+    )
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    item = listed["plugins"][0]
+    assert item["manifest_summary"]["hooks"] == []
+
+
 def test_plugin_set_enabled_toggles_settings(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
@@ -865,6 +976,33 @@ def test_codex_plugin_manifest_summary_reads_hooks_json(tmp_path: Path) -> None:
     plugin = listed["plugins"][0]
     assert plugin["manifest_summary"]["hooks"] == ["PostToolUse", "PreToolUse"]
     assert plugin["manifest_summary"]["tools"] == []
+
+
+def test_codex_plugin_manifest_summary_follows_hooks_path_override(tmp_path: Path) -> None:
+    """真实装在 lab 里的 ponytail 插件,Codex 侧 plugin.json 也是同一种覆写写法
+    (跟 Claude 侧共用同一份 hooks 文件):"hooks": "./hooks/claude-codex-hooks.json"。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes(
+        {
+            "ponytail/.codex-plugin/plugin.json": json.dumps(
+                {
+                    "name": "ponytail",
+                    "description": "Lazy senior dev mode",
+                    "hooks": "./hooks/claude-codex-hooks.json",
+                }
+            ),
+            "ponytail/hooks/claude-codex-hooks.json": json.dumps(
+                {"hooks": {"SessionStart": [], "SubagentStart": []}}
+            ),
+        }
+    )
+    install_codex_plugin_package(archive=blob, personal_root=personal, home_dir=home)
+
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    plugin = listed["plugins"][0]
+    assert plugin["manifest_summary"]["hooks"] == ["SessionStart", "SubagentStart"]
 
 
 def test_codex_plugin_without_config_entry_is_not_enabled(tmp_path: Path) -> None:
