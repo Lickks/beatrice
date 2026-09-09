@@ -157,6 +157,25 @@ describe('SshPool', () => {
     pool.closeAll();
   });
 
+  it('keeps an execStream channel open until kill, and evict kills it', async () => {
+    const { pool, clients } = makePool();
+    await pool.withClient(HOST, async () => 'warm');
+
+    const handle = await pool.execStream(HOST, 'node file-service.mjs');
+    expect(clients[0].execCalls).toBe(1);
+    expect(clients[0].lastStream?.closed).toBe(false);
+
+    handle.write('{"id":1,"method":"handshake"}\n');
+    handle.kill();
+    expect(clients[0].lastStream?.closed).toBe(true);
+
+    const handle2 = await pool.execStream(HOST, 'node file-service.mjs');
+    expect(handle2).toBeTruthy();
+    pool.release(HOST.id);
+    expect(clients[0].lastStream?.closed).toBe(true);
+    pool.closeAll();
+  });
+
   it('times out a command that never finishes, instead of hanging forever', async () => {
     const { pool, clients } = makePool();
 

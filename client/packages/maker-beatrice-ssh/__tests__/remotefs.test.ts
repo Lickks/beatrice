@@ -704,7 +704,14 @@ describe('writeFile', () => {
 
     const result = await writeFile(pool, HOST, '/srv/app/new.txt', 'hello');
 
-    expect(result).toEqual({ conflict: false, path: '/srv/app/new.txt', bytes: 5, size: 42, mtime: 12345 });
+    expect(result).toEqual({
+      conflict: false,
+      path: '/srv/app/new.txt',
+      bytes: 5,
+      size: 42,
+      mtime: 12345,
+      transport: 'shell',
+    });
     // priming + probe + exactly one write command — the whole point of this
     // rewrite (the old shape cost five-plus SFTP round trips).
     expect(stream.writes).toHaveLength(3);
@@ -720,7 +727,12 @@ describe('writeFile', () => {
 
     const result = await writeFile(pool, HOST, '/srv/app/existing.txt', 'new content', { checkConflict: true });
 
-    expect(result).toEqual({ conflict: true, reason: 'exists-unseen', current: { size: 100, mtime: 500 } });
+    expect(result).toEqual({
+      conflict: true,
+      reason: 'exists-unseen',
+      current: { size: 100, mtime: 500 },
+      transport: 'shell',
+    });
     // Nothing beyond the one combined check+write command was sent — no
     // separate `head -c ... > tmp` round trip after the conflict was found.
     expect(stream.writes).toHaveLength(3);
@@ -759,7 +771,14 @@ describe('writeFile', () => {
       expectedSize: 100,
     });
 
-    expect(result).toEqual({ conflict: false, path: '/srv/app/existing.txt', bytes: 8, size: 11, mtime: 700 });
+    expect(result).toEqual({
+      conflict: false,
+      path: '/srv/app/existing.txt',
+      bytes: 8,
+      size: 11,
+      mtime: 700,
+      transport: 'shell',
+    });
     expect(stream.writes[2]).toContain('cur_size" != "100"');
     expect(stream.writes[2]).toContain('cur_mtime" != "500"');
     pool.closeAll();
@@ -776,7 +795,12 @@ describe('writeFile', () => {
       expectedSize: 100,
     });
 
-    expect(result).toEqual({ conflict: true, reason: 'changed', current: { size: 999, mtime: 111 } });
+    expect(result).toEqual({
+      conflict: true,
+      reason: 'changed',
+      current: { size: 999, mtime: 111 },
+      transport: 'shell',
+    });
     expect(stream.writes).toHaveLength(3);
     pool.closeAll();
   });
@@ -794,7 +818,14 @@ describe('writeFile', () => {
       expectedSize: 100,
     });
 
-    expect(result).toEqual({ conflict: false, path: '/srv/app/brand-new.txt', bytes: 8, size: 8, mtime: 900 });
+    expect(result).toEqual({
+      conflict: false,
+      path: '/srv/app/brand-new.txt',
+      bytes: 8,
+      size: 8,
+      mtime: 900,
+      transport: 'shell',
+    });
     // Structurally guarded: the whole conflict apparatus sits inside
     // `if [ -e "$f" ]; then … fi`, strictly before the unconditional write
     // line, so a real shell skips it entirely when the file is new.
@@ -869,7 +900,14 @@ describe('writeFile', () => {
 
     const result = await writeFile(pool, HOST, '/srv/app/new/dir/f.txt', 'content');
 
-    expect(result).toEqual({ conflict: false, path: '/srv/app/new/dir/f.txt', bytes: 7, size: 7, mtime: 2000 });
+    expect(result).toEqual({
+      conflict: false,
+      path: '/srv/app/new/dir/f.txt',
+      bytes: 7,
+      size: 7,
+      mtime: 2000,
+      transport: 'shell',
+    });
     expect(execCommands).toHaveLength(1);
     expect(execCommands[0]).toContain('mkdir -p');
     expect(execCommands[0]).toContain("'/srv/app/new/dir'");

@@ -44,4 +44,21 @@ await esbuild.build({
   plugins: [normalizeEolPlugin],
 });
 
+// Remote file-service daemon: uploaded to ~/.beatrice-fs/<version>/file-service.mjs
+// and exec'd on a long-lived SSH channel. ESM so import.meta.url works; no ssh2.
+await esbuild.build({
+  entryPoints: ['src/fileservice/daemon.ts'],
+  bundle: true,
+  platform: 'node',
+  target: 'node20',
+  format: 'esm',
+  outfile: 'dist/file-service.mjs',
+  banner: { js: '' },
+  legalComments: 'none',
+  minify: false,
+  sourcemap: false,
+  plugins: [normalizeEolPlugin],
+});
+
 console.log('built dist/beatrice-ssh.cjs');
+console.log('built dist/file-service.mjs');

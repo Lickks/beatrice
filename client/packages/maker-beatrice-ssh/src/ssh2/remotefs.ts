@@ -18,11 +18,13 @@
 
 import type { SFTPWrapper, Stats } from 'ssh2';
 
-import { SshDiagError, runExec } from './connect.js';
-import { getRemoteCaps, statSizeMtimeCmd, type RemoteCaps } from './remote-caps.js';
+import type { FsRpcMethods } from '../fileservice/protocol.js';
+import { getFileServiceClient, isFileserviceEnabled, markRpcDead } from '../fileservice/lifecycle.js';
 import { shellQuote } from '../target.js';
-import type { SshPool } from './pool.js';
 import type { HostEntry } from '../hoststore.js';
+import { SshDiagError } from './connect.js';
+import { getRemoteCaps, statSizeMtimeCmd, type RemoteCaps } from './remote-caps.js';
+import type { SshPool } from './pool.js';
 
 /** Same ignore set as the AWB workspace scanner, so both trees look alike. */
 export const TREE_IGNORE_DIRS = [
@@ -53,6 +55,7 @@ export const READ_MAX_BYTES = 2 * 1024 * 1024;
 /** Per-chunk cap for binary reads; base64 inflates ~1.37×, still one NDJSON line. */
 export const CHUNK_MAX_BYTES = 1024 * 1024;
 
+export type RemoteFsTransport = 'rpc' | 'shell' | 'sftp';
 export type RemoteEntryType = 'file' | 'dir' | 'link';
 
 export interface RemoteEntry {
@@ -125,13 +128,58 @@ async function resolveRemotePath(pool: SshPool, host: HostEntry, path: string): 
   return joinRemoteHome(home, path);
 }
 
-/** One `readdir`; entry attributes come along for free, so no per-entry stat. */
-export async function listDir(
+/** RPC errors that mean the daemon is gone — fall back. Business errors rethrow. */
+const RPC_DISCONNECT_CODES = new Set(['CHANNEL_CLOSED', 'CHANNEL_ERROR', 'TIMEOUT', 'SCHEMA_MISMATCH']);
+
+function rpcErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const code = (err as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+function isRpcDisconnect(err: unknown, client?: { isDead?: boolean } | null): boolean {
+  if (client?.isDead) return true;
+  const code = rpcErrorCode(err);
+  return !!code && RPC_DISCONNECT_CODES.has(code);
+}
+
+async function tryRpcRequest<M extends keyof FsRpcMethods, T>(
   pool: SshPool,
   host: HostEntry,
-  path: string,
+  method: M,
+  params: FsRpcMethods[M]['params'],
+  map: (raw: FsRpcMethods[M]['result']) => T,
+): Promise<T | null> {
+  if (!isFileserviceEnabled()) return null;
+  let client: Awaited<ReturnType<typeof getFileServiceClient>>;
+  try {
+    client = await getFileServiceClient(pool, host);
+  } catch {
+    return null;
+  }
+  if (!client) return null;
+  try {
+    const raw = await client.request(method, params);
+    if (client.isDead) {
+      markRpcDead(host.id);
+      return null;
+    }
+    return map(raw);
+  } catch (err) {
+    if (isRpcDisconnect(err, client)) {
+      markRpcDead(host.id);
+      return null;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    throw err instanceof SshDiagError ? err : new SshDiagError('INTERNAL', message);
+  }
+}
+
+async function listDirViaSftp(
+  pool: SshPool,
+  host: HostEntry,
+  dir: string,
 ): Promise<{ path: string; entries: RemoteEntry[] }> {
-  const dir = await resolveRemotePath(pool, host, path);
   const entries = await pool.withSftp(host, async (sftp: SFTPWrapper) => {
     const raw = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) =>
       sftp.readdir(dir, cb as never),
@@ -145,6 +193,28 @@ export async function listDir(
   });
   entries.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   return { path: dir, entries };
+}
+
+/** One `readdir`; entry attributes come along for free, so no per-entry stat. */
+export async function listDir(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+): Promise<{ path: string; entries: RemoteEntry[]; transport: RemoteFsTransport }> {
+  const dir = await resolveRemotePath(pool, host, path);
+  const rpc = await tryRpcRequest(pool, host, 'listDir', { path: dir }, (raw) => {
+    const entries = [...(raw.entries ?? [])].sort((a, b) =>
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+    );
+    return {
+      path: raw.path || dir,
+      entries,
+      transport: 'rpc' as const,
+    };
+  });
+  if (rpc) return rpc;
+  const result = await listDirViaSftp(pool, host, dir);
+  return { ...result, transport: 'sftp' };
 }
 
 /** Marks the boundary between the directory and file sections of the walk. */
@@ -239,12 +309,11 @@ export async function tree(
   return { path: dir, items, truncated: items.length >= cap || run.truncated };
 }
 
-export async function stat(
+async function statViaSftp(
   pool: SshPool,
   host: HostEntry,
-  path: string,
+  target: string,
 ): Promise<{ path: string; type: RemoteEntryType; size: number; mtime: number }> {
-  const target = await resolveRemotePath(pool, host, path);
   return pool.withSftp(host, async (sftp) => {
     const st = await sftpCall<Stats>((cb) => sftp.lstat(target, cb as never));
     return {
@@ -254,6 +323,24 @@ export async function stat(
       mtime: Math.floor(Number(st.mtime ?? 0)),
     };
   });
+}
+
+export async function stat(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+): Promise<{ path: string; type: RemoteEntryType; size: number; mtime: number; transport: RemoteFsTransport }> {
+  const target = await resolveRemotePath(pool, host, path);
+  const rpc = await tryRpcRequest(pool, host, 'stat', { path: target }, (raw) => ({
+    path: raw.path || target,
+    type: raw.type,
+    size: Number(raw.size ?? 0),
+    mtime: Math.floor(Number(raw.mtime ?? 0)),
+    transport: 'rpc' as const,
+  }));
+  if (rpc) return rpc;
+  const result = await statViaSftp(pool, host, target);
+  return { ...result, transport: 'sftp' };
 }
 
 /**
@@ -282,12 +369,7 @@ const SHELL_READ_SAFE_BYTES = 350 * 1024;
  * offsets. The byte cap still applies first — it is what keeps a runaway file
  * from being pulled in before there is anything to slice.
  */
-export async function readFile(
-  pool: SshPool,
-  host: HostEntry,
-  path: string,
-  opts: { maxBytes?: number; offset?: number; limit?: number } = {},
-): Promise<{
+type ReadFileResult = {
   path: string;
   content: string;
   size: number;
@@ -296,7 +378,29 @@ export async function readFile(
   /** 1-based line the returned content starts at, when sliced. */
   startLine?: number;
   totalLines?: number;
-}> {
+  transport: RemoteFsTransport;
+};
+
+function mapReadFileResult(target: string, raw: FsRpcMethods['readFile']['result']): ReadFileResult {
+  const result: ReadFileResult = {
+    path: raw.path || target,
+    content: raw.content,
+    size: Number(raw.size ?? 0),
+    mtime: Math.floor(Number(raw.mtime ?? 0)),
+    truncated: Boolean(raw.truncated),
+    transport: 'rpc',
+  };
+  if (raw.startLine !== undefined) result.startLine = Number(raw.startLine);
+  if (raw.totalLines !== undefined) result.totalLines = Number(raw.totalLines);
+  return result;
+}
+
+async function readFileViaShell(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  opts: { maxBytes?: number; offset?: number; limit?: number } = {},
+): Promise<Omit<ReadFileResult, 'transport'>> {
   const target = requireAbsolute(path);
   const maxBytes = Math.min(Math.max(1, opts.maxBytes ?? READ_MAX_BYTES), READ_MAX_BYTES);
   const sliced = opts.offset !== undefined || opts.limit !== undefined;
@@ -389,6 +493,30 @@ fi`;
   };
 }
 
+export async function readFile(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  opts: { maxBytes?: number; offset?: number; limit?: number } = {},
+): Promise<ReadFileResult> {
+  const target = requireAbsolute(path);
+  const rpc = await tryRpcRequest(
+    pool,
+    host,
+    'readFile',
+    {
+      path: target,
+      ...(opts.maxBytes !== undefined ? { maxBytes: opts.maxBytes } : {}),
+      ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
+      ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+    },
+    (raw) => mapReadFileResult(target, raw),
+  );
+  if (rpc) return rpc;
+  const result = await readFileViaShell(pool, host, target, opts);
+  return { ...result, transport: 'shell' };
+}
+
 /**
  * Read `[offset, offset+length)` as raw bytes.
  *
@@ -403,7 +531,7 @@ export async function readFileChunk(
   path: string,
   offset: number,
   length: number,
-): Promise<{ path: string; data: Buffer; eof: boolean; size: number; mtime: number }> {
+): Promise<{ path: string; data: Buffer; eof: boolean; size: number; mtime: number; transport: 'sftp' }> {
   const target = await resolveRemotePath(pool, host, path);
   const start = Math.max(0, Math.floor(Number(offset) || 0));
   const want = Math.min(Math.max(0, Math.floor(Number(length) || 0)), CHUNK_MAX_BYTES);
@@ -437,6 +565,7 @@ export async function readFileChunk(
       eof: start + filled >= size,
       size,
       mtime,
+      transport: 'sftp' as const,
     };
   });
 }
@@ -448,8 +577,8 @@ export interface WriteConflict {
 }
 
 export type WriteFileResult =
-  | { conflict: false; path: string; bytes: number; mtime: number; size: number }
-  | ({ conflict: true } & WriteConflict);
+  | { conflict: false; path: string; bytes: number; mtime: number; size: number; transport: RemoteFsTransport }
+  | ({ conflict: true; transport: RemoteFsTransport } & WriteConflict);
 
 /**
  * Build the one-command write script: an optional server-side conflict check
@@ -523,8 +652,35 @@ function buildWriteScript(
   return lines.join('\n');
 }
 
+type WriteFileBody =
+  | { conflict: false; path: string; bytes: number; mtime: number; size: number }
+  | ({ conflict: true } & WriteConflict);
+
+function mapWriteFileResult(
+  target: string,
+  byteLength: number,
+  raw: FsRpcMethods['writeFile']['result'],
+): WriteFileResult {
+  if (raw.conflict) {
+    return {
+      conflict: true,
+      reason: raw.reason,
+      current: { size: Number(raw.current.size ?? 0), mtime: Math.floor(Number(raw.current.mtime ?? 0)) },
+      transport: 'rpc',
+    };
+  }
+  return {
+    conflict: false,
+    path: raw.path || target,
+    bytes: Number(raw.bytes ?? byteLength),
+    mtime: Math.floor(Number(raw.mtime ?? 0)),
+    size: Number(raw.size ?? byteLength),
+    transport: 'rpc',
+  };
+}
+
 /** Parsed result, or the sentinel telling the caller to `mkdirp` and retry once. */
-function parseWriteResponse(stdout: string, target: string, byteLength: number): WriteFileResult | 'RETRY' {
+function parseWriteResponse(stdout: string, target: string, byteLength: number): WriteFileBody | 'RETRY' {
   const line = stdout.trim();
   const ok = /^OK (\d+) (-?\d+)$/.exec(line);
   if (ok) {
@@ -579,25 +735,18 @@ function parseWriteResponse(stdout: string, target: string, byteLength: number):
  * is the accepted extra round trip in that case, then the whole script is
  * retried once — matching `writeFileChunk` below.
  */
-export async function writeFile(
+async function writeFileViaShell(
   pool: SshPool,
   host: HostEntry,
   path: string,
   content: string,
   opts: { checkConflict?: boolean; expectedMtime?: number; expectedSize?: number } = {},
 ): Promise<WriteFileResult> {
-  // Shell heredocs are not NUL-safe — reject rather than silently corrupt.
-  if (content.includes('\0')) {
-    throw new SshDiagError(
-      'INTERNAL',
-      'ssh_write does not support content containing NUL bytes (binary content) — use ssh_upload instead.',
-    );
-  }
   const target = requireAbsolute(path);
   const byteLength = Buffer.byteLength(content, 'utf8');
   const caps = await getRemoteCaps(pool, host);
 
-  const attempt = (): Promise<WriteFileResult | 'RETRY'> =>
+  const attempt = (): Promise<WriteFileBody | 'RETRY'> =>
     pool
       .run(host, buildWriteScript(target, byteLength, caps, opts), { input: content })
       .then((run) => parseWriteResponse(run.stdout, target, byteLength));
@@ -610,7 +759,40 @@ export async function writeFile(
       throw new SshDiagError('INTERNAL', `remote write failed: ${target}`);
     }
   }
-  return result;
+  return { ...result, transport: 'shell' };
+}
+
+export async function writeFile(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  content: string,
+  opts: { checkConflict?: boolean; expectedMtime?: number; expectedSize?: number } = {},
+): Promise<WriteFileResult> {
+  // Shell heredocs are not NUL-safe — reject rather than silently corrupt.
+  // Refuse locally for both RPC and shell so a binary payload never hits the wire.
+  if (content.includes('\0')) {
+    throw new SshDiagError(
+      'INTERNAL',
+      'ssh_write does not support content containing NUL bytes (binary content) — use ssh_upload instead.',
+    );
+  }
+  const target = requireAbsolute(path);
+  const rpc = await tryRpcRequest(
+    pool,
+    host,
+    'writeFile',
+    {
+      path: target,
+      content,
+      ...(opts.checkConflict !== undefined ? { checkConflict: opts.checkConflict } : {}),
+      ...(opts.expectedMtime !== undefined ? { expectedMtime: opts.expectedMtime } : {}),
+      ...(opts.expectedSize !== undefined ? { expectedSize: opts.expectedSize } : {}),
+    },
+    (raw) => mapWriteFileResult(target, Buffer.byteLength(content, 'utf8'), raw),
+  );
+  if (rpc) return rpc;
+  return writeFileViaShell(pool, host, target, content, opts);
 }
 
 /** Staging suffix for uploads; a dropped link leaves this, never a half target. */
@@ -708,18 +890,31 @@ const CONTEXT_MAX = 20;
  * the files-only / count modes, finding one thing costs a search plus a read
  * plus often a second search — three round trips where one would do.
  */
-export async function grep(
+type GrepResult = {
+  matches: string[];
+  truncated: boolean;
+  tool: 'rg' | 'grep';
+  outputMode: GrepOutputMode;
+  transport: RemoteFsTransport;
+};
+
+function mapGrepResult(raw: FsRpcMethods['grep']['result'], fallbackMode: GrepOutputMode): GrepResult {
+  return {
+    matches: raw.matches ?? [],
+    truncated: Boolean(raw.truncated),
+    tool: raw.tool === 'rg' ? 'rg' : 'grep',
+    outputMode: raw.outputMode ?? fallbackMode,
+    transport: 'rpc',
+  };
+}
+
+async function grepViaShell(
   pool: SshPool,
   host: HostEntry,
   dir: string,
   pattern: string,
   opts: GrepOptions = {},
-): Promise<{
-  matches: string[];
-  truncated: boolean;
-  tool: 'rg' | 'grep';
-  outputMode: GrepOutputMode;
-}> {
+): Promise<Omit<GrepResult, 'transport'>> {
   const root = requireAbsolute(dir);
   const max = Math.max(1, Math.min(opts.maxMatches ?? 200, 2000));
   const mode: GrepOutputMode = opts.outputMode ?? 'content';
@@ -766,4 +961,35 @@ export async function grep(
   const tool = lines[0]?.trim() === 'RG' ? 'rg' : 'grep';
   const matches = lines.slice(1).filter((l) => l.trim().length > 0);
   return { matches, truncated: matches.length >= max || run.truncated, tool, outputMode: mode };
+}
+
+export async function grep(
+  pool: SshPool,
+  host: HostEntry,
+  dir: string,
+  pattern: string,
+  opts: GrepOptions = {},
+): Promise<GrepResult> {
+  const root = requireAbsolute(dir);
+  const mode: GrepOutputMode = opts.outputMode ?? 'content';
+  const rpc = await tryRpcRequest(
+    pool,
+    host,
+    'grep',
+    {
+      path: root,
+      pattern,
+      maxMatches: opts.maxMatches,
+      outputMode: opts.outputMode,
+      before: opts.before,
+      after: opts.after,
+      caseInsensitive: opts.caseInsensitive,
+      fixedStrings: opts.fixedStrings,
+      glob: opts.glob,
+    },
+    (raw) => mapGrepResult(raw, mode),
+  );
+  if (rpc) return rpc;
+  const result = await grepViaShell(pool, host, root, pattern, opts);
+  return { ...result, transport: 'shell' };
 }

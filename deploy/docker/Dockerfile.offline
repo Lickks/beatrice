@@ -38,10 +38,12 @@ COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
 COPY server/execution-node/cli /opt/awb/control
 COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
 COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
+COPY client/packages/maker-beatrice-ssh/dist/file-service.mjs /opt/awb/cc-mgr/file-service.mjs
 COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
 RUN node /opt/awb/cc-mgr/cc-mgr.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-ssh.cjs --version \
+    && node /opt/awb/cc-mgr/file-service.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-helper.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs --version \
     && chown -R awb:awb /opt/awb/cc-mgr

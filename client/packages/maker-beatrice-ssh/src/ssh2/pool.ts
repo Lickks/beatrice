@@ -26,7 +26,14 @@ import type { Client, SFTPWrapper } from 'ssh2';
 
 import type { HostEntry } from '../hoststore.js';
 import { CommandShell } from './command-shell.js';
-import { SshDiagError, openClient, runExec, type SshExecResult } from './connect.js';
+import {
+  SshDiagError,
+  openClient,
+  openExecStream,
+  runExec,
+  type ExecStreamHandle,
+  type SshExecResult,
+} from './connect.js';
 
 /** Close a connection after this long with no in-flight operations. */
 export const DEFAULT_IDLE_MS = 5 * 60_000;
@@ -39,6 +46,8 @@ interface PoolEntry {
   sftpPending: Promise<SFTPWrapper> | null;
   /** Long-lived shell for `run`, opened on first use. */
   shell: CommandShell | null;
+  /** Live exec-stream channels (file-service daemon). Evict kills them. */
+  execStreams: Set<ExecStreamHandle>;
   /** Operations currently running on this connection. */
   inFlight: number;
   lastUsed: number;
@@ -145,6 +154,14 @@ export class SshPool {
     this.entries.delete(key);
     entry.shell?.close();
     entry.shell = null;
+    for (const handle of entry.execStreams) {
+      try {
+        handle.kill();
+      } catch {
+        /* already gone */
+      }
+    }
+    entry.execStreams.clear();
     try {
       entry.client.end();
     } catch {
@@ -166,6 +183,7 @@ export class SshPool {
       sftp: null,
       sftpPending: null,
       shell: null,
+      execStreams: new Set(),
       inFlight: 0,
       lastUsed: this.opts.now(),
       dead: false,
@@ -337,7 +355,7 @@ export class SshPool {
   async exec(
     host: HostEntry,
     command: string,
-    opts: { input?: string; maxOutputBytes?: number; timeoutMs?: number; secret?: string } = {},
+    opts: { input?: string | Buffer; maxOutputBytes?: number; timeoutMs?: number; secret?: string } = {},
   ): Promise<SshExecResult> {
     // Real clock: `now` is injectable for the reaper's tests, and a frozen
     // clock here would turn a saturated host into an infinite loop.
@@ -360,6 +378,48 @@ export class SshPool {
         // Sharing one connection means sharing its channel budget. Queue for a
         // slot rather than failing: before pooling, each command brought its
         // own connection and this ceiling did not exist.
+        if (!isChannelExhausted(err)) throw err;
+        if (Date.now() >= waitUntil) {
+          throw new SshDiagError(
+            'SSH_CONNECT_FAILED',
+            `no free SSH channel on ${host.id} after ${waitBudgetMs}ms — too many commands running at once (sshd MaxSessions). Run fewer in parallel, or background the long ones.`,
+          );
+        }
+        await sleep(CHANNEL_RETRY_MS);
+      }
+    }
+  }
+
+  /**
+   * Open a long-lived exec channel on this host (stdin stays open).
+   *
+   * Used by the remote file-service daemon: one NDJSON RPC channel, killed when
+   * the pool evicts the connection or the caller calls `handle.kill()`. Counts
+   * as in-flight so the idle reaper will not drop the connection under it.
+   */
+  async execStream(
+    host: HostEntry,
+    command: string,
+    opts: { secret?: string; timeoutMs?: number } = {},
+  ): Promise<ExecStreamHandle> {
+    const waitBudgetMs = Math.min(opts.timeoutMs ?? CHANNEL_WAIT_BUDGET_MS, CHANNEL_WAIT_BUDGET_MS);
+    const waitUntil = Date.now() + waitBudgetMs;
+    for (;;) {
+      try {
+        const entry = await this.acquire(host, opts.secret);
+        const handle = await openExecStream(entry.client, command);
+        entry.execStreams.add(handle);
+        entry.inFlight += 1;
+        const release = (): void => {
+          if (entry.execStreams.delete(handle)) {
+            entry.inFlight -= 1;
+            entry.lastUsed = this.opts.now();
+          }
+        };
+        handle.onClose(release);
+        handle.onError(release);
+        return handle;
+      } catch (err) {
         if (!isChannelExhausted(err)) throw err;
         if (Date.now() >= waitUntil) {
           throw new SshDiagError(

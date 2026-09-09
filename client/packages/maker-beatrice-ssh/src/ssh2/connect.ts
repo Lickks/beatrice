@@ -128,6 +128,114 @@ export function openClient(
 }
 
 /**
+ * A long-lived SSH exec channel. Unlike `runExec`, stdin stays open until
+ * `kill()` — the remote file-service daemon reads NDJSON from it and exits on
+ * EOF. Bytes on stdout are delivered raw so a multi-byte UTF-8 sequence split
+ * across TCP chunks is not turned into U+FFFD before the NDJSON decoder sees it.
+ */
+export interface ExecStreamHandle {
+  write(data: string | Buffer): void;
+  onStdout(cb: (chunk: string) => void): () => void;
+  onStdoutBytes(cb: (chunk: Buffer) => void): () => void;
+  onStderr(cb: (chunk: string) => void): () => void;
+  onClose(cb: (info: { code: number | null; signal: string | null }) => void): () => void;
+  onError(cb: (err: Error) => void): () => void;
+  kill(signal?: string): void;
+}
+
+function wrapExecStream(stream: {
+  write(data: string | Buffer): boolean;
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+  stderr: { on(event: string, listener: (...args: unknown[]) => void): unknown };
+  signal?(name: string): void;
+  close?(): void;
+  destroy?(): void;
+}): ExecStreamHandle {
+  const stdoutListeners = new Set<(chunk: string) => void>();
+  const stdoutByteListeners = new Set<(chunk: Buffer) => void>();
+  const stderrListeners = new Set<(chunk: string) => void>();
+  const closeListeners = new Set<(info: { code: number | null; signal: string | null }) => void>();
+  const errorListeners = new Set<(err: Error) => void>();
+  let closed = false;
+
+  stream.on('data', (d: unknown) => {
+    const buf = Buffer.isBuffer(d) ? d : Buffer.from(String(d));
+    for (const cb of stdoutByteListeners) cb(buf);
+    if (stdoutListeners.size > 0) {
+      const text = buf.toString('utf8');
+      for (const cb of stdoutListeners) cb(text);
+    }
+  });
+  stream.stderr.on('data', (d: unknown) => {
+    const text = Buffer.isBuffer(d) ? d.toString('utf8') : String(d);
+    for (const cb of stderrListeners) cb(text);
+  });
+  stream.on('close', (code: unknown, signal: unknown) => {
+    if (closed) return;
+    closed = true;
+    const info = {
+      code: typeof code === 'number' ? code : null,
+      signal: typeof signal === 'string' ? signal : null,
+    };
+    for (const cb of closeListeners) cb(info);
+  });
+  stream.on('error', (e: unknown) => {
+    const err = e instanceof Error ? e : new Error(String(e));
+    for (const cb of errorListeners) cb(err);
+  });
+
+  const unsubscribe = <T>(set: Set<T>, cb: T): (() => void) => {
+    set.add(cb);
+    return () => {
+      set.delete(cb);
+    };
+  };
+
+  return {
+    write(data) {
+      if (closed) return;
+      stream.write(data);
+    },
+    onStdout: (cb) => unsubscribe(stdoutListeners, cb),
+    onStdoutBytes: (cb) => unsubscribe(stdoutByteListeners, cb),
+    onStderr: (cb) => unsubscribe(stderrListeners, cb),
+    onClose: (cb) => unsubscribe(closeListeners, cb),
+    onError: (cb) => unsubscribe(errorListeners, cb),
+    kill(signal = 'KILL') {
+      if (closed) return;
+      try {
+        stream.signal?.(signal);
+      } catch {
+        /* OpenSSH ignores the SSH signal request */
+      }
+      try {
+        stream.close?.();
+      } catch {
+        /* channel already gone */
+      }
+      try {
+        stream.destroy?.();
+      } catch {
+        /* already destroyed */
+      }
+    },
+  };
+}
+
+/** Open a long-lived exec channel; the caller owns stdin and must `kill()` it. */
+export function openExecStream(client: Client, command: string): Promise<ExecStreamHandle> {
+  return new Promise<ExecStreamHandle>((resolve, reject) => {
+    client.exec(command, { pty: false }, (err, stream) => {
+      if (err || !stream) {
+        reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err ?? 'no stream')));
+        return;
+      }
+      resolve(wrapExecStream(stream));
+    });
+  });
+}
+
+/**
  * Run one command on an already-open client. Does NOT close the client —
  * the caller owns its lifetime (one-shot callers close, the pool reuses).
  *
@@ -138,7 +246,7 @@ export function openClient(
 export function runExec(
   client: Client,
   command: string,
-  opts: { input?: string; maxOutputBytes?: number; timeoutMs?: number } = {},
+  opts: { input?: string | Buffer; maxOutputBytes?: number; timeoutMs?: number } = {},
 ): Promise<SshExecResult> {
   const { input, timeoutMs } = opts;
   const maxOutputBytes = opts.maxOutputBytes ?? 512 * 1024;
@@ -213,7 +321,7 @@ export function runExec(
         timer.unref?.();
       }
 
-      if (input) stream.write(input);
+      if (input !== undefined && input !== null && input !== '') stream.write(input);
       stream.end();
     });
   });
