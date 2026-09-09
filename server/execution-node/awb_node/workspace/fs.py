@@ -2345,6 +2345,12 @@ def list_codex_plugins(
                 # 没有记账条目 = 从没在 config.toml 里声明过 = codex 不会加载
                 # (见上方模块注释)，不是 Claude 那种"未显式禁用就默认启用"。
                 enabled = state.get(key, False)
+                # Codex 插件把 hooks 声明放在独立的 hooks.json（事件名 → 配置的
+                # 扁平字典），不像 Claude 内嵌在 plugin.json 的 "hooks" 键里；
+                # tools 没有静态声明（走 .mcp.json，工具要连上 MCP server 才能
+                # 枚举），这里只有 hooks 有得填，复用 Claude 那边同一套抽取逻辑。
+                codex_hooks = _load_json_object(version_dir / "hooks.json") or {}
+                manifest_summary = _manifest_summary({"hooks": codex_hooks})
                 plugins.append(
                     {
                         "name": name,
@@ -2353,6 +2359,7 @@ def list_codex_plugins(
                         "kind": "plugin",
                         "path": str(version_dir.as_posix()),
                         "manifest": str(manifest_path.as_posix()) if manifest_path else None,
+                        "manifest_summary": manifest_summary,
                         "install": "directory",
                         "plugin_id": key,
                         "marketplace": marketplace,

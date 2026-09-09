@@ -807,8 +807,35 @@ def test_install_codex_plugin_package_and_list(tmp_path: Path) -> None:
     assert plugin["enabled"] is True
     assert plugin["marketplace"] == "beatrice-local"
     assert plugin["version"] == "local"
+    # 没有 hooks.json 时 manifest_summary 老实返回空,不报错。
+    assert plugin["manifest_summary"] == {"tools": [], "hooks": []}
     # Codex 插件没有 Claude 那种自定义 slash 命令。
     assert listed["commands"] == []
+
+
+def test_codex_plugin_manifest_summary_reads_hooks_json(tmp_path: Path) -> None:
+    """Codex 插件的 hooks 声明在独立的 hooks.json 里(事件名 -> 配置的扁平字典),
+    不像 Claude 内嵌在 plugin.json 的 "hooks" 键里——manifest_summary 要从这个
+    文件读。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes(
+        {
+            "hooked-plugin/.codex-plugin/plugin.json": json.dumps(
+                {"name": "hooked-plugin", "description": "Has hooks"}
+            ),
+            "hooked-plugin/hooks.json": json.dumps(
+                {"PreToolUse": {"command": "echo pre"}, "PostToolUse": {"command": "echo post"}}
+            ),
+        }
+    )
+    install_codex_plugin_package(archive=blob, personal_root=personal, home_dir=home)
+
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    plugin = listed["plugins"][0]
+    assert plugin["manifest_summary"]["hooks"] == ["PostToolUse", "PreToolUse"]
+    assert plugin["manifest_summary"]["tools"] == []
 
 
 def test_codex_plugin_without_config_entry_is_not_enabled(tmp_path: Path) -> None:

@@ -1,7 +1,8 @@
 /**
  * AWB 产品：Claude / Codex 原生插件装到远程 operator 个人 HOME。
  * 不走 Ghost / .cindy。两个引擎的插件格式、生效方式都不一样（见服务端
- * fs.py 的 Codex 插件模块注释），分区展示、分开装卸载/启停，不合并成一份列表。
+ * fs.py 的 Codex 插件模块注释），靠 Tab 切换分开看、分开装卸载/启停，
+ * 不合并成一份列表。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Upload, Trash2 } from 'lucide-react';
@@ -13,6 +14,7 @@ import {
   PLUGIN_MANAGEMENT_CARD_GRID_CLASS,
   PluginManagementLayout,
   PluginManagementPage,
+  TabButton,
 } from '@/features/plugin/PluginManagementLayout';
 import {
   AwbClaudePluginDetailView,
@@ -125,13 +127,11 @@ function useAwbPluginEngineSection(
 }
 
 function AwbPluginEngineSection({
-  title,
   emptyHint,
   query,
   state,
   onSelect,
 }: {
-  title: string;
   emptyHint: string;
   query: string;
   state: AwbPluginEngineState;
@@ -149,7 +149,7 @@ function AwbPluginEngineSection({
     <section className="plugin-motion-page-section min-w-0">
       <div className="mb-3 flex items-center justify-between gap-4">
         <div className="text-13 font-medium text-[var(--text-secondary)]">
-          {title} · 已安装 {visible.length}
+          已安装 {visible.length}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <button
@@ -257,6 +257,7 @@ function AwbPluginEngineSection({
 export function AwbClaudePluginPage() {
   const { confirm } = useConfirmDialog();
   const [selected, setSelected] = useState<{ agent: AwbPluginAgent; name: string } | null>(null);
+  const [activeEngine, setActiveEngine] = useState<AwbPluginAgent>('claude-code');
   const [query, setQuery] = useState('');
 
   const clearSelectionIfMatches = useCallback((name: string) => {
@@ -286,6 +287,7 @@ export function AwbClaudePluginPage() {
   }
 
   const q = query.trim().toLowerCase();
+  const activeState = activeEngine === 'codex' ? codex : claude;
 
   return (
     <PluginManagementLayout
@@ -301,25 +303,38 @@ export function AwbClaudePluginPage() {
             <div className="min-w-0 pt-1">
               <h1 className="text-28 font-medium leading-tight text-[var(--text-primary)]">插件</h1>
               <p className="mt-2 max-w-2xl text-14 leading-6 text-[var(--text-secondary)]">
-                安装到当前 AWB 账号的远程个人目录。Claude Code 与 Codex 的插件格式、生效方式都不
-                一样，分开安装、分开管理——装到 Claude 的插件，Codex 不会用到，反过来也一样。
+                扩展 Beatrice 能力的工具与集成。
               </p>
             </div>
           </header>
 
+          <div
+            className="plugin-motion-page-section inline-flex w-fit shrink-0 rounded-full border p-0.5 backdrop-blur-md"
+            role="tablist"
+            aria-label="插件引擎切换"
+            style={{
+              background: 'color-mix(in srgb, var(--surface-chip) 62%, transparent)',
+              borderColor: 'color-mix(in srgb, var(--border-default) 52%, transparent)',
+              boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--surface-elevated) 24%, transparent)',
+            }}
+          >
+            <TabButton
+              active={activeEngine === 'claude-code'}
+              label="Claude Code"
+              onClick={() => setActiveEngine('claude-code')}
+            />
+            <TabButton active={activeEngine === 'codex'} label="Codex" onClick={() => setActiveEngine('codex')} />
+          </div>
+
           <AwbPluginEngineSection
-            title="Claude Code 插件"
-            emptyHint="还没有安装 Claude Code 插件。导入包含 .claude-plugin/plugin.json 的文件夹或 zip。"
+            emptyHint={
+              activeEngine === 'codex'
+                ? '还没有安装 Codex 插件。导入包含 .codex-plugin/plugin.json 的文件夹或 zip。'
+                : '还没有安装 Claude Code 插件。导入包含 .claude-plugin/plugin.json 的文件夹或 zip。'
+            }
             query={q}
-            state={claude}
-            onSelect={(name) => setSelected({ agent: 'claude-code', name })}
-          />
-          <AwbPluginEngineSection
-            title="Codex 插件"
-            emptyHint="还没有安装 Codex 插件。导入包含 .codex-plugin/plugin.json 的文件夹或 zip。"
-            query={q}
-            state={codex}
-            onSelect={(name) => setSelected({ agent: 'codex', name })}
+            state={activeState}
+            onSelect={(name) => setSelected({ agent: activeEngine, name })}
           />
         </PluginManagementPage>
       </main>

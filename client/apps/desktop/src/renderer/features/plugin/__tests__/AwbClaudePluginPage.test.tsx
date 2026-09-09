@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AwbClaudePluginPage } from '../AwbClaudePluginPage';
@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 describe('AwbClaudePluginPage', () => {
-  it('查两个引擎各自的插件，不合并成一份列表', async () => {
+  it('两个引擎的插件各查各的，靠 Tab 切换查看，不合并成一份列表', async () => {
     listPlugins.mockImplementation(async (agent: 'claude-code' | 'codex') => ({
       plugins:
         agent === 'codex'
@@ -55,11 +55,20 @@ describe('AwbClaudePluginPage', () => {
       expect(listPlugins).toHaveBeenCalledWith('codex');
     });
 
-    expect(screen.getByText('Claude Code 插件', { exact: false })).toBeTruthy();
-    expect(screen.getByText('Codex 插件', { exact: false })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Claude Code' })).toBeTruthy();
+    const codexTab = screen.getByRole('tab', { name: 'Codex' });
+
+    // 默认停在 Claude Code 这个 tab：只看得到 Claude 的插件，看不到 Codex 的。
     await waitFor(() => {
       expect(screen.getByText('claude-only-plugin')).toBeTruthy();
+    });
+    expect(screen.queryByText('codex-only-plugin')).toBeNull();
+
+    // 切到 Codex tab：反过来，只看得到 Codex 的插件。
+    fireEvent.click(codexTab);
+    await waitFor(() => {
       expect(screen.getByText('codex-only-plugin')).toBeTruthy();
     });
+    expect(screen.queryByText('claude-only-plugin')).toBeNull();
   });
 });
