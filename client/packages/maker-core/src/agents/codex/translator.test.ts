@@ -14,8 +14,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   extractRolloutUpdatePlanFunctionCallEvent,
+  isRecoverableAppServerTransportError,
   newCodexRuntimeState,
   translateErrorNotification,
+  userFacingAppServerTransportErrorMessage,
   translateAgentMessageDelta,
   translateAccountRateLimitsUpdated,
   translateItemNotification,
@@ -469,6 +471,33 @@ describe('Codex generation timing', () => {
     } finally {
       wallClockSpy.mockRestore();
     }
+  });
+});
+
+describe('app-server transport close copy', () => {
+  it('recognizes node restart and local transport death as recoverable', () => {
+    expect(
+      isRecoverableAppServerTransportError(
+        'codex app-server transport closed: peer closed ws (code=1012)',
+      ),
+    ).toBe(true);
+    expect(
+      isRecoverableAppServerTransportError(
+        new Error('AwbCodexTransport closed: peer closed ws (code=1012)'),
+      ),
+    ).toBe(true);
+    expect(isRecoverableAppServerTransportError('turn/start failed: model overloaded')).toBe(false);
+  });
+
+  it('hides websocket close codes from the chat transcript', () => {
+    expect(
+      userFacingAppServerTransportErrorMessage(
+        'app-server transport error: codex app-server transport closed: peer closed ws (code=1012)',
+      ),
+    ).toBe('执行节点刚刚重启，这一轮没有发成功。请再发一次。');
+    expect(
+      userFacingAppServerTransportErrorMessage('codex app-server transport closed: child exited'),
+    ).toBe('与 Codex 的连接断了，这一轮没有发成功。请再发一次。');
   });
 });
 

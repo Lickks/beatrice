@@ -303,6 +303,8 @@ export class AppServerHost {
   private client: AppServerClient | null = null;
   /** 同次 ensureStarted 并发调用共享一个 init Promise (避免重复 spawn)。 */
   private startPromise: Promise<InitializeResponse> | null = null;
+  /** 进行中的 shutdown;并发 ensureStarted 等它结束再重建,而不是直接拒。 */
+  private shutdownPromise: Promise<void> | null = null;
 
   private readonly subscribers = new Map<string, ThreadEventHandlers>();
   /** root / descendant threadId → 当前拥有该子树订阅的 root threadId。 */
@@ -476,8 +478,8 @@ export class AppServerHost {
     if (this.retired) {
       return Promise.reject(new Error('AppServerHost: cannot ensureStarted() after retirement'));
     }
-    if (this.shuttingDown) {
-      return Promise.reject(new Error('AppServerHost: cannot ensureStarted() during shutdown'));
+    if (this.shutdownPromise) {
+      return this.shutdownPromise.then(() => this.ensureStarted(capabilities));
     }
     if (this.startPromise) return this.startPromise;
     this.startPromise = this.bootstrap(capabilities).catch((err) => {
@@ -784,8 +786,17 @@ export class AppServerHost {
    * 不显式收割就成孤儿。
    */
   async shutdown(reason = 'AppServerHost.shutdown()'): Promise<void> {
-    if (this.shuttingDown) return;
+    if (this.shutdownPromise) return this.shutdownPromise;
     this.shuttingDown = true;
+    const pending = this.runShutdown(reason).finally(() => {
+      this.shuttingDown = false;
+      if (this.shutdownPromise === pending) this.shutdownPromise = null;
+    });
+    this.shutdownPromise = pending;
+    return pending;
+  }
+
+  private async runShutdown(reason: string): Promise<void> {
     // MCP readiness is scoped to the concrete app-server process. A normal
     // transport recovery reuses this host object, so never carry a positive
     // probe result into the replacement process.
@@ -800,12 +811,7 @@ export class AppServerHost {
     const c = this.client;
     this.client = null;
     this.startPromise = null;
-    try {
-      if (c) await c.close({ reason });
-    } finally {
-      // 重置, 允许之后的 ensureStarted 重新 spawn (transport error 恢复路径)
-      this.shuttingDown = false;
-    }
+    if (c) await c.close({ reason });
   }
 
   /**
@@ -1455,12 +1461,10 @@ export class AppServerHost {
   }
 
   /**
-   * 子进程 crash / IO 错误: 广播给所有 subscriber 的 error handler, 让上层每个
-   * session 都能 emit 'error' AgentEvent + 结束自己的 event queue, 然后强制 shutdown
-   * (此后任何 subscribeThread/request 都会拒绝, 上层下次需要时拿不到 host)。
-   *
-   * 注意: shutdown 之后 startPromise = null, 下一次 ensureStarted 可以重新 spawn。
-   * 但当前内存里的 subscribers 都已被清掉 — 上层 session 拿到 error 后该自己 close。
+   * 子进程 crash / IO 错误: 广播给所有 subscriber 的 error handler, 然后 shutdown
+   * 清掉 client。空闲会话应静默;在飞 turn 由 session 侧用人话收口。shutdown 之后
+   * startPromise = null, 下一次 ensureStarted / 当前 send 的 resume 重投可以重新
+   * spawn,subscribers 已被清掉,上层必须先 re-subscribe。
    */
   private handleTransportError(err: Error): void {
     this.logger.error('transport error, notifying subscribers + shutting down', { message: err.message });

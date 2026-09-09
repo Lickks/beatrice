@@ -110,6 +110,11 @@ class NotificationTransport implements Transport {
     for (const handler of this.closeHandlers) handler({ reason });
   }
 
+  /** 对端踢连接 (WS 1012),不是 client.close()。 */
+  drop(reason = 'peer closed ws (code=1012)'): void {
+    for (const handler of this.closeHandlers) handler({ reason });
+  }
+
   emit(message: unknown): void {
     const line = JSON.stringify(message);
     for (const handler of this.lineHandlers) handler(line);
@@ -319,6 +324,35 @@ describe('AppServerHost.ensureStartedWithTimeout', () => {
       userAgent: 'mock-codex/test',
     });
     expect(createTransport).toHaveBeenCalledTimes(1);
+
+    await host.shutdown();
+  });
+});
+
+describe('AppServerHost transport restart', () => {
+  it('rebuilds after a peer close instead of rejecting concurrent ensureStarted', async () => {
+    const transports: NotificationTransport[] = [];
+    const host = new AppServerHost({
+      createTransport: () => {
+        const transport = new NotificationTransport();
+        transports.push(transport);
+        return transport;
+      },
+      logger,
+      clientInfo: { name: 'cindy-test', version: '0.0.0' },
+    });
+    await host.ensureStarted();
+    expect(transports).toHaveLength(1);
+
+    const error = vi.fn();
+    host.subscribeThread('thread-1', { error });
+    transports[0]!.drop('peer closed ws (code=1012)');
+    await vi.waitFor(() => {
+      expect(error).toHaveBeenCalledOnce();
+    });
+
+    await expect(host.request('thread/resume', { threadId: 'thread-1' })).resolves.toEqual({});
+    expect(transports).toHaveLength(2);
 
     await host.shutdown();
   });

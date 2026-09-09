@@ -24137,7 +24137,7 @@ describe('CodexAgent turn lifecycle', () => {
     expect(handle.isTurnRunning?.()).toBe(false);
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'error',
-      data: { message: 'transport closed', isTerminal: true },
+      data: { message: '与 Codex 的连接断了，这一轮没有发成功。请再发一次。', isTerminal: true },
     });
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'status',
@@ -24163,13 +24163,86 @@ describe('CodexAgent turn lifecycle', () => {
       turnId: '',
       willRetry: false,
       scope: 'transport',
-      error: { message: 'transport closed while idle' },
+      error: { message: 'app-server transport error: codex app-server transport closed: peer closed ws (code=1012)' },
     });
 
     await handle.send({ type: 'user', content: 'next turn' });
 
     expect(host.subscribeThread).toHaveBeenCalledTimes(2);
     expect(host.subscribeThread).toHaveBeenLastCalledWith('start-thread-id', handlers);
+    await handle.close();
+  });
+
+  it('does not surface an idle app-server restart as a chat error', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+    const handle = await agent.startSession({
+      sessionId: 'session-idle-1012-silent',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+    });
+    const handlers = host.getThreadHandlers();
+    expect(handlers).toBeDefined();
+    const events: AgentEvent[] = [];
+    const collectEvents = (async () => {
+      for await (const event of handle.events()) events.push(event);
+    })();
+
+    handlers?.error?.({
+      threadId: 'start-thread-id',
+      turnId: '',
+      willRetry: false,
+      scope: 'transport',
+      error: { message: 'app-server transport error: codex app-server transport closed: peer closed ws (code=1012)' },
+    });
+    await Promise.resolve();
+
+    await handle.close();
+    await collectEvents;
+    expect(events.some((event) => event.type === 'error')).toBe(false);
+  });
+
+  it('rebuilds the app-server and retries the current send after a 1012 close', async () => {
+    const agent = new CodexAgent(createDeps());
+    let turnStartCount = 0;
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.TurnStart) {
+        turnStartCount += 1;
+        if (turnStartCount === 1) {
+          throw new Error('codex app-server transport closed: peer closed ws (code=1012)');
+        }
+        return { turn: { id: 'turn-after-1012' } };
+      }
+      if (method === Method.ThreadResume) {
+        return {
+          thread: { id: 'start-thread-id' },
+          model: 'gpt-5.4',
+          modelProvider: 'openai',
+          cwd: '/repo',
+        };
+      }
+      return undefined;
+    });
+    const handle = await agent.startSession({
+      sessionId: 'session-send-1012-retry',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+    });
+    const events: AgentEvent[] = [];
+    void (async () => {
+      for await (const event of handle.events()) events.push(event);
+    })();
+
+    await handle.send({ type: 'user', content: 'retry after restart' });
+
+    expect(turnStartCount).toBe(2);
+    expect(host.request.mock.calls.some(([method]) => method === Method.ThreadResume)).toBe(true);
+    expect(
+      host.ensureStartedWithTimeout.mock.calls.some(
+        ([, label]) => String(label).includes('thread/resume after transport error'),
+      ),
+    ).toBe(true);
+    expect(events.some((event) => event.type === 'error')).toBe(false);
     await handle.close();
   });
 

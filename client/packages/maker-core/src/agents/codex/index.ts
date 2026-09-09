@@ -130,7 +130,9 @@ import {
 import {
   newCodexRuntimeState,
   isAuthRelatedErrorMessage,
+  isRecoverableAppServerTransportError,
   translateErrorNotification,
+  userFacingAppServerTransportErrorMessage,
   translateItemNotification,
   beginCodexGenerationTurn,
   codexGenerationDurationMs,
@@ -11012,7 +11014,21 @@ export class CodexAgent extends BaseAgent {
           armReconnectStall(params.turnId || currentTurnId);
         }
         if (isTerminalError && isTransportError && !targetsCurrentTurn) {
-          translateErrorNotification(effectiveParams, eventQueue, { rt: translatorRt, log });
+          // 空闲断连 / 节点重启(WS 1012)不是用户这条消息的失败。协议原文
+          // 不能进聊天;下一句 send 会 rebuild + re-subscribe + thread/resume。
+          // turn/start 还在飞、turn 还没激活时同样静默,交给 send() catch 自动重投,
+          // 否则这里先丢一条红字、catch 再丢一条 turn/start failed。
+          if (isTurnStartPending && currentTurnId === null) {
+            log.info('transport error during pending turn/start — send() will resume and retry', {
+              threadId,
+              message: params.error?.message,
+            });
+            return;
+          }
+          log.info('idle Codex session dropped by app-server transport; next send will reconnect', {
+            threadId,
+            message: params.error?.message,
+          });
           return;
         }
         if (isTerminalError && !targetsCurrentTurn) {
@@ -11109,6 +11125,17 @@ export class CodexAgent extends BaseAgent {
           || targetsPendingTurn
           || yieldContinuationInFlight
           || activeYieldContinuationClaim() != null;
+        if (isTerminalError && isTransportError) {
+          // scope==='transport' = host 广播的 app-server 控制通道关闭(节点重启 /
+          // WS 1012 / 本地子进程崩)。协议原文不能进聊天,翻成人话。
+          effectiveParams = {
+            ...effectiveParams,
+            error: {
+              ...effectiveParams.error,
+              message: userFacingAppServerTransportErrorMessage(effectiveParams.error?.message ?? ''),
+            },
+          };
+        }
         if (isTerminalError && targetsCurrentTurn && !isTransportError) {
           const recoveryTurnId = effectiveParams.turnId || currentTurnId || '';
           // error notification 只登记恢复意图并保持 logical turn 运行；
@@ -11833,13 +11860,22 @@ export class CodexAgent extends BaseAgent {
           if (isLocalAcceptBoundaryError(e)) {
             throw e;
           }
-          if (/thread not found/i.test(String(e))) {
-            log.info('turn/start hit "thread not found" — daemon likely restarted, attempting thread/resume + retry', {
-              threadId,
-            });
+          const turnStartError = String(e);
+          if (
+            /thread not found/i.test(turnStartError)
+            || isRecoverableAppServerTransportError(e)
+          ) {
+            log.info(
+              isRecoverableAppServerTransportError(e)
+                ? 'turn/start hit a dead app-server transport — attempting rebuild + thread/resume + retry'
+                : 'turn/start hit "thread not found" — daemon likely restarted, attempting thread/resume + retry',
+              { threadId },
+            );
             try {
-              // **必须先重 subscribe**: daemon 重启会触发 transport error →
-              // host.shutdown() 清空 this.subscribers Map (host.ts:373), 原 subscription
+              // transport 死了会先 shutdown 再重建。必须等新 client 起来再
+              // subscribe:shutdown 会清 subscribers,订早了等于没订。
+              // **必须重 subscribe**: daemon 重启会触发 transport error →
+              // host.shutdown() 清空 this.subscribers Map, 原 subscription
               // 失效。如果不重 subscribe, thread/resume + turn/start retry RPC 都会成功,
               // 但 daemon 推回的 turnStarted / agentMessage / 任何 notification routing
               // 找不到 handler 全部 silent drop, UI 永远转圈 (currentTurnId 从未被 set,
@@ -11848,7 +11884,12 @@ export class CodexAgent extends BaseAgent {
               // 顶层 startSession 拿到的原 subscription 句柄仍能正确清理当前 entry,
               // 无需在这里管理新返回的 subscription 句柄。
               assertCurrentHost('thread/resume retry subscribe');
+              await host.ensureStartedWithTimeout(
+                CRITICAL_THREAD_RPC_TIMEOUT_MS,
+                'thread/resume after transport error',
+              );
               host.subscribeThread(threadId, handlers);
+              subscriptionInvalidatedByTransport = false;
               const resumeModel = mutableModel;
               const resumeServiceTierGeneration = serviceTierMutationGeneration;
               const resumeParams: ThreadResumeParams = {
@@ -12001,9 +12042,12 @@ export class CodexAgent extends BaseAgent {
               threadId,
             });
           } else if (yieldAttempt == null) {
+            const failedMessage = isRecoverableAppServerTransportError(finalErr)
+              ? userFacingAppServerTransportErrorMessage(String(finalErr))
+              : `turn/start failed: ${String(finalErr)}`;
             eventQueue.push({
               type: 'error',
-              data: { message: `turn/start failed: ${String(finalErr)}`, isTerminal: true },
+              data: { message: failedMessage, isTerminal: true },
               source: 'codex',
             });
             eventQueue.push({

@@ -478,6 +478,31 @@ export function isAuthRelatedErrorMessage(message: string, errorStatus?: number)
     .test(message);
 }
 
+/**
+ * 控制通道自己断了 (节点重启 / WS 1012 / 本地 app-server 崩了),不是模型拒答。
+ * 当前这一轮接不回来,但下一句可以重建桥 + thread/resume。
+ */
+export function isRecoverableAppServerTransportError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    /codex app-server (?:closed|transport closed)/i.test(message)
+    || /app-server transport error/i.test(message)
+    || /AwbCodexTransport (?:closed|writeLine after close)/i.test(message)
+    || /SshDaemonTransport closed/i.test(message)
+    || /peer closed ws/i.test(message)
+    || /cannot ensureStarted\(\) during shutdown/i.test(message)
+    || /websocket did not open/i.test(message)
+  );
+}
+
+/** 把底层 WS/进程关闭码翻成聊天里能看懂的一句话,不把 protocol dump 丢给用户。 */
+export function userFacingAppServerTransportErrorMessage(raw: string): string {
+  if (/code=1012|service restart/i.test(raw)) {
+    return '执行节点刚刚重启，这一轮没有发成功。请再发一次。';
+  }
+  return '与 Codex 的连接断了，这一轮没有发成功。请再发一次。';
+}
+
 /** error notification (顶层非 item.*) → AgentEvent error。 */
 export function translateErrorNotification(
   params: ErrorNotification['params'],
