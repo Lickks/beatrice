@@ -3,18 +3,19 @@
  *
  * Transport is an SSH exec channel: the client writes one request per line to
  * stdin, the daemon writes responses/events to stdout, stderr is logs only.
- * The daemon dies with the channel (stdin EOF). No workdir/relPath — every
- * path is absolute on the remote filesystem.
+ * The daemon dies with the channel (stdin EOF). No workdir/relPath layer —
+ * every path is absolute on the remote filesystem; watch/search events carry
+ * the absolute watched root plus a root-relative POSIX `relPath`.
  *
  * Schema versions must match exactly. A mismatch means the caller should
  * re-push the bundle and reconnect; there is no negotiation.
  */
 
 /** Protocol compatibility. Bump when any request/response shape changes. */
-export const FILE_SERVICE_SCHEMA_VERSION = 1;
+export const FILE_SERVICE_SCHEMA_VERSION = 2;
 
 /** Human-readable bundle version; also the remote directory name (fs-safe). */
-export const FILE_SERVICE_BUNDLE_VERSION = '0.1.0';
+export const FILE_SERVICE_BUNDLE_VERSION = '0.2.0';
 
 export type FsRpcErrorCode =
   | 'BINARY_FILE'
@@ -75,6 +76,52 @@ export function isFsRpcRequest(v: unknown): v is FsRpcRequest {
 }
 
 export type RemoteEntryType = 'file' | 'dir' | 'link';
+
+/** One filesystem change under a watched absolute root. */
+export interface RemoteFileTreeEvent {
+  /** Absolute directory that `watchStart` registered. */
+  path: string;
+  type: 'add' | 'change' | 'unlink';
+  /** Root-relative POSIX path of the changed entry. */
+  relPath: string;
+}
+
+/** Byte offset of a hit inside `lineText` (UTF-8, straight from ripgrep). */
+export interface RemoteSubmatchSpan {
+  start: number;
+  end: number;
+}
+
+export interface RemoteSearchMatch {
+  searchId: string;
+  /** Root-relative POSIX path; the daemon strips the absolute root. */
+  relPath: string;
+  lineNumber: number;
+  lineText: string;
+  submatches: RemoteSubmatchSpan[];
+}
+
+export interface RemoteSearchEnd {
+  searchId: string;
+  truncated: boolean;
+  totalMatches: number;
+  totalFiles: number;
+}
+
+export interface RemoteSearchError {
+  searchId: string;
+  message: string;
+}
+
+/**
+ * Streaming search event. Mirrors `@cindy/file-browser-core`'s `SearchEvent`
+ * so the desktop can forward frames without reshaping (the daemon relays the
+ * searcher's events verbatim).
+ */
+export type RemoteSearchEvent =
+  | ({ type: 'match' } & RemoteSearchMatch)
+  | ({ type: 'end' } & RemoteSearchEnd)
+  | ({ type: 'error' } & RemoteSearchError);
 
 export interface FsRpcMethods {
   handshake: {
@@ -141,11 +188,36 @@ export interface FsRpcMethods {
       outputMode: 'content' | 'files_with_matches' | 'count';
     };
   };
-  /** Reserved — daemon replies UNKNOWN_METHOD. */
-  watchStart: { params: { path: string }; result: { ok: true } };
-  watchStop: { params: { path: string }; result: { ok: true } };
-  searchStart: { params: { path: string; query: string }; result: { searchId: string } };
-  searchCancel: { params: { searchId: string }; result: { ok: true } };
+  /**
+   * Start (or reuse) a recursive watcher on an absolute directory. Idempotent
+   * per `path`; changes stream back as `fileTree` events until `watchStop`.
+   */
+  watchStart: {
+    params: { path: string; hideMetaFiles?: boolean };
+    result: { ok: true };
+  };
+  watchStop: {
+    params: { path: string };
+    result: { ok: true };
+  };
+  /**
+   * Streaming content search under an absolute directory. Matches arrive as
+   * `search` events tagged with the returned `searchId`.
+   */
+  searchStart: {
+    params: { path: string; query: string; caseSensitive?: boolean; maxMatches?: number };
+    result: { searchId: string };
+  };
+  searchCancel: {
+    params: { searchId: string };
+    result: { ok: true };
+  };
+}
+
+/** Event payloads the daemon emits. `event` is the key, `data` the value. */
+export interface FsRpcEvents {
+  fileTree: RemoteFileTreeEvent;
+  search: RemoteSearchEvent;
 }
 
 export type FsRpcMethodName = keyof FsRpcMethods;

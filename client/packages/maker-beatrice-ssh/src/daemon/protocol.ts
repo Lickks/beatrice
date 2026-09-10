@@ -31,6 +31,15 @@ export type DaemonOp =
   | 'fs_mkdir'
   /** Content search, using the remote's ripgrep when present. */
   | 'fs_grep'
+  /**
+   * Start (or reuse) a recursive watch on a remote directory. Live changes
+   * arrive as `fs_event` pushes on the requesting connection.
+   */
+  | 'fs_watch_start'
+  | 'fs_watch_stop'
+  /** Start a streaming search; matches arrive as `fs_event` pushes. */
+  | 'fs_search_start'
+  | 'fs_search_cancel'
   /** Open an interactive shell; output arrives as unsolicited pushes. */
   | 'shell_open'
   /** Forward keystrokes to an open shell. */
@@ -56,7 +65,14 @@ export type DaemonResponse =
    * (and any newline inside them) from breaking NDJSON framing.
    */
   | { push: 'shell_data'; termId: string; dataB64: string }
-  | { push: 'shell_exit'; termId: string; code: number | null };
+  | { push: 'shell_exit'; termId: string; code: number | null }
+  /**
+   * Unsolicited filesystem event from a `fs_watch_start` / `fs_search_start`
+   * subscription. `host` identifies which host's daemon produced it, so one
+   * connection multiplexing several hosts can route by (host, event kind).
+   * `data` is the remote daemon's event payload verbatim.
+   */
+  | { push: 'fs_event'; host: string; event: string; data: unknown };
 
 /** True when a message is a push rather than a reply to a request. */
 export function isPush(
