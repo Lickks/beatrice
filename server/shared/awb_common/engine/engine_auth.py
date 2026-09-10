@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from awb_common.engine import ENGINE_CLAUDE
+
 log = logging.getLogger("awb.engine_auth")
 
 MODE_GATEWAY = "gateway"
@@ -1403,7 +1405,7 @@ def _map_official_models(items: list[Any]) -> list[dict[str, Any]]:
             ctx = None
         from awb_common.engine.models import _effective_default_effort, _effective_efforts
 
-        efforts = _effective_efforts(mid, raw)
+        efforts = _effective_efforts(mid, raw, engine=ENGINE_CLAUDE)
         out.append(
             {
                 "id": mid,
@@ -1411,7 +1413,7 @@ def _map_official_models(items: list[Any]) -> list[dict[str, Any]]:
                 "display_name": name,
                 "context_window": _claude_context_window(mid, ctx),
                 "efforts": efforts,
-                "default_effort": _effective_default_effort(mid, efforts),
+                "default_effort": _effective_default_effort(mid, efforts, engine=ENGINE_CLAUDE),
                 "mode": "chat",
             }
         )
@@ -1518,9 +1520,11 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str,
 
     for m in models:
         if m.get("efforts") is None:
-            m["efforts"] = _effective_efforts(str(m["id"] or ""), m)
+            m["efforts"] = _effective_efforts(str(m["id"] or ""), m, engine=ENGINE_CLAUDE)
         if m.get("default_effort") is None:
-            m["default_effort"] = _effective_default_effort(str(m["id"] or ""), list(m["efforts"]))
+            m["default_effort"] = _effective_default_effort(
+                str(m["id"] or ""), list(m["efforts"]), engine=ENGINE_CLAUDE
+            )
     return models
 
 

@@ -17,6 +17,7 @@ from awb_cp.control_store import (
     new_opaque_token,
 )
 from awb_common.config import Settings
+from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.node_tokens import NodeTokenSigner
 
 ROLE_CONTROL_PLANE = "control-plane"
@@ -24,7 +25,7 @@ ROLE_EXECUTION_NODE = "execution-node"
 VALID_ROLES = frozenset({ROLE_CONTROL_PLANE, ROLE_EXECUTION_NODE})
 VALID_NODE_STATUSES = frozenset({"offline", "online", "disabled"})
 
-#: 管理端字段名 → models 表列名。表里显示名分两列：探测上报的和管理员覆盖的。
+#: 管理端字段名 → model_overrides 表列名。表里显示名分两列：探测上报的和管理员覆盖的。
 MODEL_FIELD_COLUMNS = {
     "display_name": "display_name_override",
     "context_window": "context_window",
@@ -32,6 +33,37 @@ MODEL_FIELD_COLUMNS = {
     "default_effort": "default_effort",
     "oneshot": "is_oneshot",
 }
+
+#: 覆盖/分组都按引擎存，缺省引擎跟着全局目录口径走。
+DEFAULT_MODEL_ENGINE = DEFAULT_ENGINE
+
+
+def _model_engine(params: dict[str, Any]) -> str:
+    """从管理端参数里取引擎；没传按 claude（既有调用方行为）。
+
+    传了不认识的值直接报错，不静默落回 claude —— 那会让管理端拼错引擎名时把 Codex
+    的配置写进 Claude，页面上还显示保存成功。
+    """
+    raw = params.get("engine")
+    if raw is None or str(raw).strip() == "":
+        return DEFAULT_MODEL_ENGINE
+    engine = str(raw).strip().lower()
+    if engine not in VALID_ENGINES:
+        raise ControlPlaneError(f"unknown engine: {raw}")
+    return engine
+
+
+def _group_models_param(params: dict[str, Any]) -> dict[str, list[str]] | None:
+    """取分组绑定的入参；没传返回 None（= 不动绑定）。
+
+    新形状 ``models``：``{engine: [model_id]}``。也吃旧的 ``model_ids: [model_id]``
+    （engine 维度上线前 admin-ui / 运维脚本发的），一律当 claude。
+    """
+    if params.get("models") is not None:
+        return dict(params["models"] or {})
+    if params.get("model_ids") is not None:
+        return {DEFAULT_MODEL_ENGINE: list(params["model_ids"] or [])}
+    return None
 
 
 def operator_identifier(params: dict[str, Any]) -> str:
@@ -466,29 +498,45 @@ class ControlPlaneService:
             if number < low or number > high:
                 raise ControlPlaneError(f"{key} must be {low}-{high}")
             values[key] = number
-        # model_overrides 一律从 models 表重算，忽略调用方传进来的值：表是事实，
+        # model_overrides 一律从覆盖表重算，忽略调用方传进来的值：表是事实，
         # 配置里那份只是推给节点的副本，留第二个写入口就会两边慢慢对不上。
-        overrides = self.store.model_override_map()
-        for model_id, override in overrides.items():
-            context = override.get("context_window")
-            if context is not None:
-                context = int(context)
-                if not MODEL_CONTEXT_MIN <= context <= MODEL_CONTEXT_MAX:
-                    raise ControlPlaneError(f"model override {model_id} context_window is invalid")
-                override["context_window"] = normalize_context_window(str(model_id), context)
-            efforts = override.get("efforts")
-            if efforts is not None and any(item not in EFFORT_LEVEL_IDS for item in efforts):
-                raise ControlPlaneError(f"model override {model_id} efforts are invalid")
-            default_effort = override.get("default_effort")
-            if default_effort is not None and default_effort not in (efforts or EFFORT_LEVEL_IDS):
-                raise ControlPlaneError(f"model override {model_id} default_effort is invalid")
+        # wire 形状 {engine: {model_id: {...}}}，两个引擎各一份。
+        overrides: dict[str, dict[str, dict[str, Any]]] = {}
+        for engine in VALID_ENGINES:
+            per_engine: dict[str, dict[str, Any]] = {}
+            for model_id, override in self.store.model_override_map(engine=engine).items():
+                context = override.get("context_window")
+                if context is not None:
+                    context = int(context)
+                    if not MODEL_CONTEXT_MIN <= context <= MODEL_CONTEXT_MAX:
+                        raise ControlPlaneError(
+                            f"model override {engine}/{model_id} context_window is invalid"
+                        )
+                    override["context_window"] = normalize_context_window(str(model_id), context)
+                efforts = override.get("efforts")
+                if efforts is not None and any(item not in EFFORT_LEVEL_IDS for item in efforts):
+                    raise ControlPlaneError(f"model override {engine}/{model_id} efforts are invalid")
+                default_effort = override.get("default_effort")
+                if default_effort is not None and default_effort not in (efforts or EFFORT_LEVEL_IDS):
+                    raise ControlPlaneError(
+                        f"model override {engine}/{model_id} default_effort is invalid"
+                    )
+                per_engine[model_id] = override
+            overrides[engine] = per_engine
         values["model_overrides"] = overrides
         groups = values.get("model_groups") or {}
         if not isinstance(groups, dict):
             raise ControlPlaneError("model_groups must be an object")
-        for group_id, model_ids in groups.items():
-            if not isinstance(model_ids, list) or any(not isinstance(m, str) for m in model_ids):
-                raise ControlPlaneError(f"model group {group_id} must map to a list of model ids")
+        for group_id, per_engine in groups.items():
+            if not isinstance(per_engine, dict):
+                raise ControlPlaneError(f"model group {group_id} must map to {{engine: [model ids]}}")
+            for engine, model_ids in per_engine.items():
+                if engine not in VALID_ENGINES:
+                    raise ControlPlaneError(f"model group {group_id} has unknown engine {engine}")
+                if not isinstance(model_ids, list) or any(not isinstance(m, str) for m in model_ids):
+                    raise ControlPlaneError(
+                        f"model group {group_id}/{engine} must map to a list of model ids"
+                    )
         values["model_groups"] = groups
         default_group = values.get("default_model_group_id") or ""
         if not isinstance(default_group, str):
@@ -813,6 +861,10 @@ class ControlPlaneService:
         return {
             "groups": self.store.list_model_groups(),
             "models": self.store.list_model_registry(),
+            "overrides": {
+                engine: self.store.model_override_map(engine=engine)
+                for engine in VALID_ENGINES
+            },
             "default_group_id": str(
                 self.runtime_config()["settings"].get("default_model_group_id") or ""
             ),
@@ -828,8 +880,9 @@ class ControlPlaneService:
         group = self.store.create_model_group(
             name=name, description=str(description).strip()[:512] if description else None
         )
-        if params.get("model_ids") is not None:
-            group = self.store.set_model_group_models(group["id"], list(params["model_ids"] or []))
+        models_param = _group_models_param(params)
+        if models_param is not None:
+            group = self.store.set_model_group_models(group["id"], models_param)
         self._sync_model_groups_to_nodes()
         return {"group": group, **self.model_group_overview()}
 
@@ -847,8 +900,9 @@ class ControlPlaneService:
             description = params["description"]
             changes["description"] = str(description).strip()[:512] if description else None
         group = self.store.update_model_group(group_id, **changes)
-        if params.get("model_ids") is not None:
-            group = self.store.set_model_group_models(group_id, list(params["model_ids"] or []))
+        models_param = _group_models_param(params)
+        if models_param is not None:
+            group = self.store.set_model_group_models(group_id, models_param)
         self._sync_model_groups_to_nodes()
         return {"group": group, **self.model_group_overview()}
 
@@ -880,22 +934,24 @@ class ControlPlaneService:
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ControlPlaneError("model_id is required")
+        engine = _model_engine(params)
         present = [key for key in MODEL_FIELD_COLUMNS if key in params]
         if not present:
             raise ControlPlaneError("model override fields are required")
         # 只写传进来的字段：标辅助模型这种单字段调用不该顺手清掉显示名和窗口覆盖。
-        # 显式传 null 仍然是「清掉这一项」；辅助模型的互斥由 store 保证。
+        # 显式传 null 仍然是「清掉这一项」；辅助模型的互斥由 store 按引擎保证。
         fields = {MODEL_FIELD_COLUMNS[key]: params[key] for key in present}
         if fields.get("is_oneshot") is None and "oneshot" in params:
             fields["is_oneshot"] = False
-        self.store.set_model_attributes(model_id, **fields)
+        self.store.set_model_attributes(model_id, engine=engine, **fields)
         return self._sync_model_overrides_to_nodes()
 
     def clear_model_override(self, params: dict[str, Any]) -> dict[str, Any]:
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ControlPlaneError("model_id is required")
-        self.store.clear_model_attributes(model_id)
+        engine = _model_engine(params)
+        self.store.clear_model_attributes(model_id, engine=engine)
         return self._sync_model_overrides_to_nodes()
 
     def _sync_model_groups_to_nodes(self) -> None:
@@ -903,9 +959,12 @@ class ControlPlaneService:
 
         表是事实，运行时配置里那份是给节点看的副本 —— 每次改完分组整体重算重推，
         不做增量，省得两边慢慢对不上（one-api 的 abilities 就是这么长出脏数据的）。
+
+        wire 形状是 ``{group_id: {engine: [model_id]}}``：绑定按引擎分，节点侧据此
+        按会话引擎过滤。
         """
         groups = {
-            str(group["id"]): list(group.get("model_ids") or [])
+            str(group["id"]): dict(group.get("model_ids") or {})
             for group in self.store.list_model_groups()
         }
         patch: dict[str, Any] = {"model_groups": groups}
@@ -916,8 +975,15 @@ class ControlPlaneService:
         self.update_runtime_settings(patch)
 
     def _sync_model_overrides_to_nodes(self) -> dict[str, Any]:
-        """把模型表算出来的 override 线格式推给节点。表是事实，配置里那份是副本。"""
-        return self.update_runtime_settings({"model_overrides": self.store.model_override_map()})
+        """把覆盖表算出来的 override 线格式推给节点。
+
+        wire 形状是 ``{engine: {model_id: {...}}}``：两个引擎各一份，节点按会话引擎
+        取自己那一份。表是事实，配置里那份是副本。
+        """
+        overrides = {
+            engine: self.store.model_override_map(engine=engine) for engine in VALID_ENGINES
+        }
+        return self.update_runtime_settings({"model_overrides": overrides})
 
     # ---- platform settings ----------------------------------------------
 
@@ -960,7 +1026,6 @@ class ControlPlaneService:
         gateway_secret = self._secret_view(values.get("gateway_api_key"))
         gitlab_secret = self._secret_view(values.get("gitlab_token"))
         control = self.control_settings()
-        overrides = normalize_override_map(self.store.model_override_map())
         return {
             "revision": runtime["revision"],
             "updated_at": runtime.get("updated_at"),
@@ -1005,10 +1070,21 @@ class ControlPlaneService:
                 "token_fingerprint": gitlab_secret["fingerprint"],
                 "configured": bool(values.get("gitlab_base_url") and values.get("gitlab_project_path") and gitlab_secret["configured"]),
             },
-            "model_overrides": overrides,
-            # 辅助模型是挂在模型上的标记,这里顺手挑出来给管理端总览用。
+            "model_overrides": {
+                engine: normalize_override_map(self.store.model_override_map(engine=engine))
+                for engine in VALID_ENGINES
+            },
+            # 辅助模型是挂在模型上的标记,每个引擎各一个,这里挑出来给管理端总览用。
             "oneshot": {
-                "model": next((mid for mid, ov in overrides.items() if ov.get("oneshot")), None)
+                engine: next(
+                    (
+                        mid
+                        for mid, ov in self.store.model_override_map(engine=engine).items()
+                        if ov.get("oneshot")
+                    ),
+                    None,
+                )
+                for engine in VALID_ENGINES
             },
             "control_session_ttl_sec": control["control_session_ttl_sec"],
             "node_access_token_ttl_sec": control["node_access_token_ttl_sec"],

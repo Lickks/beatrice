@@ -15,6 +15,8 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
+
 log = logging.getLogger("awb.platform_settings")
 
 KEY_PUBLIC_BASE_URL = "public.base_url"
@@ -196,18 +198,18 @@ def gateway_api_key() -> str:
     return _env_str("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 
-def oneshot_model() -> str:
+def oneshot_model(engine: str = DEFAULT_ENGINE) -> str:
     """被标为辅助模型的那个 id(起标题 / 摘要 / help / 审阅这类碎活用)。
 
-    标记挂在模型覆盖上(``{"oneshot": true}``),同一时刻只有一个,由 Control Plane
-    保证。挂在模型上而不是单存一个字符串:切认证模式时另一套目录里根本没有这个
-    id,标记自然不生效,切回来又生效。
+    标记挂在模型覆盖上(``{"oneshot": true}``),**每个引擎各一个**,由 Control Plane
+    保证同引擎内唯一。挂在模型上而不是单存一个字符串:切认证模式时另一套目录里根本
+    没有这个 id,标记自然不生效,切回来又生效。
 
     没有标记 = 由 ``model_oneshot`` 按「清单 + 轻量档优先」自己排候选。标了就排在
     候选链最前面,后面的兜底仍然保留 —— 标的那个被上游下掉时不至于让全部辅助功能
     一起哑掉。
     """
-    for mid, entry in model_overrides().items():
+    for mid, entry in model_overrides(engine).items():
         if isinstance(entry, dict) and entry.get("oneshot"):
             return mid
     return ""
@@ -482,27 +484,58 @@ def default_model_group() -> str:
     return str(raw).strip() if isinstance(raw, str) else ""
 
 
-def model_groups() -> dict[str, list[str]]:
-    """CP 推下来的模型分组：{分组 id: [模型 id]}。空 dict = 平台没配分组。"""
+def model_groups() -> dict[str, dict[str, list[str]]]:
+    """CP 推下来的模型分组：``{分组 id: {engine: [模型 id]}}``。
+
+    也吃旧格式 ``{分组 id: [模型 id]}``（engine 维度上线前推的）。旧格式对**两个
+    引擎都生效**：那时两套目录本就共享同一份 id 清单与同一套分组，只归 claude 会
+    让 Codex 用户在下推完成前拿到空清单。CP 与节点滚动升级期间节点可能先读到这份
+    旧副本。
+    """
     raw = _unwrap(_read(KEY_MODEL_GROUPS))
     if not isinstance(raw, dict):
         return {}
-    out: dict[str, list[str]] = {}
-    for gid, model_ids in raw.items():
+    out: dict[str, dict[str, list[str]]] = {}
+    for gid, value in raw.items():
         gid = str(gid or "").strip()
-        if not gid or not isinstance(model_ids, list):
+        if not gid:
             continue
-        out[gid] = [mid for mid in (str(m).strip() for m in model_ids) if mid]
+        if isinstance(value, list):
+            ids = [mid for mid in (str(m).strip() for m in value) if mid]
+            out[gid] = {engine: list(ids) for engine in VALID_ENGINES}
+            continue
+        if not isinstance(value, dict):
+            continue
+        per_engine: dict[str, list[str]] = {}
+        for engine, model_ids in value.items():
+            eng = str(engine or "").strip().lower()
+            if eng not in VALID_ENGINES or not isinstance(model_ids, list):
+                continue
+            per_engine[eng] = [mid for mid in (str(m).strip() for m in model_ids) if mid]
+        out[gid] = per_engine
     return out
 
 
-def model_overrides() -> dict[str, dict[str, Any]]:
-    """Admin-configured per-model overrides: {model_id: {context_window?, display_name?}}."""
+def model_overrides(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
+    """某个引擎的管理端模型覆盖：``{model_id: {...}}``。
+
+    CP 推下来的是 ``{engine: {model_id: {...}}}``；也吃旧格式 ``{model_id: {...}}``
+    （engine 维度上线前推的），旧格式一律当 claude。
+    """
+    eng = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
     raw = _unwrap(_read(KEY_MODEL_OVERRIDES))
     if not isinstance(raw, dict):
         return {}
+    if any(isinstance(key, str) and key in VALID_ENGINES for key in raw):
+        scoped: Any = raw.get(eng) if isinstance(raw.get(eng), dict) else {}
+    else:
+        # 旧格式：不分引擎的扁平字典，只属于 claude。非 claude 的调用要拿空表 ——
+        # 原样返回会让 Codex 目录读到 Claude 的覆盖，正是这次要消除的串味。
+        scoped = raw if eng == DEFAULT_ENGINE else {}
+    if not isinstance(scoped, dict):
+        return {}
     out: dict[str, dict[str, Any]] = {}
-    for mid, val in raw.items():
+    for mid, val in scoped.items():
         mid = str(mid or "").strip()
         if not mid or not isinstance(val, dict):
             continue
@@ -595,9 +628,30 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
     return entry
 
 
-def _persist_model_overrides(overrides: dict[str, dict[str, Any]], *, actor: str) -> None:
-    if overrides:
-        _write(KEY_MODEL_OVERRIDES, overrides, actor=actor)
+def _raw_model_overrides() -> dict[str, dict[str, dict[str, Any]]]:
+    """把存的原始值规整成 ``{engine: {model_id: {...}}}``。
+
+    旧格式 ``{model_id: {...}}``（engine 维度上线前）当 claude。
+    """
+    raw = _unwrap(_read(KEY_MODEL_OVERRIDES))
+    if not isinstance(raw, dict):
+        return {}
+    if not any(isinstance(key, str) and key in VALID_ENGINES for key in raw):
+        return {DEFAULT_ENGINE: raw}
+    return {
+        str(eng): value
+        for eng, value in raw.items()
+        if str(eng) in VALID_ENGINES and isinstance(value, dict)
+    }
+
+
+def _persist_model_overrides(
+    overrides: dict[str, dict[str, dict[str, Any]]], *, actor: str
+) -> None:
+    # 只保留非空引擎桶：全空就整键删掉，别在库里留一个 {claude: {}, codex: {}} 空壳。
+    trimmed = {eng: entries for eng, entries in overrides.items() if entries}
+    if trimmed:
+        _write(KEY_MODEL_OVERRIDES, trimmed, actor=actor)
     else:
         _delete(KEY_MODEL_OVERRIDES)
 
@@ -605,13 +659,17 @@ def _persist_model_overrides(overrides: dict[str, dict[str, Any]], *, actor: str
 def set_model_override(
     model_id: str,
     *,
+    engine: str = DEFAULT_ENGINE,
     context_window: int | None = None,
     display_name: str | None = None,
     efforts: list[str] | None = None,
     default_effort: str | None = None,
     actor: str = "admin",
 ) -> None:
-    """Upsert one model override. context_window may be None to keep existing."""
+    """Upsert one model override for one engine. context_window None keeps existing."""
+    eng = str(engine or "").strip().lower()
+    if eng not in VALID_ENGINES:
+        raise ValueError(f"model_override.engine must be one of {VALID_ENGINES}")
     mid = _normalize_model(model_id, field="model_override.model_id")
     if context_window is not None:
         if context_window < MODEL_CONTEXT_MIN or context_window > MODEL_CONTEXT_MAX:
@@ -632,8 +690,9 @@ def set_model_override(
             raise ValueError(
                 f"model_override.default_effort must be one of {', '.join(EFFORT_LEVEL_IDS)}"
             )
-    overrides = model_overrides()
-    entry = dict(overrides.get(mid) or {})
+    overrides = _raw_model_overrides()
+    per_engine = dict(overrides.get(eng) or {})
+    entry = dict(per_engine.get(mid) or {})
     if context_window is not None:
         entry["context_window"] = context_window
     if display_name is not None:
@@ -657,20 +716,29 @@ def set_model_override(
         else:
             entry.pop("default_effort", None)
     if not entry:
-        overrides.pop(mid, None)
+        per_engine.pop(mid, None)
     else:
-        overrides[mid] = entry
+        per_engine[mid] = entry
+    overrides[eng] = per_engine
     _persist_model_overrides(overrides, actor=actor)
 
 
-def delete_model_override(model_id: str, *, actor: str = "admin") -> bool:
+def delete_model_override(
+    model_id: str, *, engine: str = DEFAULT_ENGINE, actor: str = "admin"
+) -> bool:
     mid = str(model_id or "").strip()
     if not mid:
         return False
-    overrides = model_overrides()
-    if mid not in overrides:
+    eng = str(engine or "").strip().lower()
+    if eng not in VALID_ENGINES:
+        raise ValueError(f"model_override.engine must be one of {VALID_ENGINES}")
+    overrides = _raw_model_overrides()
+    per_engine = overrides.get(eng) or {}
+    if mid not in per_engine:
         return False
-    overrides.pop(mid, None)
+    per_engine = dict(per_engine)
+    per_engine.pop(mid, None)
+    overrides[eng] = per_engine
     _persist_model_overrides(overrides, actor=actor)
     return True
 
@@ -690,7 +758,7 @@ def snapshot() -> dict[str, Any]:
             "api_key_fingerprint": _fingerprint(key) if key else None,
         },
         "oneshot": {
-            "model": oneshot_model() or None,
+            engine: (oneshot_model(engine) or None) for engine in VALID_ENGINES
         },
         "ccmgr": {
             "max_live_sessions": ccmgr_max_live_sessions(),
@@ -722,7 +790,9 @@ def snapshot() -> dict[str, Any]:
             "token_fingerprint": _fingerprint(gitlab_key) if gitlab_key else None,
             "configured": gitlab_configured(),
         },
-        "model_overrides": model_overrides(),
+        "model_overrides": {
+            engine: model_overrides(engine) for engine in VALID_ENGINES
+        },
         "sources": {
             "public_base_url": _source(
                 KEY_PUBLIC_BASE_URL,
@@ -918,26 +988,57 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
     if "model_overrides" in patch and patch["model_overrides"] is not None:
         raw = patch["model_overrides"]
         if not isinstance(raw, dict):
-            raise ValueError("model_overrides must be an object of {model_id: {...}}")
-        normalized: dict[str, dict[str, Any]] = {}
-        for mid, val in raw.items():
-            mid = str(mid or "").strip()
-            if not mid or not isinstance(val, dict):
-                continue
-            normalized[mid] = _normalize_override_entry(mid, val)
+            raise ValueError("model_overrides must be an object of {engine: {model_id: {...}}}")
+        # 已按引擎分（CP 推下来 / 本地写入都走这条）；旧格式 {model_id: {...}} 也吃，
+        # 一律当 claude。
+        if any(isinstance(key, str) and key in VALID_ENGINES for key in raw):
+            normalized: dict[str, dict[str, dict[str, Any]]] = {}
+            for engine, per_engine in raw.items():
+                eng = str(engine or "").strip().lower()
+                if eng not in VALID_ENGINES or not isinstance(per_engine, dict):
+                    continue
+                entries: dict[str, dict[str, Any]] = {}
+                for mid, val in per_engine.items():
+                    mid = str(mid or "").strip()
+                    if not mid or not isinstance(val, dict):
+                        continue
+                    entries[mid] = _normalize_override_entry(mid, val)
+                if entries:
+                    normalized[eng] = entries
+        else:
+            entries = {}
+            for mid, val in raw.items():
+                mid = str(mid or "").strip()
+                if not mid or not isinstance(val, dict):
+                    continue
+                entries[mid] = _normalize_override_entry(mid, val)
+            normalized = {DEFAULT_ENGINE: entries} if entries else {}
         _persist_model_overrides(normalized, actor=actor)
         changed.append("model_overrides")
 
     if "model_groups" in patch and patch["model_groups"] is not None:
         raw = patch["model_groups"]
         if not isinstance(raw, dict):
-            raise ValueError("model_groups must be an object of {group_id: [model_id]}")
-        groups: dict[str, list[str]] = {}
-        for gid, model_ids in raw.items():
+            raise ValueError("model_groups must be an object of {group_id: {engine: [model_id]}}")
+        groups: dict[str, dict[str, list[str]]] = {}
+        for gid, value in raw.items():
             gid = str(gid or "").strip()
-            if not gid or not isinstance(model_ids, list):
+            if not gid:
                 continue
-            groups[gid] = [mid for mid in (str(m).strip() for m in model_ids) if mid]
+            if isinstance(value, list):
+                # 旧格式 {group_id: [model_id]}，当 claude。
+                ids = [mid for mid in (str(m).strip() for m in value) if mid]
+                groups[gid] = {DEFAULT_ENGINE: ids}
+                continue
+            if not isinstance(value, dict):
+                continue
+            per_engine: dict[str, list[str]] = {}
+            for engine, model_ids in value.items():
+                eng = str(engine or "").strip().lower()
+                if eng not in VALID_ENGINES or not isinstance(model_ids, list):
+                    continue
+                per_engine[eng] = [mid for mid in (str(m).strip() for m in model_ids) if mid]
+            groups[gid] = per_engine
         _write(KEY_MODEL_GROUPS, groups, actor=actor)
         changed.append("model_groups")
 

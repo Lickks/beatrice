@@ -77,6 +77,13 @@ class Node(ControlBase):
 
 
 class Model(ControlBase):
+    """模型登记表：只记「哪个 id 被探测到过」，与引擎无关。
+
+    引擎维度的属性覆盖在 :class:`ModelOverride` 里。两张表不合并：网关模式下两个
+    引擎探到的是同一份 id 清单，合表就只能给一个 id 存一份覆盖，「给 Claude 改上
+    下文窗口会连带改掉 Codex」就是这么来的。
+    """
+
     __tablename__ = "models"
     __table_args__ = {**_TABLE_ARGS}
 
@@ -85,6 +92,23 @@ class Model(ControlBase):
     origin: Mapped[str] = mapped_column(String(32), nullable=False, server_default="gateway")
     first_seen_at: Mapped[str] = mapped_column(String(40), nullable=False)
     last_seen_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class ModelOverride(ControlBase):
+    """管理端对一个模型属性的覆盖，按 ``(engine, model_id)`` 一行。
+
+    engine 是第二层主键：同一个 model id 在两个引擎下各存一份，互不覆盖。
+    """
+
+    __tablename__ = "model_overrides"
+    __table_args__ = (
+        Index("idx_control_model_overrides_oneshot", "engine", "is_oneshot"),
+        {**_TABLE_ARGS},
+    )
+
+    engine: Mapped[str] = mapped_column(String(16), primary_key=True)
+    model_id: Mapped[str] = mapped_column(String(190), primary_key=True)
     display_name_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     efforts: Mapped[Any | None] = mapped_column(JSON, nullable=True)
@@ -108,6 +132,12 @@ class ModelGroup(ControlBase):
 
 
 class ModelGroupModel(ControlBase):
+    """分组 ↔ 模型的绑定，按 ``(group_id, engine, model_id)``。
+
+    绑定时必须带上 engine：网关模式下两个引擎共享同一份 model id 清单，只绑裸 id
+    等于「勾一个模型就对两个引擎同时放行」，管理员想只给一边根本做不到。
+    """
+
     __tablename__ = "model_group_models"
     __table_args__ = (
         Index("idx_control_model_group_models_model", "model_id"),
@@ -121,6 +151,7 @@ class ModelGroupModel(ControlBase):
         ),
         primary_key=True,
     )
+    engine: Mapped[str] = mapped_column(String(16), primary_key=True)
     model_id: Mapped[str] = mapped_column(
         String(190),
         ForeignKey("models.id", name="fk_control_group_models_model", ondelete="CASCADE"),

@@ -70,15 +70,17 @@ export default function OperatorDetailPage() {
     {tab === "models" && (() => {
       const currentGroupId = String((operator as AdminData).model_group_id || "");
       const current = groups.find((group) => group.id === currentGroupId);
+      const countFor = (group: ModelGroup, engine: "claude" | "codex") => (group.model_ids?.[engine] || []).length;
+      const emptyFor = (group: ModelGroup) => !countFor(group, "claude") && !countFor(group, "codex");
       return <section className="panel"><h3>模型分组</h3>
         <p className="muted">决定这个账号在客户端能看到、能用哪些模型。不挂分组的账号落到平台默认分组；没设默认分组就是能看到全部模型。分组本身在「平台设置 → 模型分组」里维护，那里也能一次挂多个账号。</p>
-        <p>当前：<b>{current ? current.name : "未挂分组（按平台默认分组）"}</b>{current && !current.model_ids?.length && <span className="badge danger" style={{ marginLeft: ".5rem" }}>该分组是空清单，此账号没有模型可用</span>}</p>
-        {current?.model_ids?.length ? <p className="muted">可用模型：{current.model_ids.map((id) => <code key={id} style={{ marginRight: ".4rem" }}>{id}</code>)}</p> : null}
+        <p>当前：<b>{current ? current.name : "未挂分组（按平台默认分组）"}</b>{current && emptyFor(current) && <span className="badge danger" style={{ marginLeft: ".5rem" }}>该分组两个引擎都是空清单，此账号没有模型可用</span>}</p>
+        {current && !emptyFor(current) && <p className="muted">可用模型：{(["claude", "codex"] as const).map((engine) => countFor(current, engine) ? <span key={engine} style={{ marginRight: ".6rem" }}><b>{engine}</b> {countFor(current, engine)} 个</span> : null)}</p>}
         <div className="row">
           <label style={{ flex: 1, maxWidth: 320 }}>分组
             <select value={currentGroupId} disabled={busy} onChange={(event) => void action(() => setOperatorModelGroup(token!, operator.id, event.target.value || null), event.target.value ? "模型分组已更新" : "已摘掉模型分组，该账号按平台默认分组算", "control")}>
               <option value="">不挂分组（按平台默认分组）</option>
-              {groups.map((group) => <option key={group.id} value={group.id}>{group.name}{group.model_ids?.length ? ` · ${group.model_ids.length} 个模型` : " · 空清单"}</option>)}
+              {groups.map((group) => <option key={group.id} value={group.id}>{group.name}{emptyFor(group) ? " · 空清单" : ` · claude ${countFor(group, "claude")} / codex ${countFor(group, "codex")}`}</option>)}
             </select>
           </label>
         </div>

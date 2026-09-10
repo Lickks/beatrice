@@ -368,6 +368,29 @@ export type GlobalModelOverride = {
   oneshot?: boolean;
 };
 
+//: 两个引擎的标识；模型属性覆盖与分组绑定都按它各存一份。
+export type ModelEngine = "claude" | "codex";
+export const MODEL_ENGINES: ModelEngine[] = ["claude", "codex"];
+export const MODEL_ENGINE_LABELS: Record<ModelEngine, string> = {
+  claude: "Claude",
+  codex: "Codex",
+};
+
+//: 每个引擎的推理强度档位。Codex 有 ultra，Claude 没有 —— 共用一个列表会把
+//: Codex 唯一的最高档漏掉，或给 Claude 露出一个它不认的档。
+export const MODEL_EFFORT_OPTIONS: Record<ModelEngine, string[]> = {
+  claude: ["low", "medium", "high", "xhigh", "max"],
+  codex: ["low", "medium", "high", "xhigh", "max", "ultra"],
+};
+export const MODEL_EFFORT_LABELS: Record<string, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "超高",
+  max: "最高",
+  ultra: "Ultra",
+};
+
 export type GlobalModelCatalogMeta = {
   ready?: boolean;
   stale?: boolean;
@@ -399,7 +422,8 @@ export type ControlSettings = {
     api_key_configured?: boolean;
     api_key_fingerprint?: string | null;
   };
-  oneshot?: { model?: string | null };
+  //: 辅助模型标记按引擎各一个：{claude: model_id | null, codex: model_id | null}。
+  oneshot?: Partial<Record<ModelEngine, string | null>>;
   ccmgr?: {
     max_live_sessions?: number;
     session_idle_ms?: number;
@@ -434,7 +458,7 @@ export type ControlSettings = {
   control_session_ttl_sec?: number;
   node_access_token_ttl_sec?: number;
   node_admin_token_ttl_sec?: number;
-  model_overrides?: Record<string, GlobalModelOverride>;
+  model_overrides?: Record<ModelEngine, Record<string, GlobalModelOverride>>;
   catalog?: GlobalModelCatalog;
   catalog_meta?: GlobalModelCatalogMeta;
   // Codex 目录与 Claude 那份互不覆盖（CP 按 mode × engine 二维分桶）。
@@ -538,18 +562,26 @@ export function testGlobalModelConnection(token: string, modelId: string) {
 
 export function setGlobalModelOverride(
   token: string,
+  engine: ModelEngine,
   modelId: string,
   override: GlobalModelOverride
 ) {
   return rpc<ControlSettings>(token, "admin_global_model_override_set", {
+    engine,
     model_id: modelId,
     ...override,
   });
 }
 
-// 辅助模型标记：服务端保证同一时刻只有一个模型带这个标记。
-export function setGlobalModelOneshot(token: string, modelId: string, oneshot: boolean) {
+// 辅助模型标记：服务端保证同一时刻每个引擎各有一个模型带这个标记。
+export function setGlobalModelOneshot(
+  token: string,
+  engine: ModelEngine,
+  modelId: string,
+  oneshot: boolean
+) {
   return rpc<ControlSettings>(token, "admin_global_model_override_set", {
+    engine,
     model_id: modelId,
     oneshot,
   });
@@ -559,7 +591,8 @@ export type ModelGroup = {
   id: string;
   name: string;
   description?: string | null;
-  model_ids?: string[];
+  //: 按引擎分的绑定：{claude: [model_id], codex: [model_id]}。
+  model_ids?: Partial<Record<ModelEngine, string[]>>;
   user_count?: number;
   created_at?: string;
   updated_at?: string;
@@ -586,7 +619,7 @@ export function listModelGroups(token: string) {
 
 export function createModelGroup(
   token: string,
-  body: { name: string; description?: string | null; model_ids?: string[] },
+  body: { name: string; description?: string | null; models?: Partial<Record<ModelEngine, string[]>> },
 ) {
   return rpc<ModelGroupList>(token, "admin_model_group_create", body);
 }
@@ -594,7 +627,7 @@ export function createModelGroup(
 export function updateModelGroup(
   token: string,
   groupId: string,
-  body: { name?: string; description?: string | null; model_ids?: string[] },
+  body: { name?: string; description?: string | null; models?: Partial<Record<ModelEngine, string[]>> },
 ) {
   return rpc<ModelGroupList>(token, "admin_model_group_update", { group_id: groupId, ...body });
 }
@@ -617,8 +650,9 @@ export function setOperatorModelGroup(token: string, userId: string, groupId: st
   );
 }
 
-export function deleteGlobalModelOverride(token: string, modelId: string) {
+export function deleteGlobalModelOverride(token: string, engine: ModelEngine, modelId: string) {
   return rpc<ControlSettings>(token, "admin_global_model_override_delete", {
+    engine,
     model_id: modelId,
   });
 }

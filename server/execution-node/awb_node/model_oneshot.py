@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from awb_common.engine import engine_auth
+from awb_common.engine import ENGINE_CLAUDE, engine_auth
 from awb_common.engine import models as modelsmod
 from awb_common.admin import platform_settings as platset
 from awb_common.store.base import Store
@@ -105,7 +105,7 @@ def resolve_model_candidates(requested: str | None, operator: Any = None) -> lis
     ordered = [m for m in serveable if modelsmod.is_lite_model(m)]
     ordered += [m for m in serveable if not modelsmod.is_lite_model(m)]
 
-    pinned = platset.oneshot_model()
+    pinned = platset.oneshot_model(ENGINE_CLAUDE)
     if pinned:
         if pinned in serveable:
             ordered = [pinned] + [m for m in ordered if m != pinned]

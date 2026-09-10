@@ -47,7 +47,7 @@ def _catalog(monkeypatch: pytest.MonkeyPatch) -> None:
         "gateway_model_ids",
         lambda: [m["id"] for m in CATALOG["models"]],
     )
-    monkeypatch.setattr(model_oneshot.platset, "oneshot_model", lambda: "")
+    monkeypatch.setattr(model_oneshot.platset, "oneshot_model", lambda engine="claude": "")
 
 
 def test_candidates_put_the_lite_model_first() -> None:
@@ -72,12 +72,12 @@ def test_candidates_skip_a_model_the_gateway_cannot_serve(
 def test_pinned_model_leads_the_chain_but_keeps_the_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(model_oneshot.platset, "oneshot_model", lambda: "claude-opus-5")
+    monkeypatch.setattr(model_oneshot.platset, "oneshot_model", lambda engine="claude": "claude-opus-5")
     assert resolve_model_candidates(None) == ["claude-opus-5", "claude-haiku-4-5"]
 
 
 def test_unserveable_pinned_model_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(model_oneshot.platset, "oneshot_model", lambda: "gpt-not-ours")
+    monkeypatch.setattr(model_oneshot.platset, "oneshot_model", lambda engine="claude": "gpt-not-ours")
     assert resolve_model_candidates(None) == ["claude-haiku-4-5", "claude-opus-5"]
 
 

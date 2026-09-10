@@ -15,6 +15,8 @@ import urllib.request
 from typing import Any
 from urllib.parse import urljoin
 
+from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES
+
 
 CLAUDE_PERMISSION_MODES: list[dict[str, str]] = [
     {
@@ -147,9 +149,15 @@ def _valid_efforts(raw: list[Any]) -> list[str]:
     return out
 
 
-def _effective_efforts(model_id: str, reported: Any = None) -> list[str]:
-    """Resolve per-model effort levels: admin override > gateway-reported > heuristic."""
-    override = _override_for(model_id)
+def _effective_efforts(
+    model_id: str, reported: Any = None, *, engine: str = DEFAULT_ENGINE
+) -> list[str]:
+    """Resolve per-model effort levels: admin override > gateway-reported > heuristic.
+
+    ``engine`` 决定读哪一份覆盖：两个引擎的档位集合本就不同（Codex 有 ultra），
+    共用一个全局字典会把 Claude 的档位串到 Codex 上。
+    """
+    override = _override_for(model_id, engine)
     if override and override.get("efforts"):
         return list(override["efforts"])
     reported_efforts = _efforts_from_gateway_entry(reported) if isinstance(reported, dict) else None
@@ -158,14 +166,16 @@ def _effective_efforts(model_id: str, reported: Any = None) -> list[str]:
     return _heuristic_efforts(model_id)
 
 
-def _effective_default_effort(model_id: str, efforts: list[str] | None = None) -> str:
+def _effective_default_effort(
+    model_id: str, efforts: list[str] | None = None, *, engine: str = DEFAULT_ENGINE
+) -> str:
     """Resolve per-model default effort. Admin override wins; otherwise prefer
     ``high`` when available (matches desktop pickDefaultEffort), else the last
     (highest) legal level, else ``medium`` as a last resort."""
-    override = _override_for(model_id)
+    override = _override_for(model_id, engine)
     if override and override.get("default_effort"):
         return str(override["default_effort"])
-    levels = efforts or _effective_efforts(model_id)
+    levels = efforts or _effective_efforts(model_id, engine=engine)
     if "high" in levels:
         return "high"
     if levels:
@@ -329,7 +339,7 @@ def alias_models() -> dict[str, str]:
     full = next((mid for mid in ids if not is_lite_model(mid)), None)
     primary = full or lite
     lite = lite or primary
-    pinned = ps.oneshot_model()
+    pinned = ps.oneshot_model(DEFAULT_ENGINE)
     if pinned and pinned in ids:
         lite = pinned
     return {
@@ -357,21 +367,27 @@ def _known_context_window(model_id: str) -> int | None:
     return KNOWN_CONTEXT_WINDOWS.get(model_id)
 
 
-def _override_for(model_id: str) -> dict[str, Any] | None:
-    """Admin-configured override entry for a model id, if any."""
+def _override_for(model_id: str, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
+    """Admin-configured override entry for a model id under one engine, if any.
+
+    engine 是覆盖的第二层键：同一个 id 在两个引擎下各有一份，互不覆盖。
+    """
     from awb_common.admin import platform_settings as ps
 
-    return ps.model_overrides().get(model_id)
+    return ps.model_overrides(engine).get(model_id)
 
 
-def allowed_model_ids(operator: Any) -> set[str] | None:
-    """这个 operator 能用的模型 id；``None`` = 不限制。
+def allowed_model_ids(operator: Any, engine: str = DEFAULT_ENGINE) -> set[str] | None:
+    """这个 operator 在这个引擎下能用的模型 id；``None`` = 不限制。
 
     谁能用哪些模型，只由模型分组决定。账号自己挂的组优先，没挂就落到平台的
     默认分组；两个都没有就返回 None 走全放行 —— 上线那一刻不能让全员断供。
 
     挂的组在平台配置里查不到（CP 还没把新分组推下来）同样按全放行处理。
     显式配成空清单的分组返回空集合，那是管理员的选择，不是没配。
+
+    按引擎取：网关模式下两个引擎共享同一份 id 清单，只绑裸 id 等于「勾一个就对
+    两个引擎同时放行」，想只给一边做不到。
     """
     from awb_common.admin import platform_settings as ps
 
@@ -383,14 +399,16 @@ def allowed_model_ids(operator: Any) -> set[str] | None:
     groups = ps.model_groups()
     if group_id not in groups:
         return None
-    return set(groups[group_id])
+    return set(groups[group_id].get(engine) or [])
 
 
-def _effective_context_window(model_id: str, reported: Any = None) -> int:
+def _effective_context_window(
+    model_id: str, reported: Any = None, *, engine: str = DEFAULT_ENGINE
+) -> int:
     """Resolve context window: admin override > gateway-reported > known > default."""
     from awb_common.admin import platform_settings as ps
 
-    override = _override_for(model_id)
+    override = _override_for(model_id, engine)
     if override and override.get("context_window"):
         return ps.normalize_context_window(model_id, int(override["context_window"]))
     if reported is not None:
@@ -406,15 +424,17 @@ def _effective_context_window(model_id: str, reported: Any = None) -> int:
     return DEFAULT_CONTEXT_WINDOW
 
 
-def _effective_display_name(model_id: str, reported: str | None) -> str:
-    override = _override_for(model_id)
+def _effective_display_name(
+    model_id: str, reported: str | None, *, engine: str = DEFAULT_ENGINE
+) -> str:
+    override = _override_for(model_id, engine)
     if override and override.get("display_name"):
         return str(override["display_name"])
     return reported or model_id
 
 
-def resolved_context_window(model_id: str) -> int | None:
-    """Context window authoritative for Claude Code runtime (`[1m]` suffix math).
+def resolved_context_window(model_id: str, engine: str = DEFAULT_ENGINE) -> int | None:
+    """Context window authoritative for the runtime (`[1m]` suffix math).
 
     Admin override wins; otherwise the known-window table. The gateway-reported
     window is intentionally NOT consulted here: runtime lookup must be cheap and
@@ -422,7 +442,7 @@ def resolved_context_window(model_id: str) -> int | None:
     """
     from awb_common.admin import platform_settings as ps
 
-    override = _override_for(model_id)
+    override = _override_for(model_id, engine)
     if override and override.get("context_window"):
         return ps.normalize_context_window(model_id, int(override["context_window"]))
     known = _known_context_window(model_id)
@@ -437,20 +457,21 @@ def claude_runtime_model_id(model_id: str) -> str:
     return model_id
 
 
-def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
+def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
+    """一个网关条目 → 目录条目。``engine`` 决定读哪一份管理端覆盖。"""
     if isinstance(raw, str):
         mid = raw.strip()
         if not mid:
             return None
         return {
             "id": mid,
-            "name": _effective_display_name(mid, mid),
-            "display_name": _effective_display_name(mid, mid),
-            "context_window": _effective_context_window(mid),
-            "efforts": _effective_efforts(mid, None),
-            "default_effort": _effective_default_effort(mid),
+            "name": _effective_display_name(mid, mid, engine=engine),
+            "display_name": _effective_display_name(mid, mid, engine=engine),
+            "context_window": _effective_context_window(mid, engine=engine),
+            "efforts": _effective_efforts(mid, None, engine=engine),
+            "default_effort": _effective_default_effort(mid, engine=engine),
             "mode": "chat",
-            "override": bool(_override_for(mid)),
+            "override": bool(_override_for(mid, engine)),
         }
     if not isinstance(raw, dict):
         return None
@@ -462,22 +483,22 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
     try:
         # Prefer the admin override, then the gateway-reported window, then the
         # known-window table, then the default.
-        context_window = _effective_context_window(mid, ctx)
+        context_window = _effective_context_window(mid, ctx, engine=engine)
     except (TypeError, ValueError):
-        context_window = _effective_context_window(mid)
+        context_window = _effective_context_window(mid, engine=engine)
     if context_window <= 0:
-        context_window = _effective_context_window(mid)
+        context_window = _effective_context_window(mid, engine=engine)
     mode = str(raw.get("mode") or raw.get("type") or "chat").strip() or "chat"
-    efforts = _effective_efforts(mid, raw)
+    efforts = _effective_efforts(mid, raw, engine=engine)
     return {
         "id": mid,
-        "name": _effective_display_name(mid, name),
-        "display_name": _effective_display_name(mid, name),
+        "name": _effective_display_name(mid, name, engine=engine),
+        "display_name": _effective_display_name(mid, name, engine=engine),
         "context_window": context_window,
         "efforts": efforts,
-        "default_effort": _effective_default_effort(mid, efforts),
+        "default_effort": _effective_default_effort(mid, efforts, engine=engine),
         "mode": mode,
-        "override": bool(_override_for(mid)),
+        "override": bool(_override_for(mid, engine)),
     }
 
 
@@ -489,9 +510,10 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
 # 5min keeps the list fresh (admin/gateway reconfig) while making the cache
 # actually useful across consecutive messages.
 _GATEWAY_MODELS_CACHE_TTL_SEC = 300.0
-# (monotonic timestamp, (models, error)); only successful probes are cached and
-# retained as last-known-good after TTL expiry.
-_gateway_models_cache: tuple[float, tuple[list[dict[str, Any]], str | None]] | None = None
+# (monotonic timestamp, raw items) —— 缓存的是网关原样返回的条目，不带任何引擎的
+# 管理端覆盖。规范化按引擎每次现做：缓存已应用覆盖的结果会让先读的那个引擎把自己的
+# 显示名/上下文窗口写进缓存，另一个引擎照抄过去 —— 正是这次要消除的串味。
+_gateway_raw_cache: tuple[float, list[Any]] | None = None
 
 
 def gateway_model_ids() -> list[str]:
@@ -511,8 +533,8 @@ def gateway_model_ids() -> list[str]:
 
 def invalidate_gateway_models_cache() -> None:
     """Drop cached gateway models after endpoint credentials change."""
-    global _gateway_models_cache
-    _gateway_models_cache = None
+    global _gateway_raw_cache
+    _gateway_raw_cache = None
 
 
 def invalidate_model_catalogs() -> None:
@@ -523,24 +545,31 @@ def invalidate_model_catalogs() -> None:
     engine_auth.invalidate_subscription_catalog_cache()
 
 
+def _normalize_gateway_items(items: list[Any], engine: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in items:
+        entry = _normalize_model_entry(raw, engine)
+        if not entry or entry["id"] in seen:
+            continue
+        seen.add(entry["id"])
+        out.append(entry)
+    return out
+
+
 def _fetch_gateway_models(
-    timeout_sec: float = 5.0, *, force_refresh: bool = False
+    timeout_sec: float = 5.0, *, force_refresh: bool = False, engine: str = DEFAULT_ENGINE
 ) -> tuple[list[dict[str, Any]], str | None]:
-    global _gateway_models_cache
+    global _gateway_raw_cache
     now = time.monotonic()
-    if not force_refresh and _gateway_models_cache is not None:
-        cached_at, value = _gateway_models_cache
+    if not force_refresh and _gateway_raw_cache is not None:
+        cached_at, items = _gateway_raw_cache
         if now - cached_at < _GATEWAY_MODELS_CACHE_TTL_SEC:
-            # 必须发拷贝:list_models 会往返回的列表里 insert 默认模型、跑
-            # apply_admin_overrides、再 sort。直接交出缓存对象等于让它把「网关到底
-            # 有哪些模型」这个事实污染掉 —— 下一个读缓存的人会看到一个网关根本没有
-            # 的模型,而这正是挑辅助模型时必须能区分开的那件事。
-            models, error = value
-            return [dict(entry) for entry in models], error
-    stale = _gateway_models_cache[1][0] if _gateway_models_cache is not None else []
+            return _normalize_gateway_items(items, engine), None
+    stale = _gateway_raw_cache[1] if _gateway_raw_cache is not None else []
 
     def failed(error: str) -> tuple[list[dict[str, Any]], str]:
-        return ([dict(m) for m in stale] if stale else []), error
+        return (_normalize_gateway_items(stale, engine) if stale else []), error
 
     base = _gateway_base()
     if not base:
@@ -576,38 +605,32 @@ def _fetch_gateway_models(
         items = payload
     else:
         items = []
-    out: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for raw in items:
-        entry = _normalize_model_entry(raw)
-        if not entry or entry["id"] in seen:
-            continue
-        seen.add(entry["id"])
-        out.append(entry)
+    out = _normalize_gateway_items(items, engine)
     if not out:
         return failed("gateway returned no models")
-    _gateway_models_cache = (now, (out, None))
-    # 同上:缓存留原件,调用方拿拷贝。
-    return [dict(entry) for entry in out], None
+    _gateway_raw_cache = (now, items)
+    return out, None
 
 
-def _manual_override_models() -> list[dict[str, Any]]:
+def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]]:
     """Entries for admin-configured models the gateway does NOT report."""
     from awb_common.admin import platform_settings as ps
 
-    overrides = ps.model_overrides()
+    overrides = ps.model_overrides(engine)
     out: list[dict[str, Any]] = []
     for mid, ov in overrides.items():
-        display = _effective_display_name(mid, None)
+        display = _effective_display_name(mid, None, engine=engine)
         efforts = list(ov["efforts"]) if ov.get("efforts") else _heuristic_efforts(mid)
         out.append(
             {
                 "id": mid,
                 "name": display,
                 "display_name": display,
-                "context_window": _effective_context_window(mid, ov.get("context_window")),
+                "context_window": _effective_context_window(
+                    mid, ov.get("context_window"), engine=engine
+                ),
                 "efforts": efforts,
-                "default_effort": _effective_default_effort(mid, efforts),
+                "default_effort": _effective_default_effort(mid, efforts, engine=engine),
                 "mode": "chat",
                 "override": True,
             }
@@ -616,25 +639,27 @@ def _manual_override_models() -> list[dict[str, Any]]:
 
 
 def apply_admin_overrides(
-    models: list[dict[str, Any]], *, inject_missing: bool = False
+    models: list[dict[str, Any]], *, inject_missing: bool = False, engine: str = DEFAULT_ENGINE
 ) -> list[dict[str, Any]]:
-    """Stamp admin overrides onto a catalog in place.
+    """Stamp one engine's admin overrides onto a catalog in place.
 
     Gateway mode may inject ids the probe did not report (admin「添加模型」).
     Subscription mode only overlays attributes on ids already in the official
     catalog so a leftover gateway override cannot leak into the Claude list.
+
+    ``engine`` 决定用哪一份覆盖表：两个引擎各一份，互不注入对方的模型。
     """
     from awb_common.admin import platform_settings as ps
 
     ids = {str(m.get("id") or "") for m in models}
     if inject_missing:
-        for entry in _manual_override_models():
+        for entry in _manual_override_models(engine):
             if entry["id"] not in ids:
                 models.append(entry)
                 ids.add(entry["id"])
     for entry in models:
         mid = str(entry.get("id") or "")
-        ov = _override_for(mid)
+        ov = _override_for(mid, engine)
         if not ov:
             if ps.is_claude_model_id(mid) and entry.get("context_window"):
                 entry["context_window"] = ps.normalize_context_window(
@@ -648,7 +673,9 @@ def apply_admin_overrides(
             entry["name"] = str(ov["display_name"])
         if ov.get("efforts"):
             entry["efforts"] = list(ov["efforts"])
-            entry["default_effort"] = _effective_default_effort(mid, list(ov["efforts"]))
+            entry["default_effort"] = _effective_default_effort(
+                mid, list(ov["efforts"]), engine=engine
+            )
         elif ov.get("default_effort"):
             entry["default_effort"] = str(ov["default_effort"])
         entry["override"] = True
@@ -680,7 +707,7 @@ def list_models(
 
     from awb_common.engine import engine_auth
 
-    allowed = allowed_model_ids(operator) if operator is not None else None
+    allowed = allowed_model_ids(operator, DEFAULT_ENGINE) if operator is not None else None
 
     def _visible(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if allowed is None:
@@ -691,7 +718,11 @@ def list_models(
     if mode == engine_auth.MODE_SUBSCRIPTION:
         meta = engine_auth.subscription_catalog_meta(force_refresh=force_refresh)
         models = _visible(
-            apply_admin_overrides([dict(m) for m in meta["models"]], inject_missing=False)
+            apply_admin_overrides(
+                [dict(m) for m in meta["models"]],
+                inject_missing=False,
+                engine=DEFAULT_ENGINE,
+            )
         )
         st = engine_auth.status()
         return {
@@ -708,9 +739,9 @@ def list_models(
         }
 
     if force_refresh:
-        models, err = _fetch_gateway_models(force_refresh=True)
+        models, err = _fetch_gateway_models(force_refresh=True, engine=DEFAULT_ENGINE)
     else:
-        models, err = _fetch_gateway_models()
+        models, err = _fetch_gateway_models(engine=DEFAULT_ENGINE)
     if models:
         source = "gateway-stale" if err else "gateway"
     else:
@@ -725,12 +756,16 @@ def list_models(
     # 保证 list_models 输出永远带 per-model 档位。已带值的条目不动。
     for entry in models:
         if entry.get("efforts") is None:
-            entry["efforts"] = _effective_efforts(str(entry.get("id") or ""), None)
+            entry["efforts"] = _effective_efforts(
+                str(entry.get("id") or ""), None, engine=DEFAULT_ENGINE
+            )
         if entry.get("default_effort") is None:
             entry["default_effort"] = _effective_default_effort(
-                str(entry.get("id") or ""), list(entry.get("efforts") or [])
+                str(entry.get("id") or ""),
+                list(entry.get("efforts") or []),
+                engine=DEFAULT_ENGINE,
             )
-    apply_admin_overrides(models, inject_missing=True)
+    apply_admin_overrides(models, inject_missing=True, engine=DEFAULT_ENGINE)
     models = _visible(models)
     models.sort(key=lambda m: m["id"])
     return {
@@ -750,23 +785,22 @@ def list_models(
 def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> dict[str, Any]:
     """Codex 版 list_models —— 与上面的 Claude 实现平行、互不改写。
 
-    目前只接了网关模式:codex 与 Claude 共用同一个 lab 网关
+    只接了网关模式:codex 与 Claude 共用同一个 lab 网关
     (ANTHROPIC_BASE_URL/ANTHROPIC_API_KEY)，B 组的出口 proxy 只是换成
     codex 走的 Responses API 协议、不换目标，所以模型名录同源，直接复用
-    `_fetch_gateway_models()` 的缓存结果，不重新打一次探测请求。
+    `_fetch_gateway_models` 的探测结果，不重新打一次请求。
 
-    订阅模式的官方目录解析器归 `codex_auth.py`（不在本组 scope，且截至本次改动
-    尚未落地）—— 这里如实返回空目录 + 明确 error，不编造数据，也不允许悄悄退回
-    Claude 的目录（那是 CLAUDE.md 明令禁止的「读不到就退回 claude」兜底）。
+    Codex 侧目录**不镜像 Claude 的覆盖**：网关名录虽同源，管理端的显示名、上下文
+    窗口、推理档位都按 engine 各存一份（`engine=codex`），所以同一个 id 可以给两个
+    引擎配出不同的样子。手工添加的模型也只注入到它所属的引擎。
 
-    admin 手工「添加模型」覆盖表(`platform_settings.model_overrides`)目前是不分
-    engine 的单一全局字典；对它做 `inject_missing=True` 会把管理员为 Claude 添加
-    的手工模型注入进 codex 目录（反之亦然），本阶段先不接，避免两个引擎的目录
-    串味。
+    订阅模式的官方目录解析器归 `codex_auth.py`（尚未落地）—— 这里如实返回空目录 +
+    明确 error，不编造数据，也不允许悄悄退回 Claude 的目录（那是明令禁止的
+    「读不到就退回 claude」兜底）。
     """
     from awb_common.engine import engine_auth
 
-    allowed = allowed_model_ids(operator) if operator is not None else None
+    allowed = allowed_model_ids(operator, ENGINE_CODEX) if operator is not None else None
 
     def _visible(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if allowed is None:
@@ -787,8 +821,20 @@ def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> 
             "auth_mode": mode,
         }
 
-    models, err = _fetch_gateway_models(force_refresh=force_refresh)
-    models = _visible([dict(m) for m in models])
+    models, err = _fetch_gateway_models(force_refresh=force_refresh, engine=ENGINE_CODEX)
+    for entry in models:
+        if entry.get("efforts") is None:
+            entry["efforts"] = _effective_efforts(
+                str(entry.get("id") or ""), None, engine=ENGINE_CODEX
+            )
+        if entry.get("default_effort") is None:
+            entry["default_effort"] = _effective_default_effort(
+                str(entry.get("id") or ""),
+                list(entry.get("efforts") or []),
+                engine=ENGINE_CODEX,
+            )
+    apply_admin_overrides(models, inject_missing=True, engine=ENGINE_CODEX)
+    models = _visible(models)
     models.sort(key=lambda m: m["id"])
     source = "unavailable" if not models else ("gateway-stale" if err else "gateway")
     return {

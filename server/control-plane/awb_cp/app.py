@@ -82,7 +82,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         NotFoundError,
     )
     from awb_common.node_tokens import NodeTokenSigner, load_or_create_private_key
-    from awb_common.engine import ENGINE_CODEX
+    from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, VALID_ENGINES
     from awb_cp.model_catalog import ModelCatalogSnapshotManager
     from awb_cp.client_release import (
         ClientReleaseError,
@@ -518,7 +518,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         service.apply_platform_settings(params)
         if set(params) & {
             "auth_mode", "gateway_base_url", "gateway_api_key", "clear_gateway_api_key",
-            "model_overrides",
         }:
             # 网关地址/key 变了,两个引擎共用同一个 lab 网关探测结果,codex 的
             # 缓存目录同样失效——只标 Claude 那份会让管理端 codex 目录继续显示
@@ -555,20 +554,45 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _runtime_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         result = service.update_runtime_settings(params)
         if "model_overrides" in params:
+            # 覆盖改动会进 runtime.config 下发，两个引擎各自的目录都可能受影响
+            # （front-end 只按引擎传，但那一路走的是下面的 override RPC）。
             model_catalog_snapshots.mark_stale()
+            codex_model_catalog_snapshots.mark_stale()
         return result
+
+    def _override_engine(params: dict[str, Any]) -> str | None:
+        """覆盖 RPC 里的引擎；没传/传错返回 None，由调用方保守地标两份都 stale。
+
+        这里不报错：service.set_model_override 已经先做过同样的校验并会抛出来，
+        走到这一步说明引擎值合法。
+        """
+        raw = params.get("engine")
+        if raw is None or str(raw).strip() == "":
+            return None
+        engine = str(raw).strip().lower()
+        return engine if engine in VALID_ENGINES else None
+
+    def _mark_engine_catalog_stale(engine: str | None) -> None:
+        """覆盖改动只影响被改的那个引擎的目录，另一个不用重探。"""
+        if engine == ENGINE_CODEX:
+            codex_model_catalog_snapshots.mark_stale()
+        elif engine == ENGINE_CLAUDE:
+            model_catalog_snapshots.mark_stale()
+        else:
+            model_catalog_snapshots.mark_stale()
+            codex_model_catalog_snapshots.mark_stale()
 
     def _model_group_delete(params: dict[str, Any]) -> dict[str, Any]:
         return service.delete_model_group(params, _push_user_projection)
 
     def _runtime_model_override_set(params: dict[str, Any]) -> dict[str, Any]:
         result = service.set_model_override(params)
-        model_catalog_snapshots.mark_stale()
+        _mark_engine_catalog_stale(_override_engine(params))
         return result
 
     def _runtime_model_override_delete(params: dict[str, Any]) -> dict[str, Any]:
         result = service.clear_model_override(params)
-        model_catalog_snapshots.mark_stale()
+        _mark_engine_catalog_stale(_override_engine(params))
         return result
 
     def _compliance_overview(params: dict[str, Any]) -> dict[str, Any]:

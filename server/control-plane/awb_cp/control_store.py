@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import uuid
 from contextlib import contextmanager
@@ -21,9 +22,12 @@ from awb_common.db import (
     make_sessionmaker,
     upsert,
 )
+from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_cp import models as m
 
-SCHEMA_VERSION = 5
+log = logging.getLogger("awb.control.store")
+
+SCHEMA_VERSION = 6
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -69,20 +73,42 @@ class AuthenticationError(ControlStoreError):
 #: 模型来源。gateway / subscription 由探测写入，manual 是管理端手工添加的。
 MODEL_ORIGINS = ("gateway", "subscription", "manual")
 
+#: 管理端可覆盖的模型属性列（都在 model_overrides 表上）。
+MODEL_ATTRIBUTE_COLUMNS = (
+    "display_name_override",
+    "context_window",
+    "efforts",
+    "default_effort",
+    "is_oneshot",
+)
+
+
+def _normalize_engine(engine: Any) -> str:
+    value = str(engine or "").strip().lower()
+    return value if value in VALID_ENGINES else DEFAULT_ENGINE
+
 
 def _model_row(row: m.Model) -> dict[str, Any]:
-    """models 表的一行 → 稳定的 dict。
-
-    efforts 是 JSON 列，读回来已经是 list；这里只保证元素是 str、其余形状一律归成
-    None，管理端和节点两侧都不用再判类型。
-    """
-    raw = row.efforts
+    """models 登记表的一行 → 稳定的 dict。只描述「这个 id 被探到过」。"""
     return {
         "id": row.id,
         "display_name": row.display_name,
         "origin": row.origin,
         "first_seen_at": row.first_seen_at,
         "last_seen_at": row.last_seen_at,
+        "updated_at": row.updated_at,
+    }
+
+
+def _override_row(row: m.ModelOverride) -> dict[str, Any]:
+    """model_overrides 的一行 → 稳定 dict。
+
+    efforts 是 JSON 列，读回来已经是 list；这里只保证元素是 str。
+    """
+    raw = row.efforts
+    return {
+        "engine": row.engine,
+        "model_id": row.model_id,
         "display_name_override": row.display_name_override,
         "context_window": int(row.context_window) if row.context_window is not None else None,
         "efforts": [str(e) for e in raw] if isinstance(raw, list) else None,
@@ -93,7 +119,7 @@ def _model_row(row: m.Model) -> dict[str, Any]:
 
 
 def _override_entry(row: dict[str, Any]) -> dict[str, Any]:
-    """一行模型 → 推给节点的 override 条目；没有任何覆盖时返回空 dict。"""
+    """一行覆盖 → 推给节点的 override 条目；没有任何覆盖时返回空 dict。"""
     entry: dict[str, Any] = {}
     if row.get("display_name_override"):
         entry["display_name"] = str(row["display_name_override"])
@@ -152,6 +178,7 @@ class ControlStore:
     def _init_schema(self) -> None:
         m.ControlBase.metadata.create_all(self.engine)
         needs_override_import = False
+        needs_engine_upgrade = False
         with self._session() as session:
             version = session.scalar(
                 select(m.SchemaMeta.version).where(m.SchemaMeta.component == "control-plane")
@@ -184,18 +211,15 @@ class ControlStore:
                     ):
                         session.execute(text(statement))
             if version is not None and version < 5:
-                # 模型属性从 runtime.config 的 JSON 搬进 models 表。
-                have = {col["name"] for col in inspect(self.engine).get_columns("models")}
-                for name, decl in (
-                    ("display_name_override", "VARCHAR(128) NULL"),
-                    ("context_window", "INT NULL"),
-                    ("efforts", "JSON NULL"),
-                    ("default_effort", "VARCHAR(16) NULL"),
-                    ("is_oneshot", "TINYINT(1) NOT NULL DEFAULT 0"),
-                ):
-                    if name not in have:
-                        session.execute(text(f"ALTER TABLE models ADD COLUMN {name} {decl}"))
+                # v4 的模型属性只存在 runtime.config 的 JSON 里。v5 之后属性行落到
+                # model_overrides（见下面的 v6），所以这里只标记「要从 JSON 补一次」，
+                # 不再往 models 表加早已废弃的列。
                 needs_override_import = True
+            if version is not None and version < 6:
+                # 属性覆盖从 models 拆到 model_overrides（主键带 engine），分组绑定
+                # 也补 engine 列。两件事都必须按旧数据回填，否则升级后管理端会看到
+                # 「覆盖全没了」。
+                needs_engine_upgrade = True
             upsert(
                 session,
                 m.SchemaMeta,
@@ -204,6 +228,9 @@ class ControlStore:
             )
         if needs_override_import:
             self._import_legacy_model_overrides()
+        if needs_engine_upgrade:
+            self._upgrade_model_overrides_to_engine()
+            self._upgrade_group_models_to_engine()
 
     def ping(self) -> bool:
         with self._session() as session:
@@ -683,25 +710,39 @@ class ControlStore:
                 _model_row(row) for row in session.scalars(select(m.Model).order_by(m.Model.id))
             ]
 
-    #: 管理端可覆盖的模型属性列。display_name_override 与探测上报的 display_name
-    #: 分开存：前者是管理员写的，后者是上游说的，清掉覆盖要能回到上游值。
-    MODEL_ATTRIBUTE_COLUMNS = (
-        "display_name_override",
-        "context_window",
-        "efforts",
-        "default_effort",
-        "is_oneshot",
-    )
+    #: 管理端可覆盖的模型属性列（都在 model_overrides 上）。display_name_override
+    #: 与探测上报的 display_name 分开存：前者是管理员写的，后者是上游说的。
+    MODEL_ATTRIBUTE_COLUMNS = MODEL_ATTRIBUTE_COLUMNS
 
-    def set_model_attributes(self, model_id: str, **fields: Any) -> dict[str, Any]:
-        """写模型属性；行不存在就按手工添加的模型建一行。
+    def list_model_overrides(self, *, engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]]:
+        """一个引擎下的全部覆盖行，按 model_id 排序。"""
+        eng = _normalize_engine(engine)
+        with self._session() as session:
+            return [
+                _override_row(row)
+                for row in session.scalars(
+                    select(m.ModelOverride)
+                    .where(m.ModelOverride.engine == eng)
+                    .order_by(m.ModelOverride.model_id)
+                )
+            ]
+
+    def set_model_attributes(
+        self, model_id: str, *, engine: str = DEFAULT_ENGINE, **fields: Any
+    ) -> dict[str, Any]:
+        """写模型属性；覆盖行不存在就建一行。
 
         只写传进来的字段，没传的不动 —— 「设为辅助模型」这种单字段调用不该顺手把
         显示名和窗口覆盖清掉。显式传 None 仍然是「清掉这一项」。
+
+        ``engine`` 是覆盖的第二层主键：同一个 model id 在两个引擎下各存一份。手工
+        添加的模型额外在登记表里补一行（origin=manual），否则分组的勾选框里根本看
+        不到它。
         """
         mid = str(model_id or "").strip()
         if not mid or len(mid) > 190:
             raise ValueError("model_id is required")
+        eng = _normalize_engine(engine)
         unknown = set(fields) - set(self.MODEL_ATTRIBUTE_COLUMNS)
         if unknown:
             raise ValueError("unsupported model attributes: " + ", ".join(sorted(unknown)))
@@ -712,6 +753,7 @@ class ControlStore:
         if "is_oneshot" in values:
             values["is_oneshot"] = bool(values["is_oneshot"])
         with self._session() as session:
+            # 登记行只在手工添加时需要；探测过的 id 已经有行了，重复 upsert 无害。
             upsert(
                 session,
                 m.Model,
@@ -721,51 +763,86 @@ class ControlStore:
                 }],
                 ("updated_at",),
             )
+            upsert(
+                session,
+                m.ModelOverride,
+                [{
+                    "engine": eng, "model_id": mid, "updated_at": now,
+                }],
+                ("updated_at",),
+            )
             if values:
                 session.execute(
-                    update(m.Model).where(m.Model.id == mid).values(**values, updated_at=now),
+                    update(m.ModelOverride)
+                    .where(m.ModelOverride.engine == eng, m.ModelOverride.model_id == mid)
+                    .values(**values, updated_at=now),
                     execution_options=_NO_SYNC,
                 )
             if values.get("is_oneshot"):
-                # 辅助模型同一时刻只有一个：标别的就把旧的摘掉。
+                # 辅助模型同一时刻只有一个：标别的就把同引擎下旧的摘掉。两个引擎
+                # 各自一个，Claude 换辅助模型不该把 Codex 的顶掉。
                 session.execute(
-                    update(m.Model)
-                    .where(m.Model.id != mid, m.Model.is_oneshot == True)  # noqa: E712
+                    update(m.ModelOverride)
+                    .where(
+                        m.ModelOverride.engine == eng,
+                        m.ModelOverride.model_id != mid,
+                        m.ModelOverride.is_oneshot == True,  # noqa: E712
+                    )
                     .values(is_oneshot=False, updated_at=now),
                     execution_options=_NO_SYNC,
                 )
-        return self.get_model(mid) or {}
+        return self.get_model_override(mid, engine=eng) or {}
 
-    def get_model(self, model_id: str) -> dict[str, Any] | None:
+    def get_model_override(
+        self, model_id: str, *, engine: str = DEFAULT_ENGINE
+    ) -> dict[str, Any] | None:
         with self._session() as session:
-            row = session.get(m.Model, model_id)
-            return _model_row(row) if row else None
+            row = session.get(m.ModelOverride, (_normalize_engine(engine), str(model_id or "").strip()))
+            return _override_row(row) if row else None
 
-    def clear_model_attributes(self, model_id: str) -> bool:
-        """清掉管理端覆盖，回到探测上报的值。
+    def clear_model_attributes(self, model_id: str, *, engine: str = DEFAULT_ENGINE) -> bool:
+        """清掉一个引擎下这份覆盖。
 
-        手工添加、且从来没被探测到过的模型直接删行 —— 它本来就只因为这份覆盖才
-        存在，留一行空壳只会在分组勾选框里碍事。绑定它的分组行跟着 CASCADE 掉。
+        登记行只在「手工添加、且从来没被探测到过」时一并删掉 —— 它本来就只因为
+        这份覆盖才存在，留一行空壳只会在分组勾选框里碍事。别的引擎还有覆盖时不删。
         """
+        mid = str(model_id or "").strip()
+        eng = _normalize_engine(engine)
         with self._session() as session:
-            row = session.get(m.Model, model_id)
-            if row is None:
-                return False
-            if str(row.origin) == "manual" and not row.last_seen_at:
+            row = session.get(m.ModelOverride, (eng, mid))
+            if row is not None:
                 session.delete(row)
-                return True
-            for column in self.MODEL_ATTRIBUTE_COLUMNS:
-                setattr(row, column, False if column == "is_oneshot" else None)
-            row.updated_at = iso_utc()
-            return True
+            remaining = session.scalar(
+                select(func.count())
+                .select_from(m.ModelOverride)
+                .where(m.ModelOverride.model_id == mid)
+            )
+            if not remaining:
+                registry = session.get(m.Model, mid)
+                if registry is not None and str(registry.origin) == "manual" and not registry.last_seen_at:
+                    session.delete(registry)
+            return row is not None
 
-    def model_override_map(self) -> dict[str, dict[str, Any]]:
-        """推给节点的 model_overrides 线格式 —— 从表里算出来，表才是事实。"""
+    def model_override_map(self, *, engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
+        """推给节点的 model_overrides 线格式 —— 只含这一个引擎的覆盖。
+
+        表是事实，配置里那份只是副本。
+        """
+        eng = _normalize_engine(engine)
+        with self._session() as session:
+            rows = [
+                _override_row(row)
+                for row in session.scalars(
+                    select(m.ModelOverride)
+                    .where(m.ModelOverride.engine == eng)
+                    .order_by(m.ModelOverride.model_id)
+                )
+            ]
         out: dict[str, dict[str, Any]] = {}
-        for row in self.list_model_registry():
+        for row in rows:
             entry = _override_entry(row)
             if entry:
-                out[str(row["id"])] = entry
+                out[str(row["model_id"])] = entry
         return out
 
     def _import_legacy_model_overrides(self) -> None:
@@ -778,12 +855,11 @@ class ControlStore:
         overrides = settings.get("model_overrides") if isinstance(settings, dict) else None
         if not isinstance(overrides, dict) or not overrides:
             return
-        existing = {str(row["id"]): row for row in self.list_model_registry()}
         for mid, entry in overrides.items():
             mid = str(mid or "").strip()
             if not mid or len(mid) > 190 or not isinstance(entry, dict):
                 continue
-            if _override_entry(existing.get(mid) or {}):
+            if _override_entry(self.get_model_override(mid) or {}):
                 continue  # 已经搬过了
             fields: dict[str, Any] = {}
             if entry.get("display_name"):
@@ -802,6 +878,125 @@ class ControlStore:
             if fields:
                 self.set_model_attributes(mid, **fields)
 
+    def _upgrade_model_overrides_to_engine(self) -> None:
+        """v5→v6：把旧的 models 表属性列搬进 model_overrides（engine=claude）。
+
+        旧表只有一个全局字典，无从知道每行属于哪个引擎；历史数据全是 Claude 侧
+        管理员手工加的，一律先归 claude，Codex 那边由管理员再配。只补空缺，重复
+        执行安全。
+        """
+        try:
+            columns = {col["name"] for col in inspect(self.engine).get_columns("models")}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("inspect models for v6 upgrade failed: %s", exc)
+            return
+        legacy = [c for c in MODEL_ATTRIBUTE_COLUMNS if c in columns]
+        if not legacy:
+            return
+        select_cols = ", ".join(f"`{c}`" for c in legacy)
+        with self._session() as session:
+            rows = list(session.execute(text(f"SELECT id, {select_cols} FROM models")))
+        for row in rows:
+            mid = str(row[0] or "").strip()
+            if not mid:
+                continue
+            fields: dict[str, Any] = {}
+            values = dict(zip(legacy, row[1:]))
+            if values.get("display_name_override"):
+                fields["display_name_override"] = str(values["display_name_override"])[:128]
+            if values.get("context_window"):
+                try:
+                    fields["context_window"] = int(values["context_window"])
+                except (TypeError, ValueError):
+                    pass
+            if isinstance(values.get("efforts"), (list, str)):
+                raw = values["efforts"]
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw)
+                    except json.JSONDecodeError:
+                        raw = None
+                if isinstance(raw, list):
+                    fields["efforts"] = [str(e) for e in raw]
+            if values.get("default_effort"):
+                fields["default_effort"] = str(values["default_effort"])[:16]
+            if values.get("is_oneshot"):
+                fields["is_oneshot"] = True
+            if fields and not _override_entry(self.get_model_override(mid) or {}):
+                self.set_model_attributes(mid, **fields)
+        # 搬完就把旧列删掉：留着会有第二个事实源，将来谁读错一次就是静默的覆盖丢失。
+        with self._session() as session:
+            for name in legacy:
+                session.execute(text(f"ALTER TABLE models DROP COLUMN {name}"))
+
+    def _upgrade_group_models_to_engine(self) -> None:
+        """v5→v6：给已有的分组绑定补 engine=claude。
+
+        旧绑定是裸 model id，同样无从判断引擎；历史分组是给 Claude 配的，归 claude。
+        复合主键要加一列，SQLite 只支持重建表，所以这里按方言分派。
+        """
+        try:
+            columns = {col["name"] for col in inspect(self.engine).get_columns("model_group_models")}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("inspect model_group_models for v6 upgrade failed: %s", exc)
+            return
+        if "engine" in columns:
+            return
+        dialect = self.engine.dialect.name
+        if dialect == "sqlite":
+            self._rebuild_group_models_sqlite()
+            return
+        if dialect != "mysql":
+            raise ControlStoreError(f"v6 upgrade not implemented for dialect {dialect!r}")
+        with self._session() as session:
+            session.execute(
+                text(
+                    "ALTER TABLE model_group_models "
+                    "ADD COLUMN engine VARCHAR(16) NOT NULL DEFAULT 'claude' AFTER group_id"
+                )
+            )
+            session.execute(
+                text(
+                    "ALTER TABLE model_group_models DROP PRIMARY KEY, "
+                    "ADD PRIMARY KEY (group_id, engine, model_id)"
+                )
+            )
+
+    def _rebuild_group_models_sqlite(self) -> None:
+        """SQLite 版 v6：重建 model_group_models 让 engine 进主键。
+
+        外键在 SQLite 上要临时关掉，否则重建期间删旧表会因引用而失败。
+        """
+        with self._session() as session:
+            session.execute(text("PRAGMA foreign_keys=OFF"))
+            session.execute(
+                text(
+                    "CREATE TABLE model_group_models_new ("
+                    "group_id VARCHAR(64) NOT NULL, "
+                    "engine VARCHAR(16) NOT NULL DEFAULT 'claude', "
+                    "model_id VARCHAR(190) NOT NULL, "
+                    "created_at VARCHAR(40) NOT NULL, "
+                    "PRIMARY KEY (group_id, engine, model_id), "
+                    "FOREIGN KEY (group_id) REFERENCES model_groups(id) ON DELETE CASCADE, "
+                    "FOREIGN KEY (model_id) REFERENCES models(id) ON DELETE CASCADE)"
+                )
+            )
+            session.execute(
+                text(
+                    "INSERT INTO model_group_models_new (group_id, engine, model_id, created_at) "
+                    f"SELECT group_id, '{DEFAULT_ENGINE}', model_id, created_at FROM model_group_models"
+                )
+            )
+            session.execute(text("DROP TABLE model_group_models"))
+            session.execute(text("ALTER TABLE model_group_models_new RENAME TO model_group_models"))
+            session.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS idx_control_model_group_models_model "
+                    "ON model_group_models (model_id)"
+                )
+            )
+            session.execute(text("PRAGMA foreign_keys=ON"))
+
     @staticmethod
     def _group_row(row: m.ModelGroup) -> dict[str, Any]:
         return {
@@ -813,15 +1008,16 @@ class ControlStore:
         }
 
     @staticmethod
-    def _group_model_ids(session: Session, group_id: str) -> list[str]:
-        return [
-            str(mid)
-            for mid in session.scalars(
-                select(m.ModelGroupModel.model_id)
-                .where(m.ModelGroupModel.group_id == group_id)
-                .order_by(m.ModelGroupModel.model_id)
-            )
-        ]
+    def _group_model_ids(session: Session, group_id: str) -> dict[str, list[str]]:
+        """分组的绑定，按引擎分：``{engine: [model_id]}``。"""
+        out: dict[str, list[str]] = {}
+        for engine, model_id in session.execute(
+            select(m.ModelGroupModel.engine, m.ModelGroupModel.model_id)
+            .where(m.ModelGroupModel.group_id == group_id)
+            .order_by(m.ModelGroupModel.engine, m.ModelGroupModel.model_id)
+        ):
+            out.setdefault(_normalize_engine(engine), []).append(str(model_id))
+        return out
 
     def list_model_groups(self) -> list[dict[str, Any]]:
         with self._session() as session:
@@ -829,12 +1025,21 @@ class ControlStore:
                 self._group_row(row)
                 for row in session.scalars(select(m.ModelGroup).order_by(m.ModelGroup.name))
             ]
-            bound: dict[str, list[str]] = {}
-            for group_id, model_id in session.execute(
-                select(m.ModelGroupModel.group_id, m.ModelGroupModel.model_id)
-                .order_by(m.ModelGroupModel.group_id, m.ModelGroupModel.model_id)
+            bound: dict[str, dict[str, list[str]]] = {}
+            for group_id, engine, model_id in session.execute(
+                select(
+                    m.ModelGroupModel.group_id,
+                    m.ModelGroupModel.engine,
+                    m.ModelGroupModel.model_id,
+                ).order_by(
+                    m.ModelGroupModel.group_id,
+                    m.ModelGroupModel.engine,
+                    m.ModelGroupModel.model_id,
+                )
             ):
-                bound.setdefault(str(group_id), []).append(str(model_id))
+                bound.setdefault(str(group_id), {}).setdefault(
+                    _normalize_engine(engine), []
+                ).append(str(model_id))
             counts = {
                 str(group_id): int(n)
                 for group_id, n in session.execute(
@@ -844,7 +1049,7 @@ class ControlStore:
                 )
             }
         for group in groups:
-            group["model_ids"] = bound.get(group["id"], [])
+            group["model_ids"] = bound.get(group["id"], {})
             group["user_count"] = counts.get(group["id"], 0)
         return groups
 
@@ -905,12 +1110,30 @@ class ControlStore:
             )
             return result.rowcount > 0
 
-    def set_model_group_models(self, group_id: str, model_ids: list[str]) -> dict[str, Any]:
-        wanted = [mid for mid in dict.fromkeys(str(m_id).strip() for m_id in model_ids) if mid]
+    def set_model_group_models(
+        self, group_id: str, models: dict[str, list[str]]
+    ) -> dict[str, Any]:
+        """整体替换一个分组的绑定。
+
+        ``models`` 按引擎分：``{engine: [model_id]}``。传进来的引擎键必须是合法
+        引擎，未知键直接报错而不是静默丢掉——否则管理端拼错一个引擎名，看到的是
+        「保存成功但分组是空的」。
+        """
+        if not isinstance(models, dict):
+            raise ValueError("models must be an object of {engine: [model_id]}")
+        normalized: dict[str, list[str]] = {}
+        for engine, model_ids in models.items():
+            eng = _normalize_engine(engine)
+            if eng != str(engine or "").strip().lower():
+                raise ValueError(f"unknown engine: {engine}")
+            ids = [mid for mid in dict.fromkeys(str(x).strip() for x in (model_ids or [])) if mid]
+            if ids:
+                normalized[eng] = ids
         now = iso_utc()
         with self._session() as session:
             if session.get(m.ModelGroup, group_id) is None:
                 raise NotFoundError(f"model group not found: {group_id}")
+            wanted = {mid for ids in normalized.values() for mid in ids}
             if wanted:
                 known = set(session.scalars(select(m.Model.id).where(m.Model.id.in_(wanted))))
                 missing = [mid for mid in wanted if mid not in known]
@@ -920,8 +1143,13 @@ class ControlStore:
                 delete(m.ModelGroupModel).where(m.ModelGroupModel.group_id == group_id),
                 execution_options=_NO_SYNC,
             )
-            for mid in wanted:
-                session.add(m.ModelGroupModel(group_id=group_id, model_id=mid, created_at=now))
+            for eng, ids in normalized.items():
+                for mid in ids:
+                    session.add(
+                        m.ModelGroupModel(
+                            group_id=group_id, engine=eng, model_id=mid, created_at=now
+                        )
+                    )
             session.execute(
                 update(m.ModelGroup).where(m.ModelGroup.id == group_id).values(updated_at=now),
                 execution_options=_NO_SYNC,

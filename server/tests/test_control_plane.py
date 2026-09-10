@@ -61,15 +61,15 @@ class ControlPlaneServiceTests(unittest.TestCase):
         )
 
     def test_schema_version_matches_store(self) -> None:
-        # 本分支把 CP schema 推到 5（模型分组 v4、模型属性入表 v5）。
-        self.assertEqual(SCHEMA_VERSION, 5)
+        # 本分支把 CP schema 推到 6（分组 v4、属性入表 v5、属性按引擎分 v6）。
+        self.assertEqual(SCHEMA_VERSION, 6)
         with self.store._session() as session:
             stamped = session.scalar(
                 select(models.SchemaMeta.version).where(
                     models.SchemaMeta.component == "control-plane"
                 )
             )
-        self.assertEqual(stamped, 5)
+        self.assertEqual(stamped, 6)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")
@@ -667,7 +667,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(changed["gateway"]["base_url"], "https://gateway.example")
             self.assertTrue(changed["gateway"]["api_key_configured"])
             self.assertNotIn("api_key", changed["gateway"])
-            self.assertIsNone(changed["oneshot"]["model"])
+            self.assertIsNone(changed["oneshot"]["claude"])
+            self.assertIsNone(changed["oneshot"]["codex"])
             self.assertEqual(changed["workspace"]["quota_bytes"], 1073741824)
             self.assertTrue(changed["gitlab"]["token_configured"])
             self.assertNotIn("token", changed["gitlab"])
@@ -681,14 +682,14 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                     json={"method": "admin_global_model_override_set",
                           "params": {"model_id": mid, "oneshot": True}},
                 ).json()["result"]
-            self.assertEqual(marked["oneshot"]["model"], "model-b")
-            self.assertFalse(marked["model_overrides"].get("model-a", {}).get("oneshot"))
+            self.assertEqual(marked["oneshot"]["claude"], "model-b")
+            self.assertFalse(marked["model_overrides"]["claude"].get("model-a", {}).get("oneshot"))
             # 存进去要能读回来:少拼一个键管理端就永远显示空,配了也看不见。
             reread = client.post(
                 "/rpc", headers=headers,
                 json={"method": "admin_platform_settings_get", "params": {}},
             ).json()["result"]
-            self.assertEqual(reread["oneshot"]["model"], "model-b")
+            self.assertEqual(reread["oneshot"]["claude"], "model-b")
 
             registered = client.post(
                 "/node/register",
@@ -742,15 +743,15 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(listed["groups"], [])
             self.assertEqual(listed["default_group_id"], "")
 
-            created = rpc("admin_model_group_create", {"name": "轻量", "model_ids": ["gw-flash"]})
+            created = rpc("admin_model_group_create", {"name": "轻量", "models": {"claude": ["gw-flash"]}})
             group_id = created["group"]["id"]
-            self.assertEqual(created["group"]["model_ids"], ["gw-flash"])
+            self.assertEqual(created["group"]["model_ids"], {"claude": ["gw-flash"]})
 
             # 绑一个登记表里没有的模型要被拒
             rejected = client.post(
                 "/rpc", headers=headers,
                 json={"method": "admin_model_group_update",
-                      "params": {"group_id": group_id, "model_ids": ["nope"]}},
+                      "params": {"group_id": group_id, "models": {"claude": ["nope"]}}},
             )
             self.assertEqual(rejected.status_code, 404, rejected.text)
 

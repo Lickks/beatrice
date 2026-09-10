@@ -20,11 +20,11 @@ from awb_common.admin import platform_settings as platset
 @pytest.fixture(autouse=True)
 def _gateway(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(engine_auth, "get_mode", lambda: "gateway")
-    monkeypatch.setattr(platset, "oneshot_model", lambda: "")
+    monkeypatch.setattr(platset, "oneshot_model", lambda engine="claude": "")
     monkeypatch.setattr(
         models,
-        "_gateway_models_cache",
-        (time.monotonic(), ([{"id": "real-a-mini"}, {"id": "real-b"}], None)),
+        "_gateway_raw_cache",
+        (time.monotonic(), [{"id": "real-a-mini"}, {"id": "real-b"}]),
     )
 
 
@@ -75,7 +75,7 @@ def test_alias_models_cover_a_single_tier_gateway(monkeypatch: pytest.MonkeyPatc
 def test_pinned_oneshot_model_takes_the_haiku_alias(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(platset, "oneshot_model", lambda: "real-b")
+    monkeypatch.setattr(platset, "oneshot_model", lambda engine="claude": "real-b")
     assert models.alias_models()["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "real-b"
     # 指定辅助模型只接管 haiku 这一档,大模型别名不受影响。
     assert models.alias_models()["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "real-b"

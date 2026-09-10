@@ -76,10 +76,10 @@ class EngineAuthTests(unittest.TestCase):
 
         engine_auth._catalog_cache = [{"id": "claude-sonnet-4-5"}]  # type: ignore[attr-defined]
         engine_auth._catalog_cache_at = 1.0  # type: ignore[attr-defined]
-        modelsmod._gateway_models_cache = (1.0, ([{"id": "deepseek-v4-flash"}], None))
+        modelsmod._gateway_raw_cache = (1.0, [{"id": "deepseek-v4-flash"}])
         engine_auth.set_mode(engine_auth.MODE_GATEWAY, actor="admin")
         self.assertIsNone(engine_auth._catalog_cache)
-        self.assertIsNone(modelsmod._gateway_models_cache)
+        self.assertIsNone(modelsmod._gateway_raw_cache)
 
     def test_normalize_desktop_blob(self) -> None:
         oauth = engine_auth._normalize_oauth(  # type: ignore[attr-defined]

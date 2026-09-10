@@ -91,7 +91,8 @@ def test_gateway_refresh_marks_stale_and_first_failure_falls_back(monkeypatch) -
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     good = modelsmod._normalize_model_entry({"id": "gateway-known"})
     assert good is not None
-    modelsmod._gateway_models_cache = (time.monotonic(), ([good], None))
+    # 缓存存的是网关原样条目（不带引擎覆盖），规范化每次现做。
+    modelsmod._gateway_raw_cache = (time.monotonic(), [{"id": "gateway-known"}])
     monkeypatch.setattr(modelsmod, "_gateway_base", lambda: "")
 
     stale = modelsmod.list_models(force_refresh=True)
@@ -264,7 +265,7 @@ def test_list_models_merges_manual_overrides(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0: (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
             [{"id": "gw-model", "name": "GW", "context_window": 64_000}],
             None,
         ),
@@ -320,7 +321,7 @@ def test_gateway_catalog_injects_admin_overrides(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False: (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
             [{"id": "deepseek-v4-flash", "name": "DS", "context_window": 1_000_000}],
             None,
         ),
@@ -463,7 +464,7 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0: (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
             [
                 modelsmod._normalize_model_entry(
                     {"id": "gw-flash", "name": "GW Flash", "capabilities": {"efforts": ["low", "medium"]}}
@@ -489,7 +490,7 @@ def test_agent_capabilities_per_model_efforts(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0: (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
             [
                 modelsmod._normalize_model_entry(
                     {"id": "gw-opus", "name": "GW Opus", "capabilities": {"efforts": ["low", "high", "max"]}}
@@ -517,8 +518,8 @@ def _stub_gateway(monkeypatch, ids=("gw-opus", "gw-flash")) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False: (
-            [modelsmod._normalize_model_entry({"id": mid, "name": mid}) for mid in ids],
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+            [modelsmod._normalize_model_entry({"id": mid, "name": mid}, engine) for mid in ids],
             None,
         ),
     )
@@ -535,7 +536,7 @@ class _Op:
 def test_model_group_filters_client_catalog(monkeypatch) -> None:
     """分组：挂组的人只看得到组里的模型；管理端目录不传 operator，拿全量。"""
     _stub_gateway(monkeypatch)
-    platset.apply_patch({"model_groups": {"mgrp_basic": ["gw-flash"]}}, actor="test")
+    platset.apply_patch({"model_groups": {"mgrp_basic": {"claude": ["gw-flash"]}}}, actor="test")
 
     assert {m["id"] for m in modelsmod.list_models()["models"]} == {"gw-opus", "gw-flash"}
     grouped = modelsmod.list_models(operator=_Op("mgrp_basic"))
@@ -558,14 +559,14 @@ def test_model_group_filters_client_catalog(monkeypatch) -> None:
 def test_model_group_empty_list_means_nothing(monkeypatch) -> None:
     """显式配成空清单的分组是管理员的选择，不是没配。"""
     _stub_gateway(monkeypatch)
-    platset.apply_patch({"model_groups": {"mgrp_none": []}}, actor="test")
+    platset.apply_patch({"model_groups": {"mgrp_none": {"claude": []}}}, actor="test")
     assert modelsmod.list_models(operator=_Op("mgrp_none"))["models"] == []
 
 
 def test_model_group_does_not_touch_alias_routing(monkeypatch) -> None:
     """别名路由 / 辅助模型是平台内部碎活，不跟分组走 —— 否则子代理都起不来。"""
     _stub_gateway(monkeypatch)
-    platset.apply_patch({"model_groups": {"mgrp_basic": ["gw-flash"]}}, actor="test")
+    platset.apply_patch({"model_groups": {"mgrp_basic": {"claude": ["gw-flash"]}}}, actor="test")
     assert modelsmod.gateway_model_ids() == ["gw-opus", "gw-flash"]
     assert set(modelsmod.alias_models().values()) == {"gw-opus", "gw-flash"}
 
@@ -590,7 +591,7 @@ def test_model_group_subscription_mode(monkeypatch) -> None:
         "status",
         lambda: type("S", (), {"ready": True, "error": None})(),
     )
-    platset.apply_patch({"model_groups": {"mgrp_lite": ["claude-haiku-4-5"]}}, actor="test")
+    platset.apply_patch({"model_groups": {"mgrp_lite": {"claude": ["claude-haiku-4-5"]}}}, actor="test")
     grouped = modelsmod.list_models(operator=_Op("mgrp_lite"))
     assert {m["id"] for m in grouped["models"]} == {"claude-haiku-4-5"}
     assert {m["id"] for m in modelsmod.list_models()["models"]} == {
@@ -602,7 +603,7 @@ def test_model_group_subscription_mode(monkeypatch) -> None:
 def test_default_model_group_catches_ungrouped(monkeypatch) -> None:
     """没挂组的账号落到默认分组；不设默认分组时仍是全放行。"""
     _stub_gateway(monkeypatch)
-    platset.apply_patch({"model_groups": {"mgrp_basic": ["gw-flash"]}}, actor="test")
+    platset.apply_patch({"model_groups": {"mgrp_basic": {"claude": ["gw-flash"]}}}, actor="test")
 
     # 没设默认分组：没挂组 = 全放行
     assert {m["id"] for m in modelsmod.list_models(operator=_Op(None))["models"]} == {
@@ -614,7 +615,7 @@ def test_default_model_group_catches_ungrouped(monkeypatch) -> None:
     assert {m["id"] for m in modelsmod.list_models(operator=_Op(None))["models"]} == {"gw-flash"}
     # 账号自己挂的组优先于默认分组
     platset.apply_patch({"model_groups": {
-        "mgrp_basic": ["gw-flash"], "mgrp_full": ["gw-opus", "gw-flash"],
+        "mgrp_basic": {"claude": ["gw-flash"]}, "mgrp_full": {"claude": ["gw-opus", "gw-flash"]},
     }}, actor="test")
     assert {m["id"] for m in modelsmod.list_models(operator=_Op("mgrp_full"))["models"]} == {
         "gw-opus",
@@ -666,7 +667,9 @@ def test_manual_model_row_exists_without_probe() -> None:
     store.set_model_attributes("hand-added", context_window=128_000)
     assert [row["id"] for row in store.list_model_registry()] == ["gw-opus", "hand-added"]
     group = store.create_model_group(name="g")
-    assert store.set_model_group_models(group["id"], ["hand-added"])["model_ids"] == ["hand-added"]
+    assert store.set_model_group_models(
+        group["id"], {"claude": ["hand-added"]}
+    )["model_ids"] == {"claude": ["hand-added"]}
 
 
 def test_clear_attributes_drops_unprobed_manual_row_only() -> None:
@@ -718,3 +721,121 @@ def test_legacy_override_import_is_idempotent() -> None:
     store.set_model_attributes("gw-opus", display_name_override="新名")
     store._import_legacy_model_overrides()
     assert store.model_override_map()["gw-opus"]["display_name"] == "新名"
+
+
+# --- 引擎维度：两个引擎的覆盖 / 分组互不串味 ---
+
+
+def test_overrides_are_scoped_per_engine() -> None:
+    """同一个 model id 在两个引擎下各存一份覆盖，互不覆盖。
+
+    网关模式下两个引擎探到的是同一份 id 清单，所以这是引擎维度必须存在的理由：
+    以前给 Claude 改上下文窗口会连带改掉 Codex 的。
+    """
+    store = _mem_store()
+    store.set_model_attributes("gw-opus", engine="claude", display_name_override="Claude 名", context_window=200_000)
+    store.set_model_attributes("gw-opus", engine="codex", display_name_override="Codex 名", context_window=1_000_000)
+
+    assert store.model_override_map(engine="claude")["gw-opus"] == {
+        "display_name": "Claude 名",
+        "context_window": 200_000,
+    }
+    assert store.model_override_map(engine="codex")["gw-opus"] == {
+        "display_name": "Codex 名",
+        "context_window": 1_000_000,
+    }
+
+
+def test_oneshot_is_exclusive_per_engine() -> None:
+    """辅助模型每个引擎各一个，Claude 换辅助模型不该把 Codex 的顶掉。"""
+    store = _mem_store()
+    store.sync_models([{"id": "gw-flash"}, {"id": "gw-mini"}], origin="gateway")
+    store.set_model_attributes("gw-opus", engine="claude", is_oneshot=True)
+    store.set_model_attributes("gw-flash", engine="codex", is_oneshot=True)
+    store.set_model_attributes("gw-mini", engine="codex", is_oneshot=True)
+
+    claude_flagged = [mid for mid, ov in store.model_override_map(engine="claude").items() if ov.get("oneshot")]
+    codex_flagged = [mid for mid, ov in store.model_override_map(engine="codex").items() if ov.get("oneshot")]
+    assert claude_flagged == ["gw-opus"]
+    assert codex_flagged == ["gw-mini"]
+
+
+def test_clearing_one_engine_keeps_the_other() -> None:
+    """清掉一个引擎的覆盖，另一个引擎那份不动；两边都清完才删掉手工登记行。"""
+    store = _mem_store()
+    store.set_model_attributes("hand-added", engine="claude", context_window=128_000)
+    store.set_model_attributes("hand-added", engine="codex", context_window=200_000)
+
+    assert store.clear_model_attributes("hand-added", engine="claude") is True
+    assert store.model_override_map(engine="claude") == {}
+    assert store.model_override_map(engine="codex")["hand-added"]["context_window"] == 200_000
+    # 登记行还在 —— 另一个引擎还引用它
+    assert "hand-added" in {row["id"] for row in store.list_model_registry()}
+
+    assert store.clear_model_attributes("hand-added", engine="codex") is True
+    # 两边都清完，纯手工加的登记行一并删掉
+    assert "hand-added" not in {row["id"] for row in store.list_model_registry()}
+
+
+def test_list_models_does_not_mix_engine_overrides(monkeypatch) -> None:
+    """目录侧：给 Claude 配的覆盖不能漏进 Codex 目录，反之亦然。"""
+    _stub_gateway(monkeypatch, ids=("gw-opus", "gw-flash"))
+    platset.apply_patch(
+        {"model_overrides": {"claude": {"gw-opus": {"context_window": 200_000}}}},
+        actor="test",
+    )
+    claude = {m["id"]: m for m in modelsmod.list_models(engine="claude")["models"]}
+    codex = {m["id"]: m for m in modelsmod.list_models(engine="codex")["models"]}
+    assert claude["gw-opus"]["context_window"] == 200_000
+    assert claude["gw-opus"]["override"] is True
+    # Codex 目录没被写进 Claude 那份覆盖
+    assert codex["gw-opus"].get("override") is not True
+
+
+def test_manual_model_injection_is_per_engine(monkeypatch) -> None:
+    """手工添加的模型只进它所属引擎的目录。"""
+    _stub_gateway(monkeypatch, ids=("gw-opus",))
+    platset.apply_patch(
+        {"model_overrides": {"codex": {"hand-codex": {"context_window": 128_000}}}},
+        actor="test",
+    )
+    codex_ids = {m["id"] for m in modelsmod.list_models(engine="codex")["models"]}
+    claude_ids = {m["id"] for m in modelsmod.list_models(engine="claude")["models"]}
+    assert "hand-codex" in codex_ids
+    assert "hand-codex" not in claude_ids
+
+
+def test_group_filter_is_per_engine(monkeypatch) -> None:
+    """分组绑定按引擎生效：同一个模型可以只给 Codex 放行。"""
+    _stub_gateway(monkeypatch, ids=("gw-opus", "gw-flash"))
+    platset.apply_patch(
+        {"model_groups": {"mgrp_codex_only": {"codex": ["gw-flash"]}}},
+        actor="test",
+    )
+    op = _Op("mgrp_codex_only")
+    assert {m["id"] for m in modelsmod.list_models(operator=op, engine="codex")["models"]} == {"gw-flash"}
+    # Claude 侧这个分组是空清单 = 该引擎下没有模型可用
+    assert modelsmod.list_models(operator=op, engine="claude")["models"] == []
+
+
+def test_legacy_flat_override_payload_is_read_as_claude() -> None:
+    """旧格式（不分引擎的扁平字典）按 claude 读，不能报错或丢数据。"""
+    from awb_common.admin import platform_settings as ps
+
+    ps._write(ps.KEY_MODEL_OVERRIDES, {"lite-a": {"context_window": 128_000}}, actor="test")
+    assert ps.model_overrides("claude") == {"lite-a": {"context_window": 128_000}}
+    assert ps.model_overrides("codex") == {}
+
+
+def test_legacy_flat_group_payload_applies_to_both_engines() -> None:
+    """旧格式分组（{gid: [id]}）对两个引擎都生效。
+
+    旧格式时期两套目录共享同一份 id 清单与同一套分组；只归 claude 会让 Codex
+    用户在下推完成前拿到空清单（滚动升级期间的供断）。
+    """
+    from awb_common.admin import platform_settings as ps
+
+    ps._write(ps.KEY_MODEL_GROUPS, {"mgrp_x": ["gw-opus"]}, actor="test")
+    groups = ps.model_groups()
+    assert groups["mgrp_x"]["claude"] == ["gw-opus"]
+    assert groups["mgrp_x"]["codex"] == ["gw-opus"]

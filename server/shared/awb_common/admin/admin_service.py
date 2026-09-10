@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from awb_common.config import Settings
+from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.isolation import (
     allocate_unix_uid,
     doctor_operator,
@@ -13,6 +14,17 @@ from awb_common.isolation import (
 )
 from awb_common.store.base import Store
 from awb_common.store.types import UNCHANGED, Operator
+
+
+def _engine_from_params(params: dict[str, Any]) -> str:
+    """从 RPC 参数取引擎；没传按 claude（既有调用方行为），传错直接报错。"""
+    raw = params.get("engine")
+    if raw is None or str(raw).strip() == "":
+        return DEFAULT_ENGINE
+    engine = str(raw).strip().lower()
+    if engine not in VALID_ENGINES:
+        raise ValueError(f"unknown engine: {raw}")
+    return engine
 
 
 class AdminService:
@@ -1031,11 +1043,13 @@ class AdminService:
         out["note"] = " · ".join(bits)
         return out
 
-    def model_overrides_get(self) -> dict[str, Any]:
+    def model_overrides_get(self, params: dict[str, Any] | None = None) -> dict[str, Any]:
         from awb_common.admin import platform_settings as platset
 
         out = self.platform_settings_get()
-        out["model_overrides"] = platset.model_overrides()
+        out["model_overrides"] = {
+            engine: platset.model_overrides(engine) for engine in VALID_ENGINES
+        }
         return out
 
     def model_override_set(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1044,6 +1058,7 @@ class AdminService:
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ValueError("model_id required")
+        engine = _engine_from_params(params)
         ctx_raw = params.get("context_window")
         context_window = None
         if ctx_raw is not None and str(ctx_raw).strip() != "":
@@ -1079,6 +1094,7 @@ class AdminService:
             )
         platset.set_model_override(
             model_id,
+            engine=engine,
             context_window=context_window,
             display_name=display_name or None,
             efforts=efforts,
@@ -1089,8 +1105,10 @@ class AdminService:
 
         modelsmod.invalidate_gateway_models_cache()
         out = self.platform_settings_get()
-        out["model_overrides"] = platset.model_overrides()
-        out["note"] = f"已保存模型 {model_id}"
+        out["model_overrides"] = {
+            eng: platset.model_overrides(eng) for eng in VALID_ENGINES
+        }
+        out["note"] = f"已保存模型 {engine}/{model_id}"
         return out
 
     def model_override_delete(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1099,13 +1117,18 @@ class AdminService:
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ValueError("model_id required")
-        removed = platset.delete_model_override(model_id, actor="admin")
+        engine = _engine_from_params(params)
+        removed = platset.delete_model_override(model_id, engine=engine, actor="admin")
         from awb_common.engine import models as modelsmod
 
         modelsmod.invalidate_gateway_models_cache()
         out = self.platform_settings_get()
-        out["model_overrides"] = platset.model_overrides()
+        out["model_overrides"] = {
+            eng: platset.model_overrides(eng) for eng in VALID_ENGINES
+        }
         out["note"] = (
-            f"已删除模型 {model_id} 的手动配置" if removed else f"模型 {model_id} 无手动配置"
+            f"已删除模型 {engine}/{model_id} 的手动配置"
+            if removed
+            else f"模型 {engine}/{model_id} 无手动配置"
         )
         return out
