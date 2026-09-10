@@ -2373,6 +2373,11 @@
         }
       }
     },
+    "modelChoiceDowngraded": {
+      "subagent": "你設定的子代理模型 {{from}} 已無法使用，已改為跟隨主會話的模型。",
+      "schedule": "定時任務使用的模型 {{from}} 已無法使用，已改為 {{to}}。",
+      "inherit": "跟隨主會話"
+    },
     "subagentModels": {
       "title": "Subagent",
       "description": "分別設定 Claude Code 和 Codex 執行子任務時使用的預設模型，併為 Codex Subagent 配置執行護欄。設定按入口生效，不會為每個模型單獨儲存。",

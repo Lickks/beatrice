@@ -2362,6 +2362,11 @@
         }
       }
     },
+    "modelChoiceDowngraded": {
+      "subagent": "你设置的子代理模型 {{from}} 已不可用，已改为跟随主会话的模型。",
+      "schedule": "定时任务使用的模型 {{from}} 已不可用，已改为 {{to}}。",
+      "inherit": "跟随主会话"
+    },
     "subagentModels": {
       "title": "Subagent",
       "description": "分别设置 Claude Code 和 Codex 执行子任务时使用的默认模型，并为 Codex Subagent 配置运行护栏。设置按入口生效，不会为每个模型单独保存。",

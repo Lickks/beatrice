@@ -37,6 +37,7 @@ import { installSystemNetworkErrorToastListener } from '@/lib/systemNetworkError
 import { installSilentInstallToastListener } from '@/lib/silentInstallToast';
 import { installProviderUpstreamErrorToastListener } from '@/lib/providerUpstreamErrorToast';
 import { installAutoPermissionFallbackToastListener } from '@/lib/autoPermissionFallbackToast';
+import { installModelChoiceDowngradedToastListener } from '@/lib/modelChoiceDowngradedToast';
 import { agentKindToVendor } from '@/components/sidebar/VendorIcon';
 import { installCcMgrUpgradeListener } from '@/state/ccMgrUpgradeStore';
 import {
@@ -325,6 +326,12 @@ export function App() {
   // device-link 控制端都显示一次可操作的人话提示, 不再让用户盲目重试。
   useEffect(() => {
     return installAutoPermissionFallbackToastListener();
+  }, []);
+
+  // 管理员把模型移出分组后, 客户端会把存过它的子agent/定时任务选择就地降级;
+  // 模型被悄悄换掉会莫名其妙, 显示一次提示说明原值与新值。
+  useEffect(() => {
+    return installModelChoiceDowngradedToastListener();
   }, []);
 
   // cc-mgr 版本不匹配的 UpgradeBanner: 订阅 main 的 CC_MGR_UPGRADE_AVAILABLE push +

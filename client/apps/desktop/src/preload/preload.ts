@@ -625,6 +625,8 @@ const fanOutMakerMyIssuesChanged = createIpcFanOut('maker:issues:changed');
 const fanOutMakerProviderUpstreamError = createIpcFanOut('maker:provider:upstream-error');
 // Claude Auto classifier 失败后单会话降级到 ask 的结构化广播。
 const fanOutMakerAutoPermissionFallback = createIpcFanOut('maker:auto-permission:fallback');
+// 本地存过的模型离开服务端目录、已被就地降级（payload = { engine, scope, from, to, scheduleId? }）。
+const fanOutMakerModelChoiceDowngraded = createIpcFanOut('maker:model-choice:downgraded');
 const fanOutMakerCodexRuntimeRouteChanged = createIpcFanOut('maker:codex-runtime-route-changed');
 // 延迟凭证切换在 turn 结束兑现的广播(payload = { sessionId, model, providerId })。
 const fanOutMakerSessionCredentialSwitchApplied = createIpcFanOut(
@@ -5399,6 +5401,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onProviderUpstreamError: fanOutMakerProviderUpstreamError,
     /** Claude Auto classifier 失败后降级到 ask 的会话级通知。 */
     onAutoPermissionFallback: fanOutMakerAutoPermissionFallback,
+    /** 本地存过的模型已离开服务端目录、被就地降级的通知。 */
+    onModelChoiceDowngraded: fanOutMakerModelChoiceDowngraded,
     /** 会话后台活动只读快照(turn 已结束但 CC 子进程仍在调模型)。 */
     getSessionBackgroundActivity: (sessionId: string): Promise<{ active: boolean }> =>
       ipcRenderer.invoke('maker:session-background-activity', sessionId),

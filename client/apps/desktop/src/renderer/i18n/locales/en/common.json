@@ -2363,6 +2363,11 @@
         }
       }
     },
+    "modelChoiceDowngraded": {
+      "subagent": "The subagent model {{from}} you set is no longer available, so it now follows the main session's model.",
+      "schedule": "The model {{from}} used by a scheduled task is no longer available, so it was changed to {{to}}.",
+      "inherit": "follow the main session"
+    },
     "subagentModels": {
       "title": "Subagents",
       "description": "Choose the default model used for sub tasks in Claude Code and Codex, and set guardrails for Codex subagents. The setting applies per entry, not per model.",
