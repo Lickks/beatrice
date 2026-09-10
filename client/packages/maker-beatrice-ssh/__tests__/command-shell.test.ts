@@ -65,8 +65,11 @@ class FakeShellStream extends EventEmitter {
 function shellFor(...streams: FakeShellStream[]): CommandShell {
   const queue = [...streams];
   const client = {
-    shell: (_window: unknown, cb: (err: Error | null, s: unknown) => void) =>
-      cb(null, queue.shift() ?? new FakeShellStream()),
+    exec: (
+      _command: string,
+      _opts: unknown,
+      cb: (err: Error | null, s: unknown) => void,
+    ) => cb(null, queue.shift() ?? new FakeShellStream()),
   };
   return new CommandShell(client as unknown as Client);
 }

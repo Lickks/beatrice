@@ -13,8 +13,10 @@
  * across calls, so `cd`, `export` and `source venv/bin/activate` mean what a
  * developer expects them to mean. A fresh exec channel per command throws all
  * of that away, which is why the old tool description had to teach `login=true`
- * workarounds for nvm and conda. sshd starts this channel as a login shell, so
- * the user's profile is loaded once and every later command sees it.
+ * workarounds for nvm and conda. The channel execs `bash --login` explicitly
+ * (see `open()`) rather than requesting a bare `shell`, so the profile is
+ * loaded once — in bash, regardless of what the account's own login shell is
+ * set to — and every later command sees it.
  *
  * Framing: each command is followed by markers carrying a per-command random
  * id, written to stdout (with the exit code) and stderr. Waiting for both ends
@@ -92,9 +94,19 @@ export class CommandShell {
     if (this.stream) return Promise.resolve(this.stream);
     if (this.opening) return this.opening;
     this.opening = new Promise<ClientChannel>((resolve, reject) => {
-      // `false` = no pty, on purpose: a pty echoes every command back and
+      // Exec `bash --login` instead of requesting a bare `shell` channel.
+      // A `shell` channel runs whatever the account's login shell is
+      // configured to be (tcsh, zsh, …) — and some of those (tcsh confirmed)
+      // hang forever finishing their job-control setup when there is no real
+      // pty, which is what we want (see the no-pty note below). Naming the
+      // interpreter ourselves sidesteps that entirely: the account's real
+      // shell only runs non-interactively as `<shell> -c "bash --login"` to
+      // launch it, which is fast, and bash itself is the process that stays
+      // up and reads our commands — bash does not have tcsh's hang.
+      //
+      // `pty: false` is on purpose: a pty echoes every command back and
       // wraps output in prompts and control sequences we would have to strip.
-      this.client.shell(false, (err, stream) => {
+      this.client.exec('bash --login', { pty: false }, (err, stream) => {
         if (err) {
           this.openFailed = true;
           reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err)));
@@ -119,8 +131,8 @@ export class CommandShell {
         stream.on('close', dropped);
         stream.on('error', dropped);
         this.stream = stream;
-        // sshd starts this as a login shell, so the profile runs and prints
-        // its MOTD / banner before we ask for anything. Burn it here, or it
+        // `bash --login` runs the profile and prints its MOTD / banner
+        // before we ask for anything. Burn it here, or it
         // would be handed back as the first command's stdout. Bounded by the
         // caller's own timeout, not a fixed guess: a slow-loading rc (module
         // loads, a heavy profile script) is a real scenario, not just a hung
