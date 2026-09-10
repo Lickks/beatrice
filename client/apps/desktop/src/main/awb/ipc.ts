@@ -221,8 +221,12 @@ export function registerAwbIpc(): void {
         // 目录是「哪些模型还在」的唯一事实源 —— 本地存过的模型一旦离开目录,顺手
         // 降级(子agent 覆盖 / 定时任务)。目录快照刚写入,纯函数才有得比。失败不影响
         // 这次目录返回:降级是尽力而为的清理,不是这次 RPC 的一部分。
-        if (agent === 'claude-code' || agent === 'codex') {
-          void applyModelChoiceReconcile(agent).catch((err) => {
+        //
+        // 未带 agent 的请求(`model_list` 就不带)与 `recordAwbModelCatalog` 同口径地
+        // 归到 claude-code —— 开机第一次拉目录走的就是这条路,漏了它等于主路径不生效。
+        const reconcileAgent = agent ?? 'claude-code';
+        if (reconcileAgent !== 'pi') {
+          void applyModelChoiceReconcile(reconcileAgent).catch((err) => {
             console.warn('[awb] model choice reconcile failed', err);
           });
         }
