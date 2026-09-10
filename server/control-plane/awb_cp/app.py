@@ -32,14 +32,17 @@ from awb_common.roles import (
 #: 闸门拿到空集合就报「没有节点应用了当前配置」——用户看到的就是「每次切完认证模式
 #: 刷新都失败」。所以有在线节点正等着领新配置时，先等它，别急着判失败。
 MODEL_CATALOG_APPLY_POLL_SEC = 0.5
-#: 等多久 = 一个心跳周期 + 余量（配置下发本身几乎瞬时，耗时就耗在等下一次心跳）。
-#: 用配置里的心跳间隔算，不写死：默认 15s，调大了这里跟着放宽。
-MODEL_CATALOG_APPLY_WAIT_FLOOR_SEC = 20.0
+#: 等多久 = 一个心跳周期 + 应用耗时 + 余量。耗时的两段：等下一次心跳（0..interval，
+#: 默认 15s），然后是节点侧的 apply 本身——切认证模式要停这个引擎的全部 daemon、
+#: 重建 proxy，lab 实测约 10s。两段相加才是「CP 看到 applied」的时刻，默认口径下
+#: 实测 24.5s，所以地板给 30s；心跳间隔调大了这里跟着放宽。
+MODEL_CATALOG_APPLY_WAIT_FLOOR_SEC = 30.0
+MODEL_CATALOG_APPLY_BUDGET_SEC = 15.0
 
 
 def _model_catalog_apply_wait_sec(settings: Any) -> float:
     interval = float(getattr(settings, "node_heartbeat_interval_sec", 15.0) or 15.0)
-    return max(MODEL_CATALOG_APPLY_WAIT_FLOOR_SEC, interval + 5.0)
+    return max(MODEL_CATALOG_APPLY_WAIT_FLOOR_SEC, interval + MODEL_CATALOG_APPLY_BUDGET_SEC)
 
 
 class RpcBody(BaseModel):
