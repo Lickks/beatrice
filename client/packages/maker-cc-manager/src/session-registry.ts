@@ -520,14 +520,6 @@ export class SessionRegistry {
       const value = process.env[key];
       if (typeof value === 'string' && value !== '') env[key] = value;
     }
-    // Remote file-service switch: the beatrice_ssh MCP (shared by both engines)
-    // reads env, not DB. Codex's MCP gets its env from this callback env (see
-    // codex-cc.ts), so the switch must ride along here to reach the beatrice_ssh
-    // subprocess. Daemon env is allowlisted and stamped by build_child_env.
-    const fileservice = process.env['AWB_FILESERVICE_SSH_ENABLED'];
-    if (typeof fileservice === 'string' && fileservice !== '') {
-      env['AWB_FILESERVICE_SSH_ENABLED'] = fileservice;
-    }
     env[BEATRICE_HELPER_SOCK_ENV] = this.ccMgrSocketPath;
     env[BEATRICE_HELPER_SESSION_ENV] = sessionId;
     return env;

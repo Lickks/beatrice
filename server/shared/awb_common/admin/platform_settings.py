@@ -27,7 +27,6 @@ KEY_CCMGR_IDLE = "ccmgr.session_idle_ms"
 KEY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_UPLOAD_SSH = "upload.ssh_enabled"
-KEY_FILESERVICE_SSH = "fileservice.ssh_enabled"
 KEY_MODEL_OVERRIDES = "models.overrides"
 KEY_MODEL_GROUPS = "models.groups"
 KEY_MODEL_DEFAULT_GROUP = "models.default_group"
@@ -308,28 +307,6 @@ def ssh_upload_enabled() -> bool:
         if text in ("0", "false", "no", "off"):
             return False
     env = _env_str("AWB_UPLOAD_SSH_ENABLED")
-    if env:
-        return env.lower() not in ("0", "false", "no", "off")
-    return False
-
-
-def ssh_fileservice_enabled() -> bool:
-    """Allow installing a remote node file service on registered SSH hosts.
-
-    Default off: the destination is a machine Beatrice does not own, so
-    dropping ``~/.beatrice-fs`` there is an explicit admin decision. SSH
-    read/write stay available via the shell path when this is off.
-    """
-    raw = _unwrap(_read(KEY_FILESERVICE_SSH))
-    if isinstance(raw, bool):
-        return raw
-    if raw is not None:
-        text = str(raw).strip().lower()
-        if text in ("1", "true", "yes", "on"):
-            return True
-        if text in ("0", "false", "no", "off"):
-            return False
-    env = _env_str("AWB_FILESERVICE_SSH_ENABLED")
     if env:
         return env.lower() not in ("0", "false", "no", "off")
     return False
@@ -769,9 +746,6 @@ def snapshot() -> dict[str, Any]:
             "max_bytes": upload_max_bytes(),
             "ssh_enabled": ssh_upload_enabled(),
         },
-        "fileservice": {
-            "ssh_enabled": ssh_fileservice_enabled(),
-        },
         "workspace": {
             "quota_enabled": workspace_quota_enabled(),
             "quota_bytes": workspace_quota_bytes(),
@@ -822,9 +796,6 @@ def snapshot() -> dict[str, Any]:
             ),
             "upload_ssh_enabled": _source(
                 KEY_UPLOAD_SSH, bool(_env_str("AWB_UPLOAD_SSH_ENABLED"))
-            ),
-            "fileservice_ssh_enabled": _source(
-                KEY_FILESERVICE_SSH, bool(_env_str("AWB_FILESERVICE_SSH_ENABLED"))
             ),
             "workspace_quota_enabled": _source(
                 KEY_WS_QUOTA_ENABLED,
@@ -921,15 +892,6 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             enabled = str(raw).strip().lower() not in ("0", "false", "no", "off")
         _write(KEY_UPLOAD_SSH, enabled, actor=actor)
         changed.append("upload_ssh_enabled")
-
-    if "fileservice_ssh_enabled" in patch and patch["fileservice_ssh_enabled"] is not None:
-        raw = patch["fileservice_ssh_enabled"]
-        if isinstance(raw, bool):
-            enabled = raw
-        else:
-            enabled = str(raw).strip().lower() not in ("0", "false", "no", "off")
-        _write(KEY_FILESERVICE_SSH, enabled, actor=actor)
-        changed.append("fileservice_ssh_enabled")
 
     if "workspace_quota_enabled" in patch and patch["workspace_quota_enabled"] is not None:
         raw = patch["workspace_quota_enabled"]
@@ -1085,7 +1047,6 @@ def apply_to_environ() -> None:
     os.environ["CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(ccmgr_idle_reap_interval_ms())
     os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
     os.environ["AWB_UPLOAD_SSH_ENABLED"] = "true" if ssh_upload_enabled() else "false"
-    os.environ["AWB_FILESERVICE_SSH_ENABLED"] = "true" if ssh_fileservice_enabled() else "false"
     os.environ["AWB_WORKSPACE_QUOTA_ENABLED"] = "true" if workspace_quota_enabled() else "false"
     os.environ["AWB_WORKSPACE_QUOTA_BYTES"] = str(workspace_quota_bytes())
     os.environ["AWB_TOKEN_QUOTA_5H"] = str(token_quota_5h())

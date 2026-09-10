@@ -92,9 +92,6 @@ class Settings:
         # these two exact names are permitted.
         "CODEX_HOME",
         "XDT_CODEX_API_KEY",
-        # SSH helper / beatrice_ssh MCP: whether the remote file service may be
-        # installed on registered hosts. Stamped by apply_to_environ.
-        "AWB_FILESERVICE_SSH_ENABLED",
     )
     isolation_env_anthropic_prefix: bool = True  # allow ANTHROPIC_* gateway creds
     # When True (default), operator children do NOT receive the real gateway key.

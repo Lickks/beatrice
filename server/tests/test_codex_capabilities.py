@@ -109,13 +109,6 @@ def test_claude_agent_capabilities_unaffected() -> None:
     assert caps["claude_bin"]
 
 
-def test_ssh_fileservice_enabled_defaults_off_on_both_engines() -> None:
-    claude = modelsmod.agent_capabilities(agent="claude-code")
-    codex = modelsmod.agent_capabilities(agent="codex")
-    assert claude["ssh_fileservice_enabled"] is False
-    assert codex["ssh_fileservice_enabled"] is False
-
-
 def test_list_models_engine_dimension_tags_output_and_does_not_mix() -> None:
     def urlopen(*args: object, **kwargs: object) -> _Response:
         return _Response({"data": [{"id": "shared-gateway-model"}]})

@@ -129,7 +129,6 @@ class RpcRouter:
             "ssh_host_add": self.ssh_host_add,
             "ssh_host_update": self.ssh_host_update,
             "ssh_host_remove": self.ssh_host_remove,
-            "ssh_fileservice_ensure": self.ssh_fileservice_ensure,
             "ssh_host_test": self.ssh_host_test,
             "ssh_host_secret": self.ssh_host_secret,
             "ssh_project_add": self.ssh_project_add,
@@ -1783,24 +1782,6 @@ class RpcRouter:
         fsmod.chown_path_to_operator(target_path.parent, uid=owner["uid"], gid=owner["gid"])
         fsmod.chown_path_to_operator(target_path, uid=owner["uid"], gid=owner["gid"])
         return {"target": target}
-
-    def ssh_fileservice_ensure(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Gate installing ``~/.beatrice-fs`` on a registered SSH host.
-
-        The real install is lazy (helper's first ssh_read). This RPC is the
-        Server-side lock: desktop hiding the entry is not enough. Off → 403
-        without touching the remote. On → acknowledge; do not install node here.
-        """
-        from awb_common.admin import platform_settings as ps
-
-        if not ps.ssh_fileservice_enabled():
-            raise RpcError(
-                "installing a remote file service on SSH hosts is disabled by the platform admin",
-                "ssh_fileservice_disabled",
-                403,
-            )
-        require_operator(ctx)
-        return {"ok": True, "enabled": True}
 
     def _ssh_uninstall_fileservice(self, ctx: AuthContext, host_id: str) -> None:
         """Stop a remote file-service daemon and remove ``~/.beatrice-fs``.

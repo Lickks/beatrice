@@ -33,24 +33,10 @@ interface HostFsState {
   allowImmediateRetry: boolean;
 }
 
-/** null = follow env; true/false override. Default env unset → false. */
-let enabledOverride: boolean | null = null;
-
+/** Remote file service is always attempted; an unreachable host falls back to shell. */
 const cache = new Map<string, CachedClient>();
 const hostState = new Map<string, HostFsState>();
 const connecting = new Map<string, Promise<FileServiceClient | null>>();
-
-export function setFileserviceEnabledForTests(value: boolean | null): void {
-  enabledOverride = value;
-}
-
-export function isFileserviceEnabled(): boolean {
-  if (enabledOverride !== null) return enabledOverride;
-  const raw = String(process.env.AWB_FILESERVICE_SSH_ENABLED ?? '')
-    .trim()
-    .toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
-}
 
 export function resetFileserviceState(): void {
   for (const [hostId, entry] of cache) {
@@ -284,8 +270,6 @@ export async function getFileServiceClient(
   host: HostEntry,
   opts?: { bundleBytes?: Buffer },
 ): Promise<FileServiceClient | null> {
-  if (!isFileserviceEnabled()) return null;
-
   const cached = cache.get(host.id);
   if (cached) {
     if (!cached.client.isDead) return cached.client;

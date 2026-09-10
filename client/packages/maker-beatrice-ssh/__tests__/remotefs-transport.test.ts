@@ -23,7 +23,6 @@ class FileServiceRpcError extends Error {
 }
 
 const lifecycle = vi.hoisted(() => ({
-  enabled: false,
   client: null as {
     isDead: boolean;
     request: (method: string, params: unknown) => Promise<unknown>;
@@ -34,26 +33,19 @@ const lifecycle = vi.hoisted(() => ({
     lifecycle.getCalls += 1;
     return lifecycle.client;
   },
-  isFileserviceEnabled: () => lifecycle.enabled,
   markRpcDead: (hostId: string) => {
     lifecycle.markCalls.push(hostId);
     lifecycle.client = null;
   },
   resetFileserviceState: () => {},
-  setFileserviceEnabledForTests: (value: boolean | null) => {
-    lifecycle.enabled = value === true;
-  },
 }));
 
 vi.mock('../src/fileservice/lifecycle.js', () => ({
   getFileServiceClient: lifecycle.getFileServiceClient,
-  isFileserviceEnabled: lifecycle.isFileserviceEnabled,
   markRpcDead: lifecycle.markRpcDead,
   resetFileserviceState: lifecycle.resetFileserviceState,
-  setFileserviceEnabledForTests: lifecycle.setFileserviceEnabledForTests,
 }));
 
-import { setFileserviceEnabledForTests } from '../src/fileservice/lifecycle.js';
 import { readFile } from '../src/ssh2/remotefs.js';
 
 const SHELL_MARKER = /__beatrice_[a-z0-9]+__/;
@@ -114,19 +106,13 @@ function queueShellRead(stream: FakeShellStream, content: string): void {
 }
 
 beforeEach(() => {
-  lifecycle.enabled = false;
   lifecycle.client = null;
   lifecycle.getCalls = 0;
   lifecycle.markCalls = [];
 });
 
-afterEach(() => {
-  setFileserviceEnabledForTests(null);
-});
-
 describe('remotefs transport', () => {
   it('RPC 可用: readFile 走 rpc 且不跑 shell 脚本', async () => {
-    setFileserviceEnabledForTests(true);
     const canned = cannedRead('hello from rpc\n');
     const methods: string[] = [];
     lifecycle.client = {
@@ -149,7 +135,6 @@ describe('remotefs transport', () => {
   });
 
   it('安装失败降级到 shell: getFileServiceClient 返回 null 时走现有 shell', async () => {
-    setFileserviceEnabledForTests(true);
     lifecycle.client = null;
     const stream = new FakeShellStream();
     queueShellRead(stream, 'hello world\n');
@@ -165,31 +150,7 @@ describe('remotefs transport', () => {
     pool.closeAll();
   });
 
-  it('开关关闭降级到 shell: 即使假 client 能用也不走 rpc', async () => {
-    setFileserviceEnabledForTests(false);
-    let requested = 0;
-    lifecycle.client = {
-      isDead: false,
-      request: async () => {
-        requested += 1;
-        return cannedRead('should not be used\n');
-      },
-    };
-    const stream = new FakeShellStream();
-    queueShellRead(stream, 'from shell\n');
-    const pool = poolWithShell(stream);
-
-    const result = await readFile(pool, HOST, '/srv/app/hello.txt');
-
-    expect(result.transport).toBe('shell');
-    expect(result.content).toBe('from shell\n');
-    expect(lifecycle.getCalls).toBe(0);
-    expect(requested).toBe(0);
-    pool.closeAll();
-  });
-
   it('RPC 中途断开降级: CHANNEL_CLOSED 后改走 shell 成功', async () => {
-    setFileserviceEnabledForTests(true);
     lifecycle.client = {
       isDead: false,
       request: async () => {

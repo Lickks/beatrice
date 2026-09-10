@@ -19,7 +19,7 @@
 import type { SFTPWrapper, Stats } from 'ssh2';
 
 import type { FsRpcMethods } from '../fileservice/protocol.js';
-import { getFileServiceClient, isFileserviceEnabled, markRpcDead } from '../fileservice/lifecycle.js';
+import { getFileServiceClient, markRpcDead } from '../fileservice/lifecycle.js';
 import { shellQuote } from '../target.js';
 import type { HostEntry } from '../hoststore.js';
 import { SshDiagError } from './connect.js';
@@ -163,7 +163,6 @@ async function tryRpcRequest<M extends keyof FsRpcMethods, T>(
   params: FsRpcMethods[M]['params'],
   map: (raw: FsRpcMethods[M]['result']) => T,
 ): Promise<T | null> {
-  if (!isFileserviceEnabled()) return null;
   let client: Awaited<ReturnType<typeof getFileServiceClient>>;
   try {
     client = await getFileServiceClient(pool, host);

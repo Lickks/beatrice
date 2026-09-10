@@ -196,35 +196,8 @@ class SshFsForwardingTests(unittest.TestCase):
             "ssh_fs_read_chunk",
             "ssh_fs_write",
             "ssh_fs_grep",
-            "ssh_fileservice_ensure",
         ):
             self.assertIn(name, self.router._methods)
-
-    def test_fileservice_ensure_is_gated_off_without_calling_helper(self) -> None:
-        from awb_common.admin import platform_settings as ps
-
-        original = ps.ssh_fileservice_enabled
-        ps.ssh_fileservice_enabled = lambda: False  # type: ignore[assignment]
-        try:
-            with self.assertRaises(RpcError) as raised:
-                self.router.ssh_fileservice_ensure(self.ctx, {"host": "web-1"})
-            self.assertEqual(raised.exception.code, "ssh_fileservice_disabled")
-            self.assertEqual(raised.exception.http_status, 403)
-            self.assertEqual(self.calls, [])
-        finally:
-            ps.ssh_fileservice_enabled = original  # type: ignore[assignment]
-
-    def test_fileservice_ensure_does_not_403_when_enabled(self) -> None:
-        from awb_common.admin import platform_settings as ps
-
-        original = ps.ssh_fileservice_enabled
-        ps.ssh_fileservice_enabled = lambda: True  # type: ignore[assignment]
-        try:
-            result = self.router.ssh_fileservice_ensure(self.ctx, {"host": "web-1"})
-        finally:
-            ps.ssh_fileservice_enabled = original  # type: ignore[assignment]
-        self.assertEqual(result, {"ok": True, "enabled": True})
-        self.assertEqual(self.calls, [])
 
     def test_host_remove_uninstalls_remote_fileservice_before_local_delete(self) -> None:
         from awb_node.workspace import fs as fsmod

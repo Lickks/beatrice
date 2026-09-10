@@ -1,5 +1,5 @@
 /**
- * fileservice lifecycle: feature flag, pidfile orphan cleanup, no pkill.
+ * fileservice lifecycle: pidfile orphan cleanup, no pkill, no feature gate.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,9 +8,7 @@ import {
   buildOrphanCleanupScript,
   buildUninstallScript,
   getFileServiceClient,
-  isFileserviceEnabled,
   resetFileserviceState,
-  setFileserviceEnabledForTests,
 } from '../src/fileservice/lifecycle.js';
 import type { HostEntry } from '../src/hoststore.js';
 import type { SshPool } from '../src/ssh2/pool.js';
@@ -18,16 +16,7 @@ import type { SshPool } from '../src/ssh2/pool.js';
 const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' };
 
 afterEach(() => {
-  setFileserviceEnabledForTests(null);
   resetFileserviceState();
-});
-
-describe('isFileserviceEnabled', () => {
-  it('defaults to false when env is unset', () => {
-    setFileserviceEnabledForTests(null);
-    delete process.env.AWB_FILESERVICE_SSH_ENABLED;
-    expect(isFileserviceEnabled()).toBe(false);
-  });
 });
 
 describe('buildOrphanCleanupScript', () => {
@@ -74,8 +63,7 @@ describe('buildUninstallScript', () => {
 });
 
 describe('getFileServiceClient', () => {
-  it('returns null without exec when the switch is off', async () => {
-    setFileserviceEnabledForTests(false);
+  it('attempts install with no feature gate (probes the host)', async () => {
     let exec = 0;
     let execStream = 0;
     const pool = {
@@ -91,8 +79,10 @@ describe('getFileServiceClient', () => {
 
     const client = await getFileServiceClient(pool, HOST, { bundleBytes: Buffer.from('noop') });
 
+    // Probe runs and fails (empty probe output → home not writable), so no client;
+    // the point is that nothing short-circuits before touching the host.
     expect(client).toBeNull();
-    expect(exec).toBe(0);
+    expect(exec).toBeGreaterThan(0);
     expect(execStream).toBe(0);
   });
 });
