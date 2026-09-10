@@ -2349,6 +2349,11 @@
         }
       }
     },
+    "modelChoiceDowngraded": {
+      "subagent": "설정한 하위 에이전트 모델 {{from}}을(를) 사용할 수 없게 되어 메인 세션 모델을 따르도록 변경했습니다.",
+      "schedule": "예약 작업이 사용하는 모델 {{from}}을(를) 사용할 수 없게 되어 {{to}}(으)로 변경했습니다.",
+      "inherit": "메인 세션 따르기"
+    },
     "subagentModels": {
       "title": "하위 에이전트",
       "description": "Claude Code와 Codex가 하위 작업을 실행할 때 사용할 기본 모델을 설정하고 Codex 하위 에이전트의 가드레일을 구성합니다. 설정은 진입점별로 적용되며 모델별로 저장되지 않습니다.",

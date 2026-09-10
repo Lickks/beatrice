@@ -4932,6 +4932,16 @@ interface ElectronAPI {
         status: number;
       }) => void,
     ) => () => void;
+    /** 本地存过的模型已离开服务端目录、被就地降级的通知。 */
+    onModelChoiceDowngraded: (
+      cb: (event: {
+        engine: 'claude-code' | 'codex' | 'pi';
+        scope: 'subagent' | 'schedule';
+        from: string;
+        to: string | null;
+        scheduleId?: string;
+      }) => void,
+    ) => () => void;
     /** 会话后台活动只读快照(turn 已结束但 CC 子进程仍在调模型)。 */
     getSessionBackgroundActivity: (sessionId: string) => Promise<{ active: boolean }>;
     /** 后台活动活跃会话全量列表(全局 store 挂载时的初始快照,增量走 push 订阅)。 */

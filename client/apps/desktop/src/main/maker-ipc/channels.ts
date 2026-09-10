@@ -821,6 +821,12 @@ export const MAKER_PUSH = {
    * payload = { sessionId, from:'auto', to:'ask', reason:'classifier_unavailable', status }。
    */
   AUTO_PERMISSION_FALLBACK: 'maker:auto-permission:fallback',
+  /**
+   * 本地存过的模型已离开服务端目录，客户端已就地降级。
+   * payload = { engine:'claude-code'|'codex', scope:'subagent'|'schedule', from:string, to:string|null }。
+   * 用户配的模型被悄悄换掉会莫名其妙，因此在对应设置页 / 任务页给一条提示。
+   */
+  MODEL_CHOICE_DOWNGRADED: 'maker:model-choice:downgraded',
   /** Agent 登录子进程进度 (Codex OAuth 子进程 stdout/stderr; Claude 不发) */
   AUTH_LOGIN_PROGRESS: 'maker:auth:login-progress',
   /** Codex app-server spawn-time 路由变化 (OAuth bearer vs gateway env key)。 */
