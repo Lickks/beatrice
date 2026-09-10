@@ -117,6 +117,27 @@ client 里有大量上游自带的「本机 codex CLI + 用户自己 ChatGPT 登
 Server 侧代理 codex 是**完全不同的两条路径，命名极易混淆**。文档和 UI 都要说清，
 否则 operator 会看到两套矛盾的「连接 ChatGPT」入口。
 
+### Codex 智能调配：扩展目录，不做请求改写
+
+上游 v0.1.74 给 Codex 子代理加了「智能调配」：不再让用户钉死单个模型，而是把更多模型
+交给 Codex 按任务挑。桌面版的做法是「生成本机扩展目录 + 由本机 loopback proxy 按子线程
+请求里的 `model` 改写路由」。AWB 沿用结论、换掉位置：
+
+- **只扩展目录认知，不碰请求转发。** 网关模式下 codex 连的是平台自己的 AI Gateway
+  （`model_providers.awbgw`），网关天生按 `model` 路由；订阅模式下 codex 直连
+  `chatgpt.com/backend-api/codex`，同样按 `model` 选模型。两条路径都不需要平台在中间
+  改写请求 —— 这是与「经服务器反代订阅流量」那类方案的分水岭，后者才是订阅条款下的
+  滥用面。
+- **目录必须放平台侧。** 目录声明的是「这个 operator 能用哪些模型」，与
+  `models.allowed_model_ids` 的模型分组白名单同源。放进 operator 可写区，operator 改一下
+  文件就能把白名单外的模型塞给子代理。所以生成在 `codex_auth.STATE_DIR`（root-owned,
+  0440），再 ro-bind 进 `$CODEX_HOME` —— 与 auth.json / config.toml 同一手法。
+- **订阅模式的候选收窄到 OpenAI 自家模型。** 第三方模型 chatgpt.com 接不住，写进订阅
+  模式的目录等于让子代理必然失败；网关模式没有这个约束（网关支持什么就能用什么）。
+
+实现见 `server/shared/awb_common/engine/codex_smart_subagent.py` 与
+`server/execution-node/awb_node/session/codex_host.py` 的 `_apply_smart_routing`。
+
 ### 发版顺序
 
 **先服务端，后客户端**。Server 先具备 codex 能力，客户端露出入口才有意义。
