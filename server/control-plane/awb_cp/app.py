@@ -392,14 +392,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         for node in nodes:
             node_id = str(node.get("id") or "")
             try:
-                # Codex 刷新要逐个模型打一次真实 Responses 请求验证能力（并发探，
-                # 但总量仍是十来次上游往返），默认 10s 不够，用聚合档。
-                result = _node_admin_call(
-                    node_id,
-                    "model_catalog_refresh",
-                    {"engine": ENGINE_CODEX},
-                    timeout=AGGREGATE_TIMEOUT,
-                )
+                result = _node_admin_call(node_id, "model_catalog_refresh", {"engine": ENGINE_CODEX})
                 catalog = result.get("catalog", result) if isinstance(result, dict) else result
                 service.register_probed_models(catalog)
                 return catalog, node_id

@@ -880,7 +880,7 @@ export default function SettingsPage() {
         {activeCatalog?.source ? ` 来源：${activeCatalog.source}。` : ""}
         {modelCatalogMeta.last_error ? ` 最近刷新失败：${modelCatalogMeta.last_error}` : ""}
       </p>}
-      {activeCatalogStatus && <p className={activeCatalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{activeCatalogStatus}</p>}<p className="model-test-notice">{activeEngine === "codex" ? "连接测试与刷新目录都会向网关发真实请求，逐个验证模型在 Codex 协议下能否出字，会产生少量真实 token 消耗；探不到确定结论的模型会保留。" : "连接测试会产生少量真实 token 消耗。"}</p>
+      {activeCatalogStatus && <p className={activeCatalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{activeCatalogStatus}</p>}<p className="model-test-notice">{activeEngine === "codex" ? "连接测试会按 Codex 的 Responses 协议发一次真实请求，产生少量真实 token 消耗。刷新目录只读网关名录，不发推理请求。" : "连接测试会产生少量真实 token 消耗。"}</p>
       <div className="model-browser">
         <div className="model-browser-list">
           <input className="model-browser-search" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
