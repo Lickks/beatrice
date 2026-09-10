@@ -25,7 +25,11 @@ import {
   type FsRpcMethods,
   type FsRpcRequest,
   type RemoteEntryType,
+  type RemoteFileTreeEvent,
+  type RemoteSearchEvent,
 } from './protocol.js';
+import { StreamingSearchManager } from './search.js';
+import { AbsolutePathWatchManager } from './watch.js';
 
 /** Refuse to pull more than this into a readFile result. Matches remotefs.ts. */
 export const READ_MAX_BYTES = 2 * 1024 * 1024;
@@ -521,11 +525,61 @@ export function runFileService(
     output.write(encodeNdjsonFrame(frame));
   };
 
+  // Streaming side-channels. Both emit unsolicited event frames on stdout;
+  // their lifetime is bounded by this process (i.e. the exec channel).
+  const watchManager = new AbsolutePathWatchManager(
+    (event: RemoteFileTreeEvent) => send({ event: 'fileTree', data: event }),
+    logger,
+  );
+  const searchManager = new StreamingSearchManager({
+    rgAvailable: rg,
+    logger,
+    emit: (event: RemoteSearchEvent) => send({ event: 'search', data: event }),
+  });
+
+  const awaitDirectory = async (root: string): Promise<string> => {
+    try {
+      const st = await fsPromises.stat(root);
+      if (!st.isDirectory()) failed(`remote directory not found: ${root}`);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        failed(`remote directory not found: ${root}`);
+      }
+      throw err;
+    }
+    return root;
+  };
+
+  async function watchStart(params: Params<'watchStart'>): Promise<Result<'watchStart'>> {
+    const root = await awaitDirectory(requireAbsolute(params?.path));
+    await watchManager.start(root, { hideMetaFiles: params?.hideMetaFiles });
+    return { ok: true };
+  }
+
+  function watchStop(params: Params<'watchStop'>): Result<'watchStop'> {
+    watchManager.stop(requireAbsolute(params?.path));
+    return { ok: true };
+  }
+
+  async function searchStart(params: Params<'searchStart'>): Promise<Result<'searchStart'>> {
+    const root = await awaitDirectory(requireAbsolute(params?.path));
+    const query = requireString(params?.query, 'query');
+    const searchId = searchManager.start({
+      root,
+      query,
+      caseSensitive: params?.caseSensitive,
+      maxMatches: params?.maxMatches,
+    });
+    return { searchId };
+  }
+
+  function searchCancel(params: Params<'searchCancel'>): Result<'searchCancel'> {
+    searchManager.cancel(requireString(params?.searchId, 'searchId'));
+    return { ok: true };
+  }
+
   const implemented: {
-    [M in Exclude<
-      keyof FsRpcMethods,
-      'watchStart' | 'watchStop' | 'searchStart' | 'searchCancel'
-    >]: (params: Params<M>) => Promise<Result<M>> | Result<M>;
+    [M in keyof FsRpcMethods]: (params: Params<M>) => Promise<Result<M>> | Result<M>;
   } = {
     handshake: (p) => handshake(p, rg),
     listDir,
@@ -533,6 +587,10 @@ export function runFileService(
     stat: statPath,
     writeFile,
     grep,
+    watchStart,
+    watchStop,
+    searchStart,
+    searchCancel,
   };
 
   const toRpcError = (err: unknown): { code: FsRpcErrorCode; message: string } => {
@@ -573,6 +631,11 @@ export function runFileService(
 
   return new Promise<void>((resolve) => {
     const finish = (): void => {
+      // Tear down watchers and rg children before draining, so nothing this
+      // channel started outlives it (a lingering rg on the customer's machine
+      // is exactly the leak the terminal bridge is careful to avoid).
+      watchManager.stopAll();
+      searchManager.cancelAll();
       void Promise.allSettled([...inflight]).then(() => {
         cleanupPid();
         resolve();

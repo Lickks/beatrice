@@ -55,6 +55,17 @@ function memoryStream(toServer: PassThrough, fromServer: PassThrough): FileServi
 
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
+/** Poll until `cond` holds; watch events are delivered on the fs.watch timing
+ * (coalesced over 50ms), so they are not synchronous with the write. */
+async function waitFor(cond: () => boolean, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error('waitFor timed out');
+}
+
 describe('file-service daemon', () => {
   let root: string;
   let toServer: PassThrough;
@@ -210,14 +221,54 @@ describe('file-service daemon', () => {
     expect(await fsReadFile(created, 'utf8')).toBe('hello\n');
   });
 
-  it('watchStart returns UNKNOWN_METHOD', async () => {
+  it('watchStart streams fileTree events for real fs changes', async () => {
     await client.connect();
-    await expect(client.request('watchStart', { path: root })).rejects.toMatchObject({
-      code: 'UNKNOWN_METHOD',
+    const events: Array<{ path: string; type: string; relPath: string }> = [];
+    const off = client.onEvent((evt) => {
+      if (evt.event === 'fileTree') events.push(evt.data as never);
     });
-    await expect(client.request('searchStart', { path: root, query: 'x' })).rejects.toMatchObject({
-      code: 'UNKNOWN_METHOD',
-    });
+    try {
+      await expect(client.request('watchStart', { path: root })).resolves.toMatchObject({ ok: true });
+
+      const target = path.join(root, 'watched.txt');
+      await fsWriteFile(target, 'hello\n', 'utf8');
+      await waitFor(() => events.some((e) => e.relPath === 'watched.txt'));
+      // Windows reports a create as 'change' before (or instead of) 'rename',
+      // so the exact type for a new file is platform-dependent; the durable
+      // contract is that a change under the root is delivered and routed.
+      const reported = events.find((e) => e.relPath === 'watched.txt');
+      expect(['add', 'change']).toContain(reported?.type);
+      expect(reported?.path).toBe(root);
+
+      // The unlink side of the rename→add/unlink mapping is deterministic: the
+      // path is gone, so lstat fails and the event must be 'unlink'.
+      events.length = 0;
+      await rm(target, { force: true });
+      await waitFor(() => events.some((e) => e.relPath === 'watched.txt' && e.type === 'unlink'));
+
+      await expect(client.request('watchStop', { path: root })).resolves.toMatchObject({ ok: true });
+    } finally {
+      off();
+    }
+  });
+
+  it('watchStart on a missing directory fails without arming a watcher', async () => {
+    await client.connect();
+    await expect(
+      client.request('watchStart', { path: path.join(root, 'nope') }),
+    ).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+  });
+
+  it('searchStart answers RG_UNAVAILABLE when the host has no ripgrep', async () => {
+    // rgAvailable:false is injected by the harness, standing in for a host
+    // without ripgrep — streaming search is rg-only, so it must refuse loudly
+    // rather than start a search that can only fail.
+    await client.connect();
+    const searchId = await client.request('searchStart', { path: root, query: 'a' }).then(
+      () => null,
+      (err: { code?: string }) => err.code,
+    );
+    expect(searchId).toBe('RG_UNAVAILABLE');
   });
 
   it('rejects a relative path with BAD_REQUEST', async () => {

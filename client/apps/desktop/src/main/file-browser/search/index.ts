@@ -21,8 +21,9 @@ import { RipgrepSearcher, type SearchEvent } from '@cindy/file-browser-core';
 import { createLogger } from '../../logger.js';
 import { getRipgrepBinaryPath } from '../../maker-host/runtime-configs.js';
 import { awbGrep, isAwbRemoteHostId } from '../../awb/fsBridge.js';
-import { isSshWorkdir, resolveSshWorkdir, sshGrep } from '../../awb/sshFsBridge.js';
+import { isSshWorkdir, parseSshWorkdir, resolveSshWorkdir, sshGrep } from '../../awb/sshFsBridge.js';
 import { getRemoteFileBrowser } from '../remote-deps.js';
+import { SshFsUnavailableError, sshFsStreamRegistry } from '../ssh-watch.js';
 
 const log = createLogger('file-browser/search');
 
@@ -101,6 +102,51 @@ function getOrCreate(wc: WebContents): PerWindow {
   return entry;
 }
 
+/**
+ * One-shot SSH search via `ssh_fs_grep`, used only when the node has no
+ * `/ssh-fs` bridge (Server older than this client). Same `replay` shape the
+ * AWB branch returns, so the renderer needs no special case.
+ */
+async function oneShotSshSearch(
+  sshWorkdir: string,
+  args: StartArgs,
+  maxMatches: number,
+): Promise<
+  { ok: true; searchId: string; replay: SearchEvent[] } | { ok: false; message: string; code?: string }
+> {
+  const searchId = randomUUID();
+  try {
+    const found = await sshGrep(sshWorkdir, args.query, {
+      caseSensitive: args.caseSensitive,
+      maxMatches,
+    });
+    const replay: SearchEvent[] = found.matches.map((m) => ({
+      type: 'match' as const,
+      searchId,
+      ...m,
+    }));
+    replay.push({
+      type: 'end',
+      searchId,
+      truncated: found.truncated,
+      totalMatches: found.matches.length,
+      totalFiles: new Set(found.matches.map((m) => m.relPath)).size,
+    });
+    return { ok: true, searchId, replay };
+  } catch (err) {
+    log.warn('ssh one-shot search failed', { workdir: sshWorkdir, error: String(err) });
+    const serverCode =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    return {
+      ok: false,
+      message: String(err),
+      ...(serverCode === 'fs_grep_unavailable' ? { code: 'RG_UNAVAILABLE' } : {}),
+    };
+  }
+}
+
 export function registerSearchIpc(): void {
   ipcMain.handle(SEARCH_INVOKE.START, async (event, args: StartArgs) => {
     if (!args || typeof args.query !== 'string' || args.query.length === 0) {
@@ -109,26 +155,61 @@ export function registerSearchIpc(): void {
     if (!args.workdir) {
       return { ok: false as const, message: 'workdir required' };
     }
-    // Beatrice Server workspaces (awb:// and ssh:// projects) have no rg daemon
-    // to stream from: the Server searches in one call and the whole result comes
-    // back with the response as `replay`, which the renderer already knows how to
-    // apply. Same non-streaming shape as device-link search.
+    // SSH projects stream from the remote file service through the Server's
+    // /ssh-fs bridge: matches arrive as they are found and can be cancelled
+    // mid-flight. A node without the bridge route falls back to the one-shot
+    // `ssh_fs_grep` so search keeps working across a client/server rollout.
     const sshWorkdir =
       resolveSshWorkdir(args.workdir, args.remoteHostId) ??
       (isSshWorkdir(args.workdir) ? args.workdir : null);
-    if (sshWorkdir || isAwbRemoteHostId(args.remoteHostId)) {
+    if (sshWorkdir) {
+      const scope = parseSshWorkdir(sshWorkdir);
+      const wc = event.sender;
+      const maxMatches = Math.max(1, Math.min(args.maxMatches || 200, 2000));
+      const forward = (data: unknown): void => {
+        if (!wc.isDestroyed()) wc.send(SEARCH_PUSH.EVENT, data);
+      };
+      try {
+        const { searchId, replay } = await sshFsStreamRegistry.startSearch(
+          {
+            host: scope.host,
+            root: scope.root,
+            query: args.query,
+            caseSensitive: args.caseSensitive,
+            maxMatches,
+          },
+          forward,
+        );
+        log.debug('ssh streaming search started', { host: scope.host, searchId });
+        // 启动窗口内（searchId 未知）缓冲到的事件随响应带回：renderer 要等本
+        // 响应返回后才设过滤键，先推会被当 stale 丢弃。
+        return { ok: true as const, searchId, replay: replay as SearchEvent[] };
+      } catch (err) {
+        const code = (err as Error & { code?: string }).code;
+        if (code === 'RG_UNAVAILABLE') {
+          // Remote host has no ripgrep: streaming search is rg-only, and the
+          // panel maps this code to its friendly copy.
+          return { ok: false as const, message: String(err), code };
+        }
+        if (err instanceof SshFsUnavailableError) {
+          log.info('ssh fs bridge missing on node; falling back to one-shot grep', {
+            status: err.statusCode,
+          });
+          return await oneShotSshSearch(sshWorkdir, args, maxMatches);
+        }
+        log.warn('ssh search start failed', { workdir: sshWorkdir, error: String(err) });
+        return { ok: false as const, message: String(err) };
+      }
+    }
+    // AWB 工作区仍是一次性抓取:Server 一次性返回全部结果,由 renderer 回放。
+    if (isAwbRemoteHostId(args.remoteHostId)) {
       const searchId = randomUUID();
       const maxMatches = Math.max(1, Math.min(args.maxMatches || 200, 2000));
       try {
-        const found = sshWorkdir
-          ? await sshGrep(sshWorkdir, args.query, {
-              caseSensitive: args.caseSensitive,
-              maxMatches,
-            })
-          : await awbGrep(args.workdir, args.query, {
-              caseSensitive: args.caseSensitive,
-              maxMatches,
-            });
+        const found = await awbGrep(args.workdir, args.query, {
+          caseSensitive: args.caseSensitive,
+          maxMatches,
+        });
         const replay: SearchEvent[] = found.matches.map((m) => ({
           type: 'match' as const,
           searchId,
@@ -141,14 +222,14 @@ export function registerSearchIpc(): void {
           totalMatches: found.matches.length,
           totalFiles: new Set(found.matches.map((m) => m.relPath)).size,
         });
-        log.debug('server-side search done', {
+        log.debug('awb search done', {
           workdir: args.workdir,
           matches: found.matches.length,
           truncated: found.truncated,
         });
         return { ok: true as const, searchId, replay };
       } catch (err) {
-        log.warn('server-side search failed', { workdir: args.workdir, error: String(err) });
+        log.warn('awb search failed', { workdir: args.workdir, error: String(err) });
         // Server says `fs_grep_unavailable` when the node has no ripgrep; reuse
         // the stable code the panel already maps to friendly copy.
         const serverCode =
@@ -249,11 +330,19 @@ export function registerSearchIpc(): void {
 
   ipcMain.handle(SEARCH_INVOKE.CANCEL, async (event, args: CancelArgs) => {
     if (!args?.searchId) return { ok: true as const };
-    if (
-      isAwbRemoteHostId(args.remoteHostId) ||
-      resolveSshWorkdir(args.workdir, args.remoteHostId) ||
-      isSshWorkdir(args.workdir)
-    ) {
+    const sshWorkdir =
+      resolveSshWorkdir(args.workdir, args.remoteHostId) ??
+      (isSshWorkdir(args.workdir) ? args.workdir : null);
+    if (sshWorkdir) {
+      try {
+        sshFsStreamRegistry.cancelSearch(parseSshWorkdir(sshWorkdir).host, args.searchId);
+      } catch (err) {
+        // cancel 尽力而为:通道断了远端 daemon 也一并没了,rg 无孤儿。
+        log.debug('ssh search cancel failed', { error: String(err) });
+      }
+      return { ok: true as const };
+    }
+    if (isAwbRemoteHostId(args.remoteHostId)) {
       return { ok: true as const };
     }
     if (args.remoteHostId) {

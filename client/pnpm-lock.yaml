@@ -932,6 +932,9 @@ importers:
 
   packages/maker-beatrice-ssh:
     dependencies:
+      '@cindy/file-browser-core':
+        specifier: workspace:*
+        version: link:../file-browser-core
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.3.6)

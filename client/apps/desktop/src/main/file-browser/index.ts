@@ -61,6 +61,7 @@ import {
 import { isTransientDeviceExportStatusError } from './device-export-status-error.js';
 import { makeSshChunkExecutor } from './ssh-media.js';
 import { awbWebSocketWatchRegistry } from './awb-watch.js';
+import { sshFsStreamRegistry } from './ssh-watch.js';
 import { getRemoteFileBrowser } from './remote-deps.js';
 import { getRemoteWatchRegistry } from './remote-watch.js';
 import { throwRemoteFsIpcError } from './remote.js';
@@ -1713,7 +1714,19 @@ export function registerFileBrowserIpc(): void {
   ipcMain.handle(FILE_BROWSER_INVOKE.START_WATCH, async (event, args: WatchArgs) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) throw new Error('no window for sender');
-    if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
+    const sshDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
+    if (sshDir) {
+      // SSH 项目:桌面没有远端凭证,watch 走 Server 的 /ssh-fs 桥;远端 daemon
+      // 内 fs.watch(recursive) 的 fileTree 事件经桥推到这张窗口。失败不 throw
+      // (renderer 靠聚焦刷新兜底,watch 是增强不是硬依赖)。
+      try {
+        await sshFsStreamRegistry.startWatch(window, sshDir, (fsEvent) => {
+          if (window.isDestroyed()) return;
+          window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
+        });
+      } catch (err) {
+        log.warn('ssh start-watch failed', { workdir: sshDir, error: String(err) });
+      }
       return { ok: true };
     }
     if (isAwbRemoteHostId(args.remoteHostId)) {
@@ -1776,10 +1789,13 @@ export function registerFileBrowserIpc(): void {
   ipcMain.handle(FILE_BROWSER_INVOKE.STOP_WATCH, async (event, args: WatchArgs) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return { ok: true };
-    if (sshProjectWorkdir(args.workdir, args.remoteHostId) || isAwbRemoteHostId(args.remoteHostId)) {
-      if (isAwbRemoteHostId(args.remoteHostId)) {
-        awbWebSocketWatchRegistry.stop(window.id, args.workdir, args.subscriptionId);
-      }
+    const sshDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
+    if (sshDir) {
+      sshFsStreamRegistry.stopWatch(window.id, sshDir);
+      return { ok: true };
+    }
+    if (isAwbRemoteHostId(args.remoteHostId)) {
+      awbWebSocketWatchRegistry.stop(window.id, args.workdir, args.subscriptionId);
       return { ok: true };
     }
     if (args.remoteHostId) {

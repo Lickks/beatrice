@@ -2,7 +2,7 @@
 
 **目标：** 把 SSH 项目的远程文件读写从「一个操作付多次网络往返」降到「一次往返一个语义操作」。
 
-**目标状态：** `ssh_read` 从 4 次往返降到 1 次，`ssh_write` 从 7 次降到 1 次，`ssh_edit` 从 10 次降到 2 次。所有 SSH 主机都拿到这个收益（方案 B，常驻登录 shell，零远端安装）；装得上的主机额外走远端文件服务（方案 C），拿到文件树实时刷新与流式搜索的基础，装不上时回落到 B。
+**目标状态：** `ssh_read` 从 4 次往返降到 1 次，`ssh_write` 从 7 次降到 1 次，`ssh_edit` 从 10 次降到 2 次。所有 SSH 主机都拿到这个收益（方案 B，常驻登录 shell，零远端安装）；装得上的主机额外走远端文件服务（方案 C），拿到文件树实时刷新与流式搜索，装不上时回落到 B。
 
 **技术栈 / 上下文：**
 - 仓库 `/data/operators/marcus/workspaces/beatrice-repo-only`，分支 `Beatrice`
@@ -63,7 +63,9 @@ client/packages/maker-beatrice-ssh/src/
 └── fileservice/             # C 新增
     ├── install.ts           # 远端探测 + node 供给 + bundle 上传 + 版本目录
     ├── client.ts            # NDJSON RPC 客户端(挂在 pool 的一条 exec channel 上)
-    ├── protocol.ts          # 线协议(移植上游, 只保留读写搜索, watch/流式留位不实现)
+    ├── protocol.ts          # 线协议(移植上游; 读写搜索 + watch/search 流式)
+    ├── watch.ts             # 远端 fs.watch(recursive) → fileTree 事件(合并/忽略)
+    ├── search.ts            # 流式搜索, 复用 file-browser-core 的 RipgrepSearcher
     └── lifecycle.ts         # 连接生命周期 + pidfile 孤儿清理
 ```
 
@@ -86,6 +88,8 @@ $HOME/.beatrice-fs/
 | 远端文件服务 RPC | `ssh_read` / `ssh_write` / `ssh_edit` / `ssh_list` / `ssh_grep`，以及 daemon 的 `fs_*` | 远端装得上 |
 | 常驻登录 shell（`pool.run`） | 同上 | 上面那条不成立时 |
 | SFTP（`pool.withSftp`） | `readFileChunk` / `writeFileChunk`（上传下载分片） | 始终——二进制分片不走前两条 |
+
+文件树实时刷新与流式搜索**只走远端文件服务**：由远端 daemon 的 `fs.watch` 与 `rg` 驱动，经 helper 长连接、node 的 `/ssh-fs` WebSocket 桥推到桌面。远端装不上就没有事件，桌面退回聚焦刷新（可观测的降级，不引入第二条真实现）。
 
 `ssh_exec` 一直走 `pool.run`，不变。`ssh_tree` / `mkdirp` / `resolveRemotePath` 本次不动，继续走 `pool.exec` 的独立通道。
 
@@ -123,6 +127,10 @@ $HOME/.beatrice-fs/
 | （无） | `fileservice/install.ts` | 探测远端 node → 不可用则由执行节点按 arch 供给并上传 |
 | （无） | `fileservice/client.ts` | NDJSON over 一条 exec channel |
 | （无） | `fileservice/lifecycle.ts` | pidfile + `kill -0` + `/proc/cmdline` 验身份 + 宽限后 `-9`，照抄上游 `installer.ts:321-352` |
+| （无） | `fileservice/watch.ts` | 远端 `fs.watch(recursive)` + 50ms 合并 + 忽略规则，照上游 `remote-file-service/src/watch.ts` |
+| （无） | `fileservice/search.ts` | `rg --json` 流式，复用 `@cindy/file-browser-core` 的 `RipgrepSearcher`（与桌面本地搜索同一份实现） |
+| （无） | helper `fs_watch_*` / `fs_search_*` + `fs_event` 推送 | 订阅挂在连接上，socket 断则远端 watcher/rg 一起拆 |
+| （无） | node `/ssh-fs` WebSocket + 桌面 `ssh-watch.ts` | 桌面无远端凭证，事件经 Server 桥推回；多路复用，一主机一条 |
 | `ssh_host_remove` | 额外清理远端 `~/.beatrice-fs/` | 删主机不能在用户机器上留垃圾 |
 
 ### 参照物（只读，不要改）
@@ -229,7 +237,7 @@ $HOME/.beatrice-fs/
 
 **阶段结束时可运行：** 是（新增模块，无人调用）
 
-- [ ] `src/fileservice/protocol.ts`：移植上游 NDJSON 线协议，保留 `handshake` / `listDir` / `readFile` / `stat` / `writeFile` / `grep`；`watch*` / `search*` 只留方法位不实现
+- [ ] `src/fileservice/protocol.ts`：移植上游 NDJSON 线协议，保留 `handshake` / `listDir` / `readFile` / `stat` / `writeFile` / `grep`；schema v2 起 `watch*` / `search*` 为真实现（v1 的方法位已作废，bundle 版本升到 0.2.0 触发重装）
 - [ ] `src/fileservice/client.ts`：挂在 `pool` 的一条 exec channel 上，请求超时、流关闭时 pending 全 reject、schema 不匹配报明确错误
 - [ ] 机械验证：`pnpm --filter @cindy/maker-beatrice-ssh test`，用内存流 fake 覆盖握手 / 正常请求 / 超时 / 流中断
 
@@ -261,6 +269,27 @@ $HOME/.beatrice-fs/
   - `cd server && python -m pytest -q -p no:cacheprovider` 加 CLAUDE.md 的 8 个 `--ignore`，全绿
   - 新增测试覆盖删主机触发清理
 - [ ] **执行 C 的端到端走查**
+
+---
+
+### Phase C5: 文件树实时刷新
+
+**阶段结束时可运行：** 是
+
+- [ ] 远端 `fileservice/watch.ts`：`fs.watch(recursive)`，`rename` 经 lstat 判 add/unlink，50ms 按 (type, relPath) 合并，忽略规则复用 `file-browser-core` 的 matcher（VCS ignore 关闭，同桌面远端 watcher）
+- [ ] daemon 把变更发 `{event:'fileTree'}`；stdin EOF / `watchStop` 时 `stopAll()`，不留孤儿 watcher
+- [ ] helper op `fs_watch_start` / `fs_watch_stop`，订阅按连接持有，socket 断开即释放（不误停其他连接共享的 watcher）
+- [ ] node 新增 `/ssh-fs` WebSocket；桌面新增 `ssh-watch.ts`，一主机一条多路复用连接，引用计数 + 重连重放
+- [ ] 机械验证：`pnpm --filter @cindy/maker-beatrice-ssh test`（daemon 真实 fs 变更、helper 引用计数）、desktop `ssh-watch.test.ts`、`server` 的 `test_ssh_fs_bridge.py`
+
+### Phase C6: 流式搜索
+
+**阶段结束时可运行：** 是
+
+- [ ] 远端 `fileservice/search.ts`：复用 `RipgrepSearcher`，`match`/`end`/`error` 逐条发 `{event:'search'}`；无 rg 时 `searchStart` 回 `RG_UNAVAILABLE`
+- [ ] helper `fs_search_start` / `fs_search_cancel`；node 桥把 `searchId` 随 `search_ack` 送回桌面
+- [ ] 桌面 `ssh-watch.ts` 处理 ack 前缓冲、ack 后按 id 转发；`search/index.ts` 的 ssh 分支由一次性 `sshGrep` 换成流式，`CANCEL` 真正生效
+- [ ] 机械验证：`searchStart` 的 `RG_UNAVAILABLE` 分支、桌面「race 事件随 ack 回放」用例、`test_ssh_fs_bridge.py` 的 ack/错误转发
 
 ---
 
@@ -321,6 +350,19 @@ C 的走查**包含 B 的全部 17 项**（回归），再加下列。
 | 28 | 并发不打架 | 两个会话（一个 Claude 一个 Codex）同时对同一靶机做读写 | 两边都成功；靶机 `~/.beatrice-fs/` 下没有出现半截目录或被截断的 `file-service.mjs` |
 | 29 | 删除主机清远端 | 在设置里删掉该 SSH 主机 | 靶机上 `~/.beatrice-fs/` 已被清除，file-service 进程已退出 |
 | 30 | 引擎对称 | Codex 会话重跑第 18、22 项 | 两项结果与 Claude 会话一致 |
+
+### C 的走查（31–36，实时刷新与流式搜索）
+
+前置：远端已装 0.2.0（首次 `ssh_read` 触发重装）；平台开关 `fileservice.ssh_enabled`（若该版本仍存在）已开。
+
+| # | 走查项 | 操作路径 | 通过判据（可观察到的现象） |
+|---|---|---|---|
+| 31 | 文件树实时刷新 | 展开 SSH 项目某目录后，在靶机上 `touch`/改一个文件 | 桌面文件树在约 1 秒内自动更新该目录，无需手动刷新 |
+| 32 | 忽略规则 | 在靶机目录下写 `node_modules/x.js` 与 `foo.meta` | 文件树**不**出现这两个条目（与桌面本地 watcher 一致） |
+| 33 | 流式搜索 | 在 SSH 项目里搜一个多个文件命中的词 | 结果随匹配**渐进**出现，不是一次性全出 |
+| 34 | 搜索取消 | 搜索进行中改词或关面板 | 旧搜索停止；靶机上无残留 `rg` 进程（`pgrep -c rg`） |
+| 35 | 远端无 rg | 靶机 PATH 里去掉 rg 后发起搜索 | 面板显示「远端没有 ripgrep」类提示（`RG_UNAVAILABLE`），不是空结果卡住 |
+| 36 | 断链降级 | 会话进行中在靶机 `kill` 掉 file-service 进程 | 读写仍成功（降级/重连），文件树退回聚焦刷新，不向用户报错 |
 
 ## 最终报告要求
 

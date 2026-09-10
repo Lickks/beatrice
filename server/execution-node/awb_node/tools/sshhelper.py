@@ -410,3 +410,145 @@ async def bridge_terminal_websocket(
             await writer.wait_closed()
         except Exception:  # noqa: BLE001
             pass
+
+
+async def bridge_ssh_fs_websocket(
+    helper: SshHelperHost,
+    websocket: Any,
+    op: Operator,
+) -> None:
+    """Pump one browser file-tree connection against the operator's helper.
+
+    The desktop sends JSON control frames over the WebSocket
+    (``watch_open`` / ``watch_close`` / ``search_start`` / ``search_cancel``)
+    and the helper streams back ``fs_event`` pushes (``fileTree`` / ``search``).
+    One helper socket per WebSocket, so the daemon ties every watch it armed to
+    this socket: closing the file browser tears the remote watchers and rg
+    children down instead of leaving them on the customer's machine.
+    """
+    import asyncio
+
+    sock_path = helper.ensure(op)
+    reader, writer = await asyncio.open_unix_connection(str(sock_path))
+
+    def send(payload: dict[str, Any]) -> None:
+        writer.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    await websocket.accept()
+
+    async def helper_to_ws() -> None:
+        while True:
+            line = await reader.readline()
+            if not line:
+                return
+            try:
+                msg = json.loads(line.decode("utf-8"))
+            except ValueError:
+                continue
+            if msg.get("push") == "fs_event":
+                await websocket.send_json(
+                    {
+                        "type": "event",
+                        "host": msg.get("host"),
+                        "event": msg.get("event"),
+                        "data": msg.get("data"),
+                    }
+                )
+                continue
+            if msg.get("ok") is True:
+                # The only reply the desktop awaits is fs_search_start's; it
+                # carries the searchId that subsequent `search` events are
+                # tagged with, so forward it as an explicit ack.
+                data = msg.get("data")
+                search_id = data.get("searchId") if isinstance(data, dict) else None
+                if isinstance(search_id, str) and search_id:
+                    await websocket.send_json({"type": "search_ack", "searchId": search_id})
+                continue
+            if msg.get("ok") is False:
+                await websocket.send_json(
+                    {"type": "error", "code": msg.get("code"), "error": msg.get("message")}
+                )
+
+    async def ws_to_helper() -> None:
+        next_id = 1
+        while True:
+            message = await websocket.receive()
+            kind = message.get("type")
+            if kind == "websocket.disconnect":
+                return
+            if kind != "websocket.receive":
+                continue
+            text = message.get("text")
+            if text is None:
+                continue
+            try:
+                ctrl = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(ctrl, dict):
+                continue
+            frame = str(ctrl.get("type") or "")
+            host = str(ctrl.get("host") or "")
+            if frame == "watch_open":
+                send(
+                    {
+                        "id": next_id,
+                        "op": "fs_watch_start",
+                        "args": {
+                            "host": host,
+                            "path": ctrl.get("path"),
+                            "hide_meta_files": ctrl.get("hideMetaFiles"),
+                        },
+                    }
+                )
+            elif frame == "watch_close":
+                send(
+                    {
+                        "id": next_id,
+                        "op": "fs_watch_stop",
+                        "args": {"host": host, "path": ctrl.get("path")},
+                    }
+                )
+            elif frame == "search_start":
+                send(
+                    {
+                        "id": next_id,
+                        "op": "fs_search_start",
+                        "args": {
+                            "host": host,
+                            "path": ctrl.get("path"),
+                            "query": ctrl.get("query"),
+                            "case_sensitive": ctrl.get("caseSensitive"),
+                            "max_matches": ctrl.get("maxMatches"),
+                        },
+                    }
+                )
+            elif frame == "search_cancel":
+                send(
+                    {
+                        "id": next_id,
+                        "op": "fs_search_cancel",
+                        "args": {"host": host, "search_id": ctrl.get("searchId")},
+                    }
+                )
+            elif frame == "ping":
+                send({"id": next_id, "op": "ping", "args": {}})
+            else:
+                continue
+            next_id += 1
+
+    try:
+        done, pending = await asyncio.wait(
+            [asyncio.create_task(helper_to_ws()), asyncio.create_task(ws_to_helper())],
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+    finally:
+        # Drop the socket so the daemon's `close` handler runs and stops every
+        # watch / rg child this connection armed.
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:  # noqa: BLE001
+            pass

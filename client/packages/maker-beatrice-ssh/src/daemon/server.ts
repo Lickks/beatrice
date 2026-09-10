@@ -26,6 +26,7 @@ import { SshPool } from '../ssh2/pool.js';
 import * as remotefs from '../ssh2/remotefs.js';
 import { openShell, type RemoteShell } from '../ssh2/shell.js';
 import { resolveHost } from '../tools/resolve.js';
+import { FsStreamHub } from './fsstream.js';
 import {
   encodeResponse,
   takeLines,
@@ -52,11 +53,13 @@ export interface RunningDaemon {
   close(): Promise<void>;
 }
 
-/** One client socket, plus the shells it opened. */
+/** One client socket, plus the shells and fs subscriptions it opened. */
 interface Connection {
   socket: net.Socket;
   shells: Map<string, RemoteShell>;
   nextTermId: number;
+  /** Monotonic id used to attribute fs events to this connection. */
+  id: number;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -81,6 +84,8 @@ class Daemon {
   private idleTimer: ReturnType<typeof setInterval> | null = null;
   private server: net.Server | null = null;
   private onIdleExit: (() => void) | null = null;
+  private readonly fsHub: FsStreamHub;
+  private nextConnId = 0;
 
   constructor(opts: DaemonOptions) {
     this.opts = {
@@ -91,6 +96,10 @@ class Daemon {
       log: opts.log ?? (() => {}),
     };
     this.pool = new SshPool({ home: this.opts.home });
+    this.fsHub = new FsStreamHub({
+      info: (...a) => this.opts.log(['[fs]', ...a.map(String)].join(' ')),
+      warn: (...a) => this.opts.log(['[fs]', ...a.map(String)].join(' ')),
+    });
   }
 
   /** Resolve a host id/hostname against the operator's saved inventory. */
@@ -148,6 +157,11 @@ class Daemon {
     const shell = conn.shells.get(termId);
     if (!shell) throw new SshDiagError('INTERNAL', `unknown terminal: ${termId || '(missing)'}`);
     return shell;
+  }
+
+  /** Forward one remote file-service event to the connection that subscribed. */
+  private pushFsEvent(conn: Connection, hostId: string, event: string, data: unknown): void {
+    this.write(conn.socket, { push: 'fs_event', host: hostId, event, data });
   }
 
   async dispatch(req: DaemonRequest, conn: Connection): Promise<unknown> {
@@ -244,6 +258,50 @@ class Daemon {
           { maxMatches: args.max_matches ? Number(args.max_matches) : undefined },
         );
 
+      case 'fs_watch_start': {
+        const host = this.requireSavedHost(args);
+        await this.fsHub.watchStart(
+          conn.id,
+          this.pool,
+          host,
+          String(args.path || ''),
+          (hostId, event, data) => this.pushFsEvent(conn, hostId, event, data),
+          { hideMetaFiles: args.hide_meta_files === undefined ? undefined : Boolean(args.hide_meta_files) },
+        );
+        return { ok: true };
+      }
+
+      case 'fs_watch_stop': {
+        this.fsHub.watchStop(conn.id, this.requireSavedHost(args), String(args.path || ''));
+        return { ok: true };
+      }
+
+      case 'fs_search_start': {
+        const host = this.requireSavedHost(args);
+        const searchId = await this.fsHub.searchStart(
+          conn.id,
+          this.pool,
+          host,
+          {
+            path: String(args.path || ''),
+            query: String(args.query || ''),
+            caseSensitive: args.case_sensitive === undefined ? undefined : Boolean(args.case_sensitive),
+            maxMatches: args.max_matches ? Number(args.max_matches) : undefined,
+          },
+          (hostId, event, data) => this.pushFsEvent(conn, hostId, event, data),
+        );
+        return { searchId };
+      }
+
+      case 'fs_search_cancel': {
+        await this.fsHub.searchCancel(
+          conn.id,
+          this.requireSavedHost(args),
+          String(args.search_id || ''),
+        );
+        return { ok: true };
+      }
+
       case 'shell_open':
         return this.openShell(conn, args);
 
@@ -303,7 +361,7 @@ class Daemon {
 
   private onConnection(socket: net.Socket): void {
     socket.setEncoding('utf8');
-    const conn: Connection = { socket, shells: new Map(), nextTermId: 0 };
+    const conn: Connection = { socket, shells: new Map(), nextTermId: 0, id: (this.nextConnId += 1) };
     let buffer = '';
     socket.on('data', (chunk: string) => {
       buffer += chunk;
@@ -315,10 +373,13 @@ class Daemon {
     socket.on('error', () => socket.destroy());
     // Shells belong to the connection that opened them: closing the terminal
     // tab closes its WebSocket, closes this socket, and kills the remote pty
-    // instead of leaving it running on the customer's machine.
+    // instead of leaving it running on the customer's machine. Watch
+    // subscriptions are the same: the socket closing drops this connection's
+    // holds, and the remote watcher stops once its last subscriber is gone.
     socket.on('close', () => {
       for (const shell of conn.shells.values()) shell.close();
       conn.shells.clear();
+      this.fsHub.releaseConnection(conn.id);
     });
   }
 
@@ -365,6 +426,7 @@ class Daemon {
       clearInterval(this.idleTimer);
       this.idleTimer = null;
     }
+    this.fsHub.closeAll();
     this.pool.closeAll();
     const server = this.server;
     this.server = null;
