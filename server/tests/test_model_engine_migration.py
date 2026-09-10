@@ -142,3 +142,32 @@ def test_group_binding_rejects_unknown_engine() -> None:
     store.sync_models([{"id": "gw-opus"}], origin="gateway")
     with pytest.raises(ValueError):
         store.set_model_group_models(group["id"], {"claud": ["gw-opus"]})
+
+
+def test_legacy_group_wire_shape_is_normalized_on_write() -> None:
+    """升级前写进 runtime.config 的分组是旧形状 {gid: [id]}。
+
+    节点或 CP 只要跑一次写操作（改任何运行设置都会重算这份配置），旧形状不能把
+    写入整个挡下来 —— 就地补成两个引擎都有，等价于升级前的语义。
+    """
+    from pathlib import Path
+    from awb_common.config import Settings
+    from awb_cp.control_store import ControlStore
+    from awb_cp.service import ControlPlaneService
+    from test_control_plane import sqlite_control_store
+    import tempfile
+
+    store = sqlite_control_store()
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="t")
+        service = ControlPlaneService(store=store, signer=None, settings=settings)  # type: ignore[arg-type]
+        # 先走真实 bootstrap 生成一份完整配置，再把分组改成升级前的旧形状
+        current = service.runtime_config()
+        current["settings"]["model_groups"] = {"g1": ["gw-opus"]}
+        store.set_platform_setting("runtime.config", current, updated_by="bootstrap")
+        service.update_runtime_settings({"ccmgr_max_live_sessions": 7})
+
+    settings_out = store.get_platform_setting("runtime.config")["settings"]
+    assert settings_out["model_groups"] == {
+        "g1": {"claude": ["gw-opus"], "codex": ["gw-opus"]}
+    }

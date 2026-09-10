@@ -527,9 +527,17 @@ class ControlPlaneService:
         groups = values.get("model_groups") or {}
         if not isinstance(groups, dict):
             raise ControlPlaneError("model_groups must be an object")
+        normalized_groups: dict[str, dict[str, list[str]]] = {}
         for group_id, per_engine in groups.items():
+            if isinstance(per_engine, list):
+                # 升级前写进去的旧形状 {gid: [model_id]}：那时两个引擎共享同一份
+                # 分组，就地补成两个引擎都有，别让它把这次写入整个挡下来。
+                ids = [m for m in per_engine if isinstance(m, str)]
+                normalized_groups[str(group_id)] = {eng: list(ids) for eng in VALID_ENGINES}
+                continue
             if not isinstance(per_engine, dict):
                 raise ControlPlaneError(f"model group {group_id} must map to {{engine: [model ids]}}")
+            per_engine_out: dict[str, list[str]] = {}
             for engine, model_ids in per_engine.items():
                 if engine not in VALID_ENGINES:
                     raise ControlPlaneError(f"model group {group_id} has unknown engine {engine}")
@@ -537,7 +545,10 @@ class ControlPlaneService:
                     raise ControlPlaneError(
                         f"model group {group_id}/{engine} must map to a list of model ids"
                     )
-        values["model_groups"] = groups
+                per_engine_out[str(engine)] = list(model_ids)
+            normalized_groups[str(group_id)] = per_engine_out
+        values["model_groups"] = normalized_groups
+        groups = normalized_groups
         default_group = values.get("default_model_group_id") or ""
         if not isinstance(default_group, str):
             raise ControlPlaneError("default_model_group_id must be a string")
