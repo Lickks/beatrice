@@ -8,6 +8,7 @@ import {
   mkdtemp,
   mkdir,
   rm,
+  symlink,
   writeFile as fsWriteFile,
   readFile as fsReadFile,
   stat as fsStat,
@@ -105,6 +106,28 @@ describe('file-service daemon', () => {
     expect(names).toContain('Zed.txt');
     expect(listed.entries.find((e) => e.name === 'src')?.type).toBe('dir');
     expect(listed.entries.find((e) => e.name === 'README.md')?.type).toBe('file');
+  });
+
+  it('reports a symlinked directory as a dir, not a link', async () => {
+    // The desktop panel collapses `link` to a file, so a linked directory was
+    // downloaded as a single file and the remote read failed ("not a file").
+    if (process.platform === 'win32' && !process.env.CI) return;
+    await client.connect();
+    const linkDir = path.join(root, 'linked-src');
+    const linkFile = path.join(root, 'linked-readme');
+    try {
+      await symlink(path.join(root, 'src'), linkDir, 'dir');
+      await symlink(path.join(root, 'README.md'), linkFile, 'file');
+    } catch {
+      return; // Symlink creation needs privileges on some hosts.
+    }
+
+    const listed = await client.request('listDir', { path: root });
+
+    expect(listed.entries.find((e) => e.name === 'linked-src')?.type).toBe('dir');
+    expect(listed.entries.find((e) => e.name === 'linked-readme')?.type).toBe('file');
+    const stat = await client.request('stat', { path: linkDir });
+    expect(stat.type).toBe('dir');
   });
 
   it('readFile returns text, line slices, and BINARY_FILE for NUL content', async () => {

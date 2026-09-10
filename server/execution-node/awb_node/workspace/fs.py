@@ -44,7 +44,9 @@ def is_under_operator_state(target: Path | str, personal_root: Path | str) -> bo
     try:
         Path(target).resolve().relative_to(operator_state_dir(personal_root))
         return True
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
+        # RuntimeError is a symlink loop (Python 3.11+); a path we cannot
+        # resolve is not inside state, so the caller's own checks decide.
         return False
 
 
@@ -554,6 +556,7 @@ def fs_list(
     if not target.is_dir():
         raise FsError("not a directory", "fs_not_dir")
     entries = []
+    root_real = Path(root).resolve()
     with os.scandir(target) as it:
         for ent in sorted(it, key=lambda e: e.name.lower()):
             try:
@@ -562,13 +565,38 @@ def fs_list(
                 is_link = ent.is_symlink()
             except OSError:
                 continue
-            if personal_root is not None:
+            child: Path | None = None
+            child_resolved = False
+            if is_link or personal_root is not None:
                 try:
                     child = Path(ent.path).resolve()
-                except OSError:
+                    child_resolved = True
+                except (OSError, RuntimeError):
+                    # RuntimeError is a symlink loop (Python 3.11+). Keep the
+                    # raw path: the state check only needs a prefix, and the
+                    # type resolution below must not re-follow it.
                     child = Path(ent.path)
+            if personal_root is not None and child is not None:
                 if is_under_operator_state(child, personal_root):
                     continue
+            if is_link and child_resolved and child is not None:
+                # A symlink browses as whatever it points at. The desktop panel
+                # only has file/directory, and a linked directory reported as
+                # "link" is collapsed to a file, so right-click → download fails
+                # ("not a file"). When the target stays inside the workspace,
+                # report its real type and metadata; keep "link" for escapes,
+                # broken links, symlink loops, and special-file targets so those
+                # stay rejected downstream by resolve_under.
+                try:
+                    child.relative_to(root_real)
+                    resolved = child.stat()
+                except (ValueError, OSError, RuntimeError):
+                    pass
+                else:
+                    if stat.S_ISDIR(resolved.st_mode):
+                        is_dir, is_link, st = True, False, resolved
+                    elif stat.S_ISREG(resolved.st_mode):
+                        is_link, st = False, resolved
             entries.append(
                 {
                     "name": ent.name,

@@ -366,6 +366,102 @@ def test_operator_state_rejected(tmp_path: Path) -> None:
     _expect("fs_path_forbidden", lambda: fs_delete(personal, "state/secret.log", personal_root=personal))
 
 
+def _type_of(entries: list[dict], name: str) -> str:
+    return next(e["type"] for e in entries if e["name"] == name)
+
+
+def test_fs_list_reports_symlink_target_type_inside_root(tmp_path: Path) -> None:
+    """A linked directory must list as a directory, not as a file.
+
+    The desktop panel has only file/directory and collapses ``link`` to a file,
+    so a linked directory right-clicked for download was planned as a single
+    file and ``/fs/download`` answered "not a file".
+    """
+    if not _can_symlink():
+        print("  [skip] symlink tests on non-POSIX")
+        return
+    root = tmp_path / "ws"
+    (root / "shared" / "buzz").mkdir(parents=True)
+    (root / "shared" / "buzz" / "x.rs").write_text("x", encoding="utf-8")
+    (root / "note.txt").write_text("n", encoding="utf-8")
+    (root / "linked-dir").symlink_to(root / "shared" / "buzz", target_is_directory=True)
+    (root / "linked-file").symlink_to(root / "note.txt")
+
+    entries = fs_list(root, "")["entries"]
+    assert _type_of(entries, "linked-dir") == "dir"
+    assert _type_of(entries, "linked-file") == "file"
+    assert _type_of(entries, "shared") == "dir"
+    assert _type_of(entries, "note.txt") == "file"
+
+
+def test_fs_list_keeps_link_type_for_escapes_and_broken_links(tmp_path: Path) -> None:
+    """Only in-root targets are resolved; escapes and dangling links stay `link`.
+
+    Resolving an escaping symlink to its real target would advertise outside
+    content as browsable, so those keep the unresolved type and stay rejected
+    downstream by ``resolve_under``.
+    """
+    if not _can_symlink():
+        print("  [skip] symlink tests on non-POSIX")
+        return
+    root = tmp_path / "ws"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "secret.txt").write_text("top-secret", encoding="utf-8")
+    (root / "escape-dir").symlink_to(outside, target_is_directory=True)
+    (root / "broken").symlink_to(root / "missing")
+
+    entries = fs_list(root, "")["entries"]
+    assert _type_of(entries, "escape-dir") == "link"
+    assert _type_of(entries, "broken") == "link"
+
+
+def test_fs_list_does_not_resolve_symlink_out_of_personal_root(tmp_path: Path) -> None:
+    """A symlink escaping the personal root must not be relabelled from its target."""
+    if not _can_symlink():
+        print("  [skip] symlink tests on non-POSIX")
+        return
+    personal = tmp_path / "op"
+    ws = personal / "workspaces" / "default"
+    outside = tmp_path / "outside"
+    ws.mkdir(parents=True)
+    outside.mkdir()
+    (outside / "secret.txt").write_text("top-secret", encoding="utf-8")
+    (ws / "leak").symlink_to(outside, target_is_directory=True)
+
+    entries = fs_list(personal, "workspaces/default", personal_root=personal)["entries"]
+    assert _type_of(entries, "leak") == "link"
+    _expect("fs_path_escape", lambda: fs_read(ws, "leak/secret.txt"))
+
+
+def test_fs_list_survives_symlink_loop(tmp_path: Path) -> None:
+    """A looping symlink must not abort the listing.
+
+    ``Path.resolve`` raises RuntimeError (not OSError) on a symlink loop in
+    Python 3.11+, so the containment and state checks have to swallow it or one
+    bad entry takes down the whole directory.
+    """
+    if not _can_symlink():
+        print("  [skip] symlink tests on non-POSIX")
+        return
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "ok.txt").write_text("ok", encoding="utf-8")
+    (root / "loop").symlink_to(root / "loop")
+
+    entries = fs_list(root, "")["entries"]
+    assert _type_of(entries, "loop") == "link"
+    assert _type_of(entries, "ok.txt") == "file"
+
+    personal = tmp_path / "op"
+    ws = personal / "workspaces" / "default"
+    ws.mkdir(parents=True)
+    (ws / "selfloop").symlink_to(ws / "selfloop")
+    pentries = fs_list(personal, "workspaces/default", personal_root=personal)["entries"]
+    assert _type_of(pentries, "selfloop") == "link"
+
+
 def test_rpc_rejects_workspace_pointing_at_state() -> None:
     import tempfile
 

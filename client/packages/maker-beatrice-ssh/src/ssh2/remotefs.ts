@@ -75,12 +75,25 @@ export interface RemoteTreeItem {
 const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;
 const S_IFLNK = 0o120000;
+const S_IFREG = 0o100000;
 
 function typeFromMode(mode: number | undefined): RemoteEntryType {
   const fmt = (mode ?? 0) & S_IFMT;
   if (fmt === S_IFDIR) return 'dir';
   if (fmt === S_IFLNK) return 'link';
   return 'file';
+}
+
+/**
+ * Type to report for a resolved symlink target, mirroring the server's
+ * `fs_list`: a directory or regular file is relabelled, anything else (FIFO,
+ * socket, device) keeps `link` so the special-file checks still refuse it.
+ */
+function resolvedTypeFromMode(mode: number | undefined): RemoteEntryType {
+  const fmt = (mode ?? 0) & S_IFMT;
+  if (fmt === S_IFDIR) return 'dir';
+  if (fmt === S_IFREG) return 'file';
+  return 'link';
 }
 
 function sftpCall<T>(fn: (cb: (err: Error | null | undefined, value: T) => void) => void): Promise<T> {
@@ -184,15 +197,38 @@ async function listDirViaSftp(
     const raw = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) =>
       sftp.readdir(dir, cb as never),
     );
-    return raw.map((item) => ({
-      name: item.filename,
-      type: typeFromMode(item.attrs?.mode),
-      size: Number(item.attrs?.size ?? 0),
-      mtime: Math.floor(Number(item.attrs?.mtime ?? 0)),
-    }));
+    return Promise.all(
+      raw.map(async (item) => {
+        const type = typeFromMode(item.attrs?.mode);
+        return {
+          name: item.filename,
+          // A symlink browses as whatever it points at. The desktop panel only
+          // has file/directory and collapses `link` to a file, so a linked
+          // directory right-clicked for download was planned as one file and
+          // the remote read failed. Only symlinks pay the extra follow-up
+          // stat, so the no-per-entry-stat rule still holds for the common case.
+          type:
+            type === 'link'
+              ? await followLinkType(sftp, `${dir.replace(/\/+$/, '')}/${item.filename}`)
+              : type,
+          size: Number(item.attrs?.size ?? 0),
+          mtime: Math.floor(Number(item.attrs?.mtime ?? 0)),
+        };
+      }),
+    );
   });
   entries.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   return { path: dir, entries };
+}
+
+/** Follow a symlink target; anything but a dir/regular file keeps `link`. */
+async function followLinkType(sftp: SFTPWrapper, target: string): Promise<RemoteEntryType> {
+  try {
+    const st = await sftpCall<Stats>((cb) => sftp.stat(target, cb as never));
+    return resolvedTypeFromMode(st.mode);
+  } catch {
+    return 'link';
+  }
 }
 
 /** One `readdir`; entry attributes come along for free, so no per-entry stat. */
@@ -318,7 +354,12 @@ async function statViaSftp(
     const st = await sftpCall<Stats>((cb) => sftp.lstat(target, cb as never));
     return {
       path: target,
-      type: typeFromMode(st.mode),
+      // A linked directory must stat as a directory: the download planner picks
+      // single-file vs ZIP from this type, and "link" reads back as a file.
+      type:
+        typeFromMode(st.mode) === 'link'
+          ? await followLinkType(sftp, target)
+          : typeFromMode(st.mode),
       size: Number(st.size ?? 0),
       mtime: Math.floor(Number(st.mtime ?? 0)),
     };

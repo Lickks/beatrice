@@ -95,8 +95,9 @@ export async function sshListDir(workdir: string, relPath = ''): Promise<AwbDirE
     .map<AwbDirEntry>((e) => ({
       name: e.name,
       relPath: joinRel(relPath, e.name),
-      // A symlink is browsable like whatever it points at; the panel only has
-      // file/directory, so treat links as files rather than hiding them.
+      // The helper resolves a symlink to its target type, so a linked directory
+      // arrives as `dir` and browses / downloads like one. Only unresolved
+      // links (escapes, broken) still land in the file branch.
       type: e.type === 'dir' ? 'directory' : 'file',
       size: Number(e.size) || 0,
       mtimeMs: toMtimeMs(e.mtime),

@@ -94,6 +94,27 @@ function typeFromStats(st: fs.Stats): RemoteEntryType {
   return 'file';
 }
 
+/**
+ * Entry type after resolving a symlink to its target.
+ *
+ * The desktop tree has only file/directory, and collapses `link` to a file —
+ * so a linked directory right-clicked for download was planned as a single
+ * file and the remote read failed. A directory or regular file is relabelled;
+ * a broken link or a special-file target (FIFO, socket, device) keeps `link`
+ * so the existing checks still refuse it.
+ */
+async function resolvedType(full: string, st: fs.Stats): Promise<RemoteEntryType> {
+  if (!st.isSymbolicLink()) return typeFromStats(st);
+  try {
+    const target = await fsPromises.stat(full);
+    if (target.isDirectory()) return 'dir';
+    if (target.isFile()) return 'file';
+    return 'link';
+  } catch {
+    return 'link';
+  }
+}
+
 function mtimeSec(st: fs.Stats): number {
   return Math.floor(st.mtimeMs / 1000);
 }
@@ -172,7 +193,7 @@ async function listDir(params: Params<'listDir'>): Promise<Result<'listDir'>> {
       const full = path.join(dir, name);
       try {
         const st = await fsPromises.lstat(full);
-        return { name, type: typeFromStats(st), size: Number(st.size ?? 0), mtime: mtimeSec(st) };
+        return { name, type: await resolvedType(full, st), size: Number(st.size ?? 0), mtime: mtimeSec(st) };
       } catch {
         return { name, type: 'file' as const, size: 0, mtime: 0 };
       }
@@ -186,7 +207,12 @@ async function statPath(params: Params<'stat'>): Promise<Result<'stat'>> {
   const target = requireAbsolute(params?.path);
   try {
     const st = await fsPromises.lstat(target);
-    return { path: target, type: typeFromStats(st), size: Number(st.size ?? 0), mtime: mtimeSec(st) };
+    return {
+      path: target,
+      type: await resolvedType(target, st),
+      size: Number(st.size ?? 0),
+      mtime: mtimeSec(st),
+    };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') failed(`remote file not found: ${target}`);

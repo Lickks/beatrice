@@ -38,7 +38,10 @@ interface Counters {
 }
 
 /** ssh2 Client stand-in that counts channel usage and replays canned output. */
-function makeFakeClient(counters: Counters, opts: { stdout?: string; entries?: unknown[] }) {
+function makeFakeClient(
+  counters: Counters,
+  opts: { stdout?: string; entries?: unknown[]; statModes?: Record<string, number> },
+) {
   const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
   client.end = () => {
     client.emit('close');
@@ -63,18 +66,33 @@ function makeFakeClient(counters: Counters, opts: { stdout?: string; entries?: u
       counters.readdir += 1;
       done(null, opts.entries ?? []);
     };
-    const countedStat = (_p: string, done: (err: null, st: unknown) => void) => {
+    // `stat` follows the link (that is the point); `lstat` does not. A path in
+    // statModes answers with that mode — the harness for "this symlink points
+    // at a directory/file"; unknown paths fail as a broken link.
+    const targetStat = (p: string, done: (err: unknown, st: unknown) => void) => {
+      counters.stat += 1;
+      const mode = opts.statModes?.[p];
+      if (mode === undefined) {
+        done(new Error(`ENOENT: ${p}`), undefined);
+        return;
+      }
+      done(null, { mode, size: 0, mtime: 0 });
+    };
+    const lstatFor = (_p: string, done: (err: null, st: unknown) => void) => {
       counters.stat += 1;
       done(null, { mode: 0o100644, size: 0, mtime: 0 });
     };
-    sftp.stat = countedStat;
-    sftp.lstat = countedStat;
+    sftp.stat = targetStat;
+    sftp.lstat = lstatFor;
     cb(null, sftp);
   };
   return client as unknown as Client;
 }
 
-function poolWith(counters: Counters, opts: { stdout?: string; entries?: unknown[] }) {
+function poolWith(
+  counters: Counters,
+  opts: { stdout?: string; entries?: unknown[]; statModes?: Record<string, number> },
+) {
   return new SshPool({
     home: '/home/op',
     connect: async () => makeFakeClient(counters, opts),
@@ -205,15 +223,16 @@ describe('listDir', () => {
     { filename: 'link', attrs: { mode: 0o120777, size: 8, mtime: 30 } },
   ];
 
-  it('costs one readdir and never stats entries individually', async () => {
+  it('costs one readdir plus one follow-up stat per symlink, never per entry', async () => {
     const counters = newCounters();
     const pool = poolWith(counters, { entries: ENTRIES });
 
     await listDir(pool, HOST, '/srv/app');
 
     expect(counters.readdir).toBe(1);
-    // The N+1 that would make a remote tree unusable.
-    expect(counters.stat).toBe(0);
+    // The N+1 that would make a remote tree unusable must not come back: the
+    // only per-entry stat is the symlink follow-up (ENTRIES has exactly one).
+    expect(counters.stat).toBe(1);
     pool.closeAll();
   });
 
@@ -230,7 +249,25 @@ describe('listDir', () => {
     pool.closeAll();
   });
 
-  it('derives entry type from the attributes readdir already returned', async () => {
+  it('reports a symlink as the type of its target, and a broken one as link', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, {
+      entries: ENTRIES,
+      // `link` points at a directory; nothing else resolves.
+      statModes: { '/srv/app/link': 0o040755 },
+    });
+
+    const { entries } = await listDir(pool, HOST, '/srv/app');
+
+    expect(entries.map((e) => [e.name, e.type])).toEqual([
+      ['link', 'dir'],
+      ['README.md', 'file'],
+      ['src', 'dir'],
+    ]);
+    pool.closeAll();
+  });
+
+  it('keeps `link` when the symlink target cannot be resolved', async () => {
     const counters = newCounters();
     const pool = poolWith(counters, { entries: ENTRIES });
 
