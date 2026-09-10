@@ -55,6 +55,25 @@ vi.mock('../../awb/ccBridge.js', () => ({
   openAwbCcCallbackBridge: openCallbackBridgeMock,
 }));
 
+/** 子代理护栏设置事实源(main store)。AWB 下护栏经 thread/start config 下发。 */
+const subagentSettingsMock = vi.fn((): Record<string, unknown> => ({
+  claudeCode: null,
+  claudeCodeProviderId: null,
+  codex: null,
+  codexProviderId: null,
+  codexEffort: null,
+  codexSubagentsEnabled: true,
+  codexUseCindySubagentPolicy: true,
+  codexMaxConcurrentSubagents: null,
+  codexAllowNestedSubagents: false,
+}));
+vi.mock('../subagent-model-settings-store.js', () => ({
+  readSubagentModelSettings: subagentSettingsMock,
+  readSubagentModelSettingsState: subagentSettingsMock,
+  writeSubagentModelSettingsPatch: vi.fn(),
+  resetSubagentModelSettings: vi.fn(),
+}));
+
 vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
   isDesktopMcpProxyEnabled: isProxyEnabledMock,
   handleDesktopMcpProxy: vi.fn(),
@@ -83,11 +102,12 @@ beforeEach(() => {
   });
 });
 
-/** config 里出现过的 MCP server 名。 */
+/** config 里出现过的 MCP server 名(只看 mcp_servers.<name>.* 键)。 */
 function serversOf(config: Record<string, unknown>): string[] {
   return [
     ...new Set(
       Object.keys(config)
+        .filter((k) => k.startsWith('mcp_servers.'))
         .map((k) => k.split('.')[1])
         .filter((n): n is string => Boolean(n)),
     ),
@@ -306,6 +326,50 @@ describe('openAwbCodexSession', () => {
     expect(disposeBridgeMock).not.toHaveBeenCalled();
     await openAwbCodexSession({ ...base, sessionId: 'dup', workingDir: 'awb://myws' });
     expect(disposeBridgeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('护栏四项经 thread/start config 下发到 Server 端 app-server', async () => {
+    // AWB 的 codex app-server 跑在 Server,本机 spawn 的 -c agents.* 到不了那边;
+    // thread/start 的 config 是唯一通道。总开关关掉时其余键无意义。
+    subagentSettingsMock.mockReturnValueOnce({
+      claudeCode: null,
+      claudeCodeProviderId: null,
+      codex: null,
+      codexProviderId: null,
+      codexEffort: null,
+      codexSubagentsEnabled: true,
+      codexUseCindySubagentPolicy: true,
+      codexMaxConcurrentSubagents: 4,
+      codexAllowNestedSubagents: true,
+    });
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    const out = await openAwbCodexSession({ ...base, sessionId: 'g1', workingDir: 'awb://myws' });
+    expect(typeof out.config['features.multi_agent_v2.multi_agent_mode_hint_text']).toBe('string');
+    expect(out.config['agents.max_concurrent_threads_per_session']).toBe(4);
+    expect(out.config['agents.max_depth']).toBe(2);
+    // 子代理模型不下发:AWB 下跟随 Codex 原生,避免 Server 侧改写的反代面。
+    expect(
+      Object.keys(out.config).some((k) => k.includes('default_subagent_model')),
+    ).toBe(false);
+  });
+
+  it('总开关关掉时只下发 agents.enabled=false', async () => {
+    subagentSettingsMock.mockReturnValueOnce({
+      claudeCode: null,
+      claudeCodeProviderId: null,
+      codex: null,
+      codexProviderId: null,
+      codexEffort: null,
+      codexSubagentsEnabled: false,
+      codexUseCindySubagentPolicy: true,
+      codexMaxConcurrentSubagents: 4,
+      codexAllowNestedSubagents: true,
+    });
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    const out = await openAwbCodexSession({ ...base, sessionId: 'g2', workingDir: 'awb://myws' });
+    expect(out.config['agents.enabled']).toBe(false);
+    expect(out.config['agents.max_concurrent_threads_per_session']).toBeUndefined();
+    expect(out.config['agents.max_depth']).toBeUndefined();
   });
 
   it('closeAwbCodexCallbackBridge 同时收桥与进程内 MCP 实例', async () => {

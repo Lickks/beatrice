@@ -2365,9 +2365,12 @@
     "subagentModels": {
       "title": "Subagent",
       "description": "分别设置 Claude Code 和 Codex 执行子任务时使用的默认模型，并为 Codex Subagent 配置运行护栏。设置按入口生效，不会为每个模型单独保存。",
+      "descriptionAwb": "设置 Claude Code 执行子任务时使用的默认模型，并为 Codex Subagent 配置运行护栏。模型来自 Beatrice Server；Codex Subagent 模型跟随服务端原生默认。",
       "unspecified": "不指定（跟随原逻辑）",
       "hint": "可选模型取决于已连接的模型来源；留空表示使用 Agent 原本的默认设置。Claude Code 的修改从新建的 Agent 会话开始生效；Codex 的修改在空闲时立即重启生效，有任务运行时会在本地 Codex 会话全部空闲后自动应用。",
+      "hintAwb": "可选模型来自 Beatrice Server 目录。留空表示使用 Agent 原本的默认设置。Claude Code 的修改从新建的会话开始生效；Codex 护栏对新线程生效。",
       "codexV2ModelHint": "Subagent 默认模型必须是 Codex 自身模型目录内的模型，目录外的模型（如经兼容桥接入的第三方模型）会被 Codex 拒绝；Sol / Terra（Multi-Agent V2）进一步只接受 V2 目录模型（当前为 gpt-5.6-sol 与 gpt-5.6-terra），旧版（V1）无 V2 限制。",
+      "codexFollowNative": "跟随服务端默认",
       "saveFailed": "保存 Subagent 设置失败",
       "guardrails": {
         "title": "Codex Subagent 护栏",
@@ -2385,6 +2388,8 @@
         "nestedHint": "仅旧版 Codex Multi-Agent（V1）生效，Sol / Terra（V2）会忽略此设置。",
         "nestedAria": "允许 Subagent 再创建 Subagent",
         "localOnlyHint": "以上护栏仅对本机运行的 Codex 生效，SSH 远程连接的 Codex 不受影响。"
+,
+        "awbHint": "以上护栏下发给 Beatrice Server 上运行的 Codex。Codex Subagent 模型本身跟随服务端原生默认。"
       },
       "toast": {
         "saved": "Subagent 设置已保存",

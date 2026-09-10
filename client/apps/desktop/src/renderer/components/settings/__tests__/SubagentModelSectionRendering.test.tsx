@@ -41,6 +41,34 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useNavigate: () => vi.fn(),
 }));
 
+// 产品模式默认 ON(workbench fork 默认),会让组件走 AWB 分支——数据源换成
+// useAwbRemoteCatalog、Codex 行只读。既有用例全部针对**本机模式**契约,用开关把
+// 它们钉在本机分支;AWB 分支单开一个 describe(见文件末尾)。
+const awbMode = vi.hoisted(() => ({ enabled: false }));
+vi.mock('../../../../shared/awbProductMode', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../shared/awbProductMode')>()),
+  isAwbProductModeEnabled: () => awbMode.enabled,
+}));
+
+// AWB 分支的数据源:合成 Server 目录。本机模式下 active=false,组件不消费它。
+const awbCatalogMock = vi.hoisted(() => ({
+  providers: [] as unknown[],
+  loading: false,
+}));
+vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
+  useAwbRemoteCatalog: () => ({
+    active: awbMode.enabled,
+    providers: awbMode.enabled ? awbCatalogMock.providers : [],
+    capabilities: null,
+    startModel: null,
+    loading: awbMode.enabled ? awbCatalogMock.loading : false,
+    error: null,
+    source: null,
+    authMode: null,
+    refetch: vi.fn(),
+  }),
+}));
+
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast: toastMock }));
 
@@ -165,6 +193,7 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
     disabled?: boolean;
     excludeChatBridgedCodex?: boolean;
     unknownModelLabel?: (modelId: string) => string;
+    providersOverride?: Array<{ id: string }>;
     fallbackOption?: { active: boolean; label: string; onSelect: () => void };
   }) => {
     const vendor = props.vendorKey ?? 'cc';
@@ -187,6 +216,7 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
         data-model-memory={String(props.modelMemory !== undefined)}
         data-disabled={String(props.disabled === true)}
         data-exclude-bridged={String(props.excludeChatBridgedCodex === true)}
+        data-override-provider={props.providersOverride?.[0]?.id ?? ''}
         data-unknown-label={props.unknownModelLabel?.('ghost-model-1') ?? ''}
       >
         <button
@@ -294,6 +324,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  awbMode.enabled = false;
+  awbCatalogMock.providers = [];
+  awbCatalogMock.loading = false;
   providersMock.loading = false;
   providersMock.claudeModels = [{ id: 'claude-opus-5' }, { id: 'claude-haiku-4-5' }];
   providersMock.codexModels = [{ id: 'gpt-5.6-terra' }, { id: 'gpt-5.5' }];
@@ -890,5 +923,84 @@ describe('SubagentModelSection per-card override controls', () => {
       codexMaxConcurrentSubagents: null,
       codexAllowNestedSubagents: false,
     });
+  });
+});
+
+describe('SubagentModelSection AWB product mode', () => {
+  beforeEach(() => {
+    awbMode.enabled = true;
+    // Server 合成目录:来源 id 固定 awb-server(见 shared/awbRemoteCatalog 的 AWB_PROVIDER_ID)。
+    awbCatalogMock.providers = [
+      {
+        id: 'awb-server',
+        name: 'Beatrice Server',
+        connected: true,
+        agents: ['claude-code'],
+        routing: { 'claude-code': {} },
+        models: {
+          'claude-code': [{ id: 'claude-opus-5' }],
+          codex: [],
+        },
+      },
+    ];
+  });
+
+  it('feeds the Server catalog into the Claude selector via providersOverride', async () => {
+    // 本机供应商目录在 AWB 下恒为零连接:不把 Server 目录喂给面板,下拉就选不出模型
+    // (方案落地的关键)。ModelSelector 内部自读本机源,必须显式 override。
+    render(<SubagentModelSection />);
+    const selector = await screen.findByTestId('model-selector-cc');
+    expect(selector.dataset.overrideProvider).toBe('awb-server');
+  });
+
+  it('does not wire the connect CTA on AWB (providers tab is a read-only catalog)', async () => {
+    // AWB 的「模型供应商」tab 是只读目录视图,没有「连接来源」可跳;CTA 必须不接线。
+    awbCatalogMock.providers = [];
+    render(<SubagentModelSection />);
+    const selector = await screen.findByTestId('model-selector-cc');
+    expect(selector.dataset.connectCta).toBe('false');
+  });
+
+  it('renders the Codex row as read-only follow-server-default, not a selector', async () => {
+    // AWB 下 Codex 子代理模型不下发(见 codex-cc.ts):不留一个能点但不生效的选择器。
+    render(<SubagentModelSection />);
+    // 等 settings 异步装载完成(装载前组件返回 null)。
+    expect(await screen.findByText('settings.subagentModels.codexFollowNative')).toBeTruthy();
+    expect(screen.queryByTestId('model-selector-codex')).toBeNull();
+  });
+
+  it('keeps the Codex guardrail card interactive on AWB (delivered via thread/start config)', async () => {
+    // 护栏四项经 thread/start 的 config 下发到 Server 端 app-server,仍然可用。
+    render(<SubagentModelSection />);
+    const master = await screen.findByRole('switch', {
+      name: 'settings.subagentModels.guardrails.enableAria',
+    });
+    fireEvent.click(master);
+    await waitFor(() => expect(settingsSet).toHaveBeenCalledTimes(1));
+    expect(settingsSet).toHaveBeenCalledWith({ codexSubagentsEnabled: false });
+  });
+
+  it('scopes the model-card reset to the Claude-only key group', async () => {
+    // AWB 下可改的只有 Claude 行:恢复按钮不得顺手清掉本机模式的 Codex 模型设置。
+    settingsGet.mockResolvedValue(
+      makeState({ claudeCode: 'claude-opus-5', codex: 'gpt-5.6-terra' }),
+    );
+    render(<SubagentModelSection />);
+    const controls = await screen.findAllByTestId('override-reset');
+    fireEvent.click(controls[0] as HTMLElement);
+    await waitFor(() => expect(settingsSet).toHaveBeenCalledTimes(1));
+    expect(settingsSet).toHaveBeenCalledWith({
+      claudeCode: null,
+      claudeCodeProviderId: null,
+    });
+  });
+
+  it('does not mark the model card customized for a machine-mode-only Codex value', async () => {
+    settingsGet.mockResolvedValue(
+      makeState({ codex: 'gpt-5.6-terra', customizedKeys: ['codex'], isCustomized: true }),
+    );
+    render(<SubagentModelSection />);
+    const controls = await screen.findAllByTestId('override-reset');
+    expect(controls[0]?.dataset.customized).toBe('false');
   });
 });

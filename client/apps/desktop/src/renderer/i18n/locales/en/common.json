@@ -2366,9 +2366,12 @@
     "subagentModels": {
       "title": "Subagents",
       "description": "Choose the default model used for sub tasks in Claude Code and Codex, and set guardrails for Codex subagents. The setting applies per entry, not per model.",
+      "descriptionAwb": "Choose the Subagent model for Claude Code, and set guardrails for Codex subagents. Models come from the Beatrice Server; the Codex subagent model follows the server’s native default.",
       "unspecified": "Not specified (use default behavior)",
       "hint": "Available models depend on your connected model sources. Leave it unspecified to use the agent's normal default. Claude Code changes apply to new sessions; Codex changes restart the local Codex runtime right away when idle, or after running sessions finish their current task.",
+      "hintAwb": "Available models come from the Beatrice Server catalog. Leave it unspecified to use the agent’s normal default. Claude Code changes apply to new sessions; Codex guardrails apply to new threads.",
       "codexV2ModelHint": "The subagent default must be a model from Codex's own catalog; models outside it (such as third-party models connected through the compatibility bridge) are rejected by Codex. Sol / Terra (multi-agent V2) further only accept V2 catalog models (currently gpt-5.6-sol and gpt-5.6-terra); legacy multi-agent (V1) has no V2 restriction.",
+      "codexFollowNative": "Follow server default",
       "saveFailed": "Failed to save subagent settings",
       "guardrails": {
         "title": "Codex subagent guardrails",
@@ -2386,6 +2389,8 @@
         "nestedHint": "Only applies to legacy multi-agent (V1); Sol / Terra (V2) ignore this setting.",
         "nestedAria": "Allow subagents to spawn subagents",
         "localOnlyHint": "These guardrails only apply to Codex running on this machine; Codex over SSH remotes is not affected."
+,
+        "awbHint": "These guardrails are delivered to the Codex runtime on the Beatrice Server. The Codex subagent model itself follows the server’s native default."
       },
       "toast": {
         "saved": "Subagent settings saved",

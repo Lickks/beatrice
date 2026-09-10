@@ -17,7 +17,6 @@
 | 通用 | Git 安全保存点 | `SettingsView` 不渲染 `GitSafetySection` |
 | 通用 | 实验性功能（含 LSP Beta） | `SettingsView` 不渲染 `ExperimentalSection` |
 | 通用 | 语言下拉的日文 / 韩文 | `LanguageSection` 吃 `awbHiddenLocales()`（`ja` / `ko`）；已选这两项时回退「跟随系统」 |
-| 个性化 | 子代理默认模型（含 Codex 护栏） | `SettingsView` 不渲染 `SubagentModelSection` |
 | 个性化 | 智能通讯录整节 | `SettingsView` 不渲染 `ContactsSection` |
 | 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
 | 自动操作 | Android 自动化整节（开关 / 设备 / ADB 路径） | `ComputerUseSection` 产品模式不渲染 Android 卡片，mount 也不做 adb 探测 |

@@ -397,11 +397,9 @@ export function SettingsView() {
                 <section className="pb-[18px]" aria-label={t('settings.sections.memory')}>
                   <MemorySection />
                 </section>
-                {!isAwbProductModeEnabled() && (
-                  <section className="pb-[18px]" aria-label={t('settings.sections.subagentModels')}>
-                    <SubagentModelSection key={`subagent-models:${mode}:${dataOwnerId ?? 'none'}`} />
-                  </section>
-                )}
+                <section className="pb-[18px]" aria-label={t('settings.sections.subagentModels')}>
+                  <SubagentModelSection key={`subagent-models:${mode}:${dataOwnerId ?? 'none'}`} />
+                </section>
                 {!isAwbProductModeEnabled() && (
                   <section
                     id="settings-contacts"

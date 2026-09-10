@@ -5,6 +5,12 @@
  * main 进程 JSON store 是事实源;renderer 只展示并通过 IPC 提交覆盖值。
  * codex spawn 注入键的变更可能延迟生效(返回体 codexRestartDeferred=true 时
  * 提示「运行中的 Codex 对话将在任务结束后应用」,与 Memory 设置同款语义)。
+ *
+ * AWB 产品模式下的形态差异(模型来自 Server 而非本机供应商):
+ * - 模型下拉改用 useAwbRemoteCatalog 的 Server 合成目录,与主模型选择器同源;
+ * - Codex 模型行不下发(理由见 codex-cc.ts 与 codex-subagent-config.ts),只读展示
+ *   「跟随 Server 原生」;
+ * - 护栏四项经 thread/start 的 config 下发到 Server 端 app-server,仍然可用。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,10 +30,12 @@ import { ModelSelector, type ModelMemoryAccessors } from '@/components/new-chat/
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { useAgentCapabilities } from '@/hooks/useAgentCapabilities';
+import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { useProviders } from '@/hooks/useProviders';
 import { createLogger } from '@/lib/logger';
 import { deriveModelsFromProviders } from '@/lib/providerModels';
 import { toast } from '@/lib/toast';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import {
   getProviderModelEffort,
   getProviderModelFast,
@@ -35,6 +43,7 @@ import {
   setProviderModelFast,
 } from '@/state/providerModelMemory';
 import {
+  CLAUDE_SUBAGENT_MODEL_KEYS,
   CODEX_SUBAGENT_CONCURRENCY_INITIAL,
   CODEX_SUBAGENT_CONCURRENCY_MAX,
   CODEX_SUBAGENT_CONCURRENCY_MIN,
@@ -79,8 +88,16 @@ export function SubagentModelSection() {
   const navigate = useNavigate();
   const [settings, setSettings] = useState<SubagentModelSettingsState | null>(null);
   const [pending, setPending] = useState(false);
-  const { providers, loading: providersLoading } = useProviders();
+  const { providers: localProviders, loading: providersLoading } = useProviders();
   const codexCaps = useAgentCapabilities('codex');
+
+  // AWB 产品模式下模型来自 Beatrice Server(合成 ProviderView),本机供应商目录恒为
+  // 零连接。设置页必须与主模型选择器同源(见 ChatInput 的 useAwbRemoteCatalog),否则
+  // 子代理模型下拉会是一个选不出任何模型的空卡。非 AWB 时 active=false,退回本机目录。
+  const awbActive = isAwbProductModeEnabled();
+  const claudeAwbCatalog = useAwbRemoteCatalog(awbActive ? 'awb' : null, 'claude-code');
+  const providers = awbActive ? claudeAwbCatalog.providers : localProviders;
+  const catalogLoading = awbActive ? claudeAwbCatalog.loading : providersLoading;
 
   // 并发滑杆的本地乐观值:拖动即时反馈,300ms debounce 提交(useCompactionSettings 模式)。
   const [concurrencyDraft, setConcurrencyDraft] = useState<number | null>(null);
@@ -366,7 +383,7 @@ export function SubagentModelSection() {
     providerId: string | null,
   ) =>
     Boolean(
-      !providersLoading &&
+      !catalogLoading &&
         providerId &&
         !connectedProvidersForAgent(providers, agentKind).some((p) => {
           if (p.id !== providerId) return false;
@@ -404,8 +421,11 @@ export function SubagentModelSection() {
 
   // DefaultOverrideControls 按卡片键组分组判 isCustomized;卡级恢复 = 写该卡全键
   // 默认值 patch(configuration-and-overrides §4 的「相应粒度恢复入口」)。
+  // AWB 下模型卡只剩 Claude 行可改(Codex 行跟随 Server 原生、不下发),按收窄后的
+  // 键组判自定义,否则本机模式存过的 codex 值会让「已自定义」亮着却没有可改项。
+  const modelCardKeys = awbActive ? CLAUDE_SUBAGENT_MODEL_KEYS : SUBAGENT_MODEL_CARD_KEYS;
   const modelCardCustomized = settings.customizedKeys.some((key) =>
-    (SUBAGENT_MODEL_CARD_KEYS as readonly string[]).includes(key),
+    (modelCardKeys as readonly string[]).includes(key),
   );
   const guardrailCustomized = settings.customizedKeys.some((key) =>
     (SUBAGENT_GUARDRAIL_KEYS as readonly string[]).includes(key),
@@ -423,7 +443,9 @@ export function SubagentModelSection() {
           {t('settings.subagentModels.title')}
         </h2>
         <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
-          {t('settings.subagentModels.description')}
+          {awbActive
+            ? t('settings.subagentModels.descriptionAwb')
+            : t('settings.subagentModels.description')}
         </p>
       </div>
 
@@ -454,6 +476,10 @@ export function SubagentModelSection() {
                 }}
                 onEffortChange={() => undefined}
                 vendorKey="cc"
+                // AWB 下把 Server 合成目录喂给面板:ModelSelector 内部自读本机 /
+                // device-link 供应商源,组件作用域这份 providers 只供本行的收窄/断开判定。
+                // 不传这份 override,面板在 AWB 下恒为空、选不出任何模型(方案落地关键)。
+                providersOverride={awbActive ? claudeAwbCatalog.providers : undefined}
                 currentProviderId={settings.claudeCodeProviderId}
                 sourceDisconnected={claudeSourceDisconnected}
                 // 目录层面零可选模型的空态 CTA / 列表底部「连接来源」:开了供应商分段
@@ -462,7 +488,7 @@ export function SubagentModelSection() {
                 // 没到,提前接线会与「目录未就绪整行禁用」的交互冲突/闪烁(copilot
                 // review);目录有模型时不接线,见 hasCatalogClaudeModel 注。
                 onNavigateToProviders={
-                  providersLoading || hasCatalogClaudeModel
+                  awbActive || catalogLoading || hasCatalogClaudeModel
                     ? undefined
                     : () => navigate('/settings?tab=providers')
                 }
@@ -480,7 +506,7 @@ export function SubagentModelSection() {
                 switching={pending}
                 // 目录未就绪时禁用整行:此窗口内无法判定「来源是否提供该模型」,放行
                 // 写入会绕过来源收窄(greptile review);IM 目录偏好行对 caps 未就绪同规则。
-                disabled={providersLoading}
+                disabled={catalogLoading}
                 triggerVariant="field"
                 popoverSide="bottom"
                 configurationEnabled={false}
@@ -500,7 +526,7 @@ export function SubagentModelSection() {
               isCustomized={modelCardCustomized}
               disabled={pending}
               onReset={() => {
-                void resetCard(SUBAGENT_MODEL_CARD_KEYS);
+                void resetCard(modelCardKeys);
               }}
             />
           </div>
@@ -514,10 +540,16 @@ export function SubagentModelSection() {
             <span className="text-14 font-medium text-[var(--text-primary)]">Codex</span>
           </div>
           <div className="min-w-0 flex-1">
-            {/* Codex 行与 Claude 行同一块标准面板,差异只有两点:configurationEnabled
-                默认开启(codex 派发通道有 effort 维度:agents.default_subagent_reasoning_effort,
-                且上游只设模型会把子代理 effort 重置为目标模型默认档,必须成对写);
-                以及 (model, providerId, effort) 三元组原子落库。 */}
+            {/* AWB 下 Codex 子代理模型不下发:app-server 跑在 Server,本机 spawn 的
+                `-c agents.*` 到不了那边;在 Server 侧按线程冻结并改写子线程请求会把
+                订阅流量经平台服务器转发(平台共享订阅凭证 + 集中出口 + 请求体改写),
+                正是订阅条款下的滥用/封号面。上游对远端会话同样不生效,这里照抄其语义:
+                只读展示「跟随 Server 原生」,不提供可选但点不动的假开关。 */}
+            {awbActive ? (
+              <div className="flex h-9 items-center rounded-lg border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-3 text-13 text-[var(--settings-section-sublabel)]">
+                {t('settings.subagentModels.codexFollowNative')}
+              </div>
+            ) : (
             <ModelSelector
               modelId={settings.codex ?? ''}
               effort={settings.codexEffort ?? ''}
@@ -537,7 +569,7 @@ export function SubagentModelSection() {
               currentProviderId={settings.codexProviderId}
               sourceDisconnected={codexSourceDisconnected}
               onNavigateToProviders={
-                providersLoading || hasCatalogCodexModel
+                catalogLoading || hasCatalogCodexModel
                   ? undefined
                   : () => navigate('/settings?tab=providers')
               }
@@ -552,7 +584,7 @@ export function SubagentModelSection() {
                 );
               }}
               switching={pending}
-              disabled={providersLoading}
+              disabled={catalogLoading}
               triggerVariant="field"
               popoverSide="bottom"
               unknownModelLabel={(id) => id}
@@ -564,15 +596,18 @@ export function SubagentModelSection() {
                 },
               }}
             />
+            )}
           </div>
         </div>
 
-        <p className="px-4 pb-3 text-12 leading-[1.5] text-[var(--text-tertiary)]">
-          {t('settings.subagentModels.codexV2ModelHint')}
-        </p>
+        {!awbActive && (
+          <p className="px-4 pb-3 text-12 leading-[1.5] text-[var(--text-tertiary)]">
+            {t('settings.subagentModels.codexV2ModelHint')}
+          </p>
+        )}
 
         <p className="px-4 pb-4 text-12 leading-[1.5] text-[var(--text-secondary)]">
-          {t('settings.subagentModels.hint')}
+          {awbActive ? t('settings.subagentModels.hintAwb') : t('settings.subagentModels.hint')}
         </p>
       </div>
 
@@ -718,7 +753,9 @@ export function SubagentModelSection() {
         </div>
 
         <p className="px-4 pb-4 text-12 leading-[1.5] text-[var(--text-secondary)]">
-          {t('settings.subagentModels.guardrails.localOnlyHint')}
+          {awbActive
+            ? t('settings.subagentModels.guardrails.awbHint')
+            : t('settings.subagentModels.guardrails.localOnlyHint')}
         </p>
       </div>
     </div>

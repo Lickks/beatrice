@@ -7,6 +7,7 @@ import {
 } from '../../../shared/subagentModelSettings';
 import {
   buildCodexSubagentSpawnArgs,
+  buildCodexSubagentThreadConfigOverrides,
   codexSubagentRouteResolutionFailed,
   resolveCodexSubagentRoutingProfile,
   resolveEffectiveCodexSubagentSettings,
@@ -789,5 +790,60 @@ describe('resolveCodexSubagentHostCredentialPlan', () => {
       'provider-oauth',
       false,
     )).toEqual({ forceDisableSubagents: false });
+  });
+});
+
+describe('buildCodexSubagentThreadConfigOverrides (AWB thread/start config 通道)', () => {
+  it('emits only agents.enabled=false when the master switch is off', () => {
+    // AWB 下 codex app-server 跑在 Server,本机 spawn 的 -c agents.* 到不了;
+    // 护栏改经 thread/start 的 config 下发。总开关关闭时其余键无意义,与 spawn 形态同规则。
+    expect(
+      buildCodexSubagentThreadConfigOverrides(
+        settings({
+          codexSubagentsEnabled: false,
+          codexUseCindySubagentPolicy: true,
+          codexMaxConcurrentSubagents: 4,
+          codexAllowNestedSubagents: true,
+        }),
+      ),
+    ).toEqual({ 'agents.enabled': false });
+  });
+
+  it('maps policy, concurrency and nested guardrails to flat config keys', () => {
+    const config = buildCodexSubagentThreadConfigOverrides(
+      settings({
+        codexUseCindySubagentPolicy: true,
+        codexMaxConcurrentSubagents: 5,
+        codexAllowNestedSubagents: true,
+      }),
+    );
+    // 值与 spawn 形态同源:策略 hint 走 features 段、并发走 agents 段、嵌套 max_depth=2。
+    expect(typeof config['features.multi_agent_v2.multi_agent_mode_hint_text']).toBe('string');
+    expect(config['agents.max_concurrent_threads_per_session']).toBe(5);
+    expect(config['agents.max_depth']).toBe(2);
+  });
+
+  it('omits the policy hint when the custom policy is off', () => {
+    const config = buildCodexSubagentThreadConfigOverrides(
+      settings({ codexUseCindySubagentPolicy: false }),
+    );
+    expect(config['features.multi_agent_v2.multi_agent_mode_hint_text']).toBeUndefined();
+  });
+
+  it('omits concurrency and nested keys when following upstream defaults', () => {
+    const config = buildCodexSubagentThreadConfigOverrides(settings());
+    expect(config['agents.max_concurrent_threads_per_session']).toBeUndefined();
+    expect(config['agents.max_depth']).toBeUndefined();
+  });
+
+  it('never emits subagent model or route-freeze keys', () => {
+    // AWB 下子代理模型跟随 Codex 原生:任何模型/effort/覆盖开关都不得经 config 下发,
+    // 否则会要求 Server 侧按线程改写请求(订阅流量反代面,见 buildCodexSubagentThreadConfigOverrides 注释)。
+    const config = buildCodexSubagentThreadConfigOverrides(
+      settings({ codex: 'gpt-5.6-terra', codexProviderId: 'openai', codexEffort: 'high' }),
+    );
+    expect(Object.keys(config).some((k) => k.includes('default_subagent_model'))).toBe(false);
+    expect(Object.keys(config).some((k) => k.includes('default_subagent_reasoning_effort'))).toBe(false);
+    expect(Object.keys(config).some((k) => k.includes('expose_spawn_agent_model_overrides'))).toBe(false);
   });
 });

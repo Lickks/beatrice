@@ -5,12 +5,17 @@
  *
  * 派发通道按 agent 分两条：
  * - Claude Code：env `CLAUDE_CODE_SUBAGENT_MODEL`，每会话独立 spawn，新会话即生效。
- * - Codex：spawn 时 `-c agents.*` 注入（见 maker-host/codex-subagent-config.ts）。
+ *   AWB / SSH 远端会话同样走这条（远端 cc daemon 由该 env 驱动）。
+ * - Codex：本机 spawn 时 `-c agents.*` 注入（见 maker-host/codex-subagent-config.ts）。
  *   本地 codex app-server 跨会话共享，变更经 DeferredCodexRestartService 在全部本地
- *   Codex 会话空闲后重启生效；remote 会话不注入。`codexEffort` 与模型成对暴露：上游
- *   只设 default_subagent_model 时子代理 effort 会被重置为目标模型目录默认档而非继承
- *   父级，故 UI 侧选模型时原子写入 effort。default_subagent_model 是兜底默认（模型仍
- *   可在 spawn 参数里显式覆盖），与「设置不静默覆盖 agent 自己声明的 model」语义一致。
+ *   Codex 会话空闲后重启生效。AWB-backed 会话的 codex app-server 跑在 Server、本机
+ *   spawn 参数到不了，改由 `thread/start` 的 `config` 下发**护栏四项**（总开关/策略/
+ *   并发/嵌套，纯配置键，不涉及请求改写）；子代理**模型**在 AWB 下跟随 Codex 原生，
+ *   不下发（远端冻结路由需在 Server 侧 proxy 改写子线程请求，与订阅凭证/反代边界冲突）。
+ *   `codexEffort` 与模型成对暴露：上游只设 default_subagent_model 时子代理 effort 会被
+ *   重置为目标模型目录默认档而非继承父级，故 UI 侧选模型时原子写入 effort。
+ *   default_subagent_model 是兜底默认（模型仍可在 spawn 参数里显式覆盖），与「设置不
+ *   静默覆盖 agent 自己声明的 model」语义一致。
  *
  * `*ProviderId` 是标准模型选择面板的「来源」维度（2026-07 用户定稿基准：全软件一个
  * 模型选择面板，处处同行为）。它是纯客户端偏好：派发通道只带模型 id；订阅前缀模型
@@ -90,6 +95,19 @@ export const SUBAGENT_MODEL_CARD_KEYS = [
   'codex',
   'codexProviderId',
   'codexEffort',
+] as const satisfies readonly (keyof SubagentModelSettings)[];
+
+/**
+ * AWB 下模型卡实际可自定义的键（只剩 Claude 行）：Codex 子代理模型在 AWB 下跟随
+ * Server 端原生、不下发（理由见 codex-subagent-config.ts 的
+ * buildCodexSubagentThreadConfigOverrides），UI 对应行只读。若仍按
+ * SUBAGENT_MODEL_CARD_KEYS 判 isCustomized/恢复，本机模式下存过的 codex 值会让
+ * 卡片显示「已自定义」而用户可以改的那一行却没有任何改动可见，恢复按钮还会顺手
+ * 清掉本机模式的 Codex 设置。
+ */
+export const CLAUDE_SUBAGENT_MODEL_KEYS = [
+  'claudeCode',
+  'claudeCodeProviderId',
 ] as const satisfies readonly (keyof SubagentModelSettings)[];
 
 /** 设置 UI 的「Codex 子代理护栏」卡片键组。 */
