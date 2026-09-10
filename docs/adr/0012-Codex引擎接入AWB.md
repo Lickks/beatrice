@@ -49,11 +49,17 @@ ADR-0003 的「token → personal_root → 独立 Unix 用户 → bwrap」**继�
 
 ### 3. 凭证：平台共享一份，operator 拿不到也换不掉
 
-两种模式共用现有的全局开关 `engine_auth.mode`（不按引擎分开存，不涉及表结构变更）：
+> **修订（后续实现推翻本条的「不按引擎分开存」）**：认证模式现在是**每个引擎各一份**
+> （Claude 存 `engine_auth.mode`，Codex 存 `engine_auth.mode.codex`），因为实际需要
+> 支持「Claude 走订阅、Codex 走网关」共存。下面这段「共用同一个全局开关」的原始决策
+> 只对网关凭证（网关 base/key 是平台一份、两个引擎共用）继续成立。
 
 - **网关模式**：codex 只看到哨兵 `XDT_CODEX_API_KEY`，真 key 由 Server 侧出口 proxy 注入
 - **订阅模式**：平台维护一份 ChatGPT 主凭证，派生出只含 `access_token` + `account_id`
   的最小副本投给 codex，不含 refresh token
+
+网关地址与 Key 仍然是平台一份、两个引擎共用；变的是「每个引擎跑哪种模式」这个开关
+按引擎各存一份。
 
 ### 4. 计量后门堵在挂载层，不是文件权限层
 
@@ -143,3 +149,46 @@ Server 侧代理 codex 是**完全不同的两条路径，命名极易混淆**�
 **先服务端，后客户端**。Server 先具备 codex 能力，客户端露出入口才有意义。
 两个兼容方向都要验：老客户端连新 Server（新增字段一律可选）、新客户端连老 Server
 （catalog 没有 codex 目录时 UI 按空列表正常渲染）。
+
+## 修订 2026-09-10：认证模式按引擎分 + Codex 目录真实能力探测
+
+实现过程中推翻/细化了本 ADR 的两条决策，记在这里免得后人照旧文实现。
+
+### 认证模式按引擎各存一份
+
+原决策 3 写「两种模式共用现有的全局开关 `engine_auth.mode`（不按引擎分开存）」。
+实际需要支持 **Claude 走订阅、Codex 走网关** 共存，所以改成：
+
+- Claude 的模式存 `engine_auth.mode`（沿用旧 key，滚动升级期间旧节点/旧 CP 读它仍
+  拿到正确值）；Codex 的模式存 `engine_auth.mode.codex`。
+- `engine_auth.get_mode(engine)` / `set_mode(mode, engine=...)` / `status(engine)`
+  全部按引擎取值，缺省 claude 保持既有调用方行为。
+- `build_child_env` 按 `engine` 取自己的模式，并把 engine 传给 `finalize_child_env`
+  —— 后者原先自己再读一次平台级单值，不传就会让两个引擎读到对方的档（P0 风险点）。
+- 网关地址与 Key 仍是平台一份、两个引擎共用；变的是「每个引擎跑哪种模式」这个开关。
+- `engine_auth_set` 改成按引擎切换：切 Claude 只停 cc-mgr、只重建 Claude 出口 proxy；
+  切 Codex 只停 codex daemon、只清 per-operator codex proxy 缓存。
+- 顺带修掉待办 T4：`ensure_codex_proxy_for_operator` 先判 **Codex** 模式，订阅模式下
+  不再白起一个持有真 key 的 loopback server。
+
+### Codex 目录不是网关名录的镜像，按真实 Responses 能力过滤
+
+原实现直接复用 Claude 的网关探测结果（两个引擎共享同一份名录），但网关列出「注册了
+哪些模型」不代表 Codex 那套协议（`/v1/responses`）真能把请求转出去。现在 Codex 目录
+会逐个模型打一次最小 Responses 请求验证，并把确定供不出来的模型从目录里去掉。
+
+实测踩到的两个坑，实现里都规避了：
+
+1. **小输出预算会误判。** 推理模型在 `max_output_tokens=16` 时会把预算全烧在思考上、
+   一个字不吐，客户端等到超时 —— 看起来像「不支持 Responses」，给足预算（512）2-3 秒
+   就出字。所以探测给足预算，且**超时归「没结论」而不是「不支持」**。
+2. **网关对没挂渠道的模型回 503 而非 404。** 文案是 `No available channel for model`，
+   按 5xx 一律当抖动会让这类确定性拒绝漏过去，实现里按文案单独归类成 `MODEL_NOT_FOUND`。
+
+判定采取**失败开放**：只有确定性的协议级拒绝（模型/端点不存在、协议不兼容、无权限）
+才从目录里去掉；超时、5xx、凭据故障一律按可用放行 —— 一次探测抖动不该把可用模型藏掉，
+更不该把选择器清空。真探只发生在显式刷新目录时（`force_refresh=True`），开会话的热路径
+只读缓存结论，不会因为缓存过期就同步打十来个真实请求把用户挡在门外。
+
+连接测试（管理端「测试连接」）同样按引擎走各自协议：Claude 打 Messages，Codex 打
+Responses —— 用 Messages 探 Codex 模型会得出与真实使用不符的结论。

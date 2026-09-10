@@ -241,7 +241,7 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         self._chown_patch.start()
         self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
         self._state_dir_patch.start()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
         self._mode_patch.start()
         codex_auth._oauth_cache = None  # type: ignore[attr-defined]
 
@@ -282,7 +282,7 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
 
     def test_subscription_mode_without_platform_oauth_fails_closed(self) -> None:
         self._mode_patch.stop()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
         self._mode_patch.start()
         with self.assertRaises(codex_auth.CodexAuthError) as ctx:
             self._sync(gateway_base_url=None)
@@ -295,7 +295,7 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         (widened to 3 fields by the 2026-09-04 id_token finding; the
         never-dump-everything rule itself did not change)."""
         self._mode_patch.stop()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
         self._mode_patch.start()
         codex_auth.save_oauth(
             {
@@ -318,7 +318,7 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         sync_credentials_for_operator 必须在写入时就炸,不能吞掉写一份
         codex 起不来的半成品文件（契约 §6）。"""
         self._mode_patch.stop()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
         self._mode_patch.start()
         codex_auth.save_oauth({"accessToken": "at-live", "accountId": "acct-1"})  # no idToken
         with self.assertRaises(codex_auth.CodexAuthError) as ctx:

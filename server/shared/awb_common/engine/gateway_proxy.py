@@ -467,7 +467,12 @@ def ensure_codex_proxy_for_operator(
         if existing is not None:
             return existing
         from awb_common.admin import platform_settings as ps
+        from awb_common.engine import ENGINE_CODEX, engine_auth
 
+        # 订阅模式下 codex 直连 chatgpt.com、不经网关：这里不该起一个持有真 key 的
+        # loopback server。判的是 **Codex 自己的**模式 —— Claude 走订阅不影响它。
+        if engine_auth.get_mode(ENGINE_CODEX) == engine_auth.MODE_SUBSCRIPTION:
+            return None
         base = ps.gateway_base()
         key = ps.gateway_api_key()
         if not base or not key:

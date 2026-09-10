@@ -415,7 +415,12 @@ export type GlobalModelCatalog = {
 
 export type ControlSettings = {
   public_base_url?: string | null;
-  auth?: { mode?: string; modes?: string[] };
+  // auth.engines 是每个引擎各一份的模式；顶层 mode 保留 Claude 那份。
+  auth?: {
+    mode?: string;
+    modes?: string[];
+    engines?: Partial<Record<ModelEngine, string>>;
+  };
   gateway?: {
     base_url?: string | null;
     api_key?: string | null;
@@ -481,6 +486,8 @@ export type ControlSettings = {
 export type ControlSettingsPatch = {
   public_base_url?: string;
   auth_mode?: string;
+  //: Codex 的认证模式单独一维；上面 auth_mode 是 Claude 那一份。
+  codex_auth_mode?: string;
   gateway_base_url?: string;
   gateway_api_key?: string;
   clear_gateway_api_key?: boolean;
@@ -554,8 +561,9 @@ export function refreshGlobalCodexModelCatalog(token: string) {
   return rpc<ControlSettings>(token, "admin_global_codex_model_catalog_refresh");
 }
 
-export function testGlobalModelConnection(token: string, modelId: string) {
+export function testGlobalModelConnection(token: string, engine: ModelEngine, modelId: string) {
   return rpc<GlobalModelConnectionTest>(token, "admin_global_model_connection_test", {
+    engine,
     model_id: modelId,
   });
 }

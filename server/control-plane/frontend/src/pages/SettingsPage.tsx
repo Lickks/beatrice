@@ -47,6 +47,8 @@ type ModelTestView = { ok: boolean; message: string; latencyMs?: number };
 type FormState = {
   publicUrl: string;
   authMode: string;
+  // Codex 的认证模式单独一维：Claude 走订阅、Codex 走网关要能同时成立。
+  codexAuthMode: string;
   gatewayUrl: string;
   gatewayKey: string;
   maxLiveSessions: string;
@@ -121,6 +123,7 @@ function toForm(settings: ControlSettings): FormState {
   return {
     publicUrl: settings.public_base_url || "",
     authMode: settings.auth?.mode || settings.engine?.mode || "gateway",
+    codexAuthMode: settings.auth?.engines?.codex || settings.auth?.mode || settings.engine?.mode || "gateway",
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
     maxLiveSessions: String(settings.ccmgr?.max_live_sessions ?? 5),
@@ -485,18 +488,25 @@ export default function SettingsPage() {
   useEffect(() => { if (tab === "groups") void loadOperators(); }, [tab, loadOperators]);
   useEffect(() => { if (tab === "quota") void loadQuotas(); }, [tab, loadQuotas]);
 
-  const savedAuthMode = settings?.auth?.mode || settings?.engine?.mode || "gateway";
+  // 两个引擎的认证模式各一份：目录是否匹配、覆盖能不能编辑，都要按该引擎自己的
+  // 模式判，不能共用一个值。
+  const savedAuthModes: Record<ModelEngine, string> = {
+    claude: settings?.auth?.mode || settings?.engine?.mode || "gateway",
+    codex:
+      settings?.auth?.engines?.codex || settings?.auth?.mode || settings?.engine?.mode || "gateway",
+  };
   // 当前引擎的目录与覆盖。Codex 侧目录同样进这个页面（不再是只读的附注块），
   // 两个引擎在这里完全对等。
   const activeEngine = catalogEngine;
+  const activeAuthMode = savedAuthModes[activeEngine];
   const activeCatalog = engineCatalog(settings, activeEngine);
   const activeCatalogMeta = engineCatalogMeta(settings, activeEngine);
   const activeOverrides = engineOverrides(settings, activeEngine);
   const activeEffortOptions = MODEL_EFFORT_OPTIONS[activeEngine];
 
   useEffect(() => {
-    if (!token || settings === null || engineHasCatalog(settings, savedAuthMode, activeEngine)) return;
-    const pollKey = `${token}:${savedAuthMode}:${activeEngine}`;
+    if (!token || settings === null || engineHasCatalog(settings, activeAuthMode, activeEngine)) return;
+    const pollKey = `${token}:${activeAuthMode}:${activeEngine}`;
     if (catalogPollToken.current === pollKey) return;
     catalogPollToken.current = pollKey;
     let cancelled = false;
@@ -507,7 +517,7 @@ export default function SettingsPage() {
         const value = await getGlobalControlSettings(token);
         if (cancelled) return;
         setSettings((current) => ({ ...(current || value), ...value }));
-        if (!engineHasCatalog(value, savedAuthMode, activeEngine) && Date.now() < deadline) {
+        if (!engineHasCatalog(value, activeAuthMode, activeEngine) && Date.now() < deadline) {
           timer = window.setTimeout(() => void poll(), 2_000);
         }
       } catch {
@@ -521,14 +531,14 @@ export default function SettingsPage() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [token, savedAuthMode, activeEngine, settings !== null && !engineHasCatalog(settings, savedAuthMode, activeEngine)]);
+  }, [token, activeAuthMode, activeEngine, settings !== null && !engineHasCatalog(settings, activeAuthMode, activeEngine)]);
 
   const models = useMemo(() => {
-    const live = engineCatalogModels(settings, savedAuthMode, activeEngine);
+    const live = engineCatalogModels(settings, activeAuthMode, activeEngine);
     // 登记表里有、这次探测没报的模型也列出来（标「最近没见到」）：网关抖一下不该
     // 让配了覆盖、被分组勾着的模型从管理端凭空消失。按来源过滤，免得两套认证
     // 模式的模型互相串。
-    const wanted = savedAuthMode === "claude_subscription"
+    const wanted = activeAuthMode === "claude_subscription"
       ? new Set(["subscription"])
       : new Set(["gateway", "manual"]);
     const seen = new Set(live.map((model) => model.id));
@@ -536,7 +546,7 @@ export default function SettingsPage() {
       .filter((row) => !seen.has(row.id) && wanted.has(row.origin || "gateway"))
       .map((row) => ({ id: row.id, display_name: row.display_name, stale: true } as GlobalCatalogModel));
     return [...live, ...missing];
-  }, [settings, savedAuthMode, activeEngine, registeredModels]);
+  }, [settings, activeAuthMode, activeEngine, registeredModels]);
   const visibleModels = useMemo(() => {
     const keyword = modelFilter.trim().toLowerCase();
     if (!keyword) return models;
@@ -555,11 +565,13 @@ export default function SettingsPage() {
   const editingClaudeModel = isClaudeModelId(modelId);
   const catalogModeMismatch = Boolean(
     (activeCatalog?.models?.length || activeCatalog?.model_ids?.length) &&
-      !catalogMatchesAuthMode(activeCatalog, savedAuthMode)
+      !catalogMatchesAuthMode(activeCatalog, activeAuthMode)
   );
-  const isGatewayMode = form.authMode === "gateway";
-  const canEditOverrides = savedAuthMode === "gateway";
-  const catalogPending = settings !== null && !engineHasCatalog(settings, savedAuthMode, activeEngine) && (modelCatalogMeta.loading || modelCatalogMeta.pending);
+  // 任一个引擎走网关就需要网关 Base URL / Key（网关是两引擎共用的一份凭证）。
+  const isGatewayMode = form.authMode === "gateway" || form.codexAuthMode === "gateway";
+  // 覆盖能不能编辑按当前引擎自己的模式：Claude 走订阅不影响 Codex 那份。
+  const canEditOverrides = activeAuthMode === "gateway";
+  const catalogPending = settings !== null && !engineHasCatalog(settings, activeAuthMode, activeEngine) && (modelCatalogMeta.loading || modelCatalogMeta.pending);
   const authModes = settings?.auth?.modes?.length
     ? settings.auth.modes
     : ["gateway", "claude_subscription"];
@@ -594,6 +606,7 @@ export default function SettingsPage() {
     event.preventDefault();
     const patch: ControlSettingsPatch = {
       auth_mode: form.authMode,
+      codex_auth_mode: form.codexAuthMode,
       gateway_base_url: form.gatewayUrl.trim(),
     };
     if (gatewayKeyDirty && form.gatewayKey.trim()) patch.gateway_api_key = form.gatewayKey.trim();
@@ -707,7 +720,7 @@ export default function SettingsPage() {
     const testKey = `${activeEngine}:${id}`;
     setTestingModelId(testKey);
     try {
-      const result = await testGlobalModelConnection(token, id);
+      const result = await testGlobalModelConnection(token, activeEngine, id);
       setModelTests((current) => ({
         ...current,
         [testKey]: {
@@ -821,8 +834,8 @@ export default function SettingsPage() {
       <section className="panel"><h3>当前状态</h3>{!settings ? <p className="muted">加载中...</p> : <dl className="node-facts">
         <div><dt>认证模式</dt><dd>{form.authMode}</dd></div><div><dt>运行状态</dt><dd>{settings.engine?.ready ? "ready" : settings.engine?.status || "-"}</dd></div>
         {MODEL_ENGINES.map((engine) => <div key={engine}><dt>{MODEL_ENGINE_LABELS[engine]} 辅助模型</dt><dd>{settings.oneshot?.[engine] || "自动（目录里最轻量的）"}</dd></div>)}
-        <div><dt>{MODEL_ENGINE_LABELS.claude} 目录</dt><dd>{catalogModeMismatch ? "与当前认证模式不一致" : `${settings.catalog?.source || "-"} · ${engineCatalogModels(settings, savedAuthMode, "claude").length} 个`}</dd></div>
-        <div><dt>{MODEL_ENGINE_LABELS.codex} 目录</dt><dd>{settings.codex_catalog?.source ? `${settings.codex_catalog.source} · ${engineCatalogModels(settings, savedAuthMode, "codex").length} 个` : "还没探过"}</dd></div>
+        <div><dt>{MODEL_ENGINE_LABELS.claude} 目录</dt><dd>{catalogModeMismatch ? "与当前认证模式不一致" : `${settings.catalog?.source || "-"} · ${engineCatalogModels(settings, savedAuthModes.claude, "claude").length} 个`}</dd></div>
+        <div><dt>{MODEL_ENGINE_LABELS.codex} 目录</dt><dd>{settings.codex_catalog?.source ? `${settings.codex_catalog.source} · ${engineCatalogModels(settings, savedAuthModes.codex, "codex").length} 个` : "还没探过"}</dd></div>
         <div><dt>网关</dt><dd>{form.gatewayUrl || "-"}</dd></div><div><dt>对外地址</dt><dd>{form.publicUrl || "-"}</dd></div>
         <div><dt>GitLab</dt><dd>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</dd></div>
       </dl>}{settings?.engine?.error && <p className="err">{settings.engine.error}</p>}</section>
@@ -842,29 +855,32 @@ export default function SettingsPage() {
     </>}
 
     {tab === "models" && <>
-      <form className="panel" onSubmit={saveAuth}><h3>认证模式</h3><div className="row">
-        <label>认证模式<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
+      <form className="panel" onSubmit={saveAuth}><h3>认证模式</h3>
+      <p className="muted">两个引擎各选各的：可以让 Claude 走订阅、Codex 走网关，互不影响。</p>
+      <div className="row">
+        <label style={{ flex: 1, minWidth: 240 }}>Claude<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
+        <label style={{ flex: 1, minWidth: 240 }}>Codex<select value={form.codexAuthMode} onChange={(event) => setField("codexAuthMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
       </div>
       {isGatewayMode && <div className="row" style={{ marginTop: ".8rem" }}>
         <label style={{ flex: 1, minWidth: 260 }}>网关 Base URL<input value={form.gatewayUrl} onChange={(event) => setField("gatewayUrl", event.target.value)} placeholder="https://gateway.example.com" /></label>
         <label style={{ flex: 1, minWidth: 260 }}>网关 API Key<span style={{ display: "flex", gap: ".4rem" }}><input type={showGatewayKey ? "text" : "password"} autoComplete="off" value={form.gatewayKey} onChange={(event) => { setField("gatewayKey", event.target.value); setGatewayKeyDirty(true); }} placeholder={settings?.gateway?.api_key_configured ? `已配置 ${settings.gateway.api_key_fingerprint || ""}` : "未配置"} /><button type="button" className="secondary" disabled={!form.gatewayKey} onClick={() => setShowGatewayKey((value) => !value)}>{showGatewayKey ? "隐藏" : "显示"}</button>{settings?.gateway?.api_key_configured && <button type="button" className="danger" onClick={() => setConfirmClearSecret("gateway")}>清除</button>}</span></label>
       </div>}
       <div className="row" style={{ marginTop: ".8rem" }}><button type="submit" disabled={busy}>保存认证设置</button></div>
-      <p className="muted">{isGatewayMode ? "网关只用于开发联调。保存后下方目录只显示网关模型。" : "生产节点使用 Claude 订阅：先在节点详情同步物理机登录目录，再保存为节点订阅认证。凭据不在这里填写。"}</p></form>
+      <p className="muted">网关是开发联调路径，两个引擎共用同一份网关地址与 Key。选订阅的引擎用各自的订阅凭证：Claude 先在节点详情同步物理机登录目录，Codex 的 ChatGPT 凭证由平台维护。凭据都不在这里填写。</p></form>
       <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>{MODEL_ENGINE_LABELS[activeEngine]} 模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}两个引擎各有一份目录与覆盖，互不影响；具体谁能用哪些，在「模型分组」页配。</p></div><button type="button" className="secondary" disabled={activeCatalogRefreshing} onClick={() => void refreshActiveCatalog()}><IconRefresh />{activeCatalogRefreshing ? "刷新中..." : `刷新 ${MODEL_ENGINE_LABELS[activeEngine]} 目录`}</button></div>
       <div className="row" style={{ marginTop: ".6rem" }} role="tablist" aria-label="模型引擎">
         {MODEL_ENGINES.map((engine) => <button key={engine} type="button" role="tab" aria-selected={engine === activeEngine} className={engine === activeEngine ? "" : "secondary"} onClick={() => { setCatalogEngine(engine); setSelectedModelId(null); setModelFilter(""); }}>{MODEL_ENGINE_LABELS[engine]}</button>)}
       </div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
-      {engineHasCatalog(settings, savedAuthMode, activeEngine) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
+      {engineHasCatalog(settings, activeAuthMode, activeEngine) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
         {modelCatalogMeta.stale ? "当前展示上一次成功目录。" : "目录快照已就绪。"}
         {modelCatalogMeta.fetched_at ? ` 获取时间：${displayTime(modelCatalogMeta.fetched_at)}。` : ""}
         {modelCatalogMeta.node_id ? ` 来源节点：${modelCatalogMeta.node_id}。` : ""}
         {activeCatalog?.source ? ` 来源：${activeCatalog.source}。` : ""}
         {modelCatalogMeta.last_error ? ` 最近刷新失败：${modelCatalogMeta.last_error}` : ""}
       </p>}
-      {activeCatalogStatus && <p className={activeCatalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{activeCatalogStatus}</p>}<p className="model-test-notice">连接测试会产生少量真实 token 消耗。</p>
+      {activeCatalogStatus && <p className={activeCatalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{activeCatalogStatus}</p>}<p className="model-test-notice">{activeEngine === "codex" ? "连接测试与刷新目录都会向网关发真实请求，逐个验证模型在 Codex 协议下能否出字，会产生少量真实 token 消耗；探不到确定结论的模型会保留。" : "连接测试会产生少量真实 token 消耗。"}</p>
       <div className="model-browser">
         <div className="model-browser-list">
           <input className="model-browser-search" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} placeholder="搜索模型" aria-label="搜索模型" />

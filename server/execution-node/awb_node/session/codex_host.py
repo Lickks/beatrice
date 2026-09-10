@@ -360,9 +360,9 @@ class CodexHost:
             return cmd, ro_bind_pairs
 
     def _is_subscription_mode(self) -> bool:
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CODEX, engine_auth
 
-        return engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION
+        return engine_auth.get_mode(ENGINE_CODEX) == engine_auth.MODE_SUBSCRIPTION
 
     def _mode_models(self) -> list[dict[str, Any]]:
         """当前模式下 codex 可用的模型目录(网关=网关目录,订阅=订阅目录)。

@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from awb_common.engine import ENGINE_CLAUDE
+from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 
 log = logging.getLogger("awb.engine_auth")
 
@@ -40,7 +40,18 @@ MODE_GATEWAY = "gateway"
 MODE_SUBSCRIPTION = "claude_subscription"
 VALID_MODES = (MODE_GATEWAY, MODE_SUBSCRIPTION)
 
+# 认证模式按引擎各存一份：Claude 与 Codex 可以一个走订阅、一个走网关。
+#
+# 旧 key ``engine_auth.mode`` 继续承担 **Claude** 那一份（不迁走）：滚动升级期间
+# 旧 CP / 旧节点只认这个 key，把它当「平台级那个值」用，改 key 会让它们读到空、
+# 退回 gateway。Codex 那份用新 key。
 SETTING_MODE_KEY = "engine_auth.mode"
+SETTING_CODEX_MODE_KEY = "engine_auth.mode.codex"
+
+
+def mode_key(engine: str = ENGINE_CLAUDE) -> str:
+    """这个引擎的认证模式存在哪个 key。"""
+    return SETTING_CODEX_MODE_KEY if engine == ENGINE_CODEX else SETTING_MODE_KEY
 
 # Align with Cindy / Claude Code prod OAuth client.
 CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -411,19 +422,32 @@ def sync_from_host_login(*, actor: str = "admin") -> dict[str, Any]:
     return meta
 
 
-def get_mode() -> str:
+def get_mode(engine: str = ENGINE_CLAUDE) -> str:
+    """这个引擎当前的认证模式。
+
+    ``engine`` 缺省 claude：现有调用方大多就是 Claude 语义（Claude 目录、Claude
+    单次补全、Claude 子进程 env），不传参数时行为与改动前一致。
+    """
+    key = mode_key(engine)
     raw = None
     if _store is not None:
         try:
-            raw = _store.get_platform_setting(SETTING_MODE_KEY)
+            raw = _store.get_platform_setting(key)
         except Exception as e:  # noqa: BLE001
-            log.warning("read engine_auth.mode failed: %s", e)
+            log.warning("read %s failed: %s", key, e)
     if isinstance(raw, dict):
         raw = raw.get("mode")
     mode = str(raw or MODE_GATEWAY).strip().lower()
     if mode not in VALID_MODES:
         return MODE_GATEWAY
     return mode
+
+
+def get_modes() -> dict[str, str]:
+    """两个引擎当前的认证模式，按引擎各一份。"""
+    from awb_common.engine import VALID_ENGINES
+
+    return {engine: get_mode(engine) for engine in VALID_ENGINES}
 
 
 def invalidate_subscription_catalog_cache() -> None:
@@ -439,13 +463,20 @@ def invalidate_subscription_catalog_cache() -> None:
     _clear_usage_cache()
 
 
-def set_mode(mode: str, *, actor: str = "admin") -> str:
+def set_mode(mode: str, *, engine: str = ENGINE_CLAUDE, actor: str = "admin") -> str:
+    """写这个引擎的认证模式。engine 缺省 claude（既有调用方行为）。
+
+    切一个引擎的模式不该动另一个 —— 这正是「Claude 走订阅、Codex 走网关」能同时
+    成立的原因。
+    """
     mode = str(mode or "").strip().lower()
     if mode not in VALID_MODES:
         raise ValueError(f"mode must be one of {VALID_MODES}")
+    if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
+        raise ValueError(f"unknown engine: {engine!r}")
     if _store is None:
         raise RuntimeError("engine_auth store not configured")
-    _store.set_platform_setting(SETTING_MODE_KEY, {"mode": mode}, updated_by=actor)
+    _store.set_platform_setting(mode_key(engine), {"mode": mode}, updated_by=actor)
     from awb_common.engine import models as modelsmod
 
     modelsmod.invalidate_model_catalogs()
@@ -1232,10 +1263,16 @@ def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bo
     return next_oauth, False
 
 
-def status() -> EngineAuthStatus:
+def status(engine: str = ENGINE_CLAUDE) -> EngineAuthStatus:
+    """这个引擎的认证状态。engine 缺省 claude（既有调用方行为）。
+
+    网关分支两个引擎一样（网关 base/key 是平台共享的一份）；订阅分支两侧的凭证
+    载体不同：Claude 读宿主 `.claude` 登录，Codex 读平台 ChatGPT 主凭证（派生给
+    operator 的是最小副本）。
+    """
     from awb_common.admin import platform_settings as ps
 
-    mode = get_mode()
+    mode = get_mode(engine)
     gateway_base = ps.gateway_base() or None
     unused_subscription = _unused_subscription_meta() if mode == MODE_GATEWAY else {}
     if mode == MODE_GATEWAY:
@@ -1265,6 +1302,9 @@ def status() -> EngineAuthStatus:
             gateway_base=gateway_base,
             subscription=unused_subscription,
         )
+
+    if engine == ENGINE_CODEX:
+        return _codex_subscription_status(mode)
 
     oauth = load_oauth(refresh_if_needed=True)
     meta = public_subscription_meta(oauth)
@@ -1312,14 +1352,56 @@ def status() -> EngineAuthStatus:
     )
 
 
-def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
-    """Adjust child env for the active engine auth mode.
+def _codex_subscription_status(mode: str) -> EngineAuthStatus:
+    """Codex 订阅模式的认证状态。
+
+    凭证载体与 Claude 不同：Claude 是宿主 `.claude` 登录，Codex 是平台维护的
+    ChatGPT 主凭证（见 ``codex_auth``）。这里只报「配没配」，不加载/刷新 ——
+    codex 那条链路的凭证由 ``codex_auth.sync_credentials_for_operator`` 负责。
+    """
+    try:
+        from awb_common.engine import codex_auth
+
+        oauth = codex_auth.load_oauth(refresh_if_needed=False)
+        meta = codex_auth.public_subscription_meta(oauth)
+    except Exception as e:  # noqa: BLE001 — 状态查询不该抛
+        return EngineAuthStatus(
+            mode=mode,
+            ready=False,
+            status="subscription_status_failed",
+            gateway_base=None,
+            subscription={},
+            error=str(e),
+        )
+    if not meta.get("configured"):
+        return EngineAuthStatus(
+            mode=mode,
+            ready=False,
+            status="missing_credentials",
+            gateway_base=None,
+            subscription=meta,
+            error="Codex 订阅模式已启用但平台未配置 ChatGPT 凭证",
+        )
+    return EngineAuthStatus(
+        mode=mode,
+        ready=True,
+        status="ready",
+        gateway_base=None,
+        subscription=meta,
+    )
+
+
+def finalize_child_env(env: dict[str, str], engine: str = ENGINE_CLAUDE) -> dict[str, str]:
+    """Adjust child env for the given engine's auth mode.
 
     Gateway: leave ANTHROPIC_* (possibly proxy-rewritten) alone.
     Subscription: inject CLAUDE_CODE_OAUTH_* and strip gateway secrets so Claude
     Code does not dual-auth against a lab gateway or local auth proxy.
+
+    ``engine`` 必传对：``build_child_env`` 的 claude 与 codex 分支模式可能不同，
+    在函数里再读一次平台级单值会让两边读到对方的档。
     """
-    mode = get_mode()
+    mode = get_mode(engine)
     if mode != MODE_SUBSCRIPTION:
         # Ensure leftover OAuth tokens from a previous mode do not stick around
         # if present in allowlist/extra by accident.

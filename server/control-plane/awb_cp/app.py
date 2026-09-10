@@ -392,7 +392,14 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         for node in nodes:
             node_id = str(node.get("id") or "")
             try:
-                result = _node_admin_call(node_id, "model_catalog_refresh", {"engine": ENGINE_CODEX})
+                # Codex 刷新要逐个模型打一次真实 Responses 请求验证能力（并发探，
+                # 但总量仍是十来次上游往返），默认 10s 不够，用聚合档。
+                result = _node_admin_call(
+                    node_id,
+                    "model_catalog_refresh",
+                    {"engine": ENGINE_CODEX},
+                    timeout=AGGREGATE_TIMEOUT,
+                )
                 catalog = result.get("catalog", result) if isinstance(result, dict) else result
                 service.register_probed_models(catalog)
                 return catalog, node_id
@@ -403,17 +410,27 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             + (": " + "; ".join(failures) if failures else "")
         )
 
+    def _catalog_mode_for(engine: str) -> str:
+        """这个引擎在 runtime.config 里的认证模式（分桶用）。
+
+        auth_mode 是 Claude 那一份，codex_auth_mode 是 Codex 那一份 —— 两个引擎可以
+        不同，所以快照按「这个引擎自己的模式」分桶，不能共用一个值。
+        """
+        settings_obj = service.runtime_config()["settings"] or {}
+        key = "auth_mode" if engine == ENGINE_CLAUDE else "codex_auth_mode"
+        return str(settings_obj.get(key) or "gateway")
+
     model_catalog_snapshots = ModelCatalogSnapshotManager(
         store,
         _fetch_model_catalog_snapshot,
-        current_mode=lambda: str((service.runtime_config()["settings"] or {}).get("auth_mode") or "gateway"),
+        current_mode=lambda: _catalog_mode_for(ENGINE_CLAUDE),
     )
     # 独立实例、独立桶(见 model_catalog.py 顶部 ENGINE_* 注释)——两个引擎同时跑,
     # 一份 codex 目录刷新绝不能覆盖 Claude 那份,反之亦然。
     codex_model_catalog_snapshots = ModelCatalogSnapshotManager(
         store,
         _fetch_codex_model_catalog_snapshot,
-        current_mode=lambda: str((service.runtime_config()["settings"] or {}).get("auth_mode") or "gateway"),
+        current_mode=lambda: _catalog_mode_for(ENGINE_CODEX),
         engine=ENGINE_CODEX,
     )
     app.state.model_catalog_snapshots = model_catalog_snapshots
@@ -516,9 +533,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _platform_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         service.apply_platform_settings(params)
-        if set(params) & {
-            "auth_mode", "gateway_base_url", "gateway_api_key", "clear_gateway_api_key",
-        }:
+        if "auth_mode" in params:
+            model_catalog_snapshots.mark_stale()
+        if "codex_auth_mode" in params:
+            codex_model_catalog_snapshots.mark_stale()
+        if set(params) & {"gateway_base_url", "gateway_api_key", "clear_gateway_api_key"}:
             # 网关地址/key 变了,两个引擎共用同一个 lab 网关探测结果,codex 的
             # 缓存目录同样失效——只标 Claude 那份会让管理端 codex 目录继续显示
             # 换 key 之前探到的旧数据。
@@ -663,7 +682,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_global_model_catalog_refresh": _global_model_catalog_refresh,
         "admin_global_codex_model_catalog_refresh": _global_codex_model_catalog_refresh,
         "admin_global_model_connection_test": lambda p: _global_model_call(
-            "model_connection_test", {"model_id": str(p.get("model_id") or "")}
+            "model_connection_test",
+            {
+                "model_id": str(p.get("model_id") or ""),
+                # 两个引擎说不同协议，探测必须按引擎走各自的端点。
+                "engine": str(p.get("engine") or ENGINE_CLAUDE),
+            },
         ),
         "admin_global_model_override_set": lambda p: (
             _runtime_model_override_set(p), _platform_settings_get()

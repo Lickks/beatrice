@@ -681,93 +681,113 @@ class AdminService:
     # ------------------------------------------------------------------ #
 
     def engine_auth_get(self) -> dict[str, Any]:
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, VALID_ENGINES, engine_auth
         from awb_common.engine import models as modelsmod
 
-        st = engine_auth.status()
-        out = st.to_public()
-        # Catalog summary for the admin UI (no secrets).
-        try:
-            catalog = modelsmod.list_models()
-            out["catalog"] = {
-                "source": catalog.get("source"),
-                "auth_mode": catalog.get("auth_mode"),
-                "default_model": catalog.get("default_model"),
-                "model_count": len(catalog.get("models") or []),
-                "model_ids": [m.get("id") for m in (catalog.get("models") or [])[:20]],
-                "error": catalog.get("error"),
-            }
-        except Exception as e:  # noqa: BLE001
-            out["catalog"] = {"error": str(e)}
+        # 每个引擎各一份状态与目录摘要；管理端要能同时看到两个引擎各自的模式。
+        engines: dict[str, Any] = {}
+        for engine in VALID_ENGINES:
+            try:
+                st = engine_auth.status(engine)
+                entry = st.to_public()
+            except Exception as e:  # noqa: BLE001
+                entry = {"mode": engine_auth.get_mode(engine), "error": str(e)}
+            try:
+                catalog = modelsmod.list_models(engine=engine)
+                entry["catalog"] = {
+                    "source": catalog.get("source"),
+                    "auth_mode": catalog.get("auth_mode"),
+                    "default_model": catalog.get("default_model"),
+                    "model_count": len(catalog.get("models") or []),
+                    "model_ids": [m.get("id") for m in (catalog.get("models") or [])[:20]],
+                    "error": catalog.get("error"),
+                }
+            except Exception as e:  # noqa: BLE001
+                entry["catalog"] = {"error": str(e)}
+            engines[engine] = entry
+        # 顶层保留 Claude 那份（既有调用方读的是扁平结构）。
+        out = dict(engines[ENGINE_CLAUDE])
+        out["engines"] = engines
         return out
 
-    def engine_auth_set(self, mode: str) -> dict[str, Any]:
-        from awb_common.engine import engine_auth
+    def engine_auth_set(self, mode: str, *, engine: str = "claude") -> dict[str, Any]:
+        """切一个引擎的认证模式。
+
+        只动这个引擎：Claude 走订阅、Codex 走网关要能同时成立，所以停哪个引擎的
+        daemon、重建哪条 proxy 都由 ``engine`` 决定，不再按「平台级单开关」处理。
+        """
+        from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth
         from awb_common.engine import gateway_proxy as gp
         from awb_common.isolation import get_gateway_proxy, set_gateway_proxy
 
-        prev = engine_auth.get_mode()
-        new_mode = engine_auth.set_mode(mode, actor="admin")
+        target = engine if engine in (ENGINE_CLAUDE, ENGINE_CODEX) else ENGINE_CLAUDE
+        prev = engine_auth.get_mode(target)
+        new_mode = engine_auth.set_mode(mode, engine=target, actor="admin")
         if prev != new_mode:
             from awb_common.engine import models as modelsmod
 
             modelsmod.invalidate_model_catalogs()
         restarted = 0
         codex_restarted = 0
-        if prev != new_mode:
+        if prev != new_mode and target == ENGINE_CLAUDE:
+            # Claude 侧换模式：停 cc-mgr daemon。
             if self.ccmgr is not None:
                 try:
                     restarted = int(self.ccmgr.stop_all() or 0)
                 except Exception:  # noqa: BLE001
                     restarted = 0
+        if prev != new_mode and target == ENGINE_CODEX:
             # codex daemon 同样要停。它的 provider 锁(config.toml 的 ro-bind)与
-            # 网关 proxy 地址都是 spawn 时下发的，不停的话切完模式仍按旧模式出字，
-            # 而且下面那段刚把 gateway proxy 换掉了 —— 老 daemon 指向的是已经停掉的
-            # 那个 proxy，表现是切完之后 codex 会话静默失败。
+            # 网关 proxy 地址都是 spawn 时下发的，不停的话切完模式仍按旧模式出字。
             if self.codex is not None:
                 try:
                     codex_restarted = int(self.codex.stop_all() or 0)
                 except Exception:  # noqa: BLE001
                     codex_restarted = 0
-        # Subscription is native OAuth (no local proxy). Gateway keeps the lab
-        # key proxy so operator children never see the real ANTHROPIC_API_KEY.
         proxy_note = "unchanged"
         if prev != new_mode and getattr(self.settings, "isolation_gateway_proxy", True):
-            old = get_gateway_proxy()
-            if old is not None:
+            if target == ENGINE_CLAUDE:
+                # Claude：订阅是 native OAuth（没有本地 proxy），网关留一份 key
+                # proxy 让 operator 子进程拿不到真 ANTHROPIC_API_KEY。
+                old = get_gateway_proxy()
+                if old is not None:
+                    try:
+                        old.stop()
+                    except Exception:  # noqa: BLE001
+                        pass
+                set_gateway_proxy(None)
+                if new_mode == engine_auth.MODE_SUBSCRIPTION:
+                    proxy_note = "subscription_direct_oauth"
+                else:
+                    bind_host = getattr(self.settings, "isolation_gateway_proxy_host", "127.0.0.1")
+                    bind_port = int(getattr(self.settings, "isolation_gateway_proxy_port", 0) or 0)
+                    new_proxy = None
+                    try:
+                        new_proxy = gp.start_from_env(bind_host=bind_host, bind_port=bind_port)
+                    except Exception as e:  # noqa: BLE001
+                        proxy_note = f"proxy_restart_failed:{e}"
+                        new_proxy = None
+                    set_gateway_proxy(new_proxy)
+                    if new_proxy is not None:
+                        proxy_note = f"proxy={new_proxy.purpose}:{new_proxy.listen_url}"
+                    elif proxy_note == "unchanged":
+                        proxy_note = "proxy_unavailable"
+            else:
+                # Codex：proxy 是 per-operator 懒创建的。换模式必须清掉缓存，否则
+                # ensure_codex_proxy_for_operator 会把旧 proxy 对象原样命中返回，
+                # 会话继续指向失效的出口。
                 try:
-                    old.stop()
+                    gp.stop_all_codex_proxies()
                 except Exception:  # noqa: BLE001
                     pass
-            set_gateway_proxy(None)
-            # 每个 operator 一份的 codex proxy 不会随 self.codex.stop_all() 一起
-            # 清掉(那只杀 daemon 进程,proxy 是独立的模块级缓存) —— 不清的话
-            # ensure_codex_proxy_for_operator 下次会把这个已停用模式的旧 proxy
-            # 对象原样命中缓存返回,codex 会话继续指向失效的出口。
-            try:
-                gp.stop_all_codex_proxies()
-            except Exception:  # noqa: BLE001
-                pass
-            if new_mode == engine_auth.MODE_SUBSCRIPTION:
-                proxy_note = "subscription_direct_oauth"
-            else:
-                bind_host = getattr(self.settings, "isolation_gateway_proxy_host", "127.0.0.1")
-                bind_port = int(getattr(self.settings, "isolation_gateway_proxy_port", 0) or 0)
-                new_proxy = None
-                try:
-                    new_proxy = gp.start_from_env(
-                        bind_host=bind_host, bind_port=bind_port
-                    )
-                except Exception as e:  # noqa: BLE001
-                    proxy_note = f"proxy_restart_failed:{e}"
-                    new_proxy = None
-                set_gateway_proxy(new_proxy)
-                if new_proxy is not None:
-                    proxy_note = f"proxy={new_proxy.purpose}:{new_proxy.listen_url}"
-                elif proxy_note == "unchanged":
-                    proxy_note = "proxy_unavailable"
-        st = engine_auth.status()
+                proxy_note = (
+                    "subscription_direct_chatgpt"
+                    if new_mode == engine_auth.MODE_SUBSCRIPTION
+                    else "gateway_proxies_cleared"
+                )
+        st = engine_auth.status(target)
         out = st.to_public()
+        out["engine"] = target
         out["daemons_stopped"] = restarted
         out["codex_daemons_stopped"] = codex_restarted
         out["proxy"] = proxy_note
@@ -779,28 +799,28 @@ class AdminService:
         return out
 
     def claude_auth_update(self, oauth: Any) -> dict[str, Any]:
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth
 
         engine_auth.save_oauth(oauth, actor="admin")
         restarted = 0
-        if self.ccmgr is not None and engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+        if self.ccmgr is not None and engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION:
             try:
                 restarted = int(self.ccmgr.stop_all() or 0)
             except Exception:  # noqa: BLE001
                 restarted = 0
-        st = engine_auth.status()
+        st = engine_auth.status(ENGINE_CLAUDE)
         out = st.to_public()
         out["daemons_stopped"] = restarted
         return out
 
     def claude_auth_sync_host(self) -> dict[str, Any]:
         """Copy Claude login from the Node process filesystem into the platform store."""
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth
         from awb_common.isolation import get_gateway_proxy, set_gateway_proxy
 
         meta = engine_auth.sync_from_host_login(actor="admin")
         restarted = 0
-        if self.ccmgr is not None and engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+        if self.ccmgr is not None and engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION:
             try:
                 restarted = int(self.ccmgr.stop_all() or 0)
             except Exception:  # noqa: BLE001
@@ -808,7 +828,7 @@ class AdminService:
         # Subscription never uses the local auth proxy. If a leftover
         # subscription/gateway proxy is still registered, drop it so children
         # spawn with native CLAUDE_CODE_OAUTH_TOKEN instead of dummy BASE_URL.
-        if engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+        if engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION:
             cur = get_gateway_proxy()
             if cur is not None:
                 try:
@@ -816,32 +836,32 @@ class AdminService:
                 except Exception:  # noqa: BLE001
                     pass
                 set_gateway_proxy(None)
-        st = engine_auth.status()
+        st = engine_auth.status(ENGINE_CLAUDE)
         out = st.to_public()
         out["daemons_stopped"] = restarted
         out["synced"] = meta
         return out
 
     def claude_auth_clear(self) -> dict[str, Any]:
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth
 
         engine_auth.clear_oauth(actor="admin")
         restarted = 0
-        if self.ccmgr is not None and engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+        if self.ccmgr is not None and engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION:
             try:
                 restarted = int(self.ccmgr.stop_all() or 0)
             except Exception:  # noqa: BLE001
                 restarted = 0
-        st = engine_auth.status()
+        st = engine_auth.status(ENGINE_CLAUDE)
         out = st.to_public()
         out["daemons_stopped"] = restarted
         return out
 
     def claude_auth_verify(self) -> dict[str, Any]:
         """Best-effort credential check (no secret echo)."""
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth
 
-        st = engine_auth.status()
+        st = engine_auth.status(ENGINE_CLAUDE)
         result: dict[str, Any] = st.to_public()
         if st.mode == engine_auth.MODE_GATEWAY:
             result["verify"] = {
@@ -875,12 +895,14 @@ class AdminService:
     # ------------------------------------------------------------------ #
 
     def _restart_gateway_proxy(self) -> str:
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth
         from awb_common.engine import gateway_proxy as gp
         from awb_common.isolation import get_gateway_proxy, set_gateway_proxy
 
         if not getattr(self.settings, "isolation_gateway_proxy", True):
             return "proxy_disabled"
+        notes: list[str] = []
+        # Claude：网关 mode 才需要那份把真 key 挡在 operator 之外的 proxy。
         old = get_gateway_proxy()
         if old is not None:
             try:
@@ -888,27 +910,38 @@ class AdminService:
             except Exception:  # noqa: BLE001
                 pass
             set_gateway_proxy(None)
-        # 每个 operator 一份的 codex 出口 proxy 同样指向旧的 gateway base/key,
-        # 只重启 Claude 那一份会让 codex 会话继续经旧 proxy 出站。全部停掉,
-        # 下一次 codex daemon (重新)spawn 时 ensure_codex_proxy_for_operator
-        # 会用当前 gateway 配置懒创建新的。
-        try:
-            gp.stop_all_codex_proxies()
-        except Exception:  # noqa: BLE001
-            pass
-        if engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
-            return "subscription_direct_oauth"
-        bind_host = getattr(self.settings, "isolation_gateway_proxy_host", "127.0.0.1")
-        bind_port = int(getattr(self.settings, "isolation_gateway_proxy_port", 0) or 0)
-        try:
-            new_proxy = gp.start_from_env(bind_host=bind_host, bind_port=bind_port)
-        except Exception as e:  # noqa: BLE001
-            set_gateway_proxy(None)
-            return f"proxy_restart_failed:{e}"
-        set_gateway_proxy(new_proxy)
-        if new_proxy is None:
-            return "proxy_unavailable"
-        return f"proxy={new_proxy.purpose}:{new_proxy.listen_url}"
+        if engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION:
+            notes.append("claude_subscription_direct_oauth")
+        else:
+            bind_host = getattr(self.settings, "isolation_gateway_proxy_host", "127.0.0.1")
+            bind_port = int(getattr(self.settings, "isolation_gateway_proxy_port", 0) or 0)
+            try:
+                new_proxy = gp.start_from_env(bind_host=bind_host, bind_port=bind_port)
+            except Exception as e:  # noqa: BLE001
+                set_gateway_proxy(None)
+                notes.append(f"claude_proxy_restart_failed:{e}")
+            else:
+                set_gateway_proxy(new_proxy)
+                notes.append(
+                    f"claude_proxy={new_proxy.purpose}:{new_proxy.listen_url}"
+                    if new_proxy is not None
+                    else "claude_proxy_unavailable"
+                )
+        # Codex：per-operator 的出口 proxy 指向旧 gateway base/key，gateway 模式下
+        # 全部停掉，下次 daemon spawn 时按当前配置懒创建。订阅模式下本来就不该有。
+        if engine_auth.get_mode(ENGINE_CODEX) == engine_auth.MODE_SUBSCRIPTION:
+            try:
+                gp.stop_all_codex_proxies()
+            except Exception:  # noqa: BLE001
+                pass
+            notes.append("codex_subscription_direct_chatgpt")
+        else:
+            try:
+                stopped = int(gp.stop_all_codex_proxies() or 0)
+            except Exception:  # noqa: BLE001
+                stopped = 0
+            notes.append(f"codex_proxies_cleared:{stopped}")
+        return " ".join(notes)
 
     def _stop_all_daemons(self) -> int:
         """Stop every live daemon on both engines (platform_settings_set rotates
@@ -952,21 +985,37 @@ class AdminService:
             "error": catalog.get("error"),
         }
 
-    def model_connection_test(self, model_id: str) -> dict[str, Any]:
-        from awb_common.engine.model_connection_test import test_model_connection
+    def model_connection_test(self, model_id: str, *, engine: str = "claude") -> dict[str, Any]:
+        """按引擎走各自的协议：Claude 打 Messages，Codex 打 Responses。
 
-        return test_model_connection(model_id)
+        两个引擎说不同协议，用 Messages 探一个 Codex 模型会得出与真实使用不符的
+        结论（反之亦然）。
+        """
+        from awb_common.engine import ENGINE_CODEX
+        from awb_common.engine import model_connection_test as mct
+
+        if engine == ENGINE_CODEX:
+            return mct.test_codex_model_responses(model_id)
+        return mct.test_model_connection(model_id)
 
     def platform_settings_get(self, *, refresh_subscription: bool = False) -> dict[str, Any]:
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CLAUDE, VALID_ENGINES, engine_auth
         from awb_common.engine import models as modelsmod
         from awb_common.admin import platform_settings as platset
 
         out = platset.snapshot()
-        st = engine_auth.status()
+        # 两个引擎各自的模式与状态；顶层 engine 保留 Claude 那份（既有调用方读它）。
+        engines: dict[str, Any] = {}
+        for engine in VALID_ENGINES:
+            try:
+                engines[engine] = engine_auth.status(engine).to_public()
+            except Exception as e:  # noqa: BLE001
+                engines[engine] = {"mode": engine_auth.get_mode(engine), "error": str(e)}
+        st = engine_auth.status(ENGINE_CLAUDE)
         out["engine"] = st.to_public()
+        out["engines"] = engines
         try:
-            catalog = modelsmod.list_models()
+            catalog = modelsmod.list_models(engine=ENGINE_CLAUDE)
             out["catalog"] = {
                 "source": catalog.get("source"),
                 "auth_mode": catalog.get("auth_mode"),
@@ -978,6 +1027,19 @@ class AdminService:
             }
         except Exception as e:  # noqa: BLE001
             out["catalog"] = {"error": str(e), "models": [], "model_ids": []}
+        try:
+            codex_catalog = modelsmod.list_models(engine="codex")
+            out["codex_catalog"] = {
+                "source": codex_catalog.get("source"),
+                "auth_mode": codex_catalog.get("auth_mode"),
+                "default_model": codex_catalog.get("default_model"),
+                "model_count": len(codex_catalog.get("models") or []),
+                "model_ids": [m.get("id") for m in (codex_catalog.get("models") or [])[:40]],
+                "models": codex_catalog.get("models") or [],
+                "error": codex_catalog.get("error"),
+            }
+        except Exception as e:  # noqa: BLE001
+            out["codex_catalog"] = {"error": str(e), "models": [], "model_ids": []}
         if st.mode == engine_auth.MODE_SUBSCRIPTION:
             try:
                 out["subscription_catalog"] = engine_auth.subscription_catalog_meta(

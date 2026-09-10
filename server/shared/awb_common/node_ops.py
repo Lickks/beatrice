@@ -8,6 +8,7 @@ from threading import Lock
 from typing import Any
 
 from awb_common.admin.admin_service import AdminService
+from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.isolation import sanitize_unix_user
 from awb_common.store.base import Store
 from awb_common.store.types import UNCHANGED, Operator
@@ -134,7 +135,13 @@ class NodeOperations:
         # 没单独配额度的账号，每档 5 小时的默认 token 上限；0 = 不限。
         "token_quota_5h",
     }
-    RUNTIME_CONFIG_KEYS = SETTINGS_PATCH_KEYS | {"auth_mode", "public_base_url"}
+    RUNTIME_CONFIG_KEYS = SETTINGS_PATCH_KEYS | {
+        "auth_mode",
+        # Codex 的认证模式单独一维：不进 apply_patch（那是 Claude 的键表），只在
+        # runtime_config_apply 里被 pop 出来交给 engine_auth_set(engine=codex)。
+        "codex_auth_mode",
+        "public_base_url",
+    }
 
     @classmethod
     def filter_runtime_settings(cls, settings: dict[str, Any]) -> dict[str, Any]:
@@ -456,6 +463,9 @@ class NodeOperations:
             for key in unknown:
                 values.pop(key, None)
         auth_mode = values.pop("auth_mode", None)
+        # Codex 的认证模式是独立一维：Claude 走订阅、Codex 走网关要能同时成立。
+        # `auth_mode` 仍是 Claude 那一份（老 wire 只有它，旧节点照旧只改 Claude）。
+        codex_auth_mode = values.pop("codex_auth_mode", None)
         tombstones: list[str] = []
         if values.get("gateway_base_url") is None:
             values.pop("gateway_base_url", None)
@@ -473,7 +483,9 @@ class NodeOperations:
             values.pop("gitlab_token", None)
             tombstones.append(platset.KEY_GITLAB_TOKEN)
         if auth_mode is not None:
-            self.admin.engine_auth_set(str(auth_mode))
+            self.admin.engine_auth_set(str(auth_mode), engine=ENGINE_CLAUDE)
+        if codex_auth_mode is not None:
+            self.admin.engine_auth_set(str(codex_auth_mode), engine=ENGINE_CODEX)
         self.admin.platform_settings_set(values)
         for key in tombstones:
             platset._write(key, None, actor="control-plane")
@@ -508,15 +520,19 @@ class NodeOperations:
         )
 
     def model_connection_test(self, params: dict[str, Any]) -> dict[str, Any]:
-        if set(params) != {"model_id"} or not isinstance(params.get("model_id"), str):
-            raise NodeOpsError("params must contain only string model_id", "bad_params")
+        allowed = {"model_id", "engine"}
+        if set(params) - allowed or not isinstance(params.get("model_id"), str):
+            raise NodeOpsError("params must contain string model_id (engine optional)", "bad_params")
         from awb_common.admin import platform_settings as platset
 
         try:
             model_id = platset._normalize_model(params["model_id"], field="model_id")
         except ValueError as error:
             raise NodeOpsError(str(error), "bad_params") from error
-        return self.admin.model_connection_test(model_id)
+        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
+            raise NodeOpsError(f"unknown engine: {engine}", "bad_params")
+        return self.admin.model_connection_test(model_id, engine=engine)
 
     def claude_usage(self, params: dict[str, Any]) -> dict[str, Any]:
         """节点共享 Claude 订阅余量(只读,不含 token)。force 时绕过缓存重新代查。"""

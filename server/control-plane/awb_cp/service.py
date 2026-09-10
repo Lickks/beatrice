@@ -429,6 +429,12 @@ class ControlPlaneService:
         settings_payload = {
             "public_base_url": str(self.settings.public_base_url or "").rstrip("/"),
             "auth_mode": os.environ.get("AWB_ENGINE_AUTH_MODE") or "gateway",
+            # Codex 的认证模式单独一维；缺省与 Claude 同源（旧部署只有一个开关）。
+            "codex_auth_mode": (
+                os.environ.get("AWB_CODEX_AUTH_MODE")
+                or os.environ.get("AWB_ENGINE_AUTH_MODE")
+                or "gateway"
+            ),
             "gateway_base_url": (os.environ.get("ANTHROPIC_BASE_URL") or "").rstrip("/") or None,
             "gateway_api_key": os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or None,
             "model_overrides": {},
@@ -475,6 +481,8 @@ class ControlPlaneService:
         )
 
         allowed = NodeOperations.SETTINGS_PATCH_KEYS - {"clear_gateway_api_key", "clear_gitlab_token"}
+        # 两个引擎的认证模式各一维（下发给节点时 cp 侧只搬值，真正的模式切换在节点）。
+        allowed = allowed | {"auth_mode", "codex_auth_mode"}
         unknown = set(params) - allowed - {"clear_gateway_api_key", "clear_gitlab_token"}
         if unknown:
             raise ControlPlaneError("unsupported runtime settings: " + ", ".join(sorted(unknown)))
@@ -1043,8 +1051,15 @@ class ControlPlaneService:
             "sync": runtime["sync"],
             "public_base_url": values.get("public_base_url"),
             "auth": {
+                # 顶层保留 Claude 那份（既有调用方读它）；两个引擎的模式都在 engines 里。
                 "mode": values.get("auth_mode") or "gateway",
                 "modes": ["gateway", "claude_subscription"],
+                "engines": {
+                    engine: (values.get("auth_mode") if engine == DEFAULT_MODEL_ENGINE
+                             else values.get("codex_auth_mode"))
+                    or "gateway"
+                    for engine in VALID_ENGINES
+                },
             },
             "gateway": {
                 "base_url": values.get("gateway_base_url"),

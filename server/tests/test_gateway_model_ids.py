@@ -19,7 +19,7 @@ from awb_common.admin import platform_settings as platset
 
 @pytest.fixture(autouse=True)
 def _gateway(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: "gateway")
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": "gateway")
     monkeypatch.setattr(platset, "oneshot_model", lambda engine="claude": "")
     monkeypatch.setattr(
         models,

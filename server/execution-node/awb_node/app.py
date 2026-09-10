@@ -153,7 +153,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     harden_data_dir(settings)
     store = Store(settings.mysql_config(), settings.operators_root)
 
-    from awb_common.engine import engine_auth
+    from awb_common.engine import ENGINE_CLAUDE, engine_auth
     from awb_common.admin import platform_settings as platset
 
     engine_auth.configure(store=store, data_dir=settings.data_dir)
@@ -164,7 +164,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     gateway_proxy = None
     if getattr(settings, "isolation_gateway_proxy", True):
         try:
-            if engine_auth.get_mode() != engine_auth.MODE_SUBSCRIPTION:
+            # 这是 Claude 的出口 proxy（把真 ANTHROPIC_API_KEY 挡在 operator 之外），
+            # 按 Claude 自己的模式决定起不起 —— Codex 的出口 proxy 是 per-operator
+            # 懒创建的，与这里无关。
+            if engine_auth.get_mode(ENGINE_CLAUDE) != engine_auth.MODE_SUBSCRIPTION:
                 gateway_proxy = start_gateway_proxy(
                     bind_host=getattr(settings, "isolation_gateway_proxy_host", "127.0.0.1"),
                     bind_port=int(getattr(settings, "isolation_gateway_proxy_port", 0) or 0),

@@ -58,7 +58,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from awb_common.engine import engine_auth
+from awb_common.engine import ENGINE_CODEX, engine_auth
 from awb_common.isolation import codex_home_dir
 
 log = logging.getLogger("awb.codex_auth")
@@ -395,7 +395,7 @@ def sync_credentials_for_operator(
     proxy URL yet — a codex daemon must never spawn against an empty/invalid
     provider (fail closed, not a silent default).
     """
-    mode = engine_auth.get_mode()
+    mode = engine_auth.get_mode(ENGINE_CODEX)
     changed = False
 
     if mode == MODE_SUBSCRIPTION:
@@ -432,7 +432,7 @@ def sync_credentials_for_operator(
 def status() -> dict[str, Any]:
     """Codex-specific slice of engine auth status, for the ``codex_status``
     node RPC (A group, node_ops.py)."""
-    mode = engine_auth.get_mode()
+    mode = engine_auth.get_mode(ENGINE_CODEX)
     if mode != MODE_SUBSCRIPTION:
         return {"mode": mode, "ready": True, "subscription": public_subscription_meta(None)}
     oauth = load_oauth(refresh_if_needed=True)

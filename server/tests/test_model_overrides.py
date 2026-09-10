@@ -88,7 +88,7 @@ def test_gateway_force_refresh_bypasses_cache_and_keeps_last_known_good(monkeypa
 
 
 def test_gateway_refresh_marks_stale_and_first_failure_falls_back(monkeypatch) -> None:
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     good = modelsmod._normalize_model_entry({"id": "gateway-known"})
     assert good is not None
     # 缓存存的是网关原样条目（不带引擎覆盖），规范化每次现做。
@@ -192,7 +192,7 @@ def test_claude_context_window_snaps_to_official_tiers() -> None:
 
 
 def test_subscription_catalog_applies_admin_overrides(monkeypatch) -> None:
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
     monkeypatch.setattr(
         engine_auth,
         "subscription_catalog_meta",
@@ -211,7 +211,7 @@ def test_subscription_catalog_applies_admin_overrides(monkeypatch) -> None:
             "error": None,
         },
     )
-    monkeypatch.setattr(engine_auth, "status", lambda: type("S", (), {"ready": True, "error": None})())
+    monkeypatch.setattr(engine_auth, "status", lambda engine="claude": type("S", (), {"ready": True, "error": None})())
     platset.set_model_override("claude-sonnet-4-5", context_window=500_000, actor="test")
 
     catalog = modelsmod.list_models()
@@ -285,7 +285,7 @@ def test_list_models_merges_manual_overrides(monkeypatch) -> None:
 
 
 def test_subscription_catalog_does_not_inject_gateway_overrides(monkeypatch) -> None:
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
     monkeypatch.setattr(
         engine_auth,
         "subscription_catalog_meta",
@@ -304,7 +304,7 @@ def test_subscription_catalog_does_not_inject_gateway_overrides(monkeypatch) -> 
             "error": None,
         },
     )
-    monkeypatch.setattr(engine_auth, "status", lambda: type("S", (), {"ready": True, "error": None})())
+    monkeypatch.setattr(engine_auth, "status", lambda engine="claude": type("S", (), {"ready": True, "error": None})())
     platset.set_model_override("deepseek-v4-flash", context_window=1_000_000, actor="test")
     platset.set_model_override("claude-sonnet-4-5", display_name="Sonnet", actor="test")
 
@@ -316,7 +316,7 @@ def test_subscription_catalog_does_not_inject_gateway_overrides(monkeypatch) -> 
 
 
 def test_gateway_catalog_injects_admin_overrides(monkeypatch) -> None:
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     platset.set_model_override("manual-model", context_window=1_000_000, actor="test")
     monkeypatch.setattr(
         modelsmod,
@@ -338,13 +338,13 @@ def test_engine_auth_set_invalidates_both_catalogs(monkeypatch) -> None:
     events: list[str] = []
     service = AdminService(_FakeStore())  # type: ignore[arg-type]
     service.settings.isolation_gateway_proxy = False
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
-    monkeypatch.setattr(engine_auth, "set_mode", lambda mode, actor="admin": mode)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "set_mode", lambda mode, engine="claude", actor="admin": mode)
     monkeypatch.setattr(modelsmod, "invalidate_model_catalogs", lambda: events.append("invalidate"))
     monkeypatch.setattr(
         engine_auth,
         "status",
-        lambda: type(
+        lambda engine="claude": type(
             "S",
             (),
             {
@@ -514,7 +514,7 @@ def test_agent_capabilities_per_model_efforts(monkeypatch) -> None:
 
 
 def _stub_gateway(monkeypatch, ids=("gw-opus", "gw-flash")) -> None:
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
@@ -573,7 +573,7 @@ def test_model_group_does_not_touch_alias_routing(monkeypatch) -> None:
 
 def test_model_group_subscription_mode(monkeypatch) -> None:
     """订阅模式走同一条过滤：分组绑的是模型 id，与认证模式无关。"""
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
     monkeypatch.setattr(
         engine_auth,
         "subscription_catalog_meta",
@@ -589,7 +589,7 @@ def test_model_group_subscription_mode(monkeypatch) -> None:
     monkeypatch.setattr(
         engine_auth,
         "status",
-        lambda: type("S", (), {"ready": True, "error": None})(),
+        lambda engine="claude": type("S", (), {"ready": True, "error": None})(),
     )
     platset.apply_patch({"model_groups": {"mgrp_lite": {"claude": ["claude-haiku-4-5"]}}}, actor="test")
     grouped = modelsmod.list_models(operator=_Op("mgrp_lite"))

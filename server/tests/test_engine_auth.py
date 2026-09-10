@@ -16,6 +16,23 @@ from unittest.mock import MagicMock, patch
 from awb_common.engine import engine_auth
 
 
+class _MemStore:
+    """够 engine_auth 用的最小内存 store：set 能读回来。
+
+    模式按引擎分存在不同 key 下，用 MagicMock（get 恒返回同一个值）测不出
+    「改一个引擎不动另一个」——这里要真的按 key 存。
+    """
+
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
+
+    def get_platform_setting(self, key: str) -> Any:
+        return self._data.get(key)
+
+    def set_platform_setting(self, key: str, value: Any, *, updated_by: str | None = None) -> None:
+        self._data[key] = value
+
+
 class EngineAuthTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -917,10 +934,12 @@ class EngineAuthTests(unittest.TestCase):
 
 
 class CodexSharedModeContractTests(unittest.TestCase):
-    """Codex 接入跨组契约 §6: engine_auth.mode is a single platform-wide
-    toggle shared by both engines — codex_auth.py must never introduce its
-    own mode value or its own storage key. These are regression guards on
-    that contract, not a re-test of engine_auth's own (untouched) behavior.
+    """认证模式按引擎各存一份。
+
+    Codex 与 Claude 各自一个模式：可以让 Claude 走订阅、Codex 走网关。取值常量
+    仍共用一份（``codex_auth.MODE_SUBSCRIPTION`` 就是 ``engine_auth`` 那个），
+    存储 key 也由 ``engine_auth.mode_key(engine)`` 统一给，不在 codex_auth 里
+    另立一套。这几条是回归守卫：谁把 codex 又改回读 Claude 那个 key，这里会红。
     """
 
     def setUp(self) -> None:
@@ -934,8 +953,7 @@ class CodexSharedModeContractTests(unittest.TestCase):
         self._prev_data_dir = engine_auth._data_dir  # type: ignore[attr-defined]
         self._tmpdir = tempfile.TemporaryDirectory()
         self.data_dir = Path(self._tmpdir.name)
-        self.store = MagicMock()
-        self.store.get_platform_setting.return_value = None
+        self.store = _MemStore()
         engine_auth.configure(store=self.store, data_dir=self.data_dir)
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
 
@@ -951,40 +969,68 @@ class CodexSharedModeContractTests(unittest.TestCase):
 
         self.assertIs(codex_auth.MODE_SUBSCRIPTION, engine_auth.MODE_SUBSCRIPTION)
         # The stored value stays "claude_subscription" by design (方案 §3.5:
-        # "不要为了好看去改这个字符串,它是已落库的平台设置") — codex reads the
-        # SAME already-persisted setting, it does not get its own.
+        # "不要为了好看去改这个字符串,它是已落库的平台设置") — 只是现在它存在
+        # Codex 自己的 key 下。
         self.assertEqual(engine_auth.MODE_SUBSCRIPTION, "claude_subscription")
+
+    def test_codex_mode_key_is_its_own(self) -> None:
+        """Codex 的模式存在自己的 key 下，不读 Claude 那个。"""
+        self.assertNotEqual(
+            engine_auth.mode_key("codex"), engine_auth.mode_key("claude")
+        )
+        self.assertEqual(engine_auth.mode_key("claude"), engine_auth.SETTING_MODE_KEY)
+        self.assertEqual(
+            engine_auth.mode_key("codex"), engine_auth.SETTING_CODEX_MODE_KEY
+        )
 
     def test_codex_auth_status_follows_engine_auth_set_mode(self) -> None:
         from awb_common.engine import codex_auth
 
         with patch.object(codex_auth, "STATE_DIR", self.data_dir / "codex-auth"):
-            self.assertEqual(engine_auth.get_mode(), engine_auth.MODE_GATEWAY)
+            self.assertEqual(engine_auth.get_mode("codex"), engine_auth.MODE_GATEWAY)
             self.assertEqual(codex_auth.status()["mode"], engine_auth.MODE_GATEWAY)
 
-            engine_auth.set_mode(engine_auth.MODE_SUBSCRIPTION, actor="admin")
-            self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_SUBSCRIPTION}
+            engine_auth.set_mode(engine_auth.MODE_SUBSCRIPTION, engine="codex", actor="admin")
             self.assertEqual(codex_auth.status()["mode"], engine_auth.MODE_SUBSCRIPTION)
             # No platform ChatGPT credential configured yet — must report not
             # ready, not silently claim readiness.
             self.assertFalse(codex_auth.status()["ready"])
 
+    def test_claude_mode_is_not_affected_by_codex_mode(self) -> None:
+        """两个引擎的模式互不影响 —— 这是「Claude 订阅 + Codex 网关」的基础。"""
+        engine_auth.set_mode(engine_auth.MODE_SUBSCRIPTION, engine="codex", actor="admin")
+        self.assertEqual(engine_auth.get_mode("codex"), engine_auth.MODE_SUBSCRIPTION)
+        self.assertEqual(engine_auth.get_mode("claude"), engine_auth.MODE_GATEWAY)
+        modes = engine_auth.get_modes()
+        self.assertEqual(
+            modes,
+            {"claude": engine_auth.MODE_GATEWAY, "codex": engine_auth.MODE_SUBSCRIPTION},
+        )
+
 
 class EngineAuthSetStopsBothEngines(unittest.TestCase):
-    """切认证模式必须把**两个**引擎的 daemon 都停掉。
+    """切一个引擎的认证模式只停**这个引擎**的 daemon。
 
-    只停 cc-mgr 的话，运行中的 codex daemon 还带着旧凭证和旧 provider 配置——
-    它的 config.toml ro-bind 锁与网关 proxy 地址都是 spawn 时下发的，不停就不会
-    重下发。而 engine_auth_set 紧接着就把 gateway proxy 换掉了，老 daemon 指向的
-    是已经停掉的那个 proxy，表现是切完模式后 codex 会话静默失败。
+    改 Claude 的模式不该碰 Codex 的 daemon（反之亦然）——「Claude 走订阅、Codex
+    走网关」要求两边互相不干预。daemon 必须停是因为它的凭证载体 / config.toml
+    ro-bind / 出口 proxy 地址都是 spawn 时下发的，不停就不会重下发。
     """
 
-    def test_stops_ccmgr_and_codex_daemons(self) -> None:
-        from awb_common.admin.admin_service import AdminService
-        from awb_common.engine import engine_auth as ea
+    def setUp(self) -> None:
+        # 这些用例会 ea.configure() 换掉全局 store；不还回去的话，后面的测试文件
+        # （codex_host 等）会读到这份残留，表现成与本次改动无关的随机失败。
+        self._prev_store = engine_auth._store  # type: ignore[attr-defined]
+        self._prev_data_dir = engine_auth._data_dir  # type: ignore[attr-defined]
 
-        store = MagicMock()
-        store.get_platform_setting.return_value = None
+    def tearDown(self) -> None:
+        engine_auth._store = self._prev_store  # type: ignore[attr-defined]
+        engine_auth._data_dir = self._prev_data_dir  # type: ignore[attr-defined]
+
+    def test_switching_claude_stops_only_ccmgr(self) -> None:
+        from awb_common.admin.admin_service import AdminService
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth as ea
+
+        store = _MemStore()
         ea.configure(store=store, data_dir=Path(tempfile.mkdtemp()))
 
         ccmgr = MagicMock()
@@ -995,19 +1041,46 @@ class EngineAuthSetStopsBothEngines(unittest.TestCase):
         settings.isolation_gateway_proxy = False
 
         admin = AdminService(store, settings=settings, ccmgr=ccmgr, codex=codex)
-        out = admin.engine_auth_set(ea.MODE_SUBSCRIPTION)
+        out = admin.engine_auth_set(ea.MODE_SUBSCRIPTION, engine=ENGINE_CLAUDE)
 
         ccmgr.stop_all.assert_called_once()
-        codex.stop_all.assert_called_once()
+        codex.stop_all.assert_not_called()
         self.assertEqual(out["daemons_stopped"], 2)
+        self.assertEqual(out["codex_daemons_stopped"], 0)
+        # 只有 Claude 那一份被改了
+        self.assertEqual(ea.get_mode(ENGINE_CLAUDE), ea.MODE_SUBSCRIPTION)
+
+    def test_switching_codex_stops_only_codex_daemons(self) -> None:
+        from awb_common.admin.admin_service import AdminService
+        from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth as ea
+
+        store = _MemStore()
+        ea.configure(store=store, data_dir=Path(tempfile.mkdtemp()))
+
+        ccmgr = MagicMock()
+        ccmgr.stop_all.return_value = 2
+        codex = MagicMock()
+        codex.stop_all.return_value = 3
+        settings = MagicMock()
+        settings.isolation_gateway_proxy = False
+
+        admin = AdminService(store, settings=settings, ccmgr=ccmgr, codex=codex)
+        out = admin.engine_auth_set(ea.MODE_SUBSCRIPTION, engine=ENGINE_CODEX)
+
+        codex.stop_all.assert_called_once()
+        ccmgr.stop_all.assert_not_called()
         self.assertEqual(out["codex_daemons_stopped"], 3)
+        self.assertEqual(out["daemons_stopped"], 0)
+        # Claude 那份不动 —— 两个引擎的模式互不影响
+        self.assertEqual(ea.get_mode(ENGINE_CLAUDE), ea.MODE_GATEWAY)
+        self.assertEqual(ea.get_mode(ENGINE_CODEX), ea.MODE_SUBSCRIPTION)
 
     def test_no_mode_change_stops_nothing(self) -> None:
         from awb_common.admin.admin_service import AdminService
-        from awb_common.engine import engine_auth as ea
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth as ea
 
-        store = MagicMock()
-        store.get_platform_setting.return_value = {"mode": ea.MODE_GATEWAY}
+        store = _MemStore()
+        store.set_platform_setting(engine_auth.SETTING_MODE_KEY, {"mode": ea.MODE_GATEWAY})
         ea.configure(store=store, data_dir=Path(tempfile.mkdtemp()))
 
         ccmgr = MagicMock()
@@ -1016,24 +1089,22 @@ class EngineAuthSetStopsBothEngines(unittest.TestCase):
         settings.isolation_gateway_proxy = False
 
         admin = AdminService(store, settings=settings, ccmgr=ccmgr, codex=codex)
-        out = admin.engine_auth_set(ea.MODE_GATEWAY)
+        out = admin.engine_auth_set(ea.MODE_GATEWAY, engine=ENGINE_CLAUDE)
 
         ccmgr.stop_all.assert_not_called()
         codex.stop_all.assert_not_called()
         self.assertEqual(out["codex_daemons_stopped"], 0)
 
-    def test_mode_switch_stops_stale_codex_proxies(self) -> None:
-        """engine_auth_set 换网关 proxy 时必须把每个 operator 的 codex proxy
-        缓存(gateway_proxy._codex_proxies)一起清空——它不会随
-        ``self.codex.stop_all()`` 一起消失(那只杀 daemon 进程,proxy 是独立
+    def test_switching_codex_stops_stale_codex_proxies(self) -> None:
+        """切 Codex 模式必须把每个 operator 的 codex proxy 缓存一起清空——它不会
+        随 ``self.codex.stop_all()`` 一起消失(那只杀 daemon 进程,proxy 是独立
         的模块级缓存),不清的话 ensure_codex_proxy_for_operator 下次会把这个
         已经失效的旧 proxy 对象原样命中缓存返回。"""
         from awb_common.admin.admin_service import AdminService
-        from awb_common.engine import engine_auth as ea
+        from awb_common.engine import ENGINE_CODEX, engine_auth as ea
         from awb_common.engine import gateway_proxy as gp
 
-        store = MagicMock()
-        store.get_platform_setting.return_value = None
+        store = _MemStore()
         ea.configure(store=store, data_dir=Path(tempfile.mkdtemp()))
 
         ccmgr = MagicMock()
@@ -1046,7 +1117,7 @@ class EngineAuthSetStopsBothEngines(unittest.TestCase):
             gp._codex_proxies["op_stale"] = fake_proxy  # noqa: SLF001
         try:
             admin = AdminService(store, settings=settings, ccmgr=ccmgr, codex=codex)
-            admin.engine_auth_set(ea.MODE_SUBSCRIPTION)
+            admin.engine_auth_set(ea.MODE_SUBSCRIPTION, engine=ENGINE_CODEX)
             fake_proxy.stop.assert_called_once()
             self.assertNotIn("op_stale", gp._codex_proxies)  # noqa: SLF001
         finally:

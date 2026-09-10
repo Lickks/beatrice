@@ -39,7 +39,7 @@ def _configure(monkeypatch) -> None:
     modelsmod._resolve_absolute_cache.clear()
     modelsmod._codex_version_cache.clear()
     monkeypatch.delenv("AWB_CODEX_BIN", raising=False)
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     # 网关默认不配置：_fetch_gateway_models 直接短路返回空列表，不发真实网络请求。
     # 需要真的有模型条目的用例自行 monkeypatch _gateway_base/_gateway_key + urlopen。
     monkeypatch.setattr(modelsmod, "_gateway_base", lambda: "")
@@ -142,7 +142,7 @@ def test_list_models_engine_dimension_tags_output_and_does_not_mix() -> None:
 
 
 def test_codex_subscription_mode_returns_explicit_error_not_claude_fallback(monkeypatch) -> None:
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
     catalog = modelsmod.list_models(engine="codex")
     assert catalog["models"] == []
     assert catalog["engine"] == "codex"

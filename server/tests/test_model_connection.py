@@ -86,7 +86,7 @@ def _http_error(status: int, payload: object) -> urllib.error.HTTPError:
 def test_gateway_success_uses_raw_model_id_and_double_auth(monkeypatch) -> None:
     platset.set_model_override("custom-long", context_window=1_000_000, actor="test")
     _stub_catalog(monkeypatch, "custom-long")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example/root")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "gateway-secret")
     captured: dict[str, object] = {}
@@ -124,7 +124,7 @@ def test_gateway_success_uses_raw_model_id_and_double_auth(monkeypatch) -> None:
 
 def test_subscription_success_uses_oauth_and_catalog_model_id(monkeypatch) -> None:
     _stub_catalog(monkeypatch, "claude-sonnet-4-5")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
     load_calls: list[bool] = []
 
     def load_oauth(*, refresh_if_needed: bool) -> dict[str, str]:
@@ -157,7 +157,7 @@ def test_subscription_success_uses_oauth_and_catalog_model_id(monkeypatch) -> No
 
 def test_subscription_rejects_gateway_model_without_calling_anthropic(monkeypatch) -> None:
     _stub_catalog(monkeypatch, "claude-sonnet-4-5")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
 
     def urlopen(*args: object, **kwargs: object) -> object:
         raise AssertionError("subscription probe must not call upstream for gateway models")
@@ -175,7 +175,7 @@ def test_subscription_rejects_gateway_model_without_calling_anthropic(monkeypatc
 
 def test_gateway_rejects_unknown_model_without_calling_upstream(monkeypatch) -> None:
     _stub_catalog(monkeypatch, "custom-long")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
 
@@ -208,7 +208,7 @@ def test_http_failures_are_results(
     monkeypatch, status: int, message: str, code: str
 ) -> None:
     _stub_catalog(monkeypatch, "custom-model")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
 
@@ -227,7 +227,7 @@ def test_http_failures_are_results(
 
 def test_non_json_and_invalid_messages_payload_are_rejected(monkeypatch) -> None:
     _stub_catalog(monkeypatch, "custom-model")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
     responses = [_Response("not-json", raw=True), _Response({"type": "message"})]
@@ -245,7 +245,7 @@ def test_non_json_and_invalid_messages_payload_are_rejected(monkeypatch) -> None
 
 def test_oversized_response_is_invalid(monkeypatch) -> None:
     _stub_catalog(monkeypatch, "custom-model")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
     monkeypatch.setattr(
@@ -267,7 +267,7 @@ def test_oversized_response_is_invalid(monkeypatch) -> None:
 )
 def test_timeout_is_returned_as_result(monkeypatch, error: Exception) -> None:
     _stub_catalog(monkeypatch, "custom-model")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
 
@@ -285,7 +285,7 @@ def test_timeout_is_returned_as_result(monkeypatch, error: Exception) -> None:
 
 def test_unreachable_is_returned_as_result(monkeypatch) -> None:
     _stub_catalog(monkeypatch, "custom-model")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
 
@@ -303,7 +303,7 @@ def test_unreachable_is_returned_as_result(monkeypatch) -> None:
 def test_error_detail_is_bounded_and_does_not_leak_secrets(monkeypatch) -> None:
     key = "sk-super-secret-gateway-key"
     _stub_catalog(monkeypatch, "custom-model")
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: key)
     message = f"Authorization: Bearer {key}; x-api-key={key}; " + ("x" * 2000)

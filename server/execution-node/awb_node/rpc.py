@@ -273,7 +273,7 @@ class RpcRouter:
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CODEX, engine_auth
         from awb_common.quota import token as token_quota
 
         force = bool(params.get("force") or params.get("refresh"))
@@ -314,7 +314,7 @@ class RpcRouter:
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from awb_common.engine import engine_auth
+        from awb_common.engine import ENGINE_CODEX, engine_auth
         from awb_common.quota import token as token_quota
 
         status = token_quota.status(ctx.operator, self.store)
@@ -338,7 +338,7 @@ class RpcRouter:
             "credits": None,
             "myQuota": my_quota,
         }
-        if engine_auth.get_mode() != engine_auth.MODE_SUBSCRIPTION:
+        if engine_auth.get_mode(ENGINE_CODEX) != engine_auth.MODE_SUBSCRIPTION:
             unavailable["reason"] = "gateway_mode_no_subscription"
             log.info(
                 "codex_subscription_usage unavailable: gateway mode has no subscription object (operator=%s)",

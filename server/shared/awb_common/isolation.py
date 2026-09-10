@@ -437,13 +437,13 @@ def build_child_env(
     out["TMPDIR"] = str(home_dir / "tmp")
 
     # Platform engine auth mode decides whether gateway proxy rewrite applies.
-    # Subscription mode talks to Anthropic via CLAUDE_CODE_OAUTH_*; do not inject
-    # a dummy gateway key/proxy URL that would dual-auth Claude Code.
+    # 按 engine 取：两个引擎的模式可以不同（Claude 走订阅、Codex 走网关），读同一个
+    # 平台级值会让 codex 分支拿到 Claude 的档（或反过来）。
     auth_mode = "gateway"
     try:
         from awb_common.engine import engine_auth as _engine_auth
 
-        auth_mode = _engine_auth.get_mode()
+        auth_mode = _engine_auth.get_mode(engine)
     except Exception:
         auth_mode = "gateway"
 
@@ -505,11 +505,13 @@ def build_child_env(
         out.update(proxy.child_env_overrides())
         # Preserve model name routing so Claude still picks the lab model.
         out.update(model_keys)
-    # Platform engine auth overlay (gateway vs subscription finalize).
+    # Platform engine auth overlay (gateway vs subscription finalize). 必须带
+    # engine：该函数内部还要读一次模式，不传就按平台级值走，可能把刚按引擎算好的
+    # 结果覆盖回另一端。
     try:
         from awb_common.engine import engine_auth
 
-        out = engine_auth.finalize_child_env(out)
+        out = engine_auth.finalize_child_env(out, engine)
     except Exception:
         # Gateway: never block child spawn on optional overlay.
         # Subscription: fail closed — do not leave lab ANTHROPIC_* on the child.

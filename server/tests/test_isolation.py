@@ -1580,3 +1580,81 @@ def _operator_for_tmp_perms_test():
         home_dir=str(Path(root) / "home"),
         created_unix=True,
     )
+
+
+def test_build_child_env_per_engine_modes_coexist() -> None:
+    """两个引擎模式不同时，各自子进程 env 按自己的模式算。
+
+    Claude 走订阅、Codex 走网关要能同时成立：
+      - Claude 子进程：剥掉网关 ANTHROPIC_*，注入 CLAUDE_CODE_OAUTH_*；
+      - Codex 子进程：整族清掉 ANTHROPIC_*，带 XDT_CODEX_API_KEY 哨兵。
+
+    这是本仓最容易写错的一处（build_child_env 与 finalize_child_env 各读一次模式），
+    所以单独钉一条。
+    """
+    from awb_common.engine import engine_auth
+    from awb_common.engine.gateway_proxy import OPERATOR_DUMMY_TOKEN
+
+    prev_store = engine_auth._store  # type: ignore[attr-defined]
+    prev_data_dir = engine_auth._data_dir  # type: ignore[attr-defined]
+    prev_cache = engine_auth._oauth_cache  # type: ignore[attr-defined]
+
+    class _MemStore:
+        def __init__(self) -> None:
+            # Claude 订阅 + Codex 网关
+            self._d = {
+                engine_auth.mode_key("claude"): {"mode": engine_auth.MODE_SUBSCRIPTION},
+                engine_auth.mode_key("codex"): {"mode": engine_auth.MODE_GATEWAY},
+            }
+
+        def get_platform_setting(self, key):  # noqa: ANN001
+            return self._d.get(key)
+
+        def set_platform_setting(self, key, value, **_k):  # noqa: ANN001
+            self._d[key] = value
+
+    tmp = Path(tempfile.mkdtemp(prefix="awb-iso-perengine-"))
+    engine_auth.configure(store=_MemStore(), data_dir=tmp)
+    engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+
+    class _FakeProxy:
+        purpose = "gateway"
+
+        def child_env_overrides(self) -> dict[str, str]:
+            return {
+                "ANTHROPIC_BASE_URL": "http://127.0.0.1:19999",
+                "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
+            }
+
+    set_gateway_proxy(_FakeProxy())
+    try:
+        engine_auth.save_oauth({"accessToken": "at-claude-sub", "refreshToken": "rt"})
+        settings = make_settings(isolation_gateway_proxy=True)
+        home = Path("/data/operators/alice/home")
+        source = {
+            "PATH": "/bin",
+            "ANTHROPIC_API_KEY": "sk-REAL",
+            "ANTHROPIC_BASE_URL": "https://gw.example",
+        }
+
+        claude_env = build_child_env(
+            settings, unix_user="awb_alice", home_dir=home, source=source, engine="claude"
+        )
+        codex_env = build_child_env(
+            settings, unix_user="awb_alice", home_dir=home, source=source, engine="codex"
+        )
+
+        # Claude：订阅 → 真 key 与网关地址都不在，OAuth 走 env
+        assert claude_env.get("ANTHROPIC_API_KEY") != "sk-REAL"
+        assert claude_env.get("ANTHROPIC_BASE_URL") != "https://gw.example"
+        assert claude_env.get("CLAUDE_CODE_OAUTH_TOKEN") == "at-claude-sub"
+
+        # Codex：网关 → 整族 ANTHROPIC_* 清掉，带哨兵
+        assert not any(k.startswith("ANTHROPIC_") for k in codex_env)
+        assert codex_env.get("XDT_CODEX_API_KEY") == OPERATOR_DUMMY_TOKEN
+        assert "CLAUDE_CODE_OAUTH_TOKEN" not in codex_env
+    finally:
+        set_gateway_proxy(None)
+        engine_auth._store = prev_store  # type: ignore[attr-defined]
+        engine_auth._data_dir = prev_data_dir  # type: ignore[attr-defined]
+        engine_auth._oauth_cache = prev_cache  # type: ignore[attr-defined]

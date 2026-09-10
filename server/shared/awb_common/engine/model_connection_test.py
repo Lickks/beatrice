@@ -8,12 +8,22 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from awb_common.engine import engine_auth
+from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, engine_auth
 from awb_common.admin import platform_settings as platset
 
 TIMEOUT_SEC = 10.0
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_DETAIL_CHARS = 512
+
+#: Responses 探测的输出预算。
+#:
+#: 实测踩到的坑：推理模型在小预算（如 16）下会把预算全烧在思考上、一个字不吐，
+#: 客户端等到超时 —— 看起来像「这个模型不支持 Responses」，其实给足预算 2-3 秒就
+#: 出字。所以探测必须给一个够推理模型跑完的预算，否则会把可用模型误判成不可用。
+CODEX_PROBE_MAX_OUTPUT_TOKENS = 512
+#: 探测超时。给足预算的正常模型实测 1-4 秒返回，所以 8 秒足够；定太大（曾用 30s）
+#: 会让一个真供不出来的模型把整次目录刷新拖满超时 —— 刷一次目录卡半分钟太久了。
+CODEX_PROBE_TIMEOUT_SEC = 8.0
 
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,;\"']+"),
@@ -68,6 +78,10 @@ def _classify_http_error(status: int, detail: str) -> str:
         return "QUOTA_EXCEEDED" if any(term in lowered for term in quota_terms) else "RATE_LIMITED"
     if status in (400, 405, 415, 422):
         return "WIRE_INCOMPATIBLE"
+    # New API 系的网关对「模型没挂在任何渠道上」回 503 + 固定文案，而不是 404。
+    # 这是确定性结论（这个模型网关供不出来），不是上游抖动，单独归类。
+    if "no available channel for model" in lowered or "model_not_found" in lowered:
+        return "MODEL_NOT_FOUND"
     return "UPSTREAM_ERROR"
 
 
@@ -133,7 +147,7 @@ def _catalog_model_ids() -> set[str]:
 
 
 def test_model_connection(model_id: str) -> dict[str, Any]:
-    mode = engine_auth.get_mode()
+    mode = engine_auth.get_mode(ENGINE_CLAUDE)
     request_model = model_id
     secrets: tuple[str, ...] = ()
     started = time.monotonic()
@@ -350,4 +364,140 @@ def test_model_connection(model_id: str) -> dict[str, Any]:
         code=None,
         detail="connection succeeded",
         usage=dict(payload["usage"]),
+    )
+
+
+def _valid_responses_payload(payload: Any) -> bool:
+    """Responses API 成功响应的最小形状。"""
+    return bool(
+        isinstance(payload, dict)
+        and isinstance(payload.get("id"), str)
+        and payload.get("id")
+        and payload.get("object") == "response"
+        and isinstance(payload.get("status"), str)
+        and payload.get("status") in ("completed", "in_progress", "incomplete")
+    )
+
+
+def test_codex_model_responses(model_id: str, *, timeout_sec: float | None = None) -> dict[str, Any]:
+    """Codex 侧的能力探测：这个模型在 Responses 协议下真能出字吗。
+
+    网关的 ``/v1/models`` 只列「网关注册了哪些模型」，不代表 Codex 那套协议
+    （``/v1/responses``）能把请求转出去。实测确实存在网关列着、但 Responses 下
+    超时或 5xx 的模型，所以 Codex 目录需要自己探一遍，不能只信网关名录。
+
+    只走网关模式（订阅模式直连 chatgpt.com，目录未落地）。
+    """
+    from awb_common.engine import engine_auth as ea
+
+    mode = ea.get_mode(ENGINE_CODEX)
+    started = time.monotonic()
+    request_model = model_id
+    secrets: tuple[str, ...] = ()
+    if mode == ea.MODE_SUBSCRIPTION:
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=None, code="ENDPOINT_NOT_FOUND",
+            detail="codex subscription mode has no gateway Responses endpoint",
+        )
+    base = platset.gateway_base()
+    key = platset.gateway_api_key()
+    secrets = (key,)
+    if not base:
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=None, code="UPSTREAM_UNREACHABLE",
+            detail="gateway base URL unavailable",
+        )
+    if not key:
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=None, code="AUTH_INVALID",
+            detail="gateway API key unavailable",
+        )
+    url = base.rstrip("/") + "/v1/responses"
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {key}",
+    }
+    body = json.dumps(
+        {
+            "model": request_model,
+            "input": "ping",
+            "max_output_tokens": CODEX_PROBE_MAX_OUTPUT_TOKENS,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    timeout = timeout_sec if timeout_sec is not None else CODEX_PROBE_TIMEOUT_SEC
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = int(response.getcode())
+            raw_body = _read_response(response).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        try:
+            raw_body = _read_response(exc).decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            raw_body = str(exc.reason or exc)
+        try:
+            payload = json.loads(raw_body)
+        except json.JSONDecodeError:
+            payload = None
+        raw_detail = _error_detail(payload, raw_body)
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=status,
+            code=_classify_http_error(status, raw_detail),
+            detail=_sanitize_detail(raw_detail, secrets),
+        )
+    except (TimeoutError, socket.timeout):
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=None, code="TIMEOUT",
+            detail="Responses probe timed out",
+        )
+    except urllib.error.URLError as exc:
+        reason = exc.reason
+        if isinstance(reason, (TimeoutError, socket.timeout)):
+            code, detail = "TIMEOUT", "Responses probe timed out"
+        else:
+            code, detail = "UPSTREAM_UNREACHABLE", _sanitize_detail(reason, secrets)
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=None, code=code, detail=detail,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=None, code="UPSTREAM_UNREACHABLE",
+            detail=_sanitize_detail(exc, secrets),
+        )
+    try:
+        payload = json.loads(raw_body)
+    except json.JSONDecodeError:
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=status, code="INVALID_RESPONSE",
+            detail="upstream returned non-JSON response",
+        )
+    if not 200 <= status < 300:
+        raw_detail = _error_detail(payload, raw_body)
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=status,
+            code=_classify_http_error(status, raw_detail),
+            detail=_sanitize_detail(raw_detail, secrets),
+        )
+    if not _valid_responses_payload(payload):
+        return _result(
+            ok=False, mode=mode, model_id=model_id, request_model=request_model,
+            started=started, status=status, code="WIRE_INCOMPATIBLE",
+            detail="upstream response is not a valid Responses payload",
+        )
+    return _result(
+        ok=True, mode=mode, model_id=model_id, request_model=request_model,
+        started=started, status=status, code=None, detail="Responses request succeeded",
+        usage=dict(payload["usage"]) if isinstance(payload.get("usage"), dict) else None,
     )

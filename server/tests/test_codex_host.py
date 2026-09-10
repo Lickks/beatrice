@@ -300,7 +300,7 @@ def test_daemon_env_never_carries_claude_credentials(monkeypatch) -> None:
 def test_daemon_env_omits_gateway_sentinel_in_subscription_mode(monkeypatch) -> None:
     from awb_common.engine import engine_auth
 
-    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         host = make_host(root)

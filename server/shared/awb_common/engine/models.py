@@ -7,6 +7,7 @@ and falls back to configured ANTHROPIC_MODEL when the probe fails.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -16,6 +17,8 @@ from typing import Any
 from urllib.parse import urljoin
 
 from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES
+
+log = logging.getLogger("awb.engine.models")
 
 
 CLAUDE_PERMISSION_MODES: list[dict[str, str]] = [
@@ -502,6 +505,116 @@ def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, 
     }
 
 
+# Codex Responses 能力探测缓存。网关名录只说明「注册了哪些模型」，不保证 Codex
+# 那套协议（/v1/responses）能把请求转出去。探测是真打一次最小请求，比较贵，所以
+# 按 (gateway_base, model_id) 缓存。
+_CODEX_PROBE_CACHE_TTL_SEC = 600.0
+_codex_probe_cache: dict[str, tuple[float, bool | None]] = {}
+
+
+def _codex_probe_verdict(model_id: str, base: str, *, allow_probe: bool) -> bool | None:
+    """这个模型在 Responses 协议下可用吗。
+
+    True/False = 有确定结论；None = 没有结论（没缓存 + 这次不允许探，或探不动）
+    —— 一律**按可用处理**，不因为缺结论就把模型从选择器里藏掉。
+
+    ``allow_probe=False`` 时不发请求，只读缓存：``list_models`` 在开会话的热路径上
+    被调用，不能因为缓存过期就同步打十来个真实请求、把用户挡在门外。真探只发生在
+    显式刷新目录时（``force_refresh=True``）。
+
+    只把确定性的协议级拒绝当不可用：模型不存在 / 端点不存在 / 协议不兼容 / 无权限。
+    超时不等于不支持（实测踩过：推理模型在小输出预算下会卡到超时，给足预算就正常），
+    所以超时归 None。
+    """
+    key = f"{base}|{model_id}"
+    now = time.monotonic()
+    hit = _codex_probe_cache.get(key)
+    if hit is not None and now - hit[0] < _CODEX_PROBE_CACHE_TTL_SEC:
+        return hit[1]
+    if not allow_probe:
+        return None
+    from awb_common.engine import model_connection_test as mct
+
+    try:
+        result = mct.test_codex_model_responses(model_id)
+    except Exception as e:  # noqa: BLE001 — 探测失败不该让目录整个挂掉
+        log.warning("codex responses probe for %s failed: %s", model_id, e)
+        return None
+    if result.get("ok"):
+        verdict: bool | None = True
+    else:
+        code = str(result.get("code") or "")
+        # 确定性拒绝才算「不可用」；其余（TIMEOUT / UPSTREAM_* / INVALID_RESPONSE）
+        # 是「这次没探明白」，按可用放行。
+        definitive = {"MODEL_NOT_FOUND", "ENDPOINT_NOT_FOUND", "WIRE_INCOMPATIBLE", "AUTH_FORBIDDEN"}
+        if code in definitive:
+            verdict = False
+        else:
+            # AUTH_INVALID 是整个网关的凭据问题（平台级故障，不是单模型），其余是
+            # 没探明白 —— 都不下「不可用」的结论。
+            verdict = None
+    _codex_probe_cache[key] = (now, verdict)
+    return verdict
+
+
+def invalidate_codex_probe_cache() -> None:
+    _codex_probe_cache.clear()
+
+
+def _filter_codex_serveable(
+    models: list[dict[str, Any]], *, force_refresh: bool = False
+) -> list[dict[str, Any]]:
+    """按真实 Responses 能力过滤 Codex 目录。
+
+    - 探到确定不支持 → 从目录里去掉，不列给用户（列了也选不中、发了必失败）。
+    - 探不动 / 没缓存且这次不许探 → 保留。宁可列一个可能失败的，也不因为一次探测
+      抖动或缺结论就把可用模型藏掉。
+    - 一个都没剩时不返回空目录：全判为不可用更可能是探测链路本身出了问题，此时
+      退回网关名录（带 error 由上层表达）。
+
+    真探只发生在 ``force_refresh``（管理端点刷新）时；开会话的热路径只读缓存结论。
+    """
+    base = _gateway_base()
+    if not base:
+        return models
+    if force_refresh:
+        invalidate_codex_probe_cache()
+    # 每个模型的探测是一次真实 HTTP 往返（约 2-3s），串行探十来个要半分钟。并发探，
+    # 总量由线程池上限兜住；探测本身失败一律按可用放行，不放大成目录清空。
+    from concurrent.futures import ThreadPoolExecutor
+
+    ids = [str(entry.get("id") or "") for entry in models]
+    allow_probe = force_refresh
+    verdicts: dict[str, bool | None] = {}
+    if allow_probe:
+        with ThreadPoolExecutor(max_workers=min(6, max(1, len(ids)))) as pool:
+            futures = {
+                mid: pool.submit(_codex_probe_verdict, mid, base, allow_probe=allow_probe)
+                for mid in ids if mid
+            }
+            for mid, fut in futures.items():
+                try:
+                    verdicts[mid] = fut.result()
+                except Exception:  # noqa: BLE001 — 单个模型的探测异常不该影响其余
+                    verdicts[mid] = None
+    else:
+        for mid in ids:
+            if mid:
+                verdicts[mid] = _codex_probe_verdict(mid, base, allow_probe=False)
+    kept: list[dict[str, Any]] = []
+    dropped: list[str] = []
+    for entry in models:
+        mid = str(entry.get("id") or "")
+        if mid and verdicts.get(mid) is False:
+            dropped.append(mid)
+            continue
+        kept.append(entry)
+    if dropped:
+        log.info("codex catalog: dropped %d model(s) unsupported by Responses: %s",
+                 len(dropped), ", ".join(dropped))
+    return kept or models
+
+
 # Gateway model list TTL. The gateway probe is a full HTTP round-trip to
 # ANTHROPIC_BASE_URL and every session open triggers model_list +
 # agent_capabilities; without a cache the first message of a reconnected
@@ -535,6 +648,8 @@ def invalidate_gateway_models_cache() -> None:
     """Drop cached gateway models after endpoint credentials change."""
     global _gateway_raw_cache
     _gateway_raw_cache = None
+    # 网关地址/key 变了，Responses 能力判定也要重探：新网关的模型供给可能与旧的不同。
+    _codex_probe_cache.clear()
 
 
 def invalidate_model_catalogs() -> None:
@@ -714,7 +829,7 @@ def list_models(
             return entries
         return [m for m in entries if str(m.get("id") or "") in allowed]
 
-    mode = engine_auth.get_mode()
+    mode = engine_auth.get_mode(DEFAULT_ENGINE)
     if mode == engine_auth.MODE_SUBSCRIPTION:
         meta = engine_auth.subscription_catalog_meta(force_refresh=force_refresh)
         models = _visible(
@@ -807,7 +922,7 @@ def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> 
             return entries
         return [m for m in entries if str(m.get("id") or "") in allowed]
 
-    mode = engine_auth.get_mode()
+    mode = engine_auth.get_mode(ENGINE_CODEX)
     if mode == engine_auth.MODE_SUBSCRIPTION:
         return {
             "models": [],
@@ -822,6 +937,10 @@ def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> 
         }
 
     models, err = _fetch_gateway_models(force_refresh=force_refresh, engine=ENGINE_CODEX)
+    # 网关名录不代表 Codex 协议真能用：网关列着、但 /v1/responses 下超时或 5xx 的
+    # 模型确实存在。所以 Codex 目录不是镜像，而是按真实 Responses 能力过滤过的。
+    # 探测有缓存（见下），只在刷新/过期时真打请求，不在热路径上。
+    models = _filter_codex_serveable(models, force_refresh=force_refresh)
     for entry in models:
         if entry.get("efforts") is None:
             entry["efforts"] = _effective_efforts(
