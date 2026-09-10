@@ -5,6 +5,7 @@ import json
 import mimetypes
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -23,6 +24,22 @@ from awb_common.roles import (
     normalize_role,
     route_available,
 )
+
+
+#: 保存运行配置（认证模式、覆盖、分组）会把 revision 加一、把节点标成 pending，
+#: 节点只有下一次心跳才领到新配置并回报 applied（节点侧改 config_revision 的地方
+#: 只有心跳，见 awb_node/agent.py 的 _apply_response）。这中间管理端点「刷新目录」，
+#: 闸门拿到空集合就报「没有节点应用了当前配置」——用户看到的就是「每次切完认证模式
+#: 刷新都失败」。所以有在线节点正等着领新配置时，先等它，别急着判失败。
+MODEL_CATALOG_APPLY_POLL_SEC = 0.5
+#: 等多久 = 一个心跳周期 + 余量（配置下发本身几乎瞬时，耗时就耗在等下一次心跳）。
+#: 用配置里的心跳间隔算，不写死：默认 15s，调大了这里跟着放宽。
+MODEL_CATALOG_APPLY_WAIT_FLOOR_SEC = 20.0
+
+
+def _model_catalog_apply_wait_sec(settings: Any) -> float:
+    interval = float(getattr(settings, "node_heartbeat_interval_sec", 15.0) or 15.0)
+    return max(MODEL_CATALOG_APPLY_WAIT_FLOOR_SEC, interval + 5.0)
 
 
 class RpcBody(BaseModel):
@@ -340,17 +357,43 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError(str(payload["error"]))
         return payload.get("result", payload)
 
+    def _online_node_awaiting_config(desired: int) -> bool:
+        """有在线节点刚被下发当前 revision、还没回报 —— 值得等它。
+
+        只看在线节点：离线 / 禁用的节点就算 desired_config_revision 已是当前 revision
+        也不会自己好，等下去只是白等。只认 ``pending``（含还没上报过的空状态）：
+        已经 ``failed`` 的节点不会因为多等一会儿就变好，该立刻放行去报错。
+        """
+        for node in service.list_nodes_with_user_counts():
+            if node.get("status") != "online":
+                continue
+            if int(node.get("desired_config_revision") or 0) != desired:
+                continue
+            status = str(node.get("config_sync_status") or "")
+            if status not in ("", "pending"):
+                continue
+            return True
+        return False
+
     def _runtime_applied_model_nodes() -> list[dict[str, Any]]:
         desired = int(service.runtime_config()["revision"])
-        eligible = []
-        for node in service.list_nodes_with_user_counts():
-            if node.get("status") == "disabled":
-                continue
-            if str(node.get("config_sync_status") or "") != "applied":
-                continue
-            if int(node.get("applied_config_revision") or 0) != desired:
-                continue
-            eligible.append(node)
+        deadline = time.monotonic() + _model_catalog_apply_wait_sec(settings)
+        eligible: list[dict[str, Any]] = []
+        while True:
+            eligible = []
+            for node in service.list_nodes_with_user_counts():
+                if node.get("status") == "disabled":
+                    continue
+                if str(node.get("config_sync_status") or "") != "applied":
+                    continue
+                if int(node.get("applied_config_revision") or 0) != desired:
+                    continue
+                eligible.append(node)
+            if eligible or not _online_node_awaiting_config(desired):
+                break
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(MODEL_CATALOG_APPLY_POLL_SEC)
         return sorted(
             eligible,
             key=lambda node: (node.get("status") != "online", str(node.get("id") or "")),

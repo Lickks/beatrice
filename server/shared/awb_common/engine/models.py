@@ -356,7 +356,12 @@ KNOWN_CONTEXT_WINDOWS: dict[str, int] = {
     "claude-haiku-4-5": 200_000,
 }
 
-DEFAULT_CONTEXT_WINDOW = 128_000
+# 网关既没上报窗口、已知表里也没有时的兜底值。取 1M 不取 128k：网关供的模型
+# （gpt-* / grok-* 一类）多是 1M 档，按 128k 算反而更常错——圆环按小窗口画、
+# auto-compact 提前触发。按 1M 估是乐观方向，个别确实更小的模型用管理端的
+# 「上下文窗口」覆盖纠正。订阅模式不走这里（那条兜底是 200k，见
+# ``_claude_context_window``）:Claude 官方目录自带窗口，不靠猜。
+DEFAULT_CONTEXT_WINDOW = 1_000_000
 
 
 def _known_context_window(model_id: str) -> int | None:
@@ -866,7 +871,7 @@ def agent_capabilities(agent: str = "claude-code", *, operator: Any = None) -> d
         {
             "id": m["id"],
             "displayName": m.get("display_name") or m.get("name") or m["id"],
-            "contextWindow": int(m.get("context_window") or 128_000),
+            "contextWindow": int(m.get("context_window") or DEFAULT_CONTEXT_WINDOW),
             "efforts": m.get("efforts") or ["low", "medium", "high"],
             "defaultEffort": m.get("default_effort") or "medium",
             "mode": m.get("mode") or "chat",
