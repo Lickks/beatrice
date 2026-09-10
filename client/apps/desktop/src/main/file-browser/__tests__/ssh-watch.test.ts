@@ -222,4 +222,15 @@ describe('SshFsStreamRegistry search', () => {
     expect(streamed).toHaveLength(1);
     expect(streamed[0]).toMatchObject({ searchId: 's9', type: 'match' });
   });
+
+  it('rejects the pending search when the host answers with an error frame', async () => {
+    // Without this the caller's promise hangs until its own timeout, and the
+    // panel sits on a spinner instead of showing e.g. RG_UNAVAILABLE.
+    const { factory, sockets } = makeFactory();
+    const registry = new SshFsStreamRegistry(factory);
+    const pending = registry.startSearch({ host: 'web-1', root: '/srv', query: 'q' }, () => {});
+    const socket = await waitForSocket(sockets);
+    socket.emit('message', JSON.stringify({ type: 'error', code: 'RG_UNAVAILABLE', error: 'no rg' }));
+    await expect(pending).rejects.toMatchObject({ message: 'no rg', code: 'RG_UNAVAILABLE' });
+  });
 });

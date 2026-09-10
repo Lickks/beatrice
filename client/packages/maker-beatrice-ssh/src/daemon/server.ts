@@ -346,7 +346,16 @@ class Daemon {
       const data = await this.dispatch(req, conn);
       this.write(socket, { id: req.id, ok: true, data });
     } catch (err) {
-      const code = err instanceof SshDiagError ? err.code : 'INTERNAL';
+      // Preserve the remote daemon's own error code (e.g. RG_UNAVAILABLE from
+      // file-service), then ssh diagnostics, then a generic fallback — the
+      // desktop maps these codes to user-facing copy.
+      const rpcCode = (err as { code?: unknown })?.code;
+      const code =
+        err instanceof SshDiagError
+          ? err.code
+          : typeof rpcCode === 'string' && rpcCode
+            ? rpcCode
+            : 'INTERNAL';
       const message = err instanceof Error ? err.message : String(err);
       this.write(socket, { id: req.id, ok: false, code, message });
     } finally {

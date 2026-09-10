@@ -40,6 +40,13 @@ interface HostStream {
    * connection owns without disturbing the others.
    */
   watches: Map<string, Set<number>>;
+  /**
+   * searchId → owning connection id. A search is owned by exactly one
+   * connection, so when that connection dies its in-flight rg must be
+   * cancelled — otherwise the process keeps running on the customer's machine
+   * until it finishes on its own.
+   */
+  searches: Map<string, number>;
   /** listeners that want every event on this host, keyed by connection id */
   sinks: Map<number, FsEventSink>;
 }
@@ -111,6 +118,9 @@ export class FsStreamHub {
   ): Promise<string> {
     const stream = await this.ensureStream(connId, pool, host, sink);
     const { searchId } = await stream.client.request('searchStart', args);
+    // Remember who owns it: a search left unowned here is an rg that keeps
+    // running after its window is gone.
+    stream.searches.set(searchId, connId);
     return searchId;
   }
 
@@ -118,6 +128,7 @@ export class FsStreamHub {
   async searchCancel(connId: number, host: HostEntry, searchId: string): Promise<void> {
     const stream = this.hosts.get(host.id);
     if (!stream) return;
+    stream.searches.delete(searchId);
     try {
       await stream.client.request('searchCancel', { searchId });
     } catch {
@@ -137,6 +148,13 @@ export class FsStreamHub {
       // Drop this connection's watch holds; a watch with no holders left stops.
       for (const path of [...stream.watches.keys()]) {
         this.releaseWatch(stream, path, connId);
+      }
+      // Cancel this connection's in-flight searches so their rg children do
+      // not outlive the socket that asked for them.
+      for (const [searchId, owner] of [...stream.searches]) {
+        if (owner !== connId) continue;
+        stream.searches.delete(searchId);
+        void stream.client.request('searchCancel', { searchId }).catch(() => {});
       }
       this.dropIfIdle(hostId, stream);
     }
@@ -186,9 +204,19 @@ export class FsStreamHub {
       client,
       off: () => {},
       watches: new Map(),
+      searches: new Map(),
       sinks: new Map([[connId, sink]]),
     };
     stream.off = client.onEvent((evt) => {
+      // A search's terminal frame means its rg is gone; drop the ownership
+      // record so the host stream can be released once nothing else holds it.
+      if (evt.event === 'search') {
+        const kind = (evt.data as { type?: string; searchId?: string } | null)?.type;
+        const searchId = (evt.data as { searchId?: string } | null)?.searchId;
+        if (searchId && (kind === 'end' || kind === 'error')) {
+          stream.searches.delete(searchId);
+        }
+      }
       for (const fn of stream.sinks.values()) {
         try {
           fn(host.id, evt.event, evt.data);
@@ -204,7 +232,7 @@ export class FsStreamHub {
   /** Drop a host stream once nobody subscribes to it any more. */
   private dropIfIdle(hostId: string, stream: HostStream): void {
     const hasWatch = [...stream.watches.values()].some((holders) => holders.size > 0);
-    if (hasWatch || stream.sinks.size > 0) return;
+    if (hasWatch || stream.searches.size > 0 || stream.sinks.size > 0) return;
     stream.off();
     this.hosts.delete(hostId);
     this.logger.info('fs stream idle, released', hostId);

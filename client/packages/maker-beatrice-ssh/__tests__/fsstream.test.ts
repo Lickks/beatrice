@@ -145,4 +145,26 @@ describe('FsStreamHub searches', () => {
     clients.get('web-1')!.emit('search', { searchId: 's1', type: 'match', relPath: 'a.ts' });
     expect(seen).toHaveLength(1);
   });
+
+  it('cancels in-flight searches when their connection dies', async () => {
+    // The leak this guards: an unowned search keeps its rg running on the
+    // customer's machine after the window that asked for it is gone.
+    const hub = new FsStreamHub(logger);
+    const id = await hub.searchStart(1, pool, HOST, { path: '/srv', query: 'x' }, () => {});
+    expect(id).toBe('s1');
+
+    hub.releaseConnection(1);
+
+    const cancels = clients.get('web-1')!.requests.filter((r) => r.method === 'searchCancel');
+    expect(cancels).toHaveLength(1);
+    expect(cancels[0].params).toMatchObject({ searchId: 's1' });
+  });
+
+  it('does not cancel a search owned by a different connection', async () => {
+    const hub = new FsStreamHub(logger);
+    await hub.searchStart(2, pool, HOST, { path: '/srv', query: 'x' }, () => {});
+    hub.releaseConnection(1); // connection 1 never owned this search
+    const cancels = clients.get('web-1')!.requests.filter((r) => r.method === 'searchCancel');
+    expect(cancels).toHaveLength(0);
+  });
 });

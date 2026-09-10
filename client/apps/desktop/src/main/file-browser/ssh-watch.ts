@@ -349,6 +349,13 @@ export class SshFsStreamRegistry {
       return;
     }
     if (frame.type === 'error') {
+      // The only request whose reply the desktop awaits is search_start, so an
+      // error frame fails the oldest pending search. Without this the caller's
+      // promise would hang until its own timeout.
+      const err = new Error(frame.error || 'ssh fs stream error');
+      if (frame.code) (err as Error & { code?: string }).code = frame.code;
+      const pending = conn.awaitingAck.shift();
+      if (pending?.fail) pending.fail(err);
       log.warn('ssh fs stream server error', {
         host: conn.host,
         code: frame.code,

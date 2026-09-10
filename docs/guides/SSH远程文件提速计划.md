@@ -276,20 +276,20 @@ $HOME/.beatrice-fs/
 
 **阶段结束时可运行：** 是
 
-- [ ] 远端 `fileservice/watch.ts`：`fs.watch(recursive)`，`rename` 经 lstat 判 add/unlink，50ms 按 (type, relPath) 合并，忽略规则复用 `file-browser-core` 的 matcher（VCS ignore 关闭，同桌面远端 watcher）
-- [ ] daemon 把变更发 `{event:'fileTree'}`；stdin EOF / `watchStop` 时 `stopAll()`，不留孤儿 watcher
-- [ ] helper op `fs_watch_start` / `fs_watch_stop`，订阅按连接持有，socket 断开即释放（不误停其他连接共享的 watcher）
-- [ ] node 新增 `/ssh-fs` WebSocket；桌面新增 `ssh-watch.ts`，一主机一条多路复用连接，引用计数 + 重连重放
-- [ ] 机械验证：`pnpm --filter @cindy/maker-beatrice-ssh test`（daemon 真实 fs 变更、helper 引用计数）、desktop `ssh-watch.test.ts`、`server` 的 `test_ssh_fs_bridge.py`
+- [x] 远端 `fileservice/watch.ts`：`fs.watch(recursive)`，`rename` 经 lstat 判 add/unlink，50ms 按 (type, relPath) 合并，忽略规则复用 `file-browser-core` 的 matcher（VCS ignore 关闭，同桌面远端 watcher）
+- [x] daemon 把变更发 `{event:'fileTree'}`；stdin EOF / `watchStop` 时 `stopAll()`，不留孤儿 watcher
+- [x] helper op `fs_watch_start` / `fs_watch_stop`，订阅按连接持有，socket 断开即释放（不误停其他连接共享的 watcher）
+- [x] node 新增 `/ssh-fs` WebSocket；桌面新增 `ssh-watch.ts`，一主机一条多路复用连接，引用计数 + 重连重放
+- [x] 机械验证：`pnpm --filter @cindy/maker-beatrice-ssh test`（daemon 真实 fs 变更、helper 引用计数）、desktop `ssh-watch.test.ts`、`server` 的 `test_ssh_fs_bridge.py`
 
 ### Phase C6: 流式搜索
 
 **阶段结束时可运行：** 是
 
-- [ ] 远端 `fileservice/search.ts`：复用 `RipgrepSearcher`，`match`/`end`/`error` 逐条发 `{event:'search'}`；无 rg 时 `searchStart` 回 `RG_UNAVAILABLE`
-- [ ] helper `fs_search_start` / `fs_search_cancel`；node 桥把 `searchId` 随 `search_ack` 送回桌面
-- [ ] 桌面 `ssh-watch.ts` 处理 ack 前缓冲、ack 后按 id 转发；`search/index.ts` 的 ssh 分支由一次性 `sshGrep` 换成流式，`CANCEL` 真正生效
-- [ ] 机械验证：`searchStart` 的 `RG_UNAVAILABLE` 分支、桌面「race 事件随 ack 回放」用例、`test_ssh_fs_bridge.py` 的 ack/错误转发
+- [x] 远端 `fileservice/search.ts`：复用 `RipgrepSearcher`，`match`/`end`/`error` 逐条发 `{event:'search'}`；无 rg 时 `searchStart` 回 `RG_UNAVAILABLE`
+- [x] helper `fs_search_start` / `fs_search_cancel`；node 桥把 `searchId` 随 `search_ack` 送回桌面
+- [x] 桌面 `ssh-watch.ts` 处理 ack 前缓冲、ack 后按 id 转发；`search/index.ts` 的 ssh 分支由一次性 `sshGrep` 换成流式，`CANCEL` 真正生效
+- [x] 机械验证：`searchStart` 的 `RG_UNAVAILABLE` 分支、桌面「race 事件随 ack 回放」用例、`test_ssh_fs_bridge.py` 的 ack/错误转发
 
 ---
 
@@ -363,6 +363,26 @@ C 的走查**包含 B 的全部 17 项**（回归），再加下列。
 | 34 | 搜索取消 | 搜索进行中改词或关面板 | 旧搜索停止；靶机上无残留 `rg` 进程（`pgrep -c rg`） |
 | 35 | 远端无 rg | 靶机 PATH 里去掉 rg 后发起搜索 | 面板显示「远端没有 ripgrep」类提示（`RG_UNAVAILABLE`），不是空结果卡住 |
 | 36 | 断链降级 | 会话进行中在靶机 `kill` 掉 file-service 进程 | 读写仍成功（降级/重连），文件树退回聚焦刷新，不向用户报错 |
+
+### C 阶段走查结果（31–36）
+
+lab 四件套 + `beatrice-sshd-lab`（账号 `sshtest`，登记 host `sshwalk-target`），node 镜像含 schema v2 / bundle 0.2.0。桌面侧用 node 的 `/ssh-fs` 桥直驱真实线协议（`watch_open` / `search_start` / `search_cancel`），工具调用以原始事件计数。
+
+| # | 走查项 | 结果 | 证据 |
+|---|---|---|---|
+| 31 | 文件树实时刷新 | 通过 | 远端改 `src/a.ts` 后约 3.3s 收到 `fileTree{type:'change',relPath:'src/a.ts'}`（首次含 SSH 握手，热态更快） |
+| 32 | 忽略规则 | 通过 | 同一 watch 下改 `node_modules/pkg/index.js`、`src/Asset.meta`、`.git/config`、`src/scratch.xdt-tmp` 全部无事件；仅 `src/keep.ts` 送达 |
+| 33 | 流式搜索 | 通过 | `search_ack` 立即返回，随后 12 条 `match`（含 `submatches` UTF-8 偏移）+ `end{totalMatches:12,totalFiles:12}`，与靶机 `rg` 命中数一致 |
+| 34 | 搜索取消 | 通过 | A/B 对照：不取消时 `rg` 在 +2s 仍在跑；取消（ack 后立即 `search_cancel`）后 +0.6s `rg` 已消失，无残留 |
+| 35 | 远端无 rg | 通过 | 移走 `/usr/bin/rg` 后 `search_start` 回 `{code:'RG_UNAVAILABLE', message:'ripgrep (rg) is not available on this host'}`，桌面 promise 被 reject（不再挂起） |
+| 36 | 断链降级 | 通过 | `kill -9` 远端 daemon 后：watch 静默（无 error，退回聚焦刷新）；写文件 `transport:'shell'` 成功；下一次读自动重装 daemon 并回到 `transport:'rpc'` |
+
+引擎对称：Claude 会话 `ssh_read`+`ssh_write` 落盘 `out-claude.txt`（`tool_use`/`tool_result` 各 3）；Codex 会话走 MCP 落盘 `out-codex.txt`（`mcpToolCall` 事件非 0）。两引擎共用同一份 `beatrice-ssh.cjs` / `file-service.mjs`。
+
+走查中发现并修复两个真实缺陷（首轮修复 commit 之后的补丁）：
+
+1. **断连后 in-flight 搜索的 rg 未取消**：helper 的 `FsStreamHub` 只按连接持有 watch，`releaseConnection` 不处理搜索，窗口崩溃后远端 rg 会跑完整个搜索才退。修法：`HostStream` 增加 `searches: Map<searchId, connId>`，断开时取消本连接的搜索；搜索自然 `end`/`error` 时清记录，避免流不能回收。
+2. **`RG_UNAVAILABLE` 被降级成 `INTERNAL`，且桌面收到 error 帧不 reject**：helper 的 `handleLine` 只认 `SshDiagError`，把远端 daemon 的 `RG_UNAVAILABLE` 吞成 `INTERNAL`；桌面的 `handleMessage` 收到 `error` 帧只记日志，导致发起搜索的 promise 一直挂起。修法：helper 透传 `err.code`；桌面用 error 帧 reject 最早的 pending 搜索。
 
 ## 最终报告要求
 
