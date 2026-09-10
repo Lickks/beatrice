@@ -3031,10 +3031,12 @@ export class ClaudeCodeAgent extends BaseAgent {
           // 以 http 形态注进远端 startParams.mcpServers (cc-remote-mcp.ts)。
           makerMemoryEnabled,
           onApprovalRequest: async (rawParams: unknown) => {
-            // 110s timeout — must respond before daemon's 120s server-request timeout.
-            // On timeout, dismiss the pending interaction (clears UI) and reject to
-            // let cc-manager-client return deny to daemon.
-            const REMOTE_APPROVAL_TIMEOUT_MS = 110_000;
+            // 必须赶在 daemon 的 30 分钟 server-request 超时之前回应:桌面赢下这个
+            // 竞态,才能给出结构化的 deny 并清掉卡片;反过来(桌面等得比 daemon 久)
+            // 用户手上会留一张已经没人接的死卡。29 / 30 分钟留一分钟余量。
+            // 超时路径:清掉挂起交互(关掉 UI)并 reject,由 cc-manager-client 把
+            // deny 带回 daemon。三种 kind(permission/ask/plan)共用这一层。
+            const REMOTE_APPROVAL_TIMEOUT_MS = 29 * 60 * 1000;
             async function dispatchWithTimeout(
               req: InteractionRequest,
               dispatchOpts?: { forcePrompt?: boolean },

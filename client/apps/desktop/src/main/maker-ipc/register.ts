@@ -2057,11 +2057,18 @@ interface CodexImageEventData {
 
 /**
  * 待解决的 interaction 请求(permission/ask/plan 三合一)—— 用 promise 跨 IPC 边界。
- * key: requestId, value: resolver + owning session. ask/plan intentionally do
- * not use a timeout because they represent explicit product decisions, not a
- * transient permission prompt.
+ * key: requestId, value: resolver + owning session.
+ *
+ * 只有 permission 在本层挂超时:它是安全闸门,超时收口成 deny 比无限悬停好 ——
+ * 模型拿到结论能换条安全路径,悬停则整轮既不执行也不推进。ask/plan 代表明确的
+ * 产品决策,本层不设;远端 Claude 链路由 agent 侧对三种 kind 统一兜 29 分钟
+ * (maker-core/agents/claude-code 的 REMOTE_APPROVAL_TIMEOUT_MS)。
+ *
+ * 两个引擎都走这一层(桌面是它们共同的 resolver 汇聚点),所以这里的 30 分钟同时
+ * 决定 Codex 的 permission 卡片寿命。取值与 cc-mgr 的会话闲置回收
+ * (CC_MGR_SESSION_IDLE_MS)同量级。
  */
-const PERMISSION_INTERACTION_TIMEOUT_MS = 10 * 60 * 1000;
+const PERMISSION_INTERACTION_TIMEOUT_MS = 30 * 60 * 1000;
 
 interface PendingInteractionEntry {
   sessionId: string;
@@ -3421,7 +3428,7 @@ export function setGoalAskAnswerObserver(
 /**
  * 把 Desktop fallback handler 登记到 session 级中央 InteractionRouter — 行为:broadcast
  * INTERACTION_REQUEST 给所有 window, 等 renderer 通过 RESOLVE_INTERACTION IPC
- * 回 decision。permission 10 分钟超时兜底为 deny; ask/plan 不超时，必须等
+ * 回 decision。permission 30 分钟超时兜底为 deny; ask/plan 本层不超时，必须等
  * 用户提交、停止任务或关闭 session。
  *
  * Router 在 Session 实例生命周期内只安装一次 listener。Feishu/Discord/Slack

@@ -464,7 +464,10 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
         ctx,
         SERVER_METHODS.APPROVAL_REQUEST,
         params,
-        { timeoutMs: 120_000 },
+        // 30 分钟:与桌面 register.ts 的 permission 兜底同量级,让远端 Claude 与
+        // Codex 的卡片寿命一致。桌面侧 agent 层刻意设成 29 分钟先收口,所以这个
+        // 值只会作为"桌面没接住"时的最后一道网。
+        { timeoutMs: 30 * 60_000 },
       );
     },
     onOAuthRefresh: noStripEnv
