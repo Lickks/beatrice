@@ -633,6 +633,127 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 Counter({"model_connection_test": 1, "model_catalog_refresh": 2}),
             )
 
+    def test_model_catalog_refresh_waits_for_pending_node(self) -> None:
+        """刚保存完设置、节点还没应用完时，刷新要等它，而不是立刻判失败。
+
+        保存运行配置会把 revision 加一、节点先记成 pending，节点下一次心跳才领到
+        新配置——这中间刷新目录若直接按「没有节点应用了当前配置」报错，用户看到的
+        就是「每次切完认证模式刷新都失败」。这里让节点在等待窗口内变成 applied，
+        刷新应该成功。
+        """
+        import json
+        import threading
+        import time as time_mod
+
+        class NodeResponse:
+            def __init__(self, payload: dict) -> None:
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self) -> bytes:
+                return json.dumps(self.payload).encode("utf-8")
+
+        store = sqlite_control_store()
+        requests: list[dict] = []
+
+        def urlopen(request, timeout=0):
+            body = json.loads(request.data)
+            requests.append(body)
+            return NodeResponse({
+                "result": {
+                    "catalog": {
+                        "source": "gateway",
+                        "auth_mode": "gateway",
+                        "models": [{"id": "claude-sonnet-4-5"}],
+                    }
+                }
+            })
+
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen), patch(
+            "awb_cp.app._model_catalog_apply_wait_sec", return_value=3.0
+        ), patch("awb_cp.app.MODEL_CATALOG_APPLY_POLL_SEC", 0.05):
+            settings = Settings(
+                role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            revision = int(service.runtime_config()["revision"])
+            node = service.create_node(name="late", public_url="https://late.example")["node"]
+            # 节点在线、已被下发当前 revision，但还没应用完（pending）。
+            store.update_node(
+                node["id"],
+                status="online",
+                desired_config_revision=revision,
+                applied_config_revision=0,
+                config_sync_status="pending",
+            )
+
+            def apply_soon() -> None:
+                time_mod.sleep(0.3)
+                store.update_node(
+                    node["id"],
+                    status="online",
+                    desired_config_revision=revision,
+                    applied_config_revision=revision,
+                    config_sync_status="applied",
+                )
+
+            threading.Thread(target=apply_soon, daemon=True).start()
+            headers = {"Authorization": "Bearer admin-test"}
+            started = time_mod.monotonic()
+            refreshed = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_global_model_catalog_refresh", "params": {}},
+            )
+            elapsed = time_mod.monotonic() - started
+            self.assertEqual(refreshed.status_code, 200, refreshed.text)
+            self.assertEqual(refreshed.json()["result"]["catalog"]["source"], "gateway")
+            # 真的等过（不是碰巧立刻拿到），但没等到窗口耗尽就成功了。
+            self.assertGreaterEqual(elapsed, 0.3)
+            self.assertLess(elapsed, 3.0)
+            self.assertIn("model_catalog_refresh", [row["method"] for row in requests])
+
+    def test_model_catalog_refresh_does_not_wait_for_failed_node(self) -> None:
+        """节点已经报告应用失败 —— 等下去不会变好，立刻照旧报错。"""
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app._model_catalog_apply_wait_sec", return_value=3.0):
+            settings = Settings(
+                role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            revision = int(service.runtime_config()["revision"])
+            node = service.create_node(name="broken", public_url="https://broken.example")["node"]
+            store.update_node(
+                node["id"],
+                status="online",
+                desired_config_revision=revision,
+                applied_config_revision=0,
+                config_sync_status="failed",
+            )
+            import time as time_mod
+
+            headers = {"Authorization": "Bearer admin-test"}
+            started = time_mod.monotonic()
+            rejected = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_global_model_catalog_refresh", "params": {}},
+            )
+            self.assertEqual(rejected.status_code, 400, rejected.text)
+            self.assertIn("applied the current runtime config", rejected.json()["error"])
+            self.assertLess(time_mod.monotonic() - started, 1.0)
+
     def test_global_runtime_config_sync_and_failure_status(self) -> None:
         store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(

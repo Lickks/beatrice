@@ -260,6 +260,41 @@ def test_normalize_entry_applies_override() -> None:
     assert entry["override"] is True
 
 
+def test_unknown_model_defaults_to_one_million(monkeypatch) -> None:
+    """网关没上报窗口、已知表里也没有 → 兜底 1M，不是 128k。
+
+    网关名录不带 context_window（lab 网关实测只有 id/object/created/owned_by/
+    supported_endpoint_types），所以所有非 Claude 系模型都走这个兜底。按 128k 算会
+    让圆环按小窗口画、auto-compact 提前触发。
+    """
+    assert modelsmod.DEFAULT_CONTEXT_WINDOW == 1_000_000
+    entry = modelsmod._normalize_model_entry("gpt-9-unlisted")
+    assert entry["context_window"] == 1_000_000
+
+    # agent_capabilities 也走同一个兜底，不另写一个 128k 字面量。
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+            [{"id": "gpt-9-unlisted", "name": "GPT-9"}],
+            None,
+        ),
+    )
+    caps = modelsmod.agent_capabilities()
+    unknown = next((m for m in caps["availableModels"] if m["id"] == "gpt-9-unlisted"), None)
+    assert unknown is not None
+    assert unknown["contextWindow"] == 1_000_000
+
+
+def test_known_window_table_still_wins_over_default() -> None:
+    """已知表 / 管理员覆盖优先于兜底值——1M 默认不是「一切都变 1M」。"""
+    entry = modelsmod._normalize_model_entry("claude-sonnet-4-5")
+    assert entry["context_window"] == 200_000
+
+    platset.set_model_override("claude-sonnet-4-5", context_window=200_000, actor="test")
+    assert modelsmod.resolved_context_window("claude-sonnet-4-5") == 200_000
+
+
 def test_list_models_merges_manual_overrides(monkeypatch) -> None:
     # Simulate a gateway that returns one model, plus one admin-only model.
     monkeypatch.setattr(
