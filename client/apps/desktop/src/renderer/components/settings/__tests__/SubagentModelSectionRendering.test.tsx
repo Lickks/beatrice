@@ -55,6 +55,8 @@ const awbCatalogMock = vi.hoisted(() => ({
   providers: [] as unknown[],
   loading: false,
 }));
+/** AWB 智能调配开关的 Server 侧状态(组件的 get/set 都读它)。 */
+const awbSmartRouting = vi.hoisted(() => ({ enabled: false }));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: () => ({
     active: awbMode.enabled,
@@ -304,8 +306,11 @@ function makeState(
 const settingsGet = vi.fn();
 const settingsSet = vi.fn();
 const settingsReset = vi.fn();
+/** AWB 智能调配开关的 Server RPC 桩:subagent_settings_get / set。 */
+const awbRpc = vi.fn();
 
 beforeEach(() => {
+  awbSmartRouting.enabled = false;
   settingsGet.mockResolvedValue(makeState());
   settingsSet.mockImplementation(async (patch: Record<string, unknown>) => ({
     ...makeState({ isCustomized: true }),
@@ -313,12 +318,22 @@ beforeEach(() => {
     codexRestartDeferred: false,
   }));
   settingsReset.mockResolvedValue({ ...makeState(), codexRestartDeferred: false });
+  awbRpc.mockImplementation(async (method: string) => {
+    if (method === 'subagent_settings_get') {
+      return { result: { codexSmartSubagentRouting: awbSmartRouting.enabled } };
+    }
+    if (method === 'subagent_settings_set') {
+      return { result: { codexSmartSubagentRouting: awbSmartRouting.enabled } };
+    }
+    return { result: {} };
+  });
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     maker: {
       subagentModelSettingsGet: settingsGet,
       subagentModelSettingsSet: settingsSet,
       subagentModelSettingsReset: settingsReset,
     },
+    awb: { rpc: awbRpc },
   };
 });
 
@@ -961,23 +976,63 @@ describe('SubagentModelSection AWB product mode', () => {
     expect(selector.dataset.connectCta).toBe('false');
   });
 
-  it('renders the Codex row as read-only follow-server-default, not a selector', async () => {
-    // AWB 下 Codex 子代理模型不下发(见 codex-cc.ts):不留一个能点但不生效的选择器。
+  it('renders the Codex row as a smart-routing switch, not a model selector', async () => {
+    // AWB 下 Codex 不让用户钉死单个模型,而是「智能调配」开关(目录由 Server 生成)。
     render(<SubagentModelSection />);
-    // 等 settings 异步装载完成(装载前组件返回 null)。
-    expect(await screen.findByText('settings.subagentModels.codexFollowNative')).toBeTruthy();
+    const toggle = await screen.findByRole('switch', {
+      name: 'settings.subagentModels.smartRouting.aria',
+    });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    // 不留能点但不生效的模型选择器。
     expect(screen.queryByTestId('model-selector-codex')).toBeNull();
   });
 
-  it('keeps the Codex guardrail card interactive on AWB (delivered via thread/start config)', async () => {
-    // 护栏四项经 thread/start 的 config 下发到 Server 端 app-server,仍然可用。
+  it('persists the smart-routing toggle through the Server RPC', async () => {
+    awbSmartRouting.enabled = false;
     render(<SubagentModelSection />);
-    const master = await screen.findByRole('switch', {
-      name: 'settings.subagentModels.guardrails.enableAria',
+    const toggle = await screen.findByRole('switch', {
+      name: 'settings.subagentModels.smartRouting.aria',
     });
-    fireEvent.click(master);
-    await waitFor(() => expect(settingsSet).toHaveBeenCalledTimes(1));
-    expect(settingsSet).toHaveBeenCalledWith({ codexSubagentsEnabled: false });
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(awbRpc).toHaveBeenCalledWith('subagent_settings_set', {
+        codexSmartSubagentRouting: true,
+      }),
+    );
+    // 乐观开关:提交后立即反映新状态。
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('rolls the smart-routing toggle back when the Server write fails', async () => {
+    awbSmartRouting.enabled = false;
+    awbRpc.mockImplementation(async (method: string) => {
+      if (method === 'subagent_settings_get') {
+        return { result: { codexSmartSubagentRouting: false } };
+      }
+      throw new Error('server unavailable');
+    });
+    render(<SubagentModelSection />);
+    const toggle = await screen.findByRole('switch', {
+      name: 'settings.subagentModels.smartRouting.aria',
+    });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    // 失败必须回到原状态 —— 停留在新值会让用户以为已经生效。
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('hides the Codex guardrail card on AWB (superseded by smart routing)', async () => {
+    // AWB 下子代理编排由 Server 的智能调配统一负责,桌面不再注入 agents.* 护栏;
+    // 留着护栏卡就是一个拨了不生效的假开关。
+    render(<SubagentModelSection />);
+    await screen.findByRole('switch', {
+      name: 'settings.subagentModels.smartRouting.aria',
+    });
+    expect(
+      screen.queryByRole('switch', {
+        name: 'settings.subagentModels.guardrails.enableAria',
+      }),
+    ).toBeNull();
   });
 
   it('scopes the model-card reset to the Claude-only key group', async () => {

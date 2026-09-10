@@ -34,8 +34,6 @@ import {
 } from '@cindy/maker-cc-manager';
 import { parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
 import { openAwbCcCallbackBridge } from '../awb/ccBridge.js';
-import { buildCodexSubagentThreadConfigOverrides } from './codex-subagent-config.js';
-import { readSubagentModelSettings } from './subagent-model-settings-store.js';
 import {
   disposeDesktopMcpProxySession,
   handleDesktopMcpProxy,
@@ -309,12 +307,9 @@ export async function openAwbCodexSession(opts: {
     callbackEnv,
     makerMemoryEnabled: opts.makerMemoryEnabled,
   });
-  // Codex 子代理护栏（总开关/策略/并发/嵌套）经 thread/start 的 config 下发到 Server
-  // 端 app-server —— 本机 spawn 的 `-c agents.*` 到不了那边（见
-  // codex-subagent-config.ts 的 buildCodexSubagentThreadConfigOverrides）。
-  // 子代理**模型**有意不下发：AWB 下跟随 Codex 原生，理由见同函数注释。
-  // 每次 thread/start 现读 store：改设置后新建的 thread 即带新值。
-  Object.assign(config, buildCodexSubagentThreadConfigOverrides(readSubagentModelSettings()));
+  // Codex 子代理在 AWB 下由 Server 侧「智能调配」统一负责(扩展目录 + 模型清单提示,
+  // 见 awb_node/session/codex_host.py),桌面不再注入任何 `agents.*` 或 multi-agent
+  // 提示 —— 桌面注入的 `multi_agent_mode_hint_text` 会盖掉 Server 那份模型清单提示。
   const developerInstructionsAppend = sshProjectNote(opts.workingDir);
   // 报「工具面上真有没有」而不是「该不该有」:回连桥失败、或桌面能力开关关着,
   // beatrice_memory 都不会进 config。maker-core 据此同步撤回提示词里的记忆规则。

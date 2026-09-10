@@ -59,6 +59,7 @@ from typing import TYPE_CHECKING, Any
 
 from awb_common.config import Settings
 from awb_common.engine import codex_auth
+from awb_common.engine import codex_smart_subagent as smart_subagent
 from awb_common.engine.gateway_proxy import (
     ensure_codex_proxy_for_operator,
     stop_codex_proxy_for_operator,
@@ -106,6 +107,11 @@ _CODEX_HOME_REL = ("home", ".xdt-server", "v1", "codex-home")
 def resolve_codex_bin() -> str:
     """Resolve the codex standalone binary path (env override, else managed-install default)."""
     return os.environ.get("AWB_CODEX_BIN") or _DEFAULT_CODEX_BIN
+
+
+def _toml_string(value: str) -> str:
+    """TOML basic string 转义(与桌面版 codex-subagent-config 的 tomlString 同规则)。"""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def codex_binary_present(bin_path: str | None = None) -> bool:
@@ -299,6 +305,81 @@ class CodexHost:
     def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         return self._daemon_socket_alive(self.socket_path(operator_id, op))
 
+    def _apply_smart_routing(
+        self,
+        cmd: list[str],
+        ro_bind_pairs: list[tuple[str, str]],
+        *,
+        operator_id: str,
+        op: Operator,
+        gid: int,
+    ) -> tuple[list[str], list[tuple[str, str]]]:
+        """开关打开时给 daemon 挂上扩展 Subagent 目录;否则清掉旧目录。
+
+        返回 (cmd, ro_bind_pairs)。任何一步失败都**不阻断 daemon 启动** —— 智能调配
+        是增强能力,拿不到目录就退回 Codex 原生 Sol/Terra 调配,不能反过来让会话起不来
+        (与桌面版"目录不可用则保留原生路由"同一降级口径)。
+        """
+        try:
+            if not smart_subagent.read_smart_routing_enabled(op.personal_root):
+                smart_subagent.remove_smart_catalog(operator_id)
+                return cmd, ro_bind_pairs
+            catalog = smart_subagent.prepare_smart_catalog(
+                binary_path=self._bin_path,
+                operator_id=operator_id,
+                personal_root=op.personal_root,
+                available_models=self._mode_models(),
+                subscription_mode=self._is_subscription_mode(),
+                gid=gid,
+            )
+            if catalog is None:
+                return cmd, ro_bind_pairs
+            sandbox_path, hint = catalog
+            host_path = smart_subagent.smart_catalog_host_path(operator_id)
+            ro_bind_pairs = [*ro_bind_pairs, (str(host_path), sandbox_path)]
+            cmd = [
+                *cmd,
+                "-c",
+                f"model_catalog_json={_toml_string(sandbox_path)}",
+                "-c",
+                "features.multi_agent_v2.expose_spawn_agent_model_overrides=true",
+                "-c",
+                f"features.multi_agent_v2.multi_agent_mode_hint_text={_toml_string(hint)}",
+            ]
+            log.info(
+                "codex smart subagent routing enabled",
+                {"operator": operator_id, "catalog": sandbox_path},
+            )
+            return cmd, ro_bind_pairs
+        except Exception as e:  # noqa: BLE001 — 增强能力,绝不阻断 daemon 启动
+            log.warning(
+                "codex smart subagent routing skipped: %s",
+                e,
+                extra={"operator": operator_id},
+            )
+            return cmd, ro_bind_pairs
+
+    def _is_subscription_mode(self) -> bool:
+        from awb_common.engine import engine_auth
+
+        return engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION
+
+    def _mode_models(self) -> list[dict[str, Any]]:
+        """当前模式下 codex 可用的模型目录(网关=网关目录,订阅=订阅目录)。
+
+        读不到时返回空表 —— 订阅模式的目录尚未实现,``select_smart_subagent_candidates``
+        会用 bundled 目录兜底(那本就是订阅模式的白名单)。
+        """
+        try:
+            from awb_common.engine import models as modelsmod
+
+            payload = modelsmod.list_models(engine="codex")
+        except Exception as e:  # noqa: BLE001 — 目录只是候选来源,读不到不阻断
+            log.warning("codex model catalog unavailable for smart routing: %s", e)
+            return []
+        models = payload.get("models") if isinstance(payload, dict) else None
+        return [m for m in models if isinstance(m, dict)] if isinstance(models, list) else []
+
     def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
         """Allowlisted env for a codex daemon (never the full server env).
 
@@ -417,6 +498,15 @@ class CodexHost:
                 "codex 凭证锁未就绪：没有可 ro-bind 的 config.toml / auth.json，拒绝 spawn",
                 "codex_credential_lock_missing",
             )
+
+        # 「Codex 智能调配」：开关打开时把扩展目录交给 codex，让它能在原生 Sol/Terra
+        # 之外挑选子代理模型。目录同样是平台侧 root-owned + ro-bind（放进 operator 可写区
+        # 就能被改，绕过模型分组白名单）；开关本身是 operator 自己的 state 文件，只含
+        # 一个布尔，改它不能扩大可用模型范围。关掉/无候选时清掉旧目录，避免 codex 继续
+        # 读上一版。
+        cmd, ro_bind_pairs = self._apply_smart_routing(
+            cmd, ro_bind_pairs, operator_id=operator_id, op=op, gid=ident.unix_gid
+        )
 
         try:
             proc = spawn_as_operator(

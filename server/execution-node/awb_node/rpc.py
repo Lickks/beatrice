@@ -174,6 +174,8 @@ class RpcRouter:
             "ccmgr_status": self.ccmgr_status,
             "ccmgr_ensure": self.ccmgr_ensure,
             "codex_status": self.codex_status,
+            "subagent_settings_get": self.subagent_settings_get,
+            "subagent_settings_set": self.subagent_settings_set,
         }
     def set_ccmgr(self, ccmgr: CcMgrHost) -> None:
         self.ccmgr = ccmgr
@@ -1824,6 +1826,56 @@ class RpcRouter:
             raise RpcError(e.message, e.code) from e
         self._ssh_release(ctx, host_id)
         return result
+
+    # ── Codex 智能调配 ──────────────────────────────────────────────────────
+    #
+    # 扩展开关 + 当前可用模型。目录本身由 ``codex_smart_subagent`` 在 daemon spawn
+    # 时按**平台模型分组白名单**生成,不是客户端传什么就用什么 —— 这个 RPC 只读写
+    # 一个布尔,拿到白名单外的模型没有通道。
+
+    def subagent_settings_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_common.engine import codex_smart_subagent as smart
+
+        return {
+            "codexSmartSubagentRouting": smart.read_smart_routing_enabled(
+                ctx.operator.personal_root
+            ),
+        }
+
+    def subagent_settings_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        enabled = params.get("codexSmartSubagentRouting")
+        if not isinstance(enabled, bool):
+            raise RpcError(
+                "codexSmartSubagentRouting required (boolean)", "bad_params"
+            )
+        from awb_common.engine import codex_smart_subagent as smart
+
+        uid, gid = self._owner_ids(ctx)
+        try:
+            smart.write_smart_routing_enabled(
+                ctx.operator.personal_root,
+                enabled,
+                uid=uid if uid is not None else 0,
+                gid=gid if gid is not None else 0,
+            )
+        except OSError as e:
+            raise RpcError(f"failed to persist subagent settings: {e}", "write_failed", 500) from e
+        # 目录/提示词是 daemon 启动期冻结的,改开关要让 daemon 重新 spawn 才生效。
+        # 停掉即可:下一次 ensure_daemon 按新开关重新起(app.py 的连接路径会 ensure)。
+        restarted = False
+        if self.codex is not None:
+            try:
+                restarted = bool(self.codex.stop_daemon(ctx.operator.id))
+            except Exception:  # noqa: BLE001 — 开关已落盘,重启失败不该报成保存失败
+                log.exception("codex daemon restart after smart-subagent toggle failed")
+        return {
+            "codexSmartSubagentRouting": enabled,
+            "daemonRestarted": restarted,
+        }
 
     def plugin_set_enabled(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)

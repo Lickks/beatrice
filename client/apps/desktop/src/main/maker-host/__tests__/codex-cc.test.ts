@@ -13,8 +13,21 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 const rpcMock = vi.fn(async () => ({}));
 const openCallbackBridgeMock = vi.fn();
+/** 桌面能力开关的桩:全部能力默认开。签名与真实实现同形,便于需要时收窄。 */
 const isProxyEnabledMock = vi.fn(
-  (_server: string, _opts: { sessionId: string; workingDir: string; agentKind: string; remoteHostId: string | undefined }) => true,
+  (
+    server: string,
+    opts: {
+      sessionId: string;
+      workingDir: string;
+      agentKind: string;
+      remoteHostId: string | undefined;
+    },
+  ) => {
+    void server;
+    void opts;
+    return true;
+  },
 );
 const disposeProxySessionMock = vi.fn();
 /** 默认没有用户自定义的本机 stdio MCP —— 各用例按需 mockReturnValue 覆盖。 */
@@ -53,25 +66,6 @@ vi.mock('../awb-cc.js', () => ({
 
 vi.mock('../../awb/ccBridge.js', () => ({
   openAwbCcCallbackBridge: openCallbackBridgeMock,
-}));
-
-/** 子代理护栏设置事实源(main store)。AWB 下护栏经 thread/start config 下发。 */
-const subagentSettingsMock = vi.fn((): Record<string, unknown> => ({
-  claudeCode: null,
-  claudeCodeProviderId: null,
-  codex: null,
-  codexProviderId: null,
-  codexEffort: null,
-  codexSubagentsEnabled: true,
-  codexUseCindySubagentPolicy: true,
-  codexMaxConcurrentSubagents: null,
-  codexAllowNestedSubagents: false,
-}));
-vi.mock('../subagent-model-settings-store.js', () => ({
-  readSubagentModelSettings: subagentSettingsMock,
-  readSubagentModelSettingsState: subagentSettingsMock,
-  writeSubagentModelSettingsPatch: vi.fn(),
-  resetSubagentModelSettings: vi.fn(),
 }));
 
 vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
@@ -328,48 +322,17 @@ describe('openAwbCodexSession', () => {
     expect(disposeBridgeMock).toHaveBeenCalledTimes(1);
   });
 
-  it('护栏四项经 thread/start config 下发到 Server 端 app-server', async () => {
-    // AWB 的 codex app-server 跑在 Server,本机 spawn 的 -c agents.* 到不了那边;
-    // thread/start 的 config 是唯一通道。总开关关掉时其余键无意义。
-    subagentSettingsMock.mockReturnValueOnce({
-      claudeCode: null,
-      claudeCodeProviderId: null,
-      codex: null,
-      codexProviderId: null,
-      codexEffort: null,
-      codexSubagentsEnabled: true,
-      codexUseCindySubagentPolicy: true,
-      codexMaxConcurrentSubagents: 4,
-      codexAllowNestedSubagents: true,
-    });
+  it('不下发任何 Codex 子代理配置 —— 智能调配由 Server 统一负责', async () => {
+    // AWB 的 codex app-server 跑在 Server,桌面注入的 multi_agent_mode_hint_text 会盖掉
+    // Server 那份模型清单提示(见 awb_node/session/codex_host.py)。桌面这份 config 只装
+    // MCP 与工作区相关键,不带任何 agents.* / multi_agent_* 覆写。
     const { openAwbCodexSession } = await import('../codex-cc.js');
     const out = await openAwbCodexSession({ ...base, sessionId: 'g1', workingDir: 'awb://myws' });
-    expect(typeof out.config['features.multi_agent_v2.multi_agent_mode_hint_text']).toBe('string');
-    expect(out.config['agents.max_concurrent_threads_per_session']).toBe(4);
-    expect(out.config['agents.max_depth']).toBe(2);
-    // 子代理模型不下发:AWB 下跟随 Codex 原生,避免 Server 侧改写的反代面。
     expect(
-      Object.keys(out.config).some((k) => k.includes('default_subagent_model')),
+      Object.keys(out.config).some(
+        (k) => k.startsWith('agents.') || k.includes('multi_agent'),
+      ),
     ).toBe(false);
-  });
-
-  it('总开关关掉时只下发 agents.enabled=false', async () => {
-    subagentSettingsMock.mockReturnValueOnce({
-      claudeCode: null,
-      claudeCodeProviderId: null,
-      codex: null,
-      codexProviderId: null,
-      codexEffort: null,
-      codexSubagentsEnabled: false,
-      codexUseCindySubagentPolicy: true,
-      codexMaxConcurrentSubagents: 4,
-      codexAllowNestedSubagents: true,
-    });
-    const { openAwbCodexSession } = await import('../codex-cc.js');
-    const out = await openAwbCodexSession({ ...base, sessionId: 'g2', workingDir: 'awb://myws' });
-    expect(out.config['agents.enabled']).toBe(false);
-    expect(out.config['agents.max_concurrent_threads_per_session']).toBeUndefined();
-    expect(out.config['agents.max_depth']).toBeUndefined();
   });
 
   it('closeAwbCodexCallbackBridge 同时收桥与进程内 MCP 实例', async () => {

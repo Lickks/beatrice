@@ -298,47 +298,6 @@ export function buildCodexSubagentSpawnArgs(
 }
 
 /**
- * AWB-backed 会话的 Codex 子代理**护栏** → `thread/start` 的 `config` 键值。
- *
- * AWB 的 codex app-server 跑在 Server，本机 spawn 参数（`buildCodexSubagentSpawnArgs`
- * 的 `-c agents.*`）到不了那边；`thread/start` 的 `config` 是唯一能到 Server 的配置
- * 通道（MCP 供给也走它）。这里只映射**不涉及请求改写**的护栏四项：
- * `agents.enabled` / `multi_agent_mode_hint_text` / `agents.max_concurrent_threads_per_session`
- * / `agents.max_depth`。lab 实测（codex 0.145.0）这四个键都被 `thread/start` 的 config
- * 严格校验并接受。
- *
- * **有意不含子代理模型**（`agents.default_subagent_model` / effort /
- * `expose_spawn_agent_model_overrides`）：AWB 下锁定子代理模型需要按线程冻结并改写
- * 子线程请求，而本机 loopback proxy 在 AWB 不参与。放到 Server 侧 proxy 做会要求
- * 把订阅流量（chatgpt.com）经平台服务器改写转发 —— 平台共享订阅凭证 + 集中出口 +
- * 请求体改写三者叠加，正是订阅条款下的滥用/封号面。上游对远端会话本就不生效
- * （见 resolveCodexSubagentRouteSnapshot 的 remoteHostId 短路），照抄其语义。
- *
- * 键名与 `-c` 形态的 `buildCodexSubagentSpawnArgs` 同源：config 通道的值是原始
- * JS 值（布尔/数字/字符串），不做 TOML 字符串转义（转义由协议序列化负责）。
- */
-export function buildCodexSubagentThreadConfigOverrides(
-  settings: SubagentModelSettings,
-): Record<string, unknown> {
-  const config: Record<string, unknown> = {};
-  if (!settings.codexSubagentsEnabled) {
-    config['agents.enabled'] = false;
-    return config;
-  }
-  if (settings.codexUseCindySubagentPolicy) {
-    config['features.multi_agent_v2.multi_agent_mode_hint_text'] =
-      CODEX_ON_DEMAND_DELEGATION_HINT;
-  }
-  if (settings.codexMaxConcurrentSubagents !== null) {
-    config['agents.max_concurrent_threads_per_session'] = settings.codexMaxConcurrentSubagents;
-  }
-  if (settings.codexAllowNestedSubagents) {
-    config['agents.max_depth'] = 2;
-  }
-  return config;
-}
-
-/**
  * A display fallback is truthful only for the local app-server whose descendant
  * requests are locked by the matching proxy route. SSH remote daemons use their
  * own isolated CODEX_HOME, so the local setting must not be shown as if it were

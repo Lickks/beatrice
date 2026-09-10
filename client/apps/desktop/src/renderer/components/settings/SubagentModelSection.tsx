@@ -108,6 +108,58 @@ export function SubagentModelSection() {
   const settingsRef = useRef<SubagentModelSettingsState | null>(null);
   settingsRef.current = settings;
 
+  // AWB 下的「Codex 智能调配」开关由 Server 持有(目录在 Server 侧按平台模型分组
+  // 白名单生成,daemon 启动期冻结)。它是**另一个事实源**,不走本机 subagent store。
+  const [smartRouting, setSmartRouting] = useState<boolean | null>(null);
+  const [smartPending, setSmartPending] = useState(false);
+
+  useEffect(() => {
+    if (!awbActive) return undefined;
+    let disposed = false;
+    void window.electronAPI.awb
+      .rpc('subagent_settings_get', {})
+      .then((raw) => {
+        if (disposed) return;
+        const result = (raw as { result?: unknown })?.result ?? raw;
+        const enabled = (result as { codexSmartSubagentRouting?: unknown })
+          ?.codexSmartSubagentRouting;
+        setSmartRouting(enabled === true);
+      })
+      .catch((err) => {
+        log.warn('subagent_settings_get failed', err);
+        setSmartRouting(false);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [awbActive]);
+
+  const persistSmartRouting = useCallback(
+    async (next: boolean): Promise<void> => {
+      if (smartPending) return;
+      setSmartPending(true);
+      // 乐观开关:Server 侧写入后要重建 daemon 才生效,先给反馈避免看起来没反应。
+      setSmartRouting(next);
+      try {
+        await window.electronAPI.awb.rpc('subagent_settings_set', {
+          codexSmartSubagentRouting: next,
+        });
+        toast.success(t('settings.subagentModels.smartRouting.saved'));
+      } catch (err) {
+        log.warn('subagent_settings_set failed', err);
+        setSmartRouting(!next);
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : t('settings.subagentModels.smartRouting.saveFailed'),
+        );
+      } finally {
+        setSmartPending(false);
+      }
+    },
+    [smartPending, t],
+  );
+
   useEffect(() => {
     let disposed = false;
     void window.electronAPI.maker
@@ -540,14 +592,34 @@ export function SubagentModelSection() {
             <span className="text-14 font-medium text-[var(--text-primary)]">Codex</span>
           </div>
           <div className="min-w-0 flex-1">
-            {/* AWB 下 Codex 子代理模型不下发:app-server 跑在 Server,本机 spawn 的
-                `-c agents.*` 到不了那边;在 Server 侧按线程冻结并改写子线程请求会把
-                订阅流量经平台服务器转发(平台共享订阅凭证 + 集中出口 + 请求体改写),
-                正是订阅条款下的滥用/封号面。上游对远端会话同样不生效,这里照抄其语义:
-                只读展示「跟随 Server 原生」,不提供可选但点不动的假开关。 */}
+            {/* AWB 下 Codex 子代理不让用户钉死单个模型,而是「智能调配」开关:开启后
+                Server 把当前可用模型(按平台模型分组白名单)按 V2 契约写进扩展目录交给
+                Codex,子代理能在其中按任务挑选;关闭则完全用 Codex 原生的 Sol/Terra
+                调配。目录与开关都在 Server(见 awb_node/session/codex_host.py),这里
+                只读开关状态并提交切换。 */}
             {awbActive ? (
-              <div className="flex h-9 items-center rounded-lg border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-3 text-13 text-[var(--settings-section-sublabel)]">
-                {t('settings.subagentModels.codexFollowNative')}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <p
+                    className="text-13 font-medium text-[var(--settings-section-sublabel)]"
+                    style={{ letterSpacing: '0.12px' }}
+                  >
+                    {t('settings.subagentModels.smartRouting.label')}
+                  </p>
+                  <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
+                    {smartRouting
+                      ? t('settings.subagentModels.smartRouting.enabledHint')
+                      : t('settings.subagentModels.smartRouting.nativeHint')}
+                  </p>
+                </div>
+                <Switch
+                  checked={smartRouting === true}
+                  disabled={smartPending || smartRouting === null}
+                  onCheckedChange={(next) => {
+                    void persistSmartRouting(next);
+                  }}
+                  aria-label={t('settings.subagentModels.smartRouting.aria')}
+                />
               </div>
             ) : (
             <ModelSelector
@@ -611,7 +683,8 @@ export function SubagentModelSection() {
         </p>
       </div>
 
-      {/* ── 卡 2:Codex 子代理护栏 ─────────────────────────────────────── */}
+      {/* ── 卡 2:Codex 子代理护栏(AWB 下由「智能调配」取代,见上方 Codex 行) ──── */}
+      {!awbActive && (
       <div className="flex flex-col rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
         <div className="flex items-center justify-between gap-3 px-4 py-4">
           <div className="flex min-w-0 items-center gap-2">
@@ -753,11 +826,10 @@ export function SubagentModelSection() {
         </div>
 
         <p className="px-4 pb-4 text-12 leading-[1.5] text-[var(--text-secondary)]">
-          {awbActive
-            ? t('settings.subagentModels.guardrails.awbHint')
-            : t('settings.subagentModels.guardrails.localOnlyHint')}
+          {t('settings.subagentModels.guardrails.localOnlyHint')}
         </p>
       </div>
+      )}
     </div>
   );
 }

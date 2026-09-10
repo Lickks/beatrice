@@ -194,6 +194,10 @@ export function registerAwbIpc(): void {
       'ssh_project_remove',
       'ssh_fs_stat',
       'ssh_fs_list',
+      // Codex 智能调配:读写 operator 自己的开关。目录内容由 Server 按平台模型分组
+      // 白名单生成,客户端传不了模型清单 —— 这里只暴露一个布尔开关。
+      'subagent_settings_get',
+      'subagent_settings_set',
     ]);
     if (!allowedMethods.has(method)) {
       throwIpcError('INVALID_PARAMS', `AWB RPC method is not exposed to renderer: ${method}`);

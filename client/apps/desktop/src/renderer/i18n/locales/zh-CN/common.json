@@ -2365,32 +2365,19 @@
     "subagentModels": {
       "title": "Subagent",
       "description": "分别设置 Claude Code 和 Codex 执行子任务时使用的默认模型，并为 Codex Subagent 配置运行护栏。设置按入口生效，不会为每个模型单独保存。",
-      "descriptionAwb": "设置 Claude Code 执行子任务时使用的默认模型，并为 Codex Subagent 配置运行护栏。模型来自 Beatrice Server；Codex Subagent 模型跟随服务端原生默认。",
+      "descriptionAwb": "设置 Claude Code 执行子任务时使用的默认模型，以及 Codex 的子代理调配方式。模型来自 Beatrice Server。",
       "unspecified": "不指定（跟随原逻辑）",
       "hint": "可选模型取决于已连接的模型来源；留空表示使用 Agent 原本的默认设置。Claude Code 的修改从新建的 Agent 会话开始生效；Codex 的修改在空闲时立即重启生效，有任务运行时会在本地 Codex 会话全部空闲后自动应用。",
-      "hintAwb": "可选模型来自 Beatrice Server 目录。留空表示使用 Agent 原本的默认设置。Claude Code 的修改从新建的会话开始生效；Codex 护栏对新线程生效。",
-      "codexV2ModelHint": "Subagent 默认模型必须是 Codex 自身模型目录内的模型，目录外的模型（如经兼容桥接入的第三方模型）会被 Codex 拒绝；Sol / Terra（Multi-Agent V2）进一步只接受 V2 目录模型（当前为 gpt-5.6-sol 与 gpt-5.6-terra），旧版（V1）无 V2 限制。",
-      "codexFollowNative": "跟随服务端默认",
-      "saveFailed": "保存 Subagent 设置失败",
-      "guardrails": {
-        "title": "Codex Subagent 护栏",
-        "enableHint": "允许 Codex 在执行任务时创建一次性 Subagent。关闭后对旧版（V1）和 Sol / Terra（V2）都生效。",
-        "enableAria": "允许 Codex 使用 Subagent",
-        "cindyPolicyLabel": "使用 Beatrice 自定义 Subagent 策略",
-        "cindyPolicyHint": "开启后，Beatrice 会注入策略，引导 Codex 在探索型任务中主动使用 Subagent。对于本身已擅长规划和委派的模型，额外引导可能适得其反；关闭后不再注入，改用 Codex 的原生默认行为。",
-        "cindyPolicyAria": "使用 Beatrice 自定义 Subagent 策略",
-        "concurrencyLabel": "Subagent 并发上限",
-        "concurrencyHint": "同时运行的 Subagent 数量上限。每个 Subagent 都会消耗模型配额，调低更省；Ultra 档位下并发达到 8 时 Codex 会发出用量警告。",
-        "concurrencyFollowDefault": "跟随 Codex 默认（旧版 V1 为 6，Sol / Terra 为 3）",
-        "concurrencyAria": "调整 Codex Subagent 并发上限",
-        "concurrencyCustomAria": "自定义 Codex Subagent 并发上限",
-        "nestedLabel": "允许 Subagent 再创建 Subagent",
-        "nestedHint": "仅旧版 Codex Multi-Agent（V1）生效，Sol / Terra（V2）会忽略此设置。",
-        "nestedAria": "允许 Subagent 再创建 Subagent",
-        "localOnlyHint": "以上护栏仅对本机运行的 Codex 生效，SSH 远程连接的 Codex 不受影响。"
-,
-        "awbHint": "以上护栏下发给 Beatrice Server 上运行的 Codex。Codex Subagent 模型本身跟随服务端原生默认。"
+      "hintAwb": "可选模型来自 Beatrice Server 目录。留空表示使用 Agent 原本的默认设置。Claude Code 的修改从新建的会话开始生效；Codex 智能调配会在 Codex 空闲后应用。",
+      "smartRouting": {
+        "label": "Codex 智能调配",
+        "nativeHint": "关闭时完全使用 Codex 原生的 Sol / Terra 分配方式。",
+        "enabledHint": "开启后，Codex 可按任务选用更多已连接模型；卡片显示实际执行模型。",
+        "aria": "启用 Codex 智能调配",
+        "saved": "设置已保存",
+        "saveFailed": "保存 Subagent 设置失败"
       },
+      "saveFailed": "保存 Subagent 设置失败",
       "toast": {
         "saved": "Subagent 设置已保存",
         "deferredSuffix": " — 运行中的 Codex 任务将在当前执行结束后应用"
