@@ -389,6 +389,11 @@ def allowed_model_ids(operator: Any, engine: str = DEFAULT_ENGINE) -> set[str] |
 
     按引擎取：网关模式下两个引擎共享同一份 id 清单，只绑裸 id 等于「勾一个就对
     两个引擎同时放行」，想只给一边做不到。
+
+    效力边界：本函数只用在 `list_models` 里过滤「看得见哪些模型」——**建会话 / 发送 /
+    spawn 都不校验分组**（执行节点全仓不读 `model_group_id`）。所以「移出分组」的实际
+    效果是「从选择器消失」，不是「发不出去」；客户端会把本地存过的失效模型选择就地
+    降级来消除这个差。范围与理由见 docs/adr/0015-模型分组的效力边界与客户端降级.md。
     """
     from awb_common.admin import platform_settings as ps
 
