@@ -1,4 +1,4 @@
-import { Folder, FolderPlus, MessageCircle } from 'lucide-react';
+import { Cloud, Folder, FolderPlus, MessageCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
@@ -52,7 +52,11 @@ export function SessionProjectMoveSubmenu({
                   'data-[disabled]:opacity-50 data-[disabled]:pointer-events-none',
                 )}
               >
-                <Folder size={16} className="mr-2 shrink-0 text-[var(--folder-item-icon)]" />
+                {project.sshProject ? (
+                  <Cloud size={16} className="mr-2 shrink-0 text-[var(--folder-item-icon)]" />
+                ) : (
+                  <Folder size={16} className="mr-2 shrink-0 text-[var(--folder-item-icon)]" />
+                )}
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{project.name}</span>
                   {project.description && (

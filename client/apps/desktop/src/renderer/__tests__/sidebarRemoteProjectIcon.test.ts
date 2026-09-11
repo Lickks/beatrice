@@ -22,6 +22,10 @@ const folderPickerSource = readFileSync(
   resolve(rendererDir, 'components', 'new-chat', 'FolderPickerPopover.tsx'),
   'utf8',
 );
+const sessionProjectMoveSubmenuSource = readFileSync(
+  resolve(sidebarDir, 'SessionProjectMoveSubmenu.tsx'),
+  'utf8',
+);
 
 describe('project kind icons', () => {
   it('wraps the SSH project name and icon with the ZCode connection tooltip', () => {
@@ -53,6 +57,12 @@ describe('project kind icons', () => {
 
   it('marks SSH rows in the project picker with the cloud icon', () => {
     expect(folderPickerSource).toMatch(/\{project\.sshProject \? \(\s*<Cloud/);
+  });
+
+  it('marks SSH rows in the move-to-project submenu with the cloud icon', () => {
+    // 子菜单与项目选择器共用同一份 option(useProjectPickerOptions 已打 sshProject),
+    // 只画文件夹会把 ssh:// 项目说成 AWB/本机项目。
+    expect(sessionProjectMoveSubmenuSource).toMatch(/\{project\.sshProject \? \(\s*<Cloud/);
   });
 
   it('renders a disconnected device-link state through the shared remote icon', () => {
