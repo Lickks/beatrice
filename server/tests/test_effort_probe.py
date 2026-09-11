@@ -1,4 +1,4 @@
-"""档位探测模块单测：上游自报解析、逐档扫判定、协议分派。
+"""档位探测模块单测：上游自报解析、逐档扫判定、协议分派、原生通道哑时的 chat 兜底。
 
 不真打网络：``_request`` 被替换成脚本化的假响应，逐模型断言判定结果。
 """
@@ -66,6 +66,7 @@ def test_self_report_parsed_from_error_text(monkeypatch) -> None:
     assert out["ok"] is True
     assert out["method"] == "self_report"
     assert out["confidence"] == "high"
+    assert out["native_effort_effective"] is True
     # Codex 可选集含 minimal，但不含 none（none 是关闭档，不进可选项）
     assert out["efforts"] == ["minimal", "low", "medium", "high", "xhigh", "max"]
     assert out["default_effort"] == "high"
@@ -91,10 +92,10 @@ def test_self_report_filters_to_engine_set(monkeypatch) -> None:
 
 
 def test_deepseek_style_no_list_falls_back_to_sweep(monkeypatch) -> None:
-    """只回「value invalid」不给列表 → 退回逐档实测。"""
+    """只回「value invalid」不给列表 → 退回原生通道逐档实测。"""
 
     def handler(url, payload):
-        effort = (payload.get("reasoning") or {}).get("effort") or payload.get("output_config", {}).get("effort")
+        effort = (payload.get("reasoning") or {}).get("effort")
         if effort == "__awb_probe__":
             return (400, {"error": {"message": "value `zzz` is invalid"}}, "")
         # max / ultra 上游明确拒绝；minimal 等同关闭（rt=0）；其余有思考产出。
@@ -107,25 +108,98 @@ def test_deepseek_style_no_list_falls_back_to_sweep(monkeypatch) -> None:
     out = ep.probe_model_efforts("deepseek-v4-flash", engine="codex")
     assert out["ok"] is True
     assert out["method"] == "sweep"
-    assert out["confidence"] == "medium"
+    # 有档被上游明确拒绝 → 逐档校验成立，高置信。
+    assert out["confidence"] == "high"
+    assert out["native_effort_effective"] is True
     # max 被上游 400 拒 → 不在可选集；minimal 被接受（rt=0，等同关闭思考）→ 仍是合法最低档。
     assert out["efforts"] == ["minimal", "low", "medium", "high", "xhigh"]
 
 
-def test_sweep_flat_output_flagged_low_confidence(monkeypatch) -> None:
-    """所有档产出相同 → 参数可能被忽略，标低置信、不宣称有梯度。"""
+def test_sweep_all_accepted_is_medium_not_low(monkeypatch) -> None:
+    """所有档都被接受且无梯度 → 档位仍是「上游接受的那些」，标 medium，不再谎报「没有档位」。"""
 
     def handler(url, payload):
-        effort = (payload.get("reasoning") or {}).get("effort") or payload.get("output_config", {}).get("effort")
-        if effort == "__awb_probe__":
-            return (200, {"object": "response", "status": "completed", "usage": {}}, "")
-        return (200, {"object": "response", "status": "completed", "usage": {"output_tokens_details": {"reasoning_tokens": 100}}}, "")
+        if "chat" in url:
+            return (200, {"choices": [{"message": {"content": "ok"}}], "usage": {}}, "")
+        return (200, {"status": "completed", "usage": {"output_tokens_details": {"reasoning_tokens": 100}}}, "")
 
     _patch_requests(monkeypatch, handler)
     out = ep.probe_model_efforts("grok-x", engine="codex")
     assert out["ok"] is True
-    assert out["confidence"] == "low"
-    assert "may be ignored" in out["detail"]
+    assert out["confidence"] == "medium"
+    assert out["efforts"] == ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+
+
+# ── 原生通道哑时的 chat 兜底 ──────────────────────────────────────────────────
+
+
+def test_claude_mute_native_falls_back_to_chat_self_report(monkeypatch) -> None:
+    """lab 网关实测场景：/v1/messages 对 effort 静默 200 → 档位改从 chat 取，并标注通道不生效。"""
+
+    def handler(url, payload):
+        if "chat" in url:
+            return (
+                400,
+                {
+                    "error": {
+                        "message": "Invalid value: '__awb_probe__'. Supported values are: 'low', 'medium', 'high', 'xhigh', and 'max'."
+                    }
+                },
+                "",
+            )
+        # 原生 messages 通道：对非法 effort 照单全收。
+        return (200, {"content": [{"type": "text", "text": "ok"}]}, "")
+
+    calls = _patch_requests(monkeypatch, handler)
+    out = ep.probe_model_efforts("gpt-5.6-terra", engine="claude")
+    assert out["ok"] is True
+    assert out["method"] == "chat_self_report"
+    assert out["protocol"] == "chat"
+    assert out["native_protocol"] == "messages"
+    assert out["native_effort_effective"] is False
+    assert out["efforts"] == ["low", "medium", "high", "xhigh", "max"]
+    assert "不校验 effort" in out["channel_note"]
+    # 原生 messages 先被问了一次，再走 chat。
+    assert calls[0]["url"].endswith("/v1/messages")
+    assert any(c["url"].endswith("/v1/chat/completions") for c in calls)
+
+
+def test_sweep_transient_5xx_not_counted_as_rejected(monkeypatch) -> None:
+    """网关 503 是「这次没答上来」，不是「该档不支持」——不能据此把档从集合里删掉。"""
+
+    def handler(url, payload):
+        effort = (payload.get("reasoning") or {}).get("effort")
+        if effort == "__awb_probe__":
+            return (400, {"error": {"message": "Supported values are: 'low', 'high'."}}, "")
+        # high 这一档网关过载（503），不该被当成被上游拒绝。
+        if effort == "high":
+            return (503, {"error": {"message": "no available channel"}}, "")
+        return (200, {"status": "completed", "usage": {"output_tokens_details": {"reasoning_tokens": 40}}}, "")
+
+    _patch_requests(monkeypatch, handler)
+    out = ep.probe_model_efforts("m1", engine="codex")
+    # 自报已给集合，不会走到 sweep；直接验 sweep 路径。
+    out = ep._sweep("m1", "codex", 0.0, lambda lvl: handler("x", {"reasoning": {"effort": lvl}}), protocol="responses")
+    assert out["ok"] is True
+    assert "high" in out["efforts"]
+    assert out["confidence"] == "medium"  # 没有确定性拒绝证据，不吹成 high
+
+
+def test_native_mute_chat_unavailable_marks_channel(monkeypatch) -> None:
+    """原生通道哑、chat 也不可用时，仍回原生扫描结果，但如实标注「通道不识别 effort」。"""
+
+    def handler(url, payload):
+        if "chat" in url:
+            return (503, {"error": {"message": "no available channel"}}, "")
+        return (200, {"content": [{"type": "text", "text": "ok"}]}, "")
+
+    _patch_requests(monkeypatch, handler)
+    out = ep.probe_model_efforts("opus", engine="claude")
+    assert out["ok"] is True
+    assert out["protocol"] == "messages"
+    assert out["native_effort_effective"] is False
+    assert "无法核实" in out["channel_note"]
+    assert out["efforts"] == ["low", "medium", "high", "xhigh", "max"]
 
 
 def test_no_gateway_returns_error(monkeypatch) -> None:

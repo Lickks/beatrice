@@ -606,10 +606,17 @@ def _effort_source(
         return {"source": "reported"}
     probe = _probe_efforts(model_id, engine)
     if probe and probe.get("efforts"):
+        # 档位集合与「引擎原生通道认不认 effort」是两件事，分开带到管理端：
+        # ``native_effort_effective`` 为 False 时，档位是真的，但该引擎经这条网关发送时
+        # effort 可能不生效（实测 lab 网关 /v1/messages 就是这种），要单独提醒。
         return {
             "source": "probe",
             "confidence": probe.get("confidence"),
             "method": probe.get("method"),
+            "protocol": probe.get("protocol"),
+            "native_protocol": probe.get("native_protocol"),
+            "native_effort_effective": probe.get("native_effort_effective"),
+            "channel_note": probe.get("channel_note"),
             "probed_at": probe.get("probed_at"),
             "detail": probe.get("detail"),
         }

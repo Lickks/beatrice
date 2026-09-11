@@ -367,6 +367,15 @@ export type EffortSource = {
   source: "probe" | "reported" | "bundled" | "heuristic";
   confidence?: string | null;
   method?: string | null;
+  //: 档位是从哪条通道测出来的（chat=校验兜底通道；messages/responses=引擎原生通道）。
+  protocol?: string | null;
+  //: 该引擎原生通道（Claude→messages、Codex→responses）。
+  native_protocol?: string | null;
+  //: 引擎原生通道认不认 effort。false 时档位仍是真的，但该引擎经这条网关发送时
+  //: effort 可能不生效（实测 lab 网关 Anthropic 端点即如此）。
+  native_effort_effective?: boolean | null;
+  //: 通道效力的一句话人话说明（原生通道不生效时给）。
+  channel_note?: string | null;
   probed_at?: number | null;
   detail?: string | null;
 };
@@ -595,6 +604,9 @@ export type EffortProbeResult = {
       method?: string | null;
       confidence?: string | null;
       protocol?: string | null;
+      native_protocol?: string | null;
+      native_effort_effective?: boolean | null;
+      channel_note?: string | null;
       detail?: string | null;
       probed_at?: number | null;
     }
