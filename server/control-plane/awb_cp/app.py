@@ -626,6 +626,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         out["codex_catalog_meta"] = refreshed["catalog_meta"]
         return out
 
+    def _engine_auth_mode(engine: str) -> str:
+        """某引擎当前的认证模式（gateway / claude_subscription）。
+
+        Claude 的模式在 ``auth_mode``，Codex 的在 ``codex_auth_mode``（ADR-0012 修订：
+        认证模式按引擎各存一份）。读不到按 gateway 处理，与既有缺省一致。
+        """
+        values = service.runtime_config()["settings"]
+        if engine == ENGINE_CODEX:
+            return str(values.get("codex_auth_mode") or values.get("auth_mode") or "gateway")
+        return str(values.get("auth_mode") or "gateway")
+
     def _global_effort_probe(params: dict[str, Any]) -> dict[str, Any]:
         """在一台执行节点上探档位，把结果并进 runtime.config 再推给所有节点。
 
@@ -635,6 +646,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
         if engine not in VALID_ENGINES:
             raise ControlPlaneError(f"unknown engine: {engine}")
+        # 订阅模式的档位权威数据是官方目录，探测打的是网关、会拿错的答案盖掉它；
+        # 在控制面就挡掉，省得白跑一趟节点。
+        if _engine_auth_mode(engine) == "claude_subscription":
+            raise ControlPlaneError(
+                f"{engine} is in subscription mode: reasoning effort comes from the official "
+                "catalog, not gateway probing"
+            )
         raw_models = params.get("models")
         payload: dict[str, Any] = {"engine": engine}
         if isinstance(raw_models, list):

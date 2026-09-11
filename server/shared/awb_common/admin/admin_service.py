@@ -1003,15 +1003,25 @@ class AdminService:
 
         落库交给控制面：控制面把结果并进 runtime.config 再推给所有节点，保证多节点
         档位一致。节点自己写一份会被下一次控制面下发覆盖，反而制造两边不一致的窗口。
+
+        **订阅模式拒绝探测**：探测打的是网关（``gateway_base`` + 网关 key），订阅模式的
+        模型跑在 ``api.anthropic.com`` 上，拿网关去探它们探的不是同一个上游；订阅模式的
+        档位权威数据是官方目录自报的 ``capabilities``，探测只会拿错的答案盖掉它。
         """
-        from awb_common.engine import ENGINE_CODEX, models as modelsmod
+        from awb_common.engine import ENGINE_CODEX, engine_auth, models as modelsmod
         from awb_common.engine import effort_probe as ep
+
+        eng = ENGINE_CODEX if engine == ENGINE_CODEX else "claude"
+        if engine_auth.get_mode(eng) == engine_auth.MODE_SUBSCRIPTION:
+            raise ValueError(
+                f"{eng} is in subscription mode: reasoning effort is authoritative from the "
+                "official catalog, not gateway probing"
+            )
 
         # 并发探几个模型；每个模型内部各档再并发（见 effort_probe.PROBE_LEVEL_WORKERS）。
         # 上限压着，别把网关打爆——实测并发过高时网关会大片超时。
         probe_model_workers = 2
 
-        eng = ENGINE_CODEX if engine == ENGINE_CODEX else "claude"
         targets = [str(m).strip() for m in (models or []) if str(m or "").strip()]
         if not targets:
             catalog = modelsmod.list_models(engine=eng)
