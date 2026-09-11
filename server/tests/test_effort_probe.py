@@ -276,6 +276,7 @@ def test_admin_service_projection_keeps_channel_fields(monkeypatch) -> None:
             "default_effort": "high",
             "method": "chat_self_report",
             "confidence": "high",
+            "probe_version": ep.PROBE_VERSION,
             "protocol": "chat",
             "native_protocol": "messages",
             "native_effort_effective": False,
@@ -293,3 +294,31 @@ def test_admin_service_projection_keeps_channel_fields(monkeypatch) -> None:
     assert entry["native_protocol"] == "messages"
     assert entry["native_effort_effective"] is False
     assert entry["channel_note"] == "messages 通道不校验 effort"
+    assert entry["probe_version"] == ep.PROBE_VERSION
+
+
+# ── 版本门禁：旧方法学的结果当没探过 ─────────────────────────────────────────
+
+
+def test_stale_probe_version_ignored_on_read() -> None:
+    """老方法学（无 probe_version / 低版本）的结果一律丢弃，回落上报 / 启发式。
+
+    探测方法学变了，旧结论就是错的；不能让它继续挂在管理端。``effort_probe`` 与
+    ``effort_probes`` 两个读口都要挡。
+    """
+    platset.set_effort_probes(
+        "claude",
+        {
+            "old-model": {"efforts": ["low", "high"], "probe_version": ep.PROBE_VERSION - 1},
+            "legacy-model": {"efforts": ["low", "high"]},  # v1：没有版本字段
+            "new-model": {
+                "efforts": ["low", "medium", "high"],
+                "probe_version": ep.PROBE_VERSION,
+            },
+        },
+        actor="test",
+    )
+    assert platset.effort_probe("old-model", engine="claude") is None
+    assert platset.effort_probe("legacy-model", engine="claude") is None
+    assert platset.effort_probe("new-model", engine="claude") is not None
+    assert set(platset.effort_probes(engine="claude")) == {"new-model"}

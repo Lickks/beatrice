@@ -1047,6 +1047,8 @@ class AdminService:
                     "default_effort": outcome.get("default_effort"),
                     "method": outcome.get("method"),
                     "confidence": outcome.get("confidence"),
+                    # 探测方法学版本：读侧据此丢弃旧版本算出来的结论。
+                    "probe_version": outcome.get("probe_version"),
                     "protocol": outcome.get("protocol"),
                     # 档位集合与「引擎原生通道认不认 effort」分开存：前者是真的档位，后者
                     # 是「该引擎经这条网关发送时 effort 会不会生效」。管理端两者都要展示。

@@ -553,8 +553,24 @@ def model_overrides(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _current_probe_version() -> int:
+    """当前探测方法学版本。懒导入避免 models↔effort_probe 的循环。"""
+    from awb_common.engine.effort_probe import PROBE_VERSION
+
+    return PROBE_VERSION
+
+
+def _probe_entry_current(entry: Any, current: int) -> bool:
+    """这条探测结果是不是当前方法学版本算出来的。
+
+    方法学变了（例如 v2 起区分「档位集合」与「原生通道认不认 effort」），旧版本算出的
+    结论就是错的，按「没探过」处理回落上报 / 启发式，不能让它继续挂在管理端。
+    """
+    return isinstance(entry, dict) and entry.get("probe_version") == current
+
+
 def effort_probe(model_id: str, *, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
-    """某引擎下这个模型的档位探测结果（``None`` = 还没探过）。
+    """某引擎下这个模型的档位探测结果（``None`` = 还没探过 / 旧版本结果）。
 
     探测是上游实测，属于「拿请求问出来的事实」，优先级高于网关上报和启发式。控制面
     探测后经 runtime.config 下发到节点，节点只读。
@@ -567,11 +583,13 @@ def effort_probe(model_id: str, *, engine: str = DEFAULT_ENGINE) -> dict[str, An
     if not isinstance(scoped, dict):
         return None
     entry = scoped.get(str(model_id or "").strip())
-    return dict(entry) if isinstance(entry, dict) else None
+    if not _probe_entry_current(entry, _current_probe_version()):
+        return None
+    return dict(entry)
 
 
 def effort_probes(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
-    """某引擎下全部探测结果：``{model_id: {...}}``。"""
+    """某引擎下全部探测结果：``{model_id: {...}}``（只含当前方法学版本）。"""
     eng = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
     raw = _unwrap(_read(KEY_EFFORT_PROBES))
     if not isinstance(raw, dict):
@@ -579,10 +597,11 @@ def effort_probes(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
     scoped = raw.get(eng)
     if not isinstance(scoped, dict):
         return {}
+    current = _current_probe_version()
     return {
         str(mid): dict(val)
         for mid, val in scoped.items()
-        if isinstance(val, dict)
+        if _probe_entry_current(val, current)
     }
 
 
