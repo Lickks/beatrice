@@ -30,21 +30,27 @@ import socket
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.engine.models import effort_ids_for_engine
 from awb_common.admin import platform_settings as platset
 
-#: 探测超时。给足预算的正常模型实测 1-4 秒返回；推理重的档位（xhigh/max）可能更久。
-PROBE_TIMEOUT_SEC = 30.0
-#: 逐档实测的输出预算。太小（曾用 16）会让推理模型把预算全烧在思考上、一个字不吐，
-#: 误判成「该档不生效」；给足才能靠 reasoning_tokens 稳定区分。
-SWEEP_MAX_OUTPUT_TOKENS = 512
+#: 单次请求超时。**必须小**：实测网关上的推理模型在给足 max_tokens 时会一直想到超时
+#: （512 token 的题实测 15s+ 不返回），而小预算（64）稳定 2s 内出字。探测是「问一句
+#: 能不能发出去」，不是要它把题做完，所以预算小、超时短。
+PROBE_TIMEOUT_SEC = 12.0
+#: 逐档实测的输出预算。**必须小**：给大预算会让推理模型把时间全烧在思考上、迟迟不返回，
+#: 整个探测被拖到分钟级。64 token 足够看出「这档被不被接受」与有没有思考产出。
+SWEEP_MAX_OUTPUT_TOKENS = 64
+#: 同一模型的各档并发数。逐档串行在慢上游上会把单模型拖到分钟级（曾实测 111s/模型），
+#: 而档位之间互不依赖，并发发即可。
+PROBE_LEVEL_WORKERS = 6
 MAX_RESPONSE_BYTES = 1_048_576
 
-#: 探测用的题：需要真实推理才分得出档位差异，且答案短、确定性高。
-_PROBE_PROMPT = "How many trailing zeros does 100 factorial have? Reason step by step, then answer."
+#: 探测用的题：短、确定性高，只用来判断「这档能不能发出去、有没有思考」。
+_PROBE_PROMPT = "What is 17*23? Answer with just the number."
 
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,;\"']+"),
@@ -274,16 +280,24 @@ def _sweep(
     那是真实的「最低档」，不是不存在。客户端滑杆要能选到它。
     """
     levels = list(effort_ids_for_engine(engine))
-    observed: dict[str, int | None] = {}
-    for level in levels:
-        status, payload, raw = send(level)
+
+    def probe_one(level: str) -> tuple[str, int | None]:
+        # 网关偶尔抖动（实测同一请求 2s→11.5s→超时）：网络类失败重试一次，
+        # 提高拿到结论的概率；上游明确 4xx 不重试（那是确定性答复）。
+        for attempt in range(2):
+            status, payload, raw = send(level)
+            if status is not None:
+                break
         if status is None:
-            observed[level] = None  # 网络异常，这一档探不出结论
-            continue
+            return level, None  # 网络异常，这一档探不出结论
         if status >= 400:
-            observed[level] = -1  # 上游明确拒绝该档
-            continue
-        observed[level] = _reasoning_signal(payload, engine=engine)
+            return level, -1  # 上游明确拒绝该档
+        return level, _reasoning_signal(payload, engine=engine)
+
+    # 档位之间互不依赖，并发发；串行在慢上游上会把单模型拖到分钟级。
+    workers = min(PROBE_LEVEL_WORKERS, len(levels)) or 1
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        observed = dict(pool.map(probe_one, levels))
 
     known = {lvl: v for lvl, v in observed.items() if v is not None}
     if not known:

@@ -320,6 +320,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     #: 用默认的 10 秒会把「查询没出错、只是慢」判成节点不可用，管理端显示成一台
     #: 离线节点——排查方向直接被带偏。
     AGGREGATE_TIMEOUT = 45.0
+    #: 档位探测要逐模型逐档真打上游，远慢于普通模型操作；给足时间等节点跑完。
+    EFFORT_PROBE_TIMEOUT = 300.0
 
     def _node_admin_call(
         node_id: str,
@@ -599,7 +601,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         if probes.pop(engine, None) is not None:
             service.update_runtime_settings({"effort_probes": probes})
 
-    def _global_model_call(method: str, params: dict[str, Any]) -> Any:
+    def _global_model_call(method: str, params: dict[str, Any], *, timeout: float = 10) -> Any:
         failures: list[str] = []
         nodes = _runtime_applied_model_nodes()
         if not nodes:
@@ -608,7 +610,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
         for node in nodes:
             try:
-                return _node_admin_call(node["id"], method, params)
+                return _node_admin_call(node["id"], method, params, timeout=timeout)
             except ControlPlaneError as error:
                 failures.append(f"{node['id']}: {error}")
         raise ControlPlaneError("no execution node accepted model operation: " + "; ".join(failures))
@@ -637,7 +639,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         payload: dict[str, Any] = {"engine": engine}
         if isinstance(raw_models, list):
             payload["models"] = [str(m) for m in raw_models if str(m or "").strip()]
-        result = _global_model_call("effort_probe", payload)
+        # 探测要真打上游，比普通模型操作慢得多（逐模型逐档发请求）；给足超时，
+        # 别让节点侧的探测还在跑、控制面这边先 10s 掐线。
+        result = _global_model_call("effort_probe", payload, timeout=EFFORT_PROBE_TIMEOUT)
         results = result.get("results") if isinstance(result, dict) else None
         if isinstance(results, dict) and results:
             current = service.runtime_config()["settings"]

@@ -1007,6 +1007,10 @@ class AdminService:
         from awb_common.engine import ENGINE_CODEX, models as modelsmod
         from awb_common.engine import effort_probe as ep
 
+        # 并发探几个模型；每个模型内部各档再并发（见 effort_probe.PROBE_LEVEL_WORKERS）。
+        # 上限压着，别把网关打爆——实测并发过高时网关会大片超时。
+        probe_model_workers = 2
+
         eng = ENGINE_CODEX if engine == ENGINE_CODEX else "claude"
         targets = [str(m).strip() for m in (models or []) if str(m or "").strip()]
         if not targets:
@@ -1015,9 +1019,19 @@ class AdminService:
             targets = [mid for mid in targets if mid]
         results: dict[str, dict[str, Any]] = {}
         failures: list[dict[str, Any]] = []
-        for mid in targets:
-            outcome = ep.probe_model_efforts(mid, engine=eng)
-            if outcome.get("ok"):
+
+        def run_one(mid: str) -> dict[str, Any]:
+            return ep.probe_model_efforts(mid, engine=eng)
+
+        # 模型之间同样并发：慢上游上串行探十几个模型会超过控制面 RPC 的超时。
+        from concurrent.futures import ThreadPoolExecutor
+
+        workers = min(probe_model_workers, len(targets)) or 1
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outcomes = list(pool.map(run_one, targets))
+        for outcome in outcomes:
+            mid = str(outcome.get("model_id") or "").strip()
+            if outcome.get("ok") and mid:
                 results[mid] = {
                     "efforts": outcome.get("efforts") or [],
                     "default_effort": outcome.get("default_effort"),
