@@ -8,6 +8,7 @@ import time
 import pytest
 
 from awb_common.engine import engine_auth
+from awb_common.engine import effort_probe as effort_probe_mod
 from awb_common.engine import models as modelsmod
 from awb_common.admin import platform_settings as platset
 from awb_common.admin.admin_service import AdminService
@@ -548,7 +549,8 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
 
     platset.set_effort_probes(
         "claude",
-        {"gw-flash": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high"}},
+        {"gw-flash": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high",
+                      "probe_version": effort_probe_mod.PROBE_VERSION}},
         actor="test",
     )
     catalog = modelsmod.list_models()

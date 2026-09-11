@@ -59,6 +59,11 @@ SWEEP_MAX_OUTPUT_TOKENS = 64
 PROBE_LEVEL_WORKERS = 6
 MAX_RESPONSE_BYTES = 1_048_576
 
+#: 探测结果的格式版本。**探测方法学变了就+1**：结果按版本读，旧版本条目一律当没探过
+#: （回落上报 / 启发式），否则旧方法学算出来的错结论会一直挂在管理端。v2 起区分
+#: 「档位集合」与「引擎原生通道认不认 effort」两件事。
+PROBE_VERSION = 2
+
 #: 探测用的题：短、确定性高，只用来判断「这档能不能发出去、有没有思考」。
 _PROBE_PROMPT = "What is 17*23? Answer with just the number."
 
@@ -512,6 +517,7 @@ def _result(
         "model_id": model_id,
         "engine": engine,
         "ok": ok,
+        "probe_version": PROBE_VERSION,
         "protocol": protocol,
         "method": method,
         "confidence": confidence,
