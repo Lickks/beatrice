@@ -23,12 +23,23 @@ export interface RawSection {
   items: RawItem[];
 }
 
-/** Topic-format (v2) block: one user-facing theme with a short narrative. */
+/** Categorized-list groups, rendered as three heading sections. */
+export const TOPIC_CATEGORIES = ['feature', 'improvement', 'fix'] as const;
+export type TopicCategory = (typeof TOPIC_CATEGORIES)[number];
+
+export function isTopicCategory(value: unknown): value is TopicCategory {
+  return typeof value === 'string' && (TOPIC_CATEGORIES as readonly string[]).includes(value);
+}
+
+/** Topic-format (v2) block: one user-facing theme. */
 export interface RawTopic {
   id?: string;
   emoji?: string;
   title: string;
-  text: string;
+  /** Optional body. Categorized-list topics carry the whole message in the title. */
+  text?: string;
+  /** Which of the three groups this entry belongs to. Absent ⇒ legacy flat list. */
+  category?: TopicCategory;
   contributors?: string[];
 }
 
@@ -57,6 +68,7 @@ export interface RawReleaseNotes {
 interface TopicLike {
   title?: unknown;
   text?: unknown;
+  category?: unknown;
 }
 
 interface SectionLike {
@@ -70,16 +82,16 @@ interface AuthorGroupLike {
 }
 
 /**
- * A topic renders iff both title and text are non-blank strings. Blank
- * strings would produce an empty block, so they count as malformed.
+ * A topic renders iff it has a non-blank title. The body is optional — a
+ * categorized-list entry is just the title line. A present but unknown category
+ * is malformed: rendering it would silently drop the entry from every group.
  */
 export function isRenderableTopic(topic: TopicLike | null | undefined): boolean {
-  return (
-    typeof topic?.title === 'string' &&
-    topic.title.trim() !== '' &&
-    typeof topic?.text === 'string' &&
-    topic.text.trim() !== ''
-  );
+  if (typeof topic?.title !== 'string' || topic.title.trim() === '') return false;
+  if (topic.text !== undefined && topic.text !== null && typeof topic.text !== 'string') {
+    return false;
+  }
+  return topic.category === undefined || topic.category === null || isTopicCategory(topic.category);
 }
 
 /**

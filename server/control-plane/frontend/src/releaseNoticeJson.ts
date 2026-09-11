@@ -1,13 +1,18 @@
 export const RELEASE_NOTICE_SCHEMA_VERSION = 1 as const;
 export const RELEASE_NOTICE_LOCALES = ["zh-CN", "en"] as const;
+export const RELEASE_NOTICE_CATEGORIES = ["feature", "improvement", "fix"] as const;
 
 export type ReleaseNoticeLocale = (typeof RELEASE_NOTICE_LOCALES)[number];
+export type ReleaseNoticeCategory = (typeof RELEASE_NOTICE_CATEGORIES)[number];
 
 export type ReleaseNoticeTopic = {
   id?: string;
   emoji?: string;
   title: string;
-  text: string;
+  /** Optional. Categorized-list entries are a single title line. */
+  text?: string;
+  /** Which group this entry renders under. Absent ⇒ legacy flat list. */
+  category?: ReleaseNoticeCategory;
   contributors?: string[];
 };
 
@@ -23,7 +28,15 @@ export type ReleaseNoticeDocument = {
 
 const ALLOWED_ROOT_KEYS = new Set(["schemaVersion", "contentByLocale"]);
 const ALLOWED_CONTENT_KEYS = new Set(["intro", "topics"]);
-const ALLOWED_TOPIC_KEYS = new Set(["id", "emoji", "title", "text", "contributors"]);
+const ALLOWED_TOPIC_KEYS = new Set(["id", "emoji", "title", "text", "category", "contributors"]);
+
+function parseCategory(value: unknown, path: string): ReleaseNoticeCategory | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !(RELEASE_NOTICE_CATEGORIES as readonly string[]).includes(value)) {
+    throw new Error(`${path}.category 只能是 ${RELEASE_NOTICE_CATEGORIES.join(" / ")}`);
+  }
+  return value as ReleaseNoticeCategory;
+}
 
 function objectAt(value: unknown, path: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -65,7 +78,8 @@ function parseTopic(value: unknown, path: string): ReleaseNoticeTopic {
     id: optionalString(topic.id, `${path}.id`),
     emoji: optionalString(topic.emoji, `${path}.emoji`),
     title: requiredString(topic.title, `${path}.title`),
-    text: requiredString(topic.text, `${path}.text`),
+    text: optionalString(topic.text, `${path}.text`),
+    category: parseCategory(topic.category, path),
     contributors: parsedContributors.length ? [...new Set(parsedContributors)] : undefined,
   };
 }
@@ -123,38 +137,44 @@ export function releaseNoticeTemplate(): ReleaseNoticeDocument {
     schemaVersion: RELEASE_NOTICE_SCHEMA_VERSION,
     contentByLocale: {
       "zh-CN": {
-        intro: "本次更新让项目导入更顺手、更新公告更好读。",
+        intro: "本次更新带来项目文件夹导入，并优化了公告阅读体验。",
         topics: [
           {
             id: "workspace-import",
-            emoji: "🚀",
-            title: "项目导入更顺手",
-            text: "现在可以直接把本地项目文件夹导入到工作区，导入后就能浏览和编辑文件。",
+            title: "支持把本地项目文件夹导入到工作区",
+            category: "feature",
             contributors: ["Marcus"],
           },
           {
-            id: "bug-fixes",
-            emoji: "🔧",
-            title: "问题修复",
-            text: "修复了查看更新公告偶尔失败的问题，升级后可以正常看到更新内容。",
+            id: "notice-readability",
+            title: "更新公告按新功能、改进、问题修复分组展示",
+            category: "improvement",
+          },
+          {
+            id: "notice-load",
+            title: "修复查看更新公告偶尔失败的问题",
+            category: "fix",
           },
         ],
       },
       en: {
-        intro: "This update makes project imports smoother and release notes easier to read.",
+        intro: "This release brings folder import into the workspace, plus a more readable release notice.",
         topics: [
           {
             id: "workspace-import",
-            emoji: "🚀",
-            title: "Import projects more easily",
-            text: "Local project folders can be imported straight into your workspace and browsed right away.",
+            title: "Import a local project folder into your workspace",
+            category: "feature",
             contributors: ["Marcus"],
           },
           {
-            id: "bug-fixes",
-            emoji: "🔧",
-            title: "Bug fixes",
-            text: "Fixed an issue that could prevent release notes from loading after an update.",
+            id: "notice-readability",
+            title: "Release notes are grouped into features, improvements, and fixes",
+            category: "improvement",
+          },
+          {
+            id: "notice-load",
+            title: "Fixed release notes that occasionally failed to load",
+            category: "fix",
           },
         ],
       },
