@@ -1,13 +1,6 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import {
-  Flame,
-  Flower,
-  ChevronDown,
-  CircleArrowUp,
-  CircleCheck,
-  CirclePlus,
-} from 'lucide-react';
+import { Flame, Zap, Wrench, Flower, ChevronDown, Sparkles } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -108,12 +101,7 @@ function VersionBadge({ label, clickable = false, icon = true }: VersionBadgePro
   );
 }
 
-// Legacy author-grouped sections reuse the same icon language as the
-// categorized layout so the whole dialog stays visually coherent.
-const SECTION_ICONS = { feature: CirclePlus, fix: CircleCheck } as const;
-
-/** Uniform stroke for heading glyphs; lucide's default 2 reads heavy at 14px. */
-const CATEGORY_ICON_STROKE = 1.75;
+const SECTION_ICONS = { zap: Zap, wrench: Wrench } as const;
 
 function groupItemsByAuthor(
   items: ReleaseNoteItem[],
@@ -149,12 +137,12 @@ function SectionList({ sections }: { sections: ReleaseNoteSection[] }) {
   // verbatim.
   const labelFor = (title: string) => {
     if (title === 'Bug Fixes') {
-      return { text: t('update.notice.bugFixes'), Icon: SECTION_ICONS.fix };
+      return { text: t('update.notice.bugFixes'), Icon: SECTION_ICONS.wrench };
     }
     if (title === 'New Features') {
-      return { text: t('update.notice.newFeatures'), Icon: SECTION_ICONS.feature };
+      return { text: t('update.notice.newFeatures'), Icon: SECTION_ICONS.zap };
     }
-    return { text: title, Icon: SECTION_ICONS.feature };
+    return { text: title, Icon: SECTION_ICONS.zap };
   };
   const filled = sections.filter((s) => s.items.length > 0);
   return (
@@ -165,10 +153,7 @@ function SectionList({ sections }: { sections: ReleaseNoteSection[] }) {
         return (
           <div key={`${i}-${section.title}`} className={cn(CONTENT_COLUMN, 'pt-4 pb-1')}>
             <div className="mb-2.5 flex items-center gap-1.5">
-              <Icon
-                className="h-3.5 w-3.5 shrink-0 text-[var(--cmd-palette-item-meta)]"
-                strokeWidth={CATEGORY_ICON_STROKE}
-              />
+              <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--cmd-palette-item-meta)]" />
               <span className="text-13 font-medium text-[var(--cmd-palette-item-meta)]">
                 {text}
               </span>
@@ -258,19 +243,13 @@ function ThanksLine({ contributors }: { contributors: string[] }) {
 //                  bugfix-only release shows a single section.
 // ---------------------------------------------------------------------------
 
-/**
- * Categorized heading icons: one stroke-based glyph per group so the three
- * sections read as one system — a thin circle enclosing plus / up-arrow /
- * check. Deliberately geometric rather than pictorial (no lightning bolt or
- * spanner), which is what made the earlier set look like enlarged emoji.
- */
 const CATEGORY_HEADING: Record<
   TopicCategory,
-  { key: string; Icon: typeof CirclePlus }
+  { key: string; Icon: typeof Zap }
 > = {
-  feature: { key: 'update.notice.newFeatures', Icon: CirclePlus },
-  improvement: { key: 'update.notice.improvements', Icon: CircleArrowUp },
-  fix: { key: 'update.notice.bugFixes', Icon: CircleCheck },
+  feature: { key: 'update.notice.newFeatures', Icon: Zap },
+  improvement: { key: 'update.notice.improvements', Icon: Sparkles },
+  fix: { key: 'update.notice.bugFixes', Icon: Wrench },
 };
 
 function IntroParagraph({ intro }: { intro: string }) {
@@ -348,11 +327,8 @@ function TopicList({
         const { key, Icon } = CATEGORY_HEADING[category];
         return (
           <div key={category} className={cn(CONTENT_COLUMN, 'pt-5 pb-1')}>
-            <div className="mb-1.5 flex items-center gap-2">
-              <Icon
-                className="h-4 w-4 shrink-0 text-[var(--cmd-palette-item-meta)]"
-                strokeWidth={CATEGORY_ICON_STROKE}
-              />
+            <div className="mb-1 flex items-center gap-1.5">
+              <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--cmd-palette-item-meta)]" />
               <span className="text-14 font-semibold text-[var(--msg-assistant-text)]">
                 {t(key)}
               </span>
