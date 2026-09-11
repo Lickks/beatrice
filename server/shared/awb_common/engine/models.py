@@ -627,6 +627,42 @@ def _effort_source(
     return {"source": "heuristic"}
 
 
+def apply_effort_probe_overlay(catalog: Any, engine: str = DEFAULT_ENGINE) -> Any:
+    """把「控制面当前持有的档位探测结果」覆盖到一份目录快照上。
+
+    目录快照是**执行节点**构建的（它读自己那份 platform_settings）。节点要等下一次心跳
+    才领到新探测结果（实测约 25s），所以控制面在探测后立刻取目录会拿到探测前的旧值；
+    更糟的是那次「刷新成功」会把旧目录按 300s TTL 缓存，期间不再重试，管理端就长期显示
+    「未探测」。控制面才是探测结果的事实源，所以展示时用它覆盖，不必等节点时序。
+
+    只覆盖**非目录上报**的条目：订阅模式官方目录自带 ``capabilities.effort``（来源
+    ``reported``）是权威，不能被照网关量的探测结果盖掉。没有探测结果的条目原样保留
+    （启发式 / codex bundled / 上报）。
+    """
+    if not isinstance(catalog, dict):
+        return catalog
+    entries = catalog.get("models")
+    if not isinstance(entries, list):
+        return catalog
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        mid = str(entry.get("id") or "").strip()
+        if not mid:
+            continue
+        source = entry.get("effort_source")
+        if isinstance(source, dict) and source.get("source") == "reported":
+            continue
+        probe = _probe_efforts(mid, engine)
+        if not (probe and probe.get("efforts")):
+            continue
+        efforts = _valid_efforts(list(probe["efforts"]), engine=engine)
+        entry["efforts"] = efforts
+        entry["default_effort"] = _effective_default_effort(mid, efforts, engine=engine)
+        entry["effort_source"] = _effort_source(mid, engine=engine)
+    return catalog
+
+
 def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
     """一个网关条目 → 目录条目。``engine`` 决定读哪一份管理端覆盖。"""
     if isinstance(raw, str):
