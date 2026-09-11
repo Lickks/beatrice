@@ -255,3 +255,41 @@ def test_secret_redaction_in_detail(monkeypatch) -> None:
     )
     out = ep.probe_model_efforts("m1", engine="claude")
     assert "sk-test" not in json.dumps(out)
+
+
+# ── admin_service 结果投影 ────────────────────────────────────────────────────
+
+
+def test_admin_service_projection_keeps_channel_fields(monkeypatch) -> None:
+    """admin_service.effort_probe 的结果投影必须带上通道字段。
+
+    上一版这里按字段白名单重建 dict，漏了 native_effort_effective / channel_note，
+    管理端拿到的探测结果里通道效力永远是 None——档位是真的但「这条通道不生效」的
+    提醒整个丢了。
+    """
+
+    def fake_probe(model_id, *, engine="claude", timeout_sec=None):
+        return {
+            "model_id": model_id,
+            "ok": True,
+            "efforts": ["low", "medium", "high"],
+            "default_effort": "high",
+            "method": "chat_self_report",
+            "confidence": "high",
+            "protocol": "chat",
+            "native_protocol": "messages",
+            "native_effort_effective": False,
+            "channel_note": "messages 通道不校验 effort",
+            "detail": "upstream declared (chat)",
+            "probed_at": 123,
+        }
+
+    monkeypatch.setattr(ep, "probe_model_efforts", fake_probe)
+    from awb_common.admin.admin_service import AdminService
+
+    svc = AdminService(store=_FakeStore())
+    out = svc.effort_probe(models=["m1"], engine="claude")
+    entry = out["results"]["m1"]
+    assert entry["native_protocol"] == "messages"
+    assert entry["native_effort_effective"] is False
+    assert entry["channel_note"] == "messages 通道不校验 effort"
