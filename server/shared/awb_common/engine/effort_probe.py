@@ -3,23 +3,32 @@
 网关 ``/v1/models`` 不报能力（实测只有 id/object/created/owned_by/
 supported_endpoint_types），官方 ``/v1/models`` 虽然在订阅模式给了
 ``capabilities.effort``，但网关模式什么都没有 —— 于是管理端的「推理强度」长期是
-按模型 id 猜的（``models._heuristic_efforts``）。这个模块负责拿真实请求问上游：
+按模型 id 猜的（``models._heuristic_efforts``）。这个模块负责拿真实请求问上游。
+
+**两个问题分开问，别混成一个「置信度」**（这是上一版的教训）：
+
+1. **这个模型支持哪些档位**（档位集合）—— 问**会校验 effort 的那条通道**。优先该引擎
+   的原生协议（Claude→``/v1/messages``、Codex→``/v1/responses``）：原生自报最准。
+   但实测 lab 网关（New API）的 ``/v1/messages`` 是 Anthropic→OpenAI 的翻译壳，
+   **对 effort 全字段静默 200、也不回 thinking 块** —— 在这条通道上逐档实测永远
+   看不出任何梯度，上一版于是把「网关不认 effort」误报成「模型没有区分度」。
+   原生通道哑了就退到 ``/v1/chat/completions``：它**会**校验（非法值 400 + 自报集合）
+   且**会**给 ``reasoning_tokens`` 梯度，用它拿真实档位集合。
+2. **该引擎真正发送的那条通道认不认 effort**（通道效力）—— 单独记一个
+   ``native_effort_effective``。原生通道对非法值照单全收（200）即为不认；明细字段
+   ``channel_note`` 给管理员一句人话。档位是真的、但这条网关的 Anthropic 端点不生效，
+   两件事都要如实说，不能互相盖掉。
+
+探测手法（对每条通道各自适用）：
 
 1. **非法值自报**（每模型 1 次请求，最省）—— 发一个不存在的 effort 值，很多上游会
    回 400 并把合法集合写在错误里（``Supported values are: 'none', 'minimal', ...``）。
-   这是最高置信度的一手数据。
-2. **逐档实测**（仅对第 1 步「200 静默接受」的模型）—— 逐档发真实请求，按
-   ``reasoning_tokens`` / ``reasoning_content``（Responses / Chat 协议）或 thinking
-   块（Messages 协议）判该档是否真的产出思考。上游「不校验但也不生效」的情况只有
-   这一步抓得到。
+2. **逐档实测**（自报拿不到时）—— 逐档发真实请求，按 HTTP 400/422（明确拒绝）与 200
+   （接受）定出集合；再按 ``reasoning_tokens`` / ``reasoning_content``（Responses /
+   Chat 协议）或 thinking 块（Messages 协议）看档间有没有梯度。
 
-**两个引擎走不同协议**（与 ADR-0012 一致）：Claude 引擎打 ``/v1/messages``、
-Codex 引擎打 ``/v1/responses``。用错协议会得出与真实使用不符的结论。
-
-**已知的通道边界**：实测 lab 网关（New API）的 ``/v1/messages`` 对 effort 全字段
-静默忽略——无论 ``output_config.effort`` / ``reasoning_effort`` / ``effort`` 都回
-200 且无梯度。这种情况如实标成 ``channel_ignores_effort``，不编一份档位糊上去。
-该结论按模型逐个实测，不假定整条通道一致。
+**两个引擎走不同协议**（与 ADR-0012 一致）：Claude 引擎原生打 ``/v1/messages``、
+Codex 引擎原生打 ``/v1/responses``。用错协议会得出与真实使用不符的结论。
 """
 
 from __future__ import annotations
@@ -42,7 +51,8 @@ from awb_common.admin import platform_settings as platset
 #: 能不能发出去」，不是要它把题做完，所以预算小、超时短。
 PROBE_TIMEOUT_SEC = 12.0
 #: 逐档实测的输出预算。**必须小**：给大预算会让推理模型把时间全烧在思考上、迟迟不返回，
-#: 整个探测被拖到分钟级。64 token 足够看出「这档被不被接受」与有没有思考产出。
+#: 整个探测被拖到分钟级。64 token 足够看出「这档被不被接受」；梯度观察在小预算下会被
+#: 截平，所以「全档接受且无梯度」只标 medium，不会据此判成「没有档位」。
 SWEEP_MAX_OUTPUT_TOKENS = 64
 #: 同一模型的各档并发数。逐档串行在慢上游上会把单模型拖到分钟级（曾实测 111s/模型），
 #: 而档位之间互不依赖，并发发即可。
@@ -51,6 +61,9 @@ MAX_RESPONSE_BYTES = 1_048_576
 
 #: 探测用的题：短、确定性高，只用来判断「这档能不能发出去、有没有思考」。
 _PROBE_PROMPT = "What is 17*23? Answer with just the number."
+
+#: 非法 effort 值：上游若校验就会回 400 并自报合法集合；若静默 200 则说明这条通道不认它。
+_ILLEGAL_LEVEL = "__awb_probe__"
 
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,;\"']+"),
@@ -63,6 +76,11 @@ _SELF_REPORT_PATTERNS = (
     re.compile(r"must be one of:\s*(.+?)(?:\.|$)", re.IGNORECASE),
 )
 _QUOTED = re.compile(r"'([a-zA-Z_-]+)'")
+
+#: 协议标签。``messages`` / ``responses`` 是引擎原生通道，``chat`` 是校验兜底通道。
+PROTOCOL_MESSAGES = "messages"
+PROTOCOL_RESPONSES = "responses"
+PROTOCOL_CHAT = "chat"
 
 
 def _sanitize(value: Any) -> str:
@@ -129,24 +147,36 @@ def _error_text(payload: Any, raw: str) -> str:
     return raw
 
 
-def _reasoning_signal(payload: Any, *, engine: str) -> int | None:
-    """这次响应里「思考」的量：Responses/Chat 取 reasoning_tokens，Messages 取 thinking 块字数。
+def _reasoning_signal(payload: Any, *, protocol: str) -> int | None:
+    """这次响应里「思考」的量。返回 None 表示协议形状不认识（不是「没有思考」）。
 
-    返回 None 表示协议形状不认识（不是「没有思考」——那样会把不认识误判成关闭档）。
+    - ``responses``：``usage.output_tokens_details.reasoning_tokens``
+    - ``chat``：``usage.completion_tokens_details.reasoning_tokens``，或
+      ``choices[0].message.reasoning_content`` 字数；正常返回但无 thinking 字段算 0。
+    - ``messages``：thinking / redacted_thinking 块字数。
     """
     if not isinstance(payload, dict):
         return None
-    if engine == ENGINE_CODEX:
+    if protocol in (PROTOCOL_RESPONSES, PROTOCOL_CHAT):
         usage = payload.get("usage")
-        if not isinstance(usage, dict):
-            return None
-        details = usage.get("output_tokens_details") or usage.get("completion_tokens_details")
-        if isinstance(details, dict) and isinstance(details.get("reasoning_tokens"), int):
-            return int(details["reasoning_tokens"])
-        # Responses 协议在 usage 里也可能直接给 reasoning_tokens（不同上游版本）。
-        if isinstance(usage.get("reasoning_tokens"), int):
-            return int(usage["reasoning_tokens"])
-        return 0 if payload.get("status") in ("completed", "incomplete", "in_progress") else None
+        if isinstance(usage, dict):
+            details = usage.get("output_tokens_details") or usage.get("completion_tokens_details")
+            if isinstance(details, dict) and isinstance(details.get("reasoning_tokens"), int):
+                return int(details["reasoning_tokens"])
+            if isinstance(usage.get("reasoning_tokens"), int):
+                return int(usage["reasoning_tokens"])
+        if protocol == PROTOCOL_RESPONSES:
+            return 0 if payload.get("status") in ("completed", "incomplete", "in_progress") else None
+        choices = payload.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            message = choices[0].get("message")
+            if isinstance(message, dict):
+                reasoning = message.get("reasoning_content")
+                if isinstance(reasoning, str):
+                    return len(reasoning)
+                if message.get("content") is not None:
+                    return 0
+        return None
     # Claude 引擎（Messages 协议）
     content = payload.get("content")
     if isinstance(content, list):
@@ -158,7 +188,7 @@ def _reasoning_signal(payload: Any, *, engine: str) -> int | None:
     return None
 
 
-def _claude_request_spec(level: str | None) -> tuple[str, dict[str, str], dict[str, Any]]:
+def _claude_request_spec(level: str | None) -> tuple[dict[str, Any], dict[str, str]]:
     """Claude 引擎（Messages 协议）的一次探测请求。``level=None`` 表示不带档位。"""
     payload: dict[str, Any] = {
         "model": "",  # 调用方填
@@ -170,10 +200,10 @@ def _claude_request_spec(level: str | None) -> tuple[str, dict[str, str], dict[s
         # （见 cli.js 的 c6A()：K.effort=q 并 push effort-2025-11-24）。
         payload["effort"] = level
         payload["output_config"] = {"effort": level}
-    return payload, {"anthropic-beta": "oauth-2025-04-20,effort-2025-11-24"}, {}
+    return payload, {"anthropic-beta": "oauth-2025-04-20,effort-2025-11-24"}
 
 
-def _codex_request_spec(level: str | None) -> tuple[dict[str, Any], dict[str, str], dict[str, Any]]:
+def _codex_request_spec(level: str | None) -> tuple[dict[str, Any], dict[str, str]]:
     """Codex 引擎（Responses 协议）的一次探测请求。"""
     payload: dict[str, Any] = {
         "model": "",  # 调用方填
@@ -182,15 +212,54 @@ def _codex_request_spec(level: str | None) -> tuple[dict[str, Any], dict[str, st
     }
     if level is not None:
         payload["reasoning"] = {"effort": level}
-    return payload, {}, {}
+    return payload, {}
 
 
-def _endpoint(engine: str) -> tuple[str, str]:
-    """该引擎探测要打的 URL，以及协议标签。"""
+def _chat_request_spec(level: str | None) -> tuple[dict[str, Any], dict[str, str]]:
+    """校验兜底通道（Chat Completions 协议）的一次探测请求。
+
+    档位字段是 OpenAI 风格的顶层 ``reasoning_effort``；这是网关**会**校验的那条路
+    （实测非法值 400 + 自报集合），原生通道哑了时用它拿真实档位。
+    """
+    payload: dict[str, Any] = {
+        "model": "",  # 调用方填
+        "max_tokens": SWEEP_MAX_OUTPUT_TOKENS,
+        "messages": [{"role": "user", "content": _PROBE_PROMPT}],
+    }
+    if level is not None:
+        payload["reasoning_effort"] = level
+    return payload, {}
+
+
+#: 网关抖动/过载时会回的瞬时状态码：这是「这次没答上来」，不是「上游拒绝该档」。
+#: 探测必须把它和确定性 4xx（400/422 = 明确不支持）分开，否则会把网关打嗝误判成
+#: 「该档不支持」，进而给出错的档位集合。
+_TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+def _send_retry(send: Any, level: str | None) -> tuple[int | None, Any, str]:
+    """发一次请求，网络类失败与瞬时 5xx/429 各重试一次。
+
+    网关抖动是常态（实测同一请求 2s→11.5s→超时，模型映射/限流时回 503），一次失败
+    不足以断定「通道不认 effort」「该档不支持」或「上游不可达」。400/422 是确定性答复，
+    不重试。
+    """
+    status: int | None = None
+    payload: Any = None
+    raw = ""
+    for _attempt in range(3):
+        status, payload, raw = send(level)
+        if status is not None and status not in _TRANSIENT_STATUSES:
+            break
+    return status, payload, raw
+
+
+def _native_endpoint(engine: str) -> tuple[str, str]:
+    """该引擎原生通道的 URL 与协议标签。"""
     base = (platset.gateway_base() or "").rstrip("/")
     if engine == ENGINE_CODEX:
-        return f"{base}/v1/responses", "responses"
-    return f"{base}/v1/messages", "messages"
+        return f"{base}/v1/responses", PROTOCOL_RESPONSES
+    return f"{base}/v1/messages", PROTOCOL_MESSAGES
 
 
 def probe_model_efforts(
@@ -209,25 +278,33 @@ def probe_model_efforts(
     if not key:
         return _result(model_id, eng, started, ok=False, code="NO_KEY", detail="gateway API key unavailable")
 
-    url, protocol = _endpoint(eng)
-    headers = {"Accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+    native_url, native_protocol = _native_endpoint(eng)
+    base_headers = {"Accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+    native_headers = dict(base_headers)
     if eng == ENGINE_CLAUDE:
-        headers["x-api-key"] = key
-        headers["anthropic-version"] = "2023-06-01"
+        native_headers["x-api-key"] = key
+        native_headers["anthropic-version"] = "2023-06-01"
 
-    def send(level: str | None) -> tuple[int | None, Any, str]:
-        if eng == ENGINE_CODEX:
-            payload, extra, _ = _codex_request_spec(level)
-        else:
-            payload, extra, _ = _claude_request_spec(level)
-        payload["model"] = model_id
-        return _request(url, {**headers, **extra}, payload, timeout=timeout_sec)
+    def send_native(level: str | None) -> tuple[int | None, Any, str]:
+        spec, extra = _codex_request_spec(level) if eng == ENGINE_CODEX else _claude_request_spec(level)
+        spec["model"] = model_id
+        return _request(native_url, {**native_headers, **extra}, spec, timeout=timeout_sec)
 
-    # ── 阶段 1：非法值自报 ────────────────────────────────────────────────
-    illegal = "__awb_probe__"
-    status, payload, raw = send(illegal)
+    def send_chat(level: str | None) -> tuple[int | None, Any, str]:
+        spec, extra = _chat_request_spec(level)
+        spec["model"] = model_id
+        return _request(
+            f"{base}/v1/chat/completions", {**base_headers, **extra}, spec, timeout=timeout_sec
+        )
+
+    # ── 阶段 1：非法值自报（原生通道）────────────────────────────────────
+    status, payload, raw = _send_retry(send_native, _ILLEGAL_LEVEL)
     if status is None:
-        return _result(model_id, eng, started, ok=False, code="UPSTREAM_UNREACHABLE", detail=raw, protocol=protocol)
+        return _result(
+            model_id, eng, started, ok=False, code="UPSTREAM_UNREACHABLE", detail=raw,
+            protocol=native_protocol,
+        )
+    native_effective: bool
     if status >= 400:
         detail = _error_text(payload, raw)
         reported = _parse_self_reported_levels(detail)
@@ -236,18 +313,74 @@ def probe_model_efforts(
             if levels:
                 return _result(
                     model_id, eng, started, ok=True, efforts=levels, default=_pick_default(levels),
-                    method="self_report", confidence="high", protocol=protocol,
+                    method="self_report", confidence="high", protocol=native_protocol,
+                    native_protocol=native_protocol, native_effort_effective=True,
                     detail=f"upstream declared: {', '.join(levels)}",
                 )
         # 400 但没自报列表：可能是「这个值非法但我列不出来」，也可能是参数压根不认。
         # 退回逐档实测，让真实产出说话。
         if status not in (400, 422):
             return _result(
-                model_id, eng, started, ok=False, code=f"HTTP_{status}", detail=_sanitize(detail), protocol=protocol,
+                model_id, eng, started, ok=False, code=f"HTTP_{status}", detail=_sanitize(detail),
+                protocol=native_protocol,
             )
+        native_effective = True  # 上游拒绝了非法值 → 这条通道确实在解析 effort
+    else:
+        # 非法值回 200 = 这条通道对 effort 照单全收、不做校验（实测 lab 网关的
+        # /v1/messages 翻译壳就是这样）。原生通道不能拿来定档位。
+        native_effective = False
 
-    # ── 阶段 2：逐档实测 ──────────────────────────────────────────────────
-    return _sweep(model_id, eng, started, send, protocol=protocol)
+    # ── 阶段 2：逐档实测（原生通道）─────────────────────────────────────
+    native_sweep = _sweep(model_id, eng, started, send_native, protocol=native_protocol)
+
+    if native_effective:
+        if native_sweep.get("ok"):
+            native_sweep["native_protocol"] = native_protocol
+            native_sweep["native_effort_effective"] = True
+        return native_sweep
+
+    # 原生通道不认 effort：档位改从会校验的 chat 通道取，并如实标出「原生通道不生效」。
+    chat = _probe_chat(model_id, eng, started, send_chat)
+    if chat is not None and chat.get("ok"):
+        chat["native_protocol"] = native_protocol
+        chat["native_effort_effective"] = False
+        chat["channel_note"] = (
+            f"本网关 {native_protocol} 通道不校验 effort（非法值照 200）；"
+            f"档位取自 {PROTOCOL_CHAT} 通道，该通道经 {native_protocol} 发送时 effort 可能不生效"
+        )
+        return chat
+    if native_sweep.get("ok"):
+        native_sweep["native_protocol"] = native_protocol
+        native_sweep["native_effort_effective"] = False
+        native_sweep["channel_note"] = (
+            f"{native_protocol} 通道不识别 effort，且 {PROTOCOL_CHAT} 通道探测不可用，档位无法核实"
+        )
+    return native_sweep
+
+
+def _probe_chat(
+    model_id: str, engine: str, started: float, send_chat: Any
+) -> dict[str, Any] | None:
+    """在会校验的 chat 通道上定档位。通道不可用（网络 / 非 4xx 硬错）返回 None。"""
+    status, payload, raw = _send_retry(send_chat, _ILLEGAL_LEVEL)
+    if status is None:
+        return None
+    if status >= 400:
+        if status not in (400, 422):
+            return None
+        reported = _parse_self_reported_levels(_error_text(payload, raw))
+        if reported:
+            levels = _legal_levels(reported, engine)
+            if levels:
+                return _result(
+                    model_id, engine, started, ok=True, efforts=levels, default=_pick_default(levels),
+                    method="chat_self_report", confidence="high", protocol=PROTOCOL_CHAT,
+                    detail=f"upstream declared (chat): {', '.join(levels)}",
+                )
+    out = _sweep(model_id, engine, started, send_chat, protocol=PROTOCOL_CHAT)
+    if out.get("method") == "sweep":
+        out["method"] = "chat_sweep"
+    return out
 
 
 def _legal_levels(raw: list[str], engine: str) -> list[str]:
@@ -272,9 +405,12 @@ def _sweep(
     """逐档发真实请求，按「上游接不接受」判该档是否可选。
 
     判定规则：
-    - HTTP 400/422：上游**明确拒绝**这一档 → 不在可选集里。
-    - HTTP 200：上游接受 → 该档可选；再按思考产出（``reasoning_tokens`` / thinking
-      块）看档位之间有没有区分度，全部一样就标「参数可能被忽略」。
+    - HTTP 4xx（400/422 等）：上游**明确拒绝**这一档 → 不在可选集里。有任一档被拒即
+      说明上游逐档校验，集合可信。
+    - HTTP 200：上游接受 → 该档可选。
+    - 网络失败 / 瞬时 5xx（重试后仍失败）：**探不出结论**。此时档位**保留在集合里**
+      （保守包含：客户端滑杆本就会按引擎 clamp，漏掉一个真档比多留一个的代价大），
+      但不再宣称高置信。
 
     「接受但产出为 0」的档（如 deepseek 的 ``minimal`` 等同关闭思考）仍算可选 ——
     那是真实的「最低档」，不是不存在。客户端滑杆要能选到它。
@@ -282,17 +418,14 @@ def _sweep(
     levels = list(effort_ids_for_engine(engine))
 
     def probe_one(level: str) -> tuple[str, int | None]:
-        # 网关偶尔抖动（实测同一请求 2s→11.5s→超时）：网络类失败重试一次，
-        # 提高拿到结论的概率；上游明确 4xx 不重试（那是确定性答复）。
-        for attempt in range(2):
-            status, payload, raw = send(level)
-            if status is not None:
-                break
+        status, payload, _raw = _send_retry(send, level)
         if status is None:
-            return level, None  # 网络异常，这一档探不出结论
+            return level, None  # 网络异常重试后仍失败，这一档探不出结论
+        if status in _TRANSIENT_STATUSES:
+            return level, None  # 网关过载/抖动，不是「该档不支持」
         if status >= 400:
-            return level, -1  # 上游明确拒绝该档
-        return level, _reasoning_signal(payload, engine=engine)
+            return level, -1  # 上游明确拒绝该档（400/422 等确定性 4xx）
+        return level, _reasoning_signal(payload, protocol=protocol)
 
     # 档位之间互不依赖，并发发；串行在慢上游上会把单模型拖到分钟级。
     workers = min(PROBE_LEVEL_WORKERS, len(levels)) or 1
@@ -306,28 +439,41 @@ def _sweep(
             detail="upstream never returned a recognizable response during sweep",
         )
 
-    accepted = [lvl for lvl, v in known.items() if v != -1]
-    # 所有档都被上游拒绝 → 这个模型在该协议下没有可用档。
+    rejected = [lvl for lvl, v in known.items() if v == -1]
+    unknown = [lvl for lvl, v in observed.items() if v is None]
+    # 未探出结论的档按「保留」处理：不因网关打嗝把一个真档从滑杆上抹掉。
+    accepted = [lvl for lvl, v in observed.items() if v != -1]
+    # 所有档都被上游明确拒绝 → 这个模型在该协议下没有可用档。
     if not accepted:
         return _result(
             model_id, engine, started, ok=True, efforts=[], default=None, method="sweep",
-            confidence="high", protocol=protocol, detail="no effort level accepted by upstream",
+            confidence="high", protocol=protocol,
+            detail="no effort level accepted by upstream",
         )
 
     ordered = sorted(accepted, key=_level_order(engine))
-    signals = {v for v in known.values() if v != -1}
-    if len(signals) <= 1 and len(accepted) > 1:
-        # 上游接受所有档，但产出完全一样 → 参数很可能被忽略，没有实际区分度。
-        return _result(
-            model_id, engine, started, ok=True, efforts=ordered, default=_pick_default(ordered),
-            method="sweep", confidence="low", protocol=protocol,
-            detail="effort levels produce no distinguishable reasoning output (parameter may be ignored)",
-        )
-    return _result(
+    rejected.sort(key=_level_order(engine))
+    unknown.sort(key=_level_order(engine))
+    gradient = len({v for v in known.values() if v != -1}) > 1
+    if rejected:
+        confidence = "high"
+        detail = f"upstream rejected {rejected}; accepted {ordered}"
+    elif gradient:
+        confidence = "high"
+        detail = f"reasoning output varies by level: {known}"
+    else:
+        confidence = "medium"
+        detail = "upstream accepts every level; output shows no gradient (levels unvalidated)"
+    if unknown:
+        confidence = "medium"  # 有档没问出来，不吹成高置信
+        detail = f"{detail}; undetermined (kept): {unknown}"
+    out = _result(
         model_id, engine, started, ok=True, efforts=ordered, default=_pick_default(ordered),
-        method="sweep", confidence="medium", protocol=protocol,
-        detail=f"reasoning tokens by level: {known}",
+        method="sweep", confidence=confidence, protocol=protocol, detail=detail,
     )
+    out["validated"] = bool(rejected)
+    out["gradient"] = gradient
+    return out
 
 
 def _level_order(engine: str) -> Any:
@@ -358,6 +504,9 @@ def _result(
     code: str | None = None,
     detail: str = "",
     protocol: str | None = None,
+    native_protocol: str | None = None,
+    native_effort_effective: bool | None = None,
+    channel_note: str | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "model_id": model_id,
@@ -375,6 +524,12 @@ def _result(
         out["efforts"] = list(efforts or [])
         out["default_effort"] = default
         out["probed_at"] = int(time.time())
+    if native_protocol:
+        out["native_protocol"] = native_protocol
+    if native_effort_effective is not None:
+        out["native_effort_effective"] = native_effort_effective
+    if channel_note:
+        out["channel_note"] = _sanitize(channel_note)
     return out
 
 

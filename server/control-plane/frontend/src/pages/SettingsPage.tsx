@@ -218,14 +218,36 @@ function displayContextWindow(modelId: string, value?: number | null): number | 
   return isClaudeModelId(modelId) ? claudeContextWindow(value) : value;
 }
 
-/** 档位来源徽标：真值（探测 / 上报 / codex 自带目录）与猜测（启发式）一眼可分。 */
+/** 档位来源徽标：真值（探测 / 上报 / codex 自带目录）与猜测（启发式）一眼可分。
+ *
+ * 探测结果分两件事展示：**档位集合**来自哪（实测 / 上报）与**引擎原生通道认不认 effort**。
+ * 后者为 false 时（实测 lab 网关的 Anthropic 端点就是对 effort 静默 200），档位是真的，
+ * 但该引擎经这条网关发送时 effort 可能不生效，必须单独提醒，不能只说「实测」。
+ */
 function effortSourceBadge(source: EffortSource | null | undefined) {
   if (!source) return <span className="muted">-</span>;
   switch (source.source) {
-    case "probe":
-      return <span className={source.confidence === "low" ? "badge warn" : "badge ok"}>
-        {source.confidence === "low" ? "实测（无区分度）" : "实测"}
-      </span>;
+    case "probe": {
+      const channelMuted = source.native_effort_effective === false;
+      const lowConf = source.confidence === "low";
+      const protocolLabel =
+        source.native_protocol === "messages" ? "Anthropic 端点" : `${source.native_protocol} 端点`;
+      return (
+        <>
+          <span className={lowConf ? "badge warn" : "badge ok"}>
+            {lowConf ? "实测（上游不校验）" : "实测"}
+          </span>
+          {channelMuted && (
+            <span
+              className="badge warn"
+              title={source.channel_note || `${protocolLabel}不识别 effort，档位取自会校验的 chat 通道`}
+            >
+              {protocolLabel}不识别 effort
+            </span>
+          )}
+        </>
+      );
+    }
     case "reported":
       return <span className="badge">目录上报</span>;
     case "bundled":
@@ -937,7 +959,7 @@ export default function SettingsPage() {
         {!isSubscriptionMode && <button type="button" className="secondary" disabled={effortProbing} onClick={() => void clearEffortProbe()}>清除探测结果</button>}
         <span className="muted">{isSubscriptionMode
           ? "订阅模式的档位直接来自官方目录自报，不需要探测。下面每个模型会标出档位来源。"
-          : "探测真实支持的推理档位（逐模型真打上游，产生少量真实 token 消耗）。探测前目录按网关上报 / 模型名推测展示。"}</span>
+          : "探测真实支持的推理档位（逐模型真打上游，产生少量真实 token 消耗）。探测前目录按网关上报 / 模型名推测展示；若引擎原生的端点不识别 effort，档位取自会校验的通道并另行标出。"}</span>
       </div>
       <p className="model-test-notice">{activeEngine === "codex" ? "连接测试会按 Codex 的 Responses 协议发一次真实请求。刷新目录只读网关名录，不发推理请求。" : "连接测试会产生少量真实 token 消耗。"}</p>
       <div className="model-browser">
