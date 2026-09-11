@@ -1485,7 +1485,11 @@ def _map_official_models(items: list[Any]) -> list[dict[str, Any]]:
             ctx = int(explicit) if explicit is not None else None
         except (TypeError, ValueError):
             ctx = None
-        from awb_common.engine.models import _effective_default_effort, _effective_efforts
+        from awb_common.engine.models import (
+            _effective_default_effort,
+            _effective_efforts,
+            _effort_source,
+        )
 
         efforts = _effective_efforts(mid, raw, engine=ENGINE_CLAUDE)
         out.append(
@@ -1496,6 +1500,9 @@ def _map_official_models(items: list[Any]) -> list[dict[str, Any]]:
                 "context_window": _claude_context_window(mid, ctx),
                 "efforts": efforts,
                 "default_effort": _effective_default_effort(mid, efforts, engine=ENGINE_CLAUDE),
+                # 档位来源：官方目录报了就标「目录上报」，没报则按解析链落到 bundled / 启发式。
+                # 订阅模式下官方目录是权威，管理端要能看出这个值是官方给的还是猜的。
+                "effort_source": _effort_source(mid, raw, engine=ENGINE_CLAUDE),
                 "mode": "chat",
             }
         )
@@ -1607,6 +1614,11 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str,
             m["default_effort"] = _effective_default_effort(
                 str(m["id"] or ""), list(m["efforts"]), engine=ENGINE_CLAUDE
             )
+        # 走到这一步还没有 effort_source 的，只可能是静态兜底目录（官方拉不到时的
+        # SUBSCRIPTION_MODELS）。**不能**把它自己算出来的 efforts 再喂回 _effort_source ——
+        # 那会把顶层 efforts 当成「上游上报」，自己认自己。这里是启发式，直接标。
+        if m.get("effort_source") is None:
+            m["effort_source"] = {"source": "heuristic"}
     return models
 
 

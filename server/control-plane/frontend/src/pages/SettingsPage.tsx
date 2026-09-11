@@ -515,6 +515,8 @@ export default function SettingsPage() {
   // 两个引擎在这里完全对等。
   const activeEngine = catalogEngine;
   const activeAuthMode = savedAuthModes[activeEngine];
+  // 订阅模式的档位来自官方目录自报，探测无意义（探测打的是网关，探的不是同一个上游）。
+  const isSubscriptionMode = activeAuthMode === "claude_subscription";
   const activeCatalog = engineCatalog(settings, activeEngine);
   const activeCatalogMeta = engineCatalogMeta(settings, activeEngine);
   const activeOverrides = engineOverrides(settings, activeEngine);
@@ -924,11 +926,13 @@ export default function SettingsPage() {
       </p>}
       {activeCatalogStatus && <p className={activeCatalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{activeCatalogStatus}</p>}
       <div className="row" style={{ gap: ".5rem", flexWrap: "wrap", alignItems: "center" }}>
-        <button type="button" className="secondary" disabled={effortProbing} onClick={() => void probeEfforts()}>
+        <button type="button" className="secondary" disabled={effortProbing || isSubscriptionMode} onClick={() => void probeEfforts()}>
           {effortProbing ? "探测中..." : `探测 ${MODEL_ENGINE_LABELS[activeEngine]} 档位`}
         </button>
-        <button type="button" className="secondary" disabled={effortProbing} onClick={() => void clearEffortProbe()}>清除探测结果</button>
-        <span className="muted">探测真实支持的推理档位（逐模型真打上游，产生少量真实 token 消耗）。探测前目录按网关上报 / 模型名推测展示。</span>
+        {!isSubscriptionMode && <button type="button" className="secondary" disabled={effortProbing} onClick={() => void clearEffortProbe()}>清除探测结果</button>}
+        <span className="muted">{isSubscriptionMode
+          ? "订阅模式的档位直接来自官方目录自报，不需要探测。下面每个模型会标出档位来源。"
+          : "探测真实支持的推理档位（逐模型真打上游，产生少量真实 token 消耗）。探测前目录按网关上报 / 模型名推测展示。"}</span>
       </div>
       <p className="model-test-notice">{activeEngine === "codex" ? "连接测试会按 Codex 的 Responses 协议发一次真实请求。刷新目录只读网关名录，不发推理请求。" : "连接测试会产生少量真实 token 消耗。"}</p>
       <div className="model-browser">

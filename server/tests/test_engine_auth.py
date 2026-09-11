@@ -291,6 +291,52 @@ class EngineAuthTests(unittest.TestCase):
         self.assertTrue(any(m["id"] == "claude-opus-4-8" for m in models))
         self.assertEqual(meta["source"], "anthropic")
 
+    def test_official_catalog_carries_effort_source(self) -> None:
+        """订阅目录条目要带 effort_source：官方报了能力就是 reported，否则 heuristic。
+
+        这是「订阅模式的档位准不准」能否被看见的前提——没有这个标注，管理端分不出
+        档位是官方给的还是猜的。
+        """
+        mapped = engine_auth._map_official_models(
+            [
+                {
+                    "id": "claude-opus-4-8",
+                    # 官方单数对象形状：各档带 supported 布尔。
+                    "capabilities": {
+                        "effort": {
+                            "supported": True,
+                            "low": {"supported": True},
+                            "medium": {"supported": True},
+                            "high": {"supported": True},
+                            "max": {"supported": False},
+                            "xhigh": None,
+                        }
+                    },
+                },
+                {"id": "claude-haiku-4-5"},  # 官方没报能力
+            ]
+        )
+        by_id = {m["id"]: m for m in mapped}
+        # 官方声明为真的档才进列表（max=false 被排除），且标注来源是目录上报。
+        self.assertEqual(by_id["claude-opus-4-8"]["efforts"], ["low", "medium", "high"])
+        self.assertEqual(by_id["claude-opus-4-8"]["effort_source"]["source"], "reported")
+        # 官方没报能力 → 启发式兜底，同样标出来源。
+        self.assertEqual(by_id["claude-haiku-4-5"]["effort_source"]["source"], "heuristic")
+
+    def test_effort_probe_refused_in_subscription_mode(self) -> None:
+        """订阅模式下探测必须被拒：探测打的是网关，探的不是订阅那个上游。"""
+        from unittest.mock import patch
+
+        from awb_common.admin.admin_service import AdminService
+
+        svc = AdminService.__new__(AdminService)  # 只需要方法本身，不需要构造依赖
+        with patch.object(
+            engine_auth, "get_mode", return_value=engine_auth.MODE_SUBSCRIPTION
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                svc.effort_probe(None, engine="claude")
+        self.assertIn("subscription mode", str(ctx.exception))
+
     def test_auto_load_from_host_credentials(self) -> None:
         host_dir = self.data_dir / "fake_home" / ".claude"
         host_dir.mkdir(parents=True)
