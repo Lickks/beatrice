@@ -664,8 +664,16 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       if (!sess) {
         if (!createOpts)
           throwIpcError('NOT_FOUND', `Session ${sessionId} not found and no createOpts provided`);
-        const co = deps.buildCreateOptsWithStderr({ ...(createOpts as CreateOpts), id: sessionId });
-        await deps.reconcileCreateOptsWithDb?.(sessionId, co);
+        // 顺序不可反:先按 DB 行校正执行字段(引擎 / resume / 凭证 / effort),最后再走
+        // 目录对账(model)。DB 行里的模型可能是过期的 —— 平台换认证模式或网关下架后,
+        // 历史行不会被自动清理,而目录才是「这个模型还能不能用」的事实源。反过来的话,
+        // 目录校正出的可用模型会被 `co.model = row.model` 覆盖回过期值,表现为 chip 显示
+        // 一个模型、实际发另一个,且用户看到的是个"能用的"模型名(2026-09-11 实报:Codex
+        // 会话 chip 显示 deepseek-v4-flash-vision-exp、实发 claude-opus-5 → 网关
+        // `No available channel` 503)。
+        const seeded = { ...(createOpts as CreateOpts), id: sessionId };
+        await deps.reconcileCreateOptsWithDb?.(sessionId, seeded);
+        const co = deps.buildCreateOptsWithStderr(seeded);
         const lazy = await lazyCreateSession(sessionId, co);
         if (lazy.kind === 'failure') return lazy.result;
         sess = lazy.session;

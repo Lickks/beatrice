@@ -8429,7 +8429,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // 事务内 apply 之前。agentKind 可能已一致,但 model/resume/providerId/effort/fast
       // 仍是旧值；
       // 尤其 resumeSessionId 可能是**旧引擎**的原生会话 id——resume 会以错误引擎
-      // 解释它)。lazy-create 时刻 DB 行是唯一真源,执行字段无条件对齐。
+      // 解释它)。lazy-create 时刻 DB 行是执行字段(引擎 / resume / 凭证 / effort)的真源,
+      // 一律对齐。
+      //
+      // 唯独 model 不是终值:DB 行里的模型可能已过期(平台换认证模式 / 网关下架后历史行
+      // 不会被自动清理),调用方必须在本次校正之后再过一次目录对账(buildCreateOptsWithStderr
+      // 里的 reconcileAwbSessionModel),由目录决定最终发出去的模型 —— 顺序反了会把目录校正
+      // 出的可用模型覆盖回过期值(见 makerSendTransaction 懒建处的实报注释)。
       co.model = row.model ?? undefined;
       co.resumeSessionId = claudeResumeSessionId(row.sdkSessionId);
       co.providerId = row.providerId;
@@ -11365,8 +11371,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 'Context usage needs a live AWB session — send a message first',
               );
             }
-            const co = buildCreateOptsWithStderr({ ...(createOpts as CreateOpts), id: sessionId });
-            await reconcileCreateOptsAgainstDb(sessionId, co);
+            // 与 send 懒建同序:先按 DB 行校正执行字段,再做目录对账(model)——
+            // 反序会让目录校正出的可用模型被过期 DB 行覆盖(见 makerSendTransaction
+            // 里同一处注释的实报)。
+            const seeded = { ...(createOpts as CreateOpts), id: sessionId };
+            await reconcileCreateOptsAgainstDb(sessionId, seeded);
+            const co = buildCreateOptsWithStderr(seeded);
             if (co.agentKind !== 'claude-code' && co.agentKind !== 'pi') {
               throwIpcError(
                 'UNSUPPORTED_CAPABILITY',
@@ -11409,11 +11419,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (!createOpts) {
           throwIpcError('NOT_FOUND', `Session ${sessionId} is not running`);
         }
-        const co = buildCreateOptsWithStderr({ ...(createOpts as CreateOpts), id: sessionId });
         // session-agent-switch:先按 DB 行校正再判 claude-only——否则切到 codex 后
         // 残留的 claude createOpts 会在这里 spawn 出旧引擎的 live session 并被后续
-        // send 复用(会话被劫持回旧引擎,2026-07-20 审计实锤)。
-        await reconcileCreateOptsAgainstDb(sessionId, co);
+        // send 复用(会话被劫持回旧引擎,2026-07-20 审计实锤)。目录对账(model)
+        // 必须排在校正之后,否则过期 DB 行会把目录校正出的可用模型覆盖回去。
+        const seeded = { ...(createOpts as CreateOpts), id: sessionId };
+        await reconcileCreateOptsAgainstDb(sessionId, seeded);
+        const co = buildCreateOptsWithStderr(seeded);
         if (co.agentKind !== 'claude-code') {
           throwIpcError(
             'UNSUPPORTED_CAPABILITY',
