@@ -53,6 +53,13 @@ export interface ConnectOptions {
   connectTimeoutMs?: number;
   /** Per-stream output byte cap; default 512KB. */
   maxOutputBytes?: number;
+  /**
+   * Keepalive cadence override, in ms. Production callers leave this unset and
+   * get `KEEPALIVE_INTERVAL_MS`; tests pass a short value so the real
+   * `openClient` path can be exercised without waiting 45s for a drop.
+   */
+  keepaliveIntervalMs?: number;
+  keepaliveCountMax?: number;
 }
 
 /**
@@ -132,8 +139,8 @@ export function openClient(
         username: host.user,
         ...authConfig,
         readyTimeout: connectTimeoutMs,
-        keepaliveInterval: KEEPALIVE_INTERVAL_MS,
-        keepaliveCountMax: KEEPALIVE_COUNT_MAX,
+        keepaliveInterval: opts.keepaliveIntervalMs ?? KEEPALIVE_INTERVAL_MS,
+        keepaliveCountMax: opts.keepaliveCountMax ?? KEEPALIVE_COUNT_MAX,
         hostVerifier: makeHostVerifier(home, host.host),
       });
   });
