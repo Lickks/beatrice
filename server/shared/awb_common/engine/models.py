@@ -274,19 +274,18 @@ def _effective_efforts(
 ) -> list[str]:
     """Resolve per-model effort levels.
 
-    优先级：管理员覆盖 > **目录自身上报** > 探测结果 > codex bundled > 启发式。
+    优先级：**目录自身上报** > 探测结果 > codex bundled > 启发式。
 
     目录上报（官方 ``capabilities.effort``）排在探测之前，是因为它来自**当前认证模式
     真正要打的那条上游**：订阅模式下官方目录即权威，而探测结果是照着网关量的，跨模式
     复用会拿网关的答案盖掉官方的。网关模式上报通常为空（``/v1/models`` 不报能力），
     于是自然落到探测。两者都没有才用 codex bundled / 启发式。
 
-    ``engine`` 决定读哪一份覆盖、以及按哪份合法集过滤：两个引擎的档位集合本就不同
-    （Codex 有 ultra / minimal，Claude 没有），共用一个集合会把档位串味。
+    档位不再是管理员覆盖项，所以这里没有 override 一层（显示名 / 窗口才有覆盖）。
+
+    ``engine`` 决定按哪份合法集过滤：两个引擎的档位集合本就不同（Codex 有 ultra /
+    minimal，Claude 没有），共用一个集合会把档位串味。
     """
-    override = _override_for(model_id, engine)
-    if override and override.get("efforts"):
-        return _valid_efforts(list(override["efforts"]), engine=engine)
     reported_efforts = (
         _efforts_from_gateway_entry(reported, engine) if isinstance(reported, dict) else None
     )
@@ -307,12 +306,11 @@ def _effective_efforts(
 def _effective_default_effort(
     model_id: str, efforts: list[str] | None = None, *, engine: str = DEFAULT_ENGINE
 ) -> str:
-    """Resolve per-model default effort. Admin override wins; otherwise prefer
-    ``high`` when available (matches desktop pickDefaultEffort), else the last
-    (highest) legal level, else ``medium`` as a last resort."""
-    override = _override_for(model_id, engine)
-    if override and override.get("default_effort"):
-        return str(override["default_effort"])
+    """Resolve per-model default effort.
+
+    优先级与 `_effective_efforts` 一致：探测结果 > codex bundled 自报 > ``high`` >
+    最高档 > ``medium``。档位不再有管理员覆盖，所以没有 override 一层。
+    """
     probe = _probe_efforts(model_id, engine)
     if probe and probe.get("default_effort"):
         return str(probe["default_effort"])
