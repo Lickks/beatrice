@@ -112,4 +112,50 @@ describe('AwbHttpClient.rpc (node direct)', () => {
     expect(refreshCalls).toBe(1);
     expect(requestCalls).toBe(4);
   });
+
+  it('maps a fired deadline to rpc_timeout and names the method', async () => {
+    const started = await listen(() => {
+      // Accept the request but never respond: the client's own deadline must fire.
+    });
+    server = started.server;
+    const client = new AwbHttpClient(started.baseUrl, 'token');
+    const error = await client
+      .rpc('ssh_fs_grep', {}, { timeoutMs: 50 })
+      .then(() => null)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AwbHttpError);
+    const awbError = error as AwbHttpError;
+    expect(awbError.name).toBe('AwbHttpError');
+    expect(awbError.code).toBe('rpc_timeout');
+    expect(awbError.message).toContain('ssh_fs_grep');
+    expect(awbError.message).toContain('50ms');
+  });
+
+  it('enforces a caller-supplied timeoutMs instead of awaiting a slow response', async () => {
+    const started = await listen((_req, res) => {
+      setTimeout(() => {
+        if (res.destroyed) return;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ result: { matches: [] } }));
+      }, 200);
+    });
+    server = started.server;
+    const client = new AwbHttpClient(started.baseUrl, 'token');
+    const error = await client
+      .rpc('ssh_fs_grep', {}, { timeoutMs: 30 })
+      .then(() => null)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AwbHttpError);
+    expect((error as AwbHttpError).code).toBe('rpc_timeout');
+  });
+
+  it('resolves a successful call that carries a timeoutMs budget', async () => {
+    const started = await listen((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ result: { ok: true } }));
+    });
+    server = started.server;
+    const client = new AwbHttpClient(started.baseUrl, 'token');
+    await expect(client.rpc('whoami', {}, { timeoutMs: 1000 })).resolves.toEqual({ ok: true });
+  });
 });

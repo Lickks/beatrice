@@ -38,6 +38,12 @@ export interface SshWorkdirScope {
 
 const SSH_SCHEME = 'ssh://';
 
+/**
+ * 重活 RPC 的桌面侧预算。节点侧 `fs_tree` / `fs_grep` 的单次预算固定为 300s,
+ * 桌面必须严格大于它,否则会先于节点放弃、把仍在跑的搜索误报成超时。
+ */
+export const SSH_HEAVY_RPC_TIMEOUT_MS = 330_000;
+
 export function isSshWorkdir(workdir: string | null | undefined): boolean {
   return typeof workdir === 'string' && workdir.startsWith(SSH_WORKDIR_SCHEME);
 }
@@ -292,7 +298,11 @@ export async function sshScanTree(
   const res = await getAwbClientOrThrow().rpc<{
     items?: Array<{ type?: string; name?: string; relPath?: string }>;
     truncated?: boolean;
-  }>('ssh_fs_tree', { host: scope.host, path: scope.root, cap });
+  }>(
+    'ssh_fs_tree',
+    { host: scope.host, path: scope.root, cap },
+    { timeoutMs: SSH_HEAVY_RPC_TIMEOUT_MS },
+  );
   const raw = Array.isArray(res.items) ? res.items : [];
   const items: SshScanItem[] = [];
   for (const row of raw) {
@@ -382,6 +392,7 @@ export async function sshGrep(
       pattern: foldCaseForRemoteGrep(query, opts.caseSensitive),
       max_matches: opts.maxMatches,
     },
+    { timeoutMs: SSH_HEAVY_RPC_TIMEOUT_MS },
   );
   const matches: WorkspaceGrepMatch[] = [];
   for (const line of Array.isArray(res.matches) ? res.matches : []) {

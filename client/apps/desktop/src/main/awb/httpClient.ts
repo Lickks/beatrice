@@ -48,6 +48,13 @@ interface AwbEndpoint {
 type AwbEndpointProvider = () => AwbEndpoint;
 type AwbRefresh = () => Promise<unknown>;
 
+/**
+ * Ceiling applied to every `rpc()` call that does not ask for its own budget.
+ * Heavy RPCs (`ssh_fs_tree` / `ssh_fs_grep`) pass a larger node-aware value;
+ * everything else just needs to stop spinning forever.
+ */
+export const DEFAULT_RPC_TIMEOUT_MS = 600_000;
+
 export interface AwbJsonRequestOptions {
   method?: string;
   authenticated?: boolean;
@@ -210,34 +217,58 @@ export class AwbHttpClient {
     return r.json;
   }
 
-  async rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  async rpc<T>(
+    method: string,
+    params: Record<string, unknown> = {},
+    opts: { timeoutMs?: number } = {},
+  ): Promise<T> {
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
     return this.withNodeRefresh(async () => {
-      const r = await nodeJson<{ result?: T; error?: string; code?: string }>(
-        joinUrl(this.serverUrl, '/rpc'),
-        {
-          method: 'POST',
-          headers: this.authHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ method, params }),
-        },
-      );
-      if (!r.json || typeof r.json !== 'object') {
-        throw new AwbHttpError(
-          `invalid/empty json for ${method} (${r.status}): ${r.rawText.slice(0, 200)}`,
-          'bad_response',
-          r.status,
+      const controller = new AbortController();
+      // `nodeRequest` destroys the request on abort, so the resulting error is
+      // indistinguishable from a plain transport failure. Remember that our own
+      // deadline fired to map only that case to `rpc_timeout`.
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+      try {
+        const r = await nodeJson<{ result?: T; error?: string; code?: string }>(
+          joinUrl(this.serverUrl, '/rpc'),
+          {
+            method: 'POST',
+            headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ method, params }),
+            signal: controller.signal,
+          },
         );
+        if (!r.json || typeof r.json !== 'object') {
+          throw new AwbHttpError(
+            `invalid/empty json for ${method} (${r.status}): ${r.rawText.slice(0, 200)}`,
+            'bad_response',
+            r.status,
+          );
+        }
+        if (r.status < 200 || r.status >= 300 || r.json.error) {
+          throw new AwbHttpError(
+            r.json.error || `rpc ${method} failed`,
+            r.json.code || 'rpc_error',
+            r.status,
+          );
+        }
+        if (r.json.result === undefined || r.json.result === null) {
+          throw new AwbHttpError(`rpc ${method} returned empty result`, 'empty_result', r.status);
+        }
+        return r.json.result as T;
+      } catch (error) {
+        if (timedOut) {
+          throw new AwbHttpError(`rpc ${method} timed out after ${timeoutMs}ms`, 'rpc_timeout');
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
       }
-      if (r.status < 200 || r.status >= 300 || r.json.error) {
-        throw new AwbHttpError(
-          r.json.error || `rpc ${method} failed`,
-          r.json.code || 'rpc_error',
-          r.status,
-        );
-      }
-      if (r.json.result === undefined || r.json.result === null) {
-        throw new AwbHttpError(`rpc ${method} returned empty result`, 'empty_result', r.status);
-      }
-      return r.json.result as T;
     });
   }
 
