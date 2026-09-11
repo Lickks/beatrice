@@ -402,6 +402,7 @@ import {
 import {
   markSessionUsedProjectContext,
   readSessionExtraDirsFromDb,
+  readSessionModelFromDb,
   readSessionWorkingDirFromDb,
 } from '../maker-host/session-storage.js';
 import {
@@ -8511,6 +8512,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // 而且这一步会先于 attach 把 Server 会话行建出来 —— 建行时写死
       // engine='claude',codex 的 token 从此全记到 Claude 头上。
       const reconcileWorkingDir = co.workingDir || row.workingDir || '';
+      const reconcileWorkdirForAwb =
+        reconstructSshProjectWorkingDir(reconcileWorkingDir, effectiveRemote) ??
+        reconcileWorkingDir;
       if (
         co.agentKind === 'claude-code' &&
         isAwbBackedSession(reconcileWorkingDir, effectiveRemote)
@@ -8520,8 +8524,22 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           sessionId,
           // 归一成 `ssh://host/dir`:下游按它换算 scratch 工作区名,老会话行里的
           // 裸绝对路径直接递过去会被当成 awb:// 工作区名解析。
-          reconstructSshProjectWorkingDir(reconcileWorkingDir, effectiveRemote) ??
-            reconcileWorkingDir,
+          reconcileWorkdirForAwb,
+          row.sdkSessionId,
+        );
+      }
+      // Codex 的 threadId 归位。codex 的 sdk_session_id 正常存的是 threadId(冷启动
+      // resume 全靠它),但 AWB attach 写 `awb:<serverSessionId>` 绑定时会把它盖掉 ——
+      // 盖上之后 `claudeResumeSessionId` 必然过滤成 undefined,懒建就退化成
+      // thread/start 开一条全新线程,之前聊的全丢且不报错(2026-09-11 实报:会话
+      // 9f1c7797 在 16:47 被重开成新 thread 而不是 resume 回原有的)。
+      // `resolveAwbCodexResumeId` 本地 threadId 可用时直接返回它、不发 RPC,只有被
+      // 盖成绑定串时才回 Server 取 resume_id —— 与上面 Claude 那条同一种兜底。
+      if (co.agentKind === 'codex' && isAwbBackedSession(reconcileWorkingDir, effectiveRemote)) {
+        const { resolveAwbCodexResumeId } = await import('../awb/chatTransport.js');
+        co.resumeSessionId = await resolveAwbCodexResumeId(
+          sessionId,
+          reconcileWorkdirForAwb,
           row.sdkSessionId,
         );
       }
@@ -11097,6 +11115,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     synthesizeOrcaVendorOptionsFromDb,
     readSessionExtraDirsFromDb,
     readSessionWorkingDirFromDb,
+    readSessionModelFromDb,
+    // Codex 的「模型已切、线程还活着」对账(见 awb/codexThreadModelStale.ts);
+    // 软关走与鉴权模式切换同一套抑制窗口,保住 worktree / 临时附件。
+    closeSessionForModelReconcile: (sessionId) =>
+      withRehydrateCloseSuppressed(sessionId, () => maker.closeSession(sessionId)),
     withRehydrateCloseSuppressed,
     bootstrapSession,
     markOrcaRoleIfNeeded,

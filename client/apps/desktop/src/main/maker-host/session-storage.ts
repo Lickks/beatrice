@@ -240,6 +240,25 @@ export async function readSessionWorkingDirFromDb(id: string): Promise<string | 
 }
 
 /**
+ * 读 sessions.model(会话当前选中的模型,目录口径)。
+ *
+ * SEND 派发前用它给「活着的 Codex thread 与表里模型是否一致」对账:AWB/SSH 的模型
+ * 切换只写这张表,而 Codex 的 thread 挂在 per-operator 长命 daemon 上、不会像 Claude
+ * 的 cc-mgr 那样空闲回收,导致线程一直用旧模型跑(2026-09-11 实报)。行不存在 / 空值
+ * → null,不抛错。
+ */
+export async function readSessionModelFromDb(id: string): Promise<string | null> {
+  const db = getDbClient().drizzle;
+  const rows = await db
+    .select({ model: sessions.model })
+    .from(sessions)
+    .where(eq(sessions.id, id))
+    .limit(1);
+  const raw = rows[0]?.model;
+  return typeof raw === 'string' && raw.trim() !== '' ? raw : null;
+}
+
+/**
  * 读 sessions.extra_dirs (TEXT JSON 数组) 反序列化为 string[]。
  * SEND lazy-create handler 用它兜底 (renderer 不走 createOpts 透传 extraDirs)。
  * 失败 / 空 / 不是数组 → 返回 []，不抛错。

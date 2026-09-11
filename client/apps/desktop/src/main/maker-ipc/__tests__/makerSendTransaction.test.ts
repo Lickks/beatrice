@@ -1789,4 +1789,126 @@ describe('session-agent-switch handoff injection', () => {
     const bootstrapOpts = vi.mocked(deps.bootstrapSession).mock.calls[0][0];
     expect(bootstrapOpts.model).toBe('deepseek-v4-flash-vision-exp');
   });
+
+  describe('AWB/SSH Codex 会话「模型已切、线程还活着」对账', () => {
+    function awbLiveDeps(overrides: Partial<MakerSendTransactionDeps> = {}) {
+      const live = createSession({
+        workDir: 'awb://default',
+        remoteHostId: 'awb',
+        model: 'deepseek-v4-flash-vision-exp',
+      });
+      const harness = createDeps({
+        getSession: vi.fn(() => live),
+        readSessionModelFromDb: vi.fn(async () => 'deepseek-v4.1-flash'),
+        closeSessionForModelReconcile: vi.fn(async () => {}),
+        ...overrides,
+      });
+      return { ...harness, live };
+    }
+
+    it('线程模型与表里不一致 → 软关会话,落到 lazy-create 按新模型重建', async () => {
+      const { deps, live } = awbLiveDeps();
+      const transaction = createMakerSendTransaction(deps);
+
+      await transaction.sendToAgentAccepted(
+        'session-1',
+        'hi',
+        { agentKind: 'codex', workingDir: 'awb://default', model: 'deepseek-v4.1-flash' },
+        {},
+      );
+
+      // 不是把新模型热推给旧线程,而是关掉它让下方 lazy-create 重建。
+      expect(deps.closeSessionForModelReconcile).toHaveBeenCalledWith('session-1');
+      expect(live.send).not.toHaveBeenCalled();
+      expect(deps.bootstrapSession).toHaveBeenCalledTimes(1);
+      const bootstrapOpts = vi.mocked(deps.bootstrapSession).mock.calls[0][0];
+      expect(bootstrapOpts.model).toBe('deepseek-v4.1-flash');
+    });
+
+    it('模型一致(含 wire 变体写法) → 不重建,直接发给活会话', async () => {
+      const { deps, live } = awbLiveDeps({
+        readSessionModelFromDb: vi.fn(async () => 'gpt-5.4'),
+      });
+      const consistent = createSession({
+        workDir: 'awb://default',
+        remoteHostId: 'awb',
+        model: 'gpt-5.4-codex',
+      });
+      vi.mocked(deps.getSession).mockReturnValue(consistent);
+      const transaction = createMakerSendTransaction(deps);
+
+      await transaction.sendToAgentAccepted(
+        'session-1',
+        'hi',
+        { agentKind: 'codex', workingDir: 'awb://default', model: 'gpt-5.4' },
+        {},
+      );
+
+      expect(deps.closeSessionForModelReconcile).not.toHaveBeenCalled();
+      expect(consistent.send).toHaveBeenCalledTimes(1);
+      expect(deps.bootstrapSession).not.toHaveBeenCalled();
+      expect(live.send).not.toHaveBeenCalled();
+    });
+
+    it('本机 Codex 会话不做这层对账(local 切模型直接热推 thread)', async () => {
+      const live = createSession({
+        workDir: 'C:\\repo',
+        remoteHostId: null,
+        model: 'deepseek-v4-flash-vision-exp',
+      });
+      const { deps } = awbLiveDeps({ getSession: vi.fn(() => live) });
+      const transaction = createMakerSendTransaction(deps);
+
+      await transaction.sendToAgentAccepted(
+        'session-1',
+        'hi',
+        { agentKind: 'codex', workingDir: 'C:\\repo', model: 'deepseek-v4.1-flash' },
+        {},
+      );
+
+      expect(deps.readSessionModelFromDb).not.toHaveBeenCalled();
+      expect(deps.closeSessionForModelReconcile).not.toHaveBeenCalled();
+      expect(live.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('Claude 的 AWB 会话不受影响(只有 Codex 走这条对账)', async () => {
+      const live = createSession({
+        agentKind: 'claude-code',
+        workDir: 'awb://default',
+        remoteHostId: 'awb',
+        model: 'deepseek-v4-flash-vision-exp',
+      });
+      const { deps } = awbLiveDeps({ getSession: vi.fn(() => live) });
+      const transaction = createMakerSendTransaction(deps);
+
+      await transaction.sendToAgentAccepted(
+        'session-1',
+        'hi',
+        { agentKind: 'claude-code', workingDir: 'awb://default', model: 'deepseek-v4.1-flash' },
+        {},
+      );
+
+      expect(deps.closeSessionForModelReconcile).not.toHaveBeenCalled();
+      expect(live.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('读表失败 → 保持现状,不误重建', async () => {
+      const { deps, live } = awbLiveDeps({
+        readSessionModelFromDb: vi.fn(async () => {
+          throw new Error('db unavailable');
+        }),
+      });
+      const transaction = createMakerSendTransaction(deps);
+
+      await transaction.sendToAgentAccepted(
+        'session-1',
+        'hi',
+        { agentKind: 'codex', workingDir: 'awb://default', model: 'deepseek-v4.1-flash' },
+        {},
+      );
+
+      expect(deps.closeSessionForModelReconcile).not.toHaveBeenCalled();
+      expect(live.send).toHaveBeenCalledTimes(1);
+    });
+  });
 });
