@@ -307,7 +307,7 @@ export class SshPool {
     opts: { cwd?: string; input?: string; timeoutMs?: number; secret?: string } = {},
   ): Promise<SshExecResult> {
     const entry = await this.acquire(host, opts.secret);
-    if (!entry.shell) entry.shell = new CommandShell(entry.client);
+    if (!entry.shell) entry.shell = new CommandShell(entry.client, host.loginShell);
     const shell = entry.shell;
     // Chain onto whatever is already queued for this host. Failures are
     // absorbed so one command's error cannot break the queue for the next.

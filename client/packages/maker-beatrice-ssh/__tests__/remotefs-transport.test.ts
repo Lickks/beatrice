@@ -80,10 +80,30 @@ class FakeShellStream extends EventEmitter {
   }
 }
 
+/**
+ * `open()` execs `echo "$SHELL"` first to pick the login command (see
+ * command-shell.ts's `resolveLoginCommand`) before it execs the real
+ * persistent shell — answer that probe out of band so it never lands in
+ * `stream.writes`/consumes a queued script entry.
+ */
+function fakeShellProbe(): EventEmitter & { stderr: EventEmitter } {
+  const probe = new EventEmitter() as EventEmitter & { stderr: EventEmitter };
+  probe.stderr = new EventEmitter();
+  queueMicrotask(() => {
+    probe.emit('data', Buffer.from('/bin/bash\n'));
+    probe.emit('close');
+  });
+  return probe;
+}
+
 function makeFakeShellClient(stream: FakeShellStream) {
   const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
   client.end = () => client.emit('close');
-  client.shell = (_pty: unknown, cb: (err: Error | null, s: unknown) => void) => cb(null, stream);
+  client.exec = (
+    command: string,
+    _opts: unknown,
+    cb: (err: Error | null, s: unknown) => void,
+  ) => cb(null, command === 'echo "$SHELL"' ? fakeShellProbe() : stream);
   return client as unknown as Client;
 }
 

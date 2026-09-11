@@ -3376,6 +3376,7 @@ def add_ssh_host(
     user: str,
     auth: str,
     secret: str,
+    login_shell: str | None = None,
     uid: int | None = None,
     gid: int | None = None,
 ) -> dict[str, Any]:
@@ -3386,15 +3387,16 @@ def add_ssh_host(
     if any(h["id"] == id for h in hosts):
         raise FsError("host id already exists", "ssh_duplicate_id")
     _write_ssh_secret(ssh_dir, id, secret, uid=uid, gid=gid)
-    hosts.append(
-        {
-            "id": id,
-            "host": host.strip(),
-            "port": int(port or 22),
-            "user": user.strip(),
-            "auth": auth or "key",
-        }
-    )
+    entry = {
+        "id": id,
+        "host": host.strip(),
+        "port": int(port or 22),
+        "user": user.strip(),
+        "auth": auth or "key",
+    }
+    if login_shell:
+        entry["loginShell"] = login_shell
+    hosts.append(entry)
     _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
     return {"id": id, "added": True}
 
@@ -3409,6 +3411,7 @@ def update_ssh_host(
     auth: str,
     secret: str,
     new_id: str | None = None,
+    login_shell: str | None = None,
     uid: int | None = None,
     gid: int | None = None,
 ) -> dict[str, Any]:
@@ -3446,6 +3449,8 @@ def update_ssh_host(
     target["port"] = int(port or 22)
     target["user"] = user.strip()
     target["auth"] = auth or target.get("auth") or "key"
+    if login_shell:
+        target["loginShell"] = login_shell
     _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
     return {"id": next_id, "updated": True}
 

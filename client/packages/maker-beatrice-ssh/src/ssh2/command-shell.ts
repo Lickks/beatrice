@@ -109,10 +109,21 @@ export class CommandShell {
    * Which command starts the persistent shell — resolved once per
    * connection (the account's shell doesn't change mid-session) and reused
    * on every later reopen, so a timeout-triggered reopen doesn't re-probe.
+   * Seeded from `loginShellHint` when the caller already knows the answer
+   * (a host's `HostEntry.loginShell`, captured once at "test connection"
+   * time) — dropped back to null if it ever turns out wrong, so the next
+   * reopen re-probes live instead of repeating the same broken command.
    */
   private loginCommand: string | null = null;
 
-  constructor(private readonly client: Client) {}
+  constructor(
+    private readonly client: Client,
+    loginShellHint?: string,
+  ) {
+    if (loginShellHint) {
+      this.loginCommand = CSH_FAMILY.test(loginShellHint) ? TCSH_LOGIN_COMMAND : 'bash --login';
+    }
+  }
 
   /** True while a command is in flight; callers use another channel instead. */
   get busy(): boolean {
@@ -301,6 +312,14 @@ export class CommandShell {
         pending.timer = setTimeout(() => {
           // No pty means no ^C. Tear the shell down; the next call reopens it.
           this.dropShell();
+          if (opts.discard) {
+            // The login command didn't even let the shell finish starting.
+            // If it came from a persisted hint that's now stale (the
+            // account's shell changed since the host was last tested),
+            // trusting it forever would just repeat this timeout on every
+            // reopen. Drop it so the next open() probes live instead.
+            this.loginCommand = null;
+          }
           this.failPending(
             opts.discard
               ? new SshDiagError(

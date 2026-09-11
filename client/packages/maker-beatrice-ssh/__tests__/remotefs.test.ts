@@ -357,12 +357,12 @@ describe('grep', () => {
 });
 
 /**
- * `readFile` goes through `pool.run()` (`client.shell()`), not
- * `client.exec()` / `client.sftp()` like the fakes above — it runs on the
- * shared long-lived shell, the same transport `getRemoteCaps` uses for its
- * own dialect probe. This fake mirrors command-shell.test.ts's
- * `FakeShellStream` framing contract: markers echoed back after scripted
- * output, the shell's own priming `:` answered first.
+ * `readFile` goes through `pool.run()`'s persistent shell, not the
+ * `client.sftp()` fakes above — it runs on the shared long-lived shell, the
+ * same transport `getRemoteCaps` uses for its own dialect probe. This fake
+ * mirrors command-shell.test.ts's `FakeShellStream` framing contract:
+ * markers echoed back after scripted output, the shell's own priming `:`
+ * answered first.
  */
 const SHELL_MARKER = /__beatrice_[a-z0-9]+__/;
 
@@ -404,11 +404,31 @@ class FakeShellStream extends EventEmitter {
   }
 }
 
-/** ssh2 Client stand-in whose `shell()` hands back one scripted stream. */
+/**
+ * `open()` execs `echo "$SHELL"` first to pick the login command (see
+ * command-shell.ts's `resolveLoginCommand`) before it execs the real
+ * persistent shell — answer that probe out of band so it never lands in
+ * `stream.writes`/consumes a queued script entry.
+ */
+function fakeShellProbe(): EventEmitter & { stderr: EventEmitter } {
+  const probe = new EventEmitter() as EventEmitter & { stderr: EventEmitter };
+  probe.stderr = new EventEmitter();
+  queueMicrotask(() => {
+    probe.emit('data', Buffer.from('/bin/bash\n'));
+    probe.emit('close');
+  });
+  return probe;
+}
+
+/** ssh2 Client stand-in whose `exec()` hands back one scripted stream. */
 function makeFakeShellClient(stream: FakeShellStream) {
   const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
   client.end = () => client.emit('close');
-  client.shell = (_pty: unknown, cb: (err: Error | null, s: unknown) => void) => cb(null, stream);
+  client.exec = (
+    command: string,
+    _opts: unknown,
+    cb: (err: Error | null, s: unknown) => void,
+  ) => cb(null, command === 'echo "$SHELL"' ? fakeShellProbe() : stream);
   return client as unknown as Client;
 }
 
@@ -673,12 +693,34 @@ describe('writeFile', () => {
     }
   }
 
-  /** ssh2 Client stand-in offering both `shell()` (pool.run) and `exec()` (mkdirp's pool.exec). */
+  /**
+   * `open()` execs `echo "$SHELL"` first to pick the login command (see
+   * command-shell.ts's `resolveLoginCommand`) — routed here without landing
+   * in `execCommands`, which every mkdirp assertion below counts exactly.
+   */
+  function fakeShellProbe(): EventEmitter & { stderr: EventEmitter } {
+    const probe = new EventEmitter() as EventEmitter & { stderr: EventEmitter };
+    probe.stderr = new EventEmitter();
+    queueMicrotask(() => {
+      probe.emit('data', Buffer.from('/bin/bash\n'));
+      probe.emit('close');
+    });
+    return probe;
+  }
+
+  /** ssh2 Client stand-in offering `exec()` for both the persistent shell (pool.run) and one-off commands (mkdirp's pool.exec). */
   function makeClient(stream: FakeShellStream, execCommands: string[]) {
     const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
     client.end = () => client.emit('close');
-    client.shell = (_pty: unknown, cb: (err: Error | null, s: unknown) => void) => cb(null, stream);
     client.exec = (command: string, _o: unknown, cb: (err: null, s: unknown) => void) => {
+      if (command === 'echo "$SHELL"') {
+        cb(null, fakeShellProbe());
+        return;
+      }
+      if (command === 'bash --login') {
+        cb(null, stream);
+        return;
+      }
       execCommands.push(command);
       const s = new EventEmitter() as EventEmitter & Record<string, unknown>;
       s.stderr = new EventEmitter();

@@ -1543,7 +1543,8 @@ class RpcRouter:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
         self._ssh_repair(ctx, ssh_dir)
-        self._ssh_probe(ctx, payload, ssh_dir)
+        probe_result = self._ssh_probe(ctx, payload, ssh_dir)
+        login_shell = probe_result.get("loginShell") if isinstance(probe_result, dict) else None
         try:
             return fsmod.add_ssh_host(
                 ssh_dir,
@@ -1553,6 +1554,7 @@ class RpcRouter:
                 user=str(payload.get("user") or ""),
                 auth=str(payload.get("auth") or "key"),
                 secret=str(payload.get("secret") or ""),
+                login_shell=login_shell,
                 **self._ssh_owner(ctx),
             )
         except fsmod.FsError as e:
@@ -1569,7 +1571,8 @@ class RpcRouter:
                 secret = fsmod._ssh_secret_path(ssh_dir, host_id).read_text(encoding="utf-8")
             except OSError:
                 secret = ""
-        self._ssh_probe(ctx, {**payload, "secret": secret}, ssh_dir)
+        probe_result = self._ssh_probe(ctx, {**payload, "secret": secret}, ssh_dir)
+        login_shell = probe_result.get("loginShell") if isinstance(probe_result, dict) else None
         try:
             result = fsmod.update_ssh_host(
                 ssh_dir,
@@ -1580,6 +1583,7 @@ class RpcRouter:
                 auth=str(payload.get("auth") or "key"),
                 secret=str(payload.get("secret") or ""),
                 new_id=str(payload.get("new_id") or payload.get("id") or ""),
+                login_shell=login_shell,
                 **self._ssh_owner(ctx),
             )
         except fsmod.FsError as e:
