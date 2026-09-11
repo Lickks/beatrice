@@ -39,8 +39,12 @@ TOPIC_CATEGORIES = ("feature", "improvement", "fix")
 
 
 def _valid_topic(topic: Any) -> bool:
-    """A topic needs a non-empty title; the body is optional (title-only entries
-    are the categorized-list style). A present category must be one we render."""
+    """Title is the only required field.
+
+    New notices also carry a `category`; `text` / `emoji` are tolerated here
+    purely so already-published legacy notices stay re-publishable. A
+    present-but-unknown category is rejected.
+    """
     if not isinstance(topic, dict):
         return False
     if not isinstance(topic.get("title"), str) or not topic["title"].strip():

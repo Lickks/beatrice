@@ -31,14 +31,15 @@ export function isTopicCategory(value: unknown): value is TopicCategory {
   return typeof value === 'string' && (TOPIC_CATEGORIES as readonly string[]).includes(value);
 }
 
-/** Topic-format (v2) block: one user-facing theme. */
+/** Topic-format (v2) block: one user-facing change. */
 export interface RawTopic {
   id?: string;
+  /** Legacy-only. New notices are title-only; kept so old payloads still render. */
   emoji?: string;
   title: string;
-  /** Optional body. Categorized-list topics carry the whole message in the title. */
+  /** Legacy-only, same reason as `emoji`. */
   text?: string;
-  /** Which of the three groups this entry belongs to. Absent ⇒ legacy flat list. */
+  /** Category for the three-group layout. Absent ⇒ legacy flat list. */
   category?: TopicCategory;
   contributors?: string[];
 }
@@ -82,9 +83,9 @@ interface AuthorGroupLike {
 }
 
 /**
- * A topic renders iff it has a non-blank title. The body is optional — a
- * categorized-list entry is just the title line. A present but unknown category
- * is malformed: rendering it would silently drop the entry from every group.
+ * A topic renders iff it has a non-blank title — that is the whole content of a
+ * new notice. A present but unknown category is malformed: rendering it would
+ * silently drop the entry from every group.
  */
 export function isRenderableTopic(topic: TopicLike | null | undefined): boolean {
   if (typeof topic?.title !== 'string' || topic.title.trim() === '') return false;

@@ -35,16 +35,16 @@ export interface ReleaseNoteSection {
   items: ReleaseNoteItem[];
 }
 
-/** Topic-format (v2) block: one user-facing theme. */
+/** Topic-format (v2) block: one user-facing change. */
 export interface ReleaseNoteTopic {
   /** Stable internal id shared by every localized version of the topic. */
   id?: string;
-  /** Leading emoji for the topic title. Optional — renderer tolerates absence. */
+  /** Legacy-only. New notices are title-only; kept so old payloads still render. */
   emoji?: string;
   title: string;
-  /** Optional body. Categorized-list topics carry the whole message in the title. */
+  /** Legacy-only, same reason as `emoji`. */
   text?: string;
-  /** Which of the three groups this entry belongs to. Absent ⇒ legacy flat list. */
+  /** Category for the three-group layout. Absent ⇒ legacy flat list. */
   category?: TopicCategory;
   /** Contributors credited on this topic (small text next to the title). */
   contributors: string[];
