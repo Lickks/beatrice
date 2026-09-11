@@ -574,15 +574,30 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         service.apply_platform_settings(params)
         if "auth_mode" in params:
             model_catalog_snapshots.mark_stale()
+            _clear_probes_for_engine(ENGINE_CLAUDE)
         if "codex_auth_mode" in params:
             codex_model_catalog_snapshots.mark_stale()
+            _clear_probes_for_engine(ENGINE_CODEX)
         if set(params) & {"gateway_base_url", "gateway_api_key", "clear_gateway_api_key"}:
             # 网关地址/key 变了,两个引擎共用同一个 lab 网关探测结果,codex 的
             # 缓存目录同样失效——只标 Claude 那份会让管理端 codex 目录继续显示
-            # 换 key 之前探到的旧数据。
+            # 换 key 之前探到的旧数据。档位探测结果是照着网关量的，同样失效。
             model_catalog_snapshots.mark_stale()
             codex_model_catalog_snapshots.mark_stale()
+            _clear_probes_for_engine(ENGINE_CLAUDE)
+            _clear_probes_for_engine(ENGINE_CODEX)
         return _platform_settings_get()
+
+    def _clear_probes_for_engine(engine: str) -> None:
+        """换认证模式 / 换网关后丢弃该引擎的档位探测结果。
+
+        探测结果是照着**当时的网关**量出来的；换了上游，它就是错的。清掉让档位回落到
+        新上游的目录上报（订阅模式的官方目录才是权威）或 bundled / 启发式。
+        """
+        current = service.runtime_config()["settings"]
+        probes = dict(current.get("effort_probes") or {})
+        if probes.pop(engine, None) is not None:
+            service.update_runtime_settings({"effort_probes": probes})
 
     def _global_model_call(method: str, params: dict[str, Any]) -> Any:
         failures: list[str] = []

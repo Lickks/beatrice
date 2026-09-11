@@ -274,7 +274,12 @@ def _effective_efforts(
 ) -> list[str]:
     """Resolve per-model effort levels.
 
-    优先级：管理员覆盖 > 探测结果 > 网关/官方上报 > codex bundled 目录 > 启发式兜底。
+    优先级：管理员覆盖 > **目录自身上报** > 探测结果 > codex bundled > 启发式。
+
+    目录上报（官方 ``capabilities.effort``）排在探测之前，是因为它来自**当前认证模式
+    真正要打的那条上游**：订阅模式下官方目录即权威，而探测结果是照着网关量的，跨模式
+    复用会拿网关的答案盖掉官方的。网关模式上报通常为空（``/v1/models`` 不报能力），
+    于是自然落到探测。两者都没有才用 codex bundled / 启发式。
 
     ``engine`` 决定读哪一份覆盖、以及按哪份合法集过滤：两个引擎的档位集合本就不同
     （Codex 有 ultra / minimal，Claude 没有），共用一个集合会把档位串味。
@@ -282,14 +287,14 @@ def _effective_efforts(
     override = _override_for(model_id, engine)
     if override and override.get("efforts"):
         return _valid_efforts(list(override["efforts"]), engine=engine)
-    probe = _probe_efforts(model_id, engine)
-    if probe and probe.get("efforts"):
-        return _valid_efforts(list(probe["efforts"]), engine=engine)
     reported_efforts = (
         _efforts_from_gateway_entry(reported, engine) if isinstance(reported, dict) else None
     )
     if reported_efforts:
         return reported_efforts
+    probe = _probe_efforts(model_id, engine)
+    if probe and probe.get("efforts"):
+        return _valid_efforts(list(probe["efforts"]), engine=engine)
     if engine == ENGINE_CODEX:
         bundled = _codex_bundled_efforts().get(model_id)
         if bundled and bundled.get("efforts"):
@@ -592,9 +597,15 @@ def _effort_source(
 ) -> dict[str, Any]:
     """档位是从哪来的 + 探测元信息。管理端据此显示「实测 / 上报 / 猜测」。
 
-    ``source`` 取值：``probe``（上游实测）、``reported``（网关/官方目录上报）、
-    ``heuristic``（按模型 id 猜的兜底）。后两者没有可信度元信息。
+    ``source`` 取值：``reported``（网关/官方目录上报）、``probe``（上游实测）、
+    ``bundled``（codex 自带目录）、``heuristic``（按模型 id 猜的兜底）。
+    判定顺序必须与 ``_effective_efforts`` 一致，否则展示的来源与实际生效的档位对不上。
     """
+    reported_efforts = (
+        _efforts_from_gateway_entry(reported, engine) if isinstance(reported, dict) else None
+    )
+    if reported_efforts:
+        return {"source": "reported"}
     probe = _probe_efforts(model_id, engine)
     if probe and probe.get("efforts"):
         return {
@@ -604,11 +615,6 @@ def _effort_source(
             "probed_at": probe.get("probed_at"),
             "detail": probe.get("detail"),
         }
-    reported_efforts = (
-        _efforts_from_gateway_entry(reported, engine) if isinstance(reported, dict) else None
-    )
-    if reported_efforts:
-        return {"source": "reported"}
     if engine == ENGINE_CODEX:
         bundled = _codex_bundled_efforts().get(model_id)
         if bundled and bundled.get("efforts"):

@@ -355,16 +355,25 @@ export type GlobalCatalogModel = {
   context_window?: number | null;
   efforts?: string[];
   default_effort?: string | null;
+  // 档位是从哪来的：probe=上游实测、reported=网关/官方上报、bundled=codex 自带目录、
+  // heuristic=按模型名猜的兜底。管理端据此区分「真值」和「编的」。
+  effort_source?: EffortSource | null;
   override?: boolean;
   // 登记表里有、这次探测没报的模型；管理端仍然列出，客户端目录里没有。
   stale?: boolean;
 };
 
+export type EffortSource = {
+  source: "probe" | "reported" | "bundled" | "heuristic";
+  confidence?: string | null;
+  method?: string | null;
+  probed_at?: number | null;
+  detail?: string | null;
+};
+
 export type GlobalModelOverride = {
   display_name?: string | null;
   context_window?: number | null;
-  efforts?: string[];
-  default_effort?: string | null;
   oneshot?: boolean;
 };
 
@@ -376,13 +385,17 @@ export const MODEL_ENGINE_LABELS: Record<ModelEngine, string> = {
   codex: "Codex",
 };
 
-//: 每个引擎的推理强度档位。Codex 有 ultra，Claude 没有 —— 共用一个列表会把
-//: Codex 唯一的最高档漏掉，或给 Claude 露出一个它不认的档。
+//: 每个引擎**可选**的推理强度档位（探测结果也按这份集合裁剪）。Codex 有 minimal 与
+//: ultra，Claude 没有 —— 共用一个列表会把 Codex 独有的档漏掉，或给 Claude 露出它不认的档。
+//: 探测结果可能少于这份全集（上游真不支持某些档），展示以探测值为准。
 export const MODEL_EFFORT_OPTIONS: Record<ModelEngine, string[]> = {
   claude: ["low", "medium", "high", "xhigh", "max"],
-  codex: ["low", "medium", "high", "xhigh", "max", "ultra"],
+  codex: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
 };
+//: 展示名。含探测可能报出的 none（关闭档），它不在可选集里，只在结果里出现时展示。
 export const MODEL_EFFORT_LABELS: Record<string, string> = {
+  none: "关闭",
+  minimal: "最低",
   low: "低",
   medium: "中",
   high: "高",
@@ -463,6 +476,8 @@ export type ControlSettings = {
   node_access_token_ttl_sec?: number;
   node_admin_token_ttl_sec?: number;
   model_overrides?: Record<ModelEngine, Record<string, GlobalModelOverride>>;
+  // 档位探测结果，按引擎各一份：{claude: {model_id: {...}}, codex: {...}}。
+  effort_probes?: Partial<Record<ModelEngine, Record<string, unknown>>>;
   catalog?: GlobalModelCatalog;
   catalog_meta?: GlobalModelCatalogMeta;
   // Codex 目录与 Claude 那份互不覆盖（CP 按 mode × engine 二维分桶）。
@@ -480,6 +495,8 @@ export type ControlSettings = {
   note?: string;
   daemons_stopped?: number;
   probe?: { ok?: boolean; error?: string | null; model_count?: number } | null;
+  // 只在 admin_global_effort_probe 的响应里出现：本次探测的统计。
+  effort_probe?: EffortProbeResult | null;
 };
 
 export type ControlSettingsPatch = {
@@ -564,6 +581,43 @@ export function testGlobalModelConnection(token: string, engine: ModelEngine, mo
     engine,
     model_id: modelId,
   });
+}
+
+export type EffortProbeResult = {
+  engine: ModelEngine;
+  probed: number;
+  failed: number;
+  results: Record<
+    string,
+    {
+      efforts: string[];
+      default_effort?: string | null;
+      method?: string | null;
+      confidence?: string | null;
+      protocol?: string | null;
+      detail?: string | null;
+      probed_at?: number | null;
+    }
+  >;
+  failures: Array<Record<string, unknown>>;
+};
+
+//: 探测一批模型真实支持的档位（真打上游，产生少量真实 token 消耗）。不传 models
+//: 就探该引擎目录里的全部模型。结果落控制面并下发给所有节点。
+export function probeGlobalModelEfforts(
+  token: string,
+  engine: ModelEngine,
+  modelIds?: string[]
+) {
+  return rpc<ControlSettings>(token, "admin_global_effort_probe", {
+    engine,
+    ...(modelIds && modelIds.length ? { models: modelIds } : {}),
+  });
+}
+
+//: 清掉某引擎的探测结果，档位回落到网关上报 / codex 自带目录 / 启发式。
+export function clearGlobalEffortProbe(token: string, engine: ModelEngine) {
+  return rpc<ControlSettings>(token, "admin_global_effort_probe_clear", { engine });
 }
 
 export function setGlobalModelOverride(

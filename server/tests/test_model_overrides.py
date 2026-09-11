@@ -529,7 +529,23 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     assert ids["gw-flash"]["efforts"] == ["low", "medium"]
     assert ids["gw-opus"]["efforts"] == ["low", "medium", "high", "xhigh", "max"]
 
-    # 探测结果压过网关上报。
+    # 探测结果：网关没上报能力时（网关模式常态）由它给出真值。
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+            [
+                modelsmod._normalize_model_entry({"id": "gw-flash", "name": "GW Flash"}),
+            ],
+            None,
+        ),
+    )
+    catalog = modelsmod.list_models()
+    ids = {m["id"]: m for m in catalog["models"]}
+    # 无上报、无探测 → 启发式
+    assert ids["gw-flash"]["efforts"] == ["low", "medium", "high"]
+    assert ids["gw-flash"]["effort_source"]["source"] == "heuristic"
+
     platset.set_effort_probes(
         "claude",
         {"gw-flash": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high"}},
@@ -541,6 +557,25 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     assert ids["gw-flash"]["default_effort"] == "high"
     assert ids["gw-flash"]["effort_source"]["source"] == "probe"
     assert ids["gw-flash"]["effort_source"]["confidence"] == "high"
+
+    # 目录自身上报排第一：换模式后官方目录的能力必须压过照网关量的探测结果，
+    # 否则订阅模式的权威数据会被网关的旧答案盖掉。
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+            [
+                modelsmod._normalize_model_entry(
+                    {"id": "gw-flash", "name": "GW Flash", "capabilities": {"effort_levels": ["low", "medium", "high", "max"]}}
+                ),
+            ],
+            None,
+        ),
+    )
+    catalog = modelsmod.list_models()
+    ids = {m["id"]: m for m in catalog["models"]}
+    assert ids["gw-flash"]["efforts"] == ["low", "medium", "high", "max"]
+    assert ids["gw-flash"]["effort_source"]["source"] == "reported"
 
 
 def test_agent_capabilities_per_model_efforts(monkeypatch) -> None:
