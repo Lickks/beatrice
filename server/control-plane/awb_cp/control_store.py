@@ -27,7 +27,7 @@ from awb_cp import models as m
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -74,11 +74,10 @@ class AuthenticationError(ControlStoreError):
 MODEL_ORIGINS = ("gateway", "subscription", "manual")
 
 #: 管理端可覆盖的模型属性列（都在 model_overrides 表上）。
+#: 档位不在此列 —— 它不再是人工配置项，真值来自档位探测。
 MODEL_ATTRIBUTE_COLUMNS = (
     "display_name_override",
     "context_window",
-    "efforts",
-    "default_effort",
     "is_oneshot",
 )
 
@@ -101,18 +100,12 @@ def _model_row(row: m.Model) -> dict[str, Any]:
 
 
 def _override_row(row: m.ModelOverride) -> dict[str, Any]:
-    """model_overrides 的一行 → 稳定 dict。
-
-    efforts 是 JSON 列，读回来已经是 list；这里只保证元素是 str。
-    """
-    raw = row.efforts
+    """model_overrides 的一行 → 稳定 dict。"""
     return {
         "engine": row.engine,
         "model_id": row.model_id,
         "display_name_override": row.display_name_override,
         "context_window": int(row.context_window) if row.context_window is not None else None,
-        "efforts": [str(e) for e in raw] if isinstance(raw, list) else None,
-        "default_effort": row.default_effort,
         "is_oneshot": bool(row.is_oneshot),
         "updated_at": row.updated_at,
     }
@@ -125,10 +118,6 @@ def _override_entry(row: dict[str, Any]) -> dict[str, Any]:
         entry["display_name"] = str(row["display_name_override"])
     if row.get("context_window"):
         entry["context_window"] = int(row["context_window"])
-    if row.get("efforts"):
-        entry["efforts"] = list(row["efforts"])
-    if row.get("default_effort"):
-        entry["default_effort"] = str(row["default_effort"])
     if row.get("is_oneshot"):
         entry["oneshot"] = True
     return entry
@@ -179,6 +168,7 @@ class ControlStore:
         m.ControlBase.metadata.create_all(self.engine)
         needs_override_import = False
         needs_engine_upgrade = False
+        needs_drop_effort_columns = False
         with self._session() as session:
             version = session.scalar(
                 select(m.SchemaMeta.version).where(m.SchemaMeta.component == "control-plane")
@@ -220,6 +210,12 @@ class ControlStore:
                 # 也补 engine 列。两件事都必须按旧数据回填，否则升级后管理端会看到
                 # 「覆盖全没了」。
                 needs_engine_upgrade = True
+            if version is not None and version < 7:
+                # 档位不再是人工覆盖项（真值来自档位探测 models.effort_probes 与
+                # 各引擎目录上报）：把 model_overrides 上的 efforts / default_effort
+                # 两列删掉。存量里那些人工值是错的（本次改动正是因为它们是编的），
+                # 不迁移，直接丢弃；`create_all` 建的新库本来就没有这两列。
+                needs_drop_effort_columns = True
             upsert(
                 session,
                 m.SchemaMeta,
@@ -231,6 +227,8 @@ class ControlStore:
         if needs_engine_upgrade:
             self._upgrade_model_overrides_to_engine()
             self._upgrade_group_models_to_engine()
+        if needs_drop_effort_columns:
+            self._drop_override_effort_columns()
 
     def ping(self) -> bool:
         with self._session() as session:
@@ -748,8 +746,6 @@ class ControlStore:
             raise ValueError("unsupported model attributes: " + ", ".join(sorted(unknown)))
         now = iso_utc()
         values = dict(fields)
-        if "efforts" in values and values["efforts"] is not None:
-            values["efforts"] = list(values["efforts"])
         if "is_oneshot" in values:
             values["is_oneshot"] = bool(values["is_oneshot"])
         with self._session() as session:
@@ -869,10 +865,6 @@ class ControlStore:
                     fields["context_window"] = int(entry["context_window"])
                 except (TypeError, ValueError):
                     pass
-            if isinstance(entry.get("efforts"), list):
-                fields["efforts"] = [str(e) for e in entry["efforts"]]
-            if entry.get("default_effort"):
-                fields["default_effort"] = str(entry["default_effort"])[:16]
             if entry.get("oneshot"):
                 fields["is_oneshot"] = True
             if fields:
@@ -909,17 +901,6 @@ class ControlStore:
                     fields["context_window"] = int(values["context_window"])
                 except (TypeError, ValueError):
                     pass
-            if isinstance(values.get("efforts"), (list, str)):
-                raw = values["efforts"]
-                if isinstance(raw, str):
-                    try:
-                        raw = json.loads(raw)
-                    except json.JSONDecodeError:
-                        raw = None
-                if isinstance(raw, list):
-                    fields["efforts"] = [str(e) for e in raw]
-            if values.get("default_effort"):
-                fields["default_effort"] = str(values["default_effort"])[:16]
             if values.get("is_oneshot"):
                 fields["is_oneshot"] = True
             if fields and not _override_entry(self.get_model_override(mid) or {}):
@@ -961,6 +942,23 @@ class ControlStore:
                     "ADD PRIMARY KEY (group_id, engine, model_id)"
                 )
             )
+
+    def _drop_override_effort_columns(self) -> None:
+        """v6→v7：从 model_overrides 删掉人工档位列 efforts / default_effort。
+
+        档位不再由管理员手填（真值来自档位探测 / 目录上报），这两列的存在本身就是
+        本次要消除的「编造档位」。列里那些值是错的，直接丢弃，不做数据迁移。
+        SQLite / MySQL 都支持 DROP COLUMN（SQLite ≥ 3.35）。
+        """
+        try:
+            columns = {col["name"] for col in inspect(self.engine).get_columns("model_overrides")}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("inspect model_overrides for v7 upgrade failed: %s", exc)
+            return
+        with self._session() as session:
+            for name in ("efforts", "default_effort"):
+                if name in columns:
+                    session.execute(text(f"ALTER TABLE model_overrides DROP COLUMN {name}"))
 
     def _rebuild_group_models_sqlite(self) -> None:
         """SQLite 版 v6：重建 model_group_models 让 engine 进主键。

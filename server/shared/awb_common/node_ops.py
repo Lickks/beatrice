@@ -119,6 +119,9 @@ class NodeOperations:
         "auth_mode",
         "gateway_base_url", "gateway_api_key", "clear_gateway_api_key",
         "model_overrides",
+        # {engine: {模型 id: 探测结果}}；档位真值由控制面探测后经 runtime.config 推下来，
+        # 节点只读（节点侧 platform_settings.effort_probe() 读它）。
+        "effort_probes",
         # {分组 id: [模型 id]}；CP 的分组表是事实，这里是推给节点的副本。
         "model_groups",
         # 没挂组的账号落到哪个分组；空 = 不兜底 = 全放行。
@@ -202,6 +205,8 @@ class NodeOperations:
                 engine=str(p.get("engine") or "claude")
             ),
             "model_connection_test": self.model_connection_test,
+            "effort_probe": self.effort_probe,
+            "effort_probe_clear": self.effort_probe_clear,
             "model_override_set": self.admin.model_override_set,
             "model_override_delete": self.admin.model_override_delete,
             "claude_credential_status": lambda p: self._claude_credential_call(p, "status"),
@@ -531,6 +536,31 @@ class NodeOperations:
         if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
             raise NodeOpsError(f"unknown engine: {engine}", "bad_params")
         return self.admin.model_connection_test(model_id, engine=engine)
+
+    def effort_probe(self, params: dict[str, Any]) -> dict[str, Any]:
+        """探一批模型在该引擎下真实支持的档位（结果写 platform_settings）。"""
+        allowed = {"models", "engine"}
+        if set(params) - allowed:
+            raise NodeOpsError("effort_probe accepts only models / engine", "bad_params")
+        raw_models = params.get("models")
+        models: list[str] | None = None
+        if raw_models is not None:
+            if not isinstance(raw_models, list) or any(not isinstance(m, str) for m in raw_models):
+                raise NodeOpsError("models must be a list of model ids", "bad_params")
+            models = [m.strip() for m in raw_models if m.strip()]
+        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
+            raise NodeOpsError(f"unknown engine: {engine}", "bad_params")
+        return self.admin.effort_probe(models, engine=engine)
+
+    def effort_probe_clear(self, params: dict[str, Any]) -> dict[str, Any]:
+        """清掉某引擎的档位探测结果，回落到网关上报 / 启发式。"""
+        if set(params) - {"engine"}:
+            raise NodeOpsError("effort_probe_clear accepts only engine", "bad_params")
+        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        if engine not in (ENGINE_CLAUDE, ENGINE_CODEX):
+            raise NodeOpsError(f"unknown engine: {engine}", "bad_params")
+        return self.admin.effort_probe_clear(engine=engine)
 
     def claude_usage(self, params: dict[str, Any]) -> dict[str, Any]:
         """节点共享 Claude 订阅余量(只读,不含 token)。force 时绕过缓存重新代查。"""

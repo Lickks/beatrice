@@ -49,13 +49,11 @@ CREATE TABLE IF NOT EXISTS model_overrides (
     model_id VARCHAR(190) NOT NULL COMMENT '模型 id',
     display_name_override VARCHAR(128) NULL COMMENT '管理员覆盖的显示名；NULL=用探测上报的',
     context_window INT NULL COMMENT '上下文窗口覆盖；NULL=用探测值或内置已知值',
-    efforts JSON NULL COMMENT '推理强度档位覆盖，如 ["low","medium","high"]',
-    default_effort VARCHAR(16) NULL COMMENT '默认推理强度档位覆盖',
     is_oneshot TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=辅助模型；每个引擎最多一行为 1，由应用保证',
     updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
     PRIMARY KEY (engine, model_id),
     KEY idx_control_model_overrides_oneshot (engine, is_oneshot)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端模型属性覆盖，按引擎各存一份';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端模型属性覆盖，按引擎各存一份（档位不在此，走档位探测）';
 
 CREATE TABLE IF NOT EXISTS model_groups (
     id VARCHAR(64) PRIMARY KEY COMMENT '分组 ID，如 mgrp_…',
@@ -139,5 +137,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 6, UTC_TIMESTAMP())
+VALUES ('control-plane', 7, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

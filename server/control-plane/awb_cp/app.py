@@ -609,6 +609,45 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         out["codex_catalog_meta"] = refreshed["catalog_meta"]
         return out
 
+    def _global_effort_probe(params: dict[str, Any]) -> dict[str, Any]:
+        """在一台执行节点上探档位，把结果并进 runtime.config 再推给所有节点。
+
+        探测要真打上游，只有执行节点有网关出口，所以借其中一台跑；结果落控制面，
+        保证多节点看到的档位一致（节点各探各的会漂）。失败不覆盖已有结果。
+        """
+        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        if engine not in VALID_ENGINES:
+            raise ControlPlaneError(f"unknown engine: {engine}")
+        raw_models = params.get("models")
+        payload: dict[str, Any] = {"engine": engine}
+        if isinstance(raw_models, list):
+            payload["models"] = [str(m) for m in raw_models if str(m or "").strip()]
+        result = _global_model_call("effort_probe", payload)
+        results = result.get("results") if isinstance(result, dict) else None
+        if isinstance(results, dict) and results:
+            current = service.runtime_config()["settings"]
+            probes = dict(current.get("effort_probes") or {})
+            per_engine = dict(probes.get(engine) or {})
+            per_engine.update(results)
+            probes[engine] = per_engine
+            service.update_runtime_settings({"effort_probes": probes})
+            _mark_engine_catalog_stale(engine)
+        out = _platform_settings_get()
+        out["effort_probe"] = result
+        return out
+
+    def _global_effort_probe_clear(params: dict[str, Any]) -> dict[str, Any]:
+        """清掉某引擎的探测结果并下发；档位回落到网关上报 / 启发式。"""
+        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        if engine not in VALID_ENGINES:
+            raise ControlPlaneError(f"unknown engine: {engine}")
+        current = service.runtime_config()["settings"]
+        probes = dict(current.get("effort_probes") or {})
+        probes.pop(engine, None)
+        service.update_runtime_settings({"effort_probes": probes})
+        _mark_engine_catalog_stale(engine)
+        return _platform_settings_get()
+
     def _runtime_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         result = service.update_runtime_settings(params)
         if "model_overrides" in params:
@@ -728,6 +767,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "engine": str(p.get("engine") or ENGINE_CLAUDE),
             },
         ),
+        "admin_global_effort_probe": _global_effort_probe,
+        "admin_global_effort_probe_clear": _global_effort_probe_clear,
         "admin_global_model_override_set": lambda p: (
             _runtime_model_override_set(p), _platform_settings_get()
         )[1],
