@@ -940,13 +940,15 @@ def test_effort_probe_overlay_fills_stale_catalog() -> None:
 
     节点目录是探测前构建的（``heuristic``）；控制面已探到档位。覆盖后该条目应变成
     ``probe`` 且带真实档位——这正是管理端「点探测没生效」那个 bug 的修法。
+
+    ``probes`` 由调用方（CP）传入自己那份 runtime.config 结果，**不能**让 overlay 去读
+    ``models.effort_probes``——那个键只有节点有，控制面上是空的。
     """
-    platset.set_effort_probes(
-        "codex",
-        {"gw-flash": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high",
-                      "probe_version": effort_probe_mod.PROBE_VERSION}},
-        actor="test",
-    )
+    probes = {
+        "gw-flash": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high",
+                     "method": "self_report", "protocol": "responses",
+                     "native_protocol": "responses", "native_effort_effective": True},
+    }
     catalog = {
         "engine": "codex",
         "source": "gateway",
@@ -959,22 +961,18 @@ def test_effort_probe_overlay_fills_stale_catalog() -> None:
              "effort_source": {"source": "heuristic"}},
         ],
     }
-    modelsmod.apply_effort_probe_overlay(catalog, engine="codex")
+    modelsmod.apply_effort_probe_overlay(catalog, probes, engine="codex")
     ids = {m["id"]: m for m in catalog["models"]}
     assert ids["gw-flash"]["efforts"] == ["low", "high"]
     assert ids["gw-flash"]["effort_source"]["source"] == "probe"
+    assert ids["gw-flash"]["effort_source"]["native_effort_effective"] is True
     # 没探到的条目保持原样。
     assert ids["gw-opus"]["effort_source"]["source"] == "heuristic"
 
 
 def test_effort_probe_overlay_does_not_override_reported() -> None:
     """订阅模式官方目录上报（reported）是权威，照网关量的探测不能盖掉它。"""
-    platset.set_effort_probes(
-        "claude",
-        {"opus": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high",
-                  "probe_version": effort_probe_mod.PROBE_VERSION}},
-        actor="test",
-    )
+    probes = {"opus": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high"}}
     catalog = {
         "engine": "claude",
         "source": "anthropic",
@@ -984,7 +982,7 @@ def test_effort_probe_overlay_does_not_override_reported() -> None:
              "effort_source": {"source": "reported"}},
         ],
     }
-    modelsmod.apply_effort_probe_overlay(catalog, engine="claude")
+    modelsmod.apply_effort_probe_overlay(catalog, probes, engine="claude")
     entry = catalog["models"][0]
     assert entry["effort_source"]["source"] == "reported"
     assert entry["efforts"] == ["low", "medium", "high", "xhigh", "max"]

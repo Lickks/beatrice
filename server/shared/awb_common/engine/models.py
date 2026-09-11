@@ -627,19 +627,26 @@ def _effort_source(
     return {"source": "heuristic"}
 
 
-def apply_effort_probe_overlay(catalog: Any, engine: str = DEFAULT_ENGINE) -> Any:
+def apply_effort_probe_overlay(
+    catalog: Any, probes: Any, engine: str = DEFAULT_ENGINE
+) -> Any:
     """把「控制面当前持有的档位探测结果」覆盖到一份目录快照上。
 
-    目录快照是**执行节点**构建的（它读自己那份 platform_settings）。节点要等下一次心跳
-    才领到新探测结果（实测约 25s），所以控制面在探测后立刻取目录会拿到探测前的旧值；
+    目录快照是**执行节点**构建的（节点读自己那份 platform_settings）。节点要等下一次
+    心跳才领到新探测结果（实测约 25s），所以控制面探测后立刻取目录会拿到探测前的旧值；
     更糟的是那次「刷新成功」会把旧目录按 300s TTL 缓存，期间不再重试，管理端就长期显示
     「未探测」。控制面才是探测结果的事实源，所以展示时用它覆盖，不必等节点时序。
+
+    ``probes`` 是**控制面自己持有的**该引擎探测结果（``{model_id: {...}}``，来自
+    runtime.config 的 settings.effort_probes）。**不能**在这里走 ``_probe_efforts()``：
+    那个读 ``models.effort_probes`` 键，只有节点有（节点领到 runtime.config 后写进去），
+    控制面上是空的 —— 这正是「点探测后同一响应里目录仍显示未探测」的原因。
 
     只覆盖**非目录上报**的条目：订阅模式官方目录自带 ``capabilities.effort``（来源
     ``reported``）是权威，不能被照网关量的探测结果盖掉。没有探测结果的条目原样保留
     （启发式 / codex bundled / 上报）。
     """
-    if not isinstance(catalog, dict):
+    if not isinstance(catalog, dict) or not isinstance(probes, dict):
         return catalog
     entries = catalog.get("models")
     if not isinstance(entries, list):
@@ -653,14 +660,38 @@ def apply_effort_probe_overlay(catalog: Any, engine: str = DEFAULT_ENGINE) -> An
         source = entry.get("effort_source")
         if isinstance(source, dict) and source.get("source") == "reported":
             continue
-        probe = _probe_efforts(mid, engine)
-        if not (probe and probe.get("efforts")):
+        probe = probes.get(mid)
+        if not (isinstance(probe, dict) and probe.get("efforts")):
             continue
         efforts = _valid_efforts(list(probe["efforts"]), engine=engine)
+        if not efforts:
+            continue
         entry["efforts"] = efforts
-        entry["default_effort"] = _effective_default_effort(mid, efforts, engine=engine)
-        entry["effort_source"] = _effort_source(mid, engine=engine)
+        entry["default_effort"] = _probe_default_effort(probe, efforts)
+        entry["effort_source"] = {
+            "source": "probe",
+            "confidence": probe.get("confidence"),
+            "method": probe.get("method"),
+            "protocol": probe.get("protocol"),
+            "native_protocol": probe.get("native_protocol"),
+            "native_effort_effective": probe.get("native_effort_effective"),
+            "channel_note": probe.get("channel_note"),
+            "probed_at": probe.get("probed_at"),
+            "detail": probe.get("detail"),
+        }
     return catalog
+
+
+def _probe_default_effort(probe: dict[str, Any], efforts: list[str]) -> str:
+    """探测结果里的默认档；缺失或不在集合里就按 high > medium > 末档推。"""
+    raw = probe.get("default_effort")
+    if isinstance(raw, str) and raw in efforts:
+        return raw
+    if "high" in efforts:
+        return "high"
+    if "medium" in efforts:
+        return "medium"
+    return efforts[-1]
 
 
 def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
