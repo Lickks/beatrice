@@ -28,6 +28,9 @@ import type {
   SessionSendResult,
   UserMessage,
 } from '@cindy/maker-core';
+// AWB 附件 staging 按引擎分叉:图片留本机路径(桌面端内联)还是改写成工作区路径
+// (Server 自己读)。判据在 maker-core,这里只消费,不自己拼引擎判断。
+import { agentInlinesControllerImageBytes } from '@cindy/maker-core';
 import { createId } from '@paralleldrive/cuid2';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
@@ -1913,12 +1916,32 @@ function requireAgentKind(value: unknown): AgentKind {
 type IpcUserMessage =
   string | { type: 'user'; content: string | Array<{ type: string; [k: string]: unknown }> };
 
-async function resolveAwbSessionWorkdir(sessionId: string): Promise<string | null> {
+/** AWB 附件 staging 的目标工作区 + 该会话的引擎。 */
+interface AwbAttachmentTarget {
+  workdir: string;
+  agentKind: AgentKind;
+}
+
+/**
+ * 解析 AWB 附件要落到哪个工作区，以及这条会话是哪个引擎。
+ *
+ * 引擎必须和 workdir 一起取：staging 对图片的处理按引擎分叉（Claude/Pi 在桌面端内联、
+ * 保留本机路径；Codex 把路径交给 Server 去读、必须改写成工作区路径）。只取 workdir
+ * 会让下游按「哪个引擎都内联」处理，Codex 的图就静默看不见了。
+ */
+async function resolveAwbAttachmentTarget(
+  sessionId: string,
+): Promise<AwbAttachmentTarget | null> {
   const { awbAttachmentWorkdir } = await import('../../shared/awbProfile.js');
   // Live session first (authoritative while running), then durable DB row.
   try {
     const live = getMaker().getSession(sessionId) as
-      | { remoteHostId?: string | null; workDir?: string | null; workingDir?: string | null }
+      | {
+          remoteHostId?: string | null;
+          workDir?: string | null;
+          workingDir?: string | null;
+          agentKind?: AgentKind;
+        }
       | null
       | undefined;
     if (live) {
@@ -1928,7 +1951,12 @@ async function resolveAwbSessionWorkdir(sessionId: string): Promise<string | nul
           '',
         live.remoteHostId ?? null,
       );
-      if (wd) return wd;
+      if (wd) {
+        return {
+          workdir: wd,
+          agentKind: live.agentKind ?? dbToMakerAgentKind(getSessionDbAgentKind(sessionId)),
+        };
+      }
     }
   } catch {
     // getMaker may throw before host ready; fall through to DB.
@@ -1941,15 +1969,21 @@ async function resolveAwbSessionWorkdir(sessionId: string): Promise<string | nul
       .drizzle.select({
         remoteHostId: sessions.remoteHostId,
         workingDir: sessions.workingDir,
+        agentKind: sessions.agentKind,
       })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .limit(1);
     const row = rows[0];
-    return awbAttachmentWorkdir(
+    const workdir = awbAttachmentWorkdir(
       typeof row?.workingDir === 'string' ? row.workingDir.trim() : '',
       row?.remoteHostId ?? null,
     );
+    if (!workdir) return null;
+    return {
+      workdir,
+      agentKind: dbToMakerAgentKind(row?.agentKind ?? getSessionDbAgentKind(sessionId)),
+    };
   } catch (err) {
     log.warn('resolve AWB workdir failed', {
       sessionId,
@@ -1974,20 +2008,23 @@ async function prepareUserMessageForAgent(
   let normalized = await normalizeUserMessage(sessionId, msg);
 
   // AWB: 本机 cindy-media / xdt-image / temp 绝对路径对远端容器不可见。
-  // 发送前把本地附件 stage 进工作区 uploads/，改写为 workspace-relative path，
-  // 远端 Claude 才能用 Read 真正打开图片（而不是复读 Windows blob 路径）。
-  const awbWorkdir = await resolveAwbSessionWorkdir(sessionId);
-  if (awbWorkdir) {
+  // 发送前把本地附件 stage 进工作区 uploads/，改写为工作区路径，Server 侧 agent
+  // 才能真的打开它（而不是复读 Windows blob 路径）。图片是否改写成工作区路径按引擎
+  // 分叉：Claude/Pi 由桌面端内联字节、留本机路径；Codex 交路径给 Server 自己去读、
+  // 必须改写成工作区路径。判据见 agentInlinesControllerImageBytes。
+  const awbTarget = await resolveAwbAttachmentTarget(sessionId);
+  if (awbTarget) {
     try {
       const { stageAwbLocalAttachments } = await import('../awb/stageAttachments.js');
       normalized = (await stageAwbLocalAttachments(
-        awbWorkdir,
+        awbTarget.workdir,
         normalized as Parameters<typeof stageAwbLocalAttachments>[1],
+        { canInlineImagesOnController: agentInlinesControllerImageBytes(awbTarget.agentKind) },
       )) as IpcUserMessage;
     } catch (err) {
       log.warn(`${logPrefix}: AWB attachment staging failed`, {
         sessionId,
-        workdir: awbWorkdir,
+        workdir: awbTarget.workdir,
         err: err instanceof Error ? err.message : String(err),
       });
       throwIpcError(

@@ -1,6 +1,6 @@
 /**
  * Stage controller-local attachment bytes into the AWB workspace before the
- * remote Claude agent sees the user message.
+ * Server-side agent (Claude Code / Codex) sees the user message.
  *
  * Why: normalizeUserMessage rewrites cindy-media:// / xdt-image:// / base64 into
  * desktop absolute paths (Windows userData blob store). Folder @mentions also
@@ -10,6 +10,8 @@
  *   - Upload local-only image/file/mention blocks into workspace `uploads/`
  *   - Directories are pack→upload→extract (same as file-browser AWB folder path)
  *   - Rewrite block.path to a remote-absolute path when workspace_get works
+ *   - Images keep their desktop path only when the engine inlines bytes on the
+ *     controller (see StageAwbAttachmentOptions); otherwise they are rewritten too
  *   - Leave already-remote / workspace-relative paths (optionally promote to abs)
  *   - Fail the send if any local attachment cannot be staged (do not half-send)
  */
@@ -320,9 +322,22 @@ async function stageLocalDirectory(
  * Upload controller-local attachment blocks into the AWB workspace and rewrite
  * their path to a path the remote agent can Read.
  */
+export interface StageAwbAttachmentOptions {
+  /**
+   * 本引擎的发送链路是否会在**桌面端**把图片字节读出来内联进请求(Claude / Pi 是,
+   * Codex 不是;判据在 maker-core `agentInlinesControllerImageBytes`)。
+   *
+   * 为真时图片保留桌面本机路径,交给那条内联链路读字节;为假时图片与其它附件一样
+   * 改写成工作区 Server 路径 —— 引擎只会把路径原样交给 Server 自己去读,留桌面路径
+   * 等于让 Server 去读一个 Windows 路径,读不到且不报错。
+   */
+  canInlineImagesOnController: boolean;
+}
+
 export async function stageAwbLocalAttachments(
   workdir: string,
   message: UserMessageShape,
+  options: StageAwbAttachmentOptions,
 ): Promise<UserMessageShape> {
   if (typeof message === 'string') return message;
   if (!message || typeof message !== 'object') return message;
@@ -492,15 +507,25 @@ export async function stageAwbLocalAttachments(
       type: block.type,
     });
 
-    // 图片保留桌面本机路径：AWB 对标上游**本地**会话，图片要像本地会话一样由
-    // 桌面端读出来内联成 image block，模型这一轮就能看见画面，而不是拿到一个
-    // 路径、还得自己去 Read（可能压根不去读）。上传照做——工作区里留一份，
-    // 用户后面还能让 Claude 再打开它。
-    // 只在路径确实是本机可读文件时才保留；读不到的（还留着 URL / 只有 base64）
-    // 必须改写成远端路径，否则内联不成、附件也丢了。
-    // 非图片（file / mention / 目录）没有内联通道，一律改写成远端路径。
-    const keepLocalPathForInline = block.type === 'image' && Boolean(localFsPathFromRef(pathStr));
-    if (!keepLocalPathForInline) block.path = remotePath;
+    // 图片是否保留桌面本机路径，取决于**本引擎有没有桌面端内联通道**：
+    //   - Claude / Pi：桌面端把图读出来内联成模型原生 image block，模型这一轮就能
+    //     看见画面，而不是拿到一个路径还得自己去 Read（可能压根不去读）。所以保留
+    //     本机路径；上传照做——工作区里留一份，用户后面还能让 agent 再打开它。
+    //   - Codex：协议里只有「本地路径让 Server 自己读」，没有 base64 变体。留桌面
+    //     路径就是让 Server 去读一个 Windows 路径——读不到、模型看不见图，且不报错。
+    //     所以与其它附件一样改写成工作区 Server 路径，字节本来就已经传进 uploads/。
+    // 只在路径确实是本机可读文件时才谈保留；读不到的（还留着 URL / 只有 base64）
+    // 一律改写成远端路径，否则内联不成、附件也丢了。
+    const keepLocalPathForInline =
+      options.canInlineImagesOnController &&
+      block.type === 'image' &&
+      Boolean(localFsPathFromRef(pathStr));
+    if (!keepLocalPathForInline) {
+      block.path = remotePath;
+      // pathOrigin 声明的是「这个 path 在桌面本机」；改写成 Server 路径后该声明不再
+      // 成立，留着会让下游按本机路径解读它。
+      delete block.pathOrigin;
+    }
     if (resolved.mimeType && !block.mimeType) block.mimeType = resolved.mimeType;
     delete block.base64;
     // Never forward controller absolute originalPath to the remote agent.

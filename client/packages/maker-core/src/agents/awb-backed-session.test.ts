@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AWB_REMOTE_HOST_ID, isAwbBackedSession } from './base-agent.js';
+import { AWB_REMOTE_HOST_ID, agentInlinesControllerImageBytes, isAwbBackedSession } from './base-agent.js';
 
 /**
  * 两个引擎共用的 awbBacked 判据。三条臂必须同时成立 —— 漏掉任何一条的失败方式都不是
@@ -29,5 +29,21 @@ describe('isAwbBackedSession', () => {
     expect(isAwbBackedSession(null, null)).toBe(false);
     // 相近但不同的 host id 不能命中
     expect(isAwbBackedSession('/home/dev/proj', 'awb-2')).toBe(false);
+  });
+});
+
+/**
+ * 图片字节谁来内联 —— 决定 host stage 附件后 block.path 留本机路径还是改写成工作区
+ * 路径。两个引擎在这里是相反的,写死成任何一边都会让另一边静默失效(Codex 留桌面
+ * 路径 → Server 读不到;Claude 改写成 Server 路径 → 内联不成)。所以逐引擎钉死。
+ */
+describe('agentInlinesControllerImageBytes', () => {
+  it('Claude / Pi 在桌面端内联图片', () => {
+    expect(agentInlinesControllerImageBytes('claude-code')).toBe(true);
+    expect(agentInlinesControllerImageBytes('pi')).toBe(true);
+  });
+
+  it('Codex 不在桌面端内联,路径交给 Server 自己读', () => {
+    expect(agentInlinesControllerImageBytes('codex')).toBe(false);
   });
 });
