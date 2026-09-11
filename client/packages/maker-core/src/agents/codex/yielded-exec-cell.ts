@@ -5,8 +5,8 @@
  * （#3179 rollout: "Script running with cell ID 226"）。本模块把那条文案降格为
  * **检测启发式**：只用来铸造有界 continuation claim，不参与产品「是否交付完」判断。
  *
- * 协议级 executionHandle 是跨仓长期项；在那之前，漏判等于今天的假完成，误判只是
- * 多跑一轮有界续段。
+ * 协议级 executionHandle 是跨仓长期项；在那之前，漏判会造成假完成，误判会
+ * 等待不存在的 cell 并把已完成的工作误报为失败。结构化退出码优先于正文启发式。
  */
 
 export interface YieldedExecCell {
@@ -37,6 +37,11 @@ export function extractYieldedExecCellIds(text: string | null | undefined): stri
 export function extractYieldedExecCellsFromCodexItem(item: unknown): YieldedExecCell[] {
   const record = asRecord(item);
   if (!record || !isApprovedYieldItem(record)) return [];
+  // Native command output can contain verbatim executor examples (including
+  // complete status headers). A numeric exit code is stronger evidence than
+  // that text. Do not use status=completed alone: legacy yield wrappers also
+  // complete their item while the cell keeps running, without an exit code.
+  if (record.type === 'commandExecution' && typeof record.exitCode === 'number') return [];
   const command = commandFromCodexItem(record);
   const ids = extractYieldedExecCellIds(collectItemText(record));
   return ids.map((cellId) => (
@@ -86,9 +91,9 @@ export function formatYieldContinuationPrompt(cells: readonly YieldedExecCell[])
       : `- cell ID ${cell.cellId}`;
   }).join('\n');
   return [
-    'A foreground exec cell is still running after the previous turn completed.',
+    'A foreground exec cell was reported running; its completion has not been confirmed.',
     'Wait for every listed cell and finish the original user request. Do not start a new task.',
-    'If a cell is gone, report that it was lost instead of rerunning the command.',
+    'If waiting fails, report the actual error without assuming the command was lost. Do not rerun the command.',
     unique.length === 1 ? `Wait for cell ID ${unique[0]!.cellId}.` : 'Wait for:',
     ...(unique.length > 1 ? [cellList] : []),
   ].join('\n');
