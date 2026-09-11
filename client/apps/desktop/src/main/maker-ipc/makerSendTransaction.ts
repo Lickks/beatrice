@@ -17,6 +17,8 @@ import {
   toDesktopSessionDispatchOutcome,
 } from '../maker-host/send-outcome.js';
 import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-switch.js';
+import { isCodexThreadModelStale } from '../awb/codexThreadModelStale.js';
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import {
   extractPlainText,
@@ -99,6 +101,12 @@ export interface MakerSendTransactionSession {
   agentKind: AgentKind;
   workDir: string;
   remoteHostId: string | null;
+  /**
+   * 运行时模型(wire 口径,可能被服务端规范化成 `-codex` 变体)。
+   * 只用于「活着的 Codex thread 与表里模型是否一致」的对账,见
+   * `awb/codexThreadModelStale.ts`。
+   */
+  model?: string;
   /** Error sessions stay registered while their underlying handle cleanup is retried. */
   getStatus?(): 'active' | 'aborting' | 'closed' | 'error';
   isTurnRunning(): boolean;
@@ -209,6 +217,19 @@ export interface MakerSendTransactionDeps {
    * 原地覆写 agentKind/model/resumeSessionId/providerId。undefined = 不校正(测试用)。
    */
   reconcileCreateOptsWithDb?(sessionId: string, createOpts: CreateOpts): Promise<void>;
+  /**
+   * 读该会话表里当前选中的模型(目录口径)。用于「活着的 Codex thread 与表里模型
+   * 是否一致」对账:AWB/SSH 切模型只写表,而 Codex thread 挂在长命 daemon 上、不
+   * 像 cc-mgr 那样空闲回收,不重建就永远用旧模型跑(见 awb/codexThreadModelStale.ts)。
+   * 返回 null / undefined = 读不到,本次不动。undefined 钩子 = 不启用(测试 harness)。
+   */
+  readSessionModelFromDb?(sessionId: string): Promise<string | null>;
+  /**
+   * 「软关」该会话(抑制 onClose 的重副作用,保住 worktree / 临时附件),让它落到
+   * lazy-create 分支按表里模型重建 thread。与 Codex 鉴权模式切换那条
+   * `prepareLocalCodexCredentialModeSwitch` 同一套抑制机制。
+   */
+  closeSessionForModelReconcile?(sessionId: string): Promise<void>;
   /**
    * session-agent-switch:turn 运行中登记的切换意图在**发送时刻**执行(先于
    * getSession——apply 会 close 旧引擎,随后本事务按 DB 新值 lazy-create 新引擎,
@@ -624,6 +645,40 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // sessionId 必须显式带上:live 快照与 createOpts 都不保证有 id,而 AWB 的
       // 会话绑定只认它。
       await deps.ensureRemoteReadyForSessionStart({ session: sess, createOpts, sessionId });
+
+      // Codex 的「模型已切、线程还活着」对账。AWB/SSH 切模型只写 sessions 表、
+      // 靠「下次 spawn 的 createOpts 带上」生效 —— 这条约定对 Claude 成立(cc-mgr
+      // 会空闲回收会话,下次 send 必然重新 spawn),对 Codex 不成立(app-server 是
+      // per-operator 长命 daemon,thread 不回收)。不在这儿补一刀,切完模型线程会
+      // 一直拿旧模型跑(2026-09-11 实报:表已切到新模型、实际仍发已下架的旧模型 →
+      // 网关 No available channel 503)。
+      //
+      // 只对 AWB/SSH-backed 会话生效:本机 Codex 走 local 分支、切模型时直接
+      // `maker.setModel` 推 thread/settings/update,线程本就是新的,不必也不该在此重建
+      // (还能避开 wire 规范化差异带来的误判)。
+      //
+      // 处理方式是「软关该会话」而不是把新模型热推给 thread:关闭后本次 send 落到
+      // 下方 lazy-create,按表里模型重建 thread(resume 从磁盘 rollout 恢复历史,
+      // 上下文不丢);也避开 turn 中途热切带来的跨计费风险。
+      if (
+        sess?.agentKind === 'codex' &&
+        isAwbBackedSession(sess.workDir, sess.remoteHostId) &&
+        deps.readSessionModelFromDb &&
+        deps.closeSessionForModelReconcile
+      ) {
+        const desiredModel = await deps.readSessionModelFromDb(sessionId).catch(() => null);
+        if (isCodexThreadModelStale(sess.model, desiredModel)) {
+          deps.log.info('send: rebuilding Codex session whose thread model drifted', {
+            sessionId,
+            liveModel: sess.model ?? null,
+            model: desiredModel,
+          });
+          await deps.closeSessionForModelReconcile(sessionId);
+          // close 后原位摘除;下方 `!sess` 分支统一走 lazy-create(与 dead-session
+          // recovery 同一条路,不另起一套 bootstrap)。
+          sess = undefined;
+        }
+      }
 
       if (sess) {
         const ok = await deps.checkWorkDirExists(
