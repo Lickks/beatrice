@@ -7,9 +7,10 @@ export type ReleaseNoticeCategory = (typeof RELEASE_NOTICE_CATEGORIES)[number];
 
 export type ReleaseNoticeTopic = {
   id?: string;
+  /** Legacy-only. New notices are title-only; kept so old payloads still parse. */
   emoji?: string;
   title: string;
-  /** Optional. Categorized-list entries are a single title line. */
+  /** Legacy-only, same reason as `emoji`. */
   text?: string;
   /** Which group this entry renders under. Absent ⇒ legacy flat list. */
   category?: ReleaseNoticeCategory;

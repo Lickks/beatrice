@@ -96,7 +96,11 @@ function editableContent(content?: LocalizedContent): LocalizedContent {
   };
 }
 
-/** A topic is renderable with a title alone; the body is optional. */
+/**
+ * A topic is renderable with a title alone — that is the whole content of a
+ * new notice. Legacy topics keep their `text`/`emoji` (see editableContent /
+ * serializeContent) so opening an old draft never drops data.
+ */
 function renderableTopics(content?: LocalizedContent): NoticeTopic[] {
   return (content?.topics ?? []).filter((topic) => topic.title.trim());
 }
@@ -807,17 +811,6 @@ export default function ClientReleasesPage() {
                             ))}
                           </select>
                         </label>
-                        <label className="release-topic-emoji">
-                          图标
-                          <input
-                            value={topic.emoji || ""}
-                            onChange={(event) =>
-                              updateTopic(activeLocale, index, { emoji: event.target.value })
-                            }
-                            placeholder="✨"
-                            maxLength={8}
-                          />
-                        </label>
                         <label>
                           标题
                           <input
@@ -829,21 +822,6 @@ export default function ClientReleasesPage() {
                           />
                         </label>
                       </div>
-                      <label>
-                        正文 <span className="faint">可选</span>
-                        <textarea
-                          value={topic.text ?? ""}
-                          onChange={(event) =>
-                            updateTopic(activeLocale, index, { text: event.target.value })
-                          }
-                          rows={3}
-                          placeholder={
-                            activeLocale === "zh-CN"
-                              ? "需要展开说明时再填；只写标题也发布得出去。"
-                              : "Optional — leave blank for a single-line entry."
-                          }
-                        />
-                      </label>
                       <label>
                         贡献者 <span className="faint">可选，用逗号分隔</span>
                         <input
@@ -868,7 +846,7 @@ export default function ClientReleasesPage() {
                   添加主题
                 </button>
                 <p className="release-notice-hint">
-                  按「新功能 / 改进 / 问题修复」分类，每个主题写一项用户能感知的变化；正文可选，只写标题即可。
+                  每个主题一条：选分类、写一句用户能感知的变化即可，不写正文和图标。
                 </p>
               </div>
               <div className="release-notice-preview" aria-label={`${LOCALE_LABELS[activeLocale]}公告预览`}>

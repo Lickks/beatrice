@@ -2236,12 +2236,8 @@ button.release-link:hover:not(:disabled) {
 
 .release-topic-title-row {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-columns: 104px minmax(0, 1fr);
   gap: 0.65rem;
-}
-
-.release-topic-emoji input {
-  text-align: center;
 }
 
 .release-topic-editor label + label,
