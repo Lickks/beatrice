@@ -1734,4 +1734,59 @@ describe('session-agent-switch handoff injection', () => {
     // 5. accepted 之后才消费交接(未派发则保留下次重试)。
     expect(consumePendingHandoff).toHaveBeenCalledWith('session-1');
   });
+
+  it('lazy-create:目录对账 (buildCreateOptsWithStderr) 必须排在 DB 行校正之后', async () => {
+    // 顺序锁:DB 行里的模型可能已过期(平台换认证模式 / 网关下架),目录才是
+    // 「还能不能用」的事实源。反序会让目录校正出的可用模型被覆盖回过期值,
+    // 表现为 chip 显示 A、实发 B(2026-09-11 实报)。
+    const callOrder: string[] = [];
+    const { deps } = createDeps({
+      getSession: vi.fn(() => undefined),
+      reconcileCreateOptsWithDb: vi.fn(async () => {
+        callOrder.push('reconcileDb');
+      }),
+      buildCreateOptsWithStderr: vi.fn((opts: MakerSessionCreateOpts) => {
+        callOrder.push('buildWithCatalog');
+        return opts;
+      }),
+    });
+    const transaction = createMakerSendTransaction(deps);
+
+    await transaction.sendToAgentAccepted(
+      'session-1',
+      'hi',
+      { agentKind: 'codex', workingDir: '/tmp/w', model: 'deepseek-v4-flash-vision-exp' },
+      {},
+    );
+
+    expect(callOrder).toEqual(['reconcileDb', 'buildWithCatalog']);
+  });
+
+  it('lazy-create:目录校正出的可用模型不被过期 DB 行覆盖', async () => {
+    // DB 行存着已不在目录里的 claude-opus-5,目录对账把它换成目录第一个
+    // deepseek-v4-flash-vision-exp;DB 校正不得再把 opus 写回去。
+    const { deps } = createDeps({
+      getSession: vi.fn(() => undefined),
+      // 模拟 reconcileCreateOptsAgainstDb:以 DB 行为真源覆写执行字段(含过期 model)。
+      reconcileCreateOptsWithDb: vi.fn(async (_sid: string, co: MakerSessionCreateOpts) => {
+        co.model = 'claude-opus-5';
+      }),
+      // 模拟 buildCreateOptsWithStderr 里的 reconcileAwbSessionModel:目录里没有就换第一个。
+      buildCreateOptsWithStderr: vi.fn((opts: MakerSessionCreateOpts) => ({
+        ...opts,
+        model: 'deepseek-v4-flash-vision-exp',
+      })),
+    });
+    const transaction = createMakerSendTransaction(deps);
+
+    await transaction.sendToAgentAccepted(
+      'session-1',
+      'hi',
+      { agentKind: 'codex', workingDir: '/tmp/w', model: 'claude-opus-5' },
+      {},
+    );
+
+    const bootstrapOpts = vi.mocked(deps.bootstrapSession).mock.calls[0][0];
+    expect(bootstrapOpts.model).toBe('deepseek-v4-flash-vision-exp');
+  });
 });
