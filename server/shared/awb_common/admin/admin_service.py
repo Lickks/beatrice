@@ -1048,6 +1048,11 @@ class AdminService:
                     "method": outcome.get("method"),
                     "confidence": outcome.get("confidence"),
                     "protocol": outcome.get("protocol"),
+                    # 档位集合与「引擎原生通道认不认 effort」分开存：前者是真的档位，后者
+                    # 是「该引擎经这条网关发送时 effort 会不会生效」。管理端两者都要展示。
+                    "native_protocol": outcome.get("native_protocol"),
+                    "native_effort_effective": outcome.get("native_effort_effective"),
+                    "channel_note": outcome.get("channel_note"),
                     "detail": outcome.get("detail"),
                     "probed_at": outcome.get("probed_at"),
                 }
