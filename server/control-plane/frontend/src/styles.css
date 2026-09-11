@@ -2322,6 +2322,21 @@ button.release-link:hover:not(:disabled) {
   padding-top: 1rem;
 }
 
+.release-preview-group {
+  padding-top: 1.1rem;
+}
+
+.release-preview-group-title {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 650;
+  padding-bottom: 0.15rem;
+}
+
+.release-preview-group .release-preview-topic {
+  padding-top: 0.6rem;
+}
+
 .release-preview-topic-head {
   display: flex;
   flex-wrap: wrap;

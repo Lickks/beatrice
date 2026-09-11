@@ -1,6 +1,6 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Flame, Zap, Wrench, Flower, ChevronDown } from 'lucide-react';
+import { Flame, Zap, Wrench, Flower, ChevronDown, Sparkles } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -19,6 +19,8 @@ import type {
 import type { UpdateNoticeMode } from '@/hooks/useUpdateNotice';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
+
+import { TOPIC_CATEGORIES, type TopicCategory } from '../../shared/releaseNotesContent';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -231,50 +233,112 @@ function ThanksLine({ contributors }: { contributors: string[] }) {
 }
 
 // ---------------------------------------------------------------------------
-// Topic-format (v2) body: single centered column of theme blocks. Replaces
-// the two-column author-grouped layout for payloads that carry `topics` —
-// notably fixes the half-empty dialog on bugfix-only releases.
+// Topic-format (v2) body: single centered column of theme blocks.
+//
+// Two shapes share the same entry renderer:
+//   - flat:        every topic in one run (legacy payloads, and any document
+//                  that doesn't categorize all of its entries)
+//   - categorized: three headed groups — 新功能 / 改进 / 问题修复 — each a list
+//                  of one-line entries. Empty groups are dropped, so a
+//                  bugfix-only release shows a single section.
 // ---------------------------------------------------------------------------
 
-function TopicList({ intro, topics }: { intro?: string; topics: ReleaseNoteTopic[] }) {
+const CATEGORY_HEADING: Record<
+  TopicCategory,
+  { key: string; Icon: typeof Zap }
+> = {
+  feature: { key: 'update.notice.newFeatures', Icon: Zap },
+  improvement: { key: 'update.notice.improvements', Icon: Sparkles },
+  fix: { key: 'update.notice.bugFixes', Icon: Wrench },
+};
+
+function IntroParagraph({ intro }: { intro: string }) {
   return (
-    <>
-      {intro && (
-        <div
+    <div
+      className={cn(
+        CONTENT_COLUMN,
+        'pt-3 pb-1 text-sm leading-[1.7] break-words text-[var(--cmd-palette-item-meta)]',
+      )}
+    >
+      {intro}
+    </div>
+  );
+}
+
+function TopicEntry({ topic }: { topic: ReleaseNoteTopic }) {
+  return (
+    <div className={cn(CONTENT_COLUMN, topic.text ? 'py-3' : 'py-1.5')}>
+      {/* flex-wrap + min-w-0: long titles shrink/wrap and an overlong
+          contributor list drops to its own right-aligned line instead of
+          overflowing the dialog at narrow widths. */}
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        {topic.emoji && <span className="text-15 leading-none">{topic.emoji}</span>}
+        <span
           className={cn(
-            CONTENT_COLUMN,
-            'pt-3 pb-1 text-sm leading-[1.7] break-words text-[var(--cmd-palette-item-meta)]',
+            'min-w-0 break-words text-15 font-medium leading-[1.5] tracking-tight',
+            'text-[var(--msg-assistant-text)]',
           )}
         >
-          {intro}
+          {topic.title}
+        </span>
+        {topic.contributors.length > 0 && (
+          <span className="ml-auto max-w-full break-words text-right text-12 text-[var(--cmd-palette-item-meta)]">
+            {topic.contributors.join(' · ')}
+          </span>
+        )}
+      </div>
+      {topic.text && (
+        <div className="mt-1 text-sm leading-[1.7] break-words text-[var(--msg-assistant-text)]">
+          {topic.text}
         </div>
       )}
-      {topics.map((topic, i) => (
-        <div key={`${i}-${topic.title}`} className={cn(CONTENT_COLUMN, 'py-3')}>
-          {/* flex-wrap + min-w-0: long titles shrink/wrap and an overlong
-              contributor list drops to its own right-aligned line instead of
-              overflowing the dialog at narrow widths. */}
-          <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            {topic.emoji && <span className="text-15 leading-none">{topic.emoji}</span>}
-            <span
-              className={cn(
-                'min-w-0 break-words text-15 font-medium leading-tight tracking-tight',
-                'text-[var(--msg-assistant-text)]',
-              )}
-            >
-              {topic.title}
-            </span>
-            {topic.contributors.length > 0 && (
-              <span className="ml-auto max-w-full break-words text-right text-12 text-[var(--cmd-palette-item-meta)]">
-                {topic.contributors.join(' · ')}
+    </div>
+  );
+}
+
+function TopicList({
+  intro,
+  topics,
+  categorized,
+}: {
+  intro?: string;
+  topics: ReleaseNoteTopic[];
+  categorized: boolean;
+}) {
+  const { t } = useTranslation();
+
+  if (!categorized) {
+    return (
+      <>
+        {intro && <IntroParagraph intro={intro} />}
+        {topics.map((topic, i) => (
+          <TopicEntry key={`${i}-${topic.title}`} topic={topic} />
+        ))}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {intro && <IntroParagraph intro={intro} />}
+      {TOPIC_CATEGORIES.map((category) => {
+        const group = topics.filter((topic) => topic.category === category);
+        if (group.length === 0) return null;
+        const { key, Icon } = CATEGORY_HEADING[category];
+        return (
+          <div key={category} className={cn(CONTENT_COLUMN, 'pt-5 pb-1')}>
+            <div className="mb-1 flex items-center gap-1.5">
+              <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--cmd-palette-item-meta)]" />
+              <span className="text-14 font-semibold text-[var(--msg-assistant-text)]">
+                {t(key)}
               </span>
-            )}
+            </div>
+            {group.map((topic, i) => (
+              <TopicEntry key={`${i}-${topic.title}`} topic={topic} />
+            ))}
           </div>
-          <div className="text-sm leading-[1.7] break-words text-[var(--msg-assistant-text)]">
-            {topic.text}
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 }
@@ -304,7 +368,7 @@ function VersionBlock({ notes, locale }: { notes: ReleaseNotes; locale: string }
         </span>
       </div>
       {isTopicFormat ? (
-        <TopicList intro={notes.intro} topics={notes.topics} />
+        <TopicList intro={notes.intro} topics={notes.topics} categorized={notes.categorized === true} />
       ) : (
         <SectionList sections={notes.sections} />
       )}

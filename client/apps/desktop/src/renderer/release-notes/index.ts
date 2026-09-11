@@ -11,10 +11,12 @@
 import {
   hasRenderableContent,
   isRenderableTopic,
+  isTopicCategory,
   type NoticeLocale,
   type RawItem,
   type RawLocalizedContent,
   type RawReleaseNotes,
+  type TopicCategory,
 } from '../../shared/releaseNotesContent';
 import { DEFAULT_LOCALE } from '../../shared/locale';
 
@@ -33,15 +35,17 @@ export interface ReleaseNoteSection {
   items: ReleaseNoteItem[];
 }
 
-/** Topic-format (v2) block: one user-facing theme with a short narrative. */
+/** Topic-format (v2) block: one user-facing theme. */
 export interface ReleaseNoteTopic {
   /** Stable internal id shared by every localized version of the topic. */
   id?: string;
   /** Leading emoji for the topic title. Optional — renderer tolerates absence. */
   emoji?: string;
   title: string;
-  /** 1–2 sentence user-facing narrative for this topic. */
-  text: string;
+  /** Optional body. Categorized-list topics carry the whole message in the title. */
+  text?: string;
+  /** Which of the three groups this entry belongs to. Absent ⇒ legacy flat list. */
+  category?: TopicCategory;
   /** Contributors credited on this topic (small text next to the title). */
   contributors: string[];
 }
@@ -55,6 +59,12 @@ export interface ReleaseNotes {
   sections: ReleaseNoteSection[];
   /** Topic-format blocks. Non-empty ⇒ dialog renders the topic layout. */
   topics: ReleaseNoteTopic[];
+  /**
+   * True when every topic names a category, so the dialog groups them under
+   * the three headings instead of the legacy flat list. Computed at normalize
+   * time — a partially categorized document stays flat.
+   */
+  categorized?: boolean;
   /** Optional one-line lead above the topics. */
   intro?: string;
 }
@@ -143,13 +153,18 @@ function normalizeReleaseNotes(
         ...(typeof t.id === 'string' ? { id: t.id } : {}),
         emoji: typeof t.emoji === 'string' ? t.emoji : undefined,
         title: t.title,
-        text: t.text,
+        text: typeof t.text === 'string' && t.text.trim() !== '' ? t.text : undefined,
+        ...(isTopicCategory(t.category) ? { category: t.category } : {}),
         contributors: Array.isArray(t.contributors)
           ? t.contributors.filter((c): c is string => typeof c === 'string')
           : [],
       })),
     intro: typeof content.intro === 'string' ? content.intro : undefined,
   };
+
+  // The three-group layout requires every entry to name its group; a partially
+  // categorized document falls back to the flat list so no entry is dropped.
+  notes.categorized = notes.topics.length > 0 && notes.topics.every((t) => t.category !== undefined);
 
   const hasContent =
     notes.topics.length > 0 || notes.sections.some((s) => s.items.length > 0);

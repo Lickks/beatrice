@@ -48,11 +48,12 @@ def upload(service: ClientReleaseService, version: str, content: bytes = b"zip-d
 def release_payload(version: str, asset: dict, *, valid_notice: bool = True) -> dict:
     zh_topics = (
         [
-            {"id": "workspace", "emoji": "sparkles", "title": "工作区体验", "text": "导入更清晰"},
-            {"id": "fixes", "title": "问题修复", "text": "修复公告加载问题"},
+            {"id": "workspace", "title": "工作区体验", "category": "feature"},
+            {"id": "polish", "title": "交互更顺手", "category": "improvement", "text": "列表分栏更清楚"},
+            {"id": "fixes", "title": "修复公告加载问题", "category": "fix"},
         ]
         if valid_notice
-        else [{"title": "", "text": ""}]
+        else [{"title": "   ", "text": "正文"}]
     )
     return {
         "version": version,
@@ -62,7 +63,7 @@ def release_payload(version: str, asset: dict, *, valid_notice: bool = True) -> 
             "zh-CN": {"intro": "本次更新", "topics": zh_topics},
             "en": {
                 "intro": "This release",
-                "topics": [{"id": "workspace", "title": "Workspace", "text": "Clearer imports"}],
+                "topics": [{"id": "workspace", "title": "Workspace", "category": "feature"}],
             },
         },
     }
@@ -86,7 +87,8 @@ def test_release_contract_publish_notice_and_withdraw(tmp_path: Path) -> None:
     assert saved["contentByLocale"]["zh-CN"]["intro"] == "本次更新"
     assert [topic["title"] for topic in saved["contentByLocale"]["zh-CN"]["topics"]] == [
         "工作区体验",
-        "问题修复",
+        "交互更顺手",
+        "修复公告加载问题",
     ]
 
     published = service.publish("1.0.0")
@@ -124,11 +126,32 @@ def test_publish_requires_both_notice_locales(tmp_path: Path) -> None:
     assert "contentByLocale.en" in error.value.message
 
 
-def test_publish_rejects_partially_filled_topic(tmp_path: Path) -> None:
+def test_publish_rejects_blank_title_topic(tmp_path: Path) -> None:
     service = release_service(tmp_path)
     asset = upload(service, "1.0.0")
     payload = release_payload("1.0.0", asset)
-    payload["contentByLocale"]["en"]["topics"].append({"title": "Incomplete", "text": ""})
+    payload["contentByLocale"]["en"]["topics"].append({"title": " ", "category": "fix"})
+    service.save(payload)
+    with pytest.raises(ClientReleaseError) as error:
+        service.publish("1.0.0")
+    assert error.value.code == "invalid_notice"
+
+
+def test_publish_accepts_title_only_topic(tmp_path: Path) -> None:
+    """The categorized-list style carries the whole message in the title; an
+    absent body must not block a publish."""
+    service = release_service(tmp_path)
+    asset = upload(service, "1.0.0")
+    service.save(release_payload("1.0.0", asset))
+    published = service.publish("1.0.0")
+    assert published["status"] == "published"
+
+
+def test_publish_rejects_unknown_topic_category(tmp_path: Path) -> None:
+    service = release_service(tmp_path)
+    asset = upload(service, "1.0.0")
+    payload = release_payload("1.0.0", asset)
+    payload["contentByLocale"]["en"]["topics"][0]["category"] = "chore"
     service.save(payload)
     with pytest.raises(ClientReleaseError) as error:
         service.publish("1.0.0")

@@ -244,16 +244,43 @@ describe('release-notes normalization', () => {
       topics: [
         { title: '只有标题没有正文' },
         { title: '   ', text: '标题是纯空白' },
-        { title: '正文是纯空白', text: '' },
+        { title: '未分类条目', text: '跟着平铺走。' },
         { emoji: 42, title: '正常主题', text: '正文。', contributors: ['A', 7, 'B'] },
         'not-an-object',
       ],
     });
     const mod = await import('@/release-notes');
     const notes = await mod.fetchReleaseNotes('0.1.19');
+    // 标题是唯一必填项:只写标题也保留,空白标题才丢弃。
     expect(notes?.topics).toEqual([
+      { emoji: undefined, title: '只有标题没有正文', text: undefined, contributors: [] },
+      { emoji: undefined, title: '未分类条目', text: '跟着平铺走。', contributors: [] },
       { emoji: undefined, title: '正常主题', text: '正文。', contributors: ['A', 'B'] },
     ]);
+    // 有条目没写 category ⇒ 不启用三分类分组,整篇按平铺渲染。
+    expect(notes?.categorized).toBe(false);
+  });
+
+  it('三分类 payload:category 透传,unknown category 该条被丢弃', async () => {
+    stubFetch({
+      version: '0.1.31',
+      date: '2026-08-08',
+      contributors: [],
+      topics: [
+        { title: '支持 PDF 预览', category: 'feature' },
+        { title: '上下文用量更准', category: 'improvement', text: '触屏也能点开。' },
+        { title: '修复重连同步', category: 'fix' },
+        { title: '分类写错了', category: 'chore' },
+      ],
+    });
+    const mod = await import('@/release-notes');
+    const notes = await mod.fetchReleaseNotes('0.1.31');
+    expect(notes?.topics).toEqual([
+      { emoji: undefined, title: '支持 PDF 预览', text: undefined, category: 'feature', contributors: [] },
+      { emoji: undefined, title: '上下文用量更准', text: '触屏也能点开。', category: 'improvement', contributors: [] },
+      { emoji: undefined, title: '修复重连同步', text: undefined, category: 'fix', contributors: [] },
+    ]);
+    expect(notes?.categorized).toBe(true);
   });
 
   it('legacy payload 的畸形 section/作者组/条目被丢弃而不是抛异常', async () => {
@@ -287,7 +314,11 @@ describe('release-notes normalization', () => {
       version: '0.1.20',
       date: '2026-07-30',
       contributors: ['A'],
-      topics: [{ title: '只有标题', body: '字段名写错了' }],
+      // 标题是唯一必填项:纯空白标题 + 分类写错,两条都不可渲染。
+      topics: [
+        { title: '   ', text: '标题是纯空白' },
+        { title: '分类写错', category: 'chore' },
+      ],
     });
     const mod = await import('@/release-notes');
     expect(await mod.fetchReleaseNotes('0.1.20')).toBeNull();

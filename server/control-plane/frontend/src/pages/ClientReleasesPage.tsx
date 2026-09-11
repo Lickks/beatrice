@@ -8,6 +8,8 @@ import {
   parseReleaseNoticeJson,
   releaseNoticeJson,
   releaseNoticeTemplate,
+  RELEASE_NOTICE_CATEGORIES,
+  type ReleaseNoticeCategory,
   type ReleaseNoticeLocalizedContent,
 } from "../releaseNoticeJson";
 
@@ -15,6 +17,16 @@ const PLATFORMS = ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64"] as 
 const NOTICE_LOCALES = ["zh-CN", "en"] as const;
 type Platform = (typeof PLATFORMS)[number];
 type NoticeLocale = (typeof NOTICE_LOCALES)[number];
+
+/** Editor-facing labels for the three categories. */
+const CATEGORY_LABELS: Record<ReleaseNoticeCategory, string> = {
+  feature: "新功能",
+  improvement: "改进",
+  fix: "问题修复",
+};
+
+/** Display order of the three preview sections. */
+const CATEGORY_ORDER = RELEASE_NOTICE_CATEGORIES;
 
 type Asset = {
   platform?: string;
@@ -30,7 +42,8 @@ type NoticeTopic = {
   id?: string;
   emoji?: string;
   title: string;
-  text: string;
+  text?: string;
+  category?: ReleaseNoticeCategory;
   contributors?: string[];
 };
 
@@ -57,7 +70,7 @@ const LOCALE_LABELS: Record<NoticeLocale, string> = {
 };
 
 function emptyTopic(index = 0): NoticeTopic {
-  return { id: `topic-${index + 1}`, emoji: "", title: "", text: "", contributors: [] };
+  return { id: `topic-${index + 1}`, title: "", category: "feature", contributors: [] };
 }
 
 function emptyLocalizedContent(): LocalizedContent {
@@ -72,6 +85,7 @@ function editableContent(content?: LocalizedContent): LocalizedContent {
         emoji: topic.emoji || "",
         title: topic.title || "",
         text: topic.text || "",
+        category: topic.category || "feature",
         contributors: Array.isArray(topic.contributors) ? topic.contributors : [],
       }))
     : [];
@@ -82,8 +96,9 @@ function editableContent(content?: LocalizedContent): LocalizedContent {
   };
 }
 
+/** A topic is renderable with a title alone; the body is optional. */
 function renderableTopics(content?: LocalizedContent): NoticeTopic[] {
-  return (content?.topics ?? []).filter((topic) => topic.title.trim() && topic.text.trim());
+  return (content?.topics ?? []).filter((topic) => topic.title.trim());
 }
 
 function serializeContent(content: LocalizedContent): ReleaseNoticeLocalizedContent {
@@ -93,7 +108,8 @@ function serializeContent(content: LocalizedContent): ReleaseNoticeLocalizedCont
       id: topic.id || `topic-${index + 1}`,
       emoji: topic.emoji?.trim() || undefined,
       title: topic.title.trim(),
-      text: topic.text.trim(),
+      text: topic.text?.trim() || undefined,
+      category: topic.category,
       contributors: topic.contributors?.map((name) => name.trim()).filter(Boolean) || undefined,
     })),
   };
@@ -102,7 +118,7 @@ function serializeContent(content: LocalizedContent): ReleaseNoticeLocalizedCont
 function canExportNotice(content: Record<NoticeLocale, LocalizedContent>): boolean {
   return NOTICE_LOCALES.every((locale) => {
     const topics = content[locale].topics ?? [];
-    return topics.length > 0 && topics.every((topic) => topic.title.trim() && topic.text.trim());
+    return topics.length > 0 && topics.every((topic) => topic.title.trim());
   });
 }
 
@@ -149,6 +165,7 @@ function ReleaseNoticePreview({
   content: LocalizedContent;
 }) {
   const topics = renderableTopics(content);
+  const categorized = topics.length > 0 && topics.every((topic) => topic.category);
   return (
     <div className="release-preview-shell">
       <div className="release-preview-title">更新公告</div>
@@ -158,21 +175,45 @@ function ReleaseNoticePreview({
           <span>{date || "发布日期"}</span>
         </div>
         {content.intro?.trim() && <p className="release-preview-intro">{content.intro.trim()}</p>}
-        {topics.map((topic, index) => (
-          <section className="release-preview-topic" key={topic.id || index}>
-            <div className="release-preview-topic-head">
-              {topic.emoji?.trim() && <span>{topic.emoji.trim()}</span>}
-              <strong>{topic.title.trim()}</strong>
-              {Boolean(topic.contributors?.length) && (
-                <span className="release-preview-contributors">
-                  {topic.contributors?.filter(Boolean).join(" · ")}
-                </span>
-              )}
-            </div>
-            <p>{topic.text.trim()}</p>
-          </section>
-        ))}
-        {!topics.length && <div className="release-preview-empty">填写主题标题和正文后可预览。</div>}
+        {categorized
+          ? CATEGORY_ORDER.map((category) => {
+              const group = topics.filter((topic) => topic.category === category);
+              if (!group.length) return null;
+              return (
+                <div key={category} className="release-preview-group">
+                  <div className="release-preview-group-title">{CATEGORY_LABELS[category]}</div>
+                  {group.map((topic, index) => (
+                    <section className="release-preview-topic" key={topic.id || index}>
+                      <div className="release-preview-topic-head">
+                        {topic.emoji?.trim() && <span>{topic.emoji.trim()}</span>}
+                        <strong>{topic.title.trim()}</strong>
+                        {Boolean(topic.contributors?.length) && (
+                          <span className="release-preview-contributors">
+                            {topic.contributors?.filter(Boolean).join(" · ")}
+                          </span>
+                        )}
+                      </div>
+                      {topic.text?.trim() && <p>{topic.text.trim()}</p>}
+                    </section>
+                  ))}
+                </div>
+              );
+            })
+          : topics.map((topic, index) => (
+              <section className="release-preview-topic" key={topic.id || index}>
+                <div className="release-preview-topic-head">
+                  {topic.emoji?.trim() && <span>{topic.emoji.trim()}</span>}
+                  <strong>{topic.title.trim()}</strong>
+                  {Boolean(topic.contributors?.length) && (
+                    <span className="release-preview-contributors">
+                      {topic.contributors?.filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                </div>
+                {topic.text?.trim() && <p>{topic.text.trim()}</p>}
+              </section>
+            ))}
+        {!topics.length && <div className="release-preview-empty">填写主题标题后可预览。</div>}
       </div>
     </div>
   );
@@ -749,6 +790,23 @@ export default function ClientReleasesPage() {
                         <IconX />
                       </button>
                       <div className="release-topic-title-row">
+                        <label>
+                          分类
+                          <select
+                            value={topic.category || "feature"}
+                            onChange={(event) =>
+                              updateTopic(activeLocale, index, {
+                                category: event.target.value as ReleaseNoticeCategory,
+                              })
+                            }
+                          >
+                            {CATEGORY_ORDER.map((category) => (
+                              <option key={category} value={category}>
+                                {CATEGORY_LABELS[category]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                         <label className="release-topic-emoji">
                           图标
                           <input
@@ -772,17 +830,17 @@ export default function ClientReleasesPage() {
                         </label>
                       </div>
                       <label>
-                        正文
+                        正文 <span className="faint">可选</span>
                         <textarea
-                          value={topic.text}
+                          value={topic.text ?? ""}
                           onChange={(event) =>
                             updateTopic(activeLocale, index, { text: event.target.value })
                           }
-                          rows={4}
+                          rows={3}
                           placeholder={
                             activeLocale === "zh-CN"
-                              ? "说明用户在哪里能用到，以及是否需要额外操作。"
-                              : "Explain where users can find it and whether action is required."
+                              ? "需要展开说明时再填；只写标题也发布得出去。"
+                              : "Optional — leave blank for a single-line entry."
                           }
                         />
                       </label>
@@ -810,7 +868,7 @@ export default function ClientReleasesPage() {
                   添加主题
                 </button>
                 <p className="release-notice-hint">
-                  正文按纯文本展示，不解析 Markdown。每个主题写一项用户能感知的变化。
+                  按「新功能 / 改进 / 问题修复」分类，每个主题写一项用户能感知的变化；正文可选，只写标题即可。
                 </p>
               </div>
               <div className="release-notice-preview" aria-label={`${LOCALE_LABELS[activeLocale]}公告预览`}>

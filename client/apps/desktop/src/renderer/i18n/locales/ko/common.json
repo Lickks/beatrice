@@ -5405,6 +5405,7 @@
     "notice": {
       "title": "업데이트 소식",
       "newFeatures": "새로운 기능",
+      "improvements": "개선",
       "bugFixes": "버그 수정",
       "thanksTo": "감사",
       "gotIt": "확인",

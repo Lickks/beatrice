@@ -208,4 +208,43 @@ describe('UpdateNoticeDialog 单栏版式', () => {
     vi.unstubAllGlobals();
     await act(async () => { await i18n.changeLanguage('en'); });
   });
+
+  it('三分类 payload:按 新功能/改进/问题修复 分组,空组不渲染', () => {
+    const notes: ReleaseNotes = {
+      version: '0.1.32',
+      date: '2026-08-08',
+      contributors: [],
+      sections: [],
+      categorized: true,
+      topics: [
+        { emoji: undefined, title: '支持 PDF 预览', category: 'feature', contributors: [] },
+        { emoji: undefined, title: '上下文用量更准', category: 'improvement', contributors: [] },
+        { emoji: undefined, title: '修复重连同步', category: 'fix', contributors: [] },
+      ],
+    };
+    renderDialog([notes]);
+    expect(screen.getByText(i18n.t('update.notice.newFeatures'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('update.notice.improvements'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('update.notice.bugFixes'))).toBeTruthy();
+    expect(screen.getByText('支持 PDF 预览')).toBeTruthy();
+    expect(screen.getByText('上下文用量更准')).toBeTruthy();
+    expect(screen.getByText('修复重连同步')).toBeTruthy();
+  });
+
+  it('三分类但只有修复条目时,新功能/改进标题不出现', () => {
+    const notes: ReleaseNotes = {
+      version: '0.1.33',
+      date: '2026-08-08',
+      contributors: [],
+      sections: [],
+      categorized: true,
+      topics: [
+        { emoji: undefined, title: '修复重连同步', category: 'fix', contributors: [] },
+      ],
+    };
+    renderDialog([notes]);
+    expect(screen.queryByText(i18n.t('update.notice.newFeatures'))).toBeNull();
+    expect(screen.queryByText(i18n.t('update.notice.improvements'))).toBeNull();
+    expect(screen.getByText(i18n.t('update.notice.bugFixes'))).toBeTruthy();
+  });
 });

@@ -35,14 +35,20 @@ class ClientReleaseError(Exception):
         self.status = status
 
 
+TOPIC_CATEGORIES = ("feature", "improvement", "fix")
+
+
 def _valid_topic(topic: Any) -> bool:
-    return (
-        isinstance(topic, dict)
-        and isinstance(topic.get("title"), str)
-        and bool(topic["title"].strip())
-        and isinstance(topic.get("text"), str)
-        and bool(topic["text"].strip())
-    )
+    """A topic needs a non-empty title; the body is optional (title-only entries
+    are the categorized-list style). A present category must be one we render."""
+    if not isinstance(topic, dict):
+        return False
+    if not isinstance(topic.get("title"), str) or not topic["title"].strip():
+        return False
+    if "text" in topic and topic["text"] is not None and not isinstance(topic["text"], str):
+        return False
+    category = topic.get("category")
+    return category is None or category in TOPIC_CATEGORIES
 
 
 def _validate_publish_notice(localized: Any) -> None:
