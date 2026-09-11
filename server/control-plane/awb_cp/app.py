@@ -574,15 +574,30 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         service.apply_platform_settings(params)
         if "auth_mode" in params:
             model_catalog_snapshots.mark_stale()
+            _clear_probes_for_engine(ENGINE_CLAUDE)
         if "codex_auth_mode" in params:
             codex_model_catalog_snapshots.mark_stale()
+            _clear_probes_for_engine(ENGINE_CODEX)
         if set(params) & {"gateway_base_url", "gateway_api_key", "clear_gateway_api_key"}:
             # 网关地址/key 变了,两个引擎共用同一个 lab 网关探测结果,codex 的
             # 缓存目录同样失效——只标 Claude 那份会让管理端 codex 目录继续显示
-            # 换 key 之前探到的旧数据。
+            # 换 key 之前探到的旧数据。档位探测结果是照着网关量的，同样失效。
             model_catalog_snapshots.mark_stale()
             codex_model_catalog_snapshots.mark_stale()
+            _clear_probes_for_engine(ENGINE_CLAUDE)
+            _clear_probes_for_engine(ENGINE_CODEX)
         return _platform_settings_get()
+
+    def _clear_probes_for_engine(engine: str) -> None:
+        """换认证模式 / 换网关后丢弃该引擎的档位探测结果。
+
+        探测结果是照着**当时的网关**量出来的；换了上游，它就是错的。清掉让档位回落到
+        新上游的目录上报（订阅模式的官方目录才是权威）或 bundled / 启发式。
+        """
+        current = service.runtime_config()["settings"]
+        probes = dict(current.get("effort_probes") or {})
+        if probes.pop(engine, None) is not None:
+            service.update_runtime_settings({"effort_probes": probes})
 
     def _global_model_call(method: str, params: dict[str, Any]) -> Any:
         failures: list[str] = []
@@ -608,6 +623,45 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         out["codex_catalog"] = refreshed["catalog"]
         out["codex_catalog_meta"] = refreshed["catalog_meta"]
         return out
+
+    def _global_effort_probe(params: dict[str, Any]) -> dict[str, Any]:
+        """在一台执行节点上探档位，把结果并进 runtime.config 再推给所有节点。
+
+        探测要真打上游，只有执行节点有网关出口，所以借其中一台跑；结果落控制面，
+        保证多节点看到的档位一致（节点各探各的会漂）。失败不覆盖已有结果。
+        """
+        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        if engine not in VALID_ENGINES:
+            raise ControlPlaneError(f"unknown engine: {engine}")
+        raw_models = params.get("models")
+        payload: dict[str, Any] = {"engine": engine}
+        if isinstance(raw_models, list):
+            payload["models"] = [str(m) for m in raw_models if str(m or "").strip()]
+        result = _global_model_call("effort_probe", payload)
+        results = result.get("results") if isinstance(result, dict) else None
+        if isinstance(results, dict) and results:
+            current = service.runtime_config()["settings"]
+            probes = dict(current.get("effort_probes") or {})
+            per_engine = dict(probes.get(engine) or {})
+            per_engine.update(results)
+            probes[engine] = per_engine
+            service.update_runtime_settings({"effort_probes": probes})
+            _mark_engine_catalog_stale(engine)
+        out = _platform_settings_get()
+        out["effort_probe"] = result
+        return out
+
+    def _global_effort_probe_clear(params: dict[str, Any]) -> dict[str, Any]:
+        """清掉某引擎的探测结果并下发；档位回落到网关上报 / 启发式。"""
+        engine = str(params.get("engine") or ENGINE_CLAUDE).strip().lower()
+        if engine not in VALID_ENGINES:
+            raise ControlPlaneError(f"unknown engine: {engine}")
+        current = service.runtime_config()["settings"]
+        probes = dict(current.get("effort_probes") or {})
+        probes.pop(engine, None)
+        service.update_runtime_settings({"effort_probes": probes})
+        _mark_engine_catalog_stale(engine)
+        return _platform_settings_get()
 
     def _runtime_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         result = service.update_runtime_settings(params)
@@ -728,6 +782,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "engine": str(p.get("engine") or ENGINE_CLAUDE),
             },
         ),
+        "admin_global_effort_probe": _global_effort_probe,
+        "admin_global_effort_probe_clear": _global_effort_probe_clear,
         "admin_global_model_override_set": lambda p: (
             _runtime_model_override_set(p), _platform_settings_get()
         )[1],

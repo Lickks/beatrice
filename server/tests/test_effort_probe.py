@@ -1,0 +1,183 @@
+"""档位探测模块单测：上游自报解析、逐档扫判定、协议分派。
+
+不真打网络：``_request`` 被替换成脚本化的假响应，逐模型断言判定结果。
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from awb_common.admin import platform_settings as platset
+from awb_common.engine import effort_probe as ep
+
+
+class _FakeStore:
+    def __init__(self) -> None:
+        self._data: dict[str, object] = {}
+
+    def get_platform_setting(self, key: str) -> object | None:
+        return self._data.get(key)
+
+    def set_platform_setting(self, key: str, value: object, *, updated_by: str | None = None) -> None:
+        self._data[key] = value
+
+    def delete_platform_setting(self, key: str) -> bool:
+        return self._data.pop(key, None) is not None
+
+
+@pytest.fixture(autouse=True)
+def _configure(monkeypatch) -> None:
+    platset.configure(store=_FakeStore(), settings=None)
+    monkeypatch.setattr(platset, "gateway_base", lambda: "https://gw.example")
+    monkeypatch.setattr(platset, "gateway_api_key", lambda: "sk-test")
+
+
+def _patch_requests(monkeypatch, handler):
+    """把 _request 换成脚本化实现；handler(url, payload) -> (status, json, raw)。"""
+    calls: list[dict] = []
+
+    def fake(url, headers, payload, *, timeout):
+        calls.append({"url": url, "headers": headers, "payload": payload})
+        return handler(url, payload)
+
+    monkeypatch.setattr(ep, "_request", fake)
+    return calls
+
+
+# ── 阶段 1：非法值自报 ────────────────────────────────────────────────────────
+
+
+def test_self_report_parsed_from_error_text(monkeypatch) -> None:
+    def handler(url, payload):
+        return (
+            400,
+            {
+                "error": {
+                    "message": "Invalid value: 'zzz'. Supported values are: 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', and 'max'."
+                }
+            },
+            "",
+        )
+
+    calls = _patch_requests(monkeypatch, handler)
+    out = ep.probe_model_efforts("gpt-5.4", engine="codex")
+    assert out["ok"] is True
+    assert out["method"] == "self_report"
+    assert out["confidence"] == "high"
+    # Codex 可选集含 minimal，但不含 none（none 是关闭档，不进可选项）
+    assert out["efforts"] == ["minimal", "low", "medium", "high", "xhigh", "max"]
+    assert out["default_effort"] == "high"
+    # 只打了 1 次（自报成功就不该再逐档扫）
+    assert len(calls) == 1
+
+
+def test_self_report_filters_to_engine_set(monkeypatch) -> None:
+    """上游自报里带 ultra，但 Claude 引擎不该收（Claude Code 认不了）。"""
+
+    def handler(url, payload):
+        return (
+            400,
+            {"error": {"message": "Supported values are: 'low', 'medium', 'high', 'max', 'ultra'."}},
+            "",
+        )
+
+    _patch_requests(monkeypatch, handler)
+    out = ep.probe_model_efforts("m1", engine="claude")
+    assert out["ok"] is True
+    assert "ultra" not in out["efforts"]
+    assert out["efforts"] == ["low", "medium", "high", "max"]
+
+
+def test_deepseek_style_no_list_falls_back_to_sweep(monkeypatch) -> None:
+    """只回「value invalid」不给列表 → 退回逐档实测。"""
+
+    def handler(url, payload):
+        effort = (payload.get("reasoning") or {}).get("effort") or payload.get("output_config", {}).get("effort")
+        if effort == "__awb_probe__":
+            return (400, {"error": {"message": "value `zzz` is invalid"}}, "")
+        # max / ultra 上游明确拒绝；minimal 等同关闭（rt=0）；其余有思考产出。
+        if effort in ("max", "ultra"):
+            return (400, {"error": {"message": "unsupported"}}, "")
+        rt = {"minimal": 0, "low": 50, "medium": 60, "high": 70, "xhigh": 55}.get(effort, 0)
+        return (200, {"object": "response", "status": "completed", "usage": {"output_tokens_details": {"reasoning_tokens": rt}}}, "")
+
+    _patch_requests(monkeypatch, handler)
+    out = ep.probe_model_efforts("deepseek-v4-flash", engine="codex")
+    assert out["ok"] is True
+    assert out["method"] == "sweep"
+    assert out["confidence"] == "medium"
+    # max 被上游 400 拒 → 不在可选集；minimal 被接受（rt=0，等同关闭思考）→ 仍是合法最低档。
+    assert out["efforts"] == ["minimal", "low", "medium", "high", "xhigh"]
+
+
+def test_sweep_flat_output_flagged_low_confidence(monkeypatch) -> None:
+    """所有档产出相同 → 参数可能被忽略，标低置信、不宣称有梯度。"""
+
+    def handler(url, payload):
+        effort = (payload.get("reasoning") or {}).get("effort") or payload.get("output_config", {}).get("effort")
+        if effort == "__awb_probe__":
+            return (200, {"object": "response", "status": "completed", "usage": {}}, "")
+        return (200, {"object": "response", "status": "completed", "usage": {"output_tokens_details": {"reasoning_tokens": 100}}}, "")
+
+    _patch_requests(monkeypatch, handler)
+    out = ep.probe_model_efforts("grok-x", engine="codex")
+    assert out["ok"] is True
+    assert out["confidence"] == "low"
+    assert "may be ignored" in out["detail"]
+
+
+def test_no_gateway_returns_error(monkeypatch) -> None:
+    monkeypatch.setattr(platset, "gateway_base", lambda: "")
+    out = ep.probe_model_efforts("m1", engine="claude")
+    assert out["ok"] is False
+    assert out["code"] == "NO_GATEWAY"
+
+
+def test_upstream_unreachable(monkeypatch) -> None:
+    _patch_requests(monkeypatch, lambda url, payload: (None, None, "timeout"))
+    out = ep.probe_model_efforts("m1", engine="claude")
+    assert out["ok"] is False
+    assert out["code"] == "UPSTREAM_UNREACHABLE"
+
+
+# ── 协议分派 ──────────────────────────────────────────────────────────────────
+
+
+def test_claude_engine_hits_messages_with_effort_beta(monkeypatch) -> None:
+    calls = _patch_requests(
+        monkeypatch,
+        lambda url, payload: (
+            400,
+            {"error": {"message": "Supported values are: 'low', 'medium', 'high'."}},
+            "",
+        ),
+    )
+    ep.probe_model_efforts("opus", engine="claude")
+    assert calls[0]["url"].endswith("/v1/messages")
+    assert "effort-2025-11-24" in calls[0]["headers"].get("anthropic-beta", "")
+    assert calls[0]["payload"]["output_config"]["effort"] == "__awb_probe__"
+
+
+def test_codex_engine_hits_responses(monkeypatch) -> None:
+    calls = _patch_requests(
+        monkeypatch,
+        lambda url, payload: (
+            400,
+            {"error": {"message": "Supported values are: 'low', 'high'."}},
+            "",
+        ),
+    )
+    ep.probe_model_efforts("gpt-5.6-sol", engine="codex")
+    assert calls[0]["url"].endswith("/v1/responses")
+    assert calls[0]["payload"]["reasoning"]["effort"] == "__awb_probe__"
+
+
+def test_secret_redaction_in_detail(monkeypatch) -> None:
+    _patch_requests(
+        monkeypatch,
+        lambda url, payload: (500, {"error": {"message": "boom sk-test leaked"}}, ""),
+    )
+    out = ep.probe_model_efforts("m1", engine="claude")
+    assert "sk-test" not in json.dumps(out)

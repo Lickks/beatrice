@@ -73,13 +73,18 @@ def test_v5_to_v6_migrates_overrides_and_groups() -> None:
         version = c.scalar(text("SELECT version FROM schema_meta WHERE component='control-plane'"))
         model_cols = {r[1] for r in c.execute(text("PRAGMA table_info(models)"))}
         group_cols = {r[1] for r in c.execute(text("PRAGMA table_info(model_group_models)"))}
+        override_cols = {r[1] for r in c.execute(text("PRAGMA table_info(model_overrides)"))}
 
-    assert version == SCHEMA_VERSION == 6
+    assert version == SCHEMA_VERSION == 7
     # 旧属性列全部删干净，不留第二个事实源
     assert "display_name_override" not in model_cols
     assert "context_window" not in model_cols
     assert "is_oneshot" not in model_cols
     assert "engine" in group_cols
+
+    # v7 把 model_overrides 上的人工档位列删掉（档位改走探测）。
+    assert "efforts" not in override_cols
+    assert "default_effort" not in override_cols
 
     # 存量覆盖搬到 claude 名下，一个字段不丢
     assert store.model_override_map(engine="claude") == {

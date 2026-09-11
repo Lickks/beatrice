@@ -61,15 +61,16 @@ class ControlPlaneServiceTests(unittest.TestCase):
         )
 
     def test_schema_version_matches_store(self) -> None:
-        # 本分支把 CP schema 推到 6（分组 v4、属性入表 v5、属性按引擎分 v6）。
-        self.assertEqual(SCHEMA_VERSION, 6)
+        # 本分支把 CP schema 推到 7（分组 v4、属性入表 v5、属性按引擎分 v6、
+        # 删人工档位列 v7）。
+        self.assertEqual(SCHEMA_VERSION, 7)
         with self.store._session() as session:
             stamped = session.scalar(
                 select(models.SchemaMeta.version).where(
                     models.SchemaMeta.component == "control-plane"
                 )
             )
-        self.assertEqual(stamped, 6)
+        self.assertEqual(stamped, 7)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")

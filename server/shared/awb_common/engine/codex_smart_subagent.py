@@ -115,6 +115,26 @@ def bundled_model_ids(catalog: dict[str, Any] | None) -> list[str]:
     return out
 
 
+def bundled_model_efforts(catalog: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """bundled 目录里的 per-model 档位真值：``{slug: {efforts, default_effort}}``。
+
+    codex 的 bundled 目录（``codex debug models --bundled``）自带
+    ``supported_reasoning_levels`` / ``default_reasoning_level`` —— 这是 codex 官方明说
+    的能力，拿它当档位来源比按模型 id 猜准得多，且零成本（读本地二进制，不发请求）。
+    与 `_bundled_candidate_entries` 同源，这里只暴露档位部分供目录构建复用。
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for slug, entry in _bundled_candidate_entries(catalog).items():
+        efforts = _coerce_efforts(entry.get("efforts"))
+        if not efforts:
+            continue
+        out[slug] = {
+            "efforts": efforts,
+            "default_effort": _coerce_str(entry.get("default_effort")),
+        }
+    return out
+
+
 # ── 候选选择 ─────────────────────────────────────────────────────────────────
 
 

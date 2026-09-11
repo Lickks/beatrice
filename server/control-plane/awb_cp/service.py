@@ -474,7 +474,7 @@ class ControlPlaneService:
         params = {key: value for key, value in params.items() if key != "node_id"}
         from awb_common.node_ops import NodeOperations
         from awb_common.admin.platform_settings import (
-            EFFORT_LEVEL_IDS, MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN,
+            MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN,
             TOKEN_QUOTA_MAX,
             UPLOAD_MAX_BYTES_MAX, UPLOAD_MAX_BYTES_MIN, WORKSPACE_QUOTA_BYTES_MAX,
             normalize_context_window,
@@ -521,17 +521,14 @@ class ControlPlaneService:
                             f"model override {engine}/{model_id} context_window is invalid"
                         )
                     override["context_window"] = normalize_context_window(str(model_id), context)
-                efforts = override.get("efforts")
-                if efforts is not None and any(item not in EFFORT_LEVEL_IDS for item in efforts):
-                    raise ControlPlaneError(f"model override {engine}/{model_id} efforts are invalid")
-                default_effort = override.get("default_effort")
-                if default_effort is not None and default_effort not in (efforts or EFFORT_LEVEL_IDS):
-                    raise ControlPlaneError(
-                        f"model override {engine}/{model_id} default_effort is invalid"
-                    )
                 per_engine[model_id] = override
             overrides[engine] = per_engine
         values["model_overrides"] = overrides
+        # 档位探测结果：CP 是事实源，原样下发（探测由执行节点跑完再回推到这里）。
+        # 不做二次校验——它是上游实测，值域由探测模块按引擎裁剪过。
+        probes = values.get("effort_probes")
+        if not isinstance(probes, dict):
+            values["effort_probes"] = {}
         groups = values.get("model_groups") or {}
         if not isinstance(groups, dict):
             raise ControlPlaneError("model_groups must be an object")
@@ -1095,6 +1092,11 @@ class ControlPlaneService:
             },
             "model_overrides": {
                 engine: normalize_override_map(self.store.model_override_map(engine=engine))
+                for engine in VALID_ENGINES
+            },
+            # 档位探测结果（上游实测），管理端据此显示每模型真实支持的档位。
+            "effort_probes": {
+                engine: dict((values.get("effort_probes") or {}).get(engine) or {})
                 for engine in VALID_ENGINES
             },
             # 辅助模型是挂在模型上的标记,每个引擎各一个,这里挑出来给管理端总览用。

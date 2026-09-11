@@ -36,13 +36,27 @@ KEY_TOKEN_QUOTA_5H = "token.quota_5h"
 KEY_GITLAB_BASE = "gitlab.base_url"
 KEY_GITLAB_PROJECT = "gitlab.project_path"
 KEY_GITLAB_TOKEN = "gitlab.token"
+# 档位探测结果：``{engine: {model_id: {efforts, default_effort, method, confidence,
+# probed_at, detail, ...}}}``。由控制面探测后经 runtime.config 下发；执行节点只读。
+# 与 models.overrides 分开存：那是人工配置（现在只剩显示名/窗口/辅助标记），
+# 这是上游实测缓存，混在一起会让每个探过的模型都显示成「已覆盖」。
+KEY_EFFORT_PROBES = "models.effort_probes"
 
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 _GITLAB_PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
 
-# Claude 系合法推理强度档（与桌面端 maker-core 的 CLAUDE_EFFORTS 对齐）。
-# 只声明合法 id 集合；per-model 实际档位由网关 capabilities / 启发式 / 管理员 override 决定。
-EFFORT_LEVEL_IDS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+# 档位 id 的合法全集（含探测里可能出现的 none/minimal；两个引擎各自的可选集见
+# ``awb_common.engine.models.effort_ids_for_engine``）。管理端展示与探测结果规整用它。
+EFFORT_LEVEL_IDS: tuple[str, ...] = (
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+)
 
 # 管理端可配置的模型上下文窗口范围（>= 1000，上限 10M）。
 MODEL_CONTEXT_MIN = 1_000
@@ -435,6 +449,10 @@ def normalize_override_map(raw: Any) -> dict[str, dict[str, Any]]:
         if not mid or not isinstance(val, dict):
             continue
         entry = dict(val)
+        # 档位不再是人工覆盖项：存量数据里可能还留着，剥掉，免得旧值继续生效
+        # （档位真值走 models.effort_probes，见 effort_probe()）。
+        entry.pop("efforts", None)
+        entry.pop("default_effort", None)
         cw = entry.get("context_window")
         if cw is None:
             out[mid] = entry
@@ -528,12 +546,6 @@ def model_overrides(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
         dn = val.get("display_name")
         if isinstance(dn, str) and dn.strip():
             entry["display_name"] = dn.strip()
-        efforts = _normalize_efforts_field(val.get("efforts"))
-        if efforts is not None:
-            entry["efforts"] = efforts
-        de = val.get("default_effort")
-        if isinstance(de, str) and de.strip() in EFFORT_LEVEL_IDS:
-            entry["default_effort"] = de.strip()
         if val.get("oneshot"):
             entry["oneshot"] = True
         if entry:
@@ -541,26 +553,87 @@ def model_overrides(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _normalize_efforts_field(raw: Any) -> list[str] | None:
-    """Validate a raw ``efforts`` value into a de-duplicated legal id list.
+def effort_probe(model_id: str, *, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
+    """某引擎下这个模型的档位探测结果（``None`` = 还没探过）。
 
-    Accepts either a list of ids or a list of {id, display_name} descriptors.
-    Returns None when the value is absent or unusable (so callers can fall
-    through to gateway / heuristic defaults).
+    探测是上游实测，属于「拿请求问出来的事实」，优先级高于网关上报和启发式。控制面
+    探测后经 runtime.config 下发到节点，节点只读。
     """
-    if not isinstance(raw, (list, tuple)):
+    eng = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
+    raw = _unwrap(_read(KEY_EFFORT_PROBES))
+    if not isinstance(raw, dict):
         return None
-    out: list[str] = []
-    for item in raw:
-        if isinstance(item, str):
-            eid = item.strip()
-        elif isinstance(item, dict):
-            eid = str(item.get("id") or item.get("name") or "").strip()
-        else:
+    scoped = raw.get(eng)
+    if not isinstance(scoped, dict):
+        return None
+    entry = scoped.get(str(model_id or "").strip())
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def effort_probes(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
+    """某引擎下全部探测结果：``{model_id: {...}}``。"""
+    eng = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
+    raw = _unwrap(_read(KEY_EFFORT_PROBES))
+    if not isinstance(raw, dict):
+        return {}
+    scoped = raw.get(eng)
+    if not isinstance(scoped, dict):
+        return {}
+    return {
+        str(mid): dict(val)
+        for mid, val in scoped.items()
+        if isinstance(val, dict)
+    }
+
+
+def set_effort_probes(
+    engine: str,
+    results: dict[str, dict[str, Any]],
+    *,
+    replace: bool = False,
+    actor: str = "admin",
+) -> None:
+    """写入某引擎的档位探测结果。
+
+    ``replace=True`` 时整桶替换（一次「探测全部」的结果就是完整快照）；默认按模型合并，
+    单模型重探不会把别的模型结果冲掉。探测写的是实测缓存，与人工覆盖分开存。
+    """
+    eng = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
+    if not isinstance(results, dict):
+        raise ValueError("effort probe results must be an object")
+    raw = _unwrap(_read(KEY_EFFORT_PROBES))
+    store: dict[str, dict[str, Any]] = {}
+    if isinstance(raw, dict):
+        store = {
+            str(key): dict(val)
+            for key, val in raw.items()
+            if str(key) in VALID_ENGINES and isinstance(val, dict)
+        }
+    scoped = {} if replace else dict(store.get(eng) or {})
+    for mid, entry in results.items():
+        mid = str(mid or "").strip()
+        if not mid or not isinstance(entry, dict):
             continue
-        if eid in EFFORT_LEVEL_IDS and eid not in out:
-            out.append(eid)
-    return out or None
+        scoped[mid] = dict(entry)
+    store[eng] = scoped
+    _write(KEY_EFFORT_PROBES, {key: val for key, val in store.items() if val}, actor=actor)
+
+
+def clear_effort_probes(*, engine: str | None = None, actor: str = "admin") -> None:
+    """清空探测结果（单引擎或全部）。档位随即回落到网关上报 / 启发式。"""
+    if engine is None:
+        _delete(KEY_EFFORT_PROBES)
+        return
+    eng = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
+    raw = _unwrap(_read(KEY_EFFORT_PROBES))
+    if not isinstance(raw, dict):
+        return
+    store = {
+        str(key): dict(val)
+        for key, val in raw.items()
+        if str(key) in VALID_ENGINES and isinstance(val, dict) and str(key) != eng
+    }
+    _write(KEY_EFFORT_PROBES, {key: val for key, val in store.items() if val}, actor=actor)
 
 
 def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, Any]:
@@ -587,19 +660,32 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
             raise ValueError(f"model_override {model_id!r} display_name too long")
         if dn:
             entry["display_name"] = dn
-    efforts = _normalize_efforts_field(val.get("efforts"))
-    if efforts is not None:
-        entry["efforts"] = efforts
-    de = val.get("default_effort")
-    if de is not None:
-        de = str(de).strip()
-        if de not in EFFORT_LEVEL_IDS:
-            raise ValueError(f"model_override {model_id!r} default_effort must be one of {', '.join(EFFORT_LEVEL_IDS)}")
-        if efforts is not None and de not in efforts:
+def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, Any]:
+    """Validate/normalize a single override entry from a patch."""
+    if not _MODEL_RE.match(model_id):
+        raise ValueError(f"model_override {model_id!r} must be a model id")
+    entry: dict[str, Any] = {}
+    cw = val.get("context_window")
+    if cw is not None:
+        try:
+            cw = int(cw)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"model_override {model_id!r} context_window must be an int") from e
+        if cw < MODEL_CONTEXT_MIN or cw > MODEL_CONTEXT_MAX:
             raise ValueError(
-                f"model_override {model_id!r} default_effort {de!r} not in efforts {efforts}"
+                f"model_override {model_id!r} context_window must be "
+                f"{MODEL_CONTEXT_MIN}-{MODEL_CONTEXT_MAX}"
             )
-        entry["default_effort"] = de
+        entry["context_window"] = normalize_context_window(model_id, cw)
+    dn = val.get("display_name")
+    if dn is not None:
+        dn = str(dn).strip()
+        if len(dn) > 128:
+            raise ValueError(f"model_override {model_id!r} display_name too long")
+        if dn:
+            entry["display_name"] = dn
+    # 档位不再是人工配置项：走 models.effort_probes（探测真值）。旧 wire 里带
+    # efforts/default_effort 的条目一律忽略，让旧配置在滚动升级期间自然失效。
     if val.get("oneshot"):
         entry["oneshot"] = True
     return entry
@@ -639,11 +725,12 @@ def set_model_override(
     engine: str = DEFAULT_ENGINE,
     context_window: int | None = None,
     display_name: str | None = None,
-    efforts: list[str] | None = None,
-    default_effort: str | None = None,
     actor: str = "admin",
 ) -> None:
-    """Upsert one model override for one engine. context_window None keeps existing."""
+    """Upsert one model override for one engine. context_window None keeps existing.
+
+    只剩显示名与上下文窗口 —— 档位不再是人工配置项（见 ``effort_probe``）。
+    """
     eng = str(engine or "").strip().lower()
     if eng not in VALID_ENGINES:
         raise ValueError(f"model_override.engine must be one of {VALID_ENGINES}")
@@ -658,18 +745,12 @@ def set_model_override(
         display_name = str(display_name).strip()
         if len(display_name) > 128:
             raise ValueError("model_override.display_name too long")
-    if efforts is not None:
-        efforts = _normalize_efforts_field(efforts) or []
-    if default_effort is not None:
-        default_effort = str(default_effort).strip()
-        # 空串 = 清除自定义默认档位；非空才校验合法性。
-        if default_effort and default_effort not in EFFORT_LEVEL_IDS:
-            raise ValueError(
-                f"model_override.default_effort must be one of {', '.join(EFFORT_LEVEL_IDS)}"
-            )
     overrides = _raw_model_overrides()
     per_engine = dict(overrides.get(eng) or {})
     entry = dict(per_engine.get(mid) or {})
+    # 滚动升级：存量条目里可能还留着人工档位，顺手剥掉，避免旧值继续生效。
+    entry.pop("efforts", None)
+    entry.pop("default_effort", None)
     if context_window is not None:
         entry["context_window"] = context_window
     if display_name is not None:
@@ -677,21 +758,6 @@ def set_model_override(
             entry["display_name"] = display_name
         else:
             entry.pop("display_name", None)
-    if efforts is not None:
-        if efforts:
-            entry["efforts"] = efforts
-        else:
-            entry.pop("efforts", None)
-            entry.pop("default_effort", None)
-    if default_effort is not None:
-        if default_effort and efforts is not None and default_effort not in efforts:
-            raise ValueError(
-                f"model_override.default_effort {default_effort!r} not in efforts {efforts}"
-            )
-        if default_effort:
-            entry["default_effort"] = default_effort
-        else:
-            entry.pop("default_effort", None)
     if not entry:
         per_engine.pop(mid, None)
     else:
@@ -977,6 +1043,31 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             normalized = {DEFAULT_ENGINE: entries} if entries else {}
         _persist_model_overrides(normalized, actor=actor)
         changed.append("model_overrides")
+
+    if "effort_probes" in patch and patch["effort_probes"] is not None:
+        raw = patch["effort_probes"]
+        if not isinstance(raw, dict):
+            raise ValueError("effort_probes must be an object of {engine: {model_id: {...}}}")
+        # 控制面探测完把整份结果推下来；节点侧只读。形状与 model_overrides 同源，
+        # 但存的是上游实测，与人工覆盖分开。
+        store: dict[str, dict[str, Any]] = {}
+        for engine, per_engine in raw.items():
+            eng = str(engine or "").strip().lower()
+            if eng not in VALID_ENGINES or not isinstance(per_engine, dict):
+                continue
+            entries: dict[str, dict[str, Any]] = {}
+            for mid, val in per_engine.items():
+                mid = str(mid or "").strip()
+                if not mid or not isinstance(val, dict):
+                    continue
+                entries[mid] = dict(val)
+            if entries:
+                store[eng] = entries
+        if store:
+            _write(KEY_EFFORT_PROBES, store, actor=actor)
+        else:
+            _delete(KEY_EFFORT_PROBES)
+        changed.append("effort_probes")
 
     if "model_groups" in patch and patch["model_groups"] is not None:
         raw = patch["model_groups"]

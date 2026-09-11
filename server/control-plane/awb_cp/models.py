@@ -99,6 +99,9 @@ class ModelOverride(ControlBase):
     """管理端对一个模型属性的覆盖，按 ``(engine, model_id)`` 一行。
 
     engine 是第二层主键：同一个 model id 在两个引擎下各存一份，互不覆盖。
+
+    只有显示名与上下文窗口 —— 档位不再是人工配置项（真值来自档位探测，见
+    ``models.effort_probes`` / ``awb_common.engine.effort_probe``）。
     """
 
     __tablename__ = "model_overrides"
@@ -111,8 +114,6 @@ class ModelOverride(ControlBase):
     model_id: Mapped[str] = mapped_column(String(190), primary_key=True)
     display_name_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    efforts: Mapped[Any | None] = mapped_column(JSON, nullable=True)
-    default_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     is_oneshot: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 

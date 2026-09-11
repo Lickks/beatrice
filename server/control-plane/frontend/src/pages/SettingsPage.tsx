@@ -16,10 +16,11 @@ import {
   type ControlPlaneOperator,
   refreshGlobalCodexModelCatalog,
   refreshGlobalModelCatalog,
+  clearGlobalEffortProbe,
+  probeGlobalModelEfforts,
   MODEL_ENGINE_LABELS,
   MODEL_ENGINES,
   MODEL_EFFORT_LABELS,
-  MODEL_EFFORT_OPTIONS,
   setGlobalModelOneshot,
   setGlobalModelOverride,
   testGlobalModelConnection,
@@ -27,6 +28,7 @@ import {
   type ClientRelease,
   type ControlSettings,
   type ControlSettingsPatch,
+  type EffortSource,
   type GlobalCatalogModel,
   type GlobalModelCatalog,
   type GlobalModelCatalogMeta,
@@ -216,6 +218,23 @@ function displayContextWindow(modelId: string, value?: number | null): number | 
   return isClaudeModelId(modelId) ? claudeContextWindow(value) : value;
 }
 
+/** 档位来源徽标：真值（探测 / 上报 / codex 自带目录）与猜测（启发式）一眼可分。 */
+function effortSourceBadge(source: EffortSource | null | undefined) {
+  if (!source) return <span className="muted">-</span>;
+  switch (source.source) {
+    case "probe":
+      return <span className={source.confidence === "low" ? "badge warn" : "badge ok"}>
+        {source.confidence === "low" ? "实测（无区分度）" : "实测"}
+      </span>;
+    case "reported":
+      return <span className="badge">目录上报</span>;
+    case "bundled":
+      return <span className="badge">Codex 自带目录</span>;
+    default:
+      return <span className="badge warn" title="上游未提供能力信息，按模型名推测，可能不准">推测（未探测）</span>;
+  }
+}
+
 function testFailure(code?: string, status?: number | string, detail?: string): string {
   if (code && TEST_ERROR_LABELS[code]) return TEST_ERROR_LABELS[code];
   const signature = `${status || ""} ${detail || ""}`.toLowerCase();
@@ -250,6 +269,7 @@ export default function SettingsPage() {
   const [codexCatalogStatus, setCodexCatalogStatus] = useState("");
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
   const [modelTests, setModelTests] = useState<Record<string, ModelTestView>>({});
+  const [effortProbing, setEffortProbing] = useState(false);
   const testLock = useRef(false);
   const catalogPollToken = useRef<string | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
@@ -257,8 +277,6 @@ export default function SettingsPage() {
   const [modelId, setModelId] = useState("");
   const [modelDisplayName, setModelDisplayName] = useState("");
   const [modelContextWindow, setModelContextWindow] = useState("");
-  const [modelEfforts, setModelEfforts] = useState<string[]>([]);
-  const [modelDefaultEffort, setModelDefaultEffort] = useState("");
   const [modelFilter, setModelFilter] = useState("");
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   // 模型与认证页当前看哪个引擎。两个引擎的目录与覆盖是各自独立的一份，所以切 tab
@@ -500,7 +518,6 @@ export default function SettingsPage() {
   const activeCatalog = engineCatalog(settings, activeEngine);
   const activeCatalogMeta = engineCatalogMeta(settings, activeEngine);
   const activeOverrides = engineOverrides(settings, activeEngine);
-  const activeEffortOptions = MODEL_EFFORT_OPTIONS[activeEngine];
 
   useEffect(() => {
     if (!token || settings === null || engineHasCatalog(settings, activeAuthMode, activeEngine)) return;
@@ -734,16 +751,49 @@ export default function SettingsPage() {
     }
   };
 
+  // 探当前引擎目录里全部模型的档位真值。真打上游，靠 busy 锁防连点。
+  const probeEfforts = async () => {
+    if (!token || effortProbing) return;
+    setEffortProbing(true);
+    setError("");
+    try {
+      const result = await probeGlobalModelEfforts(token, activeEngine);
+      applySettings(result);
+      const probed = result.effort_probe?.probed ?? 0;
+      const failed = result.effort_probe?.failed ?? 0;
+      setNotice(
+        failed
+          ? `${MODEL_ENGINE_LABELS[activeEngine]} 已探 ${probed} 个模型，${failed} 个探不出（保留原值）`
+          : `${MODEL_ENGINE_LABELS[activeEngine]} 已探 ${probed} 个模型的真实推理档位`
+      );
+    } catch (probeError) {
+      setError(`档位探测失败：admin_global_effort_probe · ${errorMessage(probeError)}`);
+    } finally {
+      setEffortProbing(false);
+    }
+  };
+
+  const clearEffortProbe = async () => {
+    if (!token || effortProbing) return;
+    setEffortProbing(true);
+    setError("");
+    try {
+      applySettings(await clearGlobalEffortProbe(token, activeEngine));
+      setNotice(`${MODEL_ENGINE_LABELS[activeEngine]} 的档位探测结果已清除`);
+    } catch (clearError) {
+      setError(`清除档位探测失败：admin_global_effort_probe_clear · ${errorMessage(clearError)}`);
+    } finally {
+      setEffortProbing(false);
+    }
+  };
+
   const resetModelForm = () => {
     setEditingModelId(null);
     setModelId("");
     setModelDisplayName("");
     setModelContextWindow("");
-    setModelEfforts([]);
-    setModelDefaultEffort("");
     setModelOpen(false);
   };
-
   const editModel = (model: GlobalCatalogModel) => {
     const override = activeOverrides[model.id];
     setEditingModelId(model.id);
@@ -751,8 +801,6 @@ export default function SettingsPage() {
     setModelDisplayName(override?.display_name || model.display_name || "");
     const rawWindow = override?.context_window || model.context_window || "";
     setModelContextWindow(String(displayContextWindow(model.id, Number(rawWindow)) || rawWindow || ""));
-    setModelEfforts([...(override?.efforts || model.efforts || [])]);
-    setModelDefaultEffort(override?.default_effort || model.default_effort || "");
     setModelOpen(true);
   };
 
@@ -764,12 +812,9 @@ export default function SettingsPage() {
     if (!id) return setError("模型 id 必填");
     if (!Number.isInteger(contextWindow) || contextWindow <= 0) return setError("上下文窗口必须是正整数");
     const savedWindow = isClaudeModelId(id) ? claudeContextWindow(contextWindow) : contextWindow;
-    if (modelDefaultEffort && !modelEfforts.includes(modelDefaultEffort)) return setError("默认档位必须包含在推理强度档位中");
     const override: GlobalModelOverride = {
       display_name: modelDisplayName.trim() || null,
       context_window: savedWindow,
-      efforts: modelEfforts,
-      default_effort: modelDefaultEffort || null,
     };
     setBusy(true);
     setError("");
@@ -877,7 +922,15 @@ export default function SettingsPage() {
         {activeCatalog?.source ? ` 来源：${activeCatalog.source}。` : ""}
         {modelCatalogMeta.last_error ? ` 最近刷新失败：${modelCatalogMeta.last_error}` : ""}
       </p>}
-      {activeCatalogStatus && <p className={activeCatalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{activeCatalogStatus}</p>}<p className="model-test-notice">{activeEngine === "codex" ? "连接测试会按 Codex 的 Responses 协议发一次真实请求，产生少量真实 token 消耗。刷新目录只读网关名录，不发推理请求。" : "连接测试会产生少量真实 token 消耗。"}</p>
+      {activeCatalogStatus && <p className={activeCatalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{activeCatalogStatus}</p>}
+      <div className="row" style={{ gap: ".5rem", flexWrap: "wrap", alignItems: "center" }}>
+        <button type="button" className="secondary" disabled={effortProbing} onClick={() => void probeEfforts()}>
+          {effortProbing ? "探测中..." : `探测 ${MODEL_ENGINE_LABELS[activeEngine]} 档位`}
+        </button>
+        <button type="button" className="secondary" disabled={effortProbing} onClick={() => void clearEffortProbe()}>清除探测结果</button>
+        <span className="muted">探测真实支持的推理档位（逐模型真打上游，产生少量真实 token 消耗）。探测前目录按网关上报 / 模型名推测展示。</span>
+      </div>
+      <p className="model-test-notice">{activeEngine === "codex" ? "连接测试会按 Codex 的 Responses 协议发一次真实请求。刷新目录只读网关名录，不发推理请求。" : "连接测试会产生少量真实 token 消耗。"}</p>
       <div className="model-browser">
         <div className="model-browser-list">
           <input className="model-browser-search" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
@@ -896,10 +949,12 @@ export default function SettingsPage() {
         </div>
         <div className="model-browser-detail">{!selectedModel ? <p className="muted">左边选一个模型查看详情。</p> : (() => {
           const override = activeOverrides[selectedModel.id];
-          const overridden = Boolean(canEditOverrides && (selectedModel.override || (override && (override.display_name || override.context_window || override.efforts || override.default_effort))));
+          const overridden = Boolean(canEditOverrides && (selectedModel.override || (override && (override.display_name || override.context_window))));
           const isOneshot = Boolean(override?.oneshot);
-          const efforts = override?.efforts || selectedModel.efforts || [];
-          const defaultEffort = override?.default_effort || selectedModel.default_effort || "";
+          // 档位不是人工覆盖项：一律取目录里的值（探测 > 上报 > bundled > 启发式）。
+          const efforts = selectedModel.efforts || [];
+          const defaultEffort = selectedModel.default_effort || "";
+          const effortSource = selectedModel.effort_source;
           const windowValue = displayContextWindow(selectedModel.id, override?.context_window || selectedModel.context_window);
           const displayName = override?.display_name || selectedModel.display_name || selectedModel.name || selectedModel.id;
           const test = modelTests[`${activeEngine}:${selectedModel.id}`];
@@ -915,9 +970,11 @@ export default function SettingsPage() {
             <dl className="node-facts">
               <div><dt>上下文窗口</dt><dd>{windowValue?.toLocaleString() || "-"}</dd></div>
               <div><dt>推理强度</dt><dd>{efforts.length ? efforts.map((effort) => <span key={effort} className={`effort-chip${effort === defaultEffort ? " on" : ""}`}>{MODEL_EFFORT_LABELS[effort] || effort}</span>) : "-"}</dd></div>
+              <div><dt>档位来源</dt><dd>{effortSourceBadge(effortSource)}</dd></div>
               <div><dt>来源</dt><dd>{overridden ? "手动配置" : activeCatalog?.source || "-"}</dd></div>
               <div><dt>连接状态</dt><dd>{testingModelId === `${activeEngine}:${selectedModel.id}` ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</dd></div>
             </dl>
+            {effortSource?.detail && <p className="muted model-browser-hint">{effortSource.detail}</p>}
             <div className="model-browser-actions">
               <button type="button" disabled={busy} onClick={() => void toggleOneshot(selectedModel.id, !isOneshot)}>{isOneshot ? "取消辅助模型" : "设为辅助模型"}</button>
               <button type="button" className="secondary" disabled={Boolean(testingModelId)} onClick={() => void testModel(selectedModel.id)}><IconPlay />测试连接</button>
@@ -1039,7 +1096,7 @@ export default function SettingsPage() {
       <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}
 
-    <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><div className="row" style={{ marginTop: ".8rem" }}><label style={{ flex: 1 }}>推理强度档位<div className="row">{activeEffortOptions.map((effort) => <label key={effort} className="checkbox-inline"><input type="checkbox" checked={modelEfforts.includes(effort)} onChange={() => setModelEfforts((current) => current.includes(effort) ? current.filter((item) => item !== effort) : [...current, effort])} />{MODEL_EFFORT_LABELS[effort] || effort}</label>)}</div></label><label>默认档位<select value={modelDefaultEffort} onChange={(event) => setModelDefaultEffort(event.target.value)}><option value="">自动</option>{activeEffortOptions.map((effort) => <option key={effort} value={effort} disabled={!modelEfforts.includes(effort)}>{MODEL_EFFORT_LABELS[effort] || effort}</option>)}</select></label></div></form></Modal>
+      <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div></form></Modal>
     <Modal open={groupOpen} title={editingGroupId ? `编辑分组 ${groupName}` : "新建模型分组"} onClose={resetGroupForm} footer={<><button type="button" className="secondary" onClick={resetGroupForm}>取消</button><button type="submit" form="model-group-form" disabled={busy || !groupName.trim()}>{busy ? "保存中..." : "保存"}</button></>}>
       <form id="model-group-form" onSubmit={saveGroup}>
         <div className="row"><label style={{ flex: 1 }}>分组名<input autoFocus value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label><label style={{ flex: 2 }}>说明<input value={groupDescription} onChange={(event) => setGroupDescription(event.target.value)} placeholder="可留空" /></label></div>

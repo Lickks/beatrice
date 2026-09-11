@@ -428,40 +428,35 @@ def test_apply_patch_model_overrides() -> None:
     assert platset.model_overrides() == {}
 
 
-def test_model_override_efforts_roundtrip() -> None:
+def test_model_override_no_longer_holds_efforts() -> None:
+    """档位不再是人工覆盖项：写覆盖只落显示名/窗口，存量 efforts 被剥掉。"""
     platset.set_model_override(
-        "deepseek-v4-flash",
-        context_window=1_000_000,
-        efforts=["low", "medium", "high"],
-        default_effort="high",
-        actor="test",
+        "deepseek-v4-flash", context_window=1_000_000, display_name="Flash", actor="test"
     )
     ov = platset.model_overrides()
-    assert ov["deepseek-v4-flash"]["efforts"] == ["low", "medium", "high"]
-    assert ov["deepseek-v4-flash"]["default_effort"] == "high"
-
-    # 改档位时旧 default 若不在新档位里必须报错（set_model_override 校验）。
-    with pytest.raises(ValueError):
-        platset.set_model_override(
-            "deepseek-v4-flash",
-            efforts=["low", "medium"],
-            default_effort="high",
-            actor="test",
-        )
-
-    # 清档位同时清掉 default_effort。
-    platset.set_model_override("deepseek-v4-flash", efforts=[], actor="test")
-    ov = platset.model_overrides()
+    assert ov["deepseek-v4-flash"]["context_window"] == 1_000_000
+    assert ov["deepseek-v4-flash"]["display_name"] == "Flash"
     assert "efforts" not in ov["deepseek-v4-flash"]
     assert "default_effort" not in ov["deepseek-v4-flash"]
 
-    # 仅清 default_effort（空串），保留 efforts。
-    platset.set_model_override(
-        "deepseek-v4-flash", efforts=["low", "high"], default_effort="high", actor="test"
+    # 存量条目里带着人工档位（滚动升级）→ 读取时剥掉，不让旧值继续生效。
+    platset.apply_patch(
+        {
+            "model_overrides": {
+                "claude": {
+                    "deepseek-v4-flash": {
+                        "display_name": "X",
+                        "efforts": ["low", "high"],
+                        "default_effort": "high",
+                    }
+                }
+            }
+        },
+        actor="test",
     )
-    platset.set_model_override("deepseek-v4-flash", default_effort="", actor="test")
     ov = platset.model_overrides()
-    assert ov["deepseek-v4-flash"]["efforts"] == ["low", "high"]
+    assert ov["deepseek-v4-flash"].get("display_name") == "X"
+    assert "efforts" not in ov["deepseek-v4-flash"]
     assert "default_effort" not in ov["deepseek-v4-flash"]
 
 
@@ -475,15 +470,33 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
         "xhigh",
         "max",
     ]
-    # 网关 capabilities.efforts 被解析
+    # 网关 capabilities.efforts（复数数组）被解析
     assert modelsmod._efforts_from_gateway_entry(
         {"id": "m1", "capabilities": {"efforts": ["low", "high"]}}
     ) == ["low", "high"]
     assert modelsmod._efforts_from_gateway_entry(
         {"id": "m1", "capabilities": {"effort_levels": ["high", "max"]}}
     ) == ["high", "max"]
-    # 非法值过滤 + 去重
+    # 官方 /v1/models 的 capabilities.effort（单数对象，low/high/... 各带 supported）
+    assert modelsmod._efforts_from_gateway_entry(
+        {
+            "id": "m1",
+            "capabilities": {
+                "effort": {
+                    "supported": True,
+                    "low": {"supported": True},
+                    "medium": {"supported": True},
+                    "high": {"supported": True},
+                    "max": {"supported": False},
+                    "xhigh": None,
+                }
+            },
+        }
+    ) == ["low", "medium", "high"]
+    # 非法值过滤 + 去重 + 按引擎过滤（Claude 不收 ultra）
     assert modelsmod._valid_efforts(["low", "bogus", "low", "max"]) == ["low", "max"]
+    assert modelsmod._valid_efforts(["low", "ultra"], engine="claude") == ["low"]
+    assert modelsmod._valid_efforts(["low", "ultra"], engine="codex") == ["low", "ultra"]
 
     # _normalize_model_entry：capabilities.efforts 落进条目
     entry = modelsmod._normalize_model_entry(
@@ -491,11 +504,13 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     )
     assert entry["efforts"] == ["low", "high", "max"]
     assert entry["default_effort"] == "high"
+    assert entry["effort_source"]["source"] == "reported"
     # 无能力 → 启发式
     entry = modelsmod._normalize_model_entry({"id": "gw-flash", "name": "GW Flash"})
     assert entry["efforts"] == ["low", "medium", "high"]
+    assert entry["effort_source"]["source"] == "heuristic"
 
-    # 覆盖优先级：override > 网关 > 启发式（mock 返回归一化后的真实形状）
+    # 优先级：探测 > 网关上报 > 启发式（mock 返回归一化后的真实形状）
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
@@ -514,11 +529,53 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     assert ids["gw-flash"]["efforts"] == ["low", "medium"]
     assert ids["gw-opus"]["efforts"] == ["low", "medium", "high", "xhigh", "max"]
 
-    platset.set_model_override("gw-flash", efforts=["low"], default_effort="low", actor="test")
+    # 探测结果：网关没上报能力时（网关模式常态）由它给出真值。
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+            [
+                modelsmod._normalize_model_entry({"id": "gw-flash", "name": "GW Flash"}),
+            ],
+            None,
+        ),
+    )
     catalog = modelsmod.list_models()
     ids = {m["id"]: m for m in catalog["models"]}
-    assert ids["gw-flash"]["efforts"] == ["low"]
-    assert ids["gw-flash"]["default_effort"] == "low"
+    # 无上报、无探测 → 启发式
+    assert ids["gw-flash"]["efforts"] == ["low", "medium", "high"]
+    assert ids["gw-flash"]["effort_source"]["source"] == "heuristic"
+
+    platset.set_effort_probes(
+        "claude",
+        {"gw-flash": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high"}},
+        actor="test",
+    )
+    catalog = modelsmod.list_models()
+    ids = {m["id"]: m for m in catalog["models"]}
+    assert ids["gw-flash"]["efforts"] == ["low", "high"]
+    assert ids["gw-flash"]["default_effort"] == "high"
+    assert ids["gw-flash"]["effort_source"]["source"] == "probe"
+    assert ids["gw-flash"]["effort_source"]["confidence"] == "high"
+
+    # 目录自身上报排第一：换模式后官方目录的能力必须压过照网关量的探测结果，
+    # 否则订阅模式的权威数据会被网关的旧答案盖掉。
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+            [
+                modelsmod._normalize_model_entry(
+                    {"id": "gw-flash", "name": "GW Flash", "capabilities": {"effort_levels": ["low", "medium", "high", "max"]}}
+                ),
+            ],
+            None,
+        ),
+    )
+    catalog = modelsmod.list_models()
+    ids = {m["id"]: m for m in catalog["models"]}
+    assert ids["gw-flash"]["efforts"] == ["low", "medium", "high", "max"]
+    assert ids["gw-flash"]["effort_source"]["source"] == "reported"
 
 
 def test_agent_capabilities_per_model_efforts(monkeypatch) -> None:

@@ -90,11 +90,12 @@ CODEX_EFFORTS: list[dict[str, str]] = [
 # 与 /opt/awb/cc-mgr 平级），跨组契约 §1 定死的路径，AWB_CODEX_BIN 可覆盖。
 CODEX_DEFAULT_BIN = "/opt/awb/codex/packages/standalone/current/codex"
 
-# 全量合法档位（CLAUDE_EFFORTS 之外追加 xhigh / max —— Claude Code 支持、桌面端
-# maker-core 的 CLAUDE_EFFORTS 同款；ultra 是 codex 专属上限，见 CODEX_EFFORTS）。
-# 网关只上报子集时从这份表里取 displayName；per-model 校验(_valid_efforts)也认它，
-# 两个引擎共用同一份「合法 id 全集」，不是只给 Claude 用的表。
+# 档位 id → 展示名。这是**展示与解析用**的全集，不等于任一引擎的可选档：
+# 引擎真正能勾哪些由下面两份 *_EFFORT_IDS 决定。``none`` 只作探测结果的「关闭档」
+# 标注，不进任何引擎的可选集（客户端 select 里没有它）。
 EFFORT_LEVELS: dict[str, str] = {
+    "none": "Off",
+    "minimal": "Minimal",
     "low": "Low",
     "medium": "Medium",
     "high": "High",
@@ -102,6 +103,28 @@ EFFORT_LEVELS: dict[str, str] = {
     "max": "Max",
     "ultra": "Ultra",
 }
+
+# 引擎各自的可选档位全集（与客户端 clamp 后的真实可发 id 对齐，见
+# maker-core clampEffortForClaude: minimal→low、ultra→max；Claude Code 的
+# `applyFlagSettings({effortLevel})` 只认 low/medium/high/xhigh/max）。
+# 探测结果、网关上报、管理端 override 一律按**该引擎的集合**过滤：把 Codex 的
+# ultra 塞进 Claude 目录，用户选中后 Claude Code 会拒；反之 minimal 在 Claude
+# 侧会被静默收敛成 low，显示与实际不符。
+CLAUDE_EFFORT_IDS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+CODEX_EFFORT_IDS: tuple[str, ...] = (
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+)
+
+
+def effort_ids_for_engine(engine: str = DEFAULT_ENGINE) -> tuple[str, ...]:
+    """该引擎的可选档位全集（探测 / 上报 / 覆盖都按它过滤）。"""
+    return CODEX_EFFORT_IDS if engine == ENGINE_CODEX else CLAUDE_EFFORT_IDS
 
 # 按模型 id 的启发式档位兜底（网关 capabilities 缺失时）。轻量模型(flash / lite /
 # mini / haiku / nano)给三段，其余按当代旗舰给五段 —— 与桌面端
@@ -117,56 +140,168 @@ def is_lite_model(model_id: str) -> bool:
     return bool(_LITE_MODEL_PATTERN.search((model_id or "").lower()))
 
 
-def _heuristic_efforts(model_id: str) -> list[str]:
-    return HEURISTIC_LITE_EFFORTS if is_lite_model(model_id) else HEURISTIC_FULL_EFFORTS
+def _heuristic_efforts(model_id: str, engine: str = DEFAULT_ENGINE) -> list[str]:
+    """最后兜底：按模型 id 猜。**这是猜的，不是真值**，只在探测和上报都拿不到时用。
+
+    探测结果（``effort_probes``）是首选，它记录的是上游 API 自己认哪些档。真值拿不到
+    才落到这里，所以它保持与原实现同形状，但按引擎裁剪：猜出来的档也必须是该引擎
+    可发的档。
+    """
+    base = HEURISTIC_LITE_EFFORTS if is_lite_model(model_id) else HEURISTIC_FULL_EFFORTS
+    allowed = set(effort_ids_for_engine(engine))
+    return [eid for eid in base if eid in allowed]
 
 
-def _efforts_from_gateway_entry(raw: Any) -> list[str] | None:
-    """Extract effort ids from a gateway model entry (Anthropic-compatible
-    ``capabilities.efforts`` / ``effort_levels``, else top-level fields)."""
+def _effort_ids_from_capability_object(raw: Any) -> list[str] | None:
+    """官方 ``capabilities.effort``（**单数、对象**）→ 档位列表。
+
+    这是 Anthropic 官方 ``/v1/models`` 的真实形状：``effort`` 是个对象，``low`` /
+    ``medium`` / ``high`` / ``max`` 各带 ``{supported: bool}``，``xhigh`` 可能为
+    null。旧解析器只认复数数组 ``capabilities.efforts``，把这份官方真值整个丢掉了
+    —— 订阅模式于是退回启发式乱猜。这里按官方形状读，只收 ``supported`` 为真的档。
+
+    ``supported: false`` 与字段缺席都算不支持；对象里出现但不在本引擎可选集里的档
+    （例如 Claude 的 ``xhigh`` 在某些模型上）照收——那是官方明说的能力，过滤交给
+    调用方按引擎做。
+    """
+    if not isinstance(raw, dict):
+        return None
+    out: list[str] = []
+    for eid in ("minimal", "low", "medium", "high", "xhigh", "max", "ultra"):
+        val = raw.get(eid)
+        if isinstance(val, dict):
+            if val.get("supported") is True:
+                out.append(eid)
+        elif val is True:
+            out.append(eid)
+    if not out and raw.get("supported") is False:
+        return []
+    return out or None
+
+
+def _efforts_from_gateway_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> list[str] | None:
+    """从网关/官方条目里抽档位，按该引擎可选集过滤。
+
+    三种形状都认，优先级从上到下：
+    1. ``capabilities.effort``（官方单数对象）—— Anthropic 官方目录的真形状；
+    2. ``capabilities.efforts`` / ``effort_levels``（复数数组）—— 部分网关的扩展；
+    3. 顶层 ``efforts`` / ``effort_levels`` / ``supported_reasoning_levels``。
+    """
     caps = raw.get("capabilities")
     if isinstance(caps, dict):
+        official = _effort_ids_from_capability_object(caps.get("effort"))
+        if official is not None:
+            filtered = _valid_efforts(official, engine=engine)
+            if filtered:
+                return filtered
         for key in ("efforts", "effort_levels"):
             val = caps.get(key)
             if isinstance(val, list):
-                return _valid_efforts(val)
-    for key in ("efforts", "effort_levels"):
+                filtered = _valid_efforts(val, engine=engine)
+                if filtered:
+                    return filtered
+    for key in ("efforts", "effort_levels", "supported_reasoning_levels"):
         val = raw.get(key)
         if isinstance(val, list):
-            return _valid_efforts(val)
+            filtered = _valid_efforts(val, engine=engine)
+            if filtered:
+                return filtered
     return None
 
 
-def _valid_efforts(raw: list[Any]) -> list[str]:
-    """Filter raw effort values to legal ids, de-duplicated, order-preserving."""
+def _valid_efforts(raw: list[Any], engine: str = DEFAULT_ENGINE) -> list[str]:
+    """Filter raw effort values to this engine's legal ids, de-duplicated, order-preserving."""
+    allowed = set(effort_ids_for_engine(engine))
     out: list[str] = []
     for item in raw:
         if isinstance(item, str):
             eid = item.strip()
         elif isinstance(item, dict):
-            eid = str(item.get("id") or item.get("name") or "").strip()
+            # ``supported_reasoning_levels`` 形状：``{"effort": "high", ...}``；
+            # 也兼容 ``{id/name}`` 的通用形状。
+            eid = str(item.get("effort") or item.get("id") or item.get("name") or "").strip()
         else:
             continue
-        if eid in EFFORT_LEVELS and eid not in out:
+        if eid in allowed and eid not in out:
             out.append(eid)
     return out
+
+
+def _probe_efforts(model_id: str, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
+    """该引擎下这个模型最近的档位探测结果，没有则 None。
+
+    探测结果是**上游实测**出来的真值，比网关上报（常常什么都没有）和启发式都可信，
+    所以在解析链里排在管理员覆盖之后、网关上报之前。形状与语义见
+    ``awb_common.engine.effort_probe``。
+    """
+    from awb_common.admin import platform_settings as ps
+
+    return ps.effort_probe(model_id, engine=engine)
+
+
+#: codex bundled 目录的档位真值缓存：``(二进制 mtime, {slug: {...}})``。bundled 目录
+#: 是本地二进制的常量，按 mtime 缓存避免在目录构建热路径上反复 fork codex。
+_CODEX_BUNDLED_EFFORTS_CACHE: tuple[tuple[str, float], dict[str, dict[str, Any]]] | None = None
+
+
+def _codex_bundled_efforts() -> dict[str, dict[str, Any]]:
+    """codex 官方 bundled 目录里的 per-model 档位（``codex debug models --bundled``）。
+
+    这是 codex 官方明说的能力，零成本（读本地二进制）。拿不到就返回空表，调用方
+    继续往上报/启发式回落 —— bundled 只在「本机装了 codex」时可读，读不到不算错误。
+    """
+    global _CODEX_BUNDLED_EFFORTS_CACHE
+    from awb_common.engine import codex_smart_subagent
+
+    binary = _resolve_absolute("AWB_CODEX_BIN", CODEX_DEFAULT_BIN)
+    if not binary:
+        return {}
+    try:
+        stat = os.stat(binary)
+    except OSError:
+        return {}
+    key = (binary, stat.st_mtime)
+    if _CODEX_BUNDLED_EFFORTS_CACHE is not None and _CODEX_BUNDLED_EFFORTS_CACHE[0] == key:
+        return _CODEX_BUNDLED_EFFORTS_CACHE[1]
+    catalog = codex_smart_subagent.read_bundled_codex_catalog(binary)
+    table = codex_smart_subagent.bundled_model_efforts(catalog)
+    _CODEX_BUNDLED_EFFORTS_CACHE = (key, table)
+    return table
 
 
 def _effective_efforts(
     model_id: str, reported: Any = None, *, engine: str = DEFAULT_ENGINE
 ) -> list[str]:
-    """Resolve per-model effort levels: admin override > gateway-reported > heuristic.
+    """Resolve per-model effort levels.
 
-    ``engine`` 决定读哪一份覆盖：两个引擎的档位集合本就不同（Codex 有 ultra），
-    共用一个全局字典会把 Claude 的档位串到 Codex 上。
+    优先级：管理员覆盖 > **目录自身上报** > 探测结果 > codex bundled > 启发式。
+
+    目录上报（官方 ``capabilities.effort``）排在探测之前，是因为它来自**当前认证模式
+    真正要打的那条上游**：订阅模式下官方目录即权威，而探测结果是照着网关量的，跨模式
+    复用会拿网关的答案盖掉官方的。网关模式上报通常为空（``/v1/models`` 不报能力），
+    于是自然落到探测。两者都没有才用 codex bundled / 启发式。
+
+    ``engine`` 决定读哪一份覆盖、以及按哪份合法集过滤：两个引擎的档位集合本就不同
+    （Codex 有 ultra / minimal，Claude 没有），共用一个集合会把档位串味。
     """
     override = _override_for(model_id, engine)
     if override and override.get("efforts"):
-        return list(override["efforts"])
-    reported_efforts = _efforts_from_gateway_entry(reported) if isinstance(reported, dict) else None
+        return _valid_efforts(list(override["efforts"]), engine=engine)
+    reported_efforts = (
+        _efforts_from_gateway_entry(reported, engine) if isinstance(reported, dict) else None
+    )
     if reported_efforts:
         return reported_efforts
-    return _heuristic_efforts(model_id)
+    probe = _probe_efforts(model_id, engine)
+    if probe and probe.get("efforts"):
+        return _valid_efforts(list(probe["efforts"]), engine=engine)
+    if engine == ENGINE_CODEX:
+        bundled = _codex_bundled_efforts().get(model_id)
+        if bundled and bundled.get("efforts"):
+            filtered = _valid_efforts(list(bundled["efforts"]), engine=engine)
+            if filtered:
+                return filtered
+    return _heuristic_efforts(model_id, engine)
 
 
 def _effective_default_effort(
@@ -178,25 +313,19 @@ def _effective_default_effort(
     override = _override_for(model_id, engine)
     if override and override.get("default_effort"):
         return str(override["default_effort"])
+    probe = _probe_efforts(model_id, engine)
+    if probe and probe.get("default_effort"):
+        return str(probe["default_effort"])
     levels = efforts or _effective_efforts(model_id, engine=engine)
+    if engine == ENGINE_CODEX:
+        bundled = _codex_bundled_efforts().get(model_id)
+        if bundled and bundled.get("default_effort") in levels:
+            return str(bundled["default_effort"])
     if "high" in levels:
         return "high"
     if levels:
         return levels[-1]
     return DEFAULT_EFFORT
-
-
-def _efforts_meta(override: dict[str, Any] | None, reported: Any) -> dict[str, Any]:
-    """Per-model effort metadata for catalog entries / agent_capabilities."""
-    override_efforts = override.get("efforts") if override else None
-    if override_efforts:
-        efforts = list(override_efforts)
-    else:
-        efforts = _efforts_from_gateway_entry(reported) if isinstance(reported, dict) else None
-        if not efforts:
-            mid = str((reported or {}).get("id") or "").strip() if isinstance(reported, dict) else ""
-            efforts = _heuristic_efforts(mid)
-    return {"efforts": efforts, "defaultEffort": _effective_default_effort(mid_for(reported), efforts)}
 
 
 def mid_for(reported: Any) -> str:
@@ -463,6 +592,36 @@ def claude_runtime_model_id(model_id: str) -> str:
     return model_id
 
 
+def _effort_source(
+    model_id: str, reported: Any = None, *, engine: str = DEFAULT_ENGINE
+) -> dict[str, Any]:
+    """档位是从哪来的 + 探测元信息。管理端据此显示「实测 / 上报 / 猜测」。
+
+    ``source`` 取值：``reported``（网关/官方目录上报）、``probe``（上游实测）、
+    ``bundled``（codex 自带目录）、``heuristic``（按模型 id 猜的兜底）。
+    判定顺序必须与 ``_effective_efforts`` 一致，否则展示的来源与实际生效的档位对不上。
+    """
+    reported_efforts = (
+        _efforts_from_gateway_entry(reported, engine) if isinstance(reported, dict) else None
+    )
+    if reported_efforts:
+        return {"source": "reported"}
+    probe = _probe_efforts(model_id, engine)
+    if probe and probe.get("efforts"):
+        return {
+            "source": "probe",
+            "confidence": probe.get("confidence"),
+            "method": probe.get("method"),
+            "probed_at": probe.get("probed_at"),
+            "detail": probe.get("detail"),
+        }
+    if engine == ENGINE_CODEX:
+        bundled = _codex_bundled_efforts().get(model_id)
+        if bundled and bundled.get("efforts"):
+            return {"source": "bundled", "detail": "codex bundled catalog"}
+    return {"source": "heuristic"}
+
+
 def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
     """一个网关条目 → 目录条目。``engine`` 决定读哪一份管理端覆盖。"""
     if isinstance(raw, str):
@@ -476,6 +635,7 @@ def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, 
             "context_window": _effective_context_window(mid, engine=engine),
             "efforts": _effective_efforts(mid, None, engine=engine),
             "default_effort": _effective_default_effort(mid, engine=engine),
+            "effort_source": _effort_source(mid, None, engine=engine),
             "mode": "chat",
             "override": bool(_override_for(mid, engine)),
         }
@@ -503,6 +663,7 @@ def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, 
         "context_window": context_window,
         "efforts": efforts,
         "default_effort": _effective_default_effort(mid, efforts, engine=engine),
+        "effort_source": _effort_source(mid, raw, engine=engine),
         "mode": mode,
         "override": bool(_override_for(mid, engine)),
     }
@@ -626,7 +787,9 @@ def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]
     out: list[dict[str, Any]] = []
     for mid, ov in overrides.items():
         display = _effective_display_name(mid, None, engine=engine)
-        efforts = list(ov["efforts"]) if ov.get("efforts") else _heuristic_efforts(mid)
+        # 手工添加的模型网关不一定供得出来：档位同样走「探测 > 上报 > 启发式」，
+        # 拿不到探测结果就是启发式兜底，不再读管理端手填（手填入口已移除）。
+        efforts = _effective_efforts(mid, None, engine=engine)
         out.append(
             {
                 "id": mid,
@@ -637,6 +800,7 @@ def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]
                 ),
                 "efforts": efforts,
                 "default_effort": _effective_default_effort(mid, efforts, engine=engine),
+                "effort_source": _effort_source(mid, None, engine=engine),
                 "mode": "chat",
                 "override": True,
             }
@@ -891,7 +1055,7 @@ def agent_capabilities(agent: str = "claude-code", *, operator: Any = None) -> d
         "hasFastMode": False,
         "effortLevels": [
             {"id": eid, "displayName": EFFORT_LEVELS[eid]}
-            for eid in EFFORT_LEVELS
+            for eid in CLAUDE_EFFORT_IDS
             if any(eid in (m.get("efforts") or []) for m in catalog["models"])
         ]
         or [{"id": e["id"], "displayName": e["display_name"]} for e in CLAUDE_EFFORTS],

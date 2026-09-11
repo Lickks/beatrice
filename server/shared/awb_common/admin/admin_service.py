@@ -998,6 +998,55 @@ class AdminService:
             return mct.test_codex_model_responses(model_id)
         return mct.test_model_connection(model_id)
 
+    def effort_probe(self, models: list[str] | None = None, *, engine: str = "claude") -> dict[str, Any]:
+        """探这一批模型在该引擎下真实支持的档位，**只返回结果不落库**。
+
+        落库交给控制面：控制面把结果并进 runtime.config 再推给所有节点，保证多节点
+        档位一致。节点自己写一份会被下一次控制面下发覆盖，反而制造两边不一致的窗口。
+        """
+        from awb_common.engine import ENGINE_CODEX, models as modelsmod
+        from awb_common.engine import effort_probe as ep
+
+        eng = ENGINE_CODEX if engine == ENGINE_CODEX else "claude"
+        targets = [str(m).strip() for m in (models or []) if str(m or "").strip()]
+        if not targets:
+            catalog = modelsmod.list_models(engine=eng)
+            targets = [str(m.get("id") or "").strip() for m in (catalog.get("models") or [])]
+            targets = [mid for mid in targets if mid]
+        results: dict[str, dict[str, Any]] = {}
+        failures: list[dict[str, Any]] = []
+        for mid in targets:
+            outcome = ep.probe_model_efforts(mid, engine=eng)
+            if outcome.get("ok"):
+                results[mid] = {
+                    "efforts": outcome.get("efforts") or [],
+                    "default_effort": outcome.get("default_effort"),
+                    "method": outcome.get("method"),
+                    "confidence": outcome.get("confidence"),
+                    "protocol": outcome.get("protocol"),
+                    "detail": outcome.get("detail"),
+                    "probed_at": outcome.get("probed_at"),
+                }
+            else:
+                failures.append(outcome)
+        return {
+            "engine": eng,
+            "probed": len(results),
+            "failed": len(failures),
+            "results": results,
+            "failures": failures,
+        }
+
+    def effort_probe_clear(self, *, engine: str = "claude") -> dict[str, Any]:
+        """清掉某引擎的探测结果，档位回落到网关上报 / 启发式。"""
+        from awb_common.admin import platform_settings as platset
+        from awb_common.engine import ENGINE_CODEX, models as modelsmod
+
+        eng = ENGINE_CODEX if engine == ENGINE_CODEX else "claude"
+        platset.clear_effort_probes(engine=eng, actor="admin")
+        modelsmod.invalidate_gateway_models_cache()
+        return {"engine": eng, "cleared": True}
+
     def platform_settings_get(self, *, refresh_subscription: bool = False) -> dict[str, Any]:
         from awb_common.engine import ENGINE_CLAUDE, VALID_ENGINES, engine_auth
         from awb_common.engine import models as modelsmod
