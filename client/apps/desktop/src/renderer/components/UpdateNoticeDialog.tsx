@@ -327,9 +327,11 @@ function TopicList({
         const { key, Icon } = CATEGORY_HEADING[category];
         return (
           <div key={category} className={cn(CONTENT_COLUMN, 'pt-5 pb-1')}>
-            <div className="mb-1 flex items-center gap-1.5">
-              <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--cmd-palette-item-meta)]" />
-              <span className="text-14 font-semibold text-[var(--msg-assistant-text)]">
+            {/* Heading must outrank the 15px entries below it — at 14px it read
+                as a label and inverted the hierarchy. */}
+            <div className="mb-1 flex items-center gap-2">
+              <Icon className="h-4 w-4 shrink-0 text-[var(--cmd-palette-item-meta)]" />
+              <span className="text-16 font-semibold text-[var(--msg-assistant-text)]">
                 {t(key)}
               </span>
             </div>
