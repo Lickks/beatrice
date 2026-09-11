@@ -355,8 +355,22 @@ export class SshPool {
   async exec(
     host: HostEntry,
     command: string,
-    opts: { input?: string | Buffer; maxOutputBytes?: number; timeoutMs?: number; secret?: string } = {},
+    opts: {
+      input?: string | Buffer;
+      maxOutputBytes?: number;
+      timeoutMs?: number;
+      secret?: string;
+      /**
+       * Cancellation from the requester (e.g. its daemon socket closed). An
+       * already-aborted signal fails before any channel is acquired so a dead
+       * caller does not even open one.
+       */
+      signal?: AbortSignal;
+    } = {},
   ): Promise<SshExecResult> {
+    if (opts.signal?.aborted) {
+      throw new SshDiagError('EXEC_TIMEOUT', 'command aborted (client disconnected)');
+    }
     // Real clock: `now` is injectable for the reaper's tests, and a frozen
     // clock here would turn a saturated host into an infinite loop.
     const waitBudgetMs = Math.min(opts.timeoutMs ?? CHANNEL_WAIT_BUDGET_MS, CHANNEL_WAIT_BUDGET_MS);
@@ -370,6 +384,7 @@ export class SshPool {
               input: opts.input,
               maxOutputBytes: opts.maxOutputBytes,
               timeoutMs: opts.timeoutMs,
+              signal: opts.signal,
             }),
           opts.secret,
           { retryOnConnectionLost: false },
@@ -379,6 +394,9 @@ export class SshPool {
         // slot rather than failing: before pooling, each command brought its
         // own connection and this ceiling did not exist.
         if (!isChannelExhausted(err)) throw err;
+        if (opts.signal?.aborted) {
+          throw new SshDiagError('EXEC_TIMEOUT', 'command aborted (client disconnected)');
+        }
         if (Date.now() >= waitUntil) {
           throw new SshDiagError(
             'SSH_CONNECT_FAILED',

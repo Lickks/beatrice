@@ -46,6 +46,8 @@ export interface DaemonOptions {
   /** Exit after this long with no requests. 0 disables self-exit. */
   idleExitMs?: number;
   log?: (msg: string) => void;
+  /** Injectable pool for tests; production builds the real one from `home`. */
+  pool?: SshPool;
 }
 
 export interface RunningDaemon {
@@ -60,10 +62,26 @@ interface Connection {
   nextTermId: number;
   /** Monotonic id used to attribute fs events to this connection. */
   id: number;
+  /**
+   * Cancels every command still running on behalf of this connection when its
+   * socket closes, so a dropped UI tab does not leave `find` / `rg` orphans on
+   * the customer's machine. Aborted per connection, never on request success,
+   * so a normal reply does not cut off its own siblings.
+   */
+  abort: AbortController;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * Per-op time budget the node side attaches to the request envelope, in
+ * milliseconds. The bundle never picks the number itself — when the node does
+ * not send one, the callee's own conservative default applies.
+ */
+function timeoutMsFromRequest(req: DaemonRequest): number | undefined {
+  return req.timeout_ms ? Number(req.timeout_ms) : undefined;
 }
 
 /** Build a HostEntry from raw args — used by `probe` for unsaved hosts. */
@@ -77,9 +95,11 @@ function hostFromArgs(args: Record<string, unknown>): HostEntry {
   };
 }
 
-class Daemon {
+export class Daemon {
   private readonly pool: SshPool;
-  private readonly opts: Required<Omit<DaemonOptions, 'log'>> & { log: (msg: string) => void };
+  private readonly opts: Required<Omit<DaemonOptions, 'log' | 'pool'>> & {
+    log: (msg: string) => void;
+  };
   private lastActivity = Date.now();
   private idleTimer: ReturnType<typeof setInterval> | null = null;
   private server: net.Server | null = null;
@@ -95,7 +115,7 @@ class Daemon {
       idleExitMs: opts.idleExitMs ?? DEFAULT_IDLE_EXIT_MS,
       log: opts.log ?? (() => {}),
     };
-    this.pool = new SshPool({ home: this.opts.home });
+    this.pool = opts.pool ?? new SshPool({ home: this.opts.home });
     this.fsHub = new FsStreamHub({
       info: (...a) => this.opts.log(['[fs]', ...a.map(String)].join(' ')),
       warn: (...a) => this.opts.log(['[fs]', ...a.map(String)].join(' ')),
@@ -191,6 +211,8 @@ class Daemon {
         return this.pool.exec(host, command, {
           input: args.input === undefined ? undefined : String(args.input),
           maxOutputBytes: args.maxOutputBytes ? Number(args.maxOutputBytes) : undefined,
+          timeoutMs: timeoutMsFromRequest(req),
+          signal: conn.abort.signal,
         });
       }
 
@@ -201,6 +223,8 @@ class Daemon {
         return remotefs.tree(this.pool, this.requireSavedHost(args), String(args.path || ''), {
           cap: args.cap ? Number(args.cap) : undefined,
           maxDepth: args.max_depth ? Number(args.max_depth) : undefined,
+          timeoutMs: timeoutMsFromRequest(req),
+          signal: conn.abort.signal,
         });
 
       case 'fs_stat':
@@ -255,7 +279,11 @@ class Daemon {
           this.requireSavedHost(args),
           String(args.path || ''),
           String(args.pattern || ''),
-          { maxMatches: args.max_matches ? Number(args.max_matches) : undefined },
+          {
+            maxMatches: args.max_matches ? Number(args.max_matches) : undefined,
+            timeoutMs: timeoutMsFromRequest(req),
+            signal: conn.abort.signal,
+          },
         );
 
       case 'fs_watch_start': {
@@ -370,7 +398,13 @@ class Daemon {
 
   private onConnection(socket: net.Socket): void {
     socket.setEncoding('utf8');
-    const conn: Connection = { socket, shells: new Map(), nextTermId: 0, id: (this.nextConnId += 1) };
+    const conn: Connection = {
+      socket,
+      shells: new Map(),
+      nextTermId: 0,
+      id: (this.nextConnId += 1),
+      abort: new AbortController(),
+    };
     let buffer = '';
     socket.on('data', (chunk: string) => {
       buffer += chunk;
@@ -385,10 +419,13 @@ class Daemon {
     // instead of leaving it running on the customer's machine. Watch
     // subscriptions are the same: the socket closing drops this connection's
     // holds, and the remote watcher stops once its last subscriber is gone.
+    // In-flight one-shot commands are the third hold: abort cancels each exec
+    // channel so no `find` / `rg` outlives the request that started it.
     socket.on('close', () => {
       for (const shell of conn.shells.values()) shell.close();
       conn.shells.clear();
       this.fsHub.releaseConnection(conn.id);
+      conn.abort.abort();
     });
   }
 
