@@ -116,15 +116,16 @@ def test_deepseek_style_no_list_falls_back_to_sweep(monkeypatch) -> None:
 
 
 def test_sweep_all_accepted_is_medium_not_low(monkeypatch) -> None:
-    """所有档都被接受且无梯度 → 档位仍是「上游接受的那些」，标 medium，不再谎报「没有档位」。"""
+    """逐档扫自身：所有档都被接受且无梯度 → 仍回「被接受的档」，标 medium，不谎报「没有档位」。
 
-    def handler(url, payload):
-        if "chat" in url:
-            return (200, {"choices": [{"message": {"content": "ok"}}], "usage": {}}, "")
+    这是 ``_sweep`` 的单元语义。整条链路下若这条通道还被判为「不校验」（非法值也 200），
+    置信度会再被降到 low（见 both-mute 用例）—— 那是通道效力层面的判断，与这里不冲突。
+    """
+
+    def send(_level):
         return (200, {"status": "completed", "usage": {"output_tokens_details": {"reasoning_tokens": 100}}}, "")
 
-    _patch_requests(monkeypatch, handler)
-    out = ep.probe_model_efforts("grok-x", engine="codex")
+    out = ep._sweep("grok-x", "codex", 0.0, send, protocol="responses")
     assert out["ok"] is True
     assert out["confidence"] == "medium"
     assert out["efforts"] == ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
@@ -134,7 +135,11 @@ def test_sweep_all_accepted_is_medium_not_low(monkeypatch) -> None:
 
 
 def test_claude_mute_native_falls_back_to_chat_self_report(monkeypatch) -> None:
-    """lab 网关实测场景：/v1/messages 对 effort 静默 200 → 档位改从 chat 取，并标注通道不生效。"""
+    """lab 网关实测场景：/v1/messages 对 effort 静默 200 → 档位改从 chat 取，并标注通道不生效。
+
+    原生通道既然不校验，就**不再逐档扫它**（扫了也永远无梯度、纯烧请求）；只留 1 次非法值
+    请求判通道效力，档位全部问 chat。
+    """
 
     def handler(url, payload):
         if "chat" in url:
@@ -159,9 +164,32 @@ def test_claude_mute_native_falls_back_to_chat_self_report(monkeypatch) -> None:
     assert out["native_effort_effective"] is False
     assert out["efforts"] == ["low", "medium", "high", "xhigh", "max"]
     assert "不校验 effort" in out["channel_note"]
-    # 原生 messages 先被问了一次，再走 chat。
-    assert calls[0]["url"].endswith("/v1/messages")
+    # 原生 messages 只被问了一次（判效力），档位全部走 chat —— 不再逐档扫 messages。
+    native_calls = [c for c in calls if c["url"].endswith("/v1/messages")]
+    assert len(native_calls) == 1
+    assert native_calls[0]["payload"]["output_config"]["effort"] == "__awb_probe__"
     assert any(c["url"].endswith("/v1/chat/completions") for c in calls)
+
+
+def test_both_channels_mute_marks_low_confidence(monkeypatch) -> None:
+    """原生与 chat 都不校验 effort → 档位无从核实，标 low 并如实说明（不编）。
+
+    注意：chat 通道会真的逐档扫（它是档位来源），但若它自己也不校验（全 200 无梯度），
+    结论只能是「上游不校验的兜底集合」，不能当高置信真值。
+    """
+
+    def handler(url, payload):
+        # 两条通道都对任何 effort 回 200、无梯度。
+        if "chat" in url:
+            return (200, {"choices": [{"message": {"content": "ok"}}], "usage": {}}, "")
+        return (200, {"content": [{"type": "text", "text": "ok"}]}, "")
+
+    _patch_requests(monkeypatch, handler)
+    out = ep.probe_model_efforts("weird-model", engine="claude")
+    assert out["ok"] is True
+    assert out["confidence"] == "low"
+    assert out["native_effort_effective"] is False
+    assert "都不校验" in out["channel_note"]
 
 
 def test_sweep_transient_5xx_not_counted_as_rejected(monkeypatch) -> None:
