@@ -7,23 +7,23 @@ supported_endpoint_types），官方 ``/v1/models`` 虽然在订阅模式给了
 
 **两个问题分开问，别混成一个「置信度」**（这是上一版的教训）：
 
-1. **这个模型支持哪些档位**（档位集合）—— 问**会校验 effort 的那条通道**。优先该引擎
-   的原生协议（Claude→``/v1/messages``、Codex→``/v1/responses``）：原生自报最准。
-   但实测 lab 网关（New API）的 ``/v1/messages`` 是 Anthropic→OpenAI 的翻译壳，
-   **对 effort 全字段静默 200、也不回 thinking 块** —— 在这条通道上逐档实测永远
-   看不出任何梯度，上一版于是把「网关不认 effort」误报成「模型没有区分度」。
-   原生通道哑了就退到 ``/v1/chat/completions``：它**会**校验（非法值 400 + 自报集合）
-   且**会**给 ``reasoning_tokens`` 梯度，用它拿真实档位集合。
+1. **这个模型支持哪些档位**（档位集合）—— 问**会校验 effort 的那条通道**。先试该引擎
+   的原生协议（Claude→``/v1/messages``、Codex→``/v1/responses``）：原生若会校验，它才是
+   引擎真正发送的通道，档位也从它实测。但实测 lab 网关（New API）的 ``/v1/messages`` 是
+   Anthropic→OpenAI 的翻译壳，**对 effort 全字段静默 200、也不回 thinking 块** —— 在这条
+   通道上逐档实测注定无梯度（上一版据此把「网关不认 effort」误报成「模型没有区分度」）。
+   **原生不校验就直接不扫它**，改问 ``/v1/chat/completions``：它**会**校验（非法值 400 +
+   自报集合）且**会**给 ``reasoning_tokens`` 梯度，用它拿真实档位集合。
 2. **该引擎真正发送的那条通道认不认 effort**（通道效力）—— 单独记一个
-   ``native_effort_effective``。原生通道对非法值照单全收（200）即为不认；明细字段
-   ``channel_note`` 给管理员一句人话。档位是真的、但这条网关的 Anthropic 端点不生效，
-   两件事都要如实说，不能互相盖掉。
+   ``native_effort_effective``。原生通道对非法值照单全收（200）即为不认；这正是原生那次
+   非法值请求唯一的用途（不再逐档扫它）。明细字段 ``channel_note`` 给管理员一句人话。
+   档位是真的、但这条网关的 Anthropic 端点不生效，两件事都要如实说，不能互相盖掉。
 
 探测手法（对每条通道各自适用）：
 
 1. **非法值自报**（每模型 1 次请求，最省）—— 发一个不存在的 effort 值，很多上游会
    回 400 并把合法集合写在错误里（``Supported values are: 'none', 'minimal', ...``）。
-2. **逐档实测**（自报拿不到时）—— 逐档发真实请求，按 HTTP 400/422（明确拒绝）与 200
+2. **逐档实测**（自报拿不到时）—— 逐档发真实请求，按 HTTP 4xx（明确拒绝）与非 4xx
    （接受）定出集合；再按 ``reasoning_tokens`` / ``reasoning_content``（Responses /
    Chat 协议）或 thinking 块（Messages 协议）看档间有没有梯度。
 
@@ -61,8 +61,9 @@ MAX_RESPONSE_BYTES = 1_048_576
 
 #: 探测结果的格式版本。**探测方法学变了就+1**：结果按版本读，旧版本条目一律当没探过
 #: （回落上报 / 启发式），否则旧方法学算出来的错结论会一直挂在管理端。v2 起区分
-#: 「档位集合」与「引擎原生通道认不认 effort」两件事。
-PROBE_VERSION = 2
+#: 「档位集合」与「引擎原生通道认不认 effort」两件事；v3 起原生不校验时不再扫它
+#: （档位直接取 chat），旧 v2 条目里「原生扫出来的 medium/无法核实」因此作废重探。
+PROBE_VERSION = 3
 
 #: 探测用的题：短、确定性高，只用来判断「这档能不能发出去、有没有思考」。
 _PROBE_PROMPT = "What is 17*23? Answer with just the number."
@@ -335,25 +336,39 @@ def probe_model_efforts(
         # /v1/messages 翻译壳就是这样）。原生通道不能拿来定档位。
         native_effective = False
 
-    # ── 阶段 2：逐档实测（原生通道）─────────────────────────────────────
-    native_sweep = _sweep(model_id, eng, started, send_native, protocol=native_protocol)
-
+    # ── 阶段 2：档位从哪里取 ────────────────────────────────────────────
     if native_effective:
+        # 原生通道会校验（拒绝非法值）→ 它才是引擎真正发送的通道，档位也从它实测。
+        native_sweep = _sweep(model_id, eng, started, send_native, protocol=native_protocol)
         if native_sweep.get("ok"):
             native_sweep["native_protocol"] = native_protocol
             native_sweep["native_effort_effective"] = True
         return native_sweep
 
-    # 原生通道不认 effort：档位改从会校验的 chat 通道取，并如实标出「原生通道不生效」。
+    # 原生通道对 effort 照单全收（不校验）→ 在这条通道上逐档扫注定无梯度，**不再扫**，
+    # 直接问会校验的 chat 通道拿真实档位集合。原生那次非法值请求留着的唯一作用，是回答
+    # 「引擎真正发送的这条通道认不认 effort」（管理端的通道提醒就来自它）。
     chat = _probe_chat(model_id, eng, started, send_chat)
     if chat is not None and chat.get("ok"):
         chat["native_protocol"] = native_protocol
         chat["native_effort_effective"] = False
-        chat["channel_note"] = (
-            f"本网关 {native_protocol} 通道不校验 effort（非法值照 200）；"
-            f"档位取自 {PROTOCOL_CHAT} 通道，该通道经 {native_protocol} 发送时 effort 可能不生效"
-        )
+        # 只有 chat 自己也在校验（拒绝了非法值 / 有档被拒）时，它的档位集合才可信。
+        # 两条通道都静默接受 → 档位无从核实，标 low（管理端显示「上游不校验」）+ 如实说明。
+        chat_validated = chat.get("method") == "chat_self_report" or bool(chat.get("validated"))
+        if chat_validated:
+            chat["channel_note"] = (
+                f"本网关 {native_protocol} 通道不校验 effort（非法值照 200）；"
+                f"档位取自 {PROTOCOL_CHAT} 通道，该通道经 {native_protocol} 发送时 effort 可能不生效"
+            )
+        else:
+            chat["confidence"] = "low"
+            chat["channel_note"] = (
+                f"本网关 {native_protocol} 与 {PROTOCOL_CHAT} 通道都不校验 effort，档位无法核实"
+            )
         return chat
+    # chat 通道也不可用（例如纯 Anthropic 代理没有 /v1/chat/completions）：退回原生扫描
+    # 兜底。档位集合无法核实（原生不校验），如实标注，不编造。
+    native_sweep = _sweep(model_id, eng, started, send_native, protocol=native_protocol)
     if native_sweep.get("ok"):
         native_sweep["native_protocol"] = native_protocol
         native_sweep["native_effort_effective"] = False
