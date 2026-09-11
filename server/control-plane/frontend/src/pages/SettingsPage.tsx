@@ -501,7 +501,9 @@ export default function SettingsPage() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void loadGroups(); }, [loadGroups]);
-  useEffect(() => { if (tab === "groups") void loadOperators(); }, [tab, loadOperators]);
+  // 进分组页时登记表也重拉一次：刷新目录只写服务端 models 表，前端这份
+  // registeredModels 是页面挂载时取的快照，不重拉就勾不到刚探出来的模型。
+  useEffect(() => { if (tab === "groups") { void loadOperators(); void loadGroups(); } }, [tab, loadGroups, loadOperators]);
   useEffect(() => { if (tab === "quota") void loadQuotas(); }, [tab, loadQuotas]);
 
   // 两个引擎的认证模式各一份：目录是否匹配、覆盖能不能编辑，都要按该引擎自己的
@@ -698,6 +700,8 @@ export default function SettingsPage() {
         catalog: result.catalog,
         catalog_meta: result.catalog_meta,
       }));
+      // 刷新只回目录，不含登记表；分组弹窗读的是登记表，不重拉就还是旧列表。
+      await loadGroups();
       setCatalogStatus("模型目录已刷新");
     } catch (refreshError) {
       setCatalogStatus(`刷新失败：${errorMessage(refreshError)}`);
@@ -717,6 +721,7 @@ export default function SettingsPage() {
         codex_catalog: result.codex_catalog,
         codex_catalog_meta: result.codex_catalog_meta,
       }));
+      await loadGroups();
       setCodexCatalogStatus("Codex 模型目录已刷新");
     } catch (refreshError) {
       setCodexCatalogStatus(`刷新失败：${errorMessage(refreshError)}`);
