@@ -52,6 +52,20 @@ import {
   stageAwbLocalAttachments,
 } from '../stageAttachments.js';
 
+/**
+ * 默认按 Claude 口径调用:桌面端把图读出来内联,图片保留本机路径。
+ * Codex 的口径(Server 自己读路径)在下面单独传 options 覆盖。
+ */
+const stageAsClaude = (
+  workdir: string,
+  message: Parameters<typeof stageAwbLocalAttachments>[1],
+) => stageAwbLocalAttachments(workdir, message, { canInlineImagesOnController: true });
+
+const stageAsCodex = (
+  workdir: string,
+  message: Parameters<typeof stageAwbLocalAttachments>[1],
+) => stageAwbLocalAttachments(workdir, message, { canInlineImagesOnController: false });
+
 describe('isWorkspaceRelativeAttachmentPath', () => {
   it('accepts uploads/ relative paths', () => {
     expect(isWorkspaceRelativeAttachmentPath('uploads/a.png')).toBe(true);
@@ -115,7 +129,7 @@ describe('stageAwbLocalAttachments', () => {
     });
     readFile.mockResolvedValue(Buffer.from('PNGDATA'));
 
-    const result = await stageAwbLocalAttachments('awb://beatrice', {
+    const result = await stageAsClaude('awb://beatrice', {
       type: 'user',
       content: [
         { type: 'text', text: '这张图片是什么内容' },
@@ -147,7 +161,7 @@ describe('stageAwbLocalAttachments', () => {
   });
 
   it('materializes base64 paste into workspace', async () => {
-    const result = await stageAwbLocalAttachments('awb://default', {
+    const result = await stageAsClaude('awb://default', {
       type: 'user',
       content: [
         {
@@ -180,7 +194,7 @@ describe('stageAwbLocalAttachments', () => {
     });
     readFile.mockResolvedValue(Buffer.from('BURNED'));
 
-    const result = await stageAwbLocalAttachments('awb://beatrice', {
+    const result = await stageAsClaude('awb://beatrice', {
       type: 'user',
       content: [
         {
@@ -213,7 +227,7 @@ describe('stageAwbLocalAttachments', () => {
     readFile.mockResolvedValue(Buffer.from('PNGDATA'));
     const localPath = 'C:\\Users\\marcus\\AppData\\Roaming\\Beatrice\\cindy-media\\blobs\\f7\\x.png';
 
-    const result = await stageAwbLocalAttachments('awb://beatrice', {
+    const result = await stageAsClaude('awb://beatrice', {
       type: 'user',
       content: [{ type: 'image', path: localPath, mimeType: 'image/png', originalName: 'shot.png' }],
     });
@@ -226,8 +240,38 @@ describe('stageAwbLocalAttachments', () => {
     expect(image?.path).toBe(localPath);
   });
 
+  // Codex 没有桌面端内联通道:协议里只有「本地路径让 Server 自己读」。留桌面路径
+  // 就是让 Server 去读一个 Windows 路径 —— 读不到、模型看不见图,且不报错。
+  it('rewrites a readable desktop image path to the workspace path for Codex', async () => {
+    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+    const localPath = 'C:\\Users\\marcus\\AppData\\Roaming\\Beatrice\\cindy-media\\blobs\\f7\\x.png';
+
+    const result = await stageAsCodex('awb://beatrice', {
+      type: 'user',
+      content: [
+        {
+          type: 'image',
+          path: localPath,
+          mimeType: 'image/png',
+          originalName: 'shot.png',
+          pathOrigin: 'desktop-host',
+        },
+      ],
+    });
+
+    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const image = (result.content as Array<{ type: string; path?: string; pathOrigin?: string }>)[0];
+    expect(image?.path).toBe('/data/operators/bob/workspaces/beatrice/uploads/shot.png');
+    // pathOrigin 声明「这个 path 在桌面本机」;改写成 Server 路径后必须撤掉,
+    // 否则下游仍按本机路径解读它。
+    expect(image?.pathOrigin).toBeUndefined();
+  });
+
   it('promotes already-relative uploads path to remote abs without re-upload', async () => {
-    const result = await stageAwbLocalAttachments('awb://beatrice', {
+    const result = await stageAsClaude('awb://beatrice', {
       type: 'user',
       content: [{ type: 'file', path: 'uploads/note.md', mimeType: 'text/plain' }],
     });
@@ -250,7 +294,7 @@ describe('stageAwbLocalAttachments', () => {
     });
     readFile.mockResolvedValue(Buffer.from('PNGDATA'));
 
-    await stageAwbLocalAttachments('awb://beatrice', {
+    await stageAsClaude('awb://beatrice', {
       type: 'user',
       content: [
         {
@@ -280,7 +324,7 @@ describe('stageAwbLocalAttachments', () => {
       mimeType: 'image/png',
       originalName: 'shot.png',
     };
-    await stageAwbLocalAttachments('awb://beatrice', {
+    await stageAsClaude('awb://beatrice', {
       type: 'user',
       content: [block, { ...block }],
     });
@@ -295,7 +339,7 @@ describe('stageAwbLocalAttachments', () => {
   });
 
   it('does not list uploads/ when the message has nothing to stage', async () => {
-    await stageAwbLocalAttachments('awb://beatrice', {
+    await stageAsClaude('awb://beatrice', {
       type: 'user',
       content: [{ type: 'text', text: '没有附件' }],
     });
@@ -313,7 +357,7 @@ describe('stageAwbLocalAttachments', () => {
     awbUploadBytes.mockRejectedValue(new Error('network down'));
 
     await expect(
-      stageAwbLocalAttachments('awb://default', {
+      stageAsClaude('awb://default', {
         type: 'user',
         content: [
           {

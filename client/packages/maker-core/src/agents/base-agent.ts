@@ -411,6 +411,28 @@ export function isAwbBackedSession(
   return cwd.startsWith('awb://') || cwd.startsWith('ssh://');
 }
 
+/**
+ * 该引擎的发送链路是否会在**桌面端**把图片字节读出来内联进请求。
+ *
+ * 这个差别决定了 host 把附件 stage 进工作区之后, `block.path` 该留本机路径还是改写成
+ * 工作区 Server 路径:
+ *   - Claude: `toClaudeSdkContent` 在桌面读文件、内联成原生 base64 image block, 模型这一轮
+ *     就能看见画面。**必须**留桌面本机路径 —— 改写成 Server 路径反而内联不成。
+ *   - Codex: `toAppServerInput` 只发 `{ type: 'localImage', path }`, 协议里没有 base64 变体,
+ *     由 **Server** 自己读那个路径。**必须**改写成 Server 路径 —— 留桌面路径 Server 读不到,
+ *     模型这一轮看不见图, 而且不报错。
+ *   - Pi: 与本机会话一样 `fs.readFile(block.path)`, 同 Claude 走本机读。
+ *
+ * 两个引擎的这条差异正是"同一段图片附件逻辑写死成 Claude"的典型失败方式, 所以判据
+ * 单点在这里, 由引擎显式分派。未列出的引擎返回 false(改写成工作区 Server 路径)——
+ * 这是无损的那一侧: 字节已经在工作区里, Server 自己能读; 反过来缺省成 Claude 会让
+ * 新增引擎拿到一个桌面路径, Server 读不到、模型静默看不见图, 没有任何测试会变红。
+ */
+export function agentInlinesControllerImageBytes(agentKind: AgentKind): boolean {
+  if (agentKind === 'codex') return false;
+  return agentKind === 'claude-code' || agentKind === 'pi';
+}
+
 export interface AgentDeps {
   /** Optional low-I/O, provider-neutral turn change recorder supplied by the host. */
   turnChangeCapture?: TurnChangeCaptureHooks;
