@@ -13,10 +13,13 @@
  * across calls, so `cd`, `export` and `source venv/bin/activate` mean what a
  * developer expects them to mean. A fresh exec channel per command throws all
  * of that away, which is why the old tool description had to teach `login=true`
- * workarounds for nvm and conda. The channel execs `bash --login` explicitly
- * (see `open()`) rather than requesting a bare `shell`, so the profile is
- * loaded once — in bash, regardless of what the account's own login shell is
- * set to — and every later command sees it.
+ * workarounds for nvm and conda. The channel execs a login command explicitly
+ * (see `open()` / `resolveLoginCommand()`) rather than requesting a bare
+ * `shell`, so the profile is loaded once and every later command sees it —
+ * in bash for bash/zsh/ksh accounts, or in the account's own tcsh/csh files
+ * followed by a handoff to bash for csh-family accounts (tcsh cannot become
+ * a login shell without going interactive, and interactive tcsh with no pty
+ * hangs finishing its job-control setup).
  *
  * Framing: each command is followed by markers carrying a per-command random
  * id, written to stdout (with the exit code) and stderr. Waiting for both ends
@@ -40,7 +43,38 @@ export const SHELL_IDLE_MS = 5 * 60_000;
 /** Priming timeout when the caller gave none — kept only as a fallback. */
 const DEFAULT_OPEN_TIMEOUT_MS = 20_000;
 
+/** Bound on the one-off `echo $SHELL` probe — this must never be the thing that hangs. */
+const SHELL_PROBE_TIMEOUT_MS = 10_000;
+
 const MAX_OUTPUT_BYTES = 512 * 1024;
+
+/** Matches a shell path ending in `csh` or `tcsh` — the csh family. */
+const CSH_FAMILY = /(?:^|\/)t?csh$/;
+
+/**
+ * csh/tcsh accounts only. tcsh refuses to combine `-l` (source the login
+ * files) with `-c` (run one command, non-interactively) — `-l` on its own
+ * goes interactive, and an interactive tcsh with no real pty hangs forever
+ * finishing its job-control setup (see the module doc). So instead of `-l`,
+ * this sources the exact files a real tcsh login would, then hands off to
+ * bash — under `-f` so tcsh's own automatic sourcing of /etc/csh.cshrc and
+ * ~/.cshrc doesn't ALSO run and duplicate anything (a plain, non-`-f` `-c`
+ * still auto-sources those two on its own, which is fine — this list runs
+ * once, deliberately, instead of relying on that).
+ *
+ * These file names are not something a distro configures — they're
+ * hardcoded in tcsh's own source, the same on every Linux/BSD/macOS build
+ * of it, which is why it's safe to name them directly here.
+ */
+const TCSH_LOGIN_COMMAND =
+  "tcsh -f -c '" +
+  'source /etc/csh.cshrc >&/dev/null; ' +
+  'source /etc/csh.login >&/dev/null; ' +
+  'if (-e ~/.tcshrc) source ~/.tcshrc >&/dev/null; ' +
+  'if (! -e ~/.tcshrc && -e ~/.cshrc) source ~/.cshrc >&/dev/null; ' +
+  'if (-e ~/.login) source ~/.login >&/dev/null; ' +
+  'exec bash --login' +
+  "'";
 
 function marker(): string {
   return `__beatrice_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}__`;
@@ -71,6 +105,12 @@ export class CommandShell {
   private closed = false;
   /** Set whenever opening (or re-opening) the shell itself failed. */
   private openFailed = false;
+  /**
+   * Which command starts the persistent shell — resolved once per
+   * connection (the account's shell doesn't change mid-session) and reused
+   * on every later reopen, so a timeout-triggered reopen doesn't re-probe.
+   */
+  private loginCommand: string | null = null;
 
   constructor(private readonly client: Client) {}
 
@@ -90,70 +130,131 @@ export class CommandShell {
     return this.openFailed;
   }
 
+  /**
+   * `echo $SHELL` on a plain exec channel — same shape as the instant `true`
+   * probe `ssh_host_status` runs, so this never sees the hang either. Falls
+   * back to the bash-family command on any failure (no output, timeout,
+   * channel error): that command was always correct before this file knew
+   * about tcsh, so an inconclusive probe should not make things worse.
+   */
+  private probeShellPath(timeoutMs: number): Promise<string> {
+    return new Promise<string>((resolvePath) => {
+      let out = '';
+      let settled = false;
+      const finish = (value: string): void => {
+        if (settled) return;
+        settled = true;
+        resolvePath(value);
+      };
+      this.client.exec('echo "$SHELL"', { pty: false }, (err, stream) => {
+        if (err || !stream) {
+          finish('');
+          return;
+        }
+        const timer = setTimeout(() => {
+          try {
+            (stream as ClientChannel & { destroy?: () => void }).destroy?.();
+          } catch {
+            /* already gone */
+          }
+          finish('');
+        }, timeoutMs);
+        timer.unref?.();
+        stream.on('data', (d: Buffer) => {
+          out += d.toString('utf8');
+        });
+        stream.on('close', () => {
+          clearTimeout(timer);
+          finish(out.trim());
+        });
+        stream.on('error', () => {
+          clearTimeout(timer);
+          finish('');
+        });
+      });
+    });
+  }
+
+  /** Resolved once per connection; see the `loginCommand` field doc. */
+  private async resolveLoginCommand(timeoutMs: number): Promise<string> {
+    if (this.loginCommand) return this.loginCommand;
+    const shellPath = await this.probeShellPath(timeoutMs);
+    this.loginCommand = CSH_FAMILY.test(shellPath) ? TCSH_LOGIN_COMMAND : 'bash --login';
+    return this.loginCommand;
+  }
+
   private open(timeoutMs?: number): Promise<ClientChannel> {
     if (this.stream) return Promise.resolve(this.stream);
     if (this.opening) return this.opening;
-    this.opening = new Promise<ClientChannel>((resolve, reject) => {
-      // Exec `bash --login` instead of requesting a bare `shell` channel.
-      // A `shell` channel runs whatever the account's login shell is
-      // configured to be (tcsh, zsh, …) — and some of those (tcsh confirmed)
-      // hang forever finishing their job-control setup when there is no real
-      // pty, which is what we want (see the no-pty note below). Naming the
-      // interpreter ourselves sidesteps that entirely: the account's real
-      // shell only runs non-interactively as `<shell> -c "bash --login"` to
-      // launch it, which is fast, and bash itself is the process that stays
-      // up and reads our commands — bash does not have tcsh's hang.
-      //
-      // `pty: false` is on purpose: a pty echoes every command back and
-      // wraps output in prompts and control sequences we would have to strip.
-      this.client.exec('bash --login', { pty: false }, (err, stream) => {
-        if (err) {
-          this.openFailed = true;
-          reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err)));
-          return;
-        }
-        stream.on('data', (d: Buffer) => this.absorb(d, 'stdout'));
-        stream.stderr.on('data', (d: Buffer) => this.absorb(d, 'stderr'));
-        const dropped = (): void => {
-          this.stream = null;
-          this.baseCwd = null;
-          // Usually self-inflicted: `exit` in a command ends this shell rather
-          // than a subshell, because the command runs here so that `cd` and
-          // `export` persist. Say so — a bare "connection failed" would send
-          // the caller looking for a network problem that isn't there.
-          this.failPending(
-            new SshDiagError(
-              'INTERNAL',
-              'the remote shell exited before the command finished (a bare `exit` in the command will do this — run it in a subshell as `( … )` instead). A fresh shell opens on the next call; its working directory and exported variables are gone.',
-            ),
-          );
-        };
-        stream.on('close', dropped);
-        stream.on('error', dropped);
-        this.stream = stream;
-        // `bash --login` runs the profile and prints its MOTD / banner
-        // before we ask for anything. Burn it here, or it
-        // would be handed back as the first command's stdout. Bounded by the
-        // caller's own timeout, not a fixed guess: a slow-loading rc (module
-        // loads, a heavy profile script) is a real scenario, not just a hung
-        // connection, and the caller is who knows how long that host needs.
-        this.dispatch(stream, ':', {
-          discard: true,
-          timeoutMs: timeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS,
-        }).then(
-          () => {
-            this.openFailed = false;
-            resolve(stream);
-          },
-          (e: unknown) => {
-            this.openFailed = true;
-            reject(e);
-          },
-        );
+    const effectiveTimeout = timeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS;
+    this.opening = this.resolveLoginCommand(Math.min(effectiveTimeout, SHELL_PROBE_TIMEOUT_MS))
+      .then(
+        (loginCommand) =>
+          new Promise<ClientChannel>((resolve, reject) => {
+            // Exec the login command instead of requesting a bare `shell`
+            // channel. A `shell` channel runs whatever the account's login
+            // shell is configured to be (tcsh, zsh, …) — and some of those
+            // (tcsh confirmed) hang forever finishing their job-control setup
+            // when there is no real pty, which is what we want (see the
+            // no-pty note below). Naming the interpreter ourselves sidesteps
+            // that: the account's real shell only runs non-interactively as
+            // `<shell> -c "<loginCommand>"` to launch it, which is fast, and
+            // bash is always the process that stays up and reads our
+            // commands — bash does not have tcsh's hang.
+            //
+            // `pty: false` is on purpose: a pty echoes every command back and
+            // wraps output in prompts and control sequences we would have to
+            // strip.
+            this.client.exec(loginCommand, { pty: false }, (err, stream) => {
+              if (err) {
+                this.openFailed = true;
+                reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err)));
+                return;
+              }
+              stream.on('data', (d: Buffer) => this.absorb(d, 'stdout'));
+              stream.stderr.on('data', (d: Buffer) => this.absorb(d, 'stderr'));
+              const dropped = (): void => {
+                this.stream = null;
+                this.baseCwd = null;
+                // Usually self-inflicted: `exit` in a command ends this shell rather
+                // than a subshell, because the command runs here so that `cd` and
+                // `export` persist. Say so — a bare "connection failed" would send
+                // the caller looking for a network problem that isn't there.
+                this.failPending(
+                  new SshDiagError(
+                    'INTERNAL',
+                    'the remote shell exited before the command finished (a bare `exit` in the command will do this — run it in a subshell as `( … )` instead). A fresh shell opens on the next call; its working directory and exported variables are gone.',
+                  ),
+                );
+              };
+              stream.on('close', dropped);
+              stream.on('error', dropped);
+              this.stream = stream;
+              // The login command runs the profile and prints its MOTD /
+              // banner before we ask for anything. Burn it here, or it
+              // would be handed back as the first command's stdout. Bounded by the
+              // caller's own timeout, not a fixed guess: a slow-loading rc (module
+              // loads, a heavy profile script) is a real scenario, not just a hung
+              // connection, and the caller is who knows how long that host needs.
+              this.dispatch(stream, ':', {
+                discard: true,
+                timeoutMs: effectiveTimeout,
+              }).then(
+                () => {
+                  this.openFailed = false;
+                  resolve(stream);
+                },
+                (e: unknown) => {
+                  this.openFailed = true;
+                  reject(e);
+                },
+              );
+            });
+          }),
+      )
+      .finally(() => {
+        this.opening = null;
       });
-    }).finally(() => {
-      this.opening = null;
-    });
     return this.opening;
   }
 
