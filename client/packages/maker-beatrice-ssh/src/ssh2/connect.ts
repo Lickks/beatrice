@@ -55,6 +55,16 @@ export interface ConnectOptions {
   maxOutputBytes?: number;
 }
 
+/**
+ * Keepalive cadence for pooled connections. Without these a silently dropped
+ * path (NAT timeout, dead middlebox) leaves the client believing the session
+ * is alive until the next command writes into the void. ssh2 sends a
+ * keepalive@openssh.com request every interval and closes the client after
+ * `countMax` unanswered ones, which surfaces the drop as a normal reconnect.
+ */
+export const KEEPALIVE_INTERVAL_MS = 15_000;
+export const KEEPALIVE_COUNT_MAX = 3;
+
 /** sha256 fingerprint of the SSH host key, matching ssh2's hostVerifier input. */
 function hostKeyFingerprint(key: Buffer): string {
   return createHash('sha256').update(key).digest('base64');
@@ -122,6 +132,8 @@ export function openClient(
         username: host.user,
         ...authConfig,
         readyTimeout: connectTimeoutMs,
+        keepaliveInterval: KEEPALIVE_INTERVAL_MS,
+        keepaliveCountMax: KEEPALIVE_COUNT_MAX,
         hostVerifier: makeHostVerifier(home, host.host),
       });
   });
@@ -242,16 +254,31 @@ export function openExecStream(client: Client, command: string): Promise<ExecStr
  * `timeoutMs` bounds the command itself, not just the connect: without it a
  * remote process that never exits leaves the caller waiting forever, which the
  * user experiences as a hung session rather than a timeout.
+ *
+ * `signal` cancels the command because its requester went away (the daemon
+ * socket closed). It reuses `EXEC_TIMEOUT` rather than inventing a code: from
+ * the caller's point of view the command was cut short, same as a budget hit.
  */
 export function runExec(
   client: Client,
   command: string,
-  opts: { input?: string | Buffer; maxOutputBytes?: number; timeoutMs?: number } = {},
+  opts: {
+    input?: string | Buffer;
+    maxOutputBytes?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<SshExecResult> {
-  const { input, timeoutMs } = opts;
+  const { input, timeoutMs, signal } = opts;
   const maxOutputBytes = opts.maxOutputBytes ?? 512 * 1024;
 
   return new Promise<SshExecResult>((resolve, reject) => {
+    // An already-aborted signal means the caller is gone: there is nothing to
+    // run and no channel worth opening.
+    if (signal?.aborted) {
+      reject(new SshDiagError('EXEC_TIMEOUT', 'command aborted (client disconnected)'));
+      return;
+    }
     client.exec(command, { pty: false }, (err, stream) => {
       if (err) {
         reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err)));
@@ -263,12 +290,14 @@ export function runExec(
       let stderrTruncated = false;
       let done = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
+      let onAbort: (() => void) | null = null;
 
       /** Run the first outcome that arrives and ignore the rest. */
       const settle = (emit: () => void): void => {
         if (done) return;
         done = true;
         if (timer) clearTimeout(timer);
+        if (onAbort && signal) signal.removeEventListener('abort', onAbort);
         emit();
       };
 
@@ -300,6 +329,25 @@ export function runExec(
         settle(() => reject(new SshDiagError('SSH_CONNECT_FAILED', String(e?.message ?? e))));
       });
 
+      // The requester went away (daemon socket closed): close the channel the
+      // same best-effort way the timeout branch does, so the remote is not
+      // left holding a session nobody will ever read.
+      onAbort = () =>
+        settle(() => {
+          try {
+            stream.signal('KILL');
+          } catch { /* not supported by this server */ }
+          try {
+            stream.close();
+          } catch { /* channel already gone */ }
+          reject(new SshDiagError('EXEC_TIMEOUT', 'command aborted (client disconnected)'));
+        });
+      if (signal) {
+        // Adding the listener is too late for an abort that already happened.
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+
       if (timeoutMs && timeoutMs > 0) {
         timer = setTimeout(() => {
           settle(() => {
@@ -321,6 +369,7 @@ export function runExec(
         timer.unref?.();
       }
 
+      if (done) return;
       if (input !== undefined && input !== null && input !== '') stream.write(input);
       stream.end();
     });
@@ -329,13 +378,14 @@ export function runExec(
 
 /** Open an ssh2 Client and run one command; always closes the connection. */
 export async function execOnRemote(
-  opts: ConnectOptions & { command: string; input?: string; label?: string },
+  opts: ConnectOptions & { command: string; input?: string; label?: string; signal?: AbortSignal },
 ): Promise<SshExecResult> {
   const client = await openClient(opts);
   try {
     return await runExec(client, opts.command, {
       input: opts.input,
       maxOutputBytes: opts.maxOutputBytes,
+      signal: opts.signal,
     });
   } finally {
     client.end();

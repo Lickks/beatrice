@@ -50,6 +50,15 @@ export const TREE_IGNORE_DIRS = [
 
 export const TREE_MAX_ITEMS = 2000;
 export const TREE_MAX_DEPTH = 12;
+/**
+ * Conservative ceiling for one `fs_tree` walk. `find` over a large tree can
+ * outrun the small default that suits a directory listing, so without a budget
+ * a direct (MCP) caller that never sends the node's `timeout_ms` could hang
+ * forever. The node's per-op budget always wins when present.
+ */
+export const TREE_TIMEOUT_MS = 300_000;
+/** Same role as TREE_TIMEOUT_MS, for a full-tree `rg` / `grep` search. */
+export const GREP_TIMEOUT_MS = 300_000;
 /** Refuse to read a file larger than this into a tool result. */
 export const READ_MAX_BYTES = 2 * 1024 * 1024;
 /** Per-chunk cap for binary reads; base64 inflates ~1.37×, still one NDJSON line. */
@@ -315,7 +324,7 @@ export async function tree(
   pool: SshPool,
   host: HostEntry,
   path: string,
-  opts: { cap?: number; maxDepth?: number; glob?: string } = {},
+  opts: { cap?: number; maxDepth?: number; glob?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<{ path: string; items: RemoteTreeItem[]; truncated: boolean }> {
   const dir = requireAbsolute(path);
   const cap = Math.min(Math.max(1, opts.cap ?? TREE_MAX_ITEMS), TREE_MAX_ITEMS);
@@ -323,6 +332,8 @@ export async function tree(
 
   const run = await pool.exec(host, buildTreeCommand(dir, maxDepth, cap, opts.glob), {
     maxOutputBytes: 4 * 1024 * 1024,
+    timeoutMs: opts.timeoutMs ?? TREE_TIMEOUT_MS,
+    signal: opts.signal,
   });
   if (run.exitCode === 66) {
     throw new SshDiagError('INTERNAL', `remote directory not found: ${dir}`);
@@ -919,6 +930,13 @@ export interface GrepOptions {
   fixedStrings?: boolean;
   /** Only search paths matching this shell glob, e.g. `*.ts`. */
   glob?: string;
+  /**
+   * Per-op budget from the requester. `grepViaShell` falls back to
+   * `GREP_TIMEOUT_MS` when absent; the RPC path carries its own remote budget.
+   */
+  timeoutMs?: number;
+  /** Cancellation from the requester (its daemon socket closed). */
+  signal?: AbortSignal;
 }
 
 const CONTEXT_MAX = 20;
@@ -993,7 +1011,11 @@ async function grepViaShell(
     `else echo GREP; grep -rnI ${excludes} ${shared} ${modeFlag} ${grepGlob} ` +
     `-e ${quoted} .${dropZeroCounts} | head -n ${max}; fi`;
 
-  const run = await pool.exec(host, command, { maxOutputBytes: 1024 * 1024 });
+  const run = await pool.exec(host, command, {
+    maxOutputBytes: 1024 * 1024,
+    timeoutMs: opts.timeoutMs ?? GREP_TIMEOUT_MS,
+    signal: opts.signal,
+  });
   if (run.exitCode === 66) {
     throw new SshDiagError('INTERNAL', `remote directory not found: ${root}`);
   }

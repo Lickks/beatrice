@@ -254,4 +254,42 @@ describe('SshPool', () => {
     expect(clients[0].ended).toBe(true);
     pool.closeAll();
   });
+
+  it('rejects an already-aborted exec before opening a channel', async () => {
+    const { pool, clients } = makePool();
+    await pool.withClient(HOST, async () => 'warm');
+
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(pool.exec(HOST, 'find /', { signal: controller.signal })).rejects.toMatchObject({
+      code: 'EXEC_TIMEOUT',
+      message: 'command aborted (client disconnected)',
+    });
+    expect(clients[0].execCalls).toBe(0);
+    pool.closeAll();
+  });
+
+  it('aborts an in-flight exec and closes its channel when the signal fires', async () => {
+    const { pool, clients } = makePool();
+    await pool.withClient(HOST, async () => 'warm'); // connection is live
+
+    const controller = new AbortController();
+    const pending = pool.exec(HOST, 'find /', { signal: controller.signal });
+    // Let exec reach the channel before aborting, so this tests cancellation
+    // of a running command rather than the pre-flight guard above.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(clients[0].execCalls).toBe(1);
+
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({
+      code: 'EXEC_TIMEOUT',
+      message: 'command aborted (client disconnected)',
+    });
+    // The exec channel is closed, same best-effort teardown as the timeout path.
+    expect(clients[0].lastStream?.closed).toBe(true);
+    expect(clients[0].lastStream?.signalled).toBe('KILL');
+    pool.closeAll();
+  });
 });

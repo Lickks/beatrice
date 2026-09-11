@@ -9,13 +9,15 @@
  */
 
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Client } from 'ssh2';
 
 import { SshPool } from '../src/ssh2/pool.js';
 import {
+  GREP_TIMEOUT_MS,
   TREE_IGNORE_DIRS,
+  TREE_TIMEOUT_MS,
   buildTreeCommand,
   grep,
   joinRemoteHome,
@@ -985,6 +987,77 @@ describe('writeFile', () => {
       name: 'SshDiagError',
       code: 'INTERNAL',
     });
+    pool.closeAll();
+  });
+});
+
+/**
+ * Both walks are long-running shell commands, so the per-op budget and the
+ * requester's cancellation must reach `pool.exec` — otherwise a dropped UI
+ * socket leaves `find` / `rg` running and the node's budget has no effect.
+ */
+describe('time budget forwarding', () => {
+  const OUT = ['.', './a', '---beatrice-ssh-files---', './a.ts', ''].join('\n');
+
+  it('tree forwards the request timeoutMs and signal into pool.exec', async () => {
+    const pool = poolWith(newCounters(), { stdout: OUT });
+    const controller = new AbortController();
+    const seen: Array<{ timeoutMs?: number; signal?: AbortSignal }> = [];
+    vi.spyOn(pool, 'exec').mockImplementation(async (_host, _command, opts = {}) => {
+      seen.push({ timeoutMs: opts.timeoutMs, signal: opts.signal });
+      return { stdout: OUT, stderr: '', exitCode: 0, truncated: false };
+    });
+
+    await tree(pool, HOST, '/srv/app', { timeoutMs: 1234, signal: controller.signal });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].timeoutMs).toBe(1234);
+    expect(seen[0].signal).toBe(controller.signal);
+    pool.closeAll();
+  });
+
+  it('tree applies its conservative default when the request carries no budget', async () => {
+    const pool = poolWith(newCounters(), { stdout: OUT });
+    const seen: Array<{ timeoutMs?: number }> = [];
+    vi.spyOn(pool, 'exec').mockImplementation(async (_host, _command, opts = {}) => {
+      seen.push({ timeoutMs: opts.timeoutMs });
+      return { stdout: OUT, stderr: '', exitCode: 0, truncated: false };
+    });
+
+    await tree(pool, HOST, '/srv/app');
+
+    expect(seen[0].timeoutMs).toBe(TREE_TIMEOUT_MS);
+    pool.closeAll();
+  });
+
+  it('grep forwards the request timeoutMs and signal into pool.exec', async () => {
+    const pool = poolWith(newCounters(), { stdout: 'RG\n./a.ts:3:hit\n' });
+    const controller = new AbortController();
+    const seen: Array<{ timeoutMs?: number; signal?: AbortSignal }> = [];
+    vi.spyOn(pool, 'exec').mockImplementation(async (_host, _command, opts = {}) => {
+      seen.push({ timeoutMs: opts.timeoutMs, signal: opts.signal });
+      return { stdout: 'RG\n./a.ts:3:hit\n', stderr: '', exitCode: 0, truncated: false };
+    });
+
+    await grep(pool, HOST, '/srv/app', 'hit', { timeoutMs: 4321, signal: controller.signal });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].timeoutMs).toBe(4321);
+    expect(seen[0].signal).toBe(controller.signal);
+    pool.closeAll();
+  });
+
+  it('grep applies its conservative default when the request carries no budget', async () => {
+    const pool = poolWith(newCounters(), { stdout: 'GREP\n' });
+    const seen: Array<{ timeoutMs?: number }> = [];
+    vi.spyOn(pool, 'exec').mockImplementation(async (_host, _command, opts = {}) => {
+      seen.push({ timeoutMs: opts.timeoutMs });
+      return { stdout: 'GREP\n', stderr: '', exitCode: 0, truncated: false };
+    });
+
+    await grep(pool, HOST, '/srv/app', 'hit');
+
+    expect(seen[0].timeoutMs).toBe(GREP_TIMEOUT_MS);
     pool.closeAll();
   });
 });

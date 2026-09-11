@@ -5,14 +5,16 @@
  */
 
 import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { startSshDaemon, type RunningDaemon } from '../src/daemon/server.js';
+import { Daemon, startSshDaemon, type RunningDaemon } from '../src/daemon/server.js';
 import { takeLines } from '../src/daemon/protocol.js';
 import type { HostEntry } from '../src/hoststore.js';
+import type { SshPool } from '../src/ssh2/pool.js';
 
 /**
  * fs_read / fs_write just pass through to remotefs.readFile / writeFile (see
@@ -214,5 +216,93 @@ describe('fs pass-through (remotefs mocked)', () => {
     expect(writeCalls).toEqual([
       { path: '/srv/app/x.conf', content: 'new content', opts: undefined },
     ]);
+  });
+});
+
+/**
+ * The orphan-avoidance guarantee: when the requesting socket goes away, every
+ * one-shot command still running for it must be cancelled rather than left to
+ * finish on the customer's machine. Exercised with an injectable fake pool and
+ * an in-memory socket event surface, so no SSH connection (and no AF_UNIX
+ * listen, which this Windows box refuses) is involved.
+ */
+describe('in-flight cancellation on socket close', () => {
+  it('cancels an in-flight exec and forwards the envelope timeout_ms when the socket closes', async () => {
+    let execSignal: AbortSignal | undefined;
+    let execTimeout: number | undefined;
+    let aborted = 0;
+    const fakePool = {
+      exec: (
+        _host: HostEntry,
+        _command: string,
+        opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+      ): Promise<never> => {
+        execSignal = opts.signal;
+        execTimeout = opts.timeoutMs;
+        return new Promise<never>((_resolve, reject) => {
+          opts.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted += 1;
+              reject(new Error('aborted by socket close'));
+            },
+            { once: true },
+          );
+        });
+      },
+      release: () => {},
+      closeAll: () => {},
+      size: () => 0,
+    } as unknown as SshPool;
+
+    tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'bssh-'));
+    await fs.promises.mkdir(path.join(tmpDir, '.ssh'), { recursive: true });
+    await fs.promises.writeFile(path.join(tmpDir, '.ssh', 'hosts.json'), JSON.stringify([HOST]));
+
+    const daemon = new Daemon({
+      home: tmpDir,
+      socketPath: path.join(tmpDir, 'ssh.sock'),
+      version: 'test-1',
+      idleExitMs: 0,
+      pool: fakePool,
+    });
+
+    // `onConnection` only touches this much of a socket: `setEncoding`, the
+    // data/error/close events, the `destroyed` guard, and `write` for the
+    // cancellation error frame.
+    const socket = new EventEmitter() as EventEmitter & {
+      setEncoding(enc: string): void;
+      destroy(): void;
+      write(chunk: string): boolean;
+      destroyed: boolean;
+    };
+    socket.setEncoding = () => {};
+    socket.destroyed = false;
+    socket.write = () => true;
+    socket.destroy = () => {
+      socket.destroyed = true;
+    };
+    (daemon as unknown as { onConnection(s: unknown): void }).onConnection(socket);
+
+    socket.emit(
+      'data',
+      `${JSON.stringify({
+        id: 1,
+        op: 'exec',
+        // Budget rides the request envelope, NOT args — the node sends a new
+        // optional top-level `timeout_ms`.
+        timeout_ms: 5000,
+        args: { host: 'web-1', command: 'find /' },
+      })}\n`,
+    );
+    // Let the daemon dispatch and attach its abort listener before closing.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    socket.emit('close');
+
+    await vi.waitFor(() => expect(aborted).toBe(1));
+    expect(execTimeout).toBe(5000);
+    expect(execSignal?.aborted).toBe(true);
+    await daemon.close();
   });
 });

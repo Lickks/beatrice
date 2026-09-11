@@ -53,6 +53,13 @@ export type DaemonOp =
 export interface DaemonRequest {
   id: number | string;
   op: DaemonOp;
+  /**
+   * Optional per-op time budget in milliseconds, supplied by the node side's
+   * per-op budget table for the budget-carrying ops (`exec`, `fs_tree`,
+   * `fs_grep`). When absent the bundle applies its own conservative default;
+   * the bundle never picks the number itself.
+   */
+  timeout_ms?: number;
   args?: Record<string, unknown>;
 }
 

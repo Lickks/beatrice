@@ -209,3 +209,174 @@ def test_call_surfaces_unreachable_helper(tmp_path: Path, monkeypatch) -> None:
     with pytest.raises(SshHelperError) as excinfo:
         helper.call(op, "ping", {})
     assert excinfo.value.code == "ssh_helper_unreachable"
+
+
+class _MuteDaemon:
+    """Accepts a connection and reads requests but never replies (wedged daemon)."""
+
+    def __init__(self, sock_path: Path) -> None:
+        self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._server.bind(str(sock_path))
+        self._server.listen(4)
+        self._conns: list[socket.socket] = []
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                conn, _ = self._server.accept()
+            except OSError:
+                return
+            self._conns.append(conn)
+            threading.Thread(target=self._drain, args=(conn,), daemon=True).start()
+
+    @staticmethod
+    def _drain(conn: socket.socket) -> None:
+        try:
+            while conn.recv(65536):
+                pass
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        self._server.close()
+        for conn in self._conns:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+def _two_operators(tmp_path: Path) -> tuple[SimpleNamespace, SimpleNamespace]:
+    def build(operator_id: str) -> SimpleNamespace:
+        root = tmp_path / "operators" / operator_id
+        (root / "home").mkdir(parents=True)
+        return SimpleNamespace(
+            id=operator_id,
+            name=operator_id,
+            personal_root=str(root),
+            home_dir=str(root / "home"),
+            unix_user=f"awb_{operator_id}",
+            unix_uid=30010,
+            unix_gid=30010,
+        )
+
+    return build("alice"), build("bob")
+
+
+def test_socket_alive_rejects_a_connected_but_mute_daemon(tmp_path: Path, monkeypatch) -> None:
+    """A stale socket that still connects must not count as live."""
+    from awb_node.tools import sshhelper as sshhelper_mod
+
+    sock_path = tmp_path / "helper.sock"
+    mute = _MuteDaemon(sock_path)
+    monkeypatch.setattr(sshhelper_mod, "PROBE_TIMEOUT_SEC", 0.2)
+    helper = SshHelperHost(Settings())
+    try:
+        assert helper._socket_alive(sock_path) is False
+    finally:
+        mute.close()
+
+
+def test_socket_alive_accepts_a_daemon_that_answers_the_ping(tmp_path: Path) -> None:
+    sock_path = tmp_path / "helper.sock"
+    daemon = _FakeDaemon(sock_path, {"ok": True, "data": {"version": "0.0.1"}})
+    helper = SshHelperHost(Settings())
+    try:
+        assert helper._socket_alive(sock_path) is True
+        assert daemon.requests[0]["op"] == "ping"
+    finally:
+        daemon.close()
+
+
+def test_ensure_unlinks_mute_socket_and_respawns(tmp_path: Path, monkeypatch) -> None:
+    from awb_node.tools import sshhelper as sshhelper_mod
+
+    op = _operator(tmp_path)
+    helper = SshHelperHost(Settings())
+    sock = helper.socket_path(op)
+    sock.parent.mkdir(parents=True, exist_ok=True)
+    mute = _MuteDaemon(sock)
+    monkeypatch.setattr(sshhelper_mod, "PROBE_TIMEOUT_SEC", 0.2)
+    spawned: list[Path] = []
+    monkeypatch.setattr(helper, "_spawn", lambda _op, path: spawned.append(path) or path)
+    try:
+        result = helper.ensure(op)
+    finally:
+        mute.close()
+
+    assert result == sock
+    assert spawned == [sock]
+    assert not sock.exists()
+
+
+def test_ensure_does_not_serialize_two_operators(tmp_path: Path, monkeypatch) -> None:
+    """One tenant's slow spawn must not block another tenant's callers."""
+    import time
+
+    alice, bob = _two_operators(tmp_path)
+    helper = SshHelperHost(Settings())
+    monkeypatch.setattr(helper, "_socket_alive", lambda _sock: False)
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_spawn(op: SimpleNamespace, sock: Path) -> Path:
+        if op.id == alice.id:
+            started.set()
+            release.wait(5)
+        return sock
+
+    monkeypatch.setattr(helper, "_spawn", fake_spawn)
+
+    worker = threading.Thread(target=helper.ensure, args=(alice,), daemon=True)
+    worker.start()
+    try:
+        assert started.wait(2), "alice's spawn never started"
+        began = time.monotonic()
+        assert helper.ensure(bob) == helper.socket_path(bob)
+        elapsed = time.monotonic() - began
+        assert elapsed < 1.0, f"bob's ensure was blocked for {elapsed:.2f}s behind alice"
+    finally:
+        release.set()
+        worker.join(5)
+
+
+def test_call_uses_per_op_budget_and_names_the_op_on_timeout(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from awb_node.tools import sshhelper as sshhelper_mod
+
+    op = _operator(tmp_path)
+    helper = SshHelperHost(Settings())
+    sock = tmp_path / "helper.sock"
+    monkeypatch.setattr(helper, "ensure", lambda _op: sock)
+    seen: dict[str, float] = {}
+
+    class _TimingOutConn:
+        def __enter__(self) -> "_TimingOutConn":
+            return self
+
+        def __exit__(self, *_exc: object) -> bool:
+            return False
+
+        def settimeout(self, value: float) -> None:
+            seen["timeout"] = value
+
+        def connect(self, _path: str) -> None:
+            return None
+
+        def sendall(self, _payload: bytes) -> None:
+            return None
+
+        def recv(self, _size: int) -> bytes:
+            raise socket.timeout("simulated")
+
+    monkeypatch.setattr(sshhelper_mod.socket, "socket", lambda *_a, **_k: _TimingOutConn())
+
+    with pytest.raises(SshHelperError) as excinfo:
+        helper.call(op, "fs_tree", {"host": "web-1", "path": "/srv"})
+
+    assert excinfo.value.code == "ssh_helper_timeout"
+    assert "fs_tree" in excinfo.value.message
+    assert seen["timeout"] == sshhelper_mod.OP_TIMEOUT_SEC["fs_tree"] + sshhelper_mod.CALL_GRACE_SEC
