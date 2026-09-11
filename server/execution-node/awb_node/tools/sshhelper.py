@@ -38,8 +38,36 @@ log = logging.getLogger("awb.sshhelper")
 DEFAULT_BUNDLE = Path("/opt/awb/cc-mgr/beatrice-ssh.cjs")
 #: How long to wait for a freshly spawned daemon to bind its socket.
 READY_TIMEOUT_SEC = 10.0
-#: Per-call ceiling; SSH connect + command must finish inside this.
-CALL_TIMEOUT_SEC = 60.0
+#: Cap on the liveness ping round trip; a bound-but-wedged daemon must not
+#: hold a caller for anything close to the call budget.
+PROBE_TIMEOUT_SEC = 2.0
+#: Node-side budget per helper op, in seconds. Heavy work (a whole-tree
+#: ``fs_tree`` / ``fs_grep``, a remote ``exec``) gets minutes; a small control
+#: op gets seconds. This table is the single source of truth for call budgets.
+OP_TIMEOUT_SEC: dict[str, float] = {
+    "ping": 10.0,
+    "release": 10.0,
+    "probe": 30.0,
+    "exec": 300.0,
+    "fs_list": 30.0,
+    "fs_stat": 30.0,
+    "fs_read": 30.0,
+    "fs_read_chunk": 60.0,
+    "fs_write": 30.0,
+    "fs_write_chunk": 60.0,
+    "fs_mkdir": 30.0,
+    "fs_tree": 300.0,
+    "fs_grep": 300.0,
+    "fs_watch_start": 30.0,
+    "fs_watch_stop": 30.0,
+    "fs_search_start": 30.0,
+    "fs_search_cancel": 30.0,
+}
+#: Budget for an op the table does not name.
+DEFAULT_OP_TIMEOUT_SEC = 60.0
+#: Extra slack on this side of the socket so the daemon's own per-op timeout
+#: fires first and this read stays a backstop.
+CALL_GRACE_SEC = 5.0
 #: Daemon exits after this long with no requests, so idle operators cost nothing.
 IDLE_EXIT_MS = 30 * 60_000
 
@@ -68,10 +96,22 @@ class SshHelperHost:
     def __init__(self, settings: Settings, bundle: Path | None = None) -> None:
         self._settings = settings
         self._bundle = Path(bundle) if bundle is not None else DEFAULT_BUNDLE
-        self._spawn_lock = threading.Lock()
+        # One lock per operator: a slow spawn for tenant A must not serialize
+        # tenant B's callers. Same-operator callers still share one lock, so
+        # two concurrent RPCs cannot race to bind the same socket path.
+        self._spawn_locks: dict[str, threading.Lock] = {}
+        self._spawn_locks_guard = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
         self._next_id = 0
         self._id_lock = threading.Lock()
+
+    def _spawn_lock_for(self, operator_id: str) -> threading.Lock:
+        with self._spawn_locks_guard:
+            lock = self._spawn_locks.get(operator_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._spawn_locks[operator_id] = lock
+            return lock
 
     # ---------------------------------------------------------------- paths
 
@@ -97,15 +137,32 @@ class SshHelperHost:
     # ------------------------------------------------------------ lifecycle
 
     def _socket_alive(self, sock: Path) -> bool:
+        """Ask the helper to answer one ping rather than merely accepting TCP.
+
+        A hard-killed or wedged daemon can leave a socket file that still
+        ``connect``s, so a bare connect is not proof of life. Send one NDJSON
+        request and require a parsed ``ok`` reply within ``PROBE_TIMEOUT_SEC``.
+        """
         if not sock.exists():
             return False
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.settimeout(0.4)
+                conn.settimeout(PROBE_TIMEOUT_SEC)
                 conn.connect(str(sock))
-            return True
-        except OSError:
+                conn.sendall(b'{"id": 0, "op": "ping", "args": {}}\n')
+                buf = b""
+                while b"\n" not in buf:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        return False
+                    buf += chunk
+        except (OSError, ValueError):
             return False
+        try:
+            reply = json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+        except ValueError:
+            return False
+        return isinstance(reply, dict) and bool(reply.get("ok"))
 
     def _build_env(self, op: Operator) -> dict[str, str]:
         home = Path(op.home_dir)
@@ -141,11 +198,20 @@ class SshHelperHost:
     def ensure(self, op: Operator) -> Path:
         """Idempotently start this operator's helper; return the socket path."""
         sock = self.socket_path(op)
-        # Serialize check+spawn: two concurrent RPCs must not both decide the
-        # daemon is missing and race to bind the same path.
-        with self._spawn_lock:
+        # One lock per operator: two concurrent RPCs for the same tenant must
+        # not both decide the daemon is missing and race to bind one path, but
+        # a slow spawn for this tenant must not block callers of another.
+        with self._spawn_lock_for(op.id):
             if self._socket_alive(sock):
                 return sock
+            # The ping failed, so anything bound at this path is stale. Clear
+            # it before spawning: a hard-killed daemon leaves a socket file
+            # behind that would make the new daemon fail to bind. Best-effort.
+            try:
+                if sock.exists():
+                    sock.unlink()
+            except OSError:
+                pass
             return self._spawn(op, sock)
 
     def _spawn(self, op: Operator, sock: Path) -> Path:
@@ -249,21 +315,42 @@ class SshHelperHost:
         method: str,
         args: dict[str, Any] | None = None,
         *,
-        timeout: float = CALL_TIMEOUT_SEC,
+        timeout: float | None = None,
     ) -> Any:
         """Send one NDJSON request to the operator's helper and return its data.
 
         A fresh unix-socket connection per call is intentional: it keeps the
         client trivially thread-safe, and the cost that actually matters (the
         SSH handshake) is pooled inside the daemon, not here.
+
+        The read timeout is the per-op budget plus ``CALL_GRACE_SEC``: the
+        daemon applies its own per-op budget to the remote command, so this
+        side only needs to outlast it and act as a backstop.
         """
+        budget = (
+            timeout
+            if timeout is not None
+            else OP_TIMEOUT_SEC.get(method, DEFAULT_OP_TIMEOUT_SEC)
+        )
         sock_path = self.ensure(op)
-        req = {"id": self._alloc_id(), "op": method, "args": args or {}}
+        # The daemon bounds the remote process itself; this side only outlasts
+        # it. The budget travels as an OPTIONAL envelope field (``timeout_ms``,
+        # milliseconds) so the node stays the single source of truth for per-op
+        # budgets and the helper bundle needs no copy of the table. Older
+        # daemons ignore the unknown field and use their own conservative
+        # defaults.
+        req = {
+            "id": self._alloc_id(),
+            "op": method,
+            "timeout_ms": int(budget * 1000),
+            "args": args or {},
+        }
         payload = (json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8")
 
+        started = time.monotonic()
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.settimeout(timeout)
+                conn.settimeout(budget + CALL_GRACE_SEC)
                 conn.connect(str(sock_path))
                 conn.sendall(payload)
                 buf = b""
@@ -275,7 +362,11 @@ class SshHelperHost:
                         )
                     buf += chunk
         except socket.timeout as e:
-            raise SshHelperError("ssh helper call timed out", "ssh_helper_timeout") from e
+            elapsed = time.monotonic() - started
+            raise SshHelperError(
+                f"ssh helper {method} timed out after {elapsed:.1f}s (budget {budget:.0f}s)",
+                "ssh_helper_timeout",
+            ) from e
         except OSError as e:
             raise SshHelperError(f"ssh helper unreachable: {e}", "ssh_helper_unreachable") from e
 

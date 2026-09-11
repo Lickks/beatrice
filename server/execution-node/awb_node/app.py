@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -45,6 +46,45 @@ class OAuthRefreshBody(BaseModel):
 
 
 _WS_CLOSE_REASON_MAX_BYTES = 123
+
+#: Worker count for the dedicated SSH RPC executor. SSH calls block for the
+#: whole remote round trip (up to a per-op budget of minutes), so they must
+#: not occupy the default thread pool that serves every other RPC on this
+#: node — one tenant's SSH load would otherwise stall unrelated operators.
+SSH_RPC_EXECUTOR_WORKERS = 4
+
+
+def _is_ssh_rpc_method(method: str) -> bool:
+    """True for every helper-backed method.
+
+    All SSH methods are ``ssh_host_*`` / ``ssh_project_*`` / ``ssh_target_*``
+    / ``ssh_fs_*``; the prefix is the single marker, so a new SSH method needs
+    no second list updated.
+    """
+    return method.startswith("ssh_")
+
+
+async def _dispatch_rpc(
+    router: Any,
+    ctx: Any,
+    method: str,
+    params: Any,
+    *,
+    ssh_executor: Any,
+) -> Any:
+    """Run one RPC on the pool its blocking profile belongs to.
+
+    ``router.dispatch`` is synchronous in both branches; this helper is the
+    only place that decides where it runs. SSH methods go to the bounded
+    ``ssh_executor`` so a slow remote op cannot starve the default thread pool
+    that carries every other RPC.
+    """
+    if _is_ssh_rpc_method(method):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            ssh_executor, router.dispatch, ctx, method, params
+        )
+    return await asyncio.to_thread(router.dispatch, ctx, method, params)
 
 
 def _safe_ccmgr_close_reason(error: CcMgrError | CodexError) -> str:
@@ -233,6 +273,13 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     app.state.term = term_host
     app.state.gateway_proxy = gateway_proxy
     app.state.fs_watch = watch_host
+    # Owned by this app instance (not module-level): the pool must die with the
+    # app, and tests build many apps in one process.
+    ssh_rpc_executor = ThreadPoolExecutor(
+        max_workers=SSH_RPC_EXECUTOR_WORKERS,
+        thread_name_prefix="ssh-rpc",
+    )
+    app.state.ssh_rpc_executor = ssh_rpc_executor
 
     def _execution_auth(authorization: str | None) -> AuthContext:
         if verifier is None or not node_id:
@@ -301,6 +348,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         if gateway_proxy is not None:
             gateway_proxy.stop()
             set_gateway_proxy(None)
+        try:
+            # Best-effort: a worker mid-call cannot be interrupted, but queued
+            # SSH RPCs should not outlive the app that accepted them.
+            ssh_rpc_executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _loopback_client(request: Request) -> bool:
         host = request.client.host if request.client else ""
@@ -357,9 +410,16 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         )
 
     @app.post("/rpc")
-    def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(execution_auth)) -> Any:
+    async def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(execution_auth)) -> Any:
         try:
-            return {"result": router.dispatch(ctx, payload.method, payload.params)}
+            result = await _dispatch_rpc(
+                router,
+                ctx,
+                payload.method,
+                payload.params,
+                ssh_executor=app.state.ssh_rpc_executor,
+            )
+            return {"result": result}
         except RpcError as e:
             return _error(e)
 
