@@ -62,3 +62,8 @@ core.*
 /.ssh-walkthrough*
 /.ssh-walk-*
 /.extract-events.mjs
+
+# 本机临时的抓取 / 探测产物，不入库
+/.tmp_*
+/r2.txt
+/resp.txt
