@@ -377,3 +377,171 @@ describe('posix-shell dispatch on the exec channel', () => {
     pool.closeAll();
   });
 });
+
+/**
+ * The internal shell: a second long-lived shell for a tool's own commands
+ * (tree/grep/mkdir/read/write), so a repeated small command costs a write
+ * instead of a fresh exec channel — while the user's `ssh_exec` shell stays
+ * separate and stateful.
+ */
+const INTERNAL_MARKER = /__beatrice_[a-z0-9]+__/;
+
+/** Scripted persistent shell that speaks the marker framing `runInternal` needs. */
+class ScriptedShell extends EventEmitter {
+  readonly stderr = new EventEmitter();
+  readonly writes: string[] = [];
+  /** Answer for each command in order (first write is the shell's priming `:`). */
+  script: Array<{ stdout?: string; rc?: number }> = [];
+  /** Delay before answering a real command, so "busy" can be observed. */
+  delayMs = 0;
+  destroyed = false;
+  write(data: string): void {
+    this.writes.push(data);
+    const id = INTERNAL_MARKER.exec(data)?.[0];
+    if (!id) return;
+    const step = this.script.length ? this.script.shift() : { rc: 0 };
+    const answer = (): void => {
+      if (step?.stdout) this.emit('data', Buffer.from(step.stdout, 'utf8'));
+      this.emit('data', Buffer.from(`\n${id}${step?.rc ?? 0}\n`));
+      this.stderr.emit('data', Buffer.from(`\n${id}\n`));
+    };
+    // Only real commands (the `sh -c` ones) are delayed; the priming `:` and
+    // any settle must stay instant or the test would just be a timeout dance.
+    if (this.delayMs > 0 && data.includes('sh -c')) setTimeout(answer, this.delayMs);
+    else queueMicrotask(answer);
+  }
+  end(): void {}
+  destroy(): void {
+    this.destroyed = true;
+    queueMicrotask(() => this.emit('close'));
+  }
+}
+
+class InternalClient extends EventEmitter {
+  /** Dedicated exec channels opened (the busy-fallback path), by command. */
+  execChannels: string[] = [];
+  /** Every persistent shell opened, in order (user shell, then internal shell). */
+  shells: ScriptedShell[] = [];
+  /** A plain one-off channel reply, so a fallback `exec` resolves. */
+  execReply = { stdout: '', stderr: '', exitCode: 0 };
+  end(): void {
+    this.emit('close');
+  }
+  exec(command: string, _opts: unknown, cb: (err: Error | null, stream?: unknown) => void): void {
+    if (command === SHELL_PROBE_COMMAND) {
+      cb(null, new ProbeStream());
+      return;
+    }
+    if (command === 'bash --login') {
+      const shell = new ScriptedShell();
+      this.shells.push(shell);
+      cb(null, shell);
+      return;
+    }
+    this.execChannels.push(command);
+    const stream = new EventEmitter() as EventEmitter & Record<string, unknown>;
+    stream.stderr = new EventEmitter();
+    stream.write = () => true;
+    stream.end = () => {};
+    cb(null, stream);
+    setImmediate(() => {
+      if (this.execReply.stdout) stream.emit('data', Buffer.from(this.execReply.stdout, 'utf8'));
+      stream.emit('close', this.execReply.exitCode);
+    });
+  }
+}
+
+function makeInternalPool() {
+  const clients: InternalClient[] = [];
+  const pool = new SshPool({
+    home: '/home/op',
+    connect: async () => {
+      const client = new InternalClient();
+      clients.push(client);
+      return client as unknown as Client;
+    },
+  });
+  return { pool, clients };
+}
+
+describe('runInternal', () => {
+  it('runs on a persistent shell instead of opening an exec channel', async () => {
+    const { pool, clients } = makeInternalPool();
+
+    await pool.runInternal(HOST, 'printf %s "$HOME"');
+
+    expect(clients[0].shells).toHaveLength(1);
+    expect(clients[0].execChannels).toHaveLength(0);
+    pool.closeAll();
+  });
+
+  it('wraps the script in `sh -c` so `cd`/`exit` stay inside a subshell', async () => {
+    const { pool, clients } = makeInternalPool();
+
+    await pool.runInternal(HOST, "cd /etc || exit 66; find . -maxdepth 1");
+
+    const sent = clients[0].shells[0].writes.at(-1) ?? '';
+    expect(sent).toContain("sh -c 'cd /etc || exit 66; find . -maxdepth 1'");
+    pool.closeAll();
+  });
+
+  it('does not touch the user shell for its own commands', async () => {
+    const { pool, clients } = makeInternalPool();
+    // Open the user shell first, then run an internal command.
+    await pool.run(HOST, 'echo user', { timeoutMs: 20 }).catch(() => {});
+    await pool.runInternal(HOST, 'true');
+
+    expect(clients[0].shells).toHaveLength(2);
+    // The internal command landed on the second shell, never the first.
+    expect(clients[0].shells[0].writes.some((w) => w.includes('sh -c'))).toBe(false);
+    expect(clients[0].shells[1].writes.some((w) => w.includes('sh -c'))).toBe(true);
+    pool.closeAll();
+  });
+
+  it('falls back to a dedicated exec channel when the internal shell is busy', async () => {
+    const { pool, clients } = makeInternalPool();
+    // Hold the shell open for 200ms so the second call sees it busy.
+    const release = (): void => {
+      const shell = clients[0]?.shells[0];
+      if (shell) shell.delayMs = 200;
+    };
+    // The client (and its shell) only exists after the first acquire, so arm
+    // the delay from inside the connect path via a microtask race.
+    const first = pool.runInternal(HOST, 'sleep 0');
+    await new Promise((r) => setImmediate(r));
+    release();
+    // Re-issue a first command that will now be held, then a second one.
+    const held = pool.runInternal(HOST, 'slow');
+    await new Promise((r) => setImmediate(r));
+
+    const second = await pool.runInternal(HOST, 'echo second');
+
+    expect(clients[0].execChannels).toHaveLength(1);
+    expect(second.exitCode).toBe(0);
+    await Promise.allSettled([first, held]);
+    pool.closeAll();
+  });
+
+  it('rejects an already-aborted internal command without opening anything', async () => {
+    const { pool, clients } = makeInternalPool();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      pool.runInternal(HOST, 'find /', { signal: controller.signal }),
+    ).rejects.toMatchObject({ code: 'EXEC_TIMEOUT' });
+    expect(clients).toHaveLength(0);
+    pool.closeAll();
+  });
+
+  it('closes the internal shell when the connection is evicted', async () => {
+    const { pool, clients } = makeInternalPool();
+    await pool.runInternal(HOST, 'true');
+    const shell = clients[0].shells[0];
+
+    pool.release(HOST.id);
+
+    expect(shell.destroyed).toBe(true);
+    pool.closeAll();
+  });
+});

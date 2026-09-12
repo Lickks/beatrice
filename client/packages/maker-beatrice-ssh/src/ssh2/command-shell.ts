@@ -90,9 +90,15 @@ interface Pending {
   truncated: boolean;
   /** Priming swallows the login banner instead of returning it as output. */
   discard: boolean;
+  /** Per-command stdout/stderr cap; a whole-tree walk needs more than the default. */
+  maxOutputBytes: number;
   resolve(result: SshExecResult): void;
   reject(err: unknown): void;
   timer: ReturnType<typeof setTimeout> | null;
+  /** Registered abort listener, removed on settle so it cannot fire later. */
+  onAbort: (() => void) | null;
+  /** The signal `onAbort` was registered on, needed to detach it. */
+  signal?: AbortSignal;
 }
 
 export class CommandShell {
@@ -276,7 +282,18 @@ export class CommandShell {
    */
   async run(
     command: string,
-    opts: { cwd?: string; input?: string; timeoutMs?: number } = {},
+    opts: {
+      cwd?: string;
+      input?: string;
+      timeoutMs?: number;
+      /** Cap on stdout/stderr for this command; defaults to 512KB. */
+      maxOutputBytes?: number;
+      /**
+       * Cancellation from the requester. Without a pty there is no ^C, so this
+       * drops the shell exactly like a timeout does; the next call reopens one.
+       */
+      signal?: AbortSignal;
+    } = {},
   ): Promise<SshExecResult> {
     if (this.closed) throw new SshDiagError('SSH_CONNECT_FAILED', 'shell is closed');
     if (this.pending) {
@@ -289,7 +306,14 @@ export class CommandShell {
   private dispatch(
     stream: ClientChannel,
     command: string,
-    opts: { cwd?: string; input?: string; timeoutMs?: number; discard?: boolean },
+    opts: {
+      cwd?: string;
+      input?: string;
+      timeoutMs?: number;
+      discard?: boolean;
+      maxOutputBytes?: number;
+      signal?: AbortSignal;
+    },
   ): Promise<SshExecResult> {
     const id = marker();
     return new Promise<SshExecResult>((resolve, reject) => {
@@ -302,9 +326,12 @@ export class CommandShell {
         exitCode: null,
         truncated: false,
         discard: opts.discard === true,
+        maxOutputBytes: opts.maxOutputBytes ?? MAX_OUTPUT_BYTES,
         resolve,
         reject,
         timer: null,
+        onAbort: null,
+        signal: opts.signal,
       };
       this.pending = pending;
 
@@ -333,6 +360,22 @@ export class CommandShell {
           );
         }, opts.timeoutMs);
         pending.timer.unref?.();
+      }
+
+      // Cancellation reuses the timeout teardown: no pty means no ^C, so drop
+      // the shell and reject. Internal callers treat that as "lose this shell",
+      // which is free — the next command reopens one.
+      if (opts.signal) {
+        if (opts.signal.aborted) {
+          this.failPending(new SshDiagError('EXEC_TIMEOUT', 'command aborted (client disconnected)'));
+          return;
+        }
+        const onAbort = (): void => {
+          this.dropShell();
+          this.failPending(new SshDiagError('EXEC_TIMEOUT', 'command aborted (client disconnected)'));
+        };
+        pending.onAbort = onAbort;
+        opts.signal.addEventListener('abort', onAbort, { once: true });
       }
 
       const lines: string[] = [];
@@ -384,12 +427,12 @@ export class CommandShell {
       }
     }
 
-    if (pending.stdout.length > MAX_OUTPUT_BYTES) {
-      pending.stdout = pending.stdout.slice(0, MAX_OUTPUT_BYTES);
+    if (pending.stdout.length > pending.maxOutputBytes) {
+      pending.stdout = pending.stdout.slice(0, pending.maxOutputBytes);
       pending.truncated = true;
     }
-    if (pending.stderr.length > MAX_OUTPUT_BYTES) {
-      pending.stderr = pending.stderr.slice(0, MAX_OUTPUT_BYTES);
+    if (pending.stderr.length > pending.maxOutputBytes) {
+      pending.stderr = pending.stderr.slice(0, pending.maxOutputBytes);
       pending.truncated = true;
     }
 
@@ -398,6 +441,7 @@ export class CommandShell {
 
   private settle(pending: Pending): void {
     if (pending.timer) clearTimeout(pending.timer);
+    this.detachAbort(pending);
     this.pending = null;
     this.armIdle();
     pending.resolve({
@@ -412,8 +456,17 @@ export class CommandShell {
     const pending = this.pending;
     if (!pending) return;
     if (pending.timer) clearTimeout(pending.timer);
+    this.detachAbort(pending);
     this.pending = null;
     pending.reject(err);
+  }
+
+  /** Drop a registered abort listener so it cannot fire after the command settled. */
+  private detachAbort(pending: Pending): void {
+    const onAbort = pending.onAbort;
+    if (!onAbort || !pending.signal) return;
+    pending.signal.removeEventListener('abort', onAbort);
+    pending.onAbort = null;
   }
 
   private armIdle(): void {

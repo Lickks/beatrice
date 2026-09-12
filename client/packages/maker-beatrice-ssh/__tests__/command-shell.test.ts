@@ -26,6 +26,10 @@ class FakeShellStream extends EventEmitter {
   script: Array<{ stdout?: string; stderr?: string; rc?: number; kill?: boolean }> = [];
   /** Emitted before anything else, like a login MOTD. */
   banner: string | null = null;
+  /** When true, a real command is left unanswered (still in flight). */
+  holdCommands = false;
+  /** Writes still answered while `holdCommands` is set (the priming `:`). */
+  passThroughWrites = 0;
 
   write(data: string): void {
     this.writes.push(data);
@@ -35,6 +39,12 @@ class FakeShellStream extends EventEmitter {
     if (step?.kill) {
       queueMicrotask(() => this.emit('close'));
       return;
+    }
+    // Leave a real command pending so a test can abort it mid-flight. The
+    // priming `:` is still answered when `passThroughWrites` allows it.
+    if (this.holdCommands) {
+      if (this.passThroughWrites > 0) this.passThroughWrites -= 1;
+      else return;
     }
     if (this.banner !== null) {
       const banner = this.banner;
@@ -269,6 +279,64 @@ describe('CommandShell', () => {
     await shell.run('echo alive');
 
     expect(probes).toBe(1);
+    shell.close();
+  });
+
+  it('honors a caller-supplied maxOutputBytes above the 512KB default', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    // 600KB is past the default cap but inside the caller's 4MB budget — the
+    // whole point of parameterizing it for a whole-tree walk.
+    const big = 'x'.repeat(600 * 1024);
+    stream.script = [{ rc: 0 }, { stdout: big, rc: 0 }];
+
+    const res = await shell.run('walk', { maxOutputBytes: 4 * 1024 * 1024 });
+
+    expect(res.stdout).toHaveLength(big.length);
+    expect(res.truncated).toBe(false);
+    shell.close();
+  });
+
+  it('still truncates at the default cap when the caller gives no budget', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    stream.script = [{ rc: 0 }, { stdout: 'y'.repeat(600 * 1024), rc: 0 }];
+
+    const res = await shell.run('big');
+
+    expect(res.stdout).toHaveLength(512 * 1024);
+    expect(res.truncated).toBe(true);
+    shell.close();
+  });
+
+  it('drops the shell and rejects when the caller aborts mid-command', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    const controller = new AbortController();
+    // Answer the priming write, then hold the real command in flight.
+    stream.script = [{ rc: 0 }];
+    stream.holdCommands = true;
+    stream.passThroughWrites = 1;
+    const pending = shell.run('slow', { signal: controller.signal });
+    await new Promise((r) => setImmediate(r));
+
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ code: 'EXEC_TIMEOUT' });
+    // The shell is torn down so the next call opens a fresh one.
+    expect(stream.destroyed).toBe(true);
+    shell.close();
+  });
+
+  it('rejects immediately when the signal is already aborted', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(shell.run('anything', { signal: controller.signal })).rejects.toMatchObject({
+      code: 'EXEC_TIMEOUT',
+    });
     shell.close();
   });
 });

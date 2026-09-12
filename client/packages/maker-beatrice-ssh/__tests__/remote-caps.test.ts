@@ -84,6 +84,19 @@ function poolWith(stream: FakeShellStream): SshPool {
   return new SshPool({ home: '/home/op', connect: async () => makeFakeClient(stream) });
 }
 
+/**
+ * The internal shell receives each script wrapped as `sh -c '<script>'` (so a
+ * non-POSIX account shell cannot reparse it — see `withPosixShell`); undo just
+ * that outer wrap so assertions can match the script the module actually built.
+ */
+function unwrap(block: string): string {
+  const line = /^sh -c (.*)$/m.exec(block);
+  if (!line) return block;
+  const quoted = line[1].trim();
+  if (!quoted.startsWith("'") || !quoted.endsWith("'")) return quoted;
+  return quoted.slice(1, -1).replace(/'\\''/g, "'");
+}
+
 describe('getRemoteCaps', () => {
   it('detects the GNU dialect', async () => {
     const stream = new FakeShellStream();
@@ -94,7 +107,7 @@ describe('getRemoteCaps', () => {
 
     expect(caps).toEqual({ statDialect: 'gnu' });
     // One command sent besides the shell's own priming `:`.
-    expect(stream.writes[1]).toContain("stat -c '%s %Y' /dev/null");
+    expect(unwrap(stream.writes[1])).toContain("stat -c '%s %Y' /dev/null");
     pool.closeAll();
   });
 
@@ -106,7 +119,7 @@ describe('getRemoteCaps', () => {
     const caps = await getRemoteCaps(pool, HOST);
 
     expect(caps).toEqual({ statDialect: 'bsd' });
-    expect(stream.writes[1]).toContain("stat -f '%z %m' /dev/null");
+    expect(unwrap(stream.writes[1])).toContain("stat -f '%z %m' /dev/null");
     pool.closeAll();
   });
 

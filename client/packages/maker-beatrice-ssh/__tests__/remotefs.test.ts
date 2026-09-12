@@ -36,10 +36,26 @@ interface Counters {
   sftp: number;
   readdir: number;
   stat: number;
+  /** Commands run on the internal persistent shell (the fast path). */
+  shellRuns: number;
   commands: string[];
 }
 
-/** ssh2 Client stand-in that counts channel usage and replays canned output. */
+/**
+ * ssh2 Client stand-in for the internal-command path.
+ *
+ * Internal commands (`tree`, `grep`, `mkdirp`, `resolveRemotePath`, read/write,
+ * the caps probe) all ride the pool's internal persistent shell now, so this
+ * fake speaks the same framing contract as command-shell.test.ts: it answers
+ * the `echo "$SHELL"` probe, hands back one long-lived shell stream, and replies
+ * to each written block with the marker carrying its exit code. Each command's
+ * script (the text inside `sh -c '<script>'`) is recorded, unwrapped, in
+ * `counters.commands` — that is what the tool actually built.
+ *
+ * A command that no longer fits on an idle shell would fall back to a real
+ * one-off channel; nothing in these tests is concurrent, so that path is only
+ * here so an accidental fallback shows up as `counters.exec` instead of a hang.
+ */
 function makeFakeClient(
   counters: Counters,
   opts: { stdout?: string; entries?: unknown[]; statModes?: Record<string, number> },
@@ -48,7 +64,18 @@ function makeFakeClient(
   client.end = () => {
     client.emit('close');
   };
+  const shell = makeInternalShell(counters, opts.stdout ?? '');
   client.exec = (command: string, _o: unknown, cb: (err: null, stream: unknown) => void) => {
+    if (command === 'echo "$SHELL"') {
+      cb(null, fakeShellProbe());
+      return;
+    }
+    if (command === 'bash --login') {
+      cb(null, shell);
+      return;
+    }
+    // A dedicated exec channel — the busy-fallback path. Counting it here makes
+    // an unexpected fallback visible rather than silently absorbed.
     counters.exec += 1;
     counters.commands.push(command);
     const stream = new EventEmitter() as EventEmitter & Record<string, unknown>;
@@ -91,6 +118,47 @@ function makeFakeClient(
   return client as unknown as Client;
 }
 
+/** Pull the script back out of a written `sh -c '<script>'` block. */
+function unwrapWrittenScript(block: string): string | null {
+  const line = /^sh -c (.*)$/m.exec(block);
+  if (!line) return null;
+  const quoted = line[1].trim();
+  if (!quoted.startsWith("'") || !quoted.endsWith("'")) return quoted;
+  return quoted.slice(1, -1).replace(/'\\''/g, "'");
+}
+
+/**
+ * The internal persistent shell: records each command's script and answers with
+ * the canned stdout plus the exit-code marker. The priming `:` has no `sh -c`
+ * wrapper, so it is answered with the marker alone (its output is discarded).
+ */
+function makeInternalShell(counters: Counters, cannedStdout: string): EventEmitter & {
+  stderr: EventEmitter;
+  write: (data: string) => void;
+} {
+  const stream = new EventEmitter() as EventEmitter & {
+    stderr: EventEmitter;
+    write: (data: string) => void;
+  };
+  stream.stderr = new EventEmitter();
+  stream.write = (data: string) => {
+    const id = SHELL_MARKER.exec(data)?.[0];
+    if (!id) return;
+    const script = unwrapWrittenScript(data);
+    const isCommand = script !== null;
+    if (isCommand) {
+      counters.shellRuns += 1;
+      counters.commands.push(script);
+    }
+    queueMicrotask(() => {
+      if (isCommand && cannedStdout) stream.emit('data', Buffer.from(cannedStdout, 'utf8'));
+      stream.emit('data', Buffer.from(`\n${id}0\n`));
+      stream.stderr.emit('data', Buffer.from(`\n${id}\n`));
+    });
+  };
+  return stream;
+}
+
 function poolWith(
   counters: Counters,
   opts: { stdout?: string; entries?: unknown[]; statModes?: Record<string, number> },
@@ -102,7 +170,7 @@ function poolWith(
 }
 
 function newCounters(): Counters {
-  return { exec: 0, sftp: 0, readdir: 0, stat: 0, commands: [] };
+  return { exec: 0, sftp: 0, readdir: 0, stat: 0, shellRuns: 0, commands: [] };
 }
 
 /**
@@ -184,13 +252,16 @@ describe('tree', () => {
     '\n',
   );
 
-  it('costs exactly one exec regardless of how deep the tree is', async () => {
+  it('costs exactly one internal-shell command, not a fresh exec channel', async () => {
     const counters = newCounters();
     const pool = poolWith(counters, { stdout: OUTPUT });
 
     await tree(pool, HOST, '/srv/app');
 
-    expect(counters.exec).toBe(1);
+    // The whole walk rides the internal persistent shell — no dedicated
+    // channel (~128ms of session setup) per expansion.
+    expect(counters.shellRuns).toBe(1);
+    expect(counters.exec).toBe(0);
     expect(counters.readdir).toBe(0);
     expect(counters.stat).toBe(0);
     pool.closeAll();
@@ -302,7 +373,7 @@ describe('listDir', () => {
     const result = await listDir(pool, HOST, '~');
 
     expect(result.path).toBe('/home/deploy');
-    expect(counters.exec).toBe(1);
+    expect(counters.shellRuns).toBe(1);
     expect(counters.readdir).toBe(1);
     pool.closeAll();
   });
@@ -331,7 +402,7 @@ describe('grep', () => {
 
     expect(result.tool).toBe('rg');
     expect(result.matches).toEqual(['./a.ts:3:hit']);
-    expect(counters.exec).toBe(1);
+    expect(counters.shellRuns).toBe(1);
     pool.closeAll();
   });
 
@@ -548,7 +619,7 @@ describe('readFile', () => {
 
     await expect(readFile(pool, HOST, '/srv/app/weird.txt')).rejects.toThrow(/could not stat/);
 
-    const after = await pool.run(HOST, 'echo still alive');
+    const after = await pool.runInternal(HOST, 'echo still alive');
     expect(after.stdout).toBe('still alive\n');
     pool.closeAll();
   });
@@ -847,7 +918,7 @@ describe('writeFile', () => {
     const pool = poolWith(stream);
 
     await writeFile(pool, HOST, '/srv/app/existing.txt', 'x', { checkConflict: true });
-    const after = await pool.run(HOST, 'echo still alive');
+    const after = await pool.runInternal(HOST, 'echo still alive');
 
     expect(after.stdout).toBe('still alive\n');
     pool.closeAll();
@@ -987,9 +1058,13 @@ describe('writeFile', () => {
 
   it('creates the parent directory and retries once when the write fails for a missing directory', async () => {
     const stream = new FakeShellStream();
-    stream.script = [...primeAndProbe, { stdout: 'WRITEFAIL\n', rc: 0 }, { stdout: 'OK 7 2000\n', rc: 0 }];
-    const execCommands: string[] = [];
-    const pool = poolWith(stream, execCommands);
+    stream.script = [
+      ...primeAndProbe,
+      { stdout: 'WRITEFAIL\n', rc: 0 },
+      { rc: 0 }, // the mkdirp command
+      { stdout: 'OK 7 2000\n', rc: 0 },
+    ];
+    const pool = poolWith(stream);
 
     const result = await writeFile(pool, HOST, '/srv/app/new/dir/f.txt', 'content');
 
@@ -1001,11 +1076,12 @@ describe('writeFile', () => {
       mtime: 2000,
       transport: 'shell',
     });
-    expect(execCommands).toHaveLength(1);
-    expect(execCommands[0]).toContain('mkdir -p');
-    expect(execCommands[0]).toContain("'/srv/app/new/dir'");
-    // priming + probe + failed write + retried write.
-    expect(stream.writes).toHaveLength(4);
+    // mkdirp now rides the internal shell too — no dedicated exec channel.
+    const mkdirWrite = stream.writes.find((w) => w.includes('mkdir -p'));
+    expect(mkdirWrite).toBeDefined();
+    expect(mkdirWrite).toContain("'/srv/app/new/dir'");
+    // priming + probe + failed write + mkdirp + retried write.
+    expect(stream.writes).toHaveLength(5);
     pool.closeAll();
   });
 
@@ -1053,11 +1129,11 @@ describe('writeFile', () => {
 describe('time budget forwarding', () => {
   const OUT = ['.', './a', '---beatrice-ssh-files---', './a.ts', ''].join('\n');
 
-  it('tree forwards the request timeoutMs and signal into pool.exec', async () => {
+  it('tree forwards the request timeoutMs and signal into pool.runInternal', async () => {
     const pool = poolWith(newCounters(), { stdout: OUT });
     const controller = new AbortController();
     const seen: Array<{ timeoutMs?: number; signal?: AbortSignal }> = [];
-    vi.spyOn(pool, 'exec').mockImplementation(async (_host, _command, opts = {}) => {
+    vi.spyOn(pool, 'runInternal').mockImplementation(async (_host, _command, opts = {}) => {
       seen.push({ timeoutMs: opts.timeoutMs, signal: opts.signal });
       return { stdout: OUT, stderr: '', exitCode: 0, truncated: false };
     });
@@ -1073,7 +1149,7 @@ describe('time budget forwarding', () => {
   it('tree applies its conservative default when the request carries no budget', async () => {
     const pool = poolWith(newCounters(), { stdout: OUT });
     const seen: Array<{ timeoutMs?: number }> = [];
-    vi.spyOn(pool, 'exec').mockImplementation(async (_host, _command, opts = {}) => {
+    vi.spyOn(pool, 'runInternal').mockImplementation(async (_host, _command, opts = {}) => {
       seen.push({ timeoutMs: opts.timeoutMs });
       return { stdout: OUT, stderr: '', exitCode: 0, truncated: false };
     });
@@ -1084,11 +1160,11 @@ describe('time budget forwarding', () => {
     pool.closeAll();
   });
 
-  it('grep forwards the request timeoutMs and signal into pool.exec', async () => {
+  it('grep forwards the request timeoutMs and signal into pool.runInternal', async () => {
     const pool = poolWith(newCounters(), { stdout: 'RG\n./a.ts:3:hit\n' });
     const controller = new AbortController();
     const seen: Array<{ timeoutMs?: number; signal?: AbortSignal }> = [];
-    vi.spyOn(pool, 'exec').mockImplementation(async (_host, _command, opts = {}) => {
+    vi.spyOn(pool, 'runInternal').mockImplementation(async (_host, _command, opts = {}) => {
       seen.push({ timeoutMs: opts.timeoutMs, signal: opts.signal });
       return { stdout: 'RG\n./a.ts:3:hit\n', stderr: '', exitCode: 0, truncated: false };
     });
@@ -1104,7 +1180,7 @@ describe('time budget forwarding', () => {
   it('grep applies its conservative default when the request carries no budget', async () => {
     const pool = poolWith(newCounters(), { stdout: 'GREP\n' });
     const seen: Array<{ timeoutMs?: number }> = [];
-    vi.spyOn(pool, 'exec').mockImplementation(async (_host, _command, opts = {}) => {
+    vi.spyOn(pool, 'runInternal').mockImplementation(async (_host, _command, opts = {}) => {
       seen.push({ timeoutMs: opts.timeoutMs });
       return { stdout: 'GREP\n', stderr: '', exitCode: 0, truncated: false };
     });
