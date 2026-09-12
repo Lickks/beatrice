@@ -938,6 +938,12 @@ export function markAgentIslandSessionAttention(
 ): boolean {
   const session = state.sessions.get(sessionId);
   if (!session || session.unread) return false;
+  // 聚焦中的用户正在看的会话不标未读 —— 与正常完成路径的 shouldSmartSuppressSession
+  // 同一判据。这条 app-badge 桥由渲染进程的 onSessionDone 触发(它对台前会话同样触发,
+  // 用于系统角标);若这里不设门,用户正看着的会话跑完会被镜像路径重新标成未读,
+  // 侧栏留完成绿点,且只能靠切走再切回(路由变化触发的被动 ack)清掉。
+  // 报错不受影响:红角标由灵动岛自身的 error 路径 forceUnread 独立挂上。
+  if (state.appFocused && state.visibleSessionIds.has(sessionId)) return false;
   session.unread = true;
   return true;
 }

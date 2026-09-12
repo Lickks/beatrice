@@ -974,25 +974,16 @@ describe('Agent Island display state', () => {
     expect(display.pillSnapshot.unreadCompletedCount).toBe(0);
   });
 
-  it('mirrors the app attention dot for completed sessions', () => {
+  it('does not mirror the app attention dot onto the session the focused user is viewing', () => {
     const state = createAgentIslandState();
-    setAgentIslandVisibleSession(state, 'done', 1_900);
+    setAgentIslandVisibleSession(state, 'viewed', 1_900);
     setAgentIslandAppFocused(state, true, 1_950);
-    applyAgentIslandEvent(state, { sessionId: 'done', title: 'Done' }, doneEvent(), 2_000);
-    expect(buildAgentIslandDisplayState(state, 2_100).pillSnapshot.unreadCompletedCount).toBe(0);
+    applyAgentIslandEvent(state, { sessionId: 'viewed', title: 'Viewed' }, doneEvent(), 2_000);
 
-    expect(markAgentIslandSessionAttention(state, 'done')).toBe(true);
-    const unreadDisplay = buildAgentIslandDisplayState(state, 2_150);
-    expect(unreadDisplay.pillSnapshot.unreadCompletedCount).toBe(1);
-    expect(unreadDisplay.sessions[0]).toMatchObject({
-      sessionId: 'done',
-      attention: true,
-    });
-
-    expect(acknowledgeAgentIslandSessionRead(state, 'done', 8_000)).toBe('cleared');
-    const clearedDisplay = buildAgentIslandDisplayState(state, 8_100);
-    expect(clearedDisplay.pillSnapshot.unreadCompletedCount).toBe(0);
-    expect(clearedDisplay.currentSessionId).toBeNull();
+    // 渲染进程 onSessionDone 对台前会话也会触发 app-badge 标记;镜像若不打这道门,
+    // 就会把刚抑制掉的台前完成重新标成未读,侧栏留完成绿点。
+    expect(markAgentIslandSessionAttention(state, 'viewed')).toBe(false);
+    expect(buildAgentIslandDisplayState(state, 2_150).pillSnapshot.unreadCompletedCount).toBe(0);
   });
 
   it('still expands a different session completion while the visible session is focused', () => {

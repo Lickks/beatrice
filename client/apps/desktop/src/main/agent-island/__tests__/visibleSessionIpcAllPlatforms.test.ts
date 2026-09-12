@@ -190,4 +190,42 @@ describe('agent-island 台前会话上报（无原生岛平台）', () => {
       attention: true,
     });
   });
+
+  // 回归:渲染进程的 onSessionDone 对台前会话也会触发(用于系统通知 / 角标),
+  // 它会经 notificationMarkSessionAttention 打到灵动岛。app-badge 镜像若不做
+  // 「用户正在看」判断,就会把刚被抑制掉的台前完成重新标成未读 → 侧栏绿点。
+  it('正在看的会话完成后,app-badge 标记不会把它重新标成未读', async () => {
+    const service = await initOnWindows();
+
+    service.setAppFocused(true);
+    mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
+    await registeredIpcHandler(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL)({ sender: {} }, 's5');
+
+    service.handleUserPrompt({ sessionId: 's5', agentKind: 'codex' }, 'hi');
+    service.handleAgentEvent({ sessionId: 's5', agentKind: 'codex' }, doneEvent());
+    // 渲染进程 onSessionDone → notificationMarkSessionAttention → 主进程镜像
+    service.handleSessionAttentionMarked('s5');
+
+    expect(service.getSessionActivitySnapshot('s5')).toMatchObject({
+      phase: 'completed',
+      attention: false,
+    });
+  });
+
+  it('对照:后台会话完成后的 app-badge 标记照常点亮未读', async () => {
+    const service = await initOnWindows();
+
+    service.setAppFocused(true);
+    mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
+    await registeredIpcHandler(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL)({ sender: {} }, 'other');
+
+    service.handleUserPrompt({ sessionId: 's6', agentKind: 'codex' }, 'hi');
+    service.handleAgentEvent({ sessionId: 's6', agentKind: 'codex' }, doneEvent());
+    service.handleSessionAttentionMarked('s6');
+
+    expect(service.getSessionActivitySnapshot('s6')).toMatchObject({
+      phase: 'completed',
+      attention: true,
+    });
+  });
 });
