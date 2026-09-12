@@ -699,29 +699,6 @@ class ControlStore:
 
     # --- 分组与模型覆盖 ---
 
-    def prune_group_bindings(
-        self, *, engine: str, removed: set[str]
-    ) -> int:
-        """把下架模型从该引擎的所有分组绑定里删掉，返回删除的绑定数。
-
-        这是「刷新目录时自动剪枝」的落地：绑定不再指向登记表，删它不会牵连别的
-        数据，所以可以放心执行。``removed`` 由调用方按**同一认证模式**的上一次
-        目录算出来（见 ModelCatalogSnapshotManager），跨模式的模型永远不会出现在
-        这份差集里，因此切模式不会误删。
-        """
-        if not removed:
-            return 0
-        eng = _normalize_engine(engine)
-        with self._session() as session:
-            result = session.execute(
-                delete(m.ModelGroupModel).where(
-                    m.ModelGroupModel.engine == eng,
-                    m.ModelGroupModel.model_id.in_(list(removed)),
-                ),
-                execution_options=_NO_SYNC,
-            )
-            return int(result.rowcount or 0)
-
     #: 管理端可覆盖的模型属性列（都在 model_overrides 上）。display_name_override
     #: 与探测上报的 display_name 分开存：前者是管理员写的，后者是上游说的。
     MODEL_ATTRIBUTE_COLUMNS = MODEL_ATTRIBUTE_COLUMNS
@@ -749,7 +726,7 @@ class ControlStore:
 
         ``engine`` 是覆盖的第二层主键：同一个 model id 在两个引擎下各存一份。目录
         没有登记表了，所以「手工添加模型」直接由 ``is_manual=True`` 表达 —— 它让该
-        条目豁免刷新时的自动剪枝，并让管理端把它标成手工项。
+        条目计入目录，管理端据此把它标成手工项、并列进分组勾选候选。
         """
         mid = str(model_id or "").strip()
         if not mid or len(mid) > 190:

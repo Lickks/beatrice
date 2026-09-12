@@ -148,21 +148,6 @@ def test_group_binding_rejects_unknown_engine() -> None:
         store.set_model_group_models(group["id"], {"claud": ["gw-opus"]})
 
 
-def test_prune_group_bindings_removes_only_named_engine() -> None:
-    """自动剪枝只删指定引擎下、指定 id 的绑定，别的引擎不受影响。"""
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool, future=True)
-    store = ControlStore(engine=engine)
-    group = store.create_model_group(name="g")
-    store.set_model_group_models(
-        group["id"], {"claude": ["gone", "kept"], "codex": ["gone"]}
-    )
-    deleted = store.prune_group_bindings(engine="claude", removed={"gone"})
-    assert deleted == 1
-    group = store.get_model_group(group["id"])
-    assert group is not None
-    assert group["model_ids"] == {"claude": ["kept"], "codex": ["gone"]}
-
-
 def test_legacy_group_wire_shape_is_normalized_on_write() -> None:
     """升级前写进 runtime.config 的分组是旧形状 {gid: [id]}。
 

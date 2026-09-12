@@ -273,95 +273,182 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
         self.assertEqual(manager.get()["catalog_meta"]["engine"], "claude")
 
 
-class CatalogPruneCallbackTests(unittest.TestCase):
-    """刷新成功时把「同一桶里少掉的 id」交给回调（B：下架模型自动移出分组）。"""
+class CatalogDegradedReadGuardTests(unittest.TestCase):
+    """读不到上游时目录刷新必须按失败处理，不能当成「上游把模型都下架了」。
+
+    这条链原先会清空分组：网关挂掉 → 刷新拿到空目录 → 空目录与上次目录的差集是
+    全集 → 分组绑定被全删；网关恢复后再刷新也没有任何回补依据（绑定行里没记它原
+    来属于哪个分组）。所以判据落在「降级产物不覆盖上次成功目录」这一条上。
+    """
 
     def setUp(self) -> None:
         self.store = sqlite_control_store()
         self.now = datetime(2026, 8, 18, 12, 0, tzinfo=timezone.utc)
-        self.removed: list[tuple[str, set[str]]] = []
 
-    def _manager(self, fetch, *, engine: str = ENGINE_CLAUDE) -> ModelCatalogSnapshotManager:
+    def _manager(self, fetch) -> ModelCatalogSnapshotManager:
         return ModelCatalogSnapshotManager(
             self.store,
             fetch,
             ttl_seconds=300,
             now=lambda: self.now,
-            engine=engine,
-            on_models_removed=lambda eng, ids: self.removed.append((eng, set(ids))),
+            current_mode=lambda: "gateway",
+            engine=ENGINE_CLAUDE,
         )
 
-    def test_first_refresh_does_not_prune(self) -> None:
-        """第一次刷新没有「上一次目录」，差集为空，不该剪任何东西。"""
-        mgr = self._manager(
-            lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "a"}, {"id": "b"}]}, "n")
+    def _seed_good_catalog(self) -> None:
+        good = self._manager(
+            lambda: (
+                {
+                    "source": "gateway",
+                    "auth_mode": "gateway",
+                    "engine": "claude",
+                    "models": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
+                },
+                "n",
+            )
         )
-        mgr.refresh()
-        self.assertEqual(self.removed, [])
+        good.refresh()
 
-    def test_removed_models_are_reported_once(self) -> None:
-        state = {"ids": ["a", "b", "c"]}
+    def _refresh_with(self, payload: dict) -> dict:
+        return self._manager(
+            lambda: (payload, "n")
+        ).refresh()
+
+    def test_gateway_unavailable_keeps_last_success_catalog(self) -> None:
+        """网关不可达时目录保持上一次成功那份，并标 stale + 记原因。"""
+        self._seed_good_catalog()
+        resp = self._refresh_with(
+            {
+                "source": "unavailable",
+                "auth_mode": "gateway",
+                "engine": "claude",
+                "error": "gateway probe failed: timed out",
+                "models": [],
+            }
+        )
+        self.assertEqual(
+            [m["id"] for m in resp["catalog"]["models"]], ["a", "b", "c"]
+        )
+        self.assertTrue(resp["catalog_meta"]["stale"])
+        self.assertIn("degraded catalog", resp["catalog_meta"]["last_error"])
+        self.assertIn("timed out", resp["catalog_meta"]["last_error"])
+
+    def test_stale_cache_catalog_does_not_overwrite(self) -> None:
+        """``*-stale``（拿旧缓存顶上）同样不该被当成新目录。"""
+        self._seed_good_catalog()
+        resp = self._refresh_with(
+            {
+                "source": "gateway-stale",
+                "auth_mode": "gateway",
+                "engine": "claude",
+                "error": "gateway HTTP 503",
+                "models": [{"id": "a"}],
+            }
+        )
+        self.assertEqual(
+            [m["id"] for m in resp["catalog"]["models"]], ["a", "b", "c"]
+        )
+        self.assertTrue(resp["catalog_meta"]["stale"])
+
+    def test_subscription_static_fallback_does_not_overwrite(self) -> None:
+        """订阅模式官方目录拉不到、回落内置静态列表时，真实订阅目录不能被换掉。"""
+        store = self.store
+        now = self.now
+        sub = ModelCatalogSnapshotManager(
+            store,
+            lambda: (
+                {
+                    "source": "anthropic",
+                    "auth_mode": "claude_subscription",
+                    "engine": "claude",
+                    "models": [{"id": "claude-sonnet-4-5"}, {"id": "claude-opus-4-1"}],
+                },
+                "n",
+            ),
+            ttl_seconds=300,
+            now=lambda: now,
+            current_mode=lambda: "claude_subscription",
+            engine=ENGINE_CLAUDE,
+        )
+        sub.refresh()
+        resp = ModelCatalogSnapshotManager(
+            store,
+            lambda: (
+                {
+                    "source": "static:no_oauth",
+                    "auth_mode": "claude_subscription",
+                    "engine": "claude",
+                    "models": [{"id": "claude-sonnet-4-5"}],
+                },
+                "n",
+            ),
+            ttl_seconds=300,
+            now=lambda: now,
+            current_mode=lambda: "claude_subscription",
+            engine=ENGINE_CLAUDE,
+        ).refresh()
+        self.assertEqual(
+            [m["id"] for m in resp["catalog"]["models"]],
+            ["claude-sonnet-4-5", "claude-opus-4-1"],
+        )
+        self.assertTrue(resp["catalog_meta"]["stale"])
+
+    def test_authoritative_refresh_does_replace_catalog(self) -> None:
+        """对照：真读到上游时照常替换（否则上面的测试只是「什么都不更新」的空转）。"""
+        self._seed_good_catalog()
+        resp = self._refresh_with(
+            {
+                "source": "gateway",
+                "auth_mode": "gateway",
+                "engine": "claude",
+                "models": [{"id": "a"}, {"id": "b"}],
+            }
+        )
+        self.assertEqual([m["id"] for m in resp["catalog"]["models"]], ["a", "b"])
+        self.assertFalse(resp["catalog_meta"]["stale"])
+        self.assertIsNone(resp["catalog_meta"]["last_error"])
+
+    def test_degraded_refresh_does_not_mutate_group_bindings(self) -> None:
+        """端到端：网关挂掉再恢复，分组绑定必须一个不少（就是这次报的现象）。"""
+        store = self.store
+        group = store.create_model_group(name="g")
+        store.set_model_group_models(
+            group["id"], {"claude": ["a", "b", "c"]}
+        )
+        upstream = {"up": True}
 
         def fetch():
-            return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": i} for i in state["ids"]]}, "n"
-
-        mgr = self._manager(fetch)
-        mgr.refresh()
-        # 上游下架 b：下次刷新报出 {b}
-        state["ids"] = ["a", "c"]
-        mgr.refresh()
-        self.assertEqual(self.removed, [(ENGINE_CLAUDE, {"b"})])
-        # 没再变化就不重复报
-        self.removed.clear()
-        mgr.refresh()
-        self.assertEqual(self.removed, [])
-
-    def test_mode_switch_does_not_prune_other_modes_models(self) -> None:
-        """切认证模式时，另一个模式的模型绝不能进差集（否则会把分组清空）。"""
-        mode = {"v": "gateway"}
-
-        def fetch():
-            ids = ["gw-a", "gw-b"] if mode["v"] == "gateway" else ["sub-x"]
-            return {"source": "gateway", "auth_mode": mode["v"], "engine": "claude", "models": [{"id": i} for i in ids]}, "n"
+            if upstream["up"]:
+                return {
+                    "source": "gateway",
+                    "auth_mode": "gateway",
+                    "engine": "claude",
+                    "models": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
+                }, "n"
+            return {
+                "source": "unavailable",
+                "auth_mode": "gateway",
+                "engine": "claude",
+                "error": "connection refused",
+                "models": [],
+            }, "n"
 
         mgr = ModelCatalogSnapshotManager(
-            self.store,
+            store,
             fetch,
-            ttl_seconds=0,  # 每次 get 都刷新
+            ttl_seconds=0,
             now=lambda: self.now,
-            current_mode=lambda: mode["v"],
-            on_models_removed=lambda eng, ids: self.removed.append((eng, set(ids))),
-        )
-        mgr.refresh()
-        mode["v"] = "claude_subscription"
-        mgr.refresh()
-        # subscription 桶是独立的，第一次就是「首次刷新」，不产生差集。
-        self.assertEqual(self.removed, [])
-
-    def test_failed_refresh_does_not_prune(self) -> None:
-        """刷新失败（保留上次成功目录）不该剪 —— 一次抖动不能清空分组。"""
-
-        def ok():
-            return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": "a"}, {"id": "b"}]}, "n"
-
-        mgr = self._manager(ok)
-        mgr.refresh()
-        self.removed.clear()
-
-        def boom():
-            raise RuntimeError("gateway down")
-
-        failing = ModelCatalogSnapshotManager(
-            self.store,
-            boom,
-            ttl_seconds=300,
-            now=lambda: self.now,
+            current_mode=lambda: "gateway",
             engine=ENGINE_CLAUDE,
-            on_models_removed=lambda eng, ids: self.removed.append((eng, set(ids))),
         )
-        with self.assertRaises(Exception):
-            failing.refresh()
-        self.assertEqual(self.removed, [])
+        mgr.refresh()
+        upstream["up"] = False
+        mgr.refresh()
+        upstream["up"] = True
+        mgr.refresh()
+        after = store.get_model_group(group["id"])
+        self.assertIsNotNone(after)
+        self.assertEqual(after["model_ids"], {"claude": ["a", "b", "c"]})
 
 
 if __name__ == "__main__":

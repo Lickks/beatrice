@@ -85,7 +85,7 @@ class ModelOverride(ControlBase):
     ``models.effort_probes`` / ``awb_common.engine.effort_probe``）。
 
     ``is_manual`` 标记「管理员手工添加的模型」（上游目录没报、要显式放进来用）。
-    这类条目豁免目录刷新时的自动剪枝 —— 它本来就不来自上游。
+    这类条目由目录构建方单独注入，不来自上游。
     """
 
     __tablename__ = "model_overrides"

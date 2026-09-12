@@ -895,8 +895,8 @@ def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]
     """Entries for models the admin **manually added** (``manual`` flag) under this engine.
 
     只有显式手工添加的模型才注入目录：旧设计里「只要有一条覆盖就把模型拉回目录」，
-    把已经下架的模型也救了回来，管理端点进去必然失败。手工项不属于上游，天然豁免
-    目录刷新的自动剪枝。
+    把已经下架的模型也救了回来，管理端点进去必然失败。手工项不属于上游，注入是它的
+    唯一来源。
     """
     from awb_common.admin import platform_settings as ps
 

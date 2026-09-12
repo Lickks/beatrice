@@ -310,7 +310,7 @@ export default function SettingsPage() {
   const [modelId, setModelId] = useState("");
   const [modelDisplayName, setModelDisplayName] = useState("");
   const [modelContextWindow, setModelContextWindow] = useState("");
-  // 「手工添加模型」：上游目录没报也算可用，且豁免刷新时的自动剪枝。
+  // 「手工添加模型」：上游目录没报也算可用，并出现在分组勾选候选里。
   const [modelManual, setModelManual] = useState(false);
   const [modelFilter, setModelFilter] = useState("");
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
@@ -454,18 +454,18 @@ export default function SettingsPage() {
     setBusy(true);
     setGroupsError("");
     try {
-      // 保存时把已下架的绑定剔掉：候选来自当期目录，不在候选里的就是下架项（B 已在
-      // 服务端自动移除，这里保证管理端手动保存也不会把它塞回去）。
-      const filteredModels: Partial<Record<ModelEngine, string[]>> = {};
+      // 原样保存勾选状态，不再按候选集过滤。上一步是「目录刷新不碰绑定」，这里若还
+      // 顺手剔掉已下架的勾选，改个分组名就会把管理员没打算动的绑定删掉 —— 移除下架
+      // 模型必须是管理员在勾选框里显式取消，不能是保存的副作用。
+      const wantedModels: Partial<Record<ModelEngine, string[]>> = {};
       for (const engine of MODEL_ENGINES) {
-        const candidateSet = new Set(engineCandidateIds(engine));
-        const kept = (groupModels[engine] || []).filter((id) => candidateSet.has(id));
-        if (kept.length) filteredModels[engine] = kept;
+        const kept = groupModels[engine] || [];
+        if (kept.length) wantedModels[engine] = kept;
       }
       const body = {
         name: groupName.trim(),
         description: groupDescription.trim() || null,
-        models: filteredModels,
+        models: wantedModels,
       };
       const result = editingGroupId
         ? await updateModelGroup(token, editingGroupId, body)
@@ -614,6 +614,14 @@ export default function SettingsPage() {
       .filter(([, ov]) => ov.manual)
       .map(([id]) => id);
     return Array.from(new Set([...live, ...manual])).sort();
+  };
+  // 「绑了、但不在当期目录里」的 id 该怎么称呼：只有当期目录是**真读到上游**的那一份，
+  // 才能说这些模型是下架了。目录读不到（网关不可达 / 还是上一次的陈旧快照）时并不知道
+  // 上游现状，只能说「目录不可用」—— 把这两件事混为一谈正是这次要修的错。
+  const engineMissingLabel = (engine: ModelEngine): string => {
+    const meta = engineCatalogMeta(settings, engine);
+    const trustworthy = engineHasCatalog(settings, savedAuthModes[engine], engine) && !meta.stale && !meta.last_error;
+    return trustworthy ? "已下架" : "目录不可用";
   };
   const visibleModels = useMemo(() => {
     const keyword = modelFilter.trim().toLowerCase();
@@ -972,8 +980,12 @@ export default function SettingsPage() {
       </div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
-      {engineHasCatalog(settings, activeAuthMode, activeEngine) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
-        {modelCatalogMeta.stale ? "当前展示上一次成功目录。" : "目录快照已就绪。"}
+      {/* 有 last_error 时无论目录空不空都要显示：网关读不到恰恰是最需要看到原因的
+          时候，而那时目录就是空的 —— 只按「目录非空」显示会把唯一的原因藏起来。 */}
+      {!catalogModeMismatch && (engineHasCatalog(settings, activeAuthMode, activeEngine) || modelCatalogMeta.last_error) && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
+        {modelCatalogMeta.stale
+          ? (engineHasCatalog(settings, activeAuthMode, activeEngine) ? "当前展示上一次成功目录。" : "当前没有可用目录。")
+          : "目录快照已就绪。"}
         {modelCatalogMeta.fetched_at ? ` 获取时间：${displayTime(modelCatalogMeta.fetched_at)}。` : ""}
         {modelCatalogMeta.node_id ? ` 来源节点：${modelCatalogMeta.node_id}。` : ""}
         {activeCatalog?.source ? ` 来源：${activeCatalog.source}。` : ""}
@@ -1069,15 +1081,17 @@ export default function SettingsPage() {
           </select>
         </label></div>
       </section>
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>分组</h3><p className="muted">共 {groups.length} 个分组。允许的模型按引擎分开勾，同一个模型可以只给一个引擎放行；候选来自当期目录，模型从上游下架后会自动从这个分组移除。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>分组</h3><p className="muted">共 {groups.length} 个分组。允许的模型按引擎分开勾，同一个模型可以只给一个引擎放行；候选来自当期目录，模型从上游下架后会标成「已下架」，由你决定是否移除。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
         <div className="table-wrap"><table><thead><tr><th style={{ width: "22%" }}>分组</th><th>允许的模型</th><th style={{ width: "16%" }}>账号</th><th style={{ width: "16%" }}>操作</th></tr></thead><tbody>
           {groups.map((group) => <tr key={group.id}>
             <td><b>{group.name}</b>{group.id === defaultGroupId && <span className="badge strong" style={{ marginLeft: ".4rem" }}>默认</span>}{group.description && <p className="muted" style={{ margin: 0 }}>{group.description}</p>}</td>
             <td>{MODEL_ENGINES.map((engine) => {
               const ids = group.model_ids?.[engine] || [];
+              const candidateSet = new Set(engineCandidateIds(engine));
+              const missingLabel = engineMissingLabel(engine);
               return <div key={engine} style={{ marginBottom: ".3rem" }}>
                 <span className="badge">{MODEL_ENGINE_LABELS[engine]}</span>{" "}
-                {ids.length ? ids.map((id) => <span key={id} className="effort-chip">{modelLabel(engine, id)}</span>) : <span className="muted">空 · 该引擎无模型可用</span>}
+                {ids.length ? ids.map((id) => <span key={id} className="effort-chip">{modelLabel(engine, id)}{!candidateSet.has(id) && <span className="muted"> · {missingLabel}</span>}</span>) : <span className="muted">空 · 该引擎无模型可用</span>}
               </div>;
             })}</td>
             <td>{group.user_count ?? 0} 个 <button type="button" className="secondary sm" disabled={busy} onClick={() => openMembers(group)}>管理成员</button></td>
@@ -1155,7 +1169,7 @@ export default function SettingsPage() {
       <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}
 
-      <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><label className="checkbox-inline" style={{ marginTop: ".6rem" }}><input type="checkbox" checked={modelManual} onChange={(event) => setModelManual(event.target.checked)} /><span>手工添加（上游目录没报也用；不会被目录刷新自动移除）</span></label></form></Modal>
+      <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><label className="checkbox-inline" style={{ marginTop: ".6rem" }}><input type="checkbox" checked={modelManual} onChange={(event) => setModelManual(event.target.checked)} /><span>手工添加（上游目录没报也计入目录，因此也出现在分组勾选候选里）</span></label></form></Modal>
     <Modal open={groupOpen} title={editingGroupId ? `编辑分组 ${groupName}` : "新建模型分组"} onClose={resetGroupForm} footer={<><button type="button" className="secondary" onClick={resetGroupForm}>取消</button><button type="submit" form="model-group-form" disabled={busy || !groupName.trim()}>{busy ? "保存中..." : "保存"}</button></>}>
       <form id="model-group-form" onSubmit={saveGroup}>
         <div className="row"><label style={{ flex: 1 }}>分组名<input autoFocus value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label><label style={{ flex: 2 }}>说明<input value={groupDescription} onChange={(event) => setGroupDescription(event.target.value)} placeholder="可留空" /></label></div>
@@ -1163,9 +1177,12 @@ export default function SettingsPage() {
           const ids = groupModels[engine] || [];
           const candidates = engineCandidateIds(engine);
           const candidateSet = new Set(candidates);
-          // 绑过、但已不在当期目录里的 id：B 会在刷新时自动把这些绑定删掉，这里只
-          // 提示一下「这个模型下架了」，不再作为可勾选项（不给出保留它的入口）。
-          const removedBound = ids.filter((id) => !candidateSet.has(id));
+          // 绑过、但已不在当期目录里的 id。它们**不再是可勾选项的普通成员**，但仍然
+          // 列出来并且保持勾选：目录刷新不碰绑定，管理员在这里取消勾选才真的移出分组。
+          // 既不给自动删除，也不把它们藏起来让人看不见。
+          const boundWithoutCatalog = ids.filter((id) => !candidateSet.has(id));
+          const missingLabel = engineMissingLabel(engine);
+          const rows = [...candidates, ...boundWithoutCatalog].sort();
           const toggle = (id: string) => setGroupModels((current) => {
             const list = current[engine] || [];
             return { ...current, [engine]: list.includes(id) ? list.filter((item) => item !== id) : [...list, id] };
@@ -1173,11 +1190,15 @@ export default function SettingsPage() {
           return <div key={engine} style={{ marginTop: ".8rem" }}>
             <label style={{ display: "block" }}>{MODEL_ENGINE_LABELS[engine]} 能用的模型
               <div className="model-group-picker">
-                {candidates.map((id) => <label key={id} className="checkbox-inline picker-row"><input type="checkbox" checked={ids.includes(id)} onChange={() => toggle(id)} /><span><span>{modelLabel(engine, id)}</span>{modelLabel(engine, id) !== id && <span className="mono muted picker-sub">{id}</span>}</span></label>)}
-                {!candidates.length && <p className="muted">当期目录里还没有 {MODEL_ENGINE_LABELS[engine]} 模型。先在上面的「模型目录」页刷新目录。</p>}
+                {rows.map((id) => <label key={id} className="checkbox-inline picker-row"><input type="checkbox" checked={ids.includes(id)} onChange={() => toggle(id)} /><span><span>{modelLabel(engine, id)}</span>{modelLabel(engine, id) !== id && <span className="mono muted picker-sub">{id}</span>}{!candidateSet.has(id) && <span className="muted picker-sub">{missingLabel}</span>}</span></label>)}
+                {!rows.length && <p className="muted">当期目录里还没有 {MODEL_ENGINE_LABELS[engine]} 模型。先在上面的「模型目录」页刷新目录。</p>}
               </div>
             </label>
-            {removedBound.length > 0 && <p className="muted" style={{ margin: ".2rem 0 0" }}>下列模型已从上游下架，保存后不再属于该分组：{removedBound.join("、")}</p>}
+            {boundWithoutCatalog.length > 0 && <p className="muted" style={{ margin: ".2rem 0 0" }}>
+              {missingLabel === "已下架"
+                ? "标「已下架」的模型上游已不再提供，取消勾选即可从该分组移除；不取消就一直保留。"
+                : "标「目录不可用」的模型不在当前目录里，但当前目录没读到上游（见上方刷新失败原因），无法判断是否下架。修好上游后刷新目录再看。"}
+            </p>}
           </div>;
         })}
         <p className="muted">某个引擎一个模型都不勾 = 挂上这个分组的账号在那个引擎下没有模型可用；两个引擎各勾各的，互不影响。</p>
