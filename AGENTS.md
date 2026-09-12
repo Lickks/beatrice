@@ -45,7 +45,8 @@
 | 隔离、供给、env 注入、resume、审批、凭证 | [`docs/guides/隔离不变量.md`](docs/guides/隔离不变量.md)，16 条不变量破坏任一条按 P0 处理 |
 | 客户端 / 服务端发版 | [`docs/release/发版说明.md`](docs/release/发版说明.md)，打包前先写 [`CHANGELOG.md`](CHANGELOG.md) 并 commit |
 | 接入上游 Cindy 改动 | [`docs/guides/Cindy上游接入手册.md`](docs/guides/Cindy上游接入手册.md)，门禁在 `scripts/upstream_gate.py`，成规模的接入交给 `sync-intake` 子 agent |
-| 本地 lab 起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
+| 本地 lab 起停 / Server / 服务端测试 | [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)（本机只跑桌面客户端） |
+| 桌面客户端起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
 | 频道、数字员工（多人多 agent 协作） | [`CONTEXT.md`](CONTEXT.md)，**行为以 `.buzz-upstream/` 的 Buzz 为准**，偏离要记 ADR。回答任何这类设计问题前，先起 Explore 子 agent 去 `.buzz-upstream/` 查证，要**文件路径 + 行号 + 关键代码**，不接受泛泛描述；能照抄 Buzz 的直接照抄，只有我们和 Buzz 不一样的地方才值得拿去问用户 |
 
 ## 两条发版硬约束
@@ -160,7 +161,7 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 ```
 
 - 服务名是 `control-plane` / `execution-node-a` / `execution-node-b` / `mysql`；Admin Web 只在 CP 上
-- 只改 `server/**` 时 pip 层命中缓存，约 1–3 分钟；完整命令、健康检查、裸跑 Server 见[开发手册](docs/guides/开发手册-本地启动.md)
+- 只改 `server/**` 时 pip 层命中缓存，约 1–3 分钟；完整命令、健康检查、裸跑 Server 见[远程测试机手册](docs/guides/开发手册-远程测试机.md)
 - 验证：强刷 `http://10.0.9.227:8788/admin/`，确认静态资源 hash 变化
 - 纯桌面 UI 改动不必动 Docker
 - **远程测试机连不上 Docker Hub**：基础镜像已预拉并打好规范 tag；新增基础镜像要先从镜像加速器拉下来再 `docker tag`

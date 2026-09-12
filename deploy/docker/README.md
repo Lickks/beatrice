@@ -2,6 +2,8 @@
 
 本目录用于启动一个 Control Plane 和两个 Execution Node。正式上线见 [`../../docs/guides/部署手册-生产上线.md`](../../docs/guides/部署手册-生产上线.md)。
 
+> **这套 lab 跑在远程测试机上，不在本机。** 地址、登录、构建、数据见 [`开发手册-远程测试机.md`](../../docs/guides/开发手册-远程测试机.md)。
+
 ## 拓扑
 
 ```text
@@ -13,7 +15,9 @@ Control Plane：账号、节点、归属、Admin Web、客户端发版
 Execution Node：Claude、cc-mgr、终端、工作区、节点应急 API
 ```
 
-CP 和每个节点在同一 MySQL 实例中使用独立数据库。该目录是本机联调环境，不代表生产共享 MySQL 主机拓扑。Admin Web 只在 CP：`http://127.0.0.1:8788/admin/`。
+CP 和每个节点在同一 MySQL 实例中使用独立数据库。该目录是联调环境，不代表生产共享 MySQL 主机拓扑。Admin Web 只在 CP：`http://<AWB_LAB_HOST>:8788/admin/`。
+
+**节点地址由 `AWB_LAB_HOST` 决定**（`.env.lab`）。客户端直连节点（`/cc-mgr`、`/fs/watch`），这个值必须是**桌面能访问的地址**：本机 lab 用 `127.0.0.1`，远程测试机用那台机器地址。填错的表现是「能登录、一发消息就连不上」。
 
 ## 准备
 
@@ -23,6 +27,7 @@ cp deploy/docker/.env.lab.example deploy/docker/.env.lab
 
 配置至少包括：
 
+- `AWB_LAB_HOST`（桌面访问 lab 用的地址；见上）
 - CP `AWB_ADMIN_TOKEN` 和 Ed25519 签名密钥路径
 - 每个节点的 `AWB_NODE_ID`、`AWB_NODE_PUBLIC_URL` 和 `AWB_NODE_CREDENTIAL`
 - 节点只读的 CP 公钥
@@ -40,9 +45,11 @@ docker compose -f deploy/docker/docker-compose.yml \
 docker compose -f deploy/docker/docker-compose.yml ps
 ```
 
-## Docker Hub 不可达时重建
+## 网络受限环境（远程测试机）
 
-本机已有上一版 `awb-server:lab` 时，可从本地基础镜像重新复制当前代码和管理端产物，并从可访问的 pip 源补齐 Python 依赖：
+- **Docker Hub 不可达**：基础镜像从国内加速器拉再打规范 tag，见[远程测试机手册](../../docs/guides/开发手册-远程测试机.md)。
+- **GitHub release 很慢**：预下好 codex tarball 放 `deploy/docker/vendor/`，Dockerfile 命中就跳过下载（sha256 照校验）。
+- **`Dockerfile.offline` 需已有基础镜像**：本机已有上一版 `awb-server:lab` 时，可从本地基础镜像重新复制当前代码和管理端产物，并从可访问的 pip 源补齐 Python 依赖（首次不适用）：
 
 ```bash
 docker build -f deploy/docker/Dockerfile.offline --target control-plane \
@@ -60,9 +67,9 @@ docker compose -f deploy/docker/docker-compose.yml \
 ## 验证
 
 ```bash
-curl -fsS http://127.0.0.1:8788/health
-curl -fsS http://127.0.0.1:8789/health
-curl -fsS http://127.0.0.1:8790/health
+curl -fsS http://<AWB_LAB_HOST>:8788/health
+curl -fsS http://<AWB_LAB_HOST>:8789/health
+curl -fsS http://<AWB_LAB_HOST>:8790/health
 ```
 
 预期：
