@@ -7003,10 +7003,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "프로젝트별 그룹",
+        "project": "프로젝트별",
         "flat": "평면 목록",
-        "device": "기기별 그룹",
-        "dialogue": "대화 묶기"
+        "device": "기기별",
+        "dialogue": "대화별"
       },
       "deviceGroup": {
         "local": "이 기기",
@@ -7038,14 +7038,14 @@
         "priority": "확인이 필요한 항목 먼저, 다음 읽지 않음, 실행 중, 나머지는 시간순"
       },
       "filterStatusHeading": "상태",
-      "filterAgentHeading": "에이전트",
+      "filterAgentHeading": "Agent",
       "filterLastActivityHeading": "최근 활동",
       "filterGroupByHeading": "그룹",
       "filterSortByHeading": "정렬",
       "filterTaskSortHeading": "세션 정렬",
-      "filterProjectOrderHeading": "프로젝트 순서",
+      "filterProjectOrderHeading": "프로젝트 정렬",
       "filterProjectOrder": {
-        "activity": "세션 정렬 따르기",
+        "activity": "세션 따르기",
         "custom": "수동"
       },
       "filterProjectOrderTip": {
@@ -7309,7 +7309,22 @@
         "projects": "프로젝트",
         "dialogues": "대화"
       },
-      "railNavCount": "세션 {{count}}개"
+      "railNavCount": "세션 {{count}}개",
+      "groupSummary": {
+        "project": "프로젝트",
+        "dialogue": "대화"
+      },
+      "taskStatusHeading": "세션 상태",
+      "taskStatus": {
+        "active": "활성",
+        "archived": "보관됨",
+        "all": "전체"
+      },
+      "sortTaskBy": {
+        "priority": "우선순위순",
+        "activity": "최근 활동순",
+        "created": "생성 시간순"
+      }
     },
     "rename": {
       "aiRename": "AI로 이름 다시 짓기",

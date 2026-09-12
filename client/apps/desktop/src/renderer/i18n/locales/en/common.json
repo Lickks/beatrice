@@ -7054,10 +7054,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "Group by project",
+        "project": "By project",
         "flat": "Flat list",
-        "device": "Group by device",
-        "dialogue": "Group chats together"
+        "device": "By device",
+        "dialogue": "By chat"
       },
       "deviceGroup": {
         "local": "This device",
@@ -7094,9 +7094,9 @@
       "filterGroupByHeading": "Group by",
       "filterSortByHeading": "Sort by",
       "filterTaskSortHeading": "Session sort",
-      "filterProjectOrderHeading": "Project order",
+      "filterProjectOrderHeading": "Project sorting",
       "filterProjectOrder": {
-        "activity": "Follow Session Sorting",
+        "activity": "Follow sessions",
         "custom": "Manual"
       },
       "filterProjectOrderTip": {
@@ -7360,7 +7360,22 @@
         "projects": "Projects",
         "dialogues": "Chats"
       },
-      "railNavCount": "{{count}} sessions"
+      "railNavCount": "{{count}} sessions",
+      "groupSummary": {
+        "project": "Project",
+        "dialogue": "Chat"
+      },
+      "taskStatusHeading": "Session status",
+      "taskStatus": {
+        "active": "Active",
+        "archived": "Archived",
+        "all": "All"
+      },
+      "sortTaskBy": {
+        "priority": "By priority",
+        "activity": "By recent activity",
+        "created": "By creation time"
+      }
     },
     "rename": {
       "aiRename": "Rename with AI",

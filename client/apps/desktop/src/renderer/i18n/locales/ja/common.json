@@ -7003,10 +7003,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "プロジェクトでグループ化",
+        "project": "プロジェクト別",
         "flat": "フラット表示",
-        "device": "デバイスでグループ化",
-        "dialogue": "チャットをまとめる"
+        "device": "デバイス別",
+        "dialogue": "チャット別"
       },
       "deviceGroup": {
         "local": "このデバイス",
@@ -7038,14 +7038,14 @@
         "priority": "要対応を最上位に、次に未読、実行中、残りは時間順"
       },
       "filterStatusHeading": "ステータス",
-      "filterAgentHeading": "エージェント",
+      "filterAgentHeading": "Agent",
       "filterLastActivityHeading": "最終アクティビティ",
       "filterGroupByHeading": "グループ",
       "filterSortByHeading": "並び替え",
       "filterTaskSortHeading": "セッション順",
-      "filterProjectOrderHeading": "プロジェクト順",
+      "filterProjectOrderHeading": "プロジェクトの並び順",
       "filterProjectOrder": {
-        "activity": "セッションの並び順に従う",
+        "activity": "セッションに従う",
         "custom": "手動"
       },
       "filterProjectOrderTip": {
@@ -7309,7 +7309,22 @@
         "projects": "プロジェクト",
         "dialogues": "チャット"
       },
-      "railNavCount": "{{count}} 件のセッション"
+      "railNavCount": "{{count}} 件のセッション",
+      "groupSummary": {
+        "project": "プロジェクト",
+        "dialogue": "チャット"
+      },
+      "taskStatusHeading": "セッションの状態",
+      "taskStatus": {
+        "active": "アクティブ",
+        "archived": "アーカイブ済み",
+        "all": "すべて"
+      },
+      "sortTaskBy": {
+        "priority": "優先度順",
+        "activity": "最近のアクティビティ順",
+        "created": "作成日時順"
+      }
     },
     "rename": {
       "aiRename": "AIで名前を再生成",

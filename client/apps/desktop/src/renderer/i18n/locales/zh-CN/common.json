@@ -7043,10 +7043,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "按项目分组",
+        "project": "按项目",
         "flat": "平铺",
-        "device": "按设备分组",
-        "dialogue": "对话归为一组"
+        "device": "按设备",
+        "dialogue": "按对话"
       },
       "deviceGroup": {
         "local": "本机",
@@ -7083,9 +7083,9 @@
       "filterGroupByHeading": "分组",
       "filterSortByHeading": "排序",
       "filterTaskSortHeading": "任务排序",
-      "filterProjectOrderHeading": "项目顺序",
+      "filterProjectOrderHeading": "项目排序",
       "filterProjectOrder": {
-        "activity": "跟随任务排序",
+        "activity": "跟随任务",
         "custom": "手动"
       },
       "filterProjectOrderTip": {
@@ -7349,7 +7349,22 @@
         "projects": "项目",
         "dialogues": "对话"
       },
-      "railNavCount": "{{count}} 个任务"
+      "railNavCount": "{{count}} 个任务",
+      "groupSummary": {
+        "project": "项目",
+        "dialogue": "对话"
+      },
+      "taskStatusHeading": "任务状态",
+      "taskStatus": {
+        "active": "活跃",
+        "archived": "已归档",
+        "all": "全部"
+      },
+      "sortTaskBy": {
+        "priority": "按优先级",
+        "activity": "按最近活动",
+        "created": "按创建时间"
+      }
     },
     "rename": {
       "aiRename": "用 AI 重新命名",
