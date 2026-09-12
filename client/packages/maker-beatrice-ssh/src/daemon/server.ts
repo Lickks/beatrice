@@ -192,16 +192,20 @@ export class Daemon {
 
       case 'probe': {
         // A probe validates credentials for a host that may not be saved yet,
-        // so it takes the secret inline and does not touch the pool.
-        await execOnRemote({
+        // so it takes the secret inline and does not touch the pool. `echo
+        // "$SHELL"` rides the same round trip as the old bare `true` — same
+        // cost, but the Server can now persist the answer onto this host's
+        // record (HostEntry.loginShell) so CommandShell skips its own probe
+        // later (see command-shell.ts).
+        const result = await execOnRemote({
           host: hostFromArgs(args),
           home: args.home ? path.resolve(String(args.home)) : this.opts.home,
           secret: String(args.secret || ''),
-          command: 'true',
+          command: 'echo "$SHELL"',
           connectTimeoutMs: 12_000,
           label: 'probe',
         });
-        return { ok: true };
+        return { ok: true, loginShell: result.stdout.trim() || undefined };
       }
 
       case 'exec': {

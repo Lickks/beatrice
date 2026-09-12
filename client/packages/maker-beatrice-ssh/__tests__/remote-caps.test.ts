@@ -28,9 +28,6 @@ const MARKER = /__beatrice_[a-z0-9]+__/;
 /**
  * Same framing contract as command-shell.test.ts's fake: answer each write
  * with scripted output followed by the markers a real shell would print.
- * `pool.run` goes through `client.shell()`, not `client.exec()`, so this is
- * the fake `getRemoteCaps` needs — a plain exec-channel mock would never see
- * the probe command at all.
  */
 class FakeShellStream extends EventEmitter {
   readonly stderr = new EventEmitter();
@@ -55,11 +52,31 @@ class FakeShellStream extends EventEmitter {
   }
 }
 
-/** ssh2 Client stand-in whose `shell()` hands back one scripted stream. */
+/**
+ * `open()` execs `echo "$SHELL"` first to pick the login command (see
+ * command-shell.ts's `resolveLoginCommand`) before it execs the real
+ * persistent shell — answer that probe out of band so it never lands in
+ * `stream.writes`, which every assertion here counts against the real shell.
+ */
+function fakeShellProbe(): EventEmitter & { stderr: EventEmitter } {
+  const probe = new EventEmitter() as EventEmitter & { stderr: EventEmitter };
+  probe.stderr = new EventEmitter();
+  queueMicrotask(() => {
+    probe.emit('data', Buffer.from('/bin/bash\n'));
+    probe.emit('close');
+  });
+  return probe;
+}
+
+/** ssh2 Client stand-in whose `exec()` hands back one scripted stream. */
 function makeFakeClient(stream: FakeShellStream) {
   const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
   client.end = () => client.emit('close');
-  client.shell = (_pty: unknown, cb: (err: Error | null, s: unknown) => void) => cb(null, stream);
+  client.exec = (
+    command: string,
+    _opts: unknown,
+    cb: (err: Error | null, s: unknown) => void,
+  ) => cb(null, command === 'echo "$SHELL"' ? fakeShellProbe() : stream);
   return client as unknown as Client;
 }
 
@@ -107,7 +124,7 @@ describe('getRemoteCaps', () => {
   it('rejects with a clear SshDiagError when the probe channel itself fails, never defaulting to a dialect', async () => {
     const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
     client.end = () => client.emit('close');
-    client.shell = (_pty: unknown, cb: (err: Error) => void) =>
+    client.exec = (_command: string, _opts: unknown, cb: (err: Error) => void) =>
       cb(new Error('(SSH) Channel open failure: administratively prohibited'));
     const pool = new SshPool({ home: '/home/op', connect: async () => client as unknown as Client });
 

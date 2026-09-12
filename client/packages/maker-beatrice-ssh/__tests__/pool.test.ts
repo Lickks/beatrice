@@ -30,15 +30,30 @@ class HangingStream extends EventEmitter {
   }
 }
 
+/** `open()` execs this to pick the login command before execing the real persistent shell. */
+const SHELL_PROBE_COMMAND = 'echo "$SHELL"';
+
+/** Instant stand-in for the shell-family probe: reports a plain bash account. */
+class ProbeStream extends EventEmitter {
+  readonly stderr = new EventEmitter();
+  constructor() {
+    super();
+    queueMicrotask(() => {
+      this.emit('data', Buffer.from('/bin/bash\n'));
+      this.emit('close');
+    });
+  }
+}
+
 /** Minimal stand-in for an ssh2 Client: emits events, records `end()`. */
 class FakeClient extends EventEmitter {
   ended = false;
   execCalls = 0;
   shellCalls = 0;
   lastStream: HangingStream | null = null;
-  /** Set to hand `exec` a channel; default is a command that never returns. */
+  /** Set to hand a one-off `exec` (e.g. `pool.exec`) a channel; default hangs. */
   onExec: ((command: string) => HangingStream | Error) | null = null;
-  /** Set to hand `shell` a channel or fail the open; default: hangs. */
+  /** Set to hand the persistent shell's own open (`command-shell.ts`) a channel or fail it; default: hangs. */
   onShell: (() => HangingStream | Error) | null = null;
   end(): void {
     this.ended = true;
@@ -49,6 +64,23 @@ class FakeClient extends EventEmitter {
     _opts: unknown,
     cb: (err: Error | null, stream?: unknown) => void,
   ): void {
+    if (command === SHELL_PROBE_COMMAND) {
+      cb(null, new ProbeStream());
+      return;
+    }
+    // command-shell.ts execs `bash --login` (for this probe result) to open
+    // the persistent shell it reuses across `pool.run` calls; anything else
+    // is a one-off `pool.exec`/`pool.execStream` command.
+    if (command === 'bash --login') {
+      this.shellCalls += 1;
+      const result = this.onShell ? this.onShell() : new HangingStream();
+      if (result instanceof Error) {
+        cb(result);
+        return;
+      }
+      cb(null, result);
+      return;
+    }
     this.execCalls += 1;
     const result = this.onExec ? this.onExec(command) : new HangingStream();
     if (result instanceof Error) {
@@ -56,15 +88,6 @@ class FakeClient extends EventEmitter {
       return;
     }
     this.lastStream = result;
-    cb(null, result);
-  }
-  shell(_pty: unknown, cb: (err: Error | null, stream?: unknown) => void): void {
-    this.shellCalls += 1;
-    const result = this.onShell ? this.onShell() : new HangingStream();
-    if (result instanceof Error) {
-      cb(result);
-      return;
-    }
     cb(null, result);
   }
 }

@@ -58,17 +58,53 @@ class FakeShellStream extends EventEmitter {
 }
 
 /**
- * Each `shell()` hands back the next queued channel, so a reopen after the
+ * `open()` execs `echo "$SHELL"` first to decide which login command to
+ * start the real shell with (see `resolveLoginCommand`). Answering it here
+ * with a plain bash path keeps every existing test on the bash branch,
+ * exactly like before that probe existed.
+ */
+function fakeShellProbe(shellPath = '/bin/bash'): EventEmitter & { stderr: EventEmitter } {
+  const probe = new EventEmitter() as EventEmitter & { stderr: EventEmitter };
+  probe.stderr = new EventEmitter();
+  queueMicrotask(() => {
+    probe.emit('data', Buffer.from(`${shellPath}\n`));
+    probe.emit('close');
+  });
+  return probe;
+}
+
+/**
+ * Each `exec()` hands back the next queued channel, so a reopen after the
  * shell dies gets a fresh one — reusing a channel would stack event handlers
- * and duplicate every chunk, which a real connection never does.
+ * and duplicate every chunk, which a real connection never does. The
+ * `echo "$SHELL"` probe is answered out of band, not from this queue.
  */
 function shellFor(...streams: FakeShellStream[]): CommandShell {
+  return shellForShell('/bin/bash', streams).shell;
+}
+
+/** Like `shellFor`, but lets a test control what `echo "$SHELL"` reports and inspect which login command got exec'd. */
+function shellForShell(
+  shellPath: string,
+  streams: FakeShellStream[],
+): { shell: CommandShell; loginCommands: string[] } {
   const queue = [...streams];
+  const loginCommands: string[] = [];
   const client = {
-    shell: (_window: unknown, cb: (err: Error | null, s: unknown) => void) =>
-      cb(null, queue.shift() ?? new FakeShellStream()),
+    exec: (
+      command: string,
+      _opts: unknown,
+      cb: (err: Error | null, s: unknown) => void,
+    ) => {
+      if (command === 'echo "$SHELL"') {
+        cb(null, fakeShellProbe(shellPath));
+        return;
+      }
+      loginCommands.push(command);
+      cb(null, queue.shift() ?? new FakeShellStream());
+    },
   };
-  return new CommandShell(client as unknown as Client);
+  return { shell: new CommandShell(client as unknown as Client), loginCommands };
 }
 
 describe('CommandShell', () => {
@@ -177,6 +213,62 @@ describe('CommandShell', () => {
     const res = await shell.run('echo hi');
     expect(res.exitCode).toBe(0);
     expect(shell.brokenOpen).toBe(false);
+    shell.close();
+  });
+
+  it('sources the account login files itself before handing off to bash, for a tcsh account', async () => {
+    const stream = new FakeShellStream();
+    const { shell, loginCommands } = shellForShell('/bin/tcsh', [stream]);
+
+    const res = await shell.run('echo hi');
+
+    expect(res.exitCode).toBe(0);
+    expect(loginCommands).toHaveLength(1);
+    // tcsh can't combine `-l` (source login files) with `-c` (run one command,
+    // non-interactively) — `-l` alone goes interactive, and interactive tcsh
+    // with no pty hangs. So this sources them itself instead of asking tcsh to.
+    expect(loginCommands[0]).toMatch(/^tcsh -f -c '/);
+    expect(loginCommands[0]).toContain('source /etc/csh.login');
+    expect(loginCommands[0]).toContain('exec bash --login');
+    shell.close();
+  });
+
+  it('keeps using bash --login directly for a bash account', async () => {
+    const stream = new FakeShellStream();
+    const { shell, loginCommands } = shellForShell('/bin/bash', [stream]);
+
+    await shell.run('echo hi');
+
+    expect(loginCommands).toEqual(['bash --login']);
+    shell.close();
+  });
+
+  it('only probes the shell once per connection, even across reopens', async () => {
+    const dying = new FakeShellStream();
+    dying.script = [{ rc: 0 }, { kill: true }];
+    const reopened = new FakeShellStream();
+    let probes = 0;
+    const queue = [dying, reopened];
+    const client = {
+      exec: (
+        command: string,
+        _opts: unknown,
+        cb: (err: Error | null, s: unknown) => void,
+      ) => {
+        if (command === 'echo "$SHELL"') {
+          probes += 1;
+          cb(null, fakeShellProbe('/bin/bash'));
+          return;
+        }
+        cb(null, queue.shift() ?? new FakeShellStream());
+      },
+    };
+    const shell = new CommandShell(client as unknown as Client);
+
+    await expect(shell.run('exit 3')).rejects.toThrow(/remote shell exited/);
+    await shell.run('echo alive');
+
+    expect(probes).toBe(1);
     shell.close();
   });
 });

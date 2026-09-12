@@ -27,6 +27,16 @@ export interface HostEntry {
   user: string;
   /** Auth method. */
   auth: SshAuth;
+  /**
+   * `$SHELL` as the account reported it, captured once during "test
+   * connection" (daemon/server.ts's `probe` op) and persisted by the Server.
+   * Lets CommandShell skip its own runtime probe when opening the persistent
+   * shell. Optional — missing on hosts added before this existed — and
+   * disposable: CommandShell drops it for the rest of that connection if it
+   * ever turns out wrong (the account's shell changed since the last test),
+   * falling back to a live probe. Re-running "test connection" refreshes it.
+   */
+  loginShell?: string;
 }
 
 export function sshBaseDir(home?: string): string {
