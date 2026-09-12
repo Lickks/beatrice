@@ -1961,3 +1961,55 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
     expect(handle.isTurnRunning?.()).toBe(false);
   });
 });
+
+describe('remote rewind rebuild asks for a genuinely fresh query', () => {
+  it('passes forceFreshQuery on the rewind rebuild and never on the initial build', async () => {
+    // AWB 编辑重发必现中断的根因回归: 重建路径必须让宿主拿全新 daemon query。
+    // 宿主(factory)默认按 alive 走 attach —— 会丢 resumeSessionAt/forkSession,
+    // 且旧 query 随后退出把流切断([REMOTE_DAEMON_CLOSED])。
+    const configDir = await makeTempDir();
+    process.env.CLAUDE_CONFIG_DIR = configDir;
+    process.env.XDT_CC_SSE_IDLE_TIMEOUT_MS = '0';
+    const workingDir = await makeTempDir();
+
+    const streams = [createControlledStream(), createControlledStream()];
+    const queries = streams.map((stream) => ({
+      ...createFakeQuery(stream),
+      send: vi.fn(async () => {}),
+    }));
+    const factoryOpts: Array<Record<string, unknown>> = [];
+    const remoteCcQueryFactory = vi.fn(async (options: Record<string, unknown>) => {
+      factoryOpts.push(options);
+      return queries[factoryOpts.length - 1] as never;
+    });
+
+    const agent = new ClaudeCodeAgent({
+      ...createDeps({ remoteEndpoint: 'https://gateway.example' }),
+      remoteCcQueryFactory,
+      capabilityAdditions: { availableModels: TEST_MODELS },
+    });
+    const handle = await agent.startSession({
+      sessionId: 'session-remote-rewind',
+      remoteHostId: 'awb',
+      model: 'claude-opus-4-6',
+      workingDir,
+      permissionMode: 'acceptEdits',
+    });
+
+    expect(remoteCcQueryFactory).toHaveBeenCalledTimes(1);
+    expect(factoryOpts[0]).not.toHaveProperty('forceFreshQuery');
+
+    await handle.commitRewindFiles?.('user-uuid-1', 'assistant-uuid-1');
+    await handle.send({ type: 'user', content: 'edited and resent' });
+
+    expect(remoteCcQueryFactory).toHaveBeenCalledTimes(2);
+    expect(factoryOpts[1]).toHaveProperty('forceFreshQuery', true);
+    // 三件套本身也要还在(startParams 里 resumeSessionAt / forkSession)。
+    const rebuild = factoryOpts[1].startParams as Record<string, unknown>;
+    expect(rebuild).toHaveProperty('resumeSessionAt', 'assistant-uuid-1');
+
+    await handle.close();
+    streams[1].end();
+  });
+});
+
