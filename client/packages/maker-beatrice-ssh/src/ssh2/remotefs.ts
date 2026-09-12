@@ -142,7 +142,7 @@ export function joinRemoteHome(home: string, path: string): string {
 
 async function resolveRemotePath(pool: SshPool, host: HostEntry, path: string): Promise<string> {
   if (!needsRemoteHome(path)) return requireAbsolute(path);
-  const run = await pool.exec(host, 'printf %s "$HOME"');
+  const run = await pool.runInternal(host, 'printf %s "$HOME"');
   const home = String(run.stdout ?? '').trim();
   if (!home.startsWith('/') || home.includes('\n') || home.includes('\0')) {
     throw new SshDiagError('INTERNAL', 'could not resolve remote home');
@@ -330,7 +330,7 @@ export async function tree(
   const cap = Math.min(Math.max(1, opts.cap ?? TREE_MAX_ITEMS), TREE_MAX_ITEMS);
   const maxDepth = Math.min(Math.max(1, opts.maxDepth ?? TREE_MAX_DEPTH), TREE_MAX_DEPTH);
 
-  const run = await pool.exec(host, buildTreeCommand(dir, maxDepth, cap, opts.glob), {
+  const run = await pool.runInternal(host, buildTreeCommand(dir, maxDepth, cap, opts.glob), {
     maxOutputBytes: 4 * 1024 * 1024,
     timeoutMs: opts.timeoutMs ?? TREE_TIMEOUT_MS,
     signal: opts.signal,
@@ -479,7 +479,7 @@ elif st=$(${statCmd}) && [ -n "$st" ]; then
 else
   printf 'NOSTAT\\n'
 fi`;
-  const run = await pool.run(host, script);
+  const run = await pool.runInternal(host, script);
   if (run.truncated) {
     // command-shell.ts's own 512KB stdout cap fired despite our sizing — the
     // base64 payload may be mid-stream-cut. Decoding a partial base64 blob
@@ -799,7 +799,7 @@ async function writeFileViaShell(
 
   const attempt = (): Promise<WriteFileBody | 'RETRY'> =>
     pool
-      .run(host, buildWriteScript(target, byteLength, caps, opts), { input: content })
+      .runInternal(host, buildWriteScript(target, byteLength, caps, opts), { input: content })
       .then((run) => parseWriteResponse(run.stdout, target, byteLength));
 
   let result = await attempt();
@@ -862,7 +862,7 @@ export async function mkdirp(
   path: string,
 ): Promise<{ path: string }> {
   const dir = requireAbsolute(path);
-  const run = await pool.exec(host, `mkdir -p -- ${shellQuote(dir)}`);
+  const run = await pool.runInternal(host, `mkdir -p -- ${shellQuote(dir)}`);
   if (run.exitCode !== 0) {
     throw new SshDiagError(
       'INTERNAL',
@@ -1011,7 +1011,7 @@ async function grepViaShell(
     `else echo GREP; grep -rnI ${excludes} ${shared} ${modeFlag} ${grepGlob} ` +
     `-e ${quoted} .${dropZeroCounts} | head -n ${max}; fi`;
 
-  const run = await pool.exec(host, command, {
+  const run = await pool.runInternal(host, command, {
     maxOutputBytes: 1024 * 1024,
     timeoutMs: opts.timeoutMs ?? GREP_TIMEOUT_MS,
     signal: opts.signal,

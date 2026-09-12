@@ -40,7 +40,7 @@ const PROBE_CMD =
 const cache = new WeakMap<SshPool, Map<string, Promise<RemoteCaps>>>();
 
 async function probe(pool: SshPool, host: HostEntry): Promise<RemoteCaps> {
-  const run = await pool.run(host, PROBE_CMD);
+  const run = await pool.runInternal(host, PROBE_CMD);
   const firstLine = (run.stdout.split('\n')[0] ?? '').trim();
   if (firstLine.startsWith('GNU')) return { statDialect: 'gnu' };
   if (firstLine.startsWith('BSD')) return { statDialect: 'bsd' };

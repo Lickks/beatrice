@@ -47,6 +47,18 @@ interface PoolEntry {
   sftpPending: Promise<SFTPWrapper> | null;
   /** Long-lived shell for `run`, opened on first use. */
   shell: CommandShell | null;
+  /**
+   * Second long-lived shell, for internal commands (`runInternal`).
+   *
+   * Kept separate from `shell` on purpose: `shell` belongs to the user's
+   * `ssh_exec` and must keep its `cd`/`export` state, so a slow internal walk
+   * must never queue behind — or bleed into — it. This one is stateless: every
+   * command arrives already wrapped in `sh -c` (see `withPosixShell`), so the
+   * script's own `cd` / `exit` stay inside that subshell.
+   */
+  internalShell: CommandShell | null;
+  /** Set synchronously while an internal command occupies `internalShell`. */
+  internalBusy: boolean;
   /** Live exec-stream channels (file-service daemon). Evict kills them. */
   execStreams: Set<ExecStreamHandle>;
   /** Operations currently running on this connection. */
@@ -155,6 +167,8 @@ export class SshPool {
     this.entries.delete(key);
     entry.shell?.close();
     entry.shell = null;
+    entry.internalShell?.close();
+    entry.internalShell = null;
     for (const handle of entry.execStreams) {
       try {
         handle.kill();
@@ -184,6 +198,8 @@ export class SshPool {
       sftp: null,
       sftpPending: null,
       shell: null,
+      internalShell: null,
+      internalBusy: false,
       execStreams: new Set(),
       inFlight: 0,
       lastUsed: this.opts.now(),
@@ -195,6 +211,8 @@ export class SshPool {
       entry.sftpPending = null;
       entry.shell?.close();
       entry.shell = null;
+      entry.internalShell?.close();
+      entry.internalShell = null;
       if (this.entries.get(host.id) === entry) this.entries.delete(host.id);
     };
     client.on('close', drop);
@@ -342,6 +360,89 @@ export class SshPool {
       ),
     );
     return mine;
+  }
+
+  /**
+   * Run an internal command (a tool's own script: tree, grep, mkdir, read …)
+   * on this host's internal shell, so a repeated small command costs a write
+   * (~14ms) instead of a fresh exec channel (~128ms, mostly session setup).
+   *
+   * Two rules make sharing one shell across callers safe:
+   *
+   * - The command is always wrapped with `withPosixShell` first. That gives it
+   *   a real `sh` (a tcsh account would otherwise reparse the script) AND a
+   *   subshell to absorb its own `cd` / `exit 66` — so no internal command can
+   *   leave state behind for the next one. This shell is therefore stateless,
+   *   unlike `run`'s user shell.
+   * - Only one command runs at a time. An agent fires tool calls concurrently,
+   *   so when the shell is already busy the command falls back to a dedicated
+   *   exec channel: it runs in parallel instead of queueing behind a slow walk,
+   *   and the worst case is exactly the old per-call cost, never worse.
+   *
+   * `signal` (the desktop's `fs_tree` / `fs_grep` abort) tears the internal
+   * shell down the same way a timeout does — cheap, since the next call opens a
+   * fresh one. It canNOT be honored by the fallback channel, which is already
+   * cancellable on its own.
+   */
+  async runInternal(
+    host: HostEntry,
+    command: string,
+    opts: {
+      /**
+       * Text piped to the command's stdin. Deliberately `string` only: the
+       * shell path feeds it through a heredoc, so binary input has no place
+       * here — use `exec` (which takes a Buffer) or SFTP for that.
+       */
+      input?: string;
+      maxOutputBytes?: number;
+      timeoutMs?: number;
+      secret?: string;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<SshExecResult> {
+    if (opts.signal?.aborted) {
+      throw new SshDiagError('EXEC_TIMEOUT', 'command aborted (client disconnected)');
+    }
+    const entry = await this.acquire(host, opts.secret);
+    // Synchronous check-and-set: no `await` may sit between the test and the
+    // flag, or two concurrent callers both see "idle" and one hits the shell's
+    // own "busy" guard. (CommandShell sets its `pending` only after `await
+    // open()`, so its `busy` getter cannot be used for this.)
+    if (entry.internalBusy || entry.dead) {
+      return this.exec(host, command, {
+        input: opts.input,
+        maxOutputBytes: opts.maxOutputBytes,
+        timeoutMs: opts.timeoutMs,
+        secret: opts.secret,
+        signal: opts.signal,
+      });
+    }
+    entry.internalBusy = true;
+    entry.inFlight += 1;
+    try {
+      if (!entry.internalShell) {
+        entry.internalShell = new CommandShell(entry.client, host.loginShell);
+      }
+      const shell = entry.internalShell;
+      try {
+        return await shell.run(withPosixShell(command), {
+          input: opts.input,
+          timeoutMs: opts.timeoutMs,
+          maxOutputBytes: opts.maxOutputBytes,
+          signal: opts.signal,
+        });
+      } catch (err) {
+        // A shell that cannot even open means the connection is spent; replace
+        // it. A command that merely aborted/timed out leaves the shell healthy
+        // in fact but already dropped, so the next call reopens it.
+        if (shell.brokenOpen) this.evict(host.id, entry);
+        throw err;
+      }
+    } finally {
+      entry.internalBusy = false;
+      entry.inFlight -= 1;
+      entry.lastUsed = this.opts.now();
+    }
   }
 
   /**
