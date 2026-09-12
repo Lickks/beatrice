@@ -45,7 +45,8 @@
 | 隔离、供给、env 注入、resume、审批、凭证 | [`docs/guides/隔离不变量.md`](docs/guides/隔离不变量.md)，16 条不变量破坏任一条按 P0 处理 |
 | 客户端 / 服务端发版 | [`docs/release/发版说明.md`](docs/release/发版说明.md)，打包前先写 [`CHANGELOG.md`](CHANGELOG.md) 并 commit |
 | 接入上游 Cindy 改动 | [`docs/guides/Cindy上游接入手册.md`](docs/guides/Cindy上游接入手册.md)，门禁在 `scripts/upstream_gate.py`，成规模的接入交给 `sync-intake` 子 agent |
-| 本地 lab 起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
+| 本地 lab 起停 / Server / 服务端测试 | [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)（本机只跑桌面客户端） |
+| 桌面客户端起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
 | 频道、数字员工（多人多 agent 协作） | [`CONTEXT.md`](CONTEXT.md)，**行为以 `.buzz-upstream/` 的 Buzz 为准**，偏离要记 ADR。回答任何这类设计问题前，先起 Explore 子 agent 去 `.buzz-upstream/` 查证，要**文件路径 + 行号 + 关键代码**，不接受泛泛描述；能照抄 Buzz 的直接照抄，只有我们和 Buzz 不一样的地方才值得拿去问用户 |
 
 ## 两条发版硬约束
@@ -72,18 +73,20 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
 - **收尾**：相关单测 + 改动涉及的每个 package 的 `pnpm --filter <包名> run --if-present typecheck` 通过 → merge 回 `Beatrice` → `git worktree remove`
 - **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d task/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝
 - **worktree 不共享 `node_modules`**：client 是 monorepo（`.npmrc` hoisted），新 worktree 首次要 `pnpm install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
-- **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启 + 那套 lab
+- **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启客户端 + 远程那套 lab
 - **并行 dev 同向**：每个实例一个 worktree + `--isolated=<名字>` 命名沙箱（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)「并行多开 dev」）。内存有限，别同时开太多
 - 上游只读 worktree（`.cindy-upstream/*`）不属这条规则，照旧只读
 
-## 在哪跑：Beatrice 的本机环境
+## 在哪跑：桌面在本机，Server / lab 在远程测试机
 
 远程 / 本机的分工、内存约束、`git stash` 禁令见全局约定，这里只记 Beatrice 特有的。
 
-- 本机仓库路径 `D:\Document\项目管理系统\beatrice`；桌面客户端和 lab 的四个 Docker 容器都在本机——CP `8788`、执行节点 `8789`/`8790`、MySQL `3306`
-- 远程只能验单文件/单包 typecheck、Python 单测、纯逻辑推演。**其余一律 push + 本机拉取后验**：桌面 UI、渲染进程、打包产物、Windows 路径/进程，Server 行为和 admin-ui 也一样——lab 在本机，不在远程
+- 本机仓库路径 `D:\Document\项目管理系统\beatrice`；**桌面客户端（Electron，Windows 应用）在本机跑**
+- **Docker / lab / 服务端一律在远程测试机跑，不在本机起**。本机内存不够扛不住四个容器。远程测试机的地址、登录方式、已装环境、已知卡点见 [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)
+- `deploy/docker/docker-compose.yml` 里的节点地址由 `AWB_LAB_HOST` 参数化：本机 lab 用默认 `127.0.0.1`，远程 lab 在 `.env.lab` 里设成测试机地址（如 `10.0.9.227`）。**客户端直连节点**（cc-mgr / `fs/watch`），这个值填错就是「能登录、一发消息就连不上」
+- 远程测试机只能验 Server 侧：Server 行为、admin-ui、Python 单测。**桌面 UI、渲染进程、Windows 路径 / 进程、打包产物必须在本机验**——客户端是 Windows 应用，远程无显示器
 
-**禁止在 Server 上起 Electron。** 不要在远程工作区跑 `pnpm --filter desktop run dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令。客户端是 Windows 应用，远程是无显示器的 Linux：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存并留下垃圾。
+**禁止在远程测试机上起 Electron。** 不要跑 `pnpm --filter desktop run dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存。
 
 `pnpm --filter desktop typecheck` 单跑实测峰值 5.5 GB、堆上限 8 GB，非必要不跑 desktop 全包。全量单测（`pnpm test:unit`、`test-workspaces.mjs` 全包）一轮十分钟起，还会把该看的失败埋进既有失败里；跨 package、动构建 / schema / 协议，或发版打包前才跑全量。细则见 `client/docs/dev-rules/development-workflow.md`。
 
@@ -133,7 +136,7 @@ pnpm --filter desktop run dev
 
 用 env 不用 `--isolated` / `--passive` 参数：参数要穿过 `dev-local-env.mjs` → forge → app 三层才到得了，env 由 `main/index.ts` 直接读。`AWB_CONTROL_PLANE_URL` 构建期必填，但只是兜底默认值——真实优先级是 **userData 里存的登录 profile > env**（`main/awb/store.ts` 的 `resolveAwbControlPlaneUrl`），所以隔离目录是这条命令成立的前提。
 
-- 起 dev 前先确认本机 lab 通：`curl http://127.0.0.1:8788/health`
+- 起 dev 前先确认远程 lab 通：`curl http://10.0.9.227:8788/health`（地址随 `AWB_LAB_HOST`）
 - 要复现只在生产链路才出现的现象（订阅出字节奏、真实计费、生产数据形态）时，允许在登录页把地址改成生产，但必须用专用测试账号 `devtest`（凭据见开发手册 2.1，**不要用日常账号**）、**只开新会话**、不碰用户正在用的会话
 - 同一账号同时登发行版和开发版不会互踢：隔离实例派生独立 deviceId，refresh token 按 `(用户, 设备)` 分存
 
@@ -150,16 +153,18 @@ pnpm --filter desktop run dev
 
 下列控制台报错都是同一类 Vite 旧缓存，按上面清缓存重跑，不要半热更硬撑：`Failed to fetch dynamically imported module: .../App.tsx`、`chunk-*.js` 404（控制台会把 `chunk-LGZAREDU` 截成 `EDU.js`）、`The file does not exist at ".../node_modules/.vite/deps/chunk-*.js"`、`Cannot find module './chatTransport-xxxx.js'`。
 
-**Server / admin-ui**——改了 `server/{shared,control-plane,execution-node}/**`，或改了 `server/control-plane/frontend/` 源码。Server 代码是**打进镜像**的，所以必须重新构建，`restart` 不生效：
+**Server / admin-ui**——改了 `server/{shared,control-plane,execution-node}/**`，或改了 `server/control-plane/frontend/` 源码。Server 代码是**打进镜像**的，所以必须重新构建，`restart` 不生效。**在远程测试机上构建，不在本机**（步骤、同步方式、注意事项见 [`开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)）：
 
 ```bash
-docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
+# 在远程测试机上（源码目录见开发手册）
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d control-plane execution-node-a
 ```
 
 - 服务名是 `control-plane` / `execution-node-a` / `execution-node-b` / `mysql`；Admin Web 只在 CP 上
-- 只改 `server/**` 时 pip 层命中缓存，约 1–3 分钟；完整命令、健康检查、裸跑 Server 见[开发手册](docs/guides/开发手册-本地启动.md)
-- 验证：强刷 `http://127.0.0.1:8788/admin/`，确认静态资源 hash 变化
+- 只改 `server/**` 时 pip 层命中缓存，约 1–3 分钟；完整命令、健康检查、裸跑 Server 见[远程测试机手册](docs/guides/开发手册-远程测试机.md)
+- 验证：强刷 `http://10.0.9.227:8788/admin/`，确认静态资源 hash 变化
 - 纯桌面 UI 改动不必动 Docker
+- **远程测试机连不上 Docker Hub**：基础镜像已预拉并打好规范 tag；新增基础镜像要先从镜像加速器拉下来再 `docker tag`
 
 ## Linux 文件权限（强制）
 

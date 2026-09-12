@@ -1,8 +1,13 @@
 # Multi-node development topology
 #
-#   Control Plane: http://127.0.0.1:8788/admin/
-#   Execution A:   http://127.0.0.1:8789
-#   Execution B:   http://127.0.0.1:8790
+#   Control Plane: http://<AWB_LAB_HOST>:8788/admin/
+#   Execution A:   http://<AWB_LAB_HOST>:8789
+#   Execution B:   http://<AWB_LAB_HOST>:8790
+#
+# AWB_LAB_HOST 是「桌面客户端访问这套 lab 用的地址」,不是容器内部地址。
+# 本机 lab 用默认 127.0.0.1;lab 跑在远程测试机上时,在 .env.lab 里设成那台机器的
+# 可达地址(例如 10.0.9.227),否则 CP 下发给客户端的节点 public_url 会指向
+# 127.0.0.1 —— 客户端直连节点(cc-mgr / fs/watch),那样必然连不上。
 #
 # Node credentials are development bootstrap values. Register the same values in
 # the Control Plane before starting nodes.
@@ -62,11 +67,11 @@ services:
       AWB_CONTROL_MYSQL_DATABASE: beatrice_control
       AWB_DATA_DIR: /data
       AWB_ADMIN_TOKEN: ${AWB_ADMIN_TOKEN:-admin-docker-token}
-      AWB_PUBLIC_BASE_URL: http://127.0.0.1:8788
+      AWB_PUBLIC_BASE_URL: http://${AWB_LAB_HOST:-127.0.0.1}:8788
       AWB_TOKEN_SIGNING_PRIVATE_KEY: /data/signing/node-token.key
       AWB_TOKEN_SIGNING_PUBLIC_KEY: /data/signing/node-token.pub
       AWB_BOOTSTRAP_NODES_JSON: >-
-        [{"node_id":"node_a","name":"节点 A","public_url":"http://127.0.0.1:8789","credential":"${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}"},{"node_id":"node_b","name":"节点 B","public_url":"http://127.0.0.1:8790","credential":"${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}"}]
+        [{"node_id":"node_a","name":"节点 A","public_url":"http://${AWB_LAB_HOST:-127.0.0.1}:8789","credential":"${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}"},{"node_id":"node_b","name":"节点 B","public_url":"http://${AWB_LAB_HOST:-127.0.0.1}:8790","credential":"${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}"}]
     volumes:
       - beatrice-control-data:/data
       - beatrice-signing-keys:/data/signing
@@ -99,7 +104,7 @@ services:
       AWB_DATA_DIR: /data
       AWB_NODE_ID: node_a
       AWB_NODE_NAME: 节点 A
-      AWB_NODE_PUBLIC_URL: http://127.0.0.1:8789
+      AWB_NODE_PUBLIC_URL: http://${AWB_LAB_HOST:-127.0.0.1}:8789
       AWB_NODE_MANAGEMENT_URL: http://execution-node-a:8788
       AWB_NODE_CREDENTIAL: ${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}
     volumes:
@@ -133,7 +138,7 @@ services:
       AWB_DATA_DIR: /data
       AWB_NODE_ID: node_b
       AWB_NODE_NAME: 节点 B
-      AWB_NODE_PUBLIC_URL: http://127.0.0.1:8790
+      AWB_NODE_PUBLIC_URL: http://${AWB_LAB_HOST:-127.0.0.1}:8790
       AWB_NODE_MANAGEMENT_URL: http://execution-node-b:8788
       AWB_NODE_CREDENTIAL: ${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}
     volumes:
