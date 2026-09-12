@@ -124,7 +124,7 @@ CP `admin_*` RPC 分组：
 
 ### 工作树
 
-桌面「工作树」面板用，托管目录固定为 `<workspace>/.cindy-worktrees/<name>`，分支 `cindy/<name>`。
+桌面「工作树」面板用，托管目录固定为 `<workspace>/.cindy-worktrees/<name>`，分支 `beatrice/<name>`（旧版本创建的 `cindy/<name>`、`xdt/<name>` 仍兼容读取）。
 
 | method | params | result / notes |
 |---|---|---|
@@ -132,7 +132,7 @@ CP `admin_*` RPC 分组：
 | `worktree_branches` | `workspace` | 可选源分支列表 |
 | `worktree_suggest_name` | `workspace` | 建议一个不冲突的工作树名 |
 | `worktree_create` | `workspace`, `name`, `source_branch?` | 创建托管工作树 |
-| `worktree_remove` | `workspace`, `name` | 删除工作树目录，保留 `cindy/<name>` 分支 |
+| `worktree_remove` | `workspace`, `name` | 删除工作树目录，保留 `beatrice/<name>` 分支 |
 
 ### 用量
 

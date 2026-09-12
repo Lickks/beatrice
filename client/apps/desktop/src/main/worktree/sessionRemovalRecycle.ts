@@ -45,7 +45,7 @@ async function removeWorktreeMetaForRemovedSession(
 ): Promise<void> {
   if (isAwbWorktreePath(meta.path)) {
     // AWB: Server 侧 git worktree remove + store 登记删除。Server 只删目录、
-    // 保留 cindy/<name> 分支,与本机口径一致;失败保留登记,留给对账/下次。
+    // 保留 beatrice/<name> 分支,与本机口径一致;失败保留登记,留给对账/下次。
     try {
       await awbRemoveWorktree(meta);
       store.del(meta.sessionId);

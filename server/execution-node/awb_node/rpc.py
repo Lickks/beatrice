@@ -1115,7 +1115,7 @@ class RpcRouter:
             raise RpcError(e.message, e.kind) from e
 
     def worktree_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Create a managed worktree ``<ws>/.cindy-worktrees/<name>`` (branch cindy/<name>)."""
+        """Create a managed worktree ``<ws>/.cindy-worktrees/<name>`` (branch beatrice/<name>)."""
         root = self._workspace_root(ctx, params)
         name = str(params.get("name") or "").strip()
         source_branch = str(params.get("source_branch") or "").strip() or "HEAD"
@@ -1130,7 +1130,7 @@ class RpcRouter:
         return result
 
     def worktree_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Remove a managed worktree directory; keep its cindy/<name> branch."""
+        """Remove a managed worktree directory; keep its beatrice/<name> branch."""
         root = self._workspace_root(ctx, params)
         name = str(params.get("name") or "").strip()
         if not name:

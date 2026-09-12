@@ -61,13 +61,13 @@ def test_detect_inside_worktree(git_repo: Path) -> None:
     info = detect(wt)
     assert info["is_git_repo"] is True
     assert info["is_inside_worktree"] is True
-    assert info["current_branch"] == "cindy/alpha"
+    assert info["current_branch"] == "beatrice/alpha"
 
 
 def test_list_branches_after_create(git_repo: Path) -> None:
     create(git_repo, "bravo", "main")
     res = list_branches(git_repo)
-    assert "cindy/bravo" in res["branches"]
+    assert "beatrice/bravo" in res["branches"]
     assert res["current"] == "main"
 
 
@@ -83,7 +83,7 @@ def test_create_and_remove_roundtrip(git_repo: Path) -> None:
     meta = create(git_repo, "delta", "main")
     wt = Path(meta["path"])
     assert wt.is_dir()
-    assert meta["branch"] == "cindy/delta"
+    assert meta["branch"] == "beatrice/delta"
     assert wt.parent.name == ".cindy-worktrees"
     assert (wt / "README.md").exists()
 
@@ -92,7 +92,20 @@ def test_create_and_remove_roundtrip(git_repo: Path) -> None:
     assert not wt.exists()
     # 分支保留(与桌面口径一致: 只删目录, 不带 -D)。
     branches = list_branches(git_repo)["branches"]
-    assert "cindy/delta" in branches
+    assert "beatrice/delta" in branches
+
+
+def test_legacy_prefix_branch_counts_as_taken(git_repo: Path) -> None:
+    """旧版本写入的 cindy/<name>、xdt/<name> 分支仍算名称占用，避免新建同名 beatrice/<name>。"""
+    from awb_node.workspace.worktree import WorktreeError
+
+    _git(git_repo, "branch", "cindy/foxtrot")
+    with pytest.raises(WorktreeError):
+        create(git_repo, "foxtrot", "main")
+
+    _git(git_repo, "branch", "xdt/golf")
+    with pytest.raises(WorktreeError):
+        create(git_repo, "golf", "main")
 
 
 def test_create_invalid_name(git_repo: Path) -> None:

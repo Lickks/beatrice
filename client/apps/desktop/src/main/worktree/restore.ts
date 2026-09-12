@@ -1,7 +1,7 @@
 /**
  * worktree 恢复（P1，对齐 Codex Desktop 的 snapshot-restore 思路）：
- * 会话的 worktree 被回收后（删除/归档/历史误删），从保留的 `cindy/<name>`
- * 或历史 `xdt/<name>` 分支重建
+ * 会话的 worktree 被回收后（删除/归档/历史误删），从保留的 `beatrice/<name>`
+ * 或历史 `cindy/<name>` / `xdt/<name>` 分支重建
  * worktree，并把回收时留下的内容快照（refs/xdt/snapshots/<sessionId>，见 dirty.ts）
  * apply 回去，一键恢复到回收前的状态。
  *
@@ -426,7 +426,7 @@ export async function getWorktreeRestoreStatus(sessionId: string): Promise<Workt
 }
 
 /**
- * 一键恢复：用 Store 保存的精确分支，或唯一命中的 cindy/* / xdt/* 分支重建，
+ * 一键恢复：用 Store 保存的精确分支，或唯一命中的 beatrice/* / cindy/* / xdt/* 分支重建，
  * 然后 apply 内容快照并重新登记 store。
  * 快照 apply 失败时保留目录与快照，但移除 store 登记，避免后续回收把新编辑
  * 覆盖到同一个 snapshot ref；重试成功后才恢复本地配置并重新登记。

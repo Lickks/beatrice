@@ -1,14 +1,15 @@
-"""Git worktree lifecycle for AWB workspaces (align with Cindy desktop).
+"""Git worktree lifecycle for AWB workspaces (mirrors the desktop workflow).
 
-Cindy desktop creates isolated git worktrees at ``<repo>/.cindy-worktrees/<name>``
-on branch ``cindy/<name>``; sessions then run inside the worktree so agent edits
-never touch the base checkout.  AWB workspaces live on the Server, so the same
-lifecycle runs here against the workspace's real directory:
+AWB creates isolated git worktrees at ``<repo>/.cindy-worktrees/<name>`` on
+branch ``beatrice/<name>``; sessions then run inside the worktree so agent edits
+never touch the base checkout.  Branches written by older versions under
+``cindy/<name>`` or ``xdt/<name>`` remain readable.  AWB workspaces live on the
+Server, so the same lifecycle runs here against the workspace's real directory:
 
 - ``detect``        — is the workspace a git repo / already inside a worktree
 - ``list_branches`` — local branch list + current branch
-- ``suggest_name``  — unique adjective-scientist worktree name (Cindy style)
-- ``create``        — ``git worktree add -b cindy/<name> <ws>/.cindy-worktrees/<name>``
+- ``suggest_name``  — unique adjective-scientist worktree name
+- ``create``        — ``git worktree add -b beatrice/<name> <ws>/.cindy-worktrees/<name>``
 - ``remove``        — remove worktree directory, keep the branch
 
 Path safety mirrors the desktop: names must match ``[a-z0-9-]`` (single safe path
@@ -29,7 +30,9 @@ from awb_node.workspace.fs import FsError, chown_tree_to_operator
 from awb_node.git.git_probe import run_git
 
 MANAGED_WORKTREE_DIR_NAME = ".cindy-worktrees"
-BRANCH_PREFIX = "cindy"
+BRANCH_PREFIX = "beatrice"
+# 旧版本写入的分支前缀，只读兼容：cindy/<name> 与最早的 xdt/<name> 都仍算已占用。
+LEGACY_BRANCH_PREFIXES = ("cindy", "xdt")
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,18}[a-z0-9]$|^[a-z0-9]$")
 
@@ -161,7 +164,7 @@ def list_branches(root: Path, *, uid: int | None = None, gid: int | None = None)
 
 
 def _taken_names(root: Path, *, uid: int | None, gid: int | None) -> set[str]:
-    """Worktree names already in use (existing dirs + cindy/* branches)."""
+    """Worktree names already in use (existing dirs + managed branches)."""
     taken: set[str] = set()
     wt_dir = root / MANAGED_WORKTREE_DIR_NAME
     if wt_dir.is_dir():
@@ -170,13 +173,14 @@ def _taken_names(root: Path, *, uid: int | None, gid: int | None) -> set[str]:
                 taken.add(child.name)
     try:
         proc = _git(root, "branch", "--format=%(refname:short)", uid=uid, gid=gid)
+        markers = [f"{p}/" for p in (BRANCH_PREFIX, *LEGACY_BRANCH_PREFIXES)]
         for line in proc.stdout.splitlines():
             b = line.strip()
-            marker = f"{BRANCH_PREFIX}/"
-            if b.startswith(marker) and len(b) > len(marker):
-                name = b[len(marker):]
-                if "/" not in name:
-                    taken.add(name)
+            for marker in markers:
+                if b.startswith(marker) and len(b) > len(marker):
+                    name = b[len(marker):]
+                    if "/" not in name:
+                        taken.add(name)
     except WorktreeError:
         pass
     return taken

@@ -299,7 +299,7 @@ describe('WorktreePool safety', () => {
     expect(gitExecMock.mock.calls.some((c) => (c[0] as string[])[0] === 'fetch')).toBe(false);
   });
 
-  it('reuses a legacy pooled worktree on a new cindy/* branch', async () => {
+  it('reuses a legacy pooled worktree on a new beatrice/* branch', async () => {
     const meta = makeMeta(baseRepo, 'session-1', '2026-05-26T00:00:00.000Z');
     fsSync.mkdirSync(meta.path, { recursive: true });
     storeMap.set(meta.sessionId, meta);
@@ -316,10 +316,10 @@ describe('WorktreePool safety', () => {
 
     expect(res).toMatchObject({
       ok: true,
-      meta: { name: 'reuse-1', branch: 'cindy/reuse-1' },
+      meta: { name: 'reuse-1', branch: 'beatrice/reuse-1' },
     });
     expect(gitExecMock).toHaveBeenCalledWith(
-      ['checkout', '--no-track', '-b', 'cindy/reuse-1', 'main'],
+      ['checkout', '--no-track', '-b', 'beatrice/reuse-1', 'main'],
       meta.path,
     );
     expect(gitExecMock.mock.calls.some((call) => (call[0] as string[]).includes('-B'))).toBe(false);
@@ -343,10 +343,10 @@ describe('WorktreePool safety', () => {
 
     expect(res).toMatchObject({
       ok: true,
-      meta: { name: 'reuse-1-2', branch: 'cindy/reuse-1-2' },
+      meta: { name: 'reuse-1-2', branch: 'beatrice/reuse-1-2' },
     });
     expect(gitExecMock).toHaveBeenCalledWith(
-      ['checkout', '--no-track', '-b', 'cindy/reuse-1-2', 'main'],
+      ['checkout', '--no-track', '-b', 'beatrice/reuse-1-2', 'main'],
       meta.path,
     );
   });

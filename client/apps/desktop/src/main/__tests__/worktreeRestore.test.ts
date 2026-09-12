@@ -164,7 +164,7 @@ describe('worktree restore', () => {
     fsSync.mkdirSync(wtPath, { recursive: true });
     gitExecMock.mockImplementation(async (args: string[]) => {
       if (args[0] === 'symbolic-ref') {
-        return { stdout: 'refs/heads/cindy/wt1\n', stderr: '' };
+        return { stdout: 'refs/heads/beatrice/wt1\n', stderr: '' };
       }
       return { stdout: '', stderr: '' };
     });
@@ -175,7 +175,7 @@ describe('worktree restore', () => {
     });
     expect(storeSetMock).toHaveBeenCalledWith(
       's1',
-      expect.objectContaining({ branch: 'cindy/wt1', sourceBranch: 'cindy/wt1' }),
+      expect.objectContaining({ branch: 'beatrice/wt1', sourceBranch: 'beatrice/wt1' }),
     );
   });
 
@@ -233,7 +233,7 @@ describe('worktree restore', () => {
       .mockReturnValueOnce(null);
     gitExecMock.mockImplementation(async (args: string[]) => {
       if (args[0] === 'symbolic-ref') {
-        return { stdout: 'refs/heads/cindy/wt1\n', stderr: '' };
+        return { stdout: 'refs/heads/beatrice/wt1\n', stderr: '' };
       }
       return { stdout: '', stderr: '' };
     });
@@ -244,7 +244,7 @@ describe('worktree restore', () => {
     });
     expect(storeSetMock).toHaveBeenCalledWith(
       's1',
-      expect.objectContaining({ branch: 'cindy/wt1', sourceBranch: 'cindy/wt1' }),
+      expect.objectContaining({ branch: 'beatrice/wt1', sourceBranch: 'beatrice/wt1' }),
     );
   });
 
@@ -349,12 +349,12 @@ describe('worktree restore', () => {
     });
   });
 
-  it('new cindy branch missing locally + origin tracking branch present → restorable', async () => {
+  it('new beatrice branch missing locally + origin tracking branch present → restorable', async () => {
     gitExecMock.mockImplementation(async (args: string[]) => {
-      if (args[0] === 'rev-parse' && args.includes('refs/heads/cindy/wt1')) {
+      if (args[0] === 'rev-parse' && args.includes('refs/heads/beatrice/wt1')) {
         throw new Error('unknown revision');
       }
-      if (args[0] === 'rev-parse' && args.includes('refs/remotes/origin/cindy/wt1')) {
+      if (args[0] === 'rev-parse' && args.includes('refs/remotes/origin/beatrice/wt1')) {
         return { stdout: 'deadbeef\n', stderr: '' };
       }
       if (
@@ -377,7 +377,7 @@ describe('worktree restore', () => {
     gitExecMock.mockImplementation(async (args: string[]) => {
       if (
         args[0] === 'rev-parse' &&
-        (args.includes('refs/heads/cindy/wt1') || args.includes('refs/heads/xdt/wt1'))
+        (args.includes('refs/heads/beatrice/wt1') || args.includes('refs/heads/xdt/wt1'))
       ) {
         return { stdout: 'deadbeef\n', stderr: '' };
       }
