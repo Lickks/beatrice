@@ -319,3 +319,62 @@ describe('openAwbCcManagerSession forced fresh start', () => {
   });
 });
 
+/* ─────────────── 调用方 Object.assign 包裹后 close 仍真正执行 ─────────────── */
+
+describe('openAwbCcManagerSession close 不自我递归', () => {
+  /**
+   * 复刻上层两个真实调用点(awb-cc.ts / maker-host/index.ts):它们拿返回值后立刻
+   * `Object.assign(remoteQuery, { close: 收传输的闭包 })`,好让 maker-core 只调
+   * Query.close() 就把整条传输收掉。若 session 层内部的 dispose 回读
+   * `remoteQuery.close()`,就变成 close → dispose → close 自己咬自己。
+   */
+  const wrapLikeCallers = (handle: {
+    remoteQuery: { close: () => Promise<void> };
+    dispose: () => Promise<void>;
+  }) => {
+    let wrapperCalls = 0;
+    const originalDispose = handle.dispose;
+    Object.assign(handle.remoteQuery, {
+      close: async () => {
+        wrapperCalls += 1;
+        return originalDispose();
+      },
+    });
+    return {
+      invoke: () => handle.remoteQuery.close(),
+      wrapperCalls: () => wrapperCalls,
+    };
+  };
+
+  it('close 恰好走一次并真的发出 query/close(不是爆栈后静默跳过)', async () => {
+    const { openAwbCcManagerSession } = await import('../ccBridge.js');
+    const handle = await openAwbCcManagerSession(openOpts());
+    daemon.requests = [];
+
+    const wrapped = wrapLikeCallers(handle as never);
+    await wrapped.invoke();
+
+    // 递归版本会一路爆栈:每一层都被 dispose 的 try/catch 吞掉,一次 query/close
+    // 都发不出去,而每一层还会再调一次 transport.dispose()。次数就是判据。
+    expect(wrapped.wrapperCalls()).toBe(1);
+    expect(daemon.requests.filter((r) => r.method === METHODS.QUERY_CLOSE)).toHaveLength(1);
+  });
+
+  it('close 之后不再冒出多余重连(session/attach 不再出现)', async () => {
+    // 递归版本里 close 爆栈 → unsubscribe 没跑 → transport.dispose() 触发的
+    // fireClose 仍会落到 RemoteQuery 的断线重连上;退避数组首项 1000ms,所以 1s 后
+    // 会对同一个 sessionId 做 session/attach,把刚重建的新 query 顶掉 → 用户看到
+    // [REMOTE_DAEMON_CLOSED]。修好后 close 已退订,这段重连根本不该发生。
+    const { openAwbCcManagerSession } = await import('../ccBridge.js');
+    const handle = await openAwbCcManagerSession(openOpts());
+    daemon.requests = [];
+
+    const wrapped = wrapLikeCallers(handle as never);
+    await wrapped.invoke();
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+
+    expect(daemon.requests.filter((r) => r.method === METHODS.SESSION_ATTACH)).toHaveLength(0);
+    expect(daemon.requests.filter((r) => r.method === METHODS.QUERY_START)).toHaveLength(0);
+  });
+});
+

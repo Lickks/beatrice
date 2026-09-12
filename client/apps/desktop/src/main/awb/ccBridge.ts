@@ -918,11 +918,31 @@ export async function openAwbCcManagerSession(opts: {
     });
   }
 
+  /**
+   * 抓一份「原始」close / detach —— 必须在返回之前,不能在上面的 dispose 里回读
+   * `remoteQuery.close()`。
+   *
+   * 调用方(awb-cc.ts 与 maker-host/index.ts)回来就用
+   * `Object.assign(remoteQuery, { close: dispose })` 把同一个对象的 close 属性
+   * 换成 dispose —— 好让 maker-core 只调它认得的 Query.close() 就把整条传输收掉。
+   * 一旦 dispose 里回读那个属性,就是 close → dispose → close 自己咬自己:
+   * 爆栈 "Maximum call stack size exceeded",**爆在 query/close 发出去之前**,于是
+   * 旧 RemoteQuery 的 close 订阅没退、断线重连回调还挂着。dispose 紧接着关传输
+   * 触发那次回调 → 1s 后退避重连 → 对同一个 sessionId 做 session/attach,把刚重建
+   * 好的新 Query 顶掉 → 用户看到 [REMOTE_DAEMON_CLOSED]。
+   *
+   * SSH 那条路(maker-host/cc-manager-client.ts)早就在同一个位置记着这个坑;AWB
+   * 这条路当时漏了。detach 同理 —— 它原先只关传输、不结束 RemoteQuery,同样会把
+   * 重连回调留在原地。
+   */
+  const originalRemoteQueryClose = remoteQuery.close.bind(remoteQuery);
+  const originalRemoteQueryDetach = remoteQuery.detach.bind(remoteQuery);
+
   return {
     remoteQuery,
     dispose: async () => {
       try {
-        await remoteQuery.close();
+        await originalRemoteQueryClose();
       } catch (err) {
         log.debug('awb cc-mgr remoteQuery.close best-effort', {
           sessionId: opts.sessionId,
@@ -932,6 +952,14 @@ export async function openAwbCcManagerSession(opts: {
       transport.dispose();
     },
     detach: async () => {
+      try {
+        await originalRemoteQueryDetach();
+      } catch (err) {
+        log.debug('awb cc-mgr remoteQuery.detach best-effort', {
+          sessionId: opts.sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       transport.dispose();
     },
   };
