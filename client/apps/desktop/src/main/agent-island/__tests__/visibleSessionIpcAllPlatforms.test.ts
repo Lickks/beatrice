@@ -150,4 +150,44 @@ describe('agent-island 台前会话上报（无原生岛平台）', () => {
       attention: true,
     });
   });
+
+  // 回归:窗口本来就有焦点时,Electron 仍可能再发一次 focus;若每次都清空
+  // visibleSessionIds,渲染进程刚报上来的台前会话会被抹掉,用户正看着的会话跑完
+  // 就被记成未读 → 侧栏绿点,必须切走再切回才消。
+  it('窗口重复获得焦点不会抹掉已上报的台前会话', async () => {
+    const service = await initOnWindows();
+
+    service.setAppFocused(true);
+    mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
+    await registeredIpcHandler(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL)({ sender: {} }, 's3');
+    // 再来一次 focus(模拟窗口重获焦点 / Electron 重复派发)
+    service.setAppFocused(true);
+
+    service.handleUserPrompt({ sessionId: 's3', agentKind: 'codex' }, 'hi');
+    service.handleAgentEvent({ sessionId: 's3', agentKind: 'codex' }, doneEvent());
+
+    expect(service.getSessionActivitySnapshot('s3')).toMatchObject({
+      phase: 'completed',
+      attention: false,
+    });
+  });
+
+  it('失焦后重新聚焦会丢弃旧的台前会话,直到渲染进程重报', async () => {
+    const service = await initOnWindows();
+
+    service.setAppFocused(true);
+    mocks.browserWindowFromWebContents.mockReturnValue(focusedWindow);
+    await registeredIpcHandler(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL)({ sender: {} }, 's4');
+    // 失焦再聚焦:渲染进程还没重报前,旧的台前会话必须被丢弃,不能替用户没在看的
+    // 会话抑制完成提醒。
+    service.setAppFocused(false);
+    service.setAppFocused(true);
+    service.handleUserPrompt({ sessionId: 's4', agentKind: 'codex' }, 'hi');
+    service.handleAgentEvent({ sessionId: 's4', agentKind: 'codex' }, doneEvent());
+
+    expect(service.getSessionActivitySnapshot('s4')).toMatchObject({
+      phase: 'completed',
+      attention: true,
+    });
+  });
 });

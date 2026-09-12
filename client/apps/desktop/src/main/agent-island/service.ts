@@ -347,6 +347,11 @@ export class AgentIslandService {
   });
   private permissionResolver: ((requestId: string, decision: AgentIslandPermissionDecision) => boolean) | null = null;
   private shouldDeferCompletion: ((sessionId: string) => boolean) | null = null;
+  /**
+   * 本段焦点期间是否还需要渲染进程上报一次台前会话。失焦时置 true,收到上报时置
+   * false —— setAppFocused(true) 据此决定要不要丢弃旧的可见集合(见该方法注释)。
+   */
+  private visibleSessionNeedsReport = true;
   private layoutPreferenceWriteTimer: ReturnType<typeof setTimeout> | null = null;
   private streamingPreviewPublishTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -492,6 +497,8 @@ export class AgentIslandService {
       if (!sourceWindow.isFocused() && !isAgentIslandPendingFocusAck(this.state, nextSessionId)) {
         return { ok: true };
       }
+      // 收到可信上报:本段焦点期间不必再丢弃可见集合(setAppFocused(true) 依据)。
+      this.visibleSessionNeedsReport = false;
       const now = Date.now();
       let changed = setAgentIslandVisibleSession(this.state, nextSessionId, now);
       for (const visibleSessionId of getVisibleSessionIdsForReadAck(nextSessionId)) {
@@ -659,6 +666,7 @@ export class AgentIslandService {
     this.sessionHadAttentionAtRunStart.clear();
     this.userPromptRollbackTokens.clear();
     this.deferredCompletions.clear();
+    this.visibleSessionNeedsReport = true;
     for (const sessionId of this.deferredRemoteAuthErrors.keys()) {
       this.clearDeferredRemoteAuthError(sessionId);
     }
@@ -676,10 +684,17 @@ export class AgentIslandService {
   setAppFocused(focused: boolean): void {
     const now = Date.now();
     if (focused) {
-      // Window focus can arrive before the focused renderer reports its route.
-      // Drop the previous focused window's sessions so app focus cannot
-      // smart-suppress a completion for a session the user is no longer viewing.
-      setAgentIslandVisibleSession(this.state, null, now);
+      // 只在「本次获得焦点后渲染进程还没报过台前会话」时才丢弃旧的可见集合 ——
+      // 用于清掉上一个聚焦窗口(或上一段焦点)残留的会话,避免替用户没在看的会话
+      // 抑制完成提醒。窗口本来就有焦点时 Electron 仍可能再发一次 focus;若每次都
+      // 清,渲染进程刚报上来的台前会话会被抹掉,用户正看着的会话跑完就被记成未读
+      // (侧栏完成绿点),必须切走再切回才消。
+      if (this.visibleSessionNeedsReport) {
+        setAgentIslandVisibleSession(this.state, null, now);
+      }
+    } else {
+      // 失焦:本轮上报的台前会话不再可信,重新获得焦点时必须先收到新上报才保留。
+      this.visibleSessionNeedsReport = true;
     }
     setAgentIslandAppFocused(this.state, focused, now);
     this.publish();
