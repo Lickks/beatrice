@@ -94,7 +94,11 @@ describe('openShell', () => {
 
     await openShell(pool, HOST, { cwd: "/srv/my app" }, { onData: () => {}, onExit: () => {} });
 
-    expect(captured.command).toBe(`cd '/srv/my app' 2>/dev/null; exec "\${SHELL:-/bin/bash}" -il`);
+    // Wrapped in `sh -c` so a tcsh/csh account shell cannot reparse the
+    // `${SHELL:-/bin/bash}` default (it dies with `Bad : modifier in $ '-'`).
+    expect(captured.command).toBe(
+      `sh -c 'cd '\\''/srv/my app'\\'' 2>/dev/null; exec "\${SHELL:-/bin/bash}" -il'`,
+    );
     expect(stream.written).toEqual([]);
     pool.closeAll();
   });

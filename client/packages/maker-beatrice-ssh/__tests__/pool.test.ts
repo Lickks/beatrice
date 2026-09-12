@@ -51,6 +51,8 @@ class FakeClient extends EventEmitter {
   execCalls = 0;
   shellCalls = 0;
   lastStream: HangingStream | null = null;
+  /** Every command sshd was handed, in order (probe and shell-open included). */
+  commands: string[] = [];
   /** Set to hand a one-off `exec` (e.g. `pool.exec`) a channel; default hangs. */
   onExec: ((command: string) => HangingStream | Error) | null = null;
   /** Set to hand the persistent shell's own open (`command-shell.ts`) a channel or fail it; default: hangs. */
@@ -64,6 +66,7 @@ class FakeClient extends EventEmitter {
     _opts: unknown,
     cb: (err: Error | null, stream?: unknown) => void,
   ): void {
+    this.commands.push(command);
     if (command === SHELL_PROBE_COMMAND) {
       cb(null, new ProbeStream());
       return;
@@ -313,6 +316,64 @@ describe('SshPool', () => {
     // The exec channel is closed, same best-effort teardown as the timeout path.
     expect(clients[0].lastStream?.closed).toBe(true);
     expect(clients[0].lastStream?.signalled).toBe('KILL');
+    pool.closeAll();
+  });
+});
+
+describe('posix-shell dispatch on the exec channel', () => {
+  // sshd runs an exec command as the account's own login shell, which is not
+  // POSIX on a tcsh/csh/fish host. Anything on `pool.exec` / `pool.execStream`
+  // must therefore go through `sh -c '<script>'`, or a tcsh account reparses it
+  // and drops the command. See `withPosixShell` in ssh2/connect.ts.
+
+  it('wraps a pool.exec command in `sh -c`', async () => {
+    const { pool, clients } = makePool();
+    await pool.withClient(HOST, async () => 'warm');
+
+    void pool.exec(HOST, 'find . -maxdepth 1', { timeoutMs: 50 }).catch(() => {});
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(clients[0].commands).toContain("sh -c 'find . -maxdepth 1'");
+    pool.closeAll();
+  });
+
+  it('wraps a daemon start, keeping the `VAR=val node …` form inside the script', async () => {
+    const { pool, clients } = makePool();
+    await pool.withClient(HOST, async () => 'warm');
+
+    const handle = await pool.execStream(
+      HOST,
+      "BEATRICE_FS_PIDFILE='/h/.beatrice-fs/5/file-service.pid' '/h/node' '/h/file-service.mjs'",
+    );
+    expect(clients[0].commands).toContain(
+      "sh -c 'BEATRICE_FS_PIDFILE='\\''/h/.beatrice-fs/5/file-service.pid'\\'' '\\''/h/node'\\'' '\\''/h/file-service.mjs'\\'''",
+    );
+    handle.kill();
+    pool.closeAll();
+  });
+
+  it('round-trips a script that itself contains single quotes', async () => {
+    const { pool, clients } = makePool();
+    await pool.withClient(HOST, async () => 'warm');
+
+    // A real caller (grep's exclude list) embeds single-quoted arguments.
+    void pool.exec(HOST, "grep -rnI --exclude-dir='.git' -e 'x' .", { timeoutMs: 50 }).catch(() => {});
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const sent = clients[0].commands.at(-1) ?? '';
+    // The wrap must survive the embedded quotes: the outer sh -c arg decodes
+    // back to exactly the caller's script, and the shell these run under is sh.
+    expect(sent.startsWith('sh -c ')).toBe(true);
+    expect(sent).toContain(`--exclude-dir='\\''.git'\\''`);
+    pool.closeAll();
+  });
+
+  it('leaves pool.run on its own bash login shell, unwrapped', async () => {
+    const { pool, clients } = makePool();
+    // command-shell.ts opens the persistent shell with `bash --login`; wrapping
+    // it would break the open, so `run` must not go through withPosixShell.
+    await pool.run(HOST, 'echo hi', { timeoutMs: 50 }).catch(() => {});
+    expect(clients[0].commands).toContain('bash --login');
     pool.closeAll();
   });
 });

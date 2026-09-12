@@ -13,7 +13,7 @@
 
 import type { ClientChannel } from 'ssh2';
 
-import { SshDiagError } from './connect.js';
+import { SshDiagError, withPosixShell } from './connect.js';
 import { shellQuote } from '../target.js';
 import type { SshPool } from './pool.js';
 import type { HostEntry } from '../hoststore.js';
@@ -110,8 +110,12 @@ export function openShell(
           // pty, so the user's first screen isn't a stray echoed `cd /path`.
           // `-il` matches what sshd's own shell request would start, so the
           // remote profile / rc still runs and the prompt looks like theirs.
+          // The whole thing runs under `sh -c`: on a tcsh account sshd would
+          // otherwise parse `${SHELL:-/bin/bash}` itself and die with
+          // `Bad : modifier in $ '-'`, so the terminal never opened.
           const login = `exec "\${SHELL:-/bin/bash}" -il`;
-          const command = opts.cwd ? `cd ${shellQuote(opts.cwd)} 2>/dev/null; ${login}` : login;
+          const script = opts.cwd ? `cd ${shellQuote(opts.cwd)} 2>/dev/null; ${login}` : login;
+          const command = withPosixShell(script);
 
           client.exec(command, { pty: { term, cols, rows } }, (execErr, execStream) => {
             if (!execErr) {

@@ -17,6 +17,27 @@ import { Client } from 'ssh2';
 
 import type { HostEntry } from '../hoststore.js';
 import { readSecret, readKnownHosts, writeKnownHost } from '../hoststore.js';
+import { shellQuote } from '../target.js';
+
+/**
+ * Run a command through a POSIX shell, whatever the account's login shell is.
+ *
+ * A bare `client.exec` / `execStream` hands the string to sshd, which runs it
+ * as the account's own login shell (`$SHELL -c "<command>"`) — not `sh`. On a
+ * tcsh/csh/fish account that shell is not POSIX, so an ordinary script like
+ * `cd X 2>/dev/null || exit 66; { find …; }` is parsed by tcsh and dies on its
+ * first bashism (`Too many arguments`, `Ambiguous output redirect`,
+ * `{ : Command not found`), silently — the channel still exits cleanly. The
+ * same breaks `VAR=val cmd` (`BEATRICE_FS_PIDFILE=… node …`) and `${VAR:-x}`.
+ *
+ * Wrapping the script in `sh -c '<script>'` leaves the account's shell only
+ * that one invocation to parse and runs the script under a POSIX shell on
+ * every host. `pool.run` needs no wrap: command-shell.ts opens its shell with
+ * an explicit `bash --login`. SFTP ops never touch a shell at all.
+ */
+export function withPosixShell(command: string): string {
+  return `sh -c ${shellQuote(command)}`;
+}
 
 export type SshDiagErrorCode =
   | 'SSH_AUTH_FAILED'

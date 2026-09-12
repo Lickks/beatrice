@@ -39,7 +39,12 @@ vi.mock('ssh2', () => {
   return { Client: FakeClient };
 });
 
-import { KEEPALIVE_COUNT_MAX, KEEPALIVE_INTERVAL_MS, openClient } from '../src/ssh2/connect.js';
+import {
+  KEEPALIVE_COUNT_MAX,
+  KEEPALIVE_INTERVAL_MS,
+  openClient,
+  withPosixShell,
+} from '../src/ssh2/connect.js';
 
 const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' };
 
@@ -70,5 +75,28 @@ describe('openClient', () => {
       keepaliveInterval: KEEPALIVE_INTERVAL_MS,
       keepaliveCountMax: KEEPALIVE_COUNT_MAX,
     });
+  });
+});
+
+describe('withPosixShell', () => {
+  it('prefixes the script with a POSIX-shell invocation', () => {
+    expect(withPosixShell('cd /srv 2>/dev/null || exit 66')).toBe(
+      "sh -c 'cd /srv 2>/dev/null || exit 66'",
+    );
+  });
+
+  it("escapes embedded single quotes so the script survives the outer parse", () => {
+    // `'a'\''b'` is how a POSIX shell carries a literal quote inside single
+    // quotes; the wrapped form must still decode back to the exact script.
+    const script = "grep --exclude-dir='.git' -e 'x' .";
+    expect(withPosixShell(script)).toBe(
+      "sh -c 'grep --exclude-dir='\\''.git'\\'' -e '\\''x'\\'' .'",
+    );
+  });
+
+  it('leaves a script without quotes untouched apart from the wrap', () => {
+    expect(withPosixShell("BEATRICE_FS_PIDFILE=/h/fs.pid node /h/file-service.mjs")).toContain(
+      "sh -c 'BEATRICE_FS_PIDFILE=/h/fs.pid node /h/file-service.mjs'",
+    );
   });
 });
