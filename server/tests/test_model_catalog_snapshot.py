@@ -273,5 +273,96 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
         self.assertEqual(manager.get()["catalog_meta"]["engine"], "claude")
 
 
+class CatalogPruneCallbackTests(unittest.TestCase):
+    """刷新成功时把「同一桶里少掉的 id」交给回调（B：下架模型自动移出分组）。"""
+
+    def setUp(self) -> None:
+        self.store = sqlite_control_store()
+        self.now = datetime(2026, 8, 18, 12, 0, tzinfo=timezone.utc)
+        self.removed: list[tuple[str, set[str]]] = []
+
+    def _manager(self, fetch, *, engine: str = ENGINE_CLAUDE) -> ModelCatalogSnapshotManager:
+        return ModelCatalogSnapshotManager(
+            self.store,
+            fetch,
+            ttl_seconds=300,
+            now=lambda: self.now,
+            engine=engine,
+            on_models_removed=lambda eng, ids: self.removed.append((eng, set(ids))),
+        )
+
+    def test_first_refresh_does_not_prune(self) -> None:
+        """第一次刷新没有「上一次目录」，差集为空，不该剪任何东西。"""
+        mgr = self._manager(
+            lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "a"}, {"id": "b"}]}, "n")
+        )
+        mgr.refresh()
+        self.assertEqual(self.removed, [])
+
+    def test_removed_models_are_reported_once(self) -> None:
+        state = {"ids": ["a", "b", "c"]}
+
+        def fetch():
+            return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": i} for i in state["ids"]]}, "n"
+
+        mgr = self._manager(fetch)
+        mgr.refresh()
+        # 上游下架 b：下次刷新报出 {b}
+        state["ids"] = ["a", "c"]
+        mgr.refresh()
+        self.assertEqual(self.removed, [(ENGINE_CLAUDE, {"b"})])
+        # 没再变化就不重复报
+        self.removed.clear()
+        mgr.refresh()
+        self.assertEqual(self.removed, [])
+
+    def test_mode_switch_does_not_prune_other_modes_models(self) -> None:
+        """切认证模式时，另一个模式的模型绝不能进差集（否则会把分组清空）。"""
+        mode = {"v": "gateway"}
+
+        def fetch():
+            ids = ["gw-a", "gw-b"] if mode["v"] == "gateway" else ["sub-x"]
+            return {"source": "gateway", "auth_mode": mode["v"], "engine": "claude", "models": [{"id": i} for i in ids]}, "n"
+
+        mgr = ModelCatalogSnapshotManager(
+            self.store,
+            fetch,
+            ttl_seconds=0,  # 每次 get 都刷新
+            now=lambda: self.now,
+            current_mode=lambda: mode["v"],
+            on_models_removed=lambda eng, ids: self.removed.append((eng, set(ids))),
+        )
+        mgr.refresh()
+        mode["v"] = "claude_subscription"
+        mgr.refresh()
+        # subscription 桶是独立的，第一次就是「首次刷新」，不产生差集。
+        self.assertEqual(self.removed, [])
+
+    def test_failed_refresh_does_not_prune(self) -> None:
+        """刷新失败（保留上次成功目录）不该剪 —— 一次抖动不能清空分组。"""
+
+        def ok():
+            return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": "a"}, {"id": "b"}]}, "n"
+
+        mgr = self._manager(ok)
+        mgr.refresh()
+        self.removed.clear()
+
+        def boom():
+            raise RuntimeError("gateway down")
+
+        failing = ModelCatalogSnapshotManager(
+            self.store,
+            boom,
+            ttl_seconds=300,
+            now=lambda: self.now,
+            engine=ENGINE_CLAUDE,
+            on_models_removed=lambda eng, ids: self.removed.append((eng, set(ids))),
+        )
+        with self.assertRaises(Exception):
+            failing.refresh()
+        self.assertEqual(self.removed, [])
+
+
 if __name__ == "__main__":
     unittest.main()

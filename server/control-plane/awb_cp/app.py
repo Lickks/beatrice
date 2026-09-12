@@ -415,9 +415,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             node_id = str(node.get("id") or "")
             try:
                 result = _node_admin_call(node_id, "model_catalog_refresh", {})
-                catalog = result.get("catalog", result) if isinstance(result, dict) else result
-                service.register_probed_models(catalog)
-                return catalog, node_id
+                return result.get("catalog", result) if isinstance(result, dict) else result, node_id
             except ControlPlaneError as error:
                 failures.append(f"{node_id}: {error}")
         raise ControlPlaneError(
@@ -441,9 +439,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             node_id = str(node.get("id") or "")
             try:
                 result = _node_admin_call(node_id, "model_catalog_refresh", {"engine": ENGINE_CODEX})
-                catalog = result.get("catalog", result) if isinstance(result, dict) else result
-                service.register_probed_models(catalog)
-                return catalog, node_id
+                return result.get("catalog", result) if isinstance(result, dict) else result, node_id
             except ControlPlaneError as error:
                 failures.append(f"{node_id}: {error}")
         raise ControlPlaneError(
@@ -461,10 +457,23 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         key = "auth_mode" if engine == ENGINE_CLAUDE else "codex_auth_mode"
         return str(settings_obj.get(key) or "gateway")
 
+    def _prune_catalog_models(engine: str, removed: set[str]) -> None:
+        """目录刷新后剪掉下架模型的分组绑定（B：自动从分组移除）。
+
+        ``removed`` 由快照管理器按**同一模式同一引擎**的前后目录算出来，所以切认证
+        模式不会误剪。删完把新的分组推给节点，管理端的分组页随即一致。
+        """
+        if not removed:
+            return
+        deleted = service.store.prune_group_bindings(engine=engine, removed=removed)
+        if deleted:
+            service._sync_model_groups_to_nodes()
+
     model_catalog_snapshots = ModelCatalogSnapshotManager(
         store,
         _fetch_model_catalog_snapshot,
         current_mode=lambda: _catalog_mode_for(ENGINE_CLAUDE),
+        on_models_removed=_prune_catalog_models,
     )
     # 独立实例、独立桶(见 model_catalog.py 顶部 ENGINE_* 注释)——两个引擎同时跑,
     # 一份 codex 目录刷新绝不能覆盖 Claude 那份,反之亦然。
@@ -473,6 +482,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         _fetch_codex_model_catalog_snapshot,
         current_mode=lambda: _catalog_mode_for(ENGINE_CODEX),
         engine=ENGINE_CODEX,
+        on_models_removed=_prune_catalog_models,
     )
     app.state.model_catalog_snapshots = model_catalog_snapshots
     app.state.codex_model_catalog_snapshots = codex_model_catalog_snapshots

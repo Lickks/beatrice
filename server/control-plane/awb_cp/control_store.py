@@ -27,7 +27,7 @@ from awb_cp import models as m
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -70,15 +70,13 @@ class AuthenticationError(ControlStoreError):
     code = "authentication_failed"
 
 
-#: 模型来源。gateway / subscription 由探测写入，manual 是管理端手工添加的。
-MODEL_ORIGINS = ("gateway", "subscription", "manual")
-
 #: 管理端可覆盖的模型属性列（都在 model_overrides 表上）。
 #: 档位不在此列 —— 它不再是人工配置项，真值来自档位探测。
 MODEL_ATTRIBUTE_COLUMNS = (
     "display_name_override",
     "context_window",
     "is_oneshot",
+    "is_manual",
 )
 
 
@@ -87,16 +85,33 @@ def _normalize_engine(engine: Any) -> str:
     return value if value in VALID_ENGINES else DEFAULT_ENGINE
 
 
-def _model_row(row: m.Model) -> dict[str, Any]:
-    """models 登记表的一行 → 稳定的 dict。只描述「这个 id 被探到过」。"""
-    return {
-        "id": row.id,
-        "display_name": row.display_name,
-        "origin": row.origin,
-        "first_seen_at": row.first_seen_at,
-        "last_seen_at": row.last_seen_at,
-        "updated_at": row.updated_at,
-    }
+def _group_models_references_models(engine: Engine) -> bool:
+    """SQLite：model_group_models 是否还有指向 models 的外键。"""
+    try:
+        with engine.connect() as conn:
+            sql = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE type='table' AND name='model_group_models'")
+            ).scalar()
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(sql) and "REFERENCES models" in str(sql)
+
+
+def _mysql_fk_to_models(engine: Engine) -> str | None:
+    """MySQL：model_group_models 上指向 models 的外键约束名，没有则 None。"""
+    try:
+        with engine.connect() as conn:
+            name = conn.execute(
+                text(
+                    "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE "
+                    "WHERE TABLE_NAME='model_group_models' "
+                    "AND REFERENCED_TABLE_NAME='models' AND REFERENCED_COLUMN_NAME='id' "
+                    "LIMIT 1"
+                )
+            ).scalar()
+    except Exception:  # noqa: BLE001
+        return None
+    return str(name) if name else None
 
 
 def _override_row(row: m.ModelOverride) -> dict[str, Any]:
@@ -107,6 +122,7 @@ def _override_row(row: m.ModelOverride) -> dict[str, Any]:
         "display_name_override": row.display_name_override,
         "context_window": int(row.context_window) if row.context_window is not None else None,
         "is_oneshot": bool(row.is_oneshot),
+        "is_manual": bool(row.is_manual),
         "updated_at": row.updated_at,
     }
 
@@ -120,6 +136,8 @@ def _override_entry(row: dict[str, Any]) -> dict[str, Any]:
         entry["context_window"] = int(row["context_window"])
     if row.get("is_oneshot"):
         entry["oneshot"] = True
+    if row.get("is_manual"):
+        entry["manual"] = True
     return entry
 
 
@@ -169,6 +187,7 @@ class ControlStore:
         needs_override_import = False
         needs_engine_upgrade = False
         needs_drop_effort_columns = False
+        needs_drop_model_registry = False
         with self._session() as session:
             version = session.scalar(
                 select(m.SchemaMeta.version).where(m.SchemaMeta.component == "control-plane")
@@ -216,6 +235,12 @@ class ControlStore:
                 # 两列删掉。存量里那些人工值是错的（本次改动正是因为它们是编的），
                 # 不迁移，直接丢弃；`create_all` 建的新库本来就没有这两列。
                 needs_drop_effort_columns = True
+            if version is not None and version < 8:
+                # 目录不再有登记表：模型「存不存在」由当期上游目录回答，不再物化成
+                # 一张只增不删的 models 表。分组绑定随之去掉指向 models 的外键，
+                # 让「刷新后自动剪掉下架模型」可以安全执行。model_overrides 加
+                # is_manual 列，保留「管理员手工添加」这个显式行为。
+                needs_drop_model_registry = True
             upsert(
                 session,
                 m.SchemaMeta,
@@ -229,6 +254,8 @@ class ControlStore:
             self._upgrade_group_models_to_engine()
         if needs_drop_effort_columns:
             self._drop_override_effort_columns()
+        if needs_drop_model_registry:
+            self._drop_model_registry()
 
     def ping(self) -> bool:
         with self._session() as session:
@@ -670,43 +697,30 @@ class ControlStore:
                 ("value_json", "updated_at", "updated_by"),
             )
 
-    # --- 模型登记表与分组 ---
+    # --- 分组与模型覆盖 ---
 
-    def sync_models(self, entries: list[dict[str, Any]], *, origin: str) -> int:
-        """把一次探测的结果并进模型登记表。
+    def prune_group_bindings(
+        self, *, engine: str, removed: set[str]
+    ) -> int:
+        """把下架模型从该引擎的所有分组绑定里删掉，返回删除的绑定数。
 
-        只 upsert，**从不删除**：网关抖一下就把模型行删掉，会连带 CASCADE 掉分组
-        绑定，管理员配了一半的分组会凭空少几个模型。探不到的行留着，靠
-        last_seen_at 表达「最近没见到」。
+        这是「刷新目录时自动剪枝」的落地：绑定不再指向登记表，删它不会牵连别的
+        数据，所以可以放心执行。``removed`` 由调用方按**同一认证模式**的上一次
+        目录算出来（见 ModelCatalogSnapshotManager），跨模式的模型永远不会出现在
+        这份差集里，因此切模式不会误删。
         """
-        if origin not in MODEL_ORIGINS:
-            raise ValueError(f"invalid model origin: {origin}")
-        rows = []
-        now = iso_utc()
-        for entry in entries:
-            mid = str((entry or {}).get("id") or "").strip()
-            if not mid or len(mid) > 190:
-                continue
-            display = entry.get("display_name") or entry.get("name")
-            rows.append({
-                "id": mid,
-                "display_name": str(display)[:256] if display else None,
-                "origin": origin,
-                "first_seen_at": now,
-                "last_seen_at": now,
-                "updated_at": now,
-            })
-        if not rows:
+        if not removed:
             return 0
+        eng = _normalize_engine(engine)
         with self._session() as session:
-            upsert(session, m.Model, rows, ("display_name", "last_seen_at", "updated_at"))
-        return len(rows)
-
-    def list_model_registry(self) -> list[dict[str, Any]]:
-        with self._session() as session:
-            return [
-                _model_row(row) for row in session.scalars(select(m.Model).order_by(m.Model.id))
-            ]
+            result = session.execute(
+                delete(m.ModelGroupModel).where(
+                    m.ModelGroupModel.engine == eng,
+                    m.ModelGroupModel.model_id.in_(list(removed)),
+                ),
+                execution_options=_NO_SYNC,
+            )
+            return int(result.rowcount or 0)
 
     #: 管理端可覆盖的模型属性列（都在 model_overrides 上）。display_name_override
     #: 与探测上报的 display_name 分开存：前者是管理员写的，后者是上游说的。
@@ -733,9 +747,9 @@ class ControlStore:
         只写传进来的字段，没传的不动 —— 「设为辅助模型」这种单字段调用不该顺手把
         显示名和窗口覆盖清掉。显式传 None 仍然是「清掉这一项」。
 
-        ``engine`` 是覆盖的第二层主键：同一个 model id 在两个引擎下各存一份。手工
-        添加的模型额外在登记表里补一行（origin=manual），否则分组的勾选框里根本看
-        不到它。
+        ``engine`` 是覆盖的第二层主键：同一个 model id 在两个引擎下各存一份。目录
+        没有登记表了，所以「手工添加模型」直接由 ``is_manual=True`` 表达 —— 它让该
+        条目豁免刷新时的自动剪枝，并让管理端把它标成手工项。
         """
         mid = str(model_id or "").strip()
         if not mid or len(mid) > 190:
@@ -748,17 +762,9 @@ class ControlStore:
         values = dict(fields)
         if "is_oneshot" in values:
             values["is_oneshot"] = bool(values["is_oneshot"])
+        if "is_manual" in values:
+            values["is_manual"] = bool(values["is_manual"])
         with self._session() as session:
-            # 登记行只在手工添加时需要；探测过的 id 已经有行了，重复 upsert 无害。
-            upsert(
-                session,
-                m.Model,
-                [{
-                    "id": mid, "origin": "manual", "first_seen_at": now,
-                    "last_seen_at": None, "updated_at": now,
-                }],
-                ("updated_at",),
-            )
             upsert(
                 session,
                 m.ModelOverride,
@@ -799,8 +805,8 @@ class ControlStore:
     def clear_model_attributes(self, model_id: str, *, engine: str = DEFAULT_ENGINE) -> bool:
         """清掉一个引擎下这份覆盖。
 
-        登记行只在「手工添加、且从来没被探测到过」时一并删掉 —— 它本来就只因为
-        这份覆盖才存在，留一行空壳只会在分组勾选框里碍事。别的引擎还有覆盖时不删。
+        没有登记表了，所以删掉这行就是删掉这个模型在该引擎下的全部管理配置
+        （显示名 / 窗口 / 辅助模型 / 手工标记）。
         """
         mid = str(model_id or "").strip()
         eng = _normalize_engine(engine)
@@ -808,15 +814,6 @@ class ControlStore:
             row = session.get(m.ModelOverride, (eng, mid))
             if row is not None:
                 session.delete(row)
-            remaining = session.scalar(
-                select(func.count())
-                .select_from(m.ModelOverride)
-                .where(m.ModelOverride.model_id == mid)
-            )
-            if not remaining:
-                registry = session.get(m.Model, mid)
-                if registry is not None and str(registry.origin) == "manual" and not registry.last_seen_at:
-                    session.delete(registry)
             return row is not None
 
     def model_override_map(self, *, engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
@@ -873,6 +870,7 @@ class ControlStore:
     def _upgrade_model_overrides_to_engine(self) -> None:
         """v5→v6：把旧的 models 表属性列搬进 model_overrides（engine=claude）。
 
+        v8 之后 models 表已不存在，本方法只在 version < 6 的库上运行（那时列还在）。
         旧表只有一个全局字典，无从知道每行属于哪个引擎；历史数据全是 Claude 侧
         管理员手工加的，一律先归 claude，Codex 那边由管理员再配。只补空缺，重复
         执行安全。
@@ -925,7 +923,8 @@ class ControlStore:
             return
         dialect = self.engine.dialect.name
         if dialect == "sqlite":
-            self._rebuild_group_models_sqlite()
+            # 源表还没有 engine 列 → 补字面量 claude。
+            self._rebuild_group_models_sqlite(include_model_fk=True, source_has_engine=False)
             return
         if dialect != "mysql":
             raise ControlStoreError(f"v6 upgrade not implemented for dialect {dialect!r}")
@@ -960,11 +959,66 @@ class ControlStore:
                 if name in columns:
                     session.execute(text(f"ALTER TABLE model_overrides DROP COLUMN {name}"))
 
-    def _rebuild_group_models_sqlite(self) -> None:
-        """SQLite 版 v6：重建 model_group_models 让 engine 进主键。
+    def _drop_model_registry(self) -> None:
+        """v7→v8：删掉 models 登记表，分组绑定去掉指向它的外键，加 is_manual 列。
 
-        外键在 SQLite 上要临时关掉，否则重建期间删旧表会因引用而失败。
+        目录不再是「我们维护的一张表」：模型在不在，由当期上游目录回答。绑定退化成
+        一份纯选择，因此刷新时按模式剪掉下架模型是安全的（不再级联损毁分组）。
+
+        三件事都要按方言分派：
+        - ``model_overrides`` 补 ``is_manual`` 列（老库没有，``create_all`` 不会加列）；
+        - ``model_group_models`` 去掉指向 ``models`` 的外键（SQLite 只能重建表）；
+        - ``DROP TABLE models``。
+
+        「手工添加」的模型不在这里补数据：旧 ``origin='manual'`` 行本身没有管理配置，
+        不迁移（管理员重新添加即可）；语义由 ``is_manual`` 表达。
         """
+        dialect = self.engine.dialect.name
+        # 1) model_overrides.is_manual
+        cols = {col["name"] for col in inspect(self.engine).get_columns("model_overrides")}
+        if "is_manual" not in cols:
+            with self._session() as session:
+                session.execute(
+                    text(
+                        "ALTER TABLE model_overrides "
+                        "ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+        # 2) 去掉绑定表到 models 的外键
+        if dialect == "sqlite":
+            within = _group_models_references_models(self.engine)
+            if within:
+                self._rebuild_group_models_sqlite(include_model_fk=False)
+        elif dialect == "mysql":
+            fk = _mysql_fk_to_models(self.engine)
+            if fk:
+                with self._session() as session:
+                    session.execute(
+                        text(f"ALTER TABLE model_group_models DROP FOREIGN KEY `{fk}`")
+                    )
+        # 3) 删登记表（要放在去外键之后，否则 MySQL 会因被引用而拒绝）
+        with self._session() as session:
+            session.execute(text("DROP TABLE IF EXISTS models"))
+
+    def _rebuild_group_models_sqlite(
+        self, *, include_model_fk: bool = True, source_has_engine: bool = True
+    ) -> None:
+        """SQLite：重建 model_group_models。
+
+        - v6 升级用它把 engine 加进主键（源表**没有** engine 列 → ``source_has_engine=
+          False``，补字面量 ``claude``；``include_model_fk=True``，保持当时仍存在的
+          models 外键）；
+        - v8 升级用它去掉 models 外键（源表已有 engine → 原样搬；``include_model_fk=
+          False``）。
+
+        外键在 SQLite 上要临时关掉，否则重建期间删旧表会因引用而失败。数据原样保留。
+        """
+        model_fk = (
+            ", FOREIGN KEY (model_id) REFERENCES models(id) ON DELETE CASCADE"
+            if include_model_fk
+            else ""
+        )
+        engine_expr = "engine" if source_has_engine else f"'{DEFAULT_ENGINE}'"
         with self._session() as session:
             session.execute(text("PRAGMA foreign_keys=OFF"))
             session.execute(
@@ -975,14 +1029,15 @@ class ControlStore:
                     "model_id VARCHAR(190) NOT NULL, "
                     "created_at VARCHAR(40) NOT NULL, "
                     "PRIMARY KEY (group_id, engine, model_id), "
-                    "FOREIGN KEY (group_id) REFERENCES model_groups(id) ON DELETE CASCADE, "
-                    "FOREIGN KEY (model_id) REFERENCES models(id) ON DELETE CASCADE)"
+                    "FOREIGN KEY (group_id) REFERENCES model_groups(id) ON DELETE CASCADE"
+                    + model_fk
+                    + ")"
                 )
             )
             session.execute(
                 text(
                     "INSERT INTO model_group_models_new (group_id, engine, model_id, created_at) "
-                    f"SELECT group_id, '{DEFAULT_ENGINE}', model_id, created_at FROM model_group_models"
+                    f"SELECT group_id, {engine_expr}, model_id, created_at FROM model_group_models"
                 )
             )
             session.execute(text("DROP TABLE model_group_models"))
@@ -1116,6 +1171,10 @@ class ControlStore:
         ``models`` 按引擎分：``{engine: [model_id]}``。传进来的引擎键必须是合法
         引擎，未知键直接报错而不是静默丢掉——否则管理端拼错一个引擎名，看到的是
         「保存成功但分组是空的」。
+
+        ``model_id`` 不再要求「已登记」：绑定是一份纯选择，模型此刻在不在由当期
+        上游目录决定。管理端只从当期目录里勾选，所以正常路径下勾不到不存在的 id；
+        这里不校验存在性，是为了让「模型临时下架期间保留的旧选择」也能原样存回。
         """
         if not isinstance(models, dict):
             raise ValueError("models must be an object of {engine: [model_id]}")
@@ -1131,12 +1190,6 @@ class ControlStore:
         with self._session() as session:
             if session.get(m.ModelGroup, group_id) is None:
                 raise NotFoundError(f"model group not found: {group_id}")
-            wanted = {mid for ids in normalized.values() for mid in ids}
-            if wanted:
-                known = set(session.scalars(select(m.Model.id).where(m.Model.id.in_(wanted))))
-                missing = [mid for mid in wanted if mid not in known]
-                if missing:
-                    raise NotFoundError("unknown model ids: " + ", ".join(sorted(missing)))
             session.execute(
                 delete(m.ModelGroupModel).where(m.ModelGroupModel.group_id == group_id),
                 execution_options=_NO_SYNC,

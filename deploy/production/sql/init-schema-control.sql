@@ -35,21 +35,13 @@ CREATE TABLE IF NOT EXISTS nodes (
     UNIQUE KEY uq_control_nodes_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='执行节点登记、心跳和配置同步';
 
-CREATE TABLE IF NOT EXISTS models (
-    id VARCHAR(190) PRIMARY KEY COMMENT '模型 id，与网关 / 订阅目录里的一致',
-    display_name VARCHAR(256) NULL COMMENT '探测上报的显示名，仅供管理端列表展示',
-    origin VARCHAR(32) NOT NULL DEFAULT 'gateway' COMMENT 'gateway / subscription 由探测写入，manual 为手工添加',
-    first_seen_at VARCHAR(40) NOT NULL COMMENT '第一次被探测到的时间',
-    last_seen_at VARCHAR(40) NULL COMMENT '最近一次被探测到的时间；久未更新说明上游不再供它',
-    updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模型登记表：哪些 id 被探测到过，只增不删，供分组绑定引用';
-
 CREATE TABLE IF NOT EXISTS model_overrides (
     engine VARCHAR(16) NOT NULL COMMENT 'claude / codex；同一模型 id 两个引擎各存一份',
     model_id VARCHAR(190) NOT NULL COMMENT '模型 id',
     display_name_override VARCHAR(128) NULL COMMENT '管理员覆盖的显示名；NULL=用探测上报的',
     context_window INT NULL COMMENT '上下文窗口覆盖；NULL=用探测值或内置已知值',
     is_oneshot TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=辅助模型；每个引擎最多一行为 1，由应用保证',
+    is_manual TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=管理员手工添加的模型；豁免目录刷新的自动剪枝',
     updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
     PRIMARY KEY (engine, model_id),
     KEY idx_control_model_overrides_oneshot (engine, is_oneshot)
@@ -67,14 +59,12 @@ CREATE TABLE IF NOT EXISTS model_groups (
 CREATE TABLE IF NOT EXISTS model_group_models (
     group_id VARCHAR(64) NOT NULL COMMENT '分组 ID',
     engine VARCHAR(16) NOT NULL COMMENT 'claude / codex；绑定按引擎分，只绑一个引擎不影响另一个',
-    model_id VARCHAR(190) NOT NULL COMMENT '模型 id',
+    model_id VARCHAR(190) NOT NULL COMMENT '模型 id；不指向任何表，是对当期上游目录的一份「选择」',
     created_at VARCHAR(40) NOT NULL COMMENT '绑定时间',
     PRIMARY KEY (group_id, engine, model_id),
     KEY idx_control_model_group_models_model (model_id),
     CONSTRAINT fk_control_group_models_group FOREIGN KEY (group_id)
-        REFERENCES model_groups(id) ON DELETE CASCADE,
-    CONSTRAINT fk_control_group_models_model FOREIGN KEY (model_id)
-        REFERENCES models(id) ON DELETE CASCADE
+        REFERENCES model_groups(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='分组能用哪些模型，按引擎分';
 
 CREATE TABLE IF NOT EXISTS users (
@@ -137,5 +127,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 7, UTC_TIMESTAMP())
+VALUES ('control-plane', 8, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

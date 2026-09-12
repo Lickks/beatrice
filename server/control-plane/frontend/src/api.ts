@@ -359,8 +359,8 @@ export type GlobalCatalogModel = {
   // heuristic=按模型名猜的兜底。管理端据此区分「真值」和「编的」。
   effort_source?: EffortSource | null;
   override?: boolean;
-  // 登记表里有、这次探测没报的模型；管理端仍然列出，客户端目录里没有。
-  stale?: boolean;
+  //: 管理员手工添加的模型（上游目录没报也算可用）；客户端目录里也会有。
+  manual?: boolean;
 };
 
 export type EffortSource = {
@@ -390,6 +390,8 @@ export type GlobalModelOverride = {
   display_name?: string | null;
   context_window?: number | null;
   oneshot?: boolean;
+  //: 管理员手工添加的模型；豁免目录刷新的自动剪枝。
+  manual?: boolean;
 };
 
 //: 两个引擎的标识；模型属性覆盖与分组绑定都按它各存一份。
@@ -679,17 +681,18 @@ export type ModelGroup = {
   updated_at?: string;
 };
 
-export type RegisteredModel = {
-  id: string;
+export type ModelGroupOverride = {
   display_name?: string | null;
-  origin?: string;
-  first_seen_at?: string;
-  last_seen_at?: string | null;
+  context_window?: number | null;
+  oneshot?: boolean;
+  //: 管理员手工添加的模型（上游目录没报也算可用），豁免刷新时的自动剪枝。
+  manual?: boolean;
 };
 
 export type ModelGroupList = {
   groups: ModelGroup[];
-  models: RegisteredModel[];
+  //: 每个引擎的模型覆盖（含 manual 标记）；分组勾选只对「手工项」例外。
+  overrides?: Partial<Record<ModelEngine, Record<string, ModelGroupOverride>>>;
   // "" = 不设默认分组，没挂组的账号看到全部模型。
   default_group_id?: string;
 };

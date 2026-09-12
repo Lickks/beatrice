@@ -306,7 +306,7 @@ def test_list_models_merges_manual_overrides(monkeypatch) -> None:
             None,
         ),
     )
-    platset.set_model_override("manual-model", context_window=1_000_000, actor="test")
+    platset.set_model_override("manual-model", context_window=1_000_000, manual=True, actor="test")
     platset.set_model_override("gw-model", context_window=200_000, actor="test")
 
     catalog = modelsmod.list_models()
@@ -353,7 +353,7 @@ def test_subscription_catalog_does_not_inject_gateway_overrides(monkeypatch) -> 
 
 def test_gateway_catalog_injects_admin_overrides(monkeypatch) -> None:
     monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
-    platset.set_model_override("manual-model", context_window=1_000_000, actor="test")
+    platset.set_model_override("manual-model", context_window=1_000_000, manual=True, actor="test")
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
@@ -723,15 +723,14 @@ def test_default_model_group_catches_ungrouped(monkeypatch) -> None:
     }
 
 
-# --- models 表：属性与派生的 override 线格式 ---
+# --- model_overrides：属性与派生的 override 线格式 ---
 
 
 def _mem_store():
     from test_control_plane import sqlite_control_store
 
-    store = sqlite_control_store()
-    store.sync_models([{"id": "gw-opus", "name": "GW Opus"}], origin="gateway")
-    return store
+    # 不再有登记表可播种：目录里有什么由上游回答，覆盖表按 (engine, model_id) 独立存在。
+    return sqlite_control_store()
 
 
 def test_model_attributes_partial_write_keeps_others() -> None:
@@ -748,45 +747,47 @@ def test_model_attributes_partial_write_keeps_others() -> None:
 
 def test_model_oneshot_is_exclusive() -> None:
     store = _mem_store()
-    store.sync_models([{"id": "gw-flash"}], origin="gateway")
     store.set_model_attributes("gw-opus", is_oneshot=True)
     store.set_model_attributes("gw-flash", is_oneshot=True)
     flagged = [mid for mid, ov in store.model_override_map().items() if ov.get("oneshot")]
     assert flagged == ["gw-flash"]
 
 
-def test_manual_model_row_exists_without_probe() -> None:
-    """手工添加的模型直接落一行，不用等目录刷新就能被分组勾上。"""
+def test_manual_model_is_a_flag_not_a_registry_row() -> None:
+    """手工添加的模型靠 is_manual 标记表达，不再落登记表；分组能直接绑它。"""
     store = _mem_store()
-    store.set_model_attributes("hand-added", context_window=128_000)
-    assert [row["id"] for row in store.list_model_registry()] == ["gw-opus", "hand-added"]
+    store.set_model_attributes("hand-added", context_window=128_000, is_manual=True)
+    assert store.model_override_map()["hand-added"] == {
+        "context_window": 128_000,
+        "manual": True,
+    }
     group = store.create_model_group(name="g")
+    # 绑定不校验模型是否存在（目录是上游的事），手工项也一样能绑。
     assert store.set_model_group_models(
         group["id"], {"claude": ["hand-added"]}
     )["model_ids"] == {"claude": ["hand-added"]}
 
 
-def test_clear_attributes_drops_unprobed_manual_row_only() -> None:
-    """删配置：探测到过的模型回到探测值留着行，纯手工加的整行删掉。"""
+def test_clear_attributes_removes_the_row() -> None:
+    """删配置 = 删掉这个模型在该引擎下的整行管理配置（没有登记表要顾）。"""
     store = _mem_store()
     store.set_model_attributes("gw-opus", display_name_override="定制名")
-    store.set_model_attributes("hand-added", context_window=128_000)
+    store.set_model_attributes("hand-added", context_window=128_000, is_manual=True)
 
     assert store.clear_model_attributes("hand-added") is True
-    assert [row["id"] for row in store.list_model_registry()] == ["gw-opus"]
+    assert "hand-added" not in store.model_override_map()
 
     assert store.clear_model_attributes("gw-opus") is True
-    assert [row["id"] for row in store.list_model_registry()] == ["gw-opus"]
     assert store.model_override_map() == {}
 
 
-def test_probe_never_clobbers_attributes_or_drops_rows() -> None:
-    """探测只 upsert：不碰管理端覆盖，也不删这次没探到的行。"""
+def test_updating_attributes_never_touches_other_models() -> None:
+    """写一个模型的覆盖不碰别的模型（覆盖表就是唯一事实源，没有登记表会被顺带改）。"""
     store = _mem_store()
     store.set_model_attributes("gw-opus", display_name_override="定制名")
-    store.sync_models([{"id": "gw-new"}], origin="gateway")
-    assert {row["id"] for row in store.list_model_registry()} == {"gw-opus", "gw-new"}
+    store.set_model_attributes("gw-new", context_window=64_000)
     assert store.model_override_map()["gw-opus"]["display_name"] == "定制名"
+    assert "gw-opus" not in {m for m in store.model_override_map() if m == "gw-new"}
 
 
 def test_legacy_override_import_is_idempotent() -> None:
@@ -794,7 +795,6 @@ def test_legacy_override_import_is_idempotent() -> None:
     from test_control_plane import sqlite_control_store
 
     store = sqlite_control_store()
-    store.sync_models([{"id": "gw-opus"}], origin="gateway")
     store.set_platform_setting("runtime.config", {"settings": {"model_overrides": {
         "gw-opus": {"display_name": "旧名", "context_window": 200_000},
         "hand-added": {"context_window": 128_000, "oneshot": True},
@@ -804,11 +804,6 @@ def test_legacy_override_import_is_idempotent() -> None:
     assert store.model_override_map() == {
         "gw-opus": {"display_name": "旧名", "context_window": 200_000},
         "hand-added": {"context_window": 128_000, "oneshot": True},
-    }
-    # 手工模型有了真行，来源标 manual
-    assert {row["id"]: row["origin"] for row in store.list_model_registry()} == {
-        "gw-opus": "gateway",
-        "hand-added": "manual",
     }
 
     # 再跑一次不覆盖：先改掉一个值，搬迁不应把它改回去
@@ -843,7 +838,6 @@ def test_overrides_are_scoped_per_engine() -> None:
 def test_oneshot_is_exclusive_per_engine() -> None:
     """辅助模型每个引擎各一个，Claude 换辅助模型不该把 Codex 的顶掉。"""
     store = _mem_store()
-    store.sync_models([{"id": "gw-flash"}, {"id": "gw-mini"}], origin="gateway")
     store.set_model_attributes("gw-opus", engine="claude", is_oneshot=True)
     store.set_model_attributes("gw-flash", engine="codex", is_oneshot=True)
     store.set_model_attributes("gw-mini", engine="codex", is_oneshot=True)
@@ -855,20 +849,19 @@ def test_oneshot_is_exclusive_per_engine() -> None:
 
 
 def test_clearing_one_engine_keeps_the_other() -> None:
-    """清掉一个引擎的覆盖，另一个引擎那份不动；两边都清完才删掉手工登记行。"""
+    """清掉一个引擎的覆盖，另一个引擎那份不动。"""
     store = _mem_store()
-    store.set_model_attributes("hand-added", engine="claude", context_window=128_000)
-    store.set_model_attributes("hand-added", engine="codex", context_window=200_000)
+    store.set_model_attributes("hand-added", engine="claude", context_window=128_000, is_manual=True)
+    store.set_model_attributes("hand-added", engine="codex", context_window=200_000, is_manual=True)
 
     assert store.clear_model_attributes("hand-added", engine="claude") is True
     assert store.model_override_map(engine="claude") == {}
     assert store.model_override_map(engine="codex")["hand-added"]["context_window"] == 200_000
-    # 登记行还在 —— 另一个引擎还引用它
-    assert "hand-added" in {row["id"] for row in store.list_model_registry()}
+    # Codex 那份还在（手工标记也在）
+    assert store.model_override_map(engine="codex")["hand-added"]["manual"] is True
 
     assert store.clear_model_attributes("hand-added", engine="codex") is True
-    # 两边都清完，纯手工加的登记行一并删掉
-    assert "hand-added" not in {row["id"] for row in store.list_model_registry()}
+    assert store.model_override_map(engine="codex") == {}
 
 
 def test_list_models_does_not_mix_engine_overrides(monkeypatch) -> None:
@@ -890,13 +883,25 @@ def test_manual_model_injection_is_per_engine(monkeypatch) -> None:
     """手工添加的模型只进它所属引擎的目录。"""
     _stub_gateway(monkeypatch, ids=("gw-opus",))
     platset.apply_patch(
-        {"model_overrides": {"codex": {"hand-codex": {"context_window": 128_000}}}},
+        {"model_overrides": {"codex": {"hand-codex": {"context_window": 128_000, "manual": True}}}},
         actor="test",
     )
     codex_ids = {m["id"] for m in modelsmod.list_models(engine="codex")["models"]}
     claude_ids = {m["id"] for m in modelsmod.list_models(engine="claude")["models"]}
     assert "hand-codex" in codex_ids
     assert "hand-codex" not in claude_ids
+
+
+def test_non_manual_override_does_not_inject_model(monkeypatch) -> None:
+    """只有 manual 标记才把模型拉进目录；普通覆盖不注入（否则下架模型会被救回来）。"""
+    _stub_gateway(monkeypatch, ids=("gw-opus",))
+    platset.apply_patch(
+        {"model_overrides": {"claude": {"ghost-model": {"context_window": 200_000}}}},
+        actor="test",
+    )
+    ids = {m["id"] for m in modelsmod.list_models(engine="claude")["models"]}
+    assert "ghost-model" not in ids
+    assert ids == {"gw-opus"}
 
 
 def test_group_filter_is_per_engine(monkeypatch) -> None:

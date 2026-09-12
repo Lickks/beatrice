@@ -548,6 +548,8 @@ def model_overrides(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
             entry["display_name"] = dn.strip()
         if val.get("oneshot"):
             entry["oneshot"] = True
+        if val.get("manual"):
+            entry["manual"] = True
         if entry:
             out[mid] = entry
     return out
@@ -707,6 +709,8 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
     # efforts/default_effort 的条目一律忽略，让旧配置在滚动升级期间自然失效。
     if val.get("oneshot"):
         entry["oneshot"] = True
+    if val.get("manual"):
+        entry["manual"] = True
     return entry
 
 
@@ -744,11 +748,14 @@ def set_model_override(
     engine: str = DEFAULT_ENGINE,
     context_window: int | None = None,
     display_name: str | None = None,
+    manual: bool | None = None,
     actor: str = "admin",
 ) -> None:
-    """Upsert one model override for one engine. context_window None keeps existing.
+    """Upsert one model override for one engine. None keeps the existing value.
 
-    只剩显示名与上下文窗口 —— 档位不再是人工配置项（见 ``effort_probe``）。
+    只剩显示名、上下文窗口与「手工添加」标记 —— 档位不再是人工配置项（见
+    ``effort_probe``）。``manual=True`` 让该模型即使上游没供也留在目录里，并豁免
+    目录刷新的自动剪枝。
     """
     eng = str(engine or "").strip().lower()
     if eng not in VALID_ENGINES:
@@ -777,6 +784,11 @@ def set_model_override(
             entry["display_name"] = display_name
         else:
             entry.pop("display_name", None)
+    if manual is not None:
+        if manual:
+            entry["manual"] = True
+        else:
+            entry.pop("manual", None)
     if not entry:
         per_engine.pop(mid, None)
     else:
