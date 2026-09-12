@@ -1054,6 +1054,11 @@ class AdminService:
                     # 是「该引擎经这条网关发送时 effort 会不会生效」。管理端两者都要展示。
                     "native_protocol": outcome.get("native_protocol"),
                     "native_effort_effective": outcome.get("native_effort_effective"),
+                    # 这次减法用的基线与被上游拒掉的档：管理端据此说清「哪些档是基线里
+                    # 本来就有的、哪些被拿掉了」，也能分辨「没拒任何档 = 无模型级证据」。
+                    "baseline_efforts": outcome.get("baseline_efforts"),
+                    "baseline_source": outcome.get("baseline_source"),
+                    "rejected": outcome.get("rejected"),
                     "channel_note": outcome.get("channel_note"),
                     "detail": outcome.get("detail"),
                     "probed_at": outcome.get("probed_at"),
