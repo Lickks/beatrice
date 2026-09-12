@@ -64,12 +64,13 @@
 **主检出 `D:\Document\项目管理系统\beatrice` 只当集成与运行环境，不当编码现场。** 新功能、bug 修复、重构、改配置 / 文档等**任何会产生 diff 的操作**，先开 worktree 再动手；只读操作（查代码、读日志、跑只读检查、在现有 lab 上验证）不开。多会话并行时各占一个 worktree，主检出保持干净、随时可 `git pull`。
 
 ```bash
-git worktree add -b cindy/<name> .cindy-worktrees/<name> Beatrice
+git worktree add -b beatrice/<name> .cindy-worktrees/<name> Beatrice
 ```
 
-- **目录与分支跟仓库既有约定**：托管目录 `.cindy-worktrees/<name>`、分支 `cindy/<name>`。这是上游 [`development-workflow.md`](client/docs/dev-rules/development-workflow.md) 的 dogfooding 契约和 Server 端 `awb_node/workspace/worktree.py`（`MANAGED_WORKTREE_DIR_NAME`）在用的命名，不要自造
-- **一个任务一个 worktree 一个分支**。全局约定「完成即提交 → 提在当前主分支」在这里换成：先提到 `cindy/<name>`，验证通过再 merge 回 `Beatrice`。**用 merge，不要 rebase**，不动已在共享分支上的历史
+- **目录跟仓库既有约定、分支用我们自己的前缀**：托管目录仍是 `.cindy-worktrees/<name>`（Server 端 `awb_node/workspace/worktree.py` 的 `MANAGED_WORKTREE_DIR_NAME` 常量，不要自造）；分支一律 `beatrice/<name>`。产品运行时自己建的会话 worktree 走 `cindy/<name>`，那是另一套命名空间，**我们手动开的任务 worktree 一律 `beatrice/<name>`，别混**
+- **一个任务一个 worktree 一个分支**。全局约定「完成即提交 → 提在当前主分支」在这里换成：先提到 `beatrice/<name>`，验证通过再 merge 回 `Beatrice`。**用 merge，不要 rebase**，不动已在共享分支上的历史
 - **收尾**：相关单测 + 改动涉及的每个 package 的 `pnpm --filter <包名> run --if-present typecheck` 通过 → merge 回 `Beatrice` → `git worktree remove`
+- **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d beatrice/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝
 - **worktree 不共享 `node_modules`**：client 是 monorepo（`.npmrc` hoisted），新 worktree 首次要 `pnpm install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
 - **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启 + 那套 lab
 - **并行 dev 同向**：每个实例一个 worktree + `--isolated=<名字>` 命名沙箱（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)「并行多开 dev」）。内存有限，别同时开太多
