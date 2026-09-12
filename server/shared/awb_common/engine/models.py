@@ -892,12 +892,19 @@ def _fetch_gateway_models(
 
 
 def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]]:
-    """Entries for admin-configured models the gateway does NOT report."""
+    """Entries for models the admin **manually added** (``manual`` flag) under this engine.
+
+    只有显式手工添加的模型才注入目录：旧设计里「只要有一条覆盖就把模型拉回目录」，
+    把已经下架的模型也救了回来，管理端点进去必然失败。手工项不属于上游，天然豁免
+    目录刷新的自动剪枝。
+    """
     from awb_common.admin import platform_settings as ps
 
     overrides = ps.model_overrides(engine)
     out: list[dict[str, Any]] = []
     for mid, ov in overrides.items():
+        if not ov.get("manual"):
+            continue
         display = _effective_display_name(mid, None, engine=engine)
         # 手工添加的模型网关不一定供得出来：档位同样走「探测 > 上报 > 启发式」，
         # 拿不到探测结果就是启发式兜底，不再读管理端手填（手填入口已移除）。
@@ -915,6 +922,7 @@ def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]
                 "effort_source": _effort_source(mid, None, engine=engine),
                 "mode": "chat",
                 "override": True,
+                "manual": True,
             }
         )
     return out

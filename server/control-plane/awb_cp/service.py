@@ -26,12 +26,12 @@ VALID_ROLES = frozenset({ROLE_CONTROL_PLANE, ROLE_EXECUTION_NODE})
 VALID_NODE_STATUSES = frozenset({"offline", "online", "disabled"})
 
 #: 管理端字段名 → model_overrides 表列名。表里显示名分两列：探测上报的和管理员覆盖的。
+#: 档位不在其中（不再人工配置，真值来自档位探测）。``manual`` 是「手工添加模型」标记。
 MODEL_FIELD_COLUMNS = {
     "display_name": "display_name_override",
     "context_window": "context_window",
-    "efforts": "efforts",
-    "default_effort": "default_effort",
     "oneshot": "is_oneshot",
+    "manual": "is_manual",
 }
 
 #: 覆盖/分组都按引擎存，缺省引擎跟着全局目录口径走。
@@ -853,30 +853,14 @@ class ControlPlaneService:
 
     # ---- models ---------------------------------------------------------
 
-    def register_probed_models(self, catalog: Any) -> None:
-        """把一次探测到的模型并进 models 登记表。
-
-        登记表只增不删：分组绑定挂在它上面，网关探不到时删行会把管理员配好的分组
-        一起清掉。探不到的行留着，last_seen_at 表达「最近没见到」。
-        """
-        if not isinstance(catalog, dict):
-            return
-        entries = catalog.get("models")
-        if not isinstance(entries, list):
-            return
-        mode = str(catalog.get("auth_mode") or "gateway")
-        origin = "subscription" if mode == "claude_subscription" else "gateway"
-        try:
-            self.store.sync_models([m for m in entries if isinstance(m, dict)], origin=origin)
-        except Exception as error:  # noqa: BLE001 — 登记失败不该让目录刷新整个失败
-            import logging
-
-            logging.getLogger("awb.control").warning("model registry sync failed: %s", error)
-
     def model_group_overview(self) -> dict[str, Any]:
+        """分组页要的全部数据。
+
+        **没有「登记表」了**：哪些模型可用由当期目录回答，模型页会按引擎/模式把它算
+        出来。这里只出分组、覆盖（含 ``manual`` 标记）与默认分组。
+        """
         return {
             "groups": self.store.list_model_groups(),
-            "models": self.store.list_model_registry(),
             "overrides": {
                 engine: self.store.model_override_map(engine=engine)
                 for engine in VALID_ENGINES
@@ -959,6 +943,10 @@ class ControlPlaneService:
         fields = {MODEL_FIELD_COLUMNS[key]: params[key] for key in present}
         if fields.get("is_oneshot") is None and "oneshot" in params:
             fields["is_oneshot"] = False
+        # 「手工添加模型」现在没有登记表可写：它就是这个引擎下的一份覆盖，带 is_manual
+        # 标记。该标记让目录把它列出来（上游没报也算），并豁免刷新时的自动剪枝。
+        if fields.get("is_manual") is None and "manual" in params:
+            fields["is_manual"] = bool(params["manual"])
         self.store.set_model_attributes(model_id, engine=engine, **fields)
         return self._sync_model_overrides_to_nodes()
 

@@ -61,16 +61,16 @@ class ControlPlaneServiceTests(unittest.TestCase):
         )
 
     def test_schema_version_matches_store(self) -> None:
-        # 本分支把 CP schema 推到 7（分组 v4、属性入表 v5、属性按引擎分 v6、
-        # 删人工档位列 v7）。
-        self.assertEqual(SCHEMA_VERSION, 7)
+        # 本分支把 CP schema 推到 8（分组 v4、属性入表 v5、属性按引擎分 v6、
+        # 删人工档位列 v7、删模型登记表并给绑定去外键 v8）。
+        self.assertEqual(SCHEMA_VERSION, 8)
         with self.store._session() as session:
             stamped = session.scalar(
                 select(models.SchemaMeta.version).where(
                     models.SchemaMeta.component == "control-plane"
                 )
             )
-        self.assertEqual(stamped, 7)
+        self.assertEqual(stamped, 8)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")
@@ -841,7 +841,6 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
     def test_model_group_http_contract(self) -> None:
         """模型分组的 HTTP 面：增删改、绑模型、挂账号、默认分组、删组后的回落。"""
         store = sqlite_control_store()
-        store.sync_models([{"id": "gw-opus"}, {"id": "gw-flash"}], origin="gateway")
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
         ):
@@ -859,9 +858,9 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 return response.json()["result"]
 
-            # 登记表里应当列出探测到的模型，供勾选
+            # 没有登记表了：分组总览只出分组、覆盖与默认分组，不再列「已登记模型」。
             listed = rpc("admin_model_group_list")
-            self.assertEqual([row["id"] for row in listed["models"]], ["gw-flash", "gw-opus"])
+            self.assertNotIn("models", listed)
             self.assertEqual(listed["groups"], [])
             self.assertEqual(listed["default_group_id"], "")
 
@@ -869,13 +868,10 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             group_id = created["group"]["id"]
             self.assertEqual(created["group"]["model_ids"], {"claude": ["gw-flash"]})
 
-            # 绑一个登记表里没有的模型要被拒
-            rejected = client.post(
-                "/rpc", headers=headers,
-                json={"method": "admin_model_group_update",
-                      "params": {"group_id": group_id, "models": {"claude": ["nope"]}}},
-            )
-            self.assertEqual(rejected.status_code, 404, rejected.text)
+            # 绑定是一份纯选择：模型此刻在不在由当期目录决定，写绑定不再校验存在性
+            updated = rpc("admin_model_group_update",
+                          {"group_id": group_id, "models": {"claude": ["gw-flash", "gw-opus"]}})
+            self.assertEqual(updated["group"]["model_ids"], {"claude": ["gw-flash", "gw-opus"]})
 
             # 挂账号：分组名回填到账号视图
             service = client.app.state.control_plane

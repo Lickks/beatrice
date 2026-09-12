@@ -46,6 +46,31 @@ def infer_catalog_mode(catalog: Any) -> str | None:
     return None
 
 
+def _catalog_model_ids(snapshot_or_catalog: Any) -> set[str]:
+    """从一份快照（``{"catalog": {...}}``）或裸目录里取出模型 id 集合。
+
+    用于刷新前后做差集，找出「同一模式同一引擎下、这次下架的模型」。
+    """
+    if isinstance(snapshot_or_catalog, dict) and "catalog" in snapshot_or_catalog:
+        payload = snapshot_or_catalog.get("catalog")
+    else:
+        payload = snapshot_or_catalog
+    if not isinstance(payload, dict):
+        return set()
+    entries = payload.get("models")
+    if not isinstance(entries, list):
+        return set()
+    out: set[str] = set()
+    for entry in entries:
+        if isinstance(entry, dict):
+            mid = str(entry.get("id") or "").strip()
+        else:
+            mid = str(entry or "").strip()
+        if mid:
+            out.add(mid)
+    return out
+
+
 def infer_catalog_engine(catalog: Any) -> str | None:
     """Map a stored catalog payload to claude | codex.
 
@@ -74,6 +99,7 @@ class ModelCatalogSnapshotManager:
         now: Callable[[], datetime] | None = None,
         current_mode: Callable[[], str] | None = None,
         engine: str = DEFAULT_ENGINE,
+        on_models_removed: Callable[[str, set[str]], Any] | None = None,
     ) -> None:
         self.store = store
         self.fetch_catalog = fetch_catalog
@@ -82,6 +108,11 @@ class ModelCatalogSnapshotManager:
         self._current_mode = current_mode or (lambda: MODE_GATEWAY)
         # 固定在实例上,不是每次调用传参——见上面 ENGINE_* 常量旁的说明。
         self.engine = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
+        # 刷新成功后，把「这次相比**同一 mode+engine 桶**里上一次目录少掉的 id」交出去，
+        # 由控制面据此剪掉分组绑定。回调只比较同一个桶，所以切认证模式不会误剪 ——
+        # 另一模式的 id 根本不在本桶的上一次目录里。手工添加的模型不在任何目录里，
+        # 天然豁免。
+        self._on_models_removed = on_models_removed
         self._lock = threading.Lock()
         self._loading = False
         self._idle = threading.Event()
@@ -195,6 +226,8 @@ class ModelCatalogSnapshotManager:
                 self._put_bucket(state, mode, self.engine, current)
                 self._save_state(state, updated_by="model-catalog-refresh")
                 return
+            previous_ids = _catalog_model_ids(self._bucket(state, fetched_mode, self.engine))
+            current_ids = _catalog_model_ids({"catalog": catalog})
             self._put_bucket(
                 state,
                 fetched_mode,
@@ -219,6 +252,19 @@ class ModelCatalogSnapshotManager:
                 )
                 self._put_bucket(state, mode, self.engine, current)
             self._save_state(state, updated_by="model-catalog-refresh")
+            # 这次成功刷新（已落盘）之后才剪枝：同一桶内、上次有而这次没有的 id 才是
+            # 「本模式本引擎下架了」。首次刷新（上次为空）差集为空，不剪。手工模型不在
+            # 目录里，天然不在差集里。
+            removed = previous_ids - current_ids
+            if removed and self._on_models_removed is not None:
+                try:
+                    self._on_models_removed(self.engine, removed)
+                except Exception:  # noqa: BLE001 — 剪枝失败不该让刷新整个失败
+                    import logging
+
+                    logging.getLogger("awb.control").warning(
+                        "model catalog prune failed", exc_info=True
+                    )
         except Exception as exc:
             state = self._load_state()
             snapshot = self._bucket(state, mode, self.engine)

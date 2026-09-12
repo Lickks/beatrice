@@ -76,25 +76,6 @@ class Node(ControlBase):
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
 
-class Model(ControlBase):
-    """模型登记表：只记「哪个 id 被探测到过」，与引擎无关。
-
-    引擎维度的属性覆盖在 :class:`ModelOverride` 里。两张表不合并：网关模式下两个
-    引擎探到的是同一份 id 清单，合表就只能给一个 id 存一份覆盖，「给 Claude 改上
-    下文窗口会连带改掉 Codex」就是这么来的。
-    """
-
-    __tablename__ = "models"
-    __table_args__ = {**_TABLE_ARGS}
-
-    id: Mapped[str] = mapped_column(String(190), primary_key=True)
-    display_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    origin: Mapped[str] = mapped_column(String(32), nullable=False, server_default="gateway")
-    first_seen_at: Mapped[str] = mapped_column(String(40), nullable=False)
-    last_seen_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
-
-
 class ModelOverride(ControlBase):
     """管理端对一个模型属性的覆盖，按 ``(engine, model_id)`` 一行。
 
@@ -102,6 +83,9 @@ class ModelOverride(ControlBase):
 
     只有显示名与上下文窗口 —— 档位不再是人工配置项（真值来自档位探测，见
     ``models.effort_probes`` / ``awb_common.engine.effort_probe``）。
+
+    ``is_manual`` 标记「管理员手工添加的模型」（上游目录没报、要显式放进来用）。
+    这类条目豁免目录刷新时的自动剪枝 —— 它本来就不来自上游。
     """
 
     __tablename__ = "model_overrides"
@@ -115,6 +99,7 @@ class ModelOverride(ControlBase):
     display_name_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_oneshot: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
 
@@ -137,6 +122,10 @@ class ModelGroupModel(ControlBase):
 
     绑定时必须带上 engine：网关模式下两个引擎共享同一份 model id 清单，只绑裸 id
     等于「勾一个模型就对两个引擎同时放行」，管理员想只给一边根本做不到。
+
+    ``model_id`` **不指向任何表**：它是一份「选择」，有没有这个模型由当期上游目录
+    决定。绑定不再挂 ``models`` 外键，正是为了让「目录刷新后自动剪掉下架模型」可以
+    安全执行 —— 旧设计里绑定指着一张只增不删的登记表，删登记行会级联清空分组。
     """
 
     __tablename__ = "model_group_models"
@@ -153,11 +142,7 @@ class ModelGroupModel(ControlBase):
         primary_key=True,
     )
     engine: Mapped[str] = mapped_column(String(16), primary_key=True)
-    model_id: Mapped[str] = mapped_column(
-        String(190),
-        ForeignKey("models.id", name="fk_control_group_models_model", ondelete="CASCADE"),
-        primary_key=True,
-    )
+    model_id: Mapped[str] = mapped_column(String(190), primary_key=True)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
 
