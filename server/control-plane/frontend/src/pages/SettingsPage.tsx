@@ -548,8 +548,8 @@ export default function SettingsPage() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void loadGroups(); }, [loadGroups]);
-  // 进分组页时登记表也重拉一次：刷新目录只写服务端 models 表，前端这份
-  // registeredModels 是页面挂载时取的快照，不重拉就勾不到刚探出来的模型。
+  // 进分组页时覆盖也重拉一次：分组勾选候选来自当期目录（settings），而覆盖里的
+  // manual 标记决定哪些手工模型也在候选里，页面挂载时那份可能已经过期。
   useEffect(() => { if (tab === "groups") { void loadOperators(); void loadGroups(); } }, [tab, loadGroups, loadOperators]);
   useEffect(() => { if (tab === "quota") void loadQuotas(); }, [tab, loadQuotas]);
 
