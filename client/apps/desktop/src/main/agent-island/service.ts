@@ -211,9 +211,13 @@ export function initAgentIslandService(deps: AgentIslandServiceDeps): AgentIslan
     ...deps,
     nativeHost: deps.nativeHost ?? (supportsNativeIsland ? undefined : HEADLESS_AGENT_ISLAND_NATIVE_HOST),
   });
+  // 台前会话上报所有平台都要接(侧栏完成绿点的抑制依赖它);有原生岛的平台由
+  // registerIpc 一并注册,无岛平台在这里单独注册。其余平台 setEnabled(false) 后,
+  // 状态机照旧以无头模式运行并把活动快照广播给 renderer(见 publish 的免岛分支)。
   if (supportsNativeIsland) {
     serviceSingleton.registerIpc();
   } else {
+    serviceSingleton.registerVisibleSessionIpc();
     serviceSingleton.setEnabled(false);
   }
   return serviceSingleton;
@@ -471,7 +475,14 @@ export class AgentIslandService {
     this.handleInteractionDismissed(entry.sessionId, requestId);
   }
 
-  registerIpc(): void {
+  /**
+   * 「用户正在看哪条会话」的上报。**所有平台都要注册** —— 它同时服务两件事:
+   * 台前会话的已读 ack,以及 shouldSmartSuppressSession 对前台完成态未读的抑制
+   * (侧栏完成绿点是否亮就取决于它)。非 mac 没有岛面,但侧栏消费的是同一份活动
+   * 快照,不注册就会让「正在看的会话跑完仍亮绿点、必须切走再切回」。
+   * 岛 UI 及其余设置项仍是 mac 专属,见 registerIpc。
+   */
+  registerVisibleSessionIpc(): void {
     ipcMain.handle(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL, (event, sessionId: unknown) => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender);
       if (!sourceWindow || sourceWindow.isDestroyed()) {
@@ -493,6 +504,10 @@ export class AgentIslandService {
       }
       return { ok: true };
     });
+  }
+
+  registerIpc(): void {
+    this.registerVisibleSessionIpc();
 
     ipcMain.handle(AGENT_ISLAND_SET_ENABLED_CHANNEL, (_event, enabled: unknown) => {
       if (typeof enabled !== 'boolean') {

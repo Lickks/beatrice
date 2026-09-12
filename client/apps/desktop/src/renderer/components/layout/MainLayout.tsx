@@ -70,7 +70,7 @@ import {
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { syncNotificationsEnabledToMain } from '@/hooks/useNotificationSettings';
-import { isAgentIslandSupported, toggleAgentIslandSoundEnabled } from '@/hooks/useAgentIslandSettings';
+import { toggleAgentIslandSoundEnabled } from '@/hooks/useAgentIslandSettings';
 import { requestNewWorkerFromShortcut } from '@/features/cc-agent/lib/newWorkerShortcut';
 // chat-data-localization F1 V0.4 / M-FE6
 import { useCorruptionRestoredToast } from '@/hooks/useCorruptionRestoredToast';
@@ -442,10 +442,12 @@ export function MainLayout() {
   );
 
   const syncAgentIslandVisibleSession = useCallback(() => {
-    if (!isAgentIslandSupported()) return;
+    // 上报平台无关:非 mac 没有岛面,但主进程的状态机照旧运行,侧栏完成绿点的
+    // 抑制(shouldSmartSuppressSession)依赖它。只保留焦点门 —— 用户在别的窗口时
+    // 不构成「正在看」,主进程侧也会再校一次 sourceWindow.isFocused()。
     if (!document.hasFocus()) return;
     if (isAgentIslandVisibleSessionOwnedByWorkdirBrowseRoute(location.pathname)) return;
-    void window.electronAPI.agentIsland?.setVisibleSession?.(
+    void window.electronAPI?.agentIsland?.setVisibleSession?.(
       splitVisibleSessionIds.length >= 2 ? splitVisibleSessionIds : routeSessionId,
     );
   }, [location.pathname, routeSessionId, splitVisibleSessionIds]);
@@ -477,8 +479,7 @@ export function MainLayout() {
 
   useEffect(
     () => () => {
-      if (!isAgentIslandSupported()) return;
-      void window.electronAPI.agentIsland?.setVisibleSession?.(null);
+      void window.electronAPI?.agentIsland?.setVisibleSession?.(null);
     },
     [],
   );
@@ -530,17 +531,15 @@ export function MainLayout() {
         } else if (currentPathRef.current !== target) {
           navigate(target);
         }
-        // 通知点击跳转专用的 visible-session 上报:故意只 gate isAgentIslandSupported(),
-        // 不像上面的 syncAgentIslandVisibleSession / OrcaSplitView 那样加 document.hasFocus()
-        // 或 orca-split / workdir-browse 归属守卫。原因:通知触发跳转时主窗口 focus 往往还
-        // 没稳定(见 main 端 isAgentIslandPendingFocusAck 放宽),本路径是唯一能在这段 focus
-        // 竞态里把灵动岛收起的上报来源。若把 orca / files 路由交还各自 owner 组件,它们都带
-        // document.hasFocus() 守卫、竞态期不会上报,首个权限卡片会退回"必须先点窗口才收起"
-        // 的旧 bug。worker deep link 直接按 route query 上报 [Lead, Worker]，普通会话
-        // 上报单个 session；窗口 focus 稳定后 owner 组件继续维护同一份可见集合。
-        if (isAgentIslandSupported()) {
-          void window.electronAPI.agentIsland?.setVisibleSession?.(visibleSession);
-        }
+        // 通知点击跳转专用的 visible-session 上报:故意不加 document.hasFocus()
+        // 或 orca-split / workdir-browse 归属守卫。原因:通知触发跳转时主窗口 focus
+        // 往往还没稳定(见 main 端 isAgentIslandPendingFocusAck 放宽),本路径是唯一能
+        // 在这段 focus 竞态里把灵动岛收起的上报来源。若把 orca / files 路由交还各自
+        // owner 组件,它们都带 document.hasFocus() 守卫、竞态期不会上报,首个权限卡片
+        // 会退回"必须先点窗口才收起"的旧 bug。worker deep link 直接按 route query
+        // 上报 [Lead, Worker]，普通会话上报单个 session；窗口 focus 稳定后 owner 组件
+        // 继续维护同一份可见集合。平台无关:非 mac 侧栏完成绿点的抑制同样依赖它。
+        void window.electronAPI?.agentIsland?.setVisibleSession?.(visibleSession);
       });
     },
     [navigate],

@@ -42,7 +42,6 @@ import { discardDraft as discardComposerDraft } from '@/lib/composerDraftStore';
 import { fetchDirtyWorktreeForRemoval } from '@/lib/worktreeRemovalWarning';
 import * as sessionService from '@/lib/sessionService';
 import { getDraft, getFastModeForModel } from '@/state/newMakerDraft';
-import { isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';
 import { resolveAgentIslandVisibleSessionIdForWorkdirBrowseRail } from '@/lib/agentIslandVisibleSessionRoute';
 import type { AgentKind } from '@/lib/ccAgent.types';
 import { CCAgentSessionView } from '../CCAgentSessionView';
@@ -186,9 +185,9 @@ export function WorkdirBrowseRoute() {
     [activeSessionIsOrcaLead, railCollapse.collapsed, sessionId],
   );
   const syncAgentIslandVisibleSession = useCallback(() => {
-    if (!isAgentIslandSupported()) return;
+    // 上报平台无关:非 mac 无岛面,但主进程状态机照旧运行,侧栏完成绿点的抑制依赖它。
     if (!document.hasFocus()) return;
-    void window.electronAPI.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionId);
+    void window.electronAPI?.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionId);
   }, [agentIslandVisibleSessionId]);
 
   useEffect(() => {
@@ -197,8 +196,7 @@ export function WorkdirBrowseRoute() {
     window.addEventListener('focus', syncAgentIslandVisibleSession);
     return () => {
       window.removeEventListener('focus', syncAgentIslandVisibleSession);
-      if (!isAgentIslandSupported()) return;
-      void window.electronAPI.agentIsland?.setVisibleSession?.(null);
+      void window.electronAPI?.agentIsland?.setVisibleSession?.(null);
     };
   }, [activeSessionIsOrcaLead, syncAgentIslandVisibleSession]);
 

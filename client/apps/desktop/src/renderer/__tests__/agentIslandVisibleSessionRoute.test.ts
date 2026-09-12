@@ -96,28 +96,34 @@ describe('resolveAgentIslandVisibleSessionIdFromPath', () => {
     ).toBeNull();
   });
 
-  it('gates renderer visible-session IPC on the full Agent Island support check', () => {
-    expect(mainLayoutSource).toContain("import { isAgentIslandSupported, toggleAgentIslandSoundEnabled } from '@/hooks/useAgentIslandSettings';");
-    expect(mainLayoutSource).toContain('if (!isAgentIslandSupported()) return;');
+  it('上报台前会话不做平台门 —— 非 mac 侧栏完成绿点的抑制依赖它', () => {
+    // 这四个上报点是侧栏「正在看的会话跑完不亮绿点」的唯一触发源:主进程的
+    // shouldSmartSuppressSession 要求 appFocused && visibleSessionIds.has(id)。
+    // 若这里再按 isAgentIslandSupported() 门住,非 mac 平台永远报不上台前会话,
+    // 用户正看着的会话跑完仍挂绿点,必须切走再切回。守住「无平台门」这条不变量。
+    for (const source of [
+      mainLayoutSource,
+      orcaSplitViewSource,
+      orcaWorkerPanelSource,
+      workdirBrowseRouteSource,
+    ]) {
+      expect(source).not.toContain('isAgentIslandSupported');
+    }
+    // 焦点门保留:窗口没聚焦时不构成「正在看」(主进程也会再校一次)。
+    expect(mainLayoutSource).toContain('if (!document.hasFocus()) return;');
     expect(mainLayoutSource).toContain('if (isAgentIslandVisibleSessionOwnedByWorkdirBrowseRoute(location.pathname)) return;');
-    expect(orcaSplitViewSource).toContain("import { isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';");
-    expect(orcaSplitViewSource).toContain('if (!isAgentIslandSupported()) return;');
-    expect(orcaWorkerPanelSource).toContain("import { isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';");
-    expect(orcaWorkerPanelSource).toContain('if (!isAgentIslandSupported()) return;');
-    expect(workdirBrowseRouteSource).toContain("import { isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';");
-    expect(workdirBrowseRouteSource).toContain('if (!isAgentIslandSupported()) return;');
-    expect(workdirBrowseRouteSource).toContain('window.electronAPI.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionId)');
-    expect(orcaWorkerPanelSource).toContain('window.electronAPI.agentIsland?.setVisibleSession?.(visibleSessionIds)');
+    expect(workdirBrowseRouteSource).toContain('window.electronAPI?.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionId)');
+    expect(orcaWorkerPanelSource).toContain('window.electronAPI?.agentIsland?.setVisibleSession?.(visibleSessionIds)');
     expect(orcaWorkerPanelSource).toContain('viewVisible && workerSessionId && workerSessionId !== leadSessionId');
   });
 
-  it('acknowledges notification focus navigation to collapse Agent Island after jumping', () => {
+  it('通知点击跳转后无条件上报台前会话,收起灵动岛/抑制绿点', () => {
     expect(mainLayoutSource).toContain(
       'const visibleSession = resolveAgentIslandVisibleSessionFromRouteTarget(target);',
     );
-    expect(mainLayoutSource).toContain(`if (isAgentIslandSupported()) {
-          void window.electronAPI.agentIsland?.setVisibleSession?.(visibleSession);
-        }`);
+    expect(mainLayoutSource).toContain(
+      'void window.electronAPI?.agentIsland?.setVisibleSession?.(visibleSession);',
+    );
   });
 
   it('routes plugin setup navigation through the owning session view', () => {
