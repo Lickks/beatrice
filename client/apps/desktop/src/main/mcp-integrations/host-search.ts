@@ -1,14 +1,27 @@
 /**
  * host-search —— beatrice_host 的「按名字找文件」与「按内容搜」。
  *
- * 为什么用 node:fs 走而不是让外壳跑 `Get-ChildItem -Recurse` / `findstr`:
- * 同一段逻辑要在 Windows 和 POSIX 上给一样的结果,交给外壳就得维护两套方言、
- * 两套引号转义,还得赌目标机上装没装 rg。这里的遍历是纯 Node,行为可预期,
- * 也不受用户外壳当前状态(cd 到哪、改过什么变量)的影响。
+ * 主实现走**打包在应用里的 ripgrep**(与 file-browser 的搜索同一份二进制,
+ * 见 maker-host/runtime-configs 的 getRipgrepBinaryPath),因为只有它才认
+ * `.gitignore`:纯 Node 遍历只能靠一份固定跳过名单,会把被 gitignore 的产物、
+ * 生成文件也搜出来回给模型,而工具的说明是「形态与本机 Grep 一致」。
  *
- * 形态刻意与 beatrice_ssh 的 ssh_tree(glob) / ssh_grep 一致 —— 模型已经会用。
+ * rg 的几处选择,都是实测定的:
+ *   - `--hidden` + `--iglob '!.*\/'`:跳过点目录,但**保留点文件**(与原来的
+ *     Node 遍历同口径 —— 原实现只跳点目录)。不加 `--hidden` 会把点文件也丢掉。
+ *   - `--no-require-git`:默认 rg 只在 git 仓库里认 `.gitignore`,非仓库目录会
+ *     照搜不误;加这个之后在任意目录都按 `.gitignore` 过滤,符合 grep 的预期。
+ *   - 忽略名单用 `--iglob '!<name>'`(裸名字在任意深度生效),include 的 glob
+ *     必须排在这些排除项**前面** —— rg 后出现的 glob 优先级更高,反过来写会把
+ *     排除项重新放进来。
+ *   - 内容搜索用 `--json`:路径不再是 `path:line:content` 这种带分隔符的文本,
+ *     Windows 盘符里的 `C:` 不会把解析带偏,非 UTF-8 路径也走 bytes 字段。
+ *
+ * rg 缺失时(开发机忘跑 `pnpm install:ripgrep`)回落到纯 Node 遍历。打包版在
+ * 启动期就会 fail-fast 检查 rg,所以这条回落实际上只服务 dev / 测试。
  */
 
+import { spawn } from 'node:child_process';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -20,12 +33,15 @@ const MAX_VISITED_FILES = 20_000;
 const MAX_DEPTH = 12;
 /** 单个文件超过这个大小就不搜内容了 —— 多半是构建产物或日志。 */
 const MAX_GREP_FILE_BYTES = 4 * 1024 * 1024;
+/** rg 一次输出的上限,兜底防止超大目录把内存打爆。 */
+const RG_MAX_BUFFER = 64 * 1024 * 1024;
 
 export type GrepOutputMode = 'content' | 'files_with_matches' | 'count';
 
 /**
  * glob → RegExp。只认 `*`(不跨目录)、`**`(跨目录)、`?`,够覆盖 `*.ts` /
- * `src/**\/*.py` 这类用法,不引依赖。
+ * `src/**\/*.py` 这类用法,不引依赖。**不区分大小写**,与 rg 侧的 `--iglob`
+ * 同口径 —— 两边必须给一样的匹配集合。
  *
  * 不含 `/` 的模式只匹配文件名,与本机 Glob 工具以及 ssh_tree 的口径一致 ——
  * `*.ts` 应该在任意深度都命中。
@@ -52,6 +68,359 @@ export function globToRegExp(pattern: string): RegExp {
   }
   return new RegExp(nameOnly ? `(?:^|/)${out}$` : `^${out}$`, 'i');
 }
+
+/* ------------------------------ rg 执行 ------------------------------ */
+
+interface RgRun {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+}
+
+/** rg 的字节输出按仓库惯例解码(UTF-8 优先,失败退 GB18030)。 */
+function runRg(rgPath: string, args: string[], cwd: string): Promise<RgRun> {
+  return new Promise((resolve, reject) => {
+    // stdin 必须是 /dev/null,不能是管道:rg 在**没有给出路径参数**时会从 stdin
+    // 读搜索内容,而 execFile 会一直开着 stdin 管道,于是它等输入等到天荒地老。
+    // (glob 用的是 --files,不吃 stdin,才显得正常。)spawn + stdio ignore 从根上
+    // 断掉这个坑,调用方仍会显式传 `.`。
+    const child = spawn(rgPath, args, {
+      cwd,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const out: Buffer[] = [];
+    const errOut: Buffer[] = [];
+    let outLen = 0;
+    child.stdout.on('data', (chunk: Buffer) => {
+      outLen += chunk.length;
+      if (outLen > RG_MAX_BUFFER) {
+        child.kill('SIGKILL');
+        return;
+      }
+      out.push(chunk);
+    });
+    child.stderr.on('data', (chunk: Buffer) => errOut.push(chunk));
+    child.on('error', (err) => reject(err)); // ENOENT 等:code 是字符串,调用方据此回落
+    child.on('close', (code) => {
+      resolve({
+        stdout: decodeOutputBuffer(Buffer.concat(out)),
+        stderr: decodeOutputBuffer(Buffer.concat(errOut)),
+        code,
+      });
+    });
+  });
+}
+
+/** rg 路径归一化成「相对 root、`/` 分隔」,两个平台一致。 */
+function toRel(raw: string): string {
+  const normalized = raw.replace(/\\/g, '/');
+  return normalized.startsWith('./') ? normalized.slice(2) : normalized;
+}
+
+/** 除内置忽略名单外,再跳过点目录(保留点文件),对齐原来的 Node 遍历。 */
+function ignoreArgs(): string[] {
+  const args: string[] = ['--iglob', '!.*/'];
+  for (const dir of DEFAULT_IGNORE_DIRS) args.push('--iglob', `!${dir}`);
+  return args;
+}
+
+function maxDepthOf(value: number | undefined): number {
+  return Math.min(Math.max(1, Math.floor(Number(value) || MAX_DEPTH)), MAX_DEPTH);
+}
+
+/** rg 退出码 2 且 stderr 是正则错误时,翻成与 Node 路径一致的措辞。 */
+function throwIfRegexError(run: RgRun): void {
+  if (run.code !== 2) return;
+  const first = run.stderr.trim().split('\n').find((l) => l.trim()) ?? '';
+  throw new Error(`invalid regular expression: ${first || '(rg rejected the pattern)'}`);
+}
+
+/* ------------------------------ glob ------------------------------ */
+
+export interface GlobResult {
+  root: string;
+  files: string[];
+  truncated: boolean;
+}
+
+export interface GlobOptions {
+  cap?: number;
+  maxDepth?: number;
+  /** 打包的 rg 绝对路径;缺省或用不了时回落到纯 Node 遍历。 */
+  rgPath?: string;
+}
+
+export async function globHostFiles(
+  root: string,
+  pattern: string,
+  opts: GlobOptions = {},
+): Promise<GlobResult> {
+  const info = await stat(root);
+  if (!info.isDirectory()) throw new Error(`not a directory: ${root}`);
+  const cap = Math.max(1, Math.min(Number(opts.cap) || 500, 2000));
+
+  if (opts.rgPath) {
+    try {
+      const files = await globViaRg(opts.rgPath, root, pattern, cap, opts.maxDepth);
+      return { root, ...files };
+    } catch (err) {
+      if (!isRgUnavailable(err)) throw err;
+      // 回落
+    }
+  }
+  const { files, truncated } = await walkFiles(root, { glob: pattern, cap, maxDepth: opts.maxDepth });
+  files.sort();
+  return { root, files, truncated };
+}
+
+async function globViaRg(
+  rgPath: string,
+  root: string,
+  pattern: string,
+  cap: number,
+  maxDepth: number | undefined,
+): Promise<{ files: string[]; truncated: boolean }> {
+  // include 在前,排除在后(后者优先级更高)。见文件头注释。
+  const args = [
+    '--files',
+    '--no-messages',
+    '--no-require-git',
+    '--hidden',
+    '--max-depth',
+    String(maxDepthOf(maxDepth)),
+    '--iglob',
+    pattern,
+    ...ignoreArgs(),
+    // 显式 `.`:不给路径 rg 会去读 stdin(见 runRg 的注释)。
+    '.',
+  ];
+  const run = await runRg(rgPath, args, root);
+  throwIfRegexError(run);
+  const all = run.stdout
+    .split('\n')
+    .map((l) => toRel(l.trim()))
+    .filter(Boolean);
+  const truncated = all.length > cap;
+  return { files: all.slice(0, cap).sort(), truncated };
+}
+
+/* ------------------------------ grep ------------------------------ */
+
+export interface GrepOptions {
+  maxMatches?: number;
+  outputMode?: GrepOutputMode;
+  before?: number;
+  after?: number;
+  caseInsensitive?: boolean;
+  /** 把 pattern 当字面量而不是正则。 */
+  fixedStrings?: boolean;
+  /** 只搜路径匹配这个 glob 的文件。 */
+  glob?: string;
+  maxDepth?: number;
+  /** 打包的 rg 绝对路径;缺省或用不了时回落到纯 Node 遍历。 */
+  rgPath?: string;
+}
+
+export interface GrepResult {
+  root: string;
+  matches: string[];
+  truncated: boolean;
+  outputMode: GrepOutputMode;
+}
+
+const CONTEXT_MAX = 20;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 搜文件内容,输出形态与 ssh_grep 一致:content 回 `路径:行号:内容`,
+ * files_with_matches 只回路径,count 回 `路径:命中数`。
+ */
+export async function grepHostFiles(
+  root: string,
+  pattern: string,
+  opts: GrepOptions = {},
+): Promise<GrepResult> {
+  const info = await stat(root);
+  if (!info.isDirectory()) throw new Error(`not a directory: ${root}`);
+  const mode: GrepOutputMode = opts.outputMode ?? 'content';
+  const max = Math.max(1, Math.min(Number(opts.maxMatches) || 200, 2000));
+
+  if (opts.rgPath) {
+    try {
+      const rg = await grepViaRg(opts.rgPath, root, pattern, mode, max, opts);
+      return { root, outputMode: mode, ...rg };
+    } catch (err) {
+      if (!isRgUnavailable(err)) throw err;
+      // 回落
+    }
+  }
+  return grepViaWalk(root, pattern, opts, mode, max);
+}
+
+/** spawn 失败(rg 不在)才是「用不了」;正则错误等业务错误要照抛。 */
+function isRgUnavailable(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string';
+}
+
+interface GrepEntry {
+  file: string;
+  line: number;
+  text: string;
+  kind: 'match' | 'context';
+}
+
+async function grepViaRg(
+  rgPath: string,
+  root: string,
+  pattern: string,
+  mode: GrepOutputMode,
+  max: number,
+  opts: GrepOptions,
+): Promise<{ matches: string[]; truncated: boolean }> {
+  const clamp = (n: number | undefined): number =>
+    Math.max(0, Math.min(Math.floor(Number(n) || 0), CONTEXT_MAX));
+  const before = mode === 'content' ? clamp(opts.before) : 0;
+  const after = mode === 'content' ? clamp(opts.after) : 0;
+
+  const common = [
+    '--no-messages',
+    '--no-require-git',
+    '--hidden',
+    '--max-depth',
+    String(maxDepthOf(opts.maxDepth)),
+    // 超大文件不搜,与回落路径的 MAX_GREP_FILE_BYTES 同口径(多半是构建产物/日志)。
+    '--max-filesize',
+    `${MAX_GREP_FILE_BYTES}`,
+    ...(opts.glob ? ['--iglob', opts.glob] : []),
+    ...ignoreArgs(),
+    ...(opts.caseInsensitive ? ['-i'] : []),
+    ...(opts.fixedStrings ? ['-F'] : []),
+    // 每文件上限,再在 JS 里做全局截断 —— rg 没有「总共这么多条」的开关。
+    '--max-count',
+    String(max),
+  ];
+
+  if (mode === 'files_with_matches' || mode === 'count') {
+    const flag = mode === 'files_with_matches' ? '-l' : '-c';
+    // 显式 `.`:不给路径 rg 会去读 stdin(见 runRg 的注释)。
+    const run = await runRg(rgPath, [...common, flag, '-e', pattern, '.'], root);
+    throwIfRegexError(run);
+    if (mode === 'files_with_matches') {
+      const files = run.stdout
+        .split('\n')
+        .map((l) => toRel(l.trim()))
+        .filter(Boolean)
+        .sort();
+      const truncated = files.length > max;
+      return { matches: files.slice(0, max), truncated };
+    }
+    const counts: string[] = [];
+    for (const line of run.stdout.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      // `path:count` —— count 是纯数字,从最后一个 `:` 切,盘符里的 `:` 不受影响。
+      const cut = trimmed.lastIndexOf(':');
+      if (cut < 0) continue;
+      const file = toRel(trimmed.slice(0, cut));
+      const n = Number(trimmed.slice(cut + 1));
+      if (!file || !Number.isFinite(n) || n <= 0) continue;
+      counts.push(`${file}:${n}`);
+    }
+    counts.sort();
+    const truncated = counts.length > max;
+    return { matches: counts.slice(0, max), truncated };
+  }
+
+  // content 模式:--json 给出结构化行,路径不再靠分隔符解析。
+  const args = [
+    '--json',
+    ...common,
+    ...(before ? ['-B', String(before)] : []),
+    ...(after ? ['-A', String(after)] : []),
+    '-e',
+    pattern,
+    // 显式 `.`:不给路径 rg 会去读 stdin(见 runRg 的注释)。
+    '.',
+  ];
+  const run = await runRg(rgPath, args, root);
+  throwIfRegexError(run);
+
+  const byFile = new Map<string, GrepEntry[]>();
+  for (const line of run.stdout.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    let evt: { type?: string; data?: Record<string, unknown> };
+    try {
+      evt = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (evt.type !== 'match' && evt.type !== 'context') continue;
+    const data = evt.data ?? {};
+    const file = toRel(textOf(data.path as RgText));
+    const text = textOf(data.lines as RgText).replace(/\r?\n$/, '');
+    const lineNo = Number(data.line_number ?? 0);
+    if (!file) continue;
+    const list = byFile.get(file) ?? [];
+    list.push({ file, line: lineNo, text, kind: evt.type === 'match' ? 'match' : 'context' });
+    byFile.set(file, list);
+  }
+
+  return formatContent(byFile, max);
+}
+
+/**
+ * content 模式的最终渲染:文件排序、按行号展平、命中数到 max 截断。
+ *
+ * **两条传输共用这一份**,所以 rg 与回落路径给的是同一份结果。上下文行的语义
+ * 也以此为准:同一行只出现一次(rg 的口径),重叠窗口不重复。
+ */
+function formatContent(
+  byFile: Map<string, GrepEntry[]>,
+  max: number,
+): { matches: string[]; truncated: boolean } {
+  const matches: string[] = [];
+  let matchCount = 0;
+  let truncated = false;
+  for (const file of [...byFile.keys()].sort()) {
+    if (truncated) break;
+    for (const entry of byFile.get(file) ?? []) {
+      if (entry.kind === 'match') {
+        if (matchCount >= max) {
+          truncated = true;
+          break;
+        }
+        matchCount += 1;
+        matches.push(`${entry.file}:${entry.line}:${entry.text}`);
+      } else {
+        matches.push(`${entry.file}-${entry.line}-${entry.text}`);
+      }
+    }
+  }
+  return { matches, truncated };
+}
+
+interface RgText {
+  text?: string;
+  bytes?: string;
+}
+
+/** rg --json 的路径 / 行内容字段:正常是 text,非 UTF-8 退成 base64 bytes。 */
+function textOf(value: RgText | undefined): string {
+  if (!value) return '';
+  if (typeof value.text === 'string') return value.text;
+  if (typeof value.bytes === 'string') {
+    return decodeOutputBuffer(Buffer.from(value.bytes, 'base64'));
+  }
+  return '';
+}
+
+/* ------------------------- 纯 Node 回落实现 ------------------------- */
 
 interface WalkOptions {
   /** 只回相对路径匹配这个 glob 的文件。 */
@@ -107,65 +476,13 @@ async function walkFiles(
   return { files, truncated };
 }
 
-export interface GlobResult {
-  root: string;
-  files: string[];
-  truncated: boolean;
-}
-
-export async function globHostFiles(
+async function grepViaWalk(
   root: string,
   pattern: string,
-  opts: { cap?: number; maxDepth?: number } = {},
-): Promise<GlobResult> {
-  const info = await stat(root);
-  if (!info.isDirectory()) throw new Error(`not a directory: ${root}`);
-  const cap = Math.max(1, Math.min(Number(opts.cap) || 500, 2000));
-  const { files, truncated } = await walkFiles(root, { glob: pattern, cap, maxDepth: opts.maxDepth });
-  files.sort();
-  return { root, files, truncated };
-}
-
-export interface GrepOptions {
-  maxMatches?: number;
-  outputMode?: GrepOutputMode;
-  before?: number;
-  after?: number;
-  caseInsensitive?: boolean;
-  /** 把 pattern 当字面量而不是正则。 */
-  fixedStrings?: boolean;
-  /** 只搜路径匹配这个 glob 的文件。 */
-  glob?: string;
-  maxDepth?: number;
-}
-
-export interface GrepResult {
-  root: string;
-  matches: string[];
-  truncated: boolean;
-  outputMode: GrepOutputMode;
-}
-
-const CONTEXT_MAX = 20;
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
- * 搜文件内容,输出形态与 ssh_grep 一致:content 回 `路径:行号:内容`,
- * files_with_matches 只回路径,count 回 `路径:命中数`。
- */
-export async function grepHostFiles(
-  root: string,
-  pattern: string,
-  opts: GrepOptions = {},
+  opts: GrepOptions,
+  mode: GrepOutputMode,
+  max: number,
 ): Promise<GrepResult> {
-  const info = await stat(root);
-  if (!info.isDirectory()) throw new Error(`not a directory: ${root}`);
-
-  const mode: GrepOutputMode = opts.outputMode ?? 'content';
-  const max = Math.max(1, Math.min(Number(opts.maxMatches) || 200, 2000));
   const clamp = (n: number | undefined): number =>
     Math.max(0, Math.min(Math.floor(Number(n) || 0), CONTEXT_MAX));
   const before = mode === 'content' ? clamp(opts.before) : 0;
@@ -191,12 +508,11 @@ export async function grepHostFiles(
 
   const matches: string[] = [];
   let truncated = walkTruncated;
+  // content 模式的两条传输必须给同一份结果,所以这里也按「文件 → 有序行」组织,
+  // 再交给与 rg 路径共用的 formatContent。窗口重叠的行只出现一次(rg 口径)。
+  const byFile = new Map<string, GrepEntry[]>();
 
   for (const rel of files) {
-    if (matches.length >= max) {
-      truncated = true;
-      break;
-    }
     const abs = path.join(root, rel);
     let buf: Buffer;
     try {
@@ -208,7 +524,11 @@ export async function grepHostFiles(
     }
     // 二进制跳过而不是吐乱码,与 host_read 同口径。
     if (buf.includes(0)) continue;
-    const lines = decodeOutputBuffer(buf).split(/\r?\n/);
+    const text = decodeOutputBuffer(buf);
+    // 结尾换行会 split 出一个空元素,不是真的一行;去掉它,行号才与 rg 一致。
+    const endsWithNewline = text.endsWith('\n');
+    const lines = text.split(/\r?\n/);
+    if (endsWithNewline) lines.pop();
 
     if (mode === 'files_with_matches') {
       if (lines.some((l) => re.test(l))) matches.push(rel);
@@ -219,21 +539,55 @@ export async function grepHostFiles(
       if (n > 0) matches.push(`${rel}:${n}`);
       continue;
     }
-    for (let i = 0; i < lines.length; i += 1) {
-      if (!re.test(lines[i])) continue;
-      if (matches.length >= max) {
-        truncated = true;
-        break;
-      }
-      for (let c = Math.max(0, i - before); c < i; c += 1) {
-        matches.push(`${rel}-${c + 1}-${lines[c]}`);
-      }
-      matches.push(`${rel}:${i + 1}:${lines[i]}`);
-      for (let c = i + 1; c <= Math.min(lines.length - 1, i + after); c += 1) {
-        matches.push(`${rel}-${c + 1}-${lines[c]}`);
-      }
-    }
+    byFile.set(rel, contentEntries(rel, lines, re, before, after));
   }
 
-  return { root, matches, truncated, outputMode: mode };
+  if (mode === 'content') {
+    const formatted = formatContent(byFile, max);
+    return {
+      root,
+      matches: formatted.matches,
+      truncated: formatted.truncated || truncated,
+      outputMode: mode,
+    };
+  }
+
+  // files_with_matches / count 也与 rg 路径同口径:排序后按 max 截断。
+  const listTruncated = matches.length > max;
+  return {
+    root,
+    matches: matches.slice(0, max),
+    truncated: listTruncated || truncated,
+    outputMode: mode,
+  };
+}
+
+/**
+ * 一个文件的 content 模式条目:命中行 + 其前后上下文,按行号升序、每行只出现
+ * 一次。等价于 rg 的 -B/-A 输出(重叠窗口不重复同一行)。
+ */
+function contentEntries(
+  file: string,
+  lines: string[],
+  re: RegExp,
+  before: number,
+  after: number,
+): GrepEntry[] {
+  const isMatch = lines.map((l) => re.test(l));
+  const entries: GrepEntry[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    let include = isMatch[i];
+    if (!include) {
+      // 上下文:落在某个命中行的窗口内才包含。
+      for (let m = Math.max(0, i - after); m <= Math.min(lines.length - 1, i + before); m += 1) {
+        if (isMatch[m]) {
+          include = true;
+          break;
+        }
+      }
+    }
+    if (!include) continue;
+    entries.push({ file, line: i + 1, text: lines[i], kind: isMatch[i] ? 'match' : 'context' });
+  }
+  return entries;
 }

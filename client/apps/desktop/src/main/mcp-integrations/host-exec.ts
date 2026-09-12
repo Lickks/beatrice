@@ -15,8 +15,10 @@
  * 不引入任何新权限,加一层只挡正常使用、挡不住绕过。
  */
 
+import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -347,6 +349,18 @@ export async function readHostFile(
   const target = requireAbsolute(filePath);
   const info = await stat(target);
   if (!info.isFile()) throw new Error(`not a regular file: ${target}`);
+  const cap = Math.max(1, Math.min(Number(maxChars) || DEFAULT_READ_CAP_CHARS, OUTPUT_CAP_CHARS));
+  const sliced = slice.offset !== undefined || slice.limit !== undefined;
+
+  // A slice must not read the whole file in: asking for the 100th line of a
+  // 40 MB log should not pull 40 MB into the process. Stream it and keep only
+  // the requested window (and the running line count).
+  if (sliced) {
+    const result = await readHostFileSlice(target, slice, cap);
+    seenHostFiles.set(target, { mtimeMs: info.mtimeMs, size: info.size });
+    return { size: info.size, ...result };
+  }
+
   if (info.size > MAX_READ_BYTES) {
     throw new Error(
       `file is ${info.size} bytes (> ${MAX_READ_BYTES}); use host_exec to slice it instead`,
@@ -361,27 +375,66 @@ export async function readHostFile(
   // 先整段解码再按字符截断:先切字节会把多字节字符切成两半,
   // decodeOutputBuffer 的 fatal utf-8 会因此整段掉进 GB18030 分支变成乱码。
   const text = decodeOutputBuffer(buf);
-  const cap = Math.max(1, Math.min(Number(maxChars) || DEFAULT_READ_CAP_CHARS, OUTPUT_CAP_CHARS));
+  if (text.length <= cap) return { content: text, size: info.size };
+  return { content: text.slice(0, cap), size: info.size, truncated: true };
+}
 
-  const sliced = slice.offset !== undefined || slice.limit !== undefined;
-  if (!sliced) {
-    if (text.length <= cap) return { content: text, size: info.size };
-    return { content: text.slice(0, cap), size: info.size, truncated: true };
+/**
+ * 按行切片读,流式,内存只与切片窗口有关(不再整份读入)。
+ *
+ * 行数口径与整份读一致:以 `\n` 分行、文件末尾的换行不算一行 —— readline 正好
+ * 就是这个语义(不会为结尾换行多吐一个空行),所以 totalLines 与原来 split 的
+ * 结果相同。
+ */
+async function readHostFileSlice(
+  target: string,
+  slice: { offset?: number; limit?: number },
+  cap: number,
+): Promise<Omit<HostReadResult, 'size'>> {
+  const from = Math.max(0, Math.floor(Number(slice.offset) || 1) - 1);
+  const wantLimit =
+    slice.limit === undefined ? null : Math.max(0, Math.floor(Number(slice.limit)));
+
+  const stream = createReadStream(target);
+  const reader = createInterface({ input: stream, crlfDelay: Infinity });
+  const collected: string[] = [];
+  let totalLines = 0;
+  let sawNul = false;
+  let lastByte = -1;
+  stream.on('data', (chunk: Buffer | string) => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (buf.length > 0) lastByte = buf[buf.length - 1];
+    if (buf.includes(0)) sawNul = true;
+  });
+  try {
+    for await (const line of reader) {
+      if (sawNul) break;
+      const idx = totalLines;
+      totalLines += 1;
+      if (idx >= from && (wantLimit === null || idx < from + wantLimit)) collected.push(line);
+    }
+  } finally {
+    reader.close();
+    stream.destroy();
   }
+  if (sawNul) throw new Error(`looks like a binary file (contains NUL): ${target}`);
 
-  const lines = text.split('\n');
-  // 末尾换行会切出一个空元素,它不是真的一行。
-  const totalLines = lines.length > 0 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
-  const startLine = Math.max(1, Math.floor(Number(slice.offset) || 1));
-  const limit = slice.limit === undefined ? totalLines : Math.max(0, Math.floor(Number(slice.limit)));
-  const body = lines.slice(startLine - 1, startLine - 1 + limit).join('\n');
+  // The old implementation split the whole text on '\n', so a file ending in a
+  // newline carried a final empty element; reading through the end therefore
+  // reproduced that trailing newline. readline does not emit that empty line,
+  // so put it back when the requested window actually covers it — otherwise a
+  // slice to the end would come back one newline short.
+  const to = from + (wantLimit === null ? totalLines : wantLimit);
+  const endsWithNewline = lastByte === 0x0a;
+  let body = collected.join('\n');
+  if (endsWithNewline && from <= totalLines && totalLines < to) body += '\n';
+
   const capped = body.length > cap;
   return {
     content: capped ? body.slice(0, cap) : body,
-    size: info.size,
-    startLine,
+    startLine: from + 1,
     totalLines,
-    ...(capped || startLine - 1 + limit < totalLines ? { truncated: true as const } : {}),
+    ...(capped || to < totalLines ? { truncated: true as const } : {}),
   };
 }
 
@@ -454,6 +507,14 @@ export async function editHostFile(
   seenHostFiles: SeenHostFiles = defaultSeenHostFiles,
 ): Promise<{ bytes: number; replaced: number; edits: number }> {
   const target = requireAbsolute(filePath);
+  // readHostFile 有上限,这里也必须有:edit 是整份读进内存后改写再落盘,对超大
+  // 文件跑它会把内存打爆。同一个文件不能两套口径。
+  const info = await stat(target);
+  if (info.size > MAX_READ_BYTES) {
+    throw new Error(
+      `file is ${info.size} bytes (> ${MAX_READ_BYTES}); too large to edit in place`,
+    );
+  }
   const buf = await readFile(target);
   if (buf.includes(0)) throw new Error(`looks like a binary file (contains NUL): ${target}`);
   // 这里不设覆盖保护:本工具刚读过这份文件,并按原文精确匹配,不可能是盲覆盖。
@@ -509,11 +570,31 @@ const DESCRIPTION =
   '启动或操作 GUI 应用(打开一个程序、点它的界面、截图)用 beatrice_computer 的 ' +
   'launch_app/click 等工具,不要在这里猜可执行文件路径拼命令。';
 
-export function createHostExecMcpServer(): McpServer {
+export interface HostExecDeps {
+  /**
+   * 打包 ripgrep 的绝对路径,供 host_glob / host_grep 走 `.gitignore` 语义。
+   * 由调用方注入(mcp-providers 传 getRipgrepBinaryPath)—— 不让本模块直接依赖
+   * runtime-configs 那一坨 electron 重依赖链。缺省、或 resolve 抛错(rg 没装),
+   * 两个工具回落到纯 Node 遍历。
+   */
+  rgPath?: () => string;
+}
+
+export function createHostExecMcpServer(deps: HostExecDeps = {}): McpServer {
   const server = new McpServer(
     { name: 'beatrice_host', version: '1.0.0' },
     { capabilities: { tools: {} } },
   );
+  // 每次调用现取(rg 路径本身在 runtime-configs 里 memoize);缺 rg 时不报错,
+  // 让工具走回落 —— rg 缺失是打包问题,不该把文件搜索整个变成失败。
+  const rgPath = (): string | undefined => {
+    if (!deps.rgPath) return undefined;
+    try {
+      return deps.rgPath();
+    } catch {
+      return undefined;
+    }
+  };
   // 一个会话一条常驻外壳:这个实例是按会话建的(见 mcp-providers.ts),所以
   // 两个会话的 cd / 环境变量不会互相串。
   const resident = createHostShellHolder();
@@ -671,7 +752,7 @@ export function createHostExecMcpServer(): McpServer {
     },
     async ({ path: root, pattern, cap, maxDepth }) =>
       fileTool('host_glob', () =>
-        globHostFiles(requireAbsolute(root), String(pattern), { cap, maxDepth }),
+        globHostFiles(requireAbsolute(root), String(pattern), { cap, maxDepth, rgPath: rgPath() }),
       ),
   );
 
@@ -701,7 +782,10 @@ export function createHostExecMcpServer(): McpServer {
     },
     async ({ path: root, pattern, ...rest }) =>
       fileTool('host_grep', () =>
-        grepHostFiles(requireAbsolute(root), String(pattern), rest as GrepOptions),
+        grepHostFiles(requireAbsolute(root), String(pattern), {
+          ...(rest as GrepOptions),
+          rgPath: rgPath(),
+        }),
       ),
   );
 
