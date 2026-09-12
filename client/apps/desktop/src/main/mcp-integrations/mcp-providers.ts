@@ -90,6 +90,7 @@ import { readSystemContacts, writeSystemContacts } from '../maker-host/system-co
 import { BUILTIN_LIZI_MCP_IDS, pluginIdForProviderName } from '../maker-host/plugins/builtin-plugins.js';
 import { GLOBAL_PLUGIN_IDS } from '../maker-host/plugins/types.js';
 import { createHostExecMcpServer } from './host-exec.js';
+import { getRipgrepBinaryPath } from '../maker-host/runtime-configs.js';
 import {
   createCustomMcpServer,
   customMcpServerExists,
@@ -584,7 +585,9 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     toClaudeSdkConfig: () => ({
       type: 'sdk',
       name: 'beatrice_host',
-      instance: createHostExecMcpServer(),
+      // host_glob / host_grep 走打包的 ripgrep,才认 .gitignore。路径在这里解析
+      // (本模块已经在 main 侧、拿得到 runtime-configs),host-exec 不直接依赖它。
+      instance: createHostExecMcpServer({ rgPath: getRipgrepBinaryPath }),
     }),
   });
 
