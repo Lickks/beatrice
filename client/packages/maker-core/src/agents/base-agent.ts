@@ -1024,6 +1024,22 @@ export interface AgentDeps {
      * to avoid cross-package dependency.
      */
     onOAuthRefresh?: (params: unknown) => Promise<unknown>;
+    /**
+     * 这次 factory 调用是「重建」而不是「接回」:宿主必须拿到一个**全新**的远端
+     * query,不得 attach 到 daemon 上还活着的旧 query。
+     *
+     * 重建路径(rewind 三件套 / invalid-resume 自愈 / cancelled-continuation)
+     * 都已经 close 过旧 query,但 daemon 侧 close 是异步的(interrupt 后等 consume
+     * loop 退出,close RPC 本身也可能超时丢失)。此时若按 alive 走 attach:
+     *   ① startParams 里的 resumeSessionAt / forkSession 被整个丢弃,重建语义失效;
+     *   ② 旧 query 随后退出,把刚 attach 上来的流切断 → 用户看到
+     *      [REMOTE_DAEMON_CLOSED] ... please resend。
+     * 宿主实现应当 kill 旧 session + 等它真的不再 alive,再走 start 路径。
+     *
+     * 缺省 / undefined = 首次 build(含 app 重启后接回一个还活着的会话)→ attach,
+     * 这是唯一需要 attach 语义的场景。Codex 不消费此字段。
+     */
+    forceFreshQuery?: boolean;
   }) => Promise<Query>;
 
   /**

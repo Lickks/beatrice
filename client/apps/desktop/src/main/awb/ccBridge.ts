@@ -622,6 +622,28 @@ export async function openAwbCcManagerSession(opts: {
   startParams: QueryStartParams;
   /** Absolute path of the `claude` shim on the AWB Server (Docker: /usr/local/bin/claude). */
   claudeBinaryPath: string;
+  /**
+   * 强制 fresh start:daemon 侧 session alive 时也先 kill 再走 start 路径 (而非
+   * attach)。用于两件事:
+   *
+   *  - app 重启后首轮 MCP 注入:旧 SDK 持有的 mcp-session-id 在新 bridge 已不
+   *    存在,attach 会让协同 MCP 的每次调用 404 且 SDK 不会自动重新 initialize;
+   *  - maker-core 的重建路径(rewind 三件套 / invalid-resume 自愈 / cancelled-
+   *    continuation):调用方已经 close 过旧 query,但 daemon 侧 close 是异步的。
+   *    此时 attach 会**静默丢掉** startParams 里的 resumeSessionAt / forkSession,
+   *    而旧 query 随后退出又把刚 attach 的流切断 → 用户看到
+   *    [REMOTE_DAEMON_CLOSED]。fresh start 经 startParams.resumeSdkSessionId
+   *    恢复上下文(远端 cc CLI session 文件持久化在远端机器上)。
+   *
+   * 首次 build(App 未重启、正常发消息)不要传:此时要的正是 attach 回活着的
+   * query, 续用同一条流。
+   */
+  forceFreshQuery?: boolean;
+  /**
+   * 强制 fresh start 时,等旧 session 真正退出(consume loop 结束)的预算上限。
+   * 仅供测试注入;生产走默认 30s。
+   */
+  forceFreshKillWaitMs?: number;
   onApprovalRequest?: (params: ApprovalRequestParams) => Promise<ApprovalRequestResult>;
   onOAuthRefresh?: (params: OAuthRefreshParams) => Promise<OAuthRefreshResult>;
   /**
@@ -801,7 +823,63 @@ export async function openAwbCcManagerSession(opts: {
     log.info('awb cc-mgr: dead session killed (fresh start)', { sessionId: opts.sessionId });
   }
 
-  const existing = listedSession?.alive ? listedSession : undefined;
+  // forceFreshQuery:alive 也 kill + fresh。语义与实现对齐 SSH 侧
+  // (maker-host/cc-manager-client.ts 的 killAliveForFresh) —— 那里是 app 重启
+  // 后的 MCP 代际刷新,这边还多一条:maker-core 的 rewind/invalid-resume 重建。
+  // 两条路要的都是「拿全新 query」,只是理由不同。
+  const killAliveForFresh = listedSession?.alive === true && opts.forceFreshQuery === true;
+  if (killAliveForFresh) {
+    // kill 失败不得吞错继续:旧 session 仍 alive 时 fresh start 必撞
+    // SESSION_ALREADY_EXISTS,且后续重试沿同一路径永久卡死。让错误上抛 →
+    // open 失败 → 调用方状态不提交,下次重试仍带 forceFreshQuery 重试 kill。
+    //
+    // 这里必须用 KILL_RPC_TIMEOUT_MS 而不是 RPC_REQUEST_TIMEOUT_MS:registry.kill
+    // 同步等 consume loop 退出(interrupt 无效时升级 query.close() 终止子进程,
+    // 最长 watchdog 10s + grace 5s),15s 的通用请求超时会在 daemon 正常但慢退出时
+    // 误判超时 —— 而超时后我们既不能降级 attach(见下),也无法确认旧 session 死活。
+    await transport.client.request(
+      METHODS.SESSION_KILL,
+      { sessionId: opts.sessionId },
+      { timeoutMs: KILL_RPC_TIMEOUT_MS },
+    );
+    // registry.kill 对 alive session 是异步终止(consume loop 退出后才移除),
+    // 此处轮询只是 belt-and-braces,兜住旧 daemon(无同步 kill)的慢退出。
+    // 退避 (150ms→1s),总预算 30s。
+    //
+    // 超时只能上抛,不得降级 attach:kill 已 end 输入队列,AsyncQueue.push 在 end
+    // 后静默丢弃 —— attach 到仍在退出中的 query 会吞掉用户消息(表现为"发了没
+    // 反应",比直接报错更难排查)。慢退出场景由调用方重试自然覆盖(重试时 query
+    // 多已退出);consume loop 永不退出是 daemon 病态,任何客户端策略都无法恢复。
+    // 错误信息给出可操作指引(重启节点 cc-mgr)。
+    const killWaitDeadline = Date.now() + (opts.forceFreshKillWaitMs ?? 30_000);
+    let pollDelayMs = 150;
+    for (;;) {
+      const after = await transport.client.request<SessionListResult>(
+        METHODS.SESSION_LIST,
+        {},
+        { timeoutMs: RPC_REQUEST_TIMEOUT_MS },
+      );
+      const stillAlive =
+        after.sessions.find((s) => s.sessionId === opts.sessionId)?.alive === true;
+      if (!stillAlive) break;
+      if (Date.now() > killWaitDeadline) {
+        throw new Error(
+          `awb cc-mgr: session ${opts.sessionId} still alive 30s after kill (forced fresh) — ` +
+            `the daemon's consume loop did not exit; retry shortly, or restart the node cc-mgr ` +
+            `daemon if it persists (a wedged consume loop cannot be recovered from the client side)`,
+        );
+      }
+      await new Promise((r) => setTimeout(r, pollDelayMs));
+      pollDelayMs = Math.min(pollDelayMs * 2, 1_000);
+    }
+    log.info('awb cc-mgr: alive session killed for forced fresh start', {
+      sessionId: opts.sessionId,
+      daemonLastSeq: listedSession.lastSeq,
+    });
+  }
+
+  const existing =
+    listedSession?.alive && !killAliveForFresh ? listedSession : undefined;
   const remoteQuery = existing
     ? await createRemoteQuery({
         client: transport.client,
@@ -834,13 +912,37 @@ export async function openAwbCcManagerSession(opts: {
 
   if (existing) {
     log.info('awb cc-mgr: reattached to existing session', { sessionId: opts.sessionId });
+  } else if (killAliveForFresh) {
+    log.info('awb cc-mgr: fresh start after killing alive session (forceFreshQuery)', {
+      sessionId: opts.sessionId,
+    });
   }
+
+  /**
+   * 抓一份「原始」close / detach —— 必须在返回之前,不能在上面的 dispose 里回读
+   * `remoteQuery.close()`。
+   *
+   * 调用方(awb-cc.ts 与 maker-host/index.ts)回来就用
+   * `Object.assign(remoteQuery, { close: dispose })` 把同一个对象的 close 属性
+   * 换成 dispose —— 好让 maker-core 只调它认得的 Query.close() 就把整条传输收掉。
+   * 一旦 dispose 里回读那个属性,就是 close → dispose → close 自己咬自己:
+   * 爆栈 "Maximum call stack size exceeded",**爆在 query/close 发出去之前**,于是
+   * 旧 RemoteQuery 的 close 订阅没退、断线重连回调还挂着。dispose 紧接着关传输
+   * 触发那次回调 → 1s 后退避重连 → 对同一个 sessionId 做 session/attach,把刚重建
+   * 好的新 Query 顶掉 → 用户看到 [REMOTE_DAEMON_CLOSED]。
+   *
+   * SSH 那条路(maker-host/cc-manager-client.ts)早就在同一个位置记着这个坑;AWB
+   * 这条路当时漏了。detach 同理 —— 它原先只关传输、不结束 RemoteQuery,同样会把
+   * 重连回调留在原地。
+   */
+  const originalRemoteQueryClose = remoteQuery.close.bind(remoteQuery);
+  const originalRemoteQueryDetach = remoteQuery.detach.bind(remoteQuery);
 
   return {
     remoteQuery,
     dispose: async () => {
       try {
-        await remoteQuery.close();
+        await originalRemoteQueryClose();
       } catch (err) {
         log.debug('awb cc-mgr remoteQuery.close best-effort', {
           sessionId: opts.sessionId,
@@ -850,6 +952,14 @@ export async function openAwbCcManagerSession(opts: {
       transport.dispose();
     },
     detach: async () => {
+      try {
+        await originalRemoteQueryDetach();
+      } catch (err) {
+        log.debug('awb cc-mgr remoteQuery.detach best-effort', {
+          sessionId: opts.sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       transport.dispose();
     },
   };

@@ -1175,6 +1175,10 @@ export function getMaker(): Maker {
         onApprovalRequest,
         onOAuthRefresh,
         makerMemoryEnabled,
+        // maker-core 的**重建**标记 (rewind 三件套 / invalid-resume 自愈 /
+        // cancelled-continuation)。与下面 SSH 分支自己算的 MCP 代际 forceFresh
+        // 不是同一件事, 故用别名区分: 这里只服务 AWB / ssh:// 项目那条桥。
+        forceFreshQuery: rebuildForceFreshQuery,
       }) => {
         // Beatrice Server (remoteHostId='awb'): no SSH host. The original
         // remote-Claude path still applies — the cc-mgr daemon is hosted by the
@@ -1205,6 +1209,9 @@ export function getMaker(): Maker {
             // 与 maker-core 的 prompt 注入同源:开着才把 beatrice_memory 透传
             // 回桌面(记忆库在 userData 下, 节点上没有那些文件)。
             makerMemoryEnabled,
+            // 重建路径才置位: ccBridge 据此 kill 掉 daemon 上还活着的旧 session
+            // 并等它退出, 再走 start (三件套得以生效, 也不会被旧流切断)。
+            ...(rebuildForceFreshQuery ? { forceFreshQuery: true } : {}),
             onApprovalRequest,
             onOAuthRefresh,
           })) as RemoteCcQuery;

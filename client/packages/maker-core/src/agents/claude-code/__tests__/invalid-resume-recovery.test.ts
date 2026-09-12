@@ -885,6 +885,56 @@ describe('Claude invalid-resume recovery', () => {
     await collected;
   });
 
+  it('marks the remote invalid-resume rebuild as forceFreshQuery, never the initial build', async () => {
+    // 远端 daemon 上旧 query 的 close 是异步的;重建路径必须在 factory opts 里
+    // 显式要求全新 query, 否则宿主按 alive 走 attach —— 三件套被丢、旧流随后
+    // 退出把新 attach 的流切断([REMOTE_DAEMON_CLOSED])。
+    // 反向断言同样重要:首次 build(app 重启后接回活着的会话)绝不能带这个标志,
+    // 那会把「接回旧会话」变成「杀掉重起」。
+    const workingDir = await makeTempDir();
+    const streams = [createControlledStream(), createControlledStream()];
+    const queries = streams.map((stream) => ({
+      ...createFakeQuery(stream),
+      send: vi.fn(async () => {}),
+    }));
+    const factoryOpts: Array<Record<string, unknown>> = [];
+    const remoteCcQueryFactory = vi.fn(async (options: Record<string, unknown>) => {
+      factoryOpts.push(options);
+      return queries[factoryOpts.length - 1] as never;
+    });
+    const clear = vi.fn(async () => true);
+    const agent = new ClaudeCodeAgent(
+      createDeps({
+        runtimeConfig: { remoteEndpoint: 'https://gateway.example' },
+        remoteCcQueryFactory,
+      }),
+    );
+    const handle = await agent.startSession({
+      sessionId: 'remote-force-fresh-session',
+      remoteHostId: 'remote-host',
+      model: 'claude-opus-4-6',
+      workingDir,
+      permissionMode: 'acceptEdits',
+      resumeSessionId: 'remote-sdk-old',
+      onInvalidResumeSession: clear,
+    });
+    const events: AgentEvent[] = [];
+    const collected = (async () => {
+      for await (const event of handle.events()) events.push(event);
+    })();
+
+    await handle.send({ type: 'user', content: 'remote hello' });
+    await vi.waitFor(() => expect(queries[0].send).toHaveBeenCalledTimes(1));
+    streams[0].fail(new Error('No conversation found with session ID: remote-sdk-old'));
+    await vi.waitFor(() => expect(remoteCcQueryFactory).toHaveBeenCalledTimes(2));
+
+    expect(factoryOpts[0]).not.toHaveProperty('forceFreshQuery');
+    expect(factoryOpts[1]).toHaveProperty('forceFreshQuery', true);
+    await handle.close();
+    streams[1].end();
+    await collected;
+  });
+
   it('replays runtime drift that arrives during the remote rebuild RPC window', async () => {
     // 远端分支 buildQuery 的 startParams 组装后要 await remoteCcQueryFactory 一次 RPC
     // 往返;窗口内到达的 runtime setter 被 controlRequestsBlocked() 短路成只改闭包。

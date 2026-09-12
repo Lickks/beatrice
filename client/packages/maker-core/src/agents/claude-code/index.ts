@@ -2767,11 +2767,16 @@ export class ClaudeCodeAgent extends BaseAgent {
     // 三件套 (resume + resumeSessionAt + forkSession) 通过 extra 注入。
     // startSession 首次调 buildQuery() 不传 extra, 走 vendorOptions.resumeSessionAt /
     // forkSession 透传 (老链路兼容); rewind 重启时传 extra, 强制三件套。
+    // extra !== undefined 的调用点一律是**重建**(rewind / invalid-resume 自愈 /
+    // cancelled-continuation),因此都带 forceFreshQuery:远端分支据此要求 host
+    // 拿全新 query,不 attach 到 daemon 上还活着的旧 query(否则三件套被丢 +
+    // 旧流被切断)。无参调用 = 首次 build,保持 attach 语义。
     const buildQuery = async (extra?: {
       resumeSessionAt?: string;
       forkSession?: boolean;
       permissionMode?: SdkPermissionMode;
       fresh?: boolean;
+      forceFreshQuery?: boolean;
     }): Promise<Query> => {
       const currentSdkModel = sdkModelFor(mutableModel);
       const currentSdkEffort = getSdkEffortForModel(mutableModel, mutableEffort);
@@ -3030,6 +3035,10 @@ export class ClaudeCodeAgent extends BaseAgent {
           // per-session Maker Memory 开关 — host 据此决定是否把 beatrice_memory
           // 以 http 形态注进远端 startParams.mcpServers (cc-remote-mcp.ts)。
           makerMemoryEnabled,
+          // 重建路径(带 extra 的 buildQuery 调用)才置位:host 必须 kill 旧
+          // daemon session 并等它退出,再走 start,不得复用旧 query。
+          // 首次 build 不带 → host 保持 attach(app 重启后接回活着的会话)。
+          ...(extra?.forceFreshQuery ? { forceFreshQuery: true } : {}),
           onApprovalRequest: async (rawParams: unknown) => {
             // 必须赶在 daemon 的 30 分钟 server-request 超时之前回应:桌面赢下这个
             // 竞态,才能给出结构化的 deny 并清掉卡片;反过来(桌面等得比 daemon 久)
@@ -5057,7 +5066,11 @@ export class ClaudeCodeAgent extends BaseAgent {
         turnInFlight = true;
       }
       try {
-        q = await buildQuery({ permissionMode: runtimeSnapshot.sdkPermissionMode, fresh: true });
+        q = await buildQuery({
+          permissionMode: runtimeSnapshot.sdkPermissionMode,
+          fresh: true,
+          forceFreshQuery: true,
+        });
         if (closed) {
           // close 在 buildQuery 期间赢了竞态:teardown 只拆得到当时存在的 query,刚建的
           // 替换 query 必须在这里立即关掉,不 startForwardLoop。
@@ -5270,6 +5283,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           q = await buildQuery({
             permissionMode: runtimeSnapshot.sdkPermissionMode,
             fresh: true,
+            forceFreshQuery: true,
           });
           if (signal?.aborted) {
             inputQueue.end();
@@ -5617,6 +5631,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             resumeSessionAt: resumeAt,
             forkSession: true,
             permissionMode: snapSdkPermissionMode,
+            forceFreshQuery: true,
           });
           if (sendOpts?.signal?.aborted) {
             inputQueue.end();

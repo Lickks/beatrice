@@ -205,6 +205,31 @@ describe('remoteCcQueryFactory stale-invalidation freshness (R22 P2)', () => {
   });
 });
 
+describe('remoteCcQueryFactory threads the maker-core rebuild flag to the AWB bridge (rewind)', () => {
+  it('passes forceFreshQuery down to openAwbCcQueryFactory only when maker-core asked for a rebuild', () => {
+    // maker-core 的 rewind/invalid-resume 重建会在 factory opts 里带 forceFreshQuery。
+    // AWB / ssh:// 项目那条桥必须把它原样递下去 —— ccBridge 据此 kill 旧 daemon
+    // session 再 fresh start。漏传就退回 attach:三件套被丢 + 旧流切断
+    // ([REMOTE_DAEMON_CLOSED])。默认(首次 build / app 重启接回)必须不带。
+    const factoryStart = source.indexOf('remoteCcQueryFactory: async ({');
+    expect(factoryStart).toBeGreaterThan(-1);
+    const destructure = source.indexOf('forceFreshQuery: rebuildForceFreshQuery,', factoryStart);
+    expect(destructure).toBeGreaterThan(factoryStart);
+
+    const awbBranch = source.indexOf('openAwbCcQueryFactory({', destructure);
+    const sshBranch = source.indexOf('openCcManagerSession({', destructure);
+    expect(awbBranch).toBeGreaterThan(destructure);
+    const passDown = source.indexOf('...(rebuildForceFreshQuery ? { forceFreshQuery: true } : {})', awbBranch);
+    expect(passDown).toBeGreaterThan(awbBranch);
+    // 别把 maker-core 的重建标记泄漏进 SSH 分支:那边的 forceFreshQuery 由它自己的
+    // MCP 代际判定产出,两边混用会让 SSH 会话被多余地 kill。
+    expect(passDown).toBeLessThan(sshBranch);
+
+    // awb-cc 必须继续往 ccBridge 传。
+    expect(awbCcSource).toContain('...(opts.forceFreshQuery === true ? { forceFreshQuery: true } : {})');
+  });
+});
+
 describe('cc-manager-client forced-fresh kill settle (Greptile R22/R23 P1)', () => {
   it('backs off the settle poll and never attaches to a kill-pending query (input would be silently dropped)', () => {
     const client = ccManagerClientSource;

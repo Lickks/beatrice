@@ -371,6 +371,12 @@ export async function openAwbCcQueryFactory(opts: {
    * 否则模型被 rules 引导去调一个不存在的工具。缺省 false。
    */
   makerMemoryEnabled?: boolean;
+  /**
+   * maker-core 透传的**重建**标记 (rewind 三件套 / invalid-resume 自愈 /
+   * cancelled-continuation):这次要一个全新的 daemon query, 不得 attach 到
+   * 还活着的旧 session。缺省 = 首次 build, 保持 attach (app 重启后接回)。
+   */
+  forceFreshQuery?: boolean;
   onApprovalRequest?: (params: unknown) => Promise<unknown>;
   onOAuthRefresh?: (params: unknown) => Promise<unknown>;
 }): Promise<unknown> {
@@ -577,6 +583,7 @@ export async function openAwbCcQueryFactory(opts: {
     sessionId,
     startParams: startParamsForDaemon,
     claudeBinaryPath: claudeBin,
+    ...(opts.forceFreshQuery === true ? { forceFreshQuery: true } : {}),
     onApprovalRequest: onApprovalRequest as
       ((params: ApprovalRequestParams) => Promise<ApprovalRequestResult>) | undefined,
     onOAuthRefresh: onOAuthRefresh as

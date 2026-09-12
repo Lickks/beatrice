@@ -210,4 +210,32 @@ describe('openAwbCcQueryFactory', () => {
       setAwbCustomStdioMcpIds(() => []);
     }
   });
+
+  it('重建标记 forceFreshQuery 原样透传到 ccBridge;缺省时不传 (保持 attach)', async () => {
+    // 只传 true 的那条路是 rewind / invalid-resume 重建 —— ccBridge 据此 kill
+    // 旧 daemon session 再 fresh start。缺省传 false / undefined 会让 ccBridge
+    // 误判成「重建」,把 app 重启后接回活着的会话变成杀掉重起。
+    rpc.mockImplementation(rpcRouter('/data/operators/marcus/workspaces/myws'));
+    openAwbCcManagerSession.mockResolvedValue({
+      remoteQuery: {},
+      dispose: vi.fn(async () => {}),
+    });
+    const { openAwbCcQueryFactory } = await import('../awb-cc.js');
+    const base = {
+      sessionId: 'sess-1',
+      remoteHostId: 'awb',
+      startParams: { cwd: 'awb://myws', model: 'claude-opus-4-6' },
+    };
+
+    await openAwbCcQueryFactory({ ...base, forceFreshQuery: true });
+    expect(openAwbCcManagerSession.mock.calls.at(-1)?.[0]).toHaveProperty(
+      'forceFreshQuery',
+      true,
+    );
+
+    await openAwbCcQueryFactory(base);
+    expect(openAwbCcManagerSession.mock.calls.at(-1)?.[0]).not.toHaveProperty(
+      'forceFreshQuery',
+    );
+  });
 });
