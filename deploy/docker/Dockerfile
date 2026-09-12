@@ -36,7 +36,12 @@ RUN pip install --no-cache-dir -r /opt/awb/server/requirements.txt
 COPY server/shared/awb_common /opt/awb/server/shared/awb_common
 # 沙箱包装脚本的 shebang 容不下 CRLF（内核会去找 "sh\r"），
 # 无论构建机的 git 怎么配置都在这里兜一道。
-RUN sed -i 's/\r$//' /opt/awb/server/shared/awb_common/libexec/*.sh
+# 这些包装脚本会被 bwrap 只读绑定到 /opt/awb/libexec 并由 operator 身份执行 /
+# source（见 awb_common/isolation.py），必须全员可读可执行；Windows 检出经 tar
+# 传到远程会带出 750 这类 mode，构建期统一归一化，不依赖构建机的文件权限。
+RUN sed -i 's/\r$//' /opt/awb/server/shared/awb_common/libexec/*.sh \
+    && chmod 0755 /opt/awb/server/shared/awb_common/libexec \
+    && chmod 0755 /opt/awb/server/shared/awb_common/libexec/*
 COPY deploy/docker/entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh \
     && chmod +x /entrypoint.sh \
@@ -93,15 +98,26 @@ RUN npm config set registry "$NPM_REGISTRY" \
 # (the desktop's own pin); keep both in sync when bumping.
 ARG CODEX_VERSION=0.145.0
 ARG CODEX_SHA256=bfaf13c9ba34f2ad764e4a916c49cf7177aeba329cf0f719e2227566fc8d662a
+# 网络受限环境（远程测试机等，拉 GitHub release 只有 ~200KB/s）可把预下好的
+# 同名 tarball 放到 deploy/docker/vendor/ 下跳过下载，见
+# docs/guides/开发手册-远程测试机.md。该目录不进 git；sha256 照跑，放错版本会
+# 构建失败而不是静默用错二进制。
+COPY deploy/docker/vendor /tmp/codex-vendor
 RUN mkdir -p /opt/awb/codex/packages/standalone/current \
-    && curl -fsSL -o /tmp/codex.tar.gz \
-         "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-x86_64-unknown-linux-musl.tar.gz" \
+    && if [ -f /tmp/codex-vendor/codex-x86_64-unknown-linux-musl.tar.gz ]; then \
+         echo "using vendored codex tarball"; \
+         mv /tmp/codex-vendor/codex-x86_64-unknown-linux-musl.tar.gz /tmp/codex.tar.gz; \
+       else \
+         echo "downloading codex tarball from GitHub"; \
+         curl -fsSL -o /tmp/codex.tar.gz \
+              "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-x86_64-unknown-linux-musl.tar.gz"; \
+       fi \
     && echo "${CODEX_SHA256}  /tmp/codex.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/codex.tar.gz -C /opt/awb/codex/packages/standalone/current \
     && mv /opt/awb/codex/packages/standalone/current/codex-x86_64-unknown-linux-musl \
           /opt/awb/codex/packages/standalone/current/codex \
     && chmod +x /opt/awb/codex/packages/standalone/current/codex \
-    && rm -f /tmp/codex.tar.gz \
+    && rm -rf /tmp/codex.tar.gz /tmp/codex-vendor \
     && /opt/awb/codex/packages/standalone/current/codex --version
 
 COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
