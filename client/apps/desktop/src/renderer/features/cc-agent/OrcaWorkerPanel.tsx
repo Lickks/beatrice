@@ -10,7 +10,6 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
-import { isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';
 import { isSidebarWindow } from '@/lib/sidebarWindow';
 import { toast } from '@/lib/toast';
 import { CCAgentSessionView } from './CCAgentSessionView';
@@ -130,7 +129,7 @@ export function OrcaWorkerPanel({
   }, [refreshCreationState, setCreateOpen, t, viewVisible]);
 
   useEffect(() => {
-    if (!isAgentIslandSupported()) return;
+    // 上报平台无关:非 mac 无岛面,但主进程状态机照旧运行,侧栏完成绿点的抑制依赖它。
     // 可见性归属契约:协同 tab 真正可见时由 worker panel 上报 [lead, worker]；
     // 隐藏、切 tab 或折叠 RSB 时回落为 lead,避免和主 Lead 视图靠 effect 时序抢归属。
     const visibleSessionIds =
@@ -139,16 +138,15 @@ export function OrcaWorkerPanel({
         : leadSessionId;
     if (!sameVisibleSessionPayload(lastAgentIslandPayloadRef.current, visibleSessionIds)) {
       lastAgentIslandPayloadRef.current = visibleSessionIds;
-      void window.electronAPI.agentIsland?.setVisibleSession?.(visibleSessionIds);
+      void window.electronAPI?.agentIsland?.setVisibleSession?.(visibleSessionIds);
     }
   }, [leadSessionId, viewVisible, workerSessionId]);
 
   useEffect(() => {
     return () => {
-      if (!isAgentIslandSupported()) return;
       if (lastAgentIslandPayloadRef.current !== leadSessionId) {
         lastAgentIslandPayloadRef.current = leadSessionId;
-        void window.electronAPI.agentIsland?.setVisibleSession?.(leadSessionId);
+        void window.electronAPI?.agentIsland?.setVisibleSession?.(leadSessionId);
       }
     };
   }, [leadSessionId]);

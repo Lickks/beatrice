@@ -13,7 +13,6 @@ import { useCCSessions } from '@/hooks/useCCSessions';
 import { useRemoteProjectSessions } from '@/features/device-link/remoteProjectsStore';
 import { cn } from '@/lib/utils';
 import { CCAgentSessionView } from './CCAgentSessionView';
-import { isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';
 import { useStopOrcaCollab } from './hooks/useStopOrcaCollab';
 import {
   clearWorkerAttention,
@@ -100,9 +99,9 @@ export function OrcaSplitView({
   }, [leadSessionId, reportAgentIslandVisibility, togglePane, workerSession?.id]);
 
   const syncAgentIslandVisibleSession = useCallback(() => {
-    if (!isAgentIslandSupported()) return;
+    // 上报平台无关:非 mac 无岛面,但主进程状态机照旧运行,侧栏完成绿点的抑制依赖它。
     if (!document.hasFocus()) return;
-    void window.electronAPI.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionIds);
+    void window.electronAPI?.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionIds);
   }, [agentIslandVisibleSessionIds]);
 
   useEffect(() => {

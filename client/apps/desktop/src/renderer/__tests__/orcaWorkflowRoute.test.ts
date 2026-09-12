@@ -361,16 +361,16 @@ describe('OrcaWorkflowRoute source invariants', () => {
     expect(splitViewSource).not.toContain('if (!navigateOnStop) return;');
     expect(splitViewSource).toContain("togglePane === 'worker' ? (workerSession?.id ?? null) : leadSessionId");
     expect(splitViewSource).toContain('const syncAgentIslandVisibleSession = useCallback');
-    expect(splitViewSource).toContain('window.electronAPI.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionIds)');
+    expect(splitViewSource).toContain('window.electronAPI?.agentIsland?.setVisibleSession?.(agentIslandVisibleSessionIds)');
     expect(splitViewSource).toContain("window.addEventListener('focus', syncAgentIslandVisibleSession)");
   });
 
   it('reports the visible right-sidebar collaboration worker sessions to Agent Island', () => {
-    expect(workerPanelSource).toContain("import { isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';");
-    expect(workerPanelSource).toContain('if (!isAgentIslandSupported()) return;');
+    // 上报不带平台门:非 mac 侧栏完成绿点的抑制靠它(见 agentIslandVisibleSessionRoute.test)。
+    expect(workerPanelSource).not.toContain('isAgentIslandSupported');
     expect(workerPanelSource).toContain('viewVisible && workerSessionId && workerSessionId !== leadSessionId');
     expect(workerPanelSource).toContain('[leadSessionId, workerSessionId]');
-    expect(workerPanelSource).toContain('window.electronAPI.agentIsland?.setVisibleSession?.(visibleSessionIds)');
+    expect(workerPanelSource).toContain('window.electronAPI?.agentIsland?.setVisibleSession?.(visibleSessionIds)');
   });
 
   it('does not navigate the detached sidebar window to settings from the worker toolbar', () => {
