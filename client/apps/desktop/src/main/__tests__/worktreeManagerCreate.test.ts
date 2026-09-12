@@ -89,7 +89,7 @@ describe('createWorktree naming authority', () => {
       meta: {
         name: 'pensive-lederberg',
         path: path.join(baseRepo, '.cindy-worktrees', 'pensive-lederberg'),
-        branch: 'cindy/pensive-lederberg',
+        branch: 'beatrice/pensive-lederberg',
       },
     });
   });
@@ -102,7 +102,7 @@ describe('createWorktree naming authority', () => {
       meta: {
         name: 'auto-abc123',
         path: path.join(baseRepo, '.cindy-worktrees', 'auto-abc123'),
-        branch: 'cindy/auto-abc123',
+        branch: 'beatrice/auto-abc123',
       },
     });
     expect(storeMap.get('session-1')).toEqual(result.ok ? result.meta : undefined);
@@ -114,7 +114,7 @@ describe('createWorktree naming authority', () => {
       meta: {
         name: 'fix-login',
         path: path.join(baseRepo, '.cindy-worktrees', 'fix-login'),
-        branch: 'cindy/fix-login',
+        branch: 'beatrice/fix-login',
       },
     });
 
@@ -133,7 +133,7 @@ describe('createWorktree naming authority', () => {
       name: takenName,
       path: path.join(baseRepo, '.cindy-worktrees', takenName),
       baseRepo,
-      branch: `cindy/${takenName}`,
+      branch: `beatrice/${takenName}`,
       sourceBranch: 'main',
       createdAt: '2026-08-09T00:00:00.000Z',
     });
@@ -145,7 +145,7 @@ describe('createWorktree naming authority', () => {
       meta: {
         name: 'pensive-lederberg-2',
         path: path.join(baseRepo, '.cindy-worktrees', 'pensive-lederberg-2'),
-        branch: 'cindy/pensive-lederberg-2',
+        branch: 'beatrice/pensive-lederberg-2',
       },
     });
   });

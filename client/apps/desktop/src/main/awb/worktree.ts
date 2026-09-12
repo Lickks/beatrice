@@ -179,7 +179,7 @@ export async function awbSuggestName(baseRepo: string): Promise<SuggestNameResp>
 /**
  * `worktree:create` for `awb://` baseRepo.
  *
- * The Server creates `<ws>/.cindy-worktrees/<name>` on branch `cindy/<name>` and
+ * The Server creates `<ws>/.cindy-worktrees/<name>` on branch `beatrice/<name>` and
  * returns the physical path. We persist a WorktreeMeta keyed by desktop sessionId
  * (logical path + baseRepo) so badges / session view / recycle all keep working.
  */

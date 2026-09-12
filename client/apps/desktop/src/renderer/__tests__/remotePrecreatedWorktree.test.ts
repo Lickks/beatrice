@@ -72,7 +72,7 @@ describe('remote precreated worktree response parsers', () => {
     name: 'quiet-otter',
     path: WORKTREE_PATH,
     baseRepo: '/repo',
-    branch: 'cindy/quiet-otter',
+    branch: 'beatrice/quiet-otter',
     sourceBranch: 'feature/source',
     createdAt: '2026-08-05T00:00:00.000Z',
     recoveryKey: RECOVERY_KEY,

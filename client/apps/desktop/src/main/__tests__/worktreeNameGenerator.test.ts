@@ -49,31 +49,38 @@ describe('nameGenerator', () => {
     expect(avoidCollision('Jolly-Turing', ['JOLLY-TURING'])).toBe('Jolly-Turing-2');
   });
 
-  it('getBranchName prefixes new branches with cindy/', () => {
-    expect(getBranchName('jolly-turing')).toBe('cindy/jolly-turing');
-    expect(getBranchName('foo-bar-3')).toBe('cindy/foo-bar-3');
+  it('getBranchName prefixes new branches with beatrice/', () => {
+    expect(getBranchName('jolly-turing')).toBe('beatrice/jolly-turing');
+    expect(getBranchName('foo-bar-3')).toBe('beatrice/foo-bar-3');
   });
 
-  it('keeps recognizing legacy xdt/ branches without writing new ones', () => {
+  it('keeps recognizing legacy cindy/ and xdt/ branches without writing new ones', () => {
     expect(getManagedWorktreeBranchCandidates('jolly-turing')).toEqual([
+      'beatrice/jolly-turing',
       'cindy/jolly-turing',
       'xdt/jolly-turing',
     ]);
+    expect(getManagedWorktreeNameFromBranch('beatrice/jolly-turing')).toBe('jolly-turing');
     expect(getManagedWorktreeNameFromBranch('cindy/jolly-turing')).toBe('jolly-turing');
     expect(getManagedWorktreeNameFromBranch('xdt/jolly-turing')).toBe('jolly-turing');
+    expect(getManagedWorktreeNameFromBranch('beatrice/jolly-turing/child')).toBeNull();
     expect(getManagedWorktreeNameFromBranch('cindy/jolly-turing/child')).toBeNull();
     expect(getManagedWorktreeNameFromBranch('xdt/jolly-turing/child')).toBeNull();
     expect(getManagedWorktreeNameFromBranch('feature/jolly-turing')).toBeNull();
+    expect(isManagedWorktreeBranchForName('beatrice/jolly-turing', 'jolly-turing')).toBe(true);
     expect(isManagedWorktreeBranchForName('cindy/jolly-turing', 'jolly-turing')).toBe(true);
     expect(isManagedWorktreeBranchForName('xdt/jolly-turing', 'jolly-turing')).toBe(true);
     expect(isManagedWorktreeBranchForName('main', 'jolly-turing')).toBe(false);
   });
 
-  it('reserves ref ancestors and descendants that would block cindy/<name>', () => {
-    expect(blocksManagedWorktreeBranchNamespace('cindy')).toBe(true);
+  it('reserves ref ancestors and descendants that would block beatrice/<name>', () => {
+    expect(blocksManagedWorktreeBranchNamespace('beatrice')).toBe(true);
+    expect(blocksManagedWorktreeBranchNamespace('cindy')).toBe(false);
     expect(blocksManagedWorktreeBranchNamespace('xdt')).toBe(false);
+    expect(getManagedWorktreeReservedName('beatrice/foo')).toBe('foo');
+    expect(getManagedWorktreeReservedName('beatrice/foo/bar')).toBe('foo');
     expect(getManagedWorktreeReservedName('cindy/foo')).toBe('foo');
-    expect(getManagedWorktreeReservedName('cindy/foo/bar')).toBe('foo');
+    expect(getManagedWorktreeReservedName('cindy/foo/bar')).toBeNull();
     expect(getManagedWorktreeReservedName('xdt/foo')).toBe('foo');
     expect(getManagedWorktreeReservedName('xdt/foo/bar')).toBeNull();
   });

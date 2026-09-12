@@ -47,39 +47,39 @@ afterEach(() => {
 describe('managed Worktree branch namespace', () => {
   it('turns a real descendant ref collision into a reserved name', () => {
     const repo = makeRepo();
-    git(repo, 'branch', 'cindy/foo/bar');
+    git(repo, 'branch', 'beatrice/foo/bar');
 
-    expect(() => git(repo, 'branch', 'cindy/foo')).toThrow();
+    expect(() => git(repo, 'branch', 'beatrice/foo')).toThrow();
     const branches = git(repo, 'branch', '--format=%(refname:short)').split(/\r?\n/);
     expect(branches.map(getManagedWorktreeReservedName).filter(Boolean)).toContain('foo');
-    expect(() => git(repo, 'branch', 'cindy/foo-2')).not.toThrow();
+    expect(() => git(repo, 'branch', 'beatrice/foo-2')).not.toThrow();
   });
 
-  it('detects a real namespace-root ref that blocks every cindy/* branch', () => {
+  it('detects a real namespace-root ref that blocks every beatrice/* branch', () => {
     const repo = makeRepo();
-    git(repo, 'branch', 'cindy');
+    git(repo, 'branch', 'beatrice');
 
-    expect(() => git(repo, 'branch', 'cindy/foo')).toThrow();
-    expect(blocksManagedWorktreeBranchNamespace('cindy')).toBe(true);
+    expect(() => git(repo, 'branch', 'beatrice/foo')).toThrow();
+    expect(blocksManagedWorktreeBranchNamespace('beatrice')).toBe(true);
   });
 
   it('keeps local origin/* branches distinct from origin tracking refs', () => {
     const repo = makeRepo();
-    git(repo, 'branch', 'origin/cindy');
-    git(repo, 'update-ref', 'refs/remotes/origin/cindy', 'HEAD');
+    git(repo, 'branch', 'origin/beatrice');
+    git(repo, 'update-ref', 'refs/remotes/origin/beatrice', 'HEAD');
 
     const refs = git(repo, 'branch', '--all', '--format=%(refname)').split(/\r?\n/);
-    expect(refs).toContain('refs/heads/origin/cindy');
-    expect(refs).toContain('refs/remotes/origin/cindy');
+    expect(refs).toContain('refs/heads/origin/beatrice');
+    expect(refs).toContain('refs/remotes/origin/beatrice');
   });
 
   it('reads the canonical branch name when a tag has the same short name', async () => {
     const repo = makeRepo();
-    git(repo, 'branch', 'cindy/foo');
-    git(repo, 'tag', 'cindy/foo');
-    git(repo, 'checkout', 'cindy/foo');
+    git(repo, 'branch', 'beatrice/foo');
+    git(repo, 'tag', 'beatrice/foo');
+    git(repo, 'checkout', 'beatrice/foo');
 
-    expect(git(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD')).toBe('heads/cindy/foo');
-    await expect(readAttachedWorktreeBranch(repo)).resolves.toBe('cindy/foo');
+    expect(git(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD')).toBe('heads/beatrice/foo');
+    await expect(readAttachedWorktreeBranch(repo)).resolves.toBe('beatrice/foo');
   });
 });

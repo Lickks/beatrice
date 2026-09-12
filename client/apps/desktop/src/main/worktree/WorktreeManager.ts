@@ -300,9 +300,9 @@ async function getTakenNames(baseRepo: string): Promise<string[]> {
     }
   }
   // 本地与 origin tracking 分支都纳入占用判定：否则本地无 xdt/foo、
-  // 远端尚有 origin/xdt/foo 时又新建 cindy/foo，回收后会出现双候选歧义。
-  // 必须保留完整 ref namespace；短名 `origin/cindy` 既可能是本地
-  // refs/heads/origin/cindy，也可能是 refs/remotes/origin/cindy，不能靠字符串去前缀猜。
+  // 远端尚有 origin/xdt/foo 时又新建 beatrice/foo，回收后会出现双候选歧义。
+  // 必须保留完整 ref namespace；短名 `origin/beatrice` 既可能是本地
+  // refs/heads/origin/beatrice，也可能是 refs/remotes/origin/beatrice，不能靠字符串去前缀猜。
   let branchesOutput: string;
   try {
     ({ stdout: branchesOutput } = await gitExec(
@@ -325,7 +325,7 @@ async function getTakenNames(baseRepo: string): Promise<string[]> {
     const displayBranch = isLocal ? branch : `origin/${branch}`;
     if (isLocal && blocksManagedWorktreeBranchNamespace(branch)) {
       throw new Error(
-        `无法创建 Beatrice Worktree：分支 "${displayBranch}" 占用了 "cindy/*" 命名空间。请先重命名或删除该分支。`,
+        `无法创建 Beatrice Worktree：分支 "${displayBranch}" 占用了 "beatrice/*" 命名空间。请先重命名或删除该分支。`,
       );
     }
     // 本地 current-prefix 后代 ref 会在 refs/heads 下真实阻塞父级，需预留首段；
@@ -654,7 +654,7 @@ export async function copyClaudeSiviDirs(
  *   2. listBranches 校验 sourceBranch 存在
  *   3. 计算 path = baseRepo/.cindy-worktrees/<name>; 已存在 → 重新 avoidCollision 拿一个
  *   4. mkdirp parent
- *   5. git worktree add -b cindy/<name> <path> <sourceBranch>
+ *   5. git worktree add -b beatrice/<name> <path> <sourceBranch>
  *      失败时若 stderr 含 core.longpaths → 自动 git config --global core.longpaths true 重试一次
  *   6. configureHooksPath
  *   7. copyClaudeSiviDirs(跳过 .claude/worktrees 这类历史工作区状态)
@@ -1377,7 +1377,7 @@ export async function discardPrecreatedWorktreeByRecoveryKey(
  * - expectedPath 必须与 store 中该 sessionId 的受管路径精确匹配，控制端不能指定任意目录；
  * - ephemeral / dirty / keep sentinel / include-file 变化 / live-ref 冲突一律保留；
  * - canRemove 由宿主反复核对「session 未落库且无 live handle」，挡住晚到的 create；
- * - 正常创建后尚无独有 commit 的 cindy/* 或历史 xdt/* 分支才随目录删除；
+ * - 正常创建后尚无独有 commit 的 beatrice/* 或历史 cindy/* / xdt/* 分支才随目录删除；
  *   存在独有 commit 时保留分支。
  */
 export async function discardPrecreatedWorktree(
