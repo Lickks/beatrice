@@ -2,8 +2,7 @@
 
 AWB creates isolated git worktrees at ``<repo>/.cindy-worktrees/<name>`` on
 branch ``beatrice/<name>``; sessions then run inside the worktree so agent edits
-never touch the base checkout.  Branches written by older versions under
-``cindy/<name>`` or ``xdt/<name>`` remain readable.  AWB workspaces live on the
+never touch the base checkout.  AWB workspaces live on the
 Server, so the same lifecycle runs here against the workspace's real directory:
 
 - ``detect``        — is the workspace a git repo / already inside a worktree
@@ -31,8 +30,6 @@ from awb_node.git.git_probe import run_git
 
 MANAGED_WORKTREE_DIR_NAME = ".cindy-worktrees"
 BRANCH_PREFIX = "beatrice"
-# 旧版本写入的分支前缀，只读兼容：cindy/<name> 与最早的 xdt/<name> 都仍算已占用。
-LEGACY_BRANCH_PREFIXES = ("cindy", "xdt")
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,18}[a-z0-9]$|^[a-z0-9]$")
 
@@ -173,14 +170,13 @@ def _taken_names(root: Path, *, uid: int | None, gid: int | None) -> set[str]:
                 taken.add(child.name)
     try:
         proc = _git(root, "branch", "--format=%(refname:short)", uid=uid, gid=gid)
-        markers = [f"{p}/" for p in (BRANCH_PREFIX, *LEGACY_BRANCH_PREFIXES)]
+        marker = f"{BRANCH_PREFIX}/"
         for line in proc.stdout.splitlines():
             b = line.strip()
-            for marker in markers:
-                if b.startswith(marker) and len(b) > len(marker):
-                    name = b[len(marker):]
-                    if "/" not in name:
-                        taken.add(name)
+            if b.startswith(marker) and len(b) > len(marker):
+                name = b[len(marker):]
+                if "/" not in name:
+                    taken.add(name)
     except WorktreeError:
         pass
     return taken

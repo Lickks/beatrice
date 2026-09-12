@@ -198,7 +198,6 @@ export function generateUniqueName(taken: readonly string[], maxAttempts = 5): s
 export {
   blocksManagedWorktreeBranchNamespace,
   getBranchName,
-  getManagedWorktreeBranchCandidates,
   getManagedWorktreeNameFromBranch,
   getManagedWorktreeReservedName,
   isManagedWorktreeBranchForName,

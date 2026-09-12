@@ -1,7 +1,7 @@
 /**
  * worktree 恢复（P1，对齐 Codex Desktop 的 snapshot-restore 思路）：
  * 会话的 worktree 被回收后（删除/归档/历史误删），从保留的 `beatrice/<name>`
- * 或历史 `cindy/<name>` / `xdt/<name>` 分支重建
+ * 分支重建
  * worktree，并把回收时留下的内容快照（refs/xdt/snapshots/<sessionId>，见 dirty.ts）
  * apply 回去，一键恢复到回收前的状态。
  *
@@ -36,7 +36,7 @@ import { getDbClient } from '../localDb/client/current';
 import { sessions } from '../localDb/schema';
 import { createLogger } from '../logger';
 import {
-  getManagedWorktreeBranchCandidates,
+  getBranchName,
   isManagedWorktreeBranchForName,
 } from '../../shared/managedWorktreeBranches';
 import { isManagedWorktreeDirectoryName } from '../../shared/managedWorktreePaths';
@@ -196,34 +196,20 @@ async function hasRestorableBranch(baseRepo: string, branch: string): Promise<bo
 
 type RestorableBranchResolution =
   | { state: 'found'; branch: string }
-  | { state: 'missing' }
-  | { state: 'ambiguous'; branches: string[] };
+  | { state: 'missing' };
 
 /**
- * 目录已经回收时只允许恢复到确定的分支：Store 里的精确分支优先；否则新旧
- * 托管前缀只能唯一命中。两个候选同时存在时 fail closed，避免把快照套到错误基底。
+ * 目录已经回收时只允许恢复到确定的分支：worktree 名唯一对应
+ * `beatrice/<name>`，存在即恢复，不存在即 missing。
  */
 async function resolveRestorableBranch(
   baseRepo: string,
   name: string,
-  storedBranch?: string,
 ): Promise<RestorableBranchResolution> {
-  if (
-    storedBranch &&
-    isManagedWorktreeBranchForName(storedBranch, name) &&
-    (await hasRestorableBranch(baseRepo, storedBranch))
-  ) {
-    return { state: 'found', branch: storedBranch };
-  }
-
-  const candidates = getManagedWorktreeBranchCandidates(name);
-  const matches: string[] = [];
-  for (const branch of candidates) {
-    if (await hasRestorableBranch(baseRepo, branch)) matches.push(branch);
-  }
-  if (matches.length === 1) return { state: 'found', branch: matches[0] };
-  if (matches.length === 0) return { state: 'missing' };
-  return { state: 'ambiguous', branches: matches };
+  const branch = getBranchName(name);
+  return (await hasRestorableBranch(baseRepo, branch))
+    ? { state: 'found', branch }
+    : { state: 'missing' };
 }
 
 /**
@@ -399,15 +385,7 @@ async function getWorktreeRestorePlan(sessionId: string): Promise<WorktreeRestor
   const branchResolution = await resolveRestorableBranch(
     restoreParsed.baseRepo,
     restoreParsed.name,
-    registeredForPath?.branch,
   );
-  if (branchResolution.state === 'ambiguous') {
-    log.warn(
-      `[restore] ambiguous managed branches for ${worktreePath}; refusing to guess:`,
-      branchResolution.branches,
-    );
-    return { status: { state: 'gone', worktreePath }, parsed: restoreParsed };
-  }
   if (branchResolution.state === 'missing') {
     return { status: { state: 'gone', worktreePath }, parsed: restoreParsed };
   }
@@ -426,7 +404,7 @@ export async function getWorktreeRestoreStatus(sessionId: string): Promise<Workt
 }
 
 /**
- * 一键恢复：用 Store 保存的精确分支，或唯一命中的 beatrice/* / cindy/* / xdt/* 分支重建，
+ * 一键恢复：用 `beatrice/<name>` 分支重建，
  * 然后 apply 内容快照并重新登记 store。
  * 快照 apply 失败时保留目录与快照，但移除 store 登记，避免后续回收把新编辑
  * 覆盖到同一个 snapshot ref；重试成功后才恢复本地配置并重新登记。
