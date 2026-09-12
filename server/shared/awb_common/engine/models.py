@@ -269,6 +269,36 @@ def _codex_bundled_efforts() -> dict[str, dict[str, Any]]:
     return table
 
 
+def baseline_efforts(model_id: str, *, engine: str = DEFAULT_ENGINE) -> list[str]:
+    """这个模型在某引擎下的档位**基线**（按模型，不含探测）。
+
+    探测（``effort_probe``）只在这份基线上做减法 —— 拿掉上游明确拒绝的档，绝不加档。
+    基线本身按模型给出：codex 自带 bundled 目录（官方明说的能力）优先，其次按模型名的
+    启发式。这两个来源都与**具体是哪个模型**相关，不像网关 ``/v1/models`` 那样不报能力、
+    也不像网关的错误文案那样报的是全网关枚举。
+
+    **不读探测结果 / 网关上报**：前者是本函数的下游（读它会自我循环），后者在网关模式下
+    通常为空（订阅模式才从官方目录自报）。
+    """
+    if engine == ENGINE_CODEX:
+        bundled = _codex_bundled_efforts().get(model_id)
+        if bundled and bundled.get("efforts"):
+            filtered = _valid_efforts(list(bundled["efforts"]), engine=engine)
+            if filtered:
+                return filtered
+    return _heuristic_efforts(model_id, engine)
+
+
+def baseline_effort_source(model_id: str, *, engine: str = DEFAULT_ENGINE) -> str:
+    """基线的来源标签：``bundled`` / ``heuristic``。"""
+    if engine == ENGINE_CODEX:
+        bundled = _codex_bundled_efforts().get(model_id)
+        if bundled and bundled.get("efforts"):
+            if _valid_efforts(list(bundled["efforts"]), engine=engine):
+                return "bundled"
+    return "heuristic"
+
+
 def _effective_efforts(
     model_id: str, reported: Any = None, *, engine: str = DEFAULT_ENGINE
 ) -> list[str]:
@@ -280,6 +310,9 @@ def _effective_efforts(
     真正要打的那条上游**：订阅模式下官方目录即权威，而探测结果是照着网关量的，跨模式
     复用会拿网关的答案盖掉官方的。网关模式上报通常为空（``/v1/models`` 不报能力），
     于是自然落到探测。两者都没有才用 codex bundled / 启发式。
+
+    探测结果是**基线减去上游明确拒绝的档**（见 ``effort_probe.probe_model_efforts``），
+    所以它一定落在 ``baseline_efforts`` 的子集里，不会比基线更宽。
 
     档位不再是管理员覆盖项，所以这里没有 override 一层（显示名 / 窗口才有覆盖）。
 
@@ -595,7 +628,7 @@ def _effort_source(
 ) -> dict[str, Any]:
     """档位是从哪来的 + 探测元信息。管理端据此显示「实测 / 上报 / 猜测」。
 
-    ``source`` 取值：``reported``（网关/官方目录上报）、``probe``（上游实测）、
+    ``source`` 取值：``reported``（网关/官方目录上报）、``probe``（在基线上做过减法）、
     ``bundled``（codex 自带目录）、``heuristic``（按模型 id 猜的兜底）。
     判定顺序必须与 ``_effective_efforts`` 一致，否则展示的来源与实际生效的档位对不上。
     """
@@ -609,6 +642,7 @@ def _effort_source(
         # 档位集合与「引擎原生通道认不认 effort」是两件事，分开带到管理端：
         # ``native_effort_effective`` 为 False 时，档位是真的，但该引擎经这条网关发送时
         # effort 可能不生效（实测 lab 网关 /v1/messages 就是这种），要单独提醒。
+        # ``baseline_efforts`` / ``rejected`` 说明这次减法从基线里拿掉了什么。
         return {
             "source": "probe",
             "confidence": probe.get("confidence"),
@@ -617,6 +651,9 @@ def _effort_source(
             "native_protocol": probe.get("native_protocol"),
             "native_effort_effective": probe.get("native_effort_effective"),
             "channel_note": probe.get("channel_note"),
+            "baseline_efforts": probe.get("baseline_efforts"),
+            "baseline_source": probe.get("baseline_source"),
+            "rejected": probe.get("rejected"),
             "probed_at": probe.get("probed_at"),
             "detail": probe.get("detail"),
         }
@@ -676,6 +713,9 @@ def apply_effort_probe_overlay(
             "native_protocol": probe.get("native_protocol"),
             "native_effort_effective": probe.get("native_effort_effective"),
             "channel_note": probe.get("channel_note"),
+            "baseline_efforts": probe.get("baseline_efforts"),
+            "baseline_source": probe.get("baseline_source"),
+            "rejected": probe.get("rejected"),
             "probed_at": probe.get("probed_at"),
             "detail": probe.get("detail"),
         }

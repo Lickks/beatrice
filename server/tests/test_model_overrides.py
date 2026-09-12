@@ -970,6 +970,32 @@ def test_effort_probe_overlay_fills_stale_catalog() -> None:
     assert ids["gw-opus"]["effort_source"]["source"] == "heuristic"
 
 
+def test_effort_probe_overlay_carries_baseline_and_rejected() -> None:
+    """overlay 必须把「基线 / 被拒档」带到管理端，否则看不出档位是怎么减出来的。"""
+    probes = {
+        "gw-flash": {
+            "efforts": ["low", "medium", "high"], "default_effort": "high",
+            "confidence": "high", "method": "subtract", "protocol": "messages",
+            "native_protocol": "messages", "native_effort_effective": True,
+            "baseline_efforts": ["low", "medium", "high", "xhigh", "max"],
+            "baseline_source": "heuristic", "rejected": ["xhigh", "max"],
+        },
+    }
+    catalog = {
+        "engine": "claude",
+        "source": "gateway",
+        "models": [
+            {"id": "gw-flash", "name": "GW Flash", "efforts": ["low", "medium", "high"],
+             "default_effort": "high", "effort_source": {"source": "heuristic"}},
+        ],
+    }
+    modelsmod.apply_effort_probe_overlay(catalog, probes, engine="claude")
+    source = catalog["models"][0]["effort_source"]
+    assert source["baseline_efforts"] == ["low", "medium", "high", "xhigh", "max"]
+    assert source["baseline_source"] == "heuristic"
+    assert source["rejected"] == ["xhigh", "max"]
+
+
 def test_effort_probe_overlay_does_not_override_reported() -> None:
     """订阅模式官方目录上报（reported）是权威，照网关量的探测不能盖掉它。"""
     probes = {"opus": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high"}}

@@ -367,13 +367,19 @@ export type EffortSource = {
   source: "probe" | "reported" | "bundled" | "heuristic";
   confidence?: string | null;
   method?: string | null;
-  //: 档位是从哪条通道测出来的（chat=校验兜底通道；messages/responses=引擎原生通道）。
+  //: 档位是在哪条通道上做减法判出来的（chat；messages/responses=引擎原生通道）。
   protocol?: string | null;
   //: 该引擎原生通道（Claude→messages、Codex→responses）。
   native_protocol?: string | null;
-  //: 引擎原生通道认不认 effort。false 时档位仍是真的，但该引擎经这条网关发送时
-  //: effort 可能不生效（实测 lab 网关 Anthropic 端点即如此）。
+  //: 引擎原生通道认不认 effort。false 时该引擎经这条网关发送时 effort 可能不生效
+  //: （实测 lab 网关 Anthropic 端点即如此）——与档位集合是否可信是两件事。
   native_effort_effective?: boolean | null;
+  //: 这次减法用的 per-model 基线（codex 自带目录 / 按模型名），探测只在它上面做减法。
+  baseline_efforts?: string[] | null;
+  //: 基线来源：bundled（codex 自带目录）| heuristic（按模型名）。
+  baseline_source?: string | null;
+  //: 上游明确拒绝、已从基线里拿掉的档。
+  rejected?: string[] | null;
   //: 通道效力的一句话人话说明（原生通道不生效时给）。
   channel_note?: string | null;
   probed_at?: number | null;
@@ -606,6 +612,9 @@ export type EffortProbeResult = {
       protocol?: string | null;
       native_protocol?: string | null;
       native_effort_effective?: boolean | null;
+      baseline_efforts?: string[] | null;
+      baseline_source?: string | null;
+      rejected?: string[] | null;
       channel_note?: string | null;
       detail?: string | null;
       probed_at?: number | null;

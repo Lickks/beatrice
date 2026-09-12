@@ -218,11 +218,15 @@ function displayContextWindow(modelId: string, value?: number | null): number | 
   return isClaudeModelId(modelId) ? claudeContextWindow(value) : value;
 }
 
-/** 档位来源徽标：真值（探测 / 上报 / codex 自带目录）与猜测（启发式）一眼可分。
+/** 档位来源徽标：真值（实测减法 / 上报 / codex 自带目录）与猜测（基线未核实）一眼可分。
  *
- * 探测结果分两件事展示：**档位集合**来自哪（实测 / 上报）与**引擎原生通道认不认 effort**。
- * 后者为 false 时（实测 lab 网关的 Anthropic 端点就是对 effort 静默 200），档位是真的，
- * 但该引擎经这条网关发送时 effort 可能不生效，必须单独提醒，不能只说「实测」。
+ * 探测**只在 per-model 基线上做减法**：基线按模型给（codex 自带目录 > 按模型名），
+ * 探测只拿掉上游明确拒绝的档。所以两个结论分开标：
+ * - ``confidence``：high = 真拿掉了档（有模型级证据，标「实测」）；low = 上游一个都没拒，
+ *   集合就是基线、没获模型级核实（标「推测（未核实）」）。这跟「网关是否校验 effort」是
+ *   两件事，不能混。
+ * - ``native_effort_effective``：该引擎原生通道（Claude→messages、Codex→responses）认不认
+ *   effort。false 时档位本身可能对，但该引擎经这条网关发送时 effort 可能不生效，要单独提醒。
  */
 function effortSourceBadge(source: EffortSource | null | undefined) {
   if (!source) return <span className="muted">-</span>;
@@ -232,15 +236,22 @@ function effortSourceBadge(source: EffortSource | null | undefined) {
       const lowConf = source.confidence === "low";
       const protocolLabel =
         source.native_protocol === "messages" ? "Anthropic 端点" : `${source.native_protocol} 端点`;
+      const rejected = source.rejected || [];
+      const rejectedHint = rejected.length
+        ? `上游拒绝了 ${rejected.join("、")}，已从基线里去掉`
+        : "上游未拒绝基线里的任何档，档位为基线值";
       return (
         <>
-          <span className={lowConf ? "badge warn" : "badge ok"}>
-            {lowConf ? "实测（上游不校验）" : "实测"}
+          <span
+            className={lowConf ? "badge warn" : "badge ok"}
+            title={lowConf ? rejectedHint : source.detail || undefined}
+          >
+            {lowConf ? "推测（未核实）" : "实测"}
           </span>
           {channelMuted && (
             <span
               className="badge warn"
-              title={source.channel_note || `${protocolLabel}不识别 effort，档位取自会校验的 chat 通道`}
+              title={source.channel_note || `${protocolLabel}不识别 effort`}
             >
               {protocolLabel}不识别 effort
             </span>
@@ -253,7 +264,7 @@ function effortSourceBadge(source: EffortSource | null | undefined) {
     case "bundled":
       return <span className="badge">Codex 自带目录</span>;
     default:
-      return <span className="badge warn" title="上游未提供能力信息，按模型名推测，可能不准">推测（未探测）</span>;
+      return <span className="badge warn" title="上游未提供能力信息，按模型名基线，可能不准">推测（未探测）</span>;
   }
 }
 
@@ -959,7 +970,7 @@ export default function SettingsPage() {
         {!isSubscriptionMode && <button type="button" className="secondary" disabled={effortProbing} onClick={() => void clearEffortProbe()}>清除探测结果</button>}
         <span className="muted">{isSubscriptionMode
           ? "订阅模式的档位直接来自官方目录自报，不需要探测。下面每个模型会标出档位来源。"
-          : "探测真实支持的推理档位（逐模型真打上游，产生少量真实 token 消耗）。探测前目录按网关上报 / 模型名推测展示；若引擎原生的端点不识别 effort，档位取自会校验的通道并另行标出。"}</span>
+          : "在按模型给出的档位基线上做减法：逐模型真打上游，只去掉上游明确拒绝的档，绝不因网关放行就加档（产生少量真实 token 消耗）。上游一个都没拒时标「推测（未核实）」，不谎报实测。"}</span>
       </div>
       <p className="model-test-notice">{activeEngine === "codex" ? "连接测试会按 Codex 的 Responses 协议发一次真实请求。刷新目录只读网关名录，不发推理请求。" : "连接测试会产生少量真实 token 消耗。"}</p>
       <div className="model-browser">
