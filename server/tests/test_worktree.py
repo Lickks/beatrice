@@ -95,19 +95,6 @@ def test_create_and_remove_roundtrip(git_repo: Path) -> None:
     assert "beatrice/delta" in branches
 
 
-def test_legacy_prefix_branch_counts_as_taken(git_repo: Path) -> None:
-    """旧版本写入的 cindy/<name>、xdt/<name> 分支仍算名称占用，避免新建同名 beatrice/<name>。"""
-    from awb_node.workspace.worktree import WorktreeError
-
-    _git(git_repo, "branch", "cindy/foxtrot")
-    with pytest.raises(WorktreeError):
-        create(git_repo, "foxtrot", "main")
-
-    _git(git_repo, "branch", "xdt/golf")
-    with pytest.raises(WorktreeError):
-        create(git_repo, "golf", "main")
-
-
 def test_create_invalid_name(git_repo: Path) -> None:
     from awb_node.workspace.worktree import WorktreeError
 

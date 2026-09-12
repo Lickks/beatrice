@@ -10,7 +10,6 @@ import {
   avoidCollision,
   generateUniqueName,
   getBranchName,
-  getManagedWorktreeBranchCandidates,
   getManagedWorktreeNameFromBranch,
   getManagedWorktreeReservedName,
   isManagedWorktreeBranchForName,
@@ -54,22 +53,15 @@ describe('nameGenerator', () => {
     expect(getBranchName('foo-bar-3')).toBe('beatrice/foo-bar-3');
   });
 
-  it('keeps recognizing legacy cindy/ and xdt/ branches without writing new ones', () => {
-    expect(getManagedWorktreeBranchCandidates('jolly-turing')).toEqual([
-      'beatrice/jolly-turing',
-      'cindy/jolly-turing',
-      'xdt/jolly-turing',
-    ]);
+  it('recognizes only beatrice/ branches, not other prefixes', () => {
     expect(getManagedWorktreeNameFromBranch('beatrice/jolly-turing')).toBe('jolly-turing');
-    expect(getManagedWorktreeNameFromBranch('cindy/jolly-turing')).toBe('jolly-turing');
-    expect(getManagedWorktreeNameFromBranch('xdt/jolly-turing')).toBe('jolly-turing');
     expect(getManagedWorktreeNameFromBranch('beatrice/jolly-turing/child')).toBeNull();
-    expect(getManagedWorktreeNameFromBranch('cindy/jolly-turing/child')).toBeNull();
-    expect(getManagedWorktreeNameFromBranch('xdt/jolly-turing/child')).toBeNull();
+    expect(getManagedWorktreeNameFromBranch('cindy/jolly-turing')).toBeNull();
+    expect(getManagedWorktreeNameFromBranch('xdt/jolly-turing')).toBeNull();
     expect(getManagedWorktreeNameFromBranch('feature/jolly-turing')).toBeNull();
     expect(isManagedWorktreeBranchForName('beatrice/jolly-turing', 'jolly-turing')).toBe(true);
-    expect(isManagedWorktreeBranchForName('cindy/jolly-turing', 'jolly-turing')).toBe(true);
-    expect(isManagedWorktreeBranchForName('xdt/jolly-turing', 'jolly-turing')).toBe(true);
+    expect(isManagedWorktreeBranchForName('cindy/jolly-turing', 'jolly-turing')).toBe(false);
+    expect(isManagedWorktreeBranchForName('xdt/jolly-turing', 'jolly-turing')).toBe(false);
     expect(isManagedWorktreeBranchForName('main', 'jolly-turing')).toBe(false);
   });
 
@@ -79,10 +71,8 @@ describe('nameGenerator', () => {
     expect(blocksManagedWorktreeBranchNamespace('xdt')).toBe(false);
     expect(getManagedWorktreeReservedName('beatrice/foo')).toBe('foo');
     expect(getManagedWorktreeReservedName('beatrice/foo/bar')).toBe('foo');
-    expect(getManagedWorktreeReservedName('cindy/foo')).toBe('foo');
-    expect(getManagedWorktreeReservedName('cindy/foo/bar')).toBeNull();
-    expect(getManagedWorktreeReservedName('xdt/foo')).toBe('foo');
-    expect(getManagedWorktreeReservedName('xdt/foo/bar')).toBeNull();
+    expect(getManagedWorktreeReservedName('cindy/foo')).toBeNull();
+    expect(getManagedWorktreeReservedName('xdt/foo')).toBeNull();
   });
 
   it('generateUniqueName always returns a name not in taken (after retries + suffix)', () => {

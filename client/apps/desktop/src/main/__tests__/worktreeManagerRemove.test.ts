@@ -82,7 +82,7 @@ function makeMeta(sessionId: string, name = sessionId): WorktreeMeta {
     name,
     path: path.join(BASE_REPO, '.xdt-worktrees', name),
     baseRepo: BASE_REPO,
-    branch: `xdt/${name}`,
+    branch: `beatrice/${name}`,
     sourceBranch: 'main',
     createdAt: '2026-07-01T00:00:00.000Z',
   };
@@ -107,7 +107,7 @@ describe('removeWorktreeForSession', () => {
         const meta = [...storeMap.values()].find(
           (candidate) => candidate.path === cwd || candidate.quarantinePath === cwd,
         );
-        return { stdout: `refs/heads/${meta?.branch ?? 'xdt/unknown'}\n`, stderr: '' };
+        return { stdout: `refs/heads/${meta?.branch ?? 'beatrice/unknown'}\n`, stderr: '' };
       }
       return { stdout: '', stderr: '' };
     });
@@ -142,13 +142,13 @@ describe('removeWorktreeForSession', () => {
     expect(storeMap.has(meta.sessionId)).toBe(false);
   });
 
-  it('suggestName reserves current and legacy names from local and origin branches', async () => {
+  it('suggestName reserves names from local and origin branches', async () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       gitExecMock.mockImplementation(async (args: string[]) => ({
         stdout:
           args[0] === 'branch'
-            ? 'refs/heads/cindy/pensive-lederberg\nrefs/remotes/origin/xdt/pensive-lederberg-2\n'
+            ? 'refs/heads/beatrice/pensive-lederberg\nrefs/remotes/origin/beatrice/pensive-lederberg-2\n'
             : '',
         stderr: '',
       }));
@@ -198,9 +198,9 @@ describe('removeWorktreeForSession', () => {
         stdout:
           args[0] === 'branch'
             ? [
-                'refs/heads/origin/cindy',
-                'refs/remotes/origin/cindy',
-                'refs/heads/origin/cindy/pensive-lederberg',
+                'refs/heads/origin/beatrice',
+                'refs/remotes/origin/beatrice',
+                'refs/heads/origin/beatrice/pensive-lederberg',
               ].join('\n')
             : '',
         stderr: '',
@@ -216,7 +216,7 @@ describe('removeWorktreeForSession', () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
       gitExecMock.mockImplementation(async (args: string[]) => ({
-        stdout: args[0] === 'branch' ? 'refs/remotes/origin/cindy/pensive-lederberg\n' : '',
+        stdout: args[0] === 'branch' ? 'refs/remotes/origin/beatrice/pensive-lederberg\n' : '',
         stderr: '',
       }));
 
@@ -662,7 +662,7 @@ describe('removeWorktreeForSession', () => {
         name: 's1',
         path: wt,
         baseRepo: base,
-        branch: 'xdt/s1',
+        branch: 'beatrice/s1',
         sourceBranch: 'main',
         createdAt: '2026-07-01T00:00:00.000Z',
       };

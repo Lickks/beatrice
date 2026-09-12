@@ -288,7 +288,7 @@ export async function revParseCommit(repoDir: string, ref: string): Promise<stri
 }
 
 /**
- * 列出已被本仓库占用的名字: store 里 sessionId → name + 当前/历史托管分支去前缀。
+ * 列出已被本仓库占用的名字: store 里 sessionId → name + 托管分支去前缀。
  * 用于 nameGenerator 冲突避让 + create 阶段二次校验。
  */
 async function getTakenNames(baseRepo: string): Promise<string[]> {
@@ -974,7 +974,7 @@ async function removeWorktreeForSessionInner(
   let meta = store.get(sessionId);
   if (!meta) return;
   // AWB worktree 登记的是逻辑路径 `awb://…`,本机 git 无法删除 —— 交给
-  // Server RPC(删目录、保留 cindy/<name> 分支)。与 sessionRemovalRecycle
+  // Server RPC(删目录、保留 beatrice/<name> 分支)。与 sessionRemovalRecycle
   // 的 AWB 分支同一条语义;这里是兜底,覆盖 hook-control / session-share
   // 等其它直接调用 removeWorktreeForSession 的路径。
   if (typeof meta.path === 'string' && meta.path.trim().startsWith('awb://')) {
@@ -1377,7 +1377,7 @@ export async function discardPrecreatedWorktreeByRecoveryKey(
  * - expectedPath 必须与 store 中该 sessionId 的受管路径精确匹配，控制端不能指定任意目录；
  * - ephemeral / dirty / keep sentinel / include-file 变化 / live-ref 冲突一律保留；
  * - canRemove 由宿主反复核对「session 未落库且无 live handle」，挡住晚到的 create；
- * - 正常创建后尚无独有 commit 的 beatrice/* 或历史 cindy/* / xdt/* 分支才随目录删除；
+ * - 正常创建后尚无独有 commit 的 beatrice/* 分支才随目录删除；
  *   存在独有 commit 时保留分支。
  */
 export async function discardPrecreatedWorktree(
