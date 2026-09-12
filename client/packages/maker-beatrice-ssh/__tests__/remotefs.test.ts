@@ -105,6 +105,18 @@ function newCounters(): Counters {
   return { exec: 0, sftp: 0, readdir: 0, stat: 0, commands: [] };
 }
 
+/**
+ * `pool.exec` wraps every script in `sh -c '<script>'` so a non-POSIX account
+ * shell (tcsh/csh/fish) cannot reparse it — see `withPosixShell` in
+ * ssh2/connect.ts. These tests assert on the script the tool builds, so undo
+ * just that outer wrap; the inner text is what a POSIX shell actually runs.
+ */
+function innerScript(command: string): string {
+  const prefix = "sh -c '";
+  if (!command.startsWith(prefix) || !command.endsWith("'")) return command;
+  return command.slice(prefix.length, -1).replace(/'\\''/g, "'");
+}
+
 describe('buildTreeCommand', () => {
   it('walks the tree remotely in a single command', () => {
     const cmd = buildTreeCommand('/srv/app', 5, 100);
@@ -340,7 +352,7 @@ describe('grep', () => {
 
     await grep(pool, HOST, '/srv/app', '; rm -rf /');
 
-    expect(counters.commands[0]).toContain("-e '; rm -rf /'");
+    expect(innerScript(counters.commands[0])).toContain("-e '; rm -rf /'");
     pool.closeAll();
   });
 
@@ -356,7 +368,7 @@ describe('grep', () => {
       glob: '*.ts',
     });
 
-    const cmd = counters.commands[0];
+    const cmd = innerScript(counters.commands[0]);
     expect(cmd).toContain('-i');
     expect(cmd).toContain('-F');
     expect(cmd).toContain('-B 2');
@@ -389,7 +401,7 @@ describe('grep', () => {
 
     const result = await grep(pool, HOST, '/srv/app', 'hit', { outputMode: 'count' });
 
-    expect(counters.commands[0]).toContain("grep -v ':0$'");
+    expect(innerScript(counters.commands[0])).toContain("grep -v ':0$'");
     expect(result.outputMode).toBe('count');
     pool.closeAll();
   });

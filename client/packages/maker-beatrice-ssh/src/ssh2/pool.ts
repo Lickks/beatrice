@@ -31,6 +31,7 @@ import {
   openClient,
   openExecStream,
   runExec,
+  withPosixShell,
   type ExecStreamHandle,
   type SshExecResult,
 } from './connect.js';
@@ -346,6 +347,9 @@ export class SshPool {
   /**
    * Convenience: run one command on a dedicated exec channel.
    *
+   * `command` is a POSIX shell script (see `withPosixShell`); it is wrapped so
+   * a tcsh/csh/fish account cannot reparse it under its own shell.
+   *
    * Deliberately never retried. When a connection drops mid-command we cannot
    * tell whether the remote already ran it, so a transparent retry could
    * execute `git push` or `npm install` twice and report one success. Reading a
@@ -380,7 +384,7 @@ export class SshPool {
         return await this.withClient(
           host,
           (client) =>
-            runExec(client, command, {
+            runExec(client, withPosixShell(command), {
               input: opts.input,
               maxOutputBytes: opts.maxOutputBytes,
               timeoutMs: opts.timeoutMs,
@@ -414,6 +418,10 @@ export class SshPool {
    * Used by the remote file-service daemon: one NDJSON RPC channel, killed when
    * the pool evicts the connection or the caller calls `handle.kill()`. Counts
    * as in-flight so the idle reaper will not drop the connection under it.
+   *
+   * `command` is a POSIX shell script (see `withPosixShell`); the wrap keeps
+   * the daemon start (`VAR=val node …`) working on a non-POSIX account shell,
+   * and stdin still reaches the daemon through it.
    */
   async execStream(
     host: HostEntry,
@@ -425,7 +433,7 @@ export class SshPool {
     for (;;) {
       try {
         const entry = await this.acquire(host, opts.secret);
-        const handle = await openExecStream(entry.client, command);
+        const handle = await openExecStream(entry.client, withPosixShell(command));
         entry.execStreams.add(handle);
         entry.inFlight += 1;
         const release = (): void => {
