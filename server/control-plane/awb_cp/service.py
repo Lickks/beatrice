@@ -944,7 +944,7 @@ class ControlPlaneService:
         if fields.get("is_oneshot") is None and "oneshot" in params:
             fields["is_oneshot"] = False
         # 「手工添加模型」现在没有登记表可写：它就是这个引擎下的一份覆盖，带 is_manual
-        # 标记。该标记让目录把它列出来（上游没报也算），并豁免刷新时的自动剪枝。
+        # 标记。该标记让目录把它列出来（上游没报也算）。
         if fields.get("is_manual") is None and "manual" in params:
             fields["is_manual"] = bool(params["manual"])
         self.store.set_model_attributes(model_id, engine=engine, **fields)

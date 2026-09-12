@@ -754,8 +754,7 @@ def set_model_override(
     """Upsert one model override for one engine. None keeps the existing value.
 
     只剩显示名、上下文窗口与「手工添加」标记 —— 档位不再是人工配置项（见
-    ``effort_probe``）。``manual=True`` 让该模型即使上游没供也留在目录里，并豁免
-    目录刷新的自动剪枝。
+    ``effort_probe``）。``manual=True`` 让该模型即使上游没供也计入目录。
     """
     eng = str(engine or "").strip().lower()
     if eng not in VALID_ENGINES:

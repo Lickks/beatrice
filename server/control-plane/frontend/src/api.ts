@@ -390,7 +390,7 @@ export type GlobalModelOverride = {
   display_name?: string | null;
   context_window?: number | null;
   oneshot?: boolean;
-  //: 管理员手工添加的模型；豁免目录刷新的自动剪枝。
+  //: 管理员手工添加的模型；计入目录，因此也出现在分组勾选候选里。
   manual?: boolean;
 };
 
@@ -685,7 +685,7 @@ export type ModelGroupOverride = {
   display_name?: string | null;
   context_window?: number | null;
   oneshot?: boolean;
-  //: 管理员手工添加的模型（上游目录没报也算可用），豁免刷新时的自动剪枝。
+  //: 管理员手工添加的模型（上游目录没报也算可用），计入目录后会出现在分组勾选候选里。
   manual?: boolean;
 };
 

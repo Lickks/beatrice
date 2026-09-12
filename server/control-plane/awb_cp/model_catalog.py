@@ -46,29 +46,25 @@ def infer_catalog_mode(catalog: Any) -> str | None:
     return None
 
 
-def _catalog_model_ids(snapshot_or_catalog: Any) -> set[str]:
-    """从一份快照（``{"catalog": {...}}``）或裸目录里取出模型 id 集合。
+#: 「上游真的回答了」的目录 source。只有这类目录里没有某个模型，才能理解为上游
+#: 把它下架了。其余 source 都是降级产物，目录内容不足以下结论：
+#:
+#: - ``unavailable``：网关不可达，目录为空
+#: - ``gateway-stale`` / ``*-stale``：拿上一次缓存顶上来的
+#: - ``static`` / ``static:<err>``：订阅模式官方目录拉不到，回落到内置静态列表
+#: - ``subscription-unconfigured``：订阅模式还没有目录
+#:
+#: 用白名单而不是「排除掉几个已知的坏 source」：以后新加一种降级说法，漏改这里
+#: 只是让那个新值不被当权威；写成黑名单则会把它默认当权威。
+_AUTHORITATIVE_CATALOG_SOURCES = frozenset({"gateway", "anthropic"})
 
-    用于刷新前后做差集，找出「同一模式同一引擎下、这次下架的模型」。
-    """
-    if isinstance(snapshot_or_catalog, dict) and "catalog" in snapshot_or_catalog:
-        payload = snapshot_or_catalog.get("catalog")
-    else:
-        payload = snapshot_or_catalog
-    if not isinstance(payload, dict):
-        return set()
-    entries = payload.get("models")
-    if not isinstance(entries, list):
-        return set()
-    out: set[str] = set()
-    for entry in entries:
-        if isinstance(entry, dict):
-            mid = str(entry.get("id") or "").strip()
-        else:
-            mid = str(entry or "").strip()
-        if mid:
-            out.add(mid)
-    return out
+
+def catalog_read_is_authoritative(catalog: Any) -> bool:
+    """这份目录是不是「真读到上游」的结果（决定它能否代表上游现状）。"""
+    if not isinstance(catalog, dict):
+        return False
+    source = str(catalog.get("source") or "").strip().lower()
+    return source in _AUTHORITATIVE_CATALOG_SOURCES
 
 
 def infer_catalog_engine(catalog: Any) -> str | None:
@@ -99,7 +95,6 @@ class ModelCatalogSnapshotManager:
         now: Callable[[], datetime] | None = None,
         current_mode: Callable[[], str] | None = None,
         engine: str = DEFAULT_ENGINE,
-        on_models_removed: Callable[[str, set[str]], Any] | None = None,
     ) -> None:
         self.store = store
         self.fetch_catalog = fetch_catalog
@@ -108,11 +103,6 @@ class ModelCatalogSnapshotManager:
         self._current_mode = current_mode or (lambda: MODE_GATEWAY)
         # 固定在实例上,不是每次调用传参——见上面 ENGINE_* 常量旁的说明。
         self.engine = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
-        # 刷新成功后，把「这次相比**同一 mode+engine 桶**里上一次目录少掉的 id」交出去，
-        # 由控制面据此剪掉分组绑定。回调只比较同一个桶，所以切认证模式不会误剪 ——
-        # 另一模式的 id 根本不在本桶的上一次目录里。手工添加的模型不在任何目录里，
-        # 天然豁免。
-        self._on_models_removed = on_models_removed
         self._lock = threading.Lock()
         self._loading = False
         self._idle = threading.Event()
@@ -226,8 +216,33 @@ class ModelCatalogSnapshotManager:
                 self._put_bucket(state, mode, self.engine, current)
                 self._save_state(state, updated_by="model-catalog-refresh")
                 return
-            previous_ids = _catalog_model_ids(self._bucket(state, fetched_mode, self.engine))
-            current_ids = _catalog_model_ids({"catalog": catalog})
+            if not catalog_read_is_authoritative(catalog):
+                # 降级产物（网关不可达 / 陈旧缓存 / 订阅静态回落）不是一份新目录：
+                # 它只说明这次没读到上游。当成刷新失败处理 —— 保留上次成功目录、标
+                # stale、记原因，**绝不覆盖**。覆盖了就会把「读不到」记成「上游把模型
+                # 下架了」：空目录与上次目录的差集是全集，分组绑定会被一次网关抖动
+                # 清空，而且下游没有任何回补依据。
+                # 保留**当前模式**那个桶（我们对外服务的就是它）；只有在它还是空的时候
+                # 才退回 fetched_mode 桶。反过来会让降级 payload 自报的模式把另一个
+                # 模式的成功目录当成自己的存下来。
+                current = self._bucket(state, mode, self.engine)
+                if not current.get("catalog"):
+                    current = self._bucket(state, fetched_mode, self.engine)
+                reason = str(catalog.get("error") or "").strip() or str(
+                    catalog.get("source") or "unknown"
+                )
+                current.update(
+                    stale=True,
+                    last_error=f"degraded catalog ({catalog.get('source')}): {reason}",
+                    last_error_at=now.isoformat(timespec="seconds"),
+                )
+                self._put_bucket(state, mode, self.engine, current)
+                self._save_state(state, updated_by="model-catalog-refresh")
+                return
+            # 刷新只落目录，不碰分组绑定 —— 绑定是管理员勾出来的意图，不是目录的
+            # 投影，不能跟着一次目录刷新消失（New API 的 abilities 敢整表重建，是因为
+            # 它的输入是 channel 配置而不是一次 live 拉取）。绑定里不在当期目录的 id
+            # 由管理端在分组页现场比对出来、标成「已下架」，移除交给管理员取消勾选。
             self._put_bucket(
                 state,
                 fetched_mode,
@@ -252,19 +267,6 @@ class ModelCatalogSnapshotManager:
                 )
                 self._put_bucket(state, mode, self.engine, current)
             self._save_state(state, updated_by="model-catalog-refresh")
-            # 这次成功刷新（已落盘）之后才剪枝：同一桶内、上次有而这次没有的 id 才是
-            # 「本模式本引擎下架了」。首次刷新（上次为空）差集为空，不剪。手工模型不在
-            # 目录里，天然不在差集里。
-            removed = previous_ids - current_ids
-            if removed and self._on_models_removed is not None:
-                try:
-                    self._on_models_removed(self.engine, removed)
-                except Exception:  # noqa: BLE001 — 剪枝失败不该让刷新整个失败
-                    import logging
-
-                    logging.getLogger("awb.control").warning(
-                        "model catalog prune failed", exc_info=True
-                    )
         except Exception as exc:
             state = self._load_state()
             snapshot = self._bucket(state, mode, self.engine)
