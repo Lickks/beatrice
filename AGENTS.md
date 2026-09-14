@@ -82,7 +82,7 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
   - **顺序是 rebase → 验证 → 合并**：rebase 生成的是新提交，先验完再 rebase 等于把没验过的代码合进主线
   - **推过远端的任务分支不要 rebase**，改走 `git merge`——rebase 会重写别人可能已拉过的提交，只能 force-push。哪个任务必须推远端才能验，那个就留 merge 泡泡
   - 上游 Cindy 接入的 `git merge --no-ff sync/cindy-<版本>` 是「上游一大坨 vs 我们的改动」的真实边界，照旧保留
-  - 本机一次性配置：`git config pull.rebase true`（消掉 `pull` 产生的 `Merge branch 'Beatrice' of gitlab...` 噪声）、`git config rerere.enabled true`（rebase 反复调到同一处冲突时自动复用解法）
+  - 每处检出一份：`git config pull.rebase true`（消掉 `pull` 产生的 `Merge branch 'Beatrice' of gitlab...` 噪声，本机与远程测试机都要设）、`git config rerere.enabled true`（rebase 反复调到同一处冲突时自动复用解法）
 - **收尾**：相关单测 + 改动涉及的每个 package 的 `pnpm --filter <包名> run --if-present typecheck` 通过 → rebase 到最新 `Beatrice` → `--ff-only` 合回 → `git worktree remove`
 - **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d task/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝。**用 rebase + ff 而不是 `merge --squash` 就是为了保住这条**：squash 落的是新 sha，任务分支在 git 眼里永远「未 merge」，`-d` 每次都拒绝、`--merged` 也列不出，最后只剩 `-D`，防线等于没有
 - **worktree 不共享 `node_modules`**：client 是 monorepo（`.npmrc` hoisted），新 worktree 首次要 `pnpm install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
