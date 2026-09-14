@@ -191,21 +191,40 @@ export async function awbRestoreSavepointPaths(
   return { restored: res?.restored ?? [], deleted: res?.deleted ?? [] };
 }
 
-/** Rewind scope for preview: which paths differ from the target snapshot. */
-export async function awbListSavepointChangedPaths(
+export interface AwbSavepointDiffPreview {
+  paths: string[];
+  insertions: number;
+  deletions: number;
+}
+
+/**
+ * Rewind preview: which paths differ from the target snapshot, and by how many
+ * lines. Counts are in the direction the rewind will apply (worktree → target),
+ * so they feed the dialog directly without swapping.
+ */
+export async function awbPreviewSavepointDiff(
   workdir: string,
   input: { sessionId: string; targetCommit: string },
-): Promise<string[]> {
+): Promise<AwbSavepointDiffPreview> {
   const client = getAwbClientOrThrow();
   const scope = savepointScope(workdir);
-  const res = await client.rpc<{ paths?: string[] }>('savepoint_changed_paths', {
+  const res = await client.rpc<{
+    paths?: string[];
+    insertions?: number;
+    deletions?: number;
+  }>('savepoint_changed_paths', {
     workspace: scope.workspace,
     session_id: input.sessionId,
     target_commit: input.targetCommit,
   });
   // The node reports workspace-relative paths; callers work in worktree scope.
   const prefix = scope.cwd ? `${scope.cwd}/` : '';
-  return (res?.paths ?? []).map((p) =>
+  const paths = (res?.paths ?? []).map((p) =>
     prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p,
   );
+  return {
+    paths,
+    insertions: Number.isFinite(res?.insertions) ? Number(res?.insertions) : 0,
+    deletions: Number.isFinite(res?.deletions) ? Number(res?.deletions) : 0,
+  };
 }

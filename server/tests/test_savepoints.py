@@ -209,11 +209,64 @@ class SavepointTests(unittest.TestCase):
         (self.root / "keep.txt").write_text("changed\n", encoding="utf-8")
         (self.root / "extra.txt").write_text("new\n", encoding="utf-8")
 
-        paths = savepoints.changed_paths_vs_commit(self.root, self.op, baseline["commit"])
-        self.assertIn("keep.txt", paths)
-        self.assertIn("extra.txt", paths)
+        diff = savepoints.diff_worktree_vs_commit(self.root, self.op, baseline["commit"])
+        self.assertIn("keep.txt", diff["paths"])
+        self.assertIn("extra.txt", diff["paths"])
         # An untouched tracked file is not in the restore set.
-        self.assertNotIn("seed.txt", paths)
+        self.assertNotIn("seed.txt", diff["paths"])
+
+    def test_diff_reports_line_counts_in_the_rewind_direction(self) -> None:
+        # The rewind preview shows `+insertions / -deletions` for the change it is
+        # about to apply, so the counts must describe worktree → target, not the
+        # other way round. Direction is the whole point of this test: reading the
+        # diff backwards would swap the two numbers and no other assertion notices.
+        (self.root / "shrinks.txt").write_text("keep1\nkeep2\nextra1\nextra2\nextra3\n", encoding="utf-8")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "base")
+        baseline = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m1"
+        )
+
+        # The turn deletes three lines. Undoing that must report +3 insertions.
+        (self.root / "shrinks.txt").write_text("keep1\nkeep2\n", encoding="utf-8")
+
+        diff = savepoints.diff_worktree_vs_commit(self.root, self.op, baseline["commit"])
+        self.assertIn("shrinks.txt", diff["paths"])
+        self.assertEqual(diff["insertions"], 3)
+        self.assertEqual(diff["deletions"], 0)
+
+    def test_diff_counts_a_deleted_file_as_insertions(self) -> None:
+        # A file the turn deleted comes back on rewind, so it reads as insertions
+        # — the reverse of what a forward diff would report.
+        (self.root / "vanish.txt").write_text("one\ntwo\n", encoding="utf-8")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "base")
+        baseline = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m1"
+        )
+
+        (self.root / "vanish.txt").unlink()
+
+        diff = savepoints.diff_worktree_vs_commit(self.root, self.op, baseline["commit"])
+        self.assertIn("vanish.txt", diff["paths"])
+        self.assertEqual(diff["insertions"], 2)
+        self.assertEqual(diff["deletions"], 0)
+
+    def test_diff_counts_binary_files_as_zero_lines(self) -> None:
+        (self.root / "blob.bin").write_bytes(b"\x00\x01\x02\x03")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "add binary")
+        baseline = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m1"
+        )
+
+        (self.root / "blob.bin").write_bytes(b"\x00\x01\x02\x03\x04\x05")
+
+        diff = savepoints.diff_worktree_vs_commit(self.root, self.op, baseline["commit"])
+        # git reports `-`/`-` for binary; the path is still listed, lines count 0.
+        self.assertIn("blob.bin", diff["paths"])
+        self.assertEqual(diff["insertions"], 0)
+        self.assertEqual(diff["deletions"], 0)
 
     def test_restore_handles_paths_with_spaces(self) -> None:
         spaced = self.root / "my docs"

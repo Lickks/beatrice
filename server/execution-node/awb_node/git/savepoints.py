@@ -492,13 +492,18 @@ def _tree_paths(root: Path, op: Operator, commit: str, paths: list[str]) -> set[
     return present
 
 
-def changed_paths_vs_commit(root: Path, op: Operator, target_commit: str) -> list[str]:
-    """Paths where the current worktree differs from ``target_commit``'s tree.
+def diff_worktree_vs_commit(root: Path, op: Operator, target_commit: str) -> dict[str, Any]:
+    """What a restore to ``target_commit`` would change, with line counts.
 
-    This is the restore set for a rewind: every path whose content or existence
-    differs must be put back to the target. Computed by writing the worktree into
-    a temporary index (``add -A``, so .gitignore is honoured exactly as it was
-    when the snapshot was taken) and diffing that tree against the target.
+    Returns ``{"paths": [...], "insertions": N, "deletions": N}`` — the restore
+    set for a rewind (every path whose content or existence differs) plus the
+    line totals the rewind preview shows the user.
+
+    Computed by writing the worktree into a temporary index (``add -A``, so
+    .gitignore is honoured exactly as it was when the snapshot was taken) and
+    diffing that tree against the target. Direction is worktree → target, i.e.
+    the direction the rewind will actually apply, so the counts need no
+    swapping. Binary files come back as ``-``/``-`` and contribute 0.
     """
     _ensure_ready(root, op)
     root = root.resolve()
@@ -522,16 +527,43 @@ def changed_paths_vs_commit(root: Path, op: Operator, target_commit: str) -> lis
             raise SavepointError("write-tree produced no tree", "git_error")
         out = _run_ok(
             root,
-            ["diff-tree", "-r", "--name-only", "--no-renames", "-z", worktree_tree, target],
+            ["diff-tree", "-r", "--numstat", "--no-renames", "-z", worktree_tree, target],
             op=op,
             what="diff-tree",
         )
-        return [p for p in out.decode("utf-8", "replace").split("\0") if p]
+        # Each record is `added \t deleted \t path \0`. Splitting on the first two
+        # tabs (not on every tab) keeps paths that themselves contain tabs intact
+        # — `-z` suppresses git's quoting, so the path is the literal remainder.
+        paths: list[str] = []
+        insertions = 0
+        deletions = 0
+        for record in out.decode("utf-8", "replace").split("\0"):
+            if not record:
+                continue
+            parts = record.split("\t", 2)
+            if len(parts) != 3:
+                continue
+            added_raw, deleted_raw, path = parts
+            if not path:
+                continue
+            paths.append(path)
+            insertions += _parse_numstat(added_raw)
+            deletions += _parse_numstat(deleted_raw)
+        return {"paths": paths, "insertions": insertions, "deletions": deletions}
     finally:
         try:
             os.unlink(index_path)
         except OSError:
             pass
+
+
+def _parse_numstat(value: str) -> int:
+    """A numstat column as an int; ``-`` (binary) and anything unparsable are 0."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
 
 
 def restore_paths(
@@ -565,7 +597,7 @@ def restore_paths(
     target = (proc.stdout or b"").decode().strip()
 
     if paths is None:
-        raw_paths = changed_paths_vs_commit(root, op, target)
+        raw_paths = diff_worktree_vs_commit(root, op, target)["paths"]
     else:
         raw_paths = list(paths)
 

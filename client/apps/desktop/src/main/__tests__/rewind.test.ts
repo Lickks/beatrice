@@ -133,7 +133,7 @@ vi.mock('../worktree/gitExec', () => ({ gitExec: gitExecMock }));
 // AWB node savepoint RPCs. The AWB Codex path must reach these instead of doing
 // any local git work, so these mocks are the remote boundary under test.
 const awbListSavepointsMock = vi.fn();
-const awbListSavepointChangedPathsMock = vi.fn();
+const awbPreviewSavepointDiffMock = vi.fn();
 const awbSavepointCaptureMock = vi.fn();
 const awbSavepointMarkerMock = vi.fn();
 const awbRestoreSavepointPathsMock = vi.fn();
@@ -143,7 +143,7 @@ vi.mock('../awb/savepoints.js', async () => {
   return {
     ...actual,
     awbListSavepoints: (...args: unknown[]) => awbListSavepointsMock(...args),
-    awbListSavepointChangedPaths: (...args: unknown[]) => awbListSavepointChangedPathsMock(...args),
+    awbPreviewSavepointDiff: (...args: unknown[]) => awbPreviewSavepointDiffMock(...args),
     awbSavepointCapture: (...args: unknown[]) => awbSavepointCaptureMock(...args),
     awbSavepointMarker: (...args: unknown[]) => awbSavepointMarkerMock(...args),
     awbRestoreSavepointPaths: (...args: unknown[]) => awbRestoreSavepointPathsMock(...args),
@@ -231,8 +231,8 @@ beforeEach(async () => {
   detectCwdMock.mockResolvedValue({ gitInstalled: true, isGitRepo: false, isInsideWorktree: false });
   awbListSavepointsMock.mockReset();
   awbListSavepointsMock.mockResolvedValue([]);
-  awbListSavepointChangedPathsMock.mockReset();
-  awbListSavepointChangedPathsMock.mockResolvedValue([]);
+  awbPreviewSavepointDiffMock.mockReset();
+  awbPreviewSavepointDiffMock.mockResolvedValue({ paths: [], insertions: 0, deletions: 0 });
   awbSavepointCaptureMock.mockReset();
   awbSavepointCaptureMock.mockResolvedValue({ commit: 'pre', tree: 't', skipped: false });
   awbSavepointMarkerMock.mockReset();
@@ -1293,14 +1293,16 @@ describe('commitRewindAtMessage', () => {
         baselineCommit: 'base1',
       },
     ]);
-    awbListSavepointChangedPathsMock.mockResolvedValueOnce(['src/a.ts']);
+    awbPreviewSavepointDiffMock.mockResolvedValueOnce({ paths: ['src/a.ts'], insertions: 7, deletions: 2 });
     selectQueue.push([makeUserMessageRow({ agentMeta: null })], [], [makeUserMessageRow({ clientId: 'client-id', createdAt: 3000 })]);
 
     await expect(previewRewindAtMessage('sess-1', 'client-id')).resolves.toEqual({
       canRewind: true,
       filesChanged: ['src/a.ts'],
-      insertions: 0,
-      deletions: 0,
+      // Line counts from the node flow straight through — the dialog shows the
+      // same `+x / -y` a local Claude rewind would.
+      insertions: 7,
+      deletions: 2,
     });
     expect(awbListSavepointsMock).toHaveBeenCalledWith('awb://default', 'sess-1');
     // The local git probe must not run for an AWB workdir.
@@ -1395,6 +1397,6 @@ describe('commitRewindAtMessage', () => {
       deletions: 0,
     });
     expect(awbListSavepointsMock).not.toHaveBeenCalled();
-    expect(awbListSavepointChangedPathsMock).not.toHaveBeenCalled();
+    expect(awbPreviewSavepointDiffMock).not.toHaveBeenCalled();
   });
 });

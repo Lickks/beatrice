@@ -720,19 +720,22 @@ class RpcRouter:
             raise RpcError(e.message, e.code) from e
 
     def savepoint_changed_paths(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """列出当前工作区与 target_commit 不同的路径(回退预览用)。"""
+        """回退预览:当前工作区与 target_commit 不同的路径 + 行数增减。
+
+        返回 ``{"paths": [...], "insertions": N, "deletions": N}``;方向是
+        worktree → target(即回退将执行的方向),行数无需对调。
+        """
         require_operator(ctx)
         assert ctx.operator is not None
         root = self._savepoint_repo_root(ctx, params)
-        from awb_node.git.savepoints import SavepointError, changed_paths_vs_commit
+        from awb_node.git.savepoints import SavepointError, diff_worktree_vs_commit
 
         try:
-            paths = changed_paths_vs_commit(
+            return diff_worktree_vs_commit(
                 root,
                 ctx.operator,
                 str(params.get("target_commit") or params.get("targetCommit") or ""),
             )
-            return {"paths": paths}
         except SavepointError as e:
             raise RpcError(e.message, e.code) from e
 
