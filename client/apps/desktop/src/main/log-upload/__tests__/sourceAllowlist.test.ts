@@ -39,6 +39,27 @@ describe('放行：基础设施来源', () => {
   });
 });
 
+describe('放行：AWB 会话链路（精确匹配，2026-09-14）', () => {
+  it.each([
+    ['awb/cc-bridge', 'AWB↔cc-mgr 桥的连接/重连状态机'],
+    ['awb/chat-transport', 'desktop 会话 → AWB 会话映射'],
+  ])('%s 放行（%s）', (scope) => {
+    expect(isAllowedScope(scope)).toBe(true);
+  });
+
+  it('⚠️ 精确匹配：同名前缀下的其它子 scope 不跟着放行', () => {
+    // 根放行会让 `awb/*` 将来新增的子 scope 默认上报，方向与 deny-by-default 相反。
+    for (const scope of [
+      'awb',
+      'awb/cc-bridge:detail',
+      'awb/chat-transport/messages', // 假想：将来若真去打消息正文，默认不上报
+      'awb/future-module',
+    ]) {
+      expect(isAllowedScope(scope)).toBe(false);
+    }
+  });
+});
+
 describe('拒绝：会打用户内容的来源', () => {
   it.each([
     ['console', '第三方库与漏网 console.log 的兜底落点，内容不可控'],

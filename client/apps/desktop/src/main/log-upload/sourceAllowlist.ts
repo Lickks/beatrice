@@ -118,6 +118,17 @@ const ALLOWED_EXACT_SCOPES: readonly string[] = [
   // 事件(dbPath 会经家目录脱敏,userId 本就是上报身份)。精确放行而非根放行:子 scope
   // `localDb/messages` 打消息导入与媒体附件路径,`localDb/*` 一律不跟着放行(2026-08-04 review)。
   'localDb',
+  // ── AWB 会话链路（用户报「发消息卡住/失败」时唯一的客户端现场）─────────────────
+  // 背景：AWB 的 agent 跑在 Server 上，客户端只是 UI，这条链路此前**完全不上报** ——
+  // 用户报「发送卡住」时，服务端日志里没有任何对应证据，只能让用户去本机捞 sessions/。
+  // 只放行这两条：它们是桥的**生命周期状态机**，字段只有 sessionId(UUID) / source /
+  // engine / 错误码与错误文本，没有消息正文。desktopSessionId ↔ awbSessionId 的映射就在
+  // chat-transport 里，是客户端日志与服务端日志对齐的关键（否则只能靠时间戳猜）。
+  // 刻意**不**放行 `maker*` 流（对话正文，走 agent 流本就不采集）与 `maker-ipc`
+  // （agent 编排，字段含 workingDir 等工作目录路径，已在拒绝测试里锁定）。
+  // 精确放行而非根放行：将来 `awb/*` 下新增子 scope 默认不上报。
+  'awb/cc-bridge', //       AWB↔cc-mgr 桥的连接/握手/重连/放弃重连（sessionId + 错误）
+  'awb/chat-transport', //  desktop 会话 → AWB 会话映射（desktopSessionId/awbSessionId/engine）
 ];
 
 /**
