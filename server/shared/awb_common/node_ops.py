@@ -212,6 +212,7 @@ class NodeOperations:
             "codex_status": self.codex_status,
             "client_log_list": self.client_log_list,
             "client_log_read": self.client_log_read,
+            "operator_diagnostics": self.operator_diagnostics,
             "settings_get": self.settings_get,
             "settings_patch": self.settings_patch,
             "runtime_config_apply": self.runtime_config_apply,
@@ -493,6 +494,33 @@ class NodeOperations:
             )
         except client_logs.ClientLogError as error:
             raise NodeOpsError(error.message, error.code) from error
+
+    def operator_diagnostics(self, params: dict[str, Any]) -> dict[str, Any]:
+        """聚合一个账号在本节点的排障证据（进程日志 + daemon 日志）。
+
+        只读本节点：账号的进程和 daemon 都跑在他的归属节点上。跨节点汇总（客户端
+        上报可能落在任意节点）由控制面扇出，见 ``admin_operator_node_diagnostics``。
+        """
+        from awb_common.admin import operator_diagnostics as diag
+
+        operator = self._operator(params)
+        assert operator is not None
+        try:
+            limit = int(params.get("limit") or diag.DEFAULT_LIMIT)
+        except (TypeError, ValueError):
+            limit = diag.DEFAULT_LIMIT
+        since_raw = params.get("since_ms")
+        try:
+            since_ms = int(since_raw) if since_raw is not None else None
+        except (TypeError, ValueError):
+            since_ms = None
+        return diag.collect(
+            self.settings,
+            self.store,
+            operator.name,
+            since_ms=since_ms,
+            limit=limit,
+        )
 
     def _operator(self, params: dict[str, Any], *, required: bool = True) -> Operator | None:
         identifier = str(

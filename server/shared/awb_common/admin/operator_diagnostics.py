@@ -1,0 +1,224 @@
+"""按账号聚合服务端排障证据。
+
+线上出问题时，同一个账号的证据散在四处：进程日志 ``logs/<role>.log``、三个
+per-operator daemon 日志（cc-mgr / codex / ssh helper）、以及客户端上报落盘的
+``client-logs/``。以前要 SSH 上机器逐个 ``docker exec`` + 翻文件，这个模块把它们
+收成一次调用返回。
+
+进程日志按 ``op=<用户名>`` 过滤后解析成结构化行（见 ``logging_setup.parse_log_line``），
+时间戳是统一的 UTC；daemon 日志是子进程自己写的、格式各异且**没有时间戳**，
+所以原样按尾部返回，由调用方分栏展示，不混进时间线假装有序。
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from awb_common.logging_setup import parse_log_line
+
+#: 进程日志返回给管理端的行数上限。管理端是浏览器，一次塞太多只卡页面。
+DEFAULT_LIMIT = 500
+MAX_LIMIT = 5000
+
+#: 单个 daemon 日志读取的尾部字节。这类日志可能兆级，只看最近一段。
+MAX_DAEMON_TAIL_BYTES = 256 * 1024
+
+#: 单个上传正文读取上限（与 client_logs.MAX_READ_BYTES 同量级，这里只取头部）。
+_DEFAULT_SINCE_MS = 24 * 60 * 60 * 1000
+
+
+def _data_dir(source: Any) -> Path:
+    """接受 Path 或带 ``data_dir`` 的 Settings。应急路径只传 Path（不开数据库）。"""
+    return Path(source) if isinstance(source, (str, Path)) else Path(source.data_dir)
+
+
+def _log_dir(source: Any) -> Path:
+    return _data_dir(source) / "logs"
+
+
+def _log_files(source: Any) -> list[Path]:
+    """进程日志文件，按时间正序（最旧在前）。
+
+    含轮转出来的 ``.log.1`` / ``.log.2``：轮转后事故现场常常刚好落在旧档里，
+    只读当前文件会把最关键的一段漏掉。
+    """
+    directory = _log_dir(source)
+    if not directory.is_dir():
+        return []
+    files = [p for p in directory.glob("*.log*") if p.is_file()]
+    files.sort(key=lambda p: (p.stat().st_mtime, p.name))
+    return files
+
+
+def _since_ms(since_ms: int | None) -> int:
+    if since_ms is None or since_ms <= 0:
+        return int(time.time() * 1000) - _DEFAULT_SINCE_MS
+    return int(since_ms)
+
+
+def _ts_ms(ts: str) -> int | None:
+    """把 ``2026-09-14T12:34:56.789Z`` 转成 epoch ms。失败返回 None。"""
+    try:
+        from datetime import datetime, timezone
+
+        dt = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
+        return int(dt.timestamp() * 1000)
+    except (ValueError, TypeError):
+        return None
+
+
+def read_node_log(
+    source: Any,
+    operator: str,
+    *,
+    since_ms: int | None = None,
+    limit: int = DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    """读进程日志里属于该账号的行。
+
+    只保留 ``op=<operator>`` 的行；Traceback 这类不以记录头开头的续行挂到上一条
+    记录上，免得堆栈被整段丢掉。
+    """
+    wanted = str(operator or "").strip()
+    cutoff = _since_ms(since_ms)
+    capped = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
+
+    matched: list[dict[str, Any]] = []
+    scanned = 0
+    for path in _log_files(source):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for raw in text.splitlines():
+            scanned += 1
+            parsed = parse_log_line(raw)
+            if parsed is None:
+                # 续行：挂到上一条已匹配的记录上。
+                if matched:
+                    matched[-1]["msg"] += "\n" + raw
+                continue
+            if parsed["operator"] != wanted:
+                continue
+            stamp = _ts_ms(parsed["ts"]) or 0
+            if stamp and stamp < cutoff:
+                continue
+            matched.append(
+                {
+                    "ts": parsed["ts"],
+                    "tsMs": stamp,
+                    "level": parsed["level"],
+                    "logger": parsed["logger"],
+                    "session": parsed["session"],
+                    "msg": parsed["msg"],
+                    "source": path.name,
+                }
+            )
+
+    truncated = len(matched) > capped
+    return {
+        "lines": matched[-capped:],
+        "scanned": scanned,
+        "matched": len(matched),
+        "truncated": truncated,
+    }
+
+
+def _daemon_entries(personal_root: Path) -> list[tuple[str, Path]]:
+    """按子系统名列出 personal_root 下的 daemon 日志。
+
+    用 glob 而不是拼 ``<operator_id>.log``：调用方（awbctl 应急路径）手上只有用户名，
+    没有内部 id，而 personal_root 下每个子系统只有这一个账号的文件，glob 结果唯一。
+    """
+    out: list[tuple[str, Path]] = []
+    for name, pattern in (
+        ("cc-mgr", "ccmgr/*.log"),
+        ("codex", "codex/*.log"),
+    ):
+        out.extend((name, p) for p in sorted((personal_root / "state").glob(pattern)))
+    helper = personal_root / "state" / "ssh" / "helper.log"
+    if helper.is_file():
+        out.append(("ssh-helper", helper))
+    return out
+
+
+def _daemon_reader(pairs: list[tuple[str, Path]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for name, path in pairs:
+        if not path.is_file():
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        rows.append(
+            {
+                "name": name,
+                "path": str(path),
+                "bytes": stat.st_size,
+                "mtimeMs": int(stat.st_mtime * 1000),
+                "text": _tail(path),
+            }
+        )
+    return rows
+
+
+def personal_root_for(source: Any, name: str) -> Path:
+    """``<data_dir>/operators/<name>`` —— 与 store.ensure_personal_root 同口径。"""
+    return _data_dir(source) / "operators" / str(name)
+
+
+def read_daemon_logs_by_name(source: Any, name: str) -> list[dict[str, Any]]:
+    """按用户名读 daemon 日志，不碰数据库（应急路径用）。"""
+    return _daemon_reader(_daemon_entries(personal_root_for(source, name)))
+
+
+def _tail(path: Path, max_bytes: int = MAX_DAEMON_TAIL_BYTES) -> str:
+    try:
+        size = path.stat().st_size
+        with open(path, "rb") as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+                fh.readline()  # 丢掉被截断的半行
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_daemon_logs(source: Any, operator_row: Any) -> list[dict[str, Any]]:
+    """按 operator 行读 daemon 日志（管理端路径，行里有 id/home_dir）。"""
+    home_dir = str(getattr(operator_row, "home_dir", "") or "")
+    name = str(getattr(operator_row, "name", "") or "")
+    if home_dir:
+        personal_root = Path(home_dir).parent
+    else:
+        # 没有 home_dir 的老数据：退回按用户名推 personal_root。
+        personal_root = personal_root_for(source, name)
+    return _daemon_reader(_daemon_entries(personal_root))
+
+
+def collect(
+    source: Any,
+    store: Any,
+    operator: str,
+    *,
+    since_ms: int | None = None,
+    limit: int = DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    """聚合一次诊断所需的服务端证据。"""
+    name = str(operator or "").strip()
+    operator_row = store.get_operator_by_name(name) if name else None
+    if operator_row is None:
+        return {"operator": name, "found": False, "generatedAtMs": int(time.time() * 1000)}
+    node_log = read_node_log(source, name, since_ms=since_ms, limit=limit)
+    return {
+        "operator": name,
+        "operatorId": str(getattr(operator_row, "id", "") or ""),
+        "found": True,
+        "generatedAtMs": int(time.time() * 1000),
+        "sinceMs": _since_ms(since_ms),
+        "nodeLog": node_log,
+        "daemons": read_daemon_logs(source, operator_row),
+    }

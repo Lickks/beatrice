@@ -547,6 +547,66 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             },
         )
 
+    def _operator_diagnostics(params: dict[str, Any]) -> dict[str, Any]:
+        """账号详情「诊断」页的一次取数：把这个账号的证据全拉齐。
+
+        三处来源、两条路径：
+        - 进程日志 + daemon 日志 → 归属节点（账号的进程都跑在那里，就近取）。
+        - 客户端上报 → 所有节点扇出（用户连哪台就传哪台，无法预知）。
+
+        任一处失败都不该让整页打不开——排障时最需要看到的恰恰是出事那一侧，
+        所以逐项降级并如实报告哪些没取到。
+        """
+        current = service.operator_view(operator_identifier(params))
+        name = str(current.get("name") or current.get("username") or "")
+        operator_id = str(current.get("id") or "")
+        home_node_id = str(current.get("home_node_id") or "")
+        errors: list[dict[str, str]] = []
+        diagnostics: dict[str, Any] = {"operator": name, "found": bool(operator_id)}
+
+        if not home_node_id:
+            errors.append({"scope": "node", "error": "user has no assigned execution node"})
+        else:
+            try:
+                diagnostics = _node_admin_call(
+                    home_node_id,
+                    "operator_diagnostics",
+                    {
+                        "user_id": operator_id,
+                        "since_ms": params.get("since_ms"),
+                        "limit": params.get("limit"),
+                    },
+                    timeout=AGGREGATE_TIMEOUT,
+                )
+                diagnostics["node_id"] = home_node_id
+                node = next(
+                    (n for n in service.list_nodes_with_user_counts() if str(n.get("id")) == home_node_id),
+                    None,
+                )
+                diagnostics["node_name"] = (node or {}).get("name") or home_node_id
+            except ControlPlaneError as error:
+                errors.append({"scope": "node", "node_id": home_node_id, "error": str(error)})
+
+        uploads: list[dict[str, Any]] = []
+        try:
+            uploads = list(
+                (_client_log_list({"operator": name, "limit": params.get("limit") or 50}) or {}).get(
+                    "uploads", []
+                )
+            )
+        except ControlPlaneError as error:
+            errors.append({"scope": "client", "error": str(error)})
+
+        return {
+            "operator": name,
+            "operatorId": operator_id,
+            "found": bool(operator_id),
+            "homeNodeId": home_node_id,
+            "diagnostics": diagnostics,
+            "clientUploads": uploads,
+            "errors": errors,
+        }
+
     def _usage_overview(params: dict[str, Any]) -> dict[str, Any]:
         return service.usage_overview(
             params,
@@ -852,6 +912,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ),
         "admin_client_log_list": _client_log_list,
         "admin_client_log_read": _client_log_read,
+        "admin_operator_node_diagnostics": _operator_diagnostics,
         "admin_operator_node_detail": lambda p: _operator_node_call(p, "user_detail"),
         "admin_operator_node_workspace_list": lambda p: _operator_node_call(p, "user_workspace_list"),
         "admin_operator_node_workspace_create": lambda p: _operator_node_call(p, "user_workspace_create"),
