@@ -683,9 +683,16 @@ class CodexHost:
         else:
             op_id = operator.id
             op = operator
-        sock = self.socket_path(op_id, op)
         with self._lock:
             proc = self._procs.get(op_id)
+            # 只给了 operator id 时必须从登记表取回 op —— socket_path 靠 op 里的
+            # home_dir 才能拼出真正的 per-operator 路径；拿 None 会退化成 data_dir
+            # 下的兜底路径，那条 socket 根本不存在，于是所有 RPC 都静默失败成
+            # "codex socket unavailable"（回收扫描/session_stop/资源快照一起哑掉）。
+            # cc-mgr 的 request() 同样在这里查 _op_refs。
+            if op is None:
+                op = self._op_refs.get(op_id)
+        sock = self.socket_path(op_id, op)
         if proc is None or proc.poll() is not None:
             raise CodexError("codex daemon not running", "codex_not_running")
         if not sock.exists():

@@ -886,3 +886,61 @@ def test_bridge_drops_undecodable_binary_frame() -> None:
 
     assert received == []
     assert ws.sent == []
+
+
+# ---------------------------------------------------------------------------
+# request():只给 operator id 时必须从 _op_refs 取回 op，才能拼出真正的
+# per-operator socket 路径。回归 2026-09-14 L3 走查发现的静默失败：拿 None 会
+# 退化成 data_dir 兜底路径，RPC 全报 "codex socket unavailable"，回收扫描 /
+# session_stop / 资源快照一起哑掉且不报错。
+# ---------------------------------------------------------------------------
+
+
+class _FakeProc:
+    def poll(self):  # noqa: ANN201
+        return None
+
+    pid = 4242
+
+
+class _FakeWs:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):  # noqa: ANN002
+        return False
+
+
+def test_request_resolves_operator_ref_for_socket_path(monkeypatch) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        # 登记在册（模拟 daemon 已由本进程 spawn）
+        host._op_refs[op.id] = op
+        host._procs[op.id] = _FakeProc()
+
+        captured: dict[str, object] = {}
+
+        def fake_ws_rpc(_ws, _req_id, method, _params, _deadline):  # noqa: ANN001
+            captured["method"] = method
+            return {} if method == "initialize" else {"data": ["thread-1"]}
+
+        monkeypatch.setattr(codex_host.CodexHost, "_ws_rpc", staticmethod(fake_ws_rpc))
+        # socket 必须"存在"，否则 request() 在连接前就 raise。占位文件足矣 ——
+        # unix_connect 被换成不真连的工厂。
+        sock = host.socket_path(op.id, op)
+        sock.parent.mkdir(parents=True, exist_ok=True)
+        sock.write_text("", encoding="utf-8")
+
+        import websockets.sync.client as wsc
+
+        monkeypatch.setattr(wsc, "unix_connect", lambda *a, **k: _FakeWs())
+
+        ids = host.loaded_thread_ids(op.id)  # 只传 id 字符串，不传 Operator
+        assert ids == ["thread-1"]
+        assert captured["method"] == "thread/loaded/list"
+
