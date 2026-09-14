@@ -506,6 +506,34 @@ export interface ThreadUnsubscribeResponse {
   status: ThreadUnsubscribeStatus;
 }
 
+/**
+ * thread/archive — 真正把 thread 从 app-server 内存里摘掉。
+ *
+ * 实测(0.145)``thread/unsubscribe`` 和断开 WS 连接都**不**释放 live runtime,
+ * ``thread/loaded/list`` 仍会列出;只有 archive 能让它从 loaded 列表消失。所以
+ * 「空闲回收」的杠杆是 archive,不是 unsubscribe。
+ *
+ * 代价:archive 后的 thread **不能直接用 thread/resume 续聊** —— app-server 回
+ * ``session ... is archived. Run `codex unarchive ...` ``。续聊前必须先 unarchive。
+ */
+export interface ThreadArchiveParams {
+  threadId: string;
+}
+
+/** archive 成功只有空响应;失败走 JSON-RPC error(如无 rollout → no rollout found)。 */
+export interface ThreadArchiveResponse {
+  [k: string]: unknown;
+}
+
+/** thread/unarchive — archive 的逆操作, 恢复后可 thread/resume 续聊。 */
+export interface ThreadUnarchiveParams {
+  threadId: string;
+}
+
+export interface ThreadUnarchiveResponse {
+  [k: string]: unknown;
+}
+
 // ── ThreadSettingsUpdate (v2.rs ThreadSettingsUpdateParams) ──────────────────
 // 会话中途单独推 model / serviceTier / effort 等设置, server 写入后续 turn 的
 // sticky context (不必等下一个 turn/start 携带)。需要 experimentalApi capability
@@ -1064,6 +1092,23 @@ export interface ThreadStatusChangedNotification {
 }
 
 /**
+ * thread/archived / thread/unarchived — archive 状态的广播。
+ *
+ * 节点侧空闲回收会对 Codex thread 发 ``thread/archive``, 这会直接到达桌面
+ * (同一条 /codex-app-server 桥)。桌面据此知道某个会话的线程已被回收, 无需
+ * 自己轮询; 但**不代表**本地会话要销毁 —— 下次发送会先 unarchive 再 resume。
+ */
+export interface ThreadArchivedNotification {
+  method: 'thread/archived';
+  params: { threadId: string };
+}
+
+export interface ThreadUnarchivedNotification {
+  method: 'thread/unarchived';
+  params: { threadId: string };
+}
+
+/**
  * v2.rs ErrorNotification:
  *   pub error: TurnError, pub will_retry: bool, pub thread_id: String, pub turn_id: String
  * willRetry=true 时 server 会自动重试, 不应当中断 turn (translator 可降级为 warn)。
@@ -1190,6 +1235,8 @@ export type ServerNotification =
   | ReasoningTextDeltaNotification
   | AccountRateLimitsUpdatedNotification
   | ThreadStatusChangedNotification
+  | ThreadArchivedNotification
+  | ThreadUnarchivedNotification
   | ThreadSettingsUpdatedNotification
   | ServerRequestResolvedNotification
   | ItemGuardianApprovalReviewStartedServerNotification
@@ -1209,6 +1256,8 @@ export const Method = {
   ThreadFork: 'thread/fork',
   ThreadRollback: 'thread/rollback',
   ThreadUnsubscribe: 'thread/unsubscribe',
+  ThreadArchive: 'thread/archive',
+  ThreadUnarchive: 'thread/unarchive',
   ThreadSettingsUpdate: 'thread/settings/update',
   TurnStart: 'turn/start',
   TurnSteer: 'turn/steer',

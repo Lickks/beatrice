@@ -796,6 +796,9 @@ export class SessionRegistry {
       alive: s.alive,
       startedAt: s.startedAt,
       lastEventAt: s.lastEventAt,
+      lastActivityAtMs: s.lastActivityAtMs,
+      turnActive: s.toolGuardTurnActive,
+      killing: s.killing === true,
     };
   }
 

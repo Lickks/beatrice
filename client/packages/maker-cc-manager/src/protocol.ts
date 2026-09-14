@@ -543,6 +543,19 @@ export interface SessionListEntry {
   startedAt: string;
   /** ISO timestamp of last event. */
   lastEventAt: string | null;
+  /**
+   * Epoch ms of last send / SDK event。节点侧跨引擎会话回收用它做 LRU 排序 ——
+   * ISO 的 ``lastEventAt`` 既可能为 null 又要再解析一次, 不如直接给毫秒。
+   */
+  lastActivityAtMs: number;
+  /**
+   * 是否正处在一轮里(accepted input 到 SDK result 之间)。**节点据此避免误杀**:
+   * ``session/kill`` 是强杀(会 interrupt),对正在跑的一轮调用等于打断用户,所以
+   * 跨引擎回收必须跳过 ``turnActive`` 的会话。
+   */
+  turnActive: boolean;
+  /** kill 窗口内(已标 killing、consume loop 尚未退出)也为 true。 */
+  killing: boolean;
 }
 
 export interface SessionListResult {

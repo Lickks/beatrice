@@ -1403,3 +1403,40 @@ describe('AppServerHost buffered descendant notification replay', () => {
     await host.shutdown();
   });
 });
+
+describe('AppServerHost thread archive / unarchive', () => {
+  it('sends thread/archive and thread/unarchive for the target thread', async () => {
+    const transport = new NotificationTransport();
+    const host = new AppServerHost({
+      createTransport: () => transport,
+      logger,
+      clientInfo: { name: 'cindy-test', version: '0.0.0' },
+    });
+    await host.ensureStarted();
+
+    await host.archiveThread('thread-1');
+    await host.unarchiveThread('thread-2');
+
+    const sent = transport.lines.map((line) => JSON.parse(line) as { method?: string; params?: unknown });
+    const archive = sent.filter((m) => m.method === 'thread/archive');
+    const unarchive = sent.filter((m) => m.method === 'thread/unarchive');
+    expect(archive).toHaveLength(1);
+    expect(archive[0].params).toEqual({ threadId: 'thread-1' });
+    expect(unarchive).toHaveLength(1);
+    expect(unarchive[0].params).toEqual({ threadId: 'thread-2' });
+
+    await host.shutdown();
+  });
+
+  it('is a no-op when the client has not started (no thread to archive)', async () => {
+    const transport = new NotificationTransport();
+    const host = new AppServerHost({
+      createTransport: () => transport,
+      logger,
+      clientInfo: { name: 'cindy-test', version: '0.0.0' },
+    });
+    // 未 ensureStarted → client 为空; archive 静默返回, 不抛。
+    await expect(host.archiveThread('thread-1')).resolves.toBeUndefined();
+    await expect(host.unarchiveThread('thread-1')).resolves.toBeUndefined();
+  });
+});

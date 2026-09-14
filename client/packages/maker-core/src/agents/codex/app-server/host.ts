@@ -56,6 +56,8 @@ import {
   type ThreadStartedNotification,
   type ThreadTokenUsageUpdatedNotification,
   type ThreadUnsubscribeResponse,
+  type ThreadArchiveResponse,
+  type ThreadUnarchiveResponse,
   type TurnPlanUpdatedNotification,
   type TurnCompletedNotification,
   type TurnDiffUpdatedNotification,
@@ -772,6 +774,35 @@ export class AppServerHost {
     if (!client) return;
     await client.request<ThreadUnsubscribeResponse>(
       Method.ThreadUnsubscribe,
+      { threadId },
+      { timeoutMs: this.threadUnsubscribeTimeoutMs },
+    );
+  }
+
+  /**
+   * 把一个 thread 从 app-server 内存里真正摘掉。**这是唯一有效的回收杠杆** ——
+   * 实测 ``thread/unsubscribe`` 与断开连接都不释放 live runtime (见 protocol.ts
+   * ThreadArchiveParams 注释)。
+   *
+   * 幂等:thread 已不在内存时 app-server 视为成功。archive 后的 thread 续聊
+   * 前必须先 ``unarchiveThread``。
+   */
+  async archiveThread(threadId: string): Promise<void> {
+    const client = this.client;
+    if (!client) return;
+    await client.request<ThreadArchiveResponse>(
+      Method.ThreadArchive,
+      { threadId },
+      { timeoutMs: this.threadUnsubscribeTimeoutMs },
+    );
+  }
+
+  /** ``archiveThread`` 的逆操作, 恢复后可 thread/resume 续聊。 */
+  async unarchiveThread(threadId: string): Promise<void> {
+    const client = this.client;
+    if (!client) return;
+    await client.request<ThreadUnarchiveResponse>(
+      Method.ThreadUnarchive,
       { threadId },
       { timeoutMs: this.threadUnsubscribeTimeoutMs },
     );
