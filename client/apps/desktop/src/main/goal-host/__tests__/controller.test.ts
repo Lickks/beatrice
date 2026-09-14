@@ -2337,6 +2337,44 @@ describe('GoalController', () => {
     expect(st?.turnsUsed).toBe(0);
   });
 
+  it('ignores the engine auto-compact turn even when it arrives with goal origin, and reschedules', async () => {
+    await startGoal(h);
+    const before = h.session.sends.length;
+    // 压缩轮多数以 'other' 到达(上一轮 goal 终态已清 origin),但两者之间没有同步边界,
+    // 极窄窗口下压缩轮终态可能仍带 goal origin。判定必须**只看标记**、不看 origin,
+    // 否则那种时序会把"压缩失败"裁决成目标真错(blocked) —— 同样是"压缩后目标阻塞"。
+    h.session.emit({
+      type: 'error',
+      data: { isTerminal: true, message: 'context overflow' },
+      source: 'claude-code',
+      turnOrigin: { kind: 'goal' } as never,
+      hostAutoCompactTurn: true,
+    } as never);
+    await tick();
+    const st = await h.storage.get('s1');
+    // 不裁决、不计数、不改状态。
+    expect(st?.status).toBe('active');
+    expect(st?.turnsUsed).toBe(0);
+    // 丢弃压缩轮后必须自己排下一轮,不能把续跑全押在 register 的 idle observer 上
+    // (observer 会被 continuation / silentStop 边界绕开 → 目标停在"推进中"却不动)。
+    await vi.waitFor(() => expect(h.session.sends.length).toBeGreaterThan(before));
+  });
+
+  it('does not stop the goal when compaction happens inside a goal turn (codex shape)', async () => {
+    await startGoal(h);
+    const before = h.session.sends.length;
+    // Codex 的压缩是 turn 内 item(contextCompaction → compact_boundary 事件),不是独立
+    // 轮次;它出现在 goal 自己的轮次里,应被 onEvent 当非终态忽略,由该轮的裁决正常收口。
+    h.session.emit({ type: 'compact_boundary', data: { trigger: 'auto' } } as never);
+    h.session.emitGoalTurn({ toolUse: true, verdictJson: '```json\n{"goal_status":"continue","reason":"wip"}\n```' });
+    await tick();
+    const st = await h.storage.get('s1');
+    expect(st?.status).toBe('active');
+    expect(st?.turnsUsed).toBe(1);
+    // 正常续跑(不是被压缩打断)。
+    await vi.waitFor(() => expect(h.session.sends.length).toBeGreaterThan(before));
+  });
+
   // ── applyClarificationAnswer(Option B:答完卡片即时改写目标)──
   it('applyClarificationAnswer rewrites the objective on the first turn, persists an updated marker, and emits', async () => {
     await h.storage.set(seededGoal({ status: 'active', objective: '想想', turnsUsed: 0 }));

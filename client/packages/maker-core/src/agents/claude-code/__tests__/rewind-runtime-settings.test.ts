@@ -713,6 +713,107 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
     await handle.close();
   });
 
+  it('releases the auto-compact latch when the injected compaction turn fails', async () => {
+    // AutoCompactController 的 fire-once 闩只在跑到 compact_boundary 时复位;压缩请求
+    // 自己失败(API 错 / 上下文超限)不会有边界。不补一次释放,该会话此后**永不**再压缩,
+    // 只会在满窗里一路撞到硬超限 —— 目标模式下表现为"压缩过一次之后再也不自愈"。
+    const { handle, firstQuery } = await startRewindableSession({ autoCompactThresholdPct: 50 });
+    const events: AgentEvent[] = [];
+    void (async () => {
+      try { for await (const ev of handle.events()) events.push(ev); } catch { /* ignore */ }
+    })();
+
+    // 单条迭代器读完整个 inputQueue(createAsyncQueue 是共享队列,新迭代器会接着
+    // 上次的游标消费,不会重读)。idle 压缩的 /compact 排在用户消息**之后**。
+    const args = sdkMock.query.mock.calls[0]?.[0] as {
+      prompt: AsyncIterable<{ message?: { content?: unknown } }>;
+    };
+    const promptIt = args.prompt[Symbol.asyncIterator]();
+
+    await handle.send({ type: 'user', content: 'a' });
+    // 越过阈值 → 用户轮收尾后注入第 1 次 /compact。
+    firstQuery.stream.emit({
+      type: 'stream_event',
+      event: { type: 'message_delta', usage: { input_tokens: 600_000, output_tokens: 0 } },
+    });
+    firstQuery.stream.emit({
+      type: 'result',
+      stop_reason: 'end_turn',
+      total_cost_usd: 0,
+      usage: { input_tokens: 600_000, output_tokens: 10 },
+    });
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.type === 'done')).toBe(true);
+    });
+    expect((await promptIt.next()).value?.message?.content).toBe('a');
+    expect((await promptIt.next()).value?.message?.content).toBe('/compact');
+
+    // 压缩轮自身失败:is_error result 经出站 choke point 释放 fire-once 闩。
+    firstQuery.stream.emit({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      stop_reason: 'error',
+      total_cost_usd: 0,
+      usage: { input_tokens: 600_000, output_tokens: 0 },
+    });
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.type === 'error')).toBe(true);
+    });
+
+    // 再触发一次 idle 压缩(小窗切换路径,不依赖新 send)。闩已释放 → 再次注入 /compact。
+    await handle.setModel?.('claude-sonnet-5');
+    expect((await promptIt.next()).value?.message?.content).toBe('/compact');
+
+    await handle.close();
+  });
+
+  it('marks the watchdog terminal error that interrupts an auto-compact turn', async () => {
+    // 压缩轮的终态不只是 translator 发的那条 result —— upstream-idle watchdog 会在
+    // "静默过久"时**直推**一条合成终态 error 并 interrupt。大上下文压缩最容易超 idle
+    // 阈值,所以这正是压缩轮最常见的收场方式。若这条合成 error 漏标,它会以"无 turnOrigin"
+    // 到达 goal,被当成用户插话 → 目标被误停(本次要修的现场)。
+    const { handle, firstQuery } = await startRewindableSession({
+      autoCompactThresholdPct: 50,
+      idleTimeoutMs: 60_000,
+    });
+    const events: AgentEvent[] = [];
+    void (async () => {
+      try { for await (const ev of handle.events()) events.push(ev); } catch { /* ignore */ }
+    })();
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await handle.send({ type: 'user', content: 'hello' });
+    // 越过阈值 → 用户轮 result 收尾后 host 注入 /compact,压缩轮开始跑并起 idle 表。
+    firstQuery.stream.emit({
+      type: 'stream_event',
+      event: { type: 'message_delta', usage: { input_tokens: 600_000, output_tokens: 0 } },
+    });
+    firstQuery.stream.emit({
+      type: 'result',
+      stop_reason: 'end_turn',
+      total_cost_usd: 0,
+      usage: { input_tokens: 600_000, output_tokens: 10 },
+    });
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.type === 'done')).toBe(true);
+    });
+
+    // 压缩轮静默满阈值 → watchdog 开火,合成终态 error。
+    await vi.advanceTimersByTimeAsync(60_000);
+    const watchdogError = events.find(
+      (e) =>
+        e.type === 'error' &&
+        (e.data as { reason?: string }).reason === 'upstream_response_idle_timeout',
+    );
+    expect(watchdogError).toBeDefined();
+    // ★ 关键:这条合成终态必须带压缩轮标记,否则 goal 会把它当用户接管。
+    expect(watchdogError?.hostAutoCompactTurn).toBe(true);
+
+    vi.useRealTimers();
+    await handle.close();
+  });
+
   it('suppresses middle-turn end-status/done while inputQueue has a queued turn', async () => {
     // 反馈原型: rebuild 尾部注入 /compact 是 SDK 独立 turn, 处理完发 status(isRunning=false)+done。
     // 这两个事件到 register.ts 会触发 turn-finalization 副作用 (idle 调度 / turn 结束回写 /

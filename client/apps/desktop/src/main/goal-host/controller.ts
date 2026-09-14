@@ -1570,13 +1570,23 @@ export class GoalController {
     }
 
     const origin: 'goal' | 'other' = event.turnOrigin?.kind === 'goal' ? 'goal' : 'other';
-    // 引擎在 turn 末尾静默注入的自动压缩轮不是用户插话:它没有 turnOrigin,与用户
-    // 发消息在事件层同形,裁决它只会把目标误停成"用户插话"。事件自带 hostAutoCompactTurn
-    // 标记(见 maker-core events.ts),据此丢弃本轮:不裁决、不计数、不改状态,续跑 timer
-    // 会在会话空闲后照常发下一轮。用户手动 `/compact` 不带标记,仍按用户接管暂停。
-    if (origin === 'other' && event.hostAutoCompactTurn) {
-      this.deps.logger.info('[goal] ignoring host auto-compact turn', { sessionId });
+    // 引擎自己发起的上下文压缩轮不是产品层的一轮对话:它没有 turnOrigin,与用户
+    // 插话在事件层同形。按 origin='other' 裁决的话,每次压缩都会把目标误停成"用户
+    // 接管"——成功也停(判插话)、失败也停(判 blocked),这就是"上下文打满后目标阻塞"
+    // 的现场。事件自带 hostAutoCompactTurn 标记(见 maker-core events.ts),据此丢弃本轮:
+    // **不**裁决、**不**计数、**不**改状态。用户手动 `/compact` 不带标记,仍按用户接管暂停。
+    //
+    // 判定**不看 origin**:压缩轮多数以 'other' 到达(goal 轮终态已清 origin),但引擎
+    // 注入的压缩轮与上一轮 goal 轮之间没有同步边界,极窄窗口下压缩轮终态可能仍带 goal
+    // origin;一并按标记丢弃,否则那种时序会把"压缩成功"当目标真轮、把"压缩失败"判 blocked。
+    if (event.hostAutoCompactTurn) {
+      this.deps.logger.info('[goal] ignoring engine auto-compact turn', { sessionId, origin });
       this.resetTurn(sessionId);
+      // 压缩轮只给上下文腾空间,不产出裁决、不推进目标。丢弃后必须**自己**排下一轮:
+      // 早先只 return、把续跑全押在 register 的 idle observer 上,而 observer 并非每条
+      // 边界都触发(continuation 边界 / silentStop 会绕开)——漏触发时目标就停在
+      // "推进中"却再无动作,用户看到的又是"压缩完目标不动了"。
+      this.scheduleContinuation(sessionId);
       return;
     }
     this.deps.logger.info('[goal] finalizeTurn', {

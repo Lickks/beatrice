@@ -1649,6 +1649,47 @@ export class ClaudeCodeAgent extends BaseAgent {
     };
     // 事件队列预先声明 —— canUseTool 路径要 push interaction_dismissed 事件
     const eventQueue = createAsyncQueue<AgentEvent>();
+
+    /**
+     * 引擎自己发起的压缩 turn(host 在 turn 末尾静默注入的 `/compact`)正在跑。该 turn
+     * 的所有出站事件都带 hostAutoCompactTurn,让 goal 这类自动化宿主把它与"用户插话"
+     * 区分开(两者同样没有 turnOrigin)。bridge 注入的 /compact 不置位 —— 它的边界事件
+     * 本来就被 queuedBridgeTurns 吞掉。任何让该 turn 提前收场的路径(终态、abort、watchdog、
+     * query 重建)都必须清位,否则残留标记会盖到随后的真实用户 turn 上,goal 反而漏掉真正的
+     * 用户接管。
+     */
+    let hostAutoCompactInFlight = false;
+
+    /**
+     * 给"引擎自己发起的压缩 turn"的事件打标(见 AgentEvent.hostAutoCompactTurn)。
+     *
+     * 压缩 turn 不是产品层的一轮对话:它没有 turnOrigin,与"用户插话"在事件层同形,
+     * 自动化宿主(goal)只能靠这个标记区分。**所有**边界事件都必须走到,包括
+     * `emitTurnBoundary` 与 upstream-idle watchdog 这类绕过 translator 转发、直推
+     * eventQueue 的合成终态。漏掉任何一处,压缩轮的终态就会以"无来源"到达宿主;
+     * goal 会把它当用户接管、把目标停成 paused。大上下文压缩最容易超 idle 阈值,
+     * 而 watchdog 恰好是最可能介入的路径 —— 所以标记收在下面这个唯一的出站 choke point
+     * 上,以后新增任何直推也自动带上,不必逐个调用点记得打标。
+     */
+    function markHostAutoCompactTurn(event: AgentEvent): AgentEvent {
+      if (hostAutoCompactInFlight) event.hostAutoCompactTurn = true;
+      return event;
+    }
+
+    // 唯一的出站 choke point:所有离开本 agent、能被上层消费的事件都在这里收口。
+    // 两件事只在这一层做,保证任何新增 push 都不会漏:
+    //  1. 给压缩 turn 打标(见上)。
+    //  2. 压缩轮以终态错误收场(压缩请求自身失败)时,释放 AutoCompactController 的
+    //     fire-once 闩 —— 不释放的话该会话此后永不压缩,只会在满窗里一路撞到硬超限。
+    //     onCompactBoundary 负责成功路径的复位,这里只补失败路径。
+    const rawEventQueuePush = eventQueue.push.bind(eventQueue);
+    eventQueue.push = (event: AgentEvent): boolean => {
+      if (hostAutoCompactInFlight && event.type === 'error' && isTerminalAgentErrorEvent(event)) {
+        autoCompactController?.onCompactCanceled('host_auto_compact_failed');
+      }
+      return rawEventQueuePush(markHostAutoCompactTurn(event));
+    };
+
     // Cancellation closes a provider continuation with a queued terminal done.
     // Keep the handle busy until the single Session consumer has processed that
     // exact event, otherwise a new send can enter ahead of the queued boundary.
@@ -2484,14 +2525,6 @@ export class ClaudeCodeAgent extends BaseAgent {
     // 侧取消整条 compact → user 序列。
     let activeBridgeRewindResumeAt: string | undefined;
     let bridgeCompactUsageSnapshot: ReturnType<AutoCompactController['getLatestSnapshot']> = null;
-    /**
-     * turn 末尾静默注入的自动压缩 turn 正在跑。该 turn 的事件带 hostAutoCompactTurn,
-     * 让 goal 这类自动化宿主把它与"用户插话"区分开(两者同样没有 turnOrigin)。
-     * bridge 注入的 /compact 不置位 —— 它的边界事件本来就被 queuedBridgeTurns 吞掉。
-     * 任何让该 turn 提前收场的路径(终态、abort、watchdog、query 重建)都必须清位,
-     * 否则残留标记会盖到随后的真实用户 turn 上,goal 反而漏掉真正的用户接管。
-     */
-    let hostAutoCompactInFlight = false;
     const bridgeStateActive = (): boolean =>
       queuedBridgeTurns > 0 || activeBridgeKind !== null || activeBridgeRewindResumeAt !== undefined;
     let q: Query;
@@ -4094,7 +4127,6 @@ export class ClaudeCodeAgent extends BaseAgent {
       }
     };
     const pushForwardedEvent = (event: AgentEvent): boolean => {
-      if (hostAutoCompactInFlight) event.hostAutoCompactTurn = true;
       const accepted = eventQueue.push(event);
       if (!accepted) releaseEventAccounting(event);
       return accepted;

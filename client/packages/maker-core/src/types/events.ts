@@ -168,10 +168,15 @@ export interface AgentEvent {
   /** Host-owned per-turn correlation for lifecycle bookkeeping; never comes from vendor metadata. */
   turnAttemptToken?: number;
   /**
-   * 本事件属于 host 在 turn 末尾静默注入的自动压缩 turn(`/compact`)。这条 turn 是引擎
-   * 自己发起的家务,不是产品层的一轮对话:它没有 turnOrigin,与"用户插话"在事件层完全
-   * 同形(SendOrigin 的 'user' 从未被写入)。自动化宿主(goal 等)据此把它排除,不能把
-   * 引擎自己的压缩当成用户接管。用户手动 `/compact` 不带此标记 —— 那确实是用户操作。
+   * 本事件属于**引擎自己发起的上下文压缩轮**,不是产品层的一轮对话。这条轮次是引擎
+   * 的家务(压缩以腾出上下文空间),它没有 turnOrigin,与"用户插话"在事件层完全同形
+   * (SendOrigin 的 'user' 从未被写入)。自动化宿主(goal 等)据此把它整轮排除——不裁决、
+   * 不计数、不改状态——否则每次压缩都会把目标误停成"用户接管"(成功也停、失败也停)。
+   * 用户手动 `/compact` 不带此标记:那确实是用户操作,目标仍按用户接管暂停。
+   *
+   * 打标点在引擎出站事件的唯一 choke point(见 claude-code/index.ts 的事件队列包装),
+   * 因此压缩轮的成功、失败、被 watchdog 中断等**所有**边界都带标;Codex 的压缩是 turn
+   * 内 item(contextCompaction)、不产生独立轮次,故不置位。
    */
   hostAutoCompactTurn?: boolean;
   /**
