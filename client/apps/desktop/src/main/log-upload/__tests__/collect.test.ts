@@ -468,6 +468,40 @@ describe('第四层：上报记录只有五个白名单字段', () => {
 });
 
 /**
+ * AWB 发送链路的端到端放行（2026-09-14）。
+ *
+ * 序列化为截图/单独测白名单都不够：要证明的是一条 `awb/cc-bridge` 记录走完整条
+ * 采集管线后**真的留在上报里**。同时锁住反面——同一文件里的 `maker-ipc`（agent 编排，
+ * 字段含工作目录路径）必须被丢掉，否则放行就放过头了。
+ */
+describe('AWB 发送链路：采集后仍在，编排日志仍被丢弃', () => {
+  it('awb/cc-bridge 与 awb/chat-transport 保留，maker-ipc 丢弃', async () => {
+    const logDir = path.join('/tmp', 'cindy-logs');
+    const today = dayKey(NOW);
+    const { deps } = harness({
+      [path.join(logDir, `main-${today}.log`)]: [
+        SENTINEL,
+        mainLine(NOW - 30_000, 'INFO ', 'awb/cc-bridge', 'awb cc-mgr bridge reconnected'),
+        mainLine(NOW - 29_000, 'INFO ', 'awb/chat-transport', 'mapped desktop session -> AWB'),
+        // 用户报「发消息卡住」时最想看到的那条：
+        mainLine(NOW - 28_000, 'WARN ', 'awb/cc-bridge', 'awb cc-mgr bridge dropped, reconnecting'),
+        // 反例：agent 编排日志带 workingDir 等工作目录路径，必须丢。
+        mainLine(NOW - 27_000, 'INFO ', 'maker-ipc', 'spawn session workingDir=/Users/tester/proj'),
+      ].join('\n'),
+    });
+
+    const result = await collectLogs(deps, { reason: 'manual', anchors: [] });
+    const scopes = result.records.map((r) => r.scope);
+
+    expect(scopes).toContain('awb/cc-bridge');
+    expect(scopes).toContain('awb/chat-transport');
+    expect(scopes).not.toContain('maker-ipc');
+    // 桥的重连告警是「卡住」的主线，不能被丢。
+    expect(result.records.some((r) => /bridge dropped/.test(r.msg))).toBe(true);
+  });
+});
+
+/**
  * 2026-08-04 review P1 的回归锁：超大崩溃日志按**本文件这一天**的锚点定位,不能用全局最早
  * 锚点。跨天多崩溃时全局 min 对晚一天的文件落在文件头之前,二分收敛到 0,读到那天最旧的一段、
  * 错过当天靠后的崩溃,而所有认领标记又会被一起清掉 → 漏掉的崩溃现场永久丢失。
