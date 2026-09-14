@@ -635,6 +635,10 @@ import {
   isAwbRemoteHostId,
   reconstructSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
+import {
+  MODEL_UNAVAILABLE_REASON,
+  resolveModelUnavailableReason,
+} from '../../shared/modelUnavailableError.js';
 import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
 import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
 import { QueuedAttachmentOwnershipRegistry } from './queuedAttachmentOwnership.js';
@@ -3875,15 +3879,14 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       }
       let attributedEvent = event;
       if (event.type === 'error' && isTerminalTurnErrorEvent(event)) {
-        const reason =
-          !session.remoteHostId && session.agentKind === 'claude-code'
-            ? consumeClaudeOpusPlanMismatch(session.id)
-            : null;
+        const eventData =
+          event.data && typeof event.data === 'object' && !Array.isArray(event.data)
+            ? (event.data as Record<string, unknown>)
+            : {};
+        const reason = !session.remoteHostId && session.agentKind === 'claude-code'
+          ? consumeClaudeOpusPlanMismatch(session.id)
+          : null;
         if (reason) {
-          const eventData =
-            event.data && typeof event.data === 'object' && !Array.isArray(event.data)
-              ? (event.data as Record<string, unknown>)
-              : {};
           attributedEvent = {
             ...event,
             data: { ...eventData, reason },
@@ -3893,6 +3896,28 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             model: session.model,
             reason,
           });
+        } else {
+          // 「模型在目录里有、网关供不出来」是**确定性失败**，却被原文里的 "503" 判成
+          // 网络类：自动续跑接管、红条被按设计压住，用户只看到一直转圈。注入稳定 reason
+          // 让四处消费方按确定性失败处理（自动续跑判据、红条文案、持久化错误卡）。
+          // 判据同时覆盖 awb:// 与 ssh:// 项目（isAwbBackedSession），只判 remoteHostId
+          // 会把 SSH 项目整类漏掉 —— 而那正是本 reason 要救的路径之一。
+          const modelUnavailableReason = resolveModelUnavailableReason({
+            message: eventData.message,
+            existingReason: eventData.reason,
+            awbBacked: isAwbBackedSession(session.workDir, session.remoteHostId),
+          });
+          if (modelUnavailableReason) {
+            attributedEvent = {
+              ...event,
+              data: { ...eventData, reason: modelUnavailableReason },
+            };
+            log.warn('model-unavailable error normalized for renderer', {
+              sessionId: session.id,
+              model: session.model,
+              reason: MODEL_UNAVAILABLE_REASON,
+            });
+          }
         }
       }
       const broadcastEvent = redactEventForRenderer(attributedEvent);

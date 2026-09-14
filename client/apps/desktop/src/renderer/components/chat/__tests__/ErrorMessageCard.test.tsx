@@ -11,6 +11,7 @@ vi.mock('react-i18next', () => ({
 
 import { ErrorMessageCard } from '@/components/chat/ErrorMessageCard';
 import { UPSTREAM_STREAM_INTERRUPTED_REASON } from '@/utils/streamInterruptError';
+import { MODEL_UNAVAILABLE_REASON } from '../../../../shared/modelUnavailableError';
 
 const STREAM_RAW =
   'OpenAI API error (500): {"message":"litellm.APIError: Response API in-stream error","type":null,"param":null,"code":"500"}';
@@ -47,5 +48,17 @@ describe('ErrorMessageCard', () => {
     expect(screen.queryByText(raw)).toBeNull();
     fireEvent.click(screen.getByText('chat.errorBanner.networkShowRaw'));
     expect(screen.getByText(raw)).toBeTruthy();
+  });
+
+  it('localizes a persisted model-unavailable row with the model name from the raw text', () => {
+    // 历史行只剩落库那条原文 —— 模型名要从里面抠出来（live 横幅有会话 model，没这个限制）。
+    const raw =
+      'API Error: 503 No available channel for model grok-4.6 under group vip (distributor)';
+    render(createElement(ErrorMessageCard, { message: raw, reason: MODEL_UNAVAILABLE_REASON }));
+
+    expect(screen.getByText('chat.errorBanner.modelUnavailable')).toBeTruthy();
+    // 原文含 "503"，不能被网络类文案抢走（ErrorMessageCard 没有网络分支，这里锁的是
+    // 「按 reason 走 i18n 而不是原样透出英文」）。
+    expect(screen.queryByText(raw)).toBeNull();
   });
 });

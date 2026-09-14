@@ -2376,6 +2376,7 @@
     "modelChoiceDowngraded": {
       "subagent": "你設定的子代理模型 {{from}} 已無法使用，已改為跟隨主會話的模型。",
       "schedule": "定時任務使用的模型 {{from}} 已無法使用，已改為 {{to}}。",
+      "session": "本會話選擇的模型 {{from}} 已無法使用，已改為 {{to}}。",
       "inherit": "跟隨主會話"
     },
     "subagentModels": {
@@ -6363,6 +6364,8 @@
       "codexThreadStale": "Codex 鑑權模式已切換，當前任務無法繼續 —— 請新建任務後生效。",
       "codexResumeNotReady": "Codex 暫時無法恢復這個任務，請稍後重試",
       "claudeGatewayOpusPlanMismatch": "這次 Opus 請求實際走的是 XD Gateway，不是你的 Claude.ai 訂閱；該閘道器路由拒絕了此模型。可切換到 Claude.ai 訂閱後重試，或換一個模型。",
+      "modelUnavailable": "模型 {{model}} 目前無法使用，可能已下架或未授權。請換一個模型後重新傳送。",
+      "modelUnavailableNoModel": "目前模型無法使用，可能已下架或未授權。請換一個模型後重新傳送。",
       "claudeSubscriptionOpusPlanMismatch": "當前連線的 Claude Pro 套餐不支援 Opus。請切換到套餐支援的模型；如果剛升級套餐，請在設定中重新連線 Anthropic 後重試。",
       "switchClaudeSubscription": "切換到 Claude.ai 並重試",
       "switchClaudeSubscriptionTitle": "把當前任務切換到 Claude.ai 訂閱並重試",

@@ -52,6 +52,7 @@ import {
   CLAUDE_GATEWAY_OPUS_PLAN_MISMATCH_REASON,
   CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON,
 } from '../../../shared/claudeGatewayError';
+import { MODEL_UNAVAILABLE_REASON } from '../../../shared/modelUnavailableError';
 import { isPiImageInputUnsupportedError } from '../../../shared/inputError';
 
 interface ErrorBannerProps {
@@ -286,11 +287,16 @@ export function ErrorBanner({
   const isClaudeGatewayOpusPlanMismatch = errorReason === CLAUDE_GATEWAY_OPUS_PLAN_MISMATCH_REASON;
   const isClaudeSubscriptionOpusPlanMismatch =
     errorReason === CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON;
+  // 模型在目录里有、网关供不出来（注入的稳定 reason，见 shared/modelUnavailableError.ts）。
+  // 原文含 "503"，会命中下面的 isNetworkishError；判据必须排在那之前，否则用户看到的是
+  // 「网络不可达」这种错文案。确定性失败：重试同一个模型必然再失败，不给 Retry。
+  const isModelUnavailable = errorReason === MODEL_UNAVAILABLE_REASON;
   // 订阅套餐错误保留 Retry：用户重新连接 Anthropic 后可从当前错误卡片重试；
   // Gateway 错误则隐藏 Retry，改走切换到 Claude.ai 的明确恢复动作。
   const hideRetry =
     isSilentStopExhausted ||
     isClaudeGatewayOpusPlanMismatch ||
+    isModelUnavailable ||
     isCodexThreadStale ||
     showInvalidEncryptedContentRecovery ||
     (isCodexRemoteAuthMissing && !syncedSinceError) ||
@@ -344,6 +350,12 @@ export function ErrorBanner({
     displayError = t('chat.errorBanner.claudeGatewayOpusPlanMismatch');
   } else if (isClaudeSubscriptionOpusPlanMismatch) {
     displayError = t('chat.errorBanner.claudeSubscriptionOpusPlanMismatch');
+  } else if (isModelUnavailable) {
+    // 说清三件事：哪个模型、大概率已下架或未授权、下一步该怎么办。不给 Retry，
+    // 因为同一个模型重试必然再失败（理由见上面 isModelUnavailable 的注释）。
+    displayError = modelId
+      ? t('chat.errorBanner.modelUnavailable', { model: modelId })
+      : t('chat.errorBanner.modelUnavailableNoModel');
   } else if (isGatewayQuotaExhausted) {
     // 「配额或余额不足，请检查供应商账户」对网关用户是半句话:账户就在 Cindy 里,
     // 该说的是「去充值」而不是「去检查」。右端的内联出口负责「去哪充」。

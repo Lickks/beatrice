@@ -24,6 +24,10 @@ import {
   isStreamInterruptedErrorMessage,
   unwrapProviderErrorDisplay,
 } from '@/utils/streamInterruptError';
+import {
+  MODEL_UNAVAILABLE_REASON,
+  extractModelUnavailableModelId,
+} from '../../../shared/modelUnavailableError';
 import { decodeRemoteErrorMessage } from '../../lib/makerChatStore';
 import { ERROR_REASON_I18N_KEYS } from './errorReasonI18n';
 
@@ -34,11 +38,23 @@ export function ErrorMessageCard({ message, reason }: { message: string; reason?
   const i18nKey = reason ? ERROR_REASON_I18N_KEYS[reason] : undefined;
   const isStreamInterrupted = isStreamInterruptedErrorMessage(message, reason);
   const unwrapped = unwrapProviderErrorDisplay(decoded);
+  // 这条 reason 的文案要带模型名，但历史行只剩落库时那条原文 —— 从里面抠出
+  // `… for model <id> under group …` 的 id；抠不到就走不带模型名的变体（live
+  // ErrorBanner 有会话 model，不受此限）。
+  const unavailableModel =
+    reason === MODEL_UNAVAILABLE_REASON ? extractModelUnavailableModelId(decoded) : null;
   const text = isStreamInterrupted
     ? t('chat.errorBanner.streamInterruptedNoRetry')
-    : i18nKey
-      ? t(i18nKey)
-      : unwrapped;
+    : reason === MODEL_UNAVAILABLE_REASON
+      ? t(
+          unavailableModel
+            ? 'chat.errorBanner.modelUnavailable'
+            : 'chat.errorBanner.modelUnavailableNoModel',
+          unavailableModel ? { model: unavailableModel } : undefined,
+        )
+      : i18nKey
+        ? t(i18nKey)
+        : unwrapped;
   const showRawToggle = isStreamInterrupted || (!i18nKey && unwrapped !== decoded);
 
   useEffect(() => {

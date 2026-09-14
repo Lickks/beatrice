@@ -2366,6 +2366,7 @@
     "modelChoiceDowngraded": {
       "subagent": "The subagent model {{from}} you set is no longer available, so it now follows the main session's model.",
       "schedule": "The model {{from}} used by a scheduled task is no longer available, so it was changed to {{to}}.",
+      "session": "The model {{from}} selected for this session is no longer available, so it was changed to {{to}}.",
       "inherit": "follow the main session"
     },
     "subagentModels": {
@@ -6368,6 +6369,8 @@
       "codexThreadStale": "Codex auth mode changed — this session can't continue. Start a new session to apply it.",
       "codexResumeNotReady": "Codex can't resume this task right now. Try again in a little while.",
       "claudeGatewayOpusPlanMismatch": "This Opus request went through XD Gateway, not your Claude.ai subscription. That gateway route rejected the model. Switch to your Claude.ai subscription and retry, or choose another model.",
+      "modelUnavailable": "Model {{model}} is currently unavailable — it may have been retired or is not authorized for you. Switch to another model and send again.",
+      "modelUnavailableNoModel": "The current model is unavailable — it may have been retired or is not authorized for you. Switch to another model and send again.",
       "claudeSubscriptionOpusPlanMismatch": "Opus isn't available on the connected Claude Pro plan. Switch to a model included in your plan. If you recently upgraded, reconnect Anthropic in Settings, then retry.",
       "switchClaudeSubscription": "Switch to Claude.ai & Retry",
       "switchClaudeSubscriptionTitle": "Switch this session to the Claude.ai subscription and retry",

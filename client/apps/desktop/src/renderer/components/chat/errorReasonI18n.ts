@@ -2,6 +2,7 @@ import {
   CLAUDE_GATEWAY_OPUS_PLAN_MISMATCH_REASON,
   CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON,
 } from '../../../shared/claudeGatewayError';
+import { MODEL_UNAVAILABLE_REASON } from '../../../shared/modelUnavailableError';
 import { UPSTREAM_OVERLOAD_REASON } from '@/utils/overloadError';
 import { UPSTREAM_STREAM_INTERRUPTED_REASON } from '@/utils/streamInterruptError';
 
@@ -35,4 +36,9 @@ export const ERROR_REASON_I18N_KEYS: Record<string, string> = {
   [CLAUDE_GATEWAY_OPUS_PLAN_MISMATCH_REASON]: 'chat.errorBanner.claudeGatewayOpusPlanMismatch',
   [CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON]:
     'chat.errorBanner.claudeSubscriptionOpusPlanMismatch',
+  // 两个消费方（live ErrorBanner / 历史 ErrorMessageCard）都在自己的分支里显式选
+  // 带不带 `{{model}}` 的变体（前者有会话 model，后者只能从落库原文里抠），这里的
+  // 条目只是「认得出这个 reason」并给一个能独立成句的默认值 —— 别指向带
+  // `{{model}}` 的键，否则任何直接 `t(map[reason])` 的消费方会渲染出裸占位符。
+  [MODEL_UNAVAILABLE_REASON]: 'chat.errorBanner.modelUnavailableNoModel',
 };
