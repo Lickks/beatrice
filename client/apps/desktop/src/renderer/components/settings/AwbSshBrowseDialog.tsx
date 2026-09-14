@@ -79,14 +79,18 @@ export function AwbSshBrowseDialog({
     : [];
   const parent = listedPath ? parentOf(listedPath) : null;
 
+  // 主机必须是入参,不能读渲染闭包里的 hostId:打开弹窗那一次渲染里 selectedHostId
+  // 还是旧值(空串),用闭包的 hostId 会在 `if (!hostId) return` 处静默吞掉请求,而
+  // effect 的依赖 [open, host?.id] 不会再变,于是永远不发列目录 —— 表现为「打开后
+  // 目录是空的,点了刷新才出来」。
   const listDir = useCallback(
-    async (targetPath: string) => {
-      if (!hostId) return;
+    async (targetHostId: string, targetPath: string) => {
+      if (!targetHostId) return;
       const mySeq = ++requestSeqRef.current;
       setLoading(true);
       setError(null);
       try {
-        const raw = await rpc('ssh_fs_list', { host: hostId, path: targetPath });
+        const raw = await rpc('ssh_fs_list', { host: targetHostId, path: targetPath });
         if (mySeq !== requestSeqRef.current) return;
         const parsed = parseSshListResult(raw, targetPath);
         const resolved = normalizeProjectDir(parsed.path) || '/';
@@ -101,7 +105,7 @@ export function AwbSshBrowseDialog({
         if (mySeq === requestSeqRef.current) setLoading(false);
       }
     },
-    [hostId, t],
+    [t],
   );
 
   // 打开时同步到初始主机。多台主机的新会话入口(hosts, host=null)先停在「选择主机」态,
@@ -119,7 +123,7 @@ export function AwbSshBrowseDialog({
     setError(null);
     setShowHidden(false);
     setBusy(false);
-    if (initialId) void listDir('~');
+    if (initialId) void listDir(initialId, '~');
     // 只在 open / 外部 host / hostList 首项变化时重列;切主机走 handleHostChange。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, host?.id]);
@@ -133,16 +137,16 @@ export function AwbSshBrowseDialog({
     setRawEntries([]);
     setError(null);
     setBusy(false);
-    if (nextId) void listDir('~');
+    if (nextId) void listDir(nextId, '~');
   };
 
   const enter = useCallback(
     (next: string) => {
       const target = next.trim();
       if (!target) return;
-      void listDir(target);
+      void listDir(hostId, target);
     },
-    [listDir],
+    [hostId, listDir],
   );
 
   const addProject = useCallback(async () => {
