@@ -2,11 +2,14 @@
  * WindowBehaviorSection — 「应用行为」section:本机相关的应用级开关。
  *
  * 三项设置:
- *  1. 「保持电脑唤醒」(keepAwake):main 用 powerSaveBlocker 防系统休眠、放行锁屏,
- *     让后台 agent / 定时任务持续运行。跨平台生效(mac/win/linux),故常驻显示。
+ *  1. 「保持电脑唤醒」(keepAwake):main 用 powerSaveBlocker 防系统休眠、放行锁屏。
+ *     **AWB 产品模式不渲染这一行**:keepAwake 的读写通道住在 device-link,而产品模式
+ *     编译 flavor 不装载 device-link runtime 与 IPC(preload 给的是会抛错的 disabled
+ *     桩),留着这行点下去必定弹回。见 docs/guides/AWB-隐藏清单.md。
  *  2. 「关闭主窗口时」(windowsCloseBehavior):仅 Windows 显示,选择退出或收起到托盘。
  *  3. 「后台窗口首次左键点击仅激活不透传」(swallowActivationClick,PR #446):仅
  *     macOS + Windows 有实际效果,Linux 上两条底层路径均 no-op,故该行在 Linux 隐藏。
+ *     这是桌面窗口行为、与 AWB 工作区无关,产品模式照留。
  *
  * 卡片样式沿用 NotificationSection 的规格(rounded 12 / Card bg / 1px Board /
  * padding 20)以保持视觉一致。
@@ -19,7 +22,19 @@ import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { useSwallowActivationClickSettings } from '@/hooks/useSwallowActivationClickSettings';
 import { useKeepAwakeSetting } from '@/hooks/useKeepAwakeSetting';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import type { WindowsCloseBehavior } from '../../../shared/windowBehavior';
+
+/**
+ * 本 section 在产品模式 / 当前平台上还有没有可渲染的行。
+ * 产品模式收掉 keepAwake 后 Linux 上三项全无,调用方据此连 section 容器一起摘掉,
+ * 不留一块空 padding。
+ */
+export function showsWindowBehaviorSection(): boolean {
+  if (!isAwbProductModeEnabled()) return true;
+  const platform = window.electronAPI?.platform;
+  return platform === 'darwin' || platform === 'win32';
+}
 
 /** 一张开关卡片:左侧标签 + 说明(+ 可选补充说明行),右侧开关。 */
 function BehaviorCard({
@@ -65,13 +80,15 @@ function BehaviorCard({
 
 export function WindowBehaviorSection() {
   const { enabled, setEnabled } = useSwallowActivationClickSettings();
-  const { keepAwake, setKeepAwake } = useKeepAwakeSetting();
+  // 产品模式下 keepAwake 通道不存在,传 false 让 hook 不去读一台没有该 IPC 的 main。
+  const awbProduct = isAwbProductModeEnabled();
+  const { keepAwake, setKeepAwake } = useKeepAwakeSetting(!awbProduct);
   const { t } = useTranslation();
   // macOS 上 acceptFirstMouse 是 Cocoa 级参数、只在 BrowserWindow 构造时读一次,
   // 用户切完开关下次启动才生效——单独渲染一行"需要重启应用"避免和主 hint 混在
   // 同一段落里被忽略。Windows 上是 renderer JS 即时生效,不加提示。
   const isMac = window.electronAPI?.platform === 'darwin';
-  // swallowActivationClick 仅 mac/win 有效,Linux 上隐藏该行;keepAwake 跨平台常驻。
+  // swallowActivationClick 仅 mac/win 有效,Linux 上隐藏该行。
   const showsSwallowActivationClick = isMac || window.electronAPI?.platform === 'win32';
   const isWindows = window.electronAPI?.platform === 'win32';
   const [windowsCloseBehavior, setWindowsCloseBehaviorState] =
@@ -107,13 +124,15 @@ export function WindowBehaviorSection() {
         {t('settings.windowBehavior.title')}
       </h2>
 
-      <BehaviorCard
-        label={t('settings.devices.keepAwake')}
-        hint={t('settings.devices.keepAwakeHint')}
-        checked={keepAwake}
-        onCheckedChange={(v) => void setKeepAwake(v)}
-        ariaLabel={t('settings.devices.keepAwake')}
-      />
+      {!awbProduct && (
+        <BehaviorCard
+          label={t('settings.devices.keepAwake')}
+          hint={t('settings.devices.keepAwakeHint')}
+          checked={keepAwake}
+          onCheckedChange={(v) => void setKeepAwake(v)}
+          ariaLabel={t('settings.devices.keepAwake')}
+        />
+      )}
 
       {isWindows && (
         <div

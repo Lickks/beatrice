@@ -16,7 +16,7 @@ import { AwbModelCatalogSection } from './AwbModelCatalogSection';
 import { McpServersSection } from './McpServersSection';
 import { RemoteControlSection } from './RemoteControlSection';
 import { NotificationSection } from './NotificationSection';
-import { WindowBehaviorSection } from './WindowBehaviorSection';
+import { WindowBehaviorSection, showsWindowBehaviorSection } from './WindowBehaviorSection';
 import { ComposerSendShortcutSection } from './ComposerSendShortcutSection';
 import { KeyboardShortcutsSection } from './KeyboardShortcutsSection';
 import { AgentIslandSection } from './AgentIslandSection';
@@ -301,16 +301,18 @@ export function SettingsView() {
                 </section>
 
                 {/* Section — App Behavior(「应用行为」)
-                    「保持电脑唤醒」跨平台生效,故 section 常驻;其中
-                    「后台窗口首次左键点击仅激活不透传」仅 mac/win 有效,由
-                    WindowBehaviorSection 内部按平台隐藏该行。 */}
-                <section
-                  id="settings-window-behavior"
-                  className="py-[18px]"
-                  aria-label={t('settings.sections.windowBehavior')}
-                >
-                  <WindowBehaviorSection />
-                </section>
+                    产品模式收掉「保持电脑唤醒」后 Linux 上整节为空,连容器一起摘掉不留空
+                    padding(判据见 showsWindowBehaviorSection)。各行按平台隐藏的规则留在
+                    WindowBehaviorSection 内部。 */}
+                {showsWindowBehaviorSection() && (
+                  <section
+                    id="settings-window-behavior"
+                    className="py-[18px]"
+                    aria-label={t('settings.sections.windowBehavior')}
+                  >
+                    <WindowBehaviorSection />
+                  </section>
+                )}
 
                 {/* Section — Composer send shortcut (应用级、本地输入偏好)。 */}
                 <section

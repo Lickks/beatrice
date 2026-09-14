@@ -17,7 +17,12 @@ import { createLogger } from '@/lib/logger';
 
 const log = createLogger('useKeepAwakeSetting');
 
-export function useKeepAwakeSetting(): {
+/**
+ * @param active 产品模式下 keepAwake 通道不存在(device-link 整体不装载),调用方
+ *   传 false 让本 hook 整个失活:不读 getState、不订阅 push,避免对着一台没有该
+ *   IPC 的 main 发请求。
+ */
+export function useKeepAwakeSetting(active = true): {
   keepAwake: boolean;
   setKeepAwake: (next: boolean) => Promise<void>;
 } {
@@ -29,6 +34,7 @@ export function useKeepAwakeSetting(): {
 
   useEffect(() => {
     mounted.current = true;
+    if (!active) return;
     void window.electronAPI?.deviceLink
       ?.getState()
       .then((s) => {
@@ -42,7 +48,7 @@ export function useKeepAwakeSetting(): {
       mounted.current = false;
       offKeepAwake?.();
     };
-  }, []);
+  }, [active]);
 
   const setKeepAwake = useCallback(
     async (next: boolean) => {

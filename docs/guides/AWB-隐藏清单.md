@@ -16,6 +16,7 @@
 | 通用 | Agent 资源占用（本机并发/优先级/限核） | `SettingsView` 不渲染 `AgentResourceSection` |
 | 通用 | Git 安全保存点 | `SettingsView` 不渲染 `GitSafetySection` |
 | 通用 | 实验性功能（含 LSP Beta） | `SettingsView` 不渲染 `ExperimentalSection` |
+| 通用 · 应用行为 | 「保持电脑唤醒」（本机 `powerSaveBlocker`） | keepAwake 的读写通道住在 device-link，产品模式编译 flavor 不装载其 runtime 与 IPC（preload 的 `disabledDeviceLink` 会抛错）——留着的开关拨下去必定弹回。`WindowBehaviorSection` 产品模式不渲染该行；Linux 上该节三项全无时连 section 容器一起摘（`showsWindowBehaviorSection`） |
 | 通用 | 语言下拉的日文 / 韩文 | `LanguageSection` 吃 `awbHiddenLocales()`（`ja` / `ko`）；已选这两项时回退「跟随系统」 |
 | 个性化 | 智能通讯录整节 | `SettingsView` 不渲染 `ContactsSection` |
 | 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
