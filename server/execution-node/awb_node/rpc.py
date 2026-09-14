@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from awb_node.workspace import fs as fsmod
 from awb_common.engine import models as modelsmod
+from awb_common.log_context import bind as bind_log_context
 from awb_common.auth import AuthContext, require_operator
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
@@ -75,6 +76,19 @@ def _params(params: Any) -> dict[str, Any]:
     if not isinstance(params, dict):
         raise RpcError("params must be object", "bad_params")
     return params
+
+
+def _session_hint(params: dict[str, Any]) -> str | None:
+    """从 RPC 参数里取当前会话 id，给日志上下文用。
+
+    取不到返回 None —— 很多 RPC（列工作区、拉模型目录）本就不属于某个会话，
+    硬凑一个空串只会让 ``sess=`` 前缀白白出现。
+    """
+    for key in ("session_id", "sessionId", "awb_session_id"):
+        value = str(params.get(key) or "").strip()
+        if value:
+            return value
+    return None
 
 
 class RpcRouter:
@@ -190,7 +204,14 @@ class RpcRouter:
         if not handler:
             status = 404 if method.startswith("admin_") else 400
             raise RpcError(f"unknown method {method}", "unknown_method", status)
-        return handler(ctx, _params(params))
+        clean = _params(params)
+        # 唯一的注入点：进入 handler 前把 operator/session 压进日志上下文，
+        # 后面所有 log.info 自动带上，不必改各调用点（见 awb_common.log_context）。
+        with bind_log_context(
+            operator=ctx.operator.name if ctx.operator is not None else None,
+            session=_session_hint(clean),
+        ):
+            return handler(ctx, clean)
 
     # --- models / capabilities (gateway probe) ---
 

@@ -433,7 +433,7 @@ class CcMgrHost:
         ]
         log_file = self.log_path(operator_id, op)
         log_handle = log_file.open("a", encoding="utf-8")
-        log.info("spawning cc-mgr daemon", {"operator": operator_id, "socket": str(sock)})
+        log.info("spawning cc-mgr daemon operator=%s socket=%s", operator_id, sock)
 
         # Per-operator HOME + allowlisted env. Never inherit the server env
         # wholesale: AWB_MYSQL_*/AWB_ADMIN_TOKEN and control-plane config must
@@ -474,7 +474,7 @@ class CcMgrHost:
                     "ccmgr_exited",
                 )
             if sock.exists():
-                log.info("cc-mgr daemon ready", {"operator": operator_id})
+                log.info("cc-mgr daemon ready operator=%s", operator_id)
                 return sock
             time.sleep(_DAEMON_READY_POLL_SEC)
 
@@ -503,7 +503,7 @@ class CcMgrHost:
             op = self._op_refs.pop(operator_id, None)
         if proc is None:
             return False
-        log.info("stopping cc-mgr daemon", {"operator": operator_id})
+        log.info("stopping cc-mgr daemon operator=%s", operator_id)
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -550,7 +550,7 @@ class CcMgrHost:
                 continue
             try:
                 os.kill(pid, signal.SIGTERM)
-                log.info("killed stale cc-mgr daemon", {"operator": operator_id, "pid": pid})
+                log.info("killed stale cc-mgr daemon operator=%s pid=%s", operator_id, pid)
             except (OSError, ProcessLookupError):
                 pass
 
@@ -758,7 +758,7 @@ class CcMgrHost:
                 return None
             if not reason:
                 return None
-            log.info("cc-mgr send blocked by token quota %s", {"operator": operator.id})
+            log.info("cc-mgr send blocked by token quota operator=%s", operator.id)
             # 信封必须是 protocol.ts 的 RpcResponse：type/id/error，error.code 是
             # 字符串枚举。发成 JSON-RPC 2.0 的形状客户端不认，会一路等到超时。
             error = {

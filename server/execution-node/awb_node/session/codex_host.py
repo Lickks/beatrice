@@ -466,7 +466,7 @@ class CodexHost:
         log_file = self.log_path(operator_id, op)
         log_file.parent.mkdir(parents=True, exist_ok=True)
         log_handle = log_file.open("a", encoding="utf-8")
-        log.info("spawning codex daemon", {"operator": operator_id, "socket": str(sock)})
+        log.info("spawning codex daemon operator=%s socket=%s", operator_id, sock)
 
         ensure_os_tree(op, self._settings)
         child_env = self._build_daemon_env(op, operator_id)
@@ -542,7 +542,7 @@ class CodexHost:
                     "codex_exited",
                 )
             if sock.exists():
-                log.info("codex daemon ready", {"operator": operator_id})
+                log.info("codex daemon ready operator=%s", operator_id)
                 return sock
             time.sleep(_DAEMON_READY_POLL_SEC)
 
@@ -569,7 +569,7 @@ class CodexHost:
             op = self._op_refs.pop(operator_id, None)
         if proc is None:
             return False
-        log.info("stopping codex daemon", {"operator": operator_id})
+        log.info("stopping codex daemon operator=%s", operator_id)
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -621,7 +621,7 @@ class CodexHost:
                 continue
             try:
                 os.kill(pid, signal.SIGTERM)
-                log.info("killed stale codex daemon", {"operator": operator_id, "pid": pid})
+                log.info("killed stale codex daemon operator=%s pid=%s", operator_id, pid)
             except (OSError, ProcessLookupError):
                 pass
 
@@ -908,7 +908,7 @@ class CodexHost:
                         log.exception("codex send gate failed; allowing request")
                         reason = None
                     if reason:
-                        log.info("codex send blocked by token quota %s", {"operator": operator.id})
+                        log.info("codex send blocked by token quota operator=%s", operator.id)
                         await websocket.send_text(
                             json.dumps(
                                 {

@@ -18,6 +18,8 @@ class Settings:
     port: int = 8788
     data_dir: Path = Path("./data")
     admin_token: str = "admin-dev-token-change-me"
+    # 服务端进程日志级别。排障时用 AWB_LOG_LEVEL=debug 现场提级，不必改代码重发。
+    log_level: str = "info"
     # MySQL
     mysql_host: str = "127.0.0.1"
     mysql_port: int = 3306
@@ -243,6 +245,10 @@ def load_settings(
         ),
         name="AWB_MYSQL_SSL_VERIFY_IDENTITY/mysql_ssl_verify_identity",
     )
+
+    s.log_level = str(
+        os.environ.get("AWB_LOG_LEVEL") or cfg.get("log_level") or s.log_level
+    ).strip().lower()
 
     s.role = str(os.environ.get("AWB_ROLE") or cfg.get("role") or s.role).strip().lower()
     if s.role not in {"control-plane", "execution-node"}:

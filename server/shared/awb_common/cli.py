@@ -11,6 +11,7 @@ import sys
 from typing import Any, Callable
 
 from .config import Settings, load_settings
+from .logging_setup import configure_logging
 from .roles import normalize_role
 
 
@@ -53,12 +54,23 @@ def run(
     except ImportError as e:
         print("uvicorn required: pip install -r server/requirements.txt", file=sys.stderr)
         raise SystemExit(1) from e
+    # 先把 root logger 配好，再起服。uvicorn 默认只配自己那三个 logger，
+    # root 是空的，awb.* 的 log.info 一条都出不来（见 logging_setup 模块注释）。
+    configure_logging(settings, role)
     print(
         f"beatrice {role} listening on http://{settings.host}:{settings.port} "
         f"data={settings.data_dir}",
         flush=True,
     )
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")
+    # log_config=None：让 uvicorn 不要装它自己的 handler，全部汇进我们配的 root，
+    # 否则启动横幅和访问日志会与 awb.* 两种格式并存。
+    uvicorn.run(
+        app,
+        host=settings.host,
+        port=settings.port,
+        log_config=None,
+        log_level=str(getattr(settings, "log_level", "info") or "info"),
+    )
 
 
 def create_app(settings: Settings) -> Any:
