@@ -70,9 +70,21 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
 ```
 
 - **目录跟仓库既有约定，手工任务分支用 `task/*`**：托管目录仍是 `.cindy-worktrees/<name>`（Server 端 `awb_node/workspace/worktree.py` 的 `MANAGED_WORKTREE_DIR_NAME` 常量，不要自造）；手工任务 worktree 的分支一律 `task/<name>`。**产品运行时那套分支是 `beatrice/<name>`**（代码事实源：Server `awb_node/workspace/worktree.py` 的 `BRANCH_PREFIX`、客户端 `client/apps/desktop/src/shared/managedWorktreeBranches.ts`），跑在 Server（Linux）上，`refs/heads/Beatrice` 与 `refs/heads/beatrice/<name>` 在大小写敏感的文件系统上不冲突。**手工任务在本机 Windows 检出上不要用 `beatrice/*`**：本机 NTFS 大小写不敏感，集成分支 `Beatrice` 会挡住 `beatrice/<name>`（`fatal: cannot lock ref … 'refs/heads/beatrice' exists`），建不出来，所以手工任务另起 `task/*`
-- **一个任务一个 worktree 一个分支**。全局约定「完成即提交 → 提在当前主分支」在这里换成：先提到 `task/<name>`，验证通过再 merge 回 `Beatrice`。**用 merge，不要 rebase**，不动已在共享分支上的历史
-- **收尾**：相关单测 + 改动涉及的每个 package 的 `pnpm --filter <包名> run --if-present typecheck` 通过 → merge 回 `Beatrice` → `git worktree remove`
-- **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d task/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝
+- **一个任务一个 worktree 一个分支**。全局约定「完成即提交 → 提在当前主分支」在这里换成：先提到 `task/<name>`，验证通过再合回 `Beatrice`。**合的方式是先把分支 rebase 到最新 `Beatrice`，再 `--ff-only` 快进**，任务在图上留一条直线、不出 `merge:` 泡泡：
+
+  ```bash
+  git fetch origin
+  git rebase origin/Beatrice        # 或本地 Beatrice，取最新
+  # 跑验证
+  git checkout Beatrice && git merge --ff-only task/<name>
+  ```
+
+  - **顺序是 rebase → 验证 → 合并**：rebase 生成的是新提交，先验完再 rebase 等于把没验过的代码合进主线
+  - **推过远端的任务分支不要 rebase**，改走 `git merge`——rebase 会重写别人可能已拉过的提交，只能 force-push。哪个任务必须推远端才能验，那个就留 merge 泡泡
+  - 上游 Cindy 接入的 `git merge --no-ff sync/cindy-<版本>` 是「上游一大坨 vs 我们的改动」的真实边界，照旧保留
+  - 本机一次性配置：`git config pull.rebase true`（消掉 `pull` 产生的 `Merge branch 'Beatrice' of gitlab...` 噪声）、`git config rerere.enabled true`（rebase 反复调到同一处冲突时自动复用解法）
+- **收尾**：相关单测 + 改动涉及的每个 package 的 `pnpm --filter <包名> run --if-present typecheck` 通过 → rebase 到最新 `Beatrice` → `--ff-only` 合回 → `git worktree remove`
+- **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d task/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝。**用 rebase + ff 而不是 `merge --squash` 就是为了保住这条**：squash 落的是新 sha，任务分支在 git 眼里永远「未 merge」，`-d` 每次都拒绝、`--merged` 也列不出，最后只剩 `-D`，防线等于没有
 - **worktree 不共享 `node_modules`**：client 是 monorepo（`.npmrc` hoisted），新 worktree 首次要 `pnpm install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
 - **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启客户端 + 远程那套 lab
 - **并行 dev 同向**：每个实例一个 worktree + `--isolated=<名字>` 命名沙箱（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)「并行多开 dev」）。内存有限，别同时开太多
