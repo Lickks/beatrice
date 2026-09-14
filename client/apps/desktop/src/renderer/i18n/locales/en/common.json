@@ -10003,7 +10003,8 @@
     "models": {
       "title": "Model usage",
       "tip": "{{tokens}} tokens  {{pct}}%",
-      "other": "Other"
+      "other": "Other",
+      "otherMore": "{{count}} more models"
     }
   },
   "awbOffline": {

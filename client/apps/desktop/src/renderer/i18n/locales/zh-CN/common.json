@@ -9993,7 +9993,8 @@
     "models": {
       "title": "模型用量",
       "tip": "{{tokens}} tokens　{{pct}}%",
-      "other": "其他"
+      "other": "其他",
+      "otherMore": "另有 {{count}} 个模型"
     }
   },
   "awbOffline": {

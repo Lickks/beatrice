@@ -28,6 +28,17 @@ const MODEL_COLORS = ['#4C8DFF', '#3DDC97', '#A78BFA', '#F87171', '#FBBF24', '#2
 /** 环形图/堆叠柱最多摆几个独立模型，多出来的合并成一份「其他」，避免配色撞色和环上出现一堆几乎不可见的窄缝。 */
 const MODEL_SLOTS = 5;
 const OTHER_MODEL_COLOR = '#6B7280';
+/**
+ * 页内图表浮层统一跟主题走。--tooltip-bg 是全 app 通用的深底气泡、两套主题同值，
+ * 叠在浅色卡片上既不像浮层，次级文字（亮色 #6B6B67）压深底只有 1.98:1 根本读不清；
+ * 换成主题面之后次级文字亮色 5.25:1、暗色 9.16:1，两套主题都过 4.5:1。
+ * 正文一律用 --text-tertiary：本主题里它才是「卡片上的次级信息」档（--text-secondary
+ * 亮 3.49:1 / 暗 3.28:1，压卡片上反而不达标）。
+ */
+const THEME_POPOVER_CLASS =
+  'border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xl';
+/** 「其他」浮层最多列几个成员，多出来的收成一行计数，避免浮层长过环图本身。 */
+const OTHER_MEMBER_ROWS = 6;
 /** 空格走 --surface-chip，亮色浅灰 / 暗色深灰，禁止再写死暗色空格。 */
 const HEAT_INK = '#5B8FC4';
 const HEAT_MIX = [0.28, 0.48, 0.7, 1];
@@ -294,7 +305,10 @@ function Heatmap({
         {hover ? (
           <div
             role="tooltip"
-            className="pointer-events-none absolute z-[60] -translate-x-1/2 -translate-y-full select-none whitespace-nowrap rounded-xl bg-[var(--tooltip-bg)] px-2.5 py-1.5 text-13 leading-snug text-[var(--tooltip-text)] shadow-lg animate-fade-in"
+            className={cn(
+              'pointer-events-none absolute z-[60] -translate-x-1/2 -translate-y-full select-none whitespace-nowrap rounded-xl px-2.5 py-1.5 text-13 leading-snug animate-fade-in',
+              THEME_POPOVER_CLASS,
+            )}
             style={{ left: hover.x, top: hover.y - 6 }}
           >
             {t('awbUsage.heatmap.tip', {
@@ -392,6 +406,7 @@ function StackedBars({
               <Tip
                 key={p.day}
                 delay={150}
+                contentClassName={THEME_POPOVER_CLASS}
                 text={
                   <div className="flex min-w-[180px] flex-col gap-1.5">
                     <div className="text-12 font-medium">
@@ -503,19 +518,35 @@ const DONUT_INNER_R = 60 * 0.56;
 const DONUT_OUTER_R = 60 * 0.86;
 const DONUT_GAP_DEG = 2;
 const DONUT_STROKE = 'var(--surface-elevated)';
+/**
+ * 描边必须定宽:viewBox 半边长 60 而环图显示 224/256px,不写 non-scaling-stroke 时
+ * strokeWidth 是按 viewBox 单位再放大 1.87~2.13 倍的,同一份代码在两个断点下缝宽还不一样。
+ * 定宽 2px 才是 ZCode 的实参(strokeWidth 2),缝宽也不再随尺寸漂。
+ */
+const DONUT_STROKE_WIDTH = 2;
+
+type DonutModel = { model: string; tokens: number; color: string; pct: number; isOther?: boolean };
+/** 占比是最后一步才算出来的，聚合阶段只有前三项。 */
+type RankedModel = Omit<DonutModel, 'pct'>;
 
 function Donut({
   models,
+  otherMembers,
   total,
   locale,
 }: {
-  models: { model: string; tokens: number; color: string; pct: number }[];
+  models: DonutModel[];
+  /** 合进「其他」那一片的具体模型,hover 灰色扇区时列出来。 */
+  otherMembers: { model: string; tokens: number }[];
   total: number;
   locale: string;
 }) {
   const { t } = useTranslation();
   const [hoverModel, setHoverModel] = useState<string | null>(null);
   const hovered = models.find((m) => m.model === hoverModel) ?? null;
+  const hoveredMembers = hovered?.isOther ? otherMembers : [];
+  const shownMembers = hoveredMembers.slice(0, OTHER_MEMBER_ROWS);
+  const restMembers = hoveredMembers.length - shownMembers.length;
   const gap = models.length > 1 ? DONUT_GAP_DEG : 0;
   const usable = Math.max(0, 360 - gap * models.length);
   let cursor = 0;
@@ -545,7 +576,8 @@ function Donut({
                   d={donutSlice(60, 60, DONUT_INNER_R, DONUT_OUTER_R, start, end)}
                   fill={m.color}
                   stroke={DONUT_STROKE}
-                  strokeWidth={1.5}
+                  strokeWidth={DONUT_STROKE_WIDTH}
+                  vectorEffect="non-scaling-stroke"
                   className="cursor-pointer"
                   onMouseEnter={() => setHoverModel(m.model)}
                   onMouseLeave={() => setHoverModel(null)}
@@ -554,7 +586,13 @@ function Donut({
             })}
           </svg>
           {hovered ? (
-            <div className="pointer-events-none absolute left-1/2 top-[18%] z-20 -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[var(--cmd-palette-border)] bg-[var(--tooltip-bg)] px-2.5 py-1.5 text-[var(--tooltip-text)] shadow-lg">
+            <div
+              data-testid="usage-model-tip"
+              className={cn(
+                'pointer-events-none absolute left-1/2 top-[18%] z-20 max-w-[240px] -translate-x-1/2 -translate-y-1/2 rounded-lg px-2.5 py-1.5',
+                THEME_POPOVER_CLASS,
+              )}
+            >
               <p className="flex items-center gap-1.5 whitespace-nowrap text-12 font-medium">
                 <span
                   className="h-3.5 w-[3px] shrink-0 rounded-full"
@@ -568,6 +606,25 @@ function Donut({
                   pct: formatPct1(hovered.pct),
                 })}
               </p>
+              {shownMembers.length > 0 ? (
+                // 成员不给色块:它们在环上共用那片灰色,配各自的调色板颜色会让人去环上找。
+                <div className="mt-1 flex flex-col gap-0.5 border-t border-[var(--border-default)] pt-1 pl-[14px]">
+                  {shownMembers.map((m) => (
+                    <p
+                      key={m.model}
+                      className="flex items-baseline justify-between gap-3 text-11 text-[var(--text-tertiary)]"
+                    >
+                      <span className="min-w-0 truncate">{m.model}</span>
+                      <span className="shrink-0 tabular-nums">{formatZhTokens(m.tokens, locale)}</span>
+                    </p>
+                  ))}
+                  {restMembers > 0 ? (
+                    <p className="text-11 text-[var(--text-tertiary)]">
+                      {t('awbUsage.models.otherMore', { count: restMembers })}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
@@ -637,16 +694,20 @@ export function AwbUsageSection() {
       .filter(([, tokens]) => tokens > 0)
       .sort((a, b) => b[1] - a[1]);
     const kept = sorted.length > MODEL_SLOTS ? sorted.slice(0, MODEL_SLOTS - 1) : sorted;
-    const otherTokens = sorted
-      .slice(kept.length)
-      .reduce((sum, [, tokens]) => sum + tokens, 0);
-    const ranked = kept.map(([model, tokens], i) => ({
+    const otherMembers = sorted.slice(kept.length).map(([model, tokens]) => ({ model, tokens }));
+    const otherTokens = otherMembers.reduce((sum, m) => sum + m.tokens, 0);
+    const ranked: RankedModel[] = kept.map(([model, tokens], i) => ({
       model,
       tokens,
       color: MODEL_COLORS[i % MODEL_COLORS.length],
     }));
     if (otherTokens > 0) {
-      ranked.push({ model: t('awbUsage.models.other'), tokens: otherTokens, color: OTHER_MODEL_COLOR });
+      ranked.push({
+        model: t('awbUsage.models.other'),
+        tokens: otherTokens,
+        color: OTHER_MODEL_COLOR,
+        isOther: true,
+      });
     }
     const totalTokens = series.reduce((sum, p) => sum + tokensOf(p), 0);
     const modelTokens = ranked.reduce((sum, m) => sum + m.tokens, 0);
@@ -661,6 +722,7 @@ export function AwbUsageSection() {
       series,
       dailyByModel,
       models,
+      otherMembers,
       totalTokens,
       top,
       sessions: series.reduce((sum, p) => sum + p.sessions, 0),
@@ -792,6 +854,7 @@ export function AwbUsageSection() {
       />
       <Donut
         models={windowed.models}
+        otherMembers={windowed.otherMembers}
         total={windowed.models.reduce((sum, m) => sum + m.tokens, 0) || windowed.totalTokens}
         locale={locale}
       />
