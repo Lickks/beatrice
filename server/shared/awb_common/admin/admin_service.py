@@ -1149,19 +1149,19 @@ class AdminService:
         gateway_catalog_touch = any(
             k in changed for k in ("gateway_base_url", "gateway_api_key")
         )
-        ccmgr_touch = any(
+        session_policy_touch = any(
             k in changed
             for k in (
-                "ccmgr_max_live_sessions",
-                "ccmgr_session_idle_ms",
-                "ccmgr_idle_reap_interval_ms",
+                "sessions_max_live",
+                "sessions_idle_ms",
+                "sessions_reap_interval_ms",
             )
         )
         proxy_note = "unchanged"
         if gateway_touch:
             proxy_note = self._restart_gateway_proxy()
         restarted = 0
-        if gateway_touch or ccmgr_touch:
+        if gateway_touch or session_policy_touch:
             restarted = self._stop_all_daemons()
 
         probe = None

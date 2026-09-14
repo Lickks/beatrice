@@ -207,7 +207,7 @@ class PlatformSettingsTests(unittest.TestCase):
         ps.apply_patch(
             {
                 "gateway_base_url": "http://gw.internal:3000",
-                "ccmgr_max_live_sessions": 3,
+                "sessions_max_live": 3,
             },
             actor="admin",
         )
@@ -216,7 +216,9 @@ class PlatformSettingsTests(unittest.TestCase):
         # 「默认模型」已移除:ANTHROPIC_MODEL 不再由平台设置写,残留值要被清掉,
         # 否则升级前配的死模型会一直跟着每个 Claude 子进程走。
         self.assertNotIn("ANTHROPIC_MODEL", os.environ)
+        # 会话上限引擎中立:cc-mgr 那份与之同源(Claude 内部快闸), 节点另读一份。
         self.assertEqual(os.environ["CC_MGR_MAX_LIVE_SESSIONS"], "3")
+        self.assertEqual(os.environ["AWB_SESSION_MAX_LIVE"], "3")
 
 
 if __name__ == "__main__":

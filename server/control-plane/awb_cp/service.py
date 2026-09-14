@@ -440,9 +440,21 @@ class ControlPlaneService:
             "model_overrides": {},
             "model_groups": {},
             "default_model_group_id": "",
-            "ccmgr_max_live_sessions": int(os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS") or 5),
-            "ccmgr_session_idle_ms": int(os.environ.get("AWB_CC_MGR_SESSION_IDLE_MS") or 1_800_000),
-            "ccmgr_idle_reap_interval_ms": int(os.environ.get("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS") or 60_000),
+            "sessions_max_live": int(
+                os.environ.get("AWB_SESSION_MAX_LIVE")
+                or os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS")
+                or 5
+            ),
+            "sessions_idle_ms": int(
+                os.environ.get("AWB_SESSION_IDLE_MS")
+                or os.environ.get("AWB_CC_MGR_SESSION_IDLE_MS")
+                or 1_800_000
+            ),
+            "sessions_reap_interval_ms": int(
+                os.environ.get("AWB_SESSION_REAP_INTERVAL_MS")
+                or os.environ.get("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS")
+                or 60_000
+            ),
             "upload_max_bytes": int(getattr(self.settings, "upload_max_bytes", 500 * 1024 * 1024)),
             "workspace_quota_enabled": bool(self.settings.workspace_quota_enabled),
             "workspace_quota_bytes": int(self.settings.workspace_quota_bytes or 0),
@@ -494,9 +506,9 @@ class ControlPlaneService:
         if params.get("clear_gitlab_token"):
             values["gitlab_token"] = None
         for key, low, high in (
-            ("ccmgr_max_live_sessions", 1, 100),
-            ("ccmgr_session_idle_ms", 10_000, 86_400_000),
-            ("ccmgr_idle_reap_interval_ms", 1_000, 3_600_000),
+            ("sessions_max_live", 1, 100),
+            ("sessions_idle_ms", 10_000, 86_400_000),
+            ("sessions_reap_interval_ms", 1_000, 3_600_000),
             ("upload_max_bytes", UPLOAD_MAX_BYTES_MIN, UPLOAD_MAX_BYTES_MAX),
             ("workspace_quota_bytes", 0, WORKSPACE_QUOTA_BYTES_MAX),
             ("token_quota_5h", 0, TOKEN_QUOTA_MAX),
@@ -1051,10 +1063,11 @@ class ControlPlaneService:
                 "api_key_configured": gateway_secret["configured"],
                 "api_key_fingerprint": gateway_secret["fingerprint"],
             },
-            "ccmgr": {
-                "max_live_sessions": values.get("ccmgr_max_live_sessions"),
-                "session_idle_ms": values.get("ccmgr_session_idle_ms"),
-                "idle_reap_interval_ms": values.get("ccmgr_idle_reap_interval_ms"),
+            "session_policy": {
+                "max_live": values.get("sessions_max_live"),
+                "idle_ms": values.get("sessions_idle_ms"),
+                "reap_interval_ms": values.get("sessions_reap_interval_ms"),
+                "scope": "claude+codex",
             },
             "upload": {
                 "max_bytes": values.get("upload_max_bytes"),

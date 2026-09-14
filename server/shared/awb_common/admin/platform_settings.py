@@ -22,9 +22,17 @@ log = logging.getLogger("awb.platform_settings")
 KEY_PUBLIC_BASE_URL = "public.base_url"
 KEY_GATEWAY_BASE = "gateway.base_url"
 KEY_GATEWAY_KEY = "gateway.api_key"
-KEY_CCMGR_MAX = "ccmgr.max_live_sessions"
-KEY_CCMGR_IDLE = "ccmgr.session_idle_ms"
-KEY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
+# 会话策略是**引擎中立**的一份:Claude 与 Codex 共享同一组上限/空闲/扫描间隔,
+# 由节点统一裁决(两个引擎的会话内存都在节点上的 daemon 里,只有节点能同时看到
+# 两边)。这三个键取代了早先只给 cc-mgr 用的 ``ccmgr.*``;旧键保留在下面的
+# ``_LEGACY_CCMGR_*`` 里只做一次性读取兜底(升级后 DB 里存的是旧键时仍读得到)。
+KEY_SESSIONS_MAX = "sessions.max_live"
+KEY_SESSIONS_IDLE = "sessions.idle_ms"
+KEY_SESSIONS_REAP = "sessions.reap_interval_ms"
+# 旧键名,仅用于升级迁移的读取兜底,不再写入。
+_LEGACY_CCMGR_MAX = "ccmgr.max_live_sessions"
+_LEGACY_CCMGR_IDLE = "ccmgr.session_idle_ms"
+_LEGACY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_UPLOAD_SSH = "upload.ssh_enabled"
 KEY_MODEL_OVERRIDES = "models.overrides"
@@ -228,14 +236,33 @@ def oneshot_model(engine: str = DEFAULT_ENGINE) -> str:
     return ""
 
 
-def ccmgr_max_live_sessions() -> int:
-    raw = _unwrap(_read(KEY_CCMGR_MAX))
+def _read_sessions_policy(new_key: str, legacy_key: str) -> Any:
+    """Read an engine-neutral ``sessions.*`` policy, falling back to the legacy ``ccmgr.*`` row.
+
+    Upgrade path: DB rows written before this change live under the ``ccmgr.*`` keys.
+    Read the new key first; only if it is absent do we consult the legacy row, so an
+    existing per-platform setting survives the upgrade without a data migration.
+    """
+    raw = _unwrap(_read(new_key))
+    if raw is None:
+        raw = _unwrap(_read(legacy_key))
+    return raw
+
+
+def sessions_max_live() -> int:
+    """Combined live-session cap across **both** engines, per operator.
+
+    Enforced by the node (it is the only party that can see Claude and Codex live
+    sessions together); cc-mgr's own per-engine cap is disabled so the shared
+    budget holds on the combined total.
+    """
+    raw = _read_sessions_policy(KEY_SESSIONS_MAX, _LEGACY_CCMGR_MAX)
     if raw is not None:
         try:
             return max(1, min(100, int(raw)))
         except (TypeError, ValueError):
             pass
-    env = _env_str("AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS")
+    env = _env_str("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS")
     if env:
         try:
             return max(1, min(100, int(env)))
@@ -244,14 +271,15 @@ def ccmgr_max_live_sessions() -> int:
     return 5
 
 
-def ccmgr_session_idle_ms() -> int:
-    raw = _unwrap(_read(KEY_CCMGR_IDLE))
+def sessions_idle_ms() -> int:
+    """Idle threshold (ms) after which a live session may be reclaimed, both engines."""
+    raw = _read_sessions_policy(KEY_SESSIONS_IDLE, _LEGACY_CCMGR_IDLE)
     if raw is not None:
         try:
             return max(10_000, min(86_400_000, int(raw)))
         except (TypeError, ValueError):
             pass
-    env = _env_str("AWB_CC_MGR_SESSION_IDLE_MS", "CC_MGR_SESSION_IDLE_MS")
+    env = _env_str("AWB_SESSION_IDLE_MS", "AWB_CC_MGR_SESSION_IDLE_MS", "CC_MGR_SESSION_IDLE_MS")
     if env:
         try:
             return max(10_000, min(86_400_000, int(env)))
@@ -260,14 +288,19 @@ def ccmgr_session_idle_ms() -> int:
     return 1_800_000
 
 
-def ccmgr_idle_reap_interval_ms() -> int:
-    raw = _unwrap(_read(KEY_CCMGR_REAP))
+def sessions_reap_interval_ms() -> int:
+    """How often the node's session reclaim scanner runs, both engines."""
+    raw = _read_sessions_policy(KEY_SESSIONS_REAP, _LEGACY_CCMGR_REAP)
     if raw is not None:
         try:
             return max(1_000, min(3_600_000, int(raw)))
         except (TypeError, ValueError):
             pass
-    env = _env_str("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS", "CC_MGR_IDLE_REAP_INTERVAL_MS")
+    env = _env_str(
+        "AWB_SESSION_REAP_INTERVAL_MS",
+        "AWB_CC_MGR_IDLE_REAP_INTERVAL_MS",
+        "CC_MGR_IDLE_REAP_INTERVAL_MS",
+    )
     if env:
         try:
             return max(1_000, min(3_600_000, int(env)))
@@ -833,10 +866,11 @@ def snapshot() -> dict[str, Any]:
         "oneshot": {
             engine: (oneshot_model(engine) or None) for engine in VALID_ENGINES
         },
-        "ccmgr": {
-            "max_live_sessions": ccmgr_max_live_sessions(),
-            "session_idle_ms": ccmgr_session_idle_ms(),
-            "idle_reap_interval_ms": ccmgr_idle_reap_interval_ms(),
+        "session_policy": {
+            "max_live": sessions_max_live(),
+            "idle_ms": sessions_idle_ms(),
+            "reap_interval_ms": sessions_reap_interval_ms(),
+            "scope": "claude+codex",
         },
         "upload": {
             "max_bytes": upload_max_bytes(),
@@ -870,21 +904,26 @@ def snapshot() -> dict[str, Any]:
             ),
             "gateway_base_url": _source(KEY_GATEWAY_BASE, bool(_env_str("ANTHROPIC_BASE_URL"))),
             "gateway_api_key": "db" if key_in_db else ("env" if key_in_env else "missing"),
-            "ccmgr_max_live_sessions": _source(
-                KEY_CCMGR_MAX,
-                bool(_env_str("AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS")),
+            "sessions_max_live": _source(
+                KEY_SESSIONS_MAX,
+                bool(_env_str("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS"))
+                or _unwrap(_read(_LEGACY_CCMGR_MAX)) is not None,
             ),
-            "ccmgr_session_idle_ms": _source(
-                KEY_CCMGR_IDLE,
-                bool(_env_str("AWB_CC_MGR_SESSION_IDLE_MS", "CC_MGR_SESSION_IDLE_MS")),
+            "sessions_idle_ms": _source(
+                KEY_SESSIONS_IDLE,
+                bool(_env_str("AWB_SESSION_IDLE_MS", "AWB_CC_MGR_SESSION_IDLE_MS", "CC_MGR_SESSION_IDLE_MS"))
+                or _unwrap(_read(_LEGACY_CCMGR_IDLE)) is not None,
             ),
-            "ccmgr_idle_reap_interval_ms": _source(
-                KEY_CCMGR_REAP,
+            "sessions_reap_interval_ms": _source(
+                KEY_SESSIONS_REAP,
                 bool(
                     _env_str(
-                        "AWB_CC_MGR_IDLE_REAP_INTERVAL_MS", "CC_MGR_IDLE_REAP_INTERVAL_MS"
+                        "AWB_SESSION_REAP_INTERVAL_MS",
+                        "AWB_CC_MGR_IDLE_REAP_INTERVAL_MS",
+                        "CC_MGR_IDLE_REAP_INTERVAL_MS",
                     )
-                ),
+                )
+                or _unwrap(_read(_LEGACY_CCMGR_REAP)) is not None,
             ),
             "upload_max_bytes": _source(
                 KEY_UPLOAD_MAX,
@@ -950,26 +989,26 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             _write(KEY_GATEWAY_KEY, key, actor=actor)
             changed.append("gateway_api_key")
 
-    if "ccmgr_max_live_sessions" in patch and patch["ccmgr_max_live_sessions"] is not None:
-        n = int(patch["ccmgr_max_live_sessions"])
+    if "sessions_max_live" in patch and patch["sessions_max_live"] is not None:
+        n = int(patch["sessions_max_live"])
         if n < 1 or n > 100:
-            raise ValueError("ccmgr_max_live_sessions must be 1-100")
-        _write(KEY_CCMGR_MAX, n, actor=actor)
-        changed.append("ccmgr_max_live_sessions")
+            raise ValueError("sessions_max_live must be 1-100")
+        _write(KEY_SESSIONS_MAX, n, actor=actor)
+        changed.append("sessions_max_live")
 
-    if "ccmgr_session_idle_ms" in patch and patch["ccmgr_session_idle_ms"] is not None:
-        n = int(patch["ccmgr_session_idle_ms"])
+    if "sessions_idle_ms" in patch and patch["sessions_idle_ms"] is not None:
+        n = int(patch["sessions_idle_ms"])
         if n < 10_000 or n > 86_400_000:
-            raise ValueError("ccmgr_session_idle_ms must be 10000-86400000")
-        _write(KEY_CCMGR_IDLE, n, actor=actor)
-        changed.append("ccmgr_session_idle_ms")
+            raise ValueError("sessions_idle_ms must be 10000-86400000")
+        _write(KEY_SESSIONS_IDLE, n, actor=actor)
+        changed.append("sessions_idle_ms")
 
-    if "ccmgr_idle_reap_interval_ms" in patch and patch["ccmgr_idle_reap_interval_ms"] is not None:
-        n = int(patch["ccmgr_idle_reap_interval_ms"])
+    if "sessions_reap_interval_ms" in patch and patch["sessions_reap_interval_ms"] is not None:
+        n = int(patch["sessions_reap_interval_ms"])
         if n < 1_000 or n > 3_600_000:
-            raise ValueError("ccmgr_idle_reap_interval_ms must be 1000-3600000")
-        _write(KEY_CCMGR_REAP, n, actor=actor)
-        changed.append("ccmgr_idle_reap_interval_ms")
+            raise ValueError("sessions_reap_interval_ms must be 1000-3600000")
+        _write(KEY_SESSIONS_REAP, n, actor=actor)
+        changed.append("sessions_reap_interval_ms")
 
     if "upload_max_bytes" in patch and patch["upload_max_bytes"] is not None:
         n = int(patch["upload_max_bytes"])
@@ -1160,12 +1199,20 @@ def apply_to_environ() -> None:
         else:
             os.environ.pop(name, None)
     os.environ.pop("ANTHROPIC_MODEL", None)
-    os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"] = str(ccmgr_max_live_sessions())
-    os.environ["AWB_CC_MGR_SESSION_IDLE_MS"] = str(ccmgr_session_idle_ms())
-    os.environ["AWB_CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(ccmgr_idle_reap_interval_ms())
-    os.environ["CC_MGR_MAX_LIVE_SESSIONS"] = str(ccmgr_max_live_sessions())
-    os.environ["CC_MGR_SESSION_IDLE_MS"] = str(ccmgr_session_idle_ms())
-    os.environ["CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(ccmgr_idle_reap_interval_ms())
+    # 会话策略:上限跨两个引擎共享(配置 N = Claude+Codex 合计 N),由**节点**统一
+    # 裁决(见节点收回扫描)——只有节点能同时看到两边。cc-mgr 那份上限保留、值设成
+    # 同一个 N:它是「Claude 自己不超过 N」的同步快闸,和节点的「合计不超过 N」不冲突
+    # (节点是超集,淘汰同样是 LRU)。空闲回收同理,两个引擎共用同一个空闲阈值。
+    os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"] = str(sessions_max_live())
+    os.environ["CC_MGR_MAX_LIVE_SESSIONS"] = str(sessions_max_live())
+    os.environ["AWB_CC_MGR_SESSION_IDLE_MS"] = str(sessions_idle_ms())
+    os.environ["CC_MGR_SESSION_IDLE_MS"] = str(sessions_idle_ms())
+    os.environ["AWB_CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(sessions_reap_interval_ms())
+    os.environ["CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(sessions_reap_interval_ms())
+    # 节点自己的回收扫描读这三个引擎中立值。
+    os.environ["AWB_SESSION_MAX_LIVE"] = str(sessions_max_live())
+    os.environ["AWB_SESSION_IDLE_MS"] = str(sessions_idle_ms())
+    os.environ["AWB_SESSION_REAP_INTERVAL_MS"] = str(sessions_reap_interval_ms())
     os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
     os.environ["AWB_UPLOAD_SSH_ENABLED"] = "true" if ssh_upload_enabled() else "false"
     os.environ["AWB_WORKSPACE_QUOTA_ENABLED"] = "true" if workspace_quota_enabled() else "false"

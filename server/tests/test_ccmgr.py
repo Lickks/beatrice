@@ -190,6 +190,9 @@ def test_daemon_env_drops_server_secrets() -> None:
             for name in (
                 "AWB_MYSQL_PASSWORD",
                 "AWB_ADMIN_TOKEN",
+                "AWB_SESSION_IDLE_MS",
+                "AWB_SESSION_MAX_LIVE",
+                "AWB_SESSION_REAP_INTERVAL_MS",
                 "AWB_CC_MGR_SESSION_IDLE_MS",
                 "AWB_CC_MGR_MAX_LIVE_SESSIONS",
                 "CC_MGR_MAX_LIVE_SESSIONS",
@@ -197,7 +200,11 @@ def test_daemon_env_drops_server_secrets() -> None:
         }
         os.environ["AWB_MYSQL_PASSWORD"] = "super-secret-db-pass"
         os.environ["AWB_ADMIN_TOKEN"] = "admin-token-secret"
-        os.environ["AWB_CC_MGR_SESSION_IDLE_MS"] = "12345"
+        # 会话策略的 env 是引擎中立名（AWB_SESSION_*）；旧 ccmgr 名只做读取兜底。
+        os.environ["AWB_SESSION_IDLE_MS"] = "12345"
+        os.environ.pop("AWB_CC_MGR_SESSION_IDLE_MS", None)
+        os.environ.pop("AWB_SESSION_MAX_LIVE", None)
+        os.environ.pop("AWB_SESSION_REAP_INTERVAL_MS", None)
         os.environ.pop("AWB_CC_MGR_MAX_LIVE_SESSIONS", None)
         os.environ.pop("CC_MGR_MAX_LIVE_SESSIONS", None)
         try:

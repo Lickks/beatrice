@@ -169,7 +169,7 @@ def test_legacy_group_wire_shape_is_normalized_on_write() -> None:
         current = service.runtime_config()
         current["settings"]["model_groups"] = {"g1": ["gw-opus"]}
         store.set_platform_setting("runtime.config", current, updated_by="bootstrap")
-        service.update_runtime_settings({"ccmgr_max_live_sessions": 7})
+        service.update_runtime_settings({"sessions_max_live": 7})
 
     settings_out = store.get_platform_setting("runtime.config")["settings"]
     assert settings_out["model_groups"] == {

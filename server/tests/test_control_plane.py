@@ -239,8 +239,8 @@ class ControlPlaneServiceTests(unittest.TestCase):
 class NodeAgentConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_config_apply_failure_is_reported_on_next_heartbeat(self) -> None:
         responses = [
-            {"runtime_config": {"revision": 4, "settings": {"ccmgr_max_live_sessions": 3}}},
-            {"runtime_config": {"revision": 4, "settings": {"ccmgr_max_live_sessions": 3}}},
+            {"runtime_config": {"revision": 4, "settings": {"sessions_max_live": 3}}},
+            {"runtime_config": {"revision": 4, "settings": {"sessions_max_live": 3}}},
         ]
         sent: list[dict] = []
 
@@ -777,8 +777,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                         "display_name": "Model A", "context_window": 200000,
                         "efforts": ["low", "high"], "default_effort": "high",
                     }},
-                    "ccmgr_max_live_sessions": 8,
-                    "ccmgr_session_idle_ms": 120000, "ccmgr_idle_reap_interval_ms": 10000,
+                    "sessions_max_live": 8,
+                    "sessions_idle_ms": 120000, "sessions_reap_interval_ms": 10000,
                     "upload_max_bytes": 10485760,
                     "workspace_quota_enabled": True, "workspace_quota_bytes": 1073741824,
                     "gitlab_base_url": "https://gitlab.example", "gitlab_project_path": "group/project",
@@ -921,9 +921,9 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                         "subscription_default_model": "claude-sonnet-4-5",
                         "model_overrides": {},
                         "permission_mode": "ask",
-                        "ccmgr_max_live_sessions": 5,
-                        "ccmgr_session_idle_ms": 1_800_000,
-                        "ccmgr_idle_reap_interval_ms": 60_000,
+                        "sessions_max_live": 5,
+                        "sessions_idle_ms": 1_800_000,
+                        "sessions_reap_interval_ms": 60_000,
                         "rate_limit_enabled": True,
                         "rate_limit_max": 50,
                         "rate_limit_window_sec": 30,

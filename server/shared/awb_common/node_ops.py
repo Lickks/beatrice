@@ -127,8 +127,11 @@ class NodeOperations:
         # 没挂组的账号落到哪个分组；空 = 不兜底 = 全放行。
         "default_model_group_id",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
-        "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
-        "ccmgr_idle_reap_interval_ms", "upload_max_bytes",
+        # 会话策略:引擎中立的一份,Claude 与 Codex 共享(配置 N = 两引擎合计 N)。
+        # 由节点统一裁决;旧键 ccmgr_* 仍在 RUNTIME_CONFIG_KEYS 里被接受一段时间
+        # (旧控制面推的老 wire),但 apply_patch 只认新键。
+        "sessions_max_live", "sessions_idle_ms", "sessions_reap_interval_ms",
+        "upload_max_bytes",
         # ssh:// 项目的文件树能不能往远端机器写文件；默认关。
         "upload_ssh_enabled",
         "workspace_quota_enabled",
@@ -142,6 +145,19 @@ class NodeOperations:
         # runtime_config_apply 里被 pop 出来交给 engine_auth_set(engine=codex)。
         "codex_auth_mode",
         "public_base_url",
+        # 退役的会话策略键名(改名前的 ccmgr.*)。滚动升级期旧控制面仍会推它们,
+        # 收下后在 runtime_config_apply 里翻译成新的 sessions_* 再落库,避免直接
+        # 当未知字段丢弃。新控制面不再发这些键。
+        "ccmgr_max_live_sessions",
+        "ccmgr_session_idle_ms",
+        "ccmgr_idle_reap_interval_ms",
+    }
+
+    #: 旧会话策略键 → 新的引擎中立键。滚动升级期翻译用。
+    _LEGACY_SESSION_KEYS = {
+        "ccmgr_max_live_sessions": "sessions_max_live",
+        "ccmgr_session_idle_ms": "sessions_idle_ms",
+        "ccmgr_idle_reap_interval_ms": "sessions_reap_interval_ms",
     }
 
     @classmethod
@@ -322,44 +338,96 @@ class NodeOperations:
         session = next((row for row in self.store.list_sessions_all() if str(row.get("id")) == session_id), None)
         if session is None:
             raise NodeOpsError("session not found", "not_found")
+        operator_id = str(session.get("operator_id") or "")
+        engine = str(session.get("engine") or "claude")
+        # resume_id 按引擎存：Claude 是 SDK session uuid，Codex 是 app-server threadId。
+        resume_id = str(session.get("resume_id") or "").strip()
         killed = sum(
             1 for process in self.procs.list_alive()
             if str(process.get("session_id")) == session_id and self.procs.kill_turn(str(process["turn_id"]))
         )
         notified = 0
-        for daemon in self.ccmgr.status().get("daemons", []):
-            if daemon.get("alive"):
-                try:
-                    self.ccmgr.request(str(daemon.get("operator") or ""), "session/kill", {"sessionId": session_id})
-                    notified += 1
-                except Exception:
-                    pass
-        # codex 侧没有等价的「按会话中断」通道，如实报告而不是静默算 0：
-        # cc-mgr 的 session/kill 是它自家 NDJSON 协议的一个方法，CodexHost 只有
-        # 进程级的 stop_daemon；codex 的中断是 app-server 协议里的 turn/interrupt，
-        # 既要 threadId（node_ops 这层拿不到，会话行里只有 session_id），又要一次
-        # WS 往返。而 stop_daemon 会连带停掉该 operator 的**所有** codex 会话，
-        # 比不停更糟。所以这里只统计「有几个活着的 codex daemon 没被通知到」，
-        # 让调用方看得见这条链路的缺口。
-        codex_not_notified = sum(
-            1 for daemon in self.codex.status().get("daemons", []) if daemon.get("alive")
-        )
-        if codex_not_notified:
-            log.warning(
-                "session_stop: %d 个 codex daemon 未被通知（turn/interrupt 通道未接），"
-                "session_id=%s；进程已杀、会话已标记 interrupted，但 codex daemon 内的"
-                "该轮可能仍在跑",
-                codex_not_notified,
-                session_id,
-            )
-        self.store.update_session(session_id, status="interrupted", operator_id=str(session.get("operator_id") or "") or None)
+        codex_daemons_not_notified = 0
+        if engine == "codex":
+            # Codex 的中断是 app-server 协议里的 turn/interrupt（要 threadId + 一次 WS
+            # 往返），不是进程级的 stop_daemon —— 后者会连带停掉该 operator 的**所有**
+            # codex 会话，比不停更糟。拿得到 threadId（存在 resume_id）就精确停这一个：
+            # 先 turn/interrupt 中断在跑的那轮，再 thread/archive 释放内存。archive
+            # 之后同一线程下次发送会先 unarchive 再 resume（桌面侧已容忍），所以停掉
+            # 不等于删历史。
+            codex_notified = self._codex_stop_session(operator_id, resume_id)
+            if codex_notified:
+                notified += 1
+            else:
+                codex_daemons_not_notified = sum(
+                    1 for daemon in self.codex.status().get("daemons", []) if daemon.get("alive")
+                )
+                if codex_daemons_not_notified:
+                    log.warning(
+                        "session_stop: codex daemon 未能按会话停止（threadId 缺失或终止失败），"
+                        "session_id=%s；进程已杀、会话已标记 interrupted，但 daemon 内的该轮可能仍在跑",
+                        session_id,
+                    )
+        else:
+            for daemon in self.ccmgr.status().get("daemons", []):
+                if daemon.get("alive"):
+                    try:
+                        self.ccmgr.request(str(daemon.get("operator") or ""), "session/kill", {"sessionId": session_id})
+                        notified += 1
+                    except Exception:
+                        pass
+        self.store.update_session(session_id, status="interrupted", operator_id=operator_id or None)
         return {
             "ok": True,
             "session_id": session_id,
+            "engine": engine,
             "killed_processes": killed,
             "notified_daemons": notified,
-            "codex_daemons_not_notified": codex_not_notified,
+            "codex_daemons_not_notified": codex_daemons_not_notified,
         }
+
+    def _codex_stop_session(self, operator_id: str, thread_id: str) -> bool:
+        """停一个 Codex 会话：先 turn/interrupt 在跑轮次，再 thread/archive 释放内存。
+
+        返回是否确实作用到了 daemon 上的这个 thread。threadId 缺失（老行没写 resume_id）
+        或任一 RPC 失败都返回 False，让调用方如实报告缺口而不是假装成功。
+        """
+        if not operator_id or not thread_id:
+            return False
+        # 取当前在跑的 turnId：turn/interrupt 需要它。thread/read 带 includeTurns
+        # 时 turns 只含最近若干轮，挑那一轮 status=inProgress 的即可（已实测）。
+        active_turn_id = ""
+        try:
+            state = self.codex.request(
+                operator_id,
+                "thread/read",
+                {"threadId": thread_id, "includeTurns": True},
+                timeout=3.0,
+            )
+            thread = (state or {}).get("thread") if isinstance(state, dict) else None
+            turns = thread.get("turns") if isinstance(thread, dict) else None
+            for turn in turns or []:
+                if isinstance(turn, dict) and turn.get("status") == "inProgress":
+                    active_turn_id = str(turn.get("id") or "")
+                    break
+        except Exception:  # noqa: BLE001 — 读不到就退化为 archive 尽力而为
+            active_turn_id = ""
+        if active_turn_id:
+            try:
+                self.codex.request(
+                    operator_id,
+                    "turn/interrupt",
+                    {"threadId": thread_id, "turnId": active_turn_id},
+                    timeout=3.0,
+                )
+            except Exception:  # noqa: BLE001 — interrupt 失败仍继续尝试 archive
+                log.warning("session_stop: codex turn/interrupt failed", exc_info=True)
+        try:
+            self.codex.request(operator_id, "thread/archive", {"threadId": thread_id}, timeout=5.0)
+            return True
+        except Exception:  # noqa: BLE001
+            log.warning("session_stop: codex thread/archive failed", exc_info=True)
+            return False
 
     def orphan_reap(self, params: dict[str, Any]) -> dict[str, Any]:
         max_age = params.get("max_age_sec")
@@ -469,6 +537,11 @@ class NodeOperations:
         # Codex 的认证模式是独立一维：Claude 走订阅、Codex 走网关要能同时成立。
         # `auth_mode` 仍是 Claude 那一份（老 wire 只有它，旧节点照旧只改 Claude）。
         codex_auth_mode = values.pop("codex_auth_mode", None)
+        # 旧控制面的会话策略键名 → 引擎中立新键。新键优先(同一次 patch 里两者都在
+        # 时以新键为准)。
+        for legacy, current in self._LEGACY_SESSION_KEYS.items():
+            if legacy in values:
+                values.setdefault(current, values.pop(legacy))
         tombstones: list[str] = []
         if values.get("gateway_base_url") is None:
             values.pop("gateway_base_url", None)

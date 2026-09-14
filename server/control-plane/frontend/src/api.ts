@@ -459,10 +459,13 @@ export type ControlSettings = {
   };
   //: 辅助模型标记按引擎各一个：{claude: model_id | null, codex: model_id | null}。
   oneshot?: Partial<Record<ModelEngine, string | null>>;
-  ccmgr?: {
-    max_live_sessions?: number;
-    session_idle_ms?: number;
-    idle_reap_interval_ms?: number;
+  //: 会话策略是引擎中立的一份：Claude 与 Codex 共享（max_live = 两引擎合计上限）。
+  //: 用 session_policy 而非 sessions，避免与下面的控制连接 TTL 块（sessions）撞名。
+  session_policy?: {
+    max_live?: number;
+    idle_ms?: number;
+    reap_interval_ms?: number;
+    scope?: string;
   };
   upload?: { max_bytes?: number; ssh_enabled?: boolean };
   workspace?: {
@@ -524,9 +527,9 @@ export type ControlSettingsPatch = {
   gateway_base_url?: string;
   gateway_api_key?: string;
   clear_gateway_api_key?: boolean;
-  ccmgr_max_live_sessions?: number;
-  ccmgr_session_idle_ms?: number;
-  ccmgr_idle_reap_interval_ms?: number;
+  sessions_max_live?: number;
+  sessions_idle_ms?: number;
+  sessions_reap_interval_ms?: number;
   upload_max_bytes?: number;
   upload_ssh_enabled?: boolean;
   workspace_quota_enabled?: boolean;
