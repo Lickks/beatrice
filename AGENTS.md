@@ -48,6 +48,7 @@
 | 本地 lab 起停 / Server / 服务端测试 | [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)（本机只跑桌面客户端） |
 | 桌面客户端起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
 | 判断一次改动该跑哪几层、每层判据 | [`docs/guides/测试规范.md`](docs/guides/测试规范.md)，**任何改动动手前先按它选层** |
+| 找不到测试账号 / 要登 lab 走查 | [`docs/guides/测试环境数据.md`](docs/guides/测试环境数据.md)，**别去管理端重置密码** |
 | 频道、数字员工（多人多 agent 协作） | [`CONTEXT.md`](CONTEXT.md)，**行为以 `.buzz-upstream/` 的 Buzz 为准**，偏离要记 ADR。回答任何这类设计问题前，先起 Explore 子 agent 去 `.buzz-upstream/` 查证，要**文件路径 + 行号 + 关键代码**，不接受泛泛描述；能照抄 Buzz 的直接照抄，只有我们和 Buzz 不一样的地方才值得拿去问用户 |
 
 ## 两条发版硬约束
