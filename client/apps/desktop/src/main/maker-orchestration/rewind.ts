@@ -616,11 +616,12 @@ function toPlannerSavepoint(snapshot: SnapshotEntry): CodexRewindSavepoint {
 async function loadCodexFileRewindRepoContext(makerSession: { workDir: string; remoteHostId?: string | null }, sessionId: string) {
   // AWB Codex 的文件回退链在节点侧(见 awb_node/git/savepoints.py):工作区不是本机
   // 路径, 本地 git 探针在这里必然落空, 所以改读节点的 savepoint RPC, 而不是把整类
-  // 会话判成 remote-session 降级为只管对话。
-  if (isAwbBackedSession(makerSession.workDir, makerSession.remoteHostId)) {
+  // 会话判成 remote-session 降级为只管对话。SSH scratch 项目走下面那条 remote 分支。
+  if (isAwbRewindPlan(makerSession)) {
     return loadAwbCodexFileRewindRepoContext(makerSession.workDir, sessionId);
   }
-  // 本机原生 SSH(裸路径 + host)、device-link 仍是远端会话: 文件回退不在本机磁盘上。
+  // SSH scratch 项目、device-link、本机原生 SSH(裸路径 + host)仍是远端会话:文件
+  // 回退不在本机磁盘上。
   if (makerSession.remoteHostId) return { kind: 'remote-session' as const };
   const cwd = await detectCwd(makerSession.workDir);
   if (!cwd.gitInstalled || !cwd.isGitRepo || !cwd.repoRoot || cwd.isInsideWorktree) return { kind: 'non-git-workdir' as const };

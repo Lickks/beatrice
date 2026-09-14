@@ -910,6 +910,53 @@ describe('Maker session capabilities', () => {
     });
     expect(agent.capabilities.rewind).toEqual({ supported: true });
   });
+
+  it('keeps rewind for an AWB-backed (awb://) Codex session', async () => {
+    // AWB 上 Codex 的 rewind 已落地, 不能被上面那条「远端 Codex 一律 platform-limited」
+    // 的兜底顺手关掉 —— 两者同为 remoteHostId 非空, 只有 host id 区分。
+    const agent = createAgent(async () => createHandle({ id: 'awb-thread' }), 'codex');
+    agent.capabilities.rewind = { supported: true };
+    const maker = new Maker({
+      agents: { codex: agent },
+      storage: createStorage(),
+      logger: createLogger(),
+    });
+
+    const session = await maker.createSession({
+      id: 'awb-session',
+      agentKind: 'codex',
+      workingDir: 'awb://default',
+      model: 'gpt-5.4',
+      remoteHostId: 'awb',
+    });
+
+    expect(session.capabilities.rewind).toEqual({ supported: true });
+  });
+
+  it('keeps platform-limited for an SSH-project Codex session', async () => {
+    // SSH scratch 项目与 Claude 的 rewind gate 一致保持关闭:它的 remoteHostId 是真实
+    // ssh host id,不是 AWB 的 'awb',所以不能被上一条放行带走。
+    const agent = createAgent(async () => createHandle({ id: 'ssh-thread' }), 'codex');
+    agent.capabilities.rewind = { supported: true };
+    const maker = new Maker({
+      agents: { codex: agent },
+      storage: createStorage(),
+      logger: createLogger(),
+    });
+
+    const session = await maker.createSession({
+      id: 'ssh-session',
+      agentKind: 'codex',
+      workingDir: 'ssh://web-1/srv/app',
+      model: 'gpt-5.4',
+      remoteHostId: 'web-1',
+    });
+
+    expect(session.capabilities.rewind).toMatchObject({
+      supported: false,
+      reason: 'platform-limited',
+    });
+  });
 });
 
 describe('Maker Pi runtime skill status', () => {

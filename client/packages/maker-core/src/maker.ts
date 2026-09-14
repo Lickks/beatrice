@@ -42,6 +42,7 @@ import type {
   OneShotOptions,
   RefreshLocalModelsOptions,
 } from './agents/base-agent.js';
+import { AWB_REMOTE_HOST_ID } from './agents/base-agent.js';
 import type { MemoryStatus, MemorySetResult, MemoryResetResult } from './types/memory.js';
 import type { ConsumeAccountRateLimitResetCreditParams } from './types/account-rate-limits.js';
 import type { SessionStorage, SessionMeta } from './interfaces/session-storage.js';
@@ -141,6 +142,11 @@ function capabilitiesForSession(
   remoteHostId?: string | null,
 ): Capabilities {
   if (agentKind !== 'codex' || !remoteHostId) return base;
+  // AWB Codex 的 rewind 已落地:对话走 app-server thread/rollback 透传,文件走节点侧
+  // savepoint RPC(见 awb_node/git/savepoints.py)。剩下的远端 Codex(SSH scratch 项目、
+  // device-link)仍然没有可达的文件回退,继续保持 platform-limited。
+  // 只认 AWB 的 host id:SSH 项目的 remoteHostId 是真实 ssh host id,不会命中。
+  if (remoteHostId.trim() === AWB_REMOTE_HOST_ID) return base;
   return {
     ...base,
     rewind: {

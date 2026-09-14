@@ -66,7 +66,10 @@ const getSessionMock = vi.fn(() => fakeSession);
 const getSessionMetaMock = vi.fn(async () =>
   fakeSession ? { sdkSessionId: fakeSession.sdkSessionId } : null,
 );
-function useFakeSession(agentKind: 'claude-code' | 'codex') {
+function useFakeSession(
+  agentKind: 'claude-code' | 'codex',
+  over: Partial<FakeSession> = {},
+) {
   fakeSession = {
     agentKind,
     sdkSessionId: agentKind === 'codex' ? 'codex-thread-old' : 'sdk-uuid-old',
@@ -75,8 +78,14 @@ function useFakeSession(agentKind: 'claude-code' | 'codex') {
     isTurnRunning: isTurnRunningMock,
     previewRewindFiles: previewRewindFilesMock,
     commitRewindFiles: commitRewindFilesMock,
+    ...over,
   };
   getSessionMock.mockImplementation(() => fakeSession);
+}
+
+/** An AWB-backed Codex session: workspace is an `awb://` workdir on the node. */
+function useAwbCodexSession(over: Partial<FakeSession> = {}) {
+  useFakeSession('codex', { workDir: 'awb://default', remoteHostId: 'awb', ...over });
 }
 
 vi.mock('../maker-host/index.js', () => ({
@@ -120,6 +129,26 @@ vi.mock('../git-snapshot/gitSnapshotService', () => ({
 }));
 
 vi.mock('../worktree/gitExec', () => ({ gitExec: gitExecMock }));
+
+// AWB node savepoint RPCs. The AWB Codex path must reach these instead of doing
+// any local git work, so these mocks are the remote boundary under test.
+const awbListSavepointsMock = vi.fn();
+const awbListSavepointChangedPathsMock = vi.fn();
+const awbSavepointCaptureMock = vi.fn();
+const awbSavepointMarkerMock = vi.fn();
+const awbRestoreSavepointPathsMock = vi.fn();
+vi.mock('../awb/savepoints.js', async () => {
+  const actual =
+    await vi.importActual<typeof import('../awb/savepoints.js')>('../awb/savepoints.js');
+  return {
+    ...actual,
+    awbListSavepoints: (...args: unknown[]) => awbListSavepointsMock(...args),
+    awbListSavepointChangedPaths: (...args: unknown[]) => awbListSavepointChangedPathsMock(...args),
+    awbSavepointCapture: (...args: unknown[]) => awbSavepointCaptureMock(...args),
+    awbSavepointMarker: (...args: unknown[]) => awbSavepointMarkerMock(...args),
+    awbRestoreSavepointPaths: (...args: unknown[]) => awbRestoreSavepointPathsMock(...args),
+  };
+});
 
 const setLastAssistantTranscriptUuidMock = vi.fn();
 vi.mock('../messagePersistBroadcaster.js', () => ({
@@ -200,6 +229,16 @@ beforeEach(async () => {
   );
   detectCwdMock.mockReset();
   detectCwdMock.mockResolvedValue({ gitInstalled: true, isGitRepo: false, isInsideWorktree: false });
+  awbListSavepointsMock.mockReset();
+  awbListSavepointsMock.mockResolvedValue([]);
+  awbListSavepointChangedPathsMock.mockReset();
+  awbListSavepointChangedPathsMock.mockResolvedValue([]);
+  awbSavepointCaptureMock.mockReset();
+  awbSavepointCaptureMock.mockResolvedValue({ commit: 'pre', tree: 't', skipped: false });
+  awbSavepointMarkerMock.mockReset();
+  awbSavepointMarkerMock.mockResolvedValue('marker');
+  awbRestoreSavepointPathsMock.mockReset();
+  awbRestoreSavepointPathsMock.mockResolvedValue({ restored: [], deleted: [] });
   getHeadMock.mockReset();
   getHeadMock.mockResolvedValue('head');
   getCurrentBranchMock.mockReset();
@@ -1238,5 +1277,124 @@ describe('commitRewindAtMessage', () => {
 
     expect(commitRewindFilesMock).not.toHaveBeenCalled();
     expect(txCalls).toHaveLength(0);
+  });
+
+  // ── AWB Codex: chain lives on the node, not on local disk ────────────────
+
+  it('AWB Codex: reads the savepoint chain from the node, not local git', async () => {
+    useAwbCodexSession();
+    awbListSavepointsMock.mockResolvedValueOnce([
+      {
+        commit: 'sc1',
+        kind: 'after-edit',
+        label: '本轮修改',
+        parentCount: 1,
+        anchor: 'client-id',
+        baselineCommit: 'base1',
+      },
+    ]);
+    awbListSavepointChangedPathsMock.mockResolvedValueOnce(['src/a.ts']);
+    selectQueue.push([makeUserMessageRow({ agentMeta: null })], [], [makeUserMessageRow({ clientId: 'client-id', createdAt: 3000 })]);
+
+    await expect(previewRewindAtMessage('sess-1', 'client-id')).resolves.toEqual({
+      canRewind: true,
+      filesChanged: ['src/a.ts'],
+      insertions: 0,
+      deletions: 0,
+    });
+    expect(awbListSavepointsMock).toHaveBeenCalledWith('awb://default', 'sess-1');
+    // The local git probe must not run for an AWB workdir.
+    expect(detectCwdMock).not.toHaveBeenCalled();
+    expect(gitExecMock).not.toHaveBeenCalled();
+  });
+
+  it('AWB Codex commit: pre-rollback snapshot → node restore → thread rollback', async () => {
+    useAwbCodexSession();
+    awbListSavepointsMock.mockResolvedValueOnce([
+      {
+        commit: 'sc1',
+        kind: 'after-edit',
+        label: '本轮修改',
+        parentCount: 1,
+        anchor: 'client-id',
+        baselineCommit: 'base1',
+      },
+    ]);
+    awbSavepointCaptureMock.mockResolvedValueOnce({ commit: 'pre1', tree: 't', skipped: false });
+    awbRestoreSavepointPathsMock.mockResolvedValueOnce({ restored: ['a.ts'], deleted: [] });
+    awbSavepointMarkerMock.mockResolvedValueOnce('rollback1');
+    selectQueue.push(
+      [makeUserMessageRow({ agentMeta: null })],
+      [],
+      [makeUserMessageRow({ clientId: 'client-id', createdAt: 3000 })],
+      [makeSessionRow({ agentKind: 'codex' })],
+    );
+
+    await commitRewindAtMessage('sess-1', 'client-id');
+
+    // Pre-rollback snapshot is taken before any file moves, from the node.
+    expect(awbSavepointCaptureMock).toHaveBeenCalledWith(
+      'awb://default',
+      expect.objectContaining({ sessionId: 'sess-1', kind: 'pre-rollback' }),
+    );
+    expect(awbRestoreSavepointPathsMock).toHaveBeenCalledWith(
+      'awb://default',
+      expect.objectContaining({ sessionId: 'sess-1', targetCommit: 'base1' }),
+    );
+    // Conversation rollback still goes through the Codex thread rollback.
+    expect(commitRewindFilesMock).toHaveBeenCalledWith('', '', { tailTurnsToDrop: 1 });
+    // The local restore executor must not run for an AWB session.
+    expect(executeCodexFileRestorePlanWithThreadRollbackMock).not.toHaveBeenCalled();
+  });
+
+  it('AWB Codex commit: compensates files when the thread rollback fails', async () => {
+    useAwbCodexSession();
+    awbListSavepointsMock.mockResolvedValueOnce([
+      {
+        commit: 'sc1',
+        kind: 'after-edit',
+        label: '本轮修改',
+        parentCount: 1,
+        anchor: 'client-id',
+        baselineCommit: 'base1',
+      },
+    ]);
+    awbSavepointCaptureMock.mockResolvedValueOnce({ commit: 'pre1', tree: 't', skipped: false });
+    awbRestoreSavepointPathsMock
+      .mockResolvedValueOnce({ restored: ['a.ts'], deleted: [] }) // the restore
+      .mockResolvedValueOnce({ restored: ['a.ts'], deleted: [] }); // the compensation
+    commitRewindFilesMock.mockRejectedValueOnce(new Error('thread rollback failed'));
+    selectQueue.push(
+      [makeUserMessageRow({ agentMeta: null })],
+      [],
+      [makeUserMessageRow({ clientId: 'client-id', createdAt: 3000 })],
+      [makeSessionRow({ agentKind: 'codex' })],
+    );
+
+    await expect(commitRewindAtMessage('sess-1', 'client-id')).rejects.toThrow('thread rollback failed');
+
+    // Files moved, so the failure must put them back from the pre-rollback snapshot.
+    expect(awbRestoreSavepointPathsMock).toHaveBeenCalledTimes(2);
+    // First call is the rewind itself (to the turn baseline), second is the
+    // compensation back to the pre-rollback snapshot taken before the restore.
+    expect(awbRestoreSavepointPathsMock.mock.calls[0][1]).toMatchObject({ targetCommit: 'base1' });
+    expect(awbRestoreSavepointPathsMock.mock.calls[1][1]).toMatchObject({ targetCommit: 'pre1' });
+    expect(txCalls).toHaveLength(0);
+  });
+
+  it('AWB Codex: an SSH project keeps the conversation-only path', async () => {
+    // SSH scratch projects are off by design (same gate as Claude rewind), so the
+    // plan must be conversation-only and no node savepoint may be touched.
+    useFakeSession('codex', { workDir: 'ssh://web-1/srv/app', remoteHostId: 'web-1' });
+    selectQueue.push([makeUserMessageRow({ agentMeta: null })], [], [makeUserMessageRow({ clientId: 'client-id', createdAt: 3000 })]);
+
+    await expect(previewRewindAtMessage('sess-1', 'client-id')).resolves.toEqual({
+      canRewind: true,
+      filesChanged: [],
+      insertions: 0,
+      deletions: 0,
+    });
+    expect(awbListSavepointsMock).not.toHaveBeenCalled();
+    expect(awbListSavepointChangedPathsMock).not.toHaveBeenCalled();
   });
 });
