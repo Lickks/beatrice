@@ -37,17 +37,19 @@ import { fallbackModelChoice, isModelChoiceStale } from './reconcileModelChoice.
 
 const log = createLogger('awb:model-choice-reconcile');
 
-/** 降级事件,推给 renderer 在对应设置页 / 任务页显示提示。 */
+/** 降级事件,推给 renderer 在对应设置页 / 任务页 / 会话里显示提示。 */
 export interface ModelChoiceDowngradedEvent {
   engine: AgentKind;
   /** 哪处的选择被降级。 */
-  scope: 'subagent' | 'schedule';
+  scope: 'subagent' | 'schedule' | 'session';
   /** 原模型(已离开目录)。 */
   from: string;
   /** 降级后的模型;null = 清为「不指定」(子agent 跟随父会话)。 */
   to: string | null;
   /** scope='schedule' 时的任务 id。 */
   scheduleId?: string;
+  /** scope='session' 时的会话 id。 */
+  sessionId?: string;
 }
 
 /**
@@ -157,4 +159,37 @@ function publishDowngrade(event: ModelChoiceDowngradedEvent): void {
       });
     }
   }
+}
+
+/**
+ * 会话模型被降级的去重表。`reconcileAwbSessionModel` 每次建 createOpts 都会跑
+ * (send 懒建 / Orca 唤醒 / scheduler / IM 接管…),而回写 sessions 表是 fire-and-forget ——
+ * 库慢一拍时同一个 `from → to` 会被对账多次。同一会话的同一对 `from → to` 只提示一次,
+ * 否则用户每发一条消息就吃一个 toast。
+ */
+const announcedSessionDowngrades = new Set<string>();
+
+/**
+ * 会话模型不在目录里、已就地降级时推一条提示(让用户知道 chip 上的模型为什么变了)。
+ *
+ * 与子agent / 定时任务不同,**会话这条只提示、不在这里落盘** —— 落盘与回写由
+ * `reconcileAwbSessionModel` 自己做(它才知道新版 model 与是哪个 row)。这里只负责
+ * 「只推一次」。
+ */
+export function publishSessionModelDowngraded(input: {
+  engine: AgentKind;
+  sessionId: string;
+  from: string;
+  to: string;
+}): void {
+  const key = `${input.engine}:${input.sessionId}:${input.from}->${input.to}`;
+  if (announcedSessionDowngrades.has(key)) return;
+  announcedSessionDowngrades.add(key);
+  publishDowngrade({
+    engine: input.engine,
+    scope: 'session',
+    from: input.from,
+    to: input.to,
+    sessionId: input.sessionId,
+  });
 }

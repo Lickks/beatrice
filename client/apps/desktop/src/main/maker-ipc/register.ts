@@ -641,6 +641,7 @@ import {
 } from '../../shared/modelUnavailableError.js';
 import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
 import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
+import { publishSessionModelDowngraded } from '../awb/applyModelChoiceReconcile.js';
 import { QueuedAttachmentOwnershipRegistry } from './queuedAttachmentOwnership.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from '../agent-island/displayConfig.js';
 import {
@@ -6854,6 +6855,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
    * 库慢一拍不影响这一轮;写失败只是下次再对一次账。
    */
   function reconcileAwbSessionModel(o: CreateOpts): CreateOpts {
+    const staleModel = o.model;
     const nextModel = reconcileSessionModel({
       model: o.model,
       // 按这次建 opts 的 agentKind 取快照 —— 裸的全局键会让 codex 与 claude-code
@@ -6870,7 +6872,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // id 可选(maker 自己生成时没有本端 row 可写)。派发用的值无论如何都要换掉,
     // 回写只在确实有 row 时做。
     const sessionId = o.id;
-    if (sessionId) {
+    if (sessionId && staleModel) {
+      // 静默换模型会让用户莫名其妙(发送用的不再是 chip 上那个):推一条降级提示,
+      // 带上原值与新值。只推一次由 publishSessionModelDowngraded 内部去重兜住 ——
+      // 本函数每次建 createOpts 都跑,而下面那条回写是 fire-and-forget。
+      publishSessionModelDowngraded({
+        engine: o.agentKind,
+        sessionId,
+        from: staleModel,
+        to: nextModel,
+      });
       void getDbClient()
         .drizzle.update(sessions)
         .set({ model: nextModel })

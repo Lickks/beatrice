@@ -14,10 +14,11 @@ import { toast } from './toast';
 
 interface ModelChoiceDowngradedPayload {
   engine: 'claude-code' | 'codex' | 'pi';
-  scope: 'subagent' | 'schedule';
+  scope: 'subagent' | 'schedule' | 'session';
   from: string;
   to: string | null;
   scheduleId?: string;
+  sessionId?: string;
 }
 
 function isDowngradePayload(value: unknown): value is ModelChoiceDowngradedPayload {
@@ -25,7 +26,9 @@ function isDowngradePayload(value: unknown): value is ModelChoiceDowngradedPaylo
   const payload = value as Partial<ModelChoiceDowngradedPayload>;
   return (
     (payload.engine === 'claude-code' || payload.engine === 'codex' || payload.engine === 'pi') &&
-    (payload.scope === 'subagent' || payload.scope === 'schedule') &&
+    (payload.scope === 'subagent' ||
+      payload.scope === 'schedule' ||
+      payload.scope === 'session') &&
     typeof payload.from === 'string'
   );
 }

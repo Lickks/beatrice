@@ -4936,10 +4936,11 @@ interface ElectronAPI {
     onModelChoiceDowngraded: (
       cb: (event: {
         engine: 'claude-code' | 'codex' | 'pi';
-        scope: 'subagent' | 'schedule';
+        scope: 'subagent' | 'schedule' | 'session';
         from: string;
         to: string | null;
         scheduleId?: string;
+        sessionId?: string;
       }) => void,
     ) => () => void;
     /** 会话后台活动只读快照(turn 已结束但 CC 子进程仍在调模型)。 */

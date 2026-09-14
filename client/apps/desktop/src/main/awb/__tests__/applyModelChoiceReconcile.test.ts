@@ -45,12 +45,21 @@ const broadcasts: Array<{ channel: string; payload: unknown }> = [];
 vi.mock('electron', () => ({
   BrowserWindow: {
     getAllWindows: () => [
-      { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (channel: string, payload: unknown) => broadcasts.push({ channel, payload }) } },
+      {
+        isDestroyed: () => false,
+        webContents: {
+          isDestroyed: () => false,
+          send: (channel: string, payload: unknown) => broadcasts.push({ channel, payload }),
+        },
+      },
     ],
   },
 }));
 
-import { applyModelChoiceReconcile } from '../applyModelChoiceReconcile.js';
+import {
+  applyModelChoiceReconcile,
+  publishSessionModelDowngraded,
+} from '../applyModelChoiceReconcile.js';
 import { recordAwbModelCatalog, resetAwbModelCatalogSnapshot } from '../modelCatalogSnapshot.js';
 
 const CATALOG = { models: [{ id: 'grok-4.6' }, { id: 'gpt-5.5' }] };
@@ -129,5 +138,54 @@ describe('applyModelChoiceReconcile', () => {
 
   it('ignores pi (server catalog does not drive it)', async () => {
     expect(await applyModelChoiceReconcile('pi')).toBe(0);
+  });
+});
+
+describe('publishSessionModelDowngraded', () => {
+  it('notifies once per session + from→to pair', () => {
+    publishSessionModelDowngraded({
+      engine: 'claude-code',
+      sessionId: 'sess-1',
+      from: 'grok-4.6',
+      to: 'deepseek-v4.1-flash',
+    });
+    expect(broadcasts).toHaveLength(1);
+    expect(broadcasts[0]?.payload).toMatchObject({
+      engine: 'claude-code',
+      scope: 'session',
+      from: 'grok-4.6',
+      to: 'deepseek-v4.1-flash',
+      sessionId: 'sess-1',
+    });
+  });
+
+  it('does not re-notify the same downgrade', () => {
+    // 建 createOpts 每次都会跑对账,而回写 sessions 是 fire-and-forget ——
+    // 库慢一拍时同一个 from→to 会来好几次,不能每来一次弹一个 toast。
+    const event = {
+      engine: 'claude-code' as const,
+      sessionId: 'sess-dedupe',
+      from: 'grok-4.6',
+      to: 'deepseek-v4.1-flash',
+    };
+    publishSessionModelDowngraded(event);
+    publishSessionModelDowngraded(event);
+    expect(broadcasts).toHaveLength(1);
+  });
+
+  it('treats a different session as a different downgrade', () => {
+    publishSessionModelDowngraded({
+      engine: 'claude-code',
+      sessionId: 'sess-a',
+      from: 'grok-4.6',
+      to: 'deepseek-v4.1-flash',
+    });
+    publishSessionModelDowngraded({
+      engine: 'claude-code',
+      sessionId: 'sess-b',
+      from: 'grok-4.6',
+      to: 'deepseek-v4.1-flash',
+    });
+    expect(broadcasts).toHaveLength(2);
   });
 });
