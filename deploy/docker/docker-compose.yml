@@ -28,10 +28,21 @@ x-node-env: &node-env
   AWB_CC_MGR_ENABLED: "true"
   AWB_ISOLATION_SANDBOX: bwrap
 
+# 容器 stdout 轮转。默认 json-file driver 不限大小，长期跑会把宿主盘吃满；
+# 32MB x 5 与进程日志文件（awb_common.logging_setup）同一量级，够排障。
+# 进程日志另有 <data_dir>/logs/<role>.log（挂 /data volume，重建后仍在），
+# 这里只管 `docker logs` 读到的那份。
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "32m"
+    max-file: "5"
+
 services:
   mysql:
     image: mysql:8.0
     container_name: beatrice-mysql
+    logging: *default-logging
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-awbroot}
       MYSQL_DATABASE: beatrice_control
@@ -56,6 +67,7 @@ services:
       dockerfile: deploy/docker/Dockerfile
       target: control-plane
     image: beatrice-control-plane:lab
+    logging: *default-logging
     container_name: beatrice-control-plane
     depends_on:
       mysql:
@@ -91,6 +103,7 @@ services:
       target: execution-node
     image: beatrice-execution-node:lab
     container_name: beatrice-node-a
+    logging: *default-logging
     depends_on:
       mysql:
         condition: service_healthy
@@ -125,6 +138,7 @@ services:
   execution-node-b:
     image: beatrice-execution-node:lab
     container_name: beatrice-node-b
+    logging: *default-logging
     depends_on:
       mysql:
         condition: service_healthy
