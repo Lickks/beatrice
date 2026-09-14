@@ -38,6 +38,26 @@ MODEL_FIELD_COLUMNS = {
 DEFAULT_MODEL_ENGINE = DEFAULT_ENGINE
 
 
+def _migrate_session_policy_keys(settings: dict[str, Any]) -> dict[str, Any]:
+    """把存量 runtime.config 里的旧会话策略键 ccmgr_* 改名成引擎中立的 sessions_*。
+
+    会话上限/空闲阈值改成跨引擎共享后键名变了（见 platform_settings 的同名说明）。
+    存量部署的 runtime.config 里还留着旧键，读新键读不到会让管理端三项显示为空、
+    节点也拿不到值。新键已存在时以新键为准，旧键一律删掉，不留两份。
+    """
+    legacy = {
+        "ccmgr_max_live_sessions": "sessions_max_live",
+        "ccmgr_session_idle_ms": "sessions_idle_ms",
+        "ccmgr_idle_reap_interval_ms": "sessions_reap_interval_ms",
+    }
+    out = dict(settings)
+    for old, new in legacy.items():
+        if old in out:
+            value = out.pop(old)
+            out.setdefault(new, value)
+    return out
+
+
 def _model_engine(params: dict[str, Any]) -> str:
     """从管理端参数里取引擎；没传按 claude（既有调用方行为）。
 
@@ -422,6 +442,10 @@ class ControlPlaneService:
         saved = self.store.get_platform_setting("runtime.config")
         if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
             filtered = NodeOperations.filter_runtime_settings(dict(saved["settings"]))
+            # 会话策略键名引擎中立化后的迁移：存量 runtime.config 里是旧的 ccmgr_*，
+            # 改成 sessions_* 并删掉旧键，否则 platform_settings() 读新键读不到、
+            # 管理端三项显示为空。只迁一次，迁完与 filtered 一起回写。
+            filtered = _migrate_session_policy_keys(filtered)
             if filtered != saved["settings"]:
                 saved = {**saved, "settings": filtered}
                 self.store.set_platform_setting("runtime.config", saved, updated_by="sanitize")
