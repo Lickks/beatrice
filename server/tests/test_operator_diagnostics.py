@@ -108,5 +108,51 @@ class DaemonLogTests(unittest.TestCase):
         self.assertEqual(diag.read_daemon_logs_by_name(self.data, "nobody"), [])
 
 
+class _FakeOperator:
+    """节点侧 Operator 的最小形状：name 存的是 user_id，username 从 personal_root 推。"""
+
+    def __init__(self, op_id: str, username: str) -> None:
+        self.id = op_id
+        self.name = op_id  # 节点侧 name 列 = user_id（历史约定）
+        self.username = username
+        self.personal_root = f"/data/operators/{username}"
+        self.home_dir = f"/data/operators/{username}/home"
+        self.display_name = "Marcus"
+
+
+class CollectKeyTests(unittest.TestCase):
+    """⚠️ 回归锁定：日志按 **username** 过滤，客户端上报存的是 **user_id**，两者不能混。
+
+    节点侧 operators 表的 name 列存的是 user_id（不是用户名），username 只能从
+    personal_root 末段取。这一条曾经把 op=<id> 写进日志、并用用户名去查客户端上报，
+    两边都错——按用户名过滤日志会一行都匹配不到。
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self._tmp.name)
+        (self.data / "logs").mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_filters_log_by_username_and_reports_user_id(self) -> None:
+        (self.data / "logs" / "execution-node.log").write_text(
+            _line("2026-09-14T10:00:00.000Z", "INFO", "marcus", "real username") + "\n"
+            + _line("2026-09-14T10:00:01.000Z", "INFO", "op_deadbeef", "id, must not match") + "\n",
+            encoding="utf-8",
+        )
+        op = _FakeOperator("op_deadbeef", "marcus")
+        result = diag.collect(self.data, store=None, operator_row=op, since_ms=0)
+        self.assertEqual([row["msg"] for row in result["nodeLog"]["lines"]], ["real username"])
+        # operatorId 仍是 user_id —— CP 按它查客户端上报。
+        self.assertEqual(result["operatorId"], "op_deadbeef")
+        self.assertEqual(result["operator"], "marcus")
+
+    def test_missing_operator_row_reports_not_found(self) -> None:
+        result = diag.collect(self.data, store=None, operator_row=None)
+        self.assertFalse(result["found"])
+
+
 if __name__ == "__main__":
     unittest.main()

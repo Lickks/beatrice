@@ -517,7 +517,7 @@ class NodeOperations:
         return diag.collect(
             self.settings,
             self.store,
-            operator.name,
+            operator,
             since_ms=since_ms,
             limit=limit,
         )

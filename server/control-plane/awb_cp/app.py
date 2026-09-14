@@ -589,8 +589,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
         uploads: list[dict[str, Any]] = []
         try:
+            # 客户端上报存的 operator 是 **user_id**（服务端落盘时用的 ctx.operator.name =
+            # 节点侧 name 列 = user_id），所以这里按 id 过滤，不是用户名。
             uploads = list(
-                (_client_log_list({"operator": name, "limit": params.get("limit") or 50}) or {}).get(
+                (_client_log_list({"operator": operator_id, "limit": params.get("limit") or 50}) or {}).get(
                     "uploads", []
                 )
             )

@@ -188,33 +188,48 @@ def _tail(path: Path, max_bytes: int = MAX_DAEMON_TAIL_BYTES) -> str:
 
 
 def read_daemon_logs(source: Any, operator_row: Any) -> list[dict[str, Any]]:
-    """按 operator 行读 daemon 日志（管理端路径，行里有 id/home_dir）。"""
+    """按 operator 行读 daemon 日志（管理端路径，行里有 home_dir）。"""
     home_dir = str(getattr(operator_row, "home_dir", "") or "")
-    name = str(getattr(operator_row, "name", "") or "")
     if home_dir:
         personal_root = Path(home_dir).parent
     else:
         # 没有 home_dir 的老数据：退回按用户名推 personal_root。
-        personal_root = personal_root_for(source, name)
+        personal_root = personal_root_for(source, _username(operator_row))
     return _daemon_reader(_daemon_entries(personal_root))
+
+
+def _username(operator_row: Any) -> str:
+    """取登录用户名。节点侧 Operator 有 :attr:`username` 属性；字典/裸串走兜底。"""
+    if isinstance(operator_row, str):
+        return operator_row
+    prop = getattr(operator_row, "username", None)
+    if isinstance(prop, str) and prop:
+        return prop
+    if isinstance(operator_row, dict):
+        return str(operator_row.get("username") or operator_row.get("name") or "")
+    return str(getattr(operator_row, "name", "") or "")
 
 
 def collect(
     source: Any,
     store: Any,
-    operator: str,
+    operator_row: Any,
     *,
     since_ms: int | None = None,
     limit: int = DEFAULT_LIMIT,
 ) -> dict[str, Any]:
-    """聚合一次诊断所需的服务端证据。"""
-    name = str(operator or "").strip()
-    operator_row = store.get_operator_by_name(name) if name else None
+    """聚合一次诊断所需的服务端证据。
+
+    ``operator_row`` 传**已解析的 Operator**（而不是一个名字）：调用方用 user_id 或
+    用户名解析出它之后，这里才有 ``username``（日志按它过滤）与 ``id``（客户端上报
+    存的是 user_id，两者不能混）。
+    """
     if operator_row is None:
-        return {"operator": name, "found": False, "generatedAtMs": int(time.time() * 1000)}
-    node_log = read_node_log(source, name, since_ms=since_ms, limit=limit)
+        return {"operator": "", "found": False, "generatedAtMs": int(time.time() * 1000)}
+    username = _username(operator_row)
+    node_log = read_node_log(source, username, since_ms=since_ms, limit=limit)
     return {
-        "operator": name,
+        "operator": username,
         "operatorId": str(getattr(operator_row, "id", "") or ""),
         "found": True,
         "generatedAtMs": int(time.time() * 1000),

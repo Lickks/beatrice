@@ -208,7 +208,7 @@ class RpcRouter:
         # 唯一的注入点：进入 handler 前把 operator/session 压进日志上下文，
         # 后面所有 log.info 自动带上，不必改各调用点（见 awb_common.log_context）。
         with bind_log_context(
-            operator=ctx.operator.name if ctx.operator is not None else None,
+            operator=ctx.operator.username if ctx.operator is not None else None,
             session=_session_hint(clean),
         ):
             return handler(ctx, clean)

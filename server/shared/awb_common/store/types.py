@@ -59,6 +59,20 @@ class Operator:
     # 模型分组 id（CP 投影下来）：None=没挂组=目录全放行。
     model_group_id: str | None = None
 
+    @property
+    def username(self) -> str:
+        """登录用户名（人认的那个）。
+
+        节点侧这张表**没有用户名列**，容易踩：
+        - ``name`` 存的其实是 user_id（投影时 ``create_operator(user_id, ...)``）；
+        - ``display_name`` 是可变的展示名（可能是 "Marcus" 这种，不等于用户名）。
+
+        唯一可靠来源是 ``personal_root`` 的末段——投影时它就是 ``operators/<username>``。
+        日志、目录、按账号查日志都用这个，别用 ``name``。
+        """
+        tail = str(self.personal_root or "").rstrip("/\\").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        return tail or self.name
+
 
 # 更新操作符：表示「未提供该字段」，区别于显式 None（清空为跟随全局）。
 UNCHANGED: Any = object()

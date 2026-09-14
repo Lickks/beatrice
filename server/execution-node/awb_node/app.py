@@ -629,7 +629,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             # 桥与 daemon 的生命周期日志都在这一支里产生（spawn/ready/重连/放弃），
             # 它们是排查「发消息卡住」的主线。绑定用户名，让这些行按 op=<name> 就能过滤到
             # ——bind 在 await 里同样生效，contextvar 跟着这个任务走。
-            with bind_log_context(operator=operator.name):
+            with bind_log_context(operator=operator.username):
                 await ccmgr.bridge_websocket(
                     websocket, operator, send_gate=send_gate, on_refusal=on_refusal
                 )
@@ -677,7 +677,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         try:
             # 同 /cc-mgr：Codex 的 daemon 与桥日志在这一支里，按 op=<name> 绑定。
-            with bind_log_context(operator=operator.name):
+            with bind_log_context(operator=operator.username):
                 await codex_host.bridge_websocket(
                     websocket, operator, send_gate=send_gate, on_refusal=on_refusal
                 )
@@ -714,7 +714,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             app.state.ssh_helper = helper
         try:
             # SSH 项目的桥也在这里跑：绑上用户名，ssh helper 的 spawn/退出日志才追得到。
-            with bind_log_context(operator=ctx.operator.name):
+            with bind_log_context(operator=ctx.operator.username):
                 await bridge_terminal_websocket(
                     helper,
                     websocket,
@@ -749,7 +749,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             helper = SshHelperHost(settings)
             app.state.ssh_helper = helper
         try:
-            with bind_log_context(operator=ctx.operator.name):
+            with bind_log_context(operator=ctx.operator.username):
                 await bridge_ssh_fs_websocket(helper, websocket, ctx.operator)
         except (SshHelperError, WebSocketDisconnect):
             try:
