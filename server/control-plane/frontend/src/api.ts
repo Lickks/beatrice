@@ -348,6 +348,47 @@ export function cleanupOperatorNodeData(token: string, userId: string, scopes: s
   return rpc<AdminData>(token, "admin_operator_node_data_cleanup", operatorNodeParams(userId, { scopes }));
 }
 
+/** 账号诊断聚合（进程日志 + daemon 日志 + 客户端上报），见 OperatorDetailPage 的「诊断」页。 */
+export function getOperatorDiagnostics(
+  token: string,
+  userId: string,
+  params: { since_ms?: number; limit?: number } = {}
+) {
+  return rpc<OperatorDiagnostics>(token, "admin_operator_node_diagnostics", operatorNodeParams(userId, params));
+}
+
+export type DiagnosticsLine = {
+  ts: string;
+  tsMs: number;
+  level: string;
+  logger: string;
+  session: string;
+  msg: string;
+  source: string;
+};
+
+export type DiagnosticsDaemon = {
+  name: string;
+  path: string;
+  bytes: number;
+  mtimeMs: number;
+  text: string;
+};
+
+export type OperatorDiagnostics = {
+  operator: string;
+  operatorId?: string;
+  found: boolean;
+  homeNodeId?: string;
+  diagnostics?: AdminData & {
+    node_name?: string;
+    nodeLog?: { lines?: DiagnosticsLine[]; matched?: number; truncated?: boolean };
+    daemons?: DiagnosticsDaemon[];
+  };
+  clientUploads?: ClientLogUpload[];
+  errors?: { scope: string; node_id?: string; error: string }[];
+};
+
 export type GlobalCatalogModel = {
   id: string;
   display_name?: string | null;
