@@ -290,6 +290,33 @@ class DailyFileHandler(logging.Handler):
             self.handleError(record)
 
 
+def migrate_legacy_log_file(directory: Path, role: str) -> Path | None:
+    """把旧的**无日期** ``<role>.log`` 并进按天命名，一次性。
+
+    按大小轮转时代的遗留文件叫 ``<role>.log``，不匹配 ``<role>-<日期>.log``，保留清理
+    扫不到它、``ls`` 里又一直挂着，容易和当天文件混淆。这里按它的 mtime 归到对应日期
+    （同名就追加合并），迁移后目录里只剩按天文件。
+    """
+    source = Path(directory) / f"{role}.log"
+    if not source.is_file():
+        return None
+    try:
+        content_date = _date_key(source.stat().st_mtime)
+    except OSError:
+        return None
+    target = Path(directory) / f"{role}-{content_date}.log"
+    try:
+        if target.exists():
+            with open(target, "ab") as dst, open(source, "rb") as src:
+                dst.write(src.read())
+            source.unlink()
+        else:
+            source.rename(target)
+        return target
+    except OSError:
+        return None
+
+
 def prune_daily_logs(directory: Path, role: str, *, retention_days: int = RETENTION_DAYS, now: Any = None) -> int:
     """删掉 ``<role>-<日期>.log[.n]`` 里日期早于保留窗口的份。返回删除数。"""
     stamp = now if now is not None else time.time()
@@ -358,6 +385,8 @@ def configure_logging(settings: Any, role: str, *, force: bool = False) -> None:
     try:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(directory, 0o700)
+        # 旧的无日期文件并进按天命名，免得一直挂在目录里与当天文件混淆。
+        migrate_legacy_log_file(directory, role)
         file_handler = DailyFileHandler(directory, role, retention_days=retention)
         file_handler.setFormatter(formatter)
         file_handler.addFilter(context_filter)
@@ -421,9 +450,21 @@ def rotate_daemon_log(
     if not archive.exists():
         try:
             archive.write_bytes(path.read_bytes())
-            os.chmod(archive, 0o600)
         except OSError:
             return None
+        # 归档必须跟原文件同属主：服务端以 root 写，不 chown 的话 operator 读不了
+        # 自己的日志（隔离要求 operator 对 state 下的文件可读写）。权限沿用 0600。
+        # os.chown 是 POSIX-only（开发机 Windows 上没有），所以用 getattr 兜住。
+        chown = getattr(os, "chown", None)
+        if chown is not None:
+            try:
+                chown(archive, stat.st_uid, stat.st_gid)
+            except OSError:
+                pass
+        try:
+            os.chmod(archive, 0o600)
+        except OSError:
+            pass
     try:
         with open(path, "r+b") as fh:
             fh.truncate(0)

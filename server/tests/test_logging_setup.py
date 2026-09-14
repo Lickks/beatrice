@@ -25,6 +25,7 @@ from awb_common.logging_setup import (
     configure_logging,
     log_dir,
     log_file_path,
+    migrate_legacy_log_file,
     normalize_level,
     parse_daily_name,
     parse_log_line,
@@ -194,6 +195,31 @@ class DailyRotationTests(unittest.TestCase):
         self.assertEqual(parse_daily_name("execution-node-2026-09-14.log.2"), "2026-09-14")
         self.assertIsNone(parse_daily_name("helper.log"))
         self.assertIsNone(parse_daily_name("op_42.log"))
+
+    def test_migrate_legacy_undated_file(self) -> None:
+        """旧的无日期 <role>.log 并进按天命名，不留混淆项。"""
+        import os
+
+        legacy = self.dir / "node.log"
+        legacy.write_text("old\n", encoding="utf-8")
+        os.utime(legacy, (1_700_000_000.0, 1_700_000_000.0))  # 2023-11-14 UTC
+        target = migrate_legacy_log_file(self.dir, "node")
+        assert target is not None
+        self.assertEqual(target.name, "node-2023-11-14.log")
+        self.assertEqual(target.read_text(encoding="utf-8"), "old\n")
+        self.assertFalse(legacy.exists())
+
+    def test_migrate_merges_when_same_day_exists(self) -> None:
+        import os
+
+        legacy = self.dir / "node.log"
+        legacy.write_text("second\n", encoding="utf-8")
+        os.utime(legacy, (1_700_000_000.0, 1_700_000_000.0))
+        existing = self.dir / "node-2023-11-14.log"
+        existing.write_text("first\n", encoding="utf-8")
+        migrate_legacy_log_file(self.dir, "node")
+        self.assertIn("first", existing.read_text(encoding="utf-8"))
+        self.assertIn("second", existing.read_text(encoding="utf-8"))
 
 
 class DaemonRotationTests(unittest.TestCase):
