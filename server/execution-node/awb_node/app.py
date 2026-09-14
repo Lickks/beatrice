@@ -26,6 +26,7 @@ from awb_common.config import Settings
 from awb_node.workspace.fs_watch import FsWatchError, WorkspaceWatchHost
 from awb_common.engine.gateway_proxy import start_from_env as start_gateway_proxy
 from awb_common.isolation import harden_data_dir, probe_host_sandbox, set_gateway_proxy
+from awb_common.log_context import bind as bind_log_context
 from awb_node.agent import NodeAgent
 from awb_common.node_ops import NodeOperations, NodeOpsError, UserProjectionStore
 from awb_common.node_tokens import NodeTokenError, NodeTokenVerifier
@@ -625,9 +626,13 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             )
 
         try:
-            await ccmgr.bridge_websocket(
-                websocket, operator, send_gate=send_gate, on_refusal=on_refusal
-            )
+            # 桥与 daemon 的生命周期日志都在这一支里产生（spawn/ready/重连/放弃），
+            # 它们是排查「发消息卡住」的主线。绑定用户名，让这些行按 op=<name> 就能过滤到
+            # ——bind 在 await 里同样生效，contextvar 跟着这个任务走。
+            with bind_log_context(operator=operator.name):
+                await ccmgr.bridge_websocket(
+                    websocket, operator, send_gate=send_gate, on_refusal=on_refusal
+                )
         except CcMgrError as error:
             try:
                 await websocket.close(code=4410, reason=_safe_ccmgr_close_reason(error))
@@ -671,9 +676,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             )
 
         try:
-            await codex_host.bridge_websocket(
-                websocket, operator, send_gate=send_gate, on_refusal=on_refusal
-            )
+            # 同 /cc-mgr：Codex 的 daemon 与桥日志在这一支里，按 op=<name> 绑定。
+            with bind_log_context(operator=operator.name):
+                await codex_host.bridge_websocket(
+                    websocket, operator, send_gate=send_gate, on_refusal=on_refusal
+                )
         except CodexError as error:
             # _safe_ccmgr_close_reason 只是"redact + 单行 + utf8 定长截断"的通用
             # 工具,名字带 ccmgr 是历史遗留,逻辑跟具体引擎无关,两个 WS 端点
@@ -706,15 +713,17 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             helper = SshHelperHost(settings)
             app.state.ssh_helper = helper
         try:
-            await bridge_terminal_websocket(
-                helper,
-                websocket,
-                ctx.operator,
-                host=host,
-                cwd=str(websocket.query_params.get("cwd") or ""),
-                cols=int(websocket.query_params.get("cols") or 80),
-                rows=int(websocket.query_params.get("rows") or 24),
-            )
+            # SSH 项目的桥也在这里跑：绑上用户名，ssh helper 的 spawn/退出日志才追得到。
+            with bind_log_context(operator=ctx.operator.name):
+                await bridge_terminal_websocket(
+                    helper,
+                    websocket,
+                    ctx.operator,
+                    host=host,
+                    cwd=str(websocket.query_params.get("cwd") or ""),
+                    cols=int(websocket.query_params.get("cols") or 80),
+                    rows=int(websocket.query_params.get("rows") or 24),
+                )
         except (SshHelperError, WebSocketDisconnect):
             try:
                 await websocket.close(code=4410)
@@ -740,7 +749,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             helper = SshHelperHost(settings)
             app.state.ssh_helper = helper
         try:
-            await bridge_ssh_fs_websocket(helper, websocket, ctx.operator)
+            with bind_log_context(operator=ctx.operator.name):
+                await bridge_ssh_fs_websocket(helper, websocket, ctx.operator)
         except (SshHelperError, WebSocketDisconnect):
             try:
                 await websocket.close(code=4410)

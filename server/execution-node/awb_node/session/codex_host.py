@@ -347,8 +347,8 @@ class CodexHost:
                 f"features.multi_agent_v2.multi_agent_mode_hint_text={_toml_string(hint)}",
             ]
             log.info(
-                "codex smart subagent routing enabled",
-                {"operator": operator_id, "catalog": sandbox_path},
+                "codex smart subagent routing enabled operator=%s catalog=%s",
+                operator_id, sandbox_path,
             )
             return cmd, ro_bind_pairs
         except Exception as e:  # noqa: BLE001 — 增强能力,绝不阻断 daemon 启动
@@ -892,8 +892,8 @@ class CodexHost:
                     # 没有 id 就回不了 error —— 换成 CodexError 让 app.py 带原因关连接。
                     raise CodexError(str(error), error.code) from error
                 log.warning(
-                    "codex bridge blocked out-of-workspace workdir %s",
-                    {"operator": operator.id, "code": error.code},
+                    "codex bridge blocked out-of-workspace workdir operator=%s code=%s",
+                    operator.id, error.code,
                 )
                 await websocket.send_text(
                     json.dumps(
@@ -952,8 +952,8 @@ class CodexHost:
                         except UnicodeDecodeError:
                             # 解不成文本就过不了闸 —— fail-closed,丢弃不转发。
                             log.warning(
-                                "codex bridge dropped undecodable binary frame %s",
-                                {"operator": operator.id},
+                                "codex bridge dropped undecodable binary frame operator=%s",
+                                operator.id,
                             )
                             continue
                         await send_text_upstream(payload)
@@ -980,8 +980,8 @@ class CodexHost:
                         hit = scan_codex_refusal(out)
                         if hit is not None:
                             log.info(
-                                "codex compliance refusal %s",
-                                {"operator": operator.id, "session": hit["session_id"], "category": hit["category"]},
+                                "codex compliance refusal operator=%s session=%s category=%s",
+                                operator.id, hit["session_id"], hit["category"],
                             )
                             try:
                                 await on_refusal(hit)

@@ -725,8 +725,8 @@ class CcMgrHost:
                 if request_id is None:
                     raise CcMgrError(str(error), error.code) from error
                 log.warning(
-                    "cc-mgr blocked out-of-workspace workdir %s",
-                    {"operator": operator.id, "code": error.code},
+                    "cc-mgr blocked out-of-workspace workdir operator=%s code=%s",
+                    operator.id, error.code,
                 )
                 reply = {
                     "type": "response",
@@ -797,8 +797,8 @@ class CcMgrHost:
             stats = _BridgeStats()
             perf = time.perf_counter
             log.debug(
-                "cc-mgr bridge armed %s",
-                {"operator": operator.id, "secrets": len(secrets)},
+                "cc-mgr bridge armed operator=%s secrets=%s",
+                operator.id, len(secrets),
             )
 
             async def emit(block: bytes) -> None:
@@ -816,12 +816,10 @@ class CcMgrHost:
                 if on_refusal is not None:
                     for hit in scan_refusals(out):
                         log.info(
-                            "cc-mgr compliance refusal %s",
-                            {
-                                "operator": operator.id,
-                                "session": hit["session_id"],
-                                "category": hit["category"],
-                            },
+                            "cc-mgr compliance refusal operator=%s session=%s category=%s",
+                            operator.id,
+                            hit["session_id"],
+                            hit["category"],
                         )
                         try:
                             await on_refusal(hit)
