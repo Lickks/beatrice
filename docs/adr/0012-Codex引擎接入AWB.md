@@ -180,3 +180,43 @@ Codex 与 Claude 共用同一个网关、名录同源，所以 Codex 目录直�
 收益（12 个模型探完一个没筛掉，还多花十几秒 + 十几次真实推理），已去掉。要判某个
 模型在 Codex 协议下能否用，走管理端「测试连接」（单个模型、按 Codex 协议打一次
 Responses，不落目录）。
+
+## 修订 2026-09-14：会话回收按共享额度裁决，Codex 的杠杆是 archive
+
+Codex 原先完全没有会话回收——thread 挂在 per-operator 长命 app-server daemon 上，
+只在换凭证 / 管理端操作 / 节点重启这类离散事件才被收掉，闲置就白占内存。补这块时
+实测推翻了若干想当然，记下来免得后人改回去。
+
+### 真正释放内存的是 `thread/archive`，不是 `thread/unsubscribe`
+
+实测（codex 0.145）：`thread/unsubscribe` 与断开 WS 连接**都不**释放 live runtime，
+`thread/loaded/list` 仍会列出该 thread、状态仍是 `idle`；闲置也不会自动回收。只有
+`thread/archive` 能让它从 loaded 列表消失。所以回收杠杆是 archive。
+
+代价：archive 过的 thread **不能直接 `thread/resume` 续聊**（回 `is archived. Run
+codex unarchive ...`），必须先 `thread/unarchive`。而 0.145 的 `thread/unarchive`
+会把 rollout 恢复成功却回一个 `thread-store internal error`（第二发再调反回
+`no archived rollout`，反证已恢复）——所以客户端把它当 best-effort，真正的成功判据
+是紧随的 resume 能不能过。
+
+### 裁决权放节点，两个引擎共享一份上限与空闲阈值
+
+两个引擎的会话内存都在节点上的 daemon 里（Claude→cc-mgr，Codex→codex app-server），
+只有节点能同时看到两边、也只有节点在桌面崩溃后仍活着。所以配置从 Claude 专属的
+`ccmgr.*` 改成引擎中立的 `sessions.max_live` / `sessions.idle_ms` /
+`sessions.reap_interval_ms`，语义是「两引擎合计」，由节点侧 `SessionReclaimer` 统一
+裁决:
+
+- 空闲回收 + 合计上限 LRU 淘汰，跨引擎同一张 LRU 表
+- **绝不碰正在跑一轮的会话**：Claude 的 `session/kill` 会 interrupt、Codex 的
+  archive 会把 mid-turn 线程摘走，两侧「是否在轮内」都取各自 daemon 的真实状态
+- 回收手段按引擎区分：Claude→`session/kill`，Codex→`thread/archive`
+
+cc-mgr 自己那份上限保留、值同源（Claude 引擎内部的同步快闸），与节点的合计上限不冲突。
+
+### 桌面不需要单独的回收器
+
+方案原打算桌面再放一个 idle watcher。实测（两个连接模拟）节点在桌面**持有活跃订阅**
+时背后 archive，桌面下次 `turn/start` 收 `thread not found` → 已有的「stale daemon」
+重试路径 `thread/resume` → 撞 `is archived` → unarchive 重试 → 发送成功。既有的
+「thread not found → resume 重试」正好接住，所以只做节点侧一层，不另写桌面回收器。
