@@ -69,17 +69,51 @@ class AwbFormatter(logging.Formatter):
 
 
 class ContextFilter(logging.Filter):
-    """把 contextvar 里的 operator/session 挂到 record 上，供 formatter 取。"""
+    """把 contextvar 里的 operator/session 挂到 record 上，并脱敏消息里的凭证。
+
+    脱敏放在 filter 而不是 formatter：所有 handler 共用同一条 record，只要改一次
+    ``record.msg`` / ``args``（而不是格式化后的字符串），stdout 与文件两条路都干净。
+    """
 
     def filter(self, record: logging.LogRecord) -> bool:
         if not getattr(record, "operator", None):
             record.operator = log_context.current_operator()
         if not getattr(record, "session", None):
             record.session = log_context.current_session()
+        # 先按最终文本脱敏：格式串里的 %s 由 args 填，分开脱会漏掉拼进来的凭证。
+        try:
+            rendered = record.getMessage()
+        except Exception:  # noqa: BLE001 — 参数对不上时不要因为脱敏把日志搞没
+            return True
+        redacted = redact_secrets(rendered)
+        if redacted != rendered:
+            record.msg = redacted
+            record.args = ()
         return True
 
 
 _FORMAT = "%(asctime)s %(levelname)s %(name)s %(context_prefix)s%(message)s"
+
+#: 凭证类参数的脱敏规则。日志现在既落盘又进管理端页面，而请求里带的凭证
+#: 会跟着 URL 一起进日志（典型是 WS 的 ``?token=<JWT>``：节点票是有效凭证）。
+#: 在 stderr 上它是一闪而过的噪声，落盘后就是一份可抄走的长期凭证。
+_SECRET_PATTERNS = (
+    re.compile(r"(?i)(token|access_token|api_?key|secret|password)=([^&\s\"']+)"),
+    re.compile(r"Bearer\s+[A-Za-z0-9._\-]+"),
+)
+
+
+def redact_secrets(text: str) -> str:
+    def _mask(match: re.Match[str]) -> str:
+        if match.re.pattern.startswith("Bearer"):
+            return "Bearer <redacted>"
+        return f"{match.group(1)}=<redacted>"
+
+    out = text
+    for pattern in _SECRET_PATTERNS:
+        out = pattern.sub(_mask, out)
+    return out
+
 
 
 def log_dir(settings: Any) -> Path:

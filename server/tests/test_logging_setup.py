@@ -107,6 +107,21 @@ class ConfigureLoggingTests(unittest.TestCase):
         self.assertTrue(logging.getLogger("awb.rpc").hasHandlers())
         self.assertLessEqual(logging.getLogger().getEffectiveLevel(), logging.INFO)
 
+    def test_credentials_are_redacted(self) -> None:
+        """日志既落盘又进管理端页面，请求里带的凭证不能跟着进去。
+
+        真 lab 上 WS 行会带 ``?token=<节点票>``；在 stderr 上是一闪而过，落盘后
+        就是一份可抄走的长期凭证。脱敏要覆盖它，且不能碰正常内容。
+        """
+        configure_logging(self.settings, "execution-node")
+        log = logging.getLogger("uvicorn.error")
+        log.info('WS /codex-app-server?token=eyJhbGciOiJIUzI1NiJ9.payload.sig [accepted]')
+        log.info("normal line: daemon ready session=abc123")
+        text = log_file_path(self.settings, "execution-node").read_text(encoding="utf-8")
+        self.assertNotIn("eyJhbGciOiJIUzI1NiJ9", text)
+        self.assertIn("token=<redacted>", text)
+        self.assertIn("normal line: daemon ready session=abc123", text)
+
     def test_level_from_settings(self) -> None:
         self.settings.log_level = "warning"
         configure_logging(self.settings, "execution-node")
