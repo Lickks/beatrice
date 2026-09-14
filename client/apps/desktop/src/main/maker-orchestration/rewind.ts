@@ -63,8 +63,8 @@ import { detectCwd } from '../worktree/WorktreeManager.js';
 import { gitExec } from '../worktree/gitExec';
 import { isAwbBackedSession, parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
 import {
-  awbListSavepointChangedPaths,
   awbListSavepoints,
+  awbPreviewSavepointDiff,
   awbRestoreSavepointPaths,
   awbSavepointCapture,
   awbSavepointMarker,
@@ -407,22 +407,27 @@ export async function previewRewindAtMessage(
 }
 
 /**
- * AWB restore preview: ask the node which paths differ from the target tree.
+ * AWB restore preview: ask the node what the restore will change.
  *
  * The node computes the same set the restore will touch (worktree written into a
- * temporary index, diffed against the target tree), so the count shown matches
- * what the commit will change. Per-file line counts are not available from the
- * node; the dialog only needs the file list and `canRewind`.
+ * temporary index, diffed against the target tree) and reports the line counts
+ * in the rewind direction, so the dialog shows the same file list and totals a
+ * local Claude rewind would.
  */
 async function previewAwbCodexFileRestorePlan(
   plan: CodexFileRestorePlan,
   workDir: string,
 ): Promise<RewindFilesResult> {
-  const files = await awbListSavepointChangedPaths(workDir, {
+  const diff = await awbPreviewSavepointDiff(workDir, {
     sessionId: plan.sessionId,
     targetCommit: plan.baselineCommit,
   });
-  return { canRewind: true, filesChanged: files, insertions: 0, deletions: 0 };
+  return {
+    canRewind: true,
+    filesChanged: diff.paths,
+    insertions: diff.insertions,
+    deletions: diff.deletions,
+  };
 }
 
 async function previewCodexFileRewindPlan(plan: CodexRewindPlan): Promise<RewindFilesResult> {  if (plan.mode === 'file-restore') return previewCodexFileRestorePlan(plan);
