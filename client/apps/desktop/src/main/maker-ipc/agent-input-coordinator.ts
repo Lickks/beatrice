@@ -430,6 +430,11 @@ export interface AgentInputCoordinatorDeps {
    */
   /** Technical or policy rejection before vendor dispatch. */
   onRejectedUserTurn?: (sessionId: string, item: AgentInputQueuedMessage) => void;
+  /**
+   * 用户消息已落库、但 vendor 派发失败时补一条可重试的 error 行。
+   * 没有这条，聊天里只剩用户气泡、没有红条，重试入口也不稳定。
+   */
+  persistTerminalSendError?: (sessionId: string, message: string) => void;
   onAcceptedQueuedMessage?: (
     sessionId: string,
     item: AgentInputQueuedMessage,
@@ -3890,6 +3895,9 @@ export class AgentInputCoordinator {
       }
       this.notifyRejectedUserTurn(sessionId, head);
       this.notifyUndispatchedUserTurn(sessionId, head, 'failed');
+      // 已落库的派发失败:补一条 error 行。没有它,聊天里只剩用户气泡、没有红条 ——
+      // 用户看到「消息发出去了但什么也没发生」,重试入口也不稳定(上游 v0.1.66 同款)。
+      this.persistTerminalSendError(sessionId, latest.error);
       this.emit(sessionId);
       // 派发边界刚刚放开,队里可能还压着别的消息 —— 用户那条路靠 clearError 顺带唤醒,
       // scheduler 这条没有人点,必须自己唤一次。
@@ -3991,6 +3999,11 @@ export class AgentInputCoordinator {
         ...logFields,
       },
     );
+    // 用户自己去按 Stop / 会话被关掉这两种「取消」不是失败 —— 正是用户要的结果,
+    // 补一条错误行反而是在造噪音。真正要补的是派发失败那一种(与上面 notify* 同判据)。
+    if (!cancelledByUserBoundary && !cancelledBySessionClose) {
+      this.persistTerminalSendError(sessionId, latest.error);
+    }
     this.emit(sessionId);
     // activeTurn 上面已置空,但队里可能还压着别的消息 —— 用户那条路靠 clearError 顺带
     // 唤醒,scheduler 这条没有 recovery、没有人点,必须自己唤一次(review #944 第十轮 P1)。
@@ -5121,6 +5134,18 @@ export class AgentInputCoordinator {
       log.warn('onRejectedUserTurn failed', {
         sessionId,
         clientId: item.clientId,
+        error: errorMessage(err),
+      });
+    }
+  }
+
+  private persistTerminalSendError(sessionId: string, message: string): void {
+    if (!message.trim()) return;
+    try {
+      this.deps.persistTerminalSendError?.(sessionId, message);
+    } catch (err) {
+      log.warn('persistTerminalSendError failed', {
+        sessionId,
         error: errorMessage(err),
       });
     }

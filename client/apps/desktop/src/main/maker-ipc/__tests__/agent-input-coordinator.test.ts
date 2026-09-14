@@ -272,6 +272,9 @@ function createHarness(opts?: {
   const onRejectedUserTurn = vi.fn<NonNullable<AgentInputCoordinatorDeps['onRejectedUserTurn']>>(
     () => {},
   );
+  const persistTerminalSendError = vi.fn<
+    NonNullable<AgentInputCoordinatorDeps['persistTerminalSendError']>
+  >(() => {});
   const supersedeRetriedUserTurn = vi.fn<
     NonNullable<AgentInputCoordinatorDeps['supersedeRetriedUserTurn']>
   >(async () => []);
@@ -285,6 +288,7 @@ function createHarness(opts?: {
     previewQueuedUserTurn,
     onDiscardedQueuedMessage,
     onRejectedUserTurn,
+    persistTerminalSendError,
     supersedeRetriedUserTurn,
     isTurnRunning: () => running,
     getTurnGeneration: () => turnGeneration,
@@ -358,6 +362,7 @@ function createHarness(opts?: {
     previewQueuedUserTurn,
     onDiscardedQueuedMessage,
     onRejectedUserTurn,
+    persistTerminalSendError,
     supersedeRetriedUserTurn,
     setRunning(value: boolean) {
       running = value;
@@ -3810,6 +3815,9 @@ describe('AgentInputCoordinator send transaction', () => {
       expect.objectContaining(first),
       'failed',
     );
+    // 用户消息已落库、vendor 没接住 → 必须补一条 error 行,否则聊天里只剩用户气泡、
+    // 没有红条、重试入口也不稳定(上游 v0.1.66 的 persistTerminalSendError)。
+    expect(h.persistTerminalSendError).toHaveBeenCalledWith(sid, 'turn/start failed');
   });
 
   it('recovers a persisted turn when terminal error arrives before send resolves', async () => {

@@ -12313,6 +12313,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (item.autoResume) return;
       autoResumeBookkeeping.surfaceSuppressedErrorForRetry(sessionId, item.clientId);
     },
+    // 派发失败(用户消息已落库、vendor 没接)补一条 error 行:否则聊天里只剩用户气泡、
+    // 没有红条,「重试」入口也不稳定。message 是 coordinator 生成的失败摘要
+    // (`<reason>: <detail>` 或 QUOTA_EXCEEDED 文案),不逐条归类 reason。
+    persistTerminalSendError: (sessionId, message) => {
+      onTurnErrorEvent(sessionId, { message }, null);
+    },
     // 队列项未派发即被丢弃(stop/remove/clearSession) → 释放暂存的 accepted 副作用, 防回调表泄漏。
     onDiscardedQueuedMessage: (sessionId, item) => {
       rollbackAgentIslandUserPrompt(sessionId, item.clientId, 'discarded');
