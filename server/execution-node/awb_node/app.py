@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import shutil
@@ -20,6 +21,7 @@ from awb_common.admin.admin_service import AdminService
 from awb_common.auth import AuthContext, authenticate, extract_bearer, require_operator, secrets_equal
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_node.session.codex_host import CodexError, CodexHost
+from awb_node.session.reclaim import SessionReclaimer
 from awb_common.config import Settings
 from awb_node.workspace.fs_watch import FsWatchError, WorkspaceWatchHost
 from awb_common.engine.gateway_proxy import start_from_env as start_gateway_proxy
@@ -219,6 +221,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     procs = ProcessRegistry()
     ccmgr = CcMgrHost(settings)
     codex_host = CodexHost(settings)
+    reclaimer = SessionReclaimer(ccmgr, codex_host)
     term_host = TermHost(settings, store)
     platset.apply_live(settings=settings)
     watch_host = WorkspaceWatchHost()
@@ -335,6 +338,29 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 procs.reap_orphans(max_age_sec=settings.orphan_max_age_sec)
 
         asyncio.create_task(orphan_loop())
+
+        async def session_reclaim_loop() -> None:
+            """周期性跨引擎会话回收(Claude+Codex 共享上限与空闲阈值)。
+
+            同步的 socket/WS 往返放到线程里跑, 不阻塞事件循环。单轮失败只记日志,
+            循环继续 —— 会话回收是尽力而为的资源护卫, 不该因一次抖动停摆。
+            """
+            from awb_common.admin import platform_settings as platset_local
+
+            while True:
+                try:
+                    interval_ms = platset_local.sessions_reap_interval_ms()
+                except Exception:  # noqa: BLE001 — 读不到就用默认间隔
+                    interval_ms = 60_000
+                await asyncio.sleep(max(5.0, interval_ms / 1000.0))
+                try:
+                    await asyncio.to_thread(reclaimer.scan_once)
+                except Exception:  # noqa: BLE001
+                    logging.getLogger("awb.session_reclaim").exception(
+                        "session reclaim loop pass failed"
+                    )
+
+        asyncio.create_task(session_reclaim_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
 

@@ -168,7 +168,7 @@ def test_resource_snapshot_uses_cgroup_and_aggregates_operator(tmp_path: Path) -
 
 
 class FakeCodexHost:
-    """只提供 _daemon_pids_for 要的那个方法。"""
+    """只提供 _daemon_pids_for / _live_codex_sessions 要的那两个方法。"""
 
     def __init__(self, pid: int) -> None:
         self.pid = pid
@@ -178,6 +178,9 @@ class FakeCodexHost:
         if only_operator_id is not None:
             rows = [row for row in rows if row["operator"] == only_operator_id]
         return {"enabled": True, "daemons": rows}
+
+    def loaded_thread_states(self, operator_id, *, timeout=3.0):
+        return [{"threadId": "thread-1", "lastActivityMs": 0, "turnActive": False}]
 
 
 def _counting_scan(scans: list[Path]):

@@ -652,6 +652,153 @@ class CodexHost:
         return {"enabled": True, "daemons": daemons}
 
     # ------------------------------------------------------------------ #
+    # Short-lived control channel (no desktop in the loop)
+    # ------------------------------------------------------------------ #
+
+    def request(
+        self,
+        operator: Operator | str,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 3.0,
+    ) -> Any:
+        """Send one short-lived JSON-RPC request to an already-running operator daemon.
+
+        ｜ cc-mgr 的 ``CcMgrHost.request`` 是同一形态:节点自己连一把 socket、发
+        一条请求、拿结果,不需要桌面那条长命桥参与。回收扫描和 ``session_stop``
+        都用它——桌面崩溃/离线时这两件事仍要能落地。
+
+        与 cc-mgr 的差异:codex 的控制 socket 本身就是个 WebSocket server(见模块
+        docstring),所以这里用 ``websockets.sync.client`` 建一条真正的 WS 连接、
+        先 ``initialize`` 握手(实测不握手直接发会回 ``-32600 Not initialized``),
+        再发目标请求。**不需要 experimentalApi** —— ``thread/loaded/list``、
+        ``thread/archive`` 这些都不依赖 v2 experimental 字段(实测无 exp 也能调)。
+
+        同步实现(不是 async),供线程池里的回收扫描与 ``node_ops`` 同步调用点复用。
+        """
+        if isinstance(operator, str):
+            op_id = operator
+            op: Operator | None = None
+        else:
+            op_id = operator.id
+            op = operator
+        sock = self.socket_path(op_id, op)
+        with self._lock:
+            proc = self._procs.get(op_id)
+        if proc is None or proc.poll() is not None:
+            raise CodexError("codex daemon not running", "codex_not_running")
+        if not sock.exists():
+            raise CodexError("codex socket unavailable", "codex_socket_unavailable")
+
+        from websockets.sync.client import unix_connect
+
+        deadline = time.monotonic() + max(0.2, timeout)
+        budget = max(0.2, timeout)
+        try:
+            # compression=None / ping_interval=None 与 bridge_websocket 同因:codex
+            # 的 WS server 不接受 permessage-deflate(握手直接被关),且本机 unix
+            # socket 无需应用层心跳。
+            with unix_connect(
+                str(sock), uri="ws://localhost/", compression=None, ping_interval=None,
+                open_timeout=budget, close_timeout=1.0,
+            ) as ws:
+                self._ws_rpc(
+                    ws,
+                    1,
+                    "initialize",
+                    {"clientInfo": {"name": "awb-node", "version": "1"}},
+                    deadline,
+                )
+                return self._ws_rpc(ws, 2, method, params or {}, deadline)
+        except CodexError:
+            raise
+        except Exception as e:  # noqa: BLE001 — surfaced to caller as CodexError
+            raise CodexError(f"codex control request failed: {e}", "codex_request_failed") from e
+
+    @staticmethod
+    def _ws_rpc(ws: Any, req_id: int, method: str, params: dict[str, Any], deadline: float) -> Any:
+        """Send one JSON-RPC frame and read until the matching response id arrives.
+
+        控制通道上可能与请求响应交错的是 notification(无 id / 无 result),直接跳过;
+        只有 id 对上的那帧才当响应。超时按剩余预算算,不另起一个新超时。
+        """
+        import websockets.sync.client  # noqa: F401 — 触发 sync 子模块可用性
+        from websockets.exceptions import ConnectionClosed
+
+        ws.send(json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}))
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CodexError(f"codex {method} timed out", "codex_request_timeout")
+            try:
+                raw = ws.recv(timeout=remaining)
+            except ConnectionClosed as e:  # noqa: PERF203
+                raise CodexError(f"codex control socket closed: {e}", "codex_socket_unavailable") from e
+            try:
+                frame = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(frame, dict) or frame.get("id") != req_id:
+                continue  # notification / 上一帧的迟到响应,跳过
+            if "error" in frame:
+                err = frame.get("error") or {}
+                message = err.get("message") if isinstance(err, dict) else str(err)
+                raise CodexError(f"codex {method} error: {message}", "codex_rpc_error")
+            return frame.get("result")
+
+    def loaded_thread_ids(self, operator: Operator | str, *, timeout: float = 3.0) -> list[str]:
+        """List thread ids currently loaded in the operator's app-server memory.
+
+        这是唯一的「codex 会话实时清单」来源——``thread/unsubscribe`` 与断开连接
+        都**不**释放 live runtime(实测),所以不能靠订阅状态推断内存里还有什么。
+        """
+        result = self.request(operator, "thread/loaded/list", {}, timeout=timeout)
+        if not isinstance(result, dict):
+            return []
+        data = result.get("data")
+        return [str(x) for x in data] if isinstance(data, list) else []
+
+    def loaded_thread_states(
+        self, operator: Operator | str, *, timeout: float = 3.0
+    ) -> list[dict[str, Any]]:
+        """每个内存中 thread 的 ``{threadId, lastActivityMs, turnActive}``, 供回收裁决。
+
+        ``thread/loaded/list`` 只给 id,状态与活动时间要靠 ``thread/read`` 逐个取。
+        ``updatedAt`` 是 epoch 秒(codex Thread schema),统一换算成毫秒与 Claude 的
+        ``lastActivityAtMs`` 对齐, 好让两个引擎能放在同一张 LRU 表里排序。
+        ``status.type == 'active'`` 视为「一轮在跑」, 回收绝不碰。
+        """
+        out: list[dict[str, Any]] = []
+        for thread_id in self.loaded_thread_ids(operator, timeout=timeout):
+            try:
+                resp = self.request(
+                    operator, "thread/read", {"threadId": thread_id, "includeTurns": False},
+                    timeout=timeout,
+                )
+            except CodexError:
+                # 读不到状态就**不**把它列进候选: 宁可不回收, 也不冒着误伤在跑轮次的风险。
+                continue
+            thread = (resp or {}).get("thread") if isinstance(resp, dict) else None
+            if not isinstance(thread, dict):
+                continue
+            status = thread.get("status")
+            turn_active = isinstance(status, dict) and status.get("type") == "active"
+            updated = thread.get("updatedAt") or thread.get("recencyAt") or thread.get("createdAt")
+            try:
+                last_activity_ms = int(float(updated) * 1000) if updated is not None else 0
+            except (TypeError, ValueError):
+                last_activity_ms = 0
+            out.append(
+                {
+                    "threadId": thread_id,
+                    "lastActivityMs": last_activity_ms,
+                    "turnActive": bool(turn_active),
+                }
+            )
+        return out
+
+    # ------------------------------------------------------------------ #
     # WebSocket bridge
     # ------------------------------------------------------------------ #
 

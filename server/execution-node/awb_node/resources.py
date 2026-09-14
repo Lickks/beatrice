@@ -245,6 +245,7 @@ class ResourceSnapshotService:
         daemon_by_operator = self._daemon_pids()
         codex_daemon_by_operator = self._daemon_pids_for(self.codex)
         sessions = self._live_sessions(daemon_by_operator)
+        codex_sessions = self._live_codex_sessions(codex_daemon_by_operator)
         # 没有任何 daemon 就没有进程树要求，别白扫一遍 /proc。
         processes = (
             _scan_processes(self.proc_root)
@@ -259,6 +260,7 @@ class ResourceSnapshotService:
                 now,
                 cpu_capacity,
                 codex_root_pid=codex_daemon_by_operator.get(op.id),
+                codex_sessions=codex_sessions.get(op.id),
                 processes=processes,
             )
             for op in operators
@@ -340,6 +342,33 @@ class ResourceSnapshotService:
                     results[op_id] = {"available": False, "count": None, "sessions": [], "error": str(e)}
         return results
 
+    def _live_codex_sessions(
+        self, codex_daemon_by_operator: dict[str, int]
+    ) -> dict[str, dict[str, Any]]:
+        """Codex 的活跃 thread 清单,形态对齐 ``_live_sessions``(Claude)。
+
+        数据源是 app-server 的 ``thread/loaded/list`` + 每线程 ``thread/read``(取状态
+        与活动时间),不是订阅数——实测 ``thread/unsubscribe``/断连都不释放内存,只有
+        ``thread/archive`` 才会让 thread 从 loaded 列表消失。
+        """
+        if self.codex is None or not codex_daemon_by_operator:
+            return {}
+        results: dict[str, dict[str, Any]] = {}
+        workers = min(8, len(codex_daemon_by_operator))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="resource-codex") as pool:
+            futures = {
+                pool.submit(self.codex.loaded_thread_states, op_id, timeout=_SESSION_TIMEOUT_SEC): op_id
+                for op_id in codex_daemon_by_operator
+            }
+            for future in as_completed(futures):
+                op_id = futures[future]
+                try:
+                    rows = future.result()
+                    results[op_id] = {"available": True, "count": len(rows), "sessions": rows}
+                except Exception as e:  # per-daemon degradation is part of the API
+                    results[op_id] = {"available": False, "count": None, "sessions": [], "error": str(e)}
+        return results
+
     def _operator_snapshot(
         self,
         op: Operator,
@@ -349,6 +378,7 @@ class ResourceSnapshotService:
         cpu_capacity: float,
         *,
         codex_root_pid: int | None = None,
+        codex_sessions: dict[str, Any] | None = None,
         processes: ProcessTable = _EMPTY_PROCESSES,
     ) -> dict[str, Any]:
         ticks, rss_bytes, process_count = (
@@ -426,15 +456,9 @@ class ResourceSnapshotService:
                 "cpu_percent": codex_cpu_percent,
                 "rss_bytes": codex_rss_bytes,
                 "process_count": codex_process_count,
-                # codex app-server 的会话级 live-count 依赖协议层支持,还没接
-                # (见 codex_host.py 模块说明 / 接入方案待拍板 #4)。如实报告
-                # "不可用",不伪造 0 值。
-                "live_sessions": {
-                    "available": False,
-                    "count": None,
-                    "sessions": [],
-                    "reason": "codex_session_list_not_implemented",
-                },
+                # 数据源是 app-server 的 thread/loaded/list + 每线程 thread/read。
+                "live_sessions": codex_sessions
+                or {"available": codex_root_pid is None, "count": 0, "sessions": []},
             },
             "disk": {
                 "total_usage_bytes": quota_info["workspace_usage_bytes"],
