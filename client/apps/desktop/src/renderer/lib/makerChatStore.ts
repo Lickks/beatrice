@@ -3915,9 +3915,13 @@ function applyInputProjection(
       queueAbortPending: projection.queueAbortPending,
       error: projection.error,
       usageLimitRecovery,
-      // projection 覆盖 error(dispatch 失败等,无 reason 语义)→ reason 一并清,
-      // 避免 silent-stop 的「继续」按钮挂在一条不相干的错误上。
-      errorReason: null,
+      // projection 覆盖 error(dispatch 失败等,无 reason 语义)。**同一条错误**的投影必须
+      // 保留 reason：终态 error 先在 maker:event 上带 reason 到达，紧接着 coordinator 的
+      // input projection 会带同一段 error 文本覆盖 state —— 无条件清 reason 会把刚注入的
+      // 稳定 reason(model-unavailable 等)抹成 null，红条于是退回网络类文案。
+      // 只有 error 真的换了一条(或清空)才清，避免 silent-stop 的「继续」按钮挂在不相干的错误上。
+      errorReason:
+        projection.error && projection.error === s.error ? s.errorReason : null,
       // 进入凭证切换等待态时同步清 stale recoverableError:等待中的消息永不 dispatch,
       // 没有 stream/turn-done 事件替它清 —— 残留会让视图的 error(=recoverableError
       // 回落)遮住等待横幅,复现"静默排队"(review P2 2026-07-04)。
