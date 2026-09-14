@@ -1,0 +1,299 @@
+"""Node-side savepoint module: the AWB Codex file-rewind substrate.
+
+These run against real git repos in a temp dir. The operator has no unix_uid on
+the test host, so ``operator_identity`` raises and git runs undemoted — the same
+degradation ``git_probe`` documents for non-POSIX/unit-test hosts. What is under
+test is the git plumbing and the invariants, not the demotion.
+
+Covered invariants:
+  * capture writes a hidden ref chain, never touching HEAD / branch / index
+  * turn-start + after-edit pairs are readable newest-first with trailer metadata
+  * a `skip_if_tree_equals` capture on an unchanged worktree produces no commit
+  * restore puts differing paths back to the target tree and deletes files the
+    target did not have
+  * restore never leaves the user's index dirty
+"""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from awb_node.git import savepoints
+from awb_common.store.types import Operator
+
+
+def make_operator(personal_root: str) -> Operator:
+    return Operator(
+        id="op_test",
+        name="alice",
+        display_name="Alice",
+        personal_root=personal_root,
+        created_at="2026-01-01T00:00:00+08:00",
+        active=True,
+        unix_user=None,
+        unix_uid=None,
+        unix_gid=None,
+        home_dir=None,
+        credential_mode="inherit",
+        lifecycle="active",
+        created_unix=False,
+    )
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=str(root), capture_output=True, text=True, check=True
+    )
+
+
+class SavepointTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.root = base / "workspace"
+        self.root.mkdir()
+        self.op = make_operator(str(base / "operator"))
+        Path(self.op.personal_root).mkdir(parents=True, exist_ok=True)
+
+        _git(self.root, "init", "-q", "-b", "main")
+        _git(self.root, "config", "user.email", "test@example.com")
+        _git(self.root, "config", "user.name", "Test")
+        (self.root / "seed.txt").write_text("seed\n", encoding="utf-8")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "seed")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    # ── capture ────────────────────────────────────────────────────────────
+
+    def test_capture_writes_hidden_ref_without_touching_head_or_index(self) -> None:
+        head_before = _git(self.root, "rev-parse", "HEAD").stdout.strip()
+
+        (self.root / "new.txt").write_text("hello\n", encoding="utf-8")
+        result = savepoints.capture(
+            self.root,
+            self.op,
+            session_id="sess_1",
+            kind="turn-start",
+            label="Turn start",
+            anchor="msg_1",
+        )
+        self.assertTrue(result["commit"])
+        self.assertFalse(result["skipped"])
+
+        # HEAD and the branch must not move; the new file must stay unstaged.
+        self.assertEqual(_git(self.root, "rev-parse", "HEAD").stdout.strip(), head_before)
+        self.assertEqual(_git(self.root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "main")
+        status = _git(self.root, "status", "--porcelain").stdout
+        self.assertIn("?? new.txt", status)
+
+        # The chain exists under the hidden namespace.
+        refs = _git(self.root, "for-each-ref", "--format=%(refname)", savepoints.REF_NAMESPACE).stdout
+        self.assertIn(savepoints.REF_NAMESPACE + "sess_1", refs)
+
+    def test_capture_records_trailer_metadata_and_pairs_are_listable(self) -> None:
+        (self.root / "a.txt").write_text("one\n", encoding="utf-8")
+        start = savepoints.capture(
+            self.root,
+            self.op,
+            session_id="sess_1",
+            kind="turn-start",
+            anchor="msg_1",
+        )
+        (self.root / "b.txt").write_text("two\n", encoding="utf-8")
+        after = savepoints.capture(
+            self.root,
+            self.op,
+            session_id="sess_1",
+            kind="after-edit",
+            anchor="msg_1",
+            baseline_commit=start["commit"],
+        )
+
+        entries = savepoints.list_savepoints(self.root, self.op, "sess_1")
+        self.assertEqual([e["kind"] for e in entries], ["after-edit", "turn-start"])
+        self.assertEqual(entries[0]["anchor"], "msg_1")
+        self.assertEqual(entries[0]["baselineCommit"], start["commit"])
+        self.assertEqual(entries[0]["commit"], after["commit"])
+        # Every entry mirrors the planner's expectation of a non-merge commit.
+        self.assertTrue(all(e["parentCount"] <= 1 for e in entries))
+
+    def test_capture_skips_when_tree_matches_baseline(self) -> None:
+        (self.root / "a.txt").write_text("one\n", encoding="utf-8")
+        start = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m"
+        )
+        # No file changed between the two captures.
+        after = savepoints.capture(
+            self.root,
+            self.op,
+            session_id="sess_1",
+            kind="after-edit",
+            anchor="m",
+            baseline_commit=start["commit"],
+            skip_if_tree_equals=start["commit"],
+        )
+        self.assertTrue(after["skipped"])
+        self.assertIsNone(after["commit"])
+        # The chain is unchanged: still only the turn-start.
+        self.assertEqual(len(savepoints.list_savepoints(self.root, self.op, "sess_1")), 1)
+
+    def test_capture_rejects_non_git_workspace(self) -> None:
+        plain = Path(self.tmp.name) / "not-a-repo"
+        plain.mkdir()
+        with self.assertRaises(savepoints.SavepointError) as cm:
+            savepoints.capture(plain, self.op, session_id="sess_1", kind="turn-start")
+        self.assertEqual(cm.exception.code, "not_a_git_repo")
+
+    def test_capture_rejects_bad_session_and_kind(self) -> None:
+        with self.assertRaises(savepoints.SavepointError) as cm:
+            savepoints.capture(self.root, self.op, session_id="../evil", kind="turn-start")
+        self.assertEqual(cm.exception.code, "bad_params")
+        with self.assertRaises(savepoints.SavepointError) as cm2:
+            savepoints.capture(self.root, self.op, session_id="sess_1", kind="not-a-kind")
+        self.assertEqual(cm2.exception.code, "bad_params")
+
+    # ── restore ────────────────────────────────────────────────────────────
+
+    def test_restore_returns_modified_and_added_files_to_target_tree(self) -> None:
+        (self.root / "keep.txt").write_text("original\n", encoding="utf-8")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "add keep")
+        baseline = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m1"
+        )
+
+        # The turn modifies one file and creates another.
+        (self.root / "keep.txt").write_text("changed\n", encoding="utf-8")
+        (self.root / "added.txt").write_text("new\n", encoding="utf-8")
+
+        result = savepoints.restore_paths(
+            self.root,
+            self.op,
+            session_id="sess_1",
+            target_commit=baseline["commit"],
+        )
+        self.assertEqual((self.root / "keep.txt").read_text(encoding="utf-8"), "original\n")
+        # The added file was absent from the baseline tree, so it must be removed.
+        self.assertFalse((self.root / "added.txt").exists())
+        self.assertIn("added.txt", result["deleted"])
+        self.assertIn("keep.txt", result["restored"])
+
+    def test_restore_deletes_only_differing_paths_and_leaves_index_clean(self) -> None:
+        (self.root / "keep.txt").write_text("original\n", encoding="utf-8")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "add keep")
+        status_before = _git(self.root, "status", "--porcelain").stdout
+
+        baseline = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m1"
+        )
+        (self.root / "temp.txt").write_text("junk\n", encoding="utf-8")
+
+        result = savepoints.restore_paths(
+            self.root, self.op, session_id="sess_1", target_commit=baseline["commit"]
+        )
+        self.assertEqual(result["deleted"], ["temp.txt"])
+        # The index was never involved: status matches the pre-rewind state.
+        self.assertEqual(_git(self.root, "status", "--porcelain").stdout, status_before)
+
+    def test_changed_paths_lists_worktree_delta_from_target(self) -> None:
+        (self.root / "keep.txt").write_text("original\n", encoding="utf-8")
+        baseline = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m1"
+        )
+        (self.root / "keep.txt").write_text("changed\n", encoding="utf-8")
+        (self.root / "extra.txt").write_text("new\n", encoding="utf-8")
+
+        paths = savepoints.changed_paths_vs_commit(self.root, self.op, baseline["commit"])
+        self.assertIn("keep.txt", paths)
+        self.assertIn("extra.txt", paths)
+        # An untouched tracked file is not in the restore set.
+        self.assertNotIn("seed.txt", paths)
+
+    def test_restore_handles_paths_with_spaces(self) -> None:
+        spaced = self.root / "my docs"
+        spaced.mkdir()
+        target_file = spaced / "notes v2.txt"
+        target_file.write_text("before\n", encoding="utf-8")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "add spaced")
+        baseline = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m1"
+        )
+
+        target_file.write_text("after\n", encoding="utf-8")
+        savepoints.restore_paths(
+            self.root, self.op, session_id="sess_1", target_commit=baseline["commit"]
+        )
+        self.assertEqual(target_file.read_text(encoding="utf-8"), "before\n")
+
+    # ── markers ────────────────────────────────────────────────────────────
+
+    def test_marker_appends_metadata_only_entry_without_new_bytes(self) -> None:
+        (self.root / "a.txt").write_text("one\n", encoding="utf-8")
+        start = savepoints.capture(
+            self.root, self.op, session_id="sess_1", kind="turn-start", anchor="m1"
+        )
+        marker = savepoints.marker(
+            self.root,
+            self.op,
+            session_id="sess_1",
+            kind="rewind-blocked",
+            label="gap",
+            anchor="m1",
+        )
+        self.assertTrue(marker)
+
+        entries = savepoints.list_savepoints(self.root, self.op, "sess_1")
+        self.assertEqual(entries[0]["kind"], "rewind-blocked")
+        # A marker reuses the tip tree, so it holds no worktree bytes of its own.
+        start_tree = _git(self.root, "rev-parse", f"{start['commit']}^{{tree}}").stdout.strip()
+        marker_tree = _git(self.root, "rev-parse", f"{marker}^{{tree}}").stdout.strip()
+        self.assertEqual(start_tree, marker_tree)
+
+    def test_marker_on_empty_chain_creates_root_so_a_gap_survives(self) -> None:
+        # First-turn gap: no snapshot exists yet, so the marker must still land
+        # and stay visible to the planner.
+        marker = savepoints.marker(
+            self.root, self.op, session_id="sess_fresh", kind="rewind-blocked", label="gap"
+        )
+        self.assertTrue(marker)
+        entries = savepoints.list_savepoints(self.root, self.op, "sess_fresh")
+        self.assertEqual([e["kind"] for e in entries], ["rewind-blocked"])
+
+    def test_delete_session_savepoints_removes_only_that_chain(self) -> None:
+        savepoints.capture(self.root, self.op, session_id="sess_1", kind="turn-start")
+        savepoints.capture(self.root, self.op, session_id="sess_2", kind="turn-start")
+        self.assertTrue(savepoints.delete_session_savepoints(self.root, self.op, "sess_1"))
+        self.assertEqual(savepoints.list_savepoints(self.root, self.op, "sess_1"), [])
+        self.assertEqual(len(savepoints.list_savepoints(self.root, self.op, "sess_2")), 1)
+
+
+class TrailerParseTests(unittest.TestCase):
+    def test_parses_label_and_fields(self) -> None:
+        message = (
+            "Turn start\n\n"
+            "X-Beatrice-Session: sess_1\n"
+            "X-Beatrice-Kind: turn-start\n"
+            "X-Beatrice-Anchor: msg_1\n"
+            "X-Beatrice-Baseline: abc123\n"
+        )
+        label, fields = savepoints.parse_trailer_block(message)
+        self.assertEqual(label, "Turn start")
+        self.assertEqual(fields["Session"], "sess_1")
+        self.assertEqual(fields["Kind"], "turn-start")
+        self.assertEqual(fields["Baseline"], "abc123")
+
+    def test_message_without_trailers_yields_empty_fields(self) -> None:
+        label, fields = savepoints.parse_trailer_block("just a normal commit")
+        self.assertEqual(label, "just a normal commit")
+        self.assertEqual(fields, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1293,10 +1293,12 @@ def _codex_agent_capabilities(*, operator: Any = None) -> dict[str, Any]:
         "ssh_upload_enabled": _ssh_upload_enabled(),
         "supportsSessionAgentSwitch": False,
         "supportsSessionAgentSwitchCas": False,
-        # AWB 侧尚未接 codex 的 plan mode / fork / rollback / compact 桥接，如实报
-        # 不支持，不要提前声明成 True 让桌面走一条服务端还没搭好的路。
+        # AWB 侧尚未接 codex 的 plan mode / fork / compact 桥接，如实报不支持，不要
+        # 提前声明成 True 让桌面走一条服务端还没搭好的路。
         "planMode": {"supported": False, "reason": "not-implemented"},
         "fork": {"supported": False, "reason": "not-implemented"},
-        "rewind": {"supported": False, "reason": "not-implemented"},
+        # rewind 已接：对话走 app-server thread/rollback 透传，文件回退走节点侧
+        # savepoint RPC（见 awb_node/git/savepoints.py）。
+        "rewind": {"supported": True},
         "manualCompact": {"supported": False, "reason": "not-implemented"},
     }

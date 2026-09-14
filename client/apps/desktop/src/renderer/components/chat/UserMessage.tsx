@@ -58,7 +58,6 @@ import { useChatSessionFile } from './ChatSessionFileContext';
 import { isRemoteFileOrigin, originDeviceId, toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
 import {
   isAwbBackedSession,
-  isAwbRemoteHostId,
   parseSshProjectWorkingDir,
 } from '../../../shared/awbProfile';
 import { rewriteToRemoteMediaOrigin } from '../../../shared/remoteMediaUrl';
@@ -978,22 +977,24 @@ export function UserMessage({
     [sessionFileCtx],
   );
   const { capabilities } = useAgentCapabilities(makerKind, remoteDeviceId);
-  // Fork 仍要重建独立会话,远端 cc-mgr 还没接。Rewind 已接到 AWB 节点 Claude
-  // (query/rewindFiles + checkpoint rebuild); SSH scratch / device-link 仍藏。
+  // Rewind 的两个引擎都在 AWB 节点侧落地：Claude 走 cc-mgr 原生
+  // query/rewindFiles + checkpoint rebuild，Codex 走 app-server thread/rollback
+  // 透传（对话）+ 节点侧 savepoint RPC（文件，见 awb_node/git/savepoints.py）。
+  // SSH scratch 项目与 device-link（另一台机器）仍藏。
   const isRemote = Boolean(remoteHostId);
-  const awbClaudeRewindAllowed =
-    isAwbRemoteHostId(remoteHostId) &&
-    makerKind === 'claude-code' &&
-    !parseSshProjectWorkingDir(workingDir);
-  const remoteRewindBlocked = isRemote && !awbClaudeRewindAllowed;
-  const codexRewindEntryAllowed = agentKind !== 'codex' || gitSafetyAutoSnapshotEnabled;
+  const awbBacked = isAwbBackedSession(workingDir, remoteHostId, remoteDeviceId);
+  const awbRewindAllowed = awbBacked && !parseSshProjectWorkingDir(workingDir);
+  const remoteRewindBlocked = isRemote && !awbRewindAllowed;
+  // Codex 的 Git safety 前置只对本机会话成立：AWB 的文件回退在节点侧 savepoint，
+  // 不读桌面这份开关；在这里一并要求它会把 Codex 的 AWB 入口整个 fail-closed 关掉。
+  const codexRewindEntryAllowed =
+    agentKind !== 'codex' || awbBacked || gitSafetyAutoSnapshotEnabled;
   // AWB / SSH 会话的分叉不走本机 SDK,而是在右侧栏开一条侧边对话、由 Server 上的
   // Claude 从该消息处分叉(见 useForkAtMessage)。所以上游那条"远程一律不给"的
   // 门禁对它们不成立 —— 按 isAwbBackedSession 判,SSH 项目一并覆盖。
   // device-link(另一台机器)仍走原来的远程禁用。
-  const awbBackedFork = isAwbBackedSession(workingDir, remoteHostId, remoteDeviceId);
   const forkSupported =
-    (!isRemote || awbBackedFork) && (!agentKind || (capabilities?.fork?.supported ?? true));
+    (!isRemote || awbBacked) && (!agentKind || (capabilities?.fork?.supported ?? true));
   const rewindSupported =
     codexRewindEntryAllowed &&
     !remoteRewindBlocked &&

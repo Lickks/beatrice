@@ -37,6 +37,7 @@ import {
   buildCodexFileRewindPlan,
   CodexFileRewindPlanError,
   type CodexFileRestorePlan,
+  type CodexFileRewindRepoContext,
   type CodexRewindPlan,
   type CodexRewindSavepoint,
   type CodexRewindUserMessage,
@@ -60,6 +61,14 @@ import {
 } from '../git-snapshot/gitSnapshotService';
 import { detectCwd } from '../worktree/WorktreeManager.js';
 import { gitExec } from '../worktree/gitExec';
+import { isAwbBackedSession, parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
+import {
+  awbListSavepointChangedPaths,
+  awbListSavepoints,
+  awbRestoreSavepointPaths,
+  awbSavepointCapture,
+  awbSavepointMarker,
+} from '../awb/savepoints.js';
 import {
   loadClaudeTranscriptAnchorIndex,
   parseClaudeAgentMeta,
@@ -377,7 +386,11 @@ export async function previewRewindAtMessage(
     throw rewindError('NO_LIVE_QUERY', '会话未激活');
   }
   if (ctx.agentKind === 'codex' || ctx.agentKind === 'pi') {
-    return previewCodexFileRewindPlan(await buildCodexFilePlanForSession(sessionId, clientId, ctx.codexUserMessages ?? [], makerSession));
+    const plan = await buildCodexFilePlanForSession(sessionId, clientId, ctx.codexUserMessages ?? [], makerSession);
+    if (plan.mode === 'file-restore' && isAwbRewindPlan(makerSession)) {
+      return previewAwbCodexFileRestorePlan(plan, makerSession.workDir);
+    }
+    return previewCodexFileRewindPlan(plan);
   }
   if (!ctx.userUuid) {
     // 老 Claude 消息没有 user uuid：文件层面没有可预览 checkpoint，仅截断对话历史。
@@ -393,8 +406,26 @@ export async function previewRewindAtMessage(
   return await makerSession.previewRewindFiles(ctx.userUuid);
 }
 
-async function previewCodexFileRewindPlan(plan: CodexRewindPlan): Promise<RewindFilesResult> {
-  if (plan.mode === 'file-restore') return previewCodexFileRestorePlan(plan);
+/**
+ * AWB restore preview: ask the node which paths differ from the target tree.
+ *
+ * The node computes the same set the restore will touch (worktree written into a
+ * temporary index, diffed against the target tree), so the count shown matches
+ * what the commit will change. Per-file line counts are not available from the
+ * node; the dialog only needs the file list and `canRewind`.
+ */
+async function previewAwbCodexFileRestorePlan(
+  plan: CodexFileRestorePlan,
+  workDir: string,
+): Promise<RewindFilesResult> {
+  const files = await awbListSavepointChangedPaths(workDir, {
+    sessionId: plan.sessionId,
+    targetCommit: plan.baselineCommit,
+  });
+  return { canRewind: true, filesChanged: files, insertions: 0, deletions: 0 };
+}
+
+async function previewCodexFileRewindPlan(plan: CodexRewindPlan): Promise<RewindFilesResult> {  if (plan.mode === 'file-restore') return previewCodexFileRestorePlan(plan);
   if (plan.mode !== 'file-rewind') return { canRewind: true, filesChanged: [], insertions: 0, deletions: 0 };
   const files = new Set<string>(); let insertions = 0; let deletions = 0;
   for (const commit of plan.revertCommitsNewestFirst) {
@@ -454,6 +485,87 @@ async function previewCodexFileRestorePlan(plan: CodexFileRestorePlan): Promise<
   });
 }
 
+/**
+ * AWB file-restore commit: node-side restore, then the conversation rollback.
+ *
+ * Ordering is deliberate and mirrors the local executor: the node takes a
+ * pre-rollback savepoint inside `savepoint_restore` *before* touching any file
+ * (so every byte it overwrites is recoverable from the chain), then rewrites the
+ * files, and only then does the Codex thread rollback run. If the thread
+ * rollback fails after files moved, the files are put back from the pre-rollback
+ * savepoint so the two halves cannot diverge.
+ */
+async function executeAwbCodexFileRestoreWithThreadRollback(
+  plan: CodexFileRestorePlan,
+  workDir: string,
+  commitThreadRollback: () => Promise<{ sdkSessionId?: string } | undefined>,
+  sessionId: string,
+): Promise<{ sdkSessionId?: string } | undefined> {
+  const preRollback = await awbSavepointCapture(workDir, {
+    sessionId,
+    kind: 'pre-rollback',
+    label: '回退前的工作区快照',
+    anchor: plan.targetMessageClientId,
+  });
+  if (!preRollback.commit) {
+    throw rewindError('REWIND_GIT_FAILED', '回退前快照未产生提交，已中止文件回退');
+  }
+
+  let restored: string[] = [];
+  try {
+    const result = await awbRestoreSavepointPaths(workDir, {
+      sessionId,
+      targetCommit: plan.baselineCommit,
+    });
+    restored = [...result.restored, ...result.deleted];
+  } catch (err) {
+    log.error(`[rewind commit] AWB codex file restore failed`, {
+      sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw rewindError(
+      'REWIND_GIT_FAILED',
+      `文件回退失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  try {
+    const rollback = await commitThreadRollback();
+    // Marker is bookkeeping only; a failure must not undo a successful restore.
+    await awbSavepointMarker(workDir, {
+      sessionId,
+      kind: 'rollback',
+      label: 'Codex rewind files',
+      anchor: plan.targetMessageClientId,
+      extraMeta: {
+        rollbackTarget: plan.targetMessageClientId,
+        preRollbackCommit: preRollback.commit,
+        reverts: plan.restoreCommitsNewestFirst.map((entry) => entry.commit),
+      },
+    }).catch((markerErr) => {
+      log.warn('[rewind commit] rollback marker failed (restore already applied)', {
+        sessionId,
+        error: markerErr instanceof Error ? markerErr.message : String(markerErr),
+      });
+      return null;
+    });
+    return rollback;
+  } catch (err) {
+    if (restored.length > 0) {
+      await awbRestoreSavepointPaths(workDir, {
+        sessionId,
+        targetCommit: preRollback.commit,
+      }).catch((healErr) => {
+        log.error('[rewind commit] AWB file restore compensation failed', {
+          sessionId,
+          error: healErr instanceof Error ? healErr.message : String(healErr),
+        });
+      });
+    }
+    throw err;
+  }
+}
+
 async function collectRestoreAffectedPaths(plan: CodexFileRestorePlan): Promise<string[]> {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -502,6 +614,13 @@ function toPlannerSavepoint(snapshot: SnapshotEntry): CodexRewindSavepoint {
 }
 
 async function loadCodexFileRewindRepoContext(makerSession: { workDir: string; remoteHostId?: string | null }, sessionId: string) {
+  // AWB Codex 的文件回退链在节点侧(见 awb_node/git/savepoints.py):工作区不是本机
+  // 路径, 本地 git 探针在这里必然落空, 所以改读节点的 savepoint RPC, 而不是把整类
+  // 会话判成 remote-session 降级为只管对话。
+  if (isAwbBackedSession(makerSession.workDir, makerSession.remoteHostId)) {
+    return loadAwbCodexFileRewindRepoContext(makerSession.workDir, sessionId);
+  }
+  // 本机原生 SSH(裸路径 + host)、device-link 仍是远端会话: 文件回退不在本机磁盘上。
   if (makerSession.remoteHostId) return { kind: 'remote-session' as const };
   const cwd = await detectCwd(makerSession.workDir);
   if (!cwd.gitInstalled || !cwd.isGitRepo || !cwd.repoRoot || cwd.isInsideWorktree) return { kind: 'non-git-workdir' as const };
@@ -537,6 +656,52 @@ async function loadCodexFileRewindRepoContext(makerSession: { workDir: string; r
       ...(shadowResult.truncated ? { shadowSavepointsTruncated: true } : {}),
     };
   });
+}
+
+/**
+ * AWB variant of the repo context: the savepoint chain lives on the node.
+ *
+ * `repoRoot` is the logical AWB workdir (an `awb://…` identifier, not a disk
+ * path) — it is only ever handed back to `awbRestoreSavepointPaths`, which
+ * resolves it through the node RPC. Node chains have no legacy-branch bucket, so
+ * every entry is `shadow`, which also keeps the planner off its git-reference
+ * paths.
+ */
+async function loadAwbCodexFileRewindRepoContext(
+  workDir: string,
+  sessionId: string,
+): Promise<CodexFileRewindRepoContext> {
+  const entries = await awbListSavepoints(workDir, sessionId);
+  return {
+    kind: 'local-git',
+    repoRoot: workDir,
+    currentHead: '',
+    currentBranch: '',
+    savepointsNewestFirst: entries.map((entry) => ({
+      commit: entry.commit,
+      sessionId,
+      kind: entry.kind as CodexRewindSavepoint['kind'],
+      source: 'shadow' as const,
+      branch: entry.branch ?? '',
+      parentCount: entry.parentCount,
+      ...(entry.anchor ? { anchor: entry.anchor } : {}),
+      ...(entry.label ? { label: entry.label } : {}),
+      ...(entry.baselineCommit ? { baselineCommit: entry.baselineCommit } : {}),
+    })),
+  };
+}
+
+/** True when the plan's repo is an AWB logical workdir (node-side chain).
+ *
+ * SSH scratch projects are excluded on purpose: their workspace is a Server
+ * scratch dir, so they keep the pre-existing conversation-only behavior, matching
+ * the Claude rewind gate.
+ */
+function isAwbRewindPlan(
+  makerSession: { workDir: string; remoteHostId?: string | null },
+): boolean {
+  if (parseSshProjectWorkingDir(makerSession.workDir)) return false;
+  return isAwbBackedSession(makerSession.workDir, makerSession.remoteHostId);
 }
 
 /**
@@ -587,19 +752,28 @@ export async function commitRewindAtMessage(
     };
     // shadow 保存点走文件恢复执行器,legacy 保存点走原 revert 执行器;
     // conversation-only 计划两个执行器都会直接透传 thread rollback。
-    const result =
-      filePlan.mode === 'file-restore'
-        ? await executeCodexFileRestorePlanWithThreadRollback(filePlan, sessionId, {
-            commitThreadRollback,
-            onCompensationError: (compErr, execution) =>
-              logCompensationError(compErr, execution.rollbackCommit),
-          })
-        : await executeCodexFileRewindPlanWithThreadRollback(filePlan, sessionId, {
-            commitThreadRollback,
-            onCompensationError: (compErr, execution) =>
-              logCompensationError(compErr, execution.rollbackCommit),
-          });
-    rewindResult = result.threadRollback;
+    if (filePlan.mode === 'file-restore' && isAwbRewindPlan(makerSession)) {
+      rewindResult = await executeAwbCodexFileRestoreWithThreadRollback(
+        filePlan,
+        makerSession.workDir,
+        () => makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop }),
+        sessionId,
+      );
+    } else {
+      const result =
+        filePlan.mode === 'file-restore'
+          ? await executeCodexFileRestorePlanWithThreadRollback(filePlan, sessionId, {
+              commitThreadRollback,
+              onCompensationError: (compErr, execution) =>
+                logCompensationError(compErr, execution.rollbackCommit),
+            })
+          : await executeCodexFileRewindPlanWithThreadRollback(filePlan, sessionId, {
+              commitThreadRollback,
+              onCompensationError: (compErr, execution) =>
+                logCompensationError(compErr, execution.rollbackCommit),
+            });
+      rewindResult = result.threadRollback;
+    }
   } else if (ctx.userUuid) {
     rewindResult = await makerSession.commitRewindFiles(ctx.userUuid, ctx.assistantUuid!);
   } else {
