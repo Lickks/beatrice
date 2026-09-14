@@ -522,6 +522,7 @@ const DONUT_STROKE = 'var(--surface-elevated)';
  * 描边必须定宽:viewBox 半边长 60 而环图显示 224/256px,不写 non-scaling-stroke 时
  * strokeWidth 是按 viewBox 单位再放大 1.87~2.13 倍的,同一份代码在两个断点下缝宽还不一样。
  * 定宽 2px 才是 ZCode 的实参(strokeWidth 2),缝宽也不再随尺寸漂。
+ * 只用于多片;单片走闭合 <circle>,不设描边(见下方扇区)。
  */
 const DONUT_STROKE_WIDTH = 2;
 
@@ -568,8 +569,32 @@ function Donut({
               const share = total > 0 ? m.tokens / total : 0;
               const sweep = share * usable;
               const start = cursor + gap / 2;
-              const end = start + (models.length === 1 ? Math.min(sweep, 359.9) : sweep);
+              const single = models.length === 1;
+              const end = start + (single ? Math.min(sweep, 359.9) : sweep);
               cursor += sweep + gap;
+              const hit = {
+                className: 'cursor-pointer',
+                onMouseEnter: () => setHoverModel(m.model),
+                onMouseLeave: () => setHoverModel(null),
+              };
+              // 只有一片时整圈用闭合的 <circle> 画。SVG 的弧命令起终点重合会整段
+              // 不渲染，所以弧线只能画到 359.9 度；那 0.1 度的切口本身看不见，但描边
+              // 会从两侧各吃一半、把它撑成一道约 1.8px 的缝。<circle> 没有切口，
+              // 描边只是它自己的环宽，不随 viewBox 缩放。
+              if (single) {
+                return (
+                  <circle
+                    key={m.model}
+                    cx={60}
+                    cy={60}
+                    r={(DONUT_INNER_R + DONUT_OUTER_R) / 2}
+                    fill="none"
+                    stroke={m.color}
+                    strokeWidth={DONUT_OUTER_R - DONUT_INNER_R}
+                    {...hit}
+                  />
+                );
+              }
               return (
                 <path
                   key={m.model}
@@ -578,9 +603,7 @@ function Donut({
                   stroke={DONUT_STROKE}
                   strokeWidth={DONUT_STROKE_WIDTH}
                   vectorEffect="non-scaling-stroke"
-                  className="cursor-pointer"
-                  onMouseEnter={() => setHoverModel(m.model)}
-                  onMouseLeave={() => setHoverModel(null)}
+                  {...hit}
                 />
               );
             })}
