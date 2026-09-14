@@ -340,6 +340,26 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         asyncio.create_task(orphan_loop())
 
+        async def log_housekeep_loop() -> None:
+            """日志治理：跨天归档 + 清理过期份（进程日志跨天时自管，daemon 归这里）。
+
+            启动期先跑一次（补上容器重建期间错过的跨天），之后每小时看一次——跨天
+            时刻不确定，一小时粒度足够，代价只是几次 stat。
+            """
+            from awb_common.admin import operator_diagnostics as diag
+
+            retention = int(getattr(settings, "log_retention_days", 30) or 30)
+            while True:
+                try:
+                    await asyncio.to_thread(
+                        diag.housekeep_daemon_logs, store, retention_days=retention
+                    )
+                except Exception:  # noqa: BLE001 — 治理失败不该拖垮节点
+                    logging.getLogger("awb.log_housekeep").exception("daemon log housekeeping failed")
+                await asyncio.sleep(3600.0)
+
+        asyncio.create_task(log_housekeep_loop())
+
         async def session_reclaim_loop() -> None:
             """周期性跨引擎会话回收(Claude+Codex 共享上限与空闲阈值)。
 

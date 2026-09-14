@@ -20,11 +20,18 @@ from awb_common.log_context import bind
 from awb_common.config import Settings
 from awb_common.logging_setup import (
     AwbFormatter,
+    DailyFileHandler,
+    NoiseFilter,
     configure_logging,
+    log_dir,
     log_file_path,
     normalize_level,
+    parse_daily_name,
     parse_log_line,
+    prune_daemon_logs,
+    prune_daily_logs,
     reset_logging,
+    rotate_daemon_log,
 )
 
 
@@ -128,6 +135,135 @@ class ConfigureLoggingTests(unittest.TestCase):
         self.assertEqual(logging.getLogger().getEffectiveLevel(), logging.WARNING)
         self.assertEqual(normalize_level("debug"), logging.DEBUG)
         self.assertEqual(normalize_level("nonsense"), logging.INFO)
+
+
+class DailyRotationTests(unittest.TestCase):
+    """按天切 / 单日上限续卷 / 按天保留 —— 全仓唯一一套日志治理规则。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _handler(self, **kw):
+        h = DailyFileHandler(self.dir, "node", **kw)
+        h.setFormatter(AwbFormatter("%(message)s"))
+        return h
+
+    @staticmethod
+    def _emit(handler, msg, created):
+        record = logging.LogRecord("awb.rpc", logging.INFO, "x", 1, msg, None, None)
+        record.created = created
+        handler.emit(record)
+
+    def test_splits_by_utc_day(self) -> None:
+        handler = self._handler()
+        self._emit(handler, "day1", 1_700_000_000.0)   # 2023-11-14 UTC
+        self._emit(handler, "day2", 1_700_086_400.0)   # +1 天
+        handler.close()
+        names = sorted(p.name for p in self.dir.glob("*.log*"))
+        self.assertEqual(names, ["node-2023-11-14.log", "node-2023-11-15.log"])
+
+    def test_rolls_within_day_past_size_cap(self) -> None:
+        handler = self._handler(max_bytes_per_day=12, max_daily_backups=3)
+        for i in range(6):
+            self._emit(handler, f"line{i}-padding", 1_700_000_000.0)
+        handler.close()
+        names = sorted(p.name for p in self.dir.glob("*.log*"))
+        # 单日上限 + 最多 3 卷：不再无限滚。
+        self.assertLessEqual(len(names), 4)
+        self.assertTrue(any(n.endswith(".log.1") for n in names))
+
+    def test_prune_by_day(self) -> None:
+        (self.dir / "node-2020-01-01.log").write_text("old", encoding="utf-8")
+        (self.dir / "node-2020-01-02.log.1").write_text("old", encoding="utf-8")
+        (self.dir / "node-2026-09-14.log").write_text("new", encoding="utf-8")
+        (self.dir / "unrelated-2020-01-01.log").write_text("other role", encoding="utf-8")
+        removed = prune_daily_logs(self.dir, "node", retention_days=30, now=1_760_000_000.0)
+        self.assertEqual(removed, 2)
+        remaining = sorted(p.name for p in self.dir.glob("*.log*"))
+        # 别的 role 不归它管。
+        self.assertIn("node-2026-09-14.log", remaining)
+        self.assertIn("unrelated-2020-01-01.log", remaining)
+        self.assertNotIn("node-2020-01-01.log", remaining)
+
+    def test_parse_daily_name(self) -> None:
+        self.assertEqual(parse_daily_name("control-plane-2026-09-14.log"), "2026-09-14")
+        self.assertEqual(parse_daily_name("execution-node-2026-09-14.log.2"), "2026-09-14")
+        self.assertIsNone(parse_daily_name("helper.log"))
+        self.assertIsNone(parse_daily_name("op_42.log"))
+
+
+class DaemonRotationTests(unittest.TestCase):
+    """daemon 日志：copytruncate 归档（不能改名，daemon 自己持有 fd）。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.now = 1_760_000_000.0  # 2025-10-09 UTC
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _log(self, name: str, text: str, mtime: float) -> Path:
+        p = self.dir / name
+        p.write_text(text, encoding="utf-8")
+        import os
+
+        os.utime(p, (mtime, mtime))
+        return p
+
+    def test_archives_stale_and_clears_current(self) -> None:
+        p = self._log("op_1.log", "yesterday\n", self.now - 2 * 86400)
+        archive = rotate_daemon_log(p, label="ccmgr", now=self.now)
+        assert archive is not None
+        # 归档名用子系统名，不是 operator id —— operator 目录已经说明是谁的。
+        self.assertTrue(archive.name.startswith("ccmgr-"), archive.name)
+        self.assertEqual(archive.read_text(encoding="utf-8"), "yesterday\n")
+        # 当前文件被清空、但文件本身还在（daemon 的 fd 仍有效）。
+        self.assertEqual(p.read_text(encoding="utf-8"), "")
+
+    def test_today_file_untouched(self) -> None:
+        p = self._log("op_1.log", "today\n", self.now - 60)
+        self.assertIsNone(rotate_daemon_log(p, now=self.now))
+        self.assertEqual(p.read_text(encoding="utf-8"), "today\n")
+
+    def test_empty_file_skipped(self) -> None:
+        p = self._log("op_1.log", "", self.now - 2 * 86400)
+        self.assertIsNone(rotate_daemon_log(p, now=self.now))
+
+    def test_prune_archives(self) -> None:
+        self._log("op_1-2020-01-01.log", "old", self.now)
+        self._log("op_1-2025-10-08.log", "recent", self.now)
+        removed = prune_daemon_logs(self.dir, retention_days=30, now=self.now)
+        self.assertEqual(removed, 1)
+        self.assertFalse((self.dir / "op_1-2020-01-01.log").exists())
+        self.assertTrue((self.dir / "op_1-2025-10-08.log").exists())
+
+    def test_prune_leaves_current_file(self) -> None:
+        # 当前日志名是 op_1.log，没有日期，不该被保留期误删。
+        self._log("op_1.log", "live", self.now - 100 * 86400)
+        prune_daemon_logs(self.dir, retention_days=30, now=self.now)
+        self.assertTrue((self.dir / "op_1.log").exists())
+
+
+class NoiseFilterTests(unittest.TestCase):
+    def test_health_and_heartbeat_dropped(self) -> None:
+        f = NoiseFilter()
+        for path in ("/health", "/ready", "/node/heartbeat", "/health?x=1"):
+            rec = logging.LogRecord(
+                "uvicorn.access", logging.INFO, "x", 1, "%s %s %s",
+                ("1.2.3.4:1", "GET", path, "HTTP/1.1", 200), None,
+            )
+            self.assertFalse(f.filter(rec), path)
+        for path in ("/rpc", "/admin/", "/auth/login"):
+            rec = logging.LogRecord(
+                "uvicorn.access", logging.INFO, "x", 1, "%s %s %s",
+                ("1.2.3.4:1", "POST", path, "HTTP/1.1", 200), None,
+            )
+            self.assertTrue(f.filter(rec), path)
 
 
 if __name__ == "__main__":

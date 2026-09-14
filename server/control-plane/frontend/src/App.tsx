@@ -10,6 +10,7 @@ import NodeDetailPage from "./pages/NodeDetailPage";
 import ResourcesPage from "./pages/ResourcesPage";
 import ClientReleasesPage from "./pages/ClientReleasesPage";
 import ClientLogsPage from "./pages/ClientLogsPage";
+import ServiceLogPage from "./pages/ServiceLogPage";
 import CompliancePage from "./pages/CompliancePage";
 import { IconBrand, IconBox, IconDownload, IconLogout, IconServer, IconSettings, IconStop, IconUsage, IconUsers } from "./icons";
 
@@ -52,6 +53,10 @@ function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/client-logs">
             <IconDownload />
             客户端日志
+          </NavLink>
+          <NavLink to="/service-logs">
+            <IconServer />
+            服务日志
           </NavLink>
           <NavLink to="/settings">
             <IconSettings />
@@ -143,6 +148,14 @@ export default function App() {
         element={
           <Private>
             <ClientLogsPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/service-logs"
+        element={
+          <Private>
+            <ServiceLogPage />
           </Private>
         }
       />

@@ -213,6 +213,7 @@ class NodeOperations:
             "client_log_list": self.client_log_list,
             "client_log_read": self.client_log_read,
             "operator_diagnostics": self.operator_diagnostics,
+            "service_log_read": self.service_log_read,
             "settings_get": self.settings_get,
             "settings_patch": self.settings_patch,
             "runtime_config_apply": self.runtime_config_apply,
@@ -521,6 +522,24 @@ class NodeOperations:
             since_ms=since_ms,
             limit=limit,
         )
+
+    def service_log_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        """读本节点某一天的服务日志（不按账号），给管理端「服务日志」页与应急路径用。"""
+        from awb_common.admin import operator_diagnostics as diag
+
+        try:
+            limit = int(params.get("limit") or diag.DEFAULT_LIMIT)
+        except (TypeError, ValueError):
+            limit = diag.DEFAULT_LIMIT
+        result = diag.read_service_log(
+            self.settings,
+            date=params.get("date"),
+            min_level=params.get("min_level"),
+            limit=limit,
+        )
+        result["node_id"] = str(getattr(self.settings, "node_id", "") or "")
+        result["role"] = str(getattr(self.settings, "role", "") or "")
+        return result
 
     def _operator(self, params: dict[str, Any], *, required: bool = True) -> Operator | None:
         identifier = str(

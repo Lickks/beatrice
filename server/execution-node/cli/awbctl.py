@@ -315,11 +315,25 @@ def cmd_logs(args: argparse.Namespace) -> int:
     这是应急路径：控制面挂了、管理端打不开时，SSH 上节点仍要能看日志。所以这里
     只解析 data-dir（``--data-dir`` / ``AWB_DATA_DIR``），不走 load_settings ——
     后者在 execution-node 角色下会校验一整套节点凭证，那是起服的要求，不是读日志的。
+
+    日志按天归档成 ``<data_dir>/logs/<role>-YYYY-MM-DD.log``；``--date`` 看某一天
+    （不用记路径，就是日期），不给就看最近 ``--since`` 窗口（跨天文件合并）。
     """
     from awb_common.admin import operator_diagnostics as diag
 
     data_dir = Path(getattr(args, "data_dir", None) or os.environ.get("AWB_DATA_DIR") or "./data")
     name = str(args.name).strip()
+
+    if getattr(args, "date", None):
+        wanted = str(args.date).strip()
+        service = diag.read_service_log(data_dir, date=wanted, min_level="debug", limit=MAX_LOG_LINES)
+        lines = [row for row in service["lines"] if row.get("operator") == name]
+        print(json.dumps(
+            {"operator": name, "date": wanted, "logDir": str(data_dir / "logs"), "lines": lines},
+            indent=2, ensure_ascii=False,
+        ))
+        return EXIT_OK
+
     since_ms = None
     if getattr(args, "since", None):
         since_ms = int(time.time() * 1000) - _parse_duration_ms(args.since)
@@ -337,6 +351,10 @@ def cmd_logs(args: argparse.Namespace) -> int:
         payload["daemons"] = diag.read_daemon_logs_by_name(data_dir, name)
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     return EXIT_OK
+
+
+#: --date 模式最多回多少行（一天可能很大，回太多没有意义）。
+MAX_LOG_LINES = 20000
 
 
 def _parse_duration_ms(raw: str) -> int:
@@ -413,6 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 不走 RPC、不开数据库（DB 也可能就是坏的那个），所以不加 node_ops_command。
     logs = sub.add_parser("logs", help="aggregate one operator's server logs (files, no DB)")
     logs.add_argument("name", help="operator username")
+    logs.add_argument("--date", default=None, help="serve one day, e.g. 2026-09-14（按天归档）")
     logs.add_argument("--since", default=None, help="time window, e.g. 30m / 2h / 1d（默认全部）")
     logs.add_argument("--limit", type=int, default=None, help="max process-log lines")
     logs.add_argument("--daemon", action="store_true", help="also include cc-mgr/codex/ssh-helper tails")

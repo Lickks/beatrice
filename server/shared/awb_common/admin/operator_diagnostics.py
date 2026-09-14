@@ -144,6 +144,73 @@ def _daemon_entries(personal_root: Path) -> list[tuple[str, Path]]:
     return out
 
 
+def read_service_log(
+    source: Any,
+    *,
+    date: str | None = None,
+    min_level: str | None = None,
+    limit: int = DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    """读某一天的**服务日志**（该节点所有进程日志），按级别过滤。
+
+    与 :func:`read_node_log` 的区别：那个按 ``op=`` 收拢到一个账号，这个不按账号，
+    用于「服务整体不对」时看全量。日期缺省是今天（UTC）——与文件命名同基准。
+    """
+    from awb_common.logging_setup import parse_daily_name
+
+    wanted_date = str(date or "").strip() or _date_key_now()
+    level_floor = _LEVEL_ORDER.get(str(min_level or "info").strip().upper(), 0)
+    capped = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
+
+    directory = _log_dir(source)
+    matched: list[dict[str, Any]] = []
+    for path in sorted(directory.glob("*.log*")) if directory.is_dir() else []:
+        if not path.is_file() or parse_daily_name(path.name) != wanted_date:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for raw in text.splitlines():
+            parsed = parse_log_line(raw)
+            if parsed is None:
+                if matched:
+                    matched[-1]["msg"] += "\n" + raw
+                continue
+            if _LEVEL_ORDER.get(parsed["level"], 99) < level_floor:
+                continue
+            matched.append(
+                {
+                    "ts": parsed["ts"],
+                    "level": parsed["level"],
+                    "logger": parsed["logger"],
+                    "operator": parsed["operator"],
+                    "session": parsed["session"],
+                    "msg": parsed["msg"],
+                    "source": path.name,
+                }
+            )
+    return {
+        "date": wanted_date,
+        "lines": matched[-capped:],
+        "matched": len(matched),
+        "truncated": len(matched) > capped,
+    }
+
+
+#: 级别高低序，用于 min_level 过滤。
+_LEVEL_ORDER = {
+    "DEBUG": 0, "INFO": 10, "WARNING": 20, "WARN": 20,
+    "ERROR": 30, "CRITICAL": 40, "FATAL": 40,
+}
+
+
+def _date_key_now() -> str:
+    import time as _time
+
+    return _time.strftime("%Y-%m-%d", _time.gmtime())
+
+
 def _daemon_reader(pairs: list[tuple[str, Path]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for name, path in pairs:
@@ -173,6 +240,48 @@ def personal_root_for(source: Any, name: str) -> Path:
 def read_daemon_logs_by_name(source: Any, name: str) -> list[dict[str, Any]]:
     """按用户名读 daemon 日志，不碰数据库（应急路径用）。"""
     return _daemon_reader(_daemon_entries(personal_root_for(source, name)))
+
+
+def daemon_log_paths(operator_row: Any) -> list[tuple[str, Path]]:
+    """该 operator 三个 daemon 的 (子系统名, 当前日志路径)。
+
+    子系统名用于归档命名（``ccmgr-<日期>.log``）与诊断页展示；当前文件名是 operator id。
+    """
+    op_id = str(getattr(operator_row, "id", "") or "")
+    home_dir = str(getattr(operator_row, "home_dir", "") or "")
+    if not home_dir:
+        return []
+    state = Path(home_dir).parent / "state"
+    return [
+        ("ccmgr", state / "ccmgr" / f"{op_id}.log"),
+        ("codex", state / "codex" / f"{op_id}.log"),
+        ("helper", state / "ssh" / "helper.log"),
+    ]
+
+
+def housekeep_daemon_logs(store: Any, *, retention_days: int = 30, now: Any = None) -> dict[str, int]:
+    """跨天归档并清理所有 operator 的 daemon 日志。
+
+    daemon 自己持有 fd、只 append 不清空，服务端只能 copytruncate（见
+    ``logging_setup.rotate_daemon_log``）。启动期跑一次，之后每天一次——容器重挂
+    时启动这次会补上错过的跨天。
+    """
+    from awb_common.logging_setup import prune_daemon_logs, rotate_daemon_log
+
+    rotated = pruned = 0
+    try:
+        operators = store.list_operators()
+    except Exception:  # noqa: BLE001 — 日志治理失败不该拦启动
+        return {"rotated": 0, "pruned": 0}
+    for operator in operators:
+        for label, path in daemon_log_paths(operator):
+            if not path.is_file():
+                continue
+            if rotate_daemon_log(path, label=label, retention_days=retention_days, now=now) is not None:
+                rotated += 1
+            pruned += prune_daemon_logs(path.parent, retention_days=retention_days, now=now)
+    return {"rotated": rotated, "pruned": pruned}
+
 
 
 def _tail(path: Path, max_bytes: int = MAX_DAEMON_TAIL_BYTES) -> str:

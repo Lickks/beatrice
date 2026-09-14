@@ -20,6 +20,8 @@ class Settings:
     admin_token: str = "admin-dev-token-change-me"
     # 服务端进程日志级别。排障时用 AWB_LOG_LEVEL=debug 现场提级，不必改代码重发。
     log_level: str = "info"
+    # 日志保留天数（按天归档，到期删整天）。<=0 表示不限（见 AWB_LOG_RETENTION_DAYS）。
+    log_retention_days: int = 30
     # MySQL
     mysql_host: str = "127.0.0.1"
     mysql_port: int = 3306
@@ -249,6 +251,12 @@ def load_settings(
     s.log_level = str(
         os.environ.get("AWB_LOG_LEVEL") or cfg.get("log_level") or s.log_level
     ).strip().lower()
+    retention_raw = os.environ.get("AWB_LOG_RETENTION_DAYS") or cfg.get("log_retention_days")
+    if retention_raw is not None:
+        try:
+            s.log_retention_days = int(retention_raw)
+        except (TypeError, ValueError):
+            pass
 
     s.role = str(os.environ.get("AWB_ROLE") or cfg.get("role") or s.role).strip().lower()
     if s.role not in {"control-plane", "execution-node"}:

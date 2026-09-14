@@ -547,6 +547,45 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             },
         )
 
+    def _service_log_read(params: dict[str, Any]) -> dict[str, Any]:
+        """跨节点读同一天的「服务日志」（不按账号）。
+
+        服务级故障排查用：不按账号收拢，按日期看整体。逐节点扇出、合并并按时间排序；
+        一台离线不该让整页打不开——出事那台往往正是离线的那台，所以如实带 errors。
+        """
+        node_ids = [str(n) for n in (params.get("node_ids") or [])]
+        if not node_ids:
+            node_ids = [
+                str(n.get("id") or "")
+                for n in service.list_nodes_with_user_counts()
+                if n.get("id") and n.get("status") != "disabled"
+            ]
+        rows: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        for node_id in node_ids:
+            try:
+                result = _node_admin_call(
+                    node_id,
+                    "service_log_read",
+                    {
+                        "date": params.get("date"),
+                        "min_level": params.get("min_level"),
+                        "limit": params.get("limit"),
+                    },
+                    timeout=AGGREGATE_TIMEOUT,
+                )
+            except ControlPlaneError as error:
+                errors.append({"node_id": node_id, "error": str(error)})
+                continue
+            node = next(
+                (n for n in service.list_nodes_with_user_counts() if str(n.get("id")) == node_id),
+                None,
+            )
+            name = (node or {}).get("name") or node_id
+            for row in (result or {}).get("lines", []) or []:
+                rows.append({**row, "node_id": node_id, "node_name": name})
+        return {"date": str(params.get("date") or ""), "lines": rows, "errors": errors}
+
     def _operator_diagnostics(params: dict[str, Any]) -> dict[str, Any]:
         """账号详情「诊断」页的一次取数：把这个账号的证据全拉齐。
 
@@ -915,6 +954,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_client_log_list": _client_log_list,
         "admin_client_log_read": _client_log_read,
         "admin_operator_node_diagnostics": _operator_diagnostics,
+        "admin_service_log_read": _service_log_read,
         "admin_operator_node_detail": lambda p: _operator_node_call(p, "user_detail"),
         "admin_operator_node_workspace_list": lambda p: _operator_node_call(p, "user_workspace_list"),
         "admin_operator_node_workspace_create": lambda p: _operator_node_call(p, "user_workspace_create"),

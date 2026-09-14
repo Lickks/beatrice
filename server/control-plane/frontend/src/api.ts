@@ -838,3 +838,29 @@ export function readClientLog(
 ) {
   return rpc<ClientLogDetail>(token, "admin_client_log_read", params);
 }
+
+/** 服务日志：不按账号、按日期看某一天所有节点/进程的日志（服务级故障排查用）。 */
+export type ServiceLogLine = {
+  ts: string;
+  level: string;
+  logger: string;
+  operator: string;
+  session: string;
+  msg: string;
+  source: string;
+  node_id: string;
+  node_name: string;
+};
+
+export type ServiceLogRead = {
+  date: string;
+  lines: ServiceLogLine[];
+  errors: { node_id: string; error: string }[];
+};
+
+export function readServiceLog(
+  token: string,
+  params: { date?: string; min_level?: string; limit?: number; node_ids?: string[] } = {}
+) {
+  return rpc<ServiceLogRead>(token, "admin_service_log_read", params);
+}
