@@ -337,6 +337,7 @@ import {
 } from '../maker-host/agent-resource-settings-store.js';
 import { createAgentResourceSettingsIpc } from './agent-resource-settings-ipc.js';
 import { createGitSnapshotCoordinator } from '../maker-host/git-snapshot-host.js';
+import { getAwbSavepointCoordinator } from '../git-snapshot/awbSavepointCoordinator.js';
 import {
   cancelCodexAuthModeChange,
   ensureCodexMcpBridgeStartedForRemote,
@@ -4396,9 +4397,17 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       }
       if (event.type === 'done' && !isContinuationBoundary) {
         void gitSnapshotCoordinator?.onTurnEnd(session.id);
+        if (session.agentKind === 'codex') {
+          void getAwbSavepointCoordinator().onTurnEnd(session.id, {
+            agentKind: session.agentKind,
+            workDir: session.workDir,
+            remoteHostId: session.remoteHostId,
+          });
+        }
       }
       if (isTerminalTurnErrorEvent(event)) {
         gitSnapshotCoordinator?.onTurnAbort(session.id);
+        getAwbSavepointCoordinator().onTurnAbort(session.id);
       }
       // done / 终止型 error 持久化边界:把在飞 assistant 落库(与 text isFinal 互斥幂等)。
       // tool_use 边界的 flush 已在上面 broadcast 前做(需先于 tool_use 落库);
@@ -5700,6 +5709,17 @@ export async function beginTurnChangeSetAtDispatch(
   // no-ops when remote=true. Register product-turn identity only (no workspace
   // scan); per-path preimages are captured on streamed Write/Edit tool_use.
   const awbBacked = isAwbBackedSession(session.workDir, session.remoteHostId);
+  // AWB Codex 的文件回退靠节点侧 savepoint:这一轮改动集没有本地/远端 preimage
+  // 通道可用(见下),所以在派发边界给节点打一个 turn-start 基线,收尾时由
+  // AwbSavepointCoordinator 记 after-edit。协调器内部按引擎 / 项目种类 gate
+  // (SSH scratch 项目不参与),非 git 工作区静默无链,回退自动降级为只回对话。
+  if (session.agentKind === 'codex') {
+    void getAwbSavepointCoordinator().onTurnStart(session.id, {
+      agentKind: session.agentKind,
+      workDir: session.workDir,
+      remoteHostId: session.remoteHostId,
+    }, anchorClientId);
+  }
   // 远程 preimage 通道靠 cc-mgr 协议 v5 的 PreToolUse 钩子把改前内容随事件回传,
   // 只有 claudeAgent 接了(maker-host/index.ts 的 turnChangeCapture)。codex 的整份
   // diff 由 app-server 的 turn_diff 事件带来(见 noteTurnDiffEvent),它起远程捕获

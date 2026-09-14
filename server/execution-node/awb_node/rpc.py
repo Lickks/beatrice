@@ -105,6 +105,12 @@ class RpcRouter:
             "git_status": self.git_status,
             "git_check_ignore": self.git_check_ignore,
             "git_exec": self.git_exec,
+            "savepoint_capture": self.savepoint_capture,
+            "savepoint_marker": self.savepoint_marker,
+            "savepoint_list": self.savepoint_list,
+            "savepoint_changed_paths": self.savepoint_changed_paths,
+            "savepoint_restore": self.savepoint_restore,
+            "savepoint_delete": self.savepoint_delete,
             "model_oneshot": self.model_oneshot,
             "fs_list": self.fs_list,
             "fs_tree": self.fs_tree,
@@ -616,6 +622,163 @@ class RpcRouter:
         except GitExecError as e:
             raise RpcError(e.message, e.code) from e
         except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    # --- savepoints (AWB Codex 文件回退, 见 awb_node/git/savepoints.py) ---
+    #
+    # 协议只收语义参数(会话 / 种类 / 锚点 / 路径), 不收 argv 或 env: 快照用的是
+    # 管道级 git 命令, 放开 argv 等于给客户端一个绕过 git_exec 白名单的口子, 而
+    # 允许客户端设 GIT_* 会直接改掉索引 / 对象库的位置。命令与环境的决定权全在
+    # savepoints.py。
+
+    def _savepoint_repo_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path:
+        """工作树仓库根: workspace + cwd(工作树会话传 `.cindy-worktrees/<name>`)。
+
+        快照链挂在**仓库根**上, 所以这里必须按 cwd 解析而不是一律取 workspace 根 —
+        否则工作树会话的 savepoint 会落到主工作区, 回退的基线与实际改动位置对不上。
+        复用 git_exec 的同一套边界校验(resolve_exec_cwd)。
+        """
+        workspace_root = self._workspace_root(ctx, params)
+        assert ctx.operator is not None
+        from awb_node.git.git_exec import GitExecError, resolve_exec_cwd
+
+        try:
+            return resolve_exec_cwd(
+                workspace_root,
+                str(params.get("cwd") or params.get("path") or ""),
+                Path(ctx.operator.personal_root),
+            )
+        except GitExecError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def savepoint_capture(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """在当前工作区打一个 savepoint, 追加到该会话的隐藏 ref 链。
+
+        params: workspace(必填), session_id, kind, label?, anchor?,
+        baseline_commit?, skip_if_tree_equals?, extra_meta?。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._savepoint_repo_root(ctx, params)
+        from awb_node.git.savepoints import SavepointError, capture
+
+        extra_meta = params.get("extra_meta")
+        try:
+            return capture(
+                root,
+                ctx.operator,
+                session_id=params.get("session_id") or params.get("sessionId"),
+                kind=str(params.get("kind") or ""),
+                label=str(params.get("label") or ""),
+                anchor=params.get("anchor") or None,
+                baseline_commit=params.get("baseline_commit") or params.get("baselineCommit") or None,
+                extra_meta=extra_meta if isinstance(extra_meta, dict) else None,
+                skip_if_tree_equals=params.get("skip_if_tree_equals")
+                or params.get("skipIfTreeEquals")
+                or None,
+            )
+        except SavepointError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def savepoint_marker(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """追加一个只带元数据的链记录(gap / rollback), 复用链尖的 tree。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._savepoint_repo_root(ctx, params)
+        from awb_node.git.savepoints import SavepointError, marker
+
+        extra_meta = params.get("extra_meta")
+        try:
+            commit = marker(
+                root,
+                ctx.operator,
+                session_id=params.get("session_id") or params.get("sessionId"),
+                kind=str(params.get("kind") or ""),
+                label=str(params.get("label") or ""),
+                anchor=params.get("anchor") or None,
+                extra_meta=extra_meta if isinstance(extra_meta, dict) else None,
+            )
+            return {"commit": commit}
+        except SavepointError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def savepoint_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """读该会话的 savepoint 链(最新在前)。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._savepoint_repo_root(ctx, params)
+        from awb_node.git.savepoints import SavepointError, list_savepoints
+
+        try:
+            entries = list_savepoints(
+                root,
+                ctx.operator,
+                params.get("session_id") or params.get("sessionId"),
+            )
+            return {"entries": entries}
+        except SavepointError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def savepoint_changed_paths(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """列出当前工作区与 target_commit 不同的路径(回退预览用)。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._savepoint_repo_root(ctx, params)
+        from awb_node.git.savepoints import SavepointError, changed_paths_vs_commit
+
+        try:
+            paths = changed_paths_vs_commit(
+                root,
+                ctx.operator,
+                str(params.get("target_commit") or params.get("targetCommit") or ""),
+            )
+            return {"paths": paths}
+        except SavepointError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def savepoint_restore(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """把工作区回退到 target_commit 的 tree 状态。
+
+        params: workspace(必填), session_id, target_commit, paths[]。
+        paths 省略时回退**所有**与目标 tree 不同的路径(回退的常规形态);
+        目标 tree 里没有的路径按删除处理。索引不动, `git status` 仍说真话。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._savepoint_repo_root(ctx, params)
+        from awb_node.git.savepoints import SavepointError, restore_paths
+
+        paths = params.get("paths")
+        if paths is not None and not isinstance(paths, list):
+            raise RpcError("paths must be an array when provided", "bad_params")
+        try:
+            return restore_paths(
+                root,
+                ctx.operator,
+                session_id=params.get("session_id") or params.get("sessionId"),
+                target_commit=str(
+                    params.get("target_commit") or params.get("targetCommit") or ""
+                ),
+                paths=None if paths is None else [str(p) for p in paths],
+            )
+        except SavepointError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def savepoint_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """删掉该会话的 savepoint 链(会话删除 / 清理)。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._savepoint_repo_root(ctx, params)
+        from awb_node.git.savepoints import SavepointError, delete_session_savepoints
+
+        try:
+            removed = delete_session_savepoints(
+                root,
+                ctx.operator,
+                params.get("session_id") or params.get("sessionId"),
+            )
+            return {"removed": removed}
+        except SavepointError as e:
             raise RpcError(e.message, e.code) from e
 
     # --- fs ---
