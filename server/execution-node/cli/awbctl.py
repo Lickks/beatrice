@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -308,6 +309,45 @@ def cmd_operator_ensure_root(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_logs(args: argparse.Namespace) -> int:
+    """按账号聚合服务端日志，直接读文件、不开数据库、不要求完整节点 env。
+
+    这是应急路径：控制面挂了、管理端打不开时，SSH 上节点仍要能看日志。所以这里
+    只解析 data-dir（``--data-dir`` / ``AWB_DATA_DIR``），不走 load_settings ——
+    后者在 execution-node 角色下会校验一整套节点凭证，那是起服的要求，不是读日志的。
+    """
+    from awb_common.admin import operator_diagnostics as diag
+
+    data_dir = Path(getattr(args, "data_dir", None) or os.environ.get("AWB_DATA_DIR") or "./data")
+    name = str(args.name).strip()
+    since_ms = None
+    if getattr(args, "since", None):
+        since_ms = int(time.time() * 1000) - _parse_duration_ms(args.since)
+    limit = int(getattr(args, "limit", None) or diag.DEFAULT_LIMIT)
+
+    node_log = diag.read_node_log(data_dir, name, since_ms=since_ms, limit=limit)
+    payload: dict[str, Any] = {
+        "operator": name,
+        "logDir": str(data_dir / "logs"),
+        "matched": node_log["matched"],
+        "truncated": node_log["truncated"],
+        "lines": node_log["lines"],
+    }
+    if getattr(args, "daemon", False):
+        payload["daemons"] = diag.read_daemon_logs_by_name(data_dir, name)
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    return EXIT_OK
+
+
+def _parse_duration_ms(raw: str) -> int:
+    """解析 ``30m`` / ``2h`` / ``90s`` / ``1d``；纯数字按分钟。"""
+    text = str(raw).strip().lower()
+    units = {"s": 1000, "m": 60_000, "h": 3_600_000, "d": 86_400_000}
+    if text and text[-1] in units:
+        return int(float(text[:-1]) * units[text[-1]])
+    return int(float(text) * 60_000)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = JsonArgumentParser(prog="awbctl", description="Beatrice control plane")
     p.add_argument("--config", default=None, help="TOML config")
@@ -369,6 +409,15 @@ def build_parser() -> argparse.ArgumentParser:
     c = codex_sub.add_parser("status", help="show Codex daemon and runtime status")
     c.set_defaults(func=cmd_codex_status, node_ops_command=True)
 
+    # 应急排查入口：控制面/管理端都挂了时，SSH 上节点直接读日志文件。
+    # 不走 RPC、不开数据库（DB 也可能就是坏的那个），所以不加 node_ops_command。
+    logs = sub.add_parser("logs", help="aggregate one operator's server logs (files, no DB)")
+    logs.add_argument("name", help="operator username")
+    logs.add_argument("--since", default=None, help="time window, e.g. 30m / 2h / 1d（默认全部）")
+    logs.add_argument("--limit", type=int, default=None, help="max process-log lines")
+    logs.add_argument("--daemon", action="store_true", help="also include cc-mgr/codex/ssh-helper tails")
+    logs.set_defaults(func=cmd_logs)
+
     session = sub.add_parser("session", help="inspect and stop node sessions")
     session_sub = session.add_subparsers(dest="session_cmd", required=True)
     c = session_sub.add_parser("list", help="list sessions on this execution node")
@@ -401,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
         allowed = (
             args.cmd == "operator"
             and getattr(args, "op_cmd", None) in {"doctor", "ensure-os", "provision-os", "ensure-root"}
-        )
+        ) or args.cmd == "logs"
         if not allowed:
             _print_json(
                 {
