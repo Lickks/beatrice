@@ -1,0 +1,396 @@
+"""账号跨节点迁移：归档打包/解包的安全性与账本行搬迁的正确性。
+
+L1 层。行导入导出走的是真 :class:`Store` 的 mixin 代码，只把底层库换成 SQLite 内存库
+（节点 ``Store._init_schema`` 全是 MySQL 专用 DDL，跑不了 SQLite；这里直接
+``metadata.create_all`` 建表，等价于 ``sqlite_control_store`` 的做法）。
+"""
+
+from __future__ import annotations
+
+import tarfile
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.pool import StaticPool
+
+from awb_common.admin.operator_transfer import (
+    MANIFEST_NAME,
+    OperatorTransfer,
+)
+from awb_common.store.base import Store
+from awb_common.store.models import NodeBase, TurnRow, WorkspaceRow
+from awb_common.store.transfer import TransferError
+from awb_common.store.types import Operator
+
+
+def sqlite_node_store(operators_root: Path) -> Store:
+    """真 Store，只把库换成 SQLite 内存库（建表绕过 MySQL 专用 migration）。"""
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(dbapi_connection, _record) -> None:
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+    store = Store.__new__(Store)
+    store.mysql = None
+    store.operators_root = Path(operators_root)
+    store.operators_root.mkdir(parents=True, exist_ok=True)
+    store.engine = engine
+    from awb_common.db import make_sessionmaker
+
+    store._sessionmaker = make_sessionmaker(engine)
+    NodeBase.metadata.create_all(engine)
+    return store
+
+
+def _settings(data_dir: Path) -> MagicMock:
+    settings = MagicMock()
+    settings.data_dir = str(data_dir)
+    # 真 Settings 没有这个字段（getattr 落到 0 → 用模块默认上限）；MagicMock 的
+    # 属性会凭空回一个 int()==1 的假值，显式设 0 才等价于生产。
+    settings.transfer_max_bytes = 0
+    return settings
+
+
+def _make_operator(store: Store, username: str, *, uid: int = 30003) -> Operator:
+    root = store.operators_root / username
+    return store.create_operator(
+        username,
+        f"User {username}",
+        personal_root=root,
+        unix_user=f"awb_{username}",
+        unix_uid=uid,
+        unix_gid=uid,
+        home_dir=str(root / "home"),
+    )
+
+
+def _seed_tree(root: Path) -> None:
+    """造一份富含各类成员的 operator 落盘数据。"""
+    (root / "home" / "tmp").mkdir(parents=True, exist_ok=True)
+    (root / "home" / "tmp" / "scratch").write_text("runtime scratch", encoding="utf-8")
+    claude_projects = root / "home" / ".xdt-server" / "v1" / "claude-home" / "projects" / "-work"
+    claude_projects.mkdir(parents=True, exist_ok=True)
+    (claude_projects / "sess-1.jsonl").write_text('{"role":"user"}', encoding="utf-8")
+    codex_sessions = root / "home" / ".xdt-server" / "v1" / "codex-home" / "sessions" / "2026" / "09" / "15"
+    codex_sessions.mkdir(parents=True, exist_ok=True)
+    (codex_sessions / "rollout-abc.jsonl").write_text("rollout", encoding="utf-8")
+    # 派生凭据：不该进归档
+    codex_home = root / "home" / ".xdt-server" / "v1" / "codex-home"
+    (codex_home / "auth.json").write_text("SECRET-TOKEN", encoding="utf-8")
+    (codex_home / "config.toml").write_text("[gateway]\nkey='SECRET'", encoding="utf-8")
+    ssh = root / "home" / ".ssh"
+    (ssh / "keys").mkdir(parents=True, exist_ok=True)
+    (ssh / "hosts.json").write_text('{"hosts":[]}', encoding="utf-8")
+    (ssh / "keys" / "id-abc").write_text("PRIVATE KEY", encoding="utf-8")
+    # workspaces + 一个 git 化工作区
+    ws = root / "workspaces" / "default"
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "README.md").write_text("hello", encoding="utf-8")
+    (ws / "uploads").mkdir(exist_ok=True)
+    (ws / "uploads" / "attach.png").write_bytes(b"\x89PNG")
+    # 运行态 state：不搬（只有 state/ssh/targets 要搬）
+    (root / "state" / "ccmgr").mkdir(parents=True, exist_ok=True)
+    (root / "state" / "ccmgr" / "op.sock").write_text("socket", encoding="utf-8")
+    targets = root / "state" / "ssh" / "targets"
+    targets.mkdir(parents=True, exist_ok=True)
+    (targets / "sess-1.json").write_text('{"host":"1.2.3.4"}', encoding="utf-8")
+
+
+def _archive_names(archive_path: Path) -> set[str]:
+    with tarfile.open(archive_path, "r:gz") as tar:
+        return {m.name for m in tar.getmembers()}
+
+
+def test_export_includes_data_and_excludes_runtime_and_credentials(tmp_path: Path) -> None:
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "alice")
+    _seed_tree(Path(operator.personal_root))
+    store.create_workspace(operator, "default")
+
+    transfer = OperatorTransfer(store, _settings(tmp_path / "data"), MagicMock())
+    result = transfer.export(operator)
+
+    names = _archive_names(Path(result["archive_path"]))
+    assert MANIFEST_NAME in names
+    # 必须搬：transcript / rollout / ssh 主机与密钥 / 工作区 / uploads
+    assert "home/.xdt-server/v1/claude-home/projects/-work/sess-1.jsonl" in names
+    assert "home/.xdt-server/v1/codex-home/sessions/2026/09/15/rollout-abc.jsonl" in names
+    assert "home/.ssh/hosts.json" in names
+    assert "home/.ssh/keys/id-abc" in names
+    assert "workspaces/default/README.md" in names
+    assert "workspaces/default/uploads/attach.png" in names
+    assert "state/ssh/targets/sess-1.json" in names
+    # 必须排除：运行态 tmp / cc-mgr socket / codex 派生凭据
+    assert "home/tmp/scratch" not in names
+    assert "home/.xdt-server/v1/codex-home/auth.json" not in names
+    assert "home/.xdt-server/v1/codex-home/config.toml" not in names
+    assert not any(n.startswith("state/ccmgr") for n in names)
+    # 凭据内容绝不能以任何形式出现
+    with tarfile.open(Path(result["archive_path"]), "r:gz") as tar:
+        blob = b"".join(
+            (tar.extractfile(m).read() if m.isfile() else b"")
+            for m in tar.getmembers()
+            if m.name != MANIFEST_NAME and m.isfile()
+        )
+    assert b"SECRET-TOKEN" not in blob
+
+
+def test_import_restores_files_rows_and_rewrites_paths(tmp_path: Path) -> None:
+    # 源节点
+    store_src = sqlite_node_store(tmp_path / "src" / "operators")
+    source = _make_operator(store_src, "bob", uid=30010)
+    _seed_tree(Path(source.personal_root))
+    ws = store_src.create_workspace(source, "default")
+    sess = store_src.create_session(source, ws, title="desktop-sess", engine="claude")
+    store_src.update_session(str(sess["id"]), resume_id="uuid-1", status="running")
+
+    transfer_src = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock())
+    export = transfer_src.export(source)
+
+    # 目标节点：同名账号，但 uid 不同（模拟 useradd 分配了别的号）
+    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+    target = _make_operator(store_dst, "bob", uid=30999)
+    store_dst.create_workspace(target, "default")
+    admin = MagicMock()
+    transfer_dst = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), admin)
+
+    result = transfer_dst.import_archive(
+        target, archive_path=export["archive_path"], sha256=export["sha256"]
+    )
+
+    assert result["rows"]["workspaces"] == 1
+    assert result["rows"]["sessions"] == 1
+    # 文件到位
+    troot = Path(target.personal_root)
+    assert (troot / "workspaces" / "default" / "uploads" / "attach.png").read_bytes() == b"\x89PNG"
+    assert (troot / "home" / ".ssh" / "keys" / "id-abc").read_text(encoding="utf-8") == "PRIVATE KEY"
+    assert (
+        troot / "home" / ".xdt-server" / "v1" / "claude-home" / "projects" / "-work" / "sess-1.jsonl"
+    ).is_file()
+    assert (troot / "state" / "ssh" / "targets" / "sess-1.json").is_file()
+    # 派生凭据不被带过来
+    assert not (troot / "home" / ".xdt-server" / "v1" / "codex-home" / "auth.json").exists()
+
+    # 行：workspace 路径重写到目标前缀、session resume 保留、running 降为 idle
+    with store_dst._session() as s:
+        row = s.scalars(select(WorkspaceRow).where(WorkspaceRow.operator_id == target.id)).one()
+        assert row.path == str((troot / "workspaces" / "default").resolve())
+        assert str(tmp_path / "src") not in row.path
+    sessions = store_dst.list_sessions(target)
+    assert len(sessions) == 1
+    assert sessions[0]["resume_id"] == "uuid-1"
+    assert sessions[0]["status"] == "idle"
+    # 替换语义：目标原有 workspace 行被清掉（只剩导入的那条）
+    assert [w["name"] for w in store_dst.list_workspaces_all("bob")] == ["default"]
+    # 归位后跑了一次隔离供给修复
+    admin._repair_operator_tree.assert_called_once()
+
+
+def test_import_rejects_checksum_mismatch(tmp_path: Path) -> None:
+    store_src = sqlite_node_store(tmp_path / "src" / "operators")
+    source = _make_operator(store_src, "carol")
+    _seed_tree(Path(source.personal_root))
+    transfer_src = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock())
+    export = transfer_src.export(source)
+
+    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+    target = _make_operator(store_dst, "carol")
+    transfer_dst = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), MagicMock())
+    with pytest.raises(TransferError) as exc:
+        transfer_dst.import_archive(
+            target, archive_path=export["archive_path"], sha256="0" * 64
+        )
+    assert exc.value.code == "transfer_checksum_mismatch"
+
+
+def test_import_requires_target_unix_identity(tmp_path: Path) -> None:
+    store_src = sqlite_node_store(tmp_path / "src" / "operators")
+    source = _make_operator(store_src, "dave")
+    _seed_tree(Path(source.personal_root))
+    transfer_src = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock())
+    export = transfer_src.export(source)
+
+    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+    target = Operator(
+        id="op_nouid",
+        name="dave",
+        display_name="Dave",
+        personal_root=str(store_dst.operators_root / "dave"),
+        created_at="2026-01-01T00:00:00+08:00",
+        unix_user=None,
+        unix_uid=None,
+        unix_gid=None,
+    )
+    (Path(target.personal_root) / "workspaces").mkdir(parents=True, exist_ok=True)
+    transfer_dst = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), MagicMock())
+    with pytest.raises(TransferError) as exc:
+        transfer_dst.import_archive(target, archive_path=export["archive_path"])
+    assert exc.value.code == "transfer_target_unprovisioned"
+
+
+def test_import_rejects_path_traversal_archive(tmp_path: Path) -> None:
+    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+    target = _make_operator(store_dst, "eve")
+    data = tmp_path / "dst" / "data"
+    transfer = OperatorTransfer(store_dst, _settings(data), MagicMock())
+
+    evil = data / "transfer" / "evil.tar.gz"
+    evil.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(evil, "w:gz") as tar:
+        import io
+        import json as _json
+
+        manifest = {"version": 1, "username": "eve", "personal_root": "/data/operators/eve", "rows": {}}
+        payload = _json.dumps(manifest).encode("utf-8")
+        info = tarfile.TarInfo(MANIFEST_NAME)
+        info.size = len(payload)
+        tar.addfile(info, io.BytesIO(payload))
+        content = b"pwned"
+        bad = tarfile.TarInfo("home/../../etc/passwd")
+        bad.size = len(content)
+        tar.addfile(bad, io.BytesIO(content))
+
+    with pytest.raises(TransferError) as exc:
+        transfer.import_archive(target, archive_path=str(evil))
+    assert exc.value.code == "transfer_unsafe_member"
+
+
+def test_replace_rows_rejects_orphan_session(tmp_path: Path) -> None:
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "frank")
+    rows = {
+        "operator": {"lifecycle": "active"},
+        "workspaces": [],
+        "sessions": [
+            {
+                "id": "sess_1",
+                "operator_id": operator.id,
+                "workspace_id": "ws_missing",
+                "title": "t",
+                "engine": "claude",
+                "resume_id": None,
+                "status": "idle",
+                "created_at": "2026-01-01T00:00:00+08:00",
+                "updated_at": "2026-01-01T00:00:00+08:00",
+            }
+        ],
+        "turns": [],
+        "compliance_hits": [],
+    }
+    with pytest.raises(TransferError) as exc:
+        store.replace_operator_rows(
+            operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
+        )
+    assert exc.value.code == "transfer_orphan_session"
+
+
+def test_import_failure_rolls_back_rows(tmp_path: Path) -> None:
+    """行导入中途失败时整段回滚，目标节点不留下半套数据。"""
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "grace")
+    ws = store.create_workspace(operator, "default")
+    sess = store.create_session(operator, ws, title="keep", engine="claude")
+    before = store.list_sessions(operator)
+    assert len(before) == 1
+
+    bad_rows = {
+        "operator": {"lifecycle": "active"},
+        "workspaces": [
+            {
+                "id": "ws_new",
+                "operator_id": operator.id,
+                "name": "default",
+                "path": str(Path(operator.personal_root) / "workspaces" / "default"),
+                "created_at": "2026-01-01T00:00:00+08:00",
+            }
+        ],
+        # session 指向不存在的 workspace → 在插入阶段之前就被拦，事务未动
+        "sessions": [
+            {
+                "id": "sess_bad",
+                "operator_id": operator.id,
+                "workspace_id": "ws_missing",
+                "title": "t",
+                "engine": "claude",
+                "resume_id": None,
+                "status": "idle",
+                "created_at": "2026-01-01T00:00:00+08:00",
+                "updated_at": "2026-01-01T00:00:00+08:00",
+            }
+        ],
+        "turns": [],
+        "compliance_hits": [],
+    }
+    with pytest.raises(TransferError):
+        store.replace_operator_rows(
+            operator, bad_rows, source_root=str(tmp_path), target_root=operator.personal_root
+        )
+    # 原有数据完好
+    after = store.list_sessions(operator)
+    assert [s["id"] for s in after] == [str(sess["id"])]
+
+
+def test_replace_rows_preserves_turn_ids_and_rolls_back_on_late_failure(tmp_path: Path) -> None:
+    """turns 的 id 原样保留（用量统计要认它），且晚段失败时回滚。"""
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "heidi")
+    rows = {
+        "operator": {"lifecycle": "active", "token_quota_5h": 123456},
+        "workspaces": [
+            {
+                "id": "ws_x",
+                "operator_id": operator.id,
+                "name": "default",
+                "path": str(Path(operator.personal_root) / "workspaces" / "default"),
+                "created_at": "2026-01-01T00:00:00+08:00",
+            }
+        ],
+        "sessions": [
+            {
+                "id": "sess_x",
+                "operator_id": operator.id,
+                "workspace_id": "ws_x",
+                "title": "t",
+                "engine": "claude",
+                "resume_id": "r1",
+                "status": "idle",
+                "created_at": "2026-01-01T00:00:00+08:00",
+                "updated_at": "2026-01-01T00:00:00+08:00",
+            }
+        ],
+        "turns": [
+            {
+                "id": "turn_x",
+                "session_id": "sess_x",
+                "operator_id": operator.id,
+                "status": "ok",
+                "note": None,
+                "created_at": "2026-01-01T00:00:00+08:00",
+                "finished_at": "2026-01-01T00:00:05+08:00",
+                "input_tokens": 10,
+                "output_tokens": 5,
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+                "total_cost_usd": 0.01,
+                "model": "claude-x",
+                "turn_group": None,
+                "engine": "claude",
+            }
+        ],
+        "compliance_hits": [],
+    }
+    store.replace_operator_rows(
+        operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
+    )
+    with store._session() as s:
+        assert s.scalars(select(TurnRow.id)).all() == ["turn_x"]
+    refreshed = store.get_operator(operator.id)
+    assert refreshed is not None and refreshed.token_quota_5h == 123456

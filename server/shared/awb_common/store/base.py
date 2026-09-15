@@ -15,6 +15,7 @@ from awb_common.store.operators import OperatorMixin
 from awb_common.store.schema import SchemaMixin
 from awb_common.store.sessions import SessionMixin
 from awb_common.store.settings import PlatformSettingMixin
+from awb_common.store.transfer import TransferMixin
 from awb_common.store.usage import UsageMixin
 from awb_common.store.workspaces import WorkspaceMixin
 
@@ -27,6 +28,7 @@ class Store(
     UsageMixin,
     ComplianceMixin,
     PlatformSettingMixin,
+    TransferMixin,
 ):
     """MySQL-backed metadata store. File trees live under operators_root.
 

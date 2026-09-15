@@ -246,6 +246,9 @@ class NodeOperations:
             "user_lifecycle_set": self.user_lifecycle_set,
             "user_usage": self.user_usage,
             "user_data_cleanup": self.user_data_cleanup,
+            "user_data_export": self.user_data_export,
+            "user_data_import": self.user_data_import,
+            "user_data_export_cleanup": self.user_data_export_cleanup,
         }
         handler = handlers.get(method)
         if handler is None:
@@ -861,6 +864,54 @@ class NodeOperations:
             "deleted": deleted,
             "isolation": isolation,
         }
+
+    def _transfer(self) -> Any:
+        from awb_common.admin.operator_transfer import OperatorTransfer
+
+        return OperatorTransfer(self.store, self.settings, self.admin)
+
+    def user_data_export(self, params: dict[str, Any]) -> dict[str, Any]:
+        """把一个 operator 的落盘数据 + 账本行打成本机归档，供控制面取走。
+
+        调用方（控制面编排）负责先停该用户的运行时再调它，快照才是一致的。
+        """
+        operator = self._operator(params)
+        archive_name = params.get("archive_name")
+        return self._transfer().export(
+            operator,
+            archive_name=str(archive_name) if archive_name else None,
+        )
+
+    def user_data_export_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
+        archive_path = str(params.get("archive_path") or "").strip()
+        if not archive_path:
+            raise NodeOpsError("archive_path required", "bad_params")
+        return self._transfer().cleanup_export(archive_path)
+
+    def user_data_import(self, params: dict[str, Any]) -> dict[str, Any]:
+        """把归档落回本节点上的这个 operator：账本行 + 文件树 + 属主 + 一致性修复。
+
+        目标 operator 由控制面投影先建好（拿到本节点的 uid/gid），这里只落数据。
+        """
+        operator = self._operator(params)
+        archive_path = str(params.get("archive_path") or "").strip()
+        if not archive_path:
+            raise NodeOpsError("archive_path required", "bad_params")
+        sha256 = params.get("sha256")
+        source_root = params.get("source_root")
+        try:
+            return self._transfer().import_archive(
+                operator,
+                archive_path=archive_path,
+                sha256=str(sha256) if sha256 else None,
+                source_root=str(source_root) if source_root else None,
+            )
+        except Exception as error:  # noqa: BLE001 — 统一成 NodeOpsError 让控制面看到 code
+            from awb_common.store.transfer import TransferError
+
+            if isinstance(error, TransferError):
+                raise NodeOpsError(str(error), error.code) from error
+            raise
 
     def user_lifecycle_set(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)
