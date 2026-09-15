@@ -306,7 +306,7 @@ class RenameMigrationTests(unittest.TestCase):
         now = _time.time()
         state = self.dir / "state"
         self._log("state/ccmgr/op-1.log", "cc line\n", now)
-        result = migrate_daemon_log_layout(state, "ccmgr", legacy_current="op-1.log")
+        result = migrate_daemon_log_layout(state, "ccmgr")
         self.assertEqual(result["adopted"], 1)
         self.assertFalse((state / "ccmgr" / "op-1.log").exists())
         self.assertIn("cc line", (state / "ccmgr" / "ccmgr.log").read_text(encoding="utf-8"))
@@ -315,20 +315,30 @@ class RenameMigrationTests(unittest.TestCase):
         """旧当前文件若是过去某天写的，直接并进那天的归档，而不是冒充今天的内容。"""
         state = self.dir / "state"
         self._log("state/ccmgr/op-1.log", "old\n", 1_760_000_000.0)  # 2025-10-09 UTC
-        result = migrate_daemon_log_layout(state, "ccmgr", legacy_current="op-1.log")
+        result = migrate_daemon_log_layout(state, "ccmgr")
         self.assertEqual(result["adopted"], 1)
         self.assertIn(
             "old", (state / "ccmgr" / "ccmgr-2025-10-09.log").read_text(encoding="utf-8")
         )
         self.assertFalse((state / "ccmgr" / "ccmgr.log").exists())
 
+    def test_daemon_migration_does_not_touch_canonical_or_archives(self) -> None:
+        """现行 ``<子系统>.log`` 与按天归档都不该被迁移动到。"""
+        state = self.dir / "state"
+        self._log("state/ccmgr/ccmgr.log", "live\n")
+        self._log("state/ccmgr/ccmgr-2026-09-14.log", "archived\n")
+        result = migrate_daemon_log_layout(state, "ccmgr")
+        self.assertEqual(result["adopted"], 0)
+        self.assertIn("live", (state / "ccmgr" / "ccmgr.log").read_text(encoding="utf-8"))
+        self.assertIn(
+            "archived", (state / "ccmgr" / "ccmgr-2026-09-14.log").read_text(encoding="utf-8")
+        )
+
     def test_daemon_legacy_archive_stem_renamed(self) -> None:
         """ssh helper 的旧归档主干是 helper-<日期>.log，改成 ssh-helper-<日期>.log。"""
         state = self.dir / "state"
         self._log("state/ssh/helper-2026-09-14.log", "h\n")
-        result = migrate_daemon_log_layout(
-            state, "ssh-helper", legacy_current="helper.log", legacy_archive_stem="helper"
-        )
+        result = migrate_daemon_log_layout(state, "ssh-helper", legacy_archive_stem="helper")
         self.assertEqual(result["archives"], 1)
         self.assertTrue((state / "ssh" / "ssh-helper-2026-09-14.log").is_file())
         self.assertFalse((state / "ssh" / "helper-2026-09-14.log").exists())
@@ -336,8 +346,8 @@ class RenameMigrationTests(unittest.TestCase):
     def test_daemon_migration_is_idempotent(self) -> None:
         state = self.dir / "state"
         self._log("state/ccmgr/op-1.log", "once\n")
-        first = migrate_daemon_log_layout(state, "ccmgr", legacy_current="op-1.log")
-        second = migrate_daemon_log_layout(state, "ccmgr", legacy_current="op-1.log")
+        first = migrate_daemon_log_layout(state, "ccmgr")
+        second = migrate_daemon_log_layout(state, "ccmgr")
         self.assertEqual(first["adopted"], 1)
         self.assertEqual(second["adopted"], 0)  # 已经迁过，不该再动
 

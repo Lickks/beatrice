@@ -553,7 +553,9 @@ class NodeOperations:
             return False, [], frozenset({client_id})
         if scope == "operator":
             operator = self._operator(params)
-            return False, [operator], frozenset({str(operator.id)})
+            # 客户端上报落盘时存的归属是 ``ctx.operator.name``（= 控制面 user_id），**不是**
+            # 节点侧主键 ``.id``（那是个 op_ 前缀的本地 id）。按 id 筛会一行都匹配不到。
+            return False, [operator], frozenset({str(operator.name)})
         if scope == "all":
             operators = list(self.store.list_operators())
             return True, operators, None

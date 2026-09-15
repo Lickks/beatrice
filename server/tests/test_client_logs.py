@@ -278,6 +278,31 @@ class NodeOpsDispatchTest(unittest.TestCase):
         # 本节点没有该账号的 operator 行，归属退回上报里记的 operator（user_id）。
         self.assertEqual(got["name"], "marcus-client-AB23-CD45-%s.jsonl" % day)
 
+    def test_operator_scope_matches_upload_by_name_not_local_id(self):
+        """⚠️ 回归锁定：上报里记的归属是 ``ctx.operator.name``，不是节点侧主键 ``.id``。
+
+        节点侧 operators.id 是本地 ``op_`` 前缀，name 才是控制面的 user_id；上报落盘时写的是
+        ``ctx.operator.name``（setUp 里那份存的是 ``marcus``）。早期按 ``operator.id`` 筛客户端
+        上报，结果一行都匹配不到——账号范围里永远看不到自己的上报。
+        """
+        from unittest.mock import MagicMock
+
+        op = MagicMock()
+        op.id = "op_local123"
+        op.name = "marcus"  # 上报落盘时记的就是这个
+        op.username = "marcus"
+        self.ops.store.get_operator.return_value = op
+        self.ops.store.get_operator_by_name.return_value = op
+
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        listed = self.ops.dispatch(
+            "log_day_list", {"date": day, "scope": "operator", "user_id": "marcus"}
+        )
+        rels = [f["rel"] for f in listed["files"]]
+        self.assertEqual(rels, ["client/AB23-CD45/logs.jsonl"])
+        # 归属解析成用户名，不是 op_ 主键。
+        self.assertEqual(listed["files"][0]["owner"], "marcus")
+
     def test_download_missing_becomes_node_ops_error(self):
         from awb_common.node_ops import NodeOpsError
 

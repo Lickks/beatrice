@@ -411,9 +411,7 @@ class CcMgrHost:
             pass
         # 升级前当前日志叫 <operator_id>.log；收进 <子系统>.log，免得一个目录里两种
         # 主干并存。要在 chown(sock_dir) 之后跑，迁移后的属主要跟目录一致。
-        migrate_daemon_log_layout(
-            sock_dir.parent, "ccmgr", legacy_current=f"{operator_id}.log"
-        )
+        migrate_daemon_log_layout(sock_dir.parent, "ccmgr")
 
         cmd = [
             self.node_bin,

@@ -466,7 +466,7 @@ class CodexHost:
         except OSError:
             pass
         # 升级前当前日志叫 <operator_id>.log;收进 codex.log,与归档主干对齐。
-        migrate_daemon_log_layout(sock_dir.parent, "codex", legacy_current=f"{operator_id}.log")
+        migrate_daemon_log_layout(sock_dir.parent, "codex")
 
         # --ws-auth/--ws-token-file 不加:codex --help 把它们标为"非 loopback
         # listener 用"(给 ws://IP:PORT 这种网络暴露的绑定用的);unix socket

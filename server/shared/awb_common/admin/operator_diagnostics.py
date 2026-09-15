@@ -382,7 +382,15 @@ def day_file_map(
                 "kind": "service",
             }
 
-    known = {str(getattr(row, "id", "") or ""): _username(row) for row in operator_rows}
+    # 归属映射：**两个键都要**。daemon 目录按用户名找（personal_root 末段），而客户端上报
+    # 里存的归属是 ``ctx.operator.name``（控制面 user_id）——节点侧它是 operators.name 列，
+    # 跟本地主键 ``.id``（``op_`` 前缀）不是一回事。漏一个键就会让上报的归属退化成裸 id。
+    known: dict[str, str] = {}
+    for row in operator_rows:
+        username = _username(row)
+        for key in (str(getattr(row, "id", "") or ""), str(getattr(row, "name", "") or "")):
+            if key:
+                known[key] = username
     today = _today()
     for operator_row in operator_rows:
         owner = _username(operator_row)
@@ -531,7 +539,14 @@ def collect_day_files(
         if blob is None:  # 空/超限/读不动
             continue
         out.append(
-            {**blob, "name": info["name"], "group": info["group"], "owner": info["owner"], "rel": rel}
+            {
+                **blob,
+                "name": info["name"],
+                "group": info["group"],
+                "owner": info["owner"],
+                "kind": info["kind"],
+                "rel": rel,
+            }
         )
     return out
 

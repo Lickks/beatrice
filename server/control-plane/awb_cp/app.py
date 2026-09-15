@@ -1301,9 +1301,15 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         continue
                     name = str(item.get("name") or "log")
                     owner = str(item.get("owner") or "")
-                    # 账号的东西再进一层以用户名为名的目录；进程日志就放在节点目录下，
-                    # 因为规范文件名里已经带了节点名。
-                    path = f"{node_dir}/{owner}/{name}" if owner else f"{node_dir}/{name}"
+                    # 进程日志直接放节点目录下——文件名已经带了节点名（``node_w-...``），再套一层
+                    # 归属目录是重复。账号的 daemon / 上报才进以用户名为名的子目录：一个账号
+                    # 有好几份，子目录是给它们分组的。
+                    if str(item.get("kind")) == "service":
+                        path = f"{node_dir}/{name}"
+                    elif owner:
+                        path = f"{node_dir}/{owner}/{name}"
+                    else:
+                        path = f"{node_dir}/{name}"
                     archive.writestr(path, data)
             if errors:
                 archive.writestr("_errors.txt", "\n".join(errors) + "\n")

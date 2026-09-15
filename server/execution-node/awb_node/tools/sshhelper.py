@@ -202,10 +202,7 @@ class SshHelperHost:
             pass
         # 升级前叫 helper.log;收进 ssh-helper.log(与 `state/ssh`、归档主干统一)。
         migrate_daemon_log_layout(
-            sock_dir.parent,
-            "ssh-helper",
-            legacy_current="helper.log",
-            legacy_archive_stem="helper",
+            sock_dir.parent, "ssh-helper", legacy_archive_stem="helper"
         )
 
     def ensure(self, op: Operator) -> Path:

@@ -419,15 +419,19 @@ def migrate_daemon_log_layout(
     state_root: Any,
     subsystem: str,
     *,
-    legacy_current: str = "",
     legacy_archive_stem: str = "",
 ) -> dict[str, int]:
     """把升级前落盘的 daemon 日志收进现行命名，一次性（幂等，每次起 daemon 调）。
 
     旧版当前文件叫 ``<operator_id>.log``（ssh helper 是 ``helper.log``），归档主干也
-    各不相同，同一个目录里两种主干并存、``ls`` 看不懂谁是谁。这里把当前文件并进
+    各不相同，同一个目录里两种主干并存、``ls`` 看不懂谁是谁。这里把**当前文件**并进
     ``<子系统>.log``：内容还是今天写的就并进当前文件，已经是过去某天的就直接并进那天的
     归档（并顺手把旧主干归档改名）。
+
+    「当前文件」靠**枚举**认：这个目录里 daemon 只写一份日志，所以除按天归档
+    （``<子系统>-<日期>.log``）和现行 ``<子系统>.log`` 之外的无日期 ``*.log`` 就是遗留的
+    当前文件。不按 ``<operator_id>.log`` 猜——历史的 operator 标识换过形状（本地 ``op_``
+    主键 vs 控制面 user_id），猜错就一份都收不到。
 
     按 mtime 归属而不是看文件名，是因为旧文件不带日期信息，而「最后一次写入是哪天」正好
     就是它承载日志的日期。返回 ``{"adopted": n, "archives": n}``。
@@ -445,21 +449,19 @@ def migrate_daemon_log_layout(
             if _adopt_file(entry, directory / f"{subsystem}-{date}.log", owner=owner) is not None:
                 archives += 1
 
-    if legacy_current:
-        source = directory / str(legacy_current)
-        if source.is_file():
-            try:
-                content_date = _date_key(source.stat().st_mtime)
-            except OSError:
-                content_date = ""
-            if content_date == _date_key():
-                target = current
-            elif content_date:
-                target = directory / f"{subsystem}-{content_date}.log"
-            else:
-                target = None
-            if target is not None and _adopt_file(source, target, owner=owner) is not None:
-                adopted += 1
+    for entry in sorted(directory.glob("*.log")) if directory.is_dir() else []:
+        if not entry.is_file() or entry == current or parse_daily_name(entry.name) is not None:
+            continue
+        try:
+            content_date = _date_key(entry.stat().st_mtime)
+        except OSError:
+            continue
+        if content_date == _date_key():
+            target = current
+        else:
+            target = directory / f"{subsystem}-{content_date}.log"
+        if _adopt_file(entry, target, owner=owner) is not None:
+            adopted += 1
     return {"adopted": adopted, "archives": archives}
 
 
