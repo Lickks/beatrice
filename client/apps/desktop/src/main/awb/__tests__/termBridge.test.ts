@@ -1,19 +1,15 @@
 /**
- * 终端桥的断线检测。
+ * 终端桥的收尾语义。
  *
- * 这条桥曾经完全没有心跳:半开连接(VPN 重连 / NAT 重绑定 / 中间设备掐长连接)
- * 之后 readyState 一直是 OPEN,write() 把按键原样 send 进死管子,用户看到的是
- * 「敲一个字母,终端不动了」—— 没有报错、没有退出提示、永远不恢复。
- *
- * 这里守的就是那条不变量:安静到判死线要 terminate,并且要把退出报上去,让
- * 渲染端能弹「进程已退出 + Restart」。没有这条用例,把心跳删掉不会有任何东西变红。
+ * 服务端 uvicorn 默认在 ping(ws_ping_interval=20s),半开连接由那一侧关掉、
+ * 客户端 write() 撞 RST 时自然从 'close' 恢复;客户端不再自己 ping 判死。
+ * 这里守的是剩下的不变量:链接断了要把退出报给 PtyManager(否则渲染端等不到
+ * exited),以及 kill / disposeRemote 要真的把 socket 收掉。
  */
 
 import { EventEmitter } from 'node:events';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { BRIDGE_PING_INTERVAL_MS, BRIDGE_PONG_MISS_LIMIT } from '../ccBridge.js';
 
 class FakeWebSocket extends EventEmitter {
   static last: FakeWebSocket | null = null;
@@ -22,7 +18,6 @@ class FakeWebSocket extends EventEmitter {
   readyState = this.OPEN;
 
   sent: unknown[] = [];
-  ping = vi.fn();
   terminate = vi.fn();
   close = vi.fn();
 
@@ -70,58 +65,42 @@ async function openTerminal() {
 
 beforeEach(() => {
   FakeWebSocket.last = null;
-  vi.useFakeTimers();
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.resetModules();
 });
 
-describe('openAwbTermPty 的断线检测', () => {
-  it('连接安静下来就 ping,不是干等着', async () => {
-    const { ws } = await openTerminal();
-
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-
-    expect(ws.ping).toHaveBeenCalledTimes(1);
-  });
-
-  it('输出还在来的时候不误杀', async () => {
-    const { ws } = await openTerminal();
-
-    for (let i = 0; i < BRIDGE_PONG_MISS_LIMIT + 3; i += 1) {
-      vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-      ws.emit('message', Buffer.from('shell output'), true);
-    }
-
-    expect(ws.terminate).not.toHaveBeenCalled();
-  });
-
-  it('连续安静到判死线后拆连接,并把退出报上去', async () => {
+describe('openAwbTermPty 的收尾语义', () => {
+  it('服务端关掉连接后把退出报给 PtyManager', async () => {
     const { pty, ws } = await openTerminal();
     const exits: Array<{ exitCode: number }> = [];
     pty.onExit((e) => exits.push(e));
 
-    for (let i = 0; i <= BRIDGE_PONG_MISS_LIMIT; i += 1) {
-      vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-    }
-    expect(ws.terminate).toHaveBeenCalledTimes(1);
-
-    // terminate 之后 ws 会发 close,退出必须传到 PtyManager,
-    // 否则渲染端等不到 exited,还是那个「无声卡死」的终端。
     ws.emit('close', 1006, Buffer.alloc(0));
+
+    // 渲染端靠这条退出弹「进程已退出 + Restart」;不发就是那个「无声卡死」的终端。
+    expect(exits).toHaveLength(1);
+  });
+
+  it('kill 会把 socket 收掉并上报退出', async () => {
+    const { pty } = await openTerminal();
+    const exits: Array<{ exitCode: number }> = [];
+    pty.onExit((e) => exits.push(e));
+
+    pty.kill();
 
     expect(exits).toHaveLength(1);
   });
 
-  it('终端被关掉后不再 ping,也不会再报一次假断线', async () => {
+  it('disposeRemote 关掉连接且不再重复上报退出', async () => {
     const { pty, ws } = await openTerminal();
+    const exits: Array<{ exitCode: number }> = [];
+    pty.onExit((e) => exits.push(e));
 
     pty.disposeRemote();
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS * (BRIDGE_PONG_MISS_LIMIT + 2));
+    ws.emit('close', 1006, Buffer.alloc(0));
 
-    expect(ws.ping).not.toHaveBeenCalled();
-    expect(ws.terminate).not.toHaveBeenCalled();
+    expect(exits).toHaveLength(0);
   });
 });

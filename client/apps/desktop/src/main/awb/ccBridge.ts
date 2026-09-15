@@ -50,32 +50,6 @@ const CONTEXT_USAGE_TIMEOUT_MS = 60_000;
 const KILL_RPC_TIMEOUT_MS = 30_000;
 /** WebSocket open + hello overall budget. */
 const BRIDGE_READY_TIMEOUT_MS = 20_000;
-/**
- * 心跳间隔。这个 ping 是**半开连接的唯一探测手段**,别删。
- *
- * 对端主动关闭会走 close/error,桥自己就知道。真正难办的是半开:VPN 重连 /
- * NAT 重绑定之后连接实际已死,但本地收不到 FIN 也收不到 RST,只是再也没有
- * 字节过来。而 Claude 思考中的安静轮本来就可以几分钟没有输出 —— 光看"有没有
- * 数据"永远分不清"在想"和"线断了",只有定期 ping 能分。
- *
- * 不 ping 的后果不是"多等一会儿",是这一轮永久卡死:没有任何信号触发
- * RemoteQuery 的重连续传,迭代器一直挂着。
- *
- * 保活不是留着它的理由 —— 服务端 uvicorn 默认就在 ping(ws_ping_interval=20s),
- * NAT 表项两个方向的包都会刷新,那一侧已经够了。
- *
- * 取值对齐上游 device-link(packages/device-link/src/client.ts startHeartbeat):
- * 它是上游唯一一条同样要面对半开 + 弱网的链路,参数直接拿来用。
- */
-export const BRIDGE_PING_INTERVAL_MS = 15_000;
-/**
- * 连续多少个心跳周期完全没有入站帧才判死。15s × (3+1) ≈ 60s。
- *
- * 判死晚不再等于丢东西 —— 拆桥会触发 RemoteQuery 的自动续传,从断点接回来。
- * 所以这里按"宁可晚发现"取值:误杀一条健康连接的代价(整条会话重连、在途
- * 消息被取消)比晚一分钟发现真断线大得多。
- */
-export const BRIDGE_PONG_MISS_LIMIT = 3;
 /** After WS open, wait this long for an immediate 4401 / auth_required kick. */
 export const BRIDGE_AUTH_SETTLE_MS = 100;
 
@@ -85,77 +59,12 @@ type BridgeSocket = {
   send(data: unknown, cb?: (err?: Error) => void): void;
   close(): void;
   terminate(): void;
-  ping?(data?: unknown, mask?: boolean, cb?: (err?: Error) => void): void;
   on(event: 'message', listener: (data: unknown) => void): void;
   on(event: 'close', listener: (code: number, reason: Buffer) => void): void;
   on(event: 'error', listener: (err: Error) => void): void;
   on(event: 'open', listener: () => void): void;
-  on(event: 'pong', listener: () => void): void;
   off?(event: string, listener: (...args: unknown[]) => void): void;
 };
-
-/**
- * Send WebSocket protocol pings while the bridge is open.
- * Control frames are not RPC bytes, so the unix-socket pipe is unchanged.
- *
- * `label` 只进日志文案。终端桥(termBridge)共用这个心跳,两条桥的判死必须能在
- * 日志里分开数 —— 混在同一句里,「聊天桥今天断了多少次」这个排查信号就废了。
- */
-export function attachBridgeHeartbeat(ws: BridgeSocket, label = 'awb cc-mgr'): () => void {
-  let stopped = false;
-  let misses = 0;
-  /** 最近一次收到**任何**入站帧的时刻,只用于判死时把静默时长写进日志。 */
-  let lastInboundAt = performance.now();
-
-  const markInbound = (): void => {
-    lastInboundAt = performance.now();
-    // pong 之外的入站帧同样证明链路在工作。出字期间 pong 排在业务帧后面晚到
-    // 是常态 —— 数据还在哗哗地来却把连接判死,是这条桥最主要的误杀来源。
-    //
-    // 清零必须挂在收帧这一侧,不能在 tick 里拿"距上次收帧多久"跟心跳周期比:
-    // pong 是在上一次 tick **之后**几毫秒才到的,而下一次 tick 又整整晚 15s,
-    // 算出来永远是"15 秒零几毫秒",恒大于周期,计数器只涨不落,60s 必误杀。
-    // 局域网 RTT 越小越稳定触发 —— 网越快死得越勤。
-    misses = 0;
-  };
-
-  const stop = (): void => {
-    if (stopped) return;
-    stopped = true;
-    clearInterval(pingTimer);
-  };
-
-  const die = (reason: string, detail: Record<string, unknown>): void => {
-    log.warn(`${label} ${reason}, closing bridge`, detail);
-    stop();
-    try {
-      ws.terminate();
-    } catch {
-      /* ignore */
-    }
-  };
-
-  const pingTimer = setInterval(() => {
-    if (stopped || ws.readyState !== ws.OPEN) return;
-    if (typeof ws.ping !== 'function') return;
-    misses += 1;
-    if (misses > BRIDGE_PONG_MISS_LIMIT) {
-      die('bridge idle', { misses, idleMs: Math.round(performance.now() - lastInboundAt) });
-      return;
-    }
-    try {
-      ws.ping();
-    } catch {
-      die('ping failed', {});
-    }
-  }, BRIDGE_PING_INTERVAL_MS);
-  pingTimer.unref?.();
-
-  ws.on('pong', markInbound);
-  ws.on('message', markInbound);
-  ws.on('close', () => stop());
-  return stop;
-}
 
 export class AwbCcBridgeError extends Error {
   readonly code: string;
@@ -398,7 +307,6 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
   }
 
   const duplex = wsToDuplex(ws as never);
-  const stopHeartbeat = attachBridgeHeartbeat(ws as never);
   const client = new RpcClient(duplex, {
     onError: (err) => log.warn('awb cc-mgr bridge client error', { error: err.message }),
     onClose: () => log.debug('awb cc-mgr bridge closed'),
@@ -420,7 +328,6 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
       managerVersion: hello.managerVersion,
     });
   } catch (err) {
-    stopHeartbeat();
     client.dispose();
     const unauthorized =
       helloCloseRef.current?.code === 4401 ||
@@ -449,7 +356,6 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
     ws: ws as never,
     client,
     dispose: () => {
-      stopHeartbeat();
       client.dispose();
       try {
         ws.terminate();

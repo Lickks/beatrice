@@ -1,13 +1,10 @@
 import { EventEmitter } from 'node:events';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { METHODS, PROTOCOL_VERSION } from '@cindy/maker-cc-manager';
 
 import {
-  BRIDGE_PING_INTERVAL_MS,
-  BRIDGE_PONG_MISS_LIMIT,
-  attachBridgeHeartbeat,
   isAwbCcMgrUnauthorizedPayload,
   waitForAwbCcMgrPostOpen,
   watchAwbCcMgrAuthKick,
@@ -89,8 +86,6 @@ vi.mock('ws', async () => {
     close(): void {}
 
     terminate = vi.fn();
-
-    ping = vi.fn();
   }
   return { WebSocket: HarnessWebSocket };
 });
@@ -118,14 +113,8 @@ class FakeWebSocket extends EventEmitter {
 
   close(): void {}
 
-  ping = vi.fn();
-
   terminate = vi.fn();
 }
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 describe('wsToDuplex', () => {
   it('turns a 4410 close reason into the stream error', async () => {
@@ -147,62 +136,6 @@ describe('wsToDuplex', () => {
 
     await close;
     expect(stream.errored).toBeNull();
-  });
-});
-
-describe('attachBridgeHeartbeat', () => {
-  it('sends protocol pings and stops after close', () => {
-    vi.useFakeTimers();
-    const ws = new FakeWebSocket();
-    attachBridgeHeartbeat(ws);
-
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-    expect(ws.ping).toHaveBeenCalledTimes(1);
-
-    ws.emit('close', 1000, Buffer.alloc(0));
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS * 2);
-    expect(ws.ping).toHaveBeenCalledTimes(1);
-  });
-
-  it('stays alive on data frames alone, even if no pong ever comes back', () => {
-    vi.useFakeTimers();
-    const ws = new FakeWebSocket();
-    attachBridgeHeartbeat(ws);
-
-    // 出字期间的真实形态:业务帧源源不断,pong 排在它们后面一直没轮到。
-    // 数据还在哗哗地来却把桥拆掉,是这条链路最主要的误杀来源。
-    for (let i = 0; i < BRIDGE_PONG_MISS_LIMIT + 3; i += 1) {
-      vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-      ws.emit('message', Buffer.from('{}'));
-    }
-
-    expect(ws.terminate).not.toHaveBeenCalled();
-  });
-
-  it('terminates only after the miss limit of fully silent cycles', () => {
-    vi.useFakeTimers();
-    const ws = new FakeWebSocket();
-    attachBridgeHeartbeat(ws);
-
-    for (let i = 0; i <= BRIDGE_PONG_MISS_LIMIT; i += 1) {
-      expect(ws.terminate).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-    }
-
-    expect(ws.terminate).toHaveBeenCalledTimes(1);
-  });
-
-  it('forgets earlier misses once anything arrives', () => {
-    vi.useFakeTimers();
-    const ws = new FakeWebSocket();
-    attachBridgeHeartbeat(ws);
-
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS * 2);
-    ws.emit('pong');
-
-    // 计数已清零,再安静两轮也还不到判死线。
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS * 2);
-    expect(ws.terminate).not.toHaveBeenCalled();
   });
 });
 
