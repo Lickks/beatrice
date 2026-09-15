@@ -1293,9 +1293,9 @@ def _codex_agent_capabilities(*, operator: Any = None) -> dict[str, Any]:
         "ssh_upload_enabled": _ssh_upload_enabled(),
         "supportsSessionAgentSwitch": False,
         "supportsSessionAgentSwitchCas": False,
-        # AWB 侧尚未接 codex 的 plan mode / fork / compact 桥接，如实报不支持，不要
-        # 提前声明成 True 让桌面走一条服务端还没搭好的路。
-        "planMode": {"supported": False, "reason": "not-implemented"},
+        # plan mode 已接：app-server 的 collaborationMode({mode:'plan'}) 与 plan_review
+        # 审批经双向 WS 桥透传，桌面复用与 Claude 同款的计划卡片。
+        "planMode": {"supported": True},
         "fork": {"supported": False, "reason": "not-implemented"},
         # rewind 已接：对话走 app-server thread/rollback 透传，文件回退走节点侧
         # savepoint RPC（见 awb_node/git/savepoints.py）。
