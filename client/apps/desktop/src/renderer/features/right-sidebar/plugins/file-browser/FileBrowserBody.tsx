@@ -911,9 +911,9 @@ function FileBrowserBodyWithWorkdir({
                 onUploadFolder={isUploading || !canWriteRemote ? undefined : handleUploadFolder}
                 onUploadDrop={isUploading || !canWriteRemote ? undefined : handleUploadPaths}
                 onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
-                onDeleteFile={handleDeleteEntry}
-                onRename={handleRename}
-                onMoveEntry={handleMoveEntry}
+                onDeleteFile={canWriteRemote ? handleDeleteEntry : undefined}
+                onRename={canWriteRemote ? handleRename : undefined}
+                onMoveEntry={canWriteRemote ? handleMoveEntry : undefined}
                 renamingPath={renamingPath}
                 onRenameSubmit={handleRenameSubmit}
                 onRenameCancel={() => setRenamingPath(null)}

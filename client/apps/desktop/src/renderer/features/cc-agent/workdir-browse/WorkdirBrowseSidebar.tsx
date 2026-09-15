@@ -1017,15 +1017,15 @@ export function WorkdirBrowseSidebar({
               onUploadFiles={isUploading || !canWriteRemote ? undefined : handleUploadFiles}
               onUploadFolder={isUploading || !canWriteRemote ? undefined : handleUploadFolder}
               onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
-              onDeleteFile={handleDeleteFile}
+              onDeleteFile={canWriteRemote ? handleDeleteFile : undefined}
               onCopyFilePath={handleCopyFilePath}
               onRevealInFolder={remoteHostId || deviceId ? undefined : handleRevealInFolder}
               onOpenInSidebarBrowser={
                 remoteHostId || deviceId ? undefined : handleOpenInSidebarBrowser
               }
               onOpenInBrowser={remoteHostId || deviceId ? undefined : handleOpenInBrowser}
-              onRename={handleRename}
-              onMoveEntry={handleMoveEntry}
+              onRename={canWriteRemote ? handleRename : undefined}
+              onMoveEntry={canWriteRemote ? handleMoveEntry : undefined}
               onUploadDrop={isUploading || !canWriteRemote ? undefined : handleUploadPaths}
               pendingCreate={pendingCreate}
               onPendingSubmit={handlePendingSubmit}

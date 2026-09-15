@@ -260,6 +260,38 @@ export async function sshAssertEntryFree(workdir: string, relPath: string): Prom
   }
 }
 
+/** 远端改名/移动。远端拒绝覆盖已存在的目标(与 AWB 的 `fs_rename` 同语义)。 */
+export async function sshRenameEntry(
+  workdir: string,
+  fromRel: string,
+  toRel: string,
+): Promise<{ relPath: string; type: 'file' | 'directory'; size: number; mtimeMs: number }> {
+  const scope = parseSshWorkdir(workdir);
+  const res = await getAwbClientOrThrow().rpc<{ path?: string; type?: string; size?: number; mtime?: number }>(
+    'ssh_fs_rename',
+    { host: scope.host, path: absPath(scope, fromRel), to: absPath(scope, toRel) },
+  );
+  const type = res.type === 'dir' ? 'directory' : 'file';
+  return {
+    relPath: toRel,
+    type,
+    size: type === 'directory' ? 0 : Number(res.size) || 0,
+    mtimeMs: toMtimeMs(res.mtime),
+  };
+}
+
+/**
+ * 远端删除。只删文件、符号链接和空目录——远端是用户自己的机器,没有回收站,
+ * 递归删除不默认给。目录非空时 Server 会以「目录非空」拒绝,不会删一半。
+ */
+export async function sshDeleteEntry(workdir: string, relPath: string): Promise<void> {
+  const scope = parseSshWorkdir(workdir);
+  await getAwbClientOrThrow().rpc('ssh_fs_delete', {
+    host: scope.host,
+    path: absPath(scope, relPath),
+  });
+}
+
 export async function sshWriteFile(
   workdir: string,
   relPath: string,

@@ -57,6 +57,8 @@ OP_TIMEOUT_SEC: dict[str, float] = {
     "fs_write": 30.0,
     "fs_write_chunk": 60.0,
     "fs_mkdir": 30.0,
+    "fs_rename": 30.0,
+    "fs_delete": 30.0,
     "fs_tree": 300.0,
     "fs_grep": 300.0,
     "fs_watch_start": 30.0,

@@ -298,6 +298,23 @@ export class Daemon {
       case 'fs_mkdir':
         return remotefs.mkdirp(this.pool, this.requireSavedHost(args), String(args.path || ''));
 
+      case 'fs_rename':
+        return remotefs.renameEntry(
+          this.pool,
+          this.requireSavedHost(args),
+          String(args.path || ''),
+          String(args.to || ''),
+          sftpBudget(req, conn),
+        );
+
+      case 'fs_delete':
+        return remotefs.deleteEntry(
+          this.pool,
+          this.requireSavedHost(args),
+          String(args.path || ''),
+          sftpBudget(req, conn),
+        );
+
       case 'fs_grep':
         return remotefs.grep(
           this.pool,

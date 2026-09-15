@@ -116,6 +116,24 @@ function resolvedTypeFromMode(mode: number | undefined): RemoteEntryType {
   return 'link';
 }
 
+const S_IFIFO = 0o010000;
+const S_IFCHR = 0o020000;
+const S_IFBLK = 0o060000;
+const S_IFSOCK = 0o140000;
+
+/**
+ * FIFOs, sockets and device nodes, on the lstat mode.
+ *
+ * Mirrors the server's `_reject_special_file`: renaming or unlinking one is at
+ * best meaningless and at worst blocks forever (a FIFO) or reaches outside the
+ * project (a device node). A symlink is NOT special — unlinking it removes the
+ * link itself, never what it points at.
+ */
+function isSpecialFileMode(mode: number | undefined): boolean {
+  const fmt = (mode ?? 0) & S_IFMT;
+  return fmt === S_IFIFO || fmt === S_IFCHR || fmt === S_IFBLK || fmt === S_IFSOCK;
+}
+
 function sftpCall<T>(fn: (cb: (err: Error | null | undefined, value: T) => void) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     fn((err, value) => (err ? reject(new SshDiagError('SSH_CONNECT_FAILED', String(err.message ?? err))) : resolve(value)));
@@ -886,6 +904,100 @@ export async function mkdirp(
     );
   }
   return { path: dir };
+}
+
+/**
+ * Rename or move one entry, refusing to overwrite.
+ *
+ * The no-overwrite rule is enforced here rather than left to the server:
+ * SSH_FXP_RENAME may or may not clobber an existing target depending on the
+ * implementation, and the AWB workspace API this mirrors refuses outright
+ * (`fs_target_exists`). Deciding it with one `lstat` makes the behaviour the
+ * same everywhere, at the cost of that round trip — a rename that silently ate
+ * a file would be the expensive mistake.
+ */
+export async function renameEntry(
+  pool: SshPool,
+  host: HostEntry,
+  from: string,
+  to: string,
+  budget: SftpBudget = {},
+): Promise<{ path: string; type: RemoteEntryType; size: number; mtime: number }> {
+  const source = requireAbsolute(from);
+  const target = requireAbsolute(to);
+  return pool.withSftp(host, async (sftp) => {
+    const existing = await sftpCall<Stats>((cb) => sftp.lstat(target, cb as never)).then(
+      () => true,
+      () => false,
+    );
+    if (existing) {
+      throw new SshDiagError('INTERNAL', `target already exists: ${target}`);
+    }
+    const st = await sftpCall<Stats>((cb) => sftp.lstat(source, cb as never)).catch(() => null);
+    if (!st) {
+      throw new SshDiagError('INTERNAL', `remote file not found: ${source}`);
+    }
+    if (isSpecialFileMode(st.mode)) {
+      throw new SshDiagError('INTERNAL', `special files are not allowed (rename): ${source}`);
+    }
+    await sftpCall<void>((cb) => sftp.rename(source, target, cb as never));
+    return {
+      path: target,
+      type: typeFromMode(st.mode),
+      size: typeFromMode(st.mode) === 'dir' ? 0 : Number(st.size ?? 0),
+      mtime: Math.floor(Number(st.mtime ?? 0)),
+    };
+  }, undefined, budget);
+}
+
+/**
+ * Delete one entry: a file, a symlink, or an EMPTY directory.
+ *
+ * Empty-only on purpose, matching the AWB workspace API ("only empty dirs in
+ * MVP"). This runs against the customer's own machine with no recycle bin
+ * behind it, so a recursive delete is not something to add by default.
+ *
+ * `rmdir` is attempted first and only diagnosed on failure: that keeps the
+ * happy path at one call, while still telling the user "not empty" rather than
+ * passing along SFTP's bare `Failure` when it is not.
+ */
+export async function deleteEntry(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  budget: SftpBudget = {},
+): Promise<{ path: string; type: RemoteEntryType }> {
+  const target = requireAbsolute(path);
+  if (target === '/') {
+    throw new SshDiagError('INTERNAL', 'refusing to delete the remote root');
+  }
+  return pool.withSftp(host, async (sftp) => {
+    const st = await sftpCall<Stats>((cb) => sftp.lstat(target, cb as never)).catch(() => null);
+    if (!st) {
+      throw new SshDiagError('INTERNAL', `remote file not found: ${target}`);
+    }
+    const type = typeFromMode(st.mode);
+    if (isSpecialFileMode(st.mode)) {
+      throw new SshDiagError('INTERNAL', `special files are not allowed (delete): ${target}`);
+    }
+    if (type !== 'dir') {
+      // A symlink lands here too, and unlink removes the link, not its target.
+      await sftpCall<void>((cb) => sftp.unlink(target, cb as never));
+      return { path: target, type };
+    }
+    try {
+      await sftpCall<void>((cb) => sftp.rmdir(target, cb as never));
+    } catch (err) {
+      const entries = await sftpCall<Array<{ filename: string }>>((cb) =>
+        sftp.readdir(target, cb as never),
+      ).catch(() => null);
+      if (entries && entries.length > 0) {
+        throw new SshDiagError('INTERNAL', `directory not empty: ${target}`);
+      }
+      throw err;
+    }
+    return { path: target, type };
+  }, undefined, budget);
 }
 
 /**

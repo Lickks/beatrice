@@ -92,7 +92,7 @@ class SshFsForwardingTests(unittest.TestCase):
         self.assertEqual(self.calls[0], ("fs_write", {"host": "web-1", "path": "/a", "content": "hi"}))
 
     def test_upload_ops_are_gated_by_the_admin_switch(self) -> None:
-        """Upload writes need the platform switch; the editor's save does not."""
+        """Ops that change what is on the remote need the platform switch."""
         from awb_common.admin import platform_settings as ps
 
         original = ps.ssh_upload_enabled
@@ -101,6 +101,8 @@ class SshFsForwardingTests(unittest.TestCase):
             for method, params in (
                 (self.router.ssh_fs_write_chunk, {"data_b64": "aGk=", "offset": 0, "last": True}),
                 (self.router.ssh_fs_mkdir, {}),
+                (self.router.ssh_fs_rename, {"to": "/srv/app/b"}),
+                (self.router.ssh_fs_delete, {}),
             ):
                 with self.assertRaises(RpcError) as raised:
                     method(self.ctx, {"host": "web-1", "path": "/srv/app/a.bin", **params})
@@ -112,6 +114,51 @@ class SshFsForwardingTests(unittest.TestCase):
             self.assertEqual(self.calls[0][0], "fs_write")
         finally:
             ps.ssh_upload_enabled = original  # type: ignore[assignment]
+
+    def test_rename_forwards_both_paths_expanded(self) -> None:
+        from awb_common.admin import platform_settings as ps
+
+        original = ps.ssh_upload_enabled
+        ps.ssh_upload_enabled = lambda: True  # type: ignore[assignment]
+        try:
+            self.router.ssh_fs_rename(
+                self.ctx, {"host": "web-1", "path": "/srv/app/a.txt", "to": "/srv/app/b.txt"}
+            )
+        finally:
+            ps.ssh_upload_enabled = original  # type: ignore[assignment]
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "fs_rename",
+                    {"host": "web-1", "path": "/srv/app/a.txt", "to": "/srv/app/b.txt"},
+                )
+            ],
+        )
+
+    def test_rename_requires_a_destination(self) -> None:
+        from awb_common.admin import platform_settings as ps
+
+        original = ps.ssh_upload_enabled
+        ps.ssh_upload_enabled = lambda: True  # type: ignore[assignment]
+        try:
+            with self.assertRaises(RpcError) as raised:
+                self.router.ssh_fs_rename(self.ctx, {"host": "web-1", "path": "/srv/app/a.txt"})
+            self.assertEqual(raised.exception.code, "bad_params")
+        finally:
+            ps.ssh_upload_enabled = original  # type: ignore[assignment]
+        self.assertEqual(self.calls, [])
+
+    def test_delete_forwards_path(self) -> None:
+        from awb_common.admin import platform_settings as ps
+
+        original = ps.ssh_upload_enabled
+        ps.ssh_upload_enabled = lambda: True  # type: ignore[assignment]
+        try:
+            self.router.ssh_fs_delete(self.ctx, {"host": "web-1", "path": "/srv/app/gone.txt"})
+        finally:
+            ps.ssh_upload_enabled = original  # type: ignore[assignment]
+        self.assertEqual(self.calls, [("fs_delete", {"host": "web-1", "path": "/srv/app/gone.txt"})])
 
     def test_write_chunk_forwards_bytes_when_enabled(self) -> None:
         from awb_common.admin import platform_settings as ps
@@ -195,6 +242,9 @@ class SshFsForwardingTests(unittest.TestCase):
             "ssh_fs_read",
             "ssh_fs_read_chunk",
             "ssh_fs_write",
+            "ssh_fs_mkdir",
+            "ssh_fs_rename",
+            "ssh_fs_delete",
             "ssh_fs_grep",
         ):
             self.assertIn(name, self.router._methods)

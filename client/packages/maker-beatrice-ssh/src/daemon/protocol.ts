@@ -29,6 +29,10 @@ export type DaemonOp =
   | 'fs_write_chunk'
   /** `mkdir -p` on the remote (upload of an empty folder). */
   | 'fs_mkdir'
+  /** Rename or move one entry; refuses to overwrite an existing target. */
+  | 'fs_rename'
+  /** Delete a file, symlink, or empty directory. Never recursive. */
+  | 'fs_delete'
   /** Content search, using the remote's ripgrep when present. */
   | 'fs_grep'
   /**

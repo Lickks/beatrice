@@ -106,10 +106,12 @@ import {
   resolveSshWorkdir,
   sshAssertEntryFree,
   sshCreateFolder,
+  sshDeleteEntry,
   sshDownloadFile,
   sshDownloadFileAbs,
   sshListDir,
   sshReadFile,
+  sshRenameEntry,
   sshScanTree,
   sshStat,
   sshStatAbs,
@@ -1058,8 +1060,10 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.RENAME_ENTRY, async (_event, args: RenameEntryArgs) => {
     try {
-      if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
-        return { ok: false as const, message: 'Renaming on SSH projects is not supported yet' };
+      const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
+      if (sshWorkdir) {
+        const stat = await sshRenameEntry(sshWorkdir, args.fromRel, args.toRel);
+        return { ok: true as const, stat };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         const stat = await awbRenameEntry(args.workdir, args.fromRel, args.toRel);
@@ -1085,8 +1089,10 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.DELETE_ENTRY, async (_event, args: MutateEntryArgs) => {
     try {
-      if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
-        return { ok: false as const, message: 'Deleting on SSH projects is not supported yet' };
+      const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
+      if (sshWorkdir) {
+        await sshDeleteEntry(sshWorkdir, args.relPath);
+        return { ok: true as const };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         await awbDeleteEntry(args.workdir, args.relPath);
@@ -1103,7 +1109,7 @@ export function registerFileBrowserIpc(): void {
       return { ok: true as const };
     } catch (err) {
       log.warn('delete-entry failed', { relPath: args.relPath, error: String(err) });
-      return { ok: false as const, message: String(err) };
+      return { ok: false as const, message: describeSshRemoteWriteError(err) };
     }
   });
 

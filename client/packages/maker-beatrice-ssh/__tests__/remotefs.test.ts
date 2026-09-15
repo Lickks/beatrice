@@ -19,11 +19,13 @@ import {
   TREE_IGNORE_DIRS,
   TREE_TIMEOUT_MS,
   buildTreeCommand,
+  deleteEntry,
   grep,
   joinRemoteHome,
   listDir,
   readFile,
   readFileChunk,
+  renameEntry,
   tree,
   writeFile,
 } from '../src/ssh2/remotefs.js';
@@ -775,6 +777,174 @@ describe('readFileChunk', () => {
     const chunk = await readFileChunk(pool, HOST, '/srv/app/logo.png', 0, 64);
 
     expect(chunk.data.equals(content)).toBe(true);
+    pool.closeAll();
+  });
+});
+
+/**
+ * Rename and delete — the mutations the file-tree context menu offers.
+ *
+ * The failure being guarded is destructive rather than cosmetic: SFTP's rename
+ * may overwrite the target depending on the server, and a delete that walks
+ * into a non-empty directory takes the user's files with it.
+ */
+describe('renameEntry / deleteEntry', () => {
+  interface SftpCalls {
+    renamed: Array<[string, string]>;
+    unlinked: string[];
+    rmdir: string[];
+  }
+
+  /** SFTP stand-in carrying just what a rename/delete decision reads. */
+  function poolWithRemote(opts: {
+    lstat?: Record<string, number | undefined>;
+    dirEntries?: string[];
+    rmdirError?: Error;
+  }) {
+    const calls: SftpCalls = { renamed: [], unlinked: [], rmdir: [] };
+    const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
+    client.end = () => client.emit('close');
+    client.sftp = (cb: (err: null, sftp: unknown) => void) => {
+      const sftp = new EventEmitter() as EventEmitter & Record<string, unknown>;
+      sftp.lstat = (p: string, done: (err: unknown, st: unknown) => void) => {
+        const mode = opts.lstat?.[p];
+        if (mode === undefined) {
+          done(new Error(`ENOENT: ${p}`), undefined);
+          return;
+        }
+        done(null, { mode, size: 12, mtime: 7 });
+      };
+      sftp.rename = (from: string, to: string, done: (err: unknown) => void) => {
+        calls.renamed.push([from, to]);
+        done(null);
+      };
+      sftp.unlink = (p: string, done: (err: unknown) => void) => {
+        calls.unlinked.push(p);
+        done(null);
+      };
+      sftp.rmdir = (p: string, done: (err: unknown) => void) => {
+        calls.rmdir.push(p);
+        done(opts.rmdirError ?? null);
+      };
+      sftp.readdir = (_p: string, done: (err: unknown, list: unknown) => void) => {
+        done(null, (opts.dirEntries ?? []).map((filename) => ({ filename, attrs: {} })));
+      };
+      cb(null, sftp);
+    };
+    const pool = new SshPool({ home: '/home/op', connect: async () => client as unknown as Client });
+    return { pool, calls };
+  }
+
+  const FILE_MODE = 0o100644;
+  const DIR_MODE = 0o040755;
+
+  it('renames a file without overwriting, in one call', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: { '/srv/app/a.txt': FILE_MODE } });
+
+    const result = await renameEntry(pool, HOST, '/srv/app/a.txt', '/srv/app/b.txt');
+
+    expect(calls.renamed).toEqual([['/srv/app/a.txt', '/srv/app/b.txt']]);
+    expect(result.path).toBe('/srv/app/b.txt');
+    expect(result.type).toBe('file');
+    pool.closeAll();
+  });
+
+  it('refuses to rename onto an existing target', async () => {
+    const { pool, calls } = poolWithRemote({
+      lstat: { '/srv/app/a.txt': FILE_MODE, '/srv/app/b.txt': FILE_MODE },
+    });
+
+    await expect(renameEntry(pool, HOST, '/srv/app/a.txt', '/srv/app/b.txt')).rejects.toThrow(
+      /already exists/,
+    );
+
+    // The decisive part: nothing was renamed, so the target is still intact.
+    expect(calls.renamed).toEqual([]);
+    pool.closeAll();
+  });
+
+  it('refuses to rename a missing source', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: {} });
+
+    await expect(renameEntry(pool, HOST, '/srv/app/gone.txt', '/srv/app/b.txt')).rejects.toThrow(
+      /not found/,
+    );
+
+    expect(calls.renamed).toEqual([]);
+    pool.closeAll();
+  });
+
+  it('refuses to rename a FIFO or device node', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: { '/srv/app/pipe': 0o010644 } });
+
+    await expect(renameEntry(pool, HOST, '/srv/app/pipe', '/srv/app/pipe2')).rejects.toThrow(
+      /special files/,
+    );
+
+    expect(calls.renamed).toEqual([]);
+    pool.closeAll();
+  });
+
+  it('deletes a file with unlink', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: { '/srv/app/a.txt': FILE_MODE } });
+
+    const result = await deleteEntry(pool, HOST, '/srv/app/a.txt');
+
+    expect(calls.unlinked).toEqual(['/srv/app/a.txt']);
+    expect(calls.rmdir).toEqual([]);
+    expect(result.type).toBe('file');
+    pool.closeAll();
+  });
+
+  it('unlinks a symlink rather than what it points at', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: { '/srv/app/link': 0o120777 } });
+
+    await deleteEntry(pool, HOST, '/srv/app/link');
+
+    expect(calls.unlinked).toEqual(['/srv/app/link']);
+    expect(calls.rmdir).toEqual([]);
+    pool.closeAll();
+  });
+
+  it('deletes an empty directory', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: { '/srv/app/empty': DIR_MODE } });
+
+    const result = await deleteEntry(pool, HOST, '/srv/app/empty');
+
+    expect(calls.rmdir).toEqual(['/srv/app/empty']);
+    expect(result.type).toBe('dir');
+    pool.closeAll();
+  });
+
+  it('reports a non-empty directory as such instead of passing along a bare failure', async () => {
+    const { pool, calls } = poolWithRemote({
+      lstat: { '/srv/app/full': DIR_MODE },
+      dirEntries: ['a.txt'],
+      rmdirError: new Error('Failure'),
+    });
+
+    await expect(deleteEntry(pool, HOST, '/srv/app/full')).rejects.toThrow(/not empty/);
+
+    expect(calls.unlinked).toEqual([]);
+    pool.closeAll();
+  });
+
+  it('deletes nothing when the path is not there', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: {} });
+
+    await expect(deleteEntry(pool, HOST, '/srv/app/gone')).rejects.toThrow(/not found/);
+
+    expect(calls.unlinked).toEqual([]);
+    expect(calls.rmdir).toEqual([]);
+    pool.closeAll();
+  });
+
+  it('refuses to delete the remote root', async () => {
+    const { pool, calls } = poolWithRemote({ lstat: { '/': DIR_MODE } });
+
+    await expect(deleteEntry(pool, HOST, '/')).rejects.toThrow(/refusing to delete/);
+
+    expect(calls.rmdir).toEqual([]);
     pool.closeAll();
   });
 });
