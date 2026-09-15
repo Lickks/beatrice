@@ -9,8 +9,15 @@ token」。用量直接从 ``turns`` 表按窗口求和（输入 + 输出 + 缓�
 拿不到订阅快照（网关模式 / 未登录 / 限流）时退化成「最近 5 小时滚动窗口」，
 额度依然生效，只是重置时刻不再是整档。
 
-拦截点是 cc-mgr 桥上的 ``query/start`` / ``query/send``：超额后发不出新消息，
-正在跑的那一轮不打断（用量在轮次结束后才上报，所以允许最后一轮小幅超支）。
+拦截点在各引擎的桥上,拦的都是「会新建会话 / 会开一轮真正调模型」的请求:
+Claude 是 ``query/start`` / ``query/send``,Codex 是 ``thread/start`` /
+``turn/start``。超额后发不出新消息,正在跑的那一轮不打断(用量在轮次结束后才
+上报,所以允许最后一轮小幅超支)。
+
+Codex 侧为什么连 ``thread/start`` 一起拦:那个方法凭空建 thread,而没跑过轮的
+thread 磁盘上没有 rollout,``thread/archive`` 会报 ``no rollout found`` 清不掉
+(2026-09 实测)。只在 ``turn/start`` 拦的话,额度用尽时新建任务会先建出一个谁也
+回收不掉、下次 resume 还永久报错的空 thread。
 """
 
 from __future__ import annotations
@@ -28,6 +35,10 @@ from awb_common.admin import platform_settings as platset
 _TZ = ZoneInfo("Asia/Shanghai")
 
 WINDOW_SEC = 5 * 3600
+
+# 客户端识别「这条是额度拒发」用的字面量,必须与桌面 ``maker-cc-manager/src/protocol.ts``
+# 的 ``QUOTA_EXCEEDED_ERROR_CODE`` 逐字相同。两个引擎的桥都从这里取,不要再各写一份。
+QUOTA_EXCEEDED_CODE = "QUOTA_EXCEEDED"
 
 
 class TokenQuotaError(Exception):

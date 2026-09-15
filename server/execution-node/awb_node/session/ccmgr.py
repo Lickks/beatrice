@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 from awb_common.config import Settings
 from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
+from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
@@ -61,7 +62,7 @@ _TOKEN_GATED_METHODS = ("query/start", "query/send")
 # 不新增会话,不在其列。
 _SESSION_CREATE_METHODS = ("query/start",)
 # 必须与 protocol.ts 的 RpcErrorCode 里同名成员一致。
-_QUOTA_ERROR_CODE = "QUOTA_EXCEEDED"
+_QUOTA_ERROR_CODE = QUOTA_EXCEEDED_CODE
 _WORKDIR_ERROR_CODE = "INVALID_PARAMS"
 
 # params 里承载工作目录的字段（protocol.ts 的 QueryStartParams）。``cwd`` 是 SDK

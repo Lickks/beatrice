@@ -515,8 +515,14 @@ def test_chat_text_mentioning_cyber_policy_is_not_detected() -> None:
 # ── send_gate / on_refusal 接入桥:对齐 /cc-mgr 的额度闸与拒答回调 ──────────
 
 
-def test_bridge_send_gate_blocks_gated_method_but_not_others() -> None:
-    """``turn/start`` 过闸;``thread/resume`` 不烧 token,原样放行不过闸。"""
+def test_bridge_send_gate_blocks_create_methods_but_not_others() -> None:
+    """``thread/start``(建新 thread)与 ``turn/start``(开新一轮)都过闸;
+    ``thread/resume`` / ``thread/fork`` 不新建空 thread、不烧 token,原样放行。
+
+    ``thread/start`` 必须一起拦:它是唯一凭空建 thread 的方法,而没跑过轮的
+    thread 磁盘上没有 rollout,archive 会报 no rollout found 清不掉 —— 额度用尽
+    时若放过它,就会留下一个谁也回收不了、下次 resume 还永久报错的空 thread。
+    """
     import asyncio
 
     from websockets.asyncio.server import unix_serve
@@ -560,23 +566,38 @@ def test_bridge_send_gate_blocks_gated_method_but_not_others() -> None:
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
 
                 resume_frame = json.dumps({"id": 1, "method": "thread/resume", "params": {"threadId": "t1"}})
+                fork_frame = json.dumps({"id": 2, "method": "thread/fork", "params": {"threadId": "t1"}})
+                start_frame = json.dumps(
+                    {
+                        "id": 5,
+                        "method": "thread/start",
+                        "params": {"cwd": "/data/operators/alice/workspaces/proj"},
+                    }
+                )
                 turn_frame = json.dumps({"id": 9, "method": "turn/start", "params": {"threadId": "t1"}})
                 ws = _OuterWebSocket(
                     [
                         {"type": "websocket.receive", "text": resume_frame},
+                        {"type": "websocket.receive", "text": fork_frame},
+                        {"type": "websocket.receive", "text": start_frame},
                         {"type": "websocket.receive", "text": turn_frame},
                     ]
                 )
 
                 await host.bridge_websocket(ws, make_operator(), send_gate=blocked_gate)
 
-                # thread/resume 不烧 token,转发给了 daemon;turn/start 被闸拦下,没转发。
-                assert received_by_daemon == [resume_frame]
-                assert len(ws.sent) == 1
-                reply = json.loads(ws.sent[0])
-                assert reply["id"] == 9
-                assert reply["error"]["data"]["code"] == "codex_quota_exceeded"
-                assert reply["error"]["message"] == "本档 token 额度已用完"
+                # resume / fork 不建空 thread、不烧 token,转发给了 daemon;
+                # thread/start 和 turn/start 被闸拦下,没转发。
+                assert received_by_daemon == [resume_frame, fork_frame]
+                assert len(ws.sent) == 2
+                start_reply = json.loads(ws.sent[0])
+                assert start_reply["id"] == 5
+                assert start_reply["error"]["data"]["code"] == "codex_quota_exceeded"
+                # message 带客户端认得的 marker 前缀,桌面据此识别额度拒发并剥壳显示。
+                assert start_reply["error"]["message"] == "[QUOTA_EXCEEDED] 本档 token 额度已用完"
+                turn_reply = json.loads(ws.sent[1])
+                assert turn_reply["id"] == 9
+                assert turn_reply["error"]["data"]["code"] == "codex_quota_exceeded"
 
     asyncio.run(scenario())
 
@@ -827,14 +848,24 @@ def _run_bridge(messages: list[dict[str, Any]], *, send_gate=None) -> tuple[list
 
 
 def test_bridge_binary_frame_passes_token_quota_gate() -> None:
-    """二进制帧里的 turn/start 一样要被额度闸拦下，并回 JSON-RPC error。"""
+    """二进制帧里的 thread/start 一样要被额度闸拦下，并回 JSON-RPC error。
+
+    与文本帧共用同一组闸：把同一份 JSON-RPC 换成二进制帧发出来，不能绕过额度闸
+    在额度用尽时建出空 thread。
+    """
 
     async def blocked_gate() -> str | None:
         return "本档 token 额度已用完"
 
-    turn_frame = json.dumps({"id": 42, "method": "turn/start", "params": {"threadId": "t1"}})
+    start_frame = json.dumps(
+        {
+            "id": 42,
+            "method": "thread/start",
+            "params": {"cwd": "/data/operators/alice/workspaces/proj"},
+        }
+    )
     received, ws = _run_bridge(
-        [{"type": "websocket.receive", "bytes": turn_frame.encode("utf-8")}],
+        [{"type": "websocket.receive", "bytes": start_frame.encode("utf-8")}],
         send_gate=blocked_gate,
     )
 
@@ -843,6 +874,7 @@ def test_bridge_binary_frame_passes_token_quota_gate() -> None:
     reply = json.loads(ws.sent[0])
     assert reply["id"] == 42
     assert reply["error"]["data"]["code"] == "codex_quota_exceeded"
+    assert reply["error"]["message"] == "[QUOTA_EXCEEDED] 本档 token 额度已用完"
 
 
 def test_bridge_binary_frame_passes_workdir_gate() -> None:

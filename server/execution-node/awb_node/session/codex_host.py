@@ -71,6 +71,7 @@ from awb_common.isolation import (
     spawn_as_operator,
 )
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
+from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
@@ -158,17 +159,31 @@ class CodexError(RuntimeError):
 _WORKDIR_FIELDS = frozenset({"cwd", "runtimeWorkspaceRoots", "cwds"})
 
 
-# ── 额度闸:上行开新一轮的请求要过 token 额度 ──────────────────────────────
+# ── 额度闸:上行「新建会话 / 开新一轮」的请求要过 token 额度 ────────────────
 #
-# codex 的会话模型只有一种「开一轮真正调模型」的请求:``turn/start``
-# (``thread/start`` / ``thread/resume`` / ``thread/fork`` 只是建 / 续 / 分支
-# 会话容器,不直接产生模型调用)。对齐 cc-mgr 桥的 ``_TOKEN_GATED_METHODS =
-# ("query/start", "query/send")``——那两个是 Claude SDK 里"开新一轮"和"发
-# 后续消息"两种入口,codex 侧的续聊同样走 ``turn/start``(带既有 threadId),
-# 不需要第二个方法名。``turn/steer``(运行中途插话)是否也该计入额度闸,
-# 协议语义还没验证过,故意不猜,留给以后有实测结论再补。
-_CODEX_TOKEN_GATED_METHODS = ("turn/start",)
+# 管两个方法,对应 codex 会话模型里两种「从零开始一次真正调用」的入口:
+# ``thread/start`` 建一条全新 thread,``turn/start`` 在一个 thread 上开一轮。
+#
+# ``thread/start`` 必须一起管:它是唯一凭空新建 thread 的方法,而 codex 的
+# ``thread/archive`` 对「没跑过轮、磁盘上没有 rollout」的 thread 会报
+# ``no rollout found`` 直接失败(2026-09 实测),既释放不掉内存,也会在下次
+# 发送走 ``thread/resume`` 时永久报 no rollout。只在 ``turn/start`` 拦的话,
+# 额度用尽的新任务会先建出这样一个谁也清不掉的空 thread——所以要在建之前拦。
+# 与 cc-mgr 的 ``_TOKEN_GATED_METHODS = ("query/start", "query/send")`` 同形:
+# Claude 那边 ``query/start`` 就是「建会话」,被拦时不会留下任何东西。
+#
+# 只管 ``thread/start``,不再多管 ``thread/resume`` / ``thread/fork``:
+# resume 只是续既有 thread(不新建,不烧 token);fork 建出的 thread 自带历史
+# (rollout 存在,可被 archive 回收),都不产生上面那个空 thread 缺口。
+# ``turn/steer``(运行中途插话)是否也该计入额度闸,协议语义还没验证过,
+# 故意不猜,留给以后有实测结论再补。
+_CODEX_TOKEN_GATED_METHODS = ("thread/start", "turn/start")
 _CODEX_QUOTA_ERROR_CODE = "codex_quota_exceeded"
+# 拒绝帧的 message 前面挂上客户端认得的 marker。桌面侧的额度识别 / 剥壳显示 /
+# 收掉半成品会话都是按这个字面量做的(见 makerSendTransaction.ts 与
+# agent-input-coordinator.ts),两个引擎共用同一条链路——这里给出同一个码,
+# 不让 Codex 的额度拒发在桌面上退化成内部报错串。
+_CODEX_QUOTA_MESSAGE_PREFIX = f"[{QUOTA_EXCEEDED_CODE}] "
 
 
 # ── 拒答检测:codex 协议里没有 Claude 那种独立分类器结构 ──────────────────
@@ -935,7 +950,7 @@ class CodexHost:
                                     "id": request_id,
                                     "error": {
                                         "code": -32000,
-                                        "message": reason,
+                                        "message": _CODEX_QUOTA_MESSAGE_PREFIX + reason,
                                         "data": {"code": _CODEX_QUOTA_ERROR_CODE},
                                     },
                                 },
