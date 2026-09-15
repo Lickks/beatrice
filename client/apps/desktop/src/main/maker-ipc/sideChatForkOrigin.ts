@@ -14,6 +14,8 @@
  * 侧边对话的消息会写进主任务转录 —— 不可逆。
  */
 
+import { claudeResumeSessionId } from '../../shared/awbProfile.js';
+
 /** createOpts 里本模块唯一会碰的字段。结构型别,不绑具体 CreateOpts 定义。 */
 export interface SideChatForkTarget {
   vendorOptions?: Record<string, unknown> | undefined;
@@ -74,13 +76,23 @@ export function resolveForkAnchorUuid(
  *   - 挂在某条宿主任务上
  *   - **自己还没有转录**。有了就说明首轮已经跑过、分叉早已完成,再分叉一次会把
  *     侧边对话自己聊出来的内容整段丢掉。
+ *
+ * 「还没有转录」不能用裸 `!sdkSessionId` 判:AWB 会话在打开/attach 时会把本地
+ * `sessions.sdk_session_id` 写成**绑定串** `awb:<serverSessionId>`(不是真转录),
+ * 裸判会把每个 AWB 侧边对话都当成「已经分叉过」,分叉永不发生 —— 实测表现为
+ * 侧边对话拿不到宿主上下文(2026-09-15 实报,Codex 侧;Claude 侧同样中招,只是
+ * 之前没人注意到这条判据把两种形态混为一谈)。
+ *
+ * 正确判据是「这个值像不像一个真的 resume id」,`claudeResumeSessionId` 正是这个
+ * 过滤器(尽管名字带 claude,chatTransport 读 Server resume_id 时两个引擎共用同一套
+ * 约定):空 / 占位符 / `awb:` `resume_` `usage:` `sess_` 前缀一律视为「没有真转录」。
  */
 export function shouldForkFromHostSession(row: SideChatForkRow): boolean {
   return (
     row.source === 'side-chat' &&
     typeof row.parentSessionId === 'string' &&
     row.parentSessionId.length > 0 &&
-    !row.sdkSessionId
+    !claudeResumeSessionId(row.sdkSessionId)
   );
 }
 

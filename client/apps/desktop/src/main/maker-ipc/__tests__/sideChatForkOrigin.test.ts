@@ -25,6 +25,39 @@ describe('shouldForkFromHostSession', () => {
     ).toBe(false);
   });
 
+  it('AWB 绑定串 awb:<id> 不算「已有转录」，仍要分叉', () => {
+    // AWB 会话打开/attach 时会把 sdk_session_id 写成绑定串 awb:<serverSessionId>,
+    // 它不是真转录。用裸 !sdkSessionId 判会把每个 AWB 侧边对话当成「已分叉过」,
+    // 分叉永不发生 —— 实测表现就是侧边对话拿不到宿主上下文(2026-09-15 实报)。
+    expect(
+      shouldForkFromHostSession({
+        source: 'side-chat',
+        parentSessionId: 'host-1',
+        sdkSessionId: 'awb:sess_5e438bf911d5465d',
+      }),
+    ).toBe(true);
+  });
+
+  it('其它占位串也不当转录（resume_/usage:/sess:/pending/new）', () => {
+    for (const placeholder of [
+      'resume_pending',
+      'usage:tokens',
+      'sess_deadbeef',
+      '<pending>',
+      'pending',
+      'new',
+    ]) {
+      expect(
+        shouldForkFromHostSession({
+          source: 'side-chat',
+          parentSessionId: 'host-1',
+          sdkSessionId: placeholder,
+        }),
+        `placeholder ${placeholder} must not count as a real transcript`,
+      ).toBe(true);
+    }
+  });
+
   it('普通任务不继承别人的上下文', () => {
     expect(
       shouldForkFromHostSession({ source: 'desktop', parentSessionId: 'host-1', sdkSessionId: null }),
