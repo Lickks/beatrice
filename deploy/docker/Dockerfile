@@ -127,7 +127,14 @@ COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-
 COPY client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
 COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
 COPY server/execution-node/cli /opt/awb/control
-RUN node /opt/awb/cc-mgr/cc-mgr.mjs --version \
+# COPY 原样保留构建机上的 mode：Windows 检出经 scp 传到远程会带出 0640（同
+# libexec 那组踩过的坑，见 Dockerfile 开头 chmod 0755），而这批 bundle 是以
+# operator 身份（awb_marcus 这类，既非属主也不在 awb 组）用 `node <file>` 读的，
+# 读不到就 EACCES 退出、Claude/SSH 会话全都起不来。下面的自检以 root 跑，
+# root 读得动 0640，拦不住，所以权限必须由构建期钉死，不依赖构建机文件权限。
+RUN chmod 0755 /opt/awb/cc-mgr \
+    && chmod 0644 /opt/awb/cc-mgr/* \
+    && node /opt/awb/cc-mgr/cc-mgr.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-ssh.cjs --version \
     && node /opt/awb/cc-mgr/file-service.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-helper.cjs --version \
