@@ -109,7 +109,9 @@ describe('workdir browse remote safety', () => {
     // sidebar 侧同理:树 / 文件名索引 / 搜索 / 增删改全部带 remoteHostId,
     // 且"显示所在文件夹"这类本机-only 菜单在 remote 下不可用。
     expect(sidebarBrowseSource).toContain('const tree = useFileTree({');
-    expect(sidebarBrowseSource).toContain('remoteHostId,\n    deviceId,');
+    // 跨行的断言不能写死 `\n`:Windows 检出(autocrlf)读回来是 CRLF,那样比
+    // 对会失败,而这不是代码错了、只是行尾不同。用 \s+ 吃掉行尾差异。
+    expect(sidebarBrowseSource).toMatch(/remoteHostId,\s+deviceId,/);
     expect(sidebarBrowseSource).toContain('useProjectFileList(workdir, remoteHostId, deviceId, {');
     expect(sidebarBrowseSource).toContain('remoteHostId || deviceId ? undefined : handleRevealInFolder');
   });
