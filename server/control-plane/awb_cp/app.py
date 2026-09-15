@@ -1095,16 +1095,31 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         params: dict[str, Any] = {"date": date}
         prefix = "service"
         if operator:
-            params["user_id"] = str(operator)
+            # 节点侧的 name 列存的是 user_id，不是用户名——必须先在控制面解析成 id，
+            # 否则节点按名字查不到账号，直接 not_found。
+            try:
+                current = service.operator_view(str(operator))
+            except ControlPlaneError as error:
+                raise HTTPException(status_code=404, detail=str(error)) from error
+            params["user_id"] = str(current.get("id") or "")
             prefix = f"operator-{operator}"
 
         import base64
         import io
         import zipfile
 
+        from awb_common.admin import operator_diagnostics as diag_mod
+
         buffer = io.BytesIO()
         errors: list[str] = []
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            # 控制面自己的进程日志不挂在任何节点里，直接就地读（服务级故障时它恰恰最要紧）。
+            if not operator:
+                for blob in diag_mod.collect_day_files(settings, date=date):
+                    try:
+                        archive.writestr(f"control-plane/{blob['name']}", base64.b64decode(blob["b64"]))
+                    except Exception:  # noqa: BLE001
+                        continue
             for node_id in node_ids:
                 try:
                     result = _node_admin_call(node_id, "log_export_day", params, timeout=AGGREGATE_TIMEOUT)
