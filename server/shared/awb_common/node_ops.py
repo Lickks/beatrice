@@ -214,6 +214,7 @@ class NodeOperations:
             "client_log_read": self.client_log_read,
             "operator_diagnostics": self.operator_diagnostics,
             "service_log_read": self.service_log_read,
+            "log_export_day": self.log_export_day,
             "settings_get": self.settings_get,
             "settings_patch": self.settings_patch,
             "runtime_config_apply": self.runtime_config_apply,
@@ -546,6 +547,27 @@ class NodeOperations:
         result["node_id"] = str(getattr(self.settings, "node_id", "") or "")
         result["role"] = str(getattr(self.settings, "role", "") or "")
         return result
+
+    def log_export_day(self, params: dict[str, Any]) -> dict[str, Any]:
+        """收集本节点某一天的原始日志文件（base64），供控制面打包成 zip 下载。
+
+        不按账号（``user_id`` 缺省）→ 这一天的服务进程日志；给了 ``user_id`` → 该账号
+        这一天的 daemon 日志。只认指定日期，和页面「按天看」同一把尺子。
+        """
+        from awb_common.admin import operator_diagnostics as diag
+
+        date = str(params.get("date") or "").strip()
+        if not date:
+            raise NodeOpsError("date required", "bad_params")
+        operator = None
+        if params.get("user_id") or params.get("operator") or params.get("name"):
+            operator = self._operator(params, required=False)
+        files = diag.collect_day_files(self.settings, date=date, operator_row=operator)
+        return {
+            "date": date,
+            "node_id": str(getattr(self.settings, "node_id", "") or ""),
+            "files": files,
+        }
 
     def _operator(self, params: dict[str, Any], *, required: bool = True) -> Operator | None:
         identifier = str(

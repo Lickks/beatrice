@@ -142,15 +142,75 @@ class DaemonLogTests(unittest.TestCase):
         self.assertIn("2026-09-14", ccmgr["text"])
 
 
+class ExportDayTests(unittest.TestCase):
+    """「下载这一天」：只收指定日期的原始文件，不把别的日子混进来。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _decoded(self, blob: dict) -> bytes:
+        import base64
+
+        return base64.b64decode(blob["b64"])
+
+    def test_service_logs_only_given_day(self) -> None:
+        logs = self.data / "logs"
+        logs.mkdir(parents=True)
+        (logs / "execution-node-2026-09-14.log").write_text("day14\n", encoding="utf-8")
+        (logs / "execution-node-2026-09-14.log.1").write_text("day14 extra\n", encoding="utf-8")
+        (logs / "execution-node-2026-09-15.log").write_text("day15\n", encoding="utf-8")
+        (logs / "control-plane-2026-09-14.log").write_text("cp day14\n", encoding="utf-8")
+
+        files = diag.collect_day_files(self.data, date="2026-09-14")
+        names = sorted(f["name"] for f in files)
+        # 只收 09-14；09-15 和 daemon 类文件都不该进来。
+        self.assertEqual(
+            names,
+            ["control-plane-2026-09-14.log", "execution-node-2026-09-14.log", "execution-node-2026-09-14.log.1"],
+        )
+        self.assertIn(b"day14", self._decoded(next(f for f in files if f["name"] == "execution-node-2026-09-14.log")))
+
+    def test_operator_daemons_only_given_day(self) -> None:
+        root = self.data / "operators" / "alice"
+        (root / "state" / "ccmgr").mkdir(parents=True)
+        (root / "state" / "codex").mkdir(parents=True)
+        (root / "state" / "ccmgr" / "op-1.log").write_text("current cc\n", encoding="utf-8")
+        (root / "state" / "ccmgr" / "ccmgr-2026-09-14.log").write_text("archived day14\n", encoding="utf-8")
+        (root / "state" / "ccmgr" / "ccmgr-2026-09-10.log").write_text("archived day10\n", encoding="utf-8")
+        (root / "state" / "codex" / "op-1.log").write_text("codex current\n", encoding="utf-8")
+
+        # daemon_log_paths 用 home_dir 的父目录当 personal_root，所以把它指到临时树里。
+        op = _FakeOperator("op-1", "alice", home_dir=str(root / "home"))
+        files = diag.collect_day_files(self.data, date="2026-09-14", operator_row=op)
+        names = sorted(f["name"] for f in files)
+        # 当天的归档 + 当前文件（承载当天内容）；09-10 的归档不进来。
+        self.assertIn("ccmgr-2026-09-14.log", names)
+        self.assertIn("op-1.log", names)
+        self.assertNotIn("ccmgr-2026-09-10.log", names)
+
+    def test_skips_oversize_files(self) -> None:
+        from awb_common.admin import operator_diagnostics as d
+
+        logs = self.data / "logs"
+        logs.mkdir(parents=True)
+        big = logs / "execution-node-2026-09-14.log"
+        big.write_bytes(b"x" * (d.EXPORT_MAX_BYTES_PER_FILE + 1))
+        self.assertEqual(diag.collect_day_files(self.data, date="2026-09-14"), [])
+
+
 class _FakeOperator:
     """节点侧 Operator 的最小形状：name 存的是 user_id，username 从 personal_root 推。"""
 
-    def __init__(self, op_id: str, username: str) -> None:
+    def __init__(self, op_id: str, username: str, *, home_dir: str | None = None) -> None:
         self.id = op_id
         self.name = op_id  # 节点侧 name 列 = user_id（历史约定）
         self.username = username
         self.personal_root = f"/data/operators/{username}"
-        self.home_dir = f"/data/operators/{username}/home"
+        self.home_dir = home_dir or self.personal_root + "/home"
         self.display_name = "Marcus"
 
 

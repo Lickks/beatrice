@@ -4,6 +4,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -1068,6 +1069,79 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             if exc.status == 416:
                 response.headers["Content-Range"] = f"bytes */{locals().get('size', 0)}"
             return response
+
+    @app.get("/admin/logs/export")
+    def export_logs_day(
+        request: Request,
+        date: str = Query(...),
+        operator: str = Query(default=""),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        """把**某一天**的原始日志打成一个 zip 下载。
+
+        范围两种：给了 ``operator`` 就是该账号那天的 daemon 日志；否则是各节点那天的
+        服务进程日志。控制面逐个节点取（节点把文件 base64 回传），在这里压成 zip。
+        注册在管理端 SPA 的 catch-all 之前，否则会被它吞掉。
+        """
+        _require_admin(authorization)
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(date or "")):
+            raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
+
+        node_ids = [
+            str(n.get("id") or "")
+            for n in service.list_nodes_with_user_counts()
+            if n.get("id") and n.get("status") != "disabled"
+        ]
+        params: dict[str, Any] = {"date": date}
+        prefix = "service"
+        if operator:
+            params["user_id"] = str(operator)
+            prefix = f"operator-{operator}"
+
+        import base64
+        import io
+        import zipfile
+
+        buffer = io.BytesIO()
+        errors: list[str] = []
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for node_id in node_ids:
+                try:
+                    result = _node_admin_call(node_id, "log_export_day", params, timeout=AGGREGATE_TIMEOUT)
+                except ControlPlaneError as error:
+                    errors.append(f"{node_id}: {error}")
+                    continue
+                node = next(
+                    (n for n in service.list_nodes_with_user_counts() if str(n.get("id")) == node_id),
+                    None,
+                )
+                folder = str((node or {}).get("name") or node_id).replace("/", "_")
+                files = (result or {}).get("files") or []
+                if not files:
+                    # 该节点这天没有对应日志：留个说明，免得下载回来一片空白像是丢了。
+                    archive.writestr(f"{folder}/_no_logs_for_{date}.txt", f"no logs on {node_id} for {date}\n")
+                for item in files:
+                    try:
+                        data = base64.b64decode(item["b64"])
+                    except Exception:  # noqa: BLE001
+                        continue
+                    name = str(item.get("name") or "log")
+                    sub = str(item.get("group") or "")
+                    path = f"{folder}/{sub}/{name}" if sub else f"{folder}/{name}"
+                    archive.writestr(path, data)
+            if errors:
+                archive.writestr("_errors.txt", "\n".join(errors) + "\n")
+
+        body = buffer.getvalue()
+        filename = f"beatrice-{prefix}-{date}.zip"
+        return Response(
+            content=body,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Length": str(len(body)),
+            },
+        )
 
     static_admin = Path(__file__).resolve().parent / "static" / "admin"
     assets = static_admin / "assets"

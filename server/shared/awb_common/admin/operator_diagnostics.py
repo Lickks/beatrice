@@ -28,6 +28,10 @@ MAX_DAEMON_TAIL_BYTES = 256 * 1024
 #: 单个上传正文读取上限（与 client_logs.MAX_READ_BYTES 同量级，这里只取头部）。
 _DEFAULT_SINCE_MS = 24 * 60 * 60 * 1000
 
+#: 导出单天日志时单个文件的读取上限。诊断是「看」，导出是「留底」，仍要有闸：
+#: 一个 32MB 的当天文件 + 归档全带上，控制面要把它 base64 过 JSON，太大不划算。
+EXPORT_MAX_BYTES_PER_FILE = 64 * 1024 * 1024
+
 
 def _data_dir(source: Any) -> Path:
     """接受 Path 或带 ``data_dir`` 的 Settings。应急路径只传 Path（不开数据库）。"""
@@ -259,6 +263,65 @@ def personal_root_for(source: Any, name: str) -> Path:
 def read_daemon_logs_by_name(source: Any, name: str) -> list[dict[str, Any]]:
     """按用户名读 daemon 日志，不碰数据库（应急路径用）。"""
     return _daemon_reader(_daemon_entries(personal_root_for(source, name)))
+
+
+def _blob(path: Path) -> dict[str, Any] | None:
+    """读一个文件的原始字节（base64）给导出用。超上限或读不动返回 None。"""
+    import base64
+
+    try:
+        size = path.stat().st_size
+        if size <= 0 or size > EXPORT_MAX_BYTES_PER_FILE:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return {"name": path.name, "bytes": len(data), "b64": base64.b64encode(data).decode("ascii")}
+
+
+def collect_day_files(
+    source: Any,
+    *,
+    date: str,
+    operator_row: Any | None = None,
+) -> list[dict[str, Any]]:
+    """收集**某一天**的原始日志文件，供管理端打包下载。
+
+    - ``operator_row`` 为空：这一天的**服务进程日志**（``<role>-<日期>.log`` 及其 ``.N``）。
+    - ``operator_row`` 给了：该账号**这一天**的 daemon 日志——归档 ``<stem>-<日期>.log``，
+      加上当前文件（它承载的就是当天内容；daemon 只 append、跨天才归档）。
+
+    只认指定日期：与页面「按天看」同一把尺子，不会像以前那样把跨天的归档混进来。
+    """
+    if operator_row is None:
+        wanted = f"-{date}.log"
+        return [
+            blob
+            for path in sorted(_log_dir(source).glob("*.log*"))
+            if path.is_file() and wanted in path.name
+            for blob in [_blob(path)]
+            if blob is not None
+        ]
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for label, path in daemon_log_paths(operator_row):
+        directory = path.parent
+        if not directory.is_dir():
+            continue
+        # 归档：<stem>-<日期>.log；当前文件也带上（当天内容）。
+        for candidate in sorted(directory.glob("*.log")):
+            is_archive = parse_daily_name(candidate.name) == date
+            is_current = parse_daily_name(candidate.name) is None
+            if not (is_archive or is_current):
+                continue
+            if candidate.name in seen:
+                continue
+            seen.add(candidate.name)
+            blob = _blob(candidate)
+            if blob is not None:
+                out.append({**blob, "group": label})
+    return out
 
 
 def daemon_log_paths(operator_row: Any) -> list[tuple[str, Path]]:
