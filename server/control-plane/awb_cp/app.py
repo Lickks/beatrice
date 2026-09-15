@@ -5,13 +5,14 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -136,6 +137,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         control_session_ttl_seconds=settings.control_session_ttl_sec,
         node_access_ttl_seconds=settings.node_access_token_ttl_sec,
         node_admin_ttl_seconds=settings.node_admin_token_ttl_sec,
+        migration_transport=None,  # 下面 _HttpMigrationTransport 建好后回填
     )
     service.runtime_config()
     bootstrap_raw = os.environ.get("AWB_BOOTSTRAP_NODES_JSON", "").strip()
@@ -323,6 +325,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     AGGREGATE_TIMEOUT = 45.0
     #: 档位探测要逐模型逐档真打上游，远慢于普通模型操作；给足时间等节点跑完。
     EFFORT_PROBE_TIMEOUT = 300.0
+    #: 迁移阶段超时：导出/导入要把整棵账号树打进/打出 tar 并逐文件 chown。
+    STATUS_TIMEOUT = 20.0
+    STOP_TIMEOUT = 60.0
+    EXPORT_TIMEOUT = 600.0
+    IMPORT_TIMEOUT = 900.0
 
     def _node_admin_call(
         node_id: str,
@@ -362,6 +369,136 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         if payload.get("error"):
             raise ControlPlaneError(str(payload["error"]))
         return payload.get("result", payload)
+
+    def _node_transfer_url(node_id: str, path: str) -> str:
+        node = service.get_node(node_id)
+        if node is None:
+            raise ControlPlaneError(f"node not found: {node_id}")
+        metadata = node.get("metadata") or {}
+        management_url = str(metadata.get("management_url") or node["public_url"]).rstrip("/")
+        return f"{management_url}{path}"
+
+    def _node_transfer_token(node_id: str) -> str:
+        token, _ = signer.issue_admin_token(
+            node_id=node_id, ttl_seconds=int(service.node_admin_ttl_seconds)
+        )
+        return token
+
+    class _HttpMigrationTransport:
+        """编排（operator_migration）需要的节点通信，走 HTTP + admin token。
+
+        普通 RPC 复用 ``_node_admin_call``；归档的取/收走节点侧那条流式路由
+        （``/internal/admin/transfer/*``），因为归档是 GB 级的，塞不进一次性 JSON。
+        """
+
+        def node_status(self, node_id: str) -> dict[str, Any]:
+            return _node_admin_call(node_id, "node_status", {}, timeout=STATUS_TIMEOUT)
+
+        def stop_runtime(self, node_id: str, user_id: str) -> Any:
+            return _node_admin_call(
+                node_id, "user_runtime_stop", {"user_id": user_id}, timeout=STOP_TIMEOUT
+            )
+
+        def evict_source(self, node_id: str, user_id: str) -> Any:
+            return _node_admin_call(
+                node_id, "user_projection_remove", {"user_id": user_id}, timeout=STOP_TIMEOUT
+            )
+
+        def export_user(self, node_id: str, user_id: str) -> dict[str, Any]:
+            return _node_admin_call(
+                node_id, "user_data_export", {"user_id": user_id}, timeout=EXPORT_TIMEOUT
+            )
+
+        def cleanup_archive(self, node_id: str, archive_path: str) -> Any:
+            return _node_admin_call(
+                node_id,
+                "user_data_export_cleanup",
+                {"archive_path": archive_path},
+                timeout=STATUS_TIMEOUT,
+            )
+
+        def push_projection(self, node_id: str, user: dict[str, Any]) -> Any:
+            return _push_user_projection(node_id, user)
+
+        def download_archive(self, node_id: str, archive_path: str, dest: Path) -> None:
+            url = _node_transfer_url(
+                node_id, f"/internal/admin/transfer/archive?{urlencode({'archive_path': archive_path})}"
+            )
+            token = _node_transfer_token(node_id)
+            request = urllib.request.Request(
+                url,
+                headers={"Authorization": f"Bearer {token}"},
+                method="GET",
+            )
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with urllib.request.urlopen(request, timeout=IMPORT_TIMEOUT) as response:
+                    with dest.open("wb") as handle:
+                        shutil.copyfileobj(response, handle, length=1024 * 1024)
+            except urllib.error.HTTPError as exc:
+                raise ControlPlaneError(f"archive download HTTP {exc.code}") from exc
+            except urllib.error.URLError as exc:
+                raise ControlPlaneError(f"archive download failed: {exc.reason}") from exc
+
+        def upload_archive(
+            self,
+            node_id: str,
+            local_path: Path,
+            *,
+            user_id: str,
+            sha256: str | None,
+            source_root: str | None,
+        ) -> dict[str, Any]:
+            query: dict[str, str] = {"user_id": user_id}
+            if sha256:
+                query["sha256"] = sha256
+            if source_root:
+                query["source_root"] = source_root
+            url = _node_transfer_url(
+                node_id, f"/internal/admin/transfer/import?{urlencode(query)}"
+            )
+            token = _node_transfer_token(node_id)
+            data = local_path.read_bytes()
+            request = urllib.request.Request(
+                url,
+                data=data,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/gzip",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=IMPORT_TIMEOUT) as response:
+                    payload = json.loads(response.read() or b"{}")
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    body = json.loads(exc.read() or b"{}")
+                    detail = str(body.get("error") or "")
+                except Exception:  # noqa: BLE001
+                    pass
+                raise ControlPlaneError(
+                    f"archive import HTTP {exc.code}{': ' + detail if detail else ''}"
+                ) from exc
+            except urllib.error.URLError as exc:
+                raise ControlPlaneError(f"archive import failed: {exc.reason}") from exc
+            if not isinstance(payload, dict):
+                raise ControlPlaneError("archive import returned invalid JSON")
+            if payload.get("error"):
+                raise ControlPlaneError(str(payload["error"]))
+            return payload.get("result", payload)
+
+        def clear_user_data(self, node_id: str, user_id: str) -> Any:
+            return _node_admin_call(
+                node_id,
+                "user_data_cleanup",
+                {"user_id": user_id, "scopes": ["runtime", "sessions", "workspaces"]},
+                timeout=IMPORT_TIMEOUT,
+            )
+
+    # 迁移编排只认 MigrationTransport 协议；HTTP 实现建好即回填，测试可换成假的。
+    service.migration_transport = _HttpMigrationTransport()
 
     def _online_node_awaiting_config(desired: int) -> bool:
         """有在线节点刚被下发当前 revision、还没回报 —— 值得等它。
@@ -966,6 +1103,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_set_model_group": lambda p: service.set_operator_model_group(
             p, _push_user_projection
         ),
+        "admin_operator_migration_plan": lambda p: service.operator_migration_plan(p),
+        "admin_operator_migrate": lambda p: service.start_operator_migration(p),
+        "admin_operator_migration_status": lambda p: service.operator_migration_status(p),
+        "admin_operator_migrate_cleanup_source": lambda p: service.cleanup_migrated_source(p),
         "admin_operator_delete": lambda p: service.delete_operator(operator_identifier(p)),
         "admin_model_group_list": lambda p: service.model_group_overview(),
         "admin_model_group_create": lambda p: service.create_model_group(p),

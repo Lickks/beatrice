@@ -1,0 +1,446 @@
+"""用户跨节点迁移：预检、阶段机、翻归属时序、失败回滚方向。
+
+编排与传输分开，所以这里用假 transport 就能把「先搬完再翻归属」「翻之前失败清目标、
+翻之后失败翻回源」这些时序全部覆盖，不必起真节点。行导入导出那半边在
+``test_operator_transfer.py``。
+
+L1 层：真 ControlStore（SQLite 内存库）+ 真 ControlPlaneService，只有 transport 是假的。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.pool import StaticPool
+
+from awb_common.config import Settings
+from awb_common.node_tokens import NodeTokenSigner
+from awb_cp.control_store import ControlStore, SCHEMA_VERSION
+from awb_cp.operator_migration import build_plan, run_migration
+from awb_cp.service import ControlPlaneError, ControlPlaneService
+
+
+def _store() -> ControlStore:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _fk(dbapi_connection, _record) -> None:
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+    return ControlStore(engine=engine)
+
+
+def _service(transport: Any, *, data_dir: Path) -> ControlPlaneService:
+    settings = Settings()
+    settings.data_dir = str(data_dir)
+    settings.admin_token = "admin"
+    signer = NodeTokenSigner(Ed25519PrivateKey.generate())
+    service = ControlPlaneService(_store(), signer, settings)
+    service.migration_transport = transport
+    return service
+
+
+class FakeTransport:
+    """记录调用顺序的假传输；可注入各阶段失败。"""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.operators_root = "/data"
+        self.fail_on: str = ""
+        self.rows = {"workspaces": 1, "sessions": 2, "turns": 3}
+        self.stopped: list[tuple[str, str]] = []
+
+    def _maybe_fail(self, name: str) -> None:
+        if self.fail_on == name:
+            raise RuntimeError(f"boom at {name}")
+
+    def node_status(self, node_id: str) -> dict[str, Any]:
+        return {"operators_root": self.operators_root, "data_dir": "/data"}
+
+    def stop_runtime(self, node_id: str, user_id: str) -> Any:
+        self.calls.append(f"stop:{node_id}")
+        self.stopped.append((node_id, user_id))
+        self._maybe_fail("stop_runtime")
+        return {"ok": True}
+
+    def evict_source(self, node_id: str, user_id: str) -> Any:
+        self.calls.append(f"evict:{node_id}")
+        self._maybe_fail("evict_source")
+        return {"ok": True}
+
+    def export_user(self, node_id: str, user_id: str) -> dict[str, Any]:
+        self.calls.append("export")
+        self._maybe_fail("export_user")
+        return {
+            "ok": True,
+            "archive_path": f"/data/transfer/{user_id}.tar.gz",
+            "personal_root": "/data/operators/alice",
+            "operators_root": self.operators_root,
+            "sha256": "a" * 64,
+            "archive_bytes": 123,
+            "rows": dict(self.rows),
+        }
+
+    def download_archive(self, node_id: str, archive_path: str, dest: Path) -> None:
+        self.calls.append("download")
+        self._maybe_fail("download_archive")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"archive")
+
+    def cleanup_archive(self, node_id: str, archive_path: str) -> Any:
+        self.calls.append("cleanup_archive")
+        return {"ok": True}
+
+    def push_projection(self, node_id: str, user: dict[str, Any]) -> Any:
+        self.calls.append(f"projection:{node_id}")
+        return {"ok": True}
+
+    def upload_archive(
+        self, node_id: str, local_path: Path, *, user_id: str, sha256: str | None, source_root: str | None
+    ) -> dict[str, Any]:
+        self.calls.append("upload")
+        self._maybe_fail("upload_archive")
+        return {"ok": True, "rows": dict(self.rows)}
+
+    def clear_user_data(self, node_id: str, user_id: str) -> Any:
+        self.calls.append(f"clear:{node_id}")
+        return {"ok": True}
+
+
+def _seed(service: ControlPlaneService) -> dict[str, Any]:
+    """两个节点 + 一个归属在 node-a 的用户。节点置为在线且配置已应用。"""
+    service.store.create_node(name="a", public_url="http://a:1")
+    service.store.create_node(name="b", public_url="http://b:1")
+    nodes = {n["name"]: n["id"] for n in service.store.list_nodes()}
+    for node_id in nodes.values():
+        service.store.update_node(node_id, status="online", config_sync_status="applied")
+    created = service.create_user(
+        username="alice", password="pw-123456", display_name="Alice", node_id=nodes["a"]
+    )
+    return {"nodes": nodes, "user": created["user"]}
+
+
+def test_build_plan_blocks_same_node_and_offline(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+
+    plan = build_plan(service, {"user_id": user_id, "node_id": ctx["nodes"]["a"]})
+    assert "already_on_target_node" in plan["blockers"]
+
+    service.store.update_node(ctx["nodes"]["b"], status="offline")
+    plan = build_plan(service, {"user_id": user_id, "node_id": ctx["nodes"]["b"]})
+    assert "target_node_offline" in plan["blockers"]
+
+
+def test_build_plan_blocks_operators_root_mismatch(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    transport.operators_root = "/data"  # both same -> ok
+    plan = build_plan(service, {"user_id": ctx["user"]["id"], "node_id": ctx["nodes"]["b"]})
+    assert plan["blockers"] == []
+
+    # 两边根不同 → 拦下（否则 transcript/rollout 路径对不上，续聊断）
+    transport.node_status = lambda node_id: {
+        "operators_root": "/data" if node_id == ctx["nodes"]["a"] else "/srv"
+    }
+    plan = build_plan(service, {"user_id": ctx["user"]["id"], "node_id": ctx["nodes"]["b"]})
+    assert "operators_root_mismatch" in plan["blockers"]
+
+
+def test_run_migration_happy_path_flips_last(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    migration = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
+
+    run_migration(service, service.store, migration, local_dir=tmp_path / "migrations")
+
+    row = service.store.get_migration(migration["id"])
+    assert row is not None
+    assert row["state"] == "succeeded"
+    assert row["phase"] == "done"
+    # 归属切到目标节点，revision +1
+    assignment = service.store.get_user_assignment(user_id)
+    assert assignment is not None and assignment["node_id"] == ctx["nodes"]["b"]
+    assert assignment["revision"] == 2
+    # 数据落地（upload）必须早于翻归属：翻归属后才有第二个 projection:b
+    upload_idx = transport.calls.index("upload")
+    flip_push_idx = max(i for i, c in enumerate(transport.calls) if c == f"projection:{ctx['nodes']['b']}")
+    assert upload_idx < flip_push_idx
+    # 源节点被冻结一次（freeze）+ 驱逐一次（evict，摘投影）
+    assert transport.stopped.count((ctx["nodes"]["a"], user_id)) == 1
+    assert f"evict:{ctx['nodes']['a']}" in transport.calls
+    assert transport.calls.index(f"evict:{ctx['nodes']['a']}") > flip_push_idx
+
+
+def test_run_migration_failure_before_flip_clears_target_not_source(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    transport.fail_on = "upload_archive"
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    migration = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
+
+    run_migration(service, service.store, migration, local_dir=tmp_path / "migrations")
+
+    row = service.store.get_migration(migration["id"])
+    assert row is not None and row["state"] == "failed"
+    assert row["flipped"] is False
+    # 归属没翻
+    assignment = service.store.get_user_assignment(user_id)
+    assert assignment is not None and assignment["node_id"] == ctx["nodes"]["a"]
+    # 回收的是目标节点，源节点一次都没清
+    assert f"clear:{ctx['nodes']['b']}" in transport.calls
+    assert f"clear:{ctx['nodes']['a']}" not in transport.calls
+
+
+def test_run_migration_failure_after_flip_flips_back_to_source(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    migration = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
+
+    # 在 flip 之后（翻归属成功后的推投影）注入失败。provision 阶段对目标也推过一次
+    # 投影，所以要让第二次（flip 后）才炸。
+    original_push = transport.push_projection
+    target_pushes = {"n": 0}
+
+    def push(node_id: str, user: dict[str, Any]) -> Any:
+        if node_id == ctx["nodes"]["b"]:
+            target_pushes["n"] += 1
+            if target_pushes["n"] >= 2:
+                raise RuntimeError("boom after flip")
+        return original_push(node_id, user)
+
+    transport.push_projection = push  # type: ignore[assignment]
+
+    run_migration(service, service.store, migration, local_dir=tmp_path / "migrations")
+
+    row = service.store.get_migration(migration["id"])
+    assert row is not None and row["state"] == "failed"
+    # flipped 已置真，回滚方向应是翻回源
+    assert row["flipped"] is True
+    assignment = service.store.get_user_assignment(user_id)
+    assert assignment is not None and assignment["node_id"] == ctx["nodes"]["a"]
+
+
+def test_start_migration_blocks_when_running(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    for node in service.store.list_nodes():
+        service.store.update_node(node["id"], status="online")
+    user_id = ctx["user"]["id"]
+    service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
+
+    with pytest.raises(ControlPlaneError) as exc:
+        service.start_operator_migration({"user_id": user_id, "node_id": ctx["nodes"]["b"]})
+    assert "already running" in str(exc.value)
+
+
+def test_cleanup_source_refuses_while_still_assigned(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    # 用户仍归属 node-a，拒绝清理 node-a
+    with pytest.raises(ControlPlaneError):
+        service.cleanup_migrated_source({"user_id": user_id, "source_node_id": ctx["nodes"]["a"]})
+
+
+def test_v8_database_gains_migration_table_and_restamps() -> None:
+    """老库（已 stamp v8、且没有 operator_migrations 表）启动后自动补齐并重戳到 v9。"""
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _fk(dbapi_connection, _record) -> None:
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+    ControlStore(engine=engine)  # 建出全套表
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE operator_migrations"))
+        conn.execute(
+            text("UPDATE schema_meta SET version = 8 WHERE component = 'control-plane'")
+        )
+
+    ControlStore(engine=engine)  # 再次启动 = 走升级路径
+    with engine.connect() as conn:
+        version = conn.scalar(
+            text("SELECT version FROM schema_meta WHERE component='control-plane'")
+        )
+        tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
+    assert version == SCHEMA_VERSION == 9
+    assert "operator_migrations" in tables
+
+
+def test_production_sql_matches_python_migration_schema() -> None:
+    """建库脚本与 Python 建表一致，且这次的迁移表有配套 ALTER。"""
+    sql_dir = Path(__file__).resolve().parents[2] / "deploy" / "production" / "sql"
+    init_sql = (sql_dir / "init-schema-control.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS operator_migrations" in init_sql
+    assert f"'control-plane', {SCHEMA_VERSION}," in init_sql
+
+    alter = sql_dir / "alter-control-v8-to-v9.sql"
+    assert alter.is_file(), "新增迁移作业表必须配一份 ALTER 脚本"
+    alter_text = alter.read_text(encoding="utf-8")
+    assert "operator_migrations" in alter_text
+    assert f"'control-plane', {SCHEMA_VERSION}," in alter_text
+
+
+def test_http_transport_end_to_end_through_real_app(tmp_path: Path) -> None:
+    """真 CP app + patch urlopen：走完 plan → migrate → status，覆盖 HTTP 传输实现。
+
+    这一段专门验真 transport 的 URL 拼接、admin token 头、以及归档的流式取/收
+    （download 复制 body、upload 发文件体），这些是本改动里唯一的新 I/O。
+    """
+    import base64
+    import json
+    from unittest.mock import patch
+
+    from fastapi.testclient import TestClient
+
+    from awb_cp.app import create_control_plane_app
+
+    store = _store()
+    tmp = tmp_path
+
+    class NodeResponse:
+        def __init__(self, payload: Any = None, body: bytes = b"") -> None:
+            self.payload = payload
+            self._body = body
+            self._offset = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def read(self, size: int = -1) -> bytes:
+            data = (
+                json.dumps(self.payload).encode("utf-8")
+                if self.payload is not None
+                else self._body
+            )
+            if size is None or size < 0:
+                chunk = data[self._offset :]
+                self._offset = len(data)
+                return chunk
+            chunk = data[self._offset : self._offset + size]
+            self._offset += len(chunk)
+            return chunk
+
+    seen: list[dict] = []
+
+    def urlopen(request, timeout=0):
+        url = request.full_url
+        auth = request.get_header("Authorization") or ""
+        token = auth.split(" ", 1)[1] if " " in auth else ""
+        claims = {}
+        if token:
+            part = token.split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        method = ""
+        body: bytes = b""
+        if request.data:
+            body = request.data
+            try:
+                method = json.loads(body).get("method", "")
+            except (ValueError, TypeError):
+                method = ""  # 文件体（归档上传）
+        seen.append({"url": url, "method": method, "claims": claims, "auth": auth})
+
+        if "/transfer/archive" in url:
+            return NodeResponse(body=b"ARCHIVE-BYTES")
+        if "/transfer/import" in url:
+            return NodeResponse(payload={"result": {"ok": True, "rows": {"workspaces": 1, "sessions": 2, "turns": 3}}})
+        if method == "node_status":
+            return NodeResponse(payload={"result": {"operators_root": "/data", "data_dir": "/data"}})
+        if method == "user_data_export":
+            return NodeResponse(
+                payload={
+                    "result": {
+                        "ok": True,
+                        "archive_path": "/data/transfer/alice.tar.gz",
+                        "personal_root": "/data/operators/alice",
+                        "operators_root": "/data",
+                        "sha256": "a" * 64,
+                        "archive_bytes": 13,
+                        "rows": {"workspaces": 1, "sessions": 2, "turns": 3},
+                    }
+                }
+            )
+        return NodeResponse(payload={"result": {"ok": True}})
+
+    with patch(
+        "awb_cp.control_store.ControlStore", return_value=store
+    ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
+        settings = Settings(
+            role="control-plane",
+            data_dir=tmp,
+            admin_token="admin-test",
+            control_signing_key_path=tmp / "signing.key",
+            node_admin_token_ttl_sec=3600,
+        )
+        client = TestClient(create_control_plane_app(settings))
+        service = client.app.state.control_plane
+        nodes = {}
+        for name in ("node-a", "node-b"):
+            nodes[name] = service.create_node(name=name, public_url=f"https://{name}.example")["node"]["id"]
+        for node_id in nodes.values():
+            store.update_node(node_id, status="online", config_sync_status="applied")
+        user = service.create_user(
+            username="alice", password="password-123", node_id=nodes["node-a"]
+        )["user"]
+        headers = {"Authorization": "Bearer admin-test"}
+
+        plan = client.post(
+            "/rpc",
+            headers=headers,
+            json={"method": "admin_operator_migration_plan", "params": {"user_id": user["id"], "node_id": nodes["node-b"]}},
+        )
+        assert plan.status_code == 200, plan.text
+        assert plan.json()["result"]["blockers"] == []
+
+        # 同步跑真 transport（不启后台线程）：SQLite 静态池是单连接，主线程轮询与
+        # 后台线程会抢同一条连接。编排本身的线程语义由假 transport 的用例覆盖。
+        from awb_cp.operator_migration import run_migration
+
+        migration = store.create_migration(user["id"], nodes["node-a"], nodes["node-b"])
+        run_migration(service, store, migration, local_dir=tmp / "migrations")
+
+        resp = client.post(
+            "/rpc",
+            headers=headers,
+            json={"method": "admin_operator_migration_status", "params": {"migration_id": migration["id"]}},
+        )
+        status = resp.json()["result"]["migration"]
+        assert status is not None and status["state"] == "succeeded", status
+        assert store.get_user_assignment(user["id"])["node_id"] == nodes["node-b"]
+
+        urls = [s["url"] for s in seen]
+        assert any("/internal/admin/transfer/archive?archive_path=" in u for u in urls)
+        assert any("/internal/admin/transfer/import?user_id=" in u for u in urls)
+        # 节点 admin token 都带对了 audience
+        node_admin = [s for s in seen if "/transfer/" in s["url"]]
+        assert all(s["claims"].get("aud") == "node-admin" for s in node_admin)
+

@@ -27,7 +27,7 @@ from awb_cp import models as m
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -1201,3 +1201,88 @@ class ControlStore:
         user = self.get_user(user_id)
         assert user is not None
         return user
+
+    # ---- operator migrations -------------------------------------------
+
+    @staticmethod
+    def _public_migration(row: m.OperatorMigration) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "user_id": row.user_id,
+            "source_node_id": row.source_node_id,
+            "target_node_id": row.target_node_id,
+            "state": str(row.state or "running"),
+            "phase": str(row.phase or "preflight"),
+            "flipped": bool(row.flipped),
+            "error": row.error_text,
+            "payload_bytes": int(row.payload_bytes) if row.payload_bytes is not None else None,
+            "sha256": row.sha256,
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+            "finished_at": row.finished_at,
+        }
+
+    def create_migration(
+        self, user_id: str, source_node_id: str, target_node_id: str
+    ) -> dict[str, Any]:
+        migration_id = new_id("mig_")
+        now = iso_utc()
+        with self._session() as session:
+            session.add(
+                m.OperatorMigration(
+                    id=migration_id,
+                    user_id=user_id,
+                    source_node_id=source_node_id,
+                    target_node_id=target_node_id,
+                    state="running",
+                    phase="preflight",
+                    flipped=False,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        migration = self.get_migration(migration_id)
+        assert migration is not None
+        return migration
+
+    def get_migration(self, migration_id: str) -> dict[str, Any] | None:
+        with self._session() as session:
+            row = session.get(m.OperatorMigration, migration_id)
+            return self._public_migration(row) if row else None
+
+    def update_migration(self, migration_id: str, **changes: Any) -> dict[str, Any] | None:
+        allowed = {"state", "phase", "flipped", "error_text", "payload_bytes", "sha256", "finished_at"}
+        values = {key: value for key, value in changes.items() if key in allowed}
+        values["updated_at"] = iso_utc()
+        with self._session() as session:
+            result = session.execute(
+                update(m.OperatorMigration)
+                .where(m.OperatorMigration.id == migration_id)
+                .values(**values),
+                execution_options=_NO_SYNC,
+            )
+            if result.rowcount == 0 and session.get(m.OperatorMigration, migration_id) is None:
+                return None
+        return self.get_migration(migration_id)
+
+    def active_migration_for_user(self, user_id: str) -> dict[str, Any] | None:
+        """该用户是否还有一个跑着的迁移（挡重复提交）。"""
+        with self._session() as session:
+            row = session.scalars(
+                select(m.OperatorMigration)
+                .where(
+                    m.OperatorMigration.user_id == user_id,
+                    m.OperatorMigration.state == "running",
+                )
+                .order_by(m.OperatorMigration.created_at.desc())
+            ).first()
+            return self._public_migration(row) if row else None
+
+    def latest_migration_for_user(self, user_id: str) -> dict[str, Any] | None:
+        with self._session() as session:
+            row = session.scalars(
+                select(m.OperatorMigration)
+                .where(m.OperatorMigration.user_id == user_id)
+                .order_by(m.OperatorMigration.created_at.desc())
+            ).first()
+            return self._public_migration(row) if row else None

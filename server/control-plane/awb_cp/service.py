@@ -4,6 +4,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -115,6 +116,9 @@ class ControlPlaneService:
     control_session_ttl_seconds: int = 30 * 24 * 60 * 60
     node_access_ttl_seconds: int = 15 * 60
     node_admin_ttl_seconds: int = 5 * 60
+    #: 账号跨节点迁移的节点通信实现，由 app 层注入（见 awb_cp.operator_migration）。
+    #: 编排逻辑只认这个协议，测试传假的即可覆盖阶段机而不用起节点。
+    migration_transport: Any | None = None
 
     def __post_init__(self) -> None:
         # 管理端改过的 TTL 存在库里，重启后要盖掉 env/默认值，否则改完一重启就回弹。
@@ -849,8 +853,104 @@ class ControlPlaneService:
             "projection": projection,
         }
 
-    def set_operator_lifecycle(
-        self,
+    def operator_migration_plan(self, params: dict[str, Any]) -> dict[str, Any]:
+        """迁移预检：只读，返回 blockers/warnings 供管理端确认后再动手。"""
+        from awb_cp.operator_migration import build_plan
+
+        if self.migration_transport is None:
+            raise ControlPlaneError("migration transport is not configured")
+        return build_plan(self, params)
+
+    def start_operator_migration(self, params: dict[str, Any]) -> dict[str, Any]:
+        """启动一次迁移（后台线程跑）。返回作业行，管理端按 id 轮询进度。"""
+        import threading
+
+        from awb_cp.operator_migration import MIGRATIONS_DIR, build_plan, run_migration
+
+        if self.migration_transport is None:
+            raise ControlPlaneError("migration transport is not configured")
+        plan = build_plan(self, params)
+        if plan["blockers"]:
+            raise ControlPlaneError(
+                "migration blocked: " + ", ".join(plan["blockers"])
+            )
+        user_id = plan["user_id"]
+        existing = self.store.active_migration_for_user(user_id)
+        if existing is not None:
+            raise ControlPlaneError(
+                f"a migration is already running for this user: {existing['id']}"
+            )
+        migration = self.store.create_migration(
+            user_id, plan["source_node_id"], plan["target_node_id"]
+        )
+        local_dir = Path(self.settings.data_dir) / MIGRATIONS_DIR
+
+        def _run() -> None:
+            try:
+                run_migration(self, self.store, migration, local_dir=local_dir)
+            except Exception:  # noqa: BLE001 — 线程里绝不能让异常逃逸
+                import logging
+
+                logging.getLogger("awb.cp.migration").exception(
+                    "migration thread crashed: %s", migration["id"]
+                )
+                self.store.update_migration(
+                    migration["id"],
+                    state="failed",
+                    error_text="migration thread crashed",
+                )
+
+        threading.Thread(
+            target=_run, name=f"migration-{migration['id']}", daemon=True
+        ).start()
+        return {"migration": migration, "plan": plan}
+
+    def operator_migration_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        migration_id = str(
+            params.get("migration_id") or params.get("id") or ""
+        ).strip()
+        if migration_id:
+            migration = self.store.get_migration(migration_id)
+            if migration is None:
+                raise NotFoundError(f"migration not found: {migration_id}")
+            return {"migration": migration}
+        user_id = operator_identifier(params)
+        if not user_id:
+            raise ControlPlaneError("migration_id or user_id is required")
+        return {
+            "migration": self.store.latest_migration_for_user(user_id),
+        }
+
+    def cleanup_migrated_source(self, params: dict[str, Any]) -> dict[str, Any]:
+        """清掉源节点上某用户的数据（迁移成功后的显式收尾，给回滚窗口留够再说）。
+
+        只在「该用户当前已不在这个节点上」时允许，避免误删正在用的数据。
+        """
+        if self.migration_transport is None:
+            raise ControlPlaneError("migration transport is not configured")
+        user_id = operator_identifier(params)
+        migration_id = str(params.get("migration_id") or "").strip()
+        if migration_id:
+            migration = self.store.get_migration(migration_id)
+            if migration is None:
+                raise NotFoundError(f"migration not found: {migration_id}")
+            if migration["state"] != "succeeded":
+                raise ControlPlaneError("only a succeeded migration can be cleaned up")
+            user_id = migration["user_id"]
+            source_node_id = migration["source_node_id"]
+        else:
+            source_node_id = str(
+                params.get("source_node_id") or params.get("node_id") or ""
+            ).strip()
+        current = self.operator_view(user_id)
+        if not source_node_id:
+            raise ControlPlaneError("source_node_id is required")
+        if str(current.get("home_node_id") or "") == source_node_id:
+            raise ControlPlaneError("user is still assigned to that node; refusing cleanup")
+        result = self.migration_transport.clear_user_data(source_node_id, user_id)
+        return {"user_id": user_id, "source_node_id": source_node_id, "cleanup": result}
+
+    def set_operator_lifecycle(        self,
         identifier: str,
         lifecycle: str,
         *,

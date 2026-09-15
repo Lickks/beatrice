@@ -94,6 +94,24 @@ CREATE TABLE IF NOT EXISTS user_node_assignments (
     CONSTRAINT fk_control_assignment_node FOREIGN KEY (node_id) REFERENCES nodes(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户归属哪台执行节点';
 
+CREATE TABLE IF NOT EXISTS operator_migrations (
+    id VARCHAR(64) PRIMARY KEY COMMENT '迁移作业 ID',
+    user_id VARCHAR(64) NOT NULL COMMENT '被迁移的用户 ID',
+    source_node_id VARCHAR(64) NOT NULL COMMENT '源执行节点 ID',
+    target_node_id VARCHAR(64) NOT NULL COMMENT '目标执行节点 ID',
+    state VARCHAR(32) NOT NULL DEFAULT 'running' COMMENT 'running / succeeded / failed',
+    phase VARCHAR(32) NOT NULL DEFAULT 'preflight' COMMENT '当前阶段：preflight/freeze/export/fetch/provision/import/verify/flip/evict/done',
+    flipped TINYINT(1) NOT NULL DEFAULT 0 COMMENT '归属是否已切到目标节点；决定失败时回滚方向',
+    error_text TEXT NULL COMMENT '失败原因',
+    payload_bytes BIGINT NULL COMMENT '归档字节数',
+    sha256 VARCHAR(64) NULL COMMENT '归档 SHA-256，传输完整性校验',
+    created_at VARCHAR(40) NOT NULL COMMENT '创建时间',
+    updated_at VARCHAR(40) NOT NULL COMMENT '最近进度更新时间',
+    finished_at VARCHAR(40) NULL COMMENT '结束时间；NULL 表示仍在跑',
+    KEY idx_control_migrations_user (user_id),
+    KEY idx_control_migrations_state (state)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户跨节点迁移作业与进度';
+
 CREATE TABLE IF NOT EXISTS node_credentials (
     id VARCHAR(64) PRIMARY KEY COMMENT '凭证记录 ID',
     node_id VARCHAR(64) NOT NULL COMMENT '所属节点 ID',
@@ -127,5 +145,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 8, UTC_TIMESTAMP())
+VALUES ('control-plane', 9, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

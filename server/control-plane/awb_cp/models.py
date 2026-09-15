@@ -195,6 +195,44 @@ class UserNodeAssignment(ControlBase):
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
 
+class OperatorMigration(ControlBase):
+    """一次用户跨节点迁移的作业记录。
+
+    迁移是个长过程（导出 → 传输 → 落盘 → 翻归属），走后台线程 + 这张表记进度，
+    管理端按 id 轮询。``state`` 里 ``running`` / ``succeeded`` / ``failed`` 是终态，
+    只有 ``failed``（且尚未翻归属）才允许重试。``source_node_id`` / ``target_node_id``
+    是「这次要往哪搬」，不必等于作业创建那一刻的归属——编排自己会在 finalize 阶段
+    用目标节点覆盖归属。
+
+    数据行**不随作业删除而删**：``succeeded`` 的作业要留作审计，也让「源数据保留窗口」
+    有据可查。清理源节点数据是独立动作，见 ``admin_operator_migrate_cleanup_source``。
+    """
+
+    __tablename__ = "operator_migrations"
+    __table_args__ = (
+        Index("idx_control_migrations_user", "user_id"),
+        Index("idx_control_migrations_state", "state"),
+        {**_TABLE_ARGS},
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # running | succeeded | failed
+    state: Mapped[str] = mapped_column(String(32), nullable=False, server_default="running")
+    # 阶段机当前步：preflight/freeze/export/fetch/provision/import/verify/flip/evict/done
+    phase: Mapped[str] = mapped_column(String(32), nullable=False, server_default="preflight")
+    # 已翻归属（flip 那步过了）——决定失败时是「清目标」还是「反向 flip 回源」。
+    flipped: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
 class NodeCredential(ControlBase):
     __tablename__ = "node_credentials"
     __table_args__ = (
