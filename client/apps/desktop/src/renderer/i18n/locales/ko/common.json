@@ -7003,10 +7003,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "프로젝트별",
+        "project": "프로젝트",
         "flat": "평면 목록",
-        "device": "기기별",
-        "dialogue": "대화별"
+        "device": "기기",
+        "dialogue": "대화"
       },
       "deviceGroup": {
         "local": "이 기기",
@@ -7321,9 +7321,9 @@
         "all": "전체"
       },
       "sortTaskBy": {
-        "priority": "우선순위순",
-        "activity": "최근 활동순",
-        "created": "생성 시간순"
+        "priority": "우선순위",
+        "activity": "최근 활동",
+        "created": "생성 시간"
       }
     },
     "rename": {

@@ -7003,10 +7003,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "プロジェクト別",
+        "project": "プロジェクト",
         "flat": "フラット表示",
-        "device": "デバイス別",
-        "dialogue": "チャット別"
+        "device": "デバイス",
+        "dialogue": "チャット"
       },
       "deviceGroup": {
         "local": "このデバイス",
@@ -7321,9 +7321,9 @@
         "all": "すべて"
       },
       "sortTaskBy": {
-        "priority": "優先度順",
-        "activity": "最近のアクティビティ順",
-        "created": "作成日時順"
+        "priority": "優先度",
+        "activity": "最近のアクティビティ",
+        "created": "作成日時"
       }
     },
     "rename": {

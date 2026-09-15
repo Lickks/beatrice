@@ -38,6 +38,7 @@ import {
   Info,
   Layers,
   LayoutList,
+  ListChecks,
   ListOrdered,
   MessageSquare,
   RotateCcw,
@@ -553,7 +554,7 @@ export function SidebarFilterPopover({
           <MenuSubRow
             label={t('ccAgent.sidebar.taskStatusHeading')}
             value={statusValue}
-            Icon={CircleDot}
+            Icon={ListChecks}
           >
             {STATUS_OPTIONS.map((option) => (
               <SelectMenuItem

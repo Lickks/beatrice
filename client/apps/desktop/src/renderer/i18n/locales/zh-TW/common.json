@@ -7031,10 +7031,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "按專案",
+        "project": "專案",
         "flat": "平鋪",
-        "device": "按裝置",
-        "dialogue": "按對話"
+        "device": "裝置",
+        "dialogue": "對話"
       },
       "deviceGroup": {
         "local": "本機",
@@ -7349,9 +7349,9 @@
         "all": "全部"
       },
       "sortTaskBy": {
-        "priority": "按優先級",
-        "activity": "按最近活動",
-        "created": "按建立時間"
+        "priority": "優先級",
+        "activity": "最近活動",
+        "created": "建立時間"
       }
     },
     "rename": {

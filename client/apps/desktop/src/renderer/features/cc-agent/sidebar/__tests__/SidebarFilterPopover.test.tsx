@@ -91,6 +91,8 @@ describe('sidebar display settings menu', () => {
       '任务信息',
     ]);
     for (const row of rows) expect(row.querySelector('svg')).not.toBeNull();
+    // 任务状态一级行图标从 CircleDot 换成 ListChecks(2aa395762)。
+    expect(rows[3].querySelector('.lucide-list-checks')).not.toBeNull();
     // 没有 device-link:分组摘要只有「项目、对话」,不带「设备」。
     expect(rows[0].textContent).toContain('项目、对话');
     expect(rows[0].textContent).not.toContain('设备');
@@ -100,12 +102,18 @@ describe('sidebar display settings menu', () => {
       within(submenu)
         .getAllByRole('menuitem')
         .map((row) => row.textContent),
-    ).toEqual(['按优先级', '按最近活动', '按创建时间']);
-    fireEvent.click(within(submenu).getByRole('menuitem', { name: '按创建时间' }));
+    ).toEqual(['优先级', '最近活动', '创建时间']);
+    fireEvent.click(within(submenu).getByRole('menuitem', { name: '创建时间' }));
     expect(filter.setSortBy).toHaveBeenCalledWith('created');
     // 选完保持菜单展开(2026-09-12 用户裁决)。
     expect(screen.getAllByRole('menu')).toHaveLength(2);
-    expect(within(submenu).getByRole('menuitem', { name: '按创建时间' })).not.toBeNull();
+    expect(within(submenu).getByRole('menuitem', { name: '创建时间' })).not.toBeNull();
+    const statusMenu = await openSubmenu(/^任务状态/);
+    expect(
+      within(statusMenu)
+        .getByRole('menuitem', { name: '活跃' })
+        .querySelector('.lucide-circle-dot'),
+    ).not.toBeNull();
   });
 
   it('keeps status independent from content filters, Agent 维度只有三档', async () => {
@@ -127,7 +135,7 @@ describe('sidebar display settings menu', () => {
     expect(screen.getAllByRole('menu').length).toBeGreaterThan(1);
   });
 
-  it('分组子菜单只有按项目 / 按对话两项,没有按设备(本仓不装载 device-link)', async () => {
+  it('分组子菜单只有项目 / 对话两项,没有设备(本仓不装载 device-link)', async () => {
     const filter = makeFilter({ groupBy: 'flat' });
     render(<Preview filter={filter} />);
     expect(screen.queryByRole('menuitem', { name: /^项目排序/ })).toBeNull();
@@ -137,6 +145,6 @@ describe('sidebar display settings menu', () => {
       within(group)
         .getAllByRole('menuitem')
         .map((row) => row.textContent),
-    ).toEqual(['按项目', '按对话']);
+    ).toEqual(['项目', '对话']);
   });
 });

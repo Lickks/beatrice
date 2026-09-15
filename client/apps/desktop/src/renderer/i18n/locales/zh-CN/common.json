@@ -7043,10 +7043,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "按项目",
+        "project": "项目",
         "flat": "平铺",
-        "device": "按设备",
-        "dialogue": "按对话"
+        "device": "设备",
+        "dialogue": "对话"
       },
       "deviceGroup": {
         "local": "本机",
@@ -7361,9 +7361,9 @@
         "all": "全部"
       },
       "sortTaskBy": {
-        "priority": "按优先级",
-        "activity": "按最近活动",
-        "created": "按创建时间"
+        "priority": "优先级",
+        "activity": "最近活动",
+        "created": "创建时间"
       }
     },
     "rename": {

@@ -7054,10 +7054,10 @@
         "codex": "Codex"
       },
       "filterGroupBy": {
-        "project": "By project",
+        "project": "Project",
         "flat": "Flat list",
-        "device": "By device",
-        "dialogue": "By chat"
+        "device": "Device",
+        "dialogue": "Chat"
       },
       "deviceGroup": {
         "local": "This device",
@@ -7079,7 +7079,7 @@
         "all": "All"
       },
       "filterSortBy": {
-        "created": "Created Time",
+        "created": "Creation Time",
         "activity": "Recent Activity",
         "recency": "By time",
         "manual": "Manual",
@@ -7372,9 +7372,9 @@
         "all": "All"
       },
       "sortTaskBy": {
-        "priority": "By priority",
-        "activity": "By recent activity",
-        "created": "By creation time"
+        "priority": "Priority",
+        "activity": "Recent Activity",
+        "created": "Creation Time"
       }
     },
     "rename": {

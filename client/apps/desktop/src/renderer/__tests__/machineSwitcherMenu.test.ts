@@ -330,7 +330,7 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     expect(filterSource).toContain('aria-label={valueNode ? value : undefined}');
     // 具体维度行配图标(状态 / 项目 / Agent / 最近活跃 / 筛选 / 任务信息)。
     expect(filterSource).toContain('Icon={Filter}');
-    expect(filterSource).toContain('Icon={CircleDot}');
+    expect(filterSource).toContain('Icon={ListChecks}');
     expect(filterSource).toContain('Icon={Folder}');
     expect(filterSource).toContain('Icon={Bot}');
     expect(filterSource).toContain('Icon={CalendarClock}');
