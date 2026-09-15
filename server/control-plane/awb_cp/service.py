@@ -45,13 +45,17 @@ def _migrate_session_policy_keys(settings: dict[str, Any]) -> dict[str, Any]:
     会话上限改成跨引擎共享后键名变了（见 platform_settings 的同名说明）。
     存量部署的 runtime.config 里还留着旧键，读新键读不到会让管理端显示为空、
     节点也拿不到值。新键已存在时以新键为准，旧键一律删掉，不留两份。已删除的
-    空闲键没有目标，直接丢弃。
+    空闲/回收间隔键没有目标，直接丢弃。
     """
     legacy = {
         "ccmgr_max_live_sessions": "sessions_max_live",
-        "ccmgr_idle_reap_interval_ms": "sessions_reap_interval_ms",
     }
-    retired = ("ccmgr_session_idle_ms", "sessions_idle_ms")
+    retired = (
+        "ccmgr_session_idle_ms",
+        "sessions_idle_ms",
+        "ccmgr_idle_reap_interval_ms",
+        "sessions_reap_interval_ms",
+    )
     out = dict(settings)
     for key in retired:
         out.pop(key, None)
@@ -476,11 +480,6 @@ class ControlPlaneService:
                 or os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS")
                 or 8
             ),
-            "sessions_reap_interval_ms": int(
-                os.environ.get("AWB_SESSION_REAP_INTERVAL_MS")
-                or os.environ.get("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS")
-                or 60_000
-            ),
             "upload_max_bytes": int(getattr(self.settings, "upload_max_bytes", 500 * 1024 * 1024)),
             "workspace_quota_enabled": bool(self.settings.workspace_quota_enabled),
             "workspace_quota_bytes": int(self.settings.workspace_quota_bytes or 0),
@@ -533,7 +532,6 @@ class ControlPlaneService:
             values["gitlab_token"] = None
         for key, low, high in (
             ("sessions_max_live", 1, 100),
-            ("sessions_reap_interval_ms", 1_000, 3_600_000),
             ("upload_max_bytes", UPLOAD_MAX_BYTES_MIN, UPLOAD_MAX_BYTES_MAX),
             ("workspace_quota_bytes", 0, WORKSPACE_QUOTA_BYTES_MAX),
             ("token_quota_5h", 0, TOKEN_QUOTA_MAX),
@@ -1190,7 +1188,6 @@ class ControlPlaneService:
             },
             "session_policy": {
                 "max_live": values.get("sessions_max_live"),
-                "reap_interval_ms": values.get("sessions_reap_interval_ms"),
                 "scope": "claude+codex",
             },
             "upload": {

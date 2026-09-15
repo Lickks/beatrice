@@ -43,7 +43,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
 import { IconPlay, IconRefresh } from "../icons";
 
-type TabId = "overview" | "connection" | "models" | "groups" | "quota" | "policy" | "storage";
+type TabId = "overview" | "connection" | "models" | "groups" | "quota" | "storage";
 type ModelTestView = { ok: boolean; message: string; latencyMs?: number };
 
 type FormState = {
@@ -54,7 +54,6 @@ type FormState = {
   gatewayUrl: string;
   gatewayKey: string;
   maxLiveSessions: string;
-  reapIntervalSeconds: string;
   uploadMaxMb: string;
   uploadSshEnabled: boolean;
   workspaceQuotaEnabled: boolean;
@@ -74,7 +73,6 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: "groups", label: "模型分组" },
   { id: "quota", label: "token 额度" },
   { id: "connection", label: "连接" },
-  { id: "policy", label: "运行策略" },
   { id: "storage", label: "安全与存储" },
 ];
 
@@ -127,7 +125,6 @@ function toForm(settings: ControlSettings): FormState {
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
     maxLiveSessions: String(settings.session_policy?.max_live ?? 8),
-    reapIntervalSeconds: String(Math.round((settings.session_policy?.reap_interval_ms ?? 60_000) / 1000)),
     uploadMaxMb: String(Math.round((settings.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
     uploadSshEnabled: settings.upload?.ssh_enabled === true,
     workspaceQuotaEnabled: settings.workspace?.quota_enabled === true,
@@ -695,22 +692,11 @@ export default function SettingsPage() {
     void save(patch, "GitLab 设置已保存");
   };
 
-  const savePolicy = (event: FormEvent) => {
-    event.preventDefault();
-    try {
-      void save({
-        sessions_max_live: positiveNumber(form.maxLiveSessions, "最大活动会话数"),
-        sessions_reap_interval_ms: Math.round(positiveNumber(form.reapIntervalSeconds, "回收间隔") * 1000),
-      }, "运行策略已保存");
-    } catch (validationError) {
-      setError(errorMessage(validationError));
-    }
-  };
-
   const saveStorage = (event: FormEvent) => {
     event.preventDefault();
     try {
       void save({
+        sessions_max_live: positiveNumber(form.maxLiveSessions, "最大活动会话数"),
         upload_max_bytes: Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024),
         upload_ssh_enabled: form.uploadSshEnabled,
         workspace_quota_enabled: form.workspaceQuotaEnabled,
@@ -1156,10 +1142,10 @@ export default function SettingsPage() {
       </section>
     </>}
 
-    {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><p className="muted">会话上限为 Claude 与 Codex 两引擎合计，由节点统一裁决；开新会话超过上限时淘汰最久未活动的那条，正在跑一轮的会话不会被淘汰。</p><div className="row"><label>最大活动会话数（两引擎合计）<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
-      </form>}
-
-    {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
+    {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>会话与工作区</h3>
+      <div className="row"><label>最大活动会话数（Claude 与 Codex 两引擎合计）<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label></div>
+      <p className="muted">开新会话时若合计超过这个数，节点会淘汰最久没动的那条（正在跑一轮的不会被淘汰）。每个 operator 单独算。</p>
+      <h3 style={{ marginTop: "1.2rem" }}>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.uploadSshEnabled} onChange={(event) => setField("uploadSshEnabled", event.target.checked)} />允许上传到 SSH 项目</label></div>
       <p className="muted">开启后，SSH 项目的文件树可以把本机文件上传到那台远程机器；关闭时上传入口不显示，服务端也会拒绝。</p>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label></div>

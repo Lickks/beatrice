@@ -148,10 +148,10 @@ class NodeOperations:
         "default_model_group_id",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
         # 会话策略:引擎中立的一份,Claude 与 Codex 共享(配置 N = 两引擎合计 N)。
-        # 由节点统一裁决;只有工作集上限,没有空闲回收。旧键 ccmgr_* 仍在
-        # RUNTIME_CONFIG_KEYS 里被接受一段时间(旧控制面推的老 wire),但 apply_patch
-        # 只认新键。
-        "sessions_max_live", "sessions_reap_interval_ms",
+        # 由节点统一裁决;只有工作集上限,没有定时/空闲回收(创建前腾位)。旧键
+        # ccmgr_* 仍在 RUNTIME_CONFIG_KEYS 里被接受一段时间(旧控制面推的老 wire),
+        # 但 apply_patch 只认新键。
+        "sessions_max_live",
         "upload_max_bytes",
         # ssh:// 项目的文件树能不能往远端机器写文件；默认关。
         "upload_ssh_enabled",
@@ -167,21 +167,24 @@ class NodeOperations:
         "codex_auth_mode",
         "public_base_url",
         # 退役的会话策略键名(改名前的 ccmgr.*)。滚动升级期旧控制面仍会推它们,
-        # 收下后在 runtime_config_apply 里翻译成新的 sessions_* 再落库(空闲键直接丢弃,
-        # 该策略已删),避免直接当未知字段丢弃。新控制面不再发这些键。
+        # 收下后在 runtime_config_apply 里翻译成新的 sessions_max_live 再落库(空闲/回收
+        # 间隔键直接丢弃,那两个策略已删),避免直接当未知字段丢弃。新控制面不再发这些键。
         "ccmgr_max_live_sessions",
         "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms",
     }
 
-    #: 旧会话策略键 → 新的引擎中立键。滚动升级期翻译用。旧空闲键没有目标
-    # （空闲回收已删），在 runtime_config_apply 里直接丢弃。
+    #: 旧会话策略键 → 新的引擎中立键。滚动升级期翻译用。旧空闲/回收间隔键没有目标
+    # （那两个策略已删），在 runtime_config_apply 里直接丢弃。
     _LEGACY_SESSION_KEYS = {
         "ccmgr_max_live_sessions": "sessions_max_live",
-        "ccmgr_idle_reap_interval_ms": "sessions_reap_interval_ms",
     }
     #: 已删除的策略键：旧控制面仍在推的话，收下但不落库。
-    _RETIRED_SESSION_KEYS = {"ccmgr_session_idle_ms"}
+    _RETIRED_SESSION_KEYS = {
+        "ccmgr_session_idle_ms",
+        "ccmgr_idle_reap_interval_ms",
+        "sessions_reap_interval_ms",
+    }
 
     @classmethod
     def filter_runtime_settings(cls, settings: dict[str, Any]) -> dict[str, Any]:

@@ -56,6 +56,10 @@ _PROTOCOL_VERSION = 5
 # 会开新一轮、真正烧 token 的两个请求（protocol.ts 的 METHODS）。审批回包、中断、
 # 取上下文用量这些不烧 token，不进额度闸。
 _TOKEN_GATED_METHODS = ("query/start", "query/send")
+# 会**新建一条活会话**的请求（protocol.ts 的 METHODS）。跨引擎回收的「创建前腾位」
+# 只在这些请求上触发 —— 会话数只会因为它们变多。``query/send`` 是往既有会话发消息,
+# 不新增会话,不在其列。
+_SESSION_CREATE_METHODS = ("query/start",)
 # 必须与 protocol.ts 的 RpcErrorCode 里同名成员一致。
 _QUOTA_ERROR_CODE = "QUOTA_EXCEEDED"
 _WORKDIR_ERROR_CODE = "INVALID_PARAMS"
@@ -657,6 +661,7 @@ class CcMgrHost:
         *,
         send_gate: Callable[[], Awaitable[str | None]] | None = None,
         on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
+        on_before_create: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Pipe bytes between a client WebSocket and the operator's cc-mgr socket.
 
@@ -674,6 +679,10 @@ class CcMgrHost:
         ``query/start`` / ``query/send`` 要过它，返回非空字符串就把这条请求
         拦下来、原地回一个 JSON-RPC error，不转发给 daemon——审批回包、中断这些
         不烧 token 的请求一律直接放行。
+
+        ``on_before_create`` 是**创建新会话前腾位**的钩子：只在 ``query/start``
+        （见 ``_SESSION_CREATE_METHODS``）放行之前 await 一次，用来把跨引擎合计活跃数
+        压回上限。它只负责收，不拦截创建——腾不出位也照常放行。
         """
         # Accept first so spawn failures become a WS close, not HTTP 500
         # "ASGI callable returned without completing handshake".
@@ -695,11 +704,31 @@ class CcMgrHost:
                 blocked = _workdir_reject(line)
                 if blocked is None and send_gate is not None:
                     blocked = await _gate_reject(line)
+                if blocked is None and on_before_create is not None and _is_create_frame(line):
+                    # 创建前腾位:跨引擎合计上限(LRU 淘汰最久未活动的空闲会话)。
+                    # 放行**之后**才会真正 spawn,所以要在 writer.write 之前跑完。
+                    await _make_room()
                 if blocked is not None:
                     await websocket.send_bytes(blocked)
                     continue
                 writer.write(line)
                 await writer.drain()
+
+        def _is_create_frame(line: bytes) -> bool:
+            """这条上行帧是不是「建一条活会话」——只有它会让活跃数变多。"""
+            try:
+                msg = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                return False
+            return isinstance(msg, dict) and msg.get("method") in _SESSION_CREATE_METHODS
+
+        async def _make_room() -> None:
+            """跑一次腾位;失败只记日志——回收闸坏了不该把用户挡在门外。"""
+            assert on_before_create is not None
+            try:
+                await on_before_create()
+            except Exception:  # noqa: BLE001
+                log.exception("cc-mgr make-room failed; allowing create")
 
         def _workdir_reject(line: bytes) -> bytes | None:
             """工作目录门禁：返回要回给客户端的 error 帧；None = 放行。

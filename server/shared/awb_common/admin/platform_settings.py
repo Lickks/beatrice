@@ -27,10 +27,8 @@ KEY_GATEWAY_KEY = "gateway.api_key"
 # 两边)。这两个键取代了早先只给 cc-mgr 用的 ``ccmgr.*``;旧键保留在下面的
 # ``_LEGACY_CCMGR_*`` 里只做一次性读取兜底(升级后 DB 里存的是旧键时仍读得到)。
 KEY_SESSIONS_MAX = "sessions.max_live"
-KEY_SESSIONS_REAP = "sessions.reap_interval_ms"
 # 旧键名,仅用于升级迁移的读取兜底,不再写入。
 _LEGACY_CCMGR_MAX = "ccmgr.max_live_sessions"
-_LEGACY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_UPLOAD_SSH = "upload.ssh_enabled"
 KEY_MODEL_OVERRIDES = "models.overrides"
@@ -274,27 +272,6 @@ def sessions_max_live() -> int:
         except ValueError:
             pass
     return 8
-
-
-def sessions_reap_interval_ms() -> int:
-    """How often the node's session reclaim scanner runs, both engines."""
-    raw = _read_sessions_policy(KEY_SESSIONS_REAP, _LEGACY_CCMGR_REAP)
-    if raw is not None:
-        try:
-            return max(1_000, min(3_600_000, int(raw)))
-        except (TypeError, ValueError):
-            pass
-    env = _env_str(
-        "AWB_SESSION_REAP_INTERVAL_MS",
-        "AWB_CC_MGR_IDLE_REAP_INTERVAL_MS",
-        "CC_MGR_IDLE_REAP_INTERVAL_MS",
-    )
-    if env:
-        try:
-            return max(1_000, min(3_600_000, int(env)))
-        except ValueError:
-            pass
-    return 60_000
 
 
 def upload_max_bytes() -> int:
@@ -856,7 +833,6 @@ def snapshot() -> dict[str, Any]:
         },
         "session_policy": {
             "max_live": sessions_max_live(),
-            "reap_interval_ms": sessions_reap_interval_ms(),
             "scope": "claude+codex",
         },
         "upload": {
@@ -895,17 +871,6 @@ def snapshot() -> dict[str, Any]:
                 KEY_SESSIONS_MAX,
                 bool(_env_str("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS"))
                 or _unwrap(_read(_LEGACY_CCMGR_MAX)) is not None,
-            ),
-            "sessions_reap_interval_ms": _source(
-                KEY_SESSIONS_REAP,
-                bool(
-                    _env_str(
-                        "AWB_SESSION_REAP_INTERVAL_MS",
-                        "AWB_CC_MGR_IDLE_REAP_INTERVAL_MS",
-                        "CC_MGR_IDLE_REAP_INTERVAL_MS",
-                    )
-                )
-                or _unwrap(_read(_LEGACY_CCMGR_REAP)) is not None,
             ),
             "upload_max_bytes": _source(
                 KEY_UPLOAD_MAX,
@@ -977,13 +942,6 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             raise ValueError("sessions_max_live must be 1-100")
         _write(KEY_SESSIONS_MAX, n, actor=actor)
         changed.append("sessions_max_live")
-
-    if "sessions_reap_interval_ms" in patch and patch["sessions_reap_interval_ms"] is not None:
-        n = int(patch["sessions_reap_interval_ms"])
-        if n < 1_000 or n > 3_600_000:
-            raise ValueError("sessions_reap_interval_ms must be 1000-3600000")
-        _write(KEY_SESSIONS_REAP, n, actor=actor)
-        changed.append("sessions_reap_interval_ms")
 
     if "upload_max_bytes" in patch and patch["upload_max_bytes"] is not None:
         n = int(patch["upload_max_bytes"])
@@ -1175,14 +1133,13 @@ def apply_to_environ() -> None:
             os.environ.pop(name, None)
     os.environ.pop("ANTHROPIC_MODEL", None)
     # 会话上限跨两个引擎共享(配置 N = Claude+Codex 合计 N),由**节点**统一裁决
-    # (见节点收回扫描)——只有节点能同时看到两边。cc-mgr 那份上限保留、值设成同一个
+    # (见节点「创建前腾位」)——只有节点能同时看到两边。cc-mgr 那份上限保留、值设成同一个
     # N:它是「Claude 自己不超过 N」的同步快闸,和节点的「合计不超过 N」不冲突
-    # (节点是超集,淘汰同样是 LRU)。没有空闲回收——只在开新会话撞上限时按 LRU 淘汰。
+    # (节点是超集,淘汰同样是 LRU)。没有定时回收——只在开新会话时按 LRU 腾位。
     os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"] = str(sessions_max_live())
     os.environ["CC_MGR_MAX_LIVE_SESSIONS"] = str(sessions_max_live())
-    # 节点自己的回收扫描读这两个引擎中立值。
+    # 节点自己的创建前腾位读这个引擎中立值。
     os.environ["AWB_SESSION_MAX_LIVE"] = str(sessions_max_live())
-    os.environ["AWB_SESSION_REAP_INTERVAL_MS"] = str(sessions_reap_interval_ms())
     os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
     os.environ["AWB_UPLOAD_SSH_ENABLED"] = "true" if ssh_upload_enabled() else "false"
     os.environ["AWB_WORKSPACE_QUOTA_ENABLED"] = "true" if workspace_quota_enabled() else "false"

@@ -825,6 +825,7 @@ class CodexHost:
         *,
         send_gate: Callable[[], Awaitable[str | None]] | None = None,
         on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
+        on_before_create: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Relay JSON-RPC messages between a client WebSocket and the
         operator's codex app-server control socket.
@@ -845,6 +846,9 @@ class CodexHost:
         ``send_gate`` 是发消息的准入检查(token 额度):只有 ``turn/start``
         (见 ``_CODEX_TOKEN_GATED_METHODS``)要过它,返回非空字符串就把这条
         请求拦下来、原地回一个 JSON-RPC error,不转发给 daemon。
+
+        ``on_before_create`` 是**创建新 thread 前腾位**的钩子:只在 ``thread/start``
+        放行之前 await 一次,用来把跨引擎合计活跃数压回上限。它只负责收,不拦截创建。
 
         ``on_refusal`` 是 codex 结构化拒答信号(见 ``scan_codex_refusal``)的
         观测回调:下行每帧做一次识别,命中才回调。只记录、不拦截。
@@ -939,6 +943,14 @@ class CodexHost:
                             )
                         )
                         return
+            if on_before_create is not None and frame.get("method") == "thread/start":
+                # 创建前腾位:跨引擎合计上限(LRU 淘汰最久未活动的空闲会话)。放行之后
+                # 才会真正建 thread,所以要在 inner.send 之前跑完。回收闸自己坏了不该把
+                # 用户挡在门外 —— 只记日志、照常放行。
+                try:
+                    await on_before_create()
+                except Exception:  # noqa: BLE001
+                    log.exception("codex make-room failed; allowing create")
             await inner.send(text)
 
         async def ws_to_socket() -> None:

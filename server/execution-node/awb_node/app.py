@@ -361,29 +361,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 await asyncio.sleep(3600.0)
 
         asyncio.create_task(log_housekeep_loop())
-
-        async def session_reclaim_loop() -> None:
-            """周期性跨引擎会话回收(Claude+Codex 共享工作集上限)。
-
-            同步的 socket/WS 往返放到线程里跑, 不阻塞事件循环。单轮失败只记日志,
-            循环继续 —— 会话回收是尽力而为的资源护卫, 不该因一次抖动停摆。
-            """
-            from awb_common.admin import platform_settings as platset_local
-
-            while True:
-                try:
-                    interval_ms = platset_local.sessions_reap_interval_ms()
-                except Exception:  # noqa: BLE001 — 读不到就用默认间隔
-                    interval_ms = 60_000
-                await asyncio.sleep(max(5.0, interval_ms / 1000.0))
-                try:
-                    await asyncio.to_thread(reclaimer.scan_once)
-                except Exception:  # noqa: BLE001
-                    logging.getLogger("awb.session_reclaim").exception(
-                        "session reclaim loop pass failed"
-                    )
-
-        asyncio.create_task(session_reclaim_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
 
@@ -648,13 +625,25 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 model=hit["model"],
             )
 
+        async def on_before_create() -> None:
+            """创建新会话前腾位：按跨引擎合计上限淘汰最久未活动的空闲会话。
+
+            ``make_room`` 要走 socket 往返，阻塞调用必须扔线程，别卡桥的事件循环。
+            失败由桥侧吞掉并放行（回收闸坏了不该把用户挡在门外）。
+            """
+            await asyncio.to_thread(reclaimer.make_room, operator.id)
+
         try:
             # 桥与 daemon 的生命周期日志都在这一支里产生（spawn/ready/重连/放弃），
             # 它们是排查「发消息卡住」的主线。绑定用户名，让这些行按 op=<name> 就能过滤到
             # ——bind 在 await 里同样生效，contextvar 跟着这个任务走。
             with bind_log_context(operator=operator.username):
                 await ccmgr.bridge_websocket(
-                    websocket, operator, send_gate=send_gate, on_refusal=on_refusal
+                    websocket,
+                    operator,
+                    send_gate=send_gate,
+                    on_refusal=on_refusal,
+                    on_before_create=on_before_create,
                 )
         except CcMgrError as error:
             try:
@@ -699,11 +688,19 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 model=hit["model"],
             )
 
+        async def on_before_create() -> None:
+            """创建新 thread 前腾位。对齐 /cc-mgr 的同名闭包（阻塞调用扔线程）。"""
+            await asyncio.to_thread(reclaimer.make_room, operator.id)
+
         try:
             # 同 /cc-mgr：Codex 的 daemon 与桥日志在这一支里，按 op=<name> 绑定。
             with bind_log_context(operator=operator.username):
                 await codex_host.bridge_websocket(
-                    websocket, operator, send_gate=send_gate, on_refusal=on_refusal
+                    websocket,
+                    operator,
+                    send_gate=send_gate,
+                    on_refusal=on_refusal,
+                    on_before_create=on_before_create,
                 )
         except CodexError as error:
             # _safe_ccmgr_close_reason 只是"redact + 单行 + utf8 定长截断"的通用

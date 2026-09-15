@@ -23,9 +23,8 @@ KEY_MAP = {
     "subscription.default_model": "subscription_default_model",
     "models.overrides": "model_overrides",
     # 会话上限键名已引擎中立化:旧 ccmgr.* 落到新的 sessions_max_live(Claude/Codex 共享)。
-    # 旧的空闲阈值没有对应新键——空闲回收已删,不迁移。
+    # 旧的空闲阈值与回收间隔都没有对应新键——那两个策略已删,不迁移。
     "ccmgr.max_live_sessions": "sessions_max_live",
-    "ccmgr.idle_reap_interval_ms": "sessions_reap_interval_ms",
     "upload.max_bytes": "upload_max_bytes",
     "workspace.quota_enabled": "workspace_quota_enabled",
     "workspace.quota_bytes": "workspace_quota_bytes",
@@ -37,7 +36,6 @@ DEFAULTS = {
     "auth_mode": "gateway", "gateway_base_url": None, "gateway_api_key": None,
     "gateway_default_model": "deepseek-v4-flash", "subscription_default_model": "claude-sonnet-4-5",
     "model_overrides": {}, "sessions_max_live": 8,
-    "sessions_reap_interval_ms": 60_000,
     "upload_max_bytes": 500 * 1024 * 1024, "workspace_quota_enabled": False,
     "workspace_quota_bytes": 5 * 1024 * 1024 * 1024, "gitlab_base_url": "",
     "gitlab_project_path": "", "gitlab_token": None,
