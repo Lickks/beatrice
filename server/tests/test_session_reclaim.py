@@ -204,3 +204,54 @@ def test_max_live_zero_disables(monkeypatch) -> None:
     out = SessionReclaimer(ccmgr, codex).make_room("alice")
     assert out == {"evicted": 0}
     assert ccmgr.requests == []
+
+
+def test_empty_codex_thread_falls_back_to_delete(monkeypatch) -> None:
+    """没跑过轮、磁盘无 rollout 的 thread:archive 报 no rollout found,改用 delete。
+
+    archive 对空 thread 直接失败(实测),于是这种 thread 回收不掉、白占活跃名额。
+    delete 能删掉它,所以撞到 no rollout 必须回退;这条正是 L3 走查在真实节点上
+    发现的「有 loaded thread 却既无会话行、又无 rollout 文件」的孤儿。
+    """
+    _patch_policy(monkeypatch, max_live=1)
+
+    class EmptyThreadCodex(FakeCodex):
+        def request(self, operator_id, method, params, *, timeout=1.0):
+            self.requests.append((operator_id, method, dict(params)))
+            if method == "thread/archive":
+                raise RuntimeError(
+                    f"codex thread/archive error: no rollout found for thread id {params['threadId']}"
+                )
+            return {}
+
+    ccmgr = FakeCcMgr({})
+    codex = EmptyThreadCodex({"alice": [_codex("thread-empty", last_ms=1)]})
+    out = SessionReclaimer(ccmgr, codex).make_room("alice")
+
+    assert out["evicted"] == 1, "空 thread 必须被回收成功, 不能算 evict_failed"
+    methods = [m for _, m, _ in codex.requests]
+    assert methods == ["thread/archive", "thread/delete"], methods
+
+
+def test_real_codex_archive_failure_is_not_deleted(monkeypatch) -> None:
+    """非空 thread 的 archive 失败**不**回退 delete:archive 保留历史, delete 不可逆。
+
+    只有 "no rollout found"(空 thread)才值得 delete;其它错误(daemon 掉线、
+    超时)一律按失败计,留给下一轮重试,绝不误删真会话的 rollout。
+    """
+    _patch_policy(monkeypatch, max_live=1)
+
+    class FlakyCodex(FakeCodex):
+        def request(self, operator_id, method, params, *, timeout=1.0):
+            self.requests.append((operator_id, method, dict(params)))
+            if method == "thread/archive":
+                raise RuntimeError("codex control request failed: daemon gone")
+            return {}
+
+    ccmgr = FakeCcMgr({})
+    codex = FlakyCodex({"alice": [_codex("thread-real", last_ms=1)]})
+    out = SessionReclaimer(ccmgr, codex).make_room("alice")
+
+    assert out["evicted"] == 0
+    methods = [m for _, m, _ in codex.requests]
+    assert methods == ["thread/archive"], methods

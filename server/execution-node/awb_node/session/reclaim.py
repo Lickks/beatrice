@@ -98,6 +98,30 @@ class SessionReclaimer:
     # 回收动作
     # ------------------------------------------------------------------ #
 
+    def _evict_codex(self, operator_id: str, thread_id: str) -> None:
+        """淘汰一条 Codex thread:archive 优先,空 thread 回退 delete。
+
+        ``thread/archive`` 对「没跑过轮、磁盘上没有 rollout」的 thread 会报
+        ``no rollout found`` 直接失败(2026-09 实测)。这种 thread 常见于建了却
+        没发消息就被丢弃的会话(草稿预热、额度拦下之前的旧版行为),它既占着活跃
+        名额又回收不掉。实测 ``thread/delete`` 能删掉它(0.145 协议里有,loaded
+        列表立刻清空),所以撞到 no rollout 就改用它。非空 thread 不走 delete ——
+        archive 只把 rollout 移走、保留历史,delete 是彻底删除,不该拿它动真会话。
+        """
+        try:
+            self._codex.request(
+                operator_id, "thread/archive", {"threadId": thread_id}, timeout=5.0
+            )
+            return
+        except Exception as e:  # noqa: BLE001 — 只在空 thread 这一种情况下回退
+            if "no rollout found" not in str(e):
+                raise
+            log.info(
+                "session reclaim: empty codex thread has no rollout; deleting threadId=%s",
+                thread_id,
+            )
+        self._codex.request(operator_id, "thread/delete", {"threadId": thread_id}, timeout=5.0)
+
     def _evict(self, candidate: dict[str, Any], reason: str) -> bool:
         engine = candidate["engine"]
         session_id = candidate["id"]
@@ -107,9 +131,7 @@ class SessionReclaimer:
                     candidate["operator"], "session/kill", {"sessionId": session_id}, timeout=5.0
                 )
             else:
-                self._codex.request(
-                    candidate["operator"], "thread/archive", {"threadId": session_id}, timeout=5.0
-                )
+                self._evict_codex(candidate["operator"], session_id)
         except Exception as e:  # noqa: BLE001 — 单条回收失败不阻断整轮
             log.warning(
                 "session reclaim: evict failed engine=%s reason=%s error=%s",
