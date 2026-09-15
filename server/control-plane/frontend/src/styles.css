@@ -413,14 +413,54 @@ p code {
   transition: color 120ms ease, background 120ms ease;
 }
 
-.tab:hover {
+/* 用 .tabs 前缀压过 button:hover:not(:disabled) / button:active:not(:disabled) 的 (0,2,1)，
+   否则 hover 与按下都会把 tab 刷成近黑的 accent 底 */
+.tabs .tab:hover,
+.tabs .tab:active:not(:disabled) {
   color: var(--text-strong);
   background: var(--panel-hover);
 }
 
-.tab.active {
+.tabs .tab.active {
   color: var(--text-strong);
   border-bottom-color: var(--accent);
+}
+
+/* ── 账号详情顶部状态条：进页面零点击看清账号现状 ── */
+.status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.25rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+
+.status-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.status-k {
+  color: var(--muted);
+}
+
+.status-v {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.status-item.warn .status-v {
+  color: var(--warn);
+}
+
+.status-item.danger .status-v {
+  color: var(--danger);
 }
 
 /* ── 面板 / 卡片 ── */
@@ -1130,6 +1170,23 @@ strong {
 
 .danger-zone h3 {
   color: var(--danger);
+}
+
+/* ── 节点数据清理的勾选项：横排一行一项，覆盖全局 label 竖排 ── */
+.cleanup-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.cleanup-options label {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
 }
 
 pre.pack {
