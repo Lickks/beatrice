@@ -1103,6 +1103,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 raise HTTPException(status_code=404, detail=str(error)) from error
             params["user_id"] = str(current.get("id") or "")
             prefix = f"operator-{operator}"
+            # 账号的 daemon 只跑在归属节点上，别的节点压根没这个账号——只问那一台，
+            # 免得其余节点回 404 被当成错误写进 zip。
+            home = str(current.get("home_node_id") or "")
+            node_ids = [home] if home in node_ids else []
 
         import base64
         import io
