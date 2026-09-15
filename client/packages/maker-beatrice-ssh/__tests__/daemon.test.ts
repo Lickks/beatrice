@@ -25,6 +25,8 @@ import type { SshPool } from '../src/ssh2/pool.js';
  */
 let readCalls: Array<{ path: string }> = [];
 let writeCalls: Array<{ path: string; content: string; opts: unknown }> = [];
+/** Budget the daemon handed the SFTP chunk read — the node's envelope, forwarded. */
+let chunkBudget: { timeoutMs?: number; signal?: AbortSignal } | undefined;
 
 vi.mock('../src/ssh2/remotefs.js', async () => {
   const actual = await vi.importActual<typeof import('../src/ssh2/remotefs.js')>(
@@ -35,6 +37,17 @@ vi.mock('../src/ssh2/remotefs.js', async () => {
     readFile: async (_pool: unknown, _host: HostEntry, p: string) => {
       readCalls.push({ path: p });
       return { path: p, content: 'mock content', size: 12, mtime: 1234, truncated: false };
+    },
+    readFileChunk: async (
+      _pool: unknown,
+      _host: HostEntry,
+      p: string,
+      offset: number,
+      _length: number,
+      budget?: { timeoutMs?: number; signal?: AbortSignal },
+    ) => {
+      chunkBudget = budget;
+      return { path: p, data: Buffer.alloc(0), eof: true, size: offset, mtime: 1, transport: 'sftp' as const };
     },
     writeFile: async (
       _pool: unknown,
@@ -63,6 +76,7 @@ let tmpDir: string | null = null;
 beforeEach(() => {
   readCalls = [];
   writeCalls = [];
+  chunkBudget = undefined;
 });
 
 afterEach(async () => {
@@ -303,6 +317,55 @@ describe('in-flight cancellation on socket close', () => {
     await vi.waitFor(() => expect(aborted).toBe(1));
     expect(execTimeout).toBe(5000);
     expect(execSignal?.aborted).toBe(true);
+    await daemon.close();
+  });
+
+  it('forwards the envelope timeout_ms and the connection abort to an SFTP chunk read', async () => {
+    // SFTP ops carry no shell to reset, so their budget reaches the pool as an
+    // argument rather than being applied inside a command. Dropping it here was
+    // the gap: the request would sit on the channel with no deadline of its own.
+    tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'bssh-'));
+    await fs.promises.mkdir(path.join(tmpDir, '.ssh'), { recursive: true });
+    await fs.promises.writeFile(path.join(tmpDir, '.ssh', 'hosts.json'), JSON.stringify([HOST]));
+
+    const daemon = new Daemon({
+      home: tmpDir,
+      socketPath: path.join(tmpDir, 'ssh.sock'),
+      version: 'test-1',
+      idleExitMs: 0,
+      pool: { release: () => {}, closeAll: () => {}, size: () => 0 } as unknown as SshPool,
+    });
+
+    const socket = new EventEmitter() as EventEmitter & {
+      setEncoding(enc: string): void;
+      destroy(): void;
+      write(chunk: string): boolean;
+      destroyed: boolean;
+    };
+    socket.setEncoding = () => {};
+    socket.destroyed = false;
+    socket.write = () => true;
+    socket.destroy = () => {
+      socket.destroyed = true;
+    };
+    (daemon as unknown as { onConnection(s: unknown): void }).onConnection(socket);
+
+    socket.emit(
+      'data',
+      `${JSON.stringify({
+        id: 1,
+        op: 'fs_read_chunk',
+        timeout_ms: 60000,
+        args: { host: 'web-1', path: '/srv/app/blob.bin', offset: 0, length: 1024 },
+      })}\n`,
+    );
+
+    await vi.waitFor(() => expect(chunkBudget).toBeDefined());
+    expect(chunkBudget?.timeoutMs).toBe(60000);
+    // A dropped desktop tab must stop the transfer, not leave it running.
+    expect(chunkBudget?.signal?.aborted).toBe(false);
+    socket.emit('close');
+    expect(chunkBudget?.signal?.aborted).toBe(true);
     await daemon.close();
   });
 });

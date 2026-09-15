@@ -12,6 +12,7 @@ import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { sftpGet } from '../ssh2/connect.js';
+import { SFTP_TRANSFER_TIMEOUT_MS } from '../ssh2/pool.js';
 
 function assertWithinWorkspace(rel: string): string {
   const target = path.resolve(rel);
@@ -52,7 +53,9 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
         const remote = String(remotePath);
         // `logs/access.log` should not fail because `logs/` isn't there yet.
         fs.mkdirSync(path.dirname(local), { recursive: true });
-        await pool.withSftp(entry, (sftp) => sftpGet(sftp, remote, local));
+        await pool.withSftp(entry, (sftp) => sftpGet(sftp, remote, local), undefined, {
+          timeoutMs: SFTP_TRANSFER_TIMEOUT_MS,
+        });
         // Size comes from the local file we just wrote — the remote SFTP
         // session cannot stat a path on this machine.
         const bytes = fs.statSync(local).size;

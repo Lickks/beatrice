@@ -84,6 +84,15 @@ function timeoutMsFromRequest(req: DaemonRequest): number | undefined {
   return req.timeout_ms ? Number(req.timeout_ms) : undefined;
 }
 
+/**
+ * Budget + cancellation for the SFTP-backed ops. They carry no shell to reset,
+ * so the pool enforces the deadline by closing the SFTP session; the point here
+ * is only that the node's per-op budget reaches it instead of being dropped.
+ */
+function sftpBudget(req: DaemonRequest, conn: Connection): remotefs.SftpBudget {
+  return { timeoutMs: timeoutMsFromRequest(req), signal: conn.abort.signal };
+}
+
 /** Build a HostEntry from raw args — used by `probe` for unsaved hosts. */
 function hostFromArgs(args: Record<string, unknown>): HostEntry {
   return {
@@ -221,7 +230,12 @@ export class Daemon {
       }
 
       case 'fs_list':
-        return remotefs.listDir(this.pool, this.requireSavedHost(args), String(args.path || ''));
+        return remotefs.listDir(
+          this.pool,
+          this.requireSavedHost(args),
+          String(args.path || ''),
+          sftpBudget(req, conn),
+        );
 
       case 'fs_tree':
         return remotefs.tree(this.pool, this.requireSavedHost(args), String(args.path || ''), {
@@ -232,7 +246,12 @@ export class Daemon {
         });
 
       case 'fs_stat':
-        return remotefs.stat(this.pool, this.requireSavedHost(args), String(args.path || ''));
+        return remotefs.stat(
+          this.pool,
+          this.requireSavedHost(args),
+          String(args.path || ''),
+          sftpBudget(req, conn),
+        );
 
       case 'fs_read':
         return remotefs.readFile(this.pool, this.requireSavedHost(args), String(args.path || ''), {
@@ -246,6 +265,7 @@ export class Daemon {
           String(args.path || ''),
           Number(args.offset ?? 0),
           Number(args.length ?? 0),
+          sftpBudget(req, conn),
         );
         return {
           path: chunk.path,
@@ -272,6 +292,7 @@ export class Daemon {
           Buffer.from(String(args.data_b64 ?? ''), 'base64'),
           Number(args.offset ?? 0),
           Boolean(args.last),
+          sftpBudget(req, conn),
         );
 
       case 'fs_mkdir':

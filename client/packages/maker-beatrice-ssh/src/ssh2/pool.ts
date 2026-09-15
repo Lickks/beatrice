@@ -41,6 +41,25 @@ export const DEFAULT_IDLE_MS = 5 * 60_000;
 /** How often the reaper looks for idle connections. */
 const REAP_INTERVAL_MS = 30_000;
 
+/**
+ * Floor on one SFTP operation's wall clock, applied when the caller names no
+ * budget. ssh2's SFTP has no per-request timeout, so without this a request the
+ * peer never answers sits forever — an MCP caller (`ssh_download` /
+ * `ssh_upload`) that never receives a node envelope would hang with no way out.
+ * The node's own per-op budget always wins when present, and it is the smaller
+ * of the two for the chunk ops (60s).
+ */
+export const DEFAULT_SFTP_OP_TIMEOUT_MS = 120_000;
+
+/**
+ * Ceiling for a whole-file transfer driven by an MCP tool (`ssh_upload` /
+ * `ssh_download`), which no node envelope budgets. Generous on purpose: a
+ * multi-gigabyte file over a slow link is legitimate and must not be cut off,
+ * while a peer that has stopped answering entirely still gets cleaned up
+ * instead of hanging the tool call forever.
+ */
+export const SFTP_TRANSFER_TIMEOUT_MS = 30 * 60_000;
+
 interface PoolEntry {
   client: Client;
   sftp: SFTPWrapper | null;
@@ -559,13 +578,90 @@ export class SshPool {
     }
   }
 
-  /** Convenience: run `fn` against the pooled connection's SFTP session. */
+  /**
+   * Convenience: run `fn` against the pooled connection's SFTP session.
+   *
+   * `timeoutMs` / `signal` bound the operation. ssh2 answers an SFTP request
+   * only when the channel goes away, so an operation that outlives its budget
+   * is cancelled by closing the SFTP session — a stuck request would otherwise
+   * keep occupying the remote side long after its caller gave up. The SSH
+   * connection itself survives: only the SFTP channel is torn down, and
+   * `sftpFor` reopens one on the next call.
+   *
+   * The budget covers the whole call, retry included, so the caller can rely on
+   * it staying under the node's unix-socket read deadline instead of racing it.
+   */
   withSftp<T>(
     host: HostEntry,
     fn: (sftp: SFTPWrapper) => Promise<T>,
     secret?: string,
+    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<T> {
-    return this.withClient(host, (_client, entry) => entry.sftp().then(fn), secret);
+    const budgetMs = Math.max(1, Math.floor(opts.timeoutMs ?? DEFAULT_SFTP_OP_TIMEOUT_MS));
+    if (opts.signal?.aborted) {
+      return Promise.reject(
+        new SshDiagError('EXEC_TIMEOUT', 'SFTP operation aborted (client disconnected)'),
+      );
+    }
+    const message = `SFTP operation exceeded ${budgetMs}ms on ${host.id}`;
+    let fired = false;
+    let finished = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let onAbort: (() => void) | null = null;
+    let expire: (err: Error) => void = () => {};
+    const deadline = new Promise<never>((_resolve, reject) => {
+      expire = reject;
+    });
+    let open: SFTPWrapper | null = null;
+    const giveUp = (): void => {
+      if (finished || fired) return;
+      fired = true;
+      try {
+        open?.end();
+      } catch {
+        /* already gone */
+      }
+      expire(new SshDiagError('EXEC_TIMEOUT', message));
+    };
+    // Real clock, not the reaper's injectable `now`: the timer below is a real
+    // one, and a frozen clock would make "has the budget elapsed?" never true.
+    timer = setTimeout(giveUp, budgetMs);
+    timer.unref?.();
+    if (opts.signal) {
+      onAbort = giveUp;
+      opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
+    // Converting the abandoned operation's own failure into the budget error
+    // keeps `withClient` from treating it as a lost connection: an EXEC_TIMEOUT
+    // is neither `SSH_CONNECT_FAILED` nor a dead entry, so nothing re-runs `fn`
+    // and no connection gets evicted on account of one slow SFTP call.
+    const work = this.withClient(
+      host,
+      (_client: Client, entry: { sftp(): Promise<SFTPWrapper> }) =>
+        entry.sftp().then(async (sftp: SFTPWrapper) => {
+          if (fired) {
+            try {
+              sftp.end();
+            } catch {
+              /* already gone */
+            }
+            throw new SshDiagError('EXEC_TIMEOUT', message);
+          }
+          open = sftp;
+          try {
+            return await fn(sftp);
+          } catch (err) {
+            if (fired) throw new SshDiagError('EXEC_TIMEOUT', message);
+            throw err;
+          }
+        }),
+      secret,
+    );
+    return Promise.race([work, deadline]).finally(() => {
+      finished = true;
+      if (timer) clearTimeout(timer);
+      if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
+    });
   }
 
   /** Drop one host's connection (e.g. after its credentials changed). */

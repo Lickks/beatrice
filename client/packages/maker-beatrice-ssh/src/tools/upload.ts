@@ -12,6 +12,7 @@ import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { sftpPut, sftpStat } from '../ssh2/connect.js';
+import { SFTP_TRANSFER_TIMEOUT_MS } from '../ssh2/pool.js';
 
 function assertWithinWorkspace(rel: string): string {
   const target = path.resolve(rel);
@@ -56,7 +57,7 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
         const bytes = await pool.withSftp(entry, async (sftp) => {
           await sftpPut(sftp, local, remote);
           return (await sftpStat(sftp, remote)).size;
-        });
+        }, undefined, { timeoutMs: SFTP_TRANSFER_TIMEOUT_MS });
         return okPayload({
           host: entry.id,
           localPath: local,

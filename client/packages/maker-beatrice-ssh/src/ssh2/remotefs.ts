@@ -67,6 +67,17 @@ export const CHUNK_MAX_BYTES = 1024 * 1024;
 export type RemoteFsTransport = 'rpc' | 'shell' | 'sftp';
 export type RemoteEntryType = 'file' | 'dir' | 'link';
 
+/**
+ * Budget for the operations that ride SFTP. The node attaches one to every
+ * helper op it dispatches; a direct (MCP) caller has none, and the pool's own
+ * floor then applies. `signal` is the requesting connection's abort, so a
+ * dropped desktop tab stops the transfer instead of leaving it running.
+ */
+export interface SftpBudget {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
 export interface RemoteEntry {
   name: string;
   type: RemoteEntryType;
@@ -200,6 +211,7 @@ async function listDirViaSftp(
   pool: SshPool,
   host: HostEntry,
   dir: string,
+  budget: SftpBudget = {},
 ): Promise<{ path: string; entries: RemoteEntry[] }> {
   const entries = await pool.withSftp(host, async (sftp: SFTPWrapper) => {
     const raw = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) =>
@@ -224,7 +236,7 @@ async function listDirViaSftp(
         };
       }),
     );
-  });
+  }, undefined, budget);
   entries.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   return { path: dir, entries };
 }
@@ -244,6 +256,7 @@ export async function listDir(
   pool: SshPool,
   host: HostEntry,
   path: string,
+  budget: SftpBudget = {},
 ): Promise<{ path: string; entries: RemoteEntry[]; transport: RemoteFsTransport }> {
   const dir = await resolveRemotePath(pool, host, path);
   const rpc = await tryRpcRequest(pool, host, 'listDir', { path: dir }, (raw) => {
@@ -257,7 +270,7 @@ export async function listDir(
     };
   });
   if (rpc) return rpc;
-  const result = await listDirViaSftp(pool, host, dir);
+  const result = await listDirViaSftp(pool, host, dir, budget);
   return { ...result, transport: 'sftp' };
 }
 
@@ -359,6 +372,7 @@ async function statViaSftp(
   pool: SshPool,
   host: HostEntry,
   target: string,
+  budget: SftpBudget = {},
 ): Promise<{ path: string; type: RemoteEntryType; size: number; mtime: number }> {
   return pool.withSftp(host, async (sftp) => {
     const st = await sftpCall<Stats>((cb) => sftp.lstat(target, cb as never));
@@ -373,13 +387,14 @@ async function statViaSftp(
       size: Number(st.size ?? 0),
       mtime: Math.floor(Number(st.mtime ?? 0)),
     };
-  });
+  }, undefined, budget);
 }
 
 export async function stat(
   pool: SshPool,
   host: HostEntry,
   path: string,
+  budget: SftpBudget = {},
 ): Promise<{ path: string; type: RemoteEntryType; size: number; mtime: number; transport: RemoteFsTransport }> {
   const target = await resolveRemotePath(pool, host, path);
   const rpc = await tryRpcRequest(pool, host, 'stat', { path: target }, (raw) => ({
@@ -390,7 +405,7 @@ export async function stat(
     transport: 'rpc' as const,
   }));
   if (rpc) return rpc;
-  const result = await statViaSftp(pool, host, target);
+  const result = await statViaSftp(pool, host, target, budget);
   return { ...result, transport: 'sftp' };
 }
 
@@ -582,6 +597,7 @@ export async function readFileChunk(
   path: string,
   offset: number,
   length: number,
+  budget: SftpBudget = {},
 ): Promise<{ path: string; data: Buffer; eof: boolean; size: number; mtime: number; transport: 'sftp' }> {
   const target = await resolveRemotePath(pool, host, path);
   const start = Math.max(0, Math.floor(Number(offset) || 0));
@@ -618,7 +634,7 @@ export async function readFileChunk(
       mtime,
       transport: 'sftp' as const,
     };
-  });
+  }, undefined, budget);
 }
 
 /** What `ssh_write`'s overwrite guard turns into a refusal message for. */
@@ -891,6 +907,7 @@ export async function writeFileChunk(
   data: Buffer,
   offset: number,
   last: boolean,
+  budget: SftpBudget = {},
 ): Promise<{ path: string; bytes: number; done: boolean }> {
   const target = requireAbsolute(path);
   const tmp = `${target}${UPLOAD_TMP_SUFFIX}`;
@@ -913,7 +930,7 @@ export async function writeFileChunk(
     await sftpCall<void>((cb) => sftp.unlink(target, cb as never)).catch(() => {});
     await sftpCall<void>((cb) => sftp.rename(tmp, target, cb as never));
     return { path: target, bytes: data.length, done: true };
-  });
+  }, undefined, budget);
 }
 
 /** What the caller wants back, mirroring the local Grep tool's output_mode. */

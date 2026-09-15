@@ -33,6 +33,21 @@ class HangingStream extends EventEmitter {
 /** `open()` execs this to pick the login command before execing the real persistent shell. */
 const SHELL_PROBE_COMMAND = 'echo "$SHELL"';
 
+/**
+ * SFTP session stand-in. Records `end()` so a test can prove the pool's budget
+ * actually cancelled the operation rather than merely reporting a timeout while
+ * the request kept occupying the remote side. `end()` emits `close` the way
+ * ssh2 does — that event is what makes the pool drop its cached session so the
+ * next call opens a fresh one.
+ */
+class SftpStub extends EventEmitter {
+  ended = false;
+  end(): void {
+    this.ended = true;
+    this.emit('close');
+  }
+}
+
 /** Instant stand-in for the shell-family probe: reports a plain bash account. */
 class ProbeStream extends EventEmitter {
   readonly stderr = new EventEmitter();
@@ -57,9 +72,16 @@ class FakeClient extends EventEmitter {
   onExec: ((command: string) => HangingStream | Error) | null = null;
   /** Set to hand the persistent shell's own open (`command-shell.ts`) a channel or fail it; default: hangs. */
   onShell: (() => HangingStream | Error) | null = null;
+  /** SFTP sessions handed out, so a budget test can assert one was closed. */
+  sftpSessions: SftpStub[] = [];
   end(): void {
     this.ended = true;
     this.emit('close');
+  }
+  sftp(cb: (err: Error | null, sftp?: unknown) => void): void {
+    const session = new SftpStub();
+    this.sftpSessions.push(session);
+    cb(null, session);
   }
   exec(
     command: string,
@@ -211,6 +233,79 @@ describe('SshPool', () => {
 
     // The channel is released even though the remote process may live on.
     expect(clients[0].lastStream?.closed).toBe(true);
+    pool.closeAll();
+  });
+
+  it('bounds an SFTP operation that the peer never answers', async () => {
+    const { pool, clients } = makePool();
+
+    // ssh2 has no per-request timeout, so a dropped answer would hang forever.
+    // The budget must close the SFTP session and reject.
+    await expect(
+      pool.withSftp(HOST, () => new Promise<never>(() => {}), undefined, { timeoutMs: 20 }),
+    ).rejects.toMatchObject({ code: 'EXEC_TIMEOUT' });
+
+    expect(clients[0].sftpSessions[0]?.ended).toBe(true);
+    // Only the SFTP channel goes; the SSH connection stays usable.
+    expect(clients[0].ended).toBe(false);
+    expect(pool.size()).toBe(1);
+    pool.closeAll();
+  });
+
+  it('reopens the SFTP session after a budget closed one', async () => {
+    const { pool, clients } = makePool();
+
+    await expect(
+      pool.withSftp(HOST, () => new Promise<never>(() => {}), undefined, { timeoutMs: 20 }),
+    ).rejects.toMatchObject({ code: 'EXEC_TIMEOUT' });
+
+    const result = await pool.withSftp(HOST, async () => 'ok');
+
+    expect(result).toBe('ok');
+    expect(clients[0].sftpSessions).toHaveLength(2);
+    pool.closeAll();
+  });
+
+  it('fails an already-aborted SFTP call before opening a channel', async () => {
+    const { pool, clients } = makePool();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      pool.withSftp(HOST, async () => 'never', undefined, { signal: controller.signal }),
+    ).rejects.toMatchObject({ code: 'EXEC_TIMEOUT' });
+
+    expect(clients[0]?.sftpSessions ?? []).toHaveLength(0);
+    pool.closeAll();
+  });
+
+  it('aborts an in-flight SFTP call when the requester disconnects', async () => {
+    const { pool, clients } = makePool();
+    const controller = new AbortController();
+
+    const pending = pool.withSftp(HOST, () => new Promise<never>(() => {}), undefined, {
+      signal: controller.signal,
+    });
+    // Let the session open before pulling it out from under the operation.
+    await new Promise((r) => setTimeout(r, 0));
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ code: 'EXEC_TIMEOUT' });
+    expect(clients[0].sftpSessions[0]?.ended).toBe(true);
+    pool.closeAll();
+  });
+
+  it('does not evict the connection when an SFTP budget expires', async () => {
+    let connects = 0;
+    const { pool } = makePool({ onConnect: () => (connects += 1) });
+
+    await expect(
+      pool.withSftp(HOST, () => new Promise<never>(() => {}), undefined, { timeoutMs: 20 }),
+    ).rejects.toMatchObject({ code: 'EXEC_TIMEOUT' });
+    await pool.withClient(HOST, async () => 'still here');
+
+    // A slow SFTP call is not a lost connection: no reconnect, no retry storm.
+    expect(connects).toBe(1);
     pool.closeAll();
   });
 
