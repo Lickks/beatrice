@@ -759,8 +759,12 @@ class ControlPlaneService:
                 {},
             )
         disk = resource_user.get("disk") if isinstance(resource_user.get("disk"), dict) else {}
-        claude = resource_user.get("claude") if isinstance(resource_user.get("claude"), dict) else {}
-        live_sessions = claude.get("live_sessions") if isinstance(claude.get("live_sessions"), dict) else {}
+        # 活跃会话数按引擎分别上报，这里求和。只读 claude 会让 Codex 会话在管理端恒记 0。
+        live_sessions = sum(
+            int((resource_user.get(engine) or {}).get("live_sessions", {}).get("count") or 0)
+            for engine in ("claude", "codex")
+            if isinstance(resource_user.get(engine), dict)
+        )
         return {
             **user,
             **self.store.user_session_summary(user["id"]),
@@ -772,7 +776,7 @@ class ControlPlaneService:
             "unix_uid": resource_user.get("unix_uid"),
             "unix_gid": resource_user.get("unix_gid"),
             "workspace_count": len(disk.get("workspaces") or []),
-            "session_count": int(live_sessions.get("count") or 0),
+            "session_count": live_sessions,
             "last_session_at": resource_user.get("last_activity_at"),
             # 模型分组：null = 没挂组 = 目录全放行。
             "model_group_id": user.get("model_group_id") or None,

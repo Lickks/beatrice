@@ -403,8 +403,20 @@ export function getOperatorNodeUsage(token: string, userId: string, days: number
   return rpc<AdminData>(token, "admin_operator_node_usage", operatorNodeParams(userId, { days }));
 }
 
-export function listOperatorNodeSessions(token: string, userId: string) {
-  return rpc<AdminData>(token, "admin_operator_node_session_list", operatorNodeParams(userId));
+export function listOperatorNodeSessions(
+  token: string,
+  userId: string,
+  options: { limit?: number; offset?: number; includePlaceholders?: boolean } = {}
+) {
+  return rpc<AdminData>(
+    token,
+    "admin_operator_node_session_list",
+    operatorNodeParams(userId, {
+      limit: options.limit,
+      offset: options.offset,
+      include_placeholders: options.includePlaceholders || undefined,
+    })
+  );
 }
 
 export function stopOperatorNodeRuntime(token: string, userId: string) {

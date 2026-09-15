@@ -364,8 +364,18 @@ class NodeOperations:
         limit_raw = params.get("limit")
         limit = max(1, min(int(limit_raw), 200)) if limit_raw is not None else None
         offset = max(0, int(params.get("offset") or 0))
-        sessions = self.store.list_sessions_all(operator_name, limit=limit, offset=offset)
-        total = self.store.count_sessions_all(operator_name) if limit is not None else len(sessions)
+        # 默认只列真实会话：sessions 表里混着建行后没发过消息的占位行、`/clear` 解绑行、
+        # 旧版用量记账行，它们既不可续聊也没在跑，摆给管理员看只是噪声。排障要确认某行
+        # 为什么存在时传 include_placeholders=true 看全量。
+        real_only = not bool(params.get("include_placeholders"))
+        sessions = self.store.list_sessions_all(
+            operator_name, limit=limit, offset=offset, real_only=real_only
+        )
+        total = (
+            self.store.count_sessions_all(operator_name, real_only=real_only)
+            if limit is not None
+            else len(sessions)
+        )
         tracked = {str(row.get("session_id")): row for row in self.procs.list_alive()}
         for session in sessions:
             session["process"] = tracked.get(str(session.get("id")))

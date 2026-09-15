@@ -4,11 +4,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.store.models import OperatorRow, SessionRow, TurnRow, WorkspaceRow, _row_dict
 from awb_common.store.types import Operator, Workspace, _now, new_id
+
+
+def _real_session_clause():
+    """「真实会话」过滤条件：滤掉从头到尾没成为一次对话的占位行。
+
+    sessions 表里混着几类行：真跑过的会话、建行后没发过消息的、`/clear` 主动解绑的、
+    以及旧版用量记账留下的（engine 记成当时的 `oneshot`/`cc-mgr`、title 是 `usage:…`）。
+    后几类 resume_id 为空、status 停在 idle，既不可续聊也没在跑，管理端列出来只是噪声。
+
+    条件放在 SQL 里而不是取回后再筛：管理端要分页，先筛后分页会让 limit/offset 与
+    total 全部错位。`status != 'idle'` 是给未来留的安全网——会话真被标记成非 idle
+    （如 `interrupted`）时，即使还没绑上 resume_id 也不该被藏掉。
+    """
+    return or_(SessionRow.resume_id.is_not(None), SessionRow.status != "idle")
 
 
 class SessionMixin:
@@ -84,6 +98,7 @@ class SessionMixin:
         operator_name: str | None = None,
         limit: int | None = None,
         offset: int = 0,
+        real_only: bool = False,
     ) -> list[dict[str, Any]]:
         stmt = (
             select(SessionRow, *self._SESSION_WS_COLS, OperatorRow.name.label("operator"))
@@ -93,6 +108,8 @@ class SessionMixin:
         )
         if operator_name:
             stmt = stmt.where(OperatorRow.name == operator_name)
+        if real_only:
+            stmt = stmt.where(_real_session_clause())
         if limit is not None:
             stmt = stmt.limit(limit).offset(offset)
         with self._session() as s:
@@ -106,7 +123,7 @@ class SessionMixin:
                 for sess, ws_name, ws_path, op_name in s.execute(stmt).all()
             ]
 
-    def count_sessions_all(self, operator_name: str | None = None) -> int:
+    def count_sessions_all(self, operator_name: str | None = None, real_only: bool = False) -> int:
         stmt = (
             select(func.count())
             .select_from(SessionRow)
@@ -115,6 +132,8 @@ class SessionMixin:
         )
         if operator_name:
             stmt = stmt.where(OperatorRow.name == operator_name)
+        if real_only:
+            stmt = stmt.where(_real_session_clause())
         with self._session() as s:
             return int(s.scalar(stmt) or 0)
 

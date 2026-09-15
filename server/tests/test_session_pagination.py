@@ -83,18 +83,26 @@ def test_count_不带分页参数() -> None:
 
 
 class _RecordingStore:
-    """记录 list_sessions_all 收到的 limit/offset。"""
+    """记录 list_sessions_all / count_sessions_all 收到的参数。"""
 
     def __init__(self) -> None:
         self.calls: list[tuple[int | None, int]] = []
+        self.list_real_only: list[bool] = []
+        self.count_real_only: list[bool] = []
 
     def list_sessions_all(
-        self, operator_name: str | None = None, limit: int | None = None, offset: int = 0
+        self,
+        operator_name: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+        real_only: bool = False,
     ) -> list[dict[str, Any]]:
         self.calls.append((limit, offset))
+        self.list_real_only.append(real_only)
         return [{"id": "s1"}]
 
-    def count_sessions_all(self, operator_name: str | None = None) -> int:
+    def count_sessions_all(self, operator_name: str | None = None, real_only: bool = False) -> int:
+        self.count_real_only.append(real_only)
         return 137
 
 
@@ -139,3 +147,66 @@ def test_不分页时_total_等于返回条数() -> None:
     result = _ops(store).session_list({})
     assert store.calls[0] == (None, 0)
     assert result["total"] == 1
+
+
+def test_默认只列真实会话() -> None:
+    """没传 include_placeholders 时，查询和计数都要带上过滤，否则翻页数会多出占位行。"""
+    store = _RecordingStore()
+    _ops(store).session_list({"limit": 50})
+    assert store.list_real_only == [True]
+    assert store.count_real_only == [True]
+
+
+def test_显式要求时才列出占位行() -> None:
+    store = _RecordingStore()
+    _ops(store).session_list({"limit": 50, "include_placeholders": True})
+    assert store.list_real_only == [False]
+    assert store.count_real_only == [False]
+
+
+def test_列表与计数的过滤口径必须一致() -> None:
+    """两边口径不一致会让「共 N 条」和翻到的页数对不上。"""
+    store = _RecordingStore()
+    _ops(store).session_list({"limit": 50, "include_placeholders": True})
+    _ops(store).session_list({"limit": 50, "include_placeholders": False})
+    assert store.list_real_only == store.count_real_only == [False, True]
+
+
+def _where_clause(sink: dict[str, Any]) -> str:
+    """取 WHERE 之后、ORDER BY 之前那段，过滤条件只在这里能看出来。"""
+    sql = _sql(sink)
+    return sql.split("WHERE", 1)[-1].split("ORDER BY", 1)[0] if "WHERE" in sql else ""
+
+
+def test_真实会话过滤拼进_SQL() -> None:
+    """过滤必须落在 SQL 里：取回后再筛会让 limit/offset 与 total 全部错位。"""
+    store, sink = _store()
+    store.list_sessions_all(real_only=True)
+    where = _where_clause(sink)
+    assert "resume_id IS NOT NULL" in where
+    assert "sessions.status != 'idle'" in where
+    assert " OR " in where
+
+
+def test_不过滤时不拼过滤条件() -> None:
+    """会话停止、节点快照还在用这个方法，默认必须保持原样。"""
+    store, sink = _store()
+    store.list_sessions_all()
+    where = _where_clause(sink)
+    assert "resume_id" not in where
+
+
+def test_过滤与分页可以同时生效() -> None:
+    store, sink = _store()
+    store.list_sessions_all(limit=50, offset=100, real_only=True)
+    sql = _sql(sink)
+    assert "resume_id IS NOT NULL" in sql
+    # 过滤要在 LIMIT 之前，否则分页只对未过滤结果生效
+    assert sql.index("resume_id") < sql.index("LIMIT")
+    assert sql.endswith("LIMIT 50 OFFSET 100")
+
+
+def test_计数也支持真实会话过滤() -> None:
+    store, sink = _store([("a",), ("b",)])
+    assert store.count_sessions_all(real_only=True) == 2
+    assert "resume_id IS NOT NULL" in _sql(sink)
