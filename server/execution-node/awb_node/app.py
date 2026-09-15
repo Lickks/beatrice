@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -853,5 +854,83 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         _admin_auth(request, authorization)
         result = ops(payload.method, payload.params)
         return result if isinstance(result, JSONResponse) else {"result": result}
+
+    # ── 账号跨节点迁移的大文件通道 ────────────────────────────────────────
+    # 上面那条 /internal/admin 走 urllib + 一次性 JSON，塞不下 GB 级的账号归档。
+    # 这里给归档的「取」与「收」各开一条流式路由，鉴权仍是节点 admin token。
+    # 导出本身（user_data_export）和清理（user_data_export_cleanup）只回 JSON，
+    # 继续走 /internal/admin。
+    transfer_dir = Path(settings.data_dir) / "transfer"
+
+    def _transfer_root() -> Path:
+        transfer_dir.mkdir(parents=True, exist_ok=True)
+        return transfer_dir.resolve()
+
+    @app.get("/internal/admin/transfer/archive")
+    def transfer_archive(
+        request: Request,
+        archive_path: str = Query(...),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        _admin_auth(request, authorization)
+        root = _transfer_root()
+        try:
+            target = Path(archive_path).resolve()
+            target.relative_to(root)
+        except (OSError, ValueError):
+            return JSONResponse(
+                status_code=400,
+                content={"error": "archive outside transfer root", "code": "bad_params"},
+            )
+        if not target.is_file():
+            return JSONResponse(
+                status_code=404, content={"error": "archive not found", "code": "not_found"}
+            )
+        return FileResponse(target, media_type="application/gzip", filename=target.name)
+
+    @app.post("/internal/admin/transfer/import")
+    async def transfer_import(
+        request: Request,
+        user_id: str = Query(...),
+        sha256: str | None = Query(default=None),
+        source_root: str | None = Query(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        _admin_auth(request, authorization)
+        from awb_common.admin.operator_transfer import DEFAULT_MAX_BYTES
+
+        root = _transfer_root()
+        staged = root / f"upload-{uuid.uuid4().hex[:12]}.tar.gz"
+        max_bytes = int(getattr(settings, "transfer_max_bytes", 0) or 0) or DEFAULT_MAX_BYTES
+        total = 0
+        try:
+            with staged.open("wb") as handle:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return JSONResponse(
+                            status_code=413,
+                            content={
+                                "error": f"uploaded archive too large (max {max_bytes} bytes)",
+                                "code": "transfer_too_large",
+                            },
+                        )
+                    handle.write(chunk)
+            return ops(
+                "user_data_import",
+                {
+                    "user_id": user_id,
+                    "archive_path": str(staged),
+                    "sha256": sha256,
+                    "source_root": source_root,
+                },
+            )
+        finally:
+            try:
+                staged.unlink()
+            except OSError:
+                pass
 
     return app

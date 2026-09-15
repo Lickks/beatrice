@@ -54,6 +54,26 @@ class UserProjectionStore:
                 temp.write_text(json.dumps(self._revisions, sort_keys=True), encoding="utf-8")
                 temp.replace(self.path)
 
+    def remove(self, user_id: str) -> bool:
+        """立刻摘掉一个用户的投影（含 revision）。
+
+        迁移把账号切走时用：控制面不等源节点下一次心跳，直接让它的旧节点票作废 ——
+        ``projection_revision`` 返回 None，``authenticate`` 立刻以
+        ``auth_assignment_stale`` 拒绝。没有这一步，源节点在心跳对账前还会继续
+        接受旧票（实测可达 ~25s），重连的客户端会挂在空跑在源站上。
+        """
+        with self._lock:
+            if self._revisions.pop(user_id, None) is None:
+                return False
+            operator = self.store.get_operator_by_name(user_id)
+            if operator is not None and operator.active:
+                self.store.set_operator_active(operator.id, False)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_suffix(".tmp")
+            temp.write_text(json.dumps(self._revisions, sort_keys=True), encoding="utf-8")
+            temp.replace(self.path)
+            return True
+
     def upsert(self, payload: dict[str, Any]) -> Operator:
         user_id = str(payload.get("user_id") or payload.get("id") or "").strip()
         username = str(payload.get("username") or "").strip()
@@ -243,6 +263,7 @@ class NodeOperations:
             "user_doctor": self.user_doctor,
             "user_provision": self.user_provision,
             "user_runtime_stop": self.user_runtime_stop,
+            "user_projection_remove": lambda p: self.user_projection_remove(p),
             "user_lifecycle_set": self.user_lifecycle_set,
             "user_usage": self.user_usage,
             "user_data_cleanup": self.user_data_cleanup,
@@ -322,6 +343,11 @@ class NodeOperations:
             "processes": len(self.procs.list_alive()),
             "ccmgr": self.ccmgr.status(),
             "codex": self.codex.status(),
+            # 账号跨节点迁移的预检要拿它比两节点的 operators_root：路径必须一致，
+            # 否则 Claude transcript / Codex rollout 的按 cwd 编码目录会对不上，
+            # 续聊静默断掉。只给管理端看，不是敏感信息。
+            "operators_root": str(self.store.operators_root),
+            "data_dir": str(getattr(self.settings, "data_dir", "") or ""),
         }
 
     def claude_status(self, params: dict[str, Any]) -> Any:
@@ -912,6 +938,22 @@ class NodeOperations:
             if isinstance(error, TransferError):
                 raise NodeOpsError(str(error), error.code) from error
             raise
+
+    def user_projection_remove(self, params: dict[str, Any]) -> dict[str, Any]:
+        """立即把一个用户从本节点摘除：停运行时 + 撤投影，旧节点票随即失效。
+
+        迁移 flip 之后控制面靠它驱逐源节点，不必等下一次心跳对账。
+        """
+        operator = self._operator(params)
+        stopped = self.admin._stop_operator_runtime(operator)
+        removed = self.projections.remove(operator.name)
+        return {
+            "ok": True,
+            "user_id": operator.name,
+            "operator_id": operator.id,
+            "projection_removed": removed,
+            "stopped": stopped,
+        }
 
     def user_lifecycle_set(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

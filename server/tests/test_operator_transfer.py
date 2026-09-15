@@ -19,6 +19,7 @@ from awb_common.admin.operator_transfer import (
     MANIFEST_NAME,
     OperatorTransfer,
 )
+from awb_common.node_ops import UserProjectionStore
 from awb_common.store.base import Store
 from awb_common.store.models import NodeBase, TurnRow, WorkspaceRow
 from awb_common.store.transfer import TransferError
@@ -394,3 +395,27 @@ def test_replace_rows_preserves_turn_ids_and_rolls_back_on_late_failure(tmp_path
         assert s.scalars(select(TurnRow.id)).all() == ["turn_x"]
     refreshed = store.get_operator(operator.id)
     assert refreshed is not None and refreshed.token_quota_5h == 123456
+
+
+def test_projection_remove_revokes_revision_and_deactivates(tmp_path: Path) -> None:
+    """迁移驱逐源节点用的 remove：摘掉 revision 并把账号标记为不可用。
+
+    没有这一步，flip 之后源节点在下一次心跳对账前仍会接受旧节点票（实测可达 ~25s），
+    重连的客户端会挂在源站上。
+    """
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "ivan")
+    projections = UserProjectionStore(store, tmp_path / "user-projections.json")
+    projections.upsert(
+        {"user_id": operator.name, "username": "ivan", "assignment_revision": 3}
+    )
+    assert projections.revision(operator.name) == 3
+
+    removed = projections.remove(operator.name)
+    assert removed is True
+    # revision 没了 -> 旧票的 assignment_revision 对不上，节点当场拒绝
+    assert projections.revision(operator.name) is None
+    refreshed = store.get_operator_by_name(operator.name)
+    assert refreshed is not None and refreshed.active is False
+    # 幂等：再摘一次返回 False，不报错
+    assert projections.remove(operator.name) is False
