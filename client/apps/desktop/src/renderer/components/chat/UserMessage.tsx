@@ -989,12 +989,16 @@ export function UserMessage({
   // 不读桌面这份开关；在这里一并要求它会把 Codex 的 AWB 入口整个 fail-closed 关掉。
   const codexRewindEntryAllowed =
     agentKind !== 'codex' || awbBacked || gitSafetyAutoSnapshotEnabled;
-  // AWB / SSH 会话的分叉不走本机 SDK,而是在右侧栏开一条侧边对话、由 Server 上的
-  // Claude 从该消息处分叉(见 useForkAtMessage)。所以上游那条"远程一律不给"的
-  // 门禁对它们不成立 —— 按 isAwbBackedSession 判,SSH 项目一并覆盖。
-  // device-link(另一台机器)仍走原来的远程禁用。
+  // AWB / SSH 会话的分叉不走本机 SDK,而是在右侧栏开一条侧边对话,由 Server 上的
+  // agent 从该消息处分叉(见 useForkAtMessage / sideChatForkOrigin)。这条链靠
+  // vendorOptions.forkFromSdkSessionId 传递宿主转录 —— **只有 Claude 消费它**;
+  // Codex 不消费,点下去会静默开出一条空白侧边对话(不是分叉,也不报错)。
+  // 所以远端按引擎收窄到 Claude,而不是读本机 capability(本机 Codex 是 fork:true,
+  // 与这条链无关)。device-link(另一台机器)仍走原来的远程禁用。
+  const awbSideChatForkSupported = awbBacked && makerKind === 'claude-code';
   const forkSupported =
-    (!isRemote || awbBacked) && (!agentKind || (capabilities?.fork?.supported ?? true));
+    (!isRemote || awbSideChatForkSupported) &&
+    (!agentKind || (capabilities?.fork?.supported ?? true));
   const rewindSupported =
     codexRewindEntryAllowed &&
     !remoteRewindBlocked &&
