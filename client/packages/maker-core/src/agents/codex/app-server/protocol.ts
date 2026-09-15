@@ -510,8 +510,11 @@ export interface ThreadUnsubscribeResponse {
  * thread/archive — 真正把 thread 从 app-server 内存里摘掉。
  *
  * 实测(0.145)``thread/unsubscribe`` 和断开 WS 连接都**不**释放 live runtime,
- * ``thread/loaded/list`` 仍会列出;只有 archive 能让它从 loaded 列表消失。所以
+ * ``thread/loaded/list`` 仍会列出;archive 能让它从 loaded 列表消失。所以
  * 「空闲回收」的杠杆是 archive,不是 unsubscribe。
+ *
+ * 例外:没跑过轮、磁盘上没有 rollout 的空 thread,archive 报 ``no rollout found``
+ * 失败,只能用 thread/delete 清掉(节点侧回收走这条)。
  *
  * 代价:archive 后的 thread **不能直接用 thread/resume 续聊** —— app-server 回
  * ``session ... is archived. Run `codex unarchive ...` ``。续聊前必须先 unarchive。

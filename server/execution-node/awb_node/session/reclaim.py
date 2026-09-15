@@ -19,8 +19,9 @@ cc-mgr、Codex 在 codex app-server——只有节点能同时看到两边。所
 
 回收手段按引擎不同——协议本就不同,不做 if-engine 挤进公共层:
 - Claude: cc-mgr ``session/kill``(强杀,会 interrupt 当前轮)
-- Codex:  app-server ``thread/archive``(实测唯一能真正释放内存的操作;
-           ``thread/unsubscribe`` 与断连都**不**释放)
+- Codex:  app-server ``thread/archive``(把 rollout 移走并释放内存;``thread/unsubscribe``
+           与断连都**不**释放)。对没跑过轮、磁盘无 rollout 的空 thread,archive 会
+           报 ``no rollout found``,这时回退 ``thread/delete``(实测能删掉)。
 
 **绝不动正在跑一轮的会话**:Claude 的 kill 会打断用户, Codex 的 archive 会把
 mid-turn 线程摘走。两边「是否在轮内」都取各自 daemon 的状态, 而不是猜。腾不出位就
