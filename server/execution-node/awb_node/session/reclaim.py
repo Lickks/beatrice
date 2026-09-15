@@ -157,14 +157,19 @@ class SessionReclaimer:
         # 最久未活动的排前面;轮内的沉底, 不到万不得已不动。
         ordered = sorted(candidates, key=lambda c: (c["turnActive"], c["lastActivityMs"]))
         evicted = 0
+        skipped_active = 0
+        failed = 0
         for c in ordered:
             if overflow <= 0:
                 break
             if c["turnActive"]:
+                skipped_active += 1
                 continue
             if self._evict(c, "cap"):
                 evicted += 1
                 overflow -= 1
+            else:
+                failed += 1
 
         if evicted:
             log.info(
@@ -172,10 +177,12 @@ class SessionReclaimer:
                 operator_id, evicted, max_live,
             )
         elif overflow > 0:
-            # 超限但可淘汰的都在跑一轮——放行, 不打断用户。
+            # 腾不出位就放行(不拦创建)。两种原因要分开报:候选都在跑一轮,
+            # 还是淘汰动作本身失败(如 codex 空 thread 无可 archive 的 rollout)——
+            # 后者是 codex 的已知限制,不是"会话在忙"。
             log.info(
-                "session reclaim: over cap but only active sessions remain operator=%s "
-                "live=%d max_live=%d",
-                operator_id, len(candidates), max_live,
+                "session reclaim: could not make room operator=%s live=%d max_live=%d "
+                "skipped_active=%d evict_failed=%d (allowing create)",
+                operator_id, len(candidates), max_live, skipped_active, failed,
             )
         return {"evicted": evicted}
