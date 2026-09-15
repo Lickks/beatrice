@@ -102,6 +102,54 @@ class ReadNodeLogTests(unittest.TestCase):
         self.assertEqual([row["msg"] for row in result["lines"]], ["day1"])
 
 
+class HousekeepMigratesNamesTests(unittest.TestCase):
+    """启动期治理也做命名归一：不然长年不用的账号会一直留着升级前的名字。
+
+    daemon spawn 时那次迁移只覆盖被起过的账号——没在跑的账号目录里两种主干并存，
+    ``ls`` 看不懂谁是谁。放启动期做一次，重启即全部归一。
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_startup_housekeep_migrates_idle_account(self) -> None:
+        """从没被起过 daemon 的账号也要被迁到规范名。"""
+        root = self.data / "operators" / "alice"
+        (root / "state" / "ccmgr").mkdir(parents=True)
+        (root / "state" / "ssh").mkdir(parents=True)
+        (root / "state" / "ccmgr" / "op_deadbeef.log").write_text("old cc\n", encoding="utf-8")
+        (root / "state" / "ssh" / "helper.log").write_text("old ssh\n", encoding="utf-8")
+        op = _FakeOperator("op_deadbeef", "alice", home_dir=str(root / "home"))
+
+        class _Store:
+            @staticmethod
+            def list_operators():
+                return [op]
+
+        diag.housekeep_daemon_logs(_Store())
+
+        ccmgr = sorted(p.name for p in (root / "state" / "ccmgr").glob("*.log"))
+        ssh = sorted(p.name for p in (root / "state" / "ssh").glob("*.log"))
+        # 遗留名消失，只剩规范名。
+        self.assertEqual(ccmgr, ["ccmgr.log"])
+        self.assertEqual(ssh, ["ssh-helper.log"])
+
+    def test_store_failure_does_not_raise(self) -> None:
+        class _Store:
+            @staticmethod
+            def list_operators():
+                raise RuntimeError("db down")
+
+        self.assertEqual(
+            diag.housekeep_daemon_logs(_Store()),
+            {"rotated": 0, "pruned": 0, "migrated": 0},
+        )
+
+
 class DaemonLogTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
