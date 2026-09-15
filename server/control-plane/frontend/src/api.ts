@@ -157,6 +157,73 @@ export function assignOperatorNode(token: string, userId: string, nodeId: string
   });
 }
 
+export type OperatorMigration = {
+  id: string;
+  user_id: string;
+  source_node_id: string;
+  target_node_id: string;
+  state: "running" | "succeeded" | "failed" | string;
+  phase: string;
+  flipped: boolean;
+  error?: string | null;
+  payload_bytes?: number | null;
+  sha256?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  finished_at?: string | null;
+  [key: string]: unknown;
+};
+
+export type MigrationPlan = {
+  user_id: string;
+  username?: string | null;
+  source_node_id: string;
+  target_node_id: string;
+  blockers: string[];
+  warnings: string[];
+  [key: string]: unknown;
+};
+
+/** 迁移预检：只读，返回 blockers/warnings。 */
+export function planOperatorMigration(token: string, userId: string, nodeId: string) {
+  return rpc<MigrationPlan>(token, "admin_operator_migration_plan", {
+    user_id: userId,
+    node_id: nodeId,
+  });
+}
+
+/** 启动迁移（后台跑）；返回作业行，之后按 id 轮询进度。 */
+export function startOperatorMigration(token: string, userId: string, nodeId: string) {
+  return rpc<{ migration: OperatorMigration; plan: MigrationPlan }>(
+    token,
+    "admin_operator_migrate",
+    { user_id: userId, node_id: nodeId }
+  );
+}
+
+export function getOperatorMigrationStatus(
+  token: string,
+  params: { migrationId?: string; userId?: string }
+) {
+  return rpc<{ migration: OperatorMigration | null }>(
+    token,
+    "admin_operator_migration_status",
+    params.migrationId ? { migration_id: params.migrationId } : { user_id: params.userId }
+  );
+}
+
+/** 迁移成功后清源节点数据（给回滚窗口留够再手动收尾）。 */
+export function cleanupMigratedSource(
+  token: string,
+  params: { migrationId?: string; userId?: string; sourceNodeId?: string }
+) {
+  return rpc<AdminData>(token, "admin_operator_migrate_cleanup_source", {
+    migration_id: params.migrationId,
+    user_id: params.userId,
+    source_node_id: params.sourceNodeId,
+  });
+}
+
 export function resetOperatorPassword(token: string, userId: string) {
   return rpc<OperatorMutationResult>(token, "admin_operator_reset_password", { user_id: userId });
 }

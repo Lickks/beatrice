@@ -2,11 +2,12 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   assignOperatorNode, cleanupOperatorNodeData, createOperatorNodeWorkspace, deleteOperator,
-  doctorOperatorNode, getOperator, getOperatorNodeDetail, getOperatorNodeUsage, listNodes,
-  provisionOperatorNode, resetOperatorPassword, rpc,
-  setOperatorNodeWorkspaceQuota, setOperatorNodeTokenQuota, listOperatorNodeSessions, stopNodeSession, stopOperatorNodeRuntime,
+  doctorOperatorNode, getOperator, getOperatorMigrationStatus, getOperatorNodeDetail, getOperatorNodeUsage,
+  listNodes, planOperatorMigration, provisionOperatorNode, resetOperatorPassword, rpc,
+  setOperatorNodeWorkspaceQuota, setOperatorNodeTokenQuota, listOperatorNodeSessions, startOperatorMigration,
+  stopNodeSession, stopOperatorNodeRuntime, cleanupMigratedSource,
   listModelGroups, setOperatorModelGroup, type AdminData, type ControlPlaneNode,
-  type ControlPlaneOperator, type ModelGroup,
+  type ControlPlaneOperator, type MigrationPlan, type ModelGroup, type OperatorMigration,
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -41,12 +42,19 @@ export default function OperatorDetailPage() {
   const [workspaceOpen, setWorkspaceOpen] = useState(false); const [workspaceName, setWorkspaceName] = useState(""); const [quotaMode, setQuotaMode] = useState<"global" | "custom" | "unlimited">("global"); const [quotaMb, setQuotaMb] = useState(""); const [tokenQuotaMode, setTokenQuotaMode] = useState<"global" | "custom" | "unlimited">("global"); const [tokenQuotaM, setTokenQuotaM] = useState("");
   const [groups, setGroups] = useState<ModelGroup[]>([]);
   const [usageDays, setUsageDays] = useState(30); const [usage, setUsage] = useState<AdminData>({}); const [usageError, setUsageError] = useState(""); const [cleanupScopes, setCleanupScopes] = useState<string[]>([]);
+  const [migration, setMigration] = useState<OperatorMigration | null>(null); const [migrationPlan, setMigrationPlan] = useState<MigrationPlan | null>(null); const [migrationBusy, setMigrationBusy] = useState(false); const [showLegacyAssign, setShowLegacyAssign] = useState(false);
   const applyDetail = useCallback((value: AdminData) => { setDetail(value); const quota = pick(value, "workspace_quota_bytes", "workspace.quota_bytes"); if (quota === 0) setQuotaMode("unlimited"); else if (Number(quota) > 0) { setQuotaMode("custom"); setQuotaMb(String(Math.round(Number(quota) / 1048576))); } else setQuotaMode("global"); const tq = pick(value, "token_quota_5h", "token_quota.quota_5h"); if (tq === 0) setTokenQuotaMode("unlimited"); else if (Number(tq) > 0) { setTokenQuotaMode("custom"); setTokenQuotaM(String(Number(tq) / 1e6)); } else setTokenQuotaMode("global"); }, []);
   const loadControl = useCallback(async () => { if (!token || !userId) return; try { const [op, nodeRows] = await Promise.all([getOperator(token, userId), listNodes(token)]); setOperator(op); setNodes(nodeRows); setHomeNodeId(op.home_node_id || ""); } catch (e) { throw new Error(controlError(e, userId)); } }, [token, userId]);
   const loadNode = useCallback(async (refresh = false) => { if (!token || !userId) return; try { const [nodeDetail, nodeSessions] = await Promise.all([getOperatorNodeDetail(token, userId, refresh), listOperatorNodeSessions(token, userId)]); applyDetail(nodeDetail); setSessionData(nodeSessions); setNodeError(""); } catch (e) { setNodeError(`归属节点数据不可用：${message(e)}`); } }, [token, userId, applyDetail]);
   const loadUsage = useCallback(async () => { if (!token || !userId) return; try { setUsage(await getOperatorNodeUsage(token, userId, usageDays)); setUsageError(""); } catch (e) { setUsageError(`单账号用量不可用：${message(e)}`); } }, [token, userId, usageDays]);
+  const refreshMigration = useCallback(async () => { if (!token || !userId) return; try { const result = await getOperatorMigrationStatus(token, { userId }); setMigration(result.migration || null); } catch { /* 没有历史作业时按无处理，不打断页面 */ } }, [token, userId]);
   const refresh = useCallback(async () => { setError(""); await Promise.all([loadControl().catch((e) => setError(message(e))), loadNode(true)]); }, [loadControl, loadNode]);
-  useEffect(() => { void refresh(); }, [refresh]); useEffect(() => { if (tab === "usage") void loadUsage(); }, [tab, loadUsage]);
+  useEffect(() => { void refresh(); }, [refresh]); useEffect(() => { if (tab === "usage") void loadUsage(); }, [tab, loadUsage]); useEffect(() => { if (tab === "node") void refreshMigration(); }, [tab, refreshMigration]);
+  useEffect(() => {
+    if (tab !== "node" || migration?.state !== "running") return;
+    const timer = window.setInterval(() => { void refreshMigration(); }, 2000);
+    return () => window.clearInterval(timer);
+  }, [tab, migration?.state, refreshMigration]);
   useEffect(() => { if (tab !== "models" || !token) return; void listModelGroups(token).then((result) => setGroups(result.groups || [])).catch((e) => setError(message(e))); }, [tab, token]);
   const action = async (fn: () => Promise<any>, ok: string, reload: "control" | "node" | "usage" = "node") => { setBusy(true); setError(""); setNotice(""); try { await fn(); setNotice(ok); if (reload === "control") await loadControl(); else if (reload === "usage") await loadUsage(); else await loadNode(true); } catch (e) { setError(message(e)); } finally { setBusy(false); } };
   if (!operator) return <p className={error ? "err" : "muted"}>{error || "加载中…"}</p>;
@@ -57,6 +65,22 @@ export default function OperatorDetailPage() {
     "control",
   );
   const toggleScope = (scope: string) => setCleanupScopes((current) => current.includes(scope) ? current.filter((item) => item !== scope) : [...current, scope]);
+  const migrationTarget = (operator as AdminData).home_node_id as string | undefined;
+  // 迁移面板：预检 → 启动 → 轮询。panel 里的按钮和进度都读这几个。
+  const runMigrationPlan = async (targetNodeId: string) => {
+    if (!token) return; setMigrationBusy(true); setError("");
+    try { setMigrationPlan(await planOperatorMigration(token, operator.id, targetNodeId)); }
+    catch (e) { setError(message(e)); setMigrationPlan(null); }
+    finally { setMigrationBusy(false); }
+  };
+  const startMigration = async (targetNodeId: string) => {
+    if (!token) return; setMigrationBusy(true); setError(""); setNotice("");
+    try {
+      const result = await startOperatorMigration(token, operator.id, targetNodeId);
+      setMigration(result.migration); setMigrationPlan(result.plan); setNotice("迁移已启动，正在搬运数据；期间该账号短暂不可用，完成后客户端会自动重连。");
+    } catch (e) { setError(message(e)); }
+    finally { setMigrationBusy(false); }
+  };
 
   return <div><div className="page-head"><div><p className="page-crumb"><Link className="link" to="/operators"><IconBack /><span style={{ marginLeft: ".3rem" }}>账号列表</span></Link></p><div className="row"><h1 className="page-title">{operator.username}</h1><span className={`badge ${lifecycle === "active" ? "ok" : lifecycle === "archived" ? "warn" : "neutral"}`}>{lifecycle === "active" ? "启用" : lifecycle === "archived" ? "已归档" : "已停用"}</span></div><p className="page-desc mono">{operator.id} · {operator.home_node_name || assignedNode?.name || "未分配节点"}</p></div><div className="row"><Link className="secondary" to={`/logs?operator=${encodeURIComponent(operator.username)}`}>查看日志</Link><button className="secondary" onClick={() => void refresh()} disabled={busy}><IconRefresh />刷新</button></div></div>
     {error && <p className="err">{error}</p>}{notice && <p className="ok">{notice}</p>}<nav className="tabs" role="tablist">{TABS.map((item) => <button key={item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
@@ -65,7 +89,53 @@ export default function OperatorDetailPage() {
 
     {tab === "lifecycle" && <><section className="panel"><h3>账号生命周期</h3><p className="muted">当前状态：<b>{lifecycle === "active" ? "启用" : lifecycle === "suspended" ? "已停用" : "已归档"}</b>{lifecycle === "active" ? "，可正常登录和刷新节点票。" : lifecycle === "suspended" ? "，禁止登录，可恢复启用。" : "，禁止登录；工作区、会话记录和其他磁盘数据仍保留。"}</p><div className="row">{lifecycle !== "active" && <button disabled={busy} onClick={() => void setLifecycle("active")}>恢复启用</button>}{lifecycle !== "suspended" && <button className="danger" disabled={busy} onClick={() => setConfirm("suspend")}>停用账号</button>}{lifecycle !== "archived" && <button className="danger" disabled={busy} onClick={() => setConfirm("archive")}>归档账号</button>}</div></section><section className="panel danger-zone"><h3>永久删除账号</h3><p className="muted">归档用于保留磁盘数据。永久删除只删除 Control Plane 账号；节点数据仍需在“节点数据清理”中单独处理。</p><button className="danger" onClick={() => setConfirm("delete")} disabled={busy}>永久删除账号</button></section></>}
 
-    {tab === "node" && <section className="panel"><h3>手工分配节点</h3><p className="resource-warning">改派只更新路由和 assignment revision，不迁移工作区或会话。节点不限分配人数；离线或维护节点仍可选择。</p><div className="node-assignment-form"><NodeSelect nodes={nodes} value={homeNodeId} onChange={setHomeNodeId} required disabled={busy} /><button disabled={busy || !homeNodeId || homeNodeId === operator.home_node_id} onClick={() => void action(() => assignOperatorNode(token!, operator.id, homeNodeId), "归属节点已更新；原节点数据未迁移。", "control")}>保存归属节点</button></div></section>}
+    {tab === "node" && (() => {
+      const currentTarget = homeNodeId;
+      const plan = migrationPlan;
+      const blockers = plan?.blockers || [];
+      return <>
+        <section className="panel">
+          <h3>迁移到其它节点</h3>
+          <p className="muted">把账号从当前节点 {operator.home_node_name || assignedNode?.name || "未分配"} 整个搬到目标节点：工作区文件、会话（含续聊）、SSH 主机与密钥、技能与 MCP 配置全部一起搬走。用户在客户端不用重新登录、不用改地址，只会在搬运期间短暂断连，之后自动重连到新节点。</p>
+          <p className="resource-warning">迁移期间该账号不可用，请先让用户停掉正在跑的会话。源节点数据在迁移成功后仍然保留，确认无误前不要清理，需要时可手动收尾。</p>
+          <div className="node-assignment-form">
+            <NodeSelect nodes={nodes} value={currentTarget} onChange={setHomeNodeId} required disabled={migrationBusy} />
+            <button className="secondary" disabled={migrationBusy || !currentTarget || currentTarget === operator.home_node_id} onClick={() => void runMigrationPlan(currentTarget)}>预检</button>
+            <button disabled={migrationBusy || !currentTarget || currentTarget === operator.home_node_id || (plan !== null && blockers.length > 0)} onClick={() => void startMigration(currentTarget)}>迁移到该节点</button>
+          </div>
+          {plan && <div style={{ marginTop: ".6rem" }}>
+            {blockers.length > 0
+              ? <p className="err">预检未通过：{blockers.map((b) => ({ already_on_target_node: "目标节点与当前节点相同", source_node_offline: "源节点离线", target_node_offline: "目标节点离线", source_config_not_applied: "源节点配置未同步完成", target_config_not_applied: "目标节点配置未同步完成", source_node_missing: "源节点不存在", target_node_missing: "目标节点不存在", operators_root_mismatch: "两节点账号目录根不一致（会导致会话无法续聊）", target_node_required: "请选择目标节点" } as Record<string, string>)[b] || b).join("；")}</p>
+              : <p className="ok">预检通过，可以开始迁移。</p>}
+          </div>}
+          {migration && <div style={{ marginTop: ".75rem" }}>
+            <dl className="node-facts">
+              <div><dt>状态</dt><dd><span className={`badge ${migration.state === "succeeded" ? "ok" : migration.state === "failed" ? "danger" : "warn"}`}>{migration.state === "succeeded" ? "已完成" : migration.state === "failed" ? "失败" : "进行中"}</span></dd></div>
+              <div><dt>阶段</dt><dd>{{ preflight: "预检", freeze: "停源运行时", export: "导出源数据", fetch: "传输到控制面", provision: "目标节点供给账号", import: "落盘到目标节点", verify: "校验", flip: "切换归属", evict: "驱逐源连接", done: "完成" }[migration.phase] || migration.phase}</dd></div>
+              <div><dt>源 → 目标</dt><dd className="mono">{migration.source_node_id} → {migration.target_node_id}</dd></div>
+              <div><dt>归档大小</dt><dd>{migration.payload_bytes ? bytes(migration.payload_bytes) : "-"}</dd></div>
+              <div><dt>开始</dt><dd>{time(migration.created_at)}</dd></div>
+            </dl>
+            {migration.error && <p className="err">失败原因：{migration.error}</p>}
+            {migration.state === "running" && <p className="muted">正在搬运，页面每 2 秒自动刷新。</p>}
+            <div className="row" style={{ marginTop: ".5rem" }}>
+              <button className="secondary" disabled={migrationBusy} onClick={() => void refreshMigration()}>刷新进度</button>
+              {migration.state === "succeeded" && <button className="danger" disabled={migrationBusy} onClick={() => void action(async () => { await cleanupMigratedSource(token!, { migrationId: migration.id }); }, "源节点数据已清理", "control")}>清理源节点数据</button>}
+            </div>
+          </div>}
+        </section>
+        <section className="panel">
+          <h3 style={{ margin: 0 }}>仅改归属（不搬数据）</h3>
+          <p className="muted">高级选项：只把账号的路由切到目标节点、让它在那边从零建一个空账号，<b>不搬任何工作区、会话或配置</b>。用户会得到一个空环境，通常只在目标节点数据本就不需要时使用。</p>
+          {!showLegacyAssign
+            ? <button className="secondary" disabled={busy} onClick={() => setShowLegacyAssign(true)}>展开仅改归属</button>
+            : <div className="node-assignment-form">
+                <NodeSelect nodes={nodes} value={homeNodeId} onChange={setHomeNodeId} required disabled={busy} />
+                <button className="danger" disabled={busy || !homeNodeId || homeNodeId === operator.home_node_id} onClick={() => void action(() => assignOperatorNode(token!, operator.id, homeNodeId), "归属节点已更新；原节点数据未迁移。", "control")}>仅改归属，不搬数据</button>
+              </div>}
+        </section>
+      </>;
+    })()}
 
     {tab === "models" && (() => {
       const currentGroupId = String((operator as AdminData).model_group_id || "");
