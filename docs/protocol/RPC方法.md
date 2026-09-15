@@ -53,6 +53,7 @@ CP `admin_*` RPC 分组：
 |---|---|
 | `admin_node_*` | 节点创建 / 查询 / 更新 / 轮换凭证；以及经 node admin token 代理到节点的运行时快照、资源、设置、模型目录与连通性、Claude 凭据（status / sync / verify / clear）、用量、会话与进程列表、停会话、回收孤儿 |
 | `admin_operator_*` | 用户增删改查、指派节点、重置密码、生命周期（suspend / resume / archive / set_active）；以及代理到归属节点的用户详情、工作区、配额、doctor、provision、runtime stop、用量、数据清理、会话与进程列表 |
+| `admin_operator_migration_*` | 用户跨节点迁移：`admin_operator_migration_plan`（预检）、`admin_operator_migrate`（启动后台作业）、`admin_operator_migration_status`（按 migration_id 或 user_id 查进度）、`admin_operator_migrate_cleanup_source`（成功后清源节点数据） |
 | `admin_usage_overview` | 跨节点用量汇总 |
 | `admin_platform_settings_*`、`admin_control_settings_*` | 全局平台设置与 CP 自身设置 |
 | `admin_global_model_*` | 全局模型目录刷新、连通性测试、override 增删 |
@@ -195,5 +196,7 @@ CP `admin_*` RPC 分组：
 | `GET /internal/admin/node/status`、`/claude/status`、`/sessions`、`/credential/status` | Node credential 或 Node admin token | 节点状态只读接口 |
 | `POST /internal/admin/sessions/{id}/stop`、`/internal/admin/orphans/reap` | Node credential 或 Node admin token | 停会话、回收孤儿进程 |
 | `POST /internal/admin` | Node credential 或 Node admin token | 节点管理 RPC 总入口（CP 代理与 `awbctl` 都走这里） |
+| `GET /internal/admin/transfer/archive` | Node admin token | 取走一个账号迁移归档（GB 级，流式，不走一次性 JSON） |
+| `POST /internal/admin/transfer/import` | Node admin token | 收下归档并落盘到目标账号（流式请求体，服务端边收边写临时文件） |
 
 Execution Node 不提供 `/admin/`、`/auth/login`、`/client-updates/*` 或全局管理 RPC。
