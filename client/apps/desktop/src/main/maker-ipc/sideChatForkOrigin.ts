@@ -1,11 +1,17 @@
 /**
  * 侧边对话首启时的"从宿主任务分叉"决策。
  *
- * 侧边对话要能接着主任务往下聊,靠的是让服务器上的 Claude 从主任务的转录分叉出
- * 一条新的 —— 桌面不搬运任何对话内容,分叉发生在跑 Claude 的那台机器上。
+ * 侧边对话要能接着主任务往下聊,靠的是让跑在 Server / 本机的 agent 从主任务的转录
+ * 分叉出一条新的 —— 桌面不搬运任何对话内容,分叉发生在 agent 那一侧。
  *
- * 这里只负责"要不要分叉、从哪条转录分叉";真正把 resume 与 forkSession 绑在一起
- * 的地方在 maker-core 的 claude-code agent(vendorOptions.forkFromSdkSessionId)。
+ * 这里只负责"要不要分叉、从哪条转录分叉、截到哪";真正的分叉原语两个引擎不同:
+ *   - Claude:maker-core 的 claude-code agent 消费 forkFromSdkSessionId + resumeSessionAt
+ *     (按 message uuid 截断,SDK forkSession 完成);
+ *   - Codex:maker-core 的 codex agent 消费 forkFromSdkSessionId + forkTailTurnsToDrop
+ *     (协议无 message uuid,等价于 thread/fork 宿主线程后 rollback 尾部 N 个 turn)。
+ *
+ * 两边共享同一条不变量:**要么真分叉、要么不动**。一旦 resume 了宿主却没成功 fork,
+ * 侧边对话的消息会写进主任务转录 —— 不可逆。
  */
 
 /** createOpts 里本模块唯一会碰的字段。结构型别,不绑具体 CreateOpts 定义。 */
@@ -18,6 +24,11 @@ export interface SideChatForkRow {
   source?: string | null;
   parentSessionId?: string | null;
   sdkSessionId?: string | null;
+  /**
+   * 宿主引擎。'codex' 走 tail-turn 分叉,其余(含缺省)走 Claude 的 uuid 锚点分叉。
+   * 缺省成 Claude 是为了向后兼容既有调用点与测试(历史上只有 Claude 走这条)。
+   */
+  agentKind?: string | null;
   /** 在宿主会话的哪条消息处分叉(messages.client_id)。空 = 从最新处。 */
   forkedAtMessageId?: string | null;
 }
@@ -92,12 +103,35 @@ export async function applySideChatForkOrigin(
     resolveHostResumeId: (hostSessionId: string) => Promise<string | undefined>;
     /** 读宿主会话的消息(时间正序),用于定位分叉锚点。没有分叉点时不会被调用。 */
     loadHostMessages?: (hostSessionId: string) => Promise<readonly HostTranscriptMessage[]>;
+    /**
+     * Codex 专用:把"在哪条消息分叉"换算成要 rollback 掉的尾部完整 turn 数。
+     * 只在宿主是 codex 且指定了分叉点时调用;抛错或返回 undefined 时该次分叉整段
+     * 放弃(不写 vendorOptions),宁可空白侧边对话也不 resume 宿主污染主任务。
+     */
+    resolveCodexForkTailTurns?: (
+      hostSessionId: string,
+      forkAtMessageClientId: string,
+    ) => Promise<number | undefined>;
   },
 ): Promise<void> {
   if (!shouldForkFromHostSession(row)) return;
   const hostSessionId = row.parentSessionId as string;
   const hostResumeId = await deps.resolveHostResumeId(hostSessionId);
   if (!hostResumeId) return;
+
+  if (row.agentKind === 'codex') {
+    // Codex:分叉原语是 forkFrom(宿主 threadId) + 要裁掉的尾部 turn 数。桌面这边
+    // 只算 tail-turn;真正的 thread/fork + thread/rollback 在 agent.startSession 里做。
+    co.vendorOptions = withSideChatForkOrigin(co.vendorOptions, hostResumeId);
+    // 没指定分叉点(从最新处)时不传 turn 数 —— agent 侧默认裁 0 个,即 fork 到最新。
+    if (!row.forkedAtMessageId || !deps.resolveCodexForkTailTurns) return;
+    const tailTurns = await deps.resolveCodexForkTailTurns(hostSessionId, row.forkedAtMessageId);
+    if (tailTurns === undefined) return;
+    co.vendorOptions = { ...co.vendorOptions, forkTailTurnsToDrop: tailTurns };
+    return;
+  }
+
+  // Claude:forkFrom + uuid 锚点(见文件头)。
   co.vendorOptions = withSideChatForkOrigin(co.vendorOptions, hostResumeId);
 
   // 从某条消息处分叉:再给一个锚点。锚点定不出来就退回"从最新处",

@@ -116,6 +116,53 @@ describe('applySideChatForkOrigin', () => {
 
     expect(loadHostMessages).not.toHaveBeenCalled();
   });
+
+  describe('Codex 宿主：走 tail-turn 锚点，不是 uuid 锚点', () => {
+    const codexRow = { ...row, agentKind: 'codex' };
+
+    it('写 forkFromSdkSessionId + forkTailTurnsToDrop，不写 resumeSessionAt', async () => {
+      const co: { vendorOptions?: Record<string, unknown> } = {};
+      await applySideChatForkOrigin({ ...codexRow, forkedAtMessageId: 'm3' }, co, {
+        resolveHostResumeId: async () => 'host-thread-id',
+        // Codex 不该走 uuid 锚点这条路。
+        loadHostMessages: async () => {
+          throw new Error('codex 分支不应读宿主消息算 uuid 锚点');
+        },
+        resolveCodexForkTailTurns: async (hostSessionId, clientId) => {
+          expect(hostSessionId).toBe('host-1');
+          expect(clientId).toBe('m3');
+          return 2;
+        },
+      });
+
+      expect(co.vendorOptions).toEqual({
+        forkFromSdkSessionId: 'host-thread-id',
+        forkTailTurnsToDrop: 2,
+      });
+    });
+
+    it('没指定分叉点（从最新处）：只带 forkFrom，不带 turn 数', async () => {
+      const resolveCodexForkTailTurns = vi.fn(async () => 5);
+      const co: { vendorOptions?: Record<string, unknown> } = {};
+      await applySideChatForkOrigin(codexRow, co, {
+        resolveHostResumeId: async () => 'host-thread-id',
+        resolveCodexForkTailTurns,
+      });
+
+      expect(co.vendorOptions).toEqual({ forkFromSdkSessionId: 'host-thread-id' });
+      expect(resolveCodexForkTailTurns).not.toHaveBeenCalled();
+    });
+
+    it('宿主没跑过：什么都不做', async () => {
+      const co: { vendorOptions?: Record<string, unknown> } = {};
+      await applySideChatForkOrigin({ ...codexRow, forkedAtMessageId: 'm3' }, co, {
+        resolveHostResumeId: async () => undefined,
+        resolveCodexForkTailTurns: async () => 1,
+      });
+
+      expect(co.vendorOptions).toBeUndefined();
+    });
+  });
 });
 
 describe('resolveForkAnchorUuid', () => {

@@ -654,6 +654,93 @@ export async function forkSessionAtMessage(
   return sessionToCamel({ ...row, messageCount: sourceMessages.length });
 }
 
+/**
+ * 侧边对话（Codex 宿主）首启时用：算出「从宿主哪条消息分叉、要裁掉尾部多少个完整
+ * turn」。
+ *
+ * 与 `forkSessionAtMessage` 共用同一套前缀计算口径：定位目标消息真正所属的原生
+ * thread（跨 agent_switch 用 from*），算 copyBoundary（user 不含自身 / assistant 带到
+ * 下一条 user），再 countCodexTailTurns 数出 copy boundary 之后的 user turn 数。
+ *
+ * 只是把这段纯计算抽出来给「侧边对话分叉」复用 —— 真正的 fork 由 agent.startSession
+ * 在第一次发送时执行（见 codex agent 的 resolveCodexSideChatFork）。抛错时调用方丢弃
+ * 整个分叉（不写 vendorOptions），宁可空白侧边对话也不 resume 宿主污染主任务。
+ */
+export async function resolveCodexForkTailTurnsForMessage(
+  sourceSessionId: string,
+  messageClientId: string,
+): Promise<number> {
+  const db = getDbClient().drizzle;
+  const [source] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.id, sourceSessionId))
+    .limit(1);
+  if (!source) {
+    throw forkError('SOURCE_NOT_FOUND', `Source session ${sourceSessionId} 不存在`);
+  }
+  const [target] = await db
+    .select({
+      id: messages.id,
+      clientId: messages.clientId,
+      role: messages.role,
+      createdAt: messages.createdAt,
+      rowid: messageRowid,
+    })
+    .from(messages)
+    .where(
+      and(eq(messages.sessionId, sourceSessionId), eq(messages.clientId, messageClientId)),
+    )
+    .limit(1);
+  if (!target) {
+    throw forkError('MESSAGE_NOT_FOUND', `Message ${messageClientId} 不存在于 ${sourceSessionId}`);
+  }
+  if (target.role !== 'user' && target.role !== 'assistant') {
+    throw forkError('NOT_USER_MESSAGE', 'fork 只能在 user 或 assistant 消息上发起');
+  }
+  const forkSource = await resolveForkNativeSource(sourceSessionId, source, target);
+  if (forkSource.agentKind !== 'codex') {
+    // 宿主是 codex，但目标消息属于切换前的另一段引擎（agent_switch 的 from*）。
+    // 那段不是 codex thread，没有 tail-turn 语义 —— 交回调用方按「不支持」处理。
+    throw forkError('UNSUPPORTED_HISTORY', '目标消息不属于当前 Codex 会话片段');
+  }
+
+  let copyBoundary: MessagePosition;
+  if (target.role === 'user') {
+    copyBoundary = { createdAt: target.createdAt, rowid: target.rowid };
+  } else {
+    const [nextUser] = await db
+      .select({ createdAt: messages.createdAt, rowid: messageRowid })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.sessionId, sourceSessionId),
+          eq(messages.role, 'user'),
+          or(
+            gt(messages.createdAt, target.createdAt),
+            and(eq(messages.createdAt, target.createdAt), gt(messageRowid, target.rowid)),
+          ),
+          isNull(messages.rewindAt),
+        ),
+      )
+      .orderBy(asc(messages.createdAt), asc(messageRowid))
+      .limit(1);
+    copyBoundary = nextUser
+      ? { createdAt: nextUser.createdAt, rowid: nextUser.rowid }
+      : { createdAt: Number.MAX_SAFE_INTEGER, rowid: null };
+  }
+  if (forkSource.nextSwitch && isBefore(forkSource.nextSwitch, copyBoundary)) {
+    copyBoundary = forkSource.nextSwitch;
+  }
+  return countCodexTailTurns(
+    sourceSessionId,
+    source.sdkSessionId,
+    forkSource.sdkSessionId,
+    source.clearedAt,
+    copyBoundary,
+  );
+}
+
 export async function forkSessionStripEncrypted(sourceSessionId: string): Promise<Session> {
   const db = getDbClient().drizzle;
 

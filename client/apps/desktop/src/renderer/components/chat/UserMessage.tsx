@@ -990,15 +990,12 @@ export function UserMessage({
   const codexRewindEntryAllowed =
     agentKind !== 'codex' || awbBacked || gitSafetyAutoSnapshotEnabled;
   // AWB / SSH 会话的分叉不走本机 SDK,而是在右侧栏开一条侧边对话,由 Server 上的
-  // agent 从该消息处分叉(见 useForkAtMessage / sideChatForkOrigin)。这条链靠
-  // vendorOptions.forkFromSdkSessionId 传递宿主转录 —— **只有 Claude 消费它**;
-  // Codex 不消费,点下去会静默开出一条空白侧边对话(不是分叉,也不报错)。
-  // 所以远端按引擎收窄到 Claude,而不是读本机 capability(本机 Codex 是 fork:true,
-  // 与这条链无关)。device-link(另一台机器)仍走原来的远程禁用。
-  const awbSideChatForkSupported = awbBacked && makerKind === 'claude-code';
+  // agent 从该消息处分叉(见 useForkAtMessage / sideChatForkOrigin)。两个引擎都接:
+  // Claude 用 forkFromSdkSessionId + resumeSessionAt(uuid 锚点),Codex 用
+  // forkFromSdkSessionId + forkTailTurnsToDrop(tail-turn 锚点)。device-link(另一台
+  // 机器)仍走原来的远程禁用。
   const forkSupported =
-    (!isRemote || awbSideChatForkSupported) &&
-    (!agentKind || (capabilities?.fork?.supported ?? true));
+    (!isRemote || awbBacked) && (!agentKind || (capabilities?.fork?.supported ?? true));
   const rewindSupported =
     codexRewindEntryAllowed &&
     !remoteRewindBlocked &&

@@ -261,16 +261,14 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
   const isRemote = Boolean(remoteHostId);
   // 与 UserMessage 同款:AWB / SSH 会话的分叉走"右侧栏侧边对话 + Server 端从宿主
-  // 转录分叉",靠 vendorOptions.forkFromSdkSessionId —— 只有 Claude 消费它;Codex
-  // 不消费,点下去会静默开出一条空白侧边对话。远端按引擎收窄到 Claude。
+  // 转录分叉"。两个引擎都接:Claude 用 uuid 锚点,Codex 用 tail-turn 锚点。
   const awbBackedFork = isAwbBackedSession(
     workingDir,
     remoteHostId,
     originDeviceId(sessionFileOrigin),
   );
   const forkSupported =
-    (!isRemote || (awbBackedFork && makerKind === 'claude-code')) &&
-    (!agentKind || (capabilities?.fork?.supported ?? true));
+    (!isRemote || awbBackedFork) && (!agentKind || (capabilities?.fork?.supported ?? true));
   const handleFork = useForkAtMessage({
     sessionId: currentSessionId,
     messageClientId,

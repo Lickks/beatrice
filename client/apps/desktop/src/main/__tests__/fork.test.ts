@@ -76,6 +76,7 @@ vi.mock('../localDb/client/current', () => ({
 
 let forkSessionAtMessage: typeof import('../maker-orchestration/fork').forkSessionAtMessage;
 let forkSessionStripEncrypted: typeof import('../maker-orchestration/fork').forkSessionStripEncrypted;
+let resolveCodexForkTailTurnsForMessage: typeof import('../maker-orchestration/fork').resolveCodexForkTailTurnsForMessage;
 const originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 const originalXdtUserDataDir = process.env.XDT_USER_DATA_DIR;
 const tempDirs: string[] = [];
@@ -102,6 +103,7 @@ beforeEach(async () => {
     const mod = await import('../maker-orchestration/fork');
     forkSessionAtMessage = mod.forkSessionAtMessage;
     forkSessionStripEncrypted = mod.forkSessionStripEncrypted;
+    resolveCodexForkTailTurnsForMessage = mod.resolveCodexForkTailTurnsForMessage;
   }
 });
 
@@ -1133,5 +1135,55 @@ describe('forkSessionAtMessage', () => {
 
     expect(forkSdkSessionMock).not.toHaveBeenCalled();
     expect(txCalls).toHaveLength(0);
+  });
+});
+
+describe('resolveCodexForkTailTurnsForMessage', () => {
+  // 侧边对话（Codex 宿主）首启时用它算「在目标消息处分叉，要裁掉尾部几个 turn」。
+  // 与 forkSessionAtMessage 同一套前缀计算，只是不落库、不调 SDK。
+  it('在 user 提问上分叉：数出目标之后的 user turn 数', async () => {
+    const target = makeMessageRow({ id: 'target-user', role: 'user', createdAt: 3000 });
+
+    selectQueue.push([makeSourceRow({ agentKind: 'codex', sdkSessionId: 'codex-thread-source' })]);
+    selectQueue.push([target]);
+    queryMock.mockResolvedValue([
+      { role: 'user', content: '"later"' },
+      { role: 'user', content: '"target"' },
+    ]);
+
+    await expect(
+      resolveCodexForkTailTurnsForMessage('src-session', 'target-user'),
+    ).resolves.toBe(2);
+    // 纯计算：绝不该触发 SDK fork 或落库事务。
+    expect(forkSdkSessionMock).not.toHaveBeenCalled();
+    expect(txCalls).toHaveLength(0);
+  });
+
+  it('目标消息不属于当前 codex 片段：按不支持报错', async () => {
+    // 宿主是 codex，但目标属于 agent_switch 切换前的另一段引擎 —— 没有 tail-turn 语义。
+    const target = makeMessageRow({ id: 'old-cc-msg', role: 'user', createdAt: 1500 });
+    selectQueue.push([makeSourceRow({ agentKind: 'codex', sdkSessionId: 'codex-thread-source' })]);
+    selectQueue.push([target]);
+    // queryOne 调用顺序：先查 context_rebuild（无 → null），再查下一条 agent_switch。
+    queryOneMock
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        content: JSON.stringify({ fromAgentKind: 'cc', fromSdkSessionId: 'cc-thread' }),
+        created_at: 1600,
+        rowid: 2,
+      });
+
+    await expect(
+      resolveCodexForkTailTurnsForMessage('src-session', 'old-cc-msg'),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_HISTORY' });
+  });
+
+  it('找不到目标消息：报 MESSAGE_NOT_FOUND', async () => {
+    selectQueue.push([makeSourceRow({ agentKind: 'codex' })]);
+    selectQueue.push([]);
+
+    await expect(
+      resolveCodexForkTailTurnsForMessage('src-session', 'nope'),
+    ).rejects.toMatchObject({ code: 'MESSAGE_NOT_FOUND' });
   });
 });
