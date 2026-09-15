@@ -51,6 +51,27 @@ export interface CollectRequest {
   reason: LogUploadReason;
   /** 崩溃锚点（epoch ms）。手动上报为空数组。 */
   anchors: number[];
+  /**
+   * 增量起点：文件名 → 已成功上传到的字节数（例行自动上报用，见 uploadCursor.ts）。
+   * 缺省 = 每份文件都按下面的读窗口从头读，与手动 / 崩溃两条路径的既有行为一致。
+   */
+  startOffsets?: Record<string, number>;
+  /** 回溯天数覆盖。例行上报要比手动的 2 天宽，见 limits.AUTO_LOOKBACK_DAYS。 */
+  lookbackDays?: number;
+  /**
+   * 条数上限覆盖。例行上报传 `Infinity`。
+   *
+   * 因为它的读窗口是从游标往后的**连续一段**：`trimByAnchors` 在超限时裁掉的是离锚点
+   * 最远的记录（例行路径锚点=现在 ⇒ 裁掉最老的那批），而游标一旦推进过被裁掉的位置，
+   * 那些记录就再也读不回来了。那条路径改用**字节预算**限体量：预算内读到多少就发多少，
+   * 游标只推进到确实发出去的位置。
+   */
+  recordCap?: number;
+  /**
+   * 单次读取的总字节预算覆盖（默认 `limits.MAX_BYTES_TOTAL`）。例行上报传一个更小的值来
+   * 摁住日常流量（见 `limits.AUTO_MAX_BYTES_TOTAL`）。
+   */
+  maxBytesTotal?: number;
 }
 
 /** `YYYY-MM-DD`（本地时区），与 logger 的 `dateKeyLocal` 同口径。 */
@@ -91,6 +112,8 @@ export function windowDateKeys(nowMs: number, lookbackDays: number): string[] {
 /** 一个待读文件的计划项。`anchorDistance` 决定读取优先级（总字节预算耗尽时先保近的）。 */
 interface FilePlan {
   path: string;
+  /** 文件名（`main-<日期>.log` / `agent-<日期>.ndjson`）——增量游标按它做键。 */
+  name: string;
   kind: 'main' | 'agent';
   dateKey: string;
   anchorDistanceMs: number;
@@ -147,8 +170,13 @@ export async function collectLogs(
   const anchors = request.anchors.filter((a) => Number.isFinite(a));
   // 手动上报以「现在」为锚点:裁剪时保留最近的记录。
   const trimAnchors = anchors.length > 0 ? anchors : [nowMs];
-  const lookbackDays = resolveLookbackDays(nowMs, anchors);
+  const lookbackDays = request.lookbackDays ?? resolveLookbackDays(nowMs, anchors);
   const dateKeys = windowDateKeys(nowMs, lookbackDays);
+  const startOffsets = request.startOffsets ?? {};
+  const recordCap = request.recordCap ?? MAX_RECORDS;
+  // 增量路径要交回的「读到哪儿了」。只在**真读了**或**确知无需再读**的文件上置位；
+  // 没轮到的（总字节预算耗尽）保持缺省，游标原地不动，下次启动接着读。
+  const endOffsets: Record<string, number> = {};
 
   const existing = new Set(await safeListDir(deps));
   const plans: FilePlan[] = [];
@@ -158,6 +186,7 @@ export async function collectLogs(
     if (existing.has(mainName)) {
       plans.push({
         path: deps.joinPath(deps.logDir, mainName),
+        name: mainName,
         kind: 'main',
         dateKey,
         anchorDistanceMs: distance,
@@ -169,6 +198,7 @@ export async function collectLogs(
       if (existing.has(agentName)) {
         plans.push({
           path: deps.joinPath(deps.logDir, agentName),
+          name: agentName,
           kind: 'agent',
           dateKey,
           anchorDistanceMs: distance,
@@ -210,7 +240,7 @@ export async function collectLogs(
     prev.allCount += count;
     fileReadMeta.set(key, prev);
   };
-  let budget = MAX_BYTES_TOTAL;
+  let budget = request.maxBytesTotal ?? MAX_BYTES_TOTAL;
   let sinceLastYield = 0;
 
   for (const plan of plans) {
@@ -221,10 +251,16 @@ export async function collectLogs(
       const size = await file.size();
       if (size <= 0) continue;
 
+      // 增量：已经传到这个位置就没什么新内容了，连读都不必读。
+      const cursor = startOffsets[plan.name] ?? 0;
+      if (cursor >= size) continue;
+
       // 未转义的存量 main 文件整份跳过(判据见 startsWithFormatSentinel)。放在读窗口之前:
       // 既省掉一次大块读,也让「跳过」这件事只有一处判定。
       if (plan.kind === 'main' && !(await startsWithFormatSentinel(file))) {
         stats.filesSkippedLegacyFormat += 1;
+        // 整份跳过 = 它没有任何可上报的内容。推进到 EOF，否则增量路径每次都白扫一遍。
+        endOffsets[plan.name] = size;
         continue;
       }
 
@@ -252,6 +288,15 @@ export async function collectLogs(
         fromFileStart = false;
       }
 
+      // 增量的起点只能往后推：游标已经传到的位置比读窗口起点更晚时，以游标为准。
+      // 反过来说，游标不会让窗口起点**更早**——已经传过的内容不再重读。
+      if (cursor > startOffset) {
+        startOffset = cursor;
+        // 游标**永远落在行首**（见下面 endOffsets 的推进方式），所以从它起读时第一行是完整
+        // 记录，不能按「中间切进来的半行」丢掉——那会每传一次丢一行。
+        fromFileStart = true;
+      }
+
       const buf = await file.read(startOffset, perFileBudget);
       if (buf.length === 0) continue;
       stats.filesRead += 1;
@@ -259,10 +304,28 @@ export async function collectLogs(
       budget -= buf.length;
       const text = buf.toString('utf8');
 
+      const readEnd = startOffset + buf.length;
       const wholeRead = startOffset === 0 && size <= perFileBudget;
       // 窗口是否读到了文件末尾。没到 EOF 时末行可能是被预算截断的半行,读侧据此不把它误判成
       // 格式污染(2026-08-04 review P1)。
-      const windowEndsAtEof = startOffset + buf.length >= size;
+      const windowEndsAtEof = readEnd >= size;
+
+      // 游标推进到**最后一个完整行的行首之后**：没读到 EOF 时退回最后一个换行符，
+      // 那半行留给下次读。这样游标把「不丢」与「不重」同时钉住——半行不会被当成记录发出去，
+      // 完整行也不会因为游标跨过它而消失。
+      let advanceTo = readEnd;
+      if (!windowEndsAtEof) {
+        const lastNewline = text.lastIndexOf('\n');
+        if (lastNewline < 0) {
+          // 整个窗口连一个换行都没有：单行比预算还长（异常但可能）。不推进游标，
+          // 否则这行会被永久跳过；下次用同样的窗口重试。
+          continue;
+        }
+        advanceTo = startOffset + Buffer.byteLength(text.slice(0, lastNewline + 1), 'utf8');
+      }
+      // **只在成功上报之后**才由调用方把这个偏移写进游标（见 uploadRunner），
+      // 所以这里记的是「本次确实发出去的范围」的终点。
+      endOffsets[plan.name] = advanceTo;
       if (plan.kind === 'main') {
         const parsed = parseMainLogText(text, {
           fromFileStart,
@@ -303,7 +366,7 @@ export async function collectLogs(
     }
   }
 
-  const trimmed = trimByAnchors(all, trimAnchors);
+  const trimmed = trimByAnchors(all, trimAnchors, recordCap);
   stats.droppedByCap = all.length - trimmed.length;
   stats.kept = trimmed.length;
 
@@ -319,7 +382,7 @@ export async function collectLogs(
     hasAgent: (dk) => request.reason !== 'manual' && existing.has(`agent-${dk}.ndjson`),
   });
 
-  return { records: trimmed.map(toUploadRecord), stats, coveredAnchors };
+  return { records: trimmed.map(toUploadRecord), stats, coveredAnchors, endOffsets };
 }
 
 /** 某个文件（按 天+流类型）裁剪后留下的覆盖信息。 */
@@ -455,16 +518,17 @@ function toUploadRecord(record: ParsedRecord): UploadRecord {
 export function trimByAnchors(
   records: readonly ParsedRecord[],
   anchors: readonly number[],
+  recordCap: number = MAX_RECORDS,
 ): ParsedRecord[] {
   const sorted = [...records].sort((a, b) => a.tsMs - b.tsMs);
-  if (sorted.length <= MAX_RECORDS) return sorted;
+  if (sorted.length <= recordCap) return sorted;
   const scored = sorted.map((record, index) => ({
     index,
     record,
     distance: minAnchorDistance(record.tsMs, anchors),
   }));
   scored.sort((a, b) => (a.distance !== b.distance ? a.distance - b.distance : a.index - b.index));
-  const keep = scored.slice(0, MAX_RECORDS);
+  const keep = scored.slice(0, recordCap);
   keep.sort((a, b) => a.index - b.index); // 还原时间顺序
   return keep.map((entry) => entry.record);
 }

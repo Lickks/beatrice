@@ -4,8 +4,11 @@
  * 标记收尾是本功能里最容易静默丢数据的地方，所以每种 outcome 都单独钉住「标记被清除还是被
  * 还原」：
  *  - 成功且非空 ⇒ 清除
- *  - 采到 0 条 / 上传失败 / 授权读不出来 / 节流 ⇒ 还原（下次启动重试）
- *  - 明确拒绝（未同意 / 开关关闭 / 未配置）⇒ 清空全部
+ *  - 采到 0 条 / 上传失败 / 节流 ⇒ 还原（下次启动重试）
+ *  - 未登录 ⇒ 还原 + 清空不得发生
+ *
+ * 例行自动上报（`auto-daily`）另有一套语义，单独一组用例：游标只在成功/空结果时推进、
+ * 「今天传过了」直接跳过、编号由调用方给定而不是现场随机。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,6 +18,7 @@ import type { CollectResult, LogUploadTarget, UploadRecord } from '../types';
 import {
   resetThrottleForTests,
   runUpload,
+  type AutoCursorPort,
   type UploadRunnerDeps,
 } from '../uploadRunner';
 
@@ -31,10 +35,15 @@ function record(msg = 'infra line'): UploadRecord {
 }
 
 /** 默认覆盖标准 claim 的锚点，成功路径照旧 resolve；测「未覆盖」时显式传别的集合。 */
-function collected(records: UploadRecord[], coveredAnchors = [1_775_000_000_000]): CollectResult {
+function collected(
+  records: UploadRecord[],
+  coveredAnchors = [1_775_000_000_000],
+  endOffsets: Record<string, number> = {},
+): CollectResult {
   return {
     records,
     coveredAnchors,
+    endOffsets,
     stats: {
       filesRead: 1,
       bytesRead: 100,
@@ -72,6 +81,11 @@ interface Harness {
     releaseClaimed: ReturnType<typeof vi.fn>;
     clearAll: ReturnType<typeof vi.fn>;
   };
+  cursor: AutoCursorPort & {
+    offsets: ReturnType<typeof vi.fn>;
+    lastUploadDate: ReturnType<typeof vi.fn>;
+    markUploaded: ReturnType<typeof vi.fn>;
+  };
   send: ReturnType<typeof vi.fn>;
   collect: ReturnType<typeof vi.fn>;
   nowRef: { value: number };
@@ -86,12 +100,13 @@ function harness(overrides: Partial<UploadRunnerDeps> = {}): Harness {
   const collect = vi.fn(async () => collected([record()]));
   const send = vi.fn(async () => ({ ok: true as const, batches: 1, records: 1 }));
   const nowRef = { value: 1_775_000_000_000 };
+  const cursor = {
+    offsets: vi.fn(() => ({ 'main-2026-08-04.log': 100 })),
+    lastUploadDate: vi.fn(() => '2026-08-03'),
+    markUploaded: vi.fn(),
+  };
   const deps: UploadRunnerDeps = {
-    gate: {
-      isTargetConfigured: () => true,
-      refreshFromDisk: () => undefined,
-      readCrashAutoUploadEnabled: () => true,
-    },
+    gate: { isTargetConfigured: () => true },
     resolveTarget: () => TARGET,
     collect,
     send,
@@ -115,7 +130,7 @@ function harness(overrides: Partial<UploadRunnerDeps> = {}): Harness {
     log: { info: () => undefined, warn: () => undefined },
     ...overrides,
   };
-  return { deps, markers, send, collect, nowRef };
+  return { deps, markers, cursor, send, collect, nowRef };
 }
 
 beforeEach(() => {
@@ -192,33 +207,9 @@ describe('成功路径', () => {
 });
 
 describe('不该上传时：零请求 + 标记处置', () => {
-  it('崩溃开关关闭 ⇒ 零请求 + 清空标记（不得在下次启动补传）', async () => {
-    const { deps, markers, send } = harness({
-      gate: {
-        isTargetConfigured: () => true,
-        refreshFromDisk: () => undefined,
-        readCrashAutoUploadEnabled: () => false,
-      },
-    });
-
-    const outcome = await runUpload(deps, {
-      reason: 'crash-backfill',
-      anchors: [1],
-      claimed: [claim('t1')],
-    });
-
-    expect(outcome).toEqual({ kind: 'skipped-crash-auto-off' });
-    expect(send).not.toHaveBeenCalled();
-    expect(markers.clearAll).toHaveBeenCalledTimes(1);
-  });
-
   it('未登录 ⇒ 零请求', async () => {
     const { deps, send, collect } = harness({
-      gate: {
-        isTargetConfigured: () => false,
-        refreshFromDisk: () => undefined,
-        readCrashAutoUploadEnabled: () => true,
-      },
+      gate: { isTargetConfigured: () => false },
     });
 
     const outcome = await runUpload(deps, { reason: 'manual', anchors: [], claimed: [] });
@@ -235,11 +226,7 @@ describe('不该上传时：零请求 + 标记处置', () => {
    */
   it('⚠️ 未登录 + 崩溃补传：保留标记，不清空（登录回来还要补传）', async () => {
     const { deps, markers } = harness({
-      gate: {
-        isTargetConfigured: () => false,
-        refreshFromDisk: () => undefined,
-        readCrashAutoUploadEnabled: () => true,
-      },
+      gate: { isTargetConfigured: () => false },
     });
 
     const outcome = await runUpload(deps, {
@@ -252,29 +239,6 @@ describe('不该上传时：零请求 + 标记处置', () => {
     expect(markers.clearAll).not.toHaveBeenCalled();
     expect(markers.resolveClaimed).not.toHaveBeenCalled();
     expect(markers.releaseClaimed).toHaveBeenCalledTimes(2); // 两条都还原保留
-  });
-
-  it('开关读不出来 ⇒ unknown：不上传但**还原**标记（不能用一次读取失败丢掉崩溃现场）', async () => {
-    const { deps, markers, send } = harness({
-      gate: {
-        isTargetConfigured: () => true,
-        refreshFromDisk: () => undefined,
-        readCrashAutoUploadEnabled: () => {
-          throw new Error('not ready');
-        },
-      },
-    });
-
-    const outcome = await runUpload(deps, {
-      reason: 'crash-backfill',
-      anchors: [1],
-      claimed: [claim('t1')],
-    });
-
-    expect(outcome).toEqual({ kind: 'skipped-consent-unknown' });
-    expect(send).not.toHaveBeenCalled();
-    expect(markers.releaseClaimed).toHaveBeenCalledTimes(1);
-    expect(markers.clearAll).not.toHaveBeenCalled();
   });
 });
 
@@ -366,5 +330,118 @@ describe('节流（崩溃-重启-崩溃循环）', () => {
     const manual = await runUpload(deps, { reason: 'manual', anchors: [], claimed: [] });
 
     expect(manual.kind).toBe('uploaded');
+  });
+});
+
+describe('例行自动上报（auto-daily）', () => {
+  /** 造一套带游标的例行 deps。 */
+  function dailyHarness(overrides: Partial<UploadRunnerDeps> = {}): Harness {
+    const h = harness(overrides);
+    h.deps.autoCursor = overrides.autoCursor ?? h.cursor;
+    h.deps.autoLimits = {
+      lookbackDays: 7,
+      recordCap: Number.POSITIVE_INFINITY,
+      maxBytesTotal: 8 * 1024 * 1024,
+    };
+    h.deps.todayKey = () => '2026-08-04';
+    return h;
+  }
+
+  it('今天还没传过 ⇒ 上传，并把结束偏移与日期写进游标', async () => {
+    const h = dailyHarness({
+      collect: vi.fn(async () => collected([record()], [], { 'main-2026-08-04.log': 2048 })),
+    });
+
+    const outcome = await runUpload(h.deps, {
+      reason: 'auto-daily',
+      anchors: [],
+      claimed: [],
+      uploadCode: 'AUTO-DAIL',
+    });
+
+    expect(outcome).toEqual({ kind: 'uploaded', uploadCode: 'AUTO-DAIL', recordCount: 1 });
+    // 传的是调用方给的确定性编号，不是现场随机（否则同一天重试会落进不同文件）。
+    expect(h.send.mock.calls[0][1].uploadCode).toBe('AUTO-DAIL');
+    expect(h.cursor.markUploaded).toHaveBeenCalledWith({ 'main-2026-08-04.log': 2048 }, '2026-08-04');
+  });
+
+  it('采到 0 条也推进游标（否则一天里每跳都白扫一遍同样的文件）', async () => {
+    const h = dailyHarness({
+      collect: vi.fn(async () => collected([], [], { 'main-2026-08-04.log': 512 })),
+    });
+
+    const outcome = await runUpload(h.deps, {
+      reason: 'auto-daily',
+      anchors: [],
+      claimed: [],
+      uploadCode: 'AUTO-DAIL',
+    });
+
+    expect(outcome).toEqual({ kind: 'empty' });
+    expect(h.cursor.markUploaded).toHaveBeenCalledWith({ 'main-2026-08-04.log': 512 }, '2026-08-04');
+  });
+
+  it('⚠️ 今天已经传过 ⇒ 直接跳过，零请求', async () => {
+    const h = dailyHarness();
+    h.cursor.lastUploadDate.mockReturnValue('2026-08-04'); // = todayKey
+
+    const outcome = await runUpload(h.deps, {
+      reason: 'auto-daily',
+      anchors: [],
+      claimed: [],
+      uploadCode: 'AUTO-DAIL',
+    });
+
+    expect(outcome).toEqual({ kind: 'skipped-throttled' });
+    expect(h.collect).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it('⚠️ 上传失败 ⇒ 游标不动（没上去的那段必须留在下次窗口里）', async () => {
+    const h = dailyHarness({
+      send: vi.fn(async () => ({ ok: false as const, batches: 0, sentRecords: 0, status: 0 })),
+    });
+
+    const outcome = await runUpload(h.deps, {
+      reason: 'auto-daily',
+      anchors: [],
+      claimed: [],
+      uploadCode: 'AUTO-DAIL',
+    });
+
+    expect(outcome).toEqual({ kind: 'failed', status: 0 });
+    expect(h.cursor.markUploaded).not.toHaveBeenCalled();
+  });
+
+  it('例行路径不受崩溃节流约束（「今天传过了吗」已经把它限住了）', async () => {
+    const h = dailyHarness();
+    // 先跑一次崩溃路径把节流窗口关上。
+    await runUpload(h.deps, { reason: 'crash-backfill', anchors: [1], claimed: [] });
+
+    const outcome = await runUpload(h.deps, {
+      reason: 'auto-daily',
+      anchors: [],
+      claimed: [],
+      uploadCode: 'AUTO-DAIL',
+    });
+
+    expect(outcome.kind).toBe('uploaded');
+  });
+
+  it('增量起点与体量上限来自 autoLimits/游标，且不按条数裁剪', async () => {
+    const h = dailyHarness();
+
+    await runUpload(h.deps, {
+      reason: 'auto-daily',
+      anchors: [],
+      claimed: [],
+      uploadCode: 'AUTO-DAIL',
+    });
+
+    const request = h.collect.mock.calls[0][0];
+    expect(request.startOffsets).toEqual({ 'main-2026-08-04.log': 100 });
+    expect(request.lookbackDays).toBe(7);
+    expect(request.recordCap).toBe(Number.POSITIVE_INFINITY);
+    expect(request.maxBytesTotal).toBe(8 * 1024 * 1024);
   });
 });

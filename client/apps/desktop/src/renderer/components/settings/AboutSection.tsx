@@ -185,8 +185,6 @@ export function AboutSection() {
         <Divider />
         <OpenLogsRow />
         <Divider />
-        <CrashAutoUploadToggleRow />
-        <Divider />
         <UploadLogsRow />
         {showUpstreamCindyRows && (
           <>
@@ -568,83 +566,6 @@ function OpenLogsRow() {
         <FolderOpen size={13} />
         {t('settings.about.openLogsDir')}
       </button>
-    </div>
-  );
-}
-
-/**
- * 「崩溃时自动上传日志」开关。**默认关闭**。
- *
- * 语义是 opt-in:必须已登录一台 Server**且**用户显式打开,崩溃现场才会被自动送达。
- * 关掉开关会立刻清掉已有的待补传标记(main 侧做),不会在下次启动偷偷补传。
- *
- * 「恢复默认」删掉这条 override 重新跟随版本默认值;因为默认值就是关闭,用户「打开又关掉」
- * 会留痕(main 侧 preserveDefaults),这也是合规问询时能自证的依据。
- */
-function CrashAutoUploadToggleRow() {
-  const { t } = useTranslation();
-  const { state, setCrashAutoUpload, resetCrashAutoUpload } = useLogUploadSettings();
-  const [saving, setSaving] = useState(false);
-
-  const handleToggle = async (next: boolean) => {
-    setSaving(true);
-    try {
-      await setCrashAutoUpload(next);
-      toast.success(
-        next
-          ? t('settings.about.logUpload.crashAutoEnabledToast')
-          : t('settings.about.logUpload.crashAutoDisabledToast'),
-      );
-    } catch {
-      // 不透传 err.message:main 侧的 IPC 错误串是英文技术串,直接 toast 会让非中文用户
-      // 看到不可读的内部信息。
-      toast.error(t('settings.about.logUpload.saveFailed'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleReset = async () => {
-    setSaving(true);
-    try {
-      await resetCrashAutoUpload();
-      toast.success(t('settings.defaults.restored'));
-    } catch {
-      toast.error(t('settings.defaults.restoreFailed'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // 未登录时开关不可用 —— 没有可传的服务器,打开它也不会有任何效果,
-  // 让它可拨只会造成「我开了却没传」的误解。
-  const disabled = state.loading || saving || !state.targetConfigured;
-
-  return (
-    <div className="flex flex-col gap-1.5 px-[18px] py-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-13 text-[var(--settings-section-sublabel)]">
-            {t('settings.about.logUpload.crashAutoLabel')}
-          </span>
-          <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
-            {t('settings.about.logUpload.crashAutoDescription')}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <DefaultOverrideControls
-            isCustomized={state.crashAutoUploadCustomized}
-            disabled={state.loading || saving}
-            onReset={handleReset}
-          />
-          <Switch
-            checked={state.crashAutoUploadEnabled}
-            disabled={disabled}
-            onCheckedChange={handleToggle}
-            aria-label={t('settings.about.logUpload.crashAutoLabel')}
-          />
-        </div>
-      </div>
     </div>
   );
 }

@@ -371,7 +371,7 @@ import { isIpcError } from '../shared/ipc-errors';
 import { readFileBytesForPreview } from './fileReadBytes.js';
 import { initHeartbeatService } from './heartbeatService';
 import { initAnalyticsSettingsService, noteAuthColdStartState } from './analyticsSettingsService';
-import { initLogUploadService, scheduleStartupBackfill } from './log-upload';
+import { initLogUploadService, scheduleDailyUpload, scheduleStartupBackfill } from './log-upload';
 import { WindowManualDragController } from './windowManualDrag';
 import {
   initDeviceLinkService,
@@ -3034,8 +3034,11 @@ const createWindow = () => {
     }, 1_500);
     resourceUsagePrewarmTimer.unref?.();
     // 日志上报的启动补传:采集 + 脱敏是同步的重活,必须让主窗口先出来(内部再延迟 15s,
-    // 避开首帧的 IO 争用)。没有待补传标记时是零成本 no-op。
+    // 避开首帧的 IO 争用)。没有待补传标记时是零成本 no-op；补传之后接着试一次当天例行
+    // 上报（短会话等不到定时器第一跳）。
     scheduleStartupBackfill();
+    // 例行上报的周期检查:覆盖「应用跨零点还开着」的情况。启动那一跳已在上面。
+    scheduleDailyUpload();
     // `open` may successfully start the updated process while macOS refuses
     // frontmost activation at the lock/login window. Presentation is not an
     // installation-health signal; retain a one-shot focus grant for unlock.

@@ -18,7 +18,7 @@ import {
   selectBackfillGrouping,
   shouldBackfillForReportKind,
 } from '../crashTriggers';
-import { generateUploadCode } from '../uploadCode';
+import { deriveDailyUploadCode, dailyUploadSeed, generateUploadCode } from '../uploadCode';
 
 describe('isFatalCrashReason', () => {
   it.each([
@@ -176,5 +176,38 @@ describe('generateUploadCode', () => {
     };
     const codes = new Set(Array.from({ length: 50 }, () => generateUploadCode(random)));
     expect(codes.size).toBeGreaterThan(40);
+  });
+});
+
+describe('deriveDailyUploadCode（例行上报的确定性编号）', () => {
+  /** 真摘要即可——这里测的是「同输入同输出」，不是摘要算法本身。 */
+  const digest = (input: string): Uint8Array => {
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i += 1) {
+      h ^= input.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return Uint8Array.from({ length: 8 }, (_v, i) => (h >>> (i * 4)) & 0xff);
+  };
+
+  it('同一个 (设备, 日期) 永远给出同一个编号', () => {
+    const seed = dailyUploadSeed('device-1', '2026-09-15');
+    expect(deriveDailyUploadCode(seed, digest)).toBe(deriveDailyUploadCode(seed, digest));
+  });
+
+  it('产出可报的 XXXX-XXXX 形态', () => {
+    const code = deriveDailyUploadCode(dailyUploadSeed('d', '2026-09-15'), digest);
+    expect(isFormattedUploadCode(code)).toBe(true);
+  });
+
+  it('换一天 / 换设备 ⇒ 编号不同（否则多天会挤进同一份文件）', () => {
+    const a = deriveDailyUploadCode(dailyUploadSeed('d', '2026-09-15'), digest);
+    const b = deriveDailyUploadCode(dailyUploadSeed('d', '2026-09-16'), digest);
+    const c = deriveDailyUploadCode(dailyUploadSeed('other', '2026-09-15'), digest);
+    expect(new Set([a, b, c]).size).toBe(3);
+  });
+
+  it('摘要太短 ⇒ 抛错，不产出一个残缺编号', () => {
+    expect(() => deriveDailyUploadCode('seed', () => new Uint8Array(2))).toThrow();
   });
 });

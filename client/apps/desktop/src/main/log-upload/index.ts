@@ -3,13 +3,18 @@
  *
  * 职责：
  *  - 把注入依赖（文件系统、时钟、fetch、授权读取、随机数）接到纯逻辑管道上；
- *  - 注册 `log-upload:*` IPC 与设置变更广播；
- *  - 接线三条自动路径：崩溃即时（`lifecycle.onFatalShutdown`）、启动补传、原生崩溃兜底
+ *  - 注册 `log-upload:*` IPC；
+ *  - 接线四条路径：**例行自动**（每天一次，本文件新增）、崩溃即时
+ *    （`lifecycle.onFatalShutdown`）、启动补传、原生崩溃兜底
  *    （`startup-diagnostics.getPreviousRunReports`）。
+ *
+ * 例行自动是主路径：登录着 Server 就每天传一次，不看任何开关（自建内网部署，日志回管理员
+ * 自己的服务器）。另外三条是它为之外补的时机。
  *
  * 时序约束（需求 §4.5）：
  *  - **不阻塞启动**：`scheduleStartupBackfill()` 由 bootstrap 在主窗口 `ready-to-show`
- *    之后延迟调用，采集本身是 async 流式读 + 定期让出事件循环。
+ *    之后延迟调用；例行上报也一样延迟（`scheduleDailyUpload()`），采集本身是 async
+ *    流式读 + 定期让出事件循环。
  *  - **不拖慢退出**：崩溃即时路径只同步写一个 <400B 的标记文件，随后 fire-and-forget 发起
  *    上传；它注册在 `onFatalShutdown`（不是 `onQuit`），因此不占 disposer 超时预算。
  */
@@ -35,7 +40,7 @@ import { createLogger, getLogDir } from '../logger';
 import { getPreviousRunReports } from '../startup-diagnostics';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
-import { collectLogs, type CollectDeps } from './collect';
+import { collectLogs, dateKeyLocal, type CollectDeps } from './collect';
 import {
   crashAtFromMarker,
   selectBackfillGrouping,
@@ -46,17 +51,15 @@ import { evaluateGate } from './consentGate';
 import { sendLogs } from './logSink';
 import { resolveLogUploadTarget } from './logUploadTarget';
 import {
-  clearCrashAutoUploadOverride,
-  isCrashAutoUploadCustomized,
-  isCrashAutoUploadEnabled,
-  isLogUploadSettingsReadable,
-  refreshLogUploadSettingsFromDisk,
-  setCrashAutoUploadEnabled,
-} from './logUploadSettingsStore';
+  AUTO_LOOKBACK_DAYS,
+  AUTO_MAX_BYTES_TOTAL,
+  DAILY_UPLOAD_CHECK_INTERVAL_MS,
+} from './limits';
 import type { RandomAccessFile } from './mainLogReader';
 import { PendingMarkerStore, type MarkerFs } from './pendingMarkers';
 import type { LogUploadMeta, LogUploadTarget } from './types';
-import { generateUploadCode } from './uploadCode';
+import { AutoUploadCursor, type CursorFs } from './uploadCursor';
+import { deriveDailyUploadCode, dailyUploadSeed, generateUploadCode } from './uploadCode';
 import { runUpload, type UploadOutcome } from './uploadRunner';
 
 const log = createLogger('log-upload');
@@ -66,9 +69,13 @@ const STARTUP_BACKFILL_DELAY_MS = 15_000;
 
 let ipcRegistered = false;
 let markerStore: PendingMarkerStore | null = null;
+let cursorStore: AutoUploadCursor | null = null;
 /** 手动上传的并发闸：同一时刻只允许一次（采集会读几 MB，重入没有意义）。 */
 let manualUploadInFlight = false;
+/** 例行上报的并发闸：与手动分开，两者互不阻塞，但各自的定时器不该重入。 */
+let dailyUploadInFlight = false;
 let startupBackfillTimer: ReturnType<typeof setTimeout> | null = null;
+let dailyUploadTimer: ReturnType<typeof setInterval> | null = null;
 let unsubscribeSession: (() => void) | null = null;
 
 // ── 依赖装配 ────────────────────────────────────────────────────────────────
@@ -87,6 +94,16 @@ const markerFs: MarkerFs = {
   statMtimeMs: (file) => fs.statSync(file).mtimeMs,
 };
 
+const cursorFs: CursorFs = {
+  readFile: (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : null),
+  // 原子写：先落临时文件再改名。半截 JSON 最多让下次多传一段（内容重复），不会丢东西。
+  writeFileAtomic: (file, data) => {
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, file);
+  },
+};
+
 function ensureMarkerStore(): PendingMarkerStore {
   if (!markerStore) {
     markerStore = new PendingMarkerStore({
@@ -103,6 +120,17 @@ function ensureMarkerStore(): PendingMarkerStore {
   return markerStore;
 }
 
+function ensureCursor(): AutoUploadCursor {
+  if (!cursorStore) {
+    cursorStore = new AutoUploadCursor({
+      filePath: path.join(app.getPath('userData'), 'log-upload-cursor.json'),
+      fs: cursorFs,
+      warn: (message, err) => log.warn(message, err),
+    });
+  }
+  return cursorStore;
+}
+
 /**
  * 当前上报目标 = 此刻登录的那台 Server（见 `logUploadTarget.ts`）。未登录返回 null。
  */
@@ -110,23 +138,9 @@ function currentTarget(): LogUploadTarget | null {
   return resolveLogUploadTarget();
 }
 
-/** 授权闸的依赖。只剩崩溃开关这一份 store 要现读盘。 */
+/** 闸的依赖。唯一的条件就是「登录着一台 Server」。 */
 const gateDeps: ConsentGateDeps = {
   isTargetConfigured: () => currentTarget() !== null,
-  refreshFromDisk: () => {
-    refreshLogUploadSettingsFromDisk();
-  },
-  // ⚠️ 读不出来必须**抛**,不能返回 false(2026-08-04 review P2)。
-  // store 基于 createOverrideSettingsFile,它读到坏 JSON 会吞掉异常并返回默认值 —— 于是
-  // 「文件损坏」和「用户明确关掉开关」在返回值上完全一样。闸把前者判成「明确拒绝」的后果是
-  // runUpload 走 denied 分支**清空待补传标记**:一次设置文件读取故障就永久丢掉一个崩溃现场。
-  // 抛出来才能让闸判 `unknown`(不传、也不清、留给下次启动)。
-  readCrashAutoUploadEnabled: () => {
-    if (!isLogUploadSettingsReadable()) {
-      throw new Error('log-upload settings record is present but unreadable');
-    }
-    return isCrashAutoUploadEnabled();
-  },
 };
 
 /** 打开一个只能随机读的文件句柄。不存在 / 不可读返回 null（跳过，不算失败）。 */
@@ -198,12 +212,18 @@ function buildMeta(args: {
   };
 }
 
-function runnerDeps() {
+function runnerDeps(withAutoCursor: boolean) {
   return {
     gate: gateDeps,
     resolveTarget: currentTarget,
-    collect: (request: { reason: LogUploadReason; anchors: number[] }) =>
-      collectLogs(collectDeps(), request),
+    collect: (request: {
+      reason: LogUploadReason;
+      anchors: number[];
+      startOffsets?: Record<string, number>;
+      lookbackDays?: number;
+      recordCap?: number;
+      maxBytesTotal?: number;
+    }) => collectLogs(collectDeps(), request),
     send: (target: LogUploadTarget, meta: LogUploadMeta, records: Parameters<typeof sendLogs>[3]) =>
       sendLogs(
         {
@@ -228,6 +248,19 @@ function runnerDeps() {
       info: (message: string, ...rest: unknown[]) => log.info(message, ...rest),
       warn: (message: string, ...rest: unknown[]) => log.warn(message, ...rest),
     },
+    ...(withAutoCursor
+      ? {
+          autoCursor: ensureCursor(),
+          autoLimits: {
+            lookbackDays: AUTO_LOOKBACK_DAYS,
+            // 不吃条数裁剪，体量交给字节预算：裁剪掉的那段会被游标跨过去、再也读不回来。
+            recordCap: Number.POSITIVE_INFINITY,
+            // 每天最多传这么多新日志（别占用户太多流量，见 limits 注释）。
+            maxBytesTotal: AUTO_MAX_BYTES_TOTAL,
+          },
+          todayKey: () => dateKeyLocal(Date.now()),
+        }
+      : {}),
   };
 }
 
@@ -237,8 +270,6 @@ export function logUploadSettingsPayload(): LogUploadSettingsPayload {
   const targetConfigured = currentTarget() !== null;
   return {
     targetConfigured,
-    crashAutoUploadEnabled: isCrashAutoUploadEnabled(),
-    crashAutoUploadCustomized: isCrashAutoUploadCustomized(),
     manualUploadAvailable: targetConfigured,
   };
 }
@@ -255,7 +286,7 @@ function broadcastSettingsChange(): void {
   }
 }
 
-// ── 三条自动路径 ────────────────────────────────────────────────────────────
+// ── 四条路径 ────────────────────────────────────────────────────────────────
 
 /**
  * 崩溃即时：`lifecycle` 判定为致命 shutdown 的那一刻。
@@ -266,22 +297,12 @@ function broadcastSettingsChange(): void {
  */
 function handleFatalShutdown(reason: string): void {
   try {
-    const target = currentTarget();
-    if (!target) return; // 功能整体关闭:不写标记、不发字节
-    // 授权判定要现读盘(用户可能刚在另一个实例里关掉)。denied 时连标记都不写。
-    const verdict = evaluateGate(gateDeps, 'crash-immediate');
-    if (verdict.kind === 'denied') {
-      // 明确拒绝 ⇒ 顺手清掉存量标记(授权已关闭,不得在下次启动补传)。
-      ensureMarkerStore().clearAll();
-      return;
-    }
+    if (evaluateGate(gateDeps).kind !== 'allowed') return; // 未登录:不写标记、不发字节
     const crashAtMs = Date.now();
-    // unknown(读不出授权)也要写标记:把最终判定留给下次启动的可靠读取。
     const marker = ensureMarkerStore().write('crash', crashAtMs);
-    if (verdict.kind !== 'allowed') return;
     log.warn(`fatal shutdown (${reason}) — attempting immediate log upload (best effort)`);
     // 不 await:退出链不等它,进程没了就没了。
-    void runUpload(runnerDeps(), {
+    void runUpload(runnerDeps(false), {
       reason: 'crash-immediate',
       anchors: [crashAtMs],
       claimed: [],
@@ -328,7 +349,7 @@ async function runStartupBackfill(): Promise<void> {
   // 归组令牌与崩溃时刻都取**最早那次崩溃**的同一个标记(claimAll 按 readdir 顺序返回,
   // claimed[0] 不一定是最早那次——token 与 crashAtMs 取自不同标记会归错组,见 selectBackfillGrouping)。
   const grouping = selectBackfillGrouping(claimed);
-  const outcome = await runUpload(runnerDeps(), {
+  const outcome = await runUpload(runnerDeps(false), {
     reason: 'crash-backfill',
     anchors,
     claimed,
@@ -338,7 +359,47 @@ async function runStartupBackfill(): Promise<void> {
   log.info(`startup log-upload backfill outcome=${outcome.kind}`);
 }
 
-/** 由 bootstrap 在主窗口 ready-to-show 之后调用。幂等。 */
+/**
+ * 例行自动上报：**只要登录着 Server 就每天传一次**，不看任何开关。
+ *
+ * 判据是游标里记的成功**日期**而不是「隔了多久」，所以跨零点后的第一跳就会传，一天最多
+ * 一次。编号由 (设备, 日期) 确定性推出，同一天重试多次都落进服务端同一份文件，不会摊成
+ * 一堆碎片。
+ *
+ * 流量：单次最多 `AUTO_MAX_BYTES_TOTAL`（8MB）新日志，配合一天一次即每天上限 8MB；只传
+ * 游标之后的新内容，不重传。机器关机 / 没登录都不会丢数据：游标不推进，下次从原地继续。
+ */
+async function runDailyUpload(): Promise<void> {
+  if (dailyUploadInFlight) return;
+  dailyUploadInFlight = true;
+  try {
+    const dateKey = dateKeyLocal(Date.now());
+    const code = deriveDailyUploadCode(
+      dailyUploadSeed(authManager.getDeviceId(), dateKey),
+      (input) => crypto.createHash('sha256').update(input).digest(),
+    );
+    const outcome = await runUpload(runnerDeps(true), {
+      reason: 'auto-daily',
+      anchors: [],
+      claimed: [],
+      uploadCode: code,
+    });
+    log.info(`daily log upload outcome=${outcome.kind} code=${code}`);
+  } catch (err) {
+    log.warn('daily log upload failed (non-fatal)', err);
+  } finally {
+    dailyUploadInFlight = false;
+  }
+}
+
+/**
+ * 启动后的两条定时：崩溃补传（主力）与当天的例行上报。由 bootstrap 在主窗口
+ * `ready-to-show` 之后调用。幂等。
+ *
+ * 例行那一跳**必须**在启动时试一次：定时器第一次触发要等满一个检查间隔，而用户很可能
+ * 开一次应用不到一小时就关掉——只靠定时器的话这种短会话永远不会上报。两条串行跑，
+ * 避免同时读同一批日志把启动 IO 翻倍。
+ */
 export function scheduleStartupBackfill(): void {
   if (startupBackfillTimer) return;
   startupBackfillTimer = setTimeout(() => {
@@ -349,12 +410,31 @@ export function scheduleStartupBackfill(): void {
     } catch (err) {
       log.warn('postmortem marker backfill failed (non-fatal)', err);
     }
-    void runStartupBackfill().catch((err) => {
-      log.warn('startup log-upload backfill failed (non-fatal)', err);
-    });
+    void runStartupBackfill()
+      .catch((err) => {
+        log.warn('startup log-upload backfill failed (non-fatal)', err);
+      })
+      .finally(() => {
+        // 「今天还没传过」才会真传；已传过就是一个空跳。
+        void runDailyUpload();
+      });
   }, STARTUP_BACKFILL_DELAY_MS);
   // 不阻止进程退出。
   startupBackfillTimer.unref?.();
+}
+
+/**
+ * 例行上报的周期检查。同样由 bootstrap 在主窗口起来之后调，幂等。
+ *
+ * 这一跳是为了**应用跨零点还在开着**的情况（启动那一跳已经处理过短会话）。它本身不发字节，
+ * 只在本地比对日期；真正上传一天最多一次，见 `runDailyUpload`。
+ */
+export function scheduleDailyUpload(): void {
+  if (dailyUploadTimer) return;
+  dailyUploadTimer = setInterval(() => {
+    void runDailyUpload();
+  }, DAILY_UPLOAD_CHECK_INTERVAL_MS);
+  dailyUploadTimer.unref?.();
 }
 
 // ── IPC ─────────────────────────────────────────────────────────────────────
@@ -364,8 +444,6 @@ function throwForOutcome(outcome: UploadOutcome): never {
   switch (outcome.kind) {
     case 'skipped-not-configured':
       return throwIpcError('LOG_UPLOAD_UNAVAILABLE', 'not signed in to a Beatrice Server');
-    case 'skipped-consent-unknown':
-      return throwIpcError('LOG_UPLOAD_FAILED', 'log upload settings are unreadable');
     case 'empty':
       return throwIpcError('LOG_UPLOAD_EMPTY', 'no uploadable log records were collected');
     case 'failed':
@@ -391,47 +469,12 @@ export function initLogUploadService(): void {
   // 崩溃即时路径。注册在 onFatalShutdown 而不是 onQuit:见 lifecycle.onFatalShutdown 注释。
   onFatalShutdown(handleFatalShutdown);
 
-  // 上报目标现在跟着登录走 —— 登录 / 登出 / 换服务器都会改变 targetConfigured。
+  // 上报目标跟着登录走 —— 登录 / 登出 / 换服务器都会改变 targetConfigured。
   // 不订阅的话,设置页只在打开那一刻取一次快照:用户登录后回到「关于」页,按钮还灰着。
   unsubscribeSession = onAwbSessionCredentialsChanged(() => broadcastSettingsChange());
 
   ipcMain.handle('log-upload:settings-get', (event) => {
     assertTrustedAppRendererEvent(event);
-    return logUploadSettingsPayload();
-  });
-
-  ipcMain.handle('log-upload:set-crash-auto', (event, rawEnabled: unknown) => {
-    assertTrustedAppRendererEvent(event);
-    // 非布尔一律当关闭处理(fail closed)。
-    const enabled = rawEnabled === true;
-    try {
-      setCrashAutoUploadEnabled(enabled);
-    } catch (err) {
-      log.error('write log-upload setting failed', err);
-      return throwIpcError('INTERNAL', 'failed to persist log upload settings');
-    }
-    // 关掉开关 ⇒ 立刻清掉待补传标记(需求 §4.3 末条:不得在下次启动补传)。
-    if (!enabled) {
-      const removed = ensureMarkerStore().clearAll();
-      if (removed > 0) {
-        log.info(`crash auto-upload disabled — cleared ${removed} pending marker(s)`);
-      }
-    }
-    broadcastSettingsChange();
-    return logUploadSettingsPayload();
-  });
-
-  ipcMain.handle('log-upload:reset-crash-auto', (event) => {
-    assertTrustedAppRendererEvent(event);
-    try {
-      clearCrashAutoUploadOverride();
-    } catch (err) {
-      log.error('clear log-upload override failed', err);
-      return throwIpcError('INTERNAL', 'failed to reset log upload settings');
-    }
-    // 恢复默认 = 回到默认关闭,同样要清标记(此刻自动上传已不再被授权)。
-    if (!isCrashAutoUploadEnabled()) ensureMarkerStore().clearAll();
-    broadcastSettingsChange();
     return logUploadSettingsPayload();
   });
 
@@ -442,7 +485,7 @@ export function initLogUploadService(): void {
     }
     manualUploadInFlight = true;
     try {
-      const outcome = await runUpload(runnerDeps(), {
+      const outcome = await runUpload(runnerDeps(false), {
         reason: 'manual',
         anchors: [],
         claimed: [],
@@ -462,6 +505,10 @@ export function initLogUploadService(): void {
       clearTimeout(startupBackfillTimer);
       startupBackfillTimer = null;
     }
+    if (dailyUploadTimer) {
+      clearInterval(dailyUploadTimer);
+      dailyUploadTimer = null;
+    }
   });
 }
 
@@ -469,16 +516,26 @@ export const __testing = {
   handleFatalShutdown,
   backfillMarkersFromPostmortem,
   runStartupBackfill,
+  runDailyUpload,
   isFatalShutdownReason,
+  setCursorForTests(cursor: AutoUploadCursor | null): void {
+    cursorStore = cursor;
+  },
   resetForTests(): void {
     ipcRegistered = false;
     markerStore = null;
+    cursorStore = null;
     manualUploadInFlight = false;
+    dailyUploadInFlight = false;
     unsubscribeSession?.();
     unsubscribeSession = null;
     if (startupBackfillTimer) {
       clearTimeout(startupBackfillTimer);
       startupBackfillTimer = null;
+    }
+    if (dailyUploadTimer) {
+      clearInterval(dailyUploadTimer);
+      dailyUploadTimer = null;
     }
   },
 };

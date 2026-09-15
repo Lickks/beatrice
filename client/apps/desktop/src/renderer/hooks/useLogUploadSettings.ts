@@ -3,9 +3,6 @@ import { useCallback, useEffect, useState } from 'react';
 export interface LogUploadSettingsState {
   /** 当前是否登录着一台 Server(= 日志有地方可传)。false = 功能整体关闭。 */
   targetConfigured: boolean;
-  crashAutoUploadEnabled: boolean;
-  /** 用户是否显式设置过开关;false = 跟随当前版本默认值(默认关闭)。 */
-  crashAutoUploadCustomized: boolean;
   /** 手动上传是否可用 = 已登录。 */
   manualUploadAvailable: boolean;
   loading: boolean;
@@ -13,8 +10,6 @@ export interface LogUploadSettingsState {
 
 const INITIAL: LogUploadSettingsState = {
   targetConfigured: false,
-  crashAutoUploadEnabled: false,
-  crashAutoUploadCustomized: false,
   manualUploadAvailable: false,
   loading: true,
 };
@@ -22,8 +17,6 @@ const INITIAL: LogUploadSettingsState = {
 function normalize(payload: LogUploadSettingsPayload): LogUploadSettingsState {
   return {
     targetConfigured: payload.targetConfigured === true,
-    crashAutoUploadEnabled: payload.crashAutoUploadEnabled === true,
-    crashAutoUploadCustomized: payload.crashAutoUploadCustomized === true,
     manualUploadAvailable: payload.manualUploadAvailable === true,
     loading: false,
   };
@@ -32,20 +25,17 @@ function normalize(payload: LogUploadSettingsPayload): LogUploadSettingsState {
 /**
  * 客户端日志上报设置的 renderer 视图态。
  *
- * 真相在 main(`<userData>/log-upload-settings.json` + 当前 AWB 登录态);
- * 这里只读快照 + 订阅广播,保证多窗口同时开着设置页时不会各说各话。
- * 初始态一律 fail closed(全 false):IPC 还没回来时不该显示成「可用 / 已开启」。
+ * 真相在 main(当前 AWB 登录态);这里只读快照 + 订阅广播,保证多窗口同时开着设置页时
+ * 不会各说各话。初始态一律 fail closed(全 false):IPC 还没回来时不该显示成「可用」。
+ *
+ * 例行上报（每天一次）没有开关，所以这里没有 set / reset —— 只剩「查状态」。
  */
-export function useLogUploadSettings(): {
-  state: LogUploadSettingsState;
-  setCrashAutoUpload: (enabled: boolean) => Promise<void>;
-  resetCrashAutoUpload: () => Promise<void>;
-} {
+export function useLogUploadSettings(): { state: LogUploadSettingsState } {
   const [state, setState] = useState<LogUploadSettingsState>(INITIAL);
 
   useEffect(() => {
     let cancelled = false;
-    // IPC 往返期间用户可能已经拨了开关,而广播先一步到达。那条广播比初始快照新,
+    // IPC 往返期间登录态可能已经变了，而广播先一步到达。那条广播比初始快照新，
     // 不能被这里的旧结果覆盖(同 useAnalyticsSettings 的处理)。
     let sawBroadcast = false;
     void window.electronAPI
@@ -70,15 +60,5 @@ export function useLogUploadSettings(): {
     };
   }, []);
 
-  const setCrashAutoUpload = useCallback(async (enabled: boolean) => {
-    const payload = await window.electronAPI.setLogUploadCrashAuto(enabled);
-    setState(normalize(payload));
-  }, []);
-
-  const resetCrashAutoUpload = useCallback(async () => {
-    const payload = await window.electronAPI.resetLogUploadCrashAuto();
-    setState(normalize(payload));
-  }, []);
-
-  return { state, setCrashAutoUpload, resetCrashAutoUpload };
+  return { state };
 }

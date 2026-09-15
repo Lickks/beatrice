@@ -1,16 +1,20 @@
 /**
  * 客户端日志上报的跨进程契约（main / preload / renderer 共用）。
  *
- * 真相全部在 main：授权闸、上报目标是否配置、开关的 override 状态都由 main 判定，
- * renderer 只消费结论（`available` / `crashAutoUploadEnabled` / `...Customized`），
- * 不自行推导「已同意 && 已配置」。
+ * 真相全部在 main：上报目标是否配置由 main 判定，renderer 只消费结论
+ * （`targetConfigured` / `manualUploadAvailable`），不自行推导。
  *
  * 需求与设计见 `docs/client-log-upload-requirements.md`、
  * `docs/client-log-upload-implementation-plan.md`。
  */
 
-/** 一次上报的触发原因。后台按它区分手动报障与崩溃现场。 */
-export type LogUploadReason = 'manual' | 'crash-immediate' | 'crash-backfill';
+/**
+ * 一次上报的触发原因。后台按它区分「例行自动」「用户报障」「崩溃现场」。
+ *
+ * `auto-daily` 是**例行路径**：只要登录着一台 Server，就每天自动传一次，不看任何开关
+ * （自建内网部署，日志回管理员自己的服务器）。另外三条是它为之外补的时机。
+ */
+export type LogUploadReason = 'auto-daily' | 'manual' | 'crash-immediate' | 'crash-backfill';
 
 export interface LogUploadSettingsPayload {
   /**
@@ -18,13 +22,9 @@ export interface LogUploadSettingsPayload {
    * 入口不可用，且任何路径都不会产生一个字节。
    */
   targetConfigured: boolean;
-  /** 「崩溃时自动上传日志」开关。默认关闭。 */
-  crashAutoUploadEnabled: boolean;
-  /** 用户是否显式设置过该开关（盘上有 override）。false = 跟随当前版本默认值。 */
-  crashAutoUploadCustomized: boolean;
   /**
    * 手动上传当前是否可用 = `targetConfigured`（已登录）。
-   * 刻意**不看**「使用统计」开关——那是行为埋点的偏好，与排障上传不是一件事。
+   * 自动上报是常开的，没有对应的开关状态可报。
    */
   manualUploadAvailable: boolean;
 }

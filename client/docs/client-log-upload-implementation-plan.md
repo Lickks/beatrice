@@ -1,7 +1,7 @@
 # 客户端日志上报（Desktop）实现方案
 
-> 状态：**已落地**（P0 + P1 已实现；cn / global 上报目标已配置，dev 待配）
-> 　最后更新：2026-08-04　范围：`apps/desktop`
+> 状态：**已落地**（P0 + P1 + 例行自动上报已实现）
+> 　最后更新：2026-09-15　范围：`apps/desktop`
 >
 > 配套需求文档：[`client-log-upload-requirements.md`](client-log-upload-requirements.md)。
 > 落地后的**开发规则**（改动前必读的三条不变量）已固定在
@@ -10,6 +10,11 @@
 > 本身的取舍不在这里重复论证。
 >
 > **实现与本文的差异**（落地过程中发现的必要修正，已同步到代码与规则文档）：
+> - 例行自动上报已落地（`auto-daily`）：登录着 Server 就每天传一次，不看任何开关（内网
+>   自建部署，日志回管理员自己的服务器）。增量靠 `uploadCursor.ts` 的字节级游标（只传新
+>   内容），一天一次靠游标里记的成功**日期**判定；编号由 (设备, 日期) 确定性推出，同日
+>   重试并入服务端同一份文件。「崩溃时自动上传」开关随之删除（持久层、IPC、设置页 UI 与
+>   文案一并移除），`evaluateGate` 从三态收敛成两态。下文提到该开关的段落属历史描述。
 > - `LOG_RETENTION_DAYS` 移到 `shared/logRetention.ts`，而不是从 `logger.ts` 导出——采集
 >   管道刻意不 import logger（logger 依赖 electron，管道要能在纯 Node 单测里直跑）。
 > - 新增 `MAX_BYTES_TOTAL`（全部文件合计 24 MiB）。只有 per-file 闸时，30 天窗口的最坏总量
@@ -60,17 +65,17 @@ apps/desktop/src/shared/
 
 apps/desktop/src/main/log-upload/
   index.ts                      # 唯一的 electron 接线层：IPC 注册、启动补传调度、崩溃钩子接线
-  logUploadTarget.ts            # 按区域烘焙的上报目标（穷举 Record<CindyRegion, …|null>）
-  logUploadSettingsStore.ts     # 「崩溃时自动上传」开关（override 语义）
-  consentGate.ts                # 授权闸：现读盘 + 三种 kind 的判定
+  logUploadTarget.ts            # 上报目标 = 当前登录的那台 Server（未登录 ⇒ null）
+  consentGate.ts                # 授权闸：已登录 / 未登录 两态判定
   sourceAllowlist.ts            # 第二层：来源白名单（逐条带理由）+ 子来源排除
   redact.ts                     # 第三层：正则红线
   mainLogReader.ts              # main-*.log → 结构化记录（记录边界识别 + 定位读取）
   agentLogReader.ts             # agent-*.ndjson → 仅 proxy 记录
   collect.ts                    # 采集编排：源白名单 → 窗口 → 锚点裁剪 → 四层管道
   pendingMarkers.ts             # 待补传标记：代次 token + 原子认领 / 原子清除
-  logSink.ts                    # 免签写入客户端（批次切分、超时、结果语义）
-  uploadRunner.ts               # 一次上报的完整编排（闸 → 采集 → 发送 → 标记收尾）
+  uploadCursor.ts               # 例行上报的字节级增量游标 + 「今天传过了」日期
+  logSink.ts                    # 批次切分、超时、结果语义
+  uploadRunner.ts               # 一次上报的完整编排（闸 → 采集 → 发送 → 标记 / 游标收尾）
   crashTriggers.ts              # 崩溃即时 / 启动尸检兜底的判定与标记写入
   __tests__/                    # 见 §7
 ```
