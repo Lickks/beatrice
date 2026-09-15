@@ -350,9 +350,9 @@ def day_file_map(
 
     - ``service``：收这一天的**进程日志**（``<归属>-<日期>.log`` 及其 ``.N``）。
     - ``operator_rows``：每个账号收它这一天的 **daemon** 日志。
-    - ``operator_ids``：客户端上报的归属过滤（``None`` = 不筛）。上报可能落在账号归属
-      之外的节点（用户在别的机器登录过），所以这一维按 **user_id** 单独给；不给就退回用
-      ``operator_rows`` 里的 id（账号范围）。
+    - ``operator_ids``：客户端上报按 **user_id** 筛（``None`` = 全收，空集 = 不收，集合 =
+      指定账号）。上报可能落在账号归属之外的节点（用户在别的机器登录过），所以这一维要能
+      独立表达，不能只看 ``operator_rows``。
 
     同一份原始文件只会出现在一个 ``rel`` 下，所以即便 scope 同时要服务与账号，也不会重复。
 
@@ -390,16 +390,28 @@ def day_file_map(
             directory = daemon_state_dir_for(source, operator_row, label)
             if not directory.is_dir():
                 continue
+            archives: list[Path] = []
+            current: list[Path] = []
             for path in sorted(directory.glob("*.log")):
                 if not path.is_file() or not _safe_name(path.name):
                     continue
                 dated = parse_daily_name(path.name)
-                if dated is None and date != today:
-                    # 当前文件只承载**今天**的内容；查过去某天只该给归档。（daemon 跨天
-                    # 重启前，当前文件里也可能还躺着昨天的行，但那是同一份文件，切不开。）
-                    continue
-                if dated is not None and dated != date:
-                    continue
+                if dated is None:
+                    current.append(path)
+                elif dated == date:
+                    archives.append(path)
+            # 当前文件只承载**今天**的内容；查过去某天只该给归档。（daemon 跨天重启前，
+            # 当前文件里也可能还躺着昨天的行，但那是同一份文件，按天切不开。）
+            if date == today:
+                # 现行名字是 ``<子系统>.log``；升级前进来的 ``<operator_id>.log`` 还没被
+                # 迁移合并时，只取一份（否则同一份内容会以同一个规范名出现两次，下载时
+                # 互相覆盖）。优先现行名，没有才退回那份遗留的。
+                chosen = next((p for p in current if p.name == f"{label}.log"), None)
+                if chosen is None and current:
+                    chosen = current[0]
+                if chosen is not None:
+                    archives = archives + [chosen]
+            for path in archives:
                 out[f"state/{path.parent.name}/{path.name}"] = {
                     "group": label,
                     "path": path,
@@ -408,8 +420,8 @@ def day_file_map(
                     "kind": "daemon",
                 }
 
-    if operator_ids is None:
-        operator_ids = frozenset(known) or None
+    # ``operator_ids``：``None`` = 客户端上报**全收**（「全部归属」），空集 = 不收（只看
+    # 服务日志），集合 = 按 user_id 筛到指定账号。
     for rel, path in _client_upload_files(source, date, operator_ids):
         code = rel.split("/")[1]
         # 归属优先用已知用户名；这是别的节点的账号时退回 id——文件仍要能下载。

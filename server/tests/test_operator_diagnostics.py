@@ -277,12 +277,68 @@ class FileListAndDownloadTests(unittest.TestCase):
         (day / "ZZ99-ZZ99" / "meta.json").write_text('{"operator": "op-2"}', encoding="utf-8")
 
         op = _FakeOperator("op-1", "alice", home_dir=str(self.data / "operators" / "alice" / "home"))
-        rows = diag.list_day_files(self.data, date="2026-09-14", operator_rows=[op])
+        rows = diag.list_day_files(
+            self.data, date="2026-09-14", operator_rows=[op], operator_ids=frozenset({"op-1"})
+        )
         # 只该看到 op-1 的那份；op-2 的不进来。名字是规范名，归属段是用户名。
         self.assertEqual([r["rel"] for r in rows], ["client/AB23-CD45/logs.jsonl"])
         self.assertEqual(rows[0]["name"], "alice-client-AB23-CD45-2026-09-14.jsonl")
         self.assertEqual(rows[0]["owner"], "alice")
         self.assertEqual(rows[0]["kind"], "client")
+
+    def test_no_filter_collects_every_upload(self) -> None:
+        """``operator_ids=None`` 是全收（「全部归属」用），不是「本节点账号」。"""
+        day = self.data / "client-logs" / "2026-09-14"
+        for code, op_id in (("AB23-CD45", "op-1"), ("ZZ99-ZZ99", "op-away")):
+            (day / code).mkdir(parents=True)
+            (day / code / "logs.jsonl").write_text("{}\n", encoding="utf-8")
+            (day / code / "meta.json").write_text('{"operator": "%s"}' % op_id, encoding="utf-8")
+        rows = diag.list_day_files(self.data, date="2026-09-14")
+        self.assertEqual(sorted(r["rel"] for r in rows), [
+            "client/AB23-CD45/logs.jsonl", "client/ZZ99-ZZ99/logs.jsonl",
+        ])
+
+    def test_empty_id_set_collects_no_upload(self) -> None:
+        """空集 = 不收上报（只看服务日志时用）。"""
+        day = self.data / "client-logs" / "2026-09-14"
+        (day / "AB23-CD45").mkdir(parents=True)
+        (day / "AB23-CD45" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
+        (day / "AB23-CD45" / "meta.json").write_text('{"operator": "op-1"}', encoding="utf-8")
+        self.assertEqual(
+            diag.list_day_files(self.data, date="2026-09-14", operator_ids=frozenset()), []
+        )
+
+    def test_legacy_current_file_does_not_duplicate_canonical_name(self) -> None:
+        """升级前进来的 ``<operator_id>.log`` 与现行 ``<子系统>.log`` 只能出现一次。
+
+        两者内容不同、规范名却相同（都补上同一个子系统段），同时列出会让下载互相覆盖。
+        优先现行名。
+        """
+        root = self.data / "operators" / "alice"
+        (root / "state" / "ccmgr").mkdir(parents=True)
+        (root / "state" / "ccmgr" / "ccmgr.log").write_text("canonical\n", encoding="utf-8")
+        (root / "state" / "ccmgr" / "op-1.log").write_text("legacy\n", encoding="utf-8")
+        op = _FakeOperator("op-1", "alice", home_dir=str(root / "home"))
+
+        rows = diag.list_day_files(self.data, date=_today(), operator_rows=[op])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["name"], "alice-ccmgr-%s.log" % _today())
+        got = diag.read_day_file_bytes(
+            self.data, date=_today(), rel=rows[0]["rel"], operator_rows=[op]
+        )
+        assert got is not None
+        self.assertIn(b"canonical", self._decoded(got))
+
+    def test_legacy_current_file_still_listed_before_migration(self) -> None:
+        """还没被迁移合并时（daemon 自升级后没重启过），遗留文件仍要能下到。"""
+        root = self.data / "operators" / "alice"
+        (root / "state" / "ccmgr").mkdir(parents=True)
+        (root / "state" / "ccmgr" / "op-1.log").write_text("legacy only\n", encoding="utf-8")
+        op = _FakeOperator("op-1", "alice", home_dir=str(root / "home"))
+
+        rows = diag.list_day_files(self.data, date=_today(), operator_rows=[op])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["name"], "alice-ccmgr-%s.log" % _today())
 
     def test_client_upload_on_another_node_still_downloadable(self) -> None:
         """上报落在账号归属之外的节点（用户换过机器）：仍要能被找到并下载。
