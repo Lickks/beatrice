@@ -42,6 +42,7 @@ import {
   type TurnPermissionPolicy,
   isAwbBackedSession,
 } from '../base-agent.js';
+import { resolveCodexSideChatFork } from './side-chat-fork.js';
 import type { AgentCredentialMode } from '../../interfaces/auth-adapter.js';
 import type { Logger } from '../../interfaces/logger.js';
 import type {
@@ -475,6 +476,23 @@ function localForkHostKey(): string {
 
 function isLocalForkHostKey(key: string): boolean {
   return key.startsWith(LOCAL_FORK_HOST_PREFIX);
+}
+
+/**
+ * 远端 fork host key。语义与 localForkHostKey 相同（一次性、随机后缀、互不复用），
+ * 差别是它指向远端 app-server（AWB / SSH）。以 `hostKey(remoteHostId)` 为前缀再拼
+ * `:fork:<uuid>`，与共享会话 host 的 key（`remote:<id>`）区分开 —— 否则 fork host
+ * 会被后续会话按 `remote:<id>` 复用，单条超限 NDJSON 就会波及活跃 session。
+ *
+ * 前缀仍是 `remote:`：awbBackedHostKeys 台账与凭证切换协调按这个前缀识别远端共享
+ * 目标，fork host 传 awbBacked 时需被同样登记。
+ */
+function remoteForkHostKey(remoteHostId: string): string {
+  return `${hostKey(remoteHostId)}:fork:${randomUUID()}`;
+}
+
+function isRemoteForkHostKey(key: string): boolean {
+  return key.startsWith('remote:') && key.includes(':fork:');
 }
 
 /** Review threads use a one-session app-server so native Codex memory cannot leak in. */
@@ -5744,18 +5762,59 @@ export class CodexAgent extends BaseAgent {
       settingsUpdateChain = run;
       return run;
     };
-    if (opts.resumeSessionId && isLikelyValidThreadId(opts.resumeSessionId)) {
+    // ── 侧边对话首启:从宿主 thread 分叉出自己的新 thread ──────────────────────
+    // 对等 Claude 的 resolveSideChatFork(见 claude-code/side-chat-fork.ts)。桌面在
+    // AWB/SSH 的「从消息分叉」会开一条侧边对话,并给它的 createOpts 塞
+    // vendorOptions.forkFromSdkSessionId(宿主 thread id)+ forkTailTurnsToDrop。
+    // Codex 协议没有 message uuid,所以分叉原语是 thread/fork 宿主线程 + rollback
+    // 尾部 N 个 turn;这儿把它跑成新 threadId,再把本会话的 resume 目标指向它。
+    //
+    // 关键不变量(与 Claude 相同):**要么真分叉、要么不动**。分叉失败直接抛,绝不
+    // 退回 resume 宿主 —— 一旦退回去,侧边对话的消息会写进主任务转录,不可逆。
+    const codexSideChatFork = resolveCodexSideChatFork({
+      // 本会话已有自己的 thread 就不再分叉。sdkSessionId 在新 handle 里恒为
+      // undefined，所以还要看 opts.resumeSessionId —— 首轮成功后 fork 出的
+      // threadId 会被 host 落库，重试/冷恢复时以 resumeSessionId 形式回来，
+      // 用它兜住幂等，避免首轮 turn/start 失败后重试又 fork 一条。
+      ownSdkSessionId: sdkSessionId ?? opts.resumeSessionId,
+      vendorForkFrom: vo.forkFromSdkSessionId,
+      vendorForkTailTurnsToDrop: vo.forkTailTurnsToDrop,
+    });
+    let effectiveResumeSessionId = opts.resumeSessionId;
+    if (codexSideChatFork.forkFrom) {
+      log.info('side-chat fork ▶', {
+        hostThreadId: prefixId(codexSideChatFork.forkFrom),
+        tailTurnsToDrop: codexSideChatFork.tailTurnsToDrop,
+        remoteHostId: opts.remoteHostId ?? null,
+      });
+      const forkedThreadId = await this.forkThreadFromSource({
+        sourceSdkSessionId: codexSideChatFork.forkFrom,
+        tailTurnsToDrop: codexSideChatFork.tailTurnsToDrop,
+        remoteHostId: opts.remoteHostId,
+        workingDir: opts.workingDir,
+        model: mutableModel,
+        providerId: mutableProviderId,
+      });
+      effectiveResumeSessionId = forkedThreadId;
+      // 先把新 threadId 当本会话的 session_id 发出去(经 maker 持久化到 sessions 表),
+      // 让首轮失败后的重试不会再 fork 一次 —— 重试时 ownSdkSessionId 已非空,
+      // resolveCodexSideChatFork 不再判定分叉。
+      sdkSessionId = forkedThreadId;
+      eventQueue.push({ type: 'session_id', data: forkedThreadId, source: 'codex' });
+      log.info('side-chat fork ◀', { forkedThreadId: prefixId(forkedThreadId) });
+    }
+    if (effectiveResumeSessionId && isLikelyValidThreadId(effectiveResumeSessionId)) {
       // Phase 3: thread/resume 真接通, 不再 fallback 到 thread/start
       if (this.deps.prepareCodexResumeSession && !opts.remoteHostId) {
         try {
-          await this.deps.prepareCodexResumeSession(opts.resumeSessionId);
+          await this.deps.prepareCodexResumeSession(effectiveResumeSessionId);
         } catch (e) {
           if (e instanceof CodexResumePreparationBlockedError) {
             releaseHostBindingLeaseIfNeeded();
             throw e;
           }
           log.warn('prepareCodexResumeSession failed, continuing to thread/resume', {
-            resumeSessionId: opts.resumeSessionId,
+            resumeSessionId: effectiveResumeSessionId,
             error: e instanceof Error ? e.message : String(e),
           });
         }
@@ -5769,7 +5828,7 @@ export class CodexAgent extends BaseAgent {
         && !useProxyChannel
         && (threadUsesWebSocket || opts.codexHistoryHasProductPrompt !== true);
       const params: ThreadResumeParams = {
-        threadId: opts.resumeSessionId,
+        threadId: effectiveResumeSessionId,
         ...(resumeExcludeTurnsSupported ? { excludeTurns: true } : {}),
         cwd: opts.workingDir,
         ...currentThreadWorkspaceConfig(),
@@ -5825,7 +5884,7 @@ export class CodexAgent extends BaseAgent {
         });
       } catch (e) {
         releaseHostBindingLeaseIfNeeded();
-        log.error('thread/resume failed', { error: String(e), resumeSessionId: opts.resumeSessionId });
+        log.error('thread/resume failed', { error: String(e), resumeSessionId: effectiveResumeSessionId });
         const message = `Failed to resume Codex thread: ${String(e)}`;
         eventQueue.push({
           type: 'error',
@@ -12831,16 +12890,47 @@ export class CodexAgent extends BaseAgent {
     return copyPath;
   }
 
-  async forkSdkSession(opts: ForkSdkSessionOptions): Promise<ForkSdkSessionResult> {
+  /**
+   * 在独立的一次性 app-server host 上把 `sourceSdkSessionId` fork 成新 thread，
+   * 并按 `tailTurnsToDrop` 用 thread/rollback 裁掉尾部 N 个完整 turn，返回新 threadId。
+   *
+   * Codex 协议没有 message uuid，所以「精确 fork」= fork latest + rollback 尾部 N 个
+   * turn（等价于在倒数第 N 个 turn 之前分叉）。
+   *
+   * 远端（AWB / SSH scratch 项目）与本地共用这条实现，差别只在三处：
+   *   - host 用 `remoteHostId` 建（transport 由 host 的 getRemoteCodexTransport 指到
+   *     Server 的 /codex-app-server 桥）；真 SSH 的 credentialMode 置 undefined，AWB 与
+   *     本地一样按 model/providerId 解析；
+   *   - 跳过只在本机成立的 `prepareCodexResumeSession` 与本地 rollout 扫描 / 副本；
+   *   - `stripEncryptedReasoning` 远端不支持（rollout 在远端，本地剥不到）。
+   *
+   * 一次性 host（唯一 key、无 session 绑定）两边都必须保留：thread/fork / thread/rollback
+   * 的响应体与源 thread 历史成正比、无上界，撞上客户端 16MiB 单行守卫会熔断整条连接，
+   * 拖垮挂在同一 host 上的活跃会话 —— 远端 daemon 还是 per-operator 长命、被多个会话共用，
+   * 隔离价值更大。
+   */
+  private async forkThreadFromSource(input: {
+    sourceSdkSessionId: string;
+    tailTurnsToDrop: number;
+    remoteHostId?: string | null;
+    workingDir?: string;
+    model?: string;
+    providerId?: string | null;
+    stripEncryptedReasoning?: boolean;
+  }): Promise<string> {
     const log = this.deps.logger.child('codex/fork');
-    const tailTurnsToDrop = normalizeTailTurnsToDrop(opts.tailTurnsToDrop);
+    const remoteHostId = input.remoteHostId?.trim() || undefined;
+    const awbBacked = isAwbBackedSession(input.workingDir, remoteHostId);
+    if (remoteHostId && input.stripEncryptedReasoning) {
+      throw new Error('远端 Codex 会话暂不支持剥离 fork(rollout 在远端,本地无法剥离)');
+    }
+    const stripEncryptedReasoning = input.stripEncryptedReasoning === true;
+    const tailTurnsToDrop = input.tailTurnsToDrop;
     let stripCopyPath: string | undefined;
-    // 故障半径隔离(2026-08-08 实排):thread/fork 的响应体与源 thread 历史成正比、
-    // 无上界 —— 47MB rollout 实测产出 31MiB 单行 NDJSON,超过 client 16MiB
-    // maxLineBytes 守卫后整条连接被熔断,当时共享 utility host 上挂着的 5 个活跃
-    // session 全部同时报错。fork 是离线控制面操作(不跑 turn、无订阅者),改用
-    // 唯一 key 的一次性 app-server:超限只让 fork 自己失败,不波及活跃任务。
-    const forkHostKey = localForkHostKey();
+    // 唯一 key 的一次性 host：fork 是离线控制面操作（不跑 turn、无订阅者），
+    // 超限只让 fork 自己失败，不波及活跃任务。远端 key 以 `remote:<id>:fork:` 开头，
+    // 与共享 host 的 hostKey(remoteHostId)=`remote:<id>` 区分，不会被会话复用。
+    const forkHostKey = remoteHostId ? remoteForkHostKey(remoteHostId) : localForkHostKey();
     let forkHost: AppServerHost | undefined;
     const createdThreadIds = new Set<string>();
     const cleanupCreatedThreads = async (): Promise<void> => {
@@ -12864,53 +12954,62 @@ export class CodexAgent extends BaseAgent {
       }
       createdThreadIds.clear();
     };
-    log.info('forkSdkSession ▶', {
-      sourceSdkSessionId: opts.sourceSdkSessionId,
-      upToMessageId: opts.upToMessageId,
+    log.info('forkThread ▶', {
+      sourceSdkSessionId: input.sourceSdkSessionId,
       tailTurnsToDrop,
-      stripEncryptedReasoning: opts.stripEncryptedReasoning === true,
+      stripEncryptedReasoning,
+      remoteHostId: remoteHostId ?? null,
       forkHostKey,
       note: 'Codex 精确 fork: 独立一次性 host 上 thread/fork 后按需 thread/rollback 新 thread 尾部 turn',
     });
     try {
-      const forkCredentialMode = resolveAgentCredentialMode({
-        agentKind: 'codex',
-        providerId: opts.providerId,
-        model: opts.model,
-      });
-      const host = await this.getHost(undefined, forkCredentialMode, {
+      // 真 SSH（remoteHostId 非空且非 AWB-backed）不做本机凭证解析；AWB 与本地一样
+      // 按 (providerId, model) 解析，与 startSession 的口径一致（见 startSession
+      // 里 credentialMode 的注释）。
+      const forkCredentialMode = remoteHostId && !awbBacked
+        ? undefined
+        : resolveAgentCredentialMode({
+            agentKind: 'codex',
+            providerId: input.providerId,
+            model: input.model,
+          });
+      const host = await this.getHost(remoteHostId, forkCredentialMode, {
         keyOverride: forkHostKey,
         hostPurpose: 'control-plane',
+        ...(awbBacked ? { awbBacked: true } : {}),
       });
       forkHost = host;
       const initResp = await host.ensureStarted();
-      // createSafeForkRolloutCopy 扫描 this.codexHome;之前由共享 host 启动时填充,
-      // 隔离后 fork 可能是本进程第一台 host,须自己补上。
-      if (initResp.codexHome) this.codexHome = initResp.codexHome;
-      // Imported Codex threads may still live under another CODEX_HOME. Resume
-      // already asks the desktop host to link/adopt their state and rollout;
-      // fork must cross the same preparation boundary before thread/fork or the
-      // fork app-server cannot resolve a freshly imported thread.
-      const preparedRolloutResult = await this.deps.prepareCodexResumeSession?.(opts.sourceSdkSessionId);
-      const preparedRolloutPath = typeof preparedRolloutResult === 'string'
-        ? preparedRolloutResult
-        : undefined;
-      // 选项名沿用历史语义;安全副本同时会丢弃会让 Responses fork/retry 失败的坏历史 payload。
-      if (opts.stripEncryptedReasoning) {
-        stripCopyPath = await this.createSafeForkRolloutCopy(
-          opts.sourceSdkSessionId,
-          preparedRolloutPath,
-        );
+      // 本机才需要 codexHome 定位 rollout；远端会话的 rollout 在 Server，赋值只会把
+      // 跨会话共享的 codexHome 污染成远端路径。
+      if (!remoteHostId && initResp.codexHome) this.codexHome = initResp.codexHome;
+      if (!remoteHostId) {
+        // Imported Codex threads may still live under another CODEX_HOME. Resume
+        // already asks the desktop host to link/adopt their state and rollout;
+        // fork must cross the same preparation boundary before thread/fork or the
+        // fork app-server cannot resolve a freshly imported thread.
+        // 远端没有本机 CODEX_HOME 可 prepare，整段跳过。
+        const preparedRolloutResult = await this.deps.prepareCodexResumeSession?.(input.sourceSdkSessionId);
+        const preparedRolloutPath = typeof preparedRolloutResult === 'string'
+          ? preparedRolloutResult
+          : undefined;
+        // 选项名沿用历史语义;安全副本同时会丢弃会让 Responses fork/retry 失败的坏历史 payload。
+        if (stripEncryptedReasoning) {
+          stripCopyPath = await this.createSafeForkRolloutCopy(
+            input.sourceSdkSessionId,
+            preparedRolloutPath,
+          );
+        }
       }
       const params: ThreadForkParams = {
-        threadId: opts.sourceSdkSessionId,
+        threadId: input.sourceSdkSessionId,
         persistExtendedHistory: true,
         // 响应体瘦身:fork 后 Cindy 自己的会话数据负责历史展示,thread.turns 全量
         // 回传只会撑爆单行上限。老 daemon 不认识该字段则保持 legacy 行为 —— 此时
         // 一次性 host 的隔离仍兜住故障半径。
         ...(supportsCodexForkExcludeTurns(initResp.userAgent) ? { excludeTurns: true } : {}),
         ...(stripCopyPath ? { path: stripCopyPath } : {}),
-        ...(opts.workingDir ? { cwd: opts.workingDir } : {}),
+        ...(input.workingDir ? { cwd: input.workingDir } : {}),
       };
       const resp = await host.request<ThreadForkResponse>(Method.ThreadFork, params);
       let newSdkSessionId = resp.thread.id;
@@ -12930,8 +13029,8 @@ export class CodexAgent extends BaseAgent {
         createdThreadIds.add(rollbackThreadId);
         newSdkSessionId = rollbackThreadId;
       }
-      log.info('forkSdkSession ◀', { newSdkSessionId, tailTurnsToDrop });
-      return { newSdkSessionId, uuidMap: new Map() };
+      log.info('forkThread ◀', { newSdkSessionId, tailTurnsToDrop, remoteHostId: remoteHostId ?? null });
+      return newSdkSessionId;
     } finally {
       try {
         await cleanupCreatedThreads();
@@ -12960,6 +13059,19 @@ export class CodexAgent extends BaseAgent {
         }
       }
     }
+  }
+
+  async forkSdkSession(opts: ForkSdkSessionOptions): Promise<ForkSdkSessionResult> {
+    const newSdkSessionId = await this.forkThreadFromSource({
+      sourceSdkSessionId: opts.sourceSdkSessionId,
+      tailTurnsToDrop: normalizeTailTurnsToDrop(opts.tailTurnsToDrop),
+      remoteHostId: opts.remoteHostId,
+      workingDir: opts.workingDir,
+      model: opts.model,
+      providerId: opts.providerId,
+      stripEncryptedReasoning: opts.stripEncryptedReasoning,
+    });
+    return { newSdkSessionId, uuidMap: new Map() };
   }
 
   /**
@@ -13215,6 +13327,7 @@ export class CodexAgent extends BaseAgent {
           (!key.startsWith('remote:') || this.awbBackedHostKeys.has(key)) &&
           !isLocalControlPlaneHostKey(key) &&
           !isLocalForkHostKey(key) &&
+          !isRemoteForkHostKey(key) &&
           !isLocalReviewHostKey(key),
       );
       if (localSessionHosts.length === 0) {

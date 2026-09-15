@@ -20464,6 +20464,184 @@ describe('CodexAgent.forkSdkSession', () => {
       await fs.rm(externalHome, { recursive: true, force: true });
     }
   });
+
+  it('routes the fork host to the remote app-server for AWB/SSH sessions', async () => {
+    // AWB 会话的 rollout 只存在于 Server，本机 host 跑到 thread/fork 那步必然失败 —
+    // 必须把一次性 fork host 建在远端（remoteHostId + awbBacked）。
+    const prepareCodexResumeSession = vi.fn(async () => '/remote/rollout.jsonl');
+    const agent = new CodexAgent(createDeps({}, { prepareCodexResumeSession }));
+    const host = installFakeHost(agent);
+
+    const result = await agent.forkSdkSession({
+      sourceSdkSessionId: 'remote-source-thread',
+      upToMessageId: undefined,
+      tailTurnsToDrop: 1,
+      workingDir: 'awb://default',
+      remoteHostId: 'awb',
+    });
+
+    const [forkHostCall] = host.getHost.mock.calls;
+    expect(forkHostCall?.[0]).toBe('awb');
+    expect(forkHostCall?.[2]).toMatchObject({
+      // key 以 hostKey(remoteHostId)=remote:awb 为前缀 + :fork: 后缀，
+      // 与共享会话 host 的 remote:awb 区分开。
+      keyOverride: expect.stringMatching(/^remote:awb:fork:/),
+      hostPurpose: 'control-plane',
+      awbBacked: true,
+    });
+    // 远端没有本机 CODEX_HOME/rollout 可 prepare。
+    expect(prepareCodexResumeSession).not.toHaveBeenCalled();
+    expect(host.request).toHaveBeenNthCalledWith(1, Method.ThreadFork, {
+      threadId: 'remote-source-thread',
+      persistExtendedHistory: true,
+      cwd: 'awb://default',
+    });
+    expect(result.newSdkSessionId).toBe('rollback-thread-id');
+  });
+
+  it('keeps using the local host when no remoteHostId is given', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+
+    await agent.forkSdkSession({
+      sourceSdkSessionId: 'local-source-thread',
+      upToMessageId: undefined,
+      tailTurnsToDrop: 0,
+    });
+
+    const [forkHostCall] = host.getHost.mock.calls;
+    expect(forkHostCall?.[0]).toBeUndefined();
+    expect(forkHostCall?.[2]).toMatchObject({
+      keyOverride: expect.stringMatching(/^local-fork:/),
+      hostPurpose: 'control-plane',
+    });
+  });
+
+  it('rejects encrypted-content strip fork for a remote session', async () => {
+    const agent = new CodexAgent(createDeps());
+    installFakeHost(agent);
+
+    await expect(agent.forkSdkSession({
+      sourceSdkSessionId: 'remote-source-thread',
+      upToMessageId: undefined,
+      remoteHostId: 'awb',
+      stripEncryptedReasoning: true,
+    })).rejects.toThrow(/远端 Codex 会话暂不支持剥离 fork/);
+  });
+});
+
+describe('CodexAgent side-chat fork (from host thread)', () => {
+  // Codex threadId 是 uuid 形态；resume 路径的 isLikelyValidThreadId 只认十六进制与
+  // 连字符，假 id 必须同形，否则会被判成非法 resume 而落进 thread/start 分支。
+  const HOST_THREAD = 'aaaaaaaa-0000-0000-0000-000000000001';
+  const FORK_THREAD = 'bbbbbbbb-1111-1111-1111-111111111111';
+  const TRIMMED_THREAD = 'cccccccc-2222-2222-2222-222222222222';
+
+  it('forks the host thread, rolls back the tail, then resumes the new thread', async () => {
+    const order: string[] = [];
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.ThreadFork) {
+        order.push('fork');
+        return { thread: { id: FORK_THREAD }, model: 'gpt-5.4', modelProvider: 'openai' };
+      }
+      if (method === Method.ThreadRollback) {
+        order.push('rollback');
+        return { thread: { id: TRIMMED_THREAD } };
+      }
+      if (method === Method.ThreadResume) {
+        order.push('resume');
+        return {
+          thread: { id: TRIMMED_THREAD },
+          model: 'gpt-5.4',
+          modelProvider: 'openai',
+          cwd: '/repo',
+        };
+      }
+      return undefined;
+    });
+
+    const handle = await agent.startSession({
+      sessionId: 'side-chat-1',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+      vendorOptions: {
+        forkFromSdkSessionId: HOST_THREAD,
+        forkTailTurnsToDrop: 2,
+      },
+    });
+
+    // 顺序必须是 fork → rollback → 用新 thread resume；不能直接 resume 宿主。
+    expect(order).toEqual(['fork', 'rollback', 'resume']);
+    expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, expect.objectContaining({
+      threadId: HOST_THREAD,
+    }));
+    expect(host.request).toHaveBeenCalledWith(Method.ThreadRollback, {
+      threadId: FORK_THREAD,
+      numTurns: 2,
+    });
+    expect(host.request).toHaveBeenCalledWith(Method.ThreadResume, expect.objectContaining({
+      threadId: TRIMMED_THREAD,
+    }), expect.anything());
+    await handle.close();
+    await agent.dispose();
+  });
+
+  it('does not fork again once the side chat has its own thread', async () => {
+    // 首轮成功后 fork 出的 threadId 会以 resumeSessionId 回来；重试/冷恢复不得再 fork。
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.ThreadResume) {
+        return {
+          thread: { id: TRIMMED_THREAD },
+          model: 'gpt-5.4',
+          modelProvider: 'openai',
+          cwd: '/repo',
+        };
+      }
+      return undefined;
+    });
+
+    const handle = await agent.startSession({
+      sessionId: 'side-chat-resume',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+      resumeSessionId: TRIMMED_THREAD,
+      vendorOptions: {
+        forkFromSdkSessionId: HOST_THREAD,
+        forkTailTurnsToDrop: 2,
+      },
+    });
+
+    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadFork, expect.anything());
+    expect(host.request).toHaveBeenCalledWith(Method.ThreadResume, expect.objectContaining({
+      threadId: TRIMMED_THREAD,
+    }), expect.anything());
+    await handle.close();
+    await agent.dispose();
+  });
+
+  it('fails closed when the host-thread fork fails (never resumes the host)', async () => {
+    // 分叉失败时若退回 resume 宿主，侧边对话的消息会写进主任务转录 —— 不可逆。
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.ThreadFork) throw new Error('thread/fork boom');
+      return undefined;
+    });
+
+    await expect(agent.startSession({
+      sessionId: 'side-chat-fail',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+      vendorOptions: {
+        forkFromSdkSessionId: HOST_THREAD,
+        forkTailTurnsToDrop: 1,
+      },
+    })).rejects.toThrow('thread/fork boom');
+
+    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadResume, expect.anything());
+    await agent.dispose();
+  });
 });
 
 describe('CodexAgent rewind', () => {

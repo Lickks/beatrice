@@ -439,6 +439,15 @@ export interface ForkSdkSessionOptions {
   title?: string;
   /** workingDir — 用于定位 Claude SDK project JSONL 并修复 fork 后的 uuid 引用。 */
   workingDir?: string;
+  /**
+   * 源 session 的 remoteHostId（编排层从 DB 源 session 取，透传给 agent）。
+   *
+   * Codex 用它决定 fork 走哪台 app-server：非空时把 thread/fork + thread/rollback
+   * 发到该远端 host（AWB 会话的 rollout 只存在于 Server，本机 host 找不到会失败），
+   * 并跳过只在本机成立的 rollout 扫描 / resume 预处理。Claude/Pi 只把 SDK
+   * sessionId 交给各自的 fork 实现，不走这条路由，忽略此字段。
+   */
+  remoteHostId?: string | null;
   /** Codex only: fork from a rollout copy with reasoning response items removed. */
   stripEncryptedReasoning?: boolean;
 }
