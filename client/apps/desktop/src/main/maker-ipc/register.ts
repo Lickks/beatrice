@@ -2109,8 +2109,7 @@ interface CodexImageEventData {
  * (maker-core/agents/claude-code 的 REMOTE_APPROVAL_TIMEOUT_MS)。
  *
  * 两个引擎都走这一层(桌面是它们共同的 resolver 汇聚点),所以这里的 30 分钟同时
- * 决定 Codex 的 permission 卡片寿命。取值与 cc-mgr 的会话闲置回收
- * (CC_MGR_SESSION_IDLE_MS)同量级。
+ * 决定 Codex 的 permission 卡片寿命。
  */
 const PERMISSION_INTERACTION_TIMEOUT_MS = 30 * 60 * 1000;
 

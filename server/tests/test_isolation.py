@@ -91,7 +91,6 @@ def test_build_child_env_drops_secrets() -> None:
         "AWB_MYSQL_USER": "awb",
         "AWB_ADMIN_TOKEN": "admin-token-secret",
         "AWB_CONFIG": "/etc/awb.toml",
-        "CC_MGR_SESSION_IDLE_MS": "1800000",
         "CC_MGR_MAX_LIVE_SESSIONS": "8",
         "OTHER_RANDOM": "leak",
     }
@@ -112,8 +111,7 @@ def test_build_child_env_drops_secrets() -> None:
     assert "AWB_ADMIN_TOKEN" not in out
     assert "AWB_CONFIG" not in out
     assert "OTHER_RANDOM" not in out
-    # explicitly-whitelisted session policy vars pass through
-    assert out.get("CC_MGR_SESSION_IDLE_MS") == "1800000"
+    # explicitly-whitelisted session cap passes through
     assert out.get("CC_MGR_MAX_LIVE_SESSIONS") == "8"
 
 

@@ -190,23 +190,18 @@ def test_daemon_env_drops_server_secrets() -> None:
             for name in (
                 "AWB_MYSQL_PASSWORD",
                 "AWB_ADMIN_TOKEN",
-                "AWB_SESSION_IDLE_MS",
                 "AWB_SESSION_MAX_LIVE",
-                "AWB_SESSION_REAP_INTERVAL_MS",
-                "AWB_CC_MGR_SESSION_IDLE_MS",
                 "AWB_CC_MGR_MAX_LIVE_SESSIONS",
                 "CC_MGR_MAX_LIVE_SESSIONS",
             )
         }
         os.environ["AWB_MYSQL_PASSWORD"] = "super-secret-db-pass"
         os.environ["AWB_ADMIN_TOKEN"] = "admin-token-secret"
-        # 会话策略的 env 是引擎中立名（AWB_SESSION_*）；旧 ccmgr 名只做读取兜底。
-        os.environ["AWB_SESSION_IDLE_MS"] = "12345"
-        os.environ.pop("AWB_CC_MGR_SESSION_IDLE_MS", None)
-        os.environ.pop("AWB_SESSION_MAX_LIVE", None)
-        os.environ.pop("AWB_SESSION_REAP_INTERVAL_MS", None)
+        # 会话上限的 env 是引擎中立名（AWB_SESSION_MAX_LIVE）；旧 ccmgr 名只做读取兜底。
+        # 空闲回收已删，不再有任何 idle env。
         os.environ.pop("AWB_CC_MGR_MAX_LIVE_SESSIONS", None)
         os.environ.pop("CC_MGR_MAX_LIVE_SESSIONS", None)
+        os.environ["AWB_SESSION_MAX_LIVE"] = "3"
         try:
             op = make_operator()
             env = host._build_daemon_env(op, op.id)
@@ -215,13 +210,16 @@ def test_daemon_env_drops_server_secrets() -> None:
             assert "AWB_MYSQL_USER" not in env
             # operator identity stamped
             assert env["USER"] == "awb_alice"
-            # explicit AWB_* session policy is remapped to CC_MGR_* and allowed
-            assert env["CC_MGR_SESSION_IDLE_MS"] == "12345"
-            # defaults still applied when not set
-            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "5"
-            assert env["CC_MGR_IDLE_REAP_INTERVAL_MS"] == "60000"
+            # explicit AWB_SESSION_MAX_LIVE is remapped to CC_MGR_MAX_LIVE_SESSIONS
+            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "3"
             assert env["AWB_OAUTH_REFRESH_URL"].endswith("/internal/claude/oauth/refresh")
             assert env["AWB_OAUTH_REFRESH_SECRET"]
+
+            # default applied when nothing is set
+            for name in ("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS"):
+                os.environ.pop(name, None)
+            env = host._build_daemon_env(op, op.id)
+            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "8"
         finally:
             for name, value in saved.items():
                 if value is None:

@@ -320,18 +320,10 @@ class CcMgrHost:
         try:
             from awb_common.admin import platform_settings as ps
 
-            extra["CC_MGR_SESSION_IDLE_MS"] = str(ps.sessions_idle_ms())
             extra["CC_MGR_MAX_LIVE_SESSIONS"] = str(ps.sessions_max_live())
-            extra["CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(ps.sessions_reap_interval_ms())
         except Exception:
-            for var in (
-                "CC_MGR_SESSION_IDLE_MS",
-                "CC_MGR_MAX_LIVE_SESSIONS",
-                "CC_MGR_IDLE_REAP_INTERVAL_MS",
-            ):
-                server_var = f"AWB_{var}"
-                if os.environ.get(server_var):
-                    extra[var] = os.environ[server_var]
+            if os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS"):
+                extra["CC_MGR_MAX_LIVE_SESSIONS"] = os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"]
         extra.update(_oauth_refresh_child_env(self._settings.port))
         child_env = build_child_env(
             self._settings,
@@ -339,17 +331,10 @@ class CcMgrHost:
             home_dir=Path(op.home_dir) if (op and op.home_dir) else self._settings.cc_mgr_dir,
             extra=extra,
         )
-        # Session idle / cap policy (read by cc-mgr SessionRegistry). 值来自引擎中立
-        # 的共享会话策略(platform_settings.sessions_*);上层若没推下来, 退回 daemon
-        # 自己的默认值: 30min idle, max 5 live。
-        if "CC_MGR_SESSION_IDLE_MS" not in child_env:
-            child_env["CC_MGR_SESSION_IDLE_MS"] = extra.get("CC_MGR_SESSION_IDLE_MS", "1800000")
+        # Session cap (read by cc-mgr SessionRegistry). 值来自引擎中立的共享会话策略
+        # (platform_settings.sessions_max_live);上层若没推下来, 退回 daemon 自己的默认值。
         if "CC_MGR_MAX_LIVE_SESSIONS" not in child_env:
-            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = extra.get("CC_MGR_MAX_LIVE_SESSIONS", "5")
-        if "CC_MGR_IDLE_REAP_INTERVAL_MS" not in child_env:
-            child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = extra.get(
-                "CC_MGR_IDLE_REAP_INTERVAL_MS", "60000"
-            )
+            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = extra.get("CC_MGR_MAX_LIVE_SESSIONS", "8")
         if "AWB_OAUTH_REFRESH_URL" not in child_env:
             child_env["AWB_OAUTH_REFRESH_URL"] = extra["AWB_OAUTH_REFRESH_URL"]
         if "AWB_OAUTH_REFRESH_SECRET" not in child_env:

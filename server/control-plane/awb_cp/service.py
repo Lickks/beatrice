@@ -42,16 +42,19 @@ DEFAULT_MODEL_ENGINE = DEFAULT_ENGINE
 def _migrate_session_policy_keys(settings: dict[str, Any]) -> dict[str, Any]:
     """把存量 runtime.config 里的旧会话策略键 ccmgr_* 改名成引擎中立的 sessions_*。
 
-    会话上限/空闲阈值改成跨引擎共享后键名变了（见 platform_settings 的同名说明）。
-    存量部署的 runtime.config 里还留着旧键，读新键读不到会让管理端三项显示为空、
-    节点也拿不到值。新键已存在时以新键为准，旧键一律删掉，不留两份。
+    会话上限改成跨引擎共享后键名变了（见 platform_settings 的同名说明）。
+    存量部署的 runtime.config 里还留着旧键，读新键读不到会让管理端显示为空、
+    节点也拿不到值。新键已存在时以新键为准，旧键一律删掉，不留两份。已删除的
+    空闲键没有目标，直接丢弃。
     """
     legacy = {
         "ccmgr_max_live_sessions": "sessions_max_live",
-        "ccmgr_session_idle_ms": "sessions_idle_ms",
         "ccmgr_idle_reap_interval_ms": "sessions_reap_interval_ms",
     }
+    retired = ("ccmgr_session_idle_ms", "sessions_idle_ms")
     out = dict(settings)
+    for key in retired:
+        out.pop(key, None)
     for old, new in legacy.items():
         if old in out:
             value = out.pop(old)
@@ -471,12 +474,7 @@ class ControlPlaneService:
             "sessions_max_live": int(
                 os.environ.get("AWB_SESSION_MAX_LIVE")
                 or os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS")
-                or 5
-            ),
-            "sessions_idle_ms": int(
-                os.environ.get("AWB_SESSION_IDLE_MS")
-                or os.environ.get("AWB_CC_MGR_SESSION_IDLE_MS")
-                or 1_800_000
+                or 8
             ),
             "sessions_reap_interval_ms": int(
                 os.environ.get("AWB_SESSION_REAP_INTERVAL_MS")
@@ -535,7 +533,6 @@ class ControlPlaneService:
             values["gitlab_token"] = None
         for key, low, high in (
             ("sessions_max_live", 1, 100),
-            ("sessions_idle_ms", 10_000, 86_400_000),
             ("sessions_reap_interval_ms", 1_000, 3_600_000),
             ("upload_max_bytes", UPLOAD_MAX_BYTES_MIN, UPLOAD_MAX_BYTES_MAX),
             ("workspace_quota_bytes", 0, WORKSPACE_QUOTA_BYTES_MAX),
@@ -1189,7 +1186,6 @@ class ControlPlaneService:
             },
             "session_policy": {
                 "max_live": values.get("sessions_max_live"),
-                "idle_ms": values.get("sessions_idle_ms"),
                 "reap_interval_ms": values.get("sessions_reap_interval_ms"),
                 "scope": "claude+codex",
             },

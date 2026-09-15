@@ -199,20 +199,25 @@ codex unarchive ...`），必须先 `thread/unarchive`。而 0.145 的 `thread/u
 `no archived rollout`，反证已恢复）——所以客户端把它当 best-effort，真正的成功判据
 是紧随的 resume 能不能过。
 
-### 裁决权放节点，两个引擎共享一份上限与空闲阈值
+### 裁决权放节点，两个引擎共享一份上限
 
 两个引擎的会话内存都在节点上的 daemon 里（Claude→cc-mgr，Codex→codex app-server），
-只有节点能同时看到两边、也只有节点在桌面崩溃后仍活着。所以配置从 Claude 专属的
-`ccmgr.*` 改成引擎中立的 `sessions.max_live` / `sessions.idle_ms` /
-`sessions.reap_interval_ms`，语义是「两引擎合计」，由节点侧 `SessionReclaimer` 统一
-裁决:
+只有节点能同时看到两边、也只有节点在桌面崩溃后仍活着。所以配置用引擎中立的
+`sessions.max_live`，语义是「两引擎合计」，由节点侧 `SessionReclaimer` 统一裁决：
 
-- 空闲回收 + 合计上限 LRU 淘汰，跨引擎同一张 LRU 表
+- 合计上限 LRU 淘汰，跨引擎同一张 LRU 表
 - **绝不碰正在跑一轮的会话**：Claude 的 `session/kill` 会 interrupt、Codex 的
   archive 会把 mid-turn 线程摘走，两侧「是否在轮内」都取各自 daemon 的真实状态
 - 回收手段按引擎区分：Claude→`session/kill`，Codex→`thread/archive`
 
 cc-mgr 自己那份上限保留、值同源（Claude 引擎内部的同步快闸），与节点的合计上限不冲突。
+
+**只有条数、没有时间**：早先还有一条按空闲时长（默认 30 分钟）回收的路径，已删除。
+它猜「这条会话还有没有人在用」，对「一次开好几条、来回切着聊」的用法判错——把用户正切
+回来、也没在跑的那条踢掉（用户实测：一天开十几批、每批几个）。真正挡住堆爆的是工作集
+上限：开新会话撞上限时按 LRU 淘汰最久没动的那条，用户手头这几条怎么切都不动。
+Claude 一条 live 会话约 90 MB 私有内存（RSS 会重复计入每个进程里那份 ~99 MB 的 claude
+二进制页），所以这个上限本质是在管 Claude 的内存；默认 8。
 
 ### 桌面不需要单独的回收器
 

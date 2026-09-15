@@ -435,23 +435,19 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
     | ((sessionId: string, timeoutMs: number) => Promise<import('../server.js').ClientCtx | undefined>)
     | undefined;
 
-  const idleTtlMs = parseEnvMs('CC_MGR_SESSION_IDLE_MS', 30 * 60_000);
-  const maxLiveSessions = parseEnvInt('CC_MGR_MAX_LIVE_SESSIONS', 5);
-  const idleReapIntervalMs = parseEnvMs('CC_MGR_IDLE_REAP_INTERVAL_MS', 60_000);
+  const maxLiveSessions = parseEnvInt('CC_MGR_MAX_LIVE_SESSIONS', 8);
   // 跨洋 WebSocket 桥判死~60s + 重连退避最长~75s(见 session-registry.ts
   // DEFAULT_BUFFER_CAPACITY 注释),取整留出余量:桥接抖动期间没找到 attached
   // client 时,等这么久再判定失败,而不是抖动的第一瞬间就 deny。
   const noAttachedClientGraceMs = parseEnvMs('CC_MGR_APPROVAL_ATTACH_GRACE_MS', 150_000);
   console.error(
-    `[cc-mgr] session policy idleTtlMs=${idleTtlMs} maxLiveSessions=${maxLiveSessions} reapIntervalMs=${idleReapIntervalMs}`,
+    `[cc-mgr] session policy maxLiveSessions=${maxLiveSessions}`,
   );
 
   const registry = new SessionRegistry({
     sdkQueryFactory,
     ccMgrSocketPath: socketPath,
-    idleTtlMs,
     maxLiveSessions,
-    idleReapIntervalMs,
     onApprovalRequest: async (sessionId: string, params: ApprovalRequestParams): Promise<ApprovalRequestResult> => {
       let ctx = getAttachedClientCtx?.(sessionId);
       if (!ctx) {
@@ -526,11 +522,6 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
       registry.shutdownAll(`daemon received ${signal}`);
     } catch (err) {
       console.error('[cc-mgr] shutdownAll threw (continuing)', (err as Error)?.message);
-    }
-    try {
-      registry.dispose();
-    } catch {
-      /* ignore */
     }
     try {
       await server.stop();

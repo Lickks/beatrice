@@ -334,21 +334,11 @@ export interface SessionRegistryOptions {
    */
   killCloseGraceMs?: number;
   /**
-   * Idle live sessions (no send / no SDK event) are closed after this many
-   * milliseconds. Default 30 minutes. `0` disables idle reaping.
-   */
-  idleTtlMs?: number;
-  /**
    * Max concurrently alive sessions in this daemon (one daemon ≈ one operator).
-   * When create() would exceed the cap, the least-recently-active idle session
-   * is closed first. Default 5. `0` disables the cap.
+   * When create() would exceed the cap, the least-recently-active session is
+   * closed first. Default 8. `0` disables the cap.
    */
   maxLiveSessions?: number;
-  /**
-   * How often the idle reaper scans. Default 60s. Tests may use smaller values.
-   * Ignored when idleTtlMs is 0.
-   */
-  idleReapIntervalMs?: number;
   /**
    * Called when a session's SDK canUseTool fires and a client is attached.
    * Implementation should send a reverse-request RPC to the client. If not
@@ -396,11 +386,8 @@ export interface SessionRegistryOptions {
 const DEFAULT_BUFFER_CAPACITY = 4000;
 const DEFAULT_KILL_SETTLE_WATCHDOG_MS = 10_000;
 const DEFAULT_KILL_CLOSE_GRACE_MS = 5_000;
-/** Default: hang up live Claude sessions after 30 minutes of no activity. */
-const DEFAULT_IDLE_TTL_MS = 30 * 60_000;
-/** Default: at most 5 live sessions per operator daemon. */
-const DEFAULT_MAX_LIVE_SESSIONS = 5;
-const DEFAULT_IDLE_REAP_INTERVAL_MS = 60_000;
+/** Default: at most 8 live sessions per operator daemon (working-set cap). */
+const DEFAULT_MAX_LIVE_SESSIONS = 8;
 
 export class SessionRegistry {
   private readonly sessions = new Map<string, SessionState>();
@@ -413,10 +400,7 @@ export class SessionRegistry {
   private readonly ccMgrSocketPath?: string;
   private readonly killSettleWatchdogMs: number;
   private readonly killCloseGraceMs: number;
-  private readonly idleTtlMs: number;
   private readonly maxLiveSessions: number;
-  private readonly idleReapIntervalMs: number;
-  private idleReapTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(opts: SessionRegistryOptions) {
     this.factory = opts.sdkQueryFactory;
@@ -427,9 +411,7 @@ export class SessionRegistry {
     this.ccMgrSocketPath = opts.ccMgrSocketPath;
     this.killSettleWatchdogMs = opts.killSettleWatchdogMs ?? DEFAULT_KILL_SETTLE_WATCHDOG_MS;
     this.killCloseGraceMs = opts.killCloseGraceMs ?? DEFAULT_KILL_CLOSE_GRACE_MS;
-    this.idleTtlMs = opts.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
     this.maxLiveSessions = opts.maxLiveSessions ?? DEFAULT_MAX_LIVE_SESSIONS;
-    this.idleReapIntervalMs = opts.idleReapIntervalMs ?? DEFAULT_IDLE_REAP_INTERVAL_MS;
     this.logger =
       opts.logger ?? {
         debug: () => undefined,
@@ -437,19 +419,6 @@ export class SessionRegistry {
         warn: () => undefined,
         error: () => undefined,
       };
-    if (this.idleTtlMs > 0) {
-      this.idleReapTimer = setInterval(() => {
-        void this.reapIdleSessions().catch((err) => {
-          this.logger.warn('idle session reap failed', {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        });
-      }, this.idleReapIntervalMs);
-      // Don't keep the Node process alive solely for the reaper (tests / clean exit).
-      if (typeof this.idleReapTimer.unref === 'function') {
-        this.idleReapTimer.unref();
-      }
-    }
   }
 
   has(sessionId: string): boolean {
@@ -1271,21 +1240,6 @@ export class SessionRegistry {
     }, 60_000);
   }
 
-  /**
-   * Stop the idle reaper timer (tests / clean process exit). Does not close sessions.
-   */
-  dispose(): void {
-    if (this.idleReapTimer) {
-      clearInterval(this.idleReapTimer);
-      this.idleReapTimer = null;
-    }
-  }
-
-  /** Exposed for tests: run one idle/LRU pass immediately. */
-  async reapIdleSessionsForTest(nowMs: number = Date.now()): Promise<string[]> {
-    return this.reapIdleSessions(nowMs);
-  }
-
   private countAliveSessions(): number {
     let n = 0;
     for (const s of this.sessions.values()) {
@@ -1295,54 +1249,9 @@ export class SessionRegistry {
   }
 
   /**
-   * Idle candidate: alive, not mid-kill, not mid-turn (toolGuardTurnActive),
-   * and last send/event older than idleTtlMs.
-   */
-  private isIdleReapable(s: SessionState, nowMs: number): boolean {
-    if (!s.alive || s.killing) return false;
-    // toolGuardTurnActive=true between accepted user input and SDK result —
-    // do not hang up mid-turn (approvals / long tools still count as active).
-    if (s.toolGuardTurnActive) return false;
-    if (this.idleTtlMs <= 0) return false;
-    return nowMs - s.lastActivityAtMs >= this.idleTtlMs;
-  }
-
-  private async reapIdleSessions(nowMs: number = Date.now()): Promise<string[]> {
-    if (this.idleTtlMs <= 0) return [];
-    const victims: SessionState[] = [];
-    for (const s of this.sessions.values()) {
-      if (this.isIdleReapable(s, nowMs)) victims.push(s);
-    }
-    if (victims.length === 0) return [];
-    // Oldest idle first.
-    victims.sort((a, b) => a.lastActivityAtMs - b.lastActivityAtMs);
-    const closed: string[] = [];
-    for (const s of victims) {
-      this.logger.info('closing idle session', {
-        sessionId: s.sessionId,
-        idleMs: nowMs - s.lastActivityAtMs,
-        idleTtlMs: this.idleTtlMs,
-      });
-      try {
-        await this.close(s.sessionId);
-        // close() does not notify; mirror kill path so attached clients unblock.
-        this.notifyClosed(s, 'closed', `idle for ${Math.round((nowMs - s.lastActivityAtMs) / 1000)}s`);
-        closed.push(s.sessionId);
-      } catch (err) {
-        this.logger.warn('idle close failed', {
-          sessionId: s.sessionId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-    return closed;
-  }
-
-  /**
    * Before creating a new live session, mark the least-recently-active sessions
-   * dead until there is room under maxLiveSessions. Prefer idle victims; if still
-   * over cap, evict overall LRU (except mid-turn / killing). Stays synchronous so
-   * create() never races past the cap.
+   * dead until there is room under maxLiveSessions. Evicts overall LRU (except
+   * mid-turn / killing). Stays synchronous so create() never races past the cap.
    */
   private reclaimSlotsForCreate(incomingSessionId: string): void {
     if (this.maxLiveSessions <= 0) return;
@@ -1350,53 +1259,38 @@ export class SessionRegistry {
     let alive = this.countAliveSessions();
     if (alive < limit) return;
 
-    const nowMs = Date.now();
-    const pickVictims = (onlyIdle: boolean): SessionState[] => {
-      const list: SessionState[] = [];
-      for (const s of this.sessions.values()) {
-        if (!s.alive || s.killing) continue;
-        if (s.sessionId === incomingSessionId) continue;
-        if (s.toolGuardTurnActive) continue;
-        if (onlyIdle && this.idleTtlMs > 0 && !this.isIdleReapable(s, nowMs)) continue;
-        list.push(s);
-      }
-      list.sort((a, b) => a.lastActivityAtMs - b.lastActivityAtMs);
-      return list;
-    };
+    const victims: SessionState[] = [];
+    for (const s of this.sessions.values()) {
+      if (!s.alive || s.killing) continue;
+      if (s.sessionId === incomingSessionId) continue;
+      if (s.toolGuardTurnActive) continue;
+      victims.push(s);
+    }
+    victims.sort((a, b) => a.lastActivityAtMs - b.lastActivityAtMs);
 
-    const passes: boolean[] = this.idleTtlMs > 0 ? [true, false] : [false];
-    for (const onlyIdle of passes) {
-      for (const s of pickVictims(onlyIdle)) {
-        if (alive < limit) return;
-        this.logger.info('closing session for maxLiveSessions cap', {
-          sessionId: s.sessionId,
-          maxLiveSessions: this.maxLiveSessions,
-          onlyIdle,
-          lastActivityAtMs: s.lastActivityAtMs,
-        });
-        // Same early alive=false as close(), but no await — create() must stay sync.
-        s.alive = false;
-        s.killing = true;
-        try {
-          s.inputQueue.end();
-        } catch {
-          /* ignore */
-        }
-        void s.query.interrupt().catch((err) => {
-          this.logger.warn('interrupt during maxLiveSessions reclaim threw', {
-            sessionId: s.sessionId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        });
-        this.notifyClosed(
-          s,
-          'closed',
-          onlyIdle
-            ? 'evicted: idle under maxLiveSessions cap'
-            : 'evicted: LRU under maxLiveSessions cap',
-        );
-        alive -= 1;
+    for (const s of victims) {
+      if (alive < limit) return;
+      this.logger.info('closing session for maxLiveSessions cap', {
+        sessionId: s.sessionId,
+        maxLiveSessions: this.maxLiveSessions,
+        lastActivityAtMs: s.lastActivityAtMs,
+      });
+      // Same early alive=false as close(), but no await — create() must stay sync.
+      s.alive = false;
+      s.killing = true;
+      try {
+        s.inputQueue.end();
+      } catch {
+        /* ignore */
       }
+      void s.query.interrupt().catch((err) => {
+        this.logger.warn('interrupt during maxLiveSessions reclaim threw', {
+          sessionId: s.sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+      this.notifyClosed(s, 'closed', 'evicted: LRU under maxLiveSessions cap');
+      alive -= 1;
     }
   }
 }

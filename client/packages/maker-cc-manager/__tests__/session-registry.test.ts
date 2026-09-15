@@ -964,7 +964,6 @@ describe('SessionRegistry', () => {
     ));
     expect(registry.list()[0]?.sdkSessionId).toBe('sdk-status-slow');
     resolveStatus?.([]);
-    registry.dispose();
   });
 
   it('attach with second client replaces first, notifies the old one', async () => {
@@ -1085,7 +1084,6 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
     await expect(captured[0]!.getOAuthToken!()).resolves.toBe('tok-fresh');
     expect(forwarder).toHaveBeenCalledWith('s1', { sessionId: 's1', staleToken: 'tok-stale' });
     expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok-fresh');
-    registry.dispose();
   });
 
   it('无 attached client → 不转发,直接 null', async () => {
@@ -1127,48 +1125,13 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
     registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: { ...OAUTH_ENV } });
 
     expect(captured[0]?.getOAuthToken).toBeUndefined();
-    registry.dispose();
-  });
-
-  it('reaps idle live sessions after idleTtlMs (skips mid-turn)', async () => {
-    const { factory } = buildFakeFactory();
-    const closed: string[] = [];
-    const registry = new SessionRegistry({
-      sdkQueryFactory: factory,
-      idleTtlMs: 1_000,
-      idleReapIntervalMs: 60_000,
-      maxLiveSessions: 0,
-    });
-    registry.create({ sessionId: 'idle-a', cwd: '/x', model: 'm', env: {} });
-    registry.create({ sessionId: 'busy-b', cwd: '/x', model: 'm', env: {} });
-    registry.attach('idle-a', (kind) => {
-      if (kind === 'closed') closed.push('idle-a');
-    });
-    // Wait for init so toolGuardTurnActive is false after result path is ready.
-    await waitFor(() => registry.list().every((s) => s.lastSeq >= 1));
-
-    // Mid-turn: send without waiting for result.
-    registry.sendMessage('busy-b', { type: 'user', text: 'still working' });
-    // Force idle-a past TTL; busy-b is mid-turn (toolGuardTurnActive).
-    const now = Date.now() + 5_000;
-    // lastActivityAtMs is private on SessionState via map — use test reap with
-    // backdated activity by sending nothing and relying on create time + now offset.
-    // Create-time activity is ~now-5s relative to `now` below only if we pass future now.
-    const reaped = await registry.reapIdleSessionsForTest(now);
-    expect(reaped).toContain('idle-a');
-    expect(reaped).not.toContain('busy-b');
-    expect(registry.list().find((s) => s.sessionId === 'idle-a')?.alive).toBe(false);
-    expect(registry.list().find((s) => s.sessionId === 'busy-b')?.alive).toBe(true);
-    registry.dispose();
   });
 
   it('evicts LRU sessions when maxLiveSessions is exceeded on create', async () => {
     const { factory } = buildFakeFactory();
     const registry = new SessionRegistry({
       sdkQueryFactory: factory,
-      idleTtlMs: 0, // pure LRU cap
       maxLiveSessions: 2,
-      idleReapIntervalMs: 60_000,
     });
     registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {} });
     await waitFor(() => (registry.list().find((s) => s.sessionId === 's1')?.lastSeq ?? 0) >= 1);
@@ -1184,7 +1147,6 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
     const alive = registry.list().filter((s) => s.alive).map((s) => s.sessionId).sort();
     expect(alive).toEqual(['s2', 's3']);
     expect(registry.list().find((s) => s.sessionId === 's1')?.alive).toBe(false);
-    registry.dispose();
   });
 });
 
@@ -1244,7 +1206,6 @@ describe('回连型 bundle 的坐标注入', () => {
     });
     // 转发之外的 server 不该被碰。
     expect(injected.beatrice_ssh).toEqual(helperCfg.beatrice_ssh);
-    registry.dispose();
   });
 
   it('没有 socket 路径时整个摘掉回连型 bundle,而不是留一堆必然失败的工具', () => {
@@ -1257,7 +1218,6 @@ describe('回连型 bundle 的坐标注入', () => {
     expect(injected.beatrice_browser).toBeUndefined();
     expect(injected.beatrice_computer).toBeUndefined();
     expect(injected.beatrice_ssh).toBeDefined();
-    registry.dispose();
   });
 
   /**
@@ -1291,7 +1251,6 @@ describe('回连型 bundle 的坐标注入', () => {
       CC_MGR_SOCK: '/run/awb/op-7.sock',
       CC_MGR_SESSION_ID: 's1',
     });
-    registry.dispose();
   });
 });
 

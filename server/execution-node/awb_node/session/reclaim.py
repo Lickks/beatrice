@@ -1,12 +1,17 @@
-"""节点侧跨引擎会话回收:Claude 与 Codex 共享同一份活跃上限与空闲阈值。
+"""节点侧跨引擎会话回收:Claude 与 Codex 共享同一个工作集上限。
 
 为什么裁决放在节点:两个引擎的会话内存都在节点上的 daemon 里——Claude 在
 cc-mgr、Codex 在 codex app-server——只有节点能同时看到两边,也只有节点在桌面
 崩溃/离线后仍然活着。所以「两引擎活跃会话合计不超过 N」这件事必须在这里算。
 
-与 cc-mgr 自带策略的关系:``cc-mgr`` 的 ``SessionRegistry`` 仍有自己的空闲回收与
-上限(同一份值),那是 **Claude 引擎内部**的同步快闸(创建时立刻淘汰);本模块是
-**跨引擎**那层:空闲回收覆盖 Codex(它自己完全没有),上限按两引擎合计裁决。
+判据只有**条数**,没有**时间**。原先还有一条按空闲时长回收的路径,已删除:它猜
+"这条会话还有没有人在用",对「一次开好几条、来回切着聊」的用法判错(把用户正切回来
+的那条踢掉)。真正能挡住堆爆的是工作集上限——开新会话撞上限时按 LRU 淘汰最久没动的
+那条,用户手头这几条怎么切都不动。
+
+与 cc-mgr 自带策略的关系:``cc-mgr`` 的 ``SessionRegistry`` 仍有自己的上限(同一份
+值),那是 **Claude 引擎内部**的同步快闸(创建时立刻淘汰);本模块是**跨引擎**那层:
+上限按两引擎合计裁决。
 
 回收手段按引擎不同——协议本就不同,不做 if-engine 挤进公共层:
 - Claude: cc-mgr ``session/kill``(强杀,会 interrupt 当前轮)
@@ -20,7 +25,6 @@ mid-turn 线程摘走。两边「是否在轮内」都取各自 daemon 的状态
 from __future__ import annotations
 
 import logging
-import time
 from typing import TYPE_CHECKING, Any
 
 from awb_common.admin import platform_settings as platset
@@ -124,21 +128,18 @@ class SessionReclaimer:
     # 一轮扫描
     # ------------------------------------------------------------------ #
 
-    def scan_once(self, *, now_ms: int | None = None) -> dict[str, int]:
-        """跑一轮:先按空闲阈值回收, 再按两引擎合计上限做 LRU 淘汰。
+    def scan_once(self) -> dict[str, int]:
+        """跑一轮:按两引擎合计上限做 LRU 淘汰。
 
         返回计数汇总 (供日志/测试断言), 不抛异常——单个 operator 或单条会话失败
         都只记日志, 下一轮重试。
         """
         try:
             max_live = platset.sessions_max_live()
-            idle_ms = platset.sessions_idle_ms()
         except Exception:  # noqa: BLE001 — 策略读不到就本轮不动
             log.warning("session reclaim: policy read failed", exc_info=True)
-            return {"idle": 0, "cap": 0}
+            return {"cap": 0}
 
-        now = now_ms if now_ms is not None else int(time.time() * 1000)
-        idle_evicted = 0
         cap_evicted = 0
 
         for operator_id in self._live_operator_ids():
@@ -146,24 +147,11 @@ class SessionReclaimer:
             for c in candidates:
                 c["operator"] = operator_id
 
-            # 1) 空闲回收:非轮内、且距上次活动超过空闲阈值。
-            kept: list[dict[str, Any]] = []
-            for c in candidates:
-                if (
-                    idle_ms > 0
-                    and not c["turnActive"]
-                    and (now - c["lastActivityMs"]) >= idle_ms
-                    and self._evict(c, "idle")
-                ):
-                    idle_evicted += 1
-                else:
-                    kept.append(c)
-
-            # 2) 合计上限:超出后按最久未活动优先淘汰, 仍跳过轮内会话。
-            if max_live > 0 and len(kept) > max_live:
+            # 合计上限:超出后按最久未活动优先淘汰, 仍跳过轮内会话。
+            if max_live > 0 and len(candidates) > max_live:
                 # 最久未活动的排前面;轮内的沉底, 不到万不得已不动。
-                ordered = sorted(kept, key=lambda c: (c["turnActive"], c["lastActivityMs"]))
-                overflow = len(kept) - max_live
+                ordered = sorted(candidates, key=lambda c: (c["turnActive"], c["lastActivityMs"]))
+                overflow = len(candidates) - max_live
                 for c in ordered:
                     if overflow <= 0:
                         break
@@ -173,9 +161,6 @@ class SessionReclaimer:
                         cap_evicted += 1
                         overflow -= 1
 
-        if idle_evicted or cap_evicted:
-            log.info(
-                "session reclaim: pass done idle=%d cap=%d max_live=%d idle_ms=%d",
-                idle_evicted, cap_evicted, max_live, idle_ms,
-            )
-        return {"idle": idle_evicted, "cap": cap_evicted}
+        if cap_evicted:
+            log.info("session reclaim: pass done cap=%d max_live=%d", cap_evicted, max_live)
+        return {"cap": cap_evicted}

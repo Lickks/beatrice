@@ -54,7 +54,6 @@ type FormState = {
   gatewayUrl: string;
   gatewayKey: string;
   maxLiveSessions: string;
-  sessionIdleMinutes: string;
   reapIntervalSeconds: string;
   uploadMaxMb: string;
   uploadSshEnabled: boolean;
@@ -127,8 +126,7 @@ function toForm(settings: ControlSettings): FormState {
     codexAuthMode: settings.auth?.engines?.codex || settings.auth?.mode || settings.engine?.mode || "gateway",
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
-    maxLiveSessions: String(settings.session_policy?.max_live ?? 5),
-    sessionIdleMinutes: String(Math.round((settings.session_policy?.idle_ms ?? 1_800_000) / 60_000)),
+    maxLiveSessions: String(settings.session_policy?.max_live ?? 8),
     reapIntervalSeconds: String(Math.round((settings.session_policy?.reap_interval_ms ?? 60_000) / 1000)),
     uploadMaxMb: String(Math.round((settings.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
     uploadSshEnabled: settings.upload?.ssh_enabled === true,
@@ -702,7 +700,6 @@ export default function SettingsPage() {
     try {
       void save({
         sessions_max_live: positiveNumber(form.maxLiveSessions, "最大活动会话数"),
-        sessions_idle_ms: Math.round(positiveNumber(form.sessionIdleMinutes, "会话空闲时间") * 60_000),
         sessions_reap_interval_ms: Math.round(positiveNumber(form.reapIntervalSeconds, "回收间隔") * 1000),
       }, "运行策略已保存");
     } catch (validationError) {
@@ -1159,7 +1156,7 @@ export default function SettingsPage() {
       </section>
     </>}
 
-    {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><p className="muted">会话上限为 Claude 与 Codex 两引擎合计，由节点统一裁决；任一引擎的闲置会话超时会话空闲挂断。</p><div className="row"><label>最大活动会话数（两引擎合计）<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
+    {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><p className="muted">会话上限为 Claude 与 Codex 两引擎合计，由节点统一裁决；开新会话超过上限时淘汰最久未活动的那条，正在跑一轮的会话不会被淘汰。</p><div className="row"><label>最大活动会话数（两引擎合计）<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
       </form>}
 
     {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>

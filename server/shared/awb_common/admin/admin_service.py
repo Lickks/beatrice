@@ -1153,7 +1153,6 @@ class AdminService:
             k in changed
             for k in (
                 "sessions_max_live",
-                "sessions_idle_ms",
                 "sessions_reap_interval_ms",
             )
         )

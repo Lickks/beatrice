@@ -180,8 +180,9 @@ def test_legacy_group_wire_shape_is_normalized_on_write() -> None:
 def test_legacy_ccmgr_session_keys_migrate_to_engine_neutral(tmp_path: Path) -> None:
     """存量 runtime.config 里的 ccmgr_* 会话策略要迁成 sessions_* 并删掉旧键。
 
-    会话上限/空闲阈值改成跨引擎共享后键名变了；控制面读的是自己那份 runtime.config，
-    不迁就永远读不到新键 —— 管理端三项显示为空、节点拿不到值。这是升级路径，必须验。
+    会话上限改成跨引擎共享后键名变了；控制面读的是自己那份 runtime.config，
+    不迁就永远读不到新键 —— 管理端显示为空、节点拿不到值。这是升级路径，必须验。
+    旧空闲键没有目标（空闲回收已删），迁移时直接丢弃。
     """
     from awb_common.config import Settings
     from awb_cp.service import ControlPlaneService
@@ -194,19 +195,20 @@ def test_legacy_ccmgr_session_keys_migrate_to_engine_neutral(tmp_path: Path) -> 
     # 模拟升级前存下来的旧形状：只有 ccmgr_*，没有 sessions_*
     current = service.runtime_config()
     current["settings"].pop("sessions_max_live", None)
-    current["settings"].pop("sessions_idle_ms", None)
     current["settings"].pop("sessions_reap_interval_ms", None)
     current["settings"]["ccmgr_max_live_sessions"] = 11
-    current["settings"]["ccmgr_session_idle_ms"] = 900_000
     current["settings"]["ccmgr_idle_reap_interval_ms"] = 30_000
+    # 已删除的空闲键：出现在旧配置里也不能带进来
+    current["settings"]["ccmgr_session_idle_ms"] = 900_000
     store.set_platform_setting("runtime.config", current, updated_by="bootstrap")
 
     out = service.runtime_config()["settings"]
     assert out["sessions_max_live"] == 11
-    assert out["sessions_idle_ms"] == 900_000
     assert out["sessions_reap_interval_ms"] == 30_000
     for stale in ("ccmgr_max_live_sessions", "ccmgr_session_idle_ms", "ccmgr_idle_reap_interval_ms"):
         assert stale not in out
+    assert "sessions_idle_ms" not in out
     # 管理端读出来的策略块也要是真值，不能是 null
     policy = service.platform_settings()["session_policy"]
     assert policy["max_live"] == 11
+    assert "idle_ms" not in policy

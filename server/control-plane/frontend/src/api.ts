@@ -583,7 +583,6 @@ export type ControlSettings = {
   //: 用 session_policy 而非 sessions，避免与下面的控制连接 TTL 块（sessions）撞名。
   session_policy?: {
     max_live?: number;
-    idle_ms?: number;
     reap_interval_ms?: number;
     scope?: string;
   };
@@ -648,7 +647,6 @@ export type ControlSettingsPatch = {
   gateway_api_key?: string;
   clear_gateway_api_key?: boolean;
   sessions_max_live?: number;
-  sessions_idle_ms?: number;
   sessions_reap_interval_ms?: number;
   upload_max_bytes?: number;
   upload_ssh_enabled?: boolean;
