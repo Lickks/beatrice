@@ -37,6 +37,21 @@ function count(row: OperatorRow, ...keys: Array<keyof OperatorRow>): number {
   return 0;
 }
 
+/**
+ * 活会话数单独取值：心跳不再逐个 operator 探测 daemon，未采集时后端发 null。
+ * 这种「不知道」要显示成「-」，不能借 count() 塌成 0 —— 那会把「没采集」谎报成
+ * 「一个会话都没有」。
+ */
+function sessionCountOf(row: OperatorRow): number | null {
+  for (const key of ["sessions", "session_count"] as const) {
+    const raw = row[key];
+    if (raw === undefined || raw === null) continue;
+    const value = Number(raw);
+    if (Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
 function lifecycleOf(row: OperatorRow): string {
   return row.lifecycle || (row.active ? "active" : "suspended");
 }
@@ -120,7 +135,7 @@ export default function OperatorsPage() {
         <div className="stat-chip"><span className="stat-n">{rows.filter((row) => lifecycleOf(row) === "active").length}</span><span className="stat-l">启用</span></div>
         <div className="stat-chip"><span className="stat-n">{rows.filter((row) => !row.home_node_id).length}</span><span className="stat-l">未分配节点</span></div>
         <div className="stat-chip"><span className="stat-n">{rows.reduce((sum, row) => sum + count(row, "workspaces", "workspace_count"), 0)}</span><span className="stat-l">工作区</span></div>
-        <div className="stat-chip"><span className="stat-n">{rows.reduce((sum, row) => sum + count(row, "sessions", "session_count"), 0)}</span><span className="stat-l">会话</span></div>
+        <div className="stat-chip"><span className="stat-n">{rows.reduce((sum, row) => sum + (sessionCountOf(row) ?? 0), 0)}</span><span className="stat-l">会话</span></div>
       </div>
 
       <div className="row" style={{ margin: ".9rem 0" }}>
@@ -155,7 +170,7 @@ export default function OperatorsPage() {
                     {operator.unix_user ? `${operator.unix_user}(${operator.unix_uid ?? "?"})` : "未 provision"}
                   </td>
                   <td>{count(operator, "workspaces", "workspace_count")}</td>
-                  <td>{count(operator, "sessions", "session_count")}</td>
+                  <td>{sessionCountOf(operator) ?? "-"}</td>
                   <td>{count(operator, "control_sessions", "control_session_count")}</td>
                   <td className="muted">{operator.last_login_at || operator.last_session_at || "-"}</td>
                   <td className="muted">{operator.created_at || "-"}</td>

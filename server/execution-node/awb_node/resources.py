@@ -198,16 +198,35 @@ class ResourceSnapshotService:
         # 否则两条进程树的 delta 会互相污染,CPU% 全乱套。
         self._codex_process_samples: dict[str, tuple[float, int]] = {}
 
-    def snapshot(self, *, refresh: bool = False) -> dict[str, Any]:
+    def snapshot(
+        self, *, refresh: bool = False, probe_agent_sessions: bool = True
+    ) -> dict[str, Any]:
+        """采集一次资源快照。
+
+        ``probe_agent_sessions`` 决定要不要逐个 operator 去问引擎 daemon 要活会话
+        清单。那是这份快照里唯一的跨进程开销：每个 operator 一条新 unix 连接加一次
+        完整握手，Codex 侧还要按线程各来一次 ``thread/read``。这份明细只喂管理端
+        展示，没有第二个消费方，所以周期心跳传 False —— 心跳每 15 秒一次，而它只有
+        人打开资源页/节点详情时才有人看，那条按需路径走 ``probe_agent_sessions=True``。
+
+        只有带会话探测的那份进缓存：不带的那份缺 live_sessions，不能拿去回答按需
+        路径的 cache 命中。
+        """
         with self._lock:
             now = time.monotonic()
-            if not refresh and self._cached and now - self._cached[0] <= self.cache_ttl:
+            if (
+                probe_agent_sessions
+                and not refresh
+                and self._cached
+                and now - self._cached[0] <= self.cache_ttl
+            ):
                 return self._cached[1]
-            result = self._collect(now)
-            self._cached = (time.monotonic(), result)
+            result = self._collect(now, probe_agent_sessions=probe_agent_sessions)
+            if probe_agent_sessions:
+                self._cached = (time.monotonic(), result)
             return result
 
-    def _collect(self, now: float) -> dict[str, Any]:
+    def _collect(self, now: float, *, probe_agent_sessions: bool = True) -> dict[str, Any]:
         cgroup_dir = _cgroup_v2_dir(self.proc_root, self.cgroup_root)
         cpu_limit = _cpu_limit_cores(cgroup_dir)
         host_cpus = os.cpu_count() or 1
@@ -244,8 +263,10 @@ class ResourceSnapshotService:
         operators = self.store.list_operators()
         daemon_by_operator = self._daemon_pids()
         codex_daemon_by_operator = self._daemon_pids_for(self.codex)
-        sessions = self._live_sessions(daemon_by_operator)
-        codex_sessions = self._live_codex_sessions(codex_daemon_by_operator)
+        sessions = self._live_sessions(daemon_by_operator) if probe_agent_sessions else {}
+        codex_sessions = (
+            self._live_codex_sessions(codex_daemon_by_operator) if probe_agent_sessions else {}
+        )
         # 没有任何 daemon 就没有进程树要求，别白扫一遍 /proc。
         processes = (
             _scan_processes(self.proc_root)

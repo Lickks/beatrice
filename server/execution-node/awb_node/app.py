@@ -254,7 +254,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     node_agent = NodeAgent(
         settings,
-        snapshot=lambda: resources.snapshot(refresh=True),
+        # 每轮心跳取一份不带引擎会话探测的快照。那项探测每个 operator 都要新开一条
+        # unix 连接问 daemon，而它只喂管理端展示——心跳 15 秒一次，没人看也在挨个戳；
+        # 打开资源页那条按需路径（node_ops.resource_snapshot）照旧带探测。
+        snapshot=lambda: resources.snapshot(refresh=True, probe_agent_sessions=False),
         subscription_status=engine_auth.status,
         engine_status=lambda: _engine_readiness(settings),
         live_sessions=lambda: [row for row in store.list_sessions_all() if row.get("status") == "running"],

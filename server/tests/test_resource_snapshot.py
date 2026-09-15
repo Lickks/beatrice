@@ -245,6 +245,53 @@ def test_session_list_failure_degrades_per_operator(tmp_path: Path) -> None:
     assert "daemon slow" in sessions["error"]
 
 
+def test_heartbeat_snapshot_skips_agent_session_probe(tmp_path: Path) -> None:
+    """心跳那份快照不许碰 daemon：每个 operator 一条新 unix 连接是纯浪费。"""
+    service, _store, ccmgr, _cg = _fixture(tmp_path)
+    calls: list[str] = []
+    real_request = ccmgr.request
+
+    def spy(operator_id, method, params, *, timeout):
+        calls.append(method)
+        return real_request(operator_id, method, params, timeout=timeout)
+
+    ccmgr.request = spy
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False):
+        snapshot = service.snapshot(refresh=True, probe_agent_sessions=False)
+
+    assert calls == []
+    assert snapshot["operators"][0]["claude"]["live_sessions"]["available"] is False
+    # 只关掉探测，别的照旧在。
+    assert snapshot["operators"][0]["claude"]["process_count"] == 2
+
+
+def test_on_demand_snapshot_still_probes_agent_sessions(tmp_path: Path) -> None:
+    service, _store, ccmgr, _cg = _fixture(tmp_path)
+    calls: list[str] = []
+    real_request = ccmgr.request
+
+    def spy(operator_id, method, params, *, timeout):
+        calls.append(method)
+        return real_request(operator_id, method, params, timeout=timeout)
+
+    ccmgr.request = spy
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False):
+        snapshot = service.snapshot(refresh=True)
+
+    assert calls == ["session/list"]
+    assert snapshot["operators"][0]["claude"]["live_sessions"]["count"] == 1
+
+
+def test_snapshot_without_probe_never_poisons_the_cache(tmp_path: Path) -> None:
+    """不带探测的那份缺 live_sessions，不能进缓存去回答按需路径。"""
+    service, _store, _ccmgr, _cg = _fixture(tmp_path)
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False):
+        service.snapshot(probe_agent_sessions=False)
+        # 缓存仍为空，所以这次是现采的完整快照。
+        sessions = service.snapshot()["operators"][0]["claude"]["live_sessions"]
+    assert sessions["count"] == 1
+
+
 def test_ccmgr_request_performs_hello_then_session_list(tmp_path: Path) -> None:
     if not hasattr(socket, "AF_UNIX"):
         pytest.skip("unix sockets unavailable")

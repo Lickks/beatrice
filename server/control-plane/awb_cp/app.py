@@ -1095,9 +1095,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_global_model_override_delete": lambda p: (
             _runtime_model_override_delete(p), _platform_settings_get()
         )[1],
-        "admin_node_runtime_snapshot": lambda p: _node_admin_call(
-            str(p.get("node_id") or ""), "resource_snapshot", {"refresh": True}
-        ),
+        # 必须原样透传调用方的 `refresh`：资源页轮询帧传 false（走节点侧缓存），
+        # 首帧与「立即采集」传 true。原先写死 {"refresh": True} 把这个参数吞掉了 ——
+        # 前端传了等于没传，页面开着就每 5 秒强制全量采集一次。
+        "admin_node_runtime_snapshot": _node_proxy("resource_snapshot"),
         "admin_node_resource_snapshot": _node_proxy("resource_snapshot"),
         "admin_node_settings_get": _node_proxy("settings_get"),
         "admin_node_settings_patch": _runtime_settings_set,

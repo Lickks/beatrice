@@ -682,19 +682,22 @@ class ControlPlaneService:
                 for row in (operators if isinstance(operators, list) else [])
                 if isinstance(row, dict)
             )
-            active_sessions = sum(
-                int(
-                    row.get("active_sessions")
-                    or (
-                        ((row.get("claude") or {}).get("live_sessions") or {}).get("count")
-                        if isinstance((row.get("claude") or {}).get("live_sessions"), dict)
-                        else 0
-                    )
-                    or 0
-                )
+            # 各 operator 两引擎桶里报上来的活会话数。显式 available=false 的是「这次没
+            # 采到」（心跳不再逐个探测 daemon），不计入 —— 全都没采到时留 None，别回落到
+            # 那个恒空的 DB 计数装成 0。
+            counted_engines = [
+                bucket.get("live_sessions")
                 for row in (operators if isinstance(operators, list) else [])
                 if isinstance(row, dict)
-            )
+                for bucket in (row.get("claude"), row.get("codex"))
+                if isinstance(bucket, dict) and isinstance(bucket.get("live_sessions"), dict)
+            ]
+            known_sessions = [
+                int(row.get("count") or 0)
+                for row in counted_engines
+                if row.get("available") is not False
+            ]
+            active_sessions = sum(known_sessions) if known_sessions else None
             result.append(
                 {
                     **node,
@@ -709,7 +712,7 @@ class ControlPlaneService:
                         "disk_used_bytes": disk_used or None,
                         "disk_total_bytes": disk_total or None,
                         "disk_percent": round(disk_used / disk_total * 100, 1) if disk_total else None,
-                        "active_sessions": active_sessions or len(metadata.get("live_sessions") or []),
+                        "active_sessions": active_sessions,
                         "process_count": process_count,
                         "collected_at": resources.get("cached_at") if isinstance(resources, dict) else None,
                         "raw": resources,
@@ -743,11 +746,25 @@ class ControlPlaneService:
             )
         disk = resource_user.get("disk") if isinstance(resource_user.get("disk"), dict) else {}
         # 活跃会话数按引擎分别上报，这里求和。只读 claude 会让 Codex 会话在管理端恒记 0。
-        live_sessions = sum(
-            int((resource_user.get(engine) or {}).get("live_sessions", {}).get("count") or 0)
+        #
+        # 引擎桶会明确上报 available：心跳不再逐个 operator 去问 daemon（那只见于按需
+        # 快照），所以「没探过」会以 available=false 出现。那种「不知道」必须留成 null，
+        # 不能塌成 0 —— 否则管理端会把「没采集」显示成「一个会话都没有」，看起来像
+        # 这条业务指标真的是零。
+        #
+        # 只有显式 false 才算不知道：老节点的快照里可能根本没有 available 这个键，
+        # 那条路径要按原来「缺失即计 0」处理，不能因为升级控制面就把它们打成未知。
+        engine_live = [
+            (resource_user.get(engine) or {}).get("live_sessions")
             for engine in ("claude", "codex")
             if isinstance(resource_user.get(engine), dict)
-        )
+        ]
+        known_counts = [
+            int(row.get("count") or 0)
+            for row in engine_live
+            if isinstance(row, dict) and row.get("available") is not False
+        ]
+        live_sessions = sum(known_counts) if known_counts else None
         return {
             **user,
             **self.store.user_session_summary(user["id"]),

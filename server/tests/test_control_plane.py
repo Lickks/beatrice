@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -1208,6 +1209,97 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(resource["disk_percent"], 25.0)
             self.assertEqual(resource["active_sessions"], 2)
             self.assertEqual(resource["process_count"], 3)
+
+    def test_node_list_reports_unknown_active_sessions_as_none(self) -> None:
+        """心跳不再逐个探测 daemon，采不到时留 null；不能塌成 0 谎报「没有会话」。"""
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore",
+            return_value=store,
+        ):
+            settings = Settings(
+                role="control-plane",
+                data_dir=Path(tmp),
+                admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            created = service.create_node(name="node-a", public_url="https://node-a.example")
+            service.heartbeat_node(
+                node_id=created["node"]["id"],
+                credential=created["credential"],
+                metadata={
+                    "resources": {
+                        "system": {"cpu": {"usage_percent": 1.0}},
+                        "operators": [
+                            {
+                                "claude": {
+                                    "live_sessions": {
+                                        "available": False,
+                                        "count": None,
+                                        "sessions": [],
+                                    }
+                                }
+                            }
+                        ],
+                    }
+                },
+            )
+            response = client.post(
+                "/rpc",
+                headers={"Authorization": "Bearer admin-test"},
+                json={"method": "admin_node_list", "params": {}},
+            )
+            resource = response.json()["result"]["nodes"][0]["resource"]
+            self.assertIsNone(resource["active_sessions"])
+
+    def test_runtime_snapshot_passes_refresh_through(self) -> None:
+        """资源页轮询帧传 false，控制面必须原样透传给节点，不能自己改成强制刷新。"""
+        seen: list[dict] = []
+
+        class _FakeResponse:
+            def __init__(self, body: bytes) -> None:
+                self._body = body
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self) -> "_FakeResponse":
+                return self
+
+            def __exit__(self, *exc: object) -> bool:
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            seen.append(json.loads(request.data.decode("utf-8")))
+            return _FakeResponse(b'{"result": {"ok": true}}')
+
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore",
+            return_value=store,
+        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=fake_urlopen):
+            settings = Settings(
+                role="control-plane",
+                data_dir=Path(tmp),
+                admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            created = service.create_node(name="node-a", public_url="https://node-a.example")
+            response = client.post(
+                "/rpc",
+                headers={"Authorization": "Bearer admin-test"},
+                json={
+                    "method": "admin_node_runtime_snapshot",
+                    "params": {"node_id": created["node"]["id"], "refresh": False},
+                },
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(seen[0]["method"], "resource_snapshot")
+            self.assertIs(seen[0]["params"].get("refresh"), False)
 
 
 class ControlPlaneConfigTests(unittest.TestCase):
