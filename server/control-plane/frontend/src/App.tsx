@@ -9,8 +9,7 @@ import UsagePage from "./pages/UsagePage";
 import NodeDetailPage from "./pages/NodeDetailPage";
 import ResourcesPage from "./pages/ResourcesPage";
 import ClientReleasesPage from "./pages/ClientReleasesPage";
-import ClientLogsPage from "./pages/ClientLogsPage";
-import ServiceLogPage from "./pages/ServiceLogPage";
+import LogsPage from "./pages/LogsPage";
 import CompliancePage from "./pages/CompliancePage";
 import { IconBrand, IconBox, IconDownload, IconLogout, IconServer, IconSettings, IconStop, IconUsage, IconUsers } from "./icons";
 
@@ -50,13 +49,9 @@ function Shell({ children }: { children: ReactNode }) {
             <IconBox />
             发版
           </NavLink>
-          <NavLink to="/client-logs">
+          <NavLink to="/logs">
             <IconDownload />
-            客户端日志
-          </NavLink>
-          <NavLink to="/service-logs">
-            <IconServer />
-            服务日志
+            日志
           </NavLink>
           <NavLink to="/settings">
             <IconSettings />
@@ -144,21 +139,16 @@ export default function App() {
         }
       />
       <Route
-        path="/client-logs"
+        path="/logs"
         element={
           <Private>
-            <ClientLogsPage />
+            <LogsPage />
           </Private>
         }
       />
-      <Route
-        path="/service-logs"
-        element={
-          <Private>
-            <ServiceLogPage />
-          </Private>
-        }
-      />
+      {/* 旧入口并入「日志」页，保留重定向免得书签/外链失效。 */}
+      <Route path="/client-logs" element={<Navigate to="/logs" replace />} />
+      <Route path="/service-logs" element={<Navigate to="/logs" replace />} />
       <Route
         path="/settings"
         element={

@@ -352,7 +352,7 @@ export function cleanupOperatorNodeData(token: string, userId: string, scopes: s
 export function getOperatorDiagnostics(
   token: string,
   userId: string,
-  params: { since_ms?: number; limit?: number } = {}
+  params: { since_ms?: number; until_ms?: number; limit?: number } = {}
 ) {
   return rpc<OperatorDiagnostics>(token, "admin_operator_node_diagnostics", operatorNodeParams(userId, params));
 }
@@ -387,6 +387,18 @@ export type OperatorDiagnostics = {
   };
   clientUploads?: ClientLogUpload[];
   errors?: { scope: string; node_id?: string; error: string }[];
+};
+
+/** 统一「日志」页的查询参数：范围（全部/某账号）+ 时间窗 + 级别 + 上传编号。 */
+export type LogQuery = {
+  /** 账号用户名；空 = 全部（服务日志）。 */
+  operator?: string;
+  since_ms?: number;
+  until_ms?: number;
+  min_level?: string;
+  limit?: number;
+  /** 客户端上报编号（点了编号就地看正文用）。 */
+  code?: string;
 };
 
 export type GlobalCatalogModel = {
