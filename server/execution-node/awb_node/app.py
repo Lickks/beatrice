@@ -24,6 +24,7 @@ from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_node.session.codex_host import CodexError, CodexHost
 from awb_node.session.reclaim import SessionReclaimer
 from awb_common.config import Settings
+from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_node.workspace.fs_watch import FsWatchError, WorkspaceWatchHost
 from awb_common.engine.gateway_proxy import start_from_env as start_gateway_proxy
 from awb_common.isolation import harden_data_dir, probe_host_sandbox, set_gateway_proxy
@@ -641,6 +642,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 store.record_compliance_hit,
                 operator_id=operator.id,
                 session_id=hit["session_id"],
+                engine=ENGINE_CLAUDE,
                 category=hit["category"],
                 explanation=hit["explanation"],
                 model=hit["model"],
@@ -691,6 +693,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 store.record_compliance_hit,
                 operator_id=operator.id,
                 session_id=hit["session_id"],
+                engine=ENGINE_CODEX,
                 category=hit["category"],
                 explanation=hit["explanation"],
                 model=hit["model"],
