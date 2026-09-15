@@ -362,7 +362,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         asyncio.create_task(log_housekeep_loop())
 
         async def session_reclaim_loop() -> None:
-            """周期性跨引擎会话回收(Claude+Codex 共享上限与空闲阈值)。
+            """周期性跨引擎会话回收(Claude+Codex 共享工作集上限)。
 
             同步的 socket/WS 往返放到线程里跑, 不阻塞事件循环。单轮失败只记日志,
             循环继续 —— 会话回收是尽力而为的资源护卫, 不该因一次抖动停摆。
