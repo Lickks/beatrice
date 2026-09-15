@@ -127,21 +127,6 @@ class ControlPlaneService:
     #: 编排逻辑只认这个协议，测试传假的即可覆盖阶段机而不用起节点。
     migration_transport: Any | None = None
 
-    def __post_init__(self) -> None:
-        # 管理端改过的 TTL 存在库里，重启后要盖掉 env/默认值，否则改完一重启就回弹。
-        saved = self.store.get_platform_setting("control.settings")
-        if not isinstance(saved, dict):
-            return
-        self.control_session_ttl_seconds = int(
-            saved.get("control_session_ttl_sec") or self.control_session_ttl_seconds
-        )
-        self.node_access_ttl_seconds = int(
-            saved.get("node_access_token_ttl_sec") or self.node_access_ttl_seconds
-        )
-        self.node_admin_ttl_seconds = int(
-            saved.get("node_admin_token_ttl_sec") or self.node_admin_ttl_seconds
-        )
-
     def ping(self) -> bool:
         return self.store.ping()
 
@@ -1126,32 +1111,6 @@ class ControlPlaneService:
 
     # ---- platform settings ----------------------------------------------
 
-    def control_settings(self) -> dict[str, int]:
-        return {
-            "control_session_ttl_sec": int(self.control_session_ttl_seconds),
-            "node_access_token_ttl_sec": int(self.node_access_ttl_seconds),
-            "node_admin_token_ttl_sec": int(self.node_admin_ttl_seconds),
-        }
-
-    def set_control_settings(self, params: dict[str, Any]) -> dict[str, int]:
-        allowed = set(self.control_settings())
-        unknown = set(params) - allowed
-        if unknown:
-            raise ControlPlaneError(
-                "unsupported control settings: " + ", ".join(sorted(unknown))
-            )
-        next_values = self.control_settings()
-        for key, value in params.items():
-            parsed = int(value)
-            if parsed <= 0:
-                raise ControlPlaneError(f"{key} must be positive")
-            next_values[key] = parsed
-        self.control_session_ttl_seconds = next_values["control_session_ttl_sec"]
-        self.node_access_ttl_seconds = next_values["node_access_token_ttl_sec"]
-        self.node_admin_ttl_seconds = next_values["node_admin_token_ttl_sec"]
-        self.store.set_platform_setting("control.settings", next_values, updated_by="admin")
-        return next_values
-
     def platform_settings(self) -> dict[str, Any]:
         """管理端设置页的全部内容，模型目录快照除外（那份由 app 层的快照管理器补上）。"""
         from awb_common.admin.platform_settings import (
@@ -1164,7 +1123,6 @@ class ControlPlaneService:
         values = runtime["settings"]
         gateway_secret = self._secret_view(values.get("gateway_api_key"))
         gitlab_secret = self._secret_view(values.get("gitlab_token"))
-        control = self.control_settings()
         return {
             "revision": runtime["revision"],
             "updated_at": runtime.get("updated_at"),
@@ -1233,16 +1191,11 @@ class ControlPlaneService:
                 )
                 for engine in VALID_ENGINES
             },
-            "control_session_ttl_sec": control["control_session_ttl_sec"],
-            "node_access_token_ttl_sec": control["node_access_token_ttl_sec"],
-            "node_admin_token_ttl_sec": control["node_admin_token_ttl_sec"],
         }
 
     def apply_platform_settings(self, params: dict[str, Any]) -> None:
-        """把设置页一次提交拆成三摊：控制面 TTL、public_base_url、其余运行时配置。"""
-        control_keys = set(self.control_settings())
-        control_patch = {key: value for key, value in params.items() if key in control_keys}
-        runtime_patch = {key: value for key, value in params.items() if key not in control_keys}
+        """把设置页一次提交拆成两摊：public_base_url 与其余运行时配置。"""
+        runtime_patch = dict(params)
         public_base_url = runtime_patch.pop("public_base_url", None)
         if public_base_url is not None:
             normalized = str(public_base_url).strip().rstrip("/")
@@ -1260,8 +1213,6 @@ class ControlPlaneService:
                 },
                 updated_by="admin",
             )
-        if control_patch:
-            self.set_control_settings(control_patch)
         if runtime_patch:
             self.update_runtime_settings(runtime_patch)
 

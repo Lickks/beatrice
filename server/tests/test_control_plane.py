@@ -833,7 +833,6 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             ).json()["result"]
             status = status_payload["sync"]["nodes"][0]
             self.assertEqual(status_payload["auth"]["modes"], ["gateway", "claude_subscription"])
-            self.assertEqual(status_payload["control_session_ttl_sec"], settings.control_session_ttl_sec)
             self.assertEqual(status["status"], "failed")
             self.assertEqual(status["error"], "db unavailable")
 

@@ -1095,8 +1095,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_global_model_override_delete": lambda p: (
             _runtime_model_override_delete(p), _platform_settings_get()
         )[1],
-        "admin_control_settings_get": lambda p: service.control_settings(),
-        "admin_control_settings_set": lambda p: service.set_control_settings(p),
         "admin_node_runtime_snapshot": lambda p: _node_admin_call(
             str(p.get("node_id") or ""), "resource_snapshot", {"refresh": True}
         ),

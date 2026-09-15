@@ -62,9 +62,6 @@ type FormState = {
   gitlabUrl: string;
   gitlabProject: string;
   gitlabToken: string;
-  controlTtlDays: string;
-  nodeAccessMinutes: string;
-  nodeAdminMinutes: string;
 };
 
 const TABS: Array<{ id: TabId; label: string }> = [
@@ -115,9 +112,6 @@ function positiveNumber(value: string, label: string): number {
 }
 
 function toForm(settings: ControlSettings): FormState {
-  const controlTtl = settings.control_session_ttl_sec ?? settings.sessions?.control_ttl_sec;
-  const nodeAccessTtl = settings.node_access_token_ttl_sec ?? settings.sessions?.node_access_ttl_sec;
-  const nodeAdminTtl = settings.node_admin_token_ttl_sec ?? settings.sessions?.node_admin_ttl_sec;
   return {
     publicUrl: settings.public_base_url || "",
     authMode: settings.auth?.mode || settings.engine?.mode || "gateway",
@@ -133,9 +127,6 @@ function toForm(settings: ControlSettings): FormState {
     gitlabUrl: settings.gitlab?.base_url || "",
     gitlabProject: settings.gitlab?.project_path || "",
     gitlabToken: settings.gitlab?.token || "",
-    controlTtlDays: controlTtl ? String(controlTtl / 86_400) : "30",
-    nodeAccessMinutes: nodeAccessTtl ? String(nodeAccessTtl / 60) : "15",
-    nodeAdminMinutes: nodeAdminTtl ? String(nodeAdminTtl / 60) : "5",
   };
 }
 
@@ -701,9 +692,6 @@ export default function SettingsPage() {
         upload_ssh_enabled: form.uploadSshEnabled,
         workspace_quota_enabled: form.workspaceQuotaEnabled,
         workspace_quota_bytes: Math.round(Number(form.workspaceQuotaMb) * 1024 * 1024),
-        control_session_ttl_sec: Math.round(positiveNumber(form.controlTtlDays, "Control token 有效期") * 86_400),
-        node_access_token_ttl_sec: Math.round(positiveNumber(form.nodeAccessMinutes, "Node access token 有效期") * 60),
-        node_admin_token_ttl_sec: Math.round(positiveNumber(form.nodeAdminMinutes, "Node admin token 有效期") * 60),
       }, "安全与存储设置已保存");
     } catch (validationError) {
       setError(errorMessage(validationError));
@@ -1149,7 +1137,7 @@ export default function SettingsPage() {
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.uploadSshEnabled} onChange={(event) => setField("uploadSshEnabled", event.target.checked)} />允许上传到 SSH 项目</label></div>
       <p className="muted">开启后，SSH 项目的文件树可以把本机文件上传到那台远程机器；关闭时上传入口不显示，服务端也会拒绝。</p>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label></div>
-      <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
+      <div className="row" style={{ marginTop: "1.2rem" }}><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}
 
       <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><label className="checkbox-inline" style={{ marginTop: ".6rem" }}><input type="checkbox" checked={modelManual} onChange={(event) => setModelManual(event.target.checked)} /><span>手工添加（上游目录没报也计入目录，因此也出现在分组勾选候选里）</span></label></form></Modal>

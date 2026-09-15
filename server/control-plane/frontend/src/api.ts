@@ -588,14 +588,6 @@ export type ControlSettings = {
     token_fingerprint?: string | null;
     configured?: boolean;
   };
-  sessions?: {
-    control_ttl_sec?: number;
-    node_access_ttl_sec?: number;
-    node_admin_ttl_sec?: number;
-  };
-  control_session_ttl_sec?: number;
-  node_access_token_ttl_sec?: number;
-  node_admin_token_ttl_sec?: number;
   model_overrides?: Record<ModelEngine, Record<string, GlobalModelOverride>>;
   // 档位探测结果，按引擎各一份：{claude: {model_id: {...}}, codex: {...}}。
   effort_probes?: Partial<Record<ModelEngine, Record<string, unknown>>>;
@@ -638,9 +630,6 @@ export type ControlSettingsPatch = {
   gitlab_project_path?: string;
   gitlab_token?: string;
   clear_gitlab_token?: boolean;
-  control_session_ttl_sec?: number;
-  node_access_token_ttl_sec?: number;
-  node_admin_token_ttl_sec?: number;
 };
 
 export type GlobalModelConnectionTest = {
