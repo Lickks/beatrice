@@ -182,7 +182,7 @@ describe('useWorkdirUpload ssh gating', () => {
       const { result } = renderHook(() =>
         useWorkdirUpload({ workdir, sessionId: 'ssh-session', tree }),
       );
-      await waitFor(() => expect(result.current.canUpload).toBe(true));
+      await waitFor(() => expect(result.current.canWriteRemote).toBe(true));
     }
     expect(rpc).not.toHaveBeenCalled();
   });
@@ -197,7 +197,7 @@ describe('useWorkdirUpload ssh gating', () => {
         tree,
       }),
     );
-    await waitFor(() => expect(result.current.canUpload).toBe(true));
+    await waitFor(() => expect(result.current.canWriteRemote).toBe(true));
     expect(rpc).toHaveBeenCalledWith('agent_capabilities', { agent: 'claude-code' });
   });
 
@@ -213,7 +213,7 @@ describe('useWorkdirUpload ssh gating', () => {
         tree,
       }),
     );
-    await waitFor(() => expect(result.current.canUpload).toBe(true));
+    await waitFor(() => expect(result.current.canWriteRemote).toBe(true));
     expect(rpc).toHaveBeenCalledWith('agent_capabilities', { agent: 'codex' });
   });
 
@@ -234,7 +234,7 @@ describe('useWorkdirUpload ssh gating', () => {
         }),
       );
       await waitFor(() => expect(rpc).toHaveBeenCalled());
-      expect(result.current.canUpload).toBe(false);
+      expect(result.current.canWriteRemote).toBe(false);
     }
   });
 });

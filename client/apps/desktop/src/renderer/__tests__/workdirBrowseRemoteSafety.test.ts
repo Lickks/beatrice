@@ -88,7 +88,9 @@ function session(partial: Partial<Session>): Session {
 
 describe('workdir browse remote safety', () => {
   it('sends remote project Browse Files to the normal session view', () => {
-    expect(sidebarSource).toContain("if (project.scope === 'remote')");
+    // AWB 与 ssh:// 项目都在 Server 上有对应的文件 RPC,所以「remote」不再一律
+    // 退回对话页——只有 device-link 那类 serverBacked 为 false 的才退。
+    expect(sidebarSource).toContain("if (project.scope === 'remote' && !serverBacked)");
     expect(sidebarSource).toContain('navigate(`/cc-agent/${id}`)');
     expect(sidebarSource).toContain('navigate(`/cc-agent/files/${id}`)');
   });
@@ -245,11 +247,12 @@ describe('workdir browse remote safety', () => {
   it('shares workdir upload behavior across doc mode and the right-sidebar file browser', () => {
     expect(sidebarBrowseSource).toContain("import { useWorkdirUpload } from './hooks/useWorkdirUpload'");
     expect(fileBrowserBodySource).toContain("import { useWorkdirUpload } from '@/features/cc-agent/workdir-browse/hooks/useWorkdirUpload'");
+    // 管理端开关同时管上传和新建:远端是别人的机器,没开就都不给入口。
     expect(fileBrowserBodySource).toContain(
-      'onUploadFiles={isUploading ? undefined : handleUploadFiles}',
+      'onUploadFiles={isUploading || !canWriteRemote ? undefined : handleUploadFiles}',
     );
     expect(fileBrowserBodySource).toContain(
-      'onUploadFolder={isUploading ? undefined : handleUploadFolder}',
+      'onUploadFolder={isUploading || !canWriteRemote ? undefined : handleUploadFolder}',
     );
     expect(fileBrowserBodySource).toContain("onUploadFiles={() => void handleUploadFiles('')}");
     expect(fileBrowserBodySource).toContain("onUploadFolder={() => void handleUploadFolder('')}");

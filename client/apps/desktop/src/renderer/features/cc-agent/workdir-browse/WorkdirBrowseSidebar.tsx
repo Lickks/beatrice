@@ -409,7 +409,7 @@ export function WorkdirBrowseSidebar({
     uploadPaths: handleUploadPaths,
     progress: uploadProgress,
     isUploading,
-    canUpload,
+    canWriteRemote,
   } = useWorkdirUpload({
     workdir,
     sessionId,
@@ -888,7 +888,7 @@ export function WorkdirBrowseSidebar({
                   <ChevronsDownUp size={14} strokeWidth={2} />
                 </button>
               </Tip>
-              {canUpload && (
+              {canWriteRemote && (
               <DropdownMenu>
                 <Tip
                   text={t('ccAgent.workdirBrowse.treeAction.upload', {
@@ -1012,10 +1012,10 @@ export function WorkdirBrowseSidebar({
               gitIgnoredPathSet={git.ignoredPathSet}
               gitChangesOnly={git.changesOnly}
               onSelectFile={handleSelectFile}
-              onNewFile={handleNewFile}
-              onNewFolder={handleNewFolder}
-              onUploadFiles={isUploading || !canUpload ? undefined : handleUploadFiles}
-              onUploadFolder={isUploading || !canUpload ? undefined : handleUploadFolder}
+              onNewFile={canWriteRemote ? handleNewFile : undefined}
+              onNewFolder={canWriteRemote ? handleNewFolder : undefined}
+              onUploadFiles={isUploading || !canWriteRemote ? undefined : handleUploadFiles}
+              onUploadFolder={isUploading || !canWriteRemote ? undefined : handleUploadFolder}
               onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
               onDeleteFile={handleDeleteFile}
               onCopyFilePath={handleCopyFilePath}
@@ -1026,7 +1026,7 @@ export function WorkdirBrowseSidebar({
               onOpenInBrowser={remoteHostId || deviceId ? undefined : handleOpenInBrowser}
               onRename={handleRename}
               onMoveEntry={handleMoveEntry}
-              onUploadDrop={isUploading || !canUpload ? undefined : handleUploadPaths}
+              onUploadDrop={isUploading || !canWriteRemote ? undefined : handleUploadPaths}
               pendingCreate={pendingCreate}
               onPendingSubmit={handlePendingSubmit}
               onPendingCancel={handlePendingCancel}

@@ -272,7 +272,7 @@ function FileBrowserBodyWithWorkdir({
     uploadPaths: handleUploadPaths,
     progress: uploadProgress,
     isUploading,
-    canUpload,
+    canWriteRemote,
   } = useWorkdirUpload({
     workdir,
     sessionId: ctx.sessionId,
@@ -865,7 +865,7 @@ function FileBrowserBodyWithWorkdir({
           onRefresh={handleRefresh}
           isRefreshing={isRefreshing}
           isUploading={isUploading}
-          canUpload={canUpload}
+          canWriteRemote={canWriteRemote}
           gitEnabled={git.enabled && git.isGitRepo}
           gitChangesOnly={git.changesOnly}
           onToggleGitChangesOnly={handleToggleGitChangesOnly}
@@ -907,9 +907,9 @@ function FileBrowserBodyWithWorkdir({
                 gitChangesOnly={git.changesOnly}
                 onSelectFile={handleSelectFile}
                 onPreviewImage={handlePreviewImage}
-                onUploadFiles={isUploading || !canUpload ? undefined : handleUploadFiles}
-                onUploadFolder={isUploading || !canUpload ? undefined : handleUploadFolder}
-                onUploadDrop={isUploading || !canUpload ? undefined : handleUploadPaths}
+                onUploadFiles={isUploading || !canWriteRemote ? undefined : handleUploadFiles}
+                onUploadFolder={isUploading || !canWriteRemote ? undefined : handleUploadFolder}
+                onUploadDrop={isUploading || !canWriteRemote ? undefined : handleUploadPaths}
                 onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
                 onDeleteFile={handleDeleteEntry}
                 onRename={handleRename}
@@ -986,7 +986,7 @@ function TreeHeader({
   onRefresh,
   isRefreshing,
   isUploading,
-  canUpload,
+  canWriteRemote,
   gitEnabled,
   gitChangesOnly,
   onToggleGitChangesOnly,
@@ -1000,7 +1000,7 @@ function TreeHeader({
   onRefresh: () => void;
   isRefreshing: boolean;
   isUploading: boolean;
-  canUpload: boolean;
+  canWriteRemote: boolean;
   gitEnabled: boolean;
   gitChangesOnly: boolean;
   onToggleGitChangesOnly: () => void;
@@ -1048,7 +1048,7 @@ function TreeHeader({
                 <ChevronsDownUp size={14} strokeWidth={2} />
               </button>
             </Tip>
-            {canUpload && (
+            {canWriteRemote && (
             <DropdownMenu>
               <Tip
                 text={t('ccAgent.workdirBrowse.treeAction.upload', {

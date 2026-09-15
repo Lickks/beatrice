@@ -234,6 +234,32 @@ export async function sshCreateFolder(workdir: string, relPath: string): Promise
   });
 }
 
+/**
+ * 右键「新建文件 / 新建文件夹」的前置检查:目标已存在就报错,不动它。
+ *
+ * `sshWriteFile` 写空串会直接截断同名文件,`ssh_fs_mkdir` 是 `mkdir -p`、撞名
+ * 静默成功——两个都不会告诉用户名字被占了。本地工作区不是这样:`createFile`
+ * 用 `fs.open(abs, 'wx')`(存在即失败,见 file-browser-core 的 scanner.ts),
+ * 所以这里跟本地对齐。远端是用户自己的机器,宁可回一句「已存在」,也不要无声
+ * 毁掉一个文件。
+ *
+ * 判据取父目录的一次 listing,而不是 stat 目标再猜错误码:目标不存在时 daemon
+ * 回的错误与连不上同码,靠它分辨会把「连不上」误判成「不存在」而放行。
+ */
+export async function sshAssertEntryFree(workdir: string, relPath: string): Promise<void> {
+  const norm = String(relPath ?? '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  if (!norm.trim()) throw new Error('a name is required');
+  const cut = norm.lastIndexOf('/');
+  const parent = cut < 0 ? '' : norm.slice(0, cut);
+  const name = cut < 0 ? norm : norm.slice(cut + 1);
+  const entries = await sshListDir(workdir, parent);
+  if (entries.some((entry) => entry.name === name)) {
+    throw new Error(`"${name}" already exists`);
+  }
+}
+
 export async function sshWriteFile(
   workdir: string,
   relPath: string,

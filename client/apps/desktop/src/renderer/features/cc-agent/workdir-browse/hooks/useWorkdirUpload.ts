@@ -60,19 +60,24 @@ export function useWorkdirUpload({
 }: UseWorkdirUploadOptions) {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<WorkdirUploadProgress | null>(null);
-  // SSH 项目往的是别人的机器,平台管理员没打开开关就当没有上传这回事——入口
-  // 直接不给,而不是让用户点了才吃一个报错。AWB / 本机工作区一律可传。
-  const [canUpload, setCanUpload] = useState(!workdir.startsWith(SSH_WORKDIR_SCHEME));
+  // SSH 项目往的是别人的机器,平台管理员没打开开关就当没有写入这回事——入口
+  // 直接不给,而不是让用户点了才吃一个报错。AWB / 本机工作区一律可写。
+  //
+  // 这个开关管的不只是上传:新建文件/文件夹、改名、删除也都落在「往别人的
+  // 机器上增删搬」这一档,和 Server 侧 `_require_ssh_upload` 拦的是同一类操作,
+  // 所以四处菜单项共用这一个值。改既有文件的内容(编辑器保存)不在此列,
+  // Server 对 `ssh_fs_write` 也不挂闸。
+  const [canWriteRemote, setCanWriteRemote] = useState(!workdir.startsWith(SSH_WORKDIR_SCHEME));
   const activeUploadIdRef = useRef<string | null>(null);
   const isUploading = progress !== null;
 
   useEffect(() => {
     if (!workdir.startsWith(SSH_WORKDIR_SCHEME)) {
-      setCanUpload(true);
+      setCanWriteRemote(true);
       return;
     }
     let live = true;
-    setCanUpload(false);
+    setCanWriteRemote(false);
     void (async () => {
       try {
         const awb = window.electronAPI.awb;
@@ -84,10 +89,10 @@ export function useWorkdirUpload({
           agent: dbToMakerAgentKind(session?.agentKind),
         });
         const enabled = (result as { ssh_upload_enabled?: unknown } | null)?.ssh_upload_enabled;
-        if (live) setCanUpload(enabled === true);
+        if (live) setCanWriteRemote(enabled === true);
       } catch (error) {
         // 问不到就当没开:多藏一个菜单项,好过点下去报错。
-        log.warn('ssh upload capability lookup failed', { error: String(error) });
+        log.warn('ssh write capability lookup failed', { error: String(error) });
       }
     })();
     return () => {
@@ -256,5 +261,5 @@ export function useWorkdirUpload({
     [runUpload],
   );
 
-  return { uploadFiles, uploadFolder, uploadPaths, progress, isUploading, canUpload };
+  return { uploadFiles, uploadFolder, uploadPaths, progress, isUploading, canWriteRemote };
 }

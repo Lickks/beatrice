@@ -104,6 +104,7 @@ import {
   isSshWorkdir,
   parseSshWorkdir,
   resolveSshWorkdir,
+  sshAssertEntryFree,
   sshCreateFolder,
   sshDownloadFile,
   sshDownloadFileAbs,
@@ -121,16 +122,19 @@ function errorText(err: unknown): string {
 }
 
 /**
- * SSH 上传失败的两种「不是用户的错」翻译成人话:管理端关着开关,以及执行节点
+ * SSH 写操作的两种「不是用户的错」翻译成人话:管理端关着开关,以及执行节点
  * 还是旧版本(没有 fs_write_chunk)。其余原样透出。
+ *
+ * 上传和新建/改名/删除共用同一道闸——管理端的开关字面就叫「允许上传到 SSH
+ * 项目」,所以文案照它的名字写,用户才知道去哪儿开。
  */
-function describeSshUploadError(err: unknown): string {
+function describeSshRemoteWriteError(err: unknown): string {
   const text = errorText(err);
   if (/ssh_upload_disabled|disabled by the platform admin/i.test(text)) {
-    return '平台管理员未开启「允许上传到 SSH 项目」,无法上传到远程机器';
+    return '平台管理员未开启「允许上传到 SSH 项目」,无法写入远程机器';
   }
   if (/unknown method|unknown op/i.test(text)) {
-    return '当前 Beatrice Server 版本还不支持上传到 SSH 项目,请让管理员升级服务端';
+    return '当前 Beatrice Server 版本还不支持写入 SSH 项目,请让管理员升级服务端';
   }
   return text;
 }
@@ -995,8 +999,16 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.CREATE_FILE, async (_event, args: MutateEntryArgs) => {
     try {
-      if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
-        return { ok: false as const, message: 'Creating files on SSH projects is not supported yet' };
+      const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
+      if (sshWorkdir) {
+        // 远端建文件 = 写一个空文件。先确认目标空着:ssh_fs_write 会把同名文件
+        // 截成空,而本地 createFile 是 'wx'(存在即失败),这里跟本地对齐。
+        await sshAssertEntryFree(sshWorkdir, args.relPath);
+        await sshWriteFile(sshWorkdir, args.relPath, '');
+        return {
+          ok: true as const,
+          stat: { relPath: args.relPath, type: 'file' as const, size: 0, mtimeMs: Date.now() },
+        };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         const stat = await awbCreateFile(args.workdir, args.relPath);
@@ -1011,14 +1023,21 @@ export function registerFileBrowserIpc(): void {
       return { ok: true as const, stat };
     } catch (err) {
       log.warn('create-file failed', { relPath: args.relPath, error: String(err) });
-      return { ok: false as const, message: String(err) };
+      return { ok: false as const, message: describeSshRemoteWriteError(err) };
     }
   });
 
   ipcMain.handle(FILE_BROWSER_INVOKE.CREATE_FOLDER, async (_event, args: MutateEntryArgs) => {
     try {
-      if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
-        return { ok: false as const, message: 'Creating folders on SSH projects is not supported yet' };
+      const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
+      if (sshWorkdir) {
+        // 同 CREATE_FILE:ssh_fs_mkdir 是 mkdir -p,撞名会静默成功。
+        await sshAssertEntryFree(sshWorkdir, args.relPath);
+        await sshCreateFolder(sshWorkdir, args.relPath);
+        return {
+          ok: true as const,
+          stat: { relPath: args.relPath, type: 'directory' as const, size: 0, mtimeMs: Date.now() },
+        };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         const stat = await awbCreateFolder(args.workdir, args.relPath);
@@ -1033,7 +1052,7 @@ export function registerFileBrowserIpc(): void {
       return { ok: true as const, stat };
     } catch (err) {
       log.warn('create-folder failed', { relPath: args.relPath, error: String(err) });
-      return { ok: false as const, message: String(err) };
+      return { ok: false as const, message: describeSshRemoteWriteError(err) };
     }
   });
 
@@ -1060,7 +1079,7 @@ export function registerFileBrowserIpc(): void {
         toRel: args.toRel,
         error: String(err),
       });
-      return { ok: false as const, message: String(err) };
+      return { ok: false as const, message: describeSshRemoteWriteError(err) };
     }
   });
 
@@ -1680,7 +1699,7 @@ export function registerFileBrowserIpc(): void {
         } catch (err) {
           errors.push({
             localPath: item.localPath,
-            message: sshWorkdir ? describeSshUploadError(err) : errorText(err),
+            message: sshWorkdir ? describeSshRemoteWriteError(err) : errorText(err),
           });
         }
         completedFiles += 1;
