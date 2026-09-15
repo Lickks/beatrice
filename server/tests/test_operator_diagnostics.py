@@ -202,6 +202,60 @@ class ExportDayTests(unittest.TestCase):
         self.assertEqual(diag.collect_day_files(self.data, date="2026-09-14"), [])
 
 
+class FileListAndReadTests(unittest.TestCase):
+    """页面单位是「文件」：先清单，再按 rel 读某一个。rel 只当查表键，不拼路径。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_list_then_read_service_log(self) -> None:
+        logs = self.data / "logs"
+        logs.mkdir(parents=True)
+        # 用 bytes 写，避免 Windows 文本模式把 \n 翻成 \r\n 影响字节数断言。
+        (logs / "execution-node-2026-09-14.log").write_bytes(b"hello day14\n")
+        (logs / "execution-node-2026-09-15.log").write_bytes(b"day15\n")
+
+        rows = diag.list_day_files(self.data, date="2026-09-14")
+        self.assertEqual([r["rel"] for r in rows], ["logs/execution-node-2026-09-14.log"])
+        self.assertEqual(rows[0]["bytes"], len(b"hello day14\n"))
+
+        got = diag.read_day_file(
+            self.data, date="2026-09-14", operator_row=None, rel="logs/execution-node-2026-09-14.log"
+        )
+        assert got is not None
+        self.assertIn("hello day14", got["text"])
+        self.assertFalse(got["truncated"])
+
+    def test_read_rejects_rel_outside_whitelist(self) -> None:
+        logs = self.data / "logs"
+        logs.mkdir(parents=True)
+        (logs / "execution-node-2026-09-14.log").write_text("x\n", encoding="utf-8")
+        # 越界路径、其它日期的文件、不存在的名字——都查不到（白名单派生的，不拼路径）。
+        for bad in ("../../etc/passwd", "logs/execution-node-2026-09-15.log", "logs/nope.log"):
+            self.assertIsNone(
+                diag.read_day_file(self.data, date="2026-09-14", operator_row=None, rel=bad), bad
+            )
+
+    def test_client_uploads_listed_by_day_and_operator(self) -> None:
+        day = self.data / "client-logs" / "2026-09-14"
+        (day / "AB23-CD45").mkdir(parents=True)
+        (day / "AB23-CD45" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
+        (day / "AB23-CD45" / "meta.json").write_text('{"operator": "op-1"}', encoding="utf-8")
+        (day / "ZZ99-ZZ99").mkdir(parents=True)
+        (day / "ZZ99-ZZ99" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
+        (day / "ZZ99-ZZ99" / "meta.json").write_text('{"operator": "op-2"}', encoding="utf-8")
+
+        op = _FakeOperator("op-1", "alice", home_dir=str(self.data / "operators" / "alice" / "home"))
+        rows = diag.list_day_files(self.data, date="2026-09-14", operator_row=op)
+        rels = sorted(r["rel"] for r in rows)
+        # 只该看到 op-1 的那份；op-2 的不进来。
+        self.assertEqual(rels, ["client/AB23-CD45/logs.jsonl"])
+
+
 class _FakeOperator:
     """节点侧 Operator 的最小形状：name 存的是 user_id，username 从 personal_root 推。"""
 

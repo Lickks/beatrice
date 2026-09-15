@@ -12,6 +12,8 @@ per-operator daemon 日志（cc-mgr / codex / ssh helper）、以及客户端上
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,9 @@ MAX_DAEMON_TAIL_BYTES = 256 * 1024
 
 #: 单个上传正文读取上限（与 client_logs.MAX_READ_BYTES 同量级，这里只取头部）。
 _DEFAULT_SINCE_MS = 24 * 60 * 60 * 1000
+
+#: 浏览器里「查看某个日志文件」一次读多少字节。文件可能有兆级，超出截断。
+MAX_TEXT_BYTES = 4 * 1024 * 1024
 
 #: 导出单天日志时单个文件的读取上限。诊断是「看」，导出是「留底」，仍要有闸：
 #: 一个 32MB 的当天文件 + 归档全带上，控制面要把它 base64 过 JSON，太大不划算。
@@ -279,48 +284,154 @@ def _blob(path: Path) -> dict[str, Any] | None:
     return {"name": path.name, "bytes": len(data), "b64": base64.b64encode(data).decode("ascii")}
 
 
+def _safe_name(name: str) -> bool:
+    return bool(re.match(r"^[A-Za-z0-9._-]+$", name or ""))
+
+
+def _client_upload_files(source: Any, date: str, operator_id: str) -> list[tuple[str, Path, str]]:
+    """某一天该账号的客户端上报正文文件，返回 ``(rel, path, label)``。
+
+    目录结构是 ``client-logs/<日期>/<编号>/``，天然按天分；按 meta 里的 operator
+    （存的是 user_id）过滤到具体账号。``operator_id`` 为空则不筛（全部）。
+    """
+    root = _data_dir(source) / "client-logs" / date
+    if not root.is_dir():
+        return []
+    out: list[tuple[str, Path, str]] = []
+    for code_dir in sorted(root.iterdir()):
+        if not code_dir.is_dir() or not _safe_name(code_dir.name):
+            continue
+        logs = code_dir / "logs.jsonl"
+        if not logs.is_file():
+            continue
+        if operator_id:
+            try:
+                meta = json.loads((code_dir / "meta.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if str((meta or {}).get("operator") or "") != operator_id:
+                continue
+        out.append((f"client/{code_dir.name}/logs.jsonl", logs, f"客户端上报 · {code_dir.name}"))
+    return out
+
+
+def day_file_map(
+    source: Any,
+    *,
+    date: str,
+    operator_row: Any | None = None,
+) -> dict[str, dict[str, Any]]:
+    """这一天**允许访问**的日志文件白名单：``{rel: {group, path}}``。
+
+    - ``operator_row`` 为空：这一天的**服务进程日志**（``<role>-<日期>.log`` 及其 ``.N``）。
+    - ``operator_row`` 给了：该账号这一天的 daemon 日志（当前文件 + 当天归档）与该账号的
+      客户端上报正文。
+
+    文件是靠**枚举**出来的，请求里的 ``rel`` 只当查表的键——不拿对端给的名字去拼路径，
+    越界/猜测的名字自然查不到。
+    """
+    data = _data_dir(source)
+    out: dict[str, dict[str, Any]] = {}
+
+    if operator_row is None:
+        logs = data / "logs"
+        if logs.is_dir():
+            for path in sorted(logs.glob("*.log*")):
+                if path.is_file() and _safe_name(path.name) and parse_daily_name(path.name) == date:
+                    out[f"logs/{path.name}"] = {"group": "", "path": path}
+        return out
+
+    op_id = str(getattr(operator_row, "id", "") or "")
+    home_dir = str(getattr(operator_row, "home_dir", "") or "")
+    if home_dir:
+        state = Path(home_dir).parent / "state"
+        for label, sub in (("cc-mgr", "ccmgr"), ("codex", "codex"), ("ssh-helper", "ssh")):
+            directory = state / sub
+            if not directory.is_dir():
+                continue
+            for path in sorted(directory.glob("*.log")):
+                if not path.is_file() or not _safe_name(path.name):
+                    continue
+                dated = parse_daily_name(path.name)
+                # 归档只认当天；当前文件（无日期）承载的就是当天内容，带上。
+                if dated is not None and dated != date:
+                    continue
+                out[f"state/{sub}/{path.name}"] = {"group": label, "path": path}
+    for rel, path, label in _client_upload_files(source, date, op_id):
+        out[rel] = {"group": label, "path": path}
+    return out
+
+
+def list_day_files(
+    source: Any,
+    *,
+    date: str,
+    operator_row: Any | None = None,
+) -> list[dict[str, Any]]:
+    """这一天的日志文件清单（**不含正文**——列表不该把文件内容全读进来）。"""
+    rows: list[dict[str, Any]] = []
+    for rel, info in day_file_map(source, date=date, operator_row=operator_row).items():
+        try:
+            stat = info["path"].stat()
+        except OSError:
+            continue
+        rows.append(
+            {
+                "rel": rel,
+                "name": info["path"].name,
+                "group": info["group"],
+                "bytes": stat.st_size,
+                "mtimeMs": int(stat.st_mtime * 1000),
+            }
+        )
+    return rows
+
+
+def read_day_file(
+    source: Any,
+    *,
+    date: str,
+    operator_row: Any | None,
+    rel: str,
+) -> dict[str, Any] | None:
+    """读白名单里某个文件的正文（超 ``MAX_TEXT_BYTES`` 截断）。不在白名单返回 None。"""
+    info = day_file_map(source, date=date, operator_row=operator_row).get(str(rel or ""))
+    if info is None:
+        return None
+    path: Path = info["path"]
+    try:
+        size = path.stat().st_size
+        with open(path, "rb") as fh:
+            raw = fh.read(MAX_TEXT_BYTES)
+    except OSError:
+        return None
+    return {
+        "rel": rel,
+        "name": path.name,
+        "group": info["group"],
+        "bytes": size,
+        "text": raw.decode("utf-8", errors="replace"),
+        "truncated": size > len(raw),
+    }
+
+
 def collect_day_files(
     source: Any,
     *,
     date: str,
     operator_row: Any | None = None,
 ) -> list[dict[str, Any]]:
-    """收集**某一天**的原始日志文件，供管理端打包下载。
+    """收集**某一天**的原始日志文件（base64 正文），供管理端打包下载。
 
-    - ``operator_row`` 为空：这一天的**服务进程日志**（``<role>-<日期>.log`` 及其 ``.N``）。
-    - ``operator_row`` 给了：该账号**这一天**的 daemon 日志——归档 ``<stem>-<日期>.log``，
-      加上当前文件（它承载的就是当天内容；daemon 只 append、跨天才归档）。
-
-    只认指定日期：与页面「按天看」同一把尺子，不会像以前那样把跨天的归档混进来。
+    与 :func:`list_day_files` 同一份白名单，只是这里连正文一起读出来（导出要留底）。
+    单文件超过 ``EXPORT_MAX_BYTES_PER_FILE`` 的跳过。
     """
-    if operator_row is None:
-        wanted = f"-{date}.log"
-        return [
-            blob
-            for path in sorted(_log_dir(source).glob("*.log*"))
-            if path.is_file() and wanted in path.name
-            for blob in [_blob(path)]
-            if blob is not None
-        ]
-
     out: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for label, path in daemon_log_paths(operator_row):
-        directory = path.parent
-        if not directory.is_dir():
+    for rel, info in day_file_map(source, date=date, operator_row=operator_row).items():
+        blob = _blob(info["path"])
+        if blob is None:  # 空/超限/读不动
             continue
-        # 归档：<stem>-<日期>.log；当前文件也带上（当天内容）。
-        for candidate in sorted(directory.glob("*.log")):
-            is_archive = parse_daily_name(candidate.name) == date
-            is_current = parse_daily_name(candidate.name) is None
-            if not (is_archive or is_current):
-                continue
-            if candidate.name in seen:
-                continue
-            seen.add(candidate.name)
-            blob = _blob(candidate)
-            if blob is not None:
-                out.append({**blob, "group": label})
+        out.append({**blob, "group": info["group"], "rel": rel})
     return out
 
 

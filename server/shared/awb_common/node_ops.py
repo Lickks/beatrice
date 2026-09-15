@@ -215,6 +215,8 @@ class NodeOperations:
             "operator_diagnostics": self.operator_diagnostics,
             "service_log_read": self.service_log_read,
             "log_export_day": self.log_export_day,
+            "log_day_list": self.log_day_list,
+            "log_day_read": self.log_day_read,
             "settings_get": self.settings_get,
             "settings_patch": self.settings_patch,
             "runtime_config_apply": self.runtime_config_apply,
@@ -568,6 +570,38 @@ class NodeOperations:
             "node_id": str(getattr(self.settings, "node_id", "") or ""),
             "files": files,
         }
+
+    def log_day_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """列出本节点某一天的日志**文件**（不含正文），给管理端「日志」页的文件清单。"""
+        from awb_common.admin import operator_diagnostics as diag
+
+        date = str(params.get("date") or "").strip()
+        if not date:
+            raise NodeOpsError("date required", "bad_params")
+        operator = None
+        if params.get("user_id") or params.get("operator") or params.get("name"):
+            operator = self._operator(params, required=False)
+        return {
+            "date": date,
+            "node_id": str(getattr(self.settings, "node_id", "") or ""),
+            "files": diag.list_day_files(self.settings, date=date, operator_row=operator),
+        }
+
+    def log_day_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        """读本节点某一天的某个日志文件正文（``rel`` 来自 :meth:`log_day_list`）。"""
+        from awb_common.admin import operator_diagnostics as diag
+
+        date = str(params.get("date") or "").strip()
+        rel = str(params.get("rel") or "").strip()
+        if not date or not rel:
+            raise NodeOpsError("date and rel required", "bad_params")
+        operator = None
+        if params.get("user_id") or params.get("operator") or params.get("name"):
+            operator = self._operator(params, required=False)
+        result = diag.read_day_file(self.settings, date=date, operator_row=operator, rel=rel)
+        if result is None:
+            raise NodeOpsError("log file not found", "not_found")
+        return result
 
     def _operator(self, params: dict[str, Any], *, required: bool = True) -> Operator | None:
         identifier = str(

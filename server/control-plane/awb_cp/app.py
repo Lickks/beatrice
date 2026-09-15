@@ -587,6 +587,81 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 rows.append({**row, "node_id": node_id, "node_name": name})
         return {"date": str(params.get("date") or ""), "lines": rows, "errors": errors}
 
+    def _log_scope(
+        operator: str,
+    ) -> tuple[list[str], dict[str, Any], Any | None]:
+        """把范围（全部 / 某账号）解析成「要问哪些节点 + 节点侧参数 + 解析出的账号」。
+
+        节点侧的 name 列存的是 **user_id**，不是用户名——必须先在控制面解析。账号的
+        daemon 只跑在归属节点上，所以按账号只问那一台，别让其余节点回 404。
+        """
+        node_ids = [
+            str(n.get("id") or "")
+            for n in service.list_nodes_with_user_counts()
+            if n.get("id") and n.get("status") != "disabled"
+        ]
+        params: dict[str, Any] = {}
+        if not operator:
+            return node_ids, params, None
+        try:
+            current = service.operator_view(str(operator))
+        except ControlPlaneError as error:
+            raise ControlPlaneError(f"user not found: {operator}") from error
+        params["user_id"] = str(current.get("id") or "")
+        home = str(current.get("home_node_id") or "")
+        return ([home] if home in node_ids else []), params, current
+
+    def _log_day_list(params: dict[str, Any]) -> dict[str, Any]:
+        """列出某一天的日志**文件**（清单，不含正文）。
+
+        页面单位是「文件」而不是「行」：先给你这一天有哪些文件，再点开看某一个。
+        控制面 + 各节点的文件合并成一份清单。
+        """
+        from awb_common.admin import operator_diagnostics as diag_mod
+
+        date = str(params.get("date") or "")
+        operator = str(params.get("operator") or "")
+        node_ids, node_params, _current = _log_scope(operator)
+        node_params["date"] = date
+
+        rows: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        # 控制面自身（「全部」范围才有它的进程日志；账号的 daemon 不在 CP 上）。
+        if not operator:
+            for item in diag_mod.list_day_files(settings, date=date):
+                rows.append({**item, "node_id": "control-plane", "node_name": "控制面"})
+        for node_id in node_ids:
+            try:
+                result = _node_admin_call(node_id, "log_day_list", node_params, timeout=AGGREGATE_TIMEOUT)
+            except ControlPlaneError as error:
+                errors.append({"node_id": node_id, "error": str(error)})
+                continue
+            node = next(
+                (n for n in service.list_nodes_with_user_counts() if str(n.get("id")) == node_id),
+                None,
+            )
+            name = str((node or {}).get("name") or node_id)
+            for item in (result or {}).get("files") or []:
+                rows.append({**item, "node_id": node_id, "node_name": name})
+        return {"date": date, "operator": operator, "files": rows, "errors": errors}
+
+    def _log_day_read(params: dict[str, Any]) -> dict[str, Any]:
+        """读某一天某个文件的正文（``rel`` / ``node_id`` 来自清单）。"""
+        from awb_common.admin import operator_diagnostics as diag_mod
+
+        date = str(params.get("date") or "")
+        operator = str(params.get("operator") or "")
+        rel = str(params.get("rel") or "")
+        node_id = str(params.get("node_id") or "")
+        if node_id == "control-plane":
+            result = diag_mod.read_day_file(settings, date=date, operator_row=None, rel=rel)
+            if result is None:
+                raise ControlPlaneError("log file not found")
+            return result
+        _, node_params, _current = _log_scope(operator)
+        node_params.update({"date": date, "rel": rel})
+        return _node_admin_call(node_id, "log_day_read", node_params, timeout=AGGREGATE_TIMEOUT)
+
     def _operator_diagnostics(params: dict[str, Any]) -> dict[str, Any]:
         """账号详情「诊断」页的一次取数：把这个账号的证据全拉齐。
 
@@ -957,6 +1032,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_client_log_read": _client_log_read,
         "admin_operator_node_diagnostics": _operator_diagnostics,
         "admin_service_log_read": _service_log_read,
+        "admin_log_day_list": _log_day_list,
+        "admin_log_day_read": _log_day_read,
         "admin_operator_node_detail": lambda p: _operator_node_call(p, "user_detail"),
         "admin_operator_node_workspace_list": lambda p: _operator_node_call(p, "user_workspace_list"),
         "admin_operator_node_workspace_create": lambda p: _operator_node_call(p, "user_workspace_create"),
@@ -1087,26 +1164,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(date or "")):
             raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
 
-        node_ids = [
-            str(n.get("id") or "")
-            for n in service.list_nodes_with_user_counts()
-            if n.get("id") and n.get("status") != "disabled"
-        ]
-        params: dict[str, Any] = {"date": date}
-        prefix = "service"
-        if operator:
-            # 节点侧的 name 列存的是 user_id，不是用户名——必须先在控制面解析成 id，
-            # 否则节点按名字查不到账号，直接 not_found。
-            try:
-                current = service.operator_view(str(operator))
-            except ControlPlaneError as error:
-                raise HTTPException(status_code=404, detail=str(error)) from error
-            params["user_id"] = str(current.get("id") or "")
-            prefix = f"operator-{operator}"
-            # 账号的 daemon 只跑在归属节点上，别的节点压根没这个账号——只问那一台，
-            # 免得其余节点回 404 被当成错误写进 zip。
-            home = str(current.get("home_node_id") or "")
-            node_ids = [home] if home in node_ids else []
+        node_ids, params, _current = _log_scope(operator)
+        params["date"] = date
+        prefix = f"operator-{operator}" if operator else "service"
 
         import base64
         import io
