@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from awb_common.logging_setup import parse_log_line
+from awb_common.logging_setup import parse_daily_name, parse_log_line
 
 #: 进程日志返回给管理端的行数上限。管理端是浏览器，一次塞太多只卡页面。
 DEFAULT_LIMIT = 500
@@ -132,20 +132,36 @@ def read_node_log(
 
 
 def _daemon_entries(personal_root: Path) -> list[tuple[str, Path]]:
-    """按子系统名列出 personal_root 下的 daemon 日志。
+    """按子系统名列出该账号要看的 daemon 日志。
 
-    用 glob 而不是拼 ``<operator_id>.log``：调用方（awbctl 应急路径）手上只有用户名，
-    没有内部 id，而 personal_root 下每个子系统只有这一个账号的文件，glob 结果唯一。
+    每个子系统取两份：**当前文件**（daemon 正写的那份，可能刚被跨天清空）+ **最近一份
+    按天归档**。daemon 日志按天归档后会越攒越多（30 天 × 3 个子系统），全带上会让诊断
+    响应涨到几十 MB；排障要的是「现在 + 刚过去的这段」，够用即可。
+
+    用 glob 而不是拼 ``<operator_id>.log``：awbctl 应急路径手上只有用户名、没有内部 id。
     """
     out: list[tuple[str, Path]] = []
-    for name, pattern in (
-        ("cc-mgr", "ccmgr/*.log"),
-        ("codex", "codex/*.log"),
-    ):
-        out.extend((name, p) for p in sorted((personal_root / "state").glob(pattern)))
-    helper = personal_root / "state" / "ssh" / "helper.log"
-    if helper.is_file():
-        out.append(("ssh-helper", helper))
+    state = personal_root / "state"
+    for label, subdir in (("cc-mgr", "ccmgr"), ("codex", "codex")):
+        directory = state / subdir
+        if not directory.is_dir():
+            continue
+        current = [p for p in sorted(directory.glob("*.log")) if parse_daily_name(p.name) is None]
+        archives = [p for p in sorted(directory.glob("*.log")) if parse_daily_name(p.name) is not None]
+        # 当前文件可能刚被跨天清空（0 字节），空的就跳过，保留最近归档。
+        for path in current:
+            if path.stat().st_size > 0:
+                out.append((label, path))
+        if archives:
+            out.append((label, archives[-1]))
+    helper_current = state / "ssh" / "helper.log"
+    if helper_current.is_file() and helper_current.stat().st_size > 0:
+        out.append(("ssh-helper", helper_current))
+    helper_archives = [
+        p for p in sorted((state / "ssh").glob("*.log")) if parse_daily_name(p.name) is not None
+    ]
+    if helper_archives:
+        out.append(("ssh-helper", helper_archives[-1]))
     return out
 
 
@@ -161,8 +177,6 @@ def read_service_log(
     与 :func:`read_node_log` 的区别：那个按 ``op=`` 收拢到一个账号，这个不按账号，
     用于「服务整体不对」时看全量。日期缺省是今天（UTC）——与文件命名同基准。
     """
-    from awb_common.logging_setup import parse_daily_name
-
     wanted_date = str(date or "").strip() or _date_key_now()
     level_floor = _LEVEL_ORDER.get(str(min_level or "info").strip().upper(), 0)
     capped = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))

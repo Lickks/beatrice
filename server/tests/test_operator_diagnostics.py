@@ -121,6 +121,26 @@ class DaemonLogTests(unittest.TestCase):
     def test_missing_daemon_logs_is_empty(self) -> None:
         self.assertEqual(diag.read_daemon_logs_by_name(self.data, "nobody"), [])
 
+    def test_archives_are_bounded_to_current_plus_latest(self) -> None:
+        """daemon 按天归档后会越攒越多；诊断只取「当前 + 最近一份归档」，别把 30 天全带上。
+
+        回归锁定：曾经用 ``ccmgr/*.log`` 全 glob，30 天 × 3 子系统的正文会一起塞进诊断响应。
+        """
+        root = self.data / "operators" / "alice" / "state"
+        (root / "ccmgr").mkdir(parents=True)
+        (root / "ccmgr" / "op-1.log").write_text("", encoding="utf-8")  # 刚跨天被清空
+        for day in ("2026-09-10", "2026-09-12", "2026-09-14"):
+            (root / "ccmgr" / f"ccmgr-{day}.log").write_text(f"ccmgr {day}\n", encoding="utf-8")
+        (root / "codex").mkdir(parents=True)
+        (root / "codex" / "op-1.log").write_text("codex current\n", encoding="utf-8")
+
+        rows = diag.read_daemon_logs_by_name(self.data, "alice")
+        names = sorted(Path(row["path"]).name for row in rows)
+        # 空的当前文件跳过 → cc-mgr 只留最近归档；codex 只有当前文件。
+        self.assertEqual(names, ["ccmgr-2026-09-14.log", "op-1.log"])
+        ccmgr = next(r for r in rows if r["name"] == "cc-mgr")
+        self.assertIn("2026-09-14", ccmgr["text"])
+
 
 class _FakeOperator:
     """节点侧 Operator 的最小形状：name 存的是 user_id，username 从 personal_root 推。"""
