@@ -1,13 +1,14 @@
-"""按账号聚合服务端排障证据。
+"""按账号聚合服务端排障证据、以及「某天有哪些日志文件」的清单。
 
-线上出问题时，同一个账号的证据散在四处：进程日志 ``logs/<role>.log``、三个
+线上出问题时，同一个账号的证据散在四处：进程日志 ``logs/<role>-<日期>.log``、三个
 per-operator daemon 日志（cc-mgr / codex / ssh helper）、以及客户端上报落盘的
-``client-logs/``。以前要 SSH 上机器逐个 ``docker exec`` + 翻文件，这个模块把它们
+``client-logs/<日期>/``。以前要 SSH 上机器逐个 ``docker exec`` + 翻文件，这个模块把它们
 收成一次调用返回。
 
-进程日志按 ``op=<用户名>`` 过滤后解析成结构化行（见 ``logging_setup.parse_log_line``），
-时间戳是统一的 UTC；daemon 日志是子进程自己写的、格式各异且**没有时间戳**，
-所以原样按尾部返回，由调用方分栏展示，不混进时间线假装有序。
+**对外一律用规范名**：``<归属>-<日期>.<扩展名>``。盘上的名字只对正在写它的进程负责——
+daemon 当前文件不带日期（跟着日子改名会甩掉它的 fd）、客户端上报正文一律叫
+``logs.jsonl``。文件一旦离开自己的目录，「归谁 / 哪一天」就只剩文件名能说明，所以
+:func:`day_file_map` 在清单里就换成规范名，下载与导出沿用同一个。
 """
 
 from __future__ import annotations
@@ -15,10 +16,17 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from awb_common.logging_setup import parse_daily_name, parse_log_line
+from awb_common.logging_setup import (
+    DAEMON_SUBSYSTEMS,
+    daemon_current_log,
+    log_file_name,
+    parse_daily_name,
+    parse_log_line,
+)
 
 #: 进程日志返回给管理端的行数上限。管理端是浏览器，一次塞太多只卡页面。
 DEFAULT_LIMIT = 500
@@ -30,11 +38,8 @@ MAX_DAEMON_TAIL_BYTES = 256 * 1024
 #: 单个上传正文读取上限（与 client_logs.MAX_READ_BYTES 同量级，这里只取头部）。
 _DEFAULT_SINCE_MS = 24 * 60 * 60 * 1000
 
-#: 浏览器里「查看某个日志文件」一次读多少字节。文件可能有兆级，超出截断。
-MAX_TEXT_BYTES = 4 * 1024 * 1024
-
-#: 导出单天日志时单个文件的读取上限。诊断是「看」，导出是「留底」，仍要有闸：
-#: 一个 32MB 的当天文件 + 归档全带上，控制面要把它 base64 过 JSON，太大不划算。
+#: 下载单个日志文件的字节上限：一个 32MB 的当天文件 + 归档全带上，控制面要把它 base64
+#: 过 JSON，太大不划算，管理端也吃不消。
 EXPORT_MAX_BYTES_PER_FILE = 64 * 1024 * 1024
 
 
@@ -151,8 +156,8 @@ def _daemon_entries(personal_root: Path) -> list[tuple[str, Path]]:
     """
     out: list[tuple[str, Path]] = []
     state = personal_root / "state"
-    for label, subdir in (("cc-mgr", "ccmgr"), ("codex", "codex")):
-        directory = state / subdir
+    for label, _subdir in DAEMON_SUBSYSTEMS:
+        directory = daemon_current_log(state, label).parent
         if not directory.is_dir():
             continue
         current = [p for p in sorted(directory.glob("*.log")) if parse_daily_name(p.name) is None]
@@ -163,14 +168,6 @@ def _daemon_entries(personal_root: Path) -> list[tuple[str, Path]]:
                 out.append((label, path))
         if archives:
             out.append((label, archives[-1]))
-    helper_current = state / "ssh" / "helper.log"
-    if helper_current.is_file() and helper_current.stat().st_size > 0:
-        out.append(("ssh-helper", helper_current))
-    helper_archives = [
-        p for p in sorted((state / "ssh").glob("*.log")) if parse_daily_name(p.name) is not None
-    ]
-    if helper_archives:
-        out.append(("ssh-helper", helper_archives[-1]))
     return out
 
 
@@ -288,44 +285,80 @@ def _safe_name(name: str) -> bool:
     return bool(re.match(r"^[A-Za-z0-9._-]+$", name or ""))
 
 
-def _client_upload_files(source: Any, date: str, operator_id: str) -> list[tuple[str, Path, str]]:
-    """某一天该账号的客户端上报正文文件，返回 ``(rel, path, label)``。
-
-    目录结构是 ``client-logs/<日期>/<编号>/``，天然按天分；按 meta 里的 operator
-    （存的是 user_id）过滤到具体账号。``operator_id`` 为空则不筛（全部）。
-    """
+def _upload_dirs(source: Any, date: str) -> list[Path]:
+    """``client-logs/<日期>/<编号>/`` 下这一天所有上报目录。"""
     root = _data_dir(source) / "client-logs" / date
     if not root.is_dir():
         return []
-    out: list[tuple[str, Path, str]] = []
-    for code_dir in sorted(root.iterdir()):
-        if not code_dir.is_dir() or not _safe_name(code_dir.name):
+    return sorted(d for d in root.iterdir() if d.is_dir() and _safe_name(d.name))
+
+
+def _upload_body(upload_dir: Path) -> Path | None:
+    logs = upload_dir / "logs.jsonl"
+    try:
+        if logs.is_file() and logs.stat().st_size > 0:
+            return logs
+    except OSError:
+        return None
+    return None
+
+
+def _upload_operator_id(upload_dir: Path) -> str:
+    """上报落盘时记的 operator（存的是 **user_id**）。读不到就给空串。"""
+    try:
+        meta = json.loads((upload_dir / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str((meta or {}).get("operator") or "")
+
+
+def _client_upload_files(
+    source: Any,
+    date: str,
+    operator_ids: frozenset[str] | None,
+) -> list[tuple[str, Path]]:
+    """某一天要收的客户端上报正文文件，返回 ``(rel, path)``。
+
+    目录结构是 ``client-logs/<日期>/<编号>/``，天然按天分。``operator_ids`` 给 ``None``
+    表示全收；给集合则按 meta 里的 operator（**user_id**）过滤——一个账号可能在别的节点
+    登录过，所以账号范围是按 id 筛，不是按本节点有没有这个账号。
+    """
+    out: list[tuple[str, Path]] = []
+    for upload_dir in _upload_dirs(source, date):
+        body = _upload_body(upload_dir)
+        if body is None:
             continue
-        logs = code_dir / "logs.jsonl"
-        if not logs.is_file():
+        if operator_ids is not None and _upload_operator_id(upload_dir) not in operator_ids:
             continue
-        if operator_id:
-            try:
-                meta = json.loads((code_dir / "meta.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if str((meta or {}).get("operator") or "") != operator_id:
-                continue
-        out.append((f"client/{code_dir.name}/logs.jsonl", logs, f"客户端上报 · {code_dir.name}"))
+        out.append((f"client/{upload_dir.name}/logs.jsonl", body))
     return out
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
 
 
 def day_file_map(
     source: Any,
     *,
     date: str,
-    operator_row: Any | None = None,
+    service: bool = False,
+    operator_rows: Sequence[Any] = (),
+    operator_ids: frozenset[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """这一天**允许访问**的日志文件白名单：``{rel: {group, path}}``。
+    """这一天**允许访问**的日志文件白名单：``{rel: {group, path, name, owner, kind}}``。
 
-    - ``operator_row`` 为空：这一天的**服务进程日志**（``<role>-<日期>.log`` 及其 ``.N``）。
-    - ``operator_row`` 给了：该账号这一天的 daemon 日志（当前文件 + 当天归档）与该账号的
-      客户端上报正文。
+    - ``service``：收这一天的**进程日志**（``<归属>-<日期>.log`` 及其 ``.N``）。
+    - ``operator_rows``：每个账号收它这一天的 **daemon** 日志。
+    - ``operator_ids``：客户端上报的归属过滤（``None`` = 不筛）。上报可能落在账号归属
+      之外的节点（用户在别的机器登录过），所以这一维按 **user_id** 单独给；不给就退回用
+      ``operator_rows`` 里的 id（账号范围）。
+
+    同一份原始文件只会出现在一个 ``rel`` 下，所以即便 scope 同时要服务与账号，也不会重复。
+
+    ``name`` 是**规范下载名**（``<归属>-<日期>.<扩展名>``），与盘上的名字无关；``rel``
+    是内部查表键，只在读文件时原样回传。``owner`` 是归属（服务角色或用户名）、``kind``
+    是 ``service`` / ``daemon`` / ``client``——管理端按这一个面分类与展示。
 
     文件是靠**枚举**出来的，请求里的 ``rel`` 只当查表的键——不拿对端给的名字去拼路径，
     越界/猜测的名字自然查不到。
@@ -333,44 +366,86 @@ def day_file_map(
     data = _data_dir(source)
     out: dict[str, dict[str, Any]] = {}
 
-    if operator_row is None:
+    if service:
         logs = data / "logs"
-        if logs.is_dir():
-            for path in sorted(logs.glob("*.log*")):
-                if path.is_file() and _safe_name(path.name) and parse_daily_name(path.name) == date:
-                    out[f"logs/{path.name}"] = {"group": "", "path": path}
-        return out
+        for path in sorted(logs.glob("*.log*")) if logs.is_dir() else []:
+            if not path.is_file() or not _safe_name(path.name):
+                continue
+            if parse_daily_name(path.name) != date:
+                continue
+            # 盘上就是规范名（``<归属>-<日期>.log``，续卷带 ``.N``），原样用。
+            out[f"logs/{path.name}"] = {
+                "group": "service",
+                "path": path,
+                "name": path.name,
+                "owner": path.name.rsplit("-", 3)[0],
+                "kind": "service",
+            }
 
-    op_id = str(getattr(operator_row, "id", "") or "")
-    home_dir = str(getattr(operator_row, "home_dir", "") or "")
-    if home_dir:
-        state = Path(home_dir).parent / "state"
-        for label, sub in (("cc-mgr", "ccmgr"), ("codex", "codex"), ("ssh-helper", "ssh")):
-            directory = state / sub
+    known = {str(getattr(row, "id", "") or ""): _username(row) for row in operator_rows}
+    today = _today()
+    for operator_row in operator_rows:
+        owner = _username(operator_row)
+        for label, _subdir in DAEMON_SUBSYSTEMS:
+            directory = daemon_state_dir_for(source, operator_row, label)
             if not directory.is_dir():
                 continue
             for path in sorted(directory.glob("*.log")):
                 if not path.is_file() or not _safe_name(path.name):
                     continue
                 dated = parse_daily_name(path.name)
-                # 归档只认当天；当前文件（无日期）承载的就是当天内容，带上。
+                if dated is None and date != today:
+                    # 当前文件只承载**今天**的内容；查过去某天只该给归档。（daemon 跨天
+                    # 重启前，当前文件里也可能还躺着昨天的行，但那是同一份文件，切不开。）
+                    continue
                 if dated is not None and dated != date:
                     continue
-                out[f"state/{sub}/{path.name}"] = {"group": label, "path": path}
-    for rel, path, label in _client_upload_files(source, date, op_id):
-        out[rel] = {"group": label, "path": path}
+                out[f"state/{path.parent.name}/{path.name}"] = {
+                    "group": label,
+                    "path": path,
+                    "name": log_file_name(owner, date, subsystem=label),
+                    "owner": owner,
+                    "kind": "daemon",
+                }
+
+    if operator_ids is None:
+        operator_ids = frozenset(known) or None
+    for rel, path in _client_upload_files(source, date, operator_ids):
+        code = rel.split("/")[1]
+        # 归属优先用已知用户名；这是别的节点的账号时退回 id——文件仍要能下载。
+        uploader = _upload_operator_id(path.parent)
+        owner = known.get(uploader) or uploader or "client"
+        out[rel] = {
+            "group": "client",
+            "path": path,
+            "name": log_file_name(owner, date, subsystem=f"client-{code}", ext="jsonl"),
+            "owner": owner,
+            "kind": "client",
+        }
     return out
+
+
+def daemon_state_dir_for(source: Any, operator_row: Any, subsystem: str) -> Path:
+    """该账号某个 daemon 的 ``state/<子系统>/`` 目录；没有 ``home_dir`` 时按用户名推。"""
+    home_dir = str(getattr(operator_row, "home_dir", "") or "")
+    root = Path(home_dir).parent if home_dir else personal_root_for(source, _username(operator_row))
+    return daemon_current_log(root / "state", subsystem).parent
 
 
 def list_day_files(
     source: Any,
     *,
     date: str,
-    operator_row: Any | None = None,
+    service: bool = False,
+    operator_rows: Sequence[Any] = (),
+    operator_ids: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """这一天的日志文件清单（**不含正文**——列表不该把文件内容全读进来）。"""
     rows: list[dict[str, Any]] = []
-    for rel, info in day_file_map(source, date=date, operator_row=operator_row).items():
+    files = day_file_map(
+        source, date=date, service=service, operator_rows=operator_rows, operator_ids=operator_ids
+    )
+    for rel, info in files.items():
         try:
             stat = info["path"].stat()
         except OSError:
@@ -378,8 +453,10 @@ def list_day_files(
         rows.append(
             {
                 "rel": rel,
-                "name": info["path"].name,
+                "name": info["name"],
                 "group": info["group"],
+                "owner": info["owner"],
+                "kind": info["kind"],
                 "bytes": stat.st_size,
                 "mtimeMs": int(stat.st_mtime * 1000),
             }
@@ -387,31 +464,36 @@ def list_day_files(
     return rows
 
 
-def read_day_file(
+def read_day_file_bytes(
     source: Any,
     *,
     date: str,
-    operator_row: Any | None,
     rel: str,
+    service: bool = False,
+    operator_rows: Sequence[Any] = (),
+    operator_ids: frozenset[str] | None = None,
 ) -> dict[str, Any] | None:
-    """读白名单里某个文件的正文（超 ``MAX_TEXT_BYTES`` 截断）。不在白名单返回 None。"""
-    info = day_file_map(source, date=date, operator_row=operator_row).get(str(rel or ""))
+    """读白名单里某个文件的**原始字节**（给单文件下载用）。
+
+    与 :func:`collect_day_files` 同一份白名单，只是只取一个。超 ``EXPORT_MAX_BYTES_PER_FILE``
+    或不在白名单都返回 None——单文件下载宁可报「过大」，也不该让管理端拉一个几百 MB 的响应。
+    """
+    files = day_file_map(
+        source, date=date, service=service, operator_rows=operator_rows, operator_ids=operator_ids
+    )
+    info = files.get(str(rel or ""))
     if info is None:
         return None
-    path: Path = info["path"]
-    try:
-        size = path.stat().st_size
-        with open(path, "rb") as fh:
-            raw = fh.read(MAX_TEXT_BYTES)
-    except OSError:
+    blob = _blob(info["path"])
+    if blob is None:
         return None
     return {
-        "rel": rel,
-        "name": path.name,
+        **blob,
+        "name": info["name"],
         "group": info["group"],
-        "bytes": size,
-        "text": raw.decode("utf-8", errors="replace"),
-        "truncated": size > len(raw),
+        "owner": info["owner"],
+        "kind": info["kind"],
+        "rel": rel,
     }
 
 
@@ -419,7 +501,9 @@ def collect_day_files(
     source: Any,
     *,
     date: str,
-    operator_row: Any | None = None,
+    service: bool = False,
+    operator_rows: Sequence[Any] = (),
+    operator_ids: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """收集**某一天**的原始日志文件（base64 正文），供管理端打包下载。
 
@@ -427,29 +511,26 @@ def collect_day_files(
     单文件超过 ``EXPORT_MAX_BYTES_PER_FILE`` 的跳过。
     """
     out: list[dict[str, Any]] = []
-    for rel, info in day_file_map(source, date=date, operator_row=operator_row).items():
+    files = day_file_map(
+        source, date=date, service=service, operator_rows=operator_rows, operator_ids=operator_ids
+    )
+    for rel, info in files.items():
         blob = _blob(info["path"])
         if blob is None:  # 空/超限/读不动
             continue
-        out.append({**blob, "group": info["group"], "rel": rel})
+        out.append(
+            {**blob, "name": info["name"], "group": info["group"], "owner": info["owner"], "rel": rel}
+        )
     return out
 
 
 def daemon_log_paths(operator_row: Any) -> list[tuple[str, Path]]:
-    """该 operator 三个 daemon 的 (子系统名, 当前日志路径)。
-
-    子系统名用于归档命名（``ccmgr-<日期>.log``）与诊断页展示；当前文件名是 operator id。
-    """
-    op_id = str(getattr(operator_row, "id", "") or "")
+    """该 operator 三个 daemon 的 (子系统名, 当前日志路径)，给跨天归档用。"""
     home_dir = str(getattr(operator_row, "home_dir", "") or "")
     if not home_dir:
         return []
     state = Path(home_dir).parent / "state"
-    return [
-        ("ccmgr", state / "ccmgr" / f"{op_id}.log"),
-        ("codex", state / "codex" / f"{op_id}.log"),
-        ("helper", state / "ssh" / "helper.log"),
-    ]
+    return [(label, daemon_current_log(state, label)) for label, _subdir in DAEMON_SUBSYSTEMS]
 
 
 def housekeep_daemon_logs(store: Any, *, retention_days: int = 30, now: Any = None) -> dict[str, int]:
@@ -467,14 +548,13 @@ def housekeep_daemon_logs(store: Any, *, retention_days: int = 30, now: Any = No
     except Exception:  # noqa: BLE001 — 日志治理失败不该拦启动
         return {"rotated": 0, "pruned": 0}
     for operator in operators:
-        for label, path in daemon_log_paths(operator):
+        for _label, path in daemon_log_paths(operator):
             if not path.is_file():
                 continue
-            if rotate_daemon_log(path, label=label, retention_days=retention_days, now=now) is not None:
+            if rotate_daemon_log(path, retention_days=retention_days, now=now) is not None:
                 rotated += 1
             pruned += prune_daemon_logs(path.parent, retention_days=retention_days, now=now)
     return {"rotated": rotated, "pruned": pruned}
-
 
 
 def _tail(path: Path, max_bytes: int = MAX_DAEMON_TAIL_BYTES) -> str:
@@ -489,17 +569,6 @@ def _tail(path: Path, max_bytes: int = MAX_DAEMON_TAIL_BYTES) -> str:
         return ""
 
 
-def read_daemon_logs(source: Any, operator_row: Any) -> list[dict[str, Any]]:
-    """按 operator 行读 daemon 日志（管理端路径，行里有 home_dir）。"""
-    home_dir = str(getattr(operator_row, "home_dir", "") or "")
-    if home_dir:
-        personal_root = Path(home_dir).parent
-    else:
-        # 没有 home_dir 的老数据：退回按用户名推 personal_root。
-        personal_root = personal_root_for(source, _username(operator_row))
-    return _daemon_reader(_daemon_entries(personal_root))
-
-
 def _username(operator_row: Any) -> str:
     """取登录用户名。节点侧 Operator 有 :attr:`username` 属性；字典/裸串走兜底。"""
     if isinstance(operator_row, str):
@@ -510,33 +579,3 @@ def _username(operator_row: Any) -> str:
     if isinstance(operator_row, dict):
         return str(operator_row.get("username") or operator_row.get("name") or "")
     return str(getattr(operator_row, "name", "") or "")
-
-
-def collect(
-    source: Any,
-    store: Any,
-    operator_row: Any,
-    *,
-    since_ms: int | None = None,
-    until_ms: int | None = None,
-    limit: int = DEFAULT_LIMIT,
-) -> dict[str, Any]:
-    """聚合一次诊断所需的服务端证据。
-
-    ``operator_row`` 传**已解析的 Operator**（而不是一个名字）：调用方用 user_id 或
-    用户名解析出它之后，这里才有 ``username``（日志按它过滤）与 ``id``（客户端上报
-    存的是 user_id，两者不能混）。
-    """
-    if operator_row is None:
-        return {"operator": "", "found": False, "generatedAtMs": int(time.time() * 1000)}
-    username = _username(operator_row)
-    node_log = read_node_log(source, username, since_ms=since_ms, until_ms=until_ms, limit=limit)
-    return {
-        "operator": username,
-        "operatorId": str(getattr(operator_row, "id", "") or ""),
-        "found": True,
-        "generatedAtMs": int(time.time() * 1000),
-        "sinceMs": _since_ms(since_ms),
-        "nodeLog": node_log,
-        "daemons": read_daemon_logs(source, operator_row),
-    }

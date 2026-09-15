@@ -216,37 +216,18 @@ class ListAndReadTest(unittest.TestCase):
         codes = [r["uploadCode"] for r in client_logs.list_uploads(self.data)]
         self.assertIn("EF67-GH89", codes)
 
-    def test_read_returns_body(self):
-        got = client_logs.read_upload(self.data, "2026-09-01", "EF67-GH89")
-        self.assertIn("EF67-GH89", got["text"])
-        self.assertFalse(got["truncated"])
-
-    def test_read_rejects_path_traversal(self):
-        for day, code in (("../..", "AB23-CD45"), ("2026-09-01", "../../etc"), ("not-a-day", "AB23-CD45")):
-            with self.assertRaises(client_logs.ClientLogError):
-                client_logs.read_upload(self.data, day, code)
-
-    def test_read_missing_upload_reports_not_found(self):
-        with self.assertRaises(client_logs.ClientLogError) as caught:
-            client_logs.read_upload(self.data, "2026-09-01", "ZZ23-ZZ45")
-        self.assertEqual(caught.exception.code, "client_log_not_found")
-
-    def test_read_truncates_oversized_body_on_a_line_boundary(self):
-        target = self.data / "client-logs" / "2026-09-01" / "EF67-GH89" / "logs.jsonl"
-        line = '{"msg":"%s"}\n' % ("x" * 1000)
-        target.write_text(line * 6000, encoding="utf-8")  # > 4MB
-        got = client_logs.read_upload(self.data, "2026-09-01", "EF67-GH89")
-        self.assertTrue(got["truncated"])
-        # 截断不得留下半行:每一行都要能解析。
-        for raw in got["text"].splitlines():
-            json.loads(raw)
+    def test_broken_meta_still_lists_the_body(self):
+        # meta 坏了不该让整条记录消失 —— 正文才是排障要的东西。
+        (self.data / "client-logs" / "2026-09-01" / "EF67-GH89" / "meta.json").write_text("{bad", encoding="utf-8")
+        codes = [r["uploadCode"] for r in client_logs.list_uploads(self.data)]
+        self.assertIn("EF67-GH89", codes)
 
     def test_list_on_empty_root(self):
         self.assertEqual(client_logs.list_uploads(Path(self.tmp.name) / "nope"), [])
 
 
 class NodeOpsDispatchTest(unittest.TestCase):
-    """节点侧 admin 方法要能被 dispatch 到（控制面扇出就是打这两个）。"""
+    """节点侧 admin 方法要能被 dispatch 到（控制面扇出就是打这个）。"""
 
     def setUp(self):
         from unittest.mock import MagicMock
@@ -274,17 +255,38 @@ class NodeOpsDispatchTest(unittest.TestCase):
         result = self.ops.dispatch("client_log_list", {})
         self.assertEqual([r["uploadCode"] for r in result["uploads"]], ["AB23-CD45"])
 
-    def test_read_dispatch(self):
-        day = time.strftime("%Y-%m-%d", time.gmtime())
-        result = self.ops.dispatch("client_log_read", {"day": day, "code": "AB23-CD45"})
-        self.assertIn("m0", result["text"])
+    def test_client_scope_lists_upload_as_downloadable_file(self):
+        """客户端上报的正文走「日志」页的文件下载，不再有单独的读取接口。
 
-    def test_read_missing_becomes_node_ops_error(self):
+        ``scope=client`` 要能在**账号不在本节点注册**时也找到上报——用户在别的机器登录过，
+        上报落在收到它的那台，那台未必持有该账号的 operator 行。
+        """
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        listed = self.ops.dispatch(
+            "log_day_list", {"date": day, "scope": "client", "user_id": "marcus"}
+        )
+        rels = [f["rel"] for f in listed["files"]]
+        self.assertEqual(rels, ["client/AB23-CD45/logs.jsonl"])
+
+        got = self.ops.dispatch(
+            "log_file_download",
+            {"date": day, "scope": "client", "user_id": "marcus", "rel": rels[0]},
+        )
+        import base64
+
+        self.assertIn(b"m0", base64.b64decode(got["b64"]))
+        # 本节点没有该账号的 operator 行，归属退回上报里记的 operator（user_id）。
+        self.assertEqual(got["name"], "marcus-client-AB23-CD45-%s.jsonl" % day)
+
+    def test_download_missing_becomes_node_ops_error(self):
         from awb_common.node_ops import NodeOpsError
 
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self.assertRaises(NodeOpsError):
-            self.ops.dispatch("client_log_read", {"day": day, "code": "ZZ23-ZZ45"})
+            self.ops.dispatch(
+                "log_file_download",
+                {"date": day, "scope": "client", "user_id": "marcus", "rel": "client/ZZ/zz.jsonl"},
+            )
 
 
 if __name__ == "__main__":

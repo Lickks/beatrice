@@ -1,38 +1,36 @@
 /**
  * 日志页 —— **唯一的日志入口**，单位是**日志文件**。
  *
- * 不是「把每一条日志行铺一屏」——那是把过滤工作丢给人。这里先给你**这一天有哪些文件**
- * （文件名、来源节点、大小、时间），点开看某一个文件的正文，或整天下载。
+ * 不是「把每一条日志行铺一屏」——那是把过滤工作丢给人。这里只给你**这一天有哪些文件**
+ * （文件名、归属、大小、时间），然后**下载**：单个文件，或这一天整包。
  *
- * 范围两种：
- *  - **全部**（不选账号）→ 控制面与各节点这一天的进程日志文件（`<role>-<日期>.log`）。
- *  - **某个账号** → 该账号这一天的 daemon 日志文件（cc-mgr / codex / ssh-helper）与
- *    客户端上报正文文件。
+ * 归属是**一个面**上的选择——都回答「这份日志归谁」：
+ *  - **控制面**：平台自己的进程日志；
+ *  - **某台节点**：那台节点的进程日志；
+ *  - **某个账号**：它的 daemon（cc-mgr / codex / ssh-helper）与客户端上报。
+ * 默认「全部归属」= 上面所有。不预览：日志是文件，看完要留底。
  *
- * 日期是唯一的时间维度（日志按天归档）。「下载这一天」把清单里的原始文件打成一个 zip。
+ * 日期是唯一的时间维度（日志按天归档）。文件名一律是规范名 ``<归属>-<日期>.<扩展名>``。
  */
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import {
+  getLogOptions,
   listClientLogs,
   listLogFiles,
-  listOperators,
-  readClientLog,
-  readLogFile,
-  type ClientLogDetail,
+  logFileDownloadUrl,
   type ClientLogUpload,
-  type ControlPlaneOperator,
   type LogFileEntry,
+  type LogOptions,
 } from "../api";
 import { useAuth } from "../auth";
-import Modal from "../components/Modal";
 import { IconDownload, IconRefresh } from "../icons";
 
-const REASON_LABELS: Record<string, string> = {
-  manual: "用户手动上传",
-  "crash-immediate": "崩溃即时",
-  "crash-backfill": "崩溃补传",
+const KIND_LABELS: Record<string, string> = {
+  service: "进程日志",
+  daemon: "daemon",
+  client: "客户端上报",
 };
 
 function todayUtc(): string {
@@ -58,70 +56,54 @@ function time(ms: unknown): string {
   return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
 }
 
-function reasonLabel(value: unknown): string {
-  const raw = String(value || "");
-  return REASON_LABELS[raw] || raw || "不可用";
+/** 下载一个 blob：日志与整包都走这里，省得两处各写一遍 a.click。 */
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
-
-function environment(row: Partial<ClientLogUpload>): string {
-  return (
-    [row.appVersion && `v${row.appVersion}`, row.platform, row.arch, row.osVersion]
-      .filter(Boolean)
-      .join(" · ") || "不可用"
-  );
-}
-
-/** 打开中的文件（正文就地弹窗）。 */
-type OpenedFile = { name: string; group: string; text: string; bytes: number; truncated: boolean };
 
 export default function LogsPage() {
   const { token } = useAuth();
-  // 账号详情的「查看日志」用 ?operator=<用户名> 预选范围；URL 是唯一入口，页面无 props。
+  // 账号详情的「查看日志」用 ?operator=<用户名> 预选归属；URL 是唯一入口，页面无 props。
   const [params, setParams] = useSearchParams();
-  const [scope, setScope] = useState(params.get("operator") || "");
+  const [scope, setScope] = useState(params.get("operator") ? `operator:${params.get("operator")}` : "");
   const [date, setDate] = useState(todayUtc());
-  const [operators, setOperators] = useState<ControlPlaneOperator[]>([]);
+  const [options, setOptions] = useState<LogOptions>({ date: "", nodes: [], operators: [] });
 
   const [files, setFiles] = useState<LogFileEntry[]>([]);
-  const [clientRows, setClientRows] = useState<ClientLogUpload[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [opened, setOpened] = useState<OpenedFile | null>(null);
-  const [detail, setDetail] = useState<ClientLogDetail | null>(null);
   const [code, setCode] = useState("");
+  const [matches, setMatches] = useState<ClientLogUpload[] | null>(null);
 
+  // URL 里的账号是外部入口（账号详情），跟着它走；其余归属的切换只改本地状态。
   const urlOperator = params.get("operator") || "";
-  useEffect(() => { setScope(urlOperator); }, [urlOperator]);
-
-  const changeScope = (next: string) => {
-    setScope(next);
-    const updated = new URLSearchParams(params);
-    if (next) updated.set("operator", next);
-    else updated.delete("operator");
-    setParams(updated, { replace: true });
-  };
+  useEffect(() => {
+    if (urlOperator) setScope(`operator:${urlOperator}`);
+  }, [urlOperator]);
 
   useEffect(() => {
     if (!token) return;
-    void listOperators(token).then(setOperators).catch(() => setOperators([]));
-  }, [token]);
+    void getLogOptions(token, { date })
+      .then(setOptions)
+      .catch(() => setOptions({ date, nodes: [], operators: [] }));
+  }, [token, date]);
+
+  const scopeToken = scope.startsWith("operator:") ? scope.slice("operator:".length) : "";
 
   const load = useCallback(async () => {
     if (!token) return;
     setBusy(true);
     setError("");
     try {
-      const result = await listLogFiles(token, { date, operator: scope || undefined });
+      const result = await listLogFiles(token, { date, scope: scope || undefined });
       setFiles(result.files || []);
       setErrors((result.errors || []).map((e) => `${e.node_id}：${e.error}`));
-      // 账号范围额外拉一条客户端上报摘要，给人「这天有没有上报」的判断依据。
-      if (scope) {
-        const uploads = await listClientLogs(token, { operator: scope });
-        setClientRows(uploads.uploads || []);
-      } else {
-        setClientRows([]);
-      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -131,24 +113,29 @@ export default function LogsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const openFile = async (file: LogFileEntry) => {
+  const changeScope = (next: string) => {
+    setScope(next);
+    const updated = new URLSearchParams(params);
+    if (next.startsWith("operator:")) updated.set("operator", next.slice("operator:".length));
+    else updated.delete("operator");
+    setParams(updated, { replace: true });
+  };
+
+  // 单文件下载：带 token 走 fetch 拿 blob（附件响应不能只靠 <a href>）。
+  const downloadFile = async (file: LogFileEntry) => {
     if (!token) return;
     setBusy(true);
+    setError("");
     try {
-      const result = await readLogFile(token, {
+      const url = logFileDownloadUrl({
         date,
         rel: file.rel,
         node_id: file.node_id,
-        operator: scope || undefined,
+        scope: scope || undefined,
       });
-      setOpened({
-        name: result.name || file.name,
-        group: file.node_name || result.group || "",
-        text: result.text,
-        bytes: result.bytes,
-        truncated: Boolean(result.truncated),
-      });
-      setError("");
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}`);
+      saveBlob(await response.blob(), file.name);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -156,34 +143,20 @@ export default function LogsPage() {
     }
   };
 
-  const openUpload = async (row: ClientLogUpload) => {
-    if (!token) return;
-    try {
-      setDetail(await readClientLog(token, { node_id: row.node_id, day: row.day, code: row.uploadCode }));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
-  // 「下载这一天」：控制面把清单里的原始文件打成一个 zip。带 token 走 fetch 拿 blob。
+  // 「下载这一天」：控制面把清单里的原始文件打成一个 zip。
   const downloadDay = async () => {
     if (!token) return;
     setBusy(true);
     setError("");
     try {
       const query = new URLSearchParams({ date });
-      if (scope) query.set("operator", scope);
+      if (scope) query.set("scope", scope);
       const response = await fetch(`/admin/logs/export?${query}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) throw new Error(`导出失败：HTTP ${response.status}`);
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `beatrice-${scope || "service"}-${date}.zip`;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      const label = (scope || "all").replace(":", "-");
+      saveBlob(await response.blob(), `beatrice-${label}-${date}.zip`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -191,22 +164,25 @@ export default function LogsPage() {
     }
   };
 
-  // 「按编号」是独立维度：编号唯一，直接定位那一次上报。
+  // 按编号定位：编号唯一，列出那一次上报（正文仍在清单里按天取）。
   const searchByCode = async (event: FormEvent) => {
     event.preventDefault();
     if (!token || !code.trim()) return;
     setBusy(true);
     setError("");
     try {
-      const result = await listClientLogs(token, { code: code.trim(), operator: scope || undefined });
-      if (result.uploads?.length === 1) {
-        const row = result.uploads[0];
-        setDetail(await readClientLog(token, { node_id: row.node_id, day: row.day, code: row.uploadCode }));
-      } else if (!result.uploads?.length) {
+      const result = await listClientLogs(token, { code: code.trim(), operator: scopeToken || undefined });
+      const rows = result.uploads || [];
+      setMatches(rows);
+      if (rows.length === 1) {
+        // 有唯一匹配就切到那一天、那个账号，省得人再自己找。上报里存的 operator 是
+        // **user_id**，要用归属候选项反查用户名（默认 scope 下没有候选项就不切账号）。
+        const row = rows[0];
+        setDate(row.day);
+        const owner = options.operators.find((op) => op.id && op.id === row.operator);
+        if (owner) changeScope(`operator:${owner.username}`);
+      } else if (!rows.length) {
         setError("没有找到这个编号的上报记录。");
-      } else {
-        setClientRows(result.uploads || []);
-        setError(`这个编号有 ${result.uploads.length} 条记录，已在下方列出。`);
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -226,9 +202,9 @@ export default function LogsPage() {
         <div>
           <h1 className="page-title">日志</h1>
           <p className="page-desc">
-            按<strong>日期</strong>列出这一天的日志<strong>文件</strong>。范围「全部」是控制面与各节点的进程日志；
-            选某个<strong>账号</strong>则看该账号的 daemon 与客户端上报。点文件看内容，或整天下载。
-            日志按天归档，保留 30 天。
+            按<strong>日期</strong>列出这一天的日志<strong>文件</strong>，按<strong>归属</strong>
+            （控制面 / 节点 / 账号）收拢。日志按天归档、保留 30 天，<strong>只供下载、不预览</strong>
+            ——单独下一个文件，或整个归属打成一个 zip。
           </p>
         </div>
         <div className="row">
@@ -242,11 +218,17 @@ export default function LogsPage() {
       </div>
 
       <form className="row" onSubmit={(e) => void searchByCode(e)} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-        <label style={{ flex: "0 1 220px" }}>范围
+        <label style={{ flex: "0 1 240px" }}>归属
           <select value={scope} onChange={(e) => changeScope(e.target.value)}>
-            <option value="">全部（服务日志）</option>
-            {operators.map((op) => (
-              <option key={op.id} value={op.username}>{op.username}</option>
+            <option value="">全部归属</option>
+            <option value="service">控制面</option>
+            {options.nodes.map((node) => (
+              <option key={node.id} value={`node:${node.id}`}>{node.name}（节点）</option>
+            ))}
+            {options.operators.map((op) => (
+              <option key={op.username} value={`operator:${op.username}`}>
+                {op.username}（账号 · {op.home_node_name || op.home_node_id}）
+              </option>
             ))}
           </select>
         </label>
@@ -269,80 +251,39 @@ export default function LogsPage() {
         {busy ? "加载中…" : `${files.length} 个文件 · 共 ${bytes(totalBytes)}`}
       </p>
 
-      <section className="panel">
-        {files.length === 0
-          ? <div className="empty">
-              {busy ? "加载中…" : "这一天没有日志文件。换一天，或检查范围。"}
-            </div>
-          : <div className="table-wrap"><table>
-              <thead><tr><th>文件</th><th>来源</th><th>分类</th><th>大小</th><th>更新时间</th><th /></tr></thead>
-              <tbody>{files.map((file) => <tr key={`${file.node_id}-${file.rel}`}>
-                <td className="mono">{file.name}</td>
-                <td>{file.node_name || file.node_id}</td>
-                <td className="muted">{file.group || "进程"}</td>
-                <td>{bytes(file.bytes)}</td>
-                <td>{time(file.mtimeMs)}</td>
-                <td><button className="btn sm secondary" disabled={busy} onClick={() => void openFile(file)} type="button">查看</button></td>
-              </tr>)}</tbody>
-            </table></div>}
-      </section>
-
-      {scope && clientRows.length > 0 && <section className="panel">
-        <h3>客户端上报</h3>
-        <p className="muted">该账号历史上报（编号 / 环境）。要按天取正文，点上面清单里对应的文件。</p>
+      {matches && <section className="panel">
+        <h3>编号 {code.trim()} 的匹配</h3>
         <div className="table-wrap"><table>
-          <thead><tr><th>编号</th><th>时间</th><th>平台</th><th>版本</th><th>原因</th><th>节点</th><th /></tr></thead>
-          <tbody>{clientRows.slice(0, 50).map((row) => <tr key={`${row.node_id}/${row.day}/${row.uploadCode}`}>
+          <thead><tr><th>编号</th><th>日期</th><th>上传时间</th><th>平台</th><th>节点</th></tr></thead>
+          <tbody>{matches.map((row) => <tr key={`${row.node_id}/${row.day}/${row.uploadCode}`}>
             <td className="mono"><strong>{row.uploadCode}</strong></td>
+            <td>{row.day}</td>
             <td>{time(row.receivedAt)}</td>
             <td>{row.platform || "-"}</td>
-            <td>{row.appVersion || "-"}</td>
-            <td>{reasonLabel(row.reason)}</td>
             <td>{row.node_name || row.node_id}</td>
-            <td><button className="btn sm secondary" onClick={() => void openUpload(row)} type="button">查看</button></td>
           </tr>)}</tbody>
         </table></div>
       </section>}
 
-      {opened && <Modal
-        open
-        onClose={() => setOpened(null)}
-        title={opened.name}
-        footer={<button className="btn secondary" onClick={() => setOpened(null)} type="button">关闭</button>}
-      >
-        <div className="muted" style={{ marginBottom: 8 }}>{[opened.group, bytes(opened.bytes)].filter(Boolean).join(" · ")}</div>
-        {opened.truncated && <div className="err">文件过大，只显示了前面一部分。要完整内容请「下载这一天」。</div>}
-        <pre style={{ maxHeight: "65vh", overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", fontSize: 12 }}>
-          {opened.text || "（空文件）"}
-        </pre>
-      </Modal>}
-
-      {detail && <Modal
-        open
-        onClose={() => setDetail(null)}
-        title={`日志 ${detail.uploadCode}`}
-        footer={<>
-          <button className="btn secondary" onClick={() => setDetail(null)} type="button">关闭</button>
-          <button className="btn" onClick={() => {
-            const url = URL.createObjectURL(new Blob([detail.text], { type: "application/x-ndjson;charset=utf-8" }));
-            const anchor = document.createElement("a");
-            anchor.href = url;
-            anchor.download = `beatrice-${detail.uploadCode}-${detail.day}.jsonl`;
-            anchor.click();
-            URL.revokeObjectURL(url);
-          }} type="button"><IconDownload />下载</button>
-        </>}
-      >
-        <div className="muted" style={{ marginBottom: 8 }}>
-          {[detail.meta.operator, detail.day, reasonLabel(detail.meta.reason), environment(detail.meta), bytes(detail.bytes)]
-            .filter(Boolean)
-            .join(" · ")}
-        </div>
-        {detail.truncated && <div className="err">正文过大，只显示了前一部分。</div>}
-        <pre style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", fontSize: 12 }}>
-          {detail.text}
-        </pre>
-      </Modal>}
+      <section className="panel">
+        {files.length === 0
+          ? <div className="empty">
+              {busy ? "加载中…" : "这一天没有日志文件。换一天，或换归属。"}
+            </div>
+          : <div className="table-wrap"><table>
+              <thead><tr><th>文件</th><th>归属</th><th>类别</th><th>大小</th><th>更新时间</th><th /></tr></thead>
+              <tbody>{files.map((file) => <tr key={`${file.node_id}-${file.rel}`}>
+                <td className="mono">{file.name}</td>
+                <td>{file.kind === "service" ? (file.node_name || file.node_id) : file.owner}</td>
+                <td className="muted">{KIND_LABELS[file.kind] || file.group}</td>
+                <td>{bytes(file.bytes)}</td>
+                <td>{time(file.mtimeMs)}</td>
+                <td><button className="btn sm secondary" disabled={busy} onClick={() => void downloadFile(file)} type="button">
+                  <IconDownload />下载
+                </button></td>
+              </tr>)}</tbody>
+            </table></div>}
+      </section>
     </div>
   );
 }

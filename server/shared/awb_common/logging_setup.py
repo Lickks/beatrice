@@ -5,15 +5,20 @@
 
 ## 一条规则管全部：按天切、按天留
 
-文件按 **UTC 日期**命名（与行内时间戳同一基准，``grep 2026-09-14`` 拿到的就是那天的行）::
+**文件名 = ``<归属>-YYYY-MM-DD.<扩展名>``：日期紧跟扩展名，前面是「这份日志归谁」**，
+可能是服务角色（``control-plane`` / ``execution-node``），也可能是「账号-子系统」
+（``marcus-ccmgr`` / ``marcus-ssh-helper``）。按**UTC 日期**命名（与行内时间戳同一基准，
+``grep 2026-09-14`` 拿到的就是那天的行）::
 
     <data_dir>/logs/<role>-YYYY-MM-DD.log          # 进程日志（control-plane / execution-node）
     <data_dir>/logs/<role>-YYYY-MM-DD.log.1        # 单日超上限时的续卷
 
 daemon 日志（cc-mgr / codex / ssh-helper）由子进程自己 ``open(..., "a")`` 持有 fd，
 服务端不能改名它，所以对它们用 logrotate 的 **copytruncate**：跨天时把当前文件复制成
-``<stem>-<日期>.log`` 再清空原文件（append 模式下重新写入落到末尾，安全）。见
-:func:`rotate_daemon_logs`。
+``<子系统>-<日期>.log`` 再清空原文件（append 模式下重新写入落到末尾，安全）。见
+:func:`rotate_daemon_log`。daemon 的**当前文件用不带日期的稳定名**（``ccmgr.log``）——
+它正被写、跟着日子改名只会让 fd 落空；「归谁」由所在 operator 目录给出，离开目录时
+（管理端清单 / 导出）再补上归属段（见 :func:`log_file_name`）。
 
 保留默认 **30 天**（:data:`RETENTION_DAYS`），与客户端本机日志、客户端上报同量级：
 全仓就一条心法——「日志按天，找那天的日期」。
@@ -70,6 +75,15 @@ _DAILY_NAME_RE = re.compile(r"^(?P<stem>.+?)-(?P<date>\d{4}-\d{2}-\d{2})\.log(?:
 
 #: daemon 归档 ``<stem>-YYYY-MM-DD.log``。
 _DAILY_ARCHIVE_RE = re.compile(r"^.+-(?P<date>\d{4}-\d{2}-\d{2})\.log$")
+
+#: 三个 per-operator daemon 的落盘约定：**子系统名 → operator 目录下的子目录**。
+#: 子系统名同时是归档主干（``ccmgr-<日期>.log``）与管理端展示的分类名，写它的人（三个
+#: daemon）与读它的人（清单 / 归档 / 保留清理）都从这里取，不各写一份字面量。
+DAEMON_SUBSYSTEMS: tuple[tuple[str, str], ...] = (
+    ("ccmgr", "ccmgr"),
+    ("codex", "codex"),
+    ("ssh-helper", "ssh"),
+)
 
 #: 凭证类参数的脱敏规则。日志既落盘又进管理端页面，而请求里带的凭证会跟着 URL
 #: 进日志（典型是 WS 的 ``?token=<JWT>``：节点票是有效凭证）。
@@ -165,12 +179,42 @@ def log_dir(source: Any) -> Path:
     return data_dir / "logs"
 
 
-def log_file_path(source: Any, role: str, *, date: str | None = None) -> Path:
+def log_file_path(source: Any, owner: str, *, date: str | None = None) -> Path:
     """某天的进程日志路径；``date`` 缺省为**今天**（UTC）。
 
+    ``owner`` 是 :func:`log_owner` 给出的归属段（控制面是角色名，节点是 node_id）。
     只给测试与工具用——运行时写哪一份由 :class:`DailyFileHandler` 自己按天决定。
     """
-    return log_dir(source) / f"{role}-{date or _date_key()}.log"
+    return log_dir(source) / f"{owner}-{date or _date_key()}.log"
+
+
+def daemon_state_dir(state_root: Any, subsystem: str) -> Path:
+    """某个 daemon 在 operator ``state/`` 下的目录（``state/ccmgr`` / ``state/ssh`` …）。"""
+    for name, subdir in DAEMON_SUBSYSTEMS:
+        if name == subsystem:
+            return Path(state_root) / subdir
+    raise KeyError(f"unknown daemon subsystem: {subsystem}")
+
+
+def daemon_current_log(state_root: Any, subsystem: str) -> Path:
+    """某个 daemon 正在写的那份日志（``state/<子系统>/<子系统>.log``，不带日期）。"""
+    return daemon_state_dir(state_root, subsystem) / f"{subsystem}.log"
+
+
+def log_file_name(owner: str, date: str, *, subsystem: str = "", ext: str = "log") -> str:
+    """规范文件名：``<归属>-<日期>.<扩展名>``，其中归属可以是复合词。
+
+    - 平台自己的进程：归属就是角色 —— ``control-plane-2026-09-15.log``。
+    - 账号的东西：归属是「账号-子系统」 —— ``marcus-ccmgr-2026-09-15.log``、
+      ``marcus-client-AB23-CD45-2026-09-15.jsonl``。一个账号有多个 daemon，
+      光写账号名区分不开。
+
+    盘上的名字只对**正在写它的进程**负责——daemon 当前文件不带日期（跟着日子改名会甩掉
+    fd），归档用的是子系统主干。文件一旦离开它的目录（管理端清单 / 导出 zip），「归谁」
+    就只剩文件名能说明，所以由这里统一补齐，而不是沿用盘上的名字。
+    """
+    prefix = f"{owner}-{subsystem}" if subsystem else owner
+    return f"{prefix}-{date}.{ext}"
 
 
 def normalize_level(raw: str | int | None) -> int:
@@ -201,14 +245,56 @@ def parse_log_line(line: str) -> dict[str, str] | None:
     }
 
 
+def migrate_role_log_files(directory: Path, role: str, owner: str) -> int:
+    """把按**角色名**命名的旧进程日志改成按**归属**命名。返回改名数。
+
+    节点以前写 ``execution-node-<日期>.log``：同一个角色名几台机器共用，光看文件名分不出
+    是哪台的。现在按 node_id 命名（``node_a-<日期>.log``）。卷是按节点分的，所以这个
+    目录里那份角色名文件必然是本进程的；``owner`` 与 ``role`` 相同时（控制面）不做任何事。
+    """
+    if owner == role:
+        return 0
+    renamed = 0
+    for entry in sorted(Path(directory).glob(f"{role}-*.log*")):
+        date = parse_daily_name(entry.name)
+        if date is None or not entry.is_file():
+            continue
+        # 续卷后缀（``.log.1``）要一起带走，否则名字对不上、清理也扫不到。
+        suffix = entry.name[len(f"{role}-{date}.log"):]
+        try:
+            entry.rename(Path(directory) / f"{owner}-{date}.log{suffix}")
+        except OSError:
+            continue
+        renamed += 1
+    return renamed
+
+
 def parse_daily_name(name: str) -> str | None:
-    """从 ``<role>-YYYY-MM-DD.log[.n]`` 取出日期；不是这个形状返回 None。"""
+    """从 ``<归属>-YYYY-MM-DD.log[.n]`` 取出日期；不是这个形状返回 None。"""
     match = _DAILY_NAME_RE.match(name)
     return match.group("date") if match else None
 
 
+def _safe_fragment(raw: str) -> str:
+    """把名字段（node_id / 用户名）洗成可以进文件名的形状。"""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(raw or "")).strip("._-")
+    return cleaned or "unknown"
+
+
+def log_owner(settings: Any, role: str) -> str:
+    """进程日志文件名里的**归属**段——这份日志是谁写的。
+
+    控制面就是 ``control-plane``；执行节点用**自己的 node_id**，因为多个节点跑同一个
+    角色名，都写 ``execution-node-<日期>.log`` 的话，只看文件名分不出是哪台机器的。
+    """
+    node_id = str(getattr(settings, "node_id", "") or "").strip()
+    if role == "execution-node" and node_id:
+        return _safe_fragment(node_id)
+    return _safe_fragment(role)
+
+
 class DailyFileHandler(logging.Handler):
-    """按天写 ``<role>-YYYY-MM-DD.log``；单日超上限滚 ``.N``；跨天与滚动时清过期文件。
+    """按天写 ``<归属>-YYYY-MM-DD.log``；单日超上限滚 ``.N``；跨天与滚动时清过期文件。
 
     自己管文件而不是用 ``TimedRotatingFileHandler``：后者按**写入时刻**切，且保留是
     「份数」不是「天数」，与我们要的「按天、按天留 30 天」不是一回事。
@@ -217,7 +303,7 @@ class DailyFileHandler(logging.Handler):
     def __init__(
         self,
         directory: Path,
-        role: str,
+        owner: str,
         *,
         retention_days: int = RETENTION_DAYS,
         max_bytes_per_day: int = MAX_BYTES_PER_DAY,
@@ -226,7 +312,7 @@ class DailyFileHandler(logging.Handler):
     ) -> None:
         super().__init__()
         self.directory = Path(directory)
-        self.role = role
+        self.owner = owner
         self.retention_days = retention_days
         self.max_bytes_per_day = max_bytes_per_day
         self.max_daily_backups = max_daily_backups
@@ -239,7 +325,7 @@ class DailyFileHandler(logging.Handler):
 
     def _path_for(self, date: str, seq: int) -> Path:
         suffix = "" if seq == 0 else f".{seq}"
-        return self.directory / f"{self.role}-{date}.log{suffix}"
+        return self.directory / f"{self.owner}-{date}.log{suffix}"
 
     def _open(self, date: str, seq: int) -> None:
         self._close()
@@ -268,7 +354,7 @@ class DailyFileHandler(logging.Handler):
         date = _date_key(stamp)
         if self._date != date:
             self._open(date, 0)
-            prune_daily_logs(self.directory, self.role, retention_days=self.retention_days, now=stamp)
+            prune_daily_logs(self.directory, self.owner, retention_days=self.retention_days, now=stamp)
             return
         # 同一天：超过单份上限就滚下一卷（写满最后一卷就继续追加，一天总量有上界）。
         if self._seq < self.max_daily_backups:
@@ -290,6 +376,28 @@ class DailyFileHandler(logging.Handler):
             self.handleError(record)
 
 
+def _adopt_file(source: Path, target: Path, *, owner: tuple[int, int] | None = None) -> Path | None:
+    """把 ``source`` 收进 ``target``：没有同名就直接改名，有就追加合并。
+
+    改名优先（而不是读出来重写）：改名后旧进程仍持着那个 inode 照写，内容一行不丢；
+    合并只在目标已存在时发生（那时源的写者已经改到新路径了）。
+
+    ``owner`` 是目标该有的 (uid, gid)——迁移由服务端（root）执行，不 chown 的话
+    operator 事后读不了自己的日志（隔离要求 operator 对 state 下的文件可读写）。
+    """
+    try:
+        if target.exists():
+            with open(target, "ab") as dst, open(source, "rb") as src:
+                dst.write(src.read())
+            source.unlink()
+        elif source != target:
+            source.rename(target)
+    except OSError:
+        return None
+    _apply_owner(target, owner)
+    return target
+
+
 def migrate_legacy_log_file(directory: Path, role: str) -> Path | None:
     """把旧的**无日期** ``<role>.log`` 并进按天命名，一次性。
 
@@ -304,21 +412,83 @@ def migrate_legacy_log_file(directory: Path, role: str) -> Path | None:
         content_date = _date_key(source.stat().st_mtime)
     except OSError:
         return None
-    target = Path(directory) / f"{role}-{content_date}.log"
+    return _adopt_file(source, Path(directory) / f"{role}-{content_date}.log")
+
+
+def migrate_daemon_log_layout(
+    state_root: Any,
+    subsystem: str,
+    *,
+    legacy_current: str = "",
+    legacy_archive_stem: str = "",
+) -> dict[str, int]:
+    """把升级前落盘的 daemon 日志收进现行命名，一次性（幂等，每次起 daemon 调）。
+
+    旧版当前文件叫 ``<operator_id>.log``（ssh helper 是 ``helper.log``），归档主干也
+    各不相同，同一个目录里两种主干并存、``ls`` 看不懂谁是谁。这里把当前文件并进
+    ``<子系统>.log``：内容还是今天写的就并进当前文件，已经是过去某天的就直接并进那天的
+    归档（并顺手把旧主干归档改名）。
+
+    按 mtime 归属而不是看文件名，是因为旧文件不带日期信息，而「最后一次写入是哪天」正好
+    就是它承载日志的日期。返回 ``{"adopted": n, "archives": n}``。
+    """
+    directory = daemon_state_dir(state_root, subsystem)
+    current = daemon_current_log(state_root, subsystem)
+    owner = _dir_owner(directory)
+    adopted = archives = 0
+
+    if legacy_archive_stem and legacy_archive_stem != subsystem:
+        for entry in sorted(directory.glob(f"{legacy_archive_stem}-*.log")):
+            date = parse_daily_name(entry.name)
+            if date is None or not entry.is_file():
+                continue
+            if _adopt_file(entry, directory / f"{subsystem}-{date}.log", owner=owner) is not None:
+                archives += 1
+
+    if legacy_current:
+        source = directory / str(legacy_current)
+        if source.is_file():
+            try:
+                content_date = _date_key(source.stat().st_mtime)
+            except OSError:
+                content_date = ""
+            if content_date == _date_key():
+                target = current
+            elif content_date:
+                target = directory / f"{subsystem}-{content_date}.log"
+            else:
+                target = None
+            if target is not None and _adopt_file(source, target, owner=owner) is not None:
+                adopted += 1
+    return {"adopted": adopted, "archives": archives}
+
+
+def _dir_owner(directory: Path) -> tuple[int, int] | None:
+    chown = getattr(os, "chown", None)
+    if chown is None:
+        return None
     try:
-        if target.exists():
-            with open(target, "ab") as dst, open(source, "rb") as src:
-                dst.write(src.read())
-            source.unlink()
-        else:
-            source.rename(target)
-        return target
+        stat = directory.stat()
     except OSError:
         return None
+    return (stat.st_uid, stat.st_gid)
 
 
-def prune_daily_logs(directory: Path, role: str, *, retention_days: int = RETENTION_DAYS, now: Any = None) -> int:
-    """删掉 ``<role>-<日期>.log[.n]`` 里日期早于保留窗口的份。返回删除数。"""
+def _apply_owner(path: Path, owner: tuple[int, int] | None) -> None:
+    if owner is None:
+        return
+    chown = getattr(os, "chown", None)
+    if chown is None:
+        return
+    try:
+        chown(path, owner[0], owner[1])
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def prune_daily_logs(directory: Path, owner: str, *, retention_days: int = RETENTION_DAYS, now: Any = None) -> int:
+    """删掉 ``<归属>-<日期>.log[.n]`` 里日期早于保留窗口的份。返回删除数。"""
     stamp = now if now is not None else time.time()
     if callable(stamp):
         stamp = stamp()
@@ -332,7 +502,7 @@ def prune_daily_logs(directory: Path, role: str, *, retention_days: int = RETENT
         if not entry.is_file():
             continue
         date = parse_daily_name(entry.name)
-        if date is None or not entry.name.startswith(f"{role}-"):
+        if date is None or not entry.name.startswith(f"{owner}-"):
             continue
         if date >= cutoff:
             continue
@@ -364,7 +534,11 @@ def reset_logging() -> None:
 
 
 def configure_logging(settings: Any, role: str, *, force: bool = False) -> None:
-    """配置 root logger。幂等：重复调用只替换本模块装的 handler。"""
+    """配置 root logger。幂等：重复调用只替换本模块装的 handler。
+
+    文件名里的归属取 :func:`log_owner`（节点用 node_id），所以每个进程只往**自己那份**
+    文件写，不再是一个角色名多个进程抢同一个文件。
+    """
     level = normalize_level(getattr(settings, "log_level", None))
     retention = int(getattr(settings, "log_retention_days", RETENTION_DAYS) or RETENTION_DAYS)
 
@@ -385,9 +559,12 @@ def configure_logging(settings: Any, role: str, *, force: bool = False) -> None:
     try:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(directory, 0o700)
-        # 旧的无日期文件并进按天命名，免得一直挂在目录里与当天文件混淆。
-        migrate_legacy_log_file(directory, role)
-        file_handler = DailyFileHandler(directory, role, retention_days=retention)
+        owner = log_owner(settings, role)
+        # 旧的无日期文件并进按天命名，免得一直挂在目录里与当天文件混淆；
+        # 再把按角色名命名的份改成按归属命名（节点 → node_id）。
+        migrate_legacy_log_file(directory, owner)
+        migrate_role_log_files(directory, role, owner)
+        file_handler = DailyFileHandler(directory, owner, retention_days=retention)
         file_handler.setFormatter(formatter)
         file_handler.addFilter(context_filter)
         file_handler._awb_handler = True  # type: ignore[attr-defined]
@@ -415,15 +592,13 @@ def configure_logging(settings: Any, role: str, *, force: bool = False) -> None:
 def rotate_daemon_log(
     path: Path,
     *,
-    label: str | None = None,
     retention_days: int = RETENTION_DAYS,
     now: Any = None,
 ) -> Path | None:
-    """把「昨天及更早」的 daemon 当前日志归档成 ``<label>-<日期>.log`` 并清空原文件。
+    """把「昨天及更早」写下的 daemon 当前日志归档成 ``<子系统>-<日期>.log`` 并清空原文。
 
-    当前文件名是 ``<operator_id>.log``（daemon 自己按这个路径写），归档名用**子系统名**
-    （``ccmgr`` / ``codex`` / ``helper``）——operator 目录本身已经说明是谁的，文件名再写
-    一遍 id 只会让 ``ls`` 变难认。不传 ``label`` 时退回用原文件名的主干。
+    归档主干取当前文件的主干：现行命名下当前文件就叫 ``<子系统>.log``（``ccmgr.log``、
+    ``ssh-helper.log``），主干天然是子系统名，不必再传。
 
     daemon 用自己的 fd ``open(..., "a")`` 持续写，服务端不能改名它（改了它还在写旧
     inode），所以用 copytruncate。append 模式下清空后新写入自动落到文件末尾，不需要
@@ -445,8 +620,7 @@ def rotate_daemon_log(
     content_date = _date_key(stat.st_mtime)
     if content_date >= _date_key(float(stamp)):
         return None  # 还是今天写的，留着
-    stem = label or path.stem
-    archive = path.with_name(f"{stem}-{content_date}{path.suffix}")
+    archive = path.with_name(f"{path.stem}-{content_date}{path.suffix}")
     if not archive.exists():
         try:
             archive.write_bytes(path.read_bytes())
@@ -454,17 +628,7 @@ def rotate_daemon_log(
             return None
         # 归档必须跟原文件同属主：服务端以 root 写，不 chown 的话 operator 读不了
         # 自己的日志（隔离要求 operator 对 state 下的文件可读写）。权限沿用 0600。
-        # os.chown 是 POSIX-only（开发机 Windows 上没有），所以用 getattr 兜住。
-        chown = getattr(os, "chown", None)
-        if chown is not None:
-            try:
-                chown(archive, stat.st_uid, stat.st_gid)
-            except OSError:
-                pass
-        try:
-            os.chmod(archive, 0o600)
-        except OSError:
-            pass
+        _apply_owner(archive, _dir_owner(path.parent))
     try:
         with open(path, "r+b") as fh:
             fh.truncate(0)

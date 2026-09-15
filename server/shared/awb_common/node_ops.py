@@ -234,12 +234,9 @@ class NodeOperations:
             "ccmgr_status": self.ccmgr_status,
             "codex_status": self.codex_status,
             "client_log_list": self.client_log_list,
-            "client_log_read": self.client_log_read,
-            "operator_diagnostics": self.operator_diagnostics,
-            "service_log_read": self.service_log_read,
             "log_export_day": self.log_export_day,
             "log_day_list": self.log_day_list,
-            "log_day_read": self.log_day_read,
+            "log_file_download": self.log_file_download,
             "settings_get": self.settings_get,
             "settings_patch": self.settings_patch,
             "runtime_config_apply": self.runtime_config_apply,
@@ -509,9 +506,10 @@ class NodeOperations:
         return self.codex.status()
 
     def client_log_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        """本节点收到的客户端日志上报（管理端「客户端日志」页读它）。
+        """本节点收到的客户端日志上报（管理端「日志」页按编号找它）。
 
         上报落在**收到它的那个节点**上,所以这里只报本节点的;跨节点汇总由控制面扇出。
+        正文按天取，走「日志」页的文件下载（``log_file_download``），不再有单独的读取接口。
         """
         from pathlib import Path as _Path
 
@@ -527,86 +525,59 @@ class NodeOperations:
             )
         }
 
-    def client_log_read(self, params: dict[str, Any]) -> dict[str, Any]:
-        from pathlib import Path as _Path
+    def _log_scope(self, params: dict[str, Any]) -> tuple[bool, list[Any], frozenset[str] | None]:
+        """把 ``scope`` 解析成 ``(要服务日志吗, 要哪些账号的 daemon, 客户端上报按哪些 id 筛)``。
 
-        from awb_common.admin import client_logs
+        ``scope`` 四选一（同一个面：都是「这份日志归谁」）：
 
-        try:
-            return client_logs.read_upload(
-                _Path(self.settings.data_dir),
-                str(params.get("day") or ""),
-                str(params.get("code") or params.get("uploadCode") or ""),
-            )
-        except client_logs.ClientLogError as error:
-            raise NodeOpsError(error.message, error.code) from error
+        - ``service``：本节点的**进程日志**（节点自己写的那些）；
+        - ``all``：进程日志 + 本节点上**每个账号**的 daemon 与客户端上报；
+        - ``operator``：``user_id`` 那个账号的 daemon 与客户端上报（账号必须在本节点上）；
+        - ``client``：只要该账号的**客户端上报**。上报落在收到它的节点，账号不一定在本节点
+          注册——所以这一档只按 ``user_id`` 筛目录，不要求 operator 行存在。
 
-    def operator_diagnostics(self, params: dict[str, Any]) -> dict[str, Any]:
-        """聚合一个账号在本节点的排障证据（进程日志 + daemon 日志）。
-
-        只读本节点：账号的进程和 daemon 都跑在他的归属节点上。跨节点汇总（客户端
-        上报可能落在任意节点）由控制面扇出，见 ``admin_operator_node_diagnostics``。
+        账号的 daemon 只跑在归属节点上；客户端上报可能落在任意节点，控制面对两者用不同
+        scope 分别扇出（见 ``awb_cp._log_scope``）。
         """
-        from awb_common.admin import operator_diagnostics as diag
-
-        operator = self._operator(params)
-        assert operator is not None
-        try:
-            limit = int(params.get("limit") or diag.DEFAULT_LIMIT)
-        except (TypeError, ValueError):
-            limit = diag.DEFAULT_LIMIT
-        since_raw = params.get("since_ms")
-        try:
-            since_ms = int(since_raw) if since_raw is not None else None
-        except (TypeError, ValueError):
-            since_ms = None
-        until_raw = params.get("until_ms")
-        try:
-            until_ms = int(until_raw) if until_raw is not None else None
-        except (TypeError, ValueError):
-            until_ms = None
-        return diag.collect(
-            self.settings,
-            self.store,
-            operator,
-            since_ms=since_ms,
-            until_ms=until_ms,
-            limit=limit,
-        )
-
-    def service_log_read(self, params: dict[str, Any]) -> dict[str, Any]:
-        """读本节点某一天的服务日志（不按账号），给管理端「服务日志」页与应急路径用。"""
-        from awb_common.admin import operator_diagnostics as diag
-
-        try:
-            limit = int(params.get("limit") or diag.DEFAULT_LIMIT)
-        except (TypeError, ValueError):
-            limit = diag.DEFAULT_LIMIT
-        result = diag.read_service_log(
-            self.settings,
-            date=params.get("date"),
-            min_level=params.get("min_level"),
-            limit=limit,
-        )
-        result["node_id"] = str(getattr(self.settings, "node_id", "") or "")
-        result["role"] = str(getattr(self.settings, "role", "") or "")
-        return result
+        scope = str(params.get("scope") or "").strip().lower()
+        if not scope:
+            # 兼容旧调用方：给了 user_id 就是账号范围，否则服务范围。
+            if params.get("user_id") or params.get("operator") or params.get("name"):
+                scope = "operator"
+            else:
+                scope = "service"
+        if scope == "client":
+            client_id = str(params.get("user_id") or "").strip()
+            if not client_id:
+                raise NodeOpsError("user_id required", "bad_params")
+            return False, [], frozenset({client_id})
+        if scope == "operator":
+            operator = self._operator(params)
+            return False, [operator], frozenset({str(operator.id)})
+        if scope == "all":
+            operators = list(self.store.list_operators())
+            return True, operators, None
+        return True, [], frozenset()
 
     def log_export_day(self, params: dict[str, Any]) -> dict[str, Any]:
         """收集本节点某一天的原始日志文件（base64），供控制面打包成 zip 下载。
 
-        不按账号（``user_id`` 缺省）→ 这一天的服务进程日志；给了 ``user_id`` → 该账号
-        这一天的 daemon 日志。只认指定日期，和页面「按天看」同一把尺子。
+        范围由 ``scope`` 决定（见 :meth:`_log_scope`），只认指定日期——与页面「按天看」
+        同一把尺子。文件名在 :mod:`operator_diagnostics` 里换成规范名，zip 里用的就是它。
         """
         from awb_common.admin import operator_diagnostics as diag
 
         date = str(params.get("date") or "").strip()
         if not date:
             raise NodeOpsError("date required", "bad_params")
-        operator = None
-        if params.get("user_id") or params.get("operator") or params.get("name"):
-            operator = self._operator(params, required=False)
-        files = diag.collect_day_files(self.settings, date=date, operator_row=operator)
+        service, operators, operator_ids = self._log_scope(params)
+        files = diag.collect_day_files(
+            self.settings,
+            date=date,
+            service=service,
+            operator_rows=operators,
+            operator_ids=operator_ids,
+        )
         return {
             "date": date,
             "node_id": str(getattr(self.settings, "node_id", "") or ""),
@@ -620,29 +591,44 @@ class NodeOperations:
         date = str(params.get("date") or "").strip()
         if not date:
             raise NodeOpsError("date required", "bad_params")
-        operator = None
-        if params.get("user_id") or params.get("operator") or params.get("name"):
-            operator = self._operator(params, required=False)
+        service, operators, operator_ids = self._log_scope(params)
         return {
             "date": date,
             "node_id": str(getattr(self.settings, "node_id", "") or ""),
-            "files": diag.list_day_files(self.settings, date=date, operator_row=operator),
+            "node_name": str(getattr(self.settings, "node_name", "") or ""),
+            "files": diag.list_day_files(
+                self.settings,
+                date=date,
+                service=service,
+                operator_rows=operators,
+                operator_ids=operator_ids,
+            ),
         }
 
-    def log_day_read(self, params: dict[str, Any]) -> dict[str, Any]:
-        """读本节点某一天的某个日志文件正文（``rel`` 来自 :meth:`log_day_list`）。"""
+    def log_file_download(self, params: dict[str, Any]) -> dict[str, Any]:
+        """取本节点某一天某个日志文件的原始字节（``rel`` 来自 :meth:`log_day_list`）。
+
+        管理端**不做预览**——日志是文件，看完要留底，所以一次给全量原始字节由控制面回成
+        附件；大文件（超 :data:`operator_diagnostics.EXPORT_MAX_BYTES_PER_FILE`）在这里就
+        报错，而不是把几百 MB 塞进 RPC 响应。
+        """
         from awb_common.admin import operator_diagnostics as diag
 
         date = str(params.get("date") or "").strip()
         rel = str(params.get("rel") or "").strip()
         if not date or not rel:
             raise NodeOpsError("date and rel required", "bad_params")
-        operator = None
-        if params.get("user_id") or params.get("operator") or params.get("name"):
-            operator = self._operator(params, required=False)
-        result = diag.read_day_file(self.settings, date=date, operator_row=operator, rel=rel)
+        service, operators, operator_ids = self._log_scope(params)
+        result = diag.read_day_file_bytes(
+            self.settings,
+            date=date,
+            rel=rel,
+            service=service,
+            operator_rows=operators,
+            operator_ids=operator_ids,
+        )
         if result is None:
-            raise NodeOpsError("log file not found", "not_found")
+            raise NodeOpsError("log file not found or too large", "not_found")
         return result
 
     def _operator(self, params: dict[str, Any], *, required: bool = True) -> Operator | None:

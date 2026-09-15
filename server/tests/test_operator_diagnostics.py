@@ -1,10 +1,12 @@
-"""operator_diagnostics：把一个账号散在四处的日志收成一次读取。
+"""operator_diagnostics：日志文件的白名单、规范名、按天清单与单文件下载。
 
 锁住的判据：
 - 进程日志按 ``op=<用户名>`` 过滤，别人的行不进来；
 - Traceback 续行挂到上一条记录（不然堆栈丢了，排障最需要的恰恰是那一串）；
 - 时间窗（since_ms）真的在过滤；
-- daemon 日志按 personal_root 下的 ``state/<子系统>/`` 找到，不依赖 DB id。
+- **规范名** ``<归属>-<日期>.<扩展名>``：daemon 当前文件不带日期也要补上；
+- 客户端上报按 **user_id** 筛（可能落在别的节点的账号上）；
+- 越界/猜测的 ``rel`` 查不到（白名单派生，不拼路径）。
 """
 
 from __future__ import annotations
@@ -21,6 +23,10 @@ from awb_common.admin import operator_diagnostics as diag
 def _line(ts: str, level: str, operator: str, msg: str, session: str = "") -> str:
     ctx = f"op={operator} " + (f"sess={session} " if session else "")
     return f"{ts} {level} awb.rpc {ctx}{msg}"
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
 
 
 class ReadNodeLogTests(unittest.TestCase):
@@ -109,14 +115,14 @@ class DaemonLogTests(unittest.TestCase):
         (root / "ccmgr").mkdir(parents=True)
         (root / "codex").mkdir(parents=True)
         (root / "ssh").mkdir(parents=True)
-        (root / "ccmgr" / "op-1.log").write_text("[cc-mgr][info] cc ready\n", encoding="utf-8")
-        (root / "codex" / "op-1.log").write_text("[codex] codex ready\n", encoding="utf-8")
-        (root / "ssh" / "helper.log").write_text("[ssh] helper ready\n", encoding="utf-8")
+        (root / "ccmgr" / "ccmgr.log").write_text("[cc-mgr][info] cc ready\n", encoding="utf-8")
+        (root / "codex" / "codex.log").write_text("[codex] codex ready\n", encoding="utf-8")
+        (root / "ssh" / "ssh-helper.log").write_text("[ssh] helper ready\n", encoding="utf-8")
 
         rows = diag.read_daemon_logs_by_name(self.data, "alice")
-        self.assertEqual({row["name"] for row in rows}, {"cc-mgr", "codex", "ssh-helper"})
+        self.assertEqual({row["name"] for row in rows}, {"ccmgr", "codex", "ssh-helper"})
         by_name = {row["name"]: row for row in rows}
-        self.assertIn("cc ready", by_name["cc-mgr"]["text"])
+        self.assertIn("cc ready", by_name["ccmgr"]["text"])
 
     def test_missing_daemon_logs_is_empty(self) -> None:
         self.assertEqual(diag.read_daemon_logs_by_name(self.data, "nobody"), [])
@@ -128,17 +134,17 @@ class DaemonLogTests(unittest.TestCase):
         """
         root = self.data / "operators" / "alice" / "state"
         (root / "ccmgr").mkdir(parents=True)
-        (root / "ccmgr" / "op-1.log").write_text("", encoding="utf-8")  # 刚跨天被清空
+        (root / "ccmgr" / "ccmgr.log").write_text("", encoding="utf-8")  # 刚跨天被清空
         for day in ("2026-09-10", "2026-09-12", "2026-09-14"):
             (root / "ccmgr" / f"ccmgr-{day}.log").write_text(f"ccmgr {day}\n", encoding="utf-8")
         (root / "codex").mkdir(parents=True)
-        (root / "codex" / "op-1.log").write_text("codex current\n", encoding="utf-8")
+        (root / "codex" / "codex.log").write_text("codex current\n", encoding="utf-8")
 
         rows = diag.read_daemon_logs_by_name(self.data, "alice")
         names = sorted(Path(row["path"]).name for row in rows)
         # 空的当前文件跳过 → cc-mgr 只留最近归档；codex 只有当前文件。
-        self.assertEqual(names, ["ccmgr-2026-09-14.log", "op-1.log"])
-        ccmgr = next(r for r in rows if r["name"] == "cc-mgr")
+        self.assertEqual(names, ["ccmgr-2026-09-14.log", "codex.log"])
+        ccmgr = next(r for r in rows if r["name"] == "ccmgr")
         self.assertIn("2026-09-14", ccmgr["text"])
 
 
@@ -160,50 +166,60 @@ class ExportDayTests(unittest.TestCase):
     def test_service_logs_only_given_day(self) -> None:
         logs = self.data / "logs"
         logs.mkdir(parents=True)
-        (logs / "execution-node-2026-09-14.log").write_text("day14\n", encoding="utf-8")
-        (logs / "execution-node-2026-09-14.log.1").write_text("day14 extra\n", encoding="utf-8")
-        (logs / "execution-node-2026-09-15.log").write_text("day15\n", encoding="utf-8")
+        (logs / "node_a-2026-09-14.log").write_text("day14\n", encoding="utf-8")
+        (logs / "node_a-2026-09-14.log.1").write_text("day14 extra\n", encoding="utf-8")
+        (logs / "node_a-2026-09-15.log").write_text("day15\n", encoding="utf-8")
         (logs / "control-plane-2026-09-14.log").write_text("cp day14\n", encoding="utf-8")
 
-        files = diag.collect_day_files(self.data, date="2026-09-14")
+        files = diag.collect_day_files(self.data, date="2026-09-14", service=True)
         names = sorted(f["name"] for f in files)
-        # 只收 09-14；09-15 和 daemon 类文件都不该进来。
+        # 只收 09-14；09-15 不进来。
         self.assertEqual(
             names,
-            ["control-plane-2026-09-14.log", "execution-node-2026-09-14.log", "execution-node-2026-09-14.log.1"],
+            ["control-plane-2026-09-14.log", "node_a-2026-09-14.log", "node_a-2026-09-14.log.1"],
         )
-        self.assertIn(b"day14", self._decoded(next(f for f in files if f["name"] == "execution-node-2026-09-14.log")))
+        self.assertIn(b"day14", self._decoded(next(f for f in files if f["name"] == "node_a-2026-09-14.log")))
 
     def test_operator_daemons_only_given_day(self) -> None:
         root = self.data / "operators" / "alice"
         (root / "state" / "ccmgr").mkdir(parents=True)
         (root / "state" / "codex").mkdir(parents=True)
-        (root / "state" / "ccmgr" / "op-1.log").write_text("current cc\n", encoding="utf-8")
+        (root / "state" / "ccmgr" / "ccmgr.log").write_text("current cc\n", encoding="utf-8")
         (root / "state" / "ccmgr" / "ccmgr-2026-09-14.log").write_text("archived day14\n", encoding="utf-8")
         (root / "state" / "ccmgr" / "ccmgr-2026-09-10.log").write_text("archived day10\n", encoding="utf-8")
-        (root / "state" / "codex" / "op-1.log").write_text("codex current\n", encoding="utf-8")
+        (root / "state" / "codex" / "codex.log").write_text("codex current\n", encoding="utf-8")
 
-        # daemon_log_paths 用 home_dir 的父目录当 personal_root，所以把它指到临时树里。
         op = _FakeOperator("op-1", "alice", home_dir=str(root / "home"))
-        files = diag.collect_day_files(self.data, date="2026-09-14", operator_row=op)
+        files = diag.collect_day_files(self.data, date="2026-09-14", operator_rows=[op])
         names = sorted(f["name"] for f in files)
-        # 当天的归档 + 当前文件（承载当天内容）；09-10 的归档不进来。
-        self.assertIn("ccmgr-2026-09-14.log", names)
-        self.assertIn("op-1.log", names)
-        self.assertNotIn("ccmgr-2026-09-10.log", names)
+        # 当天的归档必在；09-10 的归档不进来。当前文件只承载今天的内容，查过去某天不带它。
+        self.assertIn("alice-ccmgr-2026-09-14.log", names)
+        self.assertNotIn("alice-ccmgr-2026-09-10.log", names)
+        self.assertNotIn("alice-codex-2026-09-14.log", names)
+
+    def test_current_daemon_file_included_for_today(self) -> None:
+        """查**今天**时当前文件要在：它承载的就是今天的内容（归档还没发生）。"""
+        root = self.data / "operators" / "alice"
+        (root / "state" / "ccmgr").mkdir(parents=True)
+        (root / "state" / "ccmgr" / "ccmgr.log").write_text("today\n", encoding="utf-8")
+        op = _FakeOperator("op-1", "alice", home_dir=str(root / "home"))
+
+        files = diag.collect_day_files(self.data, date=_today(), operator_rows=[op])
+        names = [f["name"] for f in files]
+        self.assertEqual(names, ["alice-ccmgr-%s.log" % _today()])
 
     def test_skips_oversize_files(self) -> None:
         from awb_common.admin import operator_diagnostics as d
 
         logs = self.data / "logs"
         logs.mkdir(parents=True)
-        big = logs / "execution-node-2026-09-14.log"
+        big = logs / "node_a-2026-09-14.log"
         big.write_bytes(b"x" * (d.EXPORT_MAX_BYTES_PER_FILE + 1))
-        self.assertEqual(diag.collect_day_files(self.data, date="2026-09-14"), [])
+        self.assertEqual(diag.collect_day_files(self.data, date="2026-09-14", service=True), [])
 
 
-class FileListAndReadTests(unittest.TestCase):
-    """页面单位是「文件」：先清单，再按 rel 读某一个。rel 只当查表键，不拼路径。"""
+class FileListAndDownloadTests(unittest.TestCase):
+    """页面单位是「文件」：先清单，再按 rel 下载某一个。rel 只当查表键，不拼路径。"""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -212,35 +228,46 @@ class FileListAndReadTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_list_then_read_service_log(self) -> None:
+    def test_list_then_download_service_log(self) -> None:
         logs = self.data / "logs"
         logs.mkdir(parents=True)
         # 用 bytes 写，避免 Windows 文本模式把 \n 翻成 \r\n 影响字节数断言。
-        (logs / "execution-node-2026-09-14.log").write_bytes(b"hello day14\n")
-        (logs / "execution-node-2026-09-15.log").write_bytes(b"day15\n")
+        (logs / "node_a-2026-09-14.log").write_bytes(b"hello day14\n")
+        (logs / "node_a-2026-09-15.log").write_bytes(b"day15\n")
 
-        rows = diag.list_day_files(self.data, date="2026-09-14")
-        self.assertEqual([r["rel"] for r in rows], ["logs/execution-node-2026-09-14.log"])
+        rows = diag.list_day_files(self.data, date="2026-09-14", service=True)
+        self.assertEqual([r["rel"] for r in rows], ["logs/node_a-2026-09-14.log"])
         self.assertEqual(rows[0]["bytes"], len(b"hello day14\n"))
+        self.assertEqual(rows[0]["name"], "node_a-2026-09-14.log")
+        self.assertEqual(rows[0]["owner"], "node_a")
 
-        got = diag.read_day_file(
-            self.data, date="2026-09-14", operator_row=None, rel="logs/execution-node-2026-09-14.log"
+        got = diag.read_day_file_bytes(
+            self.data, date="2026-09-14", rel="logs/node_a-2026-09-14.log", service=True
         )
         assert got is not None
-        self.assertIn("hello day14", got["text"])
-        self.assertFalse(got["truncated"])
+        self.assertEqual(got["name"], "node_a-2026-09-14.log")
+        self.assertIn(b"hello day14", self._decoded(got))
 
-    def test_read_rejects_rel_outside_whitelist(self) -> None:
+    @staticmethod
+    def _decoded(blob: dict) -> bytes:
+        import base64
+
+        return base64.b64decode(blob["b64"])
+
+    def test_download_rejects_rel_outside_whitelist(self) -> None:
         logs = self.data / "logs"
         logs.mkdir(parents=True)
-        (logs / "execution-node-2026-09-14.log").write_text("x\n", encoding="utf-8")
+        (logs / "node_a-2026-09-14.log").write_text("x\n", encoding="utf-8")
         # 越界路径、其它日期的文件、不存在的名字——都查不到（白名单派生的，不拼路径）。
-        for bad in ("../../etc/passwd", "logs/execution-node-2026-09-15.log", "logs/nope.log"):
+        for bad in ("../../etc/passwd", "logs/node_a-2026-09-15.log", "logs/nope.log"):
             self.assertIsNone(
-                diag.read_day_file(self.data, date="2026-09-14", operator_row=None, rel=bad), bad
+                diag.read_day_file_bytes(
+                    self.data, date="2026-09-14", rel=bad, service=True
+                ),
+                bad,
             )
 
-    def test_client_uploads_listed_by_day_and_operator(self) -> None:
+    def test_client_uploads_listed_with_canonical_name(self) -> None:
         day = self.data / "client-logs" / "2026-09-14"
         (day / "AB23-CD45").mkdir(parents=True)
         (day / "AB23-CD45" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
@@ -250,10 +277,29 @@ class FileListAndReadTests(unittest.TestCase):
         (day / "ZZ99-ZZ99" / "meta.json").write_text('{"operator": "op-2"}', encoding="utf-8")
 
         op = _FakeOperator("op-1", "alice", home_dir=str(self.data / "operators" / "alice" / "home"))
-        rows = diag.list_day_files(self.data, date="2026-09-14", operator_row=op)
-        rels = sorted(r["rel"] for r in rows)
-        # 只该看到 op-1 的那份；op-2 的不进来。
-        self.assertEqual(rels, ["client/AB23-CD45/logs.jsonl"])
+        rows = diag.list_day_files(self.data, date="2026-09-14", operator_rows=[op])
+        # 只该看到 op-1 的那份；op-2 的不进来。名字是规范名，归属段是用户名。
+        self.assertEqual([r["rel"] for r in rows], ["client/AB23-CD45/logs.jsonl"])
+        self.assertEqual(rows[0]["name"], "alice-client-AB23-CD45-2026-09-14.jsonl")
+        self.assertEqual(rows[0]["owner"], "alice")
+        self.assertEqual(rows[0]["kind"], "client")
+
+    def test_client_upload_on_another_node_still_downloadable(self) -> None:
+        """上报落在账号归属之外的节点（用户换过机器）：仍要能被找到并下载。
+
+        这时本节点没有该账号的 operator 行，``_username`` 拿不到用户名，归属退回 **user_id**
+        —— 名字不完美，但文件不能因此消失。
+        """
+        day = self.data / "client-logs" / "2026-09-14"
+        (day / "AB23-CD45").mkdir(parents=True)
+        (day / "AB23-CD45" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
+        (day / "AB23-CD45" / "meta.json").write_text('{"operator": "op-away"}', encoding="utf-8")
+
+        rows = diag.list_day_files(
+            self.data, date="2026-09-14", operator_ids=frozenset({"op-away"})
+        )
+        self.assertEqual([r["rel"] for r in rows], ["client/AB23-CD45/logs.jsonl"])
+        self.assertEqual(rows[0]["name"], "op-away-client-AB23-CD45-2026-09-14.jsonl")
 
 
 class _FakeOperator:
@@ -284,22 +330,14 @@ class CollectKeyTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_filters_log_by_username_and_reports_user_id(self) -> None:
-        (self.data / "logs" / "execution-node.log").write_text(
+    def test_filters_log_by_username(self) -> None:
+        (self.data / "logs" / "node_a.log").write_text(
             _line("2026-09-14T10:00:00.000Z", "INFO", "marcus", "real username") + "\n"
             + _line("2026-09-14T10:00:01.000Z", "INFO", "op_deadbeef", "id, must not match") + "\n",
             encoding="utf-8",
         )
-        op = _FakeOperator("op_deadbeef", "marcus")
-        result = diag.collect(self.data, store=None, operator_row=op, since_ms=0)
-        self.assertEqual([row["msg"] for row in result["nodeLog"]["lines"]], ["real username"])
-        # operatorId 仍是 user_id —— CP 按它查客户端上报。
-        self.assertEqual(result["operatorId"], "op_deadbeef")
-        self.assertEqual(result["operator"], "marcus")
-
-    def test_missing_operator_row_reports_not_found(self) -> None:
-        result = diag.collect(self.data, store=None, operator_row=None)
-        self.assertFalse(result["found"])
+        result = diag.read_node_log(self.data, "marcus", since_ms=0)
+        self.assertEqual([row["msg"] for row in result["lines"]], ["real username"])
 
 
 if __name__ == "__main__":

@@ -427,56 +427,27 @@ export function cleanupOperatorNodeData(token: string, userId: string, scopes: s
   return rpc<AdminData>(token, "admin_operator_node_data_cleanup", operatorNodeParams(userId, { scopes }));
 }
 
-/** 账号诊断聚合（进程日志 + daemon 日志 + 客户端上报），见 OperatorDetailPage 的「诊断」页。 */
-export function getOperatorDiagnostics(
-  token: string,
-  userId: string,
-  params: { since_ms?: number; until_ms?: number; limit?: number } = {}
-) {
-  return rpc<OperatorDiagnostics>(token, "admin_operator_node_diagnostics", operatorNodeParams(userId, params));
+/** 「日志」页的归属：这一个面上的取值，都回答「这份日志归谁」。 */
+export type LogScopeKind = "all" | "service" | "node" | "operator";
+
+/** 「日志」页归属选择器的候选项（控制面 / 节点 / 账号，同一个面）。 */
+export type LogOptions = {
+  date: string;
+  nodes: { id: string; name: string }[];
+  operators: { id: string; username: string; home_node_id: string; home_node_name: string }[];
+};
+
+export function getLogOptions(token: string, params: { date: string }) {
+  return rpc<LogOptions>(token, "admin_log_options", params);
 }
 
-export type DiagnosticsLine = {
-  ts: string;
-  tsMs: number;
-  level: string;
-  logger: string;
-  session: string;
-  msg: string;
-  source: string;
-};
-
-export type DiagnosticsDaemon = {
-  name: string;
-  path: string;
-  bytes: number;
-  mtimeMs: number;
-  text: string;
-};
-
-export type OperatorDiagnostics = {
-  operator: string;
-  operatorId?: string;
-  found: boolean;
-  homeNodeId?: string;
-  diagnostics?: AdminData & {
-    node_name?: string;
-    nodeLog?: { lines?: DiagnosticsLine[]; matched?: number; truncated?: boolean };
-    daemons?: DiagnosticsDaemon[];
-  };
-  clientUploads?: ClientLogUpload[];
-  errors?: { scope: string; node_id?: string; error: string }[];
-};
-
-/** 统一「日志」页的查询参数：范围（全部/某账号）+ 时间窗 + 级别 + 上传编号。 */
+/** 统一「日志」页的查询参数：归属 + 日期（+ 客户端上报编号）。 */
 export type LogQuery = {
-  /** 账号用户名；空 = 全部（服务日志）。 */
+  /** 归属；空 = 全部归属（各节点进程日志 + 各账号 daemon 与上报）。 */
+  scope?: string;
+  /** 账号用户名；``scope`` 为 ``operator`` 时用。 */
   operator?: string;
-  since_ms?: number;
-  until_ms?: number;
-  min_level?: string;
-  limit?: number;
-  /** 客户端上报编号（点了编号就地看正文用）。 */
+  /** 客户端上报编号（点了编号直接定位）。 */
   code?: string;
 };
 
@@ -905,15 +876,7 @@ export type ClientLogList = {
   errors: { node_id: string; error: string }[];
 };
 
-export type ClientLogDetail = {
-  uploadCode: string;
-  day: string;
-  meta: Partial<ClientLogUpload>;
-  text: string;
-  bytes: number;
-  truncated: boolean;
-};
-
+/** 按编号定位上报记录：日志页的「上传编号」框用（正文走文件下载）。 */
 export function listClientLogs(
   token: string,
   params: { code?: string; operator?: string; limit?: number } = {}
@@ -921,46 +884,18 @@ export function listClientLogs(
   return rpc<ClientLogList>(token, "admin_client_log_list", params);
 }
 
-export function readClientLog(
-  token: string,
-  params: { node_id: string; day: string; code: string }
-) {
-  return rpc<ClientLogDetail>(token, "admin_client_log_read", params);
-}
-
-/** 服务日志：不按账号、按日期看某一天所有节点/进程的日志（服务级故障排查用）。 */
-export type ServiceLogLine = {
-  ts: string;
-  level: string;
-  logger: string;
-  operator: string;
-  session: string;
-  msg: string;
-  source: string;
-  node_id: string;
-  node_name: string;
-};
-
-export type ServiceLogRead = {
-  date: string;
-  lines: ServiceLogLine[];
-  errors: { node_id: string; error: string }[];
-};
-
-export function readServiceLog(
-  token: string,
-  params: { date?: string; min_level?: string; limit?: number; node_ids?: string[] } = {}
-) {
-  return rpc<ServiceLogRead>(token, "admin_service_log_read", params);
-}
-
 /** 「日志」页的单位是**文件**：某一天有哪些日志文件、各自多大、什么时候更新的。 */
 export type LogFileEntry = {
-  /** 文件在它所在节点/机器上的相对键，读正文时原样回传（服务端按白名单查表）。 */
+  /** 文件在它所在节点/机器上的相对键，下载时原样回传（服务端按白名单查表）。 */
   rel: string;
+  /** 规范文件名：``<归属>-<日期>.<扩展名>``。 */
   name: string;
-  /** 分类：daemon 的子系统名或客户端编号；进程日志为空。 */
+  /** 分类的**同一侧**：服务角色 / daemon 子系统名 / 客户端上报。 */
   group: string;
+  /** 归属：控制面、节点名，或用户名。 */
+  owner: string;
+  /** 归属的类别：service（进程日志） / daemon / client。 */
+  kind: string;
   bytes: number;
   mtimeMs: number;
   node_id: string;
@@ -969,6 +904,7 @@ export type LogFileEntry = {
 
 export type LogFileList = {
   date: string;
+  scope: string;
   operator: string;
   files: LogFileEntry[];
   errors: { node_id: string; error: string }[];
@@ -976,23 +912,21 @@ export type LogFileList = {
 
 export function listLogFiles(
   token: string,
-  params: { date: string; operator?: string }
+  params: { date: string; scope?: string; operator?: string }
 ) {
   return rpc<LogFileList>(token, "admin_log_day_list", params);
 }
 
-export type LogFileText = {
+/** 单个文件的下载地址（带 token 走 fetch 拿 blob，见 LogsPage）。 */
+export function logFileDownloadUrl(params: {
+  date: string;
   rel: string;
-  name: string;
-  group: string;
-  bytes: number;
-  text: string;
-  truncated: boolean;
-};
-
-export function readLogFile(
-  token: string,
-  params: { date: string; rel: string; node_id: string; operator?: string }
-) {
-  return rpc<LogFileText>(token, "admin_log_day_read", params);
+  node_id: string;
+  scope?: string;
+  operator?: string;
+}) {
+  const query = new URLSearchParams({ date: params.date, rel: params.rel, node_id: params.node_id });
+  if (params.scope) query.set("scope", params.scope);
+  if (params.operator) query.set("operator", params.operator);
+  return `/admin/logs/file?${query}`;
 }

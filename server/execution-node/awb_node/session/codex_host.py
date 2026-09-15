@@ -70,6 +70,7 @@ from awb_common.isolation import (
     operator_identity,
     spawn_as_operator,
 )
+from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
 from awb_common.store.types import Operator
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
@@ -277,9 +278,15 @@ class CodexHost:
         return self._settings.data_dir / "codex" / f"{operator_id}.sock"
 
     def log_path(self, operator_id: str, op: Operator | None = None) -> Path:
+        """Subsystem-named log (``codex.log``) — see ``CcMgrHost.log_path``.
+
+        旧版按 ``<operator_id>.log`` 落盘,只有归档用子系统名;现在当前文件也叫
+        ``codex.log``,归档主干 ``codex-<日期>.log`` 就跟它同一主干了。退化路径
+        (没有 ``Operator`` 行)仍带 id:那个共享目录里不止一个 operator。
+        """
         if op is not None and op.home_dir:
-            return Path(op.home_dir).parent / "state" / "codex" / f"{operator_id}.log"
-        return self._settings.data_dir / "codex-logs" / f"{operator_id}.log"
+            return daemon_current_log(Path(op.home_dir).parent / "state", "codex")
+        return self._settings.data_dir / "codex-logs" / f"codex-{operator_id}.log"
 
     # ------------------------------------------------------------------ #
     # Daemon lifecycle
@@ -458,6 +465,8 @@ class CodexHost:
                 sock.unlink()
         except OSError:
             pass
+        # 升级前当前日志叫 <operator_id>.log;收进 codex.log,与归档主干对齐。
+        migrate_daemon_log_layout(sock_dir.parent, "codex", legacy_current=f"{operator_id}.log")
 
         # --ws-auth/--ws-token-file 不加:codex --help 把它们标为"非 loopback
         # listener 用"(给 ws://IP:PORT 这种网络暴露的绑定用的);unix socket

@@ -24,7 +24,7 @@ override 语义见 [`configuration-and-overrides.md`](configuration-and-override
 | 体量上限 | `apps/desktop/src/main/log-upload/limits.ts` |
 | 上报目标（= 当前登录的 Server） | `apps/desktop/src/main/log-upload/logUploadTarget.ts` |
 | 服务端落盘 | `server/shared/awb_common/admin/client_logs.py`、RPC `client_log_upload`（`server/execution-node/awb_node/rpc.py`） |
-| 管理端取用 | `server/control-plane/frontend/src/pages/ClientLogsPage.tsx`、控制面 `admin_client_log_list` / `admin_client_log_read`（`server/control-plane/awb_cp/app.py`）、节点侧 `client_log_list` / `client_log_read`（`node_ops.py`） |
+| 管理端取用 | `server/control-plane/frontend/src/pages/LogsPage.tsx`（统一「日志」页，按天 + 归属，只下载不预览）、控制面 `admin_client_log_list`（按编号定位）+ `admin_log_day_list` / `admin_log_file_download`（清单与下载）、节点侧 `client_log_list` + `log_day_list` / `log_file_download`（`node_ops.py`） |
 | 待补传标记 | `apps/desktop/src/main/log-upload/pendingMarkers.ts` |
 | 崩溃判定 | `apps/desktop/src/main/lifecycle.ts`（`isFatalShutdownReason` / `onFatalShutdown`） |
 
@@ -202,11 +202,12 @@ server/shared/awb_common/admin/client_logs.py     ← 校验形状/体量后落 
   落盘权限 `0o700` / `0o600`（排障物料，只有跑 Server 的身份该读得到）。
 - 服务端**不再解析正文**：脱敏在客户端做（§2 的白名单，deny-by-default）。这意味着 §2 的
   「白名单方向」不变量仍是唯一的隐私防线，服务端不构成第二道。
-- **管理端按编号取**：上报落在收到它的那个节点上，管理员手里只有用户口述的编号、不知道是
-  哪台，所以 `admin_client_log_list` 对**所有节点扇出**并按接收时间归并。逐节点失败单独返回
-  （`errors`）而不是让整个查询失败——一台离线时最需要看的日志往往恰恰在那台上，其余节点的
-  记录不该跟着看不到。编号查询容忍大小写与缺失连字符：它是**口述**来的，要求管理员一字不差
-  地敲回来没有道理。
+- **管理端按编号找、按天取**：上报落在收到它的那个节点上，管理员手里只有用户口述的编号、
+  不知道是哪台，所以 `admin_client_log_list` 对**所有节点扇出**并按接收时间归并。逐节点失败
+  单独返回（`errors`）而不是让整个查询失败——一台离线时最需要看的日志往往恰恰在那台上，
+  其余节点的记录不该跟着看不到。编号查询容忍大小写与缺失连字符：它是**口述**来的，要求
+  管理员一字不差地敲回来没有道理。找到之后正文走「日志」页的文件下载（``<归属>-<日期>.jsonl``），
+  和进程日志、daemon 用同一套「按天、按归属」的取法。
 
 ## 5. 时序
 

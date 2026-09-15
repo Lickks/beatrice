@@ -644,11 +644,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         return _node_admin_call(node_id, method, node_params)
 
     def _client_log_list(params: dict[str, Any]) -> dict[str, Any]:
-        """跨节点汇总客户端日志上报。
+        """跨节点汇总客户端日志上报的**清单**（编号 / 环境 / 时间）。
 
         上报落在**收到它的那个节点**上（桌面端连哪台就传哪台），管理员手里只有用户口述的
         编号，不可能先知道是哪台。所以这里对所有节点扇出，逐台失败不影响其余（一台离线不该
-        让整页打不开——排障日志恰恰常在出事的那台上）。
+        让整页打不开——排障日志恰恰常在出事的那台上）。正文按天取，走「日志」页的文件下载。
         """
         limit = max(1, min(int(params.get("limit") or 200), 500))
         rows: list[dict[str, Any]] = []
@@ -675,192 +675,142 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         rows.sort(key=lambda r: int(r.get("receivedAt") or 0), reverse=True)
         return {"uploads": rows[:limit], "errors": errors}
 
-    def _client_log_read(params: dict[str, Any]) -> Any:
-        return _node_admin_call(
-            str(params.get("node_id") or ""),
-            "client_log_read",
-            {
-                "day": str(params.get("day") or ""),
-                "code": str(params.get("code") or params.get("uploadCode") or ""),
-            },
-        )
-
-    def _service_log_read(params: dict[str, Any]) -> dict[str, Any]:
-        """跨节点读同一天的「服务日志」（不按账号）。
-
-        服务级故障排查用：不按账号收拢，按日期看整体。逐节点扇出、合并并按时间排序；
-        一台离线不该让整页打不开——出事那台往往正是离线的那台，所以如实带 errors。
-        """
-        node_ids = [str(n) for n in (params.get("node_ids") or [])]
-        if not node_ids:
-            node_ids = [
-                str(n.get("id") or "")
-                for n in service.list_nodes_with_user_counts()
-                if n.get("id") and n.get("status") != "disabled"
-            ]
-        rows: list[dict[str, Any]] = []
-        errors: list[dict[str, str]] = []
-        for node_id in node_ids:
-            try:
-                result = _node_admin_call(
-                    node_id,
-                    "service_log_read",
-                    {
-                        "date": params.get("date"),
-                        "min_level": params.get("min_level"),
-                        "limit": params.get("limit"),
-                    },
-                    timeout=AGGREGATE_TIMEOUT,
-                )
-            except ControlPlaneError as error:
-                errors.append({"node_id": node_id, "error": str(error)})
-                continue
-            node = next(
-                (n for n in service.list_nodes_with_user_counts() if str(n.get("id")) == node_id),
-                None,
-            )
-            name = (node or {}).get("name") or node_id
-            for row in (result or {}).get("lines", []) or []:
-                rows.append({**row, "node_id": node_id, "node_name": name})
-        return {"date": str(params.get("date") or ""), "lines": rows, "errors": errors}
-
-    def _log_scope(
+    def _log_targets(
+        scope: str,
         operator: str,
-    ) -> tuple[list[str], dict[str, Any], Any | None]:
-        """把范围（全部 / 某账号）解析成「要问哪些节点 + 节点侧参数 + 解析出的账号」。
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """把「归属」解析成「要问哪些节点、每个节点用什么参数」。
 
-        节点侧的 name 列存的是 **user_id**，不是用户名——必须先在控制面解析。账号的
-        daemon 只跑在归属节点上，所以按账号只问那一台，别让其余节点回 404。
+        归属是**一个面**上的取值（这份日志归谁）：
+
+        - 空：这一天**所有归属** —— 各节点的进程日志 + 各账号的 daemon 与上报；
+        - ``service``：控制面自己（进程日志只在本地，不问节点）；
+        - ``node:<id>``：某一台节点的进程日志；
+        - ``operator:<用户名>``：某个账号 —— daemon 只在归属节点上，所以那一台用
+          ``scope=operator``；客户端上报可能落在任意节点（账号迁移过就会不止一处），
+          其余节点各用 ``scope=client`` 按 user_id 找上报。
+
+        节点侧的 name 列存的是 **user_id**，不是用户名——必须先在控制面解析。
         """
-        node_ids = [
+        nodes = [
             str(n.get("id") or "")
             for n in service.list_nodes_with_user_counts()
             if n.get("id") and n.get("status") != "disabled"
         ]
-        params: dict[str, Any] = {}
-        if not operator:
-            return node_ids, params, None
-        try:
-            current = service.operator_view(str(operator))
-        except ControlPlaneError as error:
-            raise ControlPlaneError(f"user not found: {operator}") from error
-        params["user_id"] = str(current.get("id") or "")
-        home = str(current.get("home_node_id") or "")
-        return ([home] if home in node_ids else []), params, current
+        token = str(scope or "").strip()
+        if not token:
+            return [(node_id, {"scope": "all"}) for node_id in nodes]
+        if token == "service":
+            return []
+        if token.startswith("node:"):
+            node_id = token.split(":", 1)[1]
+            return [(node_id, {"scope": "service"})] if node_id in nodes else []
+        if token.startswith("operator:"):
+            username = token.split(":", 1)[1] or str(operator or "")
+            try:
+                current = service.operator_view(username)
+            except ControlPlaneError as error:
+                raise ControlPlaneError(f"user not found: {username}") from error
+            user_id = str(current.get("id") or "")
+            home = str(current.get("home_node_id") or "")
+            targets: list[tuple[str, dict[str, Any]]] = []
+            for node_id in nodes:
+                if node_id == home:
+                    targets.append((node_id, {"scope": "operator", "user_id": user_id}))
+                else:
+                    targets.append((node_id, {"scope": "client", "user_id": user_id}))
+            return targets
+        raise ControlPlaneError(f"unknown log scope: {token}")
+
+    def _log_options(params: dict[str, Any]) -> dict[str, Any]:
+        """「归属」选择器的候选项——同**一个面**上的取值。
+
+        三种归属：控制面（平台自己）、每台节点（它的进程日志）、每个账号（它的 daemon 与
+        上报）。都回答同一个问题「这份日志归谁」，所以能放进同一个下拉；不再有
+        「全部（服务日志）」这种把**类别**和**归属**混在一起的说法。
+        """
+        nodes = [
+            {"id": str(n.get("id") or ""), "name": str(n.get("name") or n.get("id") or "")}
+            for n in service.list_nodes_with_user_counts()
+            if n.get("id") and n.get("status") != "disabled"
+        ]
+        node_ids = {n["id"] for n in nodes}
+        operators: list[dict[str, Any]] = []
+        for user in service.store.list_users():
+            home = str(user.get("home_node_id") or "")
+            if not user.get("id") or home not in node_ids:
+                continue  # 没有归属节点 = 日志无处可取，不列。
+            operators.append(
+                {
+                    # id 也一并给：客户端上报里存的是 user_id，管理端按编号定位时要用它反查用户名。
+                    "id": str(user.get("id") or ""),
+                    "username": str(user.get("username") or ""),
+                    "home_node_id": home,
+                    "home_node_name": next((n["name"] for n in nodes if n["id"] == home), ""),
+                }
+            )
+        return {"date": str(params.get("date") or ""), "nodes": nodes, "operators": operators}
 
     def _log_day_list(params: dict[str, Any]) -> dict[str, Any]:
         """列出某一天的日志**文件**（清单，不含正文）。
 
-        页面单位是「文件」而不是「行」：先给你这一天有哪些文件，再点开看某一个。
-        控制面 + 各节点的文件合并成一份清单。
+        页面单位是「文件」：先给你这一天有哪些文件，再下载某一个（**不预览**）。
+        控制面自身 + 各节点的文件合并成一份清单。
         """
         from awb_common.admin import operator_diagnostics as diag_mod
 
         date = str(params.get("date") or "")
+        scope = str(params.get("scope") or "")
         operator = str(params.get("operator") or "")
-        node_ids, node_params, _current = _log_scope(operator)
-        node_params["date"] = date
+        targets = _log_targets(scope, operator)
+        # 控制面自己的进程日志：只有「所有归属」或「归属=控制面」时才有它。
+        want_cp = not str(scope or "").strip() or scope == "service"
 
         rows: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []
-        # 控制面自身（「全部」范围才有它的进程日志；账号的 daemon 不在 CP 上）。
-        if not operator:
-            for item in diag_mod.list_day_files(settings, date=date):
+        if want_cp:
+            for item in diag_mod.list_day_files(settings, date=date, service=True):
                 rows.append({**item, "node_id": "control-plane", "node_name": "控制面"})
-        for node_id in node_ids:
+        node_names = {
+            str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
+            for n in service.list_nodes_with_user_counts()
+        }
+        for node_id, node_params in targets:
+            body = {**node_params, "date": date}
             try:
-                result = _node_admin_call(node_id, "log_day_list", node_params, timeout=AGGREGATE_TIMEOUT)
+                result = _node_admin_call(node_id, "log_day_list", body, timeout=AGGREGATE_TIMEOUT)
             except ControlPlaneError as error:
                 errors.append({"node_id": node_id, "error": str(error)})
                 continue
-            node = next(
-                (n for n in service.list_nodes_with_user_counts() if str(n.get("id")) == node_id),
-                None,
-            )
-            name = str((node or {}).get("name") or node_id)
+            name = node_names.get(node_id) or node_id
             for item in (result or {}).get("files") or []:
                 rows.append({**item, "node_id": node_id, "node_name": name})
-        return {"date": date, "operator": operator, "files": rows, "errors": errors}
+        return {"date": date, "scope": scope, "operator": operator, "files": rows, "errors": errors}
 
-    def _log_day_read(params: dict[str, Any]) -> dict[str, Any]:
-        """读某一天某个文件的正文（``rel`` / ``node_id`` 来自清单）。"""
+    def _log_file_download(params: dict[str, Any]) -> dict[str, Any]:
+        """取某一天某个日志文件的原始字节（``rel`` / ``node_id`` 来自清单）。
+
+        管理端**不做预览**：日志是文件，看完要留底。所以这里返回 base64 正文，由 HTTP
+        层回成附件。控制面自己的文件就地读，节点的走 ``log_file_download``。
+        """
         from awb_common.admin import operator_diagnostics as diag_mod
 
         date = str(params.get("date") or "")
+        scope = str(params.get("scope") or "")
         operator = str(params.get("operator") or "")
         rel = str(params.get("rel") or "")
         node_id = str(params.get("node_id") or "")
         if node_id == "control-plane":
-            result = diag_mod.read_day_file(settings, date=date, operator_row=None, rel=rel)
+            result = diag_mod.read_day_file_bytes(settings, date=date, rel=rel, service=True)
             if result is None:
-                raise ControlPlaneError("log file not found")
+                raise ControlPlaneError("log file not found or too large")
             return result
-        _, node_params, _current = _log_scope(operator)
-        node_params.update({"date": date, "rel": rel})
-        return _node_admin_call(node_id, "log_day_read", node_params, timeout=AGGREGATE_TIMEOUT)
-
-    def _operator_diagnostics(params: dict[str, Any]) -> dict[str, Any]:
-        """账号详情「诊断」页的一次取数：把这个账号的证据全拉齐。
-
-        三处来源、两条路径：
-        - 进程日志 + daemon 日志 → 归属节点（账号的进程都跑在那里，就近取）。
-        - 客户端上报 → 所有节点扇出（用户连哪台就传哪台，无法预知）。
-
-        任一处失败都不该让整页打不开——排障时最需要看到的恰恰是出事那一侧，
-        所以逐项降级并如实报告哪些没取到。
-        """
-        current = service.operator_view(operator_identifier(params))
-        name = str(current.get("name") or current.get("username") or "")
-        operator_id = str(current.get("id") or "")
-        home_node_id = str(current.get("home_node_id") or "")
-        errors: list[dict[str, str]] = []
-        diagnostics: dict[str, Any] = {"operator": name, "found": bool(operator_id)}
-
-        if not home_node_id:
-            errors.append({"scope": "node", "error": "user has no assigned execution node"})
-        else:
-            try:
-                diagnostics = _node_admin_call(
-                    home_node_id,
-                    "operator_diagnostics",
-                    {
-                        "user_id": operator_id,
-                        "since_ms": params.get("since_ms"),
-                        "until_ms": params.get("until_ms"),
-                        "limit": params.get("limit"),
-                    },
-                    timeout=AGGREGATE_TIMEOUT,
-                )
-                diagnostics["node_id"] = home_node_id
-                node = next(
-                    (n for n in service.list_nodes_with_user_counts() if str(n.get("id")) == home_node_id),
-                    None,
-                )
-                diagnostics["node_name"] = (node or {}).get("name") or home_node_id
-            except ControlPlaneError as error:
-                errors.append({"scope": "node", "node_id": home_node_id, "error": str(error)})
-
-        uploads: list[dict[str, Any]] = []
-        try:
-            # 客户端上报存的 operator 是 **user_id**（服务端落盘时用的 ctx.operator.name =
-            # 节点侧 name 列 = user_id），所以这里按 id 过滤，不是用户名。
-            uploads = list(
-                (_client_log_list({"operator": operator_id, "limit": params.get("limit") or 50}) or {}).get(
-                    "uploads", []
-                )
-            )
-        except ControlPlaneError as error:
-            errors.append({"scope": "client", "error": str(error)})
-
-        return {
-            "operator": name,
-            "operatorId": operator_id,
-            "found": bool(operator_id),
-            "homeNodeId": home_node_id,
-            "diagnostics": diagnostics,
-            "clientUploads": uploads,
-            "errors": errors,
-        }
+        for target_id, node_params in _log_targets(scope, operator):
+            if target_id != node_id:
+                continue
+            body = {**node_params, "date": date, "rel": rel}
+            return _node_admin_call(node_id, "log_file_download", body, timeout=AGGREGATE_TIMEOUT)
+        raise ControlPlaneError("log file not in scope")
 
     def _usage_overview(params: dict[str, Any]) -> dict[str, Any]:
         return service.usage_overview(
@@ -1170,11 +1120,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             {"max_age_sec": float(p.get("max_age_sec") or settings.orphan_max_age_sec)},
         ),
         "admin_client_log_list": _client_log_list,
-        "admin_client_log_read": _client_log_read,
-        "admin_operator_node_diagnostics": _operator_diagnostics,
-        "admin_service_log_read": _service_log_read,
+        "admin_log_options": _log_options,
         "admin_log_day_list": _log_day_list,
-        "admin_log_day_read": _log_day_read,
+        "admin_log_file_download": _log_file_download,
         "admin_operator_node_detail": lambda p: _operator_node_call(p, "user_detail"),
         "admin_operator_node_workspace_list": lambda p: _operator_node_call(p, "user_workspace_list"),
         "admin_operator_node_workspace_create": lambda p: _operator_node_call(p, "user_workspace_create"),
@@ -1292,74 +1240,124 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def export_logs_day(
         request: Request,
         date: str = Query(...),
+        scope: str = Query(default=""),
         operator: str = Query(default=""),
         authorization: str | None = Header(default=None),
     ) -> Any:
         """把**某一天**的原始日志打成一个 zip 下载。
 
-        范围两种：给了 ``operator`` 就是该账号那天的 daemon 日志；否则是各节点那天的
-        服务进程日志。控制面逐个节点取（节点把文件 base64 回传），在这里压成 zip。
-        注册在管理端 SPA 的 catch-all 之前，否则会被它吞掉。
+        归属由 ``scope`` 决定（``service`` / ``node:<id>`` / ``operator:<用户名>``，空 =
+        全部）。zip 里按**归属**分目录：``control-plane/``、``<节点名>/``、``<归属节点名>/<用户名>/``。
+        文件名是规范名（``<归属>-<日期>.<扩展名>``）。控制面逐个节点取（节点把文件 base64
+        回传），在这里压成 zip。注册在管理端 SPA 的 catch-all 之前，否则会被它吞掉。
         """
         _require_admin(authorization)
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(date or "")):
             raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
 
-        node_ids, params, _current = _log_scope(operator)
-        params["date"] = date
-        prefix = f"operator-{operator}" if operator else "service"
+        from awb_common.admin import operator_diagnostics as diag_mod
+
+        targets = _log_targets(scope, operator)
+        want_cp = not str(scope or "").strip() or scope == "service"
+        label = (str(scope or "").replace(":", "-").replace("/", "_") or "all") + (
+            f"-{operator}" if operator and not scope else ""
+        )
 
         import base64
         import io
         import zipfile
 
-        from awb_common.admin import operator_diagnostics as diag_mod
-
         buffer = io.BytesIO()
         errors: list[str] = []
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             # 控制面自己的进程日志不挂在任何节点里，直接就地读（服务级故障时它恰恰最要紧）。
-            if not operator:
-                for blob in diag_mod.collect_day_files(settings, date=date):
+            if want_cp:
+                for blob in diag_mod.collect_day_files(settings, date=date, service=True):
                     try:
                         archive.writestr(f"control-plane/{blob['name']}", base64.b64decode(blob["b64"]))
                     except Exception:  # noqa: BLE001
                         continue
-            for node_id in node_ids:
+            node_names = {
+                str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
+                for n in service.list_nodes_with_user_counts()
+            }
+            for node_id, node_params in targets:
                 try:
-                    result = _node_admin_call(node_id, "log_export_day", params, timeout=AGGREGATE_TIMEOUT)
+                    result = _node_admin_call(
+                        node_id,
+                        "log_export_day",
+                        {**node_params, "date": date},
+                        timeout=AGGREGATE_TIMEOUT,
+                    )
                 except ControlPlaneError as error:
                     errors.append(f"{node_id}: {error}")
                     continue
-                node = next(
-                    (n for n in service.list_nodes_with_user_counts() if str(n.get("id")) == node_id),
-                    None,
-                )
-                folder = str((node or {}).get("name") or node_id).replace("/", "_")
+                node_dir = (node_names.get(node_id) or node_id).replace("/", "_")
                 files = (result or {}).get("files") or []
-                if not files:
-                    # 该节点这天没有对应日志：留个说明，免得下载回来一片空白像是丢了。
-                    archive.writestr(f"{folder}/_no_logs_for_{date}.txt", f"no logs on {node_id} for {date}\n")
                 for item in files:
                     try:
                         data = base64.b64decode(item["b64"])
                     except Exception:  # noqa: BLE001
                         continue
                     name = str(item.get("name") or "log")
-                    sub = str(item.get("group") or "")
-                    path = f"{folder}/{sub}/{name}" if sub else f"{folder}/{name}"
+                    owner = str(item.get("owner") or "")
+                    # 账号的东西再进一层以用户名为名的目录；进程日志就放在节点目录下，
+                    # 因为规范文件名里已经带了节点名。
+                    path = f"{node_dir}/{owner}/{name}" if owner else f"{node_dir}/{name}"
                     archive.writestr(path, data)
             if errors:
                 archive.writestr("_errors.txt", "\n".join(errors) + "\n")
 
         body = buffer.getvalue()
-        filename = f"beatrice-{prefix}-{date}.zip"
+        filename = f"beatrice-{label}-{date}.zip"
         return Response(
             content=body,
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
                 "Content-Length": str(len(body)),
+            },
+        )
+
+    @app.get("/admin/logs/file")
+    def download_log_file(
+        request: Request,
+        date: str = Query(...),
+        rel: str = Query(...),
+        node_id: str = Query(...),
+        scope: str = Query(default=""),
+        operator: str = Query(default=""),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        """下载单**个**日志文件（``rel`` / ``node_id`` 来自清单）。
+
+        只有下载，没有预览：日志是文件，看完要留底。控制面把节点回传的 base64 还原成
+        附件响应；文件名用规范名（``<归属>-<日期>.<扩展名>``）。
+        """
+        _require_admin(authorization)
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(date or "")):
+            raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
+
+        import base64
+
+        try:
+            blob = _log_file_download(
+                {"date": date, "rel": rel, "node_id": node_id, "scope": scope, "operator": operator}
+            )
+        except ControlPlaneError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        try:
+            data = base64.b64decode(blob.get("b64") or "")
+        except Exception as error:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail="corrupt log payload") from error
+        name = str(blob.get("name") or "log")
+        return Response(
+            content=data,
+            media_type="application/octet-stream",
+            headers={
+                # 文件名可能是纯 ASCII（规范名里归属段洗过），但仍按 RFC 5987 编码，稳妥。
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+                "Content-Length": str(len(data)),
             },
         )
 

@@ -85,7 +85,19 @@ def test_socket_and_log_paths_scoped_by_operator() -> None:
         assert host.socket_path("alice") == root / "ccmgr" / "alice.sock"
         assert host.socket_path("bob") == root / "ccmgr" / "bob.sock"
         assert host.socket_path("alice") != host.socket_path("bob")
-        assert host.log_path("alice") == root / "ccmgr-logs" / "alice.log"
+        # 退化路径（没有 Operator 行）落在**共享**目录，那里不止一个 operator，所以名字
+        # 里必须留 id，否则两个账号会往同一份文件写。
+        assert host.log_path("alice") == root / "ccmgr-logs" / "ccmgr-alice.log"
+
+
+def test_log_path_uses_subsystem_name_with_operator_row() -> None:
+    """有 Operator 行时日志归 operator 自己的 state 树，目录已说明是谁的，名字换成子系统名
+    ——这样归档主干（``ccmgr-<日期>.log``）跟当前文件（``ccmgr.log``）同一主干。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root, bundle=root / "cc-mgr.mjs")
+        op = make_operator(id="op_1", home_dir=str(root / "operators" / "alice" / "home"))
+        assert host.log_path(op.id, op) == root / "operators" / "alice" / "state" / "ccmgr" / "ccmgr.log"
 
 
 def test_socket_path_per_operator_state_when_os_user() -> None:
@@ -438,6 +450,7 @@ def main() -> int:
     test_disabled_when_explicitly_off()
     test_enabled_when_bundle_present_and_unix_sockets()
     test_socket_and_log_paths_scoped_by_operator()
+    test_log_path_uses_subsystem_name_with_operator_row()
     test_ensure_daemon_raises_when_disabled()
     test_daemon_env_drops_server_secrets()
     test_daemon_env_off_mode_uses_shared_prefix()

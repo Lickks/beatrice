@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from awb_common.config import Settings
 from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
+from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
 from awb_common.store.types import Operator
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
@@ -277,9 +278,16 @@ class CcMgrHost:
         return self._settings.cc_mgr_dir / f"{operator_id}.sock"
 
     def log_path(self, operator_id: str, op: Operator | None = None) -> Path:
+        """This operator's daemon log, named after the subsystem rather than the
+        operator id — the directory already says whose it is, and the archive
+        stem (``ccmgr-<date>.log``) then matches the live file's stem.
+
+        Degenerate path (no ``Operator`` row): the shared dir serves several
+        operators, so the id has to stay in the name there.
+        """
         if op is not None and op.home_dir:
-            return Path(op.home_dir).parent / "state" / "ccmgr" / f"{operator_id}.log"
-        return self._settings.cc_mgr_log_dir / f"{operator_id}.log"
+            return daemon_current_log(Path(op.home_dir).parent / "state", "ccmgr")
+        return self._settings.cc_mgr_log_dir / f"ccmgr-{operator_id}.log"
 
     # ------------------------------------------------------------------ #
     # Daemon lifecycle
@@ -401,6 +409,11 @@ class CcMgrHost:
                 sock.unlink()
         except OSError:
             pass
+        # 升级前当前日志叫 <operator_id>.log；收进 <子系统>.log，免得一个目录里两种
+        # 主干并存。要在 chown(sock_dir) 之后跑，迁移后的属主要跟目录一致。
+        migrate_daemon_log_layout(
+            sock_dir.parent, "ccmgr", legacy_current=f"{operator_id}.log"
+        )
 
         cmd = [
             self.node_bin,

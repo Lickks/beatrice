@@ -3,8 +3,11 @@
 在这之前 ``server/`` 没有任何日志初始化，``awb.*`` 的 effective level 是 WARNING，
 28 处 ``log.info`` 一条都没输出过。这里的测试锁住三件事：
 1. 配过之后 INFO 真的落到 stdout/stderr 与文件；
-2. 行格式固定（UTC 毫秒 + 级别 + logger 名 + op/sess 前缀），诊断页按它反解；
+2. 行格式固定（UTC 毫秒 + 级别 + logger 名 + op/sess 前缀），管理端按它反解；
 3. ``log_context`` 压入的 operator/session 会自动出现在行里，且嵌套不串。
+
+还有一条全仓命名规则：**文件名 = ``<归属>-<日期>.<扩展名>``**，归属可能是角色名，
+也可能是 node_id —— 多个节点写同一个角色名就分不出是哪台机器。
 """
 
 from __future__ import annotations
@@ -24,8 +27,12 @@ from awb_common.logging_setup import (
     NoiseFilter,
     configure_logging,
     log_dir,
+    log_file_name,
     log_file_path,
+    log_owner,
+    migrate_daemon_log_layout,
     migrate_legacy_log_file,
+    migrate_role_log_files,
     normalize_level,
     parse_daily_name,
     parse_log_line,
@@ -34,6 +41,37 @@ from awb_common.logging_setup import (
     reset_logging,
     rotate_daemon_log,
 )
+
+
+class NamingTests(unittest.TestCase):
+    """规范名 ``<归属>-<日期>.<扩展名>``：归属可以是角色，也可以是「账号-子系统」。"""
+
+    def test_owner_uses_node_id_for_execution_node(self) -> None:
+        # 多台节点写同一个角色名（execution-node）就分不出是哪台机器，所以用 node_id。
+        cp = Settings(data_dir=Path("."), role="control-plane")
+        node = Settings(data_dir=Path("."), role="execution-node", node_id="node_a")
+        self.assertEqual(log_owner(cp, "control-plane"), "control-plane")
+        self.assertEqual(log_owner(node, "execution-node"), "node_a")
+
+    def test_owner_falls_back_to_role_without_node_id(self) -> None:
+        bare = Settings(data_dir=Path("."), role="execution-node")
+        self.assertEqual(log_owner(bare, "execution-node"), "execution-node")
+
+    def test_owner_is_filename_safe(self) -> None:
+        # node_id 可能带斜杠/空格；进文件名前要洗成安全形状。
+        weird = Settings(data_dir=Path("."), role="execution-node", node_id="a/b c")
+        self.assertEqual(log_owner(weird, "execution-node"), "a_b_c")
+
+    def test_file_name_puts_date_last_before_extension(self) -> None:
+        self.assertEqual(log_file_name("node_a", "2026-09-15"), "node_a-2026-09-15.log")
+        self.assertEqual(
+            log_file_name("marcus", "2026-09-15", subsystem="ccmgr"),
+            "marcus-ccmgr-2026-09-15.log",
+        )
+        self.assertEqual(
+            log_file_name("marcus", "2026-09-15", subsystem="client-AB23-CD45", ext="jsonl"),
+            "marcus-client-AB23-CD45-2026-09-15.jsonl",
+        )
 
 
 class ParseLogLineTests(unittest.TestCase):
@@ -222,6 +260,88 @@ class DailyRotationTests(unittest.TestCase):
         self.assertIn("second", existing.read_text(encoding="utf-8"))
 
 
+class RenameMigrationTests(unittest.TestCase):
+    """升级路径：新旧命名要在同一个目录里收敛，别留两套主干并存。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _log(self, name: str, text: str = "x\n", mtime: float | None = None) -> Path:
+        p = self.dir / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        if mtime is not None:
+            import os
+
+            os.utime(p, (mtime, mtime))
+        return p
+
+    def test_role_named_process_logs_renamed_to_owner(self) -> None:
+        """节点以前写 execution-node-<日期>.log；改成 node_id 命名，续卷后缀要一起带走。"""
+        self._log("execution-node-2026-09-14.log")
+        self._log("execution-node-2026-09-14.log.1")
+        self._log("control-plane-2026-09-14.log")  # 别的归属，不该动
+
+        renamed = migrate_role_log_files(self.dir, "execution-node", "node_a")
+        self.assertEqual(renamed, 2)
+        names = sorted(p.name for p in self.dir.glob("*.log*"))
+        self.assertEqual(
+            names,
+            ["control-plane-2026-09-14.log", "node_a-2026-09-14.log", "node_a-2026-09-14.log.1"],
+        )
+
+    def test_role_migration_is_noop_for_control_plane(self) -> None:
+        self._log("control-plane-2026-09-14.log")
+        self.assertEqual(migrate_role_log_files(self.dir, "control-plane", "control-plane"), 0)
+        self.assertTrue((self.dir / "control-plane-2026-09-14.log").is_file())
+
+    def test_daemon_legacy_current_merges_into_subsystem_name(self) -> None:
+        """旧当前文件 <operator_id>.log 收进 <子系统>.log（今天写的 → 并进当前文件）。"""
+        import time as _time
+
+        now = _time.time()
+        state = self.dir / "state"
+        self._log("state/ccmgr/op-1.log", "cc line\n", now)
+        result = migrate_daemon_log_layout(state, "ccmgr", legacy_current="op-1.log")
+        self.assertEqual(result["adopted"], 1)
+        self.assertFalse((state / "ccmgr" / "op-1.log").exists())
+        self.assertIn("cc line", (state / "ccmgr" / "ccmgr.log").read_text(encoding="utf-8"))
+
+    def test_daemon_legacy_current_goes_to_archive_when_stale(self) -> None:
+        """旧当前文件若是过去某天写的，直接并进那天的归档，而不是冒充今天的内容。"""
+        state = self.dir / "state"
+        self._log("state/ccmgr/op-1.log", "old\n", 1_760_000_000.0)  # 2025-10-09 UTC
+        result = migrate_daemon_log_layout(state, "ccmgr", legacy_current="op-1.log")
+        self.assertEqual(result["adopted"], 1)
+        self.assertIn(
+            "old", (state / "ccmgr" / "ccmgr-2025-10-09.log").read_text(encoding="utf-8")
+        )
+        self.assertFalse((state / "ccmgr" / "ccmgr.log").exists())
+
+    def test_daemon_legacy_archive_stem_renamed(self) -> None:
+        """ssh helper 的旧归档主干是 helper-<日期>.log，改成 ssh-helper-<日期>.log。"""
+        state = self.dir / "state"
+        self._log("state/ssh/helper-2026-09-14.log", "h\n")
+        result = migrate_daemon_log_layout(
+            state, "ssh-helper", legacy_current="helper.log", legacy_archive_stem="helper"
+        )
+        self.assertEqual(result["archives"], 1)
+        self.assertTrue((state / "ssh" / "ssh-helper-2026-09-14.log").is_file())
+        self.assertFalse((state / "ssh" / "helper-2026-09-14.log").exists())
+
+    def test_daemon_migration_is_idempotent(self) -> None:
+        state = self.dir / "state"
+        self._log("state/ccmgr/op-1.log", "once\n")
+        first = migrate_daemon_log_layout(state, "ccmgr", legacy_current="op-1.log")
+        second = migrate_daemon_log_layout(state, "ccmgr", legacy_current="op-1.log")
+        self.assertEqual(first["adopted"], 1)
+        self.assertEqual(second["adopted"], 0)  # 已经迁过，不该再动
+
+
 class DaemonRotationTests(unittest.TestCase):
     """daemon 日志：copytruncate 归档（不能改名，daemon 自己持有 fd）。"""
 
@@ -242,37 +362,37 @@ class DaemonRotationTests(unittest.TestCase):
         return p
 
     def test_archives_stale_and_clears_current(self) -> None:
-        p = self._log("op_1.log", "yesterday\n", self.now - 2 * 86400)
-        archive = rotate_daemon_log(p, label="ccmgr", now=self.now)
+        p = self._log("ccmgr.log", "yesterday\n", self.now - 2 * 86400)
+        archive = rotate_daemon_log(p, now=self.now)
         assert archive is not None
-        # 归档名用子系统名，不是 operator id —— operator 目录已经说明是谁的。
+        # 归档主干跟当前文件同一主干（都是子系统名），operator 目录已经说明是谁的。
         self.assertTrue(archive.name.startswith("ccmgr-"), archive.name)
         self.assertEqual(archive.read_text(encoding="utf-8"), "yesterday\n")
         # 当前文件被清空、但文件本身还在（daemon 的 fd 仍有效）。
         self.assertEqual(p.read_text(encoding="utf-8"), "")
 
     def test_today_file_untouched(self) -> None:
-        p = self._log("op_1.log", "today\n", self.now - 60)
+        p = self._log("ccmgr.log", "today\n", self.now - 60)
         self.assertIsNone(rotate_daemon_log(p, now=self.now))
         self.assertEqual(p.read_text(encoding="utf-8"), "today\n")
 
     def test_empty_file_skipped(self) -> None:
-        p = self._log("op_1.log", "", self.now - 2 * 86400)
+        p = self._log("ccmgr.log", "", self.now - 2 * 86400)
         self.assertIsNone(rotate_daemon_log(p, now=self.now))
 
     def test_prune_archives(self) -> None:
-        self._log("op_1-2020-01-01.log", "old", self.now)
-        self._log("op_1-2025-10-08.log", "recent", self.now)
+        self._log("ccmgr-2020-01-01.log", "old", self.now)
+        self._log("ccmgr-2025-10-08.log", "recent", self.now)
         removed = prune_daemon_logs(self.dir, retention_days=30, now=self.now)
         self.assertEqual(removed, 1)
-        self.assertFalse((self.dir / "op_1-2020-01-01.log").exists())
-        self.assertTrue((self.dir / "op_1-2025-10-08.log").exists())
+        self.assertFalse((self.dir / "ccmgr-2020-01-01.log").exists())
+        self.assertTrue((self.dir / "ccmgr-2025-10-08.log").exists())
 
     def test_prune_leaves_current_file(self) -> None:
-        # 当前日志名是 op_1.log，没有日期，不该被保留期误删。
-        self._log("op_1.log", "live", self.now - 100 * 86400)
+        # 当前日志名是 ccmgr.log，没有日期，不该被保留期误删。
+        self._log("ccmgr.log", "live", self.now - 100 * 86400)
         prune_daemon_logs(self.dir, retention_days=30, now=self.now)
-        self.assertTrue((self.dir / "op_1.log").exists())
+        self.assertTrue((self.dir / "ccmgr.log").exists())
 
 
 class NoiseFilterTests(unittest.TestCase):

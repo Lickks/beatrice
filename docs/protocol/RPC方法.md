@@ -58,7 +58,8 @@ CP `admin_*` RPC 分组：
 | `admin_platform_settings_*`、`admin_control_settings_*` | 全局平台设置与 CP 自身设置 |
 | `admin_global_model_*` | 全局模型目录刷新、连通性测试、override 增删 |
 | `admin_client_release_*` | 客户端版本 list / get / save / publish / withdraw |
-| `admin_client_log_*` | 客户端日志上报的 list / read。上报落在收到它的那个节点上，`list` 对所有节点扇出并按接收时间归并（逐节点失败进 `errors`，不让整页失败），`read` 需带 `node_id` |
+| `admin_client_log_list` | 客户端日志上报的**编号清单**（列表 / 环境 / 时间）。上报落在收到它的那个节点上，所以对所有节点扇出并按接收时间归并（逐节点失败进 `errors`，不让整页失败）。正文按天从「日志」页下载（见 `admin_log_*`），没有单独读取接口 |
+| `admin_log_*` | 「日志」页：`admin_log_options` 列归属候选项（控制面 / 节点 / 账号）、`admin_log_day_list` 列某天某归属的日志文件清单、`admin_log_file_download` 取单个文件字节（**只下载、不预览**）。归属是一个面（`service` / `node:<id>` / `operator:<用户名>`）；账号的上报正文按 `user_id` 在任意节点上筛（用户换过机器时上报不在归属节点） |
 
 用户创建和编辑时必须显式指定节点；不自动分配，也不限制单节点人数。客户端版本只在 CP 发布。
 
