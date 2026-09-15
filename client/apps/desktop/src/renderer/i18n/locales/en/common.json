@@ -6906,6 +6906,10 @@
         "acknowledge": "Got it"
       }
     },
+    "contextUsageNotice": {
+      "text": "Context is {{pct}}% full. Starting a new session saves tokens.",
+      "dismissAria": "Dismiss context usage notice"
+    },
     "upgradeBanner": {
       "description": "A new cc-manager version is available on {{hostId}} — upgrading will interrupt all active Claude Code remote sessions on this host",
       "upgrading": "Upgrading cc-manager on {{hostId}}…",

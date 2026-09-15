@@ -6875,6 +6875,10 @@
         "acknowledge": "확인"
       }
     },
+    "contextUsageNotice": {
+      "text": "컨텍스트가 {{pct}}% 사용되었습니다. 새 세션을 시작하면 토큰을 절약할 수 있습니다.",
+      "dismissAria": "컨텍스트 알림 닫기"
+    },
     "upgradeBanner": {
       "description": "원격 {{hostId}}의 cc-manager에 새 버전이 있습니다 — 업그레이드하면 이 호스트의 모든 Claude Code 원격 세션이 중단됩니다",
       "upgrading": "{{hostId}}의 cc-manager를 업그레이드하는 중…",

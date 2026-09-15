@@ -4,6 +4,7 @@ import type { ContextUsageData } from '@cindy/maker-core';
 import { useTranslation } from 'react-i18next';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { contextUsagePercent } from '@/lib/contextWindow';
 import { cn } from '@/lib/utils';
 
 const OPEN_DELAY_MS = 0;
@@ -51,9 +52,7 @@ export function ContextCapacityHover({
   const openSourceRef = useRef<'hover' | 'focus' | null>(null);
 
   const usedTokens = Math.min(Math.max(0, contextTokens), contextWindow || Infinity);
-  const percentage = contextWindow > 0
-    ? Math.min(100, Math.max(0, (usedTokens / contextWindow) * 100))
-    : 0;
+  const percentage = contextUsagePercent(contextTokens, contextWindow);
   const roundedPercentage = Math.round(percentage);
   const fillColor = percentage > 90
     ? 'var(--quota-bar-crit)'

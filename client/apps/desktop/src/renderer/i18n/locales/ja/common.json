@@ -6875,6 +6875,10 @@
         "acknowledge": "了解"
       }
     },
+    "contextUsageNotice": {
+      "text": "コンテキストが {{pct}}% 使用されています。新しいセッションを開始するとトークンを節約できます。",
+      "dismissAria": "コンテキスト通知を閉じる"
+    },
     "upgradeBanner": {
       "description": "{{hostId}} の cc-manager に新しいバージョンがあります — アップグレードするとこのホスト上のすべての Claude Code リモートセッションが中断されます",
       "upgrading": "{{hostId}} の cc-manager をアップグレード中…",

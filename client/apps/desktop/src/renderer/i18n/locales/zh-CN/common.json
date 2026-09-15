@@ -6903,6 +6903,10 @@
         "acknowledge": "知道了"
       }
     },
+    "contextUsageNotice": {
+      "text": "上下文已使用 {{pct}}%，建议新建任务以节省 token。",
+      "dismissAria": "关闭上下文提示"
+    },
     "upgradeBanner": {
       "description": "远端 {{hostId}} 的 cc-manager 有新版本可用 — 升级会中断该机器上当前所有 Claude Code 远端任务",
       "upgrading": "正在升级远端 {{hostId}} 的 cc-manager…",

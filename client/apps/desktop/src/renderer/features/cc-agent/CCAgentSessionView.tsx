@@ -103,6 +103,7 @@ import { CredentialSwitchWaitBanner } from '@/components/chat/CredentialSwitchWa
 import { UpgradeBanner } from '@/components/chat/UpgradeBanner';
 import { WorktreeRestoreBanner } from '@/components/chat/WorktreeRestoreBanner';
 import { ConnectProviderBanner } from '@/components/onboarding/ConnectProviderBanner';
+import { ContextUsageNoticeBanner } from '@/components/chat/ContextUsageNoticeBanner';
 import { Tip } from '@/components/ui/tooltip';
 import { useAnimatedNumber } from '@/hooks/useAnimatedNumber';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -202,8 +203,8 @@ import type { AttachedFile, MentionedResource } from '@/lib/fileTypes';
 import { serializeAttachedFiles } from '@/lib/messageAttachmentPayload';
 import type { PastedTextRange, SlashCommandRange } from '@/lib/imageRef';
 import { createLogger } from '@/lib/logger';
-import { getModelById, getDefaultModelForVendor, getModelsForVendor } from '@/lib/modelDefinitions';
-import { resolveDisplayContextWindow } from '@/lib/contextWindow';
+import { getModelById, getDefaultModelForVendor } from '@/lib/modelDefinitions';
+import { resolveSessionContextUsage } from '@/lib/contextUsage';
 import {
   formatRunningTokenCount,
   resolveRunningUsageMeta,
@@ -3250,17 +3251,17 @@ export function CCAgentSessionView({
     const begun = compactRequestGuard.tryBegin(sourceSessionId);
     if (!begun) return;
     try {
-      const contextWindow = resolveDisplayContextWindow({
+      const { contextWindow, percentage } = resolveSessionContextUsage({
+        contextTokens: agentStatus.contextTokens,
         sdkContextWindow: agentStatus.contextWindow,
-        modelContextWindow: getModelContextWindow(
-          sourceSession.model,
-          sourceSession.agentKind ?? 'cc',
-          remoteDeviceId,
-          isAwbSession ? awbCatalog.capabilities?.availableModels : null,
-        ),
+        model: sourceSession.model,
+        // 与圆环同口径：normalizeDbAgentKind 对 'cc' / 'codex' 幂等，等价于旧的 `?? 'cc'`。
+        vendorKey: normalizeDbAgentKind(sourceSession.agentKind),
+        deviceId: remoteDeviceId,
+        awbModels: isAwbSession ? awbCatalog.capabilities?.availableModels : null,
       });
       const used = Math.min(agentStatus.contextTokens, contextWindow || Infinity);
-      const pct = contextWindow > 0 ? Math.round((used / contextWindow) * 100) : 0;
+      const pct = Math.round(percentage);
       const ok = await confirmDialog({
         title: t('ccAgent.layout.contextRing.confirmTitle'),
         description: t('ccAgent.layout.contextRing.confirmDescription', {
@@ -3932,6 +3933,17 @@ export function CCAgentSessionView({
     />
   );
 
+  // 上下文占用结算一次，圆环与占用提示共用 —— 两处共用同一份窗口口径，避免
+  // 「圆环变黄但提示不出现」这类对不上的现象。
+  const contextUsage = resolveSessionContextUsage({
+    contextTokens: agentStatus.contextTokens,
+    sdkContextWindow: agentStatus.contextWindow,
+    model: agentSwitchIntent?.model ?? session?.model ?? '',
+    vendorKey: normalizeDbAgentKind(displayAgentKind),
+    deviceId: remoteDeviceId,
+    awbModels: isAwbSession ? awbCatalog.capabilities?.availableModels : null,
+  });
+
   const content = (
     // Layout: single scroll container (full height) + sticky input overlay at bottom.
     // FP-7: when the Plan Viewer is expanded/edit, the viewer needs to occupy
@@ -4399,6 +4411,17 @@ export function CCAgentSessionView({
               <ConnectProviderBanner style={{ width: inputWidth }} className="py-1" />
             )}
 
+            {/* 上下文占用提示：占用超过阈值即提醒另起任务省 token。组件自判阈值与已读
+              (点 X 后按 sessionId 记账，同一任务不再出现)，不满足渲染 null。持续时间与
+              「上下文占用」状态绑定而非某次错误，故不挂 isStreaming / isRunning 门禁
+              (同 WorktreeRestoreBanner)。 */}
+            <ContextUsageNoticeBanner
+              sessionId={sessionId}
+              percentage={contextUsage.percentage}
+              style={{ width: inputWidth }}
+              className="py-1"
+            />
+
             <div
               className="mx-auto flex flex-col items-center gap-[10px]"
               style={{ width: inputWidth }}
@@ -4735,13 +4758,7 @@ export function CCAgentSessionView({
                   />
                   <ContextCapacityRing
                     contextTokens={agentStatus.contextTokens}
-                    model={agentSwitchIntent?.model ?? session?.model ?? ''}
-                    vendorKey={normalizeDbAgentKind(displayAgentKind)}
-                    sdkContextWindow={agentStatus.contextWindow}
-                    deviceId={remoteDeviceId}
-                    awbModels={
-                      isAwbSession ? awbCatalog.capabilities?.availableModels : null
-                    }
+                    contextWindow={contextUsage.contextWindow}
                     cacheStats={agentStatus.cacheStats}
                     hoverActive={activeStatusHover === 'context'}
                     onHoverActivate={() => setActiveStatusHover('context')}
@@ -5257,54 +5274,19 @@ function formatTokenCount(n: number): string {
 }
 
 /**
- * 从 device capabilities cache 查模型 contextWindow。
- * 拿不到时返回 undefined，由 display resolver 兜底到 200K。
- *
- * AWB 会话：优先用 Server model_list（awbCatalog）—— 本机 maker capabilities 通常
- * 只有 `deepseek/deepseek-v4-flash` 这类带前缀 id，裸 id `deepseek-v4-flash` 会 miss，
- * 圆环就会被 SDK 未知模型默认 200K 卡住（切到原版 cc-mgr 路径后的回归）。
+ * 圆环：把已结算的 contextWindow 交给 ContextCapacityHover 展示。
+ * 窗口口径与占用提示共用 resolveSessionContextUsage（见组件内 contextUsage）。
  */
-function getModelContextWindow(
-  model: string,
-  vendorKey: 'cc' | 'codex' | 'pi',
-  deviceId?: string,
-  awbModels?: ReadonlyArray<{ id: string; contextWindow: number }> | null,
-): number | undefined {
-  const bare = model.endsWith('[1m]') ? model.slice(0, -'[1m]'.length) : model;
-  if (awbModels && awbModels.length > 0) {
-    const hit =
-      awbModels.find((m) => m.id === bare || m.id === model) ??
-      awbModels.find((m) => m.id.endsWith(`/${bare}`));
-    if (hit && hit.contextWindow > 0) return hit.contextWindow;
-  }
-  const list = getModelsForVendor(vendorKey, deviceId);
-  const found =
-    list.find((m) => m.id === bare || m.id === model) ??
-    list.find((m) => m.id.endsWith(`/${bare}`));
-  return found?.contextWindow;
-}
-
 function ContextCapacityRing({
+  contextWindow,
   contextTokens,
-  model,
-  vendorKey,
-  sdkContextWindow,
-  deviceId,
-  awbModels,
   cacheStats,
   hoverActive,
   onHoverActivate,
   onCompact,
 }: {
+  contextWindow: number;
   contextTokens: number;
-  model: string;
-  vendorKey: 'cc' | 'codex' | 'pi';
-  /** SDK-reported context window; 0 = not yet known → use hardcoded fallback. */
-  sdkContextWindow: number;
-  /** device-link 远程会话所属被控端 id;按被控端能力查 contextWindow(本机会话 undefined,行为不变)。 */
-  deviceId?: string;
-  /** AWB Server catalog models (1M windows for bare gateway ids). */
-  awbModels?: ReadonlyArray<{ id: string; contextWindow: number }> | null;
   /** Latest pushed cache counters from status usage, not getContextUsage. */
   cacheStats: AgentStatus['cacheStats'];
   hoverActive: boolean;
@@ -5312,11 +5294,6 @@ function ContextCapacityRing({
   /** 提供时圆环可点击 — 点击后(经用户确认)向 agent 发送 /compact 压缩上下文。 */
   onCompact?: () => void;
 }) {
-  const contextWindow = resolveDisplayContextWindow({
-    sdkContextWindow,
-    modelContextWindow: getModelContextWindow(model, vendorKey, deviceId, awbModels),
-  });
-
   return (
     <ContextCapacityHover
       contextTokens={contextTokens}
