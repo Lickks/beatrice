@@ -7961,14 +7961,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (source.remoteHostId && !sourceIsAwb) {
         throwIpcError('UNSUPPORTED_CAPABILITY', 'Review is local-only in this version');
       }
-      // Codex 引擎的 Review 只支持本地会话（maker-core `agents/codex/index.ts`
-      // 在 startSession 里 throw）。那道 throw 排在建 run、拿 source lease、建
-      // reviewer session 之后，放行到那里才炸会留下一串半成品状态，用户看到的是
-      // 一句内部英文错误；而同工作区的 Claude 会话 Review 是通的，表现成随机的
-      // 能力缺失。在按下去的这一刻就拒绝。
-      if (sourceIsAwb && source.agentKind === 'codex') {
-        throwIpcError('UNSUPPORTED_CAPABILITY', 'Review does not support Codex tasks yet');
-      }
       if (!source.workingDir) {
         throwIpcError('INVALID_PARAMS', 'The source task has no working directory to review');
       }
