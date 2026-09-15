@@ -867,3 +867,109 @@ describe('Phase 2:切回停泊引擎(resume + 增量交接)', () => {
     expect(pending).toContain('最早的问题');
   });
 });
+
+/**
+ * Server `sessions.resume_id` 是**单个**列,存上一个引擎的原生会话标识,而校验口径
+ * 按 `sessions.engine` 分流 —— 那个 engine 建行后从不更新,所以切换后这一列里躺的
+ * 是旧引擎的 id,格式却与新引擎合法值同形(两边都是裸 uuid),本地过滤器分不出来。
+ *
+ * 不清的后果是硬失败:目标引擎取 resume 时回读 Server,把旧引擎的 id 当自己的 id
+ * 用 —— 实测把 Codex 的 threadId 交给 Claude `--resume`,CLI 回
+ * "No conversation found" 整轮失败,且每发一条都重取同一个坏 id,重启不自愈。
+ */
+describe('跨引擎切换清掉 Server 的 resume 绑定', () => {
+  const AWB_ROW = { workingDir: 'awb://beatrice-repo-only', remoteHostId: 'awb' };
+  const SSH_ROW = { workingDir: 'ssh://web-1/srv/app', remoteHostId: 'web-1' };
+
+  it('AWB 会话:提交后清一次,且清在 DB 提交之后', async () => {
+    const { deps, calls } = makeDeps({
+      getSessionRow: vi.fn(async () => makeRow(AWB_ROW)),
+      clearAwbServerResumeBinding: vi.fn(async () => {
+        calls.push('clear-resume');
+      }),
+    });
+    await performSessionAgentSwitch(deps, validParams);
+    expect(deps.clearAwbServerResumeBinding).toHaveBeenCalledWith('s1');
+    // 提交前 abort 不该留副作用:清除必须排在 db 之后。
+    expect(calls.indexOf('clear-resume')).toBeGreaterThan(calls.indexOf('db'));
+  });
+
+  it('ssh:// 项目同样清(按 host id 判会整类漏掉)', async () => {
+    const { deps } = makeDeps({
+      getSessionRow: vi.fn(async () => makeRow(SSH_ROW)),
+      clearAwbServerResumeBinding: vi.fn(async () => {}),
+    });
+    await performSessionAgentSwitch(deps, validParams);
+    expect(deps.clearAwbServerResumeBinding).toHaveBeenCalledWith('s1');
+  });
+
+  it('本机会话不清:没有 Server 绑定可清', async () => {
+    const { deps } = makeDeps({
+      getSessionRow: vi.fn(async () => makeRow({ remoteHostId: null, workingDir: '/home/dev/app' })),
+      clearAwbServerResumeBinding: vi.fn(async () => {}),
+    });
+    await performSessionAgentSwitch(deps, validParams);
+    expect(deps.clearAwbServerResumeBinding).not.toHaveBeenCalled();
+  });
+
+  it('清失败不影响切换完成,但必须留 warn', async () => {
+    const { deps } = makeDeps({
+      getSessionRow: vi.fn(async () => makeRow(AWB_ROW)),
+      clearAwbServerResumeBinding: vi.fn(async () => {
+        throw new Error('rpc down');
+      }),
+    });
+    const result = await performSessionAgentSwitch(deps, validParams);
+    expect(result).toMatchObject({ switched: true, agentKind: 'codex' });
+    expect(vi.mocked(deps.log.warn)).toHaveBeenCalledWith(
+      'agent-switch: clear AWB server resume binding failed',
+      expect.objectContaining({ sessionId: 's1' }),
+    );
+  });
+
+  it('缺省(最小 harness 不注入)= 不启用,老测试行为不变', async () => {
+    const { deps } = makeDeps({ getSessionRow: vi.fn(async () => makeRow(AWB_ROW)) });
+    await expect(performSessionAgentSwitch(deps, validParams)).resolves.toMatchObject({
+      switched: true,
+    });
+  });
+
+  it('驻泊快照是 AWB 绑定串时不算可续接:回落全量交接 + 全新会话', async () => {
+    // AWB 会话的本地 sdk_session_id 每次 attach 都被写成 `awb:<serverId>` 绑定串。
+    // 认它 = 交接退化成只补增量,而原生会话起不来(新建),增量之前的历史用户看不到。
+    const { deps } = makeDeps({
+      getSessionRow: vi.fn(async () => makeRow(AWB_ROW)),
+      findParkedEngineSession: vi.fn(async () => ({
+        sdkSessionId: 'awb:sess_d97a9af53b8a4297',
+        watermarkCreatedAt: 100,
+        watermarkRowid: 7,
+      })),
+    });
+    await performSessionAgentSwitch(deps, validParams);
+    expect(deps.applyAgentSwitchToDb).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({ sdkSessionId: null }),
+    );
+    const boundary = vi.mocked(deps.insertBoundaryMessage).mock.calls[0][1];
+    expect(boundary.resumed).toBe(false);
+    // 全量交接:最早那条也在,而不是只补增量
+    expect(boundary.handoff).toContain('你好');
+  });
+
+  it('驻泊快照是真原生 id 时照旧 resume(本机会话路径不受过滤影响)', async () => {
+    const { deps } = makeDeps({
+      getSessionRow: vi.fn(async () => makeRow({ remoteHostId: null, workingDir: '/home/dev/app' })),
+      findParkedEngineSession: vi.fn(async () => ({
+        sdkSessionId: '84f04cec-42aa-4ad6-91d8-4bd4a116a1f4',
+        watermarkCreatedAt: 100,
+        watermarkRowid: 7,
+      })),
+    });
+    await performSessionAgentSwitch(deps, validParams);
+    expect(deps.applyAgentSwitchToDb).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({ sdkSessionId: '84f04cec-42aa-4ad6-91d8-4bd4a116a1f4' }),
+    );
+    expect(vi.mocked(deps.insertBoundaryMessage).mock.calls[0][1].resumed).toBe(true);
+  });
+});

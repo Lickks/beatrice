@@ -37,7 +37,7 @@ import {
 } from './agentHandoff.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { dbToMakerAgentKind, makerToDbAgentKind, normalizeDbAgentKind } from '../../shared/agentKindConversion.js';
-import { isAwbBackedSession } from '../../shared/awbProfile.js';
+import { claudeResumeSessionId, isAwbBackedSession } from '../../shared/awbProfile.js';
 
 function throwIfAgentSwitchAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
@@ -159,6 +159,25 @@ export interface MakerSessionAgentSwitchHandlerDeps {
    * 生命周期切换边界调用，避免普通 create/resume 的异步 DB 读取覆盖运行时 SET_MODEL。
    */
   setSessionProvider(sessionId: string, providerId: string | null): void;
+  /**
+   * 清掉 AWB Server `sessions.resume_id`(``clearAwbServerResumeBindingForSession``)。
+   *
+   * 必须清:Server 那一列是**单个**列,存的是上一个引擎的原生会话标识,而它的校验
+   * 口径按 `sessions.engine` 分流 —— 那个 engine 只在建行时写一次、切换后从不更新,
+   * 所以切换后这一列里躺的是**旧引擎的 id**,格式却与新引擎合法值同形(两边都是裸
+   * uuid),本地过滤器分不出来。
+   *
+   * 泄漏路径:切到目标引擎后本地 `sdk_session_id` 若被驻泊/绑定串占着,取 resume
+   * 就走 Server 回读,于是把旧引擎的 id 当新引擎的 id 交出去 —— 实测把 Codex 的
+   * threadId 交给 Claude `--resume`,CLI 回 "No conversation found"、整轮失败,而
+   * 且每发一条都重取一次同一个坏 id,重启不自愈。
+   *
+   * 清掉后目标引擎拿不到旧 id,回落成「全新原生会话 + 交接注入」—— 这正是 v1 的
+   * 既定行为,上下文由交接文本承载,不是丢历史。别指望切回去还能靠这一列 resume:
+   * Phase 2 的驻泊快照只在本机会话里成立,AWB 会话那一列存的是绑定串(见上面
+   * parked 处的过滤),清不清都一样回落全量交接。缺省(测试最小 harness)= 不清。
+   */
+  clearAwbServerResumeBinding?(sessionId: string): Promise<void>;
   /**
    * 新的跨引擎选择淘汰较早的 deferred model/provider 选择。后者可能正在等待
    * close 完成，必须先清登记，避免它在新 agent route 提交后回写旧 provider。
@@ -480,9 +499,19 @@ export async function performSessionAgentSwitch(
   // 交接素材与停泊绑定先于任何状态变更取得(失败不留半切换状态)。
   // Phase 2:目标引擎有停泊原生会话 → resume + 增量交接(只补离开期间的进展,
   // 工作状态区仍按全量历史提取);无绑定 → v1 全量交接 + 全新原生会话。
-  const parked = deps.findParkedEngineSession
+  const parkedRow = deps.findParkedEngineSession
     ? await deps.findParkedEngineSession(sessionId, toDbKind)
     : null;
+  // 驻泊快照必须是**可用的原生 id** 才认。本机会话的 sdk_session_id 就是原生 id;
+  // 而 AWB/SSH 会话那一列每次 attach 都被写成 `awb:<serverId>` 绑定串
+  // (persistDesktopAwbBinding),拿它当 id 会让下面的 `if (parked)` 判成「可续接」
+  // —— 于是交接只补离开期间的增量,原生会话却起不来(退化成新建),用户看不到
+  // 增量之前的历史。过滤掉绑定串,回落 v1 全量交接 + 全新原生会话。
+  // 过滤器复用引擎中立的 claudeResumeSessionId:它剔的 `awb:` / `resume_` /
+  // `usage:` / 占位串是 AWB 会话桥自己的约定,与引擎无关;codex threadId 是裸
+  // uuid,照常通过。
+  const parked =
+    parkedRow && claudeResumeSessionId(parkedRow.sdkSessionId) ? parkedRow : null;
   const fullSourceMessages = await deps.listMessagesForHandoff(sessionId);
   throwIfAgentSwitchAborted(signal);
   const handoffOptsBase = {
@@ -538,6 +567,25 @@ export async function performSessionAgentSwitch(
     });
     if (normalizedProviderId !== undefined) {
       deps.setSessionProvider(sessionId, normalizedProviderId);
+    }
+    // Server 的 resume_id 属于刚离开的那个引擎,续接语义随之作废,必须一起清。
+    // 不清的后果是硬失败(不是丢上下文):那一列紧接着会被目标引擎的取 resume
+    // 回读,bad id 被当成本引擎的原生会话 id 交出去 —— Codex threadId 交给
+    // Claude `--resume` 就是实报的 "No conversation found" 整轮失败。清在这里
+    // 而不是读侧:读侧拿不到「这一列是哪个引擎写的」,Server 的 engine 列建行
+    // 后再不更新,按它判会把切换后的合法 resume 一并拦死。
+    // 放在 DB 提交之后:提交前 abort 不留副作用,提交后这次切换已成事实。
+    if (deps.clearAwbServerResumeBinding && isAwbBackedSession(row.workingDir, row.remoteHostId)) {
+      try {
+        await deps.clearAwbServerResumeBinding(sessionId);
+      } catch (err) {
+        // 与 /clear 同取向:清不掉只留下一个坏 id(下一次切换再清),不该让整次
+        // 切换失败。但它是上面那种硬失败的成因,所以必须留日志而不是静默。
+        deps.log.warn('agent-switch: clear AWB server resume binding failed', {
+          sessionId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
 
     const boundaryContent: AgentSwitchBoundaryContent = {

@@ -8710,6 +8710,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       findParkedEngineSession(sessionId, targetDbKind),
     applyAgentSwitchToDb: applyAgentSwitchToSessionRow,
     setSessionProvider,
+    // 懒加载:与上面 /clear 那条同因(chatTransport 反向依赖本模块,顶层 import 成环)。
+    clearAwbServerResumeBinding: async (sessionId) => {
+      const { clearAwbServerResumeBindingForSession } = await import('../awb/chatTransport.js');
+      await clearAwbServerResumeBindingForSession(sessionId);
+    },
     supersedePendingCredentialSwitch: clearPendingCredentialSwitchForSession,
     insertBoundaryMessage: async (sessionId, content) => {
       const clientId = `agent-switch:${createId()}`;
