@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 
-import { ManagerServer } from '../server.js';
+import { createDaemonLogger, ManagerServer } from '../server.js';
 import { SessionRegistry, type SdkQueryFactoryOptions, type SdkQueryLike } from '../session-registry.js';
 import { wireSdkHandlers } from '../sdk-handlers.js';
 import { ensureRemoteClaudeConfigDir } from '../remote-claude-env.js';
@@ -418,12 +418,7 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
   const server = new ManagerServer({
     socketPath,
     managerVersion: MANAGER_VERSION,
-    logger: {
-      debug: (msg, ctx) => console.error('[cc-mgr][debug]', msg, ctx ?? ''),
-      info: (msg, ctx) => console.error('[cc-mgr][info]', msg, ctx ?? ''),
-      warn: (msg, ctx) => console.error('[cc-mgr][warn]', msg, ctx ?? ''),
-      error: (msg, ctx) => console.error('[cc-mgr][error]', msg, ctx ?? ''),
-    },
+    logger: createDaemonLogger(),
   });
 
   // Registry needs server + handlers wired to forward approval requests via reverse-RPC.
@@ -490,12 +485,7 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
           );
         },
     allowDetachedOAuthRefresh: noStripEnv,
-    logger: {
-      debug: (msg, ctx) => console.error('[cc-mgr][debug]', msg, ctx ?? ''),
-      info: (msg, ctx) => console.error('[cc-mgr][info]', msg, ctx ?? ''),
-      warn: (msg, ctx) => console.error('[cc-mgr][warn]', msg, ctx ?? ''),
-      error: (msg, ctx) => console.error('[cc-mgr][error]', msg, ctx ?? ''),
-    },
+    logger: createDaemonLogger(),
   });
 
   const handlers = wireSdkHandlers(server, registry);

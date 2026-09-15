@@ -53,6 +53,70 @@ export interface ManagerLogger {
   error(msg: string, ctx?: Record<string, unknown>): void;
 }
 
+/** 日志级别闸的档位，从低到高。低档在更高档下被丢掉。 */
+export const MANAGER_LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+export type ManagerLogLevel = (typeof MANAGER_LOG_LEVELS)[number];
+
+/**
+ * daemon 写日志的级别闸。
+ *
+ * daemon 的 stderr 会整份落进 per-operator 的日志文件，而它每被探一次就会留下一对
+ * debug 行（连接一条、断开一条）。这些行在生产里曾经把日志淹到九成以上都是
+ * 「连接/断开」——真要排查时反而看不见有用的。所以默认只放行 info 及以上。
+ *
+ * 需要 debug 时（比如查桥为什么反复重连）把 `CC_MGR_LOG_LEVEL=debug` 加进节点的
+ * `isolation_env_allowlist`、再由 ccmgr 的 `_build_daemon_env` 放进 extra —— daemon
+ * 的 env 走白名单，不在这两处的变量传不进来。
+ */
+export function resolveManagerLogLevel(raw?: string): ManagerLogLevel {
+  const value = (raw ?? '').trim().toLowerCase();
+  return (MANAGER_LOG_LEVELS as readonly string[]).includes(value)
+    ? (value as ManagerLogLevel)
+    : 'info';
+}
+
+/** 把 logger 包成只放行 `level` 及以上档位的一层。 */
+export function createLevelGatedLogger(
+  sink: ManagerLogger,
+  level: ManagerLogLevel,
+): ManagerLogger {
+  const threshold = MANAGER_LOG_LEVELS.indexOf(level);
+  const allows = (candidate: ManagerLogLevel): boolean =>
+    MANAGER_LOG_LEVELS.indexOf(candidate) >= threshold;
+  return {
+    debug: (msg, ctx) => {
+      if (allows('debug')) sink.debug(msg, ctx);
+    },
+    info: (msg, ctx) => {
+      if (allows('info')) sink.info(msg, ctx);
+    },
+    warn: (msg, ctx) => {
+      if (allows('warn')) sink.warn(msg, ctx);
+    },
+    error: (msg, ctx) => {
+      if (allows('error')) sink.error(msg, ctx);
+    },
+  };
+}
+
+/**
+ * daemon 进程实际用的 logger。
+ *
+ * 不走 `ManagerServer` 的 `defaultLogger`：那个默认静默 debug，但 cc-mgr 入口自己
+ * 传了一份写 stderr 的，会盖掉它 —— 于是 debug 一行不落地全进了日志文件。
+ */
+export function createDaemonLogger(rawLevel?: string): ManagerLogger {
+  return createLevelGatedLogger(
+    {
+      debug: (msg, ctx) => console.error('[cc-mgr][debug]', msg, ctx ?? ''),
+      info: (msg, ctx) => console.error('[cc-mgr][info]', msg, ctx ?? ''),
+      warn: (msg, ctx) => console.error('[cc-mgr][warn]', msg, ctx ?? ''),
+      error: (msg, ctx) => console.error('[cc-mgr][error]', msg, ctx ?? ''),
+    },
+    resolveManagerLogLevel(rawLevel ?? process.env.CC_MGR_LOG_LEVEL),
+  );
+}
+
 const defaultLogger: ManagerLogger = {
   debug: () => undefined,
   info: (msg, ctx) => console.error('[cc-mgr][info]', msg, ctx ?? ''),

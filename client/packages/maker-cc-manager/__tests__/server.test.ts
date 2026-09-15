@@ -13,7 +13,7 @@ import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { RpcClient, RpcClientError } from '../src/client.js';
-import { ManagerServer } from '../src/server.js';
+import { createLevelGatedLogger, ManagerServer, resolveManagerLogLevel } from '../src/server.js';
 import { PROTOCOL_VERSION } from '../src/protocol.js';
 
 interface Ctx {
@@ -133,5 +133,66 @@ describe('RpcClient stream failures', () => {
 
     await expect(pending).rejects.toBe(streamError);
     client.dispose();
+  });
+});
+
+describe('daemon 日志级别闸', () => {
+  it('默认只放行 info 及以上，连接/断开那类 debug 不落盘', () => {
+    const written: string[] = [];
+    const sink = {
+      debug: (m: string) => written.push(`debug:${m}`),
+      info: (m: string) => written.push(`info:${m}`),
+      warn: (m: string) => written.push(`warn:${m}`),
+      error: (m: string) => written.push(`error:${m}`),
+    };
+    const gated = createLevelGatedLogger(sink, resolveManagerLogLevel(undefined));
+
+    // 生产里这两条正是把 daemon 日志淹掉的元凶：每次探活一对。
+    gated.debug('client connected', { totalClients: 1 });
+    gated.debug('client disconnected', { totalClients: 0 });
+    gated.info('manager started', { socketPath: '/tmp/x.sock' });
+
+    expect(written).toEqual(['info:manager started']);
+  });
+
+  it('CC_MGR_LOG_LEVEL=debug 时 debug 全放行', () => {
+    const written: string[] = [];
+    const sink = {
+      debug: (m: string) => written.push(`debug:${m}`),
+      info: (m: string) => written.push(`info:${m}`),
+      warn: (m: string) => written.push(`warn:${m}`),
+      error: (m: string) => written.push(`error:${m}`),
+    };
+    const gated = createLevelGatedLogger(sink, resolveManagerLogLevel('debug'));
+
+    gated.debug('client connected');
+    gated.info('manager started');
+
+    expect(written).toEqual(['debug:client connected', 'info:manager started']);
+  });
+
+  it('未知/空白级别退回 info，不静默放行 debug', () => {
+    expect(resolveManagerLogLevel('verbose')).toBe('info');
+    expect(resolveManagerLogLevel('  ')).toBe('info');
+    expect(resolveManagerLogLevel(undefined)).toBe('info');
+    expect(resolveManagerLogLevel(' WARN ')).toBe('warn');
+  });
+
+  it('warn 档丢掉 info 与 debug，保留 warn/error', () => {
+    const written: string[] = [];
+    const sink = {
+      debug: () => written.push('debug'),
+      info: () => written.push('info'),
+      warn: () => written.push('warn'),
+      error: () => written.push('error'),
+    };
+    const gated = createLevelGatedLogger(sink, 'warn');
+
+    gated.debug('a');
+    gated.info('b');
+    gated.warn('c');
+    gated.error('d');
+
+    expect(written).toEqual(['warn', 'error']);
   });
 });

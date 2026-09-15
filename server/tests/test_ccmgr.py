@@ -240,6 +240,33 @@ def test_daemon_env_drops_server_secrets() -> None:
                     os.environ[name] = value
 
 
+def test_daemon_env_passes_log_level_only_when_set() -> None:
+    """daemon 的日志级别闸只在节点显式设了 AWB_CC_MGR_LOG_LEVEL 时下发。
+
+    默认不下发是刻意的：cc-mgr 缺省就是 info 档，连接/断开那类 debug 行不落盘 ——
+    它们在生产里曾把 daemon 日志淹到九成以上。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root, bundle=root / "cc-mgr.mjs")
+        saved = os.environ.get("AWB_CC_MGR_LOG_LEVEL")
+        try:
+            os.environ.pop("AWB_CC_MGR_LOG_LEVEL", None)
+            op = make_operator()
+            assert "CC_MGR_LOG_LEVEL" not in host._build_daemon_env(op, op.id)
+
+            os.environ["AWB_CC_MGR_LOG_LEVEL"] = "debug"
+            assert host._build_daemon_env(op, op.id)["CC_MGR_LOG_LEVEL"] == "debug"
+
+            os.environ["AWB_CC_MGR_LOG_LEVEL"] = "   "
+            assert "CC_MGR_LOG_LEVEL" not in host._build_daemon_env(op, op.id)
+        finally:
+            if saved is None:
+                os.environ.pop("AWB_CC_MGR_LOG_LEVEL", None)
+            else:
+                os.environ["AWB_CC_MGR_LOG_LEVEL"] = saved
+
+
 def test_daemon_env_requires_operator_identity() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

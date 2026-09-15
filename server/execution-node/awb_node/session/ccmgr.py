@@ -337,6 +337,12 @@ class CcMgrHost:
         except Exception:
             if os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS"):
                 extra["CC_MGR_MAX_LIVE_SESSIONS"] = os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"]
+        # daemon 的日志级别闸。默认不传 —— cc-mgr 自己就是 info 档，连接/断开那类
+        # debug 行不落盘。要把级别调到 debug 时给节点进程设 AWB_CC_MGR_LOG_LEVEL，
+        # 别在节点上常年开着 debug：这份日志每次探活都会长两条连接行。
+        cc_mgr_log_level = (os.environ.get("AWB_CC_MGR_LOG_LEVEL") or "").strip()
+        if cc_mgr_log_level:
+            extra["CC_MGR_LOG_LEVEL"] = cc_mgr_log_level
         extra.update(_oauth_refresh_child_env(self._settings.port))
         child_env = build_child_env(
             self._settings,
