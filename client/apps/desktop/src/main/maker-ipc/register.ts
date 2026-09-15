@@ -8609,23 +8609,31 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // 两个引擎的"宿主转录标识"不同:Claude 是 `--resume` uuid,Codex 是 threadId。
           // 必须按宿主的 agentKind 取,否则 codex 宿主会被拿去当 Claude 转录解析。
           const hostIsCodex = host.agentKind === 'codex';
+          const awbBacked = isAwbBackedSession(host.workingDir, host.remoteHostId);
           // 与上面同一条判据:宿主是 ssh:// 项目时,它的 resume 标识同样只在
           // Server 上,按 host id 判会让侧边对话分叉不到宿主转录(静默开白板)。
-          if (isAwbBackedSession(host.workingDir, host.remoteHostId)) {
-            const { resolveAwbClaudeResumeId, resolveAwbCodexResumeId } =
-              await import('../awb/chatTransport.js');
-            const hostWorkdir =
-              reconstructSshProjectWorkingDir(host.workingDir, host.remoteHostId) ??
-              host.workingDir;
-            return hostIsCodex
-              ? resolveAwbCodexResumeId(hostSessionId, hostWorkdir, host.sdkSessionId)
-              : resolveAwbClaudeResumeId(hostSessionId, hostWorkdir, host.sdkSessionId);
-          }
-          // 本机宿主:Claude 走 claudeResumeSessionId 过滤(剔掉 awb:/占位串);
-          // Codex 的 threadId 直接取,不能用 Claude 那套过滤(它是为 uuid 形态写的)。
-          return hostIsCodex
-            ? (host.sdkSessionId ?? undefined)
-            : claudeResumeSessionId(host.sdkSessionId);
+          const resolved = awbBacked
+            ? await (async () => {
+                const { resolveAwbClaudeResumeId, resolveAwbCodexResumeId } =
+                  await import('../awb/chatTransport.js');
+                const hostWorkdir =
+                  reconstructSshProjectWorkingDir(host.workingDir, host.remoteHostId) ??
+                  host.workingDir;
+                return hostIsCodex
+                  ? resolveAwbCodexResumeId(hostSessionId, hostWorkdir, host.sdkSessionId)
+                  : resolveAwbClaudeResumeId(hostSessionId, hostWorkdir, host.sdkSessionId);
+              })()
+            : hostIsCodex
+              ? (host.sdkSessionId ?? undefined)
+              : claudeResumeSessionId(host.sdkSessionId);
+          log.info('side-chat fork: host resume resolved', {
+            hostSessionId,
+            hostAgentKind: host.agentKind,
+            awbBacked,
+            hostSdkSessionId: host.sdkSessionId,
+            resolved: resolved ?? null,
+          });
+          return resolved;
         },
         loadHostMessages: async (hostSessionId) => {
           const rows = await db
