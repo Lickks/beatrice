@@ -8658,8 +8658,22 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           return resolveCodexForkTailTurnsForMessage(hostSessionId, forkAtMessageClientId);
         },
       });
-    } catch {
-      // 校正读库失败按原 opts 继续(与切换功能上线前行为一致)。
+      log.info('side-chat fork origin applied', {
+        sessionId,
+        source: row.source,
+        parentSessionId: row.parentSessionId,
+        forkedAtMessageId: row.forkedAtMessageId,
+        agentKind: row.agentKind,
+        vendorOptions: co.vendorOptions ? Object.keys(co.vendorOptions) : null,
+      });
+    } catch (error) {
+      // 校正读库失败按原 opts 继续(与切换功能上线前行为一致)。但**必须留日志** ——
+      // 这里静默会把「侧边对话分叉来源没写进去」这类故障一起吞掉,表现为分叉后
+      // 拿不到宿主上下文且没有任何线索。
+      log.warn('reconcileCreateOptsAgainstDb failed; continuing with original opts', {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
