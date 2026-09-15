@@ -876,3 +876,46 @@ export function readServiceLog(
 ) {
   return rpc<ServiceLogRead>(token, "admin_service_log_read", params);
 }
+
+/** 「日志」页的单位是**文件**：某一天有哪些日志文件、各自多大、什么时候更新的。 */
+export type LogFileEntry = {
+  /** 文件在它所在节点/机器上的相对键，读正文时原样回传（服务端按白名单查表）。 */
+  rel: string;
+  name: string;
+  /** 分类：daemon 的子系统名或客户端编号；进程日志为空。 */
+  group: string;
+  bytes: number;
+  mtimeMs: number;
+  node_id: string;
+  node_name?: string;
+};
+
+export type LogFileList = {
+  date: string;
+  operator: string;
+  files: LogFileEntry[];
+  errors: { node_id: string; error: string }[];
+};
+
+export function listLogFiles(
+  token: string,
+  params: { date: string; operator?: string }
+) {
+  return rpc<LogFileList>(token, "admin_log_day_list", params);
+}
+
+export type LogFileText = {
+  rel: string;
+  name: string;
+  group: string;
+  bytes: number;
+  text: string;
+  truncated: boolean;
+};
+
+export function readLogFile(
+  token: string,
+  params: { date: string; rel: string; node_id: string; operator?: string }
+) {
+  return rpc<LogFileText>(token, "admin_log_day_read", params);
+}
