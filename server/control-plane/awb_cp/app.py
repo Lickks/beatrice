@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -26,6 +27,10 @@ from awb_common.roles import (
     normalize_role,
     route_available,
 )
+
+# 控制面的应用日志入口。节点侧早就把 operator 压进 log_context，控制面这边一直是管理员
+# 操作、没有 per-operator 上下文，所以只在失败路径上补方法名（见 control_rpc）。
+log = logging.getLogger("awb.cp")
 
 
 #: 保存运行配置（认证模式、覆盖、分组）会把 revision 加一、把节点标成 pending，
@@ -1146,11 +1151,24 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         _require_admin(authorization)
         handler = control_methods.get(payload.method)
         if handler is None:
+            # 未知方法多半是管理端前端与服务端版本对不上；带上方法名才修得动。
+            log.warning("control rpc unknown method=%s", payload.method)
             return JSONResponse(
                 status_code=404,
                 content={"error": f"unknown control method {payload.method}", "code": "unknown_method"},
             )
-        return _result(lambda: handler(payload.params or {}))
+        # 失败的请求补一行带方法名的日志：访问日志里的 `POST /rpc 400` 答不出调了什么，
+        # 而这是管理员操作排障时唯一需要的那个字段。
+        started = time.perf_counter()
+        response = _result(lambda: handler(payload.params or {}))
+        if getattr(response, "status_code", 200) >= 400:
+            log.warning(
+                "control rpc failed method=%s status=%s elapsedMs=%d",
+                payload.method,
+                response.status_code,
+                int((time.perf_counter() - started) * 1000),
+            )
+        return response
 
     @app.post("/admin/client-releases/assets")
     async def upload_release_asset(

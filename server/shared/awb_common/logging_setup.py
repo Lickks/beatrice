@@ -34,6 +34,21 @@ daemon 日志（cc-mgr / codex / ssh-helper）由子进程自己 ``open(..., "a"
 
 同时写 stdout 和文件：stdout 供 ``docker logs`` 用（容器重建即丢，只是方便镜），
 **文件才是事实源**（挂 ``/data`` volume，跨重建留存）。
+
+## 记什么：只留能回答「谁、做了什么、成没成」的行
+
+日志的价值在于每行都能拿来看，所以判据是**这行能不能推进排查**，不是「多记无害」：
+
+- **访问日志只留失败**（状态码 >= ``ACCESS_LOG_MIN_STATUS``）。成功往返（``POST /rpc 200``）
+  量大、恒定，且连调的是哪个方法都没有；真正失败的那几行才要留。
+- **第三方库的 INFO 不是我们的信号**（``watchfiles`` 的文件变更、``websockets`` 的握手），
+  一律丢掉，见 ``LibraryNoiseFilter``。``uvicorn.error`` 刻意**不**丢：它带 WS 握手行，
+  那是排查会话异常要用的可见性；其中零信息的填充行（``connection open``、``Waiting for
+  application …``）由 ``FillerMessageFilter`` 按整条精确匹配单独摘掉。
+- **周期性心跳式输出降 debug**：``cc-mgr bridge perf`` 每 30 秒一份快照、订阅用量在网关
+  模式下的恒定「不可用」，都是「没变化也有输出」，留 INFO 只会把真信号淹掉。
+- 成功路径上值得留的少数几条（谁登录了、哪个 RPC 失败、daemon 起了停了）由应用层按自己
+  的语义补——那里才知道 operator / 方法名 / 成败原因，访问层答不出来。
 """
 
 from __future__ import annotations
@@ -59,6 +74,42 @@ MAX_DAILY_BACKUPS = 3
 
 #: 不记入访问日志的路径：健康检查与心跳是平台自己每几秒一次的轮询，属于噪声。
 NOISE_PATHS = frozenset({"/health", "/ready", "/node/heartbeat"})
+
+#: 访问日志只记状态码 **>= 这个值** 的请求。
+#:
+#: 正常往返（``/rpc`` 一次调用一行、控制台刷新一次静态资源一行）不是信号：它们恒定、
+#: 量大，且答不出「谁、做了什么」——``POST /rpc 200`` 连调的是哪个方法都没有。实测一天
+#: 单节点 1708 行访问日志里 1699 行是这种 2xx，把真正的失败埋在下面。失败（4xx/5xx）
+#: 才是要看的东西，所以只留那些；成功路径的「谁、做了什么」由各 RPC 入口按需补。
+ACCESS_LOG_MIN_STATUS = 400
+
+#: 不是我们的信号的第三方 logger，其 INFO 一律丢掉（WARNING 起照留）。
+#:
+#: - ``watchfiles``：每次文件批量变更一行（``N changes detected``），与业务无关；
+#: - ``websockets``：握手噪声，独立使用该库时才会走这个 logger 名。
+#:
+#: **刻意不含 ``uvicorn.error``**：它带 WS 握手行（``"WebSocket /cc-mgr" [accepted]``），
+#: 那是「客户端什么时候挂上来的」的唯一记录，会话异常的排查正要靠它，且 URL 里带
+#: ``?token=``、必须经脱敏落盘而不是一丢了之。真正无用的只有它那几行零信息填充，
+#: 交给 :data:`FILLER_MESSAGES` 按整条精确匹配摘，不必整类丢掉。
+NOISY_LIBRARY_LOGGERS = ("watchfiles", "websockets")
+
+#: 消息级噪声：**精确匹配**整条的填充行，丢掉。只列真正零信息的那些。
+#:
+#: - ``connection open``：``websockets`` 库经 ``uvicorn.error`` 发出的传输层行，与紧邻的
+#:   ``"WebSocket /cc-mgr" [accepted]``（uvicorn 自己那行，带路径与来源）**信息完全重复**，
+#:   而后者才是排查要看的。
+#: - ``Waiting for application startup.`` / ``...shutdown.``：uvicorn 的阶段标记，前后两句
+#:   （``Started server process`` / ``Finished server process``）已经表达了同一件事。
+#:
+#: 只按整条消息相等来判：前缀匹配之类会把「消息里恰好含这个词」的正常日志一起吞掉。
+FILLER_MESSAGES = frozenset(
+    {
+        "connection open",
+        "Waiting for application startup.",
+        "Waiting for application shutdown.",
+    }
+)
 
 #: 解析一行日志用的正则，与 AwbFormatter 的格式一一对应。
 _LOG_LINE_RE = re.compile(
@@ -153,21 +204,70 @@ class ContextFilter(logging.Filter):
         return True
 
 
-class NoiseFilter(logging.Filter):
-    """丢掉健康检查 / 心跳这类平台自身的轮询访问日志。
+def _is_noisy_logger(name: str) -> bool:
+    return any(name == prefix or name.startswith(f"{prefix}.") for prefix in NOISY_LIBRARY_LOGGERS)
 
-    uvicorn 的访问 logger（``uvicorn.access``）把请求行放在 ``record.args`` 的第三位
-    （``client_addr, method, full_path, http_version, status_code``）。这些轮询每几秒一次、
-    内容恒定，留着只会把真正要看的东西淹掉。
+
+class LibraryNoiseFilter(logging.Filter):
+    """丢掉第三方库的 INFO 以下记录（见 :data:`NOISY_LIBRARY_LOGGERS`），WARNING 起照留。
+
+    挂在 **handler** 上而不是设 logger 级别：``uvicorn.run()`` 在起服时会按自己的
+    ``log_level`` 重新 ``setLevel`` 掉 ``uvicorn.error`` / ``uvicorn.access``，任何写在
+    ``configure_logging`` 里的级别都会被覆盖回 INFO。handler 上的 filter 不归 uvicorn 管，
+    是唯一能稳定生效的位置（``Logger.callHandlers`` 会逐个询问祖先 handler 的 filter，
+    所以经 propagate 上来的记录一样过得了这道闸）。
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno >= logging.WARNING:
+            return True
+        return not _is_noisy_logger(record.name)
+
+
+class FillerMessageFilter(logging.Filter):
+    """丢掉 :data:`FILLER_MESSAGES` 里那些**整条零信息**的填充行。
+
+    按渲染后的整条消息精确比对，不做前缀/包含匹配——后者会把「消息里恰好含这个词」
+    的正常日志一起吞掉。这些行来自 uvicorn / websockets 库，我们自己的代码不产这些串
+    （有单测钉住，见 test_logging_setup 的 FillerMessageFilterTests）。
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            rendered = record.getMessage()
+        except Exception:  # noqa: BLE001 — 渲染不出来时交给下游（不要因噪声过滤吃日志）
+            return True
+        return rendered not in FILLER_MESSAGES
+
+
+class AccessLogFilter(logging.Filter):
+    """访问日志只留「不正常」的请求：状态码 >= :data:`ACCESS_LOG_MIN_STATUS`。
+
+    uvicorn 的访问 logger（``uvicorn.access``）把请求行放在 ``record.args``
+    （``client_addr, method, full_path, http_version, status_code``）。
+
+    为什么不是「留边缘端点」那种白名单：路径名单要跟着路由改，改漏一个新端点就悄悄
+    丢信号；而「成功的请求不值得记、失败的才值得」是一条不需要维护的判据。成功路径里
+    真值得留的那几条（谁登录了、哪个 RPC 失败了）由应用层按自己的语义补，那里才知道
+    operator / 方法名。
+
+    ``NOISE_PATHS`` 无论状态码一律丢：它们是平台自己每几秒一次的轮询，真出问题会体现为
+    容器不健康，不需要每次失败都刷一行。
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) >= 3:
-            path = str(args[2]).split("?", 1)[0]
-            if path in NOISE_PATHS:
-                return False
-        return True
+        if not isinstance(args, tuple) or len(args) < 5:
+            return True
+        path = str(args[2]).split("?", 1)[0]
+        if path in NOISE_PATHS:
+            return False
+        try:
+            status = int(args[4])
+        except (TypeError, ValueError):
+            # 形状不是预期的访问记录（uvicorn 换过格式）：宁可留下，不要吞掉未知的东西。
+            return True
+        return status >= ACCESS_LOG_MIN_STATUS
 
 
 def _date_key(stamp: float | None = None) -> str:
@@ -550,10 +650,13 @@ def configure_logging(settings: Any, role: str, *, force: bool = False) -> None:
 
     formatter = AwbFormatter(_FORMAT)
     context_filter = ContextFilter()
+    content_filters = (LibraryNoiseFilter(), FillerMessageFilter())
 
     stream = logging.StreamHandler(sys.stderr)
     stream.setFormatter(formatter)
     stream.addFilter(context_filter)
+    for noise_filter in content_filters:
+        stream.addFilter(noise_filter)
     stream._awb_handler = True  # type: ignore[attr-defined]
     root.addHandler(stream)
 
@@ -569,6 +672,8 @@ def configure_logging(settings: Any, role: str, *, force: bool = False) -> None:
         file_handler = DailyFileHandler(directory, owner, retention_days=retention)
         file_handler.setFormatter(formatter)
         file_handler.addFilter(context_filter)
+        for noise_filter in content_filters:
+            file_handler.addFilter(noise_filter)
         file_handler._awb_handler = True  # type: ignore[attr-defined]
         root.addHandler(file_handler)
     except OSError:
@@ -583,8 +688,9 @@ def configure_logging(settings: Any, role: str, *, force: bool = False) -> None:
         logger = logging.getLogger(name)
         logger.handlers = []
         logger.propagate = True
-    # 健康检查 / 心跳的访问日志不进日志：噪声，且恒定。
-    logging.getLogger("uvicorn.access").addFilter(NoiseFilter())
+    # 访问日志只留失败：2xx 是机器之间的正常往返，量大且答不出「谁做了什么」。
+    # 直接赋值（而不是 addFilter）保证重复 configure 时不会叠加同一道闸。
+    logging.getLogger("uvicorn.access").filters = [AccessLogFilter()]
 
     _ = force  # 保留参数以显式表达「强制重配」，当前实现本就无条件重配
 

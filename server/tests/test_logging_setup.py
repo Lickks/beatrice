@@ -22,9 +22,11 @@ from awb_common import log_context
 from awb_common.log_context import bind
 from awb_common.config import Settings
 from awb_common.logging_setup import (
+    AccessLogFilter,
     AwbFormatter,
     DailyFileHandler,
-    NoiseFilter,
+    FillerMessageFilter,
+    LibraryNoiseFilter,
     configure_logging,
     log_dir,
     log_file_name,
@@ -405,21 +407,118 @@ class DaemonRotationTests(unittest.TestCase):
         self.assertTrue((self.dir / "ccmgr.log").exists())
 
 
-class NoiseFilterTests(unittest.TestCase):
-    def test_health_and_heartbeat_dropped(self) -> None:
-        f = NoiseFilter()
+class AccessLogFilterTests(unittest.TestCase):
+    """访问日志只留失败：2xx 是正常往返，量大且答不出「谁做了什么」。"""
+
+    @staticmethod
+    def _access(path: str, status: int, method: str = "POST") -> logging.LogRecord:
+        return logging.LogRecord(
+            "uvicorn.access", logging.INFO, "x", 1, '%s - "%s %s HTTP/1.1" %d',
+            ("1.2.3.4:1", method, path, "HTTP/1.1", status), None,
+        )
+
+    def test_success_dropped(self) -> None:
+        f = AccessLogFilter()
+        for status in (200, 201, 204, 304):
+            self.assertFalse(f.filter(self._access("/rpc", status)), status)
+
+    def test_failures_kept(self) -> None:
+        f = AccessLogFilter()
+        for status in (400, 401, 403, 404, 409, 500, 503):
+            self.assertTrue(f.filter(self._access("/rpc", status)), status)
+
+    def test_noise_paths_dropped_even_when_failing(self) -> None:
+        f = AccessLogFilter()
         for path in ("/health", "/ready", "/node/heartbeat", "/health?x=1"):
-            rec = logging.LogRecord(
-                "uvicorn.access", logging.INFO, "x", 1, "%s %s %s",
-                ("1.2.3.4:1", "GET", path, "HTTP/1.1", 200), None,
-            )
-            self.assertFalse(f.filter(rec), path)
-        for path in ("/rpc", "/admin/", "/auth/login"):
-            rec = logging.LogRecord(
-                "uvicorn.access", logging.INFO, "x", 1, "%s %s %s",
-                ("1.2.3.4:1", "POST", path, "HTTP/1.1", 200), None,
-            )
-            self.assertTrue(f.filter(rec), path)
+            self.assertFalse(f.filter(self._access(path, 503, method="GET")), path)
+
+    def test_unexpected_shape_is_kept(self) -> None:
+        # uvicorn 换过 args 形状：认不出来时宁可留下，不要吞掉未知的东西。
+        f = AccessLogFilter()
+        rec = logging.LogRecord("uvicorn.access", logging.INFO, "x", 1, "weird %s", ("only-one",), None)
+        self.assertTrue(f.filter(rec))
+
+
+class LibraryNoiseFilterTests(unittest.TestCase):
+    """第三方库的 INFO 不是我们的信号；WARNING 起照留。"""
+
+    @staticmethod
+    def _rec(logger: str, level: int) -> logging.LogRecord:
+        return logging.LogRecord(logger, level, "x", 1, "noise", (), None)
+
+    def test_library_info_dropped(self) -> None:
+        f = LibraryNoiseFilter()
+        for name in ("watchfiles", "watchfiles.main", "websockets", "websockets.server"):
+            self.assertFalse(f.filter(self._rec(name, logging.INFO)), name)
+
+    def test_library_warning_kept(self) -> None:
+        f = LibraryNoiseFilter()
+        self.assertTrue(f.filter(self._rec("watchfiles", logging.WARNING)))
+
+    def test_uvicorn_error_not_filtered(self) -> None:
+        """uvicorn.error 刻意不丢：它带 WS 握手行（排查会话异常要的可见性），
+        且那行 URL 里带 ``?token=``、要靠脱敏而不是靠丢弃来兜底。"""
+        f = LibraryNoiseFilter()
+        self.assertTrue(f.filter(self._rec("uvicorn.error", logging.INFO)))
+
+    def test_our_own_loggers_untouched(self) -> None:
+        f = LibraryNoiseFilter()
+        for name in ("awb.rpc", "awb.ccmgr", "awb.cp", "uvicorn.access"):
+            self.assertTrue(f.filter(self._rec(name, logging.INFO)), name)
+
+
+class ConfigureLoggingFiltersTests(unittest.TestCase):
+    """`configure_logging` 必须把这两道闸真装上（handler 上，uvicorn 覆盖不掉）。"""
+
+    def test_filters_attached_to_handlers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(data_dir=Path(tmp), role="execution-node", node_id="node_x")
+            configure_logging(settings, "execution-node")
+            try:
+                root = logging.getLogger()
+                library = [f for h in root.handlers for f in h.filters if isinstance(f, LibraryNoiseFilter)]
+                access = logging.getLogger("uvicorn.access")
+                self.assertTrue(library, "LibraryNoiseFilter 没挂在 handler 上")
+                self.assertTrue(
+                    any(isinstance(f, AccessLogFilter) for f in access.filters),
+                    "AccessLogFilter 没挂在 uvicorn.access 上",
+                )
+                # 访问 logger 仍然 propagate 到 root，非 2xx 才走得到 handler。
+                self.assertTrue(access.propagate)
+            finally:
+                reset_logging()
+
+
+class FillerMessageFilterTests(unittest.TestCase):
+    """整条零信息的填充行按精确串丢掉；近似但正常的行必须留。"""
+
+    @staticmethod
+    def _rec(msg: str, args: tuple = (), logger: str = "uvicorn.error") -> logging.LogRecord:
+        return logging.LogRecord(logger, logging.INFO, "x", 1, msg, args, None)
+
+    def test_known_filler_dropped(self) -> None:
+        f = FillerMessageFilter()
+        for msg in ("connection open", "Waiting for application startup.", "Waiting for application shutdown."):
+            self.assertFalse(f.filter(self._rec(msg)), msg)
+
+    def test_diagnostic_lines_kept(self) -> None:
+        f = FillerMessageFilter()
+        for msg in (
+            "Started server process [7]",
+            "Finished server process [7]",
+            "Application startup complete.",
+            "Shutting down",
+            "Uvicorn running on http://0.0.0.0:8788 (Press CTRL+C to quit)",
+        ):
+            self.assertTrue(f.filter(self._rec(msg)), msg)
+
+    def test_only_exact_match(self) -> None:
+        """精确比对：消息里含 'connection open' 的正常日志不能被吞。"""
+        f = FillerMessageFilter()
+        self.assertTrue(f.filter(self._rec("connection opened for session abc")))
+        self.assertTrue(f.filter(self._rec("cc-mgr connection open operator=alice")))
+        # 带 args 的行渲染后才比对（uvicorn 的 WS 握手行就走 args）。
+        self.assertTrue(f.filter(self._rec('%s - "WebSocket %s" [accepted]', ("1.2.3.4:1", "/cc-mgr"))))
 
 
 if __name__ == "__main__":

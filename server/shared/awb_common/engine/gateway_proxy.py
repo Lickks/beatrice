@@ -374,7 +374,6 @@ class GatewayProxy:
             f"→ {self.cfg.upstream_base} (real credential not exposed to operators)"
         )
         log.info(msg)
-        print(f"[awb] {msg}", flush=True)
         return self.listen_url
 
     def stop(self) -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -203,6 +204,9 @@ class RpcRouter:
         handler = self._methods.get(method)
         if not handler:
             status = 404 if method.startswith("admin_") else 400
+            # 未知方法单独记一行：它多半是客户端与服务端版本对不上，是访问日志答不出的
+            # 「调了哪个方法」里最值得知道的一种。
+            log.warning("rpc unknown method=%s", method)
             raise RpcError(f"unknown method {method}", "unknown_method", status)
         clean = _params(params)
         # 唯一的注入点：进入 handler 前把 operator/session 压进日志上下文，
@@ -211,7 +215,21 @@ class RpcRouter:
             operator=ctx.operator.username if ctx.operator is not None else None,
             session=_session_hint(clean),
         ):
-            return handler(ctx, clean)
+            # 失败的 RPC 在**唯一**的汇聚点记一行，带方法名与错误码。
+            # 访问日志只留 `POST /rpc 400`，答不出调的是哪个方法；这里是全链路唯一同时
+            # 知道 method 与 operator 的地方，所以补在这里而不是散到每个 handler 里。
+            started = time.perf_counter()
+            try:
+                return handler(ctx, clean)
+            except RpcError as error:
+                log.warning(
+                    "rpc failed method=%s code=%s status=%s elapsedMs=%d",
+                    method,
+                    error.code,
+                    error.http_status,
+                    int((time.perf_counter() - started) * 1000),
+                )
+                raise
 
     # --- models / capabilities (gateway probe) ---
 
@@ -366,14 +384,17 @@ class RpcRouter:
         }
         if engine_auth.get_mode(ENGINE_CODEX) != engine_auth.MODE_SUBSCRIPTION:
             unavailable["reason"] = "gateway_mode_no_subscription"
-            log.info(
-                "codex_subscription_usage unavailable: gateway mode has no subscription object (operator=%s)",
+            # debug：这是**预期的稳态**（网关模式下本来就取不到订阅快照），而客户端会
+            # 周期性轮询它，留 INFO 等于每分钟写一行恒定文本。不可用这件事已经由返回值
+            # 的 reason 字段表达，日志不必再说一遍。
+            log.debug(
+                "codex_subscription_usage unavailable: gateway mode (operator=%s)",
                 ctx.operator.id,
             )
             return unavailable
         unavailable["reason"] = "codex_usage_source_not_configured"
-        log.info(
-            "codex_subscription_usage unavailable: no ChatGPT subscription usage source wired yet (operator=%s)",
+        log.debug(
+            "codex_subscription_usage unavailable: usage source not configured (operator=%s)",
             ctx.operator.id,
         )
         return unavailable

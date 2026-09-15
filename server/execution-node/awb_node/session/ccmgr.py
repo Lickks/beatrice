@@ -853,7 +853,9 @@ class CcMgrHost:
 
                 if t1 - stats.last_report_at >= _BRIDGE_STATS_REPORT_SEC:
                     stats.last_report_at = t1
-                    log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=False))
+                    # debug：这是每 30 秒一份的周期快照，内容几乎不变（会话开着就一直在）。
+                    # 它回答的是「桥从没停过」，而这件事进程活着就成立，不值得占 INFO。
+                    log.debug("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=False))
 
             buf = b""
             try:
@@ -876,6 +878,7 @@ class CcMgrHost:
                 pass
             finally:
                 if stats.frames:
+                    # 收尾那份保留 INFO：一次会话一条，是「这个账号跑过多少」的唯一记录。
                     log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=True))
                 try:
                     await websocket.close()
