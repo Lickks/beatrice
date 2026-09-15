@@ -613,6 +613,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     {
                         "user_id": operator_id,
                         "since_ms": params.get("since_ms"),
+                        "until_ms": params.get("until_ms"),
                         "limit": params.get("limit"),
                     },
                     timeout=AGGREGATE_TIMEOUT,

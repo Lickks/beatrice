@@ -74,15 +74,18 @@ def read_node_log(
     operator: str,
     *,
     since_ms: int | None = None,
+    until_ms: int | None = None,
     limit: int = DEFAULT_LIMIT,
 ) -> dict[str, Any]:
     """读进程日志里属于该账号的行。
 
     只保留 ``op=<operator>`` 的行；Traceback 这类不以记录头开头的续行挂到上一条
-    记录上，免得堆栈被整段丢掉。
+    记录上，免得堆栈被整段丢掉。``since_ms`` / ``until_ms`` 是左闭右开的时间窗
+    （按天看时传当天的起止），``until_ms`` 缺省表示不设上界。
     """
     wanted = str(operator or "").strip()
     cutoff = _since_ms(since_ms)
+    ceiling = int(until_ms) if until_ms else None
     capped = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
 
     matched: list[dict[str, Any]] = []
@@ -104,6 +107,8 @@ def read_node_log(
                 continue
             stamp = _ts_ms(parsed["ts"]) or 0
             if stamp and stamp < cutoff:
+                continue
+            if ceiling is not None and stamp and stamp >= ceiling:
                 continue
             matched.append(
                 {
@@ -325,6 +330,7 @@ def collect(
     operator_row: Any,
     *,
     since_ms: int | None = None,
+    until_ms: int | None = None,
     limit: int = DEFAULT_LIMIT,
 ) -> dict[str, Any]:
     """聚合一次诊断所需的服务端证据。
@@ -336,7 +342,7 @@ def collect(
     if operator_row is None:
         return {"operator": "", "found": False, "generatedAtMs": int(time.time() * 1000)}
     username = _username(operator_row)
-    node_log = read_node_log(source, username, since_ms=since_ms, limit=limit)
+    node_log = read_node_log(source, username, since_ms=since_ms, until_ms=until_ms, limit=limit)
     return {
         "operator": username,
         "operatorId": str(getattr(operator_row, "id", "") or ""),

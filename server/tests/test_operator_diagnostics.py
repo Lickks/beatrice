@@ -12,6 +12,7 @@ from __future__ import annotations
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from awb_common.admin import operator_diagnostics as diag
@@ -80,6 +81,19 @@ class ReadNodeLogTests(unittest.TestCase):
         self._write("execution-node.log", _line("2026-09-14T10:00:00.000Z", "INFO", "alice", "current") + "\n")
         result = diag.read_node_log(self.data, "alice", since_ms=0)
         self.assertEqual({row["msg"] for row in result["lines"]}, {"rotated", "current"})
+
+    def test_until_bounds_the_window(self) -> None:
+        """按天看账号时用 [since, until) 圈住那一天：第二天的行不该混进来。"""
+        self._write(
+            "execution-node.log",
+            _line("2026-09-14T23:00:00.000Z", "INFO", "alice", "day1") + "\n"
+            + _line("2026-09-15T01:00:00.000Z", "INFO", "alice", "day2") + "\n",
+        )
+        day1_start = int(datetime(2026, 9, 14, tzinfo=timezone.utc).timestamp() * 1000)
+        result = diag.read_node_log(
+            self.data, "alice", since_ms=day1_start, until_ms=day1_start + 86_400_000
+        )
+        self.assertEqual([row["msg"] for row in result["lines"]], ["day1"])
 
 
 class DaemonLogTests(unittest.TestCase):

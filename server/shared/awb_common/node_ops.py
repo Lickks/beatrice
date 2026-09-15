@@ -515,11 +515,17 @@ class NodeOperations:
             since_ms = int(since_raw) if since_raw is not None else None
         except (TypeError, ValueError):
             since_ms = None
+        until_raw = params.get("until_ms")
+        try:
+            until_ms = int(until_raw) if until_raw is not None else None
+        except (TypeError, ValueError):
+            until_ms = None
         return diag.collect(
             self.settings,
             self.store,
             operator,
             since_ms=since_ms,
+            until_ms=until_ms,
             limit=limit,
         )
 
