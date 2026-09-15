@@ -1,15 +1,17 @@
 /**
  * 日志页 —— **唯一的日志入口**。
  *
- * 一个查询条（范围 + 日期 + 级别 + 上传编号），下面一张时间线，不必在几个页面之间跳。
+ * 一个查询条（范围 + 日期 + 级别 + 上传编号），下面**一条**按时间排的列表。
  * 范围决定从哪取数：
  *  - **全部**（不选账号）→ `admin_service_log_read`：某一天控制面与所有节点的进程日志。
  *  - **某个账号** → `admin_operator_node_diagnostics`：该账号的进程日志（按 `op=` 过滤）
- *    + 客户端上报，按时间合并；daemon 日志（cc-mgr / codex / ssh-helper）单独分栏——
- *    它们是子进程自己写的、没有统一时间戳，混进时间线只会假装有序。
+ *    + 客户端上报，合并成同一条时间线；客户端上报那行点开就地看正文。
  *
  * 时间窗以「日期」为准（日志按天归档，按天查最自然）：选了日期就传当天的 [00:00, 次日)
  * UTC 区间。客户端上报的「按编号」是另一个维度，填了编号就地弹正文。
+ *
+ * 「下载这一天」按钮把当天的**原始日志**打成 zip（`/admin/logs/export`）：页面是给人读
+ * 的筛选视图，下载是留底——daemon 原始文件、含 `.1/.2` 的完整当日文件都在 zip 里。
  */
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -23,7 +25,6 @@ import {
   type ClientLogDetail,
   type ClientLogUpload,
   type ControlPlaneOperator,
-  type DiagnosticsDaemon,
   type ServiceLogLine,
 } from "../api";
 import { useAuth } from "../auth";
@@ -47,6 +48,8 @@ type Row = {
   channel: string;
   scope: string;
   msg: string;
+  /** 客户端上报行才有：点它就地看正文（不再单独列一张表，避免同一批数据看两遍）。 */
+  upload?: ClientLogUpload;
 };
 
 function todayUtc(): string {
@@ -104,7 +107,6 @@ export default function LogsPage() {
 
   const [rows, setRows] = useState<Row[]>([]);
   const [uploads, setUploads] = useState<ClientLogUpload[]>([]);
-  const [daemons, setDaemons] = useState<DiagnosticsDaemon[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -154,7 +156,6 @@ export default function LogsPage() {
           }))
         );
         setUploads([]);
-        setDaemons([]);
         setErrors((result.errors || []).map((e) => `${e.node_id}：${e.error}`));
       } else {
         // 某个账号：诊断聚合（进程日志 + 客户端上报 + daemon）。
@@ -188,10 +189,10 @@ export default function LogsPage() {
               .filter(Boolean)
               .join(" · "),
             msg: `客户端上传日志，编号 ${row.uploadCode}（${bytes(row.bytes)}）`,
+            upload: row,
           })),
         ]);
         setUploads(uploads);
-        setDaemons((result.diagnostics?.daemons || []) as DiagnosticsDaemon[]);
         setErrors((result.errors || []).map((e) =>
           e.scope === "client" ? `客户端上报：${e.error}` : `节点日志：${e.error}`
         ));
@@ -246,6 +247,33 @@ export default function LogsPage() {
     URL.revokeObjectURL(url);
   };
 
+  // 「下载这一天」：控制面把各节点的当天原始文件打成一个 zip。带 token 走 fetch 拿 blob，
+  // 不能用一个裸 <a href>（那样不会带上 admin 鉴权头）。
+  const downloadDay = async () => {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    try {
+      const query = new URLSearchParams({ date });
+      if (scope) query.set("operator", scope);
+      const response = await fetch(`/admin/logs/export?${query}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error(`导出失败：HTTP ${response.status}`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `beatrice-${scope || "service"}-${date}.zip`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sorted = [...rows].sort((a, b) => b.tsMs - a.tsMs);
 
   return (
@@ -255,13 +283,18 @@ export default function LogsPage() {
           <h1 className="page-title">日志</h1>
           <p className="page-desc">
             按<strong>日期</strong>看某一天的日志。范围选「全部」是控制面与所有节点的整体日志；
-            选某个<strong>账号</strong>则收拢到该账号（进程日志 + 客户端上报合并，daemon 日志另列）。
+            选某个<strong>账号</strong>则收拢到该账号（进程日志 + 客户端上报合并成一条时间线）。
             日志按天归档，保留 30 天；健康检查与心跳轮询不入库。
           </p>
         </div>
-        <button className="icon-btn" disabled={busy} onClick={() => void load()} title="刷新" type="button">
-          <IconRefresh />
-        </button>
+        <div className="row">
+          <button className="secondary" disabled={busy} onClick={() => void downloadDay()} type="button">
+            <IconDownload />下载这一天
+          </button>
+          <button className="icon-btn" disabled={busy} onClick={() => void load()} title="刷新" type="button">
+            <IconRefresh />
+          </button>
+        </div>
       </div>
 
       <form className="row" onSubmit={(e) => void searchByCode(e)} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
@@ -295,7 +328,7 @@ export default function LogsPage() {
       {errors.map((item) => <p className="resource-warning" key={item}>{item}</p>)}
       <p className="muted">
         {busy ? "加载中…" : `${sorted.length} 行服务端日志`}
-        {scope ? ` · daemon ${daemons.length} 份 · 客户端上报 ${uploads.length} 条` : ""}
+        {scope ? ` · 客户端上报 ${uploads.length} 条` : ""}
       </p>
 
       <section className="panel">
@@ -305,7 +338,12 @@ export default function LogsPage() {
             </div>
           : <div className="table-wrap"><table>
               <thead><tr><th>时间</th><th>级别</th><th>来源</th><th>范围</th><th>内容</th></tr></thead>
-              <tbody>{sorted.slice(0, 1000).map((row) => <tr key={row.key}>
+              <tbody>{sorted.slice(0, 1000).map((row) => <tr
+                key={row.key}
+                onClick={row.upload ? () => void openUpload(row.upload as ClientLogUpload) : undefined}
+                style={row.upload ? { cursor: "pointer" } : undefined}
+                title={row.upload ? "点这行看上传正文" : undefined}
+              >
                 <td className="mono" style={{ whiteSpace: "nowrap" }}>
                   {Number.isFinite(row.tsMs) && row.tsMs > 0
                     ? new Date(row.tsMs).toLocaleString("zh-CN", { hour12: false })
@@ -314,39 +352,13 @@ export default function LogsPage() {
                 <td><span className={`badge ${levelClass(row.level)}`}>{row.level}</span></td>
                 <td>{row.channel}</td>
                 <td className="mono muted">{row.scope || "-"}</td>
-                <td className="mono" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{row.msg}</td>
+                <td className="mono" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                  {row.msg}
+                  {row.upload && <span className="link" style={{ marginLeft: ".4rem" }}>查看</span>}
+                </td>
               </tr>)}</tbody>
             </table></div>}
       </section>
-
-      {scope && daemons.length > 0 && <section className="panel">
-        <h3>daemon 日志</h3>
-        <p className="muted">子进程自己写的，没有统一时间戳，只能看尾部。cc-mgr（Claude 桥）/ codex（Codex daemon）/ ssh-helper。</p>
-        {daemons.map((item) => <details key={item.name + item.path} style={{ marginTop: ".5rem" }}>
-          <summary className="mono">{item.name} · {item.path}（{bytes(item.bytes)}）</summary>
-          <pre className="mono" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 320, overflow: "auto" }}>
-            {item.text || "（空）"}
-          </pre>
-        </details>)}
-      </section>}
-
-      {scope && <section className="panel">
-        <h3>客户端上报</h3>
-        {uploads.length === 0
-          ? <div className="empty">该账号没有客户端上报。可让用户在「设置 → 关于 → 上传日志」上报后口述编号。</div>
-          : <div className="table-wrap"><table>
-              <thead><tr><th>编号</th><th>时间</th><th>平台</th><th>版本</th><th>原因</th><th>节点</th><th /></tr></thead>
-              <tbody>{uploads.map((row) => <tr key={`${row.node_id}/${row.day}/${row.uploadCode}`}>
-                <td className="mono"><strong>{row.uploadCode}</strong></td>
-                <td>{row.receivedAt ? new Date(Number(row.receivedAt)).toLocaleString("zh-CN", { hour12: false }) : "-"}</td>
-                <td>{row.platform || "-"}</td>
-                <td>{row.appVersion || "-"}</td>
-                <td>{reasonLabel(row.reason)}</td>
-                <td>{row.node_name || row.node_id}</td>
-                <td><button className="btn sm secondary" onClick={() => void openUpload(row)} type="button">查看</button></td>
-              </tr>)}</tbody>
-            </table></div>}
-      </section>}
 
       {detail && <Modal
         open
