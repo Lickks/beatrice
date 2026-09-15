@@ -2,12 +2,12 @@
  * deepLinkSchemes — 深链 scheme 的 main / renderer 共用单点。
  *
  * scheme 事实源在 `@cindy/maker-shared/brand-identity`(`BRAND_IDENTITY.primaryScheme`
- * + `legacySchemes`,2026-07 品牌翻转后为 cindy 主 + xdt-maker 历史);本模块把它
+ * + `legacySchemes`,当前为 beatrice 主 + cindy / xdt-maker 历史);本模块把它
  * 派生成解析 / 生成两侧需要的形态,双端(src/main、src/renderer)只从这里取值,
  * 不再各自硬编码字面量:
  *  - **生成**:新链接一律用主 scheme(`buildDeepLink` / `DEEP_LINK_URL_PREFIX`);
  *  - **解析**:主 + 历史 scheme 都认(`matchDeepLinkPrefix` / 正则 scheme 组),
- *    存量消息里的 `xdt-maker://` 老链接永远可点。
+ *    存量消息里的 `cindy://` / `xdt-maker://` 老链接永远可点。
  *
  * ⚠️ 边界:这里只管**深链**(OS 级注册的 `<scheme>://session|project|focus/...`)。
  * `xdt-image://` / `xdt-file://` 等进程内资源 scheme 是 B 类永久标识符,与品牌
@@ -22,7 +22,7 @@ export const DEEP_LINK_PRIMARY_SCHEME: string = BRAND_IDENTITY.primaryScheme;
 /** 解析 / OS 注册需要认的全部 scheme(主 + 历史),主 scheme 恒为首位。 */
 export const DEEP_LINK_SCHEMES: readonly string[] = allDeepLinkSchemes();
 
-/** 生成侧 URL 前缀:`cindy://`。 */
+/** 生成侧 URL 前缀:`beatrice://`。 */
 export const DEEP_LINK_URL_PREFIX = `${DEEP_LINK_PRIMARY_SCHEME}://`;
 
 /** 解析侧要认的全部 URL 前缀(与 DEEP_LINK_SCHEMES 同序,主前缀恒为首位)。 */
@@ -40,9 +40,9 @@ export const DEEP_LINK_SCHEME_RE_GROUP = `(?:${DEEP_LINK_SCHEMES.map((scheme) =>
 ).join('|')})`;
 
 /**
- * url 若以任一深链前缀(`cindy://` / `xdt-maker://`)开头,返回命中的前缀;
+ * url 若以任一深链前缀(`beatrice://` / `cindy://` / `xdt-maker://`)开头,返回命中的前缀;
  * 否则 null。解析端一律用它取前缀长度切片,**禁止**按固定字面量长度切
- * (双 scheme 长度不同,写死长度会切错)。
+ * (各 scheme 长度不同,写死长度会切错)。
  */
 export function matchDeepLinkPrefix(url: string): string | null {
   if (typeof url !== 'string') return null;
@@ -70,8 +70,8 @@ export function textContainsDeepLink(text: string): boolean {
 /**
  * 剥掉「任一 scheme 前缀 + 指定路径前缀」,返回剩余部分;不匹配 → null。
  * 例:stripDeepLinkPathPrefix('xdt-maker://session/abc?x=1', 'session/')
- * → 'abc?x=1';stripDeepLinkPathPrefix('cindy://project/x', 'session/') → null。
- * 注意剩余部分可能是空串(`cindy://session/`),调用方自行判空。
+ * → 'abc?x=1';stripDeepLinkPathPrefix('beatrice://project/x', 'session/') → null。
+ * 注意剩余部分可能是空串(`beatrice://session/`),调用方自行判空。
  */
 export function stripDeepLinkPathPrefix(url: string, pathPrefix: string): string | null {
   const schemePrefix = matchDeepLinkPrefix(url);

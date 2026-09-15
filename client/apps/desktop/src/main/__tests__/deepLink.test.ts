@@ -200,10 +200,10 @@ describe('parseDeepLink', () => {
   });
 });
 
-// 双 scheme 收敛(2026-07 品牌翻转):解析 cindy 主 + 历史 xdt-maker 都认,
-// 生成一律主 scheme cindy://。上面的 xdt-maker:// 用例即历史 scheme 回归。
-describe('dual scheme (cindy primary + legacy xdt-maker)', () => {
-  it('parses primary-scheme cindy:// links for every payload type', () => {
+// 多 scheme 收敛:解析 beatrice 主 + 历史 cindy / xdt-maker 都认,
+// 生成一律主 scheme beatrice://。上面的 xdt-maker:// 用例即历史 scheme 回归。
+describe('beatrice primary + legacy cindy / xdt-maker', () => {
+  it('parses legacy cindy:// links for every payload type', () => {
     expect(parseDeepLink('cindy://session/abc-123')).toEqual({
       type: 'session',
       id: 'abc-123',
@@ -222,14 +222,33 @@ describe('dual scheme (cindy primary + legacy xdt-maker)', () => {
     expect(parseDeepLink('cindy://session/')).toBeNull();
   });
 
-  it('generates all builders with the primary cindy:// scheme', () => {
-    expect(DEEP_LINK_PROTOCOL).toBe('cindy');
-    expect(buildSessionDeepLink('abc-123')).toBe('cindy://session/abc-123');
+  it('parses primary-scheme beatrice:// links for every payload type', () => {
+    expect(parseDeepLink('beatrice://session/abc-123')).toEqual({
+      type: 'session',
+      id: 'abc-123',
+    });
+    expect(parseDeepLink('beatrice://session/abc-123?message=client-9')).toEqual({
+      type: 'session',
+      id: 'abc-123',
+      messageClientId: 'client-9',
+    });
+    expect(parseDeepLink(`beatrice://project/${encodeURIComponent('C:\Some Path\proj')}`)).toEqual({
+      type: 'project',
+      workingDir: 'C:\Some Path\proj',
+    });
+    expect(parseDeepLink('beatrice://focus/google-auth')).toEqual({ type: 'focus' });
+    expect(parseDeepLink('beatrice://unknown/x')).toBeNull();
+    expect(parseDeepLink('beatrice://session/')).toBeNull();
+  });
+
+  it('generates all builders with the primary beatrice:// scheme', () => {
+    expect(DEEP_LINK_PROTOCOL).toBe('beatrice');
+    expect(buildSessionDeepLink('abc-123')).toBe('beatrice://session/abc-123');
     expect(buildSessionMessageDeepLink('abc-123', 'm1')).toBe(
-      'cindy://session/abc-123?message=m1',
+      'beatrice://session/abc-123?message=m1',
     );
-    expect(buildProjectDeepLink('/tmp/x')).toBe('cindy://project/%2Ftmp%2Fx');
-    expect(buildFocusDeepLink('google-auth')).toBe('cindy://focus/google-auth');
+    expect(buildProjectDeepLink('/tmp/x')).toBe('beatrice://project/%2Ftmp%2Fx');
+    expect(buildFocusDeepLink('google-auth')).toBe('beatrice://focus/google-auth');
   });
 });
 

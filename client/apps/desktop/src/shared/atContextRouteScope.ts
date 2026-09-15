@@ -1,3 +1,5 @@
+import { DEEP_LINK_URL_PREFIX } from './deepLinkSchemes';
+
 const NON_SESSION_CC_AGENT_ROUTES = new Set([
   'boot',
   'files',
@@ -24,7 +26,7 @@ export function atContextVisibleSessionIdsFromRendererUrl(rendererUrl: string): 
     const appUrl = new URL(rendererUrl);
     const route = appUrl.hash.startsWith('#') ? appUrl.hash.slice(1) : '';
     if (!route.startsWith('/')) return sessionIds;
-    const routeUrl = new URL(route, 'cindy://renderer');
+    const routeUrl = new URL(route, `${DEEP_LINK_URL_PREFIX}renderer`);
     const segments = routeUrl.pathname.split('/').filter(Boolean);
     if (segments[0] !== 'cc-agent') return sessionIds;
 

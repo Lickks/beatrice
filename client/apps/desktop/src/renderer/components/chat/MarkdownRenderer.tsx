@@ -175,7 +175,7 @@ function isMermaidCodeChild(child: ReactNode): boolean {
 // remarkLocalPathLinks 排在 remarkGfm 之后:gfm 已把裸 URL autolink 成 link 节点,
 // 路径 tokenizer 只扫剩下的纯 text 节点,天然不会去碰已成链接的 URL。
 // remarkSessionLinks 只进受信任内容(privileged)的插件链:把正文裸写的
-// cindy://session/(+ 历史 xdt-maker://)深链切成 link 节点 → `a` 渲染器升级成 SessionLinkChip。
+// beatrice://session/(+ 历史 cindy:// / xdt-maker://)深链切成 link 节点 → `a` 渲染器升级成 SessionLinkChip。
 // 顺序:在 remarkTruncateCjkUrls 之后(它只回收 gfm autolink 的 CJK 误吞,不碰
 // 之后生成的 link)、remarkLocalPathLinks 之前(session URL 先成 link,路径插件
 // 跳过 link 内 text,不会把 `session/<uuid>` 误当相对路径)。两个数组都是模块级
@@ -199,7 +199,7 @@ function isMermaidCodeChild(child: ReactNode): boolean {
 // remarkPreserveRawLocalDestinations 必须排在**链尾**:它给 image / link 节点存原始
 // 本地目的地(见该文件头部说明),必须在所有会新建这两类节点的插件之后运行——
 // remarkHtmlImages(<img> HTML → mdast image)与 remarkLocalPathLinks(正文裸路径
-// → link)。remarkSessionLinks 产出的 cindy:// 深链带 scheme,被它的判据跳过,
+// → link)。remarkSessionLinks 产出的 beatrice:// 深链带 scheme,被它的判据跳过,
 // 顺序无关。
 const REMARK_PLUGINS: PluggableList = [
   [remarkGfm, { singleTilde: false }],
@@ -281,7 +281,7 @@ const WINDOWS_ABSOLUTE_HREF_RE = /^[A-Za-z]:[\\/]/;
 // react-markdown's defaultUrlTransform whitelists only http(s)/ircs/mailto/xmpp
 // and strips everything else to "" (broken <img>). We render local-cache images
 // via the privileged xdt-image:// and xdt-file:// schemes registered in main.
-// cindy:// (+ 历史 xdt-maker://) is our internal deep-link protocol (session /
+// beatrice:// (+ 历史 cindy:// / xdt-maker://) is our internal deep-link protocol (session /
 // project navigation), handled in-renderer by the <a> onClick below — must pass
 // through unsanitized so href reaches the click handler intact.
 const trustedUrlTransform: UrlTransform = (url, key) => {
@@ -353,7 +353,7 @@ function parseSessionCardHref(href: string): {
 } | null {
   try {
     const url = new URL(href);
-    // 双 scheme:cindy: 主 + 历史 xdt-maker: 都认(存量消息里的老卡片链接不死)。
+    // 多 scheme:beatrice: 主 + 历史 cindy: / xdt-maker: 都认(存量消息里的老卡片链接不死)。
     if (!isDeepLinkProtocol(url.protocol) || url.hostname !== 'session-card') return null;
     const sessionId = decodeURIComponent(url.pathname.replace(/^\/+/, '')).trim();
     if (!sessionId) return null;

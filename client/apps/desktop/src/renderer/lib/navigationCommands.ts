@@ -11,8 +11,8 @@ const SLASH_COMMAND_REGEX = /^\/(\S+)(?:\s+(.*))?$/s;
 
 /**
  * 把用户实际能拿到的那串东西还原成 session id。界面上没有裸 id 的出口:
- * 输入框 `@` 选历史任务插入的是 `[标题](cindy://session/<id>)`,右键
- * 「复制任务链接」复制的是 `cindy://session/<id>[?device=…]`。两种都直接
+ * 输入框 `@` 选历史任务插入的是 `[标题](beatrice://session/<id>)`,右键
+ * 「复制任务链接」复制的是 `beatrice://session/<id>[?device=…]`。两种都直接
  * 当 id 查库必然 miss。解析不出深链就原样返回,裸 id 走原路径。
  *
  * markdown 外壳取**最后一个** `](` 到结尾 `)`:标题里带方括号时不会切错。

@@ -5,10 +5,9 @@
  * 这边管 OS 注册身份与磁盘/协议标识符——exe 名、AppUserModelId/bundle id、
  * 深链 scheme、userData 目录名、CDN 渠道前缀、更新器产物名等。
  *
- * 2026-07-17 身份翻转(Cindy 渠道分叉,老 /xdt-maker 渠道冻结不再发版):
- * 主值全部切换为 Cindy 系,旧值移入 legacy 数组供兼容读取与未来数据迁移方案
- * 使用。本仓构建从此产出 Cindy 身份的包(新装用户直装);存量 xdt-maker 用户
- * 停留在冻结渠道,待后续独立设计的自动迁移方案接走。
+ * 身份经历两次翻转:2026-07-17 Cindy 渠道分叉(老 /xdt-maker 渠道冻结不再
+ * 发版),此后主值收敛为 Beatrice。旧值一律移入 legacy 数组供兼容读取与未来
+ * 数据迁移方案使用,本仓构建只产出 Beatrice 身份的包。
  *
  * ⚠️ 语义边界:
  *  - 这是**构建期单点,不是运行时开关**。区域(cn/global)是唯一的构建期维度,
@@ -135,8 +134,8 @@ export interface BrandIdentity {
 }
 
 /**
- * 当前生效的身份档案(Cindy,2026-07-17 翻转)。
- * 旧 xdt-maker 值全部下沉 legacy 数组。
+ * 当前生效的身份档案(Beatrice)。
+ * 历史值(cindy 系 + xdt-maker)全部下沉 legacy 数组。
  *
  * 区域差异字段:appId、userDataDirName 按区域派生(cn/global 是两个可并存
  * 的系统身份,数据分库);executableName 自 2026-07-26 起 cn/global 同值
@@ -160,8 +159,8 @@ export const BRAND_IDENTITY: BrandIdentity = Object.freeze({
     global: 'com.xd.beatriceglobal',
     dev: 'com.xd.beatricedev',
   }),
-  primaryScheme: 'cindy',
-  legacySchemes: Object.freeze(['xdt-maker']),
+  primaryScheme: 'beatrice',
+  legacySchemes: Object.freeze(['cindy', 'xdt-maker']),
   userDataDirName: 'Beatrice',
   userDataDirNameByRegion: Object.freeze({
     cn: 'Beatrice',

@@ -18,7 +18,7 @@ Desktop 今天走 RFC 8252 loopback 登录：本机起随机端口 HTTP server�
 
 1. 浏览器地址栏 `127.0.0.1:52871/auth/callback?code=...`——**授权码同时暴露在地址栏
    和浏览历史里**；
-2. 点「回到 Cindy」唤起 `cindy://focus/desktop-login` 时，系统弹框写着
+2. 点「回到 Beatrice」唤起 `beatrice://focus/desktop-login` 时，系统弹框写着
    「http://127.0.0.1:52871 想打开此应用」——这里的来源就是回调页自己的 origin。
 
 托管回调把 `redirect_uri` 换成 auth-server 自有域名下的固定地址，浏览器全程停在
@@ -49,7 +49,7 @@ Firefox 早已按规范放行，只有 Safari 没跟，而 Safari 是 macOS 默�
    而是在签发处直接按 client_state 寄存进 Redis
 ⑤ 302 到结果展示页（URL 既不含 code 也不含 state）
 ⑥ 客户端自②起持续轮询 poll 接口，取到 code 后照常 POST /api/auth/token 完成 PKCE 兑换
-⑦ 用户在展示页点「回到 Cindy」→ cindy://focus/desktop-login
+⑦ 用户在展示页点「回到 Beatrice」→ beatrice://focus/desktop-login
 ```
 
 关键点：`redirect_uri` 是「auth-server 完事后往哪跳」，**不是 provider 的回调地址**。

@@ -54,7 +54,7 @@ describe('OAuth result page language and copy', () => {
 
   it('builds a localized return-to-Beatrice deep link', () => {
     expect(buildOAuthReturnAction('zh', 'xai oauth', 'Beatrice')).toEqual({
-      href: 'cindy://focus/xai%20oauth',
+      href: 'beatrice://focus/xai%20oauth',
       label: '返回 Beatrice',
     });
     expect(buildOAuthReturnAction('en', 'generic-oauth', 'Beatrice').label).toBe('Return to Beatrice');
@@ -78,7 +78,7 @@ describe('OAuth result page language and copy', () => {
 
   it('localizes the return action for English', () => {
     expect(buildOAuthReturnAction('en', 'ghost-oauth', 'Beatrice')).toEqual({
-      href: 'cindy://focus/ghost-oauth',
+      href: 'beatrice://focus/ghost-oauth',
       label: 'Return to Beatrice',
     });
   });

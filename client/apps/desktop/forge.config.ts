@@ -1183,7 +1183,7 @@ const makers: ForgeConfig['makers'] = [
     options: {
       categories: ['Development'],
       icon: path.join(__dirname, 'resources', 'icon.png'),
-      // 双 scheme:cindy 主 + xdt-maker 兼容(老分享链接不死)。
+      // 多 scheme:beatrice 主 + cindy / xdt-maker 兼容(老分享链接不死)。
       mimeType: allDeepLinkSchemes().map((s) => `x-scheme-handler/${s}`),
       maintainer: 'Lizi <feedback@cindy.app>',
       // deb 包名规范要求小写;跟随区域 exe 名(cn/global cindy / dev cindydev)。
@@ -1311,13 +1311,13 @@ const config: ForgeConfig = {
       FileDescription: BRAND_IDENTITY.displayName,
     },
     icon: 'resources/icon',
-    // 自定义 URL scheme: xdt-maker://session/<id> | xdt-maker://project/<encoded-workingDir>
+    // 自定义 URL scheme: beatrice://session/<id> | beatrice://project/<encoded-workingDir>
     // macOS: electron-packager 把这里的项写进 Info.plist 的 CFBundleURLTypes,
-    //        系统 LaunchServices 据此把 xdt-maker:// 链接路由到本 app。
+    //        系统 LaunchServices 据此把 beatrice:// 链接路由到本 app。
     // Windows: 不读这个字段(走 app.setAsDefaultProtocolClient 写注册表), 见
     //          main/deepLink.ts registerDeepLinkProtocol()。
     protocols: [
-      // 双 scheme 注册:cindy:// 主 + xdt-maker:// 永久兼容(存量分享链接不死)。
+      // 多 scheme 注册:beatrice:// 主 + cindy:// / xdt-maker:// 永久兼容(存量分享链接不死)。
       { name: 'Beatrice Deep Link', schemes: [...allDeepLinkSchemes()] },
     ],
     // macOS 文件夹右键 "打开方式 → Cindy" 入口:

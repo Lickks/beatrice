@@ -2674,7 +2674,7 @@ function applyPageZoomLevel(mainWindow: BrowserWindow, nextFactor: number): numb
   return zoomFactor;
 }
 
-// ── Custom URL scheme (cindy://... + 历史 xdt-maker://...) ───────────────
+// ── Custom URL scheme (beatrice://... + 历史 cindy:// / xdt-maker://...) ─────
 // 必须在 app.whenReady() 之前注册:
 //   - registerDeepLinkProtocol() 调 setAsDefaultProtocolClient (Windows/Linux
 //     写注册表 / .desktop entry; macOS 走 Info.plist, 此调用是兜底)
@@ -2712,8 +2712,8 @@ app.on('open-file', (event, filePath) => {
 });
 
 // ── Single instance lock ─────────────────────────────────────────────────
-// 正常 dev 与 packaged 一律启用。这是把 OS 因深链(cindy://focus 授权返回 /
-// cindy://session 等)/ 右键 "通过 Beatrice 打开" 而拉起的第二个进程 redirect 成
+// 正常 dev 与 packaged 一律启用。这是把 OS 因深链(beatrice://focus 授权返回 /
+// beatrice://session 等)/ 右键 "通过 Beatrice 打开" 而拉起的第二个进程 redirect 成
 // "聚焦已运行窗口" 的唯一机制——两个独立 Electron 进程之间没有别的通道能交接焦点。
 //
 // 锁按 flavor 分域(resolveSingleInstanceLockUserDataDir):packaged 锁真实
@@ -2766,13 +2766,13 @@ if (
     app.quit();
   } else {
     app.on('second-instance', (_event, argv) => {
-      // Windows: 用户点 cindy://(或历史 xdt-maker://)链接 / 右键 "通过 Beatrice 打开" 时,
+      // Windows: 用户点 beatrice://(或历史 cindy:// / xdt-maker://)链接 / 右键 "通过 Beatrice 打开" 时,
       // OS 会再起一个本 app 实例; 单例锁把它 redirect 成 second-instance 事件,
       // URL 或 --open-folder 参数都在 argv 里。macOS 不走这个路径(走 open-url),
       // Linux 由 .desktop 决定。
       //
       // 两类入口互斥 (else if):argv 在现实里只会有其一,但如果手工命令行同时
-      // 给了两种,优先 deep link URL (历史语义先行,xdt-maker:// 比 --open-folder
+      // 给了两种,优先 deep link URL (历史语义先行,深度链接比 --open-folder
       // 早一个版本上线),避免双 dispatch / 双 navigate 让 renderer 看到一闪而过
       // 的中间态。
       const url = findDeepLinkInArgv(argv);

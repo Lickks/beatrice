@@ -43,7 +43,7 @@
   ;
   ; 用 HKCU 不用 HKLM:不需要管理员权限, 多用户机器上每个用户启动 app 时自注册。
   ; %V 在 Directory\shell / Directory\Background\shell 两种上下文里都解析为
-  ; "用户右键所在的目录" 路径, argv 直传不做 URL 编解码 (deep link 走 cindy:// 另一套)。
+  ; "用户右键所在的目录" 路径, argv 直传不做 URL 编解码 (deep link 走 beatrice:// 另一套)。
   ; 键名用 ${PRODUCT_FILENAME}(区域身份):cn/global 'Cindy' 与历史 'cindy'
   ; 键大小写不敏感同键(2026-07-26 起两区同键,双装互写已被 owner 接受);
   ; dev 'CindyDev' 独立键;都与老 XDMaker 安装的 xdt-maker 键并存。

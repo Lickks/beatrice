@@ -258,6 +258,7 @@ import type { Effort, PermissionMode } from '@/lib/userPreferences.types';
 import { getAppShortcutCombos } from '@/lib/appShortcutStore';
 import { getNextPermissionMode } from '@/lib/permissionModeCycle';
 import { matchesKeyboardEvent } from '../../../shared/appShortcuts';
+import { DEEP_LINK_URL_PREFIX } from '../../../shared/deepLinkSchemes';
 import {
   getComposerSendShortcutPreference,
   getComposerSendShortcutLabel,
@@ -2981,8 +2982,8 @@ export function ChatInput({
           relPath:
             ghost.manifest.command ??
             (hostCapability
-              ? `cindy://host-capability/${hostCapability}`
-              : `cindy://plugin/${ghost.manifest.id}`),
+              ? `${DEEP_LINK_URL_PREFIX}host-capability/${hostCapability}`
+              : `${DEEP_LINK_URL_PREFIX}plugin/${ghost.manifest.id}`),
           pluginId: ghost.manifest.id,
           ...(ghost.iconDataUrl ? { iconDataUrl: ghost.iconDataUrl } : {}),
           sourceLabel: entryKey,

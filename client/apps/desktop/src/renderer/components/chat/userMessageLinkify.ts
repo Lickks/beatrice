@@ -29,7 +29,7 @@ import { stripDeepLinkPathPrefix } from '../../../shared/deepLinkSchemes';
 const URL_RE = new RegExp(`(${BARE_HTTP_URL_RE_SOURCE})`, 'g');
 const IMG_PATH_RE =
   /([A-Za-z]:[\\/][^\s<>"']*?\.(?:png|jpe?g|gif|webp|svg|bmp|ico)|\/[^\s<>"']*?\.(?:png|jpe?g|gif|webp|svg|bmp|ico))/gi;
-// \u4F1A\u8BDD\u6DF1\u94FE cindy://session/<id>[?message=<clientId>](\u5386\u53F2 xdt-maker:// \u540C):ASCII \u767D\u540D\u5355,CJK /
+// \u4F1A\u8BDD\u6DF1\u94FE beatrice://session/<id>[?message=<clientId>](\u5386\u53F2 cindy:// / xdt-maker:// \u540C):ASCII \u767D\u540D\u5355,CJK /
 // \u7A7A\u767D / \u4E2D\u6587\u6807\u70B9\u5904\u5929\u7136\u6536\u5C3E;\u5C3E\u90E8\u7C98\u8FDE\u7684\u82F1\u6587\u53E5\u8BFB\u5728 findLinkifyMatches \u91CC\u5265\u6389\u3002
 // \u6B63\u5219\u6E90\u4E0E sessionLinkPaste(\u8F93\u5165\u6846\u7C98\u8D34\u8F6C chip)\u5171\u4EAB lib/deepLink.ts \u7684
 // SESSION_DEEP_LINK_RE_SOURCE,\u4E0E remarkSessionLinks(AI \u6D88\u606F)/ mobile
@@ -129,7 +129,7 @@ export function findLinkifyMatches(text: string): LinkifyMatch[] {
   while ((m = SESSION_URL_RE.exec(text)) !== null) {
     // Strip trailing English punctuation glued to the link, then reject
     // empty-id matches by slicing at the *actually matched* scheme prefix —
-    // cindy:// and legacy xdt-maker:// differ in length, so a fixed-literal
+    // The schemes differ in length, so a fixed-literal
     // slice would cut at the wrong offset.
     const trimmed = m[0].replace(/[.,;:!?]+$/, '');
     if (!stripDeepLinkPathPrefix(trimmed, 'session/')) continue;

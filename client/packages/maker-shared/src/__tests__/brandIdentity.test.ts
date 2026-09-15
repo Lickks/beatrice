@@ -97,7 +97,8 @@ describe('BRAND_IDENTITY invariants', () => {
     );
   });
 
-  it('身份翻转后 legacy 数组必须携带 xdt-maker 旧值(兼容锚,只增不减)', () => {
+  it('身份翻转后 legacy 数组必须携带 cindy / xdt-maker 旧值(兼容锚,只增不减)', () => {
+    expect(BRAND_IDENTITY.legacySchemes).toContain('cindy');
     expect(BRAND_IDENTITY.legacySchemes).toContain('xdt-maker');
     expect(BRAND_IDENTITY.legacyUserDataDirNames).toContain('xdt-maker');
     expect(BRAND_IDENTITY.legacyDbFilePrefixes).toContain('xdt-maker');
@@ -155,7 +156,7 @@ describe('区域解析与派生', () => {
 
 describe('派生 helper', () => {
   it('allDeepLinkSchemes 主 scheme 恒为首位且包含全部 legacy', () => {
-    expect(allDeepLinkSchemes()).toEqual(['cindy', 'xdt-maker']);
+    expect(allDeepLinkSchemes()).toEqual(['beatrice', 'cindy', 'xdt-maker']);
   });
 
   it('allUserDataDirNames 本区域目录名恒为首位 + 全部历史值,且不含另一区域', () => {

@@ -1,10 +1,10 @@
 /**
- * deepLink — cindy:// (+ 历史 xdt-maker://) custom URL scheme + folder-context-menu handoff
+ * deepLink — beatrice:// (+ 历史 cindy:// / xdt-maker://) custom URL scheme + folder-context-menu handoff
  * ---------------------------------------------------------------------------
- * URL 形态(scheme 单点在 shared/deepLinkSchemes.ts:生成一律主 scheme cindy://,
- * 解析主 + 历史 scheme 都认——存量消息里的 xdt-maker:// 老链接不能死):
- *   cindy://session/<sessionId>             —— sessionId 直接是 string id
- *   cindy://project/<urlencoded-workingDir> —— workingDir 全路径 URL-encoded
+ * URL 形态(scheme 单点在 shared/deepLinkSchemes.ts:生成一律主 scheme beatrice://,
+ * 解析主 + 历史 scheme 都认——存量消息里的 cindy:// / xdt-maker:// 老链接不能死):
+ *   beatrice://session/<sessionId>             —— sessionId 直接是 string id
+ *   beatrice://project/<urlencoded-workingDir> —— workingDir 全路径 URL-encoded
  *
  * 命令行参数形态 (右键菜单 / 命令行):
  *   --open-folder <absolute-path>   或   --open-folder=<absolute-path>
@@ -20,7 +20,7 @@
  * 跨平台行为:
  *   - macOS LaunchServices: 注册靠 Info.plist 的 CFBundleURLTypes (打包时由
  *     electron-packager 写入,见 forge.config.ts packagerConfig.protocols)
- *   - Windows / Linux: 运行时对每个 scheme(cindy / xdt-maker)各调一次
+ *   - Windows / Linux: 运行时对每个 scheme(beatrice / cindy / xdt-maker)各调一次
  *     app.setAsDefaultProtocolClient 写注册表 / .desktop entry
  *
  * Pending 缓存 + pull-on-mount:
@@ -51,7 +51,7 @@ const log = createLogger('deepLink');
 
 /** 主 scheme(生成 / OS 注册首选)。历史消费点保留此导出名。 */
 export const DEEP_LINK_PROTOCOL = DEEP_LINK_PRIMARY_SCHEME;
-/** 生成侧前缀(cindy://)。解析侧不要用它做 startsWith——走 matchDeepLinkPrefix。 */
+/** 生成侧前缀(beatrice://)。解析侧不要用它做 startsWith——走 matchDeepLinkPrefix。 */
 const URL_PREFIX = DEEP_LINK_URL_PREFIX;
 
 /** Windows 右键菜单 / 命令行入口的 flag。值是绝对路径,argv 透传不编解码。 */
@@ -82,12 +82,12 @@ export type DeepLinkPayload =
   | { type: 'focus' };
 
 /**
- * 解析 cindy:// / xdt-maker:// URL 为 typed payload(两种 scheme 都认,
+ * 解析 beatrice:// / cindy:// / xdt-maker:// URL 为 typed payload(各 scheme 都认,
  * 按实际命中的前缀长度切片)。
  * 非本协议、格式残缺或 id/workingDir 为空 → null(让调用方静默丢弃)。
  *
  * 不用 `new URL()` 是因为 WHATWG URL 对 non-special scheme 的 host/pathname
- * 切分行为在不同 Node 版本上有差异(`cindy://session/abc` 的 host 可能
+ * 切分行为在不同 Node 版本上有差异(`beatrice://session/abc` 的 host 可能
  * 为空、pathname 可能含 `//session/abc`)。手解最稳。
  */
 export function parseDeepLink(url: string): DeepLinkPayload | null {
@@ -205,7 +205,7 @@ export function buildFocusDeepLink(source: string): string {
 // ─── pending buffer:冷启动 / 主窗口未 ready / renderer 未挂 listener 期间暂存 ──
 //
 // 冷启动 case:
-//   1. 用户点 cindy://...(或历史 xdt-maker://...)或右键"通过 Beatrice 打开" → OS 启动 app
+//   1. 用户点 beatrice://...(或历史 cindy:// / xdt-maker://...)或右键"通过 Beatrice 打开" → OS 启动 app
 //      → main 进程跑到 app.on('open-url') 或扫 process.argv
 //   2. 此时 mainWindow 还没 create / ready-to-show,即使 send 出去 renderer 端
 //      MainLayout 也还没 mount + 挂 listener (要等 OAuth 通过 ProtectedRoute)
@@ -321,7 +321,7 @@ export function openMainWindowVoiceSettings(tab: 'voice-input' | 'providers'): v
 
 /**
  * 主进程内部发起的会话聚焦(workspace 槽 focus:true)。复用 deep link 的
- * 前台 + renderer dispatch 通道,行为与用户点 cindy://session/<id> 一致。
+ * 前台 + renderer dispatch 通道,行为与用户点 beatrice://session/<id> 一致。
  */
 export function openMainWindowSession(sessionId: string): void {
   dispatchDeepLink({ type: 'session', id: sessionId });
@@ -381,8 +381,8 @@ export function takePendingDeepLink(): DeepLinkPayload | null {
 }
 
 /**
- * Windows 第二实例 / 冷启动 argv 解析:从命令行参数末尾找形如 cindy://... /
- * xdt-maker://... 的项(两种 scheme 都认)。
+ * Windows 第二实例 / 冷启动 argv 解析:从命令行参数末尾找形如 beatrice://... /
+ * cindy://... / xdt-maker://... 的项(任一 scheme 都认)。
  * Electron 在 Windows 上把协议 URL 作为 argv 最后一项追加;macOS 不走 argv,走
  * app.on('open-url')。Linux 依赖 .desktop 的 Exec 参数传递协议 URL;首版只做
  * 打包 metadata,实际导航行为仍需要 Ubuntu 真机验收。

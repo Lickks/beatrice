@@ -1,6 +1,6 @@
 /**
- * deepLinkSchemes:双 scheme(cindy 主 + 历史 xdt-maker)收敛单点的行为契约。
- * 生成一律主 scheme;解析两种 scheme 都认;切片按实际命中前缀长度。
+ * deepLinkSchemes:多 scheme(beatrice 主 + 历史 cindy / xdt-maker)收敛单点的行为契约。
+ * 生成一律主 scheme;解析全部 scheme 都认;切片按实际命中前缀长度。
  */
 
 import { describe, expect, it } from 'vitest';
@@ -21,11 +21,13 @@ import {
 } from '../deepLinkSchemes';
 
 describe('deepLinkSchemes constants', () => {
-  it('primary scheme is cindy and legacy xdt-maker is still recognized', () => {
-    expect(DEEP_LINK_PRIMARY_SCHEME).toBe('cindy');
-    expect(DEEP_LINK_SCHEMES[0]).toBe('cindy');
+  it('primary scheme is beatrice and the legacy schemes stay recognized', () => {
+    expect(DEEP_LINK_PRIMARY_SCHEME).toBe('beatrice');
+    expect(DEEP_LINK_SCHEMES[0]).toBe('beatrice');
+    expect(DEEP_LINK_SCHEMES).toContain('cindy');
     expect(DEEP_LINK_SCHEMES).toContain('xdt-maker');
-    expect(DEEP_LINK_URL_PREFIX).toBe('cindy://');
+    expect(DEEP_LINK_URL_PREFIX).toBe('beatrice://');
+    expect(DEEP_LINK_URL_PREFIXES).toContain('cindy://');
     expect(DEEP_LINK_URL_PREFIXES).toContain('xdt-maker://');
   });
 
@@ -39,9 +41,11 @@ describe('deepLinkSchemes constants', () => {
 });
 
 describe('matchDeepLinkPrefix / isDeepLinkUrl', () => {
-  it('matches both primary and legacy prefixes', () => {
+  it('matches the primary prefix and every legacy prefix', () => {
+    expect(matchDeepLinkPrefix('beatrice://session/a')).toBe('beatrice://');
     expect(matchDeepLinkPrefix('cindy://session/a')).toBe('cindy://');
     expect(matchDeepLinkPrefix('xdt-maker://session/a')).toBe('xdt-maker://');
+    expect(isDeepLinkUrl('beatrice://project/x')).toBe(true);
     expect(isDeepLinkUrl('cindy://project/x')).toBe(true);
     expect(isDeepLinkUrl('xdt-maker://project/x')).toBe(true);
   });
@@ -55,41 +59,44 @@ describe('matchDeepLinkPrefix / isDeepLinkUrl', () => {
 });
 
 describe('isDeepLinkProtocol', () => {
-  it('accepts WHATWG URL.protocol values for both schemes only', () => {
+  it('accepts WHATWG URL.protocol values for the deep-link schemes only', () => {
+    expect(isDeepLinkProtocol('beatrice:')).toBe(true);
     expect(isDeepLinkProtocol('cindy:')).toBe(true);
     expect(isDeepLinkProtocol('xdt-maker:')).toBe(true);
     expect(isDeepLinkProtocol('https:')).toBe(false);
-    expect(isDeepLinkProtocol('cindy')).toBe(false); // 必须带冒号
+    expect(isDeepLinkProtocol('beatrice')).toBe(false); // 必须带冒号
   });
 });
 
 describe('textContainsDeepLink', () => {
-  it('detects either scheme anywhere in free text', () => {
-    expect(textContainsDeepLink('见 cindy://session/abc 这个任务')).toBe(true);
-    expect(textContainsDeepLink('老链接 xdt-maker://session/abc 仍可点')).toBe(true);
+  it('detects any scheme anywhere in free text', () => {
+    expect(textContainsDeepLink('见 beatrice://session/abc 这个任务')).toBe(true);
+    expect(textContainsDeepLink('老链接 cindy://session/abc 仍可点')).toBe(true);
+    expect(textContainsDeepLink('更老链接 xdt-maker://session/abc 仍可点')).toBe(true);
     expect(textContainsDeepLink('普通文本 https://example.com')).toBe(false);
   });
 });
 
 describe('stripDeepLinkPathPrefix / hasDeepLinkPathPrefix', () => {
   it('slices by the actually matched prefix length (schemes differ in length)', () => {
+    expect(stripDeepLinkPathPrefix('beatrice://session/abc?m=1', 'session/')).toBe('abc?m=1');
     expect(stripDeepLinkPathPrefix('cindy://session/abc?m=1', 'session/')).toBe('abc?m=1');
     expect(stripDeepLinkPathPrefix('xdt-maker://session/abc?m=1', 'session/')).toBe('abc?m=1');
   });
 
   it('returns null on path-type mismatch and empty string on empty rest', () => {
-    expect(stripDeepLinkPathPrefix('cindy://project/x', 'session/')).toBeNull();
+    expect(stripDeepLinkPathPrefix('beatrice://project/x', 'session/')).toBeNull();
     expect(stripDeepLinkPathPrefix('https://x/session/a', 'session/')).toBeNull();
-    expect(stripDeepLinkPathPrefix('cindy://session/', 'session/')).toBe('');
+    expect(stripDeepLinkPathPrefix('beatrice://session/', 'session/')).toBe('');
     expect(hasDeepLinkPathPrefix('xdt-maker://session-card/a?wake=created', 'session-card/')).toBe(
       true,
     );
-    expect(hasDeepLinkPathPrefix('cindy://session/a', 'session-card/')).toBe(false);
+    expect(hasDeepLinkPathPrefix('beatrice://session/a', 'session-card/')).toBe(false);
   });
 });
 
 describe('buildDeepLink', () => {
   it('always generates with the primary scheme', () => {
-    expect(buildDeepLink('session/abc')).toBe('cindy://session/abc');
+    expect(buildDeepLink('session/abc')).toBe('beatrice://session/abc');
   });
 });
