@@ -8,15 +8,15 @@
 
 1. 看上一版同产物的截止 commit。第一版写「无」。
 2. `git log --oneline <上一版commit>..HEAD`，只整理能看懂的变化：功能、缺陷、表结构、部署注意。
-3. 新节插到对应产物最上面。产物路径先写计划位置，SHA256 先空着。
+3. 新版本节插到最上面，服务端与客户端写在同一版本下；只一端发版就只写一端。产物路径先写计划位置，SHA256 先空着。
 4. commit 后再打包。
 5. 打完把实际路径和 SHA256 补进这一节，再 commit 一次。
 
 不要贴完整 `git log`。纯内部文档提交可以不写。Cindy 上游 tag 不要当 Beatrice 版本。客户端和服务端版本号可以不同步。
 
-## 服务端
+## 1.1.0
 
-### 1.1.0 — 2026-09-04
+### 服务端 — 2026-09-04
 
 - 截止 commit：`2af4d676d`
 - 上一版：`ad440f64a`（1.0.0）
@@ -73,100 +73,7 @@
 - 已有环境先跑上面两份 ALTER（或等应用启动自动升级），再 load 1.1.0 镜像
 - 客户端与服务端建议同一批上线：额度拒发信封、模型分组过滤都是两端配对的。协议仍是 5，旧 1.0.0 客户端大概率还能连，但超额提示和模型可见范围会对不齐
 
-### 1.0.0 — 2026-09-01
-
-- 截止 commit：`ad440f64a`
-- 上一版：`e281cfa2d`（0.3.0）
-- 产物：`release/1.0.0/server/beatrice-release-1.0.0.tar.gz`
-- SHA256：`82035d4129dbc7b95eb05dae2a19a6f883e2815659a829ca7c4b380543870920`
-
-相对上一版：
-
-**cc-mgr 与协议**：
-
-- **cc-mgr 协议 3 → 5，bundle 0.0.21 → 0.0.25**：`0.0.22` 新增 capability 路由的两个 hook、`AskUserQuestion` 按精确名放行；`0.0.23` 把 MCP server 名 `cindy_memory` 改成 `beatrice_memory` 并加进 `CALLBACK_MCP_SERVERS`；`0.0.24` 再把 `beatrice_scheduler` / `beatrice_helper` / `beatrice_docs` 也加进回连名单，并补一条断言钉住这份名单（漏加漏删都是没有报错的空壳）；`0.0.25` 对应 `query/start` 增加 `captureFileChanges`（协议 5）。**旧 daemon 会拒掉新 guard，客户端和服务端必须同一批上线**，不能只更一边
-- `ccmgr.py` 的 `_PROTOCOL_VERSION` 跟到 5。此前 TS 侧升版时它没跟，线上跑旧 bundle 时恰好配对所以看不出来；重 build 镜像后就会 `INVALID_PROTOCOL_VERSION`，新会话全部 `LAZY_CREATE_FAILED`。已加守卫测试盯住这个等式（`server/tests/test_ccmgr.py`），两边再漂会在提交期就红
-- 三个内置 MCP server 改名为 `beatrice_` 前缀，`beatrice_issue` 从 helper 里拆成独立 server，`get_capabilities` 按 Beatrice 实际情况重写；工具面上残留的 Cindy 字样一并清掉
-
-**模型与订阅**：
-
-- 新增一次性推理 RPC `model_oneshot`：起标题 / 任务摘要 / `/help` 路由 / hook 脚本 / Auto 审阅从客户端搬到 Server 执行，平台凭据只在 Server 侧使用。候选链按网关实时清单排，不会撞死在一个供不出来的模型上；模型别名按档位分，sonnet/opus 不再落到轻量档
-- 移除「默认模型」这个概念（网关清单即事实），移除订阅默认模型与平台默认权限档
-- 管理端可停用模型：客户端 `model_list` / `agent_capabilities` / 辅助模型只拿启用的，管理端目录仍列全量以便重新启用；停用的模型不再被别名路由和碎活选中
-- 订阅刷新改为委托官方 CLI，不再自己发 token 请求；判据改为 access token 换代。此前的自发请求路线已对齐官方 UA 并加失败退避，本版整条替换
-- 切认证模式不再展示另一模式的模型目录；网关模型清单缓存不再被 `list_models` 就地污染
-- 一次性推理限流与 RPC 限流整体移除，`rate_limit.py` 删除
-
-**沙箱与工具**：
-
-- 交互终端沙箱收窄到单个工作区；tmpfs HOME 里补出可写 TMPDIR、挂回 operator 自己的 dotfile 与 `~/.bashrc`
-- 沙箱挂裁剪过的 passwd/group，堵住租户枚举
-- 终端不再回显 `cd`，`ssh_exec` 增加 login 开关并在描述里给出长任务后台跑的配方
-- `host_exec` 默认外壳改为 PowerShell，收成 default / gitbash 两档；`beatrice_host` 补齐文件读写工具
-- SSH 项目支持文件下载；SSH 项目的对话框附件传到会话自己的工作区
-- GitLab issue 描述显示用户名而不是用户 id
-
-**管理端**：
-
-- 新增「客户端日志」页：用户点「上传日志」拿到编号，管理员输入编号即可在线看、下载成 `.jsonl`。日志落在收到它的那个节点上，查询对所有节点扇出再按接收时间归并，单节点失败不影响其余节点的结果；编号查询容忍大小写与缺失连字符
-- 用量页：默认看当天并按 24 小时柱（此前按小时趋势全是 0）、新增缓存命中率卡、KPI 从 9 张平卡改成 3 大卡 + 一条构成横条
-- 节点详情展示 Claude 订阅余量；节点会话列表分页，不再一次拉全量
-- 辅助模型配置拆成独立一块，不再跟着「保存认证设置」走
-- 移除节点维护状态开关；静态入口同步到认证模式隔离构建
-
-**用量统计**：
-
-- 按模型分开记（一轮里子 agent 常跑主线之外的模型），轮次统计按新增的 `turn_group` 去重；SSH 会话与被限流的上报不再丢
-
-**表结构变更（需要 ALTER）**：
-
-- Control Plane v2 → v3：删掉从无写入方的 `nodes.maintenance`。脚本 `deploy/production/sql/alter-control-0.3.0-to-1.0.0.sql`
-- Node 0.3.0 → 1.0.0：新增 `schema_meta`；`turns` 的 `input_text` 改名 `note`，删 `output_text` / `error`；新增 `turn_group`。脚本 `alter-node-0.3.0-to-1.0.0.sql`，**逐个 Node 库执行**
-- 两份脚本都用 `information_schema` 判断后再执行，重复跑不报错；应用启动时也会自动做同样的升级，脚本用于 DBA 自行控制变更的现场。新环境不需要执行，`init-schema-*.sql` 已经是最新版
-
-### 0.3.0 — 2026-08-26
-
-- 截止 commit：`e281cfa2d`
-- 上一版：`e99ebe525`（0.2.0）
-- 产物：`release/0.3.0/server/beatrice-release-0.3.0.tar.gz`
-- SHA256：`ce8570be2e9d2dbe0a241fc9ea1f0a2c4e908e2ad8321d1b71dbfcdbdab67d7e`
-
-相对上一版：
-
-- 每 operator 常驻 SSH helper：远端文件、终端、项目挂载、连接池；探测降权到 operator
-- 审查：git 提交/推送、切本地分支、原生 checkpoint 回滚；打开审查不再每条 git 起一座沙箱
-- 浏览器 / 电脑自动化走 helper 回连桌面；暴露 transcript_list / transcript_read
-- 网关与订阅模型目录按认证模式隔离；Claude 上下文只认 200k 或 1M
-- 短命 bwrap 不再变成 PID 1 僵尸（节点必须 `--init` / compose `init: true`）
-- SSH helper 沙箱挂 bundle、socket 与整个 cc-mgr 目录
-- 网关关响应不再递归栈溢出；技能 claude-home 桥接；插件斜杠带插件名前缀
-- 上传超限整批拒绝；导入排除暂存目录；Windows git 项目 CRLF 假变更清理
-- cc-mgr 下行桥改块级脱敏并合并成帧；离线镜像补上 beatrice-ssh bundle
-- Node 22 改为从官方 `node:22-bookworm-slim` 拷入，不再走 nodesource（失败时会静默装上没带 npm 的 Debian Node 18）
-- 无表结构变更，已有环境不需要 ALTER
-
-### 0.2.0 — 2026-08-21
-
-- 截止 commit：`e99ebe525`
-- 上一版：`00fd87bc0`（0.1.0）
-- 产物：`D:\beatrice-release\beatrice-release-0.2.0.tar.gz`
-- SHA256：`0d0de693f0957e9431a05dc8917ea6212c97b014adfaa49db958c3a45ccf5f1b`
-
-相对上一版：
-
-- 订阅刷新改共享宿主凭证 + 跨进程锁，消除节点与宿主互踢
-- 网关代理按已到字节转发 SSE，避免 64KB 攒包
-- 文件树改用节点文件事件推送，替代逐目录高频轮询
-- SSH 权限写入收口，operator SSH 文件按当前用户并集中修复
-- 全局工作区配额为 0 时按不限处理
-- 用量统计计入缓存读写 token
-- cc-mgr 桥加心跳，避免误杀仍在听的 daemon
-- Admin：用量页按全部、节点、账号下钻；HTTP 管理端一键复制账号密码修复
-- 带上了 0.1.0 缺失的 `init-schema-control.sql` / `init-schema-node.sql`（`c4f1eb16f`）；无真实表结构变更，已有环境不需要 ALTER
-
-## 客户端
-
-### 1.1.0 — 2026-09-04
+### 客户端 — 2026-09-04
 
 - 分支：`release/1.1.0`（从 `c34a03dfe` 拉出，不含主线 `Beatrice` 后续的 Codex 接入与上游追平）
 - 截止 commit：本节所在提交（功能截止是 `42e5ff84b`，SSH 会话 resume 修复）
@@ -233,7 +140,60 @@
 - 与服务端 1.1.0 同一批上线。旧客户端连新服务端时，超额提示和模型分组过滤会对不齐
 - 本地 FTS 重建在历史消息多的机器上，第一次启动会多花一点时间
 
-### 1.0.0 — 2026-09-01
+## 1.0.0
+
+### 服务端 — 2026-09-01
+
+- 截止 commit：`ad440f64a`
+- 上一版：`e281cfa2d`（0.3.0）
+- 产物：`release/1.0.0/server/beatrice-release-1.0.0.tar.gz`
+- SHA256：`82035d4129dbc7b95eb05dae2a19a6f883e2815659a829ca7c4b380543870920`
+
+相对上一版：
+
+**cc-mgr 与协议**：
+
+- **cc-mgr 协议 3 → 5，bundle 0.0.21 → 0.0.25**：`0.0.22` 新增 capability 路由的两个 hook、`AskUserQuestion` 按精确名放行；`0.0.23` 把 MCP server 名 `cindy_memory` 改成 `beatrice_memory` 并加进 `CALLBACK_MCP_SERVERS`；`0.0.24` 再把 `beatrice_scheduler` / `beatrice_helper` / `beatrice_docs` 也加进回连名单，并补一条断言钉住这份名单（漏加漏删都是没有报错的空壳）；`0.0.25` 对应 `query/start` 增加 `captureFileChanges`（协议 5）。**旧 daemon 会拒掉新 guard，客户端和服务端必须同一批上线**，不能只更一边
+- `ccmgr.py` 的 `_PROTOCOL_VERSION` 跟到 5。此前 TS 侧升版时它没跟，线上跑旧 bundle 时恰好配对所以看不出来；重 build 镜像后就会 `INVALID_PROTOCOL_VERSION`，新会话全部 `LAZY_CREATE_FAILED`。已加守卫测试盯住这个等式（`server/tests/test_ccmgr.py`），两边再漂会在提交期就红
+- 三个内置 MCP server 改名为 `beatrice_` 前缀，`beatrice_issue` 从 helper 里拆成独立 server，`get_capabilities` 按 Beatrice 实际情况重写；工具面上残留的 Cindy 字样一并清掉
+
+**模型与订阅**：
+
+- 新增一次性推理 RPC `model_oneshot`：起标题 / 任务摘要 / `/help` 路由 / hook 脚本 / Auto 审阅从客户端搬到 Server 执行，平台凭据只在 Server 侧使用。候选链按网关实时清单排，不会撞死在一个供不出来的模型上；模型别名按档位分，sonnet/opus 不再落到轻量档
+- 移除「默认模型」这个概念（网关清单即事实），移除订阅默认模型与平台默认权限档
+- 管理端可停用模型：客户端 `model_list` / `agent_capabilities` / 辅助模型只拿启用的，管理端目录仍列全量以便重新启用；停用的模型不再被别名路由和碎活选中
+- 订阅刷新改为委托官方 CLI，不再自己发 token 请求；判据改为 access token 换代。此前的自发请求路线已对齐官方 UA 并加失败退避，本版整条替换
+- 切认证模式不再展示另一模式的模型目录；网关模型清单缓存不再被 `list_models` 就地污染
+- 一次性推理限流与 RPC 限流整体移除，`rate_limit.py` 删除
+
+**沙箱与工具**：
+
+- 交互终端沙箱收窄到单个工作区；tmpfs HOME 里补出可写 TMPDIR、挂回 operator 自己的 dotfile 与 `~/.bashrc`
+- 沙箱挂裁剪过的 passwd/group，堵住租户枚举
+- 终端不再回显 `cd`，`ssh_exec` 增加 login 开关并在描述里给出长任务后台跑的配方
+- `host_exec` 默认外壳改为 PowerShell，收成 default / gitbash 两档；`beatrice_host` 补齐文件读写工具
+- SSH 项目支持文件下载；SSH 项目的对话框附件传到会话自己的工作区
+- GitLab issue 描述显示用户名而不是用户 id
+
+**管理端**：
+
+- 新增「客户端日志」页：用户点「上传日志」拿到编号，管理员输入编号即可在线看、下载成 `.jsonl`。日志落在收到它的那个节点上，查询对所有节点扇出再按接收时间归并，单节点失败不影响其余节点的结果；编号查询容忍大小写与缺失连字符
+- 用量页：默认看当天并按 24 小时柱（此前按小时趋势全是 0）、新增缓存命中率卡、KPI 从 9 张平卡改成 3 大卡 + 一条构成横条
+- 节点详情展示 Claude 订阅余量；节点会话列表分页，不再一次拉全量
+- 辅助模型配置拆成独立一块，不再跟着「保存认证设置」走
+- 移除节点维护状态开关；静态入口同步到认证模式隔离构建
+
+**用量统计**：
+
+- 按模型分开记（一轮里子 agent 常跑主线之外的模型），轮次统计按新增的 `turn_group` 去重；SSH 会话与被限流的上报不再丢
+
+**表结构变更（需要 ALTER）**：
+
+- Control Plane v2 → v3：删掉从无写入方的 `nodes.maintenance`。脚本 `deploy/production/sql/alter-control-0.3.0-to-1.0.0.sql`
+- Node 0.3.0 → 1.0.0：新增 `schema_meta`；`turns` 的 `input_text` 改名 `note`，删 `output_text` / `error`；新增 `turn_group`。脚本 `alter-node-0.3.0-to-1.0.0.sql`，**逐个 Node 库执行**
+- 两份脚本都用 `information_schema` 判断后再执行，重复跑不报错；应用启动时也会自动做同样的升级，脚本用于 DBA 自行控制变更的现场。新环境不需要执行，`init-schema-*.sql` 已经是最新版
+
+### 客户端 — 2026-09-01
 
 - 截止 commit：`ad440f64a`
 - 上一版：`e281cfa2d`（0.3.0）
@@ -360,7 +320,30 @@ SSH 项目补齐（同一批改动的 SSH 那一半）：
 - 侧栏默认值变了（优先级排序 + 文字视图），但**只影响全新安装**。已经用过的客户端有显式存值，升级后看到的和以前一样
 - 未接入的上游提交（右侧栏拆独立窗口线、cc-mgr 协议再升一级、上下文溢出换窗、Acrylic 缩放等）依据见该批接入的 commit
 
-### 0.3.0 — 2026-08-26
+## 0.3.0
+
+### 服务端 — 2026-08-26
+
+- 截止 commit：`e281cfa2d`
+- 上一版：`e99ebe525`（0.2.0）
+- 产物：`release/0.3.0/server/beatrice-release-0.3.0.tar.gz`
+- SHA256：`ce8570be2e9d2dbe0a241fc9ea1f0a2c4e908e2ad8321d1b71dbfcdbdab67d7e`
+
+相对上一版：
+
+- 每 operator 常驻 SSH helper：远端文件、终端、项目挂载、连接池；探测降权到 operator
+- 审查：git 提交/推送、切本地分支、原生 checkpoint 回滚；打开审查不再每条 git 起一座沙箱
+- 浏览器 / 电脑自动化走 helper 回连桌面；暴露 transcript_list / transcript_read
+- 网关与订阅模型目录按认证模式隔离；Claude 上下文只认 200k 或 1M
+- 短命 bwrap 不再变成 PID 1 僵尸（节点必须 `--init` / compose `init: true`）
+- SSH helper 沙箱挂 bundle、socket 与整个 cc-mgr 目录
+- 网关关响应不再递归栈溢出；技能 claude-home 桥接；插件斜杠带插件名前缀
+- 上传超限整批拒绝；导入排除暂存目录；Windows git 项目 CRLF 假变更清理
+- cc-mgr 下行桥改块级脱敏并合并成帧；离线镜像补上 beatrice-ssh bundle
+- Node 22 改为从官方 `node:22-bookworm-slim` 拷入，不再走 nodesource（失败时会静默装上没带 npm 的 Debian Node 18）
+- 无表结构变更，已有环境不需要 ALTER
+
+### 客户端 — 2026-08-26
 
 - 截止 commit：`e281cfa2d`
 - 上一版：`e99ebe525`（0.2.0）
@@ -383,7 +366,28 @@ SSH 项目补齐（同一批改动的 SSH 那一半）：
 - 安装包改名为 `beatrice-<版本>`；端点清单打包期烘焙，内网首装不再被公网 CDN 卡住
 - 审查大 diff / 切分支卡顿、MCP listTools 卡住闲聊、上传超限提示等稳定性修复
 
-### 0.2.0 — 2026-08-21
+## 0.2.0
+
+### 服务端 — 2026-08-21
+
+- 截止 commit：`e99ebe525`
+- 上一版：`00fd87bc0`（0.1.0）
+- 产物：`D:\beatrice-release\beatrice-release-0.2.0.tar.gz`
+- SHA256：`0d0de693f0957e9431a05dc8917ea6212c97b014adfaa49db958c3a45ccf5f1b`
+
+相对上一版：
+
+- 订阅刷新改共享宿主凭证 + 跨进程锁，消除节点与宿主互踢
+- 网关代理按已到字节转发 SSE，避免 64KB 攒包
+- 文件树改用节点文件事件推送，替代逐目录高频轮询
+- SSH 权限写入收口，operator SSH 文件按当前用户并集中修复
+- 全局工作区配额为 0 时按不限处理
+- 用量统计计入缓存读写 token
+- cc-mgr 桥加心跳，避免误杀仍在听的 daemon
+- Admin：用量页按全部、节点、账号下钻；HTTP 管理端一键复制账号密码修复
+- 带上了 0.1.0 缺失的 `init-schema-control.sql` / `init-schema-node.sql`（`c4f1eb16f`）；无真实表结构变更，已有环境不需要 ALTER
+
+### 客户端 — 2026-08-21
 
 - 截止 commit：`e99ebe525`
 - 上一版：`47ca9e827`（0.1.0）
@@ -402,7 +406,9 @@ SSH 项目补齐（同一批改动的 SSH 那一半）：
 - Claude-only 启动也装配 helper MCP 桥
 - 用量统计计入缓存读写 token
 
-### 0.1.0 — 2026-08-20
+## 0.1.0
+
+### 服务端 — 2026-08-20
 
 - 截止 commit：`00fd87bc0`（工作区脏，`manifest.json` 里 `dirty: true`）
 - 上一版：无（相对前一次带 MySQL 的包 `e32c32774`）
@@ -421,9 +427,7 @@ SSH 项目补齐（同一批改动的 SSH 那一半）：
 
 这一包还没有后来补的 `init-schema-*.sql`（`c4f1eb16f`）。下次服务端发版要重打才会带上。
 
-## 客户端
-
-### 0.1.0 — 2026-08-20
+### 客户端 — 2026-08-20
 
 - 截止 commit：`47ca9e827`
 - 上一版：无
