@@ -20,6 +20,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-09-16 | `c3814d6d8b`（PR #3476）单条直取：修流式出字时产物文件卡每批 token 重挂、把整页文字拽得上下跳——改为工具完成后才查盘、按内容指纹增量 stat、内容未变的卡片复用引用（`GeneratedFilesCard` 加 `memo`，`MessageStream` 加 item 层引用复用，`generatedFiles.ts` 加 `ready` 与可见指纹）。连带上游 main 侧给失败工具结果补 `<tool_use_error>` 标记（本仓该 wire 不传 `isError`，卡片另有结构化 status 判断兜底）。cherry-pick 零冲突，上游三个测试文件（153 条）一并带入 | `57a266872`（`v0.1.66`） | `Beatrice` |
 | 2026-09-07 | Codex 引擎线整线追平（按文件而非按 PR）：`agents/codex/**`、`maker-host/codex-*`、三个 bridge 包、`model-providers` 整包 + catalog JSON、`provider-route` / `active-catalog` / `provider-access-policy` / `model-plane` 依赖链；新增 `yielded-exec-cell.ts`、`localDb/codexPlanState.ts`（drizzle 0096）、`codexExecFunctionAdapter.e2e.test.ts`、`codexAuthIsolatedSandbox.test.ts`。本仓没有的两个上游子系统按门禁口径剔除：视觉桥、本机 Ollama / local-connect | `57a266872`（`v0.1.66`） | `Beatrice` |
 | 2026-08-27 | A 档 51 条（Claude 引擎护栏、启动与 Windows 稳定性、会话与消息流、模型与来源、自动化任务与 MCP、界面细节、主题色阶改版） | `351cf5bd4` | `sync/cindy-a-tier` |
 | 2026-08-28 | `de7083def`（PR #3128）：运行中状态栏显示生成 tok/s，速率不可靠时回退累计 token | `351cf5bd4` | `Beatrice` |
