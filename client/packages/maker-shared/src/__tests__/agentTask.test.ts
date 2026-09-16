@@ -3,6 +3,7 @@ import {
   agentTaskProvider,
   applyAgentTaskUpdateEvent,
   buildAgentTaskCardModel,
+  codexSubagentDisplayName,
   deriveAgentTaskStatus,
   findAgentTaskUpdate,
   isSubagentSpawnToolName,
@@ -494,12 +495,13 @@ describe('buildAgentTaskCardModel', () => {
 
   it('surfaces the codex spawn receipt as structured spawnedAgentName, not raw summary', () => {
     // translator 约定:collab:spawn 的 tool_result 只放 agentPath(= input.name)。
+    // 但那串是协议寻址名,人读的句子要用短名(与 title 同一归一化)。
     const model = buildAgentTaskCardModel({
       toolName: 'collab:spawn',
       toolInput: { name: '/root/survey_startup', agentThreadId: 't-2' },
       result: '/root/survey_startup',
     });
-    expect(model.spawnedAgentName).toBe('/root/survey_startup');
+    expect(model.spawnedAgentName).toBe('Survey startup');
     // 裸路径不进 summary,各端用 spawnedAgentName 按 locale 组装句子。
     expect(model.summary).toBeUndefined();
     expect(model.status).toBe('completed');
@@ -538,5 +540,101 @@ describe('buildAgentTaskCardModel', () => {
     });
     expect(model.spawnedAgentName).toBeUndefined();
     expect(model.summary).toBe('thread-2: done');
+  });
+});
+
+describe('codexSubagentDisplayName', () => {
+  it('renders an agent path the way the Codex client does: leaf name, words, capitalized', () => {
+    // 官方客户端 cb():取最后一段 → 丢掉 /root → 下划线换空格 → 首字母大写。
+    expect(codexSubagentDisplayName('/root/count_top_files')).toBe('Count top files');
+    expect(codexSubagentDisplayName('/root/long_sleep_loop')).toBe('Long sleep loop');
+    expect(codexSubagentDisplayName('/root/fixok_probe')).toBe('Fixok probe');
+    // 连字符与下划线一样当词边界;多个分隔符折叠成一个空格。
+    expect(codexSubagentDisplayName('/root/session-lister_2')).toBe('Session lister 2');
+  });
+
+  it('takes the leaf segment for a nested agent path (same as the Codex client)', () => {
+    // 官方 cb() 只取最后一段:嵌套层级不进显示名。
+    expect(codexSubagentDisplayName('/root/count_top_dirs/files_a')).toBe('Files a');
+    expect(codexSubagentDisplayName('/root/a/b/c')).toBe('C');
+  });
+
+  it('drops the root namespace wherever it appears, not just as a prefix', () => {
+    expect(codexSubagentDisplayName('/morpheus/scout')).toBe('Scout');
+    // 只有命名空间那一层:叶子段全是 root,读不出名字。
+    expect(codexSubagentDisplayName('/root')).toBeNull();
+    expect(codexSubagentDisplayName('/root/root')).toBeNull();
+  });
+
+  it('passes through non-path titles untouched', () => {
+    // 归一化只处理 codex 的 agent path;自由文本(Claude 的任务描述等)一律不碰,
+    // 否则大小写 / 分词变换会把一个正常标题改坏。
+    expect(codexSubagentDisplayName('Survey repo layout')).toBe('Survey repo layout');
+    expect(codexSubagentDisplayName('count_top_files')).toBe('count_top_files');
+    expect(codexSubagentDisplayName('  padded  ')).toBe('padded');
+  });
+
+  it('rejects V1 collab tool names so the caller falls through to the task description', () => {
+    // V1 的 collabAgentToolCall 没有名字字段,translator 早期拿 item.tool 当标题 ——
+    // 若不挡掉,列表里就出现一个名叫 spawnAgent 的子代理。
+    for (const tool of ['spawn', 'spawnAgent', 'sendInput', 'resumeAgent', 'wait', 'closeAgent']) {
+      expect(codexSubagentDisplayName(tool)).toBeNull();
+    }
+  });
+
+  it('fails closed on empty input', () => {
+    expect(codexSubagentDisplayName(undefined)).toBeNull();
+    expect(codexSubagentDisplayName(null)).toBeNull();
+    expect(codexSubagentDisplayName('')).toBeNull();
+    expect(codexSubagentDisplayName('   ')).toBeNull();
+    // 剥完命名空间段只剩空白 → 同样读不出名字。
+    expect(codexSubagentDisplayName('/root/   ')).toBeNull();
+  });
+});
+
+describe('buildAgentTaskCardModel · codex display name', () => {
+  it('renders the codex card title as the short agent name, not the raw path', () => {
+    const model = buildAgentTaskCardModel({
+      toolName: 'collab:spawn',
+      toolInput: { name: '/root/survey_startup' },
+      update: {
+        provider: 'codex',
+        taskId: 'spawn-1',
+        status: 'running',
+        title: '/root/survey_startup',
+      },
+    });
+    expect(model.title).toBe('Survey startup');
+  });
+
+  it('falls back from a V1 tool-name title to the task prompt', () => {
+    // V1 的 title 是工具名;归一化读不出名字,退到 spawn 的任务说明 —— 与 Claude 卡
+    // 「一句话任务描述」的形态对齐,而不是显示 spawnAgent。
+    const model = buildAgentTaskCardModel({
+      toolName: 'collab:spawnAgent',
+      toolInput: { prompt: 'Count the .txt files in the workspace root' },
+      update: {
+        provider: 'codex',
+        taskId: 'collab-1',
+        parentToolUseId: 'collab-1',
+        status: 'running',
+        title: 'spawnAgent',
+      },
+    });
+    expect(model.title).toBe('Count the .txt files in the workspace root');
+  });
+
+  it('keeps non-codex titles untouched', () => {
+    const model = buildAgentTaskCardModel({
+      toolName: 'Task',
+      toolInput: { description: 'Audit scratch files' },
+      update: {
+        provider: 'claude-code',
+        taskId: 'agent-1',
+        status: 'running',
+        title: 'Audit scratch files',
+      },
+    });
+    expect(model.title).toBe('Audit scratch files');
   });
 });

@@ -41,6 +41,8 @@ import { CODEX_SUBAGENT_EFFORTS } from '../../../shared/subagentModelSettings';
 import {
   agentTaskProvider,
   backgroundBashResultIsLaunchReceipt,
+  codexCardTitle,
+  codexSubagentDisplayName,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
 } from '@cindy/maker-shared/agent-task';
@@ -240,11 +242,28 @@ export function AgentTaskCard({
   // 误读成一个子 Agent。
   const isBash = update?.taskType === 'local_bash';
   const AvatarIcon = isWorkflow ? Workflow : isBash ? SquareTerminal : Bot;
+  // provider 推断与 maker-shared 的 buildAgentTaskCardModel 共用同一实现(裸 `subagent`
+  // 是 pi 扩展注册的工具名);历史回放没有 live update 时也不会把 pi 卡标成 Claude。
+  // 先于标题算:Codex 的标题要走短名归一化,得先知道是不是 Codex。
+  const provider = agentTaskProvider(toolCall?.toolName, update?.provider);
+  // Codex 的 `title` 装的是 agent path(`/root/<task_name>`,V1 里则是协作工具名
+  // `spawnAgent`),两者都不是给人看的名字 —— 见 codexSubagentDisplayName。逐级归一化,
+  // 读不出名字时退到 prompt,与 Claude 卡的「一句话任务描述」形态对齐。
   const title = compactText(
-    (isWorkflow ? update?.workflowName : undefined) ??
-      update?.title ??
-      readInputString(toolCall?.toolInput, ['description', 'task', 'name']) ??
-      readInputString(toolCall?.toolInput, ['prompt']),
+    isWorkflow
+      ? (update?.workflowName
+        ?? update?.title
+        ?? readInputString(toolCall?.toolInput, ['description', 'task', 'name'])
+        ?? readInputString(toolCall?.toolInput, ['prompt']))
+      : provider === 'codex'
+        ? codexCardTitle([
+            update?.title,
+            readInputString(toolCall?.toolInput, ['description', 'task', 'name']),
+            readInputString(toolCall?.toolInput, ['prompt']),
+          ])
+        : (update?.title
+          ?? readInputString(toolCall?.toolInput, ['description', 'task', 'name'])
+          ?? readInputString(toolCall?.toolInput, ['prompt'])),
     96,
   ) ?? t(isWorkflow ? 'chat.agentTask.provider.workflow' : 'chat.agentTask.emptyTitle');
   const description = compactText(
@@ -257,17 +276,18 @@ export function AgentTaskCard({
   // 原文),用户可见句子在这里按 locale 组装。判据与 mobile 卡模型共用
   // maker-shared 的 subagentSpawnReceiptName,不在端上内联复制。
   const spawnReceiptName = subagentSpawnReceiptName(toolCall?.toolName, toolCall?.toolInput, result);
+  // 回执名同样是 agent path;「Subagent X 已启动」那句里也得是短名。
+  const spawnReceiptDisplayName = provider === 'codex'
+    ? codexSubagentDisplayName(spawnReceiptName) ?? undefined
+    : spawnReceiptName;
   // 判据与抑制规则同 maker-shared 的 buildAgentTaskCardModel:有 live update 时不显示
   // 「已启动」句子(title + 状态已表达),否则 codex 卡会比 Claude 卡多一行冗余文案。
-  const summary = spawnReceiptName
+  const summary = spawnReceiptDisplayName
     ? (update
         ? detailText(update.summary)
-        : t('chat.agentTask.subagentStarted', { name: spawnReceiptName }))
+        : t('chat.agentTask.subagentStarted', { name: spawnReceiptDisplayName }))
     : detailText(result, update?.summary);
   const duration = formatDuration(update?.usage?.durationMs);
-  // provider 推断与 maker-shared 的 buildAgentTaskCardModel 共用同一实现(裸 `subagent`
-  // 是 pi 扩展注册的工具名);历史回放没有 live update 时也不会把 pi 卡标成 Claude。
-  const provider = agentTaskProvider(toolCall?.toolName, update?.provider);
   const providerLabel = isWorkflow
     ? t('chat.agentTask.provider.workflow')
     : isBash

@@ -22,6 +22,7 @@ import type {
   SubagentRunDetail,
   SubagentRunUsage,
 } from '@cindy/maker-shared/subagent-workspace';
+import { codexSubagentDisplayName } from '@cindy/maker-shared/agent-task';
 
 import { formatCompactTokens } from '@/lib/usageFormat';
 
@@ -51,8 +52,18 @@ export function providerLabel(provider: SubagentProvider): string {
   return 'Pi';
 }
 
+/**
+ * 行的标题。
+ *
+ * Codex 的 `title` 是 agent path(`/root/<task_name>`)或 V1 的协作工具名(`spawnAgent`),
+ * 原样显示就是用户在列表里看到的 `/root/count_top_files`;归一化读不出名字时退到任务
+ * 说明,与 Claude 行「一句话任务描述」的形态对齐。判据与内联卡共用 maker-shared 的实现。
+ */
 export function runTitle(run: SubagentRun, fallback: string): string {
-  return run.title?.trim() || run.description?.trim() || fallback;
+  const title = run.provider === 'codex'
+    ? codexSubagentDisplayName(run.title) ?? undefined
+    : run.title?.trim();
+  return title?.trim() || run.description?.trim() || fallback;
 }
 
 export function runMatchesSelection(

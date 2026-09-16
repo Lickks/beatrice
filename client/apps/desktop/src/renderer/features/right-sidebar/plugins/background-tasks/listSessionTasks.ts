@@ -19,6 +19,7 @@
 import {
   agentTaskProvider,
   backgroundBashResultIsLaunchReceipt,
+  codexCardTitle,
   deriveAgentTaskStatus,
   isSubagentSpawnToolName,
   subagentSpawnReceiptName,
@@ -146,11 +147,16 @@ function deriveKind(toolName: string | undefined, update: AgentTaskUpdate | unde
  * - workflow:update.workflowName 优先;
  * - bash:update.title ?? description ?? command;
  * - 其余:update.title ?? description/task/name ?? prompt。
+ *
+ * Codex 的 `update.title` 是 agent path(`/root/<task_name>`)或 V1 的协作工具名,
+ * 整条候选链一起过 `codexCardTitle`(判据与内联卡共用 maker-shared 的实现)—— 只归一化
+ * 第一个候选的话,V1 的工具名读不出名字后会直接掉到空标题,而不是它本来就有的任务说明。
  */
 function deriveTitle(
   kind: SessionTaskItem['kind'],
   update: AgentTaskUpdate | undefined,
   toolInput: unknown,
+  provider: SessionTaskItem['provider'],
 ): string {
   if (kind === 'workflow') {
     return (
@@ -173,14 +179,14 @@ function deriveTitle(
       ) ?? ''
     );
   }
-  return (
-    compactText(
-      update?.title ??
-        readInputString(toolInput, ['description', 'task', 'name']) ??
-        readInputString(toolInput, ['prompt']),
-      TITLE_MAX,
-    ) ?? ''
-  );
+  const candidates = [
+    update?.title,
+    readInputString(toolInput, ['description', 'task', 'name']),
+    readInputString(toolInput, ['prompt']),
+  ];
+  const codexTitle = codexCardTitle(candidates);
+  const plainTitle = candidates.find((value): value is string => Boolean(value?.trim()));
+  return compactText(provider === 'codex' ? codexTitle : plainTitle, TITLE_MAX) ?? '';
 }
 
 /**
@@ -436,7 +442,7 @@ export function listSessionTasks(input: {
       key: taskId ?? toolUseId ?? msg.clientId,
       ...(taskId ? { taskId } : {}),
       kind,
-      title: deriveTitle(kind, update, toolInput),
+      title: deriveTitle(kind, update, toolInput, provider),
       status,
       provider,
       ...(update ? { update } : {}),
@@ -482,7 +488,7 @@ export function listSessionTasks(input: {
         key: update.taskId,
         taskId: update.taskId,
         kind,
-        title: deriveTitle(kind, update, undefined),
+        title: deriveTitle(kind, update, undefined, update.provider),
         status: update.status,
         provider: update.provider,
         update,

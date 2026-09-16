@@ -88,7 +88,7 @@ describe('AgentTaskCard codex subagent live state', () => {
     expect(text).toContain('2m 50s');
   });
 
-  it('drops the "已启动" receipt once live state exists, and never leaks the raw agent path as summary', () => {
+  it('drops the "已启动" receipt once live state exists, and never leaks the raw agent path', () => {
     const { container } = render(
       <AgentTaskCard toolCall={spawnToolCall()} result="/root/scout" update={liveCodexUpdate} />,
     );
@@ -96,8 +96,10 @@ describe('AgentTaskCard codex subagent live state', () => {
 
     // 冗余文案:title 与运行状态已经表达了「已启动」,Claude 卡在运行中也没有这行。
     expect(text).not.toContain('chat.agentTask.subagentStarted');
-    // 标题仍是子代理名(agentPath),但不得作为 summary 再出现一次。
-    expect(text.match(/\/root\/scout/g) ?? []).toHaveLength(1);
+    // 标题是短名(与 Codex 客户端同一套渲染),原始 agent path 一次都不该出现 ——
+    // 既不能当标题,也不能作为 summary 再出现一次。
+    expect(text).toContain('Scout');
+    expect(text).not.toContain('/root/scout');
   });
 
   it('keeps the localized receipt for history replay (no live update)', () => {

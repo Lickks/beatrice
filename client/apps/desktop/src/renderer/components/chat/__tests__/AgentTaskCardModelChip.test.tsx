@@ -103,7 +103,8 @@ describe('AgentTaskCard subagent model chip (codex collab)', () => {
   });
 
   it('localizes the spawn receipt instead of echoing the raw agent path', () => {
-    // translator 的 fullText 是纯数据(=input.name);卡片按 locale 组装句子。
+    // translator 的 fullText 是纯数据(=input.name);卡片按 locale 组装句子,且名字
+    // 走短名归一化(与 Codex 客户端同一套渲染),不留裸路径。
     const { container } = render(
       <AgentTaskCard
         toolCall={collabToolCall({ name: '/root/survey_startup' })}
@@ -111,7 +112,8 @@ describe('AgentTaskCard subagent model chip (codex collab)', () => {
       />,
     );
     expect(container.textContent).toContain('chat.agentTask.subagentStarted');
-    expect(container.textContent).not.toContain('/root/survey_startup started');
+    expect(container.textContent).toContain('Survey startup');
+    expect(container.textContent).not.toContain('/root/survey_startup');
   });
 
   it('keeps the claude-code path unchanged (subagentModel prop wins for cc cards)', () => {

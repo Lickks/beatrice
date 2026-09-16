@@ -412,6 +412,73 @@ export function subagentSpawnReceiptName(
 }
 
 /**
+ * Codex 协作工具名 —— 它们描述「父代理怎么调度子代理」,不是子代理的名字。
+ * V1 的 `collabAgentToolCall` 没有名字字段,translator 早期拿 `item.tool` 当标题,
+ * 于是界面上出现一个名叫 `spawnAgent` 的子代理(其余四个工具已由 ADR-0019 挡在卡外)。
+ */
+const CODEX_COLLAB_TOOL_NAMES = new Set([
+  'spawn',
+  'spawnAgent',
+  'sendInput',
+  'resumeAgent',
+  'wait',
+  'closeAgent',
+]);
+
+/**
+ * Codex 子代理的**展示名** —— 与 Codex 官方客户端对 `agentPath` 的渲染逐字对齐
+ * (openai ChatGPT 扩展 0.148 webview 的 `cb()`),只做展示转换,不改任何当身份
+ * 用的值。
+ *
+ * codex 的 `title` 装的是 agent path(`/root/<task_name>`,嵌套为 `/root/<父>/<子>`):
+ * 那是 agent 之间互相寻址的规范化地址(`spawn_agent` 的 `task_name` 只收小写字母 /
+ * 数字 / 下划线,`/root` 前缀由 codex 自己拼上),原样显示就是用户在列表里看到的
+ * `/root/count_top_files`。官方客户端的做法是:取**最后一段**、丢掉命名空间段
+ * `root`、下划线 / 连字符换成空格、再首字母大写 —— `/root/count_top_files` 显示成
+ * `Count top files`。这里照抄同一套变换,我们的子代理名才能和 Codex 自己一致。
+ *
+ * 返回 null = 这段字符串不该当标题:空串,或 V1 的协作工具名(`spawnAgent`)。
+ * 调用方继续走自己的兜底(prompt / description),与 Claude 卡「一句话任务描述」
+ * 的形态对齐。
+ */
+export function codexSubagentDisplayName(raw: string | null | undefined): string | null {
+  const text = raw?.trim();
+  if (!text) return null;
+  if (CODEX_COLLAB_TOOL_NAMES.has(text)) return null;
+  // 非路径的原样透传:codex 只把 agent path 放进 title,拿工具名之外的自由文本去做
+  // 大小写 / 分词变换只会把一个正常标题改坏,而那不是本函数要解决的问题。
+  if (!text.startsWith('/')) return text;
+  // 官方 `cb()`:按 `/` 切段,丢掉空段与命名空间段 `root`,取最后一段作叶子名。
+  const leaf = text
+    .split('/')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && part !== 'root')
+    .at(-1);
+  if (!leaf) return null;
+  const words = leaf.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!words) return null;
+  return words[0].toUpperCase() + words.slice(1);
+}
+
+/**
+ * Codex 卡的标题候选:每个候选先过 `codexSubagentDisplayName`,读出名字就用它,
+ * 读不出来(协作工具名 / 空串)退下一个候选 —— 最后才是 prompt。
+ *
+ * 逐候选而不是只归一化第一个:V1 的 `update.title` 恒为工具名(`spawnAgent`),
+ * 只处理第一个候选的话,归一化返回 null 后会直接掉到「无标题」占位,而不是它本来就
+ * 有的任务说明。
+ */
+export function codexCardTitle(
+  candidates: readonly (string | null | undefined)[],
+): string | null {
+  for (const candidate of candidates) {
+    const name = codexSubagentDisplayName(candidate);
+    if (name) return name;
+  }
+  return null;
+}
+
+/**
  * V1 `collab:spawnAgent` returns a compact child-state summary. A `running`
  * summary is a launch receipt for the spawn tool, not a terminal result for
  * the child task, so it must not close a stale running update.
@@ -471,9 +538,15 @@ export function buildAgentTaskCardModel(input: {
   });
   const provider = agentTaskProvider(toolName, update?.provider);
   const title = compactText(
-    update?.title
-      ?? readInputString(toolInput, ['description', 'task', 'name'])
-      ?? readInputString(toolInput, ['prompt']),
+    provider === 'codex'
+      ? codexCardTitle([
+          update?.title,
+          readInputString(toolInput, ['description', 'task', 'name']),
+          readInputString(toolInput, ['prompt']),
+        ]) ?? undefined
+      : update?.title
+        ?? readInputString(toolInput, ['description', 'task', 'name'])
+        ?? readInputString(toolInput, ['prompt']),
     96,
   );
   const description = compactText(
@@ -484,7 +557,14 @@ export function buildAgentTaskCardModel(input: {
   // title 与运行状态已经表达了同样的信息,再显示「Subagent X 已启动」会让 codex 卡
   // 比 Claude 子代理卡多出一行冗余文案 —— 两者共用同一张卡,形态必须一致。历史回放
   // 拿不到 live update,回执仍是唯一可读摘要,保留原样。
-  const spawnedAgentName = update ? undefined : spawnReceiptName;
+  //
+  // 回执名同样是 agent path,那句「Subagent X 已启动」也得用短名,否则历史回放里
+  // 冒出来的是一条裸路径。
+  const spawnedAgentName = update
+    ? undefined
+    : provider === 'codex'
+      ? codexSubagentDisplayName(spawnReceiptName) ?? undefined
+      : spawnReceiptName;
   // 启动回执命中时 summary 不携带裸路径(路径已在 spawnedAgentName / title 中),
   // 否则手机端会把 agentPath 原样当摘要展示。
   const summary = spawnReceiptName ? detailText(update?.summary) : detailText(result, update?.summary);

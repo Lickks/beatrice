@@ -694,3 +694,72 @@ describe('后台命令的启动回执不收口状态', () => {
     expect(completed[0]).toMatchObject({ kind: 'bash', status: 'completed' });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Codex 子代理标题:agent path / V1 工具名一律归一化成短名
+// ---------------------------------------------------------------------------
+
+describe('Codex 子代理标题归一化', () => {
+  it('agent path 标题渲染成短名,而不是 /root/... 原文', () => {
+    const update = makeUpdate({
+      taskId: 'spawn-1',
+      parentToolUseId: 'spawn-1',
+      provider: 'codex',
+      title: '/root/count_top_files',
+    });
+    const { running } = listSessionTasks({
+      messages: [toolUse('c1', 'spawn-1', 'collab:spawn', { name: '/root/count_top_files' })],
+      taskUpdates: new Map([['spawn-1', update]]),
+      isSessionStreaming: true,
+    });
+    expect(running[0]?.title).toBe('Count top files');
+  });
+
+  it('嵌套 agent path 取叶子段(与 Codex 客户端一致)', () => {
+    const update = makeUpdate({
+      taskId: 'spawn-2',
+      parentToolUseId: 'spawn-2',
+      provider: 'codex',
+      title: '/root/count_top_dirs/files_a',
+    });
+    const { running } = listSessionTasks({
+      messages: [toolUse('c1', 'spawn-2', 'collab:spawn', { name: '/root/count_top_dirs/files_a' })],
+      taskUpdates: new Map([['spawn-2', update]]),
+      isSessionStreaming: true,
+    });
+    expect(running[0]?.title).toBe('Files a');
+  });
+
+  it('V1 协作工具名标题退到任务说明,不显示 spawnAgent', () => {
+    const update = makeUpdate({
+      taskId: 'collab-1',
+      parentToolUseId: 'collab-1',
+      provider: 'codex',
+      title: 'spawnAgent',
+      description: 'Count the .txt files in the workspace root',
+    });
+    const { running } = listSessionTasks({
+      messages: [toolUse('c1', 'collab-1', 'collab:spawnAgent', {
+        prompt: 'Count the .txt files in the workspace root',
+      })],
+      taskUpdates: new Map([['collab-1', update]]),
+      isSessionStreaming: true,
+    });
+    expect(running[0]?.title).toBe('Count the .txt files in the workspace root');
+  });
+
+  it('Claude 的任务描述标题原样保留', () => {
+    const update = makeUpdate({
+      taskId: 'agent-1',
+      parentToolUseId: 'agent-1',
+      provider: 'claude-code',
+      title: 'Audit scratch files',
+    });
+    const { running } = listSessionTasks({
+      messages: [toolUse('c1', 'agent-1', 'Task', { description: 'Audit scratch files' })],
+      taskUpdates: new Map([['agent-1', update]]),
+      isSessionStreaming: true,
+    });
+    expect(running[0]?.title).toBe('Audit scratch files');
+  });
+});
