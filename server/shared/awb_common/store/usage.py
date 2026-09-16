@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -87,7 +88,43 @@ _SUMS = (
 )
 _TURNS = "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns"
 _SESSIONS = "COUNT(DISTINCT session_id) AS sessions"
-_MODEL = "COALESCE(NULLIF(model, ''), 'unknown')"
+
+#: 模型 id 的网关路由后缀（`[1m]` 等）。Claude Code 按目录窗口决定要不要加：窗口
+#: ≥1M 才带（见桌面 ``awb-model-window.ts``），而同一轮里主线和子代理的请求可以一个
+#: 带、一个不带。按原串分组就会把同一个模型拆成「带后缀」和「裸 id」两行。
+_MODEL_SUFFIX_RE = re.compile(r"\[[^\]]*\]\s*$")
+
+
+def normalize_model_id(model: str | None) -> str:
+    """模型 id 去掉尾部方括号路由后缀，用于**归组与展示**。
+
+    只剥方括号段，不碰 ``-YYYYMMDD`` 这类日期别名——``deepseek-v4-flash-0731`` 是
+    另一个模型，不是同一种写法的两种拼法。空串与全是后缀的串统一落到 ``unknown``。
+    """
+    stripped = _MODEL_SUFFIX_RE.sub("", (model or "").strip()).strip()
+    return stripped or "unknown"
+
+
+def _model_expr(prefix: str = "") -> str:
+    """SQL 里同一个口径的写法，供 GROUP BY 用。
+
+    读侧必须在 SQL 里归一，不能取回来在 Python 里合并：``turns`` 是
+    ``COUNT(DISTINCT turn_group)``，同一轮跨两种写法各有一次计数，Python 侧相加会
+    **多算轮次**。
+
+    ``TRIM`` 与 :func:`normalize_model_id` 的 strip 对齐——正则允许后缀后带空白，
+    不 trim 会让 ``"foo[1m] "`` 这类脏值和 ``"foo"`` 分到两组。``prefix`` 给带表别名
+    的查询（``t.model`` 那种）。反斜杠写四层是因为它要先后穿过 Python 字面量与 MySQL
+    字符串字面量两道解析，最后才是正则里的 ``\\[``。
+    """
+    return (
+        "COALESCE(NULLIF(TRIM(REGEXP_REPLACE("
+        + prefix
+        + "model, '\\\\[[^]]*\\\\]$', '')), ''), 'unknown')"
+    )
+
+
+_MODEL = _model_expr()
 _WITH_USAGE = (
     "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
     "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) AS turns_with_usage"
@@ -152,14 +189,14 @@ _SQL_ALL_BUCKET = (
 )
 
 _SQL_ALL_MODELS = (
-    "SELECT t.engine AS engine, COALESCE(NULLIF(t.model, ''), 'unknown') AS model, "
+    "SELECT t.engine AS engine, " + _model_expr("t.") + " AS model, "
     "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
     "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
     "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
     "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, " + _TURNS
     + " FROM turns t WHERE t.created_at >= :since AND t.created_at < :until "
-    "GROUP BY t.engine, COALESCE(NULLIF(t.model, ''), 'unknown')"
+    "GROUP BY t.engine, " + _model_expr("t.")
     + _TOKEN_SUM_DESC.format(p="t.")
 )
 
@@ -283,8 +320,14 @@ class UsageMixin:
 
         When a real Claude ``resume_id`` (SDK session uuid) is provided, persist it on
         the bound AWB session so admin can show the true Claude session.
+
+        模型 id 落库前先剥掉网关路由后缀（见 :func:`normalize_model_id`）——客户端上报
+        的是 wire 串，同一模型带不带 `[1m]` 会并存。读侧同样归一，所以这里只负责让新
+        行不再制造新的两种写法；老行不用回填。
         """
         from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
+
+        model = normalize_model_id(model) if (model or "").strip() else None
 
         normalize_resume = (
             normalize_codex_resume_id if engine == "codex" else normalize_claude_resume_id

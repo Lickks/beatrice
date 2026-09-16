@@ -10,6 +10,11 @@ from datetime import datetime, timedelta
 import pytest
 
 from awb_common.store.base import Store
+from awb_common.store.usage import _model_expr
+
+#: 「按模型那一条」的识别标志。取模块里真正拼进去的那段表达式，不抄一份 SQL 文本
+#: —— 模型 id 的归一化（剥 `[1m]` 后缀）改一次口径，抄的那份就悄悄失效了。
+BY_MODEL_MARK = _model_expr()
 
 
 class _FakeResult:
@@ -67,7 +72,7 @@ def test_slim_只跑四条查询():
     assert "turns_with_usage" not in joined  # totals 那条
     assert "ORDER BY created_at DESC" not in joined  # recent_turns 那条
     # models 那条按 (engine, model) 分组、不带天；daily_by_model 的 GROUP BY 前面是日期
-    assert "GROUP BY engine, COALESCE(NULLIF(model" not in joined
+    assert f"GROUP BY engine, {BY_MODEL_MARK}" not in joined
 
 
 def test_全量口径仍然跑满七条():
@@ -76,14 +81,14 @@ def test_全量口径仍然跑满七条():
     joined = _joined(log)
     assert "turns_with_usage" in joined
     assert "ORDER BY created_at DESC" in joined
-    assert "GROUP BY engine, COALESCE(NULLIF(model" in joined
+    assert "GROUP BY engine, " + BY_MODEL_MARK in joined
 
 
 def test_slim_把按天乘模型收到三十天_按天汇总仍是整段():
     _, log = _run(slim=True, days=280)
     by_day = next(a for sql, a in log if sql.startswith("SELECT LEFT(created_at, 10) AS day, COALESCE(SUM"))
     by_model = next(
-        a for sql, a in log if "COALESCE(NULLIF(model" in sql and "LEFT(created_at, 10)" in sql
+        a for sql, a in log if BY_MODEL_MARK in sql and "LEFT(created_at, 10)" in sql
     )
 
     def span(since: str) -> int:
@@ -96,7 +101,7 @@ def test_slim_把按天乘模型收到三十天_按天汇总仍是整段():
 def test_全量口径下按天乘模型不收窄():
     _, log = _run(slim=False, days=280)
     by_model = next(
-        a for sql, a in log if "COALESCE(NULLIF(model" in sql and "LEFT(created_at, 10)" in sql
+        a for sql, a in log if BY_MODEL_MARK in sql and "LEFT(created_at, 10)" in sql
     )
     assert (datetime.now().astimezone() - datetime.fromisoformat(by_model["since"])).days == 280
 
