@@ -27,11 +27,12 @@
 | `server/shared/awb_common/` | 两个角色都加载：config auth store isolation ownership roles cli node_tokens node_ops，以及 `admin/` `engine/` `quota/` |
 | `server/tests/` | Server 全部 Python 用例，`cd server && python -m pytest` |
 | `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、systemd（lab ≠ 生产 env） |
-| `docs/guides/` | 一直有效的规范与手册：隔离不变量、部署、本地开发、上游接入、术语 |
+| `docs/guides/` | 给 AI 读的：规范（隔离不变量、隐藏清单、测试规范、术语）+ 现状（多节点架构、RPC）+ 内部手册（本地启动、远程测试机、排查、上游接入） |
+| `docs/ops/` | 部署手册（总览 / CP / Node）。**唯一有仓库外读者的文档**，随发布包发给运维，落笔按运维视角 |
+| `docs/plans/` | 在办方案与建设清单，**做完即删**，不留历史叙事 |
 | `docs/release/` | 发版说明、各版本公告 JSON 与模板 |
 | `CHANGELOG.md` | 每版发了什么、截止 commit、产物与 SHA256，只给开发对账，不进发布包 |
-| `docs/incidents/` | 一次性事故存档（排查 / 热补手册），不是现行规范 |
-| `docs/adr/` `docs/protocol/` | 架构决策记录、RPC 协议。行为以代码为准，文档随后对齐 |
+| `docs/adr/` | 架构决策记录。行为以代码为准，文档随后对齐 |
 | `scripts/smoke/` | 仓库级 smoke / e2e，`smoke_mvp_all` 是总闸 |
 | `scripts/migrate/` | 一次性数据迁移脚本，默认 dry-run |
 | `data/` | 本地运行数据（gitignore），勿把真实 token 提交进 git |

@@ -81,11 +81,11 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │   ├── production/            # 生产离线交付模板（应用镜像 / 数据库 SQL）
 │   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
 │
-├── docs/                      # 【文档】规范、发版、事故存档、协议、ADR
-│   ├── guides/                # 一直有效的规范与手册（隔离不变量、部署、本地开发、术语）
+├── docs/                      # 【文档】规范、手册、在办方案、发版、ADR
+│   ├── guides/                # 给 AI 读的：规范（隔离不变量、隐藏清单）+ 现状（架构、术语、RPC）+ 内部手册
+│   ├── ops/                   # 部署手册（随发布包外发给运维，唯一有仓外读者的文档）
+│   ├── plans/                 # 在办方案与建设清单，做完即删
 │   ├── release/               # 发版说明 / 各版本公告 JSON
-│   ├── incidents/             # 一次性事故存档（排查 / 热补手册）
-│   ├── protocol/              # RPC / 事件
 │   └── adr/                   # 架构决策
 │
 ├── scripts/                   # 【仓库级脚本】（不进 Docker 镜像业务路径）
@@ -182,11 +182,11 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 | 文档 | 内容 |
 |---|---|
 | [`docs/guides/术语表.md`](docs/guides/术语表.md) | 术语（Beatrice / Cindy / AWB） |
-| [`docs/guides/部署手册-生产总览.md`](docs/guides/部署手册-生产总览.md) | **正式上线**（CP / Node 分册见其链接） |
+| [`docs/ops/部署手册-生产总览.md`](docs/ops/部署手册-生产总览.md) | **正式上线**（CP / Node 分册见其链接） |
 | [`docs/release/发版说明.md`](docs/release/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
 | [`docs/guides/多节点统一管理架构.md`](docs/guides/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
-| [`docs/protocol/RPC方法.md`](docs/protocol/RPC方法.md) | RPC 一览 |
+| [`docs/guides/RPC方法.md`](docs/guides/RPC方法.md) | RPC 一览 |
 | [`server/execution-node/cli/README.md`](server/execution-node/cli/README.md) | `awbctl` 节点应急 CLI |
 | [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
 | [`docs/adr/0002-Cindy底座主路径.md`](docs/adr/0002-Cindy底座主路径.md) | ADR：以 Cindy 为 UI 底座 → 产品品牌 Beatrice |

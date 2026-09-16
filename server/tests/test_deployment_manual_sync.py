@@ -18,7 +18,7 @@
 
 1. `deploy/production/sql/` 里每个脚本都必须在总览手册里出现。
 2. 脚本名必须是发行版区间；每个角色的最新脚本终点 == 代码里的 SCHEMA_VERSION。
-3. `docs/guides/` 下的每篇部署手册都必须在发布打包脚本的收录列表里。
+3. `docs/ops/` 下的每篇部署手册都必须在发布打包脚本的收录列表里。
 4. 手册里不得出现运维拿不到的文件名或内部标识；落笔角度是「对现场的影响」。
 """
 
@@ -37,8 +37,8 @@ from awb_cp.control_store import SCHEMA_VERSION as CP_SCHEMA_VERSION  # noqa: E4
 
 _REPO_ROOT = _SERVER.parent
 _SQL_DIR = _REPO_ROOT / "deploy" / "production" / "sql"
-_GUIDES_DIR = _REPO_ROOT / "docs" / "guides"
-_OVERVIEW = _GUIDES_DIR / "部署手册-生产总览.md"
+_OPS_DIR = _REPO_ROOT / "docs" / "ops"
+_OVERVIEW = _OPS_DIR / "部署手册-生产总览.md"
 _EXPORTER = _REPO_ROOT / "deploy" / "production" / "offline" / "export-release.sh"
 
 # 运维拿不到、或不该在运维手册里出现的标识。每一条都得是「运维照做会卡住」或
@@ -138,9 +138,9 @@ def test_init_schema_version_columns_reference_insert_not_literal() -> None:
 
 
 def test_every_deployment_manual_ships_in_release_package() -> None:
-    """docs/guides 下的每篇部署手册都要进发布包，拆手册时最容易漏改这里。"""
-    manuals = sorted(path.name for path in _GUIDES_DIR.glob("部署手册-生产-*.md"))
-    assert manuals, "docs/guides 下应有部署手册"
+    """docs/ops 下的每篇部署手册都要进发布包，拆手册时最容易漏改这里。"""
+    manuals = sorted(path.name for path in _OPS_DIR.glob("部署手册-生产-*.md"))
+    assert manuals, "docs/ops 下应有部署手册"
 
     exporter = _EXPORTER.read_text(encoding="utf-8")
     missing = [name for name in manuals if name not in exporter]
@@ -158,7 +158,7 @@ def test_manuals_are_free_of_developer_only_references() -> None:
     路径、服务端内部包名、lab 专用变量——都不属于运维能看到的范围。
     """
     hits: list[str] = []
-    for path in sorted(_GUIDES_DIR.glob("部署手册-生产-*.md")):
+    for path in sorted(_OPS_DIR.glob("部署手册-生产-*.md")):
         text = path.read_text(encoding="utf-8")
         hits += [
             f"{path.name} 出现 `{token}`：{why}"
@@ -213,7 +213,7 @@ def test_manual_marks_steps_that_need_a_human() -> None:
     """
     overview = _overview_text()
     assert "【人工】" in overview, "总览要说明【人工】记号的含义"
-    node = (_GUIDES_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
+    node = (_OPS_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
     assert "【人工】" in node, (
         "Node 篇里 claude auth login 这类交互步骤要标【人工】——读者没法脚本化它"
     )
@@ -228,7 +228,7 @@ def test_node_manual_tells_how_to_get_the_cp_signing_key() -> None:
     哪、怎么取，读者会卡在挂载一个不存在的文件上，且错误信息（token_verifier 为
     false）指不出该去哪找。
     """
-    node = (_GUIDES_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
+    node = (_OPS_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
     assert "signing/node-token.pub" in node, (
         "要写明公钥在 CP 的哪个路径（CP 数据目录下的 signing/node-token.pub）"
     )
@@ -244,7 +244,7 @@ def test_node_manual_has_a_runnable_container_command() -> None:
     从条目自己拼，而拼错的反馈极具误导性：漏 `--init` 是僵尸进程打挂节点，漏 cap 是
     沙箱 EPERM，都指向别处。
     """
-    node = (_GUIDES_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
+    node = (_OPS_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
     assert "docker run -d" in node, "要有一段完整的 docker run 命令"
     for flag, why in (
         ("--init", "缺了短命 bwrap 会变僵尸并把节点打挂"),
@@ -265,7 +265,7 @@ def test_production_is_subscription_mode_only() -> None:
     不是网关模式下的可选项。而且它由 CP 转发到节点执行，节点没起来必然失败——所以
     必须在起容器之后。
     """
-    node = (_GUIDES_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
+    node = (_OPS_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
     assert "订阅" in node and "claude_subscription" in node, "要写明生产用订阅模式"
 
     # 同步动作必须出现在起容器之后（按文档顺序比较首次出现位置）。

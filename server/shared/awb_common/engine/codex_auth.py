@@ -7,8 +7,8 @@ platform toggle (gateway | claude_subscription) — Codex does not get its own
 mode switch (Codex 接入跨组契约 §6).
 
 Two things this module deliberately does NOT do, both confirmed by the
-2026-09-04 lab measurement (docs/guides/Codex接入-P1实测结论.md) that
-overturned the original "root:root 0400 file inside $CODEX_HOME" plan:
+2026-09-04 lab measurement that overturned the original "root:root 0400
+file inside $CODEX_HOME" plan:
 
 1. It never writes the derived per-operator auth.json/config.toml INSIDE the
    operator's ``$CODEX_HOME``. Codex itself needs that directory
@@ -197,7 +197,7 @@ def _read_text_if_exists(path: Path) -> str | None:
         return None
 
 
-# codex 0.145.0 实测(2026-09-04, docs/guides/Codex接入-P1实测结论.md):派生
+# codex 0.145.0 实测(2026-09-04):派生
 # auth.json 缺 tokens.id_token 时拒绝解析——"missing field `id_token` at line
 # 1 column 68",三种 sandbox_mode 下一致,会话直接起不来。方案 §1.2/§3.4b 原定
 # 「只写 access_token + account_id 两个字段」这条规格已被证伪。
@@ -261,8 +261,8 @@ def remove_derived_auth_json(operator_id: str) -> bool:
 
 def _gateway_config_toml(gateway_base_url: str) -> str:
     """Provider lock, gateway mode — shape end-to-end verified 2026-09-04
-    (real codex 0.145.0, real output, `BEATRICE-CODEX-OK`; see
-    docs/guides/Codex接入-P1实测结论.md). ``/v1`` is REQUIRED on base_url:
+    (real codex 0.145.0, real output, `BEATRICE-CODEX-OK`). ``/v1`` is
+    REQUIRED on base_url:
     codex appends only ``/responses`` to whatever exact string is here, so
     the proxy must see the full ``/v1/responses`` path it forwards verbatim
     to the upstream gateway (which measured as living at

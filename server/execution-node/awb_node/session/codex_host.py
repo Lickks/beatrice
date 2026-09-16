@@ -88,8 +88,8 @@ _STOP_GRACE_SEC = 5.0
 # AWB_CODEX_BIN 覆盖——传绝对路径按文件存在性判断,传裸命令名走 PATH 查找,
 # 方便本机开发场景在没有走 managed install 布局时借 PATH 上的 codex 顶一下。
 _DEFAULT_CODEX_BIN = "/opt/awb/codex/packages/standalone/current/codex"
-# 沙箱里要 ro-bind 的整棵安装树(不止二进制本身)。P1 实测结论
-# (docs/guides/Codex接入-P1实测结论.md,2026-09-04)已确认 G2:linux-x64 产物
+# 沙箱里要 ro-bind 的整棵安装树(不止二进制本身)。2026-09-04 的 P1 实测
+# 已确认 G2:linux-x64 产物
 # 是静态链接 musl,不需要额外挂动态库,单条 ro-bind 到这里就够,不加会
 # FileNotFoundError。
 _CODEX_INSTALL_ROOT = "/opt/awb/codex"

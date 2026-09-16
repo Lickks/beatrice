@@ -1,6 +1,6 @@
 # Docker 多节点联调
 
-本目录用于启动一个 Control Plane 和两个 Execution Node。正式上线见 [`../../docs/guides/部署手册-生产总览.md`](../../docs/guides/部署手册-生产总览.md)。
+本目录用于启动一个 Control Plane 和两个 Execution Node。正式上线见 [`../../docs/ops/部署手册-生产总览.md`](../../docs/ops/部署手册-生产总览.md)。
 
 > **这套 lab 跑在远程测试机上，不在本机。** 地址、登录、构建、数据见 [`开发手册-远程测试机.md`](../../docs/guides/开发手册-远程测试机.md)。
 

@@ -1358,7 +1358,7 @@ def _lchown(path: Path, uid: int, gid: int) -> None:
 # writes a dozen top-level items on every run (config.toml, its own sqlite
 # state, sessions/, shell_snapshots/, skills/.system/, ...) and fails closed
 # with "Permission denied" if the top level is root-owned (measured
-# 2026-09-04, see docs/guides/Codex接入-P1实测结论.md). That measurement is
+# 2026-09-04). That measurement is
 # also why the locked auth.json / config.toml are NOT plain files chmod'd
 # inside this directory: unlink() only checks the *directory's* write bit,
 # and the operator owns this one, so `rm -f` on a root:root 0400 file here

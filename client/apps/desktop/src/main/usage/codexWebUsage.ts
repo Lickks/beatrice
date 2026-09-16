@@ -121,7 +121,7 @@ export function codexWebUsageResponseToSnapshot(
 
 /**
  * AWB 会话的 ChatGPT 订阅用量 —— 桌面不持票,改走节点 RPC `codex_subscription_usage`
- * 代查平台共享的那份订阅(见 docs/guides/Codex接入方案.md §3.5)。RPC 返回形状与
+ * 代查平台共享的那份订阅。RPC 返回形状与
  * chatgpt.com/backend-api/wham/usage 同形,复用同一份 codexWebUsageResponseToSnapshot
  * 解析 —— 渲染侧因此不用区分数据来源。
  *

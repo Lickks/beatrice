@@ -697,8 +697,8 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
 
     # $CODEX_HOME must be chowned to the OPERATOR (not left root-owned): codex
     # writes a dozen top-level items on every run and fails closed with
-    # "Permission denied" if the top level is root-only (measured 2026-09-04,
-    # docs/guides/Codex接入-P1实测结论.md). The auth.json/config.toml gate
+    # "Permission denied" if the top level is root-only (measured 2026-09-04).
+    # The auth.json/config.toml gate
     # lives elsewhere (a bwrap ro-bind, not directory ownership) — see
     # test_build_bwrap_command_codex_extra_ro_bind_pairs below.
     from awb_common.isolation import codex_home_dir
@@ -1296,7 +1296,7 @@ def test_build_bwrap_command_codex_extra_ro_bind_pairs() -> None:
     file living OUTSIDE personal_root gets ro-bind-mounted onto a path INSIDE
     it, positioned after the personal_root --bind so it shadows just that one
     path. Real EROFS/EBUSY enforcement needs a live bwrap+root exec (measured
-    separately, docs/guides/Codex接入-P1实测结论.md); this proves the argv
+    separately); this proves the argv
     this function builds is the one that measurement was run against."""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td) / "alice"
@@ -1377,7 +1377,7 @@ def test_codex_derived_auth_json_root_write_operator_read(tmp_path: Path, monkey
     against the operator's own $CODEX_HOME ownership is the bwrap ro-bind
     tested in test_build_bwrap_command_codex_extra_ro_bind_pairs; the actual
     EROFS/EBUSY-from-a-busy-mount behavior was independently measured in a
-    live bwrap sandbox on 2026-09-04, docs/guides/Codex接入-P1实测结论.md).
+    live bwrap sandbox on 2026-09-04).
 
     This sandbox and most CI runners are not root, so this environment-probes
     (os.geteuid() != 0, not "config missing") and skips rather than faking a
