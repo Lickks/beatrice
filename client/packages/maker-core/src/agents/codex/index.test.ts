@@ -23518,7 +23518,7 @@ describe('CodexAgent turn lifecycle', () => {
 
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'status',
-      data: { status: 'spawnAgent running...', isRunning: true },
+      data: { status: 'Spawning agent...', isRunning: true },
     });
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'tool_use',
@@ -24075,7 +24075,7 @@ describe('CodexAgent turn lifecycle', () => {
 
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'status',
-      data: { status: 'spawnAgent running...', isRunning: true },
+      data: { status: 'Spawning agent...', isRunning: true },
     });
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'tool_use',

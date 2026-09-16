@@ -9,6 +9,11 @@ export interface DisplayParam {
 export interface DisplayParamOptions {
   /** 真实命令由独立次行展示时，不要再把它重复成首行参数。 */
   hideRawCommandFallback?: boolean;
+  /**
+   * 协作通道工具名的本地化实现(`wait` → 「等待子代理」)。由消费端注入 i18n,
+   * 本模块保持无 i18n 依赖;不传则回退 descriptor 的人话化名。
+   */
+  collabToolLabel?: (tool: string) => string;
 }
 
 /**
@@ -24,6 +29,7 @@ export function extractDisplayParam(
   descriptor: ToolUseDescriptor,
   options: DisplayParamOptions = {},
 ): DisplayParam | null {
+  const collabToolLabel = options.collabToolLabel;
   switch (descriptor.kind) {
     case 'command': {
       if (descriptor.description) {
@@ -85,8 +91,10 @@ export function extractDisplayParam(
           : descriptor.toolName,
       };
     case 'collab':
+      // 展示名由调用方按 locale 注入(协议 token `wait` 不能直接上屏)。缺省回退
+      // descriptor 的下划线人话化,与历史行为一致。
       return {
-        text: descriptor.toolLabel,
+        text: collabToolLabel?.(descriptor.tool) ?? descriptor.toolLabel,
         fullTitle: descriptor.detail
           ? `${descriptor.toolName}\n${descriptor.detail}`
           : descriptor.toolName,

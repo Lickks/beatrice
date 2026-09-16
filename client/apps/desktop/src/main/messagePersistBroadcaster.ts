@@ -51,7 +51,7 @@ import { takeMediaToolResult } from './mcp-integrations/mediaToolResultFallback.
 import { capToolResultTextForPersist } from '../shared/toolResultPersistCap.js';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import {
-  isAgentTaskToolName,
+  isSubagentSpawnToolName,
   normalizeAgentTaskTerminalStatus,
   normalizeAgentTaskUpdate,
   type AgentTaskTerminalStatus,
@@ -648,7 +648,7 @@ function agentTaskMetaForToolUse(
   toolName: string,
   agentMeta: AgentMeta | null,
 ): AgentMeta | null {
-  if (!toolUseId || !isAgentTaskToolName(toolName)) return agentMeta;
+  if (!toolUseId || !isSubagentSpawnToolName(toolName)) return agentMeta;
   const pendingStatus = pendingAgentTaskStatusBySession.get(sessionId)?.get(toolUseId);
   if (!pendingStatus) return agentMeta;
   pendingAgentTaskStatusBySession.get(sessionId)?.delete(toolUseId);
@@ -661,7 +661,7 @@ function rememberAgentTaskToolUse(
   toolName: string,
   persistId: string,
 ): void {
-  if (!toolUseId || !isAgentTaskToolName(toolName)) return;
+  if (!toolUseId || !isSubagentSpawnToolName(toolName)) return;
   rememberAgentTaskAliases(sessionId, [toolUseId], persistId);
 }
 

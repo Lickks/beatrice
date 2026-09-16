@@ -6532,6 +6532,14 @@
         "files": "파일 {{count}}개",
         "rawData": "원본 데이터 보기"
       },
+      "collab": {
+        "spawn": "하위 에이전트 시작",
+        "spawnAgent": "하위 에이전트 시작",
+        "wait": "하위 에이전트 대기",
+        "sendInput": "하위 에이전트에 입력",
+        "resumeAgent": "하위 에이전트 재개",
+        "closeAgent": "하위 에이전트 종료"
+      },
       "verb": {
         "edited": "편집",
         "created": "생성",
@@ -7007,6 +7015,8 @@
       "generatingImage": "이미지 생성 중…",
       "compacting": "컨텍스트 압축 중…",
       "spawningAgent": "하위 에이전트 시작 중…",
+      "waitingSubagents": "하위 에이전트 대기 중…",
+      "coordinatingSubagents": "하위 에이전트 조정 중…",
       "done": "완료",
       "waiting": "잠시만 기다려 주세요…",
       "working": "작업 중…",

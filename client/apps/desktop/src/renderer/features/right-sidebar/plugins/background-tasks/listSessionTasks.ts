@@ -17,9 +17,10 @@
  */
 
 import {
+  agentTaskProvider,
   backgroundBashResultIsLaunchReceipt,
   deriveAgentTaskStatus,
-  isAgentTaskToolName,
+  isSubagentSpawnToolName,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
 } from '@cindy/maker-shared/agent-task';
@@ -355,7 +356,7 @@ export function listSessionTasks(input: {
     if (msg.role !== 'tool_use') continue;
     const { toolName, toolInput, toolUseId } = readToolCall(msg);
 
-    const isTaskTool = isAgentTaskToolName(toolName);
+    const isTaskTool = isSubagentSpawnToolName(toolName);
     const isWorkflowTool = toolName === 'Workflow';
     const isBackgroundBash =
       toolName === 'Bash' && isRecord(toolInput) && toolInput.run_in_background === true;
@@ -421,8 +422,7 @@ export function listSessionTasks(input: {
               || backgroundBashResultIsLaunchReceipt(toolName, resultText),
           })
         : (settled ? 'completed' : isSessionStreaming ? 'running' : 'stopped');
-    const provider: SessionTaskItem['provider'] =
-      update?.provider ?? (toolName.startsWith('collab:') ? 'codex' : 'claude-code');
+    const provider: SessionTaskItem['provider'] = agentTaskProvider(toolName, update?.provider);
 
     const taskId = update?.taskId ?? derivedTaskId ?? bashLaunch?.taskId;
     const resultPreview = kind === 'workflow' ? clipResultText(resultContent) : undefined;

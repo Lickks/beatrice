@@ -8,7 +8,7 @@
  * 通道选的是 pi 工具**原生的** `onUpdate` 流(→ `tool_execution_update` 事件),不另开
  * 侧信道:
  *  - `tool_execution_start` / `_end` 已由 translator 推成 `tool_use` / `tool_result`,
- *    工具名 `subagent` 命中 `isAgentTaskToolName` → 卡片生命周期本就成立;
+ *    工具名 `subagent` 命中 `isSubagentSpawnToolName` → 卡片生命周期本就成立;
  *  - 缺的只是运行期的 tokens / 工具调用数 / 耗时,正好由 `_update` 的 partialResult 带。
  *  - `_update` 此前是空处理,挂进来是纯增量,不改任何既有行为。
  *

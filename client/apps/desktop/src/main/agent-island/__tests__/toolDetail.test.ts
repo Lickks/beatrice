@@ -122,10 +122,14 @@ describe('formatIslandToolDetail', () => {
       verb: (key) => `verb:${key}`,
       intentVerb: (action) => `intent:${action}`,
       updateFilesLabel: (count) => `updated ${count} files`,
+      collabToolLabel: (tool) => `collab:${tool}`,
     };
     expect(formatIslandToolDetail('Bash', { command: 'pnpm test' }, { wording: fake }))
       .toBe('intent:test');
     expect(formatIslandToolDetail('Read', { file_path: '/repo/a.ts' }, { wording: fake }))
       .toBe('verb:read a.ts');
+    // 协作控制调用:token 经 collabToolLabel 槽换名,不把 `wait` 原样上屏。
+    expect(formatIslandToolDetail('collab:wait', { receiverThreadIds: ['a'] }, { wording: fake }))
+      .toBe('verb:use collab:wait');
   });
 });

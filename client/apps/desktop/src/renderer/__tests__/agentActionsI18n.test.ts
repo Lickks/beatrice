@@ -15,7 +15,10 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { defaultCollabToolLabel } from '@cindy/maker-shared';
+
 import {
+  COLLAB_TOOL_LABEL_I18N_KEY,
   FILE_CHANGE_FILES_I18N_KEY,
   INTENT_ROW_VERB_KEY,
   TOOL_ROW_VERB_I18N_KEY,
@@ -140,6 +143,7 @@ function readLocale(locale: (typeof locales)[number]) {
         fileChange?: Record<string, unknown>;
         verb?: Record<string, unknown>;
         status?: Record<string, unknown>;
+        collab?: Record<string, unknown>;
       };
       agentActions?: Record<string, unknown> & { part?: Record<string, unknown> };
     };
@@ -177,6 +181,7 @@ describe('agent actions i18n', () => {
     const allKeys = [
       ...Object.values(INTENT_ROW_VERB_KEY),
       ...Object.values(TOOL_ROW_VERB_I18N_KEY),
+      ...Object.values(COLLAB_TOOL_LABEL_I18N_KEY),
       UPDATED_VERB_I18N_KEY,
       FILE_CHANGE_FILES_I18N_KEY,
     ];
@@ -207,6 +212,16 @@ describe('agent actions i18n', () => {
       }
       expect(actions?.separator, `${locale} separator`).toEqual(expect.any(String));
       expect(actions?.lastSeparator, `${locale} lastSeparator`).toEqual(expect.any(String));
+    }
+  });
+
+  it('keeps the zh-CN collab table identical to the shared default label table', () => {
+    // 同一份词表有两个落点:maker-shared(默认/mobile/IM)与桌面 i18n。任何一侧新增
+    // 工具而另一侧没跟上,就会让某些端重新显示协议 token(「调用 wait」)。逐条对齐钉死。
+    const zh = readLocale('zh-CN').chat?.agentActionRow?.collab;
+    for (const tool of Object.keys(COLLAB_TOOL_LABEL_I18N_KEY)) {
+      expect(zh?.[tool], `zh-CN chat.agentActionRow.collab.${tool}`)
+        .toBe(defaultCollabToolLabel(tool));
     }
   });
 });

@@ -112,14 +112,30 @@ describe('listSessionTasks 配对', () => {
     expect(running[0].title).toBe('By clientId');
   });
 
-  it('collab:* toolCall 无 update 时 provider = codex', () => {
+  it('collab spawn toolCall 无 update 时 provider = codex', () => {
     const { running } = listSessionTasks({
-      messages: [toolUse('c3', 'toolu-3', 'collab:reviewer', { description: 'review it' })],
+      messages: [toolUse('c3', 'toolu-3', 'collab:spawnAgent', { description: 'review it' })],
       taskUpdates: undefined,
       isSessionStreaming: true,
     });
     expect(running).toHaveLength(1);
     expect(running[0]).toMatchObject({ kind: 'agent', provider: 'codex', title: 'review it' });
+  });
+
+  it('keeps collab control calls out of the task list entirely', () => {
+    // wait / sendInput / resumeAgent / closeAgent 是父代理对已有子代理的调度动作,不是
+    // 子代理任务 —— 列进来会变成「名叫 wait 的后台任务」,且每轮等待各一行。
+    const { running, completed } = listSessionTasks({
+      messages: [
+        toolUse('w1', 'toolu-w1', 'collab:wait', { description: 'wait for it' }),
+        toolUse('s1', 'toolu-s1', 'collab:sendInput', { description: 'send it' }),
+        toolResult('wr1', 'toolu-w1', 'child-a: running'),
+      ],
+      taskUpdates: undefined,
+      isSessionStreaming: true,
+    });
+    expect(running).toHaveLength(0);
+    expect(completed).toHaveLength(0);
   });
 
   it('uses the shared result status derivation and keeps V1 running receipts running', () => {

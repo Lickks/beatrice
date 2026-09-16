@@ -350,11 +350,12 @@ describe('messagePresentation', () => {
   });
 
   it('routes all wording channels through an injected ToolRowWording (island i18n)', () => {
-    // 假英文表:三个通道(verb / intentVerb / updateFilesLabel)各自可被注入方接管。
+    // 假英文表:四个通道(verb / intentVerb / updateFilesLabel / collabToolLabel)各自可被注入方接管。
     const wording: ToolRowWording = {
       verb: (key) => `verb:${key}`,
       intentVerb: (action) => `intent:${action}`,
       updateFilesLabel: (count) => `updated ${count} files`,
+      collabToolLabel: (tool) => `collab:${tool}`,
     };
 
     // verb 通道:file 描述符。
@@ -384,6 +385,14 @@ describe('messagePresentation', () => {
 
     // verb 通道:todo 槽(灵动岛绑 agentIsland.native.updatingTasks 的注入点)。
     expect(summarizeToolUseText('TodoWrite', { todos: [] }, { wording }).label).toBe('verb:updateTodos');
+
+    // collabToolLabel 通道:协作控制调用。协议 token 不能直接上屏(否则中文界面显示
+    // 「调用 wait」),必须经该槽换成人话名。
+    expect(summarizeToolUseText('collab:wait', { receiverThreadIds: ['a'] }, { wording }).label)
+      .toBe('verb:use collab:wait');
+    // 不注入时默认中文表:同一个 token 落成中文名词。
+    expect(summarizeToolUseText('collab:wait', { receiverThreadIds: ['a'] }).label).toBe('调用 等待子代理');
+    expect(summarizeToolUseText('collab:sendInput', {}).label).toBe('调用 传递子代理输入');
 
     // 不注入时默认中文表(mobile / IM 零变化,与上方既有用例同一事实)。
     expect(summarizeToolUseText('TodoWrite', { todos: [] }).label).toBe('更新待办');

@@ -39,7 +39,7 @@ import { formatModelShortLabel } from '@/lib/modelShortLabel';
 import { formatCompactTokens } from '@/lib/usageFormat';
 import { CODEX_SUBAGENT_EFFORTS } from '../../../shared/subagentModelSettings';
 import {
-  PI_SUBAGENT_TOOL_NAME,
+  agentTaskProvider,
   backgroundBashResultIsLaunchReceipt,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
@@ -265,14 +265,9 @@ export function AgentTaskCard({
         : t('chat.agentTask.subagentStarted', { name: spawnReceiptName }))
     : detailText(result, update?.summary);
   const duration = formatDuration(update?.usage?.durationMs);
-  // provider 推断与 maker-shared 的 buildAgentTaskCardModel 同口径(裸 `subagent` 是 pi
-  // 扩展注册的工具名);历史回放没有 live update 时也不会把 pi 卡标成 Claude。
-  const provider = update?.provider
-    ?? (toolCall?.toolName?.startsWith('collab:')
-      ? 'codex'
-      : toolCall?.toolName === PI_SUBAGENT_TOOL_NAME
-        ? 'pi'
-        : 'claude-code');
+  // provider 推断与 maker-shared 的 buildAgentTaskCardModel 共用同一实现(裸 `subagent`
+  // 是 pi 扩展注册的工具名);历史回放没有 live update 时也不会把 pi 卡标成 Claude。
+  const provider = agentTaskProvider(toolCall?.toolName, update?.provider);
   const providerLabel = isWorkflow
     ? t('chat.agentTask.provider.workflow')
     : isBash

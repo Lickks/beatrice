@@ -6558,6 +6558,14 @@
         "files": "{{count}} 個檔案",
         "rawData": "檢視原始資料"
       },
+      "collab": {
+        "spawn": "啟動子代理",
+        "spawnAgent": "啟動子代理",
+        "wait": "等待子代理",
+        "sendInput": "傳遞子代理輸入",
+        "resumeAgent": "恢復子代理",
+        "closeAgent": "關閉子代理"
+      },
       "verb": {
         "edited": "編輯",
         "created": "建立",
@@ -7035,6 +7043,8 @@
       "generatingImage": "正在生成圖片…",
       "compacting": "正在壓縮上下文…",
       "spawningAgent": "正在啟動 Subagent…",
+      "waitingSubagents": "正在等待 Subagent 完成…",
+      "coordinatingSubagents": "正在調度 Subagent…",
       "done": "已完成",
       "waiting": "請稍候…",
       "working": "正在工作…",

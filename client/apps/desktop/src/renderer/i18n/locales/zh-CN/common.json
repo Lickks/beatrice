@@ -6560,6 +6560,14 @@
         "files": "{{count}} 个文件",
         "rawData": "查看原始数据"
       },
+      "collab": {
+        "spawn": "启动子代理",
+        "spawnAgent": "启动子代理",
+        "wait": "等待子代理",
+        "sendInput": "传递子代理输入",
+        "resumeAgent": "恢复子代理",
+        "closeAgent": "关闭子代理"
+      },
       "verb": {
         "edited": "编辑",
         "created": "创建",
@@ -7036,6 +7044,8 @@
       "generatingImage": "正在生成图片…",
       "compacting": "正在压缩上下文…",
       "spawningAgent": "正在启动 Subagent…",
+      "waitingSubagents": "正在等待 Subagent 完成…",
+      "coordinatingSubagents": "正在调度 Subagent…",
       "done": "已完成",
       "waiting": "请稍候…",
       "working": "正在工作…",

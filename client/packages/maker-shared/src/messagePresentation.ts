@@ -9,6 +9,7 @@ import {
   type MessageRenderWorkGroupItem,
 } from './messageRender';
 import {
+  defaultCollabToolLabel,
   describeToolUse,
   truncateToolText,
   type ToolUseDescriptor,
@@ -311,12 +312,18 @@ export interface ToolRowWording {
   intentVerb(action: CommandIntentAction): string;
   /** fileChange 多文件复合短语("更新 3 个文件");量词与语序语言相关,整短语粒度,count 恒 >= 2。 */
   updateFilesLabel(count: number): string;
+  /**
+   * collab 工具 token → 人话名("等待子代理")。与动词槽分开:它是名词(调用对象)而不是
+   * 动词,且词表随 Codex 协议增长,不能塞进 ToolRowVerbKey 的封闭 key 空间。
+   */
+  collabToolLabel(tool: string): string;
 }
 
 export const DEFAULT_TOOL_ROW_WORDING: ToolRowWording = {
   verb: (key) => TOOL_ROW_VERB_ZH[key],
   intentVerb: (action) => INTENT_VERB_ZH[action],
   updateFilesLabel: (count) => `${TOOL_ROW_VERB_ZH.update} ${count} 个文件`,
+  collabToolLabel: (tool) => defaultCollabToolLabel(tool),
 };
 
 const TOOL_ROW_TEXT_MAX_CHARS = 60;
@@ -567,7 +574,7 @@ export function formatToolRowText(
       };
     case 'collab':
       return {
-        label: joinVerb(wording.verb('use'), descriptor.toolLabel),
+        label: joinVerb(wording.verb('use'), wording.collabToolLabel(descriptor.tool)),
         ...(descriptor.detail ? { detail: descriptor.detail } : {}),
       };
     default:

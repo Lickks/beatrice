@@ -48,7 +48,9 @@ import {
 } from '@cindy/maker-shared/message-render';
 // 子代理卡判据只能有一份:此前桌面自带一份只认 Agent/Task/collab:* 的副本,新增 harness
 // (PI 的 subagent)加进共享判据也到不了 AgentTaskCard,会静默落进普通工具组(codex review)。
-import { isAgentTaskToolName } from '@cindy/maker-shared/agent-task';
+// 只认 spawn:Codex 的 wait/sendInput/resumeAgent/closeAgent 是对已有子代理的调度动作,
+// 收进来会长出名为 `wait` 的假子代理卡(见 ADR-0019)。
+import { isSubagentSpawnToolName } from '@cindy/maker-shared/agent-task';
 
 import type {
   AgentTaskUpdate,
@@ -1795,7 +1797,7 @@ export function buildRenderItems(
         continue;
       }
 
-      if (isAgentTaskToolName(toolName) || isWorkflowToolName(toolName)) {
+      if (isSubagentSpawnToolName(toolName) || isWorkflowToolName(toolName)) {
         flushSegment();
         let result =
           typeof msg.toolUseId === 'string' && msg.toolUseId.length > 0

@@ -10,6 +10,7 @@ import type { ToolRowWording } from '@cindy/maker-shared/message-presentation';
 
 import { t } from '../i18n.js';
 import {
+  COLLAB_TOOL_LABEL_I18N_KEY,
   FILE_CHANGE_FILES_I18N_KEY,
   INTENT_ROW_VERB_KEY,
   TOOL_ROW_VERB_I18N_KEY,
@@ -23,5 +24,10 @@ export function createLocalizedToolRowWording(): ToolRowWording {
     // main 的迷你 i18n 只支持 {{appName}} 插值,{{count}} 在调用点手动替换。
     updateFilesLabel: (count) =>
       `${t(UPDATED_VERB_I18N_KEY)} ${t(FILE_CHANGE_FILES_I18N_KEY).replace('{{count}}', String(count))}`,
+    // 未收录的 token(协议将来新增)回退原名,与 maker-shared 默认表同口径。
+    collabToolLabel: (tool) => {
+      const key = COLLAB_TOOL_LABEL_I18N_KEY[tool];
+      return key ? t(key) : tool;
+    },
   };
 }

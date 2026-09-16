@@ -188,6 +188,12 @@ export function deriveAgentTaskStatus(
  * PI `subagent`(Beatrice 自有扩展注册的工具名,与 pi 社区惯例一致)。
  *
  * MCP 工具一律带 `mcp__` 前缀,不会与裸 `subagent` 撞名。
+ *
+ * **Codex 侧只收 spawn**:协作通道另有 `wait` / `sendInput` / `resumeAgent` /
+ * `closeAgent` 四个工具,它们是父代理对**已有**子代理的调度动作(等待 / 投喂 / 恢复 /
+ * 关闭),不派发新子代理。按 `startsWith('collab:')` 收全部协作工具,这些调度动作就会
+ * 被画成子代理卡、标题还是原始工具名,界面上凭空多出一个名叫 `wait` 的「子代理」(上游
+ * Cindy 至今如此,见 ADR-0019)。
  */
 export function isSubagentSpawnToolName(toolName: string): boolean {
   return toolName === 'Agent'
@@ -197,8 +203,15 @@ export function isSubagentSpawnToolName(toolName: string): boolean {
     || toolName === 'collab:spawnAgent';
 }
 
-export function isAgentTaskToolName(toolName: string): boolean {
-  return isSubagentSpawnToolName(toolName) || toolName.startsWith('collab:');
+/** 子代理卡归属的 provider —— 判据只有一份,三个消费端不再各写一遍(漏 `pi` 会把 Pi 卡标成 Claude)。 */
+export function agentTaskProvider(
+  toolName: string | undefined,
+  updateProvider?: 'claude-code' | 'codex' | 'pi',
+): 'claude-code' | 'codex' | 'pi' {
+  if (updateProvider) return updateProvider;
+  if (toolName?.startsWith('collab:')) return 'codex';
+  if (toolName === PI_SUBAGENT_TOOL_NAME) return 'pi';
+  return 'claude-code';
 }
 
 /** PI 子代理工具名 —— maker-core 的 pi 扩展注册端与本文件的卡片判据共用,不各写字面量。 */
@@ -456,13 +469,7 @@ export function buildAgentTaskCardModel(input: {
       || subagentSpawnResultIndicatesRunning(toolName, result)
       || backgroundBashResultIsLaunchReceipt(toolName, result),
   });
-  const provider: 'claude-code' | 'codex' | 'pi' =
-    update?.provider
-    ?? (toolName?.startsWith('collab:')
-      ? 'codex'
-      : toolName === PI_SUBAGENT_TOOL_NAME
-        ? 'pi'
-        : 'claude-code');
+  const provider = agentTaskProvider(toolName, update?.provider);
   const title = compactText(
     update?.title
       ?? readInputString(toolInput, ['description', 'task', 'name'])

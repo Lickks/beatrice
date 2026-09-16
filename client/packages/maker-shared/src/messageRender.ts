@@ -4,7 +4,7 @@ import {
   backgroundBashResultIsLaunchReceipt,
   deriveAgentTaskStatus,
   findAgentTaskUpdate,
-  isAgentTaskToolName,
+  isSubagentSpawnToolName,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
 } from './agentTask';
@@ -339,7 +339,7 @@ function buildLinearItems<
         continue;
       }
       const toolName = toolNameOf(message.source);
-      if (isAgentTaskToolName(toolName)) {
+      if (isSubagentSpawnToolName(toolName)) {
         flushTools();
         const toolUseId = message.source.toolUseId ?? null;
         const clientId = message.source.clientId ?? message.source.id ?? null;

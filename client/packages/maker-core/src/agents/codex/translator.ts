@@ -1785,6 +1785,12 @@ function handleDynamicToolCall(
 // codex 多 agent 协作 (spawn/sendInput/resume/wait/closeAgent)。
 // toolName=collab:${tool}; input 透传 prompt / receivers / model / effort 让 UI 详情面板看到调度参数;
 // completed 时把 agentsStates 压成线程状态摘要,避免子任务卡片展开后直接展示原始 JSON。
+//
+// **只有 spawn 派发子代理**,才推 agent_task_update(子代理卡的生命周期)。其余四个
+// (`wait` / `sendInput` / `resumeAgent` / `closeAgent`)是父代理对**已有**子代理的调度
+// 动作,不派发任何新子代理 —— 给它们发 agent_task_update,界面上就会凭空多出名叫
+// `wait` 的「子代理」,且每轮 wait 轮询各一张卡。它们只落普通工具行
+// (工具名的人话文案见 maker-shared 的 collab 词表),不占子代理卡。
 
 function formatCodexAgentStateLabel(state: unknown): string | undefined {
   if (typeof state === 'string') {
@@ -1850,6 +1856,7 @@ function handleCollabAgentToolCall(
       data: { toolUseId: item.id, toolName, input },
       source: 'codex',
     });
+    if (!isSpawn) return;
     queue.push({
       type: 'agent_task_update',
       data: toCodexTaskUpdate(item, 'running'),
@@ -1868,6 +1875,7 @@ function handleCollabAgentToolCall(
         source: 'codex',
       });
     }
+    if (!isSpawn) return;
     queue.push({
       type: 'agent_task_update',
       data: toCodexTaskUpdate(item, 'running'),
@@ -1902,6 +1910,7 @@ function handleCollabAgentToolCall(
     data: { summary: isError ? 'failed' : item.status, toolUseIds: [item.id] },
     source: 'codex',
   });
+  if (!isSpawn) return;
   queue.push({
     type: 'agent_task_update',
     data: toCodexTaskUpdate(
@@ -1916,9 +1925,8 @@ function handleCollabAgentToolCall(
 
 // ── subAgentActivity → tool_use + agent_task_update(spawn 可见性) ───────────
 // codex 0.145 multi-agent v2:spawn_agent 不发 collabAgentToolCall,只发瞬时
-// SubAgentActivityItem(kind=started/interacted/interrupted,无完成事件——子代理
-// 的等待与收口由后续 wait_agent 的 collab 卡承载)。不处理它,子代理启动在 UI
-// 完全不可见(实测:探索型任务 spawn 3 个子代理,等待窗口内聊天流零卡片)。
+// SubAgentActivityItem(kind=started/interacted/interrupted,无完成事件)。不处理它,
+// 子代理启动在 UI 完全不可见(实测:探索型任务 spawn 3 个子代理,等待窗口内聊天流零卡片)。
 // started 渲染成子代理卡并置 running:卡片本体与 Claude 子代理共用
 // AgentTaskCard,后续 tokens / 工具调用数 / 耗时与终态由 codex/index.ts 消费子
 // 线程 notification 后按同一 taskId 增量更新(见 descendantNotification)。

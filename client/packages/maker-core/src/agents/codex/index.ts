@@ -272,6 +272,20 @@ const CODEX_MINIMAL_EFFORT_MODELS = new Set([
 ]);
 
 /**
+ * collab 工具 → 状态条文案。三档,全部由 renderer 按 locale 落地
+ * (`localizeAgentStatus` 的 STATUS_KEYS 认这三个英文词):
+ * - spawn* → 启动新子代理;
+ * - `wait` → 等子代理(最常出现的长窗口);
+ * - 其余(sendInput / resumeAgent / closeAgent)→ 调度已有子代理。
+ */
+function collabStatusTextForTool(tool: string | undefined): string {
+  const name = (tool ?? '').toLowerCase();
+  if (name.startsWith('spawn')) return 'Spawning agent...';
+  if (name === 'wait') return 'Waiting for subagents...';
+  return 'Coordinating subagents...';
+}
+
+/**
  * item.type → chip status 文案 (对齐 claude-code 6 类). null = 该 item 不触发 chip 切换
  * (imageView/plan/userMessage/hookPrompt 等是 completed-only 或 UI 不暴露的 item)。
  */
@@ -291,7 +305,10 @@ function statusTextForItem(item: { type?: string; command?: string; tool?: strin
     case 'fileChange':           return 'Editing files...';
     case 'mcpToolCall':          return `${item.tool ?? 'mcp'} running...`;
     case 'dynamicToolCall':      return `${item.tool ?? 'tool'} running...`;
-    case 'collabAgentToolCall':  return `${item.tool ?? 'agent'} running...`;
+    // 协作通道只给固定状态词,不拼 item.tool:`wait` / `sendInput` 这些原始工具名会原样
+    // 落进状态条(中文界面显示「wait 运行中…」),而且它们是对已有子代理的调度动作,
+    // 说成「某工具在跑」本身就是错的。三档语义见 collabStatusTextForTool。
+    case 'collabAgentToolCall':  return collabStatusTextForTool(item.tool);
     // interacted/interrupted 活动(followup/send/interrupt 的伴生事件)不是新代理
     // 启动,不闪启动状态 —— itemStarted 在 translator 静默这些 kind 之前就会推 chip。
     case 'subAgentActivity':     return item.kind === 'started' ? 'Spawning agent...' : null;

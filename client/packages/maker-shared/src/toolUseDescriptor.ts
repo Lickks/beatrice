@@ -207,6 +207,28 @@ export function humanizeToolToken(token: string): string {
   return token.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * Codex 协作通道工具 token → 中文人话名。
+ *
+ * 这些 token 是协议名(`wait` / `sendInput` / `resumeAgent` / `closeAgent`),不是英文词:
+ * 照字面展示会得到「调用 wait」,用户读到的像是一个叫 wait 的子代理。桌面四语走 i18n
+ * (`chat.agentActionRow.collab.*`),本表是其默认(中文)兜底,mobile / IM 卡片直接消费。
+ *
+ * 新增协议工具时两边同改;未收录的 token 回退原名,不猜。
+ */
+const COLLAB_TOOL_LABEL_ZH: Record<string, string> = {
+  spawn: '启动子代理',
+  spawnAgent: '启动子代理',
+  wait: '等待子代理',
+  sendInput: '传递子代理输入',
+  resumeAgent: '恢复子代理',
+  closeAgent: '关闭子代理',
+};
+
+export function defaultCollabToolLabel(tool: string): string {
+  return COLLAB_TOOL_LABEL_ZH[tool] ?? tool;
+}
+
 /** 展示用截断：超出 max 时截到 max-3 并补 `...`（与 payloadSummary 风格一致）。 */
 export function truncateToolText(text: string, max: number): string {
   const normalized = text.trim();

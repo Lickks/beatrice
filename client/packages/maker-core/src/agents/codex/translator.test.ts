@@ -1684,7 +1684,7 @@ describe('translateItemNotification collabAgentToolCall', () => {
     });
   });
 
-  it('keeps wait/send/resume control updates live-only', async () => {
+  it('keeps wait/send/resume control calls out of the subagent-card stream', async () => {
     const q = createAsyncQueue<AgentEvent>();
     const ctx = makeCtx(newCodexRuntimeState());
     const params = {
@@ -1703,13 +1703,49 @@ describe('translateItemNotification collabAgentToolCall', () => {
 
     translateItemNotification('started', params, q, ctx);
 
-    const update = (await collect(q)).find((event) => event.type === 'agent_task_update');
-    expect(update?.data).toMatchObject({
-      taskId: 'wait-1',
-      receiverThreadIds: ['child-a', 'child-b'],
+    // 控制调用只落普通工具行(`collab:wait`),不推 agent_task_update —— 否则聊天流里
+    // 会出现一张名为 `wait` 的子代理卡,且每轮等待各一张(review: 用户报"Codex 老造
+    // 一个叫 wait 的子 agent")。
+    const events = await collect(q);
+    expect(events.map((event) => event.type)).toEqual(['tool_use']);
+    expect(events[0].data).toMatchObject({
+      toolUseId: 'wait-1',
+      toolName: 'collab:wait',
+      input: { receiverThreadIds: ['child-a', 'child-b'] },
     });
-    expect(update?.data).not.toHaveProperty('subagentObservation');
   });
+
+  it.each(['sendInput', 'resumeAgent', 'closeAgent'])(
+    'keeps %s out of the subagent-card stream on every phase',
+    async (tool) => {
+      const q = createAsyncQueue<AgentEvent>();
+      const ctx = makeCtx(newCodexRuntimeState());
+      const item = {
+        type: 'collabAgentToolCall',
+        id: `${tool}-1`,
+        tool,
+        status: 'inProgress',
+        senderThreadId: 'thread-1',
+        receiverThreadIds: ['child-a'],
+        agentsStates: { 'child-a': { status: 'running' } },
+      };
+
+      for (const phase of ['started', 'updated', 'completed'] as const) {
+        translateItemNotification(
+          phase,
+          { threadId: 'thread-1', turnId: 'turn-1', item: { ...item, status: 'completed' } },
+          q,
+          ctx,
+        );
+      }
+
+      const events = await collect(q);
+      expect(events.some((event) => event.type === 'agent_task_update')).toBe(false);
+      // 工具行仍然照旧收口,不留悬空调用 —— 控制调用是可见的,只是不占子代理卡。
+      expect(events.some((event) => event.type === 'tool_use')).toBe(true);
+      expect(events.some((event) => event.type === 'tool_result')).toBe(true);
+    },
+  );
 });
 
 describe('translateItemNotification subAgentActivity', () => {

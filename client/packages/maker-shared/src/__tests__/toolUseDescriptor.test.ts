@@ -1,11 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import {
+  defaultCollabToolLabel,
   describeToolUse,
   humanizeToolToken,
   parseToolName,
   piEditReplacements,
   truncateToolText,
 } from '../toolUseDescriptor';
+
+describe('defaultCollabToolLabel', () => {
+  it('names every Codex collab tool in Chinese instead of echoing the protocol token', () => {
+    // 协议 token 直接上屏就是「调用 wait」——用户读到的像是个叫 wait 的子代理。
+    for (const tool of ['spawn', 'spawnAgent', 'wait', 'sendInput', 'resumeAgent', 'closeAgent']) {
+      const label = defaultCollabToolLabel(tool);
+      expect(label).not.toBe(tool);
+      expect(label).not.toMatch(/[a-z]/);
+    }
+    expect(defaultCollabToolLabel('wait')).toBe('等待子代理');
+    expect(defaultCollabToolLabel('spawn')).toBe('启动子代理');
+  });
+
+  it('falls back to the raw token for unknown tools (protocol may grow new ones)', () => {
+    expect(defaultCollabToolLabel('someFutureTool')).toBe('someFutureTool');
+  });
+});
 
 describe('parseToolName', () => {
   it('parses Claude Code mcp__server__tool names', () => {

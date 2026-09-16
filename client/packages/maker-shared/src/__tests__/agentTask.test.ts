@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  agentTaskProvider,
   applyAgentTaskUpdateEvent,
   buildAgentTaskCardModel,
   deriveAgentTaskStatus,
   findAgentTaskUpdate,
-  isAgentTaskToolName,
   isSubagentSpawnToolName,
   mergeAgentTaskUpdate,
   PI_SUBAGENT_TOOL_NAME,
@@ -17,39 +17,40 @@ import {
 
 const NOW = '2026-06-24T00:00:00.000Z';
 
-describe('isAgentTaskToolName', () => {
-  it('matches Task / Agent / collab:* and nothing else', () => {
-    expect(isAgentTaskToolName('Task')).toBe(true);
-    expect(isAgentTaskToolName('Agent')).toBe(true);
-    expect(isAgentTaskToolName('collab:spawn')).toBe(true);
-    expect(isAgentTaskToolName('Read')).toBe(false);
-    expect(isAgentTaskToolName('TodoWrite')).toBe(false);
-    expect(isAgentTaskToolName('')).toBe(false);
-  });
+/** Codex 协作通道里不派发子代理的那四个工具(协议 CollabAgentTool 减去 spawn 族)。 */
+const COLLAB_CONTROL_TOOLS = ['collab:wait', 'collab:sendInput', 'collab:resumeAgent', 'collab:closeAgent'];
 
-  it('matches the PI subagent tool so its card renders like Claude / Codex', () => {
-    // 这条判据是三家 harness 唯一的卡片入口:漏了 PI 的工具名,子代理调用会**静默**落进普通
-    // 工具组 —— 不报错、不缺数据,只是卡片不出现,极难从日志发现(review 要求补覆盖)。
-    expect(isAgentTaskToolName(PI_SUBAGENT_TOOL_NAME)).toBe(true);
-    // 用字面量再钉一次:常量与判据一起被改坏时,只断言常量的测试会一起变绿。
-    expect(isAgentTaskToolName('subagent')).toBe(true);
-    expect(PI_SUBAGENT_TOOL_NAME).toBe('subagent');
-    // 大小写与近似名不得误命中(pi 工具名是精确匹配,不是前缀/模糊)。
-    expect(isAgentTaskToolName('Subagent')).toBe(false);
-    expect(isAgentTaskToolName('subagents')).toBe(false);
-    expect(isAgentTaskToolName('sub-agent')).toBe(false);
+describe('isSubagentSpawnToolName', () => {
+  it('matches Task / Agent / subagent / collab spawn and nothing else', () => {
+    for (const name of ['Task', 'Agent', PI_SUBAGENT_TOOL_NAME, 'collab:spawn', 'collab:spawnAgent']) {
+      expect(isSubagentSpawnToolName(name)).toBe(true);
+    }
+    expect(isSubagentSpawnToolName('Read')).toBe(false);
+    expect(isSubagentSpawnToolName('TodoWrite')).toBe(false);
+    expect(isSubagentSpawnToolName('')).toBe(false);
+    // pi 工具名是精确匹配,大小写与近似名不得误命中。
+    expect(isSubagentSpawnToolName('Subagent')).toBe(false);
+    expect(isSubagentSpawnToolName('subagents')).toBe(false);
+    expect(isSubagentSpawnToolName('sub-agent')).toBe(false);
+    // 协作控制调用不是 spawn —— 这是「名为 wait 的假子代理」的根因判据,必须钉死:
+    // 它一旦变宽,消息流 / 侧栏列表 / 持久化三处会同时把 wait 当子代理任务。
+    for (const name of COLLAB_CONTROL_TOOLS) {
+      expect(isSubagentSpawnToolName(name)).toBe(false);
+    }
   });
 });
 
-describe('isSubagentSpawnToolName', () => {
-  it('separates real launches from Codex control cards', () => {
-    for (const name of ['Task', 'Agent', 'subagent', 'collab:spawn', 'collab:spawnAgent']) {
-      expect(isSubagentSpawnToolName(name)).toBe(true);
-    }
-    for (const name of ['collab:wait', 'collab:sendInput', 'collab:resumeAgent', 'collab:closeAgent']) {
-      expect(isSubagentSpawnToolName(name)).toBe(false);
-      expect(isAgentTaskToolName(name)).toBe(true);
-    }
+describe('agentTaskProvider', () => {
+  it('infers codex / pi / claude without defaulting pi to claude', () => {
+    // 显式 update.provider 最优先(历史回放也拿得到)。
+    expect(agentTaskProvider('Task', 'pi')).toBe('pi');
+    expect(agentTaskProvider(undefined, 'codex')).toBe('codex');
+    // toolName 回退:collab → codex,裸 subagent → pi(漏这档会把 Pi 卡标成 Claude Code)。
+    expect(agentTaskProvider('collab:spawn')).toBe('codex');
+    expect(agentTaskProvider('collab:wait')).toBe('codex');
+    expect(agentTaskProvider(PI_SUBAGENT_TOOL_NAME)).toBe('pi');
+    expect(agentTaskProvider('Task')).toBe('claude-code');
+    expect(agentTaskProvider(undefined)).toBe('claude-code');
   });
 });
 

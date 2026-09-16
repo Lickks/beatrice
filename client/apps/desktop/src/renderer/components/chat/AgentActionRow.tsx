@@ -63,6 +63,7 @@ import { extractDisplayParam } from '@/lib/agent-actions/actionPresentation';
 import { SUPPORTED_IMAGE_EXTS, extractExt } from '@/lib/fileTypes';
 import { toLocalFileUrl, resolveToolFilePath } from '@/lib/localPathResolver';
 import { isBrowserOpenablePath } from '../../../shared/browserOpenableExts';
+import { COLLAB_TOOL_LABEL_I18N_KEY } from '../../../shared/agentActionVerbKeys';
 import { isGhostCallToolName } from '../../../shared/ghost';
 import { shouldOpenTextLightboxForOrigin } from '@/lib/filePreview';
 import { toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
@@ -735,8 +736,15 @@ export function AgentActionRow({
   // 意识行动词固定"召唤意识"(与其它工具的 Ran/Read 语系并列)。
   const rowVerbLabel = ghostInfo ? t('chat.ghostCall.verb') : verbLabel;
   const displayParam = useMemo(
-    () => extractDisplayParam(descriptor, { hideRawCommandFallback: showRawCommand }),
-    [descriptor, showRawCommand],
+    () => extractDisplayParam(descriptor, {
+      hideRawCommandFallback: showRawCommand,
+      // 协作控制调用的协议 token(`wait`/`sendInput`…)按 locale 落地,未收录的回退原名。
+      collabToolLabel: (tool) => {
+        const key = COLLAB_TOOL_LABEL_I18N_KEY[tool];
+        return key ? t(key) : tool;
+      },
+    }),
+    [descriptor, showRawCommand, t],
   );
   const fileChangeCountText = isFileChange && descriptor.changes.length > 1
     ? t('chat.agentActionRow.fileChange.files', { count: descriptor.changes.length })

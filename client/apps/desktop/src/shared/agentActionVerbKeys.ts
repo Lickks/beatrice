@@ -139,3 +139,19 @@ export const TOOL_ROW_VERB_I18N_KEY: Record<ToolRowVerbKey, string> = {
 /** fileChange 多文件短语的组成 key:`${t(UPDATED_VERB)} ${t(FILES).replace('{{count}}', n)}`。 */
 export const UPDATED_VERB_I18N_KEY = 'chat.agentActionRow.verb.updated';
 export const FILE_CHANGE_FILES_I18N_KEY = 'chat.agentActionRow.fileChange.files';
+
+/**
+ * Codex 协作通道工具 token → i18n key(面板与灵动岛共用同一事实源)。
+ *
+ * 这些 token 是协议名而不是英文词:直接展示会得到 "调用 wait" / "use sendInput"。
+ * 词表以 maker-shared `defaultCollabToolLabel` 的中文为基准,四语同名 key 齐全性由
+ * `agentActionsI18n.test.ts` 断言兜底。未列出的 token 由消费端回退原名(不猜)。
+ */
+export const COLLAB_TOOL_LABEL_I18N_KEY: Record<string, string> = {
+  spawn: 'chat.agentActionRow.collab.spawn',
+  spawnAgent: 'chat.agentActionRow.collab.spawnAgent',
+  wait: 'chat.agentActionRow.collab.wait',
+  sendInput: 'chat.agentActionRow.collab.sendInput',
+  resumeAgent: 'chat.agentActionRow.collab.resumeAgent',
+  closeAgent: 'chat.agentActionRow.collab.closeAgent',
+};

@@ -6563,6 +6563,14 @@
         "files": "{{count}} files",
         "rawData": "View raw data"
       },
+      "collab": {
+        "spawn": "Spawn subagent",
+        "spawnAgent": "Spawn subagent",
+        "wait": "Wait for subagents",
+        "sendInput": "Send input to subagent",
+        "resumeAgent": "Resume subagent",
+        "closeAgent": "Close subagent"
+      },
       "verb": {
         "edited": "Edited",
         "created": "Created",
@@ -7048,6 +7056,8 @@
       "generatingImage": "Generating an image…",
       "compacting": "Compacting context…",
       "spawningAgent": "Spawning a subagent…",
+      "waitingSubagents": "Waiting for subagents…",
+      "coordinatingSubagents": "Coordinating subagents…",
       "done": "Done",
       "waiting": "Just wait…",
       "working": "Working…",
