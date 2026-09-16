@@ -48,16 +48,29 @@ KeyProvider = Callable[[], str | None]
 
 _ANTHROPIC_MESSAGES_PATHS = {"/v1/messages", "/v1/messages/count_tokens"}
 
+# Codex Responses API path; codex rewrites agent-to-agent traffic into items the
+# upstream gateway must still understand (see _fold_codex_agent_messages).
+_CODEX_RESPONSES_PATH = "/v1/responses"
+
 
 def _upstream_request_body(method: str, path: str, content_type: str, body: bytes) -> bytes:
-    """Remove Claude Code's context hint at the Anthropic gateway boundary."""
+    """Rewrite the two engine-specific wire quirks at the gateway boundary."""
     if (
         method != "POST"
-        or path.split("?", 1)[0] not in _ANTHROPIC_MESSAGES_PATHS
         or content_type.split(";", 1)[0].strip().lower() != "application/json"
         or not body
     ):
         return body
+    clean_path = path.split("?", 1)[0]
+    if clean_path in _ANTHROPIC_MESSAGES_PATHS:
+        return _strip_anthropic_context_hint(body)
+    if clean_path == _CODEX_RESPONSES_PATH:
+        return _fold_codex_agent_messages(body)
+    return body
+
+
+def _strip_anthropic_context_hint(body: bytes) -> bytes:
+    """Remove Claude Code's context hint at the Anthropic gateway boundary."""
     try:
         payload = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -69,6 +82,75 @@ def _upstream_request_body(method: str, path: str, content_type: str, body: byte
         return body
     payload["model"] = model[:-4]
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _fold_codex_agent_messages(body: bytes) -> bytes:
+    """Fold codex's ``agent_message`` input items into plain ``message`` items.
+
+    为什么要在出口折：codex 0.145 把子代理（spawn_agent）的任务正文落成
+    ``type: "agent_message"`` 的 ResponseItem，正文藏在 content[] 的
+    ``encrypted_content``（以及可能的 ``input_text``）里。我们的上游出口是
+    New API 网关，它不认这个 item 类型、整条丢掉 —— 子代理因此只看到仓库
+    AGENTS.md 和环境信息，回复「没有收到任务」。折成网关照常转发的普通
+    ``message``（user + input_text）后正文才送得到模型侧。
+
+    ``agent_message`` 的 author/recipient/id 等字段一律丢弃：网关不认，
+    塞进正文只会污染模型上下文。其它 item 原样保留、顺序不变；任何不符合
+    预期的输入（解析失败 / 非 dict / 没有 input / input 非 list / 一条
+    agent_message 都没有）都原样返回原始 bytes，不做无谓的重新序列化。
+    """
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return body
+    if not isinstance(payload, dict):
+        return body
+    items = payload.get("input")
+    if not isinstance(items, list):
+        return body
+
+    changed = False
+    rewritten: list[Any] = []
+    for item in items:
+        if isinstance(item, dict) and item.get("type") == "agent_message":
+            rewritten.append(_agent_message_as_message(item))
+            changed = True
+        else:
+            rewritten.append(item)
+    if not changed:
+        return body
+
+    payload["input"] = rewritten
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _agent_message_as_message(item: dict[str, Any]) -> dict[str, Any]:
+    """Flatten one ``agent_message`` into a plain user message.
+
+    正文 = content[] 里按出现顺序取所有 ``input_text`` 的 text 和所有
+    ``encrypted_content`` 的 encrypted_content，用 ``\\n`` 连接、跳过空串。
+    拼不出内容时仍写一个空的 input_text：位置要保住，item 不能凭空消失。
+    """
+    parts: list[str] = []
+    content = item.get("content")
+    if isinstance(content, list):
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if kind == "input_text":
+                text = part.get("text")
+                if isinstance(text, str) and text:
+                    parts.append(text)
+            elif kind == "encrypted_content":
+                encrypted = part.get("encrypted_content")
+                if isinstance(encrypted, str) and encrypted:
+                    parts.append(encrypted)
+    return {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "\n".join(parts).strip()}],
+    }
 
 
 @dataclass
@@ -455,9 +537,9 @@ def ensure_codex_proxy_for_operator(
     see 隔离不变量 #8-10 and 接入方案 §3.4 / 决策 3. Uses the same shared lab
     gateway credentials as Claude's proxy (``ps.gateway_base()`` /
     ``ps.gateway_api_key()`` — one configured gateway, both engines);
-    codex's traffic differs only in wire shape (OpenAI-compatible Responses
-    API under a different path), which this proxy forwards path-and-body
-    verbatim regardless of purpose. Returns None (logged) when the platform
+    codex's traffic differs in wire shape (OpenAI-compatible Responses API
+    under a different path), forwarded unchanged apart from the boundary
+    rewrites in ``_upstream_request_body``. Returns None (logged) when the platform
     has not configured gateway credentials yet — mirrors ``start_from_env``'s
     existing "not configured" handling, not a new fallback branch.
     """

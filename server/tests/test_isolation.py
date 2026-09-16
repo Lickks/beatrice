@@ -485,6 +485,140 @@ def test_gateway_proxy_preserves_non_json_and_invalid_json() -> None:
     )
 
 
+def _codex_responses_request(input_items: object) -> bytes:
+    return json.dumps({"model": "gpt-5", "input": input_items}).encode("utf-8")
+
+
+def test_codex_agent_message_encrypted_content_folds_into_plain_message() -> None:
+    """根因回归:子代理任务正文的 ResponseItem 是 agent_message,正文在
+    content[].encrypted_content 里;上游 New API 网关不认这个 item 类型会
+    整条丢掉,子代理因此收不到任务。出口必须折成普通 message。"""
+    body = _codex_responses_request(
+        [
+            {
+                "type": "agent_message",
+                "author": "/root",
+                "recipient": "/root/worker",
+                "id": "msg_1",
+                "content": [
+                    {"type": "encrypted_content", "encrypted_content": "TASK-BODY-42"}
+                ],
+            }
+        ]
+    )
+    out = json.loads(_upstream_request_body("POST", "/v1/responses", "application/json", body))
+    assert out["input"] == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": "TASK-BODY-42"}],
+        }
+    ]
+    # author/recipient/id 不能混进正文污染模型上下文
+    assert "recipient" not in json.dumps(out)
+
+
+def test_codex_agent_message_plain_input_text_folds_too() -> None:
+    body = _codex_responses_request(
+        [
+            {
+                "type": "agent_message",
+                "content": [{"type": "input_text", "text": "do the thing"}],
+            }
+        ]
+    )
+    out = json.loads(_upstream_request_body("POST", "/v1/responses", "application/json", body))
+    assert out["input"][0]["type"] == "message"
+    assert out["input"][0]["role"] == "user"
+    assert out["input"][0]["content"] == [{"type": "input_text", "text": "do the thing"}]
+
+
+def test_codex_agent_message_mixed_items_keep_order_and_others_untouched() -> None:
+    plain = {"type": "message", "role": "system", "content": [{"type": "input_text", "text": "sys"}]}
+    call = {"type": "function_call", "name": "spawn_agent", "arguments": "{}"}
+    body = _codex_responses_request(
+        [
+            plain,
+            {"type": "agent_message", "content": [{"type": "input_text", "text": "hello"}]},
+            call,
+            {
+                "type": "agent_message",
+                "content": [{"type": "encrypted_content", "encrypted_content": "world"}],
+            },
+        ]
+    )
+    out = json.loads(_upstream_request_body("POST", "/v1/responses", "application/json", body))
+    assert out["input"][0] == plain
+    assert out["input"][2] == call
+    assert out["input"][1]["type"] == "message"
+    assert out["input"][3]["type"] == "message"
+    assert [i["type"] for i in out["input"]] == ["message", "message", "function_call", "message"]
+    assert out["input"][1]["content"][0]["text"] == "hello"
+    assert out["input"][3]["content"][0]["text"] == "world"
+
+
+def test_codex_agent_message_joins_multiple_parts_in_order() -> None:
+    body = _codex_responses_request(
+        [
+            {
+                "type": "agent_message",
+                "content": [
+                    {"type": "input_text", "text": "first"},
+                    {"type": "encrypted_content", "encrypted_content": "second"},
+                    {"type": "input_text", "text": ""},
+                    {"type": "encrypted_content", "encrypted_content": "third"},
+                ],
+            }
+        ]
+    )
+    out = json.loads(_upstream_request_body("POST", "/v1/responses", "application/json", body))
+    assert out["input"][0]["content"][0]["text"] == "first\nsecond\nthird"
+
+
+def test_codex_agent_message_empty_body_keeps_position_with_empty_text() -> None:
+    body = _codex_responses_request(
+        [{"type": "agent_message", "author": "/root", "content": [{"type": "input_text", "text": ""}]}]
+    )
+    out = json.loads(_upstream_request_body("POST", "/v1/responses", "application/json", body))
+    assert out["input"] == [
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": ""}]}
+    ]
+
+
+def test_codex_agent_message_fold_accepts_query_string_path() -> None:
+    body = _codex_responses_request(
+        [{"type": "agent_message", "content": [{"type": "input_text", "text": "hi"}]}]
+    )
+    out = json.loads(
+        _upstream_request_body("POST", "/v1/responses?stream=true", "application/json", body)
+    )
+    assert out["input"][0]["type"] == "message"
+
+
+def test_codex_agent_message_fold_leaves_other_paths_untouched() -> None:
+    body = _codex_responses_request(
+        [{"type": "agent_message", "content": [{"type": "input_text", "text": "hi"}]}]
+    )
+    assert _upstream_request_body("POST", "/v1/chat/completions", "application/json", body) is body
+    assert _upstream_request_body("GET", "/v1/responses", "application/json", body) is body
+    assert _upstream_request_body("POST", "/v1/responses", "text/plain", body) is body
+
+
+def test_codex_agent_message_fold_returns_original_on_bad_shape() -> None:
+    invalid = b'{"input":[{"type":"agent_message"'
+    assert _upstream_request_body("POST", "/v1/responses", "application/json", invalid) is invalid
+    for raw in (b'[1,2]', b'{"input":{}}', b'{"model":"gpt-5"}', b'{"input":"x"}'):
+        assert _upstream_request_body("POST", "/v1/responses", "application/json", raw) is raw
+
+
+def test_codex_responses_without_agent_message_returns_same_bytes() -> None:
+    """没有 agent_message 时必须原样返回同一个对象,不重新序列化。"""
+    body = _codex_responses_request(
+        [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "x"}]}]
+    )
+    assert _upstream_request_body("POST", "/v1/responses", "application/json", body) is body
+
+
 def test_stop_all_codex_proxies_stops_and_clears_every_entry() -> None:
     """网关凭证轮换 / 认证模式切换后重建 codex 出口 proxy 的关键前提:每个
     operator 一份的 proxy 缓存(_codex_proxies)必须被清空,否则
