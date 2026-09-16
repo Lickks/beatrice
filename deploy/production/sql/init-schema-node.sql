@@ -13,7 +13,7 @@
 
 CREATE TABLE IF NOT EXISTS schema_meta (
     component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 execution-node',
-    version INT NOT NULL COMMENT 'Node schema 版本号，当前为 4',
+    version INT NOT NULL COMMENT 'Node schema 版本号，取值见文件末尾的 INSERT',
     updated_at VARCHAR(32) NOT NULL COMMENT '版本写入时间'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Node 表结构版本';
 

@@ -13,7 +13,7 @@
 
 CREATE TABLE IF NOT EXISTS schema_meta (
     component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 control-plane',
-    version INT NOT NULL COMMENT 'CP schema 版本号，当前为 5',
+    version INT NOT NULL COMMENT 'CP schema 版本号，取值见文件末尾的 INSERT',
     updated_at VARCHAR(40) NOT NULL COMMENT '版本写入时间，UTC ISO8601'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 表结构版本';
 

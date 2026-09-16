@@ -182,7 +182,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 | 文档 | 内容 |
 |---|---|
 | [`docs/guides/术语表.md`](docs/guides/术语表.md) | 术语（Beatrice / Cindy / AWB） |
-| [`docs/guides/部署手册-生产上线.md`](docs/guides/部署手册-生产上线.md) | **正式上线** |
+| [`docs/guides/部署手册-生产总览.md`](docs/guides/部署手册-生产总览.md) | **正式上线**（CP / Node 分册见其链接） |
 | [`docs/release/发版说明.md`](docs/release/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
 | [`docs/guides/多节点统一管理架构.md`](docs/guides/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |

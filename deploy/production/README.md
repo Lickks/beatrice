@@ -1,6 +1,6 @@
 # Beatrice 生产离线交付
 
-生产正式交付包含离线应用镜像、数据库 SQL 和文档。运维操作以 [`../../docs/guides/部署手册-生产上线.md`](../../docs/guides/部署手册-生产上线.md) 为准。
+生产正式交付包含离线应用镜像、数据库 SQL 和文档。运维操作以部署手册为准：先读 [`../../docs/guides/部署手册-生产总览.md`](../../docs/guides/部署手册-生产总览.md)，CP / Node 各自的部署与升级看它链接的两篇分册。
 
 发布包内容：
 
@@ -13,12 +13,11 @@ beatrice-release-0.1.0/
 │   ├── init-databases.sql
 │   ├── init-schema-control.sql
 │   ├── init-schema-node.sql
-│   ├── alter-control-v2-to-v3.sql
-│   ├── alter-control-1.0.0-to-1.1.0.sql
-│   ├── alter-node-0.3.0-to-1.0.0.sql
-│   └── alter-node-1.0.0-to-1.1.0.sql
+│   └── alter-*.sql            # 历次表结构变更
 ├── docs/
-│   └── 部署手册-生产上线.md
+│   ├── 部署手册-生产总览.md
+│   ├── 部署手册-生产-CP.md
+│   └── 部署手册-生产-Node.md
 ├── manifest.json
 ├── SHA256SUMS
 └── VERSION

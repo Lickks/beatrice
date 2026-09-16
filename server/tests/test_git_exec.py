@@ -1,7 +1,7 @@
 """git_exec allowlist / cwd / env guards.
 
 Spawn itself needs root + bwrap, so the actual process launch is covered by the
-container smoke (see docs/guides/部署手册-生产上线.md); here we pin the argv allowlist,
+container smoke (see docs/guides/部署手册-生产-Node.md); here we pin the argv allowlist,
 the cwd containment and the operator-identity env that the launch depends on.
 """
 
