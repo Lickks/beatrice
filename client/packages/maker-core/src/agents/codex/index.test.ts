@@ -24014,6 +24014,24 @@ describe('CodexAgent turn lifecycle', () => {
       turn: { id: 'turn-next' },
     });
 
+    // 子代理的每一次工具调用都要把工具名带进卡片更新 —— 活动记录靠它分出行来,少了它
+    // 时间线就退化成一行「进展」(见 subagent-live-cards 的 lastToolName)。
+    handlers!.descendantNotification?.('child-thread', 'item/started', {
+      threadId: 'child-thread',
+      turnId: 'child-turn',
+      item: { id: 'child-tool-1', type: 'dynamicToolCall', tool: 'exec_command' },
+    });
+    expect(await nextEvent(iterator)).toMatchObject({
+      type: 'agent_task_update',
+      turnScope: 'background',
+      data: {
+        taskId: 'collab-1',
+        status: 'running',
+        lastToolName: 'dynamic:exec_command',
+        usage: { toolUses: 1 },
+      },
+    });
+
     handlers!.descendantNotification?.('child-thread', 'thread/tokenUsage/updated', {
       threadId: 'child-thread',
       turnId: 'child-turn',
