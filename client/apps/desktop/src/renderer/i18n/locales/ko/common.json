@@ -5276,15 +5276,54 @@
       "context": "상위 작업 컨텍스트",
       "contextValues": {
         "unknown": "Harness에서 보고하지 않음",
+        "none": "새로운 격리 컨텍스트",
         "snapshot": "상위 작업 스냅샷",
         "live": "실시간 상위 작업"
       },
       "assignment": "할당 내용",
+      "overview": "개요",
+      "children": "하위 Agent",
+      "queued": "대기 중",
+      "queuedDetail": "종속 작업이 끝나고 실행 슬롯이 비면 이 하위 Agent가 시작됩니다.",
+      "awaitingApproval": "승인 대기 중",
+      "awaitingApprovalDetail": "이 하위 Agent는 상위 작업의 권한 결정을 기다리고 있습니다.",
+      "sendDirection": "지시 보내기",
+      "composerPlaceholders": {
+        "runningWithSteer": "후속 지시를 보내기 · {{steerShortcut}} 방향 보완…",
+        "follow_up": "후속 지시를 보내세요 — 완료된 결과는 덮어쓰지 않습니다…",
+        "resume": "이 Subagent 계속하기…"
+      },
+      "sendShortcutHint": "{{shortcut}} 전송 · Shift+Enter 줄바꿈",
+      "childEndedControlHint": "이 하위 Agent는 종료되었습니다. 개요 또는 실행 중인 하위 Agent를 선택해 지시를 보내세요.",
+      "controlFailed": "지시를 전달하지 못했습니다. 하위 에이전트를 계속 사용할 수 있는지 확인한 후 다시 시도하세요.",
+      "controlActions": {
+        "steer": "현재 도구 완료 후 수정",
+        "follow_up": "후속 지시 추가",
+        "resume": "하위 에이전트 재개"
+      },
       "returnedResult": "반환된 결과",
       "resultTruncated": "반환된 결과가 표시를 위해 일부 생략되었습니다.",
       "latestUpdate": "최근 업데이트",
+      "technicalDetails": "상세 정보",
+      "waitingForReply": "하위 에이전트가 작업 중…",
+      "failedNoReply": "하위 에이전트가 실패했지만 읽을 수 있는 세부 정보를 반환하지 않았습니다.",
+      "stoppedNoReply": "하위 에이전트가 결과를 반환하기 전에 중지되었습니다.",
+      "completedNoReply": "하위 에이전트가 완료되었지만 결과를 반환하지 않았습니다.",
+      "errors": {
+        "providerNotConnected": "이 제공자가 연결되어 있지 않습니다. 계정 또는 자격 증명을 설정한 후 다시 시도하세요.",
+        "credentialInvalid": "제공자 자격 증명이 만료되었거나 거부되었습니다. 다시 연결한 후 시도하세요.",
+        "modelInvalid": "선택한 모델을 사용할 수 없거나 이름이 올바르지 않습니다. 이 작업에서 사용 가능한 모델을 선택하세요.",
+        "rateLimited": "제공자가 요청 속도를 제한하고 있습니다. 잠시 후 다시 시도하세요.",
+        "serviceUnavailable": "제공자 서비스를 일시적으로 사용할 수 없습니다. 나중에 다시 시도하세요.",
+        "requestInvalid": "제공자가 요청을 거부했습니다. 모델과 작업 설정을 확인한 후 다시 시도하세요.",
+        "unknown": "하위 에이전트가 실패했습니다. 아래 원본 세부 정보를 열어 원인을 확인하세요.",
+        "rawDetails": "원본 세부 정보 보기"
+      },
       "activity": "활동",
       "noActivity": "활동 세부 정보가 보고되지 않았습니다.",
+      "systemLog": "실행 로그",
+      "noSystemLog": "실행 로그가 없습니다.",
+      "loadMoreTranscript": "기록 더 불러오기",
       "transcript": "전체 기록",
       "noTranscript": "전체 기록 항목이 보고되지 않았습니다.",
       "transcriptUnavailable": "이 Harness는 아직 전체 하위 작업 기록을 Beatrice에 제공하지 않습니다. 반환된 결과와 수명 주기 활동은 계속 보관됩니다.",
@@ -5294,8 +5333,32 @@
         "tool": "도구",
         "system": "시스템"
       },
+      "tool": {
+        "fallbackName": "도구",
+        "running": "실행 중…",
+        "failed": "실패",
+        "input": "입력",
+        "result": "출력",
+        "noDetails": "입력과 출력이 기록되지 않았습니다."
+      },
+      "controlBadges": {
+        "steer": "수정",
+        "follow_up": "후속 지시",
+        "resume": "재개",
+        "stop": "중지"
+      },
       "lastTool": "최근 도구: {{tool}}",
       "tokens": "{{value}} tokens",
+      "toolUses_one": "도구 호출 {{count}}회",
+      "toolUses_other": "도구 호출 {{count}}회",
+      "systemEvents": {
+        "stop-requested": "상위 작업에서 중지를 요청했습니다.",
+        "control-requested": "상위 작업에서 제어 요청을 보냈습니다.",
+        "transcript-truncated": "기록 저장 한도에 도달했습니다.",
+        "turn-ended": "서브에이전트 턴이 종료되었습니다.",
+        "command-refused": "PI가 하위 에이전트 명령을 거부했습니다.",
+        "generation-unreadable": "이 대화의 이전 부분을 읽을 수 없습니다."
+      },
       "activityKinds": {
         "started": "시작됨",
         "progress": "진행",
