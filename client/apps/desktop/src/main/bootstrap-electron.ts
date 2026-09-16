@@ -654,6 +654,7 @@ import { registerFileBrowserDeviceOp } from './file-browser/device-op.js';
 import { registerSearchIpc } from './file-browser/search/index.js';
 import { registerVoiceInputIpc } from './voice-input/index.js';
 import { installWindowHiddenBroadcast } from './windowHiddenBroadcast.js';
+import { forceSurfaceReembed, isWindowOnScreen } from './mainWindowSurfaceRecovery.js';
 import {
   isSecondaryAppWindow,
   openSessionInNewWindow,
@@ -2632,10 +2633,35 @@ if (process.platform === 'darwin') {
   });
 }
 
+/**
+ * 已经真正写进 Electron 的节流值。与上面的「期望值」分开记：窗口不在屏幕上时我们
+ * 不调用 Electron（见 applyMainWindowBackgroundThrottling 的说明），两者会暂时背离，
+ * 等窗口回到屏幕上（show / restore）再对齐。
+ * 初值 true 与 BrowserWindow 构造里的 `backgroundThrottling: true` 一致。
+ */
+let mainWindowBackgroundThrottlingApplied = true;
+/**
+ * 曾因窗口不可见而压下过一次节流切换 —— 说明走过了 Electron 41 那条会让合成器
+ * 失去同步的路径，还原时需要补一次 surface 重嵌入（见 mainWindowSurfaceRecovery.ts）。
+ */
+let mainWindowSurfaceRecoveryPending = false;
+
 function applyMainWindowBackgroundThrottling(): void {
   const win = mainWindowRef;
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+  // 期望值与已落地值一致就无事可做（窗口创建时的那次调用走这条）。
+  if (mainWindowBackgroundThrottlingApplied === mainWindowBackgroundThrottlingAllowed) return;
+  // 窗口不在屏幕上时绝不碰 Electron 的节流开关。Electron 41 在「隐藏 / 最小化期间」
+  // 执行 setBackgroundThrottling() 会让 RenderWidgetHostView 与 DelegatedFrameHost /
+  // FrameEvictor 失去同步，还原后合成器不再嵌入画面，约 5 分钟后帧被回收，窗口只剩
+  // 底色（浅色主题看着是白屏，深色主题看着是黑屏），且不会自愈 —— 根因与两条防线
+  // 见 mainWindowSurfaceRecovery.ts 的模块注释。这里只压住期望值，等 show / restore 再对齐。
+  if (!isWindowOnScreen(win)) {
+    mainWindowSurfaceRecoveryPending = true;
+    return;
+  }
   win.webContents.setBackgroundThrottling(mainWindowBackgroundThrottlingAllowed);
+  mainWindowBackgroundThrottlingApplied = mainWindowBackgroundThrottlingAllowed;
 }
 
 function setMainWindowBackgroundThrottlingForActiveTurn(hasRunningTurn: boolean): void {
@@ -2643,6 +2669,25 @@ function setMainWindowBackgroundThrottlingForActiveTurn(hasRunningTurn: boolean)
   if (mainWindowBackgroundThrottlingAllowed === nextAllowed) return;
   mainWindowBackgroundThrottlingAllowed = nextAllowed;
   applyMainWindowBackgroundThrottling();
+}
+
+/**
+ * 窗口回到屏幕上时对齐被压下的节流值；若期间压过切换，再补一次 surface 重嵌入把
+ * 画面救回来（等价于用户手动「最小化再打开」）。
+ *
+ * 只在 main 侧做，两个引擎共用 —— 与引擎无关，Claude / Codex 会话都受益。
+ */
+function installMainWindowSurfaceRecovery(win: BrowserWindow): void {
+  const reconcile = (): void => {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+    applyMainWindowBackgroundThrottling();
+    if (!mainWindowSurfaceRecoveryPending) return;
+    mainWindowSurfaceRecoveryPending = false;
+    forceSurfaceReembed(win);
+  };
+  // 逐个注册：BrowserWindow.on 是重载签名，传联合类型的事件名匹配不到任何一个重载。
+  win.on('show', reconcile);
+  win.on('restore', reconcile);
 }
 
 function focusMainWindow(): boolean {
@@ -3083,6 +3128,10 @@ const createWindow = () => {
   // 装饰动画闸门的兜底信号。主窗在 running turn 期间会关掉 backgroundThrottling,
   // 那之后 Renderer 的 visibilityState 就不再反映真实可见性,细节见模块头注释。
   installWindowHiddenBroadcast(mainWindow);
+
+  // 窗口重现时对齐被压下的节流值,并在必要时补一次 surface 重嵌入 ——
+  // 见 mainWindowSurfaceRecovery.ts 的模块注释(Windows 白屏/黑屏的根因与两条防线)。
+  installMainWindowSurfaceRecovery(mainWindow);
 
   // App badge: 用户把任意 Beatrice 窗口点回前台(Dock 点击 / taskbar / alt-tab / 点窗口)即视为
   // 「已查看」,直接清空整个 dock 红点。badge 是 app 级状态,不该依赖当前停在哪个
