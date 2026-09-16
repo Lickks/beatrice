@@ -5352,6 +5352,16 @@ export function ChatInput({
     [onRememberedEffortChange],
   );
 
+  // effort 解析用的目录。AWB 会话**必须**用双引擎那份(awbCatalogProviders)：下面的
+  // kinds 会带上 `targetAgentKind`(切引擎时的目标引擎)，而 `providers` 在 AWB 下被收窄成
+  // 当前引擎那一份(见上)。拿单引擎目录查目标引擎的模型必然查空 —— 显式来源分支
+  // fail closed 返回空档位，再经 resolveEffort 的 `efforts.length === 0 → 'low'`
+  // 兜底，用户看到的就是「切引擎后思考强度变低」。合成来源本身按引擎声明 agents
+  // (awbRemoteCatalog.buildAwbProviderView)，两个引擎各一条、id 同名，providersForAgent /
+  // resolveProviderModelEfforts 都按 agentKind 过滤，所以拼起来不会互相污染。
+  // 非 AWB 会话的 providers 本就是全引擎目录，原样传引用不改变行为。
+  const effortCatalogProviders = isAwbSession ? awbCatalogProviders : providers;
+
   // 解析某模型的 effort 档 / 默认档 —— **本地显式来源按 (provider, agent, model) 精确查目录**。
   // picker 用的 deriveModelsFromProviders 是跨来源 first-wins，并不适合运行时能力解析：Pi BYOM
   // 与内置来源复用 model id 时，二者可有不同的显式 effort 子集。没有来源上下文的旧入口才保留
@@ -5374,7 +5384,7 @@ export function ChatInput({
       if (providerId) {
         for (const kind of kinds) {
           const scoped = resolveProviderModelEfforts({
-            providers,
+            providers: effortCatalogProviders,
             providerId,
             modelId,
             agentKind: kind,
@@ -5385,13 +5395,15 @@ export function ChatInput({
         return { efforts: [], defaultEffort: null };
       }
       for (const kind of kinds) {
-        const found = deriveModelsFromProviders(providers, kind).find((x) => x.id === modelId);
+        const found = deriveModelsFromProviders(effortCatalogProviders, kind).find(
+          (x) => x.id === modelId,
+        );
         if (found) return { efforts: found.efforts, defaultEffort: found.defaultEffort ?? null };
       }
       const legacy = getModelById(modelId);
       return { efforts: legacy?.efforts ?? [], defaultEffort: legacy?.defaultEffort ?? null };
     },
-    [deviceLinkDeviceId, currentModelAgentKind, providers],
+    [deviceLinkDeviceId, currentModelAgentKind, effortCatalogProviders],
   );
 
   // 解析切到某 (供应商, 模型) 时应恢复的 fast —— 先读 (agent, model) 全局预设,再按目标来源
