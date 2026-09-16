@@ -120,7 +120,7 @@
 
 **表结构变更（需要 ALTER）**：
 
-- Control Plane v2 → v3：删掉从无写入方的 `nodes.maintenance`。脚本 `deploy/production/sql/alter-control-v2-to-v3.sql`
+- Control Plane v2 → v3：删掉从无写入方的 `nodes.maintenance`。脚本 `deploy/production/sql/alter-control-0.3.0-to-1.0.0.sql`
 - Node 0.3.0 → 1.0.0：新增 `schema_meta`；`turns` 的 `input_text` 改名 `note`，删 `output_text` / `error`；新增 `turn_group`。脚本 `alter-node-0.3.0-to-1.0.0.sql`，**逐个 Node 库执行**
 - 两份脚本都用 `information_schema` 判断后再执行，重复跑不报错；应用启动时也会自动做同样的升级，脚本用于 DBA 自行控制变更的现场。新环境不需要执行，`init-schema-*.sql` 已经是最新版
 

@@ -170,7 +170,7 @@ class SchemaMixin:
 
         建索引会锁住写入一小会儿（36 万行实测 4.8 秒），所以放在启动路径里一次性
         做掉，而不是等第一次查报表时才建。老库行数多的话这一下会比较久，DBA 想自己
-        控制时机就先跑 ``deploy/production/sql/alter-node-1.2.0-to-1.3.0.sql``，
+        控制时机就先跑 ``deploy/production/sql/alter-node-1.1.0-to-1.2.0.sql``，
         这里检测到已存在会直接跳过。
         """
         if "idx_turn_created" in self._indexes("turns"):

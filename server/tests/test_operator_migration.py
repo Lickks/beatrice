@@ -299,7 +299,7 @@ def test_production_sql_matches_python_migration_schema() -> None:
     assert "CREATE TABLE IF NOT EXISTS operator_migrations" in init_sql
     assert f"'control-plane', {SCHEMA_VERSION}," in init_sql
 
-    alter = sql_dir / "alter-control-v8-to-v9.sql"
+    alter = sql_dir / "alter-control-1.1.0-to-1.2.0.sql"
     assert alter.is_file(), "新增迁移作业表必须配一份 ALTER 脚本"
     alter_text = alter.read_text(encoding="utf-8")
     assert "operator_migrations" in alter_text

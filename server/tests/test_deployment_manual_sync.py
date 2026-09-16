@@ -54,6 +54,44 @@ def test_every_alter_script_is_listed_in_overview_manual() -> None:
     )
 
 
+def test_alter_scripts_are_named_by_release_interval() -> None:
+    """脚本名必须是 `alter-<角色>-<上一发行版>-to-<本发行版>.sql`。
+
+    早期脚本按 schema 版本号命名（`alter-control-v2-to-v3.sql`），看着像「一个 schema
+    版本一份脚本」，实际发行版和 schema 版本不是一对一——同一个发行版里改几次表结构，
+    就会攒出好几个只差一个 schema 版本的脚本，运维按发行版升级时不知道该跑哪几个。
+    统一成发行版区间后，一个区间一份脚本，跑法唯一。
+    """
+    pattern = re.compile(r"^alter-(control|node)-\d+\.\d+\.\d+-to-\d+\.\d+\.\d+\.sql$")
+    bad = [path.name for path in sorted(_SQL_DIR.glob("alter-*.sql")) if not pattern.match(path.name)]
+    assert not bad, (
+        f"这些脚本名不符合 `alter-<角色>-<上一发行版>-to-<本发行版>.sql`：{bad}。"
+        "不要把 schema 版本号写进脚本名。"
+    )
+
+
+def test_release_interval_covers_every_schema_step() -> None:
+    """每个角色的最新脚本终点必须正好等于代码的 schema 版本。
+
+    区间脚本吃掉中间版本之后，唯一还能对账的就是「终点」：终点落后于代码常量说明
+    有人改了表结构没配脚本，超前说明脚本写错了目标版本。
+    """
+    overview = _overview_text()
+    for role, stem, component, expected in (
+        ("Control Plane", "control", "control-plane", CP_SCHEMA_VERSION),
+        ("Execution Node", "node", "execution-node", NODE_SCHEMA_VERSION),
+    ):
+        assert f"目标版本 **v{expected}**" in overview, (
+            f"手册里 {role} 的目标版本与代码不一致，应为 v{expected}"
+        )
+        scripts = sorted(_SQL_DIR.glob(f"alter-{stem}-*.sql"))
+        assert scripts, f"sql 目录下应有 {role} 的脚本"
+        landed = max(_landed_schema_version(p, component) for p in scripts)
+        assert landed == expected, (
+            f"{role} 最新脚本落在 v{landed}，代码常量是 v{expected}：改了表结构就要配脚本"
+        )
+
+
 def _landed_schema_version(path: Path, component: str) -> int:
     """从 ALTER 末尾的 schema_meta INSERT 里读出它落在哪个版本。"""
     text = path.read_text(encoding="utf-8")
@@ -64,28 +102,6 @@ def _landed_schema_version(path: Path, component: str) -> int:
     )
     assert match, f"{path.name} 没有写 schema_meta 版本（component={component}）"
     return int(match.group(1))
-
-
-def test_manual_target_version_matches_code_schema_version() -> None:
-    """手册写的目标版本必须等于代码常量，两边漂移运维就会漏升级。"""
-    overview = _overview_text()
-    for role, expected in (("Control Plane", CP_SCHEMA_VERSION), ("Execution Node", NODE_SCHEMA_VERSION)):
-        assert f"目标版本 **v{expected}**" in overview, (
-            f"手册里 {role} 的目标版本与代码不一致，应为 v{expected}"
-        )
-
-    cp_alters = sorted(_SQL_DIR.glob("alter-control-*.sql"))
-    node_alters = sorted(_SQL_DIR.glob("alter-node-*.sql"))
-    assert cp_alters and node_alters, "CP / Node 的 ALTER 脚本都应在 sql 目录下"
-
-    cp_landed = max(_landed_schema_version(p, "control-plane") for p in cp_alters)
-    node_landed = max(_landed_schema_version(p, "execution-node") for p in node_alters)
-    assert cp_landed == CP_SCHEMA_VERSION, (
-        f"CP 最新 ALTER 落在 v{cp_landed}，代码常量是 v{CP_SCHEMA_VERSION}：改了表结构就要配 ALTER"
-    )
-    assert node_landed == NODE_SCHEMA_VERSION, (
-        f"Node 最新 ALTER 落在 v{node_landed}，代码常量是 v{NODE_SCHEMA_VERSION}：改了表结构就要配 ALTER"
-    )
 
 
 def test_init_schema_version_columns_reference_insert_not_literal() -> None:

@@ -1,11 +1,12 @@
--- Control Plane 表结构升级：v2 → v3。
+-- Control Plane 表结构升级：0.3.0 → 1.0.0。schema 版本 2 → 3。
 --
 -- 对哪个库执行
 --   beatrice_control（或现场给 CP 起的独立库名）。不要对 Node 库执行。
+--   Node 库另有 alter-node-0.3.0-to-1.0.0.sql，两份不能互换。
 --
 -- 何时执行
---   已有环境升级到本版应用镜像之前或之后都可以，执行一次即可。
---   新环境不用执行：init-schema-control.sql 已经是 v3。
+--   已有 0.3.0 环境升级到 1.0.0 应用镜像之前或之后都可以，执行一次即可。
+--   新环境不用执行：init-schema-control.sql 已经是本版。
 --
 -- 改了什么
 --   nodes.maintenance：建表时就有，但从来没有写入方，读出来第一件事就是丢掉。删列。

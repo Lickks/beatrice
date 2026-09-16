@@ -1,0 +1,177 @@
+-- Control Plane 表结构升级：1.1.0 → 1.2.0。schema 版本 5 → 9。
+--
+-- 对哪个库执行
+--   beatrice_control（或现场给 CP 起的独立库名）。**不要对 Node 库执行。**
+--   Node 库另有 alter-node-1.1.0-to-1.2.0.sql，两份不能互换。
+--
+-- 何时执行
+--   已有 1.1.0 环境（schema v5）升级到 1.2.0 应用镜像之前或之后都可以，执行一次即可。
+--   新环境不用执行：init-schema-control.sql 已经是本版。
+--   中间状态也能直接跑：v6 / v7 / v8 的库按自身状态补齐到 v9，不必先补跑历史脚本。
+--
+-- 改了什么
+--   本版把「模型」这条线整体重做，另外给用户跨节点迁移加了作业表。
+--
+--   一、模型属性按引擎分（v5 → v6）
+--     Claude 与 Codex 各有模型目录，但管理端的属性覆盖原来是一张不分引擎的全局字典：
+--     给 Claude 改上下文窗口会连带改掉 Codex，辅助模型标记两个引擎互相顶掉，分组里
+--     勾一个模型也对两个引擎同时放行。本版把引擎变成第二层键。
+--       model_overrides     新表。原 models 表上的属性列搬到这张表，主键
+--                           (engine, model_id)，两个引擎各存一份。
+--       models              退回纯登记表（属性列搬完后删掉，见下）。
+--       model_group_models  主键从 (group_id, model_id) 改成 (group_id, engine, model_id)。
+--     存量数据一律归 claude：旧字典无从判断每行属于哪个引擎，而历史覆盖都是 Claude 侧
+--     管理员手工加的。Codex 侧由管理员在管理端重新配。
+--
+--   二、档位不再由管理员手填（v6 → v7）
+--     网关模式的 /v1/models 根本不报能力，手填的档位多是照模型名猜的。本版删掉档位列，
+--     档位改成上游探测出来的真值（awb_common.engine.effort_probe）。探测结果不进表，
+--     作为 runtime.config 的一个键随控制面配置下发。
+--
+--   三、模型目录不再物化成登记表（v7 → v8）
+--     models 表原来同时扮演三个角色：上游供给的事实、管理端可勾选的清单、分组绑定的
+--     外键目标。它只增不删（删行会 CASCADE 掉管理员配好的分组），于是一次刷新刷不出来
+--     的模型永远挂在目录里，点进去必然失败。本版把目录降级成「对上游的一次读取 + 短期
+--     缓存」，登记表整个删掉；绑定退化成一份纯选择，不再指向任何表。
+--     行为变化：某次刷新成功后，同一认证模式同一引擎里「上次有、这次没有」的模型，会从
+--     该引擎的所有分组绑定里删掉（模型下架自动移出分组）。手工添加的模型（is_manual=1）
+--     不在任何目录里，天然豁免。
+--
+--   四、用户跨节点迁移作业表（v8 → v9）
+--     管理端「归属节点」原来是纯路由改派：只改 user_node_assignments 一行，账号在目标
+--     节点从零 provision，源节点数据一概不动。本版升级成真迁移（先搬数据再翻归属），
+--     迁移是个长过程，需要有地方记进度、兜住失败回滚，于是新增 operator_migrations。
+--
+-- 数据影响
+--   分组绑定、显示名、上下文窗口、辅助模型标记全部保留。会丢的只有「真正从上游下架」的
+--   模型的分组勾选，这是本版预期行为，模型重新上架后在分组里重勾即可。旧 models 表
+--   origin='manual' 的行不迁移，要保留某个手工模型在管理端重新「添加模型」。
+--   operator_migrations 是纯新增表，既有数据一律不动。
+--
+-- 说明
+--   下面用 information_schema 判断后再执行，重复跑不会报错。
+--   本脚本只改表结构，**不搬数据**：存量覆盖的搬迁由 CP 应用启动时自动完成（只补空缺、
+--   不覆盖已有值，重复执行安全），搬完再删 models 上的旧列。现场若要求 DBA 先改结构、
+--   稍后再换镜像，跑完本脚本即可，等应用起来自己搬；搬迁完成前管理端看到的覆盖会暂时
+--   是空的，属预期，启动后即恢复。
+--   执行前请备份。
+--
+-- 回滚
+--   本脚本没有反向脚本。已剪掉的分组绑定、已丢弃的档位值都无法还原。要退回旧版需要
+--   手工重建 models 表、恢复外键与主键列数，并把 model_overrides 还原成全局字典。
+--
+-- 校验
+--   SELECT version FROM schema_meta WHERE component = 'control-plane';   -- 应返回 9
+--   SHOW TABLES LIKE 'models';                                          -- 应为空
+--   SHOW TABLES LIKE 'operator_migrations';                              -- 应有这一张
+--   SHOW COLUMNS FROM model_overrides;                                   -- 应含 is_manual，不应有 efforts / default_effort
+--   SHOW KEYS FROM model_group_models WHERE Key_name = 'PRIMARY';         -- 应为三列 group_id / engine / model_id
+--   换镜像并启动应用后，确认存量覆盖已搬进新表（应大于 0）：
+--   SELECT engine, COUNT(*) FROM model_overrides GROUP BY engine;
+
+SET @db := DATABASE();
+
+-- --------------------------------------------- 一、模型属性按引擎分
+
+CREATE TABLE IF NOT EXISTS model_overrides (
+    engine VARCHAR(16) NOT NULL COMMENT 'claude / codex；同一模型 id 两个引擎各存一份',
+    model_id VARCHAR(190) NOT NULL COMMENT '模型 id',
+    display_name_override VARCHAR(128) NULL COMMENT '管理员覆盖的显示名；NULL=用探测上报的',
+    context_window INT NULL COMMENT '上下文窗口覆盖；NULL=用探测值或内置已知值',
+    is_oneshot TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=辅助模型；每个引擎最多一行为 1，由应用保证',
+    is_manual TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=管理员手工添加的模型；豁免目录刷新的自动剪枝',
+    updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
+    PRIMARY KEY (engine, model_id),
+    KEY idx_control_model_overrides_oneshot (engine, is_oneshot)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端模型属性覆盖，按引擎各存一份（档位不在此，走档位探测）';
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_group_models' AND COLUMN_NAME = 'engine') = 0,
+    'ALTER TABLE model_group_models ADD COLUMN engine VARCHAR(16) NOT NULL DEFAULT ''claude'' AFTER group_id',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 主键换成 (group_id, engine, model_id)。先判断当前主键列数，避免重复改。
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_group_models'
+       AND INDEX_NAME = 'PRIMARY' AND COLUMN_NAME = 'engine') = 0,
+    'ALTER TABLE model_group_models DROP PRIMARY KEY, ADD PRIMARY KEY (group_id, engine, model_id)',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- --------------------------------------------- 二、档位不再由管理员手填
+
+-- 这两列里存的多是编造值，直接丢弃，不做数据迁移。
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_overrides' AND COLUMN_NAME = 'efforts') > 0,
+    'ALTER TABLE model_overrides DROP COLUMN efforts',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_overrides' AND COLUMN_NAME = 'default_effort') > 0,
+    'ALTER TABLE model_overrides DROP COLUMN default_effort',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- --------------------------------------------- 三、模型目录不再物化成登记表
+
+-- 上面建表已带上 is_manual；这一步是给 v6 / v7 的库补列。
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_overrides' AND COLUMN_NAME = 'is_manual') = 0,
+    'ALTER TABLE model_overrides ADD COLUMN is_manual TINYINT(1) NOT NULL DEFAULT 0 '
+    'COMMENT ''1=管理员手工添加的模型；豁免目录刷新的自动剪枝'' AFTER is_oneshot',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 绑定表去掉指向 models 的外键（旧库才有；叫什么名字在旧库上可能不同，按 referenced table 查）。
+SET @fk := (
+    SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_group_models'
+      AND REFERENCED_TABLE_NAME = 'models' AND REFERENCED_COLUMN_NAME = 'id'
+    LIMIT 1
+);
+SET @stmt := IF(@fk IS NULL, 'DO 0', CONCAT('ALTER TABLE model_group_models DROP FOREIGN KEY `', @fk, '`'));
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+DROP TABLE IF EXISTS models;
+
+-- --------------------------------------------- 四、用户跨节点迁移作业表
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.TABLES
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'operator_migrations') = 0,
+    'CREATE TABLE operator_migrations ('
+    '  id VARCHAR(64) PRIMARY KEY COMMENT ''迁移作业 ID'','
+    '  user_id VARCHAR(64) NOT NULL COMMENT ''被迁移的用户 ID'','
+    '  source_node_id VARCHAR(64) NOT NULL COMMENT ''源执行节点 ID'','
+    '  target_node_id VARCHAR(64) NOT NULL COMMENT ''目标执行节点 ID'','
+    '  state VARCHAR(32) NOT NULL DEFAULT ''running'' COMMENT ''running / succeeded / failed'','
+    '  phase VARCHAR(32) NOT NULL DEFAULT ''preflight'' COMMENT ''当前阶段：preflight/freeze/export/fetch/provision/import/verify/flip/evict/done'','
+    '  flipped TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''归属是否已切到目标节点；决定失败时回滚方向'','
+    '  error_text TEXT NULL COMMENT ''失败原因'','
+    '  payload_bytes BIGINT NULL COMMENT ''归档字节数'','
+    '  sha256 VARCHAR(64) NULL COMMENT ''归档 SHA-256，传输完整性校验'','
+    '  created_at VARCHAR(40) NOT NULL COMMENT ''创建时间'','
+    '  updated_at VARCHAR(40) NOT NULL COMMENT ''最近进度更新时间'','
+    '  finished_at VARCHAR(40) NULL COMMENT ''结束时间；NULL 表示仍在跑'','
+    '  KEY idx_control_migrations_user (user_id),'
+    '  KEY idx_control_migrations_state (state)'
+    ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT ''用户跨节点迁移作业与进度''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+INSERT INTO schema_meta(component, version, updated_at)
+VALUES ('control-plane', 9, UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);
