@@ -466,6 +466,47 @@ describe('durable Subagent runs', () => {
     ]);
   });
 
+  /**
+   * Codex 的卡片更新此前不带工具名,而活动记录的去重键包含工具名 —— 于是子代理跑了几十步、
+   * 几分钟,时间线上仍只有一行「进展」。带上工具名后,换工具即新起一行。
+   */
+  it('grows a Codex activity timeline as the child switches tools', async () => {
+    const base = {
+      provider: 'codex',
+      taskId: 'codex-timeline',
+      status: 'running',
+    };
+    await persistSubagentTaskUpdate('session-1', observed(
+      { ...base, updatedAt: '1970-01-01T00:00:01.000Z' },
+      { kind: 'spawn' },
+    ), 'codex');
+    await persistSubagentTaskUpdate('session-1', observed(
+      { ...base, lastToolName: 'exec', updatedAt: '1970-01-01T00:00:02.000Z' },
+      { kind: 'progress' },
+    ), 'codex');
+    // 同一工具的另一帧(token 用量):不得另起一行,否则时间线会被用量帧刷屏。
+    await persistSubagentTaskUpdate('session-1', observed(
+      { ...base, lastToolName: 'exec', updatedAt: '1970-01-01T00:00:03.000Z' },
+      { kind: 'progress' },
+    ), 'codex');
+    await persistSubagentTaskUpdate('session-1', observed(
+      { ...base, lastToolName: 'dynamic:list_agents', updatedAt: '1970-01-01T00:00:04.000Z' },
+      { kind: 'progress' },
+    ), 'codex');
+    await persistSubagentTaskUpdate('session-1', observed(
+      { ...base, status: 'completed', lastToolName: 'collab:spawnAgent', updatedAt: '1970-01-01T00:00:05.000Z' },
+      { kind: 'terminal' },
+    ), 'codex');
+
+    const detail = await getSubagentRunDetail('session-1', 'codex', 'codex-timeline');
+    expect(detail?.activity.map((entry) => [entry.kind, entry.lastToolName])).toEqual([
+      ['started', undefined],
+      ['progress', 'exec'],
+      ['progress', 'dynamic:list_agents'],
+      ['completed', 'collab:spawnAgent'],
+    ]);
+  });
+
   it('keeps equal native aliases from different harnesses as separate Beatrice runs', async () => {
     const claude = await persistSubagentTaskUpdate('session-1', observed({
       provider: 'claude-code',

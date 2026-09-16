@@ -42,6 +42,14 @@ export interface SubagentLiveCardUpdate {
   agentPath?: string;
   /** Observed child-thread model, or its frozen spawn-time default. `null` clears a stale badge. */
   model?: string | null;
+  /**
+   * 最近一次被计数的工具名。
+   *
+   * 卡片更新一直只带状态与用量,而下游的活动记录按「kind + 状态 + 摘要 + 工具名」去重 ——
+   * 后两个字段对 Codex 恒为空,于是每一帧进展都是上一帧的复印件,只留第一帧:子代理跑了
+   * 几十步、几分钟,时间线上仍只有一行「进展」。带上工具名后,换工具即新起一行,时序才出来。
+   */
+  lastToolName?: string;
   /** 本卡全部子线程 token 快照之和;现代载荷按 spawn 增量,旧 total-only 载荷保留绝对值。 */
   totalTokens: number;
   /** 本卡全部子线程内的工具类 item 数;未知为 0。 */
@@ -130,6 +138,54 @@ const TOOL_ITEM_TYPES = new Set([
   'collabAgentToolCall',
   'sleep',
 ]);
+
+/**
+ * 一个工具 item 的可读名字,给「最近工具」用。认不出返回 undefined(不猜)。
+ *
+ * 命名**刻意对齐主对话 translator 的既有口径**(`mcp:<server>:<tool>` /
+ * `dynamic:<ns>:<tool>` / `collab:<tool>` / `exec` / `file_change` / `web_search`):
+ * 同一个工具在时间线和会话里必须叫同一个名字,否则两处对不上,排查时反而更费解。
+ *
+ * `imageView` / `imageGeneration` 在主对话里走的是 `image` 事件、没有 toolName,这里
+ * 给它们一个自述名字(否则它们会以「有工具计数但没名字」的形态混进时间线)。
+ */
+function toolNameForItem(item: { type?: unknown; id?: unknown } | undefined): string | undefined {
+  if (!item || typeof item.type !== 'string') return undefined;
+  const rec = item as Record<string, unknown>;
+  const str = (key: string): string => (typeof rec[key] === 'string' ? (rec[key] as string) : '');
+  switch (item.type) {
+    case 'mcpToolCall': {
+      const server = str('server');
+      const tool = str('tool');
+      if (!tool) return undefined;
+      return server ? `mcp:${server}:${tool}` : `mcp:${tool}`;
+    }
+    case 'dynamicToolCall': {
+      const tool = str('tool');
+      if (!tool) return undefined;
+      const ns = str('namespace');
+      return ns ? `dynamic:${ns}:${tool}` : `dynamic:${tool}`;
+    }
+    case 'collabAgentToolCall': {
+      const tool = str('tool');
+      return tool ? `collab:${tool}` : undefined;
+    }
+    case 'commandExecution':
+      return 'exec';
+    case 'fileChange':
+      return 'file_change';
+    case 'webSearch':
+      return 'web_search';
+    case 'imageView':
+      return 'image_view';
+    case 'imageGeneration':
+      return 'image_generation';
+    case 'sleep':
+      return 'sleep';
+    default:
+      return undefined;
+  }
+}
 
 /** 我们会消费的 method —— 只有这些值得在 spawn 登记前缓冲。 */
 const CONSUMED_METHODS = new Set([
@@ -255,6 +311,11 @@ interface TrackedCard {
   toolUses: number;
   /** 已计数的 item id:部分 item 只发 completed(如 imageView),据此防重复计数。 */
   countedItemIds: Set<string>;
+  /**
+   * 最近计数的工具名,挂在卡上而不是线程上:V1 一次 spawn 可扇出多个子线程,而
+   * 「最近工具」问的就是**最后到达**的那一个,不必按线程分桶再合并。
+   */
+  lastToolName?: string;
   /** 同一次 spawn 的全部子线程(V1 可能多 receiver);状态与 token 分量按线程存。 */
   threads: Map<string, ThreadState>;
   /**
@@ -376,6 +437,7 @@ export function createSubagentLiveCardTracker(opts: {
       status,
       ...(card.agentPath ? { agentPath: card.agentPath } : {}),
       ...(model !== undefined ? { model } : {}),
+      ...(card.lastToolName ? { lastToolName: card.lastToolName } : {}),
       totalTokens,
       toolUses: card.toolUses,
       durationMs: Math.max(0, now() - card.startedAt),
@@ -537,6 +599,8 @@ export function createSubagentLiveCardTracker(opts: {
         }
         card.countedItemIds.add(itemId);
         card.toolUses += 1;
+        const toolName = toolNameForItem(item);
+        if (toolName) card.lastToolName = toolName;
         return true;
       }
       case 'thread/tokenUsage/updated': {

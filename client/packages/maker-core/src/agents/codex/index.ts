@@ -5012,6 +5012,10 @@ export class CodexAgent extends BaseAgent {
           },
           ...(update.agentPath ? { title: update.agentPath } : {}),
           ...(update.model !== undefined ? { model: update.model } : {}),
+          // 活动记录按「kind + 状态 + 摘要 + 工具名」去重,后两个字段对 Codex 一直是空的,
+          // 于是每帧进展都被当成上一帧的复印件,时间线只剩一行。带上工具名 → 换工具即新起
+          // 一行,token 帧因工具名未变仍被合并,不会被刷屏。
+          ...(update.lastToolName ? { lastToolName: update.lastToolName } : {}),
           usage: {
             ...(update.totalTokens > 0 ? { totalTokens: update.totalTokens } : {}),
             ...(update.toolUses > 0 ? { toolUses: update.toolUses } : {}),

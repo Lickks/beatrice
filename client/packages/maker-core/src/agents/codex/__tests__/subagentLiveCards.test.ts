@@ -86,6 +86,8 @@ describe('createSubagentLiveCardTracker', () => {
       taskId: 'card-1',
       status: 'running',
       agentPath: '/root/scout',
+      // commandExecution 在主对话里叫 exec —— 时间线必须同名。
+      lastToolName: 'exec',
       totalTokens: 0,
       toolUses: 1,
       durationMs: 2_500,
@@ -529,6 +531,70 @@ describe('createSubagentLiveCardTracker', () => {
     expect(
       tracker.handleDescendantNotification('t-child', 'item/completed', toolItem('x-2', 'imageView'))?.toolUses,
     ).toBe(2);
+  });
+
+  /**
+   * 「最近工具」是活动时间线的唯一驱动:卡片更新带不上工具名,下游去重就把每一帧进展
+   * 都当成上一帧的复印件,子代理跑几十步、几分钟也只留一行。
+   */
+  describe('lastToolName', () => {
+    it('reports the tool name with the same label the conversation uses', () => {
+      const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+      tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child'));
+
+      const cases: Array<[Record<string, unknown>, string]> = [
+        [{ id: 'a', type: 'commandExecution' }, 'exec'],
+        [{ id: 'b', type: 'fileChange' }, 'file_change'],
+        [{ id: 'c', type: 'webSearch' }, 'web_search'],
+        [{ id: 'd', type: 'mcpToolCall', server: 'feishu', tool: 'read_messages' }, 'mcp:feishu:read_messages'],
+        [{ id: 'e', type: 'dynamicToolCall', tool: 'exec_command' }, 'dynamic:exec_command'],
+        [
+          { id: 'f', type: 'dynamicToolCall', namespace: 'collaboration', tool: 'send_message' },
+          'dynamic:collaboration:send_message',
+        ],
+        [{ id: 'g', type: 'collabAgentToolCall', tool: 'spawnAgent' }, 'collab:spawnAgent'],
+        [{ id: 'h', type: 'imageView' }, 'image_view'],
+        [{ id: 'i', type: 'sleep' }, 'sleep'],
+      ];
+      for (const [item, expected] of cases) {
+        const update = tracker.handleDescendantNotification('t-child', 'item/started', { item });
+        expect(update?.lastToolName, `item type ${String(item.type)}`).toBe(expected);
+      }
+    });
+
+    it('advances as the child switches tools and holds through token-only frames', () => {
+      const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+      tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child'));
+
+      expect(
+        tracker.handleDescendantNotification('t-child', 'item/started', {
+          item: { id: 'a', type: 'commandExecution' },
+        })?.lastToolName,
+      ).toBe('exec');
+      expect(
+        tracker.handleDescendantNotification('t-child', 'item/started', {
+          item: { id: 'b', type: 'dynamicToolCall', tool: 'list_agents' },
+        })?.lastToolName,
+      ).toBe('dynamic:list_agents');
+      // token 帧不改工具名 → 下游按工具名去重,这类帧仍被合并,不会刷屏。
+      expect(
+        tracker.handleDescendantNotification('t-child', 'thread/tokenUsage/updated', {
+          tokenUsage: { total: { totalTokens: 500 } },
+        })?.lastToolName,
+      ).toBe('dynamic:list_agents');
+    });
+
+    it('omits the name rather than guessing when the item carries none', () => {
+      const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+      tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child'));
+
+      const update = tracker.handleDescendantNotification('t-child', 'item/started', {
+        item: { id: 'a', type: 'mcpToolCall', server: 'feishu' },
+      });
+      // 计了数但没有可读名字:不要把 server 当工具名糊上去。
+      expect(update?.toolUses).toBe(1);
+      expect(update?.lastToolName).toBeUndefined();
+    });
   });
 
   it('does not count non-tool items as tool uses', () => {
