@@ -6314,7 +6314,6 @@
     },
     "agentTask": {
       "emptyTitle": "Subagent 任务",
-      "subagentStarted": "Subagent {{name}} 已启动",
       "showDetails": "展开 Subagent 详情",
       "hideDetails": "收起 Subagent 详情",
       "provider": {

@@ -88,24 +88,22 @@ describe('AgentTaskCard codex subagent live state', () => {
     expect(text).toContain('2m 50s');
   });
 
-  it('drops the "已启动" receipt once live state exists, and never leaks the raw agent path', () => {
-    const { container } = render(
+  it('never renders the launch receipt, with or without live state', () => {
+    // 回执是 harness 的内部元数据:Claude 那份原文明确要求不要外传,Codex 那份与标题 +
+    // 状态重复。展开区只放任务原文,所以两种情形都不该出现「已启动」句。
+    const live = render(
       <AgentTaskCard toolCall={spawnToolCall()} result="/root/scout" update={liveCodexUpdate} />,
     );
-    const text = container.textContent ?? '';
-
-    // 冗余文案:title 与运行状态已经表达了「已启动」,Claude 卡在运行中也没有这行。
-    expect(text).not.toContain('chat.agentTask.subagentStarted');
-    // 标题是短名(与 Codex 客户端同一套渲染),原始 agent path 一次都不该出现 ——
-    // 既不能当标题,也不能作为 summary 再出现一次。
-    expect(text).toContain('Scout');
-    expect(text).not.toContain('/root/scout');
+    expect(live.container.textContent ?? '').not.toContain('chat.agentTask.subagentStarted');
+    expect(live.container.textContent ?? '').not.toContain('/root/scout');
   });
 
-  it('keeps the localized receipt for history replay (no live update)', () => {
-    // 历史回放拿不到 live update(agent_task_update 不落库),回执是唯一可读摘要。
+  it('drops the receipt on history replay too, keeping the title as the only name', () => {
     const { container } = render(<AgentTaskCard toolCall={spawnToolCall()} result="/root/scout" />);
-    expect(container.textContent ?? '').toContain('chat.agentTask.subagentStarted');
+    const text = container.textContent ?? '';
+    expect(text).not.toContain('chat.agentTask.subagentStarted');
+    expect(text).not.toContain('/root/scout');
+    expect(text).toContain('Scout');
   });
 
   it('renders terminal codex subagent state instead of staying stuck on running', () => {

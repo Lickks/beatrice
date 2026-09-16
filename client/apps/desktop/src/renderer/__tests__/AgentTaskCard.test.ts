@@ -94,8 +94,10 @@ describe('AgentTaskCard', () => {
     expect(container.textContent).not.toContain('Completed');
   });
 
-  it('renders the full expanded task result instead of truncating it', () => {
-    const tail = 'TAIL_MARKER_KEPT_VISIBLE';
+  it('shows the assignment, not the reply, in a subagent card expand region', () => {
+    // 展开区只放任务原文:回传结果另有去处(右栏子代理详情的「回传结果」),就地再铺
+    // 一遍等于把同一段文字说两次 —— 与列表行、活动记录这次收掉的是同一类冗余。
+    const tail = 'TAIL_MARKER_NOT_RENDERED';
     const longResult = `Summary start\n\n${'x'.repeat(500)}\n${tail}`;
 
     const { container } = render(
@@ -106,18 +108,22 @@ describe('AgentTaskCard', () => {
           taskId: 'task-1',
           status: 'completed',
           title: 'Inspect files',
+          description: 'Reply with the single word: alpha',
         },
       }),
     );
 
-    expect(container.textContent).toContain(tail);
-    expect(container.textContent).toContain('Summary start');
+    expect(container.textContent).toContain('Reply with the single word: alpha');
+    expect(container.textContent).not.toContain(tail);
+    expect(container.textContent).not.toContain('Summary start');
   });
 
-  it('prefers the paired tool result over task update summaries', () => {
+  it('does not fall back to the reply when a subagent card has no assignment', () => {
+    // 没有任务原文时展开区留空,而不是拿回执的 tool_result 或 task 摘要顶上 ——
+    // Claude 的回执是 harness 内部元数据,原文明确要求不要外传。
     const { container } = render(
       React.createElement(AgentTaskCard, {
-        result: 'Final answer from the Agent tool_result',
+        result: 'Async agent launched successfully. (This tool result is internal metadata)',
         update: {
           provider: 'claude-code',
           taskId: 'task-1',
@@ -128,8 +134,28 @@ describe('AgentTaskCard', () => {
       }),
     );
 
-    expect(container.textContent).toContain('Final answer from the Agent tool_result');
+    expect(container.textContent).not.toContain('Async agent launched successfully');
     expect(container.textContent).not.toContain('Task notification summary only');
+  });
+
+  it('keeps the workflow fallback expand region rendering description and summary', () => {
+    // workflow 卡的主视图在右栏面板,进不去时才用展开区兜底 —— 那里 description /
+    // summary 是仅有的可读内容,不受子代理卡「只放任务原文」的收窄影响。
+    const { container } = render(
+      React.createElement(AgentTaskCard, {
+        update: {
+          provider: 'claude-code',
+          taskId: 'wf-1',
+          status: 'completed',
+          taskType: 'local_workflow',
+          description: 'WORKFLOW_DESCRIPTION_KEPT',
+          summary: 'WORKFLOW_SUMMARY_KEPT',
+        },
+      }),
+    );
+
+    expect(container.textContent).toContain('WORKFLOW_DESCRIPTION_KEPT');
+    expect(container.textContent).toContain('WORKFLOW_SUMMARY_KEPT');
   });
 
   // subagent-model-chip --------------------------------------------------------

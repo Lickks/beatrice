@@ -42,7 +42,6 @@ import {
   agentTaskProvider,
   backgroundBashResultIsLaunchReceipt,
   codexCardTitle,
-  codexSubagentDisplayName,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
 } from '@cindy/maker-shared/agent-task';
@@ -148,6 +147,47 @@ function readHistoryFileStatus(
         return null;
       });
     historyFileStatusCache.set(key, pending);
+  }
+  return pending;
+}
+
+/**
+ * Codex 子代理的**任务原文**(展开区正文)。
+ *
+ * Codex 的 Multi-Agent V2 协议面只有 agentPath / agentThreadId,任务说明不在里面 ——
+ * 行内卡片自己拿不到。它落在 Server 上的子线程 rollout 里,而右栏详情页已经有一条读它
+ * 的链路(子代理详情的 Codex 记录补读)。这里复用同一条:读不到就留空,不猜、不报错
+ * (本地非 AWB 的 codex 会话本来就取不到,退化成本来就没有)。
+ *
+ * 模块级共享 + 只永久缓存正结果:历史会话可能同屏多张卡,各读一遍会把 main 侧跨目录
+ * 扫描放大 N 倍;而取不到也可能是「任务刚起来、rollout 还没落盘」的窄窗口,永久缓存会把
+ * 这张卡钉死在空正文 —— 与 readHistoryFileStatus 同一取舍。
+ */
+const codexAssignmentCache = new Map<string, Promise<string | null>>();
+
+/** Test-only: 清掉模块级共享缓存,让每个用例从冷态开始。 */
+export function __resetCodexAssignmentCacheForTests(): void {
+  codexAssignmentCache.clear();
+}
+
+function readCodexAssignment(sessionId: string, taskId: string): Promise<string | null> {
+  const api = window.electronAPI?.localDb?.subagentRuns;
+  if (!api?.detail) return Promise.resolve(null);
+  const key = `${sessionId} ${taskId}`;
+  let pending = codexAssignmentCache.get(key);
+  if (!pending) {
+    pending = api
+      .detail({ sessionId, provider: 'codex', runIdOrAlias: taskId })
+      .then((response) => {
+        const value = response.supported ? response.run?.description ?? null : null;
+        if (!value) codexAssignmentCache.delete(key);
+        return value;
+      })
+      .catch(() => {
+        codexAssignmentCache.delete(key);
+        return null;
+      });
+    codexAssignmentCache.set(key, pending);
   }
   return pending;
 }
@@ -272,21 +312,37 @@ export function AgentTaskCard({
       // toolInput.command 里,其它工具没有这个键,不受影响)。
       readInputString(toolCall?.toolInput, ['prompt', 'description', 'task', 'command']),
   );
-  // codex spawn 启动卡:translator 的 tool_result_full 只放结构化数据(agentPath
-  // 原文),用户可见句子在这里按 locale 组装。判据与 mobile 卡模型共用
-  // maker-shared 的 subagentSpawnReceiptName,不在端上内联复制。
-  const spawnReceiptName = subagentSpawnReceiptName(toolCall?.toolName, toolCall?.toolInput, result);
-  // 回执名同样是 agent path;「Subagent X 已启动」那句里也得是短名。
-  const spawnReceiptDisplayName = provider === 'codex'
-    ? codexSubagentDisplayName(spawnReceiptName) ?? undefined
-    : spawnReceiptName;
-  // 判据与抑制规则同 maker-shared 的 buildAgentTaskCardModel:有 live update 时不显示
-  // 「已启动」句子(title + 状态已表达),否则 codex 卡会比 Claude 卡多一行冗余文案。
-  const summary = spawnReceiptDisplayName
-    ? (update
-        ? detailText(update.summary)
-        : t('chat.agentTask.subagentStarted', { name: spawnReceiptDisplayName }))
-    : detailText(result, update?.summary);
+  // 回传结果(配对 tool_result,否则 task 更新的摘要)。workflow / 后台命令卡照旧就地
+  // 展示;子代理卡不再展示 —— 见下面的 subagentAssignment。
+  const summary = detailText(result, update?.summary);
+
+  // 子代理卡的展开区正文 = **任务原文**(= description:Claude / PI / Codex V1 都在
+  // spawn 参数里),三个引擎同一形态。
+  //
+  // 启动回执与回传结果都不再进展开区:
+  //  - Claude 的 `Async agent launched successfully…` 是 harness 的内部元数据(原文明确
+  //    要求不要外传),Codex 的「Subagent X 已启动」则与标题 + 状态重复;
+  //  - 回传结果各有去处(右栏子代理详情的「回传结果」),就地再铺一遍就是把同一段文字
+  //    说两次 —— 与列表行、活动记录这次收掉的是同一类冗余。
+  //
+  // Codex V2 的协议面只有 agentPath / agentThreadId,任务说明落在 Server 上的子线程
+  // rollout 里,与右栏详情页同一数据源,按需异步取回(见 readCodexAssignment)。
+  const assignmentToolId = update?.taskId ?? toolCall?.toolUseId;
+  const [fetchedAssignment, setFetchedAssignment] = useState<string | null>(null);
+  const isSubagentCard = !isWorkflow && !isBash;
+  useEffect(() => {
+    if (!isSubagentCard || provider !== 'codex' || !sessionId || !assignmentToolId) return;
+    // 只有 codex 需要补读,而且只在卡片自己没拿到任务说明时。
+    if (description) return;
+    let disposed = false;
+    void readCodexAssignment(sessionId, assignmentToolId).then((value) => {
+      if (!disposed && value) setFetchedAssignment(value);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [assignmentToolId, description, isSubagentCard, provider, sessionId]);
+  const subagentAssignment = detailText(description, fetchedAssignment ?? undefined);
   const duration = formatDuration(update?.usage?.durationMs);
   const providerLabel = isWorkflow
     ? t('chat.agentTask.provider.workflow')
@@ -546,12 +602,21 @@ export function AgentTaskCard({
         </div>
 
         {/* 能进面板的 workflow 卡不渲染展开区(主视图是面板里的进度树);进不去的
-            (拿不到 taskId、内嵌宿主右栏不可达)保留展开区兜底展示 description/summary。 */}
+            (拿不到 taskId、内嵌宿主右栏不可达)保留展开区兜底展示 description/summary。
+            子代理卡只展示任务原文 —— 回执与回传结果都有别处承载,见 subagentAssignment。 */}
         {!canOpenInPanel && (
           <Collapse open={expanded}>
             <div className="mt-2 border-l-2 border-[var(--agent-actions-rail)] pl-3 text-13 leading-5 text-[var(--text-secondary)]">
-              {description && <p className="mb-1">{description}</p>}
-              {summary && <p className="mb-1 whitespace-pre-wrap">{summary}</p>}
+              {isSubagentCard ? (
+                subagentAssignment && (
+                  <p className="select-text whitespace-pre-wrap">{subagentAssignment}</p>
+                )
+              ) : (
+                <>
+                  {description && <p className="mb-1">{description}</p>}
+                  {summary && <p className="mb-1 whitespace-pre-wrap">{summary}</p>}
+                </>
+              )}
               {update?.lastToolName && (
                 <p className="text-12 leading-4 text-[var(--text-tertiary)]">
                   {t('chat.agentTask.lastTool', { tool: update.lastToolName })}

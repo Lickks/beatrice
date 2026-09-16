@@ -380,12 +380,6 @@ export interface AgentTaskCardModel {
   title: string | null;
   description?: string;
   summary?: string;
-  /**
-   * Codex `collab:spawn` 启动回执:translator 的 tool_result 只放 agentPath 原文
-   * (恰等于 input.name,见 subagentSpawnReceiptName 判据)。命中时 summary 不携带
-   * 裸路径,各端用本字段按自己的 locale 组装「Subagent 已启动」句子。
-   */
-  spawnedAgentName?: string;
   lastToolName?: string;
   outputFile?: string;
   totalTokens?: number;
@@ -553,20 +547,9 @@ export function buildAgentTaskCardModel(input: {
     update?.description ?? readInputString(toolInput, ['prompt', 'description', 'task']),
   );
   const spawnReceiptName = subagentSpawnReceiptName(toolName, toolInput, result);
-  // 有实时 update(子线程送来的 tokens / 工具调用数 / 终态)时不再暴露启动回执:
-  // title 与运行状态已经表达了同样的信息,再显示「Subagent X 已启动」会让 codex 卡
-  // 比 Claude 子代理卡多出一行冗余文案 —— 两者共用同一张卡,形态必须一致。历史回放
-  // 拿不到 live update,回执仍是唯一可读摘要,保留原样。
-  //
-  // 回执名同样是 agent path,那句「Subagent X 已启动」也得用短名,否则历史回放里
-  // 冒出来的是一条裸路径。
-  const spawnedAgentName = update
-    ? undefined
-    : provider === 'codex'
-      ? codexSubagentDisplayName(spawnReceiptName) ?? undefined
-      : spawnReceiptName;
-  // 启动回执命中时 summary 不携带裸路径(路径已在 spawnedAgentName / title 中),
-  // 否则手机端会把 agentPath 原样当摘要展示。
+  // 启动回执不作为正文:命中回执时 summary 只取 task 更新自己的摘要,绝不把回执原文
+  // (对 Codex 就是裸 agentPath)当内容展示。回执要表达的东西由 title 与状态承担 ——
+  // 与桌面 AgentTaskCard 展开区只渲染任务原文是同一条决定,各引擎形态由此对齐。
   const summary = spawnReceiptName ? detailText(update?.summary) : detailText(result, update?.summary);
   return {
     status,
@@ -574,7 +557,6 @@ export function buildAgentTaskCardModel(input: {
     title: title ?? null,
     ...(description ? { description } : {}),
     ...(summary ? { summary } : {}),
-    ...(spawnedAgentName ? { spawnedAgentName } : {}),
     ...(update?.lastToolName ? { lastToolName: update.lastToolName } : {}),
     ...(update?.outputFile ? { outputFile: update.outputFile } : {}),
     ...(typeof update?.usage?.totalTokens === 'number' ? { totalTokens: update.usage.totalTokens } : {}),

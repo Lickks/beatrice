@@ -493,39 +493,36 @@ describe('buildAgentTaskCardModel', () => {
     expect(model.provider).toBe('claude-code');
   });
 
-  it('surfaces the codex spawn receipt as structured spawnedAgentName, not raw summary', () => {
+  it('never puts the codex spawn receipt into the card text', () => {
     // translator 约定:collab:spawn 的 tool_result 只放 agentPath(= input.name)。
-    // 但那串是协议寻址名,人读的句子要用短名(与 title 同一归一化)。
+    // 那是协议寻址名,不是卡片正文;标题由 title 归一化承担,正文只留任务说明。
     const model = buildAgentTaskCardModel({
       toolName: 'collab:spawn',
       toolInput: { name: '/root/survey_startup', agentThreadId: 't-2' },
       result: '/root/survey_startup',
     });
-    expect(model.spawnedAgentName).toBe('Survey startup');
-    // 裸路径不进 summary,各端用 spawnedAgentName 按 locale 组装句子。
+    // 裸 agentPath 与「已启动」句都不再是卡片内容(该句已无字段承载)。
     expect(model.summary).toBeUndefined();
     expect(model.status).toBe('completed');
     expect(model.provider).toBe('codex');
   });
 
-  it('drops the spawn receipt once live subagent state exists (card parity with claude)', () => {
-    // 子线程送来 tokens / 工具数后,title + 运行状态已表达同样信息;再显示
-    // 「Subagent X 已启动」会让 codex 卡比 Claude 子代理卡多一行冗余文案。
+  it('keeps the task update summary when a spawn receipt is paired', () => {
+    // 回执命中只压制**回执原文**,task 更新自己的摘要照旧透出。
     const model = buildAgentTaskCardModel({
       toolName: 'collab:spawn',
-      toolInput: { name: '/root/survey_startup', agentThreadId: 't-2' },
+      toolInput: { name: '/root/survey_startup' },
       result: '/root/survey_startup',
       update: {
         provider: 'codex',
         taskId: 'spawn-1',
         status: 'running',
         title: '/root/survey_startup',
+        summary: 'two of three files scanned',
         usage: { totalTokens: 1200, toolUses: 3, durationMs: 4200 },
       },
     });
-    expect(model.spawnedAgentName).toBeUndefined();
-    // 裸 agentPath 同样不许漏进 summary。
-    expect(model.summary).toBeUndefined();
+    expect(model.summary).toBe('two of three files scanned');
     expect(model.status).toBe('running');
     expect(model.totalTokens).toBe(1200);
     expect(model.toolUses).toBe(3);
@@ -538,7 +535,7 @@ describe('buildAgentTaskCardModel', () => {
       toolInput: { name: '/root/survey_startup' },
       result: 'thread-2: done',
     });
-    expect(model.spawnedAgentName).toBeUndefined();
+    // 富卡(agentsStates 摘要)不是启动回执判据命中的形状,原样作为摘要透出。
     expect(model.summary).toBe('thread-2: done');
   });
 });

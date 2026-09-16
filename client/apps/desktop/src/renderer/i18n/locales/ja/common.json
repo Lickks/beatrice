@@ -6286,7 +6286,6 @@
     },
     "agentTask": {
       "emptyTitle": "サブエージェントタスク",
-      "subagentStarted": "サブエージェント {{name}} を起動しました",
       "showDetails": "サブエージェント詳細を表示",
       "hideDetails": "サブエージェント詳細を隠す",
       "provider": {

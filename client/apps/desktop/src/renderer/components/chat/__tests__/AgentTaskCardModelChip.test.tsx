@@ -102,17 +102,17 @@ describe('AgentTaskCard subagent model chip (codex collab)', () => {
     expect(chipText(container)).toBeNull();
   });
 
-  it('localizes the spawn receipt instead of echoing the raw agent path', () => {
-    // translator 的 fullText 是纯数据(=input.name);卡片按 locale 组装句子,且名字
-    // 走短名归一化(与 Codex 客户端同一套渲染),不留裸路径。
+  it('never echoes the raw agent path, and no longer renders a launch receipt', () => {
+    // translator 的 fullText 是纯数据(=input.name):那是协议寻址名,不是卡片正文。
+    // 回执句也不再渲染,名字由标题承载(短名归一化,与 Codex 客户端同一套)。
     const { container } = render(
       <AgentTaskCard
         toolCall={collabToolCall({ name: '/root/survey_startup' })}
         result="/root/survey_startup"
       />,
     );
-    expect(container.textContent).toContain('chat.agentTask.subagentStarted');
     expect(container.textContent).toContain('Survey startup');
+    expect(container.textContent).not.toContain('chat.agentTask.subagentStarted');
     expect(container.textContent).not.toContain('/root/survey_startup');
   });
 

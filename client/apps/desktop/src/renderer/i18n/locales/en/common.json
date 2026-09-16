@@ -6316,7 +6316,6 @@
     },
     "agentTask": {
       "emptyTitle": "Subagent task",
-      "subagentStarted": "Subagent {{name}} started",
       "showDetails": "Show subagent details",
       "hideDetails": "Hide subagent details",
       "provider": {
