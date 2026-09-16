@@ -152,10 +152,35 @@ export function SubagentErrorNotice({ rawError }: { rawError: string }) {
   );
 }
 
+/**
+ * Activity kinds whose `summary` only restates something the detail view already
+ * has in full, so the timeline drops the body and keeps the lifecycle row.
+ *
+ * `started` / `resumed` carry the parent's assignment, which is the 任务内容 block
+ * at the top of the detail; the terminal kinds carry the outcome, which is the
+ * 回传结果 block (and, for a failure, the classified error notice). Rendering
+ * them again under the timeline said the same paragraph twice — and Codex never
+ * put text on those rows at all, so dropping it also brings the three harnesses
+ * onto one shape.
+ *
+ * `progress` is deliberately absent: its summary is the one thing the timeline
+ * owns — a step note with no other home. So are `message` / `question` /
+ * `decision` / `steered`, which a harness may start emitting and where dropping
+ * the text would hide real content rather than a restatement.
+ */
+const SUMMARY_LESS_ACTIVITY_KINDS: ReadonlySet<SubagentActivityEntry['kind']> = new Set([
+  'started',
+  'resumed',
+  'completed',
+  'failed',
+  'stopped',
+]);
+
 export function ActivityRow({ entry }: { entry: SubagentActivityEntry }) {
   const { t } = useTranslation();
   const label = t(`rightSidebar.subagents.activityKinds.${entry.kind}`);
   const time = formatClockTime(entry.occurredAt);
+  const body = SUMMARY_LESS_ACTIVITY_KINDS.has(entry.kind) ? undefined : entry.summary;
   return (
     <div className="relative flex gap-2 pb-3 pl-1 last:pb-0">
       <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[var(--border-default)]" />
@@ -164,9 +189,9 @@ export function ActivityRow({ entry }: { entry: SubagentActivityEntry }) {
           <span className="text-12 font-medium text-[var(--text-secondary)]">{label}</span>
           {time ? <span className="shrink-0 text-10 text-[var(--text-tertiary)]">{time}</span> : null}
         </div>
-        {entry.summary ? (
+        {body ? (
           <p className="mt-0.5 whitespace-pre-wrap text-12 leading-4 text-[var(--text-tertiary)]">
-            {entry.summary}
+            {body}
           </p>
         ) : null}
         {entry.lastToolName ? (

@@ -5,6 +5,12 @@
  * container (DESIGN.md §5) that fills on hover; status is icon-only per the
  * product ruling, so the row's three text lines are title / summary / meta and
  * the corner carries the last-update time.
+ *
+ * The summary line is conditional. For Claude and PI it holds the run's final
+ * reply — the same text the detail view shows in its 回传结果 section — so a run
+ * that finished successfully drops it and the row reads title / meta. A failed
+ * or stopped run keeps it, because there the summary is the reason, which is
+ * worth having without opening the detail.
  */
 
 import { useMemo } from 'react';
@@ -42,7 +48,12 @@ function RunRow({ run, onOpen }: { run: SubagentRun; onOpen: (run: SubagentRun) 
             </span>
           ) : null}
         </span>
-        {run.summary ? (
+        {/* 成功收口的运行不铺摘要:Claude / PI 把子代理的**最终回复**写进 summary,
+            而回复在详情页的「回传结果」已经有一整块 —— 列表再放一遍就是把同一段文字
+            说两次。Codex 的终态摘要本就为空,这一步顺带把三个引擎拉齐。
+            失败 / 停止保留:那里的 summary 是原因不是回复,列表上就能看见比点进详情
+            再找一遍有用。 */}
+        {run.summary && run.status !== 'completed' ? (
           <span className="mt-0.5 line-clamp-2 text-12 leading-4 text-[var(--text-secondary)]">
             {run.summary}
           </span>
