@@ -106,6 +106,37 @@ describe('buildClaudeEnv', () => {
     });
   });
 
+  it('passes sessionAwbBacked to subagentModelForRoute so hosts can judge by the Server catalog', async () => {
+    // Server 托管会话(AWB / ssh://)的模型来自 Server 目录,本机目录里没有对应来源 ——
+    // host 拿不到这个标志就只能按本机目录判,把 Server 供不出来的模型放行注入。
+    const subagentModelForRoute = vi.fn(() => undefined);
+
+    await buildClaudeEnv(
+      createAuthAdapter(),
+      { subagentModelForRoute },
+      { credentialMode: 'gateway-key', sessionProviderId: 'xd', sessionAwbBacked: true },
+    );
+
+    expect(subagentModelForRoute).toHaveBeenCalledWith('xd', 'gateway-key', true);
+  });
+
+  it('keeps sessionAwbBacked false for local sessions', async () => {
+    const calls: unknown[][] = [];
+    const subagentModelForRoute = vi.fn((...args: unknown[]) => {
+      calls.push(args);
+      return undefined;
+    });
+
+    await buildClaudeEnv(
+      createAuthAdapter(),
+      { subagentModelForRoute },
+      { credentialMode: 'gateway-key', sessionProviderId: 'xd' },
+    );
+
+    // 本地会话第三个实参是 undefined —— host 的 `awbBacked || …` 判断因此不成立。
+    expect(calls[0]?.[2]).toBeUndefined();
+  });
+
   it('does not forward a controller-local CLAUDE_CONFIG_DIR to a remote host', async () => {
     const env = await buildClaudeEnv(
       createAuthAdapter({

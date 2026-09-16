@@ -85,11 +85,17 @@ export interface AgentRuntimeConfig {
    * `credentialMode` 是本次 spawn 已解析的凭证形态:providerId 为 null(隐式默认)
    * 时 host 据它映射实际落点(gateway-key = XD 网关 / oauth-bearer = Anthropic 直连),
    * 不再静态猜测(PR #744 review 第二十轮)。
+   * `awbBacked` 表示本会话跑在 Beatrice Server 上(AWB 或 ssh:// 项目):这类会话的
+   * 模型来自 Server 目录,不是本机供应商目录 —— host 必须按前者判定覆写可用性,
+   * 只比本机目录会把 Server 供不出来的模型放行注入(desktop 侧
+   * resolveAwbSubagentModelOverride)。SSH 项目与 AWB 同为 Server 托管,不能只判
+   * providerId === 'awb-server' —— SSH 会话存的是本机来源 id。
    * 返回 undefined = 不注入覆写,回退 CLI 原生 subagent 选择。缺席时退回 subagentModel。
    */
   subagentModelForRoute?: (
     providerId: string | null,
     credentialMode?: string,
+    awbBacked?: boolean,
   ) => string | undefined;
 
   /**

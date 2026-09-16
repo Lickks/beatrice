@@ -45,6 +45,12 @@ interface ClaudeEnvBuildOptions {
    */
   sessionProviderId?: string | null;
   /**
+   * 本会话是否跑在 Beatrice Server 上(AWB 或 ssh:// 项目)。透传给
+   * runtimeConfig.subagentModelForRoute —— Server 托管会话的模型来自 Server 目录,
+   * 覆写可用性必须按那份目录判,不能只比本机供应商目录。
+   */
+  sessionAwbBacked?: boolean;
+  /**
    * 调用方已解析好的 `CLAUDE_CODE_SUBAGENT_MODEL` 决定(见 subagent-model-default.ts)。
    *   - 字符串 → 设该值;
    *   - `null`  → 明确**不要设**(让用户手写 agent 的 frontmatter `model:` 生效);
@@ -340,6 +346,7 @@ export async function buildClaudeEnv(
           ? runtimeConfig.subagentModelForRoute(
               options.sessionProviderId ?? null,
               options.credentialMode,
+              options.sessionAwbBacked,
             )
           : runtimeConfig.subagentModel
         )?.trim() || undefined),

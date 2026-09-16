@@ -12,6 +12,10 @@ import path from 'node:path';
 import { isModelDisabled, isProviderDisabled } from '@cindy/model-providers';
 
 import { effectiveXdGatewayBaseUrl } from '../model-access/effectiveEndpoint.js';
+import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
+import { bareModelId } from '../awb/reconcileSessionModel.js';
+import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
+import { desktopMakerLogger } from './logger-adapter.js';
 import { getActiveCatalog } from './active-catalog.js';
 import { readModelDisableOverrides } from './model-disable-store.js';
 import { claudeBehaviorFlagsForSpawn } from './claude-behavior-flags.js';
@@ -218,8 +222,8 @@ export function buildDesktopClaudeRuntimeConfig(endpointFn: () => string): Agent
   // 跑在**父会话来源**上 —— 判定必须按该来源的那份拷贝:父会话钉 XD、XD 拷贝被停用
   // 时,Anthropic 家有启用拷贝也不能豁免。env-builder 每次 spawn 传入会话来源。
   // 同步热路径,只用同步源(active catalog + override store)。
-  config.subagentModelForRoute = (providerId, credentialMode) =>
-    resolveSubagentModelForRoute(providerId, credentialMode);
+  config.subagentModelForRoute = (providerId, credentialMode, awbBacked) =>
+    resolveSubagentModelForRoute(providerId, credentialMode, awbBacked);
   return config;
 }
 
@@ -228,13 +232,25 @@ export function buildDesktopClaudeRuntimeConfig(endpointFn: () => string): Agent
  * 实际落点(gateway-key = xd / oauth-bearer = Anthropic 直连;静态猜 xd 会在 XD 未
  * 连接、走 Anthropic 订阅时判错,PR #744 review 第二十轮);undefined = 完全无路由
  * 上下文(退回「全部拷贝停用才丢弃」的保守判)。
+ *
+ * awbBacked=true 表示会话跑在 Beatrice Server 上(AWB 或 ssh:// 项目)—— 这类会话的
+ * 模型可用性由 Server 目录决定,不能拿本机供应商目录判。
  */
 function resolveSubagentModelForRoute(
   providerId: string | null | undefined,
   credentialMode?: string,
+  awbBacked?: boolean,
 ): string | undefined {
   const saved = readSubagentModelSettings().claudeCode ?? undefined;
   if (!saved) return undefined;
+  // AWB / ssh:// 项目:会话模型来自 Server 合成目录,本机目录里**没有** `awb-server`
+  // 这份来源 —— 走下去会落到下方「目录不认识 → 不新增拒绝面」那行原样放行,把一个
+  // Server 目录未必供得出来的模型注入子代理 env。订阅模式下它合法,一旦平台切到网关
+  // 模式就是必然的模型不存在(子代理调用直接报错)。改按 Server 目录快照判定。
+  // 判据用 awbBacked 而非只比 providerId:SSH 项目存的是本机来源 id,同样跑在 Server 上。
+  if (awbBacked || providerId?.trim() === AWB_PROVIDER_ID) {
+    return resolveAwbSubagentModelOverride(saved);
+  }
   const overrides = readModelDisableOverrides();
   const offering = getActiveCatalog().providers.filter((p) =>
     (p.models['claude-code'] ?? []).some((m) => m.id === saved),
@@ -260,6 +276,29 @@ function resolveSubagentModelForRoute(
   }
   const allDisabled = offering.every((p) => copyDisabled(p.id));
   return allDisabled ? undefined : saved;
+}
+
+/**
+ * AWB / ssh:// 项目的子代理覆写是否可注入 —— 按 **Server 目录**判定,不是本机目录。
+ *
+ * Server 会话的模型可用性只有一个事实源:目录快照(见 `awb/modelCatalogSnapshot`,由
+ * `awb/ipc.ts` 收到 `model_list` / `agent_capabilities` 回包时写入,与 ADR-0015 的降级
+ * 同一份来源)。模型不在里面就不注入覆写,子代理回到「继承父会话模型」——与那份文档给
+ * 子代理定的降级口径一致;硬塞一个网关供不出来的模型会让每次 Agent 调用都失败。
+ *
+ * 目录未知 / 为空一律**保持注入**:一次拉取失败不该误清用户配置(ADR-0015 的安全边界)。
+ * `[1m]` 后缀按裸 id 比对 —— cc-mgr 那条路会给 1M 模型加后缀,目录 id 是裸的。
+ */
+function resolveAwbSubagentModelOverride(saved: string): string | undefined {
+  const catalogIds = getAwbModelIdsSnapshot('claude-code');
+  if (!catalogIds || catalogIds.length === 0) return saved;
+  const bare = bareModelId(saved);
+  if (catalogIds.some((id) => id === saved || id === bare)) return saved;
+  desktopMakerLogger.warn('awb subagent model override dropped (left server catalog)', {
+    model: saved,
+    catalogSize: catalogIds.length,
+  });
+  return undefined;
 }
 
 /**
