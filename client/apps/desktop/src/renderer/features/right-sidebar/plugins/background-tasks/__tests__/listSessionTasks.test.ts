@@ -700,6 +700,22 @@ describe('后台命令的启动回执不收口状态', () => {
 // ---------------------------------------------------------------------------
 
 describe('Codex 子代理标题归一化', () => {
+  it('有代号时优先用代号,而不是 agent path 的改写', () => {
+    const update = makeUpdate({
+      taskId: 'spawn-1',
+      parentToolUseId: 'spawn-1',
+      provider: 'codex',
+      title: '/root/count_top_files',
+      agentName: 'Averroes',
+    });
+    const { running } = listSessionTasks({
+      messages: [toolUse('c1', 'spawn-1', 'collab:spawn', { name: '/root/count_top_files' })],
+      taskUpdates: new Map([['spawn-1', update]]),
+      isSessionStreaming: true,
+    });
+    expect(running[0]?.title).toBe('Averroes');
+  });
+
   it('agent path 标题渲染成短名,而不是 /root/... 原文', () => {
     const update = makeUpdate({
       taskId: 'spawn-1',

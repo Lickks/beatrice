@@ -511,3 +511,63 @@ describe('活动熄灭触发的 stale running 对账', () => {
     }
   });
 });
+
+describe('store 层 agentName keep-last', () => {
+  // 代号是异步 thread/read 补来的(见 maker-core codex 的 fetchDescendantAgentName),
+  // 所以「带代号的一帧」后面必然跟着一堆不带它的进展帧 —— 那些帧不得把它抹掉。
+  // 判据必须与 maker-shared 的 mergeAgentTaskUpdate 一致:两处漂移会让内联卡与
+  // 右侧栏对同一个子代理显示不同的名字。
+  it('进展帧不带代号时保留已有值;显式 null 才清空', () => {
+    const sid = `nick-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      makerChatStore.__applyStreamEventForTest(sid, {
+        sessionId: sid,
+        type: 'agent_task_update',
+        source: 'codex',
+        data: {
+          provider: 'codex',
+          taskId: 'spawn-nick',
+          parentToolUseId: 'spawn-nick',
+          status: 'running',
+          title: '/root/count_top_files',
+          agentName: 'Averroes',
+        },
+      } as CCAgentStreamEvent);
+      // 后续进展帧不带 agentName(它是可选的增量字段)。
+      makerChatStore.__applyStreamEventForTest(sid, {
+        sessionId: sid,
+        type: 'agent_task_update',
+        source: 'codex',
+        data: {
+          provider: 'codex',
+          taskId: 'spawn-nick',
+          parentToolUseId: 'spawn-nick',
+          status: 'running',
+          usage: { totalTokens: 900, toolUses: 3, durationMs: 4000 },
+        },
+      } as CCAgentStreamEvent);
+
+      const task = makerChatStore.getSnapshot(sid).taskUpdates?.get('spawn-nick');
+      expect(task?.agentName).toBe('Averroes');
+      // title 仍是 agentPath(身份),两者不合并。
+      expect(task?.title).toBe('/root/count_top_files');
+
+      // 显式 null 是清空指令。
+      makerChatStore.__applyStreamEventForTest(sid, {
+        sessionId: sid,
+        type: 'agent_task_update',
+        source: 'codex',
+        data: {
+          provider: 'codex',
+          taskId: 'spawn-nick',
+          parentToolUseId: 'spawn-nick',
+          status: 'running',
+          agentName: null,
+        },
+      } as CCAgentStreamEvent);
+      expect(makerChatStore.getSnapshot(sid).taskUpdates?.get('spawn-nick')?.agentName).toBeNull();
+    } finally {
+      makerChatStore.purgeSession(sid);
+    }
+  });
+});

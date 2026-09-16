@@ -433,6 +433,11 @@ export const subagentRuns = sqliteTable(
       .notNull()
       .default('running'),
     title: text('title'),
+    /**
+     * harness 给的显示名(目前只有 Codex 的 `agentNickname`)。`title` 是 agent path,
+     * 当身份用,不能拿它当显示名;两者分开存,展示端优先这一个。
+     */
+    agentName: text('agent_name'),
     description: text('description'),
     summary: text('summary'),
     /** Complete bounded terminal return; kept separate from the short summary. */

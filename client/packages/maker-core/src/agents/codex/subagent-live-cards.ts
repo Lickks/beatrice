@@ -40,6 +40,14 @@ export interface SubagentLiveCardUpdate {
   taskId: string;
   status: SubagentLiveCardStatus;
   agentPath?: string;
+  /**
+   * codex 给子代理分配的代号(`agentNickname`),异步经 `thread/read` 补来。
+   *
+   * 它比 agentPath 更适合当展示名 —— 但那由消费端决定(见 maker-shared 的
+   * `codexCardTitle`),这里只负责把值带出来。`null` 明确表示清空(极端:线程被
+   * 重新分配),`undefined` 表示这一帧没有该信息、下游沿用旧值。
+   */
+  agentName?: string | null;
   /** Observed child-thread model, or its frozen spawn-time default. `null` clears a stale badge. */
   model?: string | null;
   /**
@@ -122,6 +130,16 @@ export interface SubagentLiveCardTracker {
    * 这里只当「卡里有哪些线程」的登记表,不再养第二份状态。
    */
   childThreadIdsForTaskId(taskId: string): string[];
+  /**
+   * 记下某条子线程的 codex 代号(`agentNickname`)。
+   *
+   * 昵称不在实时通知流上(item 只给 agentPath),只能由调用方异步 `thread/read` 取回;
+   * 到达时卡片多半已经在跑,所以要返回一份快照让调用方补发一帧 `agent_task_update`,
+   * 否则标题要等下一次进展帧才更新(子代理久不产出就永远不更新)。
+   *
+   * 返回 null = 该线程尚未归属任何卡(登记前就到了)、代号为空,或与已有值相同(无需重发)。
+   */
+  noteAgentName(childThreadId: string, agentName: string | null | undefined): SubagentLiveCardUpdate | null;
   /** 诊断/测试用:当前跟踪的子代理卡数。 */
   readonly size: number;
 }
@@ -241,6 +259,12 @@ interface ThreadState {
   model?: string;
   /** Keep lower-confidence late spawn metadata from replacing a runtime observation. */
   modelSource?: ThreadModelSource;
+  /**
+   * codex 分配给这条子线程的代号(`agentNickname`,形如 `Averroes`)。由 `thread/read`
+   * 异步补来 —— `subAgentActivity` item 只给 agentPath,昵称不在那条通道上,所以它
+   * 必然晚于建卡那一刻到达。
+   */
+  agentName?: string;
   /** A failed nested spawn remains terminal despite late lifecycle events. */
   spawnFailed: boolean;
 }
@@ -432,11 +456,27 @@ export function createSubagentLiveCardTracker(opts: {
         : null;
   };
 
+  /**
+   * 卡的展示代号。一次 spawn 可扇出多条子线程(V1 多 receiver),各有自己的昵称;
+   * 卡片只有一行标题,取**第一条已上报**的代号 —— 与 `lastToolName` 取「最后到达」
+   * 不同,这里要的是稳定值:哪条线程先回昵称不改变用户看到的名字,免得标题在几条
+   * 线程先后取回昵称时来回跳。
+   *
+   * 一条都没有 → `undefined`(下游回退到 agentPath 的展示形)。
+   */
+  const aggregateAgentName = (card: TrackedCard): string | undefined => {
+    for (const thread of card.threads.values()) {
+      if (thread.agentName) return thread.agentName;
+    }
+    return undefined;
+  };
+
   const snapshot = (card: TrackedCard): SubagentLiveCardUpdate => {
     let totalTokens = 0;
     for (const thread of card.threads.values()) totalTokens += thread.totalTokens;
     const status = aggregateStatus(card);
     const model = aggregateModel(card);
+    const agentName = aggregateAgentName(card);
     // 这里**不能**因为收口就清 countedItemIds:app-server 允许 turn/completed 先发、后台
     // 收尾的 item/completed 随后才到(codex/index.ts 的终态墓碑注释写明了这个顺序)。清掉
     // 之后那条迟到的 completed 会被当成一个新工具再加一次,卡片最终工具数虚高(review)。
@@ -445,6 +485,7 @@ export function createSubagentLiveCardTracker(opts: {
       taskId: card.taskId,
       status,
       ...(card.agentPath ? { agentPath: card.agentPath } : {}),
+      ...(agentName !== undefined ? { agentName } : {}),
       ...(model !== undefined ? { model } : {}),
       ...(card.lastToolName ? { lastToolName: card.lastToolName } : {}),
       totalTokens,
@@ -1019,6 +1060,23 @@ export function createSubagentLiveCardTracker(opts: {
     childThreadIdsForTaskId(taskId: string): string[] {
       const card = cards.get(taskId);
       return card ? [...card.threads.keys()] : [];
+    },
+
+    noteAgentName(childThreadId: string, agentName: string | null | undefined): SubagentLiveCardUpdate | null {
+      const name = typeof agentName === 'string' ? agentName.trim() : '';
+      if (!name) return null;
+      const taskId = taskIdByThread.get(childThreadId);
+      if (!taskId) return null;
+      const card = cards.get(taskId);
+      const thread = card?.threads.get(childThreadId);
+      if (!card || !thread) return null;
+      // 同一线程重复上报同一代号(重放 / 重复读)不重发帧;聚合取值也可能没变
+      // (卡上已有别的线程的代号),那种情况同样没有新信息可发给下游。
+      if (thread.agentName === name) return null;
+      const before = aggregateAgentName(card);
+      thread.agentName = name;
+      if (aggregateAgentName(card) === before) return null;
+      return snapshot(card);
     },
 
     clear(): void {

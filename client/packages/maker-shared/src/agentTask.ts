@@ -143,6 +143,14 @@ export interface AgentTaskUpdate {
   parentToolUseId?: string;
   status: AgentTaskStatus;
   title?: string;
+  /**
+   * 子代理的**显示名** —— 目前只有 Codex 提供,即它分配的代号(`agentNickname`,
+   * 形如 `Averroes`)。`title` 继续装 codex 的 agent path(那是身份,发消息按它寻址),
+   * 两者不能合并:合并会让详情页的收件人反查失效。
+   *
+   * 缺省(取不到 / 其它引擎)→ 展示端回退到 `title` 的路径展示形。
+   */
+  agentName?: string | null;
   description?: string;
   summary?: string;
   outputFile?: string;
@@ -259,6 +267,11 @@ export function normalizeAgentTaskUpdate(
     ...(parentToolUseId ? { parentToolUseId } : {}),
     status,
     ...(typeof raw.title === 'string' && raw.title ? { title: raw.title } : {}),
+    ...(raw.agentName === null
+      ? { agentName: null }
+      : typeof raw.agentName === 'string' && raw.agentName
+        ? { agentName: raw.agentName }
+        : {}),
     ...(typeof raw.description === 'string' && raw.description ? { description: raw.description } : {}),
     ...(typeof raw.summary === 'string' && raw.summary ? { summary: raw.summary } : {}),
     ...(typeof raw.outputFile === 'string' && raw.outputFile ? { outputFile: raw.outputFile } : {}),
@@ -289,6 +302,9 @@ export function mergeAgentTaskUpdate(prev: AgentTaskUpdate | undefined, next: Ag
     ...next,
     usage: next.usage ?? prev.usage,
     title: next.title ?? prev.title,
+    // 同 model 的 keep-last 语义:代号是异步补来的,中间那些不带它的进展帧不得把它抹掉;
+    // 显式 null 才是清空指令。
+    agentName: next.agentName === null ? null : next.agentName ?? prev.agentName,
     description: next.description ?? prev.description,
     summary: next.summary ?? prev.summary,
     outputFile: next.outputFile ?? prev.outputFile,
@@ -461,6 +477,9 @@ export function codexSubagentDisplayName(raw: string | null | undefined): string
  * 逐候选而不是只归一化第一个:V1 的 `update.title` 恒为工具名(`spawnAgent`),
  * 只处理第一个候选的话,归一化返回 null 后会直接掉到「无标题」占位,而不是它本来就
  * 有的任务说明。
+ *
+ * 非路径的候选(即 codex 分配的代号)原样返回、不做大小写改写 —— `Averroes` 就是它
+ * 本来的样子。
  */
 export function codexCardTitle(
   candidates: readonly (string | null | undefined)[],
@@ -470,6 +489,28 @@ export function codexCardTitle(
     if (name) return name;
   }
   return null;
+}
+
+/**
+ * 子代理卡的标题 —— 三个引擎、四个展示点共用这一条链。
+ *
+ * 优先级:**代号(agentName) > title 的路径展示形 > 任务说明**。代号排最前是因为
+ * 它就是 codex 给这个子代理起的名字(`Averroes`),比 agentPath 的改写更像人话;取不到
+ * 时退到路径展示形,再取不到才用 prompt —— 与 Claude 卡「一句话任务描述」对齐。
+ *
+ * 只有 codex 有代号;其它引擎 `agentName` 恒为空,行为与从前完全一致。
+ */
+export function subagentCardTitle(input: {
+  provider: 'claude-code' | 'codex' | 'pi';
+  agentName?: string | null;
+  updateTitle?: string;
+  description?: string;
+  prompt?: string;
+}): string | null {
+  if (input.provider !== 'codex') {
+    return input.updateTitle ?? input.description ?? input.prompt ?? null;
+  }
+  return codexCardTitle([input.agentName, input.updateTitle, input.description, input.prompt]);
 }
 
 /**
@@ -532,15 +573,13 @@ export function buildAgentTaskCardModel(input: {
   });
   const provider = agentTaskProvider(toolName, update?.provider);
   const title = compactText(
-    provider === 'codex'
-      ? codexCardTitle([
-          update?.title,
-          readInputString(toolInput, ['description', 'task', 'name']),
-          readInputString(toolInput, ['prompt']),
-        ]) ?? undefined
-      : update?.title
-        ?? readInputString(toolInput, ['description', 'task', 'name'])
-        ?? readInputString(toolInput, ['prompt']),
+    subagentCardTitle({
+      provider,
+      agentName: update?.agentName,
+      updateTitle: update?.title,
+      description: readInputString(toolInput, ['description', 'task', 'name']),
+      prompt: readInputString(toolInput, ['prompt']),
+    }) ?? undefined,
     96,
   );
   const description = compactText(

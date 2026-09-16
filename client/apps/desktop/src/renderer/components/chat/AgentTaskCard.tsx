@@ -41,7 +41,7 @@ import { CODEX_SUBAGENT_EFFORTS } from '../../../shared/subagentModelSettings';
 import {
   agentTaskProvider,
   backgroundBashResultIsLaunchReceipt,
-  codexCardTitle,
+  subagentCardTitle,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
 } from '@cindy/maker-shared/agent-task';
@@ -286,24 +286,22 @@ export function AgentTaskCard({
   // 是 pi 扩展注册的工具名);历史回放没有 live update 时也不会把 pi 卡标成 Claude。
   // 先于标题算:Codex 的标题要走短名归一化,得先知道是不是 Codex。
   const provider = agentTaskProvider(toolCall?.toolName, update?.provider);
-  // Codex 的 `title` 装的是 agent path(`/root/<task_name>`,V1 里则是协作工具名
-  // `spawnAgent`),两者都不是给人看的名字 —— 见 codexSubagentDisplayName。逐级归一化,
-  // 读不出名字时退到 prompt,与 Claude 卡的「一句话任务描述」形态对齐。
+  // 标题链与 maker-shared 的 buildAgentTaskCardModel 共用一份(subagentCardTitle):
+  // Codex 优先用它的代号(agentName),取不到才退到 agentPath 的展示形;V1 的工具名
+  // 读不出名字时继续退到 prompt。命名规则散在三处会漂移,所以判据收在 shared。
   const title = compactText(
     isWorkflow
       ? (update?.workflowName
         ?? update?.title
         ?? readInputString(toolCall?.toolInput, ['description', 'task', 'name'])
         ?? readInputString(toolCall?.toolInput, ['prompt']))
-      : provider === 'codex'
-        ? codexCardTitle([
-            update?.title,
-            readInputString(toolCall?.toolInput, ['description', 'task', 'name']),
-            readInputString(toolCall?.toolInput, ['prompt']),
-          ])
-        : (update?.title
-          ?? readInputString(toolCall?.toolInput, ['description', 'task', 'name'])
-          ?? readInputString(toolCall?.toolInput, ['prompt'])),
+      : subagentCardTitle({
+          provider,
+          agentName: update?.agentName,
+          updateTitle: update?.title,
+          description: readInputString(toolCall?.toolInput, ['description', 'task', 'name']),
+          prompt: readInputString(toolCall?.toolInput, ['prompt']),
+        }) ?? undefined,
     96,
   ) ?? t(isWorkflow ? 'chat.agentTask.provider.workflow' : 'chat.agentTask.emptyTitle');
   const description = compactText(

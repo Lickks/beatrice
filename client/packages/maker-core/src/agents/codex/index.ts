@@ -232,6 +232,7 @@ import {
   type ThreadRollbackResponse,
   type ThreadResumeParams,
   type ThreadResumeResponse,
+  type ThreadReadResponse,
   type ThreadSettingsUpdateParams,
   type ThreadSettingsUpdateResponse,
   type ThreadStartParams,
@@ -1178,6 +1179,13 @@ const CODEX_BROWSER_USE_READINESS_PROBE_ATTEMPTS = 2;
 // (terminal error + Done status)。注意: 超时只代表**我们不再等**, server 侧
 // 可能实际已建 thread/turn — 迟到事件按 stale turn 丢弃, 不影响 UI 复位。
 const CRITICAL_THREAD_RPC_TIMEOUT_MS = 60_000;
+
+/**
+ * 读子线程昵称(`thread/read`)的超时。纯元数据读取,本机 socket 往返,不需要 60s;
+ * 给个短上界只为避免 transport 半死时这条 best-effort 请求拖住别的调用 —— 拿不到
+ * 昵称就回退路径展示名,没有任何下游依赖它。
+ */
+const CODEX_AGENT_NAME_RPC_TIMEOUT_MS = 10_000;
 
 /**
  * upstream-response-idle watchdog 阈值 — codex 侧对齐 claude-code 的同名机制
@@ -5030,6 +5038,9 @@ export class CodexAgent extends BaseAgent {
             parentToolUseId: update.taskId,
           },
           ...(update.agentPath ? { title: update.agentPath } : {}),
+          // codex 的代号(`Averroes` 这类),`thread/read` 异步补来。与 title 分开:
+          // title 是 agentPath,当身份用(详情页按它反查收件人),这里只是展示名。
+          ...(update.agentName !== undefined ? { agentName: update.agentName } : {}),
           ...(update.model !== undefined ? { model: update.model } : {}),
           // 活动记录按「kind + 状态 + 摘要 + 工具名」去重,后两个字段对 Codex 一直是空的,
           // 于是每帧进展都被当成上一帧的复印件,时间线只剩一行。带上工具名 → 换工具即新起
@@ -5046,6 +5057,45 @@ export class CodexAgent extends BaseAgent {
         });
       } finally {
         emittingDescendantUpdate = false;
+      }
+    };
+
+    /**
+     * 取子线程的 codex 代号(`agentNickname`),回来就补一帧卡片更新。
+     *
+     * 昵称不在实时通道上:`subAgentActivity` item 只有 agentPath,而 Thread 对象上才带
+     * agentNickname —— 只能按 threadId 读 `thread/read`(2026-09-16 在 lab 节点实测:
+     * 同步返回,spawn 当刻 state db 里就有)。取不到不影响任何东西,标题继续用
+     * agentPath 的展示形。
+     *
+     * 每个子线程只取一次(Set 去重):同一条边会先 reserve 再 register,而
+     * `registerDescendantLineage` 是幂等的,不去重就会对同一线程重复发 RPC。
+     */
+    const fetchedAgentNameThreadIds = new Set<string>();
+    const fetchDescendantAgentName = async (childThreadId: string): Promise<void> => {
+      if (fetchedAgentNameThreadIds.has(childThreadId)) return;
+      fetchedAgentNameThreadIds.add(childThreadId);
+      if (skipIfStaleHost('thread/read agent name')) return;
+      try {
+        const resp = await host.request<ThreadReadResponse>(
+          Method.ThreadRead,
+          { threadId: childThreadId, includeTurns: false },
+          { timeoutMs: CODEX_AGENT_NAME_RPC_TIMEOUT_MS },
+        );
+        const nickname = typeof resp?.thread?.agentNickname === 'string'
+          ? resp.thread.agentNickname.trim()
+          : '';
+        if (!nickname) return;
+        // 取数期间 host 可能已被替换,回来的是旧 app-server 的值 —— 丢弃。
+        if (skipIfStaleHost('thread/read agent name commit')) return;
+        const update = subagentLiveCards.noteAgentName(childThreadId, nickname);
+        if (update) emitSubagentCardUpdate(update, descendantUpdateLifecycle(childThreadId));
+      } catch (error) {
+        // 老 codex 没这个 RPC、线程已回收、transport 断开 —— 都只是「这个名字拿不到」。
+        log.debug('codex subagent agent name lookup failed', {
+          childThreadId,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     };
 
@@ -5092,6 +5142,7 @@ export class CodexAgent extends BaseAgent {
       }
       registerDescendantCodexMcpContext(childThreadId);
       this.deps.registerCodexChildThreadForParent?.({ parentThreadId, childThreadId });
+      void fetchDescendantAgentName(childThreadId);
     };
 
     const reserveDescendantThreadRouting = (

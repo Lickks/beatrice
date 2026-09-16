@@ -19,9 +19,9 @@
 import {
   agentTaskProvider,
   backgroundBashResultIsLaunchReceipt,
-  codexCardTitle,
   deriveAgentTaskStatus,
   isSubagentSpawnToolName,
+  subagentCardTitle,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
 } from '@cindy/maker-shared/agent-task';
@@ -184,9 +184,18 @@ function deriveTitle(
     readInputString(toolInput, ['description', 'task', 'name']),
     readInputString(toolInput, ['prompt']),
   ];
-  const codexTitle = codexCardTitle(candidates);
-  const plainTitle = candidates.find((value): value is string => Boolean(value?.trim()));
-  return compactText(provider === 'codex' ? codexTitle : plainTitle, TITLE_MAX) ?? '';
+  return (
+    compactText(
+      subagentCardTitle({
+        provider,
+        agentName: update?.agentName,
+        updateTitle: candidates[0],
+        description: candidates[1],
+        prompt: candidates[2],
+      }) ?? undefined,
+      TITLE_MAX,
+    ) ?? ''
+  );
 }
 
 /**

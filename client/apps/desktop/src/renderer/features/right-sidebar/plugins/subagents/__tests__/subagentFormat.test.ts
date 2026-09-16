@@ -20,6 +20,13 @@ function run(overrides: Partial<SubagentRun>): SubagentRun {
 }
 
 describe('runTitle', () => {
+  it('prefers the Codex agent nickname over the agent path', () => {
+    // 代号是 codex 给子代理起的名字(`Averroes`),比 agentPath 的改写更像人话。
+    expect(
+      runTitle(run({ title: '/root/count_top_files', agentName: 'Averroes' }), 'Untitled'),
+    ).toBe('Averroes');
+  });
+
   it('renders a Codex agent path as the same short name the Codex client shows', () => {
     // 列表行的标题与内联卡共用同一归一化:否则右侧栏仍显示 /root/count_top_files,
     // 而同一个子代理在聊天流里已经叫「Count top files」。
@@ -36,6 +43,16 @@ describe('runTitle', () => {
   it('leaves Claude run titles untouched', () => {
     expect(
       runTitle(run({ provider: 'claude-code', title: 'Audit scratch files' }), 'Untitled'),
+    ).toBe('Audit scratch files');
+  });
+
+  it('ignores a nickname on non-Codex runs', () => {
+    // 代号目前只有 codex 会给;其它引擎即使带上该字段也不该改变标题口径。
+    expect(
+      runTitle(
+        run({ provider: 'claude-code', title: 'Audit scratch files', agentName: 'Averroes' }),
+        'Untitled',
+      ),
     ).toBe('Audit scratch files');
   });
 

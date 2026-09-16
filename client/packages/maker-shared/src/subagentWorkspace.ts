@@ -98,6 +98,14 @@ export interface SubagentRun {
   providerRunIds: string[];
   status: SubagentRunStatus;
   title?: string;
+  /**
+   * harness 给这个子代理起的显示名 —— 目前只有 Codex 提供(`agentNickname`,如
+   * `Averroes`)。与 `title`(codex 的 agent path,当身份用)分开存,展示端优先用它。
+   *
+   * 可选且只增量:`agentName` 由异步 `thread/read` 补来,历史行与旧客户端都可能为空,
+   * 读取端必须能回退到 `title` 的展示形。
+   */
+  agentName?: string;
   description?: string;
   summary?: string;
   model?: string;

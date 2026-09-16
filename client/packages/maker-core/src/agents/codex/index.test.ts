@@ -489,6 +489,11 @@ function installFakeHost(
     if (method === Method.ThreadRollback) {
       return { thread: { id: 'rollback-thread-id' } };
     }
+    // 子代理代号走这条读回。默认不带昵称 —— 大多数用例不关心它,而没有这个分支会走到
+    // 下面的 throw(被 fire-and-forget 的 catch 吞掉,但每次都往日志里写噪声)。
+    if (method === Method.ThreadRead) {
+      return { thread: { id: (params as { threadId?: string })?.threadId ?? '' } };
+    }
     throw new Error(`unexpected method: ${method}`);
   });
   const subscribeThread = vi.fn((_threadId: string, handlers: ThreadEventHandlers) => {
@@ -2626,6 +2631,139 @@ describe('CodexAgent descendant stop', () => {
     const agent = new CodexAgent(createDeps());
     const { handle } = await startWithStopHost(agent, undefined, 'session-descendant-stop-cap');
     expect(typeof handle.stopBackgroundTask).toBe('function');
+    await handle.close();
+  });
+});
+
+describe('CodexAgent subagent nickname', () => {
+  /** 卡片帧是这条链的出口:代号最终要出现在 agent_task_update 上。 */
+  const cardUpdates = (events: AgentEvent[]): Array<Record<string, unknown>> =>
+    events
+      .filter((e) => e.type === 'agent_task_update')
+      .map((e) => e.data as Record<string, unknown>);
+
+  const startForNickname = async (
+    agent: CodexAgent,
+    nickname: string | null,
+    sessionId = 'session-subagent-nickname',
+  ) => {
+    const host = installFakeHost(agent, (method, params) => {
+      if (method === Method.TurnStart) return { turn: { id: 'root-nick-turn' } };
+      if (method === Method.ThreadRead) {
+        return {
+          thread: {
+            id: (params as { threadId?: string })?.threadId ?? '',
+            ...(nickname ? { agentNickname: nickname } : {}),
+          },
+        };
+      }
+      return undefined;
+    });
+    const handle = await agent.startSession({ sessionId, model: 'gpt-5.4', workingDir: '/repo' });
+    const events: AgentEvent[] = [];
+    void (async () => {
+      for await (const event of handle.events()) events.push(event);
+    })();
+    const rawHandlers = host.getThreadHandlers();
+    if (!rawHandlers?.itemStarted) throw new Error('expected itemStarted handler');
+    return { host, handle, rawHandlers, events };
+  };
+
+  const spawnItem = (childThreadId: string, id = 'spawn-nick-1') => ({
+    threadId: 'start-thread-id',
+    turnId: 'root-nick-turn',
+    item: {
+      id,
+      type: 'subAgentActivity',
+      kind: 'started',
+      agentThreadId: childThreadId,
+      agentPath: '/root/count_top_files',
+    },
+  });
+
+  it('reads the nickname via thread/read and puts it on a card update', async () => {
+    // 昵称不在 subAgentActivity 上(item 只有 agentPath),只能按 threadId 读回;
+    // 读回后要立刻补一帧,否则标题得等下一条进展帧才更新。
+    const agent = new CodexAgent(createDeps());
+    const { host, handle, rawHandlers, events } = await startForNickname(agent, 'Averroes');
+
+    rawHandlers.itemStarted?.(spawnItem('child-nick-thread') as never);
+
+    await vi.waitFor(() => {
+      expect(host.request).toHaveBeenCalledWith(
+        Method.ThreadRead,
+        { threadId: 'child-nick-thread', includeTurns: false },
+        expect.objectContaining({ timeoutMs: expect.any(Number) }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(cardUpdates(events).some((u) => u.agentName === 'Averroes')).toBe(true);
+    });
+    // 代号与 agentPath 分列两个字段:title 仍装路径(身份),agentName 才是显示名。
+    const withName = cardUpdates(events).find((u) => u.agentName === 'Averroes');
+    expect(withName?.title).toBe('/root/count_top_files');
+    await handle.close();
+  });
+
+  it('emits no agentName when the thread carries none', async () => {
+    // 取不到昵称(顶层线程 / 老 codex)时不许发 null —— 那会被下游当成清空指令。
+    const agent = new CodexAgent(createDeps());
+    const { handle, rawHandlers, events } = await startForNickname(agent, null, 'session-nick-none');
+
+    rawHandlers.itemStarted?.(spawnItem('child-nick-none') as never);
+
+    await vi.waitFor(() => {
+      expect(cardUpdates(events).length).toBeGreaterThan(0);
+    });
+    for (const update of cardUpdates(events)) {
+      expect(update.agentName).toBeUndefined();
+    }
+    await handle.close();
+  });
+
+  it('does not fail the session when the nickname lookup throws', async () => {
+    // 老 codex 没有这个 RPC / 线程已回收 —— 拿不到名字不该影响别的任何东西。
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.TurnStart) return { turn: { id: 'root-nick-turn' } };
+      if (method === Method.ThreadRead) throw new Error('unexpected method: thread/read');
+      return undefined;
+    });
+    const handle = await agent.startSession({
+      sessionId: 'session-nick-throw',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+    });
+    const rawHandlers = host.getThreadHandlers();
+    expect(() => rawHandlers?.itemStarted?.(spawnItem('child-nick-throw') as never)).not.toThrow();
+
+    // 会话照常可用。
+    await expect(handle.send({ type: 'user', content: 'still works' })).resolves.toBeUndefined();
+    await handle.close();
+  });
+
+  it('fetches a nickname at most once per child thread', async () => {
+    // 同一条边会先 reserve 再 register,不去重就会对同一线程重复发 RPC。
+    const agent = new CodexAgent(createDeps());
+    const { host, handle, rawHandlers } = await startForNickname(agent, 'Tesla', 'session-nick-dedupe');
+    const spawn = spawnItem('child-nick-dedupe', 'spawn-nick-dedupe');
+
+    rawHandlers.itemStarted?.(spawn as never);
+    // 同一 item 再来一遍(重放)。
+    rawHandlers.itemStarted?.(spawn as never);
+
+    await vi.waitFor(() => {
+      expect(host.request).toHaveBeenCalledWith(
+        Method.ThreadRead,
+        expect.objectContaining({ threadId: 'child-nick-dedupe' }),
+        expect.anything(),
+      );
+    });
+    const reads = host.request.mock.calls.filter(
+      ([method, params]) => method === Method.ThreadRead
+        && (params as { threadId?: string })?.threadId === 'child-nick-dedupe',
+    );
+    expect(reads).toHaveLength(1);
     await handle.close();
   });
 });

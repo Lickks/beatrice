@@ -602,6 +602,11 @@ export interface AgentTaskUpdate {
   parentToolUseId?: string;
   status: AgentTaskStatus;
   title?: string;
+  /**
+   * Codex 给子代理分配的代号(`agentNickname`),异步 `thread/read` 补来。
+   * `title` 继续装 agent path(身份),展示端优先用本字段。
+   */
+  agentName?: string | null;
   description?: string;
   summary?: string;
   outputFile?: string;
@@ -4357,6 +4362,12 @@ function normalizeAgentTaskUpdate(
     ...(parentToolUseId ? { parentToolUseId } : {}),
     status,
     ...(typeof raw.title === 'string' && raw.title ? { title: raw.title } : {}),
+    // Codex 的代号(`agentName`):`null` 是显式清空,缺省 = 这一帧没带、沿用旧值。
+    ...(raw.agentName === null
+      ? { agentName: null }
+      : typeof raw.agentName === 'string' && raw.agentName
+        ? { agentName: raw.agentName }
+        : {}),
     ...(typeof raw.description === 'string' && raw.description
       ? { description: raw.description }
       : {}),
@@ -4401,6 +4412,9 @@ function mergeAgentTaskUpdate(
     ...next,
     usage: next.usage ?? prev.usage,
     title: next.title ?? prev.title,
+    // 与 model 同款 keep-last:代号是异步补来的,不带它的进展帧不得把已有值抹掉。
+    // 判据与 maker-shared 的 mergeAgentTaskUpdate 必须逐字一致,否则两处会漂移。
+    agentName: next.agentName === null ? null : next.agentName ?? prev.agentName,
     description: next.description ?? prev.description,
     summary: next.summary ?? prev.summary,
     outputFile: next.outputFile ?? prev.outputFile,

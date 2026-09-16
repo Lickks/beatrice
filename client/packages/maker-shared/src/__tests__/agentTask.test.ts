@@ -590,7 +590,9 @@ describe('codexSubagentDisplayName', () => {
 });
 
 describe('buildAgentTaskCardModel · codex display name', () => {
-  it('renders the codex card title as the short agent name, not the raw path', () => {
+  it('prefers the codex agent nickname over the agent path', () => {
+    // 代号是 codex 给这个子代理起的名字(Averroes),比 agentPath 的改写更像人话 ——
+    // 有它就用它,title 仍装 agentPath(身份,发消息按它寻址)。
     const model = buildAgentTaskCardModel({
       toolName: 'collab:spawn',
       toolInput: { name: '/root/survey_startup' },
@@ -599,6 +601,37 @@ describe('buildAgentTaskCardModel · codex display name', () => {
         taskId: 'spawn-1',
         status: 'running',
         title: '/root/survey_startup',
+        agentName: 'Averroes',
+      },
+    });
+    expect(model.title).toBe('Averroes');
+  });
+
+  it('renders the codex card title as the short agent name when no nickname arrived', () => {
+    // 代号是异步 thread/read 补来的,取不到时必须退到路径的展示形 —— 不能空标题。
+    const model = buildAgentTaskCardModel({
+      toolName: 'collab:spawn',
+      toolInput: { name: '/root/survey_startup' },
+      update: {
+        provider: 'codex',
+        taskId: 'spawn-1',
+        status: 'running',
+        title: '/root/survey_startup',
+      },
+    });
+    expect(model.title).toBe('Survey startup');
+  });
+
+  it('lets an explicit null nickname fall back to the path (clear instruction)', () => {
+    const model = buildAgentTaskCardModel({
+      toolName: 'collab:spawn',
+      toolInput: { name: '/root/survey_startup' },
+      update: {
+        provider: 'codex',
+        taskId: 'spawn-1',
+        status: 'running',
+        title: '/root/survey_startup',
+        agentName: null,
       },
     });
     expect(model.title).toBe('Survey startup');
@@ -619,6 +652,22 @@ describe('buildAgentTaskCardModel · codex display name', () => {
       },
     });
     expect(model.title).toBe('Count the .txt files in the workspace root');
+  });
+
+  it('never uses a nickname on non-codex cards even if one is present', () => {
+    // 代号目前只有 codex 会给;Claude 卡即使带了该字段也不该改变标题口径。
+    const model = buildAgentTaskCardModel({
+      toolName: 'Task',
+      toolInput: { description: 'Audit scratch files' },
+      update: {
+        provider: 'claude-code',
+        taskId: 'agent-1',
+        status: 'running',
+        title: 'Audit scratch files',
+        agentName: 'Averroes',
+      },
+    });
+    expect(model.title).toBe('Audit scratch files');
   });
 
   it('keeps non-codex titles untouched', () => {

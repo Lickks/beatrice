@@ -46,6 +46,7 @@ describe('durable Subagent runs', () => {
         provider_run_ids TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'running',
         title TEXT,
+        agent_name TEXT,
         description TEXT,
         summary TEXT,
         returned_result TEXT,
@@ -1075,6 +1076,36 @@ describe('durable Subagent runs', () => {
       providerRunIds: ['child-a', 'child-b'],
     });
     expect((await listSubagentRuns('session-1'))?.runs).toHaveLength(1);
+  });
+
+  it('keeps the Codex agent nickname across progress frames that omit it', async () => {
+    // 代号是异步 thread/read 补来的,所以「带代号的一帧」后面必然跟着一堆不带它的
+    // 进展帧 —— 那些帧不得把已有代号抹掉(与 model 同款 keep-last)。
+    insertMessage('tool-use-nick', 'tool_use', '{}', 'nick-parent', 900);
+    await persistSubagentTaskUpdate('session-1', observed({
+      provider: 'codex',
+      taskId: 'spawn-nick',
+      parentToolUseId: 'nick-parent',
+      status: 'running',
+      title: '/root/count_top_files',
+      agentName: 'Averroes',
+      updatedAt: '1970-01-01T00:00:01.000Z',
+    }, { providerRunIds: ['nick-child-thread'] }), 'codex');
+
+    await persistSubagentTaskUpdate('session-1', observed({
+      provider: 'codex',
+      taskId: 'spawn-nick',
+      parentToolUseId: 'nick-parent',
+      status: 'running',
+      usage: { totalTokens: 500, toolUses: 2, durationMs: 3000 },
+      updatedAt: '1970-01-01T00:00:02.000Z',
+    }, { kind: 'progress', logicalSubagentId: 'spawn-nick' }), 'codex');
+
+    const runs = await listSubagentRuns('session-1');
+    const run = runs?.runs.find((r) => r.logicalAgentId === 'spawn-nick');
+    expect(run?.agentName).toBe('Averroes');
+    // title 仍是 agentPath(身份),两者不合并。
+    expect(run?.title).toBe('/root/count_top_files');
   });
 
   it('paginates newest-first without making older runs unreachable', async () => {

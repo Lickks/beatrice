@@ -1336,3 +1336,67 @@ describe('createSubagentLiveCardTracker', () => {
     expect(tracker.childThreadIdsForTaskId('card-unknown')).toEqual([]);
   });
 });
+
+describe('noteAgentName (Codex thread/read 代号)', () => {
+  it('carries the nickname into the next snapshot', () => {
+    // 昵称不在实时通道上(item 只给 agentPath),异步读回后要能出现在卡上,
+    // 否则标题只能等下一次进展帧才更新。
+    const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+    tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child', '/root/count_top_files'));
+
+    const update = tracker.noteAgentName('t-child', 'Averroes');
+    expect(update?.agentName).toBe('Averroes');
+    expect(update?.taskId).toBe('card-1');
+  });
+
+  it('returns null when the value is unchanged, so no redundant frame is emitted', () => {
+    // 注册路径会 reserve + register 各走一遍,重复读到同一代号不该重复发帧。
+    const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+    tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child', '/root/scout'));
+    expect(tracker.noteAgentName('t-child', 'Averroes')).not.toBeNull();
+    expect(tracker.noteAgentName('t-child', 'Averroes')).toBeNull();
+  });
+
+  it('ignores blank names and unknown threads without throwing', () => {
+    const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+    tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child', '/root/scout'));
+
+    // 空串 / 纯空白 / 未登记线程 / 未归属线程:都只是「这次没拿到」。
+    expect(tracker.noteAgentName('t-child', '')).toBeNull();
+    expect(tracker.noteAgentName('t-child', '   ')).toBeNull();
+    expect(tracker.noteAgentName('t-child', undefined)).toBeNull();
+    expect(tracker.noteAgentName('t-unknown', 'Averroes')).toBeNull();
+  });
+
+  it('keeps the first nickname for a fan-out card so the title does not flap', () => {
+    // V1 一次 spawn 扇出多条线程,各有自己的代号;卡片只有一行标题,取第一条已上报的,
+    // 免得先后取回时代号来回跳。
+    const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+    tracker.noteSpawnItem(v1SpawnItem('card-v1', ['t-a', 't-b']));
+
+    const first = tracker.noteAgentName('t-a', 'Averroes');
+    expect(first?.agentName).toBe('Averroes');
+    // 同一张卡上第二条线程带回别的代号:聚合值没变 → 不发帧(返回 null)。
+    expect(tracker.noteAgentName('t-b', 'Tesla')).toBeNull();
+    // 再取一次快照仍是第一条的代号。
+    const after = tracker.handleDescendantNotification('t-a', 'turn/completed', {
+      threadId: 't-a',
+      turn: { id: 'turn-1', status: 'completed' },
+    });
+    expect(after?.agentName).toBe('Averroes');
+  });
+
+  it('omits agentName entirely while no nickname has arrived', () => {
+    // undefined = 这一帧没有该信息,下游沿用旧值;不能发 null(那会被当成清空指令)。
+    // 用一条子线程进展帧取快照 —— fresh spawn 没有早到状态时本就返回 null。
+    const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+    tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child', '/root/scout'));
+    const update = tracker.handleDescendantNotification('t-child', 'turn/started', {
+      threadId: 't-child',
+      turn: { id: 'turn-1' },
+    });
+
+    expect(update).not.toBeNull();
+    expect('agentName' in (update as object)).toBe(false);
+  });
+});

@@ -33,6 +33,7 @@ const MAX_LIST_PAGE_SIZE = 100;
 const TEXT_LIMITS = {
   id: 512,
   title: 240,
+  agentName: 240,
   description: 8 * 1024,
   summary: 8 * 1024,
   model: 240,
@@ -444,6 +445,7 @@ function rowToRun(row: SubagentRunRow, localArtifacts = true): SubagentRun {
     providerRunIds: parseStringArray(row.providerRunIds),
     status: row.status,
     ...(row.title ? { title: row.title } : {}),
+    ...(row.agentName ? { agentName: row.agentName } : {}),
     ...(row.description ? { description: row.description } : {}),
     ...(row.summary ? { summary: row.summary } : {}),
     ...(row.model ? { model: row.model } : {}),
@@ -712,6 +714,12 @@ export async function persistSubagentTaskUpdate(
     providerRunIds: JSON.stringify(providerRunIds),
     status,
     title: boundedText(update.title, TEXT_LIMITS.title) ?? existing?.title ?? null,
+    // 与 model 同款 keep-last:代号是异步补来的,不带它的进展帧不得把已有值抹掉;
+    // 显式 null 才是清空指令。
+    agentName:
+      update.agentName === null
+        ? null
+        : (boundedText(update.agentName, TEXT_LIMITS.agentName) ?? existing?.agentName ?? null),
     description:
       boundedText(update.description, TEXT_LIMITS.description) ?? existing?.description ?? null,
     summary:

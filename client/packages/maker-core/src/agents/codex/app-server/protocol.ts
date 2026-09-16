@@ -537,6 +537,40 @@ export interface ThreadUnarchiveResponse {
   [k: string]: unknown;
 }
 
+/**
+ * thread/read — 按 id 读回一个 thread 的元数据(可选连带 turns)。
+ *
+ * 子代理昵称的**唯一同步来源**。spawn 出来的子线程就是一个 Thread,而 Thread 上带
+ * `agentNickname`(codex 随机分配的代号,如 `Averroes`/`Tesla`,spawn 当刻即落
+ * state db);`subAgentActivity` item 只给 `agentPath`,拿不到它,所以要么读这里、
+ * 要么去翻子线程 rollout(异步,且要等它有消息)。
+ *
+ * `thread/list` 不是替代品:它默认只列交互源(`sourceKinds`),带 `ancestorThreadId`
+ * 过滤实测返回 0 条,列不出子线程(2026-09-16 在 lab 节点上验过)。
+ */
+export interface ThreadReadParams {
+  threadId: string;
+  /** true 会连 turns 与 items 一起带回 —— 只要元数据时不要开。 */
+  includeTurns?: boolean;
+}
+
+/**
+ * `thread/read` 回带的 Thread。只声明我们读的字段,其余原样透传(`unknown`) ——
+ * 上游给 Thread 加字段不该让这里编不过。
+ */
+export interface CodexThreadMetadata {
+  id: string;
+  /** AgentControl spawn 的子代理代号;顶层会话为 null。 */
+  agentNickname?: string | null;
+  /** 规范 agent path(`/root/<task_name>`)。 */
+  agentPath?: string | null;
+  [k: string]: unknown;
+}
+
+export interface ThreadReadResponse {
+  thread: CodexThreadMetadata;
+}
+
 // ── ThreadSettingsUpdate (v2.rs ThreadSettingsUpdateParams) ──────────────────
 // 会话中途单独推 model / serviceTier / effort 等设置, server 写入后续 turn 的
 // sticky context (不必等下一个 turn/start 携带)。需要 experimentalApi capability
@@ -1261,6 +1295,7 @@ export const Method = {
   ThreadUnsubscribe: 'thread/unsubscribe',
   ThreadArchive: 'thread/archive',
   ThreadUnarchive: 'thread/unarchive',
+  ThreadRead: 'thread/read',
   ThreadSettingsUpdate: 'thread/settings/update',
   TurnStart: 'turn/start',
   TurnSteer: 'turn/steer',
