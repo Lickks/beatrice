@@ -4089,6 +4089,25 @@ export class CodexAgent extends BaseAgent {
     const rootTurnIdByDescendantThreadId = new Map<string, string>();
     /** A terminal child turn must not re-register tool provenance from late items. */
     const terminalDescendantTurnIds = new Set<string>();
+    /**
+     * 子线程 → 它当前 live turn 的 id(停止子代理时发 `turn/interrupt` 用)。
+     *
+     * 这个 RPC 要求该线程自己有一个 active turn,且传入 turnId 与它匹配;**传空串是
+     * "startup interrupt" 语义**(撤掉尚未开跑的 turn),不停正在跑的那一轮。turnId 只
+     * 存在于后代通知里,子代理卡又只有 spawn 的 taskId,所以要在这里留底:任何带 turnId
+     * 的非终态通知(turn/started / item / tokenUsage)都在证明"该线程当前这一轮就是它"。
+     * 终态即清,与 terminalDescendantTurnIds 同口径。
+     */
+    const liveTurnIdByDescendantThreadId = new Map<string, string>();
+
+    /**
+     * 记下/清掉子线程的当前 turn。清理只认它记着的那一轮:终态通知与下一轮的
+     * turn/started 可能乱序,迟到的旧 turn 收口不得抹掉新一轮的 id。
+     */
+    const clearDescendantLiveTurn = (childThreadId: string, turnId: string | undefined): void => {
+      if (turnId && liveTurnIdByDescendantThreadId.get(childThreadId) !== turnId) return;
+      liveTurnIdByDescendantThreadId.delete(childThreadId);
+    };
 
     const propagateRootTurnToDescendants = (
       parentThreadId: string,
@@ -5149,6 +5168,13 @@ export class CodexAgent extends BaseAgent {
       const descendantTurnIsTerminal = turnId !== undefined
         && terminalDescendantTurnIds.has(turnId);
 
+      // 记下该子线程当前的 live turn(停止子代理要拿原样的 turnId 发 turn/interrupt,
+      // 见 liveTurnIdByDescendantThreadId)。已终态的 turn 不再回写:0.145 常见
+      // turn/completed 先到、后台收尾的 item/completed 后到,迟到 item 不得把 id 复活。
+      if (turnId && !descendantTurnIsTerminal) {
+        liveTurnIdByDescendantThreadId.set(childThreadId, turnId);
+      }
+
       if (method === 'turn/started') {
         bindCapabilitySelectionToDescendantTurn(childThreadId, turnId);
       } else if (isItemNotification && !descendantTurnIsTerminal) {
@@ -5209,11 +5235,13 @@ export class CodexAgent extends BaseAgent {
           : undefined;
         if (turnId && status !== 'inProgress') {
           terminalDescendantTurnIds.add(turnId);
+          clearDescendantLiveTurn(childThreadId, turnId);
           capabilitySelectionTextByTurnId.delete(turnId);
           clearActiveToolContextsForTurn(turnId);
         }
       } else if (method === 'error' && turnId && record?.willRetry !== true) {
         terminalDescendantTurnIds.add(turnId);
+        clearDescendantLiveTurn(childThreadId, turnId);
         capabilitySelectionTextByTurnId.delete(turnId);
         clearActiveToolContextsForTurn(turnId);
       }
@@ -5282,6 +5310,7 @@ export class CodexAgent extends BaseAgent {
       descendantParentThreadByThreadId.clear();
       rootTurnIdByDescendantThreadId.clear();
       terminalDescendantTurnIds.clear();
+      liveTurnIdByDescendantThreadId.clear();
       // 与 close() 同规:handle 被终止后子代理卡不会再有消费者。同样先收终态再清 ——
       // 这条路径(thread cleanup failure / 强制 retire)恰恰是最容易留下永久转圈卡的。
       for (const update of subagentLiveCards.drainRunningForShutdown()) emitSubagentCardUpdate(update);
@@ -10370,6 +10399,7 @@ export class CodexAgent extends BaseAgent {
         descendantParentThreadByThreadId.clear();
         rootTurnIdByDescendantThreadId.clear();
         terminalDescendantTurnIds.clear();
+        liveTurnIdByDescendantThreadId.clear();
         stopActiveRolloutPlanFallback();
         resetUpstreamIdleForTurnEnd();
         if (currentTurnId) terminalErroredTurnIds.add(currentTurnId);
@@ -11064,6 +11094,7 @@ export class CodexAgent extends BaseAgent {
           descendantParentThreadByThreadId.clear();
           rootTurnIdByDescendantThreadId.clear();
           terminalDescendantTurnIds.clear();
+          liveTurnIdByDescendantThreadId.clear();
           submittedUserInputByTurn.clear();
           clearAllPendingUserInputInteractions();
           cancelActiveYieldContinuation('transport error');
@@ -11392,6 +11423,7 @@ export class CodexAgent extends BaseAgent {
       descendantParentThreadByThreadId.clear();
       rootTurnIdByDescendantThreadId.clear();
       terminalDescendantTurnIds.clear();
+      liveTurnIdByDescendantThreadId.clear();
       // 会话收口后子代理卡不再有消费者。清状态**之前**必须先把仍在跑的卡收成终态:
       // 之后后代通知永远不会再到,只清内部状态会让渲染端一直留着最后一帧 running,卡片
       // 永久转圈(review)。
@@ -12502,6 +12534,39 @@ export class CodexAgent extends BaseAgent {
 
       getCurrentTurnId() {
         return currentTurnId;
+      },
+
+      async stopBackgroundTask(taskId: string) {
+        // Codex 侧唯一「可被单停的后台任务」是子代理:一次 spawn 扇出的子线程各自跑在
+        // 自己的 thread 上,停它就是对该子线程发 turn/interrupt —— 不动主 turn(与
+        // abort() 的全停语义不同),也不关 transport / 子进程。
+        //
+        // 幂等:任务已终态 / taskId 认不出(V1 与 V2 的 taskId 口径不同,历史卡也可能
+        // 带旧 id)/ 线程已收口 → 静默成功。UI 点击与 turn/completed 天然竞态,这条路径
+        // 报错只会让「任务其实早就停了」变成一次弹错。
+        if (closed) return;
+        // turn/interrupt 只认 (threadId, turnId),且要求该线程自己有 active turn;
+        // turnId 传空串是 startup interrupt 语义(撤掉还没开跑的 turn),不停正在跑的那
+        // 一轮 —— 所以拿不到 turnId 时宁可什么都不发,也不能拿空串糊过去。
+        const childThreadIds = subagentLiveCards.childThreadIdsForTaskId(taskId);
+        for (const childThreadId of childThreadIds) {
+          const childTurnId = liveTurnIdByDescendantThreadId.get(childThreadId);
+          if (!childTurnId) continue;
+          if (skipIfStaleHost('turn/interrupt descendant')) return;
+          try {
+            await host.request(Method.TurnInterrupt, {
+              threadId: childThreadId,
+              turnId: childTurnId,
+            });
+          } catch (e) {
+            // 真失败不抛:卡片仍显示 running,用户可以再点一次;这里只留痕。
+            log.warn('descendant turn/interrupt threw', {
+              threadId: childThreadId,
+              turnId: childTurnId,
+              error: e instanceof Error ? e.message : String(e),
+            });
+          }
+        }
       },
 
       async close() {

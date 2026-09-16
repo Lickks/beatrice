@@ -241,7 +241,7 @@ describe('AgentTaskCard', () => {
     }
   });
 
-  it('hides the stop button for terminal tasks, codex tasks, and when sessionId is missing', () => {
+  it('hides the stop button for terminal tasks and when sessionId is missing', () => {
     const terminal = render(
       React.createElement(AgentTaskCard, {
         sessionId: 'session-1',
@@ -255,14 +255,6 @@ describe('AgentTaskCard', () => {
     );
     expect(stopButton(terminal.container)).toBeNull();
 
-    const codex = render(
-      React.createElement(AgentTaskCard, {
-        sessionId: 'session-1',
-        update: { provider: 'codex', taskId: 'c1', status: 'running' },
-      }),
-    );
-    expect(stopButton(codex.container)).toBeNull();
-
     const noSession = render(
       React.createElement(AgentTaskCard, {
         update: {
@@ -274,6 +266,47 @@ describe('AgentTaskCard', () => {
       }),
     );
     expect(stopButton(noSession.container)).toBeNull();
+  });
+
+  it('stops a running codex subagent card through the same stopAgentTask channel', async () => {
+    // Codex 子代理卡与 Claude 共用 AgentTaskCard;停止走 main 的 stopAgentTask,由
+    // agent handle 把它翻成对子线程的 turn/interrupt。
+    const stopAgentTask = vi.fn().mockResolvedValue({ ok: true });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      maker: { stopAgentTask },
+    };
+    try {
+      const { container } = render(
+        React.createElement(AgentTaskCard, {
+          sessionId: 'session-1',
+          update: {
+            provider: 'codex',
+            taskId: 'collab-1',
+            status: 'running',
+            title: 'scan the repo',
+          },
+        }),
+      );
+      const btn = stopButton(container);
+      expect(btn).not.toBeNull();
+      await act(async () => {
+        btn!.click();
+        await Promise.resolve();
+      });
+      expect(stopAgentTask).toHaveBeenCalledWith('session-1', 'collab-1');
+    } finally {
+      delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+    }
+  });
+
+  it('keeps the stop button away from PI subagents, whose stop is a different channel', () => {
+    const { container } = render(
+      React.createElement(AgentTaskCard, {
+        sessionId: 'session-1',
+        update: { provider: 'pi', taskId: 'pi-1', status: 'running' },
+      }),
+    );
+    expect(stopButton(container)).toBeNull();
   });
 
   it('keeps a bash card on the expand toggle and puts the panel entry on the side icon', () => {

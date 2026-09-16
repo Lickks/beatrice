@@ -14,8 +14,8 @@ export interface StopAgentTaskHandlerDeps {
  *
  * 与 STOP_SESSION_BACKGROUND_TASKS(关闭整个 agent 进程的会话级止损)不同:本入口
  * 只停指定 taskId,当前 turn 与其他后台任务不受影响。幂等语义:会话未加载(子进程
- * 不存在,后台任务必然已死)或任务已到终态 → 直接成功;不支持(旧 SDK / 旧远端
- * daemon / 非 claude-code agent)→ UNSUPPORTED_CAPABILITY,按钮不得假装成功。
+ * 不存在,后台任务必然已死)或任务已到终态 → 直接成功;不支持(claude SDK/远端 daemon
+ * 无 stopTask、agent handle 未实现该能力)→ UNSUPPORTED_CAPABILITY,按钮不得假装成功。
  */
 export function registerStopAgentTaskHandler(
   registry: IpcHandlerRegistry,

@@ -201,13 +201,15 @@ function workflowAgentCounts(
   return total > 0 ? { done, total } : null;
 }
 
-/** 停止按钮 gating(与 AgentTaskCard 同口径):running + claude-code + 有 taskId +
- *  非远程。远程判定用粘滞版:relay 瞬断窗口误判本机会放出假 Stop(本地调用假成功,
- *  任务在被控端继续跑),与水合的粘滞归属同口径。 */
+/** 停止按钮 gating(与 AgentTaskCard 同口径):running + 支持单停的引擎(claude-code /
+ *  codex 子代理)+ 有 taskId + 非远程。远程判定用粘滞版:relay 瞬断窗口误判本机会放出
+ *  假 Stop(本地调用假成功,任务在被控端继续跑),与水合的粘滞归属同口径。
+ *  PI 子代理不走这条:它的停止是 controlPiSubagent(见 subagents 面板),不是
+ *  stopAgentTask。 */
 function canStopItem(item: SessionTaskItem, sessionId: string | null): boolean {
   return (
     item.status === 'running' &&
-    item.provider === 'claude-code' &&
+    (item.provider === 'claude-code' || item.provider === 'codex') &&
     Boolean(item.update?.taskId) &&
     Boolean(sessionId) &&
     !(sessionId && isRemoteSessionSticky(sessionId))

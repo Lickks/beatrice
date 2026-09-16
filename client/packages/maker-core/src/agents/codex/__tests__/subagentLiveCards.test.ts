@@ -1321,5 +1321,18 @@ describe('createSubagentLiveCardTracker', () => {
     tracker.clear();
     expect(tracker.size).toBe(0);
     expect(tracker.handleDescendantNotification('t-child', 'item/started', toolItem('x-1'))).toBeNull();
+    expect(tracker.childThreadIdsForTaskId('card-1')).toEqual([]);
+  });
+
+  it('exposes every child thread of a card so stop can target the right threads', () => {
+    // 停止子代理按卡片 taskId 反查 (threadId, turnId);V1 一次 spawn 扇出多个 receiver,
+    // 所以这里必须给出全部子线程,不能只给一个。孙线程并入同一张卡后同样要能被停。
+    const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+    tracker.noteSpawnItem(v1SpawnItem('card-v1', ['t-a', 't-b']));
+    tracker.noteDescendantThread('t-nested', 't-a');
+
+    expect(tracker.childThreadIdsForTaskId('card-v1').sort()).toEqual(['t-a', 't-b', 't-nested']);
+    // 未知 taskId 不留假目标。
+    expect(tracker.childThreadIdsForTaskId('card-unknown')).toEqual([]);
   });
 });

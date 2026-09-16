@@ -2419,6 +2419,217 @@ describe('CodexAgent capability routing', () => {
   });
 });
 
+describe('CodexAgent descendant stop', () => {
+  /** 这组用例只碰这两个后代通道,收窄成必选方法以便直接调用(host 的宽松类型是可选的)。 */
+  type DescendantStopHandlers = {
+    itemStarted(payload: unknown): void;
+    descendantNotification(threadId: string, method: string, params: unknown): void;
+  };
+
+  /**
+   * 子代理卡停止的入口是卡片 taskId;`turn/interrupt` 只认 (threadId, turnId)。
+   * 这组用例钉住那条映射:卡 taskId → 子线程 → 该线程当前 live turn。
+   */
+  const startWithStopHost = async (
+    agent: CodexAgent,
+    requestImpl?: (method: string, params: unknown) => Promise<unknown> | unknown,
+    sessionId = 'session-descendant-stop',
+  ) => {
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.TurnStart) return { turn: { id: 'root-stop-turn' } };
+      if (method === Method.TurnInterrupt) return {};
+      return requestImpl?.(method, undefined);
+    });
+    const handle = await agent.startSession({
+      sessionId,
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+    });
+    await handle.send({ type: 'user', content: 'spawn a worker' });
+    const rawHandlers = host.getThreadHandlers();
+    if (!rawHandlers?.itemStarted || !rawHandlers.descendantNotification) {
+      throw new Error('expected descendant notification handlers');
+    }
+    const handlers = rawHandlers as unknown as DescendantStopHandlers;
+    return { host, handle, handlers };
+  };
+
+  it('interrupts the live child turn behind a subagent card taskId', async () => {
+    const agent = new CodexAgent(createDeps());
+    const { host, handle, handlers } = await startWithStopHost(agent);
+
+    handlers.itemStarted({
+      threadId: 'start-thread-id',
+      turnId: 'root-stop-turn',
+      item: {
+        id: 'spawn-stop-1',
+        type: 'subAgentActivity',
+        kind: 'started',
+        agentThreadId: 'child-stop-thread',
+      },
+    } as never);
+    handlers.descendantNotification('child-stop-thread', 'turn/started', {
+      threadId: 'child-stop-thread',
+      turn: { id: 'child-stop-turn' },
+    });
+
+    await expect(handle.stopBackgroundTask!('spawn-stop-1')).resolves.toBeUndefined();
+    expect(host.request).toHaveBeenCalledWith(Method.TurnInterrupt, {
+      threadId: 'child-stop-thread',
+      turnId: 'child-stop-turn',
+    });
+    // 停的是子线程,主 turn 必须原封不动(与 abort() 的全停语义不同)。
+    expect(host.request).not.toHaveBeenCalledWith(Method.TurnInterrupt, {
+      threadId: 'start-thread-id',
+      turnId: 'root-stop-turn',
+    });
+    await handle.close();
+  });
+
+  it('interrupts every live child thread of one V1 fan-out spawn', async () => {
+    const agent = new CodexAgent(createDeps());
+    const { host, handle, handlers } = await startWithStopHost(agent);
+
+    handlers.itemStarted({
+      threadId: 'start-thread-id',
+      turnId: 'root-stop-turn',
+      item: {
+        type: 'collabAgentToolCall',
+        id: 'collab-stop-1',
+        tool: 'spawnAgent',
+        status: 'inProgress',
+        senderThreadId: 'start-thread-id',
+        receiverThreadIds: ['child-a', 'child-b'],
+        prompt: 'two workers',
+        agentsStates: {},
+      },
+    } as never);
+    handlers.descendantNotification('child-a', 'turn/started', {
+      threadId: 'child-a',
+      turn: { id: 'turn-a' },
+    });
+    // 第二个子线程的 turn 身份只有 usage 通知暴露时也必须能停(兼容形态)。
+    handlers.descendantNotification('child-b', 'thread/tokenUsage/updated', {
+      threadId: 'child-b',
+      turnId: 'turn-b',
+      tokenUsage: { total: { totalTokens: 12 } },
+    });
+
+    await handle.stopBackgroundTask!('collab-stop-1');
+    expect(host.request).toHaveBeenCalledWith(Method.TurnInterrupt, {
+      threadId: 'child-a',
+      turnId: 'turn-a',
+    });
+    expect(host.request).toHaveBeenCalledWith(Method.TurnInterrupt, {
+      threadId: 'child-b',
+      turnId: 'turn-b',
+    });
+    await handle.close();
+  });
+
+  it('is a silent no-op for unknown taskIds and already terminal child turns', async () => {
+    const agent = new CodexAgent(createDeps());
+    const { host, handle, handlers } = await startWithStopHost(agent);
+
+    handlers.itemStarted({
+      threadId: 'start-thread-id',
+      turnId: 'root-stop-turn',
+      item: {
+        id: 'spawn-stop-terminal',
+        type: 'subAgentActivity',
+        kind: 'started',
+        agentThreadId: 'child-terminal-thread',
+      },
+    } as never);
+    handlers.descendantNotification('child-terminal-thread', 'turn/started', {
+      threadId: 'child-terminal-thread',
+      turn: { id: 'child-terminal-turn' },
+    });
+    handlers.descendantNotification('child-terminal-thread', 'turn/completed', {
+      threadId: 'child-terminal-thread',
+      turn: { id: 'child-terminal-turn', status: 'completed' },
+    });
+
+    await expect(handle.stopBackgroundTask!('collab-unknown')).resolves.toBeUndefined();
+    await expect(handle.stopBackgroundTask!('spawn-stop-terminal')).resolves.toBeUndefined();
+    expect(host.request).not.toHaveBeenCalledWith(Method.TurnInterrupt, expect.anything());
+
+    // 终态之后迟到的 item/completed 不得把已收口的 turn 复活成可停状态。
+    handlers.descendantNotification('child-terminal-thread', 'item/completed', {
+      threadId: 'child-terminal-thread',
+      turnId: 'child-terminal-turn',
+      item: { id: 'late-tool-item', type: 'commandExecution' },
+    });
+    await handle.stopBackgroundTask!('spawn-stop-terminal');
+    expect(host.request).not.toHaveBeenCalledWith(Method.TurnInterrupt, expect.anything());
+    await handle.close();
+  });
+
+  it('never sends an empty turnId when no live child turn was observed yet', async () => {
+    // turnId 空串在这个 RPC 上是 "startup interrupt"(撤掉尚未开跑的 turn),不是停当前
+    // 那一轮。子线程刚 spawn、turn 身份还没随任何通知到达时,宁可什么都不发。
+    const agent = new CodexAgent(createDeps());
+    const { host, handle, handlers } = await startWithStopHost(agent);
+
+    handlers.itemStarted({
+      threadId: 'start-thread-id',
+      turnId: 'root-stop-turn',
+      item: {
+        id: 'spawn-stop-no-turn-yet',
+        type: 'subAgentActivity',
+        kind: 'started',
+        agentThreadId: 'child-no-turn-thread',
+      },
+    } as never);
+
+    await expect(handle.stopBackgroundTask!('spawn-stop-no-turn-yet')).resolves.toBeUndefined();
+    expect(host.request).not.toHaveBeenCalledWith(Method.TurnInterrupt, expect.anything());
+    await handle.close();
+  });
+
+  it('resolves silently when turn/interrupt rejects', async () => {
+    const { logger, warn } = createLoggerSpy();
+    const agent = new CodexAgent(createDeps({}, { logger }));
+    const { host, handle, handlers } = await startWithStopHost(agent);
+
+    handlers.itemStarted({
+      threadId: 'start-thread-id',
+      turnId: 'root-stop-turn',
+      item: {
+        id: 'spawn-stop-reject',
+        type: 'subAgentActivity',
+        kind: 'started',
+        agentThreadId: 'child-reject-thread',
+      },
+    } as never);
+    handlers.descendantNotification('child-reject-thread', 'turn/started', {
+      threadId: 'child-reject-thread',
+      turn: { id: 'child-reject-turn' },
+    });
+    host.request.mockImplementation(async (method: string) => {
+      if (method === Method.TurnInterrupt) throw new Error('no active turn');
+      return {};
+    });
+
+    // 真失败不致命:卡片保持 running,用户可重试;日志留痕。
+    await expect(handle.stopBackgroundTask!('spawn-stop-reject')).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      'descendant turn/interrupt threw',
+      expect.objectContaining({ turnId: 'child-reject-turn' }),
+    );
+    await handle.close();
+  });
+
+  it('is not offered by the session when descendant stop is unavailable', async () => {
+    // 会话层仍按 handle 是否实现决定能力(未实现 → NotSupportedError),这条钉住
+    // 本次新增确实挂到了 codex handle 上。
+    const agent = new CodexAgent(createDeps());
+    const { handle } = await startWithStopHost(agent, undefined, 'session-descendant-stop-cap');
+    expect(typeof handle.stopBackgroundTask).toBe('function');
+    await handle.close();
+  });
+});
+
 describe('CodexAgent reference directories', () => {
   const profileName = 'cindy-readonly-references';
 

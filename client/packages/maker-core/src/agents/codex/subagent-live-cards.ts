@@ -113,6 +113,15 @@ export interface SubagentLiveCardTracker {
   drainRunningForShutdown(): SubagentLiveCardUpdate[];
   /** 会话收口时清空(与 descendant MCP context 注销同点调用)。 */
   clear(): void;
+  /**
+   * 某张子代理卡(`taskId`)下已知的全部子线程 id。
+   *
+   * 停止子代理要按卡片身份 `taskId` 反查真正的 interrupt 目标 `threadId`:V1 一次 spawn
+   * 可扇出多个 receiver,一个 taskId 对应多个子线程;而 `turn/interrupt` 只认
+   * (threadId, turnId)。返回含已终态线程 —— 终态口径由调用方自己的 live turn 表裁决,
+   * 这里只当「卡里有哪些线程」的登记表,不再养第二份状态。
+   */
+  childThreadIdsForTaskId(taskId: string): string[];
   /** 诊断/测试用:当前跟踪的子代理卡数。 */
   readonly size: number;
 }
@@ -1005,6 +1014,11 @@ export function createSubagentLiveCardTracker(opts: {
         out.push(snapshot(card));
       }
       return out;
+    },
+
+    childThreadIdsForTaskId(taskId: string): string[] {
+      const card = cards.get(taskId);
+      return card ? [...card.threads.keys()] : [];
     },
 
     clear(): void {

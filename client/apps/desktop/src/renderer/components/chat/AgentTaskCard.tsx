@@ -278,8 +278,8 @@ export function AgentTaskCard({
           ? t('chat.agentTask.provider.pi')
           : t('chat.agentTask.provider.claude');
 
-  // 停止按钮:running + 本会话可定位 + claude-code(codex 无 stopTask 通道)。
-  // 点击后交给 main 的 stopAgentTask;成功与否都由 task_notification 事件流收口
+  // 停止按钮:running + 本会话可定位 + 支持单停的引擎(claude-code 后台任务 / codex
+  // 子代理)。点击后交给 main 的 stopAgentTask;成功与否都由 task_notification 事件流收口
   // (状态翻 stopped → 按钮自然消失),这里只管在飞态防连点。失败静默恢复 ——
   // 任务恰好自然结束时 stop 是幂等成功,真失败(不支持等)保持 running 状态可重试。
   const [stopping, setStopping] = useState(false);
@@ -287,7 +287,7 @@ export function AgentTaskCard({
     status === 'running' &&
     Boolean(sessionId) &&
     Boolean(update?.taskId) &&
-    update?.provider === 'claude-code' &&
+    (update?.provider === 'claude-code' || update?.provider === 'codex') &&
     // device-link 镜像会话:session 活在被控端,本地 stopAgentTask 会假成功 —— 不给
     // 按钮。粘滞判定:relay 瞬断清空注册表的窗口内不误判为本机(与面板同口径)。
     !(sessionId && isRemoteSessionSticky(sessionId));
