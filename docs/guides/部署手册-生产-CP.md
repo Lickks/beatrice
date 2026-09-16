@@ -34,7 +34,7 @@ AWB_TOKEN_SIGNING_PRIVATE_KEY=/data/signing/node-token.key
 AWB_TOKEN_SIGNING_PUBLIC_KEY=/data/signing/node-token.pub
 ```
 
-`AWB_MYSQL_DATABASE` 与 `AWB_CONTROL_MYSQL_DATABASE` 都填 CP 库名：前者是容器入口的必填项，后者是 CP 实际连的库，两个都填同一个值即可。`AWB_ADMIN_TOKEN` 是管理端登录口令，用足够长的随机串。
+`AWB_MYSQL_DATABASE` 与 `AWB_CONTROL_MYSQL_DATABASE` 都填 CP 库名，两个填同一个值。`AWB_ADMIN_TOKEN` 是管理端登录口令，用足够长的随机串。
 
 ### 1.3 容器要求
 
@@ -66,14 +66,14 @@ AWB_TOKEN_SIGNING_PUBLIC_KEY=/data/signing/node-token.pub
 
 ## 2. 已有机器升级
 
-CP 升级是换镜像重启，**不动数据库**（除非[总览 3.2](部署手册-生产总览.md) 列出了本版的 ALTER）。
+CP 升级是换镜像重启。数据库通常不动，只有[总览 3.2](部署手册-生产总览.md) 里终点版本高于现场当前 schema 版本的脚本需要先跑。
 
 步骤：
 
-1. 读本版 CHANGELOG，确认有没有 CP 侧的 ALTER；有就先按总览 3.2 对 `beatrice_control` 执行。
+1. 按[总览 3.2](部署手册-生产总览.md)查 `beatrice_control` 当前的 schema 版本，把终点版本高于它的脚本按顺序跑完。没有这样的脚本就跳过这步。
 2. `docker load -i images/beatrice-control-plane-<版本>.tar`。
 3. 停旧容器，用新 tag 起——**环境变量、挂载、端口保持不变**。
-4. 等 `/ready` 返回 `ready`，再强刷管理端页面确认静态资源 hash 变化。
+4. 等 `/ready` 返回 `ready`，再强刷管理端页面确认界面已更新。
 
 注意事项：
 

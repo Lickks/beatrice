@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
 """生产部署手册与「实际发布内容」对账。
 
-这个文件守的是一类不会让任何功能变红的缺陷：改了 SQL / 拆了手册，但运维拿到的
-发布包里还是旧的那份。
+这个文件守的是两类不会让任何功能变红的缺陷。
 
-历史上真实发生过一次——`deploy/production/sql/` 下陆续加了 5 个 ALTER，手册的
-表结构清单还停在 CP schema v6 / Node v3，而代码常量已经是 9 和 5。功能测试全绿，
-DBA 照着手册做就会漏升级，最后在运行时报「列不存在」。这类漂移靠 review 抓不住，
-只能让「脚本存在但手册没写」直接变成测试失败。
+**一类是手册与发布内容对不上**：改了 SQL / 拆了手册，但运维拿到的发布包里还是旧的
+那份。历史上真实发生过——`deploy/production/sql/` 下陆续加了 5 个 ALTER，手册的表
+结构清单还停在 CP schema v6 / Node v3，而代码常量已经是 9 和 5。功能测试全绿，DBA
+照着手册做就会漏升级，最后在运行时报「列不存在」。这类漂移靠 review 抓不住，只能让
+「脚本存在但手册没写」直接变成测试失败。
 
-三条不变量：
+**另一类是手册写了运维拿不到的东西**：手册是给运维的，而运维手上只有发布包（两个
+`images/*.tar`、`sql/`、`docs/` 三篇手册），没有源码仓、没有 git、没有 `CHANGELOG.md`。
+曾经写过「读本版 CHANGELOG 确认有没有 ALTER」——运维根本没这个文件；也写过源码仓库
+路径、内部模块名、我们的改造理由。运维照做会卡住，或读到一堆与其动作无关的信息。
 
-1. `deploy/production/sql/` 里每个 ALTER 都必须在总览手册里出现。
-2. 手册声明的目标版本 == 代码里的 SCHEMA_VERSION 常量。
+不变量：
+
+1. `deploy/production/sql/` 里每个脚本都必须在总览手册里出现。
+2. 脚本名必须是发行版区间；每个角色的最新脚本终点 == 代码里的 SCHEMA_VERSION。
 3. `docs/guides/` 下的每篇部署手册都必须在发布打包脚本的收录列表里。
+4. 手册里不得出现运维拿不到的文件名或内部标识；落笔角度是「对现场的影响」。
 """
 
 from __future__ import annotations
@@ -34,6 +40,21 @@ _SQL_DIR = _REPO_ROOT / "deploy" / "production" / "sql"
 _GUIDES_DIR = _REPO_ROOT / "docs" / "guides"
 _OVERVIEW = _GUIDES_DIR / "部署手册-生产总览.md"
 _EXPORTER = _REPO_ROOT / "deploy" / "production" / "offline" / "export-release.sh"
+
+# 运维拿不到、或不该在运维手册里出现的标识。每一条都得是「运维照做会卡住」或
+# 「与运维动作无关」的东西，别把 DBA 真会用的词（如表名、SQL 语句）塞进来。
+_DEV_ONLY_TOKENS = {
+    "CHANGELOG": "CHANGELOG.md 不进发布包（发版说明明确禁止），运维没有这个文件",
+    "源码仓库": "运维手上没有源码仓",
+    "deploy/systemd": "该目录不进发布包，手册要自带文件全文",
+    "AWB_LAB_HOST": "lab 专用变量，生产现场不设",
+    ".env.lab": "lab 专用文件",
+    "awb_cp": "服务端内部包名，运维用不上",
+    "awb_node": "服务端内部包名，运维用不上",
+    "awb_common": "服务端内部包名，运维用不上",
+    "control_store.py": "内部源码路径",
+    "runtime.config": "内部配置键",
+}
 
 
 def _overview_text() -> str:
@@ -126,4 +147,39 @@ def test_every_deployment_manual_ships_in_release_package() -> None:
     assert not missing, (
         f"这些手册没有进 export-release.sh 的收录列表：{missing}。"
         "运维拿到发布会缺文档。"
+    )
+
+
+def test_manuals_are_free_of_developer_only_references() -> None:
+    """手册里不能出现运维拿不到的文件名 / 内部标识。
+
+    最典型的一次：升级步骤让运维「读本版 CHANGELOG 确认有没有 ALTER」，而
+    CHANGELOG.md 明确不进发布包。运维手上没有它，这一步直接卡住。同类还有源码仓库
+    路径、服务端内部包名、lab 专用变量——都不属于运维能看到的范围。
+    """
+    hits: list[str] = []
+    for path in sorted(_GUIDES_DIR.glob("部署手册-生产-*.md")):
+        text = path.read_text(encoding="utf-8")
+        hits += [
+            f"{path.name} 出现 `{token}`：{why}"
+            for token, why in _DEV_ONLY_TOKENS.items()
+            if token in text
+        ]
+    assert not hits, "部署手册是给运维看的，不能引用运维拿不到的东西：\n" + "\n".join(hits)
+
+
+def test_overview_describes_field_impact_not_our_changes() -> None:
+    """表结构清单的落笔角度必须是「对现场的影响」，不是「我们改了什么」。
+
+    列头写着「改了什么」，就会顺着写成改造叙事（「模型目录不再物化成登记表」这类），
+    运维读了也不知道要不要备份、会不会丢数据。换成「对现场的影响」后，同一张表自然
+    写出风险、备份和重配要求。
+    """
+    overview = _overview_text()
+    assert overview.count("对现场的影响") >= 2, (
+        "总览手册的 CP / Node 两张表结构清单都要用「对现场的影响」做列头"
+    )
+    assert "改了什么" not in overview, (
+        "表结构清单不要用「改了什么」做列头——这个角度会写成改造叙事，"
+        "换成「对现场的影响」（风险 / 备份 / 要不要重配）"
     )

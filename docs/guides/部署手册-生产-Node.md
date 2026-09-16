@@ -14,14 +14,14 @@ Node 是执行节点，用户的 agent、工作区、会话都在这里跑。共
 
 ### 1.1 宿主机准备（先于启动 Docker）
 
-**这一步不做，Node 起不来。** 两个开关各管一个故障分支，缺一不可：
+**这一步不做，Node 起不来。** 要同时改两个系统开关，各治一个故障，缺一不可：
 
-- Ubuntu / Debian 的 `bwrap-userns-restrict` 处于 enforce 时，`bwrap` 子进程被套进 `unpriv_bwrap (enforce)`，`setgid` / `setuid` 被拒，节点 `setpriv` 降权报 EPERM。节点启动时即使还没有任何用户，也会跑一次 `bwrap + setpriv` 自检；命中该 profile 就拒绝就绪。
-- 只卸 profile、`kernel.apparmor_restrict_unprivileged_userns` 仍为 1（发行版默认）时，非特权 `bwrap` 创建 user namespace 会落进内核兜底策略 `unprivileged_userns`，`net_admin` 被拒，`bwrap --unshare-all` 报 `loopback: Failed RTM_NEWADDR: Operation not permitted`。宿主上依赖 bwrap 的组件随之故障，典型是 GNOME：glycin / gdk-pixbuf 图片解码全部失败，GDM 登录界面只剩时钟、没有账号输入框。
+- **卸载 `bwrap-userns-restrict` profile**（Ubuntu / Debian 自带）。只改 sysctl 不卸它：Node 启动时的沙箱自检会失败，节点拒绝就绪，日志里带 `isolation_host_apparmor_bwrap`。
+- **置 `kernel.apparmor_restrict_unprivileged_userns=0`**。只卸 profile 不置它：宿主上依赖沙箱的组件会跟着坏，典型是 GNOME——图片解码全部失败，登录界面只剩时钟、没有账号输入框。
 
-所以宿主要**同时**保持 profile 卸载并置 `kernel.apparmor_restrict_unprivileged_userns=0`。不要只做一半，不要单边还原：单独恢复 profile 会让节点拒绝就绪，单独改回 sysctl 会再弄挂宿主桌面。
+两边都要到位，也不要单边还原：恢复 profile 会让节点拒绝就绪，改回 sysctl 会再弄挂宿主桌面。
 
-在每台 Node 宿主机、**启动 Docker 之前**写入三个文件并启用，内容与启用命令见[附录 A](#附录-a-宿主机-apparmor-三件套)。包升级可能重新启用该 profile，所以用 systemd 单元保证它在 Docker 之前跑。
+在每台 Node 宿主机、**启动 Docker 之前**写入三个文件并启用，内容与启用命令见[附录 A](#附录-a-宿主机-apparmor-三件套)。系统包升级可能重新启用该 profile，所以用 systemd 单元保证它在 Docker 之前跑。
 
 验证：
 
@@ -118,7 +118,7 @@ AWB_ISOLATION_USER_PREFIX=awb_
 
 Node 升级是换镜像重启。按顺序：
 
-1. 读本版 CHANGELOG，确认有没有 Node 侧的 ALTER；有就先按[总览 3.2](部署手册-生产总览.md) 对**每个** Node 库执行一遍。
+1. 按[总览 3.2](部署手册-生产总览.md)查**每个** Node 库当前的 schema 版本，把终点版本高于它的脚本按顺序跑完。没有这样的脚本就跳过这步。
 2. `docker load -i images/beatrice-execution-node-<版本>.tar`。
 3. 停旧容器，用新 tag 起——**环境变量、挂载、端口保持不变**，`/data` 沿用同一个卷。
 4. 等 `/ready` 返回 `ready`，在 CP 管理端确认节点仍在线。
@@ -133,7 +133,7 @@ Node 升级是换镜像重启。按顺序：
 
 ## 附录 A 宿主机 AppArmor 三件套
 
-三个文件在源码仓库 `deploy/systemd/` 有收录，离线发布包不包含该目录。
+下面三个文件按原文写入对应路径。
 
 `/usr/local/sbin/beatrice-apparmor-guard`：
 
@@ -201,21 +201,17 @@ sysctl --system
 
 ### 刷新机制
 
-订阅模式下节点**不自己发 token 请求**，而是委托容器内的官方 `claude` CLI 跑一次最小推理，由 CLI 按自己的续期逻辑写回共享凭证文件，节点只观察 access token 有没有换代。
-
-原因：`POST https://platform.claude.com/v1/oauth/token` 的边缘防护会拒掉自己拼的请求（Python urllib / 裸 Node fetch / curl 表现一致，协议层逐字对齐仍被拒），而同机、同账号、同一枚 token、同一出口 IP 下官方 CLI 刷得动。
-
-现场要保证三件事：
+订阅凭证的续期由容器内的官方 `claude` CLI 完成，节点只负责观察 token 有没有换代。所以现场要保证三件事：
 
 - 容器内有可执行的 `claude`（非默认名时用 `AWB_CLAUDE_BIN` 指定）。
 - 挂进来的 `~/.claude` 可写：CLI 和节点写的是同一份凭据文件，并共用 `.oauth_refresh.lock` 跨进程锁。
 - 节点能访问 `platform.claude.com` 和 `api.anthropic.com`——出网的是 CLI 子进程。
 
-`AWB_OAUTH_REFRESH_VIA_CLI=0` 可退回节点直发 HTTP（自带 `claude-code/<版本>` UA），仅用于排查。
+出网被拦时先按下面的命令判定链路，再考虑加代理。`AWB_OAUTH_REFRESH_VIA_CLI=0` 可让节点自己发请求，仅用于排查（日常不要设）。
 
 ### 判定链路是否通
 
-Node 宿主机或容器内均可执行（400=链路通、403=被边缘拦）：
+Node 宿主机或容器内均可执行（400=链路通、403=被边缘拦）。其中 UA 必须照抄：它要跟节点镜像里 `claude` 的版本对上，镜像升级后这个号可能变，以镜像内 `claude --version` 为准。
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -m 15 -X POST \
