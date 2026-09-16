@@ -30,6 +30,7 @@ import { registerRemoteHistoryIpc } from './history';
 
 import { createLogger } from '../../logger';
 import { recordDesktopDevLocalDbStartupResult } from '../../devStartupStatus';
+import { readCodexSubagentRecord } from '../../awb/codexSubagentRecord.js';
 import { createOwnerEnsureCoordinator } from './ownerEnsureCoordinator';
 import { reconcileSessionMediaRefsForDeletedSessions } from '../../cindy-media/sessionCleanup';
 import { reconcileMediaRefCompensationsForOwner } from '../../cindy-media/refCompensationJournal';
@@ -236,7 +237,7 @@ export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
   registerRecentWorkdirsIpc();
   registerProjectAliasesIpc();
   registerRightSidebarTabsIpc();
-  registerSubagentRunsIpc();
+  registerSubagentRunsIpc({ readCodexSubagentRecord });
   registerSearchIpc();
   registerDevSqliteVecIpc();
 }

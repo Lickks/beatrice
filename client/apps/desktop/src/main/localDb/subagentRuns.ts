@@ -794,6 +794,24 @@ async function readableSession(sessionId: string): Promise<{
   return session ?? null;
 }
 
+/**
+ * 父会话的「记录在哪台机器上」——决定子代理的 harness 原件在不在 AWB Server 上。
+ *
+ * 判据交给调用方(`isAwbBackedSession(workingDir, remoteHostId)`):这里只把两个事实
+ * 取出来,不替它下结论 —— `awb://` 与 `ssh://` 两种前缀都要成立,只认 `remoteHostId`
+ * 会把 SSH 项目整类漏掉。
+ */
+export async function getSubagentRunSessionTransport(
+  sessionId: string,
+): Promise<{ workingDir: string | null; remoteHostId: string | null } | null> {
+  const [session] = await getDbClient()
+    .drizzle.select({ workingDir: sessions.workingDir, remoteHostId: sessions.remoteHostId })
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), ne(sessions.status, 'deleted')))
+    .limit(1);
+  return session ?? null;
+}
+
 export async function listVisibleSubagentObservationIdentities(
   sessionId: string,
 ): Promise<VisibleSubagentObservationIdentity[]> {

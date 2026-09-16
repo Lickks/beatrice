@@ -1524,17 +1524,24 @@ export async function awbListTranscripts(
   return { files, truncated: Boolean(res.truncated) };
 }
 
-/** Read one transcript from `offset`; content is always cut at a line boundary. */
+/**
+ * Read one transcript from `offset`; content is always cut at a line boundary.
+ *
+ * `maxBytes` 是这次读取的上限(Server 侧另有 4MB 硬顶,低于 64KB 会被抬到 64KB)。
+ * 只在需要「文件一头一尾」的调用方有意义:不传就是 Server 默认,一次最多 4MB。
+ */
 export async function awbReadTranscriptChunk(
   agent: AwbRpcAgent,
   remotePath: string,
   offset = 0,
+  maxBytes?: number,
 ): Promise<AwbTranscriptChunk | null> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ transcript?: Record<string, unknown> | null }>('transcript_read', {
     agent,
     path: remotePath,
     offset: Math.max(0, Math.floor(offset)),
+    ...(maxBytes ? { max_bytes: Math.floor(maxBytes) } : {}),
   });
   const rec = res.transcript;
   if (!rec) return null;

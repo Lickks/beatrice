@@ -8,6 +8,7 @@ import {
   SUBAGENT_RUNS_CHANGED_CHANNEL,
   type SubagentCapabilities,
   type SubagentProvider,
+  type SubagentRunDetail,
   type SubagentRunDetailResponse,
   type SubagentRunStatus,
   type SubagentRunsChangedPayload,
@@ -16,11 +17,13 @@ import {
 } from '@cindy/maker-shared/subagent-workspace';
 
 import { activeOwnerScopeKey, getActiveDataOwnerPushStamp } from '../../appSessionState.js';
+import { isAwbBackedSession } from '../../../shared/awbProfile.js';
 import { isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
 import {
   isDataOwnerBroadcastScopeCurrent,
   type DataOwnerBroadcastScope,
 } from '../../device-link/broadcast-tap.js';
+import { createLogger } from '../../logger.js';
 import {
   assertTrustedAppRendererEvent,
   isTrustedAppRendererWindow,
@@ -33,9 +36,12 @@ import {
 } from '../../utils/ipcValidate.js';
 import {
   getSubagentRunDetail,
+  getSubagentRunSessionTransport,
   listSubagentRuns,
   persistSubagentTaskUpdate,
 } from '../subagentRuns.js';
+
+const log = createLogger('subagent-runs-ipc');
 
 const RUN_DIRECTORY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -198,14 +204,80 @@ function maskUnavailableResume<T extends { status: SubagentRunStatus; capabiliti
   return { ...run, capabilities: { ...run.capabilities, resume: false } };
 }
 
+/**
+ * 取一条 Codex 子代理的 harness 原件(任务说明 / 回传结果)。
+ *
+ * 注入而不是 import:AWB 记录在 Server 上,读它要走 `awb/*` 那条链路,而本层是存储
+ * 投影 —— 与上面 `enqueueDurableWrite` 同一条理由,向上依赖由组合根
+ * (`registerAll.ts`)提供。没有注入时保持原样(取不到就是取不到),不报错。
+ */
+export type CodexSubagentRecordResolver = (input: {
+  providerRunIds: readonly string[];
+  agentPath?: string;
+}) => Promise<{ assignment?: string; returnedResult?: string } | null>;
+
+let resolveCodexSubagentRecord: CodexSubagentRecordResolver | null = null;
+
+/**
+ * 用 harness 原件补上 Codex 详情页缺的那两段。
+ *
+ * Codex 的 Multi-Agent V2 只把子代理活动(四字段)推上协议面,任务说明与回传结果都
+ * 不在里面 —— 但它们就在子线程 rollout 的明文记录里,按 threadId 读得到。**只在库里
+ * 的值为空时填**:V1 的富卡自带 `description`,不该被回读的记录改写。
+ *
+ * 读失败一律保持原样:详情页是每秒轮询的读路径,一次取数失败不能把整个详情读判错。
+ */
+async function fillCodexRecord(
+  run: SubagentRunDetail,
+  sessionId: string,
+): Promise<SubagentRunDetail> {
+  if (run.provider !== 'codex') return run;
+  if (run.description && run.returnedResult) return run;
+  const resolver = resolveCodexSubagentRecord;
+  if (!resolver) return run;
+  try {
+    const transport = await getSubagentRunSessionTransport(sessionId);
+    // 记录在 Server 上才谈得上回读。`awb://` 与 `ssh://` 都是 Beatrice 托管的项目,
+    // 判据用 isAwbBackedSession,不是只看 remoteHostId。
+    if (!transport || !isAwbBackedSession(transport.workingDir, transport.remoteHostId)) {
+      return run;
+    }
+    const record = await resolver({
+      providerRunIds: run.providerRunIds,
+      // 只有 agent path 才配得上收件人(形如 `/root/<name>`)。V1 的 title 是工具名,
+      // 拿它去匹配收件人只会白试一次,不如不传、直接走「第一条 agent 消息」。
+      ...(run.title?.startsWith('/') ? { agentPath: run.title } : {}),
+    });
+    if (!record) return run;
+    const description = run.description ?? record.assignment;
+    // 答复只在子代理收口后才有;运行中读到的那条不算「回传结果」。
+    const returnedResult =
+      run.returnedResult ?? (run.status === 'running' ? undefined : record.returnedResult);
+    if (description === run.description && returnedResult === run.returnedResult) return run;
+    return {
+      ...run,
+      ...(description ? { description } : {}),
+      ...(returnedResult ? { returnedResult } : {}),
+    };
+  } catch (error) {
+    log.debug('codex subagent record fill failed', {
+      sessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return run;
+  }
+}
+
 export function registerSubagentRunsIpc(
   options: {
     enqueueDurableWrite?: DurableWriteEnqueue;
     isParentPiSessionLive?: ParentPiSessionLivePredicate;
+    readCodexSubagentRecord?: CodexSubagentRecordResolver;
   } = {},
 ): void {
   enqueueProjectionWrite = options.enqueueDurableWrite ?? runProjectionWriteDirectly;
   isParentPiSessionLive = options.isParentPiSessionLive ?? (() => true);
+  resolveCodexSubagentRecord = options.readCodexSubagentRecord ?? null;
   const assertTrustedCaller = (event: Electron.IpcMainInvokeEvent): void => {
     if (!isDeviceLinkInvoke()) assertTrustedAppRendererEvent(event);
   };
@@ -237,7 +309,7 @@ export function registerSubagentRunsIpc(
     }
     const runIdOrAlias = requireString(body.runIdOrAlias, 'runIdOrAlias');
     const run = await getSubagentRunDetail(sessionId, provider, runIdOrAlias);
-    let projectedRun = run;
+    let projectedRun = run ? await fillCodexRecord(run, sessionId) : run;
     return {
       supported: projectedRun !== undefined,
       run: projectedRun ? maskUnavailableResume(projectedRun, sessionId) : null,
