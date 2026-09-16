@@ -34,7 +34,15 @@ AWB_TOKEN_SIGNING_PRIVATE_KEY=/data/signing/node-token.key
 AWB_TOKEN_SIGNING_PUBLIC_KEY=/data/signing/node-token.pub
 ```
 
-`AWB_MYSQL_DATABASE` 与 `AWB_CONTROL_MYSQL_DATABASE` 都填 CP 库名，两个填同一个值。`AWB_ADMIN_TOKEN` 是管理端登录口令，用足够长的随机串。
+`AWB_MYSQL_DATABASE` 与 `AWB_CONTROL_MYSQL_DATABASE` 都填 CP 库名，两个填同一个值。
+
+`AWB_ADMIN_TOKEN` 是管理端登录口令，**自己生成、必须填**：
+
+```bash
+openssl rand -hex 32
+```
+
+生成后记下来——登录管理端、后面建节点调 `/rpc` 都要用它。**漏填的后果是它静默用镜像里的开发默认值 `admin-dev-token-change-me`**，等于管理端没有口令。填错或想换就改这个变量再重启容器。
 
 ### 1.3 容器要求
 

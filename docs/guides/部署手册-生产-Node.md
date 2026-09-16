@@ -32,16 +32,16 @@ sysctl kernel.apparmor_restrict_unprivileged_userns    # 应为 0
 
 ### 1.2 物理机 Claude 登录
 
-「从节点 Claude 登录同步」扫的是节点容器内路径，常见为 `/root/.claude/.credentials.json`，看不见未挂载的 Docker 宿主机家目录。**不要挂单个 json 文件**——单文件 bind 会钉住 inode，物理机重新 `claude auth login` 后容器仍读旧文件。
+产出物是物理机上一个已登录的 `~/.claude` 目录，后面整目录挂进容器。**不要挂单个 json 文件**——单文件 bind 会钉住 inode，物理机重新登录后容器仍读旧文件。
 
-1. 在 Node 物理机用运维账号执行 `claude auth login`。
-2. 把该账号的整个 `~/.claude` 目录**读写**挂进容器 `/root/.claude`。节点刷新订阅时会写回同一份凭据并创建 `.oauth_refresh.lock`，不能用 `:ro`。例：
+1. **【人工】** 在 Node 物理机用运维账号执行 `claude auth login`。这是交互式浏览器登录，没法脚本化，必须人在机器上完成。
+2. 把该账号的整个 `~/.claude` 目录**读写**挂进容器 `/root/.claude`（节点刷新订阅时会写回同一份凭据并创建 `.oauth_refresh.lock`，所以不能是 `:ro`）：
 
 ```text
 -v /home/devops/.claude:/root/.claude
 ```
 
-3. 在 Admin Web 节点详情点「从节点 Claude 登录同步」。
+3. 在管理端节点详情点「从节点 Claude 登录同步」。
 4. 在「设置 → 模型与认证」把认证模式改成 `claude_subscription`。**只同步、不切模式，会话仍走网关**；保存后同一页的模型表只显示订阅目录。
 
 订阅模式下的出网要求与代理配置见[附录 B](#附录-b-claude-订阅与出网)。
@@ -86,7 +86,6 @@ AWB_ISOLATION_USER_PREFIX=awb_
 - 容器端口 `8788` **只绑宿主 `127.0.0.1:8788`**。
 - 需要 `CAP_SYS_ADMIN`、`seccomp=unconfined`、`apparmor=unconfined`。
 - 必须 `--init`（或 compose `init: true`）：PID 1 用 tini 收割沙箱子进程。Python 当 PID 1 时，短命 `bwrap` 会变成僵尸并把节点打挂。
-- 宿主机的 AppArmor 开关见 1.1，容器内 `apparmor=unconfined` 不够。
 
 ### 1.5 验收
 
@@ -106,13 +105,25 @@ AWB_ISOLATION_USER_PREFIX=awb_
 
 ## 2. 加一台新 Node
 
-与全新部署的差别只有一处：机器还没在 CP 登记过，先去拿身份。
+与全新部署的差别只有一处：机器还没在 CP 登记过，先去拿身份。顺序：
 
-1. **在 CP 管理端登记**：「资源」页 → 新增节点 → 填名称和 `public_url`。提交后弹窗给出 **credential，只显示一次**，连同系统分配的 `node_id` 一起记下来。
-2. 在新机器上建库建账号：复制 `init-databases.sql` 的 Node 段，改库名、账号、来源主机、密码后执行，再对该库执行 `init-schema-node.sql`。库名账号与已有 Node 区分开。
-3. 按第 1 节走完：宿主 AppArmor（1.1）→ Claude 登录（1.2）→ 环境变量（1.3，用刚拿到的 `node_id` 和 credential）→ 起容器（1.4）→ 验收（1.5）。
+1. 建库建账号：复制 `init-databases.sql` 的 Node 段，改库名、账号、来源主机、密码后执行，再对该库执行 `init-schema-node.sql`。库名账号与已有 Node 区分开。
+2. 在 CP 建节点，拿到 `node_id` 和 credential（见下）。
+3. 按第 1 节走完：宿主 AppArmor → Claude 登录 → 环境变量（填刚拿到的 `node_id` 和 credential）→ 起容器 → 验收。
 
-已有 Node 的环境不需要为此重跑任何全局 SQL。
+### 2.1 建节点并取得 credential
+
+在 CP 主机执行（`AWB_ADMIN_TOKEN` 用 CP 篇里生成的那个）：
+
+```bash
+curl -s -X POST http://127.0.0.1:8788/rpc \
+  -H "Authorization: Bearer $AWB_ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"method":"admin_node_create","params":{"name":"node-01","public_url":"https://node-01.example.internal"}}'
+```
+
+返回的 `result.node.id` 是 `node_id`，`result.credential` 是 credential。**credential 只在这里出现一次**，当场记下——它只存哈希，事后取不回，丢了只能在管理端对这台节点重发（`admin_node_rotate_credential`），重发后旧的要换掉才能上线。
+
+也可以在管理端「资源 → 新增节点」里操作，效果相同。两种方式都要求这台节点的对外地址此时已定。
 
 ## 3. 已有机器升级
 

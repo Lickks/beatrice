@@ -183,3 +183,37 @@ def test_overview_describes_field_impact_not_our_changes() -> None:
         "表结构清单不要用「改了什么」做列头——这个角度会写成改造叙事，"
         "换成「对现场的影响」（风险 / 备份 / 要不要重配）"
     )
+
+
+def test_overview_covers_where_each_value_comes_from() -> None:
+    """手册开头必须交代每个值的来源。
+
+    读者实际是照着手册干活的 AI，它不知道这些值从哪来，而失败方式不是报错——是
+    填一个看似合理的值继续往下走，到运行期才暴露。所以每个值的来源、以及「拿不到
+    就去问人」这条，得写在手册里而不是留在人的经验里。
+    """
+    overview = _overview_text()
+    assert "先备齐这些值" in overview, (
+        "总览开头要有「先备齐这些值」的来源清单，否则读者不知道这些值该向谁要"
+    )
+    for label, why in (
+        ("AWB_ADMIN_TOKEN", "口令是自生成的，且漏填会静默用开发默认值"),
+        ("node_id", "节点身份，CP 建节点时分配"),
+        ("credential", "只显示一次、事后取不回，必须当场记下"),
+        ("现场提供", "现场决定的值要标明来源是现场，读者拿不到就得问人"),
+    ):
+        assert label in overview, f"来源清单里缺少 `{label}`（{why}）"
+
+
+def test_manual_marks_steps_that_need_a_human() -> None:
+    """交互式、只能由人做的步骤要标出来，读者才会转交而不是硬试。
+
+    拿 `claude auth login` 来说：它是浏览器交互登录，脚本没法代劳。不标的话读者
+    会去尝试各种自动化，白花时间；标了就知道该找现场的人。
+    """
+    overview = _overview_text()
+    assert "【人工】" in overview, "总览要说明【人工】记号的含义"
+    node = (_GUIDES_DIR / "部署手册-生产-Node.md").read_text(encoding="utf-8")
+    assert "【人工】" in node, (
+        "Node 篇里 claude auth login 这类交互步骤要标【人工】——读者没法脚本化它"
+    )
