@@ -32,6 +32,8 @@
  * spawning a subshell per command, which would lose that state every time.
  */
 
+import { StringDecoder } from 'node:string_decoder';
+
 import type { Client, ClientChannel } from 'ssh2';
 
 import { SshDiagError, type SshExecResult } from './connect.js';
@@ -84,6 +86,14 @@ interface Pending {
   id: string;
   stdout: string;
   stderr: string;
+  /**
+   * Hold a multi-byte UTF-8 sequence that straddles two `data` chunks until
+   * the rest of it arrives, instead of decoding each chunk on its own (which
+   * would turn a split character into two U+FFFD). One per stream: a partial
+   * sequence on stderr must never be completed by stdout's next byte.
+   */
+  stdoutDecoder: StringDecoder;
+  stderrDecoder: StringDecoder;
   stdoutDone: boolean;
   stderrDone: boolean;
   exitCode: number | null;
@@ -321,6 +331,8 @@ export class CommandShell {
         id,
         stdout: '',
         stderr: '',
+        stdoutDecoder: new StringDecoder('utf8'),
+        stderrDecoder: new StringDecoder('utf8'),
         stdoutDone: false,
         stderrDone: false,
         exitCode: null,
@@ -407,10 +419,9 @@ export class CommandShell {
   private absorb(chunk: Buffer, which: 'stdout' | 'stderr'): void {
     const pending = this.pending;
     if (!pending) return;
-    const text = chunk.toString('utf8');
 
     if (which === 'stdout') {
-      pending.stdout += text;
+      pending.stdout += pending.stdoutDecoder.write(chunk);
       // Exit code rides the stdout marker.
       const hit = new RegExp(`\\n?${pending.id}(-?\\d+)\\n`).exec(pending.stdout);
       if (hit) {
@@ -419,7 +430,7 @@ export class CommandShell {
         pending.stdoutDone = true;
       }
     } else {
-      pending.stderr += text;
+      pending.stderr += pending.stderrDecoder.write(chunk);
       const hit = new RegExp(`\\n?${pending.id}\\n`).exec(pending.stderr);
       if (hit) {
         pending.stderr = pending.stderr.slice(0, hit.index);
@@ -444,6 +455,10 @@ export class CommandShell {
     this.detachAbort(pending);
     this.pending = null;
     this.armIdle();
+    // Release the bytes a decoder was still holding. Output that ends inside a
+    // multi-byte character would otherwise lose its last one or two bytes.
+    pending.stdout += pending.stdoutDecoder.end();
+    pending.stderr += pending.stderrDecoder.end();
     pending.resolve({
       stdout: pending.discard ? '' : pending.stdout,
       stderr: pending.discard ? '' : pending.stderr,

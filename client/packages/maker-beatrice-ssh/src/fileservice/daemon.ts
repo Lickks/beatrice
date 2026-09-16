@@ -30,6 +30,7 @@ import {
 } from './protocol.js';
 import { StreamingSearchManager } from './search.js';
 import { AbsolutePathWatchManager } from './watch.js';
+import { trimPartialUtf8Tail } from '../utf8.js';
 
 /** Refuse to pull more than this into a readFile result. Matches remotefs.ts. */
 export const READ_MAX_BYTES = 2 * 1024 * 1024;
@@ -259,12 +260,18 @@ async function readFile(params: Params<'readFile'>): Promise<Result<'readFile'>>
 
   if (buf.includes(0)) throw new FsError('BINARY_FILE', `BINARY_FILE: ${target}`);
 
+  // The read is capped by a byte count, so its last character can be cut in
+  // half; trimming that fragment keeps a truncated read from ending in
+  // mojibake. Same helper the shell transport uses, so both agree byte for byte.
+  const capped = Number(st.size ?? 0) > cap;
+  if (capped) buf = trimPartialUtf8Tail(buf);
+
   const whole = {
     path: target,
     content: buf.toString('utf8'),
     size: Number(st.size ?? 0),
     mtime: mtimeSec(st),
-    truncated: Number(st.size ?? 0) > cap,
+    truncated: capped,
   };
   if (!sliced) return whole;
 

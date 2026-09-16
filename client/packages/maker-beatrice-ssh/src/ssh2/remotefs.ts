@@ -21,6 +21,7 @@ import type { SFTPWrapper, Stats } from 'ssh2';
 import type { FsRpcMethods } from '../fileservice/protocol.js';
 import { getFileServiceClient, markRpcDead } from '../fileservice/lifecycle.js';
 import { shellQuote } from '../target.js';
+import { trimPartialUtf8Tail } from '../utf8.js';
 import type { HostEntry } from '../hoststore.js';
 import { SshDiagError } from './connect.js';
 import { getRemoteCaps, statSizeMtimeCmd, type RemoteCaps } from './remote-caps.js';
@@ -428,24 +429,26 @@ export async function stat(
 }
 
 /**
- * Raw file bytes safely carryable through one `pool.run()` as base64: base64
- * inflates ~4/3 plus ~1.3% wrap-newline overhead, and command-shell.ts caps
- * one command's stdout at 512KB. 350KB raw → ~484KB of base64 text, safely
- * under that cap with margin for the header line and general safety.
+ * Stdout budget for one read command: the base64 of `cap` raw bytes plus the
+ * `OK <size> <mtime>` header line. Base64 inflates 4/3, so a full 2MB read
+ * needs ~2.7MB of stdout — far past command-shell.ts's 512KB default, which is
+ * why this is passed explicitly. A read that somehow still overruns the budget
+ * is refused rather than half-decoded (`run.truncated` below).
  */
-const SHELL_READ_SAFE_BYTES = 350 * 1024;
+function readStdoutBudget(cap: number): number {
+  return 4 * Math.ceil(cap / 3) + 1024;
+}
 
 /**
  * Read a text file. Binary content is refused rather than mangled.
  *
  * One `pool.run()` round trip on the shared shell, not four SFTP calls (stat,
  * open, read, close). The remote script stats the file, then base64-encodes
- * the slice before printing it: base64 is pure ASCII, so it cannot be
- * corrupted by command-shell.ts's per-chunk `toString('utf8')` decode the way
- * a raw multi-byte UTF-8 read could be — a character split across two TCP
- * chunks decodes to a mangled half on each side, base64 has no such
- * multi-byte sequence to split. The tradeoff is a smaller one-shot ceiling
- * than the old SFTP path's 2MB, see `SHELL_READ_SAFE_BYTES`.
+ * the slice before printing it: base64 is pure ASCII, so no byte of the
+ * payload can be mistaken for shell syntax or for the command's own framing
+ * markers. The ceiling is the same 2MB the tool advertises — `cap` and the
+ * shell's stdout budget are derived from one another, so the transport never
+ * cuts a read short of what the caller asked for.
  *
  * `offset` / `limit` slice by line, like the local Read tool: a 4000-line file
  * that only needs one function around line 3000 should not cross the wire
@@ -489,9 +492,9 @@ async function readFileViaShell(
   const maxBytes = Math.min(Math.max(1, opts.maxBytes ?? READ_MAX_BYTES), READ_MAX_BYTES);
   const sliced = opts.offset !== undefined || opts.limit !== undefined;
 
-  // The shell-transport-safe cap is well below the tool-level `maxBytes`
-  // ceiling (2MB) — the smaller of the two always wins.
-  const cap = Math.max(1, Math.floor(Math.min(maxBytes, SHELL_READ_SAFE_BYTES)));
+  // The whole read rides one command; its stdout budget is sized from this
+  // cap, so the tool-level `maxBytes` is the only ceiling in play.
+  const cap = Math.max(1, Math.floor(maxBytes));
   const caps = await getRemoteCaps(pool, host);
   const statCmd = statSizeMtimeCmd(caps, '"$f"');
   // DIR / MISSING / NOSTAT branch via plain if/elif rather than `cmd || {
@@ -512,11 +515,13 @@ elif st=$(${statCmd}) && [ -n "$st" ]; then
 else
   printf 'NOSTAT\\n'
 fi`;
-  const run = await pool.runInternal(host, script);
+  const run = await pool.runInternal(host, script, {
+    maxOutputBytes: readStdoutBudget(cap),
+  });
   if (run.truncated) {
-    // command-shell.ts's own 512KB stdout cap fired despite our sizing — the
-    // base64 payload may be mid-stream-cut. Decoding a partial base64 blob
-    // would silently corrupt the tail instead of raising, so refuse outright.
+    // The stdout budget fired despite being sized off `cap` — the base64
+    // payload may be mid-stream-cut. Decoding a partial base64 blob would
+    // silently corrupt the tail instead of raising, so refuse outright.
     throw new SshDiagError(
       'INTERNAL',
       `remote read output for ${target} was cut off by the shell transport cap; try a smaller maxBytes or offset/limit`,
@@ -548,16 +553,21 @@ fi`;
   }
   const size = Number(okMatch[1]);
   const mtime = Math.floor(Number(okMatch[2]));
-  const buf = Buffer.from(b64Blob.replace(/\s+/g, ''), 'base64');
+  let buf: Buffer = Buffer.from(b64Blob.replace(/\s+/g, ''), 'base64');
   if (buf.includes(0)) {
     throw new SshDiagError('INTERNAL', `BINARY_FILE: ${target}`);
   }
+  // The read was cut by a byte count, so its last character can be half
+  // present — drop that fragment rather than decode it into a trailing U+FFFD.
+  // A whole-file read is decoded exactly as it arrived.
+  const capped = size > cap;
+  if (capped) buf = trimPartialUtf8Tail(buf);
   const whole = {
     path: target,
     content: buf.toString('utf8'),
     size,
     mtime,
-    truncated: size > cap,
+    truncated: capped,
   };
 
   if (!sliced) return whole;

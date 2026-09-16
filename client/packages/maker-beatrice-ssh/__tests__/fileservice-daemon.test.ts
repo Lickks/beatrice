@@ -171,6 +171,24 @@ describe('file-service daemon', () => {
     });
   });
 
+  it('readFile does not end a capped read in mojibake when the cut splits a character', async () => {
+    await client.connect();
+    // Four 3-byte characters; maxBytes 7 cuts the third one a byte short.
+    const target = path.join(root, 'capped-utf8.txt');
+    await fsWriteFile(target, Buffer.from('中文数据', 'utf8'));
+
+    const capped = await client.request('readFile', { path: target, maxBytes: 7 });
+
+    expect(capped.truncated).toBe(true);
+    expect(capped.content).toBe('中文');
+    expect(capped.content).not.toContain('\uFFFD');
+
+    // A whole-file read is untouched by the trimming.
+    const whole = await client.request('readFile', { path: target });
+    expect(whole.truncated).toBe(false);
+    expect(whole.content).toBe('中文数据');
+  });
+
   it('writeFile conflict policy matches remotefs.writeFile', async () => {
     await client.connect();
     const target = path.join(root, 'README.md');

@@ -89,7 +89,12 @@ $HOME/.beatrice-fs/
 | 常驻登录 shell（`pool.run`） | 同上 | 上面那条不成立时 |
 | SFTP（`pool.withSftp`） | `readFileChunk` / `writeFileChunk`（上传下载分片） | 始终——二进制分片不走前两条 |
 
-文件树实时刷新与流式搜索**只走远端文件服务**：由远端 daemon 的 `fs.watch` 与 `rg` 驱动，经 helper 长连接、node 的 `/ssh-fs` WebSocket 桥推到桌面。远端装不上就没有事件，桌面退回聚焦刷新（可观测的降级，不引入第二条真实现）。
+**两条路径的往返数相同，谁都不比谁快。** 读 1 趟、写 1 趟、编辑 2 趟是方案 B 单独达成的，RPC 一次都没再省（见文末往返数对照表）。所以远端文件服务的价值不在速度，而在两件 shell 表达不出来的事：
+
+- **远端递归 watch → 桌面文件树实时刷新**：由远端 daemon 的 `fs.watch(recursive)` 驱动，经 helper 长连接、node 的 `/ssh-fs` WebSocket 桥推到桌面。`ssh_read` 这类一次性命令没有「远端变化主动推回」的形态，`pool.run` 给不了。
+- **流式搜索与中途取消**：`rg` 边跑边出增量帧，`search_cancel` 能真的让远端 rg 停下。shell 的 `grep` 是 `| head -n max` 一次返回，取消撤不回已经发出去的命令。
+
+远端装不上就没有事件，桌面退回聚焦刷新（可观测的降级，不引入第二条真实现）。两条路径的读取上限一致，都是工具对外承诺的 2MB——shell 路径的命令按 `cap` 反推自己的 stdout 预算，不再有第二个更小的天花板。
 
 `ssh_exec` 一直走 `pool.run`，不变。`ssh_tree` / `mkdirp` / `resolveRemotePath` 本次不动，继续走 `pool.exec` 的独立通道。
 
@@ -353,7 +358,7 @@ C 的走查**包含 B 的全部 17 项**（回归），再加下列。
 
 ### C 的走查（31–36，实时刷新与流式搜索）
 
-前置：远端已装 0.2.0（首次 `ssh_read` 触发重装）；平台开关 `fileservice.ssh_enabled`（若该版本仍存在）已开。
+前置：远端已装 0.2.0（首次 `ssh_read` 触发重装）。远端文件服务恒定开启，没有平台开关。
 
 | # | 走查项 | 操作路径 | 通过判据（可观察到的现象） |
 |---|---|---|---|

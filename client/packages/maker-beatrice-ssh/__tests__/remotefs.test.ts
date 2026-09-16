@@ -683,6 +683,91 @@ describe('readFile', () => {
     pool.closeAll();
   });
 
+  it('reads past the old 350KB shell ceiling, all the way to the tool cap', async () => {
+    const stream = new FakeShellStream();
+    // 500KB is past the removed `SHELL_READ_SAFE_BYTES` cap but inside the
+    // tool's advertised 2MB, so on the shell transport it must come back whole
+    // rather than silently truncated at 350KB.
+    const content = 'x'.repeat(500 * 1024);
+    const buf = Buffer.from(content, 'utf8');
+    stream.script = [
+      { rc: 0 },
+      GNU_PROBE,
+      { stdout: `OK ${buf.length} 1700000000\n${buf.toString('base64')}\n`, rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    const result = await readFile(pool, HOST, '/srv/app/big.txt', { maxBytes: 500 * 1024 });
+
+    expect(result.truncated).toBe(false);
+    expect(result.content).toHaveLength(content.length);
+    // The command asked for the whole file, not a reduced cap.
+    expect(stream.writes[2]).toContain(`head -c ${500 * 1024}`);
+    pool.closeAll();
+  });
+
+  it('budgets the read command its own stdout room instead of the 512KB default', async () => {
+    const stream = new FakeShellStream();
+    const content = 'y'.repeat(600 * 1024);
+    const buf = Buffer.from(content, 'utf8');
+    stream.script = [
+      { rc: 0 },
+      GNU_PROBE,
+      { stdout: `OK ${buf.length} 1700000000\n${buf.toString('base64')}\n`, rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    // 600KB of content base64s to ~800KB, past the shell's default cap — if the
+    // read did not raise its own budget it would come back flagged truncated.
+    const result = await readFile(pool, HOST, '/srv/app/big.txt', { maxBytes: 1024 * 1024 });
+
+    expect(result.truncated).toBe(false);
+    expect(result.content).toHaveLength(content.length);
+    pool.closeAll();
+  });
+
+  it('drops a multi-byte character the byte cap cut in half instead of emitting mojibake', async () => {
+    const stream = new FakeShellStream();
+    // A 9-byte file of three 3-byte characters, read with maxBytes 7: the
+    // remote `head -c 7` cuts the third character one byte short, and decoding
+    // that fragment verbatim would put a U+FFFD at the end of the content.
+    const raw = Buffer.from('中文数据', 'utf8');
+    const capped = raw.subarray(0, 7);
+    stream.script = [
+      { rc: 0 },
+      GNU_PROBE,
+      { stdout: `OK ${raw.length} 1700000000\n${capped.toString('base64')}\n`, rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    const result = await readFile(pool, HOST, '/srv/app/utf8.txt', { maxBytes: 7 });
+
+    expect(result.truncated).toBe(true);
+    expect(result.content).toBe('中文');
+    expect(result.content).not.toContain('\uFFFD');
+    pool.closeAll();
+  });
+
+  it('keeps a NUL-free whole read byte-exact even when it ends on a multi-byte character', async () => {
+    const stream = new FakeShellStream();
+    // The same trailing cut, but the read was NOT capped: nothing may be
+    // dropped, because the buffer is the whole file.
+    const content = '中文数据';
+    const raw = Buffer.from(content, 'utf8');
+    stream.script = [
+      { rc: 0 },
+      GNU_PROBE,
+      { stdout: `OK ${raw.length} 1700000000\n${raw.toString('base64')}\n`, rc: 0 },
+    ];
+    const pool = poolWithShell(stream);
+
+    const result = await readFile(pool, HOST, '/srv/app/utf8.txt');
+
+    expect(result.truncated).toBe(false);
+    expect(result.content).toBe(content);
+    pool.closeAll();
+  });
+
   it('round-trips multi-byte UTF-8 content even when the base64 blob is split mid-character across two TCP chunks', async () => {
     const content = 'hello 你好 world — 世界';
     const raw = Buffer.from(content, 'utf8');
@@ -691,11 +776,9 @@ describe('readFile', () => {
     const full = `${header}${b64}\n`;
 
     // Locate "你" in the raw UTF-8 bytes, then the base64 quantum (4 chars
-    // encode 3 bytes) that contains it, and split inside that quantum. A
-    // *raw* (non-base64) stream split at the analogous raw-byte offset would
-    // land mid-character and mangle it under command-shell.ts's per-chunk
-    // `toString('utf8')` (see absorb()) — proving this split is harmless
-    // here is exactly what the base64 design is for.
+    // encode 3 bytes) that contains it, and split inside that quantum. Base64
+    // is pure ASCII, so a split anywhere in it is harmless — this pins that
+    // the payload survives a chunk boundary landing mid-quantum.
     const charOffset = raw.indexOf(Buffer.from('你', 'utf8'));
     const quantumStart = Math.floor(charOffset / 3) * 4;
     const splitAt = header.length + quantumStart + 2;

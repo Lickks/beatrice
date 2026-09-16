@@ -13,6 +13,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import { Client } from 'ssh2';
 
 import type { HostEntry } from '../hoststore.js';
@@ -329,29 +330,46 @@ export function runExec(
         emit();
       };
 
-      const append = (buf: Buffer, acc: string, truncated: boolean): [string, boolean] => {
+      const append = (
+        buf: Buffer,
+        acc: string,
+        truncated: boolean,
+        decoder: StringDecoder,
+      ): [string, boolean] => {
         if (truncated || acc.length >= maxOutputBytes) return [acc, acc.length >= maxOutputBytes];
         const remaining = maxOutputBytes - acc.length;
         if (remaining <= 0) return [acc, true];
         const take = buf.subarray(0, Math.min(remaining, buf.length));
-        return [acc + take.toString('utf8'), buf.length > remaining];
+        return [acc + decoder.write(take), buf.length > remaining];
       };
 
+      // One decoder per stream, holding a multi-byte UTF-8 sequence that
+      // straddles two `data` chunks until the rest of it arrives — decoding
+      // each chunk on its own would turn a split character into U+FFFD. This
+      // is the channel `runInternal` falls back to whenever its persistent
+      // shell is busy, so `grep` / `tree` output lands here under load.
+      const stdoutDecoder = new StringDecoder('utf8');
+      const stderrDecoder = new StringDecoder('utf8');
+
       stream.on('data', (d: Buffer) => {
-        [stdout, stdoutTruncated] = append(d, stdout, stdoutTruncated);
+        [stdout, stdoutTruncated] = append(d, stdout, stdoutTruncated, stdoutDecoder);
       });
       stream.stderr.on('data', (d: Buffer) => {
-        [stderr, stderrTruncated] = append(d, stderr, stderrTruncated);
+        [stderr, stderrTruncated] = append(d, stderr, stderrTruncated, stderrDecoder);
       });
       stream.on('close', (code: number | null) => {
-        settle(() =>
+        settle(() => {
+          // Release the bytes a decoder still holds, or output ending inside a
+          // multi-byte character loses its last one or two bytes.
+          stdout += stdoutDecoder.end();
+          stderr += stderrDecoder.end();
           resolve({
             stdout,
             stderr,
             exitCode: code,
             truncated: stdoutTruncated || stderrTruncated,
-          }),
-        );
+          });
+        });
       });
       stream.on('error', (e: Error) => {
         settle(() => reject(new SshDiagError('SSH_CONNECT_FAILED', String(e?.message ?? e))));

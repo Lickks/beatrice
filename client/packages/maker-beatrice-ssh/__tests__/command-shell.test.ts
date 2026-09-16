@@ -23,7 +23,7 @@ class FakeShellStream extends EventEmitter {
   readonly writes: string[] = [];
   destroyed = false;
   /** Answer for each command in order. `kill` = the shell dies instead. */
-  script: Array<{ stdout?: string; stderr?: string; rc?: number; kill?: boolean }> = [];
+  script: Array<{ stdout?: string; stderr?: string; rc?: number; kill?: boolean; splitAtBytes?: number }> = [];
   /** Emitted before anything else, like a login MOTD. */
   banner: string | null = null;
   /** When true, a real command is left unanswered (still in flight). */
@@ -52,7 +52,18 @@ class FakeShellStream extends EventEmitter {
       queueMicrotask(() => this.emit('data', Buffer.from(banner)));
     }
     queueMicrotask(() => {
-      if (step?.stdout) this.emit('data', Buffer.from(step.stdout));
+      if (step?.stdout) {
+        if (step.splitAtBytes !== undefined) {
+          // Deliver the answer as two `data` events with the boundary at a raw
+          // byte offset — how a real TCP chunk lands, regardless of where the
+          // UTF-8 character boundaries are.
+          const bytes = Buffer.from(step.stdout, 'utf8');
+          this.emit('data', bytes.subarray(0, step.splitAtBytes));
+          this.emit('data', bytes.subarray(step.splitAtBytes));
+        } else {
+          this.emit('data', Buffer.from(step.stdout));
+        }
+      }
       if (step?.stderr) this.stderr.emit('data', Buffer.from(step.stderr));
       this.emit('data', Buffer.from(`\n${id}${step?.rc ?? 0}\n`));
       this.stderr.emit('data', Buffer.from(`\n${id}\n`));
@@ -279,6 +290,35 @@ describe('CommandShell', () => {
     await shell.run('echo alive');
 
     expect(probes).toBe(1);
+    shell.close();
+  });
+
+  it('keeps a multi-byte character whole when a chunk boundary splits it', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    const text = 'build 完成 — 世界';
+    // The command's own output arrives in two chunks, the first ending one
+    // byte into the 3-byte `完`. Decoding each chunk on its own would emit a
+    // replacement character on both sides of the seam.
+    stream.script = [{ rc: 0 }, { stdout: text, rc: 0, splitAtBytes: 7 }];
+
+    const res = await shell.run('ls');
+
+    expect(res.stdout).toBe(text);
+    expect(res.stdout).not.toContain('\uFFFD');
+    shell.close();
+  });
+
+  it('releases a trailing multi-byte character the decoder was still holding', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    // The command ends inside the final character, so the decoder holds the
+    // first bytes back and only `end()` can flush them.
+    stream.script = [{ rc: 0 }, { stdout: 'done 完', rc: 0, splitAtBytes: 6 }];
+
+    const res = await shell.run('ls');
+
+    expect(res.stdout).toBe('done 完');
     shell.close();
   });
 
