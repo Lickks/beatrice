@@ -52,7 +52,7 @@ openssl rand -hex 32
 - 容器端口 `8788` **只绑宿主 `127.0.0.1:8788`**。
 - 重启策略由运维按现场规范配置。
 
-首次启动后，CP 在数据目录生成 `signing/node-token.key` 和 `signing/node-token.pub`。**私钥只留在 CP**，公钥分发给 Node。
+首次启动后，CP 在数据目录生成 `signing/node-token.key`（私钥）和 `signing/node-token.pub`（公钥）。**私钥只留在 CP，永远不要拷出去**；公钥每台 Node 都要用，容器里它是 `/data/signing/node-token.pub`。装 Node 时怎么从 CP 取出来的命令，见 [Node 篇 1.4](部署手册-生产-Node.md)。
 
 ### 1.4 验收
 
