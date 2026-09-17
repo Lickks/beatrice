@@ -1478,6 +1478,46 @@ export const rightSidebarTabs = sqliteTable(
 );
 
 /**
+ * 工作区级终端页签。
+ *
+ * 终端属于**工作区**（一台机器 / 一个项目），不属于开它的那个对话 —— 同一工作区
+ * 的任何对话看到同一组终端，换工作区互不相干。上游 Cindy 的终端跑在用户本机、
+ * 成本算在用户头上，所以键跟着会话走没问题；Beatrice 的终端跑在 Server 上、和
+ * 文件树 / agent 命令抢同一份容器资源，成本落在工作区这一层，键必须跟着成本走。
+ * 按会话存会做出「同一台机器的两条 shell 分属两个对话、互相看不见」，以及
+ * 「在 A 项目开终端把 B 项目的终端挤掉」。
+ *
+ * 与 `right_sidebar_tabs` 的三处关键差别：
+ *   - **主键维度是 workspace_key 而不是 session_id**，因此没有指向 sessions 的外键、
+ *     也不随会话删除级联 —— 删掉一个对话不该带走终端。
+ *   - workspace_key 由 `shared/terminalWorkspace.ts` 从 workdir 算（`awb://<名字>` /
+ *     `ssh://<主机>/<目录>`），是纯字符串，不落成另一张表。
+ *   - 每行就是一条交互 shell，position 只决定它在面板里的顺序。
+ *
+ * 条数上限不在这一层强制：真正的闸在服务端（每工作区 _MAX_SESSIONS_PER_WORKSPACE、
+ * 每账号兜底），客户端只负责把结果如实显示出来（含被平台回收的提示）。
+ */
+export const workspaceTerminalTabs = sqliteTable(
+  'workspace_terminal_tabs',
+  {
+    id: text('id').primaryKey(),
+    /** `shared/terminalWorkspace.ts` 的 `resolveTerminalWorkspace().key`。 */
+    workspaceKey: text('workspace_key').notNull(),
+    /** 面板内顺序（0 起，同工作区内连续）。 */
+    position: integer('position').notNull(),
+    /** 同工作区内至多 1 行 true；由 setActive handler 保证。 */
+    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(false),
+    /** 终端 plugin 的状态 JSON（title / shellId / shellDisplayName 等）。 */
+    state: text('state').notNull().default('{}'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => ({
+    byWorkspace: index('workspace_terminal_tabs_workspace_idx').on(t.workspaceKey, t.position),
+  }),
+);
+
+/**
  * 排队输入(pendingQueue)崩溃恢复快照 —— per-session 单行,payload 存整条队列 JSON。
  *
  * 背景(issue #761):排队中的 prompt 只活在 AgentInputCoordinator 的内存态,

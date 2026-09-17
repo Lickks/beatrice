@@ -4940,6 +4940,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
       reorder: (input: { sessionId: string; orderedIds: string[] }): Promise<unknown> =>
         ipcRenderer.invoke('local-db:right-sidebar-tabs:reorder', input),
     },
+    workspaceTerminalTabs: {
+      /** 按 workspaceKey 拉终端列表 + activeTabId。 */
+      list: (input: { workspaceKey: string }): Promise<unknown> =>
+        ipcRenderer.invoke('local-db:workspace-terminal-tabs:list', input),
+      /** 新增 / 更新单条终端（state JSON / position）。 */
+      upsert: (input: {
+        id: string;
+        workspaceKey: string;
+        position: number;
+        state?: unknown;
+      }): Promise<unknown> =>
+        ipcRenderer.invoke('local-db:workspace-terminal-tabs:upsert', input),
+      /** 删除单条终端。 */
+      close: (input: { id: string }): Promise<unknown> =>
+        ipcRenderer.invoke('local-db:workspace-terminal-tabs:close', input),
+      /** 切换激活终端；id=null 表示清空激活。 */
+      setActive: (input: { workspaceKey: string; id: string | null }): Promise<unknown> =>
+        ipcRenderer.invoke('local-db:workspace-terminal-tabs:setActive', input),
+      /** 一次性重写同工作区 position（orderedIds 下标 = 新 position）。 */
+      reorder: (input: { workspaceKey: string; orderedIds: string[] }): Promise<unknown> =>
+        ipcRenderer.invoke('local-db:workspace-terminal-tabs:reorder', input),
+    },
     subagentRuns: {
       /** Durable Cindy-owned Subagent records for one parent task. */
       list: (input: { sessionId: string }): Promise<unknown> =>

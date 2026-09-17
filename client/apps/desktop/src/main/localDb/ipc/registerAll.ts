@@ -23,6 +23,7 @@ import { registerSessionShareIpc } from './session-share';
 import { registerRecentWorkdirsIpc } from './recentWorkdirs';
 import { registerProjectAliasesIpc } from './projectAliases';
 import { registerRightSidebarTabsIpc } from './rightSidebarTabs';
+import { registerWorkspaceTerminalTabsIpc } from './workspaceTerminalTabs';
 import { registerSubagentRunsIpc } from './subagentRuns';
 import { registerDevSqliteVecIpc } from './dev/sqliteVec';
 import { registerSearchIpc } from './search';
@@ -237,6 +238,7 @@ export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
   registerRecentWorkdirsIpc();
   registerProjectAliasesIpc();
   registerRightSidebarTabsIpc();
+  registerWorkspaceTerminalTabsIpc();
   registerSubagentRunsIpc({ readCodexSubagentRecord });
   registerSearchIpc();
   registerDevSqliteVecIpc();
