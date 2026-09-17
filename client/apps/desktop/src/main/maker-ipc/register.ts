@@ -424,6 +424,7 @@ import {
   noteSessionAgentKind,
   noteSessionClearBoundary,
   noteTurnStarted,
+  onAgentTaskUpdateEvent,
   onAssistantTextEvent,
   onInteractionMessage,
   onInteractionResolved,
@@ -4307,6 +4308,15 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         );
       }
       if (event.type === 'agent_task_update') {
+        // 子代理终态落到**发起它的那条 tool_use 行**的 agent_meta 上,历史回放才有准确
+        // 结局:重开会话时 live 的 agent_task_update 不存在,卡片只能靠持久化的
+        // persistedStatus 判终态;缺了它,deriveAgentTaskStatus 会拿配对的 tool_result
+        // 当结果文本,把失败/停止的卡一律推断成「已完成」。
+        //
+        // 这一行是上游同期修复(6d4acdba5,persist terminal status for history replay)在
+        // register.ts 里的接线,当初同步时整份跳过了本文件,函数搬进来却没人调用 ——
+        // 否则这里会长期躺着一段「有实现、有单测、零调用」的死路。
+        onAgentTaskUpdateEvent(session.id, event.data);
         // Subagent workspace is an observer only: normalize the existing
         // harness event into Beatrice's durable record on the same FIFO as chat
         // messages. No launch/control path or provider payload is modified.
