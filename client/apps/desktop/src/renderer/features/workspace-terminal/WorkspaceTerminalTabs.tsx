@@ -62,12 +62,16 @@ interface Props {
  * `max-width` 也没用 —— 标题固定是「终端 1」这种短串，永远碰不到上限，条数多了
  * 只会横向排到溢出。给**确定宽度**才是真的要它随条数变小。
  *
- * 值取偶数档：1 条 9rem，2 条各 9rem（预算内用满上限），8 条各 4.25rem，16 条触到
- * 3.25rem 下限，再多由外层横滑接管（页签真的太多，横滑是最后手段）。
+ * 下限不是 0 而是「还读得出标题」：一条页签的固定开销是左右内边距 12 + 图标 13 +
+ * 图标与标题的间距 6 + 关闭按钮 16 ≈ 47px，「终端 N」本身约 35px，合计 82 ——
+ * 取 88 留一点余量。再窄的话标题会被 `truncate` 压成几个像素、整个页签变成看不出
+ * 是哪一条的色块（实测 68px 时标题只剩 7px 宽）。到底之后由外层横滑接管。
+ *
+ * 曲线：1–2 条各 9rem，3 条 8rem，4 条 6rem，5 条及以后 5.5rem 下限。
  */
 const MAX_TAB_WIDTH_PX = 144; // 9rem
-const MIN_TAB_WIDTH_PX = 52; // 3.25rem
-const GROUP_BUDGET_PX = 544; // 34rem
+const MIN_TAB_WIDTH_PX = 88; // 5.5rem
+const GROUP_BUDGET_PX = 384; // 24rem
 
 function tabWidthPx(count: number): number {
   const even = Math.floor(GROUP_BUDGET_PX / Math.max(1, count));

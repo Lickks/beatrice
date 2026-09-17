@@ -175,5 +175,16 @@ describe('WorkspaceTerminalTabs', () => {
       ),
     );
     expect(eight).toBeLessThan(two);
+
+    // 但不会一路缩到看不见：只验「多的比少的窄」的话，缩到 20px 也满足那条，
+    // 而页签会变成一块看不出是哪一条的色块（L4 实测 68px 时标题只剩 7px 宽）。
+    // 到底之后由外层横滑接管，这是判据里明确的取舍。
+    const many = pillWidth(
+      bucket(
+        Array.from({ length: 20 }, (_, i) => ({ id: `t${i}` })),
+        't0',
+      ),
+    );
+    expect(many).toBeGreaterThanOrEqual(88);
   });
 });
