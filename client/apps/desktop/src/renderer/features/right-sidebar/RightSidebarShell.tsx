@@ -63,7 +63,6 @@ import { WorkspaceTerminalTabs } from '@/features/workspace-terminal/WorkspaceTe
 import {
   activateTerminal,
   closeTerminalAndDispose,
-  createTerminal,
   ensureTerminal,
   setTerminalHostWorkdir,
   useWorkspaceTerminalBucket,
@@ -385,6 +384,8 @@ export function RightSidebarShell({
 
   // 终端停靠在底部时不在这条行上画页签 —— 那一份在底部横条自己那条行里。两处
   // 同时画会让用户面对两份同名页签，且分不清点哪个才是"切过去"。
+  // 不传 onAdd：本行的「+」是宿主的 AddTabDropdown，菜单里已有「终端」一项，
+  // 再并排一个只加终端的「+」就是同一个动作两个入口。
   const extraTerminalTabs =
     terminalWorkspaceKey && effectiveTerminalDock === 'sidebar' ? (
       <WorkspaceTerminalTabs
@@ -393,10 +394,6 @@ export function RightSidebarShell({
         groupActive={terminalOwnsContent}
         onActivate={handleTerminalActivate}
         onClose={(tabId) => void closeTerminalAndDispose(terminalWorkspaceKey, tabId)}
-        onAdd={() => {
-          terminalShow();
-          void createTerminal(terminalWorkspaceKey);
-        }}
         dock={effectiveTerminalDock}
         onDockChange={setTerminalDock}
       />

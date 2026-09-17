@@ -65,6 +65,17 @@ function openOverview(list = items()) {
 afterEach(() => cleanup());
 
 describe('SidebarTabOverview', () => {
+  it('sits on the same baseline as the pills it stands in front of', () => {
+    // 用户口径：▾ 和页签没对齐看着不和谐。修法是**同高** —— 页签行按宿主在
+    // items-end（右栏 flush 贴底）与 items-center（chip）之间切，同高的两个块在哪种
+    // 对齐下都齐平，不必猜宿主用的是哪一种。锚点 wrapper 也不能撑满整行（h-full），
+    // 那会顶掉按钮自身的高度。
+    render(<SidebarTabOverview items={items()} />);
+    const trigger = screen.getByLabelText('rightSidebar.tabs.overview.aria');
+    expect(trigger.className).toContain('h-[30px]');
+    expect(trigger.parentElement?.className).not.toContain('h-full');
+  });
+
   it('lists every tab, not just one kind', () => {
     // 右栏里 RSB 页签与终端页签并排在同一行。总览只列其中一半，会让用户以为另一半
     // 不存在 —— 这条钉住「全都列」。

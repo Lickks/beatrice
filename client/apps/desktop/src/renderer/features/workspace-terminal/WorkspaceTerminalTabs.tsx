@@ -2,7 +2,8 @@
  * 工作区终端的页签组 —— 终端上提到宿主页签行之后的那一段。
  *
  * 「终端1 / 终端2 …」直接和 Subagent、文件那些页签并排在同一行，不再有自己的
- * 标题行。因此本组件**不画容器**，只输出页签与「新建」，由调用方塞进宿主的页签行里：
+ * 标题行。因此本组件**不画容器**，只输出页签与它们右边的控件，由调用方塞进宿主的
+ * 页签行里：
  *
  *   - 右栏：`RightSidebarShell` → `TabStrip`，与 RSB 页签共用同一个横滑容器；
  *   - 底部：`TerminalDockHost` 自己那条横条。
@@ -50,8 +51,15 @@ interface Props {
   onActivate: (tabId: string) => void;
   /** 关掉一条终端 —— 会真的杀 PTY（与"收起面板"不同）。 */
   onClose: (tabId: string) => void;
-  /** 新建一条。 */
-  onAdd: () => void;
+  /**
+   * 新建一条。**不传就不画「+」**。
+   *
+   * 右栏那条路不传：那一条行的「+」是宿主页签的 AddTabDropdown，菜单里已经有
+   * 「终端」一项，再并排一个只有终端的「+」就是同一个动作两个入口（用户口径：
+   * 「+应该只有一个」）。底部横条相反 —— 那一条行上没有页签菜单，不给它「+」
+   * 就没地方新建终端了。
+   */
+  onAdd?: () => void;
   /** 当前停靠位置（切换按钮的高亮态）。 */
   dock: TerminalDock;
   /** 换停靠位置：右栏 ↔ 底部。 */
@@ -106,18 +114,20 @@ export function WorkspaceTerminalTabs({
           />
         );
       })}
-      <button
-        type="button"
-        aria-label={t('rightSidebar.terminal.new')}
-        title={t('rightSidebar.terminal.new')}
-        onClick={onAdd}
-        className={cn(
-          'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors',
-          'text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
-        )}
-      >
-        <Plus size={13} />
-      </button>
+      {onAdd && (
+        <button
+          type="button"
+          aria-label={t('rightSidebar.terminal.new')}
+          title={t('rightSidebar.terminal.new')}
+          onClick={onAdd}
+          className={cn(
+            'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors',
+            'text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+          )}
+        >
+          <Plus size={13} />
+        </button>
+      )}
       {/* 停靠切换 —— 放在页签行**右端**（ZCode 的页签行也是「入口在左、控件在右」）。
           它管的是「面板放哪」，与顶栏那个显隐开关是两件事。 */}
       <span className="ml-1 flex items-center">

@@ -40,8 +40,6 @@ function renderTabs(
       onAdd={onAdd}
       dock="sidebar"
       onDockChange={vi.fn()}
-      dock="sidebar"
-      onDockChange={vi.fn()}
       {...overrides}
     />,
   );
@@ -85,6 +83,18 @@ describe('WorkspaceTerminalTabs', () => {
     renderTabs(bucket([], null));
     expect(screen.queryByTestId('tabs-dropdown')).toBeNull();
     expect(screen.queryByTestId('dock-toggle')).toBeNull();
+  });
+
+  it('drops the「+」entirely when the caller has no add action', () => {
+    // 右栏那条行不传 onAdd：那里的「+」是宿主页签的 AddTabDropdown，菜单里就有
+    // 「终端」，再并排一个只加终端的「+」是同一个动作两个入口。缺省不画，
+    // 传了才画（底部横条没有页签菜单，必须留着自己那个）。
+    renderTabs(bucket([{ id: 'a1' }], 'a1'), { onAdd: undefined });
+    expect(screen.queryByLabelText('rightSidebar.terminal.new')).toBeNull();
+
+    cleanup();
+    renderTabs(bucket([{ id: 'a1' }], 'a1'));
+    expect(screen.getByLabelText('rightSidebar.terminal.new')).toBeTruthy();
   });
 
   it('renders nothing before the list has loaded', () => {

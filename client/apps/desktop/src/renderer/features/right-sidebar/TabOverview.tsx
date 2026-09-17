@@ -52,13 +52,11 @@ export interface TabOverviewItem {
 
 interface Props {
   items: TabOverviewItem[];
-  /** 触发按钮的额外类（跟随宿主的按钮规格：右栏 chip / 底部横条）。 */
-  triggerClassName?: string;
-  /** 触发按钮尺寸（图标字号）。 */
-  triggerSize?: 'sm' | 'md';
+  /* 触发按钮的尺寸与配色固定（见渲染处注释）—— 宿主的页签行高度在两处都一致，
+     没有需要调用方覆盖的余地，所以不留 prop。 */
 }
 
-export function SidebarTabOverview({ items, triggerClassName, triggerSize = 'sm' }: Props) {
+export function SidebarTabOverview({ items }: Props) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -121,7 +119,12 @@ export function SidebarTabOverview({ items, triggerClassName, triggerSize = 'sm'
 
   return (
     <>
-      <div ref={anchorRef} className="flex h-full shrink-0 items-center">
+      {/* 触发按钮与页签**同高**（30px = `TabPillShell` 的 pill 高，ZCode 的 `icon-md`
+          与 pill 也都是 28px）：这一行的垂直对齐随宿主变（右栏 flush 用 items-end
+          贴底、chip 用 items-center 居中），同高的两个块在哪种对齐下都齐平，不必猜
+          宿主用的是哪一种。上面那个 wrapper 因此**不能设 h-full** —— 那会让按钮撑满
+          整行高度、在 items-end 的行里与页签错开半个按钮。 */}
+      <div ref={anchorRef} className="flex shrink-0 items-center">
         <button
           type="button"
           aria-label={t('rightSidebar.tabs.overview.aria')}
@@ -130,12 +133,10 @@ export function SidebarTabOverview({ items, triggerClassName, triggerSize = 'sm'
           title={t('rightSidebar.tabs.overview.aria')}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            'inline-flex shrink-0 items-center justify-center rounded-md transition-colors',
-            triggerSize === 'md' ? 'h-6 w-6' : 'h-6 w-6',
+            'inline-flex h-[30px] w-7 shrink-0 items-center justify-center rounded-md transition-colors',
             open
               ? 'bg-[var(--surface)] text-[var(--text-primary)]'
               : 'text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
-            triggerClassName,
           )}
         >
           <ChevronDown size={13} />
