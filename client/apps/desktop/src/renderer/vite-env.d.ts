@@ -4365,6 +4365,36 @@ interface ElectronAPI {
         ) => void,
       ) => () => void;
     };
+    /** 工作区级终端页签(终端归工作区,不随对话走;见 shared/terminalWorkspace.ts)。 */
+    workspaceTerminalTabs: {
+      /** 按 workspaceKey 拉终端列表 + activeTabId。 */
+      list: (input: { workspaceKey: string }) => Promise<{
+        tabs: Array<{
+          id: string;
+          workspaceKey: string;
+          position: number;
+          state: unknown;
+          isActive: boolean;
+          createdAt: number;
+          updatedAt: number;
+        }>;
+        activeTabId: string | null;
+      }>;
+      /** 新增 / 更新单条终端;state 序列化 >16KB 抛 RIGHT_SIDEBAR_STATE_TOO_LARGE。 */
+      upsert: (input: {
+        id: string;
+        workspaceKey: string;
+        position: number;
+        state?: unknown;
+      }) => Promise<{ ok: boolean }>;
+      /** 删除单条终端(不删 active 位,setActive 负责切换)。 */
+      close: (input: { id: string }) => Promise<{ ok: boolean }>;
+      /** 切换激活终端;id=null 表示清空激活。 */
+      setActive: (input: { workspaceKey: string; id: string | null }) => Promise<{ ok: boolean }>;
+      /** 一次性重写同工作区 position(orderedIds 下标 = 新 position)。 */
+      reorder: (input: { workspaceKey: string; orderedIds: string[] }) => Promise<{ ok: boolean }>;
+    };
+
     rightSidebarTabs: {
       /** 按 sessionId 拉 tab 列表 + activeTabId(右侧栏多 Tab 容器)。 */
       list: (input: { sessionId: string }) => Promise<{
