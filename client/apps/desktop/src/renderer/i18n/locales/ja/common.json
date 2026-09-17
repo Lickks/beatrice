@@ -4636,6 +4636,13 @@
         "creating": "サイドチャットを開いています…",
         "createFailed": "サイドチャットを開けませんでした。タブを閉じて開き直すと再試行できます"
       },
+      "overview": {
+        "aria": "すべてのタブを表示",
+        "searchPlaceholder": "タブを検索…",
+        "openTabs": "開いているタブ",
+        "noTabsFound": "タブが見つかりません。",
+        "closeTab": "「{{title}}」を閉じる"
+      },
       "controls": {
         "maximizeAria": "サイドバーを最大化",
         "restoreAria": "最大化を解除",
@@ -4899,15 +4906,13 @@
       "restart": "再起動",
       "shellNotFound": "シェルが見つかりません: {{detail}}",
       "spawnFailed": "ターミナルを起動できません: {{detail}}",
-      "tabOverview": "開いているターミナルを表示",
-      "searchPlaceholder": "ターミナルを検索…",
-      "openTabs": "開いているターミナル",
-      "noTabsFound": "ターミナルが見つかりません。",
       "openedJustNow": "たった今",
       "openedMinutesAgo": "{{count}} 分前",
       "openedHoursAgo": "{{count}} 時間前",
       "exitedBadge": "コード {{code}}",
-      "exitedBadgeCapacity": "回収済み"
+      "exitedBadgeCapacity": "回収済み",
+      "showPanel": "ターミナルを表示",
+      "hidePanel": "ターミナルを隠す"
     },
     "review": {
       "turn": {

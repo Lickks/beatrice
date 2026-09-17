@@ -4662,6 +4662,13 @@
         "creating": "正在开启侧边对话…",
         "createFailed": "侧边对话开启失败，关掉这个标签页重开可以再试一次"
       },
+      "overview": {
+        "aria": "查看全部页签",
+        "searchPlaceholder": "搜索页签…",
+        "openTabs": "打开的页签",
+        "noTabsFound": "没有找到页签。",
+        "closeTab": "关闭「{{title}}」"
+      },
       "controls": {
         "maximizeAria": "最大化侧栏",
         "restoreAria": "退出最大化",
@@ -4925,15 +4932,13 @@
       "restart": "重启",
       "shellNotFound": "未找到可用 shell：{{detail}}",
       "spawnFailed": "无法启动终端：{{detail}}",
-      "tabOverview": "查看打开的终端",
-      "searchPlaceholder": "搜索终端…",
-      "openTabs": "打开的终端",
-      "noTabsFound": "没有找到终端。",
       "openedJustNow": "刚刚",
       "openedMinutesAgo": "{{count}} 分钟前",
       "openedHoursAgo": "{{count}} 小时前",
       "exitedBadge": "退出码 {{code}}",
-      "exitedBadgeCapacity": "已回收"
+      "exitedBadgeCapacity": "已回收",
+      "showPanel": "显示终端",
+      "hidePanel": "收起终端"
     },
     "review": {
       "turn": {

@@ -12,16 +12,6 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-// 下拉与停靠按钮各有自己的用例；这里只关心**页签**，把它们摊平成可断言的占位。
-vi.mock('../TerminalTabsDropdown', () => ({
-  TerminalTabsDropdown: () => <div data-testid="tabs-dropdown" />,
-}));
-vi.mock('../TerminalDockToggle', () => ({
-  TerminalDockToggle: ({ dock }: { dock: string }) => (
-    <div data-testid="dock-toggle" data-dock={dock} />
-  ),
-}));
-
 function bucket(tabs: Array<{ id: string; exited?: unknown }>, activeTabId: string | null) {
   return {
     hydrated: true,
@@ -146,45 +136,23 @@ describe('WorkspaceTerminalTabs', () => {
     );
   });
 
-  it('shrinks the tabs as they multiply', () => {
-    const pillWidth = (b: WorkspaceTerminalBucket) => {
-      render(
-        <WorkspaceTerminalTabs
-          bucket={b}
-          pillVariant="flush"
-          onActivate={vi.fn()}
-          onClose={vi.fn()}
-          onAdd={vi.fn()}
-          dock="sidebar"
-          onDockChange={vi.fn()}
-        />,
-      );
-      const pill = document.querySelector<HTMLElement>(
-        '[data-testid="workspace-terminal-tabs"] > div',
-      )!;
-      cleanup();
-      return parseInt(pill.style.width, 10);
-    };
-
-    // 条数变多 → 单条变窄（对齐 ZCode：页签多了自动变小，而不是一直横着排）。
-    const two = pillWidth(bucket([{ id: 'a1' }, { id: 'a2' }], 'a1'));
-    const eight = pillWidth(
+  it('keeps every tab at its natural width instead of shrinking them', () => {
+    // 对齐 ZCode：pill 是 `w-auto max-w-36 flex-none shrink-0`，条数多了一律横滑，
+    // 不把页签压扁。曾经按条数均分收窄过，L4 实测 8 条时标题只剩 27px、
+    // 「终端 8」被截成认不出的碎片 —— 那比横着滚一下糟得多。
+    renderTabs(
       bucket(
-        Array.from({ length: 8 }, (_, i) => ({ id: `t${i}` })),
+        Array.from({ length: 12 }, (_, i) => ({ id: `t${i}` })),
         't0',
       ),
     );
-    expect(eight).toBeLessThan(two);
-
-    // 但不会一路缩到看不见：只验「多的比少的窄」的话，缩到 20px 也满足那条，
-    // 而页签会变成一块看不出是哪一条的色块（L4 实测 68px 时标题只剩 7px 宽）。
-    // 到底之后由外层横滑接管，这是判据里明确的取舍。
-    const many = pillWidth(
-      bucket(
-        Array.from({ length: 20 }, (_, i) => ({ id: `t${i}` })),
-        't0',
-      ),
-    );
-    expect(many).toBeGreaterThanOrEqual(100);
+    const pills = [
+      ...document.querySelectorAll<HTMLElement>('[data-testid="workspace-terminal-tabs"] > div'),
+    ];
+    for (const pill of pills) {
+      // 没有任何一处内联宽度：宽度由内容决定（上限交给 max-w-36 那个类）。
+      expect(pill.style.width).toBe('');
+      expect(pill.className).toContain('shrink-0');
+    }
   });
 });

@@ -4661,6 +4661,13 @@
         "creating": "正在開啟側邊對話…",
         "createFailed": "側邊對話開啟失敗，關掉這個標籤頁重開可以再試一次"
       },
+      "overview": {
+        "aria": "檢視全部標籤頁",
+        "searchPlaceholder": "搜尋標籤頁…",
+        "openTabs": "開啟的標籤頁",
+        "noTabsFound": "沒有找到標籤頁。",
+        "closeTab": "關閉「{{title}}」"
+      },
       "controls": {
         "maximizeAria": "最大化側欄",
         "restoreAria": "退出最大化",
@@ -4924,15 +4931,13 @@
       "restart": "重啟",
       "shellNotFound": "未找到可用 shell：{{detail}}",
       "spawnFailed": "無法啟動終端：{{detail}}",
-      "tabOverview": "檢視開啟的終端",
-      "searchPlaceholder": "搜尋終端…",
-      "openTabs": "開啟的終端",
-      "noTabsFound": "沒有找到終端。",
       "openedJustNow": "剛剛",
       "openedMinutesAgo": "{{count}} 分鐘前",
       "openedHoursAgo": "{{count}} 小時前",
       "exitedBadge": "退出碼 {{code}}",
-      "exitedBadgeCapacity": "已回收"
+      "exitedBadgeCapacity": "已回收",
+      "showPanel": "顯示終端",
+      "hidePanel": "收起終端"
     },
     "review": {
       "turn": {

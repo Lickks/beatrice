@@ -2,8 +2,7 @@
  * 工作区终端的页签组 —— 终端上提到宿主页签行之后的那一段。
  *
  * 「终端1 / 终端2 …」直接和 Subagent、文件那些页签并排在同一行，不再有自己的
- * 标题行。因此本组件**不画容器**，只输出页签与它们右边的控件，由调用方塞进宿主的
- * 页签行里：
+ * 标题行。因此本组件**不画容器**，只输出页签与「新建」，由调用方塞进宿主的页签行里：
  *
  *   - 右栏：`RightSidebarShell` → `TabStrip`，与 RSB 页签共用同一个横滑容器；
  *   - 底部：`TerminalDockHost` 自己那条横条。
@@ -15,17 +14,20 @@
  * 标题固定按序号（用户口径：就叫「终端1 / 2 / 3」，不写目录名）。序号取**当前位置**，
  * 所以关掉终端1之后原来的终端2会变成终端1 —— 与浏览器页签一致，位置才是用户指代
  * 一条终端时的依据。
+ *
+ * **页签不随条数缩窄**：每条保持自然宽度（标题超 9rem 时右缘渐隐），装不下由外层
+ * 横滑容器滚动 —— 对齐 ZCode，它的 pill 就是 `w-auto max-w-36 flex-none shrink-0`，
+ * 外面套一个 `overflow-x-auto`。缩窄那条路试过：压到 100px 时标题只剩 27px，
+ * 「终端 8」放不下、被截成认不出的碎片；「横着滚一下」比「一排看不出是哪一条的
+ * 色块」好得多。
  */
 
 import { Plus, Terminal as TerminalIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
-import type { TerminalDock } from '../../../shared/terminal-bridge';
 import { TabPillShell } from '../right-sidebar/TabBar';
 import type { WorkspaceTerminalBucket } from './store';
-import { TerminalTabsDropdown } from './TerminalTabsDropdown';
-import { TerminalDockToggle } from './TerminalDockToggle';
 
 interface Props {
   bucket: WorkspaceTerminalBucket;
@@ -48,34 +50,7 @@ interface Props {
   onClose: (tabId: string) => void;
   /** 新建一条。 */
   onAdd: () => void;
-  dock: TerminalDock;
-  onDockChange: (next: TerminalDock) => void;
   className?: string;
-}
-
-/**
- * 一条终端页签的宽度上限 / 下限，以及整组页签的宽度预算。
- *
- * 预算内按条数均分（对齐 ZCode：页签变多时自动变小）。用「预算 ÷ 条数」而不是让
- * flex 自己缩：这一组所在的页签行是 `overflow-x-auto` + `w-max`（为了让页签太多时
- * 横滑而这么写），容器宽度不构成约束，flex-grow/shrink 都拿不到参考宽度；而只给
- * `max-width` 也没用 —— 标题固定是「终端 1」这种短串，永远碰不到上限，条数多了
- * 只会横向排到溢出。给**确定宽度**才是真的要它随条数变小。
- *
- * 下限按**实测**定，不靠估：L4 里量到 88px 的页签只留给标题 27px，而「终端 8」
- * 需要 35px —— 差 8px，取 100px 留余量。再窄的话标题会被 `truncate` 压成几个像素、
- * 整个页签变成一块看不出是哪一条的色块（68px 时标题只剩 7px）。到底之后由外层横滑
- * 接管，这是判据里明确的取舍：宁可横着滚，也不要一排认不出来的色块。
- *
- * 曲线：1–3 条各 9rem，4 条 7.5rem，5 条及以后 6.25rem 下限。
- */
-const MAX_TAB_WIDTH_PX = 144; // 9rem
-const MIN_TAB_WIDTH_PX = 100; // 6.25rem
-const GROUP_BUDGET_PX = 480; // 30rem
-
-function tabWidthPx(count: number): number {
-  const even = Math.floor(GROUP_BUDGET_PX / Math.max(1, count));
-  return Math.max(MIN_TAB_WIDTH_PX, Math.min(MAX_TAB_WIDTH_PX, even));
 }
 
 export function WorkspaceTerminalTabs({
@@ -85,8 +60,6 @@ export function WorkspaceTerminalTabs({
   onActivate,
   onClose,
   onAdd,
-  dock,
-  onDockChange,
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -96,12 +69,11 @@ export function WorkspaceTerminalTabs({
   // 行里占出一段空白（没有终端的会话，顶条应与改造前完全一样）。
   if (!bucket.hydrated || bucket.tabs.length === 0) return null;
 
-  const width = tabWidthPx(bucket.tabs.length);
-
   return (
     <div
       data-testid="workspace-terminal-tabs"
-      className={cn('flex min-w-0 shrink-0 items-center gap-1', className)}
+      // `w-max`：整组按内容宽排（外层横滑容器负责滚动），不参与压缩。
+      className={cn('flex w-max items-center gap-1', className)}
     >
       {bucket.tabs.map((tab, index) => {
         const active = groupActive && tab.id === activeTabId;
@@ -111,7 +83,6 @@ export function WorkspaceTerminalTabs({
             key={tab.id}
             active={active}
             pillVariant={pillVariant}
-            style={{ width }}
             icon={<TerminalIcon size={13} />}
             title={label}
             titleText={label}
@@ -139,13 +110,6 @@ export function WorkspaceTerminalTabs({
       >
         <Plus size={13} />
       </button>
-      <TerminalTabsDropdown
-        bucket={bucket}
-        activeTabId={activeTabId}
-        onActivate={onActivate}
-        onClose={onClose}
-      />
-      <TerminalDockToggle dock={dock} onChange={onDockChange} />
     </div>
   );
 }

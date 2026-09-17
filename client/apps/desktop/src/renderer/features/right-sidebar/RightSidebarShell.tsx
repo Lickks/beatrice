@@ -29,7 +29,7 @@ import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { RightSidebarMaximize } from '@/components/layout/RightSidebarMaximize';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
-import { TabBar, TabStrip } from './TabBar';
+import { TabBar, TabStrip, iconForTabKind, labelKeyForTabKind } from './TabBar';
 import { EmptyState } from './EmptyState';
 import { getTabKind, hydrateTabState } from './registry';
 import {
@@ -69,6 +69,8 @@ import {
   useWorkspaceTerminalBucket,
 } from '@/features/workspace-terminal/actions';
 import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
+import { Terminal as TerminalIcon } from 'lucide-react';
+import { SidebarTabOverview, type TabOverviewItem } from './TabOverview';
 
 const log = createLogger('rightSidebar.shell');
 /**
@@ -344,7 +346,6 @@ export function RightSidebarShell({
   const {
     dock: terminalDock,
     showing: terminalShowing,
-    setDock: setTerminalDock,
     show: terminalShow,
     hide: terminalHide,
   } = useTerminalDock();
@@ -395,8 +396,6 @@ export function RightSidebarShell({
           terminalShow();
           void createTerminal(terminalWorkspaceKey);
         }}
-        dock={effectiveTerminalDock}
-        onDockChange={setTerminalDock}
       />
     ) : null;
 
@@ -479,6 +478,78 @@ export function RightSidebarShell({
     },
     [bucket.tabs, iosSimulatorPluginAvailable, sessionId],
   );
+  /**
+   * 页签总览的条目 —— **RSB 页签 + 终端页签**，顺序与行上一致（先 RSB 后终端）。
+   *
+   * 两类的激活/关闭语义不同（RSB 走 sessionId 桶、终端走工作区桶），所以在这里
+   * 各自包成回调，浮层本身不认 kind。只有 RSB 页签有 kind 图标；终端统一用终端图标。
+   */
+  const overviewItems = useMemo<TabOverviewItem[]>(() => {
+    const rsb: TabOverviewItem[] = tabs.map((tab) => {
+      const plugin = getTabKind(tab.kind);
+      const Icon = plugin?.menu?.icon ?? iconForTabKind(tab.kind);
+      const label = t(labelKeyForTabKind(tab.kind));
+      // 名字要与行上那条页签**长得一样**：各 plugin 的 TabPillTitle 现算（文件页签
+      // 显示打开的那个文件名），所以这里渲染同一个组件，而不是自己拼一个 kind 名。
+      const TitleNode = plugin?.TabPillTitle;
+      const hydrated = hydrateTabState(plugin, tab.state);
+      return {
+        id: `rsb:${tab.id}`,
+        icon: <Icon size={13} />,
+        title: TitleNode ? (
+          <TitleNode state={hydrated} sessionId={sessionId} active={false} t={t} />
+        ) : (
+          label
+        ),
+        // 搜索只能按 kind 名匹配 —— plugin 现算的副标题（文件名等）在渲染前拿不到
+        // 纯文本。这是这一版的已知取舍，不是遗漏。
+        searchText: label,
+        active: !terminalOwnsContent && tab.id === activeTabId,
+        // RSB 的持久化行里没有打开时刻 —— 不为了填满这一列而编一个时间。
+        openedAt: null,
+        onActivate: () => handleActivate(tab.id),
+        onClose: () => handleClose(tab.id),
+      };
+    });
+    const term: TabOverviewItem[] =
+      effectiveTerminalDock === 'sidebar' && terminalBucket.hydrated
+        ? terminalBucket.tabs.map((tab, index) => {
+            const title = t('rightSidebar.terminal.tabOrdinal', { n: index + 1 });
+            return {
+              id: `term:${tab.id}`,
+              icon: <TerminalIcon size={13} />,
+              title,
+              searchText: title,
+              active:
+                terminalOwnsContent &&
+                tab.id === (terminalBucket.activeTabId ?? terminalBucket.tabs[0]?.id ?? null),
+              openedAt: tab.createdAt,
+              onActivate: () => handleTerminalActivate(tab.id),
+              onClose: () => {
+                if (terminalWorkspaceKey) {
+                  void closeTerminalAndDispose(terminalWorkspaceKey, tab.id);
+                }
+              },
+            };
+          })
+        : [];
+    return [...rsb, ...term];
+  }, [
+    activeTabId,
+    effectiveTerminalDock,
+    handleActivate,
+    handleClose,
+    handleTerminalActivate,
+    sessionId,
+    t,
+    tabs,
+    terminalBucket,
+    terminalOwnsContent,
+    terminalWorkspaceKey,
+  ]);
+
+  // 有页签时总览才有意义 —— 空行不该多出一个点开是空的按钮。
+  const overview = overviewItems.length > 0 ? <SidebarTabOverview items={overviewItems} /> : null;
 
   const handleCycleTab = useCallback(
     (direction: RightTabDirection): boolean => {
@@ -637,6 +708,7 @@ export function RightSidebarShell({
             addButtonWrapperClassName="h-[30px]"
             iosSimulatorAvailable={iosSimulatorPluginAvailable}
             extraTabs={extraTerminalTabs}
+        overview={overview}
           />
           {/* 右端两态(M2,2026-07-09 Lizi 口径修订):
               - 贴右(默认)/ maximize 撑满:MainLayout 的 mac 浮层按钮钉在窗口
@@ -687,6 +759,7 @@ export function RightSidebarShell({
           chromeWindowDrag={chromeWindowDrag}
           iosSimulatorAvailable={iosSimulatorPluginAvailable}
           extraTabs={extraTerminalTabs}
+        overview={overview}
         />
       )}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--panel-bg)]">

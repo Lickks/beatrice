@@ -1,0 +1,52 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { TerminalToggleButton } from '../TerminalToggleButton';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+afterEach(() => cleanup());
+
+describe('TerminalToggleButton', () => {
+  it('toggles on click', () => {
+    const onToggle = vi.fn();
+    render(<TerminalToggleButton active={false} onToggle={onToggle} />);
+    fireEvent.click(screen.getByLabelText('rightSidebar.terminal.showPanel'));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('says "show" when hidden and "hide" when shown', () => {
+    // 文案只说当前动作，用户不必自己从图标推断按下去会发生什么。
+    const { unmount } = render(<TerminalToggleButton active={false} onToggle={vi.fn()} />);
+    expect(screen.getByLabelText('rightSidebar.terminal.showPanel')).toBeTruthy();
+    unmount();
+
+    render(<TerminalToggleButton active onToggle={vi.fn()} />);
+    expect(screen.getByLabelText('rightSidebar.terminal.hidePanel')).toBeTruthy();
+  });
+
+  it('marks itself expanded only while the panel is showing', () => {
+    const { unmount } = render(<TerminalToggleButton active={false} onToggle={vi.fn()} />);
+    expect(
+      screen.getByLabelText('rightSidebar.terminal.showPanel').getAttribute('aria-expanded'),
+    ).toBe('false');
+    unmount();
+
+    render(<TerminalToggleButton active onToggle={vi.fn()} />);
+    expect(
+      screen.getByLabelText('rightSidebar.terminal.hidePanel').getAttribute('aria-expanded'),
+    ).toBe('true');
+  });
+
+  it('is clickable inside the no-drag overlay (pointer-events-auto)', () => {
+    // 顶层浮层整块是 no-drag 且叠在面板之上；按钮若不吃 pointer-events，点它会落到
+    // 下面的东西上 —— 与 RightSidebarToggle 同一处约束。
+    render(<TerminalToggleButton active={false} onToggle={vi.fn()} />);
+    expect(screen.getByLabelText('rightSidebar.terminal.showPanel').className).toContain(
+      'pointer-events-auto',
+    );
+  });
+});

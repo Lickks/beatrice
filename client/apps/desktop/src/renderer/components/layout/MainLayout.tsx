@@ -59,6 +59,7 @@ import { routeSidebarCommand } from '@/features/right-sidebar/lib/detachedSideba
 import { openTerminalFromShortcut } from '@/features/right-sidebar/lib/openTerminalShortcut';
 import { TerminalDockHost } from '@/features/workspace-terminal/TerminalDockHost';
 import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
+import { TerminalToggleButton } from '@/components/layout/TerminalToggleButton';
 import { openTerminalInHost } from '@/features/workspace-terminal/actions';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
@@ -280,7 +281,15 @@ export function MainLayout() {
   // 工作区终端：停靠位置（右栏 / 底部横条）与显隐都在共享 store 里 —— 右栏顶条上
   // 的终端页签、底部横条、本文件的快捷键各自在不同子树，local state 会互相看不到
   // 对方刚做的切换。收起不杀终端，终端归工作区、PTY 保活。
-  const { dock: terminalDock, toggle: toggleTerminal } = useTerminalDock();
+  const {
+    dock: terminalDock,
+    showing: terminalPanelShowing,
+    open: terminalPanelOpen,
+    toggle: toggleTerminal,
+  } = useTerminalDock();
+  /** 终端面板在当前停靠位置上是否真的显示（开关按钮的选中态与 aria 都用它）。 */
+  const terminalPanelVisible =
+    terminalDock === 'bottom' ? terminalPanelOpen : terminalPanelShowing;
   const rightSidebarSessionIdRef = useRef(rightSidebarSessionId);
   rightSidebarSessionIdRef.current = rightSidebarSessionId;
   const declareRightSidebarSessionId = useCallback(
@@ -1089,6 +1098,31 @@ export function MainLayout() {
     [rightSidebarSessionId],
   );
 
+  /**
+   * 顶层栏的终端开关：显示 / 收起终端面板。
+   *
+   * 与快捷键 `open-terminal` 的区别在于**不新建**：按钮是「把终端面板开出来 / 收起来」，
+   * 用户点它时不想凭空多一条 shell。没终端可显示时才顺手建一条，否则按钮点下去
+   * 什么都不会发生（空面板没有可看的东西）。
+   */
+  const handleToggleTerminal = useCallback(() => {
+    const visible = terminalDock === 'bottom' ? terminalPanelOpen : terminalPanelShowing;
+    if (visible) {
+      toggleTerminal();
+      return;
+    }
+    // 停靠在右栏时终端要占用右栏内容区，先把右栏展开（收起状态下点按钮必须能看见
+    // 东西）。底部横条不依赖右栏，不动它。
+    if (terminalDock === 'sidebar') {
+      const sessionId = rightSidebarSessionIdRef.current;
+      if (sessionId) requestRightSidebarVisibility('open', { sessionId });
+    }
+    toggleTerminal();
+    // 「开」这一侧如果这个工作区还没有终端，补一条 —— 否则展开的是个空面板。
+    void openTerminalInHost().catch((err) => {
+      applicationMenuLog.warn('toggle terminal failed to ensure a terminal', err);
+    });
+  }, [terminalDock, terminalPanelOpen, terminalPanelShowing, toggleTerminal]);
   useAppShortcut('open-terminal', () => {
     const sessionId = rightSidebarSessionId;
     if (!rightSidebarAvailable || !sessionId) return false;
@@ -1436,9 +1470,13 @@ export function MainLayout() {
             （Windows 折叠态的展开入口走聊天视图 chip,展开态的折叠入口在右栏 TabBar。） */}
         {!isMac && (
           <div
-            className="absolute right-0 top-0 z-50 flex h-[46px] items-center pr-2"
+            className="absolute right-0 top-0 z-50 flex h-[46px] items-center gap-1 pr-2"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
+            <TerminalToggleButton
+              active={terminalPanelVisible}
+              onToggle={handleToggleTerminal}
+            />
             <WindowControls />
           </div>
         )}
@@ -1483,6 +1521,10 @@ export function MainLayout() {
               )}
             {/* detached:toggle 的"折叠态"跟随子窗口开闭(收起 = 关子窗口)。
                 side 只管图标方向(画"面板贴哪条边"),按钮位置恒在窗口右上。 */}
+            <TerminalToggleButton
+              active={terminalPanelVisible}
+              onToggle={handleToggleTerminal}
+            />
             <RightSidebarToggle
               size="toolbar"
               collapsed={rsbDetached ? !rsbWindow.open : isRightSidebarCollapsed}

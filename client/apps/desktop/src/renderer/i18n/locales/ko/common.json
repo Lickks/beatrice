@@ -4636,6 +4636,13 @@
         "creating": "사이드 대화를 여는 중…",
         "createFailed": "사이드 대화를 열지 못했습니다. 탭을 닫았다 다시 열면 재시도합니다"
       },
+      "overview": {
+        "aria": "모든 탭 보기",
+        "searchPlaceholder": "탭 검색…",
+        "openTabs": "열린 탭",
+        "noTabsFound": "탭을 찾지 못했습니다.",
+        "closeTab": "“{{title}}” 닫기"
+      },
       "controls": {
         "maximizeAria": "사이드바 최대화",
         "restoreAria": "최대화 해제",
@@ -4899,15 +4906,13 @@
       "restart": "다시 시작",
       "shellNotFound": "셸을 찾을 수 없습니다: {{detail}}",
       "spawnFailed": "터미널을 시작할 수 없습니다: {{detail}}",
-      "tabOverview": "열린 터미널 보기",
-      "searchPlaceholder": "터미널 검색…",
-      "openTabs": "열린 터미널",
-      "noTabsFound": "터미널을 찾지 못했습니다.",
       "openedJustNow": "방금",
       "openedMinutesAgo": "{{count}}분 전",
       "openedHoursAgo": "{{count}}시간 전",
       "exitedBadge": "코드 {{code}}",
-      "exitedBadgeCapacity": "회수됨"
+      "exitedBadgeCapacity": "회수됨",
+      "showPanel": "터미널 표시",
+      "hidePanel": "터미널 숨기기"
     },
     "review": {
       "turn": {

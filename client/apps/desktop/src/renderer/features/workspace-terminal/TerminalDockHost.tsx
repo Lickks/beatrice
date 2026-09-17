@@ -11,7 +11,9 @@
  * 高度不持久化，收起后回来用默认高度 —— 纯视图态，不做跨重启记忆。
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Terminal as TerminalIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { WorkspaceTerminalPanel } from './WorkspaceTerminalPanel';
@@ -23,6 +25,10 @@ import {
   useWorkspaceTerminalBucket,
 } from './actions';
 import { useTerminalDock } from './useTerminalDock';
+import {
+  SidebarTabOverview,
+  type TabOverviewItem,
+} from '../right-sidebar/TabOverview';
 
 const DEFAULT_HEIGHT_PX = 280;
 const MIN_HEIGHT_PX = 120;
@@ -33,9 +39,32 @@ interface Props {
 }
 
 export function TerminalDockHost({ workdir, remoteHostId }: Props) {
-  const { dock, open, setDock } = useTerminalDock();
+  const { t } = useTranslation();
+  const { dock, open } = useTerminalDock();
   const { workspaceKey, bucket } = useWorkspaceTerminalBucket(workdir);
   const [height, setHeight] = useState(DEFAULT_HEIGHT_PX);
+
+  const overviewItems = useMemo<TabOverviewItem[]>(() => {
+    if (!bucket.hydrated) return [];
+    const activeTabId = bucket.activeTabId ?? bucket.tabs[0]?.id ?? null;
+    return bucket.tabs.map((tab, index) => {
+      const title = t('rightSidebar.terminal.tabOrdinal', { n: index + 1 });
+      return {
+        id: tab.id,
+        icon: <TerminalIcon size={13} />,
+        title,
+        searchText: title,
+        active: tab.id === activeTabId,
+        openedAt: tab.createdAt,
+        onActivate: () => {
+          if (workspaceKey) activateTerminal(workspaceKey, tab.id);
+        },
+        onClose: () => {
+          if (workspaceKey) void closeTerminalAndDispose(workspaceKey, tab.id);
+        },
+      };
+    });
+  }, [bucket, t, workspaceKey]);
 
   if (dock !== 'bottom' || !open) return null;
 
@@ -70,17 +99,21 @@ export function TerminalDockHost({ workdir, remoteHostId }: Props) {
       {workspaceKey && bucket.hydrated && bucket.tabs.length > 0 && (
         <div
           data-testid="terminal-dock-tabs"
-          className="flex h-8 shrink-0 items-end gap-1 overflow-x-auto scrollbar-hide border-b border-[var(--border-default)] px-2"
+          className="flex h-8 shrink-0 items-end gap-1 border-b border-[var(--border-default)] px-2"
         >
-          <WorkspaceTerminalTabs
-            bucket={bucket}
-            pillVariant="chip"
-            onActivate={(tabId) => activateTerminal(workspaceKey, tabId)}
-            onClose={(tabId) => void closeTerminalAndDispose(workspaceKey, tabId)}
-            onAdd={() => void createTerminal(workspaceKey)}
-            dock={dock}
-            onDockChange={setDock}
-          />
+          {/* 总览入口在横滑容器之外、最左端（与右栏同款布局）—— 页签横向滚动时
+              它不该跟着滚走。 */}
+          <SidebarTabOverview items={overviewItems} />
+          {/* 页签自己那条横滑容器：装不下就滚，不把页签压扁。 */}
+          <div className="flex min-w-0 flex-1 items-end overflow-x-auto scrollbar-hide">
+            <WorkspaceTerminalTabs
+              bucket={bucket}
+              pillVariant="chip"
+              onActivate={(tabId) => activateTerminal(workspaceKey, tabId)}
+              onClose={(tabId) => void closeTerminalAndDispose(workspaceKey, tabId)}
+              onAdd={() => void createTerminal(workspaceKey)}
+            />
+          </div>
         </div>
       )}
       <WorkspaceTerminalPanel

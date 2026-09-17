@@ -4664,6 +4664,13 @@
         "creating": "Opening side chat…",
         "createFailed": "Couldn't open the side chat. Close this tab and open it again to retry."
       },
+      "overview": {
+        "aria": "View all tabs",
+        "searchPlaceholder": "Search tabs...",
+        "openTabs": "Open tabs",
+        "noTabsFound": "No tabs found.",
+        "closeTab": "Close “{{title}}”"
+      },
       "controls": {
         "maximizeAria": "Maximize sidebar",
         "restoreAria": "Restore sidebar",
@@ -4927,15 +4934,13 @@
       "restart": "Restart",
       "shellNotFound": "Shell not found: {{detail}}",
       "spawnFailed": "Failed to start terminal: {{detail}}",
-      "tabOverview": "View open terminals",
-      "searchPlaceholder": "Search terminals...",
-      "openTabs": "Open terminals",
-      "noTabsFound": "No terminals found.",
       "openedJustNow": "just now",
       "openedMinutesAgo": "{{count}}m ago",
       "openedHoursAgo": "{{count}}h ago",
       "exitedBadge": "exit {{code}}",
-      "exitedBadgeCapacity": "reclaimed"
+      "exitedBadgeCapacity": "reclaimed",
+      "showPanel": "Show terminal",
+      "hidePanel": "Hide terminal"
     },
     "review": {
       "turn": {

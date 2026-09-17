@@ -92,6 +92,8 @@ interface TabBarProps {
   iosSimulatorAvailable?: boolean;
   /** 见 TabStripProps.extraTabs —— 工作区终端页签组，与 RSB 页签同一行。 */
   extraTabs?: React.ReactNode;
+  /** 见 TabStripProps.overview —— 页签总览入口，钉在本行最左端。 */
+  overview?: React.ReactNode;
 }
 
 interface TabStripProps {
@@ -132,6 +134,13 @@ interface TabStripProps {
    * 排序各自独立。
    */
   extraTabs?: React.ReactNode;
+  /**
+   * 页签总览入口（那个 ▾）—— 放在**本行最左端、横滑容器之外**。
+   *
+   * 位置由 strip 固定而不是调用方塞：它是「从一堆页签里挑一个」的入口，页签横向
+   * 滚动时它不该跟着滚走（ZCode 同款布局 `[▾] [tabs 可横滑] [+]`）。传空则不占位。
+   */
+  overview?: React.ReactNode;
 }
 
 const KIND_ICON: Record<BuiltinTabKindId, LucideIcon> = {
@@ -168,11 +177,11 @@ const KIND_LABEL_KEY: Record<BuiltinTabKindId, string> = {
  * (2026-07-09 事故:dev 分支写入 kind='orca-workers',release 端
  *  KIND_ICON[kind] 取到 undefined 渲染 <undefined/> → React #130 全屏崩溃。)
  */
-function iconForTabKind(kind: TabKindId): LucideIcon {
+export function iconForTabKind(kind: TabKindId): LucideIcon {
   return (KIND_ICON as Partial<Record<string, LucideIcon>>)[kind] ?? Puzzle;
 }
 
-function labelKeyForTabKind(kind: TabKindId): string {
+export function labelKeyForTabKind(kind: TabKindId): string {
   // 插件页签的意识被停用/卸下(plugin 已注销)时,pill 兜底显示「插件面板」
   // 而非「未知标签页」——kind 前缀本身就能识别它是谁的地盘。
   if (kind.startsWith('ghost:')) return 'rightSidebar.tabs.kinds.ghostPanel';
@@ -220,6 +229,7 @@ export function TabBar({
   chromeWindowDrag = true,
   iosSimulatorAvailable = false,
   extraTabs,
+  overview,
 }: TabBarProps) {
   const { t } = useTranslation();
 
@@ -246,6 +256,7 @@ export function TabBar({
         addButtonClassName="mt-[3px]"
         iosSimulatorAvailable={iosSimulatorAvailable}
         extraTabs={extraTabs}
+        overview={overview}
       />
 
       {/* Right: window controls. 仅 showWindowControls=true(Win 端)时渲染;
@@ -307,6 +318,7 @@ export function TabStrip({
   addButtonClassName,
   iosSimulatorAvailable = false,
   extraTabs,
+  overview,
 }: TabStripProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
@@ -384,6 +396,9 @@ export function TabStrip({
               点 + 没下拉)。
             - 垂直对齐随 pillVariant:flush 用 items-end(pill 底边贴宿主栏底边,
               chrome 风格),chip 用 items-center(与宿主栏其它控件同一中线)。 */}
+      {/* 页签总览入口（▾）—— 钉在最左端、横滑容器之外：它是「从一堆页签里挑一个」
+          的入口，跟着页签一起滚走就没意义了。空槽时不占位。 */}
+      {overview}
       <div
         ref={tabsScrollRef}
         className="min-w-0 overflow-x-auto scrollbar-hide"
@@ -697,7 +712,8 @@ export function TabPillShell({
           : undefined
       }
       className={cn(
-        'group flex h-[30px] shrink-0 items-center gap-1.5 px-2.5 text-12 transition-colors',
+        // max-w-36(9rem) = ZCode 的 pill 上限：标题再长也封顶，配合标题右缘渐隐。
+        'group flex h-[30px] w-auto max-w-36 shrink-0 items-center gap-1.5 px-2.5 text-12 transition-colors',
         pillVariant === 'chip' ? 'rounded-lg' : 'rounded-t-lg',
         active
           ? cn(

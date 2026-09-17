@@ -1,34 +1,64 @@
 /**
- * 终端页签下拉 —— 页签行右端那个 ▾，列出本工作区所有打开着的终端。
+ * 页签总览（页签行最左端那个 ▾）—— 列出当前所有页签，供快速跳转与关闭。
  *
- * 页签一多，横向的页签条就只剩几个字宽、认不出谁是谁；这个下拉给出一个竖排的
- * 全量清单（搜索框 + 名字 + 打开时长 + 直接关闭），是页签条之外的第二条入口
- * （对齐 ZCode 的「搜索标签页」浮层）。
+ * 页签一多就只剩几个字宽、认不出谁是谁；这条浮层是页签条之外的第二条入口
+ * （对齐 ZCode 的「搜索标签页」）。**列全部页签**，不是只有某一种：右栏里 RSB 页签
+ * 与终端页签并排在同一行，总览只列其中一半会让用户以为另一半不存在。
  *
- * 数据直接读工作区 bucket，不自己拉 IPC —— 页签条与下拉必须是同一份真相，否则
- * 会出现"页签上有一条、下拉里没有"。
+ * 位置在最左端、且**在横滑容器之外**：页签横向滚动时它不该跟着滚走 —— 它是
+ * 「从一堆页签里挑一个」的入口，本身不能被滚出视野（ZCode 同款布局：
+ * `[▾] [tabs 可横滑] [+]`）。
+ *
+ * 本组件是哑的：调用方把两类页签都摊平成 `TabOverviewItem[]` 传进来，怎么激活、
+ * 怎么关闭由各自的 store 决定。本组件不认 RSB / 终端的区别。
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Search, Terminal as TerminalIcon, X } from 'lucide-react';
+import { ChevronDown, Search, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import type { WorkspaceTerminalBucket } from './store';
 
 const DROPDOWN_WIDTH = 260;
 const VIEWPORT_PADDING = 8;
 const ANCHOR_GAP = 4;
 
-interface Props {
-  bucket: WorkspaceTerminalBucket;
-  activeTabId: string | null;
-  onActivate: (tabId: string) => void;
-  onClose: (tabId: string) => void;
+export interface TabOverviewItem {
+  id: string;
+  /** 行首图标（调用方给，本组件不认 kind）。 */
+  icon: React.ReactNode;
+  /**
+   * 行上显示的名字。**节点而不是字符串** —— RSB 页签的名字由各 plugin 的
+   * `TabPillTitle` 现算（文件页签显示的是打开的那个文件名，不是「文件浏览器」），
+   * 传字符串就得在这里重算一遍，两处迟早不一致。
+   */
+  title: React.ReactNode;
+  /**
+   * 搜索用纯文本。只有各 plugin 自己知道怎么把名字算成字符串，所以由调用方一并
+   * 给出 —— 不拿 `title` 反推（那是节点，抽不出可靠文本）。
+   */
+  searchText: string;
+  /** 是不是当前正在看的那一个（高亮那一行）。 */
+  active: boolean;
+  /**
+   * 打开时刻（epoch ms）。没有就传 null —— **不要为了填满这一列而编一个时间**，
+   * RSB 页签的持久化行里就没有这个字段。
+   */
+  openedAt: number | null;
+  onActivate: () => void;
+  onClose: () => void;
 }
 
-export function TerminalTabsDropdown({ bucket, activeTabId, onActivate, onClose }: Props) {
+interface Props {
+  items: TabOverviewItem[];
+  /** 触发按钮的额外类（跟随宿主的按钮规格：右栏 chip / 底部横条）。 */
+  triggerClassName?: string;
+  /** 触发按钮尺寸（图标字号）。 */
+  triggerSize?: 'sm' | 'md';
+}
+
+export function SidebarTabOverview({ items, triggerClassName, triggerSize = 'sm' }: Props) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -37,7 +67,7 @@ export function TerminalTabsDropdown({ bucket, activeTabId, onActivate, onClose 
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   // 关闭时清掉搜索词 —— 下次打开应该是全量列表，而不是接着上次的过滤（用户多半
-  // 是在找另一条终端）。
+  // 是在找另一个页签）。
   useEffect(() => {
     if (!open) setQuery('');
   }, [open]);
@@ -83,40 +113,29 @@ export function TerminalTabsDropdown({ bucket, activeTabId, onActivate, onClose 
     };
   }, [open]);
 
-  const items = useMemo(
-    () =>
-      bucket.tabs.map((tab, index) => ({
-        id: tab.id,
-        // 与页签同名：位置序号，关掉一条后面的会顺次前移。
-        label: t('rightSidebar.terminal.tabOrdinal', { n: index + 1 }),
-        openedAt: typeof (tab as { createdAt?: number }).createdAt === 'number'
-          ? (tab as { createdAt: number }).createdAt
-          : null,
-      })),
-    [bucket.tabs, t],
-  );
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return items;
-    return items.filter((item) => item.label.toLowerCase().includes(q));
+    return items.filter((item) => item.searchText.toLowerCase().includes(q));
   }, [items, query]);
 
   return (
     <>
-      <div ref={anchorRef} className="flex shrink-0 items-center">
+      <div ref={anchorRef} className="flex h-full shrink-0 items-center">
         <button
           type="button"
-          aria-label={t('rightSidebar.terminal.tabOverview')}
+          aria-label={t('rightSidebar.tabs.overview.aria')}
           aria-haspopup="dialog"
           aria-expanded={open}
-          title={t('rightSidebar.terminal.tabOverview')}
+          title={t('rightSidebar.tabs.overview.aria')}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            'inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors',
+            'inline-flex shrink-0 items-center justify-center rounded-md transition-colors',
+            triggerSize === 'md' ? 'h-6 w-6' : 'h-6 w-6',
             open
               ? 'bg-[var(--surface)] text-[var(--text-primary)]'
               : 'text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+            triggerClassName,
           )}
         >
           <ChevronDown size={13} />
@@ -127,7 +146,7 @@ export function TerminalTabsDropdown({ bucket, activeTabId, onActivate, onClose 
           <div
             ref={panelRef}
             role="dialog"
-            data-testid="terminal-tabs-dropdown"
+            data-testid="sidebar-tab-overview"
             data-rsb-territory=""
             className="fixed z-50 flex max-h-[60vh] w-[260px] flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 outline-none"
             style={{
@@ -143,31 +162,30 @@ export function TerminalTabsDropdown({ bucket, activeTabId, onActivate, onClose 
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('rightSidebar.terminal.searchPlaceholder')}
+                placeholder={t('rightSidebar.tabs.overview.searchPlaceholder')}
                 className="min-w-0 flex-1 bg-transparent text-12 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
               />
             </div>
             <div className="px-2.5 pt-2 pb-1 text-10 font-medium text-[var(--text-tertiary)]">
-              {t('rightSidebar.terminal.openTabs')}
+              {t('rightSidebar.tabs.overview.openTabs')}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {filtered.length === 0 ? (
                 <div className="px-2.5 py-3 text-12 text-[var(--text-tertiary)]">
-                  {t('rightSidebar.terminal.noTabsFound')}
+                  {t('rightSidebar.tabs.overview.noTabsFound')}
                 </div>
               ) : (
                 filtered.map((item) => (
                   <Row
                     key={item.id}
-                    label={item.label}
-                    openedAt={item.openedAt}
-                    active={item.id === activeTabId}
+                    item={item}
                     onActivate={() => {
-                      onActivate(item.id);
+                      item.onActivate();
                       setOpen(false);
                     }}
-                    onClose={() => onClose(item.id)}
-                    closeLabel={t('rightSidebar.terminal.closeTab')}
+                    closeLabel={t('rightSidebar.tabs.overview.closeTab', {
+                      title: item.searchText,
+                    })}
                   />
                 ))
               )}
@@ -180,25 +198,21 @@ export function TerminalTabsDropdown({ bucket, activeTabId, onActivate, onClose 
 }
 
 function Row({
-  label,
-  openedAt,
-  active,
+  item,
   onActivate,
-  onClose,
   closeLabel,
 }: {
-  label: string;
-  openedAt: number | null;
-  active: boolean;
+  item: TabOverviewItem;
   onActivate: () => void;
-  onClose: () => void;
   closeLabel: string;
 }) {
   return (
     <div
+      data-testid="sidebar-tab-overview-row"
+      data-active={item.active ? '' : undefined}
       className={cn(
         'group flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-13',
-        active ? 'bg-[var(--surface-hover)]' : 'hover:bg-[var(--surface-hover)]',
+        item.active ? 'bg-[var(--surface-hover)]' : 'hover:bg-[var(--surface-hover)]',
       )}
     >
       <button
@@ -206,11 +220,13 @@ function Row({
         onClick={onActivate}
         className="flex min-w-0 flex-1 items-center gap-2 text-left text-[var(--text-primary)]"
       >
-        <TerminalIcon size={13} className="shrink-0 text-[var(--text-tertiary)]" />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        {openedAt !== null && (
+        <span className="flex size-4 shrink-0 items-center justify-center text-[var(--text-tertiary)]">
+          {item.icon}
+        </span>
+        <span className="min-w-0 flex-1 truncate">{item.title}</span>
+        {item.openedAt !== null && (
           <span className="shrink-0 text-11 text-[var(--text-tertiary)]">
-            <OpenedAgo at={openedAt} />
+            <OpenedAgo at={item.openedAt} />
           </span>
         )}
       </button>
@@ -220,7 +236,7 @@ function Row({
         title={closeLabel}
         onClick={(e) => {
           e.stopPropagation();
-          onClose();
+          item.onClose();
         }}
         className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] opacity-0 transition-opacity hover:text-[var(--text-primary)] group-hover:opacity-100"
       >
@@ -246,7 +262,5 @@ function OpenedAgo({ at }: { at: number }) {
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
   if (minutes < 1) return <>{t('rightSidebar.terminal.openedJustNow')}</>;
   if (minutes < 60) return <>{t('rightSidebar.terminal.openedMinutesAgo', { count: minutes })}</>;
-  return (
-    <>{t('rightSidebar.terminal.openedHoursAgo', { count: Math.floor(minutes / 60) })}</>
-  );
+  return <>{t('rightSidebar.terminal.openedHoursAgo', { count: Math.floor(minutes / 60) })}</>;
 }
