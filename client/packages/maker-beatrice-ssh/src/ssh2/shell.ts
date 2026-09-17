@@ -108,12 +108,27 @@ export function openShell(
 
           // `cd` rides the exec command line instead of being typed into the
           // pty, so the user's first screen isn't a stray echoed `cd /path`.
-          // `-il` matches what sshd's own shell request would start, so the
-          // remote profile / rc still runs and the prompt looks like theirs.
-          // The whole thing runs under `sh -c`: on a tcsh account sshd would
-          // otherwise parse `${SHELL:-/bin/bash}` itself and die with
+          // The shell is the account's own (`$SHELL`), started as a login
+          // shell so the remote profile / rc runs and the prompt looks like
+          // theirs. The whole thing runs under `sh -c`: on a tcsh account
+          // sshd would otherwise parse the command itself and die with
           // `Bad : modifier in $ '-'`, so the terminal never opened.
-          const login = `exec "\${SHELL:-/bin/bash}" -il`;
+          //
+          // The flag is per family, and the branch has to live out here rather
+          // than in TS: `-il` is a single argv token, and the csh family
+          // rejects it outright (`Unknown option: '-l'`) — a tcsh account's
+          // terminal died on open with no way back. `-l` alone is a real tcsh
+          // login shell, and it stays interactive because a pty was requested.
+          // bash/zsh/ksh keep `-il` exactly as before, which is also where a
+          // non-csh shell that ignores the unknown flag (`sh`) lands. Mirrors
+          // `CSH_FAMILY` in command-shell.ts; that command can't be reused
+          // here because it runs with no pty and must hand off to bash,
+          // whereas a terminal can run the account's own tcsh.
+          const login =
+            `case "\${SHELL:-/bin/bash}" in` +
+            ` */tcsh|*/csh) exec "\${SHELL:-/bin/bash}" -l ;;` +
+            ` *) exec "\${SHELL:-/bin/bash}" -il ;;` +
+            ` esac`;
           const script = opts.cwd ? `cd ${shellQuote(opts.cwd)} 2>/dev/null; ${login}` : login;
           const command = withPosixShell(script);
 

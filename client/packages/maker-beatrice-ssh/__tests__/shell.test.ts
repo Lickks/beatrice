@@ -97,9 +97,29 @@ describe('openShell', () => {
     // Wrapped in `sh -c` so a tcsh/csh account shell cannot reparse the
     // `${SHELL:-/bin/bash}` default (it dies with `Bad : modifier in $ '-'`).
     expect(captured.command).toBe(
-      `sh -c 'cd '\\''/srv/my app'\\'' 2>/dev/null; exec "\${SHELL:-/bin/bash}" -il'`,
+      `sh -c 'cd '\\''/srv/my app'\\'' 2>/dev/null; case "\${SHELL:-/bin/bash}" in */tcsh|*/csh) exec "\${SHELL:-/bin/bash}" -l ;; *) exec "\${SHELL:-/bin/bash}" -il ;; esac'`,
     );
     expect(stream.written).toEqual([]);
+    pool.closeAll();
+  });
+
+  it('picks the login flag per shell family so a csh account can open at all', async () => {
+    const stream = makeStream();
+    const captured: Record<string, unknown> = {};
+    const pool = poolWith(stream, { captured });
+
+    await openShell(pool, HOST, {}, { onData: () => {}, onExit: () => {} });
+
+    const command = String(captured.command);
+    // The choice has to happen on the host, off the account's own $SHELL.
+    // `-il` is a single argv token and tcsh rejects it outright
+    // (`Unknown option: '-l'`), so a tcsh account's terminal closed the
+    // instant it opened; `-l` alone is a real tcsh login shell and stays
+    // interactive because a pty was requested. bash/zsh/ksh keep `-il`.
+    expect(command).toContain('*/tcsh|*/csh) exec "${SHELL:-/bin/bash}" -l ;;');
+    expect(command).toContain('*) exec "${SHELL:-/bin/bash}" -il ;;');
+    // The csh branch must not carry the `-il` that breaks it.
+    expect(command).not.toContain('*/tcsh|*/csh) exec "${SHELL:-/bin/bash}" -il');
     pool.closeAll();
   });
 
