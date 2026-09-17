@@ -62,16 +62,16 @@ interface Props {
  * `max-width` 也没用 —— 标题固定是「终端 1」这种短串，永远碰不到上限，条数多了
  * 只会横向排到溢出。给**确定宽度**才是真的要它随条数变小。
  *
- * 下限不是 0 而是「还读得出标题」：一条页签的固定开销是左右内边距 12 + 图标 13 +
- * 图标与标题的间距 6 + 关闭按钮 16 ≈ 47px，「终端 N」本身约 35px，合计 82 ——
- * 取 88 留一点余量。再窄的话标题会被 `truncate` 压成几个像素、整个页签变成看不出
- * 是哪一条的色块（实测 68px 时标题只剩 7px 宽）。到底之后由外层横滑接管。
+ * 下限按**实测**定，不靠估：L4 里量到 88px 的页签只留给标题 27px，而「终端 8」
+ * 需要 35px —— 差 8px，取 100px 留余量。再窄的话标题会被 `truncate` 压成几个像素、
+ * 整个页签变成一块看不出是哪一条的色块（68px 时标题只剩 7px）。到底之后由外层横滑
+ * 接管，这是判据里明确的取舍：宁可横着滚，也不要一排认不出来的色块。
  *
- * 曲线：1–2 条各 9rem，3 条 8rem，4 条 6rem，5 条及以后 5.5rem 下限。
+ * 曲线：1–3 条各 9rem，4 条 7.5rem，5 条及以后 6.25rem 下限。
  */
 const MAX_TAB_WIDTH_PX = 144; // 9rem
-const MIN_TAB_WIDTH_PX = 88; // 5.5rem
-const GROUP_BUDGET_PX = 384; // 24rem
+const MIN_TAB_WIDTH_PX = 100; // 6.25rem
+const GROUP_BUDGET_PX = 480; // 30rem
 
 function tabWidthPx(count: number): number {
   const even = Math.floor(GROUP_BUDGET_PX / Math.max(1, count));

@@ -185,6 +185,6 @@ describe('WorkspaceTerminalTabs', () => {
         't0',
       ),
     );
-    expect(many).toBeGreaterThanOrEqual(88);
+    expect(many).toBeGreaterThanOrEqual(100);
   });
 });
