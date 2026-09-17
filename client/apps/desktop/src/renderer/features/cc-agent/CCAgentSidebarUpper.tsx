@@ -188,6 +188,7 @@ import { ProjectNode as ProjectNodeView } from './sidebar/sections/ProjectNode';
 import { compareDialogueSessions, type DialogueSortBy } from './sidebar/sections/DialogueSection';
 import { holdSidebarViewedPriority, ProjectsSection } from './sidebar/sections/ProjectsSection';
 import { isAutomationGeneratedSession } from './lib/scheduledSessionGrouping';
+import { sidebarPriorityContext } from './lib/sidebarPriorityContext';
 import { toStoredSessionTitle } from './lib/sessionDisplayTitle';
 import {
   getVisibleSidebarSessionIds,
@@ -2077,18 +2078,27 @@ function ExpandedView({
       for (const [sessionId, kind] of attentionKinds) {
         if (kind === 'awaiting' || kind === 'error') waiting.add(sessionId);
       }
-      holdSidebarViewedPriority(id, {
-        runningSessionIds,
-        attentionSessionIds: sidebarNotifications,
-        waitingSessionIds: waiting,
-      });
+      // 排序用 displayRunningSessionIds(含 starting / 后台活动),钉住必须同口径,
+      // 否则点开一个刚发送、还没进入 runningSessionIds 的任务,hold 会立刻被判成 rest。
+      const target = sessionsByIdRef.current.get(id);
+      holdSidebarViewedPriority(
+        id,
+        sidebarPriorityContext(
+          {
+            runningSessionIds: displayRunningSessionIds,
+            attentionSessionIds: sidebarNotifications,
+            waitingSessionIds: waiting,
+          },
+          target ? [target] : [],
+          (session) => getRemoteSessionActivity(session.id)?.phase,
+        ),
+      );
       // F-SB-7: Clear done notification on click
       clearNotification(id);
       markAutomationSessionRunsRead(id);
       clearSystemSessionAttention(id);
       if (id === activeSessionIdRef.current) return; // No duplicate navigate.
       if (import.meta.env.DEV) perfLog.debug(`sidebar:click sid=${id}`); // 纯诊断,生产剔除
-      const target = sessionsRef.current.find((s) => s.id === id);
       navigate(await resolveSessionRoute(id, target));
     },
     [
@@ -2097,7 +2107,7 @@ function ExpandedView({
       markAutomationSessionRunsRead,
       urgentSet,
       attentionKinds,
-      runningSessionIds,
+      displayRunningSessionIds,
       sidebarNotifications,
     ],
   );

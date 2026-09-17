@@ -63,13 +63,14 @@ import {
   persistDialogueGroupCollapsed,
 } from '../../hooks/helpers/sidebarFilterCore';
 import {
-  advanceViewedPriorityHold,
   buildMainListEntries,
   getMainListEntrySessions,
   holdViewedPriorityRank,
   type MainListEntry,
   type ViewedPriorityHoldState,
 } from '../../lib/mainListModel';
+import { sidebarPriorityContext } from '../../lib/sidebarPriorityContext';
+import { useViewedPriorityHold } from '../../hooks/useViewedPriorityHold';
 import { buildSessionSourceLabelMap } from '../../lib/sessionSourceLabel';
 import {
   awbHideDialogueEntry,
@@ -317,27 +318,44 @@ export function ProjectsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 getRemoteSessionActivity 读到的整表内容
     [runningSessionIds, notifications, attentionKinds, urgentSet, remoteActivityRevision],
   );
-  const waitingSessionIds = useMemo(() => {
+  // naturalPriorityContext 只算「不考虑正在看哪个任务」的原始档位;
+  // useViewedPriorityHold 在提交后才把上一个任务的钉住档位并进来 —— 拆成两步
+  // 是为了不在渲染期(useMemo)直接改 viewedPriorityHold 模块状态,路由被
+  // Suspense/打断时不会提前放行还没真正离开的任务。
+  const naturalPriorityContext = useMemo(() => {
     const waiting = new Set<string>(urgentSet);
     for (const [sessionId, kind] of attentionKinds) {
       if (kind === 'awaiting' || kind === 'error') waiting.add(sessionId);
     }
-    return waiting;
-  }, [attentionKinds, urgentSet]);
+    return sidebarPriorityContext(
+      { runningSessionIds, attentionSessionIds: notifications, waitingSessionIds: waiting },
+      [...projects.flatMap((project) => project.sessions), ...dialogues, ...unclassified],
+      (session) => getRemoteSessionActivity(session.id)?.phase,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 getRemoteSessionActivity 读到的整表内容
+  }, [
+    runningSessionIds,
+    notifications,
+    urgentSet,
+    attentionKinds,
+    projects,
+    dialogues,
+    unclassified,
+    remoteActivityRevision,
+  ]);
+  const hold = useViewedPriorityHold(viewedPriorityHold, viewedIdForSort, naturalPriorityContext);
+  const priorityContext = useMemo(
+    () => ({
+      ...naturalPriorityContext,
+      heldPriorityRanks: hold.heldPriorityRanks,
+      recentlyViewedAtMs: hold.recentlyViewedAtMs,
+    }),
+    [naturalPriorityContext, hold],
+  );
 
   // 混排模型(D 期):项目行 / 散排对话 / 对话组统一为顶层条目并按同一口径排序。
   // 这有意推翻旧「Dialogue 固定段在 Projects 之后」的裁决(mainListModel.ts 文件头)。
   const mixedEntries = useMemo(() => {
-    const hold = advanceViewedPriorityHold(
-      viewedPriorityHold,
-      viewedIdForSort,
-      {
-        runningSessionIds,
-        attentionSessionIds: notifications,
-        waitingSessionIds,
-      },
-      Date.now(),
-    );
     return buildMainListEntries({
       projects,
       dialogues,
@@ -346,13 +364,7 @@ export function ProjectsSection({
       sortBy: filter.sortBy,
       projectOrder: filter.projectOrder,
       manualProjectOrder: filter.manualProjectOrder,
-      priorityContext: {
-        runningSessionIds,
-        attentionSessionIds: notifications,
-        waitingSessionIds,
-        heldPriorityRanks: hold.heldPriorityRanks,
-        recentlyViewedAtMs: hold.recentlyViewedAtMs,
-      },
+      priorityContext,
       notifications,
       scheduleSessionIndex,
     });
@@ -364,10 +376,8 @@ export function ProjectsSection({
     filter.sortBy,
     filter.projectOrder,
     filter.manualProjectOrder,
-    runningSessionIds,
+    priorityContext,
     notifications,
-    waitingSessionIds,
-    viewedIdForSort,
     scheduleSessionIndex,
   ]);
 
