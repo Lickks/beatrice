@@ -26,7 +26,9 @@ import { Plus, Terminal as TerminalIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import type { TerminalDock } from '../../../shared/terminal-bridge';
 import { TabPillShell } from '../right-sidebar/TabBar';
+import { TerminalDockToggle } from './TerminalDockToggle';
 import type { WorkspaceTerminalBucket } from './store';
 
 interface Props {
@@ -50,6 +52,10 @@ interface Props {
   onClose: (tabId: string) => void;
   /** 新建一条。 */
   onAdd: () => void;
+  /** 当前停靠位置（切换按钮的高亮态）。 */
+  dock: TerminalDock;
+  /** 换停靠位置：右栏 ↔ 底部。 */
+  onDockChange: (next: TerminalDock) => void;
   className?: string;
 }
 
@@ -60,6 +66,8 @@ export function WorkspaceTerminalTabs({
   onActivate,
   onClose,
   onAdd,
+  dock,
+  onDockChange,
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -110,6 +118,11 @@ export function WorkspaceTerminalTabs({
       >
         <Plus size={13} />
       </button>
+      {/* 停靠切换 —— 放在页签行**右端**（ZCode 的页签行也是「入口在左、控件在右」）。
+          它管的是「面板放哪」，与顶栏那个显隐开关是两件事。 */}
+      <span className="ml-1 flex items-center">
+        <TerminalDockToggle dock={dock} onChange={onDockChange} />
+      </span>
     </div>
   );
 }

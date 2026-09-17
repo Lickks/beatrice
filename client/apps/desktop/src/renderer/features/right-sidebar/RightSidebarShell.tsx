@@ -346,6 +346,7 @@ export function RightSidebarShell({
   const {
     dock: terminalDock,
     showing: terminalShowing,
+    setDock: setTerminalDock,
     show: terminalShow,
     hide: terminalHide,
   } = useTerminalDock();
@@ -396,6 +397,8 @@ export function RightSidebarShell({
           terminalShow();
           void createTerminal(terminalWorkspaceKey);
         }}
+        dock={effectiveTerminalDock}
+        onDockChange={setTerminalDock}
       />
     ) : null;
 

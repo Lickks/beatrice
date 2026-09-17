@@ -40,7 +40,7 @@ interface Props {
 
 export function TerminalDockHost({ workdir, remoteHostId }: Props) {
   const { t } = useTranslation();
-  const { dock, open } = useTerminalDock();
+  const { dock, open, setDock } = useTerminalDock();
   const { workspaceKey, bucket } = useWorkspaceTerminalBucket(workdir);
   const [height, setHeight] = useState(DEFAULT_HEIGHT_PX);
 
@@ -112,6 +112,8 @@ export function TerminalDockHost({ workdir, remoteHostId }: Props) {
               onActivate={(tabId) => activateTerminal(workspaceKey, tabId)}
               onClose={(tabId) => void closeTerminalAndDispose(workspaceKey, tabId)}
               onAdd={() => void createTerminal(workspaceKey)}
+              dock={dock}
+              onDockChange={setDock}
             />
           </div>
         </div>

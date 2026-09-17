@@ -40,6 +40,8 @@ function renderTabs(
       onAdd={onAdd}
       dock="sidebar"
       onDockChange={vi.fn()}
+      dock="sidebar"
+      onDockChange={vi.fn()}
       {...overrides}
     />,
   );

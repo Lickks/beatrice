@@ -1397,7 +1397,8 @@ export function MainLayout() {
                   isMac={isMac}
                   // Windows 展开态的折叠入口归属工具面板自身,放回 TabBar 右端;
                   // 收起后聊天区角上才显示展开入口。mac 仍走窗口右上浮层。
-                  onCloseSidebar={isMac ? undefined : handleToggleRightSidebar}
+                  // 折叠入口统一在窗口顶栏（与 mac 同款）—— 页签行里不再重复一个。
+                  onCloseSidebar={undefined}
                   onMaximize={handleMaximizeRightSidebar}
                   isMaximized={isRightSidebarMaximized}
                   reserveLeftChromeActions={shouldReserveLeftChromeActions({
@@ -1473,6 +1474,14 @@ export function MainLayout() {
             className="absolute right-0 top-0 z-50 flex h-[46px] items-center gap-1 pr-2"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
+            {rightSidebarAvailable && rsbWindow.loaded && (
+              <RightSidebarToggle
+                size="toolbar"
+                collapsed={rsbDetached ? !rsbWindow.open : isRightSidebarCollapsed}
+                onToggle={handleToggleRightSidebar}
+                side={rightSidebarSide}
+              />
+            )}
             <TerminalToggleButton
               active={terminalPanelVisible}
               onToggle={handleToggleTerminal}
