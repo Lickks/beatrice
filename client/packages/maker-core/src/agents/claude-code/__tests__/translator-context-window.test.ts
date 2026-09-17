@@ -111,7 +111,10 @@ describe('Claude Code translator context window', () => {
         subtype: 'task_progress',
         task_id: 'task-1',
         tool_use_id: 'toolu-1',
-        description: 'Review auth flow',
+        // 进度帧的 description 是子代理**当前动作**(SDK 的 activityDescription),
+        // 与 task_started 的任务简介同名不同义。刻意给一个不同的值:它若被写进 title,
+        // 卡片标题就从「Review auth flow」退化成「Running grep -n auth」。
+        description: 'Running grep -n auth',
         summary: 'Read login code',
         last_tool_name: 'Read',
         usage: { total_tokens: 1200, tool_uses: 3, duration_ms: 2500 },
@@ -166,6 +169,9 @@ describe('Claude Code translator context window', () => {
         parentToolUseId: 'toolu-1',
       },
     });
+    // 进度帧不下发 title:否则 keep-last 合并会把 task_started 的任务简介覆盖成
+    // 当前动作。动作信息只走 lastToolName(上一行已断言)。
+    expect(events[1].data).not.toHaveProperty('title');
     expect(events[2].data).toMatchObject({
       status: 'completed',
       outputFile: '/tmp/task.md',

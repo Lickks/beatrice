@@ -1139,7 +1139,14 @@ function toClaudeTaskUpdate(msg: {
     taskId: msg.task_id,
     ...(parentToolUseId ? { parentToolUseId } : {}),
     status,
-    ...(msg.description ? { title: msg.description } : {}),
+    // 只有 task_started 的 description 是**任务简介**(Agent / Bash 工具入参,如
+    // 「查找 globalList 国际化文案定义位置」)。task_progress 的 description 是 SDK 的
+    // `lastActivity.activityDescription`,即子代理**当前正在执行的动作**(`Running grep
+    // -n …` / `Reading <file>` / `Writing <file>`)—— 同名不同义。两者都写 title 时,进度帧
+    // 按 keep-last 覆盖掉简介(mergeAgentTaskUpdate 的 `next.title ?? prev.title`),卡片
+    // 标题就从任务简介退化成当前动作。动作信息另有去处:progress 帧的 last_tool_name →
+    // lastToolName,卡片展开区与右栏活动记录都已展示。
+    ...(msg.subtype === 'task_started' && msg.description ? { title: msg.description } : {}),
     ...(msg.prompt ? { description: msg.prompt } : {}),
     ...(msg.summary ? { summary: msg.summary } : {}),
     ...(msg.output_file ? { outputFile: msg.output_file } : {}),
