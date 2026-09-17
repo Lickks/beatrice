@@ -3088,6 +3088,7 @@
         "save": "저장",
         "saving": "저장 중…",
         "saved": "호스트가 추가되었습니다",
+        "removed": "호스트가 삭제되었습니다",
         "loading": "불러오는 중…",
         "privateKey": "개인 키(OpenSSH 개인 키 붙여넣기)",
         "password": "비밀번호",

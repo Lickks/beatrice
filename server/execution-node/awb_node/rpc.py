@@ -2029,10 +2029,14 @@ class RpcRouter:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
         host_id = str(payload.get("id") or "")
-        try:
-            self._ssh_uninstall_fileservice(ctx, host_id)
-        except Exception as e:  # noqa: BLE001
-            log.warning("remote fileservice cleanup failed for %s: %s", host_id, e)
+        # 清单里没有这台机器时,远端清理必须先跳过:helper 按 id 从同一份
+        # hosts.json 解析主机,已经解析不到,这一趟只会白连一次并留下一条
+        # "cleanup failed" 的假告警。删除本身由 fs 层保证幂等。
+        if any(h["id"] == host_id for h in fsmod.list_ssh_hosts(ssh_dir)):
+            try:
+                self._ssh_uninstall_fileservice(ctx, host_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("remote fileservice cleanup failed for %s: %s", host_id, e)
         try:
             result = fsmod.remove_ssh_host(ssh_dir, id=host_id, **self._ssh_owner(ctx))
         except fsmod.FsError as e:

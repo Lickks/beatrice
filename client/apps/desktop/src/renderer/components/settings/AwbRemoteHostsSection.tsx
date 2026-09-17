@@ -316,6 +316,7 @@ export function AwbRemoteHostsSection() {
       setBusyRemove(hostId);
       await rpc('ssh_host_remove', { id: hostId });
       await refresh();
+      toast.success(t('settings.remoteControl.awbHosts.removed'));
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
     } finally {

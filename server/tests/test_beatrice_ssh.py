@@ -146,8 +146,32 @@ def test_duplicate_and_missing(tmp_path: Path) -> None:
         add_ssh_host(d, id="a", host="h", port=22, user="u", auth="key", secret="k")
     with pytest.raises(FsError):
         update_ssh_host(d, id="nope", host="h", port=22, user="u", auth="key", secret="")
-    with pytest.raises(FsError):
-        remove_ssh_host(d, id="nope")
+
+
+def test_remove_is_idempotent(tmp_path: Path) -> None:
+    """Deleting an absent host is a no-op, not an error.
+
+    The settings panel can send the delete twice (a slow remote teardown invites
+    a second click) or from a stale list; the second call must not surface as a
+    failure for work that already succeeded.
+    """
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="a", host="h", port=22, user="u", auth="key", secret="k")
+
+    assert remove_ssh_host(d, id="a")["removed"] is True
+    assert list_ssh_hosts(d) == []
+
+    second = remove_ssh_host(d, id="a")
+    assert second == {"id": "a", "removed": False}
+
+
+def test_remove_unknown_host_clears_no_inventory(tmp_path: Path) -> None:
+    """A no-op delete must leave the other hosts untouched."""
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="a", host="h", port=22, user="u", auth="key", secret="k")
+
+    assert remove_ssh_host(d, id="ghost")["removed"] is False
+    assert [h["id"] for h in list_ssh_hosts(d)] == ["a"]
 
 
 def test_chinese_alias_is_allowed(tmp_path: Path) -> None:

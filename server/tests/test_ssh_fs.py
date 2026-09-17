@@ -253,16 +253,22 @@ class SshFsForwardingTests(unittest.TestCase):
         from awb_node.workspace import fs as fsmod
 
         original_remove = fsmod.remove_ssh_host
+        original_list = fsmod.list_ssh_hosts
+
+        def fake_list(_ssh_dir):
+            return [{"id": "web-1", "host": "h", "port": 22, "user": "u", "auth": "key"}]
 
         def fake_remove(ssh_dir, *, id, **kwargs):
             self.calls.append(("remove_ssh_host", {"id": id}))
             return {"ok": True, "id": id}
 
+        fsmod.list_ssh_hosts = fake_list  # type: ignore[assignment]
         fsmod.remove_ssh_host = fake_remove  # type: ignore[assignment]
         try:
             self.router.ssh_host_remove(self.ctx, {"id": "web-1"})
         finally:
             fsmod.remove_ssh_host = original_remove  # type: ignore[assignment]
+            fsmod.list_ssh_hosts = original_list  # type: ignore[assignment]
 
         self.assertEqual(len(self.calls), 3)
         method, args = self.calls[0]
@@ -274,10 +280,39 @@ class SshFsForwardingTests(unittest.TestCase):
         self.assertEqual(self.calls[1], ("remove_ssh_host", {"id": "web-1"}))
         self.assertEqual(self.calls[2], ("release", {"host": "web-1"}))
 
+    def test_host_remove_skips_remote_cleanup_when_host_is_already_gone(self) -> None:
+        """重复删除 / 点到残留行:不再去连那台已经不在名下的机器。
+
+        helper 按 id 从同一份 hosts.json 解析主机,清单里没有就必然连不通;
+        这一趟白跑还会留下一条 "cleanup failed" 的假告警。删除本身照旧成功。
+        """
+        from awb_node.workspace import fs as fsmod
+
+        original_remove = fsmod.remove_ssh_host
+        original_list = fsmod.list_ssh_hosts
+
+        def fake_remove(ssh_dir, *, id, **kwargs):
+            self.calls.append(("remove_ssh_host", {"id": id}))
+            return {"id": id, "removed": False}
+
+        fsmod.list_ssh_hosts = lambda _ssh_dir: []  # type: ignore[assignment]
+        fsmod.remove_ssh_host = fake_remove  # type: ignore[assignment]
+        try:
+            result = self.router.ssh_host_remove(self.ctx, {"id": "ghost"})
+        finally:
+            fsmod.remove_ssh_host = original_remove  # type: ignore[assignment]
+            fsmod.list_ssh_hosts = original_list  # type: ignore[assignment]
+
+        self.assertEqual(result, {"id": "ghost", "removed": False})
+        methods = [c[0] for c in self.calls]
+        self.assertNotIn("exec", methods)
+        self.assertEqual(self.calls[0], ("remove_ssh_host", {"id": "ghost"}))
+
     def test_host_remove_still_deletes_when_remote_cleanup_fails(self) -> None:
         from awb_node.workspace import fs as fsmod
 
         original_remove = fsmod.remove_ssh_host
+        original_list = fsmod.list_ssh_hosts
 
         def fake_call(_ctx, method, args=None):
             self.calls.append((method, dict(args or {})))
@@ -290,11 +325,13 @@ class SshFsForwardingTests(unittest.TestCase):
             return {"ok": True, "id": id}
 
         self.router._ssh_call = fake_call  # type: ignore[method-assign]
+        fsmod.list_ssh_hosts = lambda _ssh_dir: [{"id": "web-1"}]  # type: ignore[assignment]
         fsmod.remove_ssh_host = fake_remove  # type: ignore[assignment]
         try:
             result = self.router.ssh_host_remove(self.ctx, {"id": "web-1"})
         finally:
             fsmod.remove_ssh_host = original_remove  # type: ignore[assignment]
+            fsmod.list_ssh_hosts = original_list  # type: ignore[assignment]
         self.assertEqual(result, {"ok": True, "id": "web-1"})
         self.assertEqual(self.calls[0][0], "exec")
         self.assertEqual(self.calls[1], ("remove_ssh_host", {"id": "web-1"}))

@@ -2873,6 +2873,7 @@
         "save": "Save",
         "saving": "Saving…",
         "saved": "Host added",
+        "removed": "Host removed",
         "loading": "Loading…",
         "privateKey": "Private key (paste OpenSSH private key)",
         "password": "Password",

@@ -3490,14 +3490,21 @@ def remove_ssh_host(
     uid: int | None = None,
     gid: int | None = None,
 ) -> dict[str, Any]:
+    """Delete a host by id. Idempotent: an absent host is not an error.
+
+    The row the user just clicked on may already be gone — the list they saw
+    was a stale render, or the delete went out twice (removal first tears down
+    the remote file-service, which is slow enough to invite a second click).
+    Treating that as failure reports an error for work that already succeeded.
+    """
     hosts = _load_ssh_hosts(ssh_dir)
     remaining = [h for h in hosts if h["id"] != id]
-    if len(remaining) == len(hosts):
-        raise FsError("host not found", "ssh_not_found")
-    _save_ssh_hosts(ssh_dir, remaining, uid=uid, gid=gid)
+    removed = len(remaining) != len(hosts)
+    if removed:
+        _save_ssh_hosts(ssh_dir, remaining, uid=uid, gid=gid)
     for key_file in (_ssh_secret_path(ssh_dir, id), ssh_dir / SSH_KEYS_DIR / id):
         try:
             key_file.unlink()
         except OSError:
             pass
-    return {"id": id, "removed": True}
+    return {"id": id, "removed": removed}

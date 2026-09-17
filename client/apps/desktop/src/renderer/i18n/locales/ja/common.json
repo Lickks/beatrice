@@ -3088,6 +3088,7 @@
         "save": "保存",
         "saving": "保存中…",
         "saved": "ホストを追加しました",
+        "removed": "ホストを削除しました",
         "loading": "読み込み中…",
         "privateKey": "秘密鍵（OpenSSH 秘密鍵を貼り付け）",
         "password": "パスワード",

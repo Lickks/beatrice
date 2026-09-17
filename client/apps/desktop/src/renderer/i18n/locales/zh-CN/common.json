@@ -2872,6 +2872,7 @@
         "save": "保存",
         "saving": "保存中…",
         "saved": "已添加主机",
+        "removed": "已删除主机",
         "loading": "加载中…",
         "privateKey": "私钥（粘贴 OPENSSH 私钥内容）",
         "password": "密码",
