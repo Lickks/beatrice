@@ -1,20 +1,23 @@
 /**
- * TerminalTabBody —— terminal tab 的 TabBody。
+ * TerminalTabBody —— 一条终端的渲染体（xterm + PTY 桥）。
+ *
+ * 两种宿主（右栏里的终端面板、底部横条）都用它，所以它只认 `{ state, ctx }`：
+ *   - `ctx.patchState` 由宿主注入 —— 右栏那条路走工作区终端 store；
+ *   - `tabId` 就是终端行的 id（工作区级，不随对话变）。
  *
  * 生命周期：
  *   1. 首次 mount：从 xtermPool 拿 Terminal 实例 → `terminal.open(slot)` → fit
  *      → state.created === false → IPC create PTY → patchState({ created: true })
- *      之后再次 mount(用户切回此 tab)只重挂 DOM + 重新 fit + focus，不重建 PTY
  *   2. 用户输入 → xterm onData → IPC.terminal.write(id, data)
  *   3. PTY 输出 → main 推 terminal:data event → 自己按 id filter → terminal.write(chunk)
- *   4. PTY 退出 → state.exited 填上 → 渲染 overlay (退出码 + Restart 按钮)
- *      点 Restart → IPC.terminal.restart(id) → 清 state.exited
- *   5. unmount(切走 / 整个 RSB 关）：仅离开 DOM，xterm 实例和 PTY 都保活
- *   6. 真正销毁(关 tab 触发 plugin.onBeforeClose)：disposeXterm + IPC.terminal.dispose
+ *   4. PTY 退出 → state.exited 填上 → 渲染 overlay（退出码 / 被平台回收 + Restart）
+ *   5. unmount（切页签 / 换宿主）：仅离开 DOM，xterm 实例和 PTY 都保活
+ *   6. 真正销毁（用户关掉这条终端）：disposeXterm + IPC.terminal.dispose
+ *
+ * 退出原因：`state.exited.reason === 'capacity'` 表示平台按上限关掉的（工作区或
+ * 账号终端数到顶），文案要区别于「进程已退出」—— 后者读起来像崩溃。
  *
  * resize：ResizeObserver 监听 slot 尺寸 → fitAddon.fit() → 拿 cols/rows → IPC.terminal.resize
- *
- * 错误显示：create / restart 失败 → 在 overlay 上显示 i18n 错误文案;不阻断 UI(用户可重试)
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -22,13 +25,13 @@ import { RotateCw, AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Spinner } from '@/components/ui/spinner';
-import type { TabKindHostContext } from '../../types';
+import type { TabKindHostContext } from '../right-sidebar/types';
 import { getOrCreateXterm, type XtermEntry } from './lib/xtermPool';
 import type {
   TerminalDataEvent,
   TerminalExitEvent,
-} from '../../../../../shared/terminal-bridge';
-import type { TerminalState } from './index';
+} from '../../../shared/terminal-bridge';
+import type { TerminalState } from './terminalState';
 
 interface Props {
   state: TerminalState;

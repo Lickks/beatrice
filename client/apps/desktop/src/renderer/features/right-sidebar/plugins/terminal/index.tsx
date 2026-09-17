@@ -1,52 +1,32 @@
 /**
- * terminal plugin —— RSB 内嵌终端（PTY 后端 + xterm.js）。
+ * terminal plugin —— RSB 里的「终端」页签。
  *
- * State 设计（最小化）：
- *   - `created`：PTY 是否已在 main 端起来。从 hydrate 拿到 true 时也不立即重建,
- *     用户切回 tab 时若 PTY 已死 main 会回 TERMINAL_NOT_FOUND,renderer 会触发 restart。
- *     最简实现:hydrate 后强制设 false,确保切回来重新 create PTY(因为 main 进程重启后
- *     肯定没存 PTY)。
- *   - `exited`：PTY 退出快照。null = 仍在运行。
- *   - `title` / `shellId` / `shellDisplayName`：UI 显示用。
+ * 这个页签本身不再持有终端：它只是**工作区终端面板在右栏的宿主**。终端列表归工作区
+ * （见 features/workspace-terminal/store.ts），所以：
+ *   - 同一工作区的两个对话打开这个页签，看到的是同一组终端；
+ *   - 换到别的工作区，看到的是那台机器的终端；
+ *   - 关掉这个页签只是收起面板，终端照旧在跑（`onRequestClose` 不杀 PTY）。
  *
- * 持久化语义：PTY 进程跟 main 生命周期绑定,app 重启就死,因此 `created` / `exited`
- * 都不持久化(hydrate 强制 reset)；title / shellId 持久化让用户重启后 tab pill 不闪。
- *
- * 注册：模块顶层 import-side-effect。plugins/index.ts 把它 import 进来。
+ * 因此它是**单例** kind —— 一个工作区只该有一个终端面板。底部横条是同一个面板的
+ * 另一个宿主，两者由用户的停靠偏好二选一（见 TerminalDockHost）。
  */
 
 import { Terminal as TerminalIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
 import { registerTabKind } from '../../registry';
 import type { TabKindPlugin } from '../../types';
-import { TerminalTabBody } from './TerminalTabBody';
-import { disposeXterm } from './lib/xtermPool';
+import { WorkspaceTerminalPanel } from '@/features/workspace-terminal/WorkspaceTerminalPanel';
+import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
 
+/** 页签状态：终端本体已搬到工作区，这里没有需要持久化的东西。 */
 export interface TerminalState {
-  /** PTY 是否已在 main 端 spawn。每次 app 启动后 hydrate 强制设 false（PTY 死了） */
-  created: boolean;
-  /**
-   * PTY 退出快照，null = 仍在运行。
-   * `reason` 非空 = 平台主动关的（工作区/账号终端数量到顶，它是 LRU 牺牲品），
-   * 不是 shell 自己退的 —— overlay 据此换文案，否则用户会读成终端崩了。
-   */
-  exited: { code: number | null; signal: string | null; reason?: string | null } | null;
   /** 用户自定义 tab title（v1 不开放 UI 修改，留扩展） */
   title: string;
-  /** auto-detect / pref 选中的 shell id；hydrate 不强制清,显示用 */
-  shellId: string;
-  /** UI 显示用("zsh" / "PowerShell" / "Git Bash"...) */
-  shellDisplayName: string;
 }
 
-const DEFAULT_STATE: TerminalState = {
-  created: false,
-  exited: null,
-  title: '',
-  shellId: '',
-  shellDisplayName: '',
-};
+const DEFAULT_STATE: TerminalState = { title: '' };
 
 function TerminalTabPillTitle({ state, t }: { state: TerminalState; t: TFunction }) {
   if (state.title) return <>{state.title}</>;
@@ -57,6 +37,47 @@ function TerminalTabPillIcon() {
   return <TerminalIcon size={13} />;
 }
 
+/**
+ * TabBody —— 直接把工作区终端面板挂进右栏。
+ *
+ * 停靠偏好是 bottom 时这里渲染一句「终端在底部」而不是再挂一份面板：同一个面板
+ * 同时挂在两处会让同一个 xterm 被两个 DOM 争用（xtermPool 一个实例只有一个
+ * root element），也会让 PTY 输出被写进不可见的那一份。
+ */
+function TerminalTabBody({ ctx }: { ctx: { workdir: string; remoteHostId: string | null } }) {
+  const { dock, setDock } = useTerminalDock();
+  if (dock === 'bottom') {
+    // 终端停靠在底部时这个页签不渲染面板 —— 同一个 xterm 只能有一个 DOM 宿主，
+    // 两处同时挂会把输出写进不可见的那一份。这里给一个回右栏的入口。
+    return <TerminalDockedElsewhere onSwitch={() => setDock('sidebar')} />;
+  }
+  return (
+    <WorkspaceTerminalPanel
+      workdir={ctx.workdir}
+      remoteHostId={ctx.remoteHostId}
+      dock="sidebar"
+      onToggleDock={(next) => setDock(next)}
+    />
+  );
+}
+
+function TerminalDockedElsewhere({ onSwitch }: { onSwitch: () => void }) {
+  // 文案在组件内取，避免给 plugin 顶层引入 i18n 依赖。
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-12 text-[var(--text-tertiary)]">
+      <span>{t('rightSidebar.terminal.dockedAtBottom')}</span>
+      <button
+        type="button"
+        className="rounded-md border border-[var(--border-default)] px-2 py-1 text-11 hover:bg-[var(--surface-hover)]"
+        onClick={onSwitch}
+      >
+        {t('rightSidebar.terminal.moveToSidebar')}
+      </button>
+    </div>
+  );
+}
+
 const plugin: TabKindPlugin<TerminalState> = {
   kind: 'terminal',
   menu: {
@@ -65,6 +86,8 @@ const plugin: TabKindPlugin<TerminalState> = {
     icon: TerminalIcon,
     order: 30, // file-browser=10, web-browser=20, terminal=30
     enabled: true,
+    // 一个工作区一个终端面板：已有页签时菜单显示「已打开」并切过去。
+    singleton: true,
   },
   TabPillTitle: TerminalTabPillTitle,
   TabPillIcon: TerminalTabPillIcon,
@@ -73,27 +96,10 @@ const plugin: TabKindPlugin<TerminalState> = {
   hydrateState: (raw): TerminalState => {
     if (!raw || typeof raw !== 'object') return { ...DEFAULT_STATE };
     const obj = raw as Record<string, unknown>;
-    return {
-      // PTY 进程跟 main 生命周期绑定:app 重启后旧 PTY 已死,强制 created=false 重新创建
-      created: false,
-      exited: null,
-      title: typeof obj.title === 'string' ? obj.title : DEFAULT_STATE.title,
-      shellId: typeof obj.shellId === 'string' ? obj.shellId : DEFAULT_STATE.shellId,
-      shellDisplayName:
-        typeof obj.shellDisplayName === 'string'
-          ? obj.shellDisplayName
-          : DEFAULT_STATE.shellDisplayName,
-    };
+    return { title: typeof obj.title === 'string' ? obj.title : '' };
   },
-  /** 关 tab 时(store.closeTab 调)：先让 main 端 dispose PTY,再清渲染端 xterm。 */
-  onBeforeClose: async (_state, ctx) => {
-    try {
-      await window.electronAPI.terminal.dispose(ctx.tabId);
-    } catch {
-      /* 已经 disposed / not found 都静默 */
-    }
-    disposeXterm(ctx.tabId);
-  },
+  // 关页签 = 收起面板，不 dispose 任何 PTY —— 终端归工作区，页签走了它还在跑。
+  // 这是与旧实现最要紧的一处语义差别（旧版在这里 dispose PTY）。
 };
 
 registerTabKind(plugin as unknown as TabKindPlugin, import.meta.hot);

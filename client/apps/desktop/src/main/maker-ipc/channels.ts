@@ -945,6 +945,8 @@ export const TERMINAL_INVOKE = {
   LIST_AVAILABLE_SHELLS: 'terminal:list-available-shells',
   GET_DEFAULT_SHELL_PREF: 'terminal:get-default-shell-pref',
   SET_DEFAULT_SHELL_PREF: 'terminal:set-default-shell-pref',
+  GET_DOCK: 'terminal:get-dock',
+  SET_DOCK: 'terminal:set-dock',
 } as const;
 
 /** PTY → renderer 单向推送（webContents.send）。 */

@@ -29,7 +29,10 @@ import {
 } from '../terminal/ptyManager.js';
 import {
   getDefaultShellPref,
+  getTerminalDock,
   setDefaultShellPref,
+  setTerminalDock,
+  type TerminalDock,
 } from '../terminal/terminalPrefsStore.js';
 
 const VALID_SHELL_PREFS: ReadonlySet<ShellId> = new Set<ShellId>([
@@ -151,6 +154,17 @@ export function registerTerminalHandlers(options?: TerminalHandlersOptions): Pty
       throwIpcError('INVALID_PARAMS', `invalid shell pref: ${String(valueArg)}`);
     }
     setDefaultShellPref(valueArg as ShellId);
+  });
+
+  // 终端停靠位置（右栏 / 底部横条）。两种宿主显示同一组终端，切换只改偏好，
+  // 不动 PTY —— 侧栏与底部来回切时终端不该重启（见 TerminalDockSurface）。
+  ipcMain.handle(TERMINAL_INVOKE.GET_DOCK, (): TerminalDock => getTerminalDock());
+
+  ipcMain.handle(TERMINAL_INVOKE.SET_DOCK, (_event, valueArg: unknown) => {
+    if (valueArg !== 'sidebar' && valueArg !== 'bottom') {
+      throwIpcError('INVALID_PARAMS', `invalid terminal dock: ${String(valueArg)}`);
+    }
+    setTerminalDock(valueArg);
   });
 
   return manager;

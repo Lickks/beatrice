@@ -1145,6 +1145,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getDefaultShellPref: () => ipcRenderer.invoke('terminal:get-default-shell-pref'),
     setDefaultShellPref: (value: string) =>
       ipcRenderer.invoke('terminal:set-default-shell-pref', value),
+    getDock: () => ipcRenderer.invoke('terminal:get-dock'),
+    setDock: (value: string) => ipcRenderer.invoke('terminal:set-dock', value),
     onData: (cb: IpcCallback) => fanOutTerminalData(cb),
     onExit: (cb: IpcCallback) => fanOutTerminalExit(cb),
   },

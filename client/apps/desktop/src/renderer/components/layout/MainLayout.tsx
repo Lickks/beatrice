@@ -48,7 +48,7 @@ import {
   invalidateSessionCaches,
 } from '@/features/right-sidebar/store';
 import { browserWebviewPool } from '@/features/right-sidebar/lib/browserWebviewPool';
-import { markAllPtyDetached } from '@/features/right-sidebar/plugins/terminal/lib/xtermPool';
+import { markAllPtyDetached } from '@/features/workspace-terminal/lib/xtermPool';
 import {
   bootstrapRsbWindowState,
   getRsbWindowUiState,
@@ -57,6 +57,8 @@ import {
 import { didUserCloseDetachedSidebarWindow } from '@/lib/rsbWindowTransitions';
 import { routeSidebarCommand } from '@/features/right-sidebar/lib/detachedSidebarRouting';
 import { openTerminalFromShortcut } from '@/features/right-sidebar/lib/openTerminalShortcut';
+import { TerminalDockHost } from '@/features/workspace-terminal/TerminalDockHost';
+import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
@@ -271,6 +273,11 @@ export function MainLayout() {
   // 当前 cc-agent session id —— 由 CCAgentSessionView 的路由主实例(ownsRoute=true)经 outlet context
   // 推上来,Shell 据此从 module-level store 拉对应桶的 tab 列表持久化数据。null = 不在聊天会话内。
   const [rightSidebarSessionId, setRightSidebarSessionId] = useState<string | null>(null);
+  // 工作区终端面板：停靠偏好（右栏 / 底部横条）与展开态都在共享 store 里 ——
+  // 右栏那个终端页签、底部横条、本文件的快捷键各自在不同子树，local state 会互相
+  // 看不到对方刚做的切换。收起不杀终端，终端归工作区、PTY 保活。
+  const { dock: terminalDock, open: isTerminalPanelOpen, setOpen: setTerminalPanelOpen } =
+    useTerminalDock();
   const rightSidebarSessionIdRef = useRef(rightSidebarSessionId);
   rightSidebarSessionIdRef.current = rightSidebarSessionId;
   const declareRightSidebarSessionId = useCallback(
@@ -1082,6 +1089,12 @@ export function MainLayout() {
   useAppShortcut('open-terminal', () => {
     const sessionId = rightSidebarSessionId;
     if (!rightSidebarAvailable || !sessionId) return false;
+    // 终端停靠在底部时，这个快捷键管的是底部横条的显隐 —— 与 ZCode 的 ⌃` 同口径
+    // （切换面板，而不是每次新建终端）。终端本身归工作区，右栏那条路不动它。
+    if (terminalDock === 'bottom') {
+      setTerminalPanelOpen(!isTerminalPanelOpen);
+      return true;
+    }
     openTerminalShortcutAbortRef.current?.abort();
     const abortController = new AbortController();
     openTerminalShortcutAbortRef.current = abortController;
@@ -1368,11 +1381,30 @@ export function MainLayout() {
               ) : null,
           }}
         >
-          {/* 内容区可用总宽下发给引擎(fraction → 像素宽、缝把手夹取都用它)。
-              设置页 = 全屏接管路由,非 chat 面板(右栏之外还有意识面板)统一歇业。 */}
-          <ContentAvailableWidthProvider value={rightAvailableWidth}>
-            <LayoutRoot suppressNonChatPanels={isSettingsRoute} />
-          </ContentAvailableWidthProvider>
+          {/* 工作区区域 = 布局树 + 可选底部终端横条。
+
+              为什么要多一层 column：布局引擎把 root split 扁平化（panes 直接落进父
+              容器），所以底部横条不能塞进引擎里 —— 那会变成 row 里的一列。这里给
+              引擎一个「独占一行的 row 容器」，横条挂在它下面，视觉上就是聊天区 +
+              右栏整体下方的一条（ZCode 的终端面板同形态）。
+
+              停靠在右栏时横条不渲染，这一层退化成单个 flex-1 子元素，布局与改造前
+              完全一致（零回归面）。 */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-row">
+              {/* 内容区可用总宽下发给引擎(fraction → 像素宽、缝把手夹取都用它)。
+                  设置页 = 全屏接管路由,非 chat 面板(右栏之外还有意识面板)统一歇业。 */}
+              <ContentAvailableWidthProvider value={rightAvailableWidth}>
+                <LayoutRoot suppressNonChatPanels={isSettingsRoute} />
+              </ContentAvailableWidthProvider>
+            </div>
+            <TerminalDockHost
+              workdir={rightSidebarWorkdirInfo.workdir}
+              remoteHostId={rightSidebarWorkdirInfo.remoteHostId}
+              open={isTerminalPanelOpen}
+              onRequestClose={() => setTerminalPanelOpen(false)}
+            />
+          </div>
         </BuiltinPanelBridgeProvider>
         {/* 拖面板换位(B3 转正;M3 起 mac 同步开闸——mac 顶栏全部保留窗口拖拽,
             手势天然只剩长按窗体)。总开关只管全局语境(内容区路由在场、非

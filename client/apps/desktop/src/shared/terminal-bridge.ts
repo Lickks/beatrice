@@ -63,6 +63,12 @@ export interface TerminalExitInfo {
 
 export type TerminalExitReason = 'capacity';
 
+/**
+ * 终端面板停靠在哪。两种宿主显示**同一组**工作区终端（同一份 PTY、同一份持久化），
+ * 切换只换挂载位置，不重启终端 —— 见 renderer 的 TerminalDockSurface。
+ */
+export type TerminalDock = 'sidebar' | 'bottom';
+
 /** main → renderer 推送的 data event payload。 */
 export interface TerminalDataEvent {
   id: string;
@@ -85,6 +91,9 @@ export interface TerminalBridge {
   listAvailableShells(): Promise<AvailableShell[]>;
   getDefaultShellPref(): Promise<ShellId>;
   setDefaultShellPref(value: ShellId): Promise<void>;
+  /** 终端面板停靠位置（右栏 / 底部横条）。 */
+  getDock(): Promise<TerminalDock>;
+  setDock(value: TerminalDock): Promise<void>;
   /** 订阅 PTY 输出。回调每条 onData 都会被调；renderer 自己按 id filter。 */
   onData(callback: (event: TerminalDataEvent) => void): () => void;
   /** 订阅 PTY 退出。 */

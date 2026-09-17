@@ -12,9 +12,17 @@ import Store from 'electron-store';
 
 import type { ShellId } from './shellResolver.js';
 
+/**
+ * 终端面板停靠在哪。终端属于工作区、可以在两种宿主里显示同一组终端，用户按手头
+ * 的事切换：读代码时贴右栏、跑长命令时拉到底部横条。偏好是全局的（不是每工作区
+ * 各记一份）——「我习惯把终端放哪」不随项目变。
+ */
+export type TerminalDock = 'sidebar' | 'bottom';
+
 interface TerminalPrefsShape {
   /** 'auto' = 走 resolveAutoDetectShell；具体 id = 锁定该 shell（不可用时仍 fallback auto） */
   defaultShellPref: ShellId;
+  dock: TerminalDock;
 }
 
 const VALID_SHELL_IDS: ReadonlySet<ShellId> = new Set<ShellId>([
@@ -30,15 +38,18 @@ const VALID_SHELL_IDS: ReadonlySet<ShellId> = new Set<ShellId>([
   'wsl',
 ]);
 
+const VALID_DOCKS: ReadonlySet<TerminalDock> = new Set<TerminalDock>(['sidebar', 'bottom']);
+
 let storeInstance: Store<TerminalPrefsShape> | null = null;
 
 function getStore(): Store<TerminalPrefsShape> {
   if (!storeInstance) {
     storeInstance = new Store<TerminalPrefsShape>({
       name: 'terminal-prefs',
-      defaults: { defaultShellPref: 'auto' },
+      defaults: { defaultShellPref: 'auto', dock: 'sidebar' },
       schema: {
         defaultShellPref: { type: 'string' },
+        dock: { type: 'string' },
       },
       clearInvalidConfig: true,
     });
@@ -56,4 +67,16 @@ export function setDefaultShellPref(value: ShellId): void {
     throw new Error(`invalid shell id: ${value}`);
   }
   getStore().set('defaultShellPref', value);
+}
+
+export function getTerminalDock(): TerminalDock {
+  const raw = getStore().get('dock', 'sidebar');
+  return VALID_DOCKS.has(raw as TerminalDock) ? (raw as TerminalDock) : 'sidebar';
+}
+
+export function setTerminalDock(value: TerminalDock): void {
+  if (!VALID_DOCKS.has(value)) {
+    throw new Error(`invalid terminal dock: ${value}`);
+  }
+  getStore().set('dock', value);
 }
