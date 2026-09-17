@@ -30,8 +30,9 @@ interface AwbPluginEngineState {
   loading: boolean;
   busy: boolean;
   handleImport: (mode: 'file' | 'folder') => Promise<void>;
-  handleUninstall: (name: string) => Promise<void>;
-  handleToggleEnabled: (name: string, enabled: boolean) => Promise<void>;
+  // marketplace 用来消歧同名插件（平台 zip 装的 vs AI 自己装的），由列表项带下来。
+  handleUninstall: (name: string, marketplace?: string) => Promise<void>;
+  handleToggleEnabled: (name: string, enabled: boolean, marketplace?: string) => Promise<void>;
 }
 
 function useAwbPluginEngineSection(
@@ -82,7 +83,7 @@ function useAwbPluginEngineSection(
   );
 
   const handleUninstall = useCallback(
-    async (name: string) => {
+    async (name: string, marketplace?: string) => {
       const ok = await confirm({
         title: '卸载插件',
         description: `从远程个人目录删除 ${name}？`,
@@ -92,7 +93,7 @@ function useAwbPluginEngineSection(
       if (!ok) return;
       setBusy(true);
       try {
-        await window.electronAPI.awb.uninstallPlugin(name, agent);
+        await window.electronAPI.awb.uninstallPlugin(name, agent, marketplace);
         toast.success(`已卸载 ${name}`);
         clearSelection(name);
         await reload();
@@ -106,11 +107,11 @@ function useAwbPluginEngineSection(
   );
 
   const handleToggleEnabled = useCallback(
-    async (name: string, enabled: boolean) => {
+    async (name: string, enabled: boolean, marketplace?: string) => {
       if (busy) return;
       setBusy(true);
       try {
-        const res = await window.electronAPI.awb.setPluginEnabled(name, enabled, agent);
+        const res = await window.electronAPI.awb.setPluginEnabled(name, enabled, agent, marketplace);
         // codex 会把开关推给活着的 daemon 当场生效（不重启、不断别人的会话）；没在
         // 跑时留给下次 spawn。Claude 那边没有这个字段，按"已生效"说即可。
         const live = agent === 'codex' ? res.appliedLive : true;
@@ -230,7 +231,7 @@ function AwbPluginEngineSection({
                     disabled={busy}
                     onClick={(event) => {
                       event.stopPropagation();
-                      void handleUninstall(plugin.name);
+                      void handleUninstall(plugin.name, plugin.marketplace);
                     }}
                     className="shrink-0 rounded-full p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover-soft)] hover:text-[var(--text-primary)] disabled:opacity-50"
                     aria-label={`卸载 ${plugin.name}`}

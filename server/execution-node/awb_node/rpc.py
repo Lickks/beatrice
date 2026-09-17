@@ -1542,6 +1542,20 @@ class RpcRouter:
             raise RpcError(f"agent must be one of {AGENT_KINDS}", "bad_params")
         return agent
 
+    def _optional_plugin_marketplace(self, params: dict[str, Any]) -> str | None:
+        """插件的 marketplace，用于消歧同名插件；不传就是 None。
+
+        可选而不是必填：旧客户端只会发 ``name``，而列表里同名插件来自不同
+        marketplace 是常见情况（平台 zip 装的在 ``beatrice-local``，AI 自己
+        ``codex plugin add`` 装的在它自己的 marketplace）。不传时 fs 层按列表
+        顺序取第一个匹配，行为与用户看到的第一项一致。
+        """
+        raw = params.get("marketplace")
+        if raw is None:
+            return None
+        market = str(raw).strip()
+        return market or None
+
     def _apply_codex_plugin_change(self, ctx: AuthContext) -> dict[str, Any] | None:
         """把 codex 插件的改动推给活着的 daemon，不重启、不断别人的会话。
 
@@ -1685,16 +1699,21 @@ class RpcRouter:
         name = str(params.get("name") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")
+        # marketplace 用于在多个 marketplace 有同名插件时选中用户点的那个。
+        # 旧客户端不传，fs 层会退化成按列表顺序取第一个匹配。
+        marketplace = self._optional_plugin_marketplace(params)
         try:
             if agent == "codex":
                 result = fsmod.uninstall_codex_plugin(
                     name=name,
+                    marketplace=marketplace,
                     **self._personal_home_kwargs(ctx),
                 )
                 applied = self._apply_codex_plugin_change(ctx)
                 return {**result, **({"live": applied} if applied is not None else {})}
             return fsmod.uninstall_claude_plugin(
                 name=name,
+                marketplace=marketplace,
                 personal_root=Path(ctx.operator.personal_root),
                 home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
             )
@@ -2179,6 +2198,7 @@ class RpcRouter:
             result = setter(
                 name=name,
                 enabled=bool(params.get("enabled")),
+                marketplace=self._optional_plugin_marketplace(params),
                 **self._personal_home_kwargs(ctx),
             )
         except fsmod.FsError as e:

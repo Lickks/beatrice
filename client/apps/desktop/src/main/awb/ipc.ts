@@ -341,6 +341,12 @@ export function registerAwbIpc(): void {
     throwIpcError('INVALID_PARAMS', 'agent must be claude-code or codex');
   }
 
+  /** marketplace 是可选的消歧字段：同名插件可能来自不同 marketplace，旧调用方
+   *  不传就交给服务端按列表顺序取第一个匹配。 */
+  function readPluginMarketplace(raw: unknown): string | undefined {
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+  }
+
   ipcMain.handle('awb:plugin-list', async (event, agentRaw: unknown) => {
     assertTrustedAppRendererEvent(event);
     if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
@@ -385,13 +391,16 @@ export function registerAwbIpc(): void {
     return { canceled: false, ...installed };
   });
 
-  ipcMain.handle('awb:plugin-uninstall', async (event, nameRaw: unknown, agentRaw: unknown) => {
-    assertTrustedAppRendererEvent(event);
-    if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
-    const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
-    if (!name) throwIpcError('INVALID_PARAMS', 'name required');
-    return awbUninstallPlugin(name, requirePluginAgent(agentRaw));
-  });
+  ipcMain.handle(
+    'awb:plugin-uninstall',
+    async (event, nameRaw: unknown, agentRaw: unknown, marketplaceRaw: unknown) => {
+      assertTrustedAppRendererEvent(event);
+      if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
+      const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
+      if (!name) throwIpcError('INVALID_PARAMS', 'name required');
+      return awbUninstallPlugin(name, requirePluginAgent(agentRaw), readPluginMarketplace(marketplaceRaw));
+    },
+  );
 
   ipcMain.handle('awb:plugin-set-enabled', async (event, raw: unknown) => {
     assertTrustedAppRendererEvent(event);
@@ -399,7 +408,12 @@ export function registerAwbIpc(): void {
     const params = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
     const name = typeof params.name === 'string' ? params.name.trim() : '';
     if (!name) throwIpcError('INVALID_PARAMS', 'name required');
-    return awbSetPluginEnabled(name, Boolean(params.enabled), requirePluginAgent(params.agent));
+    return awbSetPluginEnabled(
+      name,
+      Boolean(params.enabled),
+      requirePluginAgent(params.agent),
+      readPluginMarketplace(params.marketplace),
+    );
   });
 }
 

@@ -2075,6 +2075,167 @@ def _iter_installed_ledger(plugins_root: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _resolve_claude_plugin_root(
+    home: Path,
+    name: str,
+    *,
+    marketplace: str | None = None,
+) -> Path | None:
+    """Claude 插件内容所在的目录——**与 ``list_claude_plugins`` 同一套判据**。
+
+    三种安装方式落在三个地方，列表都认，增删启停过去只认第一种：
+
+    1. 目录导入：``<home>/.claude/plugins/<name>``（平台自己上传的）
+    2. 官方 ledger：``installed_plugins.json`` 里的 ``installPath``
+       （``claude plugin install`` / AI 自己装的，落在 ``claude-home/plugins/cache/...``）
+    3. marketplace cache：``<plugins_root>/cache/<marketplace>/<name>/<version>``
+
+    只认第一种的后果就是「列表里看得见、一点就报 plugin not found」——用户装的
+    恰恰多是后两种。三者顺序与列表一致：目录导入优先，它是本地改过的版本。
+
+    ``marketplace`` 用于消歧：同名插件可能来自不同 marketplace，带上它才能选中
+    用户点的那一个。
+    """
+    root = home / ".claude" / "plugins"
+    direct = root / name
+    if name not in _PLUGIN_SKIP_DIRS and direct.is_dir() and _find_plugin_manifest(direct) is not None:
+        return direct
+
+    for entry in _iter_installed_ledger(root):
+        if str(entry["name"]) != name:
+            continue
+        entry_market = entry.get("marketplace")
+        if marketplace and entry_market and str(entry_market) != marketplace:
+            continue
+        path = entry.get("path")
+        if isinstance(path, Path) and path.is_dir():
+            return path
+
+    markets = [marketplace] if marketplace else _subdirs(root / "cache")
+    for market in markets:
+        if not market:
+            continue
+        parent = root / "cache" / str(market) / name
+        if not parent.is_dir():
+            continue
+        versions = sorted(
+            (p for p in parent.iterdir() if p.is_dir() and _find_plugin_manifest(p) is not None),
+            key=lambda p: p.name,
+        )
+        if versions:
+            return versions[-1]
+        if _find_plugin_manifest(parent) is not None:
+            return parent
+    return None
+
+
+def _subdirs(path: Path) -> list[str]:
+    try:
+        return sorted((p.name for p in path.iterdir() if p.is_dir()), key=str.lower)
+    except OSError:
+        return []
+
+
+def _prune_plugin_ledger_entry(
+    home: Path,
+    name: str,
+    *,
+    marketplace: str | None = None,
+) -> None:
+    """摘掉 ``installed_plugins.json`` 里这个插件的那条记录。
+
+    ledger 装的插件，目录删了记录还在，列表就会继续把它列出来——点进去是个已经
+    不存在的东西。只动命中的那一条，别的插件记录原样保留。
+
+    写不进去不报错：内容已经删了，留一条孤儿记录是列表脏一点，而把删除操作报成
+    失败会让用户以为没删掉、反复点。
+    """
+    root = home / ".claude" / "plugins"
+    path = root / "installed_plugins.json"
+    data = _load_json_object(path)
+    if not data:
+        return
+    raw = data.get("plugins")
+    if not isinstance(raw, dict):
+        return
+    removed = False
+    for key in list(raw):
+        key_name, key_market = _parse_plugin_id(str(key))
+        if key_name != name:
+            continue
+        if marketplace and key_market and key_market != marketplace:
+            continue
+        del raw[key]
+        removed = True
+    if not removed:
+        return
+    data["plugins"] = raw
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        return
+
+
+def _prune_empty_plugin_dirs(dest: Path, plugins_root: Path) -> None:
+    """把删空了的 ``<marketplace>/<name>/<version>`` 空壳逐级收掉。
+
+    只删空目录、绝不递归删有内容的，且绝不越过 ``plugins_root``。codex 的删除走
+    的也是这条：版本目录收走后 ``<name>`` 和 ``<marketplace>`` 两级就空了，留着
+    列表还会扫到它们（扫到但没 manifest 会跳过，只是白扫一遍，不如收干净）。
+    """
+    try:
+        root = plugins_root.resolve()
+    except OSError:
+        return
+    parent = dest.parent
+    while parent != root:
+        try:
+            if parent.resolve() == root or not parent.is_dir():
+                break
+            if any(parent.iterdir()):
+                break
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
+
+
+def _resolve_codex_plugin_root(
+    home: Path,
+    name: str,
+    *,
+    marketplace: str | None = None,
+) -> Path | None:
+    """Codex 插件内容所在的目录——**与 ``list_codex_plugins`` 同一套判据**。
+
+    与 Claude 侧的差别只在落点：codex 的插件一律在
+    ``<home>/.codex/plugins/cache/<marketplace>/<name>/<version>`` 下，没有
+    「目录导入」那种平铺形态。平台自己 zip 装的那个 marketplace 固定是
+    ``beatrice-local``，但 AI 自己跑 ``codex plugin add`` 装的是它自己的
+    marketplace 名——所以这里必须按 marketplace 目录遍历，不能写死一个。
+
+    返回的是**版本目录**（codex 加载的正是这一层），不是 ``<name>`` 那一级：
+    删除要连版本目录一起收走，否则留下一个空壳让列表继续显示。
+    """
+    cache = _codex_plugin_cache_root(home)
+    markets = [marketplace] if marketplace else _subdirs(cache)
+    for market in markets:
+        if not market:
+            continue
+        parent = cache / str(market) / name
+        if not parent.is_dir():
+            continue
+        versions = sorted(
+            (p for p in parent.iterdir() if p.is_dir() and _find_codex_plugin_manifest(p) is not None),
+            key=lambda p: p.name,
+        )
+        if versions:
+            return versions[-1]
+        if _find_codex_plugin_manifest(parent) is not None:
+            return parent
+    return None
+
+
 def _mark_plugin_enabled(
     home: Path,
     plugin_name: str,
@@ -2276,26 +2437,42 @@ def install_claude_plugin_package(
 def uninstall_claude_plugin(
     *,
     name: str,
+    marketplace: str | None = None,
     personal_root: Path | None = None,
     home_dir: Path | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
 ) -> dict[str, Any]:
+    """Remove a Claude plugin's content, whichever of the three ways it arrived.
+
+    ``marketplace`` 用来在多个 marketplace 有同名插件时选中用户点的那个；
+    不带就按列表顺序取第一个匹配（与列表显示的一致）。
+    """
     plugin_name = _validate_package_name(name, kind="plugin")
+    if plugin_name in _PLUGIN_SKIP_DIRS:
+        raise FsError("refusing to remove reserved plugin dir", "plugin_name_invalid")
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
         raise FsError("operator home not available", "skill_home_missing")
-    dest = home / ".claude" / "plugins" / plugin_name
-    if plugin_name in _PLUGIN_SKIP_DIRS:
-        raise FsError("refusing to remove reserved plugin dir", "plugin_name_invalid")
-    if not dest.exists() and not dest.is_symlink():
-        raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
-    if dest.is_dir() and not dest.is_symlink() and _find_plugin_manifest(dest) is None:
-        # Claude 的运行时目录(data/ 存每个插件的持久化数据等)没有 plugin.json。
-        # 列表已经不显示它们,但这条 RPC 是删除操作,单独兜底。
+    # Claude 在 plugins/ 下建自己的运行时目录（``data/`` 存每个插件的持久化数据等），
+    # 它们没有 plugin.json，列表不显示。但这是删除操作，必须单独兜底：解析器找不到
+    # 插件时不能一律说"不存在"，否则用户点到一个运行时目录的名字会收到误导性的
+    # not_found，而真正的语义是"这目录不是插件，拒绝删"。
+    direct = home / ".claude" / "plugins" / plugin_name
+    if direct.is_dir() and not direct.is_symlink() and _find_plugin_manifest(direct) is None:
         raise FsError("refusing to remove non-plugin dir", "plugin_name_invalid")
+    dest = _resolve_claude_plugin_root(home, plugin_name, marketplace=marketplace)
+    if dest is None:
+        raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
+    # ledger 装的插件，光删目录不够：记录还在，列表会继续显示一个已经不存在的
+    # 插件，点进去什么都没有。记录先摘，再删内容——反过来的话中途失败就留下
+    # 一条指向空目录的记录。
+    _prune_plugin_ledger_entry(home, plugin_name, marketplace=marketplace)
     if dest.is_symlink() or dest.is_file():
         dest.unlink()
     else:
         shutil.rmtree(dest)
+    _prune_empty_plugin_dirs(dest, home / ".claude" / "plugins")
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
 
@@ -2303,23 +2480,36 @@ def set_claude_plugin_enabled(
     *,
     name: str,
     enabled: bool,
+    marketplace: str | None = None,
     personal_root: Path | None = None,
     home_dir: Path | None = None,
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> dict[str, Any]:
-    """Toggle a Claude plugin's enabledPlugins entry in $HOME/.claude/settings.json."""
+    """Toggle a Claude plugin's enabledPlugins entry in $HOME/.claude/settings.json.
+
+    ``enabledPlugins`` 的键是 ``<name>@<marketplace>``（ledger 装的）或裸 ``<name>``
+    （目录导入的）。两种都写：列表的判据是「带 marketplace 的键优先、裸名兜底」，
+    只写一种就会在另一种形态下读不到自己刚写的值。
+    """
     plugin_name = _validate_package_name(name, kind="plugin")
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
         raise FsError("operator home not available", "skill_home_missing")
-    dest = home / ".claude" / "plugins" / plugin_name
-    if plugin_name in _PLUGIN_SKIP_DIRS or not dest.is_dir():
+    dest = _resolve_claude_plugin_root(home, plugin_name, marketplace=marketplace)
+    if dest is None:
         raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
+    market = marketplace
+    if not market:
+        for entry in _iter_installed_ledger(home / ".claude" / "plugins"):
+            if str(entry["name"]) == plugin_name and entry.get("marketplace"):
+                market = str(entry["marketplace"])
+                break
     try:
         _mark_plugin_enabled(
             home,
             plugin_name,
+            marketplace=market,
             enabled=bool(enabled),
             owner_uid=owner_uid,
             owner_gid=owner_gid,
@@ -2778,18 +2968,33 @@ def uninstall_codex_plugin(
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> dict[str, Any]:
+    """Remove a Codex plugin, whichever marketplace it came from.
+
+    ``marketplace`` 必须尽量传：同名插件可能同时存在于 ``beatrice-local``（平台
+    zip 装的）和别的 marketplace（AI 自己 ``codex plugin add`` 装的），不带就按
+    列表顺序取第一个，可能删错那一个。
+    """
     plugin_name = _validate_package_name(name, kind="plugin")
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
         raise FsError("operator home not available", "skill_home_missing")
-    market = (marketplace or "").strip() or _CODEX_PLUGIN_LOCAL_MARKETPLACE
-    dest = _codex_plugin_cache_root(home) / market / plugin_name
-    if not dest.exists() and not dest.is_symlink():
+    dest = _resolve_codex_plugin_root(home, plugin_name, marketplace=marketplace)
+    if dest is None:
         raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
+    market = marketplace
+    if not market:
+        # 从落点反推 marketplace：cache/<market>/<name>/<version>，dest.parent.parent
+        # 就是 <market>。config.toml 里那条启用记录按 <name>@<market> 记，市场名错了
+        # 就清不掉它，插件会以「已启用」的样子留在列表里。
+        try:
+            market = dest.parent.parent.name
+        except (AttributeError, IndexError):
+            market = _CODEX_PLUGIN_LOCAL_MARKETPLACE
     if dest.is_symlink() or dest.is_file():
         dest.unlink()
     else:
         shutil.rmtree(dest)
+    _prune_empty_plugin_dirs(dest, _codex_plugin_cache_root(home))
     # 启用条目与 hook 信任一起清掉：信任记录的 key 以 ``<plugin_id>:`` 开头
     # (codex 的 key 形状)，插件没了还留着指向不存在 hook 的信任条目只是垃圾。
     remove_codex_plugin_from_config(
@@ -2817,10 +3022,10 @@ def set_codex_plugin_enabled(
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
         raise FsError("operator home not available", "skill_home_missing")
-    market = (marketplace or "").strip() or _CODEX_PLUGIN_LOCAL_MARKETPLACE
-    dest = _codex_plugin_cache_root(home) / market / plugin_name
-    if not dest.is_dir():
+    dest = _resolve_codex_plugin_root(home, plugin_name, marketplace=marketplace)
+    if dest is None:
         raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
+    market = marketplace or dest.parent.parent.name
     set_codex_plugin_enabled_in_config(
         home,
         f"{plugin_name}@{market}",

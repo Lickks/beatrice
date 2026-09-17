@@ -42,8 +42,8 @@ interface AwbClaudePluginDetailViewProps {
   commands: AwbDetailPluginCommand[];
   busy: boolean;
   onBack: () => void;
-  onToggleEnabled: (name: string, enabled: boolean) => Promise<void>;
-  onUninstall: (name: string) => Promise<void>;
+  onToggleEnabled: (name: string, enabled: boolean, marketplace?: string) => Promise<void>;
+  onUninstall: (name: string, marketplace?: string) => Promise<void>;
 }
 
 const DETAIL_SECTION_CLASS = 'mt-10';
@@ -185,7 +185,7 @@ export function AwbClaudePluginDetailView({
               <button
                 type="button"
                 onClick={() => {
-                  if (!busy) void onToggleEnabled(plugin.name, !enabled);
+                  if (!busy) void onToggleEnabled(plugin.name, !enabled, plugin.marketplace);
                 }}
                 disabled={busy}
                 aria-pressed={enabled}
@@ -215,7 +215,7 @@ export function AwbClaudePluginDetailView({
               <button
                 type="button"
                 onClick={() => {
-                  if (!busy) void onUninstall(plugin.name);
+                  if (!busy) void onUninstall(plugin.name, plugin.marketplace);
                 }}
                 disabled={busy}
                 className={cn(

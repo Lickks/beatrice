@@ -1153,11 +1153,13 @@ interface ElectronAPI {
     uninstallPlugin: (
       name: string,
       agent: 'claude-code' | 'codex',
+      marketplace?: string,
     ) => Promise<{ name: string; uninstalled: boolean }>;
     setPluginEnabled: (
       name: string,
       enabled: boolean,
       agent: 'claude-code' | 'codex',
+      marketplace?: string,
     ) => Promise<{ name: string; enabled: boolean; appliedLive: boolean }>;
     login: (
       operator: string,

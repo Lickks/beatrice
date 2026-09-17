@@ -1370,11 +1370,16 @@ export async function awbInstallPluginPackage(opts: {
 export async function awbUninstallPlugin(
   name: string,
   agent: AwbRpcAgent,
+  marketplace?: string,
 ): Promise<{ name: string; uninstalled: boolean }> {
   const client = getAwbClientOrThrow();
+  // marketplace 用来在多个 marketplace 有同名插件时选中用户点的那个——平台 zip
+  // 装的在 beatrice-local，AI 自己 `codex plugin add` 装的在它自己的 marketplace，
+  // 只发 name 会删错那一个。
   const res = await client.rpc<{ name?: string; uninstalled?: boolean }>('plugin_uninstall', {
     name,
     agent,
+    ...(marketplace ? { marketplace } : {}),
   });
   return {
     name: String(res.name ?? name).trim(),
@@ -1386,6 +1391,7 @@ export async function awbSetPluginEnabled(
   name: string,
   enabled: boolean,
   agent: AwbRpcAgent,
+  marketplace?: string,
 ): Promise<{ name: string; enabled: boolean; appliedLive: boolean }> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{
@@ -1396,6 +1402,7 @@ export async function awbSetPluginEnabled(
     name,
     enabled: Boolean(enabled),
     agent,
+    ...(marketplace ? { marketplace } : {}),
   });
   return {
     name: String(res.name ?? name).trim(),

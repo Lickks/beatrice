@@ -164,7 +164,7 @@ CP `admin_*` RPC 分组：
 |---|---|
 | `skill_list`、`skill_read`、`skill_list_files` | 读取个人或项目技能 |
 | `skill_install`、`skill_install_package`、`skill_write`、`skill_uninstall` | 管理当前用户技能 |
-| `plugin_list`、`plugin_install_package`、`plugin_uninstall`、`plugin_set_enabled` | 管理当前用户插件。四个都传 `agent`（`claude-code` \| `codex`，不传按 `claude-code` 兼容旧客户端）；`plugin_set_enabled` 另传 `name`、`enabled`。codex 的增删启停直接把 `[plugins.*]` / `[hooks.state.*]` 写进`$CODEX_HOME/config.toml`（codex 自己的判据，agent 跑 `codex plugin add` 写的是同一张表），再让活着的 daemon 重读并补 hook 信任；结果在返回值的 `live` 里：`{applied: false, reason: "daemon_not_running"}` 表示没有 daemon 可推，下次 spawn 生效 |
+| `plugin_list`、`plugin_install_package`、`plugin_uninstall`、`plugin_set_enabled` | 管理当前用户插件。四个都传 `agent`（`claude-code` \| `codex`，不传按 `claude-code` 兼容旧客户端）；`plugin_set_enabled` 另传 `name`、`enabled`；增删启停三个还接受可选的 `marketplace`，用于在多个 marketplace 有同名插件时选中用户点的那个（平台 zip 装的在 `beatrice-local`，agent 自己 `codex plugin add` / `claude plugin install` 装的在它自己的 marketplace）——不传则按列表顺序取第一个匹配，兼容旧客户端。codex 的增删启停直接把 `[plugins.*]` / `[hooks.state.*]` 写进`$CODEX_HOME/config.toml`（codex 自己的判据，agent 跑 `codex plugin add` 写的是同一张表），再让活着的 daemon 重读并补 hook 信任；结果在返回值的 `live` 里：`{applied: false, reason: "daemon_not_running"}` 表示没有 daemon 可推，下次 spawn 生效 |
 
 ### SSH 远程主机（beatrice_ssh）
 

@@ -991,14 +991,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     uninstallPlugin: (
       name: string,
       agent: 'claude-code' | 'codex',
+      marketplace?: string,
     ): Promise<{ name: string; uninstalled: boolean }> =>
-      ipcRenderer.invoke('awb:plugin-uninstall', name, agent),
+      ipcRenderer.invoke('awb:plugin-uninstall', name, agent, marketplace),
     setPluginEnabled: (
       name: string,
       enabled: boolean,
       agent: 'claude-code' | 'codex',
+      marketplace?: string,
     ): Promise<{ name: string; enabled: boolean; appliedLive: boolean }> =>
-      ipcRenderer.invoke('awb:plugin-set-enabled', { name, enabled, agent }),
+      ipcRenderer.invoke('awb:plugin-set-enabled', { name, enabled, agent, marketplace }),
     login: (
       operator: string,
       password: string,
