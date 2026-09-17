@@ -2,13 +2,11 @@ import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   clearNodeClaudeAuth, getNode, getNodeClaudeUsage, getNodePlatformSettings, getNodeRuntimeSnapshot,
-  listNodeSessions, refreshNodeModelCatalog, rotateNodeCredential, stopNodeSession,
+  listNodeSessions, refreshNodeModelCatalog, stopNodeSession,
   syncNodeClaudeAuth, testNodeModelConnection, updateNode, verifyNodeClaudeAuth,
   type AdminData, type ControlPlaneNode,
 } from "../api";
 import { useAuth } from "../auth";
-import ConfirmDialog from "../components/ConfirmDialog";
-import NodeCredentialModal from "../components/NodeCredentialModal";
 import { nodeStatus } from "../components/NodeSelect";
 import {
   ENGINES, OperatorResourceDetails, bytes, count, daemonTone, diskText, engineSplit, normalizeUser,
@@ -20,7 +18,7 @@ const SESSION_PAGE_SIZE = 50;
 type Tab = "resources" | "sessions" | "models" | "access";
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "resources", label: "运行状态" }, { id: "sessions", label: "会话" },
-  { id: "models", label: "模型与认证" }, { id: "access", label: "节点接入" },
+  { id: "models", label: "模型与认证" }, { id: "access", label: "节点配置" },
 ];
 function rows(root: AdminData, ...paths: string[]): AdminData[] { for (const path of paths) { const value = pick(root, path); if (Array.isArray(value)) return value.map(obj); } return []; }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
@@ -42,16 +40,20 @@ function UsageMeter({ label, window: win }: { label: string; window: AdminData |
   const resets = number(pick(obj(win), "resetsAt"));
   return <div className="quota-row"><div className="row" style={{ justifyContent: "space-between" }}><span>{label}</span><strong>{used.toFixed(used >= 10 ? 0 : 1)}%</strong></div><progress max={100} value={Math.min(100, Math.max(0, used))} />{resets ? <span className="muted">重置于 {time(resets * 1000)}</span> : null}</div>;
 }
-function credentialStatus(node: ControlPlaneNode) { const status = nodeStatus(node); if (status.tone === "ok") return "节点持续通过凭证认证并上报心跳"; if (node.last_heartbeat_at) return `最近一次通过认证的心跳：${time(node.last_heartbeat_at)}`; return "尚无可验证的认证心跳"; }
-/** 配置同步：控制面推的 revision 与节点实际应用的 revision 对账。 */
-function syncState(node: ControlPlaneNode): { label: string; tone: string } {
-  const desired = number(node.desired_config_revision), applied = number(node.applied_config_revision);
-  if (node.config_sync_error) return { label: "同步失败", tone: "danger" };
-  if (desired !== null && applied !== null && desired !== applied) return { label: `未同步（节点停在 r${applied}，目标 r${desired}）`, tone: "warn" };
-  if (!desired) return { label: "还没有下发的配置", tone: "neutral" };
-  return { label: "已同步", tone: "ok" };
-}
 const SESSION_LABELS: Record<string, string> = { interrupted: "已中断", idle: "空闲" };
+/**
+ * 配置同步异常时的告警文案，正常（已同步）返回 null 不占版面。
+ *
+ * 平时不需要盯：用户跨节点迁移的预检会因为「配置未同步完成」直接拦人
+ * （见 operator_migration），那时得有个地方看到到底卡在哪，所以异常要露出来。
+ */
+function configSyncWarning(node: ControlPlaneNode): string | null {
+  const desired = number(node.desired_config_revision), applied = number(node.applied_config_revision);
+  if (node.config_sync_error) return `平台配置未同步到该节点：${String(node.config_sync_error)}`;
+  if (desired !== null && applied !== null && desired !== applied) return `平台配置未同步到该节点：节点停在 r${applied}，目标 r${desired}。该节点上的账号暂时不能迁移。`;
+  if (node.config_sync_status === "failed") return "平台配置未同步到该节点：最近一次应用失败。该节点上的账号暂时不能迁移。";
+  return null;
+}
 function sessionEngineLabel(value: unknown) { return String(value || "claude") === "codex" ? "Codex" : "Claude"; }
 
 export default function NodeDetailPage() {
@@ -59,7 +61,7 @@ export default function NodeDetailPage() {
   const [tab, setTab] = useState<Tab>("resources"); const [node, setNode] = useState<ControlPlaneNode | null>(null); const [runtime, setRuntime] = useState<AdminData>({}); const [sessionData, setSessionData] = useState<AdminData>({}); const [settings, setSettings] = useState<AdminData>({});
   const [runtimeError, setRuntimeError] = useState(""); const [settingsError, setSettingsError] = useState(""); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
   const [usage, setUsage] = useState<AdminData | null>(null); const [usageError, setUsageError] = useState(""); const [usageLoading, setUsageLoading] = useState(false);
-  const [name, setName] = useState(""); const [publicUrl, setPublicUrl] = useState(""); const [rotateOpen, setRotateOpen] = useState(false); const [credential, setCredential] = useState("");
+  const [name, setName] = useState(""); const [publicUrl, setPublicUrl] = useState("");
   const [sessionOffset, setSessionOffset] = useState(0); const [liveOnly, setLiveOnly] = useState(false); const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const loadNode = useCallback(async () => { if (!token || !nodeId) return; const value = await getNode(token, nodeId); setNode(value); setName(value.name || ""); setPublicUrl(value.public_url || ""); }, [token, nodeId]);
   const loadRuntime = useCallback(async (refresh = false, offset = sessionOffset) => { if (!token || !nodeId) return; try { const [snapshot, sessions] = await Promise.all([getNodeRuntimeSnapshot(token, nodeId, refresh), listNodeSessions(token, nodeId, SESSION_PAGE_SIZE, offset)]); setRuntime(snapshot); setSessionData(sessions); setRuntimeError(""); } catch (reason) { setRuntimeError(`运行数据不可用：${message(reason)}`); } }, [token, nodeId, sessionOffset]);
@@ -82,7 +84,7 @@ export default function NodeDetailPage() {
   const operatorNames = useMemo(() => { const map = new Map<string, string>(); for (const user of users) map.set(user.id, user.name); for (const op of operators) { const display = pick(op, "display_name"); if (!display) continue; for (const key of [pick(op, "operator_id"), pick(op, "local_id"), pick(op, "name")]) if (key) map.set(String(key), String(display)); } return map; }, [users, operators]);
   const operatorLabel = useCallback((session: AdminData) => String(session.operator_name || operatorNames.get(String(session.operator || "")) || session.operator || "-"), [operatorNames]);
   if (!node) return <p className={error ? "err" : "muted"}>{error || "加载中…"}</p>;
-  const status = nodeStatus(node); const sync = syncState(node); const resource = obj(pick(runtime, "system", "server.system", "server.system.resource") || node.resource || {});
+  const status = nodeStatus(node); const resource = obj(pick(runtime, "system", "server.system", "server.system.resource") || node.resource || {});
   const engines = obj(pick(settings, "engines") || {}); const engine = obj(pick(engines, "claude") || pick(settings, "engine") || {}); const subscription = obj(pick(engine, "subscription") || {});
   const memoryUsed = number(pick(resource, "memory.used_bytes", "memory_used_bytes")); const memoryTotal = number(pick(resource, "memory.total_bytes", "memory_total_bytes")); const memoryPercent = number(pick(resource, "memory.usage_percent", "memory_percent")) ?? (memoryUsed !== null && memoryTotal ? memoryUsed / memoryTotal * 100 : null);
   const sessionCount = sum(users.map((user) => user.sessionCount)); const processCount = sum(users.map((user) => user.processes));
@@ -134,8 +136,7 @@ export default function NodeDetailPage() {
 
     {tab === "access" && <>
       <form className="panel" onSubmit={(event) => { event.preventDefault(); void action(() => updateNode(token!, nodeId, { name: name.trim(), public_url: publicUrl.trim() }), "节点配置已保存", "node"); }}><h3>节点配置</h3><p className="muted">公开地址是客户端直连节点的地址，填错的表现是「能登录、一发消息就连不上」。节点只在注册时上报一次，之后以这里为准。</p><div className="row"><label>节点名称<input value={name} onChange={(event) => setName(event.target.value)} required /></label><label>公开地址<input value={publicUrl} onChange={(event) => setPublicUrl(event.target.value)} /></label></div><div className="row" style={{ marginTop: ".75rem" }}><button disabled={busy || !name.trim()}>保存配置</button></div></form>
-      <section className="panel"><h3>配置同步</h3><p className="muted">控制面把平台设置推到节点，节点在下一次心跳回报是否已经应用。</p><dl className="node-facts"><div><dt>同步状态</dt><dd><span className={`badge ${sync.tone}`}>{sync.label}</span></dd></div><div><dt>目标版本</dt><dd>{number(node.desired_config_revision) === null ? "不可用" : `r${number(node.desired_config_revision)}`}</dd></div><div><dt>节点已应用</dt><dd>{number(node.applied_config_revision) === null ? "不可用" : `r${number(node.applied_config_revision)}`}</dd></div><div><dt>应用时间</dt><dd>{time(node.config_applied_at)}</dd></div></dl>{node.config_sync_error ? <p className="resource-warning">{String(node.config_sync_error)}</p> : null}</section>
-      <section className="panel danger-zone"><h3>节点凭证</h3><p className="muted">节点凭证只在创建或轮换后显示一次。轮换后旧凭证立即失效。</p><dl className="node-facts"><div><dt>认证状态</dt><dd>{credentialStatus(node)}</dd></div><div><dt>最近心跳</dt><dd>{time(node.last_heartbeat_at)}</dd></div><div><dt>节点创建</dt><dd>{time(node.created_at)}</dd></div></dl><button className="danger" disabled={busy} onClick={() => setRotateOpen(true)}>轮换凭证</button><ConfirmDialog open={rotateOpen} title={`轮换 ${node.name} 的节点凭证？`} body="旧凭证将立即失效。" confirmLabel="确认轮换" danger busy={busy} onConfirm={() => { setRotateOpen(false); void action(async () => { const result = await rotateNodeCredential(token!, nodeId); setCredential(result.credential); }, "节点凭证已轮换", "node"); }} onCancel={() => setRotateOpen(false)} />{credential && <NodeCredentialModal title="节点凭证已轮换" credential={credential} onClose={() => setCredential("")} />}</section>
+      {configSyncWarning(node) ? <p className="resource-warning">{configSyncWarning(node)}</p> : null}
     </>}
   </div>;
 }

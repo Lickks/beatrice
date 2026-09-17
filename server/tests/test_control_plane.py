@@ -97,11 +97,8 @@ class ControlPlaneServiceTests(unittest.TestCase):
         self.assertTrue(registered["node_admin_token"])
         self.assertEqual(registered["warnings"], [])
 
-        rotated = self.service.rotate_node_credential(node_id)["credential"]
-        self.assertFalse(self.store.authenticate_node_credential(node_id, credential))
-        self.assertTrue(self.store.authenticate_node_credential(node_id, rotated))
         heartbeat = self.service.heartbeat_node(
-            node_id=node_id, credential=rotated, metadata={"disk_percent": 40}
+            node_id=node_id, credential=credential, metadata={"disk_percent": 40}
         )
         self.assertEqual(heartbeat["node"]["metadata"], {"disk_percent": 40})
 
@@ -277,8 +274,7 @@ class NodeAgentConfigTests(unittest.IsolatedAsyncioTestCase):
             control_plane_url="https://control.example", node_credential="credential",
         )
         agent = NodeAgent(
-            settings, snapshot=lambda: {}, subscription_status=lambda: {}, engine_status=lambda: {},
-            live_sessions=lambda: [],
+            settings, snapshot=lambda: {},
             apply_runtime_config=fail_apply, transport=transport,
         )
         await agent.register_once()
@@ -1279,13 +1275,15 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             # 重字段不进视图：与 resource 重复，且资源页每 5 秒轮询一次。
             self.assertNotIn("metadata", view)
             self.assertNotIn("raw", view["resource"])
+            # 订阅状态只在 settings 那条按需路径上，节点视图不再挂一份没人读的副本。
+            self.assertNotIn("subscription", view)
 
             # 前端读的顶层键一个都不能少。
             for key in (
                 "id", "name", "public_url", "status", "version", "users_count",
                 "last_heartbeat_at", "created_at", "desired_config_revision",
                 "applied_config_revision", "config_sync_status", "config_applied_at",
-                "resource", "subscription",
+                "resource",
             ):
                 self.assertIn(key, view)
             self.assertEqual(view["version"], "1.2.3")

@@ -202,9 +202,6 @@ class ControlPlaneService:
         node = self.store.update_node(node_id, **changes)
         return {"node": node, "warnings": self._node_warnings(node)}
 
-    def rotate_node_credential(self, node_id: str) -> dict[str, Any]:
-        return {"node_id": node_id, "credential": self.store.rotate_node_credential(node_id)}
-
     def register_node(
         self,
         *,
@@ -367,9 +364,6 @@ class ControlPlaneService:
 
     def admin_node_update(self, node_id: str, **changes: Any) -> dict[str, Any]:
         return self.update_node(node_id, **changes)
-
-    def admin_node_rotate_credential(self, node_id: str) -> dict[str, Any]:
-        return self.rotate_node_credential(node_id)
 
     def admin_operator_create(self, **params: Any) -> dict[str, Any]:
         return self.create_user(**params)
@@ -730,7 +724,6 @@ class ControlPlaneService:
                         "process_count": process_count,
                         "collected_at": resources.get("cached_at") if isinstance(resources, dict) else None,
                     },
-                    "subscription": metadata.get("subscription") or {},
                 }
             )
         return result

@@ -13,7 +13,7 @@ export AWB_NODE_CREDENTIAL='node-ops-secret'
 
 默认节点 API 为 `http://127.0.0.1:8788/internal/admin`。特殊部署可设置 `AWB_NODE_OPS_URL` 或传 `--node-ops-url`。
 
-凭证优先放在 `AWB_NODE_CREDENTIAL`，也可传 `--node-ops-credential`。Node credential 由 CP 创建和轮换，节点 CLI 不在本地改写。
+凭证优先放在 `AWB_NODE_CREDENTIAL`，也可传 `--node-ops-credential`。Node credential 由 CP 在创建节点时生成，节点 CLI 不在本地改写。
 
 ## 应急命令
 
@@ -34,8 +34,6 @@ python server/execution-node/cli/awbctl.py credential status
 | `session stop` | 停止指定会话 |
 | `orphan reap` | 回收孤儿进程 |
 | `credential status` | 检查节点凭证配置 |
-
-`credential rotate` 只返回 `control_plane_required`。节点凭证轮换必须在 CP 完成。
 
 Linux 本地隔离修复命令保留用于节点应急：
 

@@ -113,16 +113,8 @@ def _node_token_verifier(settings: Settings) -> NodeTokenVerifier | None:
     return NodeTokenVerifier.from_pem(pem) if pem else None
 
 
-#: 每个引擎跑得起来需要哪些探针全为真（``_engine_probes`` 的 key）。
-#: cc-mgr 是 Node daemon + Claude CLI 两件套，codex 只有一个 standalone 二进制。
-_ENGINE_REQUIRED_PROBES = {
-    "claude-code": ("cc_mgr_bundle", "claude_binary"),
-    "codex": ("codex_binary",),
-}
-
-
 def _engine_probes(settings: Settings) -> dict[str, bool]:
-    """两个引擎在本节点的运行时探针。``/ready`` 与心跳同用一份，别各写各的。"""
+    """两个引擎在本节点的运行时探针，喂 ``/ready``。"""
     bundle = getattr(settings, "cc_mgr_bundle", None)
     claude_bin = os.environ.get("AWB_CLAUDE_BIN") or "claude"
     # codex-rs managed_install 硬约束的路径(契约 §1);字面量与
@@ -138,22 +130,6 @@ def _engine_probes(settings: Settings) -> dict[str, bool]:
         ),
         "claude_binary": shutil.which(claude_bin) is not None,
         "codex_binary": Path(codex_bin).is_file() or shutil.which(codex_bin) is not None,
-    }
-
-
-def _engine_readiness(settings: Settings) -> dict[str, dict[str, Any]]:
-    """每个引擎在本节点能不能跑（心跳的 ``engines`` 字段）。
-
-    心跳只带 ``subscription``（Claude 的凭证状态）的话，控制面分不清哪台节点装了
-    codex —— 派活时只能猜。``missing`` 列的是没过的探针名，为空即就绪。
-    """
-    probes = _engine_probes(settings)
-    return {
-        engine: {
-            "ready": all(probes[name] for name in required),
-            "missing": [name for name in required if not probes[name]],
-        }
-        for engine, required in _ENGINE_REQUIRED_PROBES.items()
     }
 
 
@@ -258,9 +234,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         # unix 连接问 daemon，而它只喂管理端展示——心跳 15 秒一次，没人看也在挨个戳；
         # 打开资源页那条按需路径（node_ops.resource_snapshot）照旧带探测。
         snapshot=lambda: resources.snapshot(refresh=True, probe_agent_sessions=False),
-        subscription_status=engine_auth.status,
-        engine_status=lambda: _engine_readiness(settings),
-        live_sessions=lambda: [row for row in store.list_sessions_all() if row.get("status") == "running"],
         usage_overview=store.usage_overview,
         apply_runtime_config=lambda payload: node_ops.dispatch("runtime_config_apply", payload),
         projection_upsert=lambda payload: node_ops.dispatch("user_projection_upsert", payload),

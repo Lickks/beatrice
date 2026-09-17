@@ -47,7 +47,6 @@ export type ControlPlaneNode = {
   last_heartbeat_at?: string | null;
   users_count?: number;
   resource?: NodeResourceSnapshot | null;
-  credential_rotated_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
   // 配置下发对账：控制面推的 revision 与节点心跳回报已应用的 revision。
@@ -118,12 +117,6 @@ export function updateNode(token: string, nodeId: string, changes: Record<string
   return rpc<ControlPlaneNode | { node: ControlPlaneNode }>(token, "admin_node_update", {
     node_id: nodeId,
     ...changes,
-  });
-}
-
-export function rotateNodeCredential(token: string, nodeId: string) {
-  return rpc<NodeCredentialResult>(token, "admin_node_rotate_credential", {
-    node_id: nodeId,
   });
 }
 

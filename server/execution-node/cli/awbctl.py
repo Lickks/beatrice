@@ -201,16 +201,6 @@ def cmd_credential_status(args: argparse.Namespace) -> int:
     return _node_ops_request(args, "GET", "credential/status")[0]
 
 
-def cmd_credential_rotate(args: argparse.Namespace) -> int:
-    _print_json(
-        {
-            "ok": False,
-            "code": "control_plane_required",
-            "error": "node credential rotation must be performed by the Control Plane",
-        },
-        stderr=True,
-    )
-    return EXIT_FORBIDDEN
 
 
 def _store_from_args(args: argparse.Namespace) -> tuple[Store, object]:
@@ -454,8 +444,6 @@ def build_parser() -> argparse.ArgumentParser:
     credential_sub = credential.add_subparsers(dest="credential_cmd", required=True)
     c = credential_sub.add_parser("status", help="show node ops credential status")
     c.set_defaults(func=cmd_credential_status, node_ops_command=True)
-    c = credential_sub.add_parser("rotate", help="report Control Plane rotation requirement")
-    c.set_defaults(func=cmd_credential_rotate, node_ops_command=True)
 
     return p
 

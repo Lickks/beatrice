@@ -53,7 +53,9 @@ curl -s -X POST http://127.0.0.1:8788/rpc \
   -d '{"method":"admin_node_create","params":{"name":"node-01","public_url":"https://node-01.example.internal"}}'
 ```
 
-返回里 `result.node.id` 是 `node_id`，`result.credential` 是 credential。**credential 只在这里出现一次**，当场记下——它只存哈希，事后取不回，丢了只能对这台节点重发（`admin_node_rotate_credential`），重发后旧值作废、节点要改环境变量才能上线。
+返回里 `result.node.id` 是 `node_id`，`result.credential` 是 credential。**credential 只在这里出现一次**，当场记下——库里只存哈希，事后取不回。
+
+**丢了怎么办**：没有在线重发这条路。管理端不提供轮换，节点只在启动时读一次 `AWB_NODE_CREDENTIAL`，换凭证意味着「旧节点立刻离线」。真丢了就删掉这台节点的记录重建（CP 库 `nodes` / `node_credentials` 两表对应行），拿到新 credential 后更新 `/etc/beatrice/<node>.env` 并重启节点容器。
 
 也可以在管理端「资源 → 新增节点」里操作，效果相同。两种方式都要求这台节点的对外地址此时已定。
 

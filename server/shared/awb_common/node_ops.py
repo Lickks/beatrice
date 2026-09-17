@@ -370,7 +370,6 @@ class NodeOperations:
             "node_id": str(getattr(self.settings, "node_id", "") or ""),
             "node_name": str(getattr(self.settings, "node_name", "") or ""),
             "public_url": str(getattr(self.settings, "node_public_url", "") or ""),
-            "processes": len(self.procs.list_alive()),
             "ccmgr": self.ccmgr.status(),
             "codex": self.codex.status(),
             # 账号跨节点迁移的预检要拿它比两节点的 operators_root：路径必须一致，
@@ -403,9 +402,6 @@ class NodeOperations:
             if limit is not None
             else len(sessions)
         )
-        tracked = {str(row.get("session_id")): row for row in self.procs.list_alive()}
-        for session in sessions:
-            session["process"] = tracked.get(str(session.get("id")))
         return {"sessions": sessions, "total": total}
 
     def session_stop(self, session_id: str) -> dict[str, Any]:
@@ -513,8 +509,9 @@ class NodeOperations:
         return {"ok": True, "reaped": self.procs.reap_orphans(max_age_sec=max_age)}
 
     def credential_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        """本节点是否配了接入控制面的凭证（节点运维自查用）。"""
         configured = bool(str(getattr(self.settings, "node_credential", "") or ""))
-        return {"ok": configured, "configured": configured, "node_id": str(getattr(self.settings, "node_id", "") or ""), "control_plane_url": str(getattr(self.settings, "control_plane_url", "") or ""), "rotation_owner": "control-plane"}
+        return {"ok": configured, "configured": configured, "node_id": str(getattr(self.settings, "node_id", "") or ""), "control_plane_url": str(getattr(self.settings, "control_plane_url", "") or "")}
 
     def resource_snapshot(self, params: dict[str, Any]) -> Any:
         return self.resources.snapshot(refresh=bool(params.get("refresh")))

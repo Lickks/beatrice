@@ -69,8 +69,6 @@ class NodeBody(BaseModel):
     server_version: str | None = None
     metadata: dict[str, Any] | None = None
     resources: dict[str, Any] | None = None
-    subscription: dict[str, Any] | None = None
-    live_sessions: list[dict[str, Any]] | None = None
     config_revision: int | None = None
     config_sync_status: str | None = None
     config_sync_error: str | None = None
@@ -236,10 +234,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             metadata["management_url"] = body.management_url.rstrip("/")
         if body.resources is not None:
             metadata["resources"] = body.resources
-        if body.subscription is not None:
-            metadata["subscription"] = body.subscription
-        if body.live_sessions is not None:
-            metadata["live_sessions"] = body.live_sessions
         return metadata or None
 
     def _node_sync(body: NodeBody) -> dict[str, Any]:
@@ -1038,9 +1032,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             name=p.get("name"),
             public_url=p.get("public_url"),
             status=p.get("status"),
-        ),
-        "admin_node_rotate_credential": lambda p: service.rotate_node_credential(
-            str(p.get("node_id") or "")
         ),
         "admin_operator_list": lambda p: {"operators": service.list_operators()},
         "admin_operator_get": lambda p: service.operator_view(operator_identifier(p)),

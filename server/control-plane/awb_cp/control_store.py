@@ -396,29 +396,6 @@ class ControlStore:
         assert node is not None
         return node
 
-    def rotate_node_credential(self, node_id: str) -> str:
-        credential = new_opaque_token("ncred_")
-        now = iso_utc()
-        with self._session() as session:
-            found = session.scalar(
-                select(m.Node.id).where(m.Node.id == node_id).with_for_update()
-            )
-            if not found:
-                raise NotFoundError(f"node not found: {node_id}")
-            session.execute(
-                update(m.NodeCredential)
-                .where(m.NodeCredential.node_id == node_id, m.NodeCredential.revoked_at.is_(None))
-                .values(revoked_at=now),
-                execution_options=_NO_SYNC,
-            )
-            session.add(
-                m.NodeCredential(
-                    id=new_id("ncred_"), node_id=node_id,
-                    credential_hash=hash_secret(credential), created_at=now,
-                )
-            )
-        return credential
-
     def authenticate_node_credential(self, node_id: str, credential: str) -> bool:
         digest = hash_secret(credential)
         with self._session() as session:

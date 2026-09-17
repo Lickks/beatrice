@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 
 from awb_common.auth import authenticate
-from awb_node.app import _engine_readiness, _execution_node_readiness
+from awb_node.app import _engine_probes, _execution_node_readiness
 from awb_cp.app import _control_plane_readiness, normalize_role, route_available
 from awb_node.agent import NodeAgent
 from awb_common.node_tokens import NodeTokenSigner, NodeTokenVerifier
@@ -83,8 +83,13 @@ class ReadinessTests(unittest.TestCase):
             self.assertFalse(ready)
             self.assertFalse(dependencies["claude_binary"])
 
-    def test_engine_readiness_reports_each_engine_separately(self) -> None:
-        """控制面靠心跳的 engines 分辨哪台节点能起 codex —— 两个引擎各判各的。"""
+    def test_engine_probes_report_each_engine_separately(self) -> None:
+        """引擎探针两个各判各的 —— 缺 codex 不该把 Claude 一起判死。
+
+        这两个探针喂的是 ``/ready``（``_execution_node_readiness`` 把它们摊进
+        dependencies）。心跳曾经也带一份每引擎就绪度，但控制面没有任何消费方，
+        已随那批死字段删掉。
+        """
         with tempfile.TemporaryDirectory() as td:
             bundle = Path(td) / "cc-mgr.mjs"
             bundle.write_text("x", encoding="utf-8")
@@ -97,25 +102,17 @@ class ReadinessTests(unittest.TestCase):
                 os.environ,
                 {"AWB_CLAUDE_BIN": "claude-test", "AWB_CODEX_BIN": str(codex)},
             ), patch("awb_node.app.shutil.which", return_value="/bin/claude-test"):
-                engines = _engine_readiness(settings)
-            self.assertEqual(
-                engines,
-                {
-                    "claude-code": {"ready": True, "missing": []},
-                    "codex": {"ready": True, "missing": []},
-                },
-            )
+                probes = _engine_probes(settings)
+            self.assertTrue(all(probes.values()))
 
-            # 只缺 codex：Claude 仍然就绪，codex 明确报缺哪一项
+            # 只缺 codex：Claude 仍然就绪，codex 明确报缺
             with patch.dict(
                 os.environ,
                 {"AWB_CLAUDE_BIN": "claude-test", "AWB_CODEX_BIN": str(Path(td) / "nope")},
             ), patch("awb_node.app.shutil.which", return_value=None):
-                engines = _engine_readiness(settings)
-            self.assertTrue(engines["claude-code"]["ready"] is False)
-            self.assertEqual(engines["claude-code"]["missing"], ["claude_binary"])
-            self.assertFalse(engines["codex"]["ready"])
-            self.assertEqual(engines["codex"]["missing"], ["codex_binary"])
+                probes = _engine_probes(settings)
+            self.assertFalse(probes["claude_binary"])
+            self.assertFalse(probes["codex_binary"])
 
 
 class RoleRoutingTests(unittest.TestCase):
@@ -302,9 +299,6 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
         agent = NodeAgent(
             settings,
             snapshot=lambda: {"system": {"cpu": {"usage_percent": 10}}},
-            subscription_status=lambda: {"ready": True},
-            engine_status=lambda: {"claude-code": {"ready": True, "missing": []}},
-            live_sessions=lambda: [{"id": "sess-1", "status": "running"}],
             projection_upsert=lambda projection: projections.append(projection),
             transport=transport,
         )
@@ -317,12 +311,12 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertEqual(calls[0][1]["node_id"], "node-1")
         self.assertEqual(calls[0][1]["management_url"], "http://worker:8788")
-        self.assertEqual(calls[1][1]["subscription"], {"ready": True})
-        # 心跳必须带每个引擎的就绪状态，否则控制面只看得到 Claude 的凭证。
+        # 心跳带资源快照（控制面摊平成 resource）与配置同步对账。
+        self.assertEqual(calls[1][1]["resources"]["system"]["cpu"]["usage_percent"], 10)
+        # 心跳不再带控制面没有任何消费方的字段。
         self.assertEqual(
-            calls[1][1]["engines"], {"claude-code": {"ready": True, "missing": []}}
+            set(calls[1][1]) & {"engines", "live_sessions", "subscription"}, set()
         )
-        self.assertEqual(calls[1][1]["live_sessions"][0]["id"], "sess-1")
         self.assertEqual(calls[1][2], "credential-1")
         self.assertEqual(len(projections), 2)
         self.assertEqual(projections[0]["assignment_revision"], 2)
@@ -341,9 +335,6 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
         agent = NodeAgent(
             settings,
             snapshot=lambda: {},
-            subscription_status=lambda: {},
-            engine_status=lambda: {},
-            live_sessions=lambda: [],
             projection_upsert=lambda projection: None,
             projection_reconcile=lambda active: reconciled.append(active),
             transport=lambda url, payload, credential: {
@@ -380,9 +371,6 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
         agent = NodeAgent(
             settings,
             snapshot=lambda: {},
-            subscription_status=lambda: {},
-            engine_status=lambda: {},
-            live_sessions=lambda: [],
             projection_upsert=upsert,
             projection_reconcile=lambda active: reconciled.append(active),
             transport=lambda url, payload, credential: {
@@ -423,9 +411,6 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
         agent = NodeAgent(
             settings,
             snapshot=slow_snapshot,
-            subscription_status=lambda: {},
-            engine_status=lambda: {},
-            live_sessions=lambda: [],
             transport=lambda url, payload, credential: {},
         )
 
