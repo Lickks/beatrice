@@ -6,15 +6,14 @@
 
 | 凭证 | 签发方 | 使用范围 | 保存位置 |
 |---|---|---|---|
-| Control session | CP | 刷新节点票、登出 | 客户端 Electron main；CP 保存哈希 |
-| Node access token | CP | 用户直连归属节点 | 客户端 Electron main；节点用 CP 公钥验签 |
+| Node access token | CP | 用户直连归属节点；续期与登出也用它 | 客户端 Electron main；节点用 CP 公钥验签 |
 | Node credential | CP 创建节点时生成 | 节点注册、心跳 | 节点保存明文；CP 保存哈希 |
 | Node admin token | CP | CP 调节点管理接口 | 短期按次使用 |
 | Admin token | CP 部署配置 | CP Admin Web 和管理 API | CP 运维侧 |
 | Claude OAuth | Claude | 节点执行 Claude | 仅归属节点 |
 | ChatGPT 订阅 | OpenAI | 节点执行 Codex | 主凭证仅归属节点；投给 operator 的是只含 access token 与账号 id 的派生副本，经 bwrap ro-bind 覆盖进 `$CODEX_HOME/auth.json`，operator 读得到、写不动、删不掉 |
 
-Control session 和 Node access token 不暴露给 renderer。Node access token 含用户、节点和 assignment revision，只能访问签发时的归属节点。
+Node access token 不暴露给 renderer。它含用户、节点、assignment revision 与会话代数，只能访问签发时的归属节点；登出、改密码、停用会让人已发出的票全部作废。
 
 ## Control Plane HTTP
 
@@ -22,9 +21,9 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 
 | method | path | auth | body / result |
 |---|---|---|---|
-| `POST` | `/auth/login` | 无 | `{username, password}` → Control session、用户信息、节点地址、Node access token 和各自过期时间 |
-| `POST` | `/auth/node-token` | Control session | 刷新 Control session 和 Node access token，返回当前归属节点 |
-| `POST` | `/auth/logout` | Control session | 吊销当前 Control session |
+| `POST` | `/auth/login` | 无 | `{username, password}` → 用户信息、节点地址、Node access token 与其过期时间 |
+| `POST` | `/auth/node-token` | Node access token | 换一枚新的 Node access token，按当前归属节点签发 |
+| `POST` | `/auth/logout` | Node access token | 作废该账号已发出的全部节点票 |
 | `GET` | `/health`、`/ready` | 无 | 返回 `role=control-plane` 与依赖状态 |
 
 客户端向当前填写的 CP 提交账号密码。登录后，用户业务请求不经过 CP。

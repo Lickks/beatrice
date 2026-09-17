@@ -23,8 +23,6 @@ const base = {
   user: 'user-1',
   operator: 'alice',
   displayName: 'Alice',
-  controlAccessToken: 'control-secret-a',
-  controlExpiresAt: 100,
   nodeId: 'node-a',
   nodeUrl: 'https://node-a.example',
   nodeAccessToken: 'node-secret-a',
@@ -36,7 +34,6 @@ describe('awbCacheEndpointId', () => {
     const a = awbCacheEndpointId(base);
     const b = awbCacheEndpointId({
       ...base,
-      controlAccessToken: 'control-secret-b',
       nodeAccessToken: 'node-secret-b',
       nodeUrl: 'https://rotated-node-url.example',
     });

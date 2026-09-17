@@ -139,7 +139,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         store,
         signer,
         settings,
-        control_session_ttl_seconds=settings.control_session_ttl_sec,
         node_access_ttl_seconds=settings.node_access_token_ttl_sec,
         node_admin_ttl_seconds=settings.node_admin_token_ttl_sec,
         migration_transport=None,  # 下面 _HttpMigrationTransport 建好后回填
@@ -221,6 +220,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     @app.post("/auth/node-token")
     def refresh_node_token(authorization: str | None = Header(default=None)) -> Any:
+        """用手里那枚节点票换一枚新的；登录与续期走同一条。
+
+        路径名沿用 ``/auth/node-token``：历史上它是「拿 control token 换 node token」，
+        现在客户端只持有这一枚票，换的还是它。
+        """
         return _result(lambda: service.refresh_node_token(_bearer(authorization)))
 
     @app.post("/auth/logout")

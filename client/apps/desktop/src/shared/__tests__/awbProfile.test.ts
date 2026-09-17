@@ -22,14 +22,12 @@ describe('awbProfile renderer boundary', () => {
       displayName: 'Alice',
       nodeId: 'node-1',
       controlPlaneUrl: 'http://beatrice.bgintech.local',
-      controlExpiresAt: 100,
       nodeExpiresAt: 200,
       lastOkAt: null,
       lastError: null,
     };
     expect(Object.keys(snapshot).sort()).toEqual([
       'configured',
-      'controlExpiresAt',
       'controlPlaneUrl',
       'displayName',
       'lastError',

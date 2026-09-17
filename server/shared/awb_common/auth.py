@@ -36,6 +36,7 @@ def authenticate(
     node_id: str | None = None,
     node_token_verifier: NodeTokenVerifier | None = None,
     projection_revision: Callable[[str], int | None] | None = None,
+    projection_epoch: Callable[[str], int | None] | None = None,
 ) -> AuthContext:
     token = extract_bearer(authorization)
     if not token:
@@ -57,6 +58,16 @@ def authenticate(
                     raise HTTPException(
                         status_code=401,
                         detail={"error": "user assignment changed", "code": "auth_assignment_stale"},
+                    )
+            if projection_epoch is not None:
+                epoch = projection_epoch(user_id)
+                # 登出 / 改密码 / 停用会把这个人属下的票整体作废。节点票是签名票、
+                # 没有吊销名单，只能拿这个计数对账。None = 本节点还没有此人的投影，
+                # 按不匹配处理（fail-closed）：否则刚被摘掉投影的账号还能拿旧票接着用。
+                if epoch is None or int(epoch) != int(claims["session_epoch"]):
+                    raise HTTPException(
+                        status_code=401,
+                        detail={"error": "session was revoked", "code": "auth_session_revoked"},
                     )
             operator = store.get_operator(user_id) or store.get_operator_by_name(user_id)
             if operator is None or not operator.active:
@@ -97,6 +108,9 @@ def require_admin(ctx: AuthContext) -> AuthContext:
 
 
 async def auth_dependency(request: Request, authorization: str | None = Header(default=None)) -> AuthContext:
+    # 节点把投影存在 app.state.projections；控制面没有这个东西。取不到就不传，
+    # 但绝不在这里「少校验一项」——认证口径只能有一份，见 authenticate。
+    projections = getattr(request.app.state, "projections", None)
     return authenticate(
         request.app.state.store,
         request.app.state.admin_token,
@@ -104,4 +118,6 @@ async def auth_dependency(request: Request, authorization: str | None = Header(d
         allow_admin=request.app.state.role != "execution-node",
         node_id=getattr(request.app.state, "node_id", None),
         node_token_verifier=getattr(request.app.state, "node_token_verifier", None),
+        projection_revision=getattr(projections, "revision", None),
+        projection_epoch=getattr(projections, "epoch", None),
     )

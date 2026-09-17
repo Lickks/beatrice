@@ -56,22 +56,22 @@ class ControlPlaneServiceTests(unittest.TestCase):
             self.store,
             self.signer,
             Settings(),
-            control_session_ttl_seconds=3600,
             node_access_ttl_seconds=600,
             node_admin_ttl_seconds=120,
         )
 
     def test_schema_version_matches_store(self) -> None:
-        # 本分支把 CP schema 推到 9（分组 v4、属性入表 v5、属性按引擎分 v6、
-        # 删人工档位列 v7、删模型登记表并给绑定去外键 v8、加迁移作业表 v9）。
-        self.assertEqual(SCHEMA_VERSION, 9)
+        # 本分支把 CP schema 推到 10（分组 v4、属性入表 v5、属性按引擎分 v6、
+        # 删人工档位列 v7、删模型登记表并给绑定去外键 v8、加迁移作业表 v9、
+        # 登录凭证收成一枚：加 session_epoch / last_login_at、删 control_sessions v10）。
+        self.assertEqual(SCHEMA_VERSION, 10)
         with self.store._session() as session:
             stamped = session.scalar(
                 select(models.SchemaMeta.version).where(
                     models.SchemaMeta.component == "control-plane"
                 )
             )
-        self.assertEqual(stamped, 9)
+        self.assertEqual(stamped, 10)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")
@@ -131,22 +131,25 @@ class ControlPlaneServiceTests(unittest.TestCase):
         with self.assertRaises(LoginError):
             self.service.password_login(username="alice", password="wrong-password")
         login = self.service.password_login(username="alice", password="password-123")
-        self.assertEqual(login["user"], user)
-        self.assertTrue(login["control_token"].startswith("cps_"))
+        self.assertEqual(login["user"]["id"], user["id"])
         self.assertTrue(login["node_token"])
-        self.assertIn("control_token_expires_at", login)
         self.assertIn("node_token_expires_at", login)
-        old_control_token = login["control_token"]
+        self.assertNotIn("control_token", login)
+        first_token = login["node_token"]
 
-        refreshed = self.service.refresh_node_token(old_control_token)
-        self.assertNotEqual(refreshed["control_token"], old_control_token)
-        with self.assertRaises(AuthenticationError):
-            self.service.refresh_node_token(old_control_token)
-        self.assertTrue(self.service.logout(refreshed["control_token"])["logged_out"])
-        with self.assertRaises(AuthenticationError):
-            self.service.refresh_node_token(refreshed["control_token"])
+        # 换票：拿同一枚票换一枚新的，旧的仍然能换（没有「换过就作废」这回事了）。
+        refreshed = self.service.refresh_node_token(first_token)
+        self.assertNotEqual(refreshed["node_token"], first_token)
+        self.assertTrue(self.service.refresh_node_token(first_token)["node_token"])
 
-    def test_password_reset_revokes_all_control_sessions(self) -> None:
+        # 登出：把会话代数推进一格，此前签发的票一律换不动了。
+        self.assertTrue(self.service.logout(refreshed["node_token"])["logged_out"])
+        with self.assertRaises(AuthenticationError):
+            self.service.refresh_node_token(refreshed["node_token"])
+        with self.assertRaises(AuthenticationError):
+            self.service.refresh_node_token(first_token)
+
+    def test_password_reset_revokes_existing_tickets(self) -> None:
         node = self.service.create_node(name="node-a", public_url="https://node-a.example")["node"]
         user = self.service.create_user(
             username="alice", password="password-123", node_id=node["id"]
@@ -154,14 +157,31 @@ class ControlPlaneServiceTests(unittest.TestCase):
         first = self.service.password_login(username="alice", password="password-123")
         second = self.service.password_login(username="alice", password="password-123")
         updated = self.service.update_user(user["id"], password="new-password-123")
-        self.assertEqual(updated["revoked_control_sessions"], 2)
-        for token in (first["control_token"], second["control_token"]):
+        self.assertTrue(updated["sessions_revoked"])
+        # 改密码前签发的票（多设备各一枚）全部换不动；新密码登录取到的新票照常。
+        for ticket in (first["node_token"], second["node_token"]):
             with self.assertRaises(AuthenticationError):
-                self.service.refresh_node_token(token)
-        self.assertEqual(
-            self.service.password_login(username="alice", password="new-password-123")["user"]["id"],
-            user["id"],
-        )
+                self.service.refresh_node_token(ticket)
+        fresh = self.service.password_login(username="alice", password="new-password-123")
+        self.assertEqual(fresh["user"]["id"], user["id"])
+        self.assertTrue(self.service.refresh_node_token(fresh["node_token"])["node_token"])
+
+    def test_refresh_survives_node_move(self) -> None:
+        """迁移后旧票换得到新节点的票，不该退化成「要求重新登录」。"""
+        node_a = self.service.create_node(name="node-a", public_url="https://node-a.example")["node"]
+        node_b = self.service.create_node(name="node-b", public_url="https://node-b.example")["node"]
+        user = self.service.create_user(
+            username="alice", password="password-123", node_id=node_a["id"]
+        )["user"]
+        login = self.service.password_login(username="alice", password="password-123")
+        self.assertEqual(login["node"]["id"], node_a["id"])
+
+        self.service.assign_user(user["id"], node_b["id"])
+        moved = self.service.refresh_node_token(login["node_token"])
+        self.assertEqual(moved["node"]["id"], node_b["id"])
+        # 旧票仍绑在 A 上——节点会按 assignment_revision 拒绝它；这是迁移的正常表现。
+        claims = self.signer.verifier.verify_user_token(login["node_token"])
+        self.assertEqual(claims["node_id"], node_a["id"])
 
     def test_username_is_immutable_after_user_creation(self) -> None:
         user = self.service.create_user(
@@ -401,7 +421,6 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             result = login.json()["result"]
             self.assertEqual(result["user"]["username"], "alice")
             self.assertEqual(result["node"]["id"], node_id)
-            self.assertTrue(result["control_token"])
             self.assertTrue(result["node_token"])
 
             user_id = created_result["operator"]["id"]

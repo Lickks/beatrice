@@ -263,7 +263,7 @@ def test_cleanup_source_refuses_while_still_assigned(tmp_path: Path) -> None:
 
 
 def test_v8_database_gains_migration_table_and_restamps() -> None:
-    """老库（已 stamp v8、且没有 operator_migrations 表）启动后自动补齐并重戳到 v9。"""
+    """老库（已 stamp v8、且没有 operator_migrations / control_sessions 表）启动后自动补齐并重戳到 v10。"""
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -288,8 +288,62 @@ def test_v8_database_gains_migration_table_and_restamps() -> None:
             text("SELECT version FROM schema_meta WHERE component='control-plane'")
         )
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
-    assert version == SCHEMA_VERSION == 9
+    assert version == SCHEMA_VERSION == 10
     assert "operator_migrations" in tables
+
+
+def test_v9_database_drops_control_sessions_and_gains_epoch(tmp_path: Path) -> None:
+    """v9 老库启动后：删 control_sessions、给 users 补 session_epoch / last_login_at。
+
+    这两件事只在启动升级路径上做（``create_all`` 不删表、也不给已有表加列），
+    所以必须有一个「手工造出 v9 形状」的用例守着，否则升级到现场才炸。
+    """
+    engine = create_engine(f"sqlite:///{tmp_path / 'v9.db'}", future=True)
+    ControlStore(engine=engine)  # 先建成当前形状
+    with engine.begin() as conn:
+        # 退回 v9 的形状：把新列去掉、把 control_sessions 表造回来。
+        conn.execute(text("DROP TABLE users"))
+        conn.execute(
+            text(
+                "CREATE TABLE users ("
+                " id VARCHAR(64) PRIMARY KEY,"
+                " username VARCHAR(128) NOT NULL,"
+                " display_name VARCHAR(256) NOT NULL,"
+                " password_hash VARCHAR(256) NOT NULL,"
+                " active BOOLEAN NOT NULL DEFAULT 1,"
+                " lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',"
+                " model_group_id VARCHAR(64),"
+                " created_at VARCHAR(40) NOT NULL,"
+                " updated_at VARCHAR(40) NOT NULL)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE control_sessions ("
+                " id VARCHAR(64) PRIMARY KEY,"
+                " user_id VARCHAR(64) NOT NULL,"
+                " token_hash VARCHAR(64) NOT NULL,"
+                " expires_at VARCHAR(40) NOT NULL,"
+                " created_at VARCHAR(40) NOT NULL,"
+                " refreshed_at VARCHAR(40),"
+                " revoked_at VARCHAR(40))"
+            )
+        )
+        conn.execute(
+            text("UPDATE schema_meta SET version = 9 WHERE component = 'control-plane'")
+        )
+
+    ControlStore(engine=engine)  # 再次启动 = 走 v9 → v10 升级路径
+
+    with engine.connect() as conn:
+        version = conn.scalar(
+            text("SELECT version FROM schema_meta WHERE component='control-plane'")
+        )
+        tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
+        user_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(users)"))}
+    assert version == SCHEMA_VERSION == 10
+    assert "control_sessions" not in tables, "v10 必须把会话表删掉"
+    assert {"session_epoch", "last_login_at"} <= user_cols
 
 
 def test_production_sql_matches_python_migration_schema() -> None:
@@ -297,12 +351,15 @@ def test_production_sql_matches_python_migration_schema() -> None:
     sql_dir = Path(__file__).resolve().parents[2] / "deploy" / "production" / "sql"
     init_sql = (sql_dir / "init-schema-control.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS operator_migrations" in init_sql
+    assert "session_epoch" in init_sql
+    assert "control_sessions" not in init_sql, "v10 起不再有会话表"
     assert f"'control-plane', {SCHEMA_VERSION}," in init_sql
 
     alter = sql_dir / "alter-control-1.1.0-to-1.2.0.sql"
     assert alter.is_file(), "新增迁移作业表必须配一份 ALTER 脚本"
     alter_text = alter.read_text(encoding="utf-8")
     assert "operator_migrations" in alter_text
+    assert "DROP TABLE IF EXISTS control_sessions" in alter_text
     assert f"'control-plane', {SCHEMA_VERSION}," in alter_text
 
 

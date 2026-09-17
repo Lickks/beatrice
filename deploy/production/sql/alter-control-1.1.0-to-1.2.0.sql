@@ -1,4 +1,4 @@
--- Control Plane 表结构升级：1.1.0 → 1.2.0。schema 版本 5 → 9。
+-- Control Plane 表结构升级：1.1.0 → 1.2.0。schema 版本 5 → 10。
 --
 -- 对哪个库执行
 --   beatrice_control（或现场给 CP 起的独立库名）。**不要对 Node 库执行。**
@@ -7,10 +7,10 @@
 -- 何时执行
 --   已有 1.1.0 环境（schema v5）升级到 1.2.0 应用镜像之前或之后都可以，执行一次即可。
 --   新环境不用执行：init-schema-control.sql 已经是本版。
---   中间状态也能直接跑：v6 / v7 / v8 的库按自身状态补齐到 v9，不必先补跑历史脚本。
+--   中间状态也能直接跑：v6 / v7 / v8 / v9 的库按自身状态补齐到 v10，不必先补跑历史脚本。
 --
 -- 改了什么
---   本版把「模型」这条线整体重做，另外给用户跨节点迁移加了作业表。
+--   本版把「模型」这条线整体重做，给用户跨节点迁移加了作业表，并把登录凭证收成一枚。
 --
 --   一、模型属性按引擎分（v5 → v6）
 --     Claude 与 Codex 各有模型目录，但管理端的属性覆盖原来是一张不分引擎的全局字典：
@@ -42,11 +42,25 @@
 --     节点从零 provision，源节点数据一概不动。本版升级成真迁移（先搬数据再翻归属），
 --     迁移是个长过程，需要有地方记进度、兜住失败回滚，于是新增 operator_migrations。
 --
+--   五、登录凭证收成一枚（v9 → v10）
+--     原来客户端持两枚凭证：一枚 30 天的 control token 专门用来「换」一枚 15 分钟的
+--     节点票，每 15 分钟换一次，换的时候旧 control token 当场作废。换票本身没有信息量
+--     （换出来的还是同一个人的票），却带来两个反复出问题的点：换票互相作废、以及
+--     登出/改密码之后旧票还能继续用到期。
+--     本版删掉 control_sessions 表，客户端只保存节点票本身，用它直接换新票。
+--       users.session_epoch  新增列。登出 / 改密码 / 停用把它 +1，该用户此前签发的
+--                            所有节点票立刻作废（节点靠心跳拿到的这份计数对账）。
+--       users.last_login_at   新增列。管理端「最近登录」原来从会话表算，会话表没了，
+--                             改记在用户行上。
+--       control_sessions      删表。**存量登录态全部失效**：升级后所有人都要重新登录
+--                             一次，之后不再有这回事。这是本版唯一需要现场知情的动作。
+--
 -- 数据影响
 --   分组绑定、显示名、上下文窗口、辅助模型标记全部保留。会丢的只有「真正从上游下架」的
 --   模型的分组勾选，这是本版预期行为，模型重新上架后在分组里重勾即可。旧 models 表
 --   origin='manual' 的行不迁移，要保留某个手工模型在管理端重新「添加模型」。
 --   operator_migrations 是纯新增表，既有数据一律不动。
+--   账号、密码、归属、迁移记录一律不动；**只有已登录客户端的凭证作废**，账号本身不受影响。
 --
 -- 说明
 --   下面用 information_schema 判断后再执行，重复跑不会报错。
@@ -61,9 +75,11 @@
 --   手工重建 models 表、恢复外键与主键列数，并把 model_overrides 还原成全局字典。
 --
 -- 校验
---   SELECT version FROM schema_meta WHERE component = 'control-plane';   -- 应返回 9
+--   SELECT version FROM schema_meta WHERE component = 'control-plane';   -- 应返回 10
 --   SHOW TABLES LIKE 'models';                                          -- 应为空
+--   SHOW TABLES LIKE 'control_sessions';                                -- 应为空
 --   SHOW TABLES LIKE 'operator_migrations';                              -- 应有这一张
+--   SHOW COLUMNS FROM users;                                            -- 应含 session_epoch 与 last_login_at
 --   SHOW COLUMNS FROM model_overrides;                                   -- 应含 is_manual，不应有 efforts / default_effort
 --   SHOW KEYS FROM model_group_models WHERE Key_name = 'PRIMARY';         -- 应为三列 group_id / engine / model_id
 --   换镜像并启动应用后，确认存量覆盖已搬进新表（应大于 0）：
@@ -172,6 +188,41 @@ SET @stmt := IF(
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
+-- --------------------------------------------- 五、登录凭证收成一枚
+
+-- 会话代数：登出 / 改密码 / 停用 +1，该用户此前签发的节点票全部作废。
+-- 默认 1 与代码侧的「票的 epoch 恒 ≥1」对齐；存量行补 1 后旧票（没有这个 claim
+-- 或者值对不上）一律失效，正好覆盖「升级后要重新登录一次」这件预期行为。
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'users' AND COLUMN_NAME = 'session_epoch') = 0,
+    'ALTER TABLE users ADD COLUMN session_epoch BIGINT NOT NULL DEFAULT 1 '
+    'COMMENT ''会话代数。登出/改密码/停用 +1，该用户此前签发的节点票全部作废''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'users' AND COLUMN_NAME = 'last_login_at') = 0,
+    'ALTER TABLE users ADD COLUMN last_login_at VARCHAR(40) NULL '
+    'COMMENT ''最近一次成功登录时间''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 删会话表。先按外键名删约束，再删表——直接 DROP TABLE 在部分 MySQL 配置下
+-- 会因为外键残留而失败，分两步对现场更稳。
+SET @fk := (
+    SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'control_sessions'
+       AND CONSTRAINT_TYPE = 'FOREIGN KEY' LIMIT 1
+);
+SET @stmt := IF(@fk IS NULL, 'DO 0', CONCAT('ALTER TABLE control_sessions DROP FOREIGN KEY `', @fk, '`'));
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+DROP TABLE IF EXISTS control_sessions;
+
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 9, UTC_TIMESTAMP())
+VALUES ('control-plane', 10, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

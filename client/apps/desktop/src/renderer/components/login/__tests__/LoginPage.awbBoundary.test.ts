@@ -22,6 +22,6 @@ describe('AWB login renderer boundary', () => {
     expect(preload).toContain("ipcRenderer.invoke('awb:login', operator, password, serverUrl)");
     expect(types).toMatch(/login:\s*\(\s*operator: string,\s*password: string,\s*serverUrl: string/);
     expect(shared).toContain('controlPlaneUrl');
-    expect(shared).not.toMatch(/accessToken|nodeUrl|controlAccessToken|nodeAccessToken/);
+    expect(shared).not.toMatch(/accessToken|nodeUrl|nodeAccessToken/);
   });
 });

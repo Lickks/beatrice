@@ -86,14 +86,33 @@ def main() -> int:
             assert login.status_code == 200, login.text
             login_body = login.json()["result"]
             assert login_body["user"]["username"] == "alice"
-            control_token = login_body["control_token"]
-            assert control_token
+            node_token = login_body["node_token"]
+            assert node_token
+            assert "control_token" not in login_body
 
-            denied = _rpc(client, control_token, "admin_operator_list", {})
+            # 节点票拿去调管理端接口必须被拒（管理端只认 admin token）。
+            denied = _rpc(client, node_token, "admin_operator_list", {})
             assert denied.status_code in {401, 403}, denied.text
 
-            logout = client.post("/auth/logout", headers={"Authorization": f"Bearer {control_token}"})
+            # 换票：同一枚票换一枚新的，旧的换过之后仍然可用（不再「换票即作废」）。
+            refreshed = client.post(
+                "/auth/node-token", headers={"Authorization": f"Bearer {node_token}"}
+            )
+            assert refreshed.status_code == 200, refreshed.text
+            assert refreshed.json()["result"]["node_token"] != node_token
+            again = client.post(
+                "/auth/node-token", headers={"Authorization": f"Bearer {node_token}"}
+            )
+            assert again.status_code == 200, again.text
+
+            # 登出：作废该账号已发出的全部节点票。
+            logout = client.post("/auth/logout", headers={"Authorization": f"Bearer {node_token}"})
             assert logout.status_code == 200, logout.text
+            assert logout.json()["result"]["logged_out"] is True
+            revoked = client.post(
+                "/auth/node-token", headers={"Authorization": f"Bearer {node_token}"}
+            )
+            assert revoked.status_code == 401, revoked.text
 
             wrong = client.post("/auth/login", json={"username": "alice", "password": "wrong"})
             assert wrong.status_code == 400, wrong.text
@@ -106,7 +125,7 @@ def main() -> int:
 
             login2 = client.post("/auth/login", json={"username": "alice", "password": new_password})
             assert login2.status_code == 200, login2.text
-            control_token2 = login2.json()["result"]["control_token"]
+            node_token2 = login2.json()["result"]["node_token"]
 
             disabled = _rpc(
                 client,
@@ -116,10 +135,10 @@ def main() -> int:
             )
             assert disabled.status_code == 200, disabled.text
             stale = client.post(
-                "/auth/logout",
-                headers={"Authorization": f"Bearer {control_token2}"},
+                "/auth/node-token",
+                headers={"Authorization": f"Bearer {node_token2}"},
             )
-            assert stale.status_code in {200, 401}, stale.text
+            assert stale.status_code == 401, stale.text
 
             enabled = _rpc(
                 client,

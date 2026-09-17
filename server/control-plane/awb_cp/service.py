@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -13,13 +13,12 @@ from awb_cp.control_store import (
     ConflictError,
     ControlStore,
     NotFoundError,
-    hash_secret,
     iso_utc,
     new_opaque_token,
 )
 from awb_common.config import Settings
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
-from awb_common.node_tokens import NodeTokenSigner
+from awb_common.node_tokens import NodeTokenError, NodeTokenSigner
 
 ROLE_CONTROL_PLANE = "control-plane"
 ROLE_EXECUTION_NODE = "execution-node"
@@ -120,7 +119,6 @@ class ControlPlaneService:
     store: ControlStore
     signer: NodeTokenSigner
     settings: Settings
-    control_session_ttl_seconds: int = 30 * 24 * 60 * 60
     node_access_ttl_seconds: int = 15 * 60
     node_admin_ttl_seconds: int = 5 * 60
     #: 账号跨节点迁移的节点通信实现，由 app 层注入（见 awb_cp.operator_migration）。
@@ -312,7 +310,11 @@ class ControlPlaneService:
         if active is not None:
             changes["active"] = active
         user = self.store.update_user(user_id, **changes)
-        revoked_sessions = self.store.revoke_user_control_sessions(user_id) if password is not None else 0
+        # 改密码 / 停用的 session_epoch 递增在 store 里一起做（见 update_user），
+        # 这里只把生效范围回报给管理端。
+        epoch_bumped = password is not None or active is False
+        if epoch_bumped:
+            user = self.store.get_user(user_id) or user
         assignment = self.store.get_user_assignment(user_id)
         warnings: list[str] = []
         if node_id is not None:
@@ -326,7 +328,7 @@ class ControlPlaneService:
             "user": user,
             "assignment": assignment,
             "warnings": warnings,
-            "revoked_control_sessions": revoked_sessions,
+            "sessions_revoked": epoch_bumped,
         }
 
     def assign_user(self, user_id: str, node_id: str) -> dict[str, Any]:
@@ -342,31 +344,19 @@ class ControlPlaneService:
         user = self.store.authenticate_user(username, password)
         if user is None:
             raise LoginError("invalid username or password")
-        assignment = self.store.get_user_assignment(user["id"])
-        if assignment is None:
-            raise LoginError("user has no assigned execution node")
-        node = self.store.get_node(assignment["node_id"])
-        if node is None:
-            raise LoginError("assigned execution node does not exist")
-        control_token, control_expires_at = self._new_control_session(user["id"])
-        node_token, node_expires_at = self.signer.issue_access_token(
-            user_id=user["id"],
-            node_id=node["id"],
-            assignment_revision=int(assignment["revision"]),
-            ttl_seconds=self.node_access_ttl_seconds,
-        )
-        return self._login_response(
-            user=user,
-            node=node,
-            control_token=control_token,
-            control_expires_at=control_expires_at,
-            node_token=node_token,
-            node_expires_at=node_expires_at,
-            assignment_revision=int(assignment["revision"]),
-        )
+        self.store.mark_user_login(user["id"])
+        return self._issue_session(user)
 
-    def logout(self, control_token: str) -> dict[str, Any]:
-        return {"logged_out": self.store.revoke_control_session(hash_secret(control_token))}
+    def logout(self, node_token: str) -> dict[str, Any]:
+        """登出：把这个人的会话代数推进一格，节点票立即作废。
+
+        节点票是签名票、没有吊销名单，所以登出没法「删掉那一枚」——能做的是让
+        该用户**此前签发的所有票**一齐过期。代价是这台用户的其他设备也一并退出，
+        这是有意的：逐设备登出要维护一份会话表，而那正是本次要删掉的东西。
+        """
+        claims = self._user_claims_allow_expired(node_token)
+        bumped = self.store.bump_user_session_epoch(str(claims["sub"]))
+        return {"logged_out": bool(bumped)}
 
     # Admin UI/RPC adapters. Control Plane users are presented as operators there.
     def admin_node_list(self) -> list[dict[str, Any]]:
@@ -390,36 +380,57 @@ class ControlPlaneService:
     def admin_operator_assign(self, user_id: str, node_id: str) -> dict[str, Any]:
         return self.assign_user(user_id, node_id)
 
-    def refresh_node_token(self, control_token: str) -> dict[str, Any]:
-        old_hash = hash_secret(control_token)
-        session = self._active_session(old_hash)
-        user = self.store.get_user(session["user_id"])
+    def refresh_node_token(self, node_token: str) -> dict[str, Any]:
+        """用手里那枚节点票换一枚新的，无需再登录。
+
+        只验签名与有效期（宽限见 ``_user_claims_allow_expired``），**不校验归属**：
+        迁移后客户端手里那枚票还绑在旧节点上，拿旧票换新节点的票是正常动作，
+        按 node_id 卡会把每次迁移都变成「要求重新登录」。归属由换票时重新签发
+        的 ``assignment_revision`` 修正，节点侧照常对账。
+        """
+        claims = self._user_claims_allow_expired(node_token)
+        user = self.store.get_user(str(claims["sub"]))
         if user is None or not user["active"]:
-            raise AuthenticationError("control session user is inactive")
+            raise AuthenticationError("session user is inactive")
+        # 票被登出/改密/停用作废之后不许再续，否则撤销形同虚设。
+        if int(user.get("session_epoch") or 1) != int(claims["session_epoch"]):
+            raise AuthenticationError("session was revoked")
+        return self._issue_session(user)
+
+    def _user_claims_allow_expired(self, node_token: str) -> dict[str, Any]:
+        """验一枚节点票并返回 claims；过期容忍一小段宽限。
+
+        宽限是给「票刚过期、客户端正撞上一个 401」这种情况一条自愈路径。超过宽限
+        就必须重新登录——节点票没有吊销名单，宽限本身就是这段窗口的全部代价。
+        """
+        try:
+            return self.signer.verifier.verify_user_token(
+                node_token, allow_expired_seconds=self._refresh_grace_seconds()
+            )
+        except NodeTokenError as error:
+            raise AuthenticationError(str(error)) from error
+
+    def _refresh_grace_seconds(self) -> int:
+        return max(0, int(self.settings.node_access_refresh_grace_sec))
+
+    def _issue_session(self, user: dict[str, Any]) -> dict[str, Any]:
+        """给一个用户签一枚最新的节点票（登录与续期共用）。"""
         assignment = self.store.get_user_assignment(user["id"])
         if assignment is None:
-            raise AuthenticationError("control session user has no assigned node")
+            raise LoginError("user has no assigned execution node")
         node = self.store.get_node(assignment["node_id"])
         if node is None:
-            raise AuthenticationError("assigned execution node does not exist")
-        new_control_token = new_opaque_token("cps_")
-        control_expires_at = self._future_iso(self.control_session_ttl_seconds)
-        self.store.refresh_control_session(
-            old_token_hash=old_hash,
-            new_token_hash=hash_secret(new_control_token),
-            expires_at=control_expires_at,
-        )
+            raise LoginError("assigned execution node does not exist")
         node_token, node_expires_at = self.signer.issue_access_token(
             user_id=user["id"],
             node_id=node["id"],
             assignment_revision=int(assignment["revision"]),
+            session_epoch=int(user.get("session_epoch") or 1),
             ttl_seconds=self.node_access_ttl_seconds,
         )
         return self._login_response(
             user=user,
             node=node,
-            control_token=new_control_token,
-            control_expires_at=control_expires_at,
             node_token=node_token,
             node_expires_at=node_expires_at,
             assignment_revision=int(assignment["revision"]),
@@ -767,7 +778,6 @@ class ControlPlaneService:
         live_sessions = sum(known_counts) if known_counts else None
         return {
             **user,
-            **self.store.user_session_summary(user["id"]),
             "name": user["username"],
             "home_node_id": assignment["node_id"] if assignment else None,
             "home_node_name": node.get("name") if node else None,
@@ -802,6 +812,7 @@ class ControlPlaneService:
             "lifecycle": str(user.get("lifecycle") or "active"),
             "model_group_id": user.get("model_group_id") or None,
             "assignment_revision": int(assignment["revision"]),
+            "session_epoch": int(user.get("session_epoch") or 1),
         }
 
     def create_operator(
@@ -963,8 +974,8 @@ class ControlPlaneService:
             {"id": current["id"], "lifecycle": lifecycle, "reason": reason}
         )
         user = self.store.update_user(current["id"], lifecycle=lifecycle)
-        if lifecycle != "active":
-            self.store.revoke_user_control_sessions(current["id"])
+        # 停用/归档让 active 变 false，store 里已连带推进会话代数（票立即作废），
+        # 这里不重复推一次。
         return {"operator": self.operator_view(user["id"]), "node": node_result}
 
     def delete_operator(self, identifier: str) -> dict[str, Any]:
@@ -1655,26 +1666,6 @@ class ControlPlaneService:
             "fingerprint": hashlib.sha256(secret.encode("utf-8")).hexdigest()[:12] if secret else None,
         }
 
-    def _new_control_session(self, user_id: str) -> tuple[str, str]:
-        token = new_opaque_token("cps_")
-        expires_at = self._future_iso(self.control_session_ttl_seconds)
-        self.store.create_control_session(
-            user_id=user_id, token_hash=hash_secret(token), expires_at=expires_at
-        )
-        return token, expires_at
-
-    def _active_session(self, token_hash: str) -> dict[str, Any]:
-        session = self.store.get_control_session(token_hash)
-        if session is None or session["revoked_at"] is not None:
-            raise AuthenticationError("control session is invalid")
-        try:
-            expires_at = datetime.fromisoformat(session["expires_at"])
-        except (TypeError, ValueError) as exc:
-            raise AuthenticationError("control session expiry is invalid") from exc
-        if expires_at <= datetime.now(timezone.utc):
-            raise AuthenticationError("control session has expired")
-        return session
-
     def _require_node_credential(self, node_id: str, credential: str) -> None:
         if not self.store.authenticate_node_credential(node_id, credential):
             raise AuthenticationError("invalid node credential")
@@ -1693,15 +1684,11 @@ class ControlPlaneService:
         *,
         user: dict[str, Any],
         node: dict[str, Any],
-        control_token: str,
-        control_expires_at: str,
         node_token: str,
         node_expires_at: int,
         assignment_revision: int,
     ) -> dict[str, Any]:
         return {
-            "control_token": control_token,
-            "control_token_expires_at": control_expires_at,
             "node": {
                 "id": node["id"],
                 "url": node["public_url"],
@@ -1734,10 +1721,6 @@ class ControlPlaneService:
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValidationError("public_url must be an absolute HTTP(S) URL")
         return cleaned
-
-    @staticmethod
-    def _future_iso(ttl_seconds: int) -> str:
-        return iso_utc(datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds))
 
     @staticmethod
     def _timestamp(value: int) -> str:

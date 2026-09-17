@@ -182,6 +182,10 @@ export class AwbHttpClient {
       return await request();
     } catch (error) {
       if (!(error instanceof AwbHttpError) || error.status !== 401 || !this.refresh) throw error;
+      // 会话被撤销（登出 / 改密码 / 停用）换票也救不回来 —— 服务端比的是撤销计数，
+      // 再拿旧票去换只会再被拒一次。直接抛上去让上层清登录态、要求重新登录。
+      if (error.code === 'auth_session_revoked') throw error;
+      // auth_assignment_stale（迁移换了归属）与票自然过期，都是换一次新的就好。
       await this.refresh();
       return request();
     }

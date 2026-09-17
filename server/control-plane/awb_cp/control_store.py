@@ -27,7 +27,7 @@ from awb_cp import models as m
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -188,6 +188,7 @@ class ControlStore:
         needs_engine_upgrade = False
         needs_drop_effort_columns = False
         needs_drop_model_registry = False
+        needs_drop_control_sessions = False
         with self._session() as session:
             version = session.scalar(
                 select(m.SchemaMeta.version).where(m.SchemaMeta.component == "control-plane")
@@ -241,6 +242,30 @@ class ControlStore:
                 # 让「刷新后自动剪掉下架模型」可以安全执行。model_overrides 加
                 # is_manual 列，保留「管理员手工添加」这个显式行为。
                 needs_drop_model_registry = True
+            if version is not None and version < 10:
+                # 登录凭证收成一枚：users 加会话代数与最近登录，control_sessions
+                # 表整个删掉。存量票没有 session_epoch 这个 claim，节点按 0 比对
+                # 必然不匹配 → 升级后所有人重新登录一次，正是本版预期。
+                # 列顺序只是观感：`AFTER` 只有 MySQL 认，SQLite 会让整条语句报语法错，
+                # 所以按方言决定要不要带位置子句。
+                after_epoch = " AFTER model_group_id" if self.engine.dialect.name == "mysql" else ""
+                after_login = " AFTER session_epoch" if self.engine.dialect.name == "mysql" else ""
+                have_user_cols = {col["name"] for col in inspect(self.engine).get_columns("users")}
+                if "session_epoch" not in have_user_cols:
+                    session.execute(
+                        text(
+                            "ALTER TABLE users ADD COLUMN session_epoch BIGINT NOT NULL DEFAULT 1"
+                            + after_epoch
+                        )
+                    )
+                if "last_login_at" not in have_user_cols:
+                    session.execute(
+                        text(
+                            "ALTER TABLE users ADD COLUMN last_login_at VARCHAR(40) NULL"
+                            + after_login
+                        )
+                    )
+                needs_drop_control_sessions = True
             upsert(
                 session,
                 m.SchemaMeta,
@@ -256,6 +281,18 @@ class ControlStore:
             self._drop_override_effort_columns()
         if needs_drop_model_registry:
             self._drop_model_registry()
+        if needs_drop_control_sessions:
+            self._drop_control_sessions()
+
+    def _drop_control_sessions(self) -> None:
+        """v9→v10：删掉 control_sessions 表。
+
+        ``create_all`` 只建不改不删，老库升级后这张表会一直留着；留着它的唯一后果
+        是占地方（代码已经没有任何读写路径），但按「行为改了就把旧载体删掉」的约定
+        还是清掉。``DROP TABLE IF EXISTS`` 对方言差异容忍度最好。
+        """
+        with self._session() as session:
+            session.execute(text("DROP TABLE IF EXISTS control_sessions"))
 
     def ping(self) -> bool:
         with self._session() as session:
@@ -270,6 +307,8 @@ class ControlStore:
             "active": bool(row.active),
             "lifecycle": str(row.lifecycle or "active"),
             "model_group_id": row.model_group_id,
+            "session_epoch": int(row.session_epoch or 1),
+            "last_login_at": row.last_login_at,
             "created_at": row.created_at,
             "updated_at": row.updated_at,
             **extra,
@@ -471,6 +510,9 @@ class ControlStore:
                 raise ValueError(f"invalid lifecycle: {lifecycle}")
             values["active"] = lifecycle == "active"
         values["updated_at"] = iso_utc()
+        # 改密码、停用：旧票必须立刻作废，否则登出/改密后退出的凭证还能用到票过期。
+        if "password_hash" in values or values.get("active") is False:
+            values["session_epoch"] = m.User.session_epoch + 1
         try:
             with self._session() as session:
                 result = session.execute(
@@ -484,6 +526,31 @@ class ControlStore:
         user = self.get_user(user_id)
         assert user is not None
         return user
+
+    def bump_user_session_epoch(self, user_id: str) -> int:
+        """把该用户的会话代数 +1，返回新值；用户不存在返回 0。
+
+        登出走这条。节点票没有吊销名单，这个计数是节点唯一能拿来对账的依据。
+        """
+        with self._session() as session:
+            row = session.scalars(
+                select(m.User).where(m.User.id == user_id).with_for_update()
+            ).first()
+            if row is None:
+                return 0
+            row.session_epoch = int(row.session_epoch or 0) + 1
+            row.updated_at = iso_utc()
+            return int(row.session_epoch)
+
+    def mark_user_login(self, user_id: str) -> None:
+        """记一次成功登录的时间。管理端的「最近登录」不再依赖会话表。"""
+        with self._session() as session:
+            session.execute(
+                update(m.User)
+                .where(m.User.id == user_id)
+                .values(last_login_at=iso_utc()),
+                execution_options=_NO_SYNC,
+            )
 
     def get_user(self, user_id: str) -> dict[str, Any] | None:
         with self._session() as session:
@@ -507,26 +574,6 @@ class ControlStore:
                 for user, node_id, revision in rows
             ]
 
-    def user_session_summary(self, user_id: str) -> dict[str, Any]:
-        with self._session() as session:
-            active_count, last_session_at = session.execute(
-                select(
-                    func.count(),
-                    func.max(
-                        func.coalesce(m.ControlSession.refreshed_at, m.ControlSession.created_at)
-                    ),
-                ).where(
-                    m.ControlSession.user_id == user_id,
-                    m.ControlSession.revoked_at.is_(None),
-                    m.ControlSession.expires_at > iso_utc(),
-                )
-            ).one()
-        return {
-            "control_session_count": int(active_count or 0),
-            "last_login_at": last_session_at,
-            "last_control_session_at": last_session_at,
-        }
-
     def list_user_projections(self, node_id: str) -> list[dict[str, Any]]:
         return [
             {
@@ -537,6 +584,7 @@ class ControlStore:
                 "lifecycle": str(user.get("lifecycle") or "active"),
                 "model_group_id": user.get("model_group_id") or None,
                 "assignment_revision": int(user["assignment_revision"]),
+                "session_epoch": int(user.get("session_epoch") or 1),
             }
             for user in self.list_users()
             if user.get("home_node_id") == node_id
@@ -544,10 +592,6 @@ class ControlStore:
 
     def delete_user(self, user_id: str) -> bool:
         with self._session() as session:
-            session.execute(
-                delete(m.ControlSession).where(m.ControlSession.user_id == user_id),
-                execution_options=_NO_SYNC,
-            )
             session.execute(
                 delete(m.UserNodeAssignment).where(m.UserNodeAssignment.user_id == user_id),
                 execution_options=_NO_SYNC,
@@ -602,74 +646,6 @@ class ControlStore:
                 "assigned_at": row.assigned_at,
                 "updated_at": row.updated_at,
             }
-
-    @staticmethod
-    def _session_row(row: m.ControlSession) -> dict[str, Any]:
-        return {
-            "id": row.id,
-            "user_id": row.user_id,
-            "token_hash": row.token_hash,
-            "expires_at": row.expires_at,
-            "created_at": row.created_at,
-            "refreshed_at": row.refreshed_at,
-            "revoked_at": row.revoked_at,
-        }
-
-    def create_control_session(self, *, user_id: str, token_hash: str, expires_at: str) -> dict[str, Any]:
-        row = {
-            "id": new_id("csess_"), "user_id": user_id, "token_hash": token_hash,
-            "expires_at": expires_at, "created_at": iso_utc(), "refreshed_at": None, "revoked_at": None,
-        }
-        with self._session() as session:
-            session.add(
-                m.ControlSession(
-                    id=row["id"], user_id=user_id, token_hash=token_hash,
-                    expires_at=expires_at, created_at=row["created_at"],
-                )
-            )
-        return row
-
-    def get_control_session(self, token_hash: str) -> dict[str, Any] | None:
-        with self._session() as session:
-            row = session.scalars(
-                select(m.ControlSession).where(m.ControlSession.token_hash == token_hash)
-            ).first()
-            return self._session_row(row) if row else None
-
-    def refresh_control_session(self, *, old_token_hash: str, new_token_hash: str, expires_at: str) -> dict[str, Any]:
-        now = iso_utc()
-        with self._session() as session:
-            row = session.scalars(
-                select(m.ControlSession)
-                .where(m.ControlSession.token_hash == old_token_hash)
-                .with_for_update()
-            ).first()
-            if not row:
-                raise AuthenticationError("control session is invalid")
-            row.token_hash = new_token_hash
-            row.expires_at = expires_at
-            row.refreshed_at = now
-            return self._session_row(row)
-
-    def revoke_control_session(self, token_hash: str) -> bool:
-        with self._session() as session:
-            result = session.execute(
-                update(m.ControlSession)
-                .where(m.ControlSession.token_hash == token_hash, m.ControlSession.revoked_at.is_(None))
-                .values(revoked_at=iso_utc()),
-                execution_options=_NO_SYNC,
-            )
-            return result.rowcount > 0
-
-    def revoke_user_control_sessions(self, user_id: str) -> int:
-        with self._session() as session:
-            result = session.execute(
-                update(m.ControlSession)
-                .where(m.ControlSession.user_id == user_id, m.ControlSession.revoked_at.is_(None))
-                .values(revoked_at=iso_utc()),
-                execution_options=_NO_SYNC,
-            )
-            return int(result.rowcount)
 
     def get_platform_setting(self, key: str) -> Any | None:
         with self._session() as session:

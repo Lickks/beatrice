@@ -80,6 +80,16 @@ class NodeTokenSigner:
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
         ).decode("ascii")
 
+    @property
+    def verifier(self) -> "NodeTokenVerifier":
+        """同一把密钥的验签侧。
+
+        控制面自己签票又自己验票（换票、登出），没有理由再走一遍公钥文件——
+        直接拿手里这把私钥派生的公钥建一个 verifier，省掉一处「公钥文件配错了」
+        的可能。
+        """
+        return NodeTokenVerifier(self.private_key.public_key(), issuer=self.issuer)
+
     def issue_access_token(
         self,
         *,
@@ -87,15 +97,21 @@ class NodeTokenSigner:
         node_id: str,
         ttl_seconds: int,
         assignment_revision: int = 1,
+        session_epoch: int = 1,
         now: int | None = None,
     ) -> tuple[str, int]:
         if assignment_revision < 1:
             raise ValueError("assignment_revision must be positive")
+        if session_epoch < 1:
+            raise ValueError("session_epoch must be positive")
         return self._issue(
             audience=NODE_ACCESS_AUDIENCE,
             subject=user_id,
             node_id=node_id,
-            extra_claims={"assignment_revision": assignment_revision},
+            extra_claims={
+                "assignment_revision": assignment_revision,
+                "session_epoch": session_epoch,
+            },
             ttl_seconds=ttl_seconds,
             now=now,
         )
@@ -158,15 +174,53 @@ class NodeTokenVerifier:
         return cls(key, **kwargs)
 
     def verify_access_token(self, token: str, *, node_id: str, now: int | None = None) -> dict[str, Any]:
+        """节点侧验票：额外钉住 ``node_id``——票只对签发时绑的那台节点有效。"""
         claims = self._verify(token, audience=NODE_ACCESS_AUDIENCE, node_id=node_id, now=now)
-        if not isinstance(claims.get("assignment_revision"), int) or claims["assignment_revision"] < 1:
-            raise NodeTokenError("node access token has invalid assignment revision")
+        self._require_access_claims(claims)
+        return claims
+
+    def verify_user_token(
+        self,
+        token: str,
+        *,
+        now: int | None = None,
+        allow_expired_seconds: int = 0,
+    ) -> dict[str, Any]:
+        """控制面侧验票（换票 / 登出）：只认签名与声明，**不绑 node_id**。
+
+        跨节点迁移后客户端手里那枚票还绑在旧节点上，而它要换的是新节点的票；
+        换票这一步要是按 ``node_id`` 卡，每次迁移都会退化成「要求重新登录」。
+        所以这里只验签名、签发方、audience 与有效期，续期宽限交给调用方。
+        """
+        claims = self._verify(
+            token,
+            audience=NODE_ACCESS_AUDIENCE,
+            node_id=None,
+            now=now,
+            allow_expired_seconds=allow_expired_seconds,
+        )
+        self._require_access_claims(claims)
         return claims
 
     def verify_admin_token(self, token: str, *, node_id: str, now: int | None = None) -> dict[str, Any]:
         return self._verify(token, audience=NODE_ADMIN_AUDIENCE, node_id=node_id, now=now)
 
-    def _verify(self, token: str, *, audience: str, node_id: str, now: int | None) -> dict[str, Any]:
+    @staticmethod
+    def _require_access_claims(claims: dict[str, Any]) -> None:
+        if not isinstance(claims.get("assignment_revision"), int) or claims["assignment_revision"] < 1:
+            raise NodeTokenError("node access token has invalid assignment revision")
+        if not isinstance(claims.get("session_epoch"), int) or claims["session_epoch"] < 1:
+            raise NodeTokenError("node access token has invalid session epoch")
+
+    def _verify(
+        self,
+        token: str,
+        *,
+        audience: str,
+        node_id: str | None,
+        now: int | None,
+        allow_expired_seconds: int = 0,
+    ) -> dict[str, Any]:
         parts = token.split(".")
         if len(parts) != 3:
             raise NodeTokenError("malformed node token")
@@ -191,12 +245,12 @@ class NodeTokenVerifier:
         current = int(time.time() if now is None else now)
         if claims["iss"] != self.issuer or claims["aud"] != audience:
             raise NodeTokenError("node token issuer or audience mismatch")
-        if claims["node_id"] != node_id:
+        if node_id is not None and claims["node_id"] != node_id:
             raise NodeTokenError("node token is bound to another node")
         if not isinstance(claims["iat"], int) or not isinstance(claims["exp"], int):
             raise NodeTokenError("node token timestamps must be integers")
         if claims["iat"] > current + self.clock_skew_seconds:
             raise NodeTokenError("node token is not active yet")
-        if claims["exp"] <= current - self.clock_skew_seconds:
+        if claims["exp"] <= current - self.clock_skew_seconds - max(0, allow_expired_seconds):
             raise NodeTokenError("node token has expired")
         return claims

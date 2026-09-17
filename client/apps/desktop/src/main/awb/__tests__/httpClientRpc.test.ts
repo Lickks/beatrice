@@ -158,4 +158,45 @@ describe('AwbHttpClient.rpc (node direct)', () => {
     const client = new AwbHttpClient(started.baseUrl, 'token');
     await expect(client.rpc('whoami', {}, { timeoutMs: 1000 })).resolves.toEqual({ ok: true });
   });
+
+  it('renews on auth_assignment_stale (migration moved the user to another node)', async () => {
+    let calls = 0;
+    const started = await listen((_req, res) => {
+      calls += 1;
+      res.writeHead(calls === 1 ? 401 : 200, { 'Content-Type': 'application/json' });
+      res.end(
+        calls === 1
+          ? JSON.stringify({ error: 'user assignment changed', code: 'auth_assignment_stale' })
+          : JSON.stringify({ result: { ok: true } }),
+      );
+    });
+    server = started.server;
+    let refreshes = 0;
+    const client = new AwbHttpClient(started.baseUrl, async () => {
+      refreshes += 1;
+      return {};
+    });
+    await expect(client.rpc('session_list', {})).resolves.toEqual({ ok: true });
+    expect(refreshes).toBe(1);
+  });
+
+  it('does not retry when the session was revoked (logout / password / suspend)', async () => {
+    let calls = 0;
+    const started = await listen((_req, res) => {
+      calls += 1;
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'session was revoked', code: 'auth_session_revoked' }));
+    });
+    server = started.server;
+    let refreshes = 0;
+    const client = new AwbHttpClient(started.baseUrl, async () => {
+      refreshes += 1;
+      return {};
+    });
+    const error = await client.rpc('session_list', {}).then(() => null).catch((e: unknown) => e);
+    expect((error as AwbHttpError).code).toBe('auth_session_revoked');
+    // 撤销换票也救不回来：不该白跑一次续期。
+    expect(refreshes).toBe(0);
+    expect(calls).toBe(1);
+  });
 });

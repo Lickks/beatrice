@@ -169,6 +169,12 @@ class User(ControlBase):
         ),
         nullable=True,
     )
+    # 会话代数。登出 / 改密码 / 停用把它 +1，让该用户此前签发的节点票整体作废。
+    # 节点票是签名票、没有吊销名单，这是「登出立刻生效」唯一的落点。
+    session_epoch: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("1")
+    )
+    last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
@@ -250,27 +256,6 @@ class NodeCredential(ControlBase):
     credential_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     last_used_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    revoked_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
-
-
-class ControlSession(ControlBase):
-    __tablename__ = "control_sessions"
-    __table_args__ = (
-        UniqueConstraint("token_hash", name="uq_control_session_hash"),
-        Index("idx_control_sessions_user", "user_id"),
-        {**_TABLE_ARGS},
-    )
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    user_id: Mapped[str] = mapped_column(
-        String(64),
-        ForeignKey("users.id", name="fk_control_session_user"),
-        nullable=False,
-    )
-    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    expires_at: Mapped[str] = mapped_column(String(40), nullable=False)
-    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
-    refreshed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     revoked_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 

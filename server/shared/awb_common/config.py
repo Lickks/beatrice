@@ -39,9 +39,14 @@ class Settings:
     control_mysql_database: str = "awb_control"
     control_mysql_dsn: str | None = None
     control_signing_key_path: Path | None = None
-    control_session_ttl_sec: int = 30 * 24 * 60 * 60
-    node_access_token_ttl_sec: int = 15 * 60
+    # 客户端只持有一枚节点票，过期就用旧票换新票（不必重新登录）。默认 7 天：
+    # 够长到「平时完全不用换」，又短到一张泄露的票不会永久有效。撤销（登出 /
+    # 改密码 / 停用）走 users.session_epoch，不依赖这个时长。
+    node_access_token_ttl_sec: int = 7 * 24 * 60 * 60
     node_admin_token_ttl_sec: int = 5 * 60
+    #: 节点票过期后仍允许换票的宽限（秒）。只用来兜「票刚过期就撞上请求」这一下，
+    #: 不是第二个有效期：超过宽限必须重新登录。
+    node_access_refresh_grace_sec: int = 24 * 60 * 60
     # Execution Node identity and Control Plane trust root.
     node_id: str | None = None
     node_name: str | None = None
@@ -274,11 +279,6 @@ def load_settings(
     )
     if signing_key:
         s.control_signing_key_path = Path(str(signing_key))
-    s.control_session_ttl_sec = int(
-        os.environ.get("AWB_CONTROL_SESSION_TTL_SEC")
-        or cfg.get("control_session_ttl_sec")
-        or s.control_session_ttl_sec
-    )
     s.node_access_token_ttl_sec = int(
         os.environ.get("AWB_NODE_ACCESS_TOKEN_TTL_SEC")
         or cfg.get("node_access_token_ttl_sec")
@@ -289,12 +289,18 @@ def load_settings(
         or cfg.get("node_admin_token_ttl_sec")
         or s.node_admin_token_ttl_sec
     )
+    s.node_access_refresh_grace_sec = int(
+        os.environ.get("AWB_NODE_ACCESS_REFRESH_GRACE_SEC")
+        or cfg.get("node_access_refresh_grace_sec")
+        or s.node_access_refresh_grace_sec
+    )
     if min(
-        s.control_session_ttl_sec,
         s.node_access_token_ttl_sec,
         s.node_admin_token_ttl_sec,
     ) <= 0:
         raise ValueError("Control Plane token TTL values must be positive")
+    if s.node_access_refresh_grace_sec < 0:
+        raise ValueError("AWB_NODE_ACCESS_REFRESH_GRACE_SEC must not be negative")
 
     s.node_id = str(os.environ.get("AWB_NODE_ID") or cfg.get("node_id") or "").strip() or None
     s.node_name = str(os.environ.get("AWB_NODE_NAME") or cfg.get("node_name") or "").strip() or None

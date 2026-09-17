@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi import HTTPException
 
 from awb_common.auth import authenticate
 from awb_node.app import _engine_readiness, _execution_node_readiness
@@ -178,6 +179,7 @@ class ExecutionAuthTests(unittest.TestCase):
             node_id="node-1",
             node_token_verifier=verifier,
             projection_revision=lambda user_id: 1,
+            projection_epoch=lambda user_id: 1,
         )
         self.assertEqual(ctx.kind, "operator")
         self.assertEqual(ctx.operator.name, "user-1")
@@ -190,7 +192,65 @@ class ExecutionAuthTests(unittest.TestCase):
                 node_id="node-1",
                 node_token_verifier=verifier,
                 projection_revision=lambda user_id: 2,
+                projection_epoch=lambda user_id: 1,
             )
+
+    def test_session_epoch_revocation_is_distinct_from_assignment_stale(self) -> None:
+        """登出/改密码（epoch 变了）与迁移（revision 变了）必须是两个错误码。
+
+        客户端按码分流：迁移要自动换票续上，撤销只能要求重新登录。合成一个码，
+        已登出的客户端就会被一直挂在换票重试上。
+        """
+        signer = NodeTokenSigner(Ed25519PrivateKey.generate())
+        verifier = NodeTokenVerifier.from_pem(signer.public_key_pem, clock_skew_seconds=0)
+        access, _ = signer.issue_access_token(
+            user_id="user-1",
+            node_id="node-1",
+            assignment_revision=1,
+            session_epoch=3,
+            ttl_seconds=60,
+        )
+
+        def _code(**kwargs):
+            with self.assertRaises(HTTPException) as caught:
+                authenticate(
+                    FakeStore(),
+                    "",
+                    f"Bearer {access}",
+                    allow_admin=False,
+                    node_id="node-1",
+                    node_token_verifier=verifier,
+                    **kwargs,
+                )
+            return caught.exception.detail["code"]
+
+        # 两项都对得上 —— 放行。
+        ctx = authenticate(
+            FakeStore(),
+            "",
+            f"Bearer {access}",
+            allow_admin=False,
+            node_id="node-1",
+            node_token_verifier=verifier,
+            projection_revision=lambda user_id: 1,
+            projection_epoch=lambda user_id: 3,
+        )
+        self.assertEqual(ctx.kind, "operator")
+        # 撤销：epoch 被推进过。
+        self.assertEqual(
+            _code(projection_revision=lambda user_id: 1, projection_epoch=lambda user_id: 4),
+            "auth_session_revoked",
+        )
+        # 本节点没有此人的投影（None）也按撤销处理 —— fail-closed。
+        self.assertEqual(
+            _code(projection_revision=lambda user_id: 1, projection_epoch=lambda user_id: None),
+            "auth_session_revoked",
+        )
+        # 迁移：revision 变了，仍报「归属变了」而不是「被撤销」。
+        self.assertEqual(
+            _code(projection_revision=lambda user_id: 2, projection_epoch=lambda user_id: 3),
+            "auth_assignment_stale",
+        )
 
     def test_admin_audience_and_local_admin_are_not_user_tokens(self) -> None:
         signer = NodeTokenSigner(Ed25519PrivateKey.generate())

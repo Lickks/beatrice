@@ -72,8 +72,6 @@ describe('resolveLogUploadTarget（当前登录的 Server）', () => {
     user: 'marcus',
     operator: 'marcus',
     displayName: 'Marcus',
-    controlAccessToken: 'c',
-    controlExpiresAt: 0,
     nodeId: 'n1',
     nodeUrl: 'https://node.example.com',
     nodeAccessToken: 'n',

@@ -16,8 +16,6 @@ export interface AwbSessionCredentials {
   user: string;
   operator: string;
   displayName: string;
-  controlAccessToken: string;
-  controlExpiresAt: number;
   nodeId: string;
   nodeUrl: string;
   nodeAccessToken: string;
@@ -66,7 +64,7 @@ function requiredString(raw: Record<string, unknown>, key: keyof AwbSessionCrede
 
 function requiredExpiry(
   raw: Record<string, unknown>,
-  key: 'controlExpiresAt' | 'nodeExpiresAt',
+  key: 'nodeExpiresAt',
 ): number {
   const value = raw[key];
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
@@ -82,8 +80,6 @@ export function parseStoredAwbSessionCredentials(raw: unknown): AwbSessionCreden
     user: requiredString(src, 'user'),
     operator: requiredString(src, 'operator'),
     displayName: requiredString(src, 'displayName'),
-    controlAccessToken: requiredString(src, 'controlAccessToken'),
-    controlExpiresAt: requiredExpiry(src, 'controlExpiresAt'),
     nodeId: requiredString(src, 'nodeId'),
     nodeUrl: requiredString(src, 'nodeUrl').replace(/\/+$/, ''),
     nodeAccessToken: requiredString(src, 'nodeAccessToken'),
@@ -160,7 +156,6 @@ export function readAwbPublic(): AwbPublicSnapshot {
     displayName: p?.displayName ?? null,
     nodeId: p?.nodeId ?? null,
     controlPlaneUrl: resolveAwbControlPlaneUrl(p, state.lastControlPlaneUrl),
-    controlExpiresAt: p?.controlExpiresAt ?? null,
     nodeExpiresAt: p?.nodeExpiresAt ?? null,
     lastOkAt: state.lastOkAt,
     lastError: state.lastError,

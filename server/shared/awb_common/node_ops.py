@@ -23,39 +23,71 @@ class NodeOpsError(ValueError):
 
 
 class UserProjectionStore:
+    """本节点已知的账号投影：``{user_id: {"revision": int, "epoch": int}}``。
+
+    两项都参与节点票校验，缺一不可：``revision`` 管「归属换节点了没」，
+    ``epoch`` 管「这个人的票被整体撤销了没」（登出 / 改密码 / 停用）。
+    """
+
     def __init__(self, store: Store, path: Path) -> None:
         self.store = store
         self.path = path
         self._lock = Lock()
-        self._revisions = self._load()
+        self._entries = self._load()
 
-    def _load(self) -> dict[str, int]:
+    def _load(self) -> dict[str, dict[str, int]]:
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        return {str(key): int(revision) for key, revision in value.items() if int(revision) > 0}
+        if not isinstance(value, dict):
+            return {}
+        entries: dict[str, dict[str, int]] = {}
+        for key, raw in value.items():
+            if isinstance(raw, dict):
+                revision = int(raw.get("revision") or 0)
+                epoch = int(raw.get("epoch") or 0)
+            else:
+                # 旧格式只存了 revision。epoch 记 0，票的 epoch 恒 ≥1，对不上账 →
+                # 该账号的旧票一律拒绝，等下一次心跳把投影补齐。
+                revision, epoch = int(raw), 0
+            if revision > 0:
+                entries[str(key)] = {"revision": revision, "epoch": epoch}
+        return entries
+
+    def _flush_locked(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(json.dumps(self._entries, sort_keys=True), encoding="utf-8")
+        temp.replace(self.path)
 
     def revision(self, user_id: str) -> int | None:
         with self._lock:
-            return self._revisions.get(user_id)
+            entry = self._entries.get(user_id)
+            return entry["revision"] if entry else None
+
+    def epoch(self, user_id: str) -> int | None:
+        with self._lock:
+            entry = self._entries.get(user_id)
+            return entry["epoch"] if entry else None
+
+    def user_ids(self) -> set[str]:
+        with self._lock:
+            return set(self._entries)
 
     def reconcile(self, active_user_ids: set[str]) -> None:
         with self._lock:
-            removed = set(self._revisions) - active_user_ids
+            removed = set(self._entries) - active_user_ids
             for user_id in removed:
-                self._revisions.pop(user_id, None)
+                self._entries.pop(user_id, None)
                 operator = self.store.get_operator_by_name(user_id)
                 if operator is not None and operator.active:
                     self.store.set_operator_active(operator.id, False)
             if removed:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                temp = self.path.with_suffix(".tmp")
-                temp.write_text(json.dumps(self._revisions, sort_keys=True), encoding="utf-8")
-                temp.replace(self.path)
+                self._flush_locked()
 
     def remove(self, user_id: str) -> bool:
-        """立刻摘掉一个用户的投影（含 revision）。
+        """立刻摘掉一个用户的投影（revision 与 epoch 一起）。
 
         迁移把账号切走时用：控制面不等源节点下一次心跳，直接让它的旧节点票作废 ——
         ``projection_revision`` 返回 None，``authenticate`` 立刻以
@@ -63,24 +95,22 @@ class UserProjectionStore:
         接受旧票（实测可达 ~25s），重连的客户端会挂在空跑在源站上。
         """
         with self._lock:
-            if self._revisions.pop(user_id, None) is None:
+            if self._entries.pop(user_id, None) is None:
                 return False
             operator = self.store.get_operator_by_name(user_id)
             if operator is not None and operator.active:
                 self.store.set_operator_active(operator.id, False)
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temp = self.path.with_suffix(".tmp")
-            temp.write_text(json.dumps(self._revisions, sort_keys=True), encoding="utf-8")
-            temp.replace(self.path)
+            self._flush_locked()
             return True
 
     def upsert(self, payload: dict[str, Any]) -> Operator:
         user_id = str(payload.get("user_id") or payload.get("id") or "").strip()
         username = str(payload.get("username") or "").strip()
         revision = int(payload.get("assignment_revision") or 0)
-        if not user_id or not username or revision < 1:
+        session_epoch = int(payload.get("session_epoch") or 0)
+        if not user_id or not username or revision < 1 or session_epoch < 1:
             raise NodeOpsError(
-                "user_id, username, and positive assignment_revision are required",
+                "user_id, username, positive assignment_revision and session_epoch are required",
                 "bad_params",
             )
         if username in {".", ".."} or "/" in username or "\\" in username:
@@ -126,11 +156,8 @@ class UserProjectionStore:
         if model_group_id != operator.model_group_id:
             operator = self.store.set_operator_model_group(operator.id, model_group_id) or operator
         with self._lock:
-            self._revisions[user_id] = revision
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temp = self.path.with_suffix(".tmp")
-            temp.write_text(json.dumps(self._revisions, sort_keys=True), encoding="utf-8")
-            temp.replace(self.path)
+            self._entries[user_id] = {"revision": revision, "epoch": session_epoch}
+            self._flush_locked()
         return operator
 
 
@@ -285,7 +312,7 @@ class NodeOperations:
             raise NodeOpsError(str(error), "bad_params") from error
 
     def user_projection_reconcile(self, active_user_ids: set[str]) -> None:
-        removed = set(self.projections._revisions) - active_user_ids
+        removed = set(self.projections.user_ids()) - active_user_ids
         for user_id in removed:
             operator = self.store.get_operator_by_name(user_id)
             if operator is not None and operator.active:

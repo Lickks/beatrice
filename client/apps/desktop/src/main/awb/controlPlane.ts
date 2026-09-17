@@ -58,8 +58,6 @@ export function parseControlSession(raw: unknown): AwbSessionCredentials {
     user: stringField(user, 'id'),
     operator: stringField(user, 'username'),
     displayName: stringField(user, 'display_name'),
-    controlAccessToken: stringField(src, 'control_token'),
-    controlExpiresAt: expiryField(src, 'control_token_expires_at'),
     nodeId: stringField(node, 'id'),
     nodeUrl: stringField(node, 'url').replace(/\/+$/, ''),
     nodeAccessToken: stringField(src, 'node_token'),
@@ -109,7 +107,7 @@ export function refreshAwbSession(): Promise<AwbSessionCredentials> {
     const controlPlaneUrl = resolveAwbControlPlaneUrl(current);
     const refreshed = await controlRequest(
       '/auth/node-token',
-      current.controlAccessToken,
+      current.nodeAccessToken,
       {},
       controlPlaneUrl,
     );
@@ -124,7 +122,7 @@ export function refreshAwbSession(): Promise<AwbSessionCredentials> {
 export async function logoutAwbSession(): Promise<void> {
   const current = readAwbSessionCredentials();
   if (!current) return;
-  const client = new AwbHttpClient(resolveAwbControlPlaneUrl(current), current.controlAccessToken);
+  const client = new AwbHttpClient(resolveAwbControlPlaneUrl(current), current.nodeAccessToken);
   await client.requestJson('/auth/logout', {
     method: 'POST',
     authenticated: true,

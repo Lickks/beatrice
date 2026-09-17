@@ -220,7 +220,6 @@ export interface AwbPublicSnapshot {
   displayName: string | null;
   nodeId: string | null;
   controlPlaneUrl: string;
-  controlExpiresAt: number | null;
   nodeExpiresAt: number | null;
   lastOkAt: number | null;
   lastError: string | null;

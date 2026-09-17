@@ -407,7 +407,12 @@ def test_projection_remove_revokes_revision_and_deactivates(tmp_path: Path) -> N
     operator = _make_operator(store, "ivan")
     projections = UserProjectionStore(store, tmp_path / "user-projections.json")
     projections.upsert(
-        {"user_id": operator.name, "username": "ivan", "assignment_revision": 3}
+        {
+            "user_id": operator.name,
+            "username": "ivan",
+            "assignment_revision": 3,
+            "session_epoch": 1,
+        }
     )
     assert projections.revision(operator.name) == 3
 
@@ -415,6 +420,7 @@ def test_projection_remove_revokes_revision_and_deactivates(tmp_path: Path) -> N
     assert removed is True
     # revision 没了 -> 旧票的 assignment_revision 对不上，节点当场拒绝
     assert projections.revision(operator.name) is None
+    assert projections.epoch(operator.name) is None
     refreshed = store.get_operator_by_name(operator.name)
     assert refreshed is not None and refreshed.active is False
     # 幂等：再摘一次返回 False，不报错

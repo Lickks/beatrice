@@ -30,8 +30,6 @@ vi.mock('../store.js', () => {
     user: 'user-bob',
     operator: 'bob',
     displayName: 'Bob',
-    controlAccessToken: 'control-token',
-    controlExpiresAt: 4_102_444_800_000,
     nodeId: 'node-b',
     nodeUrl: 'https://node-b.example',
     nodeAccessToken: 'node-token',

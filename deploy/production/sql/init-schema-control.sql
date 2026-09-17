@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS users (
     active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1=可登录；与 lifecycle 同步',
     lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT 'active / suspended / archived',
     model_group_id VARCHAR(64) NULL COMMENT '挂哪个模型分组；NULL=没挂组=目录全放行',
+    session_epoch BIGINT NOT NULL DEFAULT 1 COMMENT '会话代数。登出/改密码/停用 +1，该用户此前签发的节点票全部作废',
+    last_login_at VARCHAR(40) NULL COMMENT '最近一次成功登录时间',
     created_at VARCHAR(40) NOT NULL COMMENT '创建时间',
     updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
     UNIQUE KEY uq_control_users_username (username),
@@ -124,19 +126,6 @@ CREATE TABLE IF NOT EXISTS node_credentials (
     CONSTRAINT fk_control_credential_node FOREIGN KEY (node_id) REFERENCES nodes(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点注册和心跳凭证，只存哈希';
 
-CREATE TABLE IF NOT EXISTS control_sessions (
-    id VARCHAR(64) PRIMARY KEY COMMENT '登录会话 ID',
-    user_id VARCHAR(64) NOT NULL COMMENT '所属用户 ID',
-    token_hash VARCHAR(64) NOT NULL COMMENT 'Control session token 的 SHA-256，库中无明文',
-    expires_at VARCHAR(40) NOT NULL COMMENT '过期时间',
-    created_at VARCHAR(40) NOT NULL COMMENT '登录时间',
-    refreshed_at VARCHAR(40) NULL COMMENT '最近一次刷新时间',
-    revoked_at VARCHAR(40) NULL COMMENT '登出或吊销时间；NULL 表示仍有效',
-    UNIQUE KEY uq_control_session_hash (token_hash),
-    KEY idx_control_sessions_user (user_id),
-    CONSTRAINT fk_control_session_user FOREIGN KEY (user_id) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户登录会话，只存 token 哈希';
-
 CREATE TABLE IF NOT EXISTS platform_settings (
     setting_key VARCHAR(128) PRIMARY KEY COMMENT '设置键，如 model.catalog.snapshot、client.releases',
     value_json MEDIUMTEXT NOT NULL COMMENT 'JSON 值',
@@ -145,5 +134,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 9, UTC_TIMESTAMP())
+VALUES ('control-plane', 10, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

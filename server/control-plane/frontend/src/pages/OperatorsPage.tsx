@@ -21,10 +21,7 @@ type OperatorRow = ControlPlaneOperator & {
   workspace_count?: number;
   sessions?: number;
   session_count?: number;
-  control_sessions?: number;
-  control_session_count?: number;
   last_login_at?: string | null;
-  last_session_at?: string | null;
 };
 
 function count(row: OperatorRow, ...keys: Array<keyof OperatorRow>): number {
@@ -147,7 +144,7 @@ export default function OperatorsPage() {
           <thead>
             <tr>
               <th>账号</th><th>状态</th><th>归属节点</th><th>模型分组</th><th>Unix 身份</th><th>工作区</th>
-              <th>会话</th><th>Control sessions</th><th>最近活动</th><th>创建时间</th>
+              <th>会话</th><th>最近登录</th><th>创建时间</th>
             </tr>
           </thead>
           <tbody>
@@ -171,13 +168,12 @@ export default function OperatorsPage() {
                   </td>
                   <td>{count(operator, "workspaces", "workspace_count")}</td>
                   <td>{sessionCountOf(operator) ?? "-"}</td>
-                  <td>{count(operator, "control_sessions", "control_session_count")}</td>
-                  <td className="muted">{operator.last_login_at || operator.last_session_at || "-"}</td>
+                  <td className="muted">{operator.last_login_at || "-"}</td>
                   <td className="muted">{operator.created_at || "-"}</td>
                 </tr>
               );
             })}
-            {!rows.length && <tr><td colSpan={10}><div className="empty">暂无账号。</div></td></tr>}
+            {!rows.length && <tr><td colSpan={9}><div className="empty">暂无账号。</div></td></tr>}
           </tbody>
         </table>
       </div>

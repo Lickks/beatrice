@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { parseControlResponse, parseControlSession } from '../controlPlane';
 
 const session = {
-  control_token: 'control-token',
-  control_token_expires_at: '2027-01-15T08:00:00Z',
   node: {
     id: 'node-1',
     url: 'https://node.example.test/',
@@ -24,8 +22,6 @@ describe('control plane session contract', () => {
       user: 'user-1',
       operator: 'alice',
       displayName: 'Alice',
-      controlAccessToken: 'control-token',
-      controlExpiresAt: Date.parse('2027-01-15T08:00:00Z'),
       nodeId: 'node-1',
       nodeUrl: 'https://node.example.test',
       nodeAccessToken: 'node-token',
