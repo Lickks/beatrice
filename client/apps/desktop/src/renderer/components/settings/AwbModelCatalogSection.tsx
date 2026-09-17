@@ -40,14 +40,9 @@ export function AwbModelCatalogSection() {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-          {t('settings.awb.catalog.title')}
-        </h2>
-        <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
-          {t('settings.awb.catalog.description')}
-        </p>
-      </div>
+      <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
+        {t('settings.awb.catalog.title')}
+      </h2>
 
       {/* 读不到目录时保留整块框架，用提示条如实说明失败原因并给重试入口 */}
       {catalog.error ? (

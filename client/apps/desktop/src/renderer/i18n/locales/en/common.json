@@ -386,8 +386,7 @@
       "title": "Beatrice Server",
       "testFailed": "Connection failed",
       "catalog": {
-        "title": "Model Catalog (Beatrice Server)",
-        "description": "These models are provided by the Beatrice Server and follow its model list. New sessions use the first one in the list.",
+        "title": "Model Catalog",
         "source": "Source",
         "loading": "Fetching model catalog…",
         "loadFailed": "Failed to fetch the model catalog. Make sure you are connected to the Beatrice Server.",
