@@ -1542,6 +1542,58 @@ class RpcRouter:
             raise RpcError(f"agent must be one of {AGENT_KINDS}", "bad_params")
         return agent
 
+    def _apply_codex_plugin_change(self, ctx: AuthContext) -> dict[str, Any] | None:
+        """把 codex 插件的改动推给活着的 daemon，不重启、不断别人的会话。
+
+        只有 codex 走这条；Claude 的插件启用状态写在 ``settings.json``、插件目录
+        每个会话重新解析，**不需要也不该碰 codex daemon**（返回 None，调用方原样
+        返回结果）。
+
+        codex 只认 config.toml，而那份文件被只读挂载进来当计量闸门，所以这里做三
+        件事：重生成 config.toml（原地写，改名会让挂载点指着旧 inode）、让 daemon
+        重读、把插件 hook 的信任写回 ``[hooks.state.*]``。
+
+        信任那步要跑两趟：hook 的 ``currentHash`` 在 codex 真的加载了这个插件之后
+        才存在，所以顺序是「先让 codex 看见插件 → 读出各 hook 的 hash → 带着信任
+        再写一遍」。少了第一趟，新装的插件 hook 永远拿不到 hash，等于没装 hook。
+
+        daemon 没在跑就直接跳过：没有读者，下一次 spawn 会按同一份落库状态重生成
+        config.toml，等价生效。
+        """
+        if self.codex is None or ctx.operator is None:
+            return None
+        op = ctx.operator
+        try:
+            if not self.codex.daemon_running(op):
+                return {"applied": False, "reason": "daemon_not_running"}
+        except Exception:  # noqa: BLE001 — 判活失败不该把装好的插件报成失败
+            log.exception("codex daemon liveness check failed for plugin change")
+            return {"applied": False, "reason": "daemon_check_failed"}
+
+        uid, gid = self._owner_ids(ctx)
+        gid_v = gid if gid is not None else 0
+
+        first = self.codex.apply_plugin_config(op, gid=gid_v)
+        if not first.get("applied"):
+            return first
+
+        trusted = 0
+        try:
+            home = Path(op.home_dir) if op.home_dir else Path(op.personal_root) / "home"
+            trust = self.codex.trust_plugin_hooks(op)
+            fsmod.write_codex_plugin_hook_trust(home, trust, owner_uid=uid, owner_gid=gid)
+            trusted = len(trust)
+        except Exception:  # noqa: BLE001 — 拿不到信任就别顺手把已有信任抹掉
+            log.exception("codex plugin hook trust refresh failed")
+            return {"applied": True, "trustedHooks": 0, "trustRefreshFailed": True}
+
+        second = self.codex.apply_plugin_config(op, gid=gid_v)
+        return {
+            "applied": bool(second.get("applied")),
+            "trustedHooks": trusted,
+            **({} if second.get("applied") else {"reason": second.get("reason")}),
+        }
+
     def skill_install_package(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Install a zip skill package into operator personal HOME."""
         require_operator(ctx)
@@ -1624,7 +1676,8 @@ class RpcRouter:
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
         self._quota_invalidate(ctx)
-        return result
+        applied = self._apply_codex_plugin_change(ctx) if agent == "codex" else None
+        return {**result, **({"live": applied} if applied is not None else {})}
 
     def plugin_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
@@ -1635,11 +1688,12 @@ class RpcRouter:
             raise RpcError("name required", "bad_params")
         try:
             if agent == "codex":
-                return fsmod.uninstall_codex_plugin(
+                result = fsmod.uninstall_codex_plugin(
                     name=name,
-                    personal_root=Path(ctx.operator.personal_root),
-                    home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                    **self._personal_home_kwargs(ctx),
                 )
+                applied = self._apply_codex_plugin_change(ctx)
+                return {**result, **({"live": applied} if applied is not None else {})}
             return fsmod.uninstall_claude_plugin(
                 name=name,
                 personal_root=Path(ctx.operator.personal_root),
@@ -2123,13 +2177,15 @@ class RpcRouter:
             raise RpcError("name required", "bad_params")
         setter = fsmod.set_codex_plugin_enabled if agent == "codex" else fsmod.set_claude_plugin_enabled
         try:
-            return setter(
+            result = setter(
                 name=name,
                 enabled=bool(params.get("enabled")),
                 **self._personal_home_kwargs(ctx),
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        applied = self._apply_codex_plugin_change(ctx) if agent == "codex" else None
+        return {**result, **({"live": applied} if applied is not None else {})}
 
     def skill_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)

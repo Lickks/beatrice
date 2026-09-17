@@ -164,7 +164,7 @@ CP `admin_*` RPC 分组：
 |---|---|
 | `skill_list`、`skill_read`、`skill_list_files` | 读取个人或项目技能 |
 | `skill_install`、`skill_install_package`、`skill_write`、`skill_uninstall` | 管理当前用户技能 |
-| `plugin_list`、`plugin_install_package`、`plugin_uninstall`、`plugin_set_enabled` | 管理当前用户 Claude 插件（`plugin_set_enabled` 传 `name`、`enabled`） |
+| `plugin_list`、`plugin_install_package`、`plugin_uninstall`、`plugin_set_enabled` | 管理当前用户插件。四个都传 `agent`（`claude-code` \| `codex`，不传按 `claude-code` 兼容旧客户端）；`plugin_set_enabled` 另传 `name`、`enabled`。codex 的增删启停顺带把改动推给活着的 daemon（写回 `config.toml` + 重载 + 补 hook 信任），结果在返回值的 `live` 里：`{applied: false, reason: "daemon_not_running"}` 表示没有 daemon 可推，下次 spawn 生效 |
 
 ### SSH 远程主机（beatrice_ssh）
 

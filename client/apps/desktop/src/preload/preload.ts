@@ -997,7 +997,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       name: string,
       enabled: boolean,
       agent: 'claude-code' | 'codex',
-    ): Promise<{ name: string; enabled: boolean }> =>
+    ): Promise<{ name: string; enabled: boolean; appliedLive: boolean }> =>
       ipcRenderer.invoke('awb:plugin-set-enabled', { name, enabled, agent }),
     login: (
       operator: string,

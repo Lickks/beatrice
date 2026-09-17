@@ -1158,7 +1158,7 @@ interface ElectronAPI {
       name: string,
       enabled: boolean,
       agent: 'claude-code' | 'codex',
-    ) => Promise<{ name: string; enabled: boolean }>;
+    ) => Promise<{ name: string; enabled: boolean; appliedLive: boolean }>;
     login: (
       operator: string,
       password: string,

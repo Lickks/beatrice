@@ -110,8 +110,12 @@ function useAwbPluginEngineSection(
       if (busy) return;
       setBusy(true);
       try {
-        await window.electronAPI.awb.setPluginEnabled(name, enabled, agent);
-        toast.success(enabled ? `已启用 ${name}` : `已停用 ${name}`);
+        const res = await window.electronAPI.awb.setPluginEnabled(name, enabled, agent);
+        // codex 会把开关推给活着的 daemon 当场生效（不重启、不断别人的会话）；没在
+        // 跑时留给下次 spawn。Claude 那边没有这个字段，按"已生效"说即可。
+        const live = agent === 'codex' ? res.appliedLive : true;
+        const verb = enabled ? '已启用' : '已停用';
+        toast.success(live ? `${verb} ${name}` : `${verb} ${name}，下次开始新对话时生效`);
         await reload();
       } catch (err) {
         toast.error(err instanceof Error ? err.message : '操作失败');

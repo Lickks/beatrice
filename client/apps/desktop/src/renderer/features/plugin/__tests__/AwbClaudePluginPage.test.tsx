@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AwbClaudePluginPage } from '../AwbClaudePluginPage';
+import { toast } from '@/lib/toast';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -70,5 +71,38 @@ describe('AwbClaudePluginPage', () => {
       expect(screen.getByText('codex-only-plugin')).toBeTruthy();
     });
     expect(screen.queryByText('claude-only-plugin')).toBeNull();
+  });
+
+  it('codex 的开关按服务端是否当场生效给不同提示，别把「下次生效」说成「已生效」', async () => {
+    // 开关在详情页里：卡片 → 详情 → 那个按钮（Switch 本身 aria-hidden + 不接事件，
+    // 点的是包着它的 button，靠 aria-label 选）。
+    listPlugins.mockImplementation(async () => ({
+      plugins: [{ name: 'pony', enabled: false }],
+      commands: [],
+    }));
+    const setPluginEnabled = (
+      (globalThis as unknown as { window: { electronAPI: { awb: Record<string, unknown> } } }).window
+        .electronAPI.awb as { setPluginEnabled: ReturnType<typeof vi.fn> }
+    ).setPluginEnabled;
+
+    render(<AwbClaudePluginPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
+    await waitFor(() => expect(screen.getByLabelText('查看 pony 详情')).toBeTruthy());
+    fireEvent.click(screen.getByLabelText('查看 pony 详情'));
+
+    // daemon 没在跑：开关照样落库，但不能说成已经生效。
+    setPluginEnabled.mockResolvedValue({ name: 'pony', enabled: true, appliedLive: false });
+    fireEvent.click(screen.getByLabelText('启用 pony'));
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith('已启用 pony，下次开始新对话时生效');
+    });
+
+    (toast.success as unknown as ReturnType<typeof vi.fn>).mockClear();
+    // daemon 活着：服务端已经推过去了，当场生效。
+    setPluginEnabled.mockResolvedValue({ name: 'pony', enabled: true, appliedLive: true });
+    fireEvent.click(screen.getByLabelText('启用 pony'));
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith('已启用 pony');
+    });
   });
 });

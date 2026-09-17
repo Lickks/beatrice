@@ -976,3 +976,229 @@ def test_request_resolves_operator_ref_for_socket_path(monkeypatch) -> None:
         assert ids == ["thread-1"]
         assert captured["method"] == "thread/loaded/list"
 
+
+# ---------------------------------------------------------------------------
+# 插件热生效:reload_config / trust_plugin_hooks / apply_plugin_config
+#
+# 背景(2026-09-17 lab 实测):codex 把「插件开没开」「hook 信不信任」都记在
+# $CODEX_HOME/config.toml 里,而那份文件是平台只读挂载进去的计量闸门。以前唯一
+# 的生效手段是重启 daemon —— 代价是这个 operator 正在跑的会话全部被拆掉。实测
+# 找到的替代路径:原地重写(别 rename,挂载点绑的是 inode)+ 让 daemon 重读。
+# ---------------------------------------------------------------------------
+
+
+def _capture_requests(monkeypatch, host: CodexHost) -> list[tuple[str, dict[str, Any]]]:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_request(_self, _operator, method, params=None, **_kw):  # noqa: ANN001
+        calls.append((method, dict(params or {})))
+        return {"data": []}
+
+    monkeypatch.setattr(codex_host.CodexHost, "request", fake_request)
+    return calls
+
+
+def _stub_gateway_mode(monkeypatch) -> None:
+    """apply_plugin_config 内部按当前引擎模式取 gateway/订阅,单测只钉住"写+重读"
+    这个顺序,模式固定成网关即可。
+
+    ``engine_auth`` 是在方法体里 import 的(不是模块级),所以要打在源模块上,
+    打在 ``codex_host`` 上会 AttributeError。
+    """
+    from awb_common.engine import engine_auth as engine_auth_mod
+
+    monkeypatch.setattr(codex_host, "ensure_codex_proxy_for_operator", lambda _op_id: None)
+    monkeypatch.setattr(engine_auth_mod, "get_mode", lambda _engine=None: "gateway")
+
+
+def test_reload_config_sends_empty_edits_and_reload_flag(monkeypatch) -> None:
+    """重载信封就是这套机制的全部:``edits`` 必须**空**,``reloadUserConfig`` 必须
+    为真。给了 edits,codex 会顺手把改动写回文件 —— 而那份文件正是只读挂载的,写
+    会 EROFS,于是插件开关永远生效不了。空 edits + reload 只重读不写,这才是它在
+    只读挂载下也能用的原因。"""
+    with tempfile.TemporaryDirectory() as td:
+        host = make_host(Path(td))
+        calls = _capture_requests(monkeypatch, host)
+        host.reload_config(make_operator())
+        assert len(calls) == 1
+        method, params = calls[0]
+        assert method == "config/batchWrite"
+        assert params == {"edits": [], "reloadUserConfig": True}
+
+
+def test_trust_plugin_hooks_returns_plugin_sourced_hooks_only(monkeypatch) -> None:
+    """只认 ``source == "plugin"`` 的 hook。
+
+    工作区里那些 hook 来自 operator 自己克隆的仓库,给它们写信任等于"cloned repo
+    的 hook 不用本人同意就执行"——那是另一个功能、另一套同意口径,不该被这里顺手
+    带上。``managed`` 来自策略层,更不能由用户配置伪造。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        host = make_host(Path(td))
+        monkeypatch.setattr(
+            codex_host.CodexHost,
+            "list_hooks",
+            lambda _self, _op, **_kw: [
+                {"key": "plug:1", "currentHash": "sha256:a", "source": "plugin", "trustStatus": "untrusted"},
+                {"key": "plug:2", "currentHash": "sha256:b", "source": "plugin", "trustStatus": "trusted"},
+                {"key": "proj:1", "currentHash": "sha256:c", "source": "project", "trustStatus": "untrusted"},
+                {"key": "mdm:1", "currentHash": "sha256:d", "source": "mdm", "trustStatus": "managed"},
+            ],
+        )
+        assert host.trust_plugin_hooks(make_operator()) == {"plug:1": "sha256:a", "plug:2": "sha256:b"}
+
+
+def test_trust_plugin_hooks_includes_already_trusted_ones(monkeypatch) -> None:
+    """已信任的也要一并返回:调用方拿这份结果整份覆盖落盘,而 config.toml 每次都是
+    按落盘内容整体重生——只回"待信任"的那批,下次写文件就会把已信任的记录抹掉,
+    表现为"用过一阵的插件 hook 突然又不跑了"。"""
+    with tempfile.TemporaryDirectory() as td:
+        host = make_host(Path(td))
+        monkeypatch.setattr(
+            codex_host.CodexHost,
+            "list_hooks",
+            lambda _self, _op, **_kw: [
+                {"key": "k:1", "currentHash": "sha256:a", "source": "plugin", "trustStatus": "trusted"},
+                {"key": "k:2", "currentHash": "sha256:b", "source": "plugin", "trustStatus": "untrusted"},
+            ],
+        )
+        assert host.trust_plugin_hooks(make_operator()) == {"k:1": "sha256:a", "k:2": "sha256:b"}
+
+
+def test_trust_plugin_hooks_can_narrow_to_one_plugin(monkeypatch) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        host = make_host(Path(td))
+        monkeypatch.setattr(
+            codex_host.CodexHost,
+            "list_hooks",
+            lambda _self, _op, **_kw: [
+                {"key": "a:1", "currentHash": "sha256:a", "source": "plugin", "pluginId": "pony@mkt"},
+                {"key": "b:1", "currentHash": "sha256:b", "source": "plugin", "pluginId": "other@mkt"},
+            ],
+        )
+        assert host.trust_plugin_hooks(make_operator(), plugin_id="pony@mkt") == {"a:1": "sha256:a"}
+
+
+def test_trust_plugin_hooks_drops_entries_without_usable_hash(monkeypatch) -> None:
+    """缺 key / 缺 hash / hash 不是字符串都直接跳过——写进 config.toml 的是
+    ``trusted_hash = "..."``,塞空值只会让那份文件更接近坏掉。"""
+    with tempfile.TemporaryDirectory() as td:
+        host = make_host(Path(td))
+        monkeypatch.setattr(
+            codex_host.CodexHost,
+            "list_hooks",
+            lambda _self, _op, **_kw: [
+                {"key": "ok:1", "currentHash": "sha256:a", "source": "plugin"},
+                {"key": "", "currentHash": "sha256:b", "source": "plugin"},
+                {"currentHash": "sha256:c", "source": "plugin"},
+                {"key": "nohash:1", "source": "plugin"},
+                {"key": "badtype:1", "currentHash": 42, "source": "plugin"},
+            ],
+        )
+        assert host.trust_plugin_hooks(make_operator()) == {"ok:1": "sha256:a"}
+
+
+def test_list_hooks_flattens_per_cwd_entries(monkeypatch) -> None:
+    """``hooks/list`` 返回的是「按 cwd 分组」的数组,每组里才有 ``hooks``。
+    信任记录是平铺的 key→hash,所以这里必须把各组摊平,否则一个 hook 都读不到,
+    信任永远写不进去、hook 永远不跑。"""
+    with tempfile.TemporaryDirectory() as td:
+        host = make_host(Path(td))
+        monkeypatch.setattr(
+            codex_host.CodexHost,
+            "request",
+            lambda _self, _op, _m, _p=None, **_kw: {
+                "data": [
+                    {
+                        "cwd": "/a",
+                        "hooks": [{"key": "k:1", "source": "plugin", "currentHash": "sha256:a"}],
+                        "errors": [],
+                        "warnings": [],
+                    },
+                    {
+                        "cwd": "/b",
+                        "hooks": [{"key": "k:2", "source": "plugin", "currentHash": "sha256:b"}],
+                        "errors": [],
+                        "warnings": [],
+                    },
+                ]
+            },
+        )
+        assert [h["key"] for h in host.list_hooks(make_operator())] == ["k:1", "k:2"]
+
+
+def test_apply_plugin_config_writes_then_reloads(monkeypatch) -> None:
+    """两步都要发生,顺序也要对:先写文件(让挂载点后面是真的新内容),再让 daemon
+    重读。只写不重读 = codex 没有文件监听,改了也没人看;只重读不写 = 读到旧内容。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(personal_root=str(root / "operators" / "alice"))
+        order: list[str] = []
+
+        monkeypatch.setattr(
+            codex_host.codex_auth, "write_config_toml",
+            lambda *_a, **_kw: order.append("write") or root / "cfg",
+        )
+        _stub_gateway_mode(monkeypatch)
+        monkeypatch.setattr(
+            codex_host.CodexHost, "reload_config",
+            lambda _self, _op, **_kw: order.append("reload"),
+        )
+        assert host.apply_plugin_config(op, gid=30001)["applied"] is True
+        assert order == ["write", "reload"]
+
+
+def test_apply_plugin_config_reports_write_failure_without_raising(monkeypatch) -> None:
+    """写文件失败**不能**把 RPC 报成失败:插件状态已经落库了,这件事对用户的含义是
+    「下次生效」而不是「没装上」,报错会正好说反。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(personal_root=str(root / "operators" / "alice"))
+
+        def boom(*_a, **_kw):  # noqa: ANN002
+            raise OSError("EROFS")
+
+        monkeypatch.setattr(codex_host.codex_auth, "write_config_toml", boom)
+        _stub_gateway_mode(monkeypatch)
+        assert host.apply_plugin_config(op, gid=30001) == {
+            "applied": False,
+            "reason": "config_write_failed",
+        }
+
+
+def test_apply_plugin_config_reports_reload_failure_without_raising(monkeypatch) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(personal_root=str(root / "operators" / "alice"))
+
+        monkeypatch.setattr(codex_host.codex_auth, "write_config_toml", lambda *_a, **_kw: root / "cfg")
+        _stub_gateway_mode(monkeypatch)
+
+        def boom(*_a, **_kw):  # noqa: ANN002
+            raise CodexError("daemon gone", "codex_not_running")
+
+        monkeypatch.setattr(codex_host.CodexHost, "reload_config", boom)
+        assert host.apply_plugin_config(op, gid=30001) == {"applied": False, "reason": "reload_failed"}
+
+
+def test_daemon_running_is_operator_scoped_and_uses_the_socket() -> None:
+    """RPC 层靠它决定「推给活着的 daemon」还是「留给下次 spawn」,所以它必须看
+    socket 而不是进程表 —— Server 重启后进程表是空的,而别人的 daemon 还活着。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        sock = host.socket_path(op.id, op)
+        sock.parent.mkdir(parents=True)
+        sock.write_text("", encoding="utf-8")
+        host._daemon_socket_alive = lambda path: path == sock  # type: ignore[method-assign]
+        assert host._procs == {}
+        assert host.daemon_running(op) is True
+
+

@@ -96,8 +96,12 @@ class CodexAuthPlatformSecretTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
-        self._chown_patch = patch("os.chown", lambda *a, **k: None)
+        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
         self._chown_patch.start()
+        # 0o440 在 Windows 上没有对应语义(只会把文件打成只读属性),而生产里写这个
+        # 文件的进程是 root、本来就不受 mode 位约束。测试同样中性化掉,才验得到写路径本身。
+        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
+        self._chmod_patch.start()
         self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
         self._state_dir_patch.start()
         codex_auth._oauth_cache = None  # type: ignore[attr-defined]
@@ -111,6 +115,7 @@ class CodexAuthPlatformSecretTests(unittest.TestCase):
         codex_auth._refresh_fail_until = 0.0  # type: ignore[attr-defined]
         self._state_dir_patch.stop()
         self._chown_patch.stop()
+        self._chmod_patch.stop()
         self._tmpdir.cleanup()
 
     def test_load_returns_none_when_unconfigured(self) -> None:
@@ -144,8 +149,12 @@ class CodexAuthRefreshLogicTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
-        self._chown_patch = patch("os.chown", lambda *a, **k: None)
+        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
         self._chown_patch.start()
+        # 0o440 在 Windows 上没有对应语义(只会把文件打成只读属性),而生产里写这个
+        # 文件的进程是 root、本来就不受 mode 位约束。测试同样中性化掉,才验得到写路径本身。
+        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
+        self._chmod_patch.start()
         self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
         self._state_dir_patch.start()
         codex_auth._oauth_cache = None  # type: ignore[attr-defined]
@@ -159,6 +168,7 @@ class CodexAuthRefreshLogicTests(unittest.TestCase):
         codex_auth._refresh_fail_until = 0.0  # type: ignore[attr-defined]
         self._state_dir_patch.stop()
         self._chown_patch.stop()
+        self._chmod_patch.stop()
         self._tmpdir.cleanup()
 
     def test_force_refresh_with_no_stored_credential_returns_none(self) -> None:
@@ -237,8 +247,12 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self._root = Path(self._tmpdir.name) / "operator-root"
-        self._chown_patch = patch("os.chown", lambda *a, **k: None)
+        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
         self._chown_patch.start()
+        # 0o440 在 Windows 上没有对应语义(只会把文件打成只读属性),而生产里写这个
+        # 文件的进程是 root、本来就不受 mode 位约束。测试同样中性化掉,才验得到写路径本身。
+        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
+        self._chmod_patch.start()
         self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
         self._state_dir_patch.start()
         self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
@@ -254,6 +268,7 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         self._mode_patch.stop()
         self._state_dir_patch.stop()
         self._chown_patch.stop()
+        self._chmod_patch.stop()
         codex_auth._oauth_cache = None  # type: ignore[attr-defined]
         self._tmpdir.cleanup()
 
@@ -378,6 +393,184 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
         self.assertNotIn("evil", content)
         self.assertNotIn("no-at-sign", content)
+
+    def test_config_write_reuses_the_inode_across_syncs(self) -> None:
+        """**这条是 ro-bind 能否看到新内容的前提,不是风格偏好。**
+
+        config.toml 是 bwrap ro-bind 挂进 $CODEX_HOME 的,而 bind mount 绑的是
+        inode 不是路径:用 ``tmp + rename`` 换一份新 inode 上去,路径层面确实更新
+        了,沙箱里读到的还是旧内容——插件开关"存上了"却永远不生效,且没有任何报错。
+        2026-09-17 lab 实测确认。所以每次同步必须落回同一个 inode。
+        """
+        self._sync(gateway_base_url="http://127.0.0.1:1")
+        path = codex_auth.config_toml_source_path("op_1")
+        first_ino = os.stat(path).st_ino
+        self._sync(gateway_base_url="http://127.0.0.1:2")
+        self.assertEqual(
+            os.stat(path).st_ino,
+            first_ino,
+            "config.toml must be overwritten in place — a new inode is invisible through the ro-bind",
+        )
+        self.assertIn("http://127.0.0.1:2/v1", path.read_text(encoding="utf-8"))
+
+    def test_atomic_write_would_change_the_inode(self) -> None:
+        """上一条的反面对照:坐实「tmp + rename 会换 inode」这个机制本身,
+        别让以后有人以为原地写只是洁癖、把这条改回 ``_atomic_write``。"""
+        target = Path(self._tmpdir.name) / "ino-probe.txt"
+        codex_auth._atomic_write(target, "one", uid=0, gid=0, mode=0o600)
+        first_ino = os.stat(target).st_ino
+        codex_auth._atomic_write(target, "two", uid=0, gid=0, mode=0o600)
+        self.assertNotEqual(
+            os.stat(target).st_ino,
+            first_ino,
+            "_atomic_write is expected to replace the inode; if that ever stops being true this note can be revisited",
+        )
+
+    def test_in_place_write_leaves_no_temp_files(self) -> None:
+        """原地写没有 rename 的原子性,靠的是「先整份写、再 ftruncate」。平台状态
+        目录是 root-owned,谁也不会去清残渣,所以这条路径一个 tmp 都不该留。"""
+        self._sync(gateway_base_url="http://127.0.0.1:1")
+        state_dir = codex_auth.config_toml_source_path("op_1").parent
+        leftovers = [p.name for p in state_dir.iterdir() if p.name.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+        self.assertTrue(codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8").strip())
+
+
+class HookTrustConfigTests(unittest.TestCase):
+    """``[hooks.state.*]`` — 只读闸门的第二个受害者。
+
+    codex 只执行它信得过的 hook,而信任记录写在 config.toml 里(就是被只读挂载
+    的那份),所以插件自带的 hook 装了也永远不跑。hash 一律由 codex 自己算、平台
+    从 ``hooks/list`` 原样取(见 ``CodexHost.trust_plugin_hooks``),这里只管把它
+    拼进生成的文件。
+    """
+
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._root = Path(self._tmpdir.name) / "operator-root"
+        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
+        self._chown_patch.start()
+        # 0o440 在 Windows 上没有对应语义(只会把文件打成只读属性),而生产里写这个
+        # 文件的进程是 root、本来就不受 mode 位约束。测试同样中性化掉,才验得到写路径本身。
+        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
+        self._chmod_patch.start()
+        self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
+        self._state_dir_patch.start()
+        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
+        self._mode_patch.start()
+
+    def tearDown(self) -> None:
+        self._mode_patch.stop()
+        self._state_dir_patch.stop()
+        self._chown_patch.stop()
+        self._chmod_patch.stop()
+        self._tmpdir.cleanup()
+
+    def _write_trust(self, payload: object) -> None:
+        path = self._root / "home" / ".codex" / "plugins" / "hook-trust.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8"
+        )
+
+    def _sync(self) -> str:
+        codex_auth.sync_credentials_for_operator(
+            "op_1", root=self._root, gid=30001, gateway_base_url="http://127.0.0.1:1"
+        )
+        return codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
+
+    def test_hook_trust_merges_into_generated_config_toml(self) -> None:
+        key = "ponytail@ponytail:hooks/claude-codex-hooks.json:session_start:0:0"
+        self._write_trust({key: "sha256:abc123"})
+        content = self._sync()
+        self.assertIn(f'[hooks.state."{key}"]', content)
+        self.assertIn('trusted_hash = "sha256:abc123"', content)
+        # provider 锁内容必须原样保留——信任段落只能追加。
+        self.assertIn('base_url = "http://127.0.0.1:1/v1"', content)
+
+    def test_missing_hook_trust_file_does_not_break_sync(self) -> None:
+        content = self._sync()
+        self.assertNotIn("[hooks.state", content)
+        self.assertIn("model_provider", content)
+
+    def test_corrupt_hook_trust_file_does_not_break_sync(self) -> None:
+        """记账坏了只该丢信任,不该让计量闸门写不出来 —— 起不来 daemon 事小,
+        生成一份绕开 provider 锁的配置事大。"""
+        self._write_trust("{not json")
+        content = self._sync()
+        self.assertNotIn("[hooks.state", content)
+        self.assertIn("model_provider", content)
+
+    def test_unsafe_hook_key_and_hash_are_dropped(self) -> None:
+        """拼的是计量闸门本身,宁可丢一条信任也不让引号/换行把 TOML 结构拆了。"""
+        self._write_trust(
+            {
+                'evil"]\nmodel_provider = "openai': "sha256:dead",
+                "ok:key": 'sha256:x"\ninjected = true',
+                "good:key": "sha256:fine",
+            }
+        )
+        content = self._sync()
+        self.assertIn('[hooks.state."good:key"]', content)
+        self.assertIn('trusted_hash = "sha256:fine"', content)
+        self.assertNotIn("injected", content)
+        self.assertNotIn("sha256:dead", content)
+        self.assertNotIn("sha256:x", content)
+
+    def test_hook_trust_change_is_reported_as_changed(self) -> None:
+        """信任变了就是内容变了:sync 的 changed 判据要认它,否则调用方会以为
+        凭证没动而不去推 reload。"""
+        self.assertTrue(
+            codex_auth.sync_credentials_for_operator(
+                "op_1", root=self._root, gid=30001, gateway_base_url="http://127.0.0.1:1"
+            )
+        )
+        self.assertFalse(
+            codex_auth.sync_credentials_for_operator(
+                "op_1", root=self._root, gid=30001, gateway_base_url="http://127.0.0.1:1"
+            )
+        )
+        self._write_trust({"k:1": "sha256:v1"})
+        self.assertTrue(
+            codex_auth.sync_credentials_for_operator(
+                "op_1", root=self._root, gid=30001, gateway_base_url="http://127.0.0.1:1"
+            )
+        )
+
+    def test_subscription_mode_also_carries_hook_trust(self) -> None:
+        """订阅模式同样只读挂载,同样挡 hook 信任 —— 别只在网关模式拼。"""
+        self._mode_patch.stop()
+        self._mode_patch = patch.object(
+            engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION
+        )
+        self._mode_patch.start()
+        codex_auth.save_oauth({"accessToken": "at", "accountId": "acct", "idToken": "idt"})
+        self._write_trust({"k:1": "sha256:v1"})
+        codex_auth.sync_credentials_for_operator(
+            "op_1", root=self._root, gid=30001, gateway_base_url=None
+        )
+        content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
+        self.assertIn('[hooks.state."k:1"]', content)
+
+
+class ReadConfigTomlTextTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
+        self._state_dir_patch.start()
+        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
+        self._chown_patch.start()
+        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
+        self._chmod_patch.start()
+
+    def tearDown(self) -> None:
+        self._chmod_patch.stop()
+        self._chown_patch.stop()
+        self._state_dir_patch.stop()
+        self._tmpdir.cleanup()
+
+    def test_returns_none_before_first_write(self) -> None:
+        self.assertIsNone(codex_auth.read_config_toml_text("op_never_synced"))
 
 
 class WriteDerivedAuthJsonValidationTests(unittest.TestCase):

@@ -2346,6 +2346,12 @@ def set_claude_plugin_enabled(
 #     只维护一份 operator 可写的"这个人装了哪些 codex 插件、开关状态"记账
 #     （state.json）；``codex_auth.write_config_toml`` 生成 config.toml 时会
 #     读这份记账，把 ``[plugins.*]`` 一并拼进去（那份闸门锁的逻辑本身不动）。
+#
+# hook 信任同理落在 config.toml 的 ``[hooks.state.*]``，而 codex 只跑它信得过的
+# hook —— 于是同一道只读闸门也让插件自带的 hook 永远不执行。这里同样只维护记账
+# （hook-trust.json）：hash 由 codex 自己算，平台从 daemon 的 ``hooks/list`` 拿
+# ``currentHash`` 原样存下来，绝不在这层重算。插件被卸掉时其信任记录一并清掉，
+# 不留孤儿条目。
 _CODEX_PLUGIN_LOCAL_MARKETPLACE = "beatrice-local"
 _CODEX_PLUGIN_LOCAL_VERSION = "local"
 
@@ -2361,6 +2367,43 @@ def codex_plugin_state_path(home: Path) -> Path:
     ``awb_common`` 不依赖 ``awb_node``），改路径要两处一起改。
     """
     return home / ".codex" / "plugins" / "state.json"
+
+
+def codex_plugin_hook_trust_path(home: Path) -> Path:
+    """Operator 可写的 codex 插件 hook 信任记账（``{hook key: currentHash}``）。
+
+    与 ``codex_plugin_state_path`` 同一套约定、同一层职责：``codex_auth`` 生成
+    config.toml 时读它拼 ``[hooks.state.*]``；这里只负责存取，hash 值一律来自
+    daemon 的 ``hooks/list``（见 ``CodexHost.trust_plugin_hooks``），不在这层算。
+    """
+    return home / ".codex" / "plugins" / "hook-trust.json"
+
+
+def read_codex_plugin_hook_trust(home: Path) -> dict[str, str]:
+    """只读地取 {hook key: currentHash}；解析失败当空——记账坏了不该让插件
+    列表或 hook 列表都读不出来。"""
+    try:
+        raw = json.loads(codex_plugin_hook_trust_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items() if isinstance(v, str)}
+
+
+def write_codex_plugin_hook_trust(
+    home: Path,
+    trust: dict[str, str],
+    *,
+    owner_uid: int | None,
+    owner_gid: int | None,
+) -> None:
+    path = codex_plugin_hook_trust_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{int(time.time() * 1000)}")
+    tmp.write_text(json.dumps(trust, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    chown_path_to_operator(path, uid=owner_uid, gid=owner_gid, mode=0o644)
 
 
 def _find_codex_plugin_manifest(root: Path) -> Path | None:
@@ -2601,6 +2644,13 @@ def uninstall_codex_plugin(
     _remove_codex_plugin_state_entry(
         home, f"{plugin_name}@{market}", owner_uid=owner_uid, owner_gid=owner_gid
     )
+    # hook 信任记录以 ``<plugin_id>:<...>`` 开头(codex 的 key 形状),插件没了就
+    # 一并清掉——否则 config.toml 里会一直留着一堆指向不存在 hook 的 [hooks.state.*]。
+    trust = read_codex_plugin_hook_trust(home)
+    prefix = f"{plugin_name}@{market}:"
+    kept = {k: v for k, v in trust.items() if not k.startswith(prefix)}
+    if kept != trust:
+        write_codex_plugin_hook_trust(home, kept, owner_uid=owner_uid, owner_gid=owner_gid)
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
 

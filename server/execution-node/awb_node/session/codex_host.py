@@ -778,6 +778,161 @@ class CodexHost:
                 raise CodexError(f"codex {method} error: {message}", "codex_rpc_error")
             return frame.get("result")
 
+    # ------------------------------------------------------------------ #
+    # Live config reload (plugins / hook trust)
+    # ------------------------------------------------------------------ #
+
+    def daemon_running(self, operator: Operator) -> bool:
+        """Whether this operator has a codex daemon live right now.
+
+        Public because a caller that only needs to decide "is there anything to
+        apply this to, or does it wait for the next spawn" should not have to
+        reach into ``_daemon_running``. Socket-connect based, so it is correct
+        after a Server restart too (see ``_daemon_socket_alive``).
+        """
+        return self._daemon_running(operator.id, operator)
+
+    def apply_plugin_config(self, operator: Operator, *, gid: int) -> dict[str, Any]:
+        """Regenerate this operator's config.toml and make a live daemon reread it.
+
+        Called after the caller has persisted the plugin state (and, when it
+        could read them, the hook trust hashes). Two steps, and both are load
+        bearing:
+
+        1. ``write_config_toml`` rewrites the file **in place** — the daemon
+           reads it through a bwrap ro-bind, which holds the inode, so a
+           ``tmp + rename`` write would leave the sandbox reading the old
+           content forever.
+        2. ``reload_config`` makes codex actually reread it. Codex has no file
+           watcher, so without this the file changes and nothing happens until
+           the daemon is restarted — which is the thing this whole path exists
+           to avoid.
+
+        Must only be called with a live daemon: in gateway mode the outbound
+        proxy is created alongside the daemon, so outside one there is no
+        gateway URL to lock the provider to and ``write_config_toml`` would
+        refuse. Skipping is correct rather than lazy — with no daemon running
+        there is nothing reading the file, and the next spawn regenerates it
+        from the same persisted state.
+
+        Returns ``{"applied": bool, "reason": str?}``; never raises. A failure
+        here means "takes effect at the next spawn", so raising would report the
+        opposite of the truth to an operator whose plugin really was installed.
+        """
+        from awb_common.engine import ENGINE_CODEX, engine_auth
+
+        op_id = operator.id
+        try:
+            proxy = ensure_codex_proxy_for_operator(op_id)
+            codex_auth.write_config_toml(
+                op_id,
+                root=Path(operator.personal_root),
+                gid=gid,
+                mode=engine_auth.get_mode(ENGINE_CODEX),
+                gateway_base_url=proxy.listen_url if proxy is not None else None,
+            )
+        except Exception as e:  # noqa: BLE001 — 下一次 spawn 会按落库状态重生成
+            log.warning("codex plugin config regeneration failed: %s", e, extra={"operator": op_id})
+            return {"applied": False, "reason": "config_write_failed"}
+
+        try:
+            self.reload_config(operator)
+        except Exception as e:  # noqa: BLE001 — 同上
+            log.warning("codex plugin config reload failed: %s", e, extra={"operator": op_id})
+            return {"applied": False, "reason": "reload_failed"}
+
+        log.info("codex plugin config applied live operator=%s", op_id)
+        return {"applied": True}
+
+    def list_hooks(self, operator: Operator | str, *, timeout: float = 5.0) -> list[dict[str, Any]]:
+        """Every hook codex currently knows about, with its trust state.
+
+        Each entry carries ``key`` (the identity used in ``[hooks.state.*]``),
+        ``currentHash`` (what codex compares against ``trusted_hash``) and
+        ``trustStatus``. ``cwds`` is left empty so the daemon falls back to its
+        own working directory — this is only ever used to learn the set of
+        plugin hooks and their hashes, not to enumerate per-project hooks.
+        """
+        try:
+            result = self.request(operator, "hooks/list", {}, timeout=timeout)
+        except CodexError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise CodexError(f"codex hooks/list failed: {e}", "codex_request_failed") from e
+        if not isinstance(result, dict):
+            return []
+        entries = result.get("data")
+        if not isinstance(entries, list):
+            return []
+        hooks: list[dict[str, Any]] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            for hook in entry.get("hooks") or []:
+                if isinstance(hook, dict):
+                    hooks.append(hook)
+        return hooks
+
+    def reload_config(self, operator: Operator | str, *, timeout: float = 5.0) -> None:
+        """Make a running daemon re-read ``$CODEX_HOME/config.toml`` — no restart.
+
+        codex has no config file watcher; the only reread entry point is
+        ``config/batchWrite`` with ``reloadUserConfig: true``. An **empty
+        ``edits`` list** is the part that makes this usable under the platform's
+        read-only mount: it reloads the user config into every loaded thread
+        without writing the file, so it succeeds on a file the daemon cannot
+        write (measured 2026-09-17 on 0.145.0 with the ro-bind actually in
+        place). With edits, codex would try to persist them and fail EROFS.
+
+        A running turn survives it (measured: same daemon pid, turn still
+        ``completed``, no error), which is the whole point — the previous way to
+        make a plugin toggle take effect was to stop the daemon, and that tears
+        down every one of this operator's live sessions.
+        """
+        self.request(
+            operator,
+            "config/batchWrite",
+            {"edits": [], "reloadUserConfig": True},
+            timeout=timeout,
+        )
+
+    def trust_plugin_hooks(
+        self, operator: Operator | str, *, plugin_id: str | None = None
+    ) -> dict[str, str]:
+        """``{hook key: currentHash}`` for the plugin hooks we are responsible for.
+
+        Reads ``currentHash`` straight out of the daemon rather than computing
+        it: the digest is codex's own function over the hook definition and its
+        source path, and reimplementing it would mean this repo silently going
+        stale the next time codex changes what it hashes.
+
+        **Only ``source == "plugin"`` hooks.** A workspace's own hooks arrive
+        from whatever repo the operator cloned, and baking trust for them would
+        let a cloned repo get its hooks executed without the operator ever
+        approving anything — that is a different feature with a different
+        consent story than "the plugin I installed from the plugin page should
+        work". Everything else keeps codex's own default (untrusted), which is
+        also why ``managed`` entries are excluded: that trust comes from policy
+        and must not be forged into the user config.
+
+        Returns already-trusted hooks too, not just the pending ones. The caller
+        persists this map and config.toml is regenerated wholesale from it, so a
+        set that omitted the trusted ones would drop their records and un-trust
+        them on the very next write; returning the complete set also means a
+        plugin that disappeared takes its entries with it.
+        """
+        out: dict[str, str] = {}
+        for hook in self.list_hooks(operator):
+            if hook.get("source") != "plugin":
+                continue
+            if plugin_id is not None and hook.get("pluginId") != plugin_id:
+                continue
+            key = hook.get("key")
+            digest = hook.get("currentHash")
+            if isinstance(key, str) and key.strip() and isinstance(digest, str) and digest.strip():
+                out[key] = digest
+        return out
+
     def loaded_thread_ids(self, operator: Operator | str, *, timeout: float = 3.0) -> list[str]:
         """List thread ids currently loaded in the operator's app-server memory.
 

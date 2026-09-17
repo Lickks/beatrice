@@ -1386,9 +1386,13 @@ export async function awbSetPluginEnabled(
   name: string,
   enabled: boolean,
   agent: AwbRpcAgent,
-): Promise<{ name: string; enabled: boolean }> {
+): Promise<{ name: string; enabled: boolean; appliedLive: boolean }> {
   const client = getAwbClientOrThrow();
-  const res = await client.rpc<{ name?: string; enabled?: boolean }>('plugin_set_enabled', {
+  const res = await client.rpc<{
+    name?: string;
+    enabled?: boolean;
+    live?: { applied?: boolean };
+  }>('plugin_set_enabled', {
     name,
     enabled: Boolean(enabled),
     agent,
@@ -1396,6 +1400,9 @@ export async function awbSetPluginEnabled(
   return {
     name: String(res.name ?? name).trim(),
     enabled: Boolean(res.enabled),
+    // codex 的 daemon 没在跑时服务端不上报 live，开关照样落库、下次 spawn 生效，
+    // 所以这里只有明确 applied 才算"当场生效"。
+    appliedLive: res.live?.applied === true,
   };
 }
 

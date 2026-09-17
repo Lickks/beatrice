@@ -43,7 +43,7 @@
 | 要改什么 | 先读 |
 |---|---|
 | 藏 / 露出任何原版 Cindy 功能入口 | [`docs/guides/AWB-隐藏清单.md`](docs/guides/AWB-隐藏清单.md)，**改完必须同步该清单** |
-| 隔离、供给、env 注入、resume、审批、凭证 | [`docs/guides/隔离不变量.md`](docs/guides/隔离不变量.md)，16 条不变量破坏任一条按 P0 处理 |
+| 隔离、供给、env 注入、resume、审批、凭证 | [`docs/guides/隔离不变量.md`](docs/guides/隔离不变量.md)，17 条不变量破坏任一条按 P0 处理 |
 | 客户端 / 服务端发版 | [`docs/release/发版说明.md`](docs/release/发版说明.md)，打包前先写 [`CHANGELOG.md`](CHANGELOG.md) 并 commit |
 | 接入上游 Cindy 改动 | [`docs/guides/Cindy上游接入手册.md`](docs/guides/Cindy上游接入手册.md)，门禁在 `scripts/upstream_gate.py`，成规模的接入交给 `sync-intake` 子 agent |
 | 本地 lab 起停 / Server / 服务端测试 | [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)（本机只跑桌面客户端） |

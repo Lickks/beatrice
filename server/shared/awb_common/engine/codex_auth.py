@@ -36,6 +36,14 @@ file inside $CODEX_HOME" plan:
    不变量 #12): there is no "shared with a host CLI" dual-writer scenario to
    arbitrate, which is why this module skips engine_auth.py's cross-process
    mkdir lockfile — only an in-process lock guards concurrent refreshes here.
+3. It never replaces ``config.toml`` by ``tmp + rename`` (see
+   ``_write_config_toml_in_place``). A bind mount holds the *inode* it was
+   created against, not the path, so renaming a fresh inode over that path
+   leaves every running sandbox reading the old content forever. The same
+   applies to any future file added to ``extra_ro_bind_pairs_for_operator``.
+   auth.json/oauth keep ``_atomic_write``: they are only ever written on paths
+   that already restart the daemon (spawn, credential rotation), never on a
+   hot path.
 
 Refresh endpoint / client id below are the codex-rs CLI's own OAuth values
 (public in the openai/codex source) — UNVERIFIED against a real account this
@@ -197,6 +205,52 @@ def _read_text_if_exists(path: Path) -> str | None:
         return None
 
 
+def read_config_toml_text(operator_id: str) -> str | None:
+    """Current generated config.toml text, or None when it has not been written yet."""
+    return _read_text_if_exists(config_toml_source_path(operator_id))
+
+
+def _write_config_toml_in_place(path: Path, content: str, *, uid: int, gid: int, mode: int) -> None:
+    """Overwrite ``path`` **in place** — same inode — never ``tmp + rename``.
+
+    This file is bwrap ro-bind-mounted onto the operator's
+    ``$CODEX_HOME/config.toml``, and a bind mount holds the inode it was
+    created against. Renaming a fresh inode over the source path updates the
+    path for everyone *outside* the sandbox while the sandbox keeps reading
+    the old inode: 2026-09-17 lab measurement, same content written both ways
+    — in place the sandbox saw the new text, via rename it kept the old text
+    while the host saw the new one. A silent stale read is the worst failure
+    shape here (plugin toggles appear to save and never take effect), so the
+    write itself must not create a new inode.
+
+    Not atomic, and deliberately so: the only reader is codex itself, and its
+    reads happen at spawn (before this is called) or on the ``config/batchWrite``
+    reload the caller issues right after this returns. The full payload is
+    written before the file is truncated, so the file is never empty.
+    """
+    payload = content.encode("utf-8")
+    # O_BINARY: Windows 的 os.open 默认走 CRT 文本模式,会把 "\n" 改写成 "\r\n",
+    # 在那边写出来的 config.toml 就不是我们要的字节。生产与 lab 都在 Linux
+    # (没有这个 flag,取 0),加它是为了让这条路径在任何平台上都逐字节一致。
+    binary = getattr(os, "O_BINARY", 0)
+    flags = os.O_WRONLY | binary | (0 if path.exists() else os.O_CREAT | os.O_EXCL)
+    # 建文件时先给 0600,收尾再 os.chmod 到目标 mode(下面)。别把 0440 直接交给
+    # os.open:那个 mode 只在创建时生效,而它在 Windows 上会被翻译成"只读"属性,
+    # 于是下一次原地覆写连打开都打不开。0600 的窗口只存在于首次创建、且发生在
+    # spawn 之前(那时还没有 daemon 挂这个文件)。
+    fd = os.open(path, flags, 0o600)
+    try:
+        written = 0
+        while written < len(payload):
+            written += os.write(fd, payload[written:])
+        os.ftruncate(fd, len(payload))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.chown(path, uid, gid)
+    os.chmod(path, mode)
+
+
 # codex 0.145.0 实测(2026-09-04):派生
 # auth.json 缺 tokens.id_token 时拒绝解析——"missing field `id_token` at line
 # 1 column 68",三种 sandbox_mode 下一致,会话直接起不来。方案 §1.2/§3.4b 原定
@@ -335,6 +389,57 @@ def _plugin_config_toml_fragment(root: Path) -> str:
     return ("\n" + "\n".join(lines) + "\n") if lines else ""
 
 
+def _hook_trust_state_path(root: Path) -> Path:
+    """Same relative path as ``workspace/fs.py``'s
+    ``codex_plugin_hook_trust_path`` — duplicated for the same reason as
+    ``_codex_plugin_state_path`` above (``awb_common`` must not depend on
+    ``awb_node``); keep both in sync if this path ever moves.
+    """
+    return root / "home" / ".codex" / "plugins" / "hook-trust.json"
+
+
+def _hook_state_toml_fragment(root: Path) -> str:
+    """``[hooks.state."<key>"] trusted_hash = "sha256:..."`` blocks.
+
+    codex only executes hooks it considers trusted, and the trust record lives
+    in config.toml — the file this module owns because it is the metering gate.
+    Without these blocks a plugin's hooks load but never run, which is what the
+    operator sees as "插件装上了但 hook 没生效".
+
+    The hashes are never computed here: the digest is codex's own function over
+    the hook definition and its source path, so the value is taken verbatim from
+    the daemon's ``hooks/list`` (``CodexHost.trust_plugin_hooks``) and persisted
+    by the caller. Reimplementing the algorithm here would go stale silently the
+    next time codex changes what it hashes. It has to be persisted rather than
+    passed once per toggle, because this file is regenerated on every credential
+    sync too — a trust record that only lived in memory would be dropped at the
+    next daemon spawn and the hooks would quietly stop running.
+
+    Best-effort read, like the plugin state file: missing/corrupt just means no
+    trust records this round, never blocks the credential lock.
+    """
+    try:
+        raw = json.loads(_hook_trust_state_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(raw, dict):
+        return ""
+    lines: list[str] = []
+    for key in sorted(raw):
+        digest = raw[key]
+        # 同 _plugin_config_toml_fragment:拼的是计量闸门本身的文件,可疑字符直接
+        # 丢一条,不冒险拼进 TOML。丢一条的代价只是那个 hook 拿不到信任。
+        if not isinstance(key, str) or not key.strip() or '"' in key or "\\" in key or "\n" in key:
+            log.warning("codex hook trust key dropped (unsafe characters)")
+            continue
+        if not isinstance(digest, str) or not digest.strip() or '"' in digest or "\\" in digest or "\n" in digest:
+            log.warning("codex hook trust hash dropped (unsafe characters) key=%s", key)
+            continue
+        lines.append(f'[hooks.state."{key}"]')
+        lines.append(f'trusted_hash = "{digest}"')
+    return ("\n" + "\n".join(lines) + "\n") if lines else ""
+
+
 def write_config_toml(
     operator_id: str, *, root: Path, gid: int, mode: str, gateway_base_url: str | None
 ) -> Path:
@@ -342,14 +447,15 @@ def write_config_toml(
     §2 第12条 #4). Same ro-bind-not-permission-bits caveat as auth.json: this
     file must ALSO reach $CODEX_HOME via ``extra_ro_bind_pairs_for_operator``,
     not rely on mode 0440 alone — the operator owns $CODEX_HOME and could
-    otherwise `rm` and rewrite it exactly like the auth.json case.
+    otherwise `rm` and rewrite it exactly like the auth.json case. The ro-bind
+    is also why the write must reuse the inode (``_write_config_toml_in_place``).
 
-    Also carries this operator's enabled Codex plugins (``[plugins.*]``,
-    appended after the provider lock — see ``_plugin_config_toml_fragment``).
-    Codex only ever looks at config.toml to decide whether to load a locally
-    installed plugin, and this file is fully regenerated here on every
-    credential sync, so this is the one place a plugin toggle can actually
-    stick; it does not touch the provider-lock content above it.
+    Also carries this operator's enabled Codex plugins (``[plugins.*]``) and
+    their hook trust (``[hooks.state.*]``) — see ``_plugin_config_toml_fragment``
+    and ``_hook_state_toml_fragment``. Codex decides whether to load a locally
+    installed plugin, and whether to run its hooks, solely from config.toml, and
+    this file is fully regenerated here, so this is the one place either can
+    actually stick. Neither touches the provider-lock content above them.
     """
     if mode == MODE_SUBSCRIPTION:
         content = _subscription_config_toml()
@@ -361,8 +467,9 @@ def write_config_toml(
             )
         content = _gateway_config_toml(gateway_base_url)
     content += _plugin_config_toml_fragment(root)
+    content += _hook_state_toml_fragment(root)
     path = config_toml_source_path(operator_id)
-    _atomic_write(path, content, uid=0, gid=gid, mode=0o440)
+    _write_config_toml_in_place(path, content, uid=0, gid=gid, mode=0o440)
     return path
 
 
@@ -385,10 +492,17 @@ def sync_credentials_for_operator(
     closeSession to preserve worktrees/temp attachments, fail in-flight turns
     closed, idempotent dispose (which must NOT touch these files itself),
     then lazy-recreate + ``thread/resume`` on the next send — not a bare
-    ``stop_daemon()``. codex caches auth.json/config.toml in memory at
-    startup and never hot-reloads them (方案 §1.5), so a bare stop leaves the
-    old process serving stale credentials until something else kills it, and
-    a bare restart throws away that operator's live session history.
+    ``stop_daemon()``. codex caches auth.json in memory at startup with no
+    reload path at all, and reads config.toml only at startup (its only reread
+    entry point is ``config/batchWrite`` with empty ``edits`` — see
+    ``CodexHost.reload_config``), so a bare stop leaves the old process serving
+    stale credentials until something else kills it, and a bare restart throws
+    away that operator's live session history.
+
+    Where config.toml alone has to change on a live daemon (a plugin toggle,
+    not a credential rotation), the caller does NOT come through here: it
+    rewrites the file with ``write_config_toml`` + reload instead of restarting
+    every session on the node. See ``CodexHost.sync_plugin_config``.
 
     Raises ``CodexAuthError`` rather than writing a half-valid state when
     subscription mode has no credentials configured, or gateway mode has no
