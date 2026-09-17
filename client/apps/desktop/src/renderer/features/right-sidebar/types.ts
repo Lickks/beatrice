@@ -15,7 +15,9 @@ import type { TabCloseInterceptor } from './store';
 /**
  * tab kind 联合:内置字面量 + 插件页签的动态 kind。
  * - `file-browser` / `web-browser`:Phase 3 / Phase 5 注册真实 plugin。
- * - `terminal` / `review`:占位扩展点,Phase 1 在「+」dropdown 里灰显;未来注册新 plugin 时只需在此 union 添加值 + 调 `registerTabKind`,壳子不动。
+ * - `terminal`:仍在这个 union 里,但**没有 plugin** —— 终端归工作区,页签直接进宿主
+ *   页签行(见 features/workspace-terminal)。「+」menu 里它只是一个入口,不落
+ *   right_sidebar_tabs 行。
  * - `ghost:<id>`:panel.position:'tab' 的插件面板页签,由
  *   历史形态(面板收束前)由页签注册表动态注册;2026-08 起页签面板改由
  *   插件页承载,该前缀仅存在于旧会话持久化数据,Shell 发现即静默关闭
@@ -146,8 +148,7 @@ export interface TabKindPlugin<TState = unknown> {
   hydrateState?: (raw: unknown) => TState;
   /**
    * 用户关闭 tab(store.closeTab) 时,在内部状态被清掉前 await 调一次。
-   * 给 plugin 一个释放 main 进程资源的机会 —— 典型场景:terminal plugin 在这里
-   * IPC dispose PTY,然后清渲染端 xterm 实例。返回 false 表示否决关闭(例如
+   * 给 plugin 一个释放 main 进程资源的机会。返回 false 表示否决关闭(例如
    * 需要用户确认的协同 tab);undefined / true 均表示继续关闭。
    */
   onBeforeClose?: (

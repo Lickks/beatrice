@@ -59,6 +59,7 @@ import { routeSidebarCommand } from '@/features/right-sidebar/lib/detachedSideba
 import { openTerminalFromShortcut } from '@/features/right-sidebar/lib/openTerminalShortcut';
 import { TerminalDockHost } from '@/features/workspace-terminal/TerminalDockHost';
 import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
+import { openTerminalInHost } from '@/features/workspace-terminal/actions';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
@@ -276,8 +277,10 @@ export function MainLayout() {
   // 工作区终端面板：停靠偏好（右栏 / 底部横条）与展开态都在共享 store 里 ——
   // 右栏那个终端页签、底部横条、本文件的快捷键各自在不同子树，local state 会互相
   // 看不到对方刚做的切换。收起不杀终端，终端归工作区、PTY 保活。
-  const { dock: terminalDock, open: isTerminalPanelOpen, setOpen: setTerminalPanelOpen } =
-    useTerminalDock();
+  // 工作区终端：停靠位置（右栏 / 底部横条）与显隐都在共享 store 里 —— 右栏顶条上
+  // 的终端页签、底部横条、本文件的快捷键各自在不同子树，local state 会互相看不到
+  // 对方刚做的切换。收起不杀终端，终端归工作区、PTY 保活。
+  const { dock: terminalDock, toggle: toggleTerminal } = useTerminalDock();
   const rightSidebarSessionIdRef = useRef(rightSidebarSessionId);
   rightSidebarSessionIdRef.current = rightSidebarSessionId;
   const declareRightSidebarSessionId = useCallback(
@@ -1092,7 +1095,7 @@ export function MainLayout() {
     // 终端停靠在底部时，这个快捷键管的是底部横条的显隐 —— 与 ZCode 的 ⌃` 同口径
     // （切换面板，而不是每次新建终端）。终端本身归工作区，右栏那条路不动它。
     if (terminalDock === 'bottom') {
-      setTerminalPanelOpen(!isTerminalPanelOpen);
+      toggleTerminal();
       return true;
     }
     openTerminalShortcutAbortRef.current?.abort();
@@ -1103,10 +1106,11 @@ export function MainLayout() {
       isCurrentSession: () => rightSidebarSessionIdRef.current === sessionId,
       routeCommand: () => routeSidebarCommand({ type: 'open-terminal', sessionId }),
       openAttachedTerminal: async () => {
-        await ensureHydrated(sessionId);
-        if (rightSidebarSessionIdRef.current !== sessionId) return;
         requestRightSidebarVisibility('open', { sessionId });
-        await addOrFocusSingletonTab(sessionId, 'terminal');
+        // 终端归工作区，不需要等 RSB 的 tab bucket hydrate —— 那条 list 是 RSB 页签
+        // 自己的（文件树 / 审查…），与终端无关。终端的列表由 terminal store 自己拉，
+        // 工作区由宿主登记（见 setTerminalHostWorkdir）。
+        await openTerminalInHost();
       },
     })
       .then((result) => {
@@ -1401,8 +1405,6 @@ export function MainLayout() {
             <TerminalDockHost
               workdir={rightSidebarWorkdirInfo.workdir}
               remoteHostId={rightSidebarWorkdirInfo.remoteHostId}
-              open={isTerminalPanelOpen}
-              onRequestClose={() => setTerminalPanelOpen(false)}
             />
           </div>
         </BuiltinPanelBridgeProvider>

@@ -4912,21 +4912,27 @@
       }
     },
     "terminal": {
-      "defaultTitle": "終端",
       "processExited": "處理程序已退出（退出碼 {{code}}）",
       "processKilled": "處理程序已終止（訊號 {{signal}}）",
       "reclaimedByCapacity": "已被平台關閉：此工作區的終端數量已達上限",
       "noWorkspace": "終端在工作區裡開啟。目前任務還沒有工作區。",
       "new": "新增終端",
-      "close": "關閉終端面板",
       "closeTab": "關閉此終端",
       "tabOrdinal": "終端 {{n}}",
       "moveToBottom": "把終端移到底部面板",
       "moveToSidebar": "把終端移到右側欄",
-      "dockedAtBottom": "終端已停靠在底部。",
       "restart": "重啟",
       "shellNotFound": "未找到可用 shell：{{detail}}",
-      "spawnFailed": "無法啟動終端：{{detail}}"
+      "spawnFailed": "無法啟動終端：{{detail}}",
+      "tabOverview": "檢視開啟的終端",
+      "searchPlaceholder": "搜尋終端…",
+      "openTabs": "開啟的終端",
+      "noTabsFound": "沒有找到終端。",
+      "openedJustNow": "剛剛",
+      "openedMinutesAgo": "{{count}} 分鐘前",
+      "openedHoursAgo": "{{count}} 小時前",
+      "exitedBadge": "退出碼 {{code}}",
+      "exitedBadgeCapacity": "已回收"
     },
     "review": {
       "turn": {

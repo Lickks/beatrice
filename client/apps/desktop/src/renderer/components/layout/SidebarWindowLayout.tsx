@@ -202,6 +202,9 @@ export function SidebarWindowLayout() {
           remoteHostId={ctx?.remoteHostId ?? null}
           deviceLinkDeviceId={ctx?.deviceLinkDeviceId}
           isMac={isMac}
+          // 本窗口没有底部横条（那是主窗 MainLayout 的）。停靠偏好若停在 bottom，
+          // Shell 按右栏挂终端 —— 否则这个窗口里终端无处可挂，入口点了没反应。
+          hostsBottomDock={false}
         />
         {!sessionId && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">

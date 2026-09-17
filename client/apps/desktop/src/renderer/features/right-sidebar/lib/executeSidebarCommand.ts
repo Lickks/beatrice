@@ -2,6 +2,7 @@
 
 import type { RsbWindowCommand } from '../../../../shared/rightSidebarWindow';
 import { addOrFocusSingletonTab, ensureHydrated } from '../store';
+import { openTerminalInHost } from '@/features/workspace-terminal/actions';
 import {
   closeOrcaWorkersTabAfterTeamEnd,
   ensureOrcaWorkersTab,
@@ -81,6 +82,11 @@ export async function executeSidebarCommand(command: RsbWindowCommand): Promise<
     });
     return;
   }
-  await ensureHydrated(command.sessionId);
-  await addOrFocusSingletonTab(command.sessionId, 'terminal');
+  if (command.type === 'open-terminal') {
+    // 终端不是 RSB 页签：它归工作区，页签直接进宿主页签行（见 workspace-terminal）。
+    // 这里只把「打开终端」落到**本 renderer** 的宿主工作区上 —— 命令经 main 路由到
+    // 持有侧栏的那个窗口，就是用户能看见终端的地方。
+    await openTerminalInHost();
+    return;
+  }
 }

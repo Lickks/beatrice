@@ -1,127 +1,48 @@
 /**
- * WorkspaceTerminalPanel —— 一个工作区的终端面板（含自己的页签条）。
+ * WorkspaceTerminalPanel —— 一个工作区终端的**渲染体**（内容区，不含页签）。
  *
- * 这是**唯一**渲染终端的地方，两种宿主（右栏 / 底部横条）都挂它，因此：
- *   - 同一工作区无论从哪个对话、哪种宿主打开，看到的都是同一组终端；
- *   - 切换停靠位置只是把它从一棵树挪到另一棵，PTY 与 xterm 实例都不重建
- *     （xtermPool 只存实例不存 DOM，`markAllPtyDetached` 负责让新宿主重新 attach）。
+ * 页签不在这里：终端页签上提到宿主的页签行里去了（右栏那条顶条 / 底部横条），由
+ * `WorkspaceTerminalTabs` 渲染。本组件只负责把 active 那条终端的 xterm 挂出来，
+ * 其余保挂在 DOM 里切可见性（切页签不重建 xterm / 不丢 scrollback）。
  *
- * 与 RSB 插件的关系：RSB 的 `terminal` 页签退化成「打开终端面板」的载体，其 TabBody
- * 就是这个组件；终端列表本身归工作区，不归那个页签。
+ * 因此它需要的信息比页签少得多，只有 `workdir` 定位工作区 + `active` 决定显示哪条。
+ * 同一个组件被两种宿主各挂一次（谁挂由停靠偏好决定，不会同时挂 —— 一个 xterm 实例
+ * 只能有一个 DOM 宿主）。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { PanelBottom, PanelRight, Plus, X } from 'lucide-react';
 
-import { createLogger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
-import { resolveTerminalWorkspace } from '../../../shared/terminalWorkspace';
-import type { TerminalDock } from '../../../shared/terminal-bridge';
-import { TerminalTabBody } from './TerminalTabBody';
 import type { TabKindHostContext } from '../right-sidebar/types';
-import { disposeTerminalResources } from './disposeTerminal';
+import { TerminalTabBody } from './TerminalTabBody';
 import { hydrateTerminalState } from './terminalState';
-import {
-  addTerminal,
-  closeTerminal,
-  ensureHydrated,
-  getBucket,
-  patchTerminalState,
-  setActiveTerminal,
-  subscribe,
-} from './store';
-
-const log = createLogger('workspaceTerminal.panel');
+import { patchTerminalState } from './store';
+import { closeTerminalAndDispose, useWorkspaceTerminalBucket } from './actions';
 
 interface Props {
   /** 当前会话的工作目录，用来算工作区（`awb://<名字>` / `ssh://<主机>/<目录>`）。 */
   workdir: string;
   remoteHostId: string | null;
-  /** 当前停靠位置，用于在面板头部渲染「换一边」按钮。 */
-  dock: TerminalDock;
-  onToggleDock?: (next: TerminalDock) => void;
+  /** 是否显示终端。false 时仍挂载（保 scrollback），只是 hidden。 */
+  active: boolean;
   /**
-   * 关掉整个面板（底部横条收起 / 关掉右栏里那个终端页签）。
-   * 只收面板，**不杀终端** —— 终端归工作区，收起后还在跑。
+   * 终端**成功**退出时是否自动关掉这条页签。缺省开启 —— 主窗口两个宿主都支持
+   * 「关掉这一条」。独立子窗口等没有这个语义的宿主不传。
    */
-  onRequestClose?: () => void;
+  autoCloseOnSuccess?: boolean;
   className?: string;
 }
 
 export function WorkspaceTerminalPanel({
   workdir,
   remoteHostId,
-  dock,
-  onToggleDock,
-  onRequestClose,
+  active,
+  autoCloseOnSuccess = true,
   className,
 }: Props) {
   const { t } = useTranslation();
-  const workspace = useMemo(() => resolveTerminalWorkspace(workdir), [workdir]);
-  const workspaceKey = workspace?.key ?? null;
-
-  const subscribeBucket = useCallback(
-    (onChange: () => void) =>
-      subscribe((changed) => {
-        if (changed === workspaceKey) onChange();
-      }),
-    [workspaceKey],
-  );
-  const getSnapshot = useCallback(() => getBucket(workspaceKey), [workspaceKey]);
-  const bucket = useSyncExternalStore(subscribeBucket, getSnapshot);
-
-  useEffect(() => {
-    if (!workspaceKey) return;
-    void ensureHydrated(workspaceKey).catch((err) => {
-      log.error('terminal panel hydrate failed', { workspaceKey, err });
-    });
-  }, [workspaceKey]);
-
-  // 首次进入一个没有终端的工作区：自动开一条。空面板没有可点的东西，而用户走到
-  // 这里就是要一个 shell。
-  const autoOpenedRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!workspaceKey || !bucket.hydrated || bucket.tabs.length > 0) return;
-    if (autoOpenedRef.current === workspaceKey) return;
-    autoOpenedRef.current = workspaceKey;
-    void addTerminal(workspaceKey).catch((err) => {
-      log.error('auto-open terminal failed', { workspaceKey, err });
-    });
-  }, [bucket.hydrated, bucket.tabs.length, workspaceKey]);
-
-  const handleAdd = useCallback(() => {
-    if (!workspaceKey) return;
-    void addTerminal(workspaceKey).catch((err) => {
-      log.error('add terminal failed', { workspaceKey, err });
-    });
-  }, [workspaceKey]);
-
-  const handleClose = useCallback(
-    (tabId: string) => {
-      if (!workspaceKey) return;
-      void closeTerminal(workspaceKey, tabId)
-        .then(() => {
-          // 行删除成功后才收资源：删除失败会回滚（行还在），此时不能把 PTY 杀了，
-          // 否则用户看到一条点开就立刻退出的终端。
-          disposeTerminalResources(tabId);
-        })
-        .catch((err) => {
-          log.error('close terminal failed', { workspaceKey, tabId, err });
-        });
-    },
-    [workspaceKey],
-  );
-
-  const handleActivate = useCallback(
-    (tabId: string) => {
-      if (!workspaceKey) return;
-      void setActiveTerminal(workspaceKey, tabId).catch((err) => {
-        log.error('activate terminal failed', { workspaceKey, tabId, err });
-      });
-    },
-    [workspaceKey],
-  );
+  const { workspaceKey, bucket } = useWorkspaceTerminalBucket(workdir);
 
   if (!workspaceKey) {
     // 本机路径 / workdir 未解析：产品模式下没有「本机终端」，如实说明而不是给个
@@ -141,98 +62,24 @@ export function WorkspaceTerminalPanel({
   const activeTabId = bucket.activeTabId ?? bucket.tabs[0]?.id ?? null;
 
   return (
-    <div className={cn('flex min-h-0 flex-1 flex-col overflow-hidden', className)}>
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-[var(--border-default)] px-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {bucket.tabs.map((tab, index) => {
-            const active = tab.id === activeTabId;
+    <div className={cn('relative flex min-h-0 flex-1 flex-col overflow-hidden', className)}>
+      {!bucket.hydrated
+        ? null
+        : bucket.tabs.map((tab) => {
+            const isActive = tab.id === activeTabId && active;
             return (
-              <div
+              <WorkspaceTerminalBody
                 key={tab.id}
-                className={cn(
-                  'group flex h-6 shrink-0 items-center gap-1 rounded-md pl-2 pr-1 text-11',
-                  active
-                    ? 'bg-[var(--surface-hover)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)]',
-                )}
-              >
-                <button
-                  type="button"
-                  className="max-w-32 truncate"
-                  onClick={() => handleActivate(tab.id)}
-                  title={t('rightSidebar.terminal.defaultTitle')}
-                >
-                  {t('rightSidebar.terminal.tabOrdinal', { n: index + 1 })}
-                </button>
-                <button
-                  type="button"
-                  aria-label={t('rightSidebar.terminal.closeTab')}
-                  title={t('rightSidebar.terminal.closeTab')}
-                  className="flex size-4 items-center justify-center rounded opacity-0 hover:bg-[var(--surface-active)] group-hover:opacity-100"
-                  onClick={() => handleClose(tab.id)}
-                >
-                  <X size={11} />
-                </button>
-              </div>
+                tabId={tab.id}
+                state={tab.state}
+                active={isActive}
+                workspaceKey={workspaceKey}
+                workdir={workdir}
+                remoteHostId={remoteHostId}
+                autoCloseOnSuccess={autoCloseOnSuccess}
+              />
             );
           })}
-          <button
-            type="button"
-            aria-label={t('rightSidebar.terminal.new')}
-            title={t('rightSidebar.terminal.new')}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            onClick={handleAdd}
-          >
-            <Plus size={12} />
-          </button>
-        </div>
-        {onToggleDock && (
-          <button
-            type="button"
-            aria-label={t(
-              dock === 'sidebar'
-                ? 'rightSidebar.terminal.moveToBottom'
-                : 'rightSidebar.terminal.moveToSidebar',
-            )}
-            title={t(
-              dock === 'sidebar'
-                ? 'rightSidebar.terminal.moveToBottom'
-                : 'rightSidebar.terminal.moveToSidebar',
-            )}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            onClick={() => onToggleDock(dock === 'sidebar' ? 'bottom' : 'sidebar')}
-          >
-            {dock === 'sidebar' ? <PanelBottom size={12} /> : <PanelRight size={12} />}
-          </button>
-        )}
-        {onRequestClose && (
-          <button
-            type="button"
-            aria-label={t('rightSidebar.terminal.close')}
-            title={t('rightSidebar.terminal.close')}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--text-tertiary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            onClick={onRequestClose}
-          >
-            <X size={12} />
-          </button>
-        )}
-      </div>
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {!bucket.hydrated ? null : (
-          // 全部挂载、只切可见性：与 RSB 规则 7 同理，切页签不该重建 xterm / 丢 scrollback。
-          bucket.tabs.map((tab) => (
-            <WorkspaceTerminalBody
-              key={tab.id}
-              tabId={tab.id}
-              state={tab.state}
-              active={tab.id === activeTabId}
-              workspaceKey={workspaceKey}
-              workdir={workdir}
-              remoteHostId={remoteHostId}
-            />
-          ))
-        )}
-      </div>
     </div>
   );
 }
@@ -249,13 +96,16 @@ function WorkspaceTerminalBody({
   workspaceKey,
   workdir,
   remoteHostId,
+  autoCloseOnSuccess,
 }: {
   tabId: string;
   state: unknown;
+  /** 面板整体可见**且**它是本工作区的 active 终端（决定 fit / focus 时机）。 */
   active: boolean;
   workspaceKey: string;
   workdir: string;
   remoteHostId: string | null;
+  autoCloseOnSuccess: boolean;
 }) {
   const ctx = useMemo<TabKindHostContext>(
     () => ({
@@ -286,7 +136,26 @@ function WorkspaceTerminalBody({
     [remoteHostId, tabId, workdir, workspaceKey],
   );
 
+  const handleExitedSuccessfully = useMemo(
+    () =>
+      autoCloseOnSuccess
+        ? () => {
+            void closeTerminalAndDispose(workspaceKey, tabId);
+          }
+        : undefined,
+    [autoCloseOnSuccess, tabId, workspaceKey],
+  );
+
   // 行里的 state 可能来自更早版本 —— 交给 hydrate 收窄，别让渲染体读 undefined。
   const hydrated = useMemo(() => hydrateTerminalState(state), [state]);
-  return <TerminalTabBody state={hydrated} ctx={ctx} active={active} />;
+  return (
+    <div className={active ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
+      <TerminalTabBody
+        state={hydrated}
+        ctx={ctx}
+        active={active}
+        onExitedSuccessfully={handleExitedSuccessfully}
+      />
+    </div>
+  );
 }

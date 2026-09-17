@@ -4915,21 +4915,27 @@
       }
     },
     "terminal": {
-      "defaultTitle": "Terminal",
       "processExited": "Process exited (code {{code}})",
       "processKilled": "Process killed (signal {{signal}})",
       "reclaimedByCapacity": "Closed by the platform: this terminal hit the limit for this workspace.",
       "noWorkspace": "Terminals open inside a workspace. This task has no workspace yet.",
       "new": "New terminal",
-      "close": "Close terminal panel",
       "closeTab": "Close this terminal",
       "tabOrdinal": "Terminal {{n}}",
       "moveToBottom": "Move terminal to the bottom panel",
       "moveToSidebar": "Move terminal to the right sidebar",
-      "dockedAtBottom": "The terminal is docked at the bottom.",
       "restart": "Restart",
       "shellNotFound": "Shell not found: {{detail}}",
-      "spawnFailed": "Failed to start terminal: {{detail}}"
+      "spawnFailed": "Failed to start terminal: {{detail}}",
+      "tabOverview": "View open terminals",
+      "searchPlaceholder": "Search terminals...",
+      "openTabs": "Open terminals",
+      "noTabsFound": "No terminals found.",
+      "openedJustNow": "just now",
+      "openedMinutesAgo": "{{count}}m ago",
+      "openedHoursAgo": "{{count}}h ago",
+      "exitedBadge": "exit {{code}}",
+      "exitedBadgeCapacity": "reclaimed"
     },
     "review": {
       "turn": {

@@ -37,6 +37,16 @@ interface Props {
   state: TerminalState;
   ctx: TabKindHostContext;
   active?: boolean;
+  /**
+   * 终端**成功**退出（码 0）时回调 —— 宿主据此自动关掉这条页签。
+   *
+   * 传 undefined 就不自动关（保持页签，用户自己处置）：独立子窗口等宿主没有实现
+   * 「关掉这一条」的语义时不接这个回调，行为与改造前一致。
+   *
+   * 只对成功退出触发：非 0 / 被信号杀掉 / 被平台按上限回收的终端留着，页签上显示
+   * 退出码（用户口径「失败才留」）——那些情况用户需要看到发生了什么。
+   */
+  onExitedSuccessfully?: () => void;
 }
 
 interface RuntimeError {
@@ -45,9 +55,13 @@ interface RuntimeError {
   detail: string;
 }
 
-export function TerminalTabBody({ state, ctx, active }: Props) {
+export function TerminalTabBody({ state, ctx, active, onExitedSuccessfully }: Props) {
   const { tabId, workdir, remoteHostId, patchState } = ctx;
   const { t } = useTranslation();
+  // 回调放进 ref：退出事件订阅只在 mount 时建立（依赖数组里放回调会让每次父组件
+  // 重渲染都重订阅一次 IPC）。用户在终端里敲 exit 时，读到的是最新的那个回调。
+  const onExitedRef = useRef(onExitedSuccessfully);
+  onExitedRef.current = onExitedSuccessfully;
 
   const slotRef = useRef<HTMLDivElement>(null);
   const entryRef = useRef<XtermEntry | null>(null);
@@ -96,6 +110,9 @@ export function TerminalTabBody({ state, ctx, active }: Props) {
       const ex = evt as TerminalExitEvent;
       if (!aliveRef.current || ex.id !== tabId) return;
       patchState({ exited: ex.exit });
+      // 成功退出（码 0、非被信号杀、非平台回收）自动关页签 —— 「失败才留」。
+      // 非 0 的留在原地，页签上带退出码，用户能看到刚才那条命令是怎么挂的。
+      if (isCleanSuccess(ex.exit)) onExitedRef.current?.();
     });
 
     // 首次 fit + 拿到尺寸
@@ -293,6 +310,22 @@ function fitAndPushSize(entry: XtermEntry, tabId: string): void {
 function isExitedSessionConflict(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
   return /already exists\s*\(exited\)/i.test(message);
+}
+
+/**
+ * 「干净地跑完了」—— 自动关页签的判据。
+ *
+ * 三个条件缺一不可：退出码是 0、没有信号、不是平台回收。后两个都排除掉是因为
+ * 它们不是用户"跑完了"，而是"被打断了"：被 kill 的终端（信号非空）要留着看最后
+ * 停在哪，被平台按上限回收的（reason='capacity'）更要留着——否则用户会以为是自己
+ * 敲了 exit，而其实是平台把它拿走了。
+ */
+function isCleanSuccess(exit: {
+  code: number | null;
+  signal: string | null;
+  reason?: string | null;
+}): boolean {
+  return exit.code === 0 && !exit.signal && !exit.reason;
 }
 
 function parseError(err: unknown): RuntimeError {

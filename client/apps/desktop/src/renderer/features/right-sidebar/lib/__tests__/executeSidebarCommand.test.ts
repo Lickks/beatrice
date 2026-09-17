@@ -15,12 +15,15 @@ vi.mock('../openInSidebarFileBrowser', () => ({
 vi.mock('../openSubagentsTab', () => ({
   openSubagentsTab: vi.fn(async () => undefined),
 }));
+vi.mock('@/features/workspace-terminal/actions', () => ({
+  openTerminalInHost: vi.fn(async () => true),
+}));
 vi.mock('../../plugins/orca-workers/actions', () => ({
   ensureOrcaWorkersTab: vi.fn(async () => undefined),
   closeOrcaWorkersTabAfterTeamEnd: vi.fn(async () => undefined),
 }));
 
-import { addOrFocusSingletonTab, ensureHydrated } from '../../store';
+import { openTerminalInHost } from '@/features/workspace-terminal/actions';
 import {
   closeOrcaWorkersTabAfterTeamEnd,
   ensureOrcaWorkersTab,
@@ -85,8 +88,8 @@ describe('executeSidebarCommand', () => {
       revealSidebar: true,
     });
 
-    expect(ensureHydrated).toHaveBeenCalledWith('s1');
-    expect(addOrFocusSingletonTab).toHaveBeenCalledWith('s1', 'terminal');
+    // 终端不是 RSB 页签：它归工作区，命令的唯一动作是把"打开终端"落到本宿主。
+    expect(openTerminalInHost).toHaveBeenCalledTimes(1);
     expect(openUrlInSidebarBrowser).toHaveBeenCalledWith('s1', 'https://example.com/');
     expect(openDirInSidebarFileBrowser).toHaveBeenCalledWith('s1', 'src');
     expect(openFileInSidebarFileBrowser).toHaveBeenCalledWith('s1', 'src/App.tsx');

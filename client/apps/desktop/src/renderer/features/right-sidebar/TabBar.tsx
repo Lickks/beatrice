@@ -90,6 +90,8 @@ interface TabBarProps {
   chromeWindowDrag?: boolean;
   /** Whether the installed product plugin currently exposes the Host viewer. */
   iosSimulatorAvailable?: boolean;
+  /** 见 TabStripProps.extraTabs —— 工作区终端页签组，与 RSB 页签同一行。 */
+  extraTabs?: React.ReactNode;
 }
 
 interface TabStripProps {
@@ -121,6 +123,15 @@ interface TabStripProps {
   addButtonClassName?: string;
   /** Whether the installed product plugin currently exposes the Host viewer. */
   iosSimulatorAvailable?: boolean;
+  /**
+   * 追加在 RSB 页签之后、**同一个横滑容器里**的页签组（当前是工作区终端）。
+   *
+   * 走「追加节点」而不是把终端伪装成 `TabState` 混进 `tabs`：终端归工作区、RSB
+   * 页签归会话，两者是两个 store、两种排序域。混进同一个 SortableList 会让拖动
+   * 跨域，还得伪造 state 去骗 plugin 接口；追加节点只共用同一行与同一横滑容器，
+   * 排序各自独立。
+   */
+  extraTabs?: React.ReactNode;
 }
 
 const KIND_ICON: Record<BuiltinTabKindId, LucideIcon> = {
@@ -208,6 +219,7 @@ export function TabBar({
   onDetach,
   chromeWindowDrag = true,
   iosSimulatorAvailable = false,
+  extraTabs,
 }: TabBarProps) {
   const { t } = useTranslation();
 
@@ -233,6 +245,7 @@ export function TabBar({
         addButtonWrapperClassName="h-[36px]"
         addButtonClassName="mt-[3px]"
         iosSimulatorAvailable={iosSimulatorAvailable}
+        extraTabs={extraTabs}
       />
 
       {/* Right: window controls. 仅 showWindowControls=true(Win 端)时渲染;
@@ -293,6 +306,7 @@ export function TabStrip({
   addButtonWrapperClassName,
   addButtonClassName,
   iosSimulatorAvailable = false,
+  extraTabs,
 }: TabStripProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
@@ -415,6 +429,8 @@ export function TabStrip({
             />
           )}
         />
+        {/* 终端页签组 —— 非空时才占位（没有终端的会话不该多出一段空白）。 */}
+        {extraTabs}
       </div>
       {/* 「+」按钮 wrapper:scroll 容器外、shrink-0 永远可见。dropdown portal 到
           body(fixed 定位,以本 wrapper 为 anchor),不被面板 overflow-hidden 切。 */}
@@ -568,23 +584,118 @@ function TabPill({
     scrollTabIntoContainerView(scrollContainerRef.current, pillRef.current);
   }, [active, scrollContainerRef]);
   return (
+    <TabPillShell
+      pillRef={pillRef}
+      active={active}
+      pillVariant={pillVariant}
+      icon={
+        IconNode ? (
+          <IconNode state={hydratedState} sessionId={sessionId} active={active} />
+        ) : (
+          <FallbackIcon size={13} />
+        )
+      }
+      title={TitleNode ? <TitleNode state={hydratedState} sessionId={sessionId} active={active} t={t} /> : fallbackLabel}
+      onActivate={onActivate}
+      onClose={onClose}
+      onContextMenu={onContextMenu}
+      closeAriaLabel={closeAriaLabel}
+      closeVisibility={pillVariant === 'flush' ? 'hover' : 'always'}
+      middleClickCloses
+    />
+  );
+}
+
+export interface TabPillShellProps {
+  active: boolean;
+  /**
+   * 见 TabStripProps.pillVariant。终端页签组按宿主传同一个值,这样同一行里的
+   * 两类页签圆角 / 底对齐完全一致(这是「页签和终端同级」的字面要求)。
+   */
+  pillVariant?: 'flush' | 'chip';
+  icon: React.ReactNode;
+  title: React.ReactNode;
+  /** 标题完整文本,落到 `title` 属性 —— 标题被裁短时鼠标悬停仍能看全。 */
+  titleText?: string;
+  onActivate: () => void;
+  onClose: () => void;
+  closeAriaLabel: string;
+  onContextMenu?: (e: React.MouseEvent) => void;
+  /** 中键(滚轮键)关闭 —— 浏览器等多 tab 应用的通用习惯。 */
+  middleClickCloses?: boolean;
+  /**
+   * × 的显形方式:'hover' = 划过才出现(ZCode 终端页签的样子);
+   * 'always' = 常驻。RSB 的 flush 页签用 hover、chip 用 always(见原注释)。
+   */
+  closeVisibility?: 'hover' | 'always';
+  /**
+   * 标题超长时右缘渐隐而不是打省略号(对齐 ZCode 的 mask 做法)。
+   * 只在调用方按 `flex-1 basis-0` 分配了宽度(即标题真的会被裁)时才需要。
+   */
+  fadeTitle?: boolean;
+  /** pill 本体的额外类 —— 终端页签用它做「按条数均分、越多人越窄」。 */
+  className?: string;
+  /** 标题外层 span 的额外类。 */
+  titleClassName?: string;
+  /** 标题之后、× 之前的内容(终端页签用它显示退出码)。 */
+  trailing?: React.ReactNode;
+  pillRef?: React.Ref<HTMLDivElement>;
+  /** pill 本体的 inline style —— 终端页签用它按条数收窄宽度。 */
+  style?: React.CSSProperties;
+}
+
+/**
+ * 一个页签 pill 的外观 —— RSB 页签与工作区终端页签**共用同一份**。
+ *
+ * 抽出来的动因:终端页签上提到顶层条之后,两类页签并排在同一行,任何一方单独
+ * 改样式都会立刻显出不一致(圆角、字号、底对齐、× 的显形方式)。共用一份以后
+ * "同级"是结构上的事实,不靠两处手工对齐维持。
+ */
+export function TabPillShell({
+  active,
+  pillVariant = 'flush',
+  icon,
+  title,
+  titleText,
+  onActivate,
+  onClose,
+  closeAriaLabel,
+  onContextMenu,
+  middleClickCloses = false,
+  closeVisibility = 'hover',
+  fadeTitle = false,
+  className,
+  titleClassName,
+  trailing,
+  pillRef,
+  style,
+}: TabPillShellProps) {
+  return (
     <div
       ref={pillRef}
+      style={style}
       onContextMenu={onContextMenu}
-      // 中键(滚轮键)关闭当前 tab —— 对齐浏览器等多 tab 应用的通用习惯。
       // auxclick 对所有非主键(中/右键)都会触发,这里只认中键(button === 1);
-      // 右键仍走上面的 onContextMenu 弹菜单,两者互不干扰。
-      onAuxClick={(e) => {
-        if (e.button !== 1) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }}
+      // 右键走 onContextMenu 弹菜单,两者互不干扰。
+      onAuxClick={
+        middleClickCloses
+          ? (e) => {
+              if (e.button !== 1) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onClose();
+            }
+          : undefined
+      }
       // 抑制 Chromium 在 overflow-x 滚动容器内中键按下触发的 autoscroll(平移光标):
       // 必须在 mousedown 阶段 preventDefault,不影响随后 auxclick 的派发。
-      onMouseDown={(e) => {
-        if (e.button === 1) e.preventDefault();
-      }}
+      onMouseDown={
+        middleClickCloses
+          ? (e) => {
+              if (e.button === 1) e.preventDefault();
+            }
+          : undefined
+      }
       className={cn(
         'group flex h-[30px] shrink-0 items-center gap-1.5 px-2.5 text-12 transition-colors',
         pillVariant === 'chip' ? 'rounded-lg' : 'rounded-t-lg',
@@ -596,12 +707,14 @@ function TabPill({
               pillVariant === 'chip' ? 'border' : 'border-l border-r border-t',
             )
           : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+        className,
       )}
     >
       <button
         type="button"
         onClick={onActivate}
-        className="flex items-center gap-1.5 max-w-[160px]"
+        title={titleText}
+        className="flex min-w-0 items-center gap-1.5 max-w-[160px]"
       >
         <span
           className={cn(
@@ -609,20 +722,16 @@ function TabPill({
             active ? 'text-[var(--text-primary)]' : 'text-[var(--text-tertiary)]',
           )}
         >
-          {IconNode ? (
-            <IconNode state={hydratedState} sessionId={sessionId} active={active} />
-          ) : (
-            <FallbackIcon size={13} />
-          )}
+          {icon}
         </span>
-        <span className="truncate">
-          {TitleNode ? (
-            <TitleNode state={hydratedState} sessionId={sessionId} active={active} t={t} />
-          ) : (
-            fallbackLabel
-          )}
+        <span
+          className={cn('truncate', fadeTitle && 'min-w-0', titleClassName)}
+          style={fadeTitle ? TITLE_FADE_STYLE : undefined}
+        >
+          {title}
         </span>
       </button>
+      {trailing}
       <button
         type="button"
         data-no-drag
@@ -633,9 +742,7 @@ function TabPill({
         aria-label={closeAriaLabel}
         className={cn(
           'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] transition-opacity hover:text-[var(--text-primary)]',
-          // chip:close 常驻显形(Chrome 式)——若 hover 才显形,常态下右侧会留出
-          // 一块看不见的占位空白,文字视觉上不居中;flush(Win)维持 hover 显形不变。
-          pillVariant === 'flush' && 'opacity-0 group-hover:opacity-100',
+          closeVisibility === 'hover' && 'opacity-0 group-hover:opacity-100',
         )}
       >
         <X size={10} />
@@ -643,6 +750,17 @@ function TabPill({
     </div>
   );
 }
+
+/**
+ * 标题右缘 0.5rem 渐隐(ZCode 同款)。用 mask-image 而不是叠色块:透出的是宿主栏
+ * 自己的背景,亮/暗/任意主题天然正确,不需要针对主题取色。走 inline style 而非
+ * Tailwind 任意值类 —— 值里带逗号与 calc(),写在类名里要转义且不可读。
+ */
+const TITLE_FADE_STYLE: React.CSSProperties = {
+  WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 0.5rem), transparent)',
+  maskImage: 'linear-gradient(to right, black calc(100% - 0.5rem), transparent)',
+};
+
 
 function ChromeIconButton({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (

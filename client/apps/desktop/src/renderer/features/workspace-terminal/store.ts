@@ -30,6 +30,12 @@ export interface WorkspaceTerminalBucket {
 export interface WorkspaceTerminalTab {
   id: string;
   state: unknown;
+  /**
+   * 打开时刻（epoch ms）。页签下拉用它显示「刚刚 / N 分钟前」，让用户在页签条认不全
+   * 的时候还能靠"哪个是刚开的"认出目标。乐观新增时先填本地当前时间，不回读落库值
+   * —— 两者最多差一次 IPC 往返，而显示粒度是分钟。
+   */
+  createdAt: number;
 }
 
 type Listener = (workspaceKey: string) => void;
@@ -95,12 +101,16 @@ export async function ensureHydrated(workspaceKey: string): Promise<void> {
   const promise = (async () => {
     try {
       const result = (await ipc.list({ workspaceKey })) as {
-        tabs: Array<{ id: string; state: unknown }>;
+        tabs: Array<{ id: string; state: unknown; createdAt: number }>;
         activeTabId: string | null;
       };
       setBucket(workspaceKey, {
         hydrated: true,
-        tabs: result.tabs.map((row) => ({ id: row.id, state: row.state })),
+        tabs: result.tabs.map((row) => ({
+          id: row.id,
+          state: row.state,
+          createdAt: row.createdAt,
+        })),
         activeTabId: result.activeTabId,
       });
     } catch (err) {
@@ -125,7 +135,7 @@ export async function addTerminal(
 ): Promise<WorkspaceTerminalTab> {
   const prev = getBucket(workspaceKey);
   const id = makeTerminalId();
-  const tab: WorkspaceTerminalTab = { id, state: initialState };
+  const tab: WorkspaceTerminalTab = { id, state: initialState, createdAt: Date.now() };
   setBucket(workspaceKey, { tabs: [...prev.tabs, tab], activeTabId: id });
   const ipc = ipcApi();
   if (!ipc) return tab;

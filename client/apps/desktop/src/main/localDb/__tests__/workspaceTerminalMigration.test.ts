@@ -157,3 +157,66 @@ describe('0100 workspace terminal migration', () => {
     expect(movedTabs(db)).toHaveLength(0);
   });
 });
+
+/**
+ * 0101 是纯 SQL（没有 companion script）：删掉 right_sidebar_tabs 里残留的
+ * kind='terminal' 行。0100 搬完之后，跑旧版本的用户还会往这张表写终端行（旧版
+ * 界面仍在），而新版本已经没有渲染方 —— 留着就是点开只有「敬请期待」的死页签。
+ */
+describe('0101 清掉 right_sidebar_tabs 里残留的终端行', () => {
+  const sql0101 =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('fs').readFileSync(
+      require('path').join(__dirname, '../../../../drizzle/0101_slippery_jack_murdock.sql'),
+      'utf8',
+    ) as string;
+
+  function apply0101(db: Database.Database): void {
+    for (const stmt of sql0101.split('--> statement-breakpoint')) {
+      const trimmed = stmt
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('--'))
+        .join('\n')
+        .trim();
+      if (trimmed) db.exec(trimmed);
+    }
+  }
+
+  it('drops terminal rows and keeps every other tab kind', () => {
+    const db = setupDb();
+    addSession(db, 's1', 'awb://default');
+    addTab(db, 't1', 's1', 'terminal');
+    addTab(db, 'f1', 's1', 'file-browser');
+    addTab(db, 'r1', 's1', 'review');
+
+    apply0101(db);
+
+    expect(db.prepare('SELECT id FROM right_sidebar_tabs ORDER BY id').all()).toEqual([
+      { id: 'f1' },
+      { id: 'r1' },
+    ]);
+  });
+
+  it('does not touch workspace_terminal_tabs', () => {
+    const db = setupDb();
+    addSession(db, 's1', 'awb://default');
+    addTab(db, 't1', 's1', 'terminal');
+    db.prepare(
+      `INSERT INTO workspace_terminal_tabs
+         (id, workspace_key, position, is_active, state, created_at, updated_at)
+       VALUES ('w1', 'awb://default', 0, 1, '{}', 1, 1)`,
+    ).run();
+
+    apply0101(db);
+
+    // 终端列表已经搬到新表 —— 清理旧表时连错表会把用户所有终端删掉。
+    expect(db.prepare('SELECT id FROM workspace_terminal_tabs').all()).toEqual([{ id: 'w1' }]);
+  });
+
+  it('is a no-op when no terminal rows remain', () => {
+    const db = setupDb();
+    addSession(db, 's1', 'awb://default');
+    addTab(db, 'f1', 's1', 'file-browser');
+    expect(() => apply0101(db)).not.toThrow();
+  });
+});

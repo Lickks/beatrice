@@ -58,6 +58,17 @@ import {
   mergeIOSSimulatorVisibleTabOrder,
   projectIOSSimulatorTabs,
 } from './iosSimulatorPluginAvailability';
+import { WorkspaceTerminalPanel } from '@/features/workspace-terminal/WorkspaceTerminalPanel';
+import { WorkspaceTerminalTabs } from '@/features/workspace-terminal/WorkspaceTerminalTabs';
+import {
+  activateTerminal,
+  closeTerminalAndDispose,
+  createTerminal,
+  ensureTerminal,
+  setTerminalHostWorkdir,
+  useWorkspaceTerminalBucket,
+} from '@/features/workspace-terminal/actions';
+import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
 
 const log = createLogger('rightSidebar.shell');
 /**
@@ -124,6 +135,14 @@ interface RightSidebarShellProps {
    * 无 tab 的 session 不会触发(见下方 effect 的 prev>0 判据)。detached 子窗口不传。
    */
   onAllTabsClosed?: () => void;
+  /**
+   * 本宿主是否挂了底部的终端横条（`TerminalDockHost`）。
+   *
+   * 主窗口内嵌形态为 true；独立子窗口（SidebarWindowLayout）为 false —— 那里没有
+   * 底部横条，用户的停靠偏好若停在 'bottom'，终端在这个窗口里就无处可挂。此时按
+   * 右栏处理（而不是什么都不显示），并由本窗口的页签行给出切回入口。
+   */
+  hostsBottomDock?: boolean;
 }
 
 export function RightSidebarShell({
@@ -143,6 +162,7 @@ export function RightSidebarShell({
   onAllTabsClosed,
   reserveLeftChromeActions = false,
   railChromeActionsHitHole = false,
+  hostsBottomDock = true,
 }: RightSidebarShellProps) {
   const { isFullscreen } = useMacFullscreen();
   const chromeActionsLeft =
@@ -182,6 +202,13 @@ export function RightSidebarShell({
     initRsbBrowserBridge();
     initIOSSimulatorFocusBridge();
   }, []);
+
+  // 登记本宿主的工作目录 —— main 推来的 `open-terminal` 命令不带 workdir（只有各
+  // renderer 的宿主自己知道），落地时按这里读到的算工作区。侧栏在"内嵌 ↔ 独立子
+  // 窗口"之间迁移时两个 renderer 各登各的，命令也各自在本地消费。
+  useEffect(() => {
+    setTerminalHostWorkdir(workdir);
+  }, [workdir]);
 
   // 订阅当前 sessionId 桶变化 —— useSyncExternalStore 在 sessionId 变化时,
   // 当次 render 就同步拿到新桶(cache miss 返回 EMPTY_BUCKET 单例,下面 hydrated
@@ -306,6 +333,73 @@ export function RightSidebarShell({
     }
   }, [bucket.hydrated, tabs.length, onAllTabsClosed]);
 
+  // ─── 工作区终端：页签进本条行，渲染体进内容区 ───
+  //
+  // 终端归工作区（不归会话），但它跟 RSB 页签共用同一条页签行 —— 这样「看终端」和
+  // 「看 Subagent」是同一层级的动作，而不是「终端藏在某个页签里」。两者仍是两个
+  // store、两种排序域，共享的只有外观与所在的那一行。
+  //
+  // 本宿主没有底部横条时（独立子窗口），停靠偏好若停在 bottom，按右栏处理 ——
+  // 那个窗口里没有第二条可以挂的地方，什么都不显示会变成一个点不动的入口。
+  const {
+    dock: terminalDock,
+    showing: terminalShowing,
+    setDock: setTerminalDock,
+    show: terminalShow,
+    hide: terminalHide,
+  } = useTerminalDock();
+  const { workspaceKey: terminalWorkspaceKey, bucket: terminalBucket } =
+    useWorkspaceTerminalBucket(workdir);
+  const effectiveTerminalDock = hostsBottomDock ? terminalDock : 'sidebar';
+  /**
+   * 内容区当前归终端（而不是归某个 RSB 页签）。
+   *
+   * 要求列表非空：关掉最后一条终端后自动把内容区还给 RSB。不然会停在"RSB 内容
+   * 被藏起来、终端那边又什么都没有"的空面板上，用户只能靠再点一次别处才能出来。
+   * 这也与底部的收尾一致（最后一条关掉后页签组整段消失，见 WorkspaceTerminalTabs）。
+   */
+  const terminalOwnsContent =
+    effectiveTerminalDock === 'sidebar' &&
+    terminalShowing &&
+    terminalBucket.hydrated &&
+    terminalBucket.tabs.length > 0;
+
+  /**
+   * 点终端页签：切到那一条，并把内容区让给终端。
+   *
+   * 与点 RSB 页签的区别在于「谁占内容区」是个两态开关，而不是一个 tab 列表里的
+   * 选择 —— 终端不在 right_sidebar_tabs 里，没有 activeTabId 可占。所以这里改的是
+   * `terminalShowing`；RSB 那边不需要清 active（终端显示时 RSB 内容整体隐藏，用户
+   * 切回任一 RSB 页签即恢复）。
+   */
+  const handleTerminalActivate = useCallback(
+    (tabId: string) => {
+      if (!terminalWorkspaceKey) return;
+      activateTerminal(terminalWorkspaceKey, tabId);
+      terminalShow();
+    },
+    [terminalShow, terminalWorkspaceKey],
+  );
+
+  // 终端停靠在底部时不在这条行上画页签 —— 那一份在底部横条自己那条行里。两处
+  // 同时画会让用户面对两份同名页签，且分不清点哪个才是"切过去"。
+  const extraTerminalTabs =
+    terminalWorkspaceKey && effectiveTerminalDock === 'sidebar' ? (
+      <WorkspaceTerminalTabs
+        bucket={terminalBucket}
+        pillVariant={unifiedTopbar ? 'chip' : 'flush'}
+        groupActive={terminalOwnsContent}
+        onActivate={handleTerminalActivate}
+        onClose={(tabId) => void closeTerminalAndDispose(terminalWorkspaceKey, tabId)}
+        onAdd={() => {
+          terminalShow();
+          void createTerminal(terminalWorkspaceKey);
+        }}
+        dock={effectiveTerminalDock}
+        onDockChange={setTerminalDock}
+      />
+    ) : null;
+
   const handleAdd = useCallback(
     (kind: TabKindId) => {
       if (!sessionId) {
@@ -314,6 +408,19 @@ export function RightSidebarShell({
       }
       if (kind === 'ios-simulator' && !iosSimulatorPluginAvailable) {
         log.warn('handleAdd ignored: iOS Simulator plugin is unavailable');
+        return;
+      }
+      // 终端不是 RSB 页签：它归工作区、页签直接进本条页签行（见 extraTabs）。这里
+      // 只负责「确保有一条并显示出来」，不往 right_sidebar_tabs 写行。
+      if (kind === 'terminal') {
+        if (!terminalWorkspaceKey) {
+          log.warn('handleAdd ignored: no terminal workspace', { workdir });
+          return;
+        }
+        terminalShow();
+        void ensureTerminal(terminalWorkspaceKey).catch((err) => {
+          log.error('open terminal failed', { terminalWorkspaceKey, err });
+        });
         return;
       }
       const plugin = getTabKind(kind);
@@ -332,7 +439,7 @@ export function RightSidebarShell({
         log.error('handleAdd failed', { sessionId, kind, err });
       });
     },
-    [iosSimulatorPluginAvailable, sessionId],
+    [iosSimulatorPluginAvailable, sessionId, terminalShow, terminalWorkspaceKey, workdir],
   );
 
   const handleClose = useCallback(
@@ -348,11 +455,14 @@ export function RightSidebarShell({
   const handleActivate = useCallback(
     (tabId: string) => {
       if (!sessionId) return;
+      // 点 RSB 页签 = 内容区改归 RSB。不还回去的话，终端会一直压在 RSB 内容上面
+      // （用户点了 Subagent，看到的还是终端）。
+      terminalHide();
       void setActiveTab(sessionId, tabId).catch((err) => {
         log.error('handleActivate failed', { sessionId, tabId, err });
       });
     },
-    [sessionId],
+    [sessionId, terminalHide],
   );
 
   const handleReorder = useCallback(
@@ -526,6 +636,7 @@ export function RightSidebarShell({
             pillVariant="chip"
             addButtonWrapperClassName="h-[30px]"
             iosSimulatorAvailable={iosSimulatorPluginAvailable}
+            extraTabs={extraTerminalTabs}
           />
           {/* 右端两态(M2,2026-07-09 Lizi 口径修订):
               - 贴右(默认)/ maximize 撑满:MainLayout 的 mac 浮层按钮钉在窗口
@@ -575,41 +686,66 @@ export function RightSidebarShell({
           onCloseAll={handleCloseAll}
           chromeWindowDrag={chromeWindowDrag}
           iosSimulatorAvailable={iosSimulatorPluginAvailable}
+          extraTabs={extraTerminalTabs}
         />
       )}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--panel-bg)]">
-        {/* 首次切到某 session 时 cache 尚未 hydrate(等 IPC list 回包),保留 panel
-            背景而非闪 EmptyState —— EmptyState 是"真的没 tab"的 Welcome 内容。
-            sessionId 为 null 也走这条:Shell 不显示任何内容(无激活会话)。 */}
-        {!bucket.hydrated ? null : tabs.length === 0 ? (
-          // tab 列表为空时永远渲染 EmptyState。审查页签只通过「+」dropdown 或
-          // EmptyState 的"打开审查"入口由用户主动创建。
-          <EmptyState
-            onAddFileTab={() => handleAdd('file-browser')}
-            onAddSideChatTab={() => handleAdd('side-chat')}
-            onAddReviewTab={() => handleAdd('review')}
-            onAddSubagentsTab={() => handleAdd('subagents')}
-            onAddBackgroundTasksTab={() => handleAdd('background-tasks')}
-            onAddBrowserTab={() => handleAdd('web-browser')}
-            onAddTerminalTab={() => handleAdd('terminal')}
-          />
-        ) : (
-          // 所有 tab 都挂载,只切换可见性(规则 7:杜绝切顶层 tab 时 plugin 内部 state /
-          // webview / 编辑器 / 文件树 expansion 全部丢失重建)。pointer-events 用
-          // `hidden` 自然 disable,visibility 状态由 onVisibilityChange 给 plugin。
-          tabs.map((tab) => (
-            <PluginBodyHost
-              key={tab.id}
-              tab={tab}
-              active={tab.id === activeTabId}
-              sessionId={sessionId}
+        {/* RSB 内容 —— 终端占用内容区时整体隐藏，但**保持挂载**：与规则 7 同理，
+            webview / 编辑器 / 文件树 expansion 不能因为看了眼终端就被重建。 */}
+        <div
+          className={
+            terminalOwnsContent ? 'hidden' : 'flex min-h-0 flex-1 flex-col overflow-hidden'
+          }
+        >
+          {/* 首次切到某 session 时 cache 尚未 hydrate(等 IPC list 回包),保留 panel
+              背景而非闪 EmptyState —— EmptyState 是"真的没 tab"的 Welcome 内容。
+              sessionId 为 null 也走这条:Shell 不显示任何内容(无激活会话)。 */}
+          {!bucket.hydrated ? null : tabs.length === 0 ? (
+            // tab 列表为空时永远渲染 EmptyState。审查页签只通过「+」dropdown 或
+            // EmptyState 的"打开审查"入口由用户主动创建。
+            <EmptyState
+              onAddFileTab={() => handleAdd('file-browser')}
+              onAddSideChatTab={() => handleAdd('side-chat')}
+              onAddReviewTab={() => handleAdd('review')}
+              onAddSubagentsTab={() => handleAdd('subagents')}
+              onAddBackgroundTasksTab={() => handleAdd('background-tasks')}
+              onAddBrowserTab={() => handleAdd('web-browser')}
+              onAddTerminalTab={() => handleAdd('terminal')}
+            />
+          ) : (
+            // 所有 tab 都挂载,只切换可见性(规则 7:杜绝切顶层 tab 时 plugin 内部 state /
+            // webview / 编辑器 / 文件树 expansion 全部丢失重建)。pointer-events 用
+            // `hidden` 自然 disable,visibility 状态由 onVisibilityChange 给 plugin。
+            tabs.map((tab) => (
+              <PluginBodyHost
+                key={tab.id}
+                tab={tab}
+                active={tab.id === activeTabId}
+                sessionId={sessionId}
+                workdir={workdir}
+                remoteHostId={remoteHostId}
+                deviceLinkDeviceId={deviceLinkDeviceId}
+                shellVisible={shellVisible}
+                t={t}
+              />
+            ))
+          )}
+        </div>
+        {/* 终端渲染体（停靠在右栏时挂这里；停靠在底部时由 TerminalDockHost 挂，两处
+            不会同时存在 —— 一个 xterm 实例只能有一个 DOM 宿主）。同样常挂、切可见性，
+            切回 RSB 页签不该丢掉终端已经滚过的内容。 */}
+        {effectiveTerminalDock === 'sidebar' && (
+          <div
+            className={
+              terminalOwnsContent ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'
+            }
+          >
+            <WorkspaceTerminalPanel
               workdir={workdir}
               remoteHostId={remoteHostId}
-              deviceLinkDeviceId={deviceLinkDeviceId}
-              shellVisible={shellVisible}
-              t={t}
+              active={terminalOwnsContent}
             />
-          ))
+          </div>
         )}
       </div>
     </div>
