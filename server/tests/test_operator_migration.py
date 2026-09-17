@@ -263,7 +263,7 @@ def test_cleanup_source_refuses_while_still_assigned(tmp_path: Path) -> None:
 
 
 def test_v8_database_gains_migration_table_and_restamps() -> None:
-    """老库（已 stamp v8、且没有 operator_migrations / control_sessions 表）启动后自动补齐并重戳到 v10。"""
+    """老库（已 stamp v8、且没有 operator_migrations / node_registrations 表）启动后自动补齐并重戳到当前版本。"""
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -278,6 +278,7 @@ def test_v8_database_gains_migration_table_and_restamps() -> None:
     ControlStore(engine=engine)  # 建出全套表
     with engine.begin() as conn:
         conn.execute(text("DROP TABLE operator_migrations"))
+        conn.execute(text("DROP TABLE node_registrations"))
         conn.execute(
             text("UPDATE schema_meta SET version = 8 WHERE component = 'control-plane'")
         )
@@ -288,8 +289,9 @@ def test_v8_database_gains_migration_table_and_restamps() -> None:
             text("SELECT version FROM schema_meta WHERE component='control-plane'")
         )
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
-    assert version == SCHEMA_VERSION == 10
+    assert version == SCHEMA_VERSION == 11
     assert "operator_migrations" in tables
+    assert "node_registrations" in tables
 
 
 def test_v9_database_drops_control_sessions_and_gains_epoch(tmp_path: Path) -> None:
@@ -341,7 +343,7 @@ def test_v9_database_drops_control_sessions_and_gains_epoch(tmp_path: Path) -> N
         )
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
         user_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(users)"))}
-    assert version == SCHEMA_VERSION == 10
+    assert version == SCHEMA_VERSION == 11
     assert "control_sessions" not in tables, "v10 必须把会话表删掉"
     assert {"session_epoch", "last_login_at"} <= user_cols
 

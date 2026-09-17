@@ -30,6 +30,7 @@ from awb_common.engine.gateway_proxy import start_from_env as start_gateway_prox
 from awb_common.isolation import harden_data_dir, probe_host_sandbox, set_gateway_proxy
 from awb_common.log_context import bind as bind_log_context
 from awb_node.agent import NodeAgent
+from awb_node.node_credential import resolve_credential as resolve_node_credential
 from awb_common.node_ops import NodeOperations, NodeOpsError, UserProjectionStore
 from awb_common.node_tokens import NodeTokenError, NodeTokenVerifier
 from awb_node.session.process_registry import ProcessRegistry
@@ -152,7 +153,11 @@ def _execution_node_readiness(
         **_engine_probes(settings),
         "node_agent": {
             "started": agent._task is not None and not agent._task.done(),
-            "registered": agent.last_response is not None,
+            # registered 指的是「控制面认下了这台节点」。自己报了到、但管理端还没批准
+            # 的时候它必须是 false，否则 /ready 会报 ready，运维在管理端却看不到这台
+            # 节点，两边对不上账。pending_approval 明确说出卡在哪一步。
+            "registered": agent.last_response is not None and not agent.registration_pending,
+            "pending_approval": agent.registration_pending,
         },
     }
     try:
@@ -288,9 +293,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return verifier.verify_admin_token(token, node_id=node_id)
         except NodeTokenError as error:
             client_host = request.client.host if request.client else ""
+            # 本机命令行（awbctl）用节点自己的凭证当管理票。凭证来自 env 或数据目录里
+            # 那份自持文件，取法必须与节点进程和 awbctl 完全一致，否则会出现「节点跑着、
+            # 命令行说凭证不对」。这里只读不建：鉴权失败不该凭空造出一枚凭证。
             if client_host in {"127.0.0.1", "::1", "localhost", "testclient"} and secrets_equal(
                 token,
-                str(getattr(settings, "node_credential", "") or ""),
+                resolve_node_credential(settings, create=False),
             ):
                 return {"sub": "local-node-cli", "node_id": node_id, "aud": "local-node-ops"}
             raise HTTPException(status_code=401, detail={"error": str(error), "code": "auth_node_admin_invalid"}) from error

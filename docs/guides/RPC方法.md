@@ -7,7 +7,7 @@
 | 凭证 | 签发方 | 使用范围 | 保存位置 |
 |---|---|---|---|
 | Node access token | CP | 用户直连归属节点；续期与登出也用它 | 客户端 Electron main；节点用 CP 公钥验签 |
-| Node credential | CP 创建节点时生成 | 节点注册、心跳 | 节点保存明文；CP 保存哈希 |
+| Node credential | 节点自己 | 节点注册、心跳 | 节点自己生成并保管明文（数据目录 `node-credential`，0600）；CP 只在批准时登记哈希 |
 | Node admin token | CP | CP 调节点管理接口 | 短期按次使用 |
 | Admin token | CP 部署配置 | CP Admin Web 和管理 API | CP 运维侧 |
 | Claude OAuth | Claude | 节点执行 Claude | 仅归属节点 |
@@ -50,7 +50,7 @@ CP `admin_*` RPC 分组：
 
 | 前缀 | 覆盖 |
 |---|---|
-| `admin_node_*` | 节点创建 / 查询 / 更新；以及经 node admin token 代理到节点的运行时快照、资源、设置、模型目录与连通性、Claude 凭据（status / sync / verify / clear）、用量、会话列表、停会话 |
+| `admin_node_*` | 节点创建 / 查询 / 更新 / 自注册审批（`admin_node_registration_list` 待审批列表、`admin_node_registration_approve` 批准、`admin_node_registration_refuse` 拒绝）；以及经 node admin token 代理到节点的运行时快照、资源、设置、模型目录与连通性、Claude 凭据（status / sync / verify / clear）、用量、会话列表、停会话 |
 | `admin_operator_*` | 用户增删改查、指派节点、重置密码、生命周期（suspend / resume / archive / set_active）；以及代理到归属节点的用户详情、工作区、配额、doctor、provision、runtime stop、用量、数据清理、会话与进程列表 |
 | `admin_operator_migration_*` | 用户跨节点迁移：`admin_operator_migration_plan`（预检）、`admin_operator_migrate`（启动后台作业）、`admin_operator_migration_status`（按 migration_id 或 user_id 查进度）、`admin_operator_migrate_cleanup_source`（成功后清源节点数据） |
 | `admin_usage_overview` | 跨节点用量汇总 |

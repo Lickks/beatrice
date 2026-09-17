@@ -65,6 +65,21 @@ export type NodeCredentialResult = {
   warnings?: string[];
 };
 
+/** 节点自注册申请。管理员批准前，这台节点在平台里还不存在。 */
+export type NodeRegistration = {
+  node_id: string;
+  reason: string;
+  status: string;
+  name: string;
+  public_url: string;
+  management_url?: string | null;
+  server_version?: string | null;
+  source_ip?: string | null;
+  attempts: number;
+  first_seen_at: string;
+  last_seen_at: string;
+};
+
 export type ControlPlaneOperator = {
   id: string;
   username: string;
@@ -117,6 +132,27 @@ export function updateNode(token: string, nodeId: string, changes: Record<string
   return rpc<ControlPlaneNode | { node: ControlPlaneNode }>(token, "admin_node_update", {
     node_id: nodeId,
     ...changes,
+  });
+}
+
+export async function listNodeRegistrations(token: string): Promise<NodeRegistration[]> {
+  const result = await rpc<{ registrations: NodeRegistration[] }>(
+    token,
+    "admin_node_registration_list"
+  );
+  return result.registrations || [];
+}
+
+export async function approveNodeRegistration(token: string, nodeId: string, name?: string) {
+  return rpc<{ node: ControlPlaneNode }>(token, "admin_node_registration_approve", {
+    node_id: nodeId,
+    name,
+  });
+}
+
+export async function refuseNodeRegistration(token: string, nodeId: string) {
+  return rpc<{ registration: NodeRegistration }>(token, "admin_node_registration_refuse", {
+    node_id: nodeId,
   });
 }
 

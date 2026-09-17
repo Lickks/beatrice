@@ -61,17 +61,18 @@ class ControlPlaneServiceTests(unittest.TestCase):
         )
 
     def test_schema_version_matches_store(self) -> None:
-        # 本分支把 CP schema 推到 10（分组 v4、属性入表 v5、属性按引擎分 v6、
+        # 本分支把 CP schema 推到 11（分组 v4、属性入表 v5、属性按引擎分 v6、
         # 删人工档位列 v7、删模型登记表并给绑定去外键 v8、加迁移作业表 v9、
-        # 登录凭证收成一枚：加 session_epoch / last_login_at、删 control_sessions v10）。
-        self.assertEqual(SCHEMA_VERSION, 10)
+        # 登录凭证收成一枚：加 session_epoch / last_login_at、删 control_sessions v10、
+        # 节点自注册待审批队列 node_registrations v11）。
+        self.assertEqual(SCHEMA_VERSION, 11)
         with self.store._session() as session:
             stamped = session.scalar(
                 select(models.SchemaMeta.version).where(
                     models.SchemaMeta.component == "control-plane"
                 )
             )
-        self.assertEqual(stamped, 10)
+        self.assertEqual(stamped, 11)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")
@@ -101,6 +102,125 @@ class ControlPlaneServiceTests(unittest.TestCase):
             node_id=node_id, credential=credential, metadata={"disk_percent": 40}
         )
         self.assertEqual(heartbeat["node"]["metadata"], {"disk_percent": 40})
+
+    def test_node_self_registration_waits_for_approval(self) -> None:
+        """没见过的 node_id 报到：不建节点、不发管理票，只挂一条待审批。"""
+        pending = self.service.register_node(
+            node_id="node-new",
+            credential="self-generated-credential",
+            name="worker-new",
+            public_url="https://node-new.example",
+            management_url="http://node-new:8788",
+            server_version="1.2.3",
+            source_ip="10.0.9.31",
+        )
+        self.assertIsNone(pending["node"])
+        self.assertNotIn("node_admin_token", pending)
+        self.assertEqual(pending["warnings"], ["node_pending_approval"])
+        self.assertEqual(pending["user_projections"], [])
+        self.assertEqual(pending["registration"]["reason"], "new")
+        # 关键：待审批期间平台里**没有**这台节点，够不到任何真实数据。
+        self.assertIsNone(self.store.get_node("node-new"))
+
+        listed = self.service.list_node_registrations()
+        self.assertEqual([row["node_id"] for row in listed], ["node-new"])
+        self.assertEqual(listed[0]["name"], "worker-new")
+        self.assertEqual(listed[0]["source_ip"], "10.0.9.31")
+        # 凭证哈希不随列表下发到管理端前端。
+        self.assertNotIn("credential_hash", listed[0])
+
+        approved = self.service.approve_node_registration(node_id="node-new")
+        self.assertEqual(approved["node"]["name"], "worker-new")
+        self.assertEqual(approved["node"]["public_url"], "https://node-new.example")
+        self.assertEqual(self.service.list_node_registrations(), [])
+
+        # 批准后这台节点才认凭证，且认的就是它自己生成的那一枚。
+        registered = self.service.register_node(
+            node_id="node-new", credential="self-generated-credential"
+        )
+        self.assertEqual(registered["node"]["status"], "online")
+        self.assertTrue(registered["node_admin_token"])
+
+    def test_credential_mismatch_registration_does_not_touch_live_node(self) -> None:
+        """凭证对不上时**一个字段都不写进 nodes 行**，线上那台照旧。
+
+        这是本次改动的安全核心：此前「凭证错就 401」，但顶替者可以先把自己登记成
+        一台新节点拿到管理票，再把 nodes 里的对外地址改成自己的，之后登录下发
+        node.url 就会把该节点的用户引到他的机器上。现在这条链在第一步就断掉。
+        """
+        created = self.service.create_node(name="node-a", public_url="https://node-a.example")
+        node_id = created["node"]["id"]
+        self.service.register_node(node_id=node_id, credential=created["credential"])
+        before = self.store.get_node(node_id)
+
+        impersonation = self.service.register_node(
+            node_id=node_id,
+            credential="attacker-chosen-credential",
+            name="node-a",
+            public_url="https://attacker.example",
+            source_ip="203.0.113.9",
+        )
+        self.assertIsNone(impersonation["node"])
+        self.assertNotIn("node_admin_token", impersonation)
+        self.assertEqual(impersonation["registration"]["reason"], "credential_mismatch")
+        self.assertEqual(impersonation["registration"]["source_ip"], "203.0.113.9")
+
+        after = self.store.get_node(node_id)
+        self.assertEqual(after["public_url"], before["public_url"])
+        self.assertEqual(after["name"], before["name"])
+        self.assertEqual(after["status"], before["status"])
+        self.assertFalse(self.store.authenticate_node_credential(node_id, "attacker-chosen-credential"))
+        self.assertTrue(self.store.authenticate_node_credential(node_id, created["credential"]))
+
+    def test_approving_mismatch_rotates_credential_and_old_one_dies(self) -> None:
+        """重装丢了本地凭证的走法：批准即轮换，旧凭证当场失效。"""
+        created = self.service.create_node(name="node-a", public_url="https://node-a.example")
+        node_id = created["node"]["id"]
+        self.service.register_node(node_id=node_id, credential=created["credential"])
+
+        self.service.register_node(
+            node_id=node_id, credential="fresh-credential", public_url="https://node-a.example"
+        )
+        self.service.approve_node_registration(node_id=node_id)
+
+        self.assertTrue(self.store.authenticate_node_credential(node_id, "fresh-credential"))
+        self.assertFalse(self.store.authenticate_node_credential(node_id, created["credential"]))
+
+    def test_empty_credential_cannot_create_a_registration(self) -> None:
+        """空凭证不能立登记——批下来等于节点用空串当凭证，谁都能顶它。"""
+        with self.assertRaises(AuthenticationError):
+            self.service.register_node(
+                node_id="node-x", credential="", public_url="https://x.example"
+            )
+        self.assertEqual(self.service.list_node_registrations(), [])
+
+    def test_refusal_keeps_row_but_leaves_pending_list(self) -> None:
+        """拒绝之后不再出现在待办列表里；换了凭证（真节点重装）才回来。"""
+        self.service.register_node(
+            node_id="node-noisy", credential="c1", public_url="https://n.example"
+        )
+        self.service.refuse_node_registration(node_id="node-noisy")
+        self.assertEqual(self.service.list_node_registrations()[0]["status"], "refused")
+
+        # 同一个凭证一直重报：状态留在 refused，不反复打扰管理员。
+        self.service.register_node(
+            node_id="node-noisy", credential="c1", public_url="https://n.example"
+        )
+        self.assertEqual(self.service.list_node_registrations()[0]["status"], "refused")
+
+        # 换了凭证是实质性变化：翻回待审批。
+        self.service.register_node(
+            node_id="node-noisy", credential="c2", public_url="https://n.example"
+        )
+        self.assertEqual(self.service.list_node_registrations()[0]["status"], "pending")
+
+    def test_node_id_shape_is_enforced(self) -> None:
+        """自注册的 node_id 是外部输入且直接落主键列，形状要在这里卡死。"""
+        for bad in ("", "   ", "a" * 65, "node/../evil", "node id"):
+            with self.assertRaises(ValidationError):
+                self.service.register_node(
+                    node_id=bad, credential="c", public_url="https://x.example"
+                )
 
     def test_assignment_allows_offline_with_warning(self) -> None:
         node = self.service.create_node(
@@ -848,6 +968,85 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(status_payload["auth"]["modes"], ["gateway", "claude_subscription"])
             self.assertEqual(status["status"], "failed")
             self.assertEqual(status["error"], "db unavailable")
+
+    def test_unapproved_node_registration_over_http(self) -> None:
+        """自注册的 HTTP 面：报到挂待审批、批准、之后才认心跳。
+
+        ``record_node_config_sync`` 会往 nodes 行写，未批准的节点没有那一行。这条
+        路径上的守卫（``_node_sync`` 只在有 node 时对账）是 HTTP 层独有的，服务层
+        单测覆盖不到——所以在这里走一遍真实的请求。
+        """
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ):
+            settings = Settings(
+                role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            headers = {"Authorization": "Bearer admin-test"}
+
+            # 节点第一次报到。带 config_revision 一起发，模拟真实心跳负载——
+            # 未批准时这条不能被当成节点记录去对账。
+            pending = client.post(
+                "/node/register",
+                headers={"Authorization": "Bearer node-self-generated"},
+                json={
+                    "node_id": "node-fresh", "name": "worker-fresh",
+                    "public_url": "https://fresh.example", "management_url": "http://fresh:8788",
+                    "server_version": "0.1.0", "config_revision": 7,
+                    "config_sync_status": "applied",
+                },
+            )
+            self.assertEqual(pending.status_code, 200, pending.text)
+            payload = pending.json()["result"]
+            self.assertIsNone(payload["node"])
+            self.assertEqual(payload["warnings"], ["node_pending_approval"])
+            self.assertNotIn("node_admin_token", payload)
+
+            # 待审批期间不能因为 config_revision 而凭空建出节点记录。
+            self.assertEqual(store.list_nodes(), [])
+
+            listing = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_node_registration_list", "params": {}},
+            ).json()["result"]["registrations"]
+            self.assertEqual([row["node_id"] for row in listing], ["node-fresh"])
+            self.assertEqual(listing[0]["name"], "worker-fresh")
+            self.assertTrue(listing[0]["source_ip"])
+
+            # 心跳在批准前必须被拒（没有这条节点），而不是静默写坏数据。
+            before = client.post(
+                "/node/heartbeat",
+                headers={"Authorization": "Bearer node-self-generated"},
+                json={"node_id": "node-fresh", "config_revision": 0},
+            )
+            self.assertEqual(before.status_code, 401, before.text)
+
+            approved = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_node_registration_approve",
+                      "params": {"node_id": "node-fresh"}},
+            ).json()["result"]
+            self.assertEqual(approved["node"]["name"], "worker-fresh")
+            self.assertEqual(approved["node"]["public_url"], "https://fresh.example")
+
+            # 批准之后同一枚凭证立刻生效。
+            after = client.post(
+                "/node/heartbeat",
+                headers={"Authorization": "Bearer node-self-generated"},
+                json={"node_id": "node-fresh", "config_revision": 0},
+            )
+            self.assertEqual(after.status_code, 200, after.text)
+            self.assertEqual(after.json()["result"]["node"]["status"], "online")
+
+            # 待办列表清空。
+            remaining = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_node_registration_list", "params": {}},
+            ).json()["result"]["registrations"]
+            self.assertEqual(remaining, [])
 
     def test_model_group_http_contract(self) -> None:
         """模型分组的 HTTP 面：增删改、绑模型、挂账号、默认分组、删组后的回落。"""

@@ -1816,6 +1816,30 @@ button.op-card:hover:not(:disabled) {
   box-shadow: var(--shadow-panel);
 }
 
+.resource-pending {
+  margin-bottom: 1.25rem;
+  padding: 0.85rem 0.95rem 0.35rem;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  background: var(--warn-soft);
+}
+
+.resource-pending .resource-section-head {
+  margin-top: 0;
+}
+
+.resource-pending .table-wrap {
+  margin-top: 0.6rem;
+  background: var(--panel);
+}
+
+.resource-pending-actions {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
 .resource-metric {
   min-width: 0;
   padding: 0.75rem 0.85rem;

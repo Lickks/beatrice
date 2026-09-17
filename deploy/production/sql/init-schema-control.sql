@@ -126,6 +126,21 @@ CREATE TABLE IF NOT EXISTS node_credentials (
     CONSTRAINT fk_control_credential_node FOREIGN KEY (node_id) REFERENCES nodes(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点注册和心跳凭证，只存哈希';
 
+CREATE TABLE IF NOT EXISTS node_registrations (
+    node_id VARCHAR(64) PRIMARY KEY COMMENT '自报到的节点 ID；批准后成为 nodes.id',
+    reason VARCHAR(32) NOT NULL COMMENT 'new=没见过的节点 / credential_mismatch=见过但凭证对不上',
+    status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT 'pending=待审批 / refused=已拒绝',
+    name VARCHAR(128) NOT NULL COMMENT '节点自报的显示名',
+    public_url VARCHAR(2048) NOT NULL COMMENT '节点自报的对外地址',
+    management_url VARCHAR(2048) NULL COMMENT '节点自报的管理地址',
+    server_version VARCHAR(128) NULL COMMENT '节点自报的服务端版本',
+    credential_hash VARCHAR(64) NOT NULL COMMENT '节点自持凭证的 SHA-256；批准时装的就是这一份',
+    source_ip VARCHAR(64) NULL COMMENT '最近一次报到的来源地址，供管理员判断要不要批准',
+    attempts INT NOT NULL DEFAULT 1 COMMENT '报到次数；节点每个心跳周期重报一次',
+    first_seen_at VARCHAR(40) NOT NULL COMMENT '首次报到时间',
+    last_seen_at VARCHAR(40) NOT NULL COMMENT '最近一次报到时间'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点自注册待审批队列；批准后建 nodes 行并删本行';
+
 CREATE TABLE IF NOT EXISTS platform_settings (
     setting_key VARCHAR(128) PRIMARY KEY COMMENT '设置键，如 model.catalog.snapshot、client.releases',
     value_json MEDIUMTEXT NOT NULL COMMENT 'JSON 值',
@@ -134,5 +149,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 10, UTC_TIMESTAMP())
+VALUES ('control-plane', 11, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

@@ -1260,7 +1260,9 @@ def harden_data_dir(settings: Settings) -> dict[str, Any]:
     if ops.is_dir():
         _chmod(ops, 0o711)
 
-    secret_names = ["awb.sqlite3", ".seeded_operators"]
+    # node-credential 是节点自己的身份凭证，与 profile / sqlite 同级敏感：operator
+    # 用户读不到才算数（它的生成口已经用 0600 创建，这里是兜底 chmod）。
+    secret_names = ["awb.sqlite3", ".seeded_operators", "node-credential"]
     for name in secret_names:
         _chmod(data / name, 0o600)
     for profile in data.glob("*-profile.json"):

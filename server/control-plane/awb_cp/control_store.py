@@ -27,7 +27,7 @@ from awb_cp import models as m
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -333,10 +333,28 @@ class ControlStore:
             "metadata": row.metadata_json or {},
         }
 
-    def create_node(self, *, name: str, public_url: str, credential: str | None = None, node_id: str | None = None) -> tuple[dict[str, Any], str]:
+    def create_node(
+        self,
+        *,
+        name: str,
+        public_url: str,
+        credential: str | None = None,
+        credential_hash: str | None = None,
+        node_id: str | None = None,
+    ) -> tuple[dict[str, Any], str | None]:
+        """建一台节点并登记一枚凭证。
+
+        两条来路：管理端「新建节点」给明文（返回它也只为让管理员抄进节点环境变量），
+        批准自注册登记给 ``credential_hash``（节点自己生成的凭证，明文不经过这里）。
+        两者都给或都不给都是调用方的错，明文与哈希不可能同时是权威。
+        """
+        if credential is not None and credential_hash is not None:
+            raise ValueError("create_node takes credential or credential_hash, not both")
         now = iso_utc()
         node_id = node_id or new_id("node_")
-        credential = credential or new_opaque_token("ncred_")
+        if credential_hash is None:
+            credential = credential or new_opaque_token("ncred_")
+            credential_hash = hash_secret(credential)
         try:
             with self._session() as session:
                 session.add(
@@ -349,7 +367,7 @@ class ControlStore:
                 session.add(
                     m.NodeCredential(
                         id=new_id("ncred_"), node_id=node_id,
-                        credential_hash=hash_secret(credential), created_at=now,
+                        credential_hash=credential_hash, created_at=now,
                     )
                 )
         except IntegrityError as exc:
@@ -410,6 +428,125 @@ class ControlStore:
             if valid and row is not None:
                 row.last_used_at = iso_utc()
             return valid
+
+    def replace_node_credential_hash(self, node_id: str, credential_hash: str) -> None:
+        """把节点凭证整份换掉：旧的全作废，给的哈希生效。
+
+        批准一次自注册登记走这里。收的是**哈希**不是明文——自注册的凭证由节点自己
+        生成并保管，控制面从头到尾没见过明文，只在批准时把节点提上来的哈希登记下来。
+        旧凭证留 ``revoked_at`` 而不是删行，是为了让「这台节点什么时候换过凭证」在
+        库里查得到。
+        """
+        now = iso_utc()
+        with self._session() as session:
+            for row in session.scalars(
+                select(m.NodeCredential).where(
+                    m.NodeCredential.node_id == node_id,
+                    m.NodeCredential.revoked_at.is_(None),
+                )
+            ):
+                row.revoked_at = now
+            session.add(
+                m.NodeCredential(
+                    id=new_id("ncred_"),
+                    node_id=node_id,
+                    credential_hash=credential_hash,
+                    created_at=now,
+                )
+            )
+
+    def upsert_node_registration(self, node_id: str, **changes: Any) -> dict[str, Any]:
+        """记一条待审批登记。同一个 node_id 反复报到只更新观察到的信息。
+
+        ``credential_hash`` 跟着**最近一次**报到走：批准时装的就是管理员点下去那一刻
+        正在申请的这份凭证。留着第一次的会让「真节点重装后换的新凭证」永远批不进来，
+        而管理员在界面上看到的又始终是另一个人。
+        """
+        now = iso_utc()
+        with self._session() as session:
+            row = session.get(m.NodeRegistration, node_id)
+            if row is None:
+                row = m.NodeRegistration(
+                    node_id=node_id,
+                    first_seen_at=now,
+                    last_seen_at=now,
+                    attempts=1,
+                    status="pending",
+                    **changes,
+                )
+                session.add(row)
+            else:
+                row.reason = str(changes.get("reason") or row.reason)
+                row.name = str(changes.get("name") or row.name)
+                row.public_url = str(changes.get("public_url") or row.public_url)
+                row.management_url = changes.get("management_url") or row.management_url
+                row.server_version = changes.get("server_version") or row.server_version
+                row.source_ip = changes.get("source_ip") or row.source_ip
+                row.last_seen_at = now
+                row.attempts = int(row.attempts) + 1
+                # 换了凭证是实质性变化：同一个人一直拿同一份重试就一直是 refused，
+                # 不再反复打扰管理员。
+                if row.credential_hash != str(changes["credential_hash"]):
+                    row.status = "pending"
+                row.credential_hash = str(changes["credential_hash"])
+            session.flush()
+            return self._public_registration(row)
+
+    @staticmethod
+    def _public_registration(row: m.NodeRegistration) -> dict[str, Any]:
+        return {
+            "node_id": row.node_id,
+            "reason": row.reason,
+            "status": row.status,
+            "name": row.name,
+            "public_url": row.public_url,
+            "management_url": row.management_url,
+            "server_version": row.server_version,
+            "source_ip": row.source_ip,
+            "attempts": int(row.attempts),
+            "first_seen_at": row.first_seen_at,
+            "last_seen_at": row.last_seen_at,
+        }
+
+    def get_node_registration(self, node_id: str) -> dict[str, Any] | None:
+        with self._session() as session:
+            row = session.get(m.NodeRegistration, node_id)
+            return self._public_registration(row) if row else None
+
+    def node_registration_credential_hash(self, node_id: str) -> str | None:
+        """登记里那份待批准的凭证哈希。
+
+        单独一个取值口而不是塞进 ``_public_registration``：哈希不该跟着列表接口发到
+        管理端前端，批准时在服务端内部取一次就够了。
+        """
+        with self._session() as session:
+            row = session.get(m.NodeRegistration, node_id)
+            return row.credential_hash if row else None
+
+    def list_node_registrations(self) -> list[dict[str, Any]]:
+        with self._session() as session:
+            rows = session.scalars(
+                select(m.NodeRegistration).order_by(
+                    m.NodeRegistration.first_seen_at, m.NodeRegistration.node_id
+                )
+            )
+            return [self._public_registration(row) for row in rows]
+
+    def delete_node_registration(self, node_id: str) -> None:
+        with self._session() as session:
+            row = session.get(m.NodeRegistration, node_id)
+            if row is not None:
+                session.delete(row)
+
+    def set_node_registration_status(self, node_id: str, status: str) -> dict[str, Any]:
+        with self._session() as session:
+            row = session.get(m.NodeRegistration, node_id)
+            if row is None:
+                raise NotFoundError(f"node registration not found: {node_id}")
+            row.status = status
+            row.last_seen_at = iso_utc()
+            session.flush()
+            return self._public_registration(row)
 
     def _node_runtime_update(self, node_id: str, *, heartbeat: bool, **changes: Any) -> dict[str, Any]:
         allowed = {

@@ -83,7 +83,18 @@ def _node_ops_credential(args: argparse.Namespace) -> str | None:
     if value is None:
         value = os.environ.get("AWB_NODE_CREDENTIAL")
     value = str(value or "").strip()
-    return value or None
+    if value:
+        return value
+    # 凭证现在由节点自持（数据目录里那份），env 只是可选的覆盖。本机命令行要能直接
+    # 用起来，就得跟节点进程走同一条解析——否则同一个容器里，节点跑得好好的，运维
+    # 敲 awbctl 却说自己没凭证。
+    try:
+        from awb_node.node_credential import resolve_credential
+        from awb_common.config import load_settings
+
+        return resolve_credential(load_settings(getattr(args, "config", None))) or None
+    except Exception:  # noqa: BLE001 - 取不到就当没配，别把 CLI 拖崩
+        return None
 
 
 def _node_ops_base_url(args: argparse.Namespace) -> str:

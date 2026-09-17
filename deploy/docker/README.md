@@ -29,12 +29,12 @@ cp deploy/docker/.env.lab.example deploy/docker/.env.lab
 
 - `AWB_LAB_HOST`（桌面访问 lab 用的地址；见上）
 - CP `AWB_ADMIN_TOKEN` 和 Ed25519 签名密钥路径
-- 每个节点的 `AWB_NODE_ID`、`AWB_NODE_PUBLIC_URL` 和 `AWB_NODE_CREDENTIAL`
+- 每个节点的 `AWB_NODE_ID`、`AWB_NODE_PUBLIC_URL`
 - 节点只读的 CP 公钥
 - 各角色独立的 MySQL database
 - 节点 Claude OAuth 或 Anthropic 网关配置
 
-节点先在 CP 创建。Node credential 只显示一次，用于节点注册和心跳。
+lab 用 `AWB_BOOTSTRAP_NODES_JSON` 在 CP 启动时把节点预注册好，所以 compose 里仍给每个节点写死了 `AWB_NODE_CREDENTIAL`——那是给 lab 用的固定值，省去每次重建都点一遍批准。生产不用这套：节点自己生成凭证、走管理端待审批（见 [`docs/ops/部署手册-生产-Node.md`](../../docs/ops/部署手册-生产-Node.md) 1.3 / 1.7），`AWB_NODE_CREDENTIAL` 不再是必填项。
 
 ## 启动
 

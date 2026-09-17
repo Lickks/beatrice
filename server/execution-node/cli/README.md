@@ -8,12 +8,13 @@
 
 ```bash
 export AWB_ROLE=execution-node
-export AWB_NODE_CREDENTIAL='node-ops-secret'
 ```
 
-默认节点 API 为 `http://127.0.0.1:8788/internal/admin`。特殊部署可设置 `AWB_NODE_OPS_URL` 或传 `--node-ops-url`。
+凭证不用手工准备：节点首次启动时自己生成一枚并保管在 `$AWB_DATA_DIR/node-credential`（权限 0600），CLI 与节点进程走同一条解析，直接就能用。
 
-凭证优先放在 `AWB_NODE_CREDENTIAL`，也可传 `--node-ops-credential`。Node credential 由 CP 在创建节点时生成，节点 CLI 不在本地改写。
+`AWB_NODE_CREDENTIAL` 只在两类情况下需要显式设：沿用旧部署写死在环境里的那一枚，或者你要主动换一枚。传 `--node-ops-credential` 可临时覆盖。节点 CLI 不改写凭证，也不生成新的。
+
+默认节点 API 为 `http://127.0.0.1:8788/internal/admin`。特殊部署可设置 `AWB_NODE_OPS_URL` 或传 `--node-ops-url`。
 
 ## 应急命令
 

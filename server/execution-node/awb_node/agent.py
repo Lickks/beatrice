@@ -7,6 +7,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable
 
+from awb_node.node_credential import resolve_credential
+
 log = logging.getLogger("awb.node-agent")
 
 
@@ -66,6 +68,9 @@ class NodeAgent:
             else getattr(settings, "node_heartbeat_interval_sec", 15.0)
         )
         self.last_response: dict[str, Any] | None = None
+        #: 控制面认不出这台节点、自注册申请挂在待审批。true 时不发心跳——没有 nodes
+        #: 行，心跳带上去的资源快照与控制面那个 node_id 谁也接不住。
+        self.registration_pending = False
         self.config_revision = 0
         self.config_sync_status = "pending"
         self.config_sync_error: str | None = None
@@ -88,10 +93,8 @@ class NodeAgent:
         return f"{base}{path}"
 
     def _credential(self) -> str:
-        credential = str(getattr(self.settings, "node_credential", "") or "")
-        if not credential:
-            raise NodeAgentError("node_credential is not configured")
-        return credential
+        """本机凭证。env 优先，没有就用（或生成）数据目录里那份。"""
+        return resolve_credential(self.settings, log=log)
 
     def _apply_projections(self, response: dict[str, Any]) -> None:
         if self.projection_upsert is None:
@@ -131,6 +134,11 @@ class NodeAgent:
         self.config_sync_status = "applied"
         self.config_sync_error = None
 
+    @staticmethod
+    def _payload(response: dict[str, Any]) -> dict[str, Any]:
+        payload = response.get("result") if isinstance(response.get("result"), dict) else response
+        return payload if isinstance(payload, dict) else {}
+
     async def register_once(self) -> dict[str, Any]:
         response = await asyncio.to_thread(
             self.transport,
@@ -138,6 +146,9 @@ class NodeAgent:
             self._identity(),
             self._credential(),
         )
+        # 控制面认不出这台节点时回的是 200 + 空 node：申请已经记下了，等管理员批准。
+        # 这不是失败，别再每 15 秒当异常报一次——日志里刷屏会把真正的故障盖掉。
+        self.registration_pending = not self._payload(response).get("node")
         self._apply_response(response)
         self.last_response = response
         return response
@@ -187,12 +198,25 @@ class NodeAgent:
 
     async def _run(self) -> None:
         registered = False
+        announced_pending = False
         while not self._stop.is_set():
             try:
                 if not registered:
                     await self.register_once()
-                    registered = True
-                await self.heartbeat_once()
+                    # 待审批时保持「未注册」，下一轮继续报到——管理员的批准就是在某次
+                    # 报到里生效的，不自报就永远等不到。不 pending 才真的算注册上了。
+                    registered = not self.registration_pending
+                    if self.registration_pending and not announced_pending:
+                        log.info(
+                            "waiting for control plane to approve this node (%s); "
+                            "no action needed on the node",
+                            str(getattr(self.settings, "node_id", "") or ""),
+                        )
+                        announced_pending = True
+                    elif not self.registration_pending:
+                        announced_pending = False
+                if not self.registration_pending:
+                    await self.heartbeat_once()
             except Exception as e:
                 registered = False
                 log.warning("node registration or heartbeat failed: %s", e)

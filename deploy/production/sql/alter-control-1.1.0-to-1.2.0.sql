@@ -1,4 +1,4 @@
--- Control Plane 表结构升级：1.1.0 → 1.2.0。schema 版本 5 → 10。
+-- Control Plane 表结构升级：1.1.0 → 1.2.0。schema 版本 5 → 11。
 --
 -- 对哪个库执行
 --   beatrice_control（或现场给 CP 起的独立库名）。**不要对 Node 库执行。**
@@ -7,7 +7,7 @@
 -- 何时执行
 --   已有 1.1.0 环境（schema v5）升级到 1.2.0 应用镜像之前或之后都可以，执行一次即可。
 --   新环境不用执行：init-schema-control.sql 已经是本版。
---   中间状态也能直接跑：v6 / v7 / v8 / v9 的库按自身状态补齐到 v10，不必先补跑历史脚本。
+--   中间状态也能直接跑：v6 / v7 / v8 / v9 / v10 的库按自身状态补齐到 v11，不必先补跑历史脚本。
 --
 -- 改了什么
 --   本版把「模型」这条线整体重做，给用户跨节点迁移加了作业表，并把登录凭证收成一枚。
@@ -55,12 +55,21 @@
 --       control_sessions      删表。**存量登录态全部失效**：升级后所有人都要重新登录
 --                             一次，之后不再有这回事。这是本版唯一需要现场知情的动作。
 --
+--   六、节点不再需要管理端预先建（v10 → v11）
+--     原来新节点上线是「管理端先建节点 → 生成一枚凭证 → 人工抄进节点环境变量」，
+--     两边必须对上才能注册。本版改成节点自注册：节点首次启动自己生成凭证并留在本机，
+--     起来直接向控制面报到；控制面认不出这个 node_id 就记一条待审批，管理员在管理端
+--     「资源 → 待审批」点批准即完成接入。
+--       node_registrations  新表。自注册待审批队列；批准后建 nodes 行并删本行。
+--     存量节点不受影响：升级后旧凭证继续有效，不需要重新批准。
+--
 -- 数据影响
 --   分组绑定、显示名、上下文窗口、辅助模型标记全部保留。会丢的只有「真正从上游下架」的
 --   模型的分组勾选，这是本版预期行为，模型重新上架后在分组里重勾即可。旧 models 表
 --   origin='manual' 的行不迁移，要保留某个手工模型在管理端重新「添加模型」。
---   operator_migrations 是纯新增表，既有数据一律不动。
---   账号、密码、归属、迁移记录一律不动；**只有已登录客户端的凭证作废**，账号本身不受影响。
+--   operator_migrations 与 node_registrations 都是纯新增表，既有数据一律不动。
+--   账号、密码、归属、迁移记录、节点与其凭证一律不动；**只有已登录客户端的凭证作废**，
+--   账号本身不受影响。
 --
 -- 说明
 --   下面用 information_schema 判断后再执行，重复跑不会报错。
@@ -75,10 +84,11 @@
 --   手工重建 models 表、恢复外键与主键列数，并把 model_overrides 还原成全局字典。
 --
 -- 校验
---   SELECT version FROM schema_meta WHERE component = 'control-plane';   -- 应返回 10
+--   SELECT version FROM schema_meta WHERE component = 'control-plane';   -- 应返回 11
 --   SHOW TABLES LIKE 'models';                                          -- 应为空
 --   SHOW TABLES LIKE 'control_sessions';                                -- 应为空
 --   SHOW TABLES LIKE 'operator_migrations';                              -- 应有这一张
+--   SHOW TABLES LIKE 'node_registrations';                               -- 应有这一张
 --   SHOW COLUMNS FROM users;                                            -- 应含 session_epoch 与 last_login_at
 --   SHOW COLUMNS FROM model_overrides;                                   -- 应含 is_manual，不应有 efforts / default_effort
 --   SHOW KEYS FROM model_group_models WHERE Key_name = 'PRIMARY';         -- 应为三列 group_id / engine / model_id
@@ -223,6 +233,23 @@ PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 DROP TABLE IF EXISTS control_sessions;
 
+-- --------------------------------------------- 六、节点自注册待审批队列
+
+CREATE TABLE IF NOT EXISTS node_registrations (
+    node_id VARCHAR(64) PRIMARY KEY COMMENT '自报到的节点 ID；批准后成为 nodes.id',
+    reason VARCHAR(32) NOT NULL COMMENT 'new=没见过的节点 / credential_mismatch=见过但凭证对不上',
+    status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT 'pending=待审批 / refused=已拒绝',
+    name VARCHAR(128) NOT NULL COMMENT '节点自报的显示名',
+    public_url VARCHAR(2048) NOT NULL COMMENT '节点自报的对外地址',
+    management_url VARCHAR(2048) NULL COMMENT '节点自报的管理地址',
+    server_version VARCHAR(128) NULL COMMENT '节点自报的服务端版本',
+    credential_hash VARCHAR(64) NOT NULL COMMENT '节点自持凭证的 SHA-256；批准时装的就是这一份',
+    source_ip VARCHAR(64) NULL COMMENT '最近一次报到的来源地址，供管理员判断要不要批准',
+    attempts INT NOT NULL DEFAULT 1 COMMENT '报到次数；节点每个心跳周期重报一次',
+    first_seen_at VARCHAR(40) NOT NULL COMMENT '首次报到时间',
+    last_seen_at VARCHAR(40) NOT NULL COMMENT '最近一次报到时间'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点自注册待审批队列；批准后建 nodes 行并删本行';
+
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 10, UTC_TIMESTAMP())
+VALUES ('control-plane', 11, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

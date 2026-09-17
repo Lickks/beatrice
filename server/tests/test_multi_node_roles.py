@@ -62,7 +62,7 @@ class ReadinessTests(unittest.TestCase):
                 cc_mgr_enabled=True,
                 cc_mgr_bundle=bundle,
             )
-            agent = SimpleNamespace(_task=None, last_response=None)
+            agent = SimpleNamespace(_task=None, last_response=None, registration_pending=False)
             with patch.dict(os.environ, {"AWB_CLAUDE_BIN": "claude-test"}), patch(
                 "awb_node.app.shutil.which", return_value="/bin/claude-test"
             ):
@@ -71,7 +71,8 @@ class ReadinessTests(unittest.TestCase):
                 )
             self.assertTrue(ready)
             self.assertEqual(
-                dependencies["node_agent"], {"started": False, "registered": False}
+                dependencies["node_agent"],
+                {"started": False, "registered": False, "pending_approval": False},
             )
 
             with patch.dict(os.environ, {"AWB_CLAUDE_BIN": "claude-test"}), patch(
@@ -267,6 +268,51 @@ class ExecutionAuthTests(unittest.TestCase):
 
 
 class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pending_registration_retries_without_heartbeating(self) -> None:
+        """待审批时：不发心跳、不报错刷屏，但**必须继续报到**。
+
+        批准这件事是在某次报到里生效的。若待审批就停手，管理员点完批准节点也不会
+        知道，得重启节点才能接入。
+        """
+        calls: list[tuple[str, dict]] = []
+        approved = False
+
+        def transport(url: str, payload: dict, credential: str) -> dict:
+            calls.append((url, payload))
+            # 头两次：控制面还没批准 → 200 + 空 node。
+            if not approved:
+                return {"result": {"node": None, "warnings": ["node_pending_approval"]}}
+            return {"result": {"node": {"id": "node-1", "status": "online"}}}
+
+        settings = SimpleNamespace(
+            node_id="node-1",
+            node_public_url="https://worker.example",
+            node_management_url="http://worker:8788",
+            control_plane_url="https://control.example",
+            node_credential="credential-1",
+            node_heartbeat_interval_sec=0.01,
+        )
+        agent = NodeAgent(settings, snapshot=lambda: {}, transport=transport)
+        await agent.start()
+
+        deadline = time.monotonic() + 5
+        while len([call for call in calls if call[0].endswith("/node/register")]) < 2:
+            if time.monotonic() > deadline:
+                self.fail("agent stopped re-registering while pending approval")
+            await asyncio.sleep(0.02)
+        # 待审批期间一条心跳都不该发出去：控制面那边没有 nodes 行接它。
+        self.assertEqual([call for call in calls if call[0].endswith("/node/heartbeat")], [])
+        self.assertTrue(agent.registration_pending)
+
+        approved = True
+        deadline = time.monotonic() + 5
+        while not [call for call in calls if call[0].endswith("/node/heartbeat")]:
+            if time.monotonic() > deadline:
+                self.fail("agent never noticed the approval")
+            await asyncio.sleep(0.02)
+        await agent.stop()
+        self.assertFalse(agent.registration_pending)
+
     async def test_register_then_heartbeat_reports_node_state(self) -> None:
         calls: list[tuple[str, dict, str]] = []
         projections: list[dict] = []

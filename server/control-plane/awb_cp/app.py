@@ -64,6 +64,9 @@ class LoginBody(BaseModel):
 
 class NodeBody(BaseModel):
     node_id: str
+    #: 节点自报的显示名。此前模型里没有这个字段，节点每次都在报、pydantic 静默丢掉
+    #: ——结果是自注册建出来的节点只能叫 node_a，管理端因此必须人工先建节点才有名字。
+    name: str | None = None
     public_url: str | None = None
     management_url: str | None = None
     server_version: str | None = None
@@ -236,7 +239,15 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             metadata["resources"] = body.resources
         return metadata or None
 
-    def _node_sync(body: NodeBody) -> dict[str, Any]:
+    def _node_sync(body: NodeBody, result: dict[str, Any]) -> dict[str, Any]:
+        """配置同步对账。**只在节点真的有记录时才做。**
+
+        未批准的节点没有 nodes 行，``record_node_config_sync`` 会撞 NotFoundError。
+        自注册路径下这不是异常状态，是常态——第一次报到起、到管理员批准为止的每一个
+        心跳周期都走这里。
+        """
+        if not result.get("node"):
+            return {}
         return service.record_node_config_sync(
             node_id=body.node_id,
             reported_revision=body.config_revision,
@@ -245,16 +256,23 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         )
 
     @app.post("/node/register")
-    def node_register(body: NodeBody, authorization: str | None = Header(default=None)) -> Any:
+    def node_register(
+        request: Request,
+        body: NodeBody,
+        authorization: str | None = Header(default=None),
+    ) -> Any:
         def register() -> dict[str, Any]:
             result = service.register_node(
                 node_id=body.node_id,
                 credential=_bearer(authorization),
+                name=body.name,
                 public_url=body.public_url,
+                management_url=body.management_url,
                 server_version=body.server_version,
                 metadata=_node_metadata(body),
+                source_ip=request.client.host if request.client else None,
             )
-            result.update(_node_sync(body))
+            result.update(_node_sync(body, result))
             return result
 
         return _result(register)
@@ -268,7 +286,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 server_version=body.server_version,
                 metadata=_node_metadata(body),
             )
-            result.update(_node_sync(body))
+            result.update(_node_sync(body, result))
             return result
 
         return _result(heartbeat)
@@ -1032,6 +1050,21 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             name=p.get("name"),
             public_url=p.get("public_url"),
             status=p.get("status"),
+        ),
+        # 节点自注册的待审批队列。列表只回待办（pending）；refused 的留在库里做
+        # 「这个人来过、被拒了」的凭证，不进待办列表。
+        "admin_node_registration_list": lambda p: {
+            "registrations": [
+                row for row in service.list_node_registrations()
+                if row["status"] != "refused"
+            ]
+        },
+        "admin_node_registration_approve": lambda p: service.approve_node_registration(
+            node_id=str(p.get("node_id") or ""),
+            name=p.get("name"),
+        ),
+        "admin_node_registration_refuse": lambda p: service.refuse_node_registration(
+            node_id=str(p.get("node_id") or "")
         ),
         "admin_operator_list": lambda p: {"operators": service.list_operators()},
         "admin_operator_get": lambda p: service.operator_view(operator_identifier(p)),

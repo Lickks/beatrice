@@ -24,7 +24,9 @@ case "$AWB_ROLE" in
     export AWB_NODE_NAME="${AWB_NODE_NAME:-$AWB_NODE_ID}"
     export AWB_NODE_PUBLIC_URL="${AWB_NODE_PUBLIC_URL:?AWB_NODE_PUBLIC_URL is required}"
     export AWB_CONTROL_PLANE_URL="${AWB_CONTROL_PLANE_URL:?AWB_CONTROL_PLANE_URL is required}"
-    export AWB_NODE_CREDENTIAL="${AWB_NODE_CREDENTIAL:?AWB_NODE_CREDENTIAL is required}"
+    # 凭证不再必填：节点首次启动时自己生成一枚写到 $AWB_DATA_DIR/node-credential，
+    # 之后一直用它。管理端「资源 → 待审批」批准这台节点即完成接入。设了
+    # AWB_NODE_CREDENTIAL 就用设的那个（老部署照旧可用）。
     export AWB_TOKEN_SIGNING_PUBLIC_KEY="${AWB_TOKEN_SIGNING_PUBLIC_KEY:-/keys/node-token.pub}"
     export AWB_CLAUDE_BIN="${AWB_CLAUDE_BIN:-claude}"
     # 默认值与 awb_node/session/codex_host.py 的 _DEFAULT_CODEX_BIN 一致（跨组契约

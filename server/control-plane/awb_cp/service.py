@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -13,12 +15,15 @@ from awb_cp.control_store import (
     ConflictError,
     ControlStore,
     NotFoundError,
+    hash_secret,
     iso_utc,
     new_opaque_token,
 )
 from awb_common.config import Settings
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 from awb_common.node_tokens import NodeTokenError, NodeTokenSigner
+
+log = logging.getLogger("awb.cp.service")
 
 ROLE_CONTROL_PLANE = "control-plane"
 ROLE_EXECUTION_NODE = "execution-node"
@@ -207,30 +212,142 @@ class ControlPlaneService:
         *,
         node_id: str,
         credential: str,
+        name: str | None = None,
         public_url: str | None = None,
+        management_url: str | None = None,
         server_version: str | None = None,
         metadata: dict[str, Any] | None = None,
+        source_ip: str | None = None,
     ) -> dict[str, Any]:
-        self._require_node_credential(node_id, credential)
-        changes: dict[str, Any] = {}
-        if public_url is not None:
-            changes["public_url"] = self._url(public_url)
-        if server_version is not None:
-            changes["server_version"] = self._required(server_version, "server_version")
-        if metadata is not None:
-            changes["metadata"] = metadata
-        node = self.store.register_node(node_id, **changes)
-        admin_token, expires_at = self.signer.issue_admin_token(
-            node_id=node_id, ttl_seconds=self.node_admin_ttl_seconds
+        """节点报到。认出来的直通，认不出来的挂成待审批——**不碰线上那台节点**。
+
+        三条路：
+
+        * 凭证对得上 —— 老节点照旧：置 online、发节点管理票、回带用户投影。
+        * ``node_id`` 没见过 —— 这是新节点。运维不用先在管理端建节点，此处只登记一行
+          待审批，管理员在资源页批准后才真的建出节点记录。
+        * ``node_id`` 见过但凭证对不上 —— 记一条 ``credential_mismatch`` 待审批，
+          **一个字段都不写进 nodes 行**。节点重装丢了本地凭证走这条；有人拿着这个
+          ``node_id`` 来顶替也走这条，两者在批准之前没有区别，这正是要管理员来看一眼
+          的原因（界面上会显示来源地址与首次上报时间）。此前这里的行为是「校验失败即
+          401」，而顶替者只要先把自己登记成新节点就能拿到管理票、连带把 nodes 里的
+          对外地址改成自己的，再靠登录下发的 ``node.url`` 把该节点的用户引过去。
+        """
+        clean_id = self._node_id(node_id)
+        existing = self.store.get_node(clean_id)
+        if existing is not None and self.store.authenticate_node_credential(clean_id, credential):
+            changes: dict[str, Any] = {}
+            if public_url is not None:
+                changes["public_url"] = self._url(public_url)
+            if server_version is not None:
+                changes["server_version"] = self._required(server_version, "server_version")
+            if metadata is not None:
+                changes["metadata"] = metadata
+            node = self.store.register_node(clean_id, **changes)
+            admin_token, expires_at = self.signer.issue_admin_token(
+                node_id=clean_id, ttl_seconds=self.node_admin_ttl_seconds
+            )
+            return {
+                "node": node,
+                "node_admin_token": admin_token,
+                "node_admin_token_expires_at": self._timestamp(expires_at),
+                "warnings": self._node_warnings(node),
+                "control_signing_public_key": self.signer.public_key_pem,
+                "user_projections": self.store.list_user_projections(clean_id),
+            }
+        registration = self._record_registration(
+            clean_id,
+            credential=credential,
+            reason="new" if existing is None else "credential_mismatch",
+            name=name,
+            public_url=public_url,
+            management_url=management_url,
+            server_version=server_version,
+            source_ip=source_ip,
+        )
+        log.info(
+            "node registration pending approval: node_id=%s reason=%s source_ip=%s",
+            clean_id, registration["reason"], source_ip or "unknown",
         )
         return {
-            "node": node,
-            "node_admin_token": admin_token,
-            "node_admin_token_expires_at": self._timestamp(expires_at),
-            "warnings": self._node_warnings(node),
-            "control_signing_public_key": self.signer.public_key_pem,
-            "user_projections": self.store.list_user_projections(node_id),
+            "node": None,
+            "registration": registration,
+            "warnings": ["node_pending_approval"],
+            "user_projections": [],
         }
+
+    def approve_node_registration(self, *, node_id: str, name: str | None = None) -> dict[str, Any]:
+        """批准一条自注册登记：建出节点记录（或换掉旧节点的凭证）并清掉登记行。
+
+        批准那一刻登记里的凭证哈希被装上——管理员点下去之前，节点每个心跳周期都会
+        用当前那份凭证重报一次，所以装的就是它手上正拿着的那份。旧凭证同时作废。
+        """
+        clean_id = self._node_id(node_id)
+        registration = self.store.get_node_registration(clean_id)
+        if registration is None:
+            raise NotFoundError(f"node registration not found: {clean_id}")
+        credential_hash = self.store.node_registration_credential_hash(clean_id)
+        if not credential_hash:
+            raise ValidationError(f"node registration has no credential: {clean_id}")
+        resolved_name = self._required(name or registration.get("name") or clean_id, "name")
+        public_url = self._url(str(registration.get("public_url") or ""))
+        node = self.store.get_node(clean_id)
+        if node is None:
+            node, _ = self.store.create_node(
+                node_id=clean_id,
+                name=resolved_name,
+                public_url=public_url,
+                credential_hash=credential_hash,
+            )
+        else:
+            self.store.replace_node_credential_hash(clean_id, credential_hash)
+            node = self.store.update_node(clean_id, name=resolved_name, public_url=public_url)
+        self.store.delete_node_registration(clean_id)
+        log.info("node registration approved: node_id=%s name=%s", clean_id, resolved_name)
+        return {"node": node, "warnings": self._node_warnings(node)}
+
+    def refuse_node_registration(self, *, node_id: str) -> dict[str, Any]:
+        """拒绝一条自注册登记：留着记录让人看得见来过，但不再打扰。
+
+        节点没换凭证就一直重报，重报只会把 ``attempts`` 加一、把状态留在 ``refused``；
+        换了凭证（真节点重装）才翻回待审批。
+        """
+        clean_id = self._node_id(node_id)
+        registration = self.store.set_node_registration_status(clean_id, "refused")
+        log.info("node registration refused: node_id=%s", clean_id)
+        return {"registration": registration}
+
+    def list_node_registrations(self) -> list[dict[str, Any]]:
+        """待审批的登记。 ``refused`` 的不算待办，给管理端做「已拒绝」折叠区用。"""
+        return self.store.list_node_registrations()
+
+    def _record_registration(
+        self,
+        node_id: str,
+        *,
+        credential: str,
+        reason: str,
+        name: str | None,
+        public_url: str | None,
+        management_url: str | None,
+        server_version: str | None,
+        source_ip: str | None,
+    ) -> dict[str, Any]:
+        # 空凭证不能立登记：批下来节点就等于用空串当凭证，任何人都能顶它。
+        if not credential.strip():
+            raise AuthenticationError("invalid node credential")
+        if public_url is None:
+            raise ValidationError("public_url is required")
+        return self.store.upsert_node_registration(
+            node_id,
+            reason=reason,
+            name=self._required(name or node_id, "name"),
+            public_url=self._url(public_url),
+            management_url=str(management_url or "").rstrip("/") or None,
+            server_version=self._required(server_version, "server_version") if server_version else None,
+            credential_hash=hash_secret(credential),
+            source_ip=source_ip,
+        )
 
     def heartbeat_node(
         self,
@@ -1695,6 +1812,20 @@ class ControlPlaneService:
             "user": user,
             "warnings": ControlPlaneService._node_warnings(node),
         }
+
+    @staticmethod
+    def _node_id(value: str) -> str:
+        """节点 ID 的形状检查。自注册收的是外部输入，且它直接落主键列。
+
+        长度按 ``nodes.id`` 的 ``VARCHAR(64)`` 卡死——超长在 MySQL 上是截断错误、在
+        SQLite 上是静默存进去，两边行为不一样，宁可在这里就拒。
+        """
+        cleaned = str(value or "").strip()
+        if not cleaned or len(cleaned) > 64:
+            raise ValidationError("node_id must be 1-64 characters")
+        if not re.fullmatch(r"[A-Za-z0-9._:-]+", cleaned):
+            raise ValidationError("node_id may only contain letters, digits, dot, dash, underscore and colon")
+        return cleaned
 
     @staticmethod
     def _required(value: str, name: str) -> str:

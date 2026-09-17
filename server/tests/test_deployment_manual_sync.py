@@ -198,11 +198,14 @@ def test_overview_covers_where_each_value_comes_from() -> None:
     )
     for label, why in (
         ("AWB_ADMIN_TOKEN", "口令是自生成的，且漏填会静默用开发默认值"),
-        ("node_id", "节点身份，CP 建节点时分配"),
-        ("credential", "只显示一次、事后取不回，必须当场记下"),
+        ("node_id", "节点身份，自己起、要全局唯一"),
         ("现场提供", "现场决定的值要标明来源是现场，读者拿不到就得问人"),
     ):
         assert label in overview, f"来源清单里缺少 `{label}`（{why}）"
+    # 节点接入凭证曾经要「当场记下、事后取不回」，是本清单里最容易漏的一条；
+    # 现在凭证由节点自己生成保管，读者手上不再有这个值。清单里应当**没有**它，
+    # 否则读者会去找一个不存在的值。
+    assert "credential 只显示一次" not in overview
 
 
 def test_manual_marks_steps_that_need_a_human() -> None:

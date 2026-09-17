@@ -509,9 +509,33 @@ class NodeOperations:
         return {"ok": True, "reaped": self.procs.reap_orphans(max_age_sec=max_age)}
 
     def credential_status(self, params: dict[str, Any]) -> dict[str, Any]:
-        """本节点是否配了接入控制面的凭证（节点运维自查用）。"""
-        configured = bool(str(getattr(self.settings, "node_credential", "") or ""))
-        return {"ok": configured, "configured": configured, "node_id": str(getattr(self.settings, "node_id", "") or ""), "control_plane_url": str(getattr(self.settings, "control_plane_url", "") or "")}
+        """本节点接入控制面用的凭证是什么、从哪来（节点运维自查用）。
+
+        凭证由节点自持，所以这里两件事都答得了：``source`` 说它来自环境变量还是本机
+        文件，``fingerprint`` 是那枚凭证的 SHA-256 前 12 位——报给管理员就能对上
+        「管理端批准的是不是我现在用的这一枚」，而不用把凭证本身发出去。
+        """
+        from awb_node.node_credential import read_credential
+
+        configured = str(getattr(self.settings, "node_credential", "") or "").strip()
+        if configured:
+            credential, source = configured, "env"
+        else:
+            credential = read_credential(getattr(self.settings, "data_dir", Path("./data"))) or ""
+            source = "file" if credential else "missing"
+        fingerprint = None
+        if credential:
+            import hashlib
+
+            fingerprint = hashlib.sha256(credential.encode("utf-8")).hexdigest()[:12]
+        return {
+            "ok": bool(credential),
+            "configured": bool(credential),
+            "source": source,
+            "fingerprint": fingerprint,
+            "node_id": str(getattr(self.settings, "node_id", "") or ""),
+            "control_plane_url": str(getattr(self.settings, "control_plane_url", "") or ""),
+        }
 
     def resource_snapshot(self, params: dict[str, Any]) -> Any:
         return self.resources.snapshot(refresh=bool(params.get("refresh")))

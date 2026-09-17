@@ -259,6 +259,43 @@ class NodeCredential(ControlBase):
     revoked_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
+class NodeRegistration(ControlBase):
+    """节点自注册的待审批登记，**不是** nodes 表的草稿行。
+
+    节点起来自己往控制面报到，控制面看它是不是见过的节点：
+
+    * 没见过（或者已知节点的凭证对不上）——只在这里记一条，**不建 nodes 行、不碰
+      线上那台**。管理员看过来源地址后批准，才开始有节点记录、才发节点管理票。
+    * 凭证对得上——直通，根本不经过这张表。
+
+    单独一张表而不是给 nodes 加「待审批」状态，是为了让「未批准的节点」在库里不是
+    一个近似节点的东西：归属、登录、用户投影都按 nodes 行取，nodes 里没有它就天然
+    够不到任何真实数据。节点的名字还占着 nodes.name 的唯一约束，混在一起还会跟真
+    节点抢名字。
+    """
+
+    __tablename__ = "node_registrations"
+    __table_args__ = {**_TABLE_ARGS}
+
+    node_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    #: new = 没见过这个 node_id；credential_mismatch = 见过，但报上来的凭证对不上
+    #: （重装丢了本地凭证，或者有人在冒充这台节点）。
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: pending 会出现在管理端待审批列表；refused 不再打扰，除非报上来的凭证变了。
+    status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="pending")
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    public_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    management_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    server_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: 最近一次报到提上来的那份凭证的哈希。批准时装的就是管理员点下去那一刻正在申请
+    #: 的这一份——**明文从不经过控制面**，节点自己生成并保管。
+    credential_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    first_seen_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    last_seen_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
 class PlatformSetting(ControlBase):
     __tablename__ = "platform_settings"
     __table_args__ = {**_TABLE_ARGS}
