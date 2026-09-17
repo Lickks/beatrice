@@ -818,9 +818,27 @@ class TermHost:
             finally:
                 stop.set()
 
+        # 任一侧结束就收尾 —— **不能**用 `asyncio.gather(...)` 等两边都完成。
+        #
+        # gather 会一直等到 ws_to_pty 从 `websocket.receive()` 返回，而那一侧只有在
+        # 客户端自己断开时才返回。于是 shell 先死（用户敲 exit、被平台按上限回收）
+        # 时：pty 侧已经结束、finally 却永远进不去，exit 帧发不出去，WS 也不关 ——
+        # 桌面看到一条「看着还活着、其实已经死了」的终端，用户敲什么都没反应，
+        # 连「进程已退出」都看不到。改动前就是这个形状（首版 /term 起），
+        # 本次要下发回收原因，必须先让它真能送到。
+        #
+        # SSH 那条桥没有这个问题：那边 helper_to_ws 自己就发 exit 帧再返回。
+        pty_task = asyncio.create_task(pty_to_ws())
+        ws_task = asyncio.create_task(ws_to_pty())
         try:
-            await asyncio.gather(ws_to_pty(), pty_to_ws())
+            await asyncio.wait({pty_task, ws_task}, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            stop.set()
+            for task in (pty_task, ws_task):
+                task.cancel()
+            # 等两个任务真正落地，避免 "Task was destroyed but it is pending"。
+            await asyncio.gather(pty_task, ws_task, return_exceptions=True)
+
             exit_code: int | None = None
             if session.proc is not None:
                 try:
