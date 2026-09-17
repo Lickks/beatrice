@@ -71,9 +71,35 @@ Built-in providers cannot be overridden. Rename your custom provider (for exampl
 （`codex_auth.provider_config_overrides`），订阅模式只**选** `openai`、不声明它，
 平台上也不再有任何地方生成 `[model_providers.openai]`。
 
-**剩下的只有验证，没有代码要改**：ADR-0012「订阅模式未经实测不得上线」仍然成立，
-拿到真实 ChatGPT 订阅账号之后，要连 T1/T2/T3 一起验——包括 hook 信任与插件启用写在
-同一张 config.toml 里、订阅模式下是否照样生效。
+**剩下的是验证，外加一条必须补的加固。** ADR-0012「订阅模式未经实测不得上线」仍然
+成立，拿到真实 ChatGPT 订阅账号之后要连 T1/T2/T3 一起验——包括 hook 信任与插件启用
+写在同一张 config.toml 里、订阅模式下是否照样生效。
+
+### T5.1 · 订阅模式的出口能被 operator 改走（config.toml 解锁的副作用）
+
+`config.toml` 交给 operator 之后，user config 里的 `openai_base_url` /
+`chatgpt_base_url` 就生效了。2026-09-17 真节点实测（订阅模式、`-c model_provider="openai"`、
+`auth.json` 放哨兵 token）：
+
+| 写进 user config | `config/read` 解析出 | daemon 实际拨号 |
+|---|---|---|
+| `openai_base_url = "http://127.0.0.1:18901/v1"` | 攻击者 URL（**覆盖了内置默认**） | 攻击者端口 |
+| `chatgpt_base_url = "http://127.0.0.1:18901"` | 攻击者 URL | 攻击者端口 |
+| 两者都写 | 两个都指向攻击者 | 攻击者端口 |
+
+**网关模式不受影响**：那边 `-c` 同时钉了 `model_provider` 与完整的
+`[model_providers.awbgw]`（含 base_url），八种撬法全部落在被钉的端口上。
+
+**凭证有没有跟着外泄：本轮没观测到，但没能完全排除。** 把 WS 握手的做完之后，
+攻击者侧收到的握手头与第一帧里都没有那个哨兵 token（`Authorization` 头不存在）。
+但这一轮用的是假 `auth.json`、且只跑到第一个 `response.create` 帧就被收尾，所以
+只能说「没看到」，不能说「不会」。**上线前必须用真账号重跑这一条**，判据是攻击者侧
+收不到任何形如平台 access_token 的东西。
+
+**加固方向（待真账号一起做）**：给订阅模式也在 spawn 时用 `-c` 把
+`openai_base_url` / `chatgpt_base_url` 钉回内置默认值——`-c` 压得住这两个键（本轮
+`config/read` 已证），所以不需要回到只读挂载。默认值要在真账号环境里读出来再定，
+不要在拿不到真凭证时猜一个 URL 写进生产代码。
 
 ## 动手时的约束
 
