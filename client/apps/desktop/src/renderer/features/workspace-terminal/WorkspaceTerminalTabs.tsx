@@ -56,11 +56,14 @@ interface Props {
 /**
  * 一条终端页签的宽度上限 / 下限，以及整组页签的宽度预算。
  *
- * 预算内按条数均分（对齐 ZCode：页签变多时自动变小）。用"预算 ÷ 条数"而不是让
- * flex 自己缩：这一组所在的页签行是 `overflow-x-auto` + `w-max`（RSB 那边为了让
- * 页签多时横滑而这么写），容器宽度不构成约束，flex-grow/shrink 都拿不到参考宽度。
- * 静态算式反而可预期：2 条时各 9rem，8 条时各 4.25rem，16 条触到 3.25rem 下限，
- * 再多就由外层横滑接管（页签真的太多，横滑是最后手段）。
+ * 预算内按条数均分（对齐 ZCode：页签变多时自动变小）。用「预算 ÷ 条数」而不是让
+ * flex 自己缩：这一组所在的页签行是 `overflow-x-auto` + `w-max`（为了让页签太多时
+ * 横滑而这么写），容器宽度不构成约束，flex-grow/shrink 都拿不到参考宽度；而只给
+ * `max-width` 也没用 —— 标题固定是「终端 1」这种短串，永远碰不到上限，条数多了
+ * 只会横向排到溢出。给**确定宽度**才是真的要它随条数变小。
+ *
+ * 值取偶数档：1 条 9rem，2 条各 9rem（预算内用满上限），8 条各 4.25rem，16 条触到
+ * 3.25rem 下限，再多由外层横滑接管（页签真的太多，横滑是最后手段）。
  */
 const MAX_TAB_WIDTH_PX = 144; // 9rem
 const MIN_TAB_WIDTH_PX = 52; // 3.25rem
@@ -104,7 +107,7 @@ export function WorkspaceTerminalTabs({
             key={tab.id}
             active={active}
             pillVariant={pillVariant}
-            style={{ maxWidth: width }}
+            style={{ width }}
             icon={<TerminalIcon size={13} />}
             title={label}
             titleText={label}

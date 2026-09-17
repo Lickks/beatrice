@@ -163,7 +163,7 @@ describe('WorkspaceTerminalTabs', () => {
         '[data-testid="workspace-terminal-tabs"] > div',
       )!;
       cleanup();
-      return parseInt(pill.style.maxWidth, 10);
+      return parseInt(pill.style.width, 10);
     };
 
     // 条数变多 → 单条变窄（对齐 ZCode：页签多了自动变小，而不是一直横着排）。
