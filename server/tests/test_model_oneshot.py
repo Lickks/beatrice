@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -112,6 +113,36 @@ def test_max_tokens_is_clamped() -> None:
     assert model_oneshot._clamp_max_tokens("nope") == model_oneshot.DEFAULT_MAX_TOKENS
 
 
+def test_every_request_disables_thinking(monkeypatch: pytest.MonkeyPatch) -> None:
+    """推理模型默认先写 reasoning_content,预算被思考吃光后正文是空的 ——
+    实测同一段标题素材过半概率空响应。关思考必须固定带上,不能只在某个模型上补。"""
+    bodies: list[dict[str, Any]] = []
+
+    class _Response:
+        def __enter__(self) -> "_Response":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _n: int) -> bytes:
+            return _OK_BODY
+
+    def _urlopen(request: Any, **_k: Any) -> _Response:
+        bodies.append(json.loads(request.data.decode()))
+        return _Response()
+
+    monkeypatch.setattr(model_oneshot, "_messages_target", lambda: ("http://x/v1/messages", {}))
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+
+    run_oneshot(_Store(), _operator(), prompt="hi")
+
+    assert bodies[0]["thinking"] == {"type": "disabled"}
+    # 其余请求形状不变:换了模型也一样带。
+    assert bodies[0]["model"] == "claude-haiku-4-5"
+    assert bodies[0]["messages"] == [{"role": "user", "content": "hi"}]
+
+
 def test_successful_call_returns_text_and_records_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _Store()
     monkeypatch.setattr(model_oneshot, "_messages_target", lambda: ("http://x/v1/messages", {}))
@@ -217,7 +248,8 @@ def test_a_model_the_gateway_cannot_route_falls_through_to_the_next(
 
 
 def test_an_empty_answer_also_falls_through(monkeypatch: pytest.MonkeyPatch) -> None:
-    """推理模型把预算全花在思考上、一个 text block 都不吐 —— 换下一个,别整体哑掉。"""
+    """上游回了空正文(例如这个模型不认 thinking 开关、照旧把预算烧在思考上)——
+    换下一个,别整体哑掉。"""
     seen = _responder(
         monkeypatch,
         {"claude-haiku-4-5": b'{"content":[{"type":"text","text":""}]}', "claude-opus-5": _OK_BODY},

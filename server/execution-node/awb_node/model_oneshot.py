@@ -5,9 +5,10 @@ this Server. Small assistive features (提交信息生成, and later smart sessi
 titles) still need a single model call, so they come through here.
 
 Deliberately narrow: one text prompt in, one text answer out. No tools, no
-streaming, no conversation state, no system prompt injection. Everything is
-capped (prompt size, max_tokens, output length, timeout) and rate limited on a
-bucket of its own so it can never become a general-purpose model proxy.
+streaming, no conversation state, no system prompt injection, and thinking is
+always off. Everything is capped (prompt size, max_tokens, output length,
+timeout) and rate limited on a bucket of its own so it can never become a
+general-purpose model proxy.
 
 Token usage is recorded against the operator with an internal source tag
 (``store.INTERNAL_ONESHOT_SOURCE``), so admin sees the spend while the user-facing
@@ -43,13 +44,22 @@ MAX_MAX_TOKENS = 1_024
 TIMEOUT_SEC = 30.0
 MAX_RESPONSE_BYTES = 1_048_576
 
-#: 一次请求最多试几个模型。网关下掉某个模型、或某个模型把预算全花在思考上一个字
-#: 不吐时,不能让全部辅助功能一起哑掉;但也不能无限试 —— 每一跳都要付延迟,而调用
-#: 方(起标题、摘要)本身就是 best-effort。
+#: 一次请求最多试几个模型。网关下掉某个模型、或某个模型本身就路由不通时,不能让全部
+#: 辅助功能一起哑掉;但也不能无限试 —— 每一跳都要付延迟,而调用方(起标题、摘要)本身
+#: 就是 best-effort。
 MAX_MODEL_ATTEMPTS = 3
 
 #: 换个模型有可能好的失败。auth_invalid(401/403)、bad_params 换谁都一样,不重试。
 RETRYABLE_CODES = frozenset({"upstream_failed", "upstream_unreachable"})
+
+#: 辅助调用固定关掉思考。推理模型(网关里的 DeepSeek 档等)默认先写 reasoning_content,
+#: 预算被思考吃光后一个 text block 都不吐 —— 同一段标题素材实测过半概率空响应,用户看到
+#: 的是「AI 命名失败,请稍后重试」。关思考对非推理模型是无害的空操作,所以按模型不按
+#: 名单判断;网关认 OpenAI 兼容的 ``thinking.type=disabled``。
+#:
+#: 客户端本机那条 oneShot 通道一直这么发(client 的 title-one-shot,TITLE_GATEWAY_THINKING),
+#: 只有 AWB 绕到 Server 的这一层漏了,才让同一个功能在本机正常、在 AWB 上瞎 —— 别再漏。
+THINKING_DISABLED = {"type": "disabled"}
 
 class OneShotError(Exception):
     def __init__(self, message: str, code: str = "oneshot_failed", http_status: int = 400) -> None:
@@ -183,6 +193,7 @@ def _dispatch(
         {
             "model": request_model,
             "max_tokens": _clamp_max_tokens(max_tokens),
+            "thinking": THINKING_DISABLED,
             "messages": [{"role": "user", "content": prompt}],
         },
         separators=(",", ":"),
