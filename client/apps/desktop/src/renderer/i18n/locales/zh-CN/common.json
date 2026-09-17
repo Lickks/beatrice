@@ -4921,7 +4921,7 @@
       "new": "新建终端",
       "close": "关闭终端面板",
       "closeTab": "关闭此终端",
-      "tabOrdinal": "终端 {n}",
+      "tabOrdinal": "终端 {{n}}",
       "moveToBottom": "把终端移到底部面板",
       "moveToSidebar": "把终端移到右侧栏",
       "dockedAtBottom": "终端已停靠在底部。",

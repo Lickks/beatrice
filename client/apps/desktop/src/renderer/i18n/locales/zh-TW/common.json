@@ -4920,7 +4920,7 @@
       "new": "新增終端",
       "close": "關閉終端面板",
       "closeTab": "關閉此終端",
-      "tabOrdinal": "終端 {n}",
+      "tabOrdinal": "終端 {{n}}",
       "moveToBottom": "把終端移到底部面板",
       "moveToSidebar": "把終端移到右側欄",
       "dockedAtBottom": "終端已停靠在底部。",

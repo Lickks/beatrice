@@ -4923,7 +4923,7 @@
       "new": "New terminal",
       "close": "Close terminal panel",
       "closeTab": "Close this terminal",
-      "tabOrdinal": "Terminal {n}",
+      "tabOrdinal": "Terminal {{n}}",
       "moveToBottom": "Move terminal to the bottom panel",
       "moveToSidebar": "Move terminal to the right sidebar",
       "dockedAtBottom": "The terminal is docked at the bottom.",

@@ -153,8 +153,31 @@ export function TerminalTabBody({ state, ctx, active }: Props) {
         }
         setRuntimeError(null);
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (cancelled || !aliveRef.current) return;
+        // main 里还留着**已退出**的同 id 会话（app 里的 PTY 活得比 renderer 长：
+        // HMR / 窗口重载 / 渲染进程崩溃恢复后，本窗口的 ptyAttached 与持久化的
+        // created 都对不上真实状态）。此时 create 必然被拒，但用户的诉求只是
+        // 「给我一个能用的终端」—— 原地换一条新 PTY 即可，不要弹「无法启动终端」。
+        if (isExitedSessionConflict(err)) {
+          try {
+            const result = await window.electronAPI.terminal.restart(tabId);
+            if (cancelled || !aliveRef.current) return;
+            entry.ptyAttached = true;
+            patchState({
+              created: true,
+              exited: null,
+              shellId: result.shellId,
+              shellDisplayName: result.shellDisplayName,
+            });
+            setRuntimeError(null);
+            return;
+          } catch (restartErr) {
+            if (cancelled || !aliveRef.current) return;
+            setRuntimeError(parseError(restartErr));
+            return;
+          }
+        }
         setRuntimeError(parseError(err));
       });
     return () => {
@@ -260,6 +283,16 @@ function fitAndPushSize(entry: XtermEntry, tabId: string): void {
   void window.electronAPI.terminal.resize(tabId, cols, rows).catch(() => {
     /* 已 disposed 的 session 静默忽略 */
   });
+}
+
+/**
+ * `ptyManager.create` 在「同 id 已存在但已退出」时抛的错（main 侧原文：
+ * `terminal session already exists (exited): <id>`）。判据只看这半句，
+ * 不依赖错误码 —— 该错误经 IPC 出来后 code 一律是 TERMINAL_SPAWN_FAILED。
+ */
+function isExitedSessionConflict(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /already exists\s*\(exited\)/i.test(message);
 }
 
 function parseError(err: unknown): RuntimeError {

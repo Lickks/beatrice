@@ -4895,7 +4895,7 @@
       "new": "새 터미널",
       "close": "터미널 패널 닫기",
       "closeTab": "이 터미널 닫기",
-      "tabOrdinal": "터미널 {n}",
+      "tabOrdinal": "터미널 {{n}}",
       "moveToBottom": "터미널을 하단 패널로 이동",
       "moveToSidebar": "터미널을 오른쪽 사이드바로 이동",
       "dockedAtBottom": "터미널이 하단에 도킹되어 있습니다.",
