@@ -9,7 +9,11 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  oneShot: vi.fn<(req: { prompt: string; maxTokens?: number; model?: string }) => Promise<string | null>>(),
+  oneShot: vi.fn<
+    (req: { prompt: string; maxTokens?: number; model?: string; agentKind?: string }) => Promise<
+      string | null
+    >
+  >(),
   fetchImpl: vi.fn(),
   readAnthropicOAuth: vi.fn(),
   readCodexCreds: vi.fn(),
@@ -62,6 +66,18 @@ describe('awb title one-shot', () => {
     h.oneShot.mockResolvedValue('标题');
     await generateTitleViaProviderResult(args, deps);
     expect(h.oneShot.mock.calls[0]?.[0]).not.toHaveProperty('model');
+  });
+
+  it('carries the session engine so the Server picks that engine, not always Claude', async () => {
+    // 引擎决定 Server 用哪套目录 / 辅助模型标记 / wire 协议。漏掉它，Codex 会话的
+    // 标题会花掉平台的 Claude 凭证 —— 这正是这条改动要修掉的串味。
+    h.oneShot.mockResolvedValue('标题');
+    await generateTitleViaProviderResult({ ...args, agentKind: 'codex' }, deps);
+    expect(h.oneShot.mock.calls[0]?.[0]?.agentKind).toBe('codex');
+
+    h.oneShot.mockClear();
+    await generateTitleViaProviderResult({ ...args, agentKind: 'claude-code' }, deps);
+    expect(h.oneShot.mock.calls[0]?.[0]?.agentKind).toBe('claude-code');
   });
 
   it('does not force the 32-token title budget on a reasoning model', async () => {

@@ -259,6 +259,8 @@ async function requestAwbServerText(
     const { awbModelOneShot } = await import('../awb/modelOneShot.js');
     const text = await awbModelOneShot({
       prompt,
+      // 引擎决定用哪套目录/标记/协议；调用方没给就按旧行为交给 Server 兜 Claude。
+      agentKind: opts?.agentKind,
       ...(opts?.maxTokens === undefined ? {} : { maxTokens: opts.maxTokens }),
       ...(model ? { model } : {}),
     });

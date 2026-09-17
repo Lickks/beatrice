@@ -30,6 +30,17 @@ def _operator(op_id: str = "op1") -> Operator:
     )
 
 
+def _patch_target(
+    monkeypatch: pytest.MonkeyPatch,
+    url: str = "http://x/v1/messages",
+    wire: str = "messages",
+) -> None:
+    """把 endpoint 解析短路成一个假的网关地址 —— 单测不碰真凭证/真网络。"""
+    monkeypatch.setattr(
+        model_oneshot, "_oneshot_target", lambda engine: (url, {}, wire)
+    )
+
+
 class _Store:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -49,6 +60,8 @@ def _catalog(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: [m["id"] for m in CATALOG["models"]],
     )
     monkeypatch.setattr(model_oneshot.platset, "oneshot_model", lambda engine="claude": "")
+    # 认证模式按引擎各一份；缺省两个引擎都按网关(与 lab / 产品路径同口径)。
+    monkeypatch.setattr(model_oneshot.engine_auth, "get_mode", lambda engine="claude": "gateway")
 
 
 def test_candidates_put_the_lite_model_first() -> None:
@@ -132,7 +145,7 @@ def test_every_request_disables_thinking(monkeypatch: pytest.MonkeyPatch) -> Non
         bodies.append(json.loads(request.data.decode()))
         return _Response()
 
-    monkeypatch.setattr(model_oneshot, "_messages_target", lambda: ("http://x/v1/messages", {}))
+    _patch_target(monkeypatch)
     monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
 
     run_oneshot(_Store(), _operator(), prompt="hi")
@@ -145,7 +158,7 @@ def test_every_request_disables_thinking(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_successful_call_returns_text_and_records_usage(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _Store()
-    monkeypatch.setattr(model_oneshot, "_messages_target", lambda: ("http://x/v1/messages", {}))
+    _patch_target(monkeypatch)
 
     class _Response:
         def __enter__(self) -> "_Response":
@@ -180,7 +193,7 @@ def test_successful_call_returns_text_and_records_usage(monkeypatch: pytest.Monk
 
 
 def test_empty_model_output_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(model_oneshot, "_messages_target", lambda: ("http://x/v1/messages", {}))
+    _patch_target(monkeypatch)
 
     class _Response:
         def __enter__(self) -> "_Response":
@@ -228,7 +241,7 @@ def _responder(monkeypatch: pytest.MonkeyPatch, by_model: dict[str, bytes]) -> l
             )
         return _Response(body)
 
-    monkeypatch.setattr(model_oneshot, "_messages_target", lambda: ("http://x/v1/messages", {}))
+    _patch_target(monkeypatch)
     monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
     return seen
 
@@ -271,7 +284,7 @@ def test_auth_failure_does_not_burn_the_other_candidates(
         seen.append(_json.loads(request.data.decode())["model"])
         raise model_oneshot.urllib.error.HTTPError("http://x", 401, "nope", {}, None)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(model_oneshot, "_messages_target", lambda: ("http://x/v1/messages", {}))
+    _patch_target(monkeypatch)
     monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
 
     with pytest.raises(OneShotError) as e:
@@ -295,3 +308,155 @@ def test_the_chain_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(OneShotError):
         run_oneshot(_Store(), _operator(), prompt="hi")
     assert len(seen) == model_oneshot.MAX_MODEL_ATTEMPTS
+
+
+# ── 引擎维度 ────────────────────────────────────────────────────────────────
+#
+# 这条通道曾经对所有调用方都读 Claude 的目录、Claude 的辅助模型标记、讲 Claude 的
+# 协议：Codex 会话的标题实际由平台的 Claude 凭证生成，而只配了 Codex 的部署连一次
+# 辅助调用都发不出去。下面把这四种串味各钉一条。
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_each_engine_reads_its_own_auxiliary_mark(
+    monkeypatch: pytest.MonkeyPatch, engine: str
+) -> None:
+    """两个引擎的辅助模型标记各存一份，读错就会让一边用掉另一边的选择。"""
+    asked: list[str] = []
+
+    def _oneshot_model(name: str = "claude") -> str:
+        asked.append(name)
+        return "claude-opus-5" if name == engine else ""
+
+    monkeypatch.setattr(model_oneshot.platset, "oneshot_model", _oneshot_model)
+    assert resolve_model_candidates(None, None, engine)[0] == "claude-opus-5"
+    assert asked == [engine]
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_each_engine_lists_its_own_catalog(
+    monkeypatch: pytest.MonkeyPatch, engine: str
+) -> None:
+    """目录按引擎取；只给某个引擎配了模型时，另一边的候选不该混进来。"""
+    seen: list[str] = []
+
+    def _list_models(**kwargs: Any) -> dict[str, Any]:
+        seen.append(str(kwargs.get("engine")))
+        return CATALOG if kwargs.get("engine") == engine else {"models": [], "default_model": None}
+
+    monkeypatch.setattr(model_oneshot.modelsmod, "list_models", _list_models)
+    monkeypatch.setattr(model_oneshot.modelsmod, "gateway_model_ids", lambda: ["claude-haiku-4-5"])
+    assert resolve_model_candidates(None, None, engine) == ["claude-haiku-4-5"]
+    assert seen == [engine]
+
+
+def test_codex_speaks_the_responses_wire(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex 走 Responses 协议：路径、请求体字段、正文位置都与 Messages 不同。"""
+    monkeypatch.setattr(model_oneshot.platset, "gateway_base", lambda: "http://gw")
+    monkeypatch.setattr(model_oneshot.platset, "gateway_api_key", lambda: "k")
+    monkeypatch.setattr(
+        model_oneshot.modelsmod, "list_models", lambda **_: {"models": [{"id": "gpt-5.6-sol"}]}
+    )
+    monkeypatch.setattr(model_oneshot.modelsmod, "gateway_model_ids", lambda: ["gpt-5.6-sol"])
+
+    bodies: list[dict[str, Any]] = []
+    urls: list[str] = []
+
+    class _Response:
+        def __enter__(self) -> "_Response":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _n: int) -> bytes:
+            # 正文在 output[].content[] 里，而不是 content[]；取错就是空串。
+            return (
+                b'{"output":[{"type":"message","content":[{"type":"output_text",'
+                b'"text":"\\u6807\\u9898"}]}],"usage":{"input_tokens":9,"output_tokens":3}}'
+            )
+
+    def _urlopen(request: Any, **_k: Any) -> _Response:
+        urls.append(request.full_url)
+        bodies.append(json.loads(request.data.decode()))
+        return _Response()
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+
+    result = run_oneshot(_Store(), _operator(), prompt="hi", engine="codex")
+
+    assert result["text"] == "标题"
+    assert urls == ["http://gw/v1/responses"]
+    assert bodies[0]["input"][0]["content"][0]["text"] == "hi"
+    # Responses 不认识 Messages 的 max_tokens / thinking 字段。
+    assert "max_tokens" not in bodies[0]
+    assert "thinking" not in bodies[0]
+    assert "input" in bodies[0]
+
+
+def test_codex_subscription_fails_closed_instead_of_using_claude(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex 订阅模式的目录/凭证未落地 —— 如实报错，不许悄悄改用 Claude 凭证。"""
+    monkeypatch.setattr(
+        model_oneshot.engine_auth,
+        "get_mode",
+        lambda engine="claude": "claude_subscription" if engine == "codex" else "gateway",
+    )
+    monkeypatch.setattr(model_oneshot.platset, "gateway_base", lambda: "http://gw")
+    monkeypatch.setattr(model_oneshot.platset, "gateway_api_key", lambda: "k")
+    monkeypatch.setattr(
+        model_oneshot.modelsmod, "list_models", lambda **_: {"models": [{"id": "gpt-5.6-sol"}]}
+    )
+    monkeypatch.setattr(model_oneshot.modelsmod, "gateway_model_ids", lambda: ["gpt-5.6-sol"])
+
+    def _urlopen(*_a: Any, **_k: Any) -> Any:  # pragma: no cover - 不该被调用
+        raise AssertionError("codex subscription must not dispatch a request")
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+
+    with pytest.raises(OneShotError) as e:
+        run_oneshot(_Store(), _operator(), prompt="hi", engine="codex")
+    assert e.value.code == "upstream_unreachable"
+
+
+def test_unknown_engine_is_rejected() -> None:
+    with pytest.raises(OneShotError) as e:
+        run_oneshot(_Store(), _operator(), prompt="hi", engine="pi")
+    assert e.value.code == "bad_params"
+
+
+def test_responses_usage_does_not_double_count_cached_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Responses 的 input_tokens **含**缓存；直接照搬会把缓存部分记两次。"""
+    monkeypatch.setattr(model_oneshot.platset, "gateway_base", lambda: "http://gw")
+    monkeypatch.setattr(model_oneshot.platset, "gateway_api_key", lambda: "k")
+    monkeypatch.setattr(
+        model_oneshot.modelsmod, "list_models", lambda **_: {"models": [{"id": "gpt-5.6-sol"}]}
+    )
+    monkeypatch.setattr(model_oneshot.modelsmod, "gateway_model_ids", lambda: ["gpt-5.6-sol"])
+
+    class _Response:
+        def __enter__(self) -> "_Response":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _n: int) -> bytes:
+            return (
+                b'{"output":[{"content":[{"type":"output_text","text":"t"}]}],'
+                b'"usage":{"input_tokens":1000,"output_tokens":5,'
+                b'"input_tokens_details":{"cached_tokens":900}}}'
+            )
+
+    monkeypatch.setattr(
+        model_oneshot.urllib.request, "urlopen", lambda *_a, **_k: _Response()
+    )
+    store = _Store()
+
+    run_oneshot(store, _operator(), prompt="hi", engine="codex")
+
+    assert store.calls[0]["input_tokens"] == 100  # 1000 - 900,不重复计
+    assert store.calls[0]["cache_read_tokens"] == 900

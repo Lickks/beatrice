@@ -30,12 +30,20 @@ const DIFF_READ_MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 
 export interface CommitMessageSuggestDeps {
   oneShotLocal: typeof generateOneShotText;
-  oneShotAwb: (request: { prompt: string; maxTokens?: number }) => Promise<string | null>;
+  oneShotAwb: (request: {
+    prompt: string;
+    maxTokens?: number;
+    agentKind?: AgentKind;
+  }) => Promise<string | null>;
 }
 
 // Both channels load on demand: this module is imported by the review IPC
 // surface, which must not drag the provider service / DB client in at load.
-async function defaultAwbOneShot(request: { prompt: string; maxTokens?: number }) {
+async function defaultAwbOneShot(request: {
+  prompt: string;
+  maxTokens?: number;
+  agentKind?: AgentKind;
+}) {
   const { awbModelOneShot } = await import('../awb/modelOneShot.js');
   return awbModelOneShot(request);
 }
@@ -178,7 +186,7 @@ export async function suggestCommitMessage(
   const prompt = buildCommitMessagePrompt(context, args.language);
   const raw =
     args.scope.remoteKind === 'awb'
-      ? await deps.oneShotAwb({ prompt, maxTokens: MAX_TOKENS })
+      ? await deps.oneShotAwb({ prompt, maxTokens: MAX_TOKENS, agentKind: args.agentKind })
       : await deps.oneShotLocal({
           sessionId: args.sessionId,
           agentKind: args.agentKind,

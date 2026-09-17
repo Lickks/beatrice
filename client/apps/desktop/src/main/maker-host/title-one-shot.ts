@@ -537,6 +537,8 @@ async function awbOneShotResult(
     const maxTokens = args.maxTokens ?? opts?.maxTokens;
     const raw = await awbModelOneShot({
       prompt,
+      // 引擎决定用哪套目录/标记/协议 —— 漏掉就会让 Codex 会话的标题花掉平台 Claude 凭证。
+      agentKind: args.agentKind,
       ...(maxTokens === undefined ? {} : { maxTokens }),
     });
     const body = shapeOneShotOutput(

@@ -58,6 +58,34 @@ def test_transcript_read_rejects_missing_agent(router: RpcRouter, tmp_path: Path
         router.transcript_read(_ctx(tmp_path), {"path": "/x/y.jsonl"})
 
 
+# ── 辅助调用（model_oneshot）────────────────────────────────────────────────
+#
+# 与 plugin_* 同类：升级前的桌面从不传 agent，而那时这条通道一律按 Claude 处理，
+# 所以缺省 claude-code 是**保旧客户端行为**，不是漏改。新客户端必须显式传。
+
+
+@pytest.mark.parametrize("params", [{}, {"agent": ""}, {"agent_kind": ""}])
+def test_model_oneshot_defaults_missing_agent_to_claude(
+    router: RpcRouter, params: dict
+) -> None:
+    assert router._resolve_oneshot_engine(dict(params)) == "claude"
+
+
+def test_model_oneshot_accepts_agent_kind_alias(router: RpcRouter) -> None:
+    """客户端历史上用过 ``agent_kind`` 这个拼写，两个都要认。"""
+    assert router._resolve_oneshot_engine({"agent": "codex"}) == "codex"
+    assert router._resolve_oneshot_engine({"agent_kind": "codex"}) == "codex"
+    assert router._resolve_oneshot_engine({"agent": "claude-code"}) == "claude"
+
+
+@pytest.mark.parametrize("agent", ["pi", "claude", "gemini", "CODEX"])
+def test_model_oneshot_rejects_unknown_agent(router: RpcRouter, agent: str) -> None:
+    """pi 不是平台引擎；不静默纠正成 claude，否则 Codex 会话会花掉 Claude 凭证。"""
+    with pytest.raises(RpcError) as ei:
+        router._resolve_oneshot_engine({"agent": agent})
+    assert ei.value.code == "bad_params"
+
+
 @pytest.mark.parametrize("agent", AGENT_KINDS)
 def test_skill_list_and_transcript_list_accept_both_agents(
     router: RpcRouter, agent: str, tmp_path: Path

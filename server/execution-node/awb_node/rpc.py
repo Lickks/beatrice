@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from awb_node.workspace import fs as fsmod
+from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.engine import models as modelsmod
 from awb_common.log_context import bind as bind_log_context
 from awb_common.auth import AuthContext, require_operator
@@ -239,12 +240,30 @@ class RpcRouter:
         require_operator(ctx)
         return modelsmod.list_models(operator=ctx.operator)
 
+    def _resolve_oneshot_engine(self, params: dict[str, Any]) -> str:
+        """辅助调用的 agent 参数 → 平台引擎名。**兼容旧客户端**——升级前的桌面
+        从不传这个参数，而那时这条通道一律按 Claude 处理；缺省成 claude-code 只
+        在这里允许，新代码一律显式传 agent。传了就必须是已知引擎，不静默纠正。
+
+        缺省 = claude 不是「漏改」：老客户端的辅助调用本来就走 Claude，缺省复现
+        的正是它升级前的行为。反过来，若让 codex 会话也缺省落到 claude，Codex 的
+        碎活会花掉平台 Claude 凭证 —— 所以新客户端必须真的把 agent 传上来。
+        """
+        agent = str(params.get("agent") or params.get("agent_kind") or "").strip() or "claude-code"
+        if agent not in AGENT_KINDS:
+            raise RpcError(f"agent must be one of {AGENT_KINDS}", "bad_params")
+        return ENGINE_CODEX if agent == "codex" else ENGINE_CLAUDE
+
     def model_oneshot(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """单次文本补全，给桌面的辅助功能（提交信息生成等）用。
 
-        params: prompt（必填），model / max_tokens 可选。返回
+        params: prompt（必填），model / max_tokens / agent 可选。返回
         `{text, model, elapsedMs}`。不是聊天通道：无工具、无流式、无上下文，
         prompt / max_tokens / 输出长度都有上限，并走独立限流桶。
+
+        ``agent`` 决定用哪个引擎的目录、辅助模型标记、凭证与 wire 协议（Claude
+        讲 Anthropic Messages，Codex 讲 Responses）；缺省 claude-code 只为兼容
+        旧客户端，见 `_resolve_oneshot_engine`。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -257,6 +276,7 @@ class RpcRouter:
                 prompt=params.get("prompt"),
                 model=params.get("model"),
                 max_tokens=params.get("max_tokens") or params.get("maxTokens"),
+                engine=self._resolve_oneshot_engine(params),
             )
         except OneShotError as e:
             raise RpcError(e.message, e.code, e.http_status) from e
