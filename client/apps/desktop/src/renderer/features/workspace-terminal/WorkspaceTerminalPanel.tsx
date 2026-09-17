@@ -20,6 +20,7 @@ import { resolveTerminalWorkspace } from '../../../shared/terminalWorkspace';
 import type { TerminalDock } from '../../../shared/terminal-bridge';
 import { TerminalTabBody } from './TerminalTabBody';
 import type { TabKindHostContext } from '../right-sidebar/types';
+import { disposeTerminalResources } from './disposeTerminal';
 import { hydrateTerminalState } from './terminalState';
 import {
   addTerminal,
@@ -99,9 +100,15 @@ export function WorkspaceTerminalPanel({
   const handleClose = useCallback(
     (tabId: string) => {
       if (!workspaceKey) return;
-      void closeTerminal(workspaceKey, tabId).catch((err) => {
-        log.error('close terminal failed', { workspaceKey, tabId, err });
-      });
+      void closeTerminal(workspaceKey, tabId)
+        .then(() => {
+          // 行删除成功后才收资源：删除失败会回滚（行还在），此时不能把 PTY 杀了，
+          // 否则用户看到一条点开就立刻退出的终端。
+          disposeTerminalResources(tabId);
+        })
+        .catch((err) => {
+          log.error('close terminal failed', { workspaceKey, tabId, err });
+        });
     },
     [workspaceKey],
   );
