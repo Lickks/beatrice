@@ -4916,6 +4916,7 @@
       "defaultTitle": "终端",
       "processExited": "进程已退出（退出码 {{code}}）",
       "processKilled": "进程已终止（信号 {{signal}}）",
+      "reclaimedByCapacity": "已被平台关闭：此工作区的终端数量已达上限",
       "restart": "重启",
       "shellNotFound": "未找到可用 shell：{{detail}}",
       "spawnFailed": "无法启动终端：{{detail}}"

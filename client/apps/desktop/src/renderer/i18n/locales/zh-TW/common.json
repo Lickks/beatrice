@@ -4915,6 +4915,7 @@
       "defaultTitle": "終端",
       "processExited": "處理程序已退出（退出碼 {{code}}）",
       "processKilled": "處理程序已終止（訊號 {{signal}}）",
+      "reclaimedByCapacity": "已被平台關閉：此工作區的終端數量已達上限",
       "restart": "重啟",
       "shellNotFound": "未找到可用 shell：{{detail}}",
       "spawnFailed": "無法啟動終端：{{detail}}"

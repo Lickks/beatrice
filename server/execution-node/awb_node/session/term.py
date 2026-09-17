@@ -64,10 +64,26 @@ _SHELL_ALLOWLIST = (
     "/usr/bin/sh",
 )
 _DEFAULT_SHELL = "/bin/bash"
-# Per-operator interactive shells. Beyond the cap, TermHost closes the
-# least-recently-active session (LRU), matching cc-mgr live-session policy.
-_MAX_SESSIONS_PER_OPERATOR = 3
+# Interactive shells are workspace-scoped: a terminal belongs to the workspace
+# (machine/project) it opens in, not to the chat session that happened to open
+# it. Two chats on one workspace share one pool; chats on different workspaces
+# never evict each other.
+#
+# Beyond the per-workspace cap, TermHost closes the least-recently-active
+# session *of that workspace* (never another workspace's), matching cc-mgr's
+# live-session policy. The victim's client is told why it went away
+# (close_reason) instead of being left to read it as an ordinary shell exit.
+_MAX_SESSIONS_PER_WORKSPACE = 8
+# Operator-wide backstop. Workspaces isolate eviction, but the memory behind
+# every shell still comes out of one container, so a user with many workspaces
+# cannot be unbounded. Sized well above the sum a normal user reaches; when it
+# does trip, the victim is the least-recently-active shell across workspaces.
+_MAX_SESSIONS_PER_OPERATOR = 24
 _READ_CHUNK = 64 * 1024
+
+# Why a session went away, reported on the exit frame so the desktop can say
+# something truer than "process exited". None = the shell really did exit.
+CLOSE_REASON_CAPACITY = "capacity"
 
 # Names we never want discoverable via PATH inside interactive shells.
 _BLOCKED_COMMAND_NAMES = (
@@ -384,6 +400,9 @@ class TermSession:
     cleanup_paths: list[str] = field(default_factory=list)
     # Epoch seconds of last stdin/stdout/resize activity (LRU victim ranking).
     last_activity_at: float = field(default_factory=time.time)
+    # Set when the platform closed this session on purpose (LRU eviction), so
+    # the exit frame can name the cause. None = the shell exited on its own.
+    close_reason: str | None = None
 
     def touch(self) -> None:
         self.last_activity_at = time.time()
@@ -418,11 +437,13 @@ class TermSession:
             if data:
                 self.touch()
 
-    def close(self) -> None:
+    def close(self, reason: str | None = None) -> None:
         with self.lock:
             if self.closed:
                 return
             self.closed = True
+            if reason is not None:
+                self.close_reason = reason
             fd = self.master_fd
             pid = self.pid
             proc = self.proc
@@ -473,24 +494,48 @@ class TermHost:
             s.close()
 
     def _register(self, session: TermSession) -> None:
-        """Register ``session``; LRU-close older shells past the per-operator cap.
+        """Register ``session``; LRU-close older shells past the caps.
 
-        Closing victims is done outside the host lock so ``session.close()`` never
-        races with concurrent register/unregister under the same lock.
+        Two ceilings, checked in this order:
+
+        - **per workspace** — the shells already open in the workspace this
+          session belongs to. This is the one a user meets in practice, and it
+          never reaches across workspaces: a chat on project A cannot kill the
+          terminal someone left running on project B.
+        - **per operator** — a container-memory backstop summed over all of
+          that operator's workspaces. Only reachable by holding many workspaces
+          open at once, so it ranks across workspaces rather than refusing the
+          new shell.
+
+        Closing victims is done outside the host lock so ``session.close()``
+        never races with concurrent register/unregister under the same lock.
+        Victims are marked with ``CLOSE_REASON_CAPACITY`` so the exit frame can
+        tell the client this was the platform's doing, not a shell crash.
         """
         victims: list[TermSession] = []
         with self._lock:
-            existing = [
+            live = [
                 s
                 for s in self._sessions.values()
                 if s.operator_id == session.operator_id and not s.closed
             ]
-            overflow = len(existing) + 1 - _MAX_SESSIONS_PER_OPERATOR
-            if overflow > 0:
-                existing.sort(key=lambda s: s.last_activity_at)
-                victims = existing[:overflow]
-                for victim in victims:
-                    self._sessions.pop(str(victim.master_fd), None)
+            same_workspace = [s for s in live if s.workspace == session.workspace]
+            overflow_workspace = len(same_workspace) + 1 - _MAX_SESSIONS_PER_WORKSPACE
+            if overflow_workspace > 0:
+                same_workspace.sort(key=lambda s: s.last_activity_at)
+                victims.extend(same_workspace[:overflow_workspace])
+
+            # Rank by fd, not by object: TermSession holds a threading.Lock, so
+            # membership tests on the dataclass would compare locks.
+            victim_fds = {str(v.master_fd) for v in victims}
+            rest = [s for s in live if str(s.master_fd) not in victim_fds]
+            overflow_operator = len(rest) + 1 - _MAX_SESSIONS_PER_OPERATOR
+            if overflow_operator > 0:
+                rest.sort(key=lambda s: s.last_activity_at)
+                victims.extend(rest[:overflow_operator])
+
+            for victim in victims:
+                self._sessions.pop(str(victim.master_fd), None)
             self._sessions[str(session.master_fd)] = session
             session.touch()
 
@@ -503,7 +548,7 @@ class TermHost:
                 victim.last_activity_at,
             )
             try:
-                victim.close()
+                victim.close(reason=CLOSE_REASON_CAPACITY)
             except Exception:
                 log.exception(
                     "term LRU close failed op=%s pid=%s",
@@ -783,10 +828,19 @@ class TermHost:
                 except Exception:
                     exit_code = None
             session.close()
+            # Read after close(): an eviction sets the reason while closing, and
+            # that is exactly the case the desktop must not render as an
+            # ordinary "process exited" — the user would read it as a crash.
+            reason = session.close_reason
             self._unregister(session)
             try:
                 await websocket.send_json(
-                    {"type": "exit", "code": exit_code, "signal": None}
+                    {
+                        "type": "exit",
+                        "code": exit_code,
+                        "signal": None,
+                        **({"reason": reason} if reason else {}),
+                    }
                 )
             except Exception:
                 pass
@@ -795,11 +849,12 @@ class TermHost:
             except Exception:
                 pass
             log.info(
-                "term session closed op=%s workspace=%s pid=%s code=%s",
+                "term session closed op=%s workspace=%s pid=%s code=%s reason=%s",
                 operator.id,
                 workspace,
                 session.pid,
                 exit_code,
+                reason,
             )
 
     @staticmethod

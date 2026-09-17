@@ -276,14 +276,19 @@ function ExitedOverlay({
   onRestart,
   t,
 }: {
-  exit: { code: number | null; signal: string | null };
+  exit: { code: number | null; signal: string | null; reason?: string | null };
   restarting: boolean;
   onRestart: () => void;
   t: ReturnType<typeof useTranslation>['t'];
 }) {
-  const message = exit.signal
-    ? t('rightSidebar.terminal.processKilled', { signal: exit.signal })
-    : t('rightSidebar.terminal.processExited', { code: exit.code ?? 0 });
+  // 平台主动关的（数量到顶被 LRU 淘汰）不能报成「进程已退出」—— 那读起来是崩溃，
+  // 用户会去找自己的命令哪里错了。这里单独给一句说明它为什么没了。
+  const message =
+    exit.reason === 'capacity'
+      ? t('rightSidebar.terminal.reclaimedByCapacity')
+      : exit.signal
+        ? t('rightSidebar.terminal.processKilled', { signal: exit.signal })
+        : t('rightSidebar.terminal.processExited', { code: exit.code ?? 0 });
   return (
     <div className="pointer-events-none absolute inset-0 flex items-end justify-center pb-6">
       <div className="pointer-events-auto flex items-center gap-3 rounded-md border border-white/15 bg-black/80 px-4 py-2 text-sm text-white shadow-lg backdrop-blur">

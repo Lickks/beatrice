@@ -26,8 +26,12 @@ import { disposeXterm } from './lib/xtermPool';
 export interface TerminalState {
   /** PTY 是否已在 main 端 spawn。每次 app 启动后 hydrate 强制设 false（PTY 死了） */
   created: boolean;
-  /** PTY 退出快照，null = 仍在运行 */
-  exited: { code: number | null; signal: string | null } | null;
+  /**
+   * PTY 退出快照，null = 仍在运行。
+   * `reason` 非空 = 平台主动关的（工作区/账号终端数量到顶，它是 LRU 牺牲品），
+   * 不是 shell 自己退的 —— overlay 据此换文案，否则用户会读成终端崩了。
+   */
+  exited: { code: number | null; signal: string | null; reason?: string | null } | null;
   /** 用户自定义 tab title（v1 不开放 UI 修改，留扩展） */
   title: string;
   /** auto-detect / pref 选中的 shell id；hydrate 不强制清,显示用 */

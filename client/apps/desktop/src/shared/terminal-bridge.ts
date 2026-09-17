@@ -51,7 +51,17 @@ export interface TerminalCreateResult {
 export interface TerminalExitInfo {
   code: number | null;
   signal: string | null;
+  /**
+   * Set when the platform closed the shell on purpose rather than the process
+   * exiting. `'capacity'` = the workspace (or account) hit its terminal limit
+   * and this was the least-recently-active shell, so the UI can say that
+   * instead of rendering an ordinary "process exited" — which reads as a crash.
+   * Absent/null = the shell really ended on its own.
+   */
+  reason?: TerminalExitReason | null;
 }
+
+export type TerminalExitReason = 'capacity';
 
 /** main → renderer 推送的 data event payload。 */
 export interface TerminalDataEvent {

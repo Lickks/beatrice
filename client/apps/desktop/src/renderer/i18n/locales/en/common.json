@@ -4918,6 +4918,7 @@
       "defaultTitle": "Terminal",
       "processExited": "Process exited (code {{code}})",
       "processKilled": "Process killed (signal {{signal}})",
+      "reclaimedByCapacity": "Closed by the platform: this terminal hit the limit for this workspace.",
       "restart": "Restart",
       "shellNotFound": "Shell not found: {{detail}}",
       "spawnFailed": "Failed to start terminal: {{detail}}"

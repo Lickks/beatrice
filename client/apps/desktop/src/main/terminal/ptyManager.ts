@@ -121,6 +121,13 @@ export interface CreateResult {
 export interface ExitInfo {
   code: number | null;
   signal: string | null;
+  /**
+   * Why the session ended, when it was not the shell's own doing.
+   * `'capacity'` = the platform closed this shell on purpose (workspace or
+   * account terminal limit), so the UI must not present it as a crash.
+   * Absent = ordinary exit.
+   */
+  reason?: string;
 }
 
 export interface DataPayload {
@@ -540,10 +547,11 @@ export class PtyManager {
       }
     });
 
-    session.exitDisposer = input.pty.onExit(({ exitCode, signal }) => {
+    session.exitDisposer = input.pty.onExit(({ exitCode, signal, reason }) => {
       const exitInfo: ExitInfo = {
         code: typeof exitCode === 'number' ? exitCode : null,
         signal: signal != null ? String(signal) : null,
+        ...(reason ? { reason } : {}),
       };
       session.exit = exitInfo;
       session.pendingInput = '';
@@ -552,6 +560,7 @@ export class PtyManager {
           id: session.id,
           code: exitInfo.code,
           signal: exitInfo.signal,
+          reason: exitInfo.reason,
           remoteHostId: session.remoteHostId,
         },
       });

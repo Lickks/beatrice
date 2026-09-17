@@ -4890,6 +4890,7 @@
       "defaultTitle": "ターミナル",
       "processExited": "プロセスが終了しました (コード {{code}})",
       "processKilled": "プロセスが強制終了されました (シグナル {{signal}})",
+      "reclaimedByCapacity": "プラットフォームにより閉じられました：このワークスペースのターミナル数が上限に達しました。",
       "restart": "再起動",
       "shellNotFound": "シェルが見つかりません: {{detail}}",
       "spawnFailed": "ターミナルを起動できません: {{detail}}"

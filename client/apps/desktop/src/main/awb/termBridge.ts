@@ -30,8 +30,7 @@ export class AwbTermError extends Error {
 }
 
 type DataListener = (data: string) => void;
-type ExitListener = (e: { exitCode: number; signal?: number }) => void;
-
+type ExitListener = (e: { exitCode: number; signal?: number; reason?: string }) => void;
 class Disposable implements IDisposable {
   private disposed = false;
   constructor(private readonly fn: () => void) {}
@@ -125,12 +124,12 @@ export async function openAwbTermPty(
     }
   };
 
-  const emitExit = (exitCode: number, signal?: number) => {
+  const emitExit = (exitCode: number, signal?: number, reason?: string) => {
     if (closed) return;
     closed = true;
     for (const fn of exitListeners) {
       try {
-        fn({ exitCode, signal });
+        fn({ exitCode, signal, ...(reason ? { reason } : {}) });
       } catch {
         /* ignore */
       }
@@ -164,6 +163,7 @@ export async function openAwbTermPty(
               pid?: number;
               code?: number | string | null;
               signal?: string | null;
+              reason?: string | null;
               error?: string;
             };
             if (obj && typeof obj.error === 'string') {
@@ -187,7 +187,11 @@ export async function openAwbTermPty(
                 clearTimeout(timer);
                 // If we never resolved ready, still resolve so caller can attach then exit.
                 resolve();
-                emitExit(typeof obj.code === 'number' ? obj.code : 0);
+                emitExit(
+                  typeof obj.code === 'number' ? obj.code : 0,
+                  undefined,
+                  typeof obj.reason === 'string' && obj.reason ? obj.reason : undefined,
+                );
                 try {
                   ws.close();
                 } catch {

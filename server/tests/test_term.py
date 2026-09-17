@@ -5,15 +5,17 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from awb_common.store.types import Operator, Workspace
 from awb_common.isolation import build_bwrap_command
 from awb_node.session.term import (
+    CLOSE_REASON_CAPACITY,
     TermError,
     TermHost,
     TermSession,
     _MAX_SESSIONS_PER_OPERATOR,
+    _MAX_SESSIONS_PER_WORKSPACE,
     _is_control_json,
     discover_term_hide_paths,
     operator_term_helper_dir,
@@ -191,64 +193,129 @@ class TermHelpersTest(unittest.TestCase):
 
 
 class TermHostLruTest(unittest.TestCase):
-    def test_max_sessions_default_is_three(self) -> None:
-        self.assertEqual(_MAX_SESSIONS_PER_OPERATOR, 3)
+    def test_caps_are_workspace_scoped(self) -> None:
+        """单工作区那道闸是用户实际撞到的;账号级只是内存兜底，必须更宽。"""
+        self.assertEqual(_MAX_SESSIONS_PER_WORKSPACE, 8)
+        self.assertGreater(_MAX_SESSIONS_PER_OPERATOR, _MAX_SESSIONS_PER_WORKSPACE)
 
-    def test_register_evicts_least_recently_active(self) -> None:
+    def _make_session(
+        self, fd: int, workspace: str, closed: list[tuple[int, str | None]]
+    ) -> TermSession:
+        s = TermSession(
+            operator_id="op_test",
+            workspace=workspace,
+            master_fd=fd,
+            pid=1000 + fd,
+            proc=None,
+            cols=80,
+            rows=24,
+        )
+
+        def _close(reason: str | None = None) -> None:
+            if s.closed:
+                return
+            s.closed = True
+            if reason is not None:
+                s.close_reason = reason
+            closed.append((fd, reason))
+
+        s.close = _close  # type: ignore[method-assign]
+        return s
+
+    def test_evicts_least_recently_active_within_workspace(self) -> None:
         host = TermHost(settings=MagicMock(), store=MagicMock())
-        closed: list[int] = []
+        closed: list[tuple[int, str | None]] = []
+        with patch("awb_node.session.term._MAX_SESSIONS_PER_WORKSPACE", 3):
+            # 注册会把 last_activity 刷成当前时间，之后再钉住以便比较。
+            s1 = self._make_session(11, "alpha", closed)
+            s2 = self._make_session(12, "alpha", closed)
+            s3 = self._make_session(13, "alpha", closed)
+            host._register(s1)
+            host._register(s2)
+            host._register(s3)
+            s1.last_activity_at = 1.0
+            s2.last_activity_at = 2.0
+            s3.last_activity_at = 3.0
+            self.assertEqual(len(host._sessions), 3)
+            self.assertEqual(closed, [])
 
-        def make_session(fd: int) -> TermSession:
-            s = TermSession(
-                operator_id="op_test",
-                workspace="default",
-                master_fd=fd,
-                pid=1000 + fd,
-                proc=None,
-                cols=80,
-                rows=24,
-            )
+            # 第 4 条：淘汰同工作区里最久未活动的 s1，并标记原因。
+            s4 = self._make_session(14, "alpha", closed)
+            host._register(s4)
+            s4.last_activity_at = 4.0
+            self.assertEqual(closed, [(11, CLOSE_REASON_CAPACITY)])
+            self.assertNotIn("11", host._sessions)
+            self.assertIn("14", host._sessions)
+            self.assertEqual(len(host._sessions), 3)
 
-            def _close() -> None:
-                if s.closed:
-                    return
-                s.closed = True
-                closed.append(fd)
+            # 把 s2 烫热，下一个被回收的应是 s3。
+            s2.last_activity_at = 10.0
+            s5 = self._make_session(15, "alpha", closed)
+            host._register(s5)
+            self.assertEqual(closed, [(11, CLOSE_REASON_CAPACITY), (13, CLOSE_REASON_CAPACITY)])
+            self.assertNotIn("13", host._sessions)
+            self.assertIn("12", host._sessions)
+            self.assertIn("15", host._sessions)
 
-            s.close = _close  # type: ignore[method-assign]
-            return s
+    def test_eviction_never_crosses_workspaces(self) -> None:
+        """A 区开满不该杀掉 B 区的终端 —— 这是本次改造的核心判据。"""
+        host = TermHost(settings=MagicMock(), store=MagicMock())
+        closed: list[tuple[int, str | None]] = []
+        with patch("awb_node.session.term._MAX_SESSIONS_PER_WORKSPACE", 2):
+            a1 = self._make_session(21, "alpha", closed)
+            a2 = self._make_session(22, "alpha", closed)
+            b1 = self._make_session(31, "beta", closed)
+            host._register(a1)
+            host._register(a2)
+            host._register(b1)
+            a1.last_activity_at = 1.0
+            a2.last_activity_at = 2.0
+            b1.last_activity_at = 3.0
 
-        # Register then pin activity timestamps (register itself calls touch()).
-        s1 = make_session(11)
-        s2 = make_session(12)
-        s3 = make_session(13)
-        host._register(s1)
-        host._register(s2)
-        host._register(s3)
-        s1.last_activity_at = 1.0
-        s2.last_activity_at = 2.0
-        s3.last_activity_at = 3.0
-        self.assertEqual(len(host._sessions), 3)
-        self.assertEqual(closed, [])
+            # alpha 满员：新开一条 alpha 只淘汰 alpha 自己最旧的那条。
+            a3 = self._make_session(23, "alpha", closed)
+            host._register(a3)
+            self.assertEqual(closed, [(21, CLOSE_REASON_CAPACITY)])
+            self.assertIn("31", host._sessions)
 
-        # 4th shell: s1 is LRU victim.
-        s4 = make_session(14)
-        host._register(s4)
-        s4.last_activity_at = 4.0
-        self.assertEqual(closed, [11])
-        self.assertNotIn("11", host._sessions)
-        self.assertIn("14", host._sessions)
-        self.assertEqual(len(host._sessions), 3)
+            # beta 仍有余量，新开一条 beta 谁都不淘汰。
+            b2 = self._make_session(32, "beta", closed)
+            host._register(b2)
+            self.assertEqual(closed, [(21, CLOSE_REASON_CAPACITY)])
+            self.assertIn("31", host._sessions)
 
-        # Keep s2 hot so s3 (next-oldest) is reclaimed next.
-        s2.last_activity_at = 10.0
-        s5 = make_session(15)
-        host._register(s5)
-        self.assertEqual(closed, [11, 13])
-        self.assertNotIn("13", host._sessions)
-        self.assertIn("12", host._sessions)
-        self.assertIn("15", host._sessions)
-        self.assertEqual(len(host._sessions), 3)
+    def test_operator_cap_is_the_cross_workspace_backstop(self) -> None:
+        """工作区隔离淘汰，但内存仍出自同一个容器 —— 账号级总量必须有底。"""
+        host = TermHost(settings=MagicMock(), store=MagicMock())
+        closed: list[tuple[int, str | None]] = []
+        with patch("awb_node.session.term._MAX_SESSIONS_PER_WORKSPACE", 10), patch(
+            "awb_node.session.term._MAX_SESSIONS_PER_OPERATOR", 2
+        ):
+            s1 = self._make_session(41, "alpha", closed)
+            s2 = self._make_session(42, "beta", closed)
+            host._register(s1)
+            host._register(s2)
+            s1.last_activity_at = 1.0
+            s2.last_activity_at = 2.0
+
+            # 第三个工作区，谁都没超工作区上限，但账号总量到顶 —— 淘汰最旧的。
+            s3 = self._make_session(43, "gamma", closed)
+            host._register(s3)
+            self.assertEqual(closed, [(41, CLOSE_REASON_CAPACITY)])
+            self.assertIn("42", host._sessions)
+            self.assertIn("43", host._sessions)
+
+    def test_eviction_reason_is_recorded_on_the_session(self) -> None:
+        """退出帧要能说清「是平台关的」，所以原因得落在 session 上。"""
+        host = TermHost(settings=MagicMock(), store=MagicMock())
+        closed: list[tuple[int, str | None]] = []
+        with patch("awb_node.session.term._MAX_SESSIONS_PER_WORKSPACE", 1):
+            s1 = self._make_session(51, "alpha", closed)
+            host._register(s1)
+            s2 = self._make_session(52, "alpha", closed)
+            host._register(s2)
+            self.assertEqual(s1.close_reason, CLOSE_REASON_CAPACITY)
+            self.assertIsNone(s2.close_reason)
 
 
 class TermBashrcTest(unittest.TestCase):
