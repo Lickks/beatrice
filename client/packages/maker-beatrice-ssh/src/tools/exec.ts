@@ -22,10 +22,15 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
     description:
       '在已配置的 SSH 主机上执行一条命令并返回 {stdout, stderr, exitCode}。' +
       'exitCode 非 0 会如实返回（不算工具错误），由你判断语义。' +
-      '**命令跑在该主机的常驻登录 shell 里，状态在多次调用之间保留**：' +
+      '**命令跑在该主机的常驻 bash 里，状态在多次调用之间保留**：' +
       '`cd` 换的目录、`export` 的变量、`source venv/bin/activate` 都对后续命令有效，' +
-      '不需要每条都写 `cd xxx && `。profile / rc 已在 shell 启动时加载过，' +
-      'nvm / conda / pyenv 管的 node、python 直接可用。' +
+      '不需要每条都写 `cd xxx && `。' +
+      '命令按 bash 语法解释。账号自己的登录环境（PATH、license 变量等）' +
+      '已在 shell 启动时加载进来，nvm / conda / pyenv 管的 node、python 直接可用。' +
+      '**注意这不是用户在右侧栏打开的那个终端**：终端跑账号配置的登录 shell' +
+      '（可能是 tcsh 等），你这里始终是 bash。用户说「我在终端里能跑」而你这边不行时，' +
+      '先怀疑两边环境或语法不同（例如 `~/.bashrc` 在 tcsh 终端里根本不生效），' +
+      '而不是主机有问题；要对照就让用户先跑 `echo $SHELL` 看看他那边的 shell。' +
       '同一主机的命令按调用顺序串行执行（和本机 Bash 工具一样）。' +
       `默认超时 ${DEFAULT_TIMEOUT_MS / 1000}s（可调，上限 ${MAX_TIMEOUT_MS / 1000}s）；` +
       '超时会重置该主机的 shell（工作目录和已导出变量随之丢失）。' +

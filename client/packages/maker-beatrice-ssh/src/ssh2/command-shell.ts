@@ -15,11 +15,19 @@
  * of that away, which is why the old tool description had to teach `login=true`
  * workarounds for nvm and conda. The channel execs a login command explicitly
  * (see `open()` / `resolveLoginCommand()`) rather than requesting a bare
- * `shell`, so the profile is loaded once and every later command sees it —
- * in bash for bash/zsh/ksh accounts, or in the account's own tcsh/csh files
- * followed by a handoff to bash for csh-family accounts (tcsh cannot become
- * a login shell without going interactive, and interactive tcsh with no pty
- * hangs finishing its job-control setup).
+ * `shell`, so the profile is loaded once and every later command sees it.
+ *
+ * Why the interpreter is always bash, never the account's own login shell:
+ * the framing below (`{ … }` grouping, `__beatrice_rc=$?`,
+ * `printf … >&2`) is bash syntax, so whatever reads our commands must be bash.
+ * A bare `shell` channel runs whatever the account's login shell is configured
+ * to be, and a csh-family account cannot parse any of it — the reply is a pile
+ * of `Command not found` lines, our marker never lands, and the caller sees a
+ * handshake timeout. That is a language mismatch, not a slow or broken host:
+ * measured on a tcsh account, the same channel answers a tcsh-valid command in
+ * milliseconds while the framing is still failing. So `<shell> -c "<login
+ * command>"` runs the account's own shell exactly once, non-interactively, to
+ * load its environment, and hands off to bash for the process that stays up.
  *
  * Framing: each command is followed by markers carrying a per-command random
  * id, written to stdout (with the exit code) and stderr. Waiting for both ends
@@ -45,7 +53,7 @@ export const SHELL_IDLE_MS = 5 * 60_000;
 /** Priming timeout when the caller gave none — kept only as a fallback. */
 const DEFAULT_OPEN_TIMEOUT_MS = 20_000;
 
-/** Bound on the one-off `echo $SHELL` probe — this must never be the thing that hangs. */
+/** Bound on the one-off `echo $SHELL` probe — it must never outlast the open. */
 const SHELL_PROBE_TIMEOUT_MS = 10_000;
 
 const MAX_OUTPUT_BYTES = 512 * 1024;
@@ -54,15 +62,19 @@ const MAX_OUTPUT_BYTES = 512 * 1024;
 const CSH_FAMILY = /(?:^|\/)t?csh$/;
 
 /**
- * csh/tcsh accounts only. tcsh refuses to combine `-l` (source the login
- * files) with `-c` (run one command, non-interactively) — `-l` on its own
- * goes interactive, and an interactive tcsh with no real pty hangs forever
- * finishing its job-control setup (see the module doc). So instead of `-l`,
- * this sources the exact files a real tcsh login would, then hands off to
- * bash — under `-f` so tcsh's own automatic sourcing of /etc/csh.cshrc and
- * ~/.cshrc doesn't ALSO run and duplicate anything (a plain, non-`-f` `-c`
- * still auto-sources those two on its own, which is fine — this list runs
- * once, deliberately, instead of relying on that).
+ * csh/tcsh accounts only. Its whole job is to load the account's own
+ * environment (`setenv PATH …`, license variables) before handing off to the
+ * bash that will actually run our framing — see the module doc for why the
+ * interpreter has to be bash.
+ *
+ * `-l` is not available for the loading step: tcsh refuses to combine `-l`
+ * (source the login files) with `-c` (run one command, non-interactively),
+ * and `-l` on its own goes interactive — which is not a shell we want holding
+ * this channel. So this sources the exact files a real tcsh login would,
+ * then hands off — under `-f` so tcsh's own automatic sourcing of
+ * /etc/csh.cshrc and ~/.cshrc doesn't ALSO run and duplicate anything (a
+ * plain, non-`-f` `-c` still auto-sources those two on its own, which is fine
+ * — this list runs once, deliberately, instead of relying on that).
  *
  * These file names are not something a distro configures — they're
  * hardcoded in tcsh's own source, the same on every Linux/BSD/macOS build
@@ -121,6 +133,7 @@ export class CommandShell {
   private closed = false;
   /** Set whenever opening (or re-opening) the shell itself failed. */
   private openFailed = false;
+
   /**
    * Which command starts the persistent shell — resolved once per
    * connection (the account's shell doesn't change mid-session) and reused
@@ -159,7 +172,7 @@ export class CommandShell {
 
   /**
    * `echo $SHELL` on a plain exec channel — same shape as the instant `true`
-   * probe `ssh_host_status` runs, so this never sees the hang either. Falls
+   * probe `ssh_host_status` runs, so it inherits that probe's timing. Falls
    * back to the bash-family command on any failure (no output, timeout,
    * channel error): that command was always correct before this file knew
    * about tcsh, so an inconclusive probe should not make things worse.
@@ -219,15 +232,17 @@ export class CommandShell {
         (loginCommand) =>
           new Promise<ClientChannel>((resolve, reject) => {
             // Exec the login command instead of requesting a bare `shell`
-            // channel. A `shell` channel runs whatever the account's login
-            // shell is configured to be (tcsh, zsh, …) — and some of those
-            // (tcsh confirmed) hang forever finishing their job-control setup
-            // when there is no real pty, which is what we want (see the
-            // no-pty note below). Naming the interpreter ourselves sidesteps
-            // that: the account's real shell only runs non-interactively as
-            // `<shell> -c "<loginCommand>"` to launch it, which is fast, and
-            // bash is always the process that stays up and reads our
-            // commands — bash does not have tcsh's hang.
+            // channel, so the process that reads our commands is bash rather
+            // than whatever the account's login shell happens to be. This is
+            // about the language our framing is written in, not about the
+            // account's shell being slow or broken: send `{ … }` and
+            // `__beatrice_rc=$?` to a tcsh channel and it answers with
+            // `Command not found` lines, our marker never lands, and the
+            // caller reads that as a handshake timeout. Naming the interpreter
+            // sidesteps the mismatch entirely — the account's own shell still
+            // runs, but only once and non-interactively, as
+            // `<shell> -c "<loginCommand>"`, to load its environment before
+            // bash takes over.
             //
             // `pty: false` is on purpose: a pty echoes every command back and
             // wraps output in prompts and control sequences we would have to

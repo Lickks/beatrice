@@ -246,8 +246,8 @@ describe('CommandShell', () => {
     expect(res.exitCode).toBe(0);
     expect(loginCommands).toHaveLength(1);
     // tcsh can't combine `-l` (source login files) with `-c` (run one command,
-    // non-interactively) — `-l` alone goes interactive, and interactive tcsh
-    // with no pty hangs. So this sources them itself instead of asking tcsh to.
+    // non-interactively), and `-l` alone goes interactive — not a shell we
+    // want holding this channel. So this sources the login files itself.
     expect(loginCommands[0]).toMatch(/^tcsh -f -c '/);
     expect(loginCommands[0]).toContain('source /etc/csh.login');
     expect(loginCommands[0]).toContain('exec bash --login');
@@ -262,6 +262,26 @@ describe('CommandShell', () => {
 
     expect(loginCommands).toEqual(['bash --login']);
     shell.close();
+  });
+
+  it('never lets the account shell hold the channel, whatever that shell is', async () => {
+    // The framing this class writes is bash syntax (`{ … }`, `__beatrice_rc=$?`,
+    // `printf … >&2`), so the process reading it has to be bash. An account
+    // shell that cannot parse it replies with `Command not found` and our
+    // marker never lands, which the caller sees as a handshake timeout — a
+    // language mismatch, not a broken host. Every branch of the login command
+    // must therefore end in bash; the account's own shell may only run once to
+    // load its environment.
+    for (const accountShell of ['/bin/tcsh', '/bin/csh', '/bin/zsh', '/bin/fish', '/bin/bash']) {
+      const stream = new FakeShellStream();
+      const { shell, loginCommands } = shellForShell(accountShell, [stream]);
+
+      await shell.run('echo hi');
+
+      expect(loginCommands).toHaveLength(1);
+      expect(loginCommands[0]).toMatch(/bash --login/);
+      shell.close();
+    }
   });
 
   it('only probes the shell once per connection, even across reopens', async () => {
