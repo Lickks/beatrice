@@ -10049,7 +10049,6 @@
     "empty": "No usage in the selected range.",
     "page": {
       "title": "Usage",
-      "rangeLabel": "Time range",
       "today": "Today",
       "last7": "Last 7 days",
       "last30": "Last 30 days"

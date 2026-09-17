@@ -781,12 +781,9 @@ export function AwbUsageSection() {
     <div className="flex flex-col gap-5">
       <style>{BAR_IN_STYLE}</style>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-[22px] font-semibold leading-7 tracking-[-0.03em] text-[var(--text-primary)]">
-            {t('awbUsage.page.title')}
-          </h2>
-          <p className="mt-1 text-12 text-[var(--text-tertiary)]">{t('awbUsage.page.rangeLabel')}</p>
-        </div>
+        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
+          {t('awbUsage.page.title')}
+        </h2>
         <div className="inline-flex rounded-full border border-[var(--border-default)] p-0.5">
           {([1, 7, 30] as const).map((d) => (
             <button
