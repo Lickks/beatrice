@@ -114,21 +114,14 @@ export function openShell(
           // sshd would otherwise parse the command itself and die with
           // `Bad : modifier in $ '-'`, so the terminal never opened.
           //
-          // The flag is per family, and the branch has to live out here rather
-          // than in TS: `-il` is a single argv token, and the csh family
-          // rejects it outright (`Unknown option: '-l'`) — a tcsh account's
-          // terminal died on open with no way back. `-l` alone is a real tcsh
-          // login shell, and it stays interactive because a pty was requested.
-          // bash/zsh/ksh keep `-il` exactly as before, which is also where a
-          // non-csh shell that ignores the unknown flag (`sh`) lands. Mirrors
-          // `CSH_FAMILY` in command-shell.ts; that command can't be reused
-          // here because it runs with no pty and must hand off to bash,
-          // whereas a terminal can run the account's own tcsh.
-          const login =
-            `case "\${SHELL:-/bin/bash}" in` +
-            ` */tcsh|*/csh) exec "\${SHELL:-/bin/bash}" -l ;;` +
-            ` *) exec "\${SHELL:-/bin/bash}" -il ;;` +
-            ` esac`;
+          // `-l` and nothing else. The pty already makes the shell
+          // interactive, so `-i` would only restate it — and folded into `-il`
+          // it becomes one argv token the csh family rejects outright
+          // (`Unknown option: '-l'`), which is what killed a tcsh account's
+          // terminal the moment it opened. `-l` on its own is a real login
+          // shell for every shell apt to be someone's login shell, so the flag
+          // needs no per-family branch.
+          const login = `exec "\${SHELL:-/bin/bash}" -l`;
           const script = opts.cwd ? `cd ${shellQuote(opts.cwd)} 2>/dev/null; ${login}` : login;
           const command = withPosixShell(script);
 
