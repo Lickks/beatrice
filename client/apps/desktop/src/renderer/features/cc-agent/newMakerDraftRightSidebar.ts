@@ -1,5 +1,3 @@
-import type { CSSProperties } from 'react';
-
 import { isAwbBackedSession } from '../../../shared/awbProfile';
 import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';
 
@@ -19,10 +17,6 @@ export interface NewMakerDraftRightSidebarState {
   /** device-link 会话归属：null = 已确认本机，undefined = 尚未解析。 */
   deviceLinkDeviceId?: string | null;
 }
-
-export const DRAFT_RIGHT_SIDEBAR_TOGGLE_DRAG_STYLE = {
-  WebkitAppRegion: 'no-drag',
-} as CSSProperties;
 
 /**
  * 项目草稿还没有真实 sessionId，但 RSB store/布局都以 sessionId 分桶。

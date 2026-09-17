@@ -110,7 +110,6 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { useSilentEncryptedRetry } from '@/hooks/useSilentEncryptedRetry';
 import { TodaySpendChip } from '@/components/status/TodaySpendChip';
 import { ContextCapacityHover } from '@/components/status/ContextCapacityHover';
-import { RightSidebarToggle } from '@/components/layout/RightSidebarToggle';
 import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
 import { ChatDisplaySnapshotProvider } from '@/components/chat/ChatDisplaySnapshotContext';
 import { useCCAgentChat } from '@/hooks/useCCAgentChat';
@@ -411,12 +410,6 @@ interface CCAgentSessionViewProps {
    */
   compactToolbar?: boolean;
   /**
-   * 在非 ownsRoute 实例中也显示右栏开关按钮(Windows)。
-   * 由 OrcaSplitView 传给 lead 实例,解决协同模式下 ownsRoute=false 导致
-   * RSB toggle 不显示的问题。Mac 端由 MainLayout 浮层处理,不受此影响。
-   */
-  showRsbToggle?: boolean;
-  /**
    * 本视图当前是否真实可见(挂载 ≠ 可见)。workdir 文件页的聊天 rail 折叠时
    * 视图仍挂载但宽度为 0。默认 true。
    * 注:红点不再依赖它 —— 展示与否都不影响「告警未处理」的判定(2026-07 统一);
@@ -582,7 +575,6 @@ export function CCAgentSessionView({
   orcaMode,
   showControlledBanner = false,
   compactToolbar = false,
-  showRsbToggle = false,
   viewVisible = true,
   chatRealtime = true,
   searchJumpProp,
@@ -660,17 +652,11 @@ export function CCAgentSessionView({
   }, [ownsWindowRoute, sessionId, viewVisible]);
   // MainLayout 经 Outlet context 下发右栏相关能力(二级路由由 CCAgentFeatureLayout
   // 透传,否则这里会断链拿不到):
-  //   - rightSidebarCollapsed:折叠态,用于 useProportionalWidth 的 compact 判定;
-  //     真无 Outlet 祖先时兜底 true(折叠态)。
-  //   - onToggleRightSidebar:右栏开关点击回调(切换折叠 + 展开时设宽=主区域一半)。
   //   - setRightSidebarAvailable:声明右栏「在场」——只有路由主实例(全屏聊天视图)
   //     该声明,MainLayout 据此渲染右栏面板。
   // 嵌入实例(OrcaSplitView / workdir-browse rail)经同一条透传链读到这些值,但因
   // 下方 ownsRoute 判据为 false,既不渲染开关也不声明在场。
   const outletContext = useOutletContext<{
-    rightSidebarCollapsed?: boolean;
-    onToggleRightSidebar?: () => void;
-    rightSidebarSide?: 'left' | 'right';
     setRightSidebarAvailable?: (available: boolean) => void;
     setRightSidebarSessionId?: (
       sessionId: string | null,
@@ -682,10 +668,6 @@ export function CCAgentSessionView({
       deviceLinkDeviceId?: string | null,
     ) => void;
   } | null>();
-  const rightSidebarCollapsed = outletContext?.rightSidebarCollapsed ?? true;
-  const onToggleRightSidebar = outletContext?.onToggleRightSidebar;
-  // B2b:面板所在侧 —— 折叠态的展开入口要留守面板消失的那一侧(缺省经典右侧)。
-  const rightSidebarSide = outletContext?.rightSidebarSide ?? 'right';
   const setRightSidebarAvailable = outletContext?.setRightSidebarAvailable;
   const setRightSidebarSessionId = outletContext?.setRightSidebarSessionId;
   const setRightSidebarWorkdir = outletContext?.setRightSidebarWorkdir;
@@ -759,9 +741,6 @@ export function CCAgentSessionView({
   const hasControlledBanner = showComposerControlledBanner && controlledBy.length > 0;
   const controlledBannerCollapsed = useComposerCollapsed(sessionId ?? null);
   const showExpandedControlledBanner = hasControlledBanner && !controlledBannerCollapsed;
-  // 平台分流:mac 右栏开关放在 ContentHeader 右端(见 ContentHeader.tsx),Windows
-  // 放在下方 chip 栈第一行。两端都靠 ownsRoute 限定只在全屏聊天视图出现。
-  const isMac = window.electronAPI?.platform === 'darwin';
 
   // messageWidth：消息流容器宽度（视觉边距 50px / compact 20px）
   // inputWidth：ChatInput / 状态栏 / workingDir 行的宽度（视觉边距 40px / compact 10px）
@@ -4786,41 +4765,10 @@ export function CCAgentSessionView({
         </div>
 
         {/* TopRightChipStack:聊天视图右上 chip 浮层。
-          chip 栈第一行 = 右栏展开入口(仅 Windows 且右栏折叠时;展开态的折叠按钮
-          归属右栏 TabBar;mac 开关在 ContentHeader 右端,故 !isMac 守卫)。
-          MessageStream 内部的 PrevMessageJumpChip 通过 portal 挂入同一栈,自然落到下一行。
-          "本次会话改动文件列表"已迁移到 RSB review tab,不再保留浮动按钮 + 滑入抽屉。 */}
-        <TopRightChipStack>
-          {/* Windows 折叠态的展开入口钉在聊天区靠缝的角上;面板贴右时在右上
-            (本栈第一行),贴左时镜像到左上(下方容器)。 */}
-          {!isMac &&
-            rightSidebarCollapsed &&
-            (ownsRoute || showRsbToggle) &&
-            onToggleRightSidebar &&
-            rightSidebarSide === 'right' && (
-              <RightSidebarToggle
-                collapsed={rightSidebarCollapsed}
-                onToggle={onToggleRightSidebar}
-                side="right"
-              />
-            )}
-        </TopRightChipStack>
-        {/* mac 不渲染本 chip(2026-07-09 Lizi 口径):mac 的折叠 toggle 无论面板贴
-          哪侧都**恒钉窗口右上角**(MainLayout 浮层,与左栏折叠按钮对称);
-          Windows 仅折叠态显示,面板贴左时镜像到聊天区左上角。 */}
-        {!isMac &&
-          rightSidebarCollapsed &&
-          (ownsRoute || showRsbToggle) &&
-          onToggleRightSidebar &&
-          rightSidebarSide === 'left' && (
-            <div className="pointer-events-none absolute left-3 top-3 z-20 flex flex-col items-start gap-2">
-              <RightSidebarToggle
-                collapsed={rightSidebarCollapsed}
-                onToggle={onToggleRightSidebar}
-                side="left"
-              />
-            </div>
-          )}
+          MessageStream 内部的 PrevMessageJumpChip 通过 portal 挂入本栈。
+          "本次会话改动文件列表"已迁移到 RSB review tab,不再保留浮动按钮 + 滑入抽屉。
+          右栏开关归窗口顶栏(MainLayout 右上浮层,与终端开关并排)。 */}
+        <TopRightChipStack />
       </section>
     </>
   );

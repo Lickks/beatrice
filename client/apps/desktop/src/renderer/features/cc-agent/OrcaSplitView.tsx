@@ -190,7 +190,6 @@ export function OrcaSplitView({
               sessionIdProp={leadSessionId}
               compact
               orcaMode
-              showRsbToggle
               viewVisible={reportAgentIslandVisibility}
             />
           ) : (
@@ -204,7 +203,6 @@ export function OrcaSplitView({
             sessionIdProp={workerSession.id}
             compact
             orcaMode
-            showRsbToggle
             viewVisible={reportAgentIslandVisibility}
           />
         ) : (

@@ -5,11 +5,15 @@
  * 右上角 —— 「开右栏」和「开底部终端」是两个同级的入口，放同一处用户才找得到
  * （ZCode 同款：两个开关都在最顶栏）。
  *
+ * 图标取 ZCode 的 `SquareTerminal`（方框里一个提示符），不是裸的 `Terminal` ——
+ * 它与右栏那个方框系图标同一族，两个开关并排看着才是一套（用户口径：照 ZCode 的
+ * 图标与顺序）。
+ *
  * 文案只说动作，不提"底部"以外的方位词；`active` 时给选中底色，表明这个面板当前
  * 是开着的。
  */
 
-import { Terminal } from 'lucide-react';
+import { SquareTerminal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -39,7 +43,7 @@ export function TerminalToggleButton({ active, onToggle }: TerminalToggleButtonP
       title={label}
       aria-expanded={active}
     >
-      <Terminal size={15} />
+      <SquareTerminal size={15} />
     </button>
   );
 }

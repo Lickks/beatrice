@@ -1463,17 +1463,21 @@ export function MainLayout() {
             恢复停靠,拖动换位并持久化)。设置页等接管态也保持在场——气泡是
             被最小化面板的唯一恢复入口。 */}
         <GhostPanelBubbleLayer />
-        {/* Windows 顶层浮层 chrome：窗口控制按钮(min/max/close)，所有路由常驻
-            （含设置页），永远钉在窗口角，开/关右栏都不动 —— 解决「右栏作为 <main>
-            sibling 会把窗口按钮挤左」的问题。no-drag（按钮可点），周围窗口拖拽区由
+        {/* Windows 顶层浮层 chrome：会话区的两个面板开关 + 窗口控制按钮(min/max/close)，
+            所有路由常驻（含设置页），永远钉在窗口角，开/关右栏都不动 —— 解决「右栏作为
+            <main> sibling 会把窗口按钮挤左」的问题。no-drag（按钮可点），周围窗口拖拽区由
             ContentHeader / 左栏顶行提供。
-            mac 不渲染本块（用系统红绿灯）。
-            （Windows 折叠态的展开入口走聊天视图 chip,展开态的折叠入口在右栏 TabBar。） */}
+            按钮顺序照 ZCode：终端在前、侧边面板在后、窗口控制按钮收尾。
+            mac 不渲染本块（用系统红绿灯）。 */}
         {!isMac && (
           <div
             className="absolute right-0 top-0 z-50 flex h-[46px] items-center gap-1 pr-2"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
+            <TerminalToggleButton
+              active={terminalPanelVisible}
+              onToggle={handleToggleTerminal}
+            />
             {rightSidebarAvailable && rsbWindow.loaded && (
               <RightSidebarToggle
                 size="toolbar"
@@ -1482,10 +1486,6 @@ export function MainLayout() {
                 side={rightSidebarSide}
               />
             )}
-            <TerminalToggleButton
-              active={terminalPanelVisible}
-              onToggle={handleToggleTerminal}
-            />
             <WindowControls />
           </div>
         )}

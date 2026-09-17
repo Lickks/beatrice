@@ -51,7 +51,6 @@ import {
   type FolderPickerSelectSource,
 } from '@/components/new-chat/FolderPickerPopover';
 import { DeviceSwitcherPill } from '@/components/new-chat/DeviceSwitcherPill';
-import { RightSidebarToggle } from '@/components/layout/RightSidebarToggle';
 import {
   AddRemoteProjectDialog,
   type RemoteProjectTarget,
@@ -89,7 +88,6 @@ import {
   isAwbRemoteHostId,
 } from '../../../shared/awbProfile';
 import { getBranchName } from '../../../shared/managedWorktreeBranches';
-import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
 import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import * as sessionService from '@/lib/sessionService';
@@ -267,10 +265,7 @@ import {
 } from './deviceLinkDraftDefaults';
 import { makeMirrorAccessors, replaceScope, clearScope } from '@/state/deviceLinkModelMirror';
 import type { ModelMemoryAccessors } from '@/components/new-chat/ModelSelector';
-import {
-  DRAFT_RIGHT_SIDEBAR_TOGGLE_DRAG_STYLE,
-  resolveNewMakerDraftRightSidebar,
-} from './newMakerDraftRightSidebar';
+import { resolveNewMakerDraftRightSidebar } from './newMakerDraftRightSidebar';
 import { resolveNewMakerDraftEffort } from './newMakerDraftModelPrefs';
 import { closeAllTabs as closeRightSidebarTabs } from '@/features/right-sidebar/store';
 import { revealOrcaWorkersTab } from '@/features/right-sidebar/plugins/orca-workers/actions';
@@ -278,7 +273,6 @@ import { normalizeProjectKey } from './lib/projectGrouping';
 import { requestSidebarProjectRestore } from './lib/sidebarProjectRestore';
 
 const log = createLogger('NewMakerDraftRoute');
-const IS_MAC_PLATFORM = typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin';
 
 interface DraftWorktreeBranchTarget {
   /** null = 当前电脑；string = device-link 被控工作端。 */
@@ -667,9 +661,6 @@ export function NewMakerDraftRoute() {
   const [sshBrowseOpen, setSshBrowseOpen] = useState(false);
   const [sshBrowseHosts, setSshBrowseHosts] = useState<AwbSshBrowseHost[]>([]);
   const outletContext = useOutletContext<{
-    rightSidebarCollapsed?: boolean;
-    onToggleRightSidebar?: () => void;
-    rightSidebarSide?: 'left' | 'right';
     setRightSidebarAvailable?: (available: boolean) => void;
     setRightSidebarSessionId?: (sessionId: string | null) => void;
     setRightSidebarWorkdir?: (
@@ -678,10 +669,6 @@ export function NewMakerDraftRoute() {
       deviceLinkDeviceId?: string | null,
     ) => void;
   } | null>();
-  const rightSidebarCollapsed = outletContext?.rightSidebarCollapsed ?? true;
-  const onToggleRightSidebar = outletContext?.onToggleRightSidebar;
-  // B2b:面板所在侧 —— 展开入口留守面板消失的那一侧(缺省经典右侧)。
-  const rightSidebarSide = outletContext?.rightSidebarSide ?? 'right';
   const setRightSidebarAvailable = outletContext?.setRightSidebarAvailable;
   const setRightSidebarSessionId = outletContext?.setRightSidebarSessionId;
   const setRightSidebarWorkdir = outletContext?.setRightSidebarWorkdir;
@@ -4819,489 +4806,459 @@ export function NewMakerDraftRoute() {
   // contenteditable 卸载-重挂载,带来焦点闪烁。
 
   return (
-    <TopRightChipStackProvider>
+    <div
+      ref={containerRef}
+      className="h-full w-full"
+      // 整页 drop(与 CCAgentSessionView 的聊天区同语义):拖到草稿页任意位置
+      // 都算数,不必精准落在输入框上。dragover 必须自己 preventDefault——
+      // 链接型拖拽(意识媒体是 text/uri-list)不阻止默认行为时光标是"禁止
+      // 落下"、drop 压根不触发,不能指望窗口级兜底的时序。消费规则:
+      // - 意识面板媒体(cindy-ghost:// 地址)→ 引渡链路,键用 NEW_MAKER_DRAFT_KEY
+      //   (草稿命名空间,发送时 rehomeDraftAttachments 迁移进真实会话);
+      // - 普通文件 → 落附件托盘;
+      // - 纯文件夹**不消费**,留给窗口级兜底(拖文件夹 = 设为工作目录的既有行为)。
+      // ChatInput 自己的 onDrop 有 stopPropagation,落在输入框上不会到这里。
+      onDragEnter={(e) => {
+        e.preventDefault();
+        pageDragCounterRef.current += 1;
+        if (pageDragCounterRef.current === 1) setPageDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        if (pageDragCounterRef.current > 0) pageDragCounterRef.current -= 1;
+        if (pageDragCounterRef.current === 0) setPageDragOver(false);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDrop={(e) => {
+        pageDragCounterRef.current = 0;
+        setPageDragOver(false);
+        // .cindy / .cshare 已被窗口级 capture 接管(装入 / 导入链路),不当附件消费。
+        if (isGlobalDropIntercepted(e.nativeEvent)) return;
+        const ghostMediaUri = getGhostMediaUriFromDataTransfer(e.dataTransfer);
+        if (ghostMediaUri) {
+          e.preventDefault();
+          e.stopPropagation();
+          void attachGhostMediaToSession(ghostMediaUri, NEW_MAKER_DRAFT_KEY, t);
+          return;
+        }
+        const droppedItems = getDroppedFileItems(e.dataTransfer);
+        if (droppedItems.files.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          guardedAttachmentState.addFiles(droppedItems.files);
+        }
+        if (droppedItems.unclassified.length > 0) {
+          // Do not synchronously consume item-less entries: a single
+          // directory must keep bubbling to GlobalDropImportListener so it
+          // can become the new session's working directory.
+          void classifyUnclassifiedDroppedItems(droppedItems.unclassified, {
+            getFilePath: (file) => window.electronAPI.getFilePath(file),
+            classifyPath: (path) =>
+              window.electronAPI.localDb.sessionShare.classifyPath({ path }),
+          }).then(({ files }) => {
+            if (files.length > 0) guardedAttachmentState.addFiles(files);
+          });
+        }
+      }}
+    >
       <div
-        ref={containerRef}
-        className="h-full w-full"
-        // 整页 drop(与 CCAgentSessionView 的聊天区同语义):拖到草稿页任意位置
-        // 都算数,不必精准落在输入框上。dragover 必须自己 preventDefault——
-        // 链接型拖拽(意识媒体是 text/uri-list)不阻止默认行为时光标是"禁止
-        // 落下"、drop 压根不触发,不能指望窗口级兜底的时序。消费规则:
-        // - 意识面板媒体(cindy-ghost:// 地址)→ 引渡链路,键用 NEW_MAKER_DRAFT_KEY
-        //   (草稿命名空间,发送时 rehomeDraftAttachments 迁移进真实会话);
-        // - 普通文件 → 落附件托盘;
-        // - 纯文件夹**不消费**,留给窗口级兜底(拖文件夹 = 设为工作目录的既有行为)。
-        // ChatInput 自己的 onDrop 有 stopPropagation,落在输入框上不会到这里。
-        onDragEnter={(e) => {
-          e.preventDefault();
-          pageDragCounterRef.current += 1;
-          if (pageDragCounterRef.current === 1) setPageDragOver(true);
-        }}
-        onDragLeave={(e) => {
-          e.preventDefault();
-          if (pageDragCounterRef.current > 0) pageDragCounterRef.current -= 1;
-          if (pageDragCounterRef.current === 0) setPageDragOver(false);
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'copy';
-        }}
-        onDrop={(e) => {
-          pageDragCounterRef.current = 0;
-          setPageDragOver(false);
-          // .cindy / .cshare 已被窗口级 capture 接管(装入 / 导入链路),不当附件消费。
-          if (isGlobalDropIntercepted(e.nativeEvent)) return;
-          const ghostMediaUri = getGhostMediaUriFromDataTransfer(e.dataTransfer);
-          if (ghostMediaUri) {
-            e.preventDefault();
-            e.stopPropagation();
-            void attachGhostMediaToSession(ghostMediaUri, NEW_MAKER_DRAFT_KEY, t);
-            return;
-          }
-          const droppedItems = getDroppedFileItems(e.dataTransfer);
-          if (droppedItems.files.length > 0) {
-            e.preventDefault();
-            e.stopPropagation();
-            guardedAttachmentState.addFiles(droppedItems.files);
-          }
-          if (droppedItems.unclassified.length > 0) {
-            // Do not synchronously consume item-less entries: a single
-            // directory must keep bubbling to GlobalDropImportListener so it
-            // can become the new session's working directory.
-            void classifyUnclassifiedDroppedItems(droppedItems.unclassified, {
-              getFilePath: (file) => window.electronAPI.getFilePath(file),
-              classifyPath: (path) =>
-                window.electronAPI.localDb.sessionShare.classifyPath({ path }),
-            }).then(({ files }) => {
-              if (files.length > 0) guardedAttachmentState.addFiles(files);
-            });
-          }
-        }}
+        data-testid="create-agent-shell"
+        className={cn(
+          'relative flex h-full w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[var(--surface)] px-3 py-8', // px-3:外壳12+main32=44,与技能页(32+12滚动条槽)对齐(实测定稿 2026-07-19)
+        )}
       >
-        <div
-          data-testid="create-agent-shell"
+        {/* 整页拖入遮罩(与 CCAgentSessionView 聊天区同款 token):提示文案由
+          ChatInput 卡内渲染(externalDragOver),遮罩只描边界。 */}
+        {pageDragOver && (
+          <div
+            className="pointer-events-none absolute inset-0 z-50"
+            style={{
+              backgroundColor: 'var(--drop-overlay-bg)',
+              border: '2px dashed var(--drop-overlay-border)',
+            }}
+          />
+        )}
+        {/* mac 上本页不渲染通用 ContentHeader 且顶部无交互元素,垫一条透明
+        窗口拖拽条(windowDrag.tsx 约定) */}
+        <InvisibleWindowDragStrip />
+        {/* 右栏开关归窗口顶栏(MainLayout 右上浮层,与终端开关并排)。 */}
+        <main
+          data-testid="create-agent-main"
           className={cn(
-            'relative flex h-full w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[var(--surface)] px-3 py-8', // px-3:外壳12+main32=44,与技能页(32+12滚动条槽)对齐(实测定稿 2026-07-19)
+            'relative flex h-full min-w-0 w-full flex-col items-center justify-start',
+            // 引导卡比快速开始高一截:收紧顶部留白并允许纵向滚动,否则外壳
+            // overflow-hidden 会把卡片下半截裁在视口外(2026-07-24 用户实测)。
+            showProviderOnboardingCard && 'overflow-y-auto pb-8',
+            isDraftNarrow
+              ? 'px-4 pt-[calc(max(64px,18vh)_+_32px_-_var(--content-header-h,46px))]'
+              : showProviderOnboardingCard
+                ? 'px-8 pt-[calc(max(56px,10vh)_+_46px_-_var(--content-header-h,46px))]'
+                : 'px-8 pt-[calc(max(96px,28vh)_+_46px_-_var(--content-header-h,46px))]',
           )}
         >
-          {/* 整页拖入遮罩(与 CCAgentSessionView 聊天区同款 token):提示文案由
-            ChatInput 卡内渲染(externalDragOver),遮罩只描边界。 */}
-          {pageDragOver && (
-            <div
-              className="pointer-events-none absolute inset-0 z-50"
-              style={{
-                backgroundColor: 'var(--drop-overlay-bg)',
-                border: '2px dashed var(--drop-overlay-border)',
-              }}
-            />
-          )}
-          {/* mac 上本页不渲染通用 ContentHeader 且顶部无交互元素,垫一条透明
-          窗口拖拽条(windowDrag.tsx 约定) */}
-          <InvisibleWindowDragStrip />
-          {/* Windows 折叠态显示展开入口,面板贴右在右上、贴左镜像左上,
-            与 CCAgentSessionView 同规则。展开态的折叠按钮归属右栏 TabBar。
-            mac 不渲染(2026-07-09 Lizi 口径):
-            折叠 toggle 无论面板贴哪侧都恒钉窗口右上角(MainLayout 浮层)。 */}
-          {!IS_MAC_PLATFORM &&
-            rightSidebarCollapsed &&
-            draftRightSidebar.available &&
-            onToggleRightSidebar &&
-            (rightSidebarSide === 'right' ? (
-              <TopRightChipStack>
-                <div style={DRAFT_RIGHT_SIDEBAR_TOGGLE_DRAG_STYLE}>
-                  <RightSidebarToggle
-                    collapsed={rightSidebarCollapsed}
-                    onToggle={onToggleRightSidebar}
-                    side="right"
-                  />
-                </div>
-              </TopRightChipStack>
-            ) : (
-              <div className="pointer-events-none absolute left-3 top-3 z-20">
-                <div style={DRAFT_RIGHT_SIDEBAR_TOGGLE_DRAG_STYLE}>
-                  <RightSidebarToggle
-                    collapsed={rightSidebarCollapsed}
-                    onToggle={onToggleRightSidebar}
-                    side="left"
-                  />
-                </div>
-              </div>
-            ))}
-          <main
-            data-testid="create-agent-main"
-            className={cn(
-              'relative flex h-full min-w-0 w-full flex-col items-center justify-start',
-              // 引导卡比快速开始高一截:收紧顶部留白并允许纵向滚动,否则外壳
-              // overflow-hidden 会把卡片下半截裁在视口外(2026-07-24 用户实测)。
-              showProviderOnboardingCard && 'overflow-y-auto pb-8',
-              isDraftNarrow
-                ? 'px-4 pt-[calc(max(64px,18vh)_+_32px_-_var(--content-header-h,46px))]'
-                : showProviderOnboardingCard
-                  ? 'px-8 pt-[calc(max(56px,10vh)_+_46px_-_var(--content-header-h,46px))]'
-                  : 'px-8 pt-[calc(max(96px,28vh)_+_46px_-_var(--content-header-h,46px))]',
-            )}
+          <div
+            className="relative flex w-full flex-col items-start"
+            // 与进行中对话页同源:内容列宽度跟随 useProportionalWidth 算出的
+            // inputWidth(封顶 914+20=934px,见 hook 首参),不再死锁 800——大屏留出
+            // 左右呼吸空间、窄屏自适应收窄,且发送后同一个 ChatInput 无宽度跳变。
+            // inputWidth 由 useLayoutEffect 同步量出
+            // (paint 前已就绪);极端未量到(0)时回落旧默认 800,不放大到全宽。
+            style={{ maxWidth: inputWidth || 800 }}
           >
+            {/* mode pill + worktree 高级入口同排(齿轮在 pill 右侧,对齐旧 F1-E 布局)。
+                2026-07-19 修复:488cb33 对齐 Figma 重排时把 WorktreeChipsRow 注入删丢,
+                branch/worktree 入口消失(wt* 状态与 send 管线一直健在),以 advancedOnly
+                变体接回。 */}
             <div
-              className="relative flex w-full flex-col items-start"
-              // 与进行中对话页同源:内容列宽度跟随 useProportionalWidth 算出的
-              // inputWidth(封顶 914+20=934px,见 hook 首参),不再死锁 800——大屏留出
-              // 左右呼吸空间、窄屏自适应收窄,且发送后同一个 ChatInput 无宽度跳变。
-              // inputWidth 由 useLayoutEffect 同步量出
-              // (paint 前已就绪);极端未量到(0)时回落旧默认 800,不放大到全宽。
-              style={{ maxWidth: inputWidth || 800 }}
+              className={cn(
+                'inline-flex items-center gap-2',
+                isDraftNarrow
+                  ? 'static order-2 mb-3 w-full flex-wrap justify-start'
+                  : 'absolute right-0 top-[22px] z-10',
+              )}
             >
-              {/* mode pill + worktree 高级入口同排(齿轮在 pill 右侧,对齐旧 F1-E 布局)。
-                  2026-07-19 修复:488cb33 对齐 Figma 重排时把 WorktreeChipsRow 注入删丢,
-                  branch/worktree 入口消失(wt* 状态与 send 管线一直健在),以 advancedOnly
-                  变体接回。 */}
-              <div
-                className={cn(
-                  'inline-flex items-center gap-2',
-                  isDraftNarrow
-                    ? 'static order-2 mb-3 w-full flex-wrap justify-start'
-                    : 'absolute right-0 top-[22px] z-10',
-                )}
-              >
-                {/* 设备切换器(#807):设备是一级维度,排在 mode pill 左边;没有对端设备时
-                    组件自己返回 null —— 只有本机的用户看不到任何新增控件。 */}
-                {!awbHideDeviceLinkEntry() && (
-                  <DeviceSwitcherPill
-                    devices={selectableDevices}
-                    value={effectiveDeviceLinkDeviceId ?? null}
-                    onChange={handleDeviceChange}
-                    open={devicePickerOpen}
-                    onOpenChange={handleDevicePickerOpenChange}
-                    // 窄屏 pill 排会进正常流并 flex-wrap;多台时收成图标 + 状态点少占一行。
-                    compact={isDraftNarrow && selectableDevices.length > 1}
-                    disabled={wtCreating || sendInFlight}
-                  />
-                )}
-                <FolderPickerPopover
-                  open={folderPickerOpen}
-                  onOpenChange={handleFolderPickerOpenChange}
-                  onSelect={handleModePickerSelect}
-                  projectOptions={activeProjectOptions}
-                  deviceScope={folderPickerDeviceScope}
-                  onRemoveRemoteProject={removeRemoteProject}
-                  hideLocalWorkspaceActions={awbRequireRemoteWorkspace()}
-                  // 产品模式:「选择其他项目文件夹」= 上传本机目录成 AWB 工作区并绑草稿。
-                  onImportLocalFolder={
-                    awbRequireRemoteWorkspace() ? handleImportLocalFolder : undefined
-                  }
-                  // 「添加远程项目」入口在产品模式下总是下发(走 AWB SSH 浏览,无主机时
-                  // 引导去设置页添加);非产品模式仍按既有 gate(SSH ready 主机 / device-link)。
-                  // 已选定对端设备时无条件下发:此时浏览目标是明确的那台机器,不该再受
-                  // hasAnyRemoteTarget 影响 —— 它会在该设备离线时变 false,把「浏览文件夹」推回
-                  // 本机原生对话框(见 FolderPickerPopover.handleChooseDifferent 的同款防护)。
-                  onAddRemoteProject={
-                    awbRequireRemoteWorkspace()
-                      ? handleOpenRemoteProject
-                      : hasAnyRemoteTarget || folderPickerDeviceScope
-                        ? handleOpenRemoteProject
-                        : undefined
-                  }
-                  side="bottom"
-                  align="end"
-                  sideOffset={6}
-                >
-                  <button
-                    type="button"
-                    data-testid="create-agent-mode-pill"
-                    disabled={wtCreating || sendInFlight}
-                    className="inline-flex h-[30px] min-w-20 max-w-[220px] items-center justify-center gap-1.5 rounded-full border border-[var(--create-agent-control-border)] bg-[var(--create-agent-control-bg)] px-3 text-12 font-medium leading-[1.167] text-[var(--create-agent-control-text)] transition-colors hover:bg-[var(--create-agent-control-bg-hover)] active:bg-[var(--create-agent-control-bg-pressed)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--create-agent-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
-                    aria-label={t('newChat.collaboration.modeLabel')}
-                  >
-                    <MessageSquare
-                      size={12}
-                      strokeWidth={2}
-                      className="shrink-0 text-[var(--create-agent-control-icon)]"
-                    />
-                    <span className="min-w-0 truncate">{createAgentModeLabel}</span>
-                    <ChevronDown
-                      size={12}
-                      strokeWidth={2}
-                      className="shrink-0 text-[var(--create-agent-control-icon)]"
-                    />
-                  </button>
-                </FolderPickerPopover>
-                <WorktreeChipsRow
-                  variant="advancedOnly"
-                  compact
-                  cwd={effectiveWorkingDir ?? null}
-                  folderPickerMode="project"
-                  projectOptions={projectPickerOptions}
-                  enabled={wtEnabled}
-                  onEnabledChange={handleWtEnabledChange}
-                  sourceBranch={wtSourceBranch}
-                  onSourceBranchChange={handleWtSourceBranchChange}
-                  onBaseRepoChange={handleWtBaseRepoChange}
-                  onRecoveryKeyDiscardSupportChange={handleWtRecoveryKeyDiscardSupportChange}
-                  onConfirmedIneligibleChange={handleWtConfirmedIneligibleChange}
-                  onSuggestedNameChange={handleWtNameChange}
-                  // SSH 远程仍禁用 worktree(远端 git 探测未落地);AWB 与 device-link 远程可用:
-                  // AWB 探测/建议名/创建走 Server RPC，device-link 经隧道在被控端执行。
-                  worktreeDisabled={isSshRemoteProjectDraft}
-                  deviceLinkDeviceId={effectiveDeviceLinkDeviceId ?? null}
-                  deviceLinkReconnectEpoch={remoteDraftRefreshEpoch}
+              {/* 设备切换器(#807):设备是一级维度,排在 mode pill 左边;没有对端设备时
+                  组件自己返回 null —— 只有本机的用户看不到任何新增控件。 */}
+              {!awbHideDeviceLinkEntry() && (
+                <DeviceSwitcherPill
+                  devices={selectableDevices}
+                  value={effectiveDeviceLinkDeviceId ?? null}
+                  onChange={handleDeviceChange}
+                  open={devicePickerOpen}
+                  onOpenChange={handleDevicePickerOpenChange}
+                  // 窄屏 pill 排会进正常流并 flex-wrap;多台时收成图标 + 状态点少占一行。
+                  compact={isDraftNarrow && selectableDevices.length > 1}
                   disabled={wtCreating || sendInFlight}
-                  branchDisabled={wtBranchPreferenceLoading || wtBranchPreferenceSaving}
-                  checkboxDisabled={wtPreferenceSaving}
                 />
-              </div>
-              <ThemeBrandLockup
-                theme={activeColorTheme}
-                testId="create-agent-brand-lockup"
-                className={cn('mb-[15px]', isDraftNarrow && 'order-1')}
-              />
-
-              <div
-                className={cn('flex w-full flex-col items-start gap-0', isDraftNarrow && 'order-3')}
+              )}
+              <FolderPickerPopover
+                open={folderPickerOpen}
+                onOpenChange={handleFolderPickerOpenChange}
+                onSelect={handleModePickerSelect}
+                projectOptions={activeProjectOptions}
+                deviceScope={folderPickerDeviceScope}
+                onRemoveRemoteProject={removeRemoteProject}
+                hideLocalWorkspaceActions={awbRequireRemoteWorkspace()}
+                // 产品模式:「选择其他项目文件夹」= 上传本机目录成 AWB 工作区并绑草稿。
+                onImportLocalFolder={
+                  awbRequireRemoteWorkspace() ? handleImportLocalFolder : undefined
+                }
+                // 「添加远程项目」入口在产品模式下总是下发(走 AWB SSH 浏览,无主机时
+                // 引导去设置页添加);非产品模式仍按既有 gate(SSH ready 主机 / device-link)。
+                // 已选定对端设备时无条件下发:此时浏览目标是明确的那台机器,不该再受
+                // hasAnyRemoteTarget 影响 —— 它会在该设备离线时变 false,把「浏览文件夹」推回
+                // 本机原生对话框(见 FolderPickerPopover.handleChooseDifferent 的同款防护)。
+                onAddRemoteProject={
+                  awbRequireRemoteWorkspace()
+                    ? handleOpenRemoteProject
+                    : hasAnyRemoteTarget || folderPickerDeviceScope
+                      ? handleOpenRemoteProject
+                      : undefined
+                }
+                side="bottom"
+                align="end"
+                sideOffset={6}
               >
-                <div className="w-full">
-                  <ChatInput
-                    onSend={handleSend}
-                    externalDragOver={pageDragOver}
-                    visualVariant="create-agent"
-                    compactToolbar
-                    placeholder="Hi Beatrice!"
-                    sessionId={undefined}
-                    initialWorkingDir={effectiveWorkingDir}
-                    remoteHostId={effectiveRemoteHostId ?? null}
-                    deviceLinkDeviceId={effectiveDeviceLinkDeviceId}
-                    modelMemoryOverride={deviceLinkDraftMemory}
-                    initialModel={draftInitialModel}
-                    initialEffort={draftInitialEffort}
-                    initialPermissionMode={chatInitialPermissionMode}
-                    initialProviderId={chatInitialProviderId}
-                    planModeEnabled={effectivePlanMode}
-                    onPlanModeChange={isDeviceLinkDraft ? undefined : handlePlanModeChange}
-                    fastMode={effectiveFastMode}
-                    onFastModeChange={handleFastModeChange}
-                    onWorkingDirChange={handleWorkingDirChange}
-                    onModelDidChange={handleModelDidChange}
-                    onEffortDidChange={handleEffortDidChange}
-                    onPermissionModeDidChange={handlePermissionModeDidChange}
-                    onProviderDidChange={handleProviderDidChange}
-                    vendorKey={normalizeDbAgentKind(draft.vendor)}
-                    folderPickerOpen={folderPickerOpen}
-                    onFolderPickerOpenChange={handleFolderPickerOpenChange}
-                    showFolderPicker={false}
-                    middleToolbarSlot={
-                      <AgentSelect
-                        value={draft.vendor}
-                        onChange={handleVendorChange}
-                        visualVariant="create-agent"
-                        className="shrink-0"
-                        disabled={wtCreating}
-                        hiddenVendors={hiddenSwitcherVendors}
-                      />
-                    }
-                    // 协同模式入口已从「+」菜单隐藏；draft 阶段不再暴露手动 toggle。
-                    // createSession 后的 enableOrca 路径仍可被既有 draft 状态/工具链触发。
-                    compactMiddleToolbarSlot={
-                      <AgentSelect
-                        value={draft.vendor}
-                        onChange={handleVendorChange}
-                        iconOnly
-                        visualVariant="create-agent"
-                        className="shrink-0"
-                        disabled={wtCreating}
-                        hiddenVendors={hiddenSwitcherVendors}
-                      />
-                    }
-                    narrowToolbar={isDraftToolbarNarrow}
-                    paletteMaxHeight={240}
-                    attachmentState={guardedAttachmentState}
-                    draftKey={NEW_MAKER_DRAFT_KEY}
-                    focusOnStorageKeyChange
-                    // 「+」始终显示(与对话界面一致):无项目裸态也可加引用目录,作为本次对话的上下文。
-                    // createSession 各路径都会带上 extraDirs;workingDir=null 时 ExtraDirsButton 跳过重叠校验。
-                    extraDirs={effectiveExtraDirs}
-                    // 远程草稿不给引用目录入口(Codex review P1):ExtraDirsButton 开的是**控制端**
-                    // 原生目录对话框,选出来的本机路径发到对端后要么被 validateExtraDirs 静默丢掉、
-                    // 要么撞上对端同名的无关目录 —— 界面上那几个 chip 于是并不描述真实授予的上下文。
-                    // AWB(remoteHostId=awb) 同理:Server workspace 不认控制端本机路径。
-                    // 不传 onChange 时 ExtraDirsButton 直接不渲染引用目录段(「新建目标」/ 计划模式 /
-                    // Plugin 入口不受影响)。进入远程设备时 extraDirs 已被清空,不会留下无法删除的残留。
-                    // 恢复这个能力要把 picker 路由到对端(设备域浏览器已有 fs:list-dir),见 follow-up。
-                    onExtraDirsChange={
-                      isDeviceLinkDraft || usesAwbNodeCatalog
-                        ? undefined
-                        : handleExtraDirsChange
-                    }
-                    // 首页「新建目标」入口:草稿态没有 sessionId,由本组件 createSession→setGoal。
-                    // ChatInput 把输入框当前文字传上来作默认目标内容。
-                    onNewGoal={(text) => {
-                      setNewGoalInitialObjective(text);
-                      setNewGoalOpen(true);
-                    }}
-                    rememberedEffortByModel={isDeviceLinkDraft ? undefined : draft.effortByModel}
-                    onRememberedEffortChange={
-                      isDeviceLinkDraft ? undefined : handleRememberedEffortChange
-                    }
+                <button
+                  type="button"
+                  data-testid="create-agent-mode-pill"
+                  disabled={wtCreating || sendInFlight}
+                  className="inline-flex h-[30px] min-w-20 max-w-[220px] items-center justify-center gap-1.5 rounded-full border border-[var(--create-agent-control-border)] bg-[var(--create-agent-control-bg)] px-3 text-12 font-medium leading-[1.167] text-[var(--create-agent-control-text)] transition-colors hover:bg-[var(--create-agent-control-bg-hover)] active:bg-[var(--create-agent-control-bg-pressed)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--create-agent-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
+                  aria-label={t('newChat.collaboration.modeLabel')}
+                >
+                  <MessageSquare
+                    size={12}
+                    strokeWidth={2}
+                    className="shrink-0 text-[var(--create-agent-control-icon)]"
                   />
-                </div>
-                {/* device-link:为远程设备项目新建对话时的明显标识。让用户清楚这条对话会建在
-                    被控设备上、属于那台机器的项目,而不是本机。放输入框正下方并与其水平居中
-                    (父列 items-start,靠 self-center 相对 w-full 的输入框居中)。 */}
-                {isDeviceLinkDraft && (
-                  <div className="mt-3 flex max-w-full items-center gap-2 self-center rounded-full border border-[var(--border-default)] bg-[var(--surface-chip)] px-3 py-1 text-12 text-[var(--text-secondary)]">
-                    <MonitorSmartphone
-                      size={14}
-                      strokeWidth={2}
-                      className="shrink-0 text-[var(--folder-item-icon)]"
+                  <span className="min-w-0 truncate">{createAgentModeLabel}</span>
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={2}
+                    className="shrink-0 text-[var(--create-agent-control-icon)]"
+                  />
+                </button>
+              </FolderPickerPopover>
+              <WorktreeChipsRow
+                variant="advancedOnly"
+                compact
+                cwd={effectiveWorkingDir ?? null}
+                folderPickerMode="project"
+                projectOptions={projectPickerOptions}
+                enabled={wtEnabled}
+                onEnabledChange={handleWtEnabledChange}
+                sourceBranch={wtSourceBranch}
+                onSourceBranchChange={handleWtSourceBranchChange}
+                onBaseRepoChange={handleWtBaseRepoChange}
+                onRecoveryKeyDiscardSupportChange={handleWtRecoveryKeyDiscardSupportChange}
+                onConfirmedIneligibleChange={handleWtConfirmedIneligibleChange}
+                onSuggestedNameChange={handleWtNameChange}
+                // SSH 远程仍禁用 worktree(远端 git 探测未落地);AWB 与 device-link 远程可用:
+                // AWB 探测/建议名/创建走 Server RPC，device-link 经隧道在被控端执行。
+                worktreeDisabled={isSshRemoteProjectDraft}
+                deviceLinkDeviceId={effectiveDeviceLinkDeviceId ?? null}
+                deviceLinkReconnectEpoch={remoteDraftRefreshEpoch}
+                disabled={wtCreating || sendInFlight}
+                branchDisabled={wtBranchPreferenceLoading || wtBranchPreferenceSaving}
+                checkboxDisabled={wtPreferenceSaving}
+              />
+            </div>
+            <ThemeBrandLockup
+              theme={activeColorTheme}
+              testId="create-agent-brand-lockup"
+              className={cn('mb-[15px]', isDraftNarrow && 'order-1')}
+            />
+
+            <div
+              className={cn('flex w-full flex-col items-start gap-0', isDraftNarrow && 'order-3')}
+            >
+              <div className="w-full">
+                <ChatInput
+                  onSend={handleSend}
+                  externalDragOver={pageDragOver}
+                  visualVariant="create-agent"
+                  compactToolbar
+                  placeholder="Hi Beatrice!"
+                  sessionId={undefined}
+                  initialWorkingDir={effectiveWorkingDir}
+                  remoteHostId={effectiveRemoteHostId ?? null}
+                  deviceLinkDeviceId={effectiveDeviceLinkDeviceId}
+                  modelMemoryOverride={deviceLinkDraftMemory}
+                  initialModel={draftInitialModel}
+                  initialEffort={draftInitialEffort}
+                  initialPermissionMode={chatInitialPermissionMode}
+                  initialProviderId={chatInitialProviderId}
+                  planModeEnabled={effectivePlanMode}
+                  onPlanModeChange={isDeviceLinkDraft ? undefined : handlePlanModeChange}
+                  fastMode={effectiveFastMode}
+                  onFastModeChange={handleFastModeChange}
+                  onWorkingDirChange={handleWorkingDirChange}
+                  onModelDidChange={handleModelDidChange}
+                  onEffortDidChange={handleEffortDidChange}
+                  onPermissionModeDidChange={handlePermissionModeDidChange}
+                  onProviderDidChange={handleProviderDidChange}
+                  vendorKey={normalizeDbAgentKind(draft.vendor)}
+                  folderPickerOpen={folderPickerOpen}
+                  onFolderPickerOpenChange={handleFolderPickerOpenChange}
+                  showFolderPicker={false}
+                  middleToolbarSlot={
+                    <AgentSelect
+                      value={draft.vendor}
+                      onChange={handleVendorChange}
+                      visualVariant="create-agent"
+                      className="shrink-0"
+                      disabled={wtCreating}
+                      hiddenVendors={hiddenSwitcherVendors}
                     />
-                    <span className="min-w-0 truncate">
-                      {/* 有项目走原文案;跨设备纯对话没有 project 可填(#807),原句写死了
-                          「的 {{project}} 中」会留个空洞,所以走另一条无项目文案。 */}
-                      {effectiveWorkingDir
-                        ? t('ccAgent.draft.remoteProjectBanner', {
-                            device:
-                              effectiveDeviceLinkDeviceName ?? effectiveDeviceLinkDeviceId ?? '',
-                            project:
-                              effectiveWorkingDir.split(/[\\/]/).filter(Boolean).pop() ??
-                              effectiveWorkingDir,
-                          })
-                        : t('ccAgent.draft.remoteDialogueBanner', {
-                            device:
-                              effectiveDeviceLinkDeviceName ?? effectiveDeviceLinkDeviceId ?? '',
-                          })}
-                    </span>
-                  </div>
-                )}
-                {/* 零可用模型 → 快速开始换成「连接供应商」引导卡(互斥:此时快捷入口
-                    只会把 prompt 填进发不出去的输入框;device-link 草稿由上方 chip 负责,
-                    引导卡自身有 !isDeviceLinkDraft gate)。dismiss / 连上后恢复快捷入口。 */}
-                {showProviderOnboardingCard && (
-                  <div className="mt-8 w-full" style={{ maxWidth: 800 }}>
-                    <ConnectProviderCard />
-                  </div>
-                )}
-                {/* 「已沿用本机订阅」一次性告知。与上面的引导卡条件互斥(它要求零已连接
-                    来源,而继承成功后该供应商已连接),所以不与快捷入口互斥 —— 告知不是
-                    待办,不该把快速开始顶掉。device-link 草稿不出:连接态在被控端。
-                    间距挂在组件自身:外层包一层 div 会在它不可见时留下一段空白 margin。 */}
-                <InheritedSubscriptionNotice
-                  enabled={!isDeviceLinkDraft}
-                  className="mt-6 self-stretch"
-                />
-                {/* 「赠送余额已到账」一次性告知。与上面那条**不互斥**:两者都是告知,同时成立
-                    时按发生顺序竖排(先讲用的是哪个账号,再讲账上有多少钱),都不与快速开始
-                    互斥。device-link 草稿不出:那条对话跑在被控端,本机账号的赠送与它无关。
-                    间距同样挂在组件自身,免得它不可见时留下一段空白 margin。 */}
-                <PromotionalGrantNotice
-                  enabled={!isDeviceLinkDraft}
-                  className="mt-6 self-stretch"
-                />
-                {/* 快捷入口与输入框同宽:左右两缘都与上方 ChatInput 对齐(父列已封顶
-                    inputWidth)。此前封顶 800px 会在宽窗口下右缘短一截,视觉上没对齐
-                    (2026-07-24 用户反馈)。 */}
-                {!showProviderOnboardingCard && (
-                  <div data-testid="create-agent-quick-starts" className="mt-[42px] w-full">
-                    {/* 标题字号 12→14px(DESIGN §3 Caption),与卡片间距 16→10px 收近
-                        (DESIGN §5 间距档)——用户改稿 2026-07-22。 */}
-                    <div className="mb-2.5 px-0.5">
-                      <div className="text-14 font-medium leading-[1.286] text-[var(--text-secondary)]">
-                        {t('newChat.createAgent.quickStart')}
-                      </div>
-                    </div>
-                    <div
-                      className={cn(
-                        'grid w-full gap-3',
-                        isDraftNarrow
-                          ? 'grid-cols-1'
-                          : isDraftMedium
-                            ? 'grid-cols-2'
-                            : 'grid-cols-4',
-                      )}
-                    >
-                      {createAgentQuickStarts.map(({ key, labelKey, icon: Icon }) => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => handleQuickStart(labelKey)}
-                          // 圆角与输入框统一为 12px(DESIGN §5 容器档,rounded-xl)。
-                          // 用户改稿 2026-07-25:两档统一竖排——icon 固定卡片左上(距顶/
-                          // 距左均等于 p-3/p-4 内边距),文字挪到卡片中下方、与 icon 左对齐
-                          // (flex-col + justify-between,icon 顶、文字底;gap-1 兜底竖向
-                          // 最小间距),取代原窄态横排 / 常态竖排自适应(#562)。
-                          // 卡片高度不变(narrow 84 / 常态 112)。
-                          className={cn(
-                            'group flex flex-col items-start justify-between gap-1 rounded-xl border border-[var(--create-agent-quick-card-border)] bg-[var(--create-agent-quick-card-bg)] text-left text-[var(--create-agent-quick-card-text)] transition-colors hover:bg-[var(--create-agent-quick-card-bg-hover)]',
-                            isDraftNarrow ? 'min-h-[84px] p-3' : 'min-h-[112px] p-4',
-                          )}
-                        >
-                          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--create-agent-quick-card-icon-bg)]">
-                            <Icon
-                              size={16}
-                              strokeWidth={2}
-                              className="text-[var(--create-agent-quick-card-icon)]"
-                            />
-                          </span>
-                          {/* 字号 13px 与左侧会话列表(text-13)一致——用户改稿 2026-07-22。
-                              竖排下占满卡片宽度、左对齐 icon,靠父列 justify-between 贴底。 */}
-                          <span className="w-full min-w-0 text-13 font-semibold leading-[1.231]">
-                            {t(labelKey)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {/* 首页「新建目标」弹窗:无 sessionId → onCreate 建会话并 setGoal(见 handleCreateGoal)。
-                initialObjective = 点「新建目标」时输入框里已有的文字。 */}
-                <NewGoalDialog
-                  open={newGoalOpen}
-                  onOpenChange={setNewGoalOpen}
-                  onCreate={handleCreateGoal}
-                  initialObjective={newGoalInitialObjective}
+                  }
+                  // 协同模式入口已从「+」菜单隐藏；draft 阶段不再暴露手动 toggle。
+                  // createSession 后的 enableOrca 路径仍可被既有 draft 状态/工具链触发。
+                  compactMiddleToolbarSlot={
+                    <AgentSelect
+                      value={draft.vendor}
+                      onChange={handleVendorChange}
+                      iconOnly
+                      visualVariant="create-agent"
+                      className="shrink-0"
+                      disabled={wtCreating}
+                      hiddenVendors={hiddenSwitcherVendors}
+                    />
+                  }
+                  narrowToolbar={isDraftToolbarNarrow}
+                  paletteMaxHeight={240}
+                  attachmentState={guardedAttachmentState}
+                  draftKey={NEW_MAKER_DRAFT_KEY}
+                  focusOnStorageKeyChange
+                  // 「+」始终显示(与对话界面一致):无项目裸态也可加引用目录,作为本次对话的上下文。
+                  // createSession 各路径都会带上 extraDirs;workingDir=null 时 ExtraDirsButton 跳过重叠校验。
+                  extraDirs={effectiveExtraDirs}
+                  // 远程草稿不给引用目录入口(Codex review P1):ExtraDirsButton 开的是**控制端**
+                  // 原生目录对话框,选出来的本机路径发到对端后要么被 validateExtraDirs 静默丢掉、
+                  // 要么撞上对端同名的无关目录 —— 界面上那几个 chip 于是并不描述真实授予的上下文。
+                  // AWB(remoteHostId=awb) 同理:Server workspace 不认控制端本机路径。
+                  // 不传 onChange 时 ExtraDirsButton 直接不渲染引用目录段(「新建目标」/ 计划模式 /
+                  // Plugin 入口不受影响)。进入远程设备时 extraDirs 已被清空,不会留下无法删除的残留。
+                  // 恢复这个能力要把 picker 路由到对端(设备域浏览器已有 fs:list-dir),见 follow-up。
+                  onExtraDirsChange={
+                    isDeviceLinkDraft || usesAwbNodeCatalog
+                      ? undefined
+                      : handleExtraDirsChange
+                  }
+                  // 首页「新建目标」入口:草稿态没有 sessionId,由本组件 createSession→setGoal。
+                  // ChatInput 把输入框当前文字传上来作默认目标内容。
+                  onNewGoal={(text) => {
+                    setNewGoalInitialObjective(text);
+                    setNewGoalOpen(true);
+                  }}
+                  rememberedEffortByModel={isDeviceLinkDraft ? undefined : draft.effortByModel}
+                  onRememberedEffortChange={
+                    isDeviceLinkDraft ? undefined : handleRememberedEffortChange
+                  }
                 />
               </div>
+              {/* device-link:为远程设备项目新建对话时的明显标识。让用户清楚这条对话会建在
+                  被控设备上、属于那台机器的项目,而不是本机。放输入框正下方并与其水平居中
+                  (父列 items-start,靠 self-center 相对 w-full 的输入框居中)。 */}
+              {isDeviceLinkDraft && (
+                <div className="mt-3 flex max-w-full items-center gap-2 self-center rounded-full border border-[var(--border-default)] bg-[var(--surface-chip)] px-3 py-1 text-12 text-[var(--text-secondary)]">
+                  <MonitorSmartphone
+                    size={14}
+                    strokeWidth={2}
+                    className="shrink-0 text-[var(--folder-item-icon)]"
+                  />
+                  <span className="min-w-0 truncate">
+                    {/* 有项目走原文案;跨设备纯对话没有 project 可填(#807),原句写死了
+                        「的 {{project}} 中」会留个空洞,所以走另一条无项目文案。 */}
+                    {effectiveWorkingDir
+                      ? t('ccAgent.draft.remoteProjectBanner', {
+                          device:
+                            effectiveDeviceLinkDeviceName ?? effectiveDeviceLinkDeviceId ?? '',
+                          project:
+                            effectiveWorkingDir.split(/[\\/]/).filter(Boolean).pop() ??
+                            effectiveWorkingDir,
+                        })
+                      : t('ccAgent.draft.remoteDialogueBanner', {
+                          device:
+                            effectiveDeviceLinkDeviceName ?? effectiveDeviceLinkDeviceId ?? '',
+                        })}
+                  </span>
+                </div>
+              )}
+              {/* 零可用模型 → 快速开始换成「连接供应商」引导卡(互斥:此时快捷入口
+                  只会把 prompt 填进发不出去的输入框;device-link 草稿由上方 chip 负责,
+                  引导卡自身有 !isDeviceLinkDraft gate)。dismiss / 连上后恢复快捷入口。 */}
+              {showProviderOnboardingCard && (
+                <div className="mt-8 w-full" style={{ maxWidth: 800 }}>
+                  <ConnectProviderCard />
+                </div>
+              )}
+              {/* 「已沿用本机订阅」一次性告知。与上面的引导卡条件互斥(它要求零已连接
+                  来源,而继承成功后该供应商已连接),所以不与快捷入口互斥 —— 告知不是
+                  待办,不该把快速开始顶掉。device-link 草稿不出:连接态在被控端。
+                  间距挂在组件自身:外层包一层 div 会在它不可见时留下一段空白 margin。 */}
+              <InheritedSubscriptionNotice
+                enabled={!isDeviceLinkDraft}
+                className="mt-6 self-stretch"
+              />
+              {/* 「赠送余额已到账」一次性告知。与上面那条**不互斥**:两者都是告知,同时成立
+                  时按发生顺序竖排(先讲用的是哪个账号,再讲账上有多少钱),都不与快速开始
+                  互斥。device-link 草稿不出:那条对话跑在被控端,本机账号的赠送与它无关。
+                  间距同样挂在组件自身,免得它不可见时留下一段空白 margin。 */}
+              <PromotionalGrantNotice
+                enabled={!isDeviceLinkDraft}
+                className="mt-6 self-stretch"
+              />
+              {/* 快捷入口与输入框同宽:左右两缘都与上方 ChatInput 对齐(父列已封顶
+                  inputWidth)。此前封顶 800px 会在宽窗口下右缘短一截,视觉上没对齐
+                  (2026-07-24 用户反馈)。 */}
+              {!showProviderOnboardingCard && (
+                <div data-testid="create-agent-quick-starts" className="mt-[42px] w-full">
+                  {/* 标题字号 12→14px(DESIGN §3 Caption),与卡片间距 16→10px 收近
+                      (DESIGN §5 间距档)——用户改稿 2026-07-22。 */}
+                  <div className="mb-2.5 px-0.5">
+                    <div className="text-14 font-medium leading-[1.286] text-[var(--text-secondary)]">
+                      {t('newChat.createAgent.quickStart')}
+                    </div>
+                  </div>
+                  <div
+                    className={cn(
+                      'grid w-full gap-3',
+                      isDraftNarrow
+                        ? 'grid-cols-1'
+                        : isDraftMedium
+                          ? 'grid-cols-2'
+                          : 'grid-cols-4',
+                    )}
+                  >
+                    {createAgentQuickStarts.map(({ key, labelKey, icon: Icon }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleQuickStart(labelKey)}
+                        // 圆角与输入框统一为 12px(DESIGN §5 容器档,rounded-xl)。
+                        // 用户改稿 2026-07-25:两档统一竖排——icon 固定卡片左上(距顶/
+                        // 距左均等于 p-3/p-4 内边距),文字挪到卡片中下方、与 icon 左对齐
+                        // (flex-col + justify-between,icon 顶、文字底;gap-1 兜底竖向
+                        // 最小间距),取代原窄态横排 / 常态竖排自适应(#562)。
+                        // 卡片高度不变(narrow 84 / 常态 112)。
+                        className={cn(
+                          'group flex flex-col items-start justify-between gap-1 rounded-xl border border-[var(--create-agent-quick-card-border)] bg-[var(--create-agent-quick-card-bg)] text-left text-[var(--create-agent-quick-card-text)] transition-colors hover:bg-[var(--create-agent-quick-card-bg-hover)]',
+                          isDraftNarrow ? 'min-h-[84px] p-3' : 'min-h-[112px] p-4',
+                        )}
+                      >
+                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--create-agent-quick-card-icon-bg)]">
+                          <Icon
+                            size={16}
+                            strokeWidth={2}
+                            className="text-[var(--create-agent-quick-card-icon)]"
+                          />
+                        </span>
+                        {/* 字号 13px 与左侧会话列表(text-13)一致——用户改稿 2026-07-22。
+                            竖排下占满卡片宽度、左对齐 icon,靠父列 justify-between 贴底。 */}
+                        <span className="w-full min-w-0 text-13 font-semibold leading-[1.231]">
+                          {t(labelKey)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {/* 首页「新建目标」弹窗:无 sessionId → onCreate 建会话并 setGoal(见 handleCreateGoal)。
+              initialObjective = 点「新建目标」时输入框里已有的文字。 */}
+              <NewGoalDialog
+                open={newGoalOpen}
+                onOpenChange={setNewGoalOpen}
+                onCreate={handleCreateGoal}
+                initialObjective={newGoalInitialObjective}
+              />
             </div>
-          </main>
-        </div>
-
-        {/* 跨 Agent 工作区互转 (5 项独立判断 + 步骤式进度) —— send 流程会 await 等它关闭 */}
-        <CrossAgentConvertDialog
-          open={crossAgentDialog.open}
-          phase={crossAgentDialog.phase}
-          items={crossAgentDialog.items}
-          stepMap={crossAgentDialog.stepMap}
-          onOpenChange={crossAgentDialog.onOpenChange}
-          onConfirm={crossAgentDialog.onConfirm}
-          onCancel={crossAgentDialog.onCancel}
-        />
-
-        {/* 添加远程项目弹窗 (入口在 mode pill 的 FolderPickerPopover 里, gate 走 hasAnyRemoteTarget =
-            SSH ready 主机 或 device-link 可控设备)。onProjectAdded 带 kind:SSH 立即建会话 + navigate;
-            device-link 把当前草稿指向被控设备项目,发首条消息时 create-on-send。 */}
-        <AddRemoteProjectDialog
-          open={addRemoteProjectOpen}
-          onOpenChange={setAddRemoteProjectOpen}
-          initialDeviceId={addRemoteProjectDeviceId}
-          // 选中 Pi 时 dialog 过滤掉 SSH 主机(Pi 不支持 remoteHostId);handleRemoteProjectAdded
-          // 里还有一道 fail-closed 兜底,防非 UI 路径漏进 Pi+SSH。
-          agentVendor={draft.vendor}
-          onProjectAdded={handleRemoteProjectAdded}
-        />
-
-        {/* AWB 产品模式「添加远程项目」:Server SSH 主机目录浏览,加完刷新已知项目列表,
-            并把草稿绑到新加的 SSH 项目(人留在创建页,发首条消息时走既有 SSH 链路)。 */}
-        <AwbSshBrowseDialog
-          open={sshBrowseOpen}
-          host={null}
-          hosts={sshBrowseHosts}
-          onOpenChange={setSshBrowseOpen}
-          onAdded={refreshKnownAwbProjects}
-          onProjectAdded={(hostId, dir) => {
-            applyDraftTarget({
-              deviceId: null,
-              deviceName: null,
-              workingDir: buildSshProjectWorkingDir(hostId, dir),
-            });
-          }}
-        />
+          </div>
+        </main>
       </div>
-    </TopRightChipStackProvider>
+
+      {/* 跨 Agent 工作区互转 (5 项独立判断 + 步骤式进度) —— send 流程会 await 等它关闭 */}
+      <CrossAgentConvertDialog
+        open={crossAgentDialog.open}
+        phase={crossAgentDialog.phase}
+        items={crossAgentDialog.items}
+        stepMap={crossAgentDialog.stepMap}
+        onOpenChange={crossAgentDialog.onOpenChange}
+        onConfirm={crossAgentDialog.onConfirm}
+        onCancel={crossAgentDialog.onCancel}
+      />
+
+      {/* 添加远程项目弹窗 (入口在 mode pill 的 FolderPickerPopover 里, gate 走 hasAnyRemoteTarget =
+          SSH ready 主机 或 device-link 可控设备)。onProjectAdded 带 kind:SSH 立即建会话 + navigate;
+          device-link 把当前草稿指向被控设备项目,发首条消息时 create-on-send。 */}
+      <AddRemoteProjectDialog
+        open={addRemoteProjectOpen}
+        onOpenChange={setAddRemoteProjectOpen}
+        initialDeviceId={addRemoteProjectDeviceId}
+        // 选中 Pi 时 dialog 过滤掉 SSH 主机(Pi 不支持 remoteHostId);handleRemoteProjectAdded
+        // 里还有一道 fail-closed 兜底,防非 UI 路径漏进 Pi+SSH。
+        agentVendor={draft.vendor}
+        onProjectAdded={handleRemoteProjectAdded}
+      />
+
+      {/* AWB 产品模式「添加远程项目」:Server SSH 主机目录浏览,加完刷新已知项目列表,
+          并把草稿绑到新加的 SSH 项目(人留在创建页,发首条消息时走既有 SSH 链路)。 */}
+      <AwbSshBrowseDialog
+        open={sshBrowseOpen}
+        host={null}
+        hosts={sshBrowseHosts}
+        onOpenChange={setSshBrowseOpen}
+        onAdded={refreshKnownAwbProjects}
+        onProjectAdded={(hostId, dir) => {
+          applyDraftTarget({
+            deviceId: null,
+            deviceName: null,
+            workingDir: buildSshProjectWorkingDir(hostId, dir),
+          });
+        }}
+      />
+    </div>
   );
 }

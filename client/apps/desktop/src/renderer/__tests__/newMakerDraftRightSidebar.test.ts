@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  DRAFT_RIGHT_SIDEBAR_TOGGLE_DRAG_STYLE,
   composerDraftKeyForRightSidebarSession,
   makeProjectDraftRightSidebarSessionId,
   resolveNewMakerDraftRightSidebar,
@@ -88,12 +87,6 @@ describe('New Maker draft right sidebar', () => {
         deviceLinkDeviceId: 'device-id',
       }),
     ).toMatchObject({ available: false, sessionId: null, workdir: null });
-  });
-
-  it('keeps the Windows toggle outside the Electron drag region', () => {
-    expect(DRAFT_RIGHT_SIDEBAR_TOGGLE_DRAG_STYLE).toMatchObject({
-      WebkitAppRegion: 'no-drag',
-    });
   });
 
   // browser-comment-chip:草稿页 bucket 的评论必须路由到可见 composer 的草稿键,

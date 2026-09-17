@@ -49,4 +49,13 @@ describe('TerminalToggleButton', () => {
       'pointer-events-auto',
     );
   });
+
+  it('draws the boxed terminal icon, not the bare one', () => {
+    // 用户口径：图标照 ZCode。ZCode 的终端开关是 `SquareTerminal`（方框里一个提示符），
+    // 不是裸 `Terminal` —— 它与右栏那个方框系图标同一族，两个开关并排才是一套。
+    // lucide 给每个图标一个固定类名，拿它断言比拿 path 数据稳。
+    render(<TerminalToggleButton active={false} onToggle={vi.fn()} />);
+    const svg = screen.getByLabelText('rightSidebar.terminal.showPanel').querySelector('svg');
+    expect(svg?.getAttribute('class')).toContain('lucide-square-terminal');
+  });
 });
