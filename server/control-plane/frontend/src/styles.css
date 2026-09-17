@@ -1651,13 +1651,6 @@ button.op-card:hover:not(:disabled) {
 .node-select-warning.warn { color: var(--warn); }
 .node-select-warning.danger { color: var(--danger); }
 
-.node-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
-  margin-bottom: 0.9rem;
-}
-
 .node-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1776,7 +1769,6 @@ button.op-card:hover:not(:disabled) {
     margin-top: -1rem;
   }
 
-  .node-detail-grid,
   .node-facts {
     grid-template-columns: 1fr;
   }

@@ -74,7 +74,6 @@ class NodeBody(BaseModel):
     config_revision: int | None = None
     config_sync_status: str | None = None
     config_sync_error: str | None = None
-    usage: dict[str, Any] | None = None
 
 
 def _bearer(authorization: str | None) -> str:
@@ -1103,7 +1102,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         # 首帧与「立即采集」传 true。原先写死 {"refresh": True} 把这个参数吞掉了 ——
         # 前端传了等于没传，页面开着就每 5 秒强制全量采集一次。
         "admin_node_runtime_snapshot": _node_proxy("resource_snapshot"),
-        "admin_node_resource_snapshot": _node_proxy("resource_snapshot"),
         "admin_node_settings_get": _node_proxy("settings_get"),
         "admin_node_settings_patch": _runtime_settings_set,
         "admin_node_model_catalog_refresh": _node_proxy("model_catalog_refresh"),
@@ -1116,16 +1114,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_node_claude_credential_clear": _node_no_params_proxy("claude_credential_clear"),
         "admin_node_claude_usage": _node_proxy("claude_usage"),
         "admin_node_session_list": _node_proxy("session_list"),
-        "admin_node_process_list": _node_proxy("process_list"),
         "admin_node_session_stop": lambda p: _node_admin_call(
             str(p.get("node_id") or ""),
             "session_stop",
             {"session_id": str(p.get("session_id") or "")},
-        ),
-        "admin_node_reap": lambda p: _node_admin_call(
-            str(p.get("node_id") or ""),
-            "orphan_reap",
-            {"max_age_sec": float(p.get("max_age_sec") or settings.orphan_max_age_sec)},
         ),
         "admin_client_log_list": _client_log_list,
         "admin_log_options": _log_options,
@@ -1141,7 +1133,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_node_usage": lambda p: _operator_node_call(p, "user_usage"),
         "admin_operator_node_data_cleanup": lambda p: _operator_node_call(p, "user_data_cleanup"),
         "admin_operator_node_session_list": lambda p: _operator_node_call(p, "session_list"),
-        "admin_operator_node_process_list": lambda p: _operator_node_call(p, "process_list"),
         "admin_client_release_list": lambda p: client_releases.list(),
         "admin_client_release_get": lambda p: client_releases.get(p.get("version")),
         "admin_client_release_save": lambda p: client_releases.save(p),

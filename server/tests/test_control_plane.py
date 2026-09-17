@@ -503,8 +503,6 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 "admin_node_claude_credential_verify": ("claude_credential_verify", {}),
                 "admin_node_claude_credential_clear": ("claude_credential_clear", {}),
                 "admin_node_session_list": ("session_list", {"user_id": user["id"]}),
-                "admin_node_process_list": ("process_list", {"user_id": user["id"]}),
-                "admin_node_resource_snapshot": ("resource_snapshot", {"refresh": True}),
             }
             for rpc_method, (node_method, params) in node_methods.items():
                 with self.subTest(rpc_method=rpc_method):
@@ -525,7 +523,6 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 "admin_operator_node_provision": ("user_provision", {}),
                 "admin_operator_node_runtime_stop": ("user_runtime_stop", {}),
                 "admin_operator_node_session_list": ("session_list", {}),
-                "admin_operator_node_process_list": ("process_list", {}),
             }
             for rpc_method, (node_method, extra) in operator_methods.items():
                 with self.subTest(rpc_method=rpc_method):
@@ -1222,12 +1219,86 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 headers={"Authorization": "Bearer admin-test"},
                 json={"method": "admin_node_list", "params": {}},
             )
-            resource = response.json()["result"]["nodes"][0]["resource"]
+            node_view = response.json()["result"]["nodes"][0]
+            resource = node_view["resource"]
             self.assertEqual(resource["cpu_percent"], 12.5)
             self.assertEqual(resource["memory_percent"], 40.0)
             self.assertEqual(resource["disk_percent"], 25.0)
             self.assertEqual(resource["active_sessions"], 2)
             self.assertEqual(resource["process_count"], 3)
+            # 管理端只读摊平后的字段：心跳原始快照和整份 metadata 都不进这个视图。
+            # 那两份与 resource 内容重复，而资源页每 5 秒轮询一次这个接口。
+            self.assertNotIn("raw", resource)
+            self.assertNotIn("metadata", node_view)
+            # 摊平后的字段仍要够用：磁盘绝对值、采集时间、离线判定都在。
+            self.assertEqual(resource["disk_used_bytes"], 25)
+            self.assertEqual(resource["disk_total_bytes"], 100)
+            self.assertIn("collected_at", resource)
+
+    def test_admin_node_view_field_contract(self) -> None:
+        """管理端节点视图的字段契约：键集固定，删字段会在这里红。
+
+        前端（NodeDetailPage / ResourcesPage）按名字读这些键，它只跑 tsc，读不到的
+        字段不会报错、只会静默显示成「不可用」。所以键集要在这边钉住：加字段随意，
+        删/改名必须同步改前端。
+        """
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore",
+            return_value=store,
+        ):
+            settings = Settings(
+                role="control-plane",
+                data_dir=Path(tmp),
+                admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            created = service.create_node(name="node-a", public_url="https://node-a.example")
+            node_id = created["node"]["id"]
+            service.heartbeat_node(
+                node_id=node_id,
+                credential=created["credential"],
+                server_version="1.2.3",
+                metadata={
+                    "resources": {
+                        "cached_at": "2026-08-18T00:00:00Z",
+                        "system": {"cpu": {"usage_percent": 12.5}},
+                        "operators": [],
+                    },
+                    "subscription": {"mode": "gateway"},
+                },
+            )
+            view = client.post(
+                "/rpc",
+                headers={"Authorization": "Bearer admin-test"},
+                json={"method": "admin_node_get", "params": {"node_id": node_id}},
+            ).json()["result"]
+
+            # 重字段不进视图：与 resource 重复，且资源页每 5 秒轮询一次。
+            self.assertNotIn("metadata", view)
+            self.assertNotIn("raw", view["resource"])
+
+            # 前端读的顶层键一个都不能少。
+            for key in (
+                "id", "name", "public_url", "status", "version", "users_count",
+                "last_heartbeat_at", "created_at", "desired_config_revision",
+                "applied_config_revision", "config_sync_status", "config_applied_at",
+                "resource", "subscription",
+            ):
+                self.assertIn(key, view)
+            self.assertEqual(view["version"], "1.2.3")
+
+            # resource 段就是这些摊平字段，前端按名取用。
+            self.assertEqual(
+                set(view["resource"]),
+                {
+                    "cpu_percent", "memory_used_bytes", "memory_total_bytes", "memory_percent",
+                    "disk_used_bytes", "disk_total_bytes", "disk_percent",
+                    "active_sessions", "process_count", "collected_at",
+                },
+            )
 
     def test_node_list_reports_unknown_active_sessions_as_none(self) -> None:
         """心跳不再逐个探测 daemon，采不到时留 null；不能塌成 0 谎报「没有会话」。"""

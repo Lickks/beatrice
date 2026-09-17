@@ -655,7 +655,7 @@ class ControlPlaneService:
     # ---- nodes ----------------------------------------------------------
 
     def list_nodes_with_user_counts(self) -> list[dict[str, Any]]:
-        """管理端节点表：心跳过期算离线，心跳里的资源快照摊平，带上归属账号数。"""
+        """管理端节点表：心跳过期算离线，心跳里的资源快照摊平成字段，带上归属账号数。"""
         counts: dict[str, int] = {}
         for user in self.store.list_users():
             node_id = user.get("home_node_id")
@@ -711,7 +711,10 @@ class ControlPlaneService:
             active_sessions = sum(known_sessions) if known_sessions else None
             result.append(
                 {
-                    **node,
+                    # 心跳里的整份 metadata 不进这个视图：它和下面摊平后的 resource
+                    # 是同一份内容，而管理端只读摊平那一份。资源页每 5 秒轮询一次
+                    # 这个接口，带上原始快照等于每次多传近一半的死重。
+                    **{key: value for key, value in node.items() if key != "metadata"},
                     "status": status,
                     "version": node.get("server_version"),
                     "users_count": counts.get(node["id"], 0),
@@ -726,7 +729,6 @@ class ControlPlaneService:
                         "active_sessions": active_sessions,
                         "process_count": process_count,
                         "collected_at": resources.get("cached_at") if isinstance(resources, dict) else None,
-                        "raw": resources,
                     },
                     "subscription": metadata.get("subscription") or {},
                 }

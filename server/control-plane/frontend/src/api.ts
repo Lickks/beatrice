@@ -50,6 +50,12 @@ export type ControlPlaneNode = {
   credential_rotated_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  // 配置下发对账：控制面推的 revision 与节点心跳回报已应用的 revision。
+  desired_config_revision?: number | null;
+  applied_config_revision?: number | null;
+  config_sync_status?: string | null;
+  config_sync_error?: string | null;
+  config_applied_at?: string | null;
   [key: string]: unknown;
 };
 
@@ -292,24 +298,6 @@ export function testNodeModelConnection(token: string, nodeId: string, modelId?:
   ));
 }
 
-export function setNodeModelOverride(
-  token: string,
-  nodeId: string,
-  modelId: string,
-  override: Record<string, unknown>
-) {
-  return rpc<AdminData>(token, "admin_node_model_override_set", nodeParams(nodeId, {
-    model_id: modelId,
-    ...override,
-  }));
-}
-
-export function deleteNodeModelOverride(token: string, nodeId: string, modelId: string) {
-  return rpc<AdminData>(token, "admin_node_model_override_delete", nodeParams(nodeId, {
-    model_id: modelId,
-  }));
-}
-
 export function stopNodeSession(token: string, nodeId: string, sessionId: string) {
   return rpc<AdminData>(token, "admin_node_session_stop", nodeParams(nodeId, {
     session_id: sessionId,
@@ -318,17 +306,6 @@ export function stopNodeSession(token: string, nodeId: string, sessionId: string
 
 export function listNodeSessions(token: string, nodeId: string, limit: number, offset: number) {
   return rpc<AdminData>(token, "admin_node_session_list", nodeParams(nodeId, { limit, offset }));
-}
-
-export function listNodeProcesses(token: string, nodeId: string) {
-  return rpc<AdminData>(token, "admin_node_process_list", nodeParams(nodeId));
-}
-
-export function reapNodeProcesses(token: string, nodeId: string, maxAgeSec?: number) {
-  return rpc<AdminData>(token, "admin_node_reap", nodeParams(
-    nodeId,
-    maxAgeSec ? { max_age_sec: maxAgeSec } : {}
-  ));
 }
 
 /** Control Plane -> 用户归属 Execution Node 管理 RPC。 */

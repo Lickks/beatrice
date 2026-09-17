@@ -339,13 +339,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             if not unix_reconcile.get("ok"):
                 raise RuntimeError(f"operator unix-user reconciliation failed: {unix_reconcile.get('errors')}")
 
-        async def orphan_loop() -> None:
-            while True:
-                await asyncio.sleep(max(5.0, settings.orphan_reap_interval_sec))
-                procs.reap_orphans(max_age_sec=settings.orphan_max_age_sec)
-
-        asyncio.create_task(orphan_loop())
-
         async def log_housekeep_loop() -> None:
             """日志治理：跨天归档 + 清理过期份（进程日志跨天时自管，daemon 归这里）。
 

@@ -60,7 +60,6 @@ class Settings:
     node_offline_after_sec: float = 60.0
     # Phase 5 hardening
     orphan_max_age_sec: float = 3600.0
-    orphan_reap_interval_sec: float = 60.0
     # cc-mgr (Node Claude SDK) hosting — original remote Claude path.
     cc_mgr_bundle: Path | None = None
     cc_mgr_node: str = "node"
@@ -207,11 +206,6 @@ def load_settings(
             os.environ.get("AWB_ORPHAN_MAX_AGE_SEC")
             or cfg.get("orphan_max_age_sec")
             or Settings.orphan_max_age_sec
-        ),
-        orphan_reap_interval_sec=float(
-            os.environ.get("AWB_ORPHAN_REAP_INTERVAL_SEC")
-            or cfg.get("orphan_reap_interval_sec")
-            or Settings.orphan_reap_interval_sec
         ),
     )
 
