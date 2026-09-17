@@ -14,6 +14,11 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+try:
+    import tomllib  # py311+
+except ModuleNotFoundError:  # pragma: no cover - py<3.11
+    import tomli as tomllib  # type: ignore
+
 from awb_common.ownership import (
     SSH_KEYS_DIR,
     chown_path_to_operator,
@@ -2328,82 +2333,43 @@ def set_claude_plugin_enabled(
 #
 # Codex 插件和 Claude 插件是两套完全不同的格式，不套用同一份实现：manifest 位置
 # 不同（``.codex-plugin/plugin.json`` vs ``.claude-plugin/plugin.json``），启用
-# 状态记账的地方也不同。桌面客户端的 codex-global-plugins.ts 桥接过真实 codex
-# CLI（0.142.5 实测）得到的结论：codex 加载一个本地插件只认两件事——
+# 状态记账的地方也不同——Claude 记在 ``~/.claude/settings.json``，Codex 记在
+# ``$CODEX_HOME/config.toml``。
+#
+# codex 加载一个本地插件只认两件事（桌面 codex-global-plugins.ts 桥接真实 codex
+# CLI 实测得出，本轮在节点上用 0.145.0 复核）：
 #   1. ``$CODEX_HOME/plugins/cache/<marketplace>/<name>/<version>/`` 的内容；
 #   2. ``$CODEX_HOME/config.toml`` 里的 ``[plugins."<name>@<marketplace>"]`` 条目
 #      （只看 ``enabled`` 布尔）。
+# ``[marketplaces.*]`` 只影响安装/更新，不影响加载——所以平台自己把 zip 解进
+# cache 时不需要注册市场（本轮实测确认）。
 #
-# 这两个 $CODEX_HOME 都不是这层代码能直接落笔的地方：
-#   - AWB 下 $CODEX_HOME 是隔离出来的独立目录（``.xdt-server/v1/codex-home``），
-#     不等于这里写的 ``<home>/.codex``——插件内容落在 ``<home>/.codex/plugins/``
-#     （这里管），``isolation.py`` 的 ``ensure_os_tree`` 负责在隔离目录里建一条
-#     软链接桥过去（照抄 skills 已有的桥接模式：``codex_home_links``），codex
-#     进程才看得见。
-#   - ``$CODEX_HOME/config.toml`` 更特殊：那是 Beatrice 平台自己管的计量闸门
-#     （锁 provider、锁走不走网关），每次起 codex daemon 前都整份重新生成、
-#     只读挂载进去，operator 自己写不进去、写了也留不住。这里不碰那个文件，
-#     只维护一份 operator 可写的"这个人装了哪些 codex 插件、开关状态"记账
-#     （state.json）；``codex_auth.write_config_toml`` 生成 config.toml 时会
-#     读这份记账，把 ``[plugins.*]`` 一并拼进去（那份闸门锁的逻辑本身不动）。
+# 两个 $CODEX_HOME 路径的落点不一样，这层代码要分别对待：
+#   - 插件内容落在 ``<home>/.codex/plugins/``（这里管），``isolation.py`` 的
+#     ``ensure_os_tree`` 负责在隔离目录里建软链接桥过去（``codex_home_links``），
+#     codex 进程才看得见。
+#   - 启用状态与 hook 信任落在真正的 ``$CODEX_HOME/config.toml``
+#     （``<home>/.xdt-server/v1/codex-home/config.toml``，见 ``_codex_config_toml_path``）
+#     ——那是**盘的路径**，不是 ``<home>/.codex/config.toml``，也没有软链桥接。
+#     这个文件归 operator 与 codex 自己所有：codex 会往里写 ``[plugins.*]``、
+#     ``[hooks.state.*]``、``[projects.*]``、``[marketplaces.*]``，agent 自己跑
+#     ``codex plugin add`` 也落在这里。平台只在用户走插件页时补同一份内容，两边
+#     写的是同一个文件，因此不存在"平台一套记账、codex 另一套"的分家。
 #
-# hook 信任同理落在 config.toml 的 ``[hooks.state.*]``，而 codex 只跑它信得过的
-# hook —— 于是同一道只读闸门也让插件自带的 hook 永远不执行。这里同样只维护记账
-# （hook-trust.json）：hash 由 codex 自己算，平台从 daemon 的 ``hooks/list`` 拿
-# ``currentHash`` 原样存下来，绝不在这层重算。插件被卸掉时其信任记录一并清掉，
-# 不留孤儿条目。
+# hook 信任同理是 ``[hooks.state."<key>"] trusted_hash = "..."``：codex 只跑它
+# 信得过的 hook，而插件的 hook 默认是 ``untrusted``（本轮实测：不写信任条目，
+# hook 装上了但永不执行）。hash 由 codex 自己算，平台从 daemon 的 ``hooks/list``
+# 拿 ``currentHash`` 原样写回去，绝不在这层重算——那个摘要函数是 codex 的内部
+# 实现，抄一份第二天就过期。
 _CODEX_PLUGIN_LOCAL_MARKETPLACE = "beatrice-local"
 _CODEX_PLUGIN_LOCAL_VERSION = "local"
+#: $CODEX_HOME 相对 operator home 的落点（与 session/codex_host.py 的
+#: ``_CODEX_HOME_REL`` 同源；那边相对 personal_root，这边相对 home）。
+_CODEX_HOME_SEGMENTS = (".xdt-server", "v1", "codex-home")
 
 
 def _codex_plugin_cache_root(home: Path) -> Path:
     return home / ".codex" / "plugins" / "cache"
-
-
-def codex_plugin_state_path(home: Path) -> Path:
-    """Operator 可写的 codex 插件启用状态记账文件——不是 config.toml 本身，见
-    上方模块注释。``awb_common.engine.codex_auth`` 独立维护同一相对路径
-    （``<home>/.codex/plugins/state.json``）来读它，两边不共享 import（
-    ``awb_common`` 不依赖 ``awb_node``），改路径要两处一起改。
-    """
-    return home / ".codex" / "plugins" / "state.json"
-
-
-def codex_plugin_hook_trust_path(home: Path) -> Path:
-    """Operator 可写的 codex 插件 hook 信任记账（``{hook key: currentHash}``）。
-
-    与 ``codex_plugin_state_path`` 同一套约定、同一层职责：``codex_auth`` 生成
-    config.toml 时读它拼 ``[hooks.state.*]``；这里只负责存取，hash 值一律来自
-    daemon 的 ``hooks/list``（见 ``CodexHost.trust_plugin_hooks``），不在这层算。
-    """
-    return home / ".codex" / "plugins" / "hook-trust.json"
-
-
-def read_codex_plugin_hook_trust(home: Path) -> dict[str, str]:
-    """只读地取 {hook key: currentHash}；解析失败当空——记账坏了不该让插件
-    列表或 hook 列表都读不出来。"""
-    try:
-        raw = json.loads(codex_plugin_hook_trust_path(home).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    return {str(k): str(v) for k, v in raw.items() if isinstance(v, str)}
-
-
-def write_codex_plugin_hook_trust(
-    home: Path,
-    trust: dict[str, str],
-    *,
-    owner_uid: int | None,
-    owner_gid: int | None,
-) -> None:
-    path = codex_plugin_hook_trust_path(home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{int(time.time() * 1000)}")
-    tmp.write_text(json.dumps(trust, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-    chown_path_to_operator(path, uid=owner_uid, gid=owner_gid, mode=0o644)
 
 
 def _find_codex_plugin_manifest(root: Path) -> Path | None:
@@ -2436,49 +2402,226 @@ def _codex_plugin_manifest_from_zip(blob: bytes) -> dict[str, str]:
         return parsed
 
 
-def _read_codex_plugin_state(home: Path) -> dict[str, bool]:
-    """只读地取 {plugin_key: enabled}；解析失败一律当空——不该因为记账文件
-    写坏了就连插件列表都看不到。"""
+def _codex_config_toml_path(home: Path) -> Path:
+    """真正的 ``$CODEX_HOME/config.toml``——codex 读写插件启用与 hook 信任的地方。"""
+    return home.joinpath(*_CODEX_HOME_SEGMENTS) / "config.toml"
+
+
+def _toml_basic_string(raw: str) -> str:
+    """把一段文本渲染成 TOML basic string。
+
+    键一律加引号：插件 id 里带 ``@``、hook key 里带 ``:`` 和 ``/``，不加引号会被
+    当成点分路径或直接解析失败。含换行的值直接拒绝——那种内容拼进 TOML 只会把
+    整个文件搞坏，而 config.toml 一坏 codex 就再也起不来。
+    """
+    if "\n" in raw or "\r" in raw:
+        raise FsError("refusing to write a TOML string containing a newline", "plugin_name_invalid")
+    escaped = raw.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _toml_parse(text: str) -> dict[str, Any]:
+    """解析 TOML；坏了返回空 dict（调用方只拿它做"读不到就当没有"的判断）。"""
     try:
-        raw = json.loads(codex_plugin_state_path(home).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
         return {}
-    if not isinstance(raw, dict):
-        return {}
-    return {str(k): bool(v) for k, v in raw.items()}
 
 
-def _write_codex_plugin_state(
+def _toml_table_span(lines: list[str], header: str) -> tuple[int, int] | None:
+    """``header`` 这张表的 ``[起, 止)`` 行号区间；表不存在返回 None。
+
+    止于下一个表头（``[x]`` 或 ``[[x]]``）——TOML 里键属于离它最近的那个表头。
+    """
+    start: int | None = None
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        is_header = stripped.startswith("[") and not stripped.startswith("#")
+        if not is_header:
+            continue
+        if start is not None:
+            return (start, index)
+        if stripped == header:
+            start = index
+    return (start, len(lines)) if start is not None else None
+
+
+def _toml_key_lhs_matches(line: str, key: str) -> bool:
+    """这一行是不是在给 ``key`` 赋值。只认裸标识符与两种引号写法。"""
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#") or "=" not in stripped:
+        return False
+    lhs = stripped.split("=", 1)[0].strip()
+    return lhs in (key, f'"{key}"', f"'{key}'")
+
+
+def _toml_set_in_table(text: str, header: str, key: str, value_literal: str) -> str:
+    """在 ``header`` 表里把 ``key`` 设成 ``value_literal``；表/键不存在就建。
+
+    外科式改写：只动这一张表里这一行，其余原文（含 codex 自己写的表和注释）
+    逐字节保留。整份重新序列化会把 codex 的格式和注释抹掉，还可能在我们没覆盖
+    的语法上出错，所以不做。
+    """
+    lines = text.splitlines()
+    span = _toml_table_span(lines, header)
+    if span is None:
+        body = text if (not text or text.endswith("\n")) else text + "\n"
+        return f"{body}\n{header}\n{key} = {value_literal}\n"
+    start, end = span
+    for index in range(start + 1, end):
+        if _toml_key_lhs_matches(lines[index], key):
+            lines[index] = f"{key} = {value_literal}"
+            return "\n".join(lines) + "\n"
+    lines.insert(start + 1, f"{key} = {value_literal}")
+    return "\n".join(lines) + "\n"
+
+
+def _toml_remove_table(text: str, header: str) -> str:
+    """整张 ``header`` 表（含表头行）删掉；不存在就原样返回。"""
+    lines = text.splitlines()
+    span = _toml_table_span(lines, header)
+    if span is None:
+        return text
+    start, end = span
+    del lines[start:end]
+    out = "\n".join(lines)
+    return out if (not out or out.endswith("\n")) else out + "\n"
+
+
+def _read_codex_config_toml(home: Path) -> str:
+    try:
+        return _codex_config_toml_path(home).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def write_codex_config_toml(
     home: Path,
-    state: dict[str, bool],
+    text: str,
     *,
     owner_uid: int | None,
     owner_gid: int | None,
 ) -> None:
-    path = codex_plugin_state_path(home)
+    """写回 config.toml，**写前必验**：解析不出来就抛错，不落盘。
+
+    这张文件一坏 codex 整个起不来，而这层代码是在用文本改写操作一份 codex 自己
+    也在写的文件，所以落盘前拿 tomllib 复核一遍，宁可报错也不留下一份读不动的
+    配置。
+    """
+    if text.strip() and not _toml_parse(text):
+        raise FsError("refusing to write an unparseable codex config.toml", "config_toml_invalid")
+    path = _codex_config_toml_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{int(time.time() * 1000)}")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
-    chown_path_to_operator(path, uid=owner_uid, gid=owner_gid, mode=0o644)
+    # config.toml 归 operator：codex 自己（以及 agent 跑 codex CLI）必须能接着改它。
+    chown_path_to_operator(path, uid=owner_uid, gid=owner_gid, mode=0o600)
 
 
-def _set_codex_plugin_state_entry(
-    home: Path, key: str, enabled: bool, *, owner_uid: int | None, owner_gid: int | None
+def _config_plugins_map(text: str) -> dict[str, bool]:
+    """config.toml 里的 ``{plugin_id: enabled}``。"""
+    plugins = _toml_parse(text).get("plugins")
+    if not isinstance(plugins, dict):
+        return {}
+    out: dict[str, bool] = {}
+    for key, value in plugins.items():
+        if isinstance(value, dict):
+            out[str(key)] = bool(value.get("enabled"))
+        elif isinstance(value, bool):
+            # ``[plugins] "x@y" = true`` 这种简写 codex 也认。
+            out[str(key)] = bool(value)
+    return out
+
+
+def set_codex_plugin_enabled_in_config(
+    home: Path,
+    plugin_id: str,
+    enabled: bool,
+    *,
+    owner_uid: int | None,
+    owner_gid: int | None,
 ) -> None:
-    state = _read_codex_plugin_state(home)
-    state[key] = bool(enabled)
-    _write_codex_plugin_state(home, state, owner_uid=owner_uid, owner_gid=owner_gid)
+    """在 config.toml 里写 ``[plugins."<plugin_id>"] enabled = <bool>``。"""
+    header = f"[plugins.{_toml_basic_string(plugin_id)}]"
+    text = _read_codex_config_toml(home)
+    updated = _toml_set_in_table(text, header, "enabled", "true" if enabled else "false")
+    if _config_plugins_map(updated).get(plugin_id) is not bool(enabled):
+        raise FsError("codex config.toml plugin entry did not take", "config_toml_write_failed")
+    write_codex_config_toml(home, updated, owner_uid=owner_uid, owner_gid=owner_gid)
 
 
-def _remove_codex_plugin_state_entry(
-    home: Path, key: str, *, owner_uid: int | None, owner_gid: int | None
+def read_codex_hook_trust(home: Path, *, text: str | None = None) -> dict[str, str]:
+    """config.toml 里的 ``{hook key: trusted_hash}``；读不到当空。"""
+    raw = _toml_parse(_read_codex_config_toml(home) if text is None else text)
+    hooks = raw.get("hooks")
+    state = hooks.get("state") if isinstance(hooks, dict) else None
+    if not isinstance(state, dict):
+        return {}
+    out: dict[str, str] = {}
+    for key, value in state.items():
+        if isinstance(value, dict) and isinstance(value.get("trusted_hash"), str):
+            out[str(key)] = str(value["trusted_hash"])
+    return out
+
+
+def _remove_codex_hook_trust_for_plugin(home: Path, plugin_id: str, *, text: str) -> str:
+    """删掉 ``<plugin_id>:`` 前缀的所有 hook 信任记录，返回改后的文本。
+
+    返回文本而不是直接落盘：调用方（卸载）还要接着改同一份文件，一次写入更安全。
+    """
+    prefix = f"{plugin_id}:"
+    current = text
+    for key in list(read_codex_hook_trust(home, text=current)):
+        if key.startswith(prefix):
+            current = _toml_remove_table(current, f"[hooks.state.{_toml_basic_string(key)}]")
+    return current
+
+
+def remove_codex_plugin_from_config(
+    home: Path,
+    plugin_id: str,
+    *,
+    owner_uid: int | None,
+    owner_gid: int | None,
 ) -> None:
-    state = _read_codex_plugin_state(home)
-    if key not in state:
-        return
-    del state[key]
-    _write_codex_plugin_state(home, state, owner_uid=owner_uid, owner_gid=owner_gid)
+    """删掉插件的 ``[plugins.*]`` 条目和它名下的 ``[hooks.state.*]`` 信任记录。
+
+    hook key 的形状是 ``<plugin_id>:<相对路径>:<事件>:<序号>``，按前缀认领；插件
+    没了还留着指向不存在 hook 的信任条目只是垃圾，但也是能一眼看出来的垃圾。
+    """
+    header = f"[plugins.{_toml_basic_string(plugin_id)}]"
+    updated = _toml_remove_table(_read_codex_config_toml(home), header)
+    updated = _remove_codex_hook_trust_for_plugin(home, plugin_id, text=updated)
+    if plugin_id in _config_plugins_map(updated):
+        raise FsError("codex config.toml plugin entry did not go away", "config_toml_write_failed")
+    write_codex_config_toml(home, updated, owner_uid=owner_uid, owner_gid=owner_gid)
+
+
+def write_codex_hook_trust(
+    home: Path,
+    trust: dict[str, str],
+    *,
+    owner_uid: int | None,
+    owner_gid: int | None,
+) -> None:
+    """把 ``{hook key: hash}`` 逐条 upsert 进 ``[hooks.state.*]``。
+
+    只 upsert 不整表替换：``hooks.state`` 里可能还有 operator 自己在界面上信过的
+    项目 hook，那份信任不归我们管，抹掉就是替用户做决定。
+    """
+    text = _read_codex_config_toml(home)
+    for key, digest in sorted(trust.items()):
+        header = f"[hooks.state.{_toml_basic_string(key)}]"
+        text = _toml_set_in_table(text, header, "trusted_hash", _toml_basic_string(digest))
+    landed = read_codex_hook_trust(home, text=text)
+    missing = [k for k in trust if landed.get(k) != trust[k]]
+    if missing:
+        raise FsError(
+            f"codex hook trust entries did not take: {len(missing)}",
+            "config_toml_write_failed",
+        )
+    write_codex_config_toml(home, text, owner_uid=owner_uid, owner_gid=owner_gid)
 
 
 def list_codex_plugins(
@@ -2488,6 +2631,11 @@ def list_codex_plugins(
 ) -> dict[str, Any]:
     """List Codex-native plugins under ``$HOME/.codex/plugins/cache/<marketplace>/<name>/<version>/``.
 
+    ``enabled`` 直接读 config.toml 的 ``[plugins.*]``——那是 codex 自己的判据，
+    不是平台的记账。插件页装的、agent 自己跑 ``codex plugin add`` 装的、codex 从
+    远端 marketplace 装的，都在这张表里，因此列表能看见全部三条路的结果，而不只
+    是平台记得的那一条。
+
     Codex 插件包没有 Claude 那种自定义 slash 命令(官方目录结构只有 skills/
     .app.json/.mcp.json/hooks.json/assets，没有 commands/)，commands 恒为空，
     与 skill_list 对 codex 的处理一致(见 ``_AGENT_SKILL_LAYOUT``)。
@@ -2496,7 +2644,7 @@ def list_codex_plugins(
     if home is None:
         return {"plugins": [], "commands": [], "default_scope": "user"}
     cache_root = _codex_plugin_cache_root(home)
-    state = _read_codex_plugin_state(home)
+    enabled_map = _config_plugins_map(_read_codex_config_toml(home))
     plugins: list[dict[str, Any]] = []
     if cache_root.is_dir():
         try:
@@ -2534,9 +2682,9 @@ def list_codex_plugins(
                 fields = fields or {}
                 description = str(fields.get("description") or fields.get("name") or "").strip()[:300] or None
                 key = f"{name}@{marketplace}"
-                # 没有记账条目 = 从没在 config.toml 里声明过 = codex 不会加载
-                # (见上方模块注释)，不是 Claude 那种"未显式禁用就默认启用"。
-                enabled = state.get(key, False)
+                # 没有 [plugins.*] 条目 = codex 不会加载它 —— 不是 Claude 那种
+                # "未显式禁用就默认启用"。
+                enabled = enabled_map.get(key, False)
                 # hooks 默认放在 <plugin>/hooks/hooks.json（Codex 官方约定，扁平
                 # 字典，不像 Claude 那样再包一层 "hooks" 键）；_manifest_summary
                 # 两种形状都认，见其 docstring。
@@ -2560,7 +2708,6 @@ def list_codex_plugins(
     plugins.sort(key=lambda x: str(x["name"]).lower())
     return {"plugins": plugins, "commands": [], "default_scope": "user"}
 
-
 def install_codex_plugin_package(
     *,
     archive: bytes | str,
@@ -2572,7 +2719,7 @@ def install_codex_plugin_package(
     owner_gid: int | None = None,
 ) -> dict[str, Any]:
     """Install a Codex-native plugin zip into
-    ``$HOME/.codex/plugins/cache/<marketplace>/<name>/local/``。"""
+    ``$HOME/.codex/plugins/cache/<marketplace>/<name>/local/``."""
     blob = _decode_archive_bytes(archive)
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
@@ -2601,7 +2748,9 @@ def install_codex_plugin_package(
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
-    _set_codex_plugin_state_entry(
+    # 内容落进 cache 之后再声明启用：声明在前而解包失败的话，config.toml 里就留下
+    # 一条指向空 cache 的条目，codex 会去找一个不存在的插件。
+    set_codex_plugin_enabled_in_config(
         home,
         f"{plugin_name}@{_CODEX_PLUGIN_LOCAL_MARKETPLACE}",
         True,
@@ -2641,16 +2790,14 @@ def uninstall_codex_plugin(
         dest.unlink()
     else:
         shutil.rmtree(dest)
-    _remove_codex_plugin_state_entry(
-        home, f"{plugin_name}@{market}", owner_uid=owner_uid, owner_gid=owner_gid
+    # 启用条目与 hook 信任一起清掉：信任记录的 key 以 ``<plugin_id>:`` 开头
+    # (codex 的 key 形状)，插件没了还留着指向不存在 hook 的信任条目只是垃圾。
+    remove_codex_plugin_from_config(
+        home,
+        f"{plugin_name}@{market}",
+        owner_uid=owner_uid,
+        owner_gid=owner_gid,
     )
-    # hook 信任记录以 ``<plugin_id>:<...>`` 开头(codex 的 key 形状),插件没了就
-    # 一并清掉——否则 config.toml 里会一直留着一堆指向不存在 hook 的 [hooks.state.*]。
-    trust = read_codex_plugin_hook_trust(home)
-    prefix = f"{plugin_name}@{market}:"
-    kept = {k: v for k, v in trust.items() if not k.startswith(prefix)}
-    if kept != trust:
-        write_codex_plugin_hook_trust(home, kept, owner_uid=owner_uid, owner_gid=owner_gid)
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
 
@@ -2664,9 +2811,8 @@ def set_codex_plugin_enabled(
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> dict[str, Any]:
-    """Toggle a Codex plugin's enabled state in Beatrice's own state.json
-    (see module comment — real config.toml [plugins.*] is generated from it,
-    not written here)."""
+    """Toggle a Codex plugin's ``[plugins.*]`` entry in ``$CODEX_HOME/config.toml``
+    — the same entry codex itself reads and writes."""
     plugin_name = _validate_package_name(name, kind="plugin")
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
@@ -2675,7 +2821,7 @@ def set_codex_plugin_enabled(
     dest = _codex_plugin_cache_root(home) / market / plugin_name
     if not dest.is_dir():
         raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
-    _set_codex_plugin_state_entry(
+    set_codex_plugin_enabled_in_config(
         home,
         f"{plugin_name}@{market}",
         bool(enabled),

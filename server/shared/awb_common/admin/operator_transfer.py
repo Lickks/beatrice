@@ -5,12 +5,17 @@
 
 搬什么：``personal_root`` 下的 ``home/``、``workspaces/``，以及 ``state/ssh/targets/``
 （会话到 SSH 主机的绑定）。**不搬**运行态（``state/{ccmgr,codex,tmux-logs}``、
-``home/tmp/``）和派生凭据（``codex-home/auth.json``、``codex-home/config.toml``）——
-后者由目标节点按平台订阅重新派生；搬过去等于复制认证目录，违反隔离不变量第 13 条。
+``home/tmp/``）和派生凭据（``codex-home/auth.json``）——后者由目标节点按平台订阅
+重新派生；搬过去等于复制认证目录，违反隔离不变量第 13 条。
 
 注意 ``home/.xdt-server/v1/claude-home/projects``（Claude transcript）与
 ``codex-home/{sessions,archived_sessions}``（Codex rollout）**必须搬**：那正是续聊
 要用的东西。这两个 home 目录只能按文件排除凭据，不能整棵不要。
+
+``codex-home/config.toml`` **要搬**：它现在不装凭证（provider 锁走 spawn 时的 ``-c``），
+装的是用户自己的东西——装了哪些 codex 插件、信任了哪些 hook、信过哪些项目目录。不搬
+的表现是迁移完插件全没了，而且是静默的（文件在、启用条目不在）。与
+``~/.claude/settings.json`` 同等对待。
 """
 
 from __future__ import annotations
@@ -33,13 +38,15 @@ log = logging.getLogger("awb.node-ops.transfer")
 ARCHIVE_FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
 
-#: 归档里 home 下的排除项（相对 personal_root 的 posix 路径）。运行态 tmp 与
-#: 两个由平台在目标节点重新生成的 codex 凭据文件。
+#: 归档里 home 下的排除项（相对 personal_root 的 posix 路径）。运行态 tmp，以及
+#: 由平台在目标节点重新派生的 codex 凭证文件。
+#:
+#: ``codex-home/config.toml`` **不在这里**：它不再是平台生成的文件，而是用户/agent
+#: 自己的配置（插件启用、hook 信任、信任项目），是用户数据，必须跟着人走。
 _HOME_EXCLUDES = frozenset(
     {
         "home/tmp",
         "home/.xdt-server/v1/codex-home/auth.json",
-        "home/.xdt-server/v1/codex-home/config.toml",
     }
 )
 

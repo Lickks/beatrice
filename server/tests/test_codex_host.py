@@ -998,18 +998,6 @@ def _capture_requests(monkeypatch, host: CodexHost) -> list[tuple[str, dict[str,
     return calls
 
 
-def _stub_gateway_mode(monkeypatch) -> None:
-    """apply_plugin_config 内部按当前引擎模式取 gateway/订阅,单测只钉住"写+重读"
-    这个顺序,模式固定成网关即可。
-
-    ``engine_auth`` 是在方法体里 import 的(不是模块级),所以要打在源模块上,
-    打在 ``codex_host`` 上会 AttributeError。
-    """
-    from awb_common.engine import engine_auth as engine_auth_mod
-
-    monkeypatch.setattr(codex_host, "ensure_codex_proxy_for_operator", lambda _op_id: None)
-    monkeypatch.setattr(engine_auth_mod, "get_mode", lambda _engine=None: "gateway")
-
 
 def test_reload_config_sends_empty_edits_and_reload_flag(monkeypatch) -> None:
     """重载信封就是这套机制的全部:``edits`` 必须**空**,``reloadUserConfig`` 必须
@@ -1127,9 +1115,50 @@ def test_list_hooks_flattens_per_cwd_entries(monkeypatch) -> None:
         assert [h["key"] for h in host.list_hooks(make_operator())] == ["k:1", "k:2"]
 
 
-def test_apply_plugin_config_writes_then_reloads(monkeypatch) -> None:
-    """两步都要发生,顺序也要对:先写文件(让挂载点后面是真的新内容),再让 daemon
-    重读。只写不重读 = codex 没有文件监听,改了也没人看;只重读不写 = 读到旧内容。"""
+def test_provider_pin_args_land_on_the_spawn_command(monkeypatch) -> None:
+    """provider 锁必须真的拼进 spawn 参数里。
+
+    这条是 fail-closed 的东西：``-c`` 没拼上去，daemon 就按 config.toml 里的
+    provider 走，而那份文件现在 operator 可写 —— 计量闸门等于不存在。原实现是
+    ro-bind 挂一份平台生成的 config.toml，改法换成 session flag，这条断言就是
+    那个决定的守卫。
+
+    挂在 ``_provider_pin_args`` 而不是整条 ``_spawn_daemon`` 上：后者依赖 POSIX
+    的 ``pwd``（Windows 单测跑不了），是历史上这条路径没有测试的原因。而在这里
+    还能挡住一类低级错误 —— ``engine_auth`` 在本模块是局部 import，写成模块级
+    引用会在 spawn 时 NameError。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        host = make_host(Path(td))
+        from awb_common.engine import engine_auth as engine_auth_mod
+
+        monkeypatch.setattr(engine_auth_mod, "get_mode", lambda _engine=None: "gateway")
+
+        args = host._provider_pin_args("http://127.0.0.1:34567")
+        joined = " ".join(args)
+        assert "-c" in args, f"spawn 必须带 -c override，实际: {joined}"
+        assert "model_provider=" in joined
+        # /v1 后缀是必须的（2026-09-04 实测）：codex 只往 base_url 后面接
+        # "/responses"，代理要看到完整的 /v1/responses。
+        assert "model_providers.awbgw.base_url=\"http://127.0.0.1:34567/v1\"" in joined
+        assert "model_providers.awbgw.env_key=\"XDT_CODEX_API_KEY\"" in joined
+        # 真 key 不进命令，只有哨兵值的变量名。
+        assert "OPENAI_API_KEY" not in joined
+
+        # 订阅模式只能「选」内置 openai，不能定义它（保留 id，重定义会被 codex 拒收）。
+        monkeypatch.setattr(engine_auth_mod, "get_mode", lambda _engine=None: "claude_subscription")
+        sub_args = host._provider_pin_args(None)
+        assert sub_args == ["-c", 'model_provider="openai"']
+        assert not any("model_providers." in a for a in sub_args)
+
+
+def test_apply_plugin_config_reloads_without_touching_the_file(monkeypatch) -> None:
+    """平台的活只剩「让 daemon 重读」这一步。
+
+    config.toml 归 operator 与 codex 自己所有：启用条目由 ``fs.py`` 在 RPC 里直接
+    写进去了（agent 自己跑 codex CLI 写的是同一个文件）。平台若在这里再整份重写
+    一遍，等于把 codex 刚写的东西盖掉——那正是插件装不上的老毛病。
+    """
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         host = make_host(root)
@@ -1137,20 +1166,15 @@ def test_apply_plugin_config_writes_then_reloads(monkeypatch) -> None:
         order: list[str] = []
 
         monkeypatch.setattr(
-            codex_host.codex_auth, "write_config_toml",
-            lambda *_a, **_kw: order.append("write") or root / "cfg",
-        )
-        _stub_gateway_mode(monkeypatch)
-        monkeypatch.setattr(
             codex_host.CodexHost, "reload_config",
             lambda _self, _op, **_kw: order.append("reload"),
         )
-        assert host.apply_plugin_config(op, gid=30001)["applied"] is True
-        assert order == ["write", "reload"]
+        assert host.apply_plugin_config(op)["applied"] is True
+        assert order == ["reload"]
 
 
-def test_apply_plugin_config_reports_write_failure_without_raising(monkeypatch) -> None:
-    """写文件失败**不能**把 RPC 报成失败:插件状态已经落库了,这件事对用户的含义是
+def test_apply_plugin_config_reports_reload_failure_without_raising(monkeypatch) -> None:
+    """推不进去**不能**把 RPC 报成失败:插件状态已经落库了,这件事对用户的含义是
     「下次生效」而不是「没装上」,报错会正好说反。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -1158,30 +1182,10 @@ def test_apply_plugin_config_reports_write_failure_without_raising(monkeypatch) 
         op = make_operator(personal_root=str(root / "operators" / "alice"))
 
         def boom(*_a, **_kw):  # noqa: ANN002
-            raise OSError("EROFS")
-
-        monkeypatch.setattr(codex_host.codex_auth, "write_config_toml", boom)
-        _stub_gateway_mode(monkeypatch)
-        assert host.apply_plugin_config(op, gid=30001) == {
-            "applied": False,
-            "reason": "config_write_failed",
-        }
-
-
-def test_apply_plugin_config_reports_reload_failure_without_raising(monkeypatch) -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        host = make_host(root)
-        op = make_operator(personal_root=str(root / "operators" / "alice"))
-
-        monkeypatch.setattr(codex_host.codex_auth, "write_config_toml", lambda *_a, **_kw: root / "cfg")
-        _stub_gateway_mode(monkeypatch)
-
-        def boom(*_a, **_kw):  # noqa: ANN002
             raise CodexError("daemon gone", "codex_not_running")
 
         monkeypatch.setattr(codex_host.CodexHost, "reload_config", boom)
-        assert host.apply_plugin_config(op, gid=30001) == {"applied": False, "reason": "reload_failed"}
+        assert host.apply_plugin_config(op) == {"applied": False, "reason": "reload_failed"}
 
 
 def test_daemon_running_is_operator_scoped_and_uses_the_socket() -> None:

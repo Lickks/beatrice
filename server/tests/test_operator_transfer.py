@@ -83,10 +83,11 @@ def _seed_tree(root: Path) -> None:
     codex_sessions = root / "home" / ".xdt-server" / "v1" / "codex-home" / "sessions" / "2026" / "09" / "15"
     codex_sessions.mkdir(parents=True, exist_ok=True)
     (codex_sessions / "rollout-abc.jsonl").write_text("rollout", encoding="utf-8")
-    # 派生凭据：不该进归档
+    # 派生凭据：不该进归档。config.toml 不是凭据了——它是用户自己的插件配置，
+    # 要跟着人走（见 test_export_carries_codex_plugin_config_to_the_target_node）。
     codex_home = root / "home" / ".xdt-server" / "v1" / "codex-home"
     (codex_home / "auth.json").write_text("SECRET-TOKEN", encoding="utf-8")
-    (codex_home / "config.toml").write_text("[gateway]\nkey='SECRET'", encoding="utf-8")
+    (codex_home / "config.toml").write_text('[plugins."p@m"]\nenabled = true\n', encoding="utf-8")
     ssh = root / "home" / ".ssh"
     (ssh / "keys").mkdir(parents=True, exist_ok=True)
     (ssh / "hosts.json").write_text('{"hosts":[]}', encoding="utf-8")
@@ -132,7 +133,8 @@ def test_export_includes_data_and_excludes_runtime_and_credentials(tmp_path: Pat
     # 必须排除：运行态 tmp / cc-mgr socket / codex 派生凭据
     assert "home/tmp/scratch" not in names
     assert "home/.xdt-server/v1/codex-home/auth.json" not in names
-    assert "home/.xdt-server/v1/codex-home/config.toml" not in names
+    # codex 插件配置是用户数据，必须搬。
+    assert "home/.xdt-server/v1/codex-home/config.toml" in names
     assert not any(n.startswith("state/ccmgr") for n in names)
     # 凭据内容绝不能以任何形式出现
     with tarfile.open(Path(result["archive_path"]), "r:gz") as tar:
@@ -142,6 +144,24 @@ def test_export_includes_data_and_excludes_runtime_and_credentials(tmp_path: Pat
             if m.name != MANIFEST_NAME and m.isfile()
         )
     assert b"SECRET-TOKEN" not in blob
+
+
+def test_export_carries_codex_plugin_config_to_the_target_node(tmp_path: Path) -> None:
+    """Codex 插件启用记在 ``codex-home/config.toml`` 里，它必须跟着人走。
+
+    不搬的表现是静默的：插件内容（``home/.codex/plugins/cache``）搬过去了、文件也在，
+    但 ``[plugins.*]`` 启用条目没了，codex 因此一个插件都不加载 —— 用户看到的是
+    「迁移完插件全没了」，且没有任何报错。"""
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "alice")
+    _seed_tree(Path(operator.personal_root))
+
+    transfer = OperatorTransfer(store, _settings(tmp_path / "data"), MagicMock())
+    result = transfer.export(operator)
+    with tarfile.open(Path(result["archive_path"]), "r:gz") as tar:
+        entry = tar.extractfile("home/.xdt-server/v1/codex-home/config.toml")
+        assert entry is not None
+        assert '[plugins."p@m"]' in entry.read().decode("utf-8")
 
 
 def test_import_restores_files_rows_and_rewrites_paths(tmp_path: Path) -> None:

@@ -53,30 +53,27 @@ ADR-0012 第 4 条明写「**mode 不能是 0400**，codex 以 operator 身份�
 
 **后果**：订阅模式下每个 codex daemon 起来都会顺带拉起一个持有**真实网关 key** 的 loopback HTTP server，而该模式下 codex 根本不走它（`config.toml` 指向 chatgpt.com，`build_child_env` 也不发哨兵 key）。凭证暴露面在不该存在的模式下白扩一圈。
 
-### T5 · 订阅模式的 config.toml 用不了：`openai` 是保留 provider id
+### T5 · 订阅模式仍未实机验证（保留 provider id 的坑已绕开）
 
-`_subscription_config_toml()` 生成 `model_provider = "openai"` + `[model_providers.openai]`，
-而 codex 0.145.0 把 `openai` 当作**内置保留 provider id**，在配置校验阶段直接拒收：
+codex 0.145.0 把 `openai` 当作**内置保留 provider id**，配置里一旦出现
+`[model_providers.openai]` 就在校验阶段被拒：
 
 ```
 model_providers contains reserved built-in provider IDs: `openai`.
 Built-in providers cannot be overridden. Rename your custom provider (for example, `openai-custom`).
 ```
 
-2026-09-17 lab 实测（`beatrice-execution-node:lab` 一次性容器，真 codex 0.145.0）：
+2026-09-17 lab 实测（真 codex 0.145.0）：daemon 能起来，但 `thread/start` 报
+`failed to load configuration` —— 一次会话都开不了；只写 `model_provider = "openai"`
+而**不带** `[model_providers.openai]` 段则正常（内置 provider 本来就在）。
 
-- daemon 能起来，但 `thread/start` 报 `failed to load configuration` —— **订阅模式一次会话都开不了**，
-  与插件功能无关，是配置形状本身不成立。
-- 同一份配置改成 `model_provider = "chatgpt"` + `[model_providers.chatgpt]` 就正常；
-  只写 `model_provider = "openai"` 而**不带** `[model_providers.openai]` 段也正常
-  （内置 provider 本来就在，不需要我们声明）。
-- 顺带影响「插件热生效」：`config/batchWrite` 的重载会做同一套校验，于是订阅模式下
-  重载必然失败（网关模式不受影响，`awbgw` 是自造 id）。
+现在这条路已经由构造绕开：provider 锁走 spawn 时的 `-c`
+（`codex_auth.provider_config_overrides`），订阅模式只**选** `openai`、不声明它，
+平台上也不再有任何地方生成 `[model_providers.openai]`。
 
-**这条不是插件改动引入的**：改动前订阅模式也在 `thread/start` 就挂，只是没有重载入口去撞它。
-网关模式（产品路径）完全不受影响。修的时候注意两点：改成 `chatgpt` 会不会影响
-`requires_openai_auth = true` 的判定要实测；以及 ADR-0012「订阅模式未经实测不得上线」仍然成立，
-这条只能在拿到真账号后一起验。
+**剩下的只有验证，没有代码要改**：ADR-0012「订阅模式未经实测不得上线」仍然成立，
+拿到真实 ChatGPT 订阅账号之后，要连 T1/T2/T3 一起验——包括 hook 信任与插件启用写在
+同一张 config.toml 里、订阅模式下是否照样生效。
 
 ## 动手时的约束
 

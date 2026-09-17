@@ -934,10 +934,11 @@ def test_install_codex_plugin_package_and_list(tmp_path: Path) -> None:
     assert (dest / ".codex-plugin" / "plugin.json").is_file()
     assert (dest / "skills" / "demo" / "SKILL.md").is_file()
 
-    # 装完立刻记为启用:真正的 config.toml [plugins.*] 由 codex_auth 生成时
-    # 读这份 state.json 合并进去(见 test_codex_auth.py),这里只管记账本身。
-    state_text = (home / ".codex" / "plugins" / "state.json").read_text(encoding="utf-8")
-    assert json.loads(state_text) == {"demo-plugin@beatrice-local": True}
+    # 装完立刻在 $CODEX_HOME/config.toml 里声明启用——那是 codex 自己的判据，
+    # 也是 agent 自己跑 `codex plugin add` 时会写进去的同一张表。
+    cfg = home / ".xdt-server" / "v1" / "codex-home" / "config.toml"
+    assert '[plugins."demo-plugin@beatrice-local"]' in cfg.read_text(encoding="utf-8")
+    assert "enabled = true" in cfg.read_text(encoding="utf-8")
 
     listed = list_codex_plugins(personal_root=personal, home_dir=home)
     assert len(listed["plugins"]) == 1
@@ -1058,8 +1059,9 @@ def test_uninstall_codex_plugin_removes_state_entry(tmp_path: Path) -> None:
     install_codex_plugin_package(archive=_codex_plugin_zip("plugin-b"), personal_root=personal, home_dir=home)
 
     uninstall_codex_plugin(name="plugin-a", personal_root=personal, home_dir=home)
-    state = json.loads((home / ".codex" / "plugins" / "state.json").read_text(encoding="utf-8"))
-    assert state == {"plugin-b@beatrice-local": True}
+    cfg_text = (home / ".xdt-server" / "v1" / "codex-home" / "config.toml").read_text(encoding="utf-8")
+    assert "plugin-a@beatrice-local" not in cfg_text
+    assert '[plugins."plugin-b@beatrice-local"]' in cfg_text
     listed = list_codex_plugins(personal_root=personal, home_dir=home)
     assert {p["name"] for p in listed["plugins"]} == {"plugin-b"}
 

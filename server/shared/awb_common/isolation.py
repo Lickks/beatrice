@@ -815,7 +815,7 @@ def build_bwrap_command(
 
     ``extra_ro_bind_pairs`` is for overlaying a file that lives *outside*
     ``personal_root`` onto a path *inside* it (``src != dest``) — the codex
-    locked auth.json / config.toml gate (see ``codex_home_dir`` above and
+    locked auth.json (see ``codex_home_dir`` above and
     ``codex_auth.extra_ro_bind_pairs_for_operator``). The destination must
     still resolve inside ``personal_root``; the source is trusted caller
     input (root-owned platform state), not validated against it. These are
@@ -1046,8 +1046,8 @@ def build_bwrap_command(
         if not _already_bound(args, dest):
             args.extend(["--bind", dest, dest])
 
-    # src != dest overlays (codex auth.json / config.toml gate): source lives
-    # outside personal_root entirely, dest overlays a path inside it.
+    # src != dest overlays (codex auth.json gate): source lives outside
+    # personal_root entirely, dest overlays a path inside it.
     ro_bind_pairs = [
         (Path(raw_src), _validate_extra_bind(Path(raw_dest), personal))
         for raw_src, raw_dest in extra_ro_bind_pairs or ()
@@ -1355,19 +1355,23 @@ def _lchown(path: Path, uid: int, gid: int) -> None:
 # Codex reads $CODEX_HOME. Unlike Claude's CLAUDE_CONFIG_DIR (operator-owned,
 # but nothing sensitive lives inside it — the OAuth token travels as an env
 # var, never a file), $CODEX_HOME must ALSO be operator-owned 0700: codex
-# writes a dozen top-level items on every run (config.toml, its own sqlite
+# writes a dozen top-level items on every run (its own config.toml, sqlite
 # state, sessions/, shell_snapshots/, skills/.system/, ...) and fails closed
 # with "Permission denied" if the top level is root-owned (measured
 # 2026-09-04). That measurement is
-# also why the locked auth.json / config.toml are NOT plain files chmod'd
-# inside this directory: unlink() only checks the *directory's* write bit,
-# and the operator owns this one, so `rm -f` on a root:root 0400 file here
-# succeeds — 0400 is decorative. The actual gate is a bwrap ro-bind mounted
-# over these two paths at spawn time from a file that lives *outside* the
-# operator's tree entirely (see codex_auth.py's extra_ro_bind_pairs_for_operator
-# and the extra_ro_bind_pairs handling in build_bwrap_command below) — that is
-# enforced by the mount table, not a permission bit the operator's own
-# directory ownership could route around.
+# also why the locked auth.json is NOT a plain file chmod'd inside this
+# directory: unlink() only checks the *directory's* write bit, and the
+# operator owns this one, so `rm -f` on a root:root 0400 file here succeeds —
+# 0400 is decorative. The actual gate is a bwrap ro-bind mounted over that path
+# at spawn time from a file that lives *outside* the operator's tree entirely
+# (see codex_auth.py's extra_ro_bind_pairs_for_operator and the
+# extra_ro_bind_pairs handling in build_bwrap_command below) — that is enforced
+# by the mount table, not a permission bit the operator's own directory
+# ownership could route around. config.toml is deliberately NOT locked: codex
+# reads and writes it for its own plugin enablement and hook trust, so a mount
+# there is what made Codex plugins impossible to install. The provider lock
+# moved to spawn-time session flags instead — see
+# ``codex_auth.provider_config_overrides``.
 #
 # Link names below mirror the desktop's own local-isolation bridge — NOT
 # invented here, reverse-engineered from
@@ -1383,9 +1387,9 @@ CODEX_HOME_RULES_LINK_NAME = "AGENTS.md"  # source: codex-global-rules.ts
 #: 插件内容同样落在 ``<home>/.codex/plugins``（见 ``workspace/fs.py`` 的 Codex
 #: 插件模块注释），这里整个目录桥一条链接过去——不像 skills 要挑名字避免撞
 #: codex 自己的 ``skills/.system/``，``plugins/`` 下 codex 目前只在 cache/ 写
-#: 东西，同名直接链接即可。config.toml 里的 ``[plugins.*]`` 启用条目走另一条
-#: 路（``engine/codex_auth.py`` 生成 config.toml 时合并），不是这里的软链接能
-#: 解决的——那个文件整份由平台重新生成、只读挂载，不接受任何形式的桥接。
+#: 东西，同名直接链接即可。config.toml 里的 ``[plugins.*]`` 启用条目不在这里：
+#: 那个文件不是软链桥接过来的，它就是 ``codex-home/config.toml`` 本尊，由
+#: ``workspace/fs.py`` 直接改写（见那边的 Codex 插件模块注释）。
 CODEX_HOME_PLUGINS_LINK_NAME = "plugins"
 _CODEX_HOME_LINK_TARGET_PREFIX = "../../../.codex"  # from codex-home itself (depth 3 below home)
 _CODEX_HOME_SKILLS_LINK_TARGET_PREFIX = "../../../.."  # from codex-home/skills/ (depth 4 below home)

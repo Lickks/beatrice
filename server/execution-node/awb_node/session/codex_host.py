@@ -102,8 +102,10 @@ _CODEX_INSTALL_ROOT = "/opt/awb/codex"
 # 属主/权限模型不要参照跨组契约 §1 的原始设计:P1 实测(同上文档)已经推翻
 # 了"$CODEX_HOME 顶层 root:root 0755"的方案——codex 一轮就在顶层写 13 项
 # (sqlite / sessions / skills / tmp 等),顶层不可写会导致 codex 直接起不来。
-# 真正验证过、能生效的锁法是"目录整体归 operator(0700)+ 单独对 auth.json
-# 做 bwrap ro-bind 覆盖"(覆写 EROFS、删除 EBUSY),不是目录级只读。
+# 目录整体归 operator(0700);auth.json 仍单独 ro-bind 覆盖。**config.toml
+# 不再锁**——codex 自己读写它(插件启用、hook 信任、信任项目全在里面),
+# 锁了就等于插件永远装不上;provider 锁改走 spawn 时的 ``-c`` session flag
+# (见 ``awb_common.engine.codex_auth.provider_config_overrides``)。
 _CODEX_HOME_REL = ("home", ".xdt-server", "v1", "codex-home")
 
 def resolve_codex_bin() -> str:
@@ -386,6 +388,24 @@ class CodexHost:
 
         return engine_auth.get_mode(ENGINE_CODEX) == engine_auth.MODE_SUBSCRIPTION
 
+    def _provider_pin_args(self, gateway_url: str | None) -> list[str]:
+        """``-c key=value`` 参数，把出口 provider 钉在 session flag 层。
+
+        单独抽成方法是为了能被单测直接调：它在 ``_spawn_daemon`` 深处，而那条路径
+        依赖 POSIX 的 ``pwd`` 模块（Windows 上跑不了），于是整条 spawn 在单测里是
+        盲区。provider 锁又是 fail-closed 的东西——参数没拼上去，daemon 就按
+        operator 可写的 config.toml 走，闸门等于不存在，所以它必须有个能验的入口。
+        """
+        from awb_common.engine import ENGINE_CODEX, engine_auth
+
+        pinned = codex_auth.provider_config_overrides(
+            mode=engine_auth.get_mode(ENGINE_CODEX), gateway_base_url=gateway_url
+        )
+        args: list[str] = []
+        for key, value in pinned:
+            args += ["-c", f"{key}={_toml_string(value)}"]
+        return args
+
     def _mode_models(self) -> list[dict[str, Any]]:
         """当前模式下 codex 可用的模型目录(网关=网关目录,订阅=订阅目录)。
 
@@ -495,15 +515,14 @@ class CodexHost:
         ensure_os_tree(op, self._settings)
         child_env = self._build_daemon_env(op, operator_id)
 
-        # 凭证与 provider 锁：每次 spawn 前把该 operator 的 auth.json / config.toml
-        # 按当前 engine_auth 模式写到平台侧（operator 树之外），再用 ro-bind 覆盖进
-        # $CODEX_HOME。
+        # 凭证：每次 spawn 前把该 operator 的 auth.json 按当前 engine_auth 模式写到
+        # 平台侧（operator 树之外），再用 ro-bind 覆盖进 $CODEX_HOME。这一步不能靠
+        # 文件权限代替：$CODEX_HOME 必须归 operator（codex 每轮要在顶层写十几项，
+        # 只读会让它自己起不来），而 unlink 只看目录写权限——放在里面的文件不管什么
+        # mode，operator 都能删掉重写。实测过：不挂 ro-bind 时 operator 能写自己的
+        # auth.json，订阅凭证就被换掉了。
         #
-        # 这两步缺一不可，而且**不能靠文件权限代替**：$CODEX_HOME 必须归 operator
-        # （codex 每轮要在顶层写十几项，只读会让它自己起不来），而 unlink 只看目录
-        # 写权限——放在里面的文件不管什么 mode，operator 都能删掉重写。实测过：
-        # 不挂 ro-bind 时 operator 能直接改 config.toml 换 provider、能写自己的
-        # auth.json，平台计量就绕过去了。
+        # provider 锁不在文件里了，改走下面 cmd 的 ``-c`` session flag。
         ident = operator_identity(op, self._settings)
         gateway_url = None
         proxy = ensure_codex_proxy_for_operator(operator_id)
@@ -515,13 +534,22 @@ class CodexHost:
         ro_bind_pairs = codex_auth.extra_ro_bind_pairs_for_operator(
             Path(op.personal_root), operator_id
         )
-        if not ro_bind_pairs:
-            # 走到这里说明 sync 没落下任何可挂的文件——继续 spawn 等于让 codex
-            # 跑在一份 operator 自己可改的 config 上，计量闸形同虚设。宁可起不来。
+        if self._is_subscription_mode() and not ro_bind_pairs:
+            # 订阅模式的凭证就是那个 auth.json，sync 之后它必须存在——没有等于
+            # codex 起在一份没有身份的配置上。网关模式则本就没有文件（token 由
+            # 环回 proxy 注入），所以只对订阅模式 fail closed。
             raise CodexError(
-                "codex 凭证锁未就绪：没有可 ro-bind 的 config.toml / auth.json，拒绝 spawn",
+                "codex 订阅凭证锁未就绪：没有可 ro-bind 的 auth.json，拒绝 spawn",
                 "codex_credential_lock_missing",
             )
+
+        # provider 锁：把出口 provider 钉在 session flag 层（见 codex_auth.
+        # provider_config_overrides）。这一层在 config.toml 的 user 层之上、且能
+        # 穿过 config/batchWrite 重载，所以 operator 就算把 config.toml 改成指向
+        # 别的 base_url 也带不走这家 daemon——实测八种撬法全落在被钉的端口上。
+        # 放在这里而不是 config.toml 里，同时换来插件可装：codex 的插件启用与
+        # hook 信任只能写 config.toml，那个文件必须是 operator/codex 自有的。
+        cmd += self._provider_pin_args(gateway_url)
 
         # 「Codex 智能调配」：开关打开时把扩展目录交给 codex，让它能在原生 Sol/Terra
         # 之外挑选子代理模型。目录同样是平台侧 root-owned + ro-bind（放进 operator 可写区
@@ -792,52 +820,30 @@ class CodexHost:
         """
         return self._daemon_running(operator.id, operator)
 
-    def apply_plugin_config(self, operator: Operator, *, gid: int) -> dict[str, Any]:
-        """Regenerate this operator's config.toml and make a live daemon reread it.
+    def apply_plugin_config(self, operator: Operator) -> dict[str, Any]:
+        """Make a live daemon reread ``$CODEX_HOME/config.toml``.
 
-        Called after the caller has persisted the plugin state (and, when it
-        could read them, the hook trust hashes). Two steps, and both are load
-        bearing:
+        Called after the caller has written the plugin's ``[plugins.*]`` entry
+        (and, where it could read them, its hook trust) into that file. Nothing
+        is regenerated here — the file belongs to the operator and to codex
+        itself, and this method only asks codex to notice the edit.
 
-        1. ``write_config_toml`` rewrites the file **in place** — the daemon
-           reads it through a bwrap ro-bind, which holds the inode, so a
-           ``tmp + rename`` write would leave the sandbox reading the old
-           content forever.
-        2. ``reload_config`` makes codex actually reread it. Codex has no file
-           watcher, so without this the file changes and nothing happens until
-           the daemon is restarted — which is the thing this whole path exists
-           to avoid.
+        That request is load bearing: codex has no config file watcher, so an
+        edited file changes nothing until the daemon restarts, which is exactly
+        what this path exists to avoid.
 
-        Must only be called with a live daemon: in gateway mode the outbound
-        proxy is created alongside the daemon, so outside one there is no
-        gateway URL to lock the provider to and ``write_config_toml`` would
-        refuse. Skipping is correct rather than lazy — with no daemon running
-        there is nothing reading the file, and the next spawn regenerates it
-        from the same persisted state.
+        Must only be called with a live daemon: with none running there is no
+        reader, and the next spawn reads the file anyway — so skipping is
+        correct rather than lazy.
 
         Returns ``{"applied": bool, "reason": str?}``; never raises. A failure
         here means "takes effect at the next spawn", so raising would report the
         opposite of the truth to an operator whose plugin really was installed.
         """
-        from awb_common.engine import ENGINE_CODEX, engine_auth
-
         op_id = operator.id
         try:
-            proxy = ensure_codex_proxy_for_operator(op_id)
-            codex_auth.write_config_toml(
-                op_id,
-                root=Path(operator.personal_root),
-                gid=gid,
-                mode=engine_auth.get_mode(ENGINE_CODEX),
-                gateway_base_url=proxy.listen_url if proxy is not None else None,
-            )
-        except Exception as e:  # noqa: BLE001 — 下一次 spawn 会按落库状态重生成
-            log.warning("codex plugin config regeneration failed: %s", e, extra={"operator": op_id})
-            return {"applied": False, "reason": "config_write_failed"}
-
-        try:
             self.reload_config(operator)
-        except Exception as e:  # noqa: BLE001 — 同上
+        except Exception as e:  # noqa: BLE001 — 下一次 spawn 会读到同一份文件
             log.warning("codex plugin config reload failed: %s", e, extra={"operator": op_id})
             return {"applied": False, "reason": "reload_failed"}
 

@@ -47,7 +47,7 @@ class _FakeCodexHost:
         self.calls.append("daemon_running")
         return self.running
 
-    def apply_plugin_config(self, _operator: Operator, *, gid: int) -> dict[str, Any]:  # noqa: ARG002
+    def apply_plugin_config(self, _operator: Operator) -> dict[str, Any]:
         self.calls.append("apply_plugin_config")
         return self.applied
 
@@ -131,7 +131,7 @@ def test_codex_hook_trust_is_persisted_before_second_apply(_posix_mode) -> None:
         from awb_node.workspace import fs as fsmod
 
         assert ctx.operator.home_dir
-        trust = fsmod.read_codex_plugin_hook_trust(Path(ctx.operator.home_dir))
+        trust = fsmod.read_codex_hook_trust(Path(ctx.operator.home_dir))
         assert trust == {"pony@beatrice-local:hooks/x.json:session_start:0:0": "sha256:abc"}
 
 
@@ -198,8 +198,8 @@ def test_codex_uninstall_prunes_hook_trust_when_no_daemon(_posix_mode) -> None:
 
     这条专测 **daemon 没在跑** 的路径,因为那才是这个剪枝真正扛事的地方:有活
     daemon 时,下一步的 reload 会让 codex 不再报这个插件的 hook,重新落盘的信任
-    自然就只剩别的插件了;而没有 daemon 时没人重算,不剪就留一份指向不存在 hook 的
-    记录在 ``hook-trust.json`` 里,下次 spawn 生成 config.toml 时会照写进去。
+    自然就只剩别的插件了;而没有 daemon 时没人重算,不剪就在 config.toml 里留一份
+    指向不存在 hook 的 ``[hooks.state.*]``。
     """
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -210,7 +210,7 @@ def test_codex_uninstall_prunes_hook_trust_when_no_daemon(_posix_mode) -> None:
 
         _install(router, ctx, agent="codex", name="pony")
         # 装的时候没有 daemon 可问,信任得手工种一份,模拟"以前跑过、落过信任"。
-        fsmod.write_codex_plugin_hook_trust(
+        fsmod.write_codex_hook_trust(
             home,
             {
                 "pony@beatrice-local:hooks/x.json:session_start:0:0": "sha256:abc",
@@ -221,6 +221,6 @@ def test_codex_uninstall_prunes_hook_trust_when_no_daemon(_posix_mode) -> None:
         )
 
         router.plugin_uninstall(ctx, {"agent": "codex", "name": "pony"})
-        assert fsmod.read_codex_plugin_hook_trust(home) == {
+        assert fsmod.read_codex_hook_trust(home) == {
             "other@beatrice-local:hooks/y.json:session_start:0:0": "sha256:def"
         }

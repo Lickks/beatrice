@@ -207,50 +207,63 @@ class CodexAuthRefreshLogicTests(unittest.TestCase):
         self.assertIsNone(codex_auth.get_fresh_access_token())
 
 
-class CodexConfigTomlContentTests(unittest.TestCase):
-    """Pure string builders — the actual provider-lock content (计量后门的
-    配置层闸)."""
+class ProviderConfigOverridesTests(unittest.TestCase):
+    """provider 锁从「只读挂 config.toml」换成了 spawn 时的 ``-c`` session flag。
 
-    def test_gateway_config_locks_sentinel_env_key_and_url(self) -> None:
-        content = codex_auth._gateway_config_toml("http://127.0.0.1:54321")
-        # /v1 suffix is REQUIRED (2026-09-04 measurement): codex appends only
-        # "/responses" to base_url, so the full path forwarded to the real
-        # gateway must already be "<base>/v1" for the proxy to reproduce the
-        # measured-working "{upstream}/v1/responses".
-        self.assertIn('base_url = "http://127.0.0.1:54321/v1"', content)
-        self.assertIn('env_key = "XDT_CODEX_API_KEY"', content)
-        self.assertIn('wire_api = "responses"', content)
-        self.assertIn('model_provider = "awbgw"', content)
-        # Must never reference a real network gateway address as a literal
-        # default, and must never smuggle OPENAI_* as the read env key.
-        self.assertNotIn("OPENAI_API_KEY", content)
-        # Per-session choices (C group's effort/permission mapping) must not
-        # be baked into this platform-locked file — they arrive as `-c`
-        # overrides at spawn time.
-        self.assertNotIn("approval_policy", content)
-        self.assertNotIn("sandbox_mode", content)
+    这一层比原来的挂载更强（在 user 层之上、且能穿过 config/batchWrite 重载，
+    实测八种撬法全部失效），而且**不碰 config.toml**，插件才有地方记启用状态。
+    """
 
-    def test_subscription_config_uses_native_chatgpt_auth(self) -> None:
-        content = codex_auth._subscription_config_toml()
-        self.assertIn("requires_openai_auth = true", content)
-        self.assertIn("chatgpt.com/backend-api/codex", content)
-        # Subscription mode must not also carry a gateway env_key — that
-        # would leave two live auth paths active at once (dual-auth risk
-        # explicitly called out for the auth.json/env pairing).
-        self.assertNotIn("env_key", content)
+    def test_gateway_pins_provider_with_sentinel_env_key(self) -> None:
+        pairs = codex_auth.provider_config_overrides(
+            mode=engine_auth.MODE_GATEWAY, gateway_base_url="http://127.0.0.1:54321"
+        )
+        overrides = dict(pairs)
+        self.assertEqual(overrides["model_provider"], "awbgw")
+        # /v1 后缀是必须的（2026-09-04 实测）：codex 只往 base_url 后面接
+        # "/responses"，所以转发到真网关的完整路径必须已经是 "<base>/v1"。
+        self.assertEqual(overrides["model_providers.awbgw.base_url"], "http://127.0.0.1:54321/v1")
+        self.assertEqual(overrides["model_providers.awbgw.wire_api"], "responses")
+        # 真 key 不进 operator 环境，只有这个哨兵值。
+        self.assertEqual(overrides["model_providers.awbgw.env_key"], "XDT_CODEX_API_KEY")
+        self.assertNotIn("OPENAI_API_KEY", "".join(f"{k}={v}" for k, v in pairs))
+        # 每会话的选择（effort / 权限档）不在这里钉——它们本来就是 spawn 时另传的。
+        joined = "".join(f"{k}={v}" for k, v in pairs)
+        self.assertNotIn("approval_policy", joined)
+        self.assertNotIn("sandbox_mode", joined)
+
+    def test_subscription_selects_builtin_openai_without_redefining_it(self) -> None:
+        """``openai`` 是 codex 的保留内置 provider id，重定义它会直接报
+        "contains reserved built-in provider IDs" 而起不来（2026-09-17 实测）。
+        所以订阅模式只**选**它，绝不定义它。"""
+        pairs = codex_auth.provider_config_overrides(
+            mode=engine_auth.MODE_SUBSCRIPTION, gateway_base_url=None
+        )
+        self.assertEqual(pairs, [("model_provider", "openai")])
+        self.assertFalse(
+            any(key.startswith("model_providers.") for key, _ in pairs),
+            "subscription must not define openai — it is a reserved built-in id",
+        )
+
+    def test_gateway_without_url_fails_closed(self) -> None:
+        with self.assertRaises(codex_auth.CodexAuthError) as ctx:
+            codex_auth.provider_config_overrides(mode=engine_auth.MODE_GATEWAY, gateway_base_url=None)
+        self.assertEqual(ctx.exception.code, "codex_gateway_url_missing")
 
 
 class SyncCredentialsForOperatorTests(unittest.TestCase):
     """The exposed spawn-prep hook (方案 §1.5) — file-level half only; daemon
-    lifecycle (guard/closeSession/dispose) is CodexHost's (A group)."""
+    lifecycle (guard/closeSession/dispose) is CodexHost's (A group).
+
+    只管 auth.json：config.toml 已经交还给 operator 与 codex 自己，spawn 前不再
+    重写它（provider 锁走 ``provider_config_overrides``）。
+    """
 
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self._root = Path(self._tmpdir.name) / "operator-root"
         self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
         self._chown_patch.start()
-        # 0o440 在 Windows 上没有对应语义(只会把文件打成只读属性),而生产里写这个
-        # 文件的进程是 root、本来就不受 mode 位约束。测试同样中性化掉,才验得到写路径本身。
         self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
         self._chmod_patch.start()
         self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
@@ -289,11 +302,6 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         self._sync(gateway_base_url="http://127.0.0.1:1")
         changed_again = self._sync(gateway_base_url="http://127.0.0.1:1")
         self.assertFalse(changed_again, "identical content re-synced must report unchanged")
-
-    def test_gateway_mode_url_rotation_is_reported_as_changed(self) -> None:
-        self._sync(gateway_base_url="http://127.0.0.1:1")
-        changed = self._sync(gateway_base_url="http://127.0.0.1:2")
-        self.assertTrue(changed)
 
     def test_subscription_mode_without_platform_oauth_fails_closed(self) -> None:
         self._mode_patch.stop()
@@ -341,236 +349,38 @@ class SyncCredentialsForOperatorTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "codex_auth_missing_required_field")
         self.assertFalse(codex_auth.auth_json_source_path("op_1").exists())
 
-    def test_extra_ro_bind_pairs_reflect_current_files(self) -> None:
+    def test_extra_ro_bind_pairs_cover_auth_json_only(self) -> None:
+        """config.toml 不再进 ro-bind —— 那条挂载正是插件装不上的原因。"""
         self.assertEqual(codex_auth.extra_ro_bind_pairs_for_operator(self._root, "op_1"), [])
         self._sync(gateway_base_url="http://127.0.0.1:1")
+        # 网关模式本就没有凭证文件。
+        self.assertEqual(codex_auth.extra_ro_bind_pairs_for_operator(self._root, "op_1"), [])
+
+        self._mode_patch.stop()
+        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
+        self._mode_patch.start()
+        codex_auth.save_oauth({"accessToken": "at", "accountId": "acct", "idToken": "idt"})
+        self._sync(gateway_base_url=None)
         pairs = codex_auth.extra_ro_bind_pairs_for_operator(self._root, "op_1")
-        # Gateway mode: config.toml only, no auth.json.
         dests = [dest for _src, dest in pairs]
-        self.assertTrue(any(dest.endswith("config.toml") for dest in dests))
-        self.assertFalse(any(dest.endswith("auth.json") for dest in dests))
+        self.assertTrue(any(dest.endswith("auth.json") for dest in dests))
+        self.assertFalse(
+            any(dest.endswith("config.toml") for dest in dests),
+            "config.toml must stay operator-writable — no ro-bind on it",
+        )
         for src, dest in pairs:
             self.assertTrue(os.path.isabs(src))
             self.assertTrue(dest.startswith(str(self._root)))
 
-    def test_plugin_state_merges_into_generated_config_toml(self) -> None:
-        """插件页装/启停走的是 operator 可写的 state.json，config.toml 本身
-        每次都整份重生——这条钉死合并这一步真的发生了,而且不影响原有的
-        provider 锁内容。"""
-        state_path = self._root / "home" / ".codex" / "plugins" / "state.json"
-        state_path.parent.mkdir(parents=True)
-        state_path.write_text(
-            json.dumps({"demo@beatrice-local": True, "off@beatrice-local": False}),
-            encoding="utf-8",
-        )
+    def test_sync_never_writes_into_codex_home(self) -> None:
+        """插件的启用状态、hook 信任、codex 自己的 sqlite 都在 $CODEX_HOME 里，
+        spawn 前那一步不能再往上盖任何东西 —— 盖一次就丢一次用户/agent 的改动。"""
+        config_path = codex_auth.codex_home_dir(self._root) / "config.toml"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        marker = '[plugins."mine@m"]\nenabled = true\n'
+        config_path.write_text(marker, encoding="utf-8")
         self._sync(gateway_base_url="http://127.0.0.1:1")
-        content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
-        self.assertIn('base_url = "http://127.0.0.1:1/v1"', content)  # provider lock intact
-        self.assertIn('[plugins."demo@beatrice-local"]', content)
-        self.assertIn('[plugins."off@beatrice-local"]', content)
-        # 段落顺序:name 在 dict 里按 sorted(key) 排,off 排在 demo 前面。
-        off_idx = content.index('[plugins."off@beatrice-local"]')
-        self.assertIn("enabled = false", content[off_idx : off_idx + 60])
-        demo_idx = content.index('[plugins."demo@beatrice-local"]')
-        self.assertIn("enabled = true", content[demo_idx : demo_idx + 60])
-
-    def test_plugin_state_missing_file_does_not_break_sync(self) -> None:
-        changed = self._sync(gateway_base_url="http://127.0.0.1:1")
-        self.assertTrue(changed)
-        content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
-        self.assertNotIn("[plugins.", content)
-
-    def test_plugin_state_with_suspicious_key_is_dropped(self) -> None:
-        """state.json 正常只有 fs.py 写得进去,但这里拼的是计量闸门本身的
-        config.toml——防御性丢弃任何带引号/反斜杠的 key,不能让它跑进生成的
-        TOML 里破坏结构。"""
-        state_path = self._root / "home" / ".codex" / "plugins" / "state.json"
-        state_path.parent.mkdir(parents=True)
-        state_path.write_text(
-            json.dumps({'evil"@beatrice-local': True, "no-at-sign": True}), encoding="utf-8"
-        )
-        self._sync(gateway_base_url="http://127.0.0.1:1")
-        content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
-        self.assertNotIn("evil", content)
-        self.assertNotIn("no-at-sign", content)
-
-    def test_config_write_reuses_the_inode_across_syncs(self) -> None:
-        """**这条是 ro-bind 能否看到新内容的前提,不是风格偏好。**
-
-        config.toml 是 bwrap ro-bind 挂进 $CODEX_HOME 的,而 bind mount 绑的是
-        inode 不是路径:用 ``tmp + rename`` 换一份新 inode 上去,路径层面确实更新
-        了,沙箱里读到的还是旧内容——插件开关"存上了"却永远不生效,且没有任何报错。
-        2026-09-17 lab 实测确认。所以每次同步必须落回同一个 inode。
-        """
-        self._sync(gateway_base_url="http://127.0.0.1:1")
-        path = codex_auth.config_toml_source_path("op_1")
-        first_ino = os.stat(path).st_ino
-        self._sync(gateway_base_url="http://127.0.0.1:2")
-        self.assertEqual(
-            os.stat(path).st_ino,
-            first_ino,
-            "config.toml must be overwritten in place — a new inode is invisible through the ro-bind",
-        )
-        self.assertIn("http://127.0.0.1:2/v1", path.read_text(encoding="utf-8"))
-
-    def test_atomic_write_would_change_the_inode(self) -> None:
-        """上一条的反面对照:坐实「tmp + rename 会换 inode」这个机制本身,
-        别让以后有人以为原地写只是洁癖、把这条改回 ``_atomic_write``。"""
-        target = Path(self._tmpdir.name) / "ino-probe.txt"
-        codex_auth._atomic_write(target, "one", uid=0, gid=0, mode=0o600)
-        first_ino = os.stat(target).st_ino
-        codex_auth._atomic_write(target, "two", uid=0, gid=0, mode=0o600)
-        self.assertNotEqual(
-            os.stat(target).st_ino,
-            first_ino,
-            "_atomic_write is expected to replace the inode; if that ever stops being true this note can be revisited",
-        )
-
-    def test_in_place_write_leaves_no_temp_files(self) -> None:
-        """原地写没有 rename 的原子性,靠的是「先整份写、再 ftruncate」。平台状态
-        目录是 root-owned,谁也不会去清残渣,所以这条路径一个 tmp 都不该留。"""
-        self._sync(gateway_base_url="http://127.0.0.1:1")
-        state_dir = codex_auth.config_toml_source_path("op_1").parent
-        leftovers = [p.name for p in state_dir.iterdir() if p.name.endswith(".tmp")]
-        self.assertEqual(leftovers, [])
-        self.assertTrue(codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8").strip())
-
-
-class HookTrustConfigTests(unittest.TestCase):
-    """``[hooks.state.*]`` — 只读闸门的第二个受害者。
-
-    codex 只执行它信得过的 hook,而信任记录写在 config.toml 里(就是被只读挂载
-    的那份),所以插件自带的 hook 装了也永远不跑。hash 一律由 codex 自己算、平台
-    从 ``hooks/list`` 原样取(见 ``CodexHost.trust_plugin_hooks``),这里只管把它
-    拼进生成的文件。
-    """
-
-    def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._root = Path(self._tmpdir.name) / "operator-root"
-        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
-        self._chown_patch.start()
-        # 0o440 在 Windows 上没有对应语义(只会把文件打成只读属性),而生产里写这个
-        # 文件的进程是 root、本来就不受 mode 位约束。测试同样中性化掉,才验得到写路径本身。
-        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
-        self._chmod_patch.start()
-        self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
-        self._state_dir_patch.start()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
-        self._mode_patch.start()
-
-    def tearDown(self) -> None:
-        self._mode_patch.stop()
-        self._state_dir_patch.stop()
-        self._chown_patch.stop()
-        self._chmod_patch.stop()
-        self._tmpdir.cleanup()
-
-    def _write_trust(self, payload: object) -> None:
-        path = self._root / "home" / ".codex" / "plugins" / "hook-trust.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8"
-        )
-
-    def _sync(self) -> str:
-        codex_auth.sync_credentials_for_operator(
-            "op_1", root=self._root, gid=30001, gateway_base_url="http://127.0.0.1:1"
-        )
-        return codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
-
-    def test_hook_trust_merges_into_generated_config_toml(self) -> None:
-        key = "ponytail@ponytail:hooks/claude-codex-hooks.json:session_start:0:0"
-        self._write_trust({key: "sha256:abc123"})
-        content = self._sync()
-        self.assertIn(f'[hooks.state."{key}"]', content)
-        self.assertIn('trusted_hash = "sha256:abc123"', content)
-        # provider 锁内容必须原样保留——信任段落只能追加。
-        self.assertIn('base_url = "http://127.0.0.1:1/v1"', content)
-
-    def test_missing_hook_trust_file_does_not_break_sync(self) -> None:
-        content = self._sync()
-        self.assertNotIn("[hooks.state", content)
-        self.assertIn("model_provider", content)
-
-    def test_corrupt_hook_trust_file_does_not_break_sync(self) -> None:
-        """记账坏了只该丢信任,不该让计量闸门写不出来 —— 起不来 daemon 事小,
-        生成一份绕开 provider 锁的配置事大。"""
-        self._write_trust("{not json")
-        content = self._sync()
-        self.assertNotIn("[hooks.state", content)
-        self.assertIn("model_provider", content)
-
-    def test_unsafe_hook_key_and_hash_are_dropped(self) -> None:
-        """拼的是计量闸门本身,宁可丢一条信任也不让引号/换行把 TOML 结构拆了。"""
-        self._write_trust(
-            {
-                'evil"]\nmodel_provider = "openai': "sha256:dead",
-                "ok:key": 'sha256:x"\ninjected = true',
-                "good:key": "sha256:fine",
-            }
-        )
-        content = self._sync()
-        self.assertIn('[hooks.state."good:key"]', content)
-        self.assertIn('trusted_hash = "sha256:fine"', content)
-        self.assertNotIn("injected", content)
-        self.assertNotIn("sha256:dead", content)
-        self.assertNotIn("sha256:x", content)
-
-    def test_hook_trust_change_is_reported_as_changed(self) -> None:
-        """信任变了就是内容变了:sync 的 changed 判据要认它,否则调用方会以为
-        凭证没动而不去推 reload。"""
-        self.assertTrue(
-            codex_auth.sync_credentials_for_operator(
-                "op_1", root=self._root, gid=30001, gateway_base_url="http://127.0.0.1:1"
-            )
-        )
-        self.assertFalse(
-            codex_auth.sync_credentials_for_operator(
-                "op_1", root=self._root, gid=30001, gateway_base_url="http://127.0.0.1:1"
-            )
-        )
-        self._write_trust({"k:1": "sha256:v1"})
-        self.assertTrue(
-            codex_auth.sync_credentials_for_operator(
-                "op_1", root=self._root, gid=30001, gateway_base_url="http://127.0.0.1:1"
-            )
-        )
-
-    def test_subscription_mode_also_carries_hook_trust(self) -> None:
-        """订阅模式同样只读挂载,同样挡 hook 信任 —— 别只在网关模式拼。"""
-        self._mode_patch.stop()
-        self._mode_patch = patch.object(
-            engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION
-        )
-        self._mode_patch.start()
-        codex_auth.save_oauth({"accessToken": "at", "accountId": "acct", "idToken": "idt"})
-        self._write_trust({"k:1": "sha256:v1"})
-        codex_auth.sync_credentials_for_operator(
-            "op_1", root=self._root, gid=30001, gateway_base_url=None
-        )
-        content = codex_auth.config_toml_source_path("op_1").read_text(encoding="utf-8")
-        self.assertIn('[hooks.state."k:1"]', content)
-
-
-class ReadConfigTomlTextTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
-        self._state_dir_patch.start()
-        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
-        self._chown_patch.start()
-        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
-        self._chmod_patch.start()
-
-    def tearDown(self) -> None:
-        self._chmod_patch.stop()
-        self._chown_patch.stop()
-        self._state_dir_patch.stop()
-        self._tmpdir.cleanup()
-
-    def test_returns_none_before_first_write(self) -> None:
-        self.assertIsNone(codex_auth.read_config_toml_text("op_never_synced"))
+        self.assertEqual(config_path.read_text(encoding="utf-8"), marker)
 
 
 class WriteDerivedAuthJsonValidationTests(unittest.TestCase):

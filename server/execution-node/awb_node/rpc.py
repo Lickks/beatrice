@@ -1549,16 +1549,16 @@ class RpcRouter:
         每个会话重新解析，**不需要也不该碰 codex daemon**（返回 None，调用方原样
         返回结果）。
 
-        codex 只认 config.toml，而那份文件被只读挂载进来当计量闸门，所以这里做三
-        件事：重生成 config.toml（原地写，改名会让挂载点指着旧 inode）、让 daemon
-        重读、把插件 hook 的信任写回 ``[hooks.state.*]``。
+        落文件那步已经在 ``fsmod`` 里做完了（写的是 codex 自己那份
+        ``$CODEX_HOME/config.toml``），这里只负责剩下两件事：让 daemon 重读、
+        把插件 hook 的信任写进 ``[hooks.state.*]``。
 
         信任那步要跑两趟：hook 的 ``currentHash`` 在 codex 真的加载了这个插件之后
         才存在，所以顺序是「先让 codex 看见插件 → 读出各 hook 的 hash → 带着信任
-        再写一遍」。少了第一趟，新装的插件 hook 永远拿不到 hash，等于没装 hook。
+        再重读一遍」。少了第一趟，新装的插件 hook 永远拿不到 hash，等于没装 hook。
+        实测：hook 是 ``untrusted`` 时 codex 根本不执行它，所以这一步不是锦上添花。
 
-        daemon 没在跑就直接跳过：没有读者，下一次 spawn 会按同一份落库状态重生成
-        config.toml，等价生效。
+        daemon 没在跑就直接跳过：没有读者，下一次 spawn 会自己读到同一份文件。
         """
         if self.codex is None or ctx.operator is None:
             return None
@@ -1571,9 +1571,8 @@ class RpcRouter:
             return {"applied": False, "reason": "daemon_check_failed"}
 
         uid, gid = self._owner_ids(ctx)
-        gid_v = gid if gid is not None else 0
 
-        first = self.codex.apply_plugin_config(op, gid=gid_v)
+        first = self.codex.apply_plugin_config(op)
         if not first.get("applied"):
             return first
 
@@ -1581,13 +1580,13 @@ class RpcRouter:
         try:
             home = Path(op.home_dir) if op.home_dir else Path(op.personal_root) / "home"
             trust = self.codex.trust_plugin_hooks(op)
-            fsmod.write_codex_plugin_hook_trust(home, trust, owner_uid=uid, owner_gid=gid)
+            fsmod.write_codex_hook_trust(home, trust, owner_uid=uid, owner_gid=gid)
             trusted = len(trust)
         except Exception:  # noqa: BLE001 — 拿不到信任就别顺手把已有信任抹掉
             log.exception("codex plugin hook trust refresh failed")
             return {"applied": True, "trustedHooks": 0, "trustRefreshFailed": True}
 
-        second = self.codex.apply_plugin_config(op, gid=gid_v)
+        second = self.codex.apply_plugin_config(op)
         return {
             "applied": bool(second.get("applied")),
             "trustedHooks": trusted,
