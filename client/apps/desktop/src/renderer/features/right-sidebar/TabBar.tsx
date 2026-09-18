@@ -405,14 +405,13 @@ export function TabStrip({
           「+」右侧的大片空白仍归宿主栏的 drag region,保证 Mac 合并顶栏 / Win
           TabBar 的空白区都能拖动窗口(Codex 同款:整条 drag、按钮挖洞)。 */}
       {/* tabs scroll 容器 +「+」按钮并排,共同占据左半。
-          关键布局口径(2026-07-01 修):
-            - tabs scroll 容器和「+」按钮是**兄弟节点**,scroll 容器 flex shrink + min-w-0
-              (能被压缩到 0),「+」shrink-0(永远可见)。tabs 多到溢出时 scroll 容器
-              内部横滑,「+」始终在 scroll 容器右侧贴着 —— 不会被推出视口。
-            - 「+」放在 scroll 容器外:scroll 容器的 `overflow-x-auto + mask-image`
-              会 clip 子元素并产生 stacking context,如果把「+」(及其 absolute dropdown)
-              放在里面,dropdown popup 会被 overflow / mask 直接砍掉(用户实测 bug:
-              点 + 没下拉)。
+          布局口径(2026-09-18 定,照 ZCode 侧栏页签条的形状):
+            - scroll 容器**不被撑满**(`min-w-0`,不加 flex-1):页签装得下时它的宽度
+              就是页签总宽,「+」因此紧贴最右那个页签;装不下才被收缩,里面的行随之
+              拿到确定宽度、页签开始分摊。两种状态在临界点连续,不会跳。
+            - scroll 容器与「+」是**兄弟节点**:「+」shrink-0,页签真溢出了它也不被
+              推走。以前记的"「+」放容器里会被 overflow/mask 砍掉 dropdown"已不成立
+              —— dropdown 现在 portal 到 body(fixed + rAF 跟踪 anchor),不受裁剪。
             - 垂直对齐随 pillVariant:flush 用 items-end(pill 底边贴宿主栏底边,
               chrome 风格),chip 用 items-center(与宿主栏其它控件同一中线)。 */}
       {/* 页签总览入口（▾）—— 钉在最左端、横滑容器之外：它是「从一堆页签里挑一个」
@@ -420,10 +419,13 @@ export function TabStrip({
       {overview}
       <div
         ref={tabsScrollRef}
-        // flex-1:横滑容器必须**占满**页签行剩下的宽度(与 ZCode 的
-        // `min-w-0 flex-1 overflow-x-auto` 同款)。缺它时容器只按内容宽待着,
-        // 页签变多也不会先把可用空间用满。
-        className="min-w-0 flex-1 overflow-x-auto scrollbar-hide"
+        // 横滑容器**按内容宽**待着（`min-w-0` + 默认的 `flex: 0 1 auto`）：页签装得下
+        // 时它的宽度就是页签总宽，「+」因此紧贴最右那个页签；装不下才被收缩，里面的
+        // 行随之拿到一个确定宽度、页签开始分摊，分到底还没完才由本容器横滑。
+        // 曾经给它加过 `flex-1`（对齐 ZCode 的 `flex-1 overflow-x-auto`），那是错的：
+        // 它永远占满整行，页签少时「+」被顶到面板最右端（用户报的回退）。ZCode 那条
+        // `flex-1` 之所以成立，是因为它的「+」在横滑容器**里面**、随页签一起滚。
+        className="min-w-0 overflow-x-auto scrollbar-hide"
         style={
           {
             WebkitAppRegion: 'no-drag',
@@ -436,9 +438,13 @@ export function TabStrip({
           } as React.CSSProperties
         }
       >
-        {/* RSB 与终端是两个独立排序域，但必须共享同一行；横滑仍由外层容器负责。
-            `w-full` + 子项弹性 = 页签**先分摊可用宽度**，装不下才溢出这条行去滚
-            （ZCode 侧栏页签条就是这个形状，见下方 rowClassName 的注释）。 */}
+        {/* **一整条弹性行**：RSB 页签与终端页签在这条行里是**同类 flex item**，一起
+            分摊宽度、一起收窄。所以两边的分组容器都是 `contents`（不生成盒子），
+            页签直接成为这条行的子项 —— 分组只是 DOM 归属（两个排序域、两个 store），
+            不该在布局上再切一刀。
+            分组各自为政时无法正确分摊：实测（3 个 RSB + 5 个终端）会给出一组
+            "RSB 被挤到 0 宽、终端保持自然宽、前者的页签照样画在后者身上"的重叠，
+            正是用户截图里那团糊在一起的字。 */}
         <div
           className={cn(
             'flex w-full gap-1',
@@ -453,15 +459,8 @@ export function TabStrip({
             // 整个 tab 标题区都可拖,靠 fallbackTolerance 区分普通 click 与拖动;
             // 只有关闭按钮显式 data-no-drag,避免用户想关 tab 时误起拖拽。
             filter="input, textarea, select, a, [data-no-drag]"
-            // `min-w-0` 是"能收窄"的关键：不给它时这一层的 min-width 是 auto，下限
-            // 等于自身 min-content（各槽位 min-content 之和），外层怎么挤都传不进来
-            // —— 实测表现就是"页签根本不收窄、5 条就溢出"。给了之后槽位才真的先分摊：
-            // 实测 5 条 112px、8 条 61px、12 条压到 60px 下限才溢出。
-            // 不设 `flex-1`：那会让这一层撑满整行，把后面的终端页签顶到最右端。
-            className={cn(
-              'flex min-w-0 gap-1',
-              pillVariant === 'chip' ? 'items-center' : 'items-end',
-            )}
+            // `contents`：不生成盒子，各槽位直接成为上面那条弹性行的子项（理由见上）。
+            className="contents"
             // 每个页签的槽位:可伸缩,下限 60px、上限 144px。页签多了先一起变窄
             // (标题渐隐/截断),每格窄到 60px 才溢出这一行去滚 —— 这是 ZCode 侧栏
             // 页签条的规则(`flex-[1_1_9.75rem] min-w-15 max-w-39`,译为 156/60/156;

@@ -411,6 +411,9 @@ export function RightSidebarShell({
         onClose={(tabId) => void closeTerminalAndDispose(terminalWorkspaceKey, tabId)}
         dock={effectiveTerminalDock}
         onDockChange={hostsBottomDock ? setTerminalDock : undefined}
+        // 与 RSB 页签共用这一条弹性行（见 WorkspaceTerminalTabs.shareRow）：两类
+        // 页签一起分摊宽度、一起收窄，窄到底才由外层横滑。
+        shareRow
       />
     ) : null;
 

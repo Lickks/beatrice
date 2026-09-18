@@ -132,20 +132,34 @@ describe('TabStrip 页签溢出（照 ZCode 侧栏：先分摊宽度，装不下
     Object.defineProperty(el, 'scrollWidth', { value: scrollWidth, configurable: true });
   }
 
-  it('横滑容器占满页签行剩余宽度（flex-1）', () => {
+  it('横滑容器按内容宽待着，页签少时「+」紧贴最后一个页签', () => {
     renderStrip({ extraTabs: <div data-testid="terminal-tabs">Terminal</div> });
-    // 缺 flex-1 时容器只按内容宽待着，页签变多也不会先把可用空间用满。
-    expect(scrollerOf().classList.contains('flex-1')).toBe(true);
+    const cls = scrollerOf().classList;
+    // 曾经给它加过 flex-1（照 ZCode 的 `flex-1 overflow-x-auto` 抄）。那是错的：
+    // 容器永远占满整行，页签少时「+」被顶到面板最右端、离最后一个页签一大段空白。
+    // ZCode 那条 flex-1 成立是因为它的「+」在横滑容器里面、随页签一起滚。
+    expect(cls.contains('flex-1')).toBe(false);
+    // 内容宽 = 页签宽；min-w-0 让它装不下时还能被收缩（收缩才有分摊）。
+    expect(cls.contains('min-w-0')).toBe(true);
   });
 
-  it('页签容器可收窄，外层才挤得进来（min-w-0）', () => {
-    renderStrip();
-    const list = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]')?.parentElement;
-    // min-width:auto 时这一层的下限等于自身 min-content（各槽位 min-content 之和），
-    // 外层行怎么挤都传不进来 —— 实测表现就是"页签根本不收窄、5 条就溢出"。
-    expect(list?.classList.contains('min-w-0')).toBe(true);
-    // 但不能设 flex-1：那会把它撑满整行，把终端页签顶到最右端。
-    expect(list?.classList.contains('flex-1')).toBe(false);
+  it('两类页签的分组都不生成盒子 —— 页签是同一条弹性行的同级子项', () => {
+    renderStrip({ extraTabs: <div data-testid="terminal-tabs">Terminal</div> });
+    const rsbList = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]')?.parentElement;
+    const terminalTabs = screen.getByTestId('terminal-tabs');
+    const sharedRow = terminalTabs.parentElement;
+
+    // `contents`：分组只表达 DOM 归属（两个排序域、两个 store），布局上不该再切一刀。
+    // 分组各自成为一个 flex item 时会分不出正确宽度：实测 3 RSB + 5 终端时 RSB 那组
+    // 被挤到 0 宽、终端保持自然宽，而 RSB 的页签照旧画在终端页签身上 —— 两排字叠成
+    // 一团，正是用户截图里的样子。
+    expect(rsbList?.classList.contains('contents')).toBe(true);
+    // 两者于是成为同一行的兄弟，一起参与分摊。
+    expect(rsbList?.parentElement).toBe(sharedRow);
+    expect(sharedRow?.classList.contains('flex')).toBe(true);
+    expect(sharedRow?.classList.contains('w-full')).toBe(true);
+    // 终端那侧的 `contents` 由 WorkspaceTerminalTabs 自己给（本用例的 extraTabs 是个
+    // 假 div，断言它等于在测测试替身）—— 见该组件测试的 shareRow 用例。
   });
 
   it('每个 RSB 页签的槽位可伸缩，且有下限（不被压成认不出的碎片）', () => {
@@ -155,8 +169,11 @@ describe('TabStrip 页签溢出（照 ZCode 侧栏：先分摊宽度，装不下
     // 下限 3.75rem = 60px（ZCode 侧栏页签的 min-w-15），上限沿用页签原来的 144px。
     expect(cls).toContain('min-w-[3.75rem]');
     expect(cls).toContain('max-w-36');
-    // 槽位是 flex item，能被收缩 —— 这就是"页签多了先一起变窄"。
-    expect(slot?.parentElement?.classList.contains('flex')).toBe(true);
+    // 槽位的父节点（SortableList 那层）是 `contents`、不生成盒子，因此槽位实际是
+    // 宿主那条弹性行的子项 —— 与终端页签同处一行、一起分摊。
+    const list = slot?.parentElement;
+    expect(list?.classList.contains('contents')).toBe(true);
+    expect(list?.parentElement?.classList.contains('flex')).toBe(true);
   });
 
   it('页签本体填满槽位，宽度判据只有一处', () => {
@@ -252,7 +269,6 @@ describe('TabStrip 拖拽重排', () => {
     // 等于 max-content，收缩根本不会发生，页签只会被裁掉。
     expect(sharedRow?.classList.contains('w-full')).toBe(true);
   });
-
   it('drop 后按新顺序上报全部 tab id,并让 React 保持 DOM 唯一写入者', () => {
     const { onReorder } = renderStrip();
     const firstRow = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]');
