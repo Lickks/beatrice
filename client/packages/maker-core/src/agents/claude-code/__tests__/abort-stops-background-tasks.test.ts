@@ -619,7 +619,7 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
 
     stream.emit(taskNotification('task-agent', 'completed'));
     await waitFor(
-      () => taskEvents(events).some((event) => event.data.status === 'completed'),
+      () => taskEvents(events).some((event) => (event.data as { status?: unknown }).status === 'completed'),
       'background completion observed',
     );
     stream.emit(assistantText('automatic continuation must be hidden'));
@@ -653,7 +653,7 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
 
     stream.emit(taskNotification('task-agent', 'completed'));
     await waitFor(
-      () => taskEvents(events).some((event) => event.data.status === 'completed'),
+      () => taskEvents(events).some((event) => (event.data as { status?: unknown }).status === 'completed'),
       'background completion observed',
     );
     stream.emit(interruptedTurnResult());
@@ -690,7 +690,7 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
     await handle.send({ type: 'user', content: 'replacement user turn' });
     stream.emit(taskNotification('task-agent', 'completed'));
     await waitFor(
-      () => taskEvents(events).some((event) => event.data.status === 'completed'),
+      () => taskEvents(events).some((event) => (event.data as { status?: unknown }).status === 'completed'),
       'background completion observed during replacement turn',
     );
     stream.emit(turnResult('replacement complete'));
