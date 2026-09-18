@@ -385,11 +385,8 @@ export function RightSidebarShell({
 
   // 终端停靠在底部时不在这条行上画页签 —— 那一份在底部横条自己那条行里。两处
   // 同时画会让用户面对两份同名页签，且分不清点哪个才是"切过去"。
-  //
-  // onAdd 必须传：宿主那条「+」菜单里的「终端」是 **ensureTerminal** —— 有终端就
-  // 切过去、没有才建，语义是"让我看到终端"。停靠在右栏时它是唯一入口，于是工作区
-  // 一旦有终端就再也开不出第二条（底部停靠不受影响，那条横条自带新建）。两个宿主
-  // 的终端组因此各自带一个只加终端的「+」，与「+」菜单里的「终端」是两件事。
+  // 不传 onAdd：本行的「+」是宿主的 AddTabDropdown，新建终端走它菜单里的「终端」
+  // 一项（见 handleAdd），同一件事不开第二个按钮。
   // onDockChange 只在有第二个面可挂时传：独立子窗口没有底部横条（见
   // effectiveTerminalDock），菜单里留一条点完位置不变的项比没有更糟。
   const extraTerminalTabs =
@@ -400,17 +397,28 @@ export function RightSidebarShell({
         groupActive={terminalOwnsContent}
         onActivate={handleTerminalActivate}
         onClose={(tabId) => void closeTerminalAndDispose(terminalWorkspaceKey, tabId)}
-        onAdd={() => {
-          // 新建的要立刻看得见：内容区可能还归着某个 RSB 页签。
-          terminalShow();
-          void createTerminal(terminalWorkspaceKey).catch((err) => {
-            log.error('create terminal failed', { terminalWorkspaceKey, err });
-          });
-        }}
         dock={effectiveTerminalDock}
         onDockChange={hostsBottomDock ? setTerminalDock : undefined}
       />
     ) : null;
+
+  /**
+   * 显示终端，必要时补一条 —— 与「新建一条」相对的那半。
+   *
+   * 缺省状态(空面板里的「打开终端」)要的是"让我看到终端"：已经在跑的那条切过去就
+   * 够了，再建一条等于把用户原来那条顶掉视线。快捷键 / 命令面板同语义，走
+   * actions 的 openTerminalInHost。
+   */
+  const handleOpenTerminal = useCallback(() => {
+    if (!terminalWorkspaceKey) {
+      log.warn('handleOpenTerminal ignored: no terminal workspace', { workdir });
+      return;
+    }
+    terminalShow();
+    void ensureTerminal(terminalWorkspaceKey).catch((err) => {
+      log.error('open terminal failed', { terminalWorkspaceKey, err });
+    });
+  }, [terminalShow, terminalWorkspaceKey, workdir]);
 
   const handleAdd = useCallback(
     (kind: TabKindId) => {
@@ -422,16 +430,21 @@ export function RightSidebarShell({
         log.warn('handleAdd ignored: iOS Simulator plugin is unavailable');
         return;
       }
-      // 终端不是 RSB 页签：它归工作区、页签直接进本条页签行（见 extraTabs）。这里
-      // 只负责「确保有一条并显示出来」，不往 right_sidebar_tabs 写行。
+      // 终端不是 RSB 页签：它归工作区、页签直接进本条页签行（见 extraTabs），所以
+      // 这里不往 right_sidebar_tabs 写行。
+      //
+      // 「+」菜单是**添加**页签的入口，菜单里的「终端」因此是"再开一条"——与文件、
+      // 浏览器那些项同一件事。做成"有就切过去"会让这条菜单在终端侧退化成只能开一
+      // 条：工作区已有终端时点它没有任何变化。纯"打开终端"（看到已有的那条）由
+      // handleOpenTerminal 与快捷键负责。
       if (kind === 'terminal') {
         if (!terminalWorkspaceKey) {
           log.warn('handleAdd ignored: no terminal workspace', { workdir });
           return;
         }
         terminalShow();
-        void ensureTerminal(terminalWorkspaceKey).catch((err) => {
-          log.error('open terminal failed', { terminalWorkspaceKey, err });
+        void createTerminal(terminalWorkspaceKey).catch((err) => {
+          log.error('create terminal failed', { terminalWorkspaceKey, err });
         });
         return;
       }
@@ -796,7 +809,7 @@ export function RightSidebarShell({
               onAddSubagentsTab={() => handleAdd('subagents')}
               onAddBackgroundTasksTab={() => handleAdd('background-tasks')}
               onAddBrowserTab={() => handleAdd('web-browser')}
-              onAddTerminalTab={() => handleAdd('terminal')}
+              onAddTerminalTab={handleOpenTerminal}
             />
           ) : (
             // 所有 tab 都挂载,只切换可见性(规则 7:杜绝切顶层 tab 时 plugin 内部 state /

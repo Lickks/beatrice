@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -170,7 +170,7 @@ describe('RightSidebarShell × 工作区终端', () => {
     expect(strip.contains(group)).toBe(true);
   });
 
-  it('adds a second terminal from the terminal group while docked in the sidebar', async () => {
+  it('creates another terminal from the add menu while one already exists', async () => {
     __setBucketForTesting(AWB_WORKDIR, {
       hydrated: true,
       tabs: [{ id: 'wst_1', state: null, createdAt: 1 }],
@@ -178,13 +178,27 @@ describe('RightSidebarShell × 工作区终端', () => {
     });
     renderShell();
 
-    // 停靠在右栏时，宿主「+」菜单里的「终端」只是 ensureTerminal —— 有终端就切过去，
-    // 开不出第二条。终端组自己的「+」才是新建入口，缺了它用户就卡在只有终端 1。
-    const group = await screen.findByTestId('workspace-terminal-tabs');
-    const addButton = within(group).getByRole('button', {
-      name: 'rightSidebar.terminal.new',
-    });
+    // 「+」菜单是添加页签的入口，菜单里的「终端」必须真的再开一条 —— 做成"有就切
+    // 过去"会让工作区已有终端时点它毫无变化，用户开不出第二条。
+    //
+    // jsdom 没有布局：AddTabDropdown 定位时读到 0×0 的 anchor 会当场自我关闭，所以要
+    // 先把「+」wrapper 的 rect 立起来，菜单才真的展开（与 TabBar.test.tsx 同款做法）。
+    const addButton = await screen.findByRole('button', { name: 'rightSidebar.tabs.addAria' });
+    vi.spyOn(addButton.parentElement as HTMLElement, 'getBoundingClientRect').mockReturnValue({
+      x: 20,
+      y: 20,
+      top: 20,
+      right: 44,
+      bottom: 44,
+      left: 20,
+      width: 24,
+      height: 24,
+      toJSON: () => ({}),
+    } as DOMRect);
     fireEvent.click(addButton);
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'rightSidebar.tabs.kinds.terminal' }),
+    );
 
     await waitFor(() => expect(terminalIpc.upsert).toHaveBeenCalledTimes(1));
     const created = terminalIpc.upsert.mock.calls[0][0] as { id: string; workspaceKey: string };
@@ -192,7 +206,29 @@ describe('RightSidebarShell × 工作区终端', () => {
     // 新建的是**另一条**，不是把已有那条重新激活。
     expect(created.id).not.toBe('wst_1');
     // 建完立刻切过去，用户点完就看得到新终端。
-    expect(terminalIpc.setActive).toHaveBeenCalledWith({ workspaceKey: AWB_WORKDIR, id: created.id });
+    expect(terminalIpc.setActive).toHaveBeenCalledWith({
+      workspaceKey: AWB_WORKDIR,
+      id: created.id,
+    });
+  });
+
+  it('keeps the empty-state terminal entry at "open", not "create"', async () => {
+    // 空面板里的「打开终端」是"让我看到终端"：工作区已经有终端时，它只把那条显示出来，
+    // 不该再建一条把人的视线顶掉。
+    __setBucketForTesting(AWB_WORKDIR, {
+      hydrated: true,
+      tabs: [{ id: 'wst_1', state: null, createdAt: 1 }],
+      activeTabId: 'wst_1',
+    });
+    renderShell();
+
+    // 空状态那一行的可访问名是「标题 + 副标题」拼起来的，所以按前缀匹配。
+    fireEvent.click(
+      await screen.findByRole('button', { name: /rightSidebar\.tabs\.empty\.openTerminal/ }),
+    );
+
+    await waitFor(() => expect(screen.queryByTestId('workspace-terminal-tabs')).toBeTruthy());
+    expect(terminalIpc.upsert).not.toHaveBeenCalled();
   });
 
   it('keeps the RSB content visible until a terminal is actually shown', async () => {
