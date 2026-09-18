@@ -19,10 +19,10 @@
 - [第三方声明与 SBOM 说明](./notices/README.md)：生成命令、覆盖范围、审计门禁和
   分发方式。
 - [全工程开源声明](./notices/THIRD-PARTY-NOTICES.txt)：由
-  `pnpm licenses:generate` 生成。
+  `bun run licenses:generate` 生成。
 - [全工程受限组件审计表](./notices/THIRD-PARTY-RESTRICTED.txt)：由同一命令生成，
   不作为开源包数量统计。
-- [各平台声明与审计表](./notices/)：桌面 Windows、macOS、Linux 的平台精确产物。
+- [Windows x64 声明与审计表](./notices/)：桌面 `win32-x64` 的平台精确产物。
 - [SPDX 2.3 SBOM](./notices/sbom/)：与上述平台产物对应的依赖清单。
 
 ## 固定路径登记
@@ -33,8 +33,7 @@
 | 文件或目录 | 权威来源 | 为什么保留原位 |
 | --- | --- | --- |
 | [`LICENSE`](../../LICENSE)、[`NOTICE`](../../NOTICE) | 本仓库根目录 | GitHub、包管理器、Podspec 和源码分发会按约定路径识别。 |
-| [`apps/desktop/resources/THIRD-PARTY-NOTICES.txt`](../../apps/desktop/resources/THIRD-PARTY-NOTICES.txt)、[`THIRD-PARTY-RESTRICTED.txt`](../../apps/desktop/resources/THIRD-PARTY-RESTRICTED.txt) | [`notices/`](./notices/) | 随桌面安装包分发的生成副本，禁止手工修改；运行 `pnpm licenses:generate` 更新。 |
-| [`apps/android-platform-tools-bin/win32-x64/NOTICE.txt`](../../apps/android-platform-tools-bin/win32-x64/NOTICE.txt) | 上游 Android Platform Tools | 必须与随仓库分发的原生二进制保持相邻。 |
+| [`apps/desktop/resources/THIRD-PARTY-NOTICES.txt`](../../apps/desktop/resources/THIRD-PARTY-NOTICES.txt)、[`THIRD-PARTY-RESTRICTED.txt`](../../apps/desktop/resources/THIRD-PARTY-RESTRICTED.txt) | [`notices/`](./notices/) | 随桌面安装包分发的生成副本，禁止手工修改；运行 `bun run licenses:generate` 更新。 |
 | [`apps/desktop/native/sqlite-vec/LICENSE`](../../apps/desktop/native/sqlite-vec/LICENSE) | 上游 sqlite-vec | vendored 原生组件的上游许可证，随组件源码保留。 |
 | [`apps/desktop/src/renderer/vendor/drawio/LICENSE`](../../apps/desktop/src/renderer/vendor/drawio/LICENSE)、[`tapdb/LICENSE`](../../apps/desktop/src/renderer/vendor/tapdb/LICENSE) | 各自上游项目 | vendored 前端资源的上游许可证，随资源分发。 |
 | [`packages/browser-control-runtime/src/_generated/vendor/fs-safe/LICENSE`](../../packages/browser-control-runtime/src/_generated/vendor/fs-safe/LICENSE) | 上游 fs-safe | 生成或 vendored 代码旁的上游许可证，不能与代码拆开。 |
@@ -47,7 +46,7 @@
 1. 新增人工维护的法务、隐私、条款、SDK 合规或第三方审计文档，默认放在本目录，
    并在本页或下级 README 增加入口。
 2. 第三方依赖的许可声明、受限组件清单和 SBOM 只通过
-   `pnpm licenses:generate` 生成；不要直接编辑 `notices/` 下的产物。
+   `bun run licenses:generate` 生成；不要直接编辑 `notices/` 下的产物。
 3. 新增 vendored 源码、原生二进制或字体时，保留上游随附的 `LICENSE`、`NOTICE`、
    `COPYING` 等文件，并把路径登记到上面的固定路径表。
 4. [`CONTRIBUTING.md`](../../CONTRIBUTING.md) 与 [`SECURITY.md`](../../SECURITY.md) 是

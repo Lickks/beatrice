@@ -360,7 +360,7 @@ mobile）的 key 逐条比对当前 HEAD。**数字会随 rebase 与 review 期�
 |---|---|---|
 | `apps/mobile/src/session/messageActionMenu.ts` | 「在新对话中继续」「复制当前对话链接」「删除本条对话」 | 手机长按消息的操作表整套还是旧术语 |
 | `apps/mobile/app/sessions/[sessionId].tsx` | Fork 确认框三句 | 同一流程里桌面说「任务」、手机说「对话」 |
-| `apps/desktop/src/main/applicationMenuLabels.ts` | 影子 catalog 的 `newMaker`（四语） | macOS File 菜单与 renderer 入口直接冲突 |
+| `apps/desktop/src/main/applicationMenuLabels.ts` | 影子 catalog 的 `newMaker`（四语） | macOS 原生菜单与 renderer 入口直接冲突 |
 | `apps/desktop/src/main/hook-control/interactions.ts` | 「本对话总是允许」 | 同一个权限请求，App 里说「任务」、Slack 卡片里说「对话」 |
 | `apps/desktop/src/main/hook-control/dispatcher.ts` | 两条 IM 通知 | 换任务的说明还在说「原对话」 |
 | `apps/desktop/src/main/im/{telegram,wechat}/*` | `/new` 反馈与命令帮助 | IM 侧术语与桌面端不一致 |
@@ -408,18 +408,19 @@ grep -rnE "(label|text|title|message|placeholder|subtitle|desc|Description):\s*'
 | 影子 catalog | 为什么存在 | 漂移后的后果 |
 |---|---|---|
 | `apps/desktop/src/main/applicationMenuLabels.ts` | macOS 原生菜单在 renderer 起来前就要有文案，四语自带 | File 菜单与 renderer 入口叫法冲突 |
-| `apps/desktop/src/shared/agentIsland.ts` 的 `DEFAULT_AGENT_ISLAND_STRINGS` + `native/agent-island/macos-agent-island-helper.swift` 的 `AgentIslandStrings.fallback` | Agent Island 是独立 helper 进程，冷启动时还没收到 main 的本地化状态 | **冷启动/回退态**露出旧名。落地时这两处一直停在 `New Chat` 和 `New Maker`（后者是更早的品牌名），只有拿到 main 状态后才显示新名 |
+| `apps/desktop/src/shared/agentIsland.ts` 的 `DEFAULT_AGENT_ISLAND_STRINGS` | Agent Island 是独立 helper 进程，冷启动时还没收到 main 的本地化状态 | **冷启动/回退态**露出旧名。落地时这里一直停在 `New Chat` 和 `New Maker`（后者是更早的品牌名），只有拿到 main 状态后才显示新名 |
 
 穷尽这一类的办法是**在 locale 之外搜英文旧标签**（而不是搜代码里的中文）：
 
 ```bash
 grep -rniE "'(New Chat|New Maker|New Conversation|Copy conversation link)'" \
-  apps packages --include='*.ts' --include='*.tsx' --include='*.swift' | grep -v i18n/locales
+  apps packages --include='*.ts' --include='*.tsx' | grep -v i18n/locales
 ```
 
 命中结果里要分清两类：**影子 catalog 的默认值必须改**；而 `'New Maker'` 作为**数据库默认
-标题的哨兵**（`deviceLinkCreateArgs.ts` 写入、`isDefaultDraftSessionTitle` 判定、swift 侧
-`normalized != "new maker"`）**绝对不能改**——`projectDraftSessionTitle` 那一整套机制的存在
+标题的哨兵**（`renderer/features/cc-agent/deviceLinkCreateArgs.ts` 写入、
+`@cindy/maker-shared/sessionTitle` 的 `isDefaultDraftSessionTitle` 判定）**绝对不能改**
+——`projectDraftSessionTitle` 那一整套机制的存在
 意义就是把这个哨兵挡在用户视线之外，改了它等于让哨兵检测全部失效。
 
 #### 6.0.2 英文的 `session` 在本仓是五个概念，中文只有它们必须分开
@@ -468,7 +469,7 @@ renderer 的 `$` 指令展开、`ghost_list`、`ghost_info` 与 `ghost_call` 都
 同样应按实现修正四语，不能把错误事实忠实翻译过去。
 
 判据二：**同一句里前后两半必须在同一个概念上**——比第一条更容易踩。落地时把
-`computerUse.{browser,android,directControl}.toggleHint` 写成「只对之后新建的 **Agent 会话**
+`computerUse.browser.toggleHint` 写成「只对之后新建的 **Agent 会话**
 生效；已在运行的**任务**不受影响」——前半句说运行时、后半句跳到产品条目，用户读完不知道
 是该重启当前任务还是新建一个。对照 en / ja / ko：三语的两个半句都用同一个 session
 （`does not affect a session that is already running` / `実行中のセッション` / `진행 중인 세션`），
@@ -560,7 +561,7 @@ IM 渠道的 `/new` 看着像「新建」，实际走 `im/shared/sessionRepo.ts:
 
 **帮助内容（`help-knowledge/*.md` → `helpKnowledge.generated.ts`）要单独扫一遍。** 它是
 Help Assistant 的语料，改术语时最容易忘，而且它大量**引用界面标签原文**——标签改了、帮助
-没改，用户就被指向一个不存在的菜单项。改完必须 `pnpm --filter desktop gen:help-kb` 重新生成，
+没改，用户就被指向一个不存在的菜单项。改完必须 `bun run --filter desktop gen:help-kb` 重新生成，
 再跑 `gen:help-kb:check` 确认同步。
 
 ```bash
@@ -702,7 +703,7 @@ grep -rnE '会话|对话' apps/desktop/src/main apps/mobile/src packages/*/src \
   已在本 PR 内迁到 i18n——它们是**页面自己的文案**、改法就是照抄隔壁，与共享层这一类不同。
   （`apps/mobile/src/session/messageActionMenu.ts` 原本也在此列，本次已改为走
   `i18n.t('session.messageMenu.*')`——同目录 `sessionMenu.ts` 早就是这个写法，它是唯一的例外）
-- **mobile 的 locale 没有 key 对齐门禁**：`pnpm check:i18n` 只校验
+- **mobile 的 locale 没有 key 对齐门禁**：`bun run check:i18n` 只校验
   `apps/desktop/src/renderer/i18n/locales/<locale>/common.json`（见脚本头部注释），
   `apps/mobile/src/i18n/locales/**` 的 15 个 json 不在其中。本次新增 mobile key 时是手工核对
   四语一致的（各 235 个 key）。把门禁扩到 mobile 是独立改动，可能会暴露一批既有不齐

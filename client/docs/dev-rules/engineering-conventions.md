@@ -2,7 +2,7 @@
 
 > **状态**：权威开发规则（authoritative）
 > **读取时机**：新增或修改 Desktop 日志、IPC 错误处理、main 侧业务逻辑与测试、
-> 跨平台（macOS／Windows）相关行为、任何 UI 文案的 i18n 落地，或新增／修改动画与
+> Windows 平台相关行为、任何 UI 文案的 i18n 落地，或新增／修改动画与
 > 界面加载时序等渲染性能相关行为之前
 
 本文收拢一组适用于整个客户端的通用工程约束。IPC 的安全与授权边界另见
@@ -56,7 +56,7 @@ UI 文案的语气与措辞另见 [`DESIGN.md`](../design-rules/DESIGN.md) 的 V
 
 ## 3. main 侧业务逻辑默认带测试
 
-- main 是跨平台、跨进程边界的高风险层，新增或修改业务逻辑时默认同步补单测或回归测试；
+- main 是跨进程边界的高风险层，新增或修改业务逻辑时默认同步补单测或回归测试；
   确实无法自动化时，在 PR 自测里写明原因和手工验证路径。
 - IPC handler 的业务体（参数校验、`throwIpcError` 错误路径、maker-host／localDb／auth 等
   依赖交互）应抽成可注入依赖的纯 handler 或小函数，`ipcMain.handle` 只做 adapter，这样
@@ -89,9 +89,9 @@ UI 文案的语气与措辞另见 [`DESIGN.md`](../design-rules/DESIGN.md) 的 V
 `scripts/__tests__/test-workspaces.test.mjs` 是 tier 边界的可执行契约；调整测试命名、include
 或 exclude 时必须同步更新并运行 `bun run test:runner`。
 
-### 3.2 路径断言的跨平台宪法
+### 3.2 路径断言的宿主与协议之分
 
-测试必须先区分路径代表的语义，不能把当前开发机的路径表示误当成跨平台事实：
+测试必须先区分路径代表的语义，不能把当前开发机的路径表示误当成产品事实：
 
 - **宿主文件系统路径**：传给或来自 Node `fs`、Electron、子进程 `cwd` 等本机 API 的路径，
   期望值必须用 `path.join`／`path.resolve`／`path.relative` 构造；按被测语义使用
@@ -102,37 +102,32 @@ UI 文案的语气与措辞另见 [`DESIGN.md`](../design-rules/DESIGN.md) 的 V
 - **逻辑路径**：URL／URI、远程 POSIX 路径、归档条目、wire protocol，以及契约明确规定用
   `/` 的 repo-relative 路径，不跟随宿主分隔符。这类测试可以固定写 `/`，但测试名称、类型或
   邻近注释必须明确它是稳定协议格式，不能仅凭字符串“看起来像路径”就归入例外。
-- **模拟目标平台**：验证 Windows／POSIX 路径算法时使用 `path.win32`／`path.posix`，或把目标
-  platform／path API 注入被测函数；禁止只 mock `process.platform` 后继续调用由宿主系统决定的
-  默认 `path` 实现。Windows 大小写折叠也只在被测契约明确需要时进行，不能作为所有路径断言的
-  通用归一化。
+- **模拟目标平台**：验证 POSIX 侧路径算法或远端 Linux 工作区语义时使用 `path.posix`（桌面
+  本机语义用 `path.win32` / 宿主默认实现），或把目标 platform／path API 注入被测函数；禁止
+  只 mock `process.platform` 后继续调用由宿主系统决定的默认 `path` 实现。
 - **平台能力差异**：symlink、junction、文件权限等能力先做 capability probe。宿主确实不支持
-  时可以跳过真实文件系统用例，但核心语义必须在支持该能力的受控 CI 平台继续实跑，或通过
-  依赖注入／纯函数用例保留等价覆盖；禁止按 `process.platform` 大面积跳过后让整个 CI 矩阵
-  失去相应回归保护。
+  时可以跳过真实文件系统用例，但核心语义必须通过依赖注入／纯函数用例保留等价覆盖；禁止按
+  `process.platform` 大面积跳过后让门禁失去相应回归保护。
 
-PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `bun run test:unit`；两个分片的并集必须等价于
-未分片的全量测试，且由稳定的汇总检查统一阻断。`scripts/__tests__/dev-docs-contract.test.mjs` 锁住
-该 CI 契约。不能用静态扫描“测试字符串是否含斜杠”代替 Windows 实跑，因为它无法可靠区分宿主
+PR 门禁必须在 Windows 上完整覆盖 `bun run test:unit`。`scripts/__tests__/dev-docs-contract.test.mjs`
+锁住该 CI 契约。不能用静态扫描“测试字符串是否含斜杠”代替 Windows 实跑，因为它无法可靠区分宿主
 路径与逻辑路径。
 
-## 4. 跨平台双端兼容（macOS / Windows）
+## 4. Windows x64 平台行为
 
-任何功能都必须同时考虑 macOS / Windows，并在两端做到最优性能。
+桌面客户端只发布 `win32-x64`，本节的平台差异一律指 Windows 上与 POSIX 直觉不同的地方。
 
 - **路径与目录**：一律走 `path.join` / `path.resolve` / `path.sep`，禁止硬编码 `/` 或 `\`；
   用户目录走 `app.getPath('userData' | 'home' | 'temp')`，不拼 `~` 或 `%APPDATA%`。
-- **子进程 / 原生二进制**：按 `process.platform` + `process.arch` 分发与加载；spawn 注意
-  Windows 的 `.cmd` / `.exe` 后缀与 `shell: true` 差异；不要假设 POSIX 信号在 Windows 子
-  进程生效，需要兜底显式 kill；env 变量名在 Windows 大小写不敏感、在 mac 敏感。
-- **文件系统差异**：Windows 大小写不敏感、路径长度上限、文件锁与删除语义不同；涉及
-  rename / unlink / 文件监听 / SQLite 文件迁移的逻辑必须两端验证。
-- **性能基线以较弱一端为准**，不能“Mac 上流畅就过”。I/O 密集与渲染密集的关键路径要给
-  出 Windows 上的可接受指标，优先选跨平台原生最优方案而非纯 JS polyfill。
-- **快捷键 / 菜单 / 系统集成**（托盘、通知、窗口控制、全屏、`cmd` vs `ctrl`）按平台规范
-  分别实现，不要把 Mac 交互照搬到 Windows。
-- 改动可能影响平台行为时，在回复／PR 中说明“已分别考虑 macOS / Windows 的 X / Y”，
-  未实测的平台标注待验证。
+- **子进程 / 原生二进制**：spawn 注意 Windows 的 `.cmd` / `.exe` 后缀与 `shell: true` 差异；
+  不要假设 POSIX 信号在 Windows 子进程生效，需要兜底显式 kill；env 变量名在 Windows
+  大小写不敏感。
+- **文件系统差异**：Windows 大小写不敏感、路径长度上限、文件锁与删除语义与 POSIX 不同；
+  涉及 rename / unlink / 文件监听 / SQLite 文件迁移的逻辑必须按这套语义验证。
+- **性能基线**：I/O 密集与渲染密集的关键路径要给出 Windows 上的可接受指标，优先选原生
+  最优方案而非纯 JS polyfill。
+- **快捷键 / 菜单 / 系统集成**（托盘、通知、窗口控制、全屏、`ctrl`）按 Windows 规范实现。
+- 改动可能影响平台行为时，在回复／PR 中说明在 Windows 上的实测结论；未实测的部分要标注。
 
 ## 5. UI 文案与 i18n
 
@@ -175,7 +170,8 @@ PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `bun run test:un
 - **影子 catalog**：有几批不走 i18next 的手写五语 catalog，根脚本只扫 locale JSON、扫不到
   这些 `.ts`。它们由 vitest 直接 import 运行时对象覆盖，复用
   `scripts/shared/glossary-rules.mjs` 的同一套判定，随 `test:unit` 阻断：
-  - desktop：`src/main/applicationMenuLabels.ts`（macOS 原生菜单栏）→
+  - desktop：`src/main/applicationMenuLabels.ts`（macOS 原生菜单栏；Windows 上
+    `Menu.setApplicationMenu(null)`，该 catalog 到不了界面）→
     `apps/desktop/src/main/__tests__/applicationMenuLabels.test.ts`
   - desktop：`src/main/endpointManifestDialogCopy.ts`（启动期端点清单获取失败的系统弹框，
     弹在 createWindow 之前、renderer 与 i18next 都还不存在）→
@@ -266,8 +262,7 @@ PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `bun run test:un
    依赖、便于免 Electron 测试？
 4. 新增测试是否避免外网、固定端口、共享临时路径和重复真实子进程？资源测试是否进入正确
    tier，并保留了低成本默认 smoke？
-5. 路径、子进程、FS、性能、快捷键是否在 macOS / Windows 两端都成立？未实测平台是否
-   标注？
+5. 路径、子进程、FS、性能、快捷键是否在 Windows x64 上成立？未实测的标注了吗？
 6. UI 文案是否全部走 `t()`、5 种语言齐全且翻译准确、无孤儿 key？术语是否照 `i18n/GLOSSARY.md`
    写、没有自造译法？是否跑过 `bun run check:i18n` 与 `bun run check:i18n-glossary`？
 7. 新增类／核心逻辑是否有职责注释？

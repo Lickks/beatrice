@@ -287,7 +287,7 @@ server/shared/awb_common/admin/client_logs.py     ← 校验形状/体量后落 
 10. 改了 wire 形状时，`client_logs.py` 的 meta / 记录白名单是否同步？（客户端多送的字段服务端会静默丢弃）
     ——不补的话打包会失败，这是有意的。
 
-验证：`bun run --filter desktop run typecheck` +
-`npx vitest run src/main/log-upload src/main/__tests__/loggerRecordFormat.test.ts`，
+验证：`bun run --filter desktop typecheck` +
+`bun run --cwd apps/desktop vitest run src/main/log-upload src/main/__tests__/loggerRecordFormat.test.ts`，
 改 UI 文案再跑 `bun run check:i18n` 与 `bun run check:i18n-glossary`。隐私性用例是**行为锁**，
 不允许为了让改动通过而放宽断言。

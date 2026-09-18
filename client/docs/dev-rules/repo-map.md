@@ -15,7 +15,7 @@
 | `packages/` | 客户端共享能力包（与 render／main 解耦，详见下表） |
 | `config/` | 运行期端点清单（`endpoint.json` / `endpoint.dev.json` / `endpoint.global.json`：auth、device-link 等线上 base URL） |
 | `scripts/` | 仓库级工程脚本：dev 启动包装、agent 二进制拉取（`ensure-agent-binaries.mjs`）、i18n／endpoint／文档等校验 guard、worktree 管理 |
-| `tools/` | claude／codex／ripgrep／pi 四个 Desktop runtime 的版本 pin（`latest.json`）与更新器（`update.mjs`） |
+| `tools/` | claude／codex／ripgrep 三个 Desktop runtime 的版本 pin（`latest.json`）与更新器（`update.mjs`） |
 | `docs/` | 规则文档：`dev-rules/`（工程）、`product-rules/`（产品）、`design-rules/`（设计入口）、`legal/` 等 |
 
 ## apps/
@@ -23,8 +23,7 @@
 | 路径 | 说明 |
 |---|---|
 | `apps/desktop` | Cindy 桌面客户端（Electron + Vite），源码分 `main/`（主进程：业务逻辑、maker-host／maker-ipc、localDb、device-link、mcp-integrations、cindy-brain 等）、`renderer/`（纯渲染 UI：features、panels、themes、i18n 等）、`preload/`（最小桥接层）、`shared/`（主／渲染共享类型与常量）；SQLite migration 在 `apps/desktop/drizzle/` |
-| `apps/claude-code-bin`、`apps/codex-bin`、`apps/ripgrep-bin` | 随桌面端分发的预编译 CLI 二进制（按平台分目录）。不是构建包、不进 git 历史；版本由 `tools/<kind>/latest.json` pin，`bun run install` postinstall 按需下载 |
-| `apps/android-platform-tools-bin` | Android platform-tools（adb 等）二进制，当前仅 win32-x64，用于连接安卓设备 |
+| `apps/claude-code-bin`、`apps/codex-bin`、`apps/ripgrep-bin` | 随桌面端分发的预编译 CLI 二进制（`win32-x64` 一个平台目录）。不是构建包、不进 git 历史；版本由 `tools/<kind>/latest.json` pin，`bun run install:deps` postinstall 按需下载 |
 
 ## packages/
 

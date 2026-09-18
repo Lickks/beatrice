@@ -154,10 +154,10 @@ scripts/upstream_gate.py diff Beatrice..HEAD    # 命中 REJECT 退出码 1
 
 ```bash
 # 单包 typecheck（禁止全量，见 AGENTS.md）。分别在接入分支和 Beatrice 上跑，比对报错文件与条数
-cd client/packages/<包> && ../../node_modules/.bin/tsc --noEmit
+bun run --cwd client/packages/<包> tsc --noEmit
 
 # 单测：跑改动目录下的全部测试，两边比对失败用例名（去掉耗时后 diff）
-../../node_modules/.bin/vitest run --reporter=basic <文件列表>
+bun run --cwd client/packages/<包> vitest run --reporter=basic <文件列表>
 ```
 
 比对基线**不要用 `git worktree`**：worktree 里的 `node_modules` 只能软链回主检出，vitest 会因路径解析不一致把整个文件报成 collect 失败，看起来像「基线没这个问题」。正确做法是在主检出上 `git checkout Beatrice` 单跑，跑完切回来。
@@ -181,14 +181,14 @@ git push origin Beatrice
 2. **`client/` 无共同祖先**：永远不要用普通 cherry-pick 或整仓 merge；只用 `-X subtree=client` 的 cherry-pick。
 3. **上游提交未必自包含**：避开 `WIP:` 等半成品；有疑问先看 `git show`。
 4. **GitHub 链路不稳**：拉取失败就重试（`git fetch upstream main --filter=blob:none` 可重复执行）；不要改成本地硬编码。
-5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `bun install --frozen-lockfile`（需先杀掉 electron 进程再装，否则 EPERM）。
+5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `bun run install:deps`（需先杀掉 electron 进程再装，否则 EPERM）。
 6. **桌面重启**：合完必须按 AGENTS.md 清 Vite 缓存并完整重启，只热更新不够。
 7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <(git show HEAD:client/<路径>) <(git show <sha>^:<上游路径>) <(git show <sha>:<上游路径>)`，merge commit 用 `<sha>^1` 当 base。
-8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Codex/Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Codex/Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。
+8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Codex/Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Codex/Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。**我们只发 `win32-x64`，上游的 `darwin` / `linux` 分支在客户端全部是死代码。**
 9. **drizzle 迁移编号**：本仓 journal 止于 `0091`，上游带 `0090`/`0093`/`0095`/`0096`。直接接会让 `schema_version` 跳号，把我们自己的迁移永久跳过。**任何带 migration 的提交都要重编号。**
 10. **上游测试会带进我们没有的能力**：解冲突时若「我们侧为空、上游侧有内容」就整块取 theirs，很容易把上游独有特性的用例一起带进来（实测带进 8 个依赖 `requestGracefulStop` 的用例、6 个依赖计数器型 `pendingTaskWake` 的用例）。合完先看这个提交**自己**改了哪些用例：`git show <sha> -- <测试文件> | grep '^+.*it('`。
 11. **`client/apps/mobile`**：本仓没有移动端。上游提交里的移动端文件一律丢弃，别让 cherry-pick 凭空造出这个目录。
-12. **git-lfs**：`client/.gitattributes` 用 LFS 跟踪 `native/sqlite-vec/**/*.{dll,so,dylib}` 和 `*.pen`。远端工作区的 git-lfs 装在 `~/.local/bin/git-lfs`；没装时 push 会被 pre-push hook 拦下。
+12. **git-lfs**：`client/.gitattributes` 用 LFS 跟踪 `native/sqlite-vec/**/*.dll` 和 `*.pen`。远端工作区的 git-lfs 装在 `~/.local/bin/git-lfs`；没装时 push 会被 pre-push hook 拦下。
 
 ## 当前待接清单
 

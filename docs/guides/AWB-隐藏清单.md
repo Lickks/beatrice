@@ -16,16 +16,15 @@
 | 通用 | Agent 资源占用（本机并发/优先级/限核） | `SettingsView` 不渲染 `AgentResourceSection` |
 | 通用 | Git 安全保存点 | `SettingsView` 不渲染 `GitSafetySection` |
 | 通用 | 实验性功能（含 LSP Beta） | `SettingsView` 不渲染 `ExperimentalSection` |
-| 通用 · 应用行为 | 「保持电脑唤醒」（本机 `powerSaveBlocker`） | keepAwake 的读写通道住在 device-link，产品模式编译 flavor 不装载其 runtime 与 IPC（preload 的 `disabledDeviceLink` 会抛错）——留着的开关拨下去必定弹回。`WindowBehaviorSection` 产品模式不渲染该行；Linux 上该节三项全无时连 section 容器一起摘（`showsWindowBehaviorSection`） |
+| 通用 · 应用行为 | 「保持电脑唤醒」（本机 `powerSaveBlocker`） | keepAwake 的读写通道住在 device-link，产品模式编译 flavor 不装载其 runtime 与 IPC（preload 的 `disabledDeviceLink` 会抛错）——留着的开关拨下去必定弹回。`WindowBehaviorSection` 产品模式不渲染该行 |
 | 通用 | 语言下拉的日文 / 韩文 | `LanguageSection` 吃 `awbHiddenLocales()`（`ja` / `ko`）；已选这两项时回退「跟随系统」 |
 | 个性化 | 智能通讯录整节 | `SettingsView` 不渲染 `ContactsSection` |
 | 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
-| 自动操作 | Android 自动化整节（开关 / 设备 / ADB 路径） | `ComputerUseSection` 产品模式不渲染 Android 卡片，mount 也不做 adb 探测 |
 | 关于 | 使用统计（TapDB 埋点开关） | `AboutSection` 产品模式不渲染 `AnalyticsToggleRow`。埋点打的是上游 Cindy 的 TapDB 项目，我们看不到数据；且采集要求「已同意《隐私政策》」，而 AWB 用户走 local 会话、同意窗口在登录时就被封死 —— 这个开关拨到底也发不出一个字节 |
 | 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |
 | 远程控制 | 「我的设备」（device-link） | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
 | 远程控制 · SSH | 读本机 `~/.ssh` 的 RemoteSection | `isAwbProductModeEnabled()` 时 `RemoteControlSection` 渲染 `AwbRemoteHostsSection`（读写 Server 当前 operator 的 `$HOME/.ssh`），不读本机桌面 `~/.ssh` |
-| 连接 · 内置工具 | iOS Simulator / 飞书机器人 / Personal WeChat / Slack / 协同模式 / SSH Remote(`cindy_ssh`) | `builtin-plugins.ts` 的 `AWB_HIDDEN_PLUGIN_IDS`：产品模式下这六个既不进 registry（工具列表里没有），也不进 `BUILTIN_LIZI_MCP_IDS`（MCP provider 根本不构造）。SSH Remote 这个开关本来就不控制 AWB 会话——两个引擎的 AWB 接线都无条件注入 `beatrice_ssh`，不读这个开关，藏掉的是一个原本就没用的假开关 |
+| 连接 · 内置工具 | 飞书机器人 / Personal WeChat / Slack / 协同模式 / SSH Remote(`cindy_ssh`) | `builtin-plugins.ts` 的 `AWB_HIDDEN_PLUGIN_IDS`：产品模式下这五个既不进 registry（工具列表里没有），也不进 `BUILTIN_LIZI_MCP_IDS`（MCP provider 根本不构造）。SSH Remote 这个开关本来就不控制 AWB 会话——两个引擎的 AWB 接线都无条件注入 `beatrice_ssh`，不读这个开关，藏掉的是一个原本就没用的假开关 |
 
 ## 其它入口
 

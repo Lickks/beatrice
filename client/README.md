@@ -28,10 +28,10 @@ being added, and a native harness is in the works. Models and harnesses mix
 freely and can switch mid-task while your workspace, memory, skills and tools
 stay continuous; one task can even be planned, executed in parallel, and
 reviewed by agents on different harness × model combos. She can drive your
-browser, computer and phone, and take work from IM and schedules.
+browser and computer, and take work from IM and schedules.
 
 This repository is the open-source **desktop client** for Cindy, organized as a
-bun run monorepo.
+bun monorepo. The desktop client is built and shipped for Windows x64 only.
 
 The client is free to use, and its source code is open under Apache-2.0. Bring
 models your way: sign in to the official Cindy service (usage deducted
@@ -61,7 +61,7 @@ Ready out of the box, never boxed in — start with
 | --- | --- |
 | `apps/desktop` | Electron desktop client |
 | `packages/*` | Shared client capabilities (auth, device-link, agent orchestration, model providers, …) |
-| `apps/*-bin` | Tool binaries shipped with the desktop app; none are committed — claude-code, codex, and ripgrep are downloaded per platform by `bun run install`, and the Android platform-tools binaries are fetched (pinned version, sha256-verified) before Windows packaging |
+| `apps/*-bin` | Tool binaries shipped with the desktop app; none are committed — claude-code, codex, and ripgrep are downloaded into `apps/<kind>-bin/win32-x64` by `bun run install:deps` |
 
 **Not in this repo:** the backend service lives in a separate
 repository and is not part of this monorepo.
@@ -73,6 +73,7 @@ repository and is not part of this monorepo.
 
 ## Prerequisites
 
+- **Windows x64** (the only supported build and target platform)
 - **Node.js** 22.x
 - **bun** 1.3.14
 - **Git LFS**
@@ -89,7 +90,7 @@ Minimal entry point:
 git clone https://github.com/makecindy/cindy.git
 cd cindy
 git lfs pull
-bun install
+bun run install:deps
 ```
 
 ## Development entry points

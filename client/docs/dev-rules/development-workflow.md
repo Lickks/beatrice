@@ -15,7 +15,7 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
 
 - **先等 checkout 完成再确认依赖**：worktree 创建返回时后台完整 checkout 可能仍在进行；
   跑任何 `bun` 命令前先确认 `package.json` 存在且 `git status` 干净。worktree 与 baseRepo
-  共享 `.git` 但**不共享 `node_modules`**，缺失就先 `bun run install`（首次可能数分钟，注意
+  共享 `.git` 但**不共享 `node_modules`**，缺失就先 `bun run install:deps`（首次可能数分钟，注意
   命令超时）。
 - **你的编辑对运行中的 app 无效**：Vite HMR 只 watch 启动 dev 实例的那个 checkout，
   worktree 下的改动既不热更也不随重启生效。「改了没反应」不是 bug。开发过程中的增量验证在本
@@ -38,7 +38,7 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
   具备 bypass 权限的维护者明确选择，并执行本节的额外门禁。
 - PR 的 Title／Description 以 [`../../.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md)
   为准（这次改了什么／怎么验证的／风险）；涉及 SQLite migration、system prompt、协议、
-  原生层或跨平台差异时必须在「风险」里说明；涉及 UI 时必须在「UI 变化」注明引用的
+  原生层或 Windows 平台行为差异时必须在「风险」里说明；涉及 UI 时必须在「UI 变化」注明引用的
   设计规范章节与约束（正本为 `docs/design-rules/DESIGN.md`）。CI 的
   `pr-design-basis` 会在 PR 变更命中 UI 路径时轻校验该字段（非空、引用了
   design-rules 文档，或「不涉及：<理由>」豁免；判定逻辑见
@@ -104,7 +104,7 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
 
 对照 `docs/` 下各规则与 `.github/PULL_REQUEST_TEMPLATE.md`（以现行内容为准，不凭记忆）：
 
-- **P0**（不改不能合）：红线／崩溃／数据丢失／跨平台失效／安全。
+- **P0**（不改不能合）：红线／崩溃／数据丢失／Windows 平台失效／安全。
 - **P1**（本次必须修但不阻断流程）：明显 bug／规范违反／影响面没处理干净。
 - **P2**（可选优化 / 风格偏好）：不报。
 

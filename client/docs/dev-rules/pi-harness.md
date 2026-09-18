@@ -102,10 +102,8 @@ Cindy 显式设置:models.json、`--append-system-prompt`、`--session-dir`、�
 
 ## 6. 上线门禁
 
-- [x] **平台分发**:pin 已升级到 Pi `v0.83.0`，darwin arm64/x64、linux arm64/x64、
-      win32 arm64/x64 六份官方资产都进入 digest pin；下载器兼容 Unix `pi/` 嵌套包与
-      Windows 根目录平铺 zip。当前 Mac 已完成六资产 SHA-256 下载验收；非本机 OS 的
-      最终启动 smoke 仍由对应发布 runner 执行。2026-08 起 pi 与 cc/codex 一样只走
+- [x] **平台分发**:pin 已升级到 Pi `v0.83.0`，win32-x64 官方资产进入 digest pin；
+      下载器兼容 Windows 根目录平铺 zip。2026-08 起 pi 与 cc/codex 一样只走
       CDN 运行时分发链(`agent-binaries` + splash prepare):CDN manifest 的可选 `pi`
       字段指向整包 tar.gz(归档根即完整目录分发,SHA256 为 tar.gz 的),启动时按
       manifest 版本下载到 `userData/pi/<version>/` 并清旧版。正式安装包不内置 Pi；
@@ -120,7 +118,7 @@ Cindy 显式设置:models.json、`--append-system-prompt`、`--session-dir`、�
       发布入口**不在本仓**:
       二进制发布统一走 cindy 同级目录的独立工程 `cindy-binary-release`
       (`bun run release:pi -- --region cn|global`,默认 canary 通道;配置与安全机制见
-      该工程 README)。本仓只保留版本 pin 与暂存(`bun run update:pi` / `install:pi`)。
+      该工程 README)。
 - [x] **协议/模型兼容自动矩阵**:Anthropic Messages、OpenAI Responses、OpenAI Chat 三种
       Pi 原生 BYOM 映射均有契约测试；真实 Pi + fake gateway 覆盖 thinking/tool streaming、
       MCP bridge、redacted/usage 翻译，ChatGPT 订阅已做真实请求与 cacheRead 验收。发布账号的

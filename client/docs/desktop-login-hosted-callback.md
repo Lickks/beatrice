@@ -181,7 +181,7 @@ state 伪造一个 `error` 打进去，让正在轮询的客户端提前收到�
 页面模板由客户端仓导出，**不要在服务端手写一份**：
 
 ```bash
-pnpm --filter desktop run export:login-callback-template
+bun run --filter desktop export:login-callback-template
 # → apps/desktop/dist/login-callback-template/{zh,en,ja,ko}/{success,error}.html + manifest.json
 ```
 

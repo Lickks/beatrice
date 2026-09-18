@@ -99,7 +99,7 @@ Cindy 现有 `packages/anthropic-responses-bridge` 与本计划的新桥是共�
 - 自定义 provider 可显式选择 Codex 上游协议；
 - “测试连接”按协议探测，Chat bridge 至少做真实 SSE + tool-call 轻量探针；
 - 四语言文案和原生/桥接/不支持状态展示；
-- macOS、Windows、本地桌面、设备互联手机版控制端的适配和测试；
+- Windows 桌面、本地桌面、设备互联手机版控制端的适配和测试；
 - 事件正确性、性能、缓存影响和回滚观测。
 
 ### 3.2 不包含
@@ -423,16 +423,16 @@ handler：URL/header/body、凭证不进日志、上游错误 status/code、错�
 
 ```bash
 node --version
-pnpm --version
-pnpm --filter @lizi/model-providers test
-pnpm --filter @lizi/anthropic-compat-proxy test
-pnpm --filter @lizi/responses-chat-bridge test
-pnpm --filter desktop typecheck
-pnpm --filter desktop test -- <provider/host 定向测试>
-pnpm test:unit
+bun --version
+bun run --filter @cindy/model-providers test
+bun run --filter @cindy/anthropic-compat-proxy test
+bun run --filter @cindy/responses-chat-bridge test
+bun run --filter desktop typecheck
+bun run --filter desktop test -- <provider/host 定向测试>
+bun run test:unit
 ```
 
-提 PR 前必须在仓库根完整运行并通过 `pnpm test:unit`。活体测试凭证只从 safeStorage/环境读取，禁止写入仓库、fixture、dump 或日志。
+提 PR 前必须在仓库根完整运行并通过 `bun run test:unit`。活体测试凭证只从 safeStorage/环境读取，禁止写入仓库、fixture、dump 或日志。
 
 ## 9. 灰度、观测和回滚
 
@@ -456,13 +456,13 @@ pnpm test:unit
 - 代码回滚：Codex routing 不再为 `openai-chat` 返回 local handler，native Responses 保持原样；
 - handler 装配失败 fail-closed，不能把 Chat 请求误投 Responses endpoint 或默认网关。
 
-## 10. macOS、Windows、远程连接和手机版
+## 10. Windows 桌面、远程连接和手机版
 
-### 10.1 macOS / Windows
+### 10.1 Windows
 
 - bridge 是 main 进程内 TypeScript/fetch/SSE，不增加本地二进制、Unix socket 或平台专用路径；
 - 继续复用 `127.0.0.1` 随机端口与 proxy dispose 生命周期；
-- Windows 重点验证长 SSE、取消、Electron shutdown in-flight 清理；macOS 验证休眠/唤醒后的失败表现；
+- 重点验证长 SSE、取消、Electron shutdown in-flight 清理；
 - 性能基线按 Windows 较弱设备设定，禁止同步 I/O 和 per-token 大对象分配。
 
 ### 10.2 SSH 远程工作区
@@ -519,6 +519,6 @@ Phase 1 只有同时满足以下条件才算完成：
 - 自定义 provider 创建/编辑/重启后不丢协议；
 - UI 明确标识 bridge 降级，四语言齐全；
 - 密钥不进入 catalog、DB 明文、日志或仓库；
-- macOS/Windows 分别验证，未实测平台明确标注；
+- Windows 实测结论写清，未实测的部分明确标注；
 - SSH 缺口有禁用行为和跟踪 issue，手机版控制端已适配；
-- `pnpm test:unit` 全量通过，PR 风险段附协议正确性和性能实测数据。
+- `bun run test:unit` 全量通过，PR 风险段附协议正确性和性能实测数据。

@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+// 客户端是 Windows x64 单平台产品，本仓的 JS/TS 包管理只有 bun。
+// 这份契约测试把这两条钉成机器门禁：锁文件唯一、安装目标唯一、打包入口不经过
+// npm runner、活跃命令里不出现真实的本仓包管理调用。
+//
+// 例外是**有理由的语义保留**（见 ALLOWED_PACKAGE_MANAGER_TEXT）：npm 作为生态/
+// registry 名词、给用户的外部项目装依赖、第三方 CLI 引导、安全规则文本、命令解析
+// 与测试夹具。这些不是本仓的包管理链，写死成白名单后新增一处就会红，逼着判断。
+
+const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
+
+function gitLsFiles() {
+	// cwd 是 client/，git 输出的路径相对当前目录；但 `docs/plans/*` 这类跨目录
+	// 断言需要仓库根口径，统一归一化成不带 client/ 前缀的相对路径。
+	return execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" })
+		.split(/\r?\n/)
+		.filter(Boolean)
+		.map((file) => file.replace(/^client\//, ""));
+}
+
+function read(relativePath) {
+	return fs.readFileSync(path.join(ROOT, relativePath), "utf8");
+}
+
+function readJson(relativePath) {
+	return JSON.parse(read(relativePath));
+}
+
+test("bun is the only JS package manager lockfile in the tree", () => {
+	const tracked = gitLsFiles();
+	const foreign = tracked.filter((file) =>
+		/(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|pnpm-workspace\.yaml|\.npmrc)$/.test(file),
+	);
+	assert.deepEqual(foreign, [], "旧包管理器的 lock/config 不得回到仓库里");
+
+	const bunLocks = tracked.filter((file) => file.endsWith("bun.lock")).sort();
+	assert.deepEqual(
+		bunLocks,
+		["apps/desktop/cindy-updater/bun.lock", "bun.lock"],
+		"只有这三个 bun lock，新增/删除要同时改这份清单",
+	);
+});
+
+test("the client workspace manifest declares bun and no retired platform package", () => {
+	const rootPackage = readJson("package.json");
+	assert.match(rootPackage.packageManager, /^bun@\d+\.\d+\.\d+$/);
+	assert.equal(rootPackage.scripts["install:deps"], "node scripts/bun-install.mjs");
+	assert.deepEqual(rootPackage.workspaces, ["apps/desktop", "packages/*"]);
+	assert.ok(
+		!JSON.stringify(rootPackage.workspaces).includes("ios-simulator"),
+		"退役平台不得留在 workspace 声明里",
+	);
+	// bun 不认识「版本限定 / 嵌套」的 override 键（形如 `pkg@^1.0.0` 或
+	// `pkg@^1 > pkg2`），写了不报错也不生效——是静默无效的假约束。安全底线改由
+	// 下一条测试按 lockfile 实际解析版本守。
+	const qualifiedOverrides = Object.keys(rootPackage.overrides).filter((key) => {
+		const at = key.indexOf("@", 1);
+		return at !== -1 || /[<>]/.test(key);
+	});
+	assert.deepEqual(qualifiedOverrides, [], "bun 不支持版本限定 / 嵌套的 override 键");
+
+	const desktopPackage = readJson("apps/desktop/package.json");
+	assert.ok(
+		!Object.keys(desktopPackage.dependencies).includes("@cindy/ios-simulator-runtime"),
+		"iOS Simulator runtime 不得留在 workspace 依赖里",
+	);
+	for (const retired of ["@electron-forge/maker-deb", "@electron-forge/maker-zip"]) {
+		assert.ok(
+			!Object.keys(desktopPackage.devDependencies).includes(retired),
+			`${retired} 只服务已退役平台`,
+		);
+	}
+	for (const [name, command] of Object.entries(desktopPackage.scripts)) {
+		assert.doesNotMatch(
+			command,
+			/\b(pnpm|npm|npx|corepack)\b/,
+			`apps/desktop 的 ${name} 不得经过 npm runner`,
+		);
+	}
+});
+
+test("install:deps targets exactly win32/x64 and keeps the lockfile frozen", () => {
+	const installTarget = read("scripts/shared/windows-install-target.mjs");
+	assert.match(
+		installTarget,
+		/WINDOWS_INSTALL_TARGET\s*=\s*\{\s*os:\s*"win32",\s*cpu:\s*"x64",?\s*\}/,
+	);
+	assert.match(installTarget, /"--os=win32"/);
+	assert.match(installTarget, /"--cpu=x64"/);
+	assert.doesNotMatch(
+		installTarget,
+		/darwin|linux|arm64/,
+		"安装目标不得再出现跨平台矩阵",
+	);
+
+	const wrapper = read("scripts/bun-install.mjs");
+	assert.match(wrapper, /--frozen-lockfile/);
+	assert.match(wrapper, /windowsInstallTargetArgs/);
+});
+
+test("no repo-owned script shells out to an npm runner for this workspace", () => {
+	// 只看会真正执行本仓构建/安装/测试/打包的入口：package.json scripts、
+	// CI workflow、desktop 打包脚本与 client 脚本。
+	const suspects = [
+		"package.json",
+		"apps/desktop/package.json",
+		".github/workflows/ci.yml",
+		"apps/desktop/scripts/package-desktop.mjs",
+		"apps/desktop/scripts/ci/package-lib.mjs",
+		"apps/desktop/scripts/ci/lib.mjs",
+		"apps/desktop/forge.config.ts",
+		"scripts/bun-install.mjs",
+		"scripts/ensure-deps.mjs",
+	];
+	for (const file of suspects) {
+		const text = read(file);
+		// 只认真正的调用形态：`npx <bin>`、`npm|pnpm <子命令>`、`corepack <子命令>`。
+		// 把 npm 当生态/registry 名词的散文（"npm runner"、"npm 生态"）不在此列。
+		const COMMANDS =
+			/(?:\bnpx\s+[a-z@./-]|\b(?:npm|pnpm)\s+(?:install|i|run|exec|ci|add|remove|rm|update|up|test|publish|pack|patch|patch-commit|licenses|why|ls|init|create|link|dedupe|prune|audit|outdated|rebuild|approve-builds)\b|\bcorepack\s+(?:enable|prepare|use|install)\b)/g;
+		for (const match of text.matchAll(COMMANDS)) {
+			const line = match[0];
+			// npm_execpath / npm_config_* 是 npm 兼容 runner 真实导出的环境变量名，
+			// bun 也会设，读它不是「调用 npm」。
+			if (/npm_(execpath|config_)/.test(line)) continue;
+			assert.fail(`${file}: 本仓包管理链出现 npm runner 调用 → ${line.trim()}`);
+		}
+	}
+});
+
+test("the lockfile resolves the security floors that overrides cannot express", () => {
+	// 这两条原本写成版本限定的 override（`js-yaml@^4.0.0` / `brace-expansion@^5.0.0`），
+	// bun 静默忽略，等于没有约束。改成对 lockfile 实际解析版本的断言：
+	// 版本掉回漏洞区间就红，而不是留一条看着像约束的字符串。
+	const lock = read("bun.lock");
+	const resolved = (name, rangePrefix) => {
+		const hits = [...lock.matchAll(new RegExp(`"${name.replace(/[/@]/g, "\\$&")}@(\\d+\\.\\d+\\.\\d+)"`, "g"))]
+			.map((match) => match[1])
+			.filter((version) => version.startsWith(rangePrefix));
+		assert.ok(hits.length, `${name}@${rangePrefix}* 必须解析到具体版本`);
+		return hits.map((version) => version.split(".").map(Number));
+	};
+	const atLeast = (version, floor) => {
+		for (let i = 0; i < floor.length; i++) {
+			if (version[i] > floor[i]) return true;
+			if (version[i] < floor[i]) return false;
+		}
+		return true;
+	};
+
+	for (const [name, rangePrefix, floor] of [
+		["js-yaml", "4.", [4, 3, 0]],
+		["brace-expansion", "5.", [5, 0, 8]],
+	]) {
+		for (const version of resolved(name, rangePrefix)) {
+			assert.ok(
+				atLeast(version, floor),
+				`${name} 解析到 ${version.join(".")}，低于安全下限 ${floor.join(".")}`,
+			);
+		}
+	}
+});
+
+test("the Windows package target is the only accepted one", () => {
+	const packageLib = read("apps/desktop/scripts/ci/package-lib.mjs");
+	assert.match(packageLib, /TARGET_PLATFORM\s*=\s*['"]win32['"]/);
+	assert.match(packageLib, /TARGET_ARCH\s*=\s*['"]x64['"]/);
+	assert.doesNotMatch(
+		packageLib,
+		/PLATFORM_ARCHS|SUPPORTED_PLATFORMS|debianArch/,
+		"跨平台打包矩阵不得回到 package-lib",
+	);
+
+	const packageDesktop = read("apps/desktop/scripts/package-desktop.mjs");
+	assert.doesNotMatch(packageDesktop, /\bnpx\b/, "打包入口不得调用 npx");
+	assert.doesNotMatch(packageDesktop, /darwin|linux|\.dmg|\.deb/, "打包入口不得再出现退役平台分支");
+	// forge 只能由 bun 解析到的本地 bin 拉起，不经 npm runner。
+	assert.match(packageDesktop, /execFileSync\(\s*'bun'/);
+	assert.match(packageDesktop, /'run', '--cwd'/);
+	assert.match(packageDesktop, /'electron-forge', 'make'/);
+	assert.match(packageDesktop, /TARGET_PLATFORM/);
+	assert.match(packageDesktop, /TARGET_ARCH/);
+});
+
+test("the forge config only builds and validates Windows x64", () => {
+	const forge = read("apps/desktop/forge.config.ts");
+	assert.doesNotMatch(forge, /MakerDeb|MakerZIP/, "非 Windows maker 不得留在 forge 配置里");
+	assert.doesNotMatch(forge, /ios-simulator|android-platform-tools/, "退役平台资源不得留在 forge 配置里");
+	assert.doesNotMatch(forge, /swiftc|\bnpx\b/, "macOS Swift 构建链与 npm runner 不得回到 forge 配置里");
+	assert.match(forge, /assertWindowsX64Target/);
+});
+
+test("the installer notice set is Windows-only", () => {
+	const notices = gitLsFiles().filter((file) => file.startsWith("docs/legal/notices/"));
+	assert.ok(notices.length > 0, "notices 目录不得为空");
+	for (const file of notices) {
+		assert.doesNotMatch(
+			file,
+			/desktop-(macos|linux)/,
+			`退役平台的 notice/SBOM 不得回到仓库：${file}`,
+		);
+	}
+	for (const required of [
+		"docs/legal/notices/desktop-win.txt",
+		"docs/legal/notices/desktop-win-restricted.txt",
+		"docs/legal/notices/sbom/desktop-win.spdx.json",
+	]) {
+		assert.ok(notices.includes(required), `缺少 Windows notice：${required}`);
+	}
+});
+
+test("the tracked tree carries no retired platform product path", () => {
+	const tracked = gitLsFiles();
+	for (const file of tracked) {
+		assert.doesNotMatch(
+			file,
+			/^(packages\/ios-simulator-runtime|apps\/android-platform-tools-bin)\//,
+			`退役平台的产品目录不得被跟踪：${file}`,
+		);
+		assert.doesNotMatch(
+			file,
+			/^apps\/desktop\/native\/.*macos-.*\.swift$/,
+			`macOS Swift helper 不得被跟踪：${file}`,
+		);
+		assert.doesNotMatch(
+			file,
+			/^apps\/desktop\/resources\/(dmg|ios-simulator)\//,
+			`退役平台的打包资源不得被跟踪：${file}`,
+		);
+		assert.doesNotMatch(
+			file,
+			/^apps\/desktop\/native\/sqlite-vec\/(darwin|linux)/,
+			`非 Windows 的 sqlite-vec 二进制不得被跟踪：${file}`,
+		);
+	}
+});

@@ -29,10 +29,11 @@ Cindy 运行在你自己的电脑上，使用你本地的文件和已登录的�
 **Claude Code** 与 **Codex** 两套 Agent Harness——更多 Harness 正在接入，自研
 Harness 也在酝酿。模型与 Harness 自由组合、同一任务中随时切换，工作现场、记忆、
 Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型组合的多个 agent
-规划、并行执行、独立 review。她能操作浏览器、电脑和手机，并支持从 IM 和
+规划、并行执行、独立 review。她能操作浏览器和电脑，并支持从 IM 和
 定时任务派活。
 
-本仓库是 Cindy 的开源**桌面客户端**，以 bun monorepo 组织。
+本仓库是 Cindy 的开源**桌面客户端**，以 bun monorepo 组织。桌面客户端只构建并
+发布 Windows x64。
 
 客户端本身免费使用，源码以 Apache-2.0 开源。模型供给按你的方式来：官方服务
 登录即用、按量透明扣减；一键授权你已有的 **Claude Code / Codex Coding Plan**，
@@ -59,7 +60,7 @@ Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型�
 | --- | --- |
 | `apps/desktop` | Electron 桌面客户端 |
 | `packages/*` | 客户端共享能力（鉴权、device-link、agent 编排、模型供应商等） |
-| `apps/*-bin` | 桌面端附带的工具二进制，均不入库；claude-code / codex / ripgrep 由 `bun install` 按平台自动下载，Android platform-tools 在 Windows 打包前按 pin 版本下载并校验 sha256 |
+| `apps/*-bin` | 桌面端附带的工具二进制，均不入库；claude-code / codex / ripgrep 由 `bun run install:deps` 下载到 `apps/<kind>-bin/win32-x64` |
 
 **服务端不在本仓库：** 服务端位于独立仓库，不属于本 monorepo。
 
@@ -70,6 +71,7 @@ Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型�
 
 ## 前置要求
 
+- **Windows x64**（唯一支持的构建与目标平台）
 - **Node.js** 22.x
 - **bun** 1.3.14
 - **Git LFS**
@@ -85,7 +87,7 @@ Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型�
 git clone https://github.com/makecindy/cindy.git
 cd cindy
 git lfs pull
-bun install
+bun run install:deps
 ```
 
 ## 开发入口

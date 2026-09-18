@@ -136,12 +136,15 @@ bun run --filter desktop typecheck
 bun run --filter desktop lint
 bun run --cwd apps/desktop vitest run <测试文件路径>
 bun run --filter desktop test
-bun run build
+bun run --filter desktop build
 bun run test:unit
 ```
 
 - 改 TypeScript 至少运行相关类型检查和定向测试。
 - 跨模块、共享 package、构建链或广泛重构再扩大到 Desktop 全量测试、构建或根级单测。
+- 发布产物只走根 `bun run release:package`，产出 `out/Beatrice-win32-x64` 与官方 NSIS
+  安装包（见 [`发版说明.md`](../../../docs/release/发版说明.md)）。上面的 build 是开发期
+  直接跑 Forge 构建链，不做版本化归集。
 - 调整 Desktop Vitest worker 或测试分池前，先读取
   [`desktop-unit-test-performance.md`](desktop-unit-test-performance.md)，并用其中的
   benchmark 在相同测试范围下做前后对比。

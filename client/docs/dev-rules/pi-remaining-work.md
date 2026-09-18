@@ -8,8 +8,7 @@
 
 本文下方保留历史调研与实现过程，当前非核心缺口已收口：
 
-- Pi pin 升至 v0.83.0；Mac Intel/Apple Silicon、Linux x64/arm64、Windows x64/arm64
-  六平台资产有官方 digest pin，Forge 按目标平台 provision 完整目录并打包。
+- Pi pin 升至 v0.83.0；win32-x64 资产有官方 digest pin，Forge 按目标平台 provision 完整目录并打包。
 - 文件附件、Extra Dirs（结构化写工具只读保护）、minimal thinking、纯 BYOM 无 Cindy 登录已开放。
 - 精确 rewind 由 Pi `fork(entryId)` 裁剪对话，文件恢复复用 Cindy Git savepoint；与原会话树共用入口。
 - Pi Auto Memory 控制面已开放，自动/手动 compaction summary 写 searchable digest；reset 复用
@@ -25,14 +24,13 @@
   `Cindy-dev-pi-latest`,以 `--isolated=pi-latest` 命名。
 - 启动(保留其它 dev 实例,被动模式,不抢定时任务):
   ```bash
-  XDT_USER_DATA_DIR='~/Library/Application Support/Cindy-dev-pi-latest' \
   XDT_ISOLATED=1 XDT_ISOLATED_NAME=pi-latest \
   bun run restart:desktop:remote --preserve-running
   ```
   **只重启 pi 沙盒**:先 `bun run desktop:whoami --all` 找到 pi-latest 的 PID,`kill <pid>`,
   再跑上面的命令。**绝不用会全局关实例的默认 restart**(会误杀其它 checkout 的 dev)。
 - 验证口径:maker-core `bun run --filter @cindy/maker-core test`;desktop
-  `bun run --filter desktop run typecheck`;mcps `bun run --filter @cindy/mcps run build && ... test`;
+  `bun run --filter desktop typecheck`;mcps `bun run --filter @cindy/mcps build && ... test`;
   i18n `bun run check:i18n` + `bun run check:i18n-glossary`。pi 真二进制集成测试在
   `packages/maker-core/src/agents/pi/__tests__/pi-agent.integration.test.ts`(二进制缺失自动 skip)。
 
@@ -197,7 +195,7 @@ provider 感知路由 + 端到端真二进制测试(BYOM 模型直连原生端�
 3. 模型选择器让自定义模型出现在 pi tab(custom provider 的 `agents` 字段需含 `pi`;确认
    `buildUserProvider` / 目录 union 是否已给 pi tab)。
 4. keyless 本地服务器(Ollama)要留 dummy apiKey,否则 pi `/model` 不显示(见
-   `apps/pi-bin/darwin-arm64/docs/models.md`)。
+   该工程随包 `docs/models.md`)。
 
 **验收**:配一个本地 Ollama,pi 会话能选到它、直连本机端点跑通(抓包确认没走 compat 代理),
 成本按目录/0 计,thinking/工具调用正常。
@@ -232,8 +230,8 @@ fork(散落成平级会话)。升级成「同一会话内可切换的分支树�
 ## 已收口:上线 QA 自动化与发布门禁
 
 见 `pi-harness.md §6`。要点:
-1. **平台二进制**:v0.83.0 六平台 digest pin + Forge stage/签名路径已完成；异构 OS 启动 smoke
-   由各平台发布 runner 做，不能在 Apple Silicon Mac 上伪装成实机结果。
+1. **平台二进制**:v0.83.0 win32-x64 digest pin + Forge stage 已完成；Windows 实机启动 smoke
+   由发布 runner 执行，不能靠其它机器的结果代替。
 2. **模型兼容矩阵**:三种 wire protocol、真 Pi bridge/tool/usage/cache 自动测试已完成；逐个真实
    商业模型只剩 RC 账号额度 smoke。
 3. **实机联调**:compaction、scheduler 参数、v0.82.1→v0.83.0 resume、invalid fallback、

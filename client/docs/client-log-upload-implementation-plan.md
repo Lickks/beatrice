@@ -148,7 +148,7 @@ global  https://cindy-sgp-prod.ap-southeast-1.log.aliyuncs.com/logstores/cindy-s
   校验替代：除 `dev` 外每个区域必填（缺失/非法即打包失败）、两区不得共用 project 或 logstore、
   `slsRegion` 只写区域代号。新增发行区域自动成为必填，不需要有人记得改校验名单。
 - 目标解析为 null ⇒ `targetConfigured: false` ⇒ 手动入口禁用并给出「未配置」提示、自动路径
-  **一个字节都不发、也不写标记**。dev server / 本地 `pnpm dev` 拿不到注入值 ⇒ 天然关闭。
+  **一个字节都不发、也不写标记**。dev server / 本地 `bun run --filter desktop dev` 拿不到注入值 ⇒ 天然关闭。
 - **代价**：真值不进仓 ⇒ CI 看不到它 ⇒ desktop 侧单测只锁形状（解析、区域校验、URL 模板），
   真值正确性由 `scripts/__tests__/log-upload-build-env.test.mjs`（对 `.example` + 临时 fixture）
   加打包硬失败兜底。这是选方案 B 换来运维不碰主仓的对价。
@@ -472,7 +472,7 @@ export interface LogUploadMeta {
 +15s、崩溃钩子不进 disposer 链」两个结构性保证，加一条断言「`onFatalShutdown` 回调未被
 注册进 `onQuit` 注册表」的测试；实机测启动耗时前后对比写进 PR 自测。
 
-i18n 门禁：`pnpm check:i18n` + `pnpm check:i18n-glossary`。
+i18n 门禁：`bun run check:i18n` + `bun run check:i18n-glossary`。
 
 ---
 
@@ -538,13 +538,10 @@ docs/dev-rules/log-upload-and-redaction.md
 
 ### 9.2 验证结果
 
-- `pnpm --filter desktop run typecheck`：通过。
+- `bun run --filter desktop typecheck`：通过。
 - 本功能定向测试：11 个文件 / 206 个用例全绿（含全部隐私锁）。
 - Desktop 完整 unit tier（`--pool=forks`）：1625 文件 / 20276 用例全绿。
-- `pnpm test:runner`、`pnpm check:i18n`、`pnpm check:i18n-glossary`：通过。
-- **已知环境问题**：本机（macOS）用 `--pool=threads` 跑 desktop 全量会 SIGSEGV（exit 139），
-  排除本次全部新增测试与新模块后**同样复现**，属既有的 pool 稳定性问题、与本次改动无关；
-  同一批用例在 `--pool=forks` 下全绿。
+- `bun run test:runner`、`bun run check:i18n`、`bun run check:i18n-glossary`：通过。
 - **未做实机验证**：Light / Dark 双模式目检、三种崩溃场景（强杀主进程 / 渲染进程崩溃 /
   未捕获异常）的端到端补传、断网重试。这些需要跑起 Desktop 并配好真实 logstore，目标值填入
   后应补一轮手工验证。
