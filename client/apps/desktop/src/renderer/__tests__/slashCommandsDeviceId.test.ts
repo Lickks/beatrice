@@ -23,9 +23,10 @@ function stubElectron() {
   }));
   const listAgentCommands = vi.fn(async () => ({ success: true, commands: [c('compact', 'agent-builtin')] }));
   const listAgentSkills = vi.fn(async () => ({ success: true, skills: [c('localskill', 'agent-skill')] }));
+  // 插件导出的技能名与列出的别名不同名:面板行必须用后者(见 loadAllCommands)。
   const listPlugins = vi.fn(async () => ({
     plugins: [],
-    commands: [{ name: 'plugin-cmd', runtimeCommandName: 'plugin-cmd' }],
+    commands: [{ name: 'ponytail-help', runtimeCommandName: 'ponytail:ponytail-help' }],
   }));
   const invoke = vi.fn(async (_deviceId: string, channel: string) => {
     if (channel === 'maker:list-agent-commands') return { success: true, commands: [c('host-cmd', 'agent-builtin')] };
@@ -127,7 +128,12 @@ describe('loadAllCommands deviceId', () => {
     const cmds = await loadAllCommands('claude-code', 'awb://demo', { sessionId: 'awb-session' });
     expect(s.listPlugins).toHaveBeenCalled();
     expect(s.listAgentSkills).toHaveBeenCalled();
-    expect(cmds.some((x) => x.name === 'plugin-cmd' && x.kind === 'agent-skill' && x.source === 'plugin')).toBe(true);
+    // 面板行写运行时真名 `ponytail:ponytail-help`,不是 Server 那份裸别名——写裸名的话
+    // 用户照着一敲两个引擎都不认。
+    const plugin = cmds.find((x) => x.source === 'plugin');
+    expect(plugin?.name).toBe('ponytail:ponytail-help');
+    expect(plugin?.kind).toBe('agent-skill');
+    expect(cmds.some((x) => x.name === 'ponytail-help')).toBe(false);
     expect(cmds.some((x) => x.name === 'localskill')).toBe(true);
   });
 
@@ -137,7 +143,7 @@ describe('loadAllCommands deviceId', () => {
       sessionId: 'ssh-session',
     });
     expect(s.listPlugins).toHaveBeenCalled();
-    expect(cmds.some((x) => x.name === 'plugin-cmd')).toBe(true);
+    expect(cmds.some((x) => x.name === 'ponytail:ponytail-help')).toBe(true);
   });
 
   it('非 Server workdir 不请求 plugin_list', async () => {
@@ -153,7 +159,7 @@ describe('loadAllCommands deviceId', () => {
       // codex 的插件技能进不了 agent-skill 那一路(上游按 plugins/cache 路径整体过滤),
       // 所以这一路是它们在面板里唯一的来源,必须按 codex 引擎拉。
       expect(s.listPlugins).toHaveBeenCalledWith('codex');
-      expect(cmds.some((x) => x.name === 'plugin-cmd' && x.source === 'plugin')).toBe(true);
+      expect(cmds.some((x) => x.name === 'ponytail:ponytail-help' && x.source === 'plugin')).toBe(true);
     }
   });
 });

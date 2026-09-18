@@ -436,14 +436,18 @@ export async function loadAllCommands(
           (Array.isArray(res.commands) ? res.commands : []).flatMap((item) => {
             const name = String(item?.name ?? '').trim();
             if (!name) return [];
+            // 面板行显示的名字就是运行时真名。两个引擎都把插件技能注册成
+            // `<plugin>:<skill>`(codex 的 skills/list 也报这个名字),只显示 Server 那份
+            // 裸名会让用户看到的名字根本敲不出来——行里写 `ponytail-help`,敲下去两边都不认。
+            const runtimeName = item.runtimeCommandName || name;
             return [{
               kind: 'agent-skill' as const,
-              name,
+              name: runtimeName,
               description: item.description,
               source: 'plugin' as const,
               path: item.path,
               scope: 'global' as const,
-              runtimeCommandName: item.runtimeCommandName || name,
+              runtimeCommandName: runtimeName,
             } satisfies UnifiedCommand];
           }),
         )

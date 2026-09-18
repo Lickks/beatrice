@@ -104,9 +104,10 @@ describe('SlashCommandPalette project Skill rows', () => {
       },
       {
         kind: 'agent-skill',
-        name: 'plugin-cmd',
+        name: 'ponytail:ponytail-help',
         source: 'plugin',
         scope: 'global',
+        runtimeCommandName: 'ponytail:ponytail-help',
       },
       { kind: 'desktop', name: 'clear', description: 'Clear' },
       { kind: 'agent-builtin', name: 'compact', description: 'Compact' },
@@ -125,6 +126,7 @@ describe('SlashCommandPalette project Skill rows', () => {
 
     expect(screen.getByText('commandPalette.groupSkills')).toBeTruthy();
     expect(screen.getByText('commandPalette.groupPlugins')).toBeTruthy();
+    expect(screen.getByText('ponytail:ponytail-help')).toBeTruthy();
     expect(screen.getByText('commandPalette.groupApp')).toBeTruthy();
     expect(screen.getByText('commandPalette.groupAgent')).toBeTruthy();
     expect(screen.getByText('commandPalette.metaPersonal')).toBeTruthy();
