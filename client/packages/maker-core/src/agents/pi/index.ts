@@ -1883,15 +1883,6 @@ export class PiAgent extends BaseAgent {
         }
       },
 
-      async preempt(): Promise<void> {
-        if (proc.isClosed) return;
-        const resp = await proc.request({ type: 'abort' });
-        if (!resp.success) {
-          throw new Error(`pi foreground preempt rejected: ${resp.error ?? 'unknown'}`);
-        }
-        clearActiveTurnPermissionPolicy('foreground_preempted');
-      },
-
       async abort(): Promise<void> {
         if (proc.isClosed) return;
         // 先把等待中的调用 fail-closed 唤醒；即使 abort RPC 失败，也不能让用户刚拒绝/

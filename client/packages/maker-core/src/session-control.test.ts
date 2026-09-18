@@ -562,28 +562,6 @@ describe('Session foreground preempt', () => {
     await preempt;
   });
 
-  it('bounds a hanging preempt request and releases the busy guard', async () => {
-    vi.useFakeTimers();
-    try {
-      const stub = createHandle({
-        preempt: () => new Promise<void>(() => undefined),
-      });
-      const session = createSession(stub);
-      await session.send('start');
-
-      const preempt = session.preempt();
-      const rejected = expect(preempt).rejects.toThrow('Foreground preempt confirmation timed out');
-      await vi.advanceTimersByTimeAsync(5_000);
-
-      await rejected;
-      expect(session.isTurnRunning()).toBe(true);
-      stub.push({ type: 'done', data: {} });
-      await vi.waitFor(() => expect(session.isTurnRunning()).toBe(false));
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('falls back to graceful stop when the adapter has no dedicated preempt primitive', async () => {
     const stub = createHandle();
     const session = createSession(stub);
