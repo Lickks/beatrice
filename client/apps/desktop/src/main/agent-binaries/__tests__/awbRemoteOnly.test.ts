@@ -31,13 +31,6 @@ vi.mock('../dev-fallback.js', () => ({
   findDevBinary: () => null,
 }));
 
-vi.mock('../linux-runtime-fallback.js', () => ({
-  findCachedLinuxRuntimeFallbackBinary: () => null,
-  prepareLinuxRuntimeFallback: async () => {
-    throw new Error('linux fallback should not run in AWB product mode');
-  },
-}));
-
 describe('AWB remote-only agent binaries', () => {
   const prev = {
     AWB_PRODUCT_MODE: process.env.AWB_PRODUCT_MODE,

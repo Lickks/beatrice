@@ -100,11 +100,8 @@ export function buildCodexPathMarkers(dirNames: readonly string[]): string[] {
 }
 
 /**
- * Linux 布局 marker:userData 在 ~/.config/<dir>/ 下。覆盖两种托管形态——
- * legacy `<userData>/<kind>/<version>/` 与 linux-runtime-fallback 的
- * `<userData>/agent-runtime/<kind>/bin/`(见 agent-binaries/linux-runtime-fallback.ts
- * privateBinaryPath;打包 Linux 走这条,不加就整平台失明,bot review P1)。
- * agent-runtime 布局当前仅 Linux 使用,mac/win 无需对应新增。
+ * Linux 布局 marker:userData 在 ~/.config/<dir>/ 下,覆盖托管形态
+ * `<userData>/<kind>/<version>/`。
  */
 export function buildLinuxPathMarkers(
   dirNames: readonly string[],

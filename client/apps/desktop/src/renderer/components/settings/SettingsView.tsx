@@ -61,7 +61,6 @@ export function SettingsView() {
   const { t } = useTranslation();
   const { mode, dataOwnerId, user } = useAuth();
   const menuWidth = outletContext?.sidebarWidth ?? DEFAULT_SETTINGS_MENU_WIDTH;
-  const isMac = window.electronAPI?.platform === 'darwin';
   const [helpAssistantOpen, setHelpAssistantOpen] = useState(false);
   const workingDir = useSyncExternalStore(
     subscribeToLastWorkingDir,
@@ -92,9 +91,8 @@ export function SettingsView() {
     if (raw === 'im-bot' && productHiddenTabs.has('im-bot')) return 'remote-control';
     if (raw === 'import' && productHiddenTabs.has('import')) return 'general';
     if (raw === 'billing' && (!canAccessBilling || productHiddenTabs.has('billing'))) return 'general';
-    if (raw === 'agent-island' && !isMac) return 'general';
     return isSettingsTab(raw) ? raw : 'general';
-  }, [canAccessBilling, isMac, productHiddenTabs, rawTab]);
+  }, [canAccessBilling, productHiddenTabs, rawTab]);
 
   useEffect(() => {
     if (rawTab !== 'billing' || canAccessBilling) return;
@@ -163,11 +161,10 @@ export function SettingsView() {
     () =>
       TAB_IDS.filter(
         (tabId) =>
-          (isMac || tabId !== 'agent-island') &&
           (canAccessBilling || tabId !== 'billing') &&
           !productHiddenTabs.has(tabId),
       ),
-    [canAccessBilling, isMac, productHiddenTabs],
+    [canAccessBilling, productHiddenTabs],
   );
 
   // deep-link: ?section=... → scroll to a section inside the active tab.
@@ -519,7 +516,7 @@ export function SettingsView() {
               </div>
             )}
 
-            {isMac && activeTab === 'agent-island' && (
+            {activeTab === 'agent-island' && (
               <div
                 role="tabpanel"
                 id="settings-panel-agent-island"

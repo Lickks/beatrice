@@ -8,8 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { createBetterSqliteDatabase } from '../betterSqliteFactory';
 import { listMigrations, runMigrationReplay } from '../migrationRunner';
 
-const canRunMigrationReplay = process.platform === 'win32' || process.platform === 'darwin';
-const describeMigrationReplay = canRunMigrationReplay ? describe : describe.skip;
+const describeMigrationReplay = describe;
 
 function desktopRoot(): string {
   return path.resolve(__dirname, '../../../..');
@@ -19,19 +18,14 @@ function drizzleDir(): string {
   return path.join(desktopRoot(), 'drizzle');
 }
 
-function sqliteVecFilename(): string {
-  if (process.platform === 'win32') return 'vec0.dll';
-  if (process.platform === 'darwin') return 'vec0.dylib';
-  throw new Error(`migration replay tests only support bundled sqlite-vec on macOS/Windows`);
-}
-
+/** 随包分发的 sqlite-vec 扩展只有 win32-x64/vec0.dll 一份。 */
 function loadSqliteVec(db: Database.Database): void {
   const extPath = path.join(
     desktopRoot(),
     'native',
     'sqlite-vec',
-    `${process.platform}-${process.arch}`,
-    sqliteVecFilename(),
+    'win32-x64',
+    'vec0.dll',
   );
   db.loadExtension(extPath);
 }

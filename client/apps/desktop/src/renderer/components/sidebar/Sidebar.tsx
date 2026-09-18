@@ -21,7 +21,6 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 import type { SidebarPeekDrawerProps, SidebarPeekState } from '@/hooks/useSidebarPeek';
-import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { useFeatureSidebarUpper, useOwnsTopNavScrollableRows } from '@/features/feature-context';
 import { ConversationSearchProvider } from '@/features/cc-agent/sidebar/conversationSearchContext';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
@@ -90,11 +89,8 @@ export function Sidebar({
   // 顶部 chrome 行的 no-drag 洞要对齐 ChromeActions 浮层按钮簇的落点：
   // 按钮簇钉死左上角(mac 非全屏 78 让位红绿灯,其余 8),不随侧栏状态移动,
   // 洞跟随同一坐标(见 ChromeActions 的 x 计算)。
-  const { isMac, isFullscreen } = useMacFullscreen();
-  const chromeClusterX =
-    isMac && !isFullscreen
-      ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft
-      : CHROME_ACTIONS_GEOMETRY.defaultLeft;
+  const isMac = window.electronAPI?.platform === 'darwin';
+  const chromeClusterX = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
 
   // peek 抽屉态(fixed overlay,不占流内布局)。矩形与正常展开态逐像素一致,
   // 因此 pin 时(pinning → idle)fixed↔static 的交换帧不产生视觉跳变。

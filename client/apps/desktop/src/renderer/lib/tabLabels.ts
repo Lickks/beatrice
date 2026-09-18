@@ -38,6 +38,8 @@ export const TAB_IDS: ReadonlyArray<SettingsTab> = [
   // IM 机器人紧随语音输入(Lizi 2026-07-15 拍板)。
   'im-bot',
   'shortcuts',
+  // 「灵动岛」保留:配置的是音效/皮肤/显示目标等偏好数据面(侧栏活动快照同源),
+  // macOS 专属的 native 岛面已随平台收窄下线,面板本身两端可达。
   'agent-island',
   'import',
   // 「第三方平台」(connections)已于 2026-07-15 下架:Slack 官方 MCP 随 cindy-slack

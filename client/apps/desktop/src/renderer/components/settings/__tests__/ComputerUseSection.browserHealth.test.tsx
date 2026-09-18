@@ -10,8 +10,6 @@ const api = vi.hoisted(() => ({
   setPluginEnabled: vi.fn(),
   getBrowserStatus: vi.fn(),
   getComputerStatus: vi.fn(),
-  getAndroidConfig: vi.fn(),
-  getAndroidStatus: vi.fn(),
   getBackendState: vi.fn(),
   getBackendHealth: vi.fn(),
   setBackendKind: vi.fn(),
@@ -41,14 +39,6 @@ const computerUnavailable: ComputerDriverStatus = {
   docsUrl: 'https://cua.ai/docs/cua-driver',
 };
 
-const androidUnavailable: AndroidStatusSummary = {
-  adb_available: false,
-  adb_path: null,
-  version: null,
-  devices: [],
-  issue: 'ADB_NOT_FOUND',
-};
-
 beforeEach(() => {
   vi.resetAllMocks();
   api.getPluginState.mockImplementation(async (id: string) => ({
@@ -61,13 +51,6 @@ beforeEach(() => {
     executablePath: null,
   });
   api.getComputerStatus.mockResolvedValue(computerUnavailable);
-  api.getAndroidConfig.mockResolvedValue({
-    value: { defaultDeviceSerial: null, adbPathOverride: null },
-    defaults: { defaultDeviceSerial: null, adbPathOverride: null },
-    isCustomized: false,
-    customizedKeys: [],
-  });
-  api.getAndroidStatus.mockResolvedValue(androidUnavailable);
   api.getBackendState.mockResolvedValue({ active: 'rsb-webview' });
   api.setBackendKind.mockImplementation(async (kind: 'external' | 'rsb-webview') => ({
     active: kind,
@@ -99,11 +82,6 @@ beforeEach(() => {
           onPermissionGuideCancelled: vi.fn(() => () => undefined),
           onUpdateProgress: vi.fn(() => () => undefined),
           checkUpdate: vi.fn(),
-        },
-        android: {
-          getConfig: api.getAndroidConfig,
-          status: api.getAndroidStatus,
-          prepareAdb: vi.fn(),
         },
       },
       browserBackend: {

@@ -12,7 +12,6 @@ import {
   getAgentIslandEnabled,
   getAgentIslandSoundSettings,
   isAgentIslandSoundSettingsCustomized,
-  isAgentIslandSupported,
   loadAgentIslandDisplayOptions,
   resetAgentIslandSoundSettings,
   setAgentIslandDisplayTarget,
@@ -25,17 +24,10 @@ vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ warn: vi.fn() }),
 }));
 
-function installElectronApi(
-  agentIsland: Record<string, unknown>,
-  options: { platform?: string; osRelease?: string } = {},
-): void {
+function installElectronApi(agentIsland: Record<string, unknown>): void {
   Object.defineProperty(window, 'electronAPI', {
     configurable: true,
-    value: {
-      platform: options.platform ?? 'darwin',
-      osRelease: options.osRelease ?? '23.0.0',
-      agentIsland,
-    },
+    value: { agentIsland },
   });
 }
 
@@ -262,18 +254,6 @@ describe('agent island settings', () => {
     );
 
     await vi.waitFor(() => expect(setEnabled).toHaveBeenCalledWith(false));
-  });
-
-  it('does not expose or sync Agent Island before macOS 14', async () => {
-    const setEnabled = vi.fn(async () => ({ ok: true as const }));
-    installElectronApi({ setEnabled }, { osRelease: '22.6.0' });
-    localStorage.setItem('notifications.agentIslandEnabled', 'true');
-
-    expect(isAgentIslandSupported()).toBe(false);
-    syncAgentIslandEnabledToMain();
-    await Promise.resolve();
-
-    expect(setEnabled).not.toHaveBeenCalled();
   });
 
   it('does not persist a display target when the preload API is stale', async () => {

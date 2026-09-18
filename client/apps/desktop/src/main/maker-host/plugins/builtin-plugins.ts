@@ -6,7 +6,7 @@
  *   - 项目设置：.claude/settings.json → xdtMaker.builtinTools.{id}
  *
  * 所有 ID 都使用短且一致的名字，不带 `cindy_` 前缀：
- *   android | ios-simulator | browser | computer | feishu_bot | wechat |
+ *   browser | computer | feishu_bot | wechat |
  *   scheduler | ssh | memory | contacts | docs | xdt_helper | collab(→ cindy_orca) | lsp
  *
  * @cindy/mcps/providers.ts 里的现役 MCP provider `name` 使用 `cindy_` 前缀；
@@ -23,7 +23,6 @@ import { isAwbProductModeEnabled } from '../../../shared/awbProductMode.js';
  * AWB 产品模式下整体不供给的内置工具 —— 既不出现在「内置工具」列表里,
  * 也不构造对应的 MCP provider(用户看不见的开关比看得见的坏开关更糟)。
  *
- *   ios-simulator — 需要 macOS 宿主; AWB 会话的 agent 跑在 Linux 容器里
  *   feishu_bot / wechat — Cindy 的 IM 出站通道, Beatrice 没有对应服务
  *   slack — 依赖 Cindy 中心 slack-hook-server 与其 Slack App, Beatrice 没有
  *   collab — Orca 多 Worker 编排, 其配额设置面板在产品模式已不渲染
@@ -34,7 +33,6 @@ import { isAwbProductModeEnabled } from '../../../shared/awbProductMode.js';
  *         能力, 其实拨了也没用(2026-09 隐藏)。
  */
 export const AWB_HIDDEN_PLUGIN_IDS: ReadonlySet<PluginId> = new Set([
-  'ios-simulator',
   'feishu_bot',
   'wechat',
   'slack',
@@ -53,8 +51,6 @@ interface BuiltinPluginMeta {
  * `id` 是面向用户的稳定标识，用在 settings 文件和 IPC 中。
  */
 const ALL_BUILTIN_META: BuiltinPluginMeta[] = [
-  { id: 'android',     name: 'Android Automation', description: 'Android adb automation — screenshots, UI dump, taps, swipes, text input, and app launch on connected devices' },
-  { id: 'ios-simulator', name: 'iOS Simulator', description: 'Beatrice embedded iOS Simulator — create or attach a session-owned device, boot it in the embedded viewer, build/install/launch apps, inspect screens, and debug interactions. Prefer this for requests to open, run, test, or debug an iOS app; do not launch macOS Simulator.app unless the user explicitly asks for an external system window.' },
   { id: 'browser',     name: 'Browser',      description: 'Browser automation — isolated browsing, snapshots, screenshots, and page actions' },
   { id: 'computer',    name: 'Computer Use', description: 'Local desktop automation — apps, windows, UI inspection, clicks, and typing via an installed driver' },
   { id: 'feishu_bot',   name: 'Feishu Bot',   description: 'Send files and notifications to Feishu users via bot messages' },
@@ -100,8 +96,6 @@ const BUILTIN_META: BuiltinPluginMeta[] = isAwbProductModeEnabled()
  * 每个内置 provider 都必须在 PROVIDER_NAME_TO_PLUGIN_ID 里有映射。
  */
 export type KnownProviderName =
-  | 'cindy_android'
-  | 'cindy_ios_simulator'
   | 'beatrice_browser'
   | 'beatrice_computer'
   | 'cindy_feishu_bot'
@@ -131,8 +125,6 @@ export type KnownProviderName =
  * 派生后校验，防止新增 provider 漏映射。
  */
 export const PROVIDER_NAME_TO_PLUGIN_ID: Record<KnownProviderName, PluginId> = {
-  cindy_android: 'android',
-  cindy_ios_simulator: 'ios-simulator',
   beatrice_browser: 'browser',
   beatrice_computer: 'computer',
   cindy_feishu_bot: 'feishu_bot',
@@ -189,8 +181,6 @@ export function createBuiltinPlugins(): Plugin[] {
  * 后续如果把 PluginId 收窄成 literal union，这张表也能得到编译期穷尽检查。
  */
 const PLUGIN_ID_TO_MCP_ID: Record<PluginId, LiziMcpId | undefined> = {
-  android: 'android',
-  'ios-simulator': 'ios_simulator',
   browser: 'browser',
   computer: 'computer',
   feishu_bot: 'cindy_feishu_bot',

@@ -938,8 +938,7 @@ describe('FORGE_GUIDE', () => {
       'minimize',
       '最小化为浮动气泡',
       // 2026-07-25 skill 槽:随包捆绑 Agent Skills,声明一致性 + 全局作用域披露。
-      // 卡槽总数标记随 ios-simulator 槽合入更新为十八个。
-      '十八个卡槽',
+      '十七个卡槽',
       '捆绑 Agent Skills(skill 槽)',
       'skill.items',
       'SKILL.md',
@@ -951,12 +950,6 @@ describe('FORGE_GUIDE', () => {
       '创建工作区会话(workspace 槽)',
       'cindy.workspace',
       "kind: 'ensure-session'",
-      // 2026-08-06 iOS Simulator 插件能力:只读脱敏状态与 Host 面板入口。
-      '内置 iOS 模拟器(ios-simulator 槽)',
-      'cindy.iosSimulator.request',
-      'caps.capabilities.pluginVideo === false',
-      'caps.capabilities.pluginInput === false',
-      '声明 `ios-simulator` 时必须同时声明 `minCindyVersion`',
       // 2026-07-28 图标与官方仓门禁(#809):§1/§2 的 icon 字段说明、
       // §8.1 官方插件仓的四语言 locale 与 assets/icon.png 惯例。
       '"icon": "assets/icon.png"',

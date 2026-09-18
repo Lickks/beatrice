@@ -14,14 +14,13 @@ import {
 } from '../agentIsland';
 
 /**
- * 灵动岛计数徽标由 native helper(macos-agent-island-helper.swift)绘制,但 carrier
- * 窗口宽度由这里的 TS 计算决定,两侧必须算出**完全相同**的徽标宽度:
+ * 灵动岛计数徽标的宽度由这里的 TS 计算决定;carrier 预留宽度与真实徽标宽度必须自洽:
  *
- * - TS 估小 → native 的预留被 carrier 宽度 clamp 掉,徽标被 `.clipped()` 切掉
- * - 两侧不等 → native 的吸附/持久化归一化拿 main 交付的宽度去比自己的值时永远对不上
+ * - 估小 → 徽标预留被 carrier 宽度 clamp 掉,徽标被切掉
+ * - 估算与实际绘制不等 → 吸附/持久化归一化拿 main 交付的宽度去比真实值时永远对不上
  *   (PR #698 review 里两次踩到)
  *
- * 所以 Swift 的 `PillBadge.intrinsicWidth` 不做 NSFont 测量,而是与这里同一套按位数算的
+ * 所以绘制侧不做字体测量,而是与这里同一套按位数算的
  * 标称公式。下表的 layoutWidth 就是两侧都应算出的值;renderedWidth 是 SwiftUI 实际绘制
  * 宽度(NSHostingView 实测),标称值必须能覆盖它。
  */
@@ -189,10 +188,9 @@ describe('getAgentIslandDefaultContentWidth: 刻痕机为计数徽标预留宽�
 });
 
 /**
- * 跨语言契约:carrier 窗口宽度由 TS 算,native 只能在 `availableFrameWidth` 之内再 clamp。
- * 下面复刻 native `AgentIslandLayout.computeWidth` 的 preferred 分支(常量与
- * macos-agent-island-helper.swift 一一对应),确认 TS 交付的 carrier 不会把 native 自己的
- * 徽标预留 clamp 掉 —— 这正是 PR #698 第二轮 review 指出的失效环节。native 侧改动这段
+ * 跨语言契约:carrier 窗口宽度由 TS 算,绘制侧只能在 `availableFrameWidth` 之内再 clamp。
+ * 下面复刻绘制侧 `computeWidth` 的 preferred 分支,确认 TS 交付的 carrier 不会把自己的
+ * 徽标预留 clamp 掉 —— 这正是 PR #698 第二轮 review 指出的失效环节。绘制侧改动这段
  * 逻辑时,这里需要一起更新。
  */
 function nativeCompactContentWidth(input: {

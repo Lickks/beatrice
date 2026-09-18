@@ -20,8 +20,6 @@ import {
 } from 'lucide-react';
 
 import { InlineReferenceChip } from '@/components/chat/InlineReferenceChip';
-import { useInstalledGhosts } from '@/beatrice-brain/useInstalledGhosts';
-import { GhostPluginIcon } from '@/features/plugin/GhostPluginIcon';
 import { parseSessionDeepLinkHref } from '@/lib/deepLink';
 
 import { resolvePastedSessionMessageText } from './sessionLinkPaste';
@@ -37,8 +35,7 @@ export interface MentionChipAttrs {
     | 'project'
     | 'browser-tab'
     | 'desktop-window'
-    | 'plugin-resource'
-    | 'plugin-capability';
+    | 'plugin-resource';
   /** Visible basename, Agent name, command, conversation title/message or project name. */
   label: string;
   /** Serialization path/deep-link. */
@@ -52,8 +49,6 @@ export interface MentionChipAttrs {
   sourceLabel?: string;
   /** Plugin-provided one-line resource summary. */
   sourceDescription?: string;
-  /** Host-verified Plugin identity for a Host capability invocation chip. */
-  pluginId?: string;
 }
 
 function displayLabel(attrs: MentionChipAttrs): string {
@@ -63,7 +58,6 @@ function displayLabel(attrs: MentionChipAttrs): string {
 }
 
 function MentionIcon({ attrs }: { attrs: MentionChipAttrs }) {
-  if (attrs.kind === 'plugin-capability') return <PluginCapabilityIcon attrs={attrs} />;
   if (attrs.kind === 'slash') return null;
   if (attrs.kind === 'file') return <File aria-hidden />;
   if (attrs.kind === 'dir') return <Folder aria-hidden />;
@@ -79,35 +73,14 @@ function MentionIcon({ attrs }: { attrs: MentionChipAttrs }) {
   );
 }
 
-function PluginCapabilityIcon({ attrs }: { attrs: MentionChipAttrs }) {
-  const installedGhosts = useInstalledGhosts();
-  const pluginId = attrs.pluginId?.trim() || attrs.label;
-  const ghost = installedGhosts.find((candidate) => candidate.manifest.id === pluginId);
-
-  return (
-    <GhostPluginIcon
-      iconDataUrl={ghost?.iconDataUrl}
-      iconId={pluginId}
-      iconName={ghost?.manifest.name ?? attrs.sourceLabel ?? attrs.label}
-      size="mini"
-    />
-  );
-}
-
 function MentionChipNodeView({ node, selected }: NodeViewProps) {
   const attrs = node.attrs as MentionChipAttrs;
   const label = displayLabel(attrs).replace(/\s+/g, ' ').trim();
-  const initialTooltip =
-    attrs.kind === 'plugin-capability' && attrs.sourceLabel
-      ? attrs.sourceLabel
-      : displayLabel(attrs);
+  const initialTooltip = displayLabel(attrs);
   const [tooltip, setTooltip] = useState(initialTooltip);
 
   useEffect(() => {
-    const fallback =
-      attrs.kind === 'plugin-capability' && attrs.sourceLabel
-        ? attrs.sourceLabel
-        : displayLabel(attrs);
+    const fallback = displayLabel(attrs);
     const target = attrs.kind === 'session' ? parseSessionDeepLinkHref(attrs.path) : null;
     if (!target?.messageClientId) {
       setTooltip(fallback);
@@ -138,7 +111,6 @@ function MentionChipNodeView({ node, selected }: NodeViewProps) {
       data-agent-text-truncated={attrs.agentTextTruncated ? 'true' : undefined}
       data-source-label={attrs.sourceLabel}
       data-source-description={attrs.sourceDescription}
-      data-plugin-id={attrs.pluginId}
       data-drag-handle=""
       draggable={true}
       contentEditable={false}
@@ -220,12 +192,6 @@ export const MentionChipNode = Node.create<Record<string, never>, Record<string,
           typeof attrs.sourceDescription === 'string'
             ? { 'data-source-description': attrs.sourceDescription }
             : {},
-      },
-      pluginId: {
-        default: undefined,
-        parseHTML: (element) => element.getAttribute('data-plugin-id'),
-        renderHTML: (attrs) =>
-          typeof attrs.pluginId === 'string' ? { 'data-plugin-id': attrs.pluginId } : {},
       },
     };
   },
@@ -310,10 +276,6 @@ const ICON_PATHS: Record<Exclude<MentionChipAttrs['kind'], 'slash'>, string[]> =
     'M12 17v4',
   ],
   'plugin-resource': ['M12 22v-5', 'M9 8V2', 'M15 8V2', 'M18 8v5a6 6 0 0 1-12 0V8Z'],
-  'plugin-capability': [
-    'M18 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Z',
-    'M9 18h6',
-  ],
 };
 
 const SESSION_MESSAGE_ICON_PATHS = [

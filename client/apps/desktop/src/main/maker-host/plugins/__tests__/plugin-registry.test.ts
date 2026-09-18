@@ -63,8 +63,6 @@ function knownProviderNames(): KnownProviderName[] {
 
 function realBuiltinProviderNames(): KnownProviderName[] {
   const providers = createLiziMcpProviders({
-    android: {} as never,
-    iosSimulator: {} as never,
     browser: {} as never,
     computer: {} as never,
     feishuBot: {} as never,
@@ -112,15 +110,6 @@ describe('PluginRegistry — scoped priority', () => {
     expect(registry.isEnabled('computer', workingDir)).toBe(false);
 
     const state = await registry.getEnableState('computer', workingDir);
-    expect(state.effectiveEnabled).toBe(false);
-    expect(state.projectOverride).toBeNull();
-  });
-
-  it('keeps Android automation disabled by default', async () => {
-    expect(registry.isEnabled('android')).toBe(false);
-    expect(registry.isEnabled('android', workingDir)).toBe(false);
-
-    const state = await registry.getEnableState('android', workingDir);
     expect(state.effectiveEnabled).toBe(false);
     expect(state.projectOverride).toBeNull();
   });
@@ -251,31 +240,13 @@ describe('PluginRegistry — scoped priority', () => {
     expect(registry.isEnabled('computer', workingDir)).toBe(false);
   });
 
-  it('project override does not enable Android automation without a global opt-in', () => {
-    writeProjectSettings(workingDir, { android: true });
-    registry = createRegistry(workingDir);
+  it('listPlugins hides hosted-elsewhere plugins in the user-default scope too', async () => {
+    const list = await registry.listPlugins();
 
-    expect(registry.isEnabled('android', workingDir)).toBe(false);
+    expect(list.find((item) => item.id === 'browser')).toBeUndefined();
+    expect(list.find((item) => item.id === 'computer')).toBeUndefined();
+    expect(list.find((item) => item.id === 'contacts')).toBeUndefined();
   });
-
-  it('global Android automation enablement applies across working dirs', async () => {
-    const otherWorkingDir = tmpDir();
-    try {
-      await registry.setEnabled('android', true);
-
-      registry = createRegistry(workingDir);
-      expect(registry.isEnabled('android', workingDir)).toBe(true);
-      expect(registry.isEnabled('android', otherWorkingDir)).toBe(true);
-      await expect(registry.getEnableState('android', otherWorkingDir)).resolves.toMatchObject({
-        effectiveEnabled: true,
-        projectOverride: null,
-        globalOverride: { enabled: true },
-      });
-    } finally {
-      fs.rmSync(otherWorkingDir, { recursive: true, force: true });
-    }
-  });
-
   it('setProjectEnabled writes explicit true for a default-disabled plugin', async () => {
     await registry.setProjectEnabled('computer', workingDir, true);
 
@@ -401,13 +372,12 @@ describe('PluginRegistry — scoped priority', () => {
     expect(registry.isEnabled('docs', workingDir)).toBe(false);
   });
 
-  // 「电脑使用」页独占 browser / computer / android 的开关,通用列表(含用户默认
+  // 「电脑使用」页独占 browser / computer 的开关,通用列表(含用户默认
   // 作用域)不得再出现第二个 —— 两处状态可能不一致,用户不知道自己改的是哪个。
   it('listPlugins hides hosted-elsewhere plugins in the user-default scope too', async () => {
     const list = await registry.listPlugins();
 
     expect(list.find((item) => item.id === 'browser')).toBeUndefined();
-    expect(list.find((item) => item.id === 'android')).toBeUndefined();
     expect(list.find((item) => item.id === 'computer')).toBeUndefined();
     expect(list.find((item) => item.id === 'contacts')).toBeUndefined();
   });

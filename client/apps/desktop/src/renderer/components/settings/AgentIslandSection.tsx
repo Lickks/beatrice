@@ -1,8 +1,7 @@
 /**
- * AgentIslandSection — macOS Agent Island settings.
+ * AgentIslandSection — Agent Island 偏好设置(音效 / 皮肤 / 显示目标)。
  *
- * The island is a native macOS surface, but renderer owns user preferences and
- * synchronizes them to main through the Agent Island preload API.
+ * renderer 持有用户偏好并经由 Agent Island preload API 同步到 main。
  */
 
 import { useTranslation } from 'react-i18next';
@@ -70,8 +69,7 @@ const MASCOT_PREVIEW_VIEWBOX_SIZE = 16;
 const MASCOT_KEY_BORDER_RADIUS = `${(0.12 / 1.8) * 100}% / ${(0.12 / 0.7) * 100}%`;
 const MASCOT_KEY_RECTS = Array.from({ length: 12 }, (_, index) => index);
 
-// 眼睛几何与配色必须与原生侧 SpriteMascotConfig 保持一致
-// (native/agent-island/macos-agent-island-helper.swift)，否则设置页预览和灵动岛实际渲染会不一样。
+// 眼睛几何与配色沿用各角色素材的固有参数(与素材本身一一对应)。
 const MASCOT_PREVIEW_CONFIGS: Record<Exclude<AgentIslandMascotSkin, 'pululu'>, MascotPreviewConfig> = {
   cindy: {
     keyboardBase: 'rgb(38 43 69)',
@@ -199,7 +197,6 @@ export function AgentIslandSection() {
     setDisplayTarget,
     previewSound,
     selectSoundFile,
-    supported,
   } = useAgentIslandSettings();
   const { t } = useTranslation();
   const [animationSteps, setAnimationSteps] = useState<MascotAnimationSteps>(DEFAULT_MASCOT_ANIMATION_STEPS);
@@ -249,21 +246,6 @@ export function AgentIslandSection() {
   const handleNextMascotAnimation = useCallback((skin: AgentIslandMascotSkin) => {
     setAnimationSteps((current) => advanceMascotAnimationStep(current, skin));
   }, []);
-
-  if (!supported) {
-    return (
-      <div className="flex flex-col gap-[14px]">
-        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
-          {t('settings.agentIsland.title')}
-        </h2>
-        <SettingsCard>
-          <p className="text-13 leading-[1.45] text-[var(--settings-section-sublabel)] opacity-75">
-            {t('settings.agentIsland.unsupported')}
-          </p>
-        </SettingsCard>
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col gap-[14px]">

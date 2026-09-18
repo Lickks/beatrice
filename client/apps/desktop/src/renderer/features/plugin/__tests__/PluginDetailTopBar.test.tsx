@@ -26,8 +26,6 @@ afterEach(() => {
 function stubPlatform(platform: 'darwin' | 'win32' | 'linux') {
   vi.stubGlobal('electronAPI', {
     platform,
-    getFullscreenState: () => Promise.resolve(false),
-    onFullscreenChange: () => () => {},
   });
 }
 

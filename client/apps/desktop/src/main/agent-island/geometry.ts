@@ -18,11 +18,31 @@ interface DisplayLike {
   };
 }
 
-interface RectangleLike {
+export interface RectangleLike {
   x: number;
   y: number;
   width: number;
   height: number;
+}
+
+/** One per-display island carrier frame; the layout math's output shape. */
+export interface AgentIslandNativeFrame extends RectangleLike {
+  displayId: number;
+  displayBounds: RectangleLike;
+  contentWidth?: number | null;
+}
+
+/** Per-display screen facts the layout math consumes (notch, bar heights). */
+export interface AgentIslandNativeScreenMetrics {
+  displayId: number;
+  frame: RectangleLike;
+  hasNotch: boolean;
+  notchWidth: number;
+  topBarHeight: number;
+  menuBarHeight: number;
+  safeAreaTop: number;
+  isMain: boolean;
+  signature: string;
 }
 
 export interface AgentIslandDisplayIdentity {

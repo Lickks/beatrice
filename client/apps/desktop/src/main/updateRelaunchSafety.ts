@@ -1,11 +1,4 @@
-/** Marker passed only to a macOS app instance launched by the update script. */
-export const MACOS_UPDATE_RELAUNCH_ARG = '--xdt-update-relaunch';
-
 export type UpdateSystemIdleState = 'active' | 'idle' | 'locked' | 'unknown';
-
-export function isMacOSUpdateRelaunch(argv: readonly string[]): boolean {
-  return argv.includes(MACOS_UPDATE_RELAUNCH_ARG);
-}
 
 export interface UpdateRelaunchBusyProbeDeps {
   readSynchronousBusy: () => boolean;

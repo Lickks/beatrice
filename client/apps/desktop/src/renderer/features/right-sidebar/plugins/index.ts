@@ -9,7 +9,6 @@
 
 import './file-browser';
 import './web-browser';
-import './ios-simulator';
 import './review';
 import './orca-workers';
 import './side-chat';

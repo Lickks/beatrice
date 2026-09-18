@@ -20,7 +20,6 @@ import type { Rectangle, WebContents } from 'electron';
 
 import { markAppearanceSettingsReaderWindow } from '../appearance-settings-reader.js';
 import { scheduleMainAppPresenceRestore } from '../appPresence.js';
-import { getResolvedMainLocale } from '../i18n.js';
 import { createLogger } from '../logger.js';
 import { MAKER_PUSH } from '../maker-ipc/channels.js';
 import {
@@ -42,10 +41,6 @@ import {
   PERMISSION_GUIDE_WINDOW_HEIGHT,
 } from './placement.js';
 import {
-  MacComputerPermissionGuideNativeHost,
-  type ComputerPermissionGuideNativeState,
-} from './MacComputerPermissionGuideNativeHost.js';
-import {
   isComputerPermissionPaneUrl,
   MAC_ACCESSIBILITY_SETTINGS_URL,
   MAC_SCREEN_RECORDING_SETTINGS_URL,
@@ -61,7 +56,6 @@ const DRAG_STATE_FILE_NAME = 'cua-driver-drag-state-v2.json';
 const SWITCH_OBSERVER_INTERVAL_MS = 900;
 const PERMISSION_PROBE_BYPASS_MIN_INTERVAL_MS = 2_000;
 const DRAG_RESTORE_TIMEOUT_MS = 12_000;
-const NATIVE_ATTACH_TIMEOUT_MS = 30_000;
 const DRAG_ICON_DATA_URL_PREFIX = 'data:image/png;base64,';
 const MAX_DRAG_ICON_BASE64_LENGTH = 256 * 1024;
 const PNG_SIGNATURE_BASE64_PREFIX = 'iVBORw0KGgo';
@@ -92,10 +86,7 @@ let dragRestoreTimer: ReturnType<typeof setTimeout> | null = null;
 let dragInProgress = false;
 let draggedPermission: PermissionKind | null = null;
 let permissionDragStateCache: PermissionDragState | null = null;
-let nativeHost: MacComputerPermissionGuideNativeHost | null = null;
 let lastSwitchLocation: ComputerUseSwitchLocationResult | null = null;
-let nativeAttachTimeout: ReturnType<typeof setTimeout> | null = null;
-let nativeGuideAttached = false;
 let lastOpenedPermissionPaneUrl: string | null = null;
 
 /** Per-pane lifecycle state that public macOS permission APIs do not expose. */
@@ -206,21 +197,11 @@ function positionGuideAtSystemSettings(systemWindowBounds: ComputerUseSystemWind
 }
 
 function hasPermissionGuide(): boolean {
-  return Boolean(
-    nativeHost
-    || (guideWindow && !guideWindow.isDestroyed()),
-  );
+  return Boolean(guideWindow && !guideWindow.isDestroyed());
 }
 
 function isGuideLifecycleActive(generation: number): boolean {
   return generation === guideLifecycleGeneration && hasPermissionGuide();
-}
-
-function isOwnedNativeHost(
-  generation: number,
-  host: MacComputerPermissionGuideNativeHost,
-): boolean {
-  return isGuideLifecycleActive(generation) && nativeHost === host;
 }
 
 function cancelPendingObserverTrailingProbe(): void {
@@ -329,38 +310,6 @@ function broadcastPermissionGuideCancelled(): void {
       win.webContents.send(MAKER_PUSH.COMPUTER_PERMISSION_GUIDE_CANCELLED);
     }
   }
-}
-
-function clearNativeAttachTimeout(): void {
-  if (!nativeAttachTimeout) return;
-  clearTimeout(nativeAttachTimeout);
-  nativeAttachTimeout = null;
-}
-
-function armNativeAttachTimeout(
-  generation: number,
-  ownerHost: MacComputerPermissionGuideNativeHost,
-): void {
-  clearNativeAttachTimeout();
-  if (
-    !isOwnedNativeHost(generation, ownerHost)
-    || nativeGuideAttached
-  ) {
-    return;
-  }
-  const timeout = setTimeout(() => {
-    if (nativeAttachTimeout === timeout) nativeAttachTimeout = null;
-    if (
-      !isOwnedNativeHost(generation, ownerHost)
-      || nativeGuideAttached
-    ) {
-      return;
-    }
-    log.warn('native Computer Use permission coach did not attach to System Settings in time');
-    closeComputerPermissionGuideWindow();
-    broadcastPermissionGuideCancelled();
-  }, NATIVE_ATTACH_TIMEOUT_MS);
-  nativeAttachTimeout = timeout;
 }
 
 function rememberSwitchLocation(location: ComputerUseSwitchLocationResult): void {
@@ -474,14 +423,6 @@ async function refreshElectronPermissionGuideStateSerialized(
     // may appear in the Accessibility list as a side effect of the probe.
     // Do not inspect the page until this flow has a confirmed drag result.
     if (!dragState[activePermission]) {
-      nativeHost?.update(nativeStateFrom(
-        statusSnapshot,
-        {
-          ...dragState,
-          [activePermission]: false,
-        },
-        lastSwitchLocation,
-      ));
       if (options.forceBroadcast && statusSnapshot) {
         broadcastPermissionGuideStatus(statusSnapshot);
       }
@@ -502,22 +443,12 @@ async function refreshElectronPermissionGuideStateSerialized(
       // System Settings row is the source of truth; if the locator cannot
       // find it, do not render the switch step from stale history.
       clearPermissionDragState(permission);
-      nativeHost?.update(nativeStateFrom(
-        statusSnapshot,
-        readPermissionDragState(),
-        lastSwitchLocation,
-      ));
       if (options.forceBroadcast && statusSnapshot) {
         broadcastPermissionGuideStatus(statusSnapshot);
       }
       return;
     }
     if (observedLocation.status === 'unavailable') {
-      nativeHost?.update(nativeStateFrom(
-        statusSnapshot,
-        readPermissionDragState(),
-        lastSwitchLocation,
-      ));
       if (options.forceBroadcast && statusSnapshot) {
         broadcastPermissionGuideStatus(statusSnapshot);
       }
@@ -550,9 +481,7 @@ async function refreshElectronPermissionGuideStateSerialized(
     });
   }
   if (!isGuideLifecycleActive(generation)) return;
-  const state = readPermissionDragState();
-  nativeHost?.update(nativeStateFrom(status, state, lastSwitchLocation));
-  void openComputerPermissionPaneForStatus(status);
+  await openComputerPermissionPaneForStatus(status);
   broadcastPermissionGuideStatus(status);
 }
 
@@ -720,7 +649,6 @@ export function refreshComputerPermissionGuideWindow(status?: ComputerStatus): v
         await refreshElectronPermissionGuideStateSerialized({}, generation);
         return;
       }
-      nativeHost?.update(nativeStateFrom(status, readPermissionDragState(), lastSwitchLocation));
       broadcastPermissionGuideStatus(status);
     });
     return;
@@ -729,38 +657,25 @@ export function refreshComputerPermissionGuideWindow(status?: ComputerStatus): v
 }
 
 function closeElectronPermissionGuideWindow(): void {
-  clearNativeAttachTimeout();
   const currentGuide = guideWindow;
   const currentBackdrop = backdropWindow;
   guideWindow = null;
   backdropWindow = null;
   guideOwner = null;
-  // Attaching the native AppKit coach closes only the hidden Electron
-  // fallback. Keep the preflight snapshot alive for its observer; clearing it
-  // here would make the native flow fall back to Accessibility after attach.
-  if (!nativeHost) guideStatus = null;
-  // The native AppKit coach still relies on this read-only AX observer to
-  // notice each System Settings toggle. Stop it only when the whole guide is
-  // being closed, not when native takes over from the Electron fallback.
-  if (!nativeHost) {
-    stopSwitchObserver();
-    resetPermissionProbeBypassThrottle();
-  }
+  guideStatus = null;
+  stopSwitchObserver();
+  resetPermissionProbeBypassThrottle();
   restoreGuideAfterDrag();
   closeWindow(currentGuide);
   closeWindow(currentBackdrop);
   scheduleMainAppPresenceRestore('computer-permission-guide-closed');
 }
 
-/** Close both the native AppKit coach and the Electron fallback. */
+/** Close the Electron permission coach. */
 export function closeComputerPermissionGuideWindow(): void {
   resetGuideLifecycleUpdates();
-  clearNativeAttachTimeout();
-  nativeGuideAttached = false;
   lastOpenedPermissionPaneUrl = null;
   resumeComputerDriverPermissionProbe();
-  nativeHost?.dismiss();
-  nativeHost = null;
   lastSwitchLocation = null;
   void closeComputerUseSwitchLocator();
   closeElectronPermissionGuideWindow();
@@ -865,7 +780,7 @@ export async function showComputerPermissionGuideWindow(
   const generation = guideLifecycleGeneration;
   guideOwner = owner && !owner.isDestroyed() ? owner : null;
   if (!existingGuide && initialStatus) guideStatus = initialStatus;
-  if (nativeHost || (guideWindow && !guideWindow.isDestroyed())) {
+  if (guideWindow && !guideWindow.isDestroyed()) {
     await refreshElectronPermissionGuideState({
       bypassPermissionProbeCache: true,
       ...(initialStatus ? { knownStatus: initialStatus } : {}),
@@ -875,11 +790,10 @@ export async function showComputerPermissionGuideWindow(
   }
   const display = currentDisplay();
   const guideBounds = guideBoundsForWorkArea(display.workArea);
-  let fallbackRequested = false;
   let backdropLoaded = false;
   let guideLoaded = false;
   const showElectronFallback = (): void => {
-    if (!fallbackRequested || !backdropLoaded || !guideLoaded) return;
+    if (!backdropLoaded || !guideLoaded) return;
     if (
       generation !== guideLifecycleGeneration
       || backdropWindow !== backdrop
@@ -1030,20 +944,10 @@ export async function showComputerPermissionGuideWindow(
     ) {
       return;
     }
-    if (!nativeHost) {
-      const completed = missingPermission(guideStatus) === null;
-      if (!completed) cancelComputerDriverPermissionGrant();
-      closeComputerPermissionGuideWindow();
-      if (!completed) broadcastPermissionGuideCancelled();
-      return;
-    }
-    guideWindow = null;
-    restoreGuideAfterDrag();
-    if (backdropWindow === backdrop) {
-      backdropWindow = null;
-      closeWindow(backdrop);
-    }
-    scheduleMainAppPresenceRestore('computer-permission-guide-closed');
+    const completed = missingPermission(guideStatus) === null;
+    if (!completed) cancelComputerDriverPermissionGrant();
+    closeComputerPermissionGuideWindow();
+    if (!completed) broadcastPermissionGuideCancelled();
   });
   guide.webContents.on('render-process-gone', (_event, details) => {
     log.warn('computer permission guide renderer exited', { reason: details.reason });
@@ -1071,151 +975,12 @@ export async function showComputerPermissionGuideWindow(
   });
 
   // Resolve a persisted drag hint against the live System Settings row before
-  // the native panel gets its first frame. Otherwise a removed CuaDriver can
-  // briefly render the switch coach and then fall back to the drag coach.
+  // the coach gets its first frame. Otherwise a removed CuaDriver can briefly
+  // render the switch coach and then fall back to the drag coach.
   await refreshElectronPermissionGuideState({
     bypassPermissionProbeCache: true,
     ...(initialStatus ? { knownStatus: initialStatus } : {}),
   });
   if (!isGuideLifecycleActive(generation)) return;
-
-  // Keep the Electron coach loaded but hidden while the native AppKit guide
-  // starts. It is a failure fallback only; showing it eagerly creates a
-  // visible old-dialog -> native-dialog swap whenever helper startup is slow.
-  const appBundlePath = getComputerDriverAppBundlePath();
-  if (appBundlePath) {
-    nativeGuideAttached = false;
-    const ownsNativeHost = (): boolean => (
-      isOwnedNativeHost(generation, pendingNativeHost)
-    );
-    const pendingNativeHost = new MacComputerPermissionGuideNativeHost({
-      onAttached: () => {
-        if (!ownsNativeHost()) return;
-        nativeGuideAttached = true;
-        clearNativeAttachTimeout();
-        closeElectronPermissionGuideWindow();
-        log.info('native Computer Use permission coach attached to System Settings');
-      },
-      onCloseRequested: () => {
-        if (!ownsNativeHost()) return;
-        cancelComputerDriverPermissionGrant();
-        closeComputerPermissionGuideWindow();
-        broadcastPermissionGuideCancelled();
-      },
-      onCompleted: () => {
-        if (!ownsNativeHost()) return;
-        closeComputerPermissionGuideWindow();
-      },
-      onExited: () => {
-        if (!ownsNativeHost()) return;
-        if (!nativeGuideAttached) {
-          clearNativeAttachTimeout();
-          nativeHost = null;
-          fallbackRequested = true;
-          showElectronFallback();
-          log.warn(
-            'native Computer Use permission coach exited before attaching; '
-            + 'showing Electron fallback',
-          );
-          return;
-        }
-        log.warn('native Computer Use permission coach exited unexpectedly');
-        closeComputerPermissionGuideWindow();
-        broadcastPermissionGuideCancelled();
-      },
-      onAuthSheetDismissed: () => {
-        if (!ownsNativeHost()) return;
-        log.info('auth sheet dismissed; rechecking permissions');
-        cancelPendingObserverTrailingProbe();
-        void serializePermissionGuideUpdate(
-          'auth sheet dismissed permission recheck',
-          async (gen) => {
-            cancelPendingObserverTrailingProbe();
-            await refreshElectronPermissionGuideStateSerialized({
-              freshPermissionProbe: true,
-              bypassPermissionProbeCache: true,
-              forceBroadcast: true,
-            }, gen);
-          },
-          generation,
-        );
-      },
-      onDragBegan: (permission) => {
-        if (!ownsNativeHost()) return;
-        log.debug('native Computer Use permission drag began', { permission });
-      },
-      onDragEnded: (permission, operation) => {
-        if (!ownsNativeHost()) return;
-        log.debug('native Computer Use permission drag ended', { permission, operation });
-        cancelPendingObserverTrailingProbe();
-        void serializePermissionGuideUpdate(
-          'native permission guide drag completion refresh',
-          async (generation) => {
-            cancelPendingObserverTrailingProbe();
-            if ((operation & 1) !== 0) {
-              const state = readPermissionDragState();
-              state[permission] = true;
-              writePermissionDragState(state);
-            }
-            // Restart the daemon to pick up newly granted permissions.
-            // macOS may kill it on Screen Recording changes, but the
-            // autostart throttle can block revival; fresh bypasses it.
-            await refreshElectronPermissionGuideStateSerialized({
-              freshPermissionProbe: true,
-              bypassPermissionProbeCache: true,
-              forceBroadcast: true,
-            }, generation);
-          },
-          generation,
-        );
-      },
-    });
-    nativeHost = pendingNativeHost;
-    void pendingNativeHost.show(
-      appBundlePath,
-      nativeStateFrom(guideStatus, readPermissionDragState(), lastSwitchLocation),
-      getResolvedMainLocale(),
-    ).then((started) => {
-      // 关闭可能发生在 helper 启动完成之前;旧实例不能重新挂超时或唤起 fallback。
-      if (!ownsNativeHost()) return;
-      if (started) {
-        armNativeAttachTimeout(generation, pendingNativeHost);
-        // Keep observing the real checkbox for the full two-step native flow.
-        // This is what advances Accessibility -> Screen Recording and closes
-        // the coach after the second toggle.
-        startSwitchObserver();
-        return;
-      }
-      nativeHost = null;
-      fallbackRequested = true;
-      showElectronFallback();
-      log.warn('native Computer Use permission coach unavailable; showing Electron fallback');
-    });
-  } else {
-    fallbackRequested = true;
-    showElectronFallback();
-  }
-}
-
-function nativeStateFrom(
-  status: ComputerStatus | null,
-  dragState: PermissionDragState,
-  location: ComputerUseSwitchLocationResult | null,
-): ComputerPermissionGuideNativeState {
-  const permissionState = status?.permissionState;
-  const target = location?.status === 'found' ? location.target : null;
-  return {
-    accessibilityGranted: permissionState?.accessibility === 'granted',
-    screenRecordingGranted: permissionState?.screenRecording === 'granted'
-      && permissionState.screenRecordingCapturable !== 'missing',
-    draggedAccessibility: dragState.accessibility,
-    draggedScreenRecording: dragState.screenRecording,
-    ...(target ? { switchTargetX: target.x, switchTargetY: target.y } : {}),
-    ...(location?.status === 'found' && location.systemWindowBounds
-      ? {
-          switchWindowWidth: location.systemWindowBounds.width,
-          switchWindowHeight: location.systemWindowBounds.height,
-        }
-      : {}),
-  };
+  showElectronFallback();
 }

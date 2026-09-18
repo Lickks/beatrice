@@ -146,56 +146,6 @@ describe('splitGroupDnd', () => {
     }
   });
 
-  it('macOS waits for the native mouse-up path before ending the drag', () => {
-    const row = document.createElement('div');
-    const dataTransfer = {
-      effectAllowed: 'none',
-      setData: vi.fn(),
-      setDragImage: vi.fn(),
-    };
-    const beginPreview = vi.fn().mockResolvedValue(undefined);
-    const endPreview = vi.fn();
-    const openOutside = vi.fn().mockResolvedValue(false);
-    const electronApiDescriptor = Object.getOwnPropertyDescriptor(window, 'electronAPI');
-    Object.defineProperty(window, 'electronAPI', {
-      configurable: true,
-      value: {
-        platform: 'darwin',
-        maker: {
-          beginSessionDragPreview: beginPreview,
-          endSessionDragPreview: endPreview,
-          openSessionInNewWindowIfDroppedOutside: openOutside,
-        },
-      },
-    });
-
-    startSessionDrag(
-      {
-        target: row,
-        currentTarget: row,
-        dataTransfer,
-        preventDefault: vi.fn(),
-      },
-      {
-        sessionId: 'session-a',
-        enabled: true,
-        needsDedicatedHandle: false,
-      },
-    );
-    window.dispatchEvent(new Event('pointerup'));
-    expect(endPreview).not.toHaveBeenCalled();
-    expect(openOutside).not.toHaveBeenCalled();
-
-    window.dispatchEvent(new Event('dragend'));
-    expect(endPreview).toHaveBeenCalledOnce();
-    expect(openOutside).toHaveBeenCalledWith('session-a', undefined);
-    if (electronApiDescriptor) {
-      Object.defineProperty(window, 'electronAPI', electronApiDescriptor);
-    } else {
-      Reflect.deleteProperty(window, 'electronAPI');
-    }
-  });
-
   it('按 Escape 取消原生拖拽时不会请求窗口外开窗', () => {
     mockPreviewPalette();
     const row = document.createElement('div');

@@ -2,7 +2,7 @@
  * sqlite-vec 扩展加载器。
  *
  * 职责：
- *   - 按 platform-arch 拼出 vec0.dylib / vec0.dll 路径
+ *   - 拼出 win32-x64/vec0.dll 路径（桌面端只发 win32-x64）
  *   - dev:  __dirname 上跳两级找 native/sqlite-vec/（和 drizzle 路径约定一致）
  *   - prod: process.resourcesPath/app.asar.unpacked/native/sqlite-vec/
  *   - 成功加载后跑 vec_version() 拿版本号并缓存结果
@@ -31,15 +31,9 @@ export interface SqliteVecLoadResult {
 /** module-level state: 最近一次加载结果 */
 let _lastResult: SqliteVecLoadResult | null = null;
 
-function platformDir(): string {
-  return `${process.platform}-${process.arch}`;
-}
-
-function libFilename(): string {
-  if (process.platform === 'win32') return 'vec0.dll';
-  if (process.platform === 'linux') return 'vec0.so';
-  return 'vec0.dylib';
-}
+/** 随包分发的 sqlite-vec 扩展只有 win32-x64 一份。 */
+const SQLITE_VEC_PLATFORM_DIR = 'win32-x64';
+const SQLITE_VEC_LIB_FILENAME = 'vec0.dll';
 
 /**
  * 解析 vec0 扩展库绝对路径。
@@ -48,7 +42,12 @@ function libFilename(): string {
  * prod: process.resourcesPath/app.asar.unpacked/native/sqlite-vec/
  */
 export function resolveSqliteVecExtPath(): string {
-  const relPath = path.join('native', 'sqlite-vec', platformDir(), libFilename());
+  const relPath = path.join(
+    'native',
+    'sqlite-vec',
+    SQLITE_VEC_PLATFORM_DIR,
+    SQLITE_VEC_LIB_FILENAME,
+  );
   if (app.isPackaged) {
     return path.join(process.resourcesPath, 'app.asar.unpacked', relPath);
   }

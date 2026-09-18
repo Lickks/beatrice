@@ -61,13 +61,7 @@ function ComposerHarness({ onEditor }: { onEditor?: (editor: Editor) => void }) 
             },
             {
               type: 'mentionChip',
-              attrs: {
-                kind: 'plugin-capability',
-                label: 'ios-simulator',
-                path: 'ios-simulator',
-                pluginId: 'ios-simulator',
-                sourceLabel: 'iOS Simulator',
-              },
+              attrs: { kind: 'dir', label: 'src', path: 'src' },
             },
             { type: 'text', text: ' /skill between ' },
             {
@@ -151,12 +145,7 @@ describe('composer atomic chip presentation', () => {
       expect(atom?.querySelector('button')).toBeNull();
     }
     expect(container.querySelector('[data-mention-chip][data-kind="slash"]')).toBeNull();
-    expect(
-      container.querySelector(
-        '[data-mention-chip][data-kind="plugin-capability"] svg.lucide-puzzle',
-      ),
-    ).toBeTruthy();
-    expect(container.textContent).toContain('ios-simulator');
+    expect(container.textContent).toContain('src');
     expect(container.textContent).toContain('/skill');
   });
 
@@ -252,7 +241,7 @@ describe('composer atomic chip presentation', () => {
       }
     });
     expect(atomOrder).toEqual([
-      'mentionChip:plugin-capability',
+      'mentionChip:dir',
       'pastedTextChip',
       'composerQuote',
       'mentionChip:file',

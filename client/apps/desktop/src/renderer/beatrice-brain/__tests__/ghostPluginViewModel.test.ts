@@ -11,7 +11,6 @@ import {
   filterGhostPluginItems,
   ghostFallbackIconKind,
   ghostPanelOwnerKey,
-  ghostPrimaryAction,
   marketPresentationForInstalledGhost,
   nextOpenPanelIdForOwner,
   sortGhostPluginItemsByRecentUse,
@@ -109,7 +108,6 @@ describe('ghostPluginViewModel', () => {
         enabled: true,
         canUse: true,
         tabPanel: false,
-        hostCapability: null,
       },
       {
         id: 'lizi-mivo',
@@ -119,7 +117,6 @@ describe('ghostPluginViewModel', () => {
         enabled: true,
         canUse: true,
         tabPanel: false,
-        hostCapability: null,
       },
       {
         id: 'slack',
@@ -129,7 +126,6 @@ describe('ghostPluginViewModel', () => {
         enabled: true,
         canUse: true,
         tabPanel: false,
-        hostCapability: null,
       },
     ] satisfies GhostPluginListItem[];
 
@@ -220,25 +216,8 @@ describe('ghostPluginViewModel', () => {
       name: 'XD Mivo',
       enabled: true,
       canUse: true,
-      hostCapability: null,
       version: '1.5.10',
     });
-  });
-
-  it('projects the iOS Simulator slot as an explicit Host capability action', () => {
-    const item = toGhostPluginListItem(
-      installed({
-        manifest: manifest({
-          command: undefined,
-          slots: ['skill', 'ios-simulator'],
-          tools: undefined,
-          network: undefined,
-        }),
-      }),
-    );
-
-    expect(item.hostCapability).toBe('ios-simulator');
-    expect(ghostPrimaryAction(item)).toBe('capability');
   });
 
   it('overlays exact installed market presentation without changing runtime facts', () => {

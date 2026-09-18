@@ -1,6 +1,5 @@
 import { dialog, ipcMain, screen, BrowserWindow, type Display, type OpenDialogOptions } from 'electron';
 import path from 'node:path';
-import { release as getOsRelease } from 'node:os';
 import { SESSION_ACTIVITY_CHANNEL, type SessionActivityPayload } from '@cindy/device-link';
 import {
   isTerminalAgentErrorEvent,
@@ -46,7 +45,6 @@ import {
   isAgentIslandMascotSkin,
   isAgentIslandSoundChoice,
   isAgentIslandSoundId,
-  isAgentIslandSupportedPlatform,
   isSilentAgentIslandSoundChoice,
   normalizeAgentIslandDisplayTarget,
   normalizeAgentIslandSoundChoice,
@@ -106,14 +104,11 @@ import { createLocalizedToolRowWording } from './toolWording.js';
 import {
   type AgentIslandDisplayIdentity,
   type AgentIslandLayoutPreference,
+  type AgentIslandNativeFrame,
+  type AgentIslandNativeScreenMetrics,
   computeAgentIslandCarrierSize,
   computeAgentIslandWindowBounds,
 } from './geometry.js';
-import {
-  MacAgentIslandNativeHost,
-  type AgentIslandNativeFrame,
-  type AgentIslandNativeScreenMetrics,
-} from './MacAgentIslandNativeHost.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from './displayConfig.js';
 import {
   readAgentIslandDetachedLayoutPreferences,
@@ -123,16 +118,6 @@ import {
 } from './layoutPreferenceStore.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
-import {
-  beginProtectedFolderCheck,
-  detectProtectedFolderEperm,
-  endProtectedFolderCheck,
-  markEpermGuidanceShown,
-  openFolderPrivacySettings,
-  probeProtectedFolderAccess,
-  releaseEpermGuidance,
-  type ProtectedFolderKind,
-} from '../file-access/permissions.js';
 import { SessionActivityRelay } from './sessionActivityRelay.js';
 
 const log = createLogger('agent-island');
@@ -172,6 +157,12 @@ export interface AgentIslandServiceDeps {
   onSessionActivityChange?: (activity: readonly AgentIslandSessionActivity[]) => void;
 }
 
+/**
+ * Output port of the Agent Island state machine. The macOS Swift/AppKit island
+ * window that used to implement it has been retired, so the only implementation
+ * left is the headless adapter below; the port is kept because the state
+ * machine's display state and activity snapshots are still real data.
+ */
 interface AgentIslandNativeRenderer {
   readonly failed: boolean;
   readonly headless?: boolean;
@@ -187,6 +178,7 @@ interface AgentIslandNativeRenderer {
 
 type AgentIslandPermissionDecision = Extract<InteractionDecision, { kind: 'permission' }>;
 
+/** Headless adapter: keeps the state machine publishing without a native window. */
 const HEADLESS_AGENT_ISLAND_NATIVE_HOST: AgentIslandNativeRenderer = {
   failed: false,
   headless: true,
@@ -200,26 +192,19 @@ let serviceSingleton: AgentIslandService | null = null;
 /**
  * Creates the process-wide Agent Island activity coordinator.
  *
- * On platforms without the native island UI we still keep the state machine
- * alive in headless mode because remote session lists use the same compact
- * activity snapshots.
+ * There is no native island window: the state machine runs headless and the
+ * Windows sidebar consumes the compact activity snapshots it broadcasts.
  */
 export function initAgentIslandService(deps: AgentIslandServiceDeps): AgentIslandService | null {
   if (serviceSingleton) return serviceSingleton;
-  const supportsNativeIsland = isAgentIslandSupportedPlatform(process.platform, getOsRelease());
   serviceSingleton = new AgentIslandService({
     ...deps,
-    nativeHost: deps.nativeHost ?? (supportsNativeIsland ? undefined : HEADLESS_AGENT_ISLAND_NATIVE_HOST),
+    nativeHost: deps.nativeHost ?? HEADLESS_AGENT_ISLAND_NATIVE_HOST,
   });
-  // 台前会话上报所有平台都要接(侧栏完成绿点的抑制依赖它);有原生岛的平台由
-  // registerIpc 一并注册,无岛平台在这里单独注册。其余平台 setEnabled(false) 后,
-  // 状态机照旧以无头模式运行并把活动快照广播给 renderer(见 publish 的免岛分支)。
-  if (supportsNativeIsland) {
-    serviceSingleton.registerIpc();
-  } else {
-    serviceSingleton.registerVisibleSessionIpc();
-    serviceSingleton.setEnabled(false);
-  }
+  // 台前会话上报是侧栏完成绿点抑制的前提,必须在启动时接上;其余设置类 IPC 供
+  // 灵动岛设置面板读写偏好(音效/皮肤/显示目标),一并注册。
+  serviceSingleton.registerIpc();
+  serviceSingleton.setEnabled(false);
   return serviceSingleton;
 }
 
@@ -276,9 +261,10 @@ function canonicalSessionActivity(
 }
 
 /**
- * Owns Agent Island display arbitration in main. Rendering is macOS-native:
- * the Swift/AppKit helper owns the system-level panel, shape, shadow and hover
- * tracking while TypeScript owns product state and session prioritization.
+ * Owns Agent Island activity arbitration in main. The macOS-native island
+ * window has been retired; this service keeps the state machine alive for the
+ * Windows sidebar, which renders the same compact per-session activity
+ * snapshots (attention dots / in-progress lines).
  */
 export class AgentIslandService {
   private readonly sessionActivityListeners = new Set<
@@ -360,20 +346,7 @@ export class AgentIslandService {
     setAgentIslandToolWording(this.state, createLocalizedToolRowWording());
     this.layoutPreferencesByDisplayId = readAgentIslandLayoutPreferences();
     this.detachedLayoutPreferences = readAgentIslandDetachedLayoutPreferences();
-    this.nativeHost = deps.nativeHost ?? new MacAgentIslandNativeHost({
-      onPointerZones: (zones) => this.handleNativePointerZones(zones),
-      onExpand: (displayId) => this.handleNativeExpand(displayId),
-      onFocusSession: (sessionId) => this.focusSession(sessionId),
-      onOpenSettings: () => this.dispatchMainWindowCommand('open-agent-island-settings', { playSelectSound: true }),
-      onNewMessage: () => this.dispatchMainWindowCommand('new-maker', { playSelectSound: true }),
-      onToggleSound: () => this.dispatchMainWindowCommand('toggle-agent-island-sound'),
-      onPermissionAction: (action) => this.handlePermissionAction(action),
-      onOutsideClick: () => this.handleOutsideClick(),
-      onLayoutDragActive: (active) => this.handleNativeLayoutDragActive(active),
-      onLayoutPreference: (preference) => this.handleNativeLayoutPreference(preference),
-      onContentHeight: (height) => this.handleNativeContentHeight(height),
-      onScreenMetrics: (metrics) => this.handleNativeScreenMetrics(metrics),
-    });
+    this.nativeHost = deps.nativeHost ?? HEADLESS_AGENT_ISLAND_NATIVE_HOST;
     this.headless = this.nativeHost.headless === true;
   }
 
@@ -481,11 +454,9 @@ export class AgentIslandService {
   }
 
   /**
-   * 「用户正在看哪条会话」的上报。**所有平台都要注册** —— 它同时服务两件事:
-   * 台前会话的已读 ack,以及 shouldSmartSuppressSession 对前台完成态未读的抑制
-   * (侧栏完成绿点是否亮就取决于它)。非 mac 没有岛面,但侧栏消费的是同一份活动
-   * 快照,不注册就会让「正在看的会话跑完仍亮绿点、必须切走再切回」。
-   * 岛 UI 及其余设置项仍是 mac 专属,见 registerIpc。
+   * 「用户正在看哪条会话」的上报。它同时服务两件事:台前会话的已读 ack,以及
+   * shouldSmartSuppressSession 对前台完成态未读的抑制(侧栏完成绿点是否亮就取决于
+   * 它)。不注册就会让「正在看的会话跑完仍亮绿点、必须切走再切回」。
    */
   registerVisibleSessionIpc(): void {
     ipcMain.handle(AGENT_ISLAND_SET_VISIBLE_SESSION_CHANNEL, (event, sessionId: unknown) => {
@@ -789,19 +760,6 @@ export class AgentIslandService {
     if (!isCompletionDoneEvent(event)) {
       this.clearCompletedSilencedRunForNewActivity(hydrated.sessionId);
       this.deferredCompletions.delete(hydrated.sessionId);
-    }
-    if (process.platform === 'darwin' && event.type === 'tool_result_full') {
-      const data = event.data as { fullText?: string; isError?: boolean } | undefined;
-      // Codex marks successful results explicitly; Claude Code currently omits isError.
-      // Skip only a known success so Claude Code EPERM output still receives guidance.
-      const folderKind = data?.isError !== false && data?.fullText
-        ? detectProtectedFolderEperm(data.fullText)
-        : null;
-      if (folderKind) {
-        void this.resolveProtectedFolderDenial(folderKind).catch((error: unknown) => {
-          log.warn('protected folder guidance flow failed', { kind: folderKind, error });
-        });
-      }
     }
     // remote_daemon_closed is recoverable (next send recreates handle). Soft-stop
     // the error and silence follow-up status/done so island never flashes error/complete.
@@ -1310,58 +1268,6 @@ export class AgentIslandService {
       workingDir: cached?.workingDir ?? meta.workingDir,
       workspaceKind: cached?.workspaceKind ?? meta.workspaceKind,
     };
-  }
-
-  /**
-   * agent 输出里的关键词只是粗筛,真相由 Main 亲自向系统核实一次:
-   *
-   * - 读得动 → 那条 EPERM 与 TCC 无关(agent 常常只是读到了**写着这个词的文件内容**),
-   *   什么都不做,也不消耗该目录的提醒名额。
-   * - 读不动 → 确认被拒,才提示用户。这次探测同时把 TCC 归因落到 Beatrice.app 上,系统
-   *   自己的授权弹窗有机会出现;用户在系统弹窗里点了允许,readdir 随即成功,这里就不再
-   *   叠一个自制弹窗。只有系统确实不肯再问(此前被拒过)才走到引导去系统设置这一步。
-   */
-  private async resolveProtectedFolderDenial(kind: ProtectedFolderKind): Promise<void> {
-    if (!beginProtectedFolderCheck(kind)) return;
-    try {
-      const access = await probeProtectedFolderAccess(kind);
-      if (access !== 'denied') {
-        log.debug(`protected folder guidance skipped: kind=${kind} access=${access}`);
-        return;
-      }
-      markEpermGuidanceShown(kind);
-      try {
-        await this.showFolderEpermGuidance(kind);
-      } catch (error) {
-        releaseEpermGuidance(kind);
-        log.warn('failed to show folder access guidance', { kind, error });
-      }
-    } finally {
-      endProtectedFolderCheck(kind);
-    }
-  }
-
-  private async showFolderEpermGuidance(kind: ProtectedFolderKind): Promise<void> {
-    const folderName = t(`fileAccess.epermGuidance.folderNames.${kind.toLowerCase()}`);
-    const options = {
-      type: 'warning' as const,
-      title: t('fileAccess.epermGuidance.title'),
-      message: t('fileAccess.epermGuidance.message').replace('{{folder}}', folderName),
-      detail: t('fileAccess.epermGuidance.detail'),
-      buttons: [
-        t('fileAccess.epermGuidance.openSystemSettings'),
-        t('fileAccess.epermGuidance.cancel'),
-      ],
-      defaultId: 0,
-      cancelId: 1,
-    };
-    const mainWindow = this.deps.getMainWindow();
-    const result = mainWindow && !mainWindow.isDestroyed()
-      ? await dialog.showMessageBox(mainWindow, options)
-      : await dialog.showMessageBox(options);
-    if (result.response === 0) {
-      await openFolderPrivacySettings(kind);
-    }
   }
 
   private ensureMetadata(sessionId: string): void {

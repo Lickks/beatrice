@@ -28,28 +28,6 @@ type VoiceInputConnectionTestResult =
 type DesktopLoginAction = import('../shared/authIpc').DesktopLoginAction;
 type DesktopLoginActionResult = import('../shared/authIpc').DesktopLoginActionResult;
 type UtilityTextFailure = import('../shared/utilityTextResult').UtilityTextFailure;
-type IOSSimulatorSessionStatus = import('../shared/iosSimulatorIpc').IOSSimulatorSessionStatus;
-type IOSSimulatorAccessRequest = import('../shared/iosSimulatorIpc').IOSSimulatorAccessRequest;
-type IOSSimulatorAccessRequestResult =
-  import('../shared/iosSimulatorIpc').IOSSimulatorAccessRequestResult;
-type IOSSimulatorStatusRequest = import('../shared/iosSimulatorIpc').IOSSimulatorStatusRequest;
-type IOSSimulatorToolRequest = import('../shared/iosSimulatorIpc').IOSSimulatorToolRequest;
-type IOSSimulatorToolResponse = import('../shared/iosSimulatorIpc').IOSSimulatorToolResponse;
-type IOSSimulatorAgentControlRequest =
-  import('../shared/iosSimulatorIpc').IOSSimulatorAgentControlRequest;
-type IOSSimulatorFocusRequest = import('../shared/iosSimulatorIpc').IOSSimulatorFocusRequest;
-type IOSSimulatorH264FramePush = import('../shared/iosSimulatorIpc').IOSSimulatorH264FramePush;
-type IOSSimulatorRouteStatusPush = import('../shared/iosSimulatorIpc').IOSSimulatorRouteStatusPush;
-type IOSSimulatorLiveTouchRequest =
-  import('../shared/iosSimulatorIpc').IOSSimulatorLiveTouchRequest;
-type IOSSimulatorMutationControlRequest =
-  import('../shared/iosSimulatorIpc').IOSSimulatorMutationControlRequest;
-type IOSSimulatorViewerRouteRequest =
-  import('../shared/iosSimulatorIpc').IOSSimulatorViewerRouteRequest;
-type IOSSimulatorViewerVisibilityRequest =
-  import('../shared/iosSimulatorIpc').IOSSimulatorViewerVisibilityRequest;
-type IOSSimulatorStreamProfileRequest =
-  import('../shared/iosSimulatorIpc').IOSSimulatorStreamProfileRequest;
 type ProviderRoutingPayload = import('@cindy/model-providers').Provider['routing'];
 type MakerSessionTreeSnapshot = import('@cindy/maker-core').SessionTreeSnapshot;
 type BrowserBackendHealth = import('../shared/browserBackend').BrowserBackendHealth;
@@ -969,63 +947,6 @@ interface BrowserAvailability {
   executablePath: string | null;
 }
 
-type AndroidMcpErrorCode =
-  | 'ADB_NOT_FOUND'
-  | 'NO_DEVICE'
-  | 'MULTIPLE_DEVICES'
-  | 'DEVICE_UNAUTHORIZED'
-  | 'DEVICE_OFFLINE'
-  | 'UI_DUMP_FAILED'
-  | 'SCREENSHOT_FAILED'
-  | 'INVALID_NODE'
-  | 'ANDROID_DRIVER_ERROR';
-
-type AndroidAdbPathSource = 'custom' | 'env' | 'prepared' | 'bundled' | 'sdk' | 'path' | 'fallback';
-
-interface AndroidConnectedDevice {
-  device_serial: string;
-  state: string;
-  product?: string;
-  model?: string;
-  device?: string;
-  transport_id?: string;
-  usb?: string;
-}
-
-interface AndroidAdbPreparationState {
-  supported: boolean;
-  ready: boolean;
-  platform: string;
-  path: string | null;
-  source: AndroidAdbPathSource | null;
-  error?: string;
-}
-
-interface AndroidStatusSummary {
-  adb_available: boolean;
-  adb_path: string | null;
-  adb_path_source?: AndroidAdbPathSource | null;
-  adb_preparation?: AndroidAdbPreparationState;
-  version: string | null;
-  devices: AndroidConnectedDevice[];
-  default_device_serial?: string | null;
-  configured_default_device_serial?: string | null;
-  issue?: AndroidMcpErrorCode | null;
-  error?: string;
-}
-
-interface AndroidAutomationSettings {
-  defaultDeviceSerial: string | null;
-  adbPathOverride: string | null;
-}
-
-interface AndroidAutomationConfigState {
-  value: AndroidAutomationSettings;
-  isCustomized: boolean;
-  defaults: AndroidAutomationSettings;
-  customizedKeys: string[];
-}
-
 interface ProjectAutomationConsent {
   workingDir: string;
   consentedAt: number;
@@ -1805,12 +1726,10 @@ interface ElectronAPI {
     stopModifierShortcutRecording: () => Promise<VoiceInputGlobalResult>;
     onModifierShortcutKeys: (callback: (payload: { keys: string[] }) => void) => () => void;
     /** 「待授权」快捷键在设置页之外自动恢复失败（helper 起不来）。 */
-    onShortcutRecoveryFailed: (callback: () => void) => () => void;
     /**
      * 取走「自动恢复失败」这条待通知状态（取走即清，一次 App 运行只提示一次）。
      * 挂载时也要主动取一次：失败可能发生在常挂载 UI 之前，那时推送没有订阅者。
      */
-    consumeShortcutRecoveryFailure: () => Promise<{ failed: boolean }>;
     onGlobalShortcutTrigger: (
       callback: (payload?: { id?: string; phase?: 'start' | 'tap' | 'end' }) => void,
     ) => () => void;
@@ -3594,12 +3513,6 @@ interface ElectronAPI {
    *  `{ moved: false }` on non-darwin or when the app is already in
    *  /Applications. */
   moveToApplicationsFolder: () => Promise<{ moved: boolean }>;
-
-  // Fullscreen state
-  onFullscreenChange: (callback: (isFullscreen: boolean) => void) => () => void;
-  /** Query current fullscreen state synchronously on mount (covers IPC events
-   *  that fired before the renderer had a chance to subscribe). */
-  getFullscreenState: () => Promise<boolean>;
 
   /** 窗口是否对用户不可见(最小化 / hide)。装饰动画闸门用它兜底 ——
    *  backgroundThrottling 关闭时 document.visibilityState 会一直停在 visible。 */
@@ -6182,39 +6095,6 @@ interface ElectronAPI {
     browser: {
       status: () => Promise<BrowserAvailability>;
       openForLogin: () => Promise<{ launched: boolean }>;
-    };
-    android: {
-      status: () => Promise<AndroidStatusSummary>;
-      getConfig: () => Promise<AndroidAutomationConfigState>;
-      setDefaultDevice: (
-        defaultDeviceSerial: string | null,
-      ) => Promise<AndroidAutomationConfigState>;
-      setAdbPath: (adbPathOverride: string | null) => Promise<AndroidAutomationConfigState>;
-      prepareAdb: () => Promise<AndroidAdbPreparationState>;
-    };
-    iosSimulator: {
-      requestAccess: (
-        request: IOSSimulatorAccessRequest,
-      ) => Promise<IOSSimulatorAccessRequestResult>;
-      status: (request: IOSSimulatorStatusRequest) => Promise<IOSSimulatorSessionStatus>;
-      call: (request: IOSSimulatorToolRequest) => Promise<IOSSimulatorToolResponse>;
-      setAgentControl: (
-        request: IOSSimulatorAgentControlRequest,
-      ) => Promise<IOSSimulatorToolResponse>;
-      setMutationControl: (
-        request: IOSSimulatorMutationControlRequest,
-      ) => Promise<IOSSimulatorToolResponse>;
-      setViewerVisibility: (
-        request: IOSSimulatorViewerVisibilityRequest,
-      ) => Promise<IOSSimulatorToolResponse>;
-      latestFrame: (request: IOSSimulatorViewerRouteRequest) => Promise<IOSSimulatorToolResponse>;
-      setStreamProfile: (
-        request: IOSSimulatorStreamProfileRequest,
-      ) => Promise<IOSSimulatorToolResponse>;
-      liveTouch: (request: IOSSimulatorLiveTouchRequest) => Promise<IOSSimulatorToolResponse>;
-      onH264Frame: (callback: (payload: IOSSimulatorH264FramePush) => void) => () => void;
-      onRouteStatus: (callback: (payload: IOSSimulatorRouteStatusPush) => void) => () => void;
-      onFocusRequest: (callback: (request: IOSSimulatorFocusRequest) => void) => () => void;
     };
     computer: {
       status: (options?: ComputerDriverStatusOptions) => Promise<ComputerDriverStatus>;

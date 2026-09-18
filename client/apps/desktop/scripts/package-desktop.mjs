@@ -7,17 +7,14 @@
 // 全程不写 OSS/CDN;发布(上传、update manifest、canary/stable)由后续的
 // publish 侧脚本读 build-info.json 接手。
 //
+// 目标平台固定为 Windows x64:macOS / Linux 的打包链路已退役,--platform /
+// --arch 只为「显式确认目标」而留,传别的值一律报错退出。
+//
 // 用法:
 //   node scripts/package-desktop.mjs [options]
 //
-//   --platform win32|darwin|linux   默认当前平台(不支持交叉打包)
-//   --arch     x64|arm64            显式传 = 只打该单架构;缺省时 darwin
-//                                   双架构连打(arm64 + x64,同一版本号,
-//                                   与发布侧 canary/promote 的 mac 双架构
-//                                   默认行为对齐),win/linux 取当前 arch
-//                                   (linux 两种 arch 都可打,但只能在同架构
-//                                   宿主上——原生模块与 vec0.so 不交叉编译;
-//                                   win32 仅 x64)
+//   --platform win32                唯一合法值(缺省即 win32)
+//   --arch     x64                  唯一合法值(缺省即 x64)
 //   --region   cn|global|dev        版本无关包默认 global；传 --version 时必填，
 //                                   决定应用身份、端点清单与发布目标
 //   --version  x.y.z|major|minor|patch
@@ -25,18 +22,16 @@
 //              (updateService 对 0.0.0 短路),开源社区拉仓即可打;
 //              bump 关键字会只读拉一次 CDN manifest 取基线——这是打包阶段
 //              仅存的 CDN 依赖,显式 x.y.z 则不再碰 CDN manifest。
-//              (agent 侧车二进制走缓存优先的 ensureBinary:已就位且版本
-//              匹配 pin 时跳过下载;首次打包仍需网络拉一次,之后可离线。)
+//              (ripgrep 走缓存优先的 ensureBinary:已就位且版本匹配 pin 时
+//              跳过下载;首次打包仍需网络拉一次,之后可离线。)
 //   --skip-smoke                    跳过 packaged smoke test(调试用)
-//   --allow-unsigned                有版本打包放行无签名(win 缺 CINDY_WIN_SIGN_CMD /
-//                                   mac 缺 APPLE_APP_PASSWORD 时降级 ad-hoc)
+//   --allow-unsigned                有版本打包放行无签名(缺 CINDY_WIN_SIGN_CMD 时)
 //   --no-sign                       主动跳过签名(即使签名配置在手;隐含 --allow-unsigned)。
 //                                   外部签名命令依赖发布方自己的环境,不具备
 //                                   该环境的机器打版本无关包时用它
 //
-// 产物: <仓库根>/release/<version|unversioned>/client/<platform-arch>/
-//   beatrice-<version|unversioned>-Setup.exe / -<arch>.dmg /
-//              -<amd64|arm64>.deb                        安装包
+// 产物: <仓库根>/release/<version|unversioned>/client/win32-x64/
+//   beatrice-<version|unversioned>-Setup.exe             安装包(NSIS)
 //   beatrice-<version>-hotfix.zip                        热更包(仅有版本时)
 //   build-info.json                                      发布侧唯一输入
 // =============================================================================
@@ -49,41 +44,26 @@ import { ensureBinary } from '../../../scripts/ensure-agent-binaries.mjs';
 import { desktopClientBuildEnv } from '../../../scripts/shared/client-endpoint-build-env.mjs';
 import {
   DESKTOP_ROOT,
-  RELEASE_DIR,
   REPO_RELEASE_DIR,
-  PACKAGED_APP_NAME,
-  packagedAppName,
   loadDotenv,
-  exec,
   sha256,
   writePackageVersion,
   runDbValidate,
   verifyPackagedDrizzle,
   runSmokeTest,
-  runIOSSimulatorReleaseGate,
   fetchExistingManifestIfAvailable,
-  findInstallerArtifact,
-  ensureLinuxRuntimeAssets,
-  logLinuxPackagingRequirements,
-  writeMacEntitlements,
-  macWebAuthnKeychainAccessGroup,
-  embedMacWebAuthnProvisioningProfile,
-  readMacBundleIdentifier,
-  adhocSignMacApp,
-  resolveAppleIdentity,
-  signMacAppWithIdentity,
-  notarizeMacApp,
-  createMacDMG,
 } from './ci/lib.mjs';
 import {
+  TARGET_PLATFORM,
+  TARGET_ARCH,
+  TARGET_PLATFORM_KEY,
   parsePackageArgs,
   resolvePackageVersion,
   artifactRelDir,
   artifactBaseName,
   buildBuildInfo,
-  debianArch,
 } from './ci/package-lib.mjs';
-import { applyMacSigningConfigToEnv, applyReleaseCdnBaseUrlToEnv } from './ci/release-regions.mjs';
+import { applyReleaseCdnBaseUrlToEnv } from './ci/release-regions.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -123,7 +103,6 @@ async function fetchCdnBaselineVersion(platformKey, region) {
   // 打包不发布,env 里通常没有 CDN 配置——按 region 从 release-regions.json
   // 只注入 cdnBaseUrl(env 显式值优先),满足这次只读拉取即可。
   applyReleaseCdnBaseUrlToEnv(region);
-  // mac 双架构 manifest 同版本,任一即可;win/linux 用各自 key。
   const manifest = await fetchExistingManifestIfAvailable(platformKey, region);
   if (!manifest) {
     throw new Error(`CDN 上没有 ${platformKey} 的 manifest,无法计算 bump 基线;请显式传 --version x.y.z`);
@@ -136,7 +115,6 @@ async function fetchCdnBaselineVersion(platformKey, region) {
 // Windows 上杀掉所有可执行文件位于 dir 下的进程(打包 smoke/验收常留下
 // out/ 里的 Beatrice.exe 实例,其 cwd 与二进制都会锁住 out 树)。
 function killProcessesUnderDir(dir) {
-  if (process.platform !== 'win32') return [];
   let out = '';
   try {
     out = execFileSync(
@@ -204,11 +182,11 @@ function cleanOutDir() {
   process.exit(1);
 }
 
-function runForgeMake({ platform, arch, region, version, versionless, noSign, webAuthnAppleTeamId }) {
+function runForgeMake({ region, version, noSign }) {
   console.log('==> Building remote bundles...');
   execSync('node scripts/build-remote-bundles.mjs', { cwd: DESKTOP_ROOT, stdio: 'inherit' });
 
-  console.log(`==> Running electron-forge make (${platform}-${arch}, region=${region})...`);
+  console.log(`==> Running electron-forge make (${TARGET_PLATFORM_KEY}, region=${region})...`);
   const forgeEnv = {
     ...process.env,
     NODE_ENV: 'production',
@@ -218,9 +196,6 @@ function runForgeMake({ platform, arch, region, version, versionless, noSign, we
     CINDY_AUTH_REGION: region,
     // forge.config.ts 注入 packagerConfig.appVersion;版本无关时为占位 0.0.0。
     APP_VERSION: version,
-    // 只给最终会做 Developer ID 签名的 macOS bundle 烘焙 Team ID。ad-hoc、
-    // dev 与其它平台显式置空，避免继承 shell 里的陈旧值后误启 Touch ID。
-    CINDY_WEBAUTHN_APPLE_TEAM_ID: webAuthnAppleTeamId ?? '',
   };
   // Git Bash(agent 常用 shell)会导出 NoDefaultCurrentDirectoryInExePath=1,
   // 使 cmd.exe 不再搜索当前目录——node-pty rebuild 时 winpty.gyp 的
@@ -233,12 +208,16 @@ function runForgeMake({ platform, arch, region, version, versionless, noSign, we
   // --no-sign:摘掉 CINDY_WIN_SIGN_CMD,让 forge postPackage 的内部 exe 签名一并
   // 跳过(forge.config.ts 只认这个 env;不摘的话外部签名命令失败会挂整个 make)。
   if (noSign) delete forgeEnv.CINDY_WIN_SIGN_CMD;
-  execSync(`npx electron-forge make --platform ${platform} --arch ${arch}`, {
-    cwd: DESKTOP_ROOT,
-    stdio: 'inherit',
-    env: forgeEnv,
-  });
-  const packagedDir = path.join(DESKTOP_ROOT, 'out', `${PACKAGED_APP_NAME}-${platform}-${arch}`);
+  // 走 bun 的本地 bin 解析(仓库没有 npm runner):electron-forge 是
+  // apps/desktop 的 devDependency,`bun run --cwd <包目录> <bin>` 会把它解析到
+  // 本地安装的那份再执行。用 execFileSync 数组传参,不经 shell,路径里的元字符
+  // 不会被外层展开。
+  execFileSync(
+    'bun',
+    ['run', '--cwd', DESKTOP_ROOT, 'electron-forge', 'make', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
+    { stdio: 'inherit', env: forgeEnv },
+  );
+  const packagedDir = path.join(DESKTOP_ROOT, 'out', TARGET_PLATFORM_KEY);
   if (!fs.existsSync(packagedDir)) {
     throw new Error(
       `electron-forge make 结束但没有应用目录 ${packagedDir}。不要把空成功当成已打包。`,
@@ -249,38 +228,6 @@ function runForgeMake({ platform, arch, region, version, versionless, noSign, we
 /** PowerShell 单引号字面量转义:内嵌 ' 双写,防路径含单引号时命令截断。 */
 function psq(value) {
   return String(value).replaceAll("'", "''");
-}
-
-/** 物理 ARM64 mac 检测(即使当前进程跑在 Rosetta 下也返回 true;Intel 无该 oid)。 */
-function isPhysicalArm64Mac() {
-  try {
-    return execSync('sysctl -in hw.optional.arm64', { encoding: 'utf8' }).trim() === '1';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * 宿主能否原生执行该 arch 的 packaged app。双架构连打时其中一趟必是跨 arch:
- * arm64 机打 x64(Rosetta 起 x64 Electron 会挂/超时,x64 agent 二进制甚至因缺
- * AVX 死循环),Intel 机打 arm64(根本起不来)。这类 app 不能拿来跑需要"启动
- * 打包产物"的检查(smoke / iOS Simulator release gate)。
- */
-function hostCanExecArch(arch) {
-  return arch === 'arm64' ? isPhysicalArm64Mac() : !isPhysicalArm64Mac();
-}
-
-/** 跳过 smoke 启动前,用 lipo 确认 packaged 主二进制确实是目标架构。 */
-function verifyMacBinaryArch(appName, arch) {
-  const exePath = path.join(
-    DESKTOP_ROOT, 'out', `${appName}-darwin-${arch}`, `${appName}.app`, 'Contents', 'MacOS', appName,
-  );
-  const archInfo = execFileSync('lipo', ['-archs', exePath], { encoding: 'utf8' }).trim();
-  const want = arch === 'arm64' ? 'arm64' : 'x86_64';
-  if (!archInfo.includes(want)) {
-    console.error(`ERROR: expected ${want} binary but lipo reports "${archInfo}" (${exePath})`);
-    process.exit(1);
-  }
 }
 
 function fileEntry(role, filePath) {
@@ -311,9 +258,9 @@ function findSetupExe(makeBaseDir) {
   return walk(makeBaseDir);
 }
 
-async function finishWindows({ artifactDir, baseName, appName, versionless, allowUnsigned, noSign }) {
+async function finishWindows({ artifactDir, baseName, versionless, allowUnsigned, noSign }) {
   const makeBaseDir = path.join(DESKTOP_ROOT, 'out', 'make');
-  const packagedDir = path.join(DESKTOP_ROOT, 'out', `${appName}-win32-x64`);
+  const packagedDir = path.join(DESKTOP_ROOT, 'out', TARGET_PLATFORM_KEY);
   if (!fs.existsSync(packagedDir)) {
     console.error(`ERROR: packaged app directory missing: ${packagedDir}`);
     process.exit(1);
@@ -325,7 +272,7 @@ async function finishWindows({ artifactDir, baseName, appName, versionless, allo
   }
 
   // 签名已全部在 forge make 阶段完成,这里不再后置补签:
-  //   - 包内 exe(Cindy/cindy-updater/loudness/node-pty/adb/rg)由
+  //   - 包内 exe(Cindy/cindy-updater/loudness/node-pty/rg)由
   //     forge.config.ts 的 postPackage signPackagedExes 签;
   //   - 安装器 Setup.exe + 卸载器 Uninstall <App>.exe 由 NSIS maker 的
   //     win.sign(customSign)签(Issue #998)。
@@ -411,162 +358,6 @@ async function finishWindows({ artifactDir, baseName, appName, versionless, allo
   return { files, signing: { installerSigned, internalExesSigned: Boolean(winSignCmd) } };
 }
 
-async function finishDarwin({
-  artifactDir,
-  baseName,
-  appName,
-  arch,
-  versionless,
-  allowUnsigned,
-  noSign,
-  macSigningIdentity,
-  webAuthnProvisioningProfile,
-}) {
-  const packagedDir = path.join(DESKTOP_ROOT, 'out', `${appName}-darwin-${arch}`);
-  const appPath = path.join(packagedDir, `${appName}.app`);
-  if (!fs.existsSync(appPath)) {
-    console.error(`ERROR: ${appPath} not found`);
-    process.exit(1);
-  }
-
-  fs.mkdirSync(RELEASE_DIR, { recursive: true });
-  const helperEntitlementsPath = path.join(RELEASE_DIR, 'build-helper.entitlements');
-  const mainEntitlementsPath = path.join(RELEASE_DIR, 'build-main.entitlements');
-
-  const applePassword = noSign ? undefined : process.env.APPLE_APP_PASSWORD;
-  const wantsRealSigning = !versionless && !noSign;
-  const requireNativeReleaseGate = process.env.CINDY_IOS_SIMULATOR_RELEASE_NATIVE_SMOKE === '1';
-  let signingMode = 'adhoc';
-
-  if (wantsRealSigning && !applePassword && !allowUnsigned) {
-    console.error('ERROR: 有版本的 macOS 打包要求 APPLE_APP_PASSWORD(Developer ID 签名 + 公证)。');
-    console.error('       确要降级 ad-hoc 签名时加 --allow-unsigned(产物无法过 Gatekeeper 分发)。');
-    process.exit(1);
-  }
-
-  const files = [];
-  if (wantsRealSigning && applePassword) {
-    const identity = macSigningIdentity ?? { ...resolveAppleIdentity(), applePassword };
-    const bundleId = readMacBundleIdentifier(appPath);
-    const keychainAccessGroup = webAuthnProvisioningProfile
-      ? macWebAuthnKeychainAccessGroup(identity.teamId, bundleId)
-      : undefined;
-    writeMacEntitlements(helperEntitlementsPath);
-    writeMacEntitlements(mainEntitlementsPath, {
-      appleEvents: true,
-      keychainAccessGroup,
-    });
-    if (keychainAccessGroup) {
-      embedMacWebAuthnProvisioningProfile(appPath, webAuthnProvisioningProfile, {
-        teamId: identity.teamId,
-        bundleId,
-        keychainAccessGroup,
-      });
-    }
-    console.log('==> Signing (Developer ID)...');
-    const iosSimulatorHelperSigned = signMacAppWithIdentity(
-      appPath,
-      helperEntitlementsPath,
-      mainEntitlementsPath,
-      identity,
-      { keychainAccessGroup, arch },
-    );
-    if (requireNativeReleaseGate && !iosSimulatorHelperSigned) {
-      throw new Error(
-        'CINDY_IOS_SIMULATOR_RELEASE_NATIVE_SMOKE=1 requires a packaged Native Helper',
-      );
-    }
-    console.log('==> Notarizing...');
-    notarizeMacApp(appPath, identity);
-    signingMode = 'developer-id+notarized';
-    if (hostCanExecArch(arch)) {
-      runIOSSimulatorReleaseGate(
-        appPath,
-        arch,
-        iosSimulatorHelperSigned ? 'verified' : 'untrusted',
-        requireNativeReleaseGate,
-      );
-    } else if (requireNativeReleaseGate) {
-      // 显式要求的 native smoke 必须在能原生运行目标 arch 的受控发布机上跑
-      // (要 boot 模拟器 + 起 native sidecar)。此处跳过会把它悄悄降级成"无门禁",
-      // 违背 docs/ios-simulator-integration-plan.md 的发布约束——宁可失败,逼操作者
-      // 换到匹配的宿主机。
-      throw new Error(
-        `CINDY_IOS_SIMULATOR_RELEASE_NATIVE_SMOKE=1 requires a host that can natively run the ${arch} package`,
-      );
-    } else {
-      // 跨 arch 连打:该产物在本机跑不起来(如 arm64 机上的 x64 app),launch-based
-      // gate 无法 exec 它。沿用 ios-simulator-integration-plan.md 的 cross-architecture
-      // 例外(原仅覆盖 Intel 机 + arm64 ad-hoc,现扩至 arm64 机 + x64 Developer-ID 的
-      // static gate):x64 从不含 native helper、运行期必然回退 WDA/MJPEG,static gate
-      // 验的是构造上已保证的行为。跳过 launch,但仍用 lipo 证明公证后的包确是目标 arch。
-      verifyMacBinaryArch(appName, arch);
-      console.log(
-        `==> Skipping iOS Simulator release gate: ${arch} app is not runnable on this ${
-          isPhysicalArm64Mac() ? 'arm64' : 'Intel'
-        } host (Mach-O arch verified)`,
-      );
-    }
-
-    const dmgPath = path.join(artifactDir, `${baseName}-${arch}.dmg`);
-    console.log('==> Creating DMG...');
-    // DMG 卷名 = 安装窗口标题,走 '<appName> Installer'(cn/global
-    // 'Cindy Installer' / dev 'CindyDev Installer');版本号不进卷名,
-    // 安装包文件名里已有。
-    createMacDMG(appPath, dmgPath, `${appName} Installer`, identity);
-    files.push(fileEntry('installer', dmgPath));
-
-    const hotfixZipPath = path.join(artifactDir, `${baseName}-${arch}-hotfix.zip`);
-    console.log('==> Creating hotfix ZIP...');
-    if (fs.existsSync(hotfixZipPath)) fs.unlinkSync(hotfixZipPath);
-    exec(`/usr/bin/ditto -c -k "${packagedDir}" "${hotfixZipPath}"`);
-    files.push(fileEntry('hotfix', hotfixZipPath));
-  } else {
-    // 版本无关(或显式放行)→ ad-hoc 签名,产出 .app 的 zip 供本机/内部试用。
-    writeMacEntitlements(helperEntitlementsPath);
-    writeMacEntitlements(mainEntitlementsPath, { appleEvents: true });
-    adhocSignMacApp(appPath, helperEntitlementsPath, mainEntitlementsPath, arch);
-    if (requireNativeReleaseGate) {
-      throw new Error(
-        'CINDY_IOS_SIMULATOR_RELEASE_NATIVE_SMOKE=1 requires a Developer ID signed and notarized package',
-      );
-    }
-    if (hostCanExecArch(arch)) {
-      runIOSSimulatorReleaseGate(appPath, arch, 'untrusted');
-    } else {
-      // cross-architecture 例外:跳过 launch-based gate,仍做 Mach-O arch 门禁。
-      verifyMacBinaryArch(appName, arch);
-      console.log(
-        `==> Skipping iOS Simulator release gate: ${arch} app is not runnable on this ${
-          isPhysicalArm64Mac() ? 'arm64' : 'Intel'
-        } host (Mach-O arch verified)`,
-      );
-    }
-    const appZipPath = path.join(artifactDir, `${baseName}-${arch}.zip`);
-    console.log('==> Creating app ZIP (ad-hoc signed)...');
-    if (fs.existsSync(appZipPath)) fs.unlinkSync(appZipPath);
-    exec(`/usr/bin/ditto -c -k --keepParent "${appPath}" "${appZipPath}"`);
-    files.push(fileEntry('installer', appZipPath));
-  }
-
-  return { files, signing: { mode: signingMode } };
-}
-
-async function finishLinux({ artifactDir, baseName, arch }) {
-  const makeBaseDir = path.join(DESKTOP_ROOT, 'out', 'make');
-  const debPath = findInstallerArtifact(makeBaseDir, 'deb');
-  if (!debPath) {
-    console.error(`ERROR: No .deb found under ${makeBaseDir}`);
-    process.exit(1);
-  }
-  // 架构后缀跟随 deb 命名规范(x64 → amd64,arm64 → arm64),与 MakerDeb 写出的
-  // 包一致:归集时写死 amd64 会让 arm64 产物顶着 amd64 的名字发出去。
-  const installerPath = path.join(artifactDir, `${baseName}-${debianArch(arch)}.deb`);
-  fs.copyFileSync(debPath, installerPath);
-  // Linux 首发无热更链路(见 ci/lib.mjs createLinuxFirstReleaseManifest),只出安装包。
-  return { files: [fileEntry('installer', installerPath)], signing: { mode: 'none' } };
-}
-
 // ── Main ────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -579,194 +370,118 @@ async function main() {
     console.error(`ERROR: ${err.message}`);
     process.exit(1);
   }
-  const { platform, archs, region, versionSpec, skipSmoke, allowUnsigned, noSign } = args;
+  const { region, versionSpec, skipSmoke, allowUnsigned, noSign } = args;
   // ensureBinary 的 CDN fallback 按此 region 选择清单基址；必须早于二进制准备。
   process.env.CINDY_AUTH_REGION = region;
-  // mac 签名身份按区域从 release-regions.json 注入(文件缺失时静默跳过,
-  // 届时签名要求身份齐备,由 resolveAppleIdentity fail closed)。只在 darwin
-  // 且未显式跳签时加载:appPasswordEnv 声明即承诺(指向空 env 会抛错),
-  // 不该拦住 win/linux 或 --no-sign 的打包。
-  if (platform === 'darwin' && !noSign) applyMacSigningConfigToEnv(region);
 
-  if (platform !== process.platform) {
-    console.error(`ERROR: 不支持交叉打包(当前 ${process.platform},目标 ${platform});请在目标平台机器上执行。`);
+  if (process.platform !== TARGET_PLATFORM) {
+    console.error(
+      `ERROR: 桌面端只在 Windows 上打包(当前 ${process.platform});macOS / Linux 打包链路已移除。`,
+    );
     process.exit(1);
   }
 
-  // 版本号只解析一次,mac 双架构共用(canary 发布要求两 arch 同版本)。
   const { version, versionless } = await resolvePackageVersion(versionSpec, () =>
-    fetchCdnBaselineVersion(platform === 'darwin' ? 'darwin-arm64' : `${platform}-${archs[0]}`, region),
+    fetchCdnBaselineVersion(TARGET_PLATFORM_KEY, region),
   );
-  const applePassword =
-    platform === 'darwin' && !versionless && !noSign ? process.env.APPLE_APP_PASSWORD : undefined;
-  const macSigningIdentity = applePassword
-    ? { ...resolveAppleIdentity(), applePassword }
-    : undefined;
-  const webAuthnProfileValue =
-    macSigningIdentity && process.env.CINDY_MAC_WEBAUTHN_PROVISIONING_PROFILE?.trim();
-  const webAuthnProvisioningProfile = webAuthnProfileValue
-    ? path.resolve(DESKTOP_ROOT, webAuthnProfileValue)
-    : undefined;
-  if (
-    webAuthnProvisioningProfile &&
-    (!fs.existsSync(webAuthnProvisioningProfile) ||
-      !fs.statSync(webAuthnProvisioningProfile).isFile())
-  ) {
-    throw new Error(
-      `CINDY_MAC_WEBAUTHN_PROVISIONING_PROFILE is not a file: ${webAuthnProvisioningProfile}`,
-    );
-  }
-  if (macSigningIdentity && !webAuthnProvisioningProfile) {
-    console.warn(
-      'WARN: macOS Touch ID WebAuthn is disabled: set CINDY_MAC_WEBAUTHN_PROVISIONING_PROFILE to a Developer ID provisioning profile that authorizes keychain-access-groups.',
-    );
-  }
 
   console.log('='.repeat(60));
   console.log(`==> Package Cindy desktop`);
-  console.log(`    platform: ${archs.map((a) => `${platform}-${a}`).join(' + ')}`);
+  console.log(`    platform: ${TARGET_PLATFORM_KEY}`);
   console.log(`    region:   ${region}`);
   console.log(`    version:  ${versionless ? `(版本无关,占位 ${version},不参与热更新)` : version}`);
   console.log('='.repeat(60));
 
-  // Linux 只校验 sqlite-vec 等原生运行资产。Claude/Codex/Pi 各平台都不进安装包
-  // (forge extraResource 不含它们),由 packaged runtime 首启时复用系统 CLI 或
-  // 从 CDN 安装到 userData(仅 Linux 的 Claude/Codex 另有系统 CLI / 官方下载
-  // fallback),打包阶段无需预下载。ripgrep 是唯一进包的
-  // agent 二进制,这里按 pin 预 ensure(缓存命中即跳过),在昂贵的 forge make
-  // 之前尽早失败;forge prePackage 的 stageRipgrep 仍会兜底校验。
-  if (platform === 'linux') {
-    // 必须按目标 arch 校验:vec0.so 是 per-arch 的预编译件,缺省的 linux-x64
-    // 在 aarch64 机器上通常还是未 pull 的 LFS 指针,校验错了目标既漏检真正要
-    // 进包的那份,又会拿另一个架构的缺失把打包拦死。
-    for (const platformKey of archs.map((a) => `${platform}-${a}`)) {
-      await ensureLinuxRuntimeAssets({ platformKey });
-    }
-    logLinuxPackagingRequirements();
-  } else {
-    for (const platformKey of archs.map((a) => `${platform}-${a}`)) {
-      await ensureBinary('ripgrep', platformKey);
-    }
-  }
+  // Claude/Codex/Pi 都不进安装包(forge extraResource 不含它们),由 packaged
+  // runtime 首启时复用系统 CLI 或从 CDN 安装到 userData,打包阶段无需预下载。
+  // ripgrep 是唯一进包的 agent 二进制,这里按 pin 预 ensure(缓存命中即跳过),
+  // 在昂贵的 forge make 之前尽早失败;forge prePackage 的 stageRipgrep 仍会兜底校验。
+  await ensureBinary('ripgrep', TARGET_PLATFORM_KEY);
 
   runDbValidate();
 
   // 版本号临时写入 package.json(asar 内 app.getVersion() 的来源),退出自动恢复。
   writePackageVersion(version);
 
-  // 产物基名按区域派生(cn/global 'Cindy' / dev 'CindyDev',out 目录 / exe /
-  // .app 同名;forge.config 的 packagerConfig.name 同源)。
-  const appName = packagedAppName(region);
+  // 产物基名:磁盘文件名统一 beatrice-*(与用户看到的产品名一致)。
   const baseName = artifactBaseName({ version, versionless });
-  const finishers = { win32: finishWindows, darwin: finishDarwin, linux: finishLinux };
   const meta = collectBuildMeta();
-  const results = [];
 
-  // 逐 arch 完整走「make → 校验 → smoke → 归集 → build-info」;mac 缺省会连打
-  // arm64 + x64(cleanOutDir 每轮清 out/,上一轮产物已归集进 release 产物目录)。
-  for (const arch of archs) {
-    const platformKey = `${platform}-${arch}`;
+  // 本轮目标产物目录构建前先清:构建失败时不能给同一路径留上一轮的旧
+  // build-info.json / 安装包(看起来像可发布结果,易被人工分发或发布侧误取)。
+  const artifactDir = path.join(
+    REPO_RELEASE_DIR,
+    ...artifactRelDir({ version, versionless, platformKey: TARGET_PLATFORM_KEY }).split('/'),
+  );
+  fs.rmSync(artifactDir, { recursive: true, force: true });
 
-    // 本轮目标产物目录构建前先清:构建失败时不能给同一路径留上一轮的旧
-    // build-info.json / 安装包(看起来像可发布结果,易被人工分发或发布侧误取)。
-    const artifactDir = path.join(
-      REPO_RELEASE_DIR,
-      ...artifactRelDir({ version, versionless, platformKey }).split('/'),
-    );
-    fs.rmSync(artifactDir, { recursive: true, force: true });
+  cleanOutDir();
+  runForgeMake({ region, version, noSign });
 
-    cleanOutDir();
-    runForgeMake({
-      platform,
-      arch,
-      region,
+  // drizzle 资源校验(packaged 内路径)。
+  verifyPackagedDrizzle(
+    path.join(DESKTOP_ROOT, 'out', TARGET_PLATFORM_KEY, 'resources', 'drizzle'),
+  );
+
+  if (skipSmoke) {
+    console.log('==> Skipping packaged smoke test (--skip-smoke)');
+  } else {
+    runSmokeTest(TARGET_PLATFORM, TARGET_ARCH, region);
+  }
+
+  // 产物目录(本轮开始前已清空)
+  fs.mkdirSync(artifactDir, { recursive: true });
+
+  // 归集途中(如 hotfix ZIP 制作)失败时清掉本轮产物目录:安装器已拷入
+  // 而 build-info.json 未写的半成品目录看起来像可发布结果,不能留。
+  let files, signing, buildInfoPath;
+  try {
+    ({ files, signing } = await finishWindows({
+      artifactDir,
+      baseName,
+      versionless,
+      allowUnsigned,
+      noSign,
+    }));
+
+    const buildInfo = buildBuildInfo({
       version,
       versionless,
-      noSign,
-      webAuthnAppleTeamId: webAuthnProvisioningProfile ? macSigningIdentity?.teamId : undefined,
+      region,
+      platform: TARGET_PLATFORM,
+      arch: TARGET_ARCH,
+      commitSha: meta.commitSha,
+      electronVersion: meta.electronVersion,
+      schemaVersionMax: meta.schemaVersionMax,
+      migrationFiles: meta.migrationFiles,
+      files,
+      signing,
     });
+    buildInfoPath = path.join(artifactDir, 'build-info.json');
+    fs.writeFileSync(buildInfoPath, JSON.stringify(buildInfo, null, 2) + '\n');
 
-    // drizzle 资源校验(平台差异只在 packaged 内路径)。
-    const drizzleOut =
-      platform === 'darwin'
-        ? path.join(DESKTOP_ROOT, 'out', `${appName}-darwin-${arch}`, `${appName}.app`, 'Contents', 'Resources', 'drizzle')
-        : path.join(DESKTOP_ROOT, 'out', `${appName}-${platformKey}`, 'resources', 'drizzle');
-    verifyPackagedDrizzle(drizzleOut);
-
-    if (skipSmoke) {
-      console.log('==> Skipping packaged smoke test (--skip-smoke)');
-    } else if (platform === 'darwin' && arch === 'arm64' && !isPhysicalArm64Mac()) {
-      // Intel mac 缺省双架构连打时,arm64 产物在 x64 硬件上起不来(smoke 脚本只
-      // 处理了「arm64 宿主打 x64 包」的镜像场景)。lipo 验完二进制架构即跳过启动。
-      verifyMacBinaryArch(appName, arch);
-      console.log('==> Skipping smoke: arm64 artifact not runnable on Intel host (binary arch verified)');
-    } else {
-      runSmokeTest(platform, arch, region);
-    }
-
-    // 产物目录(本轮开始前已清空)
-    fs.mkdirSync(artifactDir, { recursive: true });
-
-    // 归集途中(如 DMG/hotfix ZIP 制作)失败时清掉本轮产物目录:安装器已拷入
-    // 而 build-info.json 未写的半成品目录看起来像可发布结果,不能留。
-    let files, signing, buildInfoPath;
-    try {
-      ({ files, signing } = await finishers[platform]({
-        artifactDir,
-        baseName,
-        appName,
-        arch,
-        version,
-        versionless,
-        allowUnsigned,
-        noSign,
-        macSigningIdentity,
-        webAuthnProvisioningProfile,
-      }));
-
-      const buildInfo = buildBuildInfo({
-        version,
-        versionless,
-        region,
-        platform,
-        arch,
-        commitSha: meta.commitSha,
-        electronVersion: meta.electronVersion,
-        schemaVersionMax: meta.schemaVersionMax,
-        migrationFiles: meta.migrationFiles,
-        files,
-        signing,
-      });
-      buildInfoPath = path.join(artifactDir, 'build-info.json');
-      fs.writeFileSync(buildInfoPath, JSON.stringify(buildInfo, null, 2) + '\n');
-
-      // 发布配套:把 docs 里的发版公告随产物一起带出(版本化包才有公告)。
-      // 有则拷进产物目录,没有不阻塞打包(公告可后补,再单独手动放)。
-      if (!versionless) {
-        const repoRoot = path.resolve(DESKTOP_ROOT, '..', '..', '..');
-        const noticeSrc = path.join(repoRoot, 'docs', 'release', `发版公告-${version}.json`);
-        if (fs.existsSync(noticeSrc)) {
-          fs.copyFileSync(noticeSrc, path.join(artifactDir, path.basename(noticeSrc)));
-          console.log(`==> Copied release notice → ${path.join(artifactDir, path.basename(noticeSrc))}`);
-        }
+    // 发布配套:把 docs 里的发版公告随产物一起带出(版本化包才有公告)。
+    // 有则拷进产物目录,没有不阻塞打包(公告可后补,再单独手动放)。
+    if (!versionless) {
+      const repoRoot = path.resolve(DESKTOP_ROOT, '..', '..', '..');
+      const noticeSrc = path.join(repoRoot, 'docs', 'release', `发版公告-${version}.json`);
+      if (fs.existsSync(noticeSrc)) {
+        fs.copyFileSync(noticeSrc, path.join(artifactDir, path.basename(noticeSrc)));
+        console.log(`==> Copied release notice → ${path.join(artifactDir, path.basename(noticeSrc))}`);
       }
-    } catch (err) {
-      fs.rmSync(artifactDir, { recursive: true, force: true });
-      throw err;
     }
-
-    results.push({ platformKey, artifactDir, files, buildInfoPath });
+  } catch (err) {
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+    throw err;
   }
 
   console.log('');
   console.log('=== Package complete ===');
-  for (const r of results) {
-    console.log(`Artifacts:  ${r.artifactDir}`);
-    for (const f of r.files) {
-      console.log(`  [${f.role}] ${f.name}  ${(f.size / 1024 / 1024).toFixed(1)} MB  sha256=${f.sha256.slice(0, 12)}…`);
-    }
-    console.log(`Build info: ${r.buildInfoPath}`);
+  console.log(`Artifacts:  ${artifactDir}`);
+  for (const f of files) {
+    console.log(`  [${f.role}] ${f.name}  ${(f.size / 1024 / 1024).toFixed(1)} MB  sha256=${f.sha256.slice(0, 12)}…`);
   }
+  console.log(`Build info: ${buildInfoPath}`);
   if (versionless) {
     console.log('注意: 版本无关包(0.0.0)不参与热更新,仅供本地/社区使用,不能作为发布产物。');
   }

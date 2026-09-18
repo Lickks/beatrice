@@ -24,7 +24,6 @@ import {
   Bot,
   FolderTree,
   Globe,
-  Smartphone,
   Terminal,
   GitPullRequestArrow,
   UsersRound,
@@ -88,8 +87,6 @@ interface TabBarProps {
    *  "拖面板"手势面(窗口拖拽区收不到鼠标事件,二者物理互斥;拖窗走左栏顶行);
    *  detached 子窗口等其它宿主不传,默认 true 维持经典拖窗行为。 */
   chromeWindowDrag?: boolean;
-  /** Whether the installed product plugin currently exposes the Host viewer. */
-  iosSimulatorAvailable?: boolean;
   /** 见 TabStripProps.extraTabs —— 工作区终端页签组，与 RSB 页签同一行。 */
   extraTabs?: React.ReactNode;
   /** 见 TabStripProps.overview —— 页签总览入口，钉在本行最左端。 */
@@ -123,8 +120,6 @@ interface TabStripProps {
    */
   addButtonWrapperClassName?: string;
   addButtonClassName?: string;
-  /** Whether the installed product plugin currently exposes the Host viewer. */
-  iosSimulatorAvailable?: boolean;
   /**
    * 追加在 RSB 页签之后、**同一个横滑容器里**的页签组（当前是工作区终端）。
    *
@@ -146,7 +141,6 @@ interface TabStripProps {
 const KIND_ICON: Record<BuiltinTabKindId, LucideIcon> = {
   'file-browser': FolderTree,
   'web-browser': Globe,
-  'ios-simulator': Smartphone,
   terminal: Terminal,
   review: GitPullRequestArrow,
   'orca-workers': UsersRound,
@@ -159,7 +153,6 @@ const KIND_ICON: Record<BuiltinTabKindId, LucideIcon> = {
 const KIND_LABEL_KEY: Record<BuiltinTabKindId, string> = {
   'file-browser': 'rightSidebar.tabs.kinds.fileBrowser',
   'web-browser': 'rightSidebar.tabs.kinds.browser',
-  'ios-simulator': 'rightSidebar.tabs.kinds.iosSimulator',
   terminal: 'rightSidebar.tabs.kinds.terminal',
   review: 'rightSidebar.tabs.kinds.review',
   'orca-workers': 'rightSidebar.tabs.kinds.collaboration',
@@ -227,7 +220,6 @@ export function TabBar({
   onCloseAll,
   onDetach,
   chromeWindowDrag = true,
-  iosSimulatorAvailable = false,
   extraTabs,
   overview,
 }: TabBarProps) {
@@ -254,7 +246,6 @@ export function TabBar({
         onCloseAll={onCloseAll}
         addButtonWrapperClassName="h-[36px]"
         addButtonClassName="mt-[3px]"
-        iosSimulatorAvailable={iosSimulatorAvailable}
         extraTabs={extraTabs}
         overview={overview}
       />
@@ -316,7 +307,6 @@ export function TabStrip({
   pillVariant = 'flush',
   addButtonWrapperClassName,
   addButtonClassName,
-  iosSimulatorAvailable = false,
   extraTabs,
   overview,
 }: TabStripProps) {
@@ -522,7 +512,6 @@ export function TabStrip({
               setDropdownOpen(false);
             }}
             existingKinds={existingKinds}
-            iosSimulatorAvailable={iosSimulatorAvailable}
           />
         )}
       </div>

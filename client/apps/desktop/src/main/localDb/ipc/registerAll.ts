@@ -13,8 +13,6 @@ import { closeDb, ensureReady, getCurrentUserId } from '../index';
 import { getCurrentDbClientUserId, tryGetDbClient } from '../client/current';
 import {
   registerSessionIpc,
-  setSessionRemovalCancelOperations,
-  setSessionRemovalCleanup,
 } from './sessions';
 import { registerMessageIpc } from './messages';
 import { registerOrcaWorkflowIpc } from './orcaTeams';
@@ -78,12 +76,6 @@ export interface RegisterLocalDbIpcOpts {
   discardStaleOwner?: (userId: string) => void | Promise<void>;
   /** ensureReady 打开/创建目标库前执行；失败时阻断，避免跳过认领后创建空库。 */
   beforeEnsureReady?: (userId: string) => void | Promise<void>;
-  /** Stop Host-owned session operations before an archived/deleted worktree is recycled. */
-  cancelSessionOperations?: (sessionId: string) => Promise<void>;
-  /** Release Host-owned runtime and ownership after task removal is revalidated. */
-  cleanupRemovedSession?: (sessionId: string) => Promise<void>;
-  /** Reconcile persisted Host-owned task runtimes once the owner DB is readable. */
-  reconcilePersistedSessionRuntimes?: () => Promise<void>;
   /** Serialize startup tombstone cleanup with task restore/start/send operations. */
   withSessionLock?: <T>(sessionId: string, task: () => Promise<T>) => Promise<T>;
   /**
@@ -100,8 +92,6 @@ export interface RegisterLocalDbIpcOpts {
 }
 
 export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
-  setSessionRemovalCancelOperations(opts.cancelSessionOperations ?? null);
-  setSessionRemovalCleanup(opts.cleanupRemovedSession ?? null);
   setSessionRouteLockImplementation(opts.withSessionLock ?? null);
   const runEnsureReady = createOwnerEnsureCoordinator({
     isOwnerCurrent: opts.isOwnerCurrent ?? (() => true),
@@ -123,36 +113,14 @@ export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
         (opts.isOwnerCurrent?.(userId) ?? true);
       startMediaRefCompensationReconcile(userId, client, isReadyOwnerCurrent);
 
-      const cancelSessionOperations = opts.cancelSessionOperations;
-      const cleanupRemovedSession = opts.cleanupRemovedSession;
       const withSessionLock = opts.withSessionLock;
       const db = client.drizzle;
       void (async () => {
-        if (!isReadyOwnerCurrent()) return;
-        try {
-          await opts.reconcilePersistedSessionRuntimes?.();
-        } catch (error) {
-          log.warn('persisted task runtime reconcile failed', {
-            userId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        if (
-          !isReadyOwnerCurrent() ||
-          !cancelSessionOperations ||
-          !cleanupRemovedSession ||
-          !withSessionLock
-        ) {
-          return;
-        }
+        if (!isReadyOwnerCurrent() || !withSessionLock) return;
         await reconcileSessionMediaRefsForDeletedSessions({
           db,
           isOwnerCurrent: isReadyOwnerCurrent,
           withSessionLock,
-          quiesceSession: async (sessionId) => {
-            await cancelSessionOperations(sessionId);
-            await cleanupRemovedSession(sessionId);
-          },
         });
       })().catch((error) => {
         log.warn('deleted task media reconcile failed', {

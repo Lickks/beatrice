@@ -1,9 +1,8 @@
 /**
- * useAgentIslandSettings — macOS Agent Island 的全局开关。
+ * useAgentIslandSettings — Agent Island 偏好(音效/皮肤/显示目标)的全局开关。
  *
  * 与通知设置同源存储在 localStorage,默认关闭;用户显式开启后才持久化。renderer 是
- * 用户偏好的持久化位置;main 进程通过轻量 IPC 接收当前开关,负责真正隐藏 native
- * island。
+ * 用户偏好的持久化位置;main 进程通过轻量 IPC 接收当前开关。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -17,7 +16,6 @@ import {
   isAgentIslandMascotSkin,
   normalizeAgentIslandDisplayTarget,
   normalizeAgentIslandSoundSettings,
-  isAgentIslandSupportedPlatform,
   type AgentIslandDisplayOption,
   type AgentIslandDisplayTarget,
   type AgentIslandMascotSkin,
@@ -65,10 +63,6 @@ function sameAgentIslandDisplayTarget(
     && a.displayBounds?.y === b.displayBounds?.y
     && a.displayBounds?.width === b.displayBounds?.width
     && a.displayBounds?.height === b.displayBounds?.height;
-}
-
-export function isAgentIslandSupported(): boolean {
-  return isAgentIslandSupportedPlatform(window.electronAPI?.platform, window.electronAPI?.osRelease);
 }
 
 /** 同步读 localStorage。坏数据按默认关闭处理。 */
@@ -161,7 +155,6 @@ function getAgentIslandGetDisplayOptionsApi():
 }
 
 async function applyAgentIslandEnabledToMain(next: boolean): Promise<boolean> {
-  if (!isAgentIslandSupported()) return false;
   const setEnabled = getAgentIslandSetEnabledApi();
   if (!setEnabled) {
     log.warn('agent island setEnabled unavailable; restart desktop to load the latest preload');
@@ -177,7 +170,6 @@ async function applyAgentIslandEnabledToMain(next: boolean): Promise<boolean> {
 }
 
 async function applyAgentIslandSoundSettingsToMain(settings: AgentIslandSoundSettings): Promise<boolean> {
-  if (!isAgentIslandSupported()) return false;
   const setSoundSettings = getAgentIslandSetSoundSettingsApi();
   if (!setSoundSettings) {
     log.warn('agent island setSoundSettings unavailable; restart desktop to load the latest preload');
@@ -193,7 +185,6 @@ async function applyAgentIslandSoundSettingsToMain(settings: AgentIslandSoundSet
 }
 
 async function applyAgentIslandMascotSkinToMain(skin: AgentIslandMascotSkin): Promise<boolean> {
-  if (!isAgentIslandSupported()) return false;
   const setMascotSkin = getAgentIslandSetMascotSkinApi();
   if (!setMascotSkin) {
     log.warn('agent island setMascotSkin unavailable; restart desktop to load the latest preload');
@@ -209,7 +200,6 @@ async function applyAgentIslandMascotSkinToMain(skin: AgentIslandMascotSkin): Pr
 }
 
 async function applyAgentIslandDisplayTargetToMain(target: AgentIslandDisplayTarget): Promise<boolean> {
-  if (!isAgentIslandSupported()) return false;
   const setDisplayTarget = getAgentIslandSetDisplayTargetApi();
   if (!setDisplayTarget) {
     log.warn('agent island setDisplayTarget unavailable; restart desktop to load the latest preload');
@@ -225,7 +215,6 @@ async function applyAgentIslandDisplayTargetToMain(target: AgentIslandDisplayTar
 }
 
 export async function loadAgentIslandDisplayOptions(): Promise<AgentIslandDisplayOption[]> {
-  if (!isAgentIslandSupported()) return [];
   const getDisplayOptions = getAgentIslandGetDisplayOptionsApi();
   if (!getDisplayOptions) {
     log.warn('agent island getDisplayOptions unavailable; restart desktop to load the latest preload');
@@ -247,7 +236,6 @@ export async function loadAgentIslandDisplayOptions(): Promise<AgentIslandDispla
 }
 
 export function syncAgentIslandEnabledToMain(): void {
-  if (!isAgentIslandSupported()) return;
   void (async () => {
     await Promise.all([
       applyAgentIslandSoundSettingsToMain(getAgentIslandSoundSettings()),
@@ -349,7 +337,7 @@ export function toggleAgentIslandSoundEnabled(): void {
 }
 
 export function previewAgentIslandSound(sound: AgentIslandSoundChoice): void {
-  if (!isAgentIslandSupported() || (sound.type === 'builtin' && sound.id === 'none')) return;
+  if (sound.type === 'builtin' && sound.id === 'none') return;
   void window.electronAPI?.agentIsland?.previewSound?.(sound).catch((err) => {
     log.warn('agent island previewSound failed', err);
   });
@@ -370,7 +358,6 @@ export function useAgentIslandSettings(): {
   setDisplayTarget: (target: AgentIslandDisplayTarget) => void;
   previewSound: (sound: AgentIslandSoundChoice) => void;
   selectSoundFile: () => Promise<AgentIslandSoundChoice | null>;
-  supported: boolean;
 } {
   const [enabled, setEnabledState] = useState<boolean>(getAgentIslandEnabled);
   const [soundSettings, setSoundSettingsState] = useState<AgentIslandSoundSettings>(getAgentIslandSoundSettings);
@@ -378,7 +365,6 @@ export function useAgentIslandSettings(): {
   const [mascotSkin, setMascotSkinState] = useState<AgentIslandMascotSkin>(getAgentIslandMascotSkin);
   const [displayTarget, setDisplayTargetState] = useState<AgentIslandDisplayTarget>(getAgentIslandDisplayTarget);
   const [displayOptions, setDisplayOptionsState] = useState<AgentIslandDisplayOption[]>([]);
-  const supported = isAgentIslandSupported();
 
   const setEnabled = useCallback((next: boolean) => {
     void setAgentIslandEnabled(next);
@@ -430,7 +416,6 @@ export function useAgentIslandSettings(): {
   }, []);
 
   const selectSoundFile = useCallback(async (): Promise<AgentIslandSoundChoice | null> => {
-    if (!isAgentIslandSupported()) return null;
     const result = await window.electronAPI?.agentIsland?.selectSoundFile?.();
     if (!result?.path) return null;
     return {
@@ -445,7 +430,6 @@ export function useAgentIslandSettings(): {
   }, []);
 
   useEffect(() => {
-    if (!supported) return;
     let cancelled = false;
     const refreshOptions = () => {
       void loadAgentIslandDisplayOptions().then((options) => {
@@ -458,7 +442,7 @@ export function useAgentIslandSettings(): {
       cancelled = true;
       window.removeEventListener('focus', refreshOptions);
     };
-  }, [supported]);
+  }, []);
 
   useEffect(() => {
     const onChange = () => {
@@ -491,7 +475,6 @@ export function useAgentIslandSettings(): {
     setDisplayTarget,
     previewSound,
     selectSoundFile,
-    supported,
   };
 }
 

@@ -26,31 +26,17 @@ import {
   LogIn,
   ExternalLink,
   RefreshCw,
-  Smartphone,
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import accessibilityPermissionIcon from '@/assets/system-settings/accessibility-icon.png';
 import screenRecordingPermissionIcon from '@/assets/system-settings/screen-recording-icon.png';
 import { toast } from '@/lib/toast';
 import { Switch } from '@/components/ui/switch';
 import { Spinner } from '@/components/ui/spinner';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { createLogger } from '@/lib/logger';
 import { BrowserBackendSubsection } from './BrowserBackendSubsection';
 import type { BrowserBackendHealth } from '../../../shared/browserBackend';
-import {
-  androidDeviceLabel,
-  androidStatusFallback,
-  describeAndroidDeviceStatus,
-  getAndroidConnectionGuideKind,
-} from './androidStatusPresentation';
 import {
   getComputerPermissionSwitchChecked,
   isComputerPermissionPreflightInconclusive,
@@ -62,7 +48,6 @@ const log = createLogger('ComputerUseSection');
 
 const CHROME_DOWNLOAD_URL = 'https://www.google.com/chrome/';
 const CUA_GITHUB_URL = 'https://github.com/trycua/cua';
-const ANDROID_PLUGIN_ID = 'android';
 const BROWSER_PLUGIN_ID = 'browser';
 const COMPUTER_PLUGIN_ID = 'computer';
 const COMPUTER_PERMISSION_POLL_INTERVAL_MS = 1_500;
@@ -78,7 +63,6 @@ const ACTION_BUTTON_CLASS = cn(
   'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
   'disabled:opacity-50 disabled:pointer-events-none',
 );
-const ANDROID_AUTO_DEVICE_VALUE = '__auto__';
 
 function browserBackendHealthFallback(
   active: 'external' | 'rsb-webview',
@@ -89,25 +73,6 @@ function browserBackendHealthFallback(
     canRecover: active === 'rsb-webview',
     reason: 'status-failed',
   };
-}
-
-function androidSourceLabelKey(source: AndroidAdbPathSource | null | undefined): string {
-  switch (source) {
-    case 'custom':
-      return 'settings.computerUse.android.adb.source.custom';
-    case 'env':
-      return 'settings.computerUse.android.adb.source.env';
-    case 'prepared':
-      return 'settings.computerUse.android.adb.source.prepared';
-    case 'bundled':
-      return 'settings.computerUse.android.adb.source.bundled';
-    case 'sdk':
-      return 'settings.computerUse.android.adb.source.sdk';
-    case 'path':
-      return 'settings.computerUse.android.adb.source.path';
-    default:
-      return 'settings.computerUse.android.adb.source.auto';
-  }
 }
 
 function isComputerAccessibilityPermissionReady(status: ComputerDriverStatus | null): boolean {
@@ -198,19 +163,10 @@ export function ComputerUseSection({
   workingDir,
 }: ComputerUseSectionProps) {
   const { t } = useTranslation();
-  // Android 自动化靠本机 adb 连本机设备,AWB 会话的 Claude 跑在 Server 节点上
-  // (awb-cc 只注入 beatrice_ssh / beatrice_issue),cindy_android 永远到不了对面。
-  // 产品模式下整节不渲染,mount 也不做 adb 探测。
-  const androidVisible = !isAwbProductModeEnabled();
   // null = not loaded yet (blank, no flash). After load, all resolve.
   const [browserEnabled, setBrowserEnabled] = useState<boolean | null>(null);
-  const [androidEnabled, setAndroidEnabled] = useState<boolean | null>(null);
   const [computerEnabled, setComputerEnabled] = useState<boolean | null>(null);
   const [availability, setAvailability] = useState<BrowserAvailability | null>(null);
-  const [androidStatus, setAndroidStatus] = useState<AndroidStatusSummary | null>(null);
-  const [androidConfig, setAndroidConfig] = useState<AndroidAutomationConfigState | null>(null);
-  const [androidAdbPathDraft, setAndroidAdbPathDraft] = useState('');
-  const [androidAdbPathEdited, setAndroidAdbPathEdited] = useState(false);
   const [computerStatus, setComputerStatus] = useState<ComputerDriverStatus | null>(null);
   // 安静的 driver 更新入口:只在打开本设置面板时查一次,查不到 / 无更新都不渲染。
   const [driverUpdate, setDriverUpdate] = useState<ComputerDriverUpdateCheck | null>(null);
@@ -219,11 +175,6 @@ export function ComputerUseSection({
   const [driverUpdateProgress, setDriverUpdateProgress] =
     useState<ComputerDriverUpdateProgress | null>(null);
   const [togglePending, setTogglePending] = useState(false);
-  const [androidTogglePending, setAndroidTogglePending] = useState(false);
-  const [androidStatusPending, setAndroidStatusPending] = useState(false);
-  const [androidDevicePending, setAndroidDevicePending] = useState(false);
-  const [androidAdbPathPending, setAndroidAdbPathPending] = useState(false);
-  const [androidPreparePending, setAndroidPreparePending] = useState(false);
   const [computerTogglePending, setComputerTogglePending] = useState(false);
   const [computerInstallPending, setComputerInstallPending] = useState(false);
   const [computerPermissionPending, setComputerPermissionPending] = useState(false);
@@ -419,74 +370,6 @@ export function ComputerUseSection({
   // take several seconds. Track the latest health owner so a late initial
   // probe cannot overwrite a newer user-initiated switch or recovery result.
   const browserBackendHealthSeqRef = useRef(0);
-
-  useEffect(() => {
-    if (!androidVisible) return;
-    let cancelled = false;
-    setAndroidStatus(null);
-    setAndroidStatusPending(true);
-    void window.electronAPI.maker.android.getConfig()
-      .then((config) => {
-        if (!cancelled) {
-          setAndroidConfig(config);
-        }
-      })
-      .catch((err) => {
-        log.warn('android.getConfig failed', err);
-      });
-    void window.electronAPI.maker.plugins.getState(ANDROID_PLUGIN_ID)
-      .then((state) => {
-        if (cancelled) return;
-        setAndroidEnabled(state.effectiveEnabled);
-        // 插件禁用时 mount 不做任何 adb 探测:status() 会跑 `adb devices -l`,
-        // 5037 上没有 server 时会顺手 fork 一个 daemon(#1806)。禁用态只展示
-        // 提示文案;探测留到用户开启开关或手动点「刷新」时进行。
-        if (!state.effectiveEnabled) {
-          setAndroidStatusPending(false);
-          return;
-        }
-        setAndroidPreparePending(true);
-        void window.electronAPI.maker.android.prepareAdb()
-          .then(() => (cancelled ? undefined : window.electronAPI.maker.android.status()))
-          .then((status) => {
-            if (!cancelled && status) setAndroidStatus(status);
-          })
-          .catch((err) => {
-            // 这个 catch 同时兜 prepareAdb 与后续 status 的失败,文案别写死单边。
-            log.warn('android adb probe (prepareAdb/status) failed', err);
-            if (!cancelled) setAndroidStatus(androidStatusFallback(err));
-          })
-          .finally(() => {
-            if (!cancelled) {
-              setAndroidPreparePending(false);
-              setAndroidStatusPending(false);
-            }
-          });
-      })
-      .catch((err) => {
-        log.warn('plugins.getState(android) failed', err);
-        if (!cancelled) {
-          setAndroidEnabled(false);
-          setAndroidStatusPending(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [androidVisible]);
-
-  useEffect(() => {
-    if (androidAdbPathEdited) return;
-    const overridePath = androidConfig?.value.adbPathOverride?.trim();
-    setAndroidAdbPathDraft(
-      overridePath || androidStatus?.adb_path || androidStatus?.adb_preparation?.path || '',
-    );
-  }, [
-    androidAdbPathEdited,
-    androidConfig?.value.adbPathOverride,
-    androidStatus?.adb_path,
-    androidStatus?.adb_preparation?.path,
-  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -838,113 +721,6 @@ export function ComputerUseSection({
     [t, workingDir],
   );
 
-  const handleRefreshAndroidStatus = useCallback(async (showErrorToast = true) => {
-    setAndroidStatusPending(true);
-    try {
-      const status = await window.electronAPI.maker.android.status();
-      setAndroidStatus(status);
-    } catch (err) {
-      log.warn('android.status refresh failed', err);
-      setAndroidStatus(androidStatusFallback(err));
-      if (showErrorToast) {
-        toast.error(t('settings.computerUse.android.toast.statusFailed'));
-      }
-    } finally {
-      setAndroidStatusPending(false);
-    }
-  }, [t]);
-
-  const handleSelectAndroidDevice = useCallback(async (value: string) => {
-    const serial = value === ANDROID_AUTO_DEVICE_VALUE ? null : value;
-    setAndroidDevicePending(true);
-    try {
-      const config = await window.electronAPI.maker.android.setDefaultDevice(serial);
-      setAndroidConfig(config);
-      await handleRefreshAndroidStatus(false);
-    } catch (err) {
-      log.warn('android.setDefaultDevice failed', err);
-      toast.error(t('settings.computerUse.android.toast.deviceFailed'));
-    } finally {
-      setAndroidDevicePending(false);
-    }
-  }, [handleRefreshAndroidStatus, t]);
-
-  const handleSaveAndroidAdbPath = useCallback(async () => {
-    const nextAdbPath = androidAdbPathDraft.trim();
-    setAndroidAdbPathPending(true);
-    try {
-      const config = await window.electronAPI.maker.android.setAdbPath(nextAdbPath);
-      setAndroidConfig(config);
-      setAndroidAdbPathDraft(config.value.adbPathOverride ?? nextAdbPath);
-      setAndroidAdbPathEdited(false);
-      if (androidEnabled) {
-        setAndroidPreparePending(true);
-        await window.electronAPI.maker.android.prepareAdb();
-      }
-      await handleRefreshAndroidStatus(false);
-    } catch (err) {
-      log.warn('android.setAdbPath failed', err);
-      toast.error(t('settings.computerUse.android.toast.adbPathFailed'));
-    } finally {
-      setAndroidPreparePending(false);
-      setAndroidAdbPathPending(false);
-    }
-  }, [androidAdbPathDraft, androidEnabled, handleRefreshAndroidStatus, t]);
-
-  const handleUseDefaultAndroidAdbPath = useCallback(async () => {
-    setAndroidAdbPathPending(true);
-    try {
-      const config = await window.electronAPI.maker.android.setAdbPath(null);
-      if (androidEnabled) {
-        setAndroidPreparePending(true);
-        await window.electronAPI.maker.android.prepareAdb();
-      }
-      await handleRefreshAndroidStatus(false);
-      setAndroidConfig(config);
-      setAndroidAdbPathEdited(false);
-    } catch (err) {
-      log.warn('android.useDefaultAdbPath failed', err);
-      toast.error(t('settings.computerUse.android.toast.adbPathFailed'));
-    } finally {
-      setAndroidPreparePending(false);
-      setAndroidAdbPathPending(false);
-    }
-  }, [androidEnabled, handleRefreshAndroidStatus, t]);
-
-  const handleToggleAndroid = useCallback(
-    async (next: boolean) => {
-      setAndroidTogglePending(true);
-      try {
-        const result = await window.electronAPI.maker.plugins.setEnabled(ANDROID_PLUGIN_ID, next);
-        setAndroidEnabled(next);
-        if (next) {
-          setAndroidPreparePending(true);
-          await window.electronAPI.maker.android.prepareAdb();
-          await handleRefreshAndroidStatus(false);
-        } else {
-          // 关闭时清掉旧探测结果:状态区回到禁用提示,设备选择入口一并禁用,
-          // 不再展示已过时的就绪/设备状态(#1829 review)。
-          setAndroidStatus(null);
-        }
-        toast.success(
-          next
-            ? t('settings.computerUse.android.toast.enabled')
-            : t('settings.computerUse.android.toast.disabled'),
-        );
-        if (result.codexMcpRefreshed === false) {
-          toast.warning(t('settings.computerUse.codexRefreshDeferred'));
-        }
-      } catch (err) {
-        log.warn('plugins.setEnabled(android) failed', err);
-        toast.error(t('settings.computerUse.android.toast.toggleFailed'));
-      } finally {
-        setAndroidPreparePending(false);
-        setAndroidTogglePending(false);
-      }
-    },
-    [handleRefreshAndroidStatus, t],
-  );
-
   const handleToggleComputer = useCallback(
     async (next: boolean) => {
       const flowSeq = computerPermissionFlowSeqRef.current;
@@ -1200,48 +976,6 @@ export function ComputerUseSection({
   );
   const computerSwitchDisabled =
     computerTogglePending || computerInstallPending || computerPermissionPending;
-
-  const configuredDefaultAndroidDevice =
-    androidConfig?.value.defaultDeviceSerial
-    ?? androidStatus?.configured_default_device_serial
-    ?? null;
-  const androidDevices = androidStatus?.devices ?? [];
-  const selectedAndroidDevice = configuredDefaultAndroidDevice
-    ? androidDevices.find((device) => device.device_serial === configuredDefaultAndroidDevice)
-    : undefined;
-  const androidDeviceTriggerLabel = configuredDefaultAndroidDevice
-    ? androidDeviceLabel(selectedAndroidDevice) || configuredDefaultAndroidDevice
-    : t('settings.computerUse.android.device.auto');
-  const hasStaleConfiguredAndroidDevice = Boolean(
-    configuredDefaultAndroidDevice
-    && !androidDevices.some((device) => device.device_serial === configuredDefaultAndroidDevice),
-  );
-  // 禁用且尚无任何探测结果时显示禁用提示,避免落在 describeAndroidDeviceStatus
-  // 的「正在检查…」上(禁用态 mount 不探测,#1806)。用户手动「刷新」拿到结果后
-  // 仍按真实 status 展示。
-  const androidDeviceStatusText = androidEnabled === false && !androidStatus
-    ? t('settings.computerUse.android.status.disabled')
-    : describeAndroidDeviceStatus(androidStatus, t);
-  const androidConnectionGuideKind = getAndroidConnectionGuideKind(androidStatus);
-  const androidAdbSource = androidStatus?.adb_path_source ?? androidStatus?.adb_preparation?.source ?? null;
-  const androidAdbSourceText = androidPreparePending
-    ? t('settings.computerUse.android.adb.preparing')
-    : androidStatus?.adb_available && androidStatus.adb_path
-      ? t('settings.computerUse.android.adb.ready', {
-          source: t(androidSourceLabelKey(androidAdbSource)),
-        })
-      : androidStatus?.adb_preparation?.error
-        ? t('settings.computerUse.android.adb.prepareFailed', {
-            message: androidStatus.adb_preparation.error,
-          })
-        : t('settings.computerUse.android.adb.auto');
-  const androidAdbPersistedOverride = androidConfig?.value.adbPathOverride?.trim() ?? '';
-  const androidAdbActivePath = androidStatus?.adb_path ?? androidStatus?.adb_preparation?.path ?? '';
-  const androidAdbBaselinePath = androidAdbPersistedOverride || androidAdbActivePath;
-  const androidAdbPathTrimmed = androidAdbPathDraft.trim();
-  const androidAdbPathDirty = androidAdbPathEdited && androidAdbPathTrimmed !== androidAdbBaselinePath.trim();
-  const androidAdbPathCanSave = androidAdbPathDirty && androidAdbPathTrimmed.length > 0;
-  const androidAdbPathBusy = androidAdbPathPending || androidPreparePending;
 
   return (
     <div className="flex flex-col gap-[14px]">
@@ -1578,244 +1312,6 @@ export function ComputerUseSection({
           </div>
         ) : null}
       </div>
-
-      {androidVisible ? (
-        <>
-        <div aria-hidden="true" className="h-px bg-[var(--settings-theme-card-border)]" />
-
-        <div
-          id="automation-android"
-          className={cn(
-            'flex flex-col overflow-hidden rounded-xl',
-            'bg-[var(--settings-theme-card-bg)]',
-            'border border-[var(--settings-theme-card-border)]',
-          )}
-        >
-          <div className="flex items-center justify-between gap-3 px-4 py-[14px]">
-            <div className="flex min-w-0 items-center gap-3">
-              <div
-                className={cn(
-                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                  'bg-[var(--settings-input-bg)]',
-                )}
-              >
-                <Smartphone size={16} className="text-[var(--settings-section-title)]" />
-              </div>
-              <div className="flex min-w-0 flex-col gap-[8px]">
-                <p className="truncate text-14 font-medium leading-none text-[var(--settings-section-title)]">
-                  {t('settings.computerUse.android.title')}
-                </p>
-                <p className="truncate text-12 leading-none text-[var(--settings-section-desc)]">
-                  {t('settings.computerUse.android.description')}
-                </p>
-              </div>
-            </div>
-            <Switch
-              checked={androidEnabled ?? false}
-              disabled={androidEnabled === null || androidTogglePending}
-              onCheckedChange={handleToggleAndroid}
-              aria-label={t('settings.computerUse.android.toggleAria')}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--settings-theme-card-border)] px-4 py-[14px]">
-            <div className="flex min-w-0 flex-col gap-1">
-              <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
-                {t('settings.computerUse.android.device.title')}
-              </p>
-              <p className="min-w-0 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-                {androidDeviceStatusText}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    disabled={androidDevicePending || !androidStatus}
-                    className={cn(ACTION_BUTTON_CLASS, 'max-w-[260px] px-2.5')}
-                    aria-label={t('settings.computerUse.android.device.ariaLabel')}
-                    title={configuredDefaultAndroidDevice ?? undefined}
-                  >
-                    <Smartphone size={12} className="shrink-0" />
-                    <span className="truncate">{androidDeviceTriggerLabel}</span>
-                    <ChevronDown size={12} className="shrink-0 opacity-60" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className={cn(
-                    'min-w-[260px] max-w-[360px]',
-                    'border border-[var(--settings-input-border)]',
-                    'bg-[var(--settings-theme-card-bg)] text-[var(--settings-section-title)]',
-                  )}
-                >
-                  <DropdownMenuItem
-                    onClick={() => void handleSelectAndroidDevice(ANDROID_AUTO_DEVICE_VALUE)}
-                    className="flex items-start gap-2"
-                  >
-                    <Check
-                      size={14}
-                      className={cn('mt-0.5 shrink-0', !configuredDefaultAndroidDevice ? 'opacity-100' : 'opacity-0')}
-                    />
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="truncate text-13 font-medium">
-                        {t('settings.computerUse.android.device.auto')}
-                      </span>
-                      <span className="truncate text-11 text-[var(--settings-section-desc)]">
-                        {t('settings.computerUse.android.device.autoHint')}
-                      </span>
-                    </div>
-                  </DropdownMenuItem>
-                  {hasStaleConfiguredAndroidDevice ? (
-                    <DropdownMenuItem
-                      onClick={() => void handleSelectAndroidDevice(configuredDefaultAndroidDevice ?? '')}
-                      className="flex items-start gap-2"
-                    >
-                      <Check size={14} className="mt-0.5 shrink-0 opacity-100" />
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-13 font-medium">
-                          {configuredDefaultAndroidDevice}
-                        </span>
-                        <span className="truncate text-11 text-[var(--settings-section-desc)]">
-                          {t('settings.computerUse.android.device.unavailable')}
-                        </span>
-                      </div>
-                    </DropdownMenuItem>
-                  ) : null}
-                  {androidDevices.length === 0 ? (
-                    <div className="px-2 py-2 text-12 text-[var(--settings-section-desc)]">
-                      {t('settings.computerUse.android.device.none')}
-                    </div>
-                  ) : (
-                    androidDevices.map((device) => {
-                      const selected = configuredDefaultAndroidDevice === device.device_serial;
-                      const ready = device.state === 'device';
-                      return (
-                        <DropdownMenuItem
-                          key={device.device_serial}
-                          disabled={!ready}
-                          onClick={() => void handleSelectAndroidDevice(device.device_serial)}
-                          className="flex items-start gap-2"
-                        >
-                          <Check
-                            size={14}
-                            className={cn('mt-0.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')}
-                          />
-                          <div className="flex min-w-0 flex-col gap-0.5">
-                            <span className="truncate text-13 font-medium">
-                              {androidDeviceLabel(device)}
-                            </span>
-                            <span className="truncate text-11 text-[var(--settings-section-desc)]">
-                              {ready
-                                ? t('settings.computerUse.android.device.ready')
-                                : t('settings.computerUse.android.device.state', { state: device.state })}
-                            </span>
-                          </div>
-                        </DropdownMenuItem>
-                      );
-                    })
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <button
-                type="button"
-                onClick={() => void handleRefreshAndroidStatus()}
-                disabled={androidStatusPending}
-                className={ACTION_BUTTON_CLASS}
-              >
-                <RefreshCw size={12} className="shrink-0" />
-                {t('settings.computerUse.android.refresh')}
-              </button>
-            </div>
-          </div>
-          {androidConnectionGuideKind ? (
-            <div className="border-t border-[var(--settings-theme-card-border)] px-4 py-3">
-              <div className="rounded-xl bg-[var(--settings-input-bg)] px-3 py-3">
-                <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
-                  {t(
-                    `settings.computerUse.android.connectionGuide.${androidConnectionGuideKind}.title`,
-                  )}
-                </p>
-                {androidConnectionGuideKind === 'connect' ? (
-                  <>
-                    <p className="mt-1.5 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-                      {t(
-                        'settings.computerUse.android.connectionGuide.connect.adbNote',
-                      )}
-                    </p>
-                    <ol className="mt-2 list-decimal space-y-1 pl-4 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-                      {[1, 2, 3, 4].map((step) => (
-                        <li key={step}>
-                          {t(
-                            `settings.computerUse.android.connectionGuide.connect.step${step}`,
-                          )}
-                        </li>
-                      ))}
-                    </ol>
-                  </>
-                ) : (
-                  <p className="mt-1.5 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-                    {t(
-                      `settings.computerUse.android.connectionGuide.${androidConnectionGuideKind}.body`,
-                    )}
-                  </p>
-                )}
-              </div>
-            </div>
-          ) : null}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--settings-theme-card-border)] px-4 py-[14px]">
-            <div className="flex min-w-0 flex-col gap-1">
-              <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
-                {t('settings.computerUse.android.adb.title')}
-              </p>
-              <p className="min-w-0 break-all text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-                {androidAdbSourceText}
-              </p>
-            </div>
-            <div className="flex min-w-[240px] flex-1 flex-wrap items-center justify-end gap-2">
-              <input
-                value={androidAdbPathDraft}
-                onChange={(event) => {
-                  setAndroidAdbPathDraft(event.target.value);
-                  setAndroidAdbPathEdited(true);
-                }}
-                disabled={androidAdbPathBusy}
-                placeholder={t('settings.computerUse.android.adb.placeholder')}
-                aria-label={t('settings.computerUse.android.adb.pathAria')}
-                className={cn(
-                  'h-8 min-w-[220px] flex-1 rounded-full px-3 text-12 outline-none',
-                  'border border-[var(--settings-input-border)]',
-                  'bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
-                  'placeholder:text-[var(--settings-input-placeholder)]',
-                  'focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-                  'disabled:opacity-50',
-                )}
-              />
-              <button
-                type="button"
-                onClick={() => void handleSaveAndroidAdbPath()}
-                disabled={!androidAdbPathCanSave || androidAdbPathBusy}
-                className={ACTION_BUTTON_CLASS}
-              >
-                {t('settings.computerUse.android.adb.save')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleUseDefaultAndroidAdbPath()}
-                disabled={androidAdbPathBusy}
-                className={ACTION_BUTTON_CLASS}
-              >
-                {t('settings.computerUse.android.adb.useDefault')}
-              </button>
-            </div>
-          </div>
-        </div>
-        </>
-      ) : null}
-
-      <p className="text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-        {t('settings.computerUse.android.toggleHint')}
-      </p>
     </div>
   );
 }

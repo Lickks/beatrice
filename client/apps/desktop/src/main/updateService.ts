@@ -52,9 +52,6 @@ import {
 } from './updateAutoRelaunchPolicy';
 import { throwIpcError } from './utils/ipcValidate';
 import { noteExpectedExit } from './startup-diagnostics';
-import { buildMacOSUpdateScript } from './updateScriptMacOS';
-import { disposeAndroidAdb } from './mcp-integrations/android';
-import { abortIOSSimulatorOperationsForExit } from './mcp-integrations/ios-simulator-exit';
 import { getGhostNodeRuntimeBroker } from './beatrice-brain/index';
 import { cleanOldUpdateFiles } from './updateArtifacts';
 import { isVersionStrictlyGreater } from '../shared/versionCompare';
@@ -634,14 +631,6 @@ function cleanOldFiles(keepFileName: string): void {
   } catch { /* ignore */ }
 }
 
-/**
- * packaged macOS 从 App Translocation 临时挂载运行时，安装根不是可持久化
- * 身份；普通热更必须等用户移入 Applications 后再 stage/apply。
- */
-function isMacAppTranslocated(): boolean {
-  return !isDev() && process.platform === 'darwin' && !app.isInApplicationsFolder();
-}
-
 // ── Core check logic ───────────────────────────────────────────────────────
 
 export type CheckForUpdateResult =
@@ -1028,12 +1017,6 @@ function forceQuit(): void {
   // 本路径绕过 lifecycle 的 before-quit 链 —— 显式给 run marker 打上「更新重启」
   // 标记,否则下次启动的退出尸检会把这次强退误判成异常退出 (issue #758)。
   noteExpectedExit('update-relaunch');
-  // 绕过 onQuit 链意味着 disposeAndroidAdb 不会被自动调用——显式 fire-and-forget
-  // 收掉自带 adb server,避免它锁住安装目录阻碍 updater 替换文件。
-  disposeAndroidAdb();
-  // build_app uses detached process groups, so parent exit does not reliably
-  // reap xcodebuild. Abort synchronously before process.exit bypasses Host dispose.
-  abortIOSSimulatorOperationsForExit();
   // Node 子进程同理——before-quit 的 destroyAll 不会触发,这里同步 kill。
   try { getGhostNodeRuntimeBroker().destroyAll(); } catch { /* best-effort */ }
   for (const win of BrowserWindow.getAllWindows()) {
@@ -1042,62 +1025,12 @@ function forceQuit(): void {
   process.exit(0);
 }
 
-function executeUpdateMacOS(zipPath: string): void {
-  const appPath = path.dirname(path.dirname(path.dirname(app.getAppPath())));
-  const appName = path.basename(appPath, '.app');
-  const tmpDir = os.tmpdir();
-  const ts = Date.now();
-  const extractDir = path.join(tmpDir, `xdt-maker-update-${ts}`);
-  const scriptPath = path.join(tmpDir, `xdt-maker-update-${ts}.sh`);
-  const lockFilePath = getUpdateLockPath();
-  const logDir = path.join(app.getPath('userData'), 'logs');
-  fs.mkdirSync(logDir, { recursive: true });
-  const logPath = path.join(logDir, 'cindy-update.log');
-  const pid = process.pid;
-
-  log.info('macOS relaunch: app=%s, zip=%s, pid=%d', maskPath(appPath), maskPath(zipPath), pid);
-  // Mirror Windows: capture pre-update identity so the post-mortem log can
-  // prove ditto+mv actually replaced the bundle.
-  try {
-    const appStat = fs.statSync(appPath);
-    const zipStat = fs.statSync(zipPath);
-    log.info(
-      'pre-update stat: app mtime=%s, zip size=%d',
-      appStat.mtime.toISOString(), zipStat.size,
-    );
-  } catch (err) {
-    log.error('pre-update stat failed:', err);
-  }
-
-  const script = buildMacOSUpdateScript({
-    pid, appPath, appName, extractDir, zipPath, lockFilePath, scriptPath, logPath,
-  });
-
-  fs.writeFileSync(scriptPath, script, { mode: 0o755 });
-
-  spawn('/bin/bash', [scriptPath], {
-    detached: true,
-    stdio: 'ignore',
-  }).unref();
-  forceQuit();
-}
-
 function executeRelaunch(theme: 'light' | 'dark'): void {
   if (isRelaunching) {
     log.info('executeRelaunch() skipped — already in progress');
     return;
   }
   isRelaunching = true;
-
-  // translocated bundle 的临时路径不能写入 updater marker，也不能从该只读位置
-  // 执行普通热更。
-  if (isMacAppTranslocated()) {
-    log.error('macOS App Translocation detected — update cannot be applied from read-only path');
-    isRelaunching = false;
-    autoRelaunchInProgress = false;
-    setStatus('error', { errorCode: 'translocated' });
-    return;
-  }
 
   log.info('executeRelaunch() called, theme=%s, readyFilePath=%s', theme, maskPath(readyFilePath));
   if (!readyFilePath || !fs.existsSync(readyFilePath)) {
@@ -1116,21 +1049,7 @@ function executeRelaunch(theme: 'light' | 'dark'): void {
     maskPath(readyFilePath), fs.statSync(readyFilePath).size,
   );
 
-  switch (process.platform) {
-    case 'win32':
-      executeUpdateWindows(readyFilePath, theme);
-      break;
-    case 'darwin':
-      executeUpdateMacOS(readyFilePath);
-      break;
-    case 'linux':
-      log.error('Linux in-app update is intentionally disabled in first release');
-      handleApplyFailure('linux_update_disabled');
-      break;
-    default:
-      log.error(`Unsupported platform: ${process.platform}`);
-      handleApplyFailure('unsupported_platform');
-  }
+  executeUpdateWindows(readyFilePath, theme);
 }
 
 // ── Public API ─────────────────────────────────────────────────────────────

@@ -98,7 +98,7 @@ function makeRightSidebarTabsIpc(): RightSidebarTabsIpcStub {
   };
 }
 
-function installElectronApi(tabsIpc: RightSidebarTabsIpcStub, fullscreen = false): void {
+function installElectronApi(tabsIpc: RightSidebarTabsIpcStub): void {
   (
     window as unknown as {
       electronAPI: {
@@ -127,8 +127,6 @@ function installElectronApi(tabsIpc: RightSidebarTabsIpcStub, fullscreen = false
         onRsbBrowserCommand: (
           callback: (payload: { command: RsbBrowserCommand }) => void,
         ) => () => void;
-        getFullscreenState: () => Promise<boolean>;
-        onFullscreenChange: (callback: (fullscreen: boolean) => void) => () => void;
         appShortcuts: {
           getState: () => { platform: string; overrides: AppShortcutOverrides };
           onChanged: ReturnType<typeof vi.fn>;
@@ -202,8 +200,6 @@ function installElectronApi(tabsIpc: RightSidebarTabsIpcStub, fullscreen = false
         rsbBrowserCommandListeners = rsbBrowserCommandListeners.filter((cb) => cb !== callback);
       };
     },
-    getFullscreenState: vi.fn(async () => fullscreen),
-    onFullscreenChange: vi.fn(() => () => undefined),
     appShortcuts: {
       getState: () => ({ platform: 'darwin', overrides: {} }),
       onChanged: vi.fn(() => () => undefined),
@@ -423,44 +419,7 @@ describe('RightSidebarShell empty state', () => {
     expect(screen.getByRole('button', { name: 'rightSidebar.tabs.addAria' })).toBeTruthy();
   });
 
-  it('reserves the fullscreen ChromeActions area in the maximized unified topbar', async () => {
-    installElectronApi(tabsIpc, true);
-    const { rerender } = render(
-      createElement(RightSidebarShell, {
-        sessionId: 's1',
-        workdir: '/tmp/repo',
-        remoteHostId: null,
-        isMac: true,
-        unifiedTopbar: true,
-        reserveLeftChromeActions: true,
-      }),
-    );
-
-    await waitFor(() => {
-      const spacer = screen.getByTestId('right-sidebar-left-chrome-actions-spacer');
-      expect(spacer.style.width).toBe(
-        `${CHROME_ACTIONS_GEOMETRY.defaultLeft + CHROME_ACTIONS_GEOMETRY.clusterWidth}px`,
-      );
-    });
-    const spacer = screen.getByTestId('right-sidebar-left-chrome-actions-spacer');
-    expect(
-      (spacer.style as CSSStyleDeclaration & { WebkitAppRegion: string }).WebkitAppRegion,
-    ).toBe('no-drag');
-
-    rerender(
-      createElement(RightSidebarShell, {
-        sessionId: 's1',
-        workdir: '/tmp/repo',
-        remoteHostId: null,
-        isMac: true,
-        unifiedTopbar: true,
-        reserveLeftChromeActions: false,
-      }),
-    );
-    expect(screen.queryByTestId('right-sidebar-left-chrome-actions-spacer')).toBeNull();
-  });
-
-  it('keeps the traffic-light offset when reserving ChromeActions outside fullscreen', async () => {
+  it('keeps the traffic-light offset when reserving ChromeActions', async () => {
     render(
       createElement(RightSidebarShell, {
         sessionId: 's1',
@@ -502,26 +461,6 @@ describe('RightSidebarShell empty state', () => {
     expect(
       (spacer.style as CSSStyleDeclaration & { WebkitAppRegion: string }).WebkitAppRegion,
     ).toBe('no-drag');
-  });
-
-  it('does not reserve rail ChromeActions space in fullscreen', async () => {
-    installElectronApi(tabsIpc, true);
-    render(
-      createElement(RightSidebarShell, {
-        sessionId: 's1',
-        workdir: '/tmp/repo',
-        remoteHostId: null,
-        isMac: true,
-        unifiedTopbar: true,
-        railChromeActionsHitHole: true,
-      }),
-    );
-
-    await waitFor(() => expect(screen.getByTestId('right-sidebar-unified-topbar')).toBeTruthy());
-    await waitFor(() => {
-      expect(screen.queryByTestId('right-sidebar-rail-chrome-actions-hit-hole')).toBeNull();
-      expect(screen.queryByTestId('right-sidebar-rail-chrome-actions-spacer')).toBeNull();
-    });
   });
 
   it('renders detach/maximize in the topbar when panel is docked left (mac M2), spacer when right or maximized', async () => {

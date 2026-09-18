@@ -1,12 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  MACOS_UPDATE_RELAUNCH_ARG,
   createUpdatePresentationRecoveryController,
   decideUpdateRelaunchBusyTransition,
   decideUpdatePresentationRecovery,
   hasUpdateRelaunchBusyActivity,
-  isMacOSUpdateRelaunch,
   readUpdateRelaunchScheduleBusy,
   type UpdateSystemIdleState,
 } from '../updateRelaunchSafety';
@@ -69,14 +67,6 @@ function createRecoveryHarness(
     },
   };
 }
-
-describe('update relaunch marker', () => {
-  it('recognizes only the exact update relaunch marker', () => {
-    expect(isMacOSUpdateRelaunch([MACOS_UPDATE_RELAUNCH_ARG])).toBe(true);
-    expect(isMacOSUpdateRelaunch([`${MACOS_UPDATE_RELAUNCH_ARG}=1`])).toBe(false);
-    expect(isMacOSUpdateRelaunch([])).toBe(false);
-  });
-});
 
 describe('update relaunch busy probe', () => {
   it.each([

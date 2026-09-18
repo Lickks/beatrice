@@ -34,23 +34,19 @@ import { describe, expect, it } from 'vitest';
 import { createBetterSqliteDatabase } from '../betterSqliteFactory';
 import { runMigrationReplay } from '../migrationRunner';
 
-// 随包 sqlite-vec 只为 macOS / Windows 提供二进制，与 migrationReplay 测试同一守卫。
-const canReplayMigrations = process.platform === 'win32' || process.platform === 'darwin';
-
 function desktopRoot(): string {
   return path.resolve(__dirname, '../../../..');
 }
 
 /** migration 链里有 vec0 虚表，回放前必须挂上随包的 sqlite-vec（同 migrationReplay 测试）。 */
 function loadSqliteVec(db: Database.Database): void {
-  const filename = process.platform === 'win32' ? 'vec0.dll' : 'vec0.dylib';
   db.loadExtension(
     path.join(
       desktopRoot(),
       'native',
       'sqlite-vec',
-      `${process.platform}-${process.arch}`,
-      filename,
+      'win32-x64',
+      'vec0.dll',
     ),
   );
 }
@@ -119,7 +115,7 @@ function queryPlan(db: Database.Database, sql: string): string {
 }
 
 // 真库用例需要 migration 回放；纯源码断言不需要，单独放在下面那个 describe 里。
-const describeWithDb = canReplayMigrations ? describe : describe.skip;
+const describeWithDb = describe;
 
 describeWithDb('sessions:list messageCount', () => {
   it('counts 0 for a session with no messages, and rejects the count(*) shape', () => {

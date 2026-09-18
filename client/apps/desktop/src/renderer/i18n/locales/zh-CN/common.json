@@ -570,7 +570,6 @@
     },
     "agentIsland": {
       "title": "灵动岛",
-      "unsupported": "灵动岛需要 macOS 14 或更高版本。",
       "enableLabel": "显示灵动岛",
       "enableHint": "在屏幕顶部显示正在运行、待交互和未读完成的任务。启用后会抑制同类系统通知，避免重复打扰。",
       "enableAria": "切换灵动岛",
@@ -2585,85 +2584,6 @@
           "description": "Agent 操作 {{appName}} 专用的独立 Chrome 窗口（vendored Playwright）。"
         }
       },
-      "android": {
-        "title": "Android 自动化",
-        "description": "让 Agent 通过 ADB 检查并操作已连接的 Android 设备",
-        "toggleAria": "切换 Android 自动化",
-        "refresh": "重新检查",
-        "toggleHint": "这个全局开关只对之后新建的 Agent 会话生效；已在运行的 Agent 会话不受影响。",
-        "status": {
-          "checking": "正在检查 ADB 状态…",
-          "disabled": "Android 自动化未启用。启用后将检测 ADB 与设备。",
-          "preparing": "正在准备 ADB…",
-          "ready": "ADB 已就绪。可用设备：{{count}}。默认设备：{{device}}",
-          "adbDetail": "{{version}}，路径 {{path}}",
-          "noDevice": "ADB 已就绪，但未连接已授权的 Android 设备。",
-          "defaultUnavailable": "默认 Android 设备不可用：{{device}}",
-          "multipleDevices": "ADB 已就绪。可用设备：{{count}}。请让 Agent 指定 device serial。",
-          "unauthorized": "ADB 检测到设备，但 USB debugging 尚未授权。",
-          "offline": "ADB 检测到设备，但设备处于 offline 状态。",
-          "adbNotFound": "未检测到 ADB。启用 Android 自动化后会准备 platform-tools，也可以设置自定义 adb 路径。",
-          "failed": "ADB 状态检查失败：{{message}}",
-          "unknownIssue": "ADB 状态异常：{{issue}}"
-        },
-        "connectionGuide": {
-          "connect": {
-            "title": "如何连接 Android 手机",
-            "adbNote": "Beatrice 会自动准备 ADB，无需安装 Android SDK；自定义 ADB 路径仅供高级设置使用。",
-            "step1": "使用支持数据传输的 USB 数据线连接手机和电脑。",
-            "step2": "在手机「设置 → 关于手机」中连续点击版本号，开启开发者选项。",
-            "step3": "在「开发者选项」中开启「USB 调试」。",
-            "step4": "保持手机解锁，回到 Beatrice 点击「重新检查」。"
-          },
-          "unauthorized": {
-            "title": "请允许 USB 调试",
-            "body": "请在手机弹出的「允许 USB 调试」窗口中点击「允许」，建议勾选「始终允许使用这台电脑」，然后回到 Beatrice 点击「重新检查」。"
-          },
-          "offline": {
-            "title": "设备处于 offline 状态",
-            "body": "请重新插拔 USB 数据线，保持手机解锁，然后回到 Beatrice 点击「重新检查」。"
-          }
-        },
-        "device": {
-          "title": "设备",
-          "ariaLabel": "选择默认 Android 设备",
-          "auto": "自动",
-          "autoHint": "使用唯一可用设备",
-          "connected": "已连接 {{count}} 台可用设备",
-          "none": "没有 ADB 设备",
-          "ready": "可用",
-          "state": "状态：{{state}}",
-          "unavailable": "不可用"
-        },
-        "adb": {
-          "title": "ADB",
-          "auto": "正在使用自动 ADB 解析",
-          "preparing": "正在准备 ADB…",
-          "ready": "当前使用：{{source}}",
-          "prepareFailed": "ADB 准备失败：{{message}}",
-          "placeholder": "自定义 adb 路径",
-          "pathAria": "自定义 ADB 路径",
-          "save": "保存路径",
-          "useDefault": "使用默认",
-          "source": {
-            "auto": "自动",
-            "custom": "自定义",
-            "env": "环境变量",
-            "prepared": "已准备",
-            "bundled": "内置",
-            "sdk": "Android SDK",
-            "path": "PATH"
-          }
-        },
-        "toast": {
-          "enabled": "已启用 Android 自动化",
-          "disabled": "已禁用 Android 自动化",
-          "toggleFailed": "切换 Android 自动化失败",
-          "statusFailed": "检查 Android 自动化状态失败",
-          "deviceFailed": "保存默认 Android 设备失败",
-          "adbPathFailed": "保存 ADB 路径失败"
-        }
-      },
       "directControl": {
         "title": "自动操作电脑",
         "description": "让 Agent 检查窗口、读取界面并点击或输入",
@@ -3731,8 +3651,6 @@
         "sessionContextDetail": "只在它为当前任务干活时告知位置信息(任务编号与项目文件夹路径)，不包含文件内容，也不因此获得文件访问权。",
         "preview": "可在右侧栏浏览器中打开以下网站的预览页面",
         "previewDetail": "只能打开下方列出的网站；每次打开都会提示是哪个插件打开的。",
-        "iosSimulator": "可查看当前任务的内置 iOS 模拟器状态并打开控制面板",
-        "iosSimulatorDetail": "模拟器生命周期、WDA、Native Sidecar、画面与输入仍由 Beatrice 主机管理；插件拿不到画面字节、输入权限、原生 Helper 或其它任务的编号。",
         "nodeChildSpawn": "Node 程序可请宿主再启动包内申报过的子进程",
         "nodeChildSpawnDetail": "只能启动它自己包里申报过的 JS 文件(与主程序同样的本机权限)，不能执行任意命令；插件停用或退出时子进程一并关闭。",
         "skill": "为 AI 助手添加技能「{{name}}」",
@@ -3852,8 +3770,7 @@
         "slotBadge": "未读角标",
         "slotFs": "写文件",
         "slotSkill": "Agent 技能",
-        "slotWorkspace": "工作区任务",
-        "slotIOSSimulator": "内置 iOS 模拟器"
+        "slotWorkspace": "工作区任务"
       },
       "commandPaletteTag": "插件指令",
       "updateConfirm": {
@@ -4644,7 +4561,6 @@
       "kinds": {
         "fileBrowser": "文件浏览器",
         "browser": "浏览器",
-        "iosSimulator": "iOS 模拟器",
         "terminal": "终端",
         "review": "审查",
         "subagents": "Subagent",
@@ -4716,164 +4632,6 @@
       "loadFailed": "文件树加载失败",
       "unsupportedDropFile": "暂时不支持展示该格式的文件",
       "multipleDropFilesUnsupported": "一次只能拖入一个文件"
-    },
-    "iosSimulator": {
-      "title": "iOS 模拟器",
-      "startPrompt": "帮我打开 iOS 模拟器。",
-      "description": "查看当前本地任务可用的 Xcode 环境和模拟器设备。",
-      "buildApproval": {
-        "title": "允许 Xcode 构建此项目？",
-        "description": "Xcode 会以你的 macOS 用户权限运行此项目的构建脚本。这些脚本可能读取或修改项目外的文件，构建输出也会返回给 Agent。请仅在信任此项目时继续。"
-      },
-      "agentControlApproval": {
-        "attachTitle": "允许 Agent 连接并控制此模拟器？",
-        "createTitle": "允许 Agent 创建并控制模拟器？",
-        "description": "操作成功后，Agent 可在当前 Beatrice 任务中使用此模拟器：启动或停止模拟器、安装或启动 App，以及执行点击、滑动、输入、截图和更改模拟器设置等操作，无需再次确认设备控制。断开设备、结束任务、重启 Beatrice 或在模拟器面板中撤销 Agent 控制后，此访问权限即失效。其他敏感操作仍可能需要单独批准。"
-      },
-      "refresh": "刷新",
-      "checking": "正在检查",
-      "accessRequiredTitle": "授权当前任务",
-      "accessRequiredDescription": "此面板尚未获得当前任务的模拟器访问权限。请先在系统弹窗中确认。",
-      "allowTaskAccess": "允许当前任务访问",
-      "requestingAccess": "正在请求访问…",
-      "accessDialogTitle": "允许控制 iOS 模拟器？",
-      "accessDialogMessage": "允许当前 Beatrice 窗口为任务“{{task}}”查看和控制 iOS 模拟器吗？",
-      "accessDialogDetail": "此权限仅对该任务生效；切换任务后会自动撤销。",
-      "accessDialogAllow": "允许模拟器控制",
-      "accessDialogCancel": "取消",
-      "accessDialogUntitledTask": "未命名任务",
-      "readyTitle": "模拟器环境已就绪",
-      "unavailableTitle": "模拟器不可用",
-      "connectionError": "Beatrice 无法检查本机模拟器环境，请重试。",
-      "remoteUnsupported": "iOS 模拟器仅支持本地 macOS 任务，不支持 SSH 或远程任务。",
-      "sessionUnavailable": "当前 Beatrice 任务已不可用。",
-      "setupTitle": "配置清单",
-      "devicesTitle": "可用设备",
-      "instancesTitle": "当前任务的模拟器",
-      "instancesOverview": "多实例概览",
-      "instancesCount": "{{count}} 台就绪",
-      "openDevice": "打开设备",
-      "noDevices": "未找到 iPhone 或 iPad 模拟器。",
-      "noAvailableDevices": "没有可连接的 iPhone 或 iPad 模拟器。",
-      "unavailableDevicesTitle": "不可用设备",
-      "unavailableDevicesCount": "{{count}} 台",
-      "unavailableDevicesDescription": "这些设备当前不能连接。查看原因并按提示修复后，再刷新状态。",
-      "missingRuntime": "缺少 {{runtime}} Runtime",
-      "missingRuntimeHelp": "请在 Xcode 中安装对应 Runtime，然后刷新状态。",
-      "deviceUnavailable": "Xcode 已将此设备标记为不可用",
-      "deviceUnavailableHelp": "请在 Xcode 中检查或重新创建该模拟器，然后刷新状态。",
-      "booted": "已启动",
-      "shutdown": "已关机",
-      "runtime": "运行时",
-      "udid": "UDID",
-      "attached": "已连接",
-      "attachDevice": "连接设备",
-      "detachDevice": "断开设备",
-      "startDevice": "启动设备",
-      "stopDevice": "停止设备",
-      "attachedDescription": "此设备已绑定到当前 Beatrice 任务。",
-      "agentControlTitle": "Agent 控制",
-      "agentControlDescription": "允许后，Agent 才能启动、停止或操作这台设备。",
-      "allowAgentControl": "允许 Agent 控制",
-      "disableAgentControl": "停用 Agent 控制",
-      "agentControlDialogTitle": "允许 Agent 控制？",
-      "agentControlDialogMessage": "允许 Agent 控制 {{simulator}} 吗？",
-      "agentControlDialogDetail": "此请求来自“{{task}}”。Agent 可以在这台模拟器上启动、停止、点击、输入、安装和启动 App。Beatrice 会为当前配置保留此权限，重启后仍然有效，直到你主动停用。",
-      "agentControlDialogAllow": "允许",
-      "agentControlDialogCancel": "取消",
-      "operationError": "Beatrice 无法完成模拟器操作。",
-      "retryHint": "请刷新状态后重试。",
-      "operationErrorWithRecovery": "Beatrice 无法完成模拟器操作。请刷新状态后重试。",
-      "deviceInUseByOtherTask": "另一个 Beatrice 任务正在使用此设备。请选择其他设备，或先在原任务中断开它。",
-      "taskDeviceLimitReached": "当前任务已连接 {{limit}} 台设备。请先断开一台，再连接其他设备。",
-      "runningDeviceLimitReached": "Beatrice 已同时运行 {{limit}} 台模拟器。请先停止一台，再连接此已启动设备。",
-      "resourceSoftLimitTitle": "当前正在运行 {{count}} 台模拟器",
-      "resourceSoftLimitDescription": "继续启动更多设备时，Beatrice 会先检查系统内存；不足时会保留现有设备并阻止新启动。",
-      "resourceHardLimitTitle": "已达到同时运行上限（{{limit}} 台）",
-      "resourceHardLimitDescription": "请先停止一台正在运行的模拟器，再启动新设备。",
-      "errors": {
-        "attachedElsewhere": "另一个 Beatrice 任务正在使用此设备。请选择其他设备，或先在原任务中断开它。",
-        "taskLimitReached": "当前任务最多连接 {{taskLimit}} 台设备。请先断开一台再重试。",
-        "resourceLimitReached": "Beatrice 已达到同时运行上限（{{hardLimit}} 台）。请先停止一台模拟器再重试。",
-        "memoryPressure": "系统内存压力较高，暂时无法启动更多模拟器。请先停止一台模拟器，或稍后重试。",
-        "deviceNotFound": "所选设备已不存在。请刷新状态并选择其他设备。",
-        "deviceStateChanged": "设备状态已变化。请刷新状态后重试。"
-      },
-      "streamAlt": "{{device}} 的实时模拟器画面",
-      "waitingForFrame": "画面连接后会显示在这里。",
-      "viewerStoppedTitle": "模拟器已停止",
-      "viewerStoppedDescription": "启动此设备后可恢复实时画面和控制。",
-      "gestureHint": "点击实时画面可轻点，拖动画面可滑动。",
-      "textInputLabel": "输入到模拟器的文本",
-      "textInputPlaceholder": "输入要发送到模拟器的文本",
-      "sendText": "发送文本",
-      "pressHome": "按下主屏幕键",
-      "rotateDevice": "旋转设备",
-      "lockScreen": "锁定屏幕",
-      "unlockScreen": "解锁屏幕",
-      "agentBusyTitle": "Agent 正在使用此设备",
-      "agentBusyDescription": "当前 Agent 操作结束前，手动输入已暂停。",
-      "takeControl": "接管设备",
-      "takeoverPendingDescription": "正在等待当前原子操作结束，排队中的 Agent 操作已取消。",
-      "manualControlTitle": "手动控制已启用",
-      "manualControlDescription": "新的 Agent 输入已暂停，查看、构建和诊断仍可继续。",
-      "resumeAgentInput": "恢复 Agent 输入",
-      "streamProfile": "画面质量",
-      "streamProfiles": {
-        "low": "低 · 5 FPS",
-        "balanced": "均衡 · 10 FPS",
-        "balancedNative": "均衡 · 20 FPS",
-        "high": "高 · 20 FPS",
-        "highNative": "高 · 30 FPS",
-        "experimental60": "60 FPS · 实验"
-      },
-      "route": {
-        "nativeH264": "Native H.264",
-        "wdaJpeg": "WDA JPEG · 兼容模式",
-        "nativeHid": "Native HID",
-        "wdaInput": "WDA 输入 · 兼容模式",
-        "hidden": "画面待连接",
-        "multiTouchUnavailable": "多指操作不可用",
-        "state": {
-          "idle": "待连接",
-          "detecting": "正在检测原生能力…",
-          "active": "已启用",
-          "fallback": "兼容模式",
-          "reconnecting": "正在重连…",
-          "unavailable": "不可用"
-        }
-      },
-      "stream": {
-        "idle": "待连接",
-        "connecting": "连接中",
-        "streaming": "实时",
-        "reconnecting": "正在重连",
-        "paused": "已暂停",
-        "disconnected": "已断开"
-      },
-      "lifecycle": {
-        "stopped": "已停止",
-        "booting": "正在启动",
-        "ready": "已就绪",
-        "stopping": "正在停止",
-        "error": "需要处理"
-      },
-      "operations": {
-        "attach": "正在连接设备…",
-        "start": "正在启动设备…",
-        "stop": "正在停止设备…",
-        "detach": "正在断开设备…",
-        "grant": "正在更新 Agent 控制权限…",
-        "control": "正在更新输入控制…"
-      },
-      "setup": {
-        "localMac": "请在 Mac 上的本地 Beatrice 任务中打开此项目。",
-        "installXcode": "从 Mac App Store 或 Apple Developer 下载并安装 Xcode。",
-        "selectXcode": "打开一次 Xcode，并选择它的命令行开发者工具。",
-        "installRuntime": "在 Xcode 设置中安装一个 iOS 模拟器运行时。",
-        "createDevice": "在 Xcode 的“设备与模拟器”窗口中创建 iPhone 或 iPad 模拟器。",
-        "retryXcode": "打开或重启 Xcode，然后刷新此面板。"
-      }
     },
     "browser": {
       "newTab": "新标签",
@@ -6899,17 +6657,13 @@
       "mention": "提及插件 · {{names}}",
       "mentionExpandAria": "查看追加给模型的提示原文",
       "mentionDirectiveLabel": "追加给模型的提示",
-      "hostCapabilityExpandAria": "查看所选 Beatrice 能力的路由说明",
-      "hostCapabilityDirectiveLabel": "发送给 Agent 的 Beatrice 能力路由",
-      "hostCapabilityLegend": "高亮 = 当前选择 · 其余为 Beatrice 固定路由说明",
       "semanticExpandAria": "查看本次调用说明",
       "semanticNote": "AI 根据消息语义自主调用了这个插件；本条消息未追加任何机器指令。",
       "listSeparator": "、",
       "status": {
         "running": "调用中…",
         "called": "已调用",
-        "done": "已完成",
-        "selected": "已选择"
+        "done": "已完成"
       }
     },
     "userMessage": {

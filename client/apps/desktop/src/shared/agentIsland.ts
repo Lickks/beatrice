@@ -194,22 +194,6 @@ export const DEFAULT_AGENT_ISLAND_SOUND_SETTINGS: AgentIslandSoundSettings = {
 
 export const DEFAULT_AGENT_ISLAND_MASCOT_SKIN: AgentIslandMascotSkin = 'pululu';
 export const DEFAULT_AGENT_ISLAND_DISPLAY_TARGET: AgentIslandDisplayTarget = { mode: 'all' };
-export const AGENT_ISLAND_MIN_DARWIN_MAJOR = 23; // macOS 14 Sonoma.
-
-export function isAgentIslandSupportedPlatform(
-  platform: string | undefined,
-  osRelease: string | null | undefined,
-): boolean {
-  if (platform !== 'darwin') return false;
-  const darwinMajor = parseDarwinMajor(osRelease);
-  return darwinMajor !== null && darwinMajor >= AGENT_ISLAND_MIN_DARWIN_MAJOR;
-}
-
-function parseDarwinMajor(osRelease: string | null | undefined): number | null {
-  if (!osRelease) return null;
-  const major = Number.parseInt(osRelease.split('.')[0] ?? '', 10);
-  return Number.isFinite(major) ? major : null;
-}
 
 export function cloneAgentIslandSoundSettings(settings: AgentIslandSoundSettings): AgentIslandSoundSettings {
   return {
@@ -465,12 +449,9 @@ export const AGENT_ISLAND_COMPACT_SIMULATED_ACTIVE_EXTRA_WIDTH = 88;
 export const AGENT_ISLAND_COMPACT_HARDWARE_IDLE_EXTRA_WIDTH = 64;
 export const AGENT_ISLAND_COMPACT_HARDWARE_ACTIVE_EXTRA_WIDTH = 64;
 export const AGENT_ISLAND_COMPACT_HARDWARE_HIDDEN_PULL_DISTANCE = 48;
-// Compact count-badge metrics, kept in sync with `PillBadge` in
-// `native/agent-island/macos-agent-island-helper.swift`. These describe the *nominal*
-// width used to reserve carrier space — the native helper computes the same nominal
-// value (it does not measure the font for layout), while the badge itself is still
-// drawn by SwiftUI with the real font. The nominal value is an upper bound of what
-// gets drawn, so reserved space is never short.
+// Compact count-badge metrics. These describe the *nominal* width used to reserve
+// carrier space — the badge is laid out by the UI layer with the real font, so the
+// nominal value is an upper bound and reserved space is never short.
 export const AGENT_ISLAND_COMPACT_BADGE_MIN_WIDTH = 22;
 export const AGENT_ISLAND_COMPACT_BADGE_ACTIVE_TOTAL_MIN_WIDTH = 30;
 export const AGENT_ISLAND_COMPACT_BADGE_CONTENT_INSET = 2;
@@ -478,11 +459,10 @@ export const AGENT_ISLAND_COMPACT_BADGE_TEXT_SPACING = 1;
 /** Generous upper bound for one monospaced 10pt digit (real advance is ~6pt). */
 export const AGENT_ISLAND_COMPACT_BADGE_CHAR_WIDTH_BOUND = 7;
 /**
- * Per-segment rounding slack, mirroring `PillBadge.segmentRoundingSlack` in the Swift
- * helper (`ceil(measured + 1)` per `Text`). SwiftUI lays out and rounds every `Text`
- * run separately, so the slack is added once per segment — not once per badge. Dropping
- * it would make this estimate fall below the native width and let the badge get clipped
- * again; `agentIslandCompactBadgeWidth.test.ts` guards that.
+ * Per-segment rounding slack (`ceil(measured + 1)` per text run). Each run is laid out
+ * and rounded separately, so the slack is added once per segment — not once per badge.
+ * Dropping it would make this estimate fall below the real width and let the badge get
+ * clipped; `agentIslandCompactBadgeWidth.test.ts` guards that.
  */
 export const AGENT_ISLAND_COMPACT_BADGE_SEGMENT_ROUNDING_SLACK = 1;
 /** Upper bound of the native `hardwareNotchSideInset` beside the badge. */
@@ -516,10 +496,9 @@ export function computeAgentIslandSimulatedNotchWidth(displayWidth: number): num
 }
 
 /**
- * Upper-bound width of the compact count badge the native helper draws, mirroring
- * `PillBadge.intrinsicWidth` in `macos-agent-island-helper.swift`.
+ * Upper-bound width of the compact count badge.
  *
- * The carrier window sizes itself from this, so the native side can only ever clamp
+ * The carrier window sizes itself from this, so the layout side can only ever clamp
  * the island *down* to its own exact measurement — never get clipped for lack of room.
  * That is why the per-character advance below is deliberately generous: the real
  * monospaced 10pt advance is ~6pt, and overestimating only leaves invisible slack

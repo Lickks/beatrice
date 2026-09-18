@@ -119,7 +119,6 @@ import { useActiveMainView } from '@/hooks/useActiveMainView';
 import { useAnyGhostUnread } from '@/beatrice-brain/ghostUnreadStore';
 import { shouldDispatchDesktopSessionEvent } from '@/hooks/useNotificationSettings';
 import { getFeishuNotificationsEnabled } from '@/hooks/useFeishuNotificationSettings';
-import { getAgentIslandEnabled, isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';
 import type { Session } from '@/lib/ccAgent.types';
 import {
   clearSessionAttentionMany,
@@ -992,10 +991,11 @@ function ExpandedView({
   unnamedLabelRef.current = t('ccAgent.common.unnamedSession');
   const fireSessionNotification = useCallback(
     (sessionId: string, kind: 'done' | 'error' | 'needs-reply') => {
-      // 灵动岛启用时,完成提示由灵动岛承载,不再走系统 toast,避免同一事件双重打扰;
-      // 灵动岛未启用(或平台不支持)时,继续用系统通知。飞书是独立外发通道,不受影响。
-      const islandActive = isAgentIslandSupported() && getAgentIslandEnabled();
-      const desktopEnabled = shouldDispatchDesktopSessionEvent() && !islandActive;
+      // 完成提示走桌面 toast（只服从桌面通知开关）+ 飞书（独立外发通道）。
+      // 原先「灵动岛启用时由岛面承载完成提示、不再发 toast」的分支已随
+      // macOS 原生岛面下线消失：没有第二通道可承接，抑制 toast 只会让用户
+      // 什么都收不到。
+      const desktopEnabled = shouldDispatchDesktopSessionEvent();
       const feishuEnabled = getFeishuNotificationsEnabled();
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       // Orca worker 自身状态翻转不发独立通知 —— 等 lead 接到 worker_report 处理完

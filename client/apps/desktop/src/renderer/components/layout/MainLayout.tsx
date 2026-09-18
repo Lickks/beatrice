@@ -66,7 +66,6 @@ import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { useSidebarCardMode } from '@/hooks/useSidebarCardMode';
 import { useSidebarPeek } from '@/hooks/useSidebarPeek';
-import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import {
   useRightSidebarResize,
   RIGHT_SIDEBAR_AVAILABLE_WIDTH_FALLBACK,
@@ -80,7 +79,6 @@ import { requestNewWorkerFromShortcut } from '@/features/cc-agent/lib/newWorkerS
 import { useCorruptionRestoredToast } from '@/hooks/useCorruptionRestoredToast';
 // #37 schema-drift release-side toast
 import { useSchemaDriftWarningToast } from '@/hooks/useSchemaDriftWarningToast';
-import { useVoiceInputShortcutRecoveryToast } from '@/hooks/useVoiceInputShortcutRecoveryToast';
 import { usePluginRemovalNoticeToast } from '@/hooks/usePluginRemovalNoticeToast';
 import { usePluginUpgradeNoticeToast } from '@/hooks/usePluginUpgradeNoticeToast';
 import { requestProjectFocus } from '@/state/pendingProjectFocus';
@@ -377,7 +375,6 @@ export function MainLayout() {
     return undefined;
   }, [isDragging]);
   const isMac = window.electronAPI?.platform === 'darwin';
-  const { isFullscreen } = useMacFullscreen();
   const {
     open: noticeOpen,
     mode: noticeMode,
@@ -437,7 +434,6 @@ export function MainLayout() {
   const hasRailChromeActions =
     !isSettingsRoute &&
     isMac &&
-    !isFullscreen &&
     isRailMode &&
     !isSidebarCollapsed &&
     !sidebarPeek.isPeekVisible;
@@ -508,7 +504,6 @@ export function MainLayout() {
   // #37：release 端未知 schema drift 一次性 toast(提示用户升级或联系支持)
   useSchemaDriftWarningToast();
   // 语音快捷键在设置页之外自动恢复失败 —— 那时设置页的 toast 不在,只能由常挂载的这里提示。
-  useVoiceInputShortcutRecoveryToast();
   // 冷启动市场对账可能早于 Renderer 挂载；Main pending + 常驻 consume 保证清理不静默。
   usePluginRemovalNoticeToast();
   usePluginUpgradeNoticeToast();

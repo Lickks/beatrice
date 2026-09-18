@@ -36,7 +36,6 @@ import { PanelLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { MenuButton } from '@/components/title-bar/MenuButton';
-import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { cn } from '@/lib/utils';
 
 import type { SidebarPeekTriggerProps } from '@/hooks/useSidebarPeek';
@@ -58,13 +57,10 @@ export function ChromeActions({
   peekTriggerProps,
 }: ChromeActionsProps) {
   const { t } = useTranslation();
-  const { isMac, isFullscreen } = useMacFullscreen();
+  const isMac = window.electronAPI?.platform === 'darwin';
 
   // 钉死左上角:mac 非全屏让位红绿灯(78),其余 8。不随侧栏状态变化。
-  const x =
-    isMac && !isFullscreen
-      ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft
-      : CHROME_ACTIONS_GEOMETRY.defaultLeft;
+  const x = isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
 
   return (
     <div

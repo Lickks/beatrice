@@ -31,7 +31,7 @@ import {
 } from './codex-model-backfill.js';
 import type { LiziMcpProvider } from '@cindy/mcps';
 import { createOrcaWorkerBridgeMcpProvider, type OrcaBridgeMcpDeps } from '@cindy/orca-workflow';
-import { LspServerPool, type IOSSimulatorMcpCallContext } from '@cindy/mcps';
+import { LspServerPool } from '@cindy/mcps';
 
 import {
   isAwbBackedSession,
@@ -62,8 +62,6 @@ import {
 } from '../agent-binaries/index.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
-import { getIOSSimulatorPluginAccessDecision } from '../beatrice-brain/index.js';
-import { shouldEnforceIOSSimulatorShellPolicy } from '../beatrice-brain/iosSimulatorPluginGate.js';
 import {
   desktopClaudeAuthAdapter,
   desktopCodexAuthAdapter,
@@ -91,8 +89,6 @@ import {
   mergeClaudeHooks,
 } from './claude-hooks/bash-concurrency-hook.js';
 import { createReadImageHook } from './claude-hooks/read-image-hook.js';
-import { createIOSSimulatorShellGuardHook } from './claude-hooks/ios-simulator-shell-hook.js';
-import { getDesktopShellCommandPolicy } from './shell-command-policy.js';
 import { ensureAgentShellGuards } from './agent-shell-guards.js';
 import { readAgentResourceSettings } from './agent-resource-settings-store.js';
 import { createCommandConcurrencyGate } from './command-concurrency-gate.js';
@@ -150,12 +146,7 @@ import {
 } from './codex-proxy-host.js';
 import { createDesktopMcpProviders } from '../mcp-integrations/mcp-providers.js';
 import { getGhostRosterPrompt } from '../mcp-integrations/ghost.js';
-import {
-  getIOSSimulatorMcpDeps,
-  isIOSSimulatorHostRuntimeActive,
-} from '../mcp-integrations/ios-simulator.js';
 import { readContactsSettings } from './contacts-settings-store.js';
-import { createIOSSimulatorCodexDynamicToolProvider } from './ios-simulator-codex-dynamic-tools.js';
 import { captureKnownFileBefore, noteOpaqueTurnChange } from '../turn-change-set/store.js';
 
 /**
@@ -241,7 +232,6 @@ import {
   getDesktopClaudeMcpAskModeTools,
   getDesktopClaudeMcpSkipApprovalTools,
   getDesktopMcpToolApprovalPolicy,
-  getDesktopMcpToolApprovalPresentation,
 } from './mcp-tool-approval-policy.js';
 import { mapCodexAppServerModelsToCatalog } from './codex-model-discovery.js';
 import { prepareSharedProjectSkillLinks } from './shared-global-skills.js';
@@ -845,45 +835,10 @@ export function getMaker(): Maker {
     // 和项目 .claude/settings.json, mtime-based 缓存, 只在 session start 时同步检查。
     const pluginRegistry = createPluginRegistry();
 
-    const resolveIOSSimulatorAccess = (context?: IOSSimulatorMcpCallContext) => {
-      const workingDir = context?.workingDir?.trim() || null;
-      const pluginAccess = getIOSSimulatorPluginAccessDecision(workingDir);
-      if (!pluginAccess.allowed) return pluginAccess;
-      if (!pluginRegistry.isEnabled('ios-simulator', workingDir ?? undefined)) {
-        return {
-          allowed: false as const,
-          errorCode: 'IOS_SIMULATOR_DISABLED' as const,
-          message:
-            'The iOS Simulator capability is disabled for the current project. Ask the user to enable it in the project plugin settings before retrying.',
-          data: {
-            reason: 'disabled-in-workdir',
-            action: 'enable-plugin',
-            pluginId: 'ios-simulator',
-            pluginName: 'iOS Simulator',
-          },
-        };
-      }
-      return { allowed: true as const };
-    };
-
-    // The shell guard protects the embedded simulator's ownership/admission/
-    // viewer/cleanup contracts. With the plugin gated off there is nothing to
-    // protect, so blocking the user's own `simctl` / Simulator.app work — and
-    // pointing them at a cindy_ios_simulator tool the gate just removed — would
-    // be a dead end. A runtime this process already installed keeps its
-    // protection either way.
-    const shouldEnforceSimulatorShellGuard = (workingDir: string | null): boolean =>
-      shouldEnforceIOSSimulatorShellPolicy({
-        pluginAccessAllowed: resolveIOSSimulatorAccess({ workingDir: workingDir ?? undefined })
-          .allowed,
-        hostRuntimeActive: isIOSSimulatorHostRuntimeActive(),
-      });
-
     const makerMemoryProviderDeps = {
       getMakerMemoryManager: () => makerMemoryManager,
       lspPool: getLspPool(),
       pluginRegistry,
-      resolveIOSSimulatorAccess,
       invokeRemote: remoteInvoke,
       // 只读活跃 Session 的运行时真相。权限切换是 runtime-first、DB-second，
       // 因此插件过户自动放行不得回退 sessions.permission_mode；会话不再 active
@@ -1110,7 +1065,6 @@ export function getMaker(): Maker {
       // 行时, Claude 只剩上面那份静态只读白名单, 可信第一方 server 的 call_tool
       // (浏览器自动化等高频入口)会逐次弹窗, 与 Codex 侧的静默执行行为分叉。
       getMcpToolApprovalPolicy: getDesktopMcpToolApprovalPolicy,
-      getMcpToolApprovalPresentation: getDesktopMcpToolApprovalPresentation,
       // 模型清单 SSoT = 目录（providers.json，OSS 运行时真源 / bundled 兜底）。maker-core 的
       // CLAUDE_MODELS 已删、availableModels 起始为空；host 从账号可选目录派生 cc 列表注入
       // （含 claude 订阅模型 + XD 网关路由的 gpt / 国产 / gemini 等）。active catalog 已在 splash 期
@@ -1135,15 +1089,6 @@ export function getMaker(): Maker {
       claudeHooks: mergeClaudeHooks(
         {
           PreToolUse: [
-            {
-              matcher: 'Bash|PowerShell',
-              hooks: [
-                createIOSSimulatorShellGuardHook(
-                  desktopMakerLogger,
-                  shouldEnforceSimulatorShellGuard,
-                ),
-              ],
-            },
             {
               matcher: 'Read',
               hooks: [createReadImageHook(desktopMakerLogger)],
@@ -1455,13 +1400,6 @@ export function getMaker(): Maker {
           });
         },
         makerMemory: makerMemoryManager,
-        codexHostDynamicToolProvider: createIOSSimulatorCodexDynamicToolProvider({
-          deps: getIOSSimulatorMcpDeps({ resolveAccess: resolveIOSSimulatorAccess }),
-        }),
-        getShellCommandPolicy: ({ command, cwd }) =>
-          shouldEnforceSimulatorShellGuard(cwd?.trim() || null)
-            ? getDesktopShellCommandPolicy(command)
-            : undefined,
         // 通讯录 prompt 段有效状态(codex 版): 在 claude 的判定链之上再与「实际应用
         // 到 running app-server 的 spawn 快照」对齐 —— 开关切换后失效失败(busy,
         // contacts-ipc 折成 codexMcpRefreshed:false)时 stale 桥里没有新工具面,
@@ -1754,7 +1692,6 @@ export function getMaker(): Maker {
         // 未知或高风险 action 逐次弹卡且禁止“本会话允许”。
         // 详见 AgentDeps.getMcpToolApprovalPolicy。
         getMcpToolApprovalPolicy: getDesktopMcpToolApprovalPolicy,
-        getMcpToolApprovalPresentation: getDesktopMcpToolApprovalPresentation,
         getRemoteCodexTransport: createRemoteCodexTransport,
         // AWB-backed codex 会话在 thread/start 之前的一次性准备(MCP 供给 +
         // ssh_target 绑定 + SSH 项目提示)。判据用 isAwbBackedSession, 与 maker-core

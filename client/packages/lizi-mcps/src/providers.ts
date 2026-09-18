@@ -1,6 +1,4 @@
 import type {
-  AndroidMcpDeps,
-  IOSSimulatorMcpDeps,
   BrowserMcpDeps,
   ComputerMcpDeps,
   FeishuBotMcpHostDeps,
@@ -29,8 +27,6 @@ import { createOrcaMcpServer, type OrcaMcpDeps } from './orca/index.js';
 import { createCindyLspMcpServer, detectTypeScriptProject } from './lsp/index.js';
 import { createBrowserMcpServer } from './browser/index.js';
 import { createComputerMcpServer } from './computer/index.js';
-import { createAndroidMcpServer } from './android/index.js';
-import { createIOSSimulatorMcpServer } from './ios-simulator/index.js';
 import { resolveLiziMcpSessionContext } from './session-context.js';
 
 export interface CreateLiziMcpProvidersOptions {
@@ -38,9 +34,6 @@ export interface CreateLiziMcpProvidersOptions {
    * Optional allow-list. Omit to enable every MCP whose deps were supplied.
    */
   enabled?: readonly LiziMcpId[];
-  android?: AndroidMcpDeps;
-  /** Host-owned embedded iOS Simulator lifecycle and interaction tools. */
-  iosSimulator?: IOSSimulatorMcpDeps;
   /** Browser automation tools. Host injects the neutral runtime implementation. */
   browser?: BrowserMcpDeps;
   /** Local desktop computer-use tools backed by a host-managed external driver. */
@@ -172,34 +165,6 @@ export function createLiziMcpProviders(
           }),
         };
       },
-    });
-  }
-
-  if (opts.android && selected(enabled, 'android')) {
-    providers.push({
-      name: 'cindy_android',
-      toClaudeSdkConfig: (ctx) => ({
-        type: 'sdk',
-        name: 'cindy_android',
-        instance: createAndroidMcpServer(opts.android!, {
-          sessionId: ctx.sessionId,
-          getSessionContext: () => resolveLiziMcpSessionContext(ctx),
-        }),
-      }),
-    });
-  }
-
-  if (opts.iosSimulator && selected(enabled, 'ios_simulator')) {
-    providers.push({
-      name: 'cindy_ios_simulator',
-      toClaudeSdkConfig: (ctx) => ({
-        type: 'sdk',
-        name: 'cindy_ios_simulator',
-        instance: createIOSSimulatorMcpServer(opts.iosSimulator!, {
-          sessionId: ctx.sessionId,
-          getSessionContext: () => resolveLiziMcpSessionContext(ctx),
-        }),
-      }),
     });
   }
 

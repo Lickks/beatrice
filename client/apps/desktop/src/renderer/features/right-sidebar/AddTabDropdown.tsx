@@ -22,7 +22,6 @@ import {
   Globe,
   ListTodo,
   MessagesSquare,
-  Smartphone,
   Terminal,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -48,8 +47,6 @@ interface AddTabDropdownProps {
    * dropdown 改 trailing 文案为"已打开"并维持 enabled(点击 = host 切到现有)。
    */
   existingKinds?: ReadonlySet<TabKindId>;
-  /** Host viewer is a public surface only while the product plugin is enabled. */
-  iosSimulatorAvailable?: boolean;
 }
 
 // Phase 1 硬编码。Phase 2 之后由 plugin registry 自动汇总。
@@ -100,13 +97,6 @@ const MENU_ITEMS: TabKindMenuMeta[] = [
     enabled: true,
   },
   {
-    kind: 'ios-simulator',
-    labelKey: 'rightSidebar.tabs.kinds.iosSimulator',
-    icon: Smartphone,
-    order: 25,
-    enabled: true,
-  },
-  {
     kind: 'terminal',
     labelKey: 'rightSidebar.tabs.kinds.terminal',
     icon: Terminal,
@@ -120,7 +110,6 @@ export function AddTabDropdown({
   onClose,
   onSelect,
   existingKinds,
-  iosSimulatorAvailable = false,
 }: AddTabDropdownProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement | null>(null);
@@ -218,11 +207,8 @@ export function AddTabDropdown({
     };
   }, [anchorRef, onClose]);
 
-  const visibleItems = MENU_ITEMS.filter(
-    (item) => item.kind !== 'ios-simulator' || iosSimulatorAvailable,
-  );
-  const enabled = visibleItems.filter((m) => m.enabled).sort((a, b) => a.order - b.order);
-  const coming = visibleItems.filter((m) => !m.enabled).sort((a, b) => a.order - b.order);
+  const enabled = MENU_ITEMS.filter((m) => m.enabled).sort((a, b) => a.order - b.order);
+  const coming = MENU_ITEMS.filter((m) => !m.enabled).sort((a, b) => a.order - b.order);
 
   return createPortal(
     <div

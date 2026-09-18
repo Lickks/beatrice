@@ -32,10 +32,6 @@ import { app, BrowserWindow } from 'electron';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import { createBinaryProvisioner } from './factory.js';
 import { findDevBinary } from './dev-fallback.js';
-import {
-  findCachedLinuxRuntimeFallbackBinary,
-  prepareLinuxRuntimeFallback,
-} from './linux-runtime-fallback.js';
 import { getPlatformKey } from '../manifestService.js';
 import { ProgressNormalizer } from '../updateProgressNormalizer.js';
 import type {
@@ -176,11 +172,6 @@ export function getCachedBinaryStatus(kind: AgentBinaryKind): CachedBinaryStatus
     if (devPath) return { binaryReady: true, binaryPath: devPath };
   }
 
-  // packaged Linux 同步快查只看已知私有路径；不能在 renderer-facing 路径
-  // 里执行 CLI --version 或 PATH shell lookup。系统 CLI 由 async prepare 发现。
-  const linuxFallbackPath = findCachedLinuxRuntimeFallbackBinary(kind);
-  if (linuxFallbackPath) return { binaryReady: true, binaryPath: linuxFallbackPath };
-
   // prod / dev fallback miss: 扫 userData/<installSubdir>/<version>/<binary> + .verified
   try {
     const installRoot = path.join(app.getPath('userData'), cfg.installSubdir);
@@ -252,69 +243,6 @@ export async function prepare(
       /* installRoot 不存在等 → 下面统一 miss */
     }
     return { ready: false, error: `${kind} dev binary not found for ${getPlatformKey()}`, downloaded: false };
-  }
-
-  // ── packaged Linux runtime: 私有安装 / 旧缓存 / PC 已装 / 官方下载 ───────
-  // Linux release manifest 明确不发布 Claude/Codex 资产。这里直接走 runtime
-  // fallback，不能先调 base.prepare()/manifest：离线首装会让 peek + prepare
-  // 重复等待 CDN 超时，fallback 尚未开始 splash 就已经卡住。
-  if (process.platform === 'linux' && app.isPackaged) {
-    if (broadcastProgress) {
-      broadcastBinaryDownloadProgress({
-        progress: 0,
-        step,
-        totalSteps,
-        vendor: cfg.vendorTag,
-      });
-    }
-    try {
-      const fallback = await prepareLinuxRuntimeFallback(kind, {
-        signal: opts.signal,
-        onProgress: broadcastProgress
-          ? (event) => {
-              broadcastBinaryDownloadProgress({
-                progress: Math.max(0, Math.min(100, event.percent ?? 0)),
-                speed: event.speedBps > 0 ? `${formatBytes(event.speedBps)}/s` : undefined,
-                downloaded: event.loaded > 0 ? formatBytes(event.loaded) : undefined,
-                total: event.total && event.total > 0 ? formatBytes(event.total) : undefined,
-                step,
-                totalSteps,
-                vendor: cfg.vendorTag,
-              });
-            }
-          : undefined,
-      });
-      if (fallback.ready) {
-        if (broadcastProgress && fallback.installed) {
-          broadcastBinaryDownloadProgress({
-            progress: 100,
-            step,
-            totalSteps,
-            vendor: cfg.vendorTag,
-          });
-        }
-        lastReadyPath.set(kind, fallback.binaryPath);
-        return {
-          ready: true,
-          path: fallback.binaryPath,
-          downloaded: fallback.installed,
-        };
-      }
-      return { ready: false, error: fallback.error ?? 'unknown', downloaded: false };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (broadcastProgress && broadcastFailure) {
-        broadcastBinaryDownloadProgress({
-          progress: 0,
-          failed: true,
-          error: message,
-          step,
-          totalSteps,
-          vendor: cfg.vendorTag,
-        });
-      }
-      return { ready: false, error: message, downloaded: false };
-    }
   }
 
   const base = getBase(kind);
@@ -415,11 +343,6 @@ export async function peekNeedsDownload(kind: AgentBinaryKind): Promise<boolean>
   if (isAwbProductModeEnabled()) return false;
   // dev 模式永不下载 (findDevBinary 命中 / 缺失都不走 OSS)
   if (!app.isPackaged) return false;
-  // Linux release 不发布 cc/codex manifest 资产。peek 只做已知私有路径的 fs 快查，
-  // PATH 与版本探测统一留给可取消的 async prepare，避免 splash 前同步阻塞。
-  if (process.platform === 'linux') {
-    return findCachedLinuxRuntimeFallbackBinary(kind) === null;
-  }
   return getBase(kind).peekNeedsDownload();
 }
 

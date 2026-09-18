@@ -38,7 +38,6 @@ import {
   markDesktopDevStartupFailed,
   markDesktopDevWindowReady,
 } from './devStartupStatus';
-import { prewarmMacComputerPermissionGuideHelper } from './computer-permission-guide/MacComputerPermissionGuideNativeHost.js';
 import { handleOpenChatGPTApp } from './chatgpt-app.js';
 import {
   waitForTurnChangeSetActions,
@@ -164,10 +163,8 @@ import {
   setUpdateAutoRelaunchBusyProbe,
 } from './updateService';
 import {
-  createUpdatePresentationRecoveryController,
   decideUpdateRelaunchBusyTransition,
   hasUpdateRelaunchBusyActivity,
-  isMacOSUpdateRelaunch,
   readUpdateRelaunchScheduleBusy,
 } from './updateRelaunchSafety';
 import {
@@ -221,7 +218,6 @@ import {
   hasActiveRsbNativePopupSurfaces,
   registerRsbNativePopupSurfaceIpc,
 } from './rsb-browser-bridge/native-popup-surfaces.js';
-import { disposeAndroidAdb } from './mcp-integrations/android.js';
 import { shutdownCodexEnvironment } from './mcp-integrations/codexEnvironment.js';
 import { fetchRemoteMediaImageBytes } from './device-link/remoteMediaProtocol';
 import * as imageCacheStore from './imageCacheStore';
@@ -317,27 +313,6 @@ import { readClaudeApiKey } from './maker-host/auth-adapters';
 import { outboundFetch } from './maker-host/outbound-fetch';
 import { registerDevEmbeddingIpc } from './ipc/dev/embedding';
 import { onQuit, installQuitHandler } from './lifecycle';
-import {
-  cancelIOSSimulatorSessionOperations,
-  cleanupIOSSimulatorRemovedSession,
-  disposeIOSSimulatorHost,
-  flushIOSSimulatorOwnershipRegistry,
-  getIOSSimulatorSessionStatus,
-  reconcilePersistedIOSSimulatorOwnership,
-} from './mcp-integrations/ios-simulator';
-import { abortIOSSimulatorOperationsForExit } from './mcp-integrations/ios-simulator-exit';
-import {
-  clearIOSSimulatorRendererAccess,
-  configureIOSSimulatorAgentControlConfirmation,
-  configureIOSSimulatorRendererAccessConfirmation,
-  configureIOSSimulatorRendererTargets,
-  inheritIOSSimulatorRendererSessionAccess,
-} from './mcp-integrations/ios-simulator-renderer-access';
-import {
-  parseIOSSimulatorReleaseGateArgs,
-  runIOSSimulatorReleaseGate,
-  type IOSSimulatorReleaseGateMode,
-} from './mcp-integrations/ios-simulator-release-gate';
 import { initStartupDiagnostics } from './startup-diagnostics';
 import {
   installPowerEventDiagnostics,
@@ -662,10 +637,8 @@ import {
 } from './secondary-windows.js';
 import {
   beginSessionDragPreview,
-  consumeNativeSessionDragOpenResult,
   disposeSessionDragPreview,
   endSessionDragPreview,
-  prewarmSessionDragReleaseHelper,
 } from './session-drag-preview.js';
 import {
   parseSessionDragPreviewPalette,
@@ -1247,7 +1220,6 @@ const safeStorageReadLog = createLogger('safe-storage:read');
 // 内容,因此不进日志上报的来源白名单;而 renderer-guard 的加载失败信号无用户内容、白屏排查
 // 必需,是放行的。两者不能共用 scope,详见 console-message 监听处的注释。
 const rendererConsoleLog = createLogger('renderer-console');
-const updatePresentationLog = createLogger('update-presentation');
 const voicePowerBroadcastLog = createLogger('voice-input-power');
 const sessionDragPreviewLog = createLogger('session-drag-preview');
 let rendererBootGuard: RendererBootGuard | null = null;
@@ -1519,17 +1491,7 @@ installWebviewHardener();
 // 调用时机远晚于此处构造),状态机本体见 right-sidebar-window/controller.ts。
 const rsbWindowController = new RsbWindowController({
   settings: { read: readRsbWindowSettings, writePatch: writeRsbWindowSettingsPatch },
-  createWindow: (opts) => {
-    const window = createRightSidebarWindow(opts);
-    const mainTarget =
-      mainWindowRef && !mainWindowRef.isDestroyed() && !mainWindowRef.webContents.isDestroyed()
-        ? mainWindowRef.webContents
-        : null;
-    if (mainTarget) {
-      inheritIOSSimulatorRendererSessionAccess(mainTarget, window.webContents);
-    }
-    return window;
-  },
+  createWindow: (opts) => createRightSidebarWindow(opts),
   getMainWindow: () => mainWindowRef,
   broadcastState: (state) => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -1555,127 +1517,6 @@ const rsbWindowController = new RsbWindowController({
   log: createLogger('right-sidebar-window-controller'),
 });
 
-function isIOSSimulatorPluginActive(ghosts = getGhostManager().list()): boolean {
-  return ghosts.some(
-    (ghost) =>
-      ghost.enabled === true &&
-      ghost.manifest.slots.includes('ios-simulator') &&
-      isGhostAvailableForActiveSession(ghost.manifest.id),
-  );
-}
-
-function resolveIOSSimulatorRendererWindow(
-  target: Parameters<typeof BrowserWindow.fromWebContents>[0],
-): BrowserWindow | null {
-  const owner = BrowserWindow.fromWebContents(target);
-  if (!owner || !isTrustedAppRendererWindow(owner)) return null;
-  const sidebarTarget = rsbWindowController.getSidebarWebContents();
-  const isSidebar = sidebarTarget === target;
-  if (!isSidebar && !isMainShellWindowUrl(owner.webContents.getURL())) return null;
-  return owner;
-}
-
-configureIOSSimulatorRendererTargets((preferredTarget) => {
-  if (!isIOSSimulatorPluginActive()) return null;
-  const mainTarget =
-    mainWindowRef && !mainWindowRef.isDestroyed() && !mainWindowRef.webContents.isDestroyed()
-      ? mainWindowRef.webContents
-      : null;
-  const sidebarTarget = rsbWindowController.getSidebarWebContents();
-  const belongsToMainFamily =
-    !preferredTarget || preferredTarget === mainTarget || preferredTarget === sidebarTarget;
-  if (!belongsToMainFamily) {
-    if (!preferredTarget || !resolveIOSSimulatorRendererWindow(preferredTarget as WebContents)) {
-      return null;
-    }
-    return {
-      grantTargets: [preferredTarget],
-      focusTarget: preferredTarget,
-    };
-  }
-  const grantTargets = [mainTarget, sidebarTarget].filter(
-    (target): target is NonNullable<typeof target> => Boolean(target),
-  );
-  const focusTarget = rsbWindowController.getHostWebContents() ?? preferredTarget ?? mainTarget;
-  return focusTarget ? { grantTargets, focusTarget } : null;
-});
-configureIOSSimulatorRendererAccessConfirmation(async (target, sessionId) => {
-  if (!isIOSSimulatorPluginActive()) return false;
-  const owner = resolveIOSSimulatorRendererWindow(target as WebContents);
-  if (!owner) return false;
-  const row = await getSessionRowSnapshot(sessionId);
-  if (!row || row.status !== 'active' || row.remoteHostId) return false;
-
-  const taskLabel =
-    sanitizeGhostNoticeText(row.title ?? '')
-      .replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
-      .replace(/\s+/g, ' ')
-      .slice(0, 120) || t('rightSidebar.iosSimulator.accessDialogUntitledTask');
-  const result = await dialog.showMessageBox(owner, {
-    type: 'question',
-    title: t('rightSidebar.iosSimulator.accessDialogTitle'),
-    message: t('rightSidebar.iosSimulator.accessDialogMessage').replaceAll('{{task}}', taskLabel),
-    detail: t('rightSidebar.iosSimulator.accessDialogDetail'),
-    buttons: [
-      t('rightSidebar.iosSimulator.accessDialogAllow'),
-      t('rightSidebar.iosSimulator.accessDialogCancel'),
-    ],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  });
-  if (result.response !== 0 || owner.isDestroyed() || target.isDestroyed()) return false;
-  const current = await getSessionRowSnapshot(sessionId);
-  return Boolean(
-    current && current.status === 'active' && !current.remoteHostId && isIOSSimulatorPluginActive(),
-  );
-});
-configureIOSSimulatorAgentControlConfirmation(async (target, sessionId, instanceId) => {
-  if (!isIOSSimulatorPluginActive()) return false;
-  const owner = resolveIOSSimulatorRendererWindow(target as WebContents);
-  if (!owner) return false;
-  const row = await getSessionRowSnapshot(sessionId);
-  if (!row || row.status !== 'active' || row.remoteHostId) return false;
-  const status = await getIOSSimulatorSessionStatus(sessionId);
-  const instance = status.ok
-    ? status.instances.find((candidate) => candidate.instanceId === instanceId)
-    : undefined;
-  if (!instance) return false;
-
-  const taskLabel =
-    sanitizeGhostNoticeText(row.title ?? '')
-      .replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
-      .replace(/\s+/g, ' ')
-      .slice(0, 120) || t('rightSidebar.iosSimulator.accessDialogUntitledTask');
-  const simulatorLabel = sanitizeGhostNoticeText(instance.simulatorName)
-    .replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
-    .replace(/\s+/g, ' ')
-    .slice(0, 120);
-  const result = await dialog.showMessageBox(owner, {
-    type: 'warning',
-    title: t('rightSidebar.iosSimulator.agentControlDialogTitle'),
-    message: t('rightSidebar.iosSimulator.agentControlDialogMessage').replaceAll(
-      '{{simulator}}',
-      simulatorLabel,
-    ),
-    detail: t('rightSidebar.iosSimulator.agentControlDialogDetail').replaceAll(
-      '{{task}}',
-      taskLabel,
-    ),
-    buttons: [
-      t('rightSidebar.iosSimulator.agentControlDialogAllow'),
-      t('rightSidebar.iosSimulator.agentControlDialogCancel'),
-    ],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  });
-  if (result.response !== 0 || owner.isDestroyed() || target.isDestroyed()) return false;
-  const current = await getSessionRowSnapshot(sessionId);
-  return Boolean(
-    current && current.status === 'active' && !current.remoteHostId && isIOSSimulatorPluginActive(),
-  );
-});
 registerRsbWindowIpc({
   controller: rsbWindowController,
   getMainWindow: () => mainWindowRef,
@@ -1743,7 +1584,6 @@ registerResourceUsageWindowIpc({ controller: resourceUsageWindowController });
 
 setGhostsChangedObserver((ghosts) => {
   ghostPanelWindowsController.reconcile(ghosts);
-  if (!isIOSSimulatorPluginActive(ghosts)) clearIOSSimulatorRendererAccess();
 });
 
 const rsbBrowserRegistry = getRsbBrowserBridge();
@@ -1865,7 +1705,6 @@ protocol.registerSchemesAsPrivileged([
 import started from 'electron-squirrel-startup';
 
 import { APPLICATION_MENU_LABELS, type ApplicationMenuLocale } from './applicationMenuLabels.js';
-import { installCindyCliCommand, CLI_COMMAND_NAME } from './installCliCommand.js';
 
 if (started) {
   app.quit();
@@ -2176,16 +2015,6 @@ function installApplicationMenu(
           label: labels.issues,
           click: () => dispatchApplicationMenuCommand(mainWindow, 'open-issues'),
         },
-        { type: 'separator' },
-        {
-          // 命令名随 edition 品牌(installCli 文案里的 {{cmd}} 占位符)。
-          label: labels.installCli.replaceAll('{{cmd}}', CLI_COMMAND_NAME),
-          // 特权动作(写 PATH 目录 / 可能弹管理员授权)整段在 main 执行,
-          // 不经 renderer,也不新增 IPC 面。见 installCliCommand.ts。
-          click: () => {
-            void installCindyCliCommand(mainWindow, locale);
-          },
-        },
       ],
     },
   ];
@@ -2278,53 +2107,9 @@ const providerModelFocusRefreshTracker = createAppFocusAutoRefreshTracker({
   },
 });
 let mainWindowBackgroundThrottlingAllowed = true;
-const isUpdateRelaunchCandidate =
-  process.platform === 'darwin' && isMacOSUpdateRelaunch(process.argv);
-let updatePresentationRecoveryInitialized = false;
 const PAGE_ZOOM_FACTOR_MIN = 0.5;
 const PAGE_ZOOM_FACTOR_MAX = 3;
 const PAGE_ZOOM_FACTOR_STEP = 0.1;
-
-const updatePresentationRecovery = isUpdateRelaunchCandidate
-  ? createUpdatePresentationRecoveryController({
-      readScreenState: () => {
-        try {
-          return powerMonitor.getSystemIdleState(1);
-        } catch (err) {
-          updatePresentationLog.warn('failed to read initial screen lock state', {
-            error: err instanceof Error ? err.message : String(err),
-          });
-          return 'unknown';
-        }
-      },
-      readWindowState: () => {
-        const win = mainWindowRef && !mainWindowRef.isDestroyed() ? mainWindowRef : null;
-        return { exists: win !== null, focused: win?.isFocused() === true };
-      },
-      focusWindow: () => {
-        focusMainWindow();
-      },
-      schedule: (callback, delayMs) => setTimeout(callback, delayMs),
-      cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-      onEvent: (event) => {
-        if (event === 'deferred-locked') {
-          updatePresentationLog.info('update window activation deferred until screen unlock');
-        } else if (event === 'focus-window') {
-          updatePresentationLog.info(
-            'restoring update-launched window after presentation became available',
-          );
-        } else if (event === 'paused-unknown') {
-          updatePresentationLog.warn(
-            'pausing update window recovery until an explicit screen event because state stayed unknown',
-          );
-        } else {
-          updatePresentationLog.warn(
-            'abandoning update window recovery after bounded focus attempts were denied',
-          );
-        }
-      },
-    })
-  : null;
 
 // macOS 原生 app 行为(Slack / VSCode / 微信): 关窗只 hide 不销毁,点 dock 图标
 // 直接 show 回来,renderer 不重新加载。Cmd+Q / before-quit 时把这个标志置 true,
@@ -2528,16 +2313,7 @@ app.on('before-quit', () => {
   isQuitting = true;
   windowsClosePromptFallback.dispose();
   destroyWindowsTray();
-  disposeUpdatePresentationRecovery();
 });
-
-function handleUpdatePresentationLock(): void {
-  updatePresentationRecovery?.onScreenLock();
-}
-
-function handleUpdatePresentationUnlock(): void {
-  updatePresentationRecovery?.onScreenUnlock();
-}
 
 function handleProviderModelSystemResume(): void {
   void requestProviderModelAutoRefresh('system-resume');
@@ -2545,23 +2321,6 @@ function handleProviderModelSystemResume(): void {
 
 function handleProviderModelScreenUnlock(): void {
   void requestProviderModelAutoRefresh('screen-unlock');
-}
-
-function initializeUpdatePresentationRecovery(): void {
-  if (!updatePresentationRecovery || updatePresentationRecoveryInitialized) return;
-  updatePresentationRecoveryInitialized = true;
-  powerMonitor.on('lock-screen', handleUpdatePresentationLock);
-  powerMonitor.on('unlock-screen', handleUpdatePresentationUnlock);
-  updatePresentationRecovery.arm();
-  updatePresentationLog.info('armed one-shot update window recovery');
-}
-
-function disposeUpdatePresentationRecovery(): void {
-  if (!updatePresentationRecoveryInitialized) return;
-  powerMonitor.removeListener('lock-screen', handleUpdatePresentationLock);
-  powerMonitor.removeListener('unlock-screen', handleUpdatePresentationUnlock);
-  updatePresentationRecovery?.dispose();
-  updatePresentationRecoveryInitialized = false;
 }
 
 function hasFocusedAppWindow(): boolean {
@@ -2584,7 +2343,6 @@ function scheduleAppFocusSync(): void {
 }
 
 app.on('browser-window-focus', (_event, win) => {
-  if (win === mainWindowRef) updatePresentationRecovery?.onWindowFocused();
   if (appFocusSyncTimer) {
     clearTimeout(appFocusSyncTimer);
     appFocusSyncTimer = null;
@@ -3084,10 +2842,6 @@ const createWindow = () => {
     scheduleStartupBackfill();
     // 例行上报的周期检查:覆盖「应用跨零点还开着」的情况。启动那一跳已在上面。
     scheduleDailyUpload();
-    // `open` may successfully start the updated process while macOS refuses
-    // frontmost activation at the lock/login window. Presentation is not an
-    // installation-health signal; retain a one-shot focus grant for unlock.
-    updatePresentationRecovery?.onWindowReady();
     if (process.env.OPEN_DEVTOOLS === '1') {
       mainWindow.webContents.openDevTools();
     }
@@ -3098,33 +2852,6 @@ const createWindow = () => {
   });
 
   // Notify renderer when fullscreen state changes (macOS traffic-light adaptation).
-  // macOS 26 (Tahoe) + Electron 41 上 `will-enter-full-screen` / `will-leave-full-screen`
-  // 这两个 macOS 私有事件不再触发,只有动画 END 的 `enter-full-screen` /
-  // `leave-full-screen` 还能用。问题:出全屏时红绿灯在动画一开始就回位,但 padding
-  // 要等 `leave-full-screen` (动画 END) 才补回去 → 中间几百毫秒红绿灯和工具栏 icon
-  // 重叠。退化方案:监听 `resize`,一旦发现处于 fullscreen 标记态但窗口尺寸已经
-  // 小于显示器 → 出全屏动画启动了 → 提前发 false 补 padding。`leave-full-screen`
-  // 仍保留作兜底。
-  let inFullscreen = false;
-  mainWindow.on('enter-full-screen', () => {
-    inFullscreen = true;
-    mainWindow.webContents.send('fullscreen-change', true);
-  });
-  mainWindow.on('leave-full-screen', () => {
-    if (!inFullscreen) return;
-    inFullscreen = false;
-    mainWindow.webContents.send('fullscreen-change', false);
-  });
-  mainWindow.on('resize', () => {
-    if (!inFullscreen) return;
-    const bounds = mainWindow.getBounds();
-    const display = screen.getDisplayMatching(bounds);
-    if (bounds.width < display.bounds.width || bounds.height < display.bounds.height) {
-      inFullscreen = false;
-      mainWindow.webContents.send('fullscreen-change', false);
-    }
-  });
-
   // 装饰动画闸门的兜底信号。主窗在 running turn 期间会关掉 backgroundThrottling,
   // 那之后 Renderer 的 visibilityState 就不再反映真实可见性,细节见模块头注释。
   installWindowHiddenBroadcast(mainWindow);
@@ -3375,10 +3102,6 @@ const registerIpcHandlers = () => {
       // Keep the owner check so a delayed IPC from one window cannot stop a
       // newer drag that already started in another window.
       if (sourceWindow) endSessionDragPreview(sourceWindow);
-      const nativeResult = sourceWindow
-        ? consumeNativeSessionDragOpenResult(sourceWindow, sessionId, deviceId)
-        : null;
-      if (nativeResult !== null) return nativeResult;
       return openSessionInNewWindowIfDroppedOutside(
         sessionId,
         mainWindowRef,
@@ -3390,12 +3113,11 @@ const registerIpcHandlers = () => {
 
   ipcMain.handle(
     MAKER_IPC_INVOKE.SESSION_DRAG_PREVIEW_START,
-    (event, labelRaw: unknown, sessionId: unknown, deviceIdRaw: unknown, paletteRaw: unknown) => {
+    (event, labelRaw: unknown, _sessionId: unknown, _deviceIdRaw: unknown, paletteRaw: unknown) => {
       assertTrustedAppRendererEvent(event);
-      if (typeof labelRaw !== 'string' || typeof sessionId !== 'string' || sessionId.length === 0) {
-        throwIpcError('INVALID_PARAMS', 'label and sessionId required');
+      if (typeof labelRaw !== 'string') {
+        throwIpcError('INVALID_PARAMS', 'label required');
       }
-      const deviceId = parseOptionalDeviceLinkDeviceId(deviceIdRaw);
       const palette = parseSessionDragPreviewPalette(paletteRaw);
       if (!palette) {
         throwIpcError('INVALID_PARAMS', 'invalid session drag preview palette');
@@ -3405,8 +3127,6 @@ const registerIpcHandlers = () => {
       beginSessionDragPreview(
         sourceWindow,
         truncateSessionDragPreviewLabel(labelRaw),
-        sessionId,
-        deviceId,
         palette,
       );
     },
@@ -4022,15 +3742,6 @@ const registerIpcHandlers = () => {
       ok: true as const,
       zoomFactor: settings.windowZoom,
     };
-  });
-
-  // Fullscreen state query — renderer calls this on mount to recover from the
-  // race where `enter-full-screen` fires before the renderer subscribes (e.g.
-  // when window-state restores a fullscreen window on launch).
-  ipcMain.handle('get-fullscreen-state', (): boolean => {
-    const win = getWindow();
-    if (!win) return false;
-    return win.isFullScreen() || win.isSimpleFullScreen();
   });
 
   // Find-in-page (F-FIP-1): renderer overlay drives Chromium's native page search.
@@ -6870,33 +6581,6 @@ async function runSmokeTest(
   }
 }
 
-async function runPackagedIOSSimulatorReleaseGate(
-  mode: IOSSimulatorReleaseGateMode,
-): Promise<void> {
-  try {
-    const report = await runIOSSimulatorReleaseGate({
-      mode,
-      packaged: app.isPackaged,
-      platform: process.platform,
-      architecture: process.arch,
-      hostOsRelease: os.release(),
-      resourcesPath: process.resourcesPath,
-      version: app.getVersion(),
-    });
-    process.stdout.write(`${JSON.stringify(report)}\n`);
-    app.quit();
-  } catch {
-    process.stderr.write(
-      `${JSON.stringify({
-        schemaVersion: 1,
-        ok: false,
-        errorCode: 'IOS_SIMULATOR_RELEASE_GATE_FAILED',
-      })}\n`,
-    );
-    app.exit(1);
-  }
-}
-
 // AUMID 三位一体:必须与 NSIS appId(forge.config 按构建区域从 brandAppId() 取)
 // 与快捷方式 AUMID 逐字符一致。值经 shared/brandRegion 按构建期区域烘焙
 // (cn=com.xd.cindycn / global=com.xd.cindy；未注入 region 时默认 global)。
@@ -6977,24 +6661,6 @@ function cleanupLegacyDevShortcut(): Promise<void> {
 }
 
 app.on('ready', async () => {
-  try {
-    const releaseGate = parseIOSSimulatorReleaseGateArgs(process.argv);
-    if (releaseGate.enabled) {
-      await runPackagedIOSSimulatorReleaseGate(releaseGate.mode);
-      return;
-    }
-  } catch {
-    process.stderr.write(
-      `${JSON.stringify({
-        schemaVersion: 1,
-        ok: false,
-        errorCode: 'IOS_SIMULATOR_RELEASE_GATE_ARGUMENT_INVALID',
-      })}\n`,
-    );
-    app.exit(1);
-    return;
-  }
-
   // Smoke-test flag short-circuit: skip all normal init paths.
   const smoke = parseSmokeArgs();
   if (smoke.enabled) {
@@ -7031,23 +6697,6 @@ app.on('ready', async () => {
   // 用户专属 key)+ 注册 model-access:* IPC。须在 initClientEndpoints 之后
   // (依赖 modelAccessApiBaseUrl 端点)、renderer auth:initialize 之前装订阅。
   initModelAccess();
-
-  initializeUpdatePresentationRecovery();
-
-  // mac dev 下 Dock 显示的是 Electron 默认图标——macOS 忽略 BrowserWindow.icon,
-  // Dock 图标取自可执行 bundle 的 icns,而 dev 跑的是 node_modules 里的官方
-  // Electron 二进制。这里 dev-only 手动设成 Beatrice 图标;packaged 版由
-  // resources/icon.icns 自然生效,不需要也不该动。
-  // 使用 icon-dock.png（generate-mac-icns.mjs 产出，已套 Apple 圆角网格）；
-  // setIcon 会原样显示资源，不会替应用图标自动加圆角。
-  if (!app.isPackaged && process.platform === 'darwin') {
-    try {
-      app.dock?.setIcon(path.join(__dirname, '../../resources/icon-dock.png'));
-    } catch (err) {
-      // 仅影响 dev Dock 观感,失败不挡启动
-      createLogger('dock-icon').warn('setIcon failed', { error: String(err) });
-    }
-  }
 
   await ensureMainAppPresence('app-ready');
 
@@ -7137,9 +6786,6 @@ app.on('ready', async () => {
   // 保证 beforeEnsureReady 推送 confirm 态时 renderer 已能 invoke 确认通道。
   registerLegacyMigrationIpc();
   registerLocalDbIpc({
-    cancelSessionOperations: cancelIOSSimulatorSessionOperations,
-    cleanupRemovedSession: cleanupIOSSimulatorRemovedSession,
-    reconcilePersistedSessionRuntimes: reconcilePersistedIOSSimulatorOwnership,
     withSessionLock: withSendToSessionLock,
     isOwnerCurrent: (userId) =>
       isLocalDbOwnerCurrent(authManager.getAuthState(), userId, isAppSessionBoundaryPending()),
@@ -7575,14 +7221,6 @@ app.on('ready', async () => {
   }
   startupWindowCreationAllowed = true;
   createWindow();
-  // The macOS release watcher stays disarmed until a task drag begins. Start
-  // its tiny helper after the first window exists so drag latency never pays
-  // a dev swiftc compile or process-spawn cost.
-  prewarmSessionDragReleaseHelper();
-  // 预热仅服务 dev macOS，延迟执行避免和启动关键路径争用 CPU；失败由入口内部吞掉。
-  setTimeout(() => {
-    prewarmMacComputerPermissionGuideHelper();
-  }, 3_000);
   initUpdateService();
   // 在线人数心跳:App 启动即上报,内部走 deviceId / userId 兜底,登录前后都活
   initHeartbeatService();
@@ -7701,9 +7339,6 @@ onQuit('windows-process-scan-workers', disposeWindowsProcessScanWorkers, 'sync')
 onQuit('resource-usage-window', () => resourceUsageWindowController.dispose(), 'sync');
 onQuit('app-badge-clear', () => clearAllSessionAttention(), 'sync');
 onQuit('session-drag-preview', () => disposeSessionDragPreview(), 'sync');
-// 自带 adb 的常驻 server 守护进程随退出收掉(fire-and-forget detached spawn,
-// 不阻塞)。不收会一直锁安装目录里的 adb.exe,弄挂增量更新(os error 32)。
-onQuit('android-adb-kill-server', () => disposeAndroidAdb(), 'sync');
 onQuit(
   'skillhub-auto-sync-listener',
   () => {
@@ -7762,17 +7397,11 @@ onQuit('codex-proxy', () => disposeCodexProxy(), 'async');
 onQuit('remote-file-browser', () => disposeRemoteFileBrowser(), 'async');
 // Remote SSH pool: 主动断开所有活动连接, 防止 ssh2 子句柄阻塞 Node 进程退出。
 onQuit('remote-ssh-pool', () => disposeRemoteSshPool(), 'async');
-// WDA deleteSession may consume longer than the shared async quit budget. Kill
-// detached WDA/Sidecar process groups synchronously before that budget starts;
-// the lightweight seam is a no-op when Simulator was never initialized.
-onQuit('ios-simulator-exit-abort', abortIOSSimulatorOperationsForExit, 'sync');
 // Hook 连接: 停掉全部 WS transport(含重连 timer), 防句柄阻塞退出。
 onQuit('hook-control', () => disposeHookControl(), 'sync');
 // session-git-pr-context: 取消 .git HEAD 的 parcel watcher 订阅, 防原生句柄阻塞退出。
 onQuit('git-context', () => disposeGitContext(), 'async');
 onQuit('db-client', () => lifecycleDbClientManager.dispose('quit'), 'async');
-onQuit('ios-simulator-host', disposeIOSSimulatorHost, 'async');
-onQuit('ios-simulator-ownership-registry', flushIOSSimulatorOwnershipRegistry, 'async');
 
 // Post-async 阶段: 串行跑, 确保依赖 async 阶段产物的清理 (WAL checkpoint by close)。
 onQuit('local-db-close', () => localDbCloseDb(), 'post-async');

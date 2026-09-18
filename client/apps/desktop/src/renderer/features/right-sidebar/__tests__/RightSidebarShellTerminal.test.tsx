@@ -112,8 +112,6 @@ function installElectronApi(): void {
     },
     onRsbBrowserPopup: vi.fn(() => () => undefined),
     onRsbBrowserCommand: vi.fn(() => () => undefined),
-    getFullscreenState: vi.fn(async () => false),
-    onFullscreenChange: vi.fn(() => () => undefined),
     appShortcuts: {
       getState: () => ({ platform: 'darwin', overrides: {} }),
       onChanged: vi.fn(() => () => undefined),

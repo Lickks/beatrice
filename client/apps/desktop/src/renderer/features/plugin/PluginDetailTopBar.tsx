@@ -10,7 +10,6 @@ import { useCallback, useState, type UIEvent } from 'react';
 import { ArrowLeft } from 'lucide-react';
 
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
-import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { cn } from '@/lib/utils';
 
 interface PluginDetailTopBarProps {
@@ -65,7 +64,7 @@ export function usePluginDetailScrolled(): {
  * 两条同色平行线;那两端由 ContentHeader 的下边框充当顶部分隔,本行只留实底。
  */
 export function PluginDetailTopBar({ label, onBack, scrolled }: PluginDetailTopBarProps) {
-  const { isMac } = useMacFullscreen();
+  const isMac = window.electronAPI?.platform === 'darwin';
 
   return (
     <div

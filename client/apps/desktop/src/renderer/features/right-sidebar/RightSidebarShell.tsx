@@ -23,9 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 import { useTranslation } from 'react-i18next';
 
 import { createLogger } from '@/lib/logger';
-import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
-import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { RightSidebarMaximize } from '@/components/layout/RightSidebarMaximize';
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
@@ -50,14 +48,7 @@ import type { TabKindHostContext, TabKindId, TabState } from './types';
 // getTabKind 查 registry。
 import './plugins';
 import { initRsbBrowserBridge } from './lib/rsbBrowserBridge';
-import { initIOSSimulatorFocusBridge } from './lib/iosSimulatorFocusBridge';
 import { initPopupRouter, setPopupFallbackSession } from './lib/popupRouter';
-import { useInstalledGhosts } from '@/beatrice-brain/useInstalledGhosts';
-import {
-  isIOSSimulatorPluginAvailable,
-  mergeIOSSimulatorVisibleTabOrder,
-  projectIOSSimulatorTabs,
-} from './iosSimulatorPluginAvailability';
 import { WorkspaceTerminalPanel } from '@/features/workspace-terminal/WorkspaceTerminalPanel';
 import { WorkspaceTerminalTabs } from '@/features/workspace-terminal/WorkspaceTerminalTabs';
 import {
@@ -166,11 +157,9 @@ export function RightSidebarShell({
   railChromeActionsHitHole = false,
   hostsBottomDock = true,
 }: RightSidebarShellProps) {
-  const { isFullscreen } = useMacFullscreen();
-  const chromeActionsLeft =
-    isMac && !isFullscreen
-      ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft
-      : CHROME_ACTIONS_GEOMETRY.defaultLeft;
+  const chromeActionsLeft = isMac
+    ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft
+    : CHROME_ACTIONS_GEOMETRY.defaultLeft;
   // unifiedTopbar 本身有 px-2(8px) 左内边距。加上 chromeActionsLeft 后，
   // spacer 的布局起点正好落在 ChromeActions 簇之前，并在簇后保留 8px 呼吸间距。
   const leftChromeActionsSpacerWidth =
@@ -180,19 +169,10 @@ export function RightSidebarShell({
   // rail 邻位时浮动 ChromeActions 从工具面板左缘开始。命中洞保持 absolute
   // 对齐窗口坐标；另加正常流中的 spacer，把 TabStrip 推到按钮簇之后。
   const railChromeActionsSpacerWidth =
-    unifiedTopbar && !isFullscreen && railChromeActionsHitHole
+    unifiedTopbar && railChromeActionsHitHole
       ? CHROME_ACTIONS_GEOMETRY.clusterWidth
       : 0;
   const { t } = useTranslation();
-  const installedGhosts = useInstalledGhosts();
-  const iosSimulatorPluginAvailable = useMemo(
-    // Session secondary windows do not own the Main/RSB capability family and
-    // intentionally skip the Host focus bridge. Hide (but preserve) persisted
-    // Simulator tabs there instead of exposing an authorization action that
-    // can never succeed.
-    () => !isSecondaryWindow() && isIOSSimulatorPluginAvailable(installedGhosts),
-    [installedGhosts],
-  );
 
   // RSB browser bridge (Phase 2):在 Shell 整个生命周期内只 init 一次。bridge 内部
   // 自带 idempotent guard,strict-mode 双 effect / 重复挂载都安全。bridge 绑定
@@ -202,7 +182,6 @@ export function RightSidebarShell({
   // 就断了。Shell 真的退出场景在 app quit,进程整体下线无所谓。
   useEffect(() => {
     initRsbBrowserBridge();
-    initIOSSimulatorFocusBridge();
   }, []);
 
   // 登记本宿主的工作目录 —— main 推来的 `open-terminal` 命令不带 workdir（只有各
@@ -244,64 +223,13 @@ export function RightSidebarShell({
     });
   }, [sessionId]);
 
-  const projectedTabs = useMemo(
-    () => projectIOSSimulatorTabs(bucket.tabs, bucket.activeTabId, iosSimulatorPluginAvailable),
-    [bucket.activeTabId, bucket.tabs, iosSimulatorPluginAvailable],
-  );
-  const tabs = projectedTabs.tabs;
-  const activeTabId = projectedTabs.activeTabId;
-
-  // If a now-hidden simulator tab owned the active marker, move the persisted
-  // marker to a visible tab (or null). The simulator tab itself remains stored
-  // and returns when the plugin is enabled again.
-  useEffect(() => {
-    if (!bucket.hydrated || !sessionId || bucket.activeTabId === activeTabId) return;
-    void setActiveTab(sessionId, activeTabId).catch((err) => {
-      log.error('hidden simulator active-tab reconciliation failed', {
-        sessionId,
-        activeTabId,
-        err,
-      });
-    });
-  }, [activeTabId, bucket.activeTabId, bucket.hydrated, sessionId]);
+  const tabs = bucket.tabs;
+  const activeTabId = bucket.activeTabId;
 
   const prevTabCountRef = useRef<number | null>(null);
   useEffect(() => {
     prevTabCountRef.current = null;
   }, [sessionId]);
-
-  // A historical simulator-only bucket must not leave an empty public sidebar
-  // open before the plugin is installed. Preserve the hidden tab, but collapse
-  // the shell each time the user/session makes it visible in this state.
-  const hiddenOnlyCollapseRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!shellVisible) {
-      hiddenOnlyCollapseRef.current = null;
-      return;
-    }
-    const shouldCollapse =
-      bucket.hydrated &&
-      bucket.tabs.length > 0 &&
-      tabs.length === 0 &&
-      bucket.tabs.some((tab) => tab.kind === 'ios-simulator') &&
-      !iosSimulatorPluginAvailable &&
-      prevTabCountRef.current === null;
-    if (!shouldCollapse || !sessionId) {
-      hiddenOnlyCollapseRef.current = null;
-      return;
-    }
-    if (hiddenOnlyCollapseRef.current === sessionId) return;
-    hiddenOnlyCollapseRef.current = sessionId;
-    onAllTabsClosed?.();
-  }, [
-    bucket.hydrated,
-    bucket.tabs,
-    iosSimulatorPluginAvailable,
-    onAllTabsClosed,
-    sessionId,
-    shellVisible,
-    tabs.length,
-  ]);
 
   // 面板收束(2026-08):插件页签不再注册进右侧栏。历史会话里持久化的
   // `ghost:*` tab 是旧形态残留,发现即静默关闭 —— 这些 kind 已无渲染方,
@@ -441,10 +369,6 @@ export function RightSidebarShell({
         log.warn('handleAdd ignored: sessionId is null', { kind });
         return;
       }
-      if (kind === 'ios-simulator' && !iosSimulatorPluginAvailable) {
-        log.warn('handleAdd ignored: iOS Simulator plugin is unavailable');
-        return;
-      }
       // 终端不是 RSB 页签：它归工作区、页签直接进本条页签行（见 extraTabs），所以
       // 这里不往 right_sidebar_tabs 写行。
       //
@@ -479,7 +403,7 @@ export function RightSidebarShell({
         log.error('handleAdd failed', { sessionId, kind, err });
       });
     },
-    [iosSimulatorPluginAvailable, sessionId, terminalShow, terminalWorkspaceKey, workdir],
+    [sessionId, terminalShow, terminalWorkspaceKey, workdir],
   );
 
   const handleClose = useCallback(
@@ -508,16 +432,11 @@ export function RightSidebarShell({
   const handleReorder = useCallback(
     (orderedIds: string[]) => {
       if (!sessionId) return;
-      const fullOrder = mergeIOSSimulatorVisibleTabOrder(
-        bucket.tabs,
-        orderedIds,
-        iosSimulatorPluginAvailable,
-      );
-      void reorderTabs(sessionId, fullOrder).catch((err) => {
+      void reorderTabs(sessionId, orderedIds).catch((err) => {
         log.error('handleReorder failed', { sessionId, orderedIds, err });
       });
     },
-    [bucket.tabs, iosSimulatorPluginAvailable, sessionId],
+    [sessionId],
   );
   /**
    * 页签总览的条目 —— **RSB 页签 + 终端页签**，顺序与行上一致（先 RSB 后终端）。
@@ -691,7 +610,7 @@ export function RightSidebarShell({
           className="relative flex h-[46px] shrink-0 flex-none items-center border-b border-[var(--border-default)] bg-[var(--panel-bg)] px-2"
           style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
         >
-          {!isFullscreen && railChromeActionsHitHole && (
+          {railChromeActionsHitHole && (
             <div
               aria-hidden
               data-testid="right-sidebar-rail-chrome-actions-hit-hole"
@@ -747,7 +666,6 @@ export function RightSidebarShell({
             onCloseAll={handleCloseAll}
             pillVariant="chip"
             addButtonWrapperClassName="h-[30px]"
-            iosSimulatorAvailable={iosSimulatorPluginAvailable}
             extraTabs={extraTerminalTabs}
         overview={overview}
           />
@@ -798,7 +716,6 @@ export function RightSidebarShell({
           onCloseOthers={handleCloseOthers}
           onCloseAll={handleCloseAll}
           chromeWindowDrag={chromeWindowDrag}
-          iosSimulatorAvailable={iosSimulatorPluginAvailable}
           extraTabs={extraTerminalTabs}
         overview={overview}
         />

@@ -5,7 +5,7 @@
  *
  *   颜色:由 `tone` 选语义色(三态,均走主题 token,小圆点 hue 豁免)。
  *   全端统一色表 —— 侧栏列表行 / 置顶卡片 / rail 瓷砖 / 自动化入口 / 灵动岛
- *   (macos-agent-island-helper.swift)同一套语义:
+ *   同一套语义:
  *     • done(默认)→ 绿 `--card-status-done`:任务完成有未读结果(普通与定时任务
  *       不再区分颜色)。
  *     • awaiting   → TapTap 蓝 `--card-status-awaiting`:等待用户回复/选择(Claude

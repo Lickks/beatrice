@@ -42,10 +42,6 @@ import {
   type GhostDirectiveDisplay,
   type GhostDirectiveSegment,
 } from '@/beatrice-brain/ghostCommand';
-import {
-  hostCapabilityDirectiveSegments,
-  type HostCapabilityDirectiveDisplay,
-} from '@/beatrice-brain/hostCapabilityInvocation';
 import { useInstalledGhosts } from '@/beatrice-brain/useInstalledGhosts';
 
 /**
@@ -65,7 +61,7 @@ export const GhostFulfillmentContext = createContext<ReadonlyMap<string, Readonl
  * 它不是"追加文本的解析结果",只是渲染层的展示形态。
  */
 export type GhostSummonDisplay =
-  GhostDirectiveDisplay | HostCapabilityDirectiveDisplay | { kind: 'semantic'; ghostIds: string[] };
+  GhostDirectiveDisplay | { kind: 'semantic'; ghostIds: string[] };
 
 /** 展开区正文:按来源双色渲染分段(injected = 意识注入值,高亮)。 */
 function DirectiveSegments({
@@ -328,26 +324,23 @@ export function GhostSummonCard({
     );
   }
 
-  // ── 标注行形态:普通插件调用与 Host capability 共用外观,路由语义分开──
+  // ── 标注行形态:普通插件调用 ──
   const isCommand = directive.kind === 'command';
-  const isHostCapability = directive.kind === 'host-capability';
   // 标注承载的意识:硬指令固定一个;兑现态取被真实召唤的子集;semantic 只有
   // ghostId,名字/指令词从已装清单实时解析(已卸下回退 ghostId)。
   // 多意识时名字并列、法阵取第一个。
   const cardGhosts: Array<{ name: string; ghostId: string; command?: string }> = isCommand
     ? [{ name: directive.name, ghostId: directive.ghostId, command: directive.command }]
-    : isHostCapability
-      ? [{ name: directive.name, ghostId: directive.ghostId }]
-      : directive.kind === 'mention'
-        ? fulfilled
-        : directive.ghostIds.map((id) => {
-            const g = installedGhosts.find((x) => x.manifest.id === id);
-            return {
-              name: g?.manifest.name ?? id,
-              ghostId: id,
-              ...(g?.manifest.command ? { command: g.manifest.command } : {}),
-            };
-          });
+    : directive.kind === 'mention'
+      ? fulfilled
+      : directive.ghostIds.map((id) => {
+          const g = installedGhosts.find((x) => x.manifest.id === id);
+          return {
+            name: g?.manifest.name ?? id,
+            ghostId: id,
+            ...(g?.manifest.command ? { command: g.manifest.command } : {}),
+          };
+        });
   // 兜底:空清单不渲(semantic 由 UserMessage 保证非空,此处防御性短路)。
   if (cardGhosts.length === 0) return null;
   // 命中已装意识时取实时安装态(头像/版本号);已卸下则都不显示,
@@ -367,26 +360,17 @@ export function GhostSummonCard({
   // 展开区改为如实说明(segments = null)。
   const segments = isCommand
     ? commandDirectiveSegments(directive)
-    : isHostCapability
-      ? hostCapabilityDirectiveSegments(directive)
-      : directive.kind === 'mention'
-        ? mentionDirectiveSegments(directive.ghosts)
-        : null;
+    : directive.kind === 'mention'
+      ? mentionDirectiveSegments(directive.ghosts)
+      : null;
   // 状态文字对齐兑现事实:mention 兑现态/semantic 由构造保证真调过;硬指令
   // 查兑现关联,AI 最终没调的只说「已完成」,不替 AI 撒谎。
-  const anyFulfilled = isHostCapability
-    ? false
-    : !isCommand || cardGhosts.some((g) => Boolean(fulfilledIds?.has(g.ghostId)));
-  // Host capability selection is not a ghost_call fulfillment event. Until
-  // Host MCP fulfillment is tracked separately, report only the fact we know:
-  // the user selected this route. Do not show a success tick or "已调用".
-  const statusText = isHostCapability
-    ? t('chat.ghostSummon.status.selected')
-    : running
-      ? t('chat.ghostSummon.status.running')
-      : anyFulfilled
-        ? t('chat.ghostSummon.status.called')
-        : t('chat.ghostSummon.status.done');
+  const anyFulfilled = !isCommand || cardGhosts.some((g) => Boolean(fulfilledIds?.has(g.ghostId)));
+  const statusText = running
+    ? t('chat.ghostSummon.status.running')
+    : anyFulfilled
+      ? t('chat.ghostSummon.status.called')
+      : t('chat.ghostSummon.status.done');
 
   return (
     <div className={cn('max-w-full', className)}>
@@ -398,11 +382,9 @@ export function GhostSummonCard({
             ? 'chat.ghostSummon.collapseAria'
             : isCommand
               ? 'chat.ghostSummon.expandAria'
-              : isHostCapability
-                ? 'chat.ghostSummon.hostCapabilityExpandAria'
-                : directive.kind === 'mention'
-                  ? 'chat.ghostSummon.mentionExpandAria'
-                  : 'chat.ghostSummon.semanticExpandAria',
+              : directive.kind === 'mention'
+                ? 'chat.ghostSummon.mentionExpandAria'
+                : 'chat.ghostSummon.semanticExpandAria',
         )}
         onClick={() => setExpanded((v) => !v)}
         className={cn(
@@ -413,7 +395,7 @@ export function GhostSummonCard({
       >
         <SummonSeal
           iconDataUrl={installedGhost?.iconDataUrl ?? null}
-          running={isHostCapability ? false : running}
+          running={running}
           fulfilled={anyFulfilled}
         />
         <span
@@ -462,20 +444,14 @@ export function GhostSummonCard({
                 {t(
                   isCommand
                     ? 'chat.ghostSummon.directiveLabel'
-                    : isHostCapability
-                      ? 'chat.ghostSummon.hostCapabilityDirectiveLabel'
-                      : 'chat.ghostSummon.mentionDirectiveLabel',
+                    : 'chat.ghostSummon.mentionDirectiveLabel',
                 )}
               </div>
               <div
                 className="mb-1.5 text-xs leading-[1.5]"
                 style={{ color: 'var(--text-tertiary)' }}
               >
-                {t(
-                  isHostCapability
-                    ? 'chat.ghostSummon.hostCapabilityLegend'
-                    : 'chat.ghostSummon.legend',
-                )}
+                {t('chat.ghostSummon.legend')}
               </div>
               <DirectiveSegments
                 segments={segments}

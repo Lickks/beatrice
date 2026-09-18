@@ -3457,18 +3457,15 @@ describe('ghost · 2026-07-23 通用能力四件套(session-context / pick / pre
     expect(withPreview({ hosts: ['a.example.com'], extra: 1 }).ok).toBe(false);
   });
 
-  it('session-context / pick / workspace / ios-simulator 槽可装入并生成权限项', () => {
+  it('session-context / pick / workspace 槽可装入并生成权限项', () => {
     const r = validateGhostManifest({
       ...goodChipManifest(),
-      minCindyVersion: '1.2.3',
-      slots: ['panel', 'session-context', 'pick', 'preview', 'workspace', 'ios-simulator'],
+      slots: ['panel', 'session-context', 'pick', 'preview', 'workspace'],
       preview: { hosts: ['example.com'] },
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.manifest.minCindyVersion).toBe('1.2.3');
     expect(ghostContentKeys(r.manifest)).toContain('slotWorkspace');
-    expect(ghostContentKeys(r.manifest)).toContain('slotIOSSimulator');
     const items = ghostPermissionItems(r.manifest);
     expect(items).toEqual(
       expect.arrayContaining([
@@ -3490,23 +3487,8 @@ describe('ghost · 2026-07-23 通用能力四件套(session-context / pick / pre
           labelKey: 'workspace',
           detailKey: 'workspaceDetail',
         }),
-        expect.objectContaining({
-          key: 'ios-simulator',
-          kind: 'ios-simulator',
-          labelKey: 'iosSimulator',
-          detailKey: 'iosSimulatorDetail',
-        }),
       ]),
     );
-  });
-
-  it('ios-simulator 槽必须声明最低 Beatrice 版本', () => {
-    const r = validateGhostManifest({
-      ...goodChipManifest(),
-      slots: ['panel', 'ios-simulator'],
-    });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.reason).toContain('minCindyVersion');
   });
 
   it('ghostPreviewUrlAllowed:https + 白名单命中放行;http 仅 loopback;凭证/越界/畸形拒', () => {

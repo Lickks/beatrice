@@ -234,9 +234,9 @@ describe('agent process discovery', () => {
     expect(classifyAgentCommandLine('/usr/bin/node some-script.js')).toBeNull();
   });
 
-  it('classifies packaged Linux layouts (legacy managed + agent-runtime fallback)', () => {
-    // Linux userData 在 ~/.config/<dir>/;linux-runtime-fallback 的 privateBinaryPath
-    // 布局是 <userData>/agent-runtime/<kind>/bin/<cmd>
+  it('classifies packaged Linux layouts (legacy managed + agent-runtime)', () => {
+    // Linux userData 在 ~/.config/<dir>/;agent-runtime 布局是
+    // <userData>/agent-runtime/<kind>/bin/<cmd>
     expect(
       classifyAgentCommandLine(`/home/u/.config/${userDataDir}/agent-runtime/claude-code/bin/claude`),
     ).toBe('claude');

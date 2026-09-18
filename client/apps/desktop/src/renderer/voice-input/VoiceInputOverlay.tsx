@@ -944,20 +944,6 @@ export function VoiceInputOverlay() {
       log.warn('copy failed after global paste failure:', copyError instanceof Error ? copyError.message : String(copyError));
       return;
     }
-    // Copying from the overlay can activate the Electron process on macOS.
-    // Restore the originally captured target before hiding the overlay so the
-    // user can immediately paste manually in the app they were dictating into.
-    try {
-      const restoreResult = await window.electronAPI.voiceInput.restoreGlobalPasteTargetFocus();
-      if (!restoreResult.ok) {
-        log.warn('restore global paste target focus after copy failed:', restoreResult.error);
-      }
-    } catch (restoreError) {
-      log.warn(
-        'restore global paste target focus after copy failed:',
-        restoreError instanceof Error ? restoreError.message : String(restoreError),
-      );
-    }
     await closeOverlayAndReset();
   }, [closeOverlayAndReset]);
 

@@ -802,7 +802,7 @@ describe('codexHttpBridge', () => {
     });
     bridge.registerThreadContext('thread-policy-two', {
       ...baseContext,
-      vendorOptions: { [CODEX_DISABLED_BUILTIN_PLUGIN_IDS_KEY]: ['android'] },
+      vendorOptions: { [CODEX_DISABLED_BUILTIN_PLUGIN_IDS_KEY]: ['docs'] },
     });
 
     const baseHeaders = {

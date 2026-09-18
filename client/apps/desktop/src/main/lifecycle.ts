@@ -187,8 +187,8 @@ export async function runQuitDisposers(timeoutMs = 2000): Promise<void> {
 }
 
 /**
- * 外部硬杀 watchdog 的宽限期 (秒)。disposer 预算 6s 的 3 倍余量; 比更新脚本的
- * 120s (updateScriptMacOS) 激进得多 —— 这是常规退出路径, 用户在旁边等。
+ * 外部硬杀 watchdog 的宽限期 (秒)。disposer 预算 6s 的 3 倍余量 —— 这是常规退出
+ * 路径, 用户在旁边等。
  */
 export const SHUTDOWN_HARD_KILL_GRACE_SECONDS = 20;
 
@@ -318,9 +318,8 @@ function noteWatchdogSpawnFailure(err: unknown, options: Parameters<typeof armSh
  * PID 补 kill。这是唯一能同时覆盖三类退出挂死的手段:
  *   - sync disposer 阻塞事件循环 (JS 层 setTimeout 根本不会触发)
  *   - post-async 无界 await (Phase 3 已加预算, 这里是第二道保险)
- *   - app.exit() 在 native teardown 挂死 —— 实证见 updateScriptMacOS.ts:
- *     2026-07-06 观测到 exit 已打日志但 PID 存活 32h, 彼时 JS 事件循环已死,
- *     进程无法自救, 只有外部进程能补刀。
+ *   - app.exit() 在 native teardown 挂死 —— 2026-07-06 观测到 exit 已打日志但
+ *     PID 存活 32h, 彼时 JS 事件循环已死, 进程无法自救, 只有外部进程能补刀。
  *
  * 正常退出时本进程早已死透, 补刀落空无害 (kill 静默失败)。PID 复用防护 (review
  * P1 两轮): 映像名/命令行校验区分不了同一 App 的两次运行 (正常退出后更新器立即

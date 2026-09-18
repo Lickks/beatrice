@@ -95,16 +95,6 @@ describe('GhostPermissionList(装入全量清单)', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('ios-simulator 槽如实披露 Host-owned 控制边界', () => {
-    const simulator: GhostManifest = {
-      ...chip(),
-      slots: [...chip().slots, 'ios-simulator'],
-    };
-    render(<GhostPermissionList items={ghostPermissionItems(simulator)} />);
-    expect(screen.getByText('settings.ghosts.perm.iosSimulator')).toBeTruthy();
-    expect(screen.getByText('settings.ghosts.perm.iosSimulatorDetail')).toBeTruthy();
-  });
-
   it('network 槽:域名/凭证逐条渲染,code 沙箱说明切分档版', () => {
     const net: GhostManifest = {
       ...chip(),

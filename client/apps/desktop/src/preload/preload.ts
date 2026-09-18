@@ -154,24 +154,6 @@ import type {
   DesktopLoginAction,
   DesktopLoginActionResult,
 } from '../shared/authIpc';
-import type {
-  IOSSimulatorAccessRequest,
-  IOSSimulatorAccessRequestResult,
-  IOSSimulatorSessionStatus,
-  IOSSimulatorAgentControlRequest,
-  IOSSimulatorFocusRequest,
-  IOSSimulatorH264FramePush,
-  IOSSimulatorRouteStatusPush,
-  IOSSimulatorLiveTouchRequest,
-  IOSSimulatorMutationControlRequest,
-  IOSSimulatorStatusRequest,
-  IOSSimulatorToolRequest,
-  IOSSimulatorToolResponse,
-  IOSSimulatorViewerRouteRequest,
-  IOSSimulatorViewerVisibilityRequest,
-  IOSSimulatorStreamProfileRequest,
-} from '../shared/iosSimulatorIpc';
-import { IOS_SIMULATOR_ROUTE_STATUS_CHANNEL } from '../shared/iosSimulatorIpc';
 import { BILLING_INVOKE, type BillingRendererApi } from '../shared/billing';
 import {
   REMOTE_PRECREATED_WORKTREE_LEDGER_CHANNELS,
@@ -415,7 +397,6 @@ const fanOutAuthStateChange = createIpcFanOut('auth:state-change');
 const fanOutAuthSessionExpired = createIpcFanOut('auth:session-expired');
 // 使用统计(TapDB)的同意状态 / 开关变化;renderer 据此即时 init 或 opt-out
 const fanOutAnalyticsSettingsChange = createIpcFanOut(ANALYTICS_SETTINGS_CHANGE_CHANNEL);
-const fanOutFullscreenChange = createIpcFanOut('fullscreen-change');
 // 窗口是否对用户不可见(最小化 / hide)。装饰动画闸门用它兜底 —— backgroundThrottling
 // 关闭时 Renderer 的 document.visibilityState 会一直停在 visible,见 main 侧注释。
 const fanOutWindowHiddenChange = createIpcFanOut('window-hidden-change');
@@ -572,11 +553,6 @@ const fanOutGhostPreviewOpen = createIpcFanOut('ghosts:preview-open');
 // 插件自动化草稿(agent 槽 schedule 加档:renderer 开自动化创建面板并预填)。
 const fanOutGhostScheduleDraft = createIpcFanOut('ghosts:schedule-draft');
 const fanOutVoiceInputModifierShortcutKeys = createIpcFanOut('voice-input:modifier-shortcut-keys');
-// 「待授权」快捷键在设置页之外自动恢复失败（helper 起不来）。设置页不在,它的 toast 也就
-// 不在,所以由常挂载的 MainLayout 接这条并提示。main 侧一次 App 运行只推一次。
-const fanOutVoiceInputShortcutRecoveryFailed = createIpcFanOut(
-  'voice-input:shortcut-recovery-failed',
-);
 // Remote SSH (Phase A) — host status fan-out. Channel literal kept in
 // sync with REMOTE_SSH_PUSH.STATUS_CHANGED in main/remote-ssh/index.ts;
 // preload can't import from main due to vite chunking.
@@ -633,9 +609,6 @@ const fanOutMakerSessionCredentialSwitchApplied = createIpcFanOut(
   'maker:session-credential-switch-applied',
 );
 const fanOutMakerClaudeSessionRouteChanged = createIpcFanOut('maker:claude-session-route-changed');
-const fanOutIOSSimulatorFocusRequest = createIpcFanOut('maker:ios-simulator:focus-request');
-const fanOutIOSSimulatorH264Frame = createIpcFanOut('maker:ios-simulator:h264-frame');
-const fanOutIOSSimulatorRouteStatus = createIpcFanOut(IOS_SIMULATOR_ROUTE_STATUS_CHANNEL);
 // 会话后台活动翻转广播(payload = { sessionId, active }):turn 已结束但 CC 子进程仍在调模型。
 const fanOutMakerSessionBackgroundActivityChanged = createIpcFanOut(
   'maker:session-background-activity-changed',
@@ -784,63 +757,6 @@ interface BrowserAvailability {
   detected: boolean;
   browserKind: string | null;
   executablePath: string | null;
-}
-
-type AndroidMcpErrorCode =
-  | 'ADB_NOT_FOUND'
-  | 'NO_DEVICE'
-  | 'MULTIPLE_DEVICES'
-  | 'DEVICE_UNAUTHORIZED'
-  | 'DEVICE_OFFLINE'
-  | 'UI_DUMP_FAILED'
-  | 'SCREENSHOT_FAILED'
-  | 'INVALID_NODE'
-  | 'ANDROID_DRIVER_ERROR';
-
-type AndroidAdbPathSource = 'custom' | 'env' | 'prepared' | 'bundled' | 'sdk' | 'path' | 'fallback';
-
-interface AndroidConnectedDevice {
-  device_serial: string;
-  state: string;
-  product?: string;
-  model?: string;
-  device?: string;
-  transport_id?: string;
-  usb?: string;
-}
-
-interface AndroidAdbPreparationState {
-  supported: boolean;
-  ready: boolean;
-  platform: string;
-  path: string | null;
-  source: AndroidAdbPathSource | null;
-  error?: string;
-}
-
-interface AndroidStatusSummary {
-  adb_available: boolean;
-  adb_path: string | null;
-  adb_path_source?: AndroidAdbPathSource | null;
-  adb_preparation?: AndroidAdbPreparationState;
-  version: string | null;
-  devices: AndroidConnectedDevice[];
-  default_device_serial?: string | null;
-  configured_default_device_serial?: string | null;
-  issue?: AndroidMcpErrorCode | null;
-  error?: string;
-}
-
-interface AndroidAutomationSettings {
-  defaultDeviceSerial: string | null;
-  adbPathOverride: string | null;
-}
-
-interface AndroidAutomationConfigState {
-  value: AndroidAutomationSettings;
-  isCustomized: boolean;
-  defaults: AndroidAutomationSettings;
-  customizedKeys: string[];
 }
 
 interface ComputerDriverStatus {
@@ -1630,9 +1546,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     stopModifierShortcutRecording: (): Promise<VoiceInputGlobalResult> =>
       ipcRenderer.invoke('voice-input:modifier-shortcut-recording:stop'),
     onModifierShortcutKeys: fanOutVoiceInputModifierShortcutKeys,
-    onShortcutRecoveryFailed: fanOutVoiceInputShortcutRecoveryFailed,
-    consumeShortcutRecoveryFailure: () =>
-      ipcRenderer.invoke('voice-input:consume-shortcut-recovery-failure'),
     onGlobalShortcutTrigger: fanOutVoiceInputGlobalShortcutTrigger,
     claimGlobalShortcutTrigger: (id: string): void =>
       ipcRenderer.send('voice-input:global-shortcut-claim', { id }),
@@ -4008,8 +3921,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('update-move-to-applications'),
 
   // Fullscreen state
-  onFullscreenChange: fanOutFullscreenChange,
-  getFullscreenState: (): Promise<boolean> => ipcRenderer.invoke('get-fullscreen-state'),
 
   // 窗口是否对用户不可见(最小化 / hide)。装饰动画闸门订阅它来决定要不要冻结常驻动画;
   // 关掉 backgroundThrottling 的窗口里 document.visibilityState 不可信,只能靠这条。
@@ -6802,57 +6713,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       status: (): Promise<BrowserAvailability> => ipcRenderer.invoke('maker:browser:status'),
       openForLogin: (): Promise<{ launched: boolean }> =>
         ipcRenderer.invoke('maker:browser:open-for-login'),
-    },
-    android: {
-      status: (): Promise<AndroidStatusSummary> => ipcRenderer.invoke('maker:android:status'),
-      getConfig: (): Promise<AndroidAutomationConfigState> =>
-        ipcRenderer.invoke('maker:android:get-config'),
-      setDefaultDevice: (
-        defaultDeviceSerial: string | null,
-      ): Promise<AndroidAutomationConfigState> =>
-        ipcRenderer.invoke('maker:android:set-default-device', { defaultDeviceSerial }),
-      setAdbPath: (adbPathOverride: string | null): Promise<AndroidAutomationConfigState> =>
-        ipcRenderer.invoke('maker:android:set-adb-path', { adbPathOverride }),
-      prepareAdb: (): Promise<AndroidAdbPreparationState> =>
-        ipcRenderer.invoke('maker:android:prepare-adb'),
-    },
-    iosSimulator: {
-      requestAccess: (
-        request: IOSSimulatorAccessRequest,
-      ): Promise<IOSSimulatorAccessRequestResult> =>
-        ipcRenderer.invoke('maker:ios-simulator:request-access', request),
-      status: (request: IOSSimulatorStatusRequest): Promise<IOSSimulatorSessionStatus> =>
-        ipcRenderer.invoke('maker:ios-simulator:status', request),
-      call: (request: IOSSimulatorToolRequest): Promise<IOSSimulatorToolResponse> =>
-        ipcRenderer.invoke('maker:ios-simulator:call', request),
-      setAgentControl: (
-        request: IOSSimulatorAgentControlRequest,
-      ): Promise<IOSSimulatorToolResponse> =>
-        ipcRenderer.invoke('maker:ios-simulator:set-agent-control', request),
-      setMutationControl: (
-        request: IOSSimulatorMutationControlRequest,
-      ): Promise<IOSSimulatorToolResponse> =>
-        ipcRenderer.invoke('maker:ios-simulator:set-mutation-control', request),
-      setViewerVisibility: (
-        request: IOSSimulatorViewerVisibilityRequest,
-      ): Promise<IOSSimulatorToolResponse> =>
-        ipcRenderer.invoke('maker:ios-simulator:set-viewer-visibility', request),
-      latestFrame: (request: IOSSimulatorViewerRouteRequest): Promise<IOSSimulatorToolResponse> =>
-        ipcRenderer.invoke('maker:ios-simulator:latest-frame', request),
-      setStreamProfile: (
-        request: IOSSimulatorStreamProfileRequest,
-      ): Promise<IOSSimulatorToolResponse> =>
-        ipcRenderer.invoke('maker:ios-simulator:set-stream-profile', request),
-      liveTouch: (request: IOSSimulatorLiveTouchRequest): Promise<IOSSimulatorToolResponse> =>
-        ipcRenderer.invoke('maker:ios-simulator:live-touch', request),
-      onH264Frame: (callback: (payload: IOSSimulatorH264FramePush) => void) =>
-        fanOutIOSSimulatorH264Frame((payload) => callback(payload as IOSSimulatorH264FramePush)),
-      onRouteStatus: (callback: (payload: IOSSimulatorRouteStatusPush) => void) =>
-        fanOutIOSSimulatorRouteStatus((payload) =>
-          callback(payload as IOSSimulatorRouteStatusPush),
-        ),
-      onFocusRequest: (callback: (request: IOSSimulatorFocusRequest) => void) =>
-        fanOutIOSSimulatorFocusRequest((request) => callback(request as IOSSimulatorFocusRequest)),
     },
     computer: {
       status: (options?: ComputerDriverStatusOptions): Promise<ComputerDriverStatus> =>

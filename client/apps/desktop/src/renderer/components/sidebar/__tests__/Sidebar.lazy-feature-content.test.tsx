@@ -20,10 +20,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/hooks/useMacFullscreen', () => ({
-  useMacFullscreen: () => ({ isMac: true, isFullscreen: false }),
-}));
-
 vi.mock('@/features/cc-agent/sidebar/conversationSearchContext', () => ({
   ConversationSearchProvider: ({ children }: { children: ReactNode }) => (
     <div data-testid="conversation-search-provider">{children}</div>

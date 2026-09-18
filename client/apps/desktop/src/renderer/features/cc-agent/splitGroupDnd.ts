@@ -112,30 +112,24 @@ function startTrackingSessionDrag(
     if (event.key !== 'Escape') return;
     activeSessionDragCancelled = true;
     // Escape may cancel Chromium's drag without immediately producing
-    // dragend. Disarm the macOS mouse-up fast path now so releasing the button
-    // after cancellation cannot open a window.
+    // dragend. Stop the preview now so a later release cannot leave the
+    // transient card on screen.
     signalPreviewEnd();
   };
   const onDragEnd = () => onNativeDragEnd();
   const onPointerUp = () => onNativeDragEnd();
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('dragend', onDragEnd, true);
-  // macOS has a main-process AppKit mouse-up fast path. Renderer pointer/mouse
-  // events can arrive first and disarm that listener before it sees the drop;
-  // leave them as the fallback only on platforms without the native path.
-  const hasNativeMouseUpPath = window.electronAPI?.platform === 'darwin';
-  if (!hasNativeMouseUpPath) {
-    window.addEventListener('pointerup', onPointerUp, true);
-    window.addEventListener('mouseup', onPointerUp, true);
-  }
+  // dragend is not guaranteed (Chromium can omit it, and Escape-cancel does not
+  // produce one), so pointer/mouse up act as the release fallback.
+  window.addEventListener('pointerup', onPointerUp, true);
+  window.addEventListener('mouseup', onPointerUp, true);
   activeSessionDragCleanup = () => {
     signalPreviewEnd();
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('dragend', onDragEnd, true);
-    if (!hasNativeMouseUpPath) {
-      window.removeEventListener('pointerup', onPointerUp, true);
-      window.removeEventListener('mouseup', onPointerUp, true);
-    }
+    window.removeEventListener('pointerup', onPointerUp, true);
+    window.removeEventListener('mouseup', onPointerUp, true);
     dragImageCleanup();
   };
 }

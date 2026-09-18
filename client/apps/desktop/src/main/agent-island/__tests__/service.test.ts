@@ -1,5 +1,3 @@
-import { homedir } from 'node:os';
-import path from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
@@ -22,16 +20,11 @@ import {
   type AgentIslandSoundSettings,
 } from '../../../shared/agentIsland.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from '../displayConfig.js';
-import type { AgentIslandNativeFrame } from '../MacAgentIslandNativeHost.js';
+import type { AgentIslandNativeFrame } from '../geometry.js';
 import { markAppContentWindow } from '../../windowFocusClassifier.js';
 import type { AgentIslandService } from '../service.js';
 
 const REMOTE_DAEMON_CLOSED_REASON = 'remote_daemon_closed';
-
-// 受保护目录检测按 path.join(homedir(), ...) 的字面量匹配;测试消息必须用同一
-// 拼法,否则在 Windows 开发机上分隔符对不上,darwin mock 下的用例会失真。
-const protectedFolderFile = (kind: 'Desktop' | 'Documents', file: string): string =>
-  path.join(homedir(), kind, file);
 
 function handleInteractionRequestForTest(
   service: AgentIslandService,
@@ -78,23 +71,7 @@ const mocks = vi.hoisted(() => ({
   writeLayoutPreference: vi.fn(),
   writeLayoutPreferences: vi.fn(),
   tapWindowBroadcast: vi.fn(),
-  showMessageBox: vi.fn(),
-  openExternal: vi.fn(),
-  readdir: vi.fn<(...args: unknown[]) => Promise<string[]>>(() => Promise.resolve([])),
 }));
-
-// 受保护目录引导会由 Main 亲自 readdir 核实一次;只替换这一个 API,其余 fs/promises
-// 保持真实。默认让读取失败(EPERM),模拟 macOS 真的拒绝了访问。
-vi.mock('node:fs/promises', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('node:fs/promises')>()),
-  readdir: mocks.readdir,
-}));
-
-function tccDeniedError(): NodeJS.ErrnoException {
-  const error = new Error('EPERM: operation not permitted, scandir') as NodeJS.ErrnoException;
-  error.code = 'EPERM';
-  return error;
-}
 
 vi.mock('electron', () => {
   return {
@@ -106,9 +83,7 @@ vi.mock('electron', () => {
       fromWebContents: mocks.browserWindowFromWebContents,
       getAllWindows: mocks.browserWindowGetAllWindows,
     },
-    dialog: { showMessageBox: mocks.showMessageBox },
     ipcMain: { handle: mocks.ipcHandle },
-    shell: { openExternal: mocks.openExternal },
     screen: {
       getPrimaryDisplay: mocks.getPrimaryDisplay,
       getDisplayMatching: mocks.getDisplayMatching,
@@ -133,7 +108,6 @@ vi.mock('../../device-link/broadcast-tap.js', () => ({
   tapWindowBroadcast: mocks.tapWindowBroadcast,
 }));
 
-import { resetEpermGuidanceForTest } from '../../file-access/permissions.js';
 
 beforeEach(() => {
   mocks.getSessionRowSnapshot.mockReset();
@@ -166,13 +140,6 @@ beforeEach(() => {
   mocks.writeLayoutPreference.mockReset();
   mocks.writeLayoutPreferences.mockReset();
   mocks.tapWindowBroadcast.mockReset();
-  mocks.showMessageBox.mockReset();
-  mocks.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false });
-  mocks.openExternal.mockReset();
-  mocks.openExternal.mockResolvedValue(undefined);
-  mocks.readdir.mockReset();
-  mocks.readdir.mockRejectedValue(tccDeniedError());
-  resetEpermGuidanceForTest();
 });
 
 type NativePublishCall = [
@@ -1789,173 +1756,6 @@ describe('AgentIslandService native publishing', () => {
       deferredReveal: false,
       deferredRevealReason: null,
     });
-  });
-
-  it('shows localized macOS protected-folder guidance once per folder kind', async () => {
-    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
-    try {
-      const { AgentIslandService } = await import('../service.js');
-      const publish = vi.fn(() => true);
-      const service = new AgentIslandService({
-        getMainWindow: () => null,
-        nativeHost: { failed: false, publish },
-      });
-      const event: AgentEvent = {
-        type: 'tool_result_full',
-        source: 'claude-code',
-        data: {
-          toolUseId: 'tool-1',
-          fullText: `EPERM: operation not permitted, open '${protectedFolderFile('Desktop', 'blocked.txt')}'`,
-        },
-      };
-
-      service.handleAgentEvent({ sessionId: 's1', agentKind: 'claude-code' }, event);
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledTimes(1));
-      service.handleAgentEvent({ sessionId: 's2', agentKind: 'claude-code' }, event);
-      await Promise.resolve();
-
-      expect(mocks.showMessageBox).toHaveBeenCalledTimes(1);
-      expect(mocks.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
-        type: 'warning',
-        title: 'macOS folder access denied',
-        message: 'Beatrice cannot access your Desktop folder',
-        buttons: ['Open System Settings', 'Cancel'],
-      }));
-      expect(mocks.openExternal).not.toHaveBeenCalled();
-    } finally {
-      platformSpy.mockRestore();
-    }
-  });
-
-  it('opens macOS folder settings from a guidance dialog attached to the main window', async () => {
-    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
-    try {
-      const { AgentIslandService } = await import('../service.js');
-      const mainWindow = { isDestroyed: () => false } as unknown as BrowserWindow;
-      mocks.showMessageBox.mockResolvedValue({ response: 0, checkboxChecked: false });
-      const service = new AgentIslandService({
-        getMainWindow: () => mainWindow,
-        nativeHost: { failed: false, publish: vi.fn(() => true) },
-      });
-
-      service.handleAgentEvent(
-        { sessionId: 's1', agentKind: 'claude-code' },
-        {
-          type: 'tool_result_full',
-          source: 'claude-code',
-          data: {
-            toolUseId: 'tool-1',
-            fullText: `EPERM: operation not permitted, open '${protectedFolderFile('Documents', 'blocked.txt')}'`,
-            isError: true,
-          },
-        },
-      );
-
-      await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith(
-        'x-apple.systempreferences:com.apple.preference.security?Privacy_DocumentsFolder',
-      ));
-      expect(mocks.showMessageBox).toHaveBeenCalledWith(
-        mainWindow,
-        expect.objectContaining({ message: 'Beatrice cannot access your Documents folder' }),
-      );
-    } finally {
-      platformSpy.mockRestore();
-    }
-  });
-
-  it('does not show protected-folder guidance for an explicitly successful tool result', async () => {
-    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
-    try {
-      const { AgentIslandService } = await import('../service.js');
-      const service = new AgentIslandService({
-        getMainWindow: () => null,
-        nativeHost: { failed: false, publish: vi.fn(() => true) },
-      });
-
-      service.handleAgentEvent(
-        { sessionId: 's1', agentKind: 'codex' },
-        {
-          type: 'tool_result_full',
-          source: 'codex',
-          data: {
-            toolUseId: 'tool-1',
-            fullText: `Log excerpt: EPERM under '${protectedFolderFile('Desktop', 'blocked.txt')}'`,
-            isError: false,
-          },
-        },
-      );
-      await Promise.resolve();
-
-      expect(mocks.showMessageBox).not.toHaveBeenCalled();
-      expect(mocks.openExternal).not.toHaveBeenCalled();
-    } finally {
-      platformSpy.mockRestore();
-    }
-  });
-
-  it('stays silent when the folder is readable, and still guides on a later real denial', async () => {
-    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
-    try {
-      const { AgentIslandService } = await import('../service.js');
-      const service = new AgentIslandService({
-        getMainWindow: () => null,
-        nativeHost: { failed: false, publish: vi.fn(() => true) },
-      });
-      const event: AgentEvent = {
-        type: 'tool_result_full',
-        source: 'claude-code',
-        data: {
-          toolUseId: 'tool-1',
-          fullText: `EPERM: operation not permitted, open '${protectedFolderFile('Documents', 'blocked.txt')}'`,
-        },
-      };
-
-      // 粗筛命中,但 Main 亲自读得动 → 那条 EPERM 与 TCC 无关,不得打扰用户。
-      mocks.readdir.mockResolvedValue([]);
-      service.handleAgentEvent({ sessionId: 's1', agentKind: 'claude-code' }, event);
-      await vi.waitFor(() => expect(mocks.readdir).toHaveBeenCalledTimes(1));
-      expect(mocks.showMessageBox).not.toHaveBeenCalled();
-
-      // 等首轮探测完整收尾并释放同目录的探测占位,否则第二条事件会被串行化挡掉。
-      await new Promise((resolve) => setImmediate(resolve));
-
-      // 且没有吃掉该目录的提醒名额:之后真被系统拒绝时仍然提示。
-      mocks.readdir.mockRejectedValue(tccDeniedError());
-      service.handleAgentEvent({ sessionId: 's2', agentKind: 'claude-code' }, event);
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledTimes(1));
-    } finally {
-      platformSpy.mockRestore();
-    }
-  });
-
-  it('does not show macOS protected-folder guidance on other platforms', async () => {
-    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
-    try {
-      const { AgentIslandService } = await import('../service.js');
-      const service = new AgentIslandService({
-        getMainWindow: () => null,
-        nativeHost: { failed: false, publish: vi.fn(() => true) },
-      });
-
-      service.handleAgentEvent(
-        { sessionId: 's1', agentKind: 'claude-code' },
-        {
-          type: 'tool_result_full',
-          source: 'claude-code',
-          data: {
-            toolUseId: 'tool-1',
-            fullText: `EPERM: operation not permitted, open '${protectedFolderFile('Desktop', 'blocked.txt')}'`,
-            isError: true,
-          },
-        },
-      );
-      await Promise.resolve();
-
-      expect(mocks.showMessageBox).not.toHaveBeenCalled();
-      expect(mocks.openExternal).not.toHaveBeenCalled();
-    } finally {
-      platformSpy.mockRestore();
-    }
   });
 
   it('clears unread completion attention when focused windows report visible sessions', async () => {

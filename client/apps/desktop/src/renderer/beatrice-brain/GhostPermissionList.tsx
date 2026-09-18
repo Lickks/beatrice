@@ -29,7 +29,6 @@ import {
   PanelRight,
   Sparkles,
   ShieldAlert,
-  Smartphone,
   Terminal,
   Wrench,
   type LucideIcon,
@@ -59,7 +58,6 @@ const KIND_ICON: Record<GhostPermissionItem['kind'], LucideIcon> = {
   preview: AppWindow,
   skill: GraduationCap,
   workspace: FolderPlus,
-  'ios-simulator': Smartphone,
 };
 
 function itemIcon(item: GhostPermissionItem): LucideIcon {

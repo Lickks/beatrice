@@ -3,10 +3,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/hooks/useMacFullscreen', () => ({
-  useMacFullscreen: () => ({ isMac: true, isFullscreen: false }),
-}));
-
 import { FeatureSidebarSlotProvider } from '@/features/feature-context';
 import { CHROME_ACTIONS_GEOMETRY } from '../chromeActionsGeometry';
 import { ContentHeader } from '../ContentHeader';

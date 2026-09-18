@@ -77,14 +77,12 @@ import {
 } from './permissions.js';
 import { systemAudioMuteGuard } from './SystemAudioMuteGuard.js';
 import {
-  awaitGlobalOverlayPasteContext,
   getVoiceInputAccessibilityPermissionSnapshot,
   getVoiceInputInputMonitoringPermissionCachedSnapshot,
   isGlobalVoiceInputOverlaySender,
   refreshVoiceInputInputMonitoringPermissionSnapshot,
   registerActiveInlineVoiceInputWebContents,
   showVoiceInputDictionaryToast,
-  takeOverlayDictionaryToastAnchor,
   unregisterActiveInlineVoiceInputWebContents,
 } from './global.js';
 import {
@@ -314,13 +312,6 @@ export async function adviseAndRecordVoiceInputDictionaryLearning(
   options: {
     senderId?: number | string;
     sourceLabel?: string;
-    /**
-     * 该请求是否真的来自全局浮窗的 renderer。只有 main 依据 `event.sender` 反查得出
-     * 的结论才算，不能用 payload.source —— 那是 renderer 自报的，别的 renderer 拿
-     * 共享的 adviseDictionaryLearning 桥填个 'external_overlay' 就能消费掉浮窗锚点，
-     * 让真正的浮窗请求失去锚点、自己拿到浮窗的位置。
-     */
-    fromOverlaySender?: boolean;
   } = {},
 ): Promise<DictionaryAdviceIpcResult> {
   if (!payload?.beforeText || !payload.afterText) {
@@ -328,13 +319,6 @@ export async function adviseAndRecordVoiceInputDictionaryLearning(
   }
 
   const sourceLabel = options.sourceLabel ?? payload.source ?? 'in_app';
-  // 锚点资格只认 main 侧由 event.sender 反查出的 fromOverlaySender，不认 payload.source
-  // 这个 renderer 自报字段。锚点必须在任何 await 之前取：此刻的呈现代次才代表这次请求
-  // 的来源会话，绑定后无论 advisor 何时返回都只认自己那份；等 advisor 返回后再取，
-  // 并发请求会互相抢。跳过分支同样取走，让过期锚点尽早出队。
-  const toastAnchor = options.fromOverlaySender === true
-    ? takeOverlayDictionaryToastAnchor()
-    : null;
   const skipReason = getDictationDictionaryAdviceSkipReason(payload);
   if (skipReason) {
     log.debug('dictionary learning advice skipped', {
@@ -402,10 +386,6 @@ export async function adviseAndRecordVoiceInputDictionaryLearning(
           entryId: entry.id,
           term: entry.text,
         })),
-        // 锚点在本函数入口、任何 await 之前就绑定好了（见 toastAnchor），这里只是
-        // 把它交给 toast：并发的 advisor 请求各认自己那次会话的现场，先返回的不会
-        // 消费掉别人的。应用内听写不带锚点，走默认位置。
-        { anchor: toastAnchor },
       );
     }
     log.debug('dictionary learning advice', {
@@ -541,47 +521,6 @@ function normalizeRefinementContext(
 // lets callers optionally await for tests; production code fires-and-forgets
 // because we don't want to delay ASR provider creation on the slow path.
 //
-// The previous implementation awaited up to 800ms here BEFORE the WS dial,
-// regressing voice-input start latency in exchange for richer refine context.
-// Now the dial proceeds immediately; on the rare race where refine fires
-// before AX capture completes, the run falls back to history-only refinement
-// — same as life before the feature.
-function beginOverlayContextInjection(
-  rendererContext: DictationRefinementContext | undefined,
-  sender: Electron.WebContents,
-  targetContext: DictationRefinementContext,
-): Promise<void> | null {
-  // Only inject for the global voice overlay. ChatInput on the main window
-  // has its own selection state and must not pick up cached overlay context
-  // (which can outlive an overlay close on the paste path).
-  if (!isGlobalVoiceInputOverlaySender(sender)) return null;
-
-  // If the overlay caller somehow already supplied selection fields, trust
-  // them — leave room for future overrides from that side.
-  const hasAnySelection = Boolean(
-    rendererContext?.selectionBefore ||
-    rendererContext?.selectedText ||
-    rendererContext?.selectionAfter,
-  );
-  if (hasAnySelection) return null;
-
-  return awaitGlobalOverlayPasteContext({ timeoutMs: 800 })
-    .then((overlayContext) => {
-      if (!overlayContext) return;
-      // Apply the same length caps as normalizeRefinementContext does for
-      // synchronous fields, so prompt sizing stays predictable regardless
-      // of whether overlay capture won the race.
-      targetContext.selectionBefore = takeTail(overlayContext.selectionBefore, MAX_REFINEMENT_SIDE_CONTEXT_CHARS);
-      targetContext.selectedText = truncateText(overlayContext.selectedText, MAX_REFINEMENT_SIDE_CONTEXT_CHARS);
-      targetContext.selectionAfter = takeHead(overlayContext.selectionAfter, MAX_REFINEMENT_SIDE_CONTEXT_CHARS);
-    })
-    .catch((error: unknown) => {
-      log.debug('overlay AX context injection failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    });
-}
-
 function summarizeRefinementContext(context: DictationRefinementContext): {
   userRefinementInstructionsChars: number;
   userDictionaryChars: number;
@@ -1972,9 +1911,6 @@ export function registerVoiceInputIpc(): void {
     async (event, payload: DictationDictionaryAdviceInput | undefined): Promise<DictionaryAdviceIpcResult> => {
       return adviseAndRecordVoiceInputDictionaryLearning(payload, {
         senderId: event.sender.id,
-        // 这个桥是所有 renderer 共享的：浮窗 toast 锚点的资格由真实 sender 决定，
-        // 不看 payload 里自报的 source。
-        fromOverlaySender: isGlobalVoiceInputOverlaySender(event.sender),
       });
     },
   );
@@ -2066,9 +2002,6 @@ export function registerVoiceInputIpc(): void {
     // capture resolves — kicked off in parallel with the provider create so
     // ASR start latency isn't blocked by AX capture.
     const refinementContext = normalizeRefinementContext(payload?.refinementContext, refineSourceLanguage);
-    if (shouldRefine) {
-      beginOverlayContextInjection(payload?.refinementContext, event.sender, refinementContext);
-    }
     // Connect-phase fallback: hand FallbackAsrProvider the full startable
     // chain. Construction is lazy — providers beyond the first are only
     // instantiated when an earlier candidate fails to connect.

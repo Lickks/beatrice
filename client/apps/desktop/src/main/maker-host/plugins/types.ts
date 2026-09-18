@@ -73,7 +73,6 @@ export const ESSENTIAL_PLUGIN_IDS: ReadonlySet<string> = new Set([
  *  which owns their enable toggles plus capability-specific guidance, so a duplicate
  *  toggle in the builtin-tools list would confuse users. */
 export const HOSTED_ELSEWHERE_PLUGIN_IDS: ReadonlySet<string> = new Set([
-  'android',
   'browser',
   'computer',
   // 智能通讯录的开关在 Settings → 智能通讯录 专属页(contacts-settings-store),
@@ -85,7 +84,6 @@ export const HOSTED_ELSEWHERE_PLUGIN_IDS: ReadonlySet<string> = new Set([
  * Direct desktop control can click/type into local apps, so it must not appear
  * in new sessions until the user explicitly enables it for the project. */
 export const DEFAULT_DISABLED_PLUGIN_IDS: ReadonlySet<string> = new Set([
-  'android',
   'computer',
 ]);
 
@@ -94,7 +92,6 @@ export const DEFAULT_DISABLED_PLUGIN_IDS: ReadonlySet<string> = new Set([
  * permissions, so tying it to an arbitrary session workingDir makes the MCP
  * disappear for plain dialogue sessions. */
 export const GLOBAL_PLUGIN_IDS: ReadonlySet<string> = new Set([
-  'android',
   'computer',
   // 目标机是「用户这台电脑」,与会话的 workingDir 无关 —— AWB 会话的 workdir
   // 还是 awb:// 的服务端路径,按项目判定只会让开关在纯对话会话里失踪。

@@ -13,13 +13,6 @@ const VALID_PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgo=';
 
 const harness = vi.hoisted(() => {
   const windows: FakeWindow[] = [];
-  const nativeHostState: {
-    options: Record<string, (...args: unknown[]) => void> | null;
-    allOptions: Array<Record<string, (...args: unknown[]) => void>>;
-  } = { options: null, allOptions: [] };
-  const nativeShow = vi.fn();
-  const nativeUpdate = vi.fn();
-  const nativeDismiss = vi.fn();
   const cancelComputerDriverPermissionGrant = vi.fn();
   const closeComputerUseSwitchLocator = vi.fn(async () => undefined);
   let nextGuideLoadError: Error | null = null;
@@ -116,33 +109,9 @@ const harness = vi.hoisted(() => {
     }
   }
 
-  class FakeNativeHost {
-    constructor(options: Record<string, (...args: unknown[]) => void>) {
-      nativeHostState.options = options;
-      nativeHostState.allOptions.push(options);
-    }
-
-    show(...args: unknown[]): Promise<boolean> {
-      return nativeShow(...args);
-    }
-
-    update(...args: unknown[]): void {
-      nativeUpdate(...args);
-    }
-
-    dismiss(): void {
-      nativeDismiss();
-    }
-  }
-
   return {
     FakeWindow,
-    FakeNativeHost,
     windows,
-    nativeHostState,
-    nativeShow,
-    nativeUpdate,
-    nativeDismiss,
     cancelComputerDriverPermissionGrant,
     closeComputerUseSwitchLocator,
     computerStatus,
@@ -150,9 +119,6 @@ const harness = vi.hoisted(() => {
     resumeComputerDriverPermissionProbe,
     broadcastSend,
     openExternal,
-    setNextGuideLoadError: (error: Error | null) => {
-      nextGuideLoadError = error;
-    },
     setDeferWindowClosedEvents: (defer: boolean) => {
       deferWindowClosedEvents = defer;
     },
@@ -202,10 +168,6 @@ vi.mock('../../appPresence.js', () => ({
   scheduleMainAppPresenceRestore: vi.fn(),
 }));
 
-vi.mock('../../i18n.js', () => ({
-  getResolvedMainLocale: vi.fn(() => 'ja'),
-}));
-
 vi.mock('../../mcp-integrations/computer.js', () => ({
   getComputerDriverAppBundlePath: vi.fn(() => '/Applications/CuaDriver.app'),
   getComputerDriverStatus: harness.getComputerDriverStatus,
@@ -217,10 +179,6 @@ vi.mock('../../mcp-integrations/computer.js', () => ({
 vi.mock('../switch-target.js', () => ({
   locateComputerUseSwitchTarget: harness.locateComputerUseSwitchTarget,
   closeComputerUseSwitchLocator: harness.closeComputerUseSwitchLocator,
-}));
-
-vi.mock('../MacComputerPermissionGuideNativeHost.js', () => ({
-  MacComputerPermissionGuideNativeHost: harness.FakeNativeHost,
 }));
 
 function createDeferred<T>(): {
@@ -321,13 +279,7 @@ describe('Electron Computer Use permission guide window', () => {
   beforeEach(() => {
     vi.resetModules();
     harness.windows.splice(0);
-    harness.nativeHostState.options = null;
-    harness.nativeHostState.allOptions.splice(0);
     harness.setDeferWindowClosedEvents(false);
-    harness.nativeShow.mockReset();
-    harness.nativeShow.mockResolvedValue(true);
-    harness.nativeUpdate.mockReset();
-    harness.nativeDismiss.mockReset();
     harness.cancelComputerDriverPermissionGrant.mockReset();
     harness.closeComputerUseSwitchLocator.mockReset();
     harness.closeComputerUseSwitchLocator.mockResolvedValue(undefined);
@@ -337,7 +289,6 @@ describe('Electron Computer Use permission guide window', () => {
     harness.broadcastSend.mockReset();
     harness.openExternal.mockReset();
     harness.openExternal.mockResolvedValue(undefined);
-    harness.setNextGuideLoadError(null);
     harness.locateComputerUseSwitchTarget.mockResolvedValue({ status: 'unavailable' });
     harness.locateComputerUseSwitchTarget.mockClear();
     harness.isComputerDriverPermissionProbePaused.mockReturnValue(false);
@@ -473,109 +424,7 @@ describe('Electron Computer Use permission guide window', () => {
     expect(harness.openExternal).toHaveBeenCalledTimes(2);
   });
 
-  it('starts the native guide at the first missing permission without showing the old fallback', async () => {
-    vi.useFakeTimers();
-    const guide = await import('../window');
-    const initialStatus = harness.computerStatus({ accessibility: 'granted' });
-
-    await guide.showComputerPermissionGuideWindow(null, initialStatus);
-    await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalledWith(
-        '/Applications/CuaDriver.app',
-        expect.objectContaining({
-          accessibilityGranted: true,
-          screenRecordingGranted: false,
-        }),
-        'ja',
-      );
-    });
-
-    expect(harness.windows[0].showInactive).not.toHaveBeenCalled();
-    expect(harness.windows[1].showInactive).not.toHaveBeenCalled();
-
-    harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
-    harness.nativeHostState.options?.onAttached?.();
-    expect(harness.closeComputerUseSwitchLocator).not.toHaveBeenCalled();
-    harness.nativeUpdate.mockClear();
-    harness.nativeHostState.options?.onDragEnded?.('screenRecording', 0);
-    await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        accessibilityGranted: true,
-        screenRecordingGranted: false,
-      }));
-    });
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(harness.nativeDismiss).not.toHaveBeenCalled();
-  });
-
-  it('routes native cancellation and completion through whole-guide locator teardown', async () => {
-    const guide = await import('../window');
-    await guide.showComputerPermissionGuideWindow(null);
-    await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalled();
-    });
-
-    harness.nativeHostState.options?.onCloseRequested?.();
-    expect(harness.cancelComputerDriverPermissionGrant).toHaveBeenCalledOnce();
-    expect(harness.closeComputerUseSwitchLocator).toHaveBeenCalledOnce();
-
-    await guide.showComputerPermissionGuideWindow(null);
-    await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalledTimes(2);
-    });
-    harness.nativeHostState.options?.onCompleted?.();
-    expect(harness.closeComputerUseSwitchLocator).toHaveBeenCalledTimes(2);
-  });
-
-  it('cancels an unattached native guide after the Electron safety timeout', async () => {
-    vi.useFakeTimers();
-    const guide = await import('../window');
-    await guide.showComputerPermissionGuideWindow(null);
-    await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalled();
-    });
-
-    await vi.advanceTimersByTimeAsync(30_000);
-
-    expect(harness.nativeDismiss).toHaveBeenCalledOnce();
-    expect(harness.closeComputerUseSwitchLocator).toHaveBeenCalledOnce();
-    expect(harness.broadcastSend).toHaveBeenCalledWith(
-      'maker:computer:permission-guide-cancelled',
-    );
-  });
-
-  it('keeps the attach timeout armed when the locator finds window bounds first', async () => {
-    vi.useFakeTimers();
-    const nativeStarted = createDeferred<boolean>();
-    harness.nativeShow.mockReturnValueOnce(nativeStarted.promise);
-    harness.locateComputerUseSwitchTarget.mockResolvedValue({
-      status: 'not-found',
-      systemWindowBounds: { x: 200, y: 100, width: 1000, height: 500 },
-    });
-    harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
-    const guide = await import('../window');
-    const show = guide.showComputerPermissionGuideWindow(null);
-
-    await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalledOnce();
-    });
-    finishTestDrag(guide);
-    await vi.waitFor(() => {
-      expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalled();
-    });
-    nativeStarted.resolve(true);
-    await show;
-
-    await vi.advanceTimersByTimeAsync(30_000);
-
-    expect(harness.nativeDismiss).toHaveBeenCalledOnce();
-    expect(harness.broadcastSend).toHaveBeenCalledWith(
-      'maker:computer:permission-guide-cancelled',
-    );
-  });
-
-  it('shows the Electron fallback only when the native guide cannot start', async () => {
-    harness.nativeShow.mockResolvedValueOnce(false);
+  it('shows the coach once both permission windows finish loading', async () => {
     const guide = await import('../window');
 
     await guide.showComputerPermissionGuideWindow(null);
@@ -586,8 +435,7 @@ describe('Electron Computer Use permission guide window', () => {
     });
   });
 
-  it('fully tears down the lifecycle when the Electron fallback closes normally', async () => {
-    harness.nativeShow.mockResolvedValueOnce(false);
+  it('fully tears down the lifecycle when the coach closes normally', async () => {
     const guide = await import('../window');
     const initialStatus = harness.computerStatus();
 
@@ -604,7 +452,6 @@ describe('Electron Computer Use permission guide window', () => {
     expect(harness.resumeComputerDriverPermissionProbe).toHaveBeenCalledOnce();
     expect(harness.closeComputerUseSwitchLocator).toHaveBeenCalledOnce();
     expect(harness.windows[0].close).toHaveBeenCalledOnce();
-    expect(harness.nativeDismiss).not.toHaveBeenCalled();
     expect(harness.cancelComputerDriverPermissionGrant).toHaveBeenCalledOnce();
     expect(harness.broadcastSend).toHaveBeenCalledWith(
       'maker:computer:permission-guide-cancelled',
@@ -614,8 +461,7 @@ describe('Electron Computer Use permission guide window', () => {
     expect(harness.openExternal).toHaveBeenCalledOnce();
   });
 
-  it('does not report cancellation when the completed Electron fallback closes', async () => {
-    harness.nativeShow.mockResolvedValueOnce(false);
+  it('does not report cancellation when the completed coach closes', async () => {
     const guide = await import('../window');
     const completeStatus = harness.computerStatus({
       status: 'granted',
@@ -640,53 +486,6 @@ describe('Electron Computer Use permission guide window', () => {
     expect(harness.closeComputerUseSwitchLocator).toHaveBeenCalled();
   });
 
-  it('shows the Electron fallback when the native guide exits before attaching', async () => {
-    const nativeStarted = createDeferred<boolean>();
-    harness.nativeShow.mockReturnValueOnce(nativeStarted.promise);
-    const guide = await import('../window');
-
-    await guide.showComputerPermissionGuideWindow(null);
-    harness.nativeHostState.options?.onExited?.();
-
-    await vi.waitFor(() => {
-      expect(harness.windows[0].showInactive).toHaveBeenCalledOnce();
-      expect(harness.windows[1].showInactive).toHaveBeenCalledOnce();
-    });
-    expect(harness.closeComputerUseSwitchLocator).not.toHaveBeenCalled();
-    expect(harness.broadcastSend).not.toHaveBeenCalledWith(
-      'maker:computer:permission-guide-cancelled',
-    );
-
-    nativeStarted.resolve(false);
-    await Promise.resolve();
-    expect(harness.windows[0].showInactive).toHaveBeenCalledOnce();
-    expect(harness.windows[1].showInactive).toHaveBeenCalledOnce();
-  });
-
-  it('keeps the fallback alive when a started native guide exits before attaching', async () => {
-    vi.useFakeTimers();
-    harness.nativeShow.mockResolvedValueOnce(true);
-    const guide = await import('../window');
-
-    await guide.showComputerPermissionGuideWindow(null);
-    await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalledOnce();
-    });
-    harness.nativeHostState.options?.onExited?.();
-    await vi.waitFor(() => {
-      expect(harness.windows[0].showInactive).toHaveBeenCalledOnce();
-      expect(harness.windows[1].showInactive).toHaveBeenCalledOnce();
-    });
-
-    await vi.advanceTimersByTimeAsync(30_000);
-
-    expect(harness.windows[0].close).not.toHaveBeenCalled();
-    expect(harness.windows[1].close).not.toHaveBeenCalled();
-    expect(harness.broadcastSend).not.toHaveBeenCalledWith(
-      'maker:computer:permission-guide-cancelled',
-    );
-  });
-
   it('closes the guide and resumes permission probes when its renderer exits', async () => {
     const guide = await import('../window');
     await guide.showComputerPermissionGuideWindow(null);
@@ -700,7 +499,6 @@ describe('Electron Computer Use permission guide window', () => {
     );
 
     expect(harness.resumeComputerDriverPermissionProbe).toHaveBeenCalledOnce();
-    expect(harness.nativeDismiss).toHaveBeenCalledOnce();
     expect(harness.closeComputerUseSwitchLocator).toHaveBeenCalledOnce();
     expect(harness.broadcastSend).toHaveBeenCalledWith(
       'maker:computer:permission-guide-cancelled',
@@ -724,21 +522,6 @@ describe('Electron Computer Use permission guide window', () => {
     expect(harness.windows[1].close).toHaveBeenCalledOnce();
   });
 
-  it('cancels the guide when the attached native guide exits unexpectedly', async () => {
-    const guide = await import('../window');
-    await guide.showComputerPermissionGuideWindow(null);
-    harness.nativeHostState.options?.onAttached?.();
-    harness.closeComputerUseSwitchLocator.mockClear();
-    harness.broadcastSend.mockClear();
-
-    harness.nativeHostState.options?.onExited?.();
-
-    expect(harness.closeComputerUseSwitchLocator).toHaveBeenCalledOnce();
-    expect(harness.broadcastSend).toHaveBeenCalledWith(
-      'maker:computer:permission-guide-cancelled',
-    );
-  });
-
   it('does not reuse a persisted drag from an earlier guide lifecycle', async () => {
     writeDragState({ accessibility: true, screenRecording: true });
     harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
@@ -753,40 +536,6 @@ describe('Electron Computer Use permission guide window', () => {
       accessibility: false,
       screenRecording: false,
     });
-  });
-
-  it('reuses an observer-provided location instead of locating twice', async () => {
-    const nativeStarted = createDeferred<boolean>();
-    harness.nativeShow.mockReturnValueOnce(nativeStarted.promise);
-    harness.locateComputerUseSwitchTarget.mockResolvedValue({
-      status: 'found',
-      target: {
-        x: 901,
-        y: 442,
-        permission: 'accessibility',
-        enabled: false,
-      },
-      systemWindowBounds: { x: 200, y: 100, width: 1000, height: 500 },
-    });
-    const guide = await import('../window');
-    const initialStatus = harness.computerStatus();
-
-    await guide.showComputerPermissionGuideWindow(null, initialStatus);
-    finishTestDrag(guide);
-    await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalled();
-    });
-    harness.nativeUpdate.mockClear();
-    harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
-    nativeStarted.resolve(true);
-
-    await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        switchTargetX: 901,
-        switchTargetY: 442,
-      }));
-    });
-    expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledOnce();
   });
 
   it('establishes the first full bypass on drag completion', async () => {
@@ -822,12 +571,9 @@ describe('Electron Computer Use permission guide window', () => {
     harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
     await vi.advanceTimersByTimeAsync(1_100);
     await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
-        switchTargetX: 950,
-        switchTargetY: 460,
-      }));
+      expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledTimes(3);
     });
-    expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledTimes(3);
+    expect(harness.locateComputerUseSwitchTarget).toHaveBeenLastCalledWith();
     expect(fullPermissionProbeCalls()).toHaveLength(2);
   });
 
@@ -928,7 +674,6 @@ describe('Electron Computer Use permission guide window', () => {
   });
 
   it('serializes explicit and observer refreshes in invocation order', async () => {
-    const nativeStarted = createDeferred<boolean>();
     const olderLocation = createDeferred<{
       status: 'found';
       target: {
@@ -938,7 +683,6 @@ describe('Electron Computer Use permission guide window', () => {
         enabled: boolean;
       };
     }>();
-    harness.nativeShow.mockReturnValueOnce(nativeStarted.promise);
     harness.locateComputerUseSwitchTarget
       .mockImplementationOnce(() => olderLocation.promise)
       .mockResolvedValueOnce({
@@ -956,16 +700,14 @@ describe('Electron Computer Use permission guide window', () => {
     await guide.showComputerPermissionGuideWindow(null, initialStatus);
     finishTestDrag(guide);
     await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalled();
+      expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledOnce();
     });
-    harness.nativeUpdate.mockClear();
     harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
     guide.refreshComputerPermissionGuideWindow();
     await vi.waitFor(() => {
       expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledOnce();
     });
 
-    nativeStarted.resolve(true);
     await Promise.resolve();
     expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledOnce();
 
@@ -981,10 +723,6 @@ describe('Electron Computer Use permission guide window', () => {
 
     await vi.waitFor(() => {
       expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledTimes(2);
-      expect(harness.nativeUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
-        switchTargetX: 920,
-        switchTargetY: 450,
-      }));
     });
   });
 
@@ -992,12 +730,11 @@ describe('Electron Computer Use permission guide window', () => {
     const oldStatus = createDeferred<Awaited<ReturnType<
       typeof harness.getComputerDriverStatus
     >>>();
-    const reopenedNativeStarted = createDeferred<boolean>();
     const guide = await import('../window');
     const initialStatus = harness.computerStatus();
     await guide.showComputerPermissionGuideWindow(null, initialStatus);
     await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalledOnce();
+      expect(harness.windows).toHaveLength(2);
     });
 
     harness.getComputerDriverStatus.mockImplementationOnce(() => oldStatus.promise);
@@ -1007,9 +744,7 @@ describe('Electron Computer Use permission guide window', () => {
     });
     guide.closeComputerPermissionGuideWindow();
 
-    harness.nativeShow.mockReturnValueOnce(reopenedNativeStarted.promise);
     await guide.showComputerPermissionGuideWindow(null, initialStatus);
-    harness.nativeUpdate.mockClear();
     harness.broadcastSend.mockClear();
     oldStatus.resolve(harness.computerStatus({
       status: 'granted',
@@ -1020,7 +755,6 @@ describe('Electron Computer Use permission guide window', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(harness.nativeUpdate).not.toHaveBeenCalled();
     expect(harness.broadcastSend).not.toHaveBeenCalledWith(
       'maker:computer:permission-guide-status-changed',
       expect.objectContaining({
@@ -1043,51 +777,15 @@ describe('Electron Computer Use permission guide window', () => {
     guide.closeComputerPermissionGuideWindow();
     await guide.showComputerPermissionGuideWindow(null, harness.computerStatus());
     await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalledOnce();
+      expect(harness.windows).toHaveLength(4);
     });
 
     oldStatus.resolve(harness.computerStatus());
     await oldShow;
     await Promise.resolve();
 
-    expect(harness.nativeShow).toHaveBeenCalledOnce();
-    expect(harness.nativeHostState.allOptions).toHaveLength(1);
-  });
-
-  it('ignores callbacks from a native host owned by a closed lifecycle', async () => {
-    const guide = await import('../window');
-    await guide.showComputerPermissionGuideWindow(null, harness.computerStatus());
-    await vi.waitFor(() => {
-      expect(harness.nativeHostState.allOptions).toHaveLength(1);
-    });
-    const staleOptions = harness.nativeHostState.allOptions[0];
-
-    guide.closeComputerPermissionGuideWindow();
-    await guide.showComputerPermissionGuideWindow(null, harness.computerStatus());
-    await vi.waitFor(() => {
-      expect(harness.nativeHostState.allOptions).toHaveLength(2);
-    });
-    const reopenedBackdrop = harness.windows[2];
-    const reopenedGuide = harness.windows[3];
-    harness.nativeDismiss.mockClear();
-    harness.nativeUpdate.mockClear();
-    harness.cancelComputerDriverPermissionGrant.mockClear();
-    harness.closeComputerUseSwitchLocator.mockClear();
-
-    staleOptions.onDragBegan?.('accessibility');
-    staleOptions.onDragEnded?.('accessibility', 1);
-    staleOptions.onAttached?.();
-    staleOptions.onCompleted?.();
-    staleOptions.onCloseRequested?.();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(harness.nativeUpdate).not.toHaveBeenCalled();
-    expect(harness.nativeDismiss).not.toHaveBeenCalled();
-    expect(harness.cancelComputerDriverPermissionGrant).not.toHaveBeenCalled();
-    expect(harness.closeComputerUseSwitchLocator).not.toHaveBeenCalled();
-    expect(reopenedBackdrop.close).not.toHaveBeenCalled();
-    expect(reopenedGuide.close).not.toHaveBeenCalled();
+    // The stale lifecycle must not create a third pair of windows.
+    expect(harness.windows).toHaveLength(4);
   });
 
   it('ignores a delayed closed event from the previous Electron lifecycle', async () => {
@@ -1119,156 +817,28 @@ describe('Electron Computer Use permission guide window', () => {
     expect(harness.locateComputerUseSwitchTarget).not.toHaveBeenCalled();
   });
 
-  it('applies an active re-show status before starting an observer during native startup', async () => {
-    writeDragState({ accessibility: true, screenRecording: false });
-    const nativeStarted = createDeferred<boolean>();
-    harness.nativeShow.mockReturnValueOnce(nativeStarted.promise);
+  it('does not start the switch observer before a confirmed drag', async () => {
+    vi.useFakeTimers();
     const guide = await import('../window');
     await guide.showComputerPermissionGuideWindow(null, harness.computerStatus());
 
+    // 第一个缺失权限还没有确认拖拽时,observer 即使跑满轮次也不该去定位开关。
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(harness.locateComputerUseSwitchTarget).not.toHaveBeenCalled();
+
+    // 二次 show 走 active-guide 分支,同样不得绕过拖拽门提前定位。
     await guide.showComputerPermissionGuideWindow(
       null,
       harness.computerStatus({ accessibility: 'granted' }),
     );
-    await Promise.resolve();
-
     expect(harness.locateComputerUseSwitchTarget).not.toHaveBeenCalled();
   });
 
-  it('updates the active native guide with a newer same-lifecycle re-show status', async () => {
-    harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
-    const deferredPreflight = createDeferred<{ status: 'unavailable' }>();
-    harness.locateComputerUseSwitchTarget.mockReturnValueOnce(deferredPreflight.promise);
-    const guide = await import('../window');
-    await guide.showComputerPermissionGuideWindow(
-      null,
-      harness.computerStatus(),
-    );
-    finishTestDrag(guide);
-    await vi.waitFor(() => {
-      expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledOnce();
-    });
-
-    const showB = guide.showComputerPermissionGuideWindow(
-      null,
-      harness.computerStatus({ accessibility: 'granted' }),
-    );
-    deferredPreflight.resolve({ status: 'unavailable' });
-    await showB;
-
-    await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        accessibilityGranted: true,
-        screenRecordingGranted: false,
-      }));
-    });
-  });
-
-  it('keeps an older observer bound to its status snapshot when an active guide is re-shown', async () => {
-    const nativeStarted = createDeferred<boolean>();
-    const olderLocation = createDeferred<{ status: 'not-found' }>();
-    harness.nativeShow.mockReturnValueOnce(nativeStarted.promise);
-    harness.locateComputerUseSwitchTarget.mockImplementationOnce(() => olderLocation.promise);
-    const guide = await import('../window');
-    const accessibilityStatus = harness.computerStatus();
-    await guide.showComputerPermissionGuideWindow(null, accessibilityStatus);
-    harness.nativeHostState.options?.onDragEnded?.('accessibility', 1);
-    harness.nativeHostState.options?.onDragEnded?.('screenRecording', 1);
-    await vi.waitFor(() => {
-      expect(guide.readPermissionDragState()).toEqual({
-        accessibility: true,
-        screenRecording: true,
-      });
-    });
-
-    harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
-    nativeStarted.resolve(true);
-    await vi.waitFor(() => {
-      expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledOnce();
-    });
-
-    const screenRecordingStatus = harness.computerStatus({ accessibility: 'granted' });
-    const reshow = guide.showComputerPermissionGuideWindow(null, screenRecordingStatus);
-    olderLocation.resolve({ status: 'not-found' });
-    await reshow;
-
-    expect(harness.nativeUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
-      accessibilityGranted: true,
-      draggedAccessibility: false,
-      draggedScreenRecording: true,
-    }));
-  });
-
-  it('keeps a valid location when a paused refresh has no confirmed drag for the active pane', async () => {
-    const nativeStarted = createDeferred<boolean>();
-    harness.nativeShow.mockReturnValueOnce(nativeStarted.promise);
-    harness.locateComputerUseSwitchTarget.mockResolvedValueOnce({
-      status: 'found',
-      target: {
-        x: 905,
-        y: 446,
-        permission: 'accessibility',
-        enabled: false,
-      },
-    });
-    const guide = await import('../window');
-    const accessibilityMissingStatus = harness.computerStatus();
-
-    await guide.showComputerPermissionGuideWindow(null, accessibilityMissingStatus);
-    finishTestDrag(guide);
-    await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalled();
-    });
-    harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
-    guide.refreshComputerPermissionGuideWindow();
-    await vi.waitFor(() => {
-      expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledOnce();
-    });
-    harness.locateComputerUseSwitchTarget.mockResolvedValueOnce({ status: 'unavailable' });
-    harness.nativeUpdate.mockClear();
-    guide.refreshComputerPermissionGuideWindow();
-    await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        switchTargetX: 905,
-        switchTargetY: 446,
-      }));
-    });
-    guide.refreshComputerPermissionGuideWindow({
-      ...accessibilityMissingStatus,
-      permissionState: {
-        ...accessibilityMissingStatus.permissionState,
-        accessibility: 'granted',
-      },
-    });
-    await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        accessibilityGranted: true,
-      }));
-    });
-    harness.nativeUpdate.mockClear();
-    guide.refreshComputerPermissionGuideWindow();
-
-    await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        draggedScreenRecording: false,
-        switchTargetX: 905,
-        switchTargetY: 446,
-      }));
-    });
-    expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalledTimes(2);
-  });
-
   it('keeps the preflight guide step when a paused status refresh is synthetic', async () => {
-    const nativeStarted = createDeferred<boolean>();
-    harness.nativeShow.mockReturnValueOnce(nativeStarted.promise);
     harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
     const guide = await import('../window');
     const preflightStatus = harness.computerStatus({ accessibility: 'granted' });
-    const show = guide.showComputerPermissionGuideWindow(null, preflightStatus);
-    await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalledOnce();
-    });
-    harness.nativeUpdate.mockClear();
+    await guide.showComputerPermissionGuideWindow(null, preflightStatus);
     harness.broadcastSend.mockClear();
     harness.windows[1].webContents.send.mockClear();
 
@@ -1279,16 +849,11 @@ describe('Electron Computer Use permission guide window', () => {
     guide.refreshComputerPermissionGuideWindow(pausedStatus);
 
     await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        accessibilityGranted: true,
-        screenRecordingGranted: false,
-        draggedScreenRecording: false,
-      }));
+      expect(harness.broadcastSend).toHaveBeenCalledWith(
+        'maker:computer:permission-guide-status-changed',
+        pausedStatus,
+      );
     });
-    expect(harness.broadcastSend).toHaveBeenCalledWith(
-      'maker:computer:permission-guide-status-changed',
-      pausedStatus,
-    );
     expect(harness.windows[1].webContents.send).toHaveBeenCalledWith(
       'maker:computer:permission-guide-status-changed',
       preflightStatus,
@@ -1297,16 +862,13 @@ describe('Electron Computer Use permission guide window', () => {
       harness.windows[1].webContents as unknown as WebContents,
     )).toBe(preflightStatus);
     expect(harness.locateComputerUseSwitchTarget).not.toHaveBeenCalled();
-
-    nativeStarted.resolve(true);
-    await show;
   });
 
   it('clears a historical drag hint when the live System Settings row is absent', async () => {
     const guide = await import('../window');
     await guide.showComputerPermissionGuideWindow(null);
     await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalled();
+      expect(harness.windows).toHaveLength(2);
     });
 
     harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
@@ -1316,10 +878,11 @@ describe('Electron Computer Use permission guide window', () => {
     await expect(guide.finishComputerPermissionAppDrag(sender, true)).resolves.toBe(false);
 
     await vi.waitFor(() => {
-      expect(harness.nativeUpdate).toHaveBeenCalledWith(expect.objectContaining({
-        accessibilityGranted: false,
-        draggedAccessibility: false,
-      }));
+      expect(harness.locateComputerUseSwitchTarget).toHaveBeenCalled();
+    });
+    expect(guide.readPermissionDragState()).toEqual({
+      accessibility: false,
+      screenRecording: false,
     });
   });
 
@@ -1327,7 +890,7 @@ describe('Electron Computer Use permission guide window', () => {
     const guide = await import('../window');
     await guide.showComputerPermissionGuideWindow(null);
     await vi.waitFor(() => {
-      expect(harness.nativeShow).toHaveBeenCalled();
+      expect(harness.windows).toHaveLength(2);
     });
 
     harness.isComputerDriverPermissionProbePaused.mockReturnValue(true);
@@ -1500,29 +1063,6 @@ describe('Electron Computer Use permission guide window', () => {
 
     finishTestDrag(guide);
 
-    await vi.waitFor(() => {
-      expect(guide.readPermissionDragState().accessibility).toBe(true);
-    });
-  });
-
-  it('writes drag state only after a confirmed native copy drag', async () => {
-    const guide = await import('../window');
-    await guide.showComputerPermissionGuideWindow(null, harness.computerStatus());
-    await vi.waitFor(() => {
-      expect(harness.nativeHostState.options).not.toBeNull();
-    });
-
-    harness.nativeHostState.options?.onDragBegan?.('accessibility');
-    let dragState = guide.readPermissionDragState();
-    expect(dragState.accessibility).toBe(false);
-
-    harness.nativeHostState.options?.onDragEnded?.('accessibility', 0);
-    await Promise.resolve();
-    await Promise.resolve();
-    dragState = guide.readPermissionDragState();
-    expect(dragState.accessibility).toBe(false);
-
-    harness.nativeHostState.options?.onDragEnded?.('accessibility', 1);
     await vi.waitFor(() => {
       expect(guide.readPermissionDragState().accessibility).toBe(true);
     });

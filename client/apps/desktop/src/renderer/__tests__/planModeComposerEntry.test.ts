@@ -43,17 +43,17 @@ import {
   type ComposerPluginSuggestion,
 } from '@/lib/composerSuggestion';
 
-const iosSimulatorPluginSuggestion: ComposerPluginSuggestion = {
+const commandPluginSuggestion: ComposerPluginSuggestion = {
   item: {
     type: 'plugin-command',
-    name: 'iOS Simulator',
-    relPath: 'cindy://host-capability/ios-simulator',
-    pluginId: 'ios-simulator',
+    name: 'XD Feishu',
+    relPath: '$xd-feishu',
+    pluginId: 'xd-feishu',
   },
 };
 
-const disabledIOSSimulatorPluginSuggestion: ComposerPluginSuggestion = {
-  ...iosSimulatorPluginSuggestion,
+const disabledCommandPluginSuggestion: ComposerPluginSuggestion = {
+  ...commandPluginSuggestion,
   disabled: true,
   disabledReason: 'extraDirs.pluginDisabled',
 };
@@ -228,12 +228,12 @@ describe('统一 composer 建议入口', () => {
     expect(onRemove).toHaveBeenCalledWith('/repo-shared');
   });
 
-  it('Host capability 插件由统一建议面板交给 composer 处理，不伪造 command', () => {
+  it('插件命令由统一建议面板交给 composer 处理', () => {
     const entries = buildComposerSuggestionEntries({
       query: '',
       actions: [],
       resources: [],
-      plugins: [iosSimulatorPluginSuggestion],
+      plugins: [commandPluginSuggestion],
     });
     const onSelect = vi.fn();
     render(
@@ -250,12 +250,12 @@ describe('统一 composer 建议入口', () => {
       }),
     );
 
-    const pluginRow = screen.getByRole('button', { name: 'iOS Simulator' });
+    const pluginRow = screen.getByRole('button', { name: 'XD Feishu' });
     expect((pluginRow as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(pluginRow);
     expect(onSelect).toHaveBeenCalledWith({
       kind: 'resource',
-      item: iosSimulatorPluginSuggestion.item,
+      item: commandPluginSuggestion.item,
     });
   });
 
@@ -264,7 +264,7 @@ describe('统一 composer 建议入口', () => {
       query: '',
       actions: [],
       resources: [],
-      plugins: [disabledIOSSimulatorPluginSuggestion],
+      plugins: [disabledCommandPluginSuggestion],
     });
     const { rerender } = render(
       createElement(AtMentionPanel, {

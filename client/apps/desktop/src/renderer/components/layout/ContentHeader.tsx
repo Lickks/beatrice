@@ -25,7 +25,6 @@
 import type { ReactNode } from 'react';
 
 import { useFeatureContentHeader } from '@/features/feature-context';
-import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { cn } from '@/lib/utils';
 import { CHROME_ACTIONS_GEOMETRY } from './chromeActionsGeometry';
 
@@ -54,7 +53,7 @@ export function useContentHeaderHidden(args: {
   sidebarVisible: boolean;
   rightSidebarAvailable: boolean;
 }): boolean {
-  const { isMac } = useMacFullscreen();
+  const isMac = window.electronAPI?.platform === 'darwin';
   const headerContent = useFeatureContentHeader();
   return isMac && args.sidebarVisible && headerContent == null && !args.rightSidebarAvailable;
 }
@@ -82,18 +81,18 @@ export function ContentHeader({
   rightSidebarAvailable,
   hidden,
 }: ContentHeaderProps) {
-  const { isMac, isFullscreen } = useMacFullscreen();
+  const isMac = window.electronAPI?.platform === 'darwin';
   const headerContent = useFeatureContentHeader();
 
   // Sidebar 不可见时红绿灯落在 header 上方 → 非全屏让位。78px = 70px 红绿灯
   // 占位 + 8px 呼吸间隙（与原 TitleBar 的 pl-[70px] + px-2 等效）。
-  const needsTrafficLightInset = isMac && !isFullscreen && !sidebarVisible;
+  const needsTrafficLightInset = isMac && !sidebarVisible;
   // rail 态时，Sidebar 仍占 78px；mac 非全屏的 ChromeActions 却紧贴其右缘
   // (x=78)。Sidebar 顶栏里的 no-drag 洞会被自身 overflow-hidden 裁掉，必须在
   // main 的 drag header 左缘再挖一个洞，否则点击浮动的收放/菜单按钮会被 Electron
   // 当成窗口拖拽吞掉。完全收起态 main 从 x=0 开始，既有 spacer 已覆盖该位置；
   // 全屏态按钮回到 rail 内，也由 Sidebar 的既有洞覆盖。
-  const needsRailChromeActionsHitHole = isMac && !isFullscreen && isSidebarRail;
+  const needsRailChromeActionsHitHole = isMac && isSidebarRail;
 
   // 设置页：Sidebar 隐藏且无折叠按钮占位 → header 退化为"隐形 chrome"
   // （仅拖拽区 + Windows 窗口控制），不画下边框。

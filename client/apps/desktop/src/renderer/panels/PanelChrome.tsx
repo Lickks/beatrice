@@ -3,7 +3,6 @@ import { Maximize2, Minimize2, Minus, PictureInPicture2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next';
 
 import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
-import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 
 import { usePanelMaximize } from '../layout/panelMaximize';
 
@@ -64,11 +63,9 @@ export function PanelChrome({
   const isMaximized = showMaximize && maximize.maximizedKind === panelKind;
   // ChromeActions 按钮簇的窗口坐标(与 ChromeActions.tsx 的 x 同式):
   // 面板顶带的 no-drag 洞必须钉在这里,见下方洞元素注释。
-  const { isMac, isFullscreen } = useMacFullscreen();
+  const isMac = window.electronAPI?.platform === 'darwin';
   const chromeClusterX =
-    isMac && !isFullscreen
-      ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft
-      : CHROME_ACTIONS_GEOMETRY.defaultLeft;
+    isMac ? CHROME_ACTIONS_GEOMETRY.macTrafficLightLeft : CHROME_ACTIONS_GEOMETRY.defaultLeft;
   return (
     <>
       {/* 窗口 chrome 让位带(§6 规则 3:顶部 46px 是系统领地,任何面板不得占用)。

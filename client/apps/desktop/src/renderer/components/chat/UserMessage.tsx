@@ -106,7 +106,6 @@ import { getStickySessionDeviceId } from '@/features/device-link/stickySessionOr
 import { insertSessionLinkIntoComposer } from '@/lib/composerActionsBus';
 import { MENTION_TOKEN_SPLIT, parseMentionToken } from '@/lib/mentionRefFormat';
 import { parseGhostCommandWord, splitGhostDirective } from '@/beatrice-brain/ghostCommand';
-import { splitHostCapabilityDirective } from '@/beatrice-brain/hostCapabilityInvocation';
 import {
   GhostFulfillmentContext,
   GhostSummonCard,
@@ -1043,9 +1042,7 @@ export function UserMessage({
   // 剥离后的正文——这些路径重发都走发送期再展开,带着旧指令会叠加双份。
   // orca / hook 消息不经意识展开,跳过解析。
   const ghostSplit =
-    orcaCommunication || hookSource
-      ? null
-      : (splitGhostDirective(displayContent) ?? splitHostCapabilityDirective(displayContent));
+    orcaCommunication || hookSource ? null : splitGhostDirective(displayContent);
   const ghostDirective = ghostSplit?.directive ?? null;
   const ghostBody = ghostSplit?.body ?? displayContent;
   // quotesEncoded 消息按正文顺序解析全部引用块,支持引用与回复交错。
