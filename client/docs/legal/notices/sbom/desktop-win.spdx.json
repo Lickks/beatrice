@@ -5,7 +5,7 @@
   "name": "cindy-desktop-win",
   "documentNamespace": "https://cindy.app/spdx/desktop-win/98b045873b9feb45ad465da01c97f2fe94eb38038871fe2cdf345c90f5e9791c",
   "creationInfo": {
-    "created": "2026-09-18T06:26:00Z",
+    "created": "2026-09-18T14:05:56Z",
     "creators": [
       "Tool: scripts/generate-third-party-notices.mjs"
     ]
