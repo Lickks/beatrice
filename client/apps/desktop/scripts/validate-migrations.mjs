@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 import { validateMigrationFreeze } from './lib/migration-freeze.mjs';
+import { resolveBunInvocation, usableBunExecPath } from '../../../scripts/shared/bun-invocation.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -187,18 +188,19 @@ info(`step 2/6 ok — _journal.json entries 与 sql 文件、snapshot 全部对�
 // ── 3. drizzle-kit check（schema drift 检查）──────────────────────────────
 
 info(`step 3/6 running — drizzle-kit check ...`);
-// Windows: spawn bun 时必须 shell:true 才能找到 .cmd 外壳（bun.cmd）
-const isWin = process.platform === 'win32';
-const checkResult = spawnSync(
-  isWin ? 'bun.cmd' : 'bun',
-  ['run', 'drizzle-kit', 'check'],
-  {
-    cwd: DESKTOP_ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    encoding: 'utf-8',
-    shell: isWin,
-  },
-);
+// bun 的调用形态走仓库唯一真源：bun 是单一原生可执行文件，Windows 上落成
+// bun.exe 而不是 bun.cmd，写死外壳名会在没装 npm 版 bun 的机器上直接找不到。
+const bunCheck = resolveBunInvocation(['run', 'drizzle-kit', 'check'], {
+  bunExecPath: usableBunExecPath(process.env.npm_execpath, (target) => fs.existsSync(target)),
+});
+const checkResult = spawnSync(bunCheck.command, bunCheck.args, {
+  cwd: DESKTOP_ROOT,
+  stdio: ['ignore', 'pipe', 'pipe'],
+  encoding: 'utf-8',
+  shell: bunCheck.shell,
+  ...(bunCheck.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+  env: { ...process.env, ...(bunCheck.env ?? {}) },
+});
 
 if (checkResult.status !== 0) {
   const stderrOut = (checkResult.stderr || '').toString().trim();
