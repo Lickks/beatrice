@@ -6,7 +6,7 @@
 // scripts/check-dco.mjs，PR 上的权威结论则以 App 的 check 为准。
 //
 // 用法：
-//   pnpm dco:install-hook                      安装 hook（已存在且被改过时会拒绝，见下）
+//   bun run dco:install-hook                   安装 hook（已存在且被改过时会拒绝，见下）
 //   node scripts/install-dco-hook.mjs --check  只报告状态，不写文件
 //   node scripts/install-dco-hook.mjs --force  覆盖一份源自本仓但已被改动的 hook
 //

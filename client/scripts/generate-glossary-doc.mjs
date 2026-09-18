@@ -7,7 +7,7 @@
  * 「改了 JSON 忘了生成文档,大家继续照着过期的 markdown 写文案」。
  *
  * 用法:
- *   node scripts/generate-glossary-doc.mjs          # 生成(root: pnpm i18n:glossary-doc)
+ *   node scripts/generate-glossary-doc.mjs          # 生成(root: bun run i18n:glossary-doc)
  *   node scripts/generate-glossary-doc.mjs --check  # 只校验是否最新,不写盘
  */
 import fs from 'node:fs';
@@ -30,7 +30,7 @@ if (checkOnly) {
   if (normalizeDocEol(existing) !== normalizeDocEol(rendered)) {
     console.error(
       '[generate-glossary-doc] ❌ i18n/GLOSSARY.md 与 i18n/glossary.json 不同步。\n' +
-        '  运行 pnpm i18n:glossary-doc 重新生成。',
+        '  运行 bun run i18n:glossary-doc 重新生成。',
     );
     process.exit(1);
   }

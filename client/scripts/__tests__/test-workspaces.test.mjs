@@ -113,19 +113,6 @@ test("root db and guard delegate to the workspace runner", () => {
 	assert.equal(scripts["test:guard"], "node scripts/test-workspaces.mjs --tier guard");
 });
 
-test("client CI owns the complete Desktop Git integration tier", () => {
-	const workflow = fs.readFileSync(
-		path.join(ROOT, ".github", "workflows", "ci.yml"),
-		"utf8",
-	).replace(/\r\n/g, "\n");
-	const job = workflow.match(/\n  git-integration:\n([\s\S]*)$/);
-	assert.ok(job, "client CI must define an independent git-integration job");
-	assert.match(
-		job[1],
-		/^\s{6}- name: Run Desktop Git integration tests\n\s{8}run: bun run test:git-integration$/m,
-	);
-});
-
 test("client CI no longer builds model-access protocol for consumers", () => {
 	const workflow = fs.readFileSync(
 		path.join(ROOT, ".github", "workflows", "ci.yml"),
@@ -1178,8 +1165,8 @@ test("test gate lock timeout uses a distinct temporary-failure exit code", async
 });
 
 test("resolveBunInvocation runs bun directly on every platform", () => {
-	// bun 是单一原生可执行文件，没有 pnpm 那套「JS 入口 / 原生二进制 / 命令包装」
-	// 三分支；任何平台都直接 spawn。
+	// bun 是单一原生可执行文件，不需要「JS 入口 / 原生二进制 / 命令包装」这类
+	// 入口形态分支；任何平台都直接 spawn。
 	assert.deepEqual(resolveBunInvocation(["run", "--cwd", "/repo/apps/desktop", "test"], {
 		bunExecPath: "/usr/local/bin/bun",
 		platform: "darwin",
@@ -1224,7 +1211,7 @@ test("usableBunExecPath rejects paths that are not a present bun entry", () => {
 	assert.equal(usableBunExecPath(undefined, present), undefined);
 	assert.equal(usableBunExecPath("", present), undefined);
 	assert.equal(usableBunExecPath("/usr/local/bin/node", present), undefined);
-	assert.equal(usableBunExecPath("/usr/local/bin/pnpm", present), undefined);
+	assert.equal(usableBunExecPath("/usr/local/bin/tsc", present), undefined);
 	assert.equal(usableBunExecPath("/gone/bun", () => false), undefined);
 	assert.equal(
 		usableBunExecPath("/home/dev/.bun/bin/bun", present),

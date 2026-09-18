@@ -5,7 +5,7 @@
  * scripts/smoke.mjs) and hits the network.
  *
  * Run:  node --import tsx scripts/browser-capability-benchmark.mjs
- *   (or pnpm benchmark:browser)
+ *   (or bun run benchmark:browser)
  *
  * For each task it compares:
  *   baseline  = a full-page `snapshot` (what blind probing feeds the model)

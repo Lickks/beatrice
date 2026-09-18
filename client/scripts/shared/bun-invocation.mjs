@@ -3,10 +3,9 @@ import path from "node:path";
 /**
  * 解析「该怎么调用 bun」。
  *
- * 相比它替换掉的 pnpm 版本，这里没有入口形态分支：pnpm 有三种发行形态
- * （corepack 的 `pnpm.cjs`、standalone 可执行文件、`@pnpm/<platform>` 包），
- * 交给 node 执行会按 JS 解析 Mach-O／PE 并抛 SyntaxError。bun 是单一原生
- * 可执行文件，直接 spawn 即可。
+ * bun 是单一原生可执行文件，直接 spawn 即可，不需要按包管理器的发行形态分支：
+ * 交给 node 执行二进制会按 JS 解析 Mach-O／PE 并抛 SyntaxError，只有真的
+ * JS 入口才该走 node。
  */
 const WINDOWS_CMD_ARG_ENV_PREFIX = "CINDY_BUN_CMD_ARG_";
 

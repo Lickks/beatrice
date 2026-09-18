@@ -170,11 +170,6 @@
   "owner": "agent-island"
  },
  {
-  "glob": "apps/desktop/native/agent-island/macos-agent-island-helper.swift",
-  "reason": "原生 helper 注释里引用的角色素材固有色 hex(便于与设计素材对照);渲染值本身是 Color(red:green:blue:),不经过 renderer token 体系",
-  "owner": "agent-island"
- },
- {
   "glob": "apps/desktop/src/main/sessionChibiToastHtml.ts",
   "reason": "会话终态角落 Q 版是独立透明 BrowserWindow 的自包含 HTML,拿不到 renderer token;色值与 oauthResultPage 品牌卡同源(深底 #2A2828 / 浅底 #FBFBFB / 标题 #252222)",
   "owner": "session-chibi-toast"

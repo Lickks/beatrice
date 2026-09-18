@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
- * ensure-dev-runtime-assets — make sure the current platform's dev runtime
- * binaries are in place before desktop dev starts. Hybrid sourcing:
+ * ensure-dev-runtime-assets — make sure the dev runtime binaries are in place
+ * before desktop dev starts. Hybrid sourcing:
  *
  *   - Desktop runtime binaries (claude / codex / ripgrep): NOT in git/LFS anymore.
  *     Downloaded on demand from upstream (pinned version in tools/<kind>/latest.json)
  *     via ensure-agent-binaries.mjs into apps/<kind>-bin/<platform>/.
- *   - sqlite-vec native extension: still Git-LFS managed. The repo uses
- *     `lfs.fetchexclude=*` so it can remain a 134-byte LFS pointer after a plain
- *     `git pull`; this guard fetches/checks out only the current platform's file.
+ *   - sqlite-vec native extension: still Git-LFS managed, but the desktop product
+ *     surface is win32-x64 only, so native/sqlite-vec/win32-x64/vec0.dll is the
+ *     only one that ships. The repo uses `lfs.fetchexclude=*` so it can remain a
+ *     134-byte LFS pointer after a plain `git pull`; this guard fetches/checks
+ *     out that file.
  *
  * Without this, Electron fails much later with `spawn ENOEXEC` (missing CLI) or
  * `no such module: vec0` (pointer-only sqlite-vec).
@@ -22,7 +24,6 @@ import {
   currentPlatformKey,
   SUPPORTED_BINARY_KINDS,
 } from './ensure-agent-binaries.mjs';
-import { fixNodePtyExecutables } from './fix-node-pty-perms.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const LFS_POINTER_HEADER = 'version https://git-lfs.github.com/spec/v1';
@@ -37,27 +38,26 @@ const err = (msg) => console.error(`\x1b[31m[ensure-dev-runtime-assets]\x1b[0m $
 // 时会自动准备 Claude Code / Codex / ripgrep。
 const AGENT_KINDS = SUPPORTED_BINARY_KINDS;
 
+// 桌面端只发 win32-x64，随包的 sqlite-vec 扩展也只有这一份。
+const SQLITE_VEC_REL_PATH = path.posix.join(
+  'apps',
+  'desktop',
+  'native',
+  'sqlite-vec',
+  'win32-x64',
+  'vec0.dll',
+);
+
 function platformKey() {
   return `${process.platform}-${process.arch}`;
 }
 
-function sqliteVecName() {
-  if (process.platform === 'win32') return 'vec0.dll';
-  if (process.platform === 'linux') return 'vec0.so';
-  return 'vec0.dylib';
-}
-
 // 仍由 Git LFS 管理、需要校验/拉取的资产（当前只剩 sqlite-vec）
 function requiredLfsAssets() {
-  const platform = platformKey();
-  if (!['darwin', 'win32', 'linux'].includes(process.platform)) {
-    return [];
-  }
-
   return [
     {
       label: 'sqlite-vec native extension',
-      relPath: path.posix.join('apps', 'desktop', 'native', 'sqlite-vec', platform, sqliteVecName()),
+      relPath: SQLITE_VEC_REL_PATH,
     },
   ];
 }
@@ -100,11 +100,7 @@ function run(command, args) {
   return spawnSync(command, args, {
     cwd: ROOT,
     stdio: 'inherit',
-    env: {
-      ...process.env,
-      COREPACK_ENABLE: '0',
-      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
-    },
+    env: process.env,
   });
 }
 
@@ -194,9 +190,6 @@ function ensureLfsAssets() {
 async function main() {
   await ensureAgentBinaries();
   ensureLfsAssets();
-  // node-pty 的 spawn-helper 可执行位可能被包管理器 install 剥掉（终端面板会因此报
-  // posix_spawnp failed）。best-effort 补回，never throw，不阻断 dev 启动。
-  fixNodePtyExecutables({ quiet: true });
   log(`当前平台 ${platformKey()} 的 Dev 运行资产正常。`);
 }
 

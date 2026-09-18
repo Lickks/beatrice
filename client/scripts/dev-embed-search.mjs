@@ -16,7 +16,7 @@
  *     的 LRU 缓存 — CLI 调用频率低, 每次 query 都打一次 fresh API 是 ok 的)
  *   - 数据库: <userData>/cindy-<userId>.db (与 desktop dev 同一份文件; WAL 模式
  *     下并发读取安全, 不影响 desktop 实时写入)
- *   - vec extension: apps/desktop/native/sqlite-vec/<platform-arch>/vec0.<dylib|dll>
+ *   - vec extension: apps/desktop/native/sqlite-vec/win32-x64/vec0.dll
  *
  * 环境变量:
  *   ANTHROPIC_API_KEY  必填; 与 desktop 使用的同一个 LiteLLM bearer token
@@ -182,18 +182,20 @@ function resolveDbPath(args) {
 // ── sqlite-vec extension 路径 ────────────────────────────────────────────────
 
 function resolveVec0Path() {
-  const platDir = `${process.platform}-${process.arch}`;
-  const file =
-    process.platform === 'win32'
-      ? 'vec0.dll'
-      : process.platform === 'linux'
-        ? 'vec0.so'
-        : 'vec0.dylib';
-  const p = path.join(REPO_ROOT, 'apps', 'desktop', 'native', 'sqlite-vec', platDir, file);
+  // 桌面端只发 win32-x64,随包的 sqlite-vec 扩展也只有这一份。
+  const p = path.join(
+    REPO_ROOT,
+    'apps',
+    'desktop',
+    'native',
+    'sqlite-vec',
+    'win32-x64',
+    'vec0.dll',
+  );
   if (!fs.existsSync(p)) {
     fail(
-      `sqlite-vec extension not found at: ${p}\n` +
-        `当前平台 ${platDir} 可能未提供 vec0 二进制, 或需要重新 git lfs pull。`,
+      `sqlite-vec extension not found at: ${p}\n`
+        + '需要重新 git lfs pull。',
     );
   }
   return p;

@@ -2,10 +2,10 @@
 
 import { execFileSync } from 'node:child_process';
 
-const HELP = `pnpm repo:worktrees — 只读巡检本仓库全部 git worktree,按风险分类输出报告。
+const HELP = `bun run repo:worktrees — 只读巡检本仓库全部 git worktree,按风险分类输出报告。
 
 用法:
-  pnpm repo:worktrees [--json] [--base <ref>]
+  bun run repo:worktrees [--json] [--base <ref>]
 
 参数:
   --json         输出结构化 JSON(供 agent / 脚本消费)
@@ -225,7 +225,7 @@ const asJson = process.argv.includes('--json');
 // 覆盖两种常见情形:--base 漏传值(undefined / 吞掉下一个 flag)、基线 ref 本地
 // 不存在(origin/main 未 fetch / 拼错)。
 if (!base || base.startsWith('-')) {
-  console.error('error: --base 缺少值(用法: pnpm repo:worktrees --base <ref>)');
+  console.error('error: --base 缺少值(用法: bun run repo:worktrees --base <ref>)');
   process.exit(1);
 }
 if (!commandOk('git', ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], { cwd: root })) {

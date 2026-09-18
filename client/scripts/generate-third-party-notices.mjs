@@ -2,19 +2,19 @@
 /**
  * generate-third-party-notices.mjs
  *
- * 生成全工程及桌面端分发产物的第三方开源声明文件 THIRD-PARTY-NOTICES.txt。
+ * 生成全工程及 Windows x64 桌面分发产物的第三方开源声明文件 THIRD-PARTY-NOTICES.txt。
  *
  * 范围:根目录及所有 workspace 包的生产依赖闭包(dependencies +
- * optionalDependencies,递归;workspace 内部包只穿透不收录),外加产品分发的
- * 非 npm 资产(安装包内的 ripgrep / Electron，以及运行时下载的 Codex CLI，另含
- * Android Platform-Tools / vendored 代码)的手工条目。
+ * optionalDependencies,递归;workspace 内部包只穿透不收录),外加 Windows 分发
+ * 的非 npm 资产(安装包内的 ripgrep / Electron，以及运行时下载的 Codex CLI，
+ * 另含 vendored 代码)的手工条目。
  *
  * 输出(均应提交进仓库,但依赖范围不同):
- *   - <repo>/docs/legal/notices/ (全工程、各分发产物及 SBOM)
+ *   - <repo>/docs/legal/notices/ (全工程、desktop-win 产物及 SBOM)
  *   - <repo>/apps/desktop/resources/THIRD-PARTY-NOTICES.txt
  *     (仅桌面端生产依赖,随 forge extraResource 打进安装包)
  *
- * 用法:node scripts/generate-third-party-notices.mjs
+ * 用法:bun run licenses:generate
  * (依赖必须已 bun install;脚本纯离线,只读 node_modules。)
  */
 
@@ -24,6 +24,8 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import parseSpdxExpression from "spdx-expression-parse";
+
+import { WINDOWS_INSTALL_TARGET } from "./shared/windows-install-target.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -64,6 +66,14 @@ const PACKAGE_POLICIES = {
   jszip: { license: "MIT" },
   "node-forge": { license: "BSD-3-Clause" },
   "pause-stream": { license: "MIT" },
+  // substack 的这三个老包都漏带 SPDX 字段:buffers 的 package.json 完全没有
+  // license 键,chainsaw / traverse 声明的是 "MIT/X11" —— X11 是 MIT 的历史
+  // 别名,不是合法 SPDX id。traverse 的 LICENSE 正文就是标准 MIT 全文,三个包
+  // 同作者同年代同许可,按 MIT 固定声明。它们经 exceljs → unzipper → binary 进
+  // 生产闭包。
+  buffers: { license: "MIT", url: "https://github.com/substack/node-buffers" },
+  chainsaw: { license: "MIT", url: "https://github.com/substack/node-chainsaw" },
+  traverse: { license: "MIT", url: "https://github.com/substack/node-traverse" },
   "@anthropic-ai/claude-agent-sdk": {
     category: "proprietary",
     license: "LicenseRef-Anthropic-Commercial-Terms",
@@ -116,8 +126,8 @@ function readJson(p) {
 /**
  * 建立仓库内 package name -> 源码目录映射。
  *
- * pnpm 在部分平台会把 file: 包复制到 node_modules 而非创建指向源码的 symlink,
- * 因此不能只靠真实路径是否位于 node_modules 来判断它是不是内部包。
+ * bun 的 hoisted 布局在 Windows/NTFS 上不保证把 workspace 包链成指向源码的
+ * symlink，因此不能只靠真实路径是否位于 node_modules 来判断它是不是内部包。
  */
 function discoverProjectPackageDirs() {
   const result = new Map();
@@ -247,13 +257,7 @@ function matchesPackageConstraint(values, actual) {
 function matchesTarget(pkgJson, target) {
   return (
     matchesPackageConstraint(pkgJson.os, target.os) &&
-    matchesPackageConstraint(pkgJson.cpu, target.cpu) &&
-    // libc 只对 linux 有意义，非 linux 目标可以省略这一轴（desktop-win / desktop-macos
-    // target 就没带），省略时由 matchesPackageConstraint() 按「未声明约束一律
-    // 放行」处理；SUPPORTED_TARGETS 叉乘出来的 target 则各轴齐全，os 不是 linux 时也带
-    // libc，那种情况下这一轴只会挡掉声明了 libc 约束的包，而声明该约束的包都把 os 限定
-    // 在 linux，早已被上面的 os 轴挡掉。
-    matchesPackageConstraint(pkgJson.libc, target.libc)
+    matchesPackageConstraint(pkgJson.cpu, target.cpu)
   );
 }
 
@@ -266,12 +270,7 @@ function matchesTarget(pkgJson, target) {
  * 行为的路径。
  */
 function collectClosure(entryDirs, target) {
-  // 只有 linux 分 glibc / musl，所以 libc 只在 linux 目标上必填：缺了它
-  // matchesPackageConstraint() 会因为「未声明约束一律放行」把 glibc 与 musl 变体同时收进
-  // 闭包，产物重新随本机装了哪个变体漂移——正是本函数要挡掉的那种机器相关行为。
-  const requiredAxes =
-    target?.os === "linux" ? ["os", "cpu", "libc"] : ["os", "cpu"];
-  for (const axis of requiredAxes) {
+  for (const axis of ["os", "cpu"]) {
     if (typeof target?.[axis] !== "string" || target[axis].length === 0) {
       throw new Error(
         `collectClosure() requires an explicit target.${axis}: license notices would otherwise depend on the generating machine`,
@@ -413,45 +412,15 @@ function mergeClosures(...closures) {
 }
 
 /**
- * 由 scripts/shared/supported-architectures.mjs 的矩阵叉乘出的目标平台集合。
+ * 在仓库安装目标（win32-x64，单一来源见 scripts/shared/windows-install-target.mjs）
+ * 上收集闭包。
  *
- * 覆盖「本仓声明支持的全部架构」而非单一发行产物的闭包必须逐个 target 收集再合并：
- * collectClosure() 判断一个平台可选依赖是否存在只看 `node_modules` 里有没有对应目录，
- * 而实际装出来的集合可能超出矩阵的声明（例如 libc 只声明 glibc 时仍装进 musl 变体），
- * 产物内容就会随生成机器漂移。这里不假设包管理器只安装声明过的架构。
+ * collectClosure() 判断一个平台可选依赖是否存在，只看 `node_modules` 里有没有对应
+ * 目录，所以 target 必须显式给出：缺了它，产物内容就取决于生成机器上恰好装了哪些
+ * 架构。客户端只发 win32-x64，install 也只装这一组，声明的覆盖面即此。
  */
-function readSupportedTargets() {
-  const declared = SUPPORTED_ARCHITECTURES;
-  for (const axis of ["os", "cpu", "libc"]) {
-    const values = declared?.[axis];
-    if (!Array.isArray(values) || values.length === 0) {
-      throw new Error(
-        `SUPPORTED_ARCHITECTURES.${axis} must list explicit values in scripts/shared/supported-architectures.mjs`,
-      );
-    }
-    // 不允许 "current" 之类的相对值：那会把机器差异重新带回产物。
-    if (values.includes("current")) {
-      throw new Error(
-        `SUPPORTED_ARCHITECTURES.${axis} must not use "current": license notices would depend on the generating machine`,
-      );
-    }
-  }
-  const targets = [];
-  for (const os of declared.os) {
-    for (const cpu of declared.cpu) {
-      for (const libc of declared.libc) targets.push({ os, cpu, libc });
-    }
-  }
-  return targets;
-}
-
-const SUPPORTED_TARGETS = readSupportedTargets();
-
-/** 在全部支持架构上收集闭包并合并，结果与生成机器的安装集合无关。 */
-function collectClosureForSupportedTargets(entryDirs) {
-  return mergeClosures(
-    ...SUPPORTED_TARGETS.map((target) => collectClosure(entryDirs, target)),
-  );
+function collectInstallTargetClosure(entryDirs) {
+  return collectClosure(entryDirs, WINDOWS_INSTALL_TARGET);
 }
 
 function cargoExecutable() {
@@ -560,24 +529,6 @@ function readToolVersion(tool) {
   }
 }
 
-function readAndroidPlatformToolsVersion() {
-  try {
-    const properties = fs.readFileSync(
-      path.join(
-        REPO_ROOT,
-        "apps",
-        "android-platform-tools-bin",
-        "win32-x64",
-        "source.properties",
-      ),
-      "utf8",
-    );
-    return /^Pkg\.Revision=(.+)$/m.exec(properties)?.[1]?.trim() || "bundled";
-  } catch {
-    return "bundled";
-  }
-}
-
 function bundledComponent(component) {
   return { ecosystem: "bundled", ...component };
 }
@@ -613,14 +564,13 @@ function readBundledLicense(relativePath) {
 }
 
 /**
- * 桌面三平台共有的非 npm 分发组件声明（含安装包内资产与运行时受管下载资产）。
+ * Windows x64 桌面分发的非 npm 组件声明（含安装包内资产与运行时受管下载资产）。
  *
- * @param sharpPackageNames sharp 预编译包名,可传单个或数组。该包的 README 与
- *   versions.json 是 per-arch 的(见下方 sharp 段),所以一个平台声明覆盖多个架构时
- *   应把每个架构的包都传进来。desktop-linux 已按此传 x64 + arm64;desktop-macos
- *   的 productName 同样是 x64/arm64 但目前只传 arm64,属既存缺口,记在 issue #452。
+ * @param sharpPackageName 安装目标对应的 sharp 预编译包名。该包的 README 与
+ *   versions.json 是 per-arch 的(见下方 sharp 段)，所以必须用安装目标的那一个包，
+ *   不能拿别的架构顶上。
  */
-function buildDesktopCommonEntries(apacheText, sharpPackageNames) {
+function buildDesktopCommonEntries(apacheText, sharpPackageName) {
   const entries = [];
 
   // ripgrep — 随包分发的搜索二进制
@@ -722,7 +672,7 @@ function buildDesktopCommonEntries(apacheText, sharpPackageNames) {
     /* vendored 目录被移除时自动跳过 */
   }
 
-  // sqlite-vec — 四个平台均以原生动态库随桌面安装包分发。
+  // sqlite-vec — 以原生动态库随 Windows 桌面安装包分发。
   entries.push(
     bundledComponent({
       name: "sqlite-vec (bundled native extension)",
@@ -739,33 +689,30 @@ function buildDesktopCommonEntries(apacheText, sharpPackageNames) {
   );
 
   // sharp 预编译包内含多种第三方动态库;保留包自带清单和精确版本表。
-  // 逐架构出条目:README 与 versions.json 都是 per-arch 的,一个平台声明覆盖两个
-  // 架构时只读其中一份,另一个架构的分发物就会带着错误的架构描述发出去
-  // (arm64 用户拿到的声明写着 "Linux (glibc) x64")。
-  for (const sharpPackageName of [sharpPackageNames].flat()) {
-    const sharpDir = resolvePkgDir(sharpPackageName, DESKTOP_DIR);
-    if (!sharpDir)
-      throw new Error(
-        `sharp platform package is not installed: ${sharpPackageName}`,
-      );
-    const sharpJson = readJson(path.join(sharpDir, "package.json"));
-    const versions = readJson(path.join(sharpDir, "versions.json"));
-    const licensingReadme = normalizeNoticeText(
-      fs.readFileSync(path.join(sharpDir, "README.md"), "utf8"),
+  // README 与 versions.json 都是 per-arch 的,必须读安装目标那一个包,否则声明里
+  // 会写着别的架构的描述。
+  const sharpDir = resolvePkgDir(sharpPackageName, DESKTOP_DIR);
+  if (!sharpDir)
+    throw new Error(
+      `sharp platform package is not installed: ${sharpPackageName}`,
     );
-    entries.push(
-      bundledComponent({
-        name: `${sharpPackageName} embedded native libraries`,
-        version: sharpJson.version,
-        license: "LicenseRef-Sharp-Third-Party-Licenses",
-        url: `https://github.com/lovell/sharp-libvips/tree/v${sharpPackageName.includes("libvips") ? sharpJson.version : "1.2.4"}`,
-        licenseText:
-          `${licensingReadme}\n\nExact bundled library versions:\n${JSON.stringify(versions, null, 2)}\n\n` +
-          "Corresponding build recipes and pinned upstream source locations are available at the exact sharp-libvips tag above. " +
-          `The bundled libvips version is ${versions.vips}.`,
-      }),
-    );
-  }
+  const sharpJson = readJson(path.join(sharpDir, "package.json"));
+  const sharpVersions = readJson(path.join(sharpDir, "versions.json"));
+  const sharpLicensingReadme = normalizeNoticeText(
+    fs.readFileSync(path.join(sharpDir, "README.md"), "utf8"),
+  );
+  entries.push(
+    bundledComponent({
+      name: `${sharpPackageName} embedded native libraries`,
+      version: sharpJson.version,
+      license: "LicenseRef-Sharp-Third-Party-Licenses",
+      url: `https://github.com/lovell/sharp-libvips/tree/v${sharpPackageName.includes("libvips") ? sharpJson.version : "1.2.4"}`,
+      licenseText:
+        `${sharpLicensingReadme}\n\nExact bundled library versions:\n${JSON.stringify(sharpVersions, null, 2)}\n\n` +
+        "Corresponding build recipes and pinned upstream source locations are available at the exact sharp-libvips tag above. " +
+        `The bundled libvips version is ${sharpVersions.vips}.`,
+    }),
+  );
 
   // SQLite — better-sqlite3 静态编译进 native addon
   entries.push(
@@ -812,34 +759,6 @@ function buildDesktopCommonEntries(apacheText, sharpPackageNames) {
   entries.push(...buildProviderBrandingEntries());
 
   return entries;
-}
-
-function buildMacEntries() {
-  return [
-    // agent-island Swift helper 中的 NotchShape 轮廓与 SpriteMascotConfig 皮肤
-    // 参数改编自 Code Island(见 macos-agent-island-helper.swift 内注释)。
-    bundledComponent({
-      name: "Code Island NotchPanelShape & mascot parameters (adapted)",
-      version: "adapted",
-      license: "MIT",
-      url: "https://github.com/wxtsky/CodeIsland",
-      licenseText: MIT_TEXT("MIT License\n\nCopyright (c) 2026 wxtsky"),
-    }),
-  ];
-}
-
-function buildWindowsEntries() {
-  return [
-    bundledComponent({
-      name: "Android SDK Platform-Tools (bundled binaries)",
-      version: readAndroidPlatformToolsVersion(),
-      license: "LicenseRef-Android-Platform-Tools-Notice",
-      url: "https://developer.android.com/tools/releases/platform-tools",
-      licenseText: readBundledLicense(
-        "apps/android-platform-tools-bin/win32-x64/NOTICE.txt",
-      ),
-    }),
-  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -1094,8 +1013,8 @@ function buildSpdxDocument(artifact, components) {
   });
   // licenseId -> (componentKey -> licenseText)。必须按组件分别留存,不能先到先得:
   // SPDX 的 hasExtractedLicensingInfos 对一个 licenseId 只存一份 extractedText,
-  // 而同一个 LicenseRef 会被多个组件共用(desktop-linux 的 x64/arm64 两份 libvips
-  // 预编译包就是如此)。只留其中一份,另一个组件就会引用到不属于它的说明和版本表。
+  // 而同一个 LicenseRef 会被多个组件共用。只留其中一份,另一个组件就会引用到
+  // 不属于它的说明和版本表。
   const licenseRefs = new Map();
   for (const component of sorted) {
     for (const match of component.license.matchAll(
@@ -1131,8 +1050,8 @@ function buildSpdxDocument(artifact, components) {
           hasExtractedLicensingInfos: [...licenseRefs].map(
             ([licenseId, textsByComponent]) => ({
               licenseId,
-              // 独占该 licenseId 的组件保持原样输出(不给 win/macos 等单组件产物
-              // 引入无谓的格式变化);多组件共用时按组件加标题分段,让每个 package
+              // 独占该 licenseId 的组件保持原样输出(不给单组件产物引入无谓的
+              // 格式变化);多组件共用时按组件加标题分段,让每个 package
               // 条目都能在文本里找到属于自己的那段。
               extractedText:
                 textsByComponent.size === 1
@@ -1202,10 +1121,7 @@ function assertTrackedBinariesRegistered() {
   ]);
   // cindy-updater.exe 不在列:它已不入仓(Windows 打包时现场 cargo build 生成,
   // 见 .gitignore)。若有人绕过 ignore 把它提交回来,这里会主动拦下要求登记。
-  const registeredPrefixes = [
-    "apps/android-platform-tools-bin/",
-    "apps/desktop/native/sqlite-vec/",
-  ];
+  const registeredPrefixes = ["apps/desktop/native/sqlite-vec/"];
   const files = execFileSync("git", ["ls-files", "-z"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
@@ -1236,24 +1152,11 @@ if (!fs.existsSync(path.join(path.dirname(CARGO_MANIFEST), "Cargo.lock"))) {
   );
 }
 
-const projectNpm = collectClosureForSupportedTargets([
+const projectNpm = collectInstallTargetClosure([
   REPO_ROOT,
   ...discoverWorkspaceDirs(),
 ]);
-// 桌面三份产物的 target 是各自的实际发行矩阵（如 Windows 只发 x64），刻意不等于
-// SUPPORTED_TARGETS——后者是仓库声明支持的全部架构，用于覆盖面更宽的聚合声明。
-const desktopWinNpm = collectClosure([DESKTOP_DIR], {
-  os: "win32",
-  cpu: "x64",
-});
-const desktopMacNpm = mergeClosures(
-  collectClosure([DESKTOP_DIR], { os: "darwin", cpu: "x64" }),
-  collectClosure([DESKTOP_DIR], { os: "darwin", cpu: "arm64" }),
-);
-const desktopLinuxNpm = mergeClosures(
-  collectClosure([DESKTOP_DIR], { os: "linux", cpu: "x64", libc: "glibc" }),
-  collectClosure([DESKTOP_DIR], { os: "linux", cpu: "arm64", libc: "glibc" }),
-);
+const desktopNpm = collectClosure([DESKTOP_DIR], WINDOWS_INSTALL_TARGET);
 const cargoClosure = collectCargoClosure();
 
 const apacheText =
@@ -1264,63 +1167,19 @@ const apacheText =
   )?.licenseText ||
   "Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0";
 
-const artifactDefinitions = {
-  "desktop-win": {
-    closure: mergeClosures(desktopWinNpm, cargoClosure),
-    manual: [
-      ...buildDesktopCommonEntries(apacheText, "@img/sharp-win32-x64"),
-      ...buildWindowsEntries(),
-    ],
-    productName: "Cindy desktop application — Windows x64",
-    description: ["Windows x64 桌面安装包的第三方开源组件声明。"],
-    notes: [
-      "包含 Rust/Tauri updater 运行时 crate 闭包和随包 Android Platform-Tools。",
-    ],
-  },
-  "desktop-macos": {
-    closure: desktopMacNpm,
-    manual: [
-      ...buildDesktopCommonEntries(apacheText, [
-        "@img/sharp-libvips-darwin-x64",
-        "@img/sharp-libvips-darwin-arm64",
-      ]),
-      ...buildMacEntries(),
-    ],
-    productName: "Cindy desktop application — macOS x64/arm64",
-    description: [
-      "macOS Intel 与 Apple Silicon 桌面安装包的第三方开源组件声明。",
-    ],
-    notes: [
-      "合并 x64 与 arm64 原生可选包;不包含运行时按需下载的 Android Platform-Tools。",
-    ],
-  },
-  "desktop-linux": {
-    closure: desktopLinuxNpm,
-    manual: buildDesktopCommonEntries(apacheText, [
-      "@img/sharp-libvips-linux-x64",
-      "@img/sharp-libvips-linux-arm64",
-    ]),
-    productName: "Cindy desktop application — Linux x64/arm64 glibc",
-    description: ["Linux x64 与 arm64 glibc 桌面安装包的第三方开源组件声明。"],
-    notes: [
-      "合并 x64 与 arm64 原生可选包;不包含运行时按需下载的 Android Platform-Tools。",
-    ],
-  },
-};
-
-for (const [name, artifact] of Object.entries(artifactDefinitions)) {
-  auditArtifact(name, artifact.closure, artifact.manual);
-}
-
-const projectClosure = mergeClosures(
-  projectNpm,
-  cargoClosure,
-  ...Object.values(artifactDefinitions).map((artifact) => artifact.closure),
+const desktopProductName = "Cindy desktop application — Windows x64";
+const desktopDescription = ["Windows x64 桌面安装包的第三方开源组件声明。"];
+const desktopNotes = ["包含 Rust/Tauri updater 运行时 crate 闭包。"];
+const desktopClosure = mergeClosures(desktopNpm, cargoClosure);
+const desktopManual = buildDesktopCommonEntries(
+  apacheText,
+  "@img/sharp-win32-x64",
 );
-const projectManual = mergeComponents(
-  ...Object.values(artifactDefinitions).map((artifact) => artifact.manual),
-);
-auditArtifact("project-aggregate", projectClosure, projectManual);
+
+auditArtifact("desktop-win", desktopClosure, desktopManual);
+
+const projectClosure = mergeClosures(projectNpm, desktopClosure);
+auditArtifact("project-aggregate", projectClosure, desktopManual);
 
 const restrictedManualEntries = [
   {
@@ -1330,95 +1189,66 @@ const restrictedManualEntries = [
     license: "LicenseRef-Anthropic-Commercial-Terms",
     category: "proprietary",
     url: "https://www.anthropic.com/legal/commercial-terms",
-    artifacts: ["desktop-win", "desktop-macos", "desktop-linux"],
   },
 ];
 
-function restrictedForArtifact(name, artifact) {
-  return mergeComponents(
-    artifact.closure.excluded,
-    restrictedManualEntries.filter((component) =>
-      component.artifacts.includes(name),
-    ),
-  );
-}
-
-const restrictedByArtifact = Object.fromEntries(
-  Object.entries(artifactDefinitions).map(([name, artifact]) => [
-    name,
-    restrictedForArtifact(name, artifact),
-  ]),
+const desktopRestricted = mergeComponents(
+  desktopClosure.excluded,
+  restrictedManualEntries,
 );
 const restricted = mergeComponents(
   projectClosure.excluded,
-  ...Object.values(restrictedByArtifact),
+  desktopRestricted,
 );
 
 fs.mkdirSync(SBOM_DIR, { recursive: true });
-const outputs = [];
-for (const [name, artifact] of Object.entries(artifactDefinitions)) {
-  outputs.push([
-    path.join(NOTICES_DIR, `${name}.txt`),
+const desktopSbomComponents = mergeComponents(
+  desktopClosure.packages,
+  desktopManual,
+);
+const outputs = [
+  [
+    path.join(NOTICES_DIR, "desktop-win.txt"),
     buildOutput({
-      packages: artifact.closure.packages,
-      manualEntries: artifact.manual,
-      productName: artifact.productName,
-      description: artifact.description,
-      coverageNotes: artifact.notes,
+      packages: desktopClosure.packages,
+      manualEntries: desktopManual,
+      productName: desktopProductName,
+      description: desktopDescription,
+      coverageNotes: desktopNotes,
     }),
-  ]);
-  const sbomComponents = mergeComponents(
-    artifact.closure.packages,
-    artifact.manual,
-  );
-  outputs.push([
-    path.join(SBOM_DIR, `${name}.spdx.json`),
-    `${JSON.stringify(buildSpdxDocument(name, sbomComponents), null, 2)}\n`,
-  ]);
-  outputs.push([
-    path.join(NOTICES_DIR, `${name}-restricted.txt`),
-    buildRestrictedOutput(restrictedByArtifact[name], artifact.productName),
-  ]);
-}
-
-const desktopCombined = mergeClosures(
-  artifactDefinitions["desktop-win"].closure,
-  artifactDefinitions["desktop-macos"].closure,
-  artifactDefinitions["desktop-linux"].closure,
-);
-const desktopManual = mergeComponents(
-  artifactDefinitions["desktop-win"].manual,
-  artifactDefinitions["desktop-macos"].manual,
-  artifactDefinitions["desktop-linux"].manual,
-);
-const desktopRestricted = mergeComponents(
-  restrictedByArtifact["desktop-win"],
-  restrictedByArtifact["desktop-macos"],
-  restrictedByArtifact["desktop-linux"],
-);
-outputs.push(
+  ],
+  [
+    path.join(SBOM_DIR, "desktop-win.spdx.json"),
+    `${JSON.stringify(
+      buildSpdxDocument("desktop-win", desktopSbomComponents),
+      null,
+      2,
+    )}\n`,
+  ],
+  [
+    path.join(NOTICES_DIR, "desktop-win-restricted.txt"),
+    buildRestrictedOutput(desktopRestricted, desktopProductName),
+  ],
   [
     path.join(NOTICES_DIR, "THIRD-PARTY-NOTICES.txt"),
     buildOutput({
       packages: projectClosure.packages,
-      manualEntries: projectManual,
+      manualEntries: desktopManual,
       productName: "Cindy project aggregate",
-      description: ["全工程各已定义分发产物的第三方开源组件聚合声明。"],
+      description: ["全工程第三方开源组件聚合声明。"],
       coverageNotes: [
-        "各产物精确范围见 docs/legal/notices/*.txt;受限组件见独立清单。",
+        "桌面产物精确范围见 docs/legal/notices/desktop-win.txt;受限组件见独立清单。",
       ],
     }),
   ],
   [
     path.join(DESKTOP_DIR, "resources", "THIRD-PARTY-NOTICES.txt"),
     buildOutput({
-      packages: desktopCombined.packages,
+      packages: desktopClosure.packages,
       manualEntries: desktopManual,
-      productName: "Cindy desktop application — all supported platforms",
-      description: ["Windows、macOS 与 Linux 桌面产物的保守合并声明。"],
-      coverageNotes: [
-        "发布包可按 docs/legal/notices/desktop-<platform>.txt 使用平台精确版本。",
-      ],
+      productName: desktopProductName,
+      description: desktopDescription,
+      coverageNotes: desktopNotes,
     }),
   ],
   [
@@ -1427,12 +1257,9 @@ outputs.push(
   ],
   [
     path.join(DESKTOP_DIR, "resources", "THIRD-PARTY-RESTRICTED.txt"),
-    buildRestrictedOutput(
-      desktopRestricted,
-      "Cindy desktop application — all supported platforms",
-    ),
+    buildRestrictedOutput(desktopRestricted, desktopProductName),
   ],
-);
+];
 
 for (const [target, output] of outputs) {
   fs.mkdirSync(path.dirname(target), { recursive: true });

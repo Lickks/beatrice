@@ -6,9 +6,9 @@ import test from 'node:test';
 
 import { resolveBunInstallInvocation } from '../ensure-deps.mjs';
 
-test('runs bun directly with the platform matrix and frozen lockfile', () => {
-  // bun 是单一原生可执行文件，没有 pnpm 那套入口形态分支；install 一律补上
-  // --frozen-lockfile 与跨平台 optional 依赖矩阵（bun 无 supportedArchitectures 配置项）。
+test('runs bun directly with the win32-x64 install target and frozen lockfile', () => {
+  // bun 是单一原生可执行文件，没有包管理器入口形态分支；install 一律补上
+  // --frozen-lockfile 与 win32-x64 安装目标（bun 无 supportedArchitectures 配置项）。
   const bunPath = '/Users/dev/.bun/bin/bun';
   assert.deepEqual(
     resolveBunInstallInvocation([], { npm_execpath: bunPath }, () => true, { platform: 'darwin' }),
@@ -17,15 +17,12 @@ test('runs bun directly with the platform matrix and frozen lockfile', () => {
       args: [
         'install',
         '--os=win32',
-        '--os=darwin',
-        '--os=linux',
         '--cpu=x64',
-        '--cpu=arm64',
         '--frozen-lockfile',
       ],
       shell: false,
       displayCommand:
-        'bun install --os=win32 --os=darwin --os=linux --cpu=x64 --cpu=arm64 --frozen-lockfile',
+        'bun install --os=win32 --cpu=x64 --frozen-lockfile',
     },
   );
 });

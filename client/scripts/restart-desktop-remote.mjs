@@ -10,6 +10,7 @@ import {
   desktopUserDataDirNameForRegion,
   resolveDesktopDevRegion,
 } from './shared/desktop-dev-region.mjs';
+import { usableBunExecPath } from './shared/bun-invocation.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -315,7 +316,7 @@ function hasDesktopDevSignature(command) {
     command.includes('electron-forge') ||
     command.includes('@electron-forge') ||
     command.includes('dev:desktop') ||
-    command.includes('pnpm --filter desktop dev') ||
+    command.includes('bun run --filter desktop dev') ||
     command.includes('/node_modules/electron/') ||
     (command.includes('/apps/desktop/') && (
       command.includes('vite.main.config') ||
@@ -639,17 +640,16 @@ function packageManagerCommand(mode) {
 }
 
 function darwinEnvPrefix() {
-  const corepackShimDir = path.resolve(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'corepack', 'shims');
-  const pnpmExecPath = process.env.npm_execpath;
+  // dev 进程由 node 启动（见 packageManagerCommand），所以 node 自己的 bin 目录必须
+  // 先进 PATH——子进程里 `#!/usr/bin/env node` 这类脚本靠它。
+  // bun 目录只在经 `bun run` 进入时可用（npm_execpath 指向 bun 自身），排最前。
+  const bunExecPath = usableBunExecPath(process.env.npm_execpath, fs.existsSync);
   const preferredPathParts = [
-    pnpmExecPath ? path.dirname(pnpmExecPath) : null,
+    bunExecPath ? path.dirname(bunExecPath) : null,
     path.dirname(process.execPath),
   ].filter(Boolean);
-  // corepack shims 只能放在 "$PATH" 之后兜底:它的 pnpm 版本由 corepack 自己决定,
-  // 排在用户 PATH 前面会盖掉用户自己装好的 pnpm(proto / homebrew 等),
-  // corepack 默认版本漂到 pnpm 11 后就会撞本仓 engines 上限炸掉 dev 启动。
+  // 系统目录只作兜底：排在用户 "$PATH" 之后，不盖掉用户自己装好的工具链。
   const fallbackPathParts = [
-    ...(fs.existsSync(corepackShimDir) ? [corepackShimDir] : []),
     '/opt/homebrew/bin',
     '/opt/homebrew/sbin',
     '/usr/local/bin',
@@ -827,7 +827,7 @@ export async function waitForDesktopStartup(statusPath, timeoutMs = startupReady
     if (status?.state === 'failed') {
       fs.rmSync(statusPath, { force: true });
       throw new Error(
-        `${formatDesktopStartupFailure(status)} Check the dev terminal, run \`pnpm desktop:whoami\`, and inspect apps/desktop/logs/.`,
+        `${formatDesktopStartupFailure(status)} Check the dev terminal, run \`bun run desktop:whoami\`, and inspect apps/desktop/logs/.`,
       );
     }
     await sleep(pollIntervalMs);
@@ -960,7 +960,7 @@ async function main() {
     console.error('    script mid-flight and leave ports / file locks held by the dying process,');
     console.error('    causing the new electron-forge to fail with ELIFECYCLE.');
     console.error('==> Ask the user to restart from the terminal where they originally launched');
-    console.error(`    \`pnpm ${devScriptForMode(mode)}\` (Ctrl+C then re-run), or from any external shell`);
+    console.error(`    \`bun run ${devScriptForMode(mode)}\` (Ctrl+C then re-run), or from any external shell`);
     console.error('    not spawned by the desktop dev tree.');
     process.exit(1);
   }

@@ -45,8 +45,7 @@ export function parseWorkspacePatterns(text) {
 }
 
 /**
- * workspace 范围来自根 package.json 的 `workspaces` 字段——bun 只认这里，
- * 不再有独立的 pnpm-workspace.yaml。
+ * workspace 范围来自根 package.json 的 `workspaces` 字段——bun 只认这里。
  */
 export function readWorkspacePatterns(root = ROOT) {
 	const manifest = JSON.parse(
@@ -443,7 +442,7 @@ function describeTierStatus(manifestWorkspaces, tier) {
 		const tierConfig = workspace.tiers?.[tier];
 		if (!tierConfig) return [];
 		const existingScript = tierConfig.existingScript
-			? ` existing script: pnpm --dir ${workspace.cwd} run ${tierConfig.existingScript}.`
+			? ` existing script: bun run --cwd ${workspace.cwd} ${tierConfig.existingScript}.`
 			: "";
 		return [
 			`${workspace.cwd} ${tierConfig.status}.${existingScript} ${tierConfig.reason ?? ""}`.trim(),
@@ -511,7 +510,7 @@ export function buildBunArgs(
 					return normalized.slice(workspacePrefix.length);
 				})
 			: [];
-		// bun 没有 pnpm 的 `exec` 子命令：`bun run <bin>` 直接按包内 .bin 解析。
+		// `bun run <bin>` 直接按包内 .bin 解析，不需要单独的 exec 子命令。
 		const args = [
 			"run",
 			"--cwd",

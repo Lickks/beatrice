@@ -345,7 +345,7 @@ test('GLOSSARY.md 与 glossary.json 同步', () => {
   assert.equal(
     normalizeDocEol(doc),
     normalizeDocEol(renderGlossaryDoc(glossary)),
-    'i18n/GLOSSARY.md 已过期,运行 pnpm i18n:glossary-doc 重新生成',
+    'i18n/GLOSSARY.md 已过期,运行 bun run i18n:glossary-doc 重新生成',
   );
 });
 
@@ -375,7 +375,7 @@ test('glossary-baseline.json: 条目格式合法且无重复', () => {
     const parts = entry.split('\t');
     // 五段:locale / key / rule / detail / 文案摘要。摘要是后加的(见 makeViolation 注释),
     // 断言必须跟上——baseline 当前为空会让这条空转通过,而第一条真条目就会让
-    // pnpm test:unit 失败,把 baseline 流程整个卡死。
+    // bun run test:unit 失败,把 baseline 流程整个卡死。
     assert.equal(
       parts.length,
       5,

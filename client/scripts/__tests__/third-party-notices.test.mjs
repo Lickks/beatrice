@@ -12,68 +12,48 @@ const repoRoot = path.resolve(
   "..",
 );
 const noticesDir = path.join(repoRoot, "docs", "legal", "notices");
-const artifactNames = [
-  "desktop-win",
-  "desktop-macos",
-  "desktop-linux",
-];
+// 客户端只发 win32-x64，生成器也只产出这一个产物的三个文件。
+const artifactNames = ["desktop-win"];
 
 function read(relativePath) {
   return fs.readFileSync(path.join(repoRoot, relativePath), "utf8");
 }
 
-test("generated artifact notices are platform-scoped and disclose restricted components separately", () => {
+test("retired desktop platforms produce no notices", () => {
+  for (const retired of [
+    "desktop-macos.txt",
+    "desktop-macos-restricted.txt",
+    "desktop-linux.txt",
+    "desktop-linux-restricted.txt",
+    "sbom/desktop-macos.spdx.json",
+    "sbom/desktop-linux.spdx.json",
+  ]) {
+    assert.ok(
+      !fs.existsSync(path.join(noticesDir, retired)),
+      `${retired} 不该存在：桌面只发 Windows x64`,
+    );
+  }
+});
+
+test("the Windows notice is Windows-scoped and discloses restricted components separately", () => {
   const windows = read("docs/legal/notices/desktop-win.txt");
-  const macos = read("docs/legal/notices/desktop-macos.txt");
-  const linux = read("docs/legal/notices/desktop-linux.txt");
   const windowsRestricted = read(
     "docs/legal/notices/desktop-win-restricted.txt",
   );
 
   assert.match(windows, /@img\/sharp-win32-x64@/);
-  assert.doesNotMatch(windows, /@img\/sharp-darwin-/);
+  assert.match(windows, /@img\/sharp-win32-x64 embedded native libraries/);
+  assert.doesNotMatch(windows, /@img\/sharp-(?:darwin|linux)-/);
   assert.match(windows, /SECTION \d+: cargo packages/);
-  assert.match(windows, /Android SDK Platform-Tools/);
-  // 安装包内资产和运行时受管下载的 agent 二进制，都必须出现在三个桌面平台声明里。
-  for (const notice of [windows, macos, linux]) {
-    assert.match(notice, /OpenAI Codex CLI \(runtime-downloaded binary\) \d/);
-    assert.match(notice, /pi coding agent \(runtime-downloaded binary\) \d/);
-    assert.match(notice, /ripgrep \(bundled binary\) \d/);
-  }
-  assert.match(macos, /@img\/sharp-darwin-/);
-  assert.doesNotMatch(macos, /Android SDK Platform-Tools/);
-  assert.match(linux, /@img\/sharp-linux-x64@/);
+  // Android 自动化随 Mobile 工程一并退役：platform-tools 既不入仓也不该出现在声明里。
+  assert.doesNotMatch(windows, /Android SDK Platform-Tools/);
+  assert.doesNotMatch(windows, /LicenseRef-Android-Platform-Tools-Notice/);
+  // 安装包内资产和运行时受管下载的 agent 二进制都必须出现在声明里。
+  assert.match(windows, /OpenAI Codex CLI \(runtime-downloaded binary\) \d/);
+  assert.match(windows, /ripgrep \(bundled binary\) \d/);
   assert.doesNotMatch(windowsRestricted, /@codesandbox\/nodebox/);
   assert.doesNotMatch(windowsRestricted, /Sustainable Use License/);
   assert.doesNotMatch(windows, /@codesandbox\/nodebox@0\.1\.8 —/);
-});
-
-test("multi-arch desktop notices describe every architecture they ship with", () => {
-  const macos = read("docs/legal/notices/desktop-macos.txt");
-  const linux = read("docs/legal/notices/desktop-linux.txt");
-
-  // 一个平台声明覆盖两个架构时,内嵌原生库的 README 和 versions.json 都是 per-arch 的:
-  // 只读其中一份,另一个架构的分发物就会带着错误的架构描述发出去。
-  assert.match(
-    macos,
-    /@img\/sharp-libvips-darwin-x64 embedded native libraries/,
-  );
-  assert.match(
-    macos,
-    /@img\/sharp-libvips-darwin-arm64 embedded native libraries/,
-  );
-  assert.match(macos, /for use with sharp on macOS x64\./);
-  assert.match(macos, /for use with sharp on macOS 64-bit ARM\./);
-  assert.match(
-    linux,
-    /@img\/sharp-libvips-linux-x64 embedded native libraries/,
-  );
-  assert.match(
-    linux,
-    /@img\/sharp-libvips-linux-arm64 embedded native libraries/,
-  );
-  assert.match(linux, /for use with sharp on Linux \(glibc\) x64\./);
-  assert.match(linux, /for use with sharp on Linux \(glibc\) 64-bit ARM\./);
 });
 
 // 闭包必须按显式目标平台收集：collectClosure() 判断可选依赖是否存在只看 node_modules
@@ -94,13 +74,6 @@ test("collectClosure() refuses to run without an explicit target", () => {
     "target 不得有默认值：默认值会让缺 target 的调用静默恢复成机器相关行为",
   );
   assert.match(source, /requires an explicit target/);
-  // linux 目标必须连 libc 一起强制：只有 linux 分 glibc / musl，缺了这一轴
-  // matchesPackageConstraint() 会把两种变体同时放行，产物又随本机装了哪个变体漂移。
-  assert.match(
-    source,
-    /os === "linux"\s*\?\s*\["os", "cpu", "libc"\]/,
-    "linux 目标未强制 libc：glibc 与 musl 变体会同时进闭包",
-  );
   // matchesTarget() 不得再有「target 为空则一律放行」的分支，那是漂移的根源。
   const matchesTarget = source.match(
     /function matchesTarget\([^)]*\)\s*\{[\s\S]*?\n\}/,
@@ -148,6 +121,7 @@ test("every SPDX document is structurally consistent and has valid license expre
 });
 
 test("desktop resources include both open-source and restricted disclosures", () => {
+  const desktopNotices = read("apps/desktop/resources/THIRD-PARTY-NOTICES.txt");
   const desktopRestricted = read(
     "apps/desktop/resources/THIRD-PARTY-RESTRICTED.txt",
   );
@@ -164,20 +138,18 @@ test("desktop resources include both open-source and restricted disclosures", ()
   };
   assert.match(desktopRestricted, /Claude Code CLI@/);
   assert.doesNotMatch(desktopRestricted, /WeChat OpenSDK/);
+  assert.match(desktopNotices, /sqlite-vec/);
+  assert.doesNotMatch(desktopNotices, /@img\/sharp-(?:darwin|linux)-/);
   assert.match(
-    read("apps/desktop/resources/THIRD-PARTY-NOTICES.txt"),
-    /sqlite-vec/,
-  );
-  assert.match(
-    read("apps/desktop/resources/THIRD-PARTY-NOTICES.txt"),
+    desktopNotices,
     /Lobe Icons SVG paths \(vendored\).*Copyright \(c\) 2023 LobeHub/s,
   );
   assert.match(
-    read("apps/desktop/resources/THIRD-PARTY-NOTICES.txt"),
+    desktopNotices,
     /LiteLLM mascot SVG path \(adapted\).*Copyright \(c\) 2026 Berri AI/s,
   );
   assert.doesNotMatch(
-    read("apps/desktop/resources/THIRD-PARTY-NOTICES.txt"),
+    desktopNotices,
     /LiteLLM mascot SVG path \(adapted\) adapted/,
   );
   assertProviderBrandingOrder(

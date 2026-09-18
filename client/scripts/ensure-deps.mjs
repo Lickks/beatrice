@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 import { resolveBunInvocation, usableBunExecPath } from './shared/bun-invocation.mjs';
-import { platformFlagArgs } from './shared/supported-architectures.mjs';
+import { windowsInstallTargetArgs } from './shared/windows-install-target.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const ENTRY_FILE = fileURLToPath(import.meta.url);
@@ -277,11 +277,11 @@ function createElectronInstallEnv() {
 
 /**
  * bun install 的调用形态：默认补 --frozen-lockfile（bun 不读配置文件里的这一项），
- * 并带上跨平台 optional 依赖矩阵——bun 没有 supportedArchitectures 的配置等价物，
- * 只有命令行旗标，见 scripts/bun-install.mjs 的同名单一来源。
+ * 并带上 win32-x64 安装目标——bun 没有 supportedArchitectures 的配置等价物，
+ * 只有命令行旗标，见 scripts/shared/windows-install-target.mjs 的单一来源。
  */
 export function resolveBunInstallInvocation(args = [], env = process.env, exists = fs.existsSync, options = {}) {
-  const bunArgs = ['install', ...platformFlagArgs(), ...args];
+  const bunArgs = ['install', ...windowsInstallTargetArgs(), ...args];
   if (!bunArgs.includes('--no-frozen-lockfile') && !bunArgs.includes('--frozen-lockfile')) {
     bunArgs.push('--frozen-lockfile');
   }
@@ -752,8 +752,8 @@ function main() {
     let still = findBrokenDeps();
 
     // 阶段 2：核弹清理 + install
-    // 不升级到 --force：bun 的 --force 是「忽略 lockfile 拉最新版」，与 pnpm 的
-    // 「强制重装同一份 lockfile」不是一回事，会把依赖静默升版。
+    // 不升级到 --force：bun 的 --force 是「忽略 lockfile 拉最新版」，会静默
+    // 把依赖升版，不是「强制重装同一份 lockfile」。
     if (still.length > 0) {
       warn(`阶段 1 后仍有 ${still.length} 个损坏，执行核弹清理重装`);
       nukeAllNodeModules();

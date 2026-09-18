@@ -66,7 +66,7 @@ export function renderGlossaryDoc(glossary) {
   const lines = [];
 
   lines.push('<!-- 本文件由 scripts/generate-glossary-doc.mjs 自动生成，请勿手改。 -->');
-  lines.push('<!-- 修改术语请编辑 i18n/glossary.json，然后运行 pnpm i18n:glossary-doc。 -->');
+  lines.push('<!-- 修改术语请编辑 i18n/glossary.json，然后运行 bun run i18n:glossary-doc。 -->');
   lines.push('');
   lines.push('# Cindy 术语表');
   lines.push('');
@@ -86,7 +86,7 @@ export function renderGlossaryDoc(glossary) {
   lines.push('> 不给替换目标；改哪一条、改成什么，逐条读语境决定。');
   lines.push('');
   lines.push('- 数据正本：`i18n/glossary.json`（本文件由它生成）');
-  lines.push('- 自动门禁：`pnpm check:i18n-glossary`（随 CI 阻断）');
+  lines.push('- 自动门禁：`bun run check:i18n-glossary`（随 CI 阻断）');
   lines.push('- 存量豁免：`i18n/glossary-baseline.json`（只减不增）');
   lines.push('');
 
@@ -180,8 +180,8 @@ export function renderGlossaryDoc(glossary) {
   lines.push('1. 在 `i18n/glossary.json` 的 `terms` 里加条目，`note` 必填——写清楚**为什么**这么定，');
   lines.push('   否则后人会反复推翻它。');
   lines.push('2. 拿不准时先设 `status: "proposed"`，让 guard 把现状规模统计出来再讨论。');
-  lines.push('3. 跑 `pnpm i18n:glossary-doc` 重新生成本文件。');
-  lines.push('4. 跑 `pnpm check:i18n-glossary` 看新规则命中多少存量，逐条核对后清理干净。');
+  lines.push('3. 跑 `bun run i18n:glossary-doc` 重新生成本文件。');
+  lines.push('4. 跑 `bun run check:i18n-glossary` 看新规则命中多少存量，逐条核对后清理干净。');
   lines.push('   `--update-baseline` **只删不加**——它会拒绝登记新违规；确需冻结一批存量时');
   lines.push('   手动编辑 `i18n/glossary-baseline.json`，让新增条目出现在 diff 里被 review 看到。');
   lines.push('5. 把 `proposed` 提升为 `decided` 时也是这一条：`proposed` 存在的理由正是「已知有存量');

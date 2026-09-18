@@ -2,23 +2,24 @@
 /**
  * bun install 的统一入口。
  *
- * 把原先散在 .npmrc / package.json 里的两项 pnpm 配置补回来——bun 都不读配置文件：
- *   - frozen-lockfile：bun 只有 --frozen-lockfile 命令行旗标
- *   - supportedArchitectures：bun 没有配置等价物，只有 --os / --cpu 旗标
+ * 两项契约由本脚本坐实，bun 自己不读配置文件：
+ *   - 安装目标只装 win32/x64：客户端只发 win32-x64，bun 没有
+ *     supportedArchitectures 这类配置项，只能在这里补 --os / --cpu 旗标
+ *   - 默认 frozen lockfile：bun 只有 --frozen-lockfile 命令行旗标
  *
  * 用法：
- *   node scripts/bun-install.mjs                # 等价 pnpm install
- *   node scripts/bun-install.mjs --no-frozen-lockfile   # 改依赖声明后刷新 lock
+ *   bun run install:deps                              # 默认 frozen lockfile
+ *   bun run install:deps -- --no-frozen-lockfile      # 改依赖声明后刷新 lock
  *
  * 传参透传给 bun install，本脚本只负责补默认旗标。
  */
 import { spawnSync } from 'node:child_process';
 
 import { resolveBunInvocation, usableBunExecPath } from './shared/bun-invocation.mjs';
-import { platformFlagArgs } from './shared/supported-architectures.mjs';
+import { windowsInstallTargetArgs } from './shared/windows-install-target.mjs';
 
 const passthrough = process.argv.slice(2);
-const args = ['install', ...platformFlagArgs(), ...passthrough];
+const args = ['install', ...windowsInstallTargetArgs(), ...passthrough];
 const hasFrozenFlag = args.some(
   (arg) => arg === '--frozen-lockfile' || arg === '--no-frozen-lockfile',
 );

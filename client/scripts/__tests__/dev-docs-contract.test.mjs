@@ -59,7 +59,7 @@ function shellLines(relativePath) {
 function assertBunCommandExists(line, rootPackage) {
 	const tokens = line.split(/\s+/);
 	// 文档命令形态：`bun run <script>`、`bun run --filter <sel> <script>`、
-	// `bun run --cwd <包目录> <bin> ...`（跑包内 bin，等价 pnpm exec）。
+	// `bun run --cwd <包目录> <bin> ...`（跑包内 bin）。
 	const afterRun = tokens[1] === "run" ? tokens.slice(2) : tokens.slice(1);
 	if (afterRun[0] === "--cwd") {
 		const workspaceDir = afterRun[1];
@@ -312,32 +312,39 @@ test("client CI keeps the complete two-shard unit gate on Windows", () => {
 	assert.match(gate, /^        run: test "\$WINDOWS_UNIT_SHARDS_RESULT" = "success"$/m);
 });
 
-test("client CI runs Linux checks and complete unit shards in parallel behind stable verify", () => {
+test("client CI runs every static gate and complete unit shards on Windows behind stable verify", () => {
 	const workflow = readText(".github/workflows/ci.yml");
 	const checks = workflowJob(workflow, "verify-checks");
-	assert.ok(checks, "client CI must define independent Linux verification checks");
+	assert.ok(checks, "client CI must define independent verification checks");
 	assert.doesNotMatch(checks, /^    needs:/m);
-	assert.match(checks, /^        run: bun run test:runner$/m);
-	assert.doesNotMatch(checks, /node scripts\/test-workspaces\.mjs --tier unit/);
-
-	const shards = workflowJob(workflow, "linux-unit-shards");
-	assert.ok(shards, "client CI must define Linux unit shards");
-	assert.match(shards, /^    runs-on: ubuntu-latest$/m);
-	assert.doesNotMatch(shards, /^    needs:/m);
-	assert.match(shards, /^      fail-fast: false$/m);
-	assert.match(shards, /^        shard: \[1, 2\]$/m);
-	assert.match(shards, /^      XDT_UNIT_TEST_SHARD: \$\{\{ matrix\.shard \}\}\/2$/m);
-	assert.match(shards, /^        run: bun run node scripts\/test-workspaces\.mjs --tier unit$/m);
-	assert.doesNotMatch(shards, /bun run test:(?:unit|runner)/);
+	assert.match(checks, /^    runs-on: windows-latest$/m);
+	assert.match(checks, /^        run: bun run install:deps$/m);
+	for (const gate of [
+		"bun run test:runner",
+		"bun run check:endpoints",
+		"bun run check:i18n",
+		"bun run check:brand-terminology",
+		"bun run check:i18n-glossary",
+		"bun run --filter desktop typecheck",
+		"bun run --filter desktop db:validate",
+		"bun run ci:scheduler-guard",
+	]) {
+		assert.match(checks, new RegExp(`^        run: ${gate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+	}
+	// 客户端只发 win32-x64：Linux runner 上的绿灯覆盖不了 path separator、盘符与
+	// 大小写差异，CI 里不再有 Linux job。
+	assert.doesNotMatch(workflow, /ubuntu-latest/);
+	assert.doesNotMatch(workflow, /linux-unit-shards/);
+	assert.doesNotMatch(workflow, /bun install --frozen-lockfile/);
 
 	const gate = workflowJob(workflow, "verify");
 	assert.ok(gate, "client CI must preserve the stable verify check");
 	assert.match(gate, /^    name: verify$/m);
 	assert.match(gate, /^    if: \$\{\{ always\(\) \}\}$/m);
 	assert.match(gate, /^      - verify-checks$/m);
-	assert.match(gate, /^      - linux-unit-shards$/m);
+	assert.match(gate, /^      - windows-unit-shards$/m);
 	assert.match(gate, /^          VERIFY_CHECKS_RESULT: \$\{\{ needs\.verify-checks\.result \}\}$/m);
-	assert.match(gate, /^          LINUX_UNIT_SHARDS_RESULT: \$\{\{ needs\.linux-unit-shards\.result \}\}$/m);
+	assert.match(gate, /^          WINDOWS_UNIT_SHARDS_RESULT: \$\{\{ needs\.windows-unit-shards\.result \}\}$/m);
 	assert.match(gate, /^          test "\$VERIFY_CHECKS_RESULT" = "success"$/m);
-	assert.match(gate, /^          test "\$LINUX_UNIT_SHARDS_RESULT" = "success"$/m);
+	assert.match(gate, /^          test "\$WINDOWS_UNIT_SHARDS_RESULT" = "success"$/m);
 });

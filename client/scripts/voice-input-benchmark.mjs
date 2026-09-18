@@ -20,8 +20,6 @@ const execFile = promisify(execFileCb);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_FIXTURE = path.join(os.tmpdir(), 'xdt-voice-input-benchmark', 'fixture.wav');
 const DEFAULT_REPORT_OUT = path.join(os.tmpdir(), 'xdt-voice-input-benchmark', 'last-report.json');
-const DEFAULT_PHRASE =
-  'Voice input benchmark. Today we test realtime transcription latency for Cindy.';
 const OPENAI_REALTIME_URL = 'wss://api.openai.com/v1/realtime?intent=transcription';
 const DEFAULT_MODEL = 'gpt-realtime-whisper';
 const DEFAULT_LITELLM_BASE_URL = process.env.VITE_XD_GATEWAY_BASE_URL?.trim() || '';
@@ -95,26 +93,22 @@ function usage() {
   console.log(`Voice input benchmark
 
 Usage:
-  pnpm benchmark:voice-input -- fixture [options]
-  pnpm benchmark:voice-input -- asr [options]
-  pnpm benchmark:voice-input -- refine [options]
-  pnpm benchmark:voice-input -- scenario [options]
-  pnpm benchmark:voice-input -- replay [options]
-  pnpm benchmark:voice-input -- report [options]
+  bun run benchmark:voice-input -- fixture [options]
+  bun run benchmark:voice-input -- asr [options]
+  bun run benchmark:voice-input -- refine [options]
+  bun run benchmark:voice-input -- replay [options]
+  bun run benchmark:voice-input -- report [options]
 
 Fixture options:
   --audio <path>                    WAV fixture. Default: /tmp, copied from latest local recording
-  --text <phrase>                   Fallback phrase if macOS say is used
 
 Replay options:
   --mode cold|preconnected|both     Default: both
   --iterations <n>                  Default: 1
   --audio <path>                    WAV fixture. Default: /tmp, copied from latest local recording
-  --text <phrase>                   Fallback phrase if macOS say is used
   --source-language <code|auto>     Default: auto
   --chunk-ms <n>                    Default: 40
   --timeout-ms <n>                  Default: 15000
-  --paste off|frontmost             Default: off
   --out <path>                      JSON report path
   --json                            Print JSON only
 
@@ -146,15 +140,6 @@ Refine options:
   --out <path>                      JSON report path
   --json                            Print JSON only
 
-Scenario options:
-  --shortcut <accelerator>          Default: option+space
-  --target frontmost|textedit       Default: textedit
-  --settle-ms <n>                   Extra wait after fixture duration. Default: 1200
-  --timeout-ms <n>                  Default: 60000
-  --log <path>                      Default: apps/desktop/logs/main.log
-  --out <path>                      JSON report path
-  --json                            Print JSON only
-
 Report options:
   --log <path>                      Default: apps/desktop/logs/main.log
   --latest <n>                      Default: 5
@@ -171,19 +156,14 @@ function parseArgs(argv) {
     mode: 'both',
     iterations: 1,
     audio: DEFAULT_FIXTURE,
-    text: DEFAULT_PHRASE,
     sourceLanguage: 'auto',
     chunkMs: 40,
     tailSilenceMs: 0,
     timeoutMs: 15_000,
-    paste: 'off',
     out: DEFAULT_REPORT_OUT,
     json: false,
     latest: 5,
     log: path.join(REPO_ROOT, 'apps', 'desktop', 'logs', 'main.log'),
-    shortcut: 'option+space',
-    target: 'textedit',
-    settleMs: 1200,
     providers: DEFAULT_ASR_PROVIDERS.join(','),
     baseUrl: DEFAULT_LITELLM_BASE_URL,
     apiKey: '',
@@ -218,9 +198,6 @@ function parseArgs(argv) {
       case '--audio':
         opts.audio = path.resolve(next());
         break;
-      case '--text':
-        opts.text = next();
-        break;
       case '--source-language':
         opts.sourceLanguage = next();
         break;
@@ -233,9 +210,6 @@ function parseArgs(argv) {
       case '--timeout-ms':
         opts.timeoutMs = Math.max(1000, Number.parseInt(next(), 10));
         break;
-      case '--paste':
-        opts.paste = next();
-        break;
       case '--out':
         opts.out = path.resolve(next());
         break;
@@ -244,15 +218,6 @@ function parseArgs(argv) {
         break;
       case '--latest':
         opts.latest = Math.max(1, Number.parseInt(next(), 10));
-        break;
-      case '--shortcut':
-        opts.shortcut = next();
-        break;
-      case '--target':
-        opts.target = next();
-        break;
-      case '--settle-ms':
-        opts.settleMs = Math.max(0, Number.parseInt(next(), 10));
         break;
       case '--providers':
         opts.providers = next();
@@ -294,7 +259,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-async function ensureFixture(audioPath, text) {
+async function ensureFixture(audioPath) {
   if (fs.existsSync(audioPath)) {
     try {
       if (readWavPcm16Mono(audioPath).durationMs >= 250) return;
@@ -309,18 +274,12 @@ async function ensureFixture(audioPath, text) {
     await fsp.copyFile(latestRecording, audioPath);
     return;
   }
-  if (process.platform !== 'darwin') {
-    throw new Error(`Audio fixture is missing: ${audioPath}. Pass --audio <wav> on non-macOS.`);
-  }
-  await fsp.mkdir(path.dirname(audioPath), { recursive: true });
-  const aiffPath = `${audioPath}.aiff`;
-  await execFile('/usr/bin/say', ['-o', aiffPath, text]);
-  await execFile('/usr/bin/afconvert', ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', aiffPath, audioPath]);
-  await fsp.rm(aiffPath, { force: true });
-  if (readWavPcm16Mono(audioPath).durationMs < 250) {
-    await fsp.rm(audioPath, { force: true });
-    throw new Error('Could not generate a usable speech fixture. Pass --audio <wav> or enable XDT_VOICE_INPUT_RECORD and run one dictation first.');
-  }
+  // 原先这里在 macOS 上用 say + afconvert 合成 WAV;那条链路随 macOS 打包面下线,
+  // 现在只有「自带 --audio」或「开启 XDT_VOICE_INPUT_RECORD 录一次」两条来源。
+  throw new Error(
+    `Audio fixture is missing: ${audioPath}. Pass --audio <wav>, or enable `
+    + 'XDT_VOICE_INPUT_RECORD and run one dictation first.',
+  );
 }
 
 function findLatestVoiceInputRecording() {
@@ -1061,7 +1020,7 @@ function buildAsrRunResult(spec, opts, audio, iteration, marks, firstPartialAt, 
 }
 
 async function runAsrBenchmark(opts) {
-  await ensureFixture(opts.audio, opts.text);
+  await ensureFixture(opts.audio);
   const audio = readWavPcm16Mono(opts.audio);
   const apiKey = await resolveLiteLlmApiKey(opts);
   const specs = resolveAsrProviderSpecs(opts.providers);
@@ -1686,13 +1645,6 @@ async function runReplayIteration(mode, audio, opts, iteration) {
   await waitFor(() => session.completedAt !== undefined, opts.timeoutMs);
   marks.completed = session.completedAt;
 
-  let paste = null;
-  if (opts.paste !== 'off') {
-    marks.pasteStart = performance.now();
-    paste = await pasteIntoFrontmostTarget(session.completedTranscript);
-    marks.pasteFinished = performance.now();
-  }
-
   try {
     session.ws.close();
   } catch {
@@ -1719,12 +1671,9 @@ async function runReplayIteration(mode, audio, opts, iteration) {
       commitSentMs: delta(marks.commitSent, base),
       firstDeltaMs: delta(session.firstDeltaAt, base),
       completedMs: delta(marks.completed, base),
-      pasteStartMs: delta(marks.pasteStart, base),
-      pasteFinishedMs: delta(marks.pasteFinished, base),
     },
     transcript: session.completedTranscript,
     eventTypes: session.events.map((event) => event.type),
-    paste,
   };
 }
 
@@ -1736,86 +1685,12 @@ function round(value) {
   return value === undefined ? undefined : Math.round(value);
 }
 
-// helper 可以在最终结果之前先流式吐出进度行（capture-target 会先单独吐一行前台
-// 窗口 frame，好让浮窗尽早选屏），所以结果一律取最后一行非空 JSON。
-function parseHelperResult(stdout) {
-  const lines = String(stdout).split('\n').map((line) => line.trim()).filter(Boolean);
-  const lastLine = lines[lines.length - 1];
-  if (lastLine === undefined) throw new Error('Empty helper response');
-  return JSON.parse(lastLine);
-}
-
-async function pasteIntoFrontmostTarget(text) {
-  if (process.platform !== 'darwin') {
-    throw new Error('--paste is currently supported only on macOS');
-  }
-  const helper = await buildMacTextInsertionHelper();
-  const capture = parseHelperResult(await execFileStdout(helper, ['--command', 'capture-target']));
-  if (!capture.ok || !capture.target) {
-    throw new Error(capture.error ?? 'Could not capture frontmost paste target');
-  }
-  const args = [
-    '--command', 'paste-verified',
-    '--target-pid', String(capture.target.pid ?? ''),
-    '--target-bundle-id', capture.target.bundleId ?? '',
-    '--target-name', capture.target.processName ?? '',
-  ];
-  const stdout = await spawnWithInput(helper, args, text, 5000);
-  return parseHelperResult(stdout);
-}
-
-async function buildMacTextInsertionHelper() {
-  const source = path.join(REPO_ROOT, 'apps', 'desktop', 'native', 'voice-input', 'macos-text-insertion-helper.swift');
-  const out = path.join(os.tmpdir(), 'xdt-voice-input-benchmark', 'xdt-macos-text-insertion-helper');
-  await fsp.mkdir(path.dirname(out), { recursive: true });
-  const needsBuild = !fs.existsSync(out)
-    || fs.statSync(out).mtimeMs < fs.statSync(source).mtimeMs;
-  if (needsBuild) {
-    await execFile('/usr/bin/swiftc', [source, '-O', '-o', out]);
-  }
-  return out;
-}
-
-async function execFileStdout(file, args) {
-  const { stdout } = await execFile(file, args, { timeout: 5000, maxBuffer: 1024 * 1024 });
-  return stdout;
-}
-
-async function spawnWithInput(file, args, input, timeoutMs) {
-  return await new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => {
-      child.kill('SIGTERM');
-      reject(new Error(`Process timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(stdout);
-      else reject(new Error(stderr || stdout || `Process exited with ${code}`));
-    });
-    child.stdin.end(input);
-  });
-}
-
 async function runReplay(opts) {
   if (!['cold', 'preconnected', 'both'].includes(opts.mode)) {
     throw new Error('--mode must be cold, preconnected, or both');
   }
-  if (!['off', 'frontmost'].includes(opts.paste)) {
-    throw new Error('--paste must be off or frontmost');
-  }
 
-  await ensureFixture(opts.audio, opts.text);
+  await ensureFixture(opts.audio);
   const audio = readWavPcm16Mono(opts.audio);
   const modes = opts.mode === 'both' ? ['cold', 'preconnected'] : [opts.mode];
   const runs = [];
@@ -1833,7 +1708,6 @@ async function runReplay(opts) {
       audio: opts.audio,
       sourceLanguage: opts.sourceLanguage,
       chunkMs: opts.chunkMs,
-      paste: opts.paste,
     },
     runs,
     summary: summarizeReplayRuns(runs),
@@ -1854,7 +1728,6 @@ function summarizeReplayRuns(runs) {
       sessionUpdatedMsMedian: median(list.map((run) => run.timings.sessionUpdatedMs)),
       firstDeltaMsMedian: median(list.map((run) => run.timings.firstDeltaMs)),
       completedMsMedian: median(list.map((run) => run.timings.completedMs)),
-      pasteFinishedMsMedian: median(list.map((run) => run.timings.pasteFinishedMs)),
     };
   }
   return summary;
@@ -2077,174 +1950,6 @@ function readTextTail(filePath, maxBytes) {
   }
 }
 
-async function runScenario(opts) {
-  if (process.platform !== 'darwin') {
-    throw new Error('scenario benchmark currently supports macOS only.');
-  }
-  if (!['frontmost', 'textedit'].includes(opts.target)) {
-    throw new Error('--target must be frontmost or textedit');
-  }
-
-  await ensureFixture(opts.audio, opts.text);
-  const audio = readWavPcm16Mono(opts.audio);
-  let scenarioStartedAt = Date.now();
-  if (opts.target === 'textedit') {
-    await focusTextEditScratchpad();
-  }
-  scenarioStartedAt = Date.now();
-  await pressMacShortcutReliably(opts.shortcut);
-  await sleep(Math.round(audio.durationMs + opts.settleMs));
-  await pressMacShortcutReliably(opts.shortcut);
-
-  const report = await waitForScenarioReport(opts.log, scenarioStartedAt, opts.timeoutMs);
-  return {
-    kind: 'voice-input-scenario-benchmark',
-    generatedAt: new Date().toISOString(),
-    options: {
-      audio: opts.audio,
-      audioDurationMs: Math.round(audio.durationMs),
-      shortcut: opts.shortcut,
-      target: opts.target,
-      settleMs: opts.settleMs,
-    },
-    session: report,
-  };
-}
-
-async function waitForScenarioReport(logPath, scenarioStartedAt, timeoutMs) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const report = parseVoiceInputReport(logPath, 5);
-    const session = [...report.sessions].reverse().find((candidate) => {
-      const startedAt = Date.parse(candidate.startedAt);
-      return Number.isFinite(startedAt) && startedAt >= scenarioStartedAt - 1000;
-    });
-    if (session?.pasteResultAfterStartMs !== undefined || session?.pasteOutcome) {
-      return session;
-    }
-    await sleep(250);
-  }
-  throw new Error(`Timed out waiting for scenario result in ${logPath}`);
-}
-
-async function focusTextEditScratchpad() {
-  // Reuse the front document across iterations instead of opening a new one
-  // each time — the latter litters the desktop with 8+ empty docs after a
-  // benchmark run. Clear its content so each iteration starts from the same
-  // blank state.
-  await execFile('/usr/bin/osascript', [
-    '-e',
-    [
-      'tell application "TextEdit"',
-      '  activate',
-      '  if (count documents) = 0 then',
-      '    make new document',
-      '  end if',
-      '  set text of front document to ""',
-      'end tell',
-    ].join('\n'),
-  ]);
-  await sleep(300);
-}
-
-async function pressMacShortcutReliably(shortcut) {
-  await releaseMacShortcut(shortcut);
-  await sleep(200);
-  await pressMacShortcut(shortcut);
-}
-
-async function pressMacShortcut(shortcut) {
-  const parsed = parseMacShortcut(shortcut);
-  const script = ['tell application "System Events"', ...macShortcutEventLines(parsed), 'end tell'].join('\n');
-  await execFile('/usr/bin/osascript', ['-e', script]);
-}
-
-async function releaseMacShortcut(shortcut) {
-  const parsed = parseMacShortcut(shortcut);
-  const lines = ['tell application "System Events"'];
-  if (parsed.keyCode !== undefined) {
-    lines.push(`  key up ${parsed.keyCode}`);
-  }
-  for (const modifier of [...parsed.modifiers].reverse()) {
-    lines.push(`  key up ${modifier}`);
-  }
-  lines.push('end tell');
-  const script = lines.join('\n');
-  await execFile('/usr/bin/osascript', ['-e', script]);
-}
-
-function macShortcutEventLines(parsed) {
-  const keyLine = parsed.keyCode !== undefined
-    ? `key code ${parsed.keyCode}`
-    : `keystroke "${parsed.key}"`;
-  const scriptLines = [];
-  if (parsed.keyCode !== undefined) {
-    scriptLines.push(`  key up ${parsed.keyCode}`);
-  }
-  for (const modifier of [...parsed.modifiers].reverse()) {
-    scriptLines.push(`  key up ${modifier}`);
-  }
-  for (const modifier of parsed.modifiers) {
-    scriptLines.push(`  key down ${modifier}`);
-  }
-  scriptLines.push(`  ${keyLine}`);
-  if (parsed.keyCode !== undefined) {
-    scriptLines.push(`  key up ${parsed.keyCode}`);
-  }
-  for (const modifier of [...parsed.modifiers].reverse()) {
-    scriptLines.push(`  key up ${modifier}`);
-  }
-  return scriptLines;
-}
-
-function parseMacShortcut(shortcut) {
-  const functionKeyCodes = new Map([
-    ['f1', 122],
-    ['f2', 120],
-    ['f3', 99],
-    ['f4', 118],
-    ['f5', 96],
-    ['f6', 97],
-    ['f7', 98],
-    ['f8', 100],
-    ['f9', 101],
-    ['f10', 109],
-    ['f11', 103],
-    ['f12', 111],
-    ['f13', 105],
-    ['f14', 107],
-    ['f15', 113],
-    ['f16', 106],
-    ['f17', 64],
-    ['f18', 79],
-    ['f19', 80],
-    ['f20', 90],
-  ]);
-  const parts = shortcut
-    .toLowerCase()
-    .replaceAll('cmd', 'command')
-    .replaceAll('meta', 'command')
-    .replaceAll('opt', 'option')
-    .replaceAll('alt', 'option')
-    .replaceAll('ctrl', 'control')
-    .split(/[+ ]+/)
-    .filter(Boolean);
-  const modifiers = [];
-  let key = '';
-  for (const part of parts) {
-    if (['command', 'option', 'control', 'shift'].includes(part)) {
-      modifiers.push(part);
-    } else {
-      key = part;
-    }
-  }
-  if (!key) throw new Error(`Invalid shortcut: ${shortcut}`);
-  if (key === 'space') return { modifiers, keyCode: 49 };
-  if (functionKeyCodes.has(key)) return { modifiers, keyCode: functionKeyCodes.get(key) };
-  if (/^[a-z0-9]$/.test(key)) return { modifiers, key };
-  throw new Error(`Unsupported shortcut key for scenario benchmark: ${key}`);
-}
-
 async function writeReport(report, outPath) {
   await fsp.mkdir(path.dirname(outPath), { recursive: true });
   await fsp.writeFile(outPath, `${JSON.stringify(report, null, 2)}\n`);
@@ -2263,7 +1968,6 @@ function printReplay(report) {
         `session=${formatMs(t.sessionUpdatedMs)}`,
         `firstDelta=${formatMs(t.firstDeltaMs)}`,
         `completed=${formatMs(t.completedMs)}`,
-        `paste=${formatMs(t.pasteFinishedMs)}`,
         `chars=${run.transcript.length}`,
       ].join('  '),
     );
@@ -2349,28 +2053,6 @@ function printLogReport(report) {
   }
 }
 
-function printScenario(report) {
-  const session = report.session;
-  console.log(`Voice input scenario benchmark (${report.generatedAt})`);
-  console.log(`audio=${report.options.audio} duration=${report.options.audioDurationMs}ms shortcut=${report.options.shortcut} target=${report.options.target}`);
-  console.log(
-    [
-      session.startedAt,
-      session.runId.slice(0, 8),
-      `mic=${formatMs(session.micStartedElapsedMs)}`,
-      `fixtureReady=${formatMs(session.fixtureReadyAfterStartMs)}`,
-      `fixtureDone=${formatMs(session.fixtureFinishedAfterStartMs)}`,
-      `asr=${formatMs(session.asrConnectedElapsedMs)}`,
-      `partial=${formatMs(session.firstPartialElapsedMs)}`,
-      `submitted=${formatMs(session.submittedAfterStartMs)}`,
-      `refine=${formatMs(session.refineElapsedMs)}${session.refineResult ? `/${session.refineResult}` : ''}`,
-      `pasteCmd=${formatMs(session.pasteTimeToCommandVMs)}`,
-      `paste=${formatMs(session.pasteTotalMs)}`,
-      `outcome=${session.pasteOutcome ?? '-'}`,
-    ].join('  '),
-  );
-}
-
 function formatMs(value) {
   return typeof value === 'number' ? `${Math.round(value)}ms` : '-';
 }
@@ -2401,13 +2083,8 @@ async function main() {
     await writeReport(report, opts.out);
     if (opts.json) console.log(JSON.stringify(report, null, 2));
     else printRefineReport(report);
-  } else if (opts.command === 'scenario') {
-    report = await runScenario(opts);
-    await writeReport(report, opts.out);
-    if (opts.json) console.log(JSON.stringify(report, null, 2));
-    else printScenario(report);
   } else if (opts.command === 'fixture') {
-    await ensureFixture(opts.audio, opts.text);
+    await ensureFixture(opts.audio);
     const audio = readWavPcm16Mono(opts.audio);
     report = {
       kind: 'voice-input-fixture',
