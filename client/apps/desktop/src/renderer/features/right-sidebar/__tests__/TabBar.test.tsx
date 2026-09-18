@@ -138,6 +138,16 @@ describe('TabStrip 页签溢出（照 ZCode 侧栏：先分摊宽度，装不下
     expect(scrollerOf().classList.contains('flex-1')).toBe(true);
   });
 
+  it('页签容器可收窄，外层才挤得进来（min-w-0）', () => {
+    renderStrip();
+    const list = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]')?.parentElement;
+    // min-width:auto 时这一层的下限等于自身 min-content（各槽位 min-content 之和），
+    // 外层行怎么挤都传不进来 —— 实测表现就是"页签根本不收窄、5 条就溢出"。
+    expect(list?.classList.contains('min-w-0')).toBe(true);
+    // 但不能设 flex-1：那会把它撑满整行，把终端页签顶到最右端。
+    expect(list?.classList.contains('flex-1')).toBe(false);
+  });
+
   it('每个 RSB 页签的槽位可伸缩，且有下限（不被压成认不出的碎片）', () => {
     renderStrip();
     const slot = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]');

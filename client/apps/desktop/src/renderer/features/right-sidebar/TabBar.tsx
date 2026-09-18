@@ -453,11 +453,15 @@ export function TabStrip({
             // 整个 tab 标题区都可拖,靠 fallbackTolerance 区分普通 click 与拖动;
             // 只有关闭按钮显式 data-no-drag,避免用户想关 tab 时误起拖拽。
             filter="input, textarea, select, a, [data-no-drag]"
-            // 不设 `flex-1`、也不设 `min-w-0`:前者会把后面的终端页签组顶到最右端,
-            // 后者会让这一层缩到比内容还窄、页签溢出去盖住终端页签。默认的
-            // `flex: 0 1 auto` 正好 —— 有空间时按内容宽待着(终端组紧跟在页签后面),
-            // 空间不够时才收窄,下限由每个槽位自己的 min-width 兜住。
-            className={cn('flex gap-1', pillVariant === 'chip' ? 'items-center' : 'items-end')}
+            // `min-w-0` 是"能收窄"的关键：不给它时这一层的 min-width 是 auto，下限
+            // 等于自身 min-content（各槽位 min-content 之和），外层怎么挤都传不进来
+            // —— 实测表现就是"页签根本不收窄、5 条就溢出"。给了之后槽位才真的先分摊：
+            // 实测 5 条 112px、8 条 61px、12 条压到 60px 下限才溢出。
+            // 不设 `flex-1`：那会让这一层撑满整行，把后面的终端页签顶到最右端。
+            className={cn(
+              'flex min-w-0 gap-1',
+              pillVariant === 'chip' ? 'items-center' : 'items-end',
+            )}
             // 每个页签的槽位:可伸缩,下限 60px、上限 144px。页签多了先一起变窄
             // (标题渐隐/截断),每格窄到 60px 才溢出这一行去滚 —— 这是 ZCode 侧栏
             // 页签条的规则(`flex-[1_1_9.75rem] min-w-15 max-w-39`,译为 156/60/156;
