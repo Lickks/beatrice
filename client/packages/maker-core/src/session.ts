@@ -777,12 +777,23 @@ export class Session {
     }
     const preempt = this.handle.preempt ?? this.handle.requestGracefulStop;
     if (!preempt || !this.isHandleTurnRunning()) return;
-    this.clearTurnStallWatchdog();
     this.startEventLoopIfNeeded();
     this.preemptsInFlight += 1;
+    const abortController = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | null = null;
     try {
-      await preempt.call(this.handle);
+      await Promise.race([
+        preempt.call(this.handle, { signal: abortController.signal }),
+        new Promise<void>((_, reject) => {
+          timeout = setTimeout(() => {
+            abortController.abort();
+            reject(new Error('Foreground preempt confirmation timed out'));
+          }, GRACEFUL_STOP_CONFIRMATION_TIMEOUT_MS);
+          (timeout as unknown as { unref?: () => void }).unref?.();
+        }),
+      ]);
     } finally {
+      if (timeout) clearTimeout(timeout);
       this.preemptsInFlight -= 1;
     }
   }

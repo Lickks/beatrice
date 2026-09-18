@@ -3623,6 +3623,9 @@ export class ClaudeCodeAgent extends BaseAgent {
       runningBackgroundTasks.clear();
       terminalBackgroundTaskIds.clear();
       preemptedWakeTaskIds.clear();
+      preemptedWakePending = false;
+      if (preemptedWakeInterruptTimer) clearTimeout(preemptedWakeInterruptTimer);
+      preemptedWakeInterruptTimer = null;
       suppressPreemptedWakeContinuation = false;
       closed = true;
       try { dismissAllPending('session_closed', 'deny'); } catch (e) {
@@ -3752,7 +3755,14 @@ export class ClaudeCodeAgent extends BaseAgent {
     // “立即发送”只中断前台。被它脱离出来的 wake 任务继续跑、继续更新卡片，
     // 但不再拥有自动开启顶层 continuation 的权利。
     const preemptedWakeTaskIds = new Set<string>();
+    let preemptedWakePending = false;
     let suppressPreemptedWakeContinuation = false;
+    let preemptedWakeInterruptTimer: NodeJS.Timeout | null = null;
+    const clearPreemptedWakeSuppression = (): void => {
+      if (preemptedWakeInterruptTimer) clearTimeout(preemptedWakeInterruptTimer);
+      preemptedWakeInterruptTimer = null;
+      suppressPreemptedWakeContinuation = false;
+    };
 
     type ContinuationTaskState = 'running' | 'completed' | 'failed' | 'stopped';
     type ContinuationClaim = {
@@ -4054,26 +4064,8 @@ export class ClaudeCodeAgent extends BaseAgent {
         const wasPreemptedWakeTask = preemptedWakeTaskIds.delete(taskId);
         runningBackgroundTasks.delete(taskId);
         terminalBackgroundTaskIds.add(taskId);
-        if (wasPreemptedWakeTask && status !== 'stopped' && !turnInFlight) {
-          suppressPreemptedWakeContinuation = true;
-          log.info('interrupting background-task wake after foreground preempt', {
-            taskId,
-            status,
-          });
-          void q.interrupt().then(
-            () => {
-              if (!suppressPreemptedWakeContinuation || turnInFlight) return;
-              suppressPreemptedWakeContinuation = false;
-              emitTurnBoundary('preempted_background_wake_interrupted');
-            },
-            (error) => {
-              suppressPreemptedWakeContinuation = false;
-              log.warn('failed to interrupt background-task wake after foreground preempt', {
-                taskId,
-                error: String(error),
-              });
-            },
-          );
+        if (wasPreemptedWakeTask && status !== 'stopped') {
+          preemptedWakePending = true;
         }
         const claim = activeContinuationClaim();
         if (
@@ -4575,7 +4567,8 @@ export class ClaudeCodeAgent extends BaseAgent {
       runningBackgroundTasks.clear();
       terminalBackgroundTaskIds.clear();
       preemptedWakeTaskIds.clear();
-      suppressPreemptedWakeContinuation = false;
+      preemptedWakePending = false;
+      clearPreemptedWakeSuppression();
       void (async () => {
         try {
           for await (const rawMsg of currentQ) {
@@ -4698,14 +4691,42 @@ export class ClaudeCodeAgent extends BaseAgent {
             )?.parent_tool_use_id;
             const isTopLevelProviderActivity =
               typeof rawParentToolUseId !== 'string' || rawParentToolUseId.length === 0;
+            const topLevelTurnActivity =
+              isTopLevelProviderActivity &&
+              (rawType === 'assistant' || rawType === 'stream_event' || rawType === 'result');
+            if (
+              preemptedWakePending &&
+              !turnInFlight &&
+              !turnState.interruptRequested &&
+              queuedBridgeTurns === 0 &&
+              topLevelTurnActivity
+            ) {
+              preemptedWakePending = false;
+              suppressPreemptedWakeContinuation = true;
+              preemptedWakeInterruptTimer = setTimeout(() => {
+                if (!suppressPreemptedWakeContinuation) return;
+                clearPreemptedWakeSuppression();
+                emitTurnBoundary('preempted_background_wake_timeout');
+              }, 5_000);
+              (preemptedWakeInterruptTimer as unknown as { unref?: () => void }).unref?.();
+              log.info('interrupting automatic continuation from preempted background task', {
+                rawType,
+                sdkSessionId,
+              });
+              void q.interrupt().catch((error) => {
+                clearPreemptedWakeSuppression();
+                log.warn('failed to interrupt preempted automatic continuation', {
+                  error: String(error),
+                });
+              });
+            }
             if (
               suppressPreemptedWakeContinuation &&
               !turnInFlight &&
-              isTopLevelProviderActivity &&
-              (rawType === 'assistant' || rawType === 'stream_event' || rawType === 'result')
+              topLevelTurnActivity
             ) {
               if (rawType === 'result') {
-                suppressPreemptedWakeContinuation = false;
+                clearPreemptedWakeSuppression();
                 emitTurnBoundary('preempted_background_wake_suppressed');
               }
               log.debug('suppressing automatic continuation from preempted background task', {
@@ -5788,6 +5809,8 @@ export class ClaudeCodeAgent extends BaseAgent {
           // 防止 runtime setter 在 user turn 尚未登记时把 /compact 注入成未标记 turn。
         }
 
+        // 新的显式用户 turn 会自然消费此前完成的后台任务通知，不再单独唤醒模型。
+        preemptedWakePending = false;
         // 兜底重置 currentTurn —— 上一 turn 异常 / abort 时 endTurn 可能没跑,
         // 防止 currentTurn 残留累加到下一 turn (lastApi / contextWindow / cost 跨 turn 保留)
         beginNewTurn();
@@ -5979,7 +6002,6 @@ export class ClaudeCodeAgent extends BaseAgent {
         }
         turnState.interruptRequested = true;
         turnState.interruptGeneration = generation;
-        dismissAllPending('foreground_preempted', 'deny');
 
         // An awaiting provider continuation keeps Session busy even though the
         // foreground turn has already ended. Release only that product-turn

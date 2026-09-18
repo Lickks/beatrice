@@ -12443,6 +12443,11 @@ export class CodexAgent extends BaseAgent {
       },
 
       async preempt(preemptOpts) {
+        const cancelledYield = cancelActiveYieldContinuation('foreground preempt');
+        if (cancelledYield && !currentTurnId) {
+          emitCancelledYieldProductDone();
+          return;
+        }
         const retryState = overloadRetry;
         if (
           retryState &&
@@ -12458,7 +12463,6 @@ export class CodexAgent extends BaseAgent {
         if (skipIfStaleHost('turn/interrupt')) throw new Error('Codex host is stale');
         const turnId = currentTurnId;
         turnInterruptOrigins.set(turnId, { source: 'user-stop' });
-        dismissAllPending('turn_interrupted', 'deny');
         dismissPendingUserInputForTurn(turnId, 'turn_interrupted');
         resetUpstreamIdleForTurnEnd();
         const request = host.request(Method.TurnInterrupt, { threadId, turnId });
