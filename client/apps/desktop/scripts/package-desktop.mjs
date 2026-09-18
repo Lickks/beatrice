@@ -46,6 +46,7 @@ import {
   DESKTOP_ROOT,
   REPO_RELEASE_DIR,
   loadDotenv,
+  packagedAppName,
   sha256,
   writePackageVersion,
   runDbValidate,
@@ -217,7 +218,9 @@ function runForgeMake({ region, version, noSign }) {
     ['run', '--cwd', DESKTOP_ROOT, 'electron-forge', 'make', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
     { stdio: 'inherit', env: forgeEnv },
   );
-  const packagedDir = path.join(DESKTOP_ROOT, 'out', TARGET_PLATFORM_KEY);
+  // electron-packager 把应用目录命名成 <appName>-<platform>-<arch>：appName 由
+  // region 派生（cn/global 都是 Beatrice），不是平台键本身。
+  const packagedDir = path.join(DESKTOP_ROOT, 'out', `${packagedAppName(region)}-${TARGET_PLATFORM_KEY}`);
   if (!fs.existsSync(packagedDir)) {
     throw new Error(
       `electron-forge make 结束但没有应用目录 ${packagedDir}。不要把空成功当成已打包。`,
@@ -258,9 +261,9 @@ function findSetupExe(makeBaseDir) {
   return walk(makeBaseDir);
 }
 
-async function finishWindows({ artifactDir, baseName, versionless, allowUnsigned, noSign }) {
+async function finishWindows({ artifactDir, baseName, versionless, allowUnsigned, noSign, region }) {
   const makeBaseDir = path.join(DESKTOP_ROOT, 'out', 'make');
-  const packagedDir = path.join(DESKTOP_ROOT, 'out', TARGET_PLATFORM_KEY);
+  const packagedDir = path.join(DESKTOP_ROOT, 'out', `${packagedAppName(region)}-${TARGET_PLATFORM_KEY}`);
   if (!fs.existsSync(packagedDir)) {
     console.error(`ERROR: packaged app directory missing: ${packagedDir}`);
     process.exit(1);
@@ -420,7 +423,13 @@ async function main() {
 
   // drizzle 资源校验(packaged 内路径)。
   verifyPackagedDrizzle(
-    path.join(DESKTOP_ROOT, 'out', TARGET_PLATFORM_KEY, 'resources', 'drizzle'),
+    path.join(
+      DESKTOP_ROOT,
+      'out',
+      `${packagedAppName(region)}-${TARGET_PLATFORM_KEY}`,
+      'resources',
+      'drizzle',
+    ),
   );
 
   if (skipSmoke) {
@@ -442,6 +451,7 @@ async function main() {
       versionless,
       allowUnsigned,
       noSign,
+      region,
     }));
 
     const buildInfo = buildBuildInfo({
