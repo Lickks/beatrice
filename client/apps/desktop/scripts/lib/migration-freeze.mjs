@@ -150,8 +150,10 @@ export function readMigrationBaseline(repoRoot) {
 export function findBaselineMigrationChanges(repoRoot) {
   const baseline = readMigrationBaseline(repoRoot);
   const violations = [];
+  const migrationPaths = [];
   for (const [fileName, expectedHash] of Object.entries(baseline.migrations)) {
     const gitPath = `apps/desktop/drizzle/${fileName}`;
+    migrationPaths.push(gitPath);
     const currentPath = path.join(repoRoot, ...gitPath.split('/'));
     if (!fs.existsSync(currentPath)) {
       violations.push({ path: gitPath, kind: 'deleted' });
@@ -180,6 +182,7 @@ export function findBaselineMigrationChanges(repoRoot) {
     sourceCommit: baseline.sourceCommit,
     runtimeSourceCommit: baseline.runtimeSourceCommit,
     migrationCount: Object.keys(baseline.migrations).length,
+    migrationPaths,
     runtimeScriptCount: runtimeScriptPaths.length,
     runtimeScriptPaths,
     violations,
@@ -200,10 +203,15 @@ function companionScriptPath(sqlPath) {
 /**
  * 比较某个新仓 commit 中已有的 migration SQL + companion TS 与当前工作树。
  *
- * 从迁仓首个 commit 起就存在的 companion 由固定基线保护；这里跳过这些路径，
- * 避免 main 曾误改历史脚本后，正确恢复反而被错误的 main tree 阻断。
+ * 从迁仓首个 commit 起就存在的 SQL 和 companion 由固定基线保护；这里跳过这些路径，
+ * 避免 main 曾误改历史 migration 后，正确恢复反而被错误的 main tree 阻断。
  */
-export function findFrozenMigrationChanges(repoRoot, ref, authoritativeRuntimePaths = new Set()) {
+export function findFrozenMigrationChanges(
+  repoRoot,
+  ref,
+  authoritativeRuntimePaths = new Set(),
+  authoritativeMigrationPaths = new Set(),
+) {
   const commit = resolveCommit(repoRoot, ref);
   const repoPrefix = repositoryGitPrefix(repoRoot).replace(/\/$/, '');
   const gitPrefix = repoPrefix ? `${repoPrefix}/` : '';
@@ -262,10 +270,12 @@ export function findFrozenMigrationChanges(repoRoot, ref, authoritativeRuntimePa
       violations.push({ path: gitPath, kind: 'deleted' });
       continue;
     }
-    const frozenContent = runGit(repoRoot, ['show', `${commit}:${repoGitPath(gitPath)}`]);
-    const currentContent = fs.readFileSync(currentPath, 'utf-8');
-    if (normalizedSha256(frozenContent) !== normalizedSha256(currentContent)) {
-      violations.push({ path: gitPath, kind: 'modified' });
+    if (!authoritativeMigrationPaths.has(gitPath)) {
+      const frozenContent = runGit(repoRoot, ['show', `${commit}:${repoGitPath(gitPath)}`]);
+      const currentContent = fs.readFileSync(currentPath, 'utf-8');
+      if (normalizedSha256(frozenContent) !== normalizedSha256(currentContent)) {
+        violations.push({ path: gitPath, kind: 'modified' });
+      }
     }
 
     const scriptPath = companionScriptPath(gitPath);
@@ -334,7 +344,12 @@ export function validateMigrationFreeze(repoRoot, env = process.env) {
   const fixedCheck = findBaselineMigrationChanges(repoRoot);
   const baseline = resolveMainBaseline(repoRoot, env);
   const mainCheck = baseline
-    ? findFrozenMigrationChanges(repoRoot, baseline.commit, new Set(fixedCheck.runtimeScriptPaths))
+    ? findFrozenMigrationChanges(
+        repoRoot,
+        baseline.commit,
+        new Set(fixedCheck.runtimeScriptPaths),
+        new Set(fixedCheck.migrationPaths),
+      )
     : null;
   return { fixedCheck, baseline, mainCheck };
 }

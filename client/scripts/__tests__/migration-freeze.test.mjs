@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   findBaselineMigrationChanges,
@@ -259,4 +260,83 @@ test('fixed runtime baseline permits restoring a script after main recorded a ba
   } finally {
     fixture.cleanup();
   }
+});
+
+test('fixed SQL baseline permits restoring a migration after main recorded a bad identity', () => {
+  const fixture = createFixture();
+  const migrationPath = path.join(
+    fixture.repo,
+    'apps',
+    'desktop',
+    'drizzle',
+    '0000_init.sql',
+  );
+  try {
+    const canonical = fs.readFileSync(migrationPath, 'utf-8');
+    fs.writeFileSync(migrationPath, 'CREATE TABLE sample (id TEXT PRIMARY KEY, name TEXT);\n');
+    git(fixture.repo, 'add', migrationPath);
+    git(fixture.repo, 'commit', '-m', 'bad historical edit');
+    const badMain = git(fixture.repo, 'rev-parse', 'HEAD');
+
+    fs.writeFileSync(migrationPath, canonical);
+    const result = validateMigrationFreeze(fixture.repo, {
+      XDT_MIGRATION_BASE_REF: badMain,
+    });
+    assert.deepEqual(result.fixedCheck.violations, []);
+    assert.deepEqual(result.mainCheck?.violations, []);
+
+    fs.rmSync(migrationPath);
+    const deletedResult = validateMigrationFreeze(fixture.repo, {
+      XDT_MIGRATION_BASE_REF: badMain,
+    });
+    assert.deepEqual(deletedResult.fixedCheck.violations, [
+      { path: 'apps/desktop/drizzle/0000_init.sql', kind: 'deleted' },
+    ]);
+    assert.deepEqual(deletedResult.mainCheck?.violations, [
+      { path: 'apps/desktop/drizzle/0000_init.sql', kind: 'deleted' },
+    ]);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test('Git baseline still freezes migrations outside the fixed baseline', () => {
+  const fixture = createFixture();
+  const migrationPath = path.join(
+    fixture.repo,
+    'apps',
+    'desktop',
+    'drizzle',
+    '0001_new.sql',
+  );
+  try {
+    fs.writeFileSync(migrationPath, 'ALTER TABLE sample ADD COLUMN name TEXT;\n');
+    git(fixture.repo, 'add', migrationPath);
+    git(fixture.repo, 'commit', '-m', 'new migration');
+    const mainWithNewMigration = git(fixture.repo, 'rev-parse', 'HEAD');
+
+    fs.writeFileSync(migrationPath, 'ALTER TABLE sample ADD COLUMN title TEXT;\n');
+    const result = validateMigrationFreeze(fixture.repo, {
+      XDT_MIGRATION_BASE_REF: mainWithNewMigration,
+    });
+    assert.deepEqual(result.fixedCheck.violations, []);
+    assert.deepEqual(result.mainCheck?.violations, [
+      { path: 'apps/desktop/drizzle/0001_new.sql', kind: 'modified' },
+    ]);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test('repository migration 0022 matches its fixed baseline hash', () => {
+  const clientRoot = fileURLToPath(new URL('../..', import.meta.url));
+  const drizzleDir = path.join(clientRoot, 'apps', 'desktop', 'drizzle');
+  const baseline = JSON.parse(
+    fs.readFileSync(path.join(drizzleDir, 'migration-baseline.json'), 'utf-8'),
+  );
+  const migration = fs.readFileSync(path.join(drizzleDir, '0022_curvy_luckman.sql'), 'utf-8');
+  const expectedHash = 'a932d234fdc7c96cdfb5a2f664ba0cc3d813cad56e9be4c3bd7108be3290589c';
+
+  assert.equal(baseline.migrations['0022_curvy_luckman.sql'], expectedHash);
+  assert.equal(normalizedSha256(migration), expectedHash);
 });
