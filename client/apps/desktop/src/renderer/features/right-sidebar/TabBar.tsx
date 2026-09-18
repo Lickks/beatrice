@@ -653,7 +653,11 @@ export interface TabPillShellProps {
   closeVisibility?: 'hover' | 'always';
   /**
    * 标题超长时右缘渐隐而不是打省略号(对齐 ZCode 的 mask 做法)。
-   * 只在调用方按 `flex-1 basis-0` 分配了宽度(即标题真的会被裁)时才需要。
+   *
+   * 只在标题**真的被裁**时才上遮罩 —— 遮罩是无条件把右缘 0.5rem 压到透明的,标题没
+   * 溢出时那一段就是末字本身:「终端 1」整块才五十来像素,数字正好落在这 0.5rem 里,
+   * 于是显示成发虚的灰字(细笔画的中文同样会被压掉一点)。判据靠实测宽度,见
+   * `useTitleOverflowMask`。
    */
   fadeTitle?: boolean;
   /** pill 本体的额外类 —— 终端页签用它做「按条数均分、越多人越窄」。 */
@@ -693,10 +697,16 @@ export function TabPillShell({
   pillRef,
   style,
 }: TabPillShellProps) {
+  const titleRef = useRef<HTMLSpanElement | null>(null);
+  const titleOverflow = useTitleOverflowMask(fadeTitle, titleRef);
+  const titleFadeOn = fadeTitle && titleOverflow;
   return (
     <div
       ref={pillRef}
       style={style}
+      // 与页签总览同一口径的选中标记(见 TabOverview 的 data-active):两处都表示
+      // "用户正看着这一个",样式之外也给测试一个可观察的判据。
+      data-active={active ? '' : undefined}
       onContextMenu={onContextMenu}
       // auxclick 对所有非主键(中/右键)都会触发,这里只认中键(button === 1);
       // 右键走 onContextMenu 弹菜单,两者互不干扰。
@@ -749,8 +759,12 @@ export function TabPillShell({
           {icon}
         </span>
         <span
+          ref={titleRef}
           className={cn('truncate', fadeTitle && 'min-w-0', titleClassName)}
-          style={fadeTitle ? TITLE_FADE_STYLE : undefined}
+          // 引擎无关的"当前在上遮罩"标记：mask-image 的值带 calc()，jsdom 的样式
+          // 解析会整条丢掉（真实 Chromium 正常），只按 style 断言测不出东西。
+          data-title-fade={titleFadeOn ? '' : undefined}
+          style={titleFadeOn ? TITLE_FADE_STYLE : undefined}
         >
           {title}
         </span>
@@ -785,6 +799,39 @@ const TITLE_FADE_STYLE: React.CSSProperties = {
   maskImage: 'linear-gradient(to right, black calc(100% - 0.5rem), transparent)',
 };
 
+/**
+ * 标题是否真的被裁掉了 —— 决定要不要上渐隐遮罩。
+ *
+ * 不溢出时不加:遮罩压的是元素最右 0.5rem,而那一段就是末字本身。用实测宽度而不是
+ * 让调用方声明"我分配了 flex-1 basis-0",因为声明与实际是否截断是两件事 —— 终端
+ * 页签的标题框跟着文字宽度走,声明了也永远不会溢出,却把数字压淡了。
+ *
+ * jsdom 无布局(scrollWidth/clientWidth 恒 0):此时判为"没溢出",即不遮罩 —— 渲染
+ * 结果偏保守(完整文字),不会把测不到的标题误压成灰的。
+ */
+function useTitleOverflowMask(enabled: boolean, ref: React.RefObject<HTMLElement | null>) {
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    if (!enabled) {
+      setOverflow(false);
+      return;
+    }
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      setOverflow((prev) => {
+        const next = el.scrollWidth > el.clientWidth;
+        return prev === next ? prev : next;
+      });
+    };
+    measure();
+    // 面板拖宽 / 页签增删 / 字号变化都会改变是否溢出。
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [enabled, ref]);
+  return overflow;
+}
 
 function ChromeIconButton({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (

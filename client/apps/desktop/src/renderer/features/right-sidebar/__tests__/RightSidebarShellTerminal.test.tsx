@@ -63,6 +63,14 @@ let terminalIpc: {
   reorder: ReturnType<typeof vi.fn>;
 };
 
+let rsbTabsIpc: {
+  list: ReturnType<typeof vi.fn>;
+  upsert: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn>;
+  setActive: ReturnType<typeof vi.fn>;
+  reorder: ReturnType<typeof vi.fn>;
+};
+
 function installElectronApi(): void {
   terminalIpc = {
     list: vi.fn(async () => ({ tabs: [], activeTabId: null })),
@@ -73,15 +81,16 @@ function installElectronApi(): void {
   };
   const noop = vi.fn(async () => undefined);
   const off = vi.fn(() => () => undefined);
+  rsbTabsIpc = {
+    list: vi.fn(async () => ({ tabs: [], activeTabId: null })),
+    upsert: noop,
+    close: noop,
+    setActive: noop,
+    reorder: noop,
+  };
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     localDb: {
-      rightSidebarTabs: {
-        list: vi.fn(async () => ({ tabs: [], activeTabId: null })),
-        upsert: noop,
-        close: noop,
-        setActive: noop,
-        reorder: noop,
-      },
+      rightSidebarTabs: rsbTabsIpc,
       workspaceTerminalTabs: terminalIpc,
     },
     terminal: {
@@ -127,6 +136,10 @@ function renderShell(props: Record<string, unknown> = {}): void {
 }
 
 beforeEach(() => {
+  // jsdom 没有 Element.prototype.scrollTo，而 active 页签挂载时会把自身滚进容器视口
+  // （TabBar 的 scrollTabIntoContainerView）—— 缺这个方法会让整棵树在 effect 里抛，
+  // 后续断言只会看到空 DOM。
+  Element.prototype.scrollTo ??= () => {};
   installElectronApi();
   resetRsbStore();
   resetTerminalStore();
@@ -229,6 +242,69 @@ describe('RightSidebarShell × 工作区终端', () => {
 
     await waitFor(() => expect(screen.queryByTestId('workspace-terminal-tabs')).toBeTruthy());
     expect(terminalIpc.upsert).not.toHaveBeenCalled();
+  });
+
+  it('drops the RSB highlight while the terminal owns the content area', async () => {
+    rsbTabsIpc.list.mockResolvedValueOnce({
+      tabs: [
+        { id: 'tab-file', kind: 'file-browser', state: null },
+        { id: 'tab-review', kind: 'review', state: null },
+      ],
+      activeTabId: 'tab-file',
+    });
+    __setBucketForTesting(AWB_WORKDIR, {
+      hydrated: true,
+      tabs: [{ id: 'wst_1', state: null, createdAt: 1 }],
+      activeTabId: 'wst_1',
+    });
+    renderShell();
+
+    // 先看 RSB：文件浏览器是当前那个，所以它带选中标记。
+    const filePill = await waitFor(() => {
+      const row = document.querySelector('[data-sortable-id="tab-file"]');
+      const pill = row?.querySelector('[data-active]');
+      expect(pill).toBeTruthy();
+      return pill as HTMLElement;
+    });
+    expect(filePill.getAttribute('data-active')).toBe('');
+
+    // 切去看终端：同一时刻只能有一个"用户正看着"的页签，文件浏览器必须灭掉。
+    const group = await screen.findByTestId('workspace-terminal-tabs');
+    fireEvent.click(group.querySelectorAll('button')[0]);
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-sortable-id="tab-file"] [data-active]')).toBeNull(),
+    );
+    // 终端那条接上标记，且内容区确实归了终端。
+    expect(group.querySelector('[data-active]')).toBeTruthy();
+    expect(screen.getByTestId('terminal-body').closest('.hidden')).toBeNull();
+  });
+
+  it('restores the RSB highlight when a terminal is no longer shown', async () => {
+    rsbTabsIpc.list.mockResolvedValueOnce({
+      tabs: [{ id: 'tab-file', kind: 'file-browser', state: null }],
+      activeTabId: 'tab-file',
+    });
+    __setBucketForTesting(AWB_WORKDIR, {
+      hydrated: true,
+      tabs: [{ id: 'wst_1', state: null, createdAt: 1 }],
+      activeTabId: 'wst_1',
+    });
+    renderShell();
+
+    const group = await screen.findByTestId('workspace-terminal-tabs');
+    fireEvent.click(group.querySelectorAll('button')[0]);
+    await waitFor(() =>
+      expect(document.querySelector('[data-sortable-id="tab-file"] [data-active]')).toBeNull(),
+    );
+
+    // 点回那个 RSB 页签：内容区还给它，选中标记也要回来（store 里的 active 没被改过，
+    // 只是终端占位期间不参与高亮）。
+    fireEvent.click(document.querySelector('[data-sortable-id="tab-file"] button') as HTMLElement);
+    await waitFor(() =>
+      expect(document.querySelector('[data-sortable-id="tab-file"] [data-active]')).toBeTruthy(),
+    );
+    expect(group.querySelector('[data-active]')).toBeNull();
   });
 
   it('keeps the RSB content visible until a terminal is actually shown', async () => {

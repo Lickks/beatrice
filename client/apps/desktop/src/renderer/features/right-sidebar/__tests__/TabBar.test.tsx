@@ -9,7 +9,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-import { TabStrip } from '../TabBar';
+import { TabPillShell, TabStrip } from '../TabBar';
 import type { TabState } from '../types';
 
 // 两个不同 kind 的 tab —— 未注册 plugin 时走 fallback 图标/标题,label 即 KIND_LABEL_KEY。
@@ -161,6 +161,82 @@ describe('TabStrip 拖拽重排', () => {
       name: 'rightSidebar.tabs.tabCloseAria',
     })[0];
     expect(close?.hasAttribute('data-no-drag')).toBe(true);
+  });
+});
+
+describe('TabStrip 选中标记', () => {
+  // active 页签挂载时会把自身滚进容器视口，jsdom 没有 Element.prototype.scrollTo。
+  beforeEach(() => {
+    Element.prototype.scrollTo ??= () => {};
+  });
+
+  it('activeTabId 为 null 时没有任何页签带选中标记', () => {
+    // 终端占着内容区时 Shell 传的就是 null —— 那一刻 RSB 侧没有页签是用户正看着的，
+    // 所以文件浏览器那些不该继续亮着。
+    renderStrip();
+    expect(document.querySelectorAll('[data-active]')).toHaveLength(0);
+  });
+
+  it('activeTabId 命中的那一个才带选中标记', () => {
+    render(
+      <TabStrip
+        tabs={TABS}
+        activeTabId="tab-web"
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        onReorder={vi.fn()}
+        onAdd={vi.fn()}
+      />,
+    );
+    const marked = document.querySelectorAll('[data-active]');
+    expect(marked).toHaveLength(1);
+    expect(marked[0].closest('[data-sortable-id]')?.getAttribute('data-sortable-id')).toBe(
+      'tab-web',
+    );
+  });
+});
+
+describe('TabPillShell 标题渐隐按需上', () => {
+  const LONG_TITLE = 'Terminal 12 — a very long title that cannot fit';
+  const SHORT_TITLE = '终端 1';
+
+  function renderPill(title: string, fadeTitle: boolean) {
+    render(
+      <TabPillShell
+        active={false}
+        icon={null}
+        title={title}
+        fadeTitle={fadeTitle}
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        closeAriaLabel="close"
+      />,
+    );
+    return screen.getByText(title);
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('标题没被裁就不上遮罩', () => {
+    // 遮罩无条件压掉右缘 0.5rem，标题短时那一段就是末字本身：「终端 1」的数字会被
+    // 压成发虚的灰字，这是用户实际看到的问题。
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(51);
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(51);
+    expect(renderPill(SHORT_TITLE, true).hasAttribute('data-title-fade')).toBe(false);
+  });
+
+  it('标题真被裁时才上遮罩', () => {
+    // 断的是组件自己的标记而不是 style.maskImage：遮罩值里带 calc()，jsdom 的样式
+    // 解析会整条丢掉（真实 Chromium 正常），按 style 断言测不出东西。
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(300);
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(144);
+    expect(renderPill(LONG_TITLE, true).hasAttribute('data-title-fade')).toBe(true);
+  });
+
+  it('没开 fadeTitle 的页签永远不上遮罩', () => {
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(300);
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(144);
+    expect(renderPill(LONG_TITLE, false).hasAttribute('data-title-fade')).toBe(false);
   });
 });
 

@@ -367,6 +367,18 @@ export function RightSidebarShell({
     terminalBucket.tabs.length > 0;
 
   /**
+   * 页签行要标成"当前"的那个 RSB 页签。
+   *
+   * 终端占着内容区时 RSB 侧没有任何页签是用户正看着的，所以传 null：不然点终端会有
+   * 两个页签同时亮（文件浏览器那颗一直保持高亮）。store 里的 activeTabId 不动 —— 它
+   * 记的是"切回 RSB 时该显示哪个"，切走再切回要恢复。页签总览（▾）一直是这个口径，
+   * 这里跟上，两处一致。
+   *
+   * 只喂页签外观与"把 active 滚进视野"；快捷键切换 / 关闭读的是 store，不走这里。
+   */
+  const rowActiveTabId = terminalOwnsContent ? null : activeTabId;
+
+  /**
    * 点终端页签：切到那一条，并把内容区让给终端。
    *
    * 与点 RSB 页签的区别在于「谁占内容区」是个两态开关，而不是一个 tab 列表里的
@@ -722,7 +734,7 @@ export function RightSidebarShell({
               内容驱动,百分比高度会退化。 */}
           <TabStrip
             tabs={tabs}
-            activeTabId={activeTabId}
+            activeTabId={rowActiveTabId}
             sessionId={sessionId}
             onActivate={handleActivate}
             onClose={handleClose}
@@ -769,7 +781,7 @@ export function RightSidebarShell({
       ) : (
         <TabBar
           tabs={tabs}
-          activeTabId={activeTabId}
+          activeTabId={rowActiveTabId}
           sessionId={sessionId}
           onActivate={handleActivate}
           onClose={handleClose}
