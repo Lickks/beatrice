@@ -1110,6 +1110,7 @@ def test_build_bwrap_command_shape() -> None:
         assert "--unshare-pid" in short_argv
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 bwrap / POSIX 路径（本机没有 bwrap，路径契约也不成立）')
 def test_build_bwrap_command_term_jail_is_single_workspace() -> None:
     """Interactive /term sees one workspace + a throwaway HOME, nothing else.
 
@@ -1392,6 +1393,7 @@ def test_codex_home_customization_links(tmp_path: Path) -> None:
         _ensure_relative_link(foreign, "../../../../.codex/skills", uid, gid)
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 bwrap / POSIX 路径（本机没有 bwrap，路径契约也不成立）')
 def test_build_bwrap_command_codex_ro_bind(monkeypatch) -> None:
     """codex standalone is statically linked (musl, verified 2026-09-04) —
     the sandbox only needs this one ro-bind, but skipping it entirely makes
@@ -1425,6 +1427,7 @@ def test_build_bwrap_command_codex_ro_bind(monkeypatch) -> None:
         assert "/opt/awb" in declared_dirs
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 bwrap / POSIX 路径（本机没有 bwrap，路径契约也不成立）')
 def test_build_bwrap_command_codex_extra_ro_bind_pairs() -> None:
     """The metering-backdoor gate's mechanism (契约 §1 / P1 实测): a platform
     file living OUTSIDE personal_root gets ro-bind-mounted onto a path INSIDE

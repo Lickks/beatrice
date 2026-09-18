@@ -107,17 +107,13 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
 
 ### Server 测试怎么跑
 
-`server/tests/` 一个入口，`cd server && python -m pytest`。远程没有 MySQL / Docker / 起着的执行节点，但**排除 8 个依赖外部服务的文件后其余可以整跑**，十几秒跑完，够当结构性改动的回归网：
+`server/tests/` 一个入口，`cd server && python -m pytest`。**本机直跑，不需要 `--ignore` 清单，也不该有红色**：依赖 MySQL 的用例由 `tests/conftest.py` 自动标 skip（本机连不上就跳，有库的环境真跑），POSIX 专属用例自带 `skipif(nt)`。全量十几秒到一分钟，够当结构性改动的回归网。
 
 ```bash
-cd server && python -m pytest -q -p no:cacheprovider \
-  --ignore=tests/test_admin_isolation.py --ignore=tests/test_fs_rename.py \
-  --ignore=tests/test_control_store_mysql.py --ignore=tests/test_server_download.py \
-  --ignore=tests/test_workspace_exec.py --ignore=tests/test_resume_and_compact.py \
-  --ignore=tests/test_workspace_delete.py --ignore=tests/test_mysql_config.py
+cd server && python -m pytest -q -p no:cacheprovider
 ```
 
-小改动只跑 `grep` 出的相关文件；动结构 / 改 import / 拆包先 `--collect-only` 验所有 import，再按上面的排除清单跑全量——这类回归靠 grep 找不全。
+小改动只跑 `grep` 出的相关文件；动结构 / 改 import / 拆包先 `--collect-only` 验所有 import，再整跑——这类回归靠 grep 找不全。**本机跳掉的那些要在 Linux 容器里再跑一遍**（把改动过的 `server/tests/*.py` 拷进一次性容器，镜像 `beatrice-execution-node:lab` + `pip install pytest httpx`）：容器里 skip 数必须比本机少，否则就是「跳过换全绿」。分层规则见 [`docs/guides/测试规范.md`](docs/guides/测试规范.md) 第 8 节。
 
 ### 改动同步到本机
 

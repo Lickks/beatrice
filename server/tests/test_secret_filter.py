@@ -104,7 +104,7 @@ class SecretFilterTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(
             codex_auth, "STATE_DIR", Path(tmp) / "codex-auth"
-        ), patch("os.chown", lambda *a, **k: None):
+        ):
             try:
                 codex_auth.save_oauth(
                     {

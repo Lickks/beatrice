@@ -8,6 +8,8 @@ review 盯不住，所以在这里钉死。
 from __future__ import annotations
 
 import os
+
+import pytest
 import subprocess
 import tempfile
 import unittest
@@ -71,6 +73,7 @@ class DropPrivilegesTest(unittest.TestCase):
         self.assertIsNone(git_probe.drop_privileges_preexec(1000, None))
         self.assertIsNone(git_probe.drop_privileges_preexec(None, 1000))
 
+    @pytest.mark.skipif(os.name == "nt", reason='需要 POSIX 的 setuid/setgid 降权（本机没有 preexec_fn）')
     def test_identity_produces_a_preexec(self) -> None:
         self.assertIsNotNone(git_probe.drop_privileges_preexec(1000, 1000))
 
@@ -82,6 +85,7 @@ class RunGitDemotionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
+    @pytest.mark.skipif(os.name == "nt", reason='需要 POSIX 的 setuid/setgid 降权（本机没有 preexec_fn）')
     def test_passes_preexec_and_scrubbed_env(self) -> None:
         with mock.patch.object(git_probe.subprocess, "run") as run:
             with mock.patch.dict(

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
+import pytest
 from awb_common.store.types import Operator, Workspace
 from awb_common.isolation import build_bwrap_command
 from awb_node.session.term import (
@@ -321,6 +323,7 @@ class TermHostLruTest(unittest.TestCase):
 class TermBashrcTest(unittest.TestCase):
     """The rcfile loads the operator's own rc but keeps the deny stub in front."""
 
+    @pytest.mark.skipif(os.name == "nt", reason='POSIX 路径契约（本机 /tmp 解析成盘符路径）')
     def test_user_rc_runs_and_deny_bin_stays_first_on_path(self) -> None:
         import os
         import shutil

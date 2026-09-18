@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+
+import pytest
 import tempfile
 import unittest
 from pathlib import Path
@@ -203,6 +205,7 @@ class CodexTranscriptTests(unittest.TestCase):
         res = fsmod.list_agent_transcripts(agent="claude-code", home_dir=self.home)
         self.assertEqual(res["files"], [])
 
+    @pytest.mark.skipif(os.name == "nt", reason='POSIX 路径与 LF 行尾契约（本机是盘符路径 + CRLF）')
     def test_reads_a_rollout(self) -> None:
         target = self._rollout("t1")
         res = fsmod.read_agent_transcript(str(target), agent="codex", home_dir=self.home)
@@ -242,6 +245,7 @@ class TranscriptAgentParamTests(unittest.TestCase):
                 fsmod.read_agent_transcript("/x/y.jsonl", agent="", home_dir=Path(td))
             self.assertEqual(ctx.exception.code, "transcript_agent_invalid")
 
+    @pytest.mark.skipif(os.name == "nt", reason='POSIX 路径与 LF 行尾契约（本机是盘符路径 + CRLF）')
     def test_transcript_roots_match_the_dirs_the_engines_actually_use(self) -> None:
         """记录目录与供给 / spawn 时用的那两处必须是同一个目录。
 

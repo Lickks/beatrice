@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import io
+import json
+import os
+import zipfile
 from pathlib import Path
 
 import pytest
-
-import io
-import json
-import zipfile
-
 from awb_node.workspace.fs import (
     FsError,
     ensure_claude_skill_dirs,
@@ -312,6 +311,7 @@ def test_install_claude_skill_project_scope(tmp_path: Path) -> None:
     assert dest.is_file()
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 symlink 权限（Windows 非开发者模式下创建符号链接被拒）')
 def test_install_claude_skill_user_scope_links_claude_dir_to_shared_dir(tmp_path: Path) -> None:
     """User scope 真身落在共享的 .agents/skills；.claude/skills 是指回去的链接，专门迁就
     不认识 .agents/ 的 Claude Code —— Codex 原生扫 .agents/skills，不需要任何链接。"""
@@ -334,6 +334,7 @@ def test_install_claude_skill_user_scope_links_claude_dir_to_shared_dir(tmp_path
         assert any(s["name"] == "text-install" for s in listed["skills"]), agent
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 symlink 权限（Windows 非开发者模式下创建符号链接被拒）')
 def test_install_claude_skill_project_scope_links_into_agents_dir(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
@@ -358,6 +359,7 @@ def test_install_claude_skill_project_scope_links_into_agents_dir(tmp_path: Path
     assert any(s["name"] == "proj-text" for s in res["skills"])
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 symlink 权限（Windows 非开发者模式下创建符号链接被拒）')
 def test_list_agent_skills_repairs_preexisting_claude_only_skill(tmp_path: Path) -> None:
     """存量 skill(方向翻转之前装的,或 agent 直接手写的)只有 .claude/skills 真身,
     .agents/skills 什么都没有——列 claude-code 一次就该自动补上链接,不用重装。"""
@@ -378,6 +380,7 @@ def test_list_agent_skills_repairs_preexisting_claude_only_skill(tmp_path: Path)
     assert any(s["name"] == "domain-modeling" for s in codex_listed["skills"])
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 symlink 权限（Windows 非开发者模式下创建符号链接被拒）')
 def test_list_agent_skills_repairs_preexisting_agents_only_skill(tmp_path: Path) -> None:
     """反过来:真身只在 .agents/skills(比如上游本地流程装的),.claude/skills 那边
     补个链接。"""
@@ -432,6 +435,7 @@ def test_ensure_claude_skill_dirs(tmp_path: Path) -> None:
     assert out["home"].endswith("home")
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 symlink 权限（Windows 非开发者模式下创建符号链接被拒）')
 def test_install_skill_package_and_uninstall(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
@@ -465,6 +469,7 @@ def test_install_skill_package_and_uninstall(tmp_path: Path) -> None:
     assert not link.exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 symlink 权限（Windows 非开发者模式下创建符号链接被拒）')
 def test_install_skill_package_overwrites_old_direction_layout(tmp_path: Path) -> None:
     """真身/链接方向翻转前装过的 skill（真身在 .claude/skills，链接在 .agents/skills）
     换成同名新包重装（overwrite）不能崩、不能丢内容——新真身落共享目录，旧目录被正确

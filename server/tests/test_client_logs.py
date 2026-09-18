@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+import pytest
 from awb_common.admin import client_logs
 
 
@@ -58,6 +59,7 @@ class StoreBatchTest(unittest.TestCase):
         lines = (self._dir() / "logs.jsonl").read_text().strip().split("\n")
         self.assertEqual(len(lines), 5)
 
+    @pytest.mark.skipif(os.name == "nt", reason='NTFS 不保留 0o600（落成 0o666），mode 位契约只在 POSIX 成立')
     def test_files_are_private(self):
         client_logs.store_batch(self.data, "marcus", {"meta": _meta(), "logs": _logs()})
         target = self._dir()

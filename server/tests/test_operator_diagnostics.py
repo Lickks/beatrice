@@ -29,6 +29,16 @@ def _today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
 
+def _recent(seconds_ago: int = 60) -> str:
+    """最近 N 秒前的时间戳。
+
+    用例里的行必须落在 ``read_node_log`` 的默认窗口内：``since_ms=0`` 不是「不设
+    下限」，而是走 ``_DEFAULT_SINCE_MS``（最近 24 小时）。写死日期的话，过了那天
+    这些行就整片读不到，断言变成「0 != 2」，看起来像过滤逻辑坏了。
+    """
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - seconds_ago)) + ".000Z"
+
+
 class ReadNodeLogTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -46,9 +56,9 @@ class ReadNodeLogTests(unittest.TestCase):
             "execution-node.log",
             "\n".join(
                 [
-                    _line("2026-09-14T10:00:00.000Z", "INFO", "alice", "a1", "s1"),
-                    _line("2026-09-14T10:00:01.000Z", "INFO", "bob", "b1"),
-                    _line("2026-09-14T10:00:02.000Z", "ERROR", "alice", "a2", "s1"),
+                    _line(_recent(120), "INFO", "alice", "a1", "s1"),
+                    _line(_recent(90), "INFO", "bob", "b1"),
+                    _line(_recent(60), "ERROR", "alice", "a2", "s1"),
                 ]
             )
             + "\n",
@@ -61,7 +71,7 @@ class ReadNodeLogTests(unittest.TestCase):
     def test_traceback_continuation_attached(self) -> None:
         self._write(
             "execution-node.log",
-            _line("2026-09-14T10:00:00.000Z", "ERROR", "alice", "boom")
+            _line(_recent(60), "ERROR", "alice", "boom")
             + "\n  File \"x.py\", line 3, in <module>\n    raise ValueError()\n",
         )
         result = diag.read_node_log(self.data, "alice", since_ms=0)
@@ -83,8 +93,8 @@ class ReadNodeLogTests(unittest.TestCase):
 
     def test_rotated_files_included(self) -> None:
         # 轮转出来的旧档也要读：事故现场常刚好落在那里面。
-        self._write("execution-node.log.1", _line("2026-09-14T09:00:00.000Z", "WARNING", "alice", "rotated") + "\n")
-        self._write("execution-node.log", _line("2026-09-14T10:00:00.000Z", "INFO", "alice", "current") + "\n")
+        self._write("execution-node.log.1", _line(_recent(120), "WARNING", "alice", "rotated") + "\n")
+        self._write("execution-node.log", _line(_recent(60), "INFO", "alice", "current") + "\n")
         result = diag.read_node_log(self.data, "alice", since_ms=0)
         self.assertEqual({row["msg"] for row in result["lines"]}, {"rotated", "current"})
 
@@ -436,8 +446,8 @@ class CollectKeyTests(unittest.TestCase):
 
     def test_filters_log_by_username(self) -> None:
         (self.data / "logs" / "node_a.log").write_text(
-            _line("2026-09-14T10:00:00.000Z", "INFO", "marcus", "real username") + "\n"
-            + _line("2026-09-14T10:00:01.000Z", "INFO", "op_deadbeef", "id, must not match") + "\n",
+            _line(_recent(120), "INFO", "marcus", "real username") + "\n"
+            + _line(_recent(60), "INFO", "op_deadbeef", "id, must not match") + "\n",
             encoding="utf-8",
         )
         result = diag.read_node_log(self.data, "marcus", since_ms=0)

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import os
+
+import pytest
 import sys
 import tempfile
 from pathlib import Path
@@ -144,6 +146,7 @@ def test_daemon_running_uses_live_socket_not_proc_table() -> None:
         assert host._procs == {}
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_ensure_daemon_reuses_live_socket_without_respawn() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -171,6 +174,7 @@ def test_ensure_daemon_reuses_live_socket_without_respawn() -> None:
             os.environ.pop("AWB_CODEX_BIN", None)
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_ensure_daemon_kills_stale_when_socket_dead() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -326,6 +330,7 @@ def test_codex_home_dir_layout() -> None:
     assert codex_host.codex_home_dir(root) == expected
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_websocket_bridge_relays_and_redacts_over_real_unix_websocket() -> None:
     """End-to-end over a real ``websockets`` unix-socket server: proves the
     inner WS *client* handshake (the corrected design — codex's control
@@ -515,6 +520,7 @@ def test_chat_text_mentioning_cyber_policy_is_not_detected() -> None:
 # ── send_gate / on_refusal 接入桥:对齐 /cc-mgr 的额度闸与拒答回调 ──────────
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_bridge_send_gate_blocks_create_methods_but_not_others() -> None:
     """``thread/start``(建新 thread)与 ``turn/start``(开新一轮)都过闸;
     ``thread/resume`` / ``thread/fork`` 不新建空 thread、不烧 token,原样放行。
@@ -602,6 +608,7 @@ def test_bridge_send_gate_blocks_create_methods_but_not_others() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_bridge_invokes_on_refusal_for_cyber_policy_turn_failure() -> None:
     """daemon 下行一帧 cyberPolicy 拒答,桥要识别并回调 on_refusal,同时仍然
     把这一帧原样转发给桌面(只记录、不拦截,对齐 cc-mgr 的 on_refusal 语义)。
@@ -847,6 +854,7 @@ def _run_bridge(messages: list[dict[str, Any]], *, send_gate=None) -> tuple[list
     return received_by_daemon, ws
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_bridge_binary_frame_passes_token_quota_gate() -> None:
     """二进制帧里的 thread/start 一样要被额度闸拦下，并回 JSON-RPC error。
 
@@ -877,6 +885,7 @@ def test_bridge_binary_frame_passes_token_quota_gate() -> None:
     assert reply["error"]["message"] == "[QUOTA_EXCEEDED] 本档 token 额度已用完"
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_bridge_binary_frame_passes_workdir_gate() -> None:
     """二进制帧里的越界 cwd 一样要被工作目录门禁拦下。"""
     escape_frame = json.dumps(
@@ -893,6 +902,7 @@ def test_bridge_binary_frame_passes_workdir_gate() -> None:
     assert reply["error"]["data"]["code"] == "workdir_escape"
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_bridge_binary_frame_within_workspace_is_forwarded() -> None:
     """过了闸的二进制帧照常转发，不是一刀切拒绝二进制。"""
     ok_frame = json.dumps(
@@ -910,6 +920,7 @@ def test_bridge_binary_frame_within_workspace_is_forwarded() -> None:
     assert ws.sent == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_bridge_drops_undecodable_binary_frame() -> None:
     """解不成文本就过不了闸 —— fail-closed，丢弃不转发。"""
     received, ws = _run_bridge(

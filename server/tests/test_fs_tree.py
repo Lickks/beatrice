@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
 from awb_node.workspace import fs as fsmod
 
 
 class FsTreeTests(unittest.TestCase):
+    @pytest.mark.skipif(os.name == "nt", reason='需要 POSIX 的 fd 二进制（本机没有，起不来）')
     def test_walks_nested_and_ignores_noise(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -38,6 +41,7 @@ class FsTreeTests(unittest.TestCase):
             self.assertNotIn(".git", paths)
             self.assertFalse(res["truncated"])
 
+    @pytest.mark.skipif(os.name == "nt", reason='需要 POSIX 的 fd 二进制（本机没有，起不来）')
     def test_surfaces_both_engines_dot_dirs(self) -> None:
         """`@` 扫描必须同时放行两个引擎的点目录与它们共享的 .agents。
 
@@ -64,6 +68,7 @@ class FsTreeTests(unittest.TestCase):
             self.assertNotIn(".awb-upload-tmp", paths)
             self.assertNotIn(".env", paths)
 
+    @pytest.mark.skipif(os.name == "nt", reason='需要 POSIX 的 fd 二进制（本机没有，起不来）')
     def test_cap_truncates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -73,6 +78,7 @@ class FsTreeTests(unittest.TestCase):
             self.assertEqual(len(res["items"]), 5)
             self.assertTrue(res["truncated"])
 
+    @pytest.mark.skipif(os.name == "nt", reason='需要 POSIX 的 fd 二进制（本机没有，起不来）')
     def test_empty_dir_survives(self) -> None:
         """`fd --type d` reports directories directly, so an empty one still
         shows up — unlike a files-only walk (e.g. `rg --files`), which would
@@ -83,6 +89,7 @@ class FsTreeTests(unittest.TestCase):
             paths = {item["relPath"] for item in fsmod.fs_tree(root, cap=2000)["items"]}
             self.assertIn("empty", paths)
 
+    @pytest.mark.skipif(os.name == "nt", reason='需要 POSIX 的 fd 二进制（本机没有，起不来）')
     def test_gitignored_file_still_shown(self) -> None:
         """The file tree shows the workspace as it actually is, not a search
         index — `.gitignore` must not hide anything from it."""
