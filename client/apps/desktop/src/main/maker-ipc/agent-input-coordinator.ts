@@ -1859,9 +1859,8 @@ export class AgentInputCoordinator {
       return true;
     }
 
-    // 插话统一为同轮注入(2026-07-12 产品决策):Claude 与 Codex 都走
-    // steerToAgent 把消息注入正在跑的 turn,不打断当前工作。需要打断的用户
-    // 自己点 Stop。(历史:PR #394 曾把 Claude 改成 abort+新 turn,现回退。)
+    // 插话把选中的排队消息注入正在运行的 turn；Claude 与 Codex 都保留当前工作，
+    // 后台任务和子代理不受影响。用户需要终止全部工作时走独立的 Stop 操作。
     const messageUuid = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const steerGeneration = state.generation;

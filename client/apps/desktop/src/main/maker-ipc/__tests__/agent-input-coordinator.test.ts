@@ -5178,47 +5178,49 @@ describe('AgentInputCoordinator steer transaction', () => {
     expect(h.coordinator.getQueueInspection(sid)).toEqual([]);
   });
 
-  it('injects a Claude steer into the running turn without aborting it', async () => {
-    const h = createHarness(); // 默认 agentKind='claude-code'
-    const sid = 'claude-steer-same-turn';
-    const first = makeItem('q-1', 'first');
-    const second = makeItem('q-2', 'second');
+  it.each(['claude-code', 'codex'] as const)(
+    'injects a queued %s message into the running turn without aborting it',
+    async (agentKind) => {
+      const h = createHarness();
+      h.setAgentKind(agentKind);
+      const sid = `${agentKind}-steer-same-turn`;
+      const first = makeItem('q-1', 'first');
+      const second = makeItem('q-2', 'second');
 
-    h.coordinator.enqueue(sid, first);
-    await flush();
-    h.coordinator.enqueue(sid, second);
-    await flush();
+      h.coordinator.enqueue(sid, first);
+      await flush();
+      h.coordinator.enqueue(sid, second);
+      await flush();
 
-    const ok = await h.coordinator.steer(sid, second, {
-      removeFromQueue: true,
-      touchUserSend: true,
-    });
-    await flush();
+      const ok = await h.coordinator.steer(sid, second, {
+        removeFromQueue: true,
+        touchUserSend: true,
+      });
+      await flush();
 
-    // 同轮注入(2026-07-12 统一):Claude 与 Codex 走同一条 steerToAgent 路径,
-    // 不 abort 当前 turn;消息注入 in-flight turn 并按 delivery='steer' 落库。
-    expect(ok).toBe(true);
-    expect(h.abortSession).not.toHaveBeenCalled();
-    expect(h.steerToAgent).toHaveBeenCalledWith(
-      sid,
-      { type: 'user', content: 'second' },
-      expect.objectContaining({ messageUuid: expect.any(String) }),
-    );
-    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
-    expect(latestProjection(h.projections).pendingQueue).toHaveLength(0);
-    expect(latestProjection(h.projections).steeringQueueClientIds).toEqual([]);
-    expect(mocks.createMessage).toHaveBeenNthCalledWith(
-      2,
-      sid,
-      expect.objectContaining({
-        clientId: second.clientId,
-        content: 'second',
-        agentMeta: expect.objectContaining({ delivery: 'steer' }),
-      }),
-      expect.objectContaining({ shouldBroadcast: expect.any(Function) }),
-    );
-    expect(mocks.touchUserSendInDb).toHaveBeenCalledWith(sid, undefined);
-  });
+      expect(ok).toBe(true);
+      expect(h.abortSession).not.toHaveBeenCalled();
+      expect(h.steerToAgent).toHaveBeenCalledWith(
+        sid,
+        { type: 'user', content: 'second' },
+        expect.objectContaining({ messageUuid: expect.any(String) }),
+      );
+      expect(h.sendToAgent).toHaveBeenCalledTimes(1);
+      expect(latestProjection(h.projections).pendingQueue).toHaveLength(0);
+      expect(latestProjection(h.projections).steeringQueueClientIds).toEqual([]);
+      expect(mocks.createMessage).toHaveBeenNthCalledWith(
+        2,
+        sid,
+        expect.objectContaining({
+          clientId: second.clientId,
+          content: 'second',
+          agentMeta: expect.objectContaining({ delivery: 'steer' }),
+        }),
+        expect.objectContaining({ shouldBroadcast: expect.any(Function) }),
+      );
+      expect(mocks.touchUserSendInDb).toHaveBeenCalledWith(sid, undefined);
+    },
+  );
 
   it('pauses the queue when the steer ack times out instead of auto-redispatching (outcome uncertain)', async () => {
     // review #939 P1:turn/steer 是 content-bearing RPC,ack 超时后请求可能已被
