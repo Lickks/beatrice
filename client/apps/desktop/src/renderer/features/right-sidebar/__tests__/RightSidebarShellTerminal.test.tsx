@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -168,6 +168,31 @@ describe('RightSidebarShell × 工作区终端', () => {
     const group = await screen.findByTestId('workspace-terminal-tabs');
     // 终端页签真的在 RSB 那条横滑容器里（"同级"是结构事实，不是看起来像）。
     expect(strip.contains(group)).toBe(true);
+  });
+
+  it('adds a second terminal from the terminal group while docked in the sidebar', async () => {
+    __setBucketForTesting(AWB_WORKDIR, {
+      hydrated: true,
+      tabs: [{ id: 'wst_1', state: null, createdAt: 1 }],
+      activeTabId: 'wst_1',
+    });
+    renderShell();
+
+    // 停靠在右栏时，宿主「+」菜单里的「终端」只是 ensureTerminal —— 有终端就切过去，
+    // 开不出第二条。终端组自己的「+」才是新建入口，缺了它用户就卡在只有终端 1。
+    const group = await screen.findByTestId('workspace-terminal-tabs');
+    const addButton = within(group).getByRole('button', {
+      name: 'rightSidebar.terminal.new',
+    });
+    fireEvent.click(addButton);
+
+    await waitFor(() => expect(terminalIpc.upsert).toHaveBeenCalledTimes(1));
+    const created = terminalIpc.upsert.mock.calls[0][0] as { id: string; workspaceKey: string };
+    expect(created.workspaceKey).toBe(AWB_WORKDIR);
+    // 新建的是**另一条**，不是把已有那条重新激活。
+    expect(created.id).not.toBe('wst_1');
+    // 建完立刻切过去，用户点完就看得到新终端。
+    expect(terminalIpc.setActive).toHaveBeenCalledWith({ workspaceKey: AWB_WORKDIR, id: created.id });
   });
 
   it('keeps the RSB content visible until a terminal is actually shown', async () => {

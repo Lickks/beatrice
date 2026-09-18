@@ -63,6 +63,7 @@ import { WorkspaceTerminalTabs } from '@/features/workspace-terminal/WorkspaceTe
 import {
   activateTerminal,
   closeTerminalAndDispose,
+  createTerminal,
   ensureTerminal,
   setTerminalHostWorkdir,
   useWorkspaceTerminalBucket,
@@ -384,8 +385,11 @@ export function RightSidebarShell({
 
   // 终端停靠在底部时不在这条行上画页签 —— 那一份在底部横条自己那条行里。两处
   // 同时画会让用户面对两份同名页签，且分不清点哪个才是"切过去"。
-  // 不传 onAdd：本行的「+」是宿主的 AddTabDropdown，菜单里已有「终端」一项，
-  // 再并排一个只加终端的「+」就是同一个动作两个入口。
+  //
+  // onAdd 必须传：宿主那条「+」菜单里的「终端」是 **ensureTerminal** —— 有终端就
+  // 切过去、没有才建，语义是"让我看到终端"。停靠在右栏时它是唯一入口，于是工作区
+  // 一旦有终端就再也开不出第二条（底部停靠不受影响，那条横条自带新建）。两个宿主
+  // 的终端组因此各自带一个只加终端的「+」，与「+」菜单里的「终端」是两件事。
   // onDockChange 只在有第二个面可挂时传：独立子窗口没有底部横条（见
   // effectiveTerminalDock），菜单里留一条点完位置不变的项比没有更糟。
   const extraTerminalTabs =
@@ -396,6 +400,13 @@ export function RightSidebarShell({
         groupActive={terminalOwnsContent}
         onActivate={handleTerminalActivate}
         onClose={(tabId) => void closeTerminalAndDispose(terminalWorkspaceKey, tabId)}
+        onAdd={() => {
+          // 新建的要立刻看得见：内容区可能还归着某个 RSB 页签。
+          terminalShow();
+          void createTerminal(terminalWorkspaceKey).catch((err) => {
+            log.error('create terminal failed', { terminalWorkspaceKey, err });
+          });
+        }}
         dock={effectiveTerminalDock}
         onDockChange={hostsBottomDock ? setTerminalDock : undefined}
       />
