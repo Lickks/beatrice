@@ -2865,9 +2865,10 @@ def list_codex_plugins(
     远端 marketplace 装的，都在这张表里，因此列表能看见全部三条路的结果，而不只
     是平台记得的那一条。
 
-    ``commands`` 是这个插件实际加载出来的技能，供插件详情页展示（Claude 侧同一个
-    字段还喂 ``/`` 面板；codex 侧不喂——上游的 ``isPaletteVisibleCodexSkill`` 有意
-    把 ``plugins/cache`` 下的技能挡在面板外）。
+    ``commands`` 是这个插件实际加载出来的技能，两个消费者共用：插件详情页展示，
+    以及 ``/`` 面板（两个引擎都走这一路——codex 自己的 ``skills/list`` 里，
+    ``isPaletteVisibleCodexSkill`` 按 ``plugins/cache`` 路径把插件技能整体挡掉，
+    那条正则分不清用户装的插件和 codex 自带的 computer-use / browser）。
     codex 侧**只扫 skills**：插件的 ``commands/*.md`` 不是它的运行面——实测把
     ``"commands": "./commands/"`` 显式写进 ``.codex-plugin/plugin.json``、再让
     codex 装一遍，``plugin/read`` 仍不返回任何命令（连 ``commands`` 这个键都没有），

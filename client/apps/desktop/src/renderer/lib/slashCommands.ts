@@ -417,18 +417,21 @@ export async function loadAllCommands(
           : api.listAgentSkills(agentKind, skillParams)
       ).catch(() => ({ success: false }))
     : Promise.resolve({ success: true, skills: [] });
-  // 这里取的是插件导出的技能/命令,不是插件本身装没装。codex 侧不 merge 这一路:
-  // 它的插件技能由 codex 自己的 skills/list 提供,而上游的
-  // isPaletteVisibleCodexSkill(maker-core/agents/codex/index.ts)有意把
-  // plugins/cache 下的技能挡在面板外——那是上游的产品决定(只露用户/项目技能,
-  // 不露插件实现细节),这里再塞一份等于把它挡掉的东西加回来。
-  // 插件详情页不受这条限制:那个读 plugin_list.commands,是平台自己的界面。
+  // 这里取的是插件导出的技能/命令,不是插件本身装没装。两个引擎都拉这一路。
+  // codex 侧不能改走它的 skills/list:`isPaletteVisibleCodexSkill`
+  // (maker-core/agents/codex/index.ts)按设计把 plugins/cache 下的技能挡在面板外
+  // ——那条正则分不清「用户自己装的插件」和「codex 自带的 computer-use / browser」,
+  // 上游选的是整体不露。平台装的插件本来就不该跟着一起藏,所以这里按 engine 直接问
+  // Server 要插件目录(与插件详情页同一个数据源),而不是去松上游的过滤。
   // 工作目录按 isAwbBackedWorkdir 判:`ssh://host/dir` 项目的 agent 同样跑在这台
   // Server 上,只判 `awb://` 会让 SSH 项目一条插件命令都看不到。
-  const usesServerPlugins = isAwbBackedWorkdir(workingDir) && agentKind === 'claude-code';
-  const pluginP: Promise<UnifiedCommand[]> = usesServerPlugins
+  const pluginAgent: 'claude-code' | 'codex' | null =
+    !isAwbBackedWorkdir(workingDir) || (agentKind !== 'claude-code' && agentKind !== 'codex')
+      ? null
+      : agentKind;
+  const pluginP: Promise<UnifiedCommand[]> = pluginAgent
     ? window.electronAPI.awb
-        .listPlugins('claude-code')
+        .listPlugins(pluginAgent)
         .then((res) =>
           (Array.isArray(res.commands) ? res.commands : []).flatMap((item) => {
             const name = String(item?.name ?? '').trim();

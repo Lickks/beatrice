@@ -146,12 +146,14 @@ describe('loadAllCommands deviceId', () => {
     expect(s.listPlugins).not.toHaveBeenCalled();
   });
 
-  it('codex 会话不 merge Claude 插件命令(awb:// 与 ssh:// 都不拉)', async () => {
+  it('codex 会话同样拉 plugin_list，且按 codex 引擎问 Server', async () => {
     for (const workdir of ['awb://demo', 'ssh://web-1/srv/app']) {
       const s = stubElectron();
       const cmds = await loadAllCommands('codex', workdir, { sessionId: 'codex-session' });
-      expect(s.listPlugins).not.toHaveBeenCalled();
-      expect(cmds.some((x) => x.name === 'plugin-cmd')).toBe(false);
+      // codex 的插件技能进不了 agent-skill 那一路(上游按 plugins/cache 路径整体过滤),
+      // 所以这一路是它们在面板里唯一的来源,必须按 codex 引擎拉。
+      expect(s.listPlugins).toHaveBeenCalledWith('codex');
+      expect(cmds.some((x) => x.name === 'plugin-cmd' && x.source === 'plugin')).toBe(true);
     }
   });
 });
