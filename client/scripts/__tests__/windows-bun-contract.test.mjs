@@ -106,7 +106,8 @@ test("install:deps targets exactly win32/x64 and keeps the lockfile frozen", () 
 
 test("no repo-owned script shells out to an npm runner for this workspace", () => {
 	// 只看会真正执行本仓构建/安装/测试/打包的入口：package.json scripts、
-	// CI workflow、desktop 打包脚本与 client 脚本。
+	// CI workflow、desktop 打包脚本、client 脚本，以及会把命令读给用户/作者的
+	// 提示与说明（报错文案、usage、包 README）。
 	const suspects = [
 		"package.json",
 		"apps/desktop/package.json",
@@ -117,6 +118,13 @@ test("no repo-owned script shells out to an npm runner for this workspace", () =
 		"apps/desktop/forge.config.ts",
 		"scripts/bun-install.mjs",
 		"scripts/ensure-deps.mjs",
+		"apps/desktop/src/main/maker-host/runtime-configs.ts",
+		"tools/ripgrep/update.mjs",
+		"dependency-patches/README.md",
+		"packages/project-context/README.md",
+		"packages/device-link/TESTING.md",
+		"packages/browser-control-runtime/README.md",
+		"packages/lizi-im/README.md",
 	];
 	for (const file of suspects) {
 		const text = read(file);
