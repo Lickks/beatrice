@@ -5,6 +5,10 @@ __pycache__/
 node_modules/
 client/node_modules/
 server/admin-ui/node_modules/
+# 目录改名前（awb_server → control-plane/execution-node）留在本机的旧产物：
+# 已不参与任何构建，忽略掉免得混进 status。Admin UI 现在的产物在
+# server/control-plane/awb_cp/static/admin/ 下，是有意入仓的，不要加规则去盖它。
+server/awb_server/
 .zcode/plans/
 
 # Local brand asset previews and intermediate image exports
