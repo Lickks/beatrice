@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 // 客户端是 Windows x64 单平台产品，本仓的 JS/TS 包管理只有 bun。
@@ -16,8 +16,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 function gitLsFiles() {
-	// cwd 是 client/，git 输出的路径相对当前目录；但 `docs/plans/*` 这类跨目录
-	// 断言需要仓库根口径，统一归一化成不带 client/ 前缀的相对路径。
+	// cwd 是 client/，git 输出的路径相对当前目录（client/ 之外的会带 ../）；统一
+	// 归一化成相对 client/ 的路径，跨目录断言才写得稳。
 	return execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" })
 		.split(/\r?\n/)
 		.filter(Boolean)
@@ -31,6 +31,38 @@ function read(relativePath) {
 function readJson(relativePath) {
 	return JSON.parse(read(relativePath));
 }
+
+test("the Admin UI build output stays committable", () => {
+	// server/control-plane/frontend 的构建产物用内容哈希文件名，重建后是新文件名。
+	// ignore 规则只作用于**未跟踪**文件，所以真正的隐患不是已入仓的那几个文件
+	//（它们在 index 里，照样改得动），而是重建出的新文件名会被静默吞掉、
+	// 提交时看不见，仓库里就只剩旧产物。这里拿一个不存在的新文件名探规则。
+	const repoRoot = path.resolve(ROOT, "..");
+	const assetsDir = "server/control-plane/awb_cp/static/admin/assets";
+	const trackedAssets = execFileSync("git", ["ls-files", "--", assetsDir], {
+		cwd: repoRoot,
+		encoding: "utf8",
+	})
+		.split(/\r?\n/)
+		.filter(Boolean);
+	assert.ok(trackedAssets.length > 0, `${assetsDir} 的构建产物应当在版本控制里`);
+
+	const probe = `${assetsDir}/index-XXXXXXXXXXXXXXXX.js`;
+	const result = spawnSync("git", ["check-ignore", "--no-index", "--stdin"], {
+		cwd: repoRoot,
+		encoding: "utf8",
+		input: probe,
+	});
+	// 退出码有语义：0 = 命中了 ignore 规则，1 = 一条都没命中（正是我们要的），
+	// 128 = 用法/仓库错误。
+	assert.notEqual(result.status, 128, `git check-ignore 用法错误：${result.stderr}`);
+	assert.equal(
+		result.status,
+		1,
+		`重建出的 Admin UI 产物会被 ignore 规则吞掉（${probe} 命中 ${(result.stdout ?? "").trim()}），`
+			+ "提交时看不见新文件、仓库里只剩旧产物",
+	);
+});
 
 test("bun is the only JS package manager lockfile in the tree", () => {
 	const tracked = gitLsFiles();
