@@ -52,7 +52,7 @@
   `docs/design-rules/cindy-design-system.md`。
 - 新增或修改任何 UI 文案里的**产品术语**前，必须先查术语表 `i18n/GLOSSARY.md`：已裁决
   的术语照用，不自造译法；表里没有或拿不准的，在 `i18n/glossary.json` 加
-  `status: "proposed"` 条目再讨论。门禁为 `pnpm check:i18n-glossary`，规则见
+  `status: "proposed"` 条目再讨论。门禁为 `bun run check:i18n-glossary`，规则见
   `docs/dev-rules/engineering-conventions.md` §5.1。
 - 新增或修改**任一 Telegram bot 的用户可见行为**（命令、消息呈现、收口策略、群行为、
   权限口径、附件与表情）前，必须先读能力台账 `docs/product-rules/telegram-bot-parity.md`：
@@ -141,21 +141,21 @@
   名字与邮箱都要与 commit 的 author（或 committer）一致，用 `git commit -s` 生成；
   agent 的自动提交同样适用。PR 上的 DCO check（DCO GitHub App，配置见
   `.github/dco.yml`）会拦下漏签的 commit。`git commit` 没有自动签名的配置项，一次配好
-  可跑 `pnpm dco:install-hook` 装 `.githooks/prepare-commit-msg`；提交前自查用
-  `pnpm check:dco`。DCO 全文见根目录 `DCO`，贡献者说明见 `CONTRIBUTING.md`。
+  可跑 `bun run dco:install-hook` 装 `.githooks/prepare-commit-msg`；提交前自查用
+  `bun run check:dco`。DCO 全文见根目录 `DCO`，贡献者说明见 `CONTRIBUTING.md`。
   对自动 code review 环境的说明：review 沙箱 checkout 出的 HEAD 可能是平台合成的
   瞬时 commit（不存在于本仓库、GitHub 上查不到该 SHA）；对这类合成 SHA 跑
   `check:dco` 的失败结果不构成缺签证据，不要据此报告 DCO 问题。判定 DCO 是否通过，
   一律以 PR 上的 DCO App check 与真实提交范围（`origin/main..PR head`）的结果为准。
 - **提交前测试门禁（硬性要求）**：无论是提 PR 还是直接 commit，提交前都必须在本地
   跑完**本次改动影响范围内**的单元测试，并对改动涉及的每个 package 跑
-  `pnpm --filter <包名> run --if-present typecheck`（`<包名>` 用该 package 在
+  `bun run --filter <包名> run --if-present typecheck`（`<包名>` 用该 package 在
   `package.json` 里的 `name`，如 `desktop`、`@cindy/maker-core`；没有 `typecheck`
   script 的 package 该步自动跳过），全部通过后才允许提交；任何一项失败都不得提交，
-  必须先修复。影响范围的界定、何时才需要跑全仓 `pnpm test:unit`，以及唯一例外
+  必须先修复。影响范围的界定、何时才需要跑全仓 `bun run test:unit`，以及唯一例外
   （防丢数据的兜底保存）见 `docs/dev-rules/development-workflow.md`。
 - 在上述门禁之上按风险追加验证：跨模块、高风险或基础设施改动追加更广泛验证（如
-  `pnpm test:all`），最终以 CI 门禁为准。不得通过跳过、删除或弱化测试制造通过。
+  `bun run test:all`），最终以 CI 门禁为准。不得通过跳过、删除或弱化测试制造通过。
 
 ## 绝对安全底线
 

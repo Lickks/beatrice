@@ -156,7 +156,7 @@ async function ensureAgentBinaries() {
       await ensureBinary(kind, platform);
     } catch (e) {
       err(`无法准备 ${kind} 的 dev 二进制（${platform}）：${e.message}`);
-      err(`请检查网络 / 上游可用性，或手动运行 "pnpm update:${kind}"。`);
+      err(`请检查网络 / 上游可用性，或手动运行 "bun run update:${kind}"。`);
       process.exit(1);
     }
   }
@@ -194,7 +194,7 @@ function ensureLfsAssets() {
 async function main() {
   await ensureAgentBinaries();
   ensureLfsAssets();
-  // node-pty 的 spawn-helper 可执行位可能被 pnpm install 剥掉（终端面板会因此报
+  // node-pty 的 spawn-helper 可执行位可能被包管理器 install 剥掉（终端面板会因此报
   // posix_spawnp failed）。best-effort 补回，never throw，不阻断 dev 启动。
   fixNodePtyExecutables({ quiet: true });
   log(`当前平台 ${platformKey()} 的 Dev 运行资产正常。`);

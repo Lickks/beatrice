@@ -49,7 +49,7 @@ docs/design-rules/cindy-design-system.md）。写到具体章节/条款，
 <!-- 列出实际执行的命令及结果，不要只写“已测试”。 -->
 
 ```text
-pnpm ...
+bun ...
 结果：
 ```
 

@@ -60,7 +60,7 @@ const DISCORD_RUNTIME_DEPS = [
   'discord.js',
 ];
 
-// Workspace 用 pnpm `node-linker=hoisted`，所有依赖都只在根 node_modules/ 下，
+// Workspace 用 bun 的 `linker = "hoisted"`（bunfig.toml），所有依赖都只在根 node_modules/ 下，
 // apps/desktop/node_modules/ 里连 symlink 都没建。electron-packager 只扫
 // apps/desktop/node_modules/，会漏掉 better-sqlite3 这类原生模块。
 // 这里把 better-sqlite3 及其运行时依赖物理拷贝进 packaged app 的 node_modules/,
@@ -110,7 +110,7 @@ const NATIVE_RUNTIME_DEPS = [
   '@img/colour',
   'semver',
   // ssh2 (remote-ssh): 主体纯 JS, vite externalizes 整包 + 可选 native dep
-  // cpu-features (cpu-features 的 postinstall 默认被 pnpm 忽略, 缺 .node 时
+  // cpu-features (cpu-features 的 postinstall 默认被包管理器忽略, 缺 .node 时
   // ssh2 走纯 JS fallback)。packaged app 需要带 ssh2 主体 + 私钥/认证用的
   // 运行时闭包 (asn1 解 RSA, bcrypt-pbkdf 解加密私钥, 各自的 dep)。
   // cpu-features 故意不带 — 缺它 ssh2 自动 fallback, 带了反而要在每个目标
@@ -204,7 +204,7 @@ function sharpPlatformPkgs(platform: string, arch: string): string[] {
 //     specifier (no main), but exposes `./package` → resolve that, it points
 //     at package.json directly.
 // Final fallback: locate via the workspace root's hoisted node_modules path
-// (we use pnpm node-linker=hoisted, so every dep lives under root node_modules).
+// (we use bun linker=hoisted, so every dep lives under root node_modules).
 function resolvePackageDir(dep: string, fromDirs?: string[]): string {
   // fromDirs: 从这些目录的视角解析(require.resolve 的 paths 选项)。用于消歧
   // 多版本依赖 —— 例如 node-addon-api 同时存在 1.7.2 (iconv-corefoundation, mac
@@ -243,7 +243,7 @@ function resolvePackageDir(dep: string, fromDirs?: string[]): string {
   } catch {
     // ignore, try final filesystem fallback
   }
-  // Final fallback: pnpm hoisted layout — every dep is at <repo>/node_modules/<dep>.
+  // Final fallback: bun hoisted layout — every dep is at <repo>/node_modules/<dep>.
   // __dirname is apps/desktop, so repo root is two levels up.
   const hoisted = path.join(__dirname, '..', '..', 'node_modules', dep);
   if (fs.existsSync(path.join(hoisted, 'package.json'))) return hoisted;
@@ -386,7 +386,7 @@ function bundleNativeDeps(buildPath: string, targetPlatform: string, targetArch:
 }
 
 // 针对 packaged buildPath 的 node_modules 强制重建 better-sqlite3 —— force:true 确保
-// 即使根 node_modules 里的 .node 是 Node ABI（pnpm install 默认），也会被 Electron ABI
+// 即使根 node_modules 里的 .node 是 Node ABI（install 默认），也会被 Electron ABI
 // 覆盖重编。编完的 .node 落在 build/Release/better_sqlite3.node,下游
 // AutoUnpackNativesPlugin 会在 asar 打包时把它提取到 app.asar.unpacked/。
 async function rebuildNativeDepsInPackage(
@@ -462,7 +462,7 @@ const isWin = process.platform === 'win32';
 /**
  * Build cindy-updater (Rust + Tauri) and copy the release binary into
  * resources/. Runs once per `forge package` / `make` invocation, so
- * `pnpm build` / `pnpm release:win` always ship the latest updater.
+ * `bun run build` / `bun run release:win` always ship the latest updater.
  *
  * Skipped on non-Windows hosts (the updater is currently Win-only).
  * Hard-fails if cargo is missing or the build errors — we'd rather break
@@ -762,7 +762,7 @@ function stageRipgrep(targetPlatform: string, targetArch: string): void {
     stdio: 'inherit',
   });
   if (r.status !== 0) {
-    throw new Error(`[forge] failed to ensure pinned ripgrep ${key}; run "pnpm update:ripgrep" before packaging`);
+    throw new Error(`[forge] failed to ensure pinned ripgrep ${key}; run "bun run update:ripgrep" before packaging`);
   }
   if (!fs.existsSync(src)) {
     throw new Error(`[forge] ripgrep still missing at ${src} after ensure`);
@@ -791,7 +791,7 @@ function extraResourcesForTarget(targetPlatform: string): string[] {
     // .cindy 发布者/审核 Ed25519 公钥信任表(私钥永不进客户端)。
     'resources/ghost-trust.json',
     // 第三方开源声明,由 scripts/generate-third-party-notices.mjs 生成
-    // (pnpm licenses:generate),随安装包分发以满足各开源协议的署名义务。
+    // (bun run licenses:generate),随安装包分发以满足各开源协议的署名义务。
     'resources/THIRD-PARTY-NOTICES.txt',
     // 非开源 / source-available / 商业条款组件单列,避免与开源包数量混淆。
     'resources/THIRD-PARTY-RESTRICTED.txt',

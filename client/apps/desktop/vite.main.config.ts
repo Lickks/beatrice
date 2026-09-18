@@ -180,7 +180,7 @@ export default defineConfig(({ mode }) => {
           'loudness',
           // ssh2 (remote-ssh): 主体是纯 JS, 但内部 try/catch require('cpu-features')
           // 这条可选原生模块路径会被 rollup-commonjs 静态分析然后崩
-          // (cpu-features 的 postinstall 默认被 pnpm 忽略, .node 不存在)。
+          // (cpu-features 的 postinstall 默认被包管理器忽略, .node 不存在)。
           // 把 ssh2 整包 + cpu-features 都标 external —— ssh2 缺 cpu-features
           // 时会自动 fallback 到纯 JS cipher 选路, 功能完整。运行时由 Node 直接
           // require, 走 hoisted node_modules。

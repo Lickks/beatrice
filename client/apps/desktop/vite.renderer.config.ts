@@ -141,7 +141,7 @@ function pdfjsAssetsPlugin(): Plugin {
 /**
  * 「零第三方依赖」的内部 workspace 包从 dev 预打包(optimizeDeps)里整体排除。
  *
- * 背景:Vite 会把 node_modules 里(含 pnpm 软链的内部包)被 import 到的依赖预打包进
+ * 背景:Vite 会把 node_modules 里(含 workspace 软链的内部包)被 import 到的依赖预打包进
  * `.vite/deps`,而预打包缓存的失效只看 config / lockfile / 依赖 package.json 哈希,**不跟踪
  * 软链包的源码内容**。于是给某个内部包「新增一个导出」后,旧缓存(新增导出之前生成)仍被服务 →
  * `does not provide an export named X` → renderer 在挂载前抛错 → 整页黑屏(且静态检查发现不了)。
@@ -154,7 +154,7 @@ function pdfjsAssetsPlugin(): Plugin {
  * `server.watch.ignored` 用反向 glob 把这些包从默认忽略里豁免,变更即时失效 + HMR,运行中的实例
  * 无需重启。这里**自动扫描** `packages/<package>` 而非手写名单:未来新增的纯内部包会被自动覆盖,不会漏。
  *
- * 「是不是内部包」按**位置**判定(`pnpm-workspace.yaml` 声明 packages 下的包即 workspace 包),
+ * 「是不是内部包」按**位置**判定(根 package.json 的 `workspaces` 声明 packages 下的包即 workspace 包),
  * 而非按包名前缀(`@cindy/`)——后者会漏掉 `@cindy/im` / `@cindy/mcps` / `@cindy/*` 这类不带该
  * scope 的内部包。位置是权威信号,包名 scope 不是。
  *

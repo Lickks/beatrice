@@ -8,7 +8,7 @@
 完整排除规则，不会混入 DB、migration、guard 或 `*.bench.ts`。
 
 ```bash
-pnpm benchmark:desktop-workers -- --workers 1,2,4,8 --runs 1 --output <report.json>
+bun run benchmark:desktop-workers -- --workers 1,2,4,8 --runs 1 --output <report.json>
 ```
 
 报告包含机器信息、墙钟、文件数、测试数、文件耗时 P50/P95/P99 和最慢文件。调整 worker
@@ -66,7 +66,7 @@ Desktop 测试按成本拆成默认层与显式层：
 
 - `standard`：普通单测，以及一条代表性的真实 Git smoke；默认 `test:unit` 只运行这一层。
 - `git-integration`：文件名为 `*.git-integration.test.ts` 的完整真实 Git 覆盖，由
-  `pnpm test:git-integration` 显式运行，并通过 global setup 获取以 Git common-dir
+  `bun run test:git-integration` 显式运行，并通过 global setup 获取以 Git common-dir
   派生的本机回环端口锁。
 
 远端 `client-ci` 以独立并行 job 在每个 PR、`main` push 和手动触发时运行完整

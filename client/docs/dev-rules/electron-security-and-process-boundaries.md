@@ -200,6 +200,6 @@ webview）——所有例外都必须继续由 `webview-security.ts` 在 `will-a
 最小验证入口：
 
 ```bash
-pnpm --filter desktop exec vitest run src/main/__tests__/webview-security.test.ts src/main/security/__tests__/csp.test.ts
-pnpm --filter desktop typecheck
+bun run --cwd apps/desktop vitest run src/main/__tests__/webview-security.test.ts src/main/security/__tests__/csp.test.ts
+bun run --cwd apps/desktop typecheck
 ```

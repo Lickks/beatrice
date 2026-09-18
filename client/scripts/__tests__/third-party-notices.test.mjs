@@ -110,7 +110,7 @@ test("collectClosure() refuses to run without an explicit target", () => {
 });
 
 test("commercial distributions do not resolve forbidden Sustainable Use dependencies", () => {
-  const lockfile = read("pnpm-lock.yaml");
+  const lockfile = read("bun.lock");
   assert.doesNotMatch(lockfile, /@codesandbox\/nodebox/);
   assert.doesNotMatch(lockfile, /@codesandbox\/sandpack-(?:client|react)/);
 });

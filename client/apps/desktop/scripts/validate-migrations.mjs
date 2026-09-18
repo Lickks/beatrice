@@ -21,7 +21,7 @@
  * 通过 → stdout 输出 `✅ migration validation passed: 0000..<max> ... + historical runtime identities frozen`
  *
  * 使用：
- *   pnpm db:validate
+ *   bun run db:validate
  *
  * Windows/macOS/Linux 通用；在 apps/desktop/ 下运行（cwd 自动定位）。
  */
@@ -103,7 +103,7 @@ info(`step 1/6 ok — ${sqlFiles.length} sql file(s), seq 0000..${String(maxSeq)
 // ── 2. _journal.json ↔ sql 文件对齐 ────────────────────────────────────────
 
 if (!fs.existsSync(JOURNAL_PATH)) {
-  fail(`drizzle/meta/_journal.json 不存在（请跑 pnpm db:generate 重新生成）`);
+  fail(`drizzle/meta/_journal.json 不存在（请跑 bun run db:generate 重新生成）`);
 }
 
 let journal;
@@ -177,7 +177,7 @@ for (let i = 0; i < entries.length; i++) {
     fail(
       `snapshot 链断裂：${path.relative(DESKTOP_ROOT, snapshotPath)} 的 prevId="${snap.prevId}"` +
         `，应等于上一份（${i === 0 ? '全零 uuid' : `${String(i - 1).padStart(4, '0')}_snapshot.json`}）` +
-        `的 id="${prevSnapshotId}"。常见原因：手写了 NNNN_xxx.sql 但忘了跑 pnpm db:generate 补 snapshot。`,
+        `的 id="${prevSnapshotId}"。常见原因：手写了 NNNN_xxx.sql 但忘了跑 bun run db:generate 补 snapshot。`,
     );
   }
   prevSnapshotId = snap.id;
@@ -187,11 +187,11 @@ info(`step 2/6 ok — _journal.json entries 与 sql 文件、snapshot 全部对�
 // ── 3. drizzle-kit check（schema drift 检查）──────────────────────────────
 
 info(`step 3/6 running — drizzle-kit check ...`);
-// Windows: spawn pnpm 时必须 shell:true 才能找到 .cmd 外壳（pnpm.cmd / pnpm.exe）
+// Windows: spawn bun 时必须 shell:true 才能找到 .cmd 外壳（bun.cmd）
 const isWin = process.platform === 'win32';
 const checkResult = spawnSync(
-  isWin ? 'pnpm.cmd' : 'pnpm',
-  ['exec', 'drizzle-kit', 'check'],
+  isWin ? 'bun.cmd' : 'bun',
+  ['run', 'drizzle-kit', 'check'],
   {
     cwd: DESKTOP_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -208,7 +208,7 @@ if (checkResult.status !== 0) {
   console.error('[db:validate] drizzle-kit check failed. stderr:');
   console.error(stderrOut || '(empty)');
   fail(
-    `drizzle-kit check 返回 ${checkResult.status}；通常意味着 schema.ts 改动后忘了跑 pnpm db:generate`,
+    `drizzle-kit check 返回 ${checkResult.status}；通常意味着 schema.ts 改动后忘了跑 bun run db:generate`,
   );
 }
 info(`step 3/6 ok — drizzle-kit check 通过（无 schema drift）`);
@@ -221,7 +221,7 @@ const snapshotFiles = metaFiles.filter((f) => /^\d{4}_snapshot\.json$/.test(f));
 if (snapshotFiles.length !== entries.length) {
   fail(
     `meta/ 下的 snapshot 文件数 ${snapshotFiles.length} ≠ journal entries 数 ${entries.length}` +
-      `（可能有孤儿 snapshot 或丢失 snapshot，请跑 pnpm db:generate 重新生成）`,
+      `（可能有孤儿 snapshot 或丢失 snapshot，请跑 bun run db:generate 重新生成）`,
   );
 }
 info(`step 4/6 ok — ${snapshotFiles.length} snapshot file(s) 与 journal entries 数量一致`);

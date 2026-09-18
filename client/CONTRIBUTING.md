@@ -65,7 +65,7 @@ Git LFS 和依赖安装。该文档是安装命令的唯一权威说明；本指
 
 PR 上的 **DCO check**（[DCO GitHub App](https://github.com/apps/dco)）会校验这个 PR
 的每个 commit，merge commit 与 bot 提交豁免，不追溯 DCO 生效前的历史提交。本地可以
-提前自查：`pnpm check:dco`。漏签时补签：
+提前自查：`bun run check:dco`。漏签时补签：
 
 ```bash
 # 只有最新一个 commit 漏签
@@ -96,14 +96,14 @@ On behalf of 原作者 <原作者邮箱>, I, 你的名字 <你的邮箱>, hereby
 Signed-off-by: 你的名字 <你的邮箱>
 ```
 
-注意 `pnpm check:dco` 刻意比 PR 上的门禁保守：它只认直接签名、不识别 remediation
+注意 `bun run check:dco` 刻意比 PR 上的门禁保守：它只认直接签名、不识别 remediation
 commit，也不豁免 bot 提交（bot 身份取决于 GitHub 账号类型，本地判不了）。因此本地通过则
 PR 上必过，反之不然——用了 remediation、或范围里含 bot 提交时，以 PR 上的 DCO check 为准。
 
 `git commit` 本身没有「自动签名」的配置项（`format.signOff` 只作用于
 `git format-patch` / `git am`）。想一次配好，可以装上本仓的 prepare-commit-msg hook——
 正本是 [`.githooks/prepare-commit-msg`](.githooks/prepare-commit-msg)，一个普通 shell
-脚本，建议装之前先自己读一遍：`pnpm dco:install-hook` 会把它复制进本地 hooks 目录，
+脚本，建议装之前先自己读一遍：`bun run dco:install-hook` 会把它复制进本地 hooks 目录，
 不改远端，删掉已安装的那份即卸载；也可以直接 `git config core.hooksPath .githooks`
 （这会接管整个 hooks 目录）。
 

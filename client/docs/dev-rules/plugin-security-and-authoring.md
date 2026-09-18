@@ -302,8 +302,8 @@ topic 路由；产品层多端语义见
 最小验证入口：
 
 ```bash
-pnpm --filter desktop exec vitest run src/main/cindy-brain
-pnpm --filter desktop typecheck
+bun run --cwd apps/desktop vitest run src/main/cindy-brain
+bun run --cwd apps/desktop typecheck
 ```
 
 其余按 [`desktop-development.md`](desktop-development.md) 的分层验证选择；命中媒体、协议或

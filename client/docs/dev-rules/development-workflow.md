@@ -14,12 +14,12 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
 `.xdt-worktrees/<name>`）下（会话级 git worktree），遵守以下契约：
 
 - **先等 checkout 完成再确认依赖**：worktree 创建返回时后台完整 checkout 可能仍在进行；
-  跑任何 `pnpm` 命令前先确认 `package.json` 存在且 `git status` 干净。worktree 与 baseRepo
-  共享 `.git` 但**不共享 `node_modules`**，缺失就先 `pnpm install`（首次可能数分钟，注意
+  跑任何 `bun` 命令前先确认 `package.json` 存在且 `git status` 干净。worktree 与 baseRepo
+  共享 `.git` 但**不共享 `node_modules`**，缺失就先 `bun run install`（首次可能数分钟，注意
   命令超时）。
 - **你的编辑对运行中的 app 无效**：Vite HMR 只 watch 启动 dev 实例的那个 checkout，
   worktree 下的改动既不热更也不随重启生效。「改了没反应」不是 bug。开发过程中的增量验证在本
-  worktree 内跑 `pnpm --filter desktop typecheck` / 定向 `vitest run`；**提交前仍须通过
+  worktree 内跑 `bun run --filter desktop typecheck` / 定向 `vitest run`；**提交前仍须通过
   第 2 节的提交前测试门禁**。需要运行时验证时 commit + push 后交用户（你无法重启宿主）。
 - **宿主 app 日志不在你的 cwd 下**：dev 日志在启动 checkout（通常是 baseRepo）的
   `apps/desktop/logs/`，读日志时拼 baseRepo 的绝对路径。
@@ -46,20 +46,20 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
   review 把关。Reviewer 只看 Title + Description 决定要不要 review，写不清直接退回。
 - **DCO 签名门禁（硬性要求）**：每个 commit 都必须带 `Signed-off-by` trailer，其中的名字
   与邮箱都要与 commit 的 author（或 committer）一致——`git commit -s`，或先跑一次
-  `pnpm dco:install-hook` 装上 hook 让后续提交自动补签（正本 `.githooks/prepare-commit-msg`；
+  `bun run dco:install-hook` 装上 hook 让后续提交自动补签（正本 `.githooks/prepare-commit-msg`；
   `git commit` 本身没有自动签名的配置项，`format.signOff` 只作用于 `git format-patch` /
   `git am`）。这条对 agent 自动提交、worktree 会话内的收尾 commit 一律适用。
   - PR 上的权威门禁是 **DCO GitHub App** 的 check：它校验该 PR 的每个 commit，豁免
     merge 与 bot，不追溯历史；`.github/dco.yml` 开了 remediation commit，因此漏签也可以
     不改写历史（格式见 `CONTRIBUTING.md`）。
-  - 提交前自查用 `pnpm check:dco`（`scripts/check-dco.mjs`，范围 `merge-base..head`）。
+  - 提交前自查用 `bun run check:dco`（`scripts/check-dco.mjs`，范围 `merge-base..head`）。
     它的判定刻意对齐 App 但**不识别 remediation commit**：本地通过则 App 必过，反之不然。
     改这个脚本时不要放宽 name／邮箱比对，否则会出现「本地绿、PR 红」。
   - 漏签不要重新造一份提交：用 `git commit --amend -s --no-edit` 或
     `git rebase --signoff <base>` 补签后 `git push --force-with-lease`。
 - **提交前测试门禁（硬性要求）**：无论是提 PR 还是直接 commit，提交前都必须在本地跑完
   **本次改动影响范围内**的单元测试，并对改动涉及的每个 package 跑
-  `pnpm --filter <包名> run --if-present typecheck`（`<包名>` 用该 package 在
+  `bun run --filter <包名> --if-present typecheck`（`<包名>` 用该 package 在
   `package.json` 里的 `name`，如 `desktop`、`@cindy/maker-core`；没有 `typecheck`
   script 的 package 该步自动跳过），全部通过后才允许提交；任何一项失败都不得提交，
   必须先修复。worktree 会话内的 commit 同样适用。唯一例外是**防丢数据的兜底保存**：
@@ -67,14 +67,14 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
   修好时的收尾 commit——后者 commit message 必须标注 `WIP`，且在门禁通过前不得
   push、不得提 PR。
   - **影响范围怎么定**：从这次改动的符号出发，`grep` 出直接引用它们的测试文件，用
-    `pnpm --filter <包名> exec vitest run <文件…>` 跑这些文件。改到 package 的公共
+    `bun run --cwd <包目录> vitest run <文件…>` 跑这些文件。改到 package 的公共
     导出、跨模块契约或共享基建时，范围放大到该 package 的整个 tier。
   - **不要「保险起见」跑全仓**。十行改动跑一轮全量既拖慢迭代，又把该看的失败淹没在
     既有失败里——真出问题时你分不清哪条是自己弄红的。范围判断是提交者的责任，不是
     可以用「全跑一遍」绕过的活。
-  - **什么时候才跑全仓 `pnpm test:unit`**：改动跨多个 package、动了构建／schema／
+  - **什么时候才跑全仓 `bun run test:unit`**：改动跨多个 package、动了构建／schema／
     协议／测试基建，或者发版打包前。此外一律按影响范围跑。
-  - **完整单测的外层超时**：`pnpm test:unit` 是全仓完整门禁，正常执行可能超过数分钟。
+  - **完整单测的外层超时**：`bun run test:unit` 是全仓完整门禁，正常执行可能超过数分钟。
     调用它的 agent／自动化工具不得使用 120 秒或更短的绝对超时；未知当前耗时时，外层
     兜底超时至少设为 15 分钟。工具支持后台运行或 yielded process handle 时优先使用该
     模式并短轮询进度，不要因为调用端停止等待就误判失败、杀掉仍在正常运行的测试或重复
@@ -85,7 +85,7 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
     8-worker 配额，低于 8 CPU 时按 `os.availableParallelism()` 自动下调。重型 workspace
     必须独占执行，避免外层并发与内部 worker 池相乘。
     排查并发相关问题时可用
-    `pnpm test:unit -- --workspace-concurrency=1` 临时退回 workspace 串行；该参数只改变
+    `bun run test:unit -- --workspace-concurrency=1` 临时退回 workspace 串行；该参数只改变
     workspace 调度，不减少测试覆盖。
   - **跨 worktree 重型门禁串行**：本地运行 `unit`、`all`、`db`、`git-integration`
     tier 时，`test-workspaces.mjs` 会按 Git common-dir 获取同仓共享的 loopback TCP 锁；
@@ -94,7 +94,7 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
     结束，表示测试尚未运行，不得当作测试失败排查；排队是正常状态，不要 kill 后重跑。
     只有明确确认资源足够且需要有意重叠时，才可追加 `--no-lock` 作为逃生口。
 - **在门禁之上按风险追加验证**：跨模块、高风险或基础设施改动追加更广泛验证（如仓库根
-  `pnpm test:all`），**最终以 CI 门禁为准**。不得通过 skip、删除或弱化测试制造通过；
+  `bun run test:all`），**最终以 CI 门禁为准**。不得通过 skip、删除或弱化测试制造通过；
   PR「怎么验证的」一节必须**如实**填写，没跑不许写已跑。
 - **直推 `main` 的额外门禁**：push 前由独立 reviewer 对最终 diff 做一次对抗性 review，对照
   `docs/` 下规则找实际问题；发现 P0／P1 必须先修复并重新 review，直到没有 P0／P1。commit

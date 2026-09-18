@@ -13,8 +13,12 @@ const CONTRIBUTING_DOCS = ["CONTRIBUTING.md", "CONTRIBUTING.en.md"];
 const CHECKED_DOCS = [...CONTRIBUTING_DOCS, ...CANONICAL_DOCS];
 const WORKSPACES = new Map([
 	["desktop", "apps/desktop/package.json"],
+	// `--cwd` 形态按目录写，两种键都要认。
+	["apps/desktop", "apps/desktop/package.json"],
 ]);
-const PNPM_BUILTINS = new Set(["install", "--version"]);
+// 文档里的 bun 命令统一写作 `bun run <script>`；裸 `bun install` / `bun --version`
+// 是 bun 自己的子命令，不需要在 package.json 里有同名 script。
+const BUN_BUILTINS = new Set(["install", "--version"]);
 
 function readText(relativePath) {
 	return fs.readFileSync(path.join(ROOT, relativePath), "utf8");
@@ -49,34 +53,46 @@ function shellLines(relativePath) {
 	return [...markdown.matchAll(/```(?:bash|sh)?\r?\n([\s\S]*?)```/g)]
 		.flatMap((match) => match[1].split(/\r?\n/))
 		.map((line) => line.trim())
-		.filter((line) => line.startsWith("pnpm "));
+		.filter((line) => line.startsWith("bun "));
 }
 
-function assertPnpmCommandExists(line, rootPackage) {
+function assertBunCommandExists(line, rootPackage) {
 	const tokens = line.split(/\s+/);
-	if (tokens[1] === "--filter") {
-		const selector = tokens[2];
-		const command = tokens[3];
+	// 文档命令形态：`bun run <script>`、`bun run --filter <sel> <script>`、
+	// `bun run --cwd <包目录> <bin> ...`（跑包内 bin，等价 pnpm exec）。
+	const afterRun = tokens[1] === "run" ? tokens.slice(2) : tokens.slice(1);
+	if (afterRun[0] === "--cwd") {
+		const workspaceDir = afterRun[1];
+		const binary = afterRun[2];
+		const workspaceManifest = WORKSPACES.get(workspaceDir);
+		assert.ok(workspaceManifest, `unknown workspace dir in documented command: ${line}`);
+		const workspacePackage = readJson(workspaceManifest);
+		assert.ok(
+			workspacePackage.dependencies?.[binary] ||
+				workspacePackage.devDependencies?.[binary] ||
+				workspacePackage.scripts?.[binary],
+			`documented binary '${binary}' is not declared by ${workspaceManifest}: ${line}`,
+		);
+		return;
+	}
+	if (afterRun[0] === "--filter") {
+		const selector = afterRun[1];
+		const command = afterRun[2];
 		const workspaceManifest = WORKSPACES.get(selector);
 		assert.ok(workspaceManifest, `unknown workspace selector in documented command: ${line}`);
 		const workspacePackage = readJson(workspaceManifest);
-		if (command === "exec") {
-			const binary = tokens[4];
-			assert.ok(
-				workspacePackage.dependencies?.[binary] || workspacePackage.devDependencies?.[binary],
-				`documented binary '${binary}' is not declared by ${workspaceManifest}: ${line}`,
-			);
-			return;
-		}
+		// `bun run <bin>` 既能跑 script 也能跑已声明依赖的 bin。
 		assert.ok(
-			workspacePackage.scripts?.[command],
+			workspacePackage.scripts?.[command] ||
+				workspacePackage.dependencies?.[command] ||
+				workspacePackage.devDependencies?.[command],
 			`documented script '${command}' is missing from ${workspaceManifest}: ${line}`,
 		);
 		return;
 	}
 
-	const command = tokens[1];
-	if (PNPM_BUILTINS.has(command)) return;
+	const command = afterRun[0];
+	if (BUN_BUILTINS.has(command)) return;
 	assert.ok(rootPackage.scripts?.[command], `documented root script is missing: ${line}`);
 }
 
@@ -128,11 +144,11 @@ function listLinkCheckedDocs() {
 	return [...new Set(out)].sort();
 }
 
-test("developer docs only document pnpm commands that exist", () => {
+test("developer docs only document bun commands that exist", () => {
 	const rootPackage = readJson("package.json");
 	for (const relativePath of CHECKED_DOCS) {
 		for (const line of shellLines(relativePath)) {
-			assertPnpmCommandExists(line, rootPackage);
+			assertBunCommandExists(line, rootPackage);
 		}
 	}
 });
@@ -272,8 +288,7 @@ test("current desktop locale-aware QA artifacts cover every supported locale", (
 test("runtime versions and the docs contract are code-owned", () => {
 	const rootPackage = readJson("package.json");
 	assert.equal(rootPackage.engines.node, ">=22.12");
-	assert.equal(rootPackage.engines.pnpm, ">=10.7 <11");
-	assert.match(rootPackage.packageManager, /^pnpm@10\./);
+	assert.match(rootPackage.packageManager, /^bun@1\./);
 	assert.match(rootPackage.scripts["test:runner"], /scripts\/__tests__\/dev-docs-contract\.test\.mjs/);
 });
 
@@ -285,8 +300,8 @@ test("client CI keeps the complete two-shard unit gate on Windows", () => {
 	assert.match(shards, /^      fail-fast: false$/m);
 	assert.match(shards, /^        shard: \[1, 2\]$/m);
 	assert.match(shards, /^      XDT_UNIT_TEST_SHARD: \$\{\{ matrix\.shard \}\}\/2$/m);
-	assert.match(shards, /^        run: pnpm test:unit$/m);
-	assert.doesNotMatch(shards, /pnpm test:unit\s+--/);
+	assert.match(shards, /^        run: bun run test:unit$/m);
+	assert.doesNotMatch(shards, /bun run test:unit\s+--/);
 
 	const gate = workflowJob(workflow, "windows-unit");
 	assert.ok(gate, "client CI must preserve the stable Windows unit check");
@@ -302,7 +317,7 @@ test("client CI runs Linux checks and complete unit shards in parallel behind st
 	const checks = workflowJob(workflow, "verify-checks");
 	assert.ok(checks, "client CI must define independent Linux verification checks");
 	assert.doesNotMatch(checks, /^    needs:/m);
-	assert.match(checks, /^        run: pnpm test:runner$/m);
+	assert.match(checks, /^        run: bun run test:runner$/m);
 	assert.doesNotMatch(checks, /node scripts\/test-workspaces\.mjs --tier unit/);
 
 	const shards = workflowJob(workflow, "linux-unit-shards");
@@ -312,8 +327,8 @@ test("client CI runs Linux checks and complete unit shards in parallel behind st
 	assert.match(shards, /^      fail-fast: false$/m);
 	assert.match(shards, /^        shard: \[1, 2\]$/m);
 	assert.match(shards, /^      XDT_UNIT_TEST_SHARD: \$\{\{ matrix\.shard \}\}\/2$/m);
-	assert.match(shards, /^        run: pnpm exec node scripts\/test-workspaces\.mjs --tier unit$/m);
-	assert.doesNotMatch(shards, /pnpm test:(?:unit|runner)/);
+	assert.match(shards, /^        run: bun run node scripts\/test-workspaces\.mjs --tier unit$/m);
+	assert.doesNotMatch(shards, /bun run test:(?:unit|runner)/);
 
 	const gate = workflowJob(workflow, "verify");
 	assert.ok(gate, "client CI must preserve the stable verify check");

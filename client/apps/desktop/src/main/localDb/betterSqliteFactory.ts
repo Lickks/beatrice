@@ -153,7 +153,7 @@ function getDefaultNativeBindingRoots(): string[] {
 
   let current = cwd;
   for (let depth = 0; depth < 5; depth++) {
-    if (fs.existsSync(path.join(current, 'pnpm-workspace.yaml'))) {
+    if (fs.existsSync(path.join(current, 'bunfig.toml'))) {
       addRoot(roots, current);
       break;
     }

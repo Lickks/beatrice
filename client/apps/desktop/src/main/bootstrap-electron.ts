@@ -2927,7 +2927,7 @@ const createWindow = () => {
   // launch or if the saved state is off-screen (the lib clamps for us).
   // Storage: <userData>/window-state.json
   // 改用顶层 import 而不是运行时 require —— Vite 才能 bundle 进 main 产物，
-  // 否则 packaged app 因 pnpm hoisted 布局 + electron-packager 只扫
+  // 否则 packaged app 因 hoisted 布局 + electron-packager 只扫
   // apps/desktop/node_modules 而拿不到这个包，运行时报 Cannot find module。
   const mainWindowState = windowStateKeeper({
     defaultWidth: 1280,
@@ -5060,7 +5060,7 @@ const registerIpcHandlers = () => {
     // 文件搜索 / codex PATH 依赖它,但 AWB 聊天主路径不依赖本地 rg。
     // 缺失时只告警、不阻断 maker:* 注册,否则会出现:
     //   splash 失败 或 UI 放行后 maker:input:enqueue 全未注册。
-    // 补装: pnpm install:ripgrep
+    // 补装: bun run install:ripgrep
     let ripgrepInfo: { status: 'passed' | 'failed'; error?: string } = {
       status: 'passed',
     };

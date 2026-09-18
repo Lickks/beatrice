@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 编译并启动灵动岛角色动画预览窗口:
-//   pnpm --filter desktop preview:island-mascots
+//   bun run --filter desktop preview:island-mascots
 // 窗口里按「角色 × 动画状态」铺网格, 角色列表取自 helper 里的
 // AgentIslandMascotCatalog.skins, 新增角色后无需改本脚本。
 import { spawn, spawnSync } from 'node:child_process';

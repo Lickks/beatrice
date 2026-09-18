@@ -6,11 +6,11 @@ Electron + React + TypeScript desktop client for Cindy.
 
 ```bash
 # From project root
-pnpm dev
+bun run --filter desktop dev
 ```
 
 ## Build
 
 ```bash
-pnpm build
+bun run build
 ```

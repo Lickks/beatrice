@@ -10,14 +10,14 @@
 Agent 启动 Desktop 只使用仓库根的安全包装命令，并显式选择目标区域：
 
 ```bash
-pnpm restart:desktop:remote --region=global
-pnpm restart:desktop:remote --region=cn
+bun run restart:desktop:remote --region=global
+bun run restart:desktop:remote --region=cn
 ```
 
 Desktop 连接的是你自己的 Cindy 云端账号（remote）。这与登录页中免 Cindy 账号的
 「跳过登录」（应用内显示为「未登录」，无需账号即可使用本机 agent；代码内部标识仍为
 `local` mode）不是同一个概念。Agent 不得自行改用
-`pnpm dev:desktop` 或 `pnpm dev:desktop:remote` 绕过包装脚本。
+`bun run dev:desktop` 或 `bun run dev:desktop:remote` 绕过包装脚本。
 
 启动包装会先停止**当前 checkout** 已有的 Desktop dev 进程；其他 worktree／命名沙箱的
 实例不受影响。必须尊重宿主提供的并行或保活工作流；如果脚本因为当前 Agent 运行在
@@ -123,21 +123,21 @@ localStorage 按 **origin + userData 目录** 分家——dev 的 renderer 从
 
 - 修改 main、preload、MCP、原生依赖或 package 运行时代码后需要重启。
 - 只修改 renderer 时优先使用现有实例的热更新，不重复重启。
-- 不确定运行实例来自哪个 checkout 时，先运行 `pnpm desktop:whoami -- --all` 核对。
+- 不确定运行实例来自哪个 checkout 时，先运行 `bun run desktop:whoami -- --all` 核对。
 
 ## 分层验证
 
 本节指导**开发过程中的增量验证**；提交（commit／PR）前的强制门禁以
-`development-workflow.md` 的「提交前测试门禁」为准（仓库根 `pnpm test:unit` 与相关
+`development-workflow.md` 的「提交前测试门禁」为准（仓库根 `bun run test:unit` 与相关
 package 的 typecheck 全部通过）。开发过程中根据实际改动选择最小但充分的检查：
 
 ```bash
-pnpm --filter desktop typecheck
-pnpm --filter desktop lint
-pnpm --filter desktop exec vitest run <测试文件路径>
-pnpm --filter desktop test
-pnpm build
-pnpm test:unit
+bun run --filter desktop typecheck
+bun run --filter desktop lint
+bun run --cwd apps/desktop vitest run <测试文件路径>
+bun run --filter desktop test
+bun run build
+bun run test:unit
 ```
 
 - 改 TypeScript 至少运行相关类型检查和定向测试。

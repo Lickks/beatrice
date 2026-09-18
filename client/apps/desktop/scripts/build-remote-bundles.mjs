@@ -76,7 +76,7 @@ function bundleIfStale(target) {
   const bundleAbs = join(target.pkgDir, target.bundleFile);
   const bundleMtime = existsSync(bundleAbs) ? statSync(bundleAbs).mtimeMs : 0;
   // Inputs that affect bundle output: all .ts under src/, build.mjs,
-  // package.json (deps could change). pnpm-lock.yaml is at monorepo root —
+  // package.json (deps could change). bun.lock is at monorepo root —
   // skipping it intentionally; an esbuild bump would touch package.json
   // either way via devDependencies.
   const srcMtime = newestMtime(target.pkgDir, ['src', 'build.mjs', 'package.json']);
@@ -84,13 +84,13 @@ function bundleIfStale(target) {
     return false; // up-to-date
   }
   console.log(`[remote-bundles] ${target.pkgName}: bundling (src newer than dist)...`);
-  // 直接 spawn 当前 node + 包的 build.mjs, 不走 pnpm 包装层:
-  //  1. 跨平台干净 — pnpm 在 Windows 是 pnpm.cmd, fnm shim 又只暴露 pnpm 无后缀,
+  // 直接 spawn 当前 node + 包的 build.mjs, 不走包管理器包装层:
+  //  1. 跨平台干净 — 包管理器在 Windows 可能是 .cmd 包装, fnm shim 又只暴露无后缀名,
   //     spawn 时 EINVAL / not found 各种坑; 用 process.execPath 永远是当前 node
   //     绝对路径, 跨 OS / 跨 shell / 跨 node-version-manager 100% 可靠。
-  //  2. 性能更好 — 跳过 pnpm cold-start (~200ms) 直接进 esbuild。
-  //  3. 语义对等 — 两个包的 `pnpm bundle` 就是 `node build.mjs` (一字不差),
-  //     不需要 pnpm 做 workspace 解析 / hoist 之类。
+  //  2. 性能更好 — 跳过包管理器 cold-start (~200ms) 直接进 esbuild。
+  //  3. 语义对等 — 两个包的 `bundle` 脚本就是 `node build.mjs` (一字不差),
+  //     不需要包管理器做 workspace 解析 / hoist 之类。
   const r = spawnSync(process.execPath, ['build.mjs'], {
     cwd: target.pkgDir,
     stdio: 'inherit',

@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * Internal TTY-preserving runner for restart-desktop-remote.mjs.
- * Electron writes the ready status; this runner records an early pnpm/Forge exit.
+ * Electron writes the ready status; this runner records an early bun/Forge exit.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { resolvePnpmInvocation, usablePnpmExecPath } from './shared/pnpm-invocation.mjs';
+import { resolveBunInvocation, usableBunExecPath } from './shared/bun-invocation.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.argv[2];
@@ -20,11 +20,10 @@ if (mode !== 'remote' && mode !== 'local') {
 const devScript = mode === 'local' ? 'dev:desktop' : 'dev:desktop:remote';
 // The restart pipeline opens a fresh Windows cmd.exe. That environment does
 // not always carry npm_execpath, and may carry a stale one, so the path is
-// validated before use; resolvePnpmInvocation then decides how to execute it
-// (JS entry via node, native binary directly, command wrapper through PATH),
-// and falls back to PATH/PATHEXT resolution when nothing usable is left.
-const invocation = resolvePnpmInvocation([devScript], {
-  npmExecPath: usablePnpmExecPath(process.env.npm_execpath, fs.existsSync),
+// validated before use; resolveBunInvocation then decides how to execute it,
+// and falls back to PATH resolution when nothing usable is left.
+const invocation = resolveBunInvocation(['run', devScript], {
+  bunExecPath: usableBunExecPath(process.env.npm_execpath, fs.existsSync),
 });
 const { command, args } = invocation;
 

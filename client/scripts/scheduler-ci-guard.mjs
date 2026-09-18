@@ -240,7 +240,7 @@ const schedSrc = collectSourceFiles(path.join(ROOT, 'packages/maker-scheduler/sr
 // ---------------------------------------------------------------------------
 
 {
-  const r = spawnSync('pnpm', ['--filter', '@cindy/maker-scheduler', 'lint'], {
+  const r = spawnSync('bun', ['run', '--filter', '@cindy/maker-scheduler', 'lint'], {
     cwd: ROOT,
     encoding: 'utf8',
     shell: process.platform === 'win32',

@@ -6,7 +6,7 @@ Cindy desktop application — all supported platforms
 Windows、macOS 与 Linux 桌面产物的保守合并声明。
 
 本文件由 scripts/generate-third-party-notices.mjs 自动生成,请勿手改;
-依赖变更后运行 `pnpm licenses:generate` 重新生成。
+依赖变更后运行 `bun run licenses:generate` 重新生成。
 
 我们感谢所有开源作者与维护者。
 We are grateful to all open source authors and maintainers.

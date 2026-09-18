@@ -2,7 +2,7 @@
 -- 用 `IF NOT EXISTS` 让本迁移在表/索引侧幂等 —— 极端情况下(迁移半途崩溃后重试、
 -- 或 dev branch 早期合入版本残留的部分状态)再跑一次不会因为对象已存在而炸事务。
 -- ALTER TABLE ADD COLUMN 在 SQLite 没有 IF NOT EXISTS 语义;只影响 dev 端
--- 曾经手动跑过 mr-21 早期 0021_curvy_luckman 的同事,他们走 `pnpm db:reset` 即可。
+-- 曾经手动跑过 mr-21 早期 0021_curvy_luckman 的同事,他们走 `bun run --filter desktop db:reset` 即可。
 CREATE TABLE IF NOT EXISTS `orca_workers` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workflow_id` text NOT NULL,

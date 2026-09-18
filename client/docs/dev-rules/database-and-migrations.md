@@ -50,14 +50,14 @@
 3. 通过 Drizzle 生成 SQL、snapshot 与 journal 条目：
 
 ```bash
-pnpm --filter desktop db:generate
+bun run --filter desktop db:generate
 ```
 
 纯数据迁移或只由 companion 执行的迁移也必须让 Drizzle 建立合法链条，使用 custom
 migration，不要手工创建序号、SQL 和元数据：
 
 ```bash
-pnpm --filter desktop db:generate --custom --name <migration-name>
+bun run --filter desktop db:generate --custom --name <migration-name>
 ```
 
 4. Review 生成结果，确认 SQL 与目标 schema 一致。不得手工新建 migration 或伪造元数据。
@@ -66,8 +66,8 @@ pnpm --filter desktop db:generate --custom --name <migration-name>
 6. 运行静态完整性与冻结校验，再执行真实回放：
 
 ```bash
-pnpm --filter desktop db:validate
-pnpm --filter desktop test:migration-replay
+bun run --filter desktop db:validate
+bun run --filter desktop test:migration-replay
 ```
 
 `db:validate` 已包含序号连续性、journal／snapshot 对齐、`drizzle-kit check`、孤儿 snapshot、

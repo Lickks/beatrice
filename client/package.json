@@ -16,53 +16,38 @@
     "url": "https://github.com/makecindy/cindy/issues"
   },
   "engines": {
-    "node": ">=22.12",
-    "pnpm": ">=10.7 <11"
+    "node": ">=22.12"
   },
-  "packageManager": "pnpm@10.33.2+sha512.a90faf6feeab71ad6c6e57f94e0fe1a12f5dcc22cd754db40ae9593eb6a3e0b6b12e3540218bb37ae083404b1f2ce6db2a4121e979829b4aff94b99f49da1cf8",
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "@parcel/watcher",
-      "better-sqlite3",
-      "electron",
-      "electron-winstaller",
-      "esbuild",
-      "node-pty",
-      "sharp"
-    ],
-    "supportedArchitectures": {
-      "os": [
-        "win32",
-        "darwin",
-        "linux"
-      ],
-      "cpu": [
-        "x64",
-        "arm64"
-      ],
-      "libc": [
-        "glibc"
-      ]
-    },
-    "overrides": {
-      "@electron/rebuild": "^4.0.3",
-      "protobufjs": "7.6.5",
-      "tar": "^7.5.21",
-      "brace-expansion@^5.0.0": "^5.0.8",
-      "@anthropic-ai/sdk": "0.91.1",
-      "js-yaml@^4.0.0": "^4.3.0",
-      "zod": "4.3.6",
-      "tmp": "^0.2.7",
-      "fast-uri": "^3.1.4",
-      "sharp": "^0.35.0",
-      "@esbuild-kit/core-utils>esbuild": "^0.25.0",
-      "builder-util-runtime": "^9.7.0"
-    },
-    "patchedDependencies": {
-      "harmonyos-sans-sc-webfont-splitted": "dependency-patches/harmonyos-sans-sc-webfont-splitted.patch",
-      "@electron/packager": "dependency-patches/@electron-packager-win32-extract.patch"
-    },
-    "allowUnusedPatches": true
+  "packageManager": "bun@1.3.14",
+  "workspaces": [
+    "apps/desktop",
+    "packages/*"
+  ],
+  "trustedDependencies": [
+    "@parcel/watcher",
+    "better-sqlite3",
+    "electron",
+    "electron-winstaller",
+    "esbuild",
+    "node-pty",
+    "sharp"
+  ],
+  "overrides": {
+    "@electron/rebuild": "^4.0.3",
+    "protobufjs": "7.6.5",
+    "tar": "^7.5.21",
+    "@anthropic-ai/sdk": "0.91.1",
+    "js-yaml@^4.0.0": "^4.3.0",
+    "zod": "4.3.6",
+    "tmp": "^0.2.7",
+    "fast-uri": "^3.1.4",
+    "sharp": "^0.35.0",
+    "brace-expansion@^5.0.0": "^5.0.8",
+    "builder-util-runtime": "^9.7.0"
+  },
+  "patchedDependencies": {
+    "harmonyos-sans-sc-webfont-splitted@1.1.0": "dependency-patches/harmonyos-sans-sc-webfont-splitted.patch",
+    "@electron/packager@18.4.4": "dependency-patches/@electron-packager-win32-extract.patch"
   },
   "scripts": {
     "h": "node scripts/help.mjs",
@@ -77,18 +62,19 @@
     "install:codex": "node scripts/ensure-agent-binaries.mjs --kinds=codex",
     "install:ripgrep": "node scripts/ensure-agent-binaries.mjs --kinds=ripgrep",
     "install:agent-binaries": "node scripts/ensure-agent-binaries.mjs",
+    "install:deps": "node scripts/bun-install.mjs",
     "postinstall": "node scripts/ensure-agent-binaries.mjs --best-effort && node scripts/fix-node-pty-perms.mjs",
-    "dev:desktop": "node scripts/ensure-deps.mjs && node scripts/ensure-dev-runtime-assets.mjs && pnpm --filter desktop dev",
-    "dev:desktop:remote": "node scripts/ensure-deps.mjs && node scripts/ensure-dev-runtime-assets.mjs && pnpm --filter desktop dev:remote",
+    "dev:desktop": "node scripts/ensure-deps.mjs && node scripts/ensure-dev-runtime-assets.mjs && bun run --filter desktop dev",
+    "dev:desktop:remote": "node scripts/ensure-deps.mjs && node scripts/ensure-dev-runtime-assets.mjs && bun run --filter desktop dev:remote",
     "restart:desktop:remote": "node scripts/desktop-restart-runner.mjs --wait-ready",
     "restart:desktop:local": "node scripts/desktop-restart-runner.mjs --local --wait-ready",
     "desktop:whoami": "node scripts/desktop-whoami.mjs",
-    "dev:desktop:inspect": "node scripts/ensure-deps.mjs && node scripts/ensure-dev-runtime-assets.mjs && pnpm --filter desktop dev:inspect",
+    "dev:desktop:inspect": "node scripts/ensure-deps.mjs && node scripts/ensure-dev-runtime-assets.mjs && bun run --filter desktop dev:inspect",
     "benchmark:voice-input": "node scripts/voice-input-benchmark.mjs",
     "benchmark:browser": "node --import tsx scripts/browser-capability-benchmark.mjs",
     "benchmark:desktop-workers": "node scripts/desktop-worker-benchmark.mjs",
     "dev:embed:search": "node scripts/dev-embed-search.mjs",
-    "build": "node scripts/ensure-deps.mjs && pnpm --filter desktop build",
+    "build": "node scripts/ensure-deps.mjs && bun run --filter desktop build",
     "release:package": "node scripts/ensure-deps.mjs && node apps/desktop/scripts/package-desktop.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:i18n-glossary": "node scripts/check-i18n-glossary.mjs",
@@ -100,17 +86,17 @@
     "check:dco": "node scripts/check-dco.mjs",
     "dco:install-hook": "node scripts/install-dco-hook.mjs",
     "licenses:generate": "node scripts/generate-third-party-notices.mjs",
-    "lint": "pnpm -r lint",
-    "format": "pnpm -r format",
+    "lint": "bun run --filter \"*\" --if-present lint",
+    "format": "bun run --filter \"*\" --if-present format",
     "test:runner": "node --test scripts/__tests__/test-workspaces.test.mjs scripts/__tests__/desktop-worker-benchmark.test.mjs scripts/__tests__/dev-docs-contract.test.mjs scripts/__tests__/restart-desktop-remote.test.mjs scripts/__tests__/dev-migration-policy.test.mjs scripts/__tests__/ensure-deps.test.mjs scripts/__tests__/client-endpoint-build-env.test.mjs scripts/__tests__/log-upload-build-env.test.mjs scripts/__tests__/desktop-dev-region.test.mjs scripts/__tests__/endpoint-consistency.test.mjs scripts/__tests__/endpoint-local-file.test.mjs scripts/__tests__/ensure-agent-binaries.test.mjs scripts/__tests__/ensure-android-platform-tools.test.mjs scripts/__tests__/fetch-with-timeout.test.mjs scripts/__tests__/agent-binary-cdn-fallback.test.mjs scripts/__tests__/ensure-binary-fallback.test.mjs scripts/__tests__/verify-sha256.test.mjs scripts/__tests__/migration-freeze.test.mjs scripts/__tests__/third-party-notices.test.mjs scripts/__tests__/brand-identity-sync.test.mjs scripts/__tests__/check-dco.test.mjs scripts/__tests__/package-args.test.mjs scripts/__tests__/notarize-mac-app.test.mjs scripts/__tests__/glossary-rules.test.mjs",
-    "test:unit": "pnpm test:runner && node scripts/test-workspaces.mjs --tier unit",
-    "test:all": "pnpm test:runner && node scripts/test-workspaces.mjs --all",
-    "test:git-integration": "pnpm test:runner && node scripts/test-workspaces.mjs --tier git-integration",
-    "test:db": "pnpm test:runner && node scripts/test-workspaces.mjs --tier db",
+    "test:unit": "bun run test:runner && node scripts/test-workspaces.mjs --tier unit",
+    "test:all": "bun run test:runner && node scripts/test-workspaces.mjs --all",
+    "test:git-integration": "bun run test:runner && node scripts/test-workspaces.mjs --tier git-integration",
+    "test:db": "bun run test:runner && node scripts/test-workspaces.mjs --tier db",
     "test:guard": "node scripts/test-workspaces.mjs --tier guard",
     "ci:scheduler-guard": "node scripts/scheduler-ci-guard.mjs",
     "pctx": "node packages/project-context/dist/cli.js",
-    "pctx:build": "pnpm --filter project-context build"
+    "pctx:build": "bun run --filter project-context build"
   },
   "dependencies": {
     "gray-matter": "^4.0.3"

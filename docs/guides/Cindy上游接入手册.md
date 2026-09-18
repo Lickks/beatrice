@@ -181,7 +181,7 @@ git push origin Beatrice
 2. **`client/` 无共同祖先**：永远不要用普通 cherry-pick 或整仓 merge；只用 `-X subtree=client` 的 cherry-pick。
 3. **上游提交未必自包含**：避开 `WIP:` 等半成品；有疑问先看 `git show`。
 4. **GitHub 链路不稳**：拉取失败就重试（`git fetch upstream main --filter=blob:none` 可重复执行）；不要改成本地硬编码。
-5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `pnpm install --frozen-lockfile`（需先杀掉 electron 进程再装，否则 EPERM）。
+5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `bun install --frozen-lockfile`（需先杀掉 electron 进程再装，否则 EPERM）。
 6. **桌面重启**：合完必须按 AGENTS.md 清 Vite 缓存并完整重启，只热更新不够。
 7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <(git show HEAD:client/<路径>) <(git show <sha>^:<上游路径>) <(git show <sha>:<上游路径>)`，merge commit 用 `<sha>^1` 当 base。
 8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Codex/Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Codex/Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。

@@ -463,7 +463,7 @@ export function verifyPackagedDrizzle(drizzleOut) {
 
 export function runDbValidate() {
   console.log('==> Running db:validate pre-flight...');
-  const result = spawnSync('pnpm', ['db:validate'], {
+  const result = spawnSync('bun', ['run', 'db:validate'], {
     stdio: 'inherit',
     cwd: DESKTOP_ROOT,
     shell: true,

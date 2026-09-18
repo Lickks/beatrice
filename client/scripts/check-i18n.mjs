@@ -16,7 +16,7 @@
  * locale 列表与默认语言从 apps/desktop/src/shared/locale.ts 的 SUPPORTED_LOCALES /
  * DEFAULT_LOCALE 解析,新增语言或改默认语言无需改本脚本。
  *
- * 用法:node scripts/check-i18n.mjs(root: pnpm check:i18n)
+ * 用法:node scripts/check-i18n.mjs(root: bun run check:i18n)
  */
 import fs from 'node:fs';
 import path from 'node:path';

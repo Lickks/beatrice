@@ -85,7 +85,7 @@ without permission).
 The **DCO check** on every pull request (the
 [DCO GitHub App](https://github.com/apps/dco)) validates each commit in the pull
 request; merge commits and bot commits are exempt, and history from before the
-DCO requirement is never examined. Check yourself locally with `pnpm check:dco`.
+DCO requirement is never examined. Check yourself locally with `bun run check:dco`.
 If a commit is missing its sign-off:
 
 ```bash
@@ -120,7 +120,7 @@ On behalf of Author Name <author@email>, I, Your Name <your@email>, hereby add m
 Signed-off-by: Your Name <your@email>
 ```
 
-Note that `pnpm check:dco` is deliberately more conservative than the gate on the
+Note that `bun run check:dco` is deliberately more conservative than the gate on the
 pull request: it only recognises direct sign-offs (not remediation commits) and it
 does not exempt bot commits, since bot status depends on the GitHub account type
 and cannot be determined offline. Passing locally therefore implies passing on the
@@ -131,7 +131,7 @@ Git has no configuration option that signs commits off automatically
 (`format.signOff` only affects `git format-patch` / `git am`). To set it up once,
 install the prepare-commit-msg hook shipped with this repository. The hook itself
 is [`.githooks/prepare-commit-msg`](.githooks/prepare-commit-msg) — an ordinary
-shell script, so read it before installing. `pnpm dco:install-hook` copies it into
+shell script, so read it before installing. `bun run dco:install-hook` copies it into
 your local hooks directory; nothing is changed on the remote, and deleting the
 installed copy uninstalls it. You can also point Git at the directory yourself
 with `git config core.hooksPath .githooks` (that takes over the whole hooks

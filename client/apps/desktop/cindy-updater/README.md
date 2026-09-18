@@ -84,8 +84,8 @@ The Electron main process owns argument construction; see
 
 ```
 cd apps/desktop/cindy-updater
-pnpm install              # pulls @tauri-apps/cli
-pnpm tauri build          # produces target/release/cindy-updater.exe
+bun install               # pulls @tauri-apps/cli
+bun run tauri build       # produces target/release/cindy-updater.exe
 ```
 
 `tauri.conf.json` has `bundle.active = false` — we ship the raw exe, not an
@@ -95,7 +95,7 @@ during packaging.
 ## Dev loop
 
 ```
-pnpm tauri dev
+bun run tauri dev
 ```
 
 For testing the updater UI without running an actual update, pass dummy args:

@@ -54,7 +54,7 @@
 
 ## 两条发版硬约束
 
-- 客户端安装包只走 `client/` 的 `pnpm release:package`（产出 `out/Beatrice-win32-x64`）。产物不对就修 Forge 配置，不要手搓 NSIS。
+- 客户端安装包只走 `client/` 的 `bun run release:package`（产出 `out/Beatrice-win32-x64`）。产物不对就修 Forge 配置，不要手搓 NSIS。
 - 改了 `awb_cp/control_store.py` / `awb_common/store.py` 的表结构，必须同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER，不要只改 Python 建表。
 
 ## 动 `server/**` 目录结构时，`client/` 也要 grep 一遍
@@ -85,9 +85,9 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
   - **推过远端的任务分支不要 rebase**，改走 `git merge`——rebase 会重写别人可能已拉过的提交，只能 force-push。哪个任务必须推远端才能验，那个就留 merge 泡泡
   - 上游 Cindy 接入的 `git merge --no-ff sync/cindy-<版本>` 是「上游一大坨 vs 我们的改动」的真实边界，照旧保留
   - 每处检出一份：`git config pull.rebase true`（消掉 `pull` 产生的 `Merge branch 'Beatrice' of gitlab...` 噪声，本机与远程测试机都要设）、`git config rerere.enabled true`（rebase 反复调到同一处冲突时自动复用解法）
-- **收尾**：相关单测 + 改动涉及的每个 package 的 `pnpm --filter <包名> run --if-present typecheck` 通过 → rebase 到最新 `Beatrice` → `--ff-only` 合回 → `git worktree remove`
+- **收尾**：相关单测 + 改动涉及的每个 package 的 `bun run --filter <包名> --if-present typecheck` 通过 → rebase 到最新 `Beatrice` → `--ff-only` 合回 → `git worktree remove`
 - **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d task/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝。**用 rebase + ff 而不是 `merge --squash` 就是为了保住这条**：squash 落的是新 sha，任务分支在 git 眼里永远「未 merge」，`-d` 每次都拒绝、`--merged` 也列不出，最后只剩 `-D`，防线等于没有
-- **worktree 不共享 `node_modules`**：client 是 monorepo（`.npmrc` hoisted），新 worktree 首次要 `pnpm install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
+- **worktree 不共享 `node_modules`**：client 是 monorepo（`bunfig.toml` 里 `linker = "hoisted"`），新 worktree 首次要 `bun install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
 - **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启客户端 + 远程那套 lab
 - **并行 dev 同向**：每个实例一个 worktree + `--isolated=<名字>` 命名沙箱（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)「并行多开 dev」）。内存有限，别同时开太多
 - 上游只读 worktree（`.cindy-upstream/*`）不属这条规则，照旧只读
@@ -101,9 +101,9 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
 - `deploy/docker/docker-compose.yml` 里的节点地址由 `AWB_LAB_HOST` 参数化：本机 lab 用默认 `127.0.0.1`，远程 lab 在 `.env.lab` 里设成测试机地址（如 `10.0.9.227`）。**客户端直连节点**（cc-mgr / `fs/watch`），这个值填错就是「能登录、一发消息就连不上」
 - 远程测试机只能验 Server 侧：Server 行为、admin-ui、Python 单测。**桌面 UI、渲染进程、Windows 路径 / 进程、打包产物必须在本机验**——客户端是 Windows 应用，远程无显示器
 
-**禁止在远程测试机上起 Electron。** 不要跑 `pnpm --filter desktop run dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存。
+**禁止在远程测试机上起 Electron。** 不要跑 `bun run --filter desktop dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存。
 
-`pnpm --filter desktop typecheck` 单跑实测峰值 5.5 GB、堆上限 8 GB，非必要不跑 desktop 全包。全量单测（`pnpm test:unit`、`test-workspaces.mjs` 全包）一轮十分钟起，还会把该看的失败埋进既有失败里；跨 package、动构建 / schema / 协议，或发版打包前才跑全量。细则见 `client/docs/dev-rules/development-workflow.md`。
+`bun run --filter desktop typecheck` 单跑实测峰值 5.5 GB、堆上限 8 GB，非必要不跑 desktop 全包。全量单测（`bun run test:unit`、`test-workspaces.mjs` 全包）一轮十分钟起，还会把该看的失败埋进既有失败里；跨 package、动构建 / schema / 协议，或发版打包前才跑全量。细则见 `client/docs/dev-rules/development-workflow.md`。
 
 ### Server 测试怎么跑
 
@@ -123,18 +123,18 @@ cd server && python -m pytest -q -p no:cacheprovider
 git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 ```
 
-本机 node / pnpm / python / docker 和依赖都装好了，拉完直接能构建、起 dev、起 lab。
+本机 node / bun / python / docker 和依赖都装好了，拉完直接能构建、起 dev、起 lab。
 
 ### 起开发版：必须与发行版完全隔离
 
 **用户本机常驻着 Beatrice 发行版（`Beatrice.exe`，也是 `host_exec` 的通道）。你起的开发版必须与它完全隔离。**
 
-启动命令只有这一条，用 `host_exec` 执行，`cwd` 用 `D:\Document\项目管理系统\beatrice\client`，`shell: 'gitbash'`——默认外壳是 PowerShell，下面这种 `VAR=1 ... pnpm` 前缀写法在 PowerShell 里不成立：
+启动命令只有这一条，用 `host_exec` 执行，`cwd` 用 `D:\Document\项目管理系统\beatrice\client`，`shell: 'gitbash'`——默认外壳是 PowerShell，下面这种 `VAR=1 ... bun` 前缀写法在 PowerShell 里不成立：
 
 ```bash
 XDT_ISOLATED=1 XDT_ISOLATED_NAME=dev \
 AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 \
-pnpm --filter desktop run dev
+bun run --filter desktop dev
 ```
 
 三个部分缺一不可：
@@ -197,7 +197,7 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 - 看中间版本：`git worktree add --detach .cindy-upstream/v0.1.52 v0.1.52`，看完 `git worktree remove`
 - `latest` 手动跟进：`git fetch upstream main --tags --filter=blob:none` 后在该 worktree `git checkout <新 tag>`，并改本表版本号
 - 这两个目录里的 `CLAUDE.md` / `AGENTS.md` 是上游自己的规矩，**不适用于本仓**
-- 只读参照，不要在里面改文件、不要 `pnpm install`
+- 只读参照，不要在里面改文件、不要 `bun install`
 
 ## AWB 会话注意
 

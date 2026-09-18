@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+/**
+ * bun install 的统一入口。
+ *
+ * 把原先散在 .npmrc / package.json 里的两项 pnpm 配置补回来——bun 都不读配置文件：
+ *   - frozen-lockfile：bun 只有 --frozen-lockfile 命令行旗标
+ *   - supportedArchitectures：bun 没有配置等价物，只有 --os / --cpu 旗标
+ *
+ * 用法：
+ *   node scripts/bun-install.mjs                # 等价 pnpm install
+ *   node scripts/bun-install.mjs --no-frozen-lockfile   # 改依赖声明后刷新 lock
+ *
+ * 传参透传给 bun install，本脚本只负责补默认旗标。
+ */
+import { spawnSync } from 'node:child_process';
+
+import { resolveBunInvocation, usableBunExecPath } from './shared/bun-invocation.mjs';
+import { platformFlagArgs } from './shared/supported-architectures.mjs';
+
+const passthrough = process.argv.slice(2);
+const args = ['install', ...platformFlagArgs(), ...passthrough];
+const hasFrozenFlag = args.some(
+  (arg) => arg === '--frozen-lockfile' || arg === '--no-frozen-lockfile',
+);
+if (!hasFrozenFlag) args.push('--frozen-lockfile');
+
+const invocation = resolveBunInvocation(args, {
+  bunExecPath: usableBunExecPath(process.env.npm_execpath, () => true),
+});
+console.log(`\x1b[36m[bun-install]\x1b[0m bun ${args.join(' ')}`);
+
+const result = spawnSync(invocation.command, invocation.args, {
+  stdio: 'inherit',
+  shell: invocation.shell,
+  windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+  env: {
+    ...process.env,
+    SHARP_IGNORE_GLOBAL_LIBVIPS: process.env.SHARP_IGNORE_GLOBAL_LIBVIPS ?? '1',
+    ...(invocation.env ?? {}),
+  },
+});
+
+if (result.error) {
+  console.error(`\x1b[31m[bun-install]\x1b[0m ${result.error.message}`);
+  process.exit(1);
+}
+if (result.status !== 0) {
+  console.error('\x1b[31m[bun-install]\x1b[0m bun install 失败');
+  console.error(
+    '\x1b[33m[bun-install]\x1b[0m 若你刚改过 package.json 的依赖声明，lock 不会自动更新：',
+  );
+  console.error('   请改用 bun add <pkg> / bun remove <pkg>，或加 --no-frozen-lockfile 重试。');
+  process.exit(result.status ?? 1);
+}

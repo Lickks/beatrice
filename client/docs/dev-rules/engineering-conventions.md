@@ -24,9 +24,9 @@ UI 文案的语气与措辞另见 [`DESIGN.md`](../design-rules/DESIGN.md) 的 V
 | Renderer 侧错误解码 | `apps/desktop/src/renderer/utils/ipcError.ts`（`extractIpcError`、`mapIpcErrorToI18nKey`） |
 | 支持的语言与默认语言 | `apps/desktop/src/shared/locale.ts`（`SUPPORTED_LOCALES`、`DEFAULT_LOCALE`） |
 | i18n 资源 | `apps/desktop/src/renderer/i18n/locales/<locale>/common.json` |
-| i18n key 一致性门禁 | `scripts/check-i18n.mjs`（`pnpm check:i18n`） |
+| i18n key 一致性门禁 | `scripts/check-i18n.mjs`（`bun run check:i18n`） |
 | **术语表（唯一事实源）** | `i18n/glossary.json`，人读版 `i18n/GLOSSARY.md` |
-| 术语一致性门禁 | `scripts/check-i18n-glossary.mjs`（`pnpm check:i18n-glossary`） |
+| 术语一致性门禁 | `scripts/check-i18n-glossary.mjs`（`bun run check:i18n-glossary`） |
 
 ## 1. 日志
 
@@ -78,7 +78,7 @@ UI 文案的语气与措辞另见 [`DESIGN.md`](../design-rules/DESIGN.md) 的 V
   其它机器级状态。
 - 默认单测中真实 Git 只保留一条代表性 smoke；覆盖 index、patch、hook、ref、worktree 等
   组合语义的完整用例命名为 `*.git-integration.test.ts`，由
-  `pnpm test:git-integration` 显式执行。不得因 review 或补回归把完整真实 Git 链路重新放回
+  `bun run test:git-integration` 显式执行。不得因 review 或补回归把完整真实 Git 链路重新放回
   默认层。
 - SQLite migration、runtime asset、严格性能计时等已有专用 tier 的资源测试继续进入对应
   tier。新增资源类型若无法进程内隔离，必须先在 `scripts/test-workspaces.config.mjs` 声明
@@ -87,7 +87,7 @@ UI 文案的语气与措辞另见 [`DESIGN.md`](../design-rules/DESIGN.md) 的 V
   换速度。若单文件仍有大量真实 I/O，迁移 tier，而不是继续扩大 timeout。
 
 `scripts/__tests__/test-workspaces.test.mjs` 是 tier 边界的可执行契约；调整测试命名、include
-或 exclude 时必须同步更新并运行 `pnpm test:runner`。
+或 exclude 时必须同步更新并运行 `bun run test:runner`。
 
 ### 3.2 路径断言的跨平台宪法
 
@@ -111,7 +111,7 @@ UI 文案的语气与措辞另见 [`DESIGN.md`](../design-rules/DESIGN.md) 的 V
   依赖注入／纯函数用例保留等价覆盖；禁止按 `process.platform` 大面积跳过后让整个 CI 矩阵
   失去相应回归保护。
 
-PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `pnpm test:unit`；两个分片的并集必须等价于
+PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `bun run test:unit`；两个分片的并集必须等价于
 未分片的全量测试，且由稳定的汇总检查统一阻断。`scripts/__tests__/dev-docs-contract.test.mjs` 锁住
 该 CI 契约。不能用静态扫描“测试字符串是否含斜杠”代替 Windows 实跑，因为它无法可靠区分宿主
 路径与逻辑路径。
@@ -155,7 +155,7 @@ PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `pnpm test:unit`
 ### 5.1 术语表与门禁
 
 - **数据正本**：`i18n/glossary.json`；人读版 `i18n/GLOSSARY.md` 由
-  `pnpm i18n:glossary-doc` 生成，**不要手改**。
+  `bun run i18n:glossary-doc` 生成，**不要手改**。
 - **两级状态**：`decided` 违反即阻断 CI；`proposed` 只告警，用于承载「已知不一致但
   尚未拍板」的术语——让清单可见可讨论，而不是靠脚本替产品做裁决。
 - **三类规则**：禁用译法、保留英文术语的大小写形态、zh-CN 半角标点与三语省略号。
@@ -167,9 +167,9 @@ PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `pnpm test:unit`
   （`ssh-agent` 不会被判成产品 `Agent`）。仍需放行时用 `exempt`——完整路径精确匹配，
   或以 `.` 结尾的子树前缀；同形异义必须在 `note` 里写明理由。
 - **门禁**：
-  - `pnpm check:i18n` 校验 key 结构——缺 key、孤儿 key、跨 locale 类型冲突报错阻断；
+  - `bun run check:i18n` 校验 key 结构——缺 key、孤儿 key、跨 locale 类型冲突报错阻断；
     空值与“与默认语言完全相同”只发警告。
-  - `pnpm check:i18n-glossary` 校验译文术语与标点，并检查 `GLOSSARY.md` 是否与术语表同步。
+  - `bun run check:i18n-glossary` 校验译文术语与标点，并检查 `GLOSSARY.md` 是否与术语表同步。
   - 两者互补：前者管「key 齐不齐」，后者管「词译得一不一致」，谁也替代不了谁。改
     i18n 后两个都要跑（CI 已强制）。
 - **影子 catalog**：有几批不走 i18next 的手写五语 catalog，根脚本只扫 locale JSON、扫不到
@@ -192,7 +192,7 @@ PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `pnpm test:unit`
   权限卡片按钮是硬编码中文，与应用内 `permissions.alwaysAllowForSession` 是同一个动作。
   改产品术语时这类「同一动作、两处独立文案」要一起找出来，否则用户在 Slack 和 App 里
   看到两种说法。
-- **批量改术语时必须跑全量 `pnpm test:unit`**：仓库里有若干测试直接断言中文文案
+- **批量改术语时必须跑全量 `bun run test:unit`**：仓库里有若干测试直接断言中文文案
 	  （`automationGeneratedSessions.test.ts`、`builtinToolsCollabDescriptionI18n.test.ts` 等）。
 	  它们是有意的文案锁，改词后要同步更新期望值，不能靠 guard 绿灯就认为改完了。
 - **有些 locale 文案是 package 源的镜像**：改 locale 时必须同步改源，否则镜像断言会红。
@@ -269,11 +269,11 @@ PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `pnpm test:unit`
 5. 路径、子进程、FS、性能、快捷键是否在 macOS / Windows 两端都成立？未实测平台是否
    标注？
 6. UI 文案是否全部走 `t()`、5 种语言齐全且翻译准确、无孤儿 key？术语是否照 `i18n/GLOSSARY.md`
-   写、没有自造译法？是否跑过 `pnpm check:i18n` 与 `pnpm check:i18n-glossary`？
+   写、没有自造译法？是否跑过 `bun run check:i18n` 与 `bun run check:i18n-glossary`？
 7. 新增类／核心逻辑是否有职责注释？
 8. 新增常驻动画是否 compositor-only（HTML 元素 + `transform`/`opacity` + wrapper）、
    响应 `prefers-reduced-motion`？界面切换是否无跳变／空白帧、未引入不必要的 loading 态？
 
 验证按 [`desktop-development.md`](desktop-development.md) 的分层选择：改 TypeScript 至少跑相关
-类型检查与定向测试；改 i18n 跑 `pnpm check:i18n` 与 `pnpm check:i18n-glossary`；跨模块或
+类型检查与定向测试；改 i18n 跑 `bun run check:i18n` 与 `bun run check:i18n-glossary`；跨模块或
 高风险改动再扩大验证范围。

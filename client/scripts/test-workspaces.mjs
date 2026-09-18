@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolvePnpmInvocation } from "./shared/pnpm-invocation.mjs";
+import { resolveBunInvocation } from "./shared/bun-invocation.mjs";
 import {
 	acquireTestGateLock,
 	shouldUseTestGateLock,
@@ -42,6 +42,22 @@ export function parseWorkspacePatterns(text) {
 		.split(/\r?\n/)
 		.map((line) => line.trim().match(/^-\s+["']?([^"']+)["']?$/)?.[1])
 		.filter(Boolean);
+}
+
+/**
+ * workspace 范围来自根 package.json 的 `workspaces` 字段——bun 只认这里，
+ * 不再有独立的 pnpm-workspace.yaml。
+ */
+export function readWorkspacePatterns(root = ROOT) {
+	const manifest = JSON.parse(
+		fs.readFileSync(path.join(root, "package.json"), "utf8"),
+	);
+	const workspaces = manifest.workspaces;
+	if (!Array.isArray(workspaces) || workspaces.length === 0)
+		throw new Error(
+			"root package.json must declare a non-empty workspaces array",
+		);
+	return workspaces;
 }
 
 export function parseCliOptions(args) {
@@ -131,9 +147,8 @@ export function expandWorkspacePatterns(root = ROOT, patterns) {
 	const workspaces = [];
 	for (const pattern of patterns) {
 		const normalizedPattern = normalizeRelPath(pattern);
-		// pnpm-workspace.yaml mixes globs ("packages/*") with literal package
-		// directories ("apps/desktop"). A literal entry is the package itself, so
-		// it skips the readdir below instead of scanning its children.
+		// 根 package.json 的 workspaces 混用 glob（"packages/*"）与字面包目录
+		// （"apps/desktop"）。字面条目就是包本身，跳过下面的 readdir。
 		if (!normalizedPattern.includes("*")) {
 			if (fs.existsSync(path.join(root, ...normalizedPattern.split("/"), "package.json")))
 				workspaces.push(normalizedPattern);
@@ -299,11 +314,11 @@ export function validateManifestCoverage(workspaceCwds, manifestWorkspaces) {
 	);
 	for (const cwd of actual) {
 		if (!declared.has(cwd))
-			throw new Error(`Manifest is missing pnpm workspace: ${cwd}`);
+			throw new Error(`Manifest is missing workspace: ${cwd}`);
 	}
 	for (const cwd of declared) {
 		if (!actual.has(cwd))
-			throw new Error(`Manifest declares non-pnpm workspace: ${cwd}`);
+			throw new Error(`Manifest declares non-workspace: ${cwd}`);
 	}
 }
 
@@ -473,7 +488,7 @@ function undersizedVitestShardArgs(commandSpec, selectedFiles) {
 	return selectedFiles.length < count ? ["--passWithNoTests"] : [];
 }
 
-export function buildPnpmArgs(
+export function buildBunArgs(
 	root,
 	workspace,
 	commandSpec,
@@ -482,7 +497,7 @@ export function buildPnpmArgs(
 ) {
 	const workspaceAbs = path.join(root, workspace.cwd);
 	if (commandSpec.type === "packageScript")
-		return ["--dir", workspaceAbs, "run", commandSpec.script];
+		return ["run", "--cwd", workspaceAbs, commandSpec.script];
 	if (commandSpec.type === "packageBin") {
 		const workspacePrefix = `${normalizeRelPath(workspace.cwd)}/`;
 		const selectedArgs = tierConfig.include?.length
@@ -496,10 +511,11 @@ export function buildPnpmArgs(
 					return normalized.slice(workspacePrefix.length);
 				})
 			: [];
+		// bun 没有 pnpm 的 `exec` 子命令：`bun run <bin>` 直接按包内 .bin 解析。
 		const args = [
-			"--dir",
+			"run",
+			"--cwd",
 			workspaceAbs,
-			"exec",
 			commandSpec.bin,
 			...(commandSpec.args ?? []),
 			...undersizedVitestShardArgs(commandSpec, selectedFiles),
@@ -516,7 +532,7 @@ export function buildPnpmArgs(
 export function buildPreflightArgs(root, workspace, preflight) {
 	const workspaceAbs = path.join(root, workspace.cwd);
 	if (preflight.type === "packageScript")
-		return ["--dir", workspaceAbs, "run", preflight.script];
+		return ["run", "--cwd", workspaceAbs, preflight.script];
 	throw new Error(`Unsupported preflight type: ${preflight.type}`);
 }
 
@@ -772,12 +788,7 @@ export async function runPlannedTests({
 	const manifestWorkspaces = manifest.workspaces;
 	const actualWorkspaceCwds =
 		workspaceCwds ??
-		expandWorkspacePatterns(
-			root,
-			parseWorkspacePatterns(
-				fs.readFileSync(path.join(root, "pnpm-workspace.yaml"), "utf8"),
-			),
-		);
+		expandWorkspacePatterns(root, readWorkspacePatterns(root));
 	validateManifest(manifestWorkspaces);
 	validateManifestCoverage(actualWorkspaceCwds, manifestWorkspaces);
 	validateWorkspaceSelectors(manifestWorkspaces, workspaces, "--workspace");
@@ -824,8 +835,8 @@ export async function runPlannedTests({
 			);
 			const cwd = path.join(root, run.workspace.cwd);
 			for (const preflight of run.tierConfig.preflight ?? []) {
-				const pnpmArgs = buildPreflightArgs(root, run.workspace, preflight);
-				const invocation = resolvePnpmInvocation(pnpmArgs);
+				const bunArgs = buildPreflightArgs(root, run.workspace, preflight);
+				const invocation = resolveBunInvocation(bunArgs);
 				const commandResult = await runCommandImpl(
 					invocation.command,
 					invocation.args,
@@ -863,14 +874,14 @@ export async function runPlannedTests({
 					return result;
 				}
 			}
-			const pnpmArgs = buildPnpmArgs(
+			const bunArgs = buildBunArgs(
 				root,
 				run.workspace,
 				run.tierConfig.command,
 				run.tierConfig,
 				fileCheck.selected,
 			);
-			const invocation = resolvePnpmInvocation(pnpmArgs);
+			const invocation = resolveBunInvocation(bunArgs);
 			const commandResult = await runCommandImpl(
 				invocation.command,
 				invocation.args,

@@ -171,7 +171,7 @@ node scripts/smoke/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
 
 ```bash
 cd beatrice
-AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
+AWB_PRODUCT_MODE=1 bun run --filter desktop dev
 # 进程/产物名：Beatrice；userData 常见 BeatriceGlobal（global 区）
 ```
 

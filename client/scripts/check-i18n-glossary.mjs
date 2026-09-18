@@ -27,7 +27,7 @@
  * hardcoded-color-exemptions.json),不另造轮子。
  *
  * 用法:
- *   node scripts/check-i18n-glossary.mjs                 # 校验(root: pnpm check:i18n-glossary)
+ *   node scripts/check-i18n-glossary.mjs                 # 校验(root: bun run check:i18n-glossary)
  *   node scripts/check-i18n-glossary.mjs --update-baseline  # 剪枝 baseline(只删不增)
  *   node scripts/check-i18n-glossary.mjs --report        # 打印完整违规明细(不阻断)
  *
@@ -515,7 +515,7 @@ const docStale = fs.existsSync(DOC_PATH)
 if (docStale) {
   console.error(
     '\n[check-i18n-glossary] ❌ i18n/GLOSSARY.md 与 i18n/glossary.json 不同步(或缺失)。\n' +
-      '  运行 pnpm i18n:glossary-doc 重新生成。',
+      '  运行 bun run i18n:glossary-doc 重新生成。',
   );
 }
 

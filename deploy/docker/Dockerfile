@@ -7,13 +7,19 @@
 
 ARG BASE_IMAGE=python:3.11-slim-bookworm
 ARG NODE_BASE_IMAGE=node:22-bookworm-slim
+# Admin UI 用 bun 装依赖与构建。基础镜像里没有 bun，从 npm registry 装
+# @oven/bun-linux-x64 比 curl install.sh 更可控（不依赖 GitHub 可达性，
+# 走的是与其它依赖同一个 registry）。
+ARG BUN_VERSION=1.3.14
 
 FROM ${NODE_BASE_IMAGE} AS admin-ui-build
+ARG BUN_VERSION
 WORKDIR /opt/awb/admin-ui
-COPY server/control-plane/frontend/package.json server/control-plane/frontend/package-lock.json ./
-RUN npm ci
+RUN npm install -g bun@${BUN_VERSION}
+COPY server/control-plane/frontend/package.json server/control-plane/frontend/bun.lock ./
+RUN bun install --frozen-lockfile
 COPY server/control-plane/frontend/ ./
-RUN npm run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
+RUN bun run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
     && test -f /opt/awb/admin-ui/dist/index.html
 
 FROM ${BASE_IMAGE} AS python-base

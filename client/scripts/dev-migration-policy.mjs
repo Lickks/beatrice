@@ -77,6 +77,6 @@ export function assertSharedDevMigrationPolicy(repoRoot, argv) {
     `Shared Beatrice userData cannot run migration artifacts that are not canonical on ${artifacts.baseRef}.\n` +
       `  ${detail}\n` +
       'Rebase and renumber the migration before shared testing, or explicitly use a named sandbox: ' +
-      'pnpm restart:desktop:remote -- --isolated=<name>',
+      'bun run restart:desktop:remote -- --isolated=<name>',
   );
 }

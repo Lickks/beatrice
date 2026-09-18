@@ -35,8 +35,7 @@ done
 [[ $VERSION =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || die "version contains unsupported characters: $VERSION"
 
 require_command git
-require_command npm
-require_command pnpm
+require_command bun
 require_command docker
 require_command sha256sum
 if ((CREATE_TARBALL)); then require_command tar; fi
@@ -65,13 +64,13 @@ CONTROL_TAG="beatrice-control-plane:$VERSION"
 NODE_TAG="beatrice-execution-node:$VERSION"
 
 printf 'Building Admin UI...\n'
-(cd "$REPO_ROOT/server/control-plane/frontend" && npm ci && npm run build)
+(cd "$REPO_ROOT/server/control-plane/frontend" && bun install --frozen-lockfile && bun run build)
 printf 'Building cc-mgr bundle...\n'
-(cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-cc-manager bundle)
+(cd "$REPO_ROOT/client" && bun run --filter @cindy/maker-cc-manager bundle)
 printf 'Building node MCP bundles...\n'
-(cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-ssh bundle)
-(cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-helper bundle)
-(cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-mcp-proxy bundle)
+(cd "$REPO_ROOT/client" && bun run --filter @cindy/maker-beatrice-ssh bundle)
+(cd "$REPO_ROOT/client" && bun run --filter @cindy/maker-beatrice-helper bundle)
+(cd "$REPO_ROOT/client" && bun run --filter @cindy/maker-beatrice-mcp-proxy bundle)
 
 printf 'Building production images...\n'
 docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"

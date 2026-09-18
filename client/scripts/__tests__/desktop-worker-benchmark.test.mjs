@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  desktopUnitBenchmarkPnpmArgs,
+  desktopUnitBenchmarkBunArgs,
   median,
   parseDesktopWorkerBenchmarkOptions,
   percentile,
@@ -48,7 +48,7 @@ test('desktop worker benchmark rejects invalid numeric options', () => {
 });
 
 test('desktop worker benchmark reuses the unit tier exclusions', () => {
-  const args = desktopUnitBenchmarkPnpmArgs(2, 'report.json');
+  const args = desktopUnitBenchmarkBunArgs(2, 'report.json');
   assert.ok(args.includes('--maxWorkers=2'));
   assert.ok(args.includes('--reporter=json'));
   assert.ok(args.includes('--outputFile=report.json'));

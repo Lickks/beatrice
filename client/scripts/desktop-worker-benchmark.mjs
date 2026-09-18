@@ -6,9 +6,9 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
 import manifest from './test-workspaces.config.mjs';
-import { resolvePnpmInvocation } from './shared/pnpm-invocation.mjs';
+import { resolveBunInvocation } from './shared/bun-invocation.mjs';
 import {
-  buildPnpmArgs,
+  buildBunArgs,
   normalizeRelPath,
   runCommand,
 } from './test-workspaces.mjs';
@@ -128,14 +128,14 @@ export function summarizeDesktopWorkerSamples(samples) {
   });
 }
 
-export function desktopUnitBenchmarkPnpmArgs(workers, outputFile) {
+export function desktopUnitBenchmarkBunArgs(workers, outputFile) {
   const workspace = manifest.workspaces.find(({ cwd }) => cwd === 'apps/desktop');
   const unit = workspace?.tiers?.unit;
   const command = unit?.command;
   if (!workspace || command?.type !== 'packageBin') {
     throw new Error('Desktop unit tier must use a packageBin command');
   }
-  const args = buildPnpmArgs(ROOT, workspace, command, unit, []).filter(
+  const args = buildBunArgs(ROOT, workspace, command, unit, []).filter(
     (arg) =>
       !arg.startsWith('--maxWorkers=') &&
       !arg.startsWith('--reporter=') &&
@@ -152,7 +152,7 @@ export function desktopUnitBenchmarkPnpmArgs(workers, outputFile) {
 function desktopUnitCommand(workers, outputFile) {
   return {
     cwd: path.join(ROOT, 'apps/desktop'),
-    pnpmArgs: desktopUnitBenchmarkPnpmArgs(workers, outputFile),
+    bunArgs: desktopUnitBenchmarkBunArgs(workers, outputFile),
   };
 }
 
@@ -181,8 +181,8 @@ async function runSample({ workers, iteration, top }) {
     os.tmpdir(),
     `cindy-desktop-worker-benchmark-${process.pid}-${workers}-${iteration}.json`,
   );
-  const { cwd, pnpmArgs } = desktopUnitCommand(workers, outputFile);
-  const invocation = resolvePnpmInvocation(pnpmArgs);
+  const { cwd, bunArgs } = desktopUnitCommand(workers, outputFile);
+  const invocation = resolveBunInvocation(bunArgs);
   const startedAt = performance.now();
   try {
     const result = await runCommand(invocation.command, invocation.args, {
@@ -258,7 +258,7 @@ function printUsage() {
   console.log(`Desktop unit worker benchmark
 
 Usage:
-  pnpm benchmark:desktop-workers -- [options]
+  bun run benchmark:desktop-workers -- [options]
 
 Options:
   --workers <list>  Comma-separated worker counts. Default: 1,2,4,8

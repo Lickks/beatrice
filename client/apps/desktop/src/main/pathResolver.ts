@@ -66,7 +66,7 @@ export const DEFAULT_IGNORE_DIRS: ReadonlySet<string> = new Set([
   '.next',
   '.turbo',
   '.vite',
-  '.pnpm-store',
+  '.bun',
 ]);
 
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;

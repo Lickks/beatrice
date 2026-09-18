@@ -119,8 +119,8 @@ Cindy 显式设置:models.json、`--append-system-prompt`、`--session-dir`、�
       也离线可用属于行为变更,需先确认再改,不要以"和 codex 对齐"为由顺手改回。
       发布入口**不在本仓**:
       二进制发布统一走 cindy 同级目录的独立工程 `cindy-binary-release`
-      (`pnpm release:pi -- --region cn|global`,默认 canary 通道;配置与安全机制见
-      该工程 README)。本仓只保留版本 pin 与暂存(`pnpm update:pi` / `install:pi`)。
+      (`bun run release:pi -- --region cn|global`,默认 canary 通道;配置与安全机制见
+      该工程 README)。本仓只保留版本 pin 与暂存(`bun run update:pi` / `install:pi`)。
 - [x] **协议/模型兼容自动矩阵**:Anthropic Messages、OpenAI Responses、OpenAI Chat 三种
       Pi 原生 BYOM 映射均有契约测试；真实 Pi + fake gateway 覆盖 thinking/tool streaming、
       MCP bridge、redacted/usage 翻译，ChatGPT 订阅已做真实请求与 cacheRead 验收。发布账号的

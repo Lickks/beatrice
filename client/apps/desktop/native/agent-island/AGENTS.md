@@ -7,7 +7,7 @@
 ## 角色动画预览（开发调试）
 
 ```bash
-pnpm --filter desktop preview:island-mascots
+bun run --filter desktop preview:island-mascots
 ```
 
 会用 `swiftc` 编译本目录的 helper，并以命令行参数 `--mascot-preview` 启动一个

@@ -3,7 +3,7 @@
 //
 // Prereq: dev electron must have been started with --remote-debugging-port=9222.
 // bootstrap-electron.ts appends that switch automatically in `!app.isPackaged`,
-// so any `pnpm restart:desktop:remote` run picks it up.
+// so any `bun run restart:desktop:remote` run picks it up.
 //
 // Usage:
 //   node apps/desktop/scripts/take-heap-snapshot.mjs                    # auto: biggest renderer

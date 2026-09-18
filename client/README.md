@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
   <a href="https://github.com/makecindy/cindy/actions/workflows/ci.yml"><img src="https://github.com/makecindy/cindy/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-22.x-brightgreen.svg" alt="Node.js 22.x" /></a>
-  <a href="https://pnpm.io"><img src="https://img.shields.io/badge/pnpm-10-orange.svg" alt="pnpm" /></a>
+  <a href="https://bun.sh"><img src="https://img.shields.io/badge/bun-1.3-orange.svg" alt="bun" /></a>
 </p>
 
 <p align="center">
@@ -31,7 +31,7 @@ reviewed by agents on different harness × model combos. She can drive your
 browser, computer and phone, and take work from IM and schedules.
 
 This repository is the open-source **desktop client** for Cindy, organized as a
-pnpm monorepo.
+bun run monorepo.
 
 The client is free to use, and its source code is open under Apache-2.0. Bring
 models your way: sign in to the official Cindy service (usage deducted
@@ -61,7 +61,7 @@ Ready out of the box, never boxed in — start with
 | --- | --- |
 | `apps/desktop` | Electron desktop client |
 | `packages/*` | Shared client capabilities (auth, device-link, agent orchestration, model providers, …) |
-| `apps/*-bin` | Tool binaries shipped with the desktop app; none are committed — claude-code, codex, and ripgrep are downloaded per platform by `pnpm install`, and the Android platform-tools binaries are fetched (pinned version, sha256-verified) before Windows packaging |
+| `apps/*-bin` | Tool binaries shipped with the desktop app; none are committed — claude-code, codex, and ripgrep are downloaded per platform by `bun run install`, and the Android platform-tools binaries are fetched (pinned version, sha256-verified) before Windows packaging |
 
 **Not in this repo:** the backend service lives in a separate
 repository and is not part of this monorepo.
@@ -74,7 +74,7 @@ repository and is not part of this monorepo.
 ## Prerequisites
 
 - **Node.js** 22.x
-- **pnpm** 10.x (v11 is not yet supported)
+- **bun** 1.3.14
 - **Git LFS**
 
 ## Getting started
@@ -89,17 +89,17 @@ Minimal entry point:
 git clone https://github.com/makecindy/cindy.git
 cd cindy
 git lfs pull
-pnpm install
+bun install
 ```
 
 ## Development entry points
 
 ```bash
 # Mainland China Cindy account
-pnpm restart:desktop:remote --region=cn
+bun run restart:desktop:remote --region=cn
 
 # Global Cindy account
-pnpm restart:desktop:remote --region=global
+bun run restart:desktop:remote --region=global
 ```
 
 Remote development uses your own Cindy cloud account and existing login state, so

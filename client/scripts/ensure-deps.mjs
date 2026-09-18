@@ -3,21 +3,20 @@
  * ensure-deps — 启动/构建/发布前的依赖守护
  *
  * 四道检查（任一失败都会自动修复）：
- *   1. Lockfile 同步性 — 比对 pnpm-lock.yaml 与 node_modules/.modules.yaml 的 mtime
+ *   1. Lockfile 同步性 — 比对 bun.lock 与 node_modules 的 mtime
  *   2. 关键依赖完整性 — 确认 workspace / native / binary 依赖的 package.json 存在
  *   3. Electron binary 完整性 — 确认 electron postinstall 已完整解出 dist binary
  *   4. native ABI 隔离 — root 保持 Node ABI，Electron cache 单独准备 native binding
  *
- * 关于 hoisted 模式：项目 .npmrc 指定 node-linker=hoisted，绝大多数依赖被平铺到根
- * node_modules，但原生二进制包（electron、protobufjs 等）必须留
- * 在子包 node_modules 下。如果这些子包目录只剩 postinstall 产物（例如
- * apps/desktop/node_modules/electron 只剩 dist/ 而缺 package.json），pnpm install
- * 甚至 --force 都会认为目录存在而跳过——必须先物理删除再重装，才能让 pnpm 重建。
+ * 关于 hoisted 模式：bunfig.toml 指定 linker=hoisted，依赖被平铺到根 node_modules，
+ * workspace 依赖（@cindy/*）也统一链到根。若子包 node_modules 下只剩 postinstall
+ * 残留（例如 apps/desktop/node_modules/electron 只剩 dist/ 而缺 package.json），
+ * install 会认为目录存在而跳过——必须先物理删除再重装才能重建。
  *
  * 关于 Electron binary 完整性：`node_modules/electron/package.json` 存在不代表
  * Electron 安装完整。已观察到 Node 24.16.0 + extract-zip@2.0.1 / yauzl@2.10.0
  * 解 Electron 41 win32 zip 时在 Windows 上静默半解压：electron postinstall 没
- * 报错，pnpm 也认为成功，但 node_modules/electron/dist 里缺 electron.exe。因
+ * 报错，安装也报成功，但 node_modules/electron/dist 里缺 electron.exe。因
  * 此这里必须按 Electron install.js 语义同时校验 dist/version、path.txt 和实际
  * 平台 binary，不能只看 package.json。
  *
@@ -31,7 +30,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-import { resolvePnpmInvocation, usablePnpmExecPath } from './shared/pnpm-invocation.mjs';
+import { resolveBunInvocation, usableBunExecPath } from './shared/bun-invocation.mjs';
+import { platformFlagArgs } from './shared/supported-architectures.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const ENTRY_FILE = fileURLToPath(import.meta.url);
@@ -41,22 +41,22 @@ const err = (msg) => console.error(`\x1b[31m[ensure-deps]\x1b[0m ${msg}`);
 
 // 关键依赖清单 —— 损坏会直接让 dev/release 挂掉
 // checkPath 是相对仓库根目录的 package.json 位置
-// pnpm 10 的 hoisted 模式下，这些核心包都 hoist 到根 node_modules（包括 electron）
+// bun 的 hoisted 布局把 workspace 依赖也链到根 node_modules，故 @cindy/* 都查根
 const CRITICAL_DEPS = [
   {
     name: '@cindy/device-link-protocol',
-    checkPath: 'packages/device-link/node_modules/@cindy/device-link-protocol/package.json',
+    checkPath: 'node_modules/@cindy/device-link-protocol/package.json',
   },
   {
     name: '@cindy/slack-hook-protocol',
-    checkPath: 'apps/desktop/node_modules/@cindy/slack-hook-protocol/package.json',
+    checkPath: 'node_modules/@cindy/slack-hook-protocol/package.json',
   },
   { name: 'electron', checkPath: 'node_modules/electron/package.json' },
   { name: 'better-sqlite3', checkPath: 'node_modules/better-sqlite3/package.json' },
 ];
 
 const WORKSPACE_CRITICAL_DEPS = CRITICAL_DEPS.slice(0, 2);
-// 子包下的残缺目录 —— 这些本不该存在于子包 node_modules（pnpm 10 会 hoist 到根），
+// 子包下的残缺目录 —— 本不该存在（依赖都平铺在根 node_modules），
 // 但某些 postinstall 残留（例如 electron postinstall 解压的 dist/）可能会让这些路径
 // 看起来"存在"。Node.js 的 require 解析会卡在残缺目录（有路径但没 package.json）
 // 无法 fallback 到根，导致 electron-forge 这类硬依赖子包路径的工具直接崩溃。
@@ -191,14 +191,14 @@ function describeElectronBinaryIssue(issue, root = ROOT) {
 }
 
 function reasonLockfileOutOfSync() {
-  const lockFile = path.join(ROOT, 'pnpm-lock.yaml');
-  const modulesYaml = path.join(ROOT, 'node_modules', '.modules.yaml');
-  if (!fs.existsSync(modulesYaml)) return 'node_modules/.modules.yaml 不存在，首次安装';
-  if (!fs.existsSync(lockFile)) return null;
+  const lockFile = path.join(ROOT, 'bun.lock');
+  const modulesDir = path.join(ROOT, 'node_modules');
+  if (!fs.existsSync(modulesDir)) return 'node_modules 不存在，首次安装';
+  if (!fs.existsSync(lockFile)) return 'bun.lock 不存在，需要首次解析';
   const lockMtime = fs.statSync(lockFile).mtimeMs;
-  const modulesMtime = fs.statSync(modulesYaml).mtimeMs;
+  const modulesMtime = fs.statSync(modulesDir).mtimeMs;
   if (lockMtime > modulesMtime) {
-    return `pnpm-lock.yaml (${new Date(lockMtime).toLocaleString()}) 比 node_modules 新`;
+    return `bun.lock (${new Date(lockMtime).toLocaleString()}) 比 node_modules 新`;
   }
   return null;
 }
@@ -234,18 +234,18 @@ function ensureWorkspaceOnlyDependencies() {
     removeBrokenDirs(broken);
   }
   if (lockIssue) log(lockIssue);
-  runInstall(['install']);
+  runInstall();
 
   const still = findBrokenDeps(WORKSPACE_CRITICAL_DEPS);
   if (still.length > 0) {
-    err(`pnpm install 后 workspace 依赖仍缺失：${still.map((item) => item.name).join(', ')}`);
+    err(`install 后 workspace 依赖仍缺失：${still.map((item) => item.name).join(', ')}`);
     process.exit(1);
   }
   log('workspace 依赖已同步');
 }
 
-function runInstall(args = ['install']) {
-  const invocation = resolvePnpmInstallInvocation(args);
+function runInstall(args = []) {
+  const invocation = resolveBunInstallInvocation(args);
   log(`运行 ${invocation.displayCommand} ...`);
   const result = spawnSync(invocation.command, invocation.args, {
     cwd: ROOT,
@@ -257,11 +257,11 @@ function runInstall(args = ['install']) {
   if (result.error || result.status !== 0) {
     if (result.error) err(result.error.message);
     err(`${invocation.displayCommand} 失败`);
-    // frozen-lockfile 模式下，改了依赖声明（package.json）却没更新 lock 会让 install
+    // frozen-lockfile 下，改了依赖声明（package.json）却没更新 lock 会让 install
     // 直接失败。给出针对性指引，避免把 frozen 失败误当成环境 / 网络问题。
     if (isFrozenLockfileEnabled()) {
-      warn('提示：.npmrc 已启用 frozen-lockfile。若你刚改过依赖（package.json），lock 不会自动更新。');
-      warn('      请改用 pnpm add <pkg> / pnpm remove <pkg>，或先 pnpm install --no-frozen-lockfile 再重试。');
+      warn('提示：bun install 默认带 --frozen-lockfile。若你刚改过依赖（package.json），lock 不会自动更新。');
+      warn('      请改用 bun add <pkg> / bun remove <pkg>，或先 bun install --no-frozen-lockfile 再重试。');
     }
     process.exit(1);
   }
@@ -271,22 +271,27 @@ function runInstall(args = ['install']) {
 function createElectronInstallEnv() {
   return {
     ...process.env,
-    COREPACK_ENABLE: '0',
-    COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
     SHARP_IGNORE_GLOBAL_LIBVIPS: process.env.SHARP_IGNORE_GLOBAL_LIBVIPS ?? '1',
   };
 }
 
-export function resolvePnpmInstallInvocation(args, env = process.env, exists = fs.existsSync, options = {}) {
-  // npm_execpath 只保证是路径：JS 入口能交给 node，原生二进制发行版必须直接执行，
-  // Windows 命令包装通过 cmd.exe/ComSpec 解析 PATH/PATHEXT——判定统一收敛在 resolvePnpmInvocation。
-  const invocation = resolvePnpmInvocation(args, {
-    npmExecPath: usablePnpmExecPath(env.npm_execpath, exists),
+/**
+ * bun install 的调用形态：默认补 --frozen-lockfile（bun 不读配置文件里的这一项），
+ * 并带上跨平台 optional 依赖矩阵——bun 没有 supportedArchitectures 的配置等价物，
+ * 只有命令行旗标，见 scripts/bun-install.mjs 的同名单一来源。
+ */
+export function resolveBunInstallInvocation(args = [], env = process.env, exists = fs.existsSync, options = {}) {
+  const bunArgs = ['install', ...platformFlagArgs(), ...args];
+  if (!bunArgs.includes('--no-frozen-lockfile') && !bunArgs.includes('--frozen-lockfile')) {
+    bunArgs.push('--frozen-lockfile');
+  }
+  const invocation = resolveBunInvocation(bunArgs, {
+    bunExecPath: usableBunExecPath(env.npm_execpath, exists),
     execPath: options.execPath,
     platform: options.platform,
     comSpec: options.comSpec,
   });
-  return { ...invocation, displayCommand: `pnpm ${args.join(' ')}` };
+  return { ...invocation, displayCommand: `bun ${bunArgs.join(' ')}` };
 }
 
 function runElectronInstallJs(root = ROOT) {
@@ -430,16 +435,12 @@ function ensureElectronBinaryComplete(root = ROOT) {
   }
 }
 
-// 检测 frozen-lockfile 是否生效（根 .npmrc 显式配置，或环境变量覆盖）。
+// frozen-lockfile 由 scripts/bun-install.mjs 统一加旗标（bun 不读配置文件里的这一项）。
 // 仅用于在 install 失败时判断要不要给出 frozen 专属的修复指引。
 function isFrozenLockfileEnabled() {
   if (process.env.npm_config_frozen_lockfile === 'true') return true;
-  const npmrc = path.join(ROOT, '.npmrc');
-  if (!fs.existsSync(npmrc)) return false;
-  return fs
-    .readFileSync(npmrc, 'utf8')
-    .split(/\r?\n/)
-    .some((line) => !line.trim().startsWith('#') && /^\s*frozen-lockfile\s*=\s*true\s*$/i.test(line));
+  if (process.env.CINDY_BUN_NO_FROZEN === '1') return false;
+  return true;
 }
 
 function removeBrokenDirs(broken) {
@@ -740,35 +741,29 @@ function main() {
   cleanStaleSubpkgDirs();
 
   // 优先级：完整性损坏 > lockfile 不同步
-  // 完整性失败意味着即使 lockfile 看起来同步，实际安装也是坏的——必须干预才能让 pnpm 重建
+  // 完整性失败意味着即使 lockfile 看起来同步，实际安装也是坏的——必须干预才能重建
   const broken = findBrokenDeps();
   if (broken.length > 0) {
     warn(`关键依赖损坏：${broken.map((b) => b.name).join(', ')}`);
 
-    // 阶段 1：删损坏目录 + pnpm install
+    // 阶段 1：删损坏目录 + install
     removeBrokenDirs(broken);
-    runInstall(['install']);
+    runInstall();
     let still = findBrokenDeps();
 
-    // 阶段 2：pnpm install --force
+    // 阶段 2：核弹清理 + install
+    // 不升级到 --force：bun 的 --force 是「忽略 lockfile 拉最新版」，与 pnpm 的
+    // 「强制重装同一份 lockfile」不是一回事，会把依赖静默升版。
     if (still.length > 0) {
-      warn(`阶段 1 后仍有 ${still.length} 个损坏，升级到 --force`);
-      removeBrokenDirs(still);
-      runInstall(['install', '--force']);
-      still = findBrokenDeps();
-    }
-
-    // 阶段 3：核弹清理 + pnpm install
-    if (still.length > 0) {
-      warn(`阶段 2 后仍有 ${still.length} 个损坏，执行核弹清理重装`);
+      warn(`阶段 1 后仍有 ${still.length} 个损坏，执行核弹清理重装`);
       nukeAllNodeModules();
-      runInstall(['install']);
+      runInstall();
       still = findBrokenDeps();
     }
 
     if (still.length > 0) {
       err(`核弹清理后依然损坏：${still.map((b) => b.name).join(', ')}`);
-      err('这通常意味着 pnpm 本身有问题或 lockfile 异常，请手动检查');
+      err('这通常意味着 bun 本身有问题或 lockfile 异常，请手动检查');
       process.exit(1);
     }
 
@@ -778,7 +773,7 @@ function main() {
   const lockIssue = reasonLockfileOutOfSync();
   if (lockIssue) {
     log(lockIssue);
-    runInstall(['install']);
+    runInstall();
     // install 后 Electron native cache 可能跟依赖版本不一致，继续走 cache 检查
   }
 

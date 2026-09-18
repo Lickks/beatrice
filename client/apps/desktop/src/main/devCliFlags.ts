@@ -1,7 +1,7 @@
 /**
  * Dev-only 启动参数解析。与 scripts/restart-desktop-remote.mjs 的 --passive /
- * --isolated 同义,供人类直接跑 `pnpm dev:desktop*` 时使用:desktop 的 dev 脚本
- * 以 `electron-forge start -- ` 收尾,pnpm 追加的参数经 forge 的 `--` 分隔符
+ * --isolated 同义,供人类直接跑 `bun run dev:desktop*` 时使用:desktop 的 dev 脚本
+ * 以 `electron-forge start -- ` 收尾,包管理器追加的参数经 forge 的 `--` 分隔符
  * 原样透传进 Electron 主进程 argv,由 index.ts 在 app ready 前调用本函数落地。
  * restart 脚本路径没有 argv,靠 XDT_ISOLATED=1(开关)+ XDT_ISOLATED_NAME(名字,
  * 可选)两个环境变量把隔离意图带进来——开关与名字分离,名字 "1" 也不会撞标记值。

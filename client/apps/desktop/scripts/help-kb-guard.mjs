@@ -1,5 +1,5 @@
 // CI guard: fail if helpKnowledge.generated.ts is out of sync with
-// help-knowledge/*.md (someone edited a doc but forgot `pnpm gen:help-kb`, or
+// help-knowledge/*.md (someone edited a doc but forgot `bun run gen:help-kb`, or
 // hand-edited the generated file). Regenerates in memory and compares — never
 // writes. Mirrors the scheduler-guard pattern (hard ERROR + exit 1).
 import { readFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ const norm = (s) => s.replace(/\r\n/g, '\n');
 
 if (norm(committed) !== norm(content)) {
   console.error('❌  [help-kb-guard] FAIL — helpKnowledge.generated.ts is out of sync with help-knowledge/*.md');
-  console.error('    Fix: run `pnpm gen:help-kb` and commit the regenerated file.');
+  console.error('    Fix: run `bun run gen:help-kb` and commit the regenerated file.');
   process.exit(1);
 }
 

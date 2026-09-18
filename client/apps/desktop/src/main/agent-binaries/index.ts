@@ -18,7 +18,7 @@
  *     行为逻辑全部共享。新增 agent (e.g. gemini) 时, 一行加 CONFIG 即可。
  *   - 基础 BinaryProvisioner 实例懒加载 + 缓存 (createBinaryProvisioner 是工厂, 复用同一份 cached manifest)。
  *   - prepare(kind) 内部:
- *       dev: findDevBinary 短路, 缺失硬错 (开发者必须 git lfs pull / pnpm update:codex)
+ *       dev: findDevBinary 短路, 缺失硬错 (开发者必须 git lfs pull / bun run update:codex)
  *       Linux packaged: PC 已装 CLI / 旧缓存 / userData 私有安装优先; miss 后
  *         直接下载带上游 SHA-256 的官方 pin 资产（不依赖系统 npm/curl/tar）
  *       other prod: createBinaryProvisioner.prepare() + ProgressNormalizer 节流 + 'binary-download-progress' IPC 广播

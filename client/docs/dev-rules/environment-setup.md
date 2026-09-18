@@ -4,14 +4,14 @@
 
 ## 环境要求
 
-- Node.js 与 pnpm 版本以根 `package.json` 的 `engines` 和 `packageManager` 为准。
+- Node.js 与 bun run 版本以根 `package.json` 的 `engines` 和 `packageManager` 为准。
 - Git 与 Git LFS。
 
 先核对实际版本：
 
 ```bash
 node --version
-pnpm --version
+bun run --version
 git lfs version
 ```
 
@@ -21,17 +21,17 @@ git lfs version
 git clone https://github.com/makecindy/cindy.git
 cd cindy
 git lfs pull
-pnpm install
+bun install
 ```
 
-`pnpm install` 的 postinstall 会按当前平台 **best-effort 自动下载 Desktop runtime
+`bun run install` 的 postinstall 会按当前平台 **best-effort 自动下载 Desktop runtime
 二进制**（claude／codex／ripgrep／pi，不入 git；失败只告警不阻断）。dev 启动前
 的 guard 会按同一份 runtime kind 清单再确认：全新 clone／worktree 缺少任何一项时都会
 自动补下载，仍无法准备才会中止 dev 启动并给出明确错误。
 正常情况下无需手动安装二进制。
 
 新 worktree 不共享 `node_modules`。确认 checkout 已完成且根 `package.json` 存在后，
-在该 worktree 内重新运行 `pnpm install`。
+在该 worktree 内重新运行 `bun run install`。
 
 ## Linux：Electron SUID sandbox 权限
 
@@ -41,7 +41,7 @@ SUID sandbox，dev 启动时报
 
 ```bash
 cd node_modules/electron/dist
-# 先原位复制一次，断开与 pnpm store 的硬链接——pnpm 的 side-effects cache 会把
+# 先原位复制一次，断开与 bun run store 的硬链接——bun run 的 side-effects cache 会把
 # electron postinstall 产物 hardlink 进共享 store，直接 chown/chmod 会把 store 副本
 # 一并改成 root+setuid，波及本机其它复用同版本 Electron 的项目/worktree。
 cp chrome-sandbox chrome-sandbox.tmp && mv -f chrome-sandbox.tmp chrome-sandbox

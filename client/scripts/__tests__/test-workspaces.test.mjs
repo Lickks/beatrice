@@ -20,7 +20,7 @@ import {
 	testGateLockIdentity,
 } from "../test-gate-lock.mjs";
 import {
-	buildPnpmArgs,
+	buildBunArgs,
 	checkIncludeCoverage,
 	checkTestFiles,
 	classifyFailure,
@@ -33,7 +33,7 @@ import {
 	filterRunsByWorkspace,
 	mapWithConcurrency,
 	normalizeRelPath,
-	parseWorkspacePatterns,
+	readWorkspacePatterns,
 	parseCliOptions,
 	parseWorkspaceConcurrency,
 	parseWorkspaceSelectorValue,
@@ -49,9 +49,9 @@ import {
 	validateManifestCoverage,
 } from "../test-workspaces.mjs";
 import {
-	resolvePnpmInvocation,
-	usablePnpmExecPath,
-} from "../shared/pnpm-invocation.mjs";
+	resolveBunInvocation,
+	usableBunExecPath,
+} from "../shared/bun-invocation.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -72,22 +72,31 @@ async function waitFor(predicate, message = "condition was not reached") {
 	throw new Error(message);
 }
 
-test("parseWorkspacePatterns reads pnpm-workspace.yaml package globs", () => {
-	assert.deepEqual(
-		parseWorkspacePatterns('packages:\n  - "apps/*"\n  - "packages/*"\n'),
-		["apps/*", "packages/*"],
-	);
+test("readWorkspacePatterns reads root package.json workspaces", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "cindy-workspaces-"));
+	try {
+		fs.writeFileSync(
+			path.join(root, "package.json"),
+			JSON.stringify({ workspaces: ["apps/*", "packages/*"] }),
+		);
+		assert.deepEqual(readWorkspacePatterns(root), ["apps/*", "packages/*"]);
+		// 声明缺失要报错，而不是静默扫出空集合
+		fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({}));
+		assert.throws(() => readWorkspacePatterns(root), /workspaces array/);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test("root unit and all scripts run runner self-tests before workspace sweep", () => {
 	const scripts = readRootScripts();
 	assert.match(
 		scripts["test:unit"],
-		/^pnpm test:runner && node scripts\/test-workspaces\.mjs --tier unit$/,
+		/^bun run test:runner && node scripts\/test-workspaces\.mjs --tier unit$/,
 	);
 	assert.match(
 		scripts["test:all"],
-		/^pnpm test:runner && node scripts\/test-workspaces\.mjs --all$/,
+		/^bun run test:runner && node scripts\/test-workspaces\.mjs --all$/,
 	);
 });
 
@@ -95,11 +104,11 @@ test("root db and guard delegate to the workspace runner", () => {
 	const scripts = readRootScripts();
 	assert.equal(
 		scripts["test:git-integration"],
-		"pnpm test:runner && node scripts/test-workspaces.mjs --tier git-integration",
+		"bun run test:runner && node scripts/test-workspaces.mjs --tier git-integration",
 	);
 	assert.equal(
 		scripts["test:db"],
-		"pnpm test:runner && node scripts/test-workspaces.mjs --tier db",
+		"bun run test:runner && node scripts/test-workspaces.mjs --tier db",
 	);
 	assert.equal(scripts["test:guard"], "node scripts/test-workspaces.mjs --tier guard");
 });
@@ -113,7 +122,7 @@ test("client CI owns the complete Desktop Git integration tier", () => {
 	assert.ok(job, "client CI must define an independent git-integration job");
 	assert.match(
 		job[1],
-		/^\s{6}- name: Run Desktop Git integration tests\n\s{8}run: pnpm test:git-integration$/m,
+		/^\s{6}- name: Run Desktop Git integration tests\n\s{8}run: bun run test:git-integration$/m,
 	);
 });
 
@@ -122,7 +131,7 @@ test("client CI no longer builds model-access protocol for consumers", () => {
 		path.join(ROOT, ".github", "workflows", "ci.yml"),
 		"utf8",
 	).replace(/\r\n/g, "\n");
-	assert.doesNotMatch(workflow, /pnpm --filter @cindy\/model-access-protocol build/);
+	assert.doesNotMatch(workflow, /bun run --filter @cindy\/model-access-protocol build/);
 });
 
 test("help groups copyable desktop and binary workflows", async () => {
@@ -136,19 +145,19 @@ test("help groups copyable desktop and binary workflows", async () => {
 		/^release:(claude-code|codex|ripgrep)(:arm64|:x64|:win)?$/.test(name),
 	);
 	assert.deepEqual(
-		documentedWorkflowScripts.filter((name) => !output.includes(`pnpm ${name}`)),
+		documentedWorkflowScripts.filter((name) => !output.includes(`bun run ${name}`)),
 		[],
-			"pnpm h must include every user-facing binary workflow",
+			"bun run h must include every user-facing binary workflow",
 	);
 
 	for (const command of [
-		"pnpm dev:desktop:remote",
-		"pnpm dev:desktop:remote --region=cn",
-		"pnpm install:agent-binaries",
+		"bun run dev:desktop:remote",
+		"bun run dev:desktop:remote --region=cn",
+		"bun run install:agent-binaries",
 	]) {
 		assert.match(output, new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 	}
-	assert.match(output, /pnpm test:guard/);
+	assert.match(output, /bun run test:guard/);
 });
 
 test("orca workflow unit tier uses its own declared test runner", () => {
@@ -246,14 +255,14 @@ test("normalizeRelPath makes path matching independent of host path separators",
 	);
 });
 
-test("validateManifestCoverage fails when a pnpm workspace is missing", () => {
+test("validateManifestCoverage fails when a workspace is missing", () => {
 	assert.throws(
 		() =>
 			validateManifestCoverage(
 				["apps/desktop", "apps/server"],
 				[{ cwd: "apps/desktop" }],
 			),
-		/Manifest is missing pnpm workspace: apps\/server/,
+		/Manifest is missing workspace: apps\/server/,
 	);
 });
 
@@ -1168,208 +1177,76 @@ test("test gate lock timeout uses a distinct temporary-failure exit code", async
 	}
 });
 
-test("resolvePnpmInvocation uses current pnpm through node when npm_execpath points at a JS entry on any platform", () => {
-	assert.deepEqual(
-		resolvePnpmInvocation(["--dir", "apps/server", "run", "test"], {
-			execPath: "C:/node/node.exe",
-			npmExecPath: "C:/pnpm/pnpm.cjs",
-			platform: "win32",
-		}),
-		{
-			command: "C:/node/node.exe",
-			args: ["C:/pnpm/pnpm.cjs", "--dir", "apps/server", "run", "test"],
-			shell: false,
-		},
-	);
-	assert.deepEqual(
-		resolvePnpmInvocation(["--dir", "/repo/apps/server", "run", "test"], {
-			execPath: "/usr/local/bin/node",
-			npmExecPath: "/usr/local/lib/node_modules/pnpm/bin/pnpm.cjs",
-			platform: "darwin",
-		}),
-		{
-			command: "/usr/local/bin/node",
-			args: [
-				"/usr/local/lib/node_modules/pnpm/bin/pnpm.cjs",
-				"--dir",
-				"/repo/apps/server",
-				"run",
-				"test",
-			],
-			shell: false,
-		},
-	);
+test("resolveBunInvocation runs bun directly on every platform", () => {
+	// bun 是单一原生可执行文件，没有 pnpm 那套「JS 入口 / 原生二进制 / 命令包装」
+	// 三分支；任何平台都直接 spawn。
+	assert.deepEqual(resolveBunInvocation(["run", "--cwd", "/repo/apps/desktop", "test"], {
+		bunExecPath: "/usr/local/bin/bun",
+		platform: "darwin",
+	}), {
+		command: "/usr/local/bin/bun",
+		args: ["run", "--cwd", "/repo/apps/desktop", "test"],
+		shell: false,
+	});
+	assert.deepEqual(resolveBunInvocation(["--version"], {
+		bunExecPath: undefined,
+		platform: "linux",
+	}), { command: "bun", args: ["--version"], shell: false });
 });
 
-test("resolvePnpmInvocation runs a native pnpm binary directly instead of feeding it to node", () => {
-	// pnpm 的原生二进制发行版（standalone 安装）把 npm_execpath 指向可执行文件本身；
-	// 交给 node 会抛 SyntaxError: Invalid or unexpected token，把整轮测试变成假失败。
-	assert.deepEqual(
-		resolvePnpmInvocation(["--dir", "/repo/apps/server", "run", "test"], {
-			execPath: "/usr/local/bin/node",
-			npmExecPath:
-				"/Users/dev/Library/pnpm/.tools/@pnpm+macos-arm64/10.33.2/node_modules/@pnpm/macos-arm64/pnpm",
-			platform: "darwin",
-		}),
-		{
-			command:
-				"/Users/dev/Library/pnpm/.tools/@pnpm+macos-arm64/10.33.2/node_modules/@pnpm/macos-arm64/pnpm",
-			args: ["--dir", "/repo/apps/server", "run", "test"],
-			shell: false,
-		},
-	);
-	assert.deepEqual(
-		resolvePnpmInvocation(["--version"], {
-			execPath: "/usr/bin/node",
-			npmExecPath: "/home/dev/.local/share/pnpm/pnpm",
-			platform: "linux",
-		}),
-		{
-			command: "/home/dev/.local/share/pnpm/pnpm",
-			args: ["--version"],
-			shell: false,
-		},
-	);
-	assert.deepEqual(
-		resolvePnpmInvocation(["--version"], {
-			execPath: "C:/node/node.exe",
-			npmExecPath: "C:/Users/dev/AppData/Local/pnpm/pnpm.exe",
-			platform: "win32",
-		}),
-		{
-			command: "C:/Users/dev/AppData/Local/pnpm/pnpm.exe",
-			args: ["--version"],
-			shell: false,
-		},
-	);
+test("resolveBunInvocation invokes Windows bun through cmd.exe", () => {
+	// Windows 上 bun.exe 可直接 spawn；命令串仍经 cmd.exe 逐字传递。
+	const invocation = resolveBunInvocation(["--version"], {
+		bunExecPath: "C:/Users/dev/.bun/bin/bun.exe",
+		platform: "win32",
+		comSpec: "C:/Windows/System32/cmd.exe",
+	});
+	assert.equal(invocation.command, "C:/Windows/System32/cmd.exe");
+	assert.equal(invocation.shell, false);
+	assert.equal(invocation.windowsVerbatimArguments, true);
+	assert.deepEqual(invocation.args.slice(0, 4), ["/d", "/s", "/v:off", "/c"]);
 });
 
-test("resolvePnpmInvocation invokes Windows command wrappers through cmd.exe", () => {
-	// .cmd／.bat 通过 cmd.exe 执行，同时逐字传递 /c 命令串。
-	for (const npmExecPath of [
-		"C:/Program Files/nodejs/pnpm.cmd",
-		"C:/Program Files/nodejs/pnpm.bat",
-	]) {
-		assert.deepEqual(
-			resolvePnpmInvocation(["--version"], {
-				execPath: "C:/node/node.exe",
-				npmExecPath,
-				platform: "win32",
-				comSpec: "C:/Windows/System32/cmd.exe",
-			}),
-			{
-				command: "C:/Windows/System32/cmd.exe",
-				args: [
-					"/d",
-					"/s",
-					"/v:off",
-					"/c",
-					'""%CINDY_PNPM_CMD_ARG_0%" "%CINDY_PNPM_CMD_ARG_1%""',
-				],
-				env: {
-					CINDY_PNPM_CMD_ARG_0: npmExecPath,
-					CINDY_PNPM_CMD_ARG_1: "--version",
-				},
-				shell: false,
-				windowsVerbatimArguments: true,
-			},
-		);
-	}
+test("resolveBunInvocation quotes Windows command wrapper arguments", () => {
+	const invocation = resolveBunInvocation(["run", "script with spaces"], {
+		bunExecPath: "C:/Users/dev/.bun/bin/bun.exe",
+		platform: "win32",
+		comSpec: "cmd.exe",
+	});
+	// 参数走环境变量展开，避免 cmd.exe 二次解析引号；下标 0 是 bun 自身
+	assert.equal(invocation.env.CINDY_BUN_CMD_ARG_0, "C:/Users/dev/.bun/bin/bun.exe");
+	assert.equal(invocation.env.CINDY_BUN_CMD_ARG_1, "run");
+	assert.equal(invocation.env.CINDY_BUN_CMD_ARG_2, "script with spaces");
 });
 
-test("resolvePnpmInvocation quotes Windows command wrapper arguments", () => {
-	assert.deepEqual(
-		resolvePnpmInvocation(
-			[
-				"--dir",
-				'C:/Users/First Last/repo & "tools"!/%literal%/apps/server',
-				"run",
-				"test",
-			],
-			{
-				npmExecPath: "C:/Program Files/nodejs/pnpm.cmd",
-				platform: "win32",
-				comSpec: "C:/Windows/System32/cmd.exe",
-			},
-		),
-		{
-			command: "C:/Windows/System32/cmd.exe",
-			args: [
-				"/d",
-				"/s",
-				"/v:off",
-				"/c",
-				'""%CINDY_PNPM_CMD_ARG_0%" "%CINDY_PNPM_CMD_ARG_1%" "%CINDY_PNPM_CMD_ARG_2%" "%CINDY_PNPM_CMD_ARG_3%" "%CINDY_PNPM_CMD_ARG_4%""',
-			],
-			env: {
-				CINDY_PNPM_CMD_ARG_0: "C:/Program Files/nodejs/pnpm.cmd",
-				CINDY_PNPM_CMD_ARG_1: "--dir",
-				CINDY_PNPM_CMD_ARG_2: 'C:/Users/First Last/repo & ""tools""!/%literal%/apps/server',
-				CINDY_PNPM_CMD_ARG_3: "run",
-				CINDY_PNPM_CMD_ARG_4: "test",
-			},
-			shell: false,
-			windowsVerbatimArguments: true,
-		},
-	);
-});
-
-test("usablePnpmExecPath rejects paths that are not a present pnpm entry", () => {
+test("usableBunExecPath rejects paths that are not a present bun entry", () => {
 	const present = () => true;
-	assert.equal(usablePnpmExecPath(undefined, present), undefined);
-	assert.equal(usablePnpmExecPath("", present), undefined);
-	// 名字不是 pnpm：npm_execpath 可能残留自 npm／yarn 的生命周期脚本。
-	assert.equal(usablePnpmExecPath("/usr/local/bin/npm-cli.js", present), undefined);
-	// 路径不存在：Windows 的 restart 管线新开 cmd.exe 时见过残留的旧路径。
-	assert.equal(usablePnpmExecPath("/gone/pnpm.cjs", () => false), undefined);
+	assert.equal(usableBunExecPath(undefined, present), undefined);
+	assert.equal(usableBunExecPath("", present), undefined);
+	assert.equal(usableBunExecPath("/usr/local/bin/node", present), undefined);
+	assert.equal(usableBunExecPath("/usr/local/bin/pnpm", present), undefined);
+	assert.equal(usableBunExecPath("/gone/bun", () => false), undefined);
 	assert.equal(
-		usablePnpmExecPath("/home/dev/.local/share/pnpm/pnpm", present),
-		"/home/dev/.local/share/pnpm/pnpm",
+		usableBunExecPath("/home/dev/.bun/bin/bun", present),
+		"/home/dev/.bun/bin/bun",
+	);
+	assert.equal(
+		usableBunExecPath("C:/Users/dev/.bun/bin/bun.exe", present),
+		"C:/Users/dev/.bun/bin/bun.exe",
 	);
 });
 
-test("resolvePnpmInvocation fallback shell behavior is explicit per platform", () => {
-	assert.deepEqual(
-		resolvePnpmInvocation(["--version"], {
-			execPath: "node",
-			npmExecPath: undefined,
-			platform: "win32",
-			comSpec: "C:/Windows/System32/cmd.exe",
-		}),
-		{
-			command: "C:/Windows/System32/cmd.exe",
-			args: [
-				"/d",
-				"/s",
-				"/v:off",
-				"/c",
-				'""%CINDY_PNPM_CMD_ARG_0%" "%CINDY_PNPM_CMD_ARG_1%""',
-			],
-			env: {
-				CINDY_PNPM_CMD_ARG_0: "pnpm",
-				CINDY_PNPM_CMD_ARG_1: "--version",
-			},
-			shell: false,
-			windowsVerbatimArguments: true,
-		},
-	);
-	assert.deepEqual(
-		resolvePnpmInvocation(["--version"], {
-			execPath: "node",
-			npmExecPath: undefined,
-			platform: "darwin",
-		}),
-		{ command: "pnpm", args: ["--version"], shell: false },
-	);
-	assert.deepEqual(
-		resolvePnpmInvocation(["--version"], {
-			execPath: "node",
-			npmExecPath: undefined,
-			platform: "linux",
-		}),
-		{ command: "pnpm", args: ["--version"], shell: false },
-	);
+test("resolveBunInvocation falls back to PATH when no bun entry is usable", () => {
+	assert.deepEqual(resolveBunInvocation(["--version"], {
+		bunExecPath: undefined,
+		platform: "darwin",
+	}), { command: "bun", args: ["--version"], shell: false });
+	assert.deepEqual(resolveBunInvocation(["--version"], {
+		bunExecPath: undefined,
+		platform: "linux",
+	}), { command: "bun", args: ["--version"], shell: false });
 });
+
 
 test("classifyFailure distinguishes no tests and collect failures conservatively", () => {
 	assert.equal(
@@ -1670,7 +1547,7 @@ test("runPlannedTests filters workspaces after full manifest coverage validation
 				tier: "unit",
 				workspaces: ["desktop"],
 			}),
-		/Manifest declares non-pnpm workspace: apps\/server/,
+		/Manifest declares non-workspace: apps\/server/,
 	);
 	await assert.rejects(
 		() =>
@@ -1846,25 +1723,25 @@ test("runPlannedTests passes selected include files to packageBin commands", asy
 			return { exitCode: 0, output: "PASS" };
 		},
 	});
-	// Windows 上 resolvePnpmInvocation 会通过 cmd.exe 包装，实际 pnpm 参数
-	// 放在 env 的 CINDY_PNPM_CMD_ARG_N 里。其他平台参数直接在 args 里。
+	// Windows 上 resolveBunInvocation 会通过 cmd.exe 包装，实际 bun 参数
+	// 放在 env 的 CINDY_BUN_CMD_ARG_N 里。其他平台参数直接在 args 里。
 	const call = calls[0];
-	const pnpmArgs = call.options?.env
+	const bunArgs = call.options?.env
 		? Object.keys(call.options.env)
-				.filter((k) => k.startsWith("CINDY_PNPM_CMD_ARG_"))
+				.filter((k) => k.startsWith("CINDY_BUN_CMD_ARG_"))
 				.sort()
 				.map((k) => call.options.env[k])
 		: call.args;
-	assert.deepEqual(pnpmArgs.slice(-1), [
+	assert.deepEqual(bunArgs.slice(-1), [
 		"src/__tests__/orca-bridge-mcp.test.ts",
 	]);
-	assert.equal(pnpmArgs.includes("src/__tests__/**/*.test.ts"), false);
+	assert.equal(bunArgs.includes("src/__tests__/**/*.test.ts"), false);
 });
 
-test("buildPnpmArgs rejects selected files outside the workspace", () => {
+test("buildBunArgs rejects selected files outside the workspace", () => {
 	assert.throws(
 		() =>
-			buildPnpmArgs(
+			buildBunArgs(
 				"F:/repo",
 				{ cwd: "packages/orca-workflow" },
 				{ type: "packageBin", bin: "vitest", args: ["run"] },
@@ -1875,12 +1752,12 @@ test("buildPnpmArgs rejects selected files outside the workspace", () => {
 	);
 });
 
-test("buildPnpmArgs only loosens Vitest sharding for undersized workspaces", () => {
+test("buildBunArgs only loosens Vitest sharding for undersized workspaces", () => {
 	const root = "F:/repo";
 	const workspace = { cwd: "packages/example" };
 	const oneSelectedFile = ["packages/example/src/only.test.ts"];
 	const buildShard = (shard, selectedFiles = oneSelectedFile) =>
-		buildPnpmArgs(
+		buildBunArgs(
 			root,
 			workspace,
 			{ type: "packageBin", bin: "vitest", args: ["run", `--shard=${shard}`] },
@@ -1976,8 +1853,8 @@ test("printSummary includes complete command line and skipped workspaces", () =>
 					tier: "unit",
 					exitCode: 1,
 					failure: "TEST_ASSERTION_FAILED",
-					command: "pnpm",
-					args: ["--dir", "F:/repo/apps/server", "run", "test"],
+					command: "bun",
+					args: ["run", "--cwd", "F:/repo/apps/server", "test"],
 				},
 			],
 			{
@@ -1996,7 +1873,7 @@ test("printSummary includes complete command line and skipped workspaces", () =>
 	}
 	const output = logs.join("\n");
 	assert.match(output, /FAIL TEST_ASSERTION_FAILED apps\/server unit/);
-	assert.match(output, /command: pnpm --dir F:\/repo\/apps\/server run test/);
+	assert.match(output, /command: bun run --cwd F:\/repo\/apps\/server test/);
 	assert.match(
 		output,
 		/SKIP apps\/heartbeat-server notApplicable: No tests yet/,

@@ -292,6 +292,8 @@ export class IOSSimulatorProjectBuilder {
     const project = await this.inspect(input.worktreeRoot, input.containerPath);
     await throwIfBuildCancelled(input.signal);
     if (project.kind === "cindy-mobile") {
+      // 调的是外部 cindy-mobile 仓自己的 `mobile:sim:*` 脚本，包管理器由那个仓决定
+      // （仍用 pnpm）；本仓换成 bun 不影响这条跨仓契约。
       const result = await this.#runner.run(
         "pnpm",
         ["mobile:sim:rebuild", "--", "--force-build", "--build-only"],
@@ -529,6 +531,7 @@ export class IOSSimulatorProjectBuilder {
         "simulatorUdid must be an exact simulator UUID",
       );
     }
+    // 同上：外部 cindy-mobile 仓的脚本，保持 pnpm 调用。
     const result = await this.#runner.run(
       "pnpm",
       ["mobile:sim:whoami", "--", "--json", "--udid", exactSimulatorUdid],

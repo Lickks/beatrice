@@ -10,7 +10,7 @@
 // 的本地自查，判定刻意与 App 对齐或更严，好让本地通过一定意味着 App 通过。
 //
 // 本地用法：
-//   pnpm check:dco                                  校验 origin/main..HEAD
+//   bun run check:dco                                  校验 origin/main..HEAD
 //   node scripts/check-dco.mjs --base <ref> --head <ref>
 // 在 pull_request 事件下运行时（GITHUB_EVENT_PATH 存在）自动从 payload 取
 // base.sha 与 head.sha 作为范围。
@@ -300,7 +300,7 @@ function reportFailures({ failures, start }) {
   console.error(`  several commits:          git rebase --signoff ${start}`);
   console.error('  then update the PR:       git push --force-with-lease');
   console.error('\nTo stop forgetting, commit with `git commit -s`, or install the hook shipped');
-  console.error('with this repository once: `pnpm dco:install-hook` (.githooks/prepare-commit-msg).');
+  console.error('with this repository once: `bun run dco:install-hook` (.githooks/prepare-commit-msg).');
   console.error('The DCO file at the repository root states what the sign-off certifies;');
   console.error('CONTRIBUTING.en.md explains the requirement in full.');
 }
@@ -331,7 +331,7 @@ function main() {
   );
 
   if (!process.env.GITHUB_EVENT_PATH && !isSignOffHookInstalled()) {
-    console.log('Tip: `pnpm dco:install-hook` signs off local commits automatically.');
+    console.log('Tip: `bun run dco:install-hook` signs off local commits automatically.');
   }
 }
 

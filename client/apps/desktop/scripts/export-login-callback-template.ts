@@ -13,7 +13,7 @@
  *  - chibi 立绘等资源已是构建期 data URI,HTML 自包含,无外链依赖。
  *
  * 用法:
- *   pnpm --filter desktop run export:login-callback-template [-- --out <dir>]
+ *   bun run --filter desktop export:login-callback-template [-- --out <dir>]
  * 默认输出到 apps/desktop/dist/login-callback-template(dist 已 gitignore)。
  */
 import { createHash } from 'node:crypto';

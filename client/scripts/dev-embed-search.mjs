@@ -3,13 +3,13 @@
  * dev-embed-search — chat 嵌入语义检索的 dev 烟测 CLI。
  *
  * 用法:
- *   pnpm dev:embed:search <query> [--top N] [--workdir <path>] [--from <iso>] [--to <iso>]
+ *   bun run dev:embed:search <query> [--top N] [--workdir <path>] [--from <iso>] [--to <iso>]
  *                                 [--user-id <id>] [--db <path>]
  *
  * 例:
- *   pnpm dev:embed:search "测试一下记忆"
- *   pnpm dev:embed:search "Phase 1.2 实现" --top 5
- *   pnpm dev:embed:search "embedding" --workdir "/Users/me/projects/cindy"
+ *   bun run dev:embed:search "测试一下记忆"
+ *   bun run dev:embed:search "Phase 1.2 实现" --top 5
+ *   bun run dev:embed:search "embedding" --workdir "/Users/me/projects/cindy"
  *
  * 数据来源:
  *   - 嵌入: XD Gateway /v1/embeddings (model=voyage/voyage-4, 直接 HTTP, 不走 EmbeddingClient
@@ -94,7 +94,7 @@ function parseArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`Usage: pnpm dev:embed:search <query> [options]
+  console.log(`Usage: bun run dev:embed:search <query> [options]
 
 Options:
   --top N            返回 top N 结果 (默认 10)
@@ -154,7 +154,7 @@ function resolveDbPath(args) {
   if (!fs.existsSync(dir)) {
     fail(
       `userData dir not found: ${dir}\n` +
-        `desktop 至少需要登录一次过才会创建 DB。请先 pnpm restart:desktop:remote 登录。`,
+        `desktop 至少需要登录一次过才会创建 DB。请先 bun run restart:desktop:remote 登录。`,
     );
   }
   if (args.userId) {
@@ -167,7 +167,7 @@ function resolveDbPath(args) {
     .readdirSync(dir)
     .filter((f) => new RegExp(`^${DB_FILE_PREFIX}-[^/\\\\]+\\.db$`).test(f) && !f.endsWith('-wal') && !f.endsWith('-shm'));
   if (entries.length === 0) {
-    fail(`no ${DB_FILE_PREFIX}-*.db found under ${dir}\n请先 pnpm restart:desktop:remote 登录建库。`);
+    fail(`no ${DB_FILE_PREFIX}-*.db found under ${dir}\n请先 bun run restart:desktop:remote 登录建库。`);
   }
   if (entries.length > 1) {
     fail(
@@ -260,7 +260,7 @@ async function main() {
   } catch (err) {
     fail(
       `better-sqlite3 加载失败: ${err instanceof Error ? err.message : String(err)}\n` +
-        `请确保仓库依赖完整 (pnpm install)。`,
+        `请确保仓库依赖完整 (bun run install:deps)。`,
     );
   }
 

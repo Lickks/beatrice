@@ -4,7 +4,7 @@
  *
  * 生成全工程及桌面端分发产物的第三方开源声明文件 THIRD-PARTY-NOTICES.txt。
  *
- * 范围:根目录及所有 pnpm workspace 包的生产依赖闭包(dependencies +
+ * 范围:根目录及所有 workspace 包的生产依赖闭包(dependencies +
  * optionalDependencies,递归;workspace 内部包只穿透不收录),外加产品分发的
  * 非 npm 资产(安装包内的 ripgrep / Electron，以及运行时下载的 Codex CLI，另含
  * Android Platform-Tools / vendored 代码)的手工条目。
@@ -15,7 +15,7 @@
  *     (仅桌面端生产依赖,随 forge extraResource 打进安装包)
  *
  * 用法:node scripts/generate-third-party-notices.mjs
- * (依赖必须已 pnpm install;脚本纯离线,只读 node_modules。)
+ * (依赖必须已 bun install;脚本纯离线,只读 node_modules。)
  */
 
 import fs from "node:fs";
@@ -37,12 +37,12 @@ const CARGO_MANIFEST = path.join(
   "Cargo.toml",
 );
 
-/** 与 pnpm-workspace.yaml 的客户端 workspace 范围保持一致。 */
+/** 与根 package.json 的 workspaces 范围保持一致。 */
 function discoverWorkspaceDirs() {
-  const workspace = fs.readFileSync(path.join(REPO_ROOT, "pnpm-workspace.yaml"), "utf8");
-  const patterns = [...workspace.matchAll(/^\s*-\s*["']?([^"'\r\n]+)["']?\s*$/gm)]
-    .map((match) => match[1].trim())
-    .filter((pattern) => pattern.endsWith("/*"));
+  const manifest = readJson(path.join(REPO_ROOT, "package.json"));
+  const patterns = (manifest.workspaces ?? []).filter((pattern) =>
+    pattern.endsWith("/*"),
+  );
   const dirs = [];
   for (const pattern of patterns) {
     const parentDir = path.join(REPO_ROOT, pattern.slice(0, -2));
@@ -413,28 +413,26 @@ function mergeClosures(...closures) {
 }
 
 /**
- * 由根 package.json 的 `pnpm.supportedArchitectures` 叉乘出的目标平台集合。
+ * 由 scripts/shared/supported-architectures.mjs 的矩阵叉乘出的目标平台集合。
  *
  * 覆盖「本仓声明支持的全部架构」而非单一发行产物的闭包必须逐个 target 收集再合并：
  * collectClosure() 判断一个平台可选依赖是否存在只看 `node_modules` 里有没有对应目录，
- * 而实际装出来的集合可能超出 supportedArchitectures 的声明（例如 libc 只声明 glibc 时
- * 仍装进 musl 变体），产物内容就会随生成机器漂移。这里不假设包管理器只安装声明过的
- * 架构。
+ * 而实际装出来的集合可能超出矩阵的声明（例如 libc 只声明 glibc 时仍装进 musl 变体），
+ * 产物内容就会随生成机器漂移。这里不假设包管理器只安装声明过的架构。
  */
 function readSupportedTargets() {
-  const declared = readJson(path.join(REPO_ROOT, "package.json")).pnpm
-    ?.supportedArchitectures;
+  const declared = SUPPORTED_ARCHITECTURES;
   for (const axis of ["os", "cpu", "libc"]) {
     const values = declared?.[axis];
     if (!Array.isArray(values) || values.length === 0) {
       throw new Error(
-        `pnpm.supportedArchitectures.${axis} must list explicit values in the root package.json`,
+        `SUPPORTED_ARCHITECTURES.${axis} must list explicit values in scripts/shared/supported-architectures.mjs`,
       );
     }
-    // pnpm 支持 "current" 表示生成机器自身的架构，那会把机器差异重新带回产物。
+    // 不允许 "current" 之类的相对值：那会把机器差异重新带回产物。
     if (values.includes("current")) {
       throw new Error(
-        `pnpm.supportedArchitectures.${axis} must not use "current": license notices would depend on the generating machine`,
+        `SUPPORTED_ARCHITECTURES.${axis} must not use "current": license notices would depend on the generating machine`,
       );
     }
   }
@@ -866,7 +864,7 @@ function buildOutput({
   for (const line of description) push(line);
   push();
   push("本文件由 scripts/generate-third-party-notices.mjs 自动生成,请勿手改;");
-  push("依赖变更后运行 `pnpm licenses:generate` 重新生成。");
+  push("依赖变更后运行 `bun run licenses:generate` 重新生成。");
   push();
   push("我们感谢所有开源作者与维护者。");
   push("We are grateful to all open source authors and maintainers.");
@@ -1050,7 +1048,7 @@ function stableCreationTime() {
         "-1",
         "--format=%cI",
         "--",
-        "pnpm-lock.yaml",
+        "bun.lock",
         path.relative(REPO_ROOT, CARGO_MANIFEST),
       ],
       { cwd: REPO_ROOT, encoding: "utf8" },

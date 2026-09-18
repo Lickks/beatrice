@@ -27,13 +27,13 @@
   ```bash
   XDT_USER_DATA_DIR='~/Library/Application Support/Cindy-dev-pi-latest' \
   XDT_ISOLATED=1 XDT_ISOLATED_NAME=pi-latest \
-  pnpm restart:desktop:remote --preserve-running
+  bun run restart:desktop:remote --preserve-running
   ```
-  **只重启 pi 沙盒**:先 `pnpm desktop:whoami --all` 找到 pi-latest 的 PID,`kill <pid>`,
+  **只重启 pi 沙盒**:先 `bun run desktop:whoami --all` 找到 pi-latest 的 PID,`kill <pid>`,
   再跑上面的命令。**绝不用会全局关实例的默认 restart**(会误杀其它 checkout 的 dev)。
-- 验证口径:maker-core `pnpm --filter @cindy/maker-core test`;desktop
-  `pnpm --filter desktop run typecheck`;mcps `pnpm --filter @cindy/mcps run build && ... test`;
-  i18n `pnpm check:i18n` + `pnpm check:i18n-glossary`。pi 真二进制集成测试在
+- 验证口径:maker-core `bun run --filter @cindy/maker-core test`;desktop
+  `bun run --filter desktop run typecheck`;mcps `bun run --filter @cindy/mcps run build && ... test`;
+  i18n `bun run check:i18n` + `bun run check:i18n-glossary`。pi 真二进制集成测试在
   `packages/maker-core/src/agents/pi/__tests__/pi-agent.integration.test.ts`(二进制缺失自动 skip)。
 
 ## 已交付(sandbox/pi-live 上,均已测试)

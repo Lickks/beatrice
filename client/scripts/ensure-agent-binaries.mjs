@@ -187,7 +187,7 @@ export async function ensureBinary(kind, platformKey = currentPlatformKey(), { f
   if (!version) {
     throw new Error(
       `No pinned version found for ${kind} (tools/${kind}/latest.json). ` +
-        `Run "pnpm update:${kind}" first to pin a version.`,
+        `Run "bun run update:${kind}" first to pin a version.`,
     );
   }
 
@@ -243,7 +243,7 @@ export async function ensureBinary(kind, platformKey = currentPlatformKey(), { f
           `Failed to download ${kind} ${platformKey}@${version} from both upstream and CDN fallback:\n` +
             `  upstream: ${upstreamErr.message}\n` +
             `  CDN:      ${cdnErr.message}\n` +
-            `  Fix: run "pnpm update:${kind}" manually, or check network / CDN availability.`,
+            `  Fix: run "bun run update:${kind}" manually, or check network / CDN availability.`,
         );
       }
     }
@@ -257,7 +257,7 @@ export async function ensureBinary(kind, platformKey = currentPlatformKey(), { f
   if (!finalValid || installed !== version) {
     throw new Error(
       `${kind} ${platformKey}: ensure failed — expected ${version} at ${binPath} but installed marker is ${installed ?? '(none)'}. ` +
-        `The previous binary may be locked (app running); close it and retry, or run "pnpm update:${kind}".`,
+        `The previous binary may be locked (app running); close it and retry, or run "bun run update:${kind}".`,
     );
   }
   return binPath;
@@ -308,7 +308,7 @@ async function main() {
   if (bestEffort && failures > 0) {
     warn(
       `${failures}/${kindList.length} agent 二进制未就位（best-effort，不阻断）。` +
-        `首次桌面端 dev 启动会在 ensure-dev-runtime-assets 里重试，或手动 pnpm install:<kind>。`,
+        `首次桌面端 dev 启动会在 ensure-dev-runtime-assets 里重试，或手动 bun run install:<kind>。`,
     );
     return; // best-effort 始终 exit 0
   }

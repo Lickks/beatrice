@@ -7,7 +7,7 @@ import type { Config } from 'drizzle-kit';
  * - 输出目录：`drizzle/`（与 forge.config.ts 的 extraResource 对齐——packaged 后通过 process.resourcesPath/drizzle 加载）
  * - dialect：sqlite（main 进程独占 better-sqlite3）
  *
- * 生成命令：`pnpm db:generate` / 校验：`pnpm db:check`
+ * 生成命令：`bun run db:generate` / 校验：`bun run db:check`
  */
 export default {
   schema: './src/main/localDb/schema.ts',

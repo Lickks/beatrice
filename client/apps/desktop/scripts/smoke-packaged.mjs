@@ -90,7 +90,7 @@ function resolveExePath() {
     : path.join(DESKTOP_ROOT, 'out', `${appName}-${platform}-${arch}`);
   if (!fs.existsSync(baseDir)) {
     console.error(`[smoke] ERROR: packaged dir not found: ${baseDir}`);
-    console.error(`[smoke]        run 'pnpm --filter ./apps/desktop package' first, or pass --out-dir=<path>`);
+    console.error(`[smoke]        run 'bun run --filter desktop package' first, or pass --out-dir=<path>`);
     process.exit(1);
   }
   if (platform === 'win32') {

@@ -16,9 +16,9 @@ bash -n "$EXPORT"
 [[ -f $CP_SCHEMA ]] || fail "missing $CP_SCHEMA"
 [[ -f $NODE_SCHEMA ]] || fail "missing $NODE_SCHEMA"
 
-assert_contains "$EXPORT" 'npm ci'
-assert_contains "$EXPORT" 'npm run build'
-assert_contains "$EXPORT" 'pnpm --filter @cindy/maker-cc-manager bundle'
+assert_contains "$EXPORT" 'bun install --frozen-lockfile'
+assert_contains "$EXPORT" 'bun run build'
+assert_contains "$EXPORT" 'bun run --filter @cindy/maker-cc-manager bundle'
 assert_contains "$EXPORT" 'deploy/production/sql/'
 assert_contains "$EXPORT" 'git status --porcelain'
 assert_contains "$EXPORT" '--allow-dirty'

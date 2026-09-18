@@ -2,7 +2,7 @@
 # cindy-dco-signoff-hook: appends the DCO Signed-off-by trailer to local commits.
 # See the DCO file at the repository root for what the trailer certifies.
 #
-# Install with `pnpm dco:install-hook` (copies this file into your hooks directory,
+# Install with `bun run dco:install-hook` (copies this file into your hooks directory,
 # see scripts/install-dco-hook.mjs), or point Git at this directory yourself with
 # `git config core.hooksPath .githooks`. Delete the installed copy to uninstall.
 #

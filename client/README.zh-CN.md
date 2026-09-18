@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
   <a href="https://github.com/makecindy/cindy/actions/workflows/ci.yml"><img src="https://github.com/makecindy/cindy/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-22.x-brightgreen.svg" alt="Node.js 22.x" /></a>
-  <a href="https://pnpm.io"><img src="https://img.shields.io/badge/pnpm-10-orange.svg" alt="pnpm" /></a>
+  <a href="https://bun.sh"><img src="https://img.shields.io/badge/bun-1.3-orange.svg" alt="bun" /></a>
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@ Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型�
 规划、并行执行、独立 review。她能操作浏览器、电脑和手机，并支持从 IM 和
 定时任务派活。
 
-本仓库是 Cindy 的开源**桌面客户端**，以 pnpm monorepo 组织。
+本仓库是 Cindy 的开源**桌面客户端**，以 bun monorepo 组织。
 
 客户端本身免费使用，源码以 Apache-2.0 开源。模型供给按你的方式来：官方服务
 登录即用、按量透明扣减；一键授权你已有的 **Claude Code / Codex Coding Plan**，
@@ -59,7 +59,7 @@ Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型�
 | --- | --- |
 | `apps/desktop` | Electron 桌面客户端 |
 | `packages/*` | 客户端共享能力（鉴权、device-link、agent 编排、模型供应商等） |
-| `apps/*-bin` | 桌面端附带的工具二进制，均不入库；claude-code / codex / ripgrep 由 `pnpm install` 按平台自动下载，Android platform-tools 在 Windows 打包前按 pin 版本下载并校验 sha256 |
+| `apps/*-bin` | 桌面端附带的工具二进制，均不入库；claude-code / codex / ripgrep 由 `bun install` 按平台自动下载，Android platform-tools 在 Windows 打包前按 pin 版本下载并校验 sha256 |
 
 **服务端不在本仓库：** 服务端位于独立仓库，不属于本 monorepo。
 
@@ -71,7 +71,7 @@ Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型�
 ## 前置要求
 
 - **Node.js** 22.x
-- **pnpm** 10.x（暂不支持 v11）
+- **bun** 1.3.14
 - **Git LFS**
 
 ## 开始开发
@@ -85,17 +85,17 @@ Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型�
 git clone https://github.com/makecindy/cindy.git
 cd cindy
 git lfs pull
-pnpm install
+bun install
 ```
 
 ## 开发入口
 
 ```bash
 # 中国大陆版 Cindy 账号
-pnpm restart:desktop:remote --region=cn
+bun run restart:desktop:remote --region=cn
 
 # 国际版 Cindy 账号
-pnpm restart:desktop:remote --region=global
+bun run restart:desktop:remote --region=global
 ```
 
 Remote 开发会使用你自己的 Cindy 云端账号和现有登录态，因此可以继续已有的会话与工作。

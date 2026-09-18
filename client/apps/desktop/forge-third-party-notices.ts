@@ -65,7 +65,7 @@ export function stagePackagedThirdPartyNotices(
   for (const [source, destination] of pairs) {
     if (!fs.existsSync(source)) {
       throw new Error(
-        `[forge:postPackage] third-party notice missing: ${source}; run pnpm licenses:generate`,
+        `[forge:postPackage] third-party notice missing: ${source}; run bun run licenses:generate`,
       );
     }
     fs.copyFileSync(source, destination);

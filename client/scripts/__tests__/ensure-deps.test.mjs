@@ -4,74 +4,67 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { resolvePnpmInstallInvocation } from '../ensure-deps.mjs';
+import { resolveBunInstallInvocation } from '../ensure-deps.mjs';
 
-test('runs a native pnpm binary directly instead of feeding it to node', () => {
-  // pnpm 的原生二进制发行版把 npm_execpath 指向可执行文件本身；交给 node 会抛
-  // SyntaxError: Invalid or unexpected token，自动修复依赖那一步直接失败。
-  const nativePath = '/Users/dev/Library/pnpm/pnpm';
+test('runs bun directly with the platform matrix and frozen lockfile', () => {
+  // bun 是单一原生可执行文件，没有 pnpm 那套入口形态分支；install 一律补上
+  // --frozen-lockfile 与跨平台 optional 依赖矩阵（bun 无 supportedArchitectures 配置项）。
+  const bunPath = '/Users/dev/.bun/bin/bun';
   assert.deepEqual(
-    resolvePnpmInstallInvocation(['install'], { npm_execpath: nativePath }, () => true, { platform: 'darwin' }),
-    { command: nativePath, args: ['install'], shell: false, displayCommand: 'pnpm install' },
+    resolveBunInstallInvocation([], { npm_execpath: bunPath }, () => true, { platform: 'darwin' }),
+    {
+      command: bunPath,
+      args: [
+        'install',
+        '--os=win32',
+        '--os=darwin',
+        '--os=linux',
+        '--cpu=x64',
+        '--cpu=arm64',
+        '--frozen-lockfile',
+      ],
+      shell: false,
+      displayCommand:
+        'bun install --os=win32 --os=darwin --os=linux --cpu=x64 --cpu=arm64 --frozen-lockfile',
+    },
   );
 });
 
-test('keeps running a JS pnpm entry through the current node', () => {
-  const jsEntry = '/usr/local/lib/node_modules/pnpm/bin/pnpm.cjs';
-  assert.deepEqual(
-    resolvePnpmInstallInvocation(
-      ['install'],
-      { npm_execpath: jsEntry },
-      () => true,
-      { execPath: '/usr/local/bin/node', platform: 'darwin' },
-    ),
-    {
-      command: '/usr/local/bin/node',
-      args: [jsEntry, 'install'],
-      shell: false,
-      displayCommand: 'pnpm install',
-    },
-  );
+test('does not add --frozen-lockfile twice when the caller passes it', () => {
+  const args = resolveBunInstallInvocation(
+    ['--no-frozen-lockfile'],
+    {},
+    () => true,
+    { platform: 'darwin' },
+  ).args;
+  assert.equal(args.filter((arg) => arg.includes('frozen-lockfile')).length, 1);
+  assert.ok(args.includes('--no-frozen-lockfile'));
 });
 
 test('falls back to PATH when npm_execpath is missing or stale', () => {
   assert.deepEqual(
-    resolvePnpmInstallInvocation(['install'], {}, () => true, { platform: 'darwin' }),
-    { command: 'pnpm', args: ['install'], shell: false, displayCommand: 'pnpm install' },
+    resolveBunInstallInvocation([], {}, () => true, { platform: 'darwin' }).command,
+    'bun',
   );
-  // Windows 的 restart 管线新开 cmd.exe：残留路径不可用时必须让 cmd 走 PATH/PATHEXT。
-  assert.deepEqual(
-    resolvePnpmInstallInvocation(
-      ['install'],
-      { npm_execpath: 'C:/stale/pnpm.cmd' },
-      () => false,
-      { platform: 'win32', comSpec: 'C:/Windows/System32/cmd.exe' },
-    ),
-    {
-      command: 'C:/Windows/System32/cmd.exe',
-      args: [
-        '/d',
-        '/s',
-        '/v:off',
-        '/c',
-        '""%CINDY_PNPM_CMD_ARG_0%" "%CINDY_PNPM_CMD_ARG_1%""',
-      ],
-      env: {
-        CINDY_PNPM_CMD_ARG_0: 'pnpm',
-        CINDY_PNPM_CMD_ARG_1: 'install',
-      },
-      shell: false,
-      windowsVerbatimArguments: true,
-      displayCommand: 'pnpm install',
-    },
+  // Windows 的 restart 管线新开 cmd.exe：残留路径不可用时必须让 cmd 走 PATH。
+  const invocation = resolveBunInstallInvocation(
+    [],
+    { npm_execpath: 'C:/stale/bun.exe' },
+    () => false,
+    { platform: 'win32', comSpec: 'C:/Windows/System32/cmd.exe' },
   );
+  assert.equal(invocation.command, 'C:/Windows/System32/cmd.exe');
+  assert.equal(invocation.shell, false);
+  assert.equal(invocation.windowsVerbatimArguments, true);
+  assert.equal(invocation.env.CINDY_BUN_CMD_ARG_0, 'bun');
+  assert.equal(invocation.env.CINDY_BUN_CMD_ARG_1, 'install');
 });
 
 test('does not derive platform from environment variables', () => {
   assert.deepEqual(
-    resolvePnpmInstallInvocation(['install'], { platform: 'win32', Platform: 'x64' }, () => true, {
+    resolveBunInstallInvocation([], { platform: 'win32', Platform: 'x64' }, () => true, {
       platform: 'darwin',
-    }),
-    { command: 'pnpm', args: ['install'], shell: false, displayCommand: 'pnpm install' },
+    }).command,
+    'bun',
   );
 });
