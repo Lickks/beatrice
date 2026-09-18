@@ -118,6 +118,117 @@ describe('TabStrip 中键关闭 tab', () => {
   });
 });
 
+describe('TabStrip 页签溢出（照 ZCode 侧栏：先分摊宽度，装不下才横滑）', () => {
+  function scrollerOf(): HTMLElement {
+    const strip = screen.getByTestId('right-sidebar-tab-strip');
+    const el = strip.querySelector<HTMLElement>('.overflow-x-auto');
+    if (!el) throw new Error('tabs scroll container not found');
+    return el;
+  }
+
+  /** 让这个容器在这个用例里"看起来"溢出了（jsdom 不做布局）。 */
+  function fakeOverflow(el: HTMLElement, clientWidth: number, scrollWidth: number): void {
+    Object.defineProperty(el, 'clientWidth', { value: clientWidth, configurable: true });
+    Object.defineProperty(el, 'scrollWidth', { value: scrollWidth, configurable: true });
+  }
+
+  it('横滑容器占满页签行剩余宽度（flex-1）', () => {
+    renderStrip({ extraTabs: <div data-testid="terminal-tabs">Terminal</div> });
+    // 缺 flex-1 时容器只按内容宽待着，页签变多也不会先把可用空间用满。
+    expect(scrollerOf().classList.contains('flex-1')).toBe(true);
+  });
+
+  it('每个 RSB 页签的槽位可伸缩，且有下限（不被压成认不出的碎片）', () => {
+    renderStrip();
+    const slot = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]');
+    const cls = slot?.className ?? '';
+    // 下限 3.75rem = 60px（ZCode 侧栏页签的 min-w-15），上限沿用页签原来的 144px。
+    expect(cls).toContain('min-w-[3.75rem]');
+    expect(cls).toContain('max-w-36');
+    // 槽位是 flex item，能被收缩 —— 这就是"页签多了先一起变窄"。
+    expect(slot?.parentElement?.classList.contains('flex')).toBe(true);
+  });
+
+  it('页签本体填满槽位，宽度判据只有一处', () => {
+    renderStrip();
+    const slot = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]');
+    const pill = slot?.firstElementChild as HTMLElement | null;
+    // 页签自己不再定宽（w-auto / max-w-36 被覆盖），跟着槽位走。
+    expect(pill?.classList.contains('w-full')).toBe(true);
+    expect(pill?.classList.contains('max-w-none')).toBe(true);
+    expect(pill?.classList.contains('max-w-36')).toBe(false);
+  });
+
+  it('溢出时竖向滚轮折成横向滚动', () => {
+    renderStrip();
+    const el = scrollerOf();
+    fakeOverflow(el, 500, 900);
+    el.scrollLeft = 100;
+
+    const event = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+    el.dispatchEvent(event);
+
+    expect(el.scrollLeft).toBe(220);
+    // 接管了就要拦掉默认行为，否则页面（面板）会跟着一起滚。
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('已经滚到两端时把滚轮让回外层', () => {
+    renderStrip();
+    const el = scrollerOf();
+    fakeOverflow(el, 500, 900);
+
+    // 最左还往回滚：不拦，交回给面板。
+    el.scrollLeft = 0;
+    const atStart = new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
+    el.dispatchEvent(atStart);
+    expect(atStart.defaultPrevented).toBe(false);
+    expect(el.scrollLeft).toBe(0);
+
+    // 最右还往前滚：同样不拦。
+    el.scrollLeft = 400;
+    const atEnd = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+    el.dispatchEvent(atEnd);
+    expect(atEnd.defaultPrevented).toBe(false);
+  });
+
+  it('没有溢出时不动滚轮', () => {
+    renderStrip();
+    const el = scrollerOf();
+    fakeOverflow(el, 500, 500);
+    const event = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+    el.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('Shift+滚轮与横向手势交给浏览器原生处理', () => {
+    renderStrip();
+    const el = scrollerOf();
+    fakeOverflow(el, 500, 900);
+    el.scrollLeft = 100;
+
+    const shift = new WheelEvent('wheel', {
+      deltaY: 120,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(shift);
+    expect(shift.defaultPrevented).toBe(false);
+    expect(el.scrollLeft).toBe(100);
+
+    const horizontal = new WheelEvent('wheel', {
+      deltaY: 120,
+      deltaX: 40,
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(horizontal);
+    expect(horizontal.defaultPrevented).toBe(false);
+    expect(el.scrollLeft).toBe(100);
+  });
+});
+
 describe('TabStrip 拖拽重排', () => {
   it('RSB 页签与终端页签保持在同一 flex 行', () => {
     renderStrip({ extraTabs: <div data-testid="terminal-tabs">Terminal</div> });
@@ -127,7 +238,9 @@ describe('TabStrip 拖拽重排', () => {
 
     expect(rsbList?.parentElement).toBe(sharedRow);
     expect(sharedRow?.classList.contains('flex')).toBe(true);
-    expect(sharedRow?.classList.contains('w-max')).toBe(true);
+    // `w-full` 是"先分摊、装不下才滚"的前提：行若按内容宽（w-max）排，flex 行永远
+    // 等于 max-content，收缩根本不会发生，页签只会被裁掉。
+    expect(sharedRow?.classList.contains('w-full')).toBe(true);
   });
 
   it('drop 后按新顺序上报全部 tab id,并让 React 保持 DOM 唯一写入者', () => {

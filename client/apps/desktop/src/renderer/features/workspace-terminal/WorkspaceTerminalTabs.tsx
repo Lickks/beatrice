@@ -119,8 +119,10 @@ export function WorkspaceTerminalTabs({
   return (
     <div
       data-testid="workspace-terminal-tabs"
-      // `w-max`：整组按内容宽排（外层横滑容器负责滚动），不参与压缩。
-      className={cn('flex w-max items-center gap-1', className)}
+      // `w-max shrink-0`：整组按内容宽排，不被 RSB 那组弹性槽位挤掉 —— 终端页签
+      // 保持自然宽（ZCode 终端面板那条页签也是自然宽），装不下由外层横滑容器负责滚。
+      // 「先分摊宽度、装不下才溢出」是 RSB 页签那一半的事（见 TabBar 的 rowClassName）。
+      className={cn('flex w-max shrink-0 items-center gap-1', className)}
     >
       {bucket.tabs.map((tab, index) => {
         const active = groupActive && tab.id === activeTabId;

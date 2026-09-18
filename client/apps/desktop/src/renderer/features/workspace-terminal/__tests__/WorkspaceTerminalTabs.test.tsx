@@ -140,6 +140,15 @@ describe('WorkspaceTerminalTabs', () => {
     expect(screen.getByLabelText('rightSidebar.terminal.new')).toBeTruthy();
   });
 
+  it('keeps the group at its natural width so the flex row cannot squeeze it', () => {
+    // 同一条行里 RSB 页签是弹性槽位（页签多了先一起变窄）。终端页签要保持自然宽，
+    // 不被那组槽位挤扁 —— 顺带也让它不参与"分摊宽度"这件事（装不下就交给横滑）。
+    renderTabs(bucket([{ id: 'a1' }], 'a1'));
+    const group = screen.getByTestId('workspace-terminal-tabs');
+    expect(group.className).toContain('w-max');
+    expect(group.className).toContain('shrink-0');
+  });
+
   it('renders nothing before the list has loaded', () => {
     renderTabs({ hydrated: false, tabs: [], activeTabId: null });
     expect(screen.queryByTestId('workspace-terminal-tabs')).toBeNull();

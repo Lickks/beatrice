@@ -353,11 +353,30 @@ export function TabStrip({
     if (!el) return;
     updateEdgeFade();
     el.addEventListener('scroll', updateEdgeFade, { passive: true });
+    // 页签溢出时把竖向滚轮折成横向滚动。容器是 `scrollbar-hide`（滚动条不可见），
+    // 而 Chromium 不会自己把滚轮翻译成横向滚动 —— 不接这一步，真溢出时除了触控板
+    // 横滑 / Shift+滚轮就没别的够得着的方式（用户实测：页签被裁一半，看着像"显示不全"）。
+    // 只在自己这一侧确实还有余量时接管；已到两端就不 preventDefault，让事件照常
+    // 冒给外层（否则会把面板自身的滚动在边界处吃掉）。横向手势 / Shift 组合一律
+    // 让给浏览器原生处理。
+    const onWheel = (event: WheelEvent) => {
+      if (event.shiftKey || event.deltaY === 0 || event.deltaX !== 0) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 0) return;
+      const next = el.scrollLeft + event.deltaY;
+      if ((event.deltaY < 0 && el.scrollLeft <= 0) || (event.deltaY > 0 && el.scrollLeft >= max)) {
+        return;
+      }
+      el.scrollLeft = next;
+      event.preventDefault();
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
     // jsdom 无 ResizeObserver(仓库同款 guard,见 RolePillDropdown / ReviewTabBody)。
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateEdgeFade) : null;
     ro?.observe(el);
     return () => {
       el.removeEventListener('scroll', updateEdgeFade);
+      el.removeEventListener('wheel', onWheel);
       ro?.disconnect();
     };
   }, [updateEdgeFade]);
@@ -401,7 +420,10 @@ export function TabStrip({
       {overview}
       <div
         ref={tabsScrollRef}
-        className="min-w-0 overflow-x-auto scrollbar-hide"
+        // flex-1:横滑容器必须**占满**页签行剩下的宽度(与 ZCode 的
+        // `min-w-0 flex-1 overflow-x-auto` 同款)。缺它时容器只按内容宽待着,
+        // 页签变多也不会先把可用空间用满。
+        className="min-w-0 flex-1 overflow-x-auto scrollbar-hide"
         style={
           {
             WebkitAppRegion: 'no-drag',
@@ -414,10 +436,12 @@ export function TabStrip({
           } as React.CSSProperties
         }
       >
-        {/* RSB 与终端是两个独立排序域，但必须共享同一行；横滑仍由外层容器负责。 */}
+        {/* RSB 与终端是两个独立排序域，但必须共享同一行；横滑仍由外层容器负责。
+            `w-full` + 子项弹性 = 页签**先分摊可用宽度**，装不下才溢出这条行去滚
+            （ZCode 侧栏页签条就是这个形状，见下方 rowClassName 的注释）。 */}
         <div
           className={cn(
-            'flex w-max gap-1',
+            'flex w-full gap-1',
             pillVariant === 'chip' ? 'items-center' : 'items-end',
           )}
         >
@@ -429,8 +453,16 @@ export function TabStrip({
             // 整个 tab 标题区都可拖,靠 fallbackTolerance 区分普通 click 与拖动;
             // 只有关闭按钮显式 data-no-drag,避免用户想关 tab 时误起拖拽。
             filter="input, textarea, select, a, [data-no-drag]"
-            className={cn('flex w-max gap-1', pillVariant === 'chip' ? 'items-center' : 'items-end')}
-            rowClassName="right-sidebar-tab-sortable-row shrink-0"
+            // 不设 `flex-1`、也不设 `min-w-0`:前者会把后面的终端页签组顶到最右端,
+            // 后者会让这一层缩到比内容还窄、页签溢出去盖住终端页签。默认的
+            // `flex: 0 1 auto` 正好 —— 有空间时按内容宽待着(终端组紧跟在页签后面),
+            // 空间不够时才收窄,下限由每个槽位自己的 min-width 兜住。
+            className={cn('flex gap-1', pillVariant === 'chip' ? 'items-center' : 'items-end')}
+            // 每个页签的槽位:可伸缩,下限 60px、上限 144px。页签多了先一起变窄
+            // (标题渐隐/截断),每格窄到 60px 才溢出这一行去滚 —— 这是 ZCode 侧栏
+            // 页签条的规则(`flex-[1_1_9.75rem] min-w-15 max-w-39`,译为 156/60/156;
+            // 上限这里仍取 144px,与页签自身原来的上限一致,不为了对齐而把常用态加宽)。
+            rowClassName="right-sidebar-tab-sortable-row min-w-[3.75rem] max-w-36"
             renderItem={(tab) => (
               <TabPill
                 tab={tab}
@@ -611,6 +643,10 @@ function TabPill({
       pillRef={pillRef}
       active={active}
       pillVariant={pillVariant}
+      // 宽度交给外层槽位（SortableList 的 rowClassName）：pill 填满它、不再自己
+      // 定宽（基类的 `w-auto max-w-36` 在这里被覆盖）。这样"页签该多宽"只有一处
+      // 判据，弹性槽位一改，pill 跟着走。
+      className="w-full min-w-0 max-w-none"
       icon={
         IconNode ? (
           <IconNode state={hydratedState} sessionId={sessionId} active={active} />
