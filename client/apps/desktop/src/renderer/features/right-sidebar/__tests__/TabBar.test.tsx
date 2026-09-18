@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Sortable, { type SortableEvent } from 'sortablejs';
 
@@ -40,6 +41,7 @@ function renderStrip(overrides?: {
   onActivate?: () => void;
   onReorder?: (orderedIds: string[]) => void;
   iosSimulatorAvailable?: boolean;
+  extraTabs?: ReactNode;
 }) {
   const onClose = vi.fn(overrides?.onClose);
   const onActivate = vi.fn(overrides?.onActivate);
@@ -53,6 +55,7 @@ function renderStrip(overrides?: {
       onReorder={onReorder}
       onAdd={vi.fn()}
       iosSimulatorAvailable={overrides?.iosSimulatorAvailable}
+      extraTabs={overrides?.extraTabs}
     />,
   );
   return { onClose, onActivate, onReorder };
@@ -116,6 +119,17 @@ describe('TabStrip 中键关闭 tab', () => {
 });
 
 describe('TabStrip 拖拽重排', () => {
+  it('RSB 页签与终端页签保持在同一 flex 行', () => {
+    renderStrip({ extraTabs: <div data-testid="terminal-tabs">Terminal</div> });
+    const rsbList = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]')?.parentElement;
+    const terminalTabs = screen.getByTestId('terminal-tabs');
+    const sharedRow = terminalTabs.parentElement;
+
+    expect(rsbList?.parentElement).toBe(sharedRow);
+    expect(sharedRow?.classList.contains('flex')).toBe(true);
+    expect(sharedRow?.classList.contains('w-max')).toBe(true);
+  });
+
   it('drop 后按新顺序上报全部 tab id,并让 React 保持 DOM 唯一写入者', () => {
     const { onReorder } = renderStrip();
     const firstRow = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]');

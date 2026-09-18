@@ -414,38 +414,46 @@ export function TabStrip({
           } as React.CSSProperties
         }
       >
-        <SortableList
-          items={tabs}
-          getId={(tab) => tab.id}
-          onReorder={onReorder}
-          reducedMotion={reducedMotion}
-          // 整个 tab 标题区都可拖,靠 fallbackTolerance 区分普通 click 与拖动;
-          // 只有关闭按钮显式 data-no-drag,避免用户想关 tab 时误起拖拽。
-          filter="input, textarea, select, a, [data-no-drag]"
-          className={cn('flex w-max gap-1', pillVariant === 'chip' ? 'items-center' : 'items-end')}
-          rowClassName="right-sidebar-tab-sortable-row shrink-0"
-          renderItem={(tab) => (
-            <TabPill
-              tab={tab}
-              active={tab.id === activeTabId}
-              pillVariant={pillVariant}
-              sessionId={sessionId}
-              fallbackLabel={t(labelKeyForTabKind(tab.kind))}
-              t={t}
-              onActivate={() => onActivate(tab.id)}
-              onClose={() => onClose(tab.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setContextMenu({ pos: { x: e.clientX, y: e.clientY }, tabId: tab.id });
-              }}
-              scrollContainerRef={tabsScrollRef}
-              closeAriaLabel={t('rightSidebar.tabs.tabCloseAria')}
-            />
+        {/* RSB 与终端是两个独立排序域，但必须共享同一行；横滑仍由外层容器负责。 */}
+        <div
+          className={cn(
+            'flex w-max gap-1',
+            pillVariant === 'chip' ? 'items-center' : 'items-end',
           )}
-        />
-        {/* 终端页签组 —— 非空时才占位（没有终端的会话不该多出一段空白）。 */}
-        {extraTabs}
+        >
+          <SortableList
+            items={tabs}
+            getId={(tab) => tab.id}
+            onReorder={onReorder}
+            reducedMotion={reducedMotion}
+            // 整个 tab 标题区都可拖,靠 fallbackTolerance 区分普通 click 与拖动;
+            // 只有关闭按钮显式 data-no-drag,避免用户想关 tab 时误起拖拽。
+            filter="input, textarea, select, a, [data-no-drag]"
+            className={cn('flex w-max gap-1', pillVariant === 'chip' ? 'items-center' : 'items-end')}
+            rowClassName="right-sidebar-tab-sortable-row shrink-0"
+            renderItem={(tab) => (
+              <TabPill
+                tab={tab}
+                active={tab.id === activeTabId}
+                pillVariant={pillVariant}
+                sessionId={sessionId}
+                fallbackLabel={t(labelKeyForTabKind(tab.kind))}
+                t={t}
+                onActivate={() => onActivate(tab.id)}
+                onClose={() => onClose(tab.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu({ pos: { x: e.clientX, y: e.clientY }, tabId: tab.id });
+                }}
+                scrollContainerRef={tabsScrollRef}
+                closeAriaLabel={t('rightSidebar.tabs.tabCloseAria')}
+              />
+            )}
+          />
+          {/* 终端页签组 —— 非空时才占位（没有终端的会话不该多出一段空白）。 */}
+          {extraTabs}
+        </div>
       </div>
       {/* 「+」按钮 wrapper:scroll 容器外、shrink-0 永远可见。dropdown portal 到
           body(fixed 定位,以本 wrapper 为 anchor),不被面板 overflow-hidden 切。 */}
