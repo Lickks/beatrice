@@ -4,6 +4,11 @@ name: pr-code-review
 # krosdai/.github 复用 workflow 里，本文件只负责传 PR 上下文与凭证。
 #
 # 定位：**建议性**检查，不替代人工 review，也不替代 client-ci 的机器门禁。
+#
+# 本 job 自己没有 runs-on，只把 PR 上下文交给 krosdai/.github 的 reusable
+# workflow（跑在什么 runner 上由上游定），不装依赖、不构建客户端，因此不涉及
+# 「客户端 CI 只在 Windows」那条约束——它管的是在哪里构建与测试产品
+# （path separator、盘符、原生模块只有 Windows runner 能覆盖）。
 # 仓库侧的审阅口径写在根目录 REVIEW.md（复用 workflow 的 prompt 会主动读取）。
 #
 # 前置配置：

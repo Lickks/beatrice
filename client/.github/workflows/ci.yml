@@ -1,5 +1,14 @@
 name: client-ci
 
+# 本 workflow 是客户端唯一的机器门禁，整条跑在 Windows 上（理由见各 job 头注释）。
+#
+# 「CI 只在 Windows」约束的是**在哪里构建和测试产品**——path separator、盘符、大小写、
+# 文件系统能力和原生模块只有 Windows runner 能覆盖。仓库里另有三个 PR 元数据
+# workflow：pr-design-basis 与 pr-template-rules 跑在 ubuntu-latest，pr-code-review
+# 自己没有 runs-on（交给上游 reusable workflow）。三者都不装依赖、不构建客户端、
+# 不读任何构建产物，只做平台无关的正文与模板格式校验，不在该约束的适用范围内。
+# 各自文件头也写明了这一点。
+
 on:
   pull_request:
   push:

@@ -249,6 +249,45 @@ test("the forge config only builds and validates Windows x64", () => {
 	assert.match(forge, /assertWindowsX64Target/);
 });
 
+test("only the product-building workflow may pin a runner", () => {
+	// 「客户端 CI 只在 Windows」约束的是在哪里**构建与测试产品**。ci.yml 是唯一
+	// 装依赖、跑 typecheck / 单测、出产物的工作流，它必须整个在 Windows 上。
+	const workflowDir = ".github/workflows";
+	const workflows = fs.readdirSync(path.join(ROOT, workflowDir)).filter((f) => f.endsWith(".yml"));
+	assert.ok(workflows.includes("ci.yml"), "客户端必须保留 ci.yml 作为机器门禁");
+
+	const productWorkflow = read(`${workflowDir}/ci.yml`);
+	const runners = [...productWorkflow.matchAll(/^\s*runs-on: (\S+)$/gm)].map((m) => m[1]);
+	assert.ok(runners.length > 0, "ci.yml 必须声明 runner");
+	for (const runner of runners) {
+		assert.equal(runner, "windows-latest", `产品门禁 ci.yml 不得跑在 ${runner} 上`);
+	}
+	// 只看 `runs-on:` 行本身，不看注释——注释里会提到别的 runner 名来说明为什么不用它们。
+	assert.doesNotMatch(
+		productWorkflow,
+		/^\s*runs-on: (?!windows-latest)/m,
+		"ci.yml 不得在任何 job 上换用非 Windows runner",
+	);
+
+	// 其余 workflow 一律不得构建产品：不装依赖、不跑构建命令。它们只做平台无关的
+	// PR 元数据校验，跑在什么 runner 上（或是否交给上游 reusable workflow）都不
+	// 影响 Windows-only 这条约束。
+	for (const file of workflows) {
+		if (file === "ci.yml") continue;
+		const text = read(`${workflowDir}/${file}`);
+		assert.doesNotMatch(
+			text,
+			/\b(bun|npm|pnpm|npx)\s+(install|ci|run|exec)\b/,
+			`${file} 不得安装依赖或跑构建命令；真要构建产品就并进 ci.yml`,
+		);
+		assert.doesNotMatch(
+			text,
+			/--filter desktop|electron-forge|release:package/,
+			`${file} 不得打包客户端`,
+		);
+	}
+});
+
 test("the installer notice set is Windows-only", () => {
 	const notices = gitLsFiles().filter((file) => file.startsWith("docs/legal/notices/"));
 	assert.ok(notices.length > 0, "notices 目录不得为空");
