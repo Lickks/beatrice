@@ -194,6 +194,19 @@ test("the Windows package target is the only accepted one", () => {
 	assert.match(packageDesktop, /'electron-forge', 'make'/);
 	assert.match(packageDesktop, /TARGET_PLATFORM/);
 	assert.match(packageDesktop, /TARGET_ARCH/);
+	// packaged 目录名是 <appName>-<platform>-<arch>（appName 由 region 派生），
+	// 不是平台键本身；写成 `out/win32-x64` 会让校验找不到刚打好的应用目录。
+	const packagedDirLines = packageDesktop
+		.split(/\r?\n/)
+		.filter((line) => /const packagedDir = path\.join\(DESKTOP_ROOT, 'out'/.test(line));
+	assert.ok(packagedDirLines.length >= 2, "打包脚本必须显式校验 packaged 目录存在");
+	for (const line of packagedDirLines) {
+		assert.match(
+			line,
+			/packagedAppName\(region\)/,
+			`packaged 目录必须由 region 派生的应用名拼出，不能只用平台键：${line.trim()}`,
+		);
+	}
 });
 
 test("the forge config only builds and validates Windows x64", () => {
