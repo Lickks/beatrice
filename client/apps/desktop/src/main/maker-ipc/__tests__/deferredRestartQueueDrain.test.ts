@@ -191,6 +191,7 @@ function createRestartHarness() {
   coordinator = new AgentInputCoordinator({
     sendToAgent,
     steerToAgent: vi.fn(async () => {}),
+    preemptSession: vi.fn(async () => {}),
     abortSession: vi.fn(async () => {}),
     isTurnRunning: () => running,
     getTurnGeneration: () => 0,

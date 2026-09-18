@@ -3622,6 +3622,8 @@ export class ClaudeCodeAgent extends BaseAgent {
       pendingToolIds.clear();
       runningBackgroundTasks.clear();
       terminalBackgroundTaskIds.clear();
+      preemptedWakeTaskIds.clear();
+      suppressPreemptedWakeContinuation = false;
       closed = true;
       try { dismissAllPending('session_closed', 'deny'); } catch (e) {
         log.warn(`${logLabel}: dismissAllPending threw`, { error: String(e) });
@@ -3747,6 +3749,10 @@ export class ClaudeCodeAgent extends BaseAgent {
     // a fresh continuation claim at the next done.
     const terminalBackgroundTaskIds = new Set<string>();
     const ignoredLateTerminalTaskEvents = new WeakSet<AgentEvent>();
+    // “立即发送”只中断前台。被它脱离出来的 wake 任务继续跑、继续更新卡片，
+    // 但不再拥有自动开启顶层 continuation 的权利。
+    const preemptedWakeTaskIds = new Set<string>();
+    let suppressPreemptedWakeContinuation = false;
 
     type ContinuationTaskState = 'running' | 'completed' | 'failed' | 'stopped';
     type ContinuationClaim = {
@@ -4045,8 +4051,30 @@ export class ClaudeCodeAgent extends BaseAgent {
         return null;
       } else if (status === 'completed' || status === 'failed' || status === 'stopped') {
         const prev = runningBackgroundTasks.get(taskId);
+        const wasPreemptedWakeTask = preemptedWakeTaskIds.delete(taskId);
         runningBackgroundTasks.delete(taskId);
         terminalBackgroundTaskIds.add(taskId);
+        if (wasPreemptedWakeTask && status !== 'stopped' && !turnInFlight) {
+          suppressPreemptedWakeContinuation = true;
+          log.info('interrupting background-task wake after foreground preempt', {
+            taskId,
+            status,
+          });
+          void q.interrupt().then(
+            () => {
+              if (!suppressPreemptedWakeContinuation || turnInFlight) return;
+              suppressPreemptedWakeContinuation = false;
+              emitTurnBoundary('preempted_background_wake_interrupted');
+            },
+            (error) => {
+              suppressPreemptedWakeContinuation = false;
+              log.warn('failed to interrupt background-task wake after foreground preempt', {
+                taskId,
+                error: String(error),
+              });
+            },
+          );
+        }
         const claim = activeContinuationClaim();
         if (
           (claim?.state === 'awaiting' || claim?.state === 'active') &&
@@ -4546,6 +4574,8 @@ export class ClaudeCodeAgent extends BaseAgent {
       hostAutoCompactInFlight = false;
       runningBackgroundTasks.clear();
       terminalBackgroundTaskIds.clear();
+      preemptedWakeTaskIds.clear();
+      suppressPreemptedWakeContinuation = false;
       void (async () => {
         try {
           for await (const rawMsg of currentQ) {
@@ -4668,6 +4698,22 @@ export class ClaudeCodeAgent extends BaseAgent {
             )?.parent_tool_use_id;
             const isTopLevelProviderActivity =
               typeof rawParentToolUseId !== 'string' || rawParentToolUseId.length === 0;
+            if (
+              suppressPreemptedWakeContinuation &&
+              !turnInFlight &&
+              isTopLevelProviderActivity &&
+              (rawType === 'assistant' || rawType === 'stream_event' || rawType === 'result')
+            ) {
+              if (rawType === 'result') {
+                suppressPreemptedWakeContinuation = false;
+                emitTurnBoundary('preempted_background_wake_suppressed');
+              }
+              log.debug('suppressing automatic continuation from preempted background task', {
+                rawType,
+                sdkSessionId,
+              });
+              continue;
+            }
             if (
               !turnInFlight &&
               !turnState.interruptRequested &&
@@ -5919,6 +5965,45 @@ export class ClaudeCodeAgent extends BaseAgent {
         armUpstreamResponseIdle();
       },
 
+      async preempt(preemptOpts) {
+        if (canceledBridgeQueries.has(q)) {
+          throw new Error('Claude query is no longer active');
+        }
+        const awaitingContinuation = activeContinuationClaim();
+        if (!turnInFlight && awaitingContinuation?.state !== 'awaiting') {
+          throw new Error('No active Claude turn to preempt');
+        }
+        const generation = turnState.generation;
+        for (const [taskId, info] of runningBackgroundTasks) {
+          if (info.wake) preemptedWakeTaskIds.add(taskId);
+        }
+        turnState.interruptRequested = true;
+        turnState.interruptGeneration = generation;
+        dismissAllPending('foreground_preempted', 'deny');
+
+        // An awaiting provider continuation keeps Session busy even though the
+        // foreground turn has already ended. Release only that product-turn
+        // claim; the task ledger remains live so cards and explicit task stop
+        // continue to work. Unlike user Stop, this path must not stopTask or
+        // retire the Query because both would kill the background work.
+        const cancelledContinuation = cancelActiveContinuation('foreground_preempted');
+        if (cancelledContinuation) {
+          emitTurnBoundary('turn_continuation_preempted', undefined, true);
+        }
+
+        try {
+          await waitForGracefulStopStep(
+            Promise.resolve().then(() => q.interrupt()),
+            preemptOpts?.signal,
+          );
+          if (turnState.generation !== generation) return;
+          if (!turnInFlight) turnState.interruptRequested = false;
+        } catch (error) {
+          if (turnState.generation === generation) turnState.interruptRequested = false;
+          throw error;
+        }
+      },
+
       async requestGracefulStop(stopOpts) {
         if (canceledBridgeQueries.has(q)) {
           throw new Error('Claude query is no longer active');
@@ -6692,6 +6777,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         // 新 send、rewind 与 closeIfIdle 插入该窗口。
         return (
           turnInFlight ||
+          suppressPreemptedWakeContinuation ||
           activeContinuationClaim()?.state === 'awaiting' ||
           pendingContinuationTerminalBoundaries > 0
         );

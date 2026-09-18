@@ -12442,6 +12442,50 @@ export class CodexAgent extends BaseAgent {
         setAutoReviewIntent(message.content);
       },
 
+      async preempt(preemptOpts) {
+        const retryState = overloadRetry;
+        if (
+          retryState &&
+          overloadRetryPending(retryState) &&
+          settleStoppedOverloadRetry(
+            retryState,
+            'foreground preempt while an automatic retry was pending',
+          )
+        ) {
+          return;
+        }
+        if (closed || !currentTurnId) throw new Error('No active Codex turn to preempt');
+        if (skipIfStaleHost('turn/interrupt')) throw new Error('Codex host is stale');
+        const turnId = currentTurnId;
+        turnInterruptOrigins.set(turnId, { source: 'user-stop' });
+        dismissAllPending('turn_interrupted', 'deny');
+        dismissPendingUserInputForTurn(turnId, 'turn_interrupted');
+        resetUpstreamIdleForTurnEnd();
+        const request = host.request(Method.TurnInterrupt, { threadId, turnId });
+        await new Promise<void>((resolve, reject) => {
+          const onAbort = () => {
+            cleanup();
+            reject(new Error('Codex foreground preempt confirmation timed out'));
+          };
+          const cleanup = () => preemptOpts?.signal?.removeEventListener('abort', onAbort);
+          if (preemptOpts?.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          preemptOpts?.signal?.addEventListener('abort', onAbort, { once: true });
+          request.then(
+            () => {
+              cleanup();
+              resolve();
+            },
+            (error) => {
+              cleanup();
+              reject(error instanceof Error ? error : new Error(String(error)));
+            },
+          );
+        });
+      },
+
       async requestGracefulStop(stopOpts) {
         const retryState = overloadRetry;
         if (

@@ -278,9 +278,11 @@ function createHarness(opts?: {
   const supersedeRetriedUserTurn = vi.fn<
     NonNullable<AgentInputCoordinatorDeps['supersedeRetriedUserTurn']>
   >(async () => []);
+  const preemptSession = vi.fn(async () => {});
   const coordinator = new AgentInputCoordinator({
     sendToAgent,
     steerToAgent,
+    preemptSession,
     abortSession,
     onUiRetry,
     onAutomaticEnqueue,
@@ -339,6 +341,7 @@ function createHarness(opts?: {
     coordinator,
     sendToAgent,
     steerToAgent,
+    preemptSession,
     abortSession,
     getSdkSessionId,
     reconcileTurnIdle,
@@ -5178,9 +5181,9 @@ describe('AgentInputCoordinator steer transaction', () => {
     expect(h.coordinator.getQueueInspection(sid)).toEqual([]);
   });
 
-  it('injects a Claude steer into the running turn without aborting it', async () => {
-    const h = createHarness(); // 默认 agentKind='claude-code'
-    const sid = 'claude-steer-same-turn';
+  it('promotes a queued user message and preempts only the foreground turn', async () => {
+    const h = createHarness();
+    const sid = 'claude-send-now-preempt';
     const first = makeItem('q-1', 'first');
     const second = makeItem('q-2', 'second');
 
@@ -5192,32 +5195,39 @@ describe('AgentInputCoordinator steer transaction', () => {
     const ok = await h.coordinator.steer(sid, second, {
       removeFromQueue: true,
       touchUserSend: true,
+      preempt: true,
     });
     await flush();
 
-    // 同轮注入(2026-07-12 统一):Claude 与 Codex 走同一条 steerToAgent 路径,
-    // 不 abort 当前 turn;消息注入 in-flight turn 并按 delivery='steer' 落库。
     expect(ok).toBe(true);
+    expect(h.steerToAgent).not.toHaveBeenCalled();
     expect(h.abortSession).not.toHaveBeenCalled();
+    expect(h.preemptSession).toHaveBeenCalledOnce();
+    expect(latestProjection(h.projections).pendingQueue.map((item) => item.clientId)).toEqual([
+      'q-2',
+    ]);
+    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
+    expect(mocks.createMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.touchUserSendInDb).toHaveBeenCalledWith(sid, undefined);
+  });
+
+  it('keeps control-plane steer as same-turn injection', async () => {
+    const h = createHarness();
+    const sid = 'control-steer-same-turn';
+    h.setRunning(true);
+
+    await expect(
+      h.coordinator.steer(sid, makeItem('q-control', 'urgent'), {
+        fallbackToTurn: false,
+      }),
+    ).resolves.toBe(true);
+
+    expect(h.preemptSession).not.toHaveBeenCalled();
     expect(h.steerToAgent).toHaveBeenCalledWith(
       sid,
-      { type: 'user', content: 'second' },
+      { type: 'user', content: 'urgent' },
       expect.objectContaining({ messageUuid: expect.any(String) }),
     );
-    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
-    expect(latestProjection(h.projections).pendingQueue).toHaveLength(0);
-    expect(latestProjection(h.projections).steeringQueueClientIds).toEqual([]);
-    expect(mocks.createMessage).toHaveBeenNthCalledWith(
-      2,
-      sid,
-      expect.objectContaining({
-        clientId: second.clientId,
-        content: 'second',
-        agentMeta: expect.objectContaining({ delivery: 'steer' }),
-      }),
-      expect.objectContaining({ shouldBroadcast: expect.any(Function) }),
-    );
-    expect(mocks.touchUserSendInDb).toHaveBeenCalledWith(sid, undefined);
   });
 
   it('pauses the queue when the steer ack times out instead of auto-redispatching (outcome uncertain)', async () => {
