@@ -12,7 +12,7 @@ import path from 'node:path';
 import { isModelDisabled, isProviderDisabled } from '@cindy/model-providers';
 
 import { effectiveXdGatewayBaseUrl } from '../model-access/effectiveEndpoint.js';
-import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
+import { getAwbModelIdsSnapshot, getAwbModelContextWindow } from '../awb/modelCatalogSnapshot.js';
 import { bareModelId } from '../awb/reconcileSessionModel.js';
 import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
 import { desktopMakerLogger } from './logger-adapter.js';
@@ -224,6 +224,9 @@ export function buildDesktopClaudeRuntimeConfig(endpointFn: () => string): Agent
   // 同步热路径,只用同步源(active catalog + override store)。
   config.subagentModelForRoute = (providerId, credentialMode, awbBacked) =>
     resolveSubagentModelForRoute(providerId, credentialMode, awbBacked);
+  // AWB / ssh:// 会话的 SDK 白名单改按 Server 目录给(理由见
+  // resolveAwbAvailableSdkModels)。本机会话不接这个钩子,行为逐字不变。
+  config.serverAvailableSdkModels = (agent) => resolveAwbAvailableSdkModels(agent);
   return config;
 }
 
@@ -299,6 +302,34 @@ function resolveAwbSubagentModelOverride(saved: string): string | undefined {
     catalogSize: catalogIds.length,
   });
   return undefined;
+}
+
+/**
+ * AWB / ssh:// 会话的 SDK 白名单 —— 按 **Server 目录**给的 wire 串,不是本机目录。
+ *
+ * 为什么不复用本机那份:两边 id 形状不同(本机 `chatgpt/gpt-5.6-sol[1m]`,Server 裸
+ * `gpt-5.6-sol`),而 CLI 拿 flag settings 的 `availableModels` 当组织白名单去校验子代理
+ * 派发的模型。发本机那份等于宣称一批网关供不出来的模型(订阅侧 opus、各家前缀模型)可用
+ * —— 内置 Explore 子代理按「档位」挑模型时正好会挑中 opus,撞网关 503。
+ *
+ * 窗口走 `getAwbModelContextWindow`(Server 权威),≥1M 加 `[1m]` 后缀,与节点侧
+ * `awb-model-window.ts` 对会话模型的口径一致 —— 白名单里的串必须与实际发送的串逐字相同,
+ * 差一个后缀就会被判成「不在名单里」。
+ *
+ * 目录未知 / 为空返回 null(调用方退回本机目录),与 ADR-0015「目录未知不做判断」同边界。
+ */
+function resolveAwbAvailableSdkModels(
+  agent: 'claude-code' | 'codex' = 'claude-code',
+): readonly string[] | null {
+  const catalogIds = getAwbModelIdsSnapshot(agent);
+  if (!catalogIds || catalogIds.length === 0) return null;
+  const out: string[] = [];
+  for (const id of catalogIds) {
+    const bare = bareModelId(id);
+    const window = getAwbModelContextWindow(agent, id);
+    out.push(window !== null && window >= 1_000_000 ? `${bare}[1m]` : bare);
+  }
+  return out;
 }
 
 /**

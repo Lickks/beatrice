@@ -165,6 +165,8 @@ describe('runtime-configs · AWB 子代理模型覆写按 Server 目录判定', 
     savedClaudeCode: string | null;
     /** null = 还没读到过 Server 目录(未知)。 */
     awbCatalogIds?: string[] | null;
+    /** Server 下发的 id → 上下文窗口;缺省 = 不知道窗口(按裸 id 处理)。 */
+    awbContextWindows?: Record<string, number>;
   }): void {
     vi.resetModules();
     vi.doMock('../memory-settings-store.js', () => ({
@@ -184,7 +186,11 @@ describe('runtime-configs · AWB 子代理模型覆写按 Server 目录判定', 
       }),
     }));
     vi.doMock('../../awb/modelCatalogSnapshot.js', () => ({
-      getAwbModelIdsSnapshot: () => input.awbCatalogIds ?? null,
+      getAwbModelIdsSnapshot: (_agent?: string) => input.awbCatalogIds ?? null,
+      // 窗口表与 id 表同源(同一份 model_list 载荷)。未给窗口时返回 null =
+      // 「不知道」,调用方按裸 id 处理 —— 与生产读侧同语义。
+      getAwbModelContextWindow: (_agent: string, modelId: string) =>
+        input.awbContextWindows?.[modelId] ?? null,
     }));
     // 本机目录保持空:旧实现正是从这里拿不到任何「谁提供了这个模型」而放行。
     vi.doMock('../active-catalog.js', () => ({
@@ -273,5 +279,99 @@ describe('runtime-configs · AWB 子代理模型覆写按 Server 目录判定', 
     expect(route(null, 'oauth-bearer', false)).toBe('my-hand-typed-model');
     // awbBacked 缺席(旧 host / CLI)保持旧行为。
     expect(route('xd', 'gateway-key')).toBe('my-hand-typed-model');
+  });
+});
+
+/**
+ * AWB / ssh:// 会话的 SDK 白名单(`availableModels`)必须按 **Server 目录**给。
+ *
+ * 回归背景:CLI 把 flag settings 的 availableModels 当组织白名单,子代理派发时按它校验
+ * 模型可用性。旧实现只给本机目录,而两边 id 形状不同(本机 `chatgpt/gpt-5.6-sol[1m]`
+ * vs Server 裸 `gpt-5.6-sol`)—— 内置 Explore 子代理按档位挑模型时选中订阅侧 opus,
+ * 网关没有那个通道,每次派发都撞 503「No available channel」。
+ */
+describe('runtime-configs · AWB SDK 白名单按 Server 目录给', () => {
+  function mockRuntimeConfigDeps(input: {
+    awbCatalogIds?: string[] | null;
+    awbContextWindows?: Record<string, number>;
+  }): void {
+    vi.resetModules();
+    vi.doMock('../memory-settings-store.js', () => ({
+      readMemorySettings: () => memorySettings,
+    }));
+    vi.doMock('../subagent-model-settings-store.js', () => ({
+      readSubagentModelSettings: () => ({
+        claudeCode: null,
+        claudeCodeProviderId: null,
+        codex: null,
+        codexProviderId: null,
+        codexEffort: null,
+        codexSubagentsEnabled: true,
+        codexUseCindySubagentPolicy: true,
+        codexMaxConcurrentSubagents: null,
+        codexAllowNestedSubagents: false,
+      }),
+    }));
+    vi.doMock('../../awb/modelCatalogSnapshot.js', () => ({
+      getAwbModelIdsSnapshot: (_agent?: string) => input.awbCatalogIds ?? null,
+      getAwbModelContextWindow: (_agent: string, modelId: string) =>
+        input.awbContextWindows?.[modelId] ?? null,
+    }));
+    vi.doMock('../active-catalog.js', () => ({ getActiveCatalog: () => ({ providers: [] }) }));
+    vi.doMock('../model-disable-store.js', () => ({ readModelDisableOverrides: () => ({}) }));
+  }
+
+  async function loadAllowlist() {
+    const { buildDesktopClaudeRuntimeConfig } = await import('../runtime-configs.js');
+    const fn = buildDesktopClaudeRuntimeConfig(() => 'http://127.0.0.1:1234')
+      .serverAvailableSdkModels;
+    if (!fn) throw new Error('serverAvailableSdkModels missing');
+    return fn;
+  }
+
+  it('按 Server 目录给裸 id,≥1M 的加 [1m] 后缀', async () => {
+    mockRuntimeConfigDeps({
+      awbCatalogIds: ['deepseek-v4.1-flash', 'gpt-5.6-sol', 'small-model'],
+      awbContextWindows: {
+        'deepseek-v4.1-flash': 1_000_000,
+        'gpt-5.6-sol': 1_050_000,
+        'small-model': 200_000,
+      },
+    });
+    const fn = await loadAllowlist();
+
+    expect(fn('claude-code')).toEqual([
+      'deepseek-v4.1-flash[1m]',
+      'gpt-5.6-sol[1m]',
+      'small-model',
+    ]);
+  });
+
+  it('窗口未知时按裸 id 给,不猜窗口', async () => {
+    mockRuntimeConfigDeps({ awbCatalogIds: ['mystery-model'] });
+    const fn = await loadAllowlist();
+
+    expect(fn('claude-code')).toEqual(['mystery-model']);
+  });
+
+  it('目录未知 / 为空 → null,调用方退回本机目录', async () => {
+    mockRuntimeConfigDeps({ awbCatalogIds: null });
+    expect((await loadAllowlist())('claude-code')).toBeNull();
+
+    mockRuntimeConfigDeps({ awbCatalogIds: [] });
+    expect((await loadAllowlist())('claude-code')).toBeNull();
+  });
+
+  it('不带 provider 前缀 —— 白名单里的串必须与实际发送的串逐字相同', async () => {
+    // 本机目录那份是 `chatgpt/gpt-5.6-sol[1m]`;Server 供的模型没有前缀。
+    // 带前缀的串发给网关必然 404,所以这里钉住「不加前缀」。
+    mockRuntimeConfigDeps({
+      awbCatalogIds: ['gpt-5.6-sol'],
+      awbContextWindows: { 'gpt-5.6-sol': 1_000_000 },
+    });
+    const fn = await loadAllowlist();
+
+    expect(fn('claude-code')).toEqual(['gpt-5.6-sol[1m]']);
+    expect(fn('claude-code')?.[0]).not.toContain('chatgpt/');
   });
 });

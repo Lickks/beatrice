@@ -99,6 +99,21 @@ export interface AgentRuntimeConfig {
   ) => string | undefined;
 
   /**
+   * Server 托管会话(awbBacked)的 SDK 白名单模型 —— 按 **Server 目录**给的 wire 串。
+   *
+   * 背景:Claude Code 把 flag settings 的 `availableModels` 当组织白名单,子代理派发时
+   * 按它校验「这个模型能不能发」。AWB / ssh:// 会话的模型可用性由 Server 目录决定,而
+   * host 注入的 capabilities 是本机供应商目录 —— 两边 id 形状都不一样(本机是
+   * `chatgpt/gpt-5.6-sol[1m]`,Server 是裸 `gpt-5.6-sol`)。把本机那份当白名单发给 Server
+   * 上的 CLI,等于告诉它一批网关根本供不出来的模型(订阅侧 opus / 各家前缀模型)可用,
+   * 子代理选中就撞 503「No available channel」。
+   *
+   * 返回 null = 还不知道 Server 目录(冷启动 / 拉取失败)→ 调用方退回本机目录,
+   * 与「目录未知不做判断」的既有安全边界一致。
+   */
+  serverAvailableSdkModels?: (agent: 'claude-code' | 'codex') => readonly string[] | null;
+
+  /**
    * Claude Code 自动上下文压缩阈值百分比。
    *
    * - undefined: host 不接管自动压缩 (保持 agent 默认行为)

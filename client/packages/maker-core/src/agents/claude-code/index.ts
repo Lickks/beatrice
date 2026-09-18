@@ -2165,12 +2165,29 @@ export class ClaudeCodeAgent extends BaseAgent {
     // Claude Code 把 availableModels 当成组织白名单。目录 + 当前/目标模型都走同一
     // 个 catalog-id → wire-string 映射,启动与热切共用,后加载的网关模型(如
     // x-ai/grok-4.6)也能进名单。
-    const currentAvailableSdkModels = (selectedModel: string): string[] => [
-      ...new Set([
-        ...this.capabilities.availableModels.map(({ id }) => sdkModelFor(id)),
-        sdkModelFor(selectedModel),
-      ]),
-    ];
+    //
+    // AWB / ssh:// 会话**不**用本机目录:那些会话的模型可用性由 Server 目录决定,
+    // 而本机目录的 id 形状与 Server 完全不同(本机 `chatgpt/gpt-5.6-sol[1m]` vs
+    // Server 裸 `gpt-5.6-sol`)。把本机那份当白名单发给 Server 上的 CLI,等于宣称一批
+    // 网关供不出来的模型(订阅侧 opus 等)可用 —— 内置 Explore 子代理正好会挑中它们,
+    // 撞网关 503「No available channel」。Server 目录未就绪时退回本机目录(见
+    // serverAvailableSdkModels 的 null 语义)。
+    // Server 目录在会话启动后才到货是常态(冷启动先起会话、目录随后拉回),所以每次
+    // 取白名单都现读一次快照,而不是启动时快照一次 —— 否则热切模型仍用着启动那一刻的
+    // 旧名单。
+    const serverSdkModels = (): readonly string[] | null =>
+      awbBacked ? this.deps.runtimeConfig.serverAvailableSdkModels?.('claude-code') ?? null : null;
+    const currentAvailableSdkModels = (selectedModel: string): string[] => {
+      const fromServer = serverSdkModels();
+      return [
+        ...new Set([
+          ...(fromServer && fromServer.length > 0
+            ? [...fromServer]
+            : this.capabilities.availableModels.map(({ id }) => sdkModelFor(id))),
+          sdkModelFor(selectedModel),
+        ]),
+      ];
+    };
 
     // SDK settings 对象 (优先级最高, 覆盖 user/project/local 文件层) — 本地分支
     // 和远端分支必须**保持一致** , 否则同 session setting 跨本地 / 远端表现不同
