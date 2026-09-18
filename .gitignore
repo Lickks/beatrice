@@ -15,8 +15,6 @@ assets/brand/**/*-cut-u2net*
 assets/brand/login-ocr-*
 assets/brand/login-up-*
 assets/brand/**/*-preview*.png
-# built admin SPA (rebuild with: cd server/control-plane/frontend && bun run build)
-server/control-plane/awb_cp/static/admin/assets/
 data/
 # 内网离线迁移导出包（大体积，勿提交）
 migration-export/
