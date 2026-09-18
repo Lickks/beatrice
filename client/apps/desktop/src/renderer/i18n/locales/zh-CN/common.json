@@ -3350,7 +3350,7 @@
         },
         "open-terminal": {
           "label": "打开命令行",
-          "description": "在右侧栏打开终端（已打开则聚焦）"
+          "description": "打开终端面板（已打开则聚焦）"
         },
         "switch-session-1": {
           "label": "切换到第 1 个任务",

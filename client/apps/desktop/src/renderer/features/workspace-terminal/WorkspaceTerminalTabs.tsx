@@ -21,15 +21,28 @@
  * 外面套一个 `overflow-x-auto`。缩窄那条路试过：压到 100px 时标题只剩 27px，
  * 「终端 8」放不下、被截成认不出的碎片；「横着滚一下」比「一排看不出是哪一条的
  * 色块」好得多。
+ *
+ * **换停靠位置在页签右键菜单里**（对齐 VS Code：它的 `MenuId.TerminalTabContext`
+ * 就挂着 `MoveToEditor`「Move Terminal into Editor Area」，反方向在编辑器页签那侧
+ * 挂 `MoveToTerminalPanel`）。以前是页签行右端并排两个小按钮，用户看不懂那两个
+ * 图标是干什么的、还白占一行宽度；右键只列**能去的那一侧**，不做「两个都列、一个
+ * 灰掉」。宿主没有第二个可挂的面时（独立子窗口没有底部横条）不传 `onDockChange`，
+ * 这一项就不出现。
  */
 
+import { useState } from 'react';
 import { Plus, Terminal as TerminalIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import type { TerminalDock } from '../../../shared/terminal-bridge';
 import { TabPillShell } from '../right-sidebar/TabBar';
-import { TerminalDockToggle } from './TerminalDockToggle';
 import type { WorkspaceTerminalBucket } from './store';
 
 interface Props {
@@ -60,10 +73,15 @@ interface Props {
    * 就没地方新建终端了。
    */
   onAdd?: () => void;
-  /** 当前停靠位置（切换按钮的高亮态）。 */
+  /** 当前停靠位置 —— 决定右键菜单里出现的是「移到另一侧」的哪一条。 */
   dock: TerminalDock;
-  /** 换停靠位置：右栏 ↔ 底部。 */
-  onDockChange: (next: TerminalDock) => void;
+  /**
+   * 换停靠位置：右栏 ↔ 底部。
+   *
+   * **不传就不出这一项** —— 独立子窗口没有底部横条可挂，给了它点完位置也不变，
+   * 菜单里留一条点了没反应的项比没有更糟。
+   */
+  onDockChange?: (next: TerminalDock) => void;
   className?: string;
 }
 
@@ -80,10 +98,23 @@ export function WorkspaceTerminalTabs({
 }: Props) {
   const { t } = useTranslation();
   const activeTabId = bucket.activeTabId ?? bucket.tabs[0]?.id ?? null;
+  // 右键菜单：虚拟 trigger 在光标位置弹 DropdownMenu（与 RSB 页签同一套做法）。
+  // 同时间只可能开一个，所以在组这一层管一份状态，不给每个 pill 各配一个实例。
+  const [contextMenu, setContextMenu] = useState<{
+    pos: { x: number; y: number };
+    tabId: string;
+  } | null>(null);
+  const closeContextMenu = () => setContextMenu(null);
 
   // 还没 hydrate 完 / 这个工作区没有终端：什么都不画。空的一组不该在别人的页签
   // 行里占出一段空白（没有终端的会话，顶条应与改造前完全一样）。
   if (!bucket.hydrated || bucket.tabs.length === 0) return null;
+
+  const otherDock: TerminalDock = dock === 'bottom' ? 'sidebar' : 'bottom';
+  const otherDockLabel =
+    otherDock === 'bottom'
+      ? t('rightSidebar.terminal.moveToBottom')
+      : t('rightSidebar.terminal.moveToSidebar');
 
   return (
     <div
@@ -104,8 +135,15 @@ export function WorkspaceTerminalTabs({
             titleText={label}
             fadeTitle
             titleClassName="min-w-0"
-            // 终端页签不参与 RSB 的右键菜单（那套作用于 RSB tab id），中键关闭也
-            // 不支持 —— 一处只有关闭按钮能真的释放 PTY，避免误触杀掉正在跑的任务。
+            // 右键弹的是终端自己的菜单（换停靠位置 / 关闭此终端），不是 RSB 那套
+            // 「关闭其他 / 关闭所有」—— 后者作用于 RSB tab id，对终端没有意义。
+            // 中键关闭仍不支持：这条菜单是常驻的关闭入口，× 划过才显形，误触风险
+            // 靠"必须显式点一项"来挡。
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu({ pos: { x: e.clientX, y: e.clientY }, tabId: tab.id });
+            }}
             onActivate={() => onActivate(tab.id)}
             onClose={() => onClose(tab.id)}
             closeAriaLabel={t('rightSidebar.terminal.closeTab')}
@@ -128,11 +166,66 @@ export function WorkspaceTerminalTabs({
           <Plus size={13} />
         </button>
       )}
-      {/* 停靠切换 —— 放在页签行**右端**（ZCode 的页签行也是「入口在左、控件在右」）。
-          它管的是「面板放哪」，与顶栏那个显隐开关是两件事。 */}
-      <span className="ml-1 flex items-center">
-        <TerminalDockToggle dock={dock} onChange={onDockChange} />
-      </span>
+      <DropdownMenu
+        open={contextMenu !== null}
+        onOpenChange={(open) => {
+          if (!open) closeContextMenu();
+        }}
+      >
+        <DropdownMenuTrigger asChild>
+          <span
+            aria-hidden
+            style={{
+              position: 'fixed',
+              left: contextMenu?.pos.x ?? 0,
+              top: contextMenu?.pos.y ?? 0,
+              width: 0,
+              height: 0,
+              pointerEvents: 'none',
+            }}
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          sideOffset={2}
+          className={cn(
+            'rounded-xl p-0.5 overflow-hidden',
+            'bg-[var(--cmd-palette-bg)]',
+            'border border-[var(--cmd-palette-border)]',
+            'shadow-[var(--shadow-menu)]',
+          )}
+        >
+          {contextMenu && (
+            <>
+              {/* 只列能去的那一侧，不做「两个都列、一个灰掉」—— 当前位置不用在
+                  菜单里再告诉用户一次。 */}
+              {onDockChange && (
+                <DropdownMenuItem
+                  data-testid="terminal-context-move"
+                  onClick={() => {
+                    closeContextMenu();
+                    onDockChange(otherDock);
+                  }}
+                  className="h-7 px-2.5 rounded-md text-13 leading-none text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
+                >
+                  {otherDockLabel}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                data-testid="terminal-context-close"
+                onClick={() => {
+                  const id = contextMenu.tabId;
+                  closeContextMenu();
+                  onClose(id);
+                }}
+                className="h-7 px-2.5 rounded-md text-13 leading-none text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
+              >
+                {t('rightSidebar.terminal.closeTab')}
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

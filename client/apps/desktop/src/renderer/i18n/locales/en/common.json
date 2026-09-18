@@ -3351,7 +3351,7 @@
         },
         "open-terminal": {
           "label": "Open terminal",
-          "description": "Open a terminal in the right sidebar (focuses the existing one)"
+          "description": "Open the terminal panel (focuses the existing one)"
         },
         "switch-session-1": {
           "label": "Go to session 1",

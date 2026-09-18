@@ -16,6 +16,10 @@ import type { ShellId } from './shellResolver.js';
  * 终端面板停靠在哪。终端属于工作区、可以在两种宿主里显示同一组终端，用户按手头
  * 的事切换：读代码时贴右栏、跑长命令时拉到底部横条。偏好是全局的（不是每工作区
  * 各记一份）——「我习惯把终端放哪」不随项目变。
+ *
+ * 缺省是底部：终端输出是横着读的，底部横条能给到全宽。VS Code
+ * （`terminal.integrated.defaultLocation`）与 Codex（`defaultTerminalLocation`）
+ * 的缺省同样是底部。切换入口在终端页签的右键菜单里，不占页签行宽度。
  */
 export type TerminalDock = 'sidebar' | 'bottom';
 
@@ -46,7 +50,7 @@ function getStore(): Store<TerminalPrefsShape> {
   if (!storeInstance) {
     storeInstance = new Store<TerminalPrefsShape>({
       name: 'terminal-prefs',
-      defaults: { defaultShellPref: 'auto', dock: 'sidebar' },
+      defaults: { defaultShellPref: 'auto', dock: 'bottom' },
       schema: {
         defaultShellPref: { type: 'string' },
         dock: { type: 'string' },
@@ -70,8 +74,8 @@ export function setDefaultShellPref(value: ShellId): void {
 }
 
 export function getTerminalDock(): TerminalDock {
-  const raw = getStore().get('dock', 'sidebar');
-  return VALID_DOCKS.has(raw as TerminalDock) ? (raw as TerminalDock) : 'sidebar';
+  const raw = getStore().get('dock', 'bottom');
+  return VALID_DOCKS.has(raw as TerminalDock) ? (raw as TerminalDock) : 'bottom';
 }
 
 export function setTerminalDock(value: TerminalDock): void {

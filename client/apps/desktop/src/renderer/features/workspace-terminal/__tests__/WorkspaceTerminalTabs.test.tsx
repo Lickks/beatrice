@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkspaceTerminalTabs } from '../WorkspaceTerminalTabs';
@@ -10,6 +11,29 @@ vi.mock('react-i18next', () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts ? `${key}:${JSON.stringify(opts)}` : key,
   }),
+}));
+
+// 右键菜单用 Radix，jsdom 里没有真实指针/焦点环境跑不动它的开合。按仓库既有做法
+// （见 UserMessageUrlLink.test）替换成「open 才渲染、item 就是普通 button」，
+// 这样测的是**我们自己**的接线：右键哪条页签 → 菜单项点下去回调带哪个 id。
+vi.mock('@/components/ui/dropdown-menu', () => ({
+  DropdownMenu: ({ open, children }: { open: boolean; children: ReactNode }) =>
+    open ? <>{children}</> : null,
+  DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DropdownMenuContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DropdownMenuItem: ({
+    children,
+    onClick,
+    ...rest
+  }: {
+    children: ReactNode;
+    onClick?: () => void;
+    'data-testid'?: string;
+  }) => (
+    <button type="button" onClick={onClick} {...rest}>
+      {children}
+    </button>
+  ),
 }));
 
 function bucket(tabs: Array<{ id: string; exited?: unknown }>, activeTabId: string | null) {
@@ -31,6 +55,7 @@ function renderTabs(
   const onActivate = vi.fn();
   const onClose = vi.fn();
   const onAdd = vi.fn();
+  const onDockChange = vi.fn();
   render(
     <WorkspaceTerminalTabs
       bucket={b}
@@ -39,11 +64,29 @@ function renderTabs(
       onClose={onClose}
       onAdd={onAdd}
       dock="sidebar"
-      onDockChange={vi.fn()}
+      onDockChange={onDockChange}
       {...overrides}
     />,
   );
-  return { onActivate, onClose, onAdd };
+  return { onActivate, onClose, onAdd, onDockChange };
+}
+
+/** 右键第 n 个页签（pill 本体是带 onContextMenu 的那层 `.group`）。 */
+function rightClickTab(index: number): void {
+  const label = screen.getByTitle(`rightSidebar.terminal.tabOrdinal:{"n":${index + 1}}`);
+  const pill = label.closest('.group');
+  if (!pill) throw new Error(`未找到第 ${index + 1} 个终端页签`);
+  // 右键会 setState 打开菜单，必须包 act —— 否则 React 报"更新未包在 act 里"。
+  act(() => {
+    fireEvent.contextMenu(pill, { clientX: 10, clientY: 20 });
+  });
+}
+
+/** 点菜单项（同样会 setState 关菜单）。 */
+function clickMenuItem(testId: string): void {
+  act(() => {
+    screen.getByTestId(testId).click();
+  });
 }
 
 afterEach(() => {
@@ -81,8 +124,8 @@ describe('WorkspaceTerminalTabs', () => {
     // 空的一组不该在别人的页签行里占出一段空白 —— 没有终端的会话，顶条必须与
     // 改造前完全一样（否则每个对话都会多出一截空位）。
     renderTabs(bucket([], null));
-    expect(screen.queryByTestId('tabs-dropdown')).toBeNull();
-    expect(screen.queryByTestId('dock-toggle')).toBeNull();
+    expect(screen.queryByTestId('workspace-terminal-tabs')).toBeNull();
+    expect(screen.queryByLabelText('rightSidebar.terminal.new')).toBeNull();
   });
 
   it('drops the「+」entirely when the caller has no add action', () => {
@@ -99,7 +142,7 @@ describe('WorkspaceTerminalTabs', () => {
 
   it('renders nothing before the list has loaded', () => {
     renderTabs({ hydrated: false, tabs: [], activeTabId: null });
-    expect(screen.queryByTestId('tabs-dropdown')).toBeNull();
+    expect(screen.queryByTestId('workspace-terminal-tabs')).toBeNull();
   });
 
   it('marks the group inactive while another tab owns the content area', () => {
@@ -166,5 +209,50 @@ describe('WorkspaceTerminalTabs', () => {
       expect(pill.style.width).toBe('');
       expect(pill.className).toContain('shrink-0');
     }
+  });
+
+  it('has no menu until a tab is right-clicked', () => {
+    renderTabs(bucket([{ id: 'a1' }], 'a1'));
+    // 菜单由右键驱动；没右键时不该有菜单项常驻在 DOM 里。
+    expect(screen.queryByTestId('terminal-context-move')).toBeNull();
+    expect(screen.queryByTestId('terminal-context-close')).toBeNull();
+  });
+
+  it('offers the other dock only, depending on where the terminal currently sits', () => {
+    // 只列能去的那一侧：在右栏时给「移到底部」，在底部时给「移到右侧栏」。
+    // 两个都列再灰掉一个，等于在菜单里告诉用户一次他已知的位置。
+    const { onDockChange } = renderTabs(bucket([{ id: 'a1' }], 'a1'), { dock: 'sidebar' });
+    rightClickTab(0);
+    expect(screen.getByTestId('terminal-context-move').textContent).toBe(
+      'rightSidebar.terminal.moveToBottom',
+    );
+    clickMenuItem('terminal-context-move');
+    expect(onDockChange).toHaveBeenCalledWith('bottom');
+
+    cleanup();
+    const bottom = renderTabs(bucket([{ id: 'a1' }], 'a1'), { dock: 'bottom' });
+    rightClickTab(0);
+    expect(screen.getByTestId('terminal-context-move').textContent).toBe(
+      'rightSidebar.terminal.moveToSidebar',
+    );
+    clickMenuItem('terminal-context-move');
+    expect(bottom.onDockChange).toHaveBeenCalledWith('sidebar');
+  });
+
+  it('omits the move item when the host has nowhere else to put the terminal', () => {
+    // 独立子窗口没有底部横条：这一项点了位置也不会变，留着比没有更糟。
+    renderTabs(bucket([{ id: 'a1' }], 'a1'), { onDockChange: undefined });
+    rightClickTab(0);
+    expect(screen.queryByTestId('terminal-context-move')).toBeNull();
+    // 关闭项仍在 —— 菜单不能是一条空菜单。
+    expect(screen.getByTestId('terminal-context-close')).toBeTruthy();
+  });
+
+  it('closes the right-clicked tab from the menu, by id', () => {
+    const { onClose } = renderTabs(bucket([{ id: 'a1' }, { id: 'a2' }], 'a1'));
+    rightClickTab(1);
+    clickMenuItem('terminal-context-close');
+    // 带的是右键那一条的 id —— 右键第二条却关掉第一条是最难发现的错。
+    expect(onClose).toHaveBeenCalledWith('a2');
   });
 });

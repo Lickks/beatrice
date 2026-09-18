@@ -10,7 +10,7 @@
  * 两个视图态都不持久化 —— 重启后收起，需要时按快捷键或点入口展开。合并成一个
  * 模块级 store（而不是各自 useState）是因为读它的组件分散在不同子树：右栏顶条上的
  * 终端页签、底部横条、MainLayout 的快捷键。各自存一份会互相看不到对方刚做的切换
- * （典型现象：在右栏点「移到底部」，底部横条不出现）。
+ * （典型现象：在底部点右键「移到右侧栏」，右栏那边不出现）。
  *
  * 切换只改偏好，**不碰 PTY**：终端归工作区，换宿主只是把它挂到另一棵树，xterm
  * 实例与远端 shell 都活着（见 TerminalDockHost）。同理显隐只控制可见性，收起后
@@ -24,7 +24,8 @@ import type { TerminalDock } from '../../../shared/terminal-bridge';
 
 const log = createLogger('workspaceTerminal.dock');
 
-const DEFAULT_DOCK: TerminalDock = 'sidebar';
+/** 与 main 侧 `terminalPrefsStore` 的缺省一致：底部。 */
+const DEFAULT_DOCK: TerminalDock = 'bottom';
 
 interface DockState {
   dock: TerminalDock;

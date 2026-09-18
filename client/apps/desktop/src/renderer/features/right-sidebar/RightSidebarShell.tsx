@@ -386,6 +386,8 @@ export function RightSidebarShell({
   // 同时画会让用户面对两份同名页签，且分不清点哪个才是"切过去"。
   // 不传 onAdd：本行的「+」是宿主的 AddTabDropdown，菜单里已有「终端」一项，
   // 再并排一个只加终端的「+」就是同一个动作两个入口。
+  // onDockChange 只在有第二个面可挂时传：独立子窗口没有底部横条（见
+  // effectiveTerminalDock），菜单里留一条点完位置不变的项比没有更糟。
   const extraTerminalTabs =
     terminalWorkspaceKey && effectiveTerminalDock === 'sidebar' ? (
       <WorkspaceTerminalTabs
@@ -395,7 +397,7 @@ export function RightSidebarShell({
         onActivate={handleTerminalActivate}
         onClose={(tabId) => void closeTerminalAndDispose(terminalWorkspaceKey, tabId)}
         dock={effectiveTerminalDock}
-        onDockChange={setTerminalDock}
+        onDockChange={hostsBottomDock ? setTerminalDock : undefined}
       />
     ) : null;
 

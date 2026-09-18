@@ -3338,7 +3338,7 @@
         },
         "open-terminal": {
           "label": "터미널 열기",
-          "description": "오른쪽 사이드바에서 터미널을 엽니다(이미 열려 있으면 포커스)"
+          "description": "터미널 패널을 엽니다(이미 열려 있으면 포커스)"
         },
         "switch-session-1": {
           "label": "1번째 세션으로 이동",
