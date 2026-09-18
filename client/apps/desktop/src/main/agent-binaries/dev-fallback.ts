@@ -19,7 +19,7 @@ export interface DevBinaryConfig {
 /**
  * 在两个候选位置依次查找：
  *   1. <appPath>/../../apps/<vendorBinDir>/<platform>/<binary>   (forge dev: appPath = apps/desktop)
- *   2. <cwd>/apps/<vendorBinDir>/<platform>/<binary>             (monorepo 根 pnpm 调起时)
+ *   2. <cwd>/apps/<vendorBinDir>/<platform>/<binary>             (monorepo 根 bun 调起时)
  * 命中后做 chmod 0o755（unix），返回路径；都未命中返回 null。
  */
 export function findDevBinary(config: DevBinaryConfig): string | null {

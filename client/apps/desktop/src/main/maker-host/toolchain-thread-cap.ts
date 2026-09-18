@@ -2,7 +2,7 @@
  * toolchain-thread-cap —— 工具链限核 env 注入(agent 资源占用治理第二层)。
  *
  * 动机: 并发闸门(command-concurrency-gate)只管"几条命令同时跑",管不住单条
- * 重命令自己 fork 满全部核(vitest/jest 默认按核数起 worker,一条 `pnpm test`
+ * 重命令自己 fork 满全部核(vitest/jest 默认按核数起 worker,一条 `bun run test:unit`
  * 就能把 10 核吃满)。对认环境变量的主流工具链,在 agent 进程 env 里注入
  * 上限值,其 spawn 的所有子命令自动继承。
  *

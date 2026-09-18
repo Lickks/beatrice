@@ -30,48 +30,25 @@ Agent-maintained project knowledge layer. Commit-driven, markdown + frontmatter,
 
 ```bash
 # 1. 安装依赖（仓库根）
-pnpm install
+bun run install:deps
 
 # 2. 编译
-pnpm --filter project-context build
+bun run --filter project-context build
 
 # 3. 跑 CLI（仓库根，绝对路径）
 node packages/project-context/dist/cli.js <command>
 ```
 
-### 通过 pnpm exec（任意 workspace 子目录都能跑）
+### 通过 bun run（任意目录都能跑）
 
 ```bash
-pnpm --filter project-context exec project-context <command>
-```
-
-### 通过 npx（包发布或全局装之后）
-
-未来发布到 npm 后：
-
-```bash
-# 全局装
-pnpm install -g project-context
-project-context <command>
-
-# 或者按需 npx
-npx project-context <command>
-```
-
-### 项目内 devDep（推荐生产部署方式）
-
-```bash
-pnpm add -D project-context
-# package.json 里就有 bin shim 了：
-node_modules/.bin/project-context <command>
-# 或 pnpm 脚本里：
-# "scripts": { "kctx": "project-context update" }
+bun run --cwd packages/project-context project-context <command>
 ```
 
 ### 开发模式（不需要每次 build）
 
 ```bash
-pnpm --filter project-context dev   # tsx watch src/cli.ts
+bun run --filter project-context dev   # tsx watch src/cli.ts
 ```
 
 > **依赖项**：Node ≥ 18，且**仓库必须是 git**。MVP 强制要求；非 git 项目报错退出。

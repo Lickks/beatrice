@@ -37,9 +37,9 @@ upstream/
 ## Updating from upstream
 
 ```
-pnpm sync:browser-runtime --ref=<commit-or-branch>
-pnpm --filter @cindy/browser-control-runtime build   # surfaces any shim gaps
-pnpm --filter @cindy/browser-control-runtime test     # contract + SSRF guard
+bun run sync:browser-runtime --ref=<commit-or-branch>
+bun run --filter @cindy/browser-control-runtime build   # surfaces any shim gaps
+bun run --filter @cindy/browser-control-runtime test     # contract + SSRF guard
 ```
 
 `_generated/**` is regenerated wholesale; never hand-edit it. To change behavior,

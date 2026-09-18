@@ -20,11 +20,9 @@
 ## 本地全量跑
 ```bash
 # 桌面端(main + renderer + package via workspace)
-pnpm --filter desktop exec vitest run            # 或仅 device-link 相关:见下
-pnpm --filter @cindy/device-link exec vitest run
-cd apps/server && pnpm test                       # relay 服务端 + 跨层真·端到端 E2E
+bun run --cwd apps/desktop vitest run            # 或仅 device-link 相关:见下
+bun run --cwd packages/device-link vitest run
 ```
-> 跨层 E2E(`deviceLinkClientRelayE2E.test.ts`)在 `apps/server` 下跑——它同时需要真 relay 与真 `@cindy/device-link` 客户端,故把 package 作为 server 的 **test-only devDependency**(`workspace:*`)引入,不构成运行期耦合。
 device-link 子集(快速回归)按文件名前缀:`deviceLink* / remote* / reconcile* / fastModeMirror* / vendorAuthGate* / controllableDevice* / agentCapabilitiesDeviceCache / modelDefinitionsDeviceId / slashCommandsDeviceId / fsBrowse / touchUserSendBroadcast / projectGrouping / sidebar* / newMakerProjectPicker / client / allowlist / topics`。
 
 ## 静态完整性闸门(免人肉逐语言点界面)

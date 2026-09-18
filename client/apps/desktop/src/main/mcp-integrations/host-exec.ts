@@ -55,7 +55,7 @@ interface SpawnPlan {
 }
 
 /**
- * PowerShell 的 `-Command` 默认只回 0/1,原生命令(git / pnpm)的退出码会被吞掉,
+ * PowerShell 的 `-Command` 默认只回 0/1,原生命令(git / bun)的退出码会被吞掉,
  * 而「exitCode 如实返回」是本工具对模型的承诺。先把 LASTEXITCODE 清零(整段只跑
  * cmdlet 时它是 null),末尾显式 exit 出去。cmdlet 抛终止性错误时这行根本不执行,
  * PowerShell 自己退 1,语义仍然对。
@@ -112,7 +112,7 @@ export function planShell(command: string, shell: HostShell): SpawnPlan {
  * 杀掉整棵进程树,而不是只杀外层 shell。
  *
  * 命令都包在 `sh -c` / `cmd /c` 里,直接 SIGTERM 那个 shell 的话,真正在跑的
- * 子进程(`sleep`、`pnpm build`…)会活下来继续占着 stdout 管道,close 事件永远
+ * 子进程(`sleep`、`bun run build`…)会活下来继续占着 stdout 管道,close 事件永远
  * 不来 —— 超时形同虚设。posix 靠 detached 给子进程独立进程组后按负 pid 杀组,
  * Windows 用 taskkill /T。
  */
@@ -562,7 +562,7 @@ const DESCRIPTION =
   '时传 shell:"gitbash"。结果里的 shell 字段是这次实际用的外壳。' +
   `默认超时 ${DEFAULT_TIMEOUT_MS / 1000}s(可调,上限 ${MAX_TIMEOUT_MS / 1000}s);` +
   '超过上限的任务不要靠调大 timeoutMs 硬等,改后台跑:把输出重定向到一个**绝对路径**的' +
-  '日志文件并加 detached:true,例如 `pnpm build > C:\\Temp\\build.log 2>&1`,拿到 {pid} 后' +
+  '日志文件并加 detached:true,例如 `bun run build > C:\\Temp\\build.log 2>&1`,拿到 {pid} 后' +
   '用 host_read 看日志、`Get-Process -Id <pid> -ErrorAction SilentlyContinue` 判是否还在跑、' +
   '`taskkill /PID <pid> /T /F` 停(要连子进程一起杀,所以用 taskkill 而不是 Stop-Process;' +
   '非 Windows 对应 `ps -p` / `kill`)。' +

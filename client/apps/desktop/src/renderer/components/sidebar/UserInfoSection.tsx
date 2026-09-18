@@ -57,7 +57,7 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
   // cn → CN、dev → Dev、**global 不标**——Cindy 默认版本不给自己贴标签自证是全球版,
   // global 构建这一行只剩版本号。展示文案走 i18n(同 login.regionPill.* 的做法),
   // 便于日后改判为「中国大陆版」这类可译文案时不必回改组件;key 写成字面量分支而非
-  // 动态拼接,保证 pnpm check:i18n 的静态提取能看到全部 key。一致性由
+  // 动态拼接,保证 bun run check:i18n 的静态提取能看到全部 key。一致性由
   // __tests__/regionCode.consistency.test.ts 逐区域逐语言断言。
   const appRegionLabel = !shouldLabelRegion(CURRENT_CINDY_REGION)
     ? null

@@ -79,9 +79,9 @@ function ghHeaders() {
 
 function usage() {
   console.log(`Usage:
-  pnpm update:ripgrep
-  pnpm update:ripgrep 15.1.0
-  pnpm update:ripgrep --version=15.1.0 --force
+  bun run update:ripgrep
+  bun run update:ripgrep 15.1.0
+  bun run update:ripgrep --version=15.1.0 --force
 
 Downloads official stable ripgrep binaries from https://github.com/${REPO}/releases
 and verifies every archive with the matching official .sha256 asset.`);

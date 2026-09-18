@@ -33,7 +33,7 @@ python -m pytest tests/test_admin_isolation.py
 ```text
 server/
   control-plane/
-    frontend/           Admin Web（React）；npm run build → awb_cp/static/admin/
+    frontend/           Admin Web（React）；bun run build → awb_cp/static/admin/
     awb_cp/
       app.py            CP 应用：/health /auth /admin /client-updates /internal 代理
       service.py        登录、Control session、节点归属

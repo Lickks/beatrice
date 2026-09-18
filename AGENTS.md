@@ -22,7 +22,7 @@
 |---|---|
 | `client/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork），包名多 `@cindy/*` |
 | `client/apps/desktop/` | 桌面主工程：AWB 接线、产品模式、账号登录 UI |
-| `server/control-plane/` | 控制面：`frontend/` Admin Web（React，`npm run build` 产物写进 `awb_cp/static/admin`）+ `awb_cp/` 后端包（登录、节点归属、控制面库、模型目录、客户端发版） |
+| `server/control-plane/` | 控制面：`frontend/` Admin Web（React，`bun run build` 产物写进 `awb_cp/static/admin`）+ `awb_cp/` 后端包（登录、节点归属、控制面库、模型目录、客户端发版） |
 | `server/execution-node/` | 执行节点：`awb_node/` 后端包（RPC、工作区、会话、git、MCP 工具、节点运维）+ `cli/` awbctl 应急 CLI |
 | `server/shared/awb_common/` | 两个角色都加载：config auth store isolation ownership roles cli node_tokens node_ops，以及 `admin/` `engine/` `quota/` |
 | `server/tests/` | Server 全部 Python 用例，`cd server && python -m pytest` |

@@ -1,7 +1,8 @@
 # 第三方依赖补丁
 
-本目录保存 Cindy 对第三方 npm 依赖的本地补丁。根目录 `package.json` 中的
-`pnpm.patchedDependencies` 会在 `pnpm install` 时让 pnpm 自动把这些改动应用到对应依赖。
+本目录保存 Cindy 对第三方 npm 依赖的本地补丁。根目录 `package.json` 顶层的
+`patchedDependencies` 映射会在 `bun install` 时让 bun 自动把这些改动应用到对应依赖，
+同样的映射也记在 `bun.lock` 里。
 
 这些补丁既可能是尚未进入上游版本的通用问题修复，也可能是 Cindy 所需的行为适配；
 它们不是可以随意删除的临时文件，也不要通过直接编辑 `node_modules` 替代。
@@ -19,10 +20,11 @@
 ## 维护方式
 
 1. 升级被补丁覆盖的依赖时，先确认补丁对应的改动是否已经进入上游。
-2. 若仍需保留，使用 `pnpm patch <依赖名>@<版本>` 创建可编辑副本，完成修改后执行
-   `pnpm patch-commit <编辑目录> --patches-dir dependency-patches` 生成新补丁。
-3. 确认 `package.json` 与 `pnpm-lock.yaml` 都引用本目录中的正确文件，并重新执行
-   `pnpm install` 验证补丁可以干净应用。
-4. 删除补丁前同时移除 `pnpm.patchedDependencies` 中的声明，并验证相关功能不再依赖该改动。
+2. 若仍需保留，用 `bun patch <依赖名>@<版本>` 在 `node_modules/` 下准备一份可编辑副本，
+   改完之后执行 `bun patch --commit node_modules/<依赖名> --patches-dir dependency-patches`
+   生成并落盘新补丁（`--patches-dir` 指定补丁写入本目录）。
+3. 确认根目录 `package.json` 的顶层 `patchedDependencies` 引用的是本目录中的正确文件，
+   并重新执行 `bun install` 验证补丁可以干净应用。
+4. 删除补丁前同时移除顶层 `patchedDependencies` 中的声明，并验证相关功能不再依赖该改动。
 
 提交补丁时，应在代码注释或 PR 描述中记录问题背景、受影响平台，以及对应的上游 issue / PR（如有）。

@@ -120,7 +120,7 @@ export function IssueConfirmCard({ sessionId, pending, onRespond }: IssueConfirm
   // 展示文案仍走 i18n(同 login.regionPill.*,便于日后改判为可译文案),所以这里是
   // 「常量决定标不标 + i18n 提供文案」;两者逐区域逐语言的一致性由
   // __tests__/regionCode.consistency.test.ts 断言。key 写成字面量分支而非
-  // 动态拼接,保证 pnpm check:i18n 的静态提取能看到全部 key。
+  // 动态拼接,保证 bun run check:i18n 的静态提取能看到全部 key。
   const regionCode = !shouldLabelRegion(pending.env.region)
     ? null
     : pending.env.region === 'cn'

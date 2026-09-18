@@ -124,9 +124,9 @@ The IPC channel names registered by `registerIpc()` are stable strings (`feishuB
 ## Testing
 
 ```bash
-pnpm -F @cindy/im run build   # tsc --noEmit
-pnpm -F @cindy/im run lint    # eslint (no-restricted-imports enforces no electron)
-pnpm -F @cindy/im run test    # vitest
+bun run --filter @cindy/im build   # tsc --noEmit
+bun run --filter @cindy/im lint    # eslint (no-restricted-imports enforces no electron)
+bun run --filter @cindy/im test    # vitest
 ```
 
 ## Adding a new channel

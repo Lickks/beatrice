@@ -90,7 +90,7 @@ function bundledRipgrepDir(): string {
   }
 
   throw new Error(
-    `Bundled ripgrep not found for ${key}. Run "pnpm install:ripgrep" before starting desktop dev or packaging.`,
+    `Bundled ripgrep not found for ${key}. Run "bun run install:ripgrep" before starting desktop dev or packaging.`,
   );
 }
 
@@ -109,7 +109,7 @@ export function getRipgrepBinaryPath(): string {
  * 两个启动期调用点承担 —— bootstrap 的 splash check-environment(Phase 2.5,
  * 缺失时 splash 进失败态可重试,与 claude/codex binary 缺失同一体验)和
  * getMaker() 首次构造(防御性断言,与那里的 claude/codex 检查同层)。
- * dev 忘跑 "pnpm install:ripgrep" 会在 splash 即失败;生产打包缺资源同样
+ * dev 忘跑 "bun run install:ripgrep" 会在 splash 即失败;生产打包缺资源同样
  * 在启动期暴露,语义不变。
  */
 export function ensureBundledRipgrepReady(): void {

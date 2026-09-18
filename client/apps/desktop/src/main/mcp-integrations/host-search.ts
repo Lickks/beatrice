@@ -17,7 +17,7 @@
  *   - 内容搜索用 `--json`:路径不再是 `path:line:content` 这种带分隔符的文本,
  *     Windows 盘符里的 `C:` 不会把解析带偏,非 UTF-8 路径也走 bytes 字段。
  *
- * rg 缺失时(开发机忘跑 `pnpm install:ripgrep`)回落到纯 Node 遍历。打包版在
+ * rg 缺失时(开发机忘跑 `bun run install:ripgrep`)回落到纯 Node 遍历。打包版在
  * 启动期就会 fail-fast 检查 rg,所以这条回落实际上只服务 dev / 测试。
  */
 

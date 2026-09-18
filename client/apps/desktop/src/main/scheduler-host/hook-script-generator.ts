@@ -273,7 +273,7 @@ function parseSingleFileHookCommand(command: string): ParsedSingleFileHookComman
 
 /**
  * Make a supported single-file hook command independent from its execution cwd.
- * Arbitrary shell commands (for example `pnpm check`) intentionally stay cwd-relative.
+ * Arbitrary shell commands (for example `bun run check`) intentionally stay cwd-relative.
  */
 export function stabilizeHookCommand(
   command: string,

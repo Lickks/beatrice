@@ -5,10 +5,12 @@
 // they're scp'd to a remote host, not require()'d locally.
 //
 // Hooked at predev / predev:remote / prepackage / prebuild (see package.json).
-// External release pipelines should also invoke this once before
-// `electron-forge make` — `npx electron-forge make` does NOT trigger npm
-// pre hooks, so without an explicit call there release builds
-// would ship without the bundles.
+// External release pipelines should also invoke this once before `bun run build`
+// (the desktop `build` script). Forge is resolved through bun's local-bin
+// resolution, and its lifecycle pre hooks only fire when forge is launched by
+// the package-script runner; invoking the `electron-forge` binary directly
+// skips them, so without an explicit call there release builds would ship
+// without the bundles.
 //
 // mtime check: skips rebuild when bundle is newer than every src file +
 // build.mjs + package.json (the inputs that affect output). Cold clone runs
