@@ -73,7 +73,7 @@ if (stripped.length > 0) {
 installDeviceLinkInvokeCapture();
 
 // dev-only 启动覆写(与 scripts/restart-desktop-remote.mjs 的 --passive/--isolated
-// 同义,人类直跑 pnpm dev:desktop* 时参数经 electron-forge 的 `--` 透传到这里,
+// 同义,人类直跑 bun run dev:desktop* 时参数经 electron-forge 的 `--` 透传到这里,
 // restart 脚本路径经 XDT_ISOLATED=1 环境变量声明隔离意图):
 //   - XDT_USER_DATA_DIR / --isolated:userData 切独立目录 —— 多实例不抢 SQLite 锁
 //     (device-link 联调)、或与正式版彻底分家(--isolated 默认 <userData>-dev2)。

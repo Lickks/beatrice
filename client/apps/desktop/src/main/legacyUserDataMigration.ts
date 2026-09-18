@@ -54,7 +54,7 @@ const CINDY_MEDIA_DIR_NAME = 'cindy-media';
 const DIALOGUES_DIR_NAME = 'dialogues';
 
 /**
- * dialogue 工作目录里的依赖树可由包管理器重建，且 pnpm 会在其中创建大量目录符号链接。
+ * dialogue 工作目录里的依赖树可由包管理器重建，且包管理器会在其中创建大量目录符号链接。
  * 搬迁这些内容既没有必要，也会让 copyFile 在 macOS 上对目录链接报 ENOTSUP。
  */
 const DIALOGUE_SKIP_DIR_NAMES: ReadonlySet<string> = new Set(['node_modules']);
@@ -229,7 +229,7 @@ async function mergeCopyDir(
   for (const entry of await fs.listDirEntries(srcDir)) {
     const src = path.join(srcDir, entry.name);
     const dest = path.join(destDir, entry.name);
-    // 不解引用符号链接/junction:目标可能位于老 userData 之外或形成环；pnpm 的目录链接
+    // 不解引用符号链接/junction:目标可能位于老 userData 之外或形成环；目录链接
     // 也不能交给 copyFile。迁移只搬真实目录与普通文件。
     if (entry.isSymbolicLink) continue;
     if (entry.isDirectory) {

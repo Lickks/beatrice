@@ -106,7 +106,7 @@ export class RendererBootGuard {
       this.opts.logError(
         `renderer still dead after ${this.maxReloads} auto-reload(s) — giving up. ` +
           `Manual fix: quit dev, run "rm -rf apps/desktop/node_modules/.vite" then restart ` +
-          `(pnpm restart:desktop:remote); check this log for renderer-console errors above.`,
+          `(bun run restart:desktop:remote); check this log for renderer-console errors above.`,
       );
     }
   }
