@@ -332,8 +332,9 @@ test("client CI runs every static gate and complete unit shards on Windows behin
 		assert.match(checks, new RegExp(`^        run: ${gate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
 	}
 	// 客户端只发 win32-x64：Linux runner 上的绿灯覆盖不了 path separator、盘符与
-	// 大小写差异，CI 里不再有 Linux job。
-	assert.doesNotMatch(workflow, /ubuntu-latest/);
+	// 大小写差异，CI 里不再有 Linux job。只看 `runs-on:` 行本身——文件头的注释会
+	// 提到别的 runner 名来说明那三个 PR 元数据 workflow 为什么不在该约束内。
+	assert.doesNotMatch(workflow, /^\s*runs-on: (?!windows-latest)/m);
 	assert.doesNotMatch(workflow, /linux-unit-shards/);
 	assert.doesNotMatch(workflow, /bun install --frozen-lockfile/);
 
