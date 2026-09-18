@@ -792,8 +792,12 @@ export async function showComputerPermissionGuideWindow(
   const guideBounds = guideBoundsForWorkArea(display.workArea);
   let backdropLoaded = false;
   let guideLoaded = false;
+  // 两个窗口各自的 did-finish-load 与 show() 末尾都会调这个函数,先到的那次
+  // 可能两个都还没加载完;这里保证整条窗口生命周期只 show 一次,否则
+  // showInactive 会被调用两次。
+  let guideShown = false;
   const showElectronFallback = (): void => {
-    if (!backdropLoaded || !guideLoaded) return;
+    if (guideShown || !backdropLoaded || !guideLoaded) return;
     if (
       generation !== guideLifecycleGeneration
       || backdropWindow !== backdrop
@@ -801,6 +805,7 @@ export async function showComputerPermissionGuideWindow(
     ) {
       return;
     }
+    guideShown = true;
     if (!backdrop.isDestroyed()) {
       backdrop.setAlwaysOnTop(true, 'floating');
       backdrop.setVisibleOnAllWorkspaces(true, {

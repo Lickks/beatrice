@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { quiesceSessionBeforeWorktreeRecycle } from '../sessionRemovalOperations';
 
+// 回收判定必须在**每个** await 之后重新确认：close 是异步的，用户完全可能在它
+// 落定期间把任务恢复回来。丢掉任何一次复查都会把已恢复的任务连带工作区一起回收。
 describe('quiesceSessionBeforeWorktreeRecycle', () => {
   it('revalidates removal around closing the Agent session', async () => {
     const order: string[] = [];
@@ -20,10 +22,25 @@ describe('quiesceSessionBeforeWorktreeRecycle', () => {
         closeSession,
       }),
     ).resolves.toBe(true);
-    expect(order).toEqual(['check', 'check', 'close', 'check', 'check']);
+    // close 之前复查一次确认可以关；close 之后再复查两次（关的过程中可能被恢复，
+    // 且最终返回值必须来自最新一次判定）。
+    expect(order).toEqual(['check', 'close', 'check', 'check']);
   });
 
-  it('does not recycle a task restored before close settles', async () => {
+  it('does not recycle when the task is restored before the close', async () => {
+    const closeSession = vi.fn(async () => undefined);
+
+    await expect(
+      quiesceSessionBeforeWorktreeRecycle('session-a', {
+        isOwnerCurrent: () => true,
+        isSessionStillRemovable: vi.fn(async () => false),
+        closeSession,
+      }),
+    ).resolves.toBe(false);
+    expect(closeSession).not.toHaveBeenCalled();
+  });
+
+  it('does not recycle a task restored while Agent close settles', async () => {
     const isSessionStillRemovable = vi
       .fn<() => Promise<boolean>>()
       .mockResolvedValueOnce(true)
@@ -37,13 +54,12 @@ describe('quiesceSessionBeforeWorktreeRecycle', () => {
         closeSession,
       }),
     ).resolves.toBe(false);
-    expect(closeSession).not.toHaveBeenCalled();
+    expect(closeSession).toHaveBeenCalledWith('session-a');
   });
 
-  it('does not recycle a task restored while Agent close settles', async () => {
+  it('returns the final eligibility verdict, not an earlier one', async () => {
     const isSessionStillRemovable = vi
       .fn<() => Promise<boolean>>()
-      .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(false);

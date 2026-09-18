@@ -119,6 +119,9 @@ const harness = vi.hoisted(() => {
     resumeComputerDriverPermissionProbe,
     broadcastSend,
     openExternal,
+    setNextGuideLoadError: (error: Error | null) => {
+      nextGuideLoadError = error;
+    },
     setDeferWindowClosedEvents: (defer: boolean) => {
       deferWindowClosedEvents = defer;
     },

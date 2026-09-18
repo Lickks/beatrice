@@ -1,13 +1,27 @@
 // @vitest-environment jsdom
 
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { FeatureSidebarSlotProvider } from '@/features/feature-context';
 import { CHROME_ACTIONS_GEOMETRY } from '../chromeActionsGeometry';
 import { ContentHeader } from '../ContentHeader';
 
+// ContentHeader 读 window.electronAPI.platform 判平台(macOS 的红绿灯让位与
+// rail 边缘挖洞都只对 darwin 生效)。测试直接钉这个来源,不要 mock 已删掉的 hook。
+function setPlatform(platform: 'darwin' | 'win32'): void {
+  (window as unknown as { electronAPI: { platform: string } }).electronAPI = { platform };
+}
+
 describe('ContentHeader rail ChromeActions hit hole', () => {
+  beforeEach(() => {
+    setPlatform('darwin');
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+  });
+
   it('keeps the macOS rail-edge ChromeActions area outside the window drag region', () => {
     render(
       <FeatureSidebarSlotProvider isCollapsed>
@@ -48,5 +62,24 @@ describe('ContentHeader rail ChromeActions hit hole', () => {
     );
 
     expect(screen.queryByTestId('content-header-rail-chrome-actions-hit-hole')).toBeNull();
+  });
+
+  it('does not carve the macOS hit hole on Windows, where there are no traffic lights', () => {
+    setPlatform('win32');
+    render(
+      <FeatureSidebarSlotProvider isCollapsed>
+        <ContentHeader
+          sidebarVisible={false}
+          showCollapsedActions
+          isSidebarRail
+          rightSidebarAvailable={false}
+          hidden={false}
+        />
+      </FeatureSidebarSlotProvider>,
+    );
+
+    expect(screen.queryByTestId('content-header-rail-chrome-actions-hit-hole')).toBeNull();
+    const header = document.querySelector('header') as HTMLElement;
+    expect(header.className).not.toContain('pl-[78px]');
   });
 });
