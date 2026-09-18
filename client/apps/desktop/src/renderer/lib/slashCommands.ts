@@ -417,10 +417,12 @@ export async function loadAllCommands(
           : api.listAgentSkills(agentKind, skillParams)
       ).catch(() => ({ success: false }))
     : Promise.resolve({ success: true, skills: [] });
-  // 这里取的是插件导出的自定义 slash 命令,不是插件本身装没装。Codex 插件包没有
-  // Claude 那种 commands/ 目录(官方结构只有 skills/.app.json/.mcp.json/hooks.json/
-  // assets),plugin_list 对 codex 恒返回空 commands——merge 进来也是白 merge,
-  // 索性只在 Claude Code 会话查这一路。
+  // 这里取的是插件导出的技能/命令,不是插件本身装没装。codex 侧不 merge 这一路:
+  // 它的插件技能由 codex 自己的 skills/list 提供,而上游的
+  // isPaletteVisibleCodexSkill(maker-core/agents/codex/index.ts)有意把
+  // plugins/cache 下的技能挡在面板外——那是上游的产品决定(只露用户/项目技能,
+  // 不露插件实现细节),这里再塞一份等于把它挡掉的东西加回来。
+  // 插件详情页不受这条限制:那个读 plugin_list.commands,是平台自己的界面。
   // 工作目录按 isAwbBackedWorkdir 判:`ssh://host/dir` 项目的 agent 同样跑在这台
   // Server 上,只判 `awb://` 会让 SSH 项目一条插件命令都看不到。
   const usesServerPlugins = isAwbBackedWorkdir(workingDir) && agentKind === 'claude-code';

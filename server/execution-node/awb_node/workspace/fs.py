@@ -2814,6 +2814,45 @@ def write_codex_hook_trust(
     write_codex_config_toml(home, text, owner_uid=owner_uid, owner_gid=owner_gid)
 
 
+def _scan_codex_plugin_skills(version_dir: Path, plugin_name: str) -> list[dict[str, Any]]:
+    """Skills a Codex plugin actually exports, in the shape the panel consumes.
+
+    Only ``skills/`` — see ``list_codex_plugins`` for why plugin ``commands/``
+    is deliberately not scanned here. The relative path comes from the codex
+    manifest's own ``skills`` key (``.codex-plugin/plugin.json``), which is
+    what codex reads; ``_plugin_manifest_fields`` is NOT used because it would
+    resolve the sibling ``.claude-plugin/plugin.json`` instead, whose schema
+    has no ``skills`` key.
+
+    ``runtime_command_name`` keeps the ``<plugin>:<skill>`` form Claude uses —
+    codex namespaces plugin skills the same way (``skills/list`` reports
+    ``ponytail:ponytail-help``), so one convention covers both engines.
+    """
+    manifest = _find_codex_plugin_manifest(version_dir)
+    fields = (_load_json_object(manifest) if manifest else None) or {}
+    rel = fields.get("skills")
+    skills_dir = (
+        _safe_plugin_child(version_dir, rel)
+        if isinstance(rel, str) and rel.strip()
+        else version_dir / "skills"
+    )
+    if skills_dir is None:
+        return []
+    return [
+        {
+            "name": item["name"],
+            "description": item.get("description"),
+            "source": "plugin",
+            "scope": "user",
+            "path": item.get("path"),
+            "kind": "skill",
+            "plugin": plugin_name,
+            "runtime_command_name": f"{plugin_name}:{item['name']}",
+        }
+        for item in _scan_skill_dirs(skills_dir, "user")
+    ]
+
+
 def list_codex_plugins(
     *,
     personal_root: Path | None = None,
@@ -2826,9 +2865,15 @@ def list_codex_plugins(
     远端 marketplace 装的，都在这张表里，因此列表能看见全部三条路的结果，而不只
     是平台记得的那一条。
 
-    Codex 插件包没有 Claude 那种自定义 slash 命令(官方目录结构只有 skills/
-    .app.json/.mcp.json/hooks.json/assets，没有 commands/)，commands 恒为空，
-    与 skill_list 对 codex 的处理一致(见 ``_AGENT_SKILL_LAYOUT``)。
+    ``commands`` 是这个插件实际加载出来的技能，供插件详情页展示（Claude 侧同一个
+    字段还喂 ``/`` 面板；codex 侧不喂——上游的 ``isPaletteVisibleCodexSkill`` 有意
+    把 ``plugins/cache`` 下的技能挡在面板外）。
+    codex 侧**只扫 skills**：插件的 ``commands/*.md`` 不是它的运行面——实测把
+    ``"commands": "./commands/"`` 显式写进 ``.codex-plugin/plugin.json``、再让
+    codex 装一遍，``plugin/read`` 仍不返回任何命令（连 ``commands`` 这个键都没有），
+    只有 ``skills`` 有值。codex 自己也是把插件命令迁进技能的（二进制里的
+    ``failed to migrate plugin commands into skills``），所以扫 commands 只会在
+    面板里塞一堆点了跑不了的东西。
     """
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
@@ -2896,7 +2941,17 @@ def list_codex_plugins(
                     }
                 )
     plugins.sort(key=lambda x: str(x["name"]).lower())
-    return {"plugins": plugins, "commands": [], "default_scope": "user"}
+    # 只列启用插件的技能：codex 对没有 ``[plugins.*]`` 条目的插件根本不加载，
+    # 列出来就是死链接。与 Claude 侧「停用 → commands 为空」同一口径。
+    commands: list[dict[str, Any]] = []
+    for plugin in plugins:
+        if not plugin.get("enabled"):
+            continue
+        version_dir = Path(str(plugin["path"]))
+        if version_dir.is_dir():
+            commands.extend(_scan_codex_plugin_skills(version_dir, str(plugin["name"])))
+    commands.sort(key=lambda x: str(x["name"]).lower())
+    return {"plugins": plugins, "commands": commands, "default_scope": "user"}
 
 def install_codex_plugin_package(
     *,

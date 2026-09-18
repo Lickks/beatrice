@@ -949,8 +949,90 @@ def test_install_codex_plugin_package_and_list(tmp_path: Path) -> None:
     assert plugin["version"] == "local"
     # 没有 hooks.json 时 manifest_summary 老实返回空,不报错。
     assert plugin["manifest_summary"] == {"tools": [], "hooks": []}
-    # Codex 插件没有 Claude 那种自定义 slash 命令。
-    assert listed["commands"] == []
+    # 插件带的 skills/demo 要出现在 commands 里——插件详情页的「导出的命令」
+    # 与 `/` 面板都读这个字段。codex 确实会加载插件技能(节点上跑
+    # `skills/list` 实测返回 ponytail:ponytail-help 那一组),不列出来
+    # 就是界面在骗用户说「该插件未导出命令或技能」。
+    assert [c["name"] for c in listed["commands"]] == ["demo"]
+    assert listed["commands"][0]["kind"] == "skill"
+    assert listed["commands"][0]["plugin"] == "demo-plugin"
+    assert listed["commands"][0]["runtime_command_name"] == "demo-plugin:demo"
+
+
+def test_codex_plugin_commands_excluded_even_when_declared(tmp_path: Path) -> None:
+    """插件里的 ``commands/*.md`` **不进** commands 列表。
+
+    实测（真 codex 0.145、隔离 CODEX_HOME）：把 ``"commands": "./commands/"``
+    显式写进 ``.codex-plugin/plugin.json`` 并让 codex 装一遍，``plugin/read``
+    返回的插件对象里连 ``commands`` 这个键都没有，只有 ``skills``。codex 是把
+    插件命令迁进技能的（二进制里 ``failed to migrate plugin commands into skills``），
+    所以扫 commands 只会在面板里塞一堆点了跑不了的东西。
+    """
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes(
+        {
+            "both-plugin/.codex-plugin/plugin.json": json.dumps(
+                {"name": "both-plugin", "description": "d", "skills": "./skills/"}
+            ),
+            "both-plugin/skills/real-skill/SKILL.md": "---\nname: real-skill\ndescription: s\n---\n\nx\n",
+            "both-plugin/commands/cmd-only.md": "---\ndescription: c\n---\n\nDo it\n",
+        }
+    )
+    install_codex_plugin_package(archive=blob, personal_root=personal, home_dir=home)
+
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    names = [c["name"] for c in listed["commands"]]
+    assert names == ["real-skill"]
+    assert "cmd-only" not in names
+
+
+def test_codex_plugin_skills_follow_manifest_path(tmp_path: Path) -> None:
+    """``skills`` 相对路径取自 codex 自己的 manifest（``.codex-plugin/plugin.json``）。
+
+    不能复用 ``_plugin_manifest_fields``：那个按 Claude 顺序找，会先命中同一插件
+    里的 ``.claude-plugin/plugin.json``，而那份 schema 没有 ``skills`` 键——读错了
+    就永远回退到默认目录，插件把技能放别处时一个都列不出来。
+    """
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes(
+        {
+            "moved-plugin/.codex-plugin/plugin.json": json.dumps(
+                {"name": "moved-plugin", "description": "d", "skills": "./tools/skills/"}
+            ),
+            # Claude 侧那份同时存在，且**不含** skills 键，用来钉住"读的是哪一份"。
+            "moved-plugin/.claude-plugin/plugin.json": json.dumps(
+                {"name": "moved-plugin", "description": "d"}
+            ),
+            "moved-plugin/tools/skills/moved/SKILL.md": "---\nname: moved\ndescription: m\n---\n\nx\n",
+            # 默认位置放一个不该被扫到的，否则"扫了默认目录"也能让用例变绿。
+            "moved-plugin/skills/decoy/SKILL.md": "---\nname: decoy\ndescription: no\n---\n\nx\n",
+        }
+    )
+    install_codex_plugin_package(archive=blob, personal_root=personal, home_dir=home)
+
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    assert [c["name"] for c in listed["commands"]] == ["moved"]
+
+
+def test_codex_disabled_plugin_exports_no_commands(tmp_path: Path) -> None:
+    """停用的插件不列技能：codex 没有 ``[plugins.*]`` 条目就不加载它，
+    列出来是死链接。与 Claude 侧「停用 → commands 为空」同一口径。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    install_codex_plugin_package(
+        archive=_codex_plugin_zip("off-plugin"), personal_root=personal, home_dir=home
+    )
+    assert [c["name"] for c in list_codex_plugins(personal_root=personal, home_dir=home)["commands"]] == ["demo"]
+
+    set_codex_plugin_enabled(
+        name="off-plugin", enabled=False, personal_root=personal, home_dir=home
+    )
+    assert list_codex_plugins(personal_root=personal, home_dir=home)["commands"] == []
 
 
 def test_codex_plugin_manifest_summary_reads_hooks_json(tmp_path: Path) -> None:
