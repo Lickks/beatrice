@@ -269,8 +269,6 @@ export interface AgentInputCoordinatorDeps {
     message: AgentInputMakerMessage,
     sendOpts: AgentInputSendOpts,
   ) => Promise<void>;
-  /** 中断当前前台 turn，但保留后台任务 / 子代理。 */
-  preemptSession: (sessionId: string) => Promise<void>;
   abortSession: (sessionId: string) => Promise<void>;
   isTurnRunning: (sessionId: string) => boolean;
   /** Live Session only — must not OR the desktop tracker. undefined = probe unavailable. */
@@ -1759,8 +1757,6 @@ export class AgentInputCoordinator {
     opts?: {
       removeFromQueue?: boolean;
       touchUserSend?: boolean;
-      /** 用户界面的现有“插话”改为抢占当前前台 turn 后作为新 turn 发送。 */
-      preempt?: boolean;
       /** 控制面插话不允许在 turn 结束竞态下退化成下一轮普通输入。 */
       fallbackToTurn?: boolean;
       /** 控制面初检捕获的 live Session 对象，防 session id 被新实例复用。 */
@@ -1863,22 +1859,9 @@ export class AgentInputCoordinator {
       return true;
     }
 
-    // 内部控制面明确要求 same-turn steer 时保留原语义；用户界面的现有「插话」
-    // 则改为立即发送：消息先进入队首，再只中断当前前台 turn。后台任务 / 子代理
-    // 不受影响；若中断 RPC 失败，队首消息仍保留并在当前轮自然结束后正常派发。
-    if (opts?.preempt === true) {
-      this.fallbackPreparedAsTurn(sessionId, item, opts?.removeFromQueue === true);
-      if (opts?.touchUserSend) this.touchUserSend(sessionId);
-      void this.deps.preemptSession(sessionId).catch((error) => {
-        log.warn('foreground preempt failed; queued message will wait for natural turn end', {
-          sessionId,
-          clientId: item.clientId,
-          error: errorMessage(error),
-        });
-      });
-      return true;
-    }
-
+    // 插话统一为同轮注入(2026-07-12 产品决策):Claude 与 Codex 都走
+    // steerToAgent 把消息注入正在跑的 turn,不打断当前工作。需要打断的用户
+    // 自己点 Stop。(历史:PR #394 曾把 Claude 改成 abort+新 turn,现回退。)
     const messageUuid = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const steerGeneration = state.generation;

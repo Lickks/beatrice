@@ -600,49 +600,6 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
     await session.close().catch(() => undefined);
   });
 
-  it('foreground preempt keeps background tasks alive and suppresses their automatic wake', async () => {
-    const { handle, stream, events, fakeQuery } = await startSessionWithStream();
-
-    await handle.send({ type: 'user', content: 'spawn background work' });
-    stream.emit(taskStarted('task-agent', 'local_agent'));
-    await waitFor(() => taskEvents(events).length >= 1, 'wake task observed');
-
-    await expect(handle.preempt?.()).resolves.toBeUndefined();
-    expect(fakeQuery.interrupt).toHaveBeenCalledOnce();
-    expect(fakeQuery.stopTask).not.toHaveBeenCalled();
-    expect(fakeQuery.close).not.toHaveBeenCalled();
-    expect(handle.listBackgroundTasks?.().map((task) => task.taskId)).toEqual(['task-agent']);
-
-    stream.emit(interruptedTurnResult());
-    await waitFor(() => events.some((event) => event.type === 'done'), 'foreground terminal observed');
-    const eventCountBeforeTaskCompletion = events.length;
-
-    stream.emit(taskNotification('task-agent', 'completed'));
-    await waitFor(
-      () => taskEvents(events).some((event) => (event.data as { status?: unknown }).status === 'completed'),
-      'background completion observed',
-    );
-    stream.emit(assistantText('automatic continuation must be hidden'));
-    stream.emit(interruptedTurnResult());
-    await waitFor(
-      () => events.length > eventCountBeforeTaskCompletion,
-      'suppressed wake terminal observed',
-    );
-
-    expect(
-      events.some(
-        (event) =>
-          event.type === 'text' &&
-          (event.data as { text?: unknown } | null | undefined)?.text ===
-            'automatic continuation must be hidden',
-      ),
-    ).toBe(false);
-    expect(handle.listBackgroundTasks?.()).toEqual([]);
-
-    stream.end();
-    await handle.close().catch(() => undefined);
-  });
-
   it('graceful stop sends only the SDK interrupt without closing or stopping background tasks', async () => {
     const { handle, stream, events, fakeQuery } = await startSessionWithStream();
     await handle.send({ type: 'user', content: 'long turn' });

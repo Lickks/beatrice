@@ -1494,14 +1494,6 @@ export interface AgentSessionHandle {
   abort(): Promise<void>;
 
   /**
-   * 中断当前前台 turn，但保留已经启动的后台任务 / 子代理。
-   *
-   * 与 abort() 的全停语义不同：该操作服务于用户“立即发送”下一条消息，不得
-   * stopTask、关闭 Query / thread，或终止后台子线程。
-   */
-  preempt?(opts?: { signal?: AbortSignal }): Promise<void>;
-
-  /**
    * 请求当前 turn 在 provider 的安全边界停止。
    *
    * 与 abort() 的产品语义不同：这里只发送 provider 原生的软中断请求，不得关闭

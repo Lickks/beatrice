@@ -26,7 +26,6 @@ function createLogger() {
 
 function createHandle(opts?: {
   gracefulStop?: (opts?: { signal?: AbortSignal }) => Promise<void>;
-  preempt?: (opts?: { signal?: AbortSignal }) => Promise<void>;
   supported?: boolean;
 }) {
   let running = false;
@@ -45,7 +44,6 @@ function createHandle(opts?: {
     }
   }
   const requestGracefulStop = vi.fn(opts?.gracefulStop ?? (async () => undefined));
-  const preempt = vi.fn(opts?.preempt ?? (async () => undefined));
   const abort = vi.fn(async () => {
     running = false;
   });
@@ -59,7 +57,6 @@ function createHandle(opts?: {
     },
     async steer() {},
     abort,
-    ...(opts?.preempt ? { preempt } : {}),
     ...(opts?.supported === false ? {} : { requestGracefulStop }),
     async close() {
       running = false;
@@ -73,7 +70,6 @@ function createHandle(opts?: {
   return {
     handle,
     requestGracefulStop,
-    preempt,
     abort,
     push(event: AgentEvent) {
       if (event.type === 'done' || event.type === 'error') running = false;
@@ -541,35 +537,5 @@ describe('Session graceful-stop control state', () => {
     stub.push({ type: 'done', data: {} });
     await vi.waitFor(() => expect(session.getTurnControlSnapshot().active).toBe(false));
     expect(stub.requestGracefulStop).not.toHaveBeenCalled();
-  });
-});
-
-describe('Session foreground preempt', () => {
-  it('uses the dedicated preempt primitive and stays busy until it settles', async () => {
-    let release!: () => void;
-    const stub = createHandle({
-      preempt: () => new Promise<void>((resolve) => { release = resolve; }),
-    });
-    const session = createSession(stub);
-    await session.send('start');
-
-    const preempt = session.preempt();
-    await vi.waitFor(() => expect(stub.preempt).toHaveBeenCalledOnce());
-    expect(session.isTurnRunning()).toBe(true);
-    expect(stub.requestGracefulStop).not.toHaveBeenCalled();
-
-    release();
-    await preempt;
-  });
-
-  it('falls back to graceful stop when the adapter has no dedicated preempt primitive', async () => {
-    const stub = createHandle();
-    const session = createSession(stub);
-    await session.send('start');
-
-    await session.preempt();
-
-    expect(stub.requestGracefulStop).toHaveBeenCalledOnce();
-    expect(stub.abort).not.toHaveBeenCalled();
   });
 });

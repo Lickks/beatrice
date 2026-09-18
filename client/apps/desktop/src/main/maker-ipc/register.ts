@@ -12193,11 +12193,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     steerToAgent: (sessionId, message, sendOpts) =>
       steerToAgentAccepted(sessionId, message, sendOpts),
-    preemptSession: async (sessionId) => {
-      const sess = getStableSessionForTurnBoundary(sessionId);
-      if (!sess) return;
-      await sess.preempt();
-    },
     abortSession: async (sessionId) => {
       resetAutomaticRecoveryForExplicitStop(sessionId);
       markWorkerManualInterruptIfKnown(sessionId, 'input_stop');
@@ -13471,10 +13466,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             attachmentOwnerId,
           );
         }
-        const accepted = await inputCoordinator.steer(sid, queued, {
-          ...steerOpts,
-          preempt: steerOpts?.removeFromQueue === true,
-        });
+        const accepted = await inputCoordinator.steer(sid, queued, steerOpts);
         acceptedByCoordinator = accepted;
         assertCurrentInputGeneration();
         if (accepted) {

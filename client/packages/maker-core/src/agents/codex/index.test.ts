@@ -564,31 +564,6 @@ async function nextEvent(iterator: AsyncIterator<AgentEvent>): Promise<AgentEven
 }
 
 describe('CodexAgent permissions', () => {
-  it('foreground preempt interrupts only the current main-thread turn', async () => {
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.TurnStart) return { turn: { id: 'turn-preempt' } };
-      if (method === Method.TurnInterrupt) return {};
-      return undefined;
-    });
-    const handle = await agent.startSession({
-      sessionId: 'session-preempt',
-      model: 'gpt-5.5',
-      workingDir: '/repo',
-      permissionMode: 'auto',
-    });
-    await handle.send({ type: 'user', content: 'long turn' });
-
-    await expect(handle.preempt?.()).resolves.toBeUndefined();
-
-    expect(host.request).toHaveBeenCalledWith(Method.TurnInterrupt, {
-      threadId: 'start-thread-id',
-      turnId: 'turn-preempt',
-    });
-    expect(host.unsubscribeThread).not.toHaveBeenCalled();
-    await handle.close();
-  });
-
   it('graceful stop sends only turn/interrupt for the current turn', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, (method) => {

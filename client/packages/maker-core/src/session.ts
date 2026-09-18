@@ -392,7 +392,6 @@ export class Session {
   private permissionModeStateValue: PermissionModeState;
   private permissionModeChangeChain: Promise<void> = Promise.resolve();
   private permissionModeChangesInFlight = 0;
-  private preemptsInFlight = 0;
   /** User/API permission changes, serialized separately so host restores cannot deadlock. */
   private externalPermissionModeChangeChain: Promise<void> = Promise.resolve();
   private externalPermissionModeChangesInFlight = 0;
@@ -764,26 +763,6 @@ export class Session {
       if (this.status === 'aborting') {
         this.setStatus('active');
       }
-    }
-  }
-
-  async preempt(): Promise<void> {
-    if (this.status === 'closed' || this.status === 'error') return;
-    const reservation = this.sendReservation;
-    if (reservation) {
-      this.cancelSendReservation(reservation);
-      await this.waitForSendReservationSettlement(reservation);
-      if (!this.isHandleTurnRunning()) return;
-    }
-    const preempt = this.handle.preempt ?? this.handle.requestGracefulStop;
-    if (!preempt || !this.isHandleTurnRunning()) return;
-    this.clearTurnStallWatchdog();
-    this.startEventLoopIfNeeded();
-    this.preemptsInFlight += 1;
-    try {
-      await preempt.call(this.handle);
-    } finally {
-      this.preemptsInFlight -= 1;
     }
   }
 
@@ -1419,7 +1398,6 @@ export class Session {
       this.sendReservation !== null ||
       this.hostTurnLeases.size > 0 ||
       this.permissionModeChangesInFlight > 0 ||
-      this.preemptsInFlight > 0 ||
       this.isHandleTurnRunning()
     );
   }
