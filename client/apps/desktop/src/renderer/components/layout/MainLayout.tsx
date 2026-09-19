@@ -1459,31 +1459,36 @@ export function MainLayout() {
             被最小化面板的唯一恢复入口。 */}
         <GhostPanelBubbleLayer />
         {/* Windows 顶层浮层 chrome：会话区的两个面板开关 + 窗口控制按钮(min/max/close)，
-            所有路由常驻（含设置页），永远钉在窗口角，开/关右栏都不动 —— 解决「右栏作为
-            <main> sibling 会把窗口按钮挤左」的问题。no-drag（按钮可点），周围窗口拖拽区由
-            ContentHeader / 左栏顶行提供。
+            永远钉在窗口角，开/关右栏都不动 —— 解决「右栏作为 <main> sibling 会把窗口
+            按钮挤左」的问题。no-drag（按钮可点），周围窗口拖拽区由 ContentHeader /
+            左栏顶行提供。
             按钮顺序照 ZCode：终端在前、侧边面板在后、窗口控制按钮收尾。两个开关吃
             captionSpacing（46px 通栏直角、同 hover），整排零间距 —— 五个按钮的图标
-            节奏与 hover 手感一致（ZCode 的 Windows 顶栏同款）。
+            节奏与 hover 手感一致（ZCode 的 Windows 顶栏同款）。两个开关都是会话区的
+            入口，只在会话视图在场（rightSidebarAvailable）时渲染 —— 设置页等全屏
+            接管路由上不该出现终端/面板入口（用户口径：处于会话中才展示）；窗口
+            控制按钮仍然常驻，且按钮排右对齐，开关消失不挤动 min/max/close。
             mac 不渲染本块（用系统红绿灯）。 */}
         {!isMac && (
           <div
             className="absolute right-0 top-0 z-50 flex h-[46px] items-center pr-2"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            <TerminalToggleButton
-              active={terminalPanelVisible}
-              onToggle={handleToggleTerminal}
-              captionSpacing
-            />
             {rightSidebarAvailable && rsbWindow.loaded && (
-              <RightSidebarToggle
+              <>
+                <TerminalToggleButton
+                  active={terminalPanelVisible}
+                  onToggle={handleToggleTerminal}
+                  captionSpacing
+                />
+                <RightSidebarToggle
                 size="toolbar"
                 captionSpacing
                 collapsed={rsbDetached ? !rsbWindow.open : isRightSidebarCollapsed}
                 onToggle={handleToggleRightSidebar}
-                side={rightSidebarSide}
-              />
+                  side={rightSidebarSide}
+                />
+              </>
             )}
             <WindowControls />
           </div>
