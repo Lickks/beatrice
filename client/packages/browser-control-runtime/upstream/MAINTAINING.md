@@ -75,9 +75,9 @@ host 在 `browser-managed-config.ts` 用 `buildManagedConfig()` 造出 `{ browse
 ## 8. 跟随上游更新
 
 ```bash
-pnpm sync:browser-runtime                 # = node scripts/browser-runtime/sync.mjs
-pnpm --filter @cindy/browser-control-runtime build   # tsc --noEmit, 暴露 shim 缺口
-pnpm --filter @cindy/browser-control-runtime test    # 契约 + SSRF guard
+bun run sync:browser-runtime                 # = node scripts/browser-runtime/sync.mjs
+bun run --filter @cindy/browser-control-runtime build   # tsc --noEmit, 暴露 shim 缺口
+bun run --filter @cindy/browser-control-runtime test    # 契约 + SSRF guard
 ```
 
 - 版本锁:`upstream/browser-runtime.lock.json`(pinned commit + fs-safe 版本 + content hash)。
@@ -103,7 +103,7 @@ pnpm --filter @cindy/browser-control-runtime test    # 契约 + SSRF guard
   - **已 SKIP(浏览器原语真表达不了,故意不收)**:spotify(OAuth bearer token,要建开发者 app + 回调)、grok(AI 对话 UI、无读接口)、**apple-podcasts(iTunes Search API 带 `content-disposition: attachment` 强制下载 + 无 CORS + 根域跨域重定向,server-side fetch 才行)**。教训:有些公开 API 在浏览器里取不到(下载头 / CORS / 跨域重定向)——opencli 靠 Node fetch(`browser:false`)绕过,我们是 browser-only;若未来要覆盖这类,需加一个 host 侧 server-fetch step(目前不做)。**「纯 DOM 站(douban/facebook 等)做不做配方」是质量取舍,不是能力边界**:浏览器永远能访问它们(渲染后读 DOM),配方只是把高频流程固化的加速器。
   - **live 集成检查**:`scripts/browser-live-verify.mjs` 跑交互配方 + network + 公开波(headless)+ reddit(期望 REVIEW)。登录波只能 app 内登录后人测。
 - **rules**:`browser-workflow.md` 的「Token 效率」给出选路阶梯(配方 → 接口 → extract → snapshot → screenshot)+ action 速查表新增这些 action。固定文本、不随站点增减,经 `list_tools` 下发、不进 system 段(规则 11),缓存安全。
-- **评测**:`scripts/browser-capability-benchmark.mjs`(`pnpm benchmark:browser`)像 `smoke.mjs` 一样**独立 headless** 驱动 runtime,在 demo 站量化 snapshot vs extract 的 payload 字符数(≈token)下降。完整 agent 会话 cache-hit-rate 改前/改后对比仍是 app 内手测(规则 10)。
+- **评测**:`scripts/browser-capability-benchmark.mjs`(`bun run benchmark:browser`)像 `smoke.mjs` 一样**独立 headless** 驱动 runtime,在 demo 站量化 snapshot vs extract 的 payload 字符数(≈token)下降。完整 agent 会话 cache-hit-rate 改前/改后对比仍是 app 内手测(规则 10)。
 - **live 集成检查**:`scripts/browser-live-verify.mjs`(`node --import tsx`)实跑交互配方(scrapethissite type+submit+extract)+ network(requests→responseBody)。`loadRecipes()` 的 `import.meta.glob` 只在 vite 下有效,脚本里用 `fs` 读配方喂纯函数 `parseRecipes` 绕开。
 - ⚠️ **`responseBody` 是"等待下一个匹配响应"语义**(`pw-tools-core.responses.ts`:`page.on("response")` + 20s 超时),**不读历史**。顺序工具调用的 agent 很难"先 arm 再触发",所以读 GET JSON 接口的可靠姿势是**直接 navigate 到该 URL + extract/evaluate 读 body**;`requests` 才是读已发生请求清单的那个(buffered)。rules 已据此修正(实测踩过:navigate 后再 responseBody 会"not found")。
 

@@ -30,7 +30,7 @@ packages/browser-control-runtime/
     host.ts           <- host injection contract (config/logger/security/media)
 ```
 
-All of `_generated/` is GENERATED — do not edit. Re-run `pnpm sync:browser-runtime`.
+All of `_generated/` is GENERATED — do not edit. Re-run `bun run sync:browser-runtime`.
 
 ## Source buckets (measured, not guessed)
 

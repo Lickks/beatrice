@@ -34,8 +34,8 @@ const demoDir = dirname(fileURLToPath(import.meta.url));
 // demo 位于 <repo>/docs/design-previews/<name>/ → 上三级即仓库根(同 login-flow-hifi)。
 // 加一条根校验:demo 目录若被移动,这里立刻报清楚,而不是等到 compileModules 里 ENOENT。
 const repoRoot = resolve(demoDir, '..', '..', '..');
-if (!existsSync(resolve(repoRoot, 'pnpm-workspace.yaml')))
-  throw new Error(`推导出的仓库根不是本仓(缺 pnpm-workspace.yaml):${repoRoot}\n` +
+if (!existsSync(resolve(repoRoot, 'bun.lock')))
+  throw new Error(`推导出的仓库根不是本仓(缺 bun.lock):${repoRoot}\n` +
     `本提取器假定 demo 位于 <repo>/docs/design-previews/<name>/;若已移动目录,请同步改 repoRoot 的层数。`);
 const R = (p) => resolve(repoRoot, p); // 绝对路径
 import { relative } from 'node:path';
