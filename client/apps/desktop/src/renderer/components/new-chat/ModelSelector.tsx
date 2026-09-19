@@ -295,6 +295,23 @@ function providerDisplayName(p: ProviderView, t: (key: string) => string): strin
   return key ? t(key) : p.name;
 }
 
+/**
+ * 按来源 id + 引擎找供应商视图。AWB 会话的 providersOverride 里有**两份同 id**
+ * ('awb-server')的合成来源——claude-code / codex 各一份,logoKind、模型目录、
+ * Fast 支持都只挂在自己引擎名下。只按 id find 会永远命中排在前面的 claude-code
+ * 那份:Codex 会话的 trigger 图标 / 模型条目 / Fast 门控就全查到 Claude 的拷贝上。
+ * 所以凡按 activeSourceId / currentProviderId 反查来源,必须带 agent 收窄。
+ */
+function findProviderForAgent(
+  providers: ProviderView[],
+  providerId: string,
+  agentKind?: AgentKind | null,
+): ProviderView | undefined {
+  return agentKind
+    ? providers.find((p) => p.id === providerId && p.agents.includes(agentKind))
+    : providers.find((p) => p.id === providerId);
+}
+
 // 来源供应商 → 单色官方 mark(fill=currentColor)。trigger 默认右间距 + trigger 文字色;
 // 列表行前缀通过 colorClass / withMargin 改用 secondary 色 + 由 flex gap 控间距。
 export function ProviderMark({
@@ -1187,8 +1204,10 @@ function ModelSelectorContentView({
   );
   const currentModelProvider = useMemo(
     () =>
-      activeSourceId ? providers.find((provider) => provider.id === activeSourceId) : undefined,
-    [activeSourceId, providers],
+      activeSourceId
+        ? findProviderForAgent(providers, activeSourceId, currentAgentKind)
+        : undefined,
+    [activeSourceId, providers, currentAgentKind],
   );
   const currentCatalogModel =
     currentModelProvider && currentAgentKind
@@ -1218,7 +1237,7 @@ function ModelSelectorContentView({
   // 可能指向 suspended 来源(实际路由口径),connected 里查不到会误判 Fast 不可用。
   const fastEditable = (providerId: string | null, m: RowModel): boolean => {
     if (!onFastModeChange || !hasFastModeCap || !currentAgentKind) return false;
-    const provider = providers.find((p) => p.id === (providerId ?? activeSourceId));
+    const provider = findProviderForAgent(providers, providerId ?? activeSourceId, currentAgentKind);
     return modelSupportsFastMode(provider, m.id, currentAgentKind);
   };
 
@@ -1311,7 +1330,7 @@ function ModelSelectorContentView({
   const sectionProviders = useMemo(() => {
     if (!currentAgentKind || !activeSourceId) return connected;
     if (connected.some((p) => p.id === activeSourceId)) return connected;
-    const actual = providers.find((p) => p.id === activeSourceId);
+    const actual = findProviderForAgent(providers, activeSourceId, currentAgentKind);
     // 只补「已连接但 suspended」的当前来源;未连接来源仍走既有空态/断链路径。
     if (!actual?.connected || !actual.agents.includes(currentAgentKind)) return connected;
     return [...connected, actual];
@@ -1693,7 +1712,9 @@ function ModelSelectorContentView({
     const providerId =
       editingProviderId ??
       resolveCurrentSourceId(providers, currentProviderId, editingModel.id, currentAgentKind);
-    return providerId ? providers.find((provider) => provider.id === providerId) : undefined;
+    return providerId
+      ? findProviderForAgent(providers, providerId, currentAgentKind)
+      : undefined;
   }, [
     editingModel,
     currentAgentKind,
@@ -2678,7 +2699,7 @@ export function ModelSelector({
   // 支持性按「当前生效来源」现查 per-provider 条目;无法解析来源(flat / device-link 退化)时
   // 回退拍平值,避免误隐藏闪电。
   const triggerActiveProvider = activeSourceId
-    ? providers.find((p) => p.id === activeSourceId)
+    ? findProviderForAgent(providers, activeSourceId, currentAgentKind)
     : undefined;
   // trigger 图标的统一规则:当前 (来源, 模型) 条目的 icon(AI Gateway / 目录设定)优先,
   // 缺省回落来源供应商标 —— 与列表行、手机版同一套口径(ModelIconMark)。
@@ -2687,7 +2708,7 @@ export function ModelSelector({
       ? getModel(triggerActiveProvider, modelId, currentAgentKind)?.icon
       : undefined;
   const disconnectedProvider = currentProviderId
-    ? providers.find((p) => p.id === currentProviderId)
+    ? findProviderForAgent(providers, currentProviderId, currentAgentKind)
     : undefined;
   const disconnectedModelIcon =
     disconnectedProvider && currentAgentKind

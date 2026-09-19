@@ -427,6 +427,8 @@ import {
   resolveModelSelectorAgentIdentity,
 } from '@/components/new-chat/ModelSelector';
 import { makerChatStore } from '@/lib/makerChatStore';
+import { AnthropicMark } from '@/components/icons/AnthropicMark';
+import { OpenAIMark } from '@/components/icons/OpenAIMark';
 
 const requestProviderModelsAutoRefresh = vi.fn(async () => ({ ok: true as const }));
 
@@ -934,8 +936,98 @@ describe('ModelSelector trigger variants', () => {
     }
   });
 
-  it('does not infer a current Agent from the fallback vendor before session identity loads', () => {
-    render(
+  it('resolves the AWB trigger icon to the engine-matching copy when two sources share one id', () => {
+    const codexModel = {
+      id: 'deepseek-v4.1-flash',
+      displayName: 'DeepSeek V4.1 Flash',
+      contextWindow: 1048576,
+      efforts: ['low', 'medium', 'high'],
+      defaultEffort: 'high',
+    };
+    visibleModelsRef.models = [codexModel];
+    const originalCapabilities = agentCapabilitiesRef.capabilities;
+    agentCapabilitiesRef.capabilities = {
+      availableModels: [codexModel],
+      effortLevels: [{ id: 'high', displayName: 'High' }],
+      hasFastMode: false,
+    };
+    // 复刻 buildAwbProviderView 的形状:claude-code / codex 各合成一份来源,
+    // id 同为 'awb-server',logoKind 各挂引擎厂牌,Claude 那份排在前面。
+    providersRef.providers = [
+      {
+        id: 'awb-server',
+        name: 'Beatrice Server',
+        source: 'user',
+        connected: true,
+        agents: ['claude-code'],
+        logoKind: 'anthropic',
+        auth: { method: 'managed' },
+        routing: {
+          'claude-code': { wireProtocol: 'anthropic-messages', upstream: '', authStrategy: 'none' },
+        },
+        models: {
+          'claude-code': [
+            {
+              id: 'claude-opus-4-8',
+              name: 'Opus 4.8',
+              contextWindow: 200000,
+              efforts: ['high'],
+              defaultEffort: 'high',
+            },
+          ],
+        },
+      },
+      {
+        id: 'awb-server',
+        name: 'Beatrice Server',
+        source: 'user',
+        connected: true,
+        agents: ['codex'],
+        logoKind: 'openai',
+        auth: { method: 'managed' },
+        routing: { codex: { wireProtocol: 'openai-responses', upstream: '', authStrategy: 'none' } },
+        models: { codex: [{ ...codexModel, name: codexModel.displayName }] },
+      },
+    ];
+
+    const dAttributeOf = (view: { container: HTMLElement }): string[] =>
+      Array.from(view.container.querySelectorAll('svg path')).map((p) => p.getAttribute('d') ?? '');
+
+    try {
+      render(
+        React.createElement(ModelSelector, {
+          modelId: codexModel.id,
+          effort: 'high',
+          onModelChange: vi.fn(),
+          onEffortChange: vi.fn(),
+          vendorKey: 'codex',
+          currentProviderId: 'awb-server',
+          onProviderChange: vi.fn(),
+        }),
+      );
+      const trigger = screen.getByRole('button', { name: /Current: DeepSeek V4\.1 Flash/ });
+      const anthropic = render(React.createElement(AnthropicMark));
+      const openai = render(React.createElement(OpenAIMark));
+      try {
+        const anthropicPaths = dAttributeOf(anthropic);
+        const openaiPaths = dAttributeOf(openai);
+        const triggerPaths = Array.from(trigger.querySelectorAll('svg path')).map(
+          (p) => p.getAttribute('d') ?? '',
+        );
+        expect(triggerPaths.some((d) => openaiPaths.includes(d))).toBe(true);
+        expect(triggerPaths.some((d) => anthropicPaths.includes(d))).toBe(false);
+      } finally {
+        anthropic.unmount();
+        openai.unmount();
+      }
+    } finally {
+      visibleModelsRef.models = null;
+      agentCapabilitiesRef.capabilities = originalCapabilities;
+      providersRef.providers = providersRef.DEFAULT_PROVIDERS;
+    }
+  });
+
+  it('does not infer a current Agent from the fallback vendor before session identity loads', () => {    render(
       React.createElement(ModelSelector, {
         modelId: 'claude-opus-4-8',
         effort: 'high' as Effort,
