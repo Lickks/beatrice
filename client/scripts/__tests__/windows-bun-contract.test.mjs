@@ -5,13 +5,23 @@ import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import {
+	FOREIGN_PACKAGE_MANAGER_CONFIG_FILES,
+	PACKAGE_MANAGER_ALLOWLIST,
+	PACKAGE_MANAGER_INVOCATION,
+	findForeignConfigReferenceException,
+	findPackageManagerException,
+	globToRegExp,
+} from "../shared/package-manager-allowlist.mjs";
+
 // 客户端是 Windows x64 单平台产品，本仓的 JS/TS 包管理只有 bun。
 // 这份契约测试把这两条钉成机器门禁：锁文件唯一、安装目标唯一、打包入口不经过
 // npm runner、活跃命令里不出现真实的本仓包管理调用。
 //
-// 例外是**有理由的语义保留**（见 ALLOWED_PACKAGE_MANAGER_TEXT）：npm 作为生态/
-// registry 名词、给用户的外部项目装依赖、第三方 CLI 引导、安全规则文本、命令解析
-// 与测试夹具。这些不是本仓的包管理链，写死成白名单后新增一处就会红，逼着判断。
+// 例外是**有理由的语义保留**，出处唯一：scripts/shared/package-manager-allowlist.mjs
+// （npm 作为生态/registry 名词、给用户的外部项目装依赖、第三方 CLI 引导、安全规则文本、
+// 命令解析与测试夹具、面向任意第三方仓库的通用探测）。清单里每条都要写理由，
+// 新增一处未登记就红，登记了却命中不到也红。
 
 const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -136,42 +146,86 @@ test("install:deps targets exactly win32/x64 and keeps the lockfile frozen", () 
 	assert.match(wrapper, /windowsInstallTargetArgs/);
 });
 
-test("no repo-owned script shells out to an npm runner for this workspace", () => {
-	// 只看会真正执行本仓构建/安装/测试/打包的入口：package.json scripts、
-	// CI workflow、desktop 打包脚本、client 脚本，以及会把命令读给用户/作者的
-	// 提示与说明（报错文案、usage、包 README）。
-	const suspects = [
-		"package.json",
-		"apps/desktop/package.json",
-		".github/workflows/ci.yml",
-		"apps/desktop/scripts/package-desktop.mjs",
-		"apps/desktop/scripts/ci/package-lib.mjs",
-		"apps/desktop/scripts/ci/lib.mjs",
-		"apps/desktop/forge.config.ts",
-		"scripts/bun-install.mjs",
-		"scripts/ensure-deps.mjs",
-		"apps/desktop/src/main/maker-host/runtime-configs.ts",
-		"tools/ripgrep/update.mjs",
-		"dependency-patches/README.md",
-		"packages/project-context/README.md",
-		"packages/device-link/TESTING.md",
-		"packages/browser-control-runtime/README.md",
-		"packages/lizi-im/README.md",
-	];
-	for (const file of suspects) {
-		const text = read(file);
-		// 只认真正的调用形态：`npx <bin>`、`npm|pnpm <子命令>`、`corepack <子命令>`。
-		// 把 npm 当生态/registry 名词的散文（"npm runner"、"npm 生态"）不在此列。
-		const COMMANDS =
-			/(?:\bnpx\s+[a-z@./-]|\b(?:npm|pnpm)\s+(?:install|i|run|exec|ci|add|remove|rm|update|up|test|publish|pack|patch|patch-commit|licenses|why|ls|init|create|link|dedupe|prune|audit|outdated|rebuild|approve-builds)\b|\bcorepack\s+(?:enable|prepare|use|install)\b)/g;
-		for (const match of text.matchAll(COMMANDS)) {
-			const line = match[0];
-			// npm_execpath / npm_config_* 是 npm 兼容 runner 真实导出的环境变量名，
-			// bun 也会设，读它不是「调用 npm」。
-			if (/npm_(execpath|config_)/.test(line)) continue;
-			assert.fail(`${file}: 本仓包管理链出现 npm runner 调用 → ${line.trim()}`);
+test("every npm/pnpm/npx/corepack mention is an allowlisted, justified exception", () => {
+	// 全仓扫描，不是一份手写文件清单——手写清单当年漏掉了 docs/release/发版说明.md
+	// 和 packages/browser-control-runtime/upstream/MAINTAINING.md，门禁全绿而命令
+	// 早就跑不起来。例外集中在 scripts/shared/package-manager-allowlist.mjs，
+	// 每条必须带理由；命中而未登记 → 红，登记了却一条都不命中 → 也红（防清单腐烂）。
+	const repoRoot = path.resolve(ROOT, "..");
+	const files = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
+		.split(/\r?\n/)
+		.filter(Boolean)
+		// 无扩展名的构建文件（Dockerfile 等）也要扫——`npm install -g bun` 就在
+		// deploy/docker/Dockerfile 里，按扩展名过滤会把它整个放过去。
+		.filter(
+			(file) =>
+				/\.(md|txt|mjs|cjs|js|ts|tsx|json|ya?ml|toml|sh|sql|py|rs)$/i.test(file) ||
+				/(^|\/)(Dockerfile|Makefile|Procfile)[^/]*$/i.test(file),
+		)
+		.filter((file) => !file.endsWith(".lock"));
+
+	const unregistered = [];
+	const hitFiles = new Set();
+	for (const file of files) {
+		let text;
+		try {
+			text = fs.readFileSync(path.join(repoRoot, file), "utf8");
+		} catch {
+			continue;
+		}
+		const hits = [...text.matchAll(PACKAGE_MANAGER_INVOCATION)].map((match) => match[0].trim());
+		if (hits.length === 0) continue;
+		hitFiles.add(file);
+		if (!findPackageManagerException(file)) {
+			unregistered.push(`${file} → ${[...new Set(hits)].slice(0, 3).join(" | ")}`);
 		}
 	}
+
+	assert.deepEqual(
+		unregistered,
+		[],
+		"这些文件出现了包管理器调用，但没登记理由。要么改成 bun / 从本仓链路拿掉，"
+			+ "要么在 scripts/shared/package-manager-allowlist.mjs 里补一条带理由的例外：\n"
+			+ unregistered.join("\n"),
+	);
+
+	// 清单腐烂检查：每条例外都必须还命中至少一个文件，否则就是留在那里骗人的空条目。
+	const stale = PACKAGE_MANAGER_ALLOWLIST.filter(
+		(entry) => ![...hitFiles].some((file) => globToRegExp(entry.pattern).test(file)),
+	).map((entry) => entry.pattern);
+
+	assert.deepEqual(stale, [], "例外清单里有条目已经命中不到任何文件，直接删掉");
+});
+
+test("nothing treats a foreign package manager's config file as this repo's marker", () => {
+	// 与上一条不同的失败方式：`pnpm-workspace.yaml` 里没有空白，写不进「包管理器调用」
+	// 那条正则，所以它当年以「仓库根哨兵」的形式活了下来——extract.mjs 拿它判断
+	// 「推导出的仓库根是不是本仓」，迁移后必定抛错。这类引用必须指向别人的仓库，
+	// 不能指向本仓。
+	const repoRoot = path.resolve(ROOT, "..");
+	const files = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
+		.split(/\r?\n/)
+		.filter(Boolean);
+
+	const offenders = [];
+	for (const file of files) {
+		let text;
+		try {
+			text = fs.readFileSync(path.join(repoRoot, file), "utf8");
+		} catch {
+			continue;
+		}
+		if (!FOREIGN_PACKAGE_MANAGER_CONFIG_FILES.test(text)) continue;
+		if (!findForeignConfigReferenceException(file)) offenders.push(file);
+	}
+
+	assert.deepEqual(
+		offenders,
+		[],
+		"这些文件把别的包管理器的配置文件名当成与本仓有关的东西（哨兵 / 本仓配置）。"
+			+ "本仓的对应物是 bun.lock；确属「面向任意第三方仓库的通用探测」才登记例外：\n"
+			+ offenders.join("\n"),
+	);
 });
 
 test("the lockfile resolves the security floors that overrides cannot express", () => {
