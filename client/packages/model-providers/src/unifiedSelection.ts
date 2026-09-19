@@ -259,8 +259,16 @@ export function candidateAgentsForModel(
   return UNIFIED_AGENT_PRIORITY.filter((agent) => {
     if (allowed && !allowed.includes(agent)) return false;
     // providerId 缺席时没有单一 provider 可查 wire id,逐个可能来源试。
+    // providersForAgent 先按 agent 收窄:两份同 id 来源(见 registry.sessionModelSupportsFastMode
+    // 注)下只按 id find 会拿别家引擎的拷贝解析 wire id,恒 undefined、候选恒空。
     const wireIds = providerId
-      ? [resolveWireModelId(providers.find((p) => p.id === providerId), modelId, agent)]
+      ? [
+          resolveWireModelId(
+            providersForAgent(providers, agent).find((p) => p.id === providerId),
+            modelId,
+            agent,
+          ),
+        ]
       : providers.map((provider) => resolveWireModelId(provider, modelId, agent));
     for (const wireId of wireIds) {
       if (!wireId) continue;
@@ -369,7 +377,11 @@ export function recommendedAgentForModel(
   const candidates = candidateAgentsForModel(providers, providerId, modelId, opts);
   if (candidates.length === 0) return null;
   const provider = providerId
-    ? providers.find((entry) => entry.id === providerId)
+    ? // 同 id 双份来源(AWB 合成)下取 serving 候选引擎的那份,原生底座判定才能
+      // 探到该引擎目录里的条目;只按 id find 会命中排前面的别家引擎拷贝。
+      providers.find(
+        (entry) => entry.id === providerId && entry.agents.some((a) => candidates.includes(a)),
+      )
     : // providerId 缺席(跟随默认路由)时,按**最高优先候选引擎**下解析出的默认来源判:
       // 那正是用户不显式选源时真会路由过去的那家。
       providers.find((candidateProvider) => {
@@ -464,7 +476,11 @@ export function resolveAgentCapability(
   modelId: string,
   agent: AgentKind,
 ): UnifiedAgentCapability | null {
-  const provider = providers.find((entry) => entry.id === providerId);
+  // 同 id 双份来源(见 registry.sessionModelSupportsFastMode 注)必须按 agent 收窄,
+  // 否则能力查到别家引擎的拷贝上恒 null。
+  const provider = providers.find(
+    (entry) => entry.id === providerId && entry.agents.includes(agent),
+  );
   if (!provider) return null;
   return capabilityOf(provider, modelId, agent);
 }

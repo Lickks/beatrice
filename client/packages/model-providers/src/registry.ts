@@ -382,7 +382,12 @@ export function sessionModelSupportsFastMode(
   agent: AgentKind,
 ): boolean {
   const sourceId = effectiveSourceIdForModel(views, providerId, modelId, agent);
-  const effective = sourceId ? views.find((provider) => provider.id === sourceId) : undefined;
+  // AWB 会把两个引擎的合成来源拼成同 id 两份(claude-code / codex 各一,见
+  // awbRemoteCatalog.buildAwbProviderView),只按 id find 会命中别家引擎的拷贝、
+  // 把 Fast 判成 false。凡按 id 反查必须先按 agent 收窄。
+  const effective = sourceId
+    ? providersForAgent(views, agent).find((provider) => provider.id === sourceId)
+    : undefined;
   return modelSupportsFastMode(effective, modelId, agent);
 }
 
