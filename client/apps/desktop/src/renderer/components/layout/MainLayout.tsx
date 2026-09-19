@@ -1432,10 +1432,15 @@ export function MainLayout() {
                 <LayoutRoot suppressNonChatPanels={isSettingsRoute} />
               </ContentAvailableWidthProvider>
             </div>
-            <TerminalDockHost
-              workdir={rightSidebarWorkdirInfo.workdir}
-              remoteHostId={rightSidebarWorkdirInfo.remoteHostId}
-            />
+            {/* 底部终端横条是会话区的身体 —— 与顶栏两个开关同一条门控（会话视图
+                在场才挂）。否则终端开着切到设置页，按钮藏了、面板还占着半屏。
+                收起/挂起都不杀 PTY，回到会话视图原样回来。 */}
+            {rightSidebarAvailable && (
+              <TerminalDockHost
+                workdir={rightSidebarWorkdirInfo.workdir}
+                remoteHostId={rightSidebarWorkdirInfo.remoteHostId}
+              />
+            )}
           </div>
         </BuiltinPanelBridgeProvider>
         {/* 拖面板换位(B3 转正;M3 起 mac 同步开闸——mac 顶栏全部保留窗口拖拽,
