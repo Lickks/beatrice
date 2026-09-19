@@ -332,6 +332,9 @@ export const messages = sqliteTable(
       // 所有普通历史读取都不可见；content.handoff 只在下一次发送的 wire 前缀消费。
       // 'message_tombstone':被删除消息的无内容墓碑，保留 id/client_id 仅用于阻止
       // 外部原生 transcript importer 把同一消息重新导入；正文/元数据均已清空。
+      // user 行删除不落这个 role，而是保留 role='user' 的 user 墓碑（rewind_at
+      // 非空 + content='null'）：轮次边界扫描要靠 user 身份认出「这里曾有真实
+      // user 轮」，否则相邻两轮 AI 输出会合并。
       enum: [
         'user',
         'assistant',

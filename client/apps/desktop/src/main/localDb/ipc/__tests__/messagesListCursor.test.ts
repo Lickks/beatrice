@@ -1045,6 +1045,35 @@ describe('getMessageDeletionTarget', () => {
       deletedClientIds: ['user'],
     });
   });
+
+  it('a deleted user row still bounds its round: deleting the next reply leaves prior rounds intact', async () => {
+    const sqlite = createDb();
+    sqlite.prepare('INSERT INTO sessions (id, cleared_at) VALUES (?, NULL)').run('s1');
+    sqlite
+      .prepare(
+        `
+      INSERT INTO messages (
+        id, client_id, session_id, role, content, tool_use_id, agent_meta, created_at, rewind_at
+      ) VALUES
+        ('u1', 'u1', 's1', 'user', '"1+1"', NULL, NULL, 1000, NULL),
+        ('a1', 'a1', 's1', 'assistant', '"2"', NULL, NULL, 1100, NULL),
+        ('u2', 'u2', 's1', 'user', 'null', NULL, NULL, 1200, 900),
+        ('a2', 'a2', 's1', 'assistant', '"4"', NULL, NULL, 1300, NULL)
+    `,
+      )
+      .run();
+
+    // u2 已被删除（user 墓碑：role 保留 user、rewind_at 非空、content='null'）。
+    // 删 a2 时轮次边界必须停在 u2，只带走 a2，不能把上一轮的 a1 一起合并删掉。
+    await expect(getMessageDeletionTarget('s1', 'a2')).resolves.toEqual({
+      id: 'a2',
+      role: 'assistant',
+      deletedClientIds: ['a2'],
+      subagentTurnWindow: {
+        startedAtInclusive: 1_200,
+      },
+    });
+  });
 });
 
 describe('readPriorUserRoundCost', () => {

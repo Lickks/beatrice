@@ -448,7 +448,7 @@ function messageDelete(readyDb, args) {
 
   return readyDb.transaction(() => {
     const selectTarget = readyDb.prepare(
-      "SELECT id, client_id AS clientId, tool_use_id AS toolUseId FROM messages WHERE session_id = ? AND client_id = ? AND role IN ('user', 'assistant', 'tool_use', 'tool_result', 'ask_user', 'plan_review', 'thinking', 'error') AND rewind_at IS NULL LIMIT 1",
+      "SELECT id, client_id AS clientId, role, tool_use_id AS toolUseId FROM messages WHERE session_id = ? AND client_id = ? AND role IN ('user', 'assistant', 'tool_use', 'tool_result', 'ask_user', 'plan_review', 'thinking', 'error') AND rewind_at IS NULL LIMIT 1",
     );
     const targets = clientIds.map((clientId) => {
       const target = selectTarget.get(sessionId, clientId);
@@ -527,8 +527,19 @@ function messageDelete(readyDb, args) {
     const scrubTarget = readyDb.prepare(
       "UPDATE messages SET role = 'message_tombstone', content = 'null', tool_use_id = NULL, agent_meta = NULL, agent_kind = NULL, rewind_at = ? WHERE id = ? AND session_id = ? AND client_id = ? AND role IN ('user', 'assistant', 'tool_use', 'tool_result', 'ask_user', 'plan_review', 'thinking', 'error') AND rewind_at IS NULL",
     );
+    // user 行保留 role='user' 落成墓碑（content 清成哨兵 'null'）：轮次边界扫描靠
+    // role='user' + rewind_at 非空 + content='null' 认出「这里曾有真实 user 轮」，
+    // 否则删掉 user 行后相邻两轮 AI 输出会合并，再删任何一个都会带走另一个。
+    const scrubUserTarget = readyDb.prepare(
+      "UPDATE messages SET content = 'null', tool_use_id = NULL, agent_meta = NULL, agent_kind = NULL, rewind_at = ? WHERE id = ? AND session_id = ? AND client_id = ? AND role = 'user' AND rewind_at IS NULL",
+    );
     for (const target of targets) {
-      const scrubbed = scrubTarget.run(updatedAt, target.id, sessionId, target.clientId);
+      const scrubbed = (target.role === 'user' ? scrubUserTarget : scrubTarget).run(
+        updatedAt,
+        target.id,
+        sessionId,
+        target.clientId,
+      );
       if (scrubbed.changes !== 1) {
         throw Object.assign(new Error('Message 删除竞态: ' + target.clientId), {
           code: 'PRECONDITION_FAILED',

@@ -1525,8 +1525,10 @@ describe('db worker tx handlers', () => {
           rewind_at: 500,
         },
         {
+          // autoResume 是 user 行：user 墓碑保留 role='user'，轮次边界扫描靠它
+          // 认出「这里曾有（隐藏的）user 轮」。
           id: 'auto-resume',
-          role: 'message_tombstone',
+          role: 'user',
           content: 'null',
           agent_meta: null,
           rewind_at: 500,
@@ -1601,6 +1603,63 @@ describe('db worker tx handlers', () => {
         },
       ]);
       }, { useInlineWorker });
+    },
+  );
+
+  it.each([false, true])(
+    'message.delete keeps the deleted user row identifiable so rounds stay bounded (inline=%s)',
+    async (useInlineWorker) => {
+      await withClient(async (client) => {
+        await seedSession(client, 's1');
+        for (const [id, role, createdAt] of [
+          ['u1', 'user', 100],
+          ['a1', 'assistant', 200],
+          ['u2', 'user', 300],
+          ['a2', 'assistant', 400],
+        ] as const) {
+          await client.exec(
+            'INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [id, id, 's1', role, JSON.stringify(id), createdAt],
+          );
+        }
+
+        await expect(
+          client.tx('message.delete', {
+            sessionId: 's1',
+            clientIds: ['u2'],
+            contextMarker: {
+              id: 'ctx-id',
+              clientId: 'ctx-client',
+              content: '{"handoff":"user row","consumed":false}',
+              createdAt: 500,
+            },
+            updatedAt: 500,
+          }),
+        ).resolves.toEqual({
+          messages: [{ messageId: 'u2', clientId: 'u2' }],
+          subagentRunIds: [],
+        });
+
+        // user 墓碑保留 role='user'（content 清成哨兵 'null'）：轮次边界扫描要认出
+        // u2 曾是真实 user 轮，删掉它之后 a1/a2 仍是两轮，而不是合并成一轮。
+        await expect(
+          client.query<{
+            id: string;
+            role: string;
+            content: string;
+            rewind_at: number | null;
+          }>(
+            'SELECT id, role, content, rewind_at FROM messages WHERE session_id = ? ORDER BY created_at',
+            ['s1'],
+          ),
+        ).resolves.toEqual([
+          { id: 'u1', role: 'user', content: '"u1"', rewind_at: null },
+          { id: 'a1', role: 'assistant', content: '"a1"', rewind_at: null },
+          { id: 'u2', role: 'user', content: 'null', rewind_at: 500 },
+          { id: 'a2', role: 'assistant', content: '"a2"', rewind_at: null },
+          { id: 'ctx-id', role: 'context_rebuild', content: '{"handoff":"user row","consumed":false}', rewind_at: 500 },
+        ]);
+      });
     },
   );
 

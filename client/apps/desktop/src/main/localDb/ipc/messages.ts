@@ -768,10 +768,9 @@ export async function getMessageDeletionTarget(
     gt(messages.createdAt, row.createdAt),
     and(eq(messages.createdAt, row.createdAt), gt(messageRowid, row.rowid)),
   );
-  const visibleUser = and(
+  const userBoundary = and(
     eq(messages.sessionId, sessionId),
     eq(messages.role, 'user'),
-    isNull(messages.rewindAt),
     afterClear,
   );
   type UserBoundaryRow = {
@@ -779,6 +778,7 @@ export async function getMessageDeletionTarget(
     rowid: number;
     agentMeta: string | null;
     content: string;
+    rewindAt: number | null;
   };
   const scanRealUserBoundary = async (
     direction: 'prior' | 'next',
@@ -791,17 +791,24 @@ export async function getMessageDeletionTarget(
           rowid: messageRowid,
           agentMeta: messages.agentMeta,
           content: messages.content,
+          rewindAt: messages.rewindAt,
         })
         .from(messages)
-        .where(and(visibleUser, cursor))
+        .where(and(userBoundary, cursor))
         .orderBy(
           direction === 'prior' ? desc(messages.createdAt) : asc(messages.createdAt),
           direction === 'prior' ? desc(messageRowid) : asc(messageRowid),
         )
         .limit(MESSAGE_DELETION_USER_BOUNDARY_PAGE_SIZE);
-      const boundary = candidates.find(
-        (candidate) => !isHiddenContinuationUserMessage(candidate.agentMeta, candidate.content),
-      );
+      const boundary = candidates.find((candidate) => {
+        if (candidate.rewindAt !== null) {
+          // user 墓碑（删除时保留 role、content 清成哨兵 'null'）：这里曾有真实
+          // user 轮，继续当边界，否则相邻两轮 AI 输出会合并。rewind_at 非空但
+          // content 非哨兵的是 rewind 掉的 live user 行，不算边界、继续向外扫。
+          return candidate.content === 'null';
+        }
+        return !isHiddenContinuationUserMessage(candidate.agentMeta, candidate.content);
+      });
       if (boundary) return boundary;
       const last = candidates.at(-1);
       if (!last || candidates.length < MESSAGE_DELETION_USER_BOUNDARY_PAGE_SIZE) return undefined;
