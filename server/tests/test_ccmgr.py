@@ -231,7 +231,7 @@ def test_daemon_env_drops_server_secrets() -> None:
             for name in ("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS"):
                 os.environ.pop(name, None)
             env = host._build_daemon_env(op, op.id)
-            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "8"
+            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "5"
         finally:
             for name, value in saved.items():
                 if value is None:

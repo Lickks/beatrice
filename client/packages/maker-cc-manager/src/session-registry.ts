@@ -387,7 +387,7 @@ const DEFAULT_BUFFER_CAPACITY = 4000;
 const DEFAULT_KILL_SETTLE_WATCHDOG_MS = 10_000;
 const DEFAULT_KILL_CLOSE_GRACE_MS = 5_000;
 /** Default: at most 8 live sessions per operator daemon (working-set cap). */
-const DEFAULT_MAX_LIVE_SESSIONS = 8;
+const DEFAULT_MAX_LIVE_SESSIONS = 5;
 
 export class SessionRegistry {
   private readonly sessions = new Map<string, SessionState>();

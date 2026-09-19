@@ -430,7 +430,7 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
     | ((sessionId: string, timeoutMs: number) => Promise<import('../server.js').ClientCtx | undefined>)
     | undefined;
 
-  const maxLiveSessions = parseEnvInt('CC_MGR_MAX_LIVE_SESSIONS', 8);
+  const maxLiveSessions = parseEnvInt('CC_MGR_MAX_LIVE_SESSIONS', 5);
   // 跨洋 WebSocket 桥判死~60s + 重连退避最长~75s(见 session-registry.ts
   // DEFAULT_BUFFER_CAPACITY 注释),取整留出余量:桥接抖动期间没找到 attached
   // client 时,等这么久再判定失败,而不是抖动的第一瞬间就 deny。

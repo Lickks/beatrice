@@ -271,7 +271,7 @@ def sessions_max_live() -> int:
             return max(1, min(100, int(env)))
         except ValueError:
             pass
-    return 8
+    return 5
 
 
 def upload_max_bytes() -> int:

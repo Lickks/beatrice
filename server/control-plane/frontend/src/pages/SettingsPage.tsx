@@ -118,7 +118,7 @@ function toForm(settings: ControlSettings): FormState {
     codexAuthMode: settings.auth?.engines?.codex || settings.auth?.mode || settings.engine?.mode || "gateway",
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
-    maxLiveSessions: String(settings.session_policy?.max_live ?? 8),
+    maxLiveSessions: String(settings.session_policy?.max_live ?? 5),
     uploadMaxMb: String(Math.round((settings.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
     uploadSshEnabled: settings.upload?.ssh_enabled === true,
     workspaceQuotaEnabled: settings.workspace?.quota_enabled === true,
