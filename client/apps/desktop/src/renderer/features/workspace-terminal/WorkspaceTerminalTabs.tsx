@@ -150,7 +150,6 @@ export function WorkspaceTerminalTabs({
             title={label}
             titleText={label}
             fadeTitle
-            titleClassName="min-w-0"
             // 共用弹性行时页签自己就是那个可伸缩的槽位（与 RSB 槽位同一组 min/max；
             // 基类的 `w-auto max-w-36 shrink-0` 被覆盖成"可收缩"）。
             className={shareRow ? 'min-w-[3.75rem] max-w-36 shrink' : undefined}

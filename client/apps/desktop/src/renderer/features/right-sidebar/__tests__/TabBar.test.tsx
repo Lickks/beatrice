@@ -351,6 +351,106 @@ describe('TabPillShell 标题渐隐按需上', () => {
   });
 });
 
+describe('TabPillShell × 不占布局宽度（页签挤窄时保住标题）', () => {
+  function renderPill(closeVisibility?: 'hover' | 'always', className?: string) {
+    render(
+      <TabPillShell
+        active={false}
+        icon={null}
+        title="浏览器"
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        closeAriaLabel="close"
+        closeVisibility={closeVisibility}
+        className={className}
+      />,
+    );
+    const pill = document.querySelector('.group') as HTMLElement;
+    const close = screen.getByLabelText('close');
+    return { pill, close };
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('× 是绝对定位，标题因此能一路铺到右内边距', () => {
+    // 原来「×」是行内 flex 子项（opacity-0 只是看不见，位置照占 16px）。页签最窄
+    // 只到 60px，固定开销 32px + × 16px 正好吃光 —— 标题可用宽归零，只剩一个图标。
+    const { close } = renderPill();
+    expect(close.className).toContain('absolute');
+    // 绝对定位的元素不参与 flex 布局；`shrink-0` 是行内子项才需要的。
+    expect(close.className).not.toContain('shrink-0');
+  });
+
+  it('内边距/间距照 ZCode 口径（左 6 / 右 8 / 间距 4）', () => {
+    const { pill } = renderPill();
+    expect(pill.className).toContain('pl-1.5');
+    expect(pill.className).toContain('pr-2');
+    expect(pill.className).toContain('gap-1');
+    // 旧的开销类不许残留（它们就是标题被挤没的直接原因）。
+    expect(pill.className).not.toContain('px-2.5');
+    expect(pill.className).not.toContain('gap-1.5');
+    // 绝对定位的 × 需要 pill 做定位锚点。
+    expect(pill.className).toContain('relative');
+  });
+
+  it('hover 显形的 × 隐藏时必须同时不可点', () => {
+    // × 现在盖在标题右端：只设 opacity-0 的话，一枚看不见的按钮仍可点，误点范围
+    // 落在文字里 —— 用户想点页签却被关掉了。
+    const { close } = renderPill('hover');
+    expect(close.className).toContain('opacity-0');
+    expect(close.className).toContain('pointer-events-none');
+    expect(close.className).toContain('group-hover:pointer-events-auto');
+    expect(close.className).toContain('group-hover:opacity-100');
+  });
+
+  it('常驻的 × 不做显隐切换', () => {
+    const { close } = renderPill('always');
+    expect(close.className).not.toContain('opacity-0');
+    expect(close.className).not.toContain('pointer-events-none');
+  });
+
+  it('标题右缘按 × 是否常驻预留渐隐量', () => {
+    // × 不占布局，让位只能靠把标题末段压透明（ZCode 的 --tab-fade-offset 同款）；
+    // 常驻 × 等于永远让位，hover 显形的则划过才让。
+    expect(renderPill('always').pill.className).toContain('[--tab-fade-offset:1.25rem]');
+    cleanup();
+    const { pill } = renderPill('hover');
+    expect(pill.className).toContain('[--tab-fade-offset:0px]');
+    expect(pill.className).toContain('group-hover:[--tab-fade-offset:1.25rem]');
+  });
+
+  it('开了 fadeTitle 的标题裁掉而不是打省略号', () => {
+    // 省略号正好落在 × 的让位区里，与渐隐叠起来是一段认不出的糊字。
+    render(
+      <TabPillShell
+        active={false}
+        icon={null}
+        title="很长的标题"
+        fadeTitle
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        closeAriaLabel="close"
+      />,
+    );
+    const title = screen.getByText('很长的标题');
+    expect(title.className).toContain('overflow-hidden');
+    expect(title.className).toContain('whitespace-nowrap');
+    expect(title.className).not.toContain('truncate');
+  });
+
+  it('RSB 页签也吃这一套（TabPill 传了 fadeTitle 与 hover 显形的 ×）', () => {
+    renderStrip();
+    const pill = pillFor(LABEL_FILE);
+    const close = screen.getAllByLabelText('rightSidebar.tabs.tabCloseAria')[0];
+    expect(close.className).toContain('absolute');
+    // 标题被裁时走渐隐那套（jsdom 测不到布局，此时不上遮罩，但裁切口径必须一致）。
+    const title = pill.querySelector('span.overflow-hidden');
+    expect(title).not.toBeNull();
+    expect(title?.className).toContain('overflow-hidden');
+    expect(title?.className).not.toContain('truncate');
+  });
+});
+
 describe('TabStrip 未知 kind 前向兼容(2026-07-09 React #130 事故回归)', () => {
   // DB 里的 kind 是自由文本:更新版本 / 并行 dev 分支可能写入本版本不认识的
   // kind(事故实例:'orca-workers',该 kind 现已注册,用例改用仍未注册的假想

@@ -652,6 +652,9 @@ function TabPill({
       onContextMenu={onContextMenu}
       closeAriaLabel={closeAriaLabel}
       closeVisibility={pillVariant === 'flush' ? 'hover' : 'always'}
+      // 标题装不下时右缘渐隐而不是打省略号（ZCode 口径）。省略号正好落在 × 的让位区
+      // 里，会跟渐隐叠成一段认不出的糊字 —— 页签挤窄时「浏…」比「浏览」难认得多。
+      fadeTitle
       middleClickCloses
     />
   );
@@ -677,6 +680,10 @@ export interface TabPillShellProps {
   /**
    * × 的显形方式:'hover' = 划过才出现(ZCode 终端页签的样子);
    * 'always' = 常驻。RSB 的 flush 页签用 hover、chip 用 always(见原注释)。
+   *
+   * 两种都是**绝对定位**、不占布局宽度:它跟着标题右端那一小段走,而不是把标题往左挤。
+   * 显形由 opacity 控,隐藏时必须同时 pointer-events-none,否则一枚看不见的 × 仍然
+   * 可点(尤其现在它盖在标题上,误点范围就落在文字里)。
    */
   closeVisibility?: 'hover' | 'always';
   /**
@@ -686,12 +693,12 @@ export interface TabPillShellProps {
    * 溢出时那一段就是末字本身:「终端 1」整块才五十来像素,数字正好落在这 0.5rem 里,
    * 于是显示成发虚的灰字(细笔画的中文同样会被压掉一点)。判据靠实测宽度,见
    * `useTitleOverflowMask`。
+   *
+   * 开了它,标题右端还会按 `--tab-fade-offset` 额外让出一段给绝对定位的 ×（见 TITLE_FADE_STYLE）。
    */
   fadeTitle?: boolean;
   /** pill 本体的额外类 —— 终端页签用它做「按条数均分、越多人越窄」。 */
   className?: string;
-  /** 标题外层 span 的额外类。 */
-  titleClassName?: string;
   /** 标题之后、× 之前的内容(终端页签用它显示退出码)。 */
   trailing?: React.ReactNode;
   pillRef?: React.Ref<HTMLDivElement>;
@@ -720,7 +727,6 @@ export function TabPillShell({
   closeVisibility = 'hover',
   fadeTitle = false,
   className,
-  titleClassName,
   trailing,
   pillRef,
   style,
@@ -759,7 +765,11 @@ export function TabPillShell({
       }
       className={cn(
         // max-w-36(9rem) = ZCode 的 pill 上限：标题再长也封顶，配合标题右缘渐隐。
-        'group flex h-[30px] w-auto max-w-36 shrink-0 items-center gap-1.5 px-2.5 text-12 transition-colors',
+        //
+        // 内边距 / 间距照 ZCode 的 `px-1.5 pr-2 gap-1`（左 6 / 右 8 / 间距 4）。页签最窄
+        // 只到 60px，每 1px 都直接决定还剩几个字能显示：原来 px-2.5 + gap-1.5 光固定开销
+        // 就 32px，加上常驻占位的 ×（16px）正好把 60px 吃光，页签一挤就只剩一个图标。
+        'group relative flex h-[30px] w-auto max-w-36 shrink-0 items-center gap-1 pl-1.5 pr-2 text-12 transition-colors',
         pillVariant === 'chip' ? 'rounded-lg' : 'rounded-t-lg',
         active
           ? cn(
@@ -769,6 +779,12 @@ export function TabPillShell({
               pillVariant === 'chip' ? 'border' : 'border-l border-r border-t',
             )
           : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
+        // 标题右缘给 × 让出多少渐隐量。× 不占布局，靠把标题末段压透明来"让位"，
+        // 所以 hover 时文字不会重排（ZCode 的 `--tab-fade-offset` 同款做法）。
+        // 常驻 ×（chip 变体）等于永远让位。
+        closeVisibility === 'always'
+          ? '[--tab-fade-offset:1.25rem]'
+          : '[--tab-fade-offset:0px] group-hover:[--tab-fade-offset:1.25rem] group-focus-within:[--tab-fade-offset:1.25rem]',
         className,
       )}
     >
@@ -776,7 +792,7 @@ export function TabPillShell({
         type="button"
         onClick={onActivate}
         title={titleText}
-        className="flex min-w-0 items-center gap-1.5 max-w-[160px]"
+        className="flex min-w-0 items-center gap-1 max-w-[160px]"
       >
         <span
           className={cn(
@@ -788,7 +804,11 @@ export function TabPillShell({
         </span>
         <span
           ref={titleRef}
-          className={cn('truncate', fadeTitle && 'min-w-0', titleClassName)}
+          // 开了 fadeTitle 就走 ZCode 那条「裁掉 + 右缘渐隐」：不打省略号 —— 省略号正好
+          // 落在 × 的让位区里，会跟渐隐叠成一段糊字。没开 fadeTitle 的保持省略号。
+          className={cn(
+            fadeTitle ? 'min-w-0 overflow-hidden whitespace-nowrap' : 'truncate',
+          )}
           // 引擎无关的"当前在上遮罩"标记：mask-image 的值带 calc()，jsdom 的样式
           // 解析会整条丢掉（真实 Chromium 正常），只按 style 断言测不出东西。
           data-title-fade={titleFadeOn ? '' : undefined}
@@ -807,8 +827,10 @@ export function TabPillShell({
         }}
         aria-label={closeAriaLabel}
         className={cn(
-          'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[var(--text-tertiary)] transition-opacity hover:text-[var(--text-primary)]',
-          closeVisibility === 'hover' && 'opacity-0 group-hover:opacity-100',
+          // 绝对定位贴在 pill 右端、垂直居中：不参与布局，标题因此能一路铺到右内边距。
+          'absolute top-1/2 right-2 inline-flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-tertiary)] transition-opacity hover:text-[var(--text-primary)]',
+          closeVisibility === 'hover' &&
+            'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100',
         )}
       >
         <X size={10} />
@@ -818,13 +840,18 @@ export function TabPillShell({
 }
 
 /**
- * 标题右缘 0.5rem 渐隐(ZCode 同款)。用 mask-image 而不是叠色块:透出的是宿主栏
+ * 标题右缘渐隐(ZCode 同款)。用 mask-image 而不是叠色块:透出的是宿主栏
  * 自己的背景,亮/暗/任意主题天然正确,不需要针对主题取色。走 inline style 而非
  * Tailwind 任意值类 —— 值里带逗号与 calc(),写在类名里要转义且不可读。
+ *
+ * 渐隐起点留出 `--tab-fade-offset`(由 pill 按 hover / 常驻 × 设定):× 是绝对定位
+ * 浮在标题右端的,让位只能靠把那一小段压透明,不能靠缩窄标题 —— 后者会重排文字。
  */
 const TITLE_FADE_STYLE: React.CSSProperties = {
-  WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 0.5rem), transparent)',
-  maskImage: 'linear-gradient(to right, black calc(100% - 0.5rem), transparent)',
+  WebkitMaskImage:
+    'linear-gradient(to right, black calc(100% - var(--tab-fade-offset, 0px) - 0.5rem), transparent calc(100% - var(--tab-fade-offset, 0px)))',
+  maskImage:
+    'linear-gradient(to right, black calc(100% - var(--tab-fade-offset, 0px) - 0.5rem), transparent calc(100% - var(--tab-fade-offset, 0px)))',
 };
 
 /**
