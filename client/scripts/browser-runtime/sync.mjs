@@ -8,7 +8,7 @@
  *   3. packages/normalization-core/src/** (GitHub tarball, unpublished pkg) -> _generated/packages/normalization-core/
  *   4. SSRF/security leaf closure under src/infra/** + src/security/** + src/config/zod-schema.* (tarball)
  *                                          -> _generated/leaf/
- *   5. @openclaw/fs-safe@<ver> npm dist    (NOT in repo; published) -> _generated/vendor/fs-safe/
+ *   5. @openclaw/fs-safe@<ver> dist        (NOT in repo; published) -> _generated/vendor/fs-safe/
  *
  * Import rewriting (mechanical, deterministic):
  *   - `openclaw/plugin-sdk/<x>`         -> ../shim/<x>.js              (hand-written shim)
@@ -135,6 +135,44 @@ function ghPreflight() {
         'Install it from https://cli.github.com/ and run `gh auth login`, then retry.',
     );
   }
+}
+
+/**
+ * Fetch a published package's tarball straight from the registry.
+ *
+ * The tarball URL is resolved from the packument's `dist.tarball` rather than
+ * assembled by hand — scoped names do not map mechanically onto the tarball
+ * filename. `dist.integrity` is required and verified, so a registry-side
+ * substitution cannot silently change what gets vendored.
+ */
+async function downloadRegistryTarball(packageName, version, dest) {
+  const metaUrl = `https://registry.npmjs.org/${encodeURIComponent(packageName)}`;
+  let versionMeta;
+  try {
+    const response = await fetch(metaUrl);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    versionMeta = (await response.json()).versions?.[version];
+  } catch (error) {
+    throw new Error(`registry packument fetch failed for ${packageName}: ${error.message}`);
+  }
+  if (!versionMeta) {
+    throw new Error(`${packageName}@${version} not found in the registry packument`);
+  }
+  const tarballUrl = versionMeta.dist?.tarball;
+  const integrity = versionMeta.dist?.integrity;
+  if (!tarballUrl || !integrity) {
+    throw new Error(`${packageName}@${version} packument is missing dist.tarball / dist.integrity`);
+  }
+  const response = await fetch(tarballUrl);
+  if (!response.ok) throw new Error(`tarball download failed: HTTP ${response.status}`);
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const [algorithm, expected] = integrity.split('-');
+  if (algorithm !== 'sha512') throw new Error(`unsupported integrity algorithm: ${algorithm}`);
+  const actual = crypto.createHash('sha512').update(buffer).digest('base64');
+  if (actual !== expected) {
+    throw new Error(`${packageName}@${version} integrity mismatch: expected ${integrity}`);
+  }
+  fs.writeFileSync(dest, buffer);
 }
 
 /** Resolve a relative import inside a temp src tree to a .ts file path. */
@@ -399,7 +437,7 @@ function writeGen(relDest, raw, srcLabel, hashes, appliedPatches) {
   hashes[relDest] = sha256(Buffer.from(patched));
 }
 
-function main() {
+async function main() {
   const checkMode = process.argv.includes('--check');
   ghPreflight();
   const lock = readJson(lockPath);
@@ -502,10 +540,11 @@ function main() {
     );
   }
 
-  // 5. fs-safe dist from npm (zero-dep ESM, vendored as a unit)
-  console.log('[browser-runtime] packing @openclaw/fs-safe from npm...');
+  // 5. fs-safe dist from the registry (zero-dep ESM, vendored as a unit)
+  console.log(`[browser-runtime] fetching @openclaw/fs-safe@${fsSafeVer} from the registry...`);
   const fsTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fssafe-'));
-  shHide(`cd ${JSON.stringify(fsTmp)} && npm pack @openclaw/fs-safe@${fsSafeVer} >/dev/null 2>&1 && tar -xzf *.tgz`);
+  await downloadRegistryTarball('@openclaw/fs-safe', fsSafeVer, path.join(fsTmp, 'fs-safe.tgz'));
+  shHide(`cd ${JSON.stringify(fsTmp)} && tar -xzf fs-safe.tgz`);
   const distSrc = path.join(fsTmp, 'package/dist');
   let fsSafeCount = 0;
   for (const f of fs.readdirSync(distSrc)) {
@@ -575,4 +614,4 @@ function main() {
   console.log('[browser-runtime] next: typecheck to surface remaining shim gaps (src/shim/*).');
 }
 
-main();
+await main();
