@@ -141,18 +141,19 @@ export function WorkspaceTerminalTabs({
       {bucket.tabs.map((tab, index) => {
         const active = groupActive && tab.id === activeTabId;
         const label = t('rightSidebar.terminal.tabOrdinal', { n: index + 1 });
-        return (
+        const pill = (
           <TabPillShell
-            key={tab.id}
+            key={shareRow ? undefined : tab.id}
             active={active}
             pillVariant={pillVariant}
             icon={<TerminalIcon size={13} />}
             title={label}
             titleText={label}
-            // 共用弹性行时页签自己就是那个槽位，吃与 RSB 页签**同一份**宽度规则
-            // （定基准 156px、下限 60px —— 见 TabBar 的 TAB_SLOT_CLASS）。基类那条
-            // `w-auto max-w-36 shrink-0` 被整条覆盖。
-            className={shareRow ? TAB_SLOT_CLASS : undefined}
+            // 共用弹性行时：外层那层槽位（见下）吃宽度规则，本 pill 填满它 —— 与
+            // RSB 页签**同形**（SortableList 的 row 是裸槽位、内层 pill `w-full`）。
+            // 两边形状不同会算不出一样的宽度：实测 RSB 槽位 102.7px、终端 pill 直接
+            // 当 flex item 时 107.5px（差 4.8px），同一行里一眼看得出不齐。
+            className={shareRow ? 'w-full min-w-0 max-w-none' : undefined}
             // 右键弹的是终端自己的菜单（换停靠位置 / 关闭此终端），不是 RSB 那套
             // 「关闭其他 / 关闭所有」—— 后者作用于 RSB tab id，对终端没有意义。
             // 中键关闭仍不支持：这条菜单是常驻的关闭入口，× 划过才显形，误触风险
@@ -168,6 +169,15 @@ export function WorkspaceTerminalTabs({
             closeVisibility="hover"
             trailing={exitedBadgeState(tab.state) ? <ExitedBadge state={tab.state} /> : null}
           />
+        );
+        // 共用弹性行时才套槽位；底部横条那条行里终端是唯一内容，pill 自己就是 flex
+        // item（自然宽），套一层反而会多出个不受控的盒子。
+        return shareRow ? (
+          <div key={tab.id} className={TAB_SLOT_CLASS}>
+            {pill}
+          </div>
+        ) : (
+          pill
         );
       })}
       {onAdd && (
