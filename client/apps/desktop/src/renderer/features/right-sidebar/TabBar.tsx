@@ -406,18 +406,19 @@ export function TabStrip({
         className,
       )}
     >
-      {/* drag/no-drag 口径:no-drag 只挖在真正可交互的元素上(tabs scroll 容器、
-          「+」wrapper),TabStrip 根节点不整体 no-drag —— 根是 flex-1,tabs 少时
-          「+」右侧的大片空白仍归宿主栏的 drag region,保证 Mac 合并顶栏 / Win
-          TabBar 的空白区都能拖动窗口(Codex 同款:整条 drag、按钮挖洞)。 */}
-      {/* tabs scroll 容器 +「+」按钮并排,共同占据左半。
-          布局口径(2026-09-18 定,照 ZCode 侧栏页签条的形状):
-            - scroll 容器**不被撑满**(`min-w-0`,不加 flex-1):页签装得下时它的宽度
-              就是页签总宽,「+」因此紧贴最右那个页签;装不下才被收缩,里面的行随之
-              拿到确定宽度、页签开始分摊。两种状态在临界点连续,不会跳。
-            - scroll 容器与「+」是**兄弟节点**:「+」shrink-0,页签真溢出了它也不被
-              推走。以前记的"「+」放容器里会被 overflow/mask 砍掉 dropdown"已不成立
-              —— dropdown 现在 portal 到 body(fixed + rAF 跟踪 anchor),不受裁剪。
+      {/* drag/no-drag 口径:no-drag 只挖在真正可交互的元素上(页签 pill、
+          「+」wrapper、▾/窗口控件各自自挖),横滑容器与弹性行不挖 —— 否则容器
+          flex-1 占满整行后,「+」右侧的空白拖动区会被整体吃掉,Win TabBar /
+          detached 窗口就没法拖了(Codex 同款:整条 drag、按钮挖洞)。 */}
+      {/* tabs scroll 容器占满「▾」之后的整行，「+」在它**里面**、弹性行末尾。
+          布局口径(照 ZCode 侧栏页签条的形状):
+            - scroll 容器 `flex-1` 占满整行：页签槽位从定基准 156px 长起、封顶
+              156px，装得下时每个页签都是正常宽、剩余空白留在行尾 ——「+」贴在
+              最后一个页签旁边，不会被顶到面板最右端。
+            - 「+」必须在横滑容器**里面**：它在外面的兄弟位置时，flex-1 的容器
+              会把它顶到最右（试过，用户报了回退）；在里面则贴着末尾页签、随页签
+              一起滚（页签溢出时要滚到最右才看得到，ZCode 同款）。dropdown
+              portal 到 body(fixed + rAF 跟踪 anchor)，不受容器 overflow/mask 裁剪。
             - 垂直对齐随 pillVariant:flush 用 items-end(pill 底边贴宿主栏底边,
               chrome 风格),chip 用 items-center(与宿主栏其它控件同一中线)。 */}
       {/* 页签总览入口（▾）—— 钉在最左端、横滑容器之外：它是「从一堆页签里挑一个」
@@ -425,16 +426,14 @@ export function TabStrip({
       {overview}
       <div
         ref={tabsScrollRef}
-        // 横滑容器**按内容宽**待着（`min-w-0` + 默认的 `flex: 0 1 auto`）：页签装得下
-        // 时它的宽度就是页签总宽，「+」因此紧贴最右那个页签；装不下才被收缩，里面的
-        // 行随之拿到一个确定宽度、页签开始分摊，分到底还没完才由本容器横滑。
-        // 曾经给它加过 `flex-1`（对齐 ZCode 的 `flex-1 overflow-x-auto`），那是错的：
-        // 它永远占满整行，页签少时「+」被顶到面板最右端（用户报的回退）。ZCode 那条
-        // `flex-1` 之所以成立，是因为它的「+」在横滑容器**里面**、随页签一起滚。
-        className="min-w-0 overflow-x-auto scrollbar-hide"
+        className="min-w-0 flex-1 overflow-x-auto scrollbar-hide"
         style={
           {
-            WebkitAppRegion: 'no-drag',
+            // 这里**不再整体挖 no-drag**（曾经挖过）：容器 flex-1 占满整行后,整体
+            // 挖洞会把 detached 窗口标题栏「+」右侧的空白拖动区一起吃掉。app-region
+            // 的 drag 覆盖整个子树、只有显式 no-drag 的元素才挖洞 —— 所以挖洞收窄
+            // 到真正可交互的元素上（TabPillShell 根节点、「+」wrapper），空白区靠
+            // 继承维持 drag。页签间的 4px gap 与行尾空白因此可拖窗,属预期。
             // 保留 scroll padding 作为键盘/触控滚动的浏览器提示;active pill 的
             // 程序滚动只调整本容器 scrollLeft,避免滚动外层 RSB chrome。
             scrollPaddingInline: 16,
@@ -490,42 +489,43 @@ export function TabStrip({
           />
           {/* 终端页签组 —— 非空时才占位（没有终端的会话不该多出一段空白）。 */}
           {extraTabs}
+          {/* 「+」按钮 wrapper:弹性行末尾、shrink-0。页签少时贴着最后一个页签(行尾空白留在
+              它右边)，溢出时随页签一起滚。dropdown portal 到 body(fixed 定位,以本
+              wrapper 为 anchor),不被容器 overflow/mask 裁剪。 */}
+          <div
+            ref={addButtonWrapperRef}
+            className={cn('relative flex shrink-0 items-center', addButtonWrapperClassName)}
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          >
+            <button
+              type="button"
+              aria-label={t('rightSidebar.tabs.addAria')}
+              aria-haspopup="menu"
+              aria-expanded={dropdownOpen}
+              onClick={() => setDropdownOpen((v) => !v)}
+              className={cn(
+                'inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors',
+                addButtonClassName,
+                dropdownOpen
+                  ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]'
+                  : 'text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+              )}
+            >
+              <Plus size={13} />
+            </button>
+            {dropdownOpen && (
+              <AddTabDropdown
+                anchorRef={addButtonWrapperRef}
+                onClose={() => setDropdownOpen(false)}
+                onSelect={(kind) => {
+                  onAdd(kind);
+                  setDropdownOpen(false);
+                }}
+                existingKinds={existingKinds}
+              />
+            )}
+          </div>
         </div>
-      </div>
-      {/* 「+」按钮 wrapper:scroll 容器外、shrink-0 永远可见。dropdown portal 到
-          body(fixed 定位,以本 wrapper 为 anchor),不被面板 overflow-hidden 切。 */}
-      <div
-        ref={addButtonWrapperRef}
-        className={cn('relative flex shrink-0 items-center', addButtonWrapperClassName)}
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        <button
-          type="button"
-          aria-label={t('rightSidebar.tabs.addAria')}
-          aria-haspopup="menu"
-          aria-expanded={dropdownOpen}
-          onClick={() => setDropdownOpen((v) => !v)}
-          className={cn(
-            'inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors',
-            addButtonClassName,
-            dropdownOpen
-              ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]'
-              : 'text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
-          )}
-        >
-          <Plus size={13} />
-        </button>
-        {dropdownOpen && (
-          <AddTabDropdown
-            anchorRef={addButtonWrapperRef}
-            onClose={() => setDropdownOpen(false)}
-            onSelect={(kind) => {
-              onAdd(kind);
-              setDropdownOpen(false);
-            }}
-            existingKinds={existingKinds}
-          />
-        )}
       </div>
 
       {/* Tab pill 右键菜单 —— 虚拟 trigger 在右键位置弹 DropdownMenu(跟
@@ -766,7 +766,10 @@ export function TabPillShell({
         // 内边距 / 间距照 ZCode 的 `px-1.5 pr-2 gap-1`（左 6 / 右 8 / 间距 4）。页签最窄
         // 只到 60px，每 1px 都直接决定还剩几个字能显示：原来 px-2.5 + gap-1.5 光固定开销
         // 就 32px，加上常驻占位的 ×（16px）正好把 60px 吃光，页签一挤就只剩一个图标。
-        'group relative flex h-[30px] w-auto max-w-36 shrink-0 items-center gap-1 pl-1.5 pr-2 text-12 transition-colors',
+        // 页签是可交互元素,必须自己挖 no-drag:宿主条(TabBar 根 / detached 标题栏)
+        // 是 app-region drag,横滑容器不再整体挖洞(见 TabStrip 的滚动容器注释),
+        // 不挖则点页签会变成拖窗口。
+        '[-webkit-app-region:no-drag] group relative flex h-[30px] w-auto max-w-36 shrink-0 items-center gap-1 pl-1.5 pr-2 text-12 transition-colors',
         pillVariant === 'chip' ? 'rounded-lg' : 'rounded-t-lg',
         active
           ? cn(

@@ -104,15 +104,31 @@ describe('TabStrip 页签溢出（照 ZCode 侧栏：先分摊宽度，装不下
     Object.defineProperty(el, 'scrollWidth', { value: scrollWidth, configurable: true });
   }
 
-  it('横滑容器按内容宽待着，页签少时「+」紧贴最后一个页签', () => {
+  it('横滑容器 flex-1 占满整行，「+」在容器里的弹性行末尾（ZCode 同款）', () => {
     renderStrip({ extraTabs: <div data-testid="terminal-tabs">Terminal</div> });
-    const cls = scrollerOf().classList;
-    // 曾经给它加过 flex-1（照 ZCode 的 `flex-1 overflow-x-auto` 抄）。那是错的：
-    // 容器永远占满整行，页签少时「+」被顶到面板最右端、离最后一个页签一大段空白。
-    // ZCode 那条 flex-1 成立是因为它的「+」在横滑容器里面、随页签一起滚。
-    expect(cls.contains('flex-1')).toBe(false);
-    // 内容宽 = 页签宽；min-w-0 让它装不下时还能被收缩（收缩才有分摊）。
+    const scroller = scrollerOf();
+    const cls = scroller.classList;
+    // 容器必须占满整行：页签槽位是定基准 156px（上限同为 156px），只有行有确定
+    // 宽度基准才生效、页签少时才是正常宽。容器按内容宽待着时（曾经的样子），
+    // 槽位的 max-content 贡献被 basis 封顶，行永远只有内容宽 —— 页签退回
+    // "文字多宽页签就多宽"，字展示不全（用户实测）。flex-1 之后页签少时空白留在
+    // 行尾，「+」仍紧贴最后一个页签（ZCode 的「+」就在横滑容器里面）。
+    expect(cls.contains('flex-1')).toBe(true);
     expect(cls.contains('min-w-0')).toBe(true);
+
+    // 「+」在弹性行末尾：贴着末尾页签，溢出时随页签一起滚。
+    const plus = screen.getByLabelText('rightSidebar.tabs.addAria');
+    const plusRow = plus.closest('.flex.gap-1');
+    expect(plusRow).not.toBeNull();
+    expect(plusRow!.parentElement).toBe(scroller);
+    // 行里「+」排在终端页签组之后。
+    expect(plus.parentElement!.previousElementSibling).toBe(screen.getByTestId('terminal-tabs'));
+
+    // 拖动区挖洞收窄：容器不整体挖 no-drag（否则 flex-1 会吃掉标题栏空白拖动区），
+    // 挖洞类落在 pill（TabPillShell 根）上，「+」wrapper 仍是内联 no-drag。
+    expect(cls.contains('[-webkit-app-region:no-drag]')).toBe(false);
+    const pill = document.querySelector<HTMLElement>('.right-sidebar-tab-sortable-row > *');
+    expect(pill!.classList.contains('[-webkit-app-region:no-drag]')).toBe(true);
   });
 
   it('两类页签的分组都不生成盒子 —— 页签是同一条弹性行的同级子项', () => {
