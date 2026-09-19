@@ -22,10 +22,11 @@
  *     收窄（下限 3.75rem、上限 9rem，与 RSB 槽位同一组数），窄到底才由外层横滑。这么
  *     做是因为两者并排在同一条行里：只让 RSB 收窄的话，行宽被终端占满，RSB 那些槽位
  *     会被挤到 0 宽、却照旧把字画在终端页签身上（用户截图里糊成一团的那种重叠）。
- *   - 底部横条（不传）里终端是唯一内容，保持自然宽、装不下就横滑 —— 对齐 ZCode 的
- *     终端面板（它的 pill 是 `w-auto max-w-36 flex-none shrink-0`，外面套
- *     `overflow-x-auto`）。那里收窄没有意义：压到 100px 时标题只剩 27px，「终端 8」
- *     放不下、被截成认不出的碎片，比横着滚一下糟得多。
+ *   - 底部横条（不传）里终端是唯一内容，但**吃同一份定基准槽位**（`TAB_SLOT_CLASS`）：
+ *     页签少时每个都是正常宽（基准 156px、封顶 156px），多了才一起收窄到 60px 底线，
+ *     再装不下才由宿主横滑 —— 与右栏、与 ZCode 同一套「默认正常宽、多了才变窄」的
+ *     观感。曾经这里保持自然宽（内容多宽页签就多宽），用户指出底部这条也该是同一套
+ *     宽度口径。
  *
  * **换停靠位置在页签右键菜单里**（对齐 VS Code：它的 `MenuId.TerminalTabContext`
  * 就挂着 `MoveToEditor`「Move Terminal into Editor Area」，反方向在编辑器页签那侧
@@ -91,8 +92,8 @@ interface Props {
    * 与其它页签**共用一条弹性行**（右栏那条行传 true，底部横条不传）。
    *
    * true 时本组件不生成盒子、每个页签自己成为一个可伸缩的槽位，与 RSB 页签在同一
-   * 行里一起分摊宽度；false 时整组按内容宽排、不被别人的槽位挤动。两种行为的理由
-   * 见文件顶部注释。
+   * 行里一起分摊宽度；false 时（底部横条）组占满整行、页签同样吃定基准槽位（两端
+   * 宿主共用同一份宽度口径），只是不与 RSB 页签同行分摊。理由见文件顶部注释。
    */
   shareRow?: boolean;
   className?: string;
@@ -135,8 +136,10 @@ export function WorkspaceTerminalTabs({
       data-testid="workspace-terminal-tabs"
       // `contents`（共用弹性行时）：本组不生成盒子，页签直接成为宿主那条行的子项，
       // 与 RSB 页签同等地参与分摊（见 shareRow 与文件顶部注释）。
-      // 否则 `w-max shrink-0`：整组按内容宽排，页签保持自然宽、装不下交给外层横滑。
-      className={cn(shareRow ? 'contents' : 'flex w-max shrink-0 items-center gap-1', className)}
+      // 否则（底部横条）`w-full`：组占满宿主横滑容器，页签的定基准才有确定行宽可分
+      // —— 组按内容宽（曾经的 `w-max`）待着时，槽位基准在 intrinsic 计算里被当成
+      // 上限，页签永远只有内容宽，跟右栏修过的是同一个坑。
+      className={cn(shareRow ? 'contents' : 'flex w-full items-center gap-1', className)}
     >
       {bucket.tabs.map((tab, index) => {
         const active = groupActive && tab.id === activeTabId;
@@ -153,7 +156,9 @@ export function WorkspaceTerminalTabs({
             // RSB 页签**同形**（SortableList 的 row 是裸槽位、内层 pill `w-full`）。
             // 两边形状不同会算不出一样的宽度：实测 RSB 槽位 102.7px、终端 pill 直接
             // 当 flex item 时 107.5px（差 4.8px），同一行里一眼看得出不齐。
-            className={shareRow ? 'w-full min-w-0 max-w-none' : undefined}
+            // 底部横条：pill 自己就是那个槽位，直接吃与右栏同一份宽度规则（基类的
+            // `w-auto max-w-36 shrink-0` 被覆盖）；共用弹性行时宽度归外层槽位。
+            className={shareRow ? 'w-full min-w-0 max-w-none' : TAB_SLOT_CLASS}
             // 右键弹的是终端自己的菜单（换停靠位置 / 关闭此终端），不是 RSB 那套
             // 「关闭其他 / 关闭所有」—— 后者作用于 RSB tab id，对终端没有意义。
             // 中键关闭仍不支持：这条菜单是常驻的关闭入口，× 划过才显形，误触风险
@@ -170,8 +175,7 @@ export function WorkspaceTerminalTabs({
             trailing={exitedBadgeState(tab.state) ? <ExitedBadge state={tab.state} /> : null}
           />
         );
-        // 共用弹性行时才套槽位；底部横条那条行里终端是唯一内容，pill 自己就是 flex
-        // item（自然宽），套一层反而会多出个不受控的盒子。
+        // 槽位层只有共用弹性行才需要；底部横条 pill 自己就是槽位。
         return shareRow ? (
           <div key={tab.id} className={TAB_SLOT_CLASS}>
             {pill}

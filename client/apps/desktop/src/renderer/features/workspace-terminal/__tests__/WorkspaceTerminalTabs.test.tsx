@@ -140,17 +140,26 @@ describe('WorkspaceTerminalTabs', () => {
     expect(screen.getByLabelText('rightSidebar.terminal.new')).toBeTruthy();
   });
 
-  it('keeps the group at its natural width when it owns the row (bottom dock)', () => {
-    // 底部横条上终端是唯一内容：整组按内容宽排，不被别人的弹性槽位挤动，装不下交给
-    // 外层横滑（对齐 ZCode 的终端面板：pill 是 `w-auto max-w-36 flex-none shrink-0`）。
+  it('bottom dock 吃同一份定基准槽位（默认正常宽、多了才收窄）', () => {
+    // 底部横条上终端是唯一内容，但宽度口径与右栏同一份（用户口径：两端宿主都得是
+    // "默认正常宽、页签多了才慢慢变窄"）：组占满宿主的横滑容器，pill 自己就是槽位
+    // （grow/shrink、基准与上限 9.75rem、下限 3.75rem），装不下才横滑。
+    // 曾经这里按内容宽（`w-max` + 自然宽 pill），页签永远只有文字宽 —— 与右栏修过
+    // 的是同一个 intrinsic 坑。
     renderTabs(bucket([{ id: 'a1' }], 'a1'));
     const group = screen.getByTestId('workspace-terminal-tabs');
-    expect(group.className).toContain('w-max');
-    expect(group.className).toContain('shrink-0');
+    expect(group.className).toContain('w-full');
+    expect(group.className).not.toContain('w-max');
+    expect(group.className).not.toContain('shrink-0');
+
     const pill = group.firstElementChild as HTMLElement;
-    // 自然宽：可收缩那套类不许出现（出现就是跟 RSB 槽位一起分摊了）。
-    expect(pill.className).toContain('shrink-0');
-    expect(pill.className).not.toContain('min-w-[3.75rem]');
+    expect(pill.className).toContain('grow');
+    expect(pill.className).toContain('basis-[9.75rem]');
+    expect(pill.className).toContain('min-w-[3.75rem]');
+    expect(pill.className).toContain('max-w-[9.75rem]');
+    // 基类的 shrink-0 必须被推翻，否则永远自然宽、不参与分摊。
+    expect(pill.className).toContain('shrink');
+    expect(pill.className).not.toContain('shrink-0');
   });
 
   it('joins the host row as an elastic peer when shareRow is set (right sidebar)', () => {
@@ -233,10 +242,11 @@ describe('WorkspaceTerminalTabs', () => {
     );
   });
 
-  it('keeps every tab at its natural width when it owns the row', () => {
-    // 底部横条上不分摊：12 条也一律自然宽、装不下就横滑。曾经按条数均分收窄过，
-    // L4 实测 8 条时标题只剩 27px、「终端 8」被截成认不出的碎片 —— 那比横着滚一下
-    // 糟得多。（右栏那条行相反，见 shareRow 的用例。）
+  it('12 条也吃同一份槽位规则：没有内联宽度、可分摊（收窄到底才横滑）', () => {
+    // 底部横条的宽度口径与右栏同一份：默认正常宽（基准 156px），页签多了才一起
+    // 收窄、到 60px 底线后由宿主横滑 —— 收窄有底线，「终端 8」不会像早期均分那样
+    // 被压成认不出的碎片。12 条是常态上限（每账号 3 条 LRU 也远到不了），钉住
+    // 没有任何一处按条数算的内联宽度。
     renderTabs(
       bucket(
         Array.from({ length: 12 }, (_, i) => ({ id: `t${i}` })),
@@ -246,10 +256,12 @@ describe('WorkspaceTerminalTabs', () => {
     const pills = [
       ...document.querySelectorAll<HTMLElement>('[data-testid="workspace-terminal-tabs"] > div'),
     ];
+    expect(pills.length).toBe(12);
     for (const pill of pills) {
-      // 没有任何一处内联宽度：宽度由内容决定（上限交给 max-w-36 那个类）。
       expect(pill.style.width).toBe('');
-      expect(pill.className).toContain('shrink-0');
+      expect(pill.className).toContain('basis-[9.75rem]');
+      expect(pill.className).toContain('shrink');
+      expect(pill.className).not.toContain('shrink-0');
     }
   });
 

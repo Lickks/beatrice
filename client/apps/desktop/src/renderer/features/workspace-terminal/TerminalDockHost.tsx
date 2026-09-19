@@ -104,7 +104,8 @@ export function TerminalDockHost({ workdir, remoteHostId }: Props) {
           {/* 总览入口在横滑容器之外、最左端（与右栏同款布局）—— 页签横向滚动时
               它不该跟着滚走。 */}
           <SidebarTabOverview items={overviewItems} />
-          {/* 页签自己那条横滑容器：装不下就滚，不把页签压扁。 */}
+          {/* 页签那条横滑容器：组占满这里（w-full），页签从定基准分摊、收窄到 60px
+              底线还装不下才横滚（与右栏同一套口径）。 */}
           <div className="flex min-w-0 flex-1 items-end overflow-x-auto scrollbar-hide">
             <WorkspaceTerminalTabs
               bucket={bucket}
