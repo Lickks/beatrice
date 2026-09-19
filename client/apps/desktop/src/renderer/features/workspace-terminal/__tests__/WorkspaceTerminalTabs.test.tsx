@@ -154,9 +154,9 @@ describe('WorkspaceTerminalTabs', () => {
   });
 
   it('joins the host row as an elastic peer when shareRow is set (right sidebar)', () => {
-    // 右栏那条行里终端页签与 RSB 页签同类：组不生成盒子，页签自己成为可伸缩槽位。
-    // 这是修「终端页签宽度永远不变、把 RSB 页签挤成 0 宽后叠在一起」的关键 ——
-    // 只让 RSB 一侧收窄时，行宽被终端占满，前者的页签会画在后者的页签身上。
+    // 右栏那条行里终端页签与 RSB 页签同类：组不生成盒子，页签自己成为槽位，吃**同一份**
+    // 宽度规则（定基准 156px、grow/shrink 都为 1、下限 60px）。这是修「终端页签宽度永远
+    // 不变、把 RSB 页签挤成 0 宽后叠在一起」的关键。
     renderTabs(bucket([{ id: 'a1' }, { id: 'a2' }], 'a1'), { shareRow: true });
     const group = screen.getByTestId('workspace-terminal-tabs');
     expect(group.className).toContain('contents');
@@ -165,11 +165,13 @@ describe('WorkspaceTerminalTabs', () => {
     const pills = [...group.querySelectorAll<HTMLElement>(':scope > div')];
     expect(pills).toHaveLength(2);
     for (const pill of pills) {
-      // 与 RSB 槽位同一组 min/max（下限 3.75rem = 60px，上限 9rem）。
-      expect(pill.className).toContain('min-w-[3.75rem]');
-      expect(pill.className).toContain('max-w-36');
-      // 基类的 shrink-0 必须被推翻，否则它永远自然宽、不参与分摊。
+      // 与 RSB 槽位逐条相同 —— 两边共用 TabBar 的 TAB_SLOT_CLASS，形状上不可能不一致。
+      expect(pill.className).toContain('basis-[9.75rem]');
+      expect(pill.className).toContain('grow');
       expect(pill.className).toContain('shrink');
+      expect(pill.className).toContain('min-w-[3.75rem]');
+      expect(pill.className).toContain('max-w-[9.75rem]');
+      // 基类的 shrink-0 必须被推翻，否则它永远自然宽、不参与分摊。
       expect(pill.className).not.toContain('shrink-0');
     }
   });

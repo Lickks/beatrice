@@ -47,7 +47,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { TerminalDock } from '../../../shared/terminal-bridge';
-import { TabPillShell } from '../right-sidebar/TabBar';
+import { TAB_SLOT_CLASS, TabPillShell } from '../right-sidebar/TabBar';
 import type { WorkspaceTerminalBucket } from './store';
 
 interface Props {
@@ -149,10 +149,10 @@ export function WorkspaceTerminalTabs({
             icon={<TerminalIcon size={13} />}
             title={label}
             titleText={label}
-            fadeTitle
-            // 共用弹性行时页签自己就是那个可伸缩的槽位（与 RSB 槽位同一组 min/max；
-            // 基类的 `w-auto max-w-36 shrink-0` 被覆盖成"可收缩"）。
-            className={shareRow ? 'min-w-[3.75rem] max-w-36 shrink' : undefined}
+            // 共用弹性行时页签自己就是那个槽位，吃与 RSB 页签**同一份**宽度规则
+            // （定基准 156px、下限 60px —— 见 TabBar 的 TAB_SLOT_CLASS）。基类那条
+            // `w-auto max-w-36 shrink-0` 被整条覆盖。
+            className={shareRow ? TAB_SLOT_CLASS : undefined}
             // 右键弹的是终端自己的菜单（换停靠位置 / 关闭此终端），不是 RSB 那套
             // 「关闭其他 / 关闭所有」—— 后者作用于 RSB tab id，对终端没有意义。
             // 中键关闭仍不支持：这条菜单是常驻的关闭入口，× 划过才显形，误触风险

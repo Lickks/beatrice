@@ -134,13 +134,19 @@ describe('TabStrip 页签溢出（照 ZCode 侧栏：先分摊宽度，装不下
     // 假 div，断言它等于在测测试替身）—— 见该组件测试的 shareRow 用例。
   });
 
-  it('每个 RSB 页签的槽位可伸缩，且有下限（不被压成认不出的碎片）', () => {
+  it('槽位是"定基准 + 可伸缩"，默认就宽敞，只有整行装不下才收窄', () => {
     renderStrip();
     const slot = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]');
     const cls = slot?.className ?? '';
-    // 下限 3.75rem = 60px（ZCode 侧栏页签的 min-w-15），上限沿用页签原来的 144px。
+    // 照 ZCode 的 `flex-[1_1_9.75rem] min-w-15 max-w-39`：基准 9.75rem(156px)、
+    // grow/shrink 都为 1、下限 3.75rem(60px)、上限同为 156px。
+    // **基准是定值而不是内容宽**：给 `flex: 0 1 auto`（基准=内容宽）时页签会"文字短
+    // 就窄"，默认就被压成刚裹住文字、hover 时 × 正好盖住名字（用户实测）。
+    expect(cls).toContain('basis-[9.75rem]');
+    expect(cls).toContain('grow');
+    expect(cls).toContain('shrink');
     expect(cls).toContain('min-w-[3.75rem]');
-    expect(cls).toContain('max-w-36');
+    expect(cls).toContain('max-w-[9.75rem]');
     // 槽位的父节点（SortableList 那层）是 `contents`、不生成盒子，因此槽位实际是
     // 宿主那条弹性行的子项 —— 与终端页签同处一行、一起分摊。
     const list = slot?.parentElement;
@@ -152,8 +158,9 @@ describe('TabStrip 页签溢出（照 ZCode 侧栏：先分摊宽度，装不下
     renderStrip();
     const slot = document.querySelector<HTMLElement>('[data-sortable-id="tab-file"]');
     const pill = slot?.firstElementChild as HTMLElement | null;
-    // 页签自己不再定宽（w-auto / max-w-36 被覆盖），跟着槽位走。
+    // 页签自己不再定宽（基类的 w-auto/max-w-36/shrink-0 被覆盖），跟着槽位走。
     expect(pill?.classList.contains('w-full')).toBe(true);
+    expect(pill?.classList.contains('min-w-0')).toBe(true);
     expect(pill?.classList.contains('max-w-none')).toBe(true);
     expect(pill?.classList.contains('max-w-36')).toBe(false);
   });
@@ -307,47 +314,48 @@ describe('TabStrip 选中标记', () => {
   });
 });
 
-describe('TabPillShell 标题渐隐按需上', () => {
-  const LONG_TITLE = 'Terminal 12 — a very long title that cannot fit';
-  const SHORT_TITLE = '终端 1';
-
-  function renderPill(title: string, fadeTitle: boolean) {
+describe('TabPillShell 内容层渐隐（遮罩挂在内容包裹层上）', () => {
+  function renderPill() {
     render(
       <TabPillShell
         active={false}
         icon={null}
-        title={title}
-        fadeTitle={fadeTitle}
+        title="终端 1"
         onActivate={vi.fn()}
         onClose={vi.fn()}
         closeAriaLabel="close"
       />,
     );
-    return screen.getByText(title);
+    const pill = document.querySelector('.group') as HTMLElement;
+    const content = pill.querySelector('button') as HTMLElement;
+    return { pill, content };
   }
 
-  afterEach(() => vi.restoreAllMocks());
+  it('遮罩挂在内容包裹层、并且是无条件的', () => {
+    // 曾经挂在这一层里的**标题 span** 上、且只在标题溢出时才上。那是错的：
+    // 标题盒子只到文字末尾，而 × 绝对定位浮在 pill 右端，两者正好叠在一起；
+    // 文字"没溢出"时遮罩不上，× 就直接压在字上（用户实测的"和字重叠、很奇怪"）。
+    // ZCode 是挂在内容包裹层上的（`flex min-w-0 flex-1 ... overflow-hidden`），
+    // 于是渐隐区永远贴着内容区右缘 = × 所在位置，文字必然先淡出。
+    const { pill, content } = renderPill();
+    expect(content.hasAttribute('data-title-fade')).toBe(true);
 
-  it('标题没被裁就不上遮罩', () => {
-    // 遮罩无条件压掉右缘 0.5rem，标题短时那一段就是末字本身：「终端 1」的数字会被
-    // 压成发虚的灰字，这是用户实际看到的问题。
-    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(51);
-    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(51);
-    expect(renderPill(SHORT_TITLE, true).hasAttribute('data-title-fade')).toBe(false);
+    // 标题自己不再承载遮罩与裁切（改由包裹层负责），只按自然宽排。
+    const title = pill.querySelector('span.shrink-0:not(:first-child)') as HTMLElement;
+    expect(title).not.toBeNull();
+    expect(title.hasAttribute('data-title-fade')).toBe(false);
+    expect(title.className).not.toContain('overflow-hidden');
+    expect(title.className).not.toContain('truncate');
+    expect(title.className).toContain('shrink-0');
   });
 
-  it('标题真被裁时才上遮罩', () => {
-    // 断的是组件自己的标记而不是 style.maskImage：遮罩值里带 calc()，jsdom 的样式
-    // 解析会整条丢掉（真实 Chromium 正常），按 style 断言测不出东西。
-    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(300);
-    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(144);
-    expect(renderPill(LONG_TITLE, true).hasAttribute('data-title-fade')).toBe(true);
-  });
-
-  it('没开 fadeTitle 的页签永远不上遮罩', () => {
-    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(300);
-    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(144);
-    expect(renderPill(LONG_TITLE, false).hasAttribute('data-title-fade')).toBe(false);
+  it('内容包裹层负责裁切（overflow-hidden + 单行）', () => {
+    const { content } = renderPill();
+    // 裁与淡收在同一层：标题不缩，超出部分由这一层裁掉并渐隐。
+    expect(content.className).toContain('overflow-hidden');
+    expect(content.className).toContain('whitespace-nowrap');
+    expect(content.className).toContain('min-w-0');
+    expect(content.className).toContain('flex-1');
   });
 });
 
@@ -410,7 +418,7 @@ describe('TabPillShell × 不占布局宽度（页签挤窄时保住标题）', 
   });
 
   it('标题右缘按 × 是否常驻预留渐隐量', () => {
-    // × 不占布局，让位只能靠把标题末段压透明（ZCode 的 --tab-fade-offset 同款）；
+    // × 不占布局，让位只能靠把内容末段压透明（ZCode 的 --tab-fade-offset 同款）；
     // 常驻 × 等于永远让位，hover 显形的则划过才让。
     expect(renderPill('always').pill.className).toContain('[--tab-fade-offset:1.25rem]');
     cleanup();
@@ -419,35 +427,15 @@ describe('TabPillShell × 不占布局宽度（页签挤窄时保住标题）', 
     expect(pill.className).toContain('group-hover:[--tab-fade-offset:1.25rem]');
   });
 
-  it('开了 fadeTitle 的标题裁掉而不是打省略号', () => {
-    // 省略号正好落在 × 的让位区里，与渐隐叠起来是一段认不出的糊字。
-    render(
-      <TabPillShell
-        active={false}
-        icon={null}
-        title="很长的标题"
-        fadeTitle
-        onActivate={vi.fn()}
-        onClose={vi.fn()}
-        closeAriaLabel="close"
-      />,
-    );
-    const title = screen.getByText('很长的标题');
-    expect(title.className).toContain('overflow-hidden');
-    expect(title.className).toContain('whitespace-nowrap');
-    expect(title.className).not.toContain('truncate');
-  });
-
-  it('RSB 页签也吃这一套（TabPill 传了 fadeTitle 与 hover 显形的 ×）', () => {
+  it('RSB 页签也吃这一套（TabPill 不传 fadeTitle 也自带上遮罩与 hover 的 ×）', () => {
     renderStrip();
     const pill = pillFor(LABEL_FILE);
     const close = screen.getAllByLabelText('rightSidebar.tabs.tabCloseAria')[0];
     expect(close.className).toContain('absolute');
-    // 标题被裁时走渐隐那套（jsdom 测不到布局，此时不上遮罩，但裁切口径必须一致）。
-    const title = pill.querySelector('span.overflow-hidden');
-    expect(title).not.toBeNull();
-    expect(title?.className).toContain('overflow-hidden');
-    expect(title?.className).not.toContain('truncate');
+    // 内容包裹层自带上遮罩 —— 不再由调用方声明 fadeTitle。
+    const content = pill.querySelector('button.flex-1') as HTMLElement;
+    expect(content).not.toBeNull();
+    expect(content.hasAttribute('data-title-fade')).toBe(true);
   });
 });
 

@@ -138,6 +138,22 @@ interface TabStripProps {
   overview?: React.ReactNode;
 }
 
+/**
+ * 页签槽位的宽度规则 —— RSB 页签与（共用一行的）终端页签**共用这一份**。
+ *
+ * 照 ZCode 侧栏页签条抄：它的槽位是 `flex-[1_1_9.75rem] min-w-15 max-w-39`，译过来
+ * 就是 **grow 1 / shrink 1 / 基准 156px，下限 60px、上限 156px**。
+ *
+ * 关键是**基准是个定值、不是内容宽**。给 `flex: 0 1 auto`（基准 = 内容宽）时页签
+ * 会"文字短就窄"：默认就该宽敞的页签被压成刚好裹住文字，鼠标划上去 × 浮出来正好
+ * 盖住名字（用户实测）。定基准以后页签无论标题多短都是同一个宽敞宽度，只有**整行
+ * 装不下**才一起收窄，窄到 60px 下限才横滑 —— 这才是 ZCode 的观感。
+ *
+ * 上限取 ZCode 的 9.75rem 而不是页签自身原来的 9rem：常规宽度下两者差的 12px 正是
+ * 「默认观感」的一部分，不为了迁就旧值把常用态再压窄。
+ */
+export const TAB_SLOT_CLASS = 'grow shrink basis-[9.75rem] min-w-[3.75rem] max-w-[9.75rem]';
+
 const KIND_ICON: Record<BuiltinTabKindId, LucideIcon> = {
   'file-browser': FolderTree,
   'web-browser': Globe,
@@ -451,11 +467,7 @@ export function TabStrip({
             filter="input, textarea, select, a, [data-no-drag]"
             // `contents`：不生成盒子，各槽位直接成为上面那条弹性行的子项（理由见上）。
             className="contents"
-            // 每个页签的槽位:可伸缩,下限 60px、上限 144px。页签多了先一起变窄
-            // (标题渐隐/截断),每格窄到 60px 才溢出这一行去滚 —— 这是 ZCode 侧栏
-            // 页签条的规则(`flex-[1_1_9.75rem] min-w-15 max-w-39`,译为 156/60/156;
-            // 上限这里仍取 144px,与页签自身原来的上限一致,不为了对齐而把常用态加宽)。
-            rowClassName="right-sidebar-tab-sortable-row min-w-[3.75rem] max-w-36"
+            rowClassName={cn('right-sidebar-tab-sortable-row', TAB_SLOT_CLASS)}
             renderItem={(tab) => (
               <TabPill
                 tab={tab}
@@ -652,9 +664,6 @@ function TabPill({
       onContextMenu={onContextMenu}
       closeAriaLabel={closeAriaLabel}
       closeVisibility={pillVariant === 'flush' ? 'hover' : 'always'}
-      // 标题装不下时右缘渐隐而不是打省略号（ZCode 口径）。省略号正好落在 × 的让位区
-      // 里，会跟渐隐叠成一段认不出的糊字 —— 页签挤窄时「浏…」比「浏览」难认得多。
-      fadeTitle
       middleClickCloses
     />
   );
@@ -686,17 +695,6 @@ export interface TabPillShellProps {
    * 可点(尤其现在它盖在标题上,误点范围就落在文字里)。
    */
   closeVisibility?: 'hover' | 'always';
-  /**
-   * 标题超长时右缘渐隐而不是打省略号(对齐 ZCode 的 mask 做法)。
-   *
-   * 只在标题**真的被裁**时才上遮罩 —— 遮罩是无条件把右缘 0.5rem 压到透明的,标题没
-   * 溢出时那一段就是末字本身:「终端 1」整块才五十来像素,数字正好落在这 0.5rem 里,
-   * 于是显示成发虚的灰字(细笔画的中文同样会被压掉一点)。判据靠实测宽度,见
-   * `useTitleOverflowMask`。
-   *
-   * 开了它,标题右端还会按 `--tab-fade-offset` 额外让出一段给绝对定位的 ×（见 TITLE_FADE_STYLE）。
-   */
-  fadeTitle?: boolean;
   /** pill 本体的额外类 —— 终端页签用它做「按条数均分、越多人越窄」。 */
   className?: string;
   /** 标题之后、× 之前的内容(终端页签用它显示退出码)。 */
@@ -725,15 +723,11 @@ export function TabPillShell({
   onContextMenu,
   middleClickCloses = false,
   closeVisibility = 'hover',
-  fadeTitle = false,
   className,
   trailing,
   pillRef,
   style,
 }: TabPillShellProps) {
-  const titleRef = useRef<HTMLSpanElement | null>(null);
-  const titleOverflow = useTitleOverflowMask(fadeTitle, titleRef);
-  const titleFadeOn = fadeTitle && titleOverflow;
   return (
     <div
       ref={pillRef}
@@ -764,7 +758,10 @@ export function TabPillShell({
           : undefined
       }
       className={cn(
-        // max-w-36(9rem) = ZCode 的 pill 上限：标题再长也封顶，配合标题右缘渐隐。
+        // 这里只是**缺省**形状（内容宽、上限 9rem、不缩）：底部终端横条那种"页签自己
+        // 独占一行"的宿主直接用这一份。进右栏那条弹性行的页签会被 className 覆盖掉
+        // 定宽那几条（RSB 传 `w-full min-w-0 max-w-none`，终端传 TAB_SLOT_CLASS），
+        // 宽度一律由外层槽位说了算。
         //
         // 内边距 / 间距照 ZCode 的 `px-1.5 pr-2 gap-1`（左 6 / 右 8 / 间距 4）。页签最窄
         // 只到 60px，每 1px 都直接决定还剩几个字能显示：原来 px-2.5 + gap-1.5 光固定开销
@@ -792,7 +789,15 @@ export function TabPillShell({
         type="button"
         onClick={onActivate}
         title={titleText}
-        className="flex min-w-0 items-center gap-1 max-w-[160px]"
+        // 裁切与渐隐都收在**这一层**（ZCode 同款：`flex min-w-0 flex-1 items-center
+        // overflow-hidden whitespace-nowrap` + 右缘 mask）。挂在标题自己身上是错的
+        // ——标题盒子只到文字末尾，而 × 是绝对定位浮在 pill 右端的，两者正好叠在
+        // 一起；而且"标题没溢出就不上遮罩"会让 × 直接压在字上。
+        // 挂在这一层以后：渐隐区永远贴着内容区右缘（也就是 × 所在的位置），文字
+        // 必然在 × 前面淡出，× 落在干净的空白里。
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap"
+        style={TITLE_FADE_STYLE}
+        data-title-fade=""
       >
         <span
           className={cn(
@@ -802,20 +807,9 @@ export function TabPillShell({
         >
           {icon}
         </span>
-        <span
-          ref={titleRef}
-          // 开了 fadeTitle 就走 ZCode 那条「裁掉 + 右缘渐隐」：不打省略号 —— 省略号正好
-          // 落在 × 的让位区里，会跟渐隐叠成一段糊字。没开 fadeTitle 的保持省略号。
-          className={cn(
-            fadeTitle ? 'min-w-0 overflow-hidden whitespace-nowrap' : 'truncate',
-          )}
-          // 引擎无关的"当前在上遮罩"标记：mask-image 的值带 calc()，jsdom 的样式
-          // 解析会整条丢掉（真实 Chromium 正常），只按 style 断言测不出东西。
-          data-title-fade={titleFadeOn ? '' : undefined}
-          style={titleFadeOn ? TITLE_FADE_STYLE : undefined}
-        >
-          {title}
-        </span>
+        {/* 标题不缩、按自然宽排，超出的部分交给上面那层裁 + 渐隐（ZCode 是
+            `shrink-0 whitespace-nowrap`）。缩窄这条路会让标题在 hover 时重排。 */}
+        <span className="shrink-0">{title}</span>
       </button>
       {trailing}
       <button
@@ -840,12 +834,14 @@ export function TabPillShell({
 }
 
 /**
- * 标题右缘渐隐(ZCode 同款)。用 mask-image 而不是叠色块:透出的是宿主栏
+ * 内容区右缘渐隐(ZCode 同款)。用 mask-image 而不是叠色块:透出的是宿主栏
  * 自己的背景,亮/暗/任意主题天然正确,不需要针对主题取色。走 inline style 而非
  * Tailwind 任意值类 —— 值里带逗号与 calc(),写在类名里要转义且不可读。
  *
  * 渐隐起点留出 `--tab-fade-offset`(由 pill 按 hover / 常驻 × 设定):× 是绝对定位
- * 浮在标题右端的,让位只能靠把那一小段压透明,不能靠缩窄标题 —— 后者会重排文字。
+ * 浮在 pill 右端的,让位只能靠把那一小段压透明,不能靠缩窄内容 —— 后者会让文字重排。
+ * 常驻 ×(chip 变体)的 offset 固定 1.25rem,所以末字本来就活在渐隐区里 —— 与 ZCode
+ * 一致(它的常驻 × 也是 `[--tab-fade-offset:1.25rem]`)。
  */
 const TITLE_FADE_STYLE: React.CSSProperties = {
   WebkitMaskImage:
@@ -853,40 +849,6 @@ const TITLE_FADE_STYLE: React.CSSProperties = {
   maskImage:
     'linear-gradient(to right, black calc(100% - var(--tab-fade-offset, 0px) - 0.5rem), transparent calc(100% - var(--tab-fade-offset, 0px)))',
 };
-
-/**
- * 标题是否真的被裁掉了 —— 决定要不要上渐隐遮罩。
- *
- * 不溢出时不加:遮罩压的是元素最右 0.5rem,而那一段就是末字本身。用实测宽度而不是
- * 让调用方声明"我分配了 flex-1 basis-0",因为声明与实际是否截断是两件事 —— 终端
- * 页签的标题框跟着文字宽度走,声明了也永远不会溢出,却把数字压淡了。
- *
- * jsdom 无布局(scrollWidth/clientWidth 恒 0):此时判为"没溢出",即不遮罩 —— 渲染
- * 结果偏保守(完整文字),不会把测不到的标题误压成灰的。
- */
-function useTitleOverflowMask(enabled: boolean, ref: React.RefObject<HTMLElement | null>) {
-  const [overflow, setOverflow] = useState(false);
-  useEffect(() => {
-    if (!enabled) {
-      setOverflow(false);
-      return;
-    }
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      setOverflow((prev) => {
-        const next = el.scrollWidth > el.clientWidth;
-        return prev === next ? prev : next;
-      });
-    };
-    measure();
-    // 面板拖宽 / 页签增删 / 字号变化都会改变是否溢出。
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    return () => ro?.disconnect();
-  }, [enabled, ref]);
-  return overflow;
-}
 
 function ChromeIconButton({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
