@@ -375,7 +375,8 @@ describe('TabPillShell × 不占布局宽度（页签挤窄时保住标题）', 
     );
     const pill = document.querySelector('.group') as HTMLElement;
     const close = screen.getByLabelText('close');
-    return { pill, close };
+    const content = pill.querySelector('button.flex-1') as HTMLElement;
+    return { pill, close, content };
   }
 
   afterEach(() => vi.restoreAllMocks());
@@ -417,14 +418,20 @@ describe('TabPillShell × 不占布局宽度（页签挤窄时保住标题）', 
     expect(close.className).not.toContain('pointer-events-none');
   });
 
-  it('标题右缘按 × 是否常驻预留渐隐量', () => {
-    // × 不占布局，让位只能靠把内容末段压透明（ZCode 的 --tab-fade-offset 同款）；
-    // 常驻 × 等于永远让位，hover 显形的则划过才让。
-    expect(renderPill('always').pill.className).toContain('[--tab-fade-offset:1.25rem]');
+  it('渐隐让位量挂在内容层，按 × 是否常驻给', () => {
+    // × 不占布局，让位只能靠把内容末段压透明（ZCode 的 --tab-fade-offset 同款）。
+    // **必须挂在内容这一层、不能挂在 pill 上**：Tailwind 的 `group-hover:` 编译成
+    // `.group:hover .group-hover\:…`，是后代选择器 —— 挂在自己带 `group` 的 pill 上
+    // 永远匹配不到，hover 时变量不生效，× 就压回字上（实测过）。
+    const { pill, content } = renderPill('hover');
+    expect(content.className).toContain('[--tab-fade-offset:0px]');
+    expect(content.className).toContain('group-hover:[--tab-fade-offset:1.25rem]');
+    expect(pill.className).not.toContain('[--tab-fade-offset');
     cleanup();
-    const { pill } = renderPill('hover');
-    expect(pill.className).toContain('[--tab-fade-offset:0px]');
-    expect(pill.className).toContain('group-hover:[--tab-fade-offset:1.25rem]');
+    // 常驻 ×（chip 变体）等于永远让位，不做 hover 切换。
+    const always = renderPill('always');
+    expect(always.content.className).toContain('[--tab-fade-offset:1.25rem]');
+    expect(always.content.className).not.toContain('[--tab-fade-offset:0px]');
   });
 
   it('RSB 页签也吃这一套（TabPill 不传 fadeTitle 也自带上遮罩与 hover 的 ×）', () => {

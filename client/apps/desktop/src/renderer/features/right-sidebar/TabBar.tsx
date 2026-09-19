@@ -776,12 +776,6 @@ export function TabPillShell({
               pillVariant === 'chip' ? 'border' : 'border-l border-r border-t',
             )
           : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-        // 标题右缘给 × 让出多少渐隐量。× 不占布局，靠把标题末段压透明来"让位"，
-        // 所以 hover 时文字不会重排（ZCode 的 `--tab-fade-offset` 同款做法）。
-        // 常驻 ×（chip 变体）等于永远让位。
-        closeVisibility === 'always'
-          ? '[--tab-fade-offset:1.25rem]'
-          : '[--tab-fade-offset:0px] group-hover:[--tab-fade-offset:1.25rem] group-focus-within:[--tab-fade-offset:1.25rem]',
         className,
       )}
     >
@@ -795,7 +789,17 @@ export function TabPillShell({
         // 一起；而且"标题没溢出就不上遮罩"会让 × 直接压在字上。
         // 挂在这一层以后：渐隐区永远贴着内容区右缘（也就是 × 所在的位置），文字
         // 必然在 × 前面淡出，× 落在干净的空白里。
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap"
+        //
+        // `--tab-fade-offset` 也必须挂**这一层**（不是 pill）：Tailwind 的 `group-hover:`
+        // 编译成 `.group:hover .group-hover\:…`，是个**后代**选择器 —— 挂在带 `group`
+        // 的 pill 自己身上永远匹配不到，hover 时变量不生效、渐隐区也就不给 × 让位，
+        // × 照样压在字上。ZCode 正是把这组变量放在内容这一层。
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap',
+          closeVisibility === 'always'
+            ? '[--tab-fade-offset:1.25rem]'
+            : '[--tab-fade-offset:0px] group-hover:[--tab-fade-offset:1.25rem] group-focus-within:[--tab-fade-offset:1.25rem]',
+        )}
         style={TITLE_FADE_STYLE}
         data-title-fade=""
       >
