@@ -12,7 +12,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Terminal as TerminalIcon } from 'lucide-react';
+import { Terminal as TerminalIcon, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -40,7 +40,7 @@ interface Props {
 
 export function TerminalDockHost({ workdir, remoteHostId }: Props) {
   const { t } = useTranslation();
-  const { dock, open, setDock } = useTerminalDock();
+  const { dock, open, setDock, hide } = useTerminalDock();
   const { workspaceKey, bucket } = useWorkspaceTerminalBucket(workdir);
   const [height, setHeight] = useState(DEFAULT_HEIGHT_PX);
 
@@ -117,6 +117,18 @@ export function TerminalDockHost({ workdir, remoteHostId }: Props) {
               onDockChange={setDock}
             />
           </div>
+          {/* 收起面板 —— 钉在横条最右端（ZCode 终端面板同款：面板收起是面板自己的
+              一个常驻按钮，不藏在页签右键菜单里）。只收面板、不杀终端，与顶栏的
+              终端开关走同一份 dock state，两处看到的状态永远一致。 */}
+          <button
+            type="button"
+            aria-label={t('rightSidebar.terminal.hidePanel')}
+            title={t('rightSidebar.terminal.hidePanel')}
+            onClick={hide}
+            className="mb-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--titlebar-icon)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X size={13} />
+          </button>
         </div>
       )}
       <WorkspaceTerminalPanel
