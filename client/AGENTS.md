@@ -90,9 +90,11 @@
   可见性门禁或 FORGE_GUIDE 作者契约前，必须先读 `docs/ghost-progressive-discovery.md`。
 - 修改客户端自动更新链路（`cindy-updater` 或 Electron 侧更新服务）前，必须先读
   `docs/dev-rules/cindy-updater.md`。
-- 新增或修改 Desktop 日志、IPC 错误处理、main 侧业务逻辑与测试、跨平台（macOS／
-  Windows）行为，或任何 UI 文案的 i18n 落地前，必须先读
-  `docs/dev-rules/engineering-conventions.md`。
+- 新增或修改 Desktop 日志、IPC 错误处理、main 侧业务逻辑与测试、Windows 平台行为、
+  包管理命令／依赖相关文案，或任何 UI 文案的 i18n 落地前，必须先读
+  `docs/dev-rules/engineering-conventions.md`。其中包管理只有 bun：写 npm／pnpm／npx／
+  corepack 命令或拿它们的配置文件名当本仓标记都会被门禁拦下，例外一律登记进
+  `scripts/shared/package-manager-allowlist.mjs` 并写明理由（规则见该文件 §4.1）。
 - 修改客户端日志采集／脱敏／上报链路（`apps/desktop/src/main/log-upload/**`）、`logger.ts`
   的 main 日志行格式、崩溃判定或待补传标记前，必须先读
   `docs/dev-rules/log-upload-and-redaction.md`。其中三条是**不变量**：**记录边界**（写侧
