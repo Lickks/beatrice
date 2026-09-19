@@ -803,6 +803,7 @@ import { fetchHubSkillReference } from './learn-host/hubReference.js';
 import { registerLearnIpc, broadcastLearnEvent } from './learn-host/registerIpc.js';
 import { registerGoalHandlers, broadcastGoalStatus } from './maker-ipc/goal.js';
 import { createLogger as createSchedulerLogger } from './logger.js';
+import { copyFileToClipboardWindowsWithRetry } from './mediaClipboardWindows.js';
 
 let makerProviderRefreshConfigured = false;
 let startPendingAccountProviderReadiness: { ownerId: string; start: () => void } | null = null;
@@ -5876,29 +5877,6 @@ const registerIpcHandlers = () => {
   // that paste-into-folder accepts. spawn (no shell) is used to keep the
   // path argument out of any shell-quote interpretation.
 
-  /** Windows: PowerShell `Set-Clipboard -LiteralPath` writes CF_HDROP. */
-  function copyFileToClipboardWindows(absPath: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      // Single-quoted PS string is literal except for `'` itself; double it
-      // to escape. Path can contain spaces, `$`, backticks, etc. — all safe
-      // inside single quotes.
-      const escaped = absPath.replace(/'/g, "''");
-      const psCommand = `Set-Clipboard -LiteralPath '${escaped}'`;
-      const proc = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', psCommand], {
-        windowsHide: true,
-      });
-      let stderr = '';
-      proc.stderr.on('data', (d) => {
-        stderr += d.toString();
-      });
-      proc.on('error', reject);
-      proc.on('exit', (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(stderr.trim() || `Set-Clipboard exited ${code}`));
-      });
-    });
-  }
-
   /**
    * macOS: AppleScript `set the clipboard to (POSIX file …)` writes the
    * NSPasteboardTypeFileURL pasteboard entry. The path is passed as an
@@ -6084,7 +6062,7 @@ const registerIpcHandlers = () => {
         }
         try {
           if (process.platform === 'win32') {
-            await copyFileToClipboardWindows(clipboardPath);
+            await copyFileToClipboardWindowsWithRetry(clipboardPath);
           } else if (process.platform === 'darwin') {
             await copyFileToClipboardMacOS(clipboardPath);
           } else if (kind === 'image' || kind === 'unknown') {
