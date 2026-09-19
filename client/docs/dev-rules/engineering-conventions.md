@@ -2,8 +2,8 @@
 
 > **状态**：权威开发规则（authoritative）
 > **读取时机**：新增或修改 Desktop 日志、IPC 错误处理、main 侧业务逻辑与测试、
-> Windows 平台相关行为、任何 UI 文案的 i18n 落地，或新增／修改动画与
-> 界面加载时序等渲染性能相关行为之前
+> Windows 平台相关行为、任何 UI 文案的 i18n 落地、任何包管理命令与依赖相关文案，
+> 或新增／修改动画与界面加载时序等渲染性能相关行为之前
 
 本文收拢一组适用于整个客户端的通用工程约束。IPC 的安全与授权边界另见
 [`electron-security-and-process-boundaries.md`](electron-security-and-process-boundaries.md)，
@@ -27,6 +27,7 @@ UI 文案的语气与措辞另见 [`DESIGN.md`](../design-rules/DESIGN.md) 的 V
 | i18n key 一致性门禁 | `scripts/check-i18n.mjs`（`bun run check:i18n`） |
 | **术语表（唯一事实源）** | `i18n/glossary.json`，人读版 `i18n/GLOSSARY.md` |
 | 术语一致性门禁 | `scripts/check-i18n-glossary.mjs`（`bun run check:i18n-glossary`） |
+| **包管理例外清单（唯一事实源）** | `scripts/shared/package-manager-allowlist.mjs`，门禁在 `bun run test:runner` |
 
 ## 1. 日志
 
@@ -128,6 +129,25 @@ PR 门禁必须在 Windows 上完整覆盖 `bun run test:unit`。`scripts/__test
   最优方案而非纯 JS polyfill。
 - **快捷键 / 菜单 / 系统集成**（托盘、通知、窗口控制、全屏、`ctrl`）按 Windows 规范实现。
 - 改动可能影响平台行为时，在回复／PR 中说明在 Windows 上的实测结论；未实测的部分要标注。
+
+### 4.1 包管理器只有 bun
+
+本仓 JS/TS 依赖一律走 bun。**不要写 `npm` / `pnpm` / `npx` / `corepack` 命令**，
+也不要拿它们的配置文件名当「这是本仓根目录」的哨兵——本仓的对应物是 `bun.lock`，
+`pnpm-workspace.yaml` 之类的名字在这里永远不存在。
+
+确属下列语义保留时，登记进 `scripts/shared/package-manager-allowlist.mjs` 并写明理由：
+
+- npm 作生态／registry 名词；
+- 在**用户自己的**机器或工作区装依赖（AWB / SSH 项目的 LSP、远端 agent 运行时）；
+- 命令识别与展示（解析 agent 跑了什么，必须认得 pnpm / npm）；
+- 安全规则原文（明确**禁止**执行 `npm install` / `npx` 的那类约束文案）；
+- 面向**任意第三方仓库**的通用探测与忽略清单（别人的项目也可能是 pnpm）。
+
+门禁在 `scripts/__tests__/windows-bun-contract.test.mjs`（属于 `bun run test:runner`），
+全仓扫描两条：命中未登记 → 红；登记了却一条都命中不到 → 也红（防清单腐烂）。
+它认的是真实调用形态，包括本仓脚本名那种冒号写法（`pnpm sync:browser-runtime`）
+与直传参数（`pnpm --filter`）——子命令闭集认不全这些。
 
 ## 5. UI 文案与 i18n
 
