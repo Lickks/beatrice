@@ -13,7 +13,7 @@ import {
   DESKTOP_VISIBLE_SESSION_SOURCES,
   SESSION_SOURCES,
 } from '../../../../../../shared/sessionSource';
-import { sideChatCreateBodyFrom } from '../createSideChatSession';
+import { sideChatCreateBodyFrom, forkedTaskCreateBodyFrom } from '../createSideChatSession';
 
 function makeHost(overrides: Partial<Session> = {}): Session {
   return {
@@ -98,5 +98,27 @@ describe('sideChatCreateBodyFrom', () => {
   it('计划模式跟随宿主，不擅自打开或关掉', () => {
     expect(sideChatCreateBodyFrom(makeHost({ planModeEnabled: true })).planModeEnabled).toBe(true);
     expect('planModeEnabled' in sideChatCreateBodyFrom(makeHost())).toBe(false);
+  });
+});
+
+describe('forkedTaskCreateBodyFrom（消息旁分叉出的普通新任务）', () => {
+  it('不带 source（进侧栏的正常任务），但指回宿主并携带分叉点', () => {
+    const body = forkedTaskCreateBodyFrom(makeHost(), { forkAtMessageClientId: 'm3' });
+
+    expect('source' in body).toBe(false);
+    expect(body.parentSessionId).toBe('host-1');
+    expect(body.forkedAtMessageId).toBe('m3');
+  });
+
+  it('SSH 项目：继承规则与侧边对话一致，工作目录原样照抄', () => {
+    const body = forkedTaskCreateBodyFrom(
+      makeHost({ workingDir: 'ssh://build-box/srv/app', remoteHostId: 'build-box' }),
+      { forkAtMessageClientId: 'm3' },
+    );
+
+    expect(body.workingDir).toBe('ssh://build-box/srv/app');
+    expect(body.remoteHostId).toBe('build-box');
+    expect(body.model).toBe('claude-opus-5');
+    expect(body.permissionMode).toBe('bypassPermissions');
   });
 });

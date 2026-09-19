@@ -72,10 +72,11 @@ export function resolveForkAnchorUuid(
  * 该不该让这次 spawn 从宿主任务分叉。
  *
  * 三个条件缺一不可:
- *   - 是侧边对话(普通任务不该继承别人的上下文)
+ *   - 是侧边对话,或显式带了分叉点的普通任务(消息旁分叉按钮在 AWB / SSH 会话上
+ *     建出的新任务;不带分叉点的普通任务不该继承别人的上下文)
  *   - 挂在某条宿主任务上
  *   - **自己还没有转录**。有了就说明首轮已经跑过、分叉早已完成,再分叉一次会把
- *     侧边对话自己聊出来的内容整段丢掉。
+ *     自己聊出来的内容整段丢掉。
  *
  * 「还没有转录」不能用裸 `!sdkSessionId` 判:AWB 会话在打开/attach 时会把本地
  * `sessions.sdk_session_id` 写成**绑定串** `awb:<serverSessionId>`(不是真转录),
@@ -89,7 +90,7 @@ export function resolveForkAnchorUuid(
  */
 export function shouldForkFromHostSession(row: SideChatForkRow): boolean {
   return (
-    row.source === 'side-chat' &&
+    (row.source === 'side-chat' || !!row.forkedAtMessageId) &&
     typeof row.parentSessionId === 'string' &&
     row.parentSessionId.length > 0 &&
     !claudeResumeSessionId(row.sdkSessionId)

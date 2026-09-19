@@ -64,6 +64,26 @@ describe('shouldForkFromHostSession', () => {
     ).toBe(false);
   });
 
+  it('普通任务显式带分叉点（消息旁分叉按钮建出的新任务）：认', () => {
+    expect(
+      shouldForkFromHostSession({
+        parentSessionId: 'host-1',
+        sdkSessionId: null,
+        forkedAtMessageId: 'm3',
+      }),
+    ).toBe(true);
+  });
+
+  it('带分叉点的普通任务已有自己的转录：不再分叉', () => {
+    expect(
+      shouldForkFromHostSession({
+        parentSessionId: 'host-1',
+        sdkSessionId: 'sdk-of-its-own',
+        forkedAtMessageId: 'm3',
+      }),
+    ).toBe(false);
+  });
+
   it('没有宿主可挂：不分叉', () => {
     expect(
       shouldForkFromHostSession({ source: 'side-chat', parentSessionId: null, sdkSessionId: null }),
@@ -85,6 +105,27 @@ describe('withSideChatForkOrigin', () => {
 
 describe('applySideChatForkOrigin', () => {
   const row = { source: 'side-chat', parentSessionId: 'host-1', sdkSessionId: null };
+
+  it('普通分叉任务（无 source、带分叉点）：同样写进 createOpts', async () => {
+    const co: { vendorOptions?: Record<string, unknown> } = {};
+    await applySideChatForkOrigin(
+      { parentSessionId: 'host-1', sdkSessionId: null, forkedAtMessageId: 'm3' },
+      co,
+      {
+        resolveHostResumeId: async () => 'host-sdk-id',
+        loadHostMessages: async () => [
+          { clientId: 'm1', role: 'user' },
+          { clientId: 'm2', role: 'assistant', uuid: 'u2' },
+          { clientId: 'm3', role: 'user' },
+        ],
+      },
+    );
+
+    expect(co.vendorOptions).toEqual({
+      forkFromSdkSessionId: 'host-sdk-id',
+      resumeSessionAt: 'u2',
+    });
+  });
 
   it('宿主有转录：写进 createOpts', async () => {
     const co: { vendorOptions?: Record<string, unknown> } = {};
