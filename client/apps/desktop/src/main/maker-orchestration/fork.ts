@@ -6,6 +6,10 @@
  *
  * SDK 调用必须在事务外——SDK 失败时 DB 完全没动；DB 失败时 SDK jsonl 已落盘
  * 变成"孤儿 jsonl"，可接受（数量极少，留给后续清理脚本）。
+ *
+ * AWB / SSH 会话（isAwbBackedSession）例外：转录在 Server 上，本机没有可 fork
+ * 的 SDK transcript，跳过 SDK fork——校验、复制边界、消息批量复制照常执行，
+ * agent 侧分叉由首启 spawn 时的 sideChatForkOrigin 链路在 Server 上完成。
  */
 
 import { eq, and, lt, gt, asc, isNull, or, sql } from 'drizzle-orm';
@@ -19,6 +23,7 @@ import { sessionToCamel } from '../localDb/mapper';
 import { getMaker } from '../maker-host/index.js';
 import { createBusinessSessionId } from '../sessionIds.js';
 import { dbToMakerAgentKind, normalizeDbAgentKind } from '../../shared/agentKindConversion.js';
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import type { Session } from '../../renderer/lib/ccAgent.types';
 import {
   type ClaudeTranscriptAnchorIndex,
@@ -429,6 +434,12 @@ export async function forkSessionAtMessage(
     throw forkError('SOURCE_NOT_FOUND', `Source session ${sourceSessionId} 不存在`);
   }
 
+  // AWB / SSH 会话:转录在 Server 上,本机 sdkSessionId 只是绑定串(awb:<id>),
+  // 没有可 fork 的本地 SDK transcript。点击时照常校验 + 复制可见历史(与本机
+  // fork 所见一致),agent 侧分叉推迟到首启 spawn,由 sideChatForkOrigin 链路
+  // 带 parentSessionId + forkedAtMessageId 在 Server 上从锚点完成。
+  const awbBacked = isAwbBackedSession(source.workingDir, source.remoteHostId);
+
   // 2. 读 target message + rowid —— 同毫秒边界必须按真实插入顺序判断。
   const [target] = await db
     .select({
@@ -548,7 +559,9 @@ export async function forkSessionAtMessage(
         '请在 AI 回复之后的提问上 fork',
       );
     }
-  } else {
+  } else if (!awbBacked) {
+    // AWB / SSH 的 codex 不算 tail-turn:结果没人消费(SDK fork 被跳过),首启
+    // 分叉时 sideChatForkOrigin 会用 resolveCodexForkTailTurnsForMessage 重算。
     tailTurnsToDrop = await countCodexTailTurns(
       sourceSessionId,
       source.sdkSessionId,
@@ -560,11 +573,13 @@ export async function forkSessionAtMessage(
 
   // 4. 调 SDK forkSession (事务外)。fresh Claude 首条 user 特例没有合法的 prior
   // assistant 锚点：保留 pending handoff、让新会话首次发送时 lazy-create 即可。
+  // AWB / SSH 跳过这一步:本机没有 CLI,也没有可 fork 的 transcript —— agent 侧
+  // 分叉在首启 spawn 时由 Server 完成(见文件头与 sideChatForkOrigin)。
   const newTitle = source.title.startsWith('[Fork') ? source.title : `[Fork] ${source.title}`;
   let newSdkSessionId: string | null = null;
   let uuidMap = new Map<string, string>();
   let initialContextTokens: number | undefined;
-  if (usesTailTurnFork || assistantUuid) {
+  if (!awbBacked && (usesTailTurnFork || assistantUuid)) {
     const agentKind = dbToMakerAgentKind(forkSource.agentKind);
     const forkResult = await getMaker().forkSdkSession(agentKind, {
       sourceSdkSessionId: forkSource.sdkSessionId,
@@ -635,6 +650,12 @@ export async function forkSessionAtMessage(
       codexHistoryHasProductPrompt: source.codexHistoryHasProductPrompt,
       parentSessionId: source.id,
       forkedAtMessageId: messageClientId,
+      // 上游 fork 不复制这两列(本机会话恒为 null / 不授权附加目录);AWB / SSH
+      // 的分叉任务必须继承宿主的远端归属与附加目录,否则 spawn 落错工作区、
+      // 少授权目录。
+      ...(awbBacked
+        ? { remoteHostId: source.remoteHostId, extraDirs: source.extraDirs }
+        : {}),
       createdAt: now,
       updatedAt: now,
     },

@@ -1136,6 +1136,114 @@ describe('forkSessionAtMessage', () => {
     expect(forkSdkSessionMock).not.toHaveBeenCalled();
     expect(txCalls).toHaveLength(0);
   });
+
+  // ── AWB / SSH 分流:转录在 Server 上,本机 sdkSessionId 只是绑定串(awb:<id>)。
+  // 点击时照常校验 + 复制可见历史,但跳过本机 SDK fork;agent 侧分叉由首启 spawn
+  // 的 sideChatForkOrigin 链路在 Server 上完成(消费 parentSessionId+forkedAtMessageId)。
+
+  /** 指向空临时 CLAUDE_CONFIG_DIR:保证 AWB 绑定串查不到本地 transcript(index=null)。 */
+  async function useEmptyClaudeConfigDir(): Promise<void> {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'xdt-fork-awb-'));
+    tempDirs.push(root);
+    process.env.CLAUDE_CONFIG_DIR = root;
+  }
+
+  it.each([
+    ['AWB 项目', { workingDir: 'awb://demo', remoteHostId: 'awb' }],
+    ['SSH 项目', { workingDir: 'ssh://build-box/srv/app', remoteHostId: 'build-box' }],
+  ])('%s (claude):跳过本机 SDK fork,新会话继承远端归属与附加目录', async (_label, over) => {
+    await useEmptyClaudeConfigDir();
+    const target = makeMessageRow({ id: 'target-user', role: 'user', createdAt: 3000 });
+    const priorAssistant = makeMessageRow({
+      id: 'asst-1',
+      role: 'assistant',
+      content: '"hi back"',
+      agentMeta: JSON.stringify({ uuid: 'sdk-msg-uuid-1' }),
+      createdAt: 2500,
+    });
+    const priorUser = makeMessageRow({ id: 'user-1', role: 'user', createdAt: 2000 });
+
+    selectQueue.push([
+      makeSourceRow({
+        ...over,
+        sdkSessionId: 'awb:srv-1',
+        extraDirs: '["/ref/a"]',
+      }),
+    ]);
+    selectQueue.push([target]);
+    selectQueue.push([priorUser, priorAssistant]);
+    selectQueue.push([makeSourceRow({ ...over, sdkSessionId: null })]);
+
+    const result = await forkSessionAtMessage('src-session', 'target-user');
+
+    // 本机没有可 fork 的 transcript,SDK fork 一步都不能走。
+    expect(forkSdkSessionMock).not.toHaveBeenCalled();
+
+    const txCall = txCalls.find((c) => c.name === 'fork.session');
+    expect(txCall).toBeDefined();
+    const sv = (txCall!.args as { newSession: Record<string, unknown> }).newSession;
+    // spawn 时 Server 分叉靠这两个字段;不写 sdkSessionId(本机绑定串不是真 resume id)。
+    expect(sv.parentSessionId).toBe('src-session');
+    expect(sv.forkedAtMessageId).toBe('target-user');
+    expect(sv.sdkSessionId).toBeNull();
+    expect(sv.remoteHostId).toBe(over.remoteHostId);
+    expect(sv.extraDirs).toBe('["/ref/a"]');
+    expect(result._count.messages).toBe(2);
+  });
+
+  it('AWB 会话 (codex):同样跳过本机 SDK fork,tail-turn 留给首启分叉重算', async () => {
+    const target = makeMessageRow({ id: 'target-user', role: 'user', createdAt: 3000 });
+    const priorUser = makeMessageRow({ id: 'user-1', role: 'user', createdAt: 2000 });
+
+    selectQueue.push([
+      makeSourceRow({
+        agentKind: 'codex',
+        workingDir: 'awb://demo',
+        remoteHostId: 'awb',
+        sdkSessionId: 'awb:srv-1',
+        providerId: 'openai',
+      }),
+    ]);
+    selectQueue.push([target]);
+    selectQueue.push([priorUser]);
+    selectQueue.push([
+      makeSourceRow({
+        agentKind: 'codex',
+        workingDir: 'awb://demo',
+        remoteHostId: 'awb',
+        sdkSessionId: null,
+      }),
+    ]);
+
+    await forkSessionAtMessage('src-session', 'target-user');
+
+    expect(forkSdkSessionMock).not.toHaveBeenCalled();
+    const txCall = txCalls.find((c) => c.name === 'fork.session');
+    expect(txCall).toBeDefined();
+    const sv = (txCall!.args as { newSession: Record<string, unknown> }).newSession;
+    expect(sv.sdkSessionId).toBeNull();
+    expect(sv.remoteHostId).toBe('awb');
+    expect(sv.parentSessionId).toBe('src-session');
+    expect(sv.forkedAtMessageId).toBe('target-user');
+  });
+
+  it('AWB 会话在第一条提问上分叉:同样报 NO_PRIOR_ASSISTANT,错误形态与本机一致', async () => {
+    await useEmptyClaudeConfigDir();
+    const target = makeMessageRow({ id: 'first-user', role: 'user', createdAt: 1500 });
+
+    selectQueue.push([
+      makeSourceRow({ workingDir: 'awb://demo', remoteHostId: 'awb', sdkSessionId: 'awb:srv-1' }),
+    ]);
+    selectQueue.push([target]);
+    selectQueue.push([]); // 之前没有 assistant
+
+    await expect(
+      forkSessionAtMessage('src-session', 'first-user'),
+    ).rejects.toMatchObject({ code: 'NO_PRIOR_ASSISTANT' });
+
+    expect(forkSdkSessionMock).not.toHaveBeenCalled();
+    expect(txCalls).toHaveLength(0);
+  });
 });
 
 describe('resolveCodexForkTailTurnsForMessage', () => {

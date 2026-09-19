@@ -135,6 +135,13 @@ export interface ForkSessionArgs {
     codexHistoryHasProductPrompt: boolean | null;
     parentSessionId: string | null;
     forkedAtMessageId: string | null;
+    /**
+     * 远端归属。上游本机 fork 恒为 null 不传;AWB / SSH 的分叉任务必须继承
+     * 宿主的 remoteHostId,否则 spawn 落到本地、workingDir 前缀解析全错。
+     */
+    remoteHostId?: string | null;
+    /** 附加授权目录(JSON 数组字符串)。同上,AWB / SSH 分叉任务照抄宿主。 */
+    extraDirs?: string | null;
     createdAt: number;
     updatedAt: number;
   };

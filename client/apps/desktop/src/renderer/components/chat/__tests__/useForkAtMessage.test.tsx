@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   forkAtMessage: vi.fn(),
-  createForkedTaskSession: vi.fn(),
   navigate: vi.fn(),
   emitRefresh: vi.fn(),
   reportSessionNavigation: vi.fn(),
@@ -29,13 +28,6 @@ vi.mock('@/lib/sessionService', () => ({
   forkAtMessage: mocks.forkAtMessage,
   get: mocks.getSession,
 }));
-
-vi.mock(
-  '@/features/right-sidebar/plugins/side-chat/createSideChatSession',
-  () => ({
-    createForkedTaskSession: mocks.createForkedTaskSession,
-  }),
-);
 
 vi.mock('@/lib/composerDraftStore', () => ({
   saveDraft: vi.fn(),
@@ -68,7 +60,6 @@ describe('useForkAtMessage introduction dialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.forkAtMessage.mockResolvedValue({ id: 'new-session' });
-    mocks.createForkedTaskSession.mockResolvedValue({ id: 'new-session' });
     // 缺省是本机会话：走原来的「确认框 + 跳转新任务」那条路。
     mocks.getSession.mockResolvedValue({ workingDir: '/local/project', remoteHostId: null });
   });
@@ -102,23 +93,18 @@ describe('useForkAtMessage introduction dialog', () => {
   it.each([
     ['AWB 项目', { workingDir: 'awb://demo', remoteHostId: 'awb' }],
     ['SSH 项目', { workingDir: 'ssh://build-box/srv/app', remoteHostId: 'build-box' }],
-  ])('%s：弹确认框后建分叉新任务并跳转，不走本机 fork、不开侧边对话', async (_label, session) => {
+  ])('%s：与本机会话同一条路——确认框后走 forkAtMessage 跳转新任务', async (_label, session) => {
+    // 分流在 main 侧 forkSessionAtMessage 做(AWB/SSH 跳过本机 SDK fork、保留
+    // 校验与历史复制);renderer 对所有会话都是同一个入口,不再有 AWB 特殊分支。
     mocks.getSession.mockResolvedValue(session);
-    mocks.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    mocks.confirm.mockResolvedValue(true);
     const { result } = renderHook(() =>
       useForkAtMessage({ sessionId: 'source-session', messageClientId: 'message-1' }),
     );
 
     await act(async () => result.current());
     expect(mocks.confirm).toHaveBeenCalled();
-    expect(mocks.createForkedTaskSession).not.toHaveBeenCalled();
-
-    await act(async () => result.current());
-    expect(mocks.createForkedTaskSession).toHaveBeenCalledWith('source-session', {
-      forkAtMessageClientId: 'message-1',
-    });
-    // 本机那条路一步都不能走：转录在 Server 上，maker:fork 复制不到。
-    expect(mocks.forkAtMessage).not.toHaveBeenCalled();
+    expect(mocks.forkAtMessage).toHaveBeenCalledWith('source-session', 'message-1');
     expect(mocks.emitRefresh).toHaveBeenCalledTimes(1);
     expect(mocks.reportSessionNavigation).toHaveBeenCalledWith('new-session', 'new-session');
     expect(mocks.navigate).toHaveBeenCalledWith('/cc-agent/new-session');

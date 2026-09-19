@@ -161,6 +161,8 @@ describe('WorkerThreadTransport', () => {
           codex_history_has_product_prompt INTEGER,
           parent_session_id TEXT,
           forked_at_message_id TEXT,
+          remote_host_id TEXT,
+          extra_dirs TEXT NOT NULL DEFAULT '[]',
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL
         )`,

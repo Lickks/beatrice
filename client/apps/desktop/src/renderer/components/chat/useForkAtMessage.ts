@@ -4,9 +4,10 @@
  * UserMessage（在提问上分叉：复制提问之前的内容，并把提问文本预填进新会话
  * composer）与 AssistantMessage（在 AI 回复上分叉：复制含该回复所在 turn 的
  * 全部内容，无预填）共用同一套流程：
- *   forkBlocked 拦截 toast → 功能介绍确认框 → maker:fork IPC（AWB / SSH 会话改走
- *   createForkedTaskSession 建分叉新任务，Server 在首启时从该消息分叉）→ 可选 composer 预填 →
+ *   forkBlocked 拦截 toast → 功能介绍确认框 → maker:fork IPC → 可选 composer 预填 →
  *   sidebar refresh → navigate → 错误码映射 toast。
+ *   AWB / SSH 会话走同一个入口:main 侧 forkSessionAtMessage 按 isAwbBackedSession
+ *   分流,跳过本机 SDK fork、保留校验与历史复制,agent 侧分叉由首启 spawn 在 Server 上做。
  *
  * 语义差异（复制边界）由 main 侧 forkSessionAtMessage 按 target role 决定，
  * renderer 只负责传 clientId；draftText 由调用方按各自语义传入。
@@ -19,9 +20,6 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
 import { ApiError } from '@/lib/httpClient';
 import { forkAtMessage } from '@/lib/sessionService';
-import * as sessionService from '@/lib/sessionService';
-import { isAwbBackedSession } from '../../../shared/awbProfile';
-import { createForkedTaskSession } from '@/features/right-sidebar/plugins/side-chat/createSideChatSession';
 import { saveDraft as saveComposerDraft } from '@/lib/composerDraftStore';
 import type { JSONContent } from '@tiptap/core';
 import { emitRefresh as emitSessionsRefresh } from '@/lib/sessionsBus';
@@ -91,11 +89,6 @@ export function useForkAtMessage({
       toast.error(t('chat.userMessage.forkBusy'));
       return;
     }
-    // AWB / SSH 会话:转录在 Server 上,本机复制不到,走不了下面的 maker:fork。
-    // 改走 Server 分叉:建一条挂在宿主下的普通新任务,首启 spawn 时由 Server 上的
-    // agent 从这条消息处分叉(与侧边对话同一条底层链路,只是建成正常任务、进侧栏)。
-    const session = await sessionService.get(sessionId).catch(() => null);
-    const awbBacked = !!session && isAwbBackedSession(session.workingDir, session.remoteHostId);
     const confirmed = await confirm({
       title: t('chat.messageActionBar.forkConfirmTitle'),
       description: t('chat.messageActionBar.forkConfirmDescription'),
@@ -105,9 +98,7 @@ export function useForkAtMessage({
     });
     if (!confirmed) return;
     try {
-      const newSession = awbBacked
-        ? await createForkedTaskSession(sessionId, { forkAtMessageClientId: messageClientId })
-        : await forkAtMessage(sessionId, messageClientId);
+      const newSession = await forkAtMessage(sessionId, messageClientId);
       // Pre-fill the new session's composer so the user lands on a
       // ready-to-edit prompt. saveDraft MUST happen before navigate,
       // otherwise ChatInput's mount effect reads `undefined` first and the
