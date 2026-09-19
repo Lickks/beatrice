@@ -106,6 +106,14 @@ export function hideTerminal(): void {
   emit(state.dock === 'bottom' ? { open: false } : { showing: false });
 }
 
+/**
+ * 非 React 调用方读「底部横条当下是否展开」—— 收尾类动作（关掉最后一条终端）
+ * 需要先看一眼再决定收不收，走 hook 拿不到。
+ */
+export function isTerminalDockBottomOpen(): boolean {
+  return state.dock === 'bottom' && state.open;
+}
+
 export function toggleTerminal(): void {
   emit(state.dock === 'bottom' ? { open: !state.open } : { showing: !state.showing });
 }

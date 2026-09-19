@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { createLogger } from '@/lib/logger';
 import { resolveTerminalWorkspace, type TerminalWorkspace } from '../../../shared/terminalWorkspace';
-import { showTerminal } from './useTerminalDock';
+import { hideTerminal, isTerminalDockBottomOpen, showTerminal } from './useTerminalDock';
 import {
   addTerminal,
   closeTerminal,
@@ -97,6 +97,12 @@ export async function closeTerminalAndDispose(workspaceKey: string, tabId: strin
     return;
   }
   disposeTerminalResources(tabId);
+  // 最后一条终端关掉后，把还开着的底部横条一并收起：页签行整段消失，但面板体
+  // 还挂在原处 —— 留一块纯空白的半屏（用户实测）。右栏不用动：它的内容区本来就
+  // 要求列表非空（RightSidebarShell 的 terminalOwnsContent），关完自动还给 RSB 页签。
+  if (getBucket(workspaceKey).tabs.length === 0 && isTerminalDockBottomOpen()) {
+    hideTerminal();
+  }
 }
 
 /** 激活一条终端。切换是纯 UI 动作，失败只记日志。 */
