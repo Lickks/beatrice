@@ -1,7 +1,7 @@
 /**
  * 顶层栏的终端开关（纯图标按钮，无选中底色差地显示开/关）。
  *
- * 与 `RightSidebarToggle` 同一规格族（28px / 图标 15 / rounded-md），并排放在窗口
+ * 与 `RightSidebarToggle` 同一规格族（28px / 图标 16 / rounded-md），并排放在窗口
  * 右上角 —— 「开右栏」和「开底部终端」是两个同级的入口，放同一处用户才找得到
  * （ZCode 同款：两个开关都在最顶栏）。
  *
@@ -43,7 +43,9 @@ export function TerminalToggleButton({ active, onToggle }: TerminalToggleButtonP
       title={label}
       aria-expanded={active}
     >
-      <SquareTerminal size={15} />
+      {/* 16 与同排窗口控制按钮的 − / × 同高（Square 的方框撑满显大、故意 14）；
+          曾用 15，并排肉眼可见偏小一截。 */}
+      <SquareTerminal size={16} />
     </button>
   );
 }

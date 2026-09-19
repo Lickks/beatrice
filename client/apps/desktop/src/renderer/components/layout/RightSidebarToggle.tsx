@@ -6,10 +6,12 @@
  * 与终端的开关都在最顶栏）。聊天区里那个折叠态 chip 是重复入口，已删。
  *
  * 两种尺寸（size prop）：
- *   - 'chip'（默认，h-7 / 图标 15 / rounded-full）：与 chip 栈内其它 chip 对齐。
- *   - 'toolbar'（h-7 / 图标 15 / rounded-md）：与左栏折叠按钮（ChromeActions 的
- *     PanelLeft，同为 28px / 15 / rounded-md 规格族）对齐，供 mac 右上浮层用
+ *   - 'chip'（默认，h-7 / 图标 16 / rounded-full）：与 chip 栈内其它 chip 对齐。
+ *   - 'toolbar'（h-7 / 图标 16 / rounded-md）：与左栏折叠按钮（ChromeActions 的
+ *     PanelLeft，同为 28px / 16 / rounded-md 规格族）对齐，供 mac 右上浮层用
  *     （2026-07 随左簇一起从 36px 缩到 28px，左右对称）。
+ * 图标 16 与 Windows 顶栏同排窗口控制按钮的 − / × 同高（Square 方框撑满显大、
+ * 故意 14）；曾用 15，并排肉眼可见偏小一截。
  * 浮层容器是 pointer-events-none，本按钮自带 `pointer-events-auto` 才能接收点击。
  *
  * 图标取 ZCode 那一对（同源 lucide）：折叠时画"面板要收进来"、展开时画"面板要收
@@ -29,7 +31,7 @@ interface RightSidebarToggleProps {
   /**
    * 尺寸变体：'chip'（默认，rounded-full，Windows chip 栈与其它 chip 对齐）
    * / 'toolbar'（rounded-md，mac 右上浮层与左栏折叠按钮同规格族）。
-   * 两变体同为 h-7 / 图标 15，仅圆角语义不同。
+   * 两变体同为 h-7 / 图标 16，仅圆角语义不同。
    */
   size?: 'chip' | 'toolbar';
   /** 面板当前贴哪条边(B2b:由布局树推导,经 MainLayout 下发);决定图标往哪侧镜像。默认 'right'。 */
@@ -70,7 +72,7 @@ export function RightSidebarToggle({
       title={t(collapsed ? 'contentHeader.expandPanel' : 'contentHeader.collapsePanel')}
       aria-expanded={!collapsed}
     >
-      <Icon size={15} />
+      <Icon size={16} />
     </button>
   );
 }

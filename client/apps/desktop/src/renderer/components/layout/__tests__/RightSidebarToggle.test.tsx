@@ -17,6 +17,15 @@ function iconClass(): string {
 }
 
 describe('RightSidebarToggle', () => {
+  it('draws the icon at 16, matching the window control glyphs beside it', () => {
+    // Win 顶栏同排是 − / × (16) 与 Square (14,方框撑满故意小一号)；曾用 15，
+    // 两个面板开关并排肉眼可见偏小一截。
+    render(<RightSidebarToggle collapsed onToggle={vi.fn()} />);
+    const svg = screen.getByRole('button').querySelector('svg');
+    expect(svg?.getAttribute('width')).toBe('16');
+    expect(svg?.getAttribute('height')).toBe('16');
+  });
+
   it('says which way the panel is about to go', () => {
     // 折叠时那一下是"把面板收进来"、展开时是"把面板收回去"，文案只说动作 ——
     // 不说方位词，面板换侧后那些词会说谎。

@@ -58,4 +58,13 @@ describe('TerminalToggleButton', () => {
     const svg = screen.getByLabelText('rightSidebar.terminal.showPanel').querySelector('svg');
     expect(svg?.getAttribute('class')).toContain('lucide-square-terminal');
   });
+
+  it('draws the icon at 16, matching the window control glyphs beside it', () => {
+    // Win 顶栏同排是 − / × (16) 与 Square (14,方框撑满故意小一号)；曾用 15，
+    // 两个面板开关并排肉眼可见偏小一截。
+    render(<TerminalToggleButton active={false} onToggle={vi.fn()} />);
+    const svg = screen.getByLabelText('rightSidebar.terminal.showPanel').querySelector('svg');
+    expect(svg?.getAttribute('width')).toBe('16');
+    expect(svg?.getAttribute('height')).toBe('16');
+  });
 });
