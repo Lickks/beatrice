@@ -72,4 +72,22 @@ describe('RightSidebarToggle', () => {
     render(<RightSidebarToggle collapsed onToggle={vi.fn()} />);
     expect(screen.getByRole('button').className).toContain('pointer-events-auto');
   });
+  it('caption 模式吃窗口控制按钮的 footprint：46px 通栏直角、同 hover', () => {
+    // Windows 顶栏：两个开关与 min/max/close 连成一排零间距，footprint 与 hover
+    // 手感必须一致（ZCode 的 Windows 顶栏同款）；默认仍是 28px 圆角盒。
+    render(<RightSidebarToggle collapsed onToggle={vi.fn()} captionSpacing />);
+    const cap = screen.getByRole('button').className;
+    expect(cap).toContain('h-9');
+    expect(cap).toContain('w-[46px]');
+    expect(cap).toContain('rounded-none');
+    expect(cap).toContain('hover:bg-titlebar-control-hover');
+    cleanup();
+
+    render(<RightSidebarToggle collapsed onToggle={vi.fn()} />);
+    const dflt = screen.getByRole('button').className;
+    expect(dflt).toContain('h-7');
+    expect(dflt).toContain('rounded-full');
+    expect(dflt).toContain('hover:bg-titlebar-button-hover');
+  });
 });
+

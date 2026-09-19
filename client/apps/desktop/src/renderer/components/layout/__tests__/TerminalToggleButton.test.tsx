@@ -67,4 +67,22 @@ describe('TerminalToggleButton', () => {
     expect(svg?.getAttribute('width')).toBe('16');
     expect(svg?.getAttribute('height')).toBe('16');
   });
+  it('caption 模式吃窗口控制按钮的 footprint：46px 通栏直角、同 hover', () => {
+    // Windows 顶栏：两个开关与 min/max/close 连成一排零间距，footprint 与 hover
+    // 手感必须一致（ZCode 的 Windows 顶栏同款）；默认（mac 浮层）仍是 28px 圆角盒。
+    render(<TerminalToggleButton active={false} onToggle={vi.fn()} captionSpacing />);
+    const cap = screen.getByLabelText('rightSidebar.terminal.showPanel').className;
+    expect(cap).toContain('h-9');
+    expect(cap).toContain('w-[46px]');
+    expect(cap).toContain('rounded-none');
+    expect(cap).toContain('hover:bg-titlebar-control-hover');
+    cleanup();
+
+    render(<TerminalToggleButton active={false} onToggle={vi.fn()} />);
+    const dflt = screen.getByLabelText('rightSidebar.terminal.showPanel').className;
+    expect(dflt).toContain('h-7');
+    expect(dflt).toContain('rounded-md');
+    expect(dflt).toContain('hover:bg-titlebar-button-hover');
+  });
 });
+

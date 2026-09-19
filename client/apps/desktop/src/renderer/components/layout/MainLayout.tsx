@@ -1462,20 +1462,24 @@ export function MainLayout() {
             所有路由常驻（含设置页），永远钉在窗口角，开/关右栏都不动 —— 解决「右栏作为
             <main> sibling 会把窗口按钮挤左」的问题。no-drag（按钮可点），周围窗口拖拽区由
             ContentHeader / 左栏顶行提供。
-            按钮顺序照 ZCode：终端在前、侧边面板在后、窗口控制按钮收尾。
+            按钮顺序照 ZCode：终端在前、侧边面板在后、窗口控制按钮收尾。两个开关吃
+            captionSpacing（46px 通栏直角、同 hover），整排零间距 —— 五个按钮的图标
+            节奏与 hover 手感一致（ZCode 的 Windows 顶栏同款）。
             mac 不渲染本块（用系统红绿灯）。 */}
         {!isMac && (
           <div
-            className="absolute right-0 top-0 z-50 flex h-[46px] items-center gap-1 pr-2"
+            className="absolute right-0 top-0 z-50 flex h-[46px] items-center pr-2"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
             <TerminalToggleButton
               active={terminalPanelVisible}
               onToggle={handleToggleTerminal}
+              captionSpacing
             />
             {rightSidebarAvailable && rsbWindow.loaded && (
               <RightSidebarToggle
                 size="toolbar"
+                captionSpacing
                 collapsed={rsbDetached ? !rsbWindow.open : isRightSidebarCollapsed}
                 onToggle={handleToggleRightSidebar}
                 side={rightSidebarSide}

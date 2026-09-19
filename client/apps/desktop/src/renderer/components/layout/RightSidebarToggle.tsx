@@ -10,8 +10,11 @@
  *   - 'toolbar'（h-7 / 图标 16 / rounded-md）：与左栏折叠按钮（ChromeActions 的
  *     PanelLeft，同为 28px / 16 / rounded-md 规格族）对齐，供 mac 右上浮层用
  *     （2026-07 随左簇一起从 36px 缩到 28px，左右对称）。
- * 图标 16 与 Windows 顶栏同排窗口控制按钮的 − / × 同高（Square 方框撑满显大、
- * 故意 14）；曾用 15，并排肉眼可见偏小一截。
+ * 另有 `captionSpacing`：Windows 顶栏 caption 规格 —— 46px 宽、36px 高、直角、与
+ * WindowControls 同一个 hover 色，与最小化/最大化/关闭连成一排零间距，图标节奏
+ * 与 hover 手感完全一致（ZCode 的 Windows 顶栏同款：它的面板开关也吃
+ * `--windows-caption-control-width` 通栏规格）。图标 16 与 − / × 同高（Square
+ * 方框撑满显大、故意 14）；曾用 15，并排肉眼可见偏小一截。
  * 浮层容器是 pointer-events-none，本按钮自带 `pointer-events-auto` 才能接收点击。
  *
  * 图标取 ZCode 那一对（同源 lucide）：折叠时画"面板要收进来"、展开时画"面板要收
@@ -36,6 +39,8 @@ interface RightSidebarToggleProps {
   size?: 'chip' | 'toolbar';
   /** 面板当前贴哪条边(B2b:由布局树推导,经 MainLayout 下发);决定图标往哪侧镜像。默认 'right'。 */
   side?: 'left' | 'right';
+  /** Windows 顶栏 caption 规格：与窗口控制按钮同 footprint、同 hover（见文件头）。 */
+  captionSpacing?: boolean;
 }
 
 export function RightSidebarToggle({
@@ -43,6 +48,7 @@ export function RightSidebarToggle({
   onToggle,
   size = 'chip',
   side = 'right',
+  captionSpacing,
 }: RightSidebarToggleProps) {
   const { t } = useTranslation();
   const isToolbar = size === 'toolbar';
@@ -59,11 +65,12 @@ export function RightSidebarToggle({
     <button
       type="button"
       className={cn(
-        'pointer-events-auto flex h-7 w-7 items-center justify-center',
-        isToolbar ? 'rounded-md' : 'rounded-full',
+        'pointer-events-auto flex items-center justify-center',
+        captionSpacing
+          ? 'h-9 w-[46px] rounded-none hover:bg-titlebar-control-hover'
+          : cn('h-7 w-7', isToolbar ? 'rounded-md' : 'rounded-full', 'hover:bg-titlebar-button-hover'),
         'text-titlebar-icon',
         'transition-colors',
-        'hover:bg-titlebar-button-hover',
       )}
       onClick={onToggle}
       // B2c:文案只说动作(折叠/展开),不提"右栏"等方位名词 —— 按钮按位置寻址,
