@@ -5,6 +5,9 @@ After=network.target
 [Service]
 Type=simple
 User=awb
+# 资源快照按 PSS 口径读 operator 进程的 /proc/<pid>/smaps_rollup，跨 UID 读需要
+# CAP_SYS_PTRACE；没有它读不到，指标静默退化成 RSS 直加。
+AmbientCapabilities=CAP_SYS_PTRACE
 WorkingDirectory=/opt/awb
 Environment=AWB_CONFIG=/opt/awb/deploy/config.toml
 Environment=PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node

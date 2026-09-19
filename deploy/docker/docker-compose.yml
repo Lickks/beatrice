@@ -125,7 +125,8 @@ services:
       - beatrice-signing-keys:/keys:ro
     ports:
       - "8789:8788"
-    cap_add: [SYS_ADMIN]
+    # SYS_PTRACE：资源快照要读 operator 进程的 /proc/<pid>/smaps_rollup（PSS 口径）。
+    cap_add: [SYS_ADMIN, SYS_PTRACE]
     security_opt: [seccomp=unconfined, apparmor=unconfined]
     init: true
     healthcheck:
@@ -160,7 +161,8 @@ services:
       - beatrice-signing-keys:/keys:ro
     ports:
       - "8790:8788"
-    cap_add: [SYS_ADMIN]
+    # SYS_PTRACE：资源快照要读 operator 进程的 /proc/<pid>/smaps_rollup（PSS 口径）。
+    cap_add: [SYS_ADMIN, SYS_PTRACE]
     security_opt: [seccomp=unconfined, apparmor=unconfined]
     init: true
     healthcheck:

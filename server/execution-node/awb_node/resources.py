@@ -130,6 +130,27 @@ def _process_stat(proc_root: Path, pid: int) -> tuple[int, int, int] | None:
         return None
 
 
+def _process_pss(proc_root: Path, pid: int) -> int | None:
+    """读 ``/proc/<pid>/smaps_rollup`` 的 Pss，kB 转 bytes。
+
+    PSS 把进程映射到的共享页按共享者数量摊派，各进程树加总才与机器实际物理
+    占用同口径；逐进程 RSS 直加会把同一份共享二进制在每个进程里重复计一遍，
+    进程越多虚得越狠。读不到（进程刚好退出、内核 < 4.14、或当前进程对目标
+    没有 PTRACE_MODE_READ 权限——容器里即缺 CAP_SYS_PTRACE）返回 None，
+    调用方退回 stat 的 RSS，能力缺失时指标退化为旧口径，不会没数。
+    """
+    raw = _read_text(proc_root / str(pid) / "smaps_rollup")
+    if raw is None:
+        return None
+    for line in raw.splitlines():
+        if line.startswith("Pss:"):
+            try:
+                return int(line.split()[1]) * 1024
+            except (ValueError, IndexError):
+                return None
+    return None
+
+
 def _scan_processes(proc_root: Path) -> ProcessTable:
     """扫一遍 /proc，返回 (pid → (ppid, ticks, rss_pages), ppid → 子 pid)。
 
@@ -153,12 +174,18 @@ def _scan_processes(proc_root: Path) -> ProcessTable:
     return stats, children
 
 
-def _process_tree(processes: ProcessTable, root_pid: int) -> tuple[int, int, int]:
-    """从 :func:`_scan_processes` 的结果里求某棵进程树的 (ticks, rss_bytes, 进程数)。"""
+def _process_tree(
+    processes: ProcessTable, root_pid: int, proc_root: Path
+) -> tuple[int, int, int]:
+    """从 :func:`_scan_processes` 的结果里求某棵进程树的 (ticks, 常驻内存, 进程数)。
+
+    内存口径 PSS 优先、stat 的 RSS 兜底（见 :func:`_process_pss`）。PSS 只对树里
+    的 pid 现读：机器上的 pid 只有树里这几十个用得上，扫描阶段就别全量读 rollup。
+    """
     stats, children = processes
     pending = [root_pid]
     seen: set[int] = set()
-    ticks = rss_pages = 0
+    ticks = mem_bytes = 0
     while pending:
         pid = pending.pop()
         if pid in seen or pid not in stats:
@@ -166,9 +193,10 @@ def _process_tree(processes: ProcessTable, root_pid: int) -> tuple[int, int, int
         seen.add(pid)
         _ppid, proc_ticks, proc_rss = stats[pid]
         ticks += proc_ticks
-        rss_pages += max(0, proc_rss)
+        pss = _process_pss(proc_root, pid)
+        mem_bytes += pss if pss is not None else max(0, proc_rss) * _PAGE_SIZE
         pending.extend(children.get(pid, ()))
-    return ticks, rss_pages * _PAGE_SIZE, len(seen)
+    return ticks, mem_bytes, len(seen)
 
 
 class ResourceSnapshotService:
@@ -403,7 +431,9 @@ class ResourceSnapshotService:
         processes: ProcessTable = _EMPTY_PROCESSES,
     ) -> dict[str, Any]:
         ticks, rss_bytes, process_count = (
-            _process_tree(processes, root_pid) if root_pid is not None else (0, 0, 0)
+            _process_tree(processes, root_pid, self.proc_root)
+            if root_pid is not None
+            else (0, 0, 0)
         )
         previous = self._process_samples.get(op.id)
         self._process_samples[op.id] = (now, ticks)
@@ -422,7 +452,9 @@ class ResourceSnapshotService:
             )
 
         codex_ticks, codex_rss_bytes, codex_process_count = (
-            _process_tree(processes, codex_root_pid) if codex_root_pid is not None else (0, 0, 0)
+            _process_tree(processes, codex_root_pid, self.proc_root)
+            if codex_root_pid is not None
+            else (0, 0, 0)
         )
         codex_previous = self._codex_process_samples.get(op.id)
         self._codex_process_samples[op.id] = (now, codex_ticks)
@@ -467,6 +499,7 @@ class ResourceSnapshotService:
             "claude": {
                 "daemon_pid": root_pid,
                 "cpu_percent": cpu_percent,
+                # 字段名沿用旧 wire；内容是 PSS 优先、RSS 兜底的常驻内存（_process_tree）。
                 "rss_bytes": rss_bytes,
                 "process_count": process_count,
                 "live_sessions": sessions

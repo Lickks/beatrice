@@ -95,6 +95,12 @@ def _write_pid_stat(proc_root: Path, pid: int, ppid: int, ticks: int, rss_pages:
     (folder / "stat").write_text(f"{pid} (claude worker) " + " ".join(fields), encoding="utf-8")
 
 
+def _write_pid_smaps(proc_root: Path, pid: int, pss_kb: int) -> None:
+    (proc_root / str(pid) / "smaps_rollup").write_text(
+        f"Rss:       {pss_kb * 4} kB\nPss:       {pss_kb} kB\n", encoding="utf-8"
+    )
+
+
 def _fixture(tmp_path: Path, *, fail_sessions: bool = False):
     data = tmp_path / "data"
     workspace_path = data / "operators" / "alice" / "workspaces" / "project"
@@ -114,6 +120,9 @@ def _fixture(tmp_path: Path, *, fail_sessions: bool = False):
     _write_pid_stat(proc_root, 100, 1, 20, 10)
     _write_pid_stat(proc_root, 101, 100, 30, 20)
     _write_pid_stat(proc_root, 999, 1, 500, 100)
+    # 100/101 给 smaps_rollup（走 PSS 口径）；999 故意不给，验证退回 stat 的 RSS。
+    _write_pid_smaps(proc_root, 100, 5)
+    _write_pid_smaps(proc_root, 101, 8)
     (proc_root / "self" / "cgroup").write_text("0::/awb\n", encoding="utf-8")
 
     cgroup_root = tmp_path / "cgroup"
@@ -150,7 +159,9 @@ def test_resource_snapshot_uses_cgroup_and_aggregates_operator(tmp_path: Path) -
         }
         op = first["operators"][0]
         assert op["claude"]["process_count"] == 2
-        assert op["claude"]["rss_bytes"] == 30 * _PAGE_SIZE
+        # PSS 口径：100+101 的 Pss 加总 13 kB，不是 stat RSS 直加的 30 页——
+        # 回退成 RSS 直加这条断言立刻红。
+        assert op["claude"]["rss_bytes"] == 13 * 1024
         assert op["claude"]["live_sessions"]["count"] == 1
         assert op["display_name"] == "Alice"
         assert op["last_activity_at"] == "2026-01-01T00:01:00Z"
@@ -212,6 +223,8 @@ def test_proc_scanned_once_per_snapshot(tmp_path: Path) -> None:
     op = snap["operators"][0]
     assert op["claude"]["process_count"] == 2  # pid 100 带一个子进程 101
     assert op["codex"]["process_count"] == 1  # pid 999 是独苗
+    # 999 没有 smaps_rollup：退回 stat 的 RSS（100 页），不是记 0。
+    assert op["codex"]["rss_bytes"] == 100 * _PAGE_SIZE
 
 
 def test_proc_not_scanned_when_no_daemon_running(tmp_path: Path) -> None:
