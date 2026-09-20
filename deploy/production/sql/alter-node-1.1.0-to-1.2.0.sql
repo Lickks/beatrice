@@ -1,4 +1,4 @@
--- Execution Node 表结构升级：1.1.0 → 1.2.0。schema 版本 3 → 5。
+-- Execution Node 表结构升级：1.1.0 → 1.2.0。schema 版本 3 → 6。
 --
 -- 对哪个库执行
 --   每个 Node 自己的库，例如 beatrice_node_01。逐库执行，不要对 beatrice_control 执行。
@@ -41,7 +41,7 @@
 --   执行前请备份；本脚本没有反向脚本（回滚 = 删掉两个 engine 列与 idx_turn_created）。
 --
 -- 校验
---   SELECT version FROM schema_meta WHERE component = 'execution-node';   -- 应返回 5
+--   SELECT version FROM schema_meta WHERE component = 'execution-node';   -- 应返回 6
 --   SHOW COLUMNS FROM turns LIKE 'engine';                               -- 应有
 --   SHOW COLUMNS FROM compliance_hits LIKE 'engine';                     -- 应有
 --   SHOW INDEX FROM turns WHERE Key_name = 'idx_turn_created';           -- 应有
@@ -83,6 +83,70 @@ SET @stmt := IF(
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
+-- --------------------------------------------- 三、额度记账桶指针
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'operators' AND COLUMN_NAME = 'usage_send_bucket_id') = 0,
+    'ALTER TABLE operators ADD COLUMN usage_send_bucket_id VARCHAR(64) NULL COMMENT ''当前额度记账桶（usage_send_bucket.id）'' AFTER token_quota_5h',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- --------------------------------------------- 四、用量/合规的日汇总表
+
+-- 封闭日（已按日汇总过并清理明细的日期）的报表只查汇总表；汇总与 raw 明细
+-- 对同一日期段互斥，报表口径不丢、不双算。老库升级后第一次 compactor 运行
+-- 时把已有历史明细分批封闭进这三张表。
+
+CREATE TABLE IF NOT EXISTS usage_daily (
+    id VARCHAR(64) PRIMARY KEY COMMENT '汇总行 ID',
+    day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD（turns.created_at 日期）',
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    engine VARCHAR(64) NOT NULL DEFAULT 'claude' COMMENT '引擎：claude / codex',
+    model VARCHAR(128) NOT NULL DEFAULT 'unknown' COMMENT '已归一模型 id（去网关路由后缀）',
+    input_tokens BIGINT NOT NULL DEFAULT 0 COMMENT '输入 token 合计',
+    output_tokens BIGINT NOT NULL DEFAULT 0 COMMENT '输出 token 合计',
+    cache_read_tokens BIGINT NOT NULL DEFAULT 0 COMMENT '缓存读 token 合计',
+    cache_creation_tokens BIGINT NOT NULL DEFAULT 0 COMMENT '缓存写 token 合计',
+    total_cost_usd DOUBLE NOT NULL DEFAULT 0 COMMENT '费用合计（美元）',
+    turns INT NOT NULL DEFAULT 0 COMMENT '该桶内去重轮次数（按 COALESCE(turn_group,id) 逐桶去重）',
+    created_at VARCHAR(32) NOT NULL COMMENT '汇总行生成时间',
+    KEY idx_usage_daily_day_op (day, operator_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按日×人×引擎×模型的用量汇总；封闭日明细在 turns 清理，两侧互斥不双算';
+
+CREATE TABLE IF NOT EXISTS usage_turn_group_days (
+    id VARCHAR(64) PRIMARY KEY COMMENT '辅助行 ID',
+    day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD',
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    turn_group VARCHAR(64) NOT NULL COMMENT 'COALESCE(turn_group, id) 的去重键',
+    with_usage TINYINT(1) NOT NULL DEFAULT 1 COMMENT '该轮是否有用量（input/output/cost 任一非空）',
+    created_at VARCHAR(32) NOT NULL COMMENT '汇总行生成时间',
+    KEY idx_usage_tgd_day_op (day, operator_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='封闭日内轮次去重辅助；一轮跨多模型行时轮次只在这里记 1';
+
+CREATE TABLE IF NOT EXISTS compliance_daily (
+    id VARCHAR(64) PRIMARY KEY COMMENT '汇总行 ID',
+    day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD',
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    engine VARCHAR(64) NOT NULL DEFAULT '' COMMENT '引擎；空串=老行未记录',
+    category VARCHAR(64) NOT NULL COMMENT '分类原始值，口径跟引擎走',
+    hits INT NOT NULL DEFAULT 0 COMMENT '该桶命中次数',
+    last_hit_at VARCHAR(32) NOT NULL COMMENT '该日最后一次命中时间',
+    created_at VARCHAR(32) NOT NULL COMMENT '汇总行生成时间',
+    KEY idx_compliance_daily_day_op (day, operator_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按日×人×引擎×类别的合规命中汇总；封闭日明细在 compliance_hits 清理';
+
+CREATE TABLE IF NOT EXISTS usage_session_days (
+    id VARCHAR(64) PRIMARY KEY COMMENT '辅助行 ID',
+    day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD',
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    session_id VARCHAR(64) NOT NULL COMMENT '封闭日出现过的会话 ID',
+    created_at VARCHAR(32) NOT NULL COMMENT '汇总行生成时间',
+    UNIQUE KEY uq_usage_sess_day (day, operator_id, session_id),
+    KEY idx_usage_sess_day_op (day, operator_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='封闭日出现过的 (日, 人, 会话)；报表会话数对窗口直接去重计数';
+
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('execution-node', 5, DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%s'))
+VALUES ('execution-node', 6, DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%s'))
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

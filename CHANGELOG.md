@@ -38,6 +38,12 @@
 - 节点自报的显示名此前被 `NodeBody` 静默丢弃（模型里没有 `name` 字段），是「必须先人工建节点才有像样名字」的原因；本版接收它
 - 存量节点不受影响：升级后旧凭证继续有效，不需要重新批准
 
+**表结构变更（Node 库，schema v5 → v6）**：
+
+- `operators` 加 `usage_send_bucket_id`（额度记账桶指针）：每条消息的额度闸从「5 小时窗口 SUM」改成桶增量
+- 新增四张日汇总表 `usage_daily` / `usage_turn_group_days` / `usage_session_days` / `compliance_daily`：turns 与 compliance_hits 只保留 30 天明细，封闭日按日汇总后清理，累计报表口径不丢。存量明细不动，升级后由应用自动分批汇总
+- 配套脚本 `deploy/production/sql/alter-node-1.1.0-to-1.2.0.sql`（已并入该区间脚本）
+
 **表结构变更（CP 库，schema v9 → v11）**：
 
 - `users` 加 `session_epoch`（会话代数）与 `last_login_at`（最近登录，管理端原从会话表算）

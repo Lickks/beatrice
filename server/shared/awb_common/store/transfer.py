@@ -17,10 +17,14 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from awb_common.store.models import (
+    ComplianceDailyRow,
     ComplianceHitRow,
     OperatorRow,
     SessionRow,
     TurnRow,
+    UsageDailyRow,
+    UsageSessionDayRow,
+    UsageTurnGroupDayRow,
     WorkspaceRow,
     _row_dict,
 )
@@ -115,12 +119,48 @@ class TransferMixin:
                     .order_by(ComplianceHitRow.created_at)
                 ).all()
             ]
+            usage_daily = [
+                _row_dict(r)
+                for r in s.scalars(
+                    select(UsageDailyRow)
+                    .where(UsageDailyRow.operator_id == operator.id)
+                    .order_by(UsageDailyRow.day)
+                ).all()
+            ]
+            turn_group_days = [
+                _row_dict(r)
+                for r in s.scalars(
+                    select(UsageTurnGroupDayRow)
+                    .where(UsageTurnGroupDayRow.operator_id == operator.id)
+                    .order_by(UsageTurnGroupDayRow.day)
+                ).all()
+            ]
+            compliance_daily = [
+                _row_dict(r)
+                for r in s.scalars(
+                    select(ComplianceDailyRow)
+                    .where(ComplianceDailyRow.operator_id == operator.id)
+                    .order_by(ComplianceDailyRow.day)
+                ).all()
+            ]
+            usage_session_days = [
+                _row_dict(r)
+                for r in s.scalars(
+                    select(UsageSessionDayRow)
+                    .where(UsageSessionDayRow.operator_id == operator.id)
+                    .order_by(UsageSessionDayRow.day)
+                ).all()
+            ]
         return {
             "operator": operator_row,
             "workspaces": workspaces,
             "sessions": sessions,
             "turns": turns,
             "compliance_hits": hits,
+            "usage_daily": usage_daily,
+            "usage_turn_group_days": turn_group_days,
+            "compliance_daily": compliance_daily,
+            "usage_session_days": usage_session_days,
         }
 
     def replace_operator_rows(
@@ -143,6 +183,10 @@ class TransferMixin:
         sessions_in = list(rows.get("sessions") or [])
         turns_in = list(rows.get("turns") or [])
         hits_in = list(rows.get("compliance_hits") or [])
+        usage_daily_in = list(rows.get("usage_daily") or [])
+        turn_group_days_in = list(rows.get("usage_turn_group_days") or [])
+        compliance_daily_in = list(rows.get("compliance_daily") or [])
+        usage_session_days_in = list(rows.get("usage_session_days") or [])
 
         workspace_ids = {str(r.get("id") or "") for r in workspaces_in}
         session_ids = {str(r.get("id") or "") for r in sessions_in}
@@ -218,11 +262,33 @@ class TransferMixin:
                 values = dict(row)
                 values["operator_id"] = operator.id
                 s.add(ComplianceHitRow(**values))
+            # 历史汇总一并搬运：封闭日的累计口径跟着账号走，落到新节点后
+            # 报表（互斥读取）与迁移前逐字段一致。
+            for row in usage_daily_in:
+                values = dict(row)
+                values["operator_id"] = operator.id
+                s.add(UsageDailyRow(**values))
+            for row in turn_group_days_in:
+                values = dict(row)
+                values["operator_id"] = operator.id
+                s.add(UsageTurnGroupDayRow(**values))
+            for row in compliance_daily_in:
+                values = dict(row)
+                values["operator_id"] = operator.id
+                s.add(ComplianceDailyRow(**values))
+            for row in usage_session_days_in:
+                values = dict(row)
+                values["operator_id"] = operator.id
+                s.add(UsageSessionDayRow(**values))
 
         return {
             "workspaces": len(workspaces_in),
             "sessions": len(sessions_in),
             "turns": len(turns_in),
             "compliance_hits": len(hits_in),
+            "usage_daily": len(usage_daily_in),
+            "usage_turn_group_days": len(turn_group_days_in),
+            "compliance_daily": len(compliance_daily_in),
+            "usage_session_days": len(usage_session_days_in),
             "replaced": deleted,
         }

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS operators (
     created_unix TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=本节点已创建过对应 Linux 用户',
     workspace_quota_bytes BIGINT NULL COMMENT '工作区配额字节数；NULL=跟全局，0=不限，>0=该用户上限',
     token_quota_5h BIGINT NULL COMMENT '每档 5 小时 token 上限；NULL=跟全局，0=不限，>0=该用户上限',
+    usage_send_bucket_id VARCHAR(64) NULL COMMENT '当前额度记账桶（usage_send_bucket.id）；NULL=尚未开桶',
     updated_at VARCHAR(32) NULL COMMENT '最近更新时间',
     model_group_id VARCHAR(64) NULL COMMENT 'CP 投影下来的模型分组 id；NULL=没挂组=全放行',
     UNIQUE KEY uq_operators_name (name),
@@ -102,6 +103,54 @@ CREATE TABLE IF NOT EXISTS compliance_hits (
     KEY idx_ch_op_created (operator_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='引擎侧安全策略拒答命中记录；不加外键，命中必须无条件落库';
 
+CREATE TABLE IF NOT EXISTS usage_daily (
+    id VARCHAR(64) PRIMARY KEY COMMENT '汇总行 ID',
+    day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD（turns.created_at 日期）',
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    engine VARCHAR(64) NOT NULL DEFAULT 'claude' COMMENT '引擎：claude / codex',
+    model VARCHAR(128) NOT NULL DEFAULT 'unknown' COMMENT '已归一模型 id（去网关路由后缀）',
+    input_tokens BIGINT NOT NULL DEFAULT 0 COMMENT '输入 token 合计',
+    output_tokens BIGINT NOT NULL DEFAULT 0 COMMENT '输出 token 合计',
+    cache_read_tokens BIGINT NOT NULL DEFAULT 0 COMMENT '缓存读 token 合计',
+    cache_creation_tokens BIGINT NOT NULL DEFAULT 0 COMMENT '缓存写 token 合计',
+    total_cost_usd DOUBLE NOT NULL DEFAULT 0 COMMENT '费用合计（美元）',
+    turns INT NOT NULL DEFAULT 0 COMMENT '该桶内去重轮次数（按 COALESCE(turn_group,id) 逐桶去重）',
+    created_at VARCHAR(32) NOT NULL COMMENT '汇总行生成时间',
+    KEY idx_usage_daily_day_op (day, operator_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按日×人×引擎×模型的用量汇总；封闭日明细在 turns 清理，两侧互斥不双算';
+
+CREATE TABLE IF NOT EXISTS usage_turn_group_days (
+    id VARCHAR(64) PRIMARY KEY COMMENT '辅助行 ID',
+    day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD',
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    turn_group VARCHAR(64) NOT NULL COMMENT 'COALESCE(turn_group, id) 的去重键',
+    with_usage TINYINT(1) NOT NULL DEFAULT 1 COMMENT '该轮是否有用量（input/output/cost 任一非空）',
+    created_at VARCHAR(32) NOT NULL COMMENT '汇总行生成时间',
+    KEY idx_usage_tgd_day_op (day, operator_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='封闭日内轮次去重辅助；一轮跨多模型行时轮次只在这里记 1';
+
+CREATE TABLE IF NOT EXISTS compliance_daily (
+    id VARCHAR(64) PRIMARY KEY COMMENT '汇总行 ID',
+    day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD',
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    engine VARCHAR(64) NOT NULL DEFAULT '' COMMENT '引擎；空串=老行未记录',
+    category VARCHAR(64) NOT NULL COMMENT '分类原始值，口径跟引擎走',
+    hits INT NOT NULL DEFAULT 0 COMMENT '该桶命中次数',
+    last_hit_at VARCHAR(32) NOT NULL COMMENT '该日最后一次命中时间',
+    created_at VARCHAR(32) NOT NULL COMMENT '汇总行生成时间',
+    KEY idx_compliance_daily_day_op (day, operator_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按日×人×引擎×类别的合规命中汇总；封闭日明细在 compliance_hits 清理';
+
+CREATE TABLE IF NOT EXISTS usage_session_days (
+    id VARCHAR(64) PRIMARY KEY COMMENT '辅助行 ID',
+    day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD',
+    operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
+    session_id VARCHAR(64) NOT NULL COMMENT '封闭日出现过的会话 ID',
+    created_at VARCHAR(32) NOT NULL COMMENT '汇总行生成时间',
+    UNIQUE KEY uq_usage_sess_day (day, operator_id, session_id),
+    KEY idx_usage_sess_day_op (day, operator_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='封闭日出现过的 (日, 人, 会话)；报表会话数对窗口直接去重计数';
+
 CREATE TABLE IF NOT EXISTS platform_settings (
     setting_key VARCHAR(128) PRIMARY KEY COMMENT '节点本地设置键',
     value_json MEDIUMTEXT NOT NULL COMMENT 'JSON 值；全局策略仍以 CP 下发为准',
@@ -110,5 +159,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('execution-node', 5, UTC_TIMESTAMP())
+VALUES ('execution-node', 6, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

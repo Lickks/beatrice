@@ -10,7 +10,7 @@ from awb_common.store.models import NODE_INDEXES, NodeBase, OperatorRow, SchemaM
 from awb_common.store.types import _now
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class SchemaMixin:
@@ -24,6 +24,7 @@ class SchemaMixin:
         self._migrate_workspace_quota_column()
         self._migrate_compliance_engine_column()
         self._migrate_turns_created_index()
+        self._migrate_usage_lifecycle_tables()
         self._drop_operator_control_plane_columns()
         self._stamp_schema_version()
 
@@ -161,6 +162,25 @@ class SchemaMixin:
                     )
             except Exception:
                 pass
+
+    def _migrate_usage_lifecycle_tables(self) -> None:
+        """用量生命周期（v5 → v6）。
+
+        A3：operators 补 ``usage_send_bucket_id``（额度记账桶指针）。
+
+        A1/A4a：四张日汇总表 + compactor 高水位由 :meth:`_create_tables` 建，
+        此处不需要 ALTER。
+        """
+        if "usage_send_bucket_id" not in self._columns("operators"):
+            with self._session() as s:
+                s.execute(
+                    text(
+                        "ALTER TABLE operators "
+                        "ADD COLUMN usage_send_bucket_id VARCHAR(64) NULL "
+                        "COMMENT '当前额度记账桶（usage_send_bucket.id）' "
+                        "AFTER token_quota_5h"
+                    )
+                )
 
     def _migrate_turns_created_index(self) -> None:
         """给 turns 补 created_at 单列索引（v4 → v5）。

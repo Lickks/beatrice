@@ -90,15 +90,15 @@ def test_turns_engine_column_declared_migrated_and_written() -> None:
     assert "engine=engine," in record, "INSERT 要带 engine"
 
     # schema 版本跟着表结构走，DBA 靠它判断某个库到第几版。
-    assert SCHEMA_VERSION == 5
+    assert SCHEMA_VERSION == 6
 
 
 def test_production_sql_matches_python_schema() -> None:
     """建库脚本与 Python 建表必须一致，且这次的列有配套 ALTER。"""
     sql_dir = _SERVER.parent / "deploy" / "production" / "sql"
     init_node = (sql_dir / "init-schema-node.sql").read_text(encoding="utf-8")
-    assert init_node.count("engine VARCHAR(64) NOT NULL DEFAULT 'claude'") == 2, (
-        "sessions 与 turns 两张表都要有 engine 列"
+    assert init_node.count("engine VARCHAR(64) NOT NULL DEFAULT 'claude'") == 3, (
+        "sessions / turns / usage_daily 三张表都要有 engine 列"
     )
     # 版本号不再各写各的：直接和 Python 常量对拍，漏改一边就红。
     assert f"'execution-node', {SCHEMA_VERSION}," in init_node

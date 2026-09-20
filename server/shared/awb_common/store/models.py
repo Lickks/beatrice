@@ -1,4 +1,4 @@
-"""执行节点库的 7 张表。
+"""执行节点库的表。
 
 节点库和控制面库是两套东西——``schema_meta`` / ``platform_settings`` 在两边是名字
 相同、结构不同的表，所以节点有自己的 :class:`NodeBase`，不和控制面共用模型类。
@@ -63,6 +63,104 @@ class OperatorRow(NodeBase):
     # 建表里有、:class:`Operator` 里没有：只给运维看「这行什么时候被改过」。
     updated_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
     model_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 每条消息的额度闸共用的记账桶（usage_send_bucket.id）。发送热路径只做
+    # 一次整行读；扣减/归还走条件 UPDATE 增量，冷启动一次 SUM 摊在桶创建时。
+    usage_send_bucket_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class UsageDailyRow(NodeBase):
+    """按日×操作者×引擎×模型的用量汇总（A1）。
+
+    封闭日（created_at 的上海日期 < compactor 高水位日）的报表只查这张表，
+    明细 ``turns`` 行在同日封闭后清理；两边对同一日期段互斥，同一轮的
+    token/费用/轮次/会话数口径与 raw 聚合逐字段一致。
+    """
+
+    __tablename__ = "usage_daily"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # 上海时区日期 YYYY-MM-DD（turns.created_at 前缀；created_at 带显式 +08:00）
+    day: Mapped[str] = mapped_column(String(10), nullable=False)
+    operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="claude")
+    # 与 turns 读侧同口径的已归一模型 id（去网关路由后缀，unknown 兜底）
+    model: Mapped[str] = mapped_column(String(128), nullable=False, server_default="unknown")
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    cache_read_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("0")
+    )
+    cache_creation_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("0")
+    )
+    total_cost_usd: Mapped[float] = mapped_column(Double, nullable=False, server_default=text("0"))
+    # 该 (day, operator, engine, model) 桶内的去重轮次数（按 COALESCE(turn_group, id)
+    # 逐桶去重）；全窗口真实轮次由 usage_turn_group_days 补回（见其 docstring）
+    turns: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class UsageTurnGroupDayRow(NodeBase):
+    """封闭日内轮次去重的辅助行（A1）。
+
+    同一轮可跨模型拆多行：按 (日, 人) 去重的真实轮次不能从 ``usage_daily`` 相加
+    得到。每个封闭日每个出现过的 COALESCE(turn_group, id) 在这张表占一行，
+    读侧按 (operator_id, day) 去重计数，与 raw 聚合逐字段一致。
+    """
+
+    __tablename__ = "usage_turn_group_days"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), nullable=False)
+    operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    turn_group: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 该轮是否有用量（input/output/cost 任一非空）；totals 的 turns_with_usage 用
+    with_usage: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class UsageSessionDayRow(NodeBase):
+    """封闭日出现过的 (日, 操作者, 会话)（A1）。
+
+    报表的会话数是跨模型、跨日的 ``COUNT(DISTINCT session_id)``；按模型桶或
+    按日求和都会重复计数。每个封闭日每个出现过的会话在这张表占一行，读侧
+    对窗口直接去重计数，与 raw 聚合逐字段一致。
+    """
+
+    __tablename__ = "usage_session_days"
+    __table_args__ = (
+        UniqueConstraint("day", "operator_id", "session_id", name="uq_usage_sess_day"),
+        _MYSQL_TABLE_ARGS,
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), nullable=False)
+    operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class ComplianceDailyRow(NodeBase):
+    """按日×操作者×引擎×类别的合规命中汇总（A4a）。
+
+    封闭日明细从 ``compliance_hits`` 清理前先把计数落进这张表；累计口径
+    （total_hits、last_hit_at）由汇总 + 未封闭 raw 共同给出，不丢历史。
+    """
+
+    __tablename__ = "compliance_daily"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), nullable=False)
+    operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    hits: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # 该日最后一次命中的时间（明细的 MAX(created_at)）
+    last_hit_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
 
 
 class WorkspaceRow(NodeBase):
@@ -169,6 +267,10 @@ NODE_INDEXES = (
     # 以上时优化器会自己放弃它改回扫描，那是对的，不用管。
     Index("idx_turn_created", TurnRow.created_at),
     Index("idx_ch_op_created", ComplianceHitRow.operator_id, ComplianceHitRow.created_at),
+    Index("idx_usage_daily_day_op", UsageDailyRow.day, UsageDailyRow.operator_id),
+    Index("idx_usage_tgd_day_op", UsageTurnGroupDayRow.day, UsageTurnGroupDayRow.operator_id),
+    Index("idx_usage_sess_day_op", UsageSessionDayRow.day, UsageSessionDayRow.operator_id),
+    Index("idx_compliance_daily_day_op", ComplianceDailyRow.day, ComplianceDailyRow.operator_id),
 )
 
 # 建表不走 create_all，所以漏进这个元组的索引根本不会被建出来，而且不会报错——
