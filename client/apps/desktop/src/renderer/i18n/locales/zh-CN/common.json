@@ -6984,6 +6984,7 @@
         "awaitingPluginSetup": "等待插件设置"
       },
       "showAllSessions": "显示全部 {{count}} 项",
+      "showMoreSessions": "显示更多（还有 {{count}} 项）",
       "allSessions": "全部任务",
       "dialogues": "对话",
       "newDialogue": "新任务",

@@ -5,7 +5,8 @@
  *   - 项目内会话(每个项目下的会话列表):最多 5 条;
  *   - 对话段(顶层「对话」):最多 10 条;
  *   - 项目列表:最多 20 个。
- * 超出部分收起,底部「显示全部 N 项」一键展开(逻辑见 sessionListCollapse.ts)。
+ * 超出部分收起,底部「显示更多」每次多露一批(会话列表;逻辑见 SessionEntryList),
+ * 项目列表仍是「显示全部 N 项」一键展开(逻辑见 sessionListCollapse.ts)。
  *
  * 可配置但**不暴露 GUI**:用户(开发者)可在 DevTools 控制台改 localStorage 覆盖默认值,
  * 改完刷新生效(读取发生在 render 期,非响应式):
@@ -25,6 +26,8 @@ export const DEFAULT_PROJECT_SESSION_COLLAPSE_LIMIT = 5;
 export const DEFAULT_DIALOGUE_COLLAPSE_LIMIT = 10;
 /** 项目列表默认上限。 */
 export const DEFAULT_PROJECT_COLLAPSE_LIMIT = 20;
+/** 会话列表「显示更多」每点一次追加显示的条数(对话段与项目内会话共用)。 */
+export const SESSION_LIST_REVEAL_STEP = 5;
 
 function readLimit(key: string, fallback: number): number {
   try {

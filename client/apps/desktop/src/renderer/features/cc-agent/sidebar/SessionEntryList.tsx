@@ -10,13 +10,17 @@ import type {
   SidebarSessionEntry,
 } from '../lib/automationSidebarGrouping';
 import { groupAutomationSidebarEntries } from '../lib/automationSidebarGrouping';
-import { getSessionListCollapseView } from '../lib/sessionListCollapse';
+import {
+  getSessionListCollapseView,
+  SESSION_LIST_COLLAPSE_MIN_VISIBLE_COUNT,
+} from '../lib/sessionListCollapse';
 import { AutomationSessionGroupItem } from './AutomationSessionGroupItem';
 import { SessionItem } from './SessionItem';
 import type { SessionClickHandler } from './SessionItem';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import type { SessionMoveTarget } from './sessionMoveTarget';
-import { useCollapsibleShowAll } from './hooks/useCollapsibleShowAll';
+import { useIncrementalReveal } from './hooks/useIncrementalReveal';
+import { SESSION_LIST_REVEAL_STEP } from '../lib/sidebarCollapseConfig';
 import { SessionCard } from './SessionCard';
 
 /** 条目是否为当前激活会话(group 命中其下任一会话)。 */
@@ -56,13 +60,13 @@ export interface SessionEntryListProps {
    * 仅时间排序视图会注入;项目分组下不传(项目名已由 ProjectNode 表头承载)。
    */
   sourceLabelMap?: ReadonlyMap<string, string>;
-  /** 启用「最多显示 N 条 + 显示全部」折叠(保留需关注 / 当前会话)。不传则全量渲染。 */
+  /** 启用「最多显示 N 条 + 显示更多」渐进折叠(保留需关注 / 当前会话)。不传则全量渲染。 */
   collapsible?: boolean;
   /** collapsible 时的显示上限(由调用方按场景给:对话段 / 项目内会话各自不同)。 */
   collapseLimit?: number;
   /** collapsible 时临时禁用(如按内容搜索/筛选中,应展开全部命中)。 */
   disableCollapse?: boolean;
-  /** 父级 SectionCollapse 的折叠态;用于收起动画结束后复位「显示全部」。 */
+  /** 父级 SectionCollapse 的折叠态;用于收起动画结束后复位渐进展开。 */
   sectionCollapsed?: boolean;
   /** 项目置顶到列表模式时，项目内会话复用满宽列表卡片；其它场景保持紧凑文字行。 */
   sessionVariant?: 'text' | 'list';
@@ -193,7 +197,7 @@ export function SessionEntryList({
   ...props
 }: SessionEntryListProps) {
   const { t } = useTranslation();
-  const [showAll, setShowAll] = useCollapsibleShowAll(sectionCollapsed);
+  const [extraRevealed, setExtraRevealed] = useIncrementalReveal(sectionCollapsed);
   const entries = useMemo(
     () => groupAutomationSidebarEntries(sessions, { notifications, scheduleSessionIndex }),
     [notifications, scheduleSessionIndex, sessions],
@@ -204,11 +208,14 @@ export function SessionEntryList({
   }
 
   // 对话段与项目内会话共用这套折叠:默认前 N 条 + 永远保留需关注 / 当前打开的会话;
-  // 超出收起,底部「显示全部 N 个」一次展开。
-  const { visibleEntries, isOverflowing, totalCount } = getSessionListCollapseView({
+  // 超出收起,底部「显示更多」每次多露一批(SESSION_LIST_REVEAL_STEP),不一次摊开。
+  const { visibleEntries, isOverflowing, hiddenCount } = getSessionListCollapseView({
     entries,
-    minVisibleCount: collapseLimit,
-    showAll,
+    minVisibleCount:
+      collapseLimit !== undefined
+        ? collapseLimit + extraRevealed
+        : SESSION_LIST_COLLAPSE_MIN_VISIBLE_COUNT + extraRevealed,
+    showAll: false,
     disableCollapse,
     isFiltering: false,
     isActiveEntry: (entry) => entryIsActive(entry, props.activeSessionId),
@@ -226,9 +233,9 @@ export function SessionEntryList({
             'text-[var(--cmd-palette-item-meta)] transition-colors hover:bg-sidebar-item-hover hover:text-foreground',
             'focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--focus-ring)]',
           )}
-          onClick={() => setShowAll(true)}
+          onClick={() => setExtraRevealed((n) => n + SESSION_LIST_REVEAL_STEP)}
         >
-          {t('ccAgent.sidebar.showAllSessions', { count: totalCount })}
+          {t('ccAgent.sidebar.showMoreSessions', { count: hiddenCount })}
         </button>
       )}
     </>

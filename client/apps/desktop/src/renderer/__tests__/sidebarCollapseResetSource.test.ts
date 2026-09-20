@@ -14,9 +14,9 @@ const dialogueSectionSource = readSidebarSource('sections', 'DialogueSection.tsx
 const sectionCollapseSource = readSidebarSource('SectionCollapse.tsx');
 
 describe('sidebar collapse reset wiring', () => {
-  it('resets the collapsible session list showAll from its parent section collapsed state', () => {
+  it('resets the collapsible session list reveal state from its parent section collapsed state', () => {
     expect(sessionEntryListSource).toContain('sectionCollapsed?: boolean');
-    expect(sessionEntryListSource).toContain('useCollapsibleShowAll(sectionCollapsed)');
+    expect(sessionEntryListSource).toContain('useIncrementalReveal(sectionCollapsed)');
   });
 
   it('resets project session showAll on project collapse and on Projects section collapse', () => {

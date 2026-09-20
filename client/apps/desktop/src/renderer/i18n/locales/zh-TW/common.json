@@ -6979,6 +6979,7 @@
         "awaitingPluginSetup": "等待插件設定"
       },
       "showAllSessions": "顯示全部 {{count}} 項",
+      "showMoreSessions": "顯示更多（還有 {{count}} 項）",
       "allSessions": "全部任務",
       "dialogues": "對話",
       "newDialogue": "新任務",

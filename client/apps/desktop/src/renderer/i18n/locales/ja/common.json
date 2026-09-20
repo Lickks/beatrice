@@ -6951,6 +6951,7 @@
         "awaitingPluginSetup": "プラグイン設定待ち"
       },
       "showAllSessions": "すべて表示 {{count}} 件",
+      "showMoreSessions": "さらに表示（他 {{count}} 件）",
       "allSessions": "すべてのセッション",
       "dialogues": "会話",
       "newDialogue": "新規セッション",

@@ -6994,6 +6994,7 @@
         "awaitingPluginSetup": "Awaiting plugin setup"
       },
       "showAllSessions": "Show all {{count}}",
+      "showMoreSessions": "Show more ({{count}} more)",
       "allSessions": "All sessions",
       "dialogues": "Chat",
       "newDialogue": "New session",

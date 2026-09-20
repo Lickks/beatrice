@@ -6951,6 +6951,7 @@
         "awaitingPluginSetup": "플러그인 설정 대기 중"
       },
       "showAllSessions": "모두 표시 {{count}}개",
+      "showMoreSessions": "더 보기 ({{count}}개 남음)",
       "allSessions": "모든 세션",
       "dialogues": "대화",
       "newDialogue": "새 세션",
