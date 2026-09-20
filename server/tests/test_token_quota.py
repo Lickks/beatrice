@@ -45,7 +45,7 @@ def _op(
 
 
 class _FakeStore:
-    """只实现额度判定要用的那一个查询。"""
+    """只实现额度判定要用的那一个窗口 SUM（桶冷加载时调用）。"""
 
     def __init__(self, used: int) -> None:
         self.used = used
@@ -54,6 +54,39 @@ class _FakeStore:
     def token_usage_since(self, operator_id: str, since_iso: str) -> int:
         self.calls.append((operator_id, since_iso))
         return self.used
+
+
+class _FakeSettingStore:
+    """platset.configure() 用的 platform_settings 假库：字典直存，读写都计数。
+
+    桶状态的读写走 platform_settings 的 set/get（A3 设计），这里让读写都能
+    在内存里成立，同时把 SQL 往返次数暴露给断言。
+    """
+
+    def __init__(self) -> None:
+        self.values: dict[str, Any] = {}
+        self.set_calls = 0
+        self.get_calls = 0
+
+    def set_platform_setting(self, key: str, value: Any, updated_by: str | None = None) -> None:
+        self.set_calls += 1
+        self.values[key] = value
+
+    def get_platform_setting(self, key: str) -> Any | None:
+        self.get_calls += 1
+        return self.values.get(key)
+
+
+@pytest.fixture(autouse=True)
+def _bucket_isolation():
+    """桶的进程内缓存与 DB 状态在用例之间必须互不污染。"""
+    from awb_common.quota import token as token_mod
+
+    with token_mod._BUCKET_LOCK:
+        token_mod._BUCKETS.clear()
+    yield
+    with token_mod._BUCKET_LOCK:
+        token_mod._BUCKETS.clear()
 
 
 def _snapshot(resets_in_sec: float) -> dict[str, Any]:
@@ -118,15 +151,99 @@ def test_window_ignores_reset_time_outside_the_window() -> None:
 
 
 def test_under_limit_passes() -> None:
-    token_quota.ensure_can_send(_op(token_quota_5h=1000), _FakeStore(999))
+    platset.configure(store=_FakeSettingStore(), settings=None)
+    store = _FakeStore(999)
+    token_quota.ensure_can_send(_op(token_quota_5h=1000), store)
 
 
 def test_at_limit_is_rejected() -> None:
+    platset.configure(store=_FakeSettingStore(), settings=None)
     with pytest.raises(token_quota.TokenQuotaError) as err:
         token_quota.ensure_can_send(_op(token_quota_5h=1000), _FakeStore(1000))
     assert err.value.code == "token_quota_exceeded"
     # 用户看得懂：带用量、上限，不是一个裸错误码。
     assert "1,000" in err.value.message
+
+
+def test_冷加载只做一次窗口SUM_稳态零SQL() -> None:
+    """A3 mutation 判据：多次 send 只初始化一次 DB。
+
+    旧实现每次 send 都 SUM（quota/token.py 的 token_usage_since 直打 MySQL）；
+    新机制下只有首次判定冷加载做一次 SUM，之后稳态判定读内存桶，零 SQL。
+    """
+    settings_store = _FakeSettingStore()
+    platset.configure(store=settings_store, settings=None)
+    store = _FakeStore(500)
+    op = _op(token_quota_5h=1000)
+
+    token_quota.ensure_can_send(op, store)
+    first_calls = list(store.calls)
+    assert len(first_calls) == 1
+
+    for _ in range(5):
+        token_quota.ensure_can_send(op, store)
+    assert store.calls == first_calls, "稳态判定不得再碰窗口 SUM"
+
+    # 桶状态落了库（重启后冷加载有据可依），且只写一次。
+    assert settings_store.set_calls == 1
+    raw = settings_store.values[token_quota.bucket_key("op_1")]
+    assert raw["value"]["used"] == 500
+    assert raw["value"]["limit_ref"] == 1000
+
+
+def test_record后桶用量并入_下一判定即拒绝() -> None:
+    """A3 mutation 判据：提交后下一 send 即拒绝。
+
+    旧实现里用量要等下一次 SUM 才可见；新机制下 record() 把增量并入桶，
+    下一判定直接读内存就拒——不再有任何 SQL。"""
+    settings_store = _FakeSettingStore()
+    platset.configure(store=settings_store, settings=None)
+    store = _FakeStore(0)
+    op = _op(token_quota_5h=1000)
+
+    token_quota.ensure_can_send(op, store)  # 冷加载 used=0
+    window_start, _ = token_quota.current_window()
+    token_quota.record(op, store, tokens=1000, window_start=window_start)
+
+    sum_calls = list(store.calls)
+    with pytest.raises(token_quota.TokenQuotaError) as err:
+        token_quota.ensure_can_send(op, store)
+    assert err.value.code == "token_quota_exceeded"
+    # record 之后判定的拒绝路径没有再做窗口 SUM。
+    assert store.calls == sum_calls
+
+
+def test_窗口翻转后重新SUM() -> None:
+    """A3 mutation 判据：窗口翻转重置。
+
+    桶记的是旧窗口的起点；窗口翻转后（订阅快照换了 5 小时档），旧桶作废，
+    冷加载对新窗口重新 SUM 一次。
+    """
+    settings_store = _FakeSettingStore()
+    platset.configure(store=settings_store, settings=None)
+    op = _op(token_quota_5h=1000)
+
+    store_old = _FakeStore(999)
+    token_quota.ensure_can_send(op, store_old)  # 旧窗口：used=999，未超，桶建立
+    assert len(store_old.calls) == 1
+
+    # 模拟窗口翻转：持久层与内存里的桶都是旧窗口（起点挪到过去），判定时
+    # 起点对不上、桶作废，对新窗口重新 SUM。
+    from awb_common.quota.token import _BUCKET_LOCK, _BUCKETS, _Bucket, _load_bucket
+
+    stale = _Bucket(window_start="2026-01-01T00:00:00+08:00", used=1000, limit_ref=1000)
+    platset._write(token_quota.bucket_key(op.id), dict(stale.__dict__), actor="test")
+    with _BUCKET_LOCK:
+        _BUCKETS[op.id] = stale
+    assert _load_bucket(op.id) == stale
+
+    store_new = _FakeStore(42)
+    token_quota.ensure_can_send(op, store_new)  # 应当放行：新窗口只用了 42
+    assert len(store_new.calls) == 1, "翻转后对新窗口重新 SUM 一次"
+    # 重建的桶持久化下来：起点是当前窗口、used 是新 SUM。
+    rebuilt = _load_bucket(op.id)
+    assert rebuilt is not None and rebuilt.window_start == token_quota.current_window()[0]
+    assert rebuilt.used == 42
 
 
 def test_unlimited_operator_never_queries_usage() -> None:
@@ -136,6 +253,7 @@ def test_unlimited_operator_never_queries_usage() -> None:
 
 
 def test_status_reports_percent_and_window() -> None:
+    platset.configure(store=_FakeSettingStore(), settings=None)
     snap = _snapshot(3600)
     got = token_quota.status(_op(token_quota_5h=200), _FakeStore(50), snapshot=snap)
     assert got["limit"] == 200
