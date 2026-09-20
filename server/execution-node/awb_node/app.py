@@ -139,6 +139,7 @@ def _execution_node_readiness(
     store: Any,
     verifier: NodeTokenVerifier | None,
     agent: NodeAgent,
+    projections: Any | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     identity = all(
         str(getattr(settings, field, "") or "").strip()
@@ -148,6 +149,9 @@ def _execution_node_readiness(
         "database": False,
         "token_verifier": verifier is not None,
         "node_identity": identity,
+        # 投影文件损坏时票校验已 fail-closed 全员失效——readiness 必须跟着变
+        # unhealthy，运维才看得到；完整心跳重写投影后自动转回。
+        "projections": True if projections is None else not getattr(projections, "corrupt", False),
         # codex_binary 探针存在,但**不进 required**——加进去会让所有还没配 codex
         # 的现有节点立刻变 not-ready(契约 §3.7)。
         **_engine_probes(settings),
@@ -168,6 +172,7 @@ def _execution_node_readiness(
         "database",
         "token_verifier",
         "node_identity",
+        "projections",
         "cc_mgr_bundle",
         "claude_binary",
     )
@@ -400,7 +405,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     @app.get("/ready")
     def ready() -> JSONResponse:
         ready_now, dependencies = _execution_node_readiness(
-            settings, store, verifier, node_agent
+            settings, store, verifier, node_agent, projections
         )
         return JSONResponse(
             status_code=200 if ready_now else 503,

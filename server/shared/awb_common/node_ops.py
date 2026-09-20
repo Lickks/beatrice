@@ -27,39 +27,110 @@ class UserProjectionStore:
 
     两项都参与节点票校验，缺一不可：``revision`` 管「归属换节点了没」，
     ``epoch`` 管「这个人的票被整体撤销了没」（登出 / 改密码 / 停用）。
+
+    落盘是 durable atomic write：temp → 文件 fsync → replace → 目录 fsync
+    （目录 fsync 仅 POSIX）。任何一步失败都清掉临时文件并把正式文件保持
+    原样，错误向上抛给调用方；绝不读临时文件或旧数据兜底。
+
+    ``corrupt`` 是给 readiness 看的损坏标志：投影文件存在但读不出/解不开
+    （断电半截、内容不是对象、条目坏掉）时置位，内存投影为空、票校验
+    fail-closed；在下一次成功落盘（完整心跳把投影补齐）后清除。文件不
+    存在是首次启动的常态，不算损坏。
     """
 
     def __init__(self, store: Store, path: Path) -> None:
         self.store = store
         self.path = path
         self._lock = Lock()
+        self.corrupt = False
+        self._clear_stale_temp()
         self._entries = self._load()
+
+    def _temp_path(self) -> Path:
+        return self.path.with_suffix(".tmp")
+
+    def _clear_stale_temp(self) -> None:
+        """清掉上次写入中途崩溃留下的半截 temp；它绝不参与加载。"""
+        try:
+            self._temp_path().unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            log.warning("failed to clear stale projection temp %s: %s", self._temp_path(), error)
 
     def _load(self) -> dict[str, dict[str, int]]:
         try:
-            value = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            raw = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        except OSError as error:
+            log.warning("projection file unreadable, failing closed: %s", error)
+            self.corrupt = True
+            return {}
+        return self._parse(raw)
+
+    def _parse(self, raw: str) -> dict[str, dict[str, int]]:
+        try:
+            value = json.loads(raw)
+        except ValueError as error:
+            log.warning("projection file is not valid JSON, failing closed: %s", error)
+            self.corrupt = True
             return {}
         if not isinstance(value, dict):
+            log.warning("projection file is not a JSON object, failing closed")
+            self.corrupt = True
             return {}
         entries: dict[str, dict[str, int]] = {}
-        for key, raw in value.items():
-            if isinstance(raw, dict):
-                revision = int(raw.get("revision") or 0)
-                epoch = int(raw.get("epoch") or 0)
-            else:
-                # 旧格式只存了 revision。epoch 记 0，票的 epoch 恒 ≥1，对不上账 →
-                # 该账号的旧票一律拒绝，等下一次心跳把投影补齐。
-                revision, epoch = int(raw), 0
+        for key, raw_entry in value.items():
+            try:
+                if isinstance(raw_entry, dict):
+                    revision = int(raw_entry.get("revision") or 0)
+                    epoch = int(raw_entry.get("epoch") or 0)
+                else:
+                    # 旧格式只存了 revision。epoch 记 0，票的 epoch 恒 ≥1，对不上账 →
+                    # 该账号的旧票一律拒绝，等下一次心跳把投影补齐。
+                    revision, epoch = int(raw_entry), 0
+            except (TypeError, ValueError) as error:
+                log.warning("projection entry %s is malformed, failing closed: %s", key, error)
+                self.corrupt = True
+                return {}
             if revision > 0:
                 entries[str(key)] = {"revision": revision, "epoch": epoch}
         return entries
 
     def _flush_locked(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_suffix(".tmp")
-        temp.write_text(json.dumps(self._entries, sort_keys=True), encoding="utf-8")
-        temp.replace(self.path)
+        payload = json.dumps(self._entries, sort_keys=True).encode("utf-8")
+        directory = self.path.parent
+        directory.mkdir(parents=True, exist_ok=True)
+        temp = self._temp_path()
+        try:
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+            try:
+                view = memoryview(payload)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(temp, self.path)
+            if os.name != "nt":
+                self._fsync_directory(directory)
+        except BaseException:
+            # 落盘任一步失败：清掉半截临时文件，正式文件保持原样。
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+            raise
+        self.corrupt = False
+
+    def _fsync_directory(self, directory: Path) -> None:
+        """让 replace 的 rename 本身落盘（POSIX 目录 fsync 契约）。"""
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     def revision(self, user_id: str) -> int | None:
         with self._lock:
