@@ -32,22 +32,6 @@ class SessionMixin:
         WorkspaceRow.path.label("workspace_path"),
     )
 
-    def find_session_by_desktop_id(
-        self, operator: Operator, desktop_session_id: str
-    ) -> dict[str, Any] | None:
-        """桌面会话 id → 它绑定的会话行。
-
-        桌面侧 attach 时把自己的 session id 写进 `title`（建行时截到 48 字符），
-        这是两边唯一的关联键。记账挑桶和引擎派生都要认同一条行，所以解析只留这
-        一份实现。
-        """
-        wanted = desktop_session_id[:48]
-        for s in self.list_sessions(operator):
-            title = str(s.get("title") or "")
-            if title == wanted or title == desktop_session_id:
-                return s
-        return None
-
     def create_session(
         self,
         operator: Operator,

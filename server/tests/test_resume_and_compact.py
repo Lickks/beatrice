@@ -17,6 +17,7 @@ from awb_common.resume_id import (  # noqa: E402
     is_real_claude_resume_id,
     normalize_claude_resume_id,
 )
+from awb_common.store.usage import INTERNAL_ONESHOT_SOURCE  # noqa: E402
 from test_mysql_util import store_for_test  # noqa: E402
 
 
@@ -43,13 +44,13 @@ def test_record_usage_persists_claude_resume() -> None:
     store = store_for_test(tmp / "ops")
     operator = store.create_operator("bob", "Bob")
     store.create_workspace(operator, "default")
+    sess = store.create_session(operator, store.list_workspaces(operator)[0], title="resume")
     resume_id = "11111111-2222-3333-4444-555555555555"
-    desktop_session_id = "c6288946-de25-4932-b187-a780a40e92ef"
     row = store.record_usage(
         operator,
         input_tokens=10,
         output_tokens=3,
-        desktop_session_id=desktop_session_id,
+        session_id=sess["id"],
         resume_id=resume_id,
         source="cc-mgr",
     )
@@ -63,7 +64,7 @@ def test_record_usage_persists_claude_resume() -> None:
         operator,
         input_tokens=1,
         output_tokens=1,
-        desktop_session_id=desktop_session_id,
+        session_id=sess["id"],
         resume_id=next_resume_id,
     )
     assert next_row["session_id"] == row["session_id"]
@@ -72,27 +73,34 @@ def test_record_usage_persists_claude_resume() -> None:
     assert next_session["resume_id"] == next_resume_id
 
 
-def test_record_usage_writes_actual_engine_on_fallback_session() -> None:
-    """兜底记账会话(没有可绑定的 session_id / desktop_session_id 时新建的
-    "usage" 桶)过去恒为 engine='claude',codex 上报的用量会被记成 claude 的
-    会话。record_usage 现在按调用方传入的 engine 写,默认值仍是 'claude'
-    (保持既有调用方不传这个新参数时行为不变)。"""
+def test_record_usage_engine_follows_bound_session_and_aux_engine() -> None:
+    """engine 不再有「缺省成 claude」：用户轮从绑定的会话行派生（服务端唯一真源，
+    不听客户端），辅助调用没有会话行可派生、必须由调用方显式给，缺了直接拒绝。
+
+    A2 删除 desktop_session_id 参数：过去 codex 上报靠 title 里的桌面 id 找会话，
+    现在两引擎都直接上报 sess_*，绑定不到一律拒绝记账。
+    """
     tmp = Path(tempfile.mkdtemp(prefix="awb-usage-engine-"))
     store = store_for_test(tmp / "ops")
     operator = store.create_operator("carol", "Carol")
-    store.create_workspace(operator, "default")
+    ws = store.create_workspace(operator, "default")
 
-    default_row = store.record_usage(operator, input_tokens=1, output_tokens=1)
+    claude_sess = store.create_session(operator, ws, title="cc", engine="claude")
+    default_row = store.record_usage(
+        operator, input_tokens=1, output_tokens=1, session_id=claude_sess["id"],
+        source="cc-mgr",
+    )
     default_session = store.get_session(operator, default_row["session_id"])
     assert default_session is not None
     assert default_session["engine"] == "claude"
 
+    codex_sess = store.create_session(operator, ws, title="cx", engine="codex")
     codex_row = store.record_usage(
         operator,
         input_tokens=5,
         output_tokens=2,
-        desktop_session_id="d1111111-2222-3333-4444-555555555555",
-        engine="codex",
+        session_id=codex_sess["id"],
+        source="cc-mgr",
     )
     codex_session = store.get_session(operator, codex_row["session_id"])
     assert codex_session is not None
@@ -110,6 +118,38 @@ def test_record_usage_writes_actual_engine_on_fallback_session() -> None:
         )
     assert by_id[default_row["turn_id"]] == "claude"
     assert by_id[codex_row["turn_id"]] == "codex"
+
+    # 用户轮缺 session_id：拒绝，不进任何兜底桶。
+    import pytest as _pytest
+
+    with _pytest.raises(ValueError, match="session_id is required"):
+        store.record_usage(operator, input_tokens=1, source="cc-mgr")
+
+    # 绑定不到的会话：拒绝。
+    with _pytest.raises(ValueError, match="not found"):
+        store.record_usage(
+            operator, input_tokens=1, session_id="sess_missing", source="cc-mgr"
+        )
+
+    # 辅助调用（内部来源）带 engine：落 (operator, source) 合成桶。
+    aux_row = store.record_usage(
+        operator, input_tokens=3, source=INTERNAL_ONESHOT_SOURCE, engine="codex"
+    )
+    assert aux_row["engine"] == "codex"
+    aux_session = store.get_session(operator, aux_row["session_id"])
+    assert aux_session is not None
+    assert aux_session["title"] == "usage:oneshot"
+
+    # 同 (operator, source) 的辅助调用复用同一个合成桶。
+    aux_row2 = store.record_usage(
+        operator, input_tokens=2, source=INTERNAL_ONESHOT_SOURCE, engine="claude"
+    )
+    assert aux_row2["session_id"] == aux_row["session_id"]
+    assert aux_row2["engine"] == "claude"
+
+    # 辅助调用缺 engine：拒绝，绝不默认成 claude。
+    with _pytest.raises(ValueError, match="engine is required"):
+        store.record_usage(operator, input_tokens=1, source=INTERNAL_ONESHOT_SOURCE)
 
 
 def test_create_session_rejects_unknown_engine() -> None:
@@ -137,4 +177,5 @@ if __name__ == "__main__":
     test_fake_resume_prefix_rejected()
     test_real_resume_accepted()
     test_record_usage_persists_claude_resume()
+    test_record_usage_engine_follows_bound_session_and_aux_engine()
     print("ok")

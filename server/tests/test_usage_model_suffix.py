@@ -86,11 +86,13 @@ def test_record_usage_strips_suffix_on_write() -> None:
     store = store_for_test(tmp / "ops")
     operator = store.create_operator("bob", "Bob")
     store.create_workspace(operator, "default")
+    sess = store.create_session(operator, store.list_workspaces(operator)[0], title="sfx")
     row = store.record_usage(
         operator,
         input_tokens=10,
         output_tokens=3,
         model="deepseek-v4.1-flash[1m]",
+        session_id=sess["id"],
         source="cc-mgr",
     )
     assert row["model"] == "deepseek-v4.1-flash"

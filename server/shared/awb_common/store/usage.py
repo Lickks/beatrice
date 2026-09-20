@@ -1,4 +1,15 @@
-"""turns 表：记账写入与用量报表。"""
+"""turns 表：记账写入与用量报表。
+
+读取分两层（A1）：保留窗口之外的封闭日只剩三张日汇总表（``usage_daily`` /
+``usage_turn_group_days`` / ``usage_session_days``，由 ``store/usage_compaction.py``
+生成），窗口内仍是 raw ``turns``。所有报表按「汇总（day < 高水位）∪ raw
+（day >= 高水位）」互斥合并——同一日期段绝不在两侧同时出现，累计口径与全量扫
+raw 一致；数值列两侧相加，轮次/会话数按各自的去重规则回补（见各查询处注释）。
+
+记账写入（A2）：``session_id`` 是唯一鉴权关联——用户对话必须解析到该 operator
+名下真实存在的会话行，绑定不到直接拒绝，不再做 title 扫描 / desktop id 兜底；
+无会话的辅助调用落每个 operator 一条固定标题的合成记账桶。
+"""
 
 from __future__ import annotations
 
@@ -9,9 +20,10 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session as SASession
 
-from awb_common.engine import DEFAULT_ENGINE
+from awb_common.engine import VALID_ENGINES
 from awb_common.store.models import TurnRow
-from awb_common.store.types import _TZ, Operator, _as_int, _days_ago_iso, _now, new_id
+from awb_common.store.types import Operator, _TZ, _as_int, _days_ago_iso, _now, new_id
+from awb_common.store.usage_compaction import usage_high_water_day
 
 #: 唯一「算在用户自己账上」的记账来源。用户可见口径——桌面用量页、5 小时额度——
 #: 只认它，其余一律当平台内部辅助调用：不显示、不扣额度。
@@ -24,6 +36,16 @@ USER_TURN_SOURCE = "cc-mgr"
 #: 服务端自己写的辅助调用来源（``model_oneshot``）。客户端不得自称——来源决定要不要
 #: 扣额度，rpc.usage_report 因此忽略客户端传的来源。
 INTERNAL_ONESHOT_SOURCE = "oneshot"
+
+#: 无会话记账的合成桶标题前缀：辅助调用（``model_oneshot`` 等）不带会话号，落进
+#: 每个 operator 按 (operator, source) 一条的占位会话，标题 = 前缀 + 记账来源。
+#: 按 (operator, title) 精确查找/创建，一次索引查，不再按标题全表扫 sessions。
+SYNTHETIC_USAGE_SESSION_TITLE_PREFIX = "usage:"
+
+
+def synthetic_usage_session_title(source: str) -> str:
+    """某记账来源的合成桶标题。``(operator, source)`` 一桶，互不复用。"""
+    return SYNTHETIC_USAGE_SESSION_TITLE_PREFIX + (source.strip() or "internal")
 
 
 def usage_note(
@@ -78,6 +100,13 @@ def _token_total(row: dict[str, Any] | None = None, **fields: Any) -> int:
 #
 # 全是模块常量：``{}`` 占位只由本模块的白名单片段填（时间桶表达式、来源过滤、
 # 时间窗），外部输入一律走 ``:name`` 绑定参数。
+#
+# raw 侧窗口一律带 ``SUBSTR(created_at, 1, 10) >= :hw``（高水位日）：封闭日已汇总进
+# usage_daily 并清理明细，raw 里不该再有更早的行；带上界是双保险，杜绝手工补数
+# 造成与汇总表双算。高水位未建立时传 ``_HW_NONE`` 哨兵，条件恒真、语义同旧查询。
+
+#: 高水位未建立时的哨兵值：任何 ``YYYY-MM-DD`` 日期串都 >= 它。
+_HW_NONE = "0000-00-00"
 
 _SUMS = (
     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
@@ -86,6 +115,7 @@ _SUMS = (
     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
 )
+_SUMS_BARE = _SUMS[:-2]
 _TURNS = "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns"
 _SESSIONS = "COUNT(DISTINCT session_id) AS sessions"
 
@@ -135,30 +165,34 @@ _TOKEN_SUM_DESC = (
     "+ COALESCE(SUM({p}cache_read_tokens),0) + COALESCE(SUM({p}cache_creation_tokens),0)) DESC"
 )
 
-#: 一个账号的窗口总计。
+#: 一个账号的窗口总计（raw 侧；day >= 高水位）。
 _SQL_OP_TOTALS = (
     "SELECT " + _SUMS + _TURNS + ", " + _SESSIONS + ", " + _WITH_USAGE
-    + " FROM turns WHERE operator_id = :op AND created_at >= :since"
+    + " FROM turns WHERE operator_id = :op AND created_at >= :since "
+    "AND SUBSTR(created_at, 1, 10) >= :hw"
 )
 
 #: 一个账号按时间桶的序列；``{bucket}`` 是天或小时，``{window}`` 可加上界。
 _SQL_OP_BUCKET = (
     "SELECT {bucket} AS day, " + _SUMS + _TURNS + ", " + _SESSIONS
-    + " FROM turns WHERE operator_id = :op AND created_at >= :since{window}{user_only}"
+    + " FROM turns WHERE operator_id = :op AND created_at >= :since "
+    "AND SUBSTR(created_at, 1, 10) >= :hw{window}{user_only}"
     " GROUP BY {bucket} ORDER BY day"
 )
 
 #: 同上，再切一维模型。
 _SQL_OP_BUCKET_MODEL = (
     "SELECT {bucket} AS day, " + _MODEL + " AS model, " + _SUMS + _TURNS
-    + " FROM turns WHERE operator_id = :op AND created_at >= :since{window}{user_only}"
+    + " FROM turns WHERE operator_id = :op AND created_at >= :since "
+    "AND SUBSTR(created_at, 1, 10) >= :hw{window}{user_only}"
     " GROUP BY {bucket}, " + _MODEL + " ORDER BY day, model"
 )
 
 #: 一个账号按 (engine, model) 的窗口聚合。管理端口径，不做来源过滤。
 _SQL_OP_MODELS = (
     "SELECT engine, " + _MODEL + " AS model, " + _SUMS + _TURNS
-    + " FROM turns WHERE operator_id = :op AND created_at >= :since"
+    + " FROM turns WHERE operator_id = :op AND created_at >= :since "
+    "AND SUBSTR(created_at, 1, 10) >= :hw"
     " GROUP BY engine, " + _MODEL + _TOKEN_SUM_DESC.format(p="")
 )
 
@@ -179,12 +213,14 @@ _SQL_OP_RECENT = (
 #: 控制面那侧本来也是这么算的，它会用自己的 len(operator_map) 覆盖掉节点回的值。
 _SQL_ALL_TOTALS = (
     "SELECT " + _SUMS + _TURNS + ", " + _SESSIONS + ", " + _WITH_USAGE
-    + " FROM turns WHERE created_at >= :since AND created_at < :until"
+    + " FROM turns WHERE created_at >= :since AND created_at < :until "
+    "AND SUBSTR(created_at, 1, 10) >= :hw"
 )
 
 _SQL_ALL_BUCKET = (
     "SELECT {bucket} AS day, " + _SUMS + _TURNS + ", " + _SESSIONS
-    + " FROM turns t WHERE t.created_at >= :since AND t.created_at < :until"
+    + " FROM turns t WHERE t.created_at >= :since AND t.created_at < :until "
+    "AND SUBSTR(t.created_at, 1, 10) >= :hw"
     " GROUP BY {bucket} ORDER BY day"
 )
 
@@ -196,22 +232,23 @@ _SQL_ALL_MODELS = (
     "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, " + _TURNS
     + " FROM turns t WHERE t.created_at >= :since AND t.created_at < :until "
+    "AND SUBSTR(t.created_at, 1, 10) >= :hw "
     "GROUP BY t.engine, " + _model_expr("t.")
     + _TOKEN_SUM_DESC.format(p="t.")
 )
 
 _SQL_ALL_OP_BUCKET = (
-    "SELECT COALESCE(o.name, CONCAT('op#', t.operator_id)) AS operator, t.operator_id, "
-    "{bucket} AS day, "
+    "SELECT t.operator_id, {bucket} AS day, "
     "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
     "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
     "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
     "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
     "COUNT(DISTINCT COALESCE(t.turn_group, t.id)) AS turns "
-    "FROM turns t LEFT JOIN operators o ON o.id = t.operator_id "
+    "FROM turns t "
     "WHERE t.created_at >= :since AND t.created_at < :until "
-    "GROUP BY t.operator_id, {bucket} ORDER BY operator, day"
+    "AND SUBSTR(t.created_at, 1, 10) >= :hw "
+    "GROUP BY t.operator_id, {bucket} ORDER BY t.operator_id, day"
 )
 
 
@@ -295,6 +332,277 @@ def _totals_block(totals: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# --- 汇总侧（封闭日）读取与两侧合并 ---------------------------------------
+#
+# 封闭日的行只在四张汇总表里；这里的查询与 raw 侧同口径，合并规则：
+# 数值列相加（两侧日期段互斥，同一天只在一侧）；``total_cost_usd`` 按 float 相加。
+
+
+def _summary_day_map(
+    s: SASession, *, day_from: str, day_until: str, op_id: str | None = None
+) -> dict[str, dict[str, Any]]:
+    """封闭日按天的合并行：token/费用来自 ``usage_daily``，轮次按 (日,人) 从
+    ``usage_turn_group_days`` 去重回补，会话数从 ``usage_session_days`` 去重回补。
+
+    轮次不能从 ``usage_daily.turns`` 按天求和——那是逐 (engine, model) 桶的去重数，
+    同一轮拆多模型会重复；tgd 每个出现过的轮占一行，按天 ``COUNT(DISTINCT
+    turn_group)`` 与 raw 的 ``COUNT(DISTINCT COALESCE(turn_group, id))`` 同口径。
+    """
+    params: dict[str, Any] = {"day_from": day_from, "day_until": day_until}
+    op_where = ""
+    if op_id is not None:
+        op_where = " AND operator_id = :op"
+        params["op"] = op_id
+    out: dict[str, dict[str, Any]] = {}
+
+    def _blank(day: str) -> dict[str, Any]:
+        return {
+            "day": day,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "total_cost_usd": 0.0,
+            "turns": 0,
+            "sessions": 0,
+        }
+
+    for r in _rows(
+        s,
+        "SELECT day, " + _SUMS_BARE + " FROM usage_daily "
+        "WHERE day >= :day_from AND day < :day_until" + op_where + " GROUP BY day",
+        params,
+    ):
+        row = out.setdefault(str(r["day"]), _blank(str(r["day"])))
+        for col in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+            row[col] = _as_int(r.get(col))
+        row["total_cost_usd"] = float(r.get("total_cost_usd") or 0)
+    for r in _rows(
+        s,
+        "SELECT day, COUNT(DISTINCT turn_group) AS turns FROM usage_turn_group_days "
+        "WHERE day >= :day_from AND day < :day_until" + op_where + " GROUP BY day",
+        params,
+    ):
+        out.setdefault(str(r["day"]), _blank(str(r["day"])))["turns"] = _as_int(r["turns"])
+    for r in _rows(
+        s,
+        "SELECT day, COUNT(DISTINCT session_id) AS sessions FROM usage_session_days "
+        "WHERE day >= :day_from AND day < :day_until" + op_where + " GROUP BY day",
+        params,
+    ):
+        out.setdefault(str(r["day"]), _blank(str(r["day"])))["sessions"] = _as_int(r["sessions"])
+    return out
+
+
+def _summary_day_model_rows(
+    s: SASession, *, day_from: str, day_until: str, op_id: str | None = None
+) -> list[dict[str, Any]]:
+    """封闭日按 (天, 模型) 的聚合行。模型 id 在 compactor 写入时已归一。
+
+    ``turns`` 取逐桶去重数之和：raw 侧同口径查询也是按 (day, model) 桶去重，
+    同一轮跨天落两桶时两侧各计一次，口径一致。
+    """
+    params: dict[str, Any] = {"day_from": day_from, "day_until": day_until}
+    op_where = ""
+    if op_id is not None:
+        op_where = " AND operator_id = :op"
+        params["op"] = op_id
+    return _rows(
+        s,
+        "SELECT day, model, " + _SUMS_BARE + ", COALESCE(SUM(turns),0) AS turns "
+        "FROM usage_daily WHERE day >= :day_from AND day < :day_until" + op_where +
+        " GROUP BY day, model ORDER BY day, model",
+        params,
+    )
+
+
+def _summary_model_rows(
+    s: SASession, *, day_from: str, day_until: str, op_id: str | None = None
+) -> list[dict[str, Any]]:
+    """封闭日按 (engine, model) 的聚合行（不带天）。"""
+    params: dict[str, Any] = {"day_from": day_from, "day_until": day_until}
+    op_where = ""
+    if op_id is not None:
+        op_where = " AND operator_id = :op"
+        params["op"] = op_id
+    return _rows(
+        s,
+        "SELECT engine, model, " + _SUMS_BARE + ", COALESCE(SUM(turns),0) AS turns "
+        "FROM usage_daily WHERE day >= :day_from AND day < :day_until" + op_where +
+        " GROUP BY engine, model",
+        params,
+    )
+
+
+def _summary_op_day_rows(
+    s: SASession, *, day_from: str, day_until: str
+) -> list[dict[str, Any]]:
+    """全账号封闭日按 (人, 天) 的聚合行，形状与 raw 的 ``_SQL_ALL_OP_BUCKET`` 一致。
+
+    账号名在 Python 侧解析——``COALESCE(name, CONCAT('op#', id))`` 是 MySQL 方言，
+    会挡住 SQLite 内存库的测试；行数与字段和旧写法一致。
+    """
+    params = {"day_from": day_from, "day_until": day_until}
+    rows = _rows(
+        s,
+        "SELECT operator_id, day, " + _SUMS_BARE + " FROM usage_daily "
+        "WHERE day >= :day_from AND day < :day_until "
+        "GROUP BY operator_id, day",
+        params,
+    )
+    if not rows:
+        return []
+    turns_by_op_day = {
+        (str(r["operator_id"]), str(r["day"])): _as_int(r["turns"])
+        for r in _rows(
+            s,
+            "SELECT operator_id, day, COUNT(*) AS turns FROM usage_turn_group_days "
+            "WHERE day >= :day_from AND day < :day_until GROUP BY operator_id, day",
+            params,
+        )
+    }
+    names = {
+        str(r["id"]): str(r["name"] or "")
+        for r in _rows(s, "SELECT id, name FROM operators", {})
+    }
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        op_id = str(r["operator_id"])
+        out.append(
+            {
+                "operator": names.get(op_id) or f"op#{op_id}",
+                "operator_id": op_id,
+                "day": str(r["day"]),
+                "input_tokens": _as_int(r.get("input_tokens")),
+                "output_tokens": _as_int(r.get("output_tokens")),
+                "cache_read_tokens": _as_int(r.get("cache_read_tokens")),
+                "cache_creation_tokens": _as_int(r.get("cache_creation_tokens")),
+                "total_cost_usd": float(r.get("total_cost_usd") or 0),
+                "turns": turns_by_op_day.get((op_id, str(r["day"])), 0),
+            }
+        )
+    return out
+
+
+def _summary_totals(
+    s: SASession, *, day_from: str, day_until: str, op_id: str | None = None
+) -> dict[str, Any]:
+    """封闭日的窗口总计。``session_ids`` 返回集合：会话数与 raw 侧并集去重。"""
+    params: dict[str, Any] = {"day_from": day_from, "day_until": day_until}
+    op_where = ""
+    if op_id is not None:
+        op_where = " AND operator_id = :op"
+        params["op"] = op_id
+    sums = _row1(
+        s,
+        "SELECT " + _SUMS_BARE + " FROM usage_daily "
+        "WHERE day >= :day_from AND day < :day_until" + op_where,
+        params,
+    )
+    tg = _row1(
+        s,
+        "SELECT COUNT(DISTINCT turn_group) AS turns, "
+        "COUNT(DISTINCT CASE WHEN with_usage = 1 THEN turn_group END) AS turns_with_usage "
+        "FROM usage_turn_group_days WHERE day >= :day_from AND day < :day_until" + op_where,
+        params,
+    )
+    session_ids = {
+        str(r["session_id"])
+        for r in _rows(
+            s,
+            "SELECT DISTINCT session_id FROM usage_session_days "
+            "WHERE day >= :day_from AND day < :day_until" + op_where,
+            params,
+        )
+    }
+    return {
+        "input_tokens": _as_int(sums.get("input_tokens")),
+        "output_tokens": _as_int(sums.get("output_tokens")),
+        "cache_read_tokens": _as_int(sums.get("cache_read_tokens")),
+        "cache_creation_tokens": _as_int(sums.get("cache_creation_tokens")),
+        "total_cost_usd": float(sums.get("total_cost_usd") or 0),
+        "turns": _as_int(tg.get("turns")),
+        "turns_with_usage": _as_int(tg.get("turns_with_usage")),
+        "session_ids": session_ids,
+    }
+
+
+def _raw_session_ids(
+    s: SASession,
+    *,
+    since: str,
+    hw: str,
+    until: str | None = None,
+    op_id: str | None = None,
+) -> set[str]:
+    """raw 侧窗口内出现过的会话 id 集合（day >= 高水位）。"""
+    sql = "SELECT DISTINCT session_id FROM turns WHERE created_at >= :since "
+    params: dict[str, Any] = {"since": since, "hw": hw}
+    if until:
+        sql += "AND created_at < :until "
+        params["until"] = until
+    sql += "AND SUBSTR(created_at, 1, 10) >= :hw"
+    if op_id is not None:
+        sql += " AND operator_id = :op"
+        params["op"] = op_id
+    return {str(r["session_id"]) for r in _rows(s, sql, params)}
+
+
+def _operator_names(s: SASession) -> dict[str, str]:
+    """operator id → 展示名；查不到行（已删账号）回退 ``op#<id>``。"""
+    return {
+        str(r["id"]): str(r["name"] or "")
+        for r in _rows(s, "SELECT id, name FROM operators", {})
+    }
+
+
+def _operator_display(name: str | None, op_id: str) -> str:
+    return name or f"op#{op_id}"
+
+
+#: 两侧合并时按 int 相加的列；``total_cost_usd`` 单独按 float 相加。
+_MERGE_ADD_INT = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_creation_tokens",
+    "turns",
+    "sessions",
+)
+
+
+def _merge_rows(
+    summary_rows: list[dict[str, Any]], raw_rows: list[dict[str, Any]], key_fields: tuple[str, ...]
+) -> list[dict[str, Any]]:
+    """同 key 的汇总行与 raw 行合并成一行：数值列相加，其余取先到的一侧。"""
+    merged: dict[tuple[str, ...], dict[str, Any]] = {}
+    order: list[tuple[str, ...]] = []
+    for row in list(summary_rows) + list(raw_rows):
+        key = tuple(str(row.get(f)) for f in key_fields)
+        base = merged.get(key)
+        if base is None:
+            merged[key] = dict(row)
+            order.append(key)
+            continue
+        for col in _MERGE_ADD_INT:
+            base[col] = _as_int(base.get(col)) + _as_int(row.get(col))
+        # 两侧 cost 相加与单侧 SQL SUM 的浮点舍入顺序不同，会差出 1e-16 尾巴；
+        # 报表是展示口径，按 1e-10 归一，保证「合并前 = 合并后」逐字段可比。
+        base["total_cost_usd"] = round(
+            float(base.get("total_cost_usd") or 0) + float(row.get("total_cost_usd") or 0), 10
+        )
+    return [merged[k] for k in order]
+
+
+def _model_token_sum(row: dict[str, Any]) -> int:
+    return (
+        _as_int(row.get("input_tokens"))
+        + _as_int(row.get("output_tokens"))
+        + _as_int(row.get("cache_read_tokens"))
+        + _as_int(row.get("cache_creation_tokens"))
+    )
+
+
 class UsageMixin:
     def record_usage(
         self,
@@ -308,18 +616,22 @@ class UsageMixin:
         model: str | None = None,
         session_id: str | None = None,
         source: str = USER_TURN_SOURCE,
-        desktop_session_id: str | None = None,
         resume_id: str | None = None,
         turn_group: str | None = None,
-        engine: str = DEFAULT_ENGINE,
+        engine: str | None = None,
     ) -> dict[str, Any]:
         """Record one product turn's model usage for an operator (cc-mgr path).
 
-        Creates a lightweight turns row so admin aggregation keeps working without
-        coupling product chat to RPC turn execution.
+        ``session_id`` 是唯一鉴权关联（A2）：用户对话（``source=USER_TURN_SOURCE``）
+        必须带会话号且解析到该 operator 名下真实存在的会话行——客户端两引擎都显式
+        上报 ``sess_*``；缺会话号或绑定不到一律拒绝记账，没有任何 title / desktop
+        id 兜底。engine 以绑定会话行为准（服务端派生，调用方传的只当核对）。
 
-        When a real Claude ``resume_id`` (SDK session uuid) is provided, persist it on
-        the bound AWB session so admin can show the true Claude session.
+        辅助调用（``model_oneshot`` 的 ``INTERNAL_ONESHOT_SOURCE``）没有会话号，落
+        每个 operator 按 (operator, source) 一条的合成记账桶（标题 =
+        :data:`SYNTHETIC_USAGE_SESSION_TITLE_PREFIX` + 来源）：一次精确查找/创建，
+        有则复用。辅助调用 ``engine`` 必填——没有会话行可派生，缺了就拒绝，
+        绝不默认成 claude。
 
         模型 id 落库前先剥掉网关路由后缀（见 :func:`normalize_model_id`）——客户端上报
         的是 wire 串，同一模型带不带 `[1m]` 会并存。读侧同样归一，所以这里只负责让新
@@ -329,43 +641,47 @@ class UsageMixin:
 
         model = normalize_model_id(model) if (model or "").strip() else None
 
+        sess_id = (session_id or "").strip()
+        bound = None
+        if sess_id:
+            # 唯一鉴权关联：会话必须存在且属于这个 operator。get_session 按
+            # (operator, id) 索引查，一次点查。
+            bound = self.get_session(operator, sess_id)
+            if not bound:
+                raise ValueError(
+                    f"usage_report: session {sess_id!r} not found for operator "
+                    f"{operator.name!r}; refusing to record usage without a bound session"
+                )
+        elif source == USER_TURN_SOURCE:
+            raise ValueError(
+                "usage_report: session_id is required for user turns; "
+                "refusing to record usage into the synthetic bucket"
+            )
+
+        # engine 以绑定会话行为准（服务端派生，不听客户端）：绑定路径上调用方传的
+        # engine 只当核对，不是真源。无会话的辅助调用没有会话行可派生，用调用方的
+        # engine（model_oneshot 的请求自带）。没有「缺省成 claude」：用户轮绑定不到
+        # 会话在上面直接拒绝；辅助调用缺 engine 在这里直接拒绝。
+        if bound is not None:
+            derived = str(bound.get("engine") or "").strip()
+            if not derived:
+                raise ValueError(
+                    f"usage_report: bound session {sess_id!r} has no engine; refusing to guess"
+                )
+            engine = derived
+        elif engine is None:
+            raise ValueError(
+                "usage_report: engine is required when recording sessionless internal usage"
+            )
+        if engine not in VALID_ENGINES:
+            raise ValueError(f"unknown engine: {engine!r}; expected one of {VALID_ENGINES}")
+
+        if not sess_id:
+            sess_id = self._ensure_synthetic_usage_session(operator, source, engine)
+
         normalize_resume = (
             normalize_codex_resume_id if engine == "codex" else normalize_claude_resume_id
         )
-
-        # Prefer binding to an existing AWB session when provided; else create a
-        # synthetic workspace/session bucket for usage-only accounting.
-        ws_list = self.list_workspaces(operator)
-        if not ws_list:
-            ws = self.create_workspace(operator, "default")
-        else:
-            ws = ws_list[0]
-
-        sess_id = (session_id or "").strip() or None
-        if sess_id:
-            sess = self.get_session(operator, sess_id)
-            if not sess:
-                sess_id = None
-
-        # Prefer the durable desktop→AWB session (title = desktop id) over the
-        # synthetic usage: bucket when desktop_session_id is known.
-        if not sess_id and desktop_session_id:
-            bound = self.find_session_by_desktop_id(operator, desktop_session_id)
-            if bound:
-                sess_id = bound["id"]
-
-        if not sess_id:
-            title = f"usage:{desktop_session_id[:48]}" if desktop_session_id else "usage"
-            # 按标题复用记账会话。辅助调用不带会话号，不复用就每次上报新建一条空会话，
-            # 把 sessions 表和管理端会话列表撑满。
-            for s in self.list_sessions(operator):
-                if str(s.get("title") or "") == title:
-                    sess_id = s["id"]
-                    break
-            if not sess_id:
-                sess = self.create_session(operator, ws, title=title, engine=engine)
-                sess_id = sess["id"]
-
         session_resume = normalize_resume(resume_id)
         if session_resume and sess_id:
             # 让 admin / compact 与该会话真实的 transcript 对齐。
@@ -378,7 +694,7 @@ class UsageMixin:
 
         tid = new_id("turn_")
         now = _now()
-        note = usage_note(source, desktop_session_id, session_resume, engine)
+        note = usage_note(source, None, session_resume, engine)
         with self._session() as s:
             s.add(
                 TurnRow(
@@ -412,11 +728,36 @@ class UsageMixin:
             "created_at": now,
         }
 
+    def _ensure_synthetic_usage_session(self, operator: Operator, source: str, engine: str) -> str:
+        """辅助记账的合成桶：每 (operator, source) 一条固定标题的会话，有则复用无则创建。
+
+        查找按 (operator, title) 走 ``idx_sess_op`` 一次点查；桶的 engine 列只在
+        创建时定型，后续轮次的归属由 turns.engine 自带，桶本身不参与归属。
+        """
+        title = synthetic_usage_session_title(source)
+        with self._session() as s:
+            row = s.execute(
+                text(
+                    "SELECT id FROM sessions WHERE operator_id = :op AND title = :title "
+                    "ORDER BY created_at LIMIT 1"
+                ),
+                {"op": operator.id, "title": title},
+            ).first()
+            if row:
+                return str(row[0])
+        ws_list = self.list_workspaces(operator)
+        ws = ws_list[0] if ws_list else self.create_workspace(operator, "default")
+        return str(self.create_session(operator, ws, title=title, engine=engine)["id"])
+
     def token_usage_since(self, operator_id: str, since_iso: str) -> int:
         """某账号从 ``since_iso`` 起处理的 token 总数（输入+输出+缓存读+缓存写）。
 
-        额度判定走这条：走 (operator_id, created_at) 索引，一次聚合。只算用户自己的
-        对话——平台内部的辅助调用（起标题、任务摘要之类）不该啃用户额度。
+        额度判定走这条：只算用户自己的对话——平台内部的辅助调用（起标题、任务
+        摘要之类）不该啃用户额度。
+
+        只扫 raw、不并汇总表：5 小时窗口恒在开放侧（compactor 的高水位不晚于
+        ``today - keep_days`` 且 ``keep_days >= 1``，窗口起点至多在昨天），封闭日
+        明细已删、但它们也不可能落在 5 小时窗口里，所以 raw 单侧就是完整口径。
         """
         sql = (
             "SELECT " + _SQL_TOKEN_TOTAL + " FROM turns WHERE operator_id = :operator_id "
@@ -432,6 +773,7 @@ class UsageMixin:
         """全账号从 ``since_iso`` 起的 token 总数，口径同 ``token_usage_since``。
 
         管理端额度总表用：一次 GROUP BY 顶掉逐账号查询。没有用量的账号不在返回里。
+        窗口口径同上：5 小时窗口恒在开放侧，只扫 raw 即完整。
         """
         sql = (
             "SELECT operator_id, " + _SQL_TOKEN_TOTAL + " FROM turns WHERE created_at >= :since"
@@ -458,7 +800,12 @@ class UsageMixin:
 
         ``slim`` 同时把平台内部的辅助调用整个排除：用户在用量页只该看见自己的对话，
         不该在饼图里撞见一个自己从没选过的辅助模型。管理端的全量口径照旧带上它们，
-        排查成本要靠那份数。
+        排查成本要靠那份数。**已知边界**：slim 窗口伸进封闭日（days > 保留窗口）时，
+        封闭日的汇总行没有来源维度，内部辅助调用会一并出现；桌面实际只发 1/7/30
+        天，窗口起点不早于高水位，汇总侧为空，口径不受影响。
+
+        recent_turns 只出 raw：明细保留窗口（30 天）内的行；更早的明细按 A1 决策
+        已清理，只余逐日汇总。
         """
         op = self.get_operator_by_name(operator_name)
         if not op:
@@ -472,15 +819,17 @@ class UsageMixin:
         today = datetime.now(_TZ).date()
         today_iso = today.isoformat()
         tomorrow_iso = (today + timedelta(days=1)).isoformat()
-        day_fmt = {"bucket": "LEFT(created_at, 10)", "window": "", "user_only": user_only}
+        day_fmt = {"bucket": "SUBSTR(created_at, 1, 10)", "window": "", "user_only": user_only}
         hour_fmt = {
-            "bucket": "REPLACE(LEFT(created_at, 13), 'T', ' ')",
+            "bucket": "REPLACE(SUBSTR(created_at, 1, 13), 'T', ' ')",
             "window": " AND created_at < :until",
             "user_only": user_only,
         }
-        day_window = {"op": op.id, "since": since}
-        model_window = {"op": op.id, "since": by_model_since}
-        hour_window = {"op": op.id, "since": today_iso, "until": tomorrow_iso}
+        high_water = usage_high_water_day(self)
+        hw = high_water or _HW_NONE
+        day_window = {"op": op.id, "since": since, "hw": hw}
+        model_window = {"op": op.id, "since": by_model_since, "hw": hw}
+        hour_window = {"op": op.id, "since": today_iso, "until": tomorrow_iso, "hw": hw}
         with self._session() as s:
             totals: dict[str, Any] = {} if slim else _row1(s, _SQL_OP_TOTALS, day_window)
             daily_rows = _rows(s, _SQL_OP_BUCKET.format(**day_fmt), day_window)
@@ -492,6 +841,53 @@ class UsageMixin:
             if not slim:
                 model_rows = _rows(s, _SQL_OP_MODELS, day_window)
                 recent = _rows(s, _SQL_OP_RECENT, {"op": op.id, "limit": recent_limit})
+
+            # 封闭日（day < 高水位）从汇总表取；窗口起点晚于高水位时汇总侧为空，跳过。
+            sum_daily: dict[str, dict[str, Any]] = {}
+            sum_daily_model: list[dict[str, Any]] = []
+            sum_models: list[dict[str, Any]] = []
+            sum_totals: dict[str, Any] = {}
+            raw_session_ids: set[str] = set()
+            if high_water and since[:10] < high_water:
+                sum_daily = _summary_day_map(
+                    s, day_from=since[:10], day_until=high_water, op_id=op.id
+                )
+                sum_daily_model = _summary_day_model_rows(
+                    s, day_from=by_model_since[:10], day_until=high_water, op_id=op.id
+                )
+                if not slim:
+                    sum_models = _summary_model_rows(
+                        s, day_from=since[:10], day_until=high_water, op_id=op.id
+                    )
+                    sum_totals = _summary_totals(
+                        s, day_from=since[:10], day_until=high_water, op_id=op.id
+                    )
+                    # 会话数 = 汇总会话与 raw 会话并集去重：同一会话横跨封闭日与
+                    # 开放日时两侧各出现一次，只能按 id 并集。
+                    raw_session_ids = _raw_session_ids(s, since=since, hw=hw, op_id=op.id)
+
+        if high_water and since[:10] < high_water:
+            daily_rows = _merge_rows(sorted(sum_daily.values(), key=lambda r: r["day"]), daily_rows, ("day",))
+            daily_rows.sort(key=lambda r: str(r.get("day") or ""))
+            daily_model_rows = _merge_rows(sum_daily_model, daily_model_rows, ("day", "model"))
+            daily_model_rows.sort(key=lambda r: (str(r.get("day") or ""), str(r.get("model") or "")))
+            if not slim:
+                model_rows = _merge_rows(sum_models, model_rows, ("engine", "model"))
+                model_rows.sort(key=_model_token_sum, reverse=True)
+                for col in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+                    totals[col] = _as_int(totals.get(col)) + _as_int(sum_totals.get(col))
+                totals["total_cost_usd"] = round(
+                    float(totals.get("total_cost_usd") or 0)
+                    + float(sum_totals.get("total_cost_usd") or 0),
+                    10,
+                )
+                # 轮次两侧各自去重后相加（日期段互斥，同一轮不会跨侧）；
+                # 会话数按 id 并集去重。
+                totals["turns"] = _as_int(totals.get("turns")) + _as_int(sum_totals.get("turns"))
+                totals["turns_with_usage"] = _as_int(totals.get("turns_with_usage")) + _as_int(
+                    sum_totals.get("turns_with_usage")
+                )
+                totals["sessions"] = len(raw_session_ids | sum_totals.get("session_ids", set()))
 
         payload: dict[str, Any] = {
             "operator": op.name,
@@ -533,6 +929,11 @@ class UsageMixin:
         Filter by calendar-day window. Pass ``start_date``/``end_date`` as
         ``YYYY-MM-DD`` (both inclusive); without them, fall back to the last
         ``days`` days. Daily series is zero-filled for the whole window.
+
+        封闭日（day < 高水位）从四张汇总表取，开放日扫 raw；会话数按两侧会话 id
+        并集去重，轮次按两侧各自去重后相加。单日区间按小时聚合——小时柱只有 raw
+        能给（汇总表是天粒度），而「单日」窗口若落在封闭日，当天明细已清理，
+        totals/逐日数仍由汇总表给出，小时柱为 0（结构性的粒度上限，见报告）。
         """
         today = datetime.now(_TZ).date()
 
@@ -564,14 +965,60 @@ class UsageMixin:
         # created_at 存的是 ISO 串（"2026-08-28T10:23:45"），小时桶要把 T 归一成空格，
         # 否则和下面零填充的 "YYYY-MM-DD HH" 对不上，单日趋势会整排是 0。
         bucket = (
-            "REPLACE(LEFT(t.created_at, 13), 'T', ' ')" if hourly else "LEFT(t.created_at, 10)"
+            "REPLACE(SUBSTR(t.created_at, 1, 13), 'T', ' ')" if hourly else "SUBSTR(t.created_at, 1, 10)"
         )
-        window = {"since": since, "until": until}
+        high_water = usage_high_water_day(self)
+        hw = high_water or _HW_NONE
+        window = {"since": since, "until": until, "hw": hw}
         with self._session() as s:
             totals = _row1(s, _SQL_ALL_TOTALS, window)
             daily_rows = _rows(s, _SQL_ALL_BUCKET.format(bucket=bucket), window)
             model_rows = _rows(s, _SQL_ALL_MODELS, window)
             op_day_rows = _rows(s, _SQL_ALL_OP_BUCKET.format(bucket=bucket), window)
+            # 账号名在 Python 侧解析（见 _operator_names）：SQL 里不写方言函数。
+            op_names = _operator_names(s)
+            for r in op_day_rows:
+                r["operator"] = _operator_display(
+                    op_names.get(str(r["operator_id"])), str(r["operator_id"])
+                )
+
+            # 封闭日（day < 高水位）从汇总表取；窗口与高水位无交集时汇总侧为空。
+            sum_daily: dict[str, dict[str, Any]] = {}
+            sum_models: list[dict[str, Any]] = []
+            sum_op_days: list[dict[str, Any]] = []
+            sum_totals: dict[str, Any] = {}
+            raw_session_ids: set[str] = set()
+            if high_water and since < high_water:
+                day_until = min(high_water, until)
+                sum_daily = _summary_day_map(s, day_from=since, day_until=day_until)
+                sum_models = _summary_model_rows(s, day_from=since, day_until=day_until)
+                sum_op_days = _summary_op_day_rows(s, day_from=since, day_until=day_until)
+                sum_totals = _summary_totals(s, day_from=since, day_until=day_until)
+                raw_session_ids = _raw_session_ids(s, since=since, until=until, hw=hw)
+
+        if high_water and since < high_water:
+            daily_rows = _merge_rows(sorted(sum_daily.values(), key=lambda r: r["day"]), daily_rows, ("day",))
+            daily_rows.sort(key=lambda r: str(r.get("day") or ""))
+            model_rows = _merge_rows(sum_models, model_rows, ("engine", "model"))
+            model_rows.sort(key=_model_token_sum, reverse=True)
+            op_day_rows = _merge_rows(
+                sorted(sum_op_days, key=lambda r: (r["operator"], r["day"])),
+                op_day_rows,
+                ("operator_id", "day"),
+            )
+            op_day_rows.sort(key=lambda r: (str(r.get("operator") or ""), str(r.get("day") or "")))
+            for col in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+                totals[col] = _as_int(totals.get(col)) + _as_int(sum_totals.get(col))
+            totals["total_cost_usd"] = round(
+                float(totals.get("total_cost_usd") or 0)
+                + float(sum_totals.get("total_cost_usd") or 0),
+                10,
+            )
+            totals["turns"] = _as_int(totals.get("turns")) + _as_int(sum_totals.get("turns"))
+            totals["turns_with_usage"] = _as_int(totals.get("turns_with_usage")) + _as_int(
+                sum_totals.get("turns_with_usage")
+            )
+            totals["sessions"] = len(raw_session_ids | sum_totals.get("session_ids", set()))
 
         # global daily series with zero-filled buckets (hours for single-day range)
         keys = _hour_keys(end.isoformat()) if hourly else _day_keys(end, days)

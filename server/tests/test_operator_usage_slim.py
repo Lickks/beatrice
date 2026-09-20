@@ -36,6 +36,10 @@ class _FakeSession:
         self._log.append((" ".join(str(stmt).split()), params or {}))
         return _FakeResult()
 
+    def get(self, _model, _key):
+        # 高水位读走 platform_settings 主键点查；假会话没表，返回「未配置」。
+        return None
+
 
 class _Op:
     id = "op_test"
@@ -86,9 +90,9 @@ def test_全量口径仍然跑满七条():
 
 def test_slim_把按天乘模型收到三十天_按天汇总仍是整段():
     _, log = _run(slim=True, days=280)
-    by_day = next(a for sql, a in log if sql.startswith("SELECT LEFT(created_at, 10) AS day, COALESCE(SUM"))
+    by_day = next(a for sql, a in log if sql.startswith("SELECT SUBSTR(created_at, 1, 10) AS day, COALESCE(SUM"))
     by_model = next(
-        a for sql, a in log if BY_MODEL_MARK in sql and "LEFT(created_at, 10)" in sql
+        a for sql, a in log if BY_MODEL_MARK in sql and "SUBSTR(created_at, 1, 10)" in sql
     )
 
     def span(since: str) -> int:
@@ -101,7 +105,7 @@ def test_slim_把按天乘模型收到三十天_按天汇总仍是整段():
 def test_全量口径下按天乘模型不收窄():
     _, log = _run(slim=False, days=280)
     by_model = next(
-        a for sql, a in log if BY_MODEL_MARK in sql and "LEFT(created_at, 10)" in sql
+        a for sql, a in log if BY_MODEL_MARK in sql and "SUBSTR(created_at, 1, 10)" in sql
     )
     assert (datetime.now().astimezone() - datetime.fromisoformat(by_model["since"])).days == 280
 

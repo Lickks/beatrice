@@ -92,8 +92,11 @@ def test_额度口径在真库上只算用户对话() -> None:
     """
     store = store_for_test(Path(tempfile.mkdtemp(prefix="awb-usage-source-")) / "ops")
     op = store.create_operator("usagesource", "UsageSource")
-    store.record_usage(op, input_tokens=100, output_tokens=10, source=USER_TURN_SOURCE)
-    store.record_usage(op, input_tokens=7000, source=INTERNAL_ONESHOT_SOURCE)
+    sess = store.create_session(operator=op, workspace=store.create_workspace(op, "default"))
+    store.record_usage(
+        op, input_tokens=100, output_tokens=10, session_id=sess["id"], source=USER_TURN_SOURCE
+    )
+    store.record_usage(op, input_tokens=7000, source=INTERNAL_ONESHOT_SOURCE, engine="codex")
 
     since = _days_ago_iso(1)
     assert store.token_usage_since(op.id, since) == 110
