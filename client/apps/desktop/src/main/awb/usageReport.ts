@@ -19,7 +19,11 @@ export type AwbUsageReportPayload = {
    * 不收 `awb:sess_*` 绑定标记。Server 按会话行的 engine 归一化后写 resume_id。
    */
   sdkSessionId?: string | null;
-  /** Optional AWB Server session id (sess_...) when desktop already bound one. */
+  /**
+   * AWB Server session id (`sess_*`)。A2 之后 Server 以 `session_id` 为唯一鉴权
+   * 关联(title 扫描已删),缺了整轮记账被拒 —— 调用方能拿到绑定就必须带上;
+   * 省略时入口从绑定链路解析(`resolveAwbSessionIdForReport`),两引擎同一口径。
+   */
   awbSessionId?: string | null;
   inputTokens?: number;
   outputTokens?: number;
@@ -41,6 +45,33 @@ const RETRY_DELAY_MS = 5_000;
  */
 export function isReportableClaudeSessionId(value: unknown): value is string {
   return claudeResumeSessionId(value) !== undefined;
+}
+
+/**
+ * 只认真正的 Server 会话号:非 `sess_` 前缀(空串、绑定标记原文、uuid)一律
+ * 视为没有会话号 —— Server 端 `sess_` 是 sessions 表的 id 形状,别的东西传
+ * 上去也只是被拒。
+ */
+export function isAwbSessionId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().startsWith('sess_');
+}
+
+/**
+ * 把一个 desktop session 解析成它绑定的 AWB Server 会话号(`sess_*`)。
+ *
+ * Claude 与 Codex 共用这一个函数 —— 两个引擎的桌面会话落的是同一张绑定表
+ * (内存 sessionMap / 本地 DB `awb:<sess_*>`),不存在引擎差异。`known.live`
+ * 让调用方把手上现成的 live 绑定传进来,省一次 DB 读。
+ *
+ * 拿不到绑定返回 null:**不编造**。调用方(上报入口)对 null 记 warn 指明
+ * 「缺 sess 绑定」,让现场可查;是否仍发送由入口的语义决定。
+ */
+export async function resolveAwbSessionIdForReport(
+  desktopSessionId: string,
+  known?: { live?: string | null; db?: string | null },
+): Promise<string | null> {
+  const { readAwbSessionIdBinding } = await import('./chatTransport.js');
+  return readAwbSessionIdBinding(desktopSessionId, known);
 }
 
 /**
@@ -69,10 +100,24 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
       const sdkSessionId = isReportableClaudeSessionId(payload.sdkSessionId)
         ? payload.sdkSessionId.trim()
         : undefined;
-      const awbSessionId =
-        typeof payload.awbSessionId === 'string' && payload.awbSessionId.trim().startsWith('sess_')
-          ? payload.awbSessionId.trim()
-          : undefined;
+      // A2:session_id 必报。调用方带了就校验后用;没带(或带的不是 sess_*)从
+      // 绑定链路解析 —— 存量绑定在本地 DB 里,升级后照常可用。两引擎走同一段,
+      // 这里没有也不允许有 engine 分支。仍解析不出时**不静默丢**:记账照发,
+      // warn 指明缺绑定,现场按 sessionId 即可定位。
+      let awbSessionId = isAwbSessionId(payload.awbSessionId)
+        ? payload.awbSessionId.trim()
+        : undefined;
+      if (!awbSessionId) {
+        const resolved = await resolveAwbSessionIdForReport(payload.desktopSessionId, {
+          live: payload.sdkSessionId ?? null,
+        });
+        awbSessionId = isAwbSessionId(resolved) ? resolved : undefined;
+        if (!awbSessionId) {
+          log.warn('awb usage_report missing sess binding; server will reject this turn', {
+            desktopSessionId: payload.desktopSessionId,
+          });
+        }
+      }
 
       const params = {
         desktop_session_id: payload.desktopSessionId,

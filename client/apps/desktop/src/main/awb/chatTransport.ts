@@ -88,6 +88,28 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
   }
 }
 
+/**
+ * Resolve the bound AWB Server session id (`sess_*`) for a desktop session,
+ * for call sites that already hold the binding in hand (usage reporting).
+ *
+ * Precedence: live `awb:` marker → DB row. The DB fallback is the durable
+ * binding that survives restarts (`sessions.sdk_session_id = awb:<sess_*>`),
+ * so existing installs keep reporting after upgrade without any user action.
+ * Returns null when neither side carries a binding — resume-style ids
+ * (`uuid` / `resume_*` / thread ids) are deliberately not treated as
+ * bindings; the caller decides what a missing binding means.
+ */
+export async function readAwbSessionIdBinding(
+  desktopSessionId: string,
+  known?: { live?: string | null; db?: string | null },
+): Promise<string | null> {
+  const live = decodeAwbSdkSessionId(known?.live);
+  if (live) return live;
+  if (known && known.db !== undefined) return decodeAwbSdkSessionId(known.db);
+  const binding = await readDesktopAwbBinding(desktopSessionId);
+  return binding.awbSessionId;
+}
+
 async function persistDesktopAwbBinding(
   desktopSessionId: string,
   awbSessionId: string,

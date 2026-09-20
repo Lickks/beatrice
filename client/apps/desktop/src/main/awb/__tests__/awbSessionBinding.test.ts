@@ -1,12 +1,48 @@
 import { describe, expect, it } from 'vitest';
 
 import { claudeResumeSessionId } from '../../../shared/awbProfile.js';
-import { awbLogicalWorkspaceKey, decodeAwbSdkSessionId } from '../chatTransport.js';
+import {
+  awbLogicalWorkspaceKey,
+  decodeAwbSdkSessionId,
+  readAwbSessionIdBinding,
+} from '../chatTransport.js';
 
 describe('AWB durable desktop→server session binding', () => {
   it('decodes awb:<id> sdkSessionId marker', () => {
     expect(decodeAwbSdkSessionId('awb:sess_abc')).toBe('sess_abc');
     expect(decodeAwbSdkSessionId('  awb:sess_xyz  ')).toBe('sess_xyz');
+  });
+
+  describe('readAwbSessionIdBinding (A2: usage 上报的 sess_* 解析口径)', () => {
+    it('prefers the live binding over the DB row', async () => {
+      const live = await readAwbSessionIdBinding('ds1', {
+        live: 'awb:sess_live',
+        db: 'awb:sess_db',
+      });
+      expect(live).toBe('sess_live');
+    });
+
+    it('falls back to the DB binding when the live handle carries none', async () => {
+      const live = await readAwbSessionIdBinding('ds2', {
+        live: '01234567-89ab-cdef-0123-456789abcdef',
+        db: 'awb:sess_db_only',
+      });
+      expect(live).toBe('sess_db_only');
+    });
+
+    it('decodes the live binding marker without consulting the DB', async () => {
+      const live = await readAwbSessionIdBinding('ds3', {
+        live: 'awb:sess_from_live',
+      });
+      expect(live).toBe('sess_from_live');
+    });
+
+    it('returns null when neither live nor DB carries a binding', async () => {
+      expect(await readAwbSessionIdBinding('ds4', {})).toBeNull();
+      expect(await readAwbSessionIdBinding('ds5', { db: null })).toBeNull();
+      // resume 标识不是绑定标记,不冒充 sess_*。
+      expect(await readAwbSessionIdBinding('ds6', { db: 'resume_deadbeef' })).toBeNull();
+    });
   });
 
   it('claudeResumeSessionId drops binding markers and placeholders', () => {

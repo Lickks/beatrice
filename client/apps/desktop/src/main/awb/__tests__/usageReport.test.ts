@@ -1,13 +1,20 @@
 /**
- * 用量上报 —— 锁的是「一轮里每个模型各报一条」和「被限流打回要补报」。
+ * 用量上报 —— 锁的是「一轮里每个模型各报一条」「被限流打回要补报」和
+ * 「session_id 必报:两引擎上报都必须带上绑定的 sess_*」。
  *
  * 这条链路一旦丢东西，用户是从统计页面反推出来的：子 agent 的模型在
  * 「按模型用量」里整个消失，或者总量比本地账少一截。两者都不会报错。
+ * session_id 缺失同样静默:A2 之后服务端以 session_id 为唯一鉴权关联
+ * (title 扫描已删),不带 sess_* 的记账整轮被拒。
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { buildAwbCodexUsageReport } from '../../maker-ipc/codexUsageReporting.js';
+
 const rpc = vi.fn();
+const logWarn = vi.hoisted(() => vi.fn());
+const readAwbSessionIdBinding = vi.hoisted(() => vi.fn());
 
 vi.mock('../controlPlane.js', () => ({
   createAwbNodeClient: () => ({ rpc }),
@@ -15,15 +22,30 @@ vi.mock('../controlPlane.js', () => ({
 vi.mock('../store.js', () => ({
   readAwbSessionCredentials: () => ({ token: 't', baseUrl: 'http://node' }),
 }));
+vi.mock('../../logger.js', () => ({
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() }),
+}));
+// 绑定链路在 chatTransport(内存 sessionMap → 本地 DB `awb:` 标记),mock 掉,
+// 由每个用例给定「有没有绑定」。
+vi.mock('../chatTransport.js', () => ({
+  readAwbSessionIdBinding: (...args: unknown[]) => readAwbSessionIdBinding(...args),
+}));
 
 const { reportAwbTurnUsage } = await import('../usageReport.js');
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+// 上报入口在发 rpc 前有一次动态 import(绑定解析),单个 timer tick 排不干;
+// 连排若干个 macrotask,把 fire-and-forget 链路真正冲刷完。
+const flush = async () => {
+  for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+};
 
 describe('reportAwbTurnUsage', () => {
   beforeEach(() => {
     rpc.mockReset();
     rpc.mockResolvedValue({});
+    logWarn.mockReset();
+    readAwbSessionIdBinding.mockReset();
+    readAwbSessionIdBinding.mockResolvedValue('sess_default');
   });
 
   it('每条模型行各带自己的 token 和同一个 turn_group', async () => {
@@ -59,6 +81,95 @@ describe('reportAwbTurnUsage', () => {
     expect(second.total_cost_usd).toBeUndefined();
   });
 
+  // A2 冻结决策:两引擎显式上报 sess_*,Server 以 session_id 为唯一鉴权关联。
+  // 上报入口从绑定链路解析 desktopSessionId → sess_* 并放进 session_id。
+  describe('session_id 必报(绑定链路)', () => {
+    it('payload 带了 awbSessionId 就原样放进 session_id', async () => {
+      reportAwbTurnUsage({
+        desktopSessionId: 's1',
+        awbSessionId: 'sess_direct',
+        inputTokens: 10,
+        outputTokens: 1,
+        model: 'claude-opus-5',
+      });
+      await flush();
+
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls[0][1].session_id).toBe('sess_direct');
+    });
+
+    it('payload 缺 awbSessionId 时从绑定链路解析并放进 session_id', async () => {
+      readAwbSessionIdBinding.mockResolvedValue('sess_bound');
+      reportAwbTurnUsage({
+        desktopSessionId: 's1',
+        inputTokens: 10,
+        outputTokens: 1,
+        model: 'claude-opus-5',
+      });
+      await flush();
+
+      expect(readAwbSessionIdBinding).toHaveBeenCalledWith('s1', { live: null });
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls[0][1].session_id).toBe('sess_bound');
+    });
+
+    it('payload 里的非法 awbSessionId(非 sess_ 前缀)不算数,仍走绑定链路', async () => {
+      readAwbSessionIdBinding.mockResolvedValue('sess_bound');
+      reportAwbTurnUsage({
+        desktopSessionId: 's1',
+        awbSessionId: 'awb:not-a-server-session',
+        inputTokens: 10,
+        model: 'claude-opus-5',
+      });
+      await flush();
+
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls[0][1].session_id).toBe('sess_bound');
+    });
+
+    it('拿不到绑定时 warn 指明缺 sess 绑定,但本轮仍上报(session_id 为空)', async () => {
+      readAwbSessionIdBinding.mockResolvedValue(null);
+      reportAwbTurnUsage({
+        desktopSessionId: 's1',
+        inputTokens: 10,
+        model: 'claude-opus-5',
+      });
+      await flush();
+
+      // 记账本体不丢 —— Server 对空的 session_id 拒掉并留痕,桌面侧必须可查。
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls[0][1].session_id).toBeUndefined();
+      expect(logWarn).toHaveBeenCalledTimes(1);
+      expect(String(logWarn.mock.calls[0][0])).toMatch(/sess/);
+      expect(logWarn.mock.calls[0][1]).toMatchObject({ desktopSessionId: 's1' });
+    });
+
+    it('Codex 路径同样携带绑定解析出的 session_id(与 Claude 同一入口)', async () => {
+      // 与 register.ts 的 codex done 分支同构:buildAwbCodexUsageReport 不带
+      // awbSessionId,由 reportAwbTurnUsage 入口统一从绑定链路解析。
+      readAwbSessionIdBinding.mockResolvedValue('sess_codex');
+      const report = buildAwbCodexUsageReport({
+        isContinuationBoundary: false,
+        usage: { promptTokens: 100, completionTokens: 40, reasoningTokens: 10, cachedTokens: 5 },
+        sessionId: 's1',
+        workDir: 'awb://demo',
+        remoteHostId: 'awb',
+        sdkSessionId: null,
+      });
+      expect(report).not.toBeNull();
+      reportAwbTurnUsage({
+        ...report,
+        model: 'gpt-5-codex',
+        turnGroup: 'tg-1',
+      });
+      await flush();
+
+      expect(readAwbSessionIdBinding).toHaveBeenCalledWith('s1', { live: null });
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls[0][1].session_id).toBe('sess_codex');
+    });
+  });
+
   it('被限流打回后补报一次', async () => {
     vi.useFakeTimers();
     rpc.mockRejectedValueOnce(new Error('rate limit exceeded')).mockResolvedValue({});
@@ -73,5 +184,8 @@ describe('reportAwbTurnUsage', () => {
     reportAwbTurnUsage({ desktopSessionId: 's1', model: 'claude-opus-5' });
     await flush();
     expect(rpc).not.toHaveBeenCalled();
+    // 没东西可报的轮次不碰绑定链路,也不制造 warn 噪声。
+    expect(readAwbSessionIdBinding).not.toHaveBeenCalled();
+    expect(logWarn).not.toHaveBeenCalled();
   });
 });

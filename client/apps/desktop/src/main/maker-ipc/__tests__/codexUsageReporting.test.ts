@@ -25,6 +25,9 @@ function ctx(overrides: Partial<Parameters<typeof buildAwbCodexUsageReport>[0]> 
     workDir: 'awb://demo',
     remoteHostId: 'awb',
     sdkSessionId: '11111111-2222-3333-4444-555555555555',
+    // A2:codex 与 claude 走同一张 desktopSessionId → sess_* 绑定表,调用方
+    // (register.ts)解析好放进来,这里必须透传进 payload。
+    awbSessionId: 'sess_binding_9',
     ...overrides,
   };
 }
@@ -36,6 +39,8 @@ describe('buildAwbCodexUsageReport', () => {
       // threadId 必须报上去:Server 按它写 sessions.resume_id,是 codex 会话冷启动
       // 唯一一份还活着的 resume 标识(本地那份被 attach 的 awb: 绑定盖掉了)。
       sdkSessionId: '11111111-2222-3333-4444-555555555555',
+      // A2:绑定的 sess_* 必报,Server 以 session_id 为唯一鉴权关联。
+      awbSessionId: 'sess_binding_9',
       inputTokens: 100,
       outputTokens: 40,
       cacheReadTokens: 5,
@@ -58,6 +63,20 @@ describe('buildAwbCodexUsageReport', () => {
   it('carries a null threadId through instead of inventing one', () => {
     expect(buildAwbCodexUsageReport(ctx({ sdkSessionId: undefined }))).toMatchObject({
       sdkSessionId: null,
+    });
+  });
+
+  it('carries the bound sess_* through (A2: session_id 必报,两引擎对称)', () => {
+    // 旧实现不带 awbSessionId 字段 —— 该断言对旧代码必红(mutation 基线)。
+    expect(buildAwbCodexUsageReport(ctx({}))).toMatchObject({
+      awbSessionId: 'sess_binding_9',
+    });
+  });
+
+  it('passes a missing binding through as null (入口层再兜底解析)', () => {
+    // 与 sdkSessionId 同一口径:缺就是 null,不靠 undefined 键的缺席来表达。
+    expect(buildAwbCodexUsageReport(ctx({ awbSessionId: undefined }))).toMatchObject({
+      awbSessionId: null,
     });
   });
 

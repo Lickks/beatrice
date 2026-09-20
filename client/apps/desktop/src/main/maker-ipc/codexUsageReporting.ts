@@ -24,6 +24,12 @@ export interface CodexAwbUsageReportContext {
   remoteHostId: string | null | undefined;
   /** 本轮 codex app-server 的 threadId(`session.sdkSessionId`);未就绪时是 '<pending>'。 */
   sdkSessionId: string | null | undefined;
+  /**
+   * 调用方已解析出的 AWB 会话绑定(`sess_*`,A2:两引擎必报)。codex 与 claude
+   * 共用同一张 desktopSessionId → sess_* 绑定表;缺省时由 `reportAwbTurnUsage`
+   * 入口统一从绑定链路解析(`resolveAwbSessionIdForReport`),这里只透传。
+   */
+  awbSessionId?: string | null;
 }
 
 /**
@@ -48,6 +54,9 @@ export function buildAwbCodexUsageReport(
     // sessions.resume_id。不报它, 冷启动的 codex 会话在 Server 上永远没有 resume
     // 可取 —— 本地那份已被 attach 的 `awb:` 绑定盖掉, 结果是静默开一条新对话。
     sdkSessionId: ctx.sdkSessionId ?? null,
+    // A2:绑定的 sess_* 必报,与 Claude 同一份绑定链路、同一个上报入口。
+    // 缺省(undefined)不算错 —— 入口会再解析一次并对缺失记 warn。
+    awbSessionId: ctx.awbSessionId ?? null,
     inputTokens: tokens.inputTokens,
     outputTokens: tokens.outputTokens,
     cacheReadTokens: tokens.cacheReadTokens,
