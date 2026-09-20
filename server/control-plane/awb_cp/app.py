@@ -1011,7 +1011,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             codex_model_catalog_snapshots.mark_stale()
 
     def _model_group_delete(params: dict[str, Any]) -> dict[str, Any]:
-        return service.delete_model_group(params, _push_user_projection)
+        return service.delete_model_group(params)
 
     def _runtime_model_override_set(params: dict[str, Any]) -> dict[str, Any]:
         result = service.set_model_override(params)

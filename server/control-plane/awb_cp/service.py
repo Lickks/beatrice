@@ -1196,18 +1196,20 @@ class ControlPlaneService:
         self._sync_model_groups_to_nodes()
         return {"group": group, **self.model_group_overview()}
 
-    def delete_model_group(
-        self, params: dict[str, Any], push_projection: Callable[[str, dict[str, Any]], Any]
-    ) -> dict[str, Any]:
+    def delete_model_group(self, params: dict[str, Any]) -> dict[str, Any]:
+        """删组：只改控制面事实并提升 runtime revision。
+
+        节点侧的收敛不走删组请求——挂组用户回落「不挂组 = 全放行」这件事，由下一次
+        完整心跳的全量投影（``user_projections``）带下去（≤30 秒档）；离线节点恢复后
+        首个心跳同样收敛，节点收不到也不回滚这里的删除。
+        """
         group_id = str(params.get("group_id") or params.get("id") or "").strip()
         if not group_id:
             raise ControlPlaneError("group_id is required")
         removed = self.store.delete_model_group(group_id)
         if removed:
-            # 组没了，挂在它上面的用户落回「不挂组 = 全放行」，projection 要跟着推。
-            for user in self.store.list_users():
-                if user.get("home_node_id"):
-                    push_projection(str(user["home_node_id"]), user)
+            # 挂在这个组上的用户在 users 表里已经 SET NULL 落回不挂组；下一次心跳
+            # 的全量投影会把新状态带给节点，这里不再逐用户同步推。
             self._sync_model_groups_to_nodes()
         return {"deleted": removed, **self.model_group_overview()}
 
