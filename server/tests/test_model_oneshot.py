@@ -179,6 +179,8 @@ def test_successful_call_returns_text_and_records_usage(monkeypatch: pytest.Monk
 
     assert result["text"] == "fix(x): 修"
     assert result["model"] == "claude-haiku-4-5"
+    # A2 后 record_usage 不再有 engine 缺省：辅助调用必须显式带（claude 是
+    # run_oneshot 的 engine 参数缺省，不是 store 的兜底）。
     assert store.calls == [
         {
             "operator": "op1",
@@ -188,6 +190,7 @@ def test_successful_call_returns_text_and_records_usage(monkeypatch: pytest.Monk
             "cache_creation_tokens": 0,
             "model": "claude-haiku-4-5",
             "source": "oneshot",
+            "engine": "claude",
         }
     ]
 
@@ -458,5 +461,8 @@ def test_responses_usage_does_not_double_count_cached_tokens(
 
     run_oneshot(store, _operator(), prompt="hi", engine="codex")
 
+    # engine=codex 时 _record_usage 必须把 engine 带给 record_usage——否则 codex 的
+    # 辅助调用被记成 claude（旧账）或被拒绝（新契约）。
+    assert store.calls[0]["engine"] == "codex"
     assert store.calls[0]["input_tokens"] == 100  # 1000 - 900,不重复计
     assert store.calls[0]["cache_read_tokens"] == 900

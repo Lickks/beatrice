@@ -22,6 +22,7 @@ from awb_common.engine import (  # noqa: E402
     VALID_ENGINES,
 )
 from awb_common.store.base import Store  # noqa: E402
+from awb_common.store.usage import USER_TURN_SOURCE  # noqa: E402
 from awb_common.store.models import NODE_INDEXES, TurnRow  # noqa: E402
 from awb_common.store.schema import SCHEMA_VERSION  # noqa: E402
 from awb_common.store.types import AuthContext, Operator, Workspace  # noqa: E402
@@ -119,26 +120,38 @@ def test_production_sql_matches_python_schema() -> None:
 
 
 class _StubStore:
-    """只实现 usage_report 会碰到的三个方法。"""
+    """只实现 usage_report 新契约会碰到的方法（A2：session_id 是唯一鉴权关联）。
+
+    ``list_sessions`` / ``find_session_by_desktop_id`` 被故意做成**会炸的哨兵**：
+    记账热路径只要碰它们（title 扫描 / desktop id 兜底）测试就红。
+    """
 
     def __init__(self, rows: list[dict[str, object]]) -> None:
         self.rows = rows
         self.recorded: dict[str, object] = {}
 
     def list_sessions(self, _operator: Operator) -> list[dict[str, object]]:
-        return self.rows
+        raise AssertionError("usage_report 热路径不得全量拉会话列表")
+
+    def find_session_by_desktop_id(
+        self, _operator: Operator, _desktop_session_id: str
+    ) -> dict[str, object] | None:
+        raise AssertionError("usage_report 不得再做 desktop id 兜底")
 
     def get_session(self, _operator: Operator, session_id: str) -> dict[str, object] | None:
         return next((r for r in self.rows if r["id"] == session_id), None)
 
-    def find_session_by_desktop_id(
-        self, operator: Operator, desktop_session_id: str
-    ) -> dict[str, object] | None:
-        return Store.find_session_by_desktop_id(self, operator, desktop_session_id)  # type: ignore[arg-type]
-
     def record_usage(self, _operator: Operator, **kwargs: object) -> dict[str, object]:
+        # 忠实模拟 Store.record_usage 的鉴权契约（真实拒绝逻辑在
+        # test_usage_session_binding 用真 store 验）：用户轮缺 session_id、或绑不到
+        # 会话都拒绝，RPC 层只负责把它包成 RpcError。
+        if kwargs.get("source") == USER_TURN_SOURCE and not kwargs.get("session_id"):
+            raise ValueError("usage_report: session_id is required for user turns")
+        sid = kwargs.get("session_id")
+        if sid and not any(r["id"] == sid for r in self.rows):
+            raise ValueError(f"usage_report: session {sid!r} not found")
         self.recorded = kwargs
-        return {"id": "turn_1", "engine": kwargs.get("engine")}
+        return {"id": "turn_1", "engine": "stub"}
 
 
 def _usage_report(rows: list[dict[str, object]], params: dict[str, object]) -> _StubStore:
@@ -152,50 +165,69 @@ def _usage_report(rows: list[dict[str, object]], params: dict[str, object]) -> _
     return store
 
 
-def test_usage_report_derives_codex_engine_without_awb_session_id() -> None:
-    """codex 的用量上报不带 awb_session_id —— 引擎必须靠 desktop_session_id 找回来。
+def test_usage_report_forwards_session_id_verbatim() -> None:
+    """两引擎显式上报 sess_* 后，usage_report 把 session_id 原样交给记账层。
 
-    只认 session_id 的话，codex 会话的每一轮都记成 claude，管理端拆不出 token 归属，
-    而且 resume_id 会走 Claude 的归一化函数。失败方式不是报错，是数据全错。
+    engine 派生已下沉到 record_usage（绑定会话行是唯一真源，见
+    test_usage_session_binding），RPC 层只透传，不做任何引擎猜测。
     """
-    desktop_id = "e644299e-5cb9-422b-9729-82ec9c09ff65"
-    rows = [{"id": "sess_codex", "title": desktop_id, "engine": ENGINE_CODEX}]
+    rows = [{"id": "sess_codex", "engine": ENGINE_CODEX}]
     store = _usage_report(
         rows,
         {
-            "desktop_session_id": desktop_id,
+            "session_id": "sess_codex",
             "usage": {"input_tokens": 100, "output_tokens": 20},
         },
     )
-    assert store.recorded["engine"] == ENGINE_CODEX
+    assert store.recorded["session_id"] == "sess_codex"
+    assert "engine" not in store.recorded, "RPC 层不得再传 engine，派生归记账层"
+    assert "desktop_session_id" not in store.recorded
 
 
-def test_usage_report_keeps_claude_for_claude_bound_session() -> None:
-    desktop_id = "4a57d17d-8cff-4134-900d-ee38f537fcc2"
-    rows = [{"id": "sess_cc", "title": desktop_id, "engine": ENGINE_CLAUDE}]
-    store = _usage_report(
-        rows,
-        {
-            "desktop_session_id": desktop_id,
-            "usage": {"input_tokens": 5, "output_tokens": 1},
-        },
-    )
-    assert store.recorded["engine"] == ENGINE_CLAUDE
+def test_usage_report_without_session_id_records_nothing() -> None:
+    """A2：session_id 缺失时拒绝记账，没有任何 desktop id / title 兜底。
+
+    哨兵 store 的 list_sessions / find_session_by_desktop_id 一碰就炸；缺
+    session_id 的用户轮在 record_usage 内部被拒绝，RPC 层包成 RpcError 向上抛。
+    desktop_session_id 参数即使被改过的客户端塞进来也进不了记账。
+    """
+    import pytest
+
+    from awb_node.rpc import RpcError
+
+    with pytest.raises(RpcError) as excinfo:
+        _usage_report(
+            [],
+            {
+                "desktop_session_id": "e644299e-5cb9-422b-9729-82ec9c09ff65",
+                "usage": {"input_tokens": 100},
+            },
+        )
+    assert excinfo.value.code == "bad_params"
 
 
-def test_usage_report_passes_bound_engine_through_verbatim() -> None:
-    """引擎取绑定会话行的原值。写成「是不是 codex」的二选一，等于把将来任何第三个
-    引擎都静默记成 claude —— 不报错，只是账全记到 Claude 头上。"""
-    desktop_id = "0f3a6f4c-6c6e-4a1b-8a3f-3f2a8b1c9d0e"
-    rows = [{"id": "sess_x", "title": desktop_id, "engine": "gemini"}]
-    store = _usage_report(
-        rows,
-        {
-            "desktop_session_id": desktop_id,
-            "usage": {"input_tokens": 7, "output_tokens": 2},
-        },
-    )
-    assert store.recorded["engine"] == "gemini"
+def test_usage_report_rejects_unbound_session_with_rpc_error() -> None:
+    """绑定不到会话（session 不存在）时报 bad_params 类 RPC 错误，不静默落桶。"""
+    import pytest
+
+    from awb_node.rpc import RpcError
+
+    rows: list[dict[str, object]] = []
+    with pytest.raises(RpcError) as excinfo:
+        _usage_report(
+            rows,
+            {
+                "session_id": "sess_missing",
+                "usage": {"input_tokens": 100, "output_tokens": 1},
+            },
+        )
+    assert excinfo.value.code == "bad_params"
+
+
+def test_find_session_by_desktop_id_is_gone() -> None:
+    """A2 直接删除 title 扫描：旧实现（全量拉会话逐行比对 title 前缀）不允许
+    以任何形式残留。"""
+    assert not hasattr(Store, "find_session_by_desktop_id")
 
 
 def test_session_create_requires_engine() -> None:
@@ -230,15 +262,6 @@ def test_session_create_requires_engine() -> None:
     assert created["engine"] == ENGINE_CODEX
 
 
-def test_find_session_by_desktop_id_matches_truncated_title() -> None:
-    """建行时 title 截到 48 字符，解析必须两种形态都认。"""
-    operator, _ = _operator_and_workspace()
-    long_id = "x" * 60
-    store = _StubStore([{"id": "sess_long", "title": long_id[:48], "engine": ENGINE_CODEX}])
-    assert store.find_session_by_desktop_id(operator, long_id)["id"] == "sess_long"
-    assert store.find_session_by_desktop_id(operator, "nope") is None
-
-
 def test_client_passes_engine_on_session_create() -> None:
     """桌面建 Server 会话行时必须带 engine —— 不带就全落 claude，服务端派生跟着错。"""
     ts = (
@@ -255,10 +278,9 @@ if __name__ == "__main__":
     test_create_session_rejects_unknown_engine_before_touching_db()
     test_turns_engine_column_declared_migrated_and_written()
     test_production_sql_matches_python_schema()
-    test_usage_report_derives_codex_engine_without_awb_session_id()
-    test_usage_report_keeps_claude_for_claude_bound_session()
-    test_usage_report_passes_bound_engine_through_verbatim()
+    test_usage_report_forwards_session_id_verbatim()
+    test_usage_report_without_session_id_records_nothing()
     test_session_create_requires_engine()
-    test_find_session_by_desktop_id_matches_truncated_title()
+    test_find_session_by_desktop_id_is_gone()
     test_client_passes_engine_on_session_create()
     print("ok")

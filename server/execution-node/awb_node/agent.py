@@ -49,6 +49,7 @@ class NodeAgent:
         *,
         snapshot: Callable[[], dict[str, Any]],
         usage_overview: Callable[..., dict[str, Any]] | None = None,
+        usage_compaction: Callable[[], dict[str, Any]] | None = None,
         apply_runtime_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         projection_upsert: Callable[[dict[str, Any]], Any] | None = None,
         projection_reconcile: Callable[[set[str]], Any] | None = None,
@@ -58,6 +59,7 @@ class NodeAgent:
         self.settings = settings
         self.snapshot = snapshot
         self.usage_overview = usage_overview
+        self.usage_compaction = usage_compaction
         self.apply_runtime_config = apply_runtime_config
         self.projection_upsert = projection_upsert
         self.projection_reconcile = projection_reconcile
@@ -154,7 +156,17 @@ class NodeAgent:
         return response
 
     def _build_heartbeat_payload(self) -> dict[str, Any]:
-        """采集一次心跳负载。**同步函数，只能在线程里调**，见 heartbeat_once。"""
+        """采集一次心跳负载。**同步函数，只能在线程里调**，见 heartbeat_once。
+
+        用量生命周期顺路推进（A1/A4a）：封闭日的 turns / compliance_hits 在这里
+        分批汇总并清理。调用廉价（两次索引查 + 最多一批天），失败只记日志——
+        明细晚点再收不丢数据，心跳不能因为它断。
+        """
+        if self.usage_compaction is not None:
+            try:
+                self.usage_compaction()
+            except Exception:  # noqa: BLE001 —— 生命周期推进失败不影响心跳
+                log.warning("usage compaction failed", exc_info=True)
         return {
             **self._identity(),
             "resources": self.snapshot(),

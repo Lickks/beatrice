@@ -171,7 +171,6 @@ class RpcRouter:
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
             "skill_write": self.skill_write,
-            "session_list": self.session_list,
             "session_create": self.session_create,
             "session_get": self.session_get,
             "session_set_resume": self.session_set_resume,
@@ -1142,11 +1141,6 @@ class RpcRouter:
         return result
 
     # --- sessions / turns ---
-
-    def session_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_operator(ctx)
-        assert ctx.operator is not None
-        return {"sessions": self.store.list_sessions(ctx.operator)}
 
     def session_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
@@ -2307,44 +2301,7 @@ class RpcRouter:
         else:
             model = None
         # 同一轮拆出的多条模型行共用它；轮次统计按它去重，不然一轮多模型会把请求数放大。
-        turn_group = str(params.get("turn_group") or params.get("turnGroup") or "").strip()[:64] or None
-        session_id = str(params.get("session_id") or params.get("awb_session_id") or "").strip() or None
-        desktop_session_id = str(params.get("desktop_session_id") or "").strip() or None
-        # 来源决定用户口径（用量页可见性 + 5 小时额度），所以不听客户端的：改过的
-        # 客户端每轮报一个内部来源就能白嫖额度。客户端上报的一律是用户对话。
-        source = USER_TURN_SOURCE
-        # 引擎同样服务端派生,不听客户端:绑定的会话行是唯一真源。codex 的用量上报
-        # 不带 awb_session_id(桌面直连 /codex-app-server 桥,那一轮没有 sess_* 可
-        # 引用),所以还要按 desktop_session_id 找那条行 —— 只认 session_id 会让每
-        # 一条 codex turn 都落成 claude,管理端拆不出归属。解析与 record_usage 挑
-        # 记账会话共用 find_session_by_desktop_id。
-        bound = self.store.get_session(ctx.operator, session_id) if session_id else None
-        if bound is None and desktop_session_id:
-            bound = self.store.find_session_by_desktop_id(ctx.operator, desktop_session_id)
-        # 绑到会话就原样取那一行的 engine：写成「是不是 codex」的二选一，等于把将来
-        # 任何第三个引擎都静默记成 claude。
-        #
-        # 绑不到会话时(纯记账桶)引擎确实未知，这里仍然记成 claude —— 表达「未知」需要
-        # awb_common.engine.VALID_ENGINES 多一个成员，那在本模块的改动范围之外。
-        engine = str(bound.get("engine") or "").strip() if bound else ""
-        if not engine:
-            engine = "claude"
-        # 会话的 resume 标识(admin 展示 + compact 用)。两个引擎的口径不同:
-        # Claude 是 CLI --resume 的 uuid,codex 是 app-server 的 threadId。
-        raw_resume = (
-            params.get("resume_id")
-            or params.get("resumeId")
-            or params.get("sdk_session_id")
-            or params.get("sdkSessionId")
-            or params.get("claude_session_id")
-            or params.get("claudeSessionId")
-        )
-        resume_id = (
-            normalize_codex_resume_id(raw_resume)
-            if engine == "codex"
-            else normalize_claude_resume_id(raw_resume)
-        )
-
+        # 空用量短路在最前：占位轮不进绑定解析，也不给记账层添噪音。
         if (
             input_tokens == 0
             and output_tokens == 0
@@ -2354,21 +2311,57 @@ class RpcRouter:
         ):
             return {"recorded": False, "reason": "empty_usage"}
 
-        row = self.store.record_usage(
-            ctx.operator,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cache_read_tokens=cache_read,
-            cache_creation_tokens=cache_create,
-            total_cost_usd=cost,
-            model=model,
-            session_id=session_id,
-            source=source,
-            desktop_session_id=desktop_session_id,
-            resume_id=resume_id,
-            turn_group=turn_group,
-            engine=engine,
+        turn_group = str(params.get("turn_group") or params.get("turnGroup") or "").strip()[:64] or None
+        session_id = str(params.get("session_id") or params.get("awb_session_id") or "").strip() or None
+        # 来源决定用户口径（用量页可见性 + 5 小时额度），所以不听客户端的：改过的
+        # 客户端每轮报一个内部来源就能白嫖额度。客户端上报的一律是用户对话。
+        source = USER_TURN_SOURCE
+        # 绑定与引擎都归 record_usage 派生：客户端两引擎都直报已绑定的 sess_*，
+        # Server 以它为唯一鉴权关联（绑定不到拒绝记账），engine 以绑定会话行为准，
+        # 不听客户端、也没有 title/兜底路径可走。
+
+        # 会话的 resume 标识(admin 展示 + compact 用)。两个引擎的口径不同:
+        # Claude 是 CLI --resume 的 uuid,codex 是 app-server 的 threadId。归一化
+        # 由 record_usage 按派生的 engine 选函数，这里原样透传。
+        resume_id = (
+            params.get("resume_id")
+            or params.get("resumeId")
+            or params.get("sdk_session_id")
+            or params.get("sdkSessionId")
+            or params.get("claude_session_id")
+            or params.get("claudeSessionId")
         )
+
+        try:
+            row = self.store.record_usage(
+                ctx.operator,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cache_read_tokens=cache_read,
+                cache_creation_tokens=cache_create,
+                total_cost_usd=cost,
+                model=model,
+                session_id=session_id,
+                source=source,
+                resume_id=resume_id,
+                turn_group=turn_group,
+            )
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+
+        # 记账成功立即增量记账桶（A3）：额度闸下一判定不再 SUM。窗口翻走的
+        # 增量被 tracker 安全丢弃，冷加载 SUM 本就算得对。
+        try:
+            from awb_common.quota.token import current_window, record
+
+            record(
+                ctx.operator,
+                self.store,
+                tokens=input_tokens + output_tokens + cache_read + cache_create,
+                window_start=current_window()[0],
+            )
+        except Exception:  # noqa: BLE001 —— 增量失败不影响记账返回
+            pass
         return {"recorded": True, **row}
 
     def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:

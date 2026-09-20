@@ -311,7 +311,9 @@ def _clamp_max_tokens(value: Any) -> int:
     return max(1, min(MAX_MAX_TOKENS, n))
 
 
-def _record_usage(store: Store, operator: Operator, model: str, payload: Any, wire: str) -> None:
+def _record_usage(
+    store: Store, operator: Operator, model: str, payload: Any, wire: str, engine: str
+) -> None:
     """记账。两条 wire 的 usage 口径不同,先归一再落库。
 
     Messages:``input_tokens`` 本就是不含缓存的那部分,缓存单列在读/写两个字段里。
@@ -340,6 +342,9 @@ def _record_usage(store: Store, operator: Operator, model: str, payload: Any, wi
             cache_creation_tokens=cache_creation_tokens,
             model=model,
             source=INTERNAL_ONESHOT_SOURCE,
+            # 辅助调用没有会话行可派生引擎，缺了 record_usage 会拒绝（绝不默认
+            # 成 claude——那是把 codex 的用量静默记到 Claude 头上）。
+            engine=engine,
         )
     except Exception:  # noqa: BLE001 —— 记账失败不该让功能本身失败
         pass
@@ -395,7 +400,7 @@ def run_oneshot(
             attempt + 1,
             elapsed_ms,
         )
-        _record_usage(store, operator, request_model, payload, wire)
+        _record_usage(store, operator, request_model, payload, wire, engine)
         return {
             "text": text[:MAX_OUTPUT_CHARS],
             "model": request_model,

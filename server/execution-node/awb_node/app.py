@@ -245,6 +245,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         # 打开资源页那条按需路径（node_ops.resource_snapshot）照旧带探测。
         snapshot=lambda: resources.snapshot(refresh=True, probe_agent_sessions=False),
         usage_overview=store.usage_overview,
+        usage_compaction=store.maybe_compact_usage,
         apply_runtime_config=lambda payload: node_ops.dispatch("runtime_config_apply", payload),
         projection_upsert=lambda payload: node_ops.dispatch("user_projection_upsert", payload),
         projection_reconcile=node_ops.user_projection_reconcile,
