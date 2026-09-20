@@ -96,7 +96,6 @@
       "apiKeys": "도구 키",
       "voiceInput": "음성 입력",
       "shortcuts": "키보드 단축키",
-      "agentIsland": "Agent Island",
       "import": "세션 가져오기",
       "connections": "서드파티 플랫폼",
       "providers": "제공자",
@@ -116,7 +115,6 @@
       "billing": "사용량 및 결제",
       "appearance": "외관",
       "notifications": "알림",
-      "agentIsland": "Agent Island",
       "collaboration": "협업",
       "agentResource": "Agent 리소스 사용량",
       "gitSafety": "Git 안전",
@@ -555,91 +553,6 @@
       "swallowActivationClickHint": "켜져 있으면 백그라운드에서 돌아온 첫 왼쪽 클릭은 창을 앞으로 가져오기만 하며, 페이지 버튼이 눌리거나 텍스트가 선택되지 않습니다.\n끄면 한 번의 클릭으로 바로 작업을 이어갈 수 있어 듀얼 모니터 환경에서 편리하지만 버튼을 실수로 누를 수 있습니다.",
       "swallowActivationClickAria": "백그라운드 창에 대한 첫 왼쪽 클릭을 삼킬지 여부 전환",
       "macRestartNote": "macOS에서는 변경 사항을 적용하려면 앱을 다시 시작해야 합니다."
-    },
-    "agentIsland": {
-      "title": "Agent Island",
-      "enableLabel": "Agent Island 표시",
-      "enableHint": "실행 중, 응답 필요, 읽지 않은 완료 작업을 화면 상단에 표시합니다. 사용 설정 시 동종의 시스템 알림을 억제해 이중 알림을 방지합니다.",
-      "enableAria": "Agent Island 전환",
-      "displayLabel": "표시 위치",
-      "displayHint": "Agent Island를 표시할 디스플레이를 선택합니다. 모두를 선택하면 각 디스플레이에 표시됩니다.",
-      "displaySelectAria": "Agent Island 디스플레이 선택",
-      "displayAll": "모든 디스플레이",
-      "displayOption": "{{name}} · {{resolution}}",
-      "displayNameFallback": "디스플레이 {{index}}",
-      "displayPrimary": "주 디스플레이",
-      "displayInternal": "내장",
-      "displayMissing": "연결 해제된 디스플레이 {{id}}",
-      "skinLabel": "아이콘 스킨",
-      "skinHint": "실행 중 아이콘에 사용할 캐릭터 스킨을 선택합니다.",
-      "soundLabel": "이벤트 사운드",
-      "soundHint": "Agent Island 이벤트별 8-bit 사운드를 선택합니다.",
-      "soundAria": "Agent Island 사운드 전환",
-      "soundSelectAria": "{{event}} 사운드",
-      "soundPreviewAria": "{{event}} 사운드 미리 듣기",
-      "skinAnimationAria": "{{skin}} 미리보기 애니메이션 전환",
-      "skins": {
-        "cindy": {
-          "name": "Beatrice",
-          "description": "Beatrice 본인. 실행 중인 작업을 지켜봅니다."
-        },
-        "blackcat": {
-          "name": "검은 고양이",
-          "description": "차분한 검은 고양이. 어두운 노치 속에서도 노란 눈이 또렷합니다."
-        },
-        "pululu": {
-          "name": "Pululu",
-          "description": "TapFamily의 차분한 수호 담당. 동그란 머리와 진심 어린 태도로 어수선한 작업도 지켜줍니다."
-        },
-        "tarara": {
-          "name": "Tarara",
-          "description": "TapFamily의 호기심 많은 탐험가. 낯선 작업에도 힘 있게 뛰어드는 에너지 담당입니다."
-        },
-        "boli": {
-          "name": "Boli",
-          "description": "가볍게 통통 뛰는 분홍 Boli. Agent Island를 더 부드럽고 경쾌한 분위기로 만듭니다."
-        },
-        "whitesnow": {
-          "name": "Apple Girl",
-          "description": "Flash Party의 사과 머리 여고생 파이터. 진행 중인 작업에 톡톡 튀는 에너지를 더합니다."
-        },
-        "annie": {
-          "name": "Annie",
-          "description": "Heartopia의 따뜻한 타운 가이드. 완료 알림까지 포근하게 느껴지도록 지켜봐 줍니다."
-        },
-        "chaku": {
-          "name": "Chaku",
-          "description": "Iser에서 온 밝은 눈의 동료. 주의가 필요한 작업을 또렷하게 지켜봅니다."
-        },
-        "muffin": {
-          "name": "Muffin",
-          "description": "부드러운 블루 그레이 분위기의 동료. 실행 중인 작업을 더 가볍고 친근하게 보여줍니다."
-        },
-        "erika": {
-          "name": "Erika",
-          "description": "초승달 머리 장식을 한 Erika. 따뜻한 갈색 눈으로 긴 작업을 조용히 함께합니다."
-        }
-      },
-      "soundEvents": {
-        "start": "작업 시작",
-        "attention": "입력 필요",
-        "complete": "작업 완료",
-        "error": "작업 실패",
-        "select": "클릭 동작"
-      },
-      "soundOptions": {
-        "none": "없음",
-        "startup-chime": "시작 차임",
-        "ring-chime": "링 차임",
-        "item-found": "아이템 발견",
-        "gem-collect": "보석 획득",
-        "item-fanfare": "아이템 팡파르",
-        "victory-fanfare": "승리 팡파르",
-        "error-buzz": "오류 버저",
-        "secret-chime": "시크릿 차임",
-        "custom": "로컬 파일…",
-        "customSelected": "로컬 파일: {{name}}"
-      }
     },
     "language": {
       "title": "언어",

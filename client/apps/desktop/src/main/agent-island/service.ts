@@ -19,7 +19,6 @@ import {
   isProductTurnCompletionTailEvent,
   isTurnContinuationBoundaryEvent,
 } from '@cindy/maker-shared/turn-continuation';
-import type { ApplicationMenuCommand } from '../../shared/applicationMenuCommands.js';
 
 import { hasSessionAttention as hasAppBadgeSessionAttention } from '../appBadgeService.js';
 import {
@@ -2279,26 +2278,6 @@ export class AgentIslandService {
     mainWindow.focus();
     mainWindow.webContents.send('notification:focus-session', nextSessionId);
     if (focusChanged) this.publish();
-  }
-
-  private dispatchMainWindowCommand(
-    command: ApplicationMenuCommand,
-    options: { playSelectSound?: boolean } = {},
-  ): void {
-    const mainWindow = this.deps.getMainWindow();
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (options.playSelectSound) {
-      this.playConfiguredSound('select', Date.now());
-    }
-    // Toggling the island sound is a background preference change. Keep the
-    // renderer command delivery, but do not interrupt the user's foreground
-    // app by restoring, showing, or focusing Beatrice's main window.
-    if (command !== 'toggle-agent-island-sound') {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
-    mainWindow.webContents.send('app-menu:command', command);
   }
 }
 

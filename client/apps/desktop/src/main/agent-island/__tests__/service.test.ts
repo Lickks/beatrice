@@ -3470,54 +3470,6 @@ describe('AgentIslandService native publishing', () => {
     expect(playSound).not.toHaveBeenCalled();
   });
 
-  it('dispatches expanded top bar commands with command-specific window activation', async () => {
-    const { AgentIslandService } = await import('../service.js');
-    const publish = vi.fn((state: AgentIslandDisplayState, frameOrFrames: AgentIslandNativeFrame | AgentIslandNativeFrame[]) => {
-      void state;
-      void frameOrFrames;
-      return true;
-    });
-    const send = vi.fn();
-    const restore = vi.fn();
-    const show = vi.fn();
-    const focus = vi.fn();
-    const mainWindow = {
-      isDestroyed: () => false,
-      isMinimized: () => true,
-      restore,
-      show,
-      focus,
-      webContents: { send },
-    } as unknown as BrowserWindow;
-    const service = new AgentIslandService({
-      getMainWindow: () => mainWindow,
-      nativeHost: { failed: false, publish },
-    });
-    const dispatchCommand = (
-      service as unknown as {
-        dispatchMainWindowCommand(
-          command: 'open-agent-island-settings' | 'new-maker' | 'toggle-agent-island-sound',
-        ): void;
-      }
-    ).dispatchMainWindowCommand.bind(service);
-
-    dispatchCommand('toggle-agent-island-sound');
-
-    expect(restore).not.toHaveBeenCalled();
-    expect(show).not.toHaveBeenCalled();
-    expect(focus).not.toHaveBeenCalled();
-    expect(send).toHaveBeenCalledWith('app-menu:command', 'toggle-agent-island-sound');
-
-    dispatchCommand('open-agent-island-settings');
-    dispatchCommand('new-maker');
-
-    expect(restore).toHaveBeenCalledTimes(2);
-    expect(show).toHaveBeenCalledTimes(2);
-    expect(focus).toHaveBeenCalledTimes(2);
-    expect(send).toHaveBeenNthCalledWith(2, 'app-menu:command', 'open-agent-island-settings');
-    expect(send).toHaveBeenNthCalledWith(3, 'app-menu:command', 'new-maker');
-  });
-
   it('does not route already visible secondary sessions through the main window', async () => {
     const { AgentIslandService } = await import('../service.js');
     const publish = vi.fn((state: AgentIslandDisplayState, frameOrFrames: AgentIslandNativeFrame | AgentIslandNativeFrame[]) => {

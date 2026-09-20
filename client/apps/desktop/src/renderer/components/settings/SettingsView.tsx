@@ -19,7 +19,6 @@ import { NotificationSection } from './NotificationSection';
 import { WindowBehaviorSection, showsWindowBehaviorSection } from './WindowBehaviorSection';
 import { ComposerSendShortcutSection } from './ComposerSendShortcutSection';
 import { KeyboardShortcutsSection } from './KeyboardShortcutsSection';
-import { AgentIslandSection } from './AgentIslandSection';
 import { LanguageSection } from './LanguageSection';
 import { LogoutSection } from './LogoutSection';
 import { ImBotSection, isImBotSettingsGroup, type ImBotSettingsGroup } from './ImBotSection';
@@ -512,18 +511,6 @@ export function SettingsView() {
               >
                 <section className="pb-[18px]" aria-label={t('settings.computerUse.title')}>
                   <ComputerUseSection workingDir={workingDir ?? undefined} />
-                </section>
-              </div>
-            )}
-
-            {activeTab === 'agent-island' && (
-              <div
-                role="tabpanel"
-                id="settings-panel-agent-island"
-                aria-labelledby="settings-tab-agent-island"
-              >
-                <section className="pb-[18px]" aria-label={t('settings.sections.agentIsland')}>
-                  <AgentIslandSection />
                 </section>
               </div>
             )}

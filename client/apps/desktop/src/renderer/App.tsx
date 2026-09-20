@@ -44,7 +44,6 @@ import {
   preloadLocalCatalogSnapshot,
   refreshLocalCatalogSnapshot,
 } from '@/lib/localCatalogSnapshot';
-import { useResyncAgentIslandSettingsAfterLogin } from '@/hooks/useAgentIslandSettings';
 import {
   getDraftForPreferenceSync,
   subscribeDraft,
@@ -94,9 +93,7 @@ function LoginHandoffHost({ children }: { children: React.ReactNode }) {
 }
 
 function MakerBootstrap() {
-  const { isAuthenticated, dataOwnerId, dataOwnerRecoveryEpoch } = useAuth();
-
-  useResyncAgentIslandSettingsAfterLogin(isAuthenticated);
+  const { dataOwnerId, dataOwnerRecoveryEpoch } = useAuth();
 
   useEffect(() => {
     setPromptRecommendationOwner(`${dataOwnerId ?? 'signed-out'}:${dataOwnerRecoveryEpoch}`);

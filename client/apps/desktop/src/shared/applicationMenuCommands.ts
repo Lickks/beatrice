@@ -18,8 +18,6 @@ export const APPLICATION_MENU_COMMANDS = [
   'open-release-notes',
   'open-help',
   'open-issues',
-  'open-agent-island-settings',
-  'toggle-agent-island-sound',
   'new-maker',
   'new-maker-shortcut',
   'toggle-sidebar',

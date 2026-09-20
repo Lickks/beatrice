@@ -96,7 +96,6 @@
       "apiKeys": "ツールキー",
       "voiceInput": "音声入力",
       "shortcuts": "キーボードショートカット",
-      "agentIsland": "Agent Island",
       "import": "セッションインポート",
       "connections": "サードパーティ連携",
       "providers": "プロバイダー",
@@ -116,7 +115,6 @@
       "billing": "使用量と請求",
       "appearance": "外観",
       "notifications": "通知",
-      "agentIsland": "Agent Island",
       "collaboration": "コラボレーション",
       "agentResource": "Agent リソース使用量",
       "gitSafety": "Git セーフティ",
@@ -555,91 +553,6 @@
       "swallowActivationClickHint": "有効時、バックグラウンドから戻ってきた最初の左クリックはウィンドウを前面に出すだけで、ページ内のボタンは押されずテキストも選択されません。\n無効にすると 1 回のクリックで作業を続けられ、デュアルモニター利用時に便利ですが、ボタンを誤って押す可能性があります。",
       "swallowActivationClickAria": "バックグラウンドウィンドウへの最初の左クリックを飲み込むかどうかを切り替え",
       "macRestartNote": "macOS では変更を反映するにはアプリの再起動が必要です。"
-    },
-    "agentIsland": {
-      "title": "Agent Island",
-      "enableLabel": "Agent Island を表示",
-      "enableHint": "実行中、返信が必要、未読の完了タスクを画面上部に表示します。オンにすると同種のシステム通知を抑制し、二重通知を防ぎます。",
-      "enableAria": "Agent Island を切り替え",
-      "displayLabel": "表示位置",
-      "displayHint": "Agent Island を表示するディスプレイを選択します。すべてを選ぶと各ディスプレイに表示されます。",
-      "displaySelectAria": "Agent Island のディスプレイを選択",
-      "displayAll": "すべてのディスプレイ",
-      "displayOption": "{{name}} · {{resolution}}",
-      "displayNameFallback": "ディスプレイ {{index}}",
-      "displayPrimary": "メイン",
-      "displayInternal": "内蔵",
-      "displayMissing": "接続されていないディスプレイ {{id}}",
-      "skinLabel": "アイコンスキン",
-      "skinHint": "実行中アイコンに使うキャラクタースキンを選択します。",
-      "soundLabel": "イベントサウンド",
-      "soundHint": "Agent Island の各イベントに 8-bit サウンドを選択します。",
-      "soundAria": "Agent Island サウンドを切り替え",
-      "soundSelectAria": "{{event}} のサウンド",
-      "soundPreviewAria": "{{event}} のサウンドをプレビュー",
-      "skinAnimationAria": "{{skin}} のプレビューアニメーションを切り替え",
-      "skins": {
-        "cindy": {
-          "name": "Beatrice",
-          "description": "Beatrice 本人。実行中のタスクをしっかり見守ります。"
-        },
-        "blackcat": {
-          "name": "黒猫",
-          "description": "落ち着いた黒猫。暗いノッチの中でも黄色い瞳がよく目立ちます。"
-        },
-        "pululu": {
-          "name": "Pululu",
-          "description": "TapFamily の落ち着いた守り役。丸い頭とまっすぐな優しさで、荒れがちなタスクも支えます。"
-        },
-        "tarara": {
-          "name": "Tarara",
-          "description": "TapFamily の好奇心いっぱいな冒険家。未知の作業にも勢いよく飛び込む元気担当です。"
-        },
-        "boli": {
-          "name": "Boli",
-          "description": "軽く跳ねるピンクの Boli。Agent Island を少しやわらかく、軽快な雰囲気にします。"
-        },
-        "whitesnow": {
-          "name": "アップルガール",
-          "description": "『Flash Party』のりんご頭の女子高生ファイター。進行中のタスクに明るい勢いを足します。"
-        },
-        "annie": {
-          "name": "Annie",
-          "description": "『Heartopia』のあたたかなタウンガイド。完了通知までやさしく見守ってくれる存在です。"
-        },
-        "chaku": {
-          "name": "Chaku",
-          "description": "Iser から来た明るい目の相棒。注意が必要なタスクをしっかり見守ります。"
-        },
-        "muffin": {
-          "name": "Muffin",
-          "description": "やわらかなブルーグレーの相棒。実行中のタスクを軽やかで親しみやすく見せます。"
-        },
-        "erika": {
-          "name": "Erika",
-          "description": "三日月の髪飾りをつけた Erika。温かみのある茶色の瞳で、長いタスクに静かに寄り添います。"
-        }
-      },
-      "soundEvents": {
-        "start": "タスク開始",
-        "attention": "入力が必要",
-        "complete": "タスク完了",
-        "error": "タスク失敗",
-        "select": "クリック操作"
-      },
-      "soundOptions": {
-        "none": "なし",
-        "startup-chime": "起動チャイム",
-        "ring-chime": "リングチャイム",
-        "item-found": "アイテム発見",
-        "gem-collect": "ジェム獲得",
-        "item-fanfare": "アイテムファンファーレ",
-        "victory-fanfare": "勝利のファンファーレ",
-        "error-buzz": "エラーブザー",
-        "secret-chime": "シークレットチャイム",
-        "custom": "ローカルファイル…",
-        "customSelected": "ローカルファイル: {{name}}"
-      }
     },
     "language": {
       "title": "言語",

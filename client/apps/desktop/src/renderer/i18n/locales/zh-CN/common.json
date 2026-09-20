@@ -96,7 +96,6 @@
       "apiKeys": "工具密钥",
       "voiceInput": "语音输入",
       "shortcuts": "键盘快捷键",
-      "agentIsland": "灵动岛",
       "import": "任务导入",
       "connections": "第三方平台",
       "providers": "模型供应商",
@@ -116,7 +115,6 @@
       "billing": "用量和计费",
       "appearance": "外观",
       "notifications": "通知",
-      "agentIsland": "灵动岛",
       "collaboration": "协同",
       "agentResource": "Agent 资源占用",
       "gitSafety": "Git 安全",
@@ -567,91 +565,6 @@
       "swallowActivationClickHint": "开启后，从后台切回窗口时的第一下左键点击只把窗口带到前台，不触发页面按钮或选中文本(避免误触)。\n关闭后即可一次点击继续操作，双屏使用时更顺手，但可能误触按钮。",
       "swallowActivationClickAria": "切换后台窗口首次左键点击是否吞掉",
       "macRestartNote": "macOS 上需要重启应用才能生效。"
-    },
-    "agentIsland": {
-      "title": "灵动岛",
-      "enableLabel": "显示灵动岛",
-      "enableHint": "在屏幕顶部显示正在运行、待交互和未读完成的任务。启用后会抑制同类系统通知，避免重复打扰。",
-      "enableAria": "切换灵动岛",
-      "displayLabel": "显示位置",
-      "displayHint": "选择灵动岛显示在哪个显示器上；选择全部时，每个显示器都会显示一份。",
-      "displaySelectAria": "选择灵动岛显示器",
-      "displayAll": "全部显示器",
-      "displayOption": "{{name}} · {{resolution}}",
-      "displayNameFallback": "显示器 {{index}}",
-      "displayPrimary": "主显示器",
-      "displayInternal": "内置",
-      "displayMissing": "已断开的显示器 {{id}}",
-      "skinLabel": "图标皮肤",
-      "skinHint": "选择灵动岛里用于运行状态的角色皮肤。",
-      "soundLabel": "事件音效",
-      "soundHint": "为每类灵动岛事件选择 8-bit 音效。",
-      "soundAria": "切换灵动岛音效",
-      "soundSelectAria": "{{event}}的音效",
-      "soundPreviewAria": "预览{{event}}音效",
-      "skinAnimationAria": "切换{{skin}}的预览动画",
-      "skins": {
-        "cindy": {
-          "name": "Beatrice",
-          "description": "Beatrice 本人出镜，陪你盯着每一次运行。"
-        },
-        "blackcat": {
-          "name": "黑猫",
-          "description": "沉稳的黑猫，黄色眼睛在暗色刘海里格外醒目，适合长时间盯任务。"
-        },
-        "pululu": {
-          "name": "噗噜噜",
-          "description": "TapFamily 里的理性守护担当：圆脑袋负责挡雨，也负责把跑偏的任务稳住。"
-        },
-        "tarara": {
-          "name": "嗒啦啦",
-          "description": "TapFamily 的头号肝帝探险家，好奇心拉满，适合陪任务一路冲进未知区。"
-        },
-        "boli": {
-          "name": "波利",
-          "description": "粉色波利，轻快地在键盘边蹦跶；想让灵动岛更软萌一点就选它。"
-        },
-        "whitesnow": {
-          "name": "苹果妹",
-          "description": "《派对之星》的苹果头女高中生，把格斗派对里的活力带到每个运行任务上。"
-        },
-        "annie": {
-          "name": "安妮",
-          "description": "《心动小镇》最暖向导，小镇里的安心港湾，让完成提示也变得温柔。"
-        },
-        "chaku": {
-          "name": "Chaku",
-          "description": "伊瑟带来的灵动伙伴，明亮的黄色眼睛适合盯住每一次需要关注的动作。"
-        },
-        "muffin": {
-          "name": "麦芬",
-          "description": "新来的麦芬角色，带着柔和的蓝灰色调，让运行中的任务更轻巧可爱。"
-        },
-        "erika": {
-          "name": "Erika",
-          "description": "戴月牙发饰的 Erika，暖棕色眼神安静又专注，适合陪长任务慢慢跑。"
-        }
-      },
-      "soundEvents": {
-        "start": "任务开始",
-        "attention": "需要输入",
-        "complete": "任务完成",
-        "error": "任务失败",
-        "select": "点击操作"
-      },
-      "soundOptions": {
-        "none": "无",
-        "startup-chime": "启动音",
-        "ring-chime": "圆环音",
-        "item-found": "发现道具",
-        "gem-collect": "收集宝石",
-        "item-fanfare": "道具号角",
-        "victory-fanfare": "胜利号角",
-        "error-buzz": "错误提示音",
-        "secret-chime": "秘密音",
-        "custom": "本地文件…",
-        "customSelected": "本地文件：{{name}}"
-      }
     },
     "language": {
       "title": "语言",

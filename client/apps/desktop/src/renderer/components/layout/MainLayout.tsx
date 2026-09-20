@@ -73,7 +73,6 @@ import {
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { syncNotificationsEnabledToMain } from '@/hooks/useNotificationSettings';
-import { toggleAgentIslandSoundEnabled } from '@/hooks/useAgentIslandSettings';
 import { requestNewWorkerFromShortcut } from '@/features/cc-agent/lib/newWorkerShortcut';
 // chat-data-localization F1 V0.4 / M-FE6
 import { useCorruptionRestoredToast } from '@/hooks/useCorruptionRestoredToast';
@@ -1016,11 +1015,6 @@ export function MainLayout() {
             navigate('/settings');
           }
           break;
-        case 'open-agent-island-settings':
-          if (isMac) {
-            navigate('/settings?tab=agent-island');
-          }
-          break;
         case 'check-for-updates':
           void checkForUpdateWithToast(t);
           break;
@@ -1044,9 +1038,6 @@ export function MainLayout() {
         case 'new-maker-shortcut':
           handleNewMakerShortcut();
           break;
-        case 'toggle-agent-island-sound':
-          toggleAgentIslandSoundEnabled();
-          break;
         case 'toggle-sidebar':
           // 菜单点击走这里。⌘B 按键由 MainLayout 内的 keydown 监听独立处理
           // (跳过非 Tiptap 的 contenteditable 以保留富文本编辑器的 Bold 能力),
@@ -1055,7 +1046,7 @@ export function MainLayout() {
           break;
       }
     });
-  }, [isMac, navigate, openNotice, t, handleNewMakerShortcut, handleToggleSidebar]);
+  }, [navigate, openNotice, t, handleNewMakerShortcut, handleToggleSidebar]);
 
   // ⌘B / Ctrl+B 切换侧边栏折叠 (组合键定义在 shared/appShortcuts registry,
   // 用户可改绑)。capture 阶段处理, 但需要为真正用到 Bold 的 contenteditable

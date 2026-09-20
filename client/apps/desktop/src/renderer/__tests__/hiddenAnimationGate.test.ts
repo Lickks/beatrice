@@ -304,8 +304,8 @@ const frozenBlock =
 
 /**
  * 取选择器里「真正挂动画的那个元素」——最后一段后代选择器。
- * 冻结清单按这一段收敛：祖先条件不同、落点相同的规则（如 8 条
- * `.agent-island-mascot-stage[data-motion=...] .agent-island-mascot-character`）只需一条。
+ * 冻结清单按这一段收敛：祖先条件不同、落点相同的规则（如 `[data-voice-spinner-arc]`
+ * 与 `.session-running-dot` 这类不同祖先下同一落点的规则）只需一条。
  * 按顶层空格切分，属性值内部的空格不算分隔符。
  */
 function animatedElementToken(selector: string): string {
@@ -363,7 +363,7 @@ describe('globals.css 冻结规则', () => {
   it('每个 infinite 动画的宿主元素都在冻结清单里', () => {
     const rules = collectInfiniteRules();
     // 兜底：确认扫描逻辑确实抓到了规则，避免正则失效导致本用例空跑。
-    expect(rules.length).toBeGreaterThan(10);
+    expect(rules.length).toBeGreaterThan(8);
 
     const missing = rules
       .filter((r) => !frozenBlock.includes(animatedElementToken(r.selector)))
