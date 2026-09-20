@@ -761,6 +761,27 @@ class ControlStore:
                 "updated_at": row.updated_at,
             }
 
+    def assignments_for_users(self, user_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """一次拉回一批账号的归属，按 user_id 索引；没分配的不在结果里。"""
+        if not user_ids:
+            return {}
+        with self._session() as session:
+            rows = session.scalars(
+                select(m.UserNodeAssignment).where(
+                    m.UserNodeAssignment.user_id.in_(user_ids)
+                )
+            ).all()
+            return {
+                row.user_id: {
+                    "user_id": row.user_id,
+                    "node_id": row.node_id,
+                    "revision": int(row.revision),
+                    "assigned_at": row.assigned_at,
+                    "updated_at": row.updated_at,
+                }
+                for row in rows
+            }
+
     def get_platform_setting(self, key: str) -> Any | None:
         with self._session() as session:
             raw = session.scalar(

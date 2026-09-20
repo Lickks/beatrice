@@ -852,65 +852,95 @@ class ControlPlaneService:
         user = self.store.get_user(identifier) or self.store.get_user_by_username(identifier)
         if user is None:
             raise NotFoundError(f"user not found: {identifier}")
-        assignment = self.store.get_user_assignment(user["id"])
-        node = self.get_node(assignment["node_id"]) if assignment else None
-        resource_user: dict[str, Any] = {}
-        if node:
-            resources = (node.get("metadata") or {}).get("resources") or {}
-            operators = resources.get("operators") if isinstance(resources, dict) else []
-            resource_user = next(
-                (
-                    row for row in (operators if isinstance(operators, list) else [])
-                    if isinstance(row, dict)
-                    and str(row.get("operator_id") or row.get("name") or "")
-                    in {user["id"], user["username"]}
-                ),
-                {},
-            )
-        disk = resource_user.get("disk") if isinstance(resource_user.get("disk"), dict) else {}
-        # 活跃会话数按引擎分别上报，这里求和。只读 claude 会让 Codex 会话在管理端恒记 0。
-        #
-        # 引擎桶会明确上报 available：心跳不再逐个 operator 去问 daemon（那只见于按需
-        # 快照），所以「没探过」会以 available=false 出现。那种「不知道」必须留成 null，
-        # 不能塌成 0 —— 否则管理端会把「没采集」显示成「一个会话都没有」，看起来像
-        # 这条业务指标真的是零。
-        #
-        # 只有显式 false 才算不知道：老节点的快照里可能根本没有 available 这个键，
-        # 那条路径要按原来「缺失即计 0」处理，不能因为升级控制面就把它们打成未知。
-        engine_live = [
-            (resource_user.get(engine) or {}).get("live_sessions")
-            for engine in ("claude", "codex")
-            if isinstance(resource_user.get(engine), dict)
-        ]
-        known_counts = [
-            int(row.get("count") or 0)
-            for row in engine_live
-            if isinstance(row, dict) and row.get("available") is not False
-        ]
-        live_sessions = sum(known_counts) if known_counts else None
-        return {
-            **user,
-            "name": user["username"],
-            "home_node_id": assignment["node_id"] if assignment else None,
-            "home_node_name": node.get("name") if node else None,
-            "assignment_revision": assignment["revision"] if assignment else None,
-            "unix_user": resource_user.get("unix_user"),
-            "unix_uid": resource_user.get("unix_uid"),
-            "unix_gid": resource_user.get("unix_gid"),
-            "workspace_count": len(disk.get("workspaces") or []),
-            "session_count": live_sessions,
-            "last_session_at": resource_user.get("last_activity_at"),
-            # 模型分组：null = 没挂组 = 目录全放行。
-            "model_group_id": user.get("model_group_id") or None,
-            "model_group_name": (
-                (self.store.get_model_group(str(user["model_group_id"])) or {}).get("name")
-                if user.get("model_group_id")
-                else None
-            ),
+        return self._operator_views([user])[str(user["id"])]
+
+    def _operator_views(self, users: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """批量拼装账号视图，按 user_id 索引。
+
+        ``operator_view`` 与 ``list_operators`` 共用这一条路径：归属（assignments）、
+        分组、节点各查一次，运行时资源在内存里索引，之后纯 map 拼装——列表页的
+        SQL statement 数因此不随账号数增长。
+        """
+        if not users:
+            return {}
+        assignments = self.store.assignments_for_users([str(user["id"]) for user in users])
+        groups = {
+            str(group["id"]): group["name"] for group in self.store.list_model_groups()
+        }
+        node_ids = {
+            str(assignment["node_id"]) for assignment in assignments.values() if assignment
+        }
+        nodes = {
+            node["id"]: node for node in self.store.list_nodes() if node["id"] in node_ids
         }
 
+        # 节点心跳资源快照的行按 operator_id 或 name 对上账号（operator_id 优先，
+        # 与逐用户扫描时代同一判定）；一键多行先到先得。统一摊平成一张索引。
+        resource_index: dict[str, dict[str, Any]] = {}
+        for node in nodes.values():
+            resources = (node.get("metadata") or {}).get("resources") or {}
+            operators = resources.get("operators") if isinstance(resources, dict) else []
+            for row in operators if isinstance(operators, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                key = str(row.get("operator_id") or row.get("name") or "")
+                if key:
+                    resource_index.setdefault(key, row)
+
+        views: dict[str, dict[str, Any]] = {}
+        for user in users:
+            user_id = str(user["id"])
+            username = str(user["username"])
+            assignment = assignments.get(user_id)
+            node = nodes.get(str(assignment["node_id"])) if assignment else None
+            resource_user = (
+                resource_index.get(username) or resource_index.get(user_id) or {}
+            )
+            disk = resource_user.get("disk") if isinstance(resource_user.get("disk"), dict) else {}
+            # 活跃会话数按引擎分别上报，这里求和。只读 claude 会让 Codex 会话在管理端恒记 0。
+            #
+            # 引擎桶会明确上报 available：心跳不再逐个 operator 去问 daemon（那只见于按需
+            # 快照），所以「没探过」会以 available=false 出现。那种「不知道」必须留成 null，
+            # 不能塌成 0 —— 否则管理端会把「没采集」显示成「一个会话都没有」，看起来像
+            # 这条业务指标真的是零。
+            #
+            # 只有显式 false 才算不知道：老节点的快照里可能根本没有 available 这个键，
+            # 那条路径要按原来「缺失即计 0」处理，不能因为升级控制面就把它们打成未知。
+            engine_live = [
+                (resource_user.get(engine) or {}).get("live_sessions")
+                for engine in ("claude", "codex")
+                if isinstance(resource_user.get(engine), dict)
+            ]
+            known_counts = [
+                int(row.get("count") or 0)
+                for row in engine_live
+                if isinstance(row, dict) and row.get("available") is not False
+            ]
+            live_sessions = sum(known_counts) if known_counts else None
+            group_id = user.get("model_group_id") or None
+            views[user_id] = {
+                **user,
+                "name": username,
+                "home_node_id": assignment["node_id"] if assignment else None,
+                "home_node_name": node.get("name") if node else None,
+                "assignment_revision": assignment["revision"] if assignment else None,
+                "unix_user": resource_user.get("unix_user"),
+                "unix_uid": resource_user.get("unix_uid"),
+                "unix_gid": resource_user.get("unix_gid"),
+                "workspace_count": len(disk.get("workspaces") or []),
+                "session_count": live_sessions,
+                "last_session_at": resource_user.get("last_activity_at"),
+                # 模型分组：null = 没挂组 = 目录全放行。
+                "model_group_id": group_id,
+                "model_group_name": groups.get(str(group_id)) if group_id else None,
+            }
+        return views
+
     def list_operators(self) -> list[dict[str, Any]]:
-        return [self.operator_view(user["id"]) for user in self.store.list_users()]
+        """管理端账号列表。批量取数：SQL statement 数不随账号数增长。"""
+        users = self.store.list_users()
+        views = self._operator_views(users)
+        return [views[str(user["id"])] for user in users]
 
     def projection_payload(self, user: dict[str, Any]) -> dict[str, Any]:
         assignment = self.store.get_user_assignment(user["id"])
