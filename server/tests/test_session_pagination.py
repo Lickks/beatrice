@@ -210,3 +210,16 @@ def test_计数也支持真实会话过滤() -> None:
     store, sink = _store([("a",), ("b",)])
     assert store.count_sessions_all(real_only=True) == 2
     assert "resume_id IS NOT NULL" in _sql(sink)
+
+
+def test_用户公开的_session_list_RPC_已删除() -> None:
+    """用户侧 session_list 全量返回且仓内没有生产调用方（审计 A4b），已删除。
+
+    管理端仍走 NodeOperations.session_list（强制分页路径，上面各用例守着）；
+    这里守的是「别把它加回 RpcRouter」：加回来就是全量返回的用户公开方法。
+    """
+    from awb_node.rpc import RpcRouter
+
+    assert "session_list" not in RpcRouter.__dict__, (
+        "RpcRouter.session_list 已删除（A4b）；用户侧会话列表一律走管理端分页路径"
+    )
