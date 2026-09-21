@@ -209,7 +209,7 @@ export function SessionEntryList({
 
   // 对话段与项目内会话共用这套折叠:默认前 N 条 + 永远保留需关注 / 当前打开的会话;
   // 超出收起,底部「显示更多」每次多露一批(SESSION_LIST_REVEAL_STEP),不一次摊开。
-  const { visibleEntries, isOverflowing, hiddenCount } = getSessionListCollapseView({
+  const { visibleEntries, isOverflowing } = getSessionListCollapseView({
     entries,
     minVisibleCount:
       collapseLimit !== undefined
@@ -235,7 +235,7 @@ export function SessionEntryList({
           )}
           onClick={() => setExtraRevealed((n) => n + SESSION_LIST_REVEAL_STEP)}
         >
-          {t('ccAgent.sidebar.showMoreSessions', { count: hiddenCount })}
+          {t('ccAgent.sidebar.showMoreSessions')}
         </button>
       )}
     </>
