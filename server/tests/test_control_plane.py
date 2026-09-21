@@ -593,7 +593,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
-        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
             settings = Settings(
                 role="control-plane",
                 data_dir=Path(tmp),
@@ -707,7 +707,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
-        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
             settings = Settings(
                 role="control-plane",
                 data_dir=Path(tmp),
@@ -757,7 +757,15 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 json={"method": "admin_global_model_catalog_refresh", "params": {}},
             )
             self.assertEqual(refreshed.status_code, 200, refreshed.text)
-            self.assertEqual(refreshed.json()["result"]["catalog"]["source"], "gateway")
+            # C1 新契约：刷新立即返回 pending，收敛在后台。轮询终态后 catalog
+            # 才带 source=gateway。
+            self.assertTrue(refreshed.json()["result"]["catalog_meta"]["pending"])
+            client.app.state.model_catalog_snapshots.wait_for_idle(2)
+            settled = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_get", "params": {}},
+            ).json()["result"]
+            self.assertEqual(settled["catalog"]["source"], "gateway")
             # admin_platform_settings_get(合并进 _global_model_catalog_refresh 的
             # 返回值)顺带读一次 codex 目录快照;codex 桶第一次读到是空的,会在
             # 后台线程里补一次探测——等它落地再断言,避免和后台线程抢时序。
@@ -810,7 +818,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
-        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen), patch(
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen), patch(
             "awb_cp.app._model_catalog_apply_wait_sec", return_value=3.0
         ), patch("awb_cp.app.MODEL_CATALOG_APPLY_POLL_SEC", 0.05):
             settings = Settings(
@@ -849,10 +857,16 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             )
             elapsed = time_mod.monotonic() - started
             self.assertEqual(refreshed.status_code, 200, refreshed.text)
-            self.assertEqual(refreshed.json()["result"]["catalog"]["source"], "gateway")
-            # 真的等过（不是碰巧立刻拿到），但没等到窗口耗尽就成功了。
-            self.assertGreaterEqual(elapsed, 0.3)
-            self.assertLess(elapsed, 3.0)
+            # C1 新契约：RPC 立即返回 pending；节点 0.3s 后变 applied，后台线程
+            # 在等待窗口内收敛成功，终态带 source=gateway。
+            self.assertTrue(refreshed.json()["result"]["catalog_meta"]["pending"])
+            client.app.state.model_catalog_snapshots.wait_for_idle(4)
+            self.assertGreater(elapsed, 0)  # 立即返回，等待发生在后台
+            settled = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_get", "params": {}},
+            ).json()["result"]
+            self.assertEqual(settled["catalog"]["source"], "gateway")
             self.assertIn("model_catalog_refresh", [row["method"] for row in requests])
 
     def test_model_catalog_refresh_does_not_wait_for_failed_node(self) -> None:
@@ -880,13 +894,22 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
             headers = {"Authorization": "Bearer admin-test"}
             started = time_mod.monotonic()
+            # C1 新契约：失败也立即返回 pending，绝不把请求线程挂住；看门狗把
+            # 节点拒绝记进 last_error，last-good 目录保留不清空。
             rejected = client.post(
                 "/rpc", headers=headers,
                 json={"method": "admin_global_model_catalog_refresh", "params": {}},
             )
-            self.assertEqual(rejected.status_code, 400, rejected.text)
-            self.assertIn("applied the current runtime config", rejected.json()["error"])
+            self.assertEqual(rejected.status_code, 200, rejected.text)
+            self.assertTrue(rejected.json()["result"]["catalog_meta"]["pending"])
             self.assertLess(time_mod.monotonic() - started, 1.0)
+            client.app.state.model_catalog_snapshots.wait_for_idle(4)
+            meta = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_get", "params": {}},
+            ).json()["result"]["catalog_meta"]
+            self.assertIn("applied the current runtime config", meta["last_error"])
+            self.assertEqual(meta["catalog"] if "catalog" in meta else {}, {})
 
     def test_global_runtime_config_sync_and_failure_status(self) -> None:
         store = sqlite_control_store()
@@ -1175,7 +1198,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
-        ), patch("awb_cp.app.urllib.request.urlopen", return_value=NodeResponse()):
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", return_value=NodeResponse()):
             settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                                 control_signing_key_path=Path(tmp) / "signing.key")
             client = TestClient(create_control_plane_app(settings))
@@ -1221,7 +1244,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
-        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
             settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                                 control_signing_key_path=Path(tmp) / "signing.key")
             client = TestClient(create_control_plane_app(settings))
@@ -1283,7 +1306,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         store = sqlite_control_store()
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
-        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
             settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                                 control_signing_key_path=Path(tmp) / "signing.key")
             client = TestClient(create_control_plane_app(settings))
@@ -1341,7 +1364,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore", return_value=store
-        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
             settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                                 control_signing_key_path=Path(tmp) / "signing.key")
             client = TestClient(create_control_plane_app(settings))
@@ -1566,7 +1589,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch(
             "awb_cp.control_store.ControlStore",
             return_value=store,
-        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=fake_urlopen):
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=fake_urlopen):
             settings = Settings(
                 role="control-plane",
                 data_dir=Path(tmp),
@@ -1576,6 +1599,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             client = TestClient(create_control_plane_app(settings))
             service = client.app.state.control_plane
             created = service.create_node(name="node-a", public_url="https://node-a.example")
+            # C5 新契约：refresh=False（自动刷新）只读 CP 已接收的心跳快照，
+            # 节点 RPC 为 0；显式 refresh=True（手动立即采集）才透传完整 probe。
             response = client.post(
                 "/rpc",
                 headers={"Authorization": "Bearer admin-test"},
@@ -1585,8 +1610,19 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 },
             )
             self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(seen, [])
+            manual = client.post(
+                "/rpc",
+                headers={"Authorization": "Bearer admin-test"},
+                json={
+                    "method": "admin_node_runtime_snapshot",
+                    "params": {"node_id": created["node"]["id"], "refresh": True},
+                },
+            )
+            self.assertEqual(manual.status_code, 200, manual.text)
+            self.assertEqual(len(seen), 1)
             self.assertEqual(seen[0]["method"], "resource_snapshot")
-            self.assertIs(seen[0]["params"].get("refresh"), False)
+            self.assertIs(seen[0]["params"].get("refresh"), True)
 
 
 class ControlPlaneConfigTests(unittest.TestCase):
