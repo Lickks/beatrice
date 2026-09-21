@@ -171,12 +171,15 @@ async function fetchCatalog(
  * 广播监听在模块 import 时挂一份:身份(operator+nodeId)变了,作废全部旧条目并
  * 通知挂载中的 UI 重挂到新身份的缓存上;workspace 之类的其它广播不动目录缓存。
  * 挂在 import 时而不是首个挂载者身上,登录先于任何目录消费发生时身份也能收到。
+ *
+ * 若 import 那一刻 preload 还没把 awb 桥暴露出来,这里不能就此放弃:留一个
+ * 未绑定标记,由首个挂载者再试一次,否则身份永远停在 null,跨账号隔离静默失效。
  */
 let identityListenerBound = false;
-function ensureIdentityListener(): void {
-  if (identityListenerBound) return;
+function ensureIdentityListener(): boolean {
+  if (identityListenerBound) return true;
   const api = window.electronAPI?.awb;
-  if (!api?.onChanged) return;
+  if (!api?.onChanged) return false;
   identityListenerBound = true;
   api.onChanged((snap) => {
     const next = snap as Partial<CatalogIdentity> | null;
@@ -196,6 +199,7 @@ function ensureIdentityListener(): void {
       notify(entry, { status: 'loading' });
     }
   });
+  return true;
 }
 ensureIdentityListener();
 
@@ -261,6 +265,9 @@ export function useAwbRemoteCatalog(
   );
 
   useEffect(() => {
+    // import 期若 preload 桥还没就绪,ensureIdentityListener 会返回 false;
+    // 首个挂载者在这里补挂一次,否则身份永远停在 null、跨账号隔离失效。
+    ensureIdentityListener();
     if (!active) {
       setCatalog(null);
       setLoading(false);

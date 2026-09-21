@@ -252,7 +252,7 @@ function scheduleWatchRefresh(store: GitDecorationStore): void {
   }, WATCH_DEBOUNCE_MS);
 }
 
-/** getOrCreate:首个 consumer 建立 store 并启动唯一一条刷新链路。 */
+/** getOrCreate:首个 consumer 建立 store,启动唯一一条刷新链路。 */
 export function consumeGitDecorationStore(opts: {
   workdir: string;
   remoteHostId: string | null;
@@ -285,7 +285,17 @@ export function consumeGitDecorationStore(opts: {
     listeners: new Set(),
   };
   stores.set(key, store);
+  return buildHandle(store);
+}
 
+/**
+ * 首个 retain 才启动 watch / 轮询 / focus / 首刷。与 useFileTree 的 initStore 同款:
+ * store 对象在 render 期(useMemo)建出来是纯的,真正的副作用推迟到这里,这样
+ * React 丢弃一次未提交的 render(并发渲染 / StrictMode 双调用)时不会留下
+ * refCount=0 却已挂上定时器与订阅的孤儿 store。
+ */
+function activateStore(store: GitDecorationStore): void {
+  if (store.watchOff || store.pollTimer !== null) return;
   store.watchOff = onFileTreeEventFor(store.deviceId, (event) => {
     if (event.workdir !== store.workdir) return;
     scheduleWatchRefresh(store);
@@ -303,7 +313,6 @@ export function consumeGitDecorationStore(opts: {
   store.focusOff = () => window.removeEventListener('focus', onFocus);
 
   void refreshStatus(store);
-  return buildHandle(store);
 }
 
 function disposeStore(store: GitDecorationStore): void {
@@ -345,6 +354,7 @@ function buildHandle(store: GitDecorationStore): GitDecorationStoreHandle {
   return {
     retain: () => {
       store.refCount += 1;
+      if (store.refCount === 1) activateStore(store);
     },
     release: () => {
       store.refCount -= 1;

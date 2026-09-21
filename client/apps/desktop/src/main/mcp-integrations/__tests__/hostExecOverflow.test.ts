@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }));
 
-import { runHostCommandWithCap } from '../host-exec.js';
+import { createHostShellHolder, runHostCommandWithCap } from '../host-exec.js';
 
 const isWindows = process.platform === 'win32';
 /** 流的头尾可区分:HEAD …(大量填充)… TAIL。 */
@@ -54,5 +54,34 @@ describe('runHostCommand output cap', () => {
     expect(r.stdout).toBe('');
     expect(r.stderr.length).toBeLessThan(5_000);
     expect(r.stderr).toContain('TAIL');
+  });
+});
+
+describe('resident shell holder applies the model-side 32k char cap', () => {
+  it('caps a huge output to OUTPUT_CAP_CHARS and flags truncation', async () => {
+    const holder = createHostShellHolder();
+    const req = { command: emitMarked(200_000) };
+    const pending = holder.run(req);
+    if (pending === null) {
+      // Windows cmd-only / detached / gitbash 会退回 oneshot —— 那不是本用例的对象。
+      return;
+    }
+    const r = await pending;
+    holder.close();
+    // 常驻路径必须与 oneshot 同口径：字符层截到 32k，而不是把 ~1MiB 的
+    // accumulator head/tail 直接塞进 tool payload。
+    expect(r.truncated).toBe(true);
+    expect(r.stdout.length).toBeLessThanOrEqual(32_000);
+    expect(r.stdout).toContain('HEAD');
+  });
+
+  it('leaves output under the cap untouched', async () => {
+    const holder = createHostShellHolder();
+    const pending = holder.run({ command: emitMarked(100) });
+    if (pending === null) return;
+    const r = await pending;
+    holder.close();
+    expect(r.truncated).toBeUndefined();
+    expect(line(r.stdout).length).toBe(108);
   });
 });

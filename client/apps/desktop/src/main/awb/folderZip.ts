@@ -409,8 +409,11 @@ async function readEocd(
  * Returns false on any structural problem (missing EOCD, bad signature,
  * truncated CD, count/size mismatch) — callers treat that as a failed pack
  * and never upload.
+ *
+ * Exported for the negative-path test: a CD whose entry count still matches but
+ * whose summed uncompressed size does not must be rejected.
  */
-async function validateZipCentralDirectory(
+export async function validateZipCentralDirectory(
   archivePath: string,
   expectedTotalEntries: number,
   expectedTotalUncompressedBytes: number,
@@ -465,8 +468,14 @@ async function validateZipCentralDirectory(
       carry = carry.subarray(off);
       if (carry.length > ARCHIVE_VALIDATION_CHUNK_BYTES) return false;
       if (want === 0) {
-        // No more CD bytes to load: everything must have parsed.
-        return carry.length === 0 && entries === expectedTotalEntries;
+        // No more CD bytes to load: everything must have parsed, and the
+        // summed uncompressed size must match the walk (a truncated/partial
+        // CD region can keep the entry count right but lose bytes).
+        return (
+          carry.length === 0 &&
+          entries === expectedTotalEntries &&
+          totalUncompressed === expectedTotalUncompressedBytes
+        );
       }
     }
   } catch {

@@ -1514,6 +1514,12 @@ export function registerFileBrowserIpc(): void {
           oversized: oversized.length,
           archiveTooLarge: Boolean(oversizedArchiveMessage),
         });
+        // The batch loop below is where packed temp archives get cleaned; this
+        // early return sits before it, so remove what we already packed here —
+        // otherwise the oversize path (the whole point of pre-packing) leaks.
+        for (const { packed } of packedFolders) {
+          await cleanupPackedFolderArchive(packed.archivePath);
+        }
         return {
           ok: false as const,
           code: 'FS_TOO_LARGE' as const,

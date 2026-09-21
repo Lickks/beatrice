@@ -1740,6 +1740,7 @@ export function registerSessionIpc(
       if (deletedSessionIds.length === 0) return { deletedSessionIds };
       if (!isOwnerScopeCurrent(ownerScope)) return { deletedSessionIds };
       for (const sessionId of deletedSessionIds) {
+        notifyAgentIslandSessionPatch(sessionId, { status: 'deleted' });
         broadcastSessionPatched(sessionId, { status: 'deleted' }, ownerScope);
         scheduleWorktreeRecycleForStatusChange(sessionId, 'deleted', {
           ownerScope,

@@ -10,6 +10,7 @@ import {
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
   packLocalFolderToZip,
+  validateZipCentralDirectory,
   type PackLocalFolderOptions,
 } from '../folderZip.js';
 
@@ -217,5 +218,34 @@ describe('awbTempArchiveRelPath', () => {
     expect(rel.startsWith('.awb-upload-tmp/')).toBe(true);
     expect(rel.endsWith('.zip')).toBe(true);
     expect(rel.includes('..')).toBe(false);
+  });
+});
+
+describe('validateZipCentralDirectory', () => {
+  it('rejects a CD whose summed uncompressed size does not match the walk', async () => {
+    const root = await makeTempDir();
+    await writeFile(path.join(root, 'a.txt'), 'hello world\n', 'utf8');
+    const packed = await packLocalFolderToZip(root, {
+      skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
+    });
+    temps.push(path.dirname(packed.archivePath));
+
+    // 条目数对、未压缩尺寸对 → 通过。
+    expect(
+      await validateZipCentralDirectory(
+        packed.archivePath,
+        packed.files.length + packed.emptyDirs.length,
+        packed.totalUncompressedBytes,
+      ),
+    ).toBe(true);
+
+    // 条目数仍对，但声明的未压缩总量对不上（模拟 CD 区域被截断/丢字节）→ 必须拒。
+    expect(
+      await validateZipCentralDirectory(
+        packed.archivePath,
+        packed.files.length + packed.emptyDirs.length,
+        packed.totalUncompressedBytes + 1,
+      ),
+    ).toBe(false);
   });
 });

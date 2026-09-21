@@ -210,13 +210,20 @@ export function createHostShellHolder(): HostShellHolder {
       );
       return shell
         .run(req.command, { cwd: req.cwd?.trim() || undefined, input: req.input, timeoutMs: timeout })
-        .then((r) => ({
-          shell: plan.shell,
-          stdout: r.stdout,
-          stderr: r.stderr,
-          exitCode: r.exitCode,
-          ...(r.truncated ? { truncated: true as const } : {}),
-        }))
+        .then((r) => {
+          // 常驻外壳与 oneshot 同一条模型侧口径:字节层 8MiB accumulator 之上还要按
+          // 字符截到 32k(见 runHostCommandWithCap 注释),否则同一条命令走常驻
+          // 路径会把 ~1MiB head/tail 塞进 tool payload,而走 oneshot 却只给 32k。
+          const out = cap(r.stdout);
+          const err = cap(r.stderr);
+          return {
+            shell: plan.shell,
+            stdout: out.text,
+            stderr: err.text,
+            exitCode: r.exitCode,
+            ...(out.truncated || err.truncated || r.truncated ? { truncated: true as const } : {}),
+          };
+        })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : String(err);
           const timedOut = message.includes('exceeded');
