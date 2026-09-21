@@ -93,10 +93,31 @@ export function rollupFolderKinds(
   return folder;
 }
 
+/**
+ * 「某目录下有 dirty 后代」的判定,旧实现是对全 status map 逐条 startsWith 的
+ * 线性扫描(O(paths) 每次询问);现在随 status 一次性预计算全部 dirty 祖先
+ * (O(paths × 深度) 构建一次),行渲染时 Set.has O(1)。
+ */
+export function dirtyAncestorSetFromStatus(
+  statusByPath: ReadonlyMap<string, GitDecorationKind>,
+): ReadonlySet<string> {
+  const ancestors = new Set<string>();
+  for (const path of statusByPath.keys()) {
+    let cursor = parentRelPath(path);
+    while (cursor !== '' && !ancestors.has(cursor)) {
+      ancestors.add(cursor);
+      cursor = parentRelPath(cursor);
+    }
+  }
+  return ancestors;
+}
+
 function pathHasDirtyChild(
   relPath: string,
   statusByPath: ReadonlyMap<string, GitDecorationKind>,
+  dirtyAncestors?: ReadonlySet<string>,
 ): boolean {
+  if (dirtyAncestors) return dirtyAncestors.has(relPath);
   const prefix = `${relPath}/`;
   for (const path of statusByPath.keys()) {
     if (path.startsWith(prefix)) return true;
@@ -108,6 +129,7 @@ export function mergeGhostEntries(
   parentRel: string,
   listed: readonly DirEntry[],
   statusByPath: ReadonlyMap<string, GitDecorationKind>,
+  dirtyAncestors?: ReadonlySet<string>,
 ): DirEntry[] {
   if (statusByPath.size === 0) return listed.slice();
   const listedSet = new Set(listed.map((entry) => entry.relPath));
@@ -115,7 +137,7 @@ export function mergeGhostEntries(
   for (const [path, kind] of statusByPath) {
     if (parentRelPath(path) !== parentRel) continue;
     if (listedSet.has(path)) continue;
-    const isDir = kind === 'untracked' && pathHasDirtyChild(path, statusByPath);
+    const isDir = kind === 'untracked' && pathHasDirtyChild(path, statusByPath, dirtyAncestors);
     extra.push({
       name: basenameRel(path) || path,
       relPath: path,

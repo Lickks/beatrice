@@ -40,6 +40,8 @@
 
 import {
   forwardRef,
+  memo,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -193,6 +195,8 @@ export interface FileTreeViewProps {
   gitFolderKinds?: ReadonlyMap<string, GitDecorationKind>;
   /** Paths ``git check-ignore`` marked ignored. ZCode greys the name only. */
   gitIgnoredPathSet?: ReadonlySet<string>;
+  /** Precomputed "has dirty descendant" ancestor set (E6): O(1) per-row ghost typing. */
+  gitDirtyAncestors?: ReadonlySet<string>;
   /** Hide files/folders that are not git changes. */
   gitChangesOnly?: boolean;
 }
@@ -245,13 +249,14 @@ function flattenTree(
   gitStatusByPath?: ReadonlyMap<string, GitDecorationKind>,
   gitFolderKinds?: ReadonlyMap<string, GitDecorationKind>,
   gitChangesOnly?: boolean,
+  gitDirtyAncestors?: ReadonlySet<string>,
 ): Row[] {
   const out: Row[] = [];
   const status = gitStatusByPath ?? EMPTY_GIT_STATUS;
   const folders = gitFolderKinds ?? EMPTY_GIT_STATUS;
   const childrenOf = (parentRel: string): readonly DirEntry[] => {
     const listed = entries.get(parentRel) ?? [];
-    const merged = mergeGhostEntries(parentRel, listed, status);
+    const merged = mergeGhostEntries(parentRel, listed, status, gitDirtyAncestors);
     if (!gitChangesOnly) return merged;
     return merged.filter((entry) => shouldShowInChangesOnly(entry.relPath, status, folders));
   };
@@ -311,6 +316,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     gitStatusByPath,
     gitFolderKinds,
     gitIgnoredPathSet,
+    gitDirtyAncestors,
     gitChangesOnly,
   },
   ref,
@@ -325,8 +331,17 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
         gitStatusByPath,
         gitFolderKinds,
         gitChangesOnly,
+        gitDirtyAncestors,
       ),
-    [tree.entries, tree.expanded, pendingCreate, gitStatusByPath, gitFolderKinds, gitChangesOnly],
+    [
+      tree.entries,
+      tree.expanded,
+      pendingCreate,
+      gitStatusByPath,
+      gitFolderKinds,
+      gitChangesOnly,
+      gitDirtyAncestors,
+    ],
   );
 
   const expandedForChangesOnlyRef = useRef(false);
@@ -595,6 +610,54 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     if (destDirRel !== null) commitTreeMove(destDirRel);
   };
 
+  // ── FileTreeRow 的稳定回调(memo 生效的前提)───────────────────────────────
+  // 回调签名带上 entry,行侧只做一次内联转发;这里 useCallback 固定引用,内部
+  // 依赖(读 props 的判定函数 / 拖拽分流)经 latest-ref 取当前渲染的版本。
+  const hasContextActionsRef = useRef(hasContextActions);
+  hasContextActionsRef.current = hasContextActions;
+  const applyTreeMoveOverRef = useRef(applyTreeMoveOver);
+  applyTreeMoveOverRef.current = applyTreeMoveOver;
+  const handleTreeDropRef = useRef(handleTreeDrop);
+  handleTreeDropRef.current = handleTreeDrop;
+
+  const handleRowContextMenu = useCallback((entry: DirEntry, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!hasContextActionsRef.current(entry)) return;
+    setMenu({ kind: 'entry', pos: { x: e.clientX, y: e.clientY }, entry });
+  }, []);
+
+  const handleRowDragStart = useCallback(
+    (entry: DirEntry) => {
+      if (!onMoveEntry) return;
+      beginTreeMove({
+        relPath: entry.relPath,
+        name: entry.name,
+        type: entry.type,
+      });
+      setDraggingRel(entry.relPath);
+      setDropTargetRel(null);
+    },
+    [onMoveEntry],
+  );
+
+  const handleRowDragEnd = useCallback(() => {
+    clearTreeMoveUi();
+    endTreeMove();
+  }, []);
+
+  const handleRowDragOver = useCallback((entry: DirEntry, event: DragEvent<HTMLDivElement>) => {
+    applyTreeMoveOverRef.current(
+      event,
+      { type: entry.type, relPath: entry.relPath },
+      entry.type === 'directory' ? entry.relPath : undefined,
+    );
+  }, []);
+
+  const handleRowDrop = useCallback((entry: DirEntry, event: DragEvent<HTMLDivElement>) => {
+    handleTreeDropRef.current(event, { type: entry.type, relPath: entry.relPath });
+  }, []);
+
   return (
     <div
       ref={containerRef}
@@ -675,36 +738,11 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               onToggleFolder={tree.toggleFolder}
               onSelectFile={onSelectFile}
               onPreviewImage={onPreviewImage}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (!hasContextActions(entry)) return;
-                setMenu({ kind: 'entry', pos: { x: e.clientX, y: e.clientY }, entry });
-              }}
-              onTreeDragStart={() => {
-                if (!onMoveEntry) return;
-                beginTreeMove({
-                  relPath: entry.relPath,
-                  name: entry.name,
-                  type: entry.type,
-                });
-                setDraggingRel(entry.relPath);
-                setDropTargetRel(null);
-              }}
-              onTreeDragEnd={() => {
-                clearTreeMoveUi();
-                endTreeMove();
-              }}
-              onTreeDragOver={(event) => {
-                applyTreeMoveOver(
-                  event,
-                  { type: entry.type, relPath: entry.relPath },
-                  entry.type === 'directory' ? entry.relPath : undefined,
-                );
-              }}
-              onTreeDrop={(event) => {
-                handleTreeDrop(event, { type: entry.type, relPath: entry.relPath });
-              }}
+              onContextMenu={handleRowContextMenu}
+              onTreeDragStart={handleRowDragStart}
+              onTreeDragEnd={handleRowDragEnd}
+              onTreeDragOver={handleRowDragOver}
+              onTreeDrop={handleRowDrop}
             />
           );
         })}
@@ -1081,17 +1119,29 @@ interface FileTreeRowProps {
   onToggleFolder: (relPath: string) => void;
   onSelectFile: (relPath: string) => void;
   onPreviewImage?: (entry: DirEntry) => void;
-  onContextMenu: (e: React.MouseEvent) => void;
-  onTreeDragStart?: () => void;
-  onTreeDragEnd?: () => void;
-  onTreeDragOver?: (event: DragEvent<HTMLDivElement>) => void;
-  onTreeDrop?: (event: DragEvent<HTMLDivElement>) => void;
+  /** 稳定回调:父层 useCallback + latest-ref,行把自己带进去,props 引用不随渲染漂移。 */
+  onContextMenu: (entry: DirEntry, e: React.MouseEvent) => void;
+  onTreeDragStart?: (entry: DirEntry) => void;
+  onTreeDragEnd?: (entry: DirEntry) => void;
+  onTreeDragOver?: (entry: DirEntry, event: DragEvent<HTMLDivElement>) => void;
+  onTreeDrop?: (entry: DirEntry, event: DragEvent<HTMLDivElement>) => void;
   gitKind?: GitDecorationKind | 'ignored';
   /** Folder-only: descendant dirty, row itself has no porcelain entry. */
   gitFolderKind?: GitDecorationKind;
 }
 
-function FileTreeRow({
+/**
+ * memo(FileTreeRow) 的 render-seq 探针:函数体每执行一次 +1,写进行 DOM。
+ * 仅供测试断言「父组件重渲但 props 未变的行不再执行」;视觉与行为无影响。
+ */
+let FILE_TREE_ROW_RENDER_SEQ = 0;
+
+/**
+ * E6:行组件 memo 化。git 状态刷新 / 父组件任意 setState 重渲时,props 未变的
+ * 行整行跳过 render(装饰数据经共享 store 结构等价去重,引用稳定,下游
+ * flattenTree 与行 props 才能真正不动)。
+ */
+const FileTreeRow = memo(function FileTreeRow({
   entry,
   depth,
   selected,
@@ -1111,6 +1161,8 @@ function FileTreeRow({
   gitKind,
   gitFolderKind,
 }: FileTreeRowProps) {
+  FILE_TREE_ROW_RENDER_SEQ += 1;
+  const renderSeq = FILE_TREE_ROW_RENDER_SEQ;
   const { t } = useTranslation();
   const isFolder = entry.type === 'directory';
   const canPreviewImage =
@@ -1152,7 +1204,7 @@ function FileTreeRow({
           name: entry.name,
         }),
       );
-      onTreeDragStart?.();
+      onTreeDragStart?.(entry);
     }
     // Firefox requires at least one text payload to keep the drag alive.
     e.dataTransfer.setData('text/plain', entry.relPath);
@@ -1163,19 +1215,20 @@ function FileTreeRow({
     <div
       draggable
       onClick={handleClick}
-      onContextMenu={onContextMenu}
+      onContextMenu={(e) => onContextMenu(entry, e)}
       onDragStart={handleDragStart}
       onDragEnd={() => {
-        if (enableTreeMove) onTreeDragEnd?.();
+        if (enableTreeMove) onTreeDragEnd?.(entry);
       }}
-      onDragOver={onTreeDragOver}
-      onDrop={onTreeDrop}
+      onDragOver={onTreeDragOver ? (e) => onTreeDragOver(entry, e) : undefined}
+      onDrop={onTreeDrop ? (e) => onTreeDrop(entry, e) : undefined}
       style={rowStyle}
       // data-relpath:让 FileTreeView 的 imperative scrollToPath 能 querySelector
       // 找到这一行 scrollIntoView(筛选选中 / 跳转命中场景)。文件 + 文件夹都打,
       // 未来要"展开到某个文件夹"也能直接复用。
       data-relpath={entry.relPath}
       data-git-kind={gitKind}
+      data-row-render-seq={String(renderSeq)}
       className={cn(
         'group/file-row flex h-7 w-full shrink-0 items-center rounded-md pr-2',
         'cursor-pointer text-13 transition-colors',
@@ -1278,7 +1331,7 @@ function FileTreeRow({
       ) : null}
     </div>
   );
-}
+});
 
 interface PendingInputRowProps {
   pending: PendingCreate;

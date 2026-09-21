@@ -1010,6 +1010,7 @@ export function WorkdirBrowseSidebar({
               gitStatusByPath={git.statusByPath}
               gitFolderKinds={git.folderKinds}
               gitIgnoredPathSet={git.ignoredPathSet}
+              gitDirtyAncestors={git.dirtyAncestors}
               gitChangesOnly={git.changesOnly}
               onSelectFile={handleSelectFile}
               onNewFile={canWriteRemote ? handleNewFile : undefined}

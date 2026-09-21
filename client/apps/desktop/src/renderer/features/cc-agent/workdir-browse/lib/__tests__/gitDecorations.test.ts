@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  dirtyAncestorSetFromStatus,
   inheritUntrackedKind,
   mergeGhostEntries,
   resolveRowGitKind,
@@ -87,5 +88,74 @@ describe('gitDecorations', () => {
     expect(resolveRowGitKind('scratch/tmp.log', status, ignored)).toBe('ignored');
     expect(resolveRowGitKind('scratch/keep.py', status, ignored)).toBe('untracked');
     expect(shouldShowInChangesOnly('build', status, rollupFolderKinds(status))).toBe(false);
+  });
+
+  it('precomputes the dirty ancestor set once and answers containment in O(1)', () => {
+    const status = statusMapFromFiles([
+      { path: 'src/deep/nested/mod.ts', kind: 'modified' },
+      { path: 'docs/开发手册.md', kind: 'untracked' },
+      { path: 'README.md', kind: 'added' },
+    ]);
+    const dirtyAncestors = dirtyAncestorSetFromStatus(status);
+
+    // 全部祖先(不含叶子自身)入集
+    expect(dirtyAncestors.has('src')).toBe(true);
+    expect(dirtyAncestors.has('src/deep')).toBe(true);
+    expect(dirtyAncestors.has('src/deep/nested')).toBe(true);
+    expect(dirtyAncestors.has('docs')).toBe(true);
+    expect(dirtyAncestors.has('src/deep/nested/mod.ts')).toBe(false);
+    expect(dirtyAncestors.has('README.md')).toBe(false);
+    expect(dirtyAncestors.has('')).toBe(false);
+
+    // 同一 status 重复构建幂等
+    const again = dirtyAncestorSetFromStatus(status);
+    expect([...again].sort()).toEqual([...dirtyAncestors].sort());
+  });
+
+  it('mergeGhostEntries keeps ghost-dir typing via the precomputed dirty ancestor set', () => {
+    const listed = [file('keep.ts')];
+    // porcelain 含 new-dir 本身(未展开目录只有目录行进 porcelain),
+    // 又有未列出的子文件 → ghost 行按「有 dirty 后代」判型为 directory。
+    const status = statusMapFromFiles([
+      { path: 'new-dir', kind: 'untracked' },
+      { path: 'new-dir/inner.ts', kind: 'untracked' },
+    ]);
+    const dirtyAncestors = dirtyAncestorSetFromStatus(status);
+    const merged = mergeGhostEntries('', listed, status, dirtyAncestors);
+    const ghost = merged.find((e) => e.relPath === 'new-dir');
+    expect(ghost?.type).toBe('directory');
+  });
+
+  it('ghost typing consults the precomputed set instead of rescanning status keys (O(1) query)', () => {
+    const listed = [file('keep.ts')];
+    const status = statusMapFromFiles([{ path: 'new-dir', kind: 'untracked' }]);
+    const dirtyAncestors = dirtyAncestorSetFromStatus(status);
+
+    // 机械判据:旧线性扫(pathHasDirtyChild)对每次 ghost 判型重新迭代整张
+    // status 表(for...of keys());预计算路径只做 Set.has。Map 的 for...of 走
+    // [Symbol.iterator],keys() 走 keys() —— 两个口都挂计数,主循环恰 1 次,
+    // 判型不再追加迭代 = 查询 O(1)。
+    class CountingMap<K, V> extends Map<K, V> {
+      iterCalls = 0;
+      keysCalls = 0;
+      override [Symbol.iterator](): MapIterator<[K, V]> {
+        this.iterCalls += 1;
+        return super[Symbol.iterator]();
+      }
+      override keys(): MapIterator<K> {
+        this.keysCalls += 1;
+        return super.keys();
+      }
+    }
+    const counted = new CountingMap(status);
+    mergeGhostEntries('', listed, counted, dirtyAncestors);
+    expect(counted.iterCalls).toBe(1);
+    expect(counted.keysCalls).toBe(0);
+
+    // 对照组:不传预计算集合(旧线性路径)→ 主循环 + 判型各迭代一次。
+    const countedOld = new CountingMap(status);
+    mergeGhostEntries('', listed, countedOld);
+    expect(countedOld.iterCalls).toBe(1);
+    expect(countedOld.keysCalls).toBe(1);
   });
 });

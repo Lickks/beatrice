@@ -3,9 +3,16 @@
  *
  * 桌面不持有订阅票；节点 RPC `claude_subscription_usage` 代查
  * GET /api/oauth/usage，只回百分比和重置时间。网关模式 reason=gateway。
+ *
+ * 轮询纪律（模块级共享 store）:
+ *   - 订阅余量是节点级事实,所有 chip 实例看同一份:快照、inflight、3 分钟
+ *     共享 timer 都在模块层,双实例挂载只发一次 RPC、只跑一份 timer。
+ *   - refcount:最后一个实例卸载就停 timer,不留后台轮询。
+ *   - visibility:页面隐藏时轮询没有观众,停掉;回到 visible 且数据已超过
+ *     轮询窗口时立刻补一次,并把共享 timer 拉回正常节奏。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import type {
   ClaudeExtraUsageSnapshot,
@@ -143,82 +150,158 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
   };
 }
 
+/** 模块级共享 store:节点级事实,所有实例看同一份。 */
+interface SharedState {
+  snapshot: ClaudeSubscriptionUsageSnapshot | null;
+  available: boolean;
+  reason: string | null;
+  status: 'idle' | 'loading' | 'ready' | 'error';
+}
+
+const shared: SharedState = { snapshot: null, available: false, reason: null, status: 'idle' };
+const listeners = new Set<() => void>();
+let refCount = 0;
+let inflight: Promise<void> | null = null;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let lastFetchedAt = 0;
+/** 强制下一轮带 {force:true}(用户主动 refresh)。 */
+let forceNext = false;
+/** hidden 期间的补偿请求排到 visible 时执行。 */
+let pendingFetchOnVisible = false;
+
+function notify(): void {
+  for (const l of [...listeners]) l();
+}
+
+function isDocumentVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+async function fetchOnce(): Promise<void> {
+  if (inflight) return inflight;
+  const force = forceNext;
+  forceNext = false;
+  const p = (async () => {
+    try {
+      const api = window.electronAPI?.awb;
+      if (!api?.rpc) {
+        throw new Error('AWB bridge unavailable');
+      }
+      const snap = await api.get();
+      if (!snap?.configured) {
+        shared.snapshot = null;
+        shared.available = false;
+        shared.reason = 'unconfigured';
+        shared.status = 'idle';
+        notify();
+        return;
+      }
+      const res = await api.rpc('claude_subscription_usage', force ? { force: true } : {});
+      const raw = (res as { result?: unknown })?.result ?? res;
+      const parsed = parseAwbClaudeSubscriptionUsage(raw);
+      shared.snapshot = parsed.snapshot;
+      shared.available = parsed.available;
+      shared.reason = parsed.reason;
+      shared.status = 'ready';
+      lastFetchedAt = Date.now();
+      notify();
+    } catch (e) {
+      shared.snapshot = null;
+      shared.available = false;
+      shared.reason = e instanceof Error ? e.message : 'error';
+      shared.status = 'error';
+      notify();
+    }
+  })().finally(() => {
+    if (inflight === p) inflight = null;
+  });
+  inflight = p;
+  return p;
+}
+
+/** 需要新数据吗:从未拉过、已被强制、或已超过轮询窗口。 */
+function needsFetch(): boolean {
+  if (forceNext) return true;
+  return lastFetchedAt === 0 || Date.now() - lastFetchedAt >= POLL_MS;
+}
+
+function startPollTimer(): void {
+  if (pollTimer || refCount === 0) return;
+  // timer 常驻(refCount > 0 期间),hidden 时回调里跳过 —— 这样 visible 后恢复的
+  // 仍是同一份节奏,不会因反复 stop/start 打乱相位。
+  pollTimer = setInterval(() => {
+    if (!isDocumentVisible()) return;
+    void fetchOnce();
+  }, POLL_MS);
+}
+
+function stopPollTimer(): void {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function ensureStarted(): void {
+  if (refCount === 0) return;
+  if (isDocumentVisible()) {
+    if (needsFetch()) void fetchOnce();
+  } else if (needsFetch()) {
+    // hidden 时挂载(罕见):数据过期就登记补偿,等 visible 再拉。
+    pendingFetchOnVisible = true;
+  }
+  startPollTimer();
+}
+
+/** visibilitychange 只挂一份:hidden 停轮询(回调跳过),visible 过期立即补一次。 */
+let visibilityListenerBound = false;
+function ensureVisibilityListener(): void {
+  if (visibilityListenerBound) return;
+  visibilityListenerBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (refCount === 0) return;
+    if (document.visibilityState === 'hidden') return;
+    if (pendingFetchOnVisible || needsFetch()) {
+      pendingFetchOnVisible = false;
+      void fetchOnce();
+    }
+  });
+}
+
 export function useAwbClaudeSubscriptionUsage(
   enabled: boolean,
 ): AwbClaudeSubscriptionUsageState {
-  const [snapshot, setSnapshot] = useState<ClaudeSubscriptionUsageSnapshot | null>(null);
-  const [available, setAvailable] = useState(false);
-  const [reason, setReason] = useState<string | null>(null);
-  const [status, setStatus] = useState<AwbClaudeSubscriptionUsageState['status']>('idle');
-  const [tick, setTick] = useState(0);
-  const forceRef = useRef(false);
-  const requestIdRef = useRef(0);
+  const [state, setState] = useState<SharedState>(() =>
+    enabled ? { ...shared } : { snapshot: null, available: false, reason: null, status: 'idle' },
+  );
 
-  const refresh = useCallback((force = false) => {
-    forceRef.current = force;
-    setTick((n) => n + 1);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    ensureVisibilityListener();
+    listeners.add(sync);
+    refCount += 1;
+    ensureStarted();
+    return () => {
+      listeners.delete(sync);
+      refCount -= 1;
+      if (refCount === 0) stopPollTimer();
+    };
+  }, [enabled]);
+
+  const sync = useCallback(() => {
+    setState({ ...shared });
   }, []);
 
   useEffect(() => {
     if (!enabled) {
-      setSnapshot(null);
-      setAvailable(false);
-      setReason(null);
-      setStatus('idle');
-      return undefined;
+      setState({ snapshot: null, available: false, reason: null, status: 'idle' });
     }
-    const requestId = ++requestIdRef.current;
-    let cancelled = false;
-    setStatus((prev) => (prev === 'ready' ? prev : 'loading'));
-    void (async () => {
-      try {
-        const api = window.electronAPI?.awb;
-        if (!api?.rpc) {
-          throw new Error('AWB bridge unavailable');
-        }
-        const snap = await api.get();
-        if (!snap?.configured) {
-          if (cancelled || requestId !== requestIdRef.current) return;
-          setSnapshot(null);
-          setAvailable(false);
-          setReason('unconfigured');
-          setStatus('idle');
-          return;
-        }
-        const force = forceRef.current;
-        forceRef.current = false;
-        const res = await api.rpc(
-          'claude_subscription_usage',
-          force ? { force: true } : {},
-        );
-        const raw = (res as { result?: unknown })?.result ?? res;
-        if (cancelled || requestId !== requestIdRef.current) return;
-        const parsed = parseAwbClaudeSubscriptionUsage(raw);
-        setSnapshot(parsed.snapshot);
-        setAvailable(parsed.available);
-        setReason(parsed.reason);
-        setStatus('ready');
-      } catch (e) {
-        if (cancelled || requestId !== requestIdRef.current) return;
-        setSnapshot(null);
-        setAvailable(false);
-        setReason(e instanceof Error ? e.message : 'error');
-        setStatus('error');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled, tick]);
-
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const timer = window.setInterval(() => {
-      forceRef.current = false;
-      setTick((n) => n + 1);
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
   }, [enabled]);
 
-  return { snapshot, available, reason, status, refresh };
+  const refresh = useCallback((force = false) => {
+    forceNext = force;
+    void fetchOnce();
+  }, []);
+
+  return { ...state, refresh };
 }

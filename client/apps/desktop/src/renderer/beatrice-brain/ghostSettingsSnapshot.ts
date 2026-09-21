@@ -13,6 +13,10 @@
  * 存储纪律:localStorage 是整个 renderer 30+ 个功能共享的 ~10MB 配额,
  * 本模块自设总预算(单条超限只留内存、总量超限按拍摄时间淘汰最旧),
  * 并提供按已装清单清孤儿的 prune(意识卸载后快照没有存在的理由)。
+ *
+ * 索引纪律:持久化条目的 (体积, capturedAt) 元数据在首次使用时全量读一次,
+ * 之后由 save / remove / storage event 增量维护 —— save 的预算计算不再逐条
+ * getItem + parse 整个 localStorage。
  */
 
 /** 一张已存的设置区快照:位图 + 拍摄时的匹配上下文。 */
@@ -65,6 +69,23 @@ export const SNAPSHOT_WIDTH_TOLERANCE = 2;
 /** 内存读写穿透缓存(null = 已确认 localStorage 里没有,避免反复 parse)。 */
 const memoryCache = new Map<string, GhostSettingsSnapshot | null>();
 
+/**
+ * 持久化条目的元数据索引:id → (serialized 体积, capturedAt, 是否有效)。
+ * 首次使用时 hydrate 一次;之后 save/remove/storage event 增量维护。
+ * 解析失败的条目按有效=false 记账(体积仍占预算,淘汰序最旧)。
+ */
+interface PersistedMeta {
+  size: number;
+  capturedAt: number;
+  valid: boolean;
+}
+const persistedIndex = new Map<string, PersistedMeta>();
+let indexHydrated = false;
+
+function storageKeyOf(ghostId: string): string {
+  return STORAGE_PREFIX + ghostId;
+}
+
 /** 结构校验:localStorage 内容可能被外部改坏,逐字段验形,不合格当没有。 */
 function isValidSnapshot(value: unknown): value is GhostSettingsSnapshot {
   if (typeof value !== 'object' || value === null) return false;
@@ -86,41 +107,20 @@ function isValidSnapshot(value: unknown): value is GhostSettingsSnapshot {
   );
 }
 
-/** 静默删一条持久化快照(localStorage 不可用时忽略)。 */
+/** 静默删一条持久化快照(localStorage 不可用时忽略),并同步索引;内存缓存不动。 */
 function removePersisted(ghostId: string): void {
   try {
-    localStorage.removeItem(STORAGE_PREFIX + ghostId);
+    localStorage.removeItem(storageKeyOf(ghostId));
   } catch {
     // ignore
   }
+  persistedIndex.delete(ghostId);
 }
 
-/** 读取某意识的存量快照(内存 → localStorage;损坏/缺失/过期返回 null)。 */
-export function loadGhostSettingsSnapshot(ghostId: string): GhostSettingsSnapshot | null {
-  const cached = memoryCache.get(ghostId);
-  if (cached !== undefined) return cached;
-  let snapshot: GhostSettingsSnapshot | null = null;
-  try {
-    const raw = localStorage.getItem(STORAGE_PREFIX + ghostId);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (isValidSnapshot(parsed)) {
-        if (Date.now() - parsed.capturedAt > SNAPSHOT_TTL_MS) {
-          removePersisted(ghostId);
-        } else {
-          snapshot = parsed;
-        }
-      }
-    }
-  } catch {
-    // localStorage 不可用或 JSON 损坏:视同没有快照,走老的淡入路径。
-  }
-  memoryCache.set(ghostId, snapshot);
-  return snapshot;
-}
-
-/** 遍历所有持久化快照键,回调收到意识 id 与原始串(解析失败的键直接跳过)。 */
-function forEachPersisted(fn: (ghostId: string, raw: string) => void): void {
+/** 首次使用时把现存持久化条目全量读一遍,之后不再全扫。 */
+function ensureIndexHydrated(): void {
+  if (indexHydrated) return;
+  indexHydrated = true;
   try {
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -129,42 +129,75 @@ function forEachPersisted(fn: (ghostId: string, raw: string) => void): void {
     }
     for (const key of keys) {
       const raw = localStorage.getItem(key);
-      if (raw !== null) fn(key.slice(STORAGE_PREFIX.length), raw);
+      if (raw === null) continue;
+      const ghostId = key.slice(STORAGE_PREFIX.length);
+      let meta: PersistedMeta = { size: raw.length, capturedAt: 0, valid: false };
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (isValidSnapshot(parsed)) {
+          meta = { size: raw.length, capturedAt: parsed.capturedAt, valid: true };
+        }
+      } catch {
+        // 坏数据当最旧(valid=false),优先被淘汰。
+      }
+      persistedIndex.set(ghostId, meta);
     }
   } catch {
-    // localStorage 不可用:静默(持久化本就是 best-effort)。
+    // localStorage 不可用:索引保持空,功能按「没有持久化」降级。
   }
+}
+
+/** 读取某意识的存量快照(内存 → localStorage;损坏/缺失/过期返回 null)。 */
+export function loadGhostSettingsSnapshot(ghostId: string): GhostSettingsSnapshot | null {
+  ensureIndexHydrated();
+  const cached = memoryCache.get(ghostId);
+  if (cached !== undefined) return cached;
+  let snapshot: GhostSettingsSnapshot | null = null;
+  const meta = persistedIndex.get(ghostId);
+  if (meta?.valid) {
+    try {
+      const raw = localStorage.getItem(storageKeyOf(ghostId));
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (isValidSnapshot(parsed)) {
+          if (Date.now() - parsed.capturedAt > SNAPSHOT_TTL_MS) {
+            removePersisted(ghostId);
+          } else {
+            snapshot = parsed;
+          }
+        }
+      }
+    } catch {
+      // localStorage 不可用或 JSON 损坏:视同没有快照,走老的淡入路径。
+    }
+  }
+  memoryCache.set(ghostId, snapshot);
+  return snapshot;
 }
 
 /**
  * 存快照(内存必存;持久化 best-effort):单条超限只留内存;写入前按
  * capturedAt 淘汰最旧的其它快照直到总量回到预算内;写失败静默降级仅内存。
+ * 预算计算走索引,不做全量 localStorage 遍历。
  */
 export function saveGhostSettingsSnapshot(ghostId: string, snapshot: GhostSettingsSnapshot): void {
+  ensureIndexHydrated();
   memoryCache.set(ghostId, snapshot);
+  const serialized = JSON.stringify(snapshot);
   if (snapshot.dataUrl.length > MAX_PERSIST_CHARS) {
     // 单条超限只留内存;同 id 更早的持久快照顺手清掉——它已确认过时,
     // 重启后贴一张旧画面不如诚实走淡入。
     removePersisted(ghostId);
     return;
   }
-  const serialized = JSON.stringify(snapshot);
-  // 总量预算:收集其它快照的体积与拍摄时间,超预算从最旧开始腾位。
-  const others: Array<{ id: string; size: number; capturedAt: number }> = [];
-  forEachPersisted((id, raw) => {
-    if (id === ghostId) return;
-    let capturedAt = 0;
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (isValidSnapshot(parsed)) capturedAt = parsed.capturedAt;
-    } catch {
-      // 坏数据当最旧(capturedAt 0),优先被淘汰。
-    }
-    others.push({ id, size: raw.length, capturedAt });
-  });
-  let total = serialized.length + others.reduce((sum, o) => sum + o.size, 0);
+  // 总量预算:索引里其它条目的体积与拍摄时间,超预算从最旧开始腾位。
+  let total = serialized.length;
+  for (const meta of persistedIndex.values()) total += meta.size;
   if (total > TOTAL_PERSIST_BUDGET_CHARS) {
-    others.sort((a, b) => a.capturedAt - b.capturedAt);
+    const others = [...persistedIndex.entries()]
+      .filter(([id]) => id !== ghostId)
+      .map(([id, meta]) => ({ id, size: meta.size, capturedAt: meta.capturedAt }))
+      .sort((a, b) => a.capturedAt - b.capturedAt);
     for (const victim of others) {
       if (total <= TOTAL_PERSIST_BUDGET_CHARS) break;
       removePersisted(victim.id);
@@ -173,9 +206,11 @@ export function saveGhostSettingsSnapshot(ghostId: string, snapshot: GhostSettin
     }
   }
   try {
-    localStorage.setItem(STORAGE_PREFIX + ghostId, serialized);
+    localStorage.setItem(storageKeyOf(ghostId), serialized);
+    persistedIndex.set(ghostId, { size: serialized.length, capturedAt: snapshot.capturedAt, valid: true });
   } catch {
     // 配额满等写失败:内存缓存仍生效(本会话内复用),不影响功能。
+    persistedIndex.delete(ghostId);
   }
 }
 
@@ -184,14 +219,10 @@ export function saveGhostSettingsSnapshot(ghostId: string, snapshot: GhostSettin
  * 由意识清单同步点(启动 + ghosts:changed)顺手调用,幂等。
  */
 export function pruneGhostSettingsSnapshots(installedGhostIds: Iterable<string>): void {
+  ensureIndexHydrated();
   const keep = new Set(installedGhostIds);
-  const orphanIds: string[] = [];
-  forEachPersisted((id) => {
-    if (!keep.has(id)) orphanIds.push(id);
-  });
-  for (const id of orphanIds) {
-    removePersisted(id);
-    memoryCache.delete(id);
+  for (const id of [...persistedIndex.keys()]) {
+    if (!keep.has(id)) removePersisted(id);
   }
   for (const id of [...memoryCache.keys()]) {
     if (!keep.has(id)) memoryCache.delete(id);
@@ -216,7 +247,41 @@ export function snapshotMatchesWidth(snapshot: GhostSettingsSnapshot, hostWidth:
   return Math.abs(snapshot.width - hostWidth) <= SNAPSHOT_WIDTH_TOLERANCE;
 }
 
-/** 仅测试用:清空内存缓存,让用例重新走 localStorage 读取路径。 */
+/** 仅测试用:清空内存缓存与索引,让用例重新走 localStorage hydrate 路径。 */
 export function __resetGhostSettingsSnapshotCacheForTest(): void {
   memoryCache.clear();
+  persistedIndex.clear();
+  indexHydrated = false;
+}
+
+// storage event 增量同步:别的窗口对本模块 key 的写入/删除直接更新索引,
+// 不再触发全量重扫。key === null 是 localStorage.clear(),整段索引作废重建。
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e: StorageEvent) => {
+    if (e.storageArea !== localStorage) return;
+    if (e.key === null) {
+      memoryCache.clear();
+      persistedIndex.clear();
+      indexHydrated = false;
+      return;
+    }
+    if (!e.key.startsWith(STORAGE_PREFIX)) return;
+    const ghostId = e.key.slice(STORAGE_PREFIX.length);
+    if (e.newValue === null) {
+      memoryCache.delete(ghostId);
+      persistedIndex.delete(ghostId);
+      return;
+    }
+    let meta: PersistedMeta = { size: e.newValue.length, capturedAt: 0, valid: false };
+    try {
+      const parsed: unknown = JSON.parse(e.newValue);
+      if (isValidSnapshot(parsed)) {
+        meta = { size: e.newValue.length, capturedAt: parsed.capturedAt, valid: true };
+      }
+    } catch {
+      // 坏数据当最旧,优先被淘汰。
+    }
+    memoryCache.delete(ghostId);
+    persistedIndex.set(ghostId, meta);
+  });
 }

@@ -11,9 +11,14 @@
  *   AWB workspaces  → `workspace_list` on the Server
  *   SSH directories → the `projects` list on each configured host
  *
- * One module-level cache shared by every consumer: `useProjectGroups` is
- * called from half a dozen places, and a per-instance fetch would mean half a
- * dozen identical round trips on every sidebar render.
+ * 取数纪律（模块级 store,所有消费方共享）：
+ *
+ *   - TTL 内复用缓存,remount 零 RPC;过期后下一个挂载触发一轮重拉。
+ *   - inflight singleflight:同一时刻至多一组 workspace+ssh 请求,双 consumer
+ *     同帧挂载也只发两次 RPC。
+ *   - 数据变化走显式入口:`refreshKnownAwbProjects()` 是唯一的"现在就重拉"门
+ *     (项目增删、导入完成、设置页变更),`awb:changed` 广播(login/logout/
+ *     workspace 增删)同走这条门。挂载本身永不绕过 TTL。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -40,25 +45,18 @@ export interface KnownAwbProject {
  */
 const FALLBACK_WORKSPACE = 'default';
 
+/** 缓存有效期:挂载在这个窗口内只复用缓存,不重发 RPC。 */
+export const KNOWN_AWB_PROJECTS_TTL_MS = 60_000;
+
 let cache: KnownAwbProject[] = [];
+let cacheUpdatedAt = 0;
+let inflight: Promise<void> | null = null;
 const listeners = new Set<(rows: KnownAwbProject[]) => void>();
 let hookSubscriberCount = 0;
 let awbChangeUnsubscribe: (() => void) | null = null;
 
-function subscribeToAwbWorkspaceChanges(): void {
-  if (awbChangeUnsubscribe) return;
-  const api = window.electronAPI?.awb;
-  if (!api?.onChanged) return;
-  // workspace_delete / login / logout already broadcast this; one module-level
-  // listener is enough even though the sidebar mounts several grouping hooks.
-  awbChangeUnsubscribe = api.onChanged(() => {
-    void refreshKnownAwbProjects();
-  });
-}
-
-function unsubscribeFromAwbWorkspaceChanges(): void {
-  awbChangeUnsubscribe?.();
-  awbChangeUnsubscribe = null;
+function notify(): void {
+  for (const fn of listeners) fn(cache);
 }
 
 function unwrap(res: unknown): unknown {
@@ -113,8 +111,7 @@ function parseWorkspaces(result: unknown, hidden: ReadonlySet<string>): KnownAwb
   return rows;
 }
 
-/** Re-read both sources and notify every mounted hook. */
-export async function refreshKnownAwbProjects(): Promise<void> {
+async function fetchOnce(): Promise<void> {
   const [workspaces, hosts] = await Promise.all([
     window.electronAPI.awb.rpc('workspace_list').catch((err: unknown) => {
       log.debug('workspace_list failed', { error: String(err) });
@@ -130,7 +127,58 @@ export async function refreshKnownAwbProjects(): Promise<void> {
     ...parseWorkspaces(unwrap(workspaces), sshScratchWorkspaceNames(hosts)),
     ...parseSshProjects(unwrap(hosts)),
   ];
-  for (const fn of listeners) fn(cache);
+  cacheUpdatedAt = Date.now();
+  notify();
+}
+
+/**
+ * shared singleflight:并发调用合并成同一组请求;全部失败(抛错)时清空 inflight,
+ * 让下一次挂载还有机会重试,cache 保持旧值不动。
+ */
+function refetchShared(): Promise<void> {
+  if (inflight) return inflight;
+  const p = fetchOnce()
+    .catch((err: unknown) => {
+      log.debug('known projects refresh failed', { error: String(err) });
+    })
+    .finally(() => {
+      if (inflight === p) inflight = null;
+    });
+  inflight = p;
+  return p;
+}
+
+function ensureFresh(): Promise<void> {
+  if (inflight) return inflight;
+  if (cacheUpdatedAt > 0 && Date.now() - cacheUpdatedAt < KNOWN_AWB_PROJECTS_TTL_MS) {
+    return Promise.resolve();
+  }
+  return refetchShared();
+}
+
+/**
+ * 显式 invalidate:绕过 TTL 立即重拉一轮。项目增删、导入完成、登录登出这类
+ * 「我们刚知道 Server 变了」的入口走这里。
+ */
+export function refreshKnownAwbProjects(): Promise<void> {
+  if (!window.electronAPI?.awb?.rpc) return Promise.resolve();
+  return refetchShared();
+}
+
+function subscribeToAwbWorkspaceChanges(): void {
+  if (awbChangeUnsubscribe) return;
+  const api = window.electronAPI?.awb;
+  if (!api?.onChanged) return;
+  // workspace_delete / login / logout already broadcast this; one module-level
+  // listener is enough even though the sidebar mounts several grouping hooks.
+  awbChangeUnsubscribe = api.onChanged(() => {
+    void refreshKnownAwbProjects();
+  });
+}
+
+function unsubscribeFromAwbWorkspaceChanges(): void {
+  awbChangeUnsubscribe?.();
+  awbChangeUnsubscribe = null;
 }
 
 export function useKnownAwbProjects(): KnownAwbProject[] {
@@ -142,7 +190,7 @@ export function useKnownAwbProjects(): KnownAwbProject[] {
     listeners.add(onChange);
     hookSubscriberCount += 1;
     if (hookSubscriberCount === 1) subscribeToAwbWorkspaceChanges();
-    void refreshKnownAwbProjects();
+    void ensureFresh();
     return () => {
       listeners.delete(onChange);
       hookSubscriberCount -= 1;

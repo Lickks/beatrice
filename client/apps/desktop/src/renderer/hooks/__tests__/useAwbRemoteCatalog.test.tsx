@@ -27,12 +27,35 @@ function catalog(model: string, source = 'gateway', authMode = 'gateway') {
   };
 }
 
-function setAwbRpc(
-  rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
-): void {
-  (window as unknown as { electronAPI: { awb: { rpc: typeof rpc } } }).electronAPI = {
-    awb: { rpc },
+type RpcFn = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+
+interface AwbBridge {
+  awb: {
+    rpc: RpcFn;
+    onChanged: (cb: (snap: unknown) => void) => () => void;
   };
+}
+
+function setAwbRpc(rpc: RpcFn): { changedListeners: Array<(snap: unknown) => void>; bridge: AwbBridge } {
+  const changedListeners: Array<(snap: unknown) => void> = [];
+  const bridge: AwbBridge = {
+    awb: {
+      rpc,
+      onChanged: (cb: (snap: unknown) => void) => {
+        changedListeners.push(cb);
+        return () => {
+          const i = changedListeners.indexOf(cb);
+          if (i >= 0) changedListeners.splice(i, 1);
+        };
+      },
+    },
+  };
+  (window as unknown as { electronAPI: unknown }).electronAPI = bridge;
+  return { changedListeners, bridge };
+}
+
+function broadcast(changedListeners: Array<(snap: unknown) => void>, snap: unknown): void {
+  for (const cb of changedListeners) cb(snap);
 }
 
 function deferred<T>() {
@@ -77,7 +100,7 @@ describe('useAwbRemoteCatalog cache', () => {
     setAwbRpc(rpc);
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
     const hook = renderHook(() => useAwbRemoteCatalog('awb'));
-    await act(async () => Promise.resolve());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(hook.result.current.startModel).toBe('model-a');
 
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
@@ -86,24 +109,51 @@ describe('useAwbRemoteCatalog cache', () => {
     hook.unmount();
   });
 
-  it('falls back to model_list when agent_capabilities fails', async () => {
-    const rpc = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('unsupported'))
-      .mockResolvedValueOnce({
-        result: {
-          models: [{ id: 'model-list', context_window: 128_000 }],
-          default_model: 'model-list',
-          source: 'gateway',
-        },
-      });
+  it('TTL 内 remount 零 RPC, 过期后 singleflight 恰好一轮', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-18T00:00:00Z'));
+    const rpc = vi.fn().mockResolvedValue({ result: catalog('model-a') });
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+
+    const first = renderHook(() => useAwbRemoteCatalog('awb'));
+    await act(async () => Promise.resolve());
+    expect(first.result.current.startModel).toBe('model-a');
+    expect(rpc).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // TTL 内 remount:零 RPC,直接复用缓存。
+    const second = renderHook(() => useAwbRemoteCatalog('awb'));
+    await act(async () => Promise.resolve());
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(second.result.current.startModel).toBe('model-a');
+    second.unmount();
+
+    // 过期后两个 consumer 同时挂载:singleflight,恰好再一轮。
+    // (挂载时排 0ms 的补拉定时器,推 0ms 让它触发。)
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    const third = renderHook(() => useAwbRemoteCatalog('awb'));
+    const fourth = renderHook(() => useAwbRemoteCatalog('awb'));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(third.result.current.startModel).toBe('model-a');
+    expect(fourth.result.current.startModel).toBe('model-a');
+    third.unmount();
+    fourth.unmount();
+  });
+
+  it('agent_capabilities 是唯一来源: 失败时不再回落 model_list', async () => {
+    const rpc = vi.fn().mockRejectedValue(new Error('unsupported'));
     setAwbRpc(rpc);
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
     const hook = renderHook(() => useAwbRemoteCatalog('awb'));
 
-    await waitFor(() => expect(hook.result.current.startModel).toBe('model-list'));
-    expect(rpc.mock.calls.map(([method]) => method)).toEqual(['agent_capabilities', 'model_list']);
-    expect(hook.result.current.error).toBeNull();
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(['agent_capabilities']);
+    expect(hook.result.current.startModel).toBeNull();
+    expect(hook.result.current.capabilities?.availableModels ?? []).toEqual([]);
+    expect(hook.result.current.source).toBe('unavailable');
+    expect(hook.result.current.error).toBe('unsupported');
     hook.unmount();
   });
 
@@ -157,25 +207,73 @@ describe('useAwbRemoteCatalog cache', () => {
     codex.unmount();
   });
 
-  it('refetches on remount so a mode switch does not keep the old list', async () => {
-    const rpc = vi
-      .fn()
-      .mockResolvedValueOnce({
-        result: catalog('claude-sonnet-4-5', 'anthropic', 'claude_subscription'),
-      })
-      .mockResolvedValueOnce({
-        result: catalog('deepseek-v4-flash', 'gateway', 'gateway'),
-      });
-    setAwbRpc(rpc);
+  it('凭证身份变化(awb:changed 带新 operator)清掉全部引擎缓存并重拉', async () => {
+    const rpc = vi.fn((method: string, params?: Record<string, unknown>) =>
+      Promise.resolve({
+        result: catalog(
+          params?.agent === 'codex' ? 'gpt-5.5-codex' : 'claude-sonnet-4-5',
+          'gateway',
+          'claude_subscription',
+        ),
+      }),
+    );
+    const { changedListeners } = setAwbRpc(rpc);
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
-    const first = renderHook(() => useAwbRemoteCatalog('awb'));
-    await waitFor(() => expect(first.result.current.startModel).toBe('claude-sonnet-4-5'));
-    first.unmount();
 
+    const claude = renderHook(() => useAwbRemoteCatalog('awb', 'claude-code'));
+    const codex = renderHook(() => useAwbRemoteCatalog('awb', 'codex'));
+    await waitFor(() => expect(claude.result.current.startModel).toBe('claude-sonnet-4-5'));
+    await waitFor(() => expect(codex.result.current.startModel).toBe('gpt-5.5-codex'));
+    expect(rpc).toHaveBeenCalledTimes(2);
+    claude.unmount();
+    codex.unmount();
+
+    // 换账号登录:身份变了,两份引擎缓存都必须作废。
+    broadcast(changedListeners, {
+      configured: true,
+      operator: 'bob',
+      nodeId: 'node-2',
+      controlPlaneUrl: 'http://cp',
+    });
+    const claude2 = renderHook(() => useAwbRemoteCatalog('awb', 'claude-code'));
+    const codex2 = renderHook(() => useAwbRemoteCatalog('awb', 'codex'));
+    await waitFor(() => expect(claude2.result.current.startModel).toBe('claude-sonnet-4-5'));
+    await waitFor(() => expect(codex2.result.current.startModel).toBe('gpt-5.5-codex'));
+    expect(rpc).toHaveBeenCalledTimes(4);
+    claude2.unmount();
+    codex2.unmount();
+  });
+
+  it('身份未变的其他广播(workspace 变更)不清目录缓存', async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      result: catalog('claude-sonnet-4-5', 'gateway', 'claude_subscription'),
+    });
+    const { changedListeners } = setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+
+    // 登录先发生:身份确立之后,后续 workspace 类广播不应抖动目录缓存。
+    broadcast(changedListeners, {
+      configured: true,
+      operator: 'alice',
+      nodeId: 'node-1',
+      controlPlaneUrl: 'http://cp',
+    });
+    const hook = renderHook(() => useAwbRemoteCatalog('awb'));
+    await waitFor(() => expect(hook.result.current.startModel).toBe('claude-sonnet-4-5'));
+    expect(rpc).toHaveBeenCalledTimes(1);
+    hook.unmount();
+
+    // 身份未变的广播(workspace 变更):不动缓存。
+    broadcast(changedListeners, {
+      configured: true,
+      operator: 'alice',
+      nodeId: 'node-1',
+      controlPlaneUrl: 'http://cp',
+    });
     const second = renderHook(() => useAwbRemoteCatalog('awb'));
+    await act(async () => Promise.resolve());
+    expect(rpc).toHaveBeenCalledTimes(1); // TTL 内 + 身份未变 → 零新 RPC
     expect(second.result.current.startModel).toBe('claude-sonnet-4-5');
-    await waitFor(() => expect(second.result.current.startModel).toBe('deepseek-v4-flash'));
-    expect(second.result.current.authMode).toBe('gateway');
     second.unmount();
   });
 });
