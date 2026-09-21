@@ -367,3 +367,46 @@ def test_保留窗口常量与计划一致() -> None:
     assert USAGE_RETENTION_DAYS == 30
     assert COMPACTION_BATCH_DAYS >= 1
     assert USAGE_HIGH_WATER_KEY == "usage.compaction.high_water_day"
+
+
+def test_批窗口内已汇总日不被删除() -> None:
+    """回归：批窗口里混着「本批无明细、早已汇总」的日时，turns/sessions 存在行
+    不得被冲掉。
+
+    账号迁移会把早于本节点高水位的旧明细导进来，此时 ``_pending_range`` 取
+    ``min(高水位, 最早明细)`` 起点，窗口尾部可能覆盖「已汇总、无新明细」的日。
+    旧实现无条件按窗口 DELETE 这两张存在行表、只在窗口内有 raw 时才重插——
+    那些日的 turns / sessions 计数就永久丢了（明细已清、不会重新聚合）。
+    """
+    import tempfile
+
+    store = sqlite_node_store(Path(tempfile.mkdtemp(prefix="awb-cmp9-")) / "ops")
+    op = _op(store)
+    ws = store.create_workspace(op, "default")
+    session = store.create_session(op, ws, title="s")
+
+    # 第一批收口 [d-40, d-33)：d-40 与 d-34（批尾前一天）都进汇总，高水位推进到 d-33。
+    _seed_turn(store, op, session["id"], created_at=_shanghai_iso(40), input_tokens=10,
+               turn_group="g-old")
+    _seed_turn(store, op, session["id"], created_at=_shanghai_iso(34), input_tokens=20,
+               turn_group="g-old2")
+    compact_usage_days(store)
+    with store._session() as s:
+        tgd_before = int(s.scalar(text("SELECT COUNT(*) FROM usage_turn_group_days")) or 0)
+        sess_before = int(s.scalar(text("SELECT COUNT(*) FROM usage_session_days")) or 0)
+    assert (tgd_before, sess_before) == (2, 2)
+
+    # 模拟迁移导入一批更早明细（d-35），下一批窗口 [d-35, d-30) 因而把已汇总、
+    # 本批无明细的 d-34 也圈进来。
+    _seed_turn(store, op, session["id"], created_at=_shanghai_iso(35), input_tokens=30,
+               turn_group="g-imported")
+    compact_usage_days(store)
+
+    with store._session() as s:
+        tgd_after = int(s.scalar(text("SELECT COUNT(*) FROM usage_turn_group_days")) or 0)
+        sess_after = int(s.scalar(text("SELECT COUNT(*) FROM usage_session_days")) or 0)
+    # 旧实现：窗口内 d-34 的存在行被删且不重插 → 只剩 2（d-40 与 d-35）。
+    assert tgd_after == 3, "已汇总日的轮次存在行不得被批窗口 DELETE 冲掉"
+    assert sess_after == 3, "已汇总日的会话存在行不得被批窗口 DELETE 冲掉"
+    assert store.usage_overview(days=280)["totals"]["turns"] == 3
+    assert store.usage_overview(days=280)["totals"]["sessions"] == 1

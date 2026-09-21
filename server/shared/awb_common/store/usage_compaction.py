@@ -269,14 +269,18 @@ def compact_usage_days(
                 ).mappings()
             ]
             # 与既有汇总行合并：同键相加（usage_daily），turn_group / session 维度
-            # 先删重插（每行是「出现过一次」的存在行，重聚合窗口内的行集与旧行集
-            # 求并——直接按窗口 DELETE 再 INSERT，不影响窗口外的已清理日）。
+            # 是「出现过一次」的存在行，窗口内行集与新聚合行集**求并**。窗口里可能
+            # 混着「本批新明细」与「更早批次已汇总、本批无明细的日」（账号迁移把早于
+            # 高水位的旧明细导进来时会命中）——直接按窗口 DELETE 会把后者一起冲掉，
+            # 而它们的明细已经清掉、永远不会被重新聚合，那些日的 turns / sessions
+            # 计数就永久丢了。所以和 usage_daily 一样先读既有行求并，再删重插。
             existing_daily = {
                 (str(r["day"]), str(r["operator_id"]), str(r["engine"]), str(r["model"])): dict(r)
                 for r in s.execute(
                     text(
                         "SELECT id, day, operator_id, engine, model, input_tokens, output_tokens, "
-                        "cache_read_tokens, cache_creation_tokens, total_cost_usd, turns "
+                        "cache_read_tokens, cache_creation_tokens, total_cost_usd, turns, "
+                        "created_at "
                         "FROM usage_daily WHERE day >= :d0 AND day < :d1"
                     ),
                     params,
@@ -306,22 +310,62 @@ def compact_usage_days(
                 )
             for leftover in existing_daily.values():
                 merged_daily.append(dict(leftover))  # 窗口内已汇总日：原样保留
+
+            # turn_group 存在行：键 (day, operator_id, turn_group)，with_usage 取或。
+            existing_tgd = {
+                (str(r["day"]), str(r["operator_id"]), str(r["turn_group"])): dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT id, day, operator_id, turn_group, with_usage, created_at "
+                        "FROM usage_turn_group_days WHERE day >= :d0 AND day < :d1"
+                    ),
+                    params,
+                ).mappings()
+            }
+            merged_tgd: list[dict[str, Any]] = []
+            for row in tgd_rows:
+                key = (row["day"], row["operator_id"], row["turn_group"])
+                base = existing_tgd.pop(key, None)
+                if base is None:
+                    merged_tgd.append(row)
+                    continue
+                merged_tgd.append({**base, "with_usage": bool(base["with_usage"]) or row["with_usage"]})
+            for leftover in existing_tgd.values():
+                merged_tgd.append(dict(leftover))
+
+            # session 存在行：键 (day, operator_id, session_id)，纯并集。
+            existing_sess = {
+                (str(r["day"]), str(r["operator_id"]), str(r["session_id"])): dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT id, day, operator_id, session_id, created_at "
+                        "FROM usage_session_days WHERE day >= :d0 AND day < :d1"
+                    ),
+                    params,
+                ).mappings()
+            }
+            merged_sess: list[dict[str, Any]] = []
+            for row in sess_rows:
+                key = (row["day"], row["operator_id"], row["session_id"])
+                base = existing_sess.pop(key, None)
+                merged_sess.append(row if base is None else {**base})
+            for leftover in existing_sess.values():
+                merged_sess.append(dict(leftover))
+
             if merged_daily:
                 s.execute(text("DELETE FROM usage_daily WHERE day >= :d0 AND day < :d1"), params)
                 s.execute(insert(UsageDailyRow), merged_daily)
-            if tgd_rows or True:
+            if merged_tgd:
                 s.execute(
                     text("DELETE FROM usage_turn_group_days WHERE day >= :d0 AND day < :d1"),
                     params,
                 )
-            if tgd_rows:
-                s.execute(insert(UsageTurnGroupDayRow), tgd_rows)
-            if sess_rows or True:
+                s.execute(insert(UsageTurnGroupDayRow), merged_tgd)
+            if merged_sess:
                 s.execute(
                     text("DELETE FROM usage_session_days WHERE day >= :d0 AND day < :d1"), params
                 )
-            if sess_rows:
-                s.execute(insert(UsageSessionDayRow), sess_rows)
+                s.execute(insert(UsageSessionDayRow), merged_sess)
             deleted = s.execute(
                 text("DELETE FROM turns WHERE created_at >= :d0 AND created_at < :d1"), params
             ).rowcount
