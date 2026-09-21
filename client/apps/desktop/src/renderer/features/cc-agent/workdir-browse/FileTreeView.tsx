@@ -474,23 +474,6 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     [],
   );
 
-  if (tree.initialLoading) {
-    // 本地首个 listDir <50ms,门控内保持空白(规则 7);远程慢通道超过阈值
-    // 后浮现 spinner + 提示,避免长空白被读成"项目是空的 / 坏了"。
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-2">
-        {showInitialSpinner && (
-          <>
-            <Spinner size={16} className="text-[var(--cmd-palette-item-meta)]" />
-            <span className="text-12 text-[var(--cmd-palette-item-meta)]">
-              {t('ccAgent.workdirBrowse.treeLoading')}
-            </span>
-          </>
-        )}
-      </div>
-    );
-  }
-
   /** dataTransfer 是否携带外部文件(区别于树内移动的自定义 MIME)。 */
   const hasExternalFilePayload = (types: ArrayLike<string>): boolean => {
     for (let i = 0; i < types.length; i++) {
@@ -657,6 +640,27 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
   const handleRowDrop = useCallback((entry: DirEntry, event: DragEvent<HTMLDivElement>) => {
     handleTreeDropRef.current(event, { type: entry.type, relPath: entry.relPath });
   }, []);
+
+  if (tree.initialLoading) {
+    // 本地首个 listDir <50ms,门控内保持空白(规则 7);远程慢通道超过阈值
+    // 后浮现 spinner + 提示,避免长空白被读成"项目是空的 / 坏了"。
+    // 必须在全部 hook 之后:首渲染 initialLoading=true 提前返回,数据到达后
+    // 第二次渲染会继续往下走到新增 hook,早返回放在 hook 中间会让两次渲染的
+    // hook 数不同,React 直接抛 "Rendered more hooks than during the previous
+    // render"。
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2">
+        {showInitialSpinner && (
+          <>
+            <Spinner size={16} className="text-[var(--cmd-palette-item-meta)]" />
+            <span className="text-12 text-[var(--cmd-palette-item-meta)]">
+              {t('ccAgent.workdirBrowse.treeLoading')}
+            </span>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div

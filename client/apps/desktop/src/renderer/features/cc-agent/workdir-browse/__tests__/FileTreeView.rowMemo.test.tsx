@@ -78,4 +78,39 @@ describe('FileTreeRow memoization', () => {
     });
     expect(rowSeq(container, 'README.md')).toBe(seqBefore);
   });
+
+  it('keeps the hook count stable across the initial-loading early return', async () => {
+    // 首渲染 initialLoading=true 走 loading 占位提前返回,数据到达后第二次渲染
+    // 继续往下执行。若早返回排在 hook 中间(新增 hook 在它之后),两次渲染的 hook
+    // 数不同,React 抛 "Rendered more hooks than during the previous render",
+    // 整个路由崩掉。这条用例把该顺序钉死:两次渲染都必须成功。
+    const loadingTree: UseFileTreeReturn = { ...makeTree(), initialLoading: true };
+    const readyTree: UseFileTreeReturn = { ...makeTree(), initialLoading: false };
+
+    function LoadingHarness(): React.ReactElement {
+      const [ready, setReady] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setReady(true)}>
+            ready
+          </button>
+          <FileTreeView
+            tree={ready ? readyTree : loadingTree}
+            rootName="beatrice"
+            selectedPath={null}
+            onSelectFile={STABLE_SELECT}
+          />
+        </>
+      );
+    }
+
+    const { container } = render(<LoadingHarness />);
+    // 首渲染:loading 占位,还没有行。
+    expect(rowSeq(container, 'README.md')).toBeNull();
+    await act(async () => {
+      screen.getByRole('button', { name: 'ready' }).click();
+    });
+    // 第二次渲染走到全部 hook 并渲染出树;hook 数不一致会在这里抛错。
+    expect(Number(rowSeq(container, 'README.md'))).toBeGreaterThan(0);
+  });
 });
