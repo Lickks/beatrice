@@ -9,7 +9,8 @@
  *   1. 首次 mount：从 xtermPool 拿 Terminal 实例 → `terminal.open(slot)` → fit
  *      → state.created === false → IPC create PTY → patchState({ created: true })
  *   2. 用户输入 → xterm onData → IPC.terminal.write(id, data)
- *   3. PTY 输出 → main 推 terminal:data event → 自己按 id filter → terminal.write(chunk)
+ *   3. PTY 输出 → main 推 terminal:data event → preload keyed 路由按 tabId 派发
+ *      （E7:只收本终端的帧）→ terminal.write(chunk)
  *   4. PTY 退出 → state.exited 填上 → 渲染 overlay（退出码 / 被平台回收 + Restart）
  *   5. unmount（切页签 / 换宿主）：仅离开 DOM，xterm 实例和 PTY 都保活
  *   6. 真正销毁（用户关掉这条终端）：disposeXterm + IPC.terminal.dispose
@@ -100,15 +101,15 @@ export function TerminalTabBody({ state, ctx, active, onExitedSuccessfully }: Pr
       });
     });
 
-    // 订阅 main 推过来的 PTY 输出 / 退出,按 tabId filter
-    const offData = window.electronAPI.terminal.onData((evt: unknown) => {
-      const data = evt as TerminalDataEvent;
-      if (!aliveRef.current || data.id !== tabId) return;
+    // 订阅 main 推过来的 PTY 输出 / 退出。preload 是 keyed 路由(E7):按 tabId
+    // 订阅,回调只收命中本终端的帧 —— 隐藏 tab 的 xterm.write 照常走解析 +
+    // scrollback(数据到达语义不变,改的只是分发)。
+    const offData = window.electronAPI.terminal.onData(tabId, (data: TerminalDataEvent) => {
+      if (!aliveRef.current) return;
       entry.terminal.write(data.chunk);
     });
-    const offExit = window.electronAPI.terminal.onExit((evt: unknown) => {
-      const ex = evt as TerminalExitEvent;
-      if (!aliveRef.current || ex.id !== tabId) return;
+    const offExit = window.electronAPI.terminal.onExit(tabId, (ex: TerminalExitEvent) => {
+      if (!aliveRef.current) return;
       patchState({ exited: ex.exit });
       // 成功退出（码 0、非被信号杀、非平台回收）自动关页签 —— 「失败才留」。
       // 非 0 的留在原地，页签上带退出码，用户能看到刚才那条命令是怎么挂的。

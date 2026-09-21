@@ -27,6 +27,7 @@ import { decodeOutputBuffer } from '../commands/decodeOutput.js';
 import { createLogger } from '../logger.js';
 import { resolveShellById } from '../terminal/shellResolver.js';
 import { HostCommandShell, planResidentShell } from './host-shell.js';
+import { HostOutputAccumulator, MAX_OUTPUT_BYTES } from './hostOutputAccumulator.js';
 import { globHostFiles, grepHostFiles, type GrepOptions } from './host-search.js';
 
 const log = createLogger('mcp/beatrice_host');
@@ -34,6 +35,12 @@ const log = createLogger('mcp/beatrice_host');
 /** 与 ssh_exec 同口径,模型对这套数字已经有预期。 */
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
+/**
+ * 回给模型的**字符**数上限,与 ssh_exec 同口径。
+ * 内存层面的输出上限是 MAX_OUTPUT_BYTES(8 MiB,HostOutputAccumulator):超限
+ * 继续排空、命令执行完、不终止进程。字符截断只发生在 accumulator 结果已 ≤ 8 MiB
+ * 之后的最后一步(超限时 head+tail 本身就远小于它)。
+ */
 const OUTPUT_CAP_CHARS = 32_000;
 
 /**
@@ -196,7 +203,7 @@ export function createHostShellHolder(): HostShellHolder {
   return {
     run(req) {
       if (!plan || req.detached || (req.shell ?? 'default') === 'gitbash') return null;
-      if (!shell) shell = new HostCommandShell(plan, childEnv(), OUTPUT_CAP_CHARS);
+      if (!shell) shell = new HostCommandShell(plan, childEnv());
       const timeout = Math.min(
         Math.max(Number(req.timeoutMs) || DEFAULT_TIMEOUT_MS, 1),
         MAX_TIMEOUT_MS,
@@ -230,6 +237,19 @@ export function createHostShellHolder(): HostShellHolder {
 }
 
 export async function runHostCommand(req: HostExecRequest): Promise<HostExecResult> {
+  return runHostCommandWithCap(req, MAX_OUTPUT_BYTES);
+}
+
+/**
+ * oneshot 执行,输出上限可注入(生产 = MAX_OUTPUT_BYTES;测试注入小上限验证同一条
+ * 合同)。收流用 resident 路径同一个 HostOutputAccumulator:超限保 head/tail 丢
+ * 中间、继续排空到命令结束、结果标 truncated —— 不杀进程。字符截断(模型侧 32k
+ * 口径)是结果上的最后一步,与内存上限分离。
+ */
+export async function runHostCommandWithCap(
+  req: HostExecRequest,
+  outputCapBytes: number,
+): Promise<HostExecResult> {
   const { file, args, shell } = planShell(req.command, req.shell ?? 'default');
   const cwd = req.cwd?.trim() || undefined;
   const env = childEnv();
@@ -258,20 +278,17 @@ export async function runHostCommand(req: HostExecRequest): Promise<HostExecResu
       detached: process.platform !== 'win32',
     });
     // 收原始字节,不在 chunk 边界 toString —— 多字节字符可能被切在两个 chunk 之间。
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
+    // 增量 accumulator:峰值内存与 cap 同级,与命令总输出量无关。
+    const stdout = new HostOutputAccumulator(outputCapBytes);
+    const stderr = new HostOutputAccumulator(outputCapBytes);
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       if (child.pid) killTree(child.pid);
     }, timeout);
 
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdoutChunks.push(chunk);
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderrChunks.push(chunk);
-    });
+    child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
     if (req.input !== undefined) {
       child.stdin?.end(req.input);
     } else {
@@ -284,14 +301,20 @@ export async function runHostCommand(req: HostExecRequest): Promise<HostExecResu
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      const out = cap(decodeOutputBuffer(Buffer.concat(stdoutChunks)));
-      const err = cap(decodeOutputBuffer(Buffer.concat(stderrChunks)));
+      // 先整段解码再按字符截断 —— 先切字节会把多字节字符切成两半。
+      // (超限结果的窗口切点已在字节层对齐到字符边界,见 hostOutputAccumulator。)
+      const outRaw = decodeOutputBuffer(stdout.result().text);
+      const errRaw = decodeOutputBuffer(stderr.result().text);
+      const out = cap(outRaw);
+      const err = cap(errRaw);
       resolve({
         shell,
         stdout: out.text,
         stderr: err.text,
         exitCode: code,
-        ...(out.truncated || err.truncated ? { truncated: true as const } : {}),
+        ...(out.truncated || err.truncated || stdout.result().truncated || stderr.result().truncated
+          ? { truncated: true as const }
+          : {}),
         ...(timedOut ? { timedOut: true as const } : {}),
       });
     });

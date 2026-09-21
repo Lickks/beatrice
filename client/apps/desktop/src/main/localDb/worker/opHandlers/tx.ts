@@ -76,6 +76,8 @@ export function tx(db: Database.Database, args: unknown): unknown {
       return sessionsRenameTitles(db, txArgs);
     case 'sessions.setStatus':
       return sessionsSetStatus(db, txArgs);
+    case 'sessions.softDeleteByWorkspace':
+      return sessionsSoftDeleteByWorkspace(db, txArgs);
     case 'session.agentSwitchFallback':
       return sessionAgentSwitchFallback(db, txArgs);
     case 'message.delete':
@@ -570,6 +572,52 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
     workspaceKind: string | null;
     status: 'active' | 'archived';
   }>;
+}
+
+// AWB 工作区删除后的本地批量软删(E11d):按 (remote_host_id, working_dir 前缀) 一条
+// UPDATE 软删全部命中行并返回确切 id 集合。数量无上限,单事务保证「要么全删、要么不动」。
+// 本文件是 inproc 回滚口;默认热路径走 file worker 的同名 handler(client/WorkerThreadTransport.ts)。
+// 两份实现必须同步,typecheck 抓不到 drift。
+function sessionsSoftDeleteByWorkspace(
+  db: Database.Database,
+  args: unknown,
+): { deletedSessionIds: string[] } {
+  const payload = asRecord(args, 'sessions.softDeleteByWorkspace args');
+  const remoteHostId = expectString(payload.remoteHostId, 'remoteHostId');
+  const workingDirPrefix = expectString(payload.workingDirPrefix, 'workingDirPrefix');
+  const atMs = expectNumber(payload.atMs, 'atMs');
+  if (!workingDirPrefix.includes('://')) {
+    throw invalidArgs(`invalid workingDirPrefix: ${workingDirPrefix}`);
+  }
+  // 前缀匹配必须落在 path 段边界上:`awb://demo` 命中 `awb://demo` 与 `awb://demo/sub`,
+  // 绝不命中 `awb://demo2`。转义只作用于用户前缀,结尾的 /% 是匹配通配符,不能转义。
+  const trimmedPrefix = workingDirPrefix.replace(/[\\\/]+$/, '');
+  const boundaryPattern = `${escapeLikePattern(trimmedPrefix)}/%`;
+  const selectIds = db.prepare(
+    `SELECT id FROM sessions
+     WHERE remote_host_id = ?
+       AND status != 'deleted'
+       AND (working_dir = ? OR working_dir LIKE ? ESCAPE '\\')`,
+  );
+  const softDelete = db.prepare(
+    `UPDATE sessions SET status = 'deleted', updated_at = ? WHERE id = ?`,
+  );
+  const transaction = db.transaction(() => {
+    const hits = selectIds.all(
+      remoteHostId,
+      trimmedPrefix,
+      boundaryPattern,
+    ) as Array<{ id: string }>;
+    const now = Math.floor(atMs);
+    for (const row of hits) softDelete.run(now, row.id);
+    return hits.map((row) => row.id);
+  });
+  return { deletedSessionIds: transaction() as string[] };
+}
+
+/** LIKE 通配符转义(% _ \),配合 ESCAPE '\\' 使用,防止工作区名带特殊字符误命中。 */
+function escapeLikePattern(pattern: string): string {
+  return pattern.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
 function codexImportMessages(db: Database.Database, args: unknown): { changed: number } {

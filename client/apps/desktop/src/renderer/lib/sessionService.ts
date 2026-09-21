@@ -205,6 +205,17 @@ export async function setStatus(sessionId: string, status: SessionStatus): Promi
 }
 
 /**
+ * AWB 工作区删除后的本地批量软删(E11d):main 按 (remoteHostId, workingDir 前缀)
+ * 一条事务软删全部命中行并返回确切 id。无 1000 条上限;SSH / 其他工作区不受影响。
+ */
+export async function softDeleteByWorkspace(input: {
+  remoteHostId: string;
+  workingDirPrefix: string;
+}): Promise<{ deletedSessionIds: string[] }> {
+  return wrap(window.electronAPI.localDb.sessions.softDeleteByWorkspace(input));
+}
+
+/**
  * 单字段 bump：把 sessions.user_send_at 设为 atMs（默认 now）。
  * 不返回 row、不刷 updatedAt。renderer 在用户按下发送的瞬间触发。
  */

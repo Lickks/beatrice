@@ -904,6 +904,7 @@ function FileBrowserBodyWithWorkdir({
                 gitStatusByPath={git.statusByPath}
                 gitFolderKinds={git.folderKinds}
                 gitIgnoredPathSet={git.ignoredPathSet}
+                gitDirtyAncestors={git.dirtyAncestors}
                 gitChangesOnly={git.changesOnly}
                 onSelectFile={handleSelectFile}
                 onPreviewImage={handlePreviewImage}

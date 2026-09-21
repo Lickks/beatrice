@@ -129,6 +129,8 @@ import type {
   ReviewSwitchRequest,
   ReviewSwitchResult,
 } from '../shared/gitReviewWire';
+import type { TerminalDataEvent, TerminalExitEvent } from '../shared/terminal-bridge';
+import { createKeyedIpcRouter } from './terminalRouter';
 import type {
   RsbWindowCommandRouteRequest,
   RsbWindowCommandRouteResult,
@@ -442,10 +444,34 @@ const fanOutDeepLinkNavigate = createIpcFanOut('deep-link:navigate');
 // 端 RightSidebarShell 订阅 → store.addTab 开新 web-browser tab。
 const fanOutRsbBrowserPopup = createIpcFanOut('rsb:browser-popup');
 const fanOutRsbNativePopupEvent = createIpcFanOut(RSB_NATIVE_POPUP_EVENT_CHANNEL);
-// RSB terminal plugin: main 端 PTY onData / onExit 推过来,renderer 按 id filter。
-// 每个 tab 自己订阅,fanOut 内部去重 ipcRenderer.on 绑定。
-const fanOutTerminalData = createIpcFanOut('terminal:data');
-const fanOutTerminalExit = createIpcFanOut('terminal:exit');
+// RSB terminal plugin: main 端 PTY onData / onExit 推过来。
+// E7:这两条**不走广播 fanOut** —— keyed router 按帧里的 terminal id 唯一路由,
+// 每帧只派发给命中 id 的 callback(N 个 tab 常驻时其余 N-1 个订阅者零成本)。
+// exit 低频,但与 data 共用同一套 keyed 订阅形状,renderer 两边用法一致。
+const terminalDataRouter = createKeyedIpcRouter<TerminalDataEvent>({
+  bind: (handler) => {
+    const bridge = (_event: Electron.IpcRendererEvent, payload: unknown): void =>
+      handler(payload as TerminalDataEvent);
+    ipcRenderer.on('terminal:data', bridge);
+    return () => ipcRenderer.removeListener('terminal:data', bridge);
+  },
+  keyOf: (payload) =>
+    payload && typeof payload === 'object' && typeof (payload as { id?: unknown }).id === 'string'
+      ? (payload as { id: string }).id
+      : null,
+});
+const terminalExitRouter = createKeyedIpcRouter<TerminalExitEvent>({
+  bind: (handler) => {
+    const bridge = (_event: Electron.IpcRendererEvent, payload: unknown): void =>
+      handler(payload as TerminalExitEvent);
+    ipcRenderer.on('terminal:exit', bridge);
+    return () => ipcRenderer.removeListener('terminal:exit', bridge);
+  },
+  keyOf: (payload) =>
+    payload && typeof payload === 'object' && typeof (payload as { id?: unknown }).id === 'string'
+      ? (payload as { id: string }).id
+      : null,
+});
 // RSB web-browser plugin:guest webview 内 Cmd/Ctrl+L 路由。main 端
 // webview-security before-input-event 拦截 → 通知 host renderer 让 active 的
 // BrowserTabBody 调 chrome.focusUrlBar()。
@@ -1051,7 +1077,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // RSB terminal tab(PTY 后端 + xterm.js)
   // - create / write / resize / dispose / restart: 单 PTY 生命周期管理
   // - listAvailableShells / get|setDefaultShellPref: Settings 个性化下拉用
-  // - onData / onExit: main → renderer 推送(fanOut 内部一次绑定多订阅,每个 tab 自己按 id filter)
+  // - onData / onExit: main → renderer 推送(keyed router 按 terminal id 唯一路由,
+  //   每 tab 订阅自己的 id;见 preload/terminalRouter.ts)
   terminal: {
     create: (params: unknown) => ipcRenderer.invoke('terminal:create', params),
     write: (id: string, data: string) => ipcRenderer.invoke('terminal:write', id, data),
@@ -1065,8 +1092,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('terminal:set-default-shell-pref', value),
     getDock: () => ipcRenderer.invoke('terminal:get-dock'),
     setDock: (value: string) => ipcRenderer.invoke('terminal:set-dock', value),
-    onData: (cb: IpcCallback) => fanOutTerminalData(cb),
-    onExit: (cb: IpcCallback) => fanOutTerminalExit(cb),
+    // E7 keyed 订阅:第一个参数是 terminal id,回调只收命中该 id 的帧。
+    onData: (id: string, cb: IpcCallback) => terminalDataRouter.subscribe(id, cb as (payload: TerminalDataEvent) => void),
+    onExit: (id: string, cb: IpcCallback) => terminalExitRouter.subscribe(id, cb as (payload: TerminalExitEvent) => void),
   },
 
   // 应用级快捷键 (shared/appShortcuts registry 的用户 override 通道)。
@@ -2545,7 +2573,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       workdir: string;
       hideMetaFiles?: boolean;
       subscriptionId?: string;
-    }): Promise<{ ok: boolean }> => ipcRenderer.invoke('maker:file-browser:start-watch', params),
+    }): Promise<{ ok: boolean; code?: string }> =>
+      ipcRenderer.invoke('maker:file-browser:start-watch', params),
     stopWatch: (params: {
       remoteHostId?: string | null;
       workdir: string;
@@ -4811,6 +4840,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       /** interrupted-turn-resume:用户对中断提示点「忽略」,写一次正常收尾时刻。 */
       ackInterrupted: (id: string): Promise<void> =>
         ipcRenderer.invoke('local-db:sessions:ack-interrupted', id),
+      /** AWB 工作区删除后的本地批量软删(E11d):按 host + workingDir 前缀一次事务
+       *  软删全部命中行,返回确切 id 集合(无 1000 条上限)。 */
+      softDeleteByWorkspace: (input: {
+        remoteHostId: string;
+        workingDirPrefix: string;
+      }): Promise<{ deletedSessionIds: string[] }> =>
+        ipcRenderer.invoke('local-db:sessions:soft-delete-by-workspace', input),
       // Stage 2 C2: fork 已迁到 electronAPI.maker.fork (走 maker:fork IPC)。
     },
     conversations: {

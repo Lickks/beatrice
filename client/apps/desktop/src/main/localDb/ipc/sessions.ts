@@ -1710,6 +1710,47 @@ export function registerSessionIpc(
     return updated;
   });
 
+  /**
+   * AWB 工作区删除后的本地批量软删(E11d):按 (remote_host_id, working_dir 前缀)
+   * 一条事务软删全部命中行并返回确切 id。数量无上限 —— 旧实现靠 renderer 先
+   * list(1000) 再逐个 patch,超过 1000 条的会话永远漏删。
+   *
+   * SSH 项目天然隔离:WHERE 带 remote_host_id,且前缀必须以 `awb://` 或 `ssh://`
+   * 开头(调 SSH 项目删除时传的是该 ssh host 的 id,同样带 host 维度)。
+   * 沿用既有副作用:逐行广播 sessions:patched(本机窗口 + device-link tap)、
+   * agent-island 通知、worktree 回收调度、turn change-set 清理与 hook 附件目录清理。
+   */
+  ipcMain.handle(
+    'local-db:sessions:soft-delete-by-workspace',
+    async (_e, input: unknown): Promise<{ deletedSessionIds: string[] }> => {
+      const payload = requireObject(input, 'input');
+      const remoteHostId = requireString(payload.remoteHostId, 'remoteHostId');
+      const workingDirPrefix = requireString(payload.workingDirPrefix, 'workingDirPrefix');
+      if (!workingDirPrefix.includes('://')) {
+        throwIpcError('INVALID_PARAMS', `invalid workingDirPrefix: ${workingDirPrefix}`);
+      }
+      const ownerScope = captureOwnerScope();
+      const dbClient = getDbClient();
+      const atMs = Date.now();
+      const { deletedSessionIds } = await dbClient.tx('sessions.softDeleteByWorkspace', {
+        remoteHostId,
+        workingDirPrefix,
+        atMs,
+      });
+      if (deletedSessionIds.length === 0) return { deletedSessionIds };
+      if (!isOwnerScopeCurrent(ownerScope)) return { deletedSessionIds };
+      for (const sessionId of deletedSessionIds) {
+        broadcastSessionPatched(sessionId, { status: 'deleted' }, ownerScope);
+        scheduleWorktreeRecycleForStatusChange(sessionId, 'deleted', {
+          ownerScope,
+          mediaDb: dbClient.drizzle,
+        });
+        removeHookAttachmentDir(sessionId, 'deleted');
+      }
+      return { deletedSessionIds };
+    },
+  );
+
   // fork-session: 已迁到 maker-ipc/fork.ts (Stage 2 C2), IPC channel 改名 maker:fork。
   // 业务函数 forkSessionAtMessage 仍在 apps/desktop/src/main/maker-orchestration/fork.ts, 内部 SDK 调用
   // 走 maker-core 的 Maker.forkSdkSession (Codex 自动抛 NotSupportedError)。

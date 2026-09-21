@@ -60,7 +60,11 @@ import {
 } from './chat-file.js';
 import { isTransientDeviceExportStatusError } from './device-export-status-error.js';
 import { makeSshChunkExecutor } from './ssh-media.js';
-import { awbWebSocketWatchRegistry } from './awb-watch.js';
+import {
+  AWB_WATCH_UNSUPPORTED,
+  awbWebSocketWatchRegistry,
+  isAwbWatchUnsupportedError,
+} from './awb-watch.js';
 import { sshFsStreamRegistry } from './ssh-watch.js';
 import { getRemoteFileBrowser } from './remote-deps.js';
 import { getRemoteWatchRegistry } from './remote-watch.js';
@@ -150,6 +154,7 @@ function sshProjectWorkdir(
 import { awbGitCheckIgnore, awbGitStatus } from '../awb/gitStatus.js';
 import {
   awbTempArchiveRelPath,
+  cleanupPackedFolderArchive,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
   isFolderZipTooLargeError,
   packLocalFolderToZip,
@@ -1473,7 +1478,7 @@ export function registerFileBrowserIpc(): void {
             files: packed.files.length,
             emptyDirs: packed.emptyDirs.length,
             skipped: packed.skipped.length,
-            zipBytes: packed.buffer.byteLength,
+            zipBytes: packed.packedBytes,
             errors: packed.errors.length,
           });
           packedFolders.push({ folder, packed });
@@ -1531,6 +1536,9 @@ export function registerFileBrowserIpc(): void {
 
       // ── AWB folder upload / extract ──────────────────────────────────────
       for (const { folder, packed } of packedFolders) {
+        // Zero-partial-landing: the temp archive is removed on every exit
+        // path below (success, upload/extract failure).
+        const packedArchivePath = packed.archivePath;
         try {
           if (packed.files.length === 0 && packed.emptyDirs.length === 0) {
             // Empty folder is a valid upload: just create the destination dir.
@@ -1562,7 +1570,7 @@ export function registerFileBrowserIpc(): void {
           }
 
           const archiveRel = awbTempArchiveRelPath(folder.base);
-          const totalBytes = Math.max(packed.totalUncompressedBytes, packed.buffer.byteLength);
+          const totalBytes = Math.max(packed.totalUncompressedBytes, packed.packedBytes);
           emitProgress({
             phase: 'uploading',
             totalFiles: Math.max(1, packed.files.length),
@@ -1573,10 +1581,12 @@ export function registerFileBrowserIpc(): void {
             errors: [...errors],
           });
 
+          // Upload reads the validated temp archive from disk. Single-buffer
+          // until the transport exposes a streaming upload (E2 alignment).
           await awbUploadBytes(
             args.workdir,
             archiveRel,
-            packed.buffer,
+            await fsPromises.readFile(packedArchivePath),
             pathMod.basename(archiveRel),
           );
 
@@ -1640,6 +1650,8 @@ export function registerFileBrowserIpc(): void {
             localPath: folder.localPath,
             message: err instanceof Error ? err.message : String(err),
           });
+        } finally {
+          await cleanupPackedFolderArchive(packedArchivePath);
         }
       }
 
@@ -1755,6 +1767,9 @@ export function registerFileBrowserIpc(): void {
       return { ok: true };
     }
     if (isAwbRemoteHostId(args.remoteHostId)) {
+      // /fs/watch 是 AWB 文件树的唯一推送通道。服务器没有该路由(旧节点握手
+      // 403/404/405)时把稳定错误码透传给 renderer:它渲染「不支持自动刷新」
+      // 占位并保留初始树 + 手动刷新,main 侧不存在任何轮询兜底。
       try {
         await awbWebSocketWatchRegistry.start(
           window,
@@ -1775,6 +1790,10 @@ export function registerFileBrowserIpc(): void {
           },
         );
       } catch (err) {
+        if (isAwbWatchUnsupportedError(err)) {
+          log.info('AWB watch unsupported by server', { workdir: args.workdir });
+          return { ok: false, code: AWB_WATCH_UNSUPPORTED };
+        }
         log.warn('AWB start-watch failed', { workdir: args.workdir, error: String(err) });
       }
       return { ok: true };

@@ -27,8 +27,13 @@ vi.mock('react-i18next', () => ({
 
 /** 抓住 onExit 的订阅回调，测试里手动触发退出事件。 */
 let fireExit: ((evt: { id: string; exit: TerminalExitInfo }) => void) | null = null;
+/** E7 keyed 订阅的 mock 按 id 收口:注册 id 之外的帧不派发(过滤在 preload)。 */
+let exitSubscriptions: Map<string, (evt: { id: string; exit: TerminalExitInfo }) => void> | null =
+  null;
 
 function installTerminalApi() {
+  exitSubscriptions = new Map();
+  fireExit = null;
   (globalThis as unknown as { window: { electronAPI: unknown } }).window.electronAPI = {
     terminal: {
       create: vi.fn().mockResolvedValue({ shellId: 'bash', shellDisplayName: 'AWB', pid: 1 }),
@@ -37,14 +42,21 @@ function installTerminalApi() {
       resize: vi.fn().mockResolvedValue(undefined),
       dispose: vi.fn().mockResolvedValue(undefined),
       onData: () => () => {},
-      onExit: (cb: (evt: { id: string; exit: TerminalExitInfo }) => void) => {
+      onExit: (id: string, cb: (evt: { id: string; exit: TerminalExitInfo }) => void) => {
+        exitSubscriptions.set(id, cb);
         fireExit = cb;
         return () => {
-          fireExit = null;
+          exitSubscriptions.delete(id);
         };
       },
     },
   };
+}
+
+/** 模拟 preload keyed 路由:只把命中注册 id 的事件派发给那个回调。 */
+function fireExitFor(id: string, exit: TerminalExitInfo): void {
+  const cb = exitSubscriptions?.get(id);
+  if (cb) cb({ id, exit });
 }
 
 function fakeEntry() {
@@ -86,6 +98,7 @@ class ResizeObserverStub {
 afterEach(() => {
   cleanup();
   fireExit = null;
+  exitSubscriptions = null;
   vi.clearAllMocks();
 });
 
@@ -116,7 +129,7 @@ describe('TerminalTabBody exit handling', () => {
     renderBody(onExitedSuccessfully);
 
     await act(async () => {
-      fireExit?.({ id: 'wst_1', exit: { code: 0, signal: null } });
+      fireExitFor('wst_1', { code: 0, signal: null });
     });
 
     expect(onExitedSuccessfully).toHaveBeenCalledTimes(1);
@@ -128,7 +141,7 @@ describe('TerminalTabBody exit handling', () => {
     renderBody(onExitedSuccessfully);
 
     await act(async () => {
-      fireExit?.({ id: 'wst_1', exit: { code: 3, signal: null } });
+      fireExitFor('wst_1', { code: 3, signal: null });
     });
 
     // 非 0 退出要留着 —— 用户得看见刚才那条命令是怎么挂的。
@@ -142,7 +155,7 @@ describe('TerminalTabBody exit handling', () => {
 
     await act(async () => {
       // 退出码可能是 0（shell 报"正常结束"），但被 SIGTERM 杀掉不是用户跑完了。
-      fireExit?.({ id: 'wst_1', exit: { code: 0, signal: 'SIGTERM' } });
+      fireExitFor('wst_1', { code: 0, signal: 'SIGTERM' });
     });
 
     expect(onExitedSuccessfully).not.toHaveBeenCalled();
@@ -156,7 +169,7 @@ describe('TerminalTabBody exit handling', () => {
     await act(async () => {
       // 平台按上限回收的终端必须留着并显示"已回收"——否则用户会以为是自己敲了
       // exit，而其实是平台把它拿走了。
-      fireExit?.({ id: 'wst_1', exit: { code: 0, signal: null, reason: 'capacity' } });
+      fireExitFor('wst_1', { code: 0, signal: null, reason: 'capacity' });
     });
 
     expect(onExitedSuccessfully).not.toHaveBeenCalled();
@@ -168,7 +181,7 @@ describe('TerminalTabBody exit handling', () => {
     renderBody(onExitedSuccessfully);
 
     await act(async () => {
-      fireExit?.({ id: 'some-other-tab', exit: { code: 0, signal: null } });
+      fireExitFor('some-other-tab', { code: 0, signal: null });
     });
 
     // 面板里所有终端都订阅同一个事件流、按 id 过滤；漏掉过滤会让关掉任意一条
@@ -182,7 +195,7 @@ describe('TerminalTabBody exit handling', () => {
     renderBody(undefined);
 
     await act(async () => {
-      fireExit?.({ id: 'wst_1', exit: { code: 0, signal: null } });
+      fireExitFor('wst_1', { code: 0, signal: null });
     });
 
     // 没有回调可调 —— 这里断言的是"不炸"，页签照旧留着。

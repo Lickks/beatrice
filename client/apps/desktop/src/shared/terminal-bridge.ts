@@ -94,8 +94,11 @@ export interface TerminalBridge {
   /** 终端面板停靠位置（右栏 / 底部横条）。 */
   getDock(): Promise<TerminalDock>;
   setDock(value: TerminalDock): Promise<void>;
-  /** 订阅 PTY 输出。回调每条 onData 都会被调；renderer 自己按 id filter。 */
-  onData(callback: (event: TerminalDataEvent) => void): () => void;
-  /** 订阅 PTY 退出。 */
-  onExit(callback: (event: TerminalExitEvent) => void): () => void;
+  /**
+   * 订阅 PTY 输出（E7 keyed 路由）。`id` 是这条终端的 tabId —— 回调只收命中该
+   * id 的帧,不再广播全量帧后由 renderer 过滤。同 id 多订阅各自收到。
+   */
+  onData(id: string, callback: (event: TerminalDataEvent) => void): () => void;
+  /** 订阅 PTY 退出（与 onData 同一套 keyed 订阅形状）。 */
+  onExit(id: string, callback: (event: TerminalExitEvent) => void): () => void;
 }

@@ -20,19 +20,17 @@ vi.mock('../../awb/fsBridge.js', () => ({
   awbWorkdirScope: () => ({ workspace: 'demo', rel: '' }),
 }));
 
-import {
-  AWB_WATCH_POLL_MS,
-  AwbPollingWatchRegistry,
-  AwbWebSocketWatchRegistry,
-} from '../awb-watch.js';
-import type { AwbDirEntry } from '../../awb/fsBridge.js';
+import { AwbWebSocketWatchRegistry } from '../awb-watch.js';
+import { awbListDir } from '../../awb/fsBridge.js';
+import { refreshAwbSession } from '../../awb/controlPlane.js';
+import { BrowserWindow } from 'electron';
 
-function file(name: string, relPath = name, size = 1, mtimeMs = 1): AwbDirEntry {
-  return { name, relPath, type: 'file', size, mtimeMs };
-}
-
-function dir(name: string, relPath = name): AwbDirEntry {
-  return { name, relPath, type: 'directory', size: 0, mtimeMs: 1 };
+class FakeSocket extends EventEmitter {
+  readonly OPEN = 1;
+  readyState = this.OPEN;
+  close = vi.fn();
+  terminate = vi.fn();
+  send = vi.fn();
 }
 
 function makeWindow(id = 1) {
@@ -55,209 +53,170 @@ function makeWindow(id = 1) {
   };
 }
 
-function setup(listDir: (workdir: string, relPath?: string) => Promise<AwbDirEntry[]>) {
-  const registry = new AwbPollingWatchRegistry({ listDir });
-  return { registry, listDir };
+function wsFactory(sockets: FakeSocket[]) {
+  return vi.fn((_url: string, _headers: Record<string, string>) => {
+    const socket = new FakeSocket();
+    sockets.push(socket);
+    return socket;
+  });
 }
 
-describe('AwbPollingWatchRegistry', () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  it('builds an initial recursive baseline without emitting events', async () => {
-    const listDir = vi.fn(async (_workdir: string, relPath = '') => {
-      if (!relPath) return [dir('src'), file('README.md')];
-      if (relPath === 'src') return [file('index.ts', 'src/index.ts')];
-      return [];
-    });
-    const { registry } = setup(listDir);
-    const onEvent = vi.fn();
-
-    await registry.start(makeWindow().window, 'awb://demo', {}, onEvent);
-
-    expect(listDir.mock.calls.map((call) => call[1] ?? '')).toEqual(['', 'src']);
-    expect(onEvent).not.toHaveBeenCalled();
-  });
-
-  it('emits deterministic removals, additions, then file changes with exact event shape', async () => {
-    let version = 0;
-    const listDir = vi.fn(async (_workdir: string, relPath = '') => {
-      if (!relPath) {
-        return version === 0
-          ? [dir('old'), file('same.ts', 'same.ts', 1, 1), file('swap', 'swap', 1, 1)]
-          : [dir('new'), file('same.ts', 'same.ts', 2, 2), dir('swap')];
-      }
-      if (relPath === 'old') return [file('z.ts', 'old/z.ts')];
-      if (relPath === 'new') return [file('a.ts', 'new/a.ts')];
-      if (relPath === 'swap') return version === 0 ? [] : [file('child.ts', 'swap/child.ts')];
-      return [];
-    });
-    const { registry } = setup(listDir);
-    const onEvent = vi.fn();
-    await registry.start(makeWindow().window, 'awb://demo', {}, onEvent);
-
-    version = 1;
-    await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS);
-
-    expect(onEvent.mock.calls.map(([event]) => event)).toEqual([
-      { workdir: 'awb://demo', type: 'unlink', relPath: 'old/z.ts' },
-      { workdir: 'awb://demo', type: 'unlinkDir', relPath: 'old' },
-      { workdir: 'awb://demo', type: 'unlink', relPath: 'swap' },
-      { workdir: 'awb://demo', type: 'addDir', relPath: 'new' },
-      { workdir: 'awb://demo', type: 'addDir', relPath: 'swap' },
-      { workdir: 'awb://demo', type: 'add', relPath: 'new/a.ts' },
-      { workdir: 'awb://demo', type: 'add', relPath: 'swap/child.ts' },
-      { workdir: 'awb://demo', type: 'change', relPath: 'same.ts' },
-    ]);
-  });
-
-  it('does not descend ignored directories and filters meta, temp, and OS junk files', async () => {
-    const listDir = vi.fn(async (_workdir: string, relPath = '') => {
-      if (!relPath) {
-        return [
-          dir('.git'),
-          dir('node_modules'),
-          file('Foo.cs.meta'),
-          file('ghost.xdt-tmp'),
-          file('.DS_Store'),
-          file('Thumbs.db'),
-          file('visible.ts'),
-        ];
-      }
-      throw new Error(`ignored directory was traversed: ${relPath}`);
-    });
-    const { registry } = setup(listDir);
-    const onEvent = vi.fn();
-    await registry.start(makeWindow().window, 'awb://demo', { hideMetaFiles: true }, onEvent);
-
-    await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS);
-    expect(listDir).toHaveBeenCalledTimes(2);
-    expect(onEvent).not.toHaveBeenCalled();
-  });
-
-  it('uses fixed-delay polling so a slow scan cannot overlap the next poll', async () => {
-    let active = 0;
-    let maxActive = 0;
-    let resolvePoll!: (entries: AwbDirEntry[]) => void;
-    let call = 0;
-    const listDir = vi.fn(async () => {
-      call += 1;
-      active += 1;
-      maxActive = Math.max(maxActive, active);
-      try {
-        if (call === 1) return [];
-        return await new Promise<AwbDirEntry[]>((resolve) => {
-          resolvePoll = resolve;
-        });
-      } finally {
-        active -= 1;
-      }
-    });
-    const { registry } = setup(listDir);
-    await registry.start(makeWindow().window, 'awb://demo', {}, vi.fn());
-
-    await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS);
-    await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS * 5);
-    expect(listDir).toHaveBeenCalledTimes(2);
-    expect(maxActive).toBe(1);
-
-    resolvePoll([]);
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS - 1);
-    expect(listDir).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(listDir).toHaveBeenCalledTimes(3);
-  });
-
-  it('retains the last successful baseline across a failed poll', async () => {
-    let call = 0;
-    const listDir = vi.fn(async () => {
-      call += 1;
-      if (call === 1) return [file('old.ts')];
-      if (call === 2) throw new Error('temporary network failure');
-      return [file('new.ts')];
-    });
-    const { registry } = setup(listDir);
-    const onEvent = vi.fn();
-    await registry.start(makeWindow().window, 'awb://demo', {}, onEvent);
-
-    await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS);
-    expect(onEvent).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS);
-    expect(onEvent.mock.calls.map(([event]) => event)).toEqual([
-      { workdir: 'awb://demo', type: 'unlink', relPath: 'old.ts' },
-      { workdir: 'awb://demo', type: 'add', relPath: 'new.ts' },
-    ]);
-  });
-
-  it('STOP and window close cancel future polls independently per registry key', async () => {
-    const listDir = vi.fn(async () => []);
-    const { registry } = setup(listDir);
-    const first = makeWindow(1);
-    const second = makeWindow(2);
-    await registry.start(first.window, 'awb://one', {}, vi.fn());
-    await registry.start(second.window, 'awb://two', {}, vi.fn());
-
-    registry.stop(1, 'awb://one');
-    second.close();
-    await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS * 3);
-
-    expect(listDir).toHaveBeenCalledTimes(2);
-  });
-});
-
-class FakeSocket extends EventEmitter {
-  readonly OPEN = 1;
-  readyState = this.OPEN;
-  close = vi.fn();
-  terminate = vi.fn();
-  send = vi.fn();
+/** 走完 start() 里 connect 的 await factory + listener 注册,握手仍悬着。 */
+/**
+ * 调 start() 并让 connect 里的 `await socketFactory` 完成(事件监听器已挂上)。
+ * 返回包装对象而非裸 promise:async 函数 return 一个 promise 会被展平,
+ * `await helper()` 就成了 await start() 本身 —— open 之前互相等死。
+ */
+async function armedStart(
+  registry: AwbWebSocketWatchRegistry,
+  window: BrowserWindow,
+  onEvent: (event: unknown) => void,
+): Promise<{ pending: Promise<void> }> {
+  const pending = registry.start(window, 'awb://demo', {}, onEvent as never);
+  await Promise.resolve();
+  return { pending };
 }
 
-describe('AwbWebSocketWatchRegistry legacy fallback', () => {
-  it('treats 403 as an old node (missing /fs/watch route) and does not reconnect-loop', async () => {
+describe('AwbWebSocketWatchRegistry watch errors', () => {
+  beforeEach(() => {
     vi.useFakeTimers();
-    const sockets: FakeSocket[] = [];
-    const factory = vi.fn((_url: string, _headers: Record<string, string>) => {
-      const socket = new FakeSocket();
-      sockets.push(socket);
-      return socket;
-    });
-    const registry = new AwbWebSocketWatchRegistry(factory as never);
-    const { window } = makeWindow(9);
-    const onEvent = vi.fn();
-
-    const pending = registry.start(window, 'awb://demo', {}, onEvent);
-    await Promise.resolve(); // 跑完 connect 的 await factory + listener 注册
-    sockets[0].emit('unexpected-response', undefined, { statusCode: 403 });
-    await pending;
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    // 403 命中"旧节点"判定:不再按网络错误指数退避重连(工厂只建过 1 个 socket)。
-    expect(factory).toHaveBeenCalledTimes(1);
-    expect(onEvent).not.toHaveBeenCalled();
+  });
+  afterEach(() => {
     vi.useRealTimers();
+  });
+
+  /**
+   * 服务器没有 /fs/watch 能力(旧节点):Starlette 对不存在的 WebSocket 路由回
+   * 403(区别于 HTTP 路径的 404),Nginx 反代未放行时可能 404/405 —— 三者同判。
+   * 判据:稳定 UNSUPPORTED(不重连),且全树轮询已删除(60 秒内零 fs_list、零新连接)。
+   */
+  for (const statusCode of [403, 404, 405]) {
+    it(`rejects start with stable UNSUPPORTED on ${statusCode} and never falls back to polling`, async () => {
+      const sockets: FakeSocket[] = [];
+      const factory = wsFactory(sockets);
+      const registry = new AwbWebSocketWatchRegistry(factory as never);
+      const { window } = makeWindow(9);
+      const onEvent = vi.fn();
+      // 旧实现降级轮询时经 BrowserWindow.fromId 找窗口;stub 默认返回 null 会让
+      // 降级链路空转、轮询断言失真。这里让 fromId 返回真窗口,旧实现会真的
+      // 起轮询、本测试对旧实现才红得扎实。
+      const fromIdSpy = vi.spyOn(BrowserWindow, 'fromId').mockReturnValue(window);
+
+      const { pending } = await armedStart(registry, window, onEvent);
+      sockets[0].emit('unexpected-response', undefined, { statusCode });
+      // 旧实现 start() 吞掉 connect 错误并降级轮询 → promise resolve 且永不 reject;
+      // 这里用 race 限定:新实现必须在该微任务窗口内以 UNSUPPORTED reject。
+      const verdict = await Promise.race([
+        pending.then(
+          () => 'resolved' as const,
+          (err: unknown) => ({ rejected: err }) as const,
+        ),
+        (async () => {
+          for (let i = 0; i < 500; i += 1) await Promise.resolve();
+          return 'still-pending' as const;
+        })(),
+      ]);
+      expect(verdict).toMatchObject({ rejected: { code: 'UNSUPPORTED' } });
+
+      // 轮询删除的结构断言:窗口最小化/空闲 60 秒,不再产生任何周期 fs_list RPC,
+      // 也不进入重连循环(工厂只建过 1 个 socket)。
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(factory).toHaveBeenCalledTimes(1);
+      expect(awbListDir).not.toHaveBeenCalled();
+      expect(onEvent).not.toHaveBeenCalled();
+      fromIdSpy.mockRestore();
+    });
+  }
+
+  it('a start after UNSUPPORTED reconnects instead of reusing a dead entry', async () => {
+    const sockets: FakeSocket[] = [];
+    const factory = wsFactory(sockets);
+    const registry = new AwbWebSocketWatchRegistry(factory as never);
+    const first = makeWindow(11);
+    const { pending: rejected } = await armedStart(registry, first.window, vi.fn());
+    sockets[0].emit('unexpected-response', undefined, { statusCode: 403 });
+    await Promise.race([
+      rejected.catch(() => undefined),
+      (async () => {
+        for (let i = 0; i < 500; i += 1) await Promise.resolve();
+      })(),
+    ]);
+
+    // 服务端升级后重新 start(换窗口重挂 / 重新打开文件树):允许再次建连。
+    const second = makeWindow(12);
+    const retry = registry.start(second.window, 'awb://demo', {}, vi.fn() as never);
+    await Promise.resolve();
+    expect(sockets.length).toBe(2);
+    sockets[1].emit('open');
+    await retry;
   });
 
   it('still reconnects on a transient 5xx rejection', async () => {
-    vi.useFakeTimers();
     const sockets: FakeSocket[] = [];
-    const factory = vi.fn((_url: string, _headers: Record<string, string>) => {
-      const socket = new FakeSocket();
-      sockets.push(socket);
-      return socket;
-    });
+    const factory = wsFactory(sockets);
     const registry = new AwbWebSocketWatchRegistry(factory as never);
     const { window } = makeWindow(10);
 
-    const pending = registry.start(window, 'awb://demo', {}, vi.fn());
-    await Promise.resolve();
+    const { pending } = await armedStart(registry, window, vi.fn());
     sockets[0].emit('unexpected-response', undefined, { statusCode: 503 });
-    await pending;
+    await Promise.race([
+      pending.catch(() => undefined),
+      (async () => {
+        for (let i = 0; i < 500; i += 1) await Promise.resolve();
+      })(),
+    ]);
     await vi.advanceTimersByTimeAsync(60_000);
 
-    // 503 是瞬态:应重连,而不是被误判成旧节点降级。
+    // 503 是瞬态:按既有退避重连,不被误判成能力缺失。
     expect(factory.mock.calls.length).toBeGreaterThan(1);
-    vi.useRealTimers();
+  });
+
+  it('keeps the existing reconnect backoff for an abnormal socket close', async () => {
+    const sockets: FakeSocket[] = [];
+    const factory = wsFactory(sockets);
+    const registry = new AwbWebSocketWatchRegistry(factory as never);
+    const { window } = makeWindow(13);
+
+    const { pending } = await armedStart(registry, window, vi.fn());
+    sockets[0].emit('open');
+    await pending;
+    expect(factory).toHaveBeenCalledTimes(1);
+
+    sockets[0].emit('close', 1006);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(factory.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('refreshes the session then reconnects on a 4401 auth close', async () => {
+    const sockets: FakeSocket[] = [];
+    const factory = wsFactory(sockets);
+    const registry = new AwbWebSocketWatchRegistry(factory as never);
+    const { window } = makeWindow(14);
+
+    const { pending } = await armedStart(registry, window, vi.fn());
+    sockets[0].emit('open');
+    await pending;
+
+    sockets[0].emit('close', 4401);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(refreshAwbSession).toHaveBeenCalled();
+    expect(factory.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('stop tears the socket down and no reconnect fires afterwards', async () => {
+    const sockets: FakeSocket[] = [];
+    const factory = wsFactory(sockets);
+    const registry = new AwbWebSocketWatchRegistry(factory as never);
+    const { window } = makeWindow(15);
+
+    const { pending } = await armedStart(registry, window, vi.fn());
+    sockets[0].emit('open');
+    await pending;
+
+    registry.stop(window.id, 'awb://demo');
+    expect(sockets[0].close).toHaveBeenCalled();
+    const callsAtStop = factory.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(factory.mock.calls.length).toBe(callsAtStop);
   });
 });

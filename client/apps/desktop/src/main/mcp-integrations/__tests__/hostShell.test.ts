@@ -20,7 +20,6 @@ vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }));
 
 import { HostCommandShell, planResidentShell } from '../host-shell.js';
 
-const OUTPUT_CAP = 32_000;
 const isWindows = process.platform === 'win32';
 
 /** The same intent in each shell's own language. */
@@ -55,7 +54,7 @@ const dialect = isWindows
 function shellFor(): HostCommandShell {
   const plan = planResidentShell();
   if (!plan) throw new Error('no resident shell plan on this platform');
-  return new HostCommandShell(plan, process.env, OUTPUT_CAP);
+  return new HostCommandShell(plan, process.env);
 }
 
 const run = (

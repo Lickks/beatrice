@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ app: { getPath: () => 'C:\\tmp' } }));
+vi.mock('electron', () => ({
+  app: { getPath: () => 'C:\\tmp', on: vi.fn() },
+}));
 vi.mock('../../utils/atomicWriteFile', () => ({ atomicWriteFileSync: vi.fn() }));
 vi.mock('../controlPlaneUrl', async () => {
   const actual = await vi.importActual<typeof import('../controlPlaneUrl')>('../controlPlaneUrl');

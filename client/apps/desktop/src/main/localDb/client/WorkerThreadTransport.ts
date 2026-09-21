@@ -311,6 +311,8 @@ function dispatchTx(readyDb, payload) {
       return sessionsRenameTitles(readyDb, request.args);
     case 'sessions.setStatus':
       return sessionsSetStatus(readyDb, request.args);
+    case 'sessions.softDeleteByWorkspace':
+      return sessionsSoftDeleteByWorkspace(readyDb, request.args);
     case 'session.agentSwitchFallback':
       return sessionAgentSwitchFallback(readyDb, request.args);
     case 'message.delete':
@@ -621,8 +623,7 @@ function sessionsRenameTitles(readyDb, args) {
 }
 
 // ⚠️ 与 worker/opHandlers/tx.ts 的 sessionsSetStatus 必须逐字保持一致。
-function sessionsSetStatus(readyDb, args) {
-  const payload = asRecord(args, 'sessions.setStatus args');
+function sessionsSetStatus(readyDb, args) {  const payload = asRecord(args, 'sessions.setStatus args');
   const sessionIds = expectArray(payload.sessionIds, 'sessionIds').map((id) =>
     expectString(id, 'sessionId'),
   );
@@ -659,6 +660,40 @@ function sessionsSetStatus(readyDb, args) {
     }
     return applied;
   })();
+}
+
+// ⚠️ 与 worker/opHandlers/tx.ts 的 sessionsSoftDeleteByWorkspace 必须逐字保持一致。
+// AWB 工作区删除后的本地批量软删(E11d):数量无上限,单事务全删或不动。
+function sessionsSoftDeleteByWorkspace(readyDb, args) {
+  const payload = asRecord(args, 'sessions.softDeleteByWorkspace args');
+  const remoteHostId = expectString(payload.remoteHostId, 'remoteHostId');
+  const workingDirPrefix = expectString(payload.workingDirPrefix, 'workingDirPrefix');
+  const atMs = expectNumber(payload.atMs, 'atMs');
+  if (workingDirPrefix.indexOf('://') === -1) {
+    throw Object.assign(new Error('invalid workingDirPrefix: ' + workingDirPrefix), {
+      code: 'INVALID_ARGS',
+    });
+  }
+  const trimmedPrefix = workingDirPrefix.replace(/[\\\/]+$/, '');
+  // 前缀匹配落在 path 段边界:`awb://demo` 命中 `awb://demo` 与 `awb://demo/sub`,
+  // 绝不命中 `awb://demo2`。转义只作用于用户前缀,结尾的 /% 是匹配通配符,不能转义。
+  const boundaryPattern = escapeLikePattern(trimmedPrefix) + '/%';
+  const selectIds = readyDb.prepare(
+    "SELECT id FROM sessions WHERE remote_host_id = ? AND status != 'deleted' AND (working_dir = ? OR working_dir LIKE ? ESCAPE '\\')",
+  );
+  const softDelete = readyDb.prepare("UPDATE sessions SET status = 'deleted', updated_at = ? WHERE id = ?");
+  return readyDb.transaction(() => {
+    const hits = selectIds.all(remoteHostId, trimmedPrefix, boundaryPattern);
+    const now = Math.floor(atMs);
+    for (const row of hits) softDelete.run(now, row.id);
+    return { deletedSessionIds: hits.map((row) => row.id) };
+  })();
+}
+
+function escapeLikePattern(pattern) {
+  return pattern.replace(/[\\%_]/g, function (ch) {
+    return '\\' + ch;
+  });
 }
 
 // 会话分享(.xdtshare)导入落库: 与 worker/opHandlers/tx.ts 的同名 handler 保持一致。

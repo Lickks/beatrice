@@ -23,7 +23,12 @@
  * 定界:每条命令带一个随机 id 的哨兵,stdout 那份捎带退出码,stderr 那份单独
  * 发,两边都到齐才算跑完 —— 否则两个流谁先到是没有保证的。哨兵是 ASCII,所以
  * 在**字节**里找,不在解码后的文本里找:多字节字符可能被切在两个 chunk 之间,
- * 边界上解码正是 decodeOutputBuffer 要避免的事。
+ * 边界上解码正是 HostOutputAccumulator / MarkerFramer 要避免的事 —— 匹配是增量
+ * KMP,每 chunk 只扫新字节,不再把历史输出整段 concat 后 indexOf。
+ *
+ * 输出上限:8 MiB(resident 与 oneshot 共用 HostOutputAccumulator,见
+ * hostOutputAccumulator.ts)。超限**继续排空**让命令执行完,结果保 head/tail
+ * 丢中间并标记 truncated —— 不终止进程,外壳状态(cd / 环境变量)照常保留。
  *
  * 中断:没有 pty 就没有 ^C。命令超时只能连外壳一起杀掉,下次调用重开 —— 丢掉
  * 外壳状态换取「每条命令都在同一个外壳里」,这个取舍与 beatrice_ssh 一致。
@@ -34,6 +39,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { decodeOutputBuffer } from '../commands/decodeOutput.js';
 import { createLogger } from '../logger.js';
 import { resolveShellById } from '../terminal/shellResolver.js';
+import { HostOutputAccumulator, MarkerFramer, MAX_OUTPUT_BYTES } from './hostOutputAccumulator.js';
 
 const log = createLogger('mcp/host-shell');
 
@@ -79,8 +85,10 @@ export interface ResidentRunResult {
 
 interface Pending {
   marker: Buffer;
-  stdout: Buffer[];
-  stderr: Buffer[];
+  stdout: HostOutputAccumulator;
+  stderr: HostOutputAccumulator;
+  stdoutFramer: MarkerFramer | null;
+  stderrFramer: MarkerFramer | null;
   stdoutDone: boolean;
   stderrDone: boolean;
   exitCode: number | null;
@@ -105,30 +113,56 @@ function psQuote(value: string): string {
 }
 
 /**
- * 在字节流里找哨兵,返回它的位置与后面跟的退出码(stderr 那份没有退出码)。
+ * 收流。每个流一个 HostOutputAccumulator（8 MiB 上限,超限保 head/tail 丢中间、
+ * 继续排空）+ 一个 MarkerFramer（增量 KMP 哨兵匹配,stdout 侧带退出码）。
+ * framer 命中哨兵即记 done;两边都 done 才结算 —— 结算本身经 pending 的钩子
+ * 回到实例（清 pending、重新 armIdle）。
  */
-function findMarker(
-  chunks: Buffer[],
-  marker: Buffer,
-  withExitCode: boolean,
-): { body: Buffer; exitCode: number | null } | null {
-  const all = Buffer.concat(chunks);
-  const at = all.indexOf(marker);
-  if (at < 0) return null;
-  let exitCode: number | null = null;
-  if (withExitCode) {
-    const lineEnd = all.indexOf(0x0a, at); // '\n'
-    const digits = all
-      .subarray(at + marker.length, lineEnd < 0 ? all.length : lineEnd)
-      .toString('ascii')
-      .trim();
-    if (!digits && lineEnd < 0) return null; // 退出码还没收全,等下一个 chunk
-    const parsed = Number.parseInt(digits, 10);
-    exitCode = Number.isFinite(parsed) ? parsed : null;
-  }
-  // 哨兵前面那个换行是我们自己加的分隔,不属于命令输出。
-  const end = at > 0 && all[at - 1] === 0x0a ? at - 1 : at;
-  return { body: all.subarray(0, end), exitCode };
+function wireStream(
+  pending: Pending,
+  stream: 'stdout' | 'stderr',
+  onSettled: (pending: Pending) => void,
+): { absorb(chunk: Buffer): void } {
+  const accumulator = stream === 'stdout' ? pending.stdout : pending.stderr;
+  const framer = new MarkerFramer(pending.marker, {
+    withExitCode: stream === 'stdout',
+    onBody: (body) => accumulator.push(body),
+  });
+  if (stream === 'stdout') pending.stdoutFramer = framer;
+  else pending.stderrFramer = framer;
+  return {
+    absorb(chunk: Buffer): void {
+      if (pending.stdoutDone && pending.stderrDone) return;
+      framer.push(chunk);
+      if (framer.resolved) {
+        if (stream === 'stdout') {
+          pending.exitCode = framer.exitCode;
+          pending.stdoutDone = true;
+        } else {
+          pending.stderrDone = true;
+        }
+        if (pending.stdoutDone && pending.stderrDone) {
+          // 哨兵行之后另一条流可能还有残留 —— 它们属于下一轮分隔残留,
+          // 不属于本命令;这里直接停表结算。
+          if (pending.timer) clearTimeout(pending.timer);
+          onSettled(pending);
+          settle(pending);
+        }
+      }
+    },
+  };
+}
+
+function settle(pending: Pending): void {
+  if (pending.timer) clearTimeout(pending.timer);
+  const stdout = pending.stdout.result();
+  const stderr = pending.stderr.result();
+  pending.resolve({
+    stdout: pending.discard ? '' : decodeOutputBuffer(stdout.text),
+    stderr: pending.discard ? '' : decodeOutputBuffer(stderr.text),
+    exitCode: pending.exitCode,
+    truncated: pending.discard || stdout.truncated || stderr.truncated,
+  });
 }
 
 export class HostCommandShell {
@@ -143,7 +177,8 @@ export class HostCommandShell {
   constructor(
     private readonly plan: ResidentPlan,
     private readonly env: NodeJS.ProcessEnv,
-    private readonly outputCapChars: number,
+    /** 输出上限字节;缺省 = MAX_OUTPUT_BYTES(8 MiB)。测试注入小上限用。 */
+    private readonly outputCapBytes: number = MAX_OUTPUT_BYTES,
   ) {}
 
   get shellName(): ResidentPlan['shell'] {
@@ -295,8 +330,10 @@ export class HostCommandShell {
     return new Promise<ResidentRunResult>((resolve, reject) => {
       const pending: Pending = {
         marker: Buffer.from(marker, 'ascii'),
-        stdout: [],
-        stderr: [],
+        stdout: new HostOutputAccumulator(this.outputCapBytes),
+        stderr: new HostOutputAccumulator(this.outputCapBytes),
+        stdoutFramer: null,
+        stderrFramer: null,
         stdoutDone: false,
         stderrDone: false,
         exitCode: null,
@@ -306,6 +343,8 @@ export class HostCommandShell {
         discard: opts.discard === true,
       };
       this.pending = pending;
+      this.stdoutAbsorb = wireStream(pending, 'stdout', (p) => this.onPendingSettled(p));
+      this.stderrAbsorb = wireStream(pending, 'stderr', (p) => this.onPendingSettled(p));
 
       pending.timer = setTimeout(() => {
         // Decide the outcome first, then tear down: killing the shell fires its
@@ -324,48 +363,21 @@ export class HostCommandShell {
     });
   }
 
-  private absorb(chunk: Buffer, stream: 'stdout' | 'stderr'): void {
-    const pending = this.pending;
-    if (!pending) return;
-    const bucket = stream === 'stdout' ? pending.stdout : pending.stderr;
-    bucket.push(chunk);
+  /** 本条命令的收流器;dispatch 时重建。absorb 里的判空仍保留(外壳被杀后残留 chunk)。 */
+  private stdoutAbsorb: { absorb(chunk: Buffer): void } | null = null;
+  private stderrAbsorb: { absorb(chunk: Buffer): void } | null = null;
 
-    const hit = findMarker(bucket, pending.marker, stream === 'stdout');
-    if (hit) {
-      if (stream === 'stdout') {
-        pending.stdout = [hit.body];
-        pending.exitCode = hit.exitCode;
-        pending.stdoutDone = true;
-      } else {
-        pending.stderr = [hit.body];
-        pending.stderrDone = true;
-      }
-    }
-    if (pending.stdoutDone && pending.stderrDone) this.settle(pending);
+  /** 命令结算时清实例状态(与旧 settle 的前半一致)。 */
+  private onPendingSettled(_pending: Pending): void {
+    this.pending = null;
+    this.stdoutAbsorb = null;
+    this.stderrAbsorb = null;
+    this.armIdle();
   }
 
-  private settle(pending: Pending): void {
-    if (pending.timer) clearTimeout(pending.timer);
-    this.pending = null;
-    this.armIdle();
-    const cap = (chunks: Buffer[]): { text: string; truncated: boolean } => {
-      // 先整段解码再按字符截断 —— 先切字节会把多字节字符切成两半。
-      const text = decodeOutputBuffer(Buffer.concat(chunks));
-      if (text.length <= this.outputCapChars) return { text, truncated: false };
-      return { text: text.slice(0, this.outputCapChars), truncated: true };
-    };
-    if (pending.discard) {
-      pending.resolve({ stdout: '', stderr: '', exitCode: pending.exitCode, truncated: false });
-      return;
-    }
-    const out = cap(pending.stdout);
-    const err = cap(pending.stderr);
-    pending.resolve({
-      stdout: out.text,
-      stderr: err.text,
-      exitCode: pending.exitCode,
-      truncated: out.truncated || err.truncated,
-    });
+  private absorb(chunk: Buffer, stream: 'stdout' | 'stderr'): void {
+    const sink = stream === 'stdout' ? this.stdoutAbsorb : this.stderrAbsorb;
+    sink?.absorb(chunk);
   }
 
   private failPending(err: Error): void {

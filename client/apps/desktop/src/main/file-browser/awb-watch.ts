@@ -1,302 +1,47 @@
 /**
- * Polling watcher for AWB workspaces.
+ * Push-based AWB workspace watcher.
  *
- * AWB exposes fs_list but no push watcher. This registry recursively snapshots
- * the visible tree, then diffs snapshots on a fixed-delay loop. A delay is
- * scheduled only after the previous scan settles, so polls never overlap.
+ * `/fs/watch` is the only channel: one Server subscription is shared by every
+ * window watching the same logical workdir. Nodes without the route are not
+ * polled any more — start() rejects with the stable `UNSUPPORTED` code and the
+ * renderer keeps the initial tree + manual refresh (no periodic RPC anywhere).
  */
 
 import { BrowserWindow } from 'electron';
 
-import { XDT_TMP_SUFFIX } from '@cindy/file-browser-core';
-
-import type { AwbDirEntry } from '../awb/fsBridge.js';
-import { awbListDir, awbWorkdirScope } from '../awb/fsBridge.js';
+import { awbWorkdirScope } from '../awb/fsBridge.js';
 import { refreshAwbSession } from '../awb/controlPlane.js';
 import { readAwbSessionCredentials, onAwbSessionCredentialsChanged } from '../awb/store.js';
-import { readAwbCredentialsGeneration } from '../awb/store.js';
 import { createLogger } from '../logger.js';
 import type { FileTreeEvent } from './watcher.js';
 
 const log = createLogger('file-browser/awb-watch');
-export const AWB_WATCH_POLL_MS = 2_000;
 
-const IGNORED_DIR_NAMES = new Set([
-  '.git',
-  '.svn',
-  '.hg',
-  'node_modules',
-  '__pycache__',
-  'vendor',
-  '.venv',
-  '.cache',
-  '.vs',
-  '.idea',
-  '.vscode-test',
-  'dist',
-  'build',
-  'out',
-  '.next',
-  'target',
-  'bin',
-  'obj',
-  'Library',
-  'Temp',
-  'Logs',
-  'UserSettings',
-  'AssetDepotOutput',
-  'ChuangXiangEditorCache',
-]);
+/**
+ * Watch 能力缺失的稳定错误码:服务器没有 /fs/watch 路由(旧节点握手被
+ * 403/404/405 拒绝)。useFileTree 按此码渲染「手动刷新」占位,不进入任何轮询。
+ */
+export const AWB_WATCH_UNSUPPORTED = 'UNSUPPORTED';
 
-interface SnapshotEntry {
-  type: 'file' | 'directory';
-  size: number;
-  mtimeMs: number;
-}
+/** start() 因服务器缺少 /fs/watch 能力而失败时抛出;`code` 恒为 UNSUPPORTED。 */
+export class AwbWatchUnsupportedError extends Error {
+  readonly code = AWB_WATCH_UNSUPPORTED;
 
-type Snapshot = Map<string, SnapshotEntry>;
-
-type TimerHandle = ReturnType<typeof setTimeout>;
-
-export interface AwbPollingWatchDeps {
-  listDir: (workdir: string, relPath?: string) => Promise<AwbDirEntry[]>;
-  setTimer: (callback: () => void, delayMs: number) => TimerHandle;
-  clearTimer: (timer: TimerHandle) => void;
-  pollMs: number;
-  getCredentialsGeneration: () => number;
-}
-
-interface RegistryEntry {
-  window: BrowserWindow;
-  workdir: string;
-  hideMetaFiles: boolean;
-  onEvent: (event: FileTreeEvent) => void;
-  baseline: Snapshot | null;
-  timer: TimerHandle | null;
-  stopped: boolean;
-  credentialsGeneration: number;
-}
-
-const defaultDeps: AwbPollingWatchDeps = {
-  listDir: awbListDir,
-  setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
-  clearTimer: (timer) => clearTimeout(timer),
-  pollMs: AWB_WATCH_POLL_MS,
-  getCredentialsGeneration: readAwbCredentialsGeneration,
-};
-
-function pathDepth(relPath: string): number {
-  return relPath.split('/').length;
-}
-
-function comparePath(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b);
-}
-
-function shouldIgnore(entry: AwbDirEntry, hideMetaFiles: boolean): boolean {
-  if (entry.relPath.endsWith(XDT_TMP_SUFFIX)) return true;
-  if (entry.name === '.DS_Store' || entry.name === 'Thumbs.db') return true;
-  if (hideMetaFiles && entry.name.endsWith('.meta')) return true;
-  return entry.type === 'directory' && IGNORED_DIR_NAMES.has(entry.name);
-}
-
-async function scanSnapshot(
-  workdir: string,
-  hideMetaFiles: boolean,
-  listDir: AwbPollingWatchDeps['listDir'],
-): Promise<Snapshot> {
-  const snapshot: Snapshot = new Map();
-  const queue = [''];
-
-  while (queue.length > 0) {
-    const parent = queue.shift()!;
-    const entries = [...await listDir(workdir, parent)].sort((a, b) => comparePath(a.relPath, b.relPath));
-    for (const entry of entries) {
-      const relPath = entry.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-      if (!relPath || shouldIgnore({ ...entry, relPath }, hideMetaFiles)) continue;
-      snapshot.set(relPath, {
-        type: entry.type,
-        size: entry.size,
-        mtimeMs: entry.mtimeMs,
-      });
-      if (entry.type === 'directory') queue.push(relPath);
-    }
-  }
-
-  return snapshot;
-}
-
-function diffSnapshots(workdir: string, before: Snapshot, after: Snapshot): FileTreeEvent[] {
-  const removed = [...before.keys()]
-    .filter((relPath) => {
-      const current = after.get(relPath);
-      return !current || current.type !== before.get(relPath)!.type;
-    })
-    .sort((a, b) => pathDepth(b) - pathDepth(a) || comparePath(a, b))
-    .map<FileTreeEvent>((relPath) => ({
-      workdir,
-      type: before.get(relPath)!.type === 'directory' ? 'unlinkDir' : 'unlink',
-      relPath,
-    }));
-
-  const added = [...after.keys()]
-    .filter((relPath) => {
-      const previous = before.get(relPath);
-      return !previous || previous.type !== after.get(relPath)!.type;
-    })
-    .sort((a, b) => pathDepth(a) - pathDepth(b) || comparePath(a, b))
-    .map<FileTreeEvent>((relPath) => ({
-      workdir,
-      type: after.get(relPath)!.type === 'directory' ? 'addDir' : 'add',
-      relPath,
-    }));
-
-  const changed = [...after.keys()]
-    .filter((relPath) => {
-      const previous = before.get(relPath);
-      const current = after.get(relPath)!;
-      return previous?.type === 'file' && current.type === 'file' &&
-        (previous.size !== current.size || previous.mtimeMs !== current.mtimeMs);
-    })
-    .sort(comparePath)
-    .map<FileTreeEvent>((relPath) => ({ workdir, type: 'change', relPath }));
-
-  return [...removed, ...added, ...changed];
-}
-
-export class AwbPollingWatchRegistry {
-  private readonly entries = new Map<string, RegistryEntry>();
-  private readonly deps: AwbPollingWatchDeps;
-
-  constructor(deps: Partial<AwbPollingWatchDeps> = {}) {
-    this.deps = { ...defaultDeps, ...deps };
-  }
-
-  private key(windowId: number, workdir: string): string {
-    return `${windowId}::${workdir}`;
-  }
-
-  async start(
-    window: BrowserWindow,
-    workdir: string,
-    opts: { hideMetaFiles?: boolean },
-    onEvent: (event: FileTreeEvent) => void,
-  ): Promise<void> {
-    const key = this.key(window.id, workdir);
-    const existing = this.entries.get(key);
-    if (existing) {
-      // A stale entry from a previous profile would self-stop at the next poll
-      // and leave the new profile without a watcher — replace it instead.
-      if (existing.credentialsGeneration !== this.deps.getCredentialsGeneration()) {
-        this.stop(window.id, workdir);
-      } else {
-        existing.onEvent = onEvent;
-        return;
-      }
-    }
-
-    const entry: RegistryEntry = {
-      window,
-      workdir,
-      hideMetaFiles: opts.hideMetaFiles ?? true,
-      onEvent,
-      baseline: null,
-      timer: null,
-      stopped: false,
-      credentialsGeneration: this.deps.getCredentialsGeneration(),
-    };
-    this.entries.set(key, entry);
-    window.once('closed', () => this.stop(window.id, workdir));
-
-    try {
-      entry.baseline = await scanSnapshot(workdir, entry.hideMetaFiles, this.deps.listDir);
-    } catch (error) {
-      if (this.entries.get(key) === entry) this.entries.delete(key);
-      entry.stopped = true;
-      throw error;
-    }
-
-    if (
-      entry.stopped
-      || this.entries.get(key) !== entry
-      || window.isDestroyed()
-      || entry.credentialsGeneration !== this.deps.getCredentialsGeneration()
-    ) {
-      this.stop(window.id, workdir);
-      return;
-    }
-    this.schedule(key, entry);
-  }
-
-  stop(windowId: number, workdir: string): void {
-    const key = this.key(windowId, workdir);
-    const entry = this.entries.get(key);
-    if (!entry) return;
-    this.entries.delete(key);
-    entry.stopped = true;
-    if (entry.timer) {
-      this.deps.clearTimer(entry.timer);
-      entry.timer = null;
-    }
-  }
-
-  stopAll(): void {
-    for (const [key, entry] of [...this.entries]) {
-      this.entries.delete(key);
-      entry.stopped = true;
-      if (entry.timer) this.deps.clearTimer(entry.timer);
-      entry.timer = null;
-    }
-  }
-
-  stopAllForWindow(windowId: number): void {
-    const prefix = `${windowId}::`;
-    for (const key of [...this.entries.keys()]) {
-      if (key.startsWith(prefix)) this.stop(windowId, key.slice(prefix.length));
-    }
-  }
-
-  private schedule(key: string, entry: RegistryEntry): void {
-    if (entry.stopped || this.entries.get(key) !== entry) return;
-    entry.timer = this.deps.setTimer(() => {
-      entry.timer = null;
-      void this.poll(key, entry);
-    }, this.deps.pollMs);
-    entry.timer.unref?.();
-  }
-
-  private async poll(key: string, entry: RegistryEntry): Promise<void> {
-    if (
-      entry.stopped
-      || this.entries.get(key) !== entry
-      || entry.credentialsGeneration !== this.deps.getCredentialsGeneration()
-    ) {
-      this.stop(entry.window.id, entry.workdir);
-      return;
-    }
-    try {
-      const next = await scanSnapshot(entry.workdir, entry.hideMetaFiles, this.deps.listDir);
-      if (
-        entry.stopped
-        || this.entries.get(key) !== entry
-        || entry.window.isDestroyed()
-        || entry.credentialsGeneration !== this.deps.getCredentialsGeneration()
-      ) return;
-      const baseline = entry.baseline;
-      if (baseline) {
-        for (const event of diffSnapshots(entry.workdir, baseline, next)) entry.onEvent(event);
-      }
-      entry.baseline = next;
-    } catch (error) {
-      // Keep the last successful baseline so recovery emits the complete missed diff.
-      log.warn('AWB watch poll failed', { workdir: entry.workdir, error: String(error) });
-    } finally {
-      this.schedule(key, entry);
-    }
+  constructor(statusCode: number | null) {
+    super(
+      statusCode === null
+        ? 'AWB /fs/watch is not supported by this server'
+        : `AWB /fs/watch is not supported by this server (rejected with ${statusCode})`,
+    );
+    this.name = 'AwbWatchUnsupportedError';
   }
 }
 
-
+/** 跨 IPC 边界识别能力缺失错误(结构判定,message 不参与)。 */
+export function isAwbWatchUnsupportedError(err: unknown): boolean {
+  return err instanceof AwbWatchUnsupportedError
+    || (typeof err === 'object' && err !== null && (err as { code?: unknown }).code === AWB_WATCH_UNSUPPORTED);
+}
 
 interface AwbWebSocketWatchSubscriber {
   windowId: number;
@@ -333,22 +78,15 @@ async function defaultSocketFactory(
 interface AwbWebSocketWatchEntry {
   workdir: string;
   callbacks: Map<string, AwbWebSocketWatchSubscriber>;
-  legacyWindowIds: Set<number>;
   ws: AwbWatchSocket | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   reconnectDelayMs: number;
   stopped: boolean;
-  legacy: boolean;
   refreshingAuth: boolean;
 }
 
-/**
- * Push-based AWB watcher. One Server subscription is shared by every window
- * watching the same logical workdir; old nodes fall back to the polling registry.
- */
 export class AwbWebSocketWatchRegistry {
   private readonly entries = new Map<string, AwbWebSocketWatchEntry>();
-  private readonly legacy = new Map<string, AwbPollingWatchRegistry>();
 
   private readonly socketFactory: AwbWatchSocketFactory;
 
@@ -365,18 +103,17 @@ export class AwbWebSocketWatchRegistry {
   ): Promise<void> {
     const key = workdir.trim();
     const callbackKey = `${window.id}::${opts.subscriptionId ?? 'default'}`;
-    let entry = this.entries.get(key);
-    if (entry) {
-      entry.callbacks.set(callbackKey, {
+    const existing = this.entries.get(key);
+    if (existing) {
+      existing.callbacks.set(callbackKey, {
         windowId: window.id,
         hideMetaFiles: opts.hideMetaFiles ?? true,
         onEvent,
       });
       window.once('closed', () => this.stopAllForWindow(window.id));
-      if (entry.legacy) await this.ensureLegacyWindow(entry, window);
       return;
     }
-    entry = {
+    const entry: AwbWebSocketWatchEntry = {
       workdir: key,
       callbacks: new Map([
         [
@@ -384,12 +121,10 @@ export class AwbWebSocketWatchRegistry {
           { windowId: window.id, hideMetaFiles: opts.hideMetaFiles ?? true, onEvent },
         ],
       ]),
-      legacyWindowIds: new Set(),
       ws: null,
       reconnectTimer: null,
       reconnectDelayMs: 500,
       stopped: false,
-      legacy: false,
       refreshingAuth: false,
     };
     this.entries.set(key, entry);
@@ -397,6 +132,13 @@ export class AwbWebSocketWatchRegistry {
     try {
       await this.connect(entry);
     } catch (error) {
+      if (isAwbWatchUnsupportedError(error)) {
+        // 能力缺失是稳定事实:立刻拆entry并上抛,renderer 走手动刷新占位。
+        if (this.entries.get(key) === entry) this.entries.delete(key);
+        entry.stopped = true;
+        throw error;
+      }
+      // 瞬态失败(网络/5xx/超时):保留 entry,按既有退避在后台重连。
       log.warn('AWB fs watch initial connect failed; retrying in background', {
         workdir: entry.workdir,
         error: String(error),
@@ -410,11 +152,6 @@ export class AwbWebSocketWatchRegistry {
     const entry = this.entries.get(key);
     if (!entry) return;
     entry.callbacks.delete(`${windowId}::${subscriptionId}`);
-    if (![...entry.callbacks.values()].some((item) => item.windowId === windowId)) {
-      if (entry.legacyWindowIds.delete(windowId)) {
-        this.legacy.get(key)?.stop(windowId, key);
-      }
-    }
     if (entry.callbacks.size > 0) return;
     entry.stopped = true;
     if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
@@ -423,12 +160,6 @@ export class AwbWebSocketWatchRegistry {
     entry.ws?.terminate();
     entry.ws = null;
     this.entries.delete(key);
-    if (entry.legacy) {
-      for (const legacyWindowId of entry.legacyWindowIds) {
-        this.legacy.get(key)?.stop(legacyWindowId, key);
-      }
-      entry.legacyWindowIds.clear();
-    }
   }
 
   stopAll(): void {
@@ -440,8 +171,6 @@ export class AwbWebSocketWatchRegistry {
       entry.ws = null;
     }
     this.entries.clear();
-    for (const registry of this.legacy.values()) registry.stopAll();
-    this.legacy.clear();
   }
 
   stopAllForWindow(windowId: number): void {
@@ -450,34 +179,8 @@ export class AwbWebSocketWatchRegistry {
       for (const callbackKey of [...entry.callbacks.keys()]) {
         if (callbackKey.startsWith(prefix)) entry.callbacks.delete(callbackKey);
       }
-      if (entry.legacyWindowIds.delete(windowId)) {
-        this.legacy.get(entry.workdir)?.stop(windowId, entry.workdir);
-      }
       if (entry.callbacks.size === 0) this.stop(windowId, entry.workdir);
     }
-  }
-
-  private async ensureLegacyWindow(
-    entry: AwbWebSocketWatchEntry,
-    window: BrowserWindow,
-  ): Promise<void> {
-    if (entry.legacyWindowIds.has(window.id)) return;
-    const registry = this.legacy.get(entry.workdir) ?? new AwbPollingWatchRegistry();
-    this.legacy.set(entry.workdir, registry);
-    entry.legacyWindowIds.add(window.id);
-    await registry.start(
-      window,
-      entry.workdir,
-      { hideMetaFiles: false },
-      (event) => {
-        const subscriber = [...entry.callbacks.values()].find(
-          (item) => item.windowId === window.id,
-        );
-        if (!subscriber) return;
-        if (subscriber.hideMetaFiles && event.relPath.endsWith('.meta')) return;
-        subscriber.onEvent(event);
-      },
-    );
   }
 
   private async connect(entry: AwbWebSocketWatchEntry): Promise<void> {
@@ -529,14 +232,18 @@ export class AwbWebSocketWatchRegistry {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          // 旧节点没有 /fs/watch 路由:Starlette 对不存在的 WebSocket 路由返回
-          // 403(区别于 HTTP 路径的 404),Nginx 反代未放行时可能 404/405 —— 三者
-          // 都按"旧节点"判定,回退共享轮询。其余码(5xx/网络错误)走重连。
-          if (response.statusCode !== undefined && [403, 404, 405].includes(response.statusCode)) {
-            entry.legacy = true;
+          // 服务器没有 /fs/watch 能力:Starlette 对不存在的 WebSocket 路由返回
+          // 403(区别于 HTTP 路径的 404),Nginx 反代未放行时可能 404/405 ——
+          // 三者都按「能力缺失」判定,报稳定 UNSUPPORTED,绝不重连、绝不轮询。
+          // 其余码(5xx/网络错误)是瞬态,走既有重连退避。
+          const statusCode = response.statusCode;
+          if (statusCode !== undefined && [403, 404, 405].includes(statusCode)) {
+            ws.terminate();
+            reject(new AwbWatchUnsupportedError(statusCode));
+            return;
           }
           ws.terminate();
-          reject(new Error(`AWB fs watch rejected (${response.statusCode})`));
+          reject(new Error(`AWB fs watch rejected (${statusCode})`));
         }
       });
       ws.on('error', (error) => {
@@ -546,20 +253,8 @@ export class AwbWebSocketWatchRegistry {
           reject(error);
         }
       });
-    }).catch(async (error) => {
-      if (entry.legacy) {
-        const registry = this.legacy.get(entry.workdir) ?? new AwbPollingWatchRegistry();
-        this.legacy.set(entry.workdir, registry);
-        const windowIds = new Set([...entry.callbacks.values()].map((item) => item.windowId));
-        for (const windowId of windowIds) {
-          const window = BrowserWindow.fromId(windowId);
-          if (window) await this.ensureLegacyWindow(entry, window);
-        }
-        return;
-      }
-      throw error;
     });
-    if (entry.legacy || entry.stopped || entry.ws !== ws) return;
+    if (entry.stopped || entry.ws !== ws) return;
   }
 
   private emit(entry: AwbWebSocketWatchEntry, event: FileTreeEvent): void {
@@ -615,16 +310,6 @@ export class AwbWebSocketWatchRegistry {
   private reconnectAll(): void {
     for (const entry of this.entries.values()) {
       if (entry.stopped) continue;
-      if (entry.legacy) {
-        const windows = [...entry.legacyWindowIds];
-        entry.legacyWindowIds.clear();
-        for (const windowId of windows) {
-          this.legacy.get(entry.workdir)?.stop(windowId, entry.workdir);
-          const window = BrowserWindow.fromId(windowId);
-          if (window) void this.ensureLegacyWindow(entry, window);
-        }
-        continue;
-      }
       entry.ws?.terminate();
       entry.ws = null;
       this.scheduleReconnect(entry, true);
@@ -632,5 +317,4 @@ export class AwbWebSocketWatchRegistry {
   }
 }
 
-export const awbPollingWatchRegistry = new AwbPollingWatchRegistry();
 export const awbWebSocketWatchRegistry = new AwbWebSocketWatchRegistry();

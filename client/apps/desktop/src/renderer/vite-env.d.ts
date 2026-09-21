@@ -2472,7 +2472,7 @@ interface ElectronAPI {
       workdir: string;
       hideMetaFiles?: boolean;
       subscriptionId?: string;
-    }) => Promise<{ ok: boolean }>;
+    }) => Promise<{ ok: boolean; code?: string }>;
     stopWatch: (params: {
       remoteHostId?: string | null;
       workdir: string;
@@ -4260,6 +4260,14 @@ interface ElectronAPI {
         sessionIds: string[],
       ) => Promise<{ dismissed: number; processed: string[]; failed: string[] }>;
       ackInterrupted: (id: string) => Promise<void>;
+      /**
+       * AWB 工作区删除后的本地批量软删(E11d):按 host + workingDir 前缀一次事务
+       * 软删全部命中行,返回确切 id 集合(无 1000 条上限)。SSH/其他工作区不受影响。
+       */
+      softDeleteByWorkspace: (input: {
+        remoteHostId: string;
+        workingDirPrefix: string;
+      }) => Promise<{ deletedSessionIds: string[] }>;
       // Stage 2 C2: fork 已迁到 electronAPI.maker.fork (走 maker:fork IPC)。
     };
     conversations: {

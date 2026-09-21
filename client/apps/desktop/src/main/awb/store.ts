@@ -220,10 +220,87 @@ export function bumpAwbCredentialsGeneration(): number {
   return credentialsGeneration;
 }
 
+/**
+ * 健康标记（lastOkAt / lastError）的合并写盘窗口。
+ *
+ * 每个 renderer RPC 的成功/失败标记都曾同步原子写盘（单次 1-5ms 且全程在主进程
+ * event loop 上），量大时主进程抖动。health 不是凭证：丢一次中间标记只影响
+ * 「连接指示器多久前更新过」，不值得每次都打断 event loop。1 秒窗口把任意密度
+ * 的标记合并成每窗口一次写。
+ */
+export const HEALTH_WRITE_DEBOUNCE_MS = 1000;
+
+/**
+ * 单一有序异步 writer 的状态。
+ *
+ * 有序性与代次防回退的关键在 `writerGeneration`：健康写只写内存（cache 即时更新，
+ * snapshot 返回值零延迟），随后把「安排时刻的凭证代次」随任务入队。writer 循环
+ * 串行消费——执行写盘前先比对当前代次：
+ *   - 一致 → 把 cache 当前值落盘（写到的永远是此刻的最新状态，不是安排时刻的旧值）；
+ *   - 不一致 → 说明等待窗口里发生过凭证变更（save/clear 已同步落盘新 profile），
+ *     这份 health 快照是旧世界的，直接丢弃，绝不覆盖新 profile。
+ * health 标记本身在任何代次下都允许落盘——拦的只是「旧 health 覆盖新 profile」，
+ * 所以代次前进后的新标记会以新代次重新入队，照常写出。
+ */
+interface HealthWriteTask {
+  generation: number;
+}
+
+const healthWriteQueue: HealthWriteTask[] = [];
+let healthWriteTimer: ReturnType<typeof setTimeout> | null = null;
+let healthWriterRunning = false;
+
+function scheduleHealthWrite(): void {
+  const task: HealthWriteTask = { generation: credentialsGeneration };
+  healthWriteQueue.length = 0;
+  healthWriteQueue.push(task);
+  if (healthWriteTimer !== null) return;
+  healthWriteTimer = setTimeout(() => {
+    healthWriteTimer = null;
+    void runHealthWriter();
+  }, HEALTH_WRITE_DEBOUNCE_MS);
+}
+
+async function runHealthWriter(): Promise<void> {
+  if (healthWriterRunning) return;
+  healthWriterRunning = true;
+  try {
+    while (healthWriteQueue.length > 0) {
+      const task = healthWriteQueue.shift();
+      if (!task) break;
+      // 等待窗口内发生过凭证变更：这份 health 快照已过时，丢弃不写。
+      if (task.generation !== credentialsGeneration) continue;
+      writeStateToDiskNow(cache);
+    }
+  } finally {
+    healthWriterRunning = false;
+  }
+}
+
+function writeStateToDiskNow(state: AwbConnectionState | null): void {
+  if (!state) return;
+  atomicWriteFileSync(filePath(), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+/** 退出路径：挂起的 health 写必须同步冲掉，最后一条连接状态不留内存。 */
+export function flushAwbPendingHealthWriteSync(): void {
+  if (healthWriteTimer !== null) {
+    clearTimeout(healthWriteTimer);
+    healthWriteTimer = null;
+  }
+  while (healthWriteQueue.length > 0) {
+    const task = healthWriteQueue.shift();
+    if (!task) break;
+    if (task.generation !== credentialsGeneration) continue;
+    writeStateToDiskNow(cache);
+  }
+}
+
 function writeState(next: AwbConnectionState, bump = false): void {
   if (bump) credentialsGeneration += 1;
   cache = next;
-  atomicWriteFileSync(filePath(), `${JSON.stringify(next, null, 2)}\n`);
+  // 凭证、登录态、登出必须立即 durable：同步原子写，不进合并窗口。
+  writeStateToDiskNow(next);
   if (bump) notifyCredentialsChanged();
 }
 
@@ -248,18 +325,47 @@ export function clearAwbSessionCredentials(): AwbPublicSnapshot {
 }
 
 export function markAwbOk(): AwbPublicSnapshot {
-  writeState({ ...readAwbState(), lastOkAt: Date.now(), lastError: null });
+  cache = { ...readAwbState(), lastOkAt: Date.now(), lastError: null };
+  scheduleHealthWrite();
   return readAwbPublic();
 }
 
 export function markAwbError(message: string): AwbPublicSnapshot {
-  writeState({ ...readAwbState(), lastError: message.slice(0, 500) });
+  cache = { ...readAwbState(), lastError: message.slice(0, 500) };
+  scheduleHealthWrite();
   return readAwbPublic();
+}
+
+// 退出编排：before-quit 时把挂起的 health 写同步冲掉。store 自带接线，不依赖
+// bootstrap 的 disposer 顺序（这里只动一个很小的 JSON 文件，同步写是安全量级）。
+// app 事件能力缺失（局部 electron mock / 非 Electron 环境）时静默跳过 —— 挂起的
+// health 写本来就有 writer 循环兜底，这里只是退出路径的最后一道 flush。
+try {
+  app.on('before-quit', () => {
+    try {
+      flushAwbPendingHealthWriteSync();
+    } catch {
+      // 退出路径上写失败不能阻断 app.exit。
+    }
+  });
+} catch {
+  // 没有 app 事件总线时跳过注册（测试 stub / 非 Electron 环境）。
 }
 
 export const __testing = {
   filePath,
   resetCache: () => {
     cache = null;
+  },
+  resetHealthWriterForTest: () => {
+    if (healthWriteTimer !== null) {
+      clearTimeout(healthWriteTimer);
+      healthWriteTimer = null;
+    }
+    healthWriteQueue.length = 0;
+    healthWriterRunning = false;
+  },
+  flushPendingHealthWriteForTest: () => {
+    flushAwbPendingHealthWriteSync();
   },
 };

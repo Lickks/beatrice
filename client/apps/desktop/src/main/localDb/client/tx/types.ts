@@ -19,6 +19,7 @@ export type DbTxName =
   | 'orca.reconcileInactiveTeamWorkersForLead'
   | 'sessions.renameTitles'
   | 'sessions.setStatus'
+  | 'sessions.softDeleteByWorkspace'
   | 'session.agentSwitchFallback'
   | 'message.delete'
   | 'im.deleteBindings'
@@ -298,6 +299,30 @@ export interface SessionsRenameTitleResult {
 export interface SessionsSetStatusArgs {
   sessionIds: string[];
   status: 'active' | 'archived';
+}
+
+/**
+ * AWB 工作区删除后的本地批量软删（E11d）。
+ *
+ * 一个工作区的会话量没有上限，旧实现靠 renderer 先 list(1000) 再逐个 patch，
+ * 超过 1000 条的会话永远漏删。现在由 Main 侧按 (remoteHostId, workingDir 前缀)
+ * 一条 UPDATE 软删全部命中行并返回确切 id 集合，跨工作区 / SSH 互不波及。
+ */
+export interface SessionsSoftDeleteByWorkspaceArgs {
+  /** AWB host 标识（'awb'）。SSH 项目不走这条——host 维度参与 WHERE，天然隔离。 */
+  remoteHostId: string;
+  /**
+   * workingDir 前缀，如 `awb://demo`。命中 `awb://demo` 与 `awb://demo/sub`，
+   * 不会命中 `awb://demo2`（前缀边界按 path 分段判定）。
+   */
+  workingDirPrefix: string;
+  /** 软删时刻（unix ms），写 sessions.updated_at。 */
+  atMs: number;
+}
+
+export interface SessionsSoftDeleteByWorkspaceResult {
+  /** 实际被软删的会话 id（status 原本就是 deleted 的行不动、不重复返回）。 */
+  deletedSessionIds: string[];
 }
 
 /** resume 停泊失败后的原子回落:清失效绑定并把边界改成全量交接。 */
@@ -764,6 +789,7 @@ export type DbTxArgsByName = {
   'orca.reconcileInactiveTeamWorkersForLead': OrcaReconcileInactiveTeamWorkersForLeadArgs;
   'sessions.renameTitles': SessionsRenameTitlesArgs;
   'sessions.setStatus': SessionsSetStatusArgs;
+  'sessions.softDeleteByWorkspace': SessionsSoftDeleteByWorkspaceArgs;
   'session.agentSwitchFallback': SessionAgentSwitchFallbackArgs;
   'message.delete': MessageDeleteArgs;
   'im.deleteBindings': ImDeleteBindingsArgs;
@@ -809,6 +835,7 @@ export type DbTxResultByName = {
   'orca.reconcileInactiveTeamWorkersForLead': string[];
   'sessions.renameTitles': SessionsRenameTitleResult[];
   'sessions.setStatus': SessionsSetStatusResultItem[];
+  'sessions.softDeleteByWorkspace': SessionsSoftDeleteByWorkspaceResult;
   'session.agentSwitchFallback': undefined;
   'message.delete': MessageDeleteResult;
   'im.deleteBindings': undefined;

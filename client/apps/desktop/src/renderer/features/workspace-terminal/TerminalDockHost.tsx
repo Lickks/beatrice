@@ -11,7 +11,7 @@
  * 高度不持久化，收起后回来用默认高度 —— 纯视图态，不做跨重启记忆。
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Terminal as TerminalIcon, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -33,6 +33,13 @@ import {
 const DEFAULT_HEIGHT_PX = 280;
 const MIN_HEIGHT_PX = 120;
 
+/**
+ * 进行中拖拽的中止器：拖拽的 rAF 句柄与监听器都长在 onPointerDown 的闭包里，组件
+ * 卸载够不着它们。onPointerDown 时登记，卸载时调用 —— 拖拽中途宿主被摘掉（切宿主、
+ * 收起面板等）时，挂着的 rAF 不在卸载后再 setState，监听器也不留在 window 上。
+ */
+let abortActiveDockDrag: (() => void) | null = null;
+
 interface Props {
   workdir: string;
   remoteHostId: string | null;
@@ -43,6 +50,16 @@ export function TerminalDockHost({ workdir, remoteHostId }: Props) {
   const { dock, open, setDock, hide } = useTerminalDock();
   const { workspaceKey, bucket } = useWorkspaceTerminalBucket(workdir);
   const [height, setHeight] = useState(DEFAULT_HEIGHT_PX);
+
+  // 拖拽中断兜底：宿主卸载（收起 / 切到右栏宿主）时若还有拖拽挂着，立即中止 ——
+  // 取消 rAF、摘掉 window 上的监听器。正常松手走 onUp 自己的清理，这里只在
+  // 「卸载时还挂着」的异常路径生效。
+  useEffect(() => {
+    return () => {
+      abortActiveDockDrag?.();
+      abortActiveDockDrag = null;
+    };
+  }, []);
 
   const overviewItems = useMemo<TabOverviewItem[]>(() => {
     if (!bucket.hydrated) return [];
@@ -81,15 +98,46 @@ export function TerminalDockHost({ workdir, remoteHostId }: Props) {
         aria-orientation="horizontal"
         className="absolute -top-1 left-0 right-0 h-2 cursor-row-resize"
         onPointerDown={(event) => {
+          // 拖高每秒能来上百条 pointermove，逐条 setState 就是逐条重渲染整个宿主
+          // （页签行 + xterm 内容区同帧陪跑）。这里只记 latest pointer + 排一个 rAF：
+          // 一帧无论滚过多少条 move，布局最多更新一次（提交的是最新位置）。rAF 句柄
+          // 收进局部变量，结束时同步提交 + 取消尾巴 + 摘监听，卸载（useEffect）与
+          // 拖拽结束两条路径都收干净。
           const startY = event.clientY;
           const startHeight = height;
-          const onMove = (move: PointerEvent) => {
-            setHeight(startHeight - (move.clientY - startY));
+          let latestClientY = startY;
+          let frame = 0;
+
+          const commit = (clientY: number) => {
+            setHeight(startHeight - (clientY - startY));
           };
-          const onUp = () => {
+
+          const endDrag = () => {
+            if (frame) cancelAnimationFrame(frame);
+            frame = 0;
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            abortActiveDockDrag = null;
           };
+
+          const onMove = (move: PointerEvent) => {
+            latestClientY = move.clientY;
+            if (frame) return; // 这一帧已经有排好的提交，只刷新 latest 即可
+            frame = requestAnimationFrame(() => {
+              frame = 0;
+              commit(latestClientY);
+            });
+          };
+
+          const onUp = (up: PointerEvent) => {
+            // 同步提交最终值：尾巴不等 rAF —— 拖完立刻收起时那一帧可能永远不来，
+            // 等 rAF 就是丢最后位置。之后取消尾巴、摘监听。
+            commit(up.clientY);
+            endDrag();
+          };
+
+          endDrag(); // 若上一次拖拽还挂着（指针丢失没触发 up），先收干净再开新的
+          abortActiveDockDrag = endDrag;
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
         }}
