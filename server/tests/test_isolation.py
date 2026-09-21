@@ -1541,6 +1541,12 @@ def test_codex_derived_auth_json_root_write_operator_read(tmp_path: Path, monkey
     # needs no fork test — it is a plain stat() fact, asserted below too.
     os.chmod(path.parent, 0o711)
 
+    # pytest 的私有 tmp 根（/tmp/pytest-of-root/pytest-N/…）整条链是 0700，
+    # drop 到 operator uid 的子进程还没走到 STATE_DIR 就被挡在链上。把链上
+    # 三级目录放开到 0711（可穿越不可列目录），保持被测对象只有文件位本身。
+    for ancestor in (tmp_path, tmp_path.parent, tmp_path.parent.parent):
+        os.chmod(ancestor, 0o711)
+
     st = path.stat()
     assert st.st_uid == 0
     assert st.st_gid == operator_gid

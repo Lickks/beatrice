@@ -186,8 +186,11 @@ def test_compaction前后operator_usage逐字段一致() -> None:
     after = store.operator_usage(op.name, days=days)
 
     assert before.keys() == after.keys()
-    for key in ("operator", "days", "since", "totals"):
+    for key in ("operator", "days", "totals"):
         assert before[key] == pytest.approx(after[key]), key
+    # since 是墙钟派生的窗口起点（到秒），隔一次 compaction 可能跨秒界，
+    # 只能断言单调不减，不能逐字节相等。
+    assert after["since"] >= before["since"], "since"
 
     def _normalize(entries: list[dict]) -> list[dict]:
         # 浮点尾巴不影响「逐字段一致」的判定；cost 按 10 位小数对齐。

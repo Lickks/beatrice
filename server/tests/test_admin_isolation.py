@@ -291,6 +291,7 @@ def test_projection_upsert_creates_default_workspace() -> None:
                     "username": "alice",
                     "display_name": "Alice",
                     "assignment_revision": 1,
+                    "session_epoch": 1,
                 }
             )
         operator = store.get_operator_by_name("user_immutable_123")
@@ -331,6 +332,7 @@ def test_projection_upsert_backfills_missing_default_workspace() -> None:
                     "username": "alice",
                     "display_name": "Alice",
                     "assignment_revision": 2,
+                    "session_epoch": 1,
                 }
             )
         operator = store.get_operator_by_name("user_immutable_123")
@@ -384,6 +386,7 @@ def test_projection_upsert_retries_failed_provision() -> None:
             "username": "retry",
             "display_name": "Retry",
             "assignment_revision": 1,
+            "session_epoch": 1,
         }
         with (
             mock.patch("awb_common.node_ops.os") as posix_os,
@@ -432,6 +435,7 @@ def test_projection_reconcile_stops_removed_operator_runtime() -> None:
                     "username": "gone",
                     "display_name": "Gone",
                     "assignment_revision": 1,
+                    "session_epoch": 1,
                 }
             )
         stopped: list[str] = []

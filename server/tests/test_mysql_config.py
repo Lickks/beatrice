@@ -11,11 +11,15 @@ from awb_common.store.base import Store
 
 def test_create_database_defaults_false(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AWB_MYSQL_CREATE_DATABASE", raising=False)
+    # 容器镜像自带 AWB_ROLE=execution-node 会触发节点必填校验，与本测试无关，
+    # 摘掉让 load_settings 走缺省 role。
+    monkeypatch.delenv("AWB_ROLE", raising=False)
     assert load_settings().mysql_config().create_database is False
 
 
 def test_create_database_explicit_true(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AWB_MYSQL_CREATE_DATABASE", "true")
+    monkeypatch.delenv("AWB_ROLE", raising=False)
     assert load_settings().mysql_config().create_database is True
 
 
@@ -26,6 +30,7 @@ def test_tls_environment_maps_to_connection_kwargs(
     ca.touch()
     monkeypatch.setenv("AWB_MYSQL_SSL_CA", str(ca))
     monkeypatch.setenv("AWB_MYSQL_SSL_VERIFY_IDENTITY", "true")
+    monkeypatch.delenv("AWB_ROLE", raising=False)
 
     kwargs = load_settings().mysql_config().connect_kwargs()
 

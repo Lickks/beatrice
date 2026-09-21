@@ -87,6 +87,7 @@ class UserProjectionStoreTests(unittest.TestCase):
                 "username": "alice",
                 "display_name": "Alice",
                 "assignment_revision": 1,
+                "session_epoch": 1,
             })
 
             self.assertEqual(operator.name, "user_immutable_123")
@@ -125,8 +126,8 @@ class DownloadTests(unittest.TestCase):
         settings.control_signing_public_key = signer.public_key_pem
         self.app = create_app(settings)
         self.store = self.app.state.store
-        self.app.state.projections.upsert({"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1})
-        self.app.state.projections.upsert({"user_id": "bob", "username": "bob", "display_name": "Bob", "assignment_revision": 1})
+        self.app.state.projections.upsert({"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1, "session_epoch": 1})
+        self.app.state.projections.upsert({"user_id": "bob", "username": "bob", "display_name": "Bob", "assignment_revision": 1, "session_epoch": 1})
         self.alice_token, _ = signer.issue_access_token(
             user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300
         )
@@ -322,9 +323,12 @@ class DownloadTests(unittest.TestCase):
         rebind.assert_called_once()
 
     def test_session_and_process_lists_filter_by_user_id(self) -> None:
-        self._rpc(self.alice_token, "session_create", {"workspace": "proj", "title": "Alice"})
-        self._rpc(self.bob_token, "session_create", {"workspace": "proj", "title": "Bob"})
-        sessions = self._internal("session_list", {"user_id": "alice"})
+        # engine 必填是本轮 A2 的产品契约（缺省成 claude 会静默记错账）。
+        # session_create 落的是占位行（resume_id 空、status idle），session_list
+        # 默认只列真实会话，这里传 include_placeholders 才能查到刚建的行。
+        self._rpc(self.alice_token, "session_create", {"workspace": "proj", "title": "Alice", "engine": "claude"})
+        self._rpc(self.bob_token, "session_create", {"workspace": "proj", "title": "Bob", "engine": "claude"})
+        sessions = self._internal("session_list", {"user_id": "alice", "include_placeholders": True})
         self.assertEqual(sessions.status_code, 200, sessions.text)
         self.assertEqual({row["operator"] for row in sessions.json()["result"]["sessions"]}, {"alice"})
 
