@@ -1,8 +1,10 @@
 """compliance_hits 表：引擎侧安全策略拒答的记录与概览。
 
-概览走「汇总（day < 高水位）∪ raw（day >= 高水位）」互斥合并（A4a）：封闭日的
-明细行在归档进 ``compliance_daily`` 后清理，累计口径（total_hits / last_hit_at）
-由汇总 + 未封闭 raw 共同给出，不丢历史。
+概览走「汇总（day < 保留窗口前沿）∪ raw（day >= 保留窗口前沿）」互斥合并（A4a）：
+封闭日的明细行在归档进 ``compliance_daily`` 后清理，累计口径（total_hits /
+last_hit_at）由汇总 + 未封闭 raw 共同给出，不丢历史。**不按高水位切**：高水位是
+compactor 的节点级续跑指针，账号迁移把汇总搬到目标节点后它可能不匹配，按它截断会
+让导入行读不到。
 """
 
 from __future__ import annotations
@@ -19,6 +21,10 @@ from awb_common.store.usage_compaction import compliance_high_water_day
 
 #: 高水位未建立时的哨兵：任何 ``YYYY-MM-DD`` 都大于它。
 _HW_NONE = "0000"
+
+#: 汇总侧的读上界：读满（汇总表里只会有封闭日，开放日的明细仍在 ``compliance_hits``）。
+#: 用 ``"9999"`` 而不是高水位，是为了让迁移导入的封闭日汇总在目标节点上照样可见。
+_SUMMARY_UNTIL = "9999"
 
 
 def _overview_rows(
@@ -183,14 +189,16 @@ class ComplianceMixin:
         since = _days_ago_iso(days) if days else "0000"
         high_water = compliance_high_water_day(self)
         with self._session() as s:
-            # total_hits 是**累计口径**（与窗口无关）：只要有已汇总的封闭日就全部
-            # 并进来；recent_hits 的窗口过滤在 SQL 里按 day >= since_day 做。
-            # 这同时覆盖 days<=0 的「全部」口径，不再全表扫明细（A4a）。
-            summary_from: str | None = None
-            summary_until: str | None = None
-            if high_water:
-                summary_from = "0000"
-                summary_until = high_water
+            # total_hits 是**累计口径**（与窗口无关）：汇总侧读满窗口（``0000`` 起），
+            # recent_hits 的窗口过滤在 SQL 里按 day >= recent_day 做。这同时覆盖
+            # days<=0 的「全部」口径，不再全表扫明细（A4a）。
+            #
+            # 汇总侧**不以高水位为门**：高水位是 compactor 的续跑指针，不是账号的读
+            # 边界。账号迁移把封闭日汇总搬到目标节点，若目标节点还没推进过（新节点），
+            # 按高水位截断会让这些导入行永远读不到。互斥由 compactor 保证——它在单事务
+            # 里「写汇总 + 删当日明细」，同一个日不会既有汇总又有明细。
+            summary_from: str | None = "0000"
+            summary_until: str | None = _SUMMARY_UNTIL
             per_operator = sorted(
                 _overview_rows(
                     s,

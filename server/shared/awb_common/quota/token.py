@@ -57,6 +57,21 @@ BUCKET_KEY_PREFIX = "usage.send_bucket."
 _BUCKETS: dict[str, "_Bucket"] = {}
 _BUCKET_LOCK = threading.Lock()
 
+#: 每个 operator 一把冷加载锁。``_BUCKET_LOCK`` 只护住字典本身（毫秒级），
+#: 窗口 SUM 是真实 MySQL I/O（可几十毫秒），必须放在**账号级**锁里串行化——
+#: 否则并发首次判定会各做一次 SUM，singleflight 名存实亡。按账号分锁而不是一把
+#: 全局锁：一个账号的冷加载不该挡住其他账号的热路径判定。
+_LOAD_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _load_lock(operator_id: str) -> threading.Lock:
+    with _BUCKET_LOCK:
+        lock = _LOAD_LOCKS.get(operator_id)
+        if lock is None:
+            lock = threading.Lock()
+            _LOAD_LOCKS[operator_id] = lock
+        return lock
+
 
 class TokenQuotaError(Exception):
     """本档额度已用尽；带稳定机器码，桌面按 message 直接提示用户。"""
@@ -195,27 +210,41 @@ def _ensure_bucket(
 ) -> _Bucket:
     """singleflight 冷加载：并发首次判定只做一次窗口 SUM + 一次落库。
 
-    双检：先查进程内缓存（快路径无 SQL），miss 再拿锁、锁内重查，仍 miss 才
-    SUM 初始化。platform_settings 写是 upsert，锁竞争失败的一方最后写、值相同，
-    不会双算。
+    双检：先查进程内缓存（快路径零锁零 SQL），miss 再拿**账号级**锁，锁内重查
+    缓存与持久层，仍 miss 才 SUM 初始化。SUM 是真实 MySQL I/O，必须在锁内——
+    放在锁外并发首次判定会各做一次，singleflight 就没了。platform_settings 写是
+    upsert，锁竞争失败的一方最后写、值相同，不会双算。
     """
-    with _BUCKET_LOCK:
-        cached = _valid_bucket(_BUCKETS.get(operator_id), window_start, limit)
+    cached = _valid_bucket(_read_cached(operator_id), window_start, limit)
     if cached is not None:
         return cached
-    persisted = _load_bucket(operator_id)
-    if _valid_bucket(persisted, window_start, limit) is not None:
-        with _BUCKET_LOCK:
-            _BUCKETS[operator_id] = persisted  # type: ignore[arg-type]
+    with _load_lock(operator_id):
+        # 锁内重查：等锁期间别的线程可能已经把桶建好了。
+        cached = _valid_bucket(_read_cached(operator_id), window_start, limit)
+        if cached is not None:
+            return cached
+        persisted = _load_bucket(operator_id)
+        if _valid_bucket(persisted, window_start, limit) is not None:
+            with _BUCKET_LOCK:
+                _BUCKETS[operator_id] = persisted  # type: ignore[arg-type]
             return persisted  # type: ignore[return-value]
-    used = _window_usage(store, operator_id, window_start)
-    bucket = _Bucket(window_start=window_start, used=used, limit_ref=limit)
-    _save_bucket(operator_id, bucket)
-    return bucket
+        used = _window_usage(store, operator_id, window_start)
+        bucket = _Bucket(window_start=window_start, used=used, limit_ref=limit)
+        _save_bucket(operator_id, bucket)
+        return bucket
+
+
+def _read_cached(operator_id: str) -> _Bucket | None:
+    with _BUCKET_LOCK:
+        return _BUCKETS.get(operator_id)
 
 
 def invalidate(operator_id: str) -> None:
-    """丢掉一个账号的桶缓存（额度被改 / 测试隔离用）。下次判定走冷加载。"""
+    """丢掉一个账号的桶缓存（额度被改 / 测试隔离用）。下次判定走冷加载。
+
+    账号锁**不**清：持锁线程可能正拿着它做 SUM，清掉再新建会让两个线程同时进临界区。
+    锁对象按账号复用、账号数有界（几十个），不必回收。
+    """
     _drop_bucket(operator_id)
 
 
@@ -248,6 +277,9 @@ def record(
 
     条件增量：桶窗口仍是提交时判定用的窗口才累加；窗口在轮次进行期间翻转的话
     丢弃这次增量（新窗口的 SUM 里根本没有这轮用量，冷加载会算对）。
+
+    读-改-写在**账号级锁**里做：并发记账（多轮同时收尾）各自读旧值再写回会丢掉
+    中间那些增量。锁与冷加载共用，避免「记账写回」与「冷加载重建」交叉。
     """
     tokens = max(0, int(tokens or 0))
     if tokens <= 0:
@@ -255,14 +287,14 @@ def record(
     limit = resolved_limit(op)
     if not limit:
         return
-    with _BUCKET_LOCK:
-        bucket = _BUCKETS.get(op.id)
-    if bucket is None:
-        bucket = _load_bucket(op.id)
-    if bucket is None or bucket.window_start != window_start:
-        # 没桶（本轮 send 没经过判定，或状态被清）或窗口已翻：下次判定冷加载。
-        return
-    _save_bucket(op.id, replace(bucket, used=bucket.used + tokens))
+    with _load_lock(op.id):
+        bucket = _read_cached(op.id)
+        if bucket is None:
+            bucket = _load_bucket(op.id)
+        if bucket is None or bucket.window_start != window_start:
+            # 没桶（本轮 send 没经过判定，或状态被清）或窗口已翻：下次判定冷加载。
+            return
+        _save_bucket(op.id, replace(bucket, used=bucket.used + tokens))
 
 
 def status(

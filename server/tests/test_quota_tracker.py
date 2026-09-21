@@ -209,3 +209,85 @@ def test_record_无桶时安全_no_op() -> None:
     # 随后的判定正常冷加载：SUM 里包含那轮用量（假库返回 0 简化），放行。
     token_mod.ensure_can_send(op, usage)
     assert len(usage.calls) == 1
+
+
+def test_真实存储并发冷加载只SUM一次() -> None:
+    """F3 回归：窗口 SUM 是真实 I/O（毫秒级）时，并发首次判定仍只做一次。
+
+    旧实现把「SUM + 落库」放在 ``_BUCKET_LOCK`` 之外，只护住字典查询——假库瞬时返回
+    时侥幸串行，真实 MySQL I/O 下 N 个并发判定就各 SUM 一次，singleflight 名存实亡。
+    这里用 sleep 让出 GIL 复现真实 I/O 的窗口。
+    """
+    import time
+
+    settings_store = _FakeSettingStore()
+    platset.configure(store=settings_store, settings=None)
+    with token_mod._BUCKET_LOCK:
+        token_mod._BUCKETS.clear()
+
+    class _SlowUsageStore:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def token_usage_since(self, operator_id: str, since_iso: str) -> int:
+            self.calls.append(operator_id)
+            time.sleep(0.02)
+            return 0
+
+    usage = _SlowUsageStore()
+    op = _op()
+    barrier = threading.Barrier(8)
+    errors: list[Exception] = []
+
+    def _judge() -> None:
+        barrier.wait()
+        try:
+            token_mod.ensure_can_send(op, usage)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_judge) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors
+    assert len(usage.calls) == 1, f"真实 I/O 下并发冷加载应只 SUM 一次，实际 {len(usage.calls)}"
+    assert settings_store.set_calls == 1
+
+
+def test_并发记账不丢增量() -> None:
+    """F3 回归：多轮同时收尾时，record 的读-改-写必须串行，否则丢增量。
+
+    竞争窗口在「读旧值」与「落库」之间：真实 MySQL 写会释放 GIL，期间另一个线程
+    读到的是同一个旧值，两边各写回 used+tokens，先写的那笔被覆盖。这里让假库的写
+    睡一下，把这个窗口稳定打开。
+    """
+    import time
+
+    class _SlowSettingStore(_FakeSettingStore):
+        def set_platform_setting(self, key, value, updated_by=None):
+            time.sleep(0.01)
+            super().set_platform_setting(key, value, updated_by)
+
+    platset.configure(store=_SlowSettingStore(), settings=None)
+    with token_mod._BUCKET_LOCK:
+        token_mod._BUCKETS.clear()
+    usage = _FakeUsageStore(0)
+    op = _op()
+    token_mod.ensure_can_send(op, usage)  # 建桶 used=0
+    window_start, _ = token_mod.current_window()
+
+    def _commit() -> None:
+        token_mod.record(op, usage, tokens=100, window_start=window_start)
+
+    threads = [threading.Thread(target=_commit) for _ in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    bucket = token_mod._load_bucket(op.id)
+    assert bucket is not None
+    assert bucket.used == 20 * 100, f"20 次并发记账应累加到 2000，实际 {bucket.used}"

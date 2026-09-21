@@ -114,3 +114,51 @@ def test_admin_delete_operator_tree_missing_is_ok(tmp_path: Path) -> None:
     assert res["ok"] is True
     assert res["removed_personal_root"] is False  # 目录不存在 → 无需删
     assert res["personal_root_error"] is None
+
+
+def test_store_delete_operator_clears_summary_tables(tmp_path: Path) -> None:
+    """F4 回归：物理删账号必须连四张历史汇总表一起清。
+
+    这四张表的 operator_id 没有外键约束（迁移要按原 id 整片搬运），漏删会留下永久
+    孤儿行；报表按 operator_id 聚合时会把已删账号的数算进全局。旧实现只删
+    turns/sessions/workspaces/operators 四张，汇总行成为孤儿。
+    """
+    from sqlalchemy import text
+
+    from awb_common.store.models import (
+        ComplianceDailyRow,
+        UsageDailyRow,
+        UsageSessionDayRow,
+        UsageTurnGroupDayRow,
+    )
+    from test_usage_session_binding import sqlite_node_store
+
+    store = sqlite_node_store(tmp_path / "operators")
+    op = store.create_operator("gone", "Gone")
+    ws = store.create_workspace(op, "default")
+    session = store.create_session(op, ws, title="s")
+    day = "2026-01-01"
+    with store._session() as s:
+        s.add(UsageDailyRow(id="uday_1", day=day, operator_id=op.id, engine="claude",
+                            model="m", input_tokens=10, output_tokens=1,
+                            cache_read_tokens=0, cache_creation_tokens=0,
+                            total_cost_usd=0.1, turns=1, created_at=f"{day}T00:00:00+08:00"))
+        s.add(UsageTurnGroupDayRow(id="utgd_1", day=day, operator_id=op.id,
+                                   turn_group="g1", with_usage=True,
+                                   created_at=f"{day}T00:00:00+08:00"))
+        s.add(UsageSessionDayRow(id="usd_1", day=day, operator_id=op.id,
+                                 session_id=session["id"],
+                                 created_at=f"{day}T00:00:00+08:00"))
+        s.add(ComplianceDailyRow(id="cday_1", day=day, operator_id=op.id, engine="claude",
+                                 category="cyber", hits=1,
+                                 last_hit_at=f"{day}T00:00:00+08:00",
+                                 created_at=f"{day}T00:00:00+08:00"))
+
+    deleted = store.delete_operator(op.id)
+    assert deleted is not None
+    with store._session() as s:
+        for table in ("usage_daily", "usage_turn_group_days", "usage_session_days",
+                      "compliance_daily"):
+            left = int(s.scalar(text(f"SELECT COUNT(*) FROM {table} WHERE operator_id = :o"),
+                                {"o": op.id}) or 0)
+            assert left == 0, f"{table} 留下孤儿行 {left} 条"

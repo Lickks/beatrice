@@ -212,8 +212,8 @@ def test_封闭日查询不再扫turns明细() -> None:
     """A1 mutation 判据：封闭日的行确实被清理，汇总表接管。
 
     （SQL 计数层面：compaction 后 turns 里不再有封闭日行；报表照常出全量数字，
-    说明读的是汇总表。SQL statement 计数在 test_operator_usage_slim 与
-    test_高水位未建立时不碰汇总表 里另有覆盖。）
+    说明读的是汇总表。SQL statement 计数在 test_operator_usage_slim 里另有覆盖：
+    窗口不伸进保留窗口外时零汇总查询，伸进去时必须补读汇总。）
     """
     import tempfile
 
@@ -410,3 +410,71 @@ def test_批窗口内已汇总日不被删除() -> None:
     assert sess_after == 3, "已汇总日的会话存在行不得被批窗口 DELETE 冲掉"
     assert store.usage_overview(days=280)["totals"]["turns"] == 3
     assert store.usage_overview(days=280)["totals"]["sessions"] == 1
+
+
+def test_跨封闭边界的一轮不被双算() -> None:
+    """F2 回归：同一 turn_group 拆出的行横跨封闭日与开放日时，totals.turns 只能算一轮。
+
+    一轮的 turn_group 是客户端按轮铸造的 UUID，compactor 在轮次进行中跑（或长轮
+    跨日撞上批边界）会把同一组拆到两侧：汇总侧按 ``usage_turn_group_days`` 计一次、
+    raw 侧再计一次。两侧都是 COUNT(DISTINCT)，直接相加就双算——这正是 F2 的复现
+    （1 → 2）。读侧按轮次键交集扣掉重复。
+    """
+    import tempfile
+
+    store = sqlite_node_store(Path(tempfile.mkdtemp(prefix="awb-cmp-f2-")) / "ops")
+    op = _op(store)
+    ws = store.create_workspace(op, "default")
+    session = store.create_session(op, ws, title="s")
+    group = "11111111-2222-3333-4444-999999999999"
+    # 同一轮两行：一行在封闭日（会被汇总并清理），一行在保留窗口内（仍是 raw）。
+    _seed_turn(store, op, session["id"], created_at=_shanghai_iso(40), input_tokens=10,
+               turn_group=group)
+    _seed_turn(store, op, session["id"], created_at=_shanghai_iso(0), input_tokens=10,
+               turn_group=group)
+
+    before = store.operator_usage(op.name, days=280)
+    assert before["totals"]["turns"] == 1
+    compact_usage_days(store)
+    after = store.operator_usage(op.name, days=280)
+    assert after["totals"]["turns"] == 1, "跨边界的一轮在两侧各计一次，必须扣回"
+    assert store.usage_overview(days=280)["totals"]["turns"] == 1
+
+
+def test_迁移导入的封闭日汇总在新节点可见() -> None:
+    """F1 回归：目标节点没有高水位时，导入的封闭日汇总行也必须读得到。
+
+    高水位是 compactor 的节点级续跑指针，不是账号的读边界。旧实现以高水位为门取
+    汇总，新节点（或高水位比源浅的节点）会把导入的汇总整片跳过，用量显示为 0。
+    读侧改按保留窗口前沿取汇总后，导入行照常可见。
+    """
+    import tempfile
+    from awb_common.store.models import UsageDailyRow
+
+    store = sqlite_node_store(Path(tempfile.mkdtemp(prefix="awb-cmp-f1-")) / "ops")
+    op = _op(store)
+    assert usage_high_water_day(store) is None, "前提：目标节点没推进过高水位"
+    old_day = _shanghai_day(90)
+    with store._session() as s:
+        s.add(
+            UsageDailyRow(
+                id="uday_import",
+                day=old_day,
+                operator_id=op.id,
+                engine="claude",
+                model="claude-x",
+                input_tokens=1000,
+                output_tokens=100,
+                cache_read_tokens=0,
+                cache_creation_tokens=0,
+                total_cost_usd=1.0,
+                turns=1,
+                created_at=f"{old_day}T00:00:00+08:00",
+            )
+        )
+
+    ov = store.operator_usage(op.name, days=280)
+    assert ov["totals"]["input_tokens"] == 1000, "导入的封闭日汇总必须可见"
+    assert ov["totals"]["output_tokens"] == 100
+    # 全局口径同样读得到。
+    assert store.usage_overview(days=280)["totals"]["input_tokens"] == 1000

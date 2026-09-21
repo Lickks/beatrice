@@ -8,7 +8,16 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
-from awb_common.store.models import OperatorRow, SessionRow, TurnRow, WorkspaceRow
+from awb_common.store.models import (
+    ComplianceDailyRow,
+    OperatorRow,
+    SessionRow,
+    TurnRow,
+    UsageDailyRow,
+    UsageSessionDayRow,
+    UsageTurnGroupDayRow,
+    WorkspaceRow,
+)
 from awb_common.store.types import UNCHANGED, Operator, _now, new_id
 
 
@@ -198,6 +207,11 @@ class OperatorMixin:
 
         调用方负责先停 runtime、再删 Linux 用户与 personal_root 目录。
         返回删除前的 Operator 行；不存在返回 None。
+
+        历史汇总表（usage_daily / usage_turn_group_days / usage_session_days /
+        compliance_daily）必须一起删：它们的 operator_id 没有外键约束（迁移要按原
+        id 整片搬运，加外键会挡住「先建行再落账本」的顺序），漏删就留下永久孤儿行，
+        报表按 operator_id 聚合时会把已删账号的数算进全局。
         """
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
@@ -206,6 +220,13 @@ class OperatorMixin:
             s.execute(delete(TurnRow).where(TurnRow.operator_id == op.id))
             s.execute(delete(SessionRow).where(SessionRow.operator_id == op.id))
             s.execute(delete(WorkspaceRow).where(WorkspaceRow.operator_id == op.id))
+            for summary_model in (
+                UsageDailyRow,
+                UsageTurnGroupDayRow,
+                UsageSessionDayRow,
+                ComplianceDailyRow,
+            ):
+                s.execute(delete(summary_model).where(summary_model.operator_id == op.id))
             s.execute(delete(OperatorRow).where(OperatorRow.id == op.id))
         return op
 

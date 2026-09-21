@@ -70,7 +70,8 @@ def _joined(log):
 
 
 def test_slim_只跑四条查询():
-    _, log = _run(slim=True)
+    # 桌面只发 1/7/30 天，窗口起点不早于保留窗口前沿，汇总侧为空 → 零汇总查询。
+    _, log = _run(slim=True, days=30)
     assert len(log) == 4, [sql[:70] for sql, _ in log]
     joined = _joined(log)
     assert "turns_with_usage" not in joined  # totals 那条
@@ -80,12 +81,28 @@ def test_slim_只跑四条查询():
 
 
 def test_全量口径仍然跑满七条():
-    _, log = _run(slim=False)
+    _, log = _run(slim=False, days=30)
     assert len(log) == 7, [sql[:70] for sql, _ in log]
     joined = _joined(log)
     assert "turns_with_usage" in joined
     assert "ORDER BY created_at DESC" in joined
     assert "GROUP BY engine, " + BY_MODEL_MARK in joined
+
+
+def test_窗口伸进保留窗口外时补读汇总():
+    """窗口超过保留窗口（30 天）时必须读汇总表：封闭日只剩汇总，raw 里没有那些行。
+
+    这里不设高水位——正是要覆盖「新节点 / 迁移导入的封闭日汇总早于本节点高水位」
+    的场景：按高水位门控会让导入的汇总永远读不到（用量显示为 0）。
+    """
+    slim_data, slim_log = _run(slim=True, days=280)
+    slim_sql = _joined(slim_log)
+    assert "usage_daily" in slim_sql and "usage_turn_group_days" in slim_sql
+    assert len(slim_data["daily"]) == 280
+
+    _, full_log = _run(slim=False, days=280)
+    full_sql = _joined(full_log)
+    assert "usage_session_days" in full_sql and "usage_daily" in full_sql
 
 
 def test_slim_把按天乘模型收到三十天_按天汇总仍是整段():

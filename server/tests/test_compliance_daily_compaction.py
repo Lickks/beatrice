@@ -239,3 +239,35 @@ def test_保留窗口内的行绝不清除() -> None:
 
 def test_高水位键名() -> None:
     assert COMPLIANCE_HIGH_WATER_KEY == "compliance.compaction.high_water_day"
+
+
+def test_迁移导入的封闭日合规汇总在新节点可见() -> None:
+    """F1 回归（compliance 同构）：目标节点无高水位时，导入的 compliance_daily 可见。"""
+    import tempfile
+    from awb_common.store.models import ComplianceDailyRow
+
+    store = sqlite_node_store(Path(tempfile.mkdtemp(prefix="awb-chc-f1-")) / "ops")
+    op = _op(store)
+    assert compliance_high_water_day(store) is None, "前提：目标节点没推进过高水位"
+    old_day = _shanghai_iso(90)[:10]
+    with store._session() as s:
+        s.add(
+            ComplianceDailyRow(
+                id="cday_import",
+                day=old_day,
+                operator_id=op.id,
+                engine="claude",
+                category="cyber",
+                hits=7,
+                last_hit_at=f"{old_day}T10:00:00+08:00",
+                created_at=f"{old_day}T10:00:00+08:00",
+            )
+        )
+
+    # 「全部」口径（days=0）：per_operator 只列窗口内有命中的账号，90 天前的命中
+    # 只有累计口径能看到——这正是 F1 要验的「导入的封闭日汇总必须读得到」。
+    ov = store.compliance_overview(days=0)
+    rows = {r["operator_id"]: r for r in ov["per_operator"]}
+    assert op.id in rows, "导入的封闭日合规命中必须可见"
+    assert rows[op.id]["total_hits"] == 7
+    assert rows[op.id]["recent_hits"] == 7, "全部口径下窗口不设限"

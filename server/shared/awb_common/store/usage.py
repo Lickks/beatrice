@@ -2,9 +2,12 @@
 
 读取分两层（A1）：保留窗口之外的封闭日只剩三张日汇总表（``usage_daily`` /
 ``usage_turn_group_days`` / ``usage_session_days``，由 ``store/usage_compaction.py``
-生成），窗口内仍是 raw ``turns``。所有报表按「汇总（day < 高水位）∪ raw
-（day >= 高水位）」互斥合并——同一日期段绝不在两侧同时出现，累计口径与全量扫
-raw 一致；数值列两侧相加，轮次/会话数按各自的去重规则回补（见各查询处注释）。
+生成），窗口内仍是 raw ``turns``。所有报表按「汇总（day < 保留窗口前沿）∪ raw
+（day >= 保留窗口前沿）」互斥合并——compactor 在单事务里「写汇总 + 删当日明细」，
+同一日期段绝不在两侧同时出现，累计口径与全量扫 raw 一致；数值列两侧相加，
+轮次/会话数按各自的去重规则回补（见各查询处注释）。**不按高水位切**：高水位是
+compactor 的节点级续跑指针，账号迁移把汇总搬到目标节点后它可能不匹配，按它截断
+会让导入行读不到。
 
 记账写入（A2）：``session_id`` 是唯一鉴权关联——用户对话必须解析到该 operator
 名下真实存在的会话行，绑定不到直接拒绝，不再做 title 扫描 / desktop id 兜底；
@@ -23,7 +26,7 @@ from sqlalchemy.orm import Session as SASession
 from awb_common.engine import VALID_ENGINES
 from awb_common.store.models import TurnRow
 from awb_common.store.types import Operator, _TZ, _as_int, _days_ago_iso, _now, new_id
-from awb_common.store.usage_compaction import usage_high_water_day
+from awb_common.store.usage_compaction import USAGE_RETENTION_DAYS, usage_high_water_day
 
 #: 唯一「算在用户自己账上」的记账来源。用户可见口径——桌面用量页、5 小时额度——
 #: 只认它，其余一律当平台内部辅助调用：不显示、不扣额度。
@@ -104,6 +107,10 @@ def _token_total(row: dict[str, Any] | None = None, **fields: Any) -> int:
 # raw 侧窗口一律带 ``SUBSTR(created_at, 1, 10) >= :hw``（高水位日）：封闭日已汇总进
 # usage_daily 并清理明细，raw 里不该再有更早的行；带上界是双保险，杜绝手工补数
 # 造成与汇总表双算。高水位未建立时传 ``_HW_NONE`` 哨兵，条件恒真、语义同旧查询。
+#
+# **汇总侧不按高水位切**：高水位是 compactor 的节点级续跑指针，不是账号的读边界；
+# 账号迁移把封闭日汇总搬到目标节点后它可能不匹配，按它截断会让导入行读不到。汇总
+# 侧按保留窗口前沿取（见各报表函数的 ``frontier``）。
 
 #: 高水位未建立时的哨兵值：任何 ``YYYY-MM-DD`` 日期串都 >= 它。
 _HW_NONE = "0000-00-00"
@@ -524,7 +531,64 @@ def _summary_totals(
         "turns": _as_int(tg.get("turns")),
         "turns_with_usage": _as_int(tg.get("turns_with_usage")),
         "session_ids": session_ids,
+        "turn_groups": {
+            str(r["turn_group"])
+            for r in _rows(
+                s,
+                "SELECT DISTINCT turn_group FROM usage_turn_group_days "
+                "WHERE day >= :day_from AND day < :day_until" + op_where,
+                params,
+            )
+        },
+        "turn_groups_with_usage": {
+            str(r["turn_group"])
+            for r in _rows(
+                s,
+                "SELECT DISTINCT turn_group FROM usage_turn_group_days "
+                "WHERE day >= :day_from AND day < :day_until AND with_usage = 1" + op_where,
+                params,
+            )
+        },
     }
+
+
+def _raw_turn_groups(
+    s: SASession,
+    *,
+    since: str,
+    hw: str,
+    until: str | None = None,
+    op_id: str | None = None,
+) -> tuple[set[str], set[str]]:
+    """raw 侧窗口内出现过的轮次键集合（day >= 高水位）。
+
+    返回 ``(全部组, 有用量的组)``。键与两侧 ``turns`` 的去重键同形，都是
+    ``COALESCE(turn_group, id)``：一轮的 turn_group 是客户端按轮铸造的 UUID，一轮
+    拆出的多行若横跨高水位两侧（compactor 在一轮进行中跑、或长轮跨日撞上批边界），
+    汇总侧与 raw 侧会各记一次。两侧的 turns 都是 ``COUNT(DISTINCT 该键)``，直接相加
+    就会把这轮算两遍；用交集扣掉。``turns_with_usage`` 同理，但它按「该键是否任一
+    行有用量」去重，只能扣**两侧都记了用量**的那些键，故单独返回。
+    """
+    key_expr = "COALESCE(turn_group, id)"
+    sql = (
+        "SELECT DISTINCT " + key_expr + " AS turn_key, "
+        "MAX(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
+        "OR total_cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS with_usage "
+        "FROM turns WHERE created_at >= :since "
+    )
+    params: dict[str, Any] = {"since": since, "hw": hw}
+    if until:
+        sql += "AND created_at < :until "
+        params["until"] = until
+    sql += "AND SUBSTR(created_at, 1, 10) >= :hw"
+    if op_id is not None:
+        sql += " AND operator_id = :op"
+        params["op"] = op_id
+    sql += " GROUP BY " + key_expr
+    rows = _rows(s, sql, params)
+    all_keys = {str(r["turn_key"]) for r in rows}
+    with_usage = {str(r["turn_key"]) for r in rows if _as_int(r["with_usage"])}
+    return all_keys, with_usage
 
 
 def _raw_session_ids(
@@ -827,6 +891,14 @@ class UsageMixin:
         }
         high_water = usage_high_water_day(self)
         hw = high_water or _HW_NONE
+        # 汇总侧按**保留窗口前沿**取，不按高水位：高水位是 compactor 的节点级续跑
+        # 指针，不是账号的读边界。账号迁移把封闭日汇总整片搬到目标节点，若目标节点
+        # 还没推进过（新节点）或推得比源浅，按高水位截断会让这些导入行永远读不到
+        # （表现为用量为 0）。汇总行只可能存在于保留窗口之外——compactor 只处理
+        # ``day < frontier`` 且在同一事务里删掉对应 raw，所以两侧按日互斥，读满窗口
+        # 不会双算；``since >= frontier`` 时汇总侧必空，直接跳过（桌面 slim 的
+        # 1/7/30 天窗口起点不早于 frontier，保持零汇总查询）。
+        frontier = (today - timedelta(days=USAGE_RETENTION_DAYS)).isoformat()
         day_window = {"op": op.id, "since": since, "hw": hw}
         model_window = {"op": op.id, "since": by_model_since, "hw": hw}
         hour_window = {"op": op.id, "since": today_iso, "until": tomorrow_iso, "hw": hw}
@@ -842,31 +914,38 @@ class UsageMixin:
                 model_rows = _rows(s, _SQL_OP_MODELS, day_window)
                 recent = _rows(s, _SQL_OP_RECENT, {"op": op.id, "limit": recent_limit})
 
-            # 封闭日（day < 高水位）从汇总表取；窗口起点晚于高水位时汇总侧为空，跳过。
+            # 封闭日（保留窗口之外，只剩汇总、没有明细）从汇总表取。
             sum_daily: dict[str, dict[str, Any]] = {}
             sum_daily_model: list[dict[str, Any]] = []
             sum_models: list[dict[str, Any]] = []
             sum_totals: dict[str, Any] = {}
             raw_session_ids: set[str] = set()
-            if high_water and since[:10] < high_water:
+            raw_turn_groups: set[str] = set()
+            raw_turn_groups_with_usage: set[str] = set()
+            if since[:10] < frontier:
                 sum_daily = _summary_day_map(
-                    s, day_from=since[:10], day_until=high_water, op_id=op.id
+                    s, day_from=since[:10], day_until=frontier, op_id=op.id
                 )
                 sum_daily_model = _summary_day_model_rows(
-                    s, day_from=by_model_since[:10], day_until=high_water, op_id=op.id
+                    s, day_from=by_model_since[:10], day_until=frontier, op_id=op.id
                 )
                 if not slim:
                     sum_models = _summary_model_rows(
-                        s, day_from=since[:10], day_until=high_water, op_id=op.id
+                        s, day_from=since[:10], day_until=frontier, op_id=op.id
                     )
                     sum_totals = _summary_totals(
-                        s, day_from=since[:10], day_until=high_water, op_id=op.id
+                        s, day_from=since[:10], day_until=frontier, op_id=op.id
                     )
                     # 会话数 = 汇总会话与 raw 会话并集去重：同一会话横跨封闭日与
                     # 开放日时两侧各出现一次，只能按 id 并集。
                     raw_session_ids = _raw_session_ids(s, since=since, hw=hw, op_id=op.id)
+                    # 轮次两侧各自去重后相加，但要扣掉**跨封闭边界**的轮：一轮拆出的
+                    # 行落在两侧时，两侧各计一次。交集按轮次键扣。
+                    raw_turn_groups, raw_turn_groups_with_usage = _raw_turn_groups(
+                        s, since=since, hw=hw, op_id=op.id
+                    )
 
-        if high_water and since[:10] < high_water:
+        if since[:10] < frontier:
             daily_rows = _merge_rows(sorted(sum_daily.values(), key=lambda r: r["day"]), daily_rows, ("day",))
             daily_rows.sort(key=lambda r: str(r.get("day") or ""))
             daily_model_rows = _merge_rows(sum_daily_model, daily_model_rows, ("day", "model"))
@@ -881,11 +960,21 @@ class UsageMixin:
                     + float(sum_totals.get("total_cost_usd") or 0),
                     10,
                 )
-                # 轮次两侧各自去重后相加（日期段互斥，同一轮不会跨侧）；
+                # 轮次两侧各自去重后相加，再扣掉跨封闭边界的轮（两侧都出现过的键）；
                 # 会话数按 id 并集去重。
-                totals["turns"] = _as_int(totals.get("turns")) + _as_int(sum_totals.get("turns"))
-                totals["turns_with_usage"] = _as_int(totals.get("turns_with_usage")) + _as_int(
-                    sum_totals.get("turns_with_usage")
+                turns_dup = len(raw_turn_groups & sum_totals.get("turn_groups", set()))
+                turns_with_usage_dup = len(
+                    raw_turn_groups_with_usage & sum_totals.get("turn_groups_with_usage", set())
+                )
+                totals["turns"] = (
+                    _as_int(totals.get("turns"))
+                    + _as_int(sum_totals.get("turns"))
+                    - turns_dup
+                )
+                totals["turns_with_usage"] = (
+                    _as_int(totals.get("turns_with_usage"))
+                    + _as_int(sum_totals.get("turns_with_usage"))
+                    - turns_with_usage_dup
                 )
                 totals["sessions"] = len(raw_session_ids | sum_totals.get("session_ids", set()))
 
@@ -969,6 +1058,10 @@ class UsageMixin:
         )
         high_water = usage_high_water_day(self)
         hw = high_water or _HW_NONE
+        # 汇总侧按**保留窗口前沿**取，不按高水位（理由同 operator_usage：高水位是
+        # compactor 的节点级续跑指针，不是账号的读边界；迁移导入的封闭日汇总在目标
+        # 节点可能早于其高水位）。汇总行只存在于保留窗口之外，两侧按日互斥。
+        frontier = (today - timedelta(days=USAGE_RETENTION_DAYS)).isoformat()
         window = {"since": since, "until": until, "hw": hw}
         with self._session() as s:
             totals = _row1(s, _SQL_ALL_TOTALS, window)
@@ -982,21 +1075,26 @@ class UsageMixin:
                     op_names.get(str(r["operator_id"])), str(r["operator_id"])
                 )
 
-            # 封闭日（day < 高水位）从汇总表取；窗口与高水位无交集时汇总侧为空。
+            # 封闭日（保留窗口之外，只剩汇总）从汇总表取。
             sum_daily: dict[str, dict[str, Any]] = {}
             sum_models: list[dict[str, Any]] = []
             sum_op_days: list[dict[str, Any]] = []
             sum_totals: dict[str, Any] = {}
             raw_session_ids: set[str] = set()
-            if high_water and since < high_water:
-                day_until = min(high_water, until)
+            raw_turn_groups: set[str] = set()
+            raw_turn_groups_with_usage: set[str] = set()
+            if since < frontier:
+                day_until = min(frontier, until)
                 sum_daily = _summary_day_map(s, day_from=since, day_until=day_until)
                 sum_models = _summary_model_rows(s, day_from=since, day_until=day_until)
                 sum_op_days = _summary_op_day_rows(s, day_from=since, day_until=day_until)
                 sum_totals = _summary_totals(s, day_from=since, day_until=day_until)
                 raw_session_ids = _raw_session_ids(s, since=since, until=until, hw=hw)
+                raw_turn_groups, raw_turn_groups_with_usage = _raw_turn_groups(
+                    s, since=since, until=until, hw=hw
+                )
 
-        if high_water and since < high_water:
+        if since < frontier:
             daily_rows = _merge_rows(sorted(sum_daily.values(), key=lambda r: r["day"]), daily_rows, ("day",))
             daily_rows.sort(key=lambda r: str(r.get("day") or ""))
             model_rows = _merge_rows(sum_models, model_rows, ("engine", "model"))
@@ -1014,9 +1112,17 @@ class UsageMixin:
                 + float(sum_totals.get("total_cost_usd") or 0),
                 10,
             )
-            totals["turns"] = _as_int(totals.get("turns")) + _as_int(sum_totals.get("turns"))
-            totals["turns_with_usage"] = _as_int(totals.get("turns_with_usage")) + _as_int(
-                sum_totals.get("turns_with_usage")
+            turns_dup = len(raw_turn_groups & sum_totals.get("turn_groups", set()))
+            turns_with_usage_dup = len(
+                raw_turn_groups_with_usage & sum_totals.get("turn_groups_with_usage", set())
+            )
+            totals["turns"] = (
+                _as_int(totals.get("turns")) + _as_int(sum_totals.get("turns")) - turns_dup
+            )
+            totals["turns_with_usage"] = (
+                _as_int(totals.get("turns_with_usage"))
+                + _as_int(sum_totals.get("turns_with_usage"))
+                - turns_with_usage_dup
             )
             totals["sessions"] = len(raw_session_ids | sum_totals.get("session_ids", set()))
 
