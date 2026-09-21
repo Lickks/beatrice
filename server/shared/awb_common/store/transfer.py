@@ -203,7 +203,7 @@ class TransferMixin:
                     "transfer_orphan_turn",
                 )
 
-        deleted = {"turns": 0, "sessions": 0, "workspaces": 0}
+        deleted = {"turns": 0, "sessions": 0, "workspaces": 0, "summaries": 0}
         with self._session() as s:
             deleted["turns"] = s.execute(
                 delete(TurnRow).where(TurnRow.operator_id == operator.id)
@@ -214,6 +214,18 @@ class TransferMixin:
             deleted["workspaces"] = s.execute(
                 delete(WorkspaceRow).where(WorkspaceRow.operator_id == operator.id)
             ).rowcount
+            # 历史汇总同属「该 operator 的旧数据」，必须与明细一起清干净：导入的
+            # 汇总行与目标残留的同键行并存时，报表按 (day, model) SUM 会把 token
+            # 与费用双计（tgd/session 靠 DISTINCT 侥幸不翻倍，但 daily 会）。
+            for summary_model in (
+                UsageDailyRow,
+                UsageTurnGroupDayRow,
+                UsageSessionDayRow,
+                ComplianceDailyRow,
+            ):
+                deleted["summaries"] += s.execute(
+                    delete(summary_model).where(summary_model.operator_id == operator.id)
+                ).rowcount
 
             operator_row = dict(rows.get("operator") or {})
             fields: dict[str, Any] = {}

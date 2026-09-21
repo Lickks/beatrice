@@ -417,6 +417,83 @@ def test_replace_rows_preserves_turn_ids_and_rolls_back_on_late_failure(tmp_path
     assert refreshed is not None and refreshed.token_quota_5h == 123456
 
 
+def test_replace_rows_clears_stale_daily_summaries(tmp_path: Path) -> None:
+    """替换语义必须连历史汇总一起清：导入行与目标残留同键行并存时，报表按
+    (day, model) SUM 会把 token 与费用双计。"""
+    from awb_common.store.models import UsageDailyRow, UsageSessionDayRow
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "judy")
+    # 目标节点上先有一条同 (day, model) 的残留汇总（例如上一轮迁移留下的）。
+    with store._session() as s:
+        s.add(
+            UsageDailyRow(
+                id="uday_stale",
+                day="2026-01-01",
+                operator_id=operator.id,
+                engine="claude",
+                model="claude-x",
+                input_tokens=999,
+                output_tokens=99,
+                cache_read_tokens=0,
+                cache_creation_tokens=0,
+                total_cost_usd=9.9,
+                turns=9,
+                created_at="2026-01-01T00:00:00+08:00",
+            )
+        )
+        s.add(
+            UsageSessionDayRow(
+                id="usd_stale",
+                day="2026-01-01",
+                operator_id=operator.id,
+                session_id="sess_old",
+                created_at="2026-01-01T00:00:00+08:00",
+            )
+        )
+
+    rows = {
+        "operator": {"lifecycle": "active"},
+        "workspaces": [],
+        "sessions": [],
+        "turns": [],
+        "compliance_hits": [],
+        "usage_daily": [
+            {
+                "id": "uday_in",
+                "day": "2026-01-01",
+                "operator_id": operator.id,
+                "engine": "claude",
+                "model": "claude-x",
+                "input_tokens": 10,
+                "output_tokens": 1,
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+                "total_cost_usd": 0.1,
+                "turns": 1,
+                "created_at": "2026-01-01T00:00:00+08:00",
+            }
+        ],
+        "usage_turn_group_days": [],
+        "usage_session_days": [],
+        "compliance_daily": [],
+    }
+    store.replace_operator_rows(
+        operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
+    )
+
+    with store._session() as s:
+        daily = s.scalars(
+            select(UsageDailyRow).where(UsageDailyRow.operator_id == operator.id)
+        ).all()
+        sess = s.scalars(
+            select(UsageSessionDayRow).where(UsageSessionDayRow.operator_id == operator.id)
+        ).all()
+    assert [r.id for r in daily] == ["uday_in"], "残留汇总行必须被清掉，不能与导入行并存"
+    assert [r.id for r in sess] == [], "残留 session 存在行同样要清"
+    assert daily[0].input_tokens == 10, "报表口径是导入值，不是 999+10"
+
+
 def test_projection_remove_revokes_revision_and_deactivates(tmp_path: Path) -> None:
     """迁移驱逐源节点用的 remove：摘掉 revision 并把账号标记为不可用。
 
