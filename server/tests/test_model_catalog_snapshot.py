@@ -121,7 +121,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
             now=lambda: self.now,
             current_mode=lambda: mode["value"],
         )
-        manager.refresh()
+        self._refresh(manager)
         self.assertEqual(manager.get()["catalog"]["models"][0]["id"], "claude-sonnet-4-5")
 
         mode["value"] = "gateway"
@@ -130,11 +130,10 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
         self.assertNotIn("claude-sonnet-4-5", ids)
         self.assertFalse(switched["catalog_meta"]["ready"])
 
-        # 上面这次 get() 发现桶是空的,已经在后台起了一轮刷新;不等它落地就再 refresh(),
-        # 这次调用会退化成「等别人刷完」,拿到 last_error 直接抛出来。要验的是刷新本身
-        # 的行为,不是这个竞态。
+        # get() 发现桶不匹配会顺手起一轮后台刷新;等它落地后再显式刷一轮,
+        # 验「未标 source/auth_mode 的目录被拒绝并记 last_error」这一行为本身。
         manager.wait_for_idle(2)
-        manager.refresh()
+        self._refresh(manager)
         after = manager.get()
         ids = [m["id"] for m in (after["catalog"].get("models") or [])]
         self.assertNotIn("claude-sonnet-4-5", ids)
