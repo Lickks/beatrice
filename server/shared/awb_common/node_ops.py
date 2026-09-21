@@ -476,7 +476,7 @@ class NodeOperations:
         return {"sessions": sessions, "total": total}
 
     def session_stop(self, session_id: str) -> dict[str, Any]:
-        session = next((row for row in self.store.list_sessions_all() if str(row.get("id")) == session_id), None)
+        session = self.store.get_session_any(session_id)
         if session is None:
             raise NodeOpsError("session not found", "not_found")
         operator_id = str(session.get("operator_id") or "")
@@ -510,13 +510,18 @@ class NodeOperations:
                         session_id,
                     )
         else:
-            for daemon in self.ccmgr.status().get("daemons", []):
-                if daemon.get("alive"):
-                    try:
-                        self.ccmgr.request(str(daemon.get("operator") or ""), "session/kill", {"sessionId": session_id})
-                        notified += 1
-                    except Exception:
-                        pass
+            # Claude 与 Codex 同一口径:按会话行的 operator 锁定**唯一** daemon 单发,
+            # 不再遍历全部 daemon 广播 session/kill 靠别的 daemon 自拒——daemon 请求数
+            # 恒为 1。daemon 不在或单发失败只如实记 notified=0,状态照常落 interrupted。
+            if operator_id:
+                try:
+                    self.ccmgr.request(operator_id, "session/kill", {"sessionId": session_id})
+                    notified += 1
+                except Exception:
+                    log.warning(
+                        "session_stop: cc-mgr 单发 kill 失败 operator=%s session_id=%s",
+                        operator_id, session_id, exc_info=True,
+                    )
         self.store.update_session(session_id, status="interrupted", operator_id=operator_id or None)
         return {
             "ok": True,

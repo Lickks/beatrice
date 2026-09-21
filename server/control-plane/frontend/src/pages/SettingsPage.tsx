@@ -711,8 +711,28 @@ export default function SettingsPage() {
     await save(target === "gateway" ? { clear_gateway_api_key: true } : { clear_gitlab_token: true }, target === "gateway" ? "网关 API Key 已清除" : "GitLab Token 已清除");
   };
 
-  // 两个引擎的目录是各一桶（CP 按 mode × engine 分桶，两份互不覆盖），刷新各走
-  // 各的节点 RPC。一次失败不该把另一个引擎的目录也带成陈旧。
+  // 两个引擎的目录是各一桶（CP 按 mode × engine 各存一份，两份互不覆盖）。
+  // C1（冻结决策）：刷新 RPC 立即返回 pending，探节点 + 收敛在 CP 后台 singleflight
+  // 里跑——前端在这里轮询 admin_platform_settings_get 等终态（loading 落下 / 120s 超时
+  // 明确报失败），不再把请求线程（也就是用户点的那一下）挂住几十秒。
+  const CATALOG_SETTLE_TIMEOUT_MS = 130_000; // CP 侧 120s 看门狗 + 一轮轮询余量
+  const pollCatalogSettle = useCallback(
+    async (engine: ModelEngine): Promise<ControlSettings> => {
+      const deadline = Date.now() + CATALOG_SETTLE_TIMEOUT_MS;
+      let last = await getGlobalControlSettings(token!);
+      const isPending = (value: ControlSettings) => {
+        const meta = engine === "codex" ? value.codex_catalog_meta : value.catalog_meta;
+        return Boolean(meta?.loading);
+      };
+      while (isPending(last) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        last = await getGlobalControlSettings(token!);
+      }
+      return last;
+    },
+    [token]
+  );
+
   const refreshCatalog = async () => {
     if (!token || catalogRefreshing) return;
     const engine = activeEngine;
@@ -720,15 +740,21 @@ export default function SettingsPage() {
     setCatalogRefreshing(true);
     setCatalogStatus("");
     try {
-      const result = await refreshGlobalModelCatalog(token);
+      await refreshGlobalModelCatalog(token); // 立即返回 pending，收敛在 CP 后台
+      const settled = await pollCatalogSettle("claude");
       setSettings((current) => ({
-        ...(current || result),
-        catalog: result.catalog,
-        catalog_meta: result.catalog_meta,
+        ...(current || settled),
+        catalog: settled.catalog,
+        catalog_meta: settled.catalog_meta,
       }));
+      const meta = settled.catalog_meta;
+      if (!meta?.loading && meta?.last_error) {
+        setCatalogStatus(`刷新失败：${meta.last_error}`);
+      } else {
+        setCatalogStatus("模型目录已刷新");
+      }
       // 刷新只回目录，不含登记表；分组弹窗读的是登记表，不重拉就还是旧列表。
       await loadGroups();
-      setCatalogStatus("模型目录已刷新");
     } catch (refreshError) {
       setCatalogStatus(`刷新失败：${errorMessage(refreshError)}`);
     } finally {
@@ -741,14 +767,20 @@ export default function SettingsPage() {
     setCodexCatalogRefreshing(true);
     setCodexCatalogStatus("");
     try {
-      const result = await refreshGlobalCodexModelCatalog(token);
+      await refreshGlobalCodexModelCatalog(token);
+      const settled = await pollCatalogSettle("codex");
       setSettings((current) => ({
-        ...(current || result),
-        codex_catalog: result.codex_catalog,
-        codex_catalog_meta: result.codex_catalog_meta,
+        ...(current || settled),
+        codex_catalog: settled.codex_catalog,
+        codex_catalog_meta: settled.codex_catalog_meta,
       }));
+      const meta = settled.codex_catalog_meta;
+      if (!meta?.loading && meta?.last_error) {
+        setCodexCatalogStatus(`刷新失败：${meta.last_error}`);
+      } else {
+        setCodexCatalogStatus("Codex 模型目录已刷新");
+      }
       await loadGroups();
-      setCodexCatalogStatus("Codex 模型目录已刷新");
     } catch (refreshError) {
       setCodexCatalogStatus(`刷新失败：${errorMessage(refreshError)}`);
     } finally {

@@ -2,13 +2,22 @@ from __future__ import annotations
 
 import copy
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol
 
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 
 
-MODEL_CATALOG_SNAPSHOT_KEY = "model.catalog.snapshot"
+MODEL_CATALOG_SNAPSHOT_KEY_PREFIX = "model.catalog.snapshot"
+#: 两引擎的目录各存一个独立的 platform setting。共享一个 key 时，两个引擎的后台
+#: 刷新线程会对同一份 JSON 各做一遍「读整份 → 改自己那桶 → 写回整份」：谁后写谁
+#: 赢，并发时一方的目录会被另一方的回写抹回旧值。按引擎拆 key 后写路径互不相交。
+#: 旧的单 key 数据在 _load_state 里兼容读一次（读不到引擎 key 时回落旧 key）。
+MODEL_CATALOG_SNAPSHOT_KEY = MODEL_CATALOG_SNAPSHOT_KEY_PREFIX
+#: 后台刷新的收敛预算。超时不算「还在刷新」：看门狗把这次刷新记成明确失败
+#: （last_error + stale），last-good 目录原样保留——绝不因超时清空目录。
+MODEL_CATALOG_REFRESH_TIMEOUT_SEC = 120.0
 MODEL_CATALOG_SNAPSHOT_TTL_SECONDS = 300
 MODE_GATEWAY = "gateway"
 MODE_SUBSCRIPTION = "claude_subscription"
@@ -95,18 +104,24 @@ class ModelCatalogSnapshotManager:
         now: Callable[[], datetime] | None = None,
         current_mode: Callable[[], str] | None = None,
         engine: str = DEFAULT_ENGINE,
+        refresh_timeout_seconds: float = MODEL_CATALOG_REFRESH_TIMEOUT_SEC,
     ) -> None:
         self.store = store
         self.fetch_catalog = fetch_catalog
         self.ttl_seconds = ttl_seconds
+        # 后台收敛的看门狗预算：超过它还没落地，就记明确失败，而不是永远 loading。
+        self.refresh_timeout_seconds = refresh_timeout_seconds
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._current_mode = current_mode or (lambda: MODE_GATEWAY)
         # 固定在实例上,不是每次调用传参——见上面 ENGINE_* 常量旁的说明。
         self.engine = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
+        # 每个引擎写自己的 setting key：写路径互不相交，两边的后台线程不会再对
+        # 同一份 JSON 做 read-modify-write。
+        self.storage_key = f"{MODEL_CATALOG_SNAPSHOT_KEY_PREFIX}.{self.engine}"
         self._lock = threading.Lock()
         self._loading = False
+        self._started_at: float | None = None
         self._idle = threading.Event()
-        self._idle.set()
 
     def get(self) -> dict[str, Any]:
         mode = self._mode()
@@ -119,35 +134,27 @@ class ModelCatalogSnapshotManager:
         return self._response(snapshot, mode)
 
     def refresh(self) -> dict[str, Any]:
+        """后台起一轮刷新并**立即返回当前快照**（pending 语义）。
+
+        C1（冻结决策）：刷新 RPC 不等收敛。等待中的表现为 ``loading=True``、
+        ``pending=True``，管理端按这个标志轮询终态。singleflight 与
+        ``refresh_background`` 共用同一把 ``_loading`` 闸——同一引擎并发刷新去重。
+        """
+        self.refresh_background()
         mode = self._mode()
-        with self._lock:
-            owner = not self._loading
-            if owner:
-                self._loading = True
-                self._idle.clear()
-        if not owner:
-            self._idle.wait()
-            snapshot = self._bucket(self._load_state(), mode, self.engine)
-            if snapshot.get("last_error") and (
-                self._is_stale(snapshot) or not self._matches_mode(snapshot, mode)
-            ):
-                raise ModelCatalogSnapshotError(str(snapshot["last_error"]))
-            return self._response(snapshot, mode)
-        try:
-            self._refresh_once()
-        finally:
-            self._finish_refresh()
-        return self._response(self._bucket(self._load_state(), mode, self.engine), mode)
+        snapshot = self._bucket(self._load_state(), mode, self.engine)
+        return self._response(snapshot, mode)
 
     def refresh_background(self) -> bool:
         with self._lock:
             if self._loading:
                 return False
             self._loading = True
+            self._started_at = time.monotonic()
             self._idle.clear()
             thread = threading.Thread(
                 target=self._background_refresh,
-                name="model-catalog-refresh",
+                name=f"model-catalog-refresh-{self.engine}",
                 daemon=True,
             )
             thread.start()
@@ -166,17 +173,47 @@ class ModelCatalogSnapshotManager:
         self._idle.wait(timeout)
 
     def _background_refresh(self) -> None:
+        started = time.monotonic()
         try:
             self._refresh_once()
         except Exception:
             pass
         finally:
+            elapsed = time.monotonic() - started
+            if elapsed >= self.refresh_timeout_seconds:
+                # 120 秒没收敛：明确报失败（冻结决策），last-good 目录原样保留。
+                # `_finish_refresh` 已把 loading 撤掉，这里只负责把原因写进快照。
+                self._watchdog_record_failure(
+                    f"model catalog refresh did not settle within "
+                    f"{int(self.refresh_timeout_seconds)}s"
+                )
             self._finish_refresh()
 
     def _finish_refresh(self) -> None:
         with self._lock:
             self._loading = False
+            self._started_at = None
             self._idle.set()
+
+    def _watchdog_record_failure(self, error: str) -> None:
+        """超时看门狗：把这次刷新记成明确失败，last-good 目录原样保留。
+
+        只在还有一轮刷新挂着、且确实超了预算时才落笔；正常完成（哪怕结果带
+        last_error）走的不是这条路。
+        """
+        mode = self._mode()
+        try:
+            state = self._load_state()
+        except Exception:  # noqa: BLE001 —— 看门狗失败也不能拖住后台线程
+            return
+        snapshot = self._bucket(state, mode, self.engine)
+        snapshot.update(
+            stale=True,
+            last_error=error,
+            last_error_at=self._utc_now().isoformat(timespec="seconds"),
+        )
+        self._put_bucket(state, mode, self.engine, snapshot)
+        self._save_state(state, updated_by="model-catalog-refresh-timeout")
 
     def _refresh_once(self) -> None:
         mode = self._mode()
@@ -287,13 +324,19 @@ class ModelCatalogSnapshotManager:
         stale = mismatch or self._is_stale(snapshot) or not catalog
         with self._lock:
             loading = self._loading
+            started_at = self._started_at
+        # pending 的语义是「刷新还没收敛」：正在跑（loading），或者已经明确超时
+        # 但还没被下一次刷新覆盖。管理端轮询终态就看这两个标志。
+        pending = loading or (
+            started_at is None and bool(snapshot.get("stale")) and not bool(catalog)
+        )
         return {
             "catalog": catalog if catalog else {},
             "catalog_meta": {
                 "ready": bool(catalog) and not mismatch,
                 "stale": stale,
                 "loading": loading,
-                "pending": stale,
+                "pending": pending,
                 "auth_mode": mode,
                 "engine": self.engine,
                 "fetched_at": None if mismatch else snapshot.get("fetched_at"),
@@ -309,45 +352,39 @@ class ModelCatalogSnapshotManager:
         return mode if mode in VALID_MODES else MODE_GATEWAY
 
     def _load_state(self) -> dict[str, Any]:
-        value = self.store.get_platform_setting(MODEL_CATALOG_SNAPSHOT_KEY)
-        if not isinstance(value, dict):
-            return {"by_mode": {}}
-        if isinstance(value.get("by_mode"), dict):
+        # 每引擎一个 key。key 下只放「by_mode 分桶」这一层——mode × engine 的二维
+        # 定位中，engine 这维已经由 key 表达，桶内不再嵌 by_engine。
+        value = self.store.get_platform_setting(self.storage_key)
+        if isinstance(value, dict) and isinstance(value.get("by_mode"), dict):
             return copy.deepcopy(value)
-        migrated = {"by_mode": {}}
-        catalog = value.get("catalog")
-        mode = infer_catalog_mode(catalog)
-        if mode and catalog is not None:
-            migrated["by_mode"][mode] = {
-                "catalog": copy.deepcopy(catalog),
-                "auth_mode": mode,
-                "fetched_at": value.get("fetched_at"),
-                "expires_at": value.get("expires_at"),
-                "node_id": value.get("node_id"),
-                "stale": bool(value.get("stale")),
-                "last_error": value.get("last_error"),
-                "last_error_at": value.get("last_error_at"),
-            }
-        return migrated
+        # 旧单 key 数据（by_mode → by_engine 双层嵌套）迁移读：只认自己引擎的桶。
+        legacy = self.store.get_platform_setting(MODEL_CATALOG_SNAPSHOT_KEY)
+        if isinstance(legacy, dict) and isinstance(legacy.get("by_mode"), dict):
+            migrated: dict[str, Any] = {"by_mode": {}}
+            for mode, per_engine in legacy["by_mode"].items():
+                if not isinstance(per_engine, dict):
+                    continue
+                bucket = per_engine.get(self.engine)
+                if isinstance(bucket, dict):
+                    migrated["by_mode"][mode] = copy.deepcopy(bucket)
+            return migrated
+        return {"by_mode": {}}
 
     def _save_state(self, state: dict[str, Any], *, updated_by: str) -> None:
         self.store.set_platform_setting(
-            MODEL_CATALOG_SNAPSHOT_KEY,
+            self.storage_key,
             state,
             updated_by=updated_by,
         )
 
     @staticmethod
     def _bucket(state: dict[str, Any], mode: str, engine: str) -> dict[str, Any]:
-        # by_mode 分桶不变;engine 是嵌进去的第二层——mode 仍是最外层,不新增
-        # 一个平行的 by_engine 顶层结构。
+        # engine 这维由 storage key 表达（每引擎一个 key），state 里只有 by_mode
+        # 一层；engine 参数保留是为了让调用点不必改判据。
         by_mode = state.get("by_mode")
         if not isinstance(by_mode, dict):
             return {}
-        by_engine = by_mode.get(mode)
-        if not isinstance(by_engine, dict):
-            return {}
-        bucket = by_engine.get(engine)
+        bucket = by_mode.get(mode)
         return copy.deepcopy(bucket) if isinstance(bucket, dict) else {}
 
     @staticmethod
@@ -356,12 +393,8 @@ class ModelCatalogSnapshotManager:
         if not isinstance(by_mode, dict):
             by_mode = {}
             state["by_mode"] = by_mode
-        by_engine = by_mode.setdefault(mode, {})
-        if not isinstance(by_engine, dict):
-            by_engine = {}
-            by_mode[mode] = by_engine
         snapshot["auth_mode"] = mode
-        by_engine[engine] = snapshot
+        by_mode[mode] = snapshot
 
     @staticmethod
     def _matches_mode(snapshot: dict[str, Any], mode: str) -> bool:

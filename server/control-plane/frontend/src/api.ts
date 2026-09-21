@@ -281,9 +281,16 @@ function operatorNodeParams(userId: string, params: Record<string, unknown> = {}
   return { user_id: userId, ...params };
 }
 
-/** Control Plane -> Execution Node 管理 RPC。方法名由 CP 主线程保持同名转发。 */
-export function getNodeRuntimeSnapshot(token: string, nodeId: string, refresh = false) {
-  return rpc<AdminData>(token, "admin_node_runtime_snapshot", nodeParams(nodeId, { refresh }));
+/**
+ * Control Plane -> Execution Node 管理 RPC。方法名由 CP 主线程保持同名转发。
+ *
+ * C5（冻结决策）：``refresh`` 不传（undefined）= 自动刷新，CP 只回心跳快照、
+ * 零节点 RPC；``true`` = 手动「立即采集」，直打节点完整 probe。不要默认成 false
+ * 再传下去——params 里出现 refresh=false 时 CP 只认「非 true」，语义相同但会把
+ * 判据搅浑，缺省就让键整个缺席。
+ */
+export function getNodeRuntimeSnapshot(token: string, nodeId: string, refresh?: boolean) {
+  return rpc<AdminData>(token, "admin_node_runtime_snapshot", nodeParams(nodeId, { refresh: refresh || undefined }));
 }
 
 export function getNodePlatformSettings(token: string, nodeId: string, refreshSubscription = false) {

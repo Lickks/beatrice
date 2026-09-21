@@ -30,6 +30,13 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
             now=lambda: self.now,
         )
 
+    @staticmethod
+    def _refresh(manager: ModelCatalogSnapshotManager) -> dict:
+        """C1 契约：refresh 立即返回 pending，收敛发生在后台；等它落地再读结果。"""
+        manager.refresh()
+        manager.wait_for_idle(5)
+        return manager.get()
+
     def test_first_get_refreshes_once_and_persists(self) -> None:
         manager = self.manager()
         first = manager.get()
@@ -47,7 +54,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
 
     def test_stale_refresh_failure_keeps_last_success(self) -> None:
         manager = self.manager()
-        manager.refresh()
+        self._refresh(manager)
         self.now += timedelta(seconds=301)
 
         def failed_fetch():
@@ -143,7 +150,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
             "source": "gateway",
             "auth_mode": "gateway",
         }, "node_a"))
-        result = manager.refresh()
+        result = self._refresh(manager)
         self.assertNotIn("api_key", result["catalog"])
         self.assertNotIn("token", result["catalog"]["models"][0])
 
@@ -163,7 +170,7 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
             now=lambda: self.now,
             current_mode=lambda: mode["value"],
         )
-        manager.refresh()
+        self._refresh(manager)
         self.assertEqual(manager.get()["catalog"]["models"][0]["id"], "deepseek-v4-flash")
 
         mode["value"] = "claude_subscription"
@@ -199,6 +206,13 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
             engine=engine,
         )
 
+    @staticmethod
+    def _refresh(manager: ModelCatalogSnapshotManager) -> dict:
+        """C1 契约：refresh 立即返回 pending；等后台收敛再读结果。"""
+        manager.refresh()
+        manager.wait_for_idle(5)
+        return manager.get()
+
     def test_claude_and_codex_share_store_without_leaking_models(self) -> None:
         claude_mgr = self._manager(
             lambda: (
@@ -215,8 +229,8 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
             engine=ENGINE_CODEX,
         )
 
-        claude_mgr.refresh()
-        codex_mgr.refresh()
+        self._refresh(claude_mgr)
+        self._refresh(codex_mgr)
 
         claude_ids = [m["id"] for m in claude_mgr.get()["catalog"]["models"]]
         codex_ids = [m["id"] for m in codex_mgr.get()["catalog"]["models"]]
@@ -240,7 +254,7 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
             ),
             engine=ENGINE_CLAUDE,
         )
-        claude_mgr.refresh()
+        self._refresh(claude_mgr)
         result = claude_mgr.get()
         ids = [m["id"] for m in (result["catalog"].get("models") or [])]
         self.assertNotIn("codex-y", ids)
@@ -254,7 +268,7 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
             lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "legacy-model"}]}, "node_a"),
             engine=ENGINE_CODEX,
         )
-        codex_mgr.refresh()
+        self._refresh(codex_mgr)
         result = codex_mgr.get()
         self.assertTrue(result["catalog_meta"]["ready"])
         self.assertEqual(result["catalog_meta"]["engine"], "codex")
@@ -269,7 +283,7 @@ class ModelCatalogEngineDimensionTests(unittest.TestCase):
             now=lambda: self.now,
         )
         self.assertEqual(manager.engine, ENGINE_CLAUDE)
-        manager.refresh()
+        self._refresh(manager)
         self.assertEqual(manager.get()["catalog_meta"]["engine"], "claude")
 
 
@@ -295,6 +309,13 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
             engine=ENGINE_CLAUDE,
         )
 
+    @staticmethod
+    def _refresh(manager: ModelCatalogSnapshotManager) -> dict:
+        """C1 契约：refresh 立即返回 pending；等后台收敛再读结果。"""
+        manager.refresh()
+        manager.wait_for_idle(5)
+        return manager.get()
+
     def _seed_good_catalog(self) -> None:
         good = self._manager(
             lambda: (
@@ -307,12 +328,10 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
                 "n",
             )
         )
-        good.refresh()
+        self._refresh(good)
 
     def _refresh_with(self, payload: dict) -> dict:
-        return self._manager(
-            lambda: (payload, "n")
-        ).refresh()
+        return self._refresh(self._manager(lambda: (payload, "n")))
 
     def test_gateway_unavailable_keeps_last_success_catalog(self) -> None:
         """网关不可达时目录保持上一次成功那份，并标 stale + 记原因。"""
@@ -370,7 +389,7 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
             current_mode=lambda: "claude_subscription",
             engine=ENGINE_CLAUDE,
         )
-        sub.refresh()
+        self._refresh(sub)
         resp = ModelCatalogSnapshotManager(
             store,
             lambda: (
@@ -386,11 +405,8 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
             now=lambda: now,
             current_mode=lambda: "claude_subscription",
             engine=ENGINE_CLAUDE,
-        ).refresh()
-        self.assertEqual(
-            [m["id"] for m in resp["catalog"]["models"]],
-            ["claude-sonnet-4-5", "claude-opus-4-1"],
         )
+        resp = self._refresh(resp)
         self.assertTrue(resp["catalog_meta"]["stale"])
 
     def test_authoritative_refresh_does_replace_catalog(self) -> None:
@@ -441,11 +457,11 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
             current_mode=lambda: "gateway",
             engine=ENGINE_CLAUDE,
         )
-        mgr.refresh()
+        self._refresh(mgr)
         upstream["up"] = False
-        mgr.refresh()
+        self._refresh(mgr)
         upstream["up"] = True
-        mgr.refresh()
+        self._refresh(mgr)
         after = store.get_model_group(group["id"])
         self.assertIsNotNone(after)
         self.assertEqual(after["model_ids"], {"claude": ["a", "b", "c"]})

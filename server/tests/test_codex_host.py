@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 import pytest
 import sys
@@ -1217,3 +1218,174 @@ def test_daemon_running_is_operator_scoped_and_uses_the_socket() -> None:
         assert host.daemon_running(op) is True
 
 
+
+
+# ---------------------------------------------------------------------------
+# B3-探测:逐 thread 探测不再逐 thread 建连。
+#
+# 旧实现(loaded_thread_states):先 thread/loaded/list 一条连接,再对每个 thread
+# 各开一条新连接跑 thread/read —— N 个 thread 就是 N+1 次 connect+initialize。
+# 资源页「立即采集」按 operator 打过来时,thread 数就是连接数。冻结决策
+# (conditional):C5 后探测仍在,必须改成**一条连接逐 thread 请求 + 全局 deadline**
+# ——连接建立次数恒为 1,总时长有 deadline 兜底不挂死。
+# ---------------------------------------------------------------------------
+
+
+class _FakeWsMulti:
+    """记录 connect 次数的多请求 fake WS。request() 每次调用都建新连接。"""
+
+    instances: list["_FakeWsMulti"] = []
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.responses: dict[str, dict[str, Any]] = {}
+        _FakeWsMulti.instances.append(self)
+
+    def __enter__(self) -> "_FakeWsMulti":
+        return self
+
+    def __exit__(self, *a: object) -> bool:
+        return False
+
+
+def test_loaded_thread_states_uses_single_connection(monkeypatch) -> None:
+    """N 个 thread 探测只建 1 条连接(旧实现是 N+1 条),请求仍逐 thread 发出。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        host._op_refs[op.id] = op
+        host._procs[op.id] = _FakeProc()
+
+        thread_ids = [f"thread-{i}" for i in range(8)]
+        ws = _FakeWsMulti()
+        ws.responses["thread/loaded/list"] = {"data": thread_ids}
+        for tid in thread_ids:
+            ws.responses["thread/read"] = {"thread": {}}
+
+        def fake_ws_rpc(_ws, _req_id, method, _params, _deadline):  # noqa: ANN001
+            return ws.responses.get(method, {})
+
+        monkeypatch.setattr(codex_host.CodexHost, "_ws_rpc", staticmethod(fake_ws_rpc))
+        sock = host.socket_path(op.id, op)
+        sock.parent.mkdir(parents=True, exist_ok=True)
+        sock.write_text("", encoding="utf-8")
+
+        import websockets.sync.client as wsc
+
+        connect_count = {"n": 0}
+
+        def counting_connect(*a: object, **k: object) -> _FakeWsMulti:
+            connect_count["n"] += 1
+            return ws
+
+        monkeypatch.setattr(wsc, "unix_connect", counting_connect)
+
+        states = host.loaded_thread_states(op.id)
+        assert len(states) == 8
+        assert connect_count["n"] == 1, f"探测 {len(thread_ids)} 个 thread 建了 {connect_count['n']} 条连接"
+
+
+def test_loaded_thread_states_global_deadline(monkeypatch) -> None:
+    """全局 deadline:单个 thread 卡住时,整体在 deadline 后放行返回已拿到的部分,不挂死。
+
+    保留真实 ``_ws_rpc``,只替换传输层:fake WS 的 ``recv`` 睡死到 30 秒 ——
+    好让真实现里的预算化 recv(按剩余 deadline 计时)真正走到超时分支。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        host._op_refs[op.id] = op
+        host._procs[op.id] = _FakeProc()
+
+        thread_ids = [f"thread-{i}" for i in range(4)]
+        sent: list[dict[str, Any]] = []
+
+        class _HangingWs:
+            """initialize/loaded/list 都正常应答,第一个 thread/read 永不应答。"""
+
+            def __enter__(self) -> "_HangingWs":
+                return self
+
+            def __exit__(self, *a: object) -> bool:
+                return False
+
+            def send(self, text: str) -> None:
+                sent.append(json.loads(text))
+
+            def recv(self, timeout: float | None = None) -> str:
+                for frame in sent:
+                    # 应答过 initialize(任意 id)与 thread/loaded/list(id=2)。
+                    if frame.get("id") == 1 and not getattr(self, "_init_done", False):
+                        self._init_done = True
+                        return json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}})
+                    if frame.get("id") == 2 and not getattr(self, "_list_done", False):
+                        self._list_done = True
+                        return json.dumps(
+                            {"jsonrpc": "2.0", "id": 2, "result": {"data": thread_ids}}
+                        )
+                # daemon 卡死:响应永远不来。与真 websockets recv 同形态——睡满调用方
+                # 给的预算(真实现按剩余 deadline 算)然后 TimeoutError。
+                time.sleep(timeout if timeout else 30)
+                raise TimeoutError("fake ws recv timeout")
+
+        # 真 _ws_rpc 是 staticmethod:取 __func__ 得到裸函数,再包回 staticmethod。
+        monkeypatch.setattr(codex_host.CodexHost, "_ws_rpc", staticmethod(codex_host.CodexHost.__dict__["_ws_rpc"].__func__))
+        sock = host.socket_path(op.id, op)
+        sock.parent.mkdir(parents=True, exist_ok=True)
+        sock.write_text("", encoding="utf-8")
+
+        import websockets.sync.client as wsc
+
+        monkeypatch.setattr(wsc, "unix_connect", lambda *a, **k: _HangingWs())
+
+        start = time.monotonic()
+        states = host.loaded_thread_states(op.id, timeout=0.5)
+        elapsed = time.monotonic() - start
+
+        assert elapsed < 10, f"全局 deadline 未生效,挂了 {elapsed:.1f}s"
+        # 卡死的 thread 拿不到状态不进列表;宁缺毋滥,部分结果也算数。
+        assert states == []
+
+
+def test_loaded_thread_states_per_read_error_skips_thread(monkeypatch) -> None:
+    """单个 thread/read 抛错:跳过该 thread,不炸整批,也不断开共享连接。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        host._op_refs[op.id] = op
+        host._procs[op.id] = _FakeProc()
+
+        thread_ids = ["thread-bad", "thread-good"]
+        ws = _FakeWsMulti()
+        ws.responses["thread/loaded/list"] = {"data": thread_ids}
+
+        def fake_ws_rpc(_ws, _req_id, method, params, _deadline):  # noqa: ANN001
+            if method == "thread/loaded/list":
+                return ws.responses["thread/loaded/list"]
+            if method == "thread/read" and params.get("threadId") == "thread-bad":
+                raise CodexError("read failed", "codex_rpc_error")
+            return {"thread": {}}
+
+        monkeypatch.setattr(codex_host.CodexHost, "_ws_rpc", staticmethod(fake_ws_rpc))
+        sock = host.socket_path(op.id, op)
+        sock.parent.mkdir(parents=True, exist_ok=True)
+        sock.write_text("", encoding="utf-8")
+
+        import websockets.sync.client as wsc
+
+        monkeypatch.setattr(wsc, "unix_connect", lambda *a, **k: ws)
+
+        states = host.loaded_thread_states(op.id)
+        assert [row["threadId"] for row in states] == ["thread-good"]

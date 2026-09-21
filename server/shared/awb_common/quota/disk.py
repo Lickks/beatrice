@@ -12,6 +12,20 @@ The sandbox is ``data/operators/<name>/`` (``personal_root`` = home + workspaces
 
 Usage is computed with ``os.walk`` (cross-platform, no FS-quota dependency) and
 cached briefly so spawn/write checks do not re-walk huge trees on every call.
+
+记账语义（B3b,冻结决策）：
+
+- **平台写立即记账**：server 侧写/删盘的路径调 :func:`invalidate` 立即清缓存,
+  下一次判定重算（既有 invalidate 调用点全部保留）；
+- **平台外改动 ≤30 秒重算**：缓存有效期缩到 :data:`CACHE_MAX_AGE_SEC` = 30 秒,
+  用户在沙箱里自己改盘最多 30 秒后被计入；
+- **写入前缓存不确定先重算**：缓存过期且没有平台写入记录时,判额前同步重算
+  （per-root singleflight）,绝不拿可能过期的值放行可能超额的写入;重算等不到
+  （超时/失败）按 fail-closed 拒绝写入,不猜；
+- **per-root singleflight + 全局有界并发**：同一 root 过期瞬间的并发判定只 walk
+  一次,其余等同一份结果;不同 root 的并发 walk 数有全局上限
+  （:data:`WALK_MAX_CONCURRENCY`）,不再出现「N 个 operator 同时过期 =
+  N 个并发整树 walk」的风暴。
 """
 
 from __future__ import annotations
@@ -19,6 +33,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,8 +45,26 @@ from awb_common.admin import platform_settings as platset
 # personal_root -> (checked_at_monotonic, bytes)
 _usage_cache: dict[str, tuple[float, int]] = {}
 _cache_lock = threading.RLock()
-# 用量缓存有效期：server 侧写盘后立即 invalidate，其余靠 60s 过期兜底。
-CACHE_MAX_AGE_SEC = 60.0
+# 用量缓存有效期：server 侧写盘后立即 invalidate（平台写立即记账）；平台外
+# 改动靠过期兜底,冻结决策定 30 秒（旧值 60 秒）。
+CACHE_MAX_AGE_SEC = 30.0
+
+# 全局并发 walk 上限：不同 root 同时重算的线程数上限。配额检查是写路径的前置
+# 闸,每个写请求都可能触发一次重算——不设全局上限的话,N 个 operator 同时过期
+# 就是 N 个并发 os.walk 整树扫,大工作区时磁盘和 CPU 一起抖。同 root 有
+# singleflight 合并,不同 root 同时重算的典型也就个位数（几十账号、30 秒窗口）。
+WALK_MAX_CONCURRENCY = 4
+
+# 写前判额要等 walk 出结果（不能拿旧值放行）;等待方最长阻塞这么久,超时按
+# 「缓存不确定」处理——ensure_can_write fail-closed 拒绝,展示读路径退旧值。
+_WALK_WAIT_TIMEOUT_SEC = 10.0
+
+# per-root singleflight:同一 root 的并发重算只跑一次,其余等同一个 Future。
+_inflight: dict[str, Future[int]] = {}
+_inflight_lock = threading.Lock()
+_executor = ThreadPoolExecutor(
+    max_workers=WALK_MAX_CONCURRENCY, thread_name_prefix="quota-walk"
+)
 
 
 class QuotaError(Exception):
@@ -58,17 +91,80 @@ def usage_bytes(root: str | Path) -> int:
     return total
 
 
-def cached_usage(root: str | Path, *, max_age: float = CACHE_MAX_AGE_SEC) -> int:
-    key = str(Path(root).resolve())
+def _recompute(root_key: str) -> int:
+    """跑一次 walk 并落缓存。跑在全局有界 executor 里,超限的并发排队而非并行。"""
+    used = int(usage_bytes(root_key))
+    with _cache_lock:
+        _usage_cache[root_key] = (time.monotonic(), used)
+    return used
+
+
+def _enqueue_recompute(root_key: str) -> Future[int]:
+    """per-root singleflight:已有同 root 的重算在跑就复用它的 Future。"""
+    with _inflight_lock:
+        existing = _inflight.get(root_key)
+        if existing is not None and not existing.done():
+            return existing
+        future = _executor.submit(_recompute, root_key)
+        _inflight[root_key] = future
+
+        def _cleanup(done: Future[int], *, _key: str = root_key) -> None:
+            # 只清自己这一条:期间若有更新的重算顶掉了表项,不能误删。
+            with _inflight_lock:
+                if _inflight.get(_key) is done:
+                    _inflight.pop(_key, None)
+
+        future.add_done_callback(_cleanup)
+        return future
+
+
+def _fresh(key: str, *, max_age: float) -> tuple[int, bool]:
+    """读缓存;新鲜返回 (值, True),否则 (-1, False)。"""
     now = time.monotonic()
     with _cache_lock:
         hit = _usage_cache.get(key)
         if hit is not None and now - hit[0] <= max_age:
-            return hit[1]
-    used = usage_bytes(key)
-    with _cache_lock:
-        _usage_cache[key] = (time.monotonic(), used)
-    return used
+            return hit[1], True
+    return -1, False
+
+
+def cached_usage(root: str | Path, *, max_age: float = CACHE_MAX_AGE_SEC) -> int:
+    """缓存优先的用量读数（展示 / L2 / L3 用）。
+
+    缓存新鲜直接返回;过期触发 per-root singleflight 重算并等结果。等待方最长
+    阻塞 :data:`_WALK_WAIT_TIMEOUT_SEC`,超时退回旧值（没有旧值按 0）——展示
+    与软闸可以容忍「旧一点」,不该挂死调用方;硬闸（写前判额）走
+    :func:`ensure_can_write`,那里 fail-closed。
+    """
+    key = str(Path(root).resolve())
+    value, fresh = _fresh(key, max_age=max_age)
+    if fresh:
+        return value
+    future = _enqueue_recompute(key)
+    try:
+        return future.result(timeout=_WALK_WAIT_TIMEOUT_SEC)
+    except Exception:  # noqa: BLE001 — 排队超时/walk 失败:退回旧值,不阻塞调用方
+        with _cache_lock:
+            stale = _usage_cache.get(key)
+        return stale[1] if stale is not None else 0
+
+
+def _certain_usage(root: str | Path, *, max_age: float = CACHE_MAX_AGE_SEC) -> int | None:
+    """写前判额用的「确定值」:新鲜缓存或重算结果;等不到就是 None（不确定）。"""
+    key = str(Path(root).resolve())
+    value, fresh = _fresh(key, max_age=max_age)
+    if fresh:
+        return value
+    try:
+        return _enqueue_recompute(key).result(timeout=_WALK_WAIT_TIMEOUT_SEC)
+    except Exception:  # noqa: BLE001 — 不确定就是不确定,交调用方 fail-closed
+        return None
+
+
+def peek_usage(root: str | Path, *, max_age: float = CACHE_MAX_AGE_SEC) -> int | None:
+    """只读缓存,不触发重算。新鲜返回值,过期/缺失返回 None（缓存不确定）。"""
+    value, fresh = _fresh(str(Path(root).resolve()), max_age=max_age)
+    return value if fresh else None
 
 
 def invalidate(root: str | Path) -> None:
@@ -124,11 +220,23 @@ def quota_status(op: "Operator", settings: Any, *, refresh: bool = False) -> dic
 
 
 def ensure_can_write(op: "Operator", settings: Any, delta: int = 0) -> None:
-    """Raise QuotaError when ``used + delta`` exceeds the limit; no-op when unlimited."""
+    """Raise QuotaError when ``used + delta`` exceeds the limit; no-op when unlimited.
+
+    冻结决策第三条:写入前缓存不确定（过期且无平台写入记录）先重算再判,
+    **绝不放行可能超额的写入**。重算结果等不到（超时/失败）时同样 fail-closed
+    拒绝——错误码沿用 ``workspace_quota_exceeded``,桌面侧的额度识别链路不变。
+    不限额的账号直接放行,不付 walk 成本。
+    """
     limit = resolved_limit(op, settings)
     if limit is None or limit <= 0:
         return
-    if cached_usage(op.personal_root) + max(0, int(delta)) > limit:
+    used = _certain_usage(op.personal_root)
+    if used is None:
+        raise QuotaError(
+            "个人工作区用量暂时无法确认（重算超时），请稍后重试",
+            "workspace_quota_exceeded",
+        )
+    if used + max(0, int(delta)) > limit:
         raise QuotaError(
             "个人工作区空间已满（配额用尽），请清理文件或联系管理员扩容",
             "workspace_quota_exceeded",
@@ -141,3 +249,17 @@ def over_quota(op: "Operator", settings: Any) -> bool:
     if limit is None or limit <= 0:
         return False
     return cached_usage(op.personal_root) > limit
+
+
+def _reset_for_tests() -> None:
+    """清空缓存 / singleflight / executor,供测试隔离（生产路径不调用）。"""
+    global _executor
+    _usage_cache.clear()
+    with _inflight_lock:
+        for future in _inflight.values():
+            future.cancel()
+        _inflight.clear()
+    _executor.shutdown(wait=False, cancel_futures=True)
+    _executor = ThreadPoolExecutor(
+        max_workers=WALK_MAX_CONCURRENCY, thread_name_prefix="quota-walk"
+    )

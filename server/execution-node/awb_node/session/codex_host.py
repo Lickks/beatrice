@@ -954,40 +954,120 @@ class CodexHost:
     def loaded_thread_states(
         self, operator: Operator | str, *, timeout: float = 3.0
     ) -> list[dict[str, Any]]:
-        """每个内存中 thread 的 ``{threadId, lastActivityMs, turnActive}``, 供回收裁决。
+        """每个内存中 thread 的 ``{threadId, lastActivityMs, turnActive}``, 供回收裁决
+        与资源页明细。
 
         ``thread/loaded/list`` 只给 id,状态与活动时间要靠 ``thread/read`` 逐个取。
         ``updatedAt`` 是 epoch 秒(codex Thread schema),统一换算成毫秒与 Claude 的
         ``lastActivityAtMs`` 对齐, 好让两个引擎能放在同一张 LRU 表里排序。
         ``status.type == 'active'`` 视为「一轮在跑」, 回收绝不碰。
+
+        **一条连接走完全部请求**:旧实现每 thread 各开一条 WS 连接
+        (connect + initialize + read,N 个 thread 就是 N+1 次 connect),资源页
+        「立即采集」按 operator 打过来时连接数随 thread 数线性涨。现在共享一条
+        连接逐 thread 发 ``thread/read``,连接建立次数恒为 1;整个探测受同一个
+        deadline 约束 —— 单个 thread 卡住时跳过它(拿不到状态就不进候选,
+        宁可不回收/不显示,也不冒误伤风险),deadline 到了把已拿到的部分返回,
+        绝不挂死。
         """
+        if isinstance(operator, str):
+            op_id = operator
+            op: Operator | None = None
+        else:
+            op_id = operator.id
+            op = operator
+        with self._lock:
+            proc = self._procs.get(op_id)
+            if op is None:
+                op = self._op_refs.get(op_id)
+        sock = self.socket_path(op_id, op)
+        if proc is None or proc.poll() is not None:
+            raise CodexError("codex daemon not running", "codex_not_running")
+        if not sock.exists():
+            raise CodexError("codex socket unavailable", "codex_socket_unavailable")
+
+        # thread/loaded/list 与逐 thread 的 thread/read 全部走同一条连接:
+        # 先在连接外验 proc/socket,连接内先 list 再逐个 read。
+        from websockets.sync.client import unix_connect
+
+        # 全局 deadline:整个探测(list + 逐 thread read)共用一个预算,不再按请求各自计时。
+        deadline = time.monotonic() + max(0.2, timeout)
         out: list[dict[str, Any]] = []
-        for thread_id in self.loaded_thread_ids(operator, timeout=timeout):
-            try:
-                resp = self.request(
-                    operator, "thread/read", {"threadId": thread_id, "includeTurns": False},
-                    timeout=timeout,
+        try:
+            with unix_connect(
+                str(sock), uri="ws://localhost/", compression=None, ping_interval=None,
+                open_timeout=max(0.2, timeout), close_timeout=1.0,
+            ) as ws:
+                self._ws_rpc(
+                    ws,
+                    1,
+                    "initialize",
+                    {"clientInfo": {"name": "awb-node", "version": "1"}},
+                    deadline,
                 )
-            except CodexError:
-                # 读不到状态就**不**把它列进候选: 宁可不回收, 也不冒着误伤在跑轮次的风险。
-                continue
-            thread = (resp or {}).get("thread") if isinstance(resp, dict) else None
-            if not isinstance(thread, dict):
-                continue
-            status = thread.get("status")
-            turn_active = isinstance(status, dict) and status.get("type") == "active"
-            updated = thread.get("updatedAt") or thread.get("recencyAt") or thread.get("createdAt")
-            try:
-                last_activity_ms = int(float(updated) * 1000) if updated is not None else 0
-            except (TypeError, ValueError):
-                last_activity_ms = 0
-            out.append(
-                {
-                    "threadId": thread_id,
-                    "lastActivityMs": last_activity_ms,
-                    "turnActive": bool(turn_active),
-                }
-            )
+                listing = self._ws_rpc(ws, 2, "thread/loaded/list", {}, deadline)
+                data = listing.get("data") if isinstance(listing, dict) else None
+                thread_ids = [str(x) for x in data] if isinstance(data, list) else []
+                if not thread_ids:
+                    return []
+                req_id = 3
+                for thread_id in thread_ids:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        log.warning(
+                            "codex thread probe hit global deadline after %d/%d threads operator=%s",
+                            len(out), len(thread_ids), op_id,
+                        )
+                        break
+                    try:
+                        resp = self._ws_rpc(
+                            ws,
+                            req_id,
+                            "thread/read",
+                            {"threadId": thread_id, "includeTurns": False},
+                            deadline,
+                        )
+                    except CodexError as e:
+                        if e.code == "codex_request_timeout":
+                            # 预算耗尽:把已拿到的部分返回,不挂死。
+                            log.warning(
+                                "codex thread probe hit global deadline after %d/%d threads operator=%s",
+                                len(out), len(thread_ids), op_id,
+                            )
+                            break
+                        # 其余失败读不到状态就**不**把它列进候选: 宁可不回收, 也不冒着
+                        # 误伤在跑轮次的风险。单条失败不断开共享连接,继续下一个。
+                        req_id += 1
+                        continue
+                    except TimeoutError:
+                        # recv 等到预算耗尽(websockets sync 的超时形态):同上,放行已拿到的。
+                        log.warning(
+                            "codex thread probe recv timed out after %d/%d threads operator=%s",
+                            len(out), len(thread_ids), op_id,
+                        )
+                        break
+                    req_id += 1
+                    thread = (resp or {}).get("thread") if isinstance(resp, dict) else None
+                    if not isinstance(thread, dict):
+                        continue
+                    status = thread.get("status")
+                    turn_active = isinstance(status, dict) and status.get("type") == "active"
+                    updated = thread.get("updatedAt") or thread.get("recencyAt") or thread.get("createdAt")
+                    try:
+                        last_activity_ms = int(float(updated) * 1000) if updated is not None else 0
+                    except (TypeError, ValueError):
+                        last_activity_ms = 0
+                    out.append(
+                        {
+                            "threadId": thread_id,
+                            "lastActivityMs": last_activity_ms,
+                            "turnActive": bool(turn_active),
+                        }
+                    )
+        except CodexError:
+            raise
+        except Exception as e:  # noqa: BLE001 — surfaced to caller as CodexError
+            raise CodexError(f"codex control request failed: {e}", "codex_request_failed") from e
         return out
 
     # ------------------------------------------------------------------ #

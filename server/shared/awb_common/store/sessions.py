@@ -134,6 +134,32 @@ class SessionMixin:
             sess, ws_name, ws_path = row
             return {**_row_dict(sess), "workspace_name": ws_name, "workspace_path": ws_path}
 
+    def get_session_any(self, session_id: str) -> dict[str, Any] | None:
+        """按主键直查一条会话行,不带 operator 归属(带出 operator 名供路由)。
+
+        为 ``session_stop`` 这类「只有 session_id、先查行再按 operator 路由」的
+        管理端动作服务:旧实现为了找这一行把 ``list_sessions_all()`` 全表拉回
+        Python 线性比对,会话表越大税越重。这里仍是主键单行查询;调用方拿到的
+        ``operator_id`` 只用于路由,不作为授权边界(管理端 RPC 已在上游鉴权)。
+        """
+        stmt = (
+            select(SessionRow, *self._SESSION_WS_COLS, OperatorRow.name.label("operator"))
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .join(OperatorRow, OperatorRow.id == SessionRow.operator_id)
+            .where(SessionRow.id == session_id)
+        )
+        with self._session() as s:
+            row = s.execute(stmt).first()
+            if not row:
+                return None
+            sess, ws_name, ws_path, op_name = row
+            return {
+                **_row_dict(sess),
+                "workspace_name": ws_name,
+                "workspace_path": ws_path,
+                "operator": op_name,
+            }
+
     def update_session(
         self,
         session_id: str,
