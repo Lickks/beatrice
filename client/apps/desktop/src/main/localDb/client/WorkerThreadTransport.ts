@@ -675,8 +675,8 @@ function sessionsSoftDeleteByWorkspace(readyDb, args) {
     });
   }
   const trimmedPrefix = workingDirPrefix.replace(/[\\\/]+$/, '');
-  // 前缀匹配落在 path 段边界:`awb://demo` 命中 `awb://demo` 与 `awb://demo/sub`,
-  // 绝不命中 `awb://demo2`。转义只作用于用户前缀,结尾的 /% 是匹配通配符,不能转义。
+  // 前缀匹配落在 path 段边界:awb://demo 命中 awb://demo 与 awb://demo/sub,
+  // 绝不命中 awb://demo2。转义只作用于用户前缀,结尾的 /% 是匹配通配符,不能转义。
   const boundaryPattern = escapeLikePattern(trimmedPrefix) + '/%';
   const selectIds = readyDb.prepare(
     "SELECT id FROM sessions WHERE remote_host_id = ? AND status != 'deleted' AND (working_dir = ? OR working_dir LIKE ? ESCAPE '\\')",
