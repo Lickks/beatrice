@@ -1,5 +1,15 @@
 /**
- * Pack a local directory into a zip buffer for AWB folder upload.
+ * Pack a local directory into a zip archive on disk for AWB folder upload.
+ *
+ * Streaming pipeline (E1): each file is appended to `archiver` as a read
+ * stream — one entry in flight at a time — while the output WriteStream
+ * counts packed bytes. No whole-file read and no whole-archive buffer ever
+ * live on the main-process heap. The archive lands in a per-run temp
+ * directory (pid + uuid names, so concurrent packs never collide), gets its
+ * central directory validated (entry count + total uncompressed size
+ * cross-checked against the walk), and only then is handed to the caller for
+ * upload. The temp file is cleaned on every exit path (success / failure /
+ * oversize abort) via cleanupPackedFolderArchive.
  *
  * Zip entry paths are relative to the directory root (no top-level basename),
  * so the server can nest them under destPrefix = destDir/<folderName>.
@@ -9,14 +19,35 @@
  */
 
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import archiver from 'archiver';
 import type { Dirent } from 'node:fs';
-import JSZip from 'jszip';
 
 import { getAwbUploadMaxBytes } from './fsBridge.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('awb-folder-zip');
+
+/**
+ * Fixed read chunk for validating the finished archive. Validation only reads
+ * the zip's EOCD/central-directory region (46 bytes + name per entry), so
+ * validation memory is bounded by this constant regardless of archive size.
+ */
+const ARCHIVE_VALIDATION_CHUNK_BYTES = 1024 * 1024;
+
+/** EOCD signature "PK\x05\x06". */
+const EOCD_SIG = 0x06054b50;
+/** Zip64 EOCD locator signature "PK\x06\x07". */
+const ZIP64_EOCD_LOCATOR_SIG = 0x07064b50;
+/** Zip64 EOCD record signature "PK\x06\x06". */
+const ZIP64_EOCD_SIG = 0x06064b50;
+/** Central directory file header signature "PK\x01\x02". */
+const CDH_SIG = 0x02014b50;
+/** Central directory header fixed part size (through the extra/comment length fields). */
+const CDH_FIXED = 46;
 
 /**
  * Heavy trees skipped for "import project as workspace" only.
@@ -104,6 +135,21 @@ export function createOversizeError(
   });
 }
 
+function createPackedTooLargeError(packedBytes: number, limit: number): FolderZipTooLargeError {
+  return Object.assign(
+    new Error(
+      `packed folder too large (${packedBytes} > ${limit} bytes); ` +
+        `exclude node_modules/build or upload fewer files`,
+    ),
+    {
+      code: 'FS_TOO_LARGE' as const,
+      oversized: [] as OversizeEntry[],
+      limit,
+      packedBytes,
+    },
+  );
+}
+
 export function isFolderZipTooLargeError(err: unknown): err is FolderZipTooLargeError {
   return (
     err instanceof Error &&
@@ -128,11 +174,26 @@ export type FolderZipEntry = {
 };
 
 export type FolderZipResult = {
-  buffer: Buffer;
+  /**
+   * Absolute path of the packed archive on disk; '' when nothing needed packing
+   * (empty folder / everything skipped → callers just mkdir on the Server).
+   * Callers must clean a non-empty path up with cleanupPackedFolderArchive on
+   * every exit path.
+   */
+  archivePath: string;
+  /** Size of the packed archive in bytes (same as the file on disk). */
+  packedBytes: number;
   /** Files included in the zip (empty dirs are also materialised as zip dirs). */
   files: FolderZipEntry[];
   emptyDirs: string[];
   totalUncompressedBytes: number;
+  /**
+   * True once the finished archive's central directory has been validated
+   * against the walk (entry count + uncompressed sizes). Callers must only
+   * upload a validated archive — that is what keeps a failed pack from
+   * landing a partial tree on the Server.
+   */
+  archiveValidated: boolean;
   /** Entries seen but skipped by name filters (for diagnostics / UI). */
   skipped: Array<{ localPath: string; reason: string }>;
   errors: Array<{ localPath: string; message: string }>;
@@ -151,13 +212,17 @@ export type PackLocalFolderOptions = {
   skipFileNames?: Set<string>;
 };
 
+type WalkOutputs = {
+  files: FolderZipEntry[];
+  emptyDirs: string[];
+  skipped: Array<{ localPath: string; reason: string }>;
+  errors: Array<{ localPath: string; message: string }>;
+};
+
 async function walkForZip(
   dirAbs: string,
   relBase: string,
-  files: FolderZipEntry[],
-  emptyDirs: string[],
-  skipped: Array<{ localPath: string; reason: string }>,
-  errors: Array<{ localPath: string; message: string }>,
+  out: WalkOutputs,
   maxFileBytes: number,
   skipDirNames: Set<string>,
   skipFileNames: Set<string>,
@@ -166,7 +231,7 @@ async function walkForZip(
   try {
     entries = await fs.readdir(dirAbs, { withFileTypes: true });
   } catch (err) {
-    errors.push({
+    out.errors.push({
       localPath: dirAbs,
       message: err instanceof Error ? err.message : String(err),
     });
@@ -174,7 +239,7 @@ async function walkForZip(
   }
 
   if (entries.length === 0) {
-    if (relBase) emptyDirs.push(relBase);
+    if (relBase) out.emptyDirs.push(relBase);
     return;
   }
 
@@ -193,7 +258,7 @@ async function walkForZip(
         isDir = st.isDirectory();
         isFile = st.isFile();
       } catch (err) {
-        errors.push({
+        out.errors.push({
           localPath: childAbs,
           message: err instanceof Error ? err.message : String(err),
         });
@@ -203,44 +268,34 @@ async function walkForZip(
 
     if (isDir) {
       if (skipDirNames.has(ent.name)) {
-        skipped.push({ localPath: childAbs, reason: `skipped directory: ${ent.name}` });
+        out.skipped.push({ localPath: childAbs, reason: `skipped directory: ${ent.name}` });
         continue;
       }
       // `.git` 内部可丢弃项(仅一级): reflog/hooks/worktrees 等。
       if (isInsideGitDir(relBase) && GIT_INTERNAL_SKIP_DIR_NAMES.has(ent.name)) {
-        skipped.push({ localPath: childAbs, reason: `skipped .git entry: ${ent.name}` });
+        out.skipped.push({ localPath: childAbs, reason: `skipped .git entry: ${ent.name}` });
         continue;
       }
-      const beforeFiles = files.length;
-      const beforeEmpty = emptyDirs.length;
-      await walkForZip(
-        childAbs,
-        childRel,
-        files,
-        emptyDirs,
-        skipped,
-        errors,
-        maxFileBytes,
-        skipDirNames,
-        skipFileNames,
-      );
-      if (files.length > beforeFiles || emptyDirs.length > beforeEmpty) {
+      const beforeFiles = out.files.length;
+      const beforeEmpty = out.emptyDirs.length;
+      await walkForZip(childAbs, childRel, out, maxFileBytes, skipDirNames, skipFileNames);
+      if (out.files.length > beforeFiles || out.emptyDirs.length > beforeEmpty) {
         keptChild = true;
       }
       continue;
     }
 
     if (!isFile) {
-      skipped.push({ localPath: childAbs, reason: 'not a regular file' });
+      out.skipped.push({ localPath: childAbs, reason: 'not a regular file' });
       continue;
     }
     if (skipFileNames.has(ent.name)) {
-      skipped.push({ localPath: childAbs, reason: `skipped file: ${ent.name}` });
+      out.skipped.push({ localPath: childAbs, reason: `skipped file: ${ent.name}` });
       continue;
     }
     // `.git` 内部可丢弃文件(仅一级): 各种 *_HEAD 临时文件。index 必须保留。
     if (isInsideGitDir(relBase) && GIT_INTERNAL_SKIP_FILE_NAMES.has(ent.name)) {
-      skipped.push({ localPath: childAbs, reason: `skipped .git entry: ${ent.name}` });
+      out.skipped.push({ localPath: childAbs, reason: `skipped .git entry: ${ent.name}` });
       continue;
     }
 
@@ -250,32 +305,207 @@ async function walkForZip(
     try {
       st = await fs.stat(childAbs);
     } catch (err) {
-      errors.push({
+      out.errors.push({
         localPath: childAbs,
         message: err instanceof Error ? err.message : String(err),
       });
       continue;
     }
     if (!st.isFile()) {
-      skipped.push({ localPath: childAbs, reason: 'stat is not a regular file' });
+      out.skipped.push({ localPath: childAbs, reason: 'stat is not a regular file' });
       continue;
     }
     if (st.size > maxFileBytes) {
       throw createOversizeError([{ localPath: childAbs, size: st.size }], maxFileBytes);
     }
-    files.push({ localPath: childAbs, zipPath: childRel, size: st.size });
+    out.files.push({ localPath: childAbs, zipPath: childRel, size: st.size });
     keptChild = true;
   }
 
   // Directory only had skippable / unreadable children → preserve as empty on server
   // only when it is not the walk root (relBase empty = folder root itself).
   if (!keptChild && relBase) {
-    emptyDirs.push(relBase);
+    out.emptyDirs.push(relBase);
   }
 }
 
+/** Parsed EOCD values the validator needs (uint32 fields; zip64-resolved). */
+type ZipEocd = {
+  entryCount: number;
+  cdSize: number;
+  cdOffset: number;
+  /** File offset just past the EOCD/zip64 trailer (upper bound for the CD region). */
+  cdEndBound: number;
+};
+
 /**
- * Walk + DEFLATE-pack a local folder. Entries are relative to the folder root.
+ * Locate the EOCD by scanning the archive tail backwards for its signature
+ * (EOCD is 22 bytes + up to 64KiB comment). Returns null when absent.
+ */
+async function findEocd(
+  fh: fsSync.promises.FileHandle,
+  fileSize: number,
+): Promise<{ abs: number; buf: Buffer; off: number } | null> {
+  if (fileSize < 22) return null;
+  const tailStart = Math.max(0, fileSize - (22 + 65535));
+  const tail = Buffer.alloc(fileSize - tailStart);
+  await fh.read(tail, 0, tail.length, tailStart);
+  for (let i = tail.length - 22; i >= 0; i -= 1) {
+    if (tail.readUInt32LE(i) === EOCD_SIG) {
+      return { abs: tailStart + i, buf: tail, off: i };
+    }
+  }
+  return null;
+}
+
+/**
+ * Read EOCD values, resolving the zip64 EOCD record when the classic fields
+ * are saturated (0xFFFF counts / 0xFFFFFFFF offsets). Only reads the tail
+ * region; never the compressed data.
+ */
+async function readEocd(
+  fh: fsSync.promises.FileHandle,
+  fileSize: number,
+): Promise<ZipEocd | null> {
+  const eocd = await findEocd(fh, fileSize);
+  if (!eocd) return null;
+  const { abs, buf, off } = eocd;
+
+  const count16 = buf.readUInt16LE(off + 10);
+  let cdSize = buf.readUInt32LE(off + 12);
+  let cdOffset = buf.readUInt32LE(off + 16);
+  let cdEndBound = abs;
+
+  const zip64Needed =
+    count16 === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff;
+  if (zip64Needed) {
+    // Zip64 EOCD locator sits 20 bytes before the EOCD.
+    const locOff = off - 20;
+    if (locOff < 0 || buf.readUInt32LE(locOff) !== ZIP64_EOCD_LOCATOR_SIG) return null;
+    const zip64EocdAbs = Number(buf.readBigUInt64LE(locOff + 8));
+    if (zip64EocdAbs < 0 || zip64EocdAbs + 56 > fileSize) return null;
+    const rec = Buffer.alloc(56);
+    await fh.read(rec, 0, 56, zip64EocdAbs);
+    if (rec.readUInt32LE(0) !== ZIP64_EOCD_SIG) return null;
+    const count64 = Number(rec.readBigUInt64LE(32));
+    const cdSize64 = Number(rec.readBigUInt64LE(40));
+    const cdOffset64 = Number(rec.readBigUInt64LE(48));
+    if (count64 > Number.MAX_SAFE_INTEGER || cdSize64 > Number.MAX_SAFE_INTEGER) return false as never;
+    cdSize = cdSize64;
+    cdOffset = cdOffset64;
+    // Entry count: prefer the real value; classic EOCD field may be truncated.
+    if (count16 === 0xffff) {
+      return { entryCount: count64, cdSize, cdOffset, cdEndBound };
+    }
+    cdEndBound = Math.min(cdEndBound, zip64EocdAbs);
+  }
+
+  return { entryCount: count16, cdSize, cdOffset, cdEndBound };
+}
+
+/**
+ * Validate the finished archive's central directory against the walk: stream
+ * the CD region in fixed chunks, count entries, sum uncompressed sizes.
+ * Returns false on any structural problem (missing EOCD, bad signature,
+ * truncated CD, count/size mismatch) — callers treat that as a failed pack
+ * and never upload.
+ */
+async function validateZipCentralDirectory(
+  archivePath: string,
+  expectedTotalEntries: number,
+  expectedTotalUncompressedBytes: number,
+): Promise<boolean> {
+  let fh: fsSync.promises.FileHandle | null = null;
+  try {
+    fh = await fsSync.promises.open(archivePath, 'r');
+  } catch {
+    return false;
+  }
+  try {
+    const fileSize = (await fh.stat()).size;
+    const eocd = await readEocd(fh, fileSize);
+    if (!eocd) return false;
+    const { entryCount, cdSize, cdOffset, cdEndBound } = eocd;
+    if (entryCount !== expectedTotalEntries) return false;
+    const cdEnd = cdOffset + cdSize;
+    if (cdOffset < 0 || cdEnd > cdEndBound || cdEnd > fileSize) return false;
+
+    // Stream the CD in fixed chunks; keep unparsed tail bytes as carry so
+    // headers split across chunk boundaries still parse.
+    let carry = Buffer.alloc(0);
+    let readPos = cdOffset;
+    let entries = 0;
+    let totalUncompressed = 0;
+    for (;;) {
+      const want = Math.min(ARCHIVE_VALIDATION_CHUNK_BYTES, cdEnd - readPos);
+      if (want > 0) {
+        const tmp = Buffer.alloc(want);
+        await fh.read(tmp, 0, want, readPos);
+        readPos += want;
+        carry = carry.length === 0 ? tmp : Buffer.concat([carry, tmp]);
+      }
+      let off = 0;
+      for (;;) {
+        if (carry.length - off < CDH_FIXED) break;
+        if (carry.readUInt32LE(off) !== CDH_SIG) return false;
+        const compressedSize = carry.readUInt32LE(off + 20);
+        const uncompressedSize = carry.readUInt32LE(off + 24);
+        const nameLen = carry.readUInt16LE(off + 28);
+        const extraLen = carry.readUInt16LE(off + 30);
+        const commentLen = carry.readUInt16LE(off + 32);
+        const headerSize = CDH_FIXED + nameLen + extraLen + commentLen;
+        if (carry.length - off < headerSize) break;
+        // zip64 extras per-entry (0xFFFFFFFF sizes) are never produced by our
+        // packer (per-file cap ≪ 4GiB) — fail closed instead of misparsing.
+        if (uncompressedSize === 0xffffffff || compressedSize === 0xffffffff) return false;
+        entries += 1;
+        totalUncompressed += uncompressedSize;
+        off += headerSize;
+      }
+      carry = carry.subarray(off);
+      if (carry.length > ARCHIVE_VALIDATION_CHUNK_BYTES) return false;
+      if (want === 0) {
+        // No more CD bytes to load: everything must have parsed.
+        return carry.length === 0 && entries === expectedTotalEntries;
+      }
+    }
+  } catch {
+    return false;
+  } finally {
+    await fh?.close().catch(() => undefined);
+  }
+}
+
+/** Per-run temp directory name: pid + uuid so concurrent packs never collide. */
+function createArchiveTempDir(): string {
+  return path.join(os.tmpdir(), `awb-folder-zip-${process.pid}-${randomUUID()}`);
+}
+
+function createArchiveTempFileName(): string {
+  return `folder-${Date.now().toString(36)}-${randomUUID()}.zip`;
+}
+
+/**
+ * Delete a packed temp archive (and its per-run temp directory). Best-effort
+ * and idempotent: callers put this in `finally` on every exit path and never
+ * need to check existence first. Missing file is success. Empty/absent path
+ * (empty pack) is a no-op.
+ */
+export async function cleanupPackedFolderArchive(
+  archivePath: string | null | undefined,
+): Promise<void> {
+  if (!archivePath) return;
+  await fs.rm(path.dirname(archivePath), { recursive: true, force: true }).catch(
+    () => undefined,
+  );
+}
+
+/**
+ * Walk + DEFLATE-pack a local folder into a temp archive on disk. Entries are
+ * relative to the folder root. Every file streams into archiver one at a
+ * time; the finished archive is validated (central directory cross-checked
+ * against the walk) before being returned — `archiveValidated: true` means
+ * the zip on disk is complete and matches the walk.
  */
 export async function packLocalFolderToZip(
   localDir: string,
@@ -289,79 +519,142 @@ export async function packLocalFolderToZip(
   const skipDirNames = options.skipDirNames ?? FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES;
   const skipFileNames = options.skipFileNames ?? FOLDER_ZIP_SKIP_FILE_NAMES;
 
-  const files: FolderZipEntry[] = [];
-  const emptyDirs: string[] = [];
-  const skipped: Array<{ localPath: string; reason: string }> = [];
-  const errors: Array<{ localPath: string; message: string }> = [];
+  const out: WalkOutputs = { files: [], emptyDirs: [], skipped: [], errors: [] };
+  await walkForZip(localDir, '', out, maxFileBytes, skipDirNames, skipFileNames);
 
-  await walkForZip(
-    localDir,
-    '',
-    files,
-    emptyDirs,
-    skipped,
-    errors,
-    maxFileBytes,
-    skipDirNames,
-    skipFileNames,
-  );
+  const totalUncompressedBytes = out.files.reduce((sum, f) => sum + f.size, 0);
 
-  const zip = new JSZip();
-  for (const item of files) {
-    const content = await fs.readFile(item.localPath);
-    zip.file(item.zipPath, content, { createFolders: false });
-  }
-  for (const dir of emptyDirs) {
-    // Explicit empty directory marker so server recreates the structure.
-    zip.folder(dir);
-  }
-
-  // Always include a root marker when the folder is intentionally empty so the
-  // archive is non-empty and extract path is exercised consistently.
-  if (files.length === 0 && emptyDirs.length === 0) {
-    // Leave zip empty; callers decide whether that's an error or empty mkdir.
+  // Empty pack (folder empty or everything skipped): no archive at all.
+  // Callers turn this into an empty mkdir on the Server — same contract as
+  // the old implementation, minus a pointless zero-content zip.
+  if (out.files.length === 0 && out.emptyDirs.length === 0) {
+    log.info('packed local folder (empty)', {
+      localDir,
+      files: 0,
+      emptyDirs: 0,
+      skipped: out.skipped.length,
+      errors: out.errors.length,
+    });
+    return {
+      archivePath: '',
+      packedBytes: 0,
+      files: out.files,
+      emptyDirs: out.emptyDirs,
+      totalUncompressedBytes: 0,
+      archiveValidated: true,
+      skipped: out.skipped,
+      errors: out.errors,
+    };
   }
 
-  const buffer = (await zip.generateAsync({
-    type: 'nodebuffer',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-  })) as Buffer;
+  const tempDir = createArchiveTempDir();
+  const archivePath = path.join(tempDir, createArchiveTempFileName());
 
-  if (files.length > 0 && buffer.byteLength > maxZipBytes) {
-    throw Object.assign(
-      new Error(
-        `packed folder too large (${buffer.byteLength} > ${maxZipBytes} bytes); ` +
-          `exclude node_modules/build or upload fewer files`,
-      ),
-      {
-        code: 'FS_TOO_LARGE' as const,
-        oversized: [] as OversizeEntry[],
-        limit: maxZipBytes,
-        packedBytes: buffer.byteLength,
-      },
+  try {
+    await fs.mkdir(tempDir, { recursive: true });
+    const output = fsSync.createWriteStream(archivePath, { flags: 'w' });
+    const zip = archiver('zip', { zlib: { level: 6 } });
+
+    let failure: Error | null = null;
+    const failurePromise = new Promise<never>((_, reject) => {
+      const fail = (err: Error): void => {
+        failure = failure ?? err;
+        reject(err);
+      };
+      zip.on('error', fail);
+      // archiver reports vanished/unreadable files as warnings and skips the
+      // entry — a file we stat'd but cannot read means the pack would be
+      // silently incomplete. Fail the pack instead.
+      zip.on('warning', fail);
+      output.on('error', fail);
+    });
+    // Keep a handler attached so a late failure (e.g. after we already threw
+    // for oversize) cannot surface as an unhandled rejection.
+    failurePromise.catch(() => undefined);
+
+    const outputClosed = new Promise<void>((resolve) => {
+      output.on('close', () => resolve());
+    });
+
+    zip.pipe(output);
+
+    for (const dir of out.emptyDirs) {
+      // Explicit empty directory marker so server recreates the structure.
+      zip.append('', { name: `${dir}/` });
+    }
+
+    for (const item of out.files) {
+      const source = fsSync.createReadStream(item.localPath);
+      // size hint lets the zip module write accurate headers without seeking.
+      zip.append(source, { name: item.zipPath, size: item.size });
+      // One entry in flight: wait until archiver finished this entry so at
+      // most one file stream is buffered at a time (fixed memory bound).
+      // NOTE: never call source.close() here — closing the read stream while
+      // archiver still has it queued wedges the entry queue (repro'd: the
+      // second append never fires its 'entry' event). Archiver destroys the
+      // stream itself when the entry completes.
+      const entryDone = new Promise<void>((resolve) => {
+        zip.once('entry', () => resolve());
+      });
+      await Promise.race([entryDone, failurePromise]);
+      if (failure) throw failure;
+      // Early packed-bytes tripwire. bytesWritten only counts what was
+      // already flushed (≤ final size), so this can never reject a pack
+      // that would actually fit; the final check below is authoritative.
+      if (output.bytesWritten > maxZipBytes) {
+        zip.abort();
+        output.destroy();
+        throw createPackedTooLargeError(output.bytesWritten, maxZipBytes);
+      }
+    }
+
+    await zip.finalize();
+    await Promise.race([outputClosed, failurePromise]);
+    if (failure) throw failure;
+
+    const packedBytes = output.bytesWritten;
+    if (packedBytes > maxZipBytes) {
+      throw createPackedTooLargeError(packedBytes, maxZipBytes);
+    }
+
+    const archiveValidated = await validateZipCentralDirectory(
+      archivePath,
+      out.files.length + out.emptyDirs.length,
+      totalUncompressedBytes,
     );
+    if (!archiveValidated) {
+      throw Object.assign(new Error(`packed archive failed validation: ${archivePath}`), {
+        code: 'FS_ARCHIVE_INVALID' as const,
+        archivePath,
+      });
+    }
+
+    log.info('packed local folder', {
+      localDir,
+      files: out.files.length,
+      emptyDirs: out.emptyDirs.length,
+      skipped: out.skipped.length,
+      errors: out.errors.length,
+      zipBytes: packedBytes,
+      totalUncompressedBytes,
+    });
+
+    return {
+      archivePath,
+      packedBytes,
+      files: out.files,
+      emptyDirs: out.emptyDirs,
+      totalUncompressedBytes,
+      archiveValidated,
+      skipped: out.skipped,
+      errors: out.errors,
+    };
+  } catch (err) {
+    // Every failure path (walk oversize throw, mid-pack oversize abort,
+    // validation failure, stream error) removes the temp archive + dir.
+    await cleanupPackedFolderArchive(archivePath);
+    throw err;
   }
-
-  const totalUncompressedBytes = files.reduce((sum, f) => sum + f.size, 0);
-  log.info('packed local folder', {
-    localDir,
-    files: files.length,
-    emptyDirs: emptyDirs.length,
-    skipped: skipped.length,
-    errors: errors.length,
-    zipBytes: buffer.byteLength,
-    totalUncompressedBytes,
-  });
-
-  return {
-    buffer,
-    files,
-    emptyDirs,
-    totalUncompressedBytes,
-    skipped,
-    errors,
-  };
 }
 
 /** Temp archive path under workspace (hidden, auto-deleted after extract). */

@@ -43,6 +43,7 @@ export {
 } from './stageAttachments.js';
 export {
   packLocalFolderToZip,
+  cleanupPackedFolderArchive,
   awbTempArchiveRelPath,
   FOLDER_ZIP_SKIP_DIR_NAMES,
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,

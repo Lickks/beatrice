@@ -17,6 +17,7 @@ import {
 } from './fsBridge.js';
 import {
   awbTempArchiveRelPath,
+  cleanupPackedFolderArchive,
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
   isFolderZipTooLargeError,
   packLocalFolderToZip,
@@ -181,7 +182,8 @@ export async function importLocalFolderAsWorkspace(
 
   // Pack before claiming a workspace: an oversize folder throws here, and a
   // failed import must not leave a half-created workspace (or burn its name)
-  // on the Server.
+  // on the Server. Packing is streaming + validated (E1): the archive lands
+  // in a temp file, no whole-buffer on the heap.
   let packed;
   try {
     packed = await packLocalFolderToZip(localPath, {
@@ -198,139 +200,144 @@ export async function importLocalFolderAsWorkspace(
     }
     throw err;
   }
-  const errors = [...packed.errors];
+  // Zero-partial-landing: the temp archive is cleaned on every exit path
+  // below (success, upload/extract failure). Empty pack → nothing to clean.
+  const packedArchivePath = packed.archivePath;
+  try {
+    const errors = [...packed.errors];
 
-  const preferred =
-    (typeof input.preferredName === 'string' && input.preferredName.trim()) ||
-    path.basename(localPath);
-  const workspaceName = await allocateUniqueWorkspaceName(preferred);
-  const workingDir = `awb://${workspaceName}`;
+    const preferred =
+      (typeof input.preferredName === 'string' && input.preferredName.trim()) ||
+      path.basename(localPath);
+    const workspaceName = await allocateUniqueWorkspaceName(preferred);
+    const workingDir = `awb://${workspaceName}`;
 
-  await awbEnsureWorkspaceNamed(workspaceName);
+    await awbEnsureWorkspaceNamed(workspaceName);
 
-  const totalFiles = packed.files.length;
-  const totalBytes = packed.totalUncompressedBytes;
+    const totalFiles = packed.files.length;
+    const totalBytes = packed.totalUncompressedBytes;
 
-  log.info('import pack result', {
-    localPath,
-    workspaceName,
-    files: totalFiles,
-    emptyDirs: packed.emptyDirs.length,
-    skipped: packed.skipped.length,
-    zipBytes: packed.buffer.byteLength,
-  });
+    log.info('import pack result', {
+      localPath,
+      workspaceName,
+      files: totalFiles,
+      emptyDirs: packed.emptyDirs.length,
+      skipped: packed.skipped.length,
+      zipBytes: packed.packedBytes,
+    });
 
-  if (totalFiles === 0 && packed.emptyDirs.length === 0) {
-    // Empty project folder is valid: workspace already exists; nothing more to upload.
-    if (packed.skipped.length > 0) {
-      errors.push({
-        localPath,
-        message:
-          `empty workspace created; skipped ${packed.skipped.length} ` +
-          `(${packed.skipped
-            .slice(0, 5)
-            .map((s) => s.reason)
-            .join('; ')})`,
+    if (totalFiles === 0 && packed.emptyDirs.length === 0) {
+      // Empty project folder is valid: workspace already exists; nothing more to upload.
+      if (packed.skipped.length > 0) {
+        errors.push({
+          localPath,
+          message:
+            `empty workspace created; skipped ${packed.skipped.length} ` +
+            `(${packed.skipped
+              .slice(0, 5)
+              .map((s) => s.reason)
+              .join('; ')})`,
+        });
+      }
+      emitProgress(sender, {
+        importId,
+        phase: 'done',
+        workspaceName,
+        totalFiles: 0,
+        totalBytes: 0,
+        completedFiles: 0,
+        completedBytes: 0,
+        currentPath: null,
+        errors: [...errors],
+        message: 'empty folder imported as workspace',
       });
+      return {
+        ok: true,
+        workspaceName,
+        workingDir,
+        uploaded: [],
+        errors,
+        totalFiles: 0,
+        totalBytes: 0,
+      };
     }
+
+    const archiveRel = awbTempArchiveRelPath(workspaceName);
+    emitProgress(sender, {
+      importId,
+      phase: 'uploading',
+      workspaceName,
+      totalFiles,
+      totalBytes,
+      completedFiles: 0,
+      completedBytes: 0,
+      currentPath: archiveRel,
+      message: `uploading packed archive (${packed.packedBytes} bytes)`,
+      errors: [...errors],
+    });
+
+    // Upload reads the validated temp archive from disk. Single-buffer until
+    // the transport exposes a streaming upload (E2 contract alignment).
+    const archiveBuffer = await fs.readFile(packedArchivePath);
+    await awbUploadBytes(workingDir, archiveRel, archiveBuffer, path.basename(archiveRel));
+
+    emitProgress(sender, {
+      importId,
+      phase: 'extracting',
+      workspaceName,
+      totalFiles,
+      totalBytes,
+      completedFiles: 0,
+      completedBytes: 0,
+      currentPath: archiveRel,
+      message: 'extracting on server',
+      errors: [...errors],
+    });
+
+    // dest_prefix empty → extract at workspace root (project import semantics).
+    const extracted = await awbExtractArchive(workingDir, archiveRel, {
+      destPrefix: '',
+      deleteArchive: true,
+    });
+
+    const uploaded = packed.files.map((f) => ({ relPath: f.zipPath, size: f.size }));
+    // Also surface empty dirs in the result list (size 0) so callers can expand tree.
+    for (const dir of packed.emptyDirs) {
+      uploaded.push({ relPath: dir, size: 0 });
+    }
+
+    log.info('import local folder done (zip pipeline)', {
+      workspaceName,
+      files: totalFiles,
+      emptyDirs: packed.emptyDirs.length,
+      zipBytes: packed.packedBytes,
+      extracted: extracted.extracted,
+      errors: errors.length,
+    });
+
     emitProgress(sender, {
       importId,
       phase: 'done',
       workspaceName,
-      totalFiles: 0,
-      totalBytes: 0,
-      completedFiles: 0,
-      completedBytes: 0,
+      totalFiles,
+      totalBytes,
+      completedFiles: totalFiles,
+      completedBytes: totalBytes,
       currentPath: null,
+      message: `extracted ${extracted.extracted} entries`,
       errors: [...errors],
-      message: 'empty folder imported as workspace',
     });
+
     return {
       ok: true,
       workspaceName,
       workingDir,
-      uploaded: [],
+      uploaded,
       errors,
-      totalFiles: 0,
-      totalBytes: 0,
+      totalFiles,
+      totalBytes,
     };
+  } finally {
+    await cleanupPackedFolderArchive(packedArchivePath);
   }
-
-  const archiveRel = awbTempArchiveRelPath(workspaceName);
-  emitProgress(sender, {
-    importId,
-    phase: 'uploading',
-    workspaceName,
-    totalFiles,
-    totalBytes,
-    completedFiles: 0,
-    completedBytes: 0,
-    currentPath: archiveRel,
-    message: `uploading packed archive (${packed.buffer.byteLength} bytes)`,
-    errors: [...errors],
-  });
-
-  await awbUploadBytes(
-    workingDir,
-    archiveRel,
-    packed.buffer,
-    path.basename(archiveRel),
-  );
-
-  emitProgress(sender, {
-    importId,
-    phase: 'extracting',
-    workspaceName,
-    totalFiles,
-    totalBytes,
-    completedFiles: 0,
-    completedBytes: 0,
-    currentPath: archiveRel,
-    message: 'extracting on server',
-    errors: [...errors],
-  });
-
-  // dest_prefix empty → extract at workspace root (project import semantics).
-  const extracted = await awbExtractArchive(workingDir, archiveRel, {
-    destPrefix: '',
-    deleteArchive: true,
-  });
-
-  const uploaded = packed.files.map((f) => ({ relPath: f.zipPath, size: f.size }));
-  // Also surface empty dirs in the result list (size 0) so callers can expand tree.
-  for (const dir of packed.emptyDirs) {
-    uploaded.push({ relPath: dir, size: 0 });
-  }
-
-  log.info('import local folder done (zip pipeline)', {
-    workspaceName,
-    files: totalFiles,
-    emptyDirs: packed.emptyDirs.length,
-    zipBytes: packed.buffer.byteLength,
-    extracted: extracted.extracted,
-    errors: errors.length,
-  });
-
-  emitProgress(sender, {
-    importId,
-    phase: 'done',
-    workspaceName,
-    totalFiles,
-    totalBytes,
-    completedFiles: totalFiles,
-    completedBytes: totalBytes,
-    currentPath: null,
-    message: `extracted ${extracted.extracted} entries`,
-    errors: [...errors],
-  });
-
-  return {
-    ok: true,
-    workspaceName,
-    workingDir,
-    uploaded,
-    errors,
-    totalFiles,
-    totalBytes,
-  };
 }

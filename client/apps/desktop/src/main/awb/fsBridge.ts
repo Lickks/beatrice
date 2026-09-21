@@ -8,8 +8,10 @@ import {
   parseAwbWorkdir,
   parseAwbWorkdirParts,
 } from '../../shared/awbProfile.js';
+import fs from 'node:fs/promises';
 import { createLogger } from '../logger.js';
 import { AwbHttpClient } from './httpClient.js';
+import type { AwbUploadSource } from './httpClient.js';
 import { createAwbNodeClient } from './controlPlane.js';
 import {
   captureAwbCredentialsContext,
@@ -194,6 +196,9 @@ export async function awbDownloadFileWithContext(
       if (value?.byteLength) await onChunk(value);
     }
   } finally {
+    // 错误/提前退出时取消网络流,不留一个还在收数据的连接(下载 body 现在直连
+    // 网络 stream,不再有「读完就完」的内存副本兜底)。
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
@@ -245,6 +250,8 @@ export async function awbPersonalDownloadWithContext(
       if (value?.byteLength) await onChunk(value);
     }
   } finally {
+    // 同 awbDownloadFileWithContext:错误/提前退出必须取消网络流。
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
@@ -351,6 +358,53 @@ export async function awbUploadBytes(
   return {
     relPath: awbDisplayPath(scope, res.path ?? path),
     size: Number(res.size) || data.byteLength,
+  };
+}
+
+/**
+ * Re-openable upload source over a **local file** (E2c contract consumer side).
+ *
+ * 每次 `openStream()` 重新 createReadStream,401 换票重试时从文件头重新读起,
+ * 重试边界上没有完整 Buffer 拷贝。大文件 / 流式 ZIP 产物一律用这个入口上传。
+ */
+export function awbUploadSourceFromBufferFile(localPath: string, size: number): AwbUploadSource {
+  return {
+    size,
+    openStream: () => {
+      const stream = fs.createReadStream(localPath);
+      return {
+        [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
+      };
+    },
+  };
+}
+
+/**
+ * Stream-upload a re-openable source into an AWB workspace (multipart).
+ *
+ * 与 `awbUploadBytes` 的差异:文件体不进内存,transport 按块写并尊重
+ * backpressure。调用方必须先保证 `source.size ≤ getAwbUploadMaxBytes()`
+ * (streaming 路径无法先读出字节再校验)。
+ */
+export async function awbUploadSourceWithContext(
+  context: BoundAwbFsContext,
+  workdir: string,
+  relPath: string,
+  source: AwbUploadSource,
+  filename?: string,
+): Promise<{ relPath: string; size: number }> {
+  assertBoundAwbFsContextCurrent(context);
+  const scope = awbWorkdirScope(workdir);
+  const path = awbRpcPath(scope, relPath);
+  if (!path) {
+    throw Object.assign(new Error('upload path required'), { code: 'INVALID_PATH' });
+  }
+  const name = filename || path.split('/').pop() || 'upload.bin';
+  const res = await context.client.fsUploadStream(scope.workspace, path, source, name);
+  invalidateAwbScanResultCache(workdir);
+  return {
+    relPath: awbDisplayPath(scope, res.path ?? path),
+    size: Number(res.size) || source.size,
   };
 }
 

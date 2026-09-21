@@ -34,9 +34,10 @@ import {
   parseAwbWorkdir,
 } from './fsBridge.js';
 import {
-  packLocalFolderToZip,
+  cleanupPackedFolderArchive,
   awbTempArchiveRelPath,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
+  packLocalFolderToZip,
 } from './folderZip.js';
 
 const log = createLogger('awb/stage-attachments');
@@ -297,25 +298,32 @@ async function stageLocalDirectory(
 ): Promise<string> {
   const base = sanitizeBasename(displayName || path.basename(localDir) || 'folder');
   const destRel = stagedRelPath(base, taken);
+  // E1: streaming pack into a temp file; every exit path below cleans it.
   const packed = await packLocalFolderToZip(localDir, {
     skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
   });
-  if (packed.files.length === 0 && packed.emptyDirs.length === 0) {
-    await awbCreateFolder(workdir, destRel);
-    return destRel;
-  }
-  const archiveRel = awbTempArchiveRelPath(base);
-  await awbUploadBytes(workdir, archiveRel, packed.buffer, path.basename(archiveRel));
-  await awbExtractArchive(workdir, archiveRel, {
-    destPrefix: destRel,
-    deleteArchive: true,
-  });
+  const packedArchivePath = packed.archivePath;
   try {
-    await awbCreateFolder(workdir, destRel);
-  } catch {
-    // parent may already exist from extract
+    if (packed.files.length === 0 && packed.emptyDirs.length === 0) {
+      await awbCreateFolder(workdir, destRel);
+      return destRel;
+    }
+    const archiveRel = awbTempArchiveRelPath(base);
+    const archiveBuffer = await fs.readFile(packedArchivePath);
+    await awbUploadBytes(workdir, archiveRel, archiveBuffer, path.basename(archiveRel));
+    await awbExtractArchive(workdir, archiveRel, {
+      destPrefix: destRel,
+      deleteArchive: true,
+    });
+    try {
+      await awbCreateFolder(workdir, destRel);
+    } catch {
+      // parent may already exist from extract
+    }
+    return destRel;
+  } finally {
+    await cleanupPackedFolderArchive(packedArchivePath);
   }
-  return destRel;
 }
 
 /**

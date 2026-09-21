@@ -175,6 +175,7 @@ import {
   type PrepareResult,
 } from './agent-binaries';
 import { isAwbProductModeEnabled } from '../shared/awbProductMode';
+import { destroyHttpAgents } from './awb/httpClient';
 import { RendererBootGuard } from './renderer-boot-guard';
 import yaml from 'js-yaml';
 import matter from 'gray-matter';
@@ -2314,6 +2315,8 @@ app.on('before-quit', () => {
   isQuitting = true;
   windowsClosePromptFallback.dispose();
   destroyWindowsTray();
+  // AWB HTTP keep-alive agent 池(E2d):退出时销毁全部 socket,不留挂着的连接。
+  destroyHttpAgents();
 });
 
 function handleProviderModelSystemResume(): void {

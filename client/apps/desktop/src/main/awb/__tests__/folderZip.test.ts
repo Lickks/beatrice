@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import JSZip from 'jszip';
 
 import {
   awbTempArchiveRelPath,
+  cleanupPackedFolderArchive,
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
   packLocalFolderToZip,
@@ -29,6 +30,11 @@ async function makeTempDir(): Promise<string> {
   return dir;
 }
 
+/** Read the packed archive (small fixtures only — tests, not production). */
+async function loadZip(archivePath: string): Promise<JSZip> {
+  return JSZip.loadAsync(await readFile(archivePath));
+}
+
 describe('packLocalFolderToZip', () => {
   it('packs nested files with root-relative zip paths and skips node_modules', async () => {
     const root = await makeTempDir();
@@ -42,12 +48,13 @@ describe('packLocalFolderToZip', () => {
     const packed = await packLocalFolderToZip(root, {
       skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
     });
+    temps.push(path.dirname(packed.archivePath));
     expect(packed.files.map((f) => f.zipPath).sort()).toEqual(['README.md', 'src/main.ts']);
     expect(packed.emptyDirs).toContain('empty-dir');
     expect(packed.skipped.some((s) => s.reason.includes('node_modules'))).toBe(true);
-    expect(packed.buffer.byteLength).toBeGreaterThan(0);
+    expect(packed.packedBytes).toBeGreaterThan(0);
 
-    const zip = await JSZip.loadAsync(packed.buffer);
+    const zip = await loadZip(packed.archivePath);
     const names = Object.keys(zip.files).filter((n) => !zip.files[n]?.dir).sort();
     expect(names).toEqual(['README.md', 'src/main.ts']);
     expect(await zip.file('src/main.ts')?.async('string')).toBe('export {}\n');
@@ -63,6 +70,7 @@ describe('packLocalFolderToZip', () => {
     const uploadPacked = await packLocalFolderToZip(root, {
       skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
     });
+    temps.push(path.dirname(uploadPacked.archivePath));
     expect(uploadPacked.files.map((f) => f.zipPath).sort()).toEqual([
       'dist/app.js',
       'src/index.ts',
@@ -71,6 +79,7 @@ describe('packLocalFolderToZip', () => {
     const projectPacked = await packLocalFolderToZip(root, {
       skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
     });
+    temps.push(path.dirname(projectPacked.archivePath));
     expect(projectPacked.files.map((f) => f.zipPath).sort()).toEqual(['src/index.ts']);
     expect(projectPacked.skipped.some((s) => s.reason.includes('dist'))).toBe(true);
   });
@@ -105,6 +114,7 @@ describe('packLocalFolderToZip', () => {
     const projectPacked = await packLocalFolderToZip(root, {
       skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
     });
+    temps.push(path.dirname(projectPacked.archivePath));
     expect(projectPacked.files.map((f) => f.zipPath).sort()).toEqual(expectedGitFiles);
     expect(projectPacked.skipped.some((s) => s.reason.includes('.git entry'))).toBe(true);
     expect(projectPacked.skipped.some((s) => s.localPath.endsWith(`${path.sep}index`))).toBe(
@@ -115,6 +125,7 @@ describe('packLocalFolderToZip', () => {
     const uploadPacked = await packLocalFolderToZip(root, {
       skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
     });
+    temps.push(path.dirname(uploadPacked.archivePath));
     expect(uploadPacked.files.map((f) => f.zipPath).sort()).toEqual(expectedGitFiles);
     expect(uploadPacked.skipped.some((s) => s.reason.includes('.git entry'))).toBe(true);
     expect(uploadPacked.skipped.some((s) => s.localPath.endsWith(`${path.sep}index`))).toBe(
@@ -133,6 +144,8 @@ describe('packLocalFolderToZip', () => {
     expect(packed.files).toEqual([]);
     expect(packed.emptyDirs).toEqual([]);
     expect(packed.skipped.length).toBeGreaterThan(0);
+    // Empty pack writes no archive: nothing to clean up.
+    expect(packed.archivePath).toBe('');
   });
 
   it('packs more than the former 5000-file default without truncation', async () => {
@@ -146,10 +159,11 @@ describe('packLocalFolderToZip', () => {
 
     expect(packOptionsHaveNoMaxFiles).toBe(false);
     const packed = await packLocalFolderToZip(root);
+    temps.push(path.dirname(packed.archivePath));
 
     expect(packed.files).toHaveLength(fileCount);
     expect(packed.errors).toEqual([]);
-    const zip = await JSZip.loadAsync(packed.buffer);
+    const zip = await loadZip(packed.archivePath);
     expect(Object.values(zip.files).filter((entry) => !entry.dir)).toHaveLength(fileCount);
   });
 
@@ -159,6 +173,9 @@ describe('packLocalFolderToZip', () => {
     const err = await packLocalFolderToZip(root, { maxZipBytes: 32 }).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: 'FS_TOO_LARGE', limit: 32, oversized: [] });
     expect((err as { packedBytes: number }).packedBytes).toBeGreaterThan(32);
+    // 失败出口已清理: 本 pid 的临时目录无残留。
+    const dirs = await readdir(os.tmpdir());
+    expect(dirs.filter((d) => d.startsWith(`awb-folder-zip-${process.pid}-`))).toHaveLength(0);
   });
 
   // An oversize file must abort the pack, not get dropped: a tree that packs
@@ -186,8 +203,11 @@ describe('packLocalFolderToZip', () => {
     await writeFile(path.join(root, 'b.txt'), 'b'.repeat(100), 'utf8');
 
     const packed = await packLocalFolderToZip(root, { maxFileBytes: 1024 });
+    temps.push(path.dirname(packed.archivePath));
     expect(packed.files.map((f) => f.zipPath).sort()).toEqual(['a.txt', 'b.txt']);
     expect(packed.errors).toEqual([]);
+    expect(packed.archiveValidated).toBe(true);
+    await cleanupPackedFolderArchive(packed.archivePath);
   });
 });
 

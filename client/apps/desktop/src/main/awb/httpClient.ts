@@ -5,6 +5,15 @@
  * `http://127.0.0.1:8788` is never mangled by system-proxy / env proxy paths.
  * Bare `fetch` previously returned a 200 body with `result: null`, which then
  * NPE'd at `res.entries` and made `@` file scan empty.
+ *
+ * 传输纪律(性能优化 E2):
+ * - JSON/错误响应走 **有界** collector(`MAX_JSON_RESPONSE_BYTES`),超限立即断开;
+ * - 文件/大响应由 `fsDownload` 直接暴露网络 stream,客户端边收边消费,
+ *   不再有「整段 body → new Response 内存切片」;
+ * - multipart 上传走 `fsUploadStream`:head → openStream() → tail 顺序写,
+ *   尊重 backpressure;401 重试时**重新 openStream**,绝不 Buffer.concat 全量拼接;
+ * - 连接按 origin 复用(keep-alive agent 池),`destroyHttpAgents()` 在 app quit
+ *   时销毁全部 agent,不留挂着的 socket。
  */
 
 import http from 'node:http';
@@ -29,8 +38,11 @@ interface NodeRequestOptions {
   headers?: Record<string, string>;
   body?: string | Buffer | Uint8Array | null;
   signal?: AbortSignal;
-  /** When true, return raw body Buffer instead of parsing JSON. */
-  raw?: boolean;
+  /**
+   * 有界响应 collector 的上限(字节)。默认 `MAX_JSON_RESPONSE_BYTES`;
+   * 需要大响应的调用方显式传更大的值——没有显式上界就不该读响应。
+   */
+  maxResponseBytes?: number;
 }
 
 interface NodeJsonResponse<T> {
@@ -55,10 +67,58 @@ type AwbRefresh = () => Promise<unknown>;
  */
 export const DEFAULT_RPC_TIMEOUT_MS = 600_000;
 
+/**
+ * JSON/错误响应 collector 的默认上界。RPC 响应是控制面载荷,几 MiB 已是异常;
+ * 超限立即断开而不是无界攒内存。大载荷(文件/归档)不走 collector,走 stream。
+ */
+export const MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024;
+
 export interface AwbJsonRequestOptions {
   method?: string;
   authenticated?: boolean;
   body?: Record<string, unknown>;
+}
+
+// ── E2d: per-origin keep-alive agent pool ─────────────────────────────────────
+
+/**
+ * 按 origin 复用的 keep-alive agent 池。`agent: false`(旧实现)让每条 AWB RPC
+ * 与大文件传输都重做 TCP/TLS 握手,活跃会话每分钟产生几十到上百条短命连接;
+ * 池化后同 origin 的请求复用 socket。app quit 时 `destroyHttpAgents()` 统一销毁。
+ */
+const AWB_KEEPALIVE_MAX_SOCKETS = 64;
+const httpAgents = new Map<string, http.Agent>();
+const httpsAgents = new Map<string, https.Agent>();
+
+function agentPoolKey(u: URL): string {
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+  return `${u.protocol}//${u.hostname}:${port}`;
+}
+
+function agentFor(u: URL): http.Agent | https.Agent {
+  const key = agentPoolKey(u);
+  if (u.protocol === 'https:') {
+    let agent = httpsAgents.get(key);
+    if (!agent) {
+      agent = new https.Agent({ keepAlive: true, maxSockets: AWB_KEEPALIVE_MAX_SOCKETS });
+      httpsAgents.set(key, agent);
+    }
+    return agent;
+  }
+  let agent = httpAgents.get(key);
+  if (!agent) {
+    agent = new http.Agent({ keepAlive: true, maxSockets: AWB_KEEPALIVE_MAX_SOCKETS });
+    httpAgents.set(key, agent);
+  }
+  return agent;
+}
+
+/** Destroy every pooled keep-alive agent (app quit). Idempotent. */
+export function destroyHttpAgents(): void {
+  for (const agent of httpAgents.values()) agent.destroy();
+  httpAgents.clear();
+  for (const agent of httpsAgents.values()) agent.destroy();
+  httpsAgents.clear();
 }
 
 function joinUrl(base: string, path: string): string {
@@ -68,13 +128,43 @@ function joinUrl(base: string, path: string): string {
 }
 
 /**
- * Low-level request that always direct-connects (no proxy agent).
- * Prefer this for AWB Server which is almost always loopback.
+ * One line of AWB streaming contract: an upload body that can be **re-opened**.
+ *
+ * Multipart 上传在 401 换票后必须重发,而文件体不能在重试边界重拼成完整 Buffer。
+ * 源方(folderZip / 附件 staging / 后续的流式 ZIP 打包)只需实现:
+ *   - `size`: body 总字节数(Content-Length 与上限校验用,不发网络);
+ *   - `openStream()`: 返回一个全新的异步 chunk 迭代器;可多次调用,
+ *     每次从文件/流的当前位置重新开始。401 重试 = 第二次 `openStream()`。
+ *
+ * 迭代器可以是 `AsyncIterable<Uint8Array>`(含 Node Readable / fs.ReadStream),
+ * 也可以由「一次只能读一遍的流」包一层:把流挂到迭代器闭包里,重开时重新 createReadStream。
  */
-function nodeRequest(
+export interface AwbUploadSource {
+  readonly size: number;
+  openStream: () => AsyncIterable<Uint8Array>;
+}
+
+export interface AwbUploadStreamOptions {
+  signal?: AbortSignal;
+}
+
+/**
+ * Low-level request. Response body consumption is decided by the caller:
+ * `collectBody` (bounded) for JSON/error paths, direct `res` streaming for
+ * file paths. Never buffers the whole body here.
+ *
+ * `onResponse` 收到响应头即回调,请求体已由本函数写完并 `end()`(JSON 路径
+ * 的请求体都是小负载,不存在背压问题)。
+ */
+function nodeRequestRaw(
   urlStr: string,
   opts: NodeRequestOptions = {},
-): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
+): Promise<{
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  collectBody: () => Promise<Buffer>;
+  raw: http.IncomingMessage;
+}> {
   return new Promise((resolve, reject) => {
     let u: URL;
     try {
@@ -99,18 +189,15 @@ function nodeRequest(
         path: `${u.pathname}${u.search}`,
         method: opts.method || 'GET',
         headers,
-        // Never use HTTP(S)_PROXY for AWB — server is operator-local.
-        agent: false,
+        // Per-origin keep-alive pool instead of a fresh connection per request.
+        agent: agentFor(u),
       },
       (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
-        res.on('end', () => {
-          resolve({
-            status: res.statusCode || 0,
-            headers: res.headers,
-            body: Buffer.concat(chunks),
-          });
+        resolve({
+          status: res.statusCode || 0,
+          headers: res.headers,
+          raw: res,
+          collectBody: () => collectBounded(res, opts.maxResponseBytes ?? MAX_JSON_RESPONSE_BYTES),
         });
       },
     );
@@ -118,6 +205,7 @@ function nodeRequest(
     if (opts.signal) {
       if (opts.signal.aborted) {
         req.destroy(new Error('aborted'));
+        reject(new Error('aborted'));
         return;
       }
       const onAbort = () => req.destroy(new Error('aborted'));
@@ -129,12 +217,83 @@ function nodeRequest(
   });
 }
 
+/**
+ * Open a request whose **body the caller writes** (E2c upload path).
+ *
+ * 与 `nodeRequestRaw` 不同:这里不写 body、不 end,返回 ClientRequest 与响应头
+ * Promise。调用方按 head → chunks → tail 顺序写并尊重 backpressure,最后 end()。
+ * 服务器若要等完整请求体才回响应,也不死锁——请求体在响应头等待期间持续流动。
+ */
+function openStreamingRequest(
+  urlStr: string,
+  opts: { headers?: Record<string, string> },
+): {
+  req: http.ClientRequest;
+  response: Promise<{ status: number; headers: http.IncomingHttpHeaders; raw: http.IncomingMessage }>;
+} {
+  const u = new URL(urlStr);
+  const isHttps = u.protocol === 'https:';
+  const lib = isHttps ? https : http;
+  const req = lib.request({
+    protocol: u.protocol,
+    hostname: u.hostname,
+    port: u.port || (isHttps ? 443 : 80),
+    path: `${u.pathname}${u.search}`,
+    method: 'POST',
+    headers: opts.headers ?? {},
+    agent: agentFor(u),
+  });
+  const response = new Promise<{ status: number; headers: http.IncomingHttpHeaders; raw: http.IncomingMessage }>((resolve, reject) => {
+    req.once('response', (res) => {
+      resolve({ status: res.statusCode || 0, headers: res.headers, raw: res });
+    });
+    req.once('error', (err) => reject(err));
+  });
+  return { req, response };
+}
+
+/**
+ * 有界响应 collector:攒到的字节一超 `maxBytes` 立即销毁 socket 并抛
+ * `response_too_large`,不再无界 concat。正常响应在 end 时一次性 concat——
+ * 上界之内的一次性 concat 不是 E2 要消的内存账。
+ */
+async function collectBounded(res: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      res.destroy();
+      reject(err);
+    };
+    res.on('data', (c) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+      total += buf.byteLength;
+      if (total > maxBytes) {
+        fail(new AwbHttpError(`response exceeds ${maxBytes} bytes`, 'response_too_large'));
+        return;
+      }
+      chunks.push(buf);
+    });
+    res.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+    res.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+  });
+}
+
 async function nodeJson<T>(
   urlStr: string,
   opts: NodeRequestOptions = {},
 ): Promise<NodeJsonResponse<T>> {
-  const res = await nodeRequest(urlStr, opts);
-  const rawText = res.body.toString('utf8');
+  const res = await nodeRequestRaw(urlStr, opts);
+  const body = await res.collectBody();
+  const rawText = body.toString('utf8');
   let json: T | null = null;
   if (rawText.trim()) {
     try {
@@ -182,10 +341,10 @@ export class AwbHttpClient {
       return await request();
     } catch (error) {
       if (!(error instanceof AwbHttpError) || error.status !== 401 || !this.refresh) throw error;
-      // 会话被撤销（登出 / 改密码 / 停用）换票也救不回来 —— 服务端比的是撤销计数，
+      // 会话被撤销(登出 / 改密码 / 停用)换票也救不回来 —— 服务端比的是撤销计数,
       // 再拿旧票去换只会再被拒一次。直接抛上去让上层清登录态、要求重新登录。
       if (error.code === 'auth_session_revoked') throw error;
-      // auth_assignment_stale（迁移换了归属）与票自然过期，都是换一次新的就好。
+      // auth_assignment_stale(迁移换了归属)与票自然过期,都是换一次新的就好。
       await this.refresh();
       return request();
     }
@@ -229,7 +388,7 @@ export class AwbHttpClient {
     const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
     return this.withNodeRefresh(async () => {
       const controller = new AbortController();
-      // `nodeRequest` destroys the request on abort, so the resulting error is
+      // `nodeRequestRaw` destroys the request on abort, so the resulting error is
       // indistinguishable from a plain transport failure. Remember that our own
       // deadline fired to map only that case to `rpc_timeout`.
       let timedOut = false;
@@ -281,8 +440,165 @@ export class AwbHttpClient {
   }
 
   /**
+   * Multipart binary upload → POST /fs/upload, streaming variant (E2c).
+   *
+   * 顺序写 head → openStream() 产出 → tail,每块通过 `req.write` 的
+   * backpressure(返回 false 时等 drain)送给 server;**没有**
+   * `Buffer.concat([head, mid, tail])` 全量拼接。401 时重试 = 第二次调用
+   * `openStream()` 重新取源,进度回调按字节推进(Phase 级,不逐 chunk 打扰上层)。
+   *
+   * `body` 为 `Uint8Array | ArrayBuffer | Blob` 时内部包成单块 source;
+   * 大文件请直接传 `AwbUploadSource`(可重开),旧 `fsUpload` 保持字节入参兼容。
+   */
+  fsUploadStream(
+    workspace: string,
+    path: string,
+    source: AwbUploadSource,
+    filename?: string,
+    opts?: AwbUploadStreamOptions,
+  ): Promise<{ path: string; size: number; written: boolean }> {
+    return this.withNodeRefresh(async () => {
+      const name = filename || path.split('/').pop() || 'upload.bin';
+      const boundary = `----awb${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+
+      const sendOnce = async (): Promise<{
+        status: number;
+        json: { result?: { path: string; size: number; written: boolean }; error?: string; code?: string } | null;
+      }> => {
+        const stream = source.openStream();
+        const head = Buffer.from(
+          [
+            `--${boundary}`,
+            `Content-Disposition: form-data; name="workspace"`,
+            '',
+            workspace,
+            `--${boundary}`,
+            `Content-Disposition: form-data; name="path"`,
+            '',
+            path,
+            `--${boundary}`,
+            `Content-Disposition: form-data; name="file"; filename="${name.replace(/"/g, '')}"`,
+            'Content-Type: application/octet-stream',
+            '',
+            '',
+          ].join('\r\n'),
+          'utf8',
+        );
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+        const contentLength = head.byteLength + source.size + tail.byteLength;
+
+        const { req, response } = openStreamingRequest(joinUrl(this.serverUrl, '/fs/upload'), {
+          headers: this.authHeaders({
+            'Content-Type': `multipart/form-data; boundary=${boundary}`,
+            'Content-Length': String(contentLength),
+          }),
+        });
+        // 请求被销毁(取消/对端断开)时,response promise 会被 'error' reject;
+        // 取消路径里没人再 await 它,这里挂一个空 catch 防 unhandled rejection
+        // (await 处仍持有同一 promise 的引用,成功/失败都能正常取到)。
+        response.catch(() => undefined);
+
+        // 请求体头两个定长块先行写出(小负载,无背压等待意义,但仍走 write)。
+        req.write(head);
+        const writeChunk = (chunk: Uint8Array | string): Promise<void> =>
+          new Promise<void>((resolve, reject) => {
+            const ok = req.write(chunk, (err?: Error | null) => {
+              if (err) reject(err);
+            });
+            if (ok) {
+              resolve();
+              return;
+            }
+            req.once('drain', () => resolve());
+            req.once('error', (err: Error) => reject(err));
+          });
+
+        // 中途取消:abort 信号触发时立刻销毁请求,迭代器由 for-await 终止;
+        // destroy(err) 会同时以 'error' 事件送达 req(在 abort 场景 catch 已经
+        // 在等 signal,因此这里静默销毁,不让错误成为 unhandled rejection)。
+        let abortErr: Error | null = null;
+        const onAbort = (): void => {
+          abortErr = Object.assign(new Error('upload aborted'), { code: 'aborted' });
+          req.destroy();
+        };
+        if (opts?.signal) {
+          if (opts.signal.aborted) {
+            req.destroy();
+            throw Object.assign(new Error('upload aborted'), { code: 'aborted' });
+          }
+          opts.signal.addEventListener('abort', onAbort, { once: true });
+        }
+
+        try {
+          for await (const chunk of stream) {
+            if (abortErr) throw abortErr;
+            await writeChunk(chunk);
+          }
+          if (abortErr) throw abortErr;
+          await writeChunk(tail);
+          req.end();
+        } catch (err) {
+          // 失败/取消:立刻断开,server 不会收到完整 multipart,也不会部分落地。
+          req.destroy();
+          throw err;
+        } finally {
+          opts?.signal?.removeEventListener('abort', onAbort);
+        }
+
+        const res = await response;
+        if (res.status === 401) {
+          // 未消费的 body 直接断开,让 keep-alive 连接回收;withNodeRefresh 会
+          // refresh 后重试 → sendOnce 再次调用 source.openStream()(第二次)。
+          res.raw.destroy();
+          throw new AwbHttpError('upload unauthorized', 'auth_invalid', 401);
+        }
+        // 响应体:有界 collector(JSON/错误体都是小负载)。
+        const body = await collectBounded(res.raw, MAX_JSON_RESPONSE_BYTES).catch(() =>
+          Buffer.alloc(0),
+        );
+        const rawText = body.toString('utf8');
+        let json: { result?: { path: string; size: number; written: boolean }; error?: string; code?: string } | null =
+          null;
+        if (rawText.trim()) {
+          try {
+            json = JSON.parse(rawText) as NonNullable<typeof json>;
+          } catch {
+            json = null;
+          }
+        }
+        return { status: res.status, json };
+      };
+
+      return await this.finishUpload(sendOnce());
+    });
+  }
+
+  private async finishUpload(
+    pending: Promise<{
+      status: number;
+      json: { result?: { path: string; size: number; written: boolean }; error?: string; code?: string } | null;
+    }>,
+  ): Promise<{ path: string; size: number; written: boolean }> {
+    const r = await pending;
+    if (!r.json || typeof r.json !== 'object') {
+      throw new AwbHttpError(`empty fs_upload body (${r.status})`, 'bad_response', r.status);
+    }
+    if (r.status < 200 || r.status >= 300 || r.json.error) {
+      throw new AwbHttpError(
+        r.json.error || 'fs_upload failed',
+        r.json.code || 'rpc_error',
+        r.status,
+      );
+    }
+    if (!r.json.result) {
+      throw new AwbHttpError('fs_upload returned empty result', 'empty_result', r.status);
+    }
+    return r.json.result;
+  }
+
+  /**
    * Multipart binary upload → POST /fs/upload.
-   * Prefer this over base64 RPC for real files.
+   * 小负载(内存里已有的字节)入口;大文件走 `fsUploadStream` + `AwbUploadSource`。
    */
   async fsUpload(
     workspace: string,
@@ -290,65 +606,13 @@ export class AwbHttpClient {
     body: Uint8Array | ArrayBuffer | Blob,
     filename?: string,
   ): Promise<{ path: string; size: number; written: boolean }> {
-    return this.withNodeRefresh(async () => {
-      const name = filename || path.split('/').pop() || 'upload.bin';
-      const bytes =
-        body instanceof ArrayBuffer
-          ? new Uint8Array(body)
-          : body instanceof Uint8Array
-            ? body
-            : new Uint8Array(await (body as Blob).arrayBuffer());
-
-      // Manual multipart — avoid depending on global FormData/Blob fetch path.
-      const boundary = `----awb${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
-      const head = Buffer.from(
-        [
-          `--${boundary}`,
-          `Content-Disposition: form-data; name="workspace"`,
-          '',
-          workspace,
-          `--${boundary}`,
-          `Content-Disposition: form-data; name="path"`,
-          '',
-          path,
-          `--${boundary}`,
-          `Content-Disposition: form-data; name="file"; filename="${name.replace(/"/g, '')}"`,
-          'Content-Type: application/octet-stream',
-          '',
-          '',
-        ].join('\r\n'),
-        'utf8',
-      );
-      const mid = Buffer.from(bytes);
-      const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
-      const payload = Buffer.concat([head, mid, tail]);
-
-      const r = await nodeJson<{
-        result?: { path: string; size: number; written: boolean };
-        error?: string;
-        code?: string;
-      }>(joinUrl(this.serverUrl, '/fs/upload'), {
-        method: 'POST',
-        headers: this.authHeaders({
-          'Content-Type': `multipart/form-data; boundary=${boundary}`,
-        }),
-        body: payload,
-      });
-      if (!r.json || typeof r.json !== 'object') {
-        throw new AwbHttpError(`empty fs_upload body (${r.status})`, 'bad_response', r.status);
-      }
-      if (r.status < 200 || r.status >= 300 || r.json.error) {
-        throw new AwbHttpError(
-          r.json.error || 'fs_upload failed',
-          r.json.code || 'rpc_error',
-          r.status,
-        );
-      }
-      if (!r.json.result) {
-        throw new AwbHttpError('fs_upload returned empty result', 'empty_result', r.status);
-      }
-      return r.json.result;
-    });
+    const bytes =
+      body instanceof ArrayBuffer
+        ? new Uint8Array(body)
+        : body instanceof Uint8Array
+          ? body
+          : new Uint8Array(await (body as Blob).arrayBuffer());
+    return this.fsUploadStream(workspace, path, singleChunkSource(bytes), filename);
   }
 
   /** Base64 RPC write for small binary payloads. */
@@ -365,7 +629,11 @@ export class AwbHttpClient {
   }
 
   /**
-   * Stream one file's bytes.
+   * Stream one file's bytes (E2b).
+   *
+   * 返回的 `Response` 直接包着网络 stream:调用方 `body.getReader()` 边收边消费,
+   * 首 chunk 在 EOF 前可见,500MB 下载不再有第二份完整内存副本。错误响应仍是
+   * 有界 JSON collector;401 依然走换票重发(此时 stream 未开始消费)。
    *
    * `workspace` null = `path` is an absolute path outside any workspace but still
    * inside the operator's own personal root (chat-file fetch); the Server decides
@@ -374,14 +642,15 @@ export class AwbHttpClient {
   async fsDownload(workspace: string | null, path: string): Promise<Response> {
     return this.withNodeRefresh(async () => {
       const query = new URLSearchParams(workspace ? { workspace, path } : { path });
-      const res = await nodeRequest(`${joinUrl(this.serverUrl, '/fs/download')}?${query}`, {
+      const res = await nodeRequestRaw(`${joinUrl(this.serverUrl, '/fs/download')}?${query}`, {
         headers: this.authHeaders(),
       });
       if (res.status < 200 || res.status >= 300) {
+        // 错误响应:有界 collector 解析 JSON 错误体(而非消费文件流)。
         let message = `fs_download failed (${res.status})`;
         let code = 'fs_download';
         try {
-          const payload = JSON.parse(res.body.toString('utf8')) as {
+          const payload = JSON.parse((await res.collectBody()).toString('utf8')) as {
             error?: string;
             code?: string;
           };
@@ -390,16 +659,50 @@ export class AwbHttpClient {
         } catch {
           // Non-JSON error response.
         }
+        res.raw.destroy();
         throw new AwbHttpError(message, code, res.status);
       }
-      return new Response(new Uint8Array(res.body), {
-        status: res.status,
-        headers: {
-          'Content-Type': String(res.headers['content-type'] || 'application/octet-stream'),
-        },
-      });
+      const contentType = String(res.headers['content-type'] || 'application/octet-stream');
+      return responseFromIncoming(res.raw, res.status, contentType);
     });
   }
+}
+
+/**
+ * Wrap a Node IncomingMessage into a WHATWG Response without buffering it.
+ * Web stream comes from `Readable.toWeb`, so every reader chunk is a network
+ * chunk — no intermediate full-body copy anywhere on the download path.
+ */
+function responseFromIncoming(
+  incoming: http.IncomingMessage,
+  status: number,
+  contentType: string,
+): Response {
+  const nodeStream = incoming as unknown as import('node:stream').Readable;
+  const webStream = nodeStreamToWeb(nodeStream);
+  return new Response(webStream, {
+    status,
+    headers: { 'Content-Type': contentType },
+  });
+}
+
+function nodeStreamToWeb(stream: import('node:stream').Readable): ReadableStream<Uint8Array> {
+  const { Readable } = require('node:stream') as {
+    Readable: import('node:stream').Readable & {
+      toWeb: (s: import('node:stream').Readable) => ReadableStream;
+    };
+  };
+  return Readable.toWeb(stream) as ReadableStream<Uint8Array>;
+}
+
+/** Wrap in-memory bytes as a single-chunk re-openable source. */
+export function singleChunkSource(bytes: Uint8Array): AwbUploadSource {
+  return {
+    size: bytes.byteLength,
+    openStream: async function* () {
+      yield bytes;
+    },
+  };
 }
 
 // silence unused if tree-shaken differently
