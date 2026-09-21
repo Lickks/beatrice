@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
 import json
@@ -271,28 +272,65 @@ class ClientReleaseService:
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / filename
         temporary = directory / f".{filename}.{os.getpid()}.{threading.get_ident()}.tmp"
-        digest, size = hashlib.sha256(), 0
+        upload_loop = asyncio.get_running_loop()
         try:
-            with temporary.open("xb") as output:
-                while chunk := await stream.read(CHUNK_SIZE):
-                    size += len(chunk)
-                    if size > self.max_upload_bytes:
-                        raise ClientReleaseError("file exceeds upload size limit", "file_too_large", 413)
-                    digest.update(chunk)
-                    output.write(chunk)
-                output.flush()
-                os.fsync(output.fileno())
-            if not size:
-                raise ClientReleaseError("empty asset", "invalid_file")
+            asset = await asyncio.to_thread(
+                self._write_upload_stream, temporary, stream, upload_loop
+            )
             os.replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
         return {
             "platform": platform,
             "file": f"files/{platform}/{version}/{filename}",
-            "sha256": digest.hexdigest(),
-            "size": size,
+            "sha256": asset["sha256"],
+            "size": asset["size"],
         }
+
+    def _write_upload_stream(
+        self, temporary: Path, stream: Any, upload_loop: asyncio.AbstractEventLoop
+    ) -> dict[str, Any]:
+        """把上传流顺序落盘到 ``temporary``，在有界 worker 线程里跑（B1b-CP）。
+
+        写盘与 fsync 是同步阻塞操作，搬进 ``asyncio.to_thread`` 的默认线程池
+        （CP 场景并发上传只有管理员手动触发，天然有界）之后，慢盘不再卡事件
+        循环。``stream.read`` 必须在事件循环里 await（multipart backpressure
+        不能丢），所以 worker 每读完一块就通过 ``_read_stream_chunk`` 的
+        future 向事件循环要下一块——节奏与旧实现 ``await stream.read(CHUNK_SIZE)``
+        一致，只是 write/fsync 不再占着事件循环。size 上限、sha256、失败清理
+        语义与旧实现一致。
+        """
+        digest, size = hashlib.sha256(), 0
+        with temporary.open("xb") as output:
+            while True:
+                chunk = self._read_stream_chunk(stream, upload_loop)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > self.max_upload_bytes:
+                    raise ClientReleaseError("file exceeds upload size limit", "file_too_large", 413)
+                digest.update(chunk)
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        if not size:
+            raise ClientReleaseError("empty asset", "invalid_file")
+        return {"sha256": digest.hexdigest(), "size": size}
+
+    @staticmethod
+    def _read_stream_chunk(
+        stream: Any, upload_loop: asyncio.AbstractEventLoop
+    ) -> bytes:
+        """跨线程要下一块：事件循环 await ``stream.read``，worker 同步等结果。
+
+        ``stream.read`` 是 async 的，只能在事件循环里跑；事件循环在此期间是
+        空闲的（ticker 能持续推进），backpressure 语义保持：worker 写完一块
+        才会要下一块。
+        """
+        read_future = asyncio.run_coroutine_threadsafe(
+            stream.read(CHUNK_SIZE), upload_loop
+        )
+        return read_future.result()
 
     def manifest(self, platform: Any) -> dict[str, Any]:
         platform = validate_platform(platform)
@@ -351,6 +389,33 @@ class ClientReleaseService:
         if not target.is_file():
             raise ClientReleaseError("file not found", "not_found", 404)
         return target
+
+    def asset_for_download(self, relative: str) -> tuple[dict[str, Any], Path]:
+        """下载端点专用：返回「注册资产元数据 + 本地路径」（C2）。
+
+        发布元数据是唯一 ETag 权威：sha256 与 size 在上传/登记时已算好入库，
+        下载路径零读盘算哈希。未登记（路径不对应任何 release 资产）或已撤回
+        的资源明确 404；文件缺失或大小与元数据不符同样 404 拒绝发送，
+        绝不现场 hash 兜底。
+        """
+        parts = PurePosixPath(str(relative or "").replace("\\", "/")).parts
+        if len(parts) != 3:
+            raise ClientReleaseError("file not found", "not_found", 404)
+        platform, version, filename = parts
+        expected_file = f"files/{platform}/{version}/{filename}"
+        with self._lock:
+            state = self._load()
+            release = self._find(state, version)
+        if release is None or release.get("status") == "withdrawn":
+            raise ClientReleaseError("file not found", "not_found", 404)
+        asset = (release.get("assets") or {}).get(platform)
+        if not isinstance(asset, dict) or asset.get("file") != expected_file:
+            raise ClientReleaseError("file not found", "not_found", 404)
+        # resolve_file 的入参是去掉 ``files/`` 前缀的相对路径。
+        target = self.resolve_file(str(asset.get("file") or "").removeprefix("files/"))
+        if target.stat().st_size != int(asset.get("size") or -1):
+            raise ClientReleaseError("file not found", "not_found", 404)
+        return asset, target
 
 
 def parse_single_range(value: str, size: int) -> tuple[int, int]:

@@ -242,7 +242,7 @@ def test_gateway_proxy_close_does_not_recurse() -> None:
             headers={"x-api-key": OPERATOR_DUMMY_TOKEN},
             method="GET",
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _no_proxy_urlopen(req, timeout=5) as resp:
             assert resp.status == 200
             assert resp.read() == b'{"ok":true}'
         proxy.stop()
@@ -304,7 +304,7 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _no_proxy_urlopen(req, timeout=5) as resp:
             assert resp.status == 200
             assert resp.read() == b'{"ok":true}'
         assert captured["x-api-key"] == "sk-REAL-UPSTREAM"
@@ -710,7 +710,7 @@ def test_subscription_proxy_injects_bearer_access_not_in_child() -> None:
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _no_proxy_urlopen(req, timeout=5) as resp:
             assert resp.status == 200
         assert captured["authorization"] == f"Bearer {access}"
         # OAuth path: no x-api-key required toward Anthropic
@@ -1778,3 +1778,14 @@ def test_build_child_env_per_engine_modes_coexist() -> None:
         engine_auth._store = prev_store  # type: ignore[attr-defined]
         engine_auth._data_dir = prev_data_dir  # type: ignore[attr-defined]
         engine_auth._oauth_cache = prev_cache  # type: ignore[attr-defined]
+
+
+def _no_proxy_urlopen(req, *, timeout):
+    """本机/CI 开着系统代理时，127.0.0.1 出站会被代理拦截（<local> 不覆盖
+    127.0.0.1 字面量）。这些用例测的是本地回环服务，显式绕开代理，两端平台
+    语义一致，不 skip。"""
+    import urllib.request
+
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+        req, timeout=timeout
+    )

@@ -10,6 +10,7 @@ import shutil
 import stat
 import tempfile
 import time
+import uuid
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
@@ -3567,6 +3568,52 @@ def fs_write_bytes(
     target.write_bytes(blob)
     chown_path_to_operator(target, uid=owner_uid, gid=owner_gid, mode=0o644)
     return {"path": rel, "size": len(blob), "written": True}
+
+
+# 上传落盘的临时文件前缀：同目录 ``.upload-<uuid>.tmp``，崩溃后可按前缀辨认清理。
+UPLOAD_TMP_PREFIX = ".upload-"
+
+
+async def fs_stream_to_file(
+    target: Path,
+    chunks: Any,
+    *,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> int:
+    """把 async 字节块迭代器流式落盘到 ``target``，原子落位（B2）。
+
+    旧路径把整个上传攒成 list + ``join``、``fs_write_bytes`` 内部再拷贝一次，
+    峰值 ≈ 2× 上限（默认 500MB）。这里改为：同目录临时文件逐块写 →
+    ``flush + os.fsync`` → 显式 chown/chmod（mode 0o644，与
+    :func:`fs_write_bytes` 一致）→ ``os.replace`` 原子落位。临时文件建在目标
+    同目录，保证 replace 不跨文件系统；任何一步失败（超限/断连/磁盘满/取消）
+    都在 ``finally`` 清理临时文件，原目标文件保持不变。``owner_uid/gid`` 为
+    None 时 chown 是 best-effort no-op，行为与既有写入路径一致。
+
+    ``chunks`` 是 ``async for chunk in ...`` 的字节块迭代器（如
+    ``file.read(UPLOAD_STREAM_CHUNK_BYTES)`` 按固定块分片），禁止一次读全。
+    返回写入字节数。
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # parent 目录 chown 语义与 fs_write_bytes 一致（mkdir 之后交给 operator）。
+    chown_path_to_operator(target.parent, uid=owner_uid, gid=owner_gid)
+    temporary = target.parent / f"{UPLOAD_TMP_PREFIX}{uuid.uuid4().hex}.tmp"
+    total = 0
+    try:
+        with temporary.open("wb") as handle:
+            async for chunk in chunks:
+                handle.write(chunk)
+                total += len(chunk)
+            handle.flush()
+            os.fsync(handle.fileno())
+        # 临时文件与最终文件是同一个 inode：落位前 chown/chmod 即最终文件的
+        # 属主与 mode（0o644，与 fs_write_bytes 现状一致）。
+        chown_path_to_operator(temporary, uid=owner_uid, gid=owner_gid, mode=0o644)
+        os.replace(temporary, target)
+        return total
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def fs_mkdir(

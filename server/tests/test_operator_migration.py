@@ -365,6 +365,7 @@ def test_production_sql_matches_python_migration_schema() -> None:
     assert f"'control-plane', {SCHEMA_VERSION}," in alter_text
 
 
+
 def test_http_transport_end_to_end_through_real_app(tmp_path: Path) -> None:
     """真 CP app + patch urlopen：走完 plan → migrate → status，覆盖 HTTP 传输实现。
 
@@ -450,9 +451,10 @@ def test_http_transport_end_to_end_through_real_app(tmp_path: Path) -> None:
             )
         return NodeResponse(payload={"result": {"ok": True}})
 
-    with patch(
-        "awb_cp.control_store.ControlStore", return_value=store
-    ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
+    with (
+        patch("awb_cp.control_store.ControlStore", return_value=store),
+        patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen),
+    ):
         settings = Settings(
             role="control-plane",
             data_dir=tmp,

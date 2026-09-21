@@ -114,6 +114,160 @@ def _node_token_verifier(settings: Settings) -> NodeTokenVerifier | None:
     return NodeTokenVerifier.from_pem(pem) if pem else None
 
 
+class _StagedUploadTooLarge(Exception):
+    """transfer/upload staging 超 max_bytes：路由转 413，报文与旧实现逐字一致。"""
+
+    def __init__(self, max_bytes: int) -> None:
+        super().__init__(f"uploaded archive too large (max {max_bytes} bytes)")
+        self.max_bytes = max_bytes
+
+
+# 跨线程搬运上传流的单块大小：写盘侧一收到就落盘，内存峰值被钉在单块。
+_TRANSFER_STREAM_CHUNK_BYTES = 256 * 1024
+
+
+def _transfer_import_worker(
+    request: Any,
+    staged_dir: Path,
+    *,
+    max_bytes: int,
+    dispatch: Any,
+    user_id: str,
+    sha256: str | None,
+    source_root: str | None,
+    upload_loop: asyncio.AbstractEventLoop,
+    chunk_bytes: int = _TRANSFER_STREAM_CHUNK_BYTES,
+) -> Any:
+    """把归档 staging 落盘 + 触发导入，整体跑在有界 worker 线程里（B1b-Node）。
+
+    旧实现在 async 路由里逐 chunk 同步 ``handle.write``，随后同步调
+    ``ops("user_data_import")``——导入是解包 + 落整棵 operator 树的重活，事件
+    循环在传包/迁入那几秒被完全卡住。现在写盘与导入都搬进 ``asyncio.to_thread``
+    的默认线程池（迁移导入同一时刻至多一个 admin 触发，天然有界）；事件循环
+    在此期间空闲，ticker 照常推进。
+
+    ``upload_loop`` 是调用方（async 路由）的事件循环：``request.stream()`` 只能
+    在事件循环里 await，worker 每写完一块就通过 ``run_coroutine_threadsafe`` 向
+    它要下一块——backpressure 节奏与旧实现一致。staged 写完 ``flush + os.fsync``
+    再交给导入，崩溃时导入拿到的不会是半截归档。超限抛
+    :class:`_StagedUploadTooLarge`（路由转 413，报文逐字保持），staged 清理由
+    本函数 ``finally`` 负责（调用方不必再包一层）。
+    """
+    staged = staged_dir / f"upload-{uuid.uuid4().hex[:12]}.tar.gz"
+    try:
+        total = 0
+        stream = request.stream()  # async 生成器只在事件循环线程上推进
+        with staged.open("wb") as handle:
+            while True:
+                chunk = _read_request_chunk(stream, upload_loop)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise _StagedUploadTooLarge(max_bytes)
+                handle.write(chunk)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return dispatch(
+            "user_data_import",
+            {
+                "user_id": user_id,
+                "archive_path": str(staged),
+                "sha256": sha256,
+                "source_root": source_root,
+            },
+        )
+    finally:
+        try:
+            staged.unlink()
+        except OSError:
+            pass
+
+
+def _read_request_chunk(stream: Any, upload_loop: asyncio.AbstractEventLoop) -> bytes:
+    """跨线程要下一块：事件循环推进 ``stream``，worker 同步等结果。
+
+    ``request.stream()`` 是 async 生成器，只能在事件循环上推进；事件循环在此
+    期间是空闲的（ticker 能持续推进）。backpressure 语义保持：worker 写完一块
+    才会要下一块。空块（上游心跳 / 分帧）直接跳过，与旧实现 ``continue`` 一致。
+    """
+    async def _next_nonempty() -> bytes:
+        async for chunk in stream:
+            if chunk:
+                return chunk
+        return b""
+
+    read_future = asyncio.run_coroutine_threadsafe(_next_nonempty(), upload_loop)
+    return read_future.result()
+
+
+# /fs/upload 的单块大小：按固定块读入 + 流式落盘，内存峰值被钉在单块（B2）。
+FS_UPLOAD_STREAM_CHUNK_BYTES = 256 * 1024
+
+
+async def _fs_upload_stream(
+    file: Any,
+    *,
+    root: Path,
+    rel: str,
+    operator: Any | None,
+    limit: int,
+    settings: Any,
+    chunk_bytes: int = FS_UPLOAD_STREAM_CHUNK_BYTES,
+) -> dict[str, Any]:
+    """/fs/upload 的流式落盘主体（B2）。
+
+    旧实现把 chunks 攒成 list、``b"".join`` 后交给 ``fs_write_bytes``（内部再
+    ``bytes()`` 拷贝一次），峰值 ≈ 2× 上限。这里改为：``await file.read(chunk)``
+    按固定块读入，每块读完立刻交给 :func:`fsmod.fs_stream_to_file` 的同目录临时
+    文件写（fsync → chown 0o644 → ``os.replace`` 原子落位），内存峰值钉在单块。
+
+    quota 保持旧语义：每块读入前用**累计值**判一次 ``ensure_can_write(delta=total)``
+    （缓存用量 + 在途累计 vs 上限），超限 413 报文逐字保持；quota 的
+    ``invalidate(personal_root)`` 与 ``fs_write_bytes`` 的 parent chown、owner
+    uid/gid 传参语义都由 :func:`fs_stream_to_file` 与本调用点保持。失败（超限/
+    断连/磁盘满/取消）时临时文件被清理，原目标文件保持不变。
+    """
+    target = fsmod.resolve_under(
+        root,
+        rel,
+        personal_root=Path(operator.personal_root) if operator else None,
+    )
+    if not rel or rel in (".", "/"):
+        raise fsmod.FsError("cannot write workspace root", "fs_path_invalid")
+    if target.exists():
+        fsmod._reject_special_file(target, op="write")
+
+    if target.parent.exists():
+        fsmod._reject_special_file(target.parent, op="write")
+
+    async def _bounded_chunks() -> Any:
+        total = 0
+        while True:
+            piece = await file.read(chunk_bytes)
+            if not piece:
+                break
+            total += len(piece)
+            if total > limit:
+                raise _StagedUploadTooLarge(limit)
+            if operator:
+                quota_mod.ensure_can_write(operator, settings, delta=total)
+            yield piece
+
+    try:
+        written = await fsmod.fs_stream_to_file(
+            target,
+            _bounded_chunks(),
+            owner_uid=operator.unix_uid if operator else None,
+            owner_gid=operator.unix_gid if operator else None,
+        )
+    except _StagedUploadTooLarge:
+        raise
+    if operator:
+        quota_mod.invalidate(operator.personal_root)
+    return {"path": rel, "size": written, "written": True}
+
+
 def _engine_probes(settings: Settings) -> dict[str, bool]:
     """两个引擎在本节点的运行时探针，喂 ``/ready``。"""
     bundle = getattr(settings, "cc_mgr_bundle", None)
@@ -450,28 +604,24 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             rel = (path or "").replace("\\", "/").lstrip("/")
             if not rel or rel in (".", "/"):
                 raise RpcError("path required (relative file path)", "bad_params")
-            chunks: list[bytes] = []
-            total = 0
-            limit = platset.upload_max_bytes()
-            while piece := await file.read(1024 * 1024):
-                total += len(piece)
-                if total > limit:
-                    raise RpcError(f"file too large (max {limit} bytes)", "fs_too_large", 413)
-                if ctx.operator:
-                    quota_mod.ensure_can_write(ctx.operator, settings, delta=total)
-                chunks.append(piece)
+            # 流式落盘（B2）：按固定块读入、同目录临时文件写、fsync + chown +
+            # os.replace 原子落位。不再攒 list + join + 第二次拷贝，内存峰值钉在
+            # 单块；quota 增量判定、413 报文、错误码与返回字段全部保持。
             op = ctx.operator
-            result = fsmod.fs_write_bytes(
-                root,
-                rel,
-                b"".join(chunks),
-                owner_uid=op.unix_uid if op else None,
-                owner_gid=op.unix_gid if op else None,
-                personal_root=op.personal_root if op else None,
+            result = await _fs_upload_stream(
+                file,
+                root=root,
+                rel=rel,
+                operator=op,
+                limit=platset.upload_max_bytes(),
+                settings=settings,
             )
-            if op:
-                quota_mod.invalidate(op.personal_root)
             return {"result": result}
+        except _StagedUploadTooLarge as e:
+            return JSONResponse(
+                status_code=413,
+                content={"error": f"file too large (max {e.max_bytes} bytes)", "code": "fs_too_large"},
+            )
         except RpcError as e:
             return _error(e)
         except fsmod.FsError as e:
@@ -884,37 +1034,29 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         from awb_common.admin.operator_transfer import DEFAULT_MAX_BYTES
 
         root = _transfer_root()
-        staged = root / f"upload-{uuid.uuid4().hex[:12]}.tar.gz"
         max_bytes = int(getattr(settings, "transfer_max_bytes", 0) or 0) or DEFAULT_MAX_BYTES
-        total = 0
         try:
-            with staged.open("wb") as handle:
-                async for chunk in request.stream():
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > max_bytes:
-                        return JSONResponse(
-                            status_code=413,
-                            content={
-                                "error": f"uploaded archive too large (max {max_bytes} bytes)",
-                                "code": "transfer_too_large",
-                            },
-                        )
-                    handle.write(chunk)
-            return ops(
-                "user_data_import",
-                {
-                    "user_id": user_id,
-                    "archive_path": str(staged),
-                    "sha256": sha256,
-                    "source_root": source_root,
+            # 写盘 + 导入整体跑在有界 worker 线程（B1b-Node）：staging 写完
+            # flush + fsync 才交给导入，事件循环不再被传包/解包卡住。staged
+            # 命名、超限 413 报文、SHA 对账参数与失败清理语义全部保持。
+            return await asyncio.to_thread(
+                _transfer_import_worker,
+                request,
+                root,
+                max_bytes=max_bytes,
+                dispatch=ops,
+                user_id=user_id,
+                sha256=sha256,
+                source_root=source_root,
+                upload_loop=asyncio.get_running_loop(),
+            )
+        except _StagedUploadTooLarge as error:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "error": str(error),
+                    "code": "transfer_too_large",
                 },
             )
-        finally:
-            try:
-                staged.unlink()
-            except OSError:
-                pass
 
     return app

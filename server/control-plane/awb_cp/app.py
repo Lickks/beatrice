@@ -11,6 +11,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -45,6 +46,9 @@ MODEL_CATALOG_APPLY_POLL_SEC = 0.5
 #: 实测 24.5s，所以地板给 30s；心跳间隔调大了这里跟着放宽。
 MODEL_CATALOG_APPLY_WAIT_FLOOR_SEC = 30.0
 MODEL_CATALOG_APPLY_BUDGET_SEC = 15.0
+#: 迁移归档上传的响应体上限。节点侧成功/失败回执都是小 JSON，正常远小于 1MB；
+#: 设上限保证响应读取也有界（B1 判据：I/O 两端都不做无界缓冲）。
+_TRANSFER_RESPONSE_MAX_BYTES = 1024 * 1024
 
 
 def _model_catalog_apply_wait_sec(settings: Any) -> float:
@@ -99,6 +103,12 @@ def _control_plane_readiness(
     return all(dependencies.values()), dependencies
 
 
+#: CP 与节点之间是私网直连：系统代理（现场/开发机都可能配）不该掺和进来，
+#: 尤其 Windows 注册表代理对 127.0.0.1 字面量默认不豁免，会把节点调用整个拦掉。
+#: 一个空 ProxyHandler 的 opener 就是「绝不过代理」。CP→Node 的全部出站都走它。
+_NODE_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def create_control_plane_app(settings: Settings) -> FastAPI:
     from awb_cp.service import ControlPlaneError, ControlPlaneService, operator_identifier
     from awb_cp.control_store import (
@@ -115,7 +125,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ClientReleaseError,
         ClientReleaseService,
         content_type,
-        file_etag,
         iter_file,
         json_etag,
         parse_single_range,
@@ -351,6 +360,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     EXPORT_TIMEOUT = 600.0
     IMPORT_TIMEOUT = 900.0
 
+
     def _node_admin_call(
         node_id: str,
         method: str,
@@ -378,7 +388,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with _NODE_DIRECT_OPENER.open(request, timeout=timeout) as response:
                 payload = json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as exc:
             raise ControlPlaneError(f"execution node returned HTTP {exc.code}") from exc
@@ -452,7 +462,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
             dest.parent.mkdir(parents=True, exist_ok=True)
             try:
-                with urllib.request.urlopen(request, timeout=IMPORT_TIMEOUT) as response:
+                with _NODE_DIRECT_OPENER.open(request, timeout=IMPORT_TIMEOUT) as response:
                     with dest.open("wb") as handle:
                         shutil.copyfileobj(response, handle, length=1024 * 1024)
             except urllib.error.HTTPError as exc:
@@ -478,31 +488,39 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 node_id, f"/internal/admin/transfer/import?{urlencode(query)}"
             )
             token = _node_transfer_token(node_id)
-            data = local_path.read_bytes()
-            request = urllib.request.Request(
-                url,
-                data=data,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/gzip",
-                },
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(request, timeout=IMPORT_TIMEOUT) as response:
-                    payload = json.loads(response.read() or b"{}")
-            except urllib.error.HTTPError as exc:
-                detail = ""
+            # B1：GB 级归档不再整读进内存。urllib 的 data 传文件对象时，底层
+            # http.client 按 blocksize 逐块读发（_read_readable），CP 峰值缓冲是
+            # 单块而非整个文件；显式 Content-Length 让节点收到定长请求而不是
+            # chunked，外部传输契约（方法、路径、头、错误分类）保持不变。
+            content_length = local_path.stat().st_size
+            with local_path.open("rb") as archive:
+                request = urllib.request.Request(
+                    url,
+                    data=archive,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/gzip",
+                        "Content-Length": str(content_length),
+                    },
+                    method="POST",
+                )
                 try:
-                    body = json.loads(exc.read() or b"{}")
-                    detail = str(body.get("error") or "")
-                except Exception:  # noqa: BLE001
-                    pass
-                raise ControlPlaneError(
-                    f"archive import HTTP {exc.code}{': ' + detail if detail else ''}"
-                ) from exc
-            except urllib.error.URLError as exc:
-                raise ControlPlaneError(f"archive import failed: {exc.reason}") from exc
+                    with _NODE_DIRECT_OPENER.open(request, timeout=IMPORT_TIMEOUT) as response:
+                        payload = json.loads(
+                            response.read(_TRANSFER_RESPONSE_MAX_BYTES) or b"{}"
+                        )
+                except urllib.error.HTTPError as exc:
+                    detail = ""
+                    try:
+                        body = json.loads(exc.read() or b"{}")
+                        detail = str(body.get("error") or "")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    raise ControlPlaneError(
+                        f"archive import HTTP {exc.code}{': ' + detail if detail else ''}"
+                    ) from exc
+                except urllib.error.URLError as exc:
+                    raise ControlPlaneError(f"archive import failed: {exc.reason}") from exc
             if not isinstance(payload, dict):
                 raise ControlPlaneError("archive import returned invalid JSON")
             if payload.get("error"):
@@ -645,6 +663,52 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 raise ControlPlaneError(f"{method} accepts only node_id")
             return _node_admin_call(str(params.get("node_id") or ""), method, {})
         return call
+
+    #: 心跳快照的陈旧容忍度。心跳默认 15s 一轮，30s = 连漏两拍；再旧就该告诉管理端
+    #: 「这是上一份快照」，而不是装成实时数据。
+    HEARTBEAT_SNAPSHOT_STALE_SEC = 30.0
+
+    def _runtime_runtime_snapshot(params: dict[str, Any]) -> dict[str, Any]:
+        """资源页快照（C5，冻结决策）。
+
+        自动刷新只读 CP 已接收的**心跳快照**（节点每次心跳都把一份 ``resources``
+        存进 nodes 行）——不产生任何节点 RPC。快照超过 30 秒陈旧时照读，但标
+        ``stale``，绝不回退成自动 probe；只有 ``refresh=True``（管理端「立即采集」
+        按钮）才直打节点完整 probe。
+        """
+        node_id = str(params.get("node_id") or "")
+        refresh = bool(params.get("refresh"))
+        if refresh:
+            result = _node_admin_call(
+                node_id, "resource_snapshot", {"refresh": True}, timeout=STATUS_TIMEOUT
+            )
+            if isinstance(result, dict):
+                result.setdefault("stale", False)
+                result["snapshot_source"] = "node_probe"
+            return result
+        node = service.get_node(node_id)
+        metadata = node.get("metadata") or {}
+        resources = metadata.get("resources")
+        if not isinstance(resources, dict):
+            # 节点还没报过心跳：给一份带 stale 的空壳，让前端明确显示「暂无快照」。
+            return {"operators": [], "system": {}, "stale": True, "snapshot_source": "heartbeat"}
+        collected_at = str(resources.get("cached_at") or "")
+        stale = True
+        if collected_at:
+            try:
+                age = (
+                    datetime.now(timezone.utc)
+                    - datetime.fromisoformat(collected_at.replace("Z", "+00:00"))
+                ).total_seconds()
+                stale = age > HEARTBEAT_SNAPSHOT_STALE_SEC
+            except ValueError:
+                stale = True
+        return {
+            **resources,
+            "stale": stale,
+            "snapshot_source": "heartbeat",
+            "node_last_heartbeat_at": node.get("last_heartbeat_at"),
+        }
 
     def _operator_node_call(params: dict[str, Any], method: str) -> Any:
         current = service.operator_view(operator_identifier(params))
@@ -910,6 +974,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         raise ControlPlaneError("no execution node accepted model operation: " + "; ".join(failures))
 
     def _global_model_catalog_refresh(params: dict[str, Any]) -> dict[str, Any]:
+        # C1（冻结决策）：刷新立即返回 pending，探节点 + 收敛在后台 singleflight 里跑。
+        # 请求线程不再等 applied（旧实现在这里 0.5s 轮询最长 30s，随后逐节点串行 RPC），
+        # 管理端按 catalog_meta.loading/pending 轮询终态；120s 未收敛由看门狗记明确失败。
         refreshed = model_catalog_snapshots.refresh()
         return {**_platform_settings_get(), **refreshed}
 
@@ -1122,10 +1189,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_global_model_override_delete": lambda p: (
             _runtime_model_override_delete(p), _platform_settings_get()
         )[1],
-        # 必须原样透传调用方的 `refresh`：资源页轮询帧传 false（走节点侧缓存），
-        # 首帧与「立即采集」传 true。原先写死 {"refresh": True} 把这个参数吞掉了 ——
-        # 前端传了等于没传，页面开着就每 5 秒强制全量采集一次。
-        "admin_node_runtime_snapshot": _node_proxy("resource_snapshot"),
+        # C5（冻结决策）：自动刷新读 CP 已存的心跳快照（≤30s 陈旧 + stale 标识），
+        # 只有 refresh=True 的手动「立即采集」透传给节点做完整 probe。
+        # 必须原样透传调用方的 `refresh`：资源页轮询帧不传（走心跳快照），首帧与
+        # 「立即采集」传 true（直打节点）。
+        "admin_node_runtime_snapshot": _runtime_runtime_snapshot,
         "admin_node_settings_get": _node_proxy("settings_get"),
         "admin_node_settings_patch": _runtime_settings_set,
         "admin_node_model_catalog_refresh": _node_proxy("model_catalog_refresh"),
@@ -1235,19 +1303,27 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     @app.get("/client-updates/files/{path:path}")
     def release_file(path: str, request: Request) -> Any:
         try:
-            target = client_releases.resolve_file(path)
-            size = target.stat().st_size
-            etag = file_etag(target)
+            # C2：ETag 只从发布元数据取（上传时已算好的 sha256），下载路径
+            # 零读盘算哈希；未登记/已撤回/大小与元数据不符的资源在这里直接
+            # 404，绝不现场 hash 兜底。
+            asset, target = client_releases.asset_for_download(path)
+            size = int(asset["size"])
+            etag = f'"{asset["sha256"]}"'
             headers = {
                 "ETag": etag,
                 "Accept-Ranges": "bytes",
                 "Cache-Control": "public, max-age=31536000, immutable",
                 "Content-Disposition": f'attachment; filename="{quote(target.name)}"',
             }
+            if_none_match = request.headers.get("if-none-match")
             range_header = request.headers.get("range")
             if range_header and request.headers.get("if-range") not in (None, etag):
                 range_header = None
             if not range_header:
+                # Range/If-Range 之外的一般缓存协商：If-None-Match 命中元数据
+                # ETag 就回 304，客户端安装包缓存不必每次重拉。
+                if if_none_match is not None and if_none_match.strip() == etag:
+                    return Response(status_code=304, headers=headers)
                 headers["Content-Length"] = str(size)
                 return StreamingResponse(iter_file(target), media_type=content_type(target), headers=headers)
             start, end = parse_single_range(range_header, size)
