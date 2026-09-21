@@ -5607,6 +5607,9 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           agentInputCoordinatorHolder?.onExternalTurnSettled(session.id);
           refreshRemoteCodexMcpOnTurnSettledHolder?.(session.id);
           gitSnapshotCoordinator?.onSessionClosed(session.id);
+          // E11e：AWB savepoint 的 turn-start capture 只在关闭时兑现清理；
+          // Claude 走 SDK checkpoint、SSH 无 savepoint，协调器内部按引擎/项目 gate。
+          getAwbSavepointCoordinator().onSessionClosed(session.id);
           clearOrcaMcpHydrated(session.id);
           knownNonOrcaSessionIds.delete(session.id);
           lastReportedCostUsdBySession.delete(session.id);
