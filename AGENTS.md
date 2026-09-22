@@ -89,7 +89,7 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
 - **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d task/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝。**用 rebase + ff 而不是 `merge --squash` 就是为了保住这条**：squash 落的是新 sha，任务分支在 git 眼里永远「未 merge」，`-d` 每次都拒绝、`--merged` 也列不出，最后只剩 `-D`，防线等于没有
 - **worktree 不共享 `node_modules`**：client 是 monorepo（`bunfig.toml` 里 `linker = "hoisted"`），新 worktree 首次要 `bun install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
 - **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启客户端 + 远程那套 lab
-- **并行 dev 同向**：日常开发固定使用 `%APPDATA%\Beatrice-dev`，同一任务重启不得换 profile 名。只有确实需要同时运行多个实例时，才为每个实例分配一个 worktree + `--isolated=<任务名>` 临时沙箱；该目录为 `Beatrice-dev-<任务名>`，任务结束必须先停实例、再删除临时 profile，最后删除 worktree 与分支（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)「并行多开 dev」）。内存有限，别同时开太多
+- **开发版只有一套 profile**：所有任务、所有 worktree 一律使用 `%APPDATA%\Beatrice-dev`，启动参数固定为 `--isolated=dev`；禁止创建或使用 `Beatrice-dev-<任务名>`。并行 worktree 的代码与 L0/L1 可以并行，但桌面 dev / L4 是共享独占资源，必须排队串行；发现 `Beatrice-dev` 正被别的会话使用时不要顶掉、不要换名字绕开，等待对方结束或由用户协调（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)）
 - 上游只读 worktree（`.cindy-upstream/*`）不属这条规则，照旧只读
 
 ## 在哪跑：桌面在本机，Server / lab 在远程测试机

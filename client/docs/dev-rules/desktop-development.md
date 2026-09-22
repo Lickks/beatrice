@@ -21,10 +21,10 @@ Desktop 连接的是你自己的 Cindy 云端账号（remote）。这与登录�
 `local` mode）不是同一个概念。Agent 不得自行改用
 `bun run dev:desktop` 或 `bun run dev:desktop:remote` 绕过包装脚本。
 
-启动包装会先停止**当前 checkout** 已有的 Desktop dev 进程；其他 worktree／命名沙箱的
-实例不受影响。必须尊重宿主提供的并行或保活工作流；如果脚本因为当前 Agent 运行在
-Cindy 内部而拒绝重启，或因目标 userData 被其他 checkout 占用而中止，不要换命令绕过，
-应把提示交给用户。
+所有 checkout 共用唯一的 `<appData>/Beatrice-dev`。Desktop dev 是共享独占资源：启动前若
+发现其他 worktree 会话正在使用它，不得停止对方实例，也不得改 profile 名绕过；等待对方
+结束或由用户协调后再启动。如果脚本因为当前 Agent 运行在 Cindy 内部而拒绝重启，或因目标
+userData 被其他 checkout 占用而中止，应把提示交给用户。
 
 ## 可选启动参数
 
@@ -33,11 +33,10 @@ Cindy 内部而拒绝重启，或因目标 userData 被其他 checkout 占用而
 
 - `--region=cn|global`（默认 `global`）：切换构建身份与仓内端点清单；中国大陆版
   必须显式传 `--region=cn`，读取 `config/endpoint.json`。
-- `--isolated` / `--isolated=<名字>`：使用独立 userData 沙箱，数据库、登录态、会话、定时
-  任务与设备身份都与正式版彻底隔离。无名与保留名 `dev` 都落到长期日常 profile
-  `<appData>/Beatrice-dev`；其它名字落到 `<appData>/Beatrice-dev-<名字>`，仅供并行 worktree
-  临时使用，名字限 `A-Za-z0-9_-`、≤32 字符。用户说「独立数据库／隔离数据／沙箱启动／不要动正式版
-  数据」时用。**未合入主干的 migration 必须在 `--isolated` 沙箱里跑，不得连共享 userData**
+- `--isolated=dev`：使用固定的开发 userData，数据库、登录态、会话、定时任务与设备身份都与
+  正式版彻底隔离，目录始终是 `<appData>/Beatrice-dev`。Agent 启动 Desktop 只允许传这个值，
+  不得使用其它名字派生新 profile。用户说「独立数据库／隔离数据／沙箱启动／不要动正式版数据」
+  时也复用这一套。**未合入主干的 migration 必须在 `--isolated=dev` 里跑，不得连正式 userData**
   （见 [`database-and-migrations.md`](database-and-migrations.md)）。沙箱（及任何 dev
   userData 覆写）内不触发首登旧数据迁移（mToc）：不探测老目录、不弹确认窗、不把正式
   数据复制进沙箱。**`--isolated` 不得落在任一正式 profile 上**：显式 `XDT_USER_DATA_DIR`
@@ -78,34 +77,33 @@ Cindy 内部而拒绝重启，或因目标 userData 被其他 checkout 占用而
 唯一例外：`--isolated` / `XDT_ISOLATED=1` 把该目录指到正式 profile 时直接拒绝启动。
 
 正式版目录保持历史兼容：CN → `Beatrice`，Global → `BeatriceGlobal`，不在启动时跨区域搬迁用户数据。
-非隔离 dev 也使用当前区域对应的正式 profile；隔离 dev 统一使用 `Beatrice-dev[-<名字>]`，不随区域变化。
+非隔离 dev 也使用当前区域对应的正式 profile；隔离 dev 统一使用 `Beatrice-dev`，不随区域变化。
 **dev writer 不得把正式 profile 升到当前 checkout 比安装版更新的 schema**：有 pending
-migration 就拒绝启动，改用 `--isolated=<名字>`。`--preserve-running` / 共库 passive 仍只读。
+migration 就拒绝启动，改用 `--isolated=dev`。`--preserve-running` / 共库 passive 仍只读。
 跨区域共享、登录态迁移或旧版本回滚应使用显式隔离目录，避免不同构建误用同一 profile。
 
-### 并行多开 dev
+### 并行 worktree 的桌面验证
 
-restart 的 kill 作用域是**当前 checkout（worktree）**：只停自己这份 checkout 的 dev
-进程，其他 worktree／命名沙箱的实例一律保留（2026-07-30 约束：并行沙箱不得被另一个
-checkout 的启动器顶掉）。日常实例固定复用 `--isolated=dev`；只有确实需要并行时，才使用
-**每个实例一个独立 worktree + `--isolated=<任务名>` 临时沙箱**。任务结束必须先停对应实例，
-确认没有进程引用 `Beatrice-dev-<任务名>` 后删除该 profile，再清理 worktree 与任务分支。
+代码编辑、L0 与 L1 可以在多个 worktree 中并行；Desktop dev 与 L4 不能并行多开。所有任务
+固定复用 `--isolated=dev` 和 `<appData>/Beatrice-dev`，一次只验证一份已合入主检出的代码。
+发现其他会话正在使用这套 profile 时，等待或协调，不停止对方实例，不创建命名 profile。
 
 配套护栏与工具：
 
-- **userData 冲突门**：目标 userData（按 `--isolated` 名字推导）已被其他 checkout 的
-  dev 实例占用时，restart 会在杀任何进程之前中止并列出占用进程——不代杀、不共库。
-  换一个沙箱名字，或由用户自己停掉那个实例后重试。检测靠 helper 进程命令行上的
+- **userData 冲突门**：`Beatrice-dev` 已被其他 checkout 的 dev 实例占用时，restart 会在杀
+  任何进程之前中止并列出占用进程——不代杀、不共库。等待占用者结束，或由用户协调后重试；
+  禁止换一个沙箱名字。检测靠 helper 进程命令行上的
   `--user-data-dir`，对方实例刚启动还没起 helper 时可能漏检，属尽力而为。
-- **CDP 端口**：dev 的 remote-debugging-port 固定 9222，只有先起的实例能绑上。后起
-  实例需要 CDP 调试面时，用 `XDT_CDP_PORT=<端口>` 覆写（仅数字生效，dev-only）。
+- **CDP 端口**：共享 dev 使用固定端口 9222；不要为并行实例另设端口，因为并行 Desktop dev
+  本身不允许。
 - 同一 checkout 内仍是单实例语义：restart 会替换本 checkout 上一个实例（不论沙箱
   名字），一个 worktree 同时只跑一份 dev。
 - 共享 userData 的并行（`--preserve-running` 被动预览）语义不变：不停任何实例、强制
   passive、禁止与 `--isolated` 组合，仅供能证明实例归属的上层编排使用。
 
-Agent 自身仍只走 restart 命令，不直接调 human-only 的 `dev:desktop*`。共享同一 userData
-多开时，非 primary 实例用 `--passive` 让出定时任务调度（见上）。
+Agent 自身仍只走 restart 命令，不直接调 human-only 的 `dev:desktop*`。需要共享正式 userData
+多开时，非 primary 实例用 `--passive` 让出定时任务调度（见上）；这不改变隔离开发版只用
+`Beatrice-dev` 且串行验证的约束。
 
 ### 使用统计（TapDB）在 dev 下不上报
 
@@ -115,8 +113,8 @@ main 侧 `analytics-settings-store.ts` 的 `isReportingBuild()`（`app.isPackage
 
 原因：TapDB Web SDK 的设备身份（`device_id`）写在 renderer 的 localStorage 里，而
 localStorage 按 **origin + userData 目录** 分家——dev 的 renderer 从
-`http://localhost:<vite 端口>` 加载（并行多开时端口自增），`--isolated[=<名字>]` 与
-`XDT_USER_DATA_DIR` 每条沙箱又各有一份。于是一个开发者一天能凭空造出几十台「新增设备」，
+`http://localhost:<vite 端口>` 加载，另造 userData 会生成另一份设备身份。于是一个开发者一天
+能凭空造出几十台「新增设备」，
 把线上新增设备／转化率／次日留存全部带偏（2026-07-26 复盘：某地区单人一天 78 台设备、
 新增账号 1、次日留存 2.6%）。dev 与 release 目前共用同一个 TapDB appId，只能在闸上区分。
 

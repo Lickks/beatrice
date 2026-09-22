@@ -30,8 +30,8 @@
 - 显式隔离的 dev 沙箱（`--isolated` / `XDT_ISOLATED=1`）在首启（profile 为空）时
   选定独立的应用身份，并把身份写入 profile 根的 `keychain-identity` 标记文件、
   跨重启粘住（见 `apps/desktop/src/main/devKeychainName.ts`；身份不能用「目录是否
-  为空」做持续判据）。日常 profile 固定为 `Beatrice-dev`，并行临时 profile 为
-  `Beatrice-dev-<任务名>`；两者都属于当前隔离身份纪元。旧 checkout 可能不认识
+  为空」做持续判据）。开发 profile 固定为 `Beatrice-dev`，所有 worktree 共用这一套；不得
+  派生 `Beatrice-dev-<任务名>`。旧 checkout 可能不认识
   身份标记，禁止显式指向这些目录，否则同一 profile 会被两种钥匙串身份轮流打开、
   互毁密文。裸设 `XDT_USER_DATA_DIR` 只表达目录覆写，不表达隔离意图；但目录已带
   标记时必须依标记运行，标记不可读或内容不可识别时拒绝启动。可信派生目录已有数据
@@ -57,7 +57,7 @@
 - 共享 package 不直接依赖 Electron 来猜宿主目录；由 Desktop 或测试显式注入路径。
 - 新模块不得在 import 时创建目录、写文件或复制授权材料。文件系统副作用应在显式初始化
   或用户动作中发生，便于控制路径、失败语义和清理。
-- `Beatrice-dev` 是长期开发 profile；`Beatrice-dev-<任务名>` 是任务期临时 profile，任务结束必须在停止对应实例并确认无占用后删除。profile 迁移必须在所有 dev 实例退出后整体 rename，不得散拷数据库、单独遗漏 `-wal` / `-shm`，也不得重写 `keychain-identity`。
+- `Beatrice-dev` 是唯一开发 profile，所有 worktree 共用；桌面 dev / L4 必须串行，不得另造任务期 profile。profile 迁移必须在 dev 实例退出后整体 rename，不得散拷数据库、单独遗漏 `-wal` / `-shm`，也不得重写 `keychain-identity`。
 
 ## Review 清单
 
