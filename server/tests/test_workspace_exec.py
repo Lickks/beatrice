@@ -110,11 +110,16 @@ class WorkspaceExecPureTests(unittest.TestCase):
                     },
                 )(),
             ),
+            mock.patch(
+                "awb_node.workspace.workspace_exec.resolve_operator_path",
+                return_value="/operator/bin:/usr/bin:/bin",
+            ),
             mock.patch("awb_node.workspace.workspace_exec.spawn_as_operator", side_effect=_fake_spawn),
         ):
             result = run_workspace_command(Settings(), op, self.root, "echo ok")
         self.assertEqual(result["exitCode"], 0)
         self.assertIs(seen.get("new_session"), False)
+        self.assertEqual(seen["env"]["PATH"], "/operator/bin:/usr/bin:/bin")
 
 
 class WorkspaceExecRpcTests(unittest.TestCase):

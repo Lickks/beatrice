@@ -396,7 +396,12 @@ def _run_bridge(monkeypatch, messages: list[dict], *, operator=None):
 
     monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
     host = CcMgrHost.__new__(CcMgrHost)
+    host._settings = Settings()
     monkeypatch.setattr(host, "ensure_daemon", lambda operator: Path("/tmp/ccmgr.sock"))
+    monkeypatch.setattr(
+        "awb_node.session.ccmgr.resolve_operator_path",
+        lambda *_args, **_kwargs: "/operator/bin:/usr/bin:/bin",
+    )
     ws = _BridgeWebSocket(messages)
     asyncio.run(host.bridge_websocket(ws, operator or make_operator()))
     return writer.data, ws.sent
@@ -429,14 +434,28 @@ def _query_start(cwd: str, request_id: int = 1) -> bytes:
     return (json.dumps(frame) + "\n").encode("utf-8")
 
 
-def test_bridge_forwards_query_start_inside_workspaces(monkeypatch) -> None:
+def test_bridge_injects_operator_path_into_query_start(monkeypatch) -> None:
     line = _query_start("/data/operators/alice/workspaces/proj")
     forwarded, sent = _run_bridge(
         monkeypatch, [{"type": "websocket.receive", "bytes": line}]
     )
 
-    assert forwarded == line
+    frame = json.loads(forwarded)
+    assert frame["params"]["env"] == {"PATH": "/operator/bin:/usr/bin:/bin"}
+    assert frame["params"]["cwd"] == "/data/operators/alice/workspaces/proj"
     assert sent == []
+
+
+def test_bridge_replaces_untrusted_query_start_path(monkeypatch) -> None:
+    frame = json.loads(_query_start("/data/operators/alice/workspaces/proj"))
+    frame["params"]["env"] = {"PATH": "/desktop/path", "KEEP": "value"}
+    forwarded, _ = _run_bridge(
+        monkeypatch,
+        [{"type": "websocket.receive", "bytes": (json.dumps(frame) + "\n").encode()}],
+    )
+
+    env = json.loads(forwarded)["params"]["env"]
+    assert env == {"PATH": "/operator/bin:/usr/bin:/bin", "KEEP": "value"}
 
 
 def test_bridge_rejects_query_start_outside_workspaces(monkeypatch) -> None:

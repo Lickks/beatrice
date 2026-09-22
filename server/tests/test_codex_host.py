@@ -47,7 +47,29 @@ def make_operator(**kwargs) -> Operator:
     return Operator(**defaults)
 
 
-def test_disabled_when_binary_missing(monkeypatch) -> None:
+def test_daemon_env_injects_operator_path(monkeypatch) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        monkeypatch.setattr(
+            codex_host,
+            "resolve_operator_path",
+            lambda *_args, **_kwargs: "/alice/bin:/usr/bin:/bin",
+        )
+
+        assert host._build_daemon_env(op, op.id)["PATH"] == "/alice/bin:/usr/bin:/bin"
+
+
+def test_resolve_codex_bin_never_leaves_bare_name_for_operator_path(monkeypatch) -> None:
+    monkeypatch.setenv("AWB_CODEX_BIN", "missing-codex-command")
+    monkeypatch.setattr(codex_host.shutil, "which", lambda _name: None)
+    assert codex_host.resolve_codex_bin() == ""
+
+
     monkeypatch.setenv("AWB_CODEX_BIN", "/no/such/codex-binary-anywhere")
     with tempfile.TemporaryDirectory() as td:
         host = make_host(Path(td))
@@ -56,6 +78,7 @@ def test_disabled_when_binary_missing(monkeypatch) -> None:
 
 
 def test_enabled_when_binary_present_and_unix_sockets(monkeypatch) -> None:
+
     with tempfile.TemporaryDirectory() as td:
         binary = Path(td) / "codex"
         binary.write_text("#!/bin/sh\n", encoding="utf-8")

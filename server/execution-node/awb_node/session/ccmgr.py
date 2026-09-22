@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import signal
+import shutil
 import socket
 import subprocess
 import threading
@@ -34,6 +35,7 @@ from awb_common.isolation import build_child_env, ensure_os_tree, operator_ident
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
+from awb_node.session.operator_path import resolve_operator_path
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
 if TYPE_CHECKING:
@@ -262,7 +264,17 @@ class CcMgrHost:
 
     @property
     def node_bin(self) -> str:
-        return self._settings.cc_mgr_node
+        configured = self._settings.cc_mgr_node
+        path = Path(configured)
+        if path.is_absolute():
+            return str(path)
+        found = shutil.which(configured)
+        if found:
+            return str(Path(found).resolve())
+        raise CcMgrError(
+            "configured cc-mgr node executable not found",
+            "ccmgr_node_missing",
+        )
 
     @property
     def bundle(self) -> Path:
@@ -718,8 +730,36 @@ class CcMgrHost:
                 if blocked is not None:
                     await websocket.send_bytes(blocked)
                     continue
+                line = await _with_operator_path(line)
                 writer.write(line)
                 await writer.drain()
+
+        async def _with_operator_path(line: bytes) -> bytes:
+            """At the node boundary, replace only query/start's PATH."""
+            try:
+                msg = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                return line
+            if not isinstance(msg, dict) or msg.get("method") != "query/start":
+                return line
+            params = msg.get("params")
+            if not isinstance(params, dict):
+                return line
+            env = params.get("env")
+            if not isinstance(env, dict):
+                env = {}
+            resolved = await asyncio.to_thread(
+                resolve_operator_path,
+                self._settings,
+                operator,
+                engine="claude",
+            )
+            params["env"] = {**env, "PATH": resolved}
+            return json.dumps(
+                msg,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8") + b"\n"
 
         def _is_create_frame(line: bytes) -> bool:
             """这条上行帧是不是「建一条活会话」——只有它会让活跃数变多。"""

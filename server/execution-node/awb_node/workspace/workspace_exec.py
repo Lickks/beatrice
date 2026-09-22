@@ -16,6 +16,7 @@ from awb_node.workspace import fs as fsmod
 from awb_common.config import Settings
 from awb_common.isolation import IsolationError, operator_identity, spawn_as_operator
 from awb_common.store.types import Operator
+from awb_node.session.operator_path import resolve_operator_path
 from awb_node.session.term import (
     build_term_env,
     discover_term_hide_paths,
@@ -135,6 +136,7 @@ def run_workspace_command(
         unix_user=ident.unix_user,
         home_dir=ident.home_dir,
     )
+    env["PATH"] = resolve_operator_path(settings, operator, engine="claude")
     argv = _shell_argv(line)
     cwd_s = str(cwd)
 

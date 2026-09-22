@@ -73,6 +73,7 @@ from awb_common.isolation import (
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
+from awb_node.session.operator_path import resolve_operator_path
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
 if TYPE_CHECKING:
@@ -85,8 +86,8 @@ _DAEMON_READY_POLL_SEC = 0.1
 _STOP_GRACE_SEC = 5.0
 
 # codex-rs 的 managed_install 硬约束的 standalone 安装路径(契约 §1)。可用
-# AWB_CODEX_BIN 覆盖——传绝对路径按文件存在性判断,传裸命令名走 PATH 查找,
-# 方便本机开发场景在没有走 managed install 布局时借 PATH 上的 codex 顶一下。
+# AWB_CODEX_BIN 可覆盖；裸命令名只允许由节点服务自己的 PATH 解析成绝对路径，
+# 解析失败就判不可用，绝不把裸名字留给 operator PATH 再决定执行哪一份。
 _DEFAULT_CODEX_BIN = "/opt/awb/codex/packages/standalone/current/codex"
 # 沙箱里要 ro-bind 的整棵安装树(不止二进制本身)。2026-09-04 的 P1 实测
 # 已确认 G2:linux-x64 产物
@@ -109,8 +110,13 @@ _CODEX_INSTALL_ROOT = "/opt/awb/codex"
 _CODEX_HOME_REL = ("home", ".xdt-server", "v1", "codex-home")
 
 def resolve_codex_bin() -> str:
-    """Resolve the codex standalone binary path (env override, else managed-install default)."""
-    return os.environ.get("AWB_CODEX_BIN") or _DEFAULT_CODEX_BIN
+    """Resolve the binary before entering an operator-controlled PATH."""
+    configured = os.environ.get("AWB_CODEX_BIN") or _DEFAULT_CODEX_BIN
+    path = Path(configured)
+    if path.is_absolute():
+        return str(path)
+    found = shutil.which(configured)
+    return str(Path(found).resolve()) if found else ""
 
 
 def _toml_string(value: str) -> str:
@@ -432,12 +438,15 @@ class CodexHost:
         不需要再自己算一份 extra 兜底。
         """
         home = Path(op.home_dir) if (op and op.home_dir) else self._settings.data_dir / "codex" / "home-fallback"
-        return build_child_env(
+        env = build_child_env(
             self._settings,
             unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
             home_dir=home,
             engine="codex",
         )
+        if op is not None:
+            env["PATH"] = resolve_operator_path(self._settings, op, engine="codex")
+        return env
 
     def ensure_daemon(self, operator: Operator | str) -> Path:
         """Idempotently start the operator's codex daemon; return socket path.

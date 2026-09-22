@@ -50,6 +50,7 @@ from awb_common.isolation import (
 )
 from awb_common.store.base import Store
 from awb_common.store.types import Operator
+from awb_node.session.operator_path import OPERATOR_BASH_RC
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket
@@ -125,13 +126,7 @@ esac
 # PATH can't push the readable `claude` stub behind a real binary.
 __awb_deny_bin="${PATH%%:*}"
 
-[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc
-[ -f /etc/bashrc ] && . /etc/bashrc
-
-# The operator's own HOME, isolated per operator: their prompt, aliases and
-# PATH additions belong in their terminal, same as any other shell.
-[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
-
+""" + OPERATOR_BASH_RC + r"""
 PATH="$__awb_deny_bin:$PATH"
 export PATH
 unset __awb_deny_bin
