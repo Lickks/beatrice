@@ -761,6 +761,19 @@ export function WorkdirBrowseSidebar({
     [workdir, t],
   );
 
+  const handleCopyRelativePath = useCallback(
+    async (entry: DirEntry) => {
+      try {
+        await navigator.clipboard.writeText(entry.relPath);
+        toast.success(t('ccAgent.workdirBrowse.pathCopied'));
+      } catch (err) {
+        log.warn('clipboard write failed', err);
+        toast.warning(t('ccAgent.workdirBrowse.copyFailed'));
+      }
+    },
+    [t],
+  );
+
   return (
     <div className="flex h-full w-full min-h-0 flex-col">
       {/* Top slot — same geometry as the "New Chat" button (h-9 rounded-full,
@@ -1020,6 +1033,7 @@ export function WorkdirBrowseSidebar({
               onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
               onDeleteFile={canWriteRemote ? handleDeleteFile : undefined}
               onCopyFilePath={handleCopyFilePath}
+              onCopyRelativePath={handleCopyRelativePath}
               onRevealInFolder={remoteHostId || deviceId ? undefined : handleRevealInFolder}
               onOpenInSidebarBrowser={
                 remoteHostId || deviceId ? undefined : handleOpenInSidebarBrowser

@@ -7411,6 +7411,7 @@
         "openInFileBrowser": "Open in file browser",
         "showInFolder": "Show In Folder",
         "copyFilePath": "Copy File Path",
+        "copyRelativePath": "Copy Relative Path",
         "deleteFile": "Delete File"
       },
       "searchPanel": {

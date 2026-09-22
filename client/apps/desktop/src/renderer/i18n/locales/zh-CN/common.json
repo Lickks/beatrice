@@ -7401,6 +7401,7 @@
         "openInFileBrowser": "在文件浏览器查看",
         "showInFolder": "在文件夹中显示",
         "copyFilePath": "复制文件路径",
+        "copyRelativePath": "复制相对路径",
         "deleteFile": "删除文件"
       },
       "searchPanel": {

@@ -550,6 +550,20 @@ function FileBrowserBodyWithWorkdir({
     [workdir, t],
   );
 
+  // entry.relPath 本身就是相对工作区根的 POSIX 路径,不需要 toOsAbsolutePath,
+  // 远端(AWB/SSH)会话同样成立,所以不随 isRemote 关掉。
+  const handleCopyRelativePath = useCallback(
+    async (entry: DirEntry) => {
+      try {
+        await navigator.clipboard.writeText(entry.relPath);
+        toast.success(t('ccAgent.workdirBrowse.pathCopied'));
+      } catch {
+        toast.warning(t('ccAgent.workdirBrowse.copyFailed'));
+      }
+    },
+    [t],
+  );
+
   const handlePreviewImage = useCallback(
     (entry: DirEntry) => {
       const src = buildFileTreeImagePreviewUrl({
@@ -919,6 +933,7 @@ function FileBrowserBodyWithWorkdir({
                 onRenameSubmit={handleRenameSubmit}
                 onRenameCancel={() => setRenamingPath(null)}
                 onCopyFilePath={!isRemote ? handleCopyFilePath : undefined}
+                onCopyRelativePath={handleCopyRelativePath}
                 onRevealInFolder={!isRemote ? handleRevealInFolder : undefined}
                 onOpenInFileBrowser={ctx.sessionId ? handleOpenInFileBrowser : undefined}
                 onOpenInSidebarBrowser={

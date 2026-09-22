@@ -13,7 +13,7 @@
  *
  * Right-click context menu (虚拟 trigger 模式,与 ProjectNode 同款):
  *   - 文件夹 → New File / New Folder (callback 收到 parent relPath)
- *   - 文件   → Delete File / Copy File Path
+ *   - 文件   → Delete File / Copy File Path / Copy Relative Path
  *  实际副作用(IPC、确认弹窗、剪贴板写入、toast)由父层 props 注入,本组件
  *  只负责呼起菜单 + 派发事件。这样保持 FileTreeView 纯 UI 化。
  *
@@ -55,6 +55,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clipboard,
+  ClipboardCopy,
   Download,
   File,
   Globe,
@@ -159,6 +160,8 @@ export interface FileTreeViewProps {
   onDeleteFile?: (entry: DirEntry) => void;
   /** Right-click 文件 → 复制 OS 绝对路径到剪贴板。 */
   onCopyFilePath?: (entry: DirEntry) => void;
+  /** Right-click 文件 → 复制相对工作区根的路径到剪贴板(即 entry.relPath)。 */
+  onCopyRelativePath?: (entry: DirEntry) => void;
   /** Right-click 文件/文件夹 → 在 OS 文件管理器中打开并选中该条目。 */
   onRevealInFolder?: (entry: DirEntry) => void;
   /** Right-click 文件 → 新开一个 RSB 文件浏览器 tab 并选中该文件。 */
@@ -300,6 +303,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     onDownload,
     onDeleteFile,
     onCopyFilePath,
+    onCopyRelativePath,
     onRevealInFolder,
     onOpenInFileBrowser,
     onOpenInSidebarBrowser,
@@ -441,6 +445,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
       onOpenInFileBrowser ||
       canOpenEntryInSidebarBrowser(entry) ||
       onCopyFilePath ||
+      onCopyRelativePath ||
       onDownload ||
       onRename ||
       onRevealInFolder ||
@@ -965,6 +970,21 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   <Clipboard className="mr-2 h-3.5 w-3.5 shrink-0" />
                   <span className="relative top-px">
                     {t('ccAgent.workdirBrowse.treeMenu.copyFilePath')}
+                  </span>
+                </DropdownMenuItem>
+              )}
+              {onCopyRelativePath && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    const entry = menuEntry;
+                    close();
+                    onCopyRelativePath(entry);
+                  }}
+                  className="h-7 px-2.5 rounded-md text-13 leading-none text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
+                >
+                  <ClipboardCopy className="mr-2 h-3.5 w-3.5 shrink-0" />
+                  <span className="relative top-px">
+                    {t('ccAgent.workdirBrowse.treeMenu.copyRelativePath')}
                   </span>
                 </DropdownMenuItem>
               )}
