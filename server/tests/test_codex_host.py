@@ -821,6 +821,49 @@ def test_bridge_answers_bad_workdir_with_rpc_error_not_disconnect() -> None:
     assert "-32602" in src, "越界要回 JSON-RPC error 给桌面"
 
 
+def test_operator_path_policy_preserves_config_and_overrides_untrusted_path() -> None:
+    frame = {
+        "method": "thread/start",
+        "params": {
+            "cwd": "/data/operators/alice/workspaces/proj",
+            "config": {
+                "model_provider": "keep",
+                "other": {"nested": True},
+                "shell_environment_policy": {
+                    "inherit": "core",
+                    "set": {"PATH": "/desktop/untrusted", "KEEP": "value"},
+                },
+            },
+        },
+    }
+
+    assert codex_host.inject_operator_path_policy(frame, "/operator/bin:/usr/bin:/bin") is True
+    config = frame["params"]["config"]
+    assert config["model_provider"] == "keep"
+    assert config["other"] == {"nested": True}
+    assert config["shell_environment_policy"]["inherit"] == "core"
+    assert config["shell_environment_policy"]["set"] == {
+        "PATH": "/operator/bin:/usr/bin:/bin",
+        "KEEP": "value",
+    }
+
+
+@pytest.mark.parametrize("method", ["thread/start", "thread/resume", "thread/fork"])
+def test_operator_path_policy_repairs_untrusted_scalar_layers(method: str) -> None:
+    frame = {"method": method, "params": {"config": "untrusted"}}
+    assert codex_host.inject_operator_path_policy(frame, "/operator/bin") is True
+    assert frame["params"]["config"]["shell_environment_policy"]["set"]["PATH"] == (
+        "/operator/bin"
+    )
+
+
+def test_operator_path_policy_leaves_turn_start_unchanged() -> None:
+    frame = {"method": "turn/start", "params": {"config": {"keep": True}}}
+    before = json.loads(json.dumps(frame))
+    assert codex_host.inject_operator_path_policy(frame, "/operator/bin") is False
+    assert frame == before
+
+
 # ── 二进制帧:与文本帧走同一组闸 ─────────────────────────────────────────────
 #
 # 桥的入参是 operator 可控输入。只给文本帧验工作目录、过额度闸的话，把同一份
@@ -852,7 +895,9 @@ class _BridgeWebSocket:
         return None
 
 
-def _run_bridge(messages: list[dict[str, Any]], *, send_gate=None) -> tuple[list[str], _BridgeWebSocket]:
+def _run_bridge(
+    messages: list[dict[str, Any]], *, monkeypatch, send_gate=None
+) -> tuple[list[str], _BridgeWebSocket]:
     """起一个假 codex daemon，把 messages 灌进桥，返回 (daemon 收到的, 外层 WS)。"""
     import asyncio
 
@@ -869,7 +914,13 @@ def _run_bridge(messages: list[dict[str, Any]], *, send_gate=None) -> tuple[list
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._settings = Settings()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
+                monkeypatch.setattr(
+                    codex_host,
+                    "resolve_operator_path",
+                    lambda *_args, **_kwargs: "/operator/bin:/usr/bin:/bin",
+                )
                 ws = _BridgeWebSocket(messages)
                 await host.bridge_websocket(ws, make_operator(), send_gate=send_gate)
                 return ws
@@ -879,7 +930,7 @@ def _run_bridge(messages: list[dict[str, Any]], *, send_gate=None) -> tuple[list
 
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
-def test_bridge_binary_frame_passes_token_quota_gate() -> None:
+def test_bridge_binary_frame_passes_token_quota_gate(monkeypatch) -> None:
     """二进制帧里的 thread/start 一样要被额度闸拦下，并回 JSON-RPC error。
 
     与文本帧共用同一组闸：把同一份 JSON-RPC 换成二进制帧发出来，不能绕过额度闸
@@ -898,6 +949,7 @@ def test_bridge_binary_frame_passes_token_quota_gate() -> None:
     )
     received, ws = _run_bridge(
         [{"type": "websocket.receive", "bytes": start_frame.encode("utf-8")}],
+        monkeypatch=monkeypatch,
         send_gate=blocked_gate,
     )
 
@@ -910,13 +962,14 @@ def test_bridge_binary_frame_passes_token_quota_gate() -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
-def test_bridge_binary_frame_passes_workdir_gate() -> None:
+def test_bridge_binary_frame_passes_workdir_gate(monkeypatch) -> None:
     """二进制帧里的越界 cwd 一样要被工作目录门禁拦下。"""
     escape_frame = json.dumps(
         {"id": 7, "method": "thread/start", "params": {"cwd": "/etc"}}
     )
     received, ws = _run_bridge(
-        [{"type": "websocket.receive", "bytes": escape_frame.encode("utf-8")}]
+        [{"type": "websocket.receive", "bytes": escape_frame.encode("utf-8")}],
+        monkeypatch=monkeypatch,
     )
 
     assert received == [], "越界的二进制帧不能转给 daemon"
@@ -927,7 +980,7 @@ def test_bridge_binary_frame_passes_workdir_gate() -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
-def test_bridge_binary_frame_within_workspace_is_forwarded() -> None:
+def test_bridge_binary_frame_within_workspace_is_forwarded(monkeypatch) -> None:
     """过了闸的二进制帧照常转发，不是一刀切拒绝二进制。"""
     ok_frame = json.dumps(
         {
@@ -937,18 +990,24 @@ def test_bridge_binary_frame_within_workspace_is_forwarded() -> None:
         }
     )
     received, ws = _run_bridge(
-        [{"type": "websocket.receive", "bytes": ok_frame.encode("utf-8")}]
+        [{"type": "websocket.receive", "bytes": ok_frame.encode("utf-8")}],
+        monkeypatch=monkeypatch,
     )
 
-    assert received == [ok_frame]
+    forwarded = json.loads(received[0])
+    assert forwarded["id"] == 3
+    assert forwarded["params"]["config"]["shell_environment_policy"]["set"]["PATH"] == (
+        "/operator/bin:/usr/bin:/bin"
+    )
     assert ws.sent == []
 
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
-def test_bridge_drops_undecodable_binary_frame() -> None:
+def test_bridge_drops_undecodable_binary_frame(monkeypatch) -> None:
     """解不成文本就过不了闸 —— fail-closed，丢弃不转发。"""
     received, ws = _run_bridge(
-        [{"type": "websocket.receive", "bytes": b"\xff\xfe\x00\x01"}]
+        [{"type": "websocket.receive", "bytes": b"\xff\xfe\x00\x01"}],
+        monkeypatch=monkeypatch,
     )
 
     assert received == []

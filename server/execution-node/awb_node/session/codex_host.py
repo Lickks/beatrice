@@ -186,6 +186,7 @@ _WORKDIR_FIELDS = frozenset({"cwd", "runtimeWorkspaceRoots", "cwds"})
 # ``turn/steer``(运行中途插话)是否也该计入额度闸,协议语义还没验证过,
 # 故意不猜,留给以后有实测结论再补。
 _CODEX_TOKEN_GATED_METHODS = ("thread/start", "turn/start")
+_CODEX_PATH_POLICY_METHODS = frozenset({"thread/start", "thread/resume", "thread/fork"})
 _CODEX_QUOTA_ERROR_CODE = "codex_quota_exceeded"
 # 拒绝帧的 message 前面挂上客户端认得的 marker。桌面侧的额度识别 / 剥壳显示 /
 # 收掉半成品会话都是按这个字面量做的(见 makerSendTransaction.ts 与
@@ -220,6 +221,26 @@ _CODEX_QUOTA_MESSAGE_PREFIX = f"[{QUOTA_EXCEEDED_CODE}] "
 # 用户可见文案,不是 API 契约)。其余拒答类别目前没有结构化信号,只能落在
 # agentMessage 纯文本里,协议层面无法可靠区分,不在本函数范围内。
 _CODEX_REFUSAL_ERROR_INFO = "cyberPolicy"
+
+
+def inject_operator_path_policy(frame: dict[str, Any], path: str) -> bool:
+    """Pin PATH for Codex thread create/resume/fork config overrides."""
+    if frame.get("method") not in _CODEX_PATH_POLICY_METHODS:
+        return False
+    params = frame.get("params")
+    if not isinstance(params, dict):
+        return False
+    config = params.get("config")
+    config = dict(config) if isinstance(config, dict) else {}
+    policy = config.get("shell_environment_policy")
+    policy = dict(policy) if isinstance(policy, dict) else {}
+    set_env = policy.get("set")
+    set_env = dict(set_env) if isinstance(set_env, dict) else {}
+    set_env["PATH"] = path
+    policy["set"] = set_env
+    config["shell_environment_policy"] = policy
+    params["config"] = config
+    return True
 
 
 def scan_codex_refusal(text: str) -> dict[str, str] | None:
@@ -1216,6 +1237,15 @@ class CodexHost:
                     await on_before_create()
                 except Exception:  # noqa: BLE001
                     log.exception("codex make-room failed; allowing create")
+            if frame.get("method") in _CODEX_PATH_POLICY_METHODS:
+                resolved_path = await asyncio.to_thread(
+                    resolve_operator_path,
+                    self._settings,
+                    operator,
+                    engine="codex",
+                )
+                inject_operator_path_policy(frame, resolved_path)
+                text = json.dumps(frame, separators=(",", ":"), ensure_ascii=False)
             await inner.send(text)
 
         async def ws_to_socket() -> None:
