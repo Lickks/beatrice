@@ -90,6 +90,27 @@ describe('devStartupStatus', () => {
     expect(JSON.parse(fs.readFileSync(statusPath, 'utf8'))).toMatchObject({ state: 'ready' });
   });
 
+  it('accepts repeated window-ready signals from did-finish-load and ready-to-show', () => {
+    fs.writeFileSync(statusPath, '{"state":"pending"}\n');
+    cleanup = beginDesktopDevInstance({
+      userDataDir: tempDir,
+      rootDir: tempDir,
+      passive: false,
+      isolated: true,
+      pid: 4250,
+    });
+
+    markDesktopDevReady();
+    markDesktopDevWindowReady();
+    markDesktopDevWindowReady();
+
+    expect(JSON.parse(fs.readFileSync(statusPath, 'utf8'))).toMatchObject({ state: 'ready' });
+    expect(JSON.parse(fs.readFileSync(
+      path.join(tempDir, '.dev-instances', '4250.json'),
+      'utf8',
+    ))).toMatchObject({ state: 'ready' });
+  });
+
   it('keeps restart pending when logged-out is only the auth timeout fallback', async () => {
     fs.writeFileSync(statusPath, '{"state":"pending"}\n');
     cleanup = beginDesktopDevInstance({

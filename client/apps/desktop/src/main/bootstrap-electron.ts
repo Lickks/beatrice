@@ -2752,6 +2752,10 @@ const createWindow = () => {
   mainWindow.webContents.on('did-finish-load', () => {
     if (mainWindow.isDestroyed()) return;
     applyPageZoomLevel(mainWindow, getPersistedWindowZoom());
+    // Electron 41 on Windows can render a complete, usable page without emitting
+    // ready-to-show. This signal only releases the dev readiness latch; showing the
+    // window and scheduling prewarm work remain owned by ready-to-show below.
+    if (!app.isPackaged) markDesktopDevWindowReady();
   });
   // Deep link 模块持有同一个 mainWindow 引用 — 解析出的 URL 通过 webContents.send
   // 推给 renderer (channel 'deep-link:navigate')。关窗时同步清空, 避免给已销毁
