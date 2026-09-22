@@ -11317,19 +11317,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return await withSendToSessionLock(sessionId, () => sendToAgentAcceptedUnlocked(...args));
   };
   /**
-   * Same-turn steer contract: resolved STEER means maker-core accepted the
-   * inserted message into the active turn (Claude: streaming input push;
-   * Codex: turn/steer RPC) — the running turn is NOT interrupted (2026-07-12
-   * 统一同轮注入). NO_ACTIVE_TURN is the only fallbackable
-   * rejection; closed sessions, closed input queues, normalization failures, and
-   * vendor start failures are hard pre-accept failures so renderer rolls back
-   * the optimistic bubble instead of resurrecting the message as a new turn.
+   * Steer contract: resolved STEER means either the provider accepted the
+   * message immediately, or it accepted a foreground-only interrupt and asked
+   * the coordinator to dispatch the same queue row as a normal new turn.
+   * Claude handles interrupt-current atomically; Codex returns
+   * restart-as-new-turn after turn/interrupt ACK. Background tasks keep running.
    */
   const steerToAgentAccepted = async (
     sessionId: unknown,
     message: unknown,
     sendOpts?: unknown,
-  ): Promise<void> => {
+  ): Promise<void | 'restart-as-new-turn'> => {
     if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
     await assertReviewExternalInputAllowed(sessionId);
     const so = (sendOpts ?? {}) as {
@@ -11342,6 +11340,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       expectedInputGeneration?: number;
       expectedTurnSession?: object;
       expectedTurnGeneration?: number;
+      steerMode?: 'append' | 'interrupt-current';
     };
     const readCurrentSteerSession = () => {
       const current = maker.getSession(sessionId);
@@ -11420,13 +11419,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       }
       assertCurrentInputGeneration(sessionId, readExpectedInputGeneration(sendOpts));
       sess = readCurrentSteerSession();
-      await sess.steer(steerPayload as never, {
+      const steerResult = await sess.steer(steerPayload as never, {
         logTitle: meta?.title,
         messageUuid: so.messageUuid,
         userName: so.userName,
+        steerMode: so.steerMode,
         signal: so.signal,
       });
-      log.info('steer: delivered', { sessionId, agentKind: sess.agentKind });
+      log.info('steer: delivered', { sessionId, agentKind: sess.agentKind, steerResult });
+      return steerResult;
     } catch (err) {
       const messageText = err instanceof Error ? err.message : String(err);
       const isClosedDeliveryFailure =

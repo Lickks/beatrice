@@ -5627,7 +5627,7 @@
       "schedulerRowAria": "자동화 작업 “{{sender}}”의 대기 메시지",
       "dragAria": "큐의 {{index}}번째 메시지를 드래그해 순서 변경",
       "steerAction": "끼어들기",
-      "steerRunningTip": "실행 중인 작업을 중단하지 않고 끼어듭니다. 현재 동작이 끝난 후 이 메시지를 우선 처리합니다",
+      "steerRunningTip": "현재 응답을 중단하고 이 메시지를 즉시 처리합니다. 백그라운드 작업과 하위 에이전트는 계속 실행됩니다",
       "steerPausedTip": "작업을 계속하고 이 메시지를 우선 처리합니다",
       "steeringAction": "끼어드는 중…",
       "steerAria": "실행 중인 작업에 끼어들어 큐의 {{index}}번째 메시지를 우선 처리",

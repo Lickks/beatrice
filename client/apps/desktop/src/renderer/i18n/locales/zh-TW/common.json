@@ -5652,7 +5652,7 @@
       "schedulerRowAria": "自動化「{{sender}}」的排隊訊息",
       "dragAria": "拖動第 {{index}} 條待傳送訊息排序",
       "steerAction": "插話",
-      "steerRunningTip": "插話到當前任務，不打斷正在執行的工作，當前動作完成後優先處理這條訊息",
+      "steerRunningTip": "中斷目前思考，立即處理這條訊息；背景任務和子代理繼續執行",
       "steerPausedTip": "繼續任務，並優先處理這條訊息",
       "steeringAction": "插話中…",
       "steerAria": "插話到當前任務，優先處理第 {{index}} 條待傳送訊息",

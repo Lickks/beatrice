@@ -1353,6 +1353,14 @@ export interface SendOptions {
    */
   throwOnStartFailure?: boolean;
   /**
+   * 当前消息是否要立即接管正在运行的前台 turn。
+   *
+   * 仅由产品层“插话”动作设置。普通 steer 保持 provider 原生的追加语义；支持该
+   * 模式的 adapter 负责中止当前前台生成。adapter 可以原子接收本消息，也可以要求
+   * 产品层队列另开普通 turn；两种方式都不得停止后台任务。
+   */
+  steerMode?: 'append' | 'interrupt-current';
+  /**
    * Optional cancellation boundary for caller-owned transactions.
    *
    * This is not a user-facing "abort the model" primitive. It exists so main's
@@ -1437,6 +1445,8 @@ export interface BackgroundTaskSnapshot {
  */
 export type TurnContinuationState = 'awaiting' | 'active' | 'cancelled';
 
+export type SteerResult = 'restart-as-new-turn';
+
 /**
  * 一个已启动的 agent 会话句柄。
  * 上层 Session 类持有此句柄并对外暴露 UI 友好的 API。
@@ -1481,14 +1491,13 @@ export interface AgentSessionHandle {
   validateSendOptions?(opts: SendOptions): void;
 
   /**
-   * 把用户消息追加到当前 in-flight turn。
+   * 把用户消息追加到当前 in-flight turn，或按产品要求中断当前前台 turn。
    *
-   * 与 send() 的差别不是参数形态，而是状态语义：send() 开启新 turn 并重置
-   * usage/status/tool-loop；steer() 只进入已有 turn 的输入通道，不能刷新这些
-   * per-turn 状态。这里保留独立方法，避免调用方用 boolean 改写 send() 后踩到
-   * 缓存率、计费和 UI 状态错乱的问题。
+   * 普通 steer 返回 void，表示消息已由当前 provider turn 接收。若
+   * `interrupt-current` 只能先完成前台软停止，返回 `restart-as-new-turn`，由
+   * 产品层队列通过正常 send() 开启新 turn；adapter 不得自行伪造产品层轮次。
    */
-  steer(message: UserMessage, opts?: SendOptions): Promise<void>;
+  steer(message: UserMessage, opts?: SendOptions): Promise<void | SteerResult>;
 
   /** 中断当前 turn */
   abort(): Promise<void>;

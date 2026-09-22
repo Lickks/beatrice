@@ -151,18 +151,27 @@ describe('RemoteQuery', () => {
     await remote.close();
   });
 
-  it('send() round-trips through manager into SDK input stream', async () => {
+  it('send() preserves immediate priority through manager into SDK input stream', async () => {
     const remote = await createRemoteQuery({
       client: ctx!.client,
       sessionId: 's2',
       startParams: { cwd: '/w', model: 'm', env: {} },
     });
-    // Drain init
     await collect(remote, 1);
-    await remote.send({ type: 'user', text: 'hello' });
-    // echo + result
+    const input = {
+      type: 'user',
+      message: { role: 'user', content: 'hello now' },
+      parent_tool_use_id: null,
+      uuid: 'message-uuid',
+      priority: 'now',
+    };
+    await remote.send(input);
     const more = await collectAgent(remote, 2);
-    expect((more[0] as { type: string }).type).toBe('assistant');
+    const echoed = JSON.parse(
+      ((more[0] as { message: { content: Array<{ text: string }> } }).message.content[0]?.text ?? '')
+        .replace(/^echo: /, ''),
+    );
+    expect(echoed).toEqual(input);
     expect((more[1] as { type: string }).type).toBe('result');
     await remote.close();
   });

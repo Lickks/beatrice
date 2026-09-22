@@ -146,6 +146,7 @@ export function stripMainOnlySendOpts(sendOpts: unknown): unknown {
     !('expectedInputGeneration' in opts) &&
     !('expectedTurnSession' in opts) &&
     !('expectedTurnGeneration' in opts) &&
+    !('steerMode' in opts) &&
     !('inputAbortSignal' in opts) &&
     !('signal' in opts)
   ) {
@@ -156,6 +157,7 @@ export function stripMainOnlySendOpts(sendOpts: unknown): unknown {
     expectedInputGeneration: _ignoredGeneration,
     expectedTurnSession: _ignoredTurnSession,
     expectedTurnGeneration: _ignoredTurnGeneration,
+    steerMode: _ignoredSteerMode,
     inputAbortSignal: _ignoredAbortSignal,
     signal: _ignoredSignal,
     ...rest

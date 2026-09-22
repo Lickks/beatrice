@@ -3744,6 +3744,7 @@ export class CodexAgent extends BaseAgent {
           acknowledgement: 'pending' | 'acknowledged' | 'failed';
         }
       | { source: 'user-stop' }
+      | { source: 'immediate-steer' }
     >();
     // Approval can be declined before execution starts. Codex may still recover
     // and complete the turn, so this reason only owns abort-shaped completions.
@@ -10787,10 +10788,13 @@ export class CodexAgent extends BaseAgent {
           if (hostPolicy?.decision === 'deny') {
             discardPendingSpawnLineageIds(reservedChildThreadIds);
             const existingInterruptOrigin = turnInterruptOrigins.get(params.turnId);
-            // Explicit user Stop owns the terminal attribution until the
+            // Explicit user Stop and immediate steer own terminal attribution until
             // authoritative completion. Late blocked items must not reclassify
-            // that cancellation as a policy interruption.
-            if (existingInterruptOrigin?.source === 'user-stop') return;
+            // those cancellations as policy interruptions.
+            if (
+              existingInterruptOrigin?.source === 'user-stop' ||
+              existingInterruptOrigin?.source === 'immediate-steer'
+            ) return;
             // Deduplicate only the same blocked item while its interrupt RPC is
             // still in flight. A different blocked item is fresh proof that the
             // turn is still executing and must issue another bounded interrupt,
@@ -12303,6 +12307,58 @@ export class CodexAgent extends BaseAgent {
           // silently route a stale 插话 into a later turn; renderer keeps the
           // original queue/composer content and can retry through the normal path.
           throw new Error('No active Codex turn to steer');
+        }
+        if (sendOpts?.steerMode === 'interrupt-current') {
+          turnInterruptOrigins.set(steeredTurnId, { source: 'immediate-steer' });
+          resetUpstreamIdleForTurnEnd();
+          dismissPendingUserInputForTurn(steeredTurnId, 'turn_interrupted');
+          try {
+            const interruptRequest = host.request(Method.TurnInterrupt, {
+              threadId,
+              turnId: steeredTurnId,
+            });
+            await new Promise<void>((resolve, reject) => {
+              const onAbort = () => {
+                cleanup();
+                reject(new Error('Codex immediate steer cancelled before foreground interrupt'));
+              };
+              const timer = setTimeout(() => {
+                cleanup();
+                reject(new Error(
+                  `Codex foreground interrupt confirmation timed out after ${TIGHTEN_INTERRUPT_ACK_TIMEOUT_MS}ms`,
+                ));
+              }, TIGHTEN_INTERRUPT_ACK_TIMEOUT_MS);
+              const cleanup = () => {
+                clearTimeout(timer);
+                sendOpts?.signal?.removeEventListener('abort', onAbort);
+              };
+              if (sendOpts?.signal?.aborted) {
+                onAbort();
+                return;
+              }
+              sendOpts?.signal?.addEventListener('abort', onAbort, { once: true });
+              interruptRequest.then(
+                () => {
+                  cleanup();
+                  resolve();
+                },
+                (error) => {
+                  cleanup();
+                  reject(error instanceof Error ? error : new Error(String(error)));
+                },
+              );
+            });
+            rejectIfCancelled(sendOpts, 'immediate steer');
+            return 'restart-as-new-turn';
+          } catch (error) {
+            if (turnInterruptOrigins.get(steeredTurnId)?.source === 'immediate-steer') {
+              turnInterruptOrigins.delete(steeredTurnId);
+            }
+            if (isTurnInFlight && currentTurnId === steeredTurnId && !closed) {
+              armUpstreamIdle();
+            }
+            throw error;
+          }
         }
         // 同轮注入(2026-07-12 产品决策,与 Claude 对齐):turn/steer 把消息追加进
         // in-flight turn,不打断当前工作,模型在下一个工具调用边界消化这条输入

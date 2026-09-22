@@ -186,6 +186,7 @@ export interface AgentInputSendOpts {
   messageUuid?: string;
   userName?: string;
   throwOnStartFailure?: boolean;
+  steerMode?: 'append' | 'interrupt-current';
   signal?: AbortSignal;
   /** 自动续跑的 runtime turn 归属；只进入 AgentEvent，不写入用户可见文本。 */
   turnAttemptToken?: number;
@@ -268,7 +269,7 @@ export interface AgentInputCoordinatorDeps {
     sessionId: string,
     message: AgentInputMakerMessage,
     sendOpts: AgentInputSendOpts,
-  ) => Promise<void>;
+  ) => Promise<void | 'restart-as-new-turn'>;
   abortSession: (sessionId: string) => Promise<void>;
   isTurnRunning: (sessionId: string) => boolean;
   /** Live Session only — must not OR the desktop tracker. undefined = probe unavailable. */
@@ -1859,8 +1860,8 @@ export class AgentInputCoordinator {
       return true;
     }
 
-    // 插话把选中的排队消息注入正在运行的 turn；Claude 与 Codex 都保留当前工作，
-    // 后台任务和子代理不受影响。用户需要终止全部工作时走独立的 Stop 操作。
+    // 插话立即接管正在运行的前台 turn，但不停止后台任务或子代理。用户需要终止
+    // 全部工作时仍走独立的 Stop 操作。
     const messageUuid = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const steerGeneration = state.generation;
@@ -1991,21 +1992,42 @@ export class AgentInputCoordinator {
         item.persistedContent,
         referenceContexts,
       );
-      await this.deps.steerToAgent(sessionId, buildMakerUserMessage(item, referenceContexts), {
-        messageUuid,
-        userName: item.userName,
-        signal: AbortSignal.any([inputBoundarySignal, steerAbort.signal]),
-        expectedClearBoundaryMs: steerClearBoundaryMs,
-        expectedInputGeneration: steerGeneration,
-        ...(opts?.expectedTurnSession !== undefined
-          ? { expectedTurnSession: opts.expectedTurnSession }
-          : {}),
-        ...(opts?.expectedTurnGeneration !== undefined
-          ? { expectedTurnGeneration: opts.expectedTurnGeneration }
-          : {}),
-        // 同 drain:steer 投递也在入队时的 async context 之外。
-        ...(item.fromMobileClient ? { fromMobileClient: true } : {}),
-      });
+      const steerResult = await this.deps.steerToAgent(
+        sessionId,
+        buildMakerUserMessage(item, referenceContexts),
+        {
+          messageUuid,
+          userName: item.userName,
+          steerMode: 'interrupt-current',
+          signal: AbortSignal.any([inputBoundarySignal, steerAbort.signal]),
+          expectedClearBoundaryMs: steerClearBoundaryMs,
+          expectedInputGeneration: steerGeneration,
+          ...(opts?.expectedTurnSession !== undefined
+            ? { expectedTurnSession: opts.expectedTurnSession }
+            : {}),
+          ...(opts?.expectedTurnGeneration !== undefined
+            ? { expectedTurnGeneration: opts.expectedTurnGeneration }
+            : {}),
+          // 同 drain:steer 投递也在入队时的 async context 之外。
+          ...(item.fromMobileClient ? { fromMobileClient: true } : {}),
+        },
+      );
+      if (steerResult === 'restart-as-new-turn') {
+        const latest = this.getState(sessionId);
+        if (!this.isCurrentSteerRequest(
+          latest,
+          item.clientId,
+          steerGeneration,
+          steerRequestToken,
+        )) {
+          this.clearSteerAbortController(sessionId, item.clientId, steerAbort);
+          return finishSteerRequest(false);
+        }
+        this.clearSteerAbortController(sessionId, item.clientId, steerAbort);
+        this.fallbackPreparedAsTurn(sessionId, item, opts?.removeFromQueue === true);
+        if (opts?.touchUserSend) this.touchUserSend(sessionId);
+        return finishSteerRequest(true);
+      }
     } catch (err) {
       const latest = this.getState(sessionId);
       if (latest.generation !== steerGeneration) {

@@ -1811,6 +1811,47 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
     await handle.close().catch(() => undefined);
   });
 
+  it('marks interrupt-current steer as immediate without stopping background tasks', async () => {
+    const { handle, stream, events, fakeQuery } = await startSessionWithStream(
+      undefined,
+      { capturePrompts: true },
+    );
+    const prompt = (
+      sdkMock.query.mock.calls[0]?.[0] as
+        | { prompt?: AsyncIterable<Record<string, unknown>> }
+        | undefined
+    )?.prompt;
+    expect(prompt).toBeDefined();
+    const promptIter = prompt![Symbol.asyncIterator]();
+
+    await handle.send({ type: 'user', content: 'start foreground turn' });
+    await promptIter.next();
+    stream.emit(taskStarted('task-agent', 'local_agent'));
+    await waitFor(() => taskEvents(events).length >= 1, 'background task observed');
+
+    await handle.steer(
+      { type: 'user', content: 'interrupt now' },
+      { steerMode: 'interrupt-current' },
+    );
+    expect((await promptIter.next()).value).toMatchObject({
+      message: { content: 'interrupt now' },
+      priority: 'now',
+    });
+
+    await handle.steer({ type: 'user', content: 'ordinary steer' });
+    const ordinary = (await promptIter.next()).value;
+    expect(ordinary).toMatchObject({ message: { content: 'ordinary steer' } });
+    expect(ordinary).not.toHaveProperty('priority');
+    expect(handle.listBackgroundTasks?.()).toEqual([
+      expect.objectContaining({ taskId: 'task-agent' }),
+    ]);
+    expect(fakeQuery.stopTask).not.toHaveBeenCalled();
+    expect(fakeQuery.interrupt).not.toHaveBeenCalled();
+
+    stream.end();
+    await handle.close().catch(() => undefined);
+  });
+
   it('stops running wake tasks (local_agent / local_workflow) and still interrupts; bash tasks are spared', async () => {
     const { handle, stream, events, fakeQuery } = await startSessionWithStream();
 

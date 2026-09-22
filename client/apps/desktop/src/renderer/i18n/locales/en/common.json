@@ -5655,7 +5655,7 @@
       "schedulerRowAria": "Queued automation task message from {{sender}}",
       "dragAria": "Drag queued message {{index}} to reorder",
       "steerAction": "Steer",
-      "steerRunningTip": "Steer this message into the running task without interrupting it; handled once the current action finishes",
+      "steerRunningTip": "Interrupt the current response and handle this message now; background tasks and subagents keep running",
       "steerPausedTip": "Continue the task and handle this message first",
       "steeringAction": "Steering…",
       "steerAria": "Steer queued message {{index}} into the running task",

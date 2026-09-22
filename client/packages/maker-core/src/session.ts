@@ -49,6 +49,7 @@ import type {
   AgentSessionHandle,
   BackgroundTaskSnapshot,
   SendOptions,
+  SteerResult,
   TurnContinuationState,
 } from './agents/base-agent.js';
 import {
@@ -723,7 +724,7 @@ export class Session {
     }
   }
 
-  async steer(message: UserMessage | string, opts?: SendOptions): Promise<void> {
+  async steer(message: UserMessage | string, opts?: SendOptions): Promise<void | SteerResult> {
     const msg: UserMessage = typeof message === 'string'
       ? { type: 'user', content: message }
       : message;
@@ -736,7 +737,7 @@ export class Session {
       throw new Error(`Session ${this.id} has no active turn to steer`);
     }
     this.startEventLoopIfNeeded();
-    await this.handle.steer(msg, opts);
+    return await this.handle.steer(msg, opts);
   }
 
   async abort(): Promise<void> {
