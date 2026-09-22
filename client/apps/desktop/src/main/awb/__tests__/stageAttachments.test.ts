@@ -1,11 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const awbUploadBytes = vi.hoisted(() => vi.fn());
+const awbUploadSourceWithContext = vi.hoisted(() => vi.fn());
+const awbUploadSourceFromBufferFile = vi.hoisted(() => vi.fn());
+const captureBoundAwbFsContext = vi.hoisted(() => vi.fn());
+const awbExtractArchive = vi.hoisted(() => vi.fn());
+const awbCreateFolder = vi.hoisted(() => vi.fn());
 const awbListDir = vi.hoisted(() => vi.fn());
 const getAwbClientOrThrow = vi.hoisted(() => vi.fn());
 const resolveCindy = vi.hoisted(() => vi.fn());
 const resolveXdt = vi.hoisted(() => vi.fn());
+const getAwbUploadMaxBytes = vi.hoisted(() => vi.fn(async () => 100 * 1024 * 1024));
 const readFile = vi.hoisted(() => vi.fn());
+const stat = vi.hoisted(() => vi.fn());
+// E2c: folder archives are packed on disk and streamed; the test mocks the
+// packer so the folder path can be exercised without touching the real zip
+// pipeline, and asserts the archive file itself is never read back into memory.
+const packLocalFolderToZip = vi.hoisted(() => vi.fn());
+const cleanupPackedFolderArchive = vi.hoisted(() => vi.fn());
 
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({
@@ -18,13 +30,25 @@ vi.mock('../../logger.js', () => ({
 
 vi.mock('../fsBridge.js', () => ({
   awbUploadBytes,
+  awbUploadSourceWithContext,
+  awbUploadSourceFromBufferFile,
+  captureBoundAwbFsContext,
+  awbExtractArchive,
+  awbCreateFolder,
   awbListDir,
   isAwbNotFoundError: (e: unknown) => (e as { code?: string } | null)?.code === 'NOT_FOUND',
   awbEnsureWorkspaceNamed: vi.fn(async () => {}),
   AWB_UPLOAD_MAX_BYTES: 100 * 1024 * 1024,
-  getAwbUploadMaxBytes: vi.fn(async () => 100 * 1024 * 1024),
+  getAwbUploadMaxBytes,
   getAwbClientOrThrow,
   parseAwbWorkdir: (w: string) => w.replace(/^awb:\/\//, '') || 'default',
+}));
+
+vi.mock('../folderZip.js', () => ({
+  packLocalFolderToZip,
+  cleanupPackedFolderArchive,
+  awbTempArchiveRelPath: (label = 'folder') => `.awb-upload-tmp/${label}-test.zip`,
+  FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES: new Set(['node_modules']),
 }));
 
 vi.mock('../../cindy-media/blobStore.js', () => ({
@@ -42,6 +66,7 @@ vi.mock('node:fs', async () => {
     promises: {
       ...actual.promises,
       readFile,
+      stat,
     },
   };
 });
@@ -105,12 +130,23 @@ describe('isControllerLocalAttachmentRef', () => {
 describe('stageAwbLocalAttachments', () => {
   beforeEach(() => {
     awbUploadBytes.mockReset();
+    awbUploadSourceWithContext.mockReset();
+    awbUploadSourceFromBufferFile.mockReset();
+    captureBoundAwbFsContext.mockReset();
+    awbExtractArchive.mockReset();
+    awbCreateFolder.mockReset();
     awbListDir.mockReset();
     awbListDir.mockResolvedValue([]);
     getAwbClientOrThrow.mockReset();
     resolveCindy.mockReset();
     resolveXdt.mockReset();
     readFile.mockReset();
+    stat.mockReset();
+    packLocalFolderToZip.mockReset();
+    cleanupPackedFolderArchive.mockReset();
+    cleanupPackedFolderArchive.mockResolvedValue(undefined);
+    getAwbUploadMaxBytes.mockReset();
+    getAwbUploadMaxBytes.mockResolvedValue(100 * 1024 * 1024);
 
     getAwbClientOrThrow.mockReturnValue({
       rpc: vi.fn().mockResolvedValue({ path: '/data/operators/bob/workspaces/beatrice' }),
@@ -119,6 +155,21 @@ describe('stageAwbLocalAttachments', () => {
       relPath,
       size: data.byteLength,
     }));
+    captureBoundAwbFsContext.mockReturnValue({
+      client: { fsUploadStream: vi.fn() },
+      generation: 1,
+    });
+    awbUploadSourceFromBufferFile.mockImplementation((localPath: string, size: number) => ({
+      size,
+      openStream: () => ({ [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true }) }) }),
+      localPath,
+    }));
+    awbUploadSourceWithContext.mockImplementation(async (_ctx, _wd, relPath) => ({
+      relPath,
+      size: 0,
+    }));
+    awbExtractArchive.mockResolvedValue({ archive: '', extracted: 0, entries: [] });
+    awbCreateFolder.mockResolvedValue(undefined);
   });
 
   it('uploads cindy-media path and rewrites to remote abs path', async () => {
@@ -367,5 +418,153 @@ describe('stageAwbLocalAttachments', () => {
         ],
       }),
     ).rejects.toThrow(/附件上传到远程工作区失败/);
+  });
+});
+
+/**
+ * E1 + E2c: 文件夹附件必须把打包产物**流式**送进 transport。
+ * 旧写法在 upload 前 `fs.readFile(packedArchivePath)` 把整个 zip 读回内存,
+ * 大目录内存峰值随大小线性增长。这些用例断言:
+ *   - 归档从不经 fs.readFile 读回内存;
+ *   - 归档不走 awbUploadBytes(整包 buffer),改走 awbUploadSourceWithContext;
+ *   - source.size 与 packer 报出的落盘字节数一致(Content-Length 的来源);
+ *   - 上限校验用同一个值,超限在打开流之前就抛;
+ *   - finally 清理照旧。
+ */
+describe('stageAwbLocalAttachments — folder streaming upload (E2c)', () => {
+  const LOCAL_DIR = 'C:\\Users\\marcus\\Desktop\\proj';
+  const ARCHIVE_PATH = 'C:\\Users\\marcus\\AppData\\Local\\Temp\\awb-folder-zip-1\\folder.zip';
+
+  const folderMessage = () => ({
+    type: 'user' as const,
+    content: [{ type: 'mention' as const, kind: 'dir', path: LOCAL_DIR, name: 'proj' }],
+  });
+
+  beforeEach(() => {
+    awbUploadBytes.mockReset();
+    awbUploadSourceWithContext.mockReset();
+    awbUploadSourceFromBufferFile.mockReset();
+    captureBoundAwbFsContext.mockReset();
+    awbExtractArchive.mockReset();
+    awbCreateFolder.mockReset();
+    awbListDir.mockReset();
+    awbListDir.mockResolvedValue([]);
+    getAwbClientOrThrow.mockReset();
+    readFile.mockReset();
+    stat.mockReset();
+    packLocalFolderToZip.mockReset();
+    cleanupPackedFolderArchive.mockReset();
+    cleanupPackedFolderArchive.mockResolvedValue(undefined);
+    getAwbUploadMaxBytes.mockReset();
+    getAwbUploadMaxBytes.mockResolvedValue(100 * 1024 * 1024);
+
+    getAwbClientOrThrow.mockReturnValue({
+      rpc: vi.fn().mockResolvedValue({ path: '/data/operators/bob/workspaces/beatrice' }),
+    });
+    // 本地路径是目录 → 走 pack → upload → extract 分支。
+    stat.mockResolvedValue({ isDirectory: () => true });
+    captureBoundAwbFsContext.mockReturnValue({
+      client: { fsUploadStream: vi.fn() },
+      generation: 1,
+    });
+    awbUploadSourceFromBufferFile.mockImplementation((localPath: string, size: number) => ({
+      size,
+      openStream: () => ({ [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true }) }) }),
+      localPath,
+    }));
+    awbUploadSourceWithContext.mockImplementation(async (_ctx, _wd, relPath) => ({
+      relPath,
+      size: 0,
+    }));
+    awbExtractArchive.mockResolvedValue({ archive: '', extracted: 0, entries: [] });
+    awbCreateFolder.mockResolvedValue(undefined);
+  });
+
+  it('streams the packed archive and never reads it back into memory', async () => {
+    packLocalFolderToZip.mockResolvedValue({
+      archivePath: ARCHIVE_PATH,
+      packedBytes: 4096,
+      files: [{ localPath: `${LOCAL_DIR}\\a.txt`, zipPath: 'a.txt', size: 10 }],
+      emptyDirs: [],
+      totalUncompressedBytes: 10,
+      archiveValidated: true,
+      skipped: [],
+      errors: [],
+    });
+
+    const result = await stageAsClaude('awb://beatrice', folderMessage());
+
+    // 归档字节流式送出,source.size 必须是落盘真实字节数。
+    expect(awbUploadSourceWithContext).toHaveBeenCalledTimes(1);
+    const [context, workdir, archiveRel, source, name] = awbUploadSourceWithContext.mock.calls[0]!;
+    expect(context).toEqual({ client: expect.anything(), generation: 1 });
+    expect(workdir).toBe('awb://beatrice');
+    expect(archiveRel).toBe('.awb-upload-tmp/proj-test.zip');
+    expect(source.size).toBe(4096);
+    expect(name).toBe('proj-test.zip');
+    expect(awbUploadSourceFromBufferFile).toHaveBeenCalledWith(ARCHIVE_PATH, 4096);
+
+    // 归档不再整包读回内存,也不走 buffer 上传。
+    const readArchiveCalls = readFile.mock.calls.filter((c) => c[0] === ARCHIVE_PATH);
+    expect(readArchiveCalls).toEqual([]);
+    expect(awbUploadBytes).not.toHaveBeenCalled();
+
+    // extract 流程不变。
+    expect(awbExtractArchive).toHaveBeenCalledWith(
+      'awb://beatrice',
+      '.awb-upload-tmp/proj-test.zip',
+      { destPrefix: 'uploads/proj', deleteArchive: true },
+    );
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const mention = (result.content as Array<{ type: string; path?: string }>)[0];
+    expect(mention?.path).toBe('/data/operators/bob/workspaces/beatrice/uploads/proj');
+  });
+
+  it('rejects a packed archive over the upload cap before opening the stream', async () => {
+    getAwbUploadMaxBytes.mockResolvedValue(1024);
+    packLocalFolderToZip.mockResolvedValue({
+      archivePath: ARCHIVE_PATH,
+      packedBytes: 2048,
+      files: [{ localPath: `${LOCAL_DIR}\\a.bin`, zipPath: 'a.bin', size: 2048 }],
+      emptyDirs: [],
+      totalUncompressedBytes: 2048,
+      archiveValidated: true,
+      skipped: [],
+      errors: [],
+    });
+
+    await stageAsClaude('awb://beatrice', folderMessage()).catch(() => undefined);
+
+    // 超限在打开流之前就抛:既不把归档读回内存,也不开流上传。
+    expect(awbUploadSourceFromBufferFile).not.toHaveBeenCalled();
+    expect(awbUploadSourceWithContext).not.toHaveBeenCalled();
+    expect(awbUploadBytes).not.toHaveBeenCalled();
+    expect(readFile.mock.calls.filter((c) => c[0] === ARCHIVE_PATH)).toEqual([]);
+    // 失败路径照旧清理临时归档(finally)。
+    expect(cleanupPackedFolderArchive).toHaveBeenCalledWith(ARCHIVE_PATH);
+  });
+
+  it('cleans the temp archive when the streaming upload fails', async () => {
+    packLocalFolderToZip.mockResolvedValue({
+      archivePath: ARCHIVE_PATH,
+      packedBytes: 512,
+      files: [{ localPath: `${LOCAL_DIR}\\a.txt`, zipPath: 'a.txt', size: 10 }],
+      emptyDirs: [],
+      totalUncompressedBytes: 10,
+      archiveValidated: true,
+      skipped: [],
+      errors: [],
+    });
+    awbUploadSourceWithContext.mockRejectedValue(new Error('stream broke'));
+
+    await stageAsClaude('awb://beatrice', folderMessage()).catch(() => undefined);
+
+    // 归档确实走了流式上传(source.size = 落盘字节数),且失败后临时归档被清掉。
+    expect(awbUploadSourceWithContext).toHaveBeenCalledTimes(1);
+    expect(awbUploadSourceWithContext.mock.calls[0]![3].size).toBe(512);
+    expect(readFile.mock.calls.filter((c) => c[0] === ARCHIVE_PATH)).toEqual([]);
+    expect(cleanupPackedFolderArchive).toHaveBeenCalledWith(ARCHIVE_PATH);
   });
 });

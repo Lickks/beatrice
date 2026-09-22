@@ -12,8 +12,11 @@ import type { WebContents } from 'electron';
 import {
   awbEnsureWorkspaceNamed,
   awbExtractArchive,
-  awbUploadBytes,
+  awbUploadSourceFromBufferFile,
+  awbUploadSourceWithContext,
+  captureBoundAwbFsContext,
   getAwbClientOrThrow,
+  getAwbUploadMaxBytes,
 } from './fsBridge.js';
 import {
   awbTempArchiveRelPath,
@@ -276,10 +279,27 @@ export async function importLocalFolderAsWorkspace(
       errors: [...errors],
     });
 
-    // Upload reads the validated temp archive from disk. Single-buffer until
-    // the transport exposes a streaming upload (E2 contract alignment).
-    const archiveBuffer = await fs.readFile(packedArchivePath);
-    await awbUploadBytes(workingDir, archiveRel, archiveBuffer, path.basename(archiveRel));
+    // Streaming upload: the transport re-opens the validated temp archive per
+    // attempt and writes it chunk-by-chunk, so the packed bytes never land on
+    // the heap (E1 pack + E2c transport, end to end). `packedBytes` is the
+    // archive's on-disk size (folderZip records `output.bytesWritten` after the
+    // write stream closes), which is what Content-Length is computed from.
+    const context = captureBoundAwbFsContext();
+    const uploadMax = await getAwbUploadMaxBytes();
+    const archiveSize = packed.packedBytes;
+    if (archiveSize > uploadMax) {
+      throw Object.assign(new Error(`file too large (max ${uploadMax} bytes)`), {
+        code: 'FS_TOO_LARGE',
+      });
+    }
+    const source = awbUploadSourceFromBufferFile(packedArchivePath, archiveSize);
+    await awbUploadSourceWithContext(
+      context,
+      workingDir,
+      archiveRel,
+      source,
+      path.basename(archiveRel),
+    );
 
     emitProgress(sender, {
       importId,

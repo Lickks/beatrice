@@ -24,6 +24,9 @@ import * as cindyMediaBlobStore from '../cindy-media/blobStore.js';
 import * as imageCacheStore from '../imageCacheStore.js';
 import {
   awbUploadBytes,
+  awbUploadSourceFromBufferFile,
+  awbUploadSourceWithContext,
+  captureBoundAwbFsContext,
   awbExtractArchive,
   awbCreateFolder,
   awbEnsureWorkspaceNamed,
@@ -309,8 +312,20 @@ async function stageLocalDirectory(
       return destRel;
     }
     const archiveRel = awbTempArchiveRelPath(base);
-    const archiveBuffer = await fs.readFile(packedArchivePath);
-    await awbUploadBytes(workdir, archiveRel, archiveBuffer, path.basename(archiveRel));
+    // E2c: stream the packed archive off disk straight into the multipart
+    // transport — the whole zip never enters the main-process heap. `packedBytes`
+    // is the WriteStream byte count for exactly this file (same value the packer
+    // returned and validated), so it is the Content-Length the transport uses.
+    const context = captureBoundAwbFsContext();
+    const uploadMax = await getAwbUploadMaxBytes();
+    const archiveSize = packed.packedBytes;
+    if (archiveSize > uploadMax) {
+      throw Object.assign(new Error(`file too large (max ${uploadMax} bytes)`), {
+        code: 'FS_TOO_LARGE',
+      });
+    }
+    const source = awbUploadSourceFromBufferFile(packedArchivePath, archiveSize);
+    await awbUploadSourceWithContext(context, workdir, archiveRel, source, path.basename(archiveRel));
     await awbExtractArchive(workdir, archiveRel, {
       destPrefix: destRel,
       deleteArchive: true,

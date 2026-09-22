@@ -92,6 +92,8 @@ import {
   captureBoundAwbFsContext,
   awbWriteFile,
   awbUploadBytes,
+  awbUploadSourceFromBufferFile,
+  awbUploadSourceWithContext,
   awbExtractArchive,
   awbCreateFile,
   awbCreateFolder,
@@ -1587,12 +1589,24 @@ export function registerFileBrowserIpc(): void {
             errors: [...errors],
           });
 
-          // Upload reads the validated temp archive from disk. Single-buffer
-          // until the transport exposes a streaming upload (E2 alignment).
-          await awbUploadBytes(
+          // Stream the validated temp archive straight off disk — the file body
+          // never enters the main-process heap. `packed.packedBytes` is the
+          // WriteStream's bytesWritten after 'close', i.e. the archive's real
+          // on-disk size, so it is exactly what Content-Length will advertise.
+          const context = captureBoundAwbFsContext();
+          const uploadMax = await getAwbUploadMaxBytes();
+          const archiveSize = packed.packedBytes;
+          if (archiveSize > uploadMax) {
+            throw Object.assign(new Error(`file too large (max ${uploadMax} bytes)`), {
+              code: 'FS_TOO_LARGE',
+            });
+          }
+          const source = awbUploadSourceFromBufferFile(packedArchivePath, archiveSize);
+          await awbUploadSourceWithContext(
+            context,
             args.workdir,
             archiveRel,
-            await fsPromises.readFile(packedArchivePath),
+            source,
             pathMod.basename(archiveRel),
           );
 
