@@ -5,6 +5,8 @@ export interface ClaudeGenerationState {
   startedAt: number | null;
   durationMs: number;
   pendingToolIds: Set<string>;
+  /** 已结清的暂停 id；迟到或重复的 tool_result 不得再次改变当前计时区间。 */
+  settledPauseIds: Set<string>;
   reliable: boolean;
   heartbeatAt: number | null;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
@@ -15,6 +17,7 @@ export function newClaudeGenerationState(): ClaudeGenerationState {
     startedAt: null,
     durationMs: 0,
     pendingToolIds: new Set(),
+    settledPauseIds: new Set(),
     reliable: true,
     heartbeatAt: null,
     heartbeatTimer: null,
@@ -63,6 +66,7 @@ export function resetClaudeGenerationTiming(state: ClaudeGenerationState): void 
   stopHeartbeat(state);
   state.startedAt = null;
   state.pendingToolIds.clear();
+  state.settledPauseIds.clear();
   state.durationMs = 0;
   state.reliable = true;
 }
@@ -72,6 +76,19 @@ export function beginClaudeGeneration(state: ClaudeGenerationState, startedAt = 
     state.startedAt = startedAt;
     startHeartbeat(state);
   }
+}
+
+/**
+ * 新的主请求意味着上一条消息的工具结果已经到达 provider；仍在等待的 id
+ * 属于 SDK 内部已收口但不会回显结果的工具，必须先结清再启动下一段生成计时。
+ */
+export function beginClaudeGenerationAtRequestStart(
+  state: ClaudeGenerationState,
+  startedAt = Date.now(),
+): void {
+  for (const pauseId of state.pendingToolIds) state.settledPauseIds.add(pauseId);
+  state.pendingToolIds.clear();
+  beginClaudeGeneration(state, startedAt);
 }
 
 export function pauseClaudeGeneration(
@@ -84,6 +101,7 @@ export function pauseClaudeGeneration(
     return;
   }
   if (state.pendingToolIds.has(pauseId)) return;
+  if (state.settledPauseIds.has(pauseId)) return;
   if (state.pendingToolIds.size === 0) {
     // No open generation interval means we never saw message_start (or it was
     // already closed). Pausing here would resume the clock at tool_result and
@@ -99,10 +117,12 @@ export function resumeClaudeGeneration(
   pauseId: string,
   resumedAt = Date.now(),
 ): void {
+  if (state.settledPauseIds.has(pauseId)) return;
   if (!state.pendingToolIds.delete(pauseId)) {
     state.reliable = false;
     return;
   }
+  state.settledPauseIds.add(pauseId);
   if (state.pendingToolIds.size === 0) {
     state.startedAt = resumedAt;
     startHeartbeat(state);

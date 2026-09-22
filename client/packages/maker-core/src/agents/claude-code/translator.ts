@@ -42,7 +42,7 @@ import {
 import type { UsageTracker } from '../shared/usage-tracker.js';
 import { attachLiveGeneration } from '../shared/live-generation-snapshot.js';
 import {
-  beginClaudeGeneration,
+  beginClaudeGenerationAtRequestStart,
   finalizeClaudeGeneration,
   markClaudeGenerationUnreliable,
   newClaudeGenerationState,
@@ -136,6 +136,8 @@ export interface RuntimeState {
   currentThinking: { blockId: string; startedAt: number; text: string } | null;
   /** tool_use.id → tool_use.name。用于在 tool_result echo 时区分命令输出和内容结果。 */
   toolUseIdToName: Map<string, string>;
+  /** 当前主请求 streamed 出来的工具 id；只有这批 id 可以暂停主生成时钟。 */
+  mainRequestToolUseIds: Set<string>;
   /**
    * SDK child assistant 消息按 parent_tool_use_id 隔离的真实模型。
    * 并发 subagent 的完整消息与 stream_event 都会交错，不能用会话级元数据推断。
@@ -190,6 +192,7 @@ export function newRuntimeState(): RuntimeState {
   return {
     currentThinking: null,
     toolUseIdToName: new Map(),
+    mainRequestToolUseIds: new Set(),
     streamModelByParentToolUseId: new Map(),
     resolvedSubagentModelByParentToolUseId: new Map(),
     publishedSubagentModelByParentToolUseId: new Map(),
@@ -1466,10 +1469,11 @@ function pauseClaudeGenerationForToolUse(
   pauseClaudeGeneration(ctx.rt.generation, toolUseId);
 }
 
-function pauseClaudeGenerationForKnownTools(ctx: TranslateContext): void {
-  for (const toolUseId of ctx.rt.toolUseIdToName.keys()) {
+function pauseClaudeGenerationForCurrentRequestTools(ctx: TranslateContext): void {
+  for (const toolUseId of ctx.rt.mainRequestToolUseIds) {
     pauseClaudeGenerationForToolUse(ctx, toolUseId);
   }
+  ctx.rt.mainRequestToolUseIds.clear();
 }
 
 // ── stream_event 子分支(content_block_delta / message_delta / message_start) ──
@@ -1510,6 +1514,7 @@ function handleStreamEvent(
         // message_delta 或完整 assistant tool_use: content_block_start
         // 早于参数 input_json_delta,这里停表会把参数生成时间从分母抠掉,
         // 而后续 message_delta 仍把这些 token 加进 outputTokens。
+        if (!parentToolUseId) ctx.rt.mainRequestToolUseIds.add(toolUseId);
         ctx.onToolUseStart?.(toolUseId, cb.name, cb.input, parentToolUseId);
       }
     }
@@ -1602,8 +1607,8 @@ function handleStreamEvent(
   if (event.type === 'message_delta') {
     // message_delta 是整条 assistant 消息(含工具参数 token)生成完毕后的
     // 第一个事件。在此停表,才能排除工具执行/审批等待,又不把参数生成
-    // 区间从 tok/s 分母里抠掉。
-    pauseClaudeGenerationForKnownTools(ctx);
+    // 区间从 tok/s 分母里抠掉。子代理 delta 不得暂停父级生成时钟。
+    if (!parentToolUseId) pauseClaudeGenerationForCurrentRequestTools(ctx);
     const usage = event.usage;
     if (usage) {
       const dIn = usage.input_tokens ?? 0;
@@ -1686,7 +1691,10 @@ function handleStreamEvent(
 
     // 不清 tracker —— message_start 在 turn 中可能出现多次(工具循环每次 API call 都会触发),
     // 老链路 agentManager.ts:2400-2407 这里也是带 currentTurn 累计, 不重置。
-    beginClaudeGeneration(ctx.rt.generation);
+    if (!parentToolUseId) {
+      ctx.rt.mainRequestToolUseIds.clear();
+      beginClaudeGenerationAtRequestStart(ctx.rt.generation);
+    }
     queue.push({
       type: 'status',
       data: ccLiveStatus(ctx, 'Generating...', true),
@@ -2159,6 +2167,7 @@ function handleResult(
     ctx.rt.lastResultUsageAggregate = aggregateBeforeThisResult;
     resetTurnState(ctx.turn);
     ctx.rt.activeUsageSegmentByParent.clear();
+    ctx.rt.mainRequestToolUseIds.clear();
     resetClaudeGenerationTiming(ctx.rt.generation);
     ctx.onTurnEnd?.();
     return;
@@ -2270,6 +2279,7 @@ function handleResult(
   // reset turn 累积 (tracker 内部已经在 endTurn 里 reset 了 currentTurn,这里只清非 usage 状态)
   resetTurnState(ctx.turn);
   ctx.rt.activeUsageSegmentByParent.clear();
+  ctx.rt.mainRequestToolUseIds.clear();
   resetClaudeGenerationTiming(ctx.rt.generation);
   // turn 结束钩子 — agent 用来清 turnInFlight 标记 (rewind preview/commit 前置守卫读它)
   ctx.onTurnEnd?.();
