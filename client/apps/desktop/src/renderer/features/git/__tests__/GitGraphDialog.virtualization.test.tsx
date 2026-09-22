@@ -111,6 +111,21 @@ function mountedRows(container: HTMLElement): number {
 }
 
 describe('GitGraphDialog virtualization (E4)', () => {
+  it('renders every sticky column header with an opaque background', async () => {
+    const { getByText } = await renderGraph(40, 10);
+    const headerKeys = [
+      'rightSidebar.review.graph.column.graph',
+      'rightSidebar.review.graph.column.description',
+      'rightSidebar.review.graph.column.date',
+      'rightSidebar.review.graph.column.author',
+      'rightSidebar.review.graph.column.commit',
+    ];
+
+    for (const key of headerKeys) {
+      expect(getByText(key).classList.contains('bg-[var(--surface)]')).toBe(true);
+    }
+  });
+
   it('mounts only the visible window plus overscan for a 5k history', async () => {
     const { container } = await renderGraph(5000, 10);
     // 10 行视口 + 两侧 overscan(6),不允许出现 5k 全量挂载;首窗 start 钳 0 → 上侧 overscan 只补下半
