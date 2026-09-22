@@ -51,6 +51,7 @@ export function GraphRowInner({
   return (
     <button
       type="button"
+      aria-pressed={selected}
       onClick={() => onSelect(commit.hash)}
       onMouseEnter={() => onHover(commit.hash)}
       onMouseLeave={() => onHover(null)}

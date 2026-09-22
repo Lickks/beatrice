@@ -111,8 +111,10 @@ function mountedRows(container: HTMLElement): number {
 }
 
 describe('GitGraphDialog virtualization (E4)', () => {
-  it('renders every sticky column header with an opaque background', async () => {
+  it('keeps column headers in normal scroll flow with opaque backgrounds', async () => {
     const { getByText } = await renderGraph(40, 10);
+    const graphHeader = getByText('rightSidebar.review.graph.column.graph');
+    const headerRow = graphHeader.parentElement;
     const headerKeys = [
       'rightSidebar.review.graph.column.graph',
       'rightSidebar.review.graph.column.description',
@@ -121,9 +123,27 @@ describe('GitGraphDialog virtualization (E4)', () => {
       'rightSidebar.review.graph.column.commit',
     ];
 
+    expect(headerRow?.classList.contains('sticky')).toBe(false);
     for (const key of headerKeys) {
       expect(getByText(key).classList.contains('bg-[var(--surface)]')).toBe(true);
     }
+  });
+
+  it('starts without a selected row or inspector and toggles both on click', async () => {
+    const { container, queryByText } = await renderGraph(40, 10);
+    const row0 = container.querySelector('button[data-graph-row="0"]') as HTMLElement;
+
+    const inspectorSubjectKey = 'rightSidebar.review.graph.detail.subject';
+    expect(row0.getAttribute('aria-pressed')).toBe('false');
+    expect(queryByText(inspectorSubjectKey)).toBeNull();
+
+    fireEvent.click(row0);
+    expect(row0.getAttribute('aria-pressed')).toBe('true');
+    expect(queryByText(inspectorSubjectKey)).toBeTruthy();
+
+    fireEvent.click(row0);
+    expect(row0.getAttribute('aria-pressed')).toBe('false');
+    expect(queryByText(inspectorSubjectKey)).toBeNull();
   });
 
   it('mounts only the visible window plus overscan for a 5k history', async () => {
@@ -162,8 +182,8 @@ describe('GitGraphDialog virtualization (E4)', () => {
     const svgEl = svg as SVGSVGElement;
     // 窗口 [0..15]:行 1..15 各 1 条边(行 0 的 parent 悬空,跳过)→ 恰 15 条 path
     expect(svgEl.querySelectorAll('path').length).toBe(15);
-    // 窗口内 16 个节点 + 行 0 默认选中的 ring 圈 = 17 个 circle,深处行不产生节点
-    expect(svgEl.querySelectorAll('circle').length).toBe(16 + 1);
+    // 窗口内 16 个节点；初始不选中，因此没有额外选中圆环。
+    expect(svgEl.querySelectorAll('circle').length).toBe(16);
   });
 
   it('memoized rows: hovering one row re-renders only that row', async () => {

@@ -77,7 +77,7 @@ export function GitGraphDialog({
         return next;
       });
       setError(null);
-      if (mode === 'replace') setSelectedHash(next.commits[0]?.hash ?? null);
+      if (mode === 'replace') setSelectedHash(null);
     } catch (err) {
       setError(extractIpcError(err)?.message ?? (err instanceof Error ? err.message : String(err)));
     } finally {
@@ -218,7 +218,7 @@ export function GitGraphDialog({
               <>
                 <div className="min-h-0 flex-1 overflow-auto bg-[var(--panel-bg)]" ref={scrollerRefCb} onScroll={handleScroll}>
                   <div className="min-w-[760px]">
-                    <div className="sticky top-0 z-10 grid" style={{ gridTemplateColumns: gridTemplate }}>
+                    <div className="grid" style={{ gridTemplateColumns: gridTemplate }}>
                       <div className="border-b border-r border-[var(--border-default)] bg-[var(--surface)] px-3 py-2 text-[13px] font-medium text-[var(--text-secondary)]">
                         {t('rightSidebar.review.graph.column.graph')}
                       </div>
