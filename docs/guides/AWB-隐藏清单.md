@@ -57,6 +57,7 @@
 
 | 项 | 移除到什么程度 | 提交 |
 |---|---|---|
+| **会话菜单「移动到项目」** | 侧栏普通行、置顶卡片、会话顶部菜单三处入口全部移除；会话移动不会完整切换运行中的 agent 工作区，底层能力保留但用户不可触发 | 本次提交 |
 | **Pi 引擎** | `main/maker-host/pi-host.ts` 及其 6 个测试整文件删除；从二进制下载、Maker 注册、引擎选择器（`SELECTABLE_VENDORS` 只剩 `['cc','codex']`）三处摘掉 | `4b1ba2e63` |
 | **设置页「灵动岛」tab** | 岛面配置（显示开关/显示器/皮肤/音效）只在 macOS 原生岛上成立，本仓只发 Windows x64、原生宿主已删（`b593e9d6c3d`）。设置 tab、`AgentIslandSection` 面板、`useAgentIslandSettings` hook、10 张皮肤预览图、五个语言包的 `settings.agentIsland.*`、皮肤动画 CSS、`APPLICATION_MENU_COMMANDS` 两条岛命令一起删除；`?tab=agent-island` 由 `isSettingsTab` 兜底回「通用」。岛的无头数据面（`main/agent-island/` 状态机、`setVisibleSession`/`onSessionActivity`、侧栏活动快照）**保留**，侧栏状态点靠它，不经任何开关 | 本次提交 |
 

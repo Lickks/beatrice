@@ -5,13 +5,11 @@
  * 本组件即 cc-agent 会话视图注入的内容：
  *   - Pin 指示 + 会话标题（截断显示，双击进入行内重命名 —— 与 SessionItem 同交互）
  *   - ··· 菜单：与 SessionItem 右键菜单同一套条目、变体与分组顺序（标准 /
- *     Draft / Archived 三分支），含「移动到项目」子菜单与「导出会话…」入口
+ *     Draft / Archived 三分支），含「导出会话…」入口
  *
  * 动作实现说明：
- *   - rename / pin / move 与 CCAgentSidebarUpper 的对应 handler 同款乐观更新 +
- *     失败回滚。pin 不调用 sidebar 的 filter.promotePin、move 不做目标项目
- *     节点的自动展开（两者都是 CCAgentSidebarUpper 实例内 state，header 拿
- *     不到）—— 排序 / 展开走各自的兜底行为，差异可接受。
+ *   - rename / pin 与 CCAgentSidebarUpper 的对应 handler 同款乐观更新 +
+ *     失败回滚。pin 不调用 sidebar 的 filter.promotePin，排序走兜底行为。
  *   - archive / delete / unarchive 的执行序列走 useSessionLifecycleActions
  *     （与 CCAgentSidebarUpper 共用同一实现），本组件只保留前置检查与确认
  *     弹窗。操作的恒为"当前打开的会话"，activeSessionId 传 session.id。
@@ -21,7 +19,7 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Ellipsis, Pin } from 'lucide-react';
+import { Ellipsis, Pin } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -35,7 +33,6 @@ import {
   resolveWorktreeRemovalPreflight,
 } from '@/lib/worktreeRemovalWarning';
 import { useCCSessions } from '@/hooks/useCCSessions';
-import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { useSessionRunningStatus } from '@/hooks/useSessionRunningStatus';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import {
@@ -43,13 +40,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { WINDOW_NO_DRAG_STYLE, useManualWindowDrag } from '@/components/layout/windowDrag';
-import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
 import { useRegisterContentHeader } from '../feature-context';
 import { useSessionLifecycleActions } from './hooks/useSessionLifecycleActions';
 import {
@@ -61,23 +54,12 @@ import {
   getVisibleSidebarSessionIds,
   pickSessionIdAfterRemoval,
 } from './lib/sessionRemovalNavigation';
-import { isOrcaLeadSession, resolveSessionRoute } from '@/lib/orcaSessionIdentity';
-import { revalidateWorkersProjection } from './hooks/workerProjectionStore';
+import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { GitContextBadge } from './GitContextBadge';
 import { SessionRenameInput } from './SessionRenameInput';
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
 import { ScheduleBindingBadge } from './sidebar/ScheduleBindingBadge';
-import {
-  MENU_CONTENT_CLASS,
-  MENU_ITEM_CLASS,
-  MENU_ROW_CLASS,
-  MENU_SEPARATOR_CLASS,
-  MENU_SUB_CONTENT_CLASS,
-} from './sidebar/menuStyles';
-import { SessionProjectMoveSubmenu } from './sidebar/SessionProjectMoveSubmenu';
-import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
-import { buildSessionMovePatch } from './sidebar/buildSessionMovePatch';
-import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
+import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from './sidebar/menuStyles';
 import { SessionShareExportDialog } from './sidebar/SessionShareExportDialog';
 import { SessionBranchTreeDialog } from './SessionBranchTreeDialog';
 import { useRemoteProjectSessions } from '@/features/device-link/remoteProjectsStore';
@@ -150,11 +132,7 @@ export function SessionContentHeader({
   const isArchived = session.status === 'archived';
   // Draft 判定与 SessionItem 同口径:标题仍是默认哨兵且无消息。
   const isEmpty = isEmptyDraftSession(session);
-  const remoteWritesBlocked =
-    remoteSessionUnavailable || isRemoteSessionWriteBlocked(session);
-  // 「移动到项目」/「导出会话…」可见性与 SessionItem 同条件。
-  const canMoveToProject = !isEmpty && canMoveSessionWorkspace(session) && !isArchived;
-  // Orca lead 可导出(整个协同随包);Worker 会话流不走此 header 菜单,双保险仍排除。
+  const remoteWritesBlocked = remoteSessionUnavailable || isRemoteSessionWriteBlocked(session);
   const canExportShare =
     !isEmpty &&
     !session.remoteHostId &&
@@ -173,7 +151,6 @@ export function SessionContentHeader({
   const canCompact = canExportHtml;
   const [compacting, setCompacting] = useState(false);
   const compactDisabled = compacting || runningSessionIds.has(session.id);
-  const projectOptions = useProjectPickerOptions();
   // heartbeat schedule 绑定标识,与 SessionItem 同源数据;删除/过期后自动消失。
   const boundSchedules = useSessionBoundSchedules(session.id);
   const displayTitle =
@@ -263,7 +240,10 @@ export function SessionContentHeader({
     const newPinnedAt = isPinned ? null : new Date().toISOString();
     // 取消置顶时一并清掉任务摘要:摘要只为置顶卡片生成,留着会让列表态一直
     // 顶着上一轮的收工句(上游 #3078)。
-    patchLocal(session.id, isPinned ? { pinnedAt: null, summary: null } : { pinnedAt: newPinnedAt });
+    patchLocal(
+      session.id,
+      isPinned ? { pinnedAt: null, summary: null } : { pinnedAt: newPinnedAt },
+    );
     try {
       // 远程会话:patch-meta → 广播 sessions:patched → applyPatch 更新远程分片(纯镜像)。
       await sessionService.patchMeta(session.id, { pinnedAt: newPinnedAt });
@@ -308,109 +288,6 @@ export function SessionContentHeader({
     void window.electronAPI.maker.openSessionInNewWindow(session.id, session.deviceLinkDeviceId);
   }, [remoteWritesBlocked, session.deviceLinkDeviceId, session.id, showRemoteWriteBlockedToast]);
 
-  /* ---- 移动到项目 / 对话 ----
-   * 与 CCAgentSidebarUpper.handleMoveSession 同款守卫(远程不支持 / 执行中 /
-   * 被 IM 接管中拦截)与乐观更新 + 失败回滚;不含 sidebar 的目标项目节点自动
-   * 展开(collapse 是 CCAgentSidebarUpper 实例内 state,header 拿不到)。 */
-  const handleMoveSession = useCallback(
-    async (target: SessionMoveTarget) => {
-      if (!canMoveSessionWorkspace(session)) {
-        toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRemoteUnsupported'));
-        return;
-      }
-      if (runningSessionIds.has(session.id)) {
-        toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRunningBlocked'));
-        return;
-      }
-      // Orca lead:team 里任一 worker 在跑时同样不允许移动 workspace(与
-      // CCAgentSidebarUpper.effectiveRunningSessionIds 的聚合口径一致)。
-      // sidebar 用常驻订阅的 lead→worker map;header 在动作时同步查一次
-      // worker 列表,避免依赖挂载初期尚未加载完成的订阅态(Codex review P2)。
-      // 查询失败时不阻断,与 sidebar map 拉取失败(空集合)的行为一致。
-      if (isOrcaLeadSession(session)) {
-        const workers = await revalidateWorkersProjection(session.id)
-          .then((result) => (result.status === 'applied' ? result.workers : []))
-          .catch(() => []);
-        if (workers.some((worker) => runningSessionIds.has(worker.sessionId))) {
-          toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRunningBlocked'));
-          return;
-        }
-      }
-      try {
-        const binding = await window.electronAPI.binding.resolveSession(session.id);
-        if (binding.attached) {
-          toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectAttachedBlocked'));
-          return;
-        }
-      } catch {
-        // resolveSession 失败时不阻断移动；它只是 IM 接管保护的额外检查。
-      }
-
-      let targetWorkingDir = target.kind === 'project' ? target.workingDir : undefined;
-      if (target.kind === 'browseProject') {
-        try {
-          const result = await window.electronAPI.showOpenDirectoryDialog();
-          if (result.canceled || !result.path) return;
-          targetWorkingDir = result.path;
-        } catch (err) {
-          log.warn('[session move to project] directory picker failed', err);
-          toast.error(t('ccAgent.sidebar.sessionMenu.moveToProjectFailed'));
-          return;
-        }
-      }
-
-      const oldPatch = {
-        workingDir: session.workingDir,
-        workspaceKind: session.workspaceKind,
-        remoteHostId: session.remoteHostId ?? null,
-      };
-      if (target.kind !== 'dialogue' && !targetWorkingDir) return;
-      // 上一行保证了非 dialogue 分支里它一定有值,下面的分支类型收窄不到,单独取一次。
-      const nextWorkingDir = targetWorkingDir ?? '';
-      const nextPatch = buildSessionMovePatch(
-        target.kind === 'dialogue'
-          ? { kind: 'dialogue' }
-          : { kind: 'project', workingDir: nextWorkingDir },
-        session,
-      );
-      patchLocal(session.id, nextPatch);
-      try {
-        await sessionService.update(session.id, nextPatch);
-        // 同 CCAgentSidebarUpper.handleMoveSession:live session 的 workDir 是 spawn
-        // 时定死的,不关掉下一条消息还会发到旧工作区。
-        if (session.remoteHostId) {
-          void window.electronAPI.maker.closeSession(session.id).catch(() => undefined);
-        }
-        if (target.kind !== 'dialogue') {
-          void recentWorkdirsStore.forceRefresh().catch(() => undefined);
-        }
-        toast.success(
-          t(
-            target.kind === 'dialogue'
-              ? 'ccAgent.sidebar.sessionMenu.moveToDialogueDone'
-              : 'ccAgent.sidebar.sessionMenu.moveToProjectDone',
-          ),
-        );
-      } catch (err) {
-        log.error('[session move]', err);
-        patchLocal(session.id, oldPatch);
-        toast.error(
-          t(
-            target.kind === 'dialogue'
-              ? 'ccAgent.sidebar.sessionMenu.moveToDialogueFailed'
-              : 'ccAgent.sidebar.sessionMenu.moveToProjectFailed',
-          ),
-        );
-      }
-    },
-    [
-      patchLocal,
-      runningSessionIds,
-      session,
-      t,
-    ],
-  );
-
   /* ---- 导出会话(.cshare)---- 弹窗仅打开时挂载,与 SessionItem 同款。 */
   const [shareExportOpen, setShareExportOpen] = useState(false);
   const [branchTreeOpen, setBranchTreeOpen] = useState(false);
@@ -421,8 +298,9 @@ export function SessionContentHeader({
   const hasSessionFamily = useMemo(
     () =>
       Boolean(session.parentSessionId) ||
-      allKnownSessions.some((item) =>
-        item.parentSessionId === session.id || item.id === session.parentSessionId),
+      allKnownSessions.some(
+        (item) => item.parentSessionId === session.id || item.id === session.parentSessionId,
+      ),
     [allKnownSessions, session.id, session.parentSessionId],
   );
   // 只给任务分叉家族保留入口：当前任务带 parentSessionId，或 all 桶里能扫到
@@ -453,7 +331,8 @@ export function SessionContentHeader({
         }
       } else if (result) {
         const hasNumbers =
-          typeof result.tokensBefore === 'number' && typeof result.estimatedTokensAfter === 'number';
+          typeof result.tokensBefore === 'number' &&
+          typeof result.estimatedTokensAfter === 'number';
         toast.success(
           hasNumbers
             ? t('ccAgent.sidebar.sessionMenu.compactSuccessWithTokens', {
@@ -521,10 +400,7 @@ export function SessionContentHeader({
     // 一起等,dirty 先返回 clean、接管查询还在飞的那段时间就是 clean 结论的失效窗口。
     // 改成接管结算之后再 resolve —— clean 一律重查(见 worktreeRemovalWarning),
     // 拿到的是此刻的结论;菜单打开时的 prefetch 仍然热了 git cache。
-    const preflight = await resolveWorktreeRemovalPreflight(
-      session.id,
-      session.deviceLinkDeviceId,
-    );
+    const preflight = await resolveWorktreeRemovalPreflight(session.id, session.deviceLinkDeviceId);
     // 归档不弹确认框 —— 可逆操作(菜单里就有「恢复」),与 sidebar 同口径。
     // 免确认的判据是「**确认**干净」:worktree 脏、或预检失败拿不到结论('unknown')
     // 都要确认 —— 归档会顺带回收 worktree,不能静默带走改动(greptile review)。
@@ -617,11 +493,7 @@ export function SessionContentHeader({
       )}
       {boundSchedules.length > 0 && (
         <span style={WINDOW_NO_DRAG_STYLE}>
-          <ScheduleBindingBadge
-            schedules={boundSchedules}
-            size={13}
-            className="mr-1 size-4"
-          />
+          <ScheduleBindingBadge schedules={boundSchedules} size={13} className="mr-1 size-4" />
         </span>
       )}
       {isEditing ? (
@@ -687,7 +559,7 @@ export function SessionContentHeader({
             {/* 菜单变体、条目与分组顺序对齐 SessionItem 右键菜单：
                 - Archived：Rename / Unarchive / [导出会话] / Copy ‖ Delete
                 - Draft：Rename / Copy ‖ Delete
-                - 标准：Pin↔Unpin / Rename / [移动到项目 ▸] ‖ Copy / 新窗口打开 /
+                - 标准：Pin↔Unpin / Rename ‖ Copy / 新窗口打开 /
                   [导出会话] ‖ Archive / Delete */}
             {isArchived ? (
               <>
@@ -778,41 +650,6 @@ export function SessionContentHeader({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                {canMoveToProject && (
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
-                      <span className="flex-1">
-                        {t('ccAgent.sidebar.sessionMenu.moveToProject')}
-                      </span>
-                      <ChevronRight
-                        size={14}
-                        className="ml-2 shrink-0 text-[var(--cmd-palette-item-meta)]"
-                      />
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent
-                      sideOffset={4}
-                      className={cn(MENU_SUB_CONTENT_CLASS, 'w-[320px] overflow-hidden')}
-                    >
-                      <SessionProjectMoveSubmenu
-                        projectOptions={projectOptions}
-                        currentWorkingDir={
-                          session.workspaceKind === 'project' ? session.workingDir : null
-                        }
-                        isDialogue={session.workspaceKind === 'dialogue'}
-          hideBrowseProject={Boolean(session.remoteHostId)}
-                        onSelectProject={(workingDir) =>
-                          void handleMoveSession({ kind: 'project', workingDir })
-                        }
-                        onBrowseProject={() =>
-                          void handleMoveSession({ kind: 'browseProject' })
-                        }
-                        onMoveToDialogue={() =>
-                          void handleMoveSession({ kind: 'dialogue' })
-                        }
-                      />
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                )}
                 <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 <DropdownMenuItem
                   onSelect={() => void handleCopyDeepLink()}

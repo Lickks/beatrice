@@ -8,7 +8,7 @@
  *
  * 交互 100% 对齐 SessionItem（props 签名完全一致，sections 内按 cardMode 二选一渲染）：
  *   - 单击导航 / 双击重命名（标题原位变 input）
- *   - 右键 coordinate-anchored DropdownMenu（Pin/Rename/移动到项目/复制任务链接/新窗口/导出/Archive/Delete，
+ *   - 右键 coordinate-anchored DropdownMenu（Pin/Rename/复制任务链接/新窗口/导出/Archive/Delete，
  *     archived / draft 变体同款分支）
  *   - hover 右上角仅 More（⋮）快捷钮；存档收进 ⋮ / 右键展开菜单的 Archive 项
  *     （卡片不再出现独立的存档快捷钮）。已归档卡片保留"取消归档"快捷钮。
@@ -27,7 +27,7 @@ import type {
   ReactNode,
   RefObject,
 } from 'react';
-import { Archive, ChevronRight, EllipsisVertical, Undo } from 'lucide-react';
+import { Archive, EllipsisVertical, Undo } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -44,18 +44,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  MENU_CONTENT_CLASS,
-  MENU_ITEM_CLASS,
-  MENU_ROW_CLASS,
-  MENU_SEPARATOR_CLASS,
-  MENU_SUB_CONTENT_CLASS,
-} from './menuStyles';
+import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from './menuStyles';
 import { toast } from '@/lib/toast';
 import { buildSessionDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
@@ -71,8 +62,6 @@ import {
   getSessionDisplayTitle,
   isEmptyDraftSession,
 } from '../lib/sessionDisplayTitle';
-import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
-import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
 import { SessionShareExportDialog } from './SessionShareExportDialog';
 import { SessionRenameInput } from '../SessionRenameInput';
 import { SidebarTitleMarquee, type SessionItemProps } from './SessionItem';
@@ -86,11 +75,7 @@ import {
   scheduleFocusPath,
 } from '@/features/scheduler/lib/scheduleSessionBinding';
 import { loadScheduleSidebarIndexRuns } from '@/features/scheduler/lib/scheduleSidebarIndexRuns';
-import {
-  projectSidebarSessionActivity,
-  resolveSidebarRightStatus,
-} from './sidebarRightStatus';
-import { Tip } from '@/components/ui/tooltip';
+import { projectSidebarSessionActivity, resolveSidebarRightStatus } from './sidebarRightStatus';
 import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
 import { shouldPrefetchSessionOnPointerDown } from './sessionSwitchPrefetch';
 import {
@@ -148,8 +133,6 @@ export function SessionCard({
   onAction,
   onRename,
   onTogglePin,
-  onMoveSession,
-  projectOptions = [],
   matchIndices,
   variant = 'card',
   isFirst = false,
@@ -438,18 +421,6 @@ export function SessionCard({
     }
     onTogglePin(session.id, isPinned);
   }, [remoteWritesBlocked, session.id, isPinned, onTogglePin, t]);
-  const handleMoveToProjectSelect = useCallback(
-    (workingDir: string) => {
-      onMoveSession?.(session.id, { kind: 'project', workingDir });
-    },
-    [onMoveSession, session.id],
-  );
-  const handleMoveToProjectBrowse = useCallback(() => {
-    onMoveSession?.(session.id, { kind: 'browseProject' });
-  }, [onMoveSession, session.id]);
-  const handleMoveToDialogue = useCallback(() => {
-    onMoveSession?.(session.id, { kind: 'dialogue' });
-  }, [onMoveSession, session.id]);
   const handleOpenInNewWindowSelect = useCallback(() => {
     if (remoteWritesBlocked) {
       toast.warning(t('ccAgent.remoteSession.actionsUnavailable'));
@@ -509,36 +480,6 @@ export function SessionCard({
     <DropdownMenuItem onSelect={handleExportShareSelect} className={MENU_ITEM_CLASS}>
       {t('ccAgent.sidebar.sessionMenu.exportShare')}
     </DropdownMenuItem>
-  ) : null;
-
-  // 「移动到项目」子菜单(main 既有功能;本次侧栏重设保留)。
-  const canMoveToProject =
-    Boolean(onMoveSession) &&
-    !isEmpty &&
-    canMoveSessionWorkspace(session) &&
-    session.status !== 'archived';
-
-  const moveToProjectSubmenu = canMoveToProject ? (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
-        <span className="flex-1">{t('ccAgent.sidebar.sessionMenu.moveToProject')}</span>
-        <ChevronRight size={14} className="ml-2 shrink-0 text-[var(--cmd-palette-item-meta)]" />
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent
-        sideOffset={4}
-        className={cn(MENU_SUB_CONTENT_CLASS, 'w-[320px] overflow-hidden')}
-      >
-        <SessionProjectMoveSubmenu
-          projectOptions={projectOptions}
-          currentWorkingDir={session.workspaceKind === 'project' ? session.workingDir : null}
-          isDialogue={session.workspaceKind === 'dialogue'}
-          hideBrowseProject={Boolean(session.remoteHostId)}
-          onSelectProject={handleMoveToProjectSelect}
-          onBrowseProject={handleMoveToProjectBrowse}
-          onMoveToDialogue={handleMoveToDialogue}
-        />
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
   ) : null;
 
   const statusIconNode = (
@@ -1081,7 +1022,6 @@ export function SessionCard({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                {moveToProjectSubmenu}
                 <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 {copySessionIdSubmenu}
                 <DropdownMenuItem

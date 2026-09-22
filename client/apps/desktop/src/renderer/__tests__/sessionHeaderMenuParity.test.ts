@@ -10,14 +10,8 @@ import { describe, expect, it } from 'vitest';
  */
 const ccAgentDir = resolve(__dirname, '..', 'features', 'cc-agent');
 const headerSource = readFileSync(resolve(ccAgentDir, 'SessionContentHeader.tsx'), 'utf8');
-const sessionItemSource = readFileSync(
-  resolve(ccAgentDir, 'sidebar', 'SessionItem.tsx'),
-  'utf8',
-);
-const sessionCardSource = readFileSync(
-  resolve(ccAgentDir, 'sidebar', 'SessionCard.tsx'),
-  'utf8',
-);
+const sessionItemSource = readFileSync(resolve(ccAgentDir, 'sidebar', 'SessionItem.tsx'), 'utf8');
+const sessionCardSource = readFileSync(resolve(ccAgentDir, 'sidebar', 'SessionCard.tsx'), 'utf8');
 
 // 非菜单条目的 sessionMenu.* 用法,各处都排除后再比较:
 //   - moreActions:SessionItem 行内 ··· 按钮的 aria-label(header 用自己的
@@ -31,8 +25,12 @@ const NON_MENU_KEYS = new Set(['moreActions']);
 // 导出 HTML / 手动压缩),侧栏右键菜单作用于任意列表会话、无对应能力,故不要求同步。
 // 连同各自的进行中/成功态反馈文案一并排除。
 const HEADER_ONLY_KEYS = new Set([
-  'exportHtml', 'exportHtmlSuccess',
-  'compact', 'compacting', 'compactSuccess', 'compactSuccessWithTokens',
+  'exportHtml',
+  'exportHtmlSuccess',
+  'compact',
+  'compacting',
+  'compactSuccess',
+  'compactSuccessWithTokens',
   'sessionBranches',
 ]);
 
@@ -40,7 +38,8 @@ function collectSessionMenuKeys(source: string): Set<string> {
   const keys = new Set<string>();
   for (const match of source.matchAll(/ccAgent\.sidebar\.sessionMenu\.(\w+)/g)) {
     const key = match[1];
-    if (NON_MENU_KEYS.has(key) || HEADER_ONLY_KEYS.has(key) || NON_MENU_KEY_PATTERN.test(key)) continue;
+    if (NON_MENU_KEYS.has(key) || HEADER_ONLY_KEYS.has(key) || NON_MENU_KEY_PATTERN.test(key))
+      continue;
     keys.add(key);
   }
   return keys;
@@ -55,12 +54,13 @@ describe('session menu parity across header and sidebar variants', () => {
     expect([...headerKeys].sort()).toEqual([...cardKeys].sort());
   });
 
-  it('reuses the shared submenu / export dialog / menu style modules', () => {
+  it('reuses the shared export dialog and menu style modules', () => {
     expect(headerSource).toContain("from './sidebar/menuStyles'");
     expect(sessionItemSource).toContain("from './menuStyles'");
     expect(sessionCardSource).toContain("from './menuStyles'");
     for (const source of [headerSource, sessionItemSource, sessionCardSource]) {
-      expect(source).toContain('SessionProjectMoveSubmenu');
+      expect(source).not.toContain('SessionProjectMoveSubmenu');
+      expect(source).not.toContain('ccAgent.sidebar.sessionMenu.moveToProject');
       expect(source).toContain('SessionShareExportDialog');
     }
   });

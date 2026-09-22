@@ -5,10 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 const rendererDir = resolve(__dirname, '..');
 const sidebarDir = resolve(rendererDir, 'features', 'cc-agent', 'sidebar');
-const projectNodeSource = readFileSync(
-  resolve(sidebarDir, 'sections', 'ProjectNode.tsx'),
-  'utf8',
-);
+const projectNodeSource = readFileSync(resolve(sidebarDir, 'sections', 'ProjectNode.tsx'), 'utf8');
 const sessionItemSource = readFileSync(resolve(sidebarDir, 'SessionItem.tsx'), 'utf8');
 const sessionCardSource = readFileSync(resolve(sidebarDir, 'SessionCard.tsx'), 'utf8');
 const remoteProjectIconSource = readFileSync(resolve(sidebarDir, 'RemoteProjectIcon.tsx'), 'utf8');
@@ -20,10 +17,6 @@ const sessionHeaderSource = readFileSync(
 );
 const folderPickerSource = readFileSync(
   resolve(rendererDir, 'components', 'new-chat', 'FolderPickerPopover.tsx'),
-  'utf8',
-);
-const sessionProjectMoveSubmenuSource = readFileSync(
-  resolve(sidebarDir, 'SessionProjectMoveSubmenu.tsx'),
   'utf8',
 );
 
@@ -45,7 +38,7 @@ describe('project kind icons', () => {
     expect(searchBoxSource).not.toContain('Globe');
     expect(folderPickerSource).not.toContain('Globe');
     expect(remoteProjectIconSource).toContain(
-      "const Icon = remoteHostId && !isAwbRemoteHostId(remoteHostId) ? Cloud : Folder;",
+      'const Icon = remoteHostId && !isAwbRemoteHostId(remoteHostId) ? Cloud : Folder;',
     );
   });
 
@@ -57,12 +50,6 @@ describe('project kind icons', () => {
 
   it('marks SSH rows in the project picker with the cloud icon', () => {
     expect(folderPickerSource).toMatch(/\{project\.sshProject \? \(\s*<Cloud/);
-  });
-
-  it('marks SSH rows in the move-to-project submenu with the cloud icon', () => {
-    // 子菜单与项目选择器共用同一份 option(useProjectPickerOptions 已打 sshProject),
-    // 只画文件夹会把 ssh:// 项目说成 AWB/本机项目。
-    expect(sessionProjectMoveSubmenuSource).toMatch(/\{project\.sshProject \? \(\s*<Cloud/);
   });
 
   it('renders a disconnected device-link state through the shared remote icon', () => {

@@ -31,7 +31,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { Archive, ChevronRight, EllipsisVertical, Play, Undo } from 'lucide-react';
+import { Archive, EllipsisVertical, Play, Undo } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -48,18 +48,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  MENU_CONTENT_CLASS,
-  MENU_ITEM_CLASS,
-  MENU_ROW_CLASS,
-  MENU_SEPARATOR_CLASS,
-  MENU_SUB_CONTENT_CLASS,
-} from './menuStyles';
+import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from './menuStyles';
 import { toast } from '@/lib/toast';
 import { buildSessionDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
@@ -82,8 +73,6 @@ import { useSchedulesSnapshot } from '@/features/scheduler/lib/schedulesStore';
 import { scheduleFocusPath } from '@/features/scheduler/lib/scheduleSessionBinding';
 import { ScheduleBindingBadge } from './ScheduleBindingBadge';
 import { SessionOrdinalBadgeKbd, useSessionOrdinalBadge } from './sessionOrdinalBadges';
-import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
-import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
 import type { SessionMoveTarget } from './sessionMoveTarget';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { SessionShareExportDialog } from './SessionShareExportDialog';
@@ -93,10 +82,7 @@ import { useSessionAttentionKind } from '@/lib/sessionAttentionStore';
 import { useSessionAttentionUrgency } from '../contexts/SessionAttentionUrgencyContext';
 import { useRemoteSessionActivity } from '@/features/device-link/remoteSessionActivityStore';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
-import {
-  projectSidebarSessionActivity,
-  resolveSidebarRightStatus,
-} from './sidebarRightStatus';
+import { projectSidebarSessionActivity, resolveSidebarRightStatus } from './sidebarRightStatus';
 import { AutomationTimerIcon } from './AutomationTimerIcon';
 import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
 import {
@@ -259,6 +245,7 @@ export interface SessionItemProps {
   onAction: (sessionId: string, action: 'delete' | 'archive' | 'archive-now' | 'unarchive') => void;
   onRename: (sessionId: string, newTitle: string) => void;
   onTogglePin: (sessionId: string, currentlyPinned: boolean) => void;
+  /** 保留给父层的兼容接口；客户端当前不展示移动工作区入口。 */
   onMoveSession?: (sessionId: string, target: SessionMoveTarget) => void;
   projectOptions?: readonly FolderPickerOption[];
   /** 在 ProjectNode 内部渲染时为 true，行不再额外缩进（缩进由父容器 padding 承担）。 */
@@ -321,8 +308,6 @@ export const SessionItem = memo(function SessionItem({
   onAction,
   onRename,
   onTogglePin,
-  onMoveSession,
-  projectOptions = [],
   indented = false,
   matchIndices,
   sourceLabel,
@@ -704,21 +689,6 @@ export const SessionItem = memo(function SessionItem({
     onTogglePin(session.id, isPinned);
   }, [remoteWritesBlocked, session.id, isPinned, onTogglePin, t]);
 
-  const handleMoveToProjectSelect = useCallback(
-    (workingDir: string) => {
-      onMoveSession?.(session.id, { kind: 'project', workingDir });
-    },
-    [onMoveSession, session.id],
-  );
-
-  const handleMoveToProjectBrowse = useCallback(() => {
-    onMoveSession?.(session.id, { kind: 'browseProject' });
-  }, [onMoveSession, session.id]);
-
-  const handleMoveToDialogue = useCallback(() => {
-    onMoveSession?.(session.id, { kind: 'dialogue' });
-  }, [onMoveSession, session.id]);
-
   // 「导出会话…」—— 打成 .cshare 分享给同事(弹敏感内容确认 + 可选密码,
   // 保存对话框与编排全在 main)。remote / orca / draft 会话不显示此入口
   // (转录在远端或协同关系不可移植,main 侧同样有双保险拒绝)。
@@ -759,12 +729,6 @@ export const SessionItem = memo(function SessionItem({
       {t('ccAgent.sidebar.sessionMenu.copySessionLink')}
     </DropdownMenuItem>
   );
-  const canMoveToProject =
-    Boolean(onMoveSession) &&
-    !isEmpty &&
-    canMoveSessionWorkspace(session) &&
-    session.status !== 'archived';
-
   // 导出 .cshare 的可见性:draft 无内容、remote 转录在远端、device-link 数据在
   // 被控端 —— 隐藏入口。Orca lead 可导出(整个协同随包);Worker 不进 sidebar,
   // 无需在此排除。
@@ -778,29 +742,6 @@ export const SessionItem = memo(function SessionItem({
     <DropdownMenuItem onSelect={handleExportShareSelect} className={MENU_ITEM_CLASS}>
       {t('ccAgent.sidebar.sessionMenu.exportShare')}
     </DropdownMenuItem>
-  ) : null;
-
-  const moveToProjectSubmenu = canMoveToProject ? (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger className={MENU_ROW_CLASS}>
-        <span className="flex-1">{t('ccAgent.sidebar.sessionMenu.moveToProject')}</span>
-        <ChevronRight size={14} className="ml-2 shrink-0 text-[var(--cmd-palette-item-meta)]" />
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent
-        sideOffset={4}
-        className={cn(MENU_SUB_CONTENT_CLASS, 'w-[320px] overflow-hidden')}
-      >
-        <SessionProjectMoveSubmenu
-          projectOptions={projectOptions}
-          currentWorkingDir={session.workspaceKind === 'project' ? session.workingDir : null}
-          isDialogue={session.workspaceKind === 'dialogue'}
-          hideBrowseProject={Boolean(session.remoteHostId)}
-          onSelectProject={handleMoveToProjectSelect}
-          onBrowseProject={handleMoveToProjectBrowse}
-          onMoveToDialogue={handleMoveToDialogue}
-        />
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
   ) : null;
 
   const showAutomationRunAction =
@@ -1273,7 +1214,6 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                {moveToProjectSubmenu}
                 <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 {copySessionIdSubmenu}
                 <DropdownMenuItem
