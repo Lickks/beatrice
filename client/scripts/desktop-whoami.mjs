@@ -175,9 +175,9 @@ export function identifyDesktopProcesses(processes, worktrees) {
         child.command.includes('--type=renderer') &&
         normalize(extractArgumentPath(child.command, 'app-path') ?? path.sep) ===
           normalize(path.join(worktree.rootDir, 'apps', 'desktop')));
-      const userDataDir = children
-        .map((child) => extractArgumentPath(child.command, 'user-data-dir'))
-        .find(Boolean) ?? null;
+      const userDataDir = renderer
+        ? extractArgumentPath(renderer.command, 'user-data-dir')
+        : children.map((child) => extractArgumentPath(child.command, 'user-data-dir')).find(Boolean) ?? null;
       const commands = [proc.command, ...ancestorCommands(proc.pid, byPid)];
       result.push({
         pid: proc.pid,

@@ -559,6 +559,7 @@ test("desktop whoami identifies multiple passive previews sharing one userData",
 	const devEnvTwo = path.join(previewRootTwo, "apps", "desktop", "scripts", "dev-remote-env.mjs");
 	const processes = [
 		{ pid: 10, ppid: 9, command: `${electronMain} .` },
+		{ pid: 12, ppid: 10, command: `${electronHelper} --type=crashpad-handler --user-data-dir=${userData} /prefetch:4` },
 		{ pid: 11, ppid: 10, command: `${electronHelper} --type=renderer --user-data-dir=${userData} --app-path=${appPath}` },
 		{ pid: 9, ppid: 8, command: `XDT_SCHEDULER_PASSIVE='1' node ${devEnv} electron-forge start` },
 		{ pid: 20, ppid: 19, command: `${electronMainTwo} .` },
