@@ -90,6 +90,7 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
 - **worktree 不共享 `node_modules`**：client 是 monorepo（`bunfig.toml` 里 `linker = "hoisted"`），新 worktree 首次要 `bun install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
 - **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启客户端 + 远程那套 lab
 - **开发版只有一套 profile**：所有任务、所有 worktree 一律使用 `%APPDATA%\Beatrice-dev`，启动参数固定为 `--isolated=dev`；禁止创建或使用 `Beatrice-dev-<任务名>`。并行 worktree 的代码与 L0/L1 可以并行，但桌面 dev / L4 是共享独占资源，必须排队串行；发现 `Beatrice-dev` 正被别的会话使用时不要顶掉、不要换名字绕开，等待对方结束或由用户协调（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)）
+- **交互式桌面 UI / CDP 走查必须使用用户级 `jev-electron`**，由 Jev/TypeSafe 模型观察现有 Beatrice 主窗口并选择动作；不得用裸 CDP、`cdp-eval.mjs` 或临时 `playwright-core.connectOverCDP()` 脚本代替。只有仓库内可重复执行、可提交的自动化脚本才使用 Playwright。完整命令与窗口附着约束见 [`测试规范.md`](docs/guides/测试规范.md#41-驱动) 和 [`ADR-0017`](docs/adr/0017-桌面UI走查使用Jev与Playwright.md)。
 - 上游只读 worktree（`.cindy-upstream/*`）不属这条规则，照旧只读
 
 ## 在哪跑：桌面在本机，Server / lab 在远程测试机
