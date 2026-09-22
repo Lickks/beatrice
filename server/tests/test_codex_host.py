@@ -545,7 +545,7 @@ def test_chat_text_mentioning_cyber_policy_is_not_detected() -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
-def test_bridge_send_gate_blocks_create_methods_but_not_others() -> None:
+def test_bridge_send_gate_blocks_create_methods_but_not_others(monkeypatch) -> None:
     """``thread/start``(建新 thread)与 ``turn/start``(开新一轮)都过闸;
     ``thread/resume`` / ``thread/fork`` 不新建空 thread、不烧 token,原样放行。
 
@@ -593,7 +593,13 @@ def test_bridge_send_gate_blocks_create_methods_but_not_others() -> None:
             sock_path = Path(td) / "codex-control.sock"
             async with unix_serve(daemon_handler, path=str(sock_path)):
                 host = CodexHost.__new__(CodexHost)
+                host._settings = Settings()
                 host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
+                monkeypatch.setattr(
+                    codex_host,
+                    "resolve_operator_path",
+                    lambda *_args, **_kwargs: "/operator/bin:/usr/bin:/bin",
+                )
 
                 resume_frame = json.dumps({"id": 1, "method": "thread/resume", "params": {"threadId": "t1"}})
                 fork_frame = json.dumps({"id": 2, "method": "thread/fork", "params": {"threadId": "t1"}})
@@ -616,9 +622,18 @@ def test_bridge_send_gate_blocks_create_methods_but_not_others() -> None:
 
                 await host.bridge_websocket(ws, make_operator(), send_gate=blocked_gate)
 
-                # resume / fork 不建空 thread、不烧 token,转发给了 daemon;
-                # thread/start 和 turn/start 被闸拦下,没转发。
-                assert received_by_daemon == [resume_frame, fork_frame]
+                # resume / fork 不建空 thread、不烧 token,转发给 daemon；节点同时
+                # 给恢复/分叉出来的 runtime 钉上 operator PATH。thread/start 和
+                # turn/start 被额度闸拦下,没转发。
+                forwarded = [json.loads(message) for message in received_by_daemon]
+                assert [message["method"] for message in forwarded] == [
+                    "thread/resume",
+                    "thread/fork",
+                ]
+                for message in forwarded:
+                    assert message["params"]["config"]["shell_environment_policy"]["set"][
+                        "PATH"
+                    ] == "/operator/bin:/usr/bin:/bin"
                 assert len(ws.sent) == 2
                 start_reply = json.loads(ws.sent[0])
                 assert start_reply["id"] == 5
