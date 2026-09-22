@@ -1,11 +1,15 @@
 """删模型分组不再逐用户同步推投影，收敛走 heartbeat（性能优化冻结决策 C4）。
 
-判据：删组只改控制面事实并提升 runtime revision；删除时对节点的 HTTP 调用数为
-0，账号投影由下一次完整心跳（或节点恢复后的首个心跳）全量收敛。
+判据分两层，各锁各能观测到的部分：
 
-走的是 ``ControlPlaneService.delete_model_group`` 这个生产实现入口；HTTP 面
-（``admin_model_group_delete`` RPC）只是透传 params，另有
-``test_control_plane.py::test_model_group_http_contract`` 覆盖。
+- **对节点的出站调用数为 0** 只能挂在真正发 HTTP 的那一层。旧实现里
+  ``push_projection`` 是 app 层作为参数传进 ``delete_model_group`` 的，service 层
+  看不到任何节点出口；``_node_admin_call`` 与 ``_NODE_DIRECT_OPENER`` 都在 app 层
+  闭包内。所以「删组不打节点」由
+  ``test_control_plane.py::test_model_group_delete_makes_zero_node_calls`` 在 HTTP
+  面（``admin_model_group_delete`` RPC）锁。
+- service 层锁它真能观测到的：删组提升 runtime revision、下一次完整心跳带回已
+  收敛的投影。``_RecordingTransport`` 曾建好却从没注入 service，恒真的空断言已删。
 """
 
 from __future__ import annotations
@@ -38,21 +42,9 @@ def sqlite_control_store() -> ControlStore:
     return ControlStore(engine=engine)
 
 
-class _RecordingTransport:
-    """录制节点管理 RPC 出口。真的删组实现一次都不该碰它。"""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict]] = []
-
-    def __call__(self, node_id: str, method: str, params: dict, *, timeout: float = 10):
-        self.calls.append((method, params))
-        return {"ok": True}
-
-
 class ModelGroupDeleteConvergenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.store = sqlite_control_store()
-        self.transport = _RecordingTransport()
         self.service = ControlPlaneService(
             self.store,
             NodeTokenSigner(Ed25519PrivateKey.generate()),
@@ -69,17 +61,6 @@ class ModelGroupDeleteConvergenceTests(unittest.TestCase):
                 username=f"op{index}", password="password-123", node_id=self.node_id
             )["user"]
             self.store.set_user_model_group(user["id"], self.group_id)
-
-    def test_delete_group_makes_zero_node_calls(self) -> None:
-        """删组路径对节点的调用数为 0（旧实现每个挂组用户同步打一次 user_projection_upsert）。"""
-        result = self.service.delete_model_group({"group_id": self.group_id})
-
-        self.assertTrue(result["deleted"])
-        self.assertEqual(
-            self.transport.calls,
-            [],
-            f"删组不应向节点发任何请求，实际发了: {self.transport.calls}",
-        )
 
     def test_delete_group_raises_runtime_revision(self) -> None:
         """删组提升 runtime revision：分组表变了，心跳据此把新配置带下去。"""

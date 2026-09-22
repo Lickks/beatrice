@@ -1131,6 +1131,111 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(removed["default_group_id"], "")
             self.assertIsNone(rpc("admin_operator_get", {"user_id": user["id"]})["model_group_id"])
 
+    def test_model_group_delete_makes_zero_node_calls(self) -> None:
+        """C4 性能判据：删组这一请求对节点出站调用数为 0，收敛交给下一次心跳。
+
+        断言必须挂在真正发 HTTP 的层。``_node_admin_call`` 与 ``_NODE_DIRECT_OPENER``
+        都是 app 层闭包，service 层没有节点出口可观测；旧实现里 ``push_projection``
+        也是 app 层传进 service 的。这里打桩 ``_NODE_DIRECT_OPENER.open`` 录下每一次
+        出站，删组后按方法名断言没有 ``user_projection_upsert``（旧实现每个挂组用户
+        一条），并按总数断言一次都没发。
+        """
+        node_calls: list[dict] = []
+
+        class _FakeResponse:
+            def __init__(self, body: bytes) -> None:
+                self._body = body
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self) -> "_FakeResponse":
+                return self
+
+            def __exit__(self, *exc: object) -> bool:
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            node_calls.append(json.loads(request.data.decode("utf-8")))
+            return _FakeResponse(b'{"result": {"ok": true}}')
+
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=fake_urlopen):
+            settings = Settings(
+                role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            headers = {"Authorization": "Bearer admin-test"}
+
+            created_node = service.create_node(name="node-a", public_url="https://node-a.example")
+            node_id = created_node["node"]["id"]
+            credential = created_node["credential"]
+            group_id = service.create_model_group({"name": "轻量"})["group"]["id"]
+            user_ids = [
+                service.create_user(
+                    username=f"op{index}", password="password-123", node_id=node_id
+                )["user"]["id"]
+                for index in range(2)
+            ]
+            for user_id in user_ids:
+                service.store.set_user_model_group(user_id, group_id)
+
+            def rpc(method: str, params: dict | None = None) -> dict:
+                response = client.post(
+                    "/rpc", headers=headers, json={"method": method, "params": params or {}}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()["result"]
+
+            revision_before = int(rpc("admin_platform_settings_get")["revision"])
+            node_calls.clear()
+
+            removed = rpc("admin_model_group_delete", {"group_id": group_id})
+
+            # 判据一：删组请求对节点出站调用数为 0。
+            self.assertTrue(removed["deleted"])
+            self.assertEqual(
+                [call["method"] for call in node_calls],
+                [],
+                f"删组不应向节点发任何请求，实际发了: {node_calls}",
+            )
+            self.assertNotIn(
+                "user_projection_upsert",
+                [call["method"] for call in node_calls],
+                "旧实现会在这里逐用户推 user_projection_upsert；C4 要求删组不再推投影",
+            )
+
+            # 判据二：runtime revision 前进，节点靠心跳据此收敛。
+            self.assertEqual(int(rpc("admin_platform_settings_get")["revision"]), revision_before + 1)
+
+            # 判据三：下一次完整心跳带回已收敛的投影（两个人都回落到不挂组）。
+            heartbeat = client.post(
+                "/node/heartbeat",
+                headers={"Authorization": f"Bearer {credential}"},
+                json={"node_id": node_id},
+            )
+            self.assertEqual(heartbeat.status_code, 200, heartbeat.text)
+            projections = {
+                row["user_id"]: row for row in heartbeat.json()["result"]["user_projections"]
+            }
+            self.assertEqual(set(projections), set(user_ids))
+            for projection in projections.values():
+                self.assertIsNone(
+                    projection["model_group_id"],
+                    "删组后心跳里的投影必须已回落到不挂组",
+                )
+
+            # 心跳是只读收敛：它自己不该反过来打节点出站。
+            self.assertEqual(
+                [call["method"] for call in node_calls],
+                [],
+                f"心跳收敛不该向节点出站，实际发了: {node_calls}",
+            )
+
     def test_runtime_config_strips_retired_isolation_default_mode(self) -> None:
         from awb_common.node_ops import NodeOperations
 
