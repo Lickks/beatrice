@@ -53,10 +53,19 @@ export function parseWorktreeEntries(text) {
   return entries;
 }
 
+export function desktopWorktreesFromRepository(entries, exists = fs.existsSync) {
+  return entries.map((entry) => {
+    const nestedClientRoot = path.join(entry.rootDir, 'client');
+    return exists(path.join(nestedClientRoot, 'package.json'))
+      ? { ...entry, rootDir: nestedClientRoot }
+      : entry;
+  });
+}
+
 function repositoryWorktrees() {
   const result = run('git', ['worktree', 'list', '--porcelain']);
   if (result.status !== 0) return [{ rootDir, branch: null }];
-  const entries = parseWorktreeEntries(result.stdout);
+  const entries = desktopWorktreesFromRepository(parseWorktreeEntries(result.stdout));
   return entries.length > 0 ? entries : [{ rootDir, branch: null }];
 }
 

@@ -29,6 +29,7 @@ import {
 	waitForDesktopStartup,
 } from "../restart-desktop-remote.mjs";
 import {
+	desktopWorktreesFromRepository,
 	identifyDesktopProcesses,
 	mergeDesktopInstanceRecords,
 	parseWorktreeEntries,
@@ -516,6 +517,23 @@ test("structured startup failures keep their actionable reason", () => {
 		}),
 		"[SINGLE_INSTANCE_OWNED] Another Beatrice instance owns the primary slot. (userDataDir=/tmp/Beatrice)",
 	);
+});
+
+test("desktop whoami maps monorepo worktrees to their client roots", () => {
+	const repoRoot = path.resolve("/repo/beatrice");
+	const standaloneRoot = path.resolve("/repo/cindy");
+	const entries = [
+		{ rootDir: repoRoot, branch: "Beatrice" },
+		{ rootDir: standaloneRoot, branch: "main" },
+	];
+	const mapped = desktopWorktreesFromRepository(
+		entries,
+		(candidate) => candidate === path.join(repoRoot, "client", "package.json"),
+	);
+	assert.deepEqual(mapped, [
+		{ rootDir: path.join(repoRoot, "client"), branch: "Beatrice" },
+		entries[1],
+	]);
 });
 
 test("desktop whoami identifies multiple passive previews sharing one userData", () => {
