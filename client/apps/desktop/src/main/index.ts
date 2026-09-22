@@ -76,7 +76,7 @@ installDeviceLinkInvokeCapture();
 // 同义,人类直跑 bun run dev:desktop* 时参数经 electron-forge 的 `--` 透传到这里,
 // restart 脚本路径经 XDT_ISOLATED=1 环境变量声明隔离意图):
 //   - XDT_USER_DATA_DIR / --isolated:userData 切独立目录 —— 多实例不抢 SQLite 锁
-//     (device-link 联调)、或与正式版彻底分家(--isolated 默认 <userData>-dev2)。
+//     (device-link 联调)、或与正式版彻底分家(--isolated 默认 Beatrice-dev)。
 //   - 隔离模式同时派生独立 deviceId(dev-<机器指纹>):服务端 refresh token 按
 //     (user, device) 一对一存,沙箱沿用物理机指纹登录会覆盖正式版的续期凭证,
 //     导致正式版下次续期被登出(同机互踢);显式设 XDT_DEVICE_ID_OVERRIDE 时尊重用户值。
@@ -159,7 +159,7 @@ if (devFlags.userDataDirOverride) {
   const keychainMarkerPath = path.join(devFlags.userDataDirOverride, KEYCHAIN_IDENTITY_MARKER_FILE);
   const keychainDecision = resolveDevKeychainDecision({
     isPackaged: app.isPackaged,
-    // CindyDev 身份只在「显式隔离 + 纪元派生目录」下认领;其余覆写形态(裸覆写 /
+    // BeatriceDev 身份只在「显式隔离 + 可信派生目录」下认领;其余覆写形态(裸覆写 /
     // 指向非纪元目录的隔离启动)走观察模式——不认领,但目录已带标记时依标记运行,
     // 防同一目录被不同启动形态以两种身份轮流打开(review 反馈 P1 第十二/十四轮)。
     isolated: devFlags.isolated && devFlags.isolatedDirIsEpochDerived,
@@ -180,7 +180,7 @@ if (devFlags.userDataDirOverride) {
         `(或将内容修复为 "Beatrice",须以换行结尾);若沙箱曾以 CindyDev 运行,` +
         `修复其内容为 "CindyDev"(同样以换行结尾)。修复须在退出所有 Beatrice dev` +
         `实例后进行,并用原子替换(先写临时文件再 mv 覆盖),不要原地截断重写。\n` +
-        `  警告: 不要把旧版本 checkout 显式指向 -dev2 沙箱目录` +
+        `  警告: 不要把旧版本 checkout 显式指向 Beatrice-dev 沙箱目录` +
         `(XDT_USER_DATA_DIR)——旧代码不认身份标记,会以默认身份写入并` +
         `损坏该沙箱的密文(已知残余风险,见 PR #912 描述)。\n`,
     );

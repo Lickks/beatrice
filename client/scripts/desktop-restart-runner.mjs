@@ -32,6 +32,10 @@ export function buildDesktopRestartSteps(argv, root = rootDir) {
       // 用户参数(尤其 --isolated)必须跟进 kill 阶段:userData 冲突门要在
       // 杀任何进程之前就按目标沙箱判定,不能等到最终启动阶段才发现冲突。
       args: [restartScript, ...modeArgs, ...forwarded, '--kill-only'],
+    }, {
+      label: 'clear desktop Vite caches',
+      command: process.execPath,
+      args: [path.join(root, 'scripts', 'clear-desktop-vite-cache.mjs')],
     }]),
     {
       label: 'verify desktop dependencies',

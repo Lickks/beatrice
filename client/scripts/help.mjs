@@ -7,16 +7,16 @@ export function printHelp(log = console.log) {
   log('\n  桌面端启动:');
   log('    # 推荐：先清理已有 Cindy dev 进程，再启动远程 API 模式');
   log('    # Cindy（Global，默认），读取仓内 config/endpoint.global.json');
-  log('    bun run restart:desktop:remote');
+  log('    bun run restart:desktop:remote --region=global --isolated=dev');
   log('    # 中国大陆版，读取仓内 config/endpoint.json');
-  log('    bun run restart:desktop:remote --region=cn');
+  log('    bun run restart:desktop:remote --region=cn --isolated=dev');
   log('    # Cindy，读取 Global 线上 CDN 端点清单');
-  log('    bun run restart:desktop:remote --endpoints-cdn');
+  log('    bun run restart:desktop:remote --region=global --isolated=dev --endpoints-cdn');
   log('    # Human 可直接启动；不会先清旧进程，Agent 不要使用');
   log('    bun run dev:desktop:remote');
   log('    bun run dev:desktop:remote --region=cn');
   log('    # 连接本地 http://localhost:3333（只起客户端，不起 server）');
-  log('    bun run restart:desktop:local');
+  log('    bun run restart:desktop:local --isolated=dev');
 
   log('\n  Agent 二进制安装 / 升级（Claude Code、Codex、ripgrep）:');
   log('    # 按 latest.json 当前 pin 安装到本机，不修改 pin');

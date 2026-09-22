@@ -144,6 +144,24 @@ function listLinkCheckedDocs() {
 	return [...new Set(out)].sort();
 }
 
+test("recommended desktop restart commands always use the fixed dev profile", () => {
+	const sources = [
+		"scripts/help.mjs",
+		"README.md",
+		"README.zh-CN.md",
+		"docs/dev-rules/desktop-development.md",
+	];
+	for (const relativePath of sources) {
+		const commands = readText(relativePath)
+			.split(/\r?\n/)
+			.filter((line) => line.includes("bun run restart:desktop:"));
+		assert.ok(commands.length > 0, `${relativePath} must document a desktop restart command`);
+		for (const command of commands) {
+			assert.match(command, /--isolated=dev\b/, `${relativePath} restart must use Beatrice-dev: ${command}`);
+		}
+	}
+});
+
 test("developer docs only document bun commands that exist", () => {
 	const rootPackage = readJson("package.json");
 	for (const relativePath of CHECKED_DOCS) {

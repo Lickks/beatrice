@@ -89,7 +89,7 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
 - **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d task/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝。**用 rebase + ff 而不是 `merge --squash` 就是为了保住这条**：squash 落的是新 sha，任务分支在 git 眼里永远「未 merge」，`-d` 每次都拒绝、`--merged` 也列不出，最后只剩 `-D`，防线等于没有
 - **worktree 不共享 `node_modules`**：client 是 monorepo（`bunfig.toml` 里 `linker = "hoisted"`），新 worktree 首次要 `bun install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
 - **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启客户端 + 远程那套 lab
-- **并行 dev 同向**：每个实例一个 worktree + `--isolated=<名字>` 命名沙箱（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)「并行多开 dev」）。内存有限，别同时开太多
+- **并行 dev 同向**：日常开发固定使用 `%APPDATA%\Beatrice-dev`，同一任务重启不得换 profile 名。只有确实需要同时运行多个实例时，才为每个实例分配一个 worktree + `--isolated=<任务名>` 临时沙箱；该目录为 `Beatrice-dev-<任务名>`，任务结束必须先停实例、再删除临时 profile，最后删除 worktree 与分支（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)「并行多开 dev」）。内存有限，别同时开太多
 - 上游只读 worktree（`.cindy-upstream/*`）不属这条规则，照旧只读
 
 ## 在哪跑：桌面在本机，Server / lab 在远程测试机
@@ -132,20 +132,11 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 启动命令只有这一条，用 `host_exec` 执行，`cwd` 用 `D:\Document\项目管理系统\beatrice\client`，`shell: 'gitbash'`——默认外壳是 PowerShell，下面这种 `VAR=1 ... bun` 前缀写法在 PowerShell 里不成立：
 
 ```bash
-XDT_ISOLATED=1 XDT_ISOLATED_NAME=dev \
-AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 \
-bun run --filter desktop dev
+AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.227:8788 \
+bun run restart:desktop:remote --region=global --isolated=dev
 ```
 
-三个部分缺一不可：
-
-| 部分 | 作用 | 不加会怎样 |
-|---|---|---|
-| `XDT_ISOLATED=1` + `XDT_ISOLATED_NAME=dev` | 独立 userData、deviceId、钥匙串身份、单例锁 | 与发行版共用 SQLite 和登录态；dev 里切服务器会把发行版一起切走 |
-| `AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788` | 指向**本机 Docker lab CP** | 隔离目录首次登录没有兜底地址可填 |
-| `AWB_PRODUCT_MODE=1` | AWB 产品模式 | 露出一堆本机 Cindy 功能 |
-
-用 env 不用 `--isolated` / `--passive` 参数：参数要穿过 `dev-local-env.mjs` → forge → app 三层才到得了，env 由 `main/index.ts` 直接读。`AWB_CONTROL_PLANE_URL` 构建期必填，但只是兜底默认值——真实优先级是 **userData 里存的登录 profile > env**（`main/awb/store.ts` 的 `resolveAwbControlPlaneUrl`），所以隔离目录是这条命令成立的前提。
+这条命令固定使用 `%APPDATA%\Beatrice-dev`，独立 userData、deviceId、钥匙串身份和单例锁，与发行版完全隔离。包装器会按 checkout 停止旧 dev、检查依赖并等待主进程 ready；不要直接跑 `bun run --filter desktop dev`，也不要为普通重启另造 profile 名。`AWB_CONTROL_PLANE_URL` 只是隔离 profile 首次登录的兜底地址，真实优先级仍是 userData 里保存的登录 profile。
 
 - 起 dev 前先确认远程 lab 通：`curl http://10.0.9.227:8788/health`（地址随 `AWB_LAB_HOST`）
 - 要复现只在生产链路才出现的现象（订阅出字节奏、真实计费、生产数据形态）时，允许在登录页把地址改成生产，但必须用专用测试账号 `devtest`（凭据见开发手册 2.1，**不要用日常账号**）、**只开新会话**、不碰用户正在用的会话
@@ -157,10 +148,8 @@ bun run --filter desktop dev
 
 **客户端**——改了 `client/apps/desktop/**`、被 desktop 引用的 `client/packages/**`、或任何影响 Electron 主进程/preload 的代码。HMR 对 main/preload/IPC 注册不可靠；预打包 hash 过期后 renderer 会白屏：
 
-1. `taskkill /F /IM electron.exe /T`（`shell: 'gitbash'` 时要双斜杠 `//F //IM //T`）。必要时清 `electron-forge start` 相关 node 进程。**绝不能杀 `Beatrice.exe`** —— 那是用户正在用的发行版，也是 `host_exec` 的通道，杀掉就再也够不到用户机器
-2. **每次都清 Vite 缓存**，不要等报错才清：`client/apps/desktop/.vite`、`client/apps/desktop/node_modules/.vite`
-3. 在 `client` 目录按上一节整条命令启动
-4. 等日志刷出 `registering maker:* IPC handlers` 那批行再让用户验收
+1. 执行上一节的 `restart:desktop:remote` 包装命令；它会先停止当前 checkout 的旧 dev，再清 Vite 缓存、检查依赖并启动新实例。**绝不能杀 `Beatrice.exe`**，那是用户正在用的发行版，也是 `host_exec` 的通道
+2. 等日志刷出 `registering maker:* IPC handlers` 那批行再让用户验收
 
 下列控制台报错都是同一类 Vite 旧缓存，按上面清缓存重跑，不要半热更硬撑：`Failed to fetch dynamically imported module: .../App.tsx`、`chunk-*.js` 404（控制台会把 `chunk-LGZAREDU` 截成 `EDU.js`）、`The file does not exist at ".../node_modules/.vite/deps/chunk-*.js"`、`Cannot find module './chatTransport-xxxx.js'`。
 

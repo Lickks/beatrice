@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { clearDesktopViteCaches } from "../clear-desktop-vite-cache.mjs";
 import {
 	applyDesktopStartupConfigForPhase,
 	commandUsesUserDataDir,
@@ -151,10 +152,10 @@ test("shared production userData path is region-aware", () => {
 		assert.equal(path.basename(productionUserDataDir("dev")), "BeatriceDev");
 });
 
-test("default isolated userData path is region-aware", () => {
-		assert.equal(path.basename(defaultIsolatedUserDataDir("", "global")), "BeatriceGlobal-dev2");
-		assert.equal(path.basename(defaultIsolatedUserDataDir("", "cn")), "Beatrice-dev2");
-		assert.equal(path.basename(defaultIsolatedUserDataDir("review", "dev")), "BeatriceDev-dev2-review");
+test("isolated userData uses one stable Beatrice dev namespace", () => {
+		assert.equal(path.basename(defaultIsolatedUserDataDir("")), "Beatrice-dev");
+		assert.equal(path.basename(defaultIsolatedUserDataDir("dev")), "Beatrice-dev");
+		assert.equal(path.basename(defaultIsolatedUserDataDir("review")), "Beatrice-dev-review");
 });
 
 test("hasIsolationIntent sees argv and ambient XDT_ISOLATED=1", () => {
@@ -169,7 +170,7 @@ test("isOfficialProductionUserDataDir matches every official region profile", ()
 	assert.equal(isOfficialProductionUserDataDir(productionUserDataDir("cn")), true);
 	assert.equal(isOfficialProductionUserDataDir(productionUserDataDir("global")), true);
 	assert.equal(isOfficialProductionUserDataDir(productionUserDataDir("dev")), true);
-	assert.equal(isOfficialProductionUserDataDir(defaultIsolatedUserDataDir("", "cn")), false);
+		assert.equal(isOfficialProductionUserDataDir(defaultIsolatedUserDataDir("")), false);
 	assert.ok(officialProductionUserDataDirs().some((dir) => path.basename(dir) === "Beatrice"));
 	assert.ok(officialProductionUserDataDirs().some((dir) => path.basename(dir) === "BeatriceGlobal"));
 });
@@ -194,14 +195,14 @@ test("env-only XDT_ISOLATED=1 derives the default sandbox, not the official prof
 		isolatedEnv: "1",
 		selectedRegion: "cn",
 	});
-	assert.equal(target, defaultIsolatedUserDataDir("", "cn"));
+	assert.equal(target, defaultIsolatedUserDataDir(""));
 	assert.equal(isOfficialProductionUserDataDir(target), false);
 	const named = resolveRestartTargetUserDataDir({
 		isolatedEnv: "1",
 		isolatedName: "review",
 		selectedRegion: "global",
 	});
-	assert.equal(named, defaultIsolatedUserDataDir("review", "global"));
+	assert.equal(named, defaultIsolatedUserDataDir("review"));
 });
 
 test("invalid env isolation name falls back to the default sandbox", () => {
@@ -212,7 +213,7 @@ test("invalid env isolation name falls back to the default sandbox", () => {
 		isolatedName: "../Beatrice",
 		selectedRegion: "cn",
 	});
-	assert.equal(target, defaultIsolatedUserDataDir("", "cn"));
+	assert.equal(target, defaultIsolatedUserDataDir(""));
 	assert.equal(isOfficialProductionUserDataDir(target), false);
 });
 
@@ -308,11 +309,30 @@ test("desktop restart runner forwards user args (incl. --isolated) into the kill
 	]);
 });
 
+test("desktop restart clears only the two Vite cache directories after stopping", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "beatrice-vite-cache-"));
+	const appCache = path.join(root, "apps", "desktop", ".vite");
+	const depsCache = path.join(root, "apps", "desktop", "node_modules", ".vite");
+	const keep = path.join(root, "apps", "desktop", "keep.txt");
+	try {
+		fs.mkdirSync(appCache, { recursive: true });
+		fs.mkdirSync(depsCache, { recursive: true });
+		fs.writeFileSync(keep, "keep\n");
+		assert.deepEqual(clearDesktopViteCaches(root), [appCache, depsCache]);
+		assert.equal(fs.existsSync(appCache), false);
+		assert.equal(fs.existsSync(depsCache), false);
+		assert.equal(fs.readFileSync(keep, "utf8"), "keep\n");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("desktop restart runner keeps the kill-before-deps order by default", () => {
 	const root = "/repo/cindy";
 	const steps = buildDesktopRestartSteps(["--wait-ready"], root);
 	assert.deepEqual(steps.map((step) => step.args), [
 		[stepScript(root, "restart-desktop-remote.mjs"), "--kill-only"],
+		[stepScript(root, "clear-desktop-vite-cache.mjs")],
 		[stepScript(root, "ensure-deps.mjs")],
 		[stepScript(root, "ensure-dev-runtime-assets.mjs")],
 		[stepScript(root, "restart-desktop-remote.mjs"), "--wait-ready"],
@@ -607,6 +627,18 @@ test("desktop whoami prefers launch-time commit metadata over process inference"
 });
 
 // ── 登录 scenario harness env 白名单透传(implementation-plan Step 0 WHAT4)──
+
+test("devEnvPrefix passes Beatrice product mode and control plane URL to Desktop", () => {
+	const prefix = devEnvPrefix(
+		{
+			AWB_PRODUCT_MODE: "1",
+			AWB_CONTROL_PLANE_URL: "http://10.0.9.227:8788",
+		},
+		"win32",
+	);
+	assert.match(prefix, /set "AWB_PRODUCT_MODE=1"/);
+	assert.match(prefix, /set "AWB_CONTROL_PLANE_URL=http:\/\/10\.0\.9\.227:8788"/);
+});
 
 test("devEnvPrefix passes XDT_LOGIN_SCENARIO and VITE_SPLASH_PHASE_FIXTURE through on macOS with shell-safe quoting", () => {
 	const prefix = devEnvPrefix(

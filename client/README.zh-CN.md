@@ -94,10 +94,10 @@ bun run install:deps
 
 ```bash
 # 中国大陆版 Cindy 账号
-bun run restart:desktop:remote --region=cn
+bun run restart:desktop:remote --region=cn --isolated=dev
 
 # 国际版 Cindy 账号
-bun run restart:desktop:remote --region=global
+bun run restart:desktop:remote --region=global --isolated=dev
 ```
 
 Remote 开发会使用你自己的 Cindy 云端账号和现有登录态，因此可以继续已有的会话与工作。

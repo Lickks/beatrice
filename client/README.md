@@ -97,10 +97,10 @@ bun run install:deps
 
 ```bash
 # Mainland China Cindy account
-bun run restart:desktop:remote --region=cn
+bun run restart:desktop:remote --region=cn --isolated=dev
 
 # Global Cindy account
-bun run restart:desktop:remote --region=global
+bun run restart:desktop:remote --region=global --isolated=dev
 ```
 
 Remote development uses your own Cindy cloud account and existing login state, so

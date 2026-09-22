@@ -10,9 +10,11 @@
 Agent 启动 Desktop 只使用仓库根的安全包装命令，并显式选择目标区域：
 
 ```bash
-bun run restart:desktop:remote --region=global
-bun run restart:desktop:remote --region=cn
+bun run restart:desktop:remote --region=global --isolated=dev
+bun run restart:desktop:remote --region=cn --isolated=dev
 ```
+
+`--isolated=dev` 是日常开发的固定 profile，所有区域都落到 `<appData>/Beatrice-dev`；同一任务重启必须复用它。
 
 Desktop 连接的是你自己的 Cindy 云端账号（remote）。这与登录页中免 Cindy 账号的
 「跳过登录」（应用内显示为「未登录」，无需账号即可使用本机 agent；代码内部标识仍为
@@ -32,8 +34,9 @@ Cindy 内部而拒绝重启，或因目标 userData 被其他 checkout 占用而
 - `--region=cn|global`（默认 `global`）：切换构建身份与仓内端点清单；中国大陆版
   必须显式传 `--region=cn`，读取 `config/endpoint.json`。
 - `--isolated` / `--isolated=<名字>`：使用独立 userData 沙箱，数据库、登录态、会话、定时
-  任务与设备身份都与正式版彻底隔离（首次需重新登录）；命名沙箱每个名字一条独立沙箱，
-  名字限 `A-Za-z0-9_-`、≤32 字符。用户说「独立数据库／隔离数据／沙箱启动／不要动正式版
+  任务与设备身份都与正式版彻底隔离。无名与保留名 `dev` 都落到长期日常 profile
+  `<appData>/Beatrice-dev`；其它名字落到 `<appData>/Beatrice-dev-<名字>`，仅供并行 worktree
+  临时使用，名字限 `A-Za-z0-9_-`、≤32 字符。用户说「独立数据库／隔离数据／沙箱启动／不要动正式版
   数据」时用。**未合入主干的 migration 必须在 `--isolated` 沙箱里跑，不得连共享 userData**
   （见 [`database-and-migrations.md`](database-and-migrations.md)）。沙箱（及任何 dev
   userData 覆写）内不触发首登旧数据迁移（mToc）：不探测老目录、不弹确认窗、不把正式
@@ -74,8 +77,8 @@ Cindy 内部而拒绝重启，或因目标 userData 被其他 checkout 占用而
 已手动设 `XDT_USER_DATA_DIR` 时尊重用户值，不覆盖，也不探测或迁移正式区域目录。
 唯一例外：`--isolated` / `XDT_ISOLATED=1` 把该目录指到正式 profile 时直接拒绝启动。
 
-正式版目录保持历史兼容：CN → `Cindy`，Global → `CindyGlobal`，不在启动时改名或搬迁用户数据。
-非隔离 dev 也使用当前区域对应的正式 profile；`--isolated` 沙箱再按相同区域映射派生目录。
+正式版目录保持历史兼容：CN → `Beatrice`，Global → `BeatriceGlobal`，不在启动时跨区域搬迁用户数据。
+非隔离 dev 也使用当前区域对应的正式 profile；隔离 dev 统一使用 `Beatrice-dev[-<名字>]`，不随区域变化。
 **dev writer 不得把正式 profile 升到当前 checkout 比安装版更新的 schema**：有 pending
 migration 就拒绝启动，改用 `--isolated=<名字>`。`--preserve-running` / 共库 passive 仍只读。
 跨区域共享、登录态迁移或旧版本回滚应使用显式隔离目录，避免不同构建误用同一 profile。
@@ -84,8 +87,9 @@ migration 就拒绝启动，改用 `--isolated=<名字>`。`--preserve-running` 
 
 restart 的 kill 作用域是**当前 checkout（worktree）**：只停自己这份 checkout 的 dev
 进程，其他 worktree／命名沙箱的实例一律保留（2026-07-30 约束：并行沙箱不得被另一个
-checkout 的启动器顶掉）。因此并行多开的标准姿势是：**每个实例一个独立 worktree +
-`--isolated=<名字>` 命名沙箱**，互不干扰地各自 restart。
+checkout 的启动器顶掉）。日常实例固定复用 `--isolated=dev`；只有确实需要并行时，才使用
+**每个实例一个独立 worktree + `--isolated=<任务名>` 临时沙箱**。任务结束必须先停对应实例，
+确认没有进程引用 `Beatrice-dev-<任务名>` 后删除该 profile，再清理 worktree 与任务分支。
 
 配套护栏与工具：
 

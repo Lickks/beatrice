@@ -433,11 +433,9 @@ function closeDarwinTerminalTtys(ttys) {
 }
 
 /**
- * --isolated 的默认独立 userData 目录:与当前区域正式目录平级、名字带 -dev2 后缀,
- * 稳定不随 checkout 变(多个 worktree 共享同一个 dev 沙箱,想再细分用命名沙箱
- * `--isolated=<名字>` 或自己设 XDT_USER_DATA_DIR 覆盖)。命名沙箱目录再追加
- * `-<名字>` 后缀,每个名字一条完全独立的沙箱。只在 dev 生效——主进程入口只在
- * 非 packaged 时应用该覆写。
+ * --isolated 与 --isolated=dev 固定使用 `<appData>/Beatrice-dev`；其它名字派生
+ * `<appData>/Beatrice-dev-<名字>`，仅供确实需要并行运行多个 worktree 时临时使用。
+ * 这些覆写只在 dev 生效，主进程入口在 packaged 构建中忽略。
  */
 function userDataDirNamed(dirName) {
   if (process.platform === 'win32') {
@@ -542,15 +540,14 @@ export function resolveRestartTargetUserDataDir({
   const isolated = Boolean(isolatedArg) || isolatedEnv === '1';
   return envUserDataDir
     || (isolated
-      ? defaultIsolatedUserDataDir(isolationName, selectedRegion)
+      ? defaultIsolatedUserDataDir(isolationName)
       : productionUserDataDir(selectedRegion));
 }
 
-export function defaultIsolatedUserDataDir(isolationName, region = 'global') {
-  // 目录纪元 v2(-dev2),与 devCliFlags.ts 的派生保持一字不差:#871 起隔离沙箱用
-  // BeatriceDev 钥匙串身份,旧 -dev 目录留给旧 checkout(#912 review)。
-  const baseName = desktopUserDataDirNameForRegion(region);
-  return userDataDirNamed(`${baseName}-dev2${isolationName ? `-${isolationName}` : ''}`);
+export function defaultIsolatedUserDataDir(isolationName) {
+  const logicalName = isolationName || 'dev';
+  const suffix = logicalName === 'dev' ? '' : `-${logicalName}`;
+  return userDataDirNamed(`${BRAND_USER_DATA_DIR_NAME}-dev${suffix}`);
 }
 
 /** 非隔离 dev 与正式版共用的 userData 目录。 */
@@ -667,6 +664,8 @@ export function devEnvPrefix(env = process.env, platform = process.platform) {
     // --region 经 CINDY_AUTH_REGION 注入 dev-remote-env / Forge / Vite，同一个值
     // 同时决定区域身份与 --endpoints-cdn 的自举 CDN 基址。
     ['CINDY_AUTH_REGION', env.CINDY_AUTH_REGION],
+    ['AWB_PRODUCT_MODE', env.AWB_PRODUCT_MODE],
+    ['AWB_CONTROL_PLANE_URL', env.AWB_CONTROL_PLANE_URL],
     ['XDT_VOICE_INPUT_RECORD', env.XDT_VOICE_INPUT_RECORD],
     // 登录 scenario harness(dev-only 状态遍历,implementation-plan Step 0):
     // XDT_LOGIN_SCENARIO 由 authManager 消费(附录 A 值域);
@@ -917,9 +916,8 @@ async function main() {
   } else if (startupConfig && mode === 'remote' && startupConfig.endpointManifestFile) {
     console.log(`==> Endpoint manifest: ${startupConfig.endpointManifestFile}`);
   }
-  // --isolated[=<名字>]: dev 使用独立的 userData 目录(数据库/登录态/会话全部与
-  // 正式版隔离,首次要重新登录 Beatrice 账号)。不带名字 = 当前区域默认沙箱;
-  // 带名字 = 在区域沙箱名后追加 `-<名字>`,每个名字一条,可同时多开。
+  // --isolated[=<名字>]:dev 使用独立 userData。无名与名字 dev 都落在固定日常
+  // profile Beatrice-dev；其它名字落在 Beatrice-dev-<名字>，只供并行 worktree 临时使用。
   // 实现:置 XDT_USER_DATA_DIR(主进程入口只在非 packaged 时应用,见
   // apps/desktop/src/main/index.ts),经 devEnvPrefix 白名单透传给 dev 进程。
   // 已手动设了 XDT_USER_DATA_DIR 时尊重用户的值,不覆盖。
@@ -940,10 +938,10 @@ async function main() {
       }
     }
     process.env.XDT_ISOLATED = '1';
-    if (isolationName) process.env.XDT_ISOLATED_NAME = isolationName;
+    process.env.XDT_ISOLATED_NAME = isolationName || 'dev';
     if (!process.env.XDT_USER_DATA_DIR) {
-      process.env.XDT_USER_DATA_DIR = defaultIsolatedUserDataDir(isolationName, selectedRegion);
-      // 可信纪元信号:仅当目录由本脚本按 -dev2 纪元派生时携带,主进程据此允许
+      process.env.XDT_USER_DATA_DIR = defaultIsolatedUserDataDir(isolationName);
+      // 可信纪元信号:仅当目录由本脚本按当前隔离目录规则派生时携带,主进程据此允许
       // 显式 env 覆写命中纪元判定。用户手动设 XDT_USER_DATA_DIR(上面的分支不
       // 进入)或旧 checkout 启动都不带该信号 → 观察模式,防旧代码对同一显式
       // 路径以默认身份打开造成双身份互写(#912 review P1)。

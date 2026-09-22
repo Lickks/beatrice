@@ -8,7 +8,7 @@
  * 条目的 ACL(#871)。
  *
  * 收窄语义 —— 只隔离「显式声明隔离意图(`--isolated` / `XDT_ISOLATED=1`)**且目录为
- * 纪元派生路径**(<userData>-dev2[-<名字>],由 devCliFlags.isolatedDirIsEpochDerived
+ * 可信派生路径**(Beatrice-dev[-<名字>],由 devCliFlags.isolatedDirIsEpochDerived
  * 判定;调用方把两者的合取作为本函数的 isolated 入参)」的 dev 沙箱——显式指向其它
  * 目录的隔离启动不标记,防同一目录被「--isolated + 覆写」与「裸覆写 / 旧 checkout」
  * 等受支持启动形态以两种钥匙串身份轮流打开(review 反馈 P1 第十二轮):
@@ -27,7 +27,7 @@
  *    P1 第八轮)。
  *  - 覆写目录的**非认领启动**(裸 `XDT_USER_DATA_DIR`,或 `--isolated` 指向非纪元
  *    目录)进入观察模式:绝不认领 CindyDev,但目录已带标记时依标记运行——裸覆写
- *    指向已按 CindyDev 认领的 `-dev2` 沙箱是受支持形态,若因缺隔离旗标就跳过标记、
+ *    指向已按 BeatriceDev 认领的隔离沙箱是受支持形态,若因缺隔离旗标就跳过标记、
  *    以默认身份打开,同一 profile 会被两种身份轮流打开互毁密文(review 反馈 P1
  *    第十四轮)。标记不可读/不可识别同样 abort。
  *  - 空 profile 的身份在**两种模式下都原子落定**:认领模式认领 CindyDev,观察模式
@@ -190,11 +190,14 @@ export function resolveDevKeychainDecision(input: {
   if (first !== null) return first;
 
   if (input.io.profileHasData()) {
-    // 无标记但有数据:复查标记,关掉「对手在首读后发布标记+数据」的并发窗口;
-    // 复查确证 absent 才是真旧沙箱/外来目录,永久保持默认名且不落标记
-    // (存量密文绑定默认条目,零迁移只对新沙箱成立)。
+    // 无标记但有数据:复查标记,关掉「对手在首读后发布标记+数据」的并发窗口。
     const recheck = interpretMarker(input.io.readMarker(), devName, defaultName, input.io);
-    return recheck ?? { kind: 'keep-default' };
+    if (recheck !== null) return recheck;
+    // 可信派生目录承诺使用独立身份。若已有数据却没有标记，可能是旧 checkout
+    // 留下的 Beatrice 身份 profile；静默沿用会与正式版共用钥匙串，必须拒绝。
+    if (input.isolated) return { kind: 'abort', reason: '可信隔离目录已有数据但缺少身份标记' };
+    // 裸覆写的观察模式仍兼容外来/旧目录，不擅自改变其存量密文身份。
+    return { kind: 'keep-default' };
   }
 
   // 空 profile:原子认领本模式的身份。
