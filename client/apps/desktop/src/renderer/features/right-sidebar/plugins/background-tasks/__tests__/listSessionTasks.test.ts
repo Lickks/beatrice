@@ -651,6 +651,46 @@ describe('孤儿后台命令行的命令 / 输出文件回捞', () => {
     });
   });
 
+  it('没转后台的前台 Bash 不列(跑中与跑完都不列),其输出文件跑完即删', () => {
+    const fg = makeUpdate({
+      taskId: 'fg-1',
+      taskType: 'local_bash',
+      parentToolUseId: 'tu-fg',
+      outputFile: '/h/tasks/fg-1.output',
+    });
+    const fgUse = toolUse('m1', 'tu-fg', 'Bash', { command: 'curl -sS https://github.com' });
+    const running = listSessionTasks({
+      messages: [fgUse],
+      taskUpdates: aliasedMap(fg),
+      isSessionStreaming: true,
+    });
+    expect([...running.running, ...running.completed]).toHaveLength(0);
+    const done = listSessionTasks({
+      messages: [fgUse, toolResult('m2', 'tu-fg', '200')],
+      taskUpdates: aliasedMap({ ...fg, status: 'completed' }),
+      isSessionStreaming: true,
+    });
+    expect([...done.running, ...done.completed]).toHaveLength(0);
+  });
+
+  it('前台 Bash 中途转后台(有同 taskId 的启动回执)照常列出', () => {
+    const bg = makeUpdate({ taskId: 'bg-3', taskType: 'local_bash', parentToolUseId: 'tu-3' });
+    const { running } = listSessionTasks({
+      messages: [
+        toolUse('m1', 'tu-3', 'Bash', { command: 'pnpm dev' }),
+        toolResult(
+          'm2',
+          'tu-3',
+          'Command running in background with ID: bg-3. Output is being written to: /h/tasks/bg-3.output.',
+        ),
+      ],
+      taskUpdates: aliasedMap(bg),
+      isSessionStreaming: true,
+    });
+    expect(running).toHaveLength(1);
+    expect(running[0]).toMatchObject({ taskId: 'bg-3', command: 'pnpm dev', outputFile: '/h/tasks/bg-3.output' });
+  });
+
   it('taskType 缺失但带 output_file 的孤儿判成 bash(否则没有详情入口)', () => {
     const orphan = makeUpdate({ taskId: 'bg-2', outputFile: '/h/tasks/bg-2.output' });
     const { running } = listSessionTasks({

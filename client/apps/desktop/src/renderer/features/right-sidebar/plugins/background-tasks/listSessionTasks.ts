@@ -351,10 +351,16 @@ export function listSessionTasks(input: {
   // Bash 的命令原文按 toolUseId 建索引(不看 run_in_background:孤儿回捞的入口是
   // taskId / parentToolUseId,发起行是否被识别成后台任务无关)。
   const bashCommandByToolUseId = new Map<string, string>();
+  // 前台 Bash(未带 run_in_background)的 toolUseId:Claude Code 给前台命令也发
+  // local_bash 任务事件(便于中途转后台),跑完即删输出文件。它没转后台就不是后台任务。
+  const foregroundBashToolUseIds = new Set<string>();
   for (const m of messages) {
     if (m.role !== 'tool_use') continue;
     const { toolName, toolInput, toolUseId } = readToolCall(m);
     if (toolName !== 'Bash' || !toolUseId) continue;
+    if (!isRecord(toolInput) || toolInput.run_in_background !== true) {
+      foregroundBashToolUseIds.add(toolUseId);
+    }
     const command = readInputString(toolInput, ['command']);
     if (command && !bashCommandByToolUseId.has(toolUseId)) {
       bashCommandByToolUseId.set(toolUseId, command);
@@ -484,6 +490,15 @@ export function listSessionTasks(input: {
       }
       seenTaskIds.add(update.taskId);
       const kind = deriveKind(undefined, update);
+      // 前台命令:转后台会留下带同一 taskId 的启动回执,没有回执就不列。
+      if (
+        kind === 'bash' &&
+        update.parentToolUseId &&
+        foregroundBashToolUseIds.has(update.parentToolUseId) &&
+        !bashLaunchByTaskId.has(update.taskId)
+      ) {
+        continue;
+      }
       // 孤儿 bash 回捞:命令原文按 parentToolUseId、否则按启动回执反查到的
       // toolUseId 取;输出文件在事件没带 output_file 时退回回执里的路径。
       const launch = kind === 'bash' ? bashLaunchByTaskId.get(update.taskId) : undefined;
