@@ -420,8 +420,12 @@ class NodeOperations:
     def engine_update_status(self, params: dict[str, Any]) -> dict[str, Any]:
         if self.engine_updates is None:
             raise NodeOpsError("engine updater unavailable", "unsupported")
+        return {**self.engine_updates.status(), "running_versions": self._running_engine_versions()}
+
+    @staticmethod
+    def _running_engine_versions() -> dict[str, str | None]:
         from awb_common.engine import models
-        return {**self.engine_updates.status(), "running_versions": {ENGINE_CLAUDE: models._claude_code_version(), ENGINE_CODEX: models._codex_version()}}
+        return {ENGINE_CLAUDE: models._claude_code_version(), ENGINE_CODEX: models._codex_version()}
 
     def engine_update_apply(self, params: dict[str, Any]) -> dict[str, Any]:
         if self.engine_updates is None:
@@ -433,6 +437,9 @@ class NodeOperations:
             raise NodeOpsError("engine and version are required", "bad_params")
         if engine in self.explicit_engine_binaries:
             raise NodeOpsError("engine binary is explicitly managed on this node", "engine_binary_overridden")
+        # 在用的已是目标版本（常见于镜像自带版本）就不装，免得白停一轮任务。
+        if self._running_engine_versions().get(engine) == version.lstrip("v"):
+            return {"ok": True, "engine": engine, "version": version, "state": "applied", "idempotent": True}
         try:
             return self.engine_updates.apply(
                 engine, version, task_id=task_id,

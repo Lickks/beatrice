@@ -14,7 +14,7 @@ import pytest
 from awb_node.engine_update import EngineRuntimeManager, EngineUpdateError, _version
 from awb_node.session.ccmgr import CcMgrHost
 from awb_node.session.codex_host import CodexHost
-from awb_common.node_ops import NodeOperations
+from awb_common.node_ops import NodeOperations, NodeOpsError
 
 
 def test_version_rejects_shell_path() -> None:
@@ -324,3 +324,17 @@ def test_node_status_reports_running_versions(monkeypatch: pytest.MonkeyPatch) -
     ops = object.__new__(NodeOperations)
     ops.engine_updates = Updates()
     assert ops.engine_update_status({})["running_versions"] == {"claude": "2.1.3", "codex": None}
+
+
+def test_apply_skips_when_running_version_is_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Updates:
+        def apply(self, *args: object, **kwargs: object) -> dict:
+            raise AssertionError("already on target, must not reinstall or stop daemons")
+
+    monkeypatch.setattr(NodeOperations, "_running_engine_versions", staticmethod(lambda: {"claude": "2.1.3", "codex": "0.8.0"}))
+    ops = object.__new__(NodeOperations)
+    ops.engine_updates = Updates()
+    ops.explicit_engine_binaries = set()
+    assert ops.engine_update_apply({"engine": "codex", "version": "0.8.0"})["idempotent"] is True
+    with pytest.raises(NodeOpsError, match="must not reinstall"):
+        ops.engine_update_apply({"engine": "claude", "version": "2.1.4"})
