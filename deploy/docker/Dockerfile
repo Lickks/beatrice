@@ -93,8 +93,9 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && npm -v
 
 ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG CLAUDE_CODE_VERSION=2.1.280
 RUN npm config set registry "$NPM_REGISTRY" \
-    && npm install -g @anthropic-ai/claude-code \
+    && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && claude --version
 
 # codex standalone from the official installer (GitHub release tarball), NOT

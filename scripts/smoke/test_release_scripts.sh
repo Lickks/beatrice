@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 EXPORT="$ROOT/deploy/production/offline/export-release.sh"
+DOCKERFILE="$ROOT/deploy/docker/Dockerfile"
 SQL="$ROOT/deploy/production/sql/init-databases.sql"
 CP_SCHEMA="$ROOT/deploy/production/sql/init-schema-control.sql"
 NODE_SCHEMA="$ROOT/deploy/production/sql/init-schema-node.sql"
@@ -19,6 +20,10 @@ bash -n "$EXPORT"
 assert_contains "$EXPORT" 'bun install --frozen-lockfile'
 assert_contains "$EXPORT" 'bun run build'
 assert_contains "$EXPORT" 'bun run --filter @cindy/maker-cc-manager bundle'
+assert_contains "$EXPORT" 'docker run --rm --entrypoint claude "$NODE_TAG" --version'
+assert_contains "$EXPORT" 'ACTUAL_CLAUDE_CODE_VERSION == "$EXPECTED_CLAUDE_CODE_VERSION"'
+assert_contains "$DOCKERFILE" 'ARG CLAUDE_CODE_VERSION='
+assert_contains "$DOCKERFILE" '@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}'
 assert_contains "$EXPORT" 'deploy/production/sql/'
 assert_contains "$EXPORT" 'git status --porcelain'
 assert_contains "$EXPORT" '--allow-dirty'

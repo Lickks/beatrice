@@ -76,6 +76,13 @@ printf 'Building production images...\n'
 docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
 docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
 
+EXPECTED_CLAUDE_CODE_VERSION=$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' "$REPO_ROOT/deploy/docker/Dockerfile")
+[[ -n $EXPECTED_CLAUDE_CODE_VERSION ]] || die "CLAUDE_CODE_VERSION is not pinned in deploy/docker/Dockerfile"
+ACTUAL_CLAUDE_CODE_VERSION=$(docker run --rm --entrypoint claude "$NODE_TAG" --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+[[ $ACTUAL_CLAUDE_CODE_VERSION == "$EXPECTED_CLAUDE_CODE_VERSION" ]] \
+  || die "execution node Claude Code version mismatch: expected $EXPECTED_CLAUDE_CODE_VERSION, got ${ACTUAL_CLAUDE_CODE_VERSION:-unknown}"
+printf 'Verified Claude Code %s in %s.\n' "$ACTUAL_CLAUDE_CODE_VERSION" "$NODE_TAG"
+
 cleanup() {
   if [[ -n ${STAGING_DIR:-} && -d ${STAGING_DIR:-} ]]; then rm -rf "$STAGING_DIR"; fi
 }
