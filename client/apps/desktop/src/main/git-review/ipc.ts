@@ -9,6 +9,10 @@ import { promises as fs } from 'node:fs';
 
 import { BrowserWindow, ipcMain, shell } from 'electron';
 
+import type { AgentKind } from '@cindy/maker-core';
+
+import { isProjectDraftRightSidebarSessionId } from '../../shared/rightSidebarDraftSession.js';
+
 import { requireNonNegativeInt, requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
 import { enqueueGitRepoWrite } from '../git-snapshot/gitRepoWriteQueue.js';
 import { isSafeBranchBaseRef, readBranchDiff, readBranchFileDiff } from './branchReader.js';
@@ -475,6 +479,7 @@ export async function runReviewCommitMessageSuggestion(
   sessionId: string,
   includeUnstaged: boolean,
   deps: Pick<GitReviewDeps, 'resolveScope'> = { resolveScope: resolveReviewScope },
+  draftAgentKind: AgentKind | null = null,
 ): Promise<{ message: string | null }> {
   const scope = await deps.resolveScope(sessionId);
   if (scope.disabledReason || !scope.repoRoot) {
@@ -487,11 +492,23 @@ export async function runReviewCommitMessageSuggestion(
   const message = await suggestCommitMessage({
     sessionId,
     scope,
-    agentKind: await readSessionAgentKind(sessionId),
+    agentKind: draftAgentKind ?? await readSessionAgentKind(sessionId),
     includeUnstaged,
     language: getResolvedMainLocale(),
   });
   return { message };
+}
+
+/**
+ * 新会话还没发消息时没有会话行，引擎只能由渲染端报输入框当前的选择；
+ * 真实会话一律以会话行为准，传了也不认。
+ */
+export function parseDraftAgentKind(sessionId: string, value: unknown): AgentKind | null {
+  if (value === undefined || !isProjectDraftRightSidebarSessionId(sessionId)) return null;
+  if (value !== 'claude-code' && value !== 'codex' && value !== 'pi') {
+    throwIpcError('INVALID_PARAMS', 'draftAgentKind is invalid');
+  }
+  return value;
 }
 
 export function parseSessionId(payload: unknown): string {
@@ -1043,9 +1060,10 @@ export function registerGitReviewIpc(options: GitReviewIpcOptions = {}): void {
     const obj = requireObject(payload);
     const sessionId = requireString(obj.sessionId, 'sessionId');
     const includeUnstaged = readOptionalBoolean(obj, 'includeUnstaged') === true;
+    const draftAgentKind = parseDraftAgentKind(sessionId, obj.draftAgentKind);
     try {
       return await withSessionReviewExecution(sessionId, () =>
-        runReviewCommitMessageSuggestion(sessionId, includeUnstaged));
+        runReviewCommitMessageSuggestion(sessionId, includeUnstaged, undefined, draftAgentKind));
     } catch (err) {
       rethrowReviewIpcError(err);
     }

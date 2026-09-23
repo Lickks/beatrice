@@ -78,6 +78,9 @@ import { canSwitchGitBranch } from '@/features/git/gitBranchSwitcherLogic';
 import { makerChatStore } from '@/lib/makerChatStore';
 import { subscribeTurnChangeSetUpdated } from '@/lib/makerTransport';
 import { isAwbBackedSession } from '../../../../../shared/awbProfile';
+import { dbToMakerAgentKind } from '../../../../../shared/agentKindConversion';
+import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
+import { getDraft } from '@/state/newMakerDraft';
 import { openFileInSidebarFileBrowser } from '../../lib/openInSidebarFileBrowser';
 import { extractIpcError } from '@/utils/ipcError';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -1118,7 +1121,15 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
   // 只在用户点「生成」时才把 diff 交给模型;失败按软失败处理,输入框内容不动。
   const suggestCommitMessage = useCallback(async (includeUnstaged: boolean): Promise<string | null> => {
     if (!sessionId) return null;
-    const result = await window.electronAPI.gitReview.suggestCommitMessage({ sessionId, includeUnstaged });
+    // 新会话还没发消息：主进程查不到会话引擎，用输入框当前选的，辅助模型才对得上。
+    const draftAgentKind = isProjectDraftRightSidebarSessionId(sessionId)
+      ? dbToMakerAgentKind(getDraft().vendor)
+      : undefined;
+    const result = await window.electronAPI.gitReview.suggestCommitMessage({
+      sessionId,
+      includeUnstaged,
+      ...(draftAgentKind ? { draftAgentKind } : {}),
+    });
     return result.message;
   }, [sessionId]);
 

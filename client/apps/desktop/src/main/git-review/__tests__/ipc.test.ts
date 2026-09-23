@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   parseCommitDiffPayload,
+  parseDraftAgentKind,
   parseGraphPayload,
   parseHunkPayload,
   parseImagePreviewPayload,
@@ -15,6 +16,7 @@ import {
   runReviewSwitch,
 } from '../ipc';
 import type { FileDiff, GitReviewDeps, ReviewScope, ReviewStatus } from '../types';
+import { makeProjectDraftRightSidebarSessionId } from '../../../shared/rightSidebarDraftSession';
 
 const HEX_OID = '0123456789abcdef0123456789abcdef01234567';
 const SHORT_HEX_OID = 'abc1234';
@@ -64,6 +66,14 @@ describe('git-review IPC payload guards', () => {
     });
     expect(() => parseGraphPayload({ skip: 0 })).toThrow(/\[INVALID_PARAMS\]/);
     expect(() => parseGraphPayload({ sessionId: 's1', skip: -1 })).toThrow(/\[INVALID_PARAMS\]/);
+  });
+
+  it('takes the composer engine only for a not-yet-sent draft', () => {
+    const draft = makeProjectDraftRightSidebarSessionId('awb://ws-1', 'awb');
+    expect(parseDraftAgentKind(draft, 'codex')).toBe('codex');
+    expect(parseDraftAgentKind(draft, undefined)).toBeNull();
+    expect(parseDraftAgentKind('session-uuid-1', 'codex')).toBeNull();
+    expect(() => parseDraftAgentKind(draft, 'gpt')).toThrow(/\[INVALID_PARAMS\]/);
   });
 
   it('rejects unsafe file targets before write operations reach stageOps', () => {

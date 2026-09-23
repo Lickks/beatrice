@@ -4645,6 +4645,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     suggestCommitMessage: (params: {
       sessionId: string;
       includeUnstaged?: boolean;
+      /** 新会话还没发消息时输入框选的引擎；真实会话以会话行为准。 */
+      draftAgentKind?: 'claude-code' | 'codex' | 'pi';
     }): Promise<{ message: string | null }> =>
       ipcRenderer.invoke('git-review:suggest-commit-message', params),
     localBranches: (params: { sessionId: string }): Promise<ReviewLocalBranchListData> =>
