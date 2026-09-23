@@ -60,7 +60,7 @@ import { openTerminalFromShortcut } from '@/features/right-sidebar/lib/openTermi
 import { TerminalDockHost } from '@/features/workspace-terminal/TerminalDockHost';
 import { useTerminalDock } from '@/features/workspace-terminal/useTerminalDock';
 import { TerminalToggleButton } from '@/components/layout/TerminalToggleButton';
-import { openTerminalInHost } from '@/features/workspace-terminal/actions';
+import { openTerminalInHost, useWorkspaceTerminalBucket } from '@/features/workspace-terminal/actions';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
@@ -284,9 +284,6 @@ export function MainLayout() {
     open: terminalPanelOpen,
     toggle: toggleTerminal,
   } = useTerminalDock();
-  /** 终端面板在当前停靠位置上是否真的显示（开关按钮的选中态与 aria 都用它）。 */
-  const terminalPanelVisible =
-    terminalDock === 'bottom' ? terminalPanelOpen : terminalPanelShowing;
   const rightSidebarSessionIdRef = useRef(rightSidebarSessionId);
   rightSidebarSessionIdRef.current = rightSidebarSessionId;
   const declareRightSidebarSessionId = useCallback(
@@ -315,6 +312,12 @@ export function MainLayout() {
     remoteHostId: string | null;
     deviceLinkDeviceId?: string | null;
   }>({ workdir: '', remoteHostId: null, deviceLinkDeviceId: undefined });
+  const { bucket: terminalBucket } = useWorkspaceTerminalBucket(rightSidebarWorkdirInfo.workdir);
+  /** 终端面板在当前停靠位置上是否真的显示（开关按钮的选中态与 aria 都用它）。 */
+  const terminalPanelVisible =
+    terminalBucket.hydrated &&
+    terminalBucket.tabs.length > 0 &&
+    (terminalDock === 'bottom' ? terminalPanelOpen : terminalPanelShowing);
   const setRightSidebarWorkdir = useCallback(
     (workdir: string, remoteHostId: string | null = null, deviceLinkDeviceId?: string | null) =>
       // 同值 bailout(返回 prev 引用):恢复"字符串 state 同值不重渲染"的旧语义。
@@ -1092,6 +1095,20 @@ export function MainLayout() {
    * 什么都不会发生（空面板没有可看的东西）。
    */
   const handleToggleTerminal = useCallback(() => {
+    const hasTerminal = terminalBucket.hydrated && terminalBucket.tabs.length > 0;
+    if (!hasTerminal) {
+      // 当前工作区没有终端时，直接走「打开并确保创建」路径；不能先 toggle 全局状态，
+      // 否则第一次点击只会把上一个工作区遗留的展开态关掉。
+      if (terminalDock === 'sidebar') {
+        const sessionId = rightSidebarSessionIdRef.current;
+        if (sessionId) requestRightSidebarVisibility('open', { sessionId });
+      }
+      void openTerminalInHost().catch((err) => {
+        applicationMenuLog.warn('toggle terminal failed to ensure a terminal', err);
+      });
+      return;
+    }
+
     const visible = terminalDock === 'bottom' ? terminalPanelOpen : terminalPanelShowing;
     if (visible) {
       toggleTerminal();
@@ -1104,11 +1121,7 @@ export function MainLayout() {
       if (sessionId) requestRightSidebarVisibility('open', { sessionId });
     }
     toggleTerminal();
-    // 「开」这一侧如果这个工作区还没有终端，补一条 —— 否则展开的是个空面板。
-    void openTerminalInHost().catch((err) => {
-      applicationMenuLog.warn('toggle terminal failed to ensure a terminal', err);
-    });
-  }, [terminalDock, terminalPanelOpen, terminalPanelShowing, toggleTerminal]);
+  }, [terminalBucket, terminalDock, terminalPanelOpen, terminalPanelShowing, toggleTerminal]);
   useAppShortcut('open-terminal', () => {
     const sessionId = rightSidebarSessionId;
     if (!rightSidebarAvailable || !sessionId) return false;
