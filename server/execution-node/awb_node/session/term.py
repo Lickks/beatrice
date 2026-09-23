@@ -30,6 +30,7 @@ import struct
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -81,6 +82,12 @@ _MAX_SESSIONS_PER_WORKSPACE = 8
 # does trip, the victim is the least-recently-active shell across workspaces.
 _MAX_SESSIONS_PER_OPERATOR = 24
 _READ_CHUNK = 64 * 1024
+
+# An open terminal keeps one thread parked in `_read_master` for its whole life.
+# It gets its own pool so open shells cannot drain the default pool that runs
+# every other RPC (fs / git / workspace) on the node.
+# ponytail: fixed cap; shells past it queue for a free reader, raise if nodes host more.
+_TERM_IO_EXECUTOR = ThreadPoolExecutor(max_workers=256, thread_name_prefix="term-io")
 
 # Why a session went away, reported on the exit frame so the desktop can say
 # something truer than "process exited". None = the shell really did exit.
@@ -783,7 +790,7 @@ class TermHost:
                     else:
                         continue
                     try:
-                        await loop.run_in_executor(None, session.write, data)
+                        await loop.run_in_executor(_TERM_IO_EXECUTOR, session.write, data)
                     except OSError:
                         break
             except Exception:
@@ -796,7 +803,7 @@ class TermHost:
                 while not stop.is_set():
                     try:
                         chunk = await loop.run_in_executor(
-                            None, self._read_master, session.master_fd
+                            _TERM_IO_EXECUTOR, self._read_master, session.master_fd
                         )
                     except OSError:
                         break
