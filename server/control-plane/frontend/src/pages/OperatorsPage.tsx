@@ -118,7 +118,6 @@ export default function OperatorsPage() {
       <div className="page-head">
         <div>
           <h1 className="page-title">账号</h1>
-          <p className="page-desc">Control Plane 统一账号、节点归属及节点聚合状态。</p>
         </div>
         <button className="secondary" onClick={() => load().catch((e: Error) => setErr(e.message))}>
           <IconRefresh />
@@ -196,16 +195,10 @@ export default function OperatorsPage() {
               账号
               <input autoFocus value={username} onChange={(event) => setUsername(event.target.value)} required autoComplete="off" placeholder="alice" />
             </label>
-            <p className="muted" style={{ marginTop: ".5rem", maxWidth: 560 }}>
-              服务端会生成随机一次性初始密码，创建成功后仅显示一次。
-            </p>
           </div>
           <div className="form-section">
             <div className="form-section-title">节点分配</div>
             <NodeSelect nodes={nodes} value={homeNodeId} onChange={setHomeNodeId} required />
-            <p className="muted" style={{ marginTop: ".5rem", maxWidth: 560 }}>
-              必须显式指定归属节点，不自动分配。离线只作警告，不阻止创建。
-            </p>
           </div>
         </form>
       </Modal>

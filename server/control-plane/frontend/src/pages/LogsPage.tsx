@@ -201,11 +201,6 @@ export default function LogsPage() {
       <div className="page-head">
         <div>
           <h1 className="page-title">日志</h1>
-          <p className="page-desc">
-            按<strong>日期</strong>列出这一天的日志<strong>文件</strong>，按<strong>归属</strong>
-            （控制面 / 节点 / 账号）收拢。日志按天归档、保留 30 天，<strong>只供下载、不预览</strong>
-            ——单独下一个文件，或整个归属打成一个 zip。
-          </p>
         </div>
         <div className="row">
           <button className="secondary" disabled={busy} onClick={() => void downloadDay()} type="button">

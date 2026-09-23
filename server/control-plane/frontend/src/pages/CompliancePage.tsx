@@ -95,13 +95,6 @@ export default function CompliancePage() {
       <div className="page-head">
         <div>
           <h1 className="page-title">合规审查</h1>
-          <p className="page-desc">
-            引擎侧的安全策略拦下某一轮时，这里记一条：Claude 走 Anthropic 官方分类器，
-            Codex 走 app-server 回的结构化拒答，两边的分类取值不通用，所以明细里标了引擎。
-            注意其中一部分对用户本人也是
-            <strong>无感的</strong>——被拦后客户端可能换个模型重来一遍，他只看到一个正常答案。
-            账号级的处置（官方告警、风控、封号）走带外通道，这里看不到。
-          </p>
         </div>
         <button
           className="icon-btn"

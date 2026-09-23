@@ -224,14 +224,14 @@ a.link svg {
 }
 
 .brand-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--faint);
   letter-spacing: 0.02em;
 }
 
 .side .nav-label {
   padding: 0.9rem 0.6rem 0.35rem;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -291,7 +291,7 @@ a.link svg {
 
 .side .side-foot .who {
   padding: 0.35rem 0.6rem 0.45rem;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -1154,7 +1154,7 @@ strong {
 }
 
 .form-section-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -1428,7 +1428,7 @@ button.op-card:hover:not(:disabled) {
 }
 
 .rank-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1569,7 +1569,7 @@ button.op-card:hover:not(:disabled) {
 }
 
 .op-foot {
-  font-size: 11.5px;
+  font-size: 12px;
   text-align: right;
 }
 
@@ -1644,7 +1644,7 @@ button.op-card:hover:not(:disabled) {
   max-width: 520px;
   margin-top: 0.35rem;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -1667,7 +1667,7 @@ button.op-card:hover:not(:disabled) {
 .node-facts dt {
   margin-bottom: 0.2rem;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .node-facts dd {
@@ -1789,7 +1789,7 @@ button.op-card:hover:not(:disabled) {
 
 .resource-update-state {
   color: var(--faint);
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1905,7 +1905,7 @@ button.op-card:hover:not(:disabled) {
 .resource-section-head span {
   margin-left: 0.55rem;
   color: var(--faint);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .resource-table-wrap {
@@ -1968,7 +1968,7 @@ button.op-card:hover:not(:disabled) {
   max-width: 170px;
   margin-top: 1px;
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 400;
   text-overflow: ellipsis;
 }
@@ -1983,7 +1983,7 @@ button.op-card:hover:not(:disabled) {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .resource-workspace-toggle:hover:not(:disabled),
@@ -2037,7 +2037,7 @@ button.op-card:hover:not(:disabled) {
 .resource-workspace-table th,
 .resource-workspace-table td {
   padding: 0.38rem 0.5rem;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .resource-workspace-table th:last-child,
@@ -2058,7 +2058,7 @@ button.op-card:hover:not(:disabled) {
 .resource-detail-section h4 {
   margin: 0 0 0.35rem;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -2086,13 +2086,13 @@ button.op-card:hover:not(:disabled) {
 }
 
 .resource-detail-item strong {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .resource-detail-item span,
 .resource-detail-empty {
   color: var(--faint);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .visually-hidden {
@@ -2202,12 +2202,6 @@ button.release-link:hover:not(:disabled) {
   margin-bottom: 0.8rem;
 }
 
-.release-notice-subtitle {
-  margin-top: 0.2rem;
-  color: var(--faint);
-  font-size: 12px;
-}
-
 .release-notice-tools {
   display: flex;
   flex-wrap: wrap;
@@ -2257,7 +2251,7 @@ button.release-link:hover:not(:disabled) {
   border-radius: 9px;
   background: var(--border);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 18px;
 }
 
@@ -2320,12 +2314,6 @@ button.release-link:hover:not(:disabled) {
 
 .release-add-topic {
   margin-top: 0.75rem;
-}
-
-.release-notice-hint {
-  margin: 0.65rem 0 0;
-  color: var(--faint);
-  font-size: 12px;
 }
 
 .release-preview-label {
@@ -2419,7 +2407,7 @@ button.release-link:hover:not(:disabled) {
 .release-preview-contributors {
   margin-left: auto;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .release-preview-empty {
@@ -2460,7 +2448,7 @@ button.release-link:hover:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .file-button {
@@ -2667,7 +2655,7 @@ button.release-link:hover:not(:disabled) {
 .model-browser-item-meta {
   flex: none;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2716,7 +2704,7 @@ button.release-link:hover:not(:disabled) {
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .effort-chip.on {
@@ -2753,15 +2741,6 @@ button.release-link:hover:not(:disabled) {
   }
 }
 
-/* 配置引导：模型分组页顶部的三步说明 */
-.setup-steps {
-  margin: .4rem 0 .8rem;
-  padding-left: 1.2rem;
-  color: var(--fg);
-  font-size: 12.5px;
-  line-height: 1.9;
-}
-
 /* 勾选项主标题 + 灰色副行（模型 id / 现属分组） */
 label.checkbox-inline.picker-row {
   align-items: flex-start;
@@ -2775,7 +2754,7 @@ label.checkbox-inline.picker-row > span {
 }
 
 .picker-sub {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .model-group-picker {

@@ -440,9 +440,6 @@ export default function UsagePage() {
       });
       return {
         title: operatorName,
-        desc: selectedNode
-          ? `${selectedNode.name} 上该账号的消耗。点节点可看它在其他机器上的历史。`
-          : "该账号在各节点上的消耗。改派后旧节点历史仍留在原节点。",
         totals: totalsFromOp(source),
         daily: source?.daily || [],
         models: [] as ModelRow[],
@@ -457,9 +454,6 @@ export default function UsagePage() {
     if (selectedNode) {
       return {
         title: selectedNode.name,
-        desc: selectedNode.error
-          ? `该节点用量拉取失败：${selectedNode.error}`
-          : "该节点在选定日期内的消耗。点账号可继续下钻。",
         totals: selectedNode.totals || EMPTY_TOTALS,
         daily: selectedNode.daily || [],
         models: selectedNode.models || [],
@@ -473,7 +467,6 @@ export default function UsagePage() {
     }
     return {
       title: "全部节点",
-      desc: "平台用量。点节点或账号下钻；失败节点不计入合计。",
       totals: data.totals || EMPTY_TOTALS,
       daily: data.daily || [],
       models: data.models || [],
@@ -527,7 +520,6 @@ export default function UsagePage() {
             )}
           </p>
           <h1 className="page-title">{view?.title || "用量"}</h1>
-          <p className="page-desc">{view?.desc || "跨执行节点的 token 消耗。"}</p>
         </div>
         <div className="row" style={{ gap: ".6rem", flexWrap: "wrap" }}>
           <div className="range-presets">

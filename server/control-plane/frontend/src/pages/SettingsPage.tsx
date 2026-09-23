@@ -933,7 +933,7 @@ export default function SettingsPage() {
 
   return <div>
     <div className="page-head">
-      <div><h1 className="page-title">Control Plane 设置</h1><p className="page-desc">管理所有节点共享的默认配置。Claude 凭据和订阅由各节点详情单独维护。</p></div>
+      <div><h1 className="page-title">Control Plane 设置</h1></div>
       <button className="secondary" type="button" disabled={busy} onClick={() => void load()}><IconRefresh />刷新</button>
     </div>
     {error && <p className="err">{error}</p>}
@@ -949,7 +949,7 @@ export default function SettingsPage() {
         <div><dt>网关</dt><dd>{form.gatewayUrl || "-"}</dd></div><div><dt>对外地址</dt><dd>{form.publicUrl || "-"}</dd></div>
         <div><dt>GitLab</dt><dd>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</dd></div>
       </dl>}{settings?.engine?.error && <p className="err">{settings.engine.error}</p>}</section>
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前发版</h3><p className="muted">安装包与更新公告由 Control Plane 统一发布。</p></div><Link className="btn secondary" to="/client-releases">管理发版</Link></div>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前发版</h3></div><Link className="btn secondary" to="/client-releases">管理发版</Link></div>
         {releaseError && <p className="resource-warning">{releaseError}</p>}{release ? <dl className="node-facts"><div><dt>当前版本</dt><dd>{release.version}</dd></div><div><dt>发布日期</dt><dd>{release.date || "-"}</dd></div><div><dt>状态</dt><dd>{release.status || "-"}</dd></div><div><dt>中文公告</dt><dd>{releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"}</dd></div></dl> : !releaseError && <div className="empty">当前没有已发布版本</div>}
       </section>
     </>}
@@ -958,7 +958,7 @@ export default function SettingsPage() {
       <form className="panel" onSubmit={saveConnection}><h3>对外访问</h3><div className="row">
         <label style={{ flex: 1, minWidth: 260 }}>对外访问地址<input value={form.publicUrl} onChange={(event) => setField("publicUrl", event.target.value)} placeholder="https://awb.example.com" /></label>
         <button type="submit" disabled={busy}>保存连接设置</button>
-      </div><p className="muted">认证模式和模型目录在「模型与认证」。这里只改 Control Plane 对外地址。</p></form>
+      </div></form>
       <form className="panel" onSubmit={saveGitlab}><h3>GitLab 反馈</h3><div className="row"><label style={{ flex: 1 }}>GitLab 地址<input value={form.gitlabUrl} onChange={(event) => setField("gitlabUrl", event.target.value)} placeholder="https://git.example.com" /></label><label style={{ flex: 1 }}>项目路径<input value={form.gitlabProject} onChange={(event) => setField("gitlabProject", event.target.value)} placeholder="group/repo" /></label></div>
         <div className="row" style={{ marginTop: ".8rem" }}><label style={{ flex: 1 }}>Project Access Token<span style={{ display: "flex", gap: ".4rem" }}><input type={showGitlabToken ? "text" : "password"} autoComplete="off" value={form.gitlabToken} onChange={(event) => { setField("gitlabToken", event.target.value); setGitlabTokenDirty(true); }} placeholder={settings?.gitlab?.token_configured ? `已配置 ${settings.gitlab.token_fingerprint || ""}` : "未配置"} /><button type="button" className="secondary" disabled={!form.gitlabToken} onClick={() => setShowGitlabToken((value) => !value)}>{showGitlabToken ? "隐藏" : "显示"}</button>{settings?.gitlab?.token_configured && <button type="button" className="danger" onClick={() => setConfirmClearSecret("gitlab")}>清除</button>}</span></label><button type="submit" disabled={busy}>保存 GitLab</button></div>
       </form>
@@ -966,7 +966,6 @@ export default function SettingsPage() {
 
     {tab === "models" && <>
       <form className="panel" onSubmit={saveAuth}><h3>认证模式</h3>
-      <p className="muted">两个引擎各选各的：可以让 Claude 走订阅、Codex 走网关，互不影响。</p>
       <div className="row">
         <label style={{ flex: 1, minWidth: 240 }}>Claude<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
         <label style={{ flex: 1, minWidth: 240 }}>Codex<select value={form.codexAuthMode} onChange={(event) => setField("codexAuthMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
@@ -976,8 +975,8 @@ export default function SettingsPage() {
         <label style={{ flex: 1, minWidth: 260 }}>网关 API Key<span style={{ display: "flex", gap: ".4rem" }}><input type={showGatewayKey ? "text" : "password"} autoComplete="off" value={form.gatewayKey} onChange={(event) => { setField("gatewayKey", event.target.value); setGatewayKeyDirty(true); }} placeholder={settings?.gateway?.api_key_configured ? `已配置 ${settings.gateway.api_key_fingerprint || ""}` : "未配置"} /><button type="button" className="secondary" disabled={!form.gatewayKey} onClick={() => setShowGatewayKey((value) => !value)}>{showGatewayKey ? "隐藏" : "显示"}</button>{settings?.gateway?.api_key_configured && <button type="button" className="danger" onClick={() => setConfirmClearSecret("gateway")}>清除</button>}</span></label>
       </div>}
       <div className="row" style={{ marginTop: ".8rem" }}><button type="submit" disabled={busy}>保存认证设置</button></div>
-      <p className="muted">网关是开发联调路径，两个引擎共用同一份网关地址与 Key。选订阅的引擎用各自的订阅凭证：Claude 先在节点详情同步物理机登录目录，Codex 的 ChatGPT 凭证由平台维护。凭据都不在这里填写。</p></form>
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>{MODEL_ENGINE_LABELS[activeEngine]} 模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}两个引擎各有一份目录与覆盖，互不影响；具体谁能用哪些，在「模型分组」页配。</p></div><button type="button" className="secondary" disabled={activeCatalogRefreshing} onClick={() => void refreshActiveCatalog()}><IconRefresh />{activeCatalogRefreshing ? "刷新中..." : `刷新 ${MODEL_ENGINE_LABELS[activeEngine]} 目录`}</button></div>
+      <p className="muted">Claude 订阅凭证在节点详情里同步。</p></form>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>{MODEL_ENGINE_LABELS[activeEngine]} 模型目录</h3></div><button type="button" className="secondary" disabled={activeCatalogRefreshing} onClick={() => void refreshActiveCatalog()}><IconRefresh />{activeCatalogRefreshing ? "刷新中..." : `刷新 ${MODEL_ENGINE_LABELS[activeEngine]} 目录`}</button></div>
       <div className="row" style={{ marginTop: ".6rem" }} role="tablist" aria-label="模型引擎">
         {MODEL_ENGINES.map((engine) => <button key={engine} type="button" role="tab" aria-selected={engine === activeEngine} className={engine === activeEngine ? "" : "secondary"} onClick={() => { setCatalogEngine(engine); setSelectedModelId(null); setModelFilter(""); }}>{MODEL_ENGINE_LABELS[engine]}</button>)}
       </div>
@@ -1000,11 +999,9 @@ export default function SettingsPage() {
           {effortProbing ? "探测中..." : `探测 ${MODEL_ENGINE_LABELS[activeEngine]} 档位`}
         </button>
         {!isSubscriptionMode && <button type="button" className="secondary" disabled={effortProbing} onClick={() => void clearEffortProbe()}>清除探测结果</button>}
-        <span className="muted">{isSubscriptionMode
-          ? "订阅模式的档位直接来自官方目录自报，不需要探测。下面每个模型会标出档位来源。"
-          : "在按模型给出的档位基线上做减法：逐模型真打上游，只去掉上游明确拒绝的档，绝不因网关放行就加档（产生少量真实 token 消耗）。上游一个都没拒时标「推测（未核实）」，不谎报实测。"}</span>
+        {!isSubscriptionMode && <span className="muted">会产生少量真实 token 消耗。</span>}
       </div>
-      <p className="model-test-notice">{activeEngine === "codex" ? "连接测试会按 Codex 的 Responses 协议发一次真实请求。刷新目录只读网关名录，不发推理请求。" : "连接测试会产生少量真实 token 消耗。"}</p>
+      <p className="model-test-notice">连接测试会产生少量真实 token 消耗。</p>
       <div className="model-browser">
         <div className="model-browser-list">
           <input className="model-browser-search" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
@@ -1056,7 +1053,7 @@ export default function SettingsPage() {
               <span className="model-browser-spacer" />
               {overridden && <button type="button" className="danger" disabled={busy} onClick={() => setConfirmDeleteModel(selectedModel.id)}>删除配置</button>}
             </div>
-            <p className="muted model-browser-hint">{isOneshot ? "起标题 / 任务摘要 / help / 审阅这类碎活优先用它。" : `辅助模型用来跑起标题 / 任务摘要 / help / 审阅这类碎活，${MODEL_ENGINE_LABELS[activeEngine]} 下同一时刻只能有一个；不设就自动挑目录里最轻量的。`}</p>
+            <p className="muted model-browser-hint">辅助模型跑起标题、摘要这类碎活，每个引擎只能设一个。</p>
           </>;
         })()}</div>
       </div>
@@ -1064,14 +1061,6 @@ export default function SettingsPage() {
     </>}
 
     {tab === "groups" && <>
-      <section className="panel"><h3>三步配完</h3>
-        <ol className="setup-steps">
-          <li>到「模型与认证」点<b>刷新模型目录</b>。探到的模型才会登记进来，下面才勾得到。</li>
-          <li>在这里<b>新建分组</b>，勾上允许这批人用的模型。</li>
-          <li>把账号<b>挂到分组</b>上（下表「账号」列点「管理成员」），剩下没挂组的人由<b>默认分组</b>兜住。</li>
-        </ol>
-        <p className="muted">分组只决定客户端能看到、能选哪些模型。改完对新拉取的目录生效；已经开着的会话仍带着原来选中的模型，用户重开会话或重新选模型后才受新分组约束。</p>
-      </section>
       {groupsError && <p className="err">{groupsError}</p>}
       <section className="panel"><h3>默认分组</h3>
         <p>{defaultGroup
@@ -1084,7 +1073,7 @@ export default function SettingsPage() {
           </select>
         </label></div>
       </section>
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>分组</h3><p className="muted">共 {groups.length} 个分组。允许的模型按引擎分开勾，同一个模型可以只给一个引擎放行；候选来自当期目录，模型从上游下架后会标成「已下架」，由你决定是否移除。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>分组</h3></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
         <div className="table-wrap"><table><thead><tr><th style={{ width: "22%" }}>分组</th><th>允许的模型</th><th style={{ width: "16%" }}>账号</th><th style={{ width: "16%" }}>操作</th></tr></thead><tbody>
           {groups.map((group) => <tr key={group.id}>
             <td><b>{group.name}</b>{group.id === defaultGroupId && <span className="badge strong" style={{ marginLeft: ".4rem" }}>默认</span>}{group.description && <p className="muted" style={{ margin: 0 }}>{group.description}</p>}</td>
@@ -1122,16 +1111,13 @@ export default function SettingsPage() {
     </>}
 
     {tab === "quota" && <>
-      <section className="panel"><h3>token 额度是怎么算的</h3>
-        <p className="muted">全节点共用一份订阅，这里限的是「每一档 5 小时里，单个账号最多能烧多少 token」（输入 + 输出 + 缓存读写）。超额后该账号发不出新消息，正在跑的那一轮不打断。窗口跟订阅自己的 5 小时档同起同落{quotaResetsAt ? `，本档 ${new Date(quotaResetsAt * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 重置` : "；拿不到订阅快照时按最近 5 小时滚动统计"}。</p>
-      </section>
       {quotaError && <p className="err">{quotaError}</p>}
-      {quotaNodeErrors.map((item) => <p className="resource-warning" key={item.node_id}>节点 {item.node_name || item.node_id} 读取失败，它上面的账号额度和用量这次没取到：{item.error}</p>)}
+      {quotaNodeErrors.map((item) => <p className="resource-warning" key={item.node_id}>节点 {item.node_name || item.node_id} 读取失败：{item.error}</p>)}
       <form className="panel" onSubmit={saveDefaultTokenQuota}><h3>平台默认上限</h3>
-        <p className="muted">没单独设过的账号都按这个值算。0 = 不限。</p>
+        <p className="muted">每档 5 小时，未单独设置的账号按此值，0 为不限{quotaResetsAt ? `。本档 ${new Date(quotaResetsAt * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 重置` : ""}。</p>
         <div className="row"><label>默认额度（百万 token / 5 小时）<input type="number" min="0" step="0.1" value={form.tokenQuotaM} onChange={(event) => setField("tokenQuotaM", event.target.value)} /></label><button type="submit" disabled={busy}>保存默认额度</button></div>
       </form>
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>账号额度</h3><p className="muted">共 {quotaRows.length} 个账号，{quotaRows.filter((row) => row.token_quota_5h != null).length} 个设了单独上限。按本档用量占比排序。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => void loadQuotas()}><IconRefresh />刷新</button></div>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>账号额度</h3></div><button type="button" className="secondary" disabled={busy} onClick={() => void loadQuotas()}><IconRefresh />刷新</button></div>
         <div className="row" style={{ alignItems: "flex-end" }}>
           <label>选中账号设为<select value={bulkMode} onChange={(event) => setBulkMode(event.target.value as typeof bulkMode)}><option value="global">跟随平台默认</option><option value="custom">自定义上限</option><option value="unlimited">不限</option></select></label>
           {bulkMode === "custom" && <label>每档上限（百万 token）<input type="number" min="0.1" step="0.1" value={bulkQuotaM} onChange={(event) => setBulkQuotaM(event.target.value)} /></label>}
@@ -1163,16 +1149,14 @@ export default function SettingsPage() {
     </>}
 
     {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>会话与工作区</h3>
-      <div className="row"><label>最大活动会话数（Claude 与 Codex 两引擎合计）<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label></div>
-      <p className="muted">开新会话时若合计超过这个数，节点会淘汰最久没动的那条（正在跑一轮的不会被淘汰）。每个 operator 单独算。</p>
+      <div className="row"><label>每账号最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label></div>
       <h3 style={{ marginTop: "1.2rem" }}>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.uploadSshEnabled} onChange={(event) => setField("uploadSshEnabled", event.target.checked)} />允许上传到 SSH 项目</label></div>
-      <p className="muted">开启后，SSH 项目的文件树可以把本机文件上传到那台远程机器；关闭时上传入口不显示，服务端也会拒绝。</p>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label></div>
       <div className="row" style={{ marginTop: "1.2rem" }}><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}
 
-      <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><label className="checkbox-inline" style={{ marginTop: ".6rem" }}><input type="checkbox" checked={modelManual} onChange={(event) => setModelManual(event.target.checked)} /><span>手工添加（上游目录没报也计入目录，因此也出现在分组勾选候选里）</span></label></form></Modal>
+      <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><label className="checkbox-inline" style={{ marginTop: ".6rem" }}><input type="checkbox" checked={modelManual} onChange={(event) => setModelManual(event.target.checked)} /><span>手工添加</span></label></form></Modal>
     <Modal open={groupOpen} title={editingGroupId ? `编辑分组 ${groupName}` : "新建模型分组"} onClose={resetGroupForm} footer={<><button type="button" className="secondary" onClick={resetGroupForm}>取消</button><button type="submit" form="model-group-form" disabled={busy || !groupName.trim()}>{busy ? "保存中..." : "保存"}</button></>}>
       <form id="model-group-form" onSubmit={saveGroup}>
         <div className="row"><label style={{ flex: 1 }}>分组名<input autoFocus value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label><label style={{ flex: 2 }}>说明<input value={groupDescription} onChange={(event) => setGroupDescription(event.target.value)} placeholder="可留空" /></label></div>
@@ -1199,16 +1183,15 @@ export default function SettingsPage() {
             </label>
             {boundWithoutCatalog.length > 0 && <p className="muted" style={{ margin: ".2rem 0 0" }}>
               {missingLabel === "已下架"
-                ? "标「已下架」的模型上游已不再提供，取消勾选即可从该分组移除；不取消就一直保留。"
-                : "标「目录不可用」的模型不在当前目录里，但当前目录没读到上游（见上方刷新失败原因），无法判断是否下架。修好上游后刷新目录再看。"}
+                ? "「已下架」的模型取消勾选即可移除。"
+                : "上游目录没读到，无法判断标「目录不可用」的模型是否下架。"}
             </p>}
           </div>;
         })}
-        <p className="muted">某个引擎一个模型都不勾 = 挂上这个分组的账号在那个引擎下没有模型可用；两个引擎各勾各的，互不影响。</p>
       </form>
     </Modal>
     <Modal open={membersGroup !== null} title={`管理分组成员 · ${membersGroup?.name || ""}`} onClose={() => setMembersGroup(null)} footer={<><button type="button" className="secondary" onClick={() => setMembersGroup(null)}>取消</button><button type="button" disabled={busy} onClick={() => void saveMembers()}>{busy ? "保存中..." : "保存成员"}</button></>}>
-      <p className="muted">勾上的账号挂到这个分组；取消勾选等于摘掉分组，回到{defaultGroup && defaultGroup.id !== membersGroup?.id ? `默认分组「${defaultGroup.name}」` : "全部模型"}。挂在别的分组上的账号会被改挂过来。</p>
+      <p className="muted">已挂在别的分组的账号会被改挂过来。</p>
       <div className="model-group-picker">
         {operators.map((operator) => {
           const otherGroup = operator.model_group_id && operator.model_group_id !== membersGroup?.id ? operator.model_group_name || operator.model_group_id : "";
@@ -1217,8 +1200,8 @@ export default function SettingsPage() {
         {!operators.length && <p className="muted">还没有账号。</p>}
       </div>
     </Modal>
-    <ConfirmDialog open={confirmDeleteGroup !== null} title={`删除分组 ${confirmDeleteGroup?.name || ""}？`} body={<p className="muted">挂在这个分组上的 {confirmDeleteGroup?.user_count ?? 0} 个账号会回到「没挂组」，也就是能看到目录里的全部模型。</p>} confirmLabel="删除分组" danger busy={busy} onConfirm={() => { if (confirmDeleteGroup) void removeGroup(confirmDeleteGroup); }} onCancel={() => setConfirmDeleteGroup(null)} />
-    <ConfirmDialog open={confirmDeleteModel !== null} title={`删除模型 ${confirmDeleteModel || ""} 的手动配置？`} body={<p className="muted">删除后该模型在该引擎下的显示名、上下文窗口、辅助模型与手工添加标记都会被清掉；若它本就在上游目录里，仍会以默认值显示。</p>} confirmLabel="删除配置" danger busy={busy} onConfirm={() => { if (confirmDeleteModel) void deleteModel(confirmDeleteModel); }} onCancel={() => setConfirmDeleteModel(null)} />
+    <ConfirmDialog open={confirmDeleteGroup !== null} title={`删除分组 ${confirmDeleteGroup?.name || ""}？`} body={<p className="muted">挂在这个分组上的 {confirmDeleteGroup?.user_count ?? 0} 个账号会回到未挂组状态。</p>} confirmLabel="删除分组" danger busy={busy} onConfirm={() => { if (confirmDeleteGroup) void removeGroup(confirmDeleteGroup); }} onCancel={() => setConfirmDeleteGroup(null)} />
+    <ConfirmDialog open={confirmDeleteModel !== null} title={`删除模型 ${confirmDeleteModel || ""} 的手动配置？`} body={<p className="muted">显示名、上下文窗口等手动配置会被清掉。</p>} confirmLabel="删除配置" danger busy={busy} onConfirm={() => { if (confirmDeleteModel) void deleteModel(confirmDeleteModel); }} onCancel={() => setConfirmDeleteModel(null)} />
     <ConfirmDialog open={confirmClearSecret !== null} title={confirmClearSecret === "gateway" ? "清除网关 API Key？" : "清除 GitLab Token？"} body={<p className="muted">清除后依赖该凭据的全局能力会立即不可用。</p>} confirmLabel="确认清除" danger busy={busy} onConfirm={() => void clearSecret()} onCancel={() => setConfirmClearSecret(null)} />
   </div>;
 }

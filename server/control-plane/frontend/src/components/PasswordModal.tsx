@@ -43,7 +43,7 @@ export default function PasswordModal({
           </button>
         </div>
         <p className="muted" style={{ margin: ".35rem 0 .75rem" }}>
-          密码只显示这一次，关闭后无法再次查看（只能重新生成）。请复制整段发给用户，用于桌面端登录。
+          密码只显示这一次，请复制整段发给用户。
         </p>
         <pre
           className="mono"

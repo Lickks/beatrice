@@ -29,7 +29,7 @@ export default function NodeCredentialModal({
           </button>
         </div>
         <p className="muted" style={{ margin: ".5rem 0 .75rem" }}>
-          凭证只显示这一次，关闭后无法再次获取。请立即复制并配置到执行节点。
+          凭证只显示这一次，请立即复制到执行节点。
         </p>
         <pre
           className="mono"

@@ -536,7 +536,6 @@ export default function ClientReleasesPage() {
       <div className="page-head">
         <div>
           <h1 className="page-title">发版</h1>
-          <p className="page-desc">管理 Windows 与 macOS 客户端安装包、双语公告和发布状态。</p>
         </div>
         <div className="row">
           <button className="secondary" onClick={() => void load()} disabled={loading}>
@@ -719,7 +718,6 @@ export default function ClientReleasesPage() {
             <div className="release-notice-head">
               <div>
                 <div className="form-section-title">更新公告</div>
-                <div className="release-notice-subtitle">JSON 导入仅替换公告内容，不修改版本、日期和安装包。</div>
               </div>
               <div className="release-notice-tools">
                 <button type="button" className="secondary sm" onClick={downloadTemplate}>
@@ -845,9 +843,6 @@ export default function ClientReleasesPage() {
                   <IconPlus />
                   添加主题
                 </button>
-                <p className="release-notice-hint">
-                  每个主题一条：选分类、写一句用户能感知的变化即可，不写正文和图标。
-                </p>
               </div>
               <div className="release-notice-preview" aria-label={`${LOCALE_LABELS[activeLocale]}公告预览`}>
                 <div className="release-preview-label">客户端预览 · {LOCALE_LABELS[activeLocale]}</div>
