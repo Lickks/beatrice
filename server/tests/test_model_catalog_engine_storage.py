@@ -65,6 +65,8 @@ class EngineScopedStorageTests(unittest.TestCase):
         codex = self._manager(ENGINE_CODEX, "codex-y")
         claude.refresh()
         codex.refresh()
+        claude.wait_for_idle(5)
+        codex.wait_for_idle(5)
         self.assertEqual(
             sorted(self.store.written_keys),
             sorted(
