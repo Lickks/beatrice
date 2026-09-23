@@ -65,12 +65,6 @@ NODE_TAG="beatrice-execution-node:$VERSION"
 
 printf 'Building Admin UI...\n'
 (cd "$REPO_ROOT/server/control-plane/frontend" && bun install --frozen-lockfile && bun run build)
-printf 'Building cc-mgr bundle...\n'
-(cd "$REPO_ROOT/client" && bun run --filter @cindy/maker-cc-manager bundle)
-printf 'Building node MCP bundles...\n'
-(cd "$REPO_ROOT/client" && bun run --filter @cindy/maker-beatrice-ssh bundle)
-(cd "$REPO_ROOT/client" && bun run --filter @cindy/maker-beatrice-helper bundle)
-(cd "$REPO_ROOT/client" && bun run --filter @cindy/maker-beatrice-mcp-proxy bundle)
 
 printf 'Building production images...\n'
 docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"

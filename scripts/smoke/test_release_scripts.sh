@@ -23,7 +23,8 @@ bash -n "$MVP_SMOKE"
 
 assert_contains "$EXPORT" 'bun install --frozen-lockfile'
 assert_contains "$EXPORT" 'bun run build'
-assert_contains "$EXPORT" 'bun run --filter @cindy/maker-cc-manager bundle'
+assert_contains "$DOCKERFILE" 'COPY --from=maker-bundles-build /opt/awb/client/packages/maker-cc-manager/dist/cc-mgr.mjs'
+assert_not_contains "$EXPORT" 'maker-[a-z-]+ bundle'
 assert_contains "$EXPORT" 'docker run --rm --entrypoint claude "$NODE_TAG" --version'
 assert_contains "$EXPORT" 'ACTUAL_CLAUDE_CODE_VERSION == "$EXPECTED_CLAUDE_CODE_VERSION"'
 assert_contains "$EXPORT" 'docker run --rm --entrypoint /opt/awb/codex/packages/standalone/current/codex "$NODE_TAG" --version'

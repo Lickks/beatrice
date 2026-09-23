@@ -76,7 +76,6 @@ git worktree add -b task/<name> .beatrice-worktrees/<name> Beatrice
 | 本机（用户 Windows，`D:\Document\项目管理系统\beatrice`） | 只 `pull` + 跑桌面客户端，不在这份检出上改代码 | `host_exec` |
 | 远程测试机（`10.0.9.227`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh`，主机 `测试服务器` |
 
-- maker-* 包的 dist 在开发工作区编译、`ssh_upload` 直传测试机，不经过本机（见远程测试机手册第 1 节）
 - 开发工作区和远程测试机上不起 Electron；桌面 UI、Windows 路径 / 进程、打包产物只能在本机验
 - desktop 全包 typecheck 峰值 5.5 GB，非必要不跑；全量单测只在跨 package、动构建 / schema / 协议、发版前跑
 - Server 测试在开发工作区跑：`cd server && python -m pytest -q -p no:cacheprovider`，应零失败；连库用例自动借测试机的 MySQL 真跑，只剩要 root 的跳过，去测试机容器补跑，见测试规范第 8 节

@@ -22,6 +22,42 @@ COPY server/control-plane/frontend/ ./
 RUN bun run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
     && test -f /opt/awb/admin-ui/dist/index.html
 
+# 执行节点的五个 Node bundle（cc-mgr、beatrice-ssh + file-service、beatrice-helper、
+# beatrice-mcp-proxy）源码在 client/ 的 bun workspace 里，在镜像里编，构建机不用
+# 装 client 依赖、也不用事先备好 dist。
+#
+# 先只取 workspace 清单（bun --frozen-lockfile 要全部 package.json 才能校验
+# lockfile），让「装依赖」这层只在清单变了时重跑；改源码只重跑下面的编译。
+FROM ${NODE_BASE_IMAGE} AS maker-manifests
+WORKDIR /src
+COPY client/package.json client/bun.lock client/bunfig.toml ./
+COPY client/dependency-patches ./dependency-patches
+COPY client/apps/desktop/package.json ./apps/desktop/package.json
+COPY client/packages ./packages
+RUN find packages -type f ! -name package.json -delete
+
+FROM ${NODE_BASE_IMAGE} AS maker-bundles-build
+ARG BUN_VERSION
+WORKDIR /opt/awb/client
+RUN npm install -g bun@${BUN_VERSION}
+COPY --from=maker-manifests /src ./
+RUN bun install --frozen-lockfile --ignore-scripts \
+      --filter @cindy/maker-cc-manager \
+      --filter @cindy/maker-beatrice-ssh \
+      --filter @cindy/maker-beatrice-helper \
+      --filter @cindy/maker-beatrice-mcp-proxy
+# 四个包加上它们源码级引用的 workspace 包。
+COPY client/packages/maker-shared ./packages/maker-shared
+COPY client/packages/file-browser-core ./packages/file-browser-core
+COPY client/packages/lizi-mcps ./packages/lizi-mcps
+COPY client/packages/maker-cc-manager ./packages/maker-cc-manager
+COPY client/packages/maker-beatrice-ssh ./packages/maker-beatrice-ssh
+COPY client/packages/maker-beatrice-helper ./packages/maker-beatrice-helper
+COPY client/packages/maker-beatrice-mcp-proxy ./packages/maker-beatrice-mcp-proxy
+RUN for p in maker-cc-manager maker-beatrice-ssh maker-beatrice-helper maker-beatrice-mcp-proxy; do \
+      (cd packages/$p && node build.mjs) || exit 1; \
+    done
+
 FROM ${BASE_IMAGE} AS python-base
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -126,18 +162,16 @@ RUN mkdir -p /opt/awb/codex/packages/standalone/current \
     && rm -rf /tmp/codex.tar.gz /tmp/codex-vendor \
     && /opt/awb/codex/packages/standalone/current/codex --version
 
-COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
-COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
-COPY client/packages/maker-beatrice-ssh/dist/file-service.mjs /opt/awb/cc-mgr/file-service.mjs
-COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
-COPY client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
+COPY --from=maker-bundles-build /opt/awb/client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
+COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
+COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-ssh/dist/file-service.mjs /opt/awb/cc-mgr/file-service.mjs
+COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
+COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
 COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
 COPY server/execution-node/cli /opt/awb/control
-# COPY 原样保留构建机上的 mode：Windows 检出经 scp 传到远程会带出 0640（同
-# libexec 那组踩过的坑，见 Dockerfile 开头 chmod 0755），而这批 bundle 是以
-# operator 身份（awb_marcus 这类，既非属主也不在 awb 组）用 `node <file>` 读的，
-# 读不到就 EACCES 退出、Claude/SSH 会话全都起不来。下面的自检以 root 跑，
-# root 读得动 0640，拦不住，所以权限必须由构建期钉死，不依赖构建机文件权限。
+# 这批 bundle 是以 operator 身份（awb_marcus 这类，既非属主也不在 awb 组）用
+# `node <file>` 读的，读不到就 EACCES 退出、Claude/SSH 会话全都起不来。下面的自检
+# 以 root 跑，root 读得动 0640，拦不住，所以权限在这里钉死。
 RUN chmod 0755 /opt/awb/cc-mgr \
     && chmod 0644 /opt/awb/cc-mgr/* \
     && node /opt/awb/cc-mgr/cc-mgr.mjs --version \
