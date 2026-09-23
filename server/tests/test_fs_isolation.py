@@ -282,21 +282,29 @@ def test_zip_normal_extract_ok(tmp_path: Path) -> None:
     assert (root / "b.txt").read_text(encoding="utf-8") == "yo"
 
 
-def test_zip_extract_chowns_tree_when_owner_given(tmp_path: Path, monkeypatch) -> None:
+def test_zip_extract_chowns_only_what_it_wrote(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "ws"
-    root.mkdir(parents=True)
+    (root / "old").mkdir(parents=True)
+    (root / "old" / "x.txt").write_text("pre-existing", encoding="utf-8")
     archive = root / "ok.zip"
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("dir/a.txt", "hi")
+        zf.writestr("old/y.txt", "yo")
     seen: list[tuple[Path, int | None, int | None]] = []
 
-    def _fake_chown(path, *, uid, gid):
+    def _fake_chown(path, *, uid, gid, mode=None):
         seen.append((Path(path), uid, gid))
-        return 1
 
-    monkeypatch.setattr("awb_node.workspace.fs.chown_tree_to_operator", _fake_chown)
+    monkeypatch.setattr("awb_node.workspace.fs.chown_path_to_operator", _fake_chown)
     fs_extract_archive(root, "ok.zip", owner_uid=30002, owner_gid=30002)
-    assert seen == [(root.resolve(), 30002, 30002)]
+    ws = root.resolve()
+    assert sorted(seen) == sorted(
+        [
+            (ws / "dir", 30002, 30002),
+            (ws / "dir" / "a.txt", 30002, 30002),
+            (ws / "old" / "y.txt", 30002, 30002),
+        ]
+    )
 
 
 def test_mark_plugin_enabled_chowns_settings(tmp_path: Path, monkeypatch) -> None:

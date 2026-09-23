@@ -521,8 +521,11 @@ def fs_extract_archive(
     # Import/upload extract as root; isolation Claude runs as the operator.
     # Leave mixed ownership and Git 2.35+ will also reject the workspace as
     # "dubious ownership", hiding the create-page branch chip.
+    # Only what this call wrote: a whole-tree walk would cost O(workspace), not
+    # O(upload), every time a small folder lands in a big repo.
     if extracted:
-        chown_tree_to_operator(dest_root, uid=owner_uid, gid=owner_gid)
+        for path in [*created_dirs, *(out_path for _t, out_path, _r, _s in staged)]:
+            chown_path_to_operator(path, uid=owner_uid, gid=owner_gid)
 
     # Only when this archive brought its own `.git` — i.e. a repo import, not a
     # plain folder upload into an existing workspace.
