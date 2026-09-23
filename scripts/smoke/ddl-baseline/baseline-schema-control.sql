@@ -1,29 +1,13 @@
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `control_sessions` (
-  `id` varchar(64) NOT NULL,
-  `user_id` varchar(64) NOT NULL,
-  `token_hash` varchar(64) NOT NULL,
-  `expires_at` varchar(40) NOT NULL,
-  `created_at` varchar(40) NOT NULL,
-  `refreshed_at` varchar(40) DEFAULT NULL,
-  `revoked_at` varchar(40) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_control_session_hash` (`token_hash`),
-  KEY `idx_control_sessions_user` (`user_id`),
-  CONSTRAINT `fk_control_session_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `model_group_models` (
   `group_id` varchar(64) NOT NULL,
+  `engine` varchar(16) NOT NULL,
   `model_id` varchar(190) NOT NULL,
   `created_at` varchar(40) NOT NULL,
-  PRIMARY KEY (`group_id`,`model_id`),
+  PRIMARY KEY (`group_id`,`engine`,`model_id`),
   KEY `idx_control_model_group_models_model` (`model_id`),
-  CONSTRAINT `fk_control_group_models_group` FOREIGN KEY (`group_id`) REFERENCES `model_groups` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_control_group_models_model` FOREIGN KEY (`model_id`) REFERENCES `models` (`id`) ON DELETE CASCADE
+  CONSTRAINT `fk_control_group_models_group` FOREIGN KEY (`group_id`) REFERENCES `model_groups` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -40,19 +24,16 @@ CREATE TABLE `model_groups` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `models` (
-  `id` varchar(190) NOT NULL,
-  `display_name` varchar(256) DEFAULT NULL,
-  `origin` varchar(32) NOT NULL DEFAULT 'gateway',
-  `first_seen_at` varchar(40) NOT NULL,
-  `last_seen_at` varchar(40) DEFAULT NULL,
+CREATE TABLE `model_overrides` (
+  `engine` varchar(16) NOT NULL,
+  `model_id` varchar(190) NOT NULL,
   `display_name_override` varchar(128) DEFAULT NULL,
   `context_window` int DEFAULT NULL,
-  `efforts` json DEFAULT NULL,
-  `default_effort` varchar(16) DEFAULT NULL,
   `is_oneshot` tinyint(1) NOT NULL DEFAULT '0',
+  `is_manual` tinyint(1) NOT NULL DEFAULT '0',
   `updated_at` varchar(40) NOT NULL,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`engine`,`model_id`),
+  KEY `idx_control_model_overrides_oneshot` (`engine`,`is_oneshot`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -68,6 +49,24 @@ CREATE TABLE `node_credentials` (
   UNIQUE KEY `uq_control_node_credential_hash` (`credential_hash`),
   KEY `idx_control_node_credentials_node` (`node_id`),
   CONSTRAINT `fk_control_credential_node` FOREIGN KEY (`node_id`) REFERENCES `nodes` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `node_registrations` (
+  `node_id` varchar(64) NOT NULL,
+  `reason` varchar(32) NOT NULL,
+  `status` varchar(32) NOT NULL DEFAULT 'pending',
+  `name` varchar(128) NOT NULL,
+  `public_url` varchar(2048) NOT NULL,
+  `management_url` varchar(2048) DEFAULT NULL,
+  `server_version` varchar(128) DEFAULT NULL,
+  `credential_hash` varchar(64) NOT NULL,
+  `source_ip` varchar(64) DEFAULT NULL,
+  `attempts` int NOT NULL DEFAULT '1',
+  `first_seen_at` varchar(40) NOT NULL,
+  `last_seen_at` varchar(40) NOT NULL,
+  PRIMARY KEY (`node_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -89,6 +88,27 @@ CREATE TABLE `nodes` (
   `updated_at` varchar(40) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_control_nodes_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `operator_migrations` (
+  `id` varchar(64) NOT NULL,
+  `user_id` varchar(64) NOT NULL,
+  `source_node_id` varchar(64) NOT NULL,
+  `target_node_id` varchar(64) NOT NULL,
+  `state` varchar(32) NOT NULL DEFAULT 'running',
+  `phase` varchar(32) NOT NULL DEFAULT 'preflight',
+  `flipped` tinyint(1) NOT NULL DEFAULT '0',
+  `error_text` text,
+  `payload_bytes` bigint DEFAULT NULL,
+  `sha256` varchar(64) DEFAULT NULL,
+  `created_at` varchar(40) NOT NULL,
+  `updated_at` varchar(40) NOT NULL,
+  `finished_at` varchar(40) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_control_migrations_user` (`user_id`),
+  KEY `idx_control_migrations_state` (`state`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -134,6 +154,8 @@ CREATE TABLE `users` (
   `active` tinyint(1) NOT NULL DEFAULT '1',
   `lifecycle` varchar(32) NOT NULL DEFAULT 'active',
   `model_group_id` varchar(64) DEFAULT NULL,
+  `session_epoch` bigint NOT NULL DEFAULT '1',
+  `last_login_at` varchar(40) DEFAULT NULL,
   `created_at` varchar(40) NOT NULL,
   `updated_at` varchar(40) NOT NULL,
   PRIMARY KEY (`id`),

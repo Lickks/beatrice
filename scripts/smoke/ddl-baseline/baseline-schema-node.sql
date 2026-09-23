@@ -1,10 +1,25 @@
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `compliance_daily` (
+  `id` varchar(64) NOT NULL,
+  `day` varchar(10) NOT NULL,
+  `operator_id` varchar(64) NOT NULL,
+  `engine` varchar(64) NOT NULL DEFAULT 'claude',
+  `category` varchar(64) NOT NULL,
+  `hits` int NOT NULL DEFAULT '0',
+  `last_hit_at` varchar(32) NOT NULL,
+  `created_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_compliance_daily_day_op` (`day`,`operator_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `compliance_hits` (
   `id` varchar(64) NOT NULL,
   `operator_id` varchar(64) NOT NULL,
   `session_id` varchar(64) NOT NULL,
-  `engine` varchar(64) NOT NULL DEFAULT '',
+  `engine` varchar(64) NOT NULL DEFAULT 'claude',
   `category` varchar(64) NOT NULL,
   `explanation` text,
   `model` varchar(128) DEFAULT NULL,
@@ -33,6 +48,7 @@ CREATE TABLE `operators` (
   `token_quota_5h` bigint DEFAULT NULL,
   `updated_at` varchar(32) DEFAULT NULL,
   `model_group_id` varchar(64) DEFAULT NULL,
+  `usage_send_bucket_id` varchar(64) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_operators_name` (`name`),
   UNIQUE KEY `uq_operators_unix_uid` (`unix_uid`)
@@ -101,6 +117,51 @@ CREATE TABLE `turns` (
   KEY `idx_turn_created` (`created_at`),
   CONSTRAINT `fk_turn_op` FOREIGN KEY (`operator_id`) REFERENCES `operators` (`id`),
   CONSTRAINT `fk_turn_sess` FOREIGN KEY (`session_id`) REFERENCES `sessions` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `usage_daily` (
+  `id` varchar(64) NOT NULL,
+  `day` varchar(10) NOT NULL,
+  `operator_id` varchar(64) NOT NULL,
+  `engine` varchar(64) NOT NULL DEFAULT 'claude',
+  `model` varchar(128) NOT NULL DEFAULT 'unknown',
+  `input_tokens` bigint NOT NULL DEFAULT '0',
+  `output_tokens` bigint NOT NULL DEFAULT '0',
+  `cache_read_tokens` bigint NOT NULL DEFAULT '0',
+  `cache_creation_tokens` bigint NOT NULL DEFAULT '0',
+  `total_cost_usd` double NOT NULL DEFAULT '0',
+  `turns` int NOT NULL DEFAULT '0',
+  `created_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_usage_daily_day_op` (`day`,`operator_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `usage_session_days` (
+  `id` varchar(64) NOT NULL,
+  `day` varchar(10) NOT NULL,
+  `operator_id` varchar(64) NOT NULL,
+  `session_id` varchar(64) NOT NULL,
+  `created_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_usage_sess_day` (`day`,`operator_id`,`session_id`),
+  KEY `idx_usage_sess_day_op` (`day`,`operator_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `usage_turn_group_days` (
+  `id` varchar(64) NOT NULL,
+  `day` varchar(10) NOT NULL,
+  `operator_id` varchar(64) NOT NULL,
+  `turn_group` varchar(64) NOT NULL,
+  `with_usage` tinyint(1) NOT NULL DEFAULT '1',
+  `created_at` varchar(32) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_usage_tgd_day_op` (`day`,`operator_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
