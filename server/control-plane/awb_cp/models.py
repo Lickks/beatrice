@@ -81,8 +81,8 @@ class ModelOverride(ControlBase):
 
     engine 是第二层主键：同一个 model id 在两个引擎下各存一份，互不覆盖。
 
-    只有显示名与上下文窗口 —— 档位不再是人工配置项（真值来自档位探测，见
-    ``models.effort_probes`` / ``awb_common.engine.effort_probe``）。
+    ``custom_efforts`` 是管理员自定义的档位列表，非空时盖过上报 / 探测 / 猜测。
+    列名不叫 ``efforts``：v7 迁移会删掉叫 ``efforts`` 的旧列。
 
     ``is_manual`` 标记「管理员手工添加的模型」（上游目录没报、要显式放进来用）。
     这类条目由目录构建方单独注入，不来自上游。
@@ -100,6 +100,7 @@ class ModelOverride(ControlBase):
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_oneshot: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    custom_efforts: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
 

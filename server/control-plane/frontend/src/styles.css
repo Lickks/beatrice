@@ -841,6 +841,20 @@ label.checkbox-inline {
   padding: 0.2rem 0;
 }
 
+/* 模型编辑里的档位多选：一行排开，放不下就折行 */
+fieldset.effort-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0.8rem 0 0;
+  padding: 0;
+  border: 0;
+}
+fieldset.effort-picker legend {
+  padding: 0 0 0.3rem;
+  font-size: 12.5px;
+}
+
 /* ── 状态徽章（客户端状态点语言）── */
 .badge {
   display: inline-flex;

@@ -31,12 +31,13 @@ VALID_ROLES = frozenset({ROLE_CONTROL_PLANE, ROLE_EXECUTION_NODE})
 VALID_NODE_STATUSES = frozenset({"offline", "online", "disabled"})
 
 #: 管理端字段名 → model_overrides 表列名。表里显示名分两列：探测上报的和管理员覆盖的。
-#: 档位不在其中（不再人工配置，真值来自档位探测）。``manual`` 是「手工添加模型」标记。
+#: ``manual`` 是「手工添加模型」标记；``efforts`` 是管理员自定义档位，空 = 不自定义。
 MODEL_FIELD_COLUMNS = {
     "display_name": "display_name_override",
     "context_window": "context_window",
     "oneshot": "is_oneshot",
     "manual": "is_manual",
+    "efforts": "custom_efforts",
 }
 
 #: 覆盖/分组都按引擎存，缺省引擎跟着全局目录口径走。
@@ -68,6 +69,23 @@ def _migrate_session_policy_keys(settings: dict[str, Any]) -> dict[str, Any]:
             value = out.pop(old)
             out.setdefault(new, value)
     return out
+
+
+def _custom_efforts(raw: Any, engine: str) -> list[str] | None:
+    """管理员自定义档位：该引擎合法档的有序子集；空列表 / null = 不自定义。"""
+    from awb_common.engine.models import effort_ids_for_engine
+
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ControlPlaneError("efforts must be a list of effort ids")
+    allowed = effort_ids_for_engine(engine)
+    picked = {item.strip() for item in raw}
+    unknown = picked - set(allowed)
+    if unknown:
+        raise ControlPlaneError(f"unsupported efforts for {engine}: " + ", ".join(sorted(unknown)))
+    # 按引擎档位顺序存，桌面端选择器从低到高排。
+    return [eid for eid in allowed if eid in picked] or None
 
 
 def _model_engine(params: dict[str, Any]) -> str:
@@ -1241,6 +1259,8 @@ class ControlPlaneService:
         # 标记。该标记让目录把它列出来（上游没报也算）。
         if fields.get("is_manual") is None and "manual" in params:
             fields["is_manual"] = bool(params["manual"])
+        if "custom_efforts" in fields:
+            fields["custom_efforts"] = _custom_efforts(fields["custom_efforts"], engine)
         self.store.set_model_attributes(model_id, engine=engine, **fields)
         return self._sync_model_overrides_to_nodes()
 

@@ -1,4 +1,4 @@
--- Control Plane 表结构升级：1.1.0 → 1.2.0。schema 版本 5 → 11。
+-- Control Plane 表结构升级：1.1.0 → 1.2.0。schema 版本 5 → 12。
 --
 -- 对哪个库执行
 --   beatrice_control（或现场给 CP 起的独立库名）。**不要对 Node 库执行。**
@@ -7,7 +7,7 @@
 -- 何时执行
 --   已有 1.1.0 环境（schema v5）升级到 1.2.0 应用镜像之前或之后都可以，执行一次即可。
 --   新环境不用执行：init-schema-control.sql 已经是本版。
---   中间状态也能直接跑：v6 / v7 / v8 / v9 / v10 的库按自身状态补齐到 v11，不必先补跑历史脚本。
+--   中间状态也能直接跑：v6 ~ v11 的库按自身状态补齐到 v12，不必先补跑历史脚本。
 --
 -- 改了什么
 --   本版把「模型」这条线整体重做，给用户跨节点迁移加了作业表，并把登录凭证收成一枚。
@@ -23,10 +23,10 @@
 --     存量数据一律归 claude：旧字典无从判断每行属于哪个引擎，而历史覆盖都是 Claude 侧
 --     管理员手工加的。Codex 侧由管理员在管理端重新配。
 --
---   二、档位不再由管理员手填（v6 → v7）
---     网关模式的 /v1/models 根本不报能力，手填的档位多是照模型名猜的。本版删掉档位列，
---     档位改成上游探测出来的真值（awb_common.engine.effort_probe）。探测结果不进表，
---     作为 runtime.config 的一个键随控制面配置下发。
+--   二、删掉旧档位列（v6 → v7）
+--     model_overrides 上的 efforts / default_effort 删掉，旧值不迁移。档位改由上游探测
+--     （awb_common.engine.effort_probe），探测结果不进表，作为 runtime.config 的一个键
+--     随控制面配置下发。管理员自定义档位见第七条。
 --
 --   三、模型目录不再物化成登记表（v7 → v8）
 --     models 表原来同时扮演三个角色：上游供给的事实、管理端可勾选的清单、分组绑定的
@@ -63,6 +63,11 @@
 --       node_registrations  新表。自注册待审批队列；批准后建 nodes 行并删本行。
 --     存量节点不受影响：升级后旧凭证继续有效，不需要重新批准。
 --
+--   七、管理员自定义档位（v11 → v12）
+--     网关模式下档位探测常常拿不到结论。管理端可以按模型、按引擎勾选可用档位，勾了就
+--     以它为准，优先于上报 / 探测 / 猜测；默认档由系统在勾选的档里自动取。
+--       model_overrides.custom_efforts  新增列，JSON 数组；NULL = 不自定义。
+--
 -- 数据影响
 --   分组绑定、显示名、上下文窗口、辅助模型标记全部保留；旧数据没有引擎维度，按历史
 --   功能范围统一归到 claude。旧 models 表 origin='manual' 的行迁成 is_manual=1，即使
@@ -74,7 +79,7 @@
 --
 -- 说明
 --   下面用 information_schema 判断后再执行，重复跑不会报错。模型覆盖、手工标记与最近
---   登录时间都在旧表删除前由本脚本搬完；任何一步失败时脚本不会写入 schema v11，修复
+--   登录时间都在旧表删除前由本脚本搬完；任何一步失败时脚本不会写入 schema v12，修复
 --   原因后可直接重跑。执行前请备份。
 --
 -- 回滚
@@ -82,13 +87,13 @@
 --   手工重建 models 表、恢复外键与主键列数，并把 model_overrides 还原成全局字典。
 --
 -- 校验
---   SELECT version FROM schema_meta WHERE component = 'control-plane';   -- 应返回 11
+--   SELECT version FROM schema_meta WHERE component = 'control-plane';   -- 应返回 12
 --   SHOW TABLES LIKE 'models';                                          -- 应为空
 --   SHOW TABLES LIKE 'control_sessions';                                -- 应为空
 --   SHOW TABLES LIKE 'operator_migrations';                              -- 应有这一张
 --   SHOW TABLES LIKE 'node_registrations';                               -- 应有这一张
 --   SHOW COLUMNS FROM users;                                            -- 应含 session_epoch 与 last_login_at
---   SHOW COLUMNS FROM model_overrides;                                   -- 应含 is_manual，不应有 efforts / default_effort
+--   SHOW COLUMNS FROM model_overrides;                                   -- 应含 is_manual 与 custom_efforts，不应有 efforts / default_effort
 --   SHOW KEYS FROM model_group_models WHERE Key_name = 'PRIMARY';         -- 应为三列 group_id / engine / model_id
 --   换镜像并启动应用后，确认存量覆盖已搬进新表（应大于 0）：
 --   SELECT engine, COUNT(*) FROM model_overrides GROUP BY engine;
@@ -104,10 +109,11 @@ CREATE TABLE IF NOT EXISTS model_overrides (
     context_window INT NULL COMMENT '上下文窗口覆盖；NULL=用探测值或内置已知值',
     is_oneshot TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=辅助模型；每个引擎最多一行为 1，由应用保证',
     is_manual TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=管理员手工添加的模型；豁免目录刷新的自动剪枝',
+    custom_efforts JSON NULL COMMENT '管理员自定义档位，如 ["low","high"]；NULL=按上报 / 探测 / 猜测',
     updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
     PRIMARY KEY (engine, model_id),
     KEY idx_control_model_overrides_oneshot (engine, is_oneshot)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端模型属性覆盖，按引擎各存一份（档位不在此，走档位探测）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端模型属性覆盖，按引擎各存一份';
 
 -- CREATE TABLE IF NOT EXISTS 不会给 v6 / v7 的已有表补列，数据回填前先确保目标列存在。
 SET @stmt := IF(
@@ -189,9 +195,9 @@ SET @stmt := IF(
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
--- --------------------------------------------- 二、档位不再由管理员手填
+-- --------------------------------------------- 二、删掉旧档位列
 
--- 这两列里存的多是编造值，直接丢弃，不做数据迁移。
+-- 旧值不做数据迁移，直接丢弃。
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_overrides' AND COLUMN_NAME = 'efforts') > 0,
@@ -316,6 +322,17 @@ CREATE TABLE IF NOT EXISTS node_registrations (
     last_seen_at VARCHAR(40) NOT NULL COMMENT '最近一次报到时间'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点自注册待审批队列；批准后建 nodes 行并删本行';
 
+-- --------------------------------------------- 七、管理员自定义档位
+
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_overrides' AND COLUMN_NAME = 'custom_efforts') = 0,
+    'ALTER TABLE model_overrides ADD COLUMN custom_efforts JSON NULL '
+    'COMMENT ''管理员自定义档位，如 ["low","high"]；NULL=按上报 / 探测 / 猜测'' AFTER is_manual',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 11, UTC_TIMESTAMP())
+VALUES ('control-plane', 12, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

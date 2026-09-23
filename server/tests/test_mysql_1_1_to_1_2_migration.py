@@ -358,7 +358,7 @@ def test_frozen_1_1_0_schema_fixtures_match_release_commit() -> None:
         assert actual == expected, f"{name} no longer matches commit 853ac95a9"
 
 
-def test_control_v5_to_v11_preserves_existing_data(tmp_path: Path) -> None:
+def test_control_v5_to_v12_preserves_existing_data(tmp_path: Path) -> None:
     with _temporary_database("beatrice_migration_cp") as config:
         _run_sql_file(config, _FIXTURES / "init-schema-control.sql")
         _seed_control_v5(config)
@@ -371,7 +371,7 @@ def test_control_v5_to_v11_preserves_existing_data(tmp_path: Path) -> None:
             assert _fetch_one(
                 config,
                 "SELECT version FROM schema_meta WHERE component='control-plane'",
-            )["version"] == CONTROL_SCHEMA_VERSION == 11
+            )["version"] == CONTROL_SCHEMA_VERSION == 12
             assert _table_names(config) == {
                 "schema_meta",
                 "nodes",
@@ -394,6 +394,7 @@ def test_control_v5_to_v11_preserves_existing_data(tmp_path: Path) -> None:
                 "context_window",
                 "is_oneshot",
                 "is_manual",
+                "custom_efforts",
                 "updated_at",
             }
             assert {

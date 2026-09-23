@@ -27,7 +27,7 @@ from awb_cp import models as m
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -71,12 +71,12 @@ class AuthenticationError(ControlStoreError):
 
 
 #: 管理端可覆盖的模型属性列（都在 model_overrides 表上）。
-#: 档位不在此列 —— 它不再是人工配置项，真值来自档位探测。
 MODEL_ATTRIBUTE_COLUMNS = (
     "display_name_override",
     "context_window",
     "is_oneshot",
     "is_manual",
+    "custom_efforts",
 )
 
 
@@ -117,6 +117,7 @@ def _override_row(row: m.ModelOverride) -> dict[str, Any]:
         "context_window": int(row.context_window) if row.context_window is not None else None,
         "is_oneshot": bool(row.is_oneshot),
         "is_manual": bool(row.is_manual),
+        "custom_efforts": list(row.custom_efforts) if row.custom_efforts else None,
         "updated_at": row.updated_at,
     }
 
@@ -132,6 +133,8 @@ def _override_entry(row: dict[str, Any]) -> dict[str, Any]:
         entry["oneshot"] = True
     if row.get("is_manual"):
         entry["manual"] = True
+    if row.get("custom_efforts"):
+        entry["efforts"] = list(row["custom_efforts"])
     return entry
 
 
@@ -232,10 +235,8 @@ class ControlStore:
                 # 「覆盖全没了」。
                 needs_engine_upgrade = True
             if version is not None and version < 7:
-                # 档位不再是人工覆盖项（真值来自档位探测 models.effort_probes 与
-                # 各引擎目录上报）：把 model_overrides 上的 efforts / default_effort
-                # 两列删掉。存量里那些人工值是错的（本次改动正是因为它们是编的），
-                # 不迁移，直接丢弃；`create_all` 建的新库本来就没有这两列。
+                # v7 删掉 model_overrides 上的旧档位列 efforts / default_effort，
+                # 存量值不迁移。管理员自定义档位从 v12 起存在 custom_efforts 列。
                 needs_drop_effort_columns = True
             if version is not None and version < 8:
                 # 目录不再有登记表：模型「存不存在」由当期上游目录回答，不再物化成
@@ -267,6 +268,8 @@ class ControlStore:
         }
         if {"efforts", "default_effort"} & override_columns:
             needs_drop_effort_columns = True
+        # v12：管理员自定义档位列。按实际结构判断，老库和半迁移库都能补上。
+        needs_custom_efforts_column = "custom_efforts" not in override_columns
         user_columns = {col["name"] for col in inspect(self.engine).get_columns("users")}
         if "control_sessions" in tables or not {"session_epoch", "last_login_at"} <= user_columns:
             needs_drop_control_sessions = True
@@ -278,6 +281,9 @@ class ControlStore:
             self._upgrade_group_models_to_engine()
         if needs_drop_effort_columns:
             self._drop_override_effort_columns()
+        if needs_custom_efforts_column:
+            with self._session() as session:
+                session.execute(text("ALTER TABLE model_overrides ADD COLUMN custom_efforts JSON NULL"))
         if needs_drop_model_registry:
             self._drop_model_registry()
         if needs_drop_control_sessions:
@@ -939,7 +945,7 @@ class ControlStore:
         """清掉一个引擎下这份覆盖。
 
         没有登记表了，所以删掉这行就是删掉这个模型在该引擎下的全部管理配置
-        （显示名 / 窗口 / 辅助模型 / 手工标记）。
+        （显示名 / 窗口 / 辅助模型 / 手工标记 / 自定义档位）。
         """
         mid = str(model_id or "").strip()
         eng = _normalize_engine(engine)
@@ -1105,11 +1111,9 @@ class ControlStore:
                 )
 
     def _drop_override_effort_columns(self) -> None:
-        """v6→v7：从 model_overrides 删掉人工档位列 efforts / default_effort。
+        """v6→v7：从 model_overrides 删掉旧档位列 efforts / default_effort。
 
-        档位不再由管理员手填（真值来自档位探测 / 目录上报），这两列的存在本身就是
-        本次要消除的「编造档位」。列里那些值是错的，直接丢弃，不做数据迁移。
-        SQLite / MySQL 都支持 DROP COLUMN（SQLite ≥ 3.35）。
+        旧值不做数据迁移，直接丢弃。SQLite / MySQL 都支持 DROP COLUMN（SQLite ≥ 3.35）。
         """
         columns = {col["name"] for col in inspect(self.engine).get_columns("model_overrides")}
         with self._session() as session:

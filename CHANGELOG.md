@@ -46,12 +46,13 @@
 - 跨节点搬迁会连同合规明细和四张汇总表整体替换、核对和回滚清理，并与后台汇总互斥，避免迁移期间丢失或重复历史账
 - 配套脚本 `deploy/production/sql/alter-node-1.1.0-to-1.2.0.sql`（已并入该区间脚本）
 
-**表结构变更（CP 库，schema v5 → v11）**：
+**表结构变更（CP 库，schema v5 → v12）**：
 
 - `users` 加 `session_epoch`（会话代数）与 `last_login_at`（最近登录，管理端原从会话表算）；升级时从原登录会话回填最近登录时间
 - 删 `control_sessions` 表
 - 模型属性、辅助模型标记、手工模型身份与分组绑定会在删除旧模型登记表前搬进新结构；迁移失败不会提前落目标 schema 版本，重启后可续迁
 - 新增 `node_registrations` 表（v10 → v11）：节点自注册待审批队列，批准后建 `nodes` 行并删该行
+- `model_overrides` 加 `custom_efforts`（v11 → v12）：管理端按模型自定义可用档位，优先于上报 / 探测 / 猜测；默认档在勾选的档里自动取
 - **升级后所有已登录用户需要重新登录一次**（账号、密码、归属、工作区、会话数据都不受影响）
 - 配套脚本 `deploy/production/sql/alter-control-1.1.0-to-1.2.0.sql`（已并入该区间脚本）；CP 应用启动也会自动补齐
 

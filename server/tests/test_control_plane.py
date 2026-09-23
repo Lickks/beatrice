@@ -64,15 +64,15 @@ class ControlPlaneServiceTests(unittest.TestCase):
         # 本分支把 CP schema 推到 11（分组 v4、属性入表 v5、属性按引擎分 v6、
         # 删人工档位列 v7、删模型登记表并给绑定去外键 v8、加迁移作业表 v9、
         # 登录凭证收成一枚：加 session_epoch / last_login_at、删 control_sessions v10、
-        # 节点自注册待审批队列 node_registrations v11）。
-        self.assertEqual(SCHEMA_VERSION, 11)
+        # 节点自注册待审批队列 node_registrations v11、管理员自定义档位列 v12）。
+        self.assertEqual(SCHEMA_VERSION, 12)
         with self.store._session() as session:
             stamped = session.scalar(
                 select(models.SchemaMeta.version).where(
                     models.SchemaMeta.component == "control-plane"
                 )
             )
-        self.assertEqual(stamped, 11)
+        self.assertEqual(stamped, 12)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")

@@ -447,9 +447,6 @@ def normalize_override_map(raw: Any) -> dict[str, dict[str, Any]]:
         if not mid or not isinstance(val, dict):
             continue
         entry = dict(val)
-        # 档位不再是人工覆盖项：存量数据里可能还留着，剥掉，免得旧值继续生效
-        # （档位真值走 models.effort_probes，见 effort_probe()）。
-        entry.pop("efforts", None)
         entry.pop("default_effort", None)
         cw = entry.get("context_window")
         if cw is None:
@@ -548,9 +545,22 @@ def model_overrides(engine: str = DEFAULT_ENGINE) -> dict[str, dict[str, Any]]:
             entry["oneshot"] = True
         if val.get("manual"):
             entry["manual"] = True
+        efforts = _custom_efforts(val.get("efforts"), eng)
+        if efforts:
+            entry["efforts"] = efforts
         if entry:
             out[mid] = entry
     return out
+
+
+def _custom_efforts(raw: Any, engine: str) -> list[str]:
+    """管理员自定义档位按引擎合法集过滤、按档位顺序排；不合法的整体忽略成空。"""
+    from awb_common.engine.models import effort_ids_for_engine
+
+    if not isinstance(raw, list):
+        return []
+    picked = {str(item).strip() for item in raw}
+    return [eid for eid in effort_ids_for_engine(engine) if eid in picked]
 
 
 def _current_probe_version() -> int:
@@ -679,32 +689,13 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
             raise ValueError(f"model_override {model_id!r} display_name too long")
         if dn:
             entry["display_name"] = dn
-def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, Any]:
-    """Validate/normalize a single override entry from a patch."""
-    if not _MODEL_RE.match(model_id):
-        raise ValueError(f"model_override {model_id!r} must be a model id")
-    entry: dict[str, Any] = {}
-    cw = val.get("context_window")
-    if cw is not None:
-        try:
-            cw = int(cw)
-        except (TypeError, ValueError) as e:
-            raise ValueError(f"model_override {model_id!r} context_window must be an int") from e
-        if cw < MODEL_CONTEXT_MIN or cw > MODEL_CONTEXT_MAX:
-            raise ValueError(
-                f"model_override {model_id!r} context_window must be "
-                f"{MODEL_CONTEXT_MIN}-{MODEL_CONTEXT_MAX}"
-            )
-        entry["context_window"] = normalize_context_window(model_id, cw)
-    dn = val.get("display_name")
-    if dn is not None:
-        dn = str(dn).strip()
-        if len(dn) > 128:
-            raise ValueError(f"model_override {model_id!r} display_name too long")
-        if dn:
-            entry["display_name"] = dn
-    # 档位不再是人工配置项：走 models.effort_probes（探测真值）。旧 wire 里带
-    # efforts/default_effort 的条目一律忽略，让旧配置在滚动升级期间自然失效。
+    efforts = val.get("efforts")
+    if efforts is not None:
+        if not isinstance(efforts, list) or not all(isinstance(e, str) for e in efforts):
+            raise ValueError(f"model_override {model_id!r} efforts must be a list of effort ids")
+        # 按引擎过滤在读取时做（model_overrides），这里还不知道条目属于哪个引擎。
+        if efforts:
+            entry["efforts"] = [e.strip() for e in efforts]
     if val.get("oneshot"):
         entry["oneshot"] = True
     if val.get("manual"):
@@ -747,12 +738,13 @@ def set_model_override(
     context_window: int | None = None,
     display_name: str | None = None,
     manual: bool | None = None,
+    efforts: list[str] | None = None,
     actor: str = "admin",
 ) -> None:
     """Upsert one model override for one engine. None keeps the existing value.
 
-    只剩显示名、上下文窗口与「手工添加」标记 —— 档位不再是人工配置项（见
-    ``effort_probe``）。``manual=True`` 让该模型即使上游没供也计入目录。
+    ``manual=True`` 让该模型即使上游没供也计入目录。``efforts`` 是自定义档位，
+    空列表 = 清掉自定义。
     """
     eng = str(engine or "").strip().lower()
     if eng not in VALID_ENGINES:
@@ -771,8 +763,6 @@ def set_model_override(
     overrides = _raw_model_overrides()
     per_engine = dict(overrides.get(eng) or {})
     entry = dict(per_engine.get(mid) or {})
-    # 滚动升级：存量条目里可能还留着人工档位，顺手剥掉，避免旧值继续生效。
-    entry.pop("efforts", None)
     entry.pop("default_effort", None)
     if context_window is not None:
         entry["context_window"] = context_window
@@ -786,6 +776,14 @@ def set_model_override(
             entry["manual"] = True
         else:
             entry.pop("manual", None)
+    if efforts is not None:
+        picked = _custom_efforts(efforts, eng)
+        if len(picked) != len(set(efforts)):
+            raise ValueError("model_override.efforts has ids this engine does not support")
+        if picked:
+            entry["efforts"] = picked
+        else:
+            entry.pop("efforts", None)
     if not entry:
         per_engine.pop(mid, None)
     else:

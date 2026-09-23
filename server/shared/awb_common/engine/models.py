@@ -123,7 +123,7 @@ CODEX_EFFORT_IDS: tuple[str, ...] = (
 
 
 def effort_ids_for_engine(engine: str = DEFAULT_ENGINE) -> tuple[str, ...]:
-    """该引擎的可选档位全集（探测 / 上报 / 覆盖都按它过滤）。"""
+    """该引擎的可选档位全集（探测 / 上报 / 自定义都按它过滤）。"""
     return CODEX_EFFORT_IDS if engine == ENGINE_CODEX else CLAUDE_EFFORT_IDS
 
 # 按模型 id 的启发式档位兜底（网关 capabilities 缺失时）。轻量模型(flash / lite /
@@ -314,7 +314,8 @@ def _effective_efforts(
     探测结果是**基线减去上游明确拒绝的档**（见 ``effort_probe.probe_model_efforts``），
     所以它一定落在 ``baseline_efforts`` 的子集里，不会比基线更宽。
 
-    档位不再是管理员覆盖项，所以这里没有 override 一层（显示名 / 窗口才有覆盖）。
+    管理员自定义档位不在这一层：它由 ``apply_admin_overrides`` 在目录构建最后盖上，
+    优先于这里的所有来源。
 
     ``engine`` 决定按哪份合法集过滤：两个引擎的档位集合本就不同（Codex 有 ultra /
     minimal，Claude 没有），共用一个集合会把档位串味。
@@ -341,13 +342,13 @@ def _effective_default_effort(
 ) -> str:
     """Resolve per-model default effort.
 
-    优先级与 `_effective_efforts` 一致：探测结果 > codex bundled 自报 > ``high`` >
-    最高档 > ``medium``。档位不再有管理员覆盖，所以没有 override 一层。
+    优先级：探测结果 > codex bundled 自报 > ``high`` > 最高档 > ``medium``。前两者
+    必须落在 ``levels`` 里 —— 管理员自定义的档位可能把它们排除掉。
     """
-    probe = _probe_efforts(model_id, engine)
-    if probe and probe.get("default_effort"):
-        return str(probe["default_effort"])
     levels = efforts or _effective_efforts(model_id, engine=engine)
+    probe = _probe_efforts(model_id, engine)
+    if probe and probe.get("default_effort") in levels:
+        return str(probe["default_effort"])
     if engine == ENGINE_CODEX:
         bundled = _codex_bundled_efforts().get(model_id)
         if bundled and bundled.get("default_effort") in levels:
@@ -629,7 +630,8 @@ def _effort_source(
     """档位是从哪来的 + 探测元信息。管理端据此显示「实测 / 上报 / 猜测」。
 
     ``source`` 取值：``reported``（网关/官方目录上报）、``probe``（在基线上做过减法）、
-    ``bundled``（codex 自带目录）、``heuristic``（按模型 id 猜的兜底）。
+    ``bundled``（codex 自带目录）、``heuristic``（按模型 id 猜的兜底）。管理员自定义
+    （``custom``）由 ``apply_admin_overrides`` 最后盖上，不在这里判。
     判定顺序必须与 ``_effective_efforts`` 一致，否则展示的来源与实际生效的档位对不上。
     """
     reported_efforts = (
@@ -665,7 +667,7 @@ def _effort_source(
 
 
 def apply_effort_probe_overlay(
-    catalog: Any, probes: Any, engine: str = DEFAULT_ENGINE
+    catalog: Any, probes: Any, engine: str = DEFAULT_ENGINE, overrides: Any = None
 ) -> Any:
     """把「控制面当前持有的档位探测结果」覆盖到一份目录快照上。
 
@@ -682,19 +684,33 @@ def apply_effort_probe_overlay(
     只覆盖**非目录上报**的条目：订阅模式官方目录自带 ``capabilities.effort``（来源
     ``reported``）是权威，不能被照网关量的探测结果盖掉。没有探测结果的条目原样保留
     （启发式 / codex bundled / 上报）。
+
+    ``overrides`` 是控制面持有的该引擎管理员覆盖（``{model_id: {"efforts": [...]}}``），
+    时序理由同上：自定义档位优先于一切，存了就立刻盖上。节点快照里还带着已被清掉的
+    自定义档位时，先退回基线，再按探测结果覆盖。
     """
     if not isinstance(catalog, dict) or not isinstance(probes, dict):
         return catalog
     entries = catalog.get("models")
     if not isinstance(entries, list):
         return catalog
+    overrides = overrides if isinstance(overrides, dict) else {}
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         mid = str(entry.get("id") or "").strip()
         if not mid:
             continue
+        custom = (overrides.get(mid) or {}).get("efforts")
+        if custom and _apply_custom_efforts(entry, list(custom), engine):
+            continue
         source = entry.get("effort_source")
+        if isinstance(source, dict) and source.get("source") == "custom":
+            baseline = baseline_efforts(mid, engine=engine)
+            entry["efforts"] = baseline
+            entry["default_effort"] = _probe_default_effort({}, baseline)
+            entry["effort_source"] = {"source": baseline_effort_source(mid, engine=engine)}
+            source = entry["effort_source"]
         if isinstance(source, dict) and source.get("source") == "reported":
             continue
         probe = probes.get(mid)
@@ -720,6 +736,19 @@ def apply_effort_probe_overlay(
             "detail": probe.get("detail"),
         }
     return catalog
+
+
+def _apply_custom_efforts(entry: dict[str, Any], raw: list[Any], engine: str) -> bool:
+    """把管理员自定义档位写进目录条目；过滤后为空（全是别的引擎的档）就不动。"""
+    efforts = _valid_efforts(raw, engine=engine)
+    if not efforts:
+        return False
+    entry["efforts"] = efforts
+    entry["default_effort"] = _effective_default_effort(
+        str(entry.get("id") or ""), efforts, engine=engine
+    )
+    entry["effort_source"] = {"source": "custom"}
+    return True
 
 
 def _probe_default_effort(probe: dict[str, Any], efforts: list[str]) -> str:
@@ -906,8 +935,7 @@ def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]
         if not ov.get("manual"):
             continue
         display = _effective_display_name(mid, None, engine=engine)
-        # 手工添加的模型网关不一定供得出来：档位同样走「探测 > 上报 > 启发式」，
-        # 拿不到探测结果就是启发式兜底，不再读管理端手填（手填入口已移除）。
+        # 档位先按「探测 > 启发式」算，管理员自定义的档位随后由 apply_admin_overrides 盖上。
         efforts = _effective_efforts(mid, None, engine=engine)
         out.append(
             {
@@ -962,12 +990,7 @@ def apply_admin_overrides(
             entry["display_name"] = str(ov["display_name"])
             entry["name"] = str(ov["display_name"])
         if ov.get("efforts"):
-            entry["efforts"] = list(ov["efforts"])
-            entry["default_effort"] = _effective_default_effort(
-                mid, list(ov["efforts"]), engine=engine
-            )
-        elif ov.get("default_effort"):
-            entry["default_effort"] = str(ov["default_effort"])
+            _apply_custom_efforts(entry, list(ov["efforts"]), engine)
         entry["override"] = True
     return models
 

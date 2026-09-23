@@ -20,6 +20,7 @@ import {
   probeGlobalModelEfforts,
   MODEL_ENGINE_LABELS,
   MODEL_ENGINES,
+  MODEL_EFFORT_IDS,
   MODEL_EFFORT_LABELS,
   setGlobalModelOneshot,
   setGlobalModelOverride,
@@ -217,6 +218,8 @@ function displayContextWindow(modelId: string, value?: number | null): number | 
 function effortSourceBadge(source: EffortSource | null | undefined) {
   if (!source) return <span className="muted">-</span>;
   switch (source.source) {
+    case "custom":
+      return <span className="badge strong">自定义</span>;
     case "probe": {
       const channelMuted = source.native_effort_effective === false;
       const lowConf = source.confidence === "low";
@@ -298,6 +301,8 @@ export default function SettingsPage() {
   const [modelContextWindow, setModelContextWindow] = useState("");
   // 「手工添加模型」：上游目录没报也算可用，并出现在分组勾选候选里。
   const [modelManual, setModelManual] = useState(false);
+  // 自定义档位：不勾 = 不自定义，按上报 / 探测 / 猜测；默认档由服务端在勾选里自动取。
+  const [modelEfforts, setModelEfforts] = useState<string[]>([]);
   const [modelFilter, setModelFilter] = useState("");
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   // 模型与认证页当前看哪个引擎。两个引擎的目录与覆盖是各自独立的一份，所以切 tab
@@ -858,6 +863,7 @@ export default function SettingsPage() {
     setModelDisplayName("");
     setModelContextWindow("");
     setModelManual(false);
+    setModelEfforts([]);
     setModelOpen(false);
   };
   const editModel = (model: GlobalCatalogModel) => {
@@ -866,6 +872,7 @@ export default function SettingsPage() {
     setModelId(model.id);
     setModelDisplayName(override?.display_name || model.display_name || "");
     setModelManual(Boolean(override?.manual));
+    setModelEfforts(override?.efforts || []);
     const rawWindow = override?.context_window || model.context_window || "";
     setModelContextWindow(String(displayContextWindow(model.id, Number(rawWindow)) || rawWindow || ""));
     setModelOpen(true);
@@ -883,6 +890,7 @@ export default function SettingsPage() {
       display_name: modelDisplayName.trim() || null,
       context_window: savedWindow,
       manual: modelManual,
+      efforts: modelEfforts.length ? modelEfforts : null,
     };
     setBusy(true);
     setError("");
@@ -1020,9 +1028,9 @@ export default function SettingsPage() {
         </div>
         <div className="model-browser-detail">{!selectedModel ? <p className="muted">左边选一个模型查看详情。</p> : (() => {
           const override = activeOverrides[selectedModel.id];
-          const overridden = Boolean(canEditOverrides && (selectedModel.override || (override && (override.display_name || override.context_window || override.manual))));
+          const overridden = Boolean(canEditOverrides && (selectedModel.override || (override && (override.display_name || override.context_window || override.manual || override.efforts?.length))));
           const isOneshot = Boolean(override?.oneshot);
-          // 档位不是人工覆盖项：一律取目录里的值（探测 > 上报 > bundled > 启发式）。
+          // 档位取目录里的值（自定义 > 上报 > 探测 > bundled > 启发式）。
           const efforts = selectedModel.efforts || [];
           const defaultEffort = selectedModel.default_effort || "";
           const effortSource = selectedModel.effort_source;
@@ -1156,7 +1164,7 @@ export default function SettingsPage() {
       <div className="row" style={{ marginTop: "1.2rem" }}><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}
 
-      <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><label className="checkbox-inline" style={{ marginTop: ".6rem" }}><input type="checkbox" checked={modelManual} onChange={(event) => setModelManual(event.target.checked)} /><span>手工添加</span></label></form></Modal>
+      <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}（${MODEL_ENGINE_LABELS[activeEngine]}）` : `添加 / 覆盖模型（${MODEL_ENGINE_LABELS[activeEngine]}）`} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><label className="checkbox-inline" style={{ marginTop: ".6rem" }}><input type="checkbox" checked={modelManual} onChange={(event) => setModelManual(event.target.checked)} /><span>手工添加</span></label><fieldset className="effort-picker"><legend>可用档位 <span className="muted">不勾 = 自动（上报 / 探测 / 按模型名推测）</span></legend>{MODEL_EFFORT_IDS[activeEngine].map((effort) => <label key={effort} className="checkbox-inline"><input type="checkbox" checked={modelEfforts.includes(effort)} onChange={(event) => setModelEfforts((prev) => MODEL_EFFORT_IDS[activeEngine].filter((id) => id === effort ? event.target.checked : prev.includes(id)))} /><span>{MODEL_EFFORT_LABELS[effort] || effort}</span></label>)}</fieldset></form></Modal>
     <Modal open={groupOpen} title={editingGroupId ? `编辑分组 ${groupName}` : "新建模型分组"} onClose={resetGroupForm} footer={<><button type="button" className="secondary" onClick={resetGroupForm}>取消</button><button type="submit" form="model-group-form" disabled={busy || !groupName.trim()}>{busy ? "保存中..." : "保存"}</button></>}>
       <form id="model-group-form" onSubmit={saveGroup}>
         <div className="row"><label style={{ flex: 1 }}>分组名<input autoFocus value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label><label style={{ flex: 2 }}>说明<input value={groupDescription} onChange={(event) => setGroupDescription(event.target.value)} placeholder="可留空" /></label></div>

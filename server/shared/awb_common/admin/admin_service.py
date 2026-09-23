@@ -1208,7 +1208,7 @@ class AdminService:
                 raise ValueError("context_window must be an int") from e
         display_name = params.get("display_name")
         display_name = str(display_name).strip() if display_name is not None else ""
-        # 推理强度档位（可选）。efforts 空列表 = 显式清除自定义档位（回落网关/启发式）。
+        # 自定义档位（可选）。空列表 = 清掉自定义，回落上报 / 探测 / 猜测。
         efforts_raw = params.get("efforts")
         efforts: list[str] | None = None
         if efforts_raw is not None:
@@ -1217,28 +1217,14 @@ class AdminService:
             ):
                 raise ValueError("efforts must be a list of effort ids")
             efforts = [e.strip() for e in efforts_raw]
-        default_effort_raw = params.get("default_effort")
-        default_effort: str | None = None
-        if default_effort_raw is not None:
-            if not isinstance(default_effort_raw, str):
-                raise ValueError("default_effort must be a string")
-            default_effort = default_effort_raw.strip()
-        if (
-            context_window is None
-            and not display_name
-            and efforts is None
-            and default_effort is None
-        ):
-            raise ValueError(
-                "context_window / display_name / efforts / default_effort required"
-            )
+        if context_window is None and not display_name and efforts is None:
+            raise ValueError("context_window / display_name / efforts required")
         platset.set_model_override(
             model_id,
             engine=engine,
             context_window=context_window,
             display_name=display_name or None,
             efforts=efforts,
-            default_effort=default_effort,
             actor="admin",
         )
         from awb_common.engine import models as modelsmod

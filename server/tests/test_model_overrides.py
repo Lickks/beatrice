@@ -429,36 +429,76 @@ def test_apply_patch_model_overrides() -> None:
     assert platset.model_overrides() == {}
 
 
-def test_model_override_no_longer_holds_efforts() -> None:
-    """档位不再是人工覆盖项：写覆盖只落显示名/窗口，存量 efforts 被剥掉。"""
-    platset.set_model_override(
-        "deepseek-v4-flash", context_window=1_000_000, display_name="Flash", actor="test"
-    )
-    ov = platset.model_overrides()
-    assert ov["deepseek-v4-flash"]["context_window"] == 1_000_000
-    assert ov["deepseek-v4-flash"]["display_name"] == "Flash"
-    assert "efforts" not in ov["deepseek-v4-flash"]
-    assert "default_effort" not in ov["deepseek-v4-flash"]
+def test_custom_efforts_roundtrip_per_engine() -> None:
+    """自定义档位按引擎合法集过滤、按档位顺序存；空列表清掉；旧 default_effort 忽略。"""
+    platset.set_model_override("gw-flash", efforts=["high", "low"], actor="test")
+    assert platset.model_overrides()["gw-flash"] == {"efforts": ["low", "high"]}
+    with pytest.raises(ValueError):
+        platset.set_model_override("gw-flash", efforts=["ultra"], actor="test")
+    platset.set_model_override("gw-flash", efforts=[], display_name="F", actor="test")
+    assert platset.model_overrides()["gw-flash"] == {"display_name": "F"}
 
-    # 存量条目里带着人工档位（滚动升级）→ 读取时剥掉，不让旧值继续生效。
+    # CP 推下来的线格式：Claude 没有 ultra，Codex 有；default_effort 不再生效。
     platset.apply_patch(
-        {
-            "model_overrides": {
-                "claude": {
-                    "deepseek-v4-flash": {
-                        "display_name": "X",
-                        "efforts": ["low", "high"],
-                        "default_effort": "high",
-                    }
-                }
-            }
-        },
+        {"model_overrides": {
+            "claude": {"m": {"efforts": ["ultra", "max", "low"], "default_effort": "max"}},
+            "codex": {"m": {"efforts": ["ultra", "low"]}},
+        }},
         actor="test",
     )
-    ov = platset.model_overrides()
-    assert ov["deepseek-v4-flash"].get("display_name") == "X"
-    assert "efforts" not in ov["deepseek-v4-flash"]
-    assert "default_effort" not in ov["deepseek-v4-flash"]
+    assert platset.model_overrides("claude")["m"] == {"efforts": ["low", "max"]}
+    assert platset.model_overrides("codex")["m"] == {"efforts": ["low", "ultra"]}
+
+
+def test_node_admin_override_set_accepts_efforts(monkeypatch) -> None:
+    """节点本地管理 RPC 带 efforts 写入（此前把已删的参数传下去，一调就 TypeError）。"""
+    service = AdminService(_FakeStore())  # type: ignore[arg-type]
+    monkeypatch.setattr(service, "platform_settings_get", lambda: {})
+    out = service.model_override_set({"model_id": "gw-flash", "efforts": ["low", "medium"]})
+    assert out["model_overrides"]["claude"]["gw-flash"] == {"efforts": ["low", "medium"]}
+
+
+def test_custom_efforts_win_over_reported_and_probe(monkeypatch) -> None:
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+            [modelsmod._normalize_model_entry(
+                {"id": "gw-opus", "name": "GW Opus", "capabilities": {"efforts": ["low", "high", "max"]}}
+            )],
+            None,
+        ),
+    )
+    platset.set_effort_probes(
+        "claude",
+        {"gw-opus": {"efforts": ["low", "high"], "default_effort": "high", "confidence": "high",
+                     "probe_version": effort_probe_mod.PROBE_VERSION}},
+        actor="test",
+    )
+    platset.set_model_override("gw-opus", efforts=["low", "medium"], actor="test")
+    entry = modelsmod.list_models()["models"][0]
+    assert entry["efforts"] == ["low", "medium"]
+    # 探测给的默认档 high 不在自定义里，默认档在勾选的档里自动取。
+    assert entry["default_effort"] == "medium"
+    assert entry["effort_source"] == {"source": "custom"}
+
+
+def test_cp_overlay_applies_and_reverts_custom_efforts() -> None:
+    """控制面展示：存了自定义立刻盖上；节点快照还带着已清掉的自定义时退回基线。"""
+    catalog = {"models": [
+        {"id": "gw-flash", "efforts": ["low", "medium", "high"], "effort_source": {"source": "heuristic"}},
+        {"id": "gw-opus", "efforts": ["high"], "default_effort": "high", "effort_source": {"source": "custom"}},
+    ]}
+    modelsmod.apply_effort_probe_overlay(
+        catalog, {}, engine="claude", overrides={"gw-flash": {"efforts": ["low"]}}
+    )
+    flash, opus = catalog["models"]
+    assert (flash["efforts"], flash["default_effort"], flash["effort_source"]) == (
+        ["low"], "low", {"source": "custom"}
+    )
+    assert opus["efforts"] == ["low", "medium", "high", "xhigh", "max"]
+    assert opus["default_effort"] == "high"
+    assert opus["effort_source"] == {"source": "heuristic"}
 
 
 def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
@@ -1017,3 +1057,40 @@ def test_effort_probe_overlay_does_not_override_reported() -> None:
     entry = catalog["models"][0]
     assert entry["effort_source"]["source"] == "reported"
     assert entry["efforts"] == ["low", "medium", "high", "xhigh", "max"]
+
+
+def test_cp_custom_efforts_validated_and_pushed() -> None:
+    """控制面：自定义档位校验引擎合法集、按顺序入表，并随 override 线格式下发。"""
+    from awb_cp.service import ControlPlaneError, _custom_efforts
+
+    assert _custom_efforts(["max", "low"], "claude") == ["low", "max"]
+    assert _custom_efforts([], "claude") is None
+    assert _custom_efforts(["ultra"], "codex") == ["ultra"]
+    with pytest.raises(ControlPlaneError):
+        _custom_efforts(["ultra"], "claude")
+
+    store = _mem_store()
+    store.set_model_attributes("gw-opus", custom_efforts=["low", "max"])
+    assert store.model_override_map()["gw-opus"] == {"efforts": ["low", "max"]}
+    store.set_model_attributes("gw-opus", custom_efforts=None, display_name_override="O")
+    assert store.model_override_map()["gw-opus"] == {"display_name": "O"}
+
+
+def test_cp_schema_upgrade_adds_custom_efforts_column() -> None:
+    """v11 → v12：老库补上 custom_efforts 列（SQLite 走同一条启动迁移）。"""
+    from sqlalchemy import create_engine, inspect, text
+    from awb_cp.control_store import ControlStore, SCHEMA_VERSION
+
+    engine = create_engine("sqlite://", future=True)
+    ControlStore(engine=engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE model_overrides DROP COLUMN custom_efforts"))
+        conn.execute(text("UPDATE schema_meta SET version = 11 WHERE component = 'control-plane'"))
+
+    store = ControlStore(engine=engine)
+    columns = {col["name"] for col in inspect(engine).get_columns("model_overrides")}
+    assert "custom_efforts" in columns
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT version FROM schema_meta")) == SCHEMA_VERSION == 12
+    store.set_model_attributes("m", custom_efforts=["low"])
+    assert store.model_override_map() == {"m": {"efforts": ["low"]}}

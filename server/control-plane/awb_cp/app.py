@@ -942,16 +942,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         # 目录快照由执行节点构建，节点要等下一次心跳才领到新探测结果（约 25s）；控制面才是
         # 探测结果的事实源，就存在它自己那份 runtime.config 里。这里用控制面持有的结果覆盖，
         # 管理端探测后即时可见，不用等节点，也不会被「探测前的旧目录按 300s TTL 锁住」。
-        # 订阅模式的目录上报是权威，不受影响。
+        # 订阅模式的目录上报是权威，不受探测影响。管理员自定义档位同理，由控制面直接盖上。
         from awb_common.engine import models as modelsmod
 
         probes = result.get("effort_probes") or {}
-        modelsmod.apply_effort_probe_overlay(
-            result.get("catalog"), probes.get(ENGINE_CLAUDE) or {}, engine=ENGINE_CLAUDE
-        )
-        modelsmod.apply_effort_probe_overlay(
-            result.get("codex_catalog"), probes.get(ENGINE_CODEX) or {}, engine=ENGINE_CODEX
-        )
+        overrides = result.get("model_overrides") or {}
+        for key, engine in (("catalog", ENGINE_CLAUDE), ("codex_catalog", ENGINE_CODEX)):
+            modelsmod.apply_effort_probe_overlay(
+                result.get(key),
+                probes.get(engine) or {},
+                engine=engine,
+                overrides=overrides.get(engine) or {},
+            )
         return result
 
     def _platform_settings_set(params: dict[str, Any]) -> dict[str, Any]:

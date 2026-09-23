@@ -513,7 +513,7 @@ export type GlobalCatalogModel = {
 };
 
 export type EffortSource = {
-  source: "probe" | "reported" | "bundled" | "heuristic";
+  source: "custom" | "probe" | "reported" | "bundled" | "heuristic";
   confidence?: string | null;
   method?: string | null;
   //: 档位是在哪条通道上做减法判出来的（chat；messages/responses=引擎原生通道）。
@@ -541,11 +541,18 @@ export type GlobalModelOverride = {
   oneshot?: boolean;
   //: 管理员手工添加的模型；计入目录，因此也出现在分组勾选候选里。
   manual?: boolean;
+  //: 管理员自定义档位；空 / null = 不自定义，按上报 / 探测 / 猜测。
+  efforts?: string[] | null;
 };
 
 //: 两个引擎的标识；模型属性覆盖与分组绑定都按它各存一份。
 export type ModelEngine = "claude" | "codex";
 export const MODEL_ENGINES: ModelEngine[] = ["claude", "codex"];
+//: 各引擎可选的档位，与服务端 CLAUDE_EFFORT_IDS / CODEX_EFFORT_IDS 一致，从低到高。
+export const MODEL_EFFORT_IDS: Record<ModelEngine, string[]> = {
+  claude: ["low", "medium", "high", "xhigh", "max"],
+  codex: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+};
 export const MODEL_ENGINE_LABELS: Record<ModelEngine, string> = {
   claude: "Claude",
   codex: "Codex",
