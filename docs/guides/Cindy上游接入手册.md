@@ -163,7 +163,7 @@ bun run --cwd client/packages/<包> vitest run --reporter=basic <文件列表>
 比对基线**不要用 `git worktree`**：worktree 里的 `node_modules` 只能软链回主检出，vitest 会因路径解析不一致把整个文件报成 collect 失败，看起来像「基线没这个问题」。正确做法是在主检出上 `git checkout Beatrice` 单跑，跑完切回来。
 
 ```bash
-# 按 AGENTS.md「客户端重启」：杀 electron、清 .vite 缓存、重启桌面
+# 按 AGENTS.md「改完主动重启」用 restart:desktop:remote 重启桌面
 # 起来后看日志确认接入生效，而不只是「没报错」
 
 git checkout Beatrice
@@ -174,6 +174,8 @@ git push origin Beatrice
 ### 7. 更新基线记录
 
 把本文顶部「当前基线」表和 README「底座版本」节改为新基线，并在「接入历史」追加一行。
+
+只读参照 `.cindy-upstream/latest` 跟进到新 tag：在该 worktree 里 `git checkout <新 tag>`，再改 `AGENTS.md`「查 Cindy 原版」表里的版本号。要看中间版本就 `git worktree add --detach .cindy-upstream/<tag> <tag>`，看完 `git worktree remove`。
 
 ## 已知的坑
 
