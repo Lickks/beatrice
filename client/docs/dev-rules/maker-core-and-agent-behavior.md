@@ -17,9 +17,12 @@ Orca 多 Agent 协同另见 [`orca-team-architecture.md`](orca-team-architecture
 `agents/shared/loop-guard.ts` 的 `ToolLoopGuard`，不能靠缩短无事件超时处理。
 Claude Code 在原有 per-sidechain 回调里检测所有模型；Pi / Codex 在 `Session` 中配对
 当前产品轮次的 `tool_use` 与 `tool_result_full`，不重复统计结果摘要、后台事件或旧轮次。
-Pi / Codex 的归一事件尚无可靠模型响应批次标识，因此不启用“参数各不相同、同类契约
-错误连续被拒”的重试计数规则，避免把单批并行失败当成多次重试；重复调用检测仍保留。
-Claude Code 沿用既有按批次计数的契约错误规则。
+三个引擎都没有接入上游“参数各不相同、同类契约错误连续被拒三次即中断”这条规则
+（`classifyToolContractError` 第 4 层及其 `contractConsecutiveLimit` 选项，见
+`loop-guard.ts` 顶部说明）：同类错误不能证明模型没有在修正调用，接了反而会打断
+正常纠错，所以按上游后续版本的取舍直接不接。完全相同的工具名、参数、输出连续
+四次仍会中断（第 1 层），短窗口/长窗口轮转检测同样生效（第 2/3 层）；不同参数
+持续出现同类错误不受影响，可以正常重试。
 循环错误沿用 `tool_use_loop_detected` 和既有中断复核，Orca 消费普通终态链路；
 该 reason 不进入 interrupted-turn 自动续跑白名单，避免熔断后立即重复原循环。
 

@@ -2336,6 +2336,8 @@ export class ClaudeCodeAgent extends BaseAgent {
       const scopeKey = parentToolUseId ?? null;
       let guard = toolLoopGuards.get(scopeKey);
       if (!guard) {
+        // 本仓 ToolLoopGuard 没有上游同类契约错误连续计数的第 4 层(见 session.ts
+        // beginTurnControl 的同款说明),不需要传 contractConsecutiveLimit 来关掉它。
         guard = new ToolLoopGuard();
         toolLoopGuards.set(scopeKey, guard);
       }

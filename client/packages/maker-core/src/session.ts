@@ -1510,8 +1510,9 @@ export class Session {
       // Claude owns per-sidechain guards before translation. Pi/Codex share
       // the same detector here, paired with this product turn's lifecycle.
       // 本仓 ToolLoopGuard 尚未接入上游同类契约错误连续计数的第 4 层(该层不在
-      // 本条提交自身的 diff 里,是更早一条未接入的上游修复的前置——见 loop-guard.ts
-      // 顶部说明),故不传对应的 contractConsecutiveLimit 选项。
+      // 1b4ef81bb/6ef63428b 自身的 diff 里,是更早一条未接入的上游修复的前置——见
+      // loop-guard.ts 顶部说明),故不传对应的 contractConsecutiveLimit 选项。
+      // 6ef63428b 把三个引擎的这条计数规则统一关掉,本仓等价于「本来就没有」。
       toolLoopGuard: this.agentKind === 'claude-code' ? null : new ToolLoopGuard(),
       pendingToolLoop: null,
       activeToolIds: new Set(),
