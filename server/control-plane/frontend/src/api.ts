@@ -21,7 +21,38 @@ export async function rpc<T = any>(
   return body.result as T;
 }
 
-export type NodeStatus = "online" | "offline" | "degraded" | string;
+export type EngineUpdateState = {
+  generation?: number;
+  targets?: Record<string, string>;
+  checked_at?: string | null;
+  started_at?: string | null;
+  nodes?: Record<string, Record<string, {
+    state?: string;
+    target_version?: string;
+    current_version?: string;
+    version?: string;
+    error?: string | null;
+    sha256?: string | null;
+  }>>;
+  [key: string]: unknown;
+};
+
+export function checkEngineUpdates(token: string) {
+  return rpc<{ versions: Record<string, string>; checked_at?: string }>(token, "admin_engine_update_check");
+}
+
+export function startEngineUpdates(token: string) {
+  return rpc<EngineUpdateState>(token, "admin_engine_update_start");
+}
+
+export function getEngineUpdateStatus(token: string) {
+  return rpc<EngineUpdateState>(token, "admin_engine_update_status");
+}
+
+export function rollbackEngineUpdates(token: string, engine: "claude" | "codex") {
+  return rpc<EngineUpdateState>(token, "admin_engine_update_rollback", { engine });
+}
+
 
 export type NodeResourceSnapshot = {
   cpu_percent?: number | null;

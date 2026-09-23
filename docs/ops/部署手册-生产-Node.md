@@ -236,9 +236,23 @@ Node 升级是逐台换镜像重启。按顺序：
 
 多台 Node 升级期间新旧版本会共存，CP 侧兼容，可以逐台滚动。
 
-注意事项：
+### 3.1 管理端一键更新 Claude Code / Codex
 
-- 数据目录 `/data` 下是各 operator 的工作区与状态，换卷等于清空用户数据。
+「资源」页的「引擎版本」面板可以让所有 Node 自己从官方源下载最新版，不需要管理员上传包或进入容器执行更新。Control Plane 先锁定一次 Claude Code 与 Codex 的确切版本，在线 Node 立即领取，离线 Node 恢复心跳后自动领取。
+
+使用前确认每个 Node 容器能访问：
+
+- `registry.npmjs.org`（Claude Code npm 包）；
+- `api.github.com` 与 GitHub Release 下载地址（Codex 官方 tarball）。
+
+操作路径：点击「检查更新」确认两个版本，再点击「全部更新」并确认。节点会下载到 `/data/engine-runtimes/`，校验官方 npm integrity 或 Codex Release SHA256 后保存版本；失败会保留原版本并在面板显示原因。`current` 和 `previous` 只在 Linux Node 上用原子链接切换，Windows 开发机不能模拟这一步。
+
+更新不会强制终止正在执行的轮次。更新期间该引擎的新发送会返回等待/更新状态；已启动的 daemon 会继续完成已有任务，新版本在对应 daemon 下一次启动时生效。需要立即让新版本接管时，先确认该引擎没有活动轮次，再按 Node 维护窗口重启容器。管理端的回滚只回到该 Node 保留的上一版本。
+
+节点状态含义：`pending` 等待执行，`installed_pending_daemon` 已下载并校验、等待 daemon 重建，`failed` 保留旧版本并可重试，`offline` 表示节点上线后自动补同步。
+
+注意事项:
+- 数据目录 `/data` 下是各 operator 的工作区、状态和已下载的引擎版本，换卷等于清空用户数据。
 - `/root/.claude` 的挂载必须保持读写且指向物理机同一目录，否则订阅凭证会在升级后失联。
 - 宿主 AppArmor 开关是宿主级的，升级容器镜像不影响；但**宿主包升级可能重新启用 `bwrap-userns-restrict`**，升级宿主后回查一次 1.1 的验证命令。
 - 旧版 Node 不支持新版 schema。需要回退时，停掉新版 Node，同时恢复第 2 步的数据库与 `/data` 备份，再启动对应旧镜像；不要让旧镜像直接连接已经升级的库。

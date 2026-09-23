@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Thread
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -1124,8 +1125,101 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             ),
         )
 
+    def _engine_update_state() -> dict[str, Any]:
+        value = service.store.get_platform_setting("engine.update")
+        return value if isinstance(value, dict) else {"generation": 0, "targets": {}, "nodes": {}}
+
+    def _engine_update_check(params: dict[str, Any]) -> dict[str, Any]:
+        """Resolve exact official versions once; nodes never choose their own latest."""
+        versions: dict[str, str] = {}
+        try:
+            request = urllib.request.Request(
+                "https://registry.npmjs.org/-/package/@anthropic-ai%2fclaude-code/dist-tags",
+                headers={"User-Agent": "beatrice-control-plane"},
+            )
+            with _NODE_DIRECT_OPENER.open(request, timeout=30) as response:
+                payload = json.loads(response.read() or b"{}")
+            versions["claude"] = str(payload["latest"])
+        except Exception as error:  # noqa: BLE001
+            raise ControlPlaneError(f"Claude latest version unavailable: {error}") from error
+        try:
+            request = urllib.request.Request(
+                "https://api.github.com/repos/openai/codex/releases/latest",
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "beatrice-control-plane"},
+            )
+            with _NODE_DIRECT_OPENER.open(request, timeout=30) as response:
+                payload = json.loads(response.read() or b"{}")
+            tag = str(payload.get("tag_name") or "")
+            if not tag.startswith("rust-v"):
+                raise ValueError("unexpected Codex release tag")
+            versions["codex"] = tag.removeprefix("rust-v")
+        except Exception as error:  # noqa: BLE001
+            raise ControlPlaneError(f"Codex latest version unavailable: {error}") from error
+        return {"versions": versions, "checked_at": iso_utc()}
+
+    def _engine_update_start(params: dict[str, Any]) -> dict[str, Any]:
+        checked = _engine_update_check(params)
+        old = _engine_update_state()
+        generation = int(old.get("generation") or 0) + 1
+        targets = checked["versions"]
+        nodes: dict[str, Any] = {}
+        for node in service.list_nodes_with_user_counts():
+            node_id = str(node["id"])
+            nodes[node_id] = {engine: {"state": "offline" if node.get("status") != "online" else "pending", "target_version": version}
+                              for engine, version in targets.items()}
+        state = {"generation": generation, "targets": targets, "checked_at": checked["checked_at"], "started_at": iso_utc(), "nodes": nodes}
+        service.store.set_platform_setting("engine.update", state, updated_by="admin")
+        def run_updates() -> None:
+            for node in service.list_nodes_with_user_counts():
+                node_id = str(node["id"])
+                if node.get("status") != "online":
+                    continue
+                for engine, version in targets.items():
+                    try:
+                        result = _node_admin_call(node_id, "engine_update_apply", {"engine": engine, "version": version, "task_id": f"{generation}:{engine}"}, timeout=300)
+                        nodes[node_id][engine] = {**nodes[node_id][engine], **result, "target_version": version}
+                    except Exception as error:  # noqa: BLE001
+                        nodes[node_id][engine] = {**nodes[node_id][engine], "state": "failed", "error": str(error)[:2000]}
+                service.store.set_platform_setting("engine.update", state, updated_by="node-update")
+        Thread(target=run_updates, name=f"engine-update-{generation}", daemon=True).start()
+        return state
+
+    def _engine_update_status(params: dict[str, Any]) -> dict[str, Any]:
+        state = _engine_update_state()
+        for node_id, engines in (state.get("nodes") or {}).items():
+            try:
+                remote = _node_admin_call(node_id, "engine_update_status", {}, timeout=10)
+            except Exception:
+                continue
+            for engine, result in (remote.get("engines") or {}).items():
+                if node_id in state["nodes"] and engine in state["nodes"][node_id]:
+                    state["nodes"][node_id][engine] = {**state["nodes"][node_id][engine], **result}
+        service.store.set_platform_setting("engine.update", state, updated_by="admin")
+        return state
+
+    def _engine_update_rollback(params: dict[str, Any]) -> dict[str, Any]:
+        engine = str(params.get("engine") or "").strip().lower()
+        if engine not in {"claude", "codex"}:
+            raise ControlPlaneError("engine must be claude or codex")
+        state = _engine_update_state()
+        for node in service.list_nodes_with_user_counts():
+            if node.get("status") != "online":
+                continue
+            node_id = str(node["id"])
+            try:
+                result = _node_admin_call(node_id, "engine_update_rollback", {"engine": engine}, timeout=60)
+                state.setdefault("nodes", {}).setdefault(node_id, {}).setdefault(engine, {}).update(result)
+            except Exception as error:  # noqa: BLE001
+                state.setdefault("nodes", {}).setdefault(node_id, {}).setdefault(engine, {}).update({"state": "failed", "error": str(error)[:2000]})
+        service.store.set_platform_setting("engine.update", state, updated_by="admin")
+        return state
+
     control_methods = {
         "whoami": lambda p: {"kind": "admin", "role": "admin"},
+        "admin_engine_update_check": _engine_update_check,
+        "admin_engine_update_start": _engine_update_start,
+        "admin_engine_update_status": _engine_update_status,
+        "admin_engine_update_rollback": _engine_update_rollback,
         "admin_node_list": lambda p: {"nodes": service.list_nodes_with_user_counts()},
         "admin_node_create": lambda p: service.create_node(
             name=str(p.get("name") or ""),

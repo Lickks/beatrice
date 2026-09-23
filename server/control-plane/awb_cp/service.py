@@ -254,6 +254,7 @@ class ControlPlaneService:
                 "warnings": self._node_warnings(node),
                 "control_signing_public_key": self.signer.public_key_pem,
                 "user_projections": self.store.list_user_projections(clean_id),
+                "engine_update": self.store.get_platform_setting("engine.update") or {},
             }
         registration = self._record_registration(
             clean_id,
@@ -368,6 +369,7 @@ class ControlPlaneService:
             "node": node,
             "warnings": self._node_warnings(node),
             "user_projections": self.store.list_user_projections(node_id),
+            "engine_update": self.store.get_platform_setting("engine.update") or {},
         }
 
     def create_user(

@@ -13,6 +13,11 @@ from awb_common.isolation import sanitize_unix_user
 from awb_common.store.base import Store
 from awb_common.store.types import UNCHANGED, Operator
 
+try:
+    from awb_node.engine_update import EngineRuntimeManager
+except ImportError:  # shared package is also imported by the control plane
+    EngineRuntimeManager = Any  # type: ignore[misc,assignment]
+
 log = logging.getLogger("awb.node-ops")
 
 
@@ -316,6 +321,11 @@ class NodeOperations:
             codex=codex,
             process_registry=procs,
         )
+        self.engine_updates = (
+            EngineRuntimeManager(Path(settings.data_dir))
+            if EngineRuntimeManager is not Any
+            else None
+        )
         self._provision_retry: set[str] = set()
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
@@ -341,6 +351,9 @@ class NodeOperations:
             "settings_get": self.settings_get,
             "settings_patch": self.settings_patch,
             "runtime_config_apply": self.runtime_config_apply,
+            "engine_update_status": self.engine_update_status,
+            "engine_update_apply": self.engine_update_apply,
+            "engine_update_rollback": self.engine_update_rollback,
             "usage_overview": self.usage_overview,
             "compliance_overview": self.compliance_overview,
             "model_catalog_refresh": lambda p: self.admin.model_catalog_refresh(
@@ -381,6 +394,35 @@ class NodeOperations:
             raise
         except ValueError as error:
             raise NodeOpsError(str(error), "bad_params") from error
+
+    def engine_update_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        if self.engine_updates is None:
+            raise NodeOpsError("engine updater unavailable", "unsupported")
+        return self.engine_updates.status()
+
+    def engine_update_apply(self, params: dict[str, Any]) -> dict[str, Any]:
+        if self.engine_updates is None:
+            raise NodeOpsError("engine updater unavailable", "unsupported")
+        engine = str(params.get("engine") or "").strip().lower()
+        version = str(params.get("version") or "").strip()
+        task_id = str(params.get("task_id") or "").strip() or None
+        if not engine or not version:
+            raise NodeOpsError("engine and version are required", "bad_params")
+        try:
+            return self.engine_updates.apply(engine, version, task_id=task_id)
+        except Exception as error:  # noqa: BLE001
+            code = getattr(error, "code", "engine_update_failed")
+            raise NodeOpsError(str(error), code) from error
+
+    def engine_update_rollback(self, params: dict[str, Any]) -> dict[str, Any]:
+        if self.engine_updates is None:
+            raise NodeOpsError("engine updater unavailable", "unsupported")
+        engine = str(params.get("engine") or "").strip().lower()
+        try:
+            return self.engine_updates.rollback(engine)
+        except Exception as error:  # noqa: BLE001
+            code = getattr(error, "code", "engine_update_failed")
+            raise NodeOpsError(str(error), code) from error
 
     def user_projection_reconcile(self, active_user_ids: set[str]) -> None:
         removed = set(self.projections.user_ids()) - active_user_ids

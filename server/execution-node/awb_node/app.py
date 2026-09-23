@@ -362,6 +362,16 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         set_gateway_proxy(gateway_proxy)
 
     procs = ProcessRegistry()
+    from awb_node.engine_update import EngineRuntimeManager
+    engine_updates = EngineRuntimeManager(Path(settings.data_dir))
+    if not os.environ.get("AWB_CLAUDE_BIN"):
+        managed_claude = engine_updates.binary_path("claude")
+        if managed_claude is not None:
+            os.environ["AWB_CLAUDE_BIN"] = str(managed_claude)
+    if not os.environ.get("AWB_CODEX_BIN"):
+        managed_codex = engine_updates.binary_path("codex")
+        if managed_codex is not None:
+            os.environ["AWB_CODEX_BIN"] = str(managed_codex)
     ccmgr = CcMgrHost(settings)
     codex_host = CodexHost(settings)
     reclaimer = SessionReclaimer(ccmgr, codex_host)
@@ -389,6 +399,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         settings=settings,
         admin=admin,
     )
+    node_ops.engine_updates = engine_updates
     verifier = _node_token_verifier(settings)
     node_id = str(getattr(settings, "node_id", "") or "")
 
@@ -403,6 +414,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         apply_runtime_config=lambda payload: node_ops.dispatch("runtime_config_apply", payload),
         projection_upsert=lambda payload: node_ops.dispatch("user_projection_upsert", payload),
         projection_reconcile=node_ops.user_projection_reconcile,
+        apply_engine_update=lambda payload: node_ops.dispatch("engine_update_apply", payload),
     )
 
     app = FastAPI(title="Beatrice Execution Node", version="0.1.0")
@@ -735,6 +747,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             查订阅窗口会走网络、查用量会走 MySQL，两个都是阻塞调用，
             必须扔到线程里，不能卡住桥的事件循环。
             """
+            drain_reason = engine_updates.gate(ENGINE_CLAUDE)
+            if drain_reason:
+                return drain_reason
 
             def check() -> str | None:
                 # 账号信息可能被管理端改过（改额度立即生效），每次重新取。
@@ -799,6 +814,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
         async def send_gate() -> str | None:
             """额度闸：返回拒发理由，None = 放行。对齐 /cc-mgr 的同名闭包。"""
+            drain_reason = engine_updates.gate(ENGINE_CODEX)
+            if drain_reason:
+                return drain_reason
 
             def check() -> str | None:
                 current = store.get_operator(operator.id) or operator

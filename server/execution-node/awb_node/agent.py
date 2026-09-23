@@ -53,6 +53,7 @@ class NodeAgent:
         apply_runtime_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         projection_upsert: Callable[[dict[str, Any]], Any] | None = None,
         projection_reconcile: Callable[[set[str]], Any] | None = None,
+        apply_engine_update: Callable[[dict[str, Any]], Any] | None = None,
         transport: Callable[[str, dict[str, Any], str], dict[str, Any]] = post_json,
         heartbeat_interval: float | None = None,
     ) -> None:
@@ -63,6 +64,7 @@ class NodeAgent:
         self.apply_runtime_config = apply_runtime_config
         self.projection_upsert = projection_upsert
         self.projection_reconcile = projection_reconcile
+        self.apply_engine_update = apply_engine_update
         self.transport = transport
         self.heartbeat_interval = float(
             heartbeat_interval
@@ -77,6 +79,7 @@ class NodeAgent:
         self.config_sync_status = "pending"
         self.config_sync_error: str | None = None
         self._task: asyncio.Task[None] | None = None
+        self._engine_reconcile_keys: set[str] = set()
         self._stop = asyncio.Event()
 
     def _identity(self) -> dict[str, Any]:
@@ -122,6 +125,21 @@ class NodeAgent:
     def _apply_response(self, response: dict[str, Any]) -> None:
         self._apply_projections(response)
         payload = response.get("result") if isinstance(response.get("result"), dict) else response
+        desired_engine = payload.get("engine_update") if isinstance(payload, dict) else None
+        if self.apply_engine_update is not None and isinstance(desired_engine, dict):
+            generation = int(desired_engine.get("generation") or 0)
+            targets = desired_engine.get("targets") if isinstance(desired_engine.get("targets"), dict) else {}
+            if generation and targets:
+                for engine, version in targets.items():
+                    if engine in {"claude", "codex"} and version:
+                        key = f"{generation}:{engine}:{version}"
+                        if key in self._engine_reconcile_keys:
+                            continue
+                        self._engine_reconcile_keys.add(key)
+                        asyncio.create_task(
+                            self._run_engine_update({"engine": engine, "version": str(version), "task_id": f"{generation}:{engine}"}),
+                            name=f"engine-update-{engine}-{generation}",
+                        )
         desired = payload.get("runtime_config") if isinstance(payload, dict) else None
         revision = int((desired or {}).get("revision") or 0) if isinstance(desired, dict) else 0
         if revision <= self.config_revision or self.apply_runtime_config is None:
@@ -141,6 +159,14 @@ class NodeAgent:
         payload = response.get("result") if isinstance(response.get("result"), dict) else response
         return payload if isinstance(payload, dict) else {}
 
+    async def _run_engine_update(self, payload: dict[str, Any]) -> None:
+        if self.apply_engine_update is None:
+            return
+        try:
+            await asyncio.to_thread(self.apply_engine_update, payload)
+        except Exception as error:  # noqa: BLE001
+            log.warning("engine update reconcile failed engine=%s: %s", payload.get("engine"), error)
+
     async def register_once(self) -> dict[str, Any]:
         response = await asyncio.to_thread(
             self.transport,
@@ -148,8 +174,6 @@ class NodeAgent:
             self._identity(),
             self._credential(),
         )
-        # 控制面认不出这台节点时回的是 200 + 空 node：申请已经记下了，等管理员批准。
-        # 这不是失败，别再每 15 秒当异常报一次——日志里刷屏会把真正的故障盖掉。
         self.registration_pending = not self._payload(response).get("node")
         self._apply_response(response)
         self.last_response = response
