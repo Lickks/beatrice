@@ -46,8 +46,8 @@ CREATE TABLE `node_credentials` (
   `last_used_at` varchar(40) DEFAULT NULL,
   `revoked_at` varchar(40) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_control_node_credential_hash` (`credential_hash`),
   KEY `idx_control_node_credentials_node` (`node_id`),
+  UNIQUE KEY `uq_control_node_credential_hash` (`credential_hash`),
   CONSTRAINT `fk_control_credential_node` FOREIGN KEY (`node_id`) REFERENCES `nodes` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -107,8 +107,8 @@ CREATE TABLE `operator_migrations` (
   `updated_at` varchar(40) NOT NULL,
   `finished_at` varchar(40) DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_control_migrations_user` (`user_id`),
-  KEY `idx_control_migrations_state` (`state`)
+  KEY `idx_control_migrations_state` (`state`),
+  KEY `idx_control_migrations_user` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -159,8 +159,8 @@ CREATE TABLE `users` (
   `created_at` varchar(40) NOT NULL,
   `updated_at` varchar(40) NOT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_control_users_username` (`username`),
   KEY `idx_control_users_model_group` (`model_group_id`),
+  UNIQUE KEY `uq_control_users_username` (`username`),
   CONSTRAINT `fk_control_users_model_group` FOREIGN KEY (`model_group_id`) REFERENCES `model_groups` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;

@@ -111,10 +111,10 @@ CREATE TABLE `turns` (
   `turn_group` varchar(64) DEFAULT NULL,
   `engine` varchar(64) NOT NULL DEFAULT 'claude',
   PRIMARY KEY (`id`),
-  KEY `idx_turn_sess` (`session_id`),
+  KEY `idx_turn_created` (`created_at`),
   KEY `idx_turn_op` (`operator_id`),
   KEY `idx_turn_op_created` (`operator_id`,`created_at`),
-  KEY `idx_turn_created` (`created_at`),
+  KEY `idx_turn_sess` (`session_id`),
   CONSTRAINT `fk_turn_op` FOREIGN KEY (`operator_id`) REFERENCES `operators` (`id`),
   CONSTRAINT `fk_turn_sess` FOREIGN KEY (`session_id`) REFERENCES `sessions` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -147,8 +147,8 @@ CREATE TABLE `usage_session_days` (
   `session_id` varchar(64) NOT NULL,
   `created_at` varchar(32) NOT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_usage_sess_day` (`day`,`operator_id`,`session_id`),
-  KEY `idx_usage_sess_day_op` (`day`,`operator_id`)
+  KEY `idx_usage_sess_day_op` (`day`,`operator_id`),
+  UNIQUE KEY `uq_usage_sess_day` (`day`,`operator_id`,`session_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -173,8 +173,8 @@ CREATE TABLE `workspaces` (
   `path` text NOT NULL,
   `created_at` varchar(32) NOT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_ws_op_name` (`operator_id`,`name`),
   KEY `idx_ws_op` (`operator_id`),
+  UNIQUE KEY `uq_ws_op_name` (`operator_id`,`name`),
   CONSTRAINT `fk_ws_op` FOREIGN KEY (`operator_id`) REFERENCES `operators` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
