@@ -4980,7 +4980,6 @@
       "running": "运行中",
       "finished": "已结束",
       "empty": "本任务还没有 Subagent",
-      "emptyDetail": "任务运行时创建的 Subagent 会持续保留在这里。",
       "loading": "正在读取 Subagent…",
       "unavailable": "Subagent 历史暂不可用",
       "unavailableDetail": "该远端设备或旧版应用尚未提供持久化的 Subagent 记录。",

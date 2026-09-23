@@ -4982,7 +4982,6 @@
       "running": "Running",
       "finished": "Finished",
       "empty": "No Subagent in this task yet",
-      "emptyDetail": "Subagents created while this task runs will remain available here.",
       "loading": "Loading Subagents…",
       "unavailable": "Subagent history is unavailable",
       "unavailableDetail": "This remote device or older app version does not expose durable Subagent records yet.",

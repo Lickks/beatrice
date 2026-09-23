@@ -653,7 +653,6 @@ function ScopedSubagentsBody({
       <CenteredState
         icon={Bot}
         label={t('rightSidebar.subagents.empty')}
-        detail={t('rightSidebar.subagents.emptyDetail')}
       />
     );
   }

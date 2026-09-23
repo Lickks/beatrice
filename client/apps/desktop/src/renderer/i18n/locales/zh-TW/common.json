@@ -4979,7 +4979,6 @@
       "running": "執行中",
       "finished": "已結束",
       "empty": "本任務還沒有 Subagent",
-      "emptyDetail": "任務執行時建立的 Subagent 會持續保留在這裡。",
       "loading": "正在讀取 Subagent…",
       "unavailable": "Subagent 歷史暫時無法使用",
       "unavailableDetail": "該遠端裝置或舊版應用程式尚未提供持久化的 Subagent 記錄。",
