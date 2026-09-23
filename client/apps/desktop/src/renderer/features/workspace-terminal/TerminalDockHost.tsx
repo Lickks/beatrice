@@ -83,7 +83,9 @@ export function TerminalDockHost({ workdir, remoteHostId }: Props) {
     });
   }, [bucket, t, workspaceKey]);
 
-  if (dock !== 'bottom' || !open) return null;
+  // 面板显隐是全局视图态，但终端归当前工作区；切到没有终端的工作区时不能
+  // 留下一块空的底部面板。切回原工作区后仍由同一份 dock 状态恢复显示。
+  if (dock !== 'bottom' || !open || !bucket.hydrated || bucket.tabs.length === 0) return null;
 
   return (
     <div

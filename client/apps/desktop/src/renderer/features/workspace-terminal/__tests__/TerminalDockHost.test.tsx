@@ -10,15 +10,20 @@ vi.mock('react-i18next', () => ({
 // xterm 面板与 PTY 动作都不属于本用例的关注面：这里只验证「✕ 收起的是面板、
 // 不碰终端」。
 vi.mock('../WorkspaceTerminalPanel', () => ({ WorkspaceTerminalPanel: () => null }));
-const { closeTerminalAndDispose } = vi.hoisted(() => ({ closeTerminalAndDispose: vi.fn() }));
-vi.mock('../actions', () => ({
-  useWorkspaceTerminalBucket: () => ({
-    workspaceKey: 'ws1',
-    bucket: {
+const { closeTerminalAndDispose, terminalBucket } = vi.hoisted(() => ({
+  closeTerminalAndDispose: vi.fn(),
+  terminalBucket: {
+    current: {
       hydrated: true,
       tabs: [{ id: 't1', createdAt: 0, state: null }],
       activeTabId: 't1',
     },
+  },
+}));
+vi.mock('../actions', () => ({
+  useWorkspaceTerminalBucket: () => ({
+    workspaceKey: 'ws1',
+    bucket: terminalBucket.current,
   }),
   activateTerminal: vi.fn(),
   closeTerminalAndDispose,
@@ -30,6 +35,11 @@ import { __resetTerminalDockForTesting, showTerminal } from '../useTerminalDock'
 
 afterEach(() => {
   cleanup();
+  terminalBucket.current = {
+    hydrated: true,
+    tabs: [{ id: 't1', createdAt: 0, state: null }],
+    activeTabId: 't1',
+  };
   __resetTerminalDockForTesting();
 });
 
@@ -48,5 +58,13 @@ describe('TerminalDockHost 底部横条的收起按钮（ZCode 同款）', () =>
     render(<TerminalDockHost workdir="D:/w" remoteHostId={null} />);
     fireEvent.click(screen.getByLabelText('rightSidebar.terminal.hidePanel'));
     expect(closeTerminalAndDispose).not.toHaveBeenCalled();
+  });
+
+  it('当前工作区没有终端时不显示底部面板', () => {
+    terminalBucket.current = { hydrated: true, tabs: [], activeTabId: null };
+    showTerminal();
+    render(<TerminalDockHost workdir="D:/other" remoteHostId={null} />);
+
+    expect(screen.queryByTestId('terminal-dock-bottom')).toBeNull();
   });
 });
