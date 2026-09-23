@@ -155,7 +155,7 @@ class ComplianceDailyRow(NodeBase):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     day: Mapped[str] = mapped_column(String(10), nullable=False)
     operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="claude")
     category: Mapped[str] = mapped_column(String(64), nullable=False)
     hits: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     # 该日最后一次命中的时间（明细的 MAX(created_at)）
@@ -232,7 +232,7 @@ class ComplianceHitRow(NodeBase):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
     session_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="claude")
     category: Mapped[str] = mapped_column(String(64), nullable=False)
     explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)

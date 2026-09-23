@@ -127,6 +127,7 @@ def test_store_delete_operator_clears_summary_tables(tmp_path: Path) -> None:
 
     from awb_common.store.models import (
         ComplianceDailyRow,
+        ComplianceHitRow,
         UsageDailyRow,
         UsageSessionDayRow,
         UsageTurnGroupDayRow,
@@ -139,6 +140,9 @@ def test_store_delete_operator_clears_summary_tables(tmp_path: Path) -> None:
     session = store.create_session(op, ws, title="s")
     day = "2026-01-01"
     with store._session() as s:
+        s.add(ComplianceHitRow(id="hit_1", operator_id=op.id, session_id=session["id"],
+                               engine="claude", category="cyber", explanation=None, model="m",
+                               created_at=f"{day}T00:00:00+08:00"))
         s.add(UsageDailyRow(id="uday_1", day=day, operator_id=op.id, engine="claude",
                             model="m", input_tokens=10, output_tokens=1,
                             cache_read_tokens=0, cache_creation_tokens=0,
@@ -157,8 +161,8 @@ def test_store_delete_operator_clears_summary_tables(tmp_path: Path) -> None:
     deleted = store.delete_operator(op.id)
     assert deleted is not None
     with store._session() as s:
-        for table in ("usage_daily", "usage_turn_group_days", "usage_session_days",
-                      "compliance_daily"):
+        for table in ("compliance_hits", "usage_daily", "usage_turn_group_days",
+                      "usage_session_days", "compliance_daily"):
             left = int(s.scalar(text(f"SELECT COUNT(*) FROM {table} WHERE operator_id = :o"),
                                 {"o": op.id}) or 0)
             assert left == 0, f"{table} 留下孤儿行 {left} 条"

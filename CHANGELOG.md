@@ -38,16 +38,19 @@
 - 节点自报的显示名此前被 `NodeBody` 静默丢弃（模型里没有 `name` 字段），是「必须先人工建节点才有像样名字」的原因；本版接收它
 - 存量节点不受影响：升级后旧凭证继续有效，不需要重新批准
 
-**表结构变更（Node 库，schema v5 → v6）**：
+**表结构变更（Node 库，schema v3 → v6）**：
 
 - `operators` 加 `usage_send_bucket_id`（额度记账桶指针）：每条消息的额度闸从「5 小时窗口 SUM」改成桶增量
 - 新增四张日汇总表 `usage_daily` / `usage_turn_group_days` / `usage_session_days` / `compliance_daily`：turns 与 compliance_hits 只保留 30 天明细，封闭日按日汇总后清理，累计报表口径不丢。存量明细不动，升级后由应用自动分批汇总
+- 1.1.0 的历史 turns 与 compliance_hits 都按 Claude 归属迁移；合规汇总重访已有日期时保留原创建时间
+- 跨节点搬迁会连同合规明细和四张汇总表整体替换、核对和回滚清理，并与后台汇总互斥，避免迁移期间丢失或重复历史账
 - 配套脚本 `deploy/production/sql/alter-node-1.1.0-to-1.2.0.sql`（已并入该区间脚本）
 
-**表结构变更（CP 库，schema v9 → v11）**：
+**表结构变更（CP 库，schema v5 → v11）**：
 
-- `users` 加 `session_epoch`（会话代数）与 `last_login_at`（最近登录，管理端原从会话表算）
+- `users` 加 `session_epoch`（会话代数）与 `last_login_at`（最近登录，管理端原从会话表算）；升级时从原登录会话回填最近登录时间
 - 删 `control_sessions` 表
+- 模型属性、辅助模型标记、手工模型身份与分组绑定会在删除旧模型登记表前搬进新结构；迁移失败不会提前落目标 schema 版本，重启后可续迁
 - 新增 `node_registrations` 表（v10 → v11）：节点自注册待审批队列，批准后建 `nodes` 行并删该行
 - **升级后所有已登录用户需要重新登录一次**（账号、密码、归属、工作区、会话数据都不受影响）
 - 配套脚本 `deploy/production/sql/alter-control-1.1.0-to-1.2.0.sql`（已并入该区间脚本）；CP 应用启动也会自动补齐

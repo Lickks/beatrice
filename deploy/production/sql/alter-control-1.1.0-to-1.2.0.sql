@@ -64,20 +64,18 @@
 --     存量节点不受影响：升级后旧凭证继续有效，不需要重新批准。
 --
 -- 数据影响
---   分组绑定、显示名、上下文窗口、辅助模型标记全部保留。会丢的只有「真正从上游下架」的
---   模型的分组勾选，这是本版预期行为，模型重新上架后在分组里重勾即可。旧 models 表
---   origin='manual' 的行不迁移，要保留某个手工模型在管理端重新「添加模型」。
---   operator_migrations 与 node_registrations 都是纯新增表，既有数据一律不动。
+--   分组绑定、显示名、上下文窗口、辅助模型标记全部保留；旧数据没有引擎维度，按历史
+--   功能范围统一归到 claude。旧 models 表 origin='manual' 的行迁成 is_manual=1，即使
+--   没有其他覆盖字段也会保留。已有 model_overrides 的新值优先，迁移只补空缺。
+--   control_sessions 中每个用户最近的 created_at / refreshed_at 会回填到 users.last_login_at，
+--   然后才删会话表。operator_migrations 与 node_registrations 都是纯新增表。
 --   账号、密码、归属、迁移记录、节点与其凭证一律不动；**只有已登录客户端的凭证作废**，
 --   账号本身不受影响。
 --
 -- 说明
---   下面用 information_schema 判断后再执行，重复跑不会报错。
---   本脚本只改表结构，**不搬数据**：存量覆盖的搬迁由 CP 应用启动时自动完成（只补空缺、
---   不覆盖已有值，重复执行安全），搬完再删 models 上的旧列。现场若要求 DBA 先改结构、
---   稍后再换镜像，跑完本脚本即可，等应用起来自己搬；搬迁完成前管理端看到的覆盖会暂时
---   是空的，属预期，启动后即恢复。
---   执行前请备份。
+--   下面用 information_schema 判断后再执行，重复跑不会报错。模型覆盖、手工标记与最近
+--   登录时间都在旧表删除前由本脚本搬完；任何一步失败时脚本不会写入 schema v11，修复
+--   原因后可直接重跑。执行前请备份。
 --
 -- 回滚
 --   本脚本没有反向脚本。已剪掉的分组绑定、已丢弃的档位值都无法还原。要退回旧版需要
@@ -111,6 +109,64 @@ CREATE TABLE IF NOT EXISTS model_overrides (
     KEY idx_control_model_overrides_oneshot (engine, is_oneshot)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端模型属性覆盖，按引擎各存一份（档位不在此，走档位探测）';
 
+-- CREATE TABLE IF NOT EXISTS 不会给 v6 / v7 的已有表补列，数据回填前先确保目标列存在。
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_overrides' AND COLUMN_NAME = 'is_manual') = 0,
+    'ALTER TABLE model_overrides ADD COLUMN is_manual TINYINT(1) NOT NULL DEFAULT 0 '
+    'COMMENT ''1=管理员手工添加的模型；豁免目录刷新的自动剪枝'' AFTER is_oneshot',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- v5 旧表没有引擎维度；当时仅有 Claude 模型管理，统一归 claude。逐字段只补空缺，
+-- 兼容脚本重跑以及应用已先搬过部分字段的中间状态。origin='manual' 即使没有其他覆盖
+-- 也必须落一行，避免删 models 后手工模型消失。
+SET @has_models := (
+    SELECT COUNT(*) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'models'
+);
+SET @has_display_override := (
+    SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'models' AND COLUMN_NAME = 'display_name_override'
+);
+SET @has_context_window := (
+    SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'models' AND COLUMN_NAME = 'context_window'
+);
+SET @has_is_oneshot := (
+    SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'models' AND COLUMN_NAME = 'is_oneshot'
+);
+SET @has_origin := (
+    SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'models' AND COLUMN_NAME = 'origin'
+);
+
+SET @stmt := IF(
+    @has_models > 0,
+    CONCAT(
+        'INSERT INTO model_overrides '
+        '(engine, model_id, display_name_override, context_window, is_oneshot, is_manual, updated_at) ',
+        'SELECT ''claude'', id, ',
+        IF(@has_display_override > 0, 'display_name_override', 'NULL'), ', ',
+        IF(@has_context_window > 0, 'context_window', 'NULL'), ', ',
+        IF(@has_is_oneshot > 0, 'COALESCE(is_oneshot, 0)', '0'), ', ',
+        IF(@has_origin > 0, 'IF(origin = ''manual'', 1, 0)', '0'), ', ',
+        'COALESCE(updated_at, UTC_TIMESTAMP()) FROM models WHERE ',
+        IF(@has_display_override > 0, 'display_name_override IS NOT NULL OR ', ''),
+        IF(@has_context_window > 0, 'context_window IS NOT NULL OR ', ''),
+        IF(@has_is_oneshot > 0, 'is_oneshot = 1 OR ', ''),
+        IF(@has_origin > 0, 'origin = ''manual''', '0'), ' ',
+        'ON DUPLICATE KEY UPDATE ',
+        'display_name_override = COALESCE(model_overrides.display_name_override, VALUES(display_name_override)), ',
+        'context_window = COALESCE(model_overrides.context_window, VALUES(context_window)), ',
+        'is_manual = IF(model_overrides.is_manual = 1, 1, VALUES(is_manual))'
+    ),
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_group_models' AND COLUMN_NAME = 'engine') = 0,
@@ -119,11 +175,15 @@ SET @stmt := IF(
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
--- 主键换成 (group_id, engine, model_id)。先判断当前主键列数，避免重复改。
+-- 主键换成 (group_id, engine, model_id)。按主键列数和顺序判断，兼容上次执行只加了
+-- engine、还没来得及改主键就中断的状态。
+SET @pk_columns := (
+    SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',')
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_group_models' AND INDEX_NAME = 'PRIMARY'
+);
 SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.STATISTICS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_group_models'
-       AND INDEX_NAME = 'PRIMARY' AND COLUMN_NAME = 'engine') = 0,
+    COALESCE(@pk_columns, '') <> 'group_id,engine,model_id',
     'ALTER TABLE model_group_models DROP PRIMARY KEY, ADD PRIMARY KEY (group_id, engine, model_id)',
     'DO 0'
 );
@@ -149,16 +209,6 @@ SET @stmt := IF(
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- --------------------------------------------- 三、模型目录不再物化成登记表
-
--- 上面建表已带上 is_manual；这一步是给 v6 / v7 的库补列。
-SET @stmt := IF(
-    (SELECT COUNT(*) FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'model_overrides' AND COLUMN_NAME = 'is_manual') = 0,
-    'ALTER TABLE model_overrides ADD COLUMN is_manual TINYINT(1) NOT NULL DEFAULT 0 '
-    'COMMENT ''1=管理员手工添加的模型；豁免目录刷新的自动剪枝'' AFTER is_oneshot',
-    'DO 0'
-);
-PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- 绑定表去掉指向 models 的外键（旧库才有；叫什么名字在旧库上可能不同，按 referenced table 查）。
 SET @fk := (
@@ -217,6 +267,22 @@ SET @stmt := IF(
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'users' AND COLUMN_NAME = 'last_login_at') = 0,
     'ALTER TABLE users ADD COLUMN last_login_at VARCHAR(40) NULL '
     'COMMENT ''最近一次成功登录时间''',
+    'DO 0'
+);
+PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 管理端旧版最近登录取 MAX(COALESCE(refreshed_at, created_at))。先按同一语义回填，
+-- 已有 last_login_at 更晚时不回退；重复执行也不会改变结果。
+SET @stmt := IF(
+    (SELECT COUNT(*) FROM information_schema.TABLES
+     WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'control_sessions') > 0,
+    'UPDATE users AS u JOIN ('
+    '  SELECT user_id, MAX(COALESCE(refreshed_at, created_at)) AS session_at'
+    '  FROM control_sessions GROUP BY user_id'
+    ') AS s ON s.user_id = u.id '
+    'SET u.last_login_at = CASE '
+    '  WHEN u.last_login_at IS NULL OR u.last_login_at < s.session_at THEN s.session_at '
+    '  ELSE u.last_login_at END',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;

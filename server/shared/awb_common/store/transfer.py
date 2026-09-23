@@ -2,8 +2,8 @@
 
 文件树那半边在 ``admin/operator_transfer.py``；这一层只管 MySQL 行。
 
-导入是「替换」语义：先清掉目标节点上该 operator 的 workspaces/sessions/turns，
-再按外键顺序把源行插进去，id 原样保留（session/workspace 的 id 被 turns/会话映射
+导入是「替换」语义：先清掉目标节点上该 operator 的 workspaces/sessions/turns、
+compliance_hits 与四张历史汇总，再按外键顺序把源行插进去，id 原样保留（session/workspace 的 id 被 turns/会话映射
 引用，重新生成 id 会断链）。``operators`` 行不重建——它由控制面投影在目标节点
 先建好，这里只覆盖业务字段，绝不碰 ``unix_user/unix_uid/unix_gid``：那是目标节点
 自己 useradd 出来的身份，覆盖成源 uid 会让目录属主和 passwd 对不上。
@@ -29,6 +29,7 @@ from awb_common.store.models import (
     _row_dict,
 )
 from awb_common.store.types import Operator, _now
+from awb_common.store.usage_compaction import LEDGER_MAINTENANCE_LOCK
 
 #: 从源 ``operators`` 行带过来、且允许覆盖目标行的业务字段。``id``/``name``/
 #: ``personal_root``/``unix_*``/``created_at`` 由目标节点的投影与 useradd 决定，
@@ -82,7 +83,7 @@ def _rewrite_path(value: str, *, source_root: Path, target_root: Path) -> str:
 class TransferMixin:
     def export_operator_rows(self, operator: Operator) -> dict[str, Any]:
         """导出该 operator 的全部账本行（不含 operators 行本身的身份字段）。"""
-        with self._session() as s:
+        with LEDGER_MAINTENANCE_LOCK, self._session() as s:
             op = s.get(OperatorRow, operator.id)
             if op is None:
                 raise TransferError("operator not found", "not_found")
@@ -203,10 +204,19 @@ class TransferMixin:
                     "transfer_orphan_turn",
                 )
 
-        deleted = {"turns": 0, "sessions": 0, "workspaces": 0, "summaries": 0}
-        with self._session() as s:
+        deleted = {
+            "turns": 0,
+            "compliance_hits": 0,
+            "sessions": 0,
+            "workspaces": 0,
+            "summaries": 0,
+        }
+        with LEDGER_MAINTENANCE_LOCK, self._session() as s:
             deleted["turns"] = s.execute(
                 delete(TurnRow).where(TurnRow.operator_id == operator.id)
+            ).rowcount
+            deleted["compliance_hits"] = s.execute(
+                delete(ComplianceHitRow).where(ComplianceHitRow.operator_id == operator.id)
             ).rowcount
             deleted["sessions"] = s.execute(
                 delete(SessionRow).where(SessionRow.operator_id == operator.id)

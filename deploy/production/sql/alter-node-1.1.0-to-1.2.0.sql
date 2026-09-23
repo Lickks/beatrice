@@ -23,8 +23,8 @@
 --   category 是 Anthropic 安全分类器的原始值（cyber / bio / …）、带模型名；codex 的
 --   category 是 app-server 回的结构化错误标识，协议里根本不带模型名。不标引擎的话，
 --   两种拒答混在一张表里，管理端既解释不了空白的模型列，也说不清一条命中该按谁的口径追。
---   这一列**不能**默认成 claude：compliance_hits 从 1.1.0 起就同时收两种来源，把历史行
---   一律记成 claude 是编数据。老行留空串，管理端显示「未记录」。
+--   1.1.0 的合规命中只来自 Claude；Codex 合规采集随 1.2.0 才接入，所以历史行统一迁为
+--   claude，不能留空导致历史报表出现未知引擎桶。
 --
 --   二、报表用的时间索引（v4 → v5）
 --   turns 新增 idx_turn_created (created_at)。已有的 idx_turn_op_created 前导列是
@@ -61,10 +61,14 @@ PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
 SET @stmt := IF(
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = @db AND TABLE_NAME = 'compliance_hits' AND COLUMN_NAME = 'engine') = 0,
-    'ALTER TABLE compliance_hits ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT '''' COMMENT ''拒答来自哪个引擎：claude / codex；空串=补列之前写的老行，那时没记'' AFTER session_id',
+    'ALTER TABLE compliance_hits ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT ''claude'' COMMENT ''拒答来自哪个引擎：claude / codex；1.1.0 历史行统一为 claude'' AFTER session_id',
     'DO 0'
 );
 PREPARE s FROM @stmt; EXECUTE s; DEALLOCATE PREPARE s;
+
+UPDATE compliance_hits SET engine = 'claude' WHERE engine = '';
+ALTER TABLE compliance_hits
+    MODIFY COLUMN engine VARCHAR(64) NOT NULL DEFAULT 'claude' COMMENT '拒答来自哪个引擎：claude / codex；1.1.0 历史行统一为 claude';
 
 ALTER TABLE compliance_hits
     MODIFY COLUMN session_id VARCHAR(64) NOT NULL COMMENT '触发所在会话 ID，claude 是会话号 / codex 是 threadId',
@@ -129,7 +133,7 @@ CREATE TABLE IF NOT EXISTS compliance_daily (
     id VARCHAR(64) PRIMARY KEY COMMENT '汇总行 ID',
     day VARCHAR(10) NOT NULL COMMENT '上海时区日期 YYYY-MM-DD',
     operator_id VARCHAR(64) NOT NULL COMMENT '用户投影 ID',
-    engine VARCHAR(64) NOT NULL DEFAULT '' COMMENT '引擎；空串=老行未记录',
+    engine VARCHAR(64) NOT NULL DEFAULT 'claude' COMMENT '引擎：claude / codex',
     category VARCHAR(64) NOT NULL COMMENT '分类原始值，口径跟引擎走',
     hits INT NOT NULL DEFAULT 0 COMMENT '该桶命中次数',
     last_hit_at VARCHAR(32) NOT NULL COMMENT '该日最后一次命中时间',

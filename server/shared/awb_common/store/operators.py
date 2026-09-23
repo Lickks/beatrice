@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from awb_common.store.models import (
     ComplianceDailyRow,
+    ComplianceHitRow,
     OperatorRow,
     SessionRow,
     TurnRow,
@@ -19,6 +20,7 @@ from awb_common.store.models import (
     WorkspaceRow,
 )
 from awb_common.store.types import UNCHANGED, Operator, _now, new_id
+from awb_common.store.usage_compaction import LEDGER_MAINTENANCE_LOCK
 
 
 class OperatorMixin:
@@ -216,8 +218,9 @@ class OperatorMixin:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        with self._session() as s:
+        with LEDGER_MAINTENANCE_LOCK, self._session() as s:
             s.execute(delete(TurnRow).where(TurnRow.operator_id == op.id))
+            s.execute(delete(ComplianceHitRow).where(ComplianceHitRow.operator_id == op.id))
             s.execute(delete(SessionRow).where(SessionRow.operator_id == op.id))
             s.execute(delete(WorkspaceRow).where(WorkspaceRow.operator_id == op.id))
             for summary_model in (

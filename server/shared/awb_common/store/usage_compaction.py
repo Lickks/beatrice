@@ -46,9 +46,12 @@ COMPLIANCE_HIGH_WATER_KEY = "compliance.compaction.high_water_day"
 
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-#: 节点是单进程多线程（FastAPI 线程池），心跳与启动路径可能同时触发 compactor；
-#: 进程内互斥即可。跨进程不存在：每个执行节点一个独立库。
-_COMPACTION_LOCK = threading.Lock()
+#: 节点是单进程多线程（FastAPI 线程池），compactor 与账号导入/清理会同时改写
+#: turns、compliance_hits 和四张汇总表。它们必须共用同一把锁，否则 compactor 在
+#: 「读明细 → 写汇总 → 删明细」之间插入一次 replace，会把刚导入的数据删掉。
+#: 用 RLock 是因为 clear workspaces 会复用 clear sessions。当前生产入口固定单 uvicorn
+#: 进程；若部署改成共享同一 Node 库的多进程，必须换成数据库 advisory lock。
+LEDGER_MAINTENANCE_LOCK = threading.RLock()
 
 
 def _shanghai_today() -> date:
@@ -176,7 +179,7 @@ def compact_usage_days(
     keep_days = max(0, int(keep_days))
     batch_days = max(1, int(batch_days))
     today = today or _shanghai_today()
-    with _COMPACTION_LOCK:
+    with LEDGER_MAINTENANCE_LOCK:
         with store._session() as s:
             plan = _pending_range(
                 s,
@@ -394,7 +397,7 @@ def compact_compliance_days(
     keep_days = max(0, int(keep_days))
     batch_days = max(1, int(batch_days))
     today = today or _shanghai_today()
-    with _COMPACTION_LOCK:
+    with LEDGER_MAINTENANCE_LOCK:
         with store._session() as s:
             plan = _pending_range(
                 s,
@@ -441,7 +444,8 @@ def compact_compliance_days(
                 (str(r["day"]), str(r["operator_id"]), str(r["engine"]), str(r["category"])): dict(r)
                 for r in s.execute(
                     text(
-                        "SELECT id, day, operator_id, engine, category, hits, last_hit_at "
+                        "SELECT id, day, operator_id, engine, category, hits, last_hit_at, "
+                        "created_at "
                         "FROM compliance_daily WHERE day >= :d0 AND day < :d1"
                     ),
                     params,

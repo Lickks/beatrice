@@ -8,7 +8,7 @@ import type Database from 'better-sqlite3';
  * 工作区这一层，于是形成了两个可见的坏行为：
  *   - 同一台机器的两条 shell 分属两个对话，互相看不见；
  *   - 在 A 项目开终端会把 B 项目（同一账号）的终端挤掉。
- * 本迁移把存量的终端行按 session.working_dir 归到工作区下。
+ * 本迁移把存量的终端行按 session.working_dir + remote_host_id 归到工作区下。
  *
  * 三个必须处理的情形：
  *   1. **同一工作区的多个对话各自开着终端** → 合并成一组。合并后 position 会撞，
@@ -49,14 +49,45 @@ function sshWorkspaceKey(workdir: string): string | null {
   return `ssh://${host}${dir}`;
 }
 
+/** 与 `shared/awbProfile.ts` 的 buildSshProjectWorkingDir 同口径。 */
+function buildSshProjectWorkingDir(host: string, dir: string): string {
+  const abs = dir.startsWith('/') ? dir.replace(/\/+$/, '') : `/${dir}`;
+  return `ssh://${host}${abs || '/'}`;
+}
+
 /**
- * working_dir → 工作区键。算不出返回 null（调用方删掉该行）。
- * 与 `shared/terminalWorkspace.ts` 的 resolveTerminalWorkspace 同判据。
+ * 与 `shared/awbProfile.ts` 的 reconstructSshProjectWorkingDir 同口径，恢复旧 SSH 裸路径。
+ * canonical SSH 优先使用 URI 自带的 host；AWB、本机和 device-link 裸路径不会被误重建。
  */
-function resolveWorkspaceKey(workdir: string | null | undefined): string | null {
+function reconstructSshProjectWorkingDir(
+  workingDir: string | null | undefined,
+  remoteHostId: string | null | undefined,
+): string | null {
+  const raw = (workingDir ?? '').trim();
+  if (raw.startsWith('ssh://')) return sshWorkspaceKey(raw);
+
+  const host = (remoteHostId ?? '').trim();
+  if (!host || host === 'awb') return null;
+  const dir = raw.replace(/\\/g, '/');
+  if (!dir || dir.startsWith('awb://') || dir.startsWith('ssh://') || !dir.startsWith('/')) {
+    return null;
+  }
+  return buildSshProjectWorkingDir(host, dir.replace(/\/+$/, '') || '/');
+}
+
+/**
+ * session identity → 工作区键。算不出返回 null（调用方删掉该行）。
+ * 与 `shared/terminalWorkspace.ts` 的 resolveTerminalWorkspace 及
+ * `shared/awbProfile.ts` 的 SSH reconstruct/build 判据一致。
+ */
+function resolveWorkspaceKey(
+  workdir: string | null | undefined,
+  remoteHostId: string | null | undefined,
+): string | null {
   const raw = (workdir ?? '').trim();
   if (!raw) return null;
-  if (raw.startsWith('ssh://')) return sshWorkspaceKey(raw);
+  const ssh = reconstructSshProjectWorkingDir(raw, remoteHostId);
+  if (ssh) return ssh;
   return awbWorkspaceKey(raw);
 }
 
@@ -74,7 +105,8 @@ function run(db: Database.Database): void {
 
   const legacy = db
     .prepare(
-      `SELECT t.id, t.state, t.is_active, t.created_at, t.updated_at, s.working_dir
+      `SELECT t.id, t.state, t.is_active, t.created_at, t.updated_at,
+              s.working_dir, s.remote_host_id
          FROM right_sidebar_tabs t
          LEFT JOIN sessions s ON s.id = t.session_id
         WHERE t.kind = 'terminal'`,
@@ -86,6 +118,7 @@ function run(db: Database.Database): void {
     created_at: number;
     updated_at: number;
     working_dir: string | null;
+    remote_host_id: string | null;
   }>;
   if (legacy.length === 0) return;
 
@@ -102,7 +135,7 @@ function run(db: Database.Database): void {
   const sawActive = new Set<string>();
 
   for (const row of legacy) {
-    const key = resolveWorkspaceKey(row.working_dir);
+    const key = resolveWorkspaceKey(row.working_dir, row.remote_host_id);
     if (!key) {
       // 归不到工作区（本机路径 / 会话已删 / 空 workdir）—— 旧形态下它也只在那个
       // 对话里可见，随本次改造一并退场。

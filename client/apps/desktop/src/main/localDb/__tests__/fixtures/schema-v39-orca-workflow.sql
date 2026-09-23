@@ -76,9 +76,22 @@ CREATE TABLE sessions (
   feishu_open_id text,
   feishu_bot_app_id text,
   sdk_session_id text,
+  remote_host_id text,
   user_send_at integer,
   created_at integer NOT NULL,
   updated_at integer NOT NULL
+);
+
+CREATE TABLE messages (
+  id text PRIMARY KEY NOT NULL,
+  client_id text NOT NULL,
+  session_id text NOT NULL,
+  role text NOT NULL,
+  content text NOT NULL,
+  tool_use_id text,
+  agent_meta text,
+  created_at integer NOT NULL,
+  rewind_at integer
 );
 
 CREATE TABLE orca_workflows (

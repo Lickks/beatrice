@@ -118,7 +118,6 @@ def _recent_hits(
             "operator_id": str(r["operator_id"] or ""),
             "operator": names.get(str(r["operator_id"] or "")) or f"op#{r['operator_id']}",
             "session_id": str(r["session_id"] or ""),
-            # 补列之前写进来的老行是空串：那时没记引擎，不是 claude。
             "engine": str(r["engine"] or ""),
             "category": str(r["category"] or ""),
             "explanation": str(r["explanation"] or ""),

@@ -11,7 +11,12 @@ import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import StaticPool
 
-from awb_cp.control_store import SCHEMA_VERSION, ControlStore
+from awb_cp.control_store import (
+    SCHEMA_VERSION,
+    ControlStore,
+    ControlStoreError,
+    _mysql_fk_to_models,
+)
 
 
 def _v5_sqlite_engine():
@@ -93,7 +98,7 @@ def test_v5_to_v8_migrates_overrides_drops_registry() -> None:
     # 存量覆盖搬到 claude 名下，一个字段不丢
     assert store.model_override_map(engine="claude") == {
         "gw-opus": {"display_name": "旧名", "context_window": 200_000, "oneshot": True},
-        "hand-added": {"context_window": 128_000},
+        "hand-added": {"context_window": 128_000, "manual": True},
     }
     # Codex 侧不继承 —— 旧覆盖是 Claude 管理员手工加的
     assert store.model_override_map(engine="codex") == {}
@@ -118,10 +123,137 @@ def test_v8_upgrade_is_idempotent() -> None:
 def test_v8_upgrade_preserves_change_made_after_first_run() -> None:
     """升级后管理员改过的值，再跑一次迁移不能被旧数据盖回去。"""
     engine = _v5_sqlite_engine()
+    # 模拟上次启动已经搬过覆盖，管理员随后改名并取消辅助模型；旧 models 仍在。
+    from awb_cp import models as control_models
+
+    control_models.ControlBase.metadata.create_all(engine)
+    with engine.begin() as c:
+        c.execute(text(
+            "INSERT INTO model_overrides "
+            "(engine,model_id,display_name_override,context_window,is_oneshot,is_manual,updated_at) "
+            "VALUES ('claude','gw-opus','新名',200000,0,0,'t')"
+        ))
+
     store = ControlStore(engine=engine)
-    store.set_model_attributes("gw-opus", engine="claude", display_name_override="新名")
-    ControlStore(engine=engine)
-    assert store.model_override_map(engine="claude")["gw-opus"]["display_name"] == "新名"
+    assert store.model_override_map(engine="claude")["gw-opus"] == {
+        "display_name": "新名",
+        "context_window": 200_000,
+    }
+
+
+def test_failed_upgrade_keeps_old_version_and_restarts_from_partial_state(monkeypatch) -> None:
+    """破坏性步骤失败时不能 stamp v11；修复原因后重启必须续迁成功。"""
+    engine = _v5_sqlite_engine()
+    original = ControlStore._upgrade_group_models_to_engine
+
+    def fail_after_override_copy(self) -> None:
+        raise ControlStoreError("injected migration failure")
+
+    monkeypatch.setattr(ControlStore, "_upgrade_group_models_to_engine", fail_after_override_copy)
+    with pytest.raises(ControlStoreError, match="injected migration failure"):
+        ControlStore(engine=engine)
+
+    with engine.connect() as c:
+        version = c.scalar(text("SELECT version FROM schema_meta WHERE component='control-plane'"))
+        tables = {r[0] for r in c.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
+        copied = c.execute(
+            text(
+                "SELECT model_id, context_window, is_manual FROM model_overrides "
+                "WHERE engine='claude' ORDER BY model_id"
+            )
+        ).all()
+    assert version == 5
+    assert "models" in tables
+    assert copied == [("gw-opus", 200_000, 0), ("hand-added", 128_000, 1)]
+
+    monkeypatch.setattr(ControlStore, "_upgrade_group_models_to_engine", original)
+    store = ControlStore(engine=engine)
+    with engine.connect() as c:
+        version = c.scalar(text("SELECT version FROM schema_meta WHERE component='control-plane'"))
+    assert version == SCHEMA_VERSION
+    assert "models" not in _table_names(engine)
+    assert store.model_override_map(engine="claude")["hand-added"] == {
+        "context_window": 128_000,
+        "manual": True,
+    }
+
+
+def test_future_schema_is_rejected_before_create_all() -> None:
+    """旧镜像遇到未来 schema 只能拒绝，不能先补建当前版本的表。"""
+    engine = create_engine("sqlite://", future=True)
+    with engine.begin() as c:
+        c.execute(text(
+            "CREATE TABLE schema_meta ("
+            "component VARCHAR(64) PRIMARY KEY, version INT NOT NULL, updated_at VARCHAR(40) NOT NULL)"
+        ))
+        c.execute(text("INSERT INTO schema_meta VALUES ('control-plane', 999, 't')"))
+        c.execute(text("CREATE TABLE future_only (id INTEGER PRIMARY KEY)"))
+
+    with pytest.raises(ControlStoreError, match="unsupported control schema version: 999"):
+        ControlStore(engine=engine)
+    assert _table_names(engine) == {"schema_meta", "future_only"}
+
+
+def test_mysql_model_fk_lookup_is_scoped_to_current_database() -> None:
+    """同实例其他数据库的同名外键不能被误删。"""
+    seen: list[str] = []
+
+    class Result:
+        @staticmethod
+        def scalar():
+            return None
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        @staticmethod
+        def execute(statement):
+            seen.append(str(statement))
+            return Result()
+
+    class Engine:
+        @staticmethod
+        def connect():
+            return Connection()
+
+    assert _mysql_fk_to_models(Engine()) is None  # type: ignore[arg-type]
+    assert seen and "TABLE_SCHEMA=DATABASE()" in seen[0]
+
+
+def test_unknown_legacy_models_shape_is_not_dropped() -> None:
+    """无法识别的旧 models 表要阻止升级，不能按空数据处理后删表。"""
+    engine = create_engine("sqlite://", future=True)
+    with engine.begin() as c:
+        c.execute(text("CREATE TABLE models (id VARCHAR(190) PRIMARY KEY)"))
+        c.execute(text(
+            "CREATE TABLE model_groups (id VARCHAR(64) PRIMARY KEY, name VARCHAR(128), "
+            "description VARCHAR(512), created_at VARCHAR(40), updated_at VARCHAR(40))"
+        ))
+        c.execute(text(
+            "CREATE TABLE model_group_models (group_id VARCHAR(64), model_id VARCHAR(190), "
+            "created_at VARCHAR(40), PRIMARY KEY (group_id, model_id))"
+        ))
+        c.execute(text(
+            "CREATE TABLE users (id VARCHAR(64) PRIMARY KEY, username VARCHAR(128), "
+            "display_name VARCHAR(256), password_hash VARCHAR(256), active BOOLEAN, "
+            "lifecycle VARCHAR(32), model_group_id VARCHAR(64), created_at VARCHAR(40), "
+            "updated_at VARCHAR(40))"
+        ))
+        c.execute(text(
+            "CREATE TABLE schema_meta (component VARCHAR(64) PRIMARY KEY, version INT, updated_at VARCHAR(40))"
+        ))
+        c.execute(text("INSERT INTO schema_meta VALUES ('control-plane', 5, 't')"))
+        c.execute(text("INSERT INTO models VALUES ('keep-me')"))
+
+    with pytest.raises(ControlStoreError, match="expected origin or legacy override columns"):
+        ControlStore(engine=engine)
+    with engine.connect() as c:
+        assert c.scalar(text("SELECT id FROM models")) == "keep-me"
+        assert c.scalar(text("SELECT version FROM schema_meta")) == 5
 
 
 def test_fresh_store_has_engine_dimension_and_no_registry() -> None:

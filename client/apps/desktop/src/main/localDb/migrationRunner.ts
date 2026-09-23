@@ -442,9 +442,7 @@ const FROZEN_REPLAY_DEFECT_GUARDS: Record<string, (db: Database.Database) => boo
     const columns = db
       .prepare(`PRAGMA table_info('schedules')`)
       .all() as Array<{ name: string }>;
-    // 表不存在(仅合成/残缺库;真实库自 0010 起必有)时裸 ALTER 必然报错,
-    // 与其中断整条迁移链不如按 no-op 跳过;列已存在则为重放,同样跳过。
-    if (columns.length === 0) return true;
+    // 表不存在表示历史库损坏或 fixture 不完整，必须让原始 ALTER 报错。
     return columns.some((column) => column.name === 'notify_wecom_group');
   },
 };

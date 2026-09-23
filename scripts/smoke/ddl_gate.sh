@@ -1,14 +1,17 @@
 #!/bin/bash
-# DDL 一致性闸门：用当前代码在空库上建一次表，mysqldump --no-data，与
-# scripts/smoke/ddl-baseline/baseline-schema-{node,control}.sql 逐行 diff。
+# DDL 一致性与升级闸门：
+# 1. 从冻结的 1.1.0 schema 起步，真 MySQL 验证 CP v5 / Node v3 升到当前版本不丢数据；
+# 2. 用当前代码在空库上建一次表，mysqldump --no-data，与
+#    scripts/smoke/ddl-baseline/baseline-schema-{node,control}.sql 逐行 diff。
 #
 #   scripts/smoke/ddl_gate.sh node
 #   scripts/smoke/ddl_gate.sh control
 #   scripts/smoke/ddl_gate.sh            # 两个都跑
 #
 # 需要一个能连的 MySQL 8。默认 127.0.0.1:3306 / awb / awbpass，可用
-# AWB_MYSQL_HOST / _PORT / _USER / _PASSWORD 覆盖。mysqldump 路径用
-# MYSQLDUMP 覆盖，默认走 PATH。
+# AWB_MYSQL_HOST / _PORT / _USER / _PASSWORD 覆盖。迁移测试建随机临时库，
+# 管理账号默认 root / awbroot，可用 MYSQL_ROOT_USER / MYSQL_ROOT_PASSWORD 覆盖。
+# mysqldump 路径用 MYSQLDUMP 覆盖，默认走 PATH。
 set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MYSQLDUMP="${MYSQLDUMP:-mysqldump}"
@@ -16,7 +19,39 @@ export AWB_MYSQL_HOST="${AWB_MYSQL_HOST:-127.0.0.1}"
 export AWB_MYSQL_PORT="${AWB_MYSQL_PORT:-3306}"
 export AWB_MYSQL_USER="${AWB_MYSQL_USER:-awb}"
 export AWB_MYSQL_PASSWORD="${AWB_MYSQL_PASSWORD:-awbpass}"
+export MYSQL_ROOT_USER="${MYSQL_ROOT_USER:-root}"
+export MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-awbroot}"
 export AWB_DDLGATE_REPO="$REPO"
+
+require_mysql() {
+  python - <<'PY'
+import os
+import socket
+import sys
+
+host = os.environ["AWB_MYSQL_HOST"]
+port = int(os.environ["AWB_MYSQL_PORT"])
+try:
+    with socket.create_connection((host, port), timeout=3):
+        pass
+except OSError as exc:
+    print(f"DDL gate FAILED: MySQL is required at {host}:{port}: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+run_migration_gate() {
+  local role="$1"
+  local test_name
+  case "$role" in
+    control) test_name="test_control_v5_to_v11_preserves_existing_data" ;;
+    node) test_name="test_node_v3_to_v6_preserves_existing_data" ;;
+    *) echo "DDL gate FAILED: unknown role: $role" >&2; return 1 ;;
+  esac
+  python -m pytest -q -p no:cacheprovider \
+    "$REPO/server/tests/test_mysql_1_1_to_1_2_migration.py::test_frozen_1_1_0_schema_fixtures_match_release_commit" \
+    "$REPO/server/tests/test_mysql_1_1_to_1_2_migration.py::$test_name"
+}
 
 gate_one() {
   local role="$1"
@@ -67,7 +102,9 @@ PY
 }
 
 rc=0
+require_mysql || exit 1
 for role in ${1:-node control}; do
+  run_migration_gate "$role" || rc=1
   gate_one "$role" || rc=1
 done
 exit $rc

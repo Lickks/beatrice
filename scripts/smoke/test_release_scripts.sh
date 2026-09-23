@@ -3,8 +3,9 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 EXPORT="$ROOT/deploy/production/offline/export-release.sh"
-DOCKERFILE="$ROOT/deploy/docker/Dockerfile"
-SQL="$ROOT/deploy/production/sql/init-databases.sql"
+DDL_GATE="$ROOT/scripts/smoke/ddl_gate.sh"
+MVP_SMOKE="$ROOT/scripts/smoke/smoke_mvp_all.sh"
+DOCKERFILE="$ROOT/deploy/production/sql/init-databases.sql"
 CP_SCHEMA="$ROOT/deploy/production/sql/init-schema-control.sql"
 NODE_SCHEMA="$ROOT/deploy/production/sql/init-schema-node.sql"
 
@@ -13,6 +14,8 @@ assert_contains() { grep -Fq -- "$2" "$1" || fail "$1 does not contain: $2"; }
 assert_not_contains() { ! grep -Eqi -- "$2" "$1" || fail "$1 unexpectedly contains: $2"; }
 
 bash -n "$EXPORT"
+bash -n "$DDL_GATE"
+bash -n "$MVP_SMOKE"
 [[ -f $SQL ]] || fail "missing $SQL"
 [[ -f $CP_SCHEMA ]] || fail "missing $CP_SCHEMA"
 [[ -f $NODE_SCHEMA ]] || fail "missing $NODE_SCHEMA"
@@ -28,6 +31,12 @@ assert_contains "$EXPORT" 'deploy/production/sql/'
 assert_contains "$EXPORT" 'git status --porcelain'
 assert_contains "$EXPORT" '--allow-dirty'
 assert_contains "$EXPORT" "-name '*.sh'"
+assert_contains "$DDL_GATE" 'test_mysql_1_1_to_1_2_migration.py'
+assert_contains "$DDL_GATE" 'require_mysql || exit 1'
+assert_contains "$DDL_GATE" 'PYTHON="${PYTHON:-python}"'
+assert_contains "$DDL_GATE" 'if ! run_migration_gate "$role"'
+assert_contains "$DDL_GATE" 'UPDATE_BASELINES'
+assert_contains "$MVP_SMOKE" 'bash scripts/smoke/ddl_gate.sh'
 assert_contains "$SQL" 'CREATE DATABASE IF NOT EXISTS beatrice_control'
 assert_contains "$SQL" 'CREATE DATABASE IF NOT EXISTS beatrice_node_01'
 assert_contains "$CP_SCHEMA" 'CREATE TABLE IF NOT EXISTS schema_meta'

@@ -17,7 +17,11 @@ const migration0100 =
 function setupDb(): Database.Database {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE sessions (id TEXT PRIMARY KEY NOT NULL, working_dir TEXT);
+    CREATE TABLE sessions (
+      id TEXT PRIMARY KEY NOT NULL,
+      working_dir TEXT,
+      remote_host_id TEXT
+    );
     CREATE TABLE right_sidebar_tabs (
       id TEXT PRIMARY KEY NOT NULL,
       session_id TEXT NOT NULL,
@@ -43,8 +47,17 @@ function setupDb(): Database.Database {
   return db;
 }
 
-function addSession(db: Database.Database, id: string, workingDir: string | null): void {
-  db.prepare('INSERT INTO sessions (id, working_dir) VALUES (?, ?)').run(id, workingDir);
+function addSession(
+  db: Database.Database,
+  id: string,
+  workingDir: string | null,
+  remoteHostId: string | null = null,
+): void {
+  db.prepare('INSERT INTO sessions (id, working_dir, remote_host_id) VALUES (?, ?, ?)').run(
+    id,
+    workingDir,
+    remoteHostId,
+  );
 }
 
 function addTab(
@@ -53,18 +66,23 @@ function addTab(
   sessionId: string,
   kind: string,
   isActive = 0,
+  state = JSON.stringify({ title: id }),
+  createdAt = 1,
+  updatedAt = 1,
 ): void {
   db.prepare(
     `INSERT INTO right_sidebar_tabs
        (id, session_id, kind, position, is_active, state, created_at, updated_at)
-     VALUES (?, ?, ?, 0, ?, ?, 1, 1)`,
-  ).run(id, sessionId, kind, isActive, JSON.stringify({ title: id }));
+     VALUES (?, ?, ?, 0, ?, ?, ?, ?)`,
+  ).run(id, sessionId, kind, isActive, state, createdAt, updatedAt);
 }
 
 function movedTabs(db: Database.Database) {
   return db
     .prepare(
-      'SELECT id, workspace_key, position, is_active, state FROM workspace_terminal_tabs ORDER BY workspace_key, position',
+      `SELECT id, workspace_key, position, is_active, state, created_at, updated_at
+         FROM workspace_terminal_tabs
+        ORDER BY workspace_key, position`,
     )
     .all() as Array<{
     id: string;
@@ -72,6 +90,8 @@ function movedTabs(db: Database.Database) {
     position: number;
     is_active: number;
     state: string;
+    created_at: number;
+    updated_at: number;
   }>;
 }
 
@@ -97,9 +117,10 @@ describe('0100 workspace terminal migration', () => {
 
   it('keeps an SSH project as its own group and normalizes the trailing slash', () => {
     const db = setupDb();
-    addSession(db, 's1', 'ssh://web-1/srv/app');
-    addSession(db, 's2', 'ssh://web-1/srv/app/');
-    addSession(db, 's3', 'ssh://web-1/srv/other');
+    addSession(db, 's1', 'ssh://web-1/srv/app', 'web-1');
+    addSession(db, 's2', 'ssh://web-1/srv/app/', null);
+    // Canonical cwd owns the host identity; a stale separate host id must not rewrite it.
+    addSession(db, 's3', 'ssh://web-1/srv/other', 'web-2');
     addTab(db, 't1', 's1', 'terminal');
     addTab(db, 't2', 's2', 'terminal');
     addTab(db, 't3', 's3', 'terminal');
@@ -112,23 +133,62 @@ describe('0100 workspace terminal migration', () => {
     expect(rows.filter((r) => r.workspace_key === 'ssh://web-1/srv/other')).toHaveLength(1);
   });
 
+  it('reconstructs historical SSH rows from remote_host_id before building the workspace key', () => {
+    const db = setupDb();
+    addSession(db, 's1', '/srv/app', 'web-1');
+    addSession(db, 's2', '/srv/app/', ' web-1 ');
+    addSession(db, 's3', '/', 'web-1');
+    addTab(db, 't1', 's1', 'terminal');
+    addTab(db, 't2', 's2', 'terminal');
+    addTab(db, 't3', 's3', 'terminal');
+
+    migration0100.run(db);
+
+    expect(movedTabs(db).map((row) => row.workspace_key)).toEqual([
+      'ssh://web-1/',
+      'ssh://web-1/srv/app',
+      'ssh://web-1/srv/app',
+    ]);
+  });
+
+  it('keeps AWB rows on AWB workspace keys even when remote_host_id is present', () => {
+    const db = setupDb();
+    addSession(db, 's1', 'awb://default/.cindy-worktrees/fix-login', 'awb');
+    addSession(db, 's2', 'default', 'awb');
+    addTab(db, 't1', 's1', 'terminal');
+    addTab(db, 't2', 's2', 'terminal');
+
+    migration0100.run(db);
+
+    expect(movedTabs(db).map((row) => row.workspace_key)).toEqual([
+      'awb://default',
+      'awb://default',
+    ]);
+  });
+
   it('drops terminals whose session cannot be resolved to a workspace', () => {
     const db = setupDb();
     addSession(db, 's1', '/Users/alice/local'); // 本机路径：产品模式下不构成工作区
     addSession(db, 's2', null);
     addSession(db, 's3', '   ');
+    addSession(db, 's4', '/srv/device-project'); // device-link 没有 SSH remote_host_id
+    addSession(db, 's5', 'C:\\Users\\alice\\repo', 'web-1');
+    addSession(db, 's6', '/srv/awb-project', 'awb');
     addTab(db, 't1', 's1', 'terminal');
     addTab(db, 't2', 's2', 'terminal');
     addTab(db, 't3', 's3', 'terminal');
+    addTab(db, 't4', 's4', 'terminal');
+    addTab(db, 't5', 's5', 'terminal');
+    addTab(db, 't6', 's6', 'terminal');
     // 会话已被删掉的孤儿行（LEFT JOIN 拿不到 working_dir）。
-    addTab(db, 't4', 'missing-session', 'terminal');
+    addTab(db, 't7', 'missing-session', 'terminal');
 
     migration0100.run(db);
 
     expect(movedTabs(db)).toHaveLength(0);
-    expect(db.prepare('SELECT COUNT(*) AS n FROM right_sidebar_tabs WHERE kind = ?').get('terminal')).toEqual(
-      { n: 0 },
-    );
+    expect(
+      db.prepare('SELECT COUNT(*) AS n FROM right_sidebar_tabs WHERE kind = ?').get('terminal'),
+    ).toEqual({ n: 0 });
   });
 
   it('leaves non-terminal tabs untouched', () => {
@@ -155,6 +215,33 @@ describe('0100 workspace terminal migration', () => {
 
     expect(() => migration0100.run(db)).not.toThrow();
     expect(movedTabs(db)).toHaveLength(0);
+  });
+
+  it('is idempotent and preserves terminal state and timestamps', () => {
+    const db = setupDb();
+    const state = JSON.stringify({ title: 'deploy', cwd: '/srv/app', scrollback: ['one', 'two'] });
+    addSession(db, 's1', '/srv/app', 'web-1');
+    addTab(db, 't1', 's1', 'terminal', 1, state, 123, 456);
+
+    migration0100.run(db);
+    migration0100.run(db);
+
+    expect(movedTabs(db)).toEqual([
+      {
+        id: 't1',
+        workspace_key: 'ssh://web-1/srv/app',
+        position: 0,
+        is_active: 1,
+        state,
+        created_at: 123,
+        updated_at: 456,
+      },
+    ]);
+    expect(
+      db.prepare("SELECT COUNT(*) AS n FROM right_sidebar_tabs WHERE kind = 'terminal'").get(),
+    ).toEqual({
+      n: 0,
+    });
   });
 });
 

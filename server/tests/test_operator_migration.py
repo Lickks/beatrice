@@ -20,7 +20,7 @@ from sqlalchemy.pool import StaticPool
 from awb_common.config import Settings
 from awb_common.node_tokens import NodeTokenSigner
 from awb_cp.control_store import ControlStore, SCHEMA_VERSION
-from awb_cp.operator_migration import build_plan, run_migration
+from awb_cp.operator_migration import MigrationError, _verify_counts, build_plan, run_migration
 from awb_cp.service import ControlPlaneError, ControlPlaneService
 
 
@@ -56,7 +56,16 @@ class FakeTransport:
         self.calls: list[str] = []
         self.operators_root = "/data"
         self.fail_on: str = ""
-        self.rows = {"workspaces": 1, "sessions": 2, "turns": 3}
+        self.rows = {
+            "workspaces": 1,
+            "sessions": 2,
+            "turns": 3,
+            "compliance_hits": 4,
+            "usage_daily": 5,
+            "usage_turn_group_days": 6,
+            "usage_session_days": 7,
+            "compliance_daily": 8,
+        }
         self.stopped: list[tuple[str, str]] = []
 
     def _maybe_fail(self, name: str) -> None:
@@ -127,6 +136,31 @@ def _seed(service: ControlPlaneService) -> dict[str, Any]:
         username="alice", password="pw-123456", display_name="Alice", node_id=nodes["a"]
     )
     return {"nodes": nodes, "user": created["user"]}
+
+
+def test_verify_counts_covers_all_migrated_ledger_tables() -> None:
+    counts = {
+        "workspaces": 1,
+        "sessions": 2,
+        "turns": 3,
+        "compliance_hits": 4,
+        "usage_daily": 5,
+        "usage_turn_group_days": 6,
+        "usage_session_days": 7,
+        "compliance_daily": 8,
+    }
+    _verify_counts(counts, dict(counts))
+
+    for key in counts:
+        actual = dict(counts)
+        actual.pop(key)
+        with pytest.raises(MigrationError) as exc:
+            _verify_counts(counts, actual)
+        assert exc.value.code == "verify_mismatch"
+        assert key in str(exc.value)
+
+    # 旧版归档没有新增表计数时仍可迁移；兼容只看源端是否声明了该键。
+    _verify_counts({"workspaces": 1, "sessions": 2, "turns": 3}, counts)
 
 
 def test_build_plan_blocks_same_node_and_offline(tmp_path: Path) -> None:
@@ -332,6 +366,22 @@ def test_v9_database_drops_control_sessions_and_gains_epoch(tmp_path: Path) -> N
             )
         )
         conn.execute(
+            text(
+                "INSERT INTO users "
+                "(id,username,display_name,password_hash,active,lifecycle,model_group_id,created_at,updated_at) "
+                "VALUES ('u1','alice','Alice','hash',1,'active',NULL,'2026-01-01T00:00:00+00:00','t')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO control_sessions "
+                "(id,user_id,token_hash,expires_at,created_at,refreshed_at,revoked_at) VALUES "
+                "('s1','u1','h1','2099-01-01T00:00:00+00:00','2026-01-02T00:00:00+00:00',NULL,NULL),"
+                "('s2','u1','h2','2099-01-01T00:00:00+00:00','2026-01-03T00:00:00+00:00',"
+                "'2026-01-04T00:00:00+00:00','2026-01-05T00:00:00+00:00')"
+            )
+        )
+        conn.execute(
             text("UPDATE schema_meta SET version = 9 WHERE component = 'control-plane'")
         )
 
@@ -343,9 +393,11 @@ def test_v9_database_drops_control_sessions_and_gains_epoch(tmp_path: Path) -> N
         )
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
         user_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(users)"))}
+        last_login_at = conn.scalar(text("SELECT last_login_at FROM users WHERE id='u1'"))
     assert version == SCHEMA_VERSION == 11
     assert "control_sessions" not in tables, "v10 必须把会话表删掉"
     assert {"session_epoch", "last_login_at"} <= user_cols
+    assert last_login_at == "2026-01-04T00:00:00+00:00"
 
 
 def test_production_sql_matches_python_migration_schema() -> None:
@@ -361,6 +413,14 @@ def test_production_sql_matches_python_migration_schema() -> None:
     assert alter.is_file(), "新增迁移作业表必须配一份 ALTER 脚本"
     alter_text = alter.read_text(encoding="utf-8")
     assert "operator_migrations" in alter_text
+    assert "INSERT INTO model_overrides" in alter_text
+    assert "IF(origin = ''manual'', 1, 0)" in alter_text
+    assert "MAX(COALESCE(refreshed_at, created_at))" in alter_text
+    assert "TABLE_SCHEMA = @db" in alter_text
+    assert alter_text.index("INSERT INTO model_overrides") < alter_text.index("DROP TABLE IF EXISTS models")
+    assert alter_text.index("MAX(COALESCE(refreshed_at, created_at))") < alter_text.index(
+        "DROP TABLE IF EXISTS control_sessions"
+    )
     assert "DROP TABLE IF EXISTS control_sessions" in alter_text
     assert f"'control-plane', {SCHEMA_VERSION}," in alter_text
 

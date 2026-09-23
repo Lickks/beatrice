@@ -11,6 +11,9 @@ import inspect
 import sys
 from pathlib import Path
 
+import pytest
+from sqlalchemy import create_engine, inspect as sa_inspect, text
+
 _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
@@ -23,7 +26,13 @@ from awb_common.engine import (  # noqa: E402
 )
 from awb_common.store.base import Store  # noqa: E402
 from awb_common.store.usage import USER_TURN_SOURCE  # noqa: E402
-from awb_common.store.models import NODE_INDEXES, TurnRow  # noqa: E402
+from awb_common.store.models import (  # noqa: E402
+    NODE_INDEXES,
+    ComplianceDailyRow,
+    ComplianceHitRow,
+    NodeBase,
+    TurnRow,
+)
 from awb_common.store.schema import SCHEMA_VERSION  # noqa: E402
 from awb_common.store.types import AuthContext, Operator, Workspace  # noqa: E402
 
@@ -56,6 +65,91 @@ def test_engine_constants_are_single_sourced() -> None:
 
     assert model_catalog.VALID_ENGINES is VALID_ENGINES
     assert model_catalog.DEFAULT_ENGINE is DEFAULT_ENGINE
+
+
+def _sqlite_schema_store(engine):
+    store = Store.__new__(Store)
+    store.engine = engine
+    from awb_common.db import make_sessionmaker
+
+    store._sessionmaker = make_sessionmaker(engine)
+    return store
+
+
+def test_compliance_engine_recovery_normalizes_prior_empty_values() -> None:
+    engine = create_engine("sqlite://", future=True)
+    NodeBase.metadata.create_all(engine)
+    store = _sqlite_schema_store(engine)
+    with store._session() as session:
+        session.add(
+            ComplianceHitRow(
+                id="hit_old",
+                operator_id="op_old",
+                session_id="sess_old",
+                engine="",
+                category="cyber",
+                explanation=None,
+                model="m",
+                created_at="2026-01-01T00:00:00+08:00",
+            )
+        )
+
+    store._migrate_compliance_engine_column()
+
+    with store._session() as session:
+        assert session.get(ComplianceHitRow, "hit_old").engine == "claude"
+    assert ComplianceHitRow.__table__.c.engine.server_default.arg == "claude"
+    assert ComplianceDailyRow.__table__.c.engine.server_default.arg == "claude"
+    migration = inspect.getsource(Store._migrate_compliance_engine_column)
+    assert "MODIFY COLUMN engine" in migration
+    assert "DEFAULT 'claude'" in migration
+
+
+def test_node_rejects_future_schema_before_any_migration() -> None:
+    engine = create_engine("sqlite://", future=True)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE schema_meta (component VARCHAR(64) PRIMARY KEY, "
+                "version INTEGER NOT NULL, updated_at VARCHAR(32) NOT NULL)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO schema_meta(component, version, updated_at) "
+                "VALUES ('execution-node', :version, 'future')"
+            ),
+            {"version": SCHEMA_VERSION + 1},
+        )
+        conn.execute(text("CREATE TABLE approvals (id VARCHAR(64) PRIMARY KEY)"))
+
+    store = _sqlite_schema_store(engine)
+    with pytest.raises(RuntimeError, match="unsupported execution-node schema version"):
+        store._init_schema()
+
+    with engine.connect() as conn:
+        version = conn.scalar(
+            text("SELECT version FROM schema_meta WHERE component='execution-node'")
+        )
+    assert version == SCHEMA_VERSION + 1, "旧 Node 不得把未来版本戳降写"
+    assert "approvals" in sa_inspect(engine).get_table_names(), "拒绝必须发生在任何迁移 DDL 前"
+
+
+def test_existing_table_missing_index_is_restored() -> None:
+    engine = create_engine("sqlite://", future=True)
+    NodeBase.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP INDEX idx_ch_op_created"))
+    assert "idx_ch_op_created" not in {
+        item["name"] for item in sa_inspect(engine).get_indexes("compliance_hits")
+    }
+
+    store = _sqlite_schema_store(engine)
+    store._restore_missing_indexes()
+
+    assert "idx_ch_op_created" in {
+        item["name"] for item in sa_inspect(engine).get_indexes("compliance_hits")
+    }
 
 
 def test_create_session_rejects_unknown_engine_before_touching_db() -> None:
@@ -98,8 +192,8 @@ def test_production_sql_matches_python_schema() -> None:
     """建库脚本与 Python 建表必须一致，且这次的列有配套 ALTER。"""
     sql_dir = _SERVER.parent / "deploy" / "production" / "sql"
     init_node = (sql_dir / "init-schema-node.sql").read_text(encoding="utf-8")
-    assert init_node.count("engine VARCHAR(64) NOT NULL DEFAULT 'claude'") == 3, (
-        "sessions / turns / usage_daily 三张表都要有 engine 列"
+    assert init_node.count("engine VARCHAR(64) NOT NULL DEFAULT 'claude'") == 5, (
+        "sessions / turns / compliance_hits / usage_daily / compliance_daily 都要有 engine 列"
     )
     # 版本号不再各写各的：直接和 Python 常量对拍，漏改一边就红。
     assert f"'execution-node', {SCHEMA_VERSION}," in init_node
@@ -110,6 +204,10 @@ def test_production_sql_matches_python_schema() -> None:
     alter_text = alter.read_text(encoding="utf-8")
     assert "ALTER TABLE turns ADD COLUMN engine" in alter_text
     assert "ALTER TABLE compliance_hits ADD COLUMN engine" in alter_text
+    assert "compliance_hits ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT ''claude''" in alter_text
+    assert "UPDATE compliance_hits SET engine = 'claude' WHERE engine = ''" in alter_text
+    assert "MODIFY COLUMN engine VARCHAR(64) NOT NULL DEFAULT 'claude'" in alter_text
+    assert "DEFAULT ''''" not in alter_text, "1.1.0 compliance_hits 历史行必须迁为 claude"
     assert f"'execution-node', {SCHEMA_VERSION}," in alter_text, "脚本末尾要落到本版 schema 版本"
 
     # v5 的索引：Python 里声明了，建库脚本和 ALTER 脚本就都得有。少任何一处的

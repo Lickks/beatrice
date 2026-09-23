@@ -222,6 +222,48 @@ def test_高水位只前进且合并语义保留历史() -> None:
     assert rows["self_harm"] == 1
 
 
+def test_重访已有汇总保留created_at() -> None:
+    """同键汇总被新明细补收时，重插必须带回原行必填的 created_at。"""
+    import tempfile
+    from awb_common.store.models import ComplianceDailyRow
+
+    store = sqlite_node_store(Path(tempfile.mkdtemp(prefix="awb-chc-created-")) / "ops")
+    op = _op(store)
+    old_day = _shanghai_iso(90)[:10]
+    original_created_at = f"{old_day}T01:00:00+08:00"
+    with store._session() as s:
+        s.add(
+            ComplianceDailyRow(
+                id="cday_existing",
+                day=old_day,
+                operator_id=op.id,
+                engine="claude",
+                category="cyber",
+                hits=2,
+                last_hit_at=f"{old_day}T09:00:00+08:00",
+                created_at=original_created_at,
+            )
+        )
+    _seed_hit_at(store, op, created_at=f"{old_day}T10:00:00+08:00")
+
+    compact_compliance_days(store)
+
+    with store._session() as s:
+        row = s.execute(
+            text(
+                "SELECT id, hits, last_hit_at, created_at FROM compliance_daily "
+                "WHERE operator_id = :op"
+            ),
+            {"op": op.id},
+        ).mappings().one()
+    assert dict(row) == {
+        "id": "cday_existing",
+        "hits": 3,
+        "last_hit_at": f"{old_day}T10:00:00+08:00",
+        "created_at": original_created_at,
+    }
+
+
 def test_保留窗口内的行绝不清除() -> None:
     import tempfile
 

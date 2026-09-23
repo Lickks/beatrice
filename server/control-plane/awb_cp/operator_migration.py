@@ -265,12 +265,21 @@ def run_migration(
 
 def _verify_counts(expected: dict[str, Any], actual: dict[str, Any]) -> None:
     """目标落盘的行数要和源导出的对得上，对不上说明搬丢了。"""
-    for key in ("workspaces", "sessions", "turns"):
+    for key in (
+        "workspaces",
+        "sessions",
+        "turns",
+        "compliance_hits",
+        "usage_daily",
+        "usage_turn_group_days",
+        "usage_session_days",
+        "compliance_daily",
+    ):
         want = expected.get(key)
-        got = actual.get(key)
-        if want is None or got is None:
+        if want is None:
             continue
-        if int(got) != int(want):
+        got = actual.get(key)
+        if got is None or int(got) != int(want):
             raise MigrationError(
                 f"row count mismatch on {key}: source={want} target={got}",
                 "verify_mismatch",

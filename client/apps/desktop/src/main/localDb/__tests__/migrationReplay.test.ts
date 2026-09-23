@@ -174,8 +174,19 @@ describeMigrationReplay('migration replay', () => {
     const { db, cleanup } = createTempDb();
     // 复刻 0060 之前的库:拷贝 drizzle 目录并剔除 0060,重放到 0059 后再 seed。
     const stagedDir = mkdtempSync(path.join(tmpdir(), 'xdmaker-drizzle-pre0060-'));
+    const replayDir = mkdtempSync(path.join(tmpdir(), 'xdmaker-drizzle-replay0060-'));
     try {
       for (const migration of listMigrations(drizzleDir())) {
+        if (migration.seq === 60) {
+          copyFileSync(migration.sqlPath, path.join(replayDir, migration.fileName));
+          if (migration.tsScriptPath) {
+            mkdirSync(path.join(replayDir, 'scripts'), { recursive: true });
+            copyFileSync(
+              migration.tsScriptPath,
+              path.join(replayDir, 'scripts', path.basename(migration.tsScriptPath)),
+            );
+          }
+        }
         if (migration.seq >= 60) continue;
         copyFileSync(migration.sqlPath, path.join(stagedDir, migration.fileName));
         if (migration.tsScriptPath) {
@@ -212,14 +223,10 @@ describeMigrationReplay('migration replay', () => {
       ]);
 
       const replayResult = runMigrationReplay(db, {
-        drizzleDir: drizzleDir(),
+        drizzleDir: replayDir,
         currentVersion: 59,
       });
-      // 59 之后的迁移全部重放(0060 及以后陆续新增的都在内),不写死具体序号
-      const expectedReplaySeqs = listMigrations(drizzleDir())
-        .filter((migration) => migration.seq > 59)
-        .map((migration) => migration.seq);
-      expect(replayResult.applied.map((migration) => migration.seq)).toEqual(expectedReplaySeqs);
+      expect(replayResult.applied.map((migration) => migration.seq)).toEqual([60]);
       const replayRows = db
         .prepare(
           `SELECT id, permission_mode, plan_mode_enabled FROM sessions ORDER BY id`,
@@ -228,44 +235,53 @@ describeMigrationReplay('migration replay', () => {
       expect(replayRows).toEqual(rows);
     } finally {
       rmSync(stagedDir, { recursive: true, force: true });
+      rmSync(replayDir, { recursive: true, force: true });
       cleanup();
     }
   });
 
   it('bridges the exact legacy migration lineage through 0074 replay', () => {
     const { db, cleanup } = createTempDb();
+    const stagedDir = mkdtempSync(path.join(tmpdir(), 'xdmaker-drizzle-pre0074-'));
     try {
+      for (const migration of listMigrations(drizzleDir())) {
+        if (migration.seq >= 74) continue;
+        copyFileSync(migration.sqlPath, path.join(stagedDir, migration.fileName));
+        if (migration.tsScriptPath) {
+          mkdirSync(path.join(stagedDir, 'scripts'), { recursive: true });
+          copyFileSync(
+            migration.tsScriptPath,
+            path.join(stagedDir, 'scripts', path.basename(migration.tsScriptPath)),
+          );
+        }
+      }
+      runMigrationReplay(db, { drizzleDir: stagedDir });
       db.exec(`
-        CREATE TABLE migration_meta (
-          key TEXT PRIMARY KEY NOT NULL,
-          value TEXT NOT NULL
-        );
-        CREATE TABLE migration_history (
-          seq INTEGER PRIMARY KEY NOT NULL,
-          file_name TEXT NOT NULL,
-          content_hash TEXT NOT NULL,
-          applied_at INTEGER NOT NULL
-        );
-        CREATE TABLE sessions (
-          id TEXT PRIMARY KEY NOT NULL,
-          permission_mode TEXT
-        );
-        CREATE TABLE schedule_runs (
-          id TEXT PRIMARY KEY NOT NULL
-        );
-        INSERT INTO sessions (id, permission_mode) VALUES ('legacy-plan', 'plan');
-        INSERT INTO migration_history (seq, file_name, content_hash, applied_at) VALUES
-          (47, '0047_add_session_summary.sql', '44c224320ca6f5059d5184deae8f5d074f97bfa6502f3d73a54894a962edaf15', 1047),
-          (60, '0060_orange_penance.sql', 'd1dcd9ee1279ef86f5e0a136b8e1b786b11d462373f8ed464476ae3062312ffb', 1060),
-          (62, '0062_third_pepper_potts.sql', '8a3ba2f92ebc495995f23a3727a65398fce1a877ffcb08d99df8705f21f49837', 1062),
-          (63, '0063_secret_dreaming_celestial.sql', 'd07bdac33796fe1ba80230207f0bf5834d0bf9c9df0c68fe372cbbba42bc7ee8', 1063),
-          (64, '0064_amusing_white_tiger.sql', 'ef297d4140b49cb3f6e87d58ea76e7f5a427fc6b3857a02210b9108650dcab23', 1064);
+        INSERT INTO sessions (id, permission_mode, created_at, updated_at)
+        VALUES ('legacy-plan', 'plan', 1000, 1000);
+        UPDATE migration_history
+          SET file_name = '0047_add_session_summary.sql',
+              content_hash = '44c224320ca6f5059d5184deae8f5d074f97bfa6502f3d73a54894a962edaf15'
+          WHERE seq = 47;
+        UPDATE migration_history
+          SET file_name = '0060_orange_penance.sql',
+              content_hash = 'd1dcd9ee1279ef86f5e0a136b8e1b786b11d462373f8ed464476ae3062312ffb'
+          WHERE seq = 60;
+        UPDATE migration_history
+          SET file_name = '0062_third_pepper_potts.sql',
+              content_hash = '8a3ba2f92ebc495995f23a3727a65398fce1a877ffcb08d99df8705f21f49837'
+          WHERE seq = 62;
+        UPDATE migration_history
+          SET file_name = '0063_secret_dreaming_celestial.sql',
+              content_hash = 'd07bdac33796fe1ba80230207f0bf5834d0bf9c9df0c68fe372cbbba42bc7ee8'
+          WHERE seq = 63;
+        UPDATE migration_history
+          SET file_name = '0064_amusing_white_tiger.sql',
+              content_hash = 'ef297d4140b49cb3f6e87d58ea76e7f5a427fc6b3857a02210b9108650dcab23'
+          WHERE seq = 64;
       `);
 
-      const result = runMigrationReplay(db, {
-        drizzleDir: drizzleDir(),
-        currentVersion: 73,
-      });
+      const result = runMigrationReplay(db, { drizzleDir: drizzleDir() });
 
       expect(result.applied.map((migration) => migration.seq)).toEqual(
         listMigrations(drizzleDir()).filter((migration) => migration.seq > 73).map((migration) => migration.seq),
@@ -287,9 +303,9 @@ describeMigrationReplay('migration replay', () => {
           'cost_attribution',
         ]),
       );
-      // fixture 故意不建 schedules(最小库 + 各迁移自带守卫的设计):0084 的
-      // 裸 ALTER 靠 runner 的冻结缺陷守卫跳过,迁移链必须能走完而不是中途炸掉。
-      expect(tableExists(db, 'schedules')).toBe(false);
+      expect(columnNames(db, 'schedules')).toEqual(
+        expect.arrayContaining(['notify_wecom_group', 'remote_host_id']),
+      );
       expect(tableExists(db, 'project_aliases')).toBe(true);
       expect(tableExists(db, 'device_link_ownership')).toBe(true);
       expect(
@@ -314,6 +330,72 @@ describeMigrationReplay('migration replay', () => {
         { seq: 78, file_name: '0078_same_juggernaut.sql' },
       ]);
     } finally {
+      rmSync(stagedDir, { recursive: true, force: true });
+      cleanup();
+    }
+  });
+
+  it('upgrades a real schema v95 database through the current migration head', () => {
+    const { db, cleanup } = createTempDb();
+    const stagedDir = mkdtempSync(path.join(tmpdir(), 'xdmaker-drizzle-v95-'));
+    try {
+      for (const migration of listMigrations(drizzleDir())) {
+        if (migration.seq > 95) continue;
+        copyFileSync(migration.sqlPath, path.join(stagedDir, migration.fileName));
+        if (migration.tsScriptPath) {
+          mkdirSync(path.join(stagedDir, 'scripts'), { recursive: true });
+          copyFileSync(
+            migration.tsScriptPath,
+            path.join(stagedDir, 'scripts', path.basename(migration.tsScriptPath)),
+          );
+        }
+      }
+      runMigrationReplay(db, { drizzleDir: stagedDir });
+      expect(columnNames(db, 'sessions')).not.toContain('codex_plan_json');
+
+      const result = runMigrationReplay(db, { drizzleDir: drizzleDir() });
+
+      expect(result.currentVersion).toBe(95);
+      expect(result.applied.map((migration) => migration.seq)).toEqual(
+        listMigrations(drizzleDir())
+          .filter((migration) => migration.seq > 95)
+          .map((migration) => migration.seq),
+      );
+      expect(columnNames(db, 'sessions')).toContain('codex_plan_json');
+    } finally {
+      rmSync(stagedDir, { recursive: true, force: true });
+      cleanup();
+    }
+  });
+
+  it('fails replay when a historical database is missing the schedules table', () => {
+    const { db, cleanup } = createTempDb();
+    const stagedDir = mkdtempSync(path.join(tmpdir(), 'xdmaker-drizzle-0084-'));
+    try {
+      const migration = listMigrations(drizzleDir()).find((candidate) => candidate.seq === 84);
+      if (!migration) throw new Error('migration 0084 not found');
+      copyFileSync(migration.sqlPath, path.join(stagedDir, migration.fileName));
+      db.exec(`
+        CREATE TABLE migration_meta (
+          key TEXT PRIMARY KEY NOT NULL,
+          value TEXT NOT NULL
+        );
+        CREATE TABLE migration_history (
+          seq INTEGER PRIMARY KEY NOT NULL,
+          file_name TEXT NOT NULL,
+          content_hash TEXT NOT NULL,
+          applied_at INTEGER NOT NULL
+        );
+      `);
+
+      expect(() =>
+        runMigrationReplay(db, {
+          drizzleDir: stagedDir,
+          currentVersion: 83,
+        }),
+      ).toThrow(/no such table: schedules/i);
+    } finally {
+      rmSync(stagedDir, { recursive: true, force: true });
       cleanup();
     }
   });

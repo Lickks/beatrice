@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
+echo "==> database DDL and 1.1.0 migration gate"
+bash scripts/smoke/ddl_gate.sh
+
 echo "==> server smoke_fs"
 python server/tests/smoke_fs.py
 

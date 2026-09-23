@@ -87,30 +87,24 @@ def _normalize_engine(engine: Any) -> str:
 
 def _group_models_references_models(engine: Engine) -> bool:
     """SQLite：model_group_models 是否还有指向 models 的外键。"""
-    try:
-        with engine.connect() as conn:
-            sql = conn.execute(
-                text("SELECT sql FROM sqlite_master WHERE type='table' AND name='model_group_models'")
-            ).scalar()
-    except Exception:  # noqa: BLE001
-        return False
+    with engine.connect() as conn:
+        sql = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE type='table' AND name='model_group_models'")
+        ).scalar()
     return bool(sql) and "REFERENCES models" in str(sql)
 
 
 def _mysql_fk_to_models(engine: Engine) -> str | None:
     """MySQL：model_group_models 上指向 models 的外键约束名，没有则 None。"""
-    try:
-        with engine.connect() as conn:
-            name = conn.execute(
-                text(
-                    "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE "
-                    "WHERE TABLE_NAME='model_group_models' "
-                    "AND REFERENCED_TABLE_NAME='models' AND REFERENCED_COLUMN_NAME='id' "
-                    "LIMIT 1"
-                )
-            ).scalar()
-    except Exception:  # noqa: BLE001
-        return None
+    with engine.connect() as conn:
+        name = conn.execute(
+            text(
+                "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE "
+                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='model_group_models' "
+                "AND REFERENCED_TABLE_NAME='models' AND REFERENCED_COLUMN_NAME='id' "
+                "LIMIT 1"
+            )
+        ).scalar()
     return str(name) if name else None
 
 
@@ -183,6 +177,18 @@ class ControlStore:
             session.close()
 
     def _init_schema(self) -> None:
+        # 先拒绝未来版本，再让当前 ORM 补建表。否则旧镜像连到未来 schema 时，哪怕随后
+        # 报 unsupported，也已经被 create_all 写入了旧版表结构。
+        existing_tables = set(inspect(self.engine).get_table_names())
+        version: int | None = None
+        if "schema_meta" in existing_tables:
+            with self.engine.connect() as conn:
+                version = conn.scalar(
+                    text("SELECT version FROM schema_meta WHERE component='control-plane'")
+                )
+        if version is not None and version > SCHEMA_VERSION:
+            raise ControlStoreError(f"unsupported control schema version: {version}")
+
         m.ControlBase.metadata.create_all(self.engine)
         needs_override_import = False
         needs_engine_upgrade = False
@@ -190,11 +196,6 @@ class ControlStore:
         needs_drop_model_registry = False
         needs_drop_control_sessions = False
         with self._session() as session:
-            version = session.scalar(
-                select(m.SchemaMeta.version).where(m.SchemaMeta.component == "control-plane")
-            )
-            if version is not None and version > SCHEMA_VERSION:
-                raise ControlStoreError(f"unsupported control schema version: {version}")
             if version is not None and version < 2:
                 for statement in (
                     "ALTER TABLE users ADD COLUMN lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' AFTER active",
@@ -243,35 +244,33 @@ class ControlStore:
                 # is_manual 列，保留「管理员手工添加」这个显式行为。
                 needs_drop_model_registry = True
             if version is not None and version < 10:
-                # 登录凭证收成一枚：users 加会话代数与最近登录，control_sessions
-                # 表整个删掉。存量票没有 session_epoch 这个 claim，节点按 0 比对
-                # 必然不匹配 → 升级后所有人重新登录一次，正是本版预期。
-                # 列顺序只是观感：`AFTER` 只有 MySQL 认，SQLite 会让整条语句报语法错，
-                # 所以按方言决定要不要带位置子句。
-                after_epoch = " AFTER model_group_id" if self.engine.dialect.name == "mysql" else ""
-                after_login = " AFTER session_epoch" if self.engine.dialect.name == "mysql" else ""
-                have_user_cols = {col["name"] for col in inspect(self.engine).get_columns("users")}
-                if "session_epoch" not in have_user_cols:
-                    session.execute(
-                        text(
-                            "ALTER TABLE users ADD COLUMN session_epoch BIGINT NOT NULL DEFAULT 1"
-                            + after_epoch
-                        )
-                    )
-                if "last_login_at" not in have_user_cols:
-                    session.execute(
-                        text(
-                            "ALTER TABLE users ADD COLUMN last_login_at VARCHAR(40) NULL"
-                            + after_login
-                        )
-                    )
+                # 登录凭证收成一枚：回填最近登录后删掉 control_sessions。字段和表的
+                # 实际状态会在下面再次检查，以续跑旧实现留下的半迁移库。
                 needs_drop_control_sessions = True
-            upsert(
-                session,
-                m.SchemaMeta,
-                [{"component": "control-plane", "version": SCHEMA_VERSION, "updated_at": iso_utc()}],
-                ("version", "updated_at"),
-            )
+
+        # schema_meta 只表示完整迁移已完成。旧实现可能先 stamp 11、再逐步做 DDL，
+        # 所以还要按实际结构检测半迁移状态；这些步骤全部可重入，成功后才写版本号。
+        tables = set(inspect(self.engine).get_table_names())
+        if "models" in tables:
+            needs_engine_upgrade = True
+            needs_drop_model_registry = True
+        group_columns = {
+            col["name"] for col in inspect(self.engine).get_columns("model_group_models")
+        }
+        group_pk = inspect(self.engine).get_pk_constraint("model_group_models").get(
+            "constrained_columns"
+        ) or []
+        if "engine" not in group_columns or group_pk != ["group_id", "engine", "model_id"]:
+            needs_engine_upgrade = True
+        override_columns = {
+            col["name"] for col in inspect(self.engine).get_columns("model_overrides")
+        }
+        if {"efforts", "default_effort"} & override_columns:
+            needs_drop_effort_columns = True
+        user_columns = {col["name"] for col in inspect(self.engine).get_columns("users")}
+        if "control_sessions" in tables or not {"session_epoch", "last_login_at"} <= user_columns:
+            needs_drop_control_sessions = True
+
         if needs_override_import:
             self._import_legacy_model_overrides()
         if needs_engine_upgrade:
@@ -283,15 +282,61 @@ class ControlStore:
             self._drop_model_registry()
         if needs_drop_control_sessions:
             self._drop_control_sessions()
+        with self._session() as session:
+            upsert(
+                session,
+                m.SchemaMeta,
+                [{"component": "control-plane", "version": SCHEMA_VERSION, "updated_at": iso_utc()}],
+                ("version", "updated_at"),
+            )
 
     def _drop_control_sessions(self) -> None:
-        """v9→v10：删掉 control_sessions 表。
-
-        ``create_all`` 只建不改不删，老库升级后这张表会一直留着；留着它的唯一后果
-        是占地方（代码已经没有任何读写路径），但按「行为改了就把旧载体删掉」的约定
-        还是清掉。``DROP TABLE IF EXISTS`` 对方言差异容忍度最好。
-        """
+        """v9→v10：回填最近登录时间，再删掉 ``control_sessions``。"""
+        user_columns = {col["name"] for col in inspect(self.engine).get_columns("users")}
+        after_epoch = " AFTER model_group_id" if self.engine.dialect.name == "mysql" else ""
+        after_login = " AFTER session_epoch" if self.engine.dialect.name == "mysql" else ""
         with self._session() as session:
+            if "session_epoch" not in user_columns:
+                session.execute(
+                    text(
+                        "ALTER TABLE users ADD COLUMN session_epoch BIGINT NOT NULL DEFAULT 1"
+                        + after_epoch
+                    )
+                )
+            if "last_login_at" not in user_columns:
+                session.execute(
+                    text("ALTER TABLE users ADD COLUMN last_login_at VARCHAR(40) NULL" + after_login)
+                )
+
+        if "control_sessions" not in set(inspect(self.engine).get_table_names()):
+            return
+        if self.engine.dialect.name == "mysql":
+            backfill = (
+                "UPDATE users AS u JOIN ("
+                "SELECT user_id, MAX(COALESCE(refreshed_at, created_at)) AS session_at "
+                "FROM control_sessions GROUP BY user_id"
+                ") AS s ON s.user_id = u.id "
+                "SET u.last_login_at = CASE "
+                "WHEN u.last_login_at IS NULL OR u.last_login_at < s.session_at "
+                "THEN s.session_at ELSE u.last_login_at END"
+            )
+        elif self.engine.dialect.name == "sqlite":
+            session_at = (
+                "(SELECT MAX(COALESCE(s.refreshed_at, s.created_at)) "
+                "FROM control_sessions AS s WHERE s.user_id = users.id)"
+            )
+            backfill = (
+                "UPDATE users SET last_login_at = CASE "
+                f"WHEN last_login_at IS NULL OR last_login_at < {session_at} "
+                f"THEN {session_at} ELSE last_login_at END "
+                "WHERE EXISTS (SELECT 1 FROM control_sessions AS s WHERE s.user_id = users.id)"
+            )
+        else:
+            raise ControlStoreError(
+                f"v10 control session upgrade not implemented for dialect {self.engine.dialect.name!r}"
+            )
+        with self._session() as session:
+            session.execute(text(backfill))
             session.execute(text("DROP TABLE IF EXISTS control_sessions"))
 
     def ping(self) -> bool:
@@ -956,42 +1001,65 @@ class ControlStore:
                 self.set_model_attributes(mid, **fields)
 
     def _upgrade_model_overrides_to_engine(self) -> None:
-        """v5→v6：把旧的 models 表属性列搬进 model_overrides（engine=claude）。
+        """v5→v6：把旧 ``models`` 属性搬到 Claude 覆盖，并保留手工模型。
 
-        v8 之后 models 表已不存在，本方法只在 version < 6 的库上运行（那时列还在）。
-        旧表只有一个全局字典，无从知道每行属于哪个引擎；历史数据全是 Claude 侧
-        管理员手工加的，一律先归 claude，Codex 那边由管理员再配。只补空缺，重复
-        执行安全。
+        旧表只有一个全局字典，无从判断每行属于哪个引擎；历史数据全是 Claude 侧
+        管理员配置，一律归 ``claude``。每个字段只补空缺，使故障后重启可以续迁，
+        已经写入的新值不会被旧表覆盖。任何读取或写入失败都必须阻止后续删表。
         """
-        try:
-            columns = {col["name"] for col in inspect(self.engine).get_columns("models")}
-        except Exception as exc:  # noqa: BLE001
-            log.warning("inspect models for v6 upgrade failed: %s", exc)
+        if "models" not in set(inspect(self.engine).get_table_names()):
             return
+        override_columns = {
+            col["name"] for col in inspect(self.engine).get_columns("model_overrides")
+        }
+        if "is_manual" not in override_columns:
+            with self._session() as session:
+                session.execute(
+                    text(
+                        "ALTER TABLE model_overrides "
+                        "ADD COLUMN is_manual BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+        columns = {col["name"] for col in inspect(self.engine).get_columns("models")}
         legacy = [c for c in MODEL_ATTRIBUTE_COLUMNS if c in columns]
-        if not legacy:
-            return
-        select_cols = ", ".join(f"`{c}`" for c in legacy)
+        select_columns = [*legacy]
+        if "origin" in columns:
+            select_columns.append("origin")
+        if not select_columns:
+            raise ControlStoreError(
+                "cannot migrate models: expected origin or legacy override columns are missing"
+            )
+        select_cols = ", ".join(f"`{c}`" for c in select_columns)
         with self._session() as session:
             rows = list(session.execute(text(f"SELECT id, {select_cols} FROM models")))
         for row in rows:
             mid = str(row[0] or "").strip()
             if not mid:
                 continue
+            values = dict(zip(select_columns, row[1:]))
+            current = self.get_model_override(mid)
+            current_values = current or {}
             fields: dict[str, Any] = {}
-            values = dict(zip(legacy, row[1:]))
-            if values.get("display_name_override"):
+            if (
+                values.get("display_name_override") is not None
+                and current_values.get("display_name_override") is None
+            ):
                 fields["display_name_override"] = str(values["display_name_override"])[:128]
-            if values.get("context_window"):
+            if values.get("context_window") is not None and current_values.get("context_window") is None:
                 try:
                     fields["context_window"] = int(values["context_window"])
                 except (TypeError, ValueError):
                     pass
-            if values.get("is_oneshot"):
+            if values.get("is_oneshot") and current is None:
                 fields["is_oneshot"] = True
-            if fields and not _override_entry(self.get_model_override(mid) or {}):
+            if values.get("is_manual") and not current_values.get("is_manual"):
+                fields["is_manual"] = True
+            if str(values.get("origin") or "").lower() == "manual" and not current_values.get("is_manual"):
+                fields["is_manual"] = True
+            if fields:
                 self.set_model_attributes(mid, **fields)
-        # 搬完就把旧列删掉：留着会有第二个事实源，将来谁读错一次就是静默的覆盖丢失。
+        # 搬完就把旧属性列删掉：留着会有第二个事实源。origin 留到 models 整表删除，
+        # 供故障后续迁时再次确认 manual 标记。
         with self._session() as session:
             for name in legacy:
                 session.execute(text(f"ALTER TABLE models DROP COLUMN {name}"))
@@ -1002,33 +1070,39 @@ class ControlStore:
         旧绑定是裸 model id，同样无从判断引擎；历史分组是给 Claude 配的，归 claude。
         复合主键要加一列，SQLite 只支持重建表，所以这里按方言分派。
         """
-        try:
-            columns = {col["name"] for col in inspect(self.engine).get_columns("model_group_models")}
-        except Exception as exc:  # noqa: BLE001
-            log.warning("inspect model_group_models for v6 upgrade failed: %s", exc)
-            return
-        if "engine" in columns:
-            return
+        columns = {
+            col["name"] for col in inspect(self.engine).get_columns("model_group_models")
+        }
+        primary_key = inspect(self.engine).get_pk_constraint("model_group_models").get(
+            "constrained_columns"
+        ) or []
+        expected_primary_key = ["group_id", "engine", "model_id"]
         dialect = self.engine.dialect.name
+        if "engine" in columns and primary_key == expected_primary_key:
+            return
         if dialect == "sqlite":
-            # 源表还没有 engine 列 → 补字面量 claude。
-            self._rebuild_group_models_sqlite(include_model_fk=True, source_has_engine=False)
+            self._rebuild_group_models_sqlite(
+                include_model_fk=True,
+                source_has_engine="engine" in columns,
+            )
             return
         if dialect != "mysql":
             raise ControlStoreError(f"v6 upgrade not implemented for dialect {dialect!r}")
         with self._session() as session:
-            session.execute(
-                text(
-                    "ALTER TABLE model_group_models "
-                    "ADD COLUMN engine VARCHAR(16) NOT NULL DEFAULT 'claude' AFTER group_id"
+            if "engine" not in columns:
+                session.execute(
+                    text(
+                        "ALTER TABLE model_group_models "
+                        "ADD COLUMN engine VARCHAR(16) NOT NULL DEFAULT 'claude' AFTER group_id"
+                    )
                 )
-            )
-            session.execute(
-                text(
-                    "ALTER TABLE model_group_models DROP PRIMARY KEY, "
-                    "ADD PRIMARY KEY (group_id, engine, model_id)"
+            if primary_key != expected_primary_key:
+                session.execute(
+                    text(
+                        "ALTER TABLE model_group_models DROP PRIMARY KEY, "
+                        "ADD PRIMARY KEY (group_id, engine, model_id)"
+                    )
                 )
-            )
 
     def _drop_override_effort_columns(self) -> None:
         """v6→v7：从 model_overrides 删掉人工档位列 efforts / default_effort。
@@ -1037,11 +1111,7 @@ class ControlStore:
         本次要消除的「编造档位」。列里那些值是错的，直接丢弃，不做数据迁移。
         SQLite / MySQL 都支持 DROP COLUMN（SQLite ≥ 3.35）。
         """
-        try:
-            columns = {col["name"] for col in inspect(self.engine).get_columns("model_overrides")}
-        except Exception as exc:  # noqa: BLE001
-            log.warning("inspect model_overrides for v7 upgrade failed: %s", exc)
-            return
+        columns = {col["name"] for col in inspect(self.engine).get_columns("model_overrides")}
         with self._session() as session:
             for name in ("efforts", "default_effort"):
                 if name in columns:
@@ -1058,8 +1128,8 @@ class ControlStore:
         - ``model_group_models`` 去掉指向 ``models`` 的外键（SQLite 只能重建表）；
         - ``DROP TABLE models``。
 
-        「手工添加」的模型不在这里补数据：旧 ``origin='manual'`` 行本身没有管理配置，
-        不迁移（管理员重新添加即可）；语义由 ``is_manual`` 表达。
+        ``origin='manual'`` 已由 v6 搬迁写成 ``model_overrides.is_manual=1``；这里必须在
+        该步骤成功后才会执行，不能再丢弃手工模型。
         """
         dialect = self.engine.dialect.name
         # 1) model_overrides.is_manual

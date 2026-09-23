@@ -15,6 +15,7 @@ SCHEMA_VERSION = 6
 
 class SchemaMixin:
     def _init_schema(self) -> None:
+        self._reject_future_schema()
         self._drop_legacy_auth_tables()
         self._create_tables()
         self._drop_approvals_table()
@@ -25,8 +26,23 @@ class SchemaMixin:
         self._migrate_compliance_engine_column()
         self._migrate_turns_created_index()
         self._migrate_usage_lifecycle_tables()
+        self._restore_missing_indexes()
         self._drop_operator_control_plane_columns()
         self._stamp_schema_version()
+
+    def _reject_future_schema(self) -> None:
+        """拒绝用旧代码打开更新版本的 Node 库，避免启动迁移把版本戳降写。"""
+        if "schema_meta" not in set(inspect(self.engine).get_table_names()):
+            return
+        with self.engine.connect() as conn:
+            version = conn.scalar(
+                text(
+                    "SELECT version FROM schema_meta "
+                    "WHERE component = 'execution-node'"
+                )
+            )
+        if version is not None and int(version) > SCHEMA_VERSION:
+            raise RuntimeError(f"unsupported execution-node schema version: {version}")
 
     def _create_tables(self) -> None:
         """建表。索引在建表之后、外键之前发，顺序按 :data:`NODE_INDEXES`。
@@ -45,6 +61,21 @@ class SchemaMixin:
                         conn.execute(CreateIndex(index))
                 for fkc in sorted(table.foreign_key_constraints, key=lambda c: c.name or ""):
                     conn.execute(AddConstraint(fkc))
+
+    def _restore_missing_indexes(self) -> None:
+        """给已存在的表补回模型声明的索引。
+
+        ``_create_tables`` 只处理整张缺失的表；现场若表还在但某条索引被误删，过去会
+        永久缺失且启动照常成功。逐表按名字补齐，DDL 失败则拒绝启动，避免静默带病运行。
+        """
+        tables = set(inspect(self.engine).get_table_names())
+        with self.engine.begin() as conn:
+            for index in NODE_INDEXES:
+                table = index.table
+                if table is None or table.name not in tables:
+                    continue
+                if index.name not in self._indexes(table.name):
+                    conn.execute(CreateIndex(index))
 
     def _stamp_schema_version(self) -> None:
         with self._session() as s:
@@ -102,18 +133,28 @@ class SchemaMixin:
         结构化错误标识，而且协议里根本不带模型名。混在一张表里而不标引擎的话，
         管理端既解释不了空白的模型列，也说不清一条命中该按谁的口径追。
 
-        老行没有引擎信息，留空串（不是 ``claude``）——1.1.0 起这张表就同时收
-        两种来源，把历史行一律记成 claude 是编数据。
+        1.1.0 的合规命中只来自 Claude；Codex 合规采集随 1.2.0 才接入。因此老行
+        统一迁为 ``claude``，不能留空导致历史报表出现未知引擎桶。
         """
-        if "engine" in self._columns("compliance_hits"):
-            return
+        existing = self._columns("compliance_hits")
         with self._session() as s:
-            s.execute(
-                text(
-                    "ALTER TABLE compliance_hits "
-                    "ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT '' AFTER session_id"
+            if "engine" not in existing:
+                s.execute(
+                    text(
+                        "ALTER TABLE compliance_hits "
+                        "ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT 'claude' AFTER session_id"
+                    )
                 )
+            s.execute(
+                text("UPDATE compliance_hits SET engine = 'claude' WHERE engine = ''")
             )
+            if self.engine.dialect.name == "mysql":
+                s.execute(
+                    text(
+                        "ALTER TABLE compliance_hits MODIFY COLUMN engine "
+                        "VARCHAR(64) NOT NULL DEFAULT 'claude'"
+                    )
+                )
 
     def _drop_operator_control_plane_columns(self) -> None:
         """Remove account and mode fields that belong to the Control Plane."""

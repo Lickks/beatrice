@@ -8,6 +8,8 @@ L1 层。行导入导出走的是真 :class:`Store` 的 mixin 代码，只把底
 from __future__ import annotations
 
 import tarfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -492,6 +494,198 @@ def test_replace_rows_clears_stale_daily_summaries(tmp_path: Path) -> None:
     assert [r.id for r in daily] == ["uday_in"], "残留汇总行必须被清掉，不能与导入行并存"
     assert [r.id for r in sess] == [], "残留 session 存在行同样要清"
     assert daily[0].input_tokens == 10, "报表口径是导入值，不是 999+10"
+
+
+def _ledger_rows(operator: Operator) -> dict[str, object]:
+    day = "2026-01-01"
+    at = f"{day}T10:00:00+08:00"
+    return {
+        "operator": {"lifecycle": "active"},
+        "workspaces": [],
+        "sessions": [],
+        "turns": [],
+        "compliance_hits": [
+            {
+                "id": "hit_import",
+                "operator_id": operator.id,
+                "session_id": "sess_import",
+                "engine": "claude",
+                "category": "cyber",
+                "explanation": None,
+                "model": "m",
+                "created_at": at,
+            }
+        ],
+        "usage_daily": [
+            {
+                "id": "uday_import",
+                "day": day,
+                "operator_id": operator.id,
+                "engine": "claude",
+                "model": "m",
+                "input_tokens": 10,
+                "output_tokens": 1,
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+                "total_cost_usd": 0.1,
+                "turns": 1,
+                "created_at": at,
+            }
+        ],
+        "usage_turn_group_days": [
+            {
+                "id": "utgd_import",
+                "day": day,
+                "operator_id": operator.id,
+                "turn_group": "g1",
+                "with_usage": True,
+                "created_at": at,
+            }
+        ],
+        "usage_session_days": [
+            {
+                "id": "usd_import",
+                "day": day,
+                "operator_id": operator.id,
+                "session_id": "sess_import",
+                "created_at": at,
+            }
+        ],
+        "compliance_daily": [
+            {
+                "id": "cday_import",
+                "day": day,
+                "operator_id": operator.id,
+                "engine": "claude",
+                "category": "cyber",
+                "hits": 1,
+                "last_hit_at": at,
+                "created_at": at,
+            }
+        ],
+    }
+
+
+def test_replace_rows_is_repeatable_and_clears_all_ledger_residue(tmp_path: Path) -> None:
+    """同一归档重复导入仍只留一份，且 raw compliance / 四张汇总都被替换。"""
+    from awb_common.store.models import (
+        ComplianceDailyRow,
+        ComplianceHitRow,
+        UsageDailyRow,
+        UsageSessionDayRow,
+        UsageTurnGroupDayRow,
+    )
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "repeat")
+    rows = _ledger_rows(operator)
+    models = (
+        ComplianceHitRow,
+        UsageDailyRow,
+        UsageTurnGroupDayRow,
+        UsageSessionDayRow,
+        ComplianceDailyRow,
+    )
+
+    first = store.replace_operator_rows(
+        operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
+    )
+    second = store.replace_operator_rows(
+        operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
+    )
+
+    assert first["replaced"]["compliance_hits"] == 0
+    assert second["replaced"]["compliance_hits"] == 1
+    assert second["replaced"]["summaries"] == 4
+    with store._session() as s:
+        assert [len(s.scalars(select(model).where(model.operator_id == operator.id)).all())
+                for model in models] == [1, 1, 1, 1, 1]
+
+
+def test_clear_user_data_entry_removes_compliance_and_all_summaries(tmp_path: Path) -> None:
+    """控制面回滚所走的 user_data_cleanup scopes 不得留下会叠加的账本行。"""
+    from sqlalchemy import text
+
+    from awb_common.node_ops import NodeOperations
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "rollback")
+    rows = _ledger_rows(operator)
+    store.replace_operator_rows(
+        operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
+    )
+    ops = NodeOperations.__new__(NodeOperations)
+    ops.store = store
+    ops.admin = MagicMock()
+
+    result = ops.user_data_cleanup(
+        {
+            "user_id": operator.id,
+            "scopes": ["runtime", "sessions", "workspaces"],
+        }
+    )
+
+    assert result["deleted"] == {
+        "turns": 0,
+        "compliance_hits": 1,
+        "sessions": 0,
+        "summaries": 4,
+        "workspaces": 0,
+    }
+    ops.admin._stop_operator_runtime.assert_called_once_with(operator)
+    with store._session() as s:
+        for table in (
+            "compliance_hits",
+            "usage_daily",
+            "usage_turn_group_days",
+            "usage_session_days",
+            "compliance_daily",
+        ):
+            assert int(s.scalar(text(f"SELECT COUNT(*) FROM {table}")) or 0) == 0
+
+
+def test_replace_waits_for_compaction_ledger_lock(tmp_path: Path, monkeypatch) -> None:
+    """强制交错：真实 compactor 持锁时 replace 不能进入事务，释放后才能原子导入。"""
+    import awb_common.store.usage_compaction as compaction
+
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "locked")
+    rows = _ledger_rows(operator)
+    compactor_inside = threading.Event()
+    release = threading.Event()
+    replace_started = threading.Event()
+    replace_finished = threading.Event()
+    original_pending_range = compaction._pending_range
+
+    def paused_pending_range(*args, **kwargs):
+        compactor_inside.set()
+        assert release.wait(timeout=5)
+        return original_pending_range(*args, **kwargs)
+
+    monkeypatch.setattr(compaction, "_pending_range", paused_pending_range)
+
+    def compact() -> None:
+        compaction.compact_usage_days(store)
+
+    def replace() -> None:
+        replace_started.set()
+        store.replace_operator_rows(
+            operator, rows, source_root=str(tmp_path), target_root=operator.personal_root
+        )
+        replace_finished.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        compactor = pool.submit(compact)
+        assert compactor_inside.wait(timeout=5)
+        importer = pool.submit(replace)
+        assert replace_started.wait(timeout=5)
+        assert not replace_finished.wait(timeout=0.2), "replace 绕过了 compaction 共用锁"
+        release.set()
+        compactor.result(timeout=5)
+        importer.result(timeout=5)
+
+    assert replace_finished.is_set()
+    assert store.export_operator_rows(operator)["compliance_hits"][0]["id"] == "hit_import"
 
 
 def test_projection_remove_revokes_revision_and_deactivates(tmp_path: Path) -> None:
