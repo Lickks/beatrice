@@ -45,6 +45,35 @@ describe('terminal theme', () => {
     expect(entry.terminal.options.theme?.background).toBe('#ffffff');
     expect(entry.terminal.options.theme?.red).toBe('#b42318');
   });
+
+  it('keeps the captured SSH prompt on a light surface without changing its ANSI bytes', async () => {
+    const root = document.documentElement;
+    root.style.setProperty('--surface', '#ffffff');
+    root.style.setProperty('--text-primary', '#262626');
+    const terminal = getOrCreateXterm('ssh-prompt').terminal;
+    const prompt = '\x1b[0m[\x1b[32;40;1mdev\x1b[39;40;1m@\x1b[31;40;1mlocalhost \x1b[35;40;1m~\x1b[0m]$ ';
+
+    await new Promise<void>((resolve) => terminal.write(prompt, resolve));
+    const row = terminal.buffer.active.getLine(0);
+    const dev = row?.getCell(1);
+    const at = row?.getCell(4);
+    expect(dev?.getChars()).toBe('d');
+    expect(dev?.isBgPalette()).toBe(true);
+    expect(dev?.getBgColor()).toBe(0);
+    expect(at?.isBgPalette()).toBe(true);
+    expect(at?.getBgColor()).toBe(0);
+    expect(terminal.options.theme?.black).toBe(terminal.options.theme?.background);
+    expect(terminal.options.minimumContrastRatio).toBe(4.5);
+
+    await new Promise<void>((resolve) => terminal.write('\x1b[30;40mX', resolve));
+    expect(terminal.options.theme?.black).toBe('#ffffff');
+    expect(terminal.options.minimumContrastRatio).toBe(4.5);
+
+    root.classList.add('dark');
+    themeService.applyTheme({ id: 'test-dark', name: 'Dark', type: 'dark', colors: {} });
+    expect(terminal.options.theme?.black).toBeUndefined();
+    expect(terminal.options.minimumContrastRatio).toBe(1);
+  });
 });
 
 describe('openTerminalExternalLink', () => {

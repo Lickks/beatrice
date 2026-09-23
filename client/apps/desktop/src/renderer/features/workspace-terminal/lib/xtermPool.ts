@@ -87,17 +87,19 @@ function getCssColor(token: string, fallback: string): string {
 function getTerminalTheme(): NonNullable<ITerminalOptions['theme']> {
   const background = getCssColor('--surface', '#1c1c1c');
   const foreground = getCssColor('--text-primary', '#e6e6e6');
+  const light = !document.documentElement.classList.contains('dark');
   return {
     background,
     foreground,
     cursor: foreground,
     cursorAccent: background,
     selectionBackground: getCssColor('--surface-chip', '#3a4a5a'),
-    ...(document.documentElement.classList.contains('dark') ? {} : LIGHT_ANSI),
+    ...(light ? { ...LIGHT_ANSI, black: background } : {}),
   };
 }
 
 function updateTerminalTheme(entry: XtermEntry): void {
+  entry.terminal.options.minimumContrastRatio = document.documentElement.classList.contains('dark') ? 1 : 4.5;
   entry.terminal.options.theme = getTerminalTheme();
 }
 
@@ -109,7 +111,11 @@ themeService.onDidChangeTheme(() => {
 export function getOrCreateXterm(tabId: string): XtermEntry {
   let entry = pool.get(tabId);
   if (entry) return entry;
-  const terminal = new Terminal({ ...DEFAULT_OPTIONS, theme: getTerminalTheme() });
+  const terminal = new Terminal({
+    ...DEFAULT_OPTIONS,
+    minimumContrastRatio: document.documentElement.classList.contains('dark') ? 1 : 4.5,
+    theme: getTerminalTheme(),
+  });
   const fitAddon = new FitAddon();
   // xterm's default link handler uses `window.open()`. In an Electron
   // renderer that creates a popup window, which is intentionally blocked by
