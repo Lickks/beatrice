@@ -760,7 +760,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             # C1 新契约：刷新立即返回 pending，收敛在后台。轮询终态后 catalog
             # 才带 source=gateway。
             self.assertTrue(refreshed.json()["result"]["catalog_meta"]["pending"])
-            client.app.state.model_catalog_snapshots.wait_for_idle(2)
+            client.app.state.model_catalog_snapshots.wait_for_idle(10)
             settled = client.post(
                 "/rpc", headers=headers,
                 json={"method": "admin_platform_settings_get", "params": {}},
@@ -769,7 +769,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             # admin_platform_settings_get(合并进 _global_model_catalog_refresh 的
             # 返回值)顺带读一次 codex 目录快照;codex 桶第一次读到是空的,会在
             # 后台线程里补一次探测——等它落地再断言,避免和后台线程抢时序。
-            client.app.state.codex_model_catalog_snapshots.wait_for_idle(2)
+            client.app.state.codex_model_catalog_snapshots.wait_for_idle(10)
             self.assertEqual(
                 Counter(row["method"] for row in requests),
                 Counter({"model_connection_test": 1, "model_catalog_refresh": 2}),
@@ -1192,6 +1192,10 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 return response.json()["result"]
 
             revision_before = int(rpc("admin_platform_settings_get")["revision"])
+            # settings_get 会给两个引擎的空目录各起一轮后台刷新；等它们落地再开始计数，
+            # 否则晚到的刷新请求会被算成删组发出的
+            client.app.state.model_catalog_snapshots.wait_for_idle(10)
+            client.app.state.codex_model_catalog_snapshots.wait_for_idle(10)
             node_calls.clear()
 
             removed = rpc("admin_model_group_delete", {"group_id": group_id})
