@@ -132,6 +132,8 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 export class SshPool {
   private readonly entries = new Map<string, PoolEntry>();
   private readonly pending = new Map<string, Promise<PoolEntry>>();
+  /** Hosts whose user shell has run a command, so a later fresh one counts as a reset. */
+  private readonly shellUsed = new Set<string>();
   /** Tail of each host's shell queue, so `run` calls take turns. */
   private readonly shellQueue = new Map<string, Promise<void>>();
   private readonly opts: Required<SshPoolOptions>;
@@ -343,7 +345,7 @@ export class SshPool {
     host: HostEntry,
     command: string,
     opts: { cwd?: string; input?: string; timeoutMs?: number; secret?: string } = {},
-  ): Promise<SshExecResult> {
+  ): Promise<SshExecResult & { shellReset: boolean }> {
     const entry = await this.acquire(host, opts.secret);
     if (!entry.shell) entry.shell = new CommandShell(entry.client, host.loginShell);
     const shell = entry.shell;
@@ -353,11 +355,16 @@ export class SshPool {
     const mine = turn.then(async () => {
       entry.inFlight += 1;
       try {
-        return await shell.run(command, {
+        const { freshShell, ...result } = await shell.run(command, {
           cwd: opts.cwd,
           input: opts.input,
           timeoutMs: opts.timeoutMs,
         });
+        // The shell can be replaced silently — idle reap, a dropped
+        // connection — so the caller must be told its state is gone.
+        const shellReset = freshShell && this.shellUsed.has(host.id);
+        this.shellUsed.add(host.id);
+        return { ...result, shellReset };
       } catch (err) {
         // The shell failing to open at all means this connection can no
         // longer hand out a session channel — retrying the same shell on it

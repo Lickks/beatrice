@@ -33,7 +33,10 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       '而不是主机有问题；要对照就让用户先跑 `echo $SHELL` 看看他那边的 shell。' +
       '同一主机的命令按调用顺序串行执行（和本机 Bash 工具一样）。' +
       `默认超时 ${DEFAULT_TIMEOUT_MS / 1000}s（可调，上限 ${MAX_TIMEOUT_MS / 1000}s）；` +
-      '超时会重置该主机的 shell（工作目录和已导出变量随之丢失）。' +
+      '超时会重置该主机的 shell（工作目录和已导出变量随之丢失）；' +
+      '空闲超过 5 分钟 shell 也会被回收，下一条命令跑在新 shell 里。' +
+      '结果带 `shellReset: true` 时就是这种情况：之前的 `cd`、`export`、激活的环境都已失效，' +
+      '需要的话先重新设置再继续。' +
       '这台主机首次连接时，`timeoutMs` 同时也是登录 shell 自身启动的等待上限——' +
       'profile/rc 很重（大量 module load 之类）的主机可能需要调大它，' +
       '否则会先收到 `SSH_HANDSHAKE_TIMEOUT`（shell 还没起来，不是你的命令超时）。' +
@@ -85,6 +88,13 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
           stdout: stdout.text,
           stderr: stderr.text,
           exitCode: run.exitCode,
+          ...(run.shellReset
+            ? {
+                shellReset: true,
+                notice:
+                  '这条命令跑在新开的 shell 里（上一个已被回收：空闲超时、断线或命令超时），之前的 cd、export、激活的环境都已失效。',
+              }
+            : {}),
           ...((stdout.truncated || stderr.truncated || run.truncated)
             ? { truncated: true }
             : {}),

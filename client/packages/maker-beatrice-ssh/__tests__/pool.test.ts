@@ -640,3 +640,40 @@ describe('runInternal', () => {
     pool.closeAll();
   });
 });
+
+/** A persistent shell that answers every framed command with rc 0, like a healthy bash. */
+class AnsweringShell extends HangingStream {
+  write(data?: string): void {
+    const id = /__beatrice_[a-z0-9]+__/.exec(data ?? "")?.[0];
+    if (!id) return;
+    queueMicrotask(() => {
+      this.emit('data', Buffer.from(`\n${id}0\n`));
+      this.stderr.emit('data', Buffer.from(`\n${id}\n`));
+    });
+  }
+}
+
+describe('SshPool.run shellReset', () => {
+  it('flags the first command after the shell was silently replaced, and only that one', async () => {
+    const clients: FakeClient[] = [];
+    const pool = new SshPool({
+      home: '/home/op',
+      connect: async () => {
+        const client = new FakeClient();
+        client.onShell = () => new AnsweringShell();
+        clients.push(client);
+        return client as unknown as Client;
+      },
+    });
+
+    expect((await pool.run(HOST, 'cd /tmp')).shellReset).toBe(false);
+    expect((await pool.run(HOST, 'pwd')).shellReset).toBe(false);
+
+    // Connection dropped while idle (reaper, NAT timeout): next run gets a new shell.
+    clients[0].emit('close');
+    expect((await pool.run(HOST, 'pwd')).shellReset).toBe(true);
+    expect((await pool.run(HOST, 'pwd')).shellReset).toBe(false);
+    expect(clients).toHaveLength(2);
+    pool.closeAll();
+  });
+});

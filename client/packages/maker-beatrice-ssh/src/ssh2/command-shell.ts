@@ -319,13 +319,16 @@ export class CommandShell {
        */
       signal?: AbortSignal;
     } = {},
-  ): Promise<SshExecResult> {
+  ): Promise<SshExecResult & { freshShell: boolean }> {
     if (this.closed) throw new SshDiagError('SSH_CONNECT_FAILED', 'shell is closed');
     if (this.pending) {
       throw new SshDiagError('INTERNAL', 'shell is busy; the pool serializes calls');
     }
+    // No live stream means this command lands in a newly started shell, with
+    // none of the `cd` / `export` state an earlier one may have built up.
+    const freshShell = this.stream === null;
     const stream = await this.open(opts.timeoutMs);
-    return this.dispatch(stream, command, opts);
+    return { ...(await this.dispatch(stream, command, opts)), freshShell };
   }
 
   private dispatch(

@@ -121,7 +121,7 @@ describe('ssh_exec working directory', () => {
     vi.spyOn(pool, 'run').mockImplementation(
       async (host: HostEntry, command: string, opts?: { cwd?: string }) => {
         calls.push({ host: host.id, command, cwd: opts?.cwd });
-        return { stdout: '', stderr: '', exitCode: 0, truncated: false };
+        return { stdout: '', stderr: '', exitCode: 0, truncated: false, shellReset: false };
       },
     );
     registerExecTool(registry, {
