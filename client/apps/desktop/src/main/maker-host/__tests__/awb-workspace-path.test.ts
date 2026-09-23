@@ -11,7 +11,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rpc = vi.fn();
-const awbEnsureWorkspaceNamed = vi.fn(async () => ({ name: 'ok' }));
+const awbEnsureWorkspaceNamed = vi.fn(async (_name: string) => ({ name: 'ok' }));
 
 vi.mock('../../awb/store.js', () => ({
   readAwbSessionCredentials: () => ({

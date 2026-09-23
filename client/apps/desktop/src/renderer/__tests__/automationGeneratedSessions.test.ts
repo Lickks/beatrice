@@ -44,8 +44,8 @@ import {
 import { formatUsd } from '@/features/scheduler/lib/formatters';
 
 // Windows checkout(core.autocrlf)下源码是 CRLF;统一归一成 LF,含 \n 的多行片段断言才跨平台成立。
-const readTextLf = (...args: Parameters<typeof readFileSync>): string =>
-  String(readFileSync(...args)).replace(/\r\n/g, '\n');
+const readTextLf = (path: Parameters<typeof readFileSync>[0], encoding: BufferEncoding): string =>
+  readFileSync(path, encoding).replace(/\r\n/g, '\n');
 
 const BASE_TIME = '2026-01-01T00:00:00.000Z';
 const ATTENTION_TEST_IDS = ['auto-run', 'manual-run'];

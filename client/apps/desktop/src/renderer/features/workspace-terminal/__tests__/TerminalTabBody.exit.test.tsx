@@ -43,10 +43,10 @@ function installTerminalApi() {
       dispose: vi.fn().mockResolvedValue(undefined),
       onData: () => () => {},
       onExit: (id: string, cb: (evt: { id: string; exit: TerminalExitInfo }) => void) => {
-        exitSubscriptions.set(id, cb);
+        exitSubscriptions?.set(id, cb);
         fireExit = cb;
         return () => {
-          exitSubscriptions.delete(id);
+          exitSubscriptions?.delete(id);
         };
       },
     },

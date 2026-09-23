@@ -138,7 +138,7 @@ function createRunnerHarness(
 ) {
   const notifier: Notifier = { notify: vi.fn(async () => undefined) };
   const logger: Logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
-  const createSession = vi.fn(async () => session);
+  const createSession = vi.fn(async (_opts: unknown) => session);
   const maker = {
     createSession,
     getSessionMeta: vi.fn(async () => null),

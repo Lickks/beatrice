@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SubagentRun } from '@cindy/maker-shared/subagent-workspace';
+import type { SubagentCapabilities, SubagentRun } from '@cindy/maker-shared/subagent-workspace';
 
 import { runTitle } from '../subagentFormat';
 
@@ -12,7 +12,7 @@ function run(overrides: Partial<SubagentRun>): SubagentRun {
     identityAliases: [],
     providerRunIds: [],
     status: 'completed',
-    capabilities: {},
+    capabilities: {} as SubagentCapabilities,
     startedAt: 0,
     updatedAt: 0,
     ...overrides,

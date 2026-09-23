@@ -16,7 +16,7 @@ const { closeTerminalAndDispose, terminalBucket } = vi.hoisted(() => ({
     current: {
       hydrated: true,
       tabs: [{ id: 't1', createdAt: 0, state: null }],
-      activeTabId: 't1',
+      activeTabId: 't1' as string | null,
     },
   },
 }));

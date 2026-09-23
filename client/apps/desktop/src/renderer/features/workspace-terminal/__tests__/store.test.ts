@@ -67,12 +67,12 @@ describe('workspace terminal store', () => {
     installIpc();
     __setBucketForTesting('awb://alpha', {
       hydrated: true,
-      tabs: [{ id: 'a1', state: null }],
+      tabs: [{ id: 'a1', createdAt: 0, state: null }],
       activeTabId: 'a1',
     });
     __setBucketForTesting('awb://beta', {
       hydrated: true,
-      tabs: [{ id: 'b1', state: null }],
+      tabs: [{ id: 'b1', createdAt: 0, state: null }],
       activeTabId: 'b1',
     });
     expect(getBucket('awb://alpha').tabs.map((t) => t.id)).toEqual(['a1']);
@@ -118,8 +118,8 @@ describe('workspace terminal store', () => {
     __setBucketForTesting('awb://default', {
       hydrated: true,
       tabs: [
-        { id: 't1', state: null },
-        { id: 't2', state: null },
+        { id: 't1', createdAt: 0, state: null },
+        { id: 't2', createdAt: 0, state: null },
       ],
       activeTabId: 't2',
     });
@@ -137,7 +137,7 @@ describe('workspace terminal store', () => {
     const ipc = installIpc({ close: vi.fn().mockRejectedValue(err) });
     __setBucketForTesting('awb://default', {
       hydrated: true,
-      tabs: [{ id: 't1', state: null }],
+      tabs: [{ id: 't1', createdAt: 0, state: null }],
       activeTabId: 't1',
     });
 
@@ -150,7 +150,7 @@ describe('workspace terminal store', () => {
     const ipc = installIpc({ close: vi.fn().mockRejectedValue(new Error('db down')) });
     __setBucketForTesting('awb://default', {
       hydrated: true,
-      tabs: [{ id: 't1', state: null }],
+      tabs: [{ id: 't1', createdAt: 0, state: null }],
       activeTabId: 't1',
     });
 
@@ -163,7 +163,7 @@ describe('workspace terminal store', () => {
     const ipc = installIpc();
     __setBucketForTesting('awb://default', {
       hydrated: true,
-      tabs: [{ id: 't1', state: null }],
+      tabs: [{ id: 't1', createdAt: 0, state: null }],
       activeTabId: 't1',
     });
 
@@ -186,7 +186,7 @@ describe('workspace terminal store', () => {
 
     __setBucketForTesting('awb://alpha', {
       hydrated: true,
-      tabs: [{ id: 'x', state: null }],
+      tabs: [{ id: 'x', createdAt: 0, state: null }],
       activeTabId: 'x',
     });
     expect(seen).toEqual(['awb://alpha']);
@@ -197,7 +197,7 @@ describe('workspace terminal store', () => {
     const ipc = installIpc();
     __setBucketForTesting('awb://default', {
       hydrated: true,
-      tabs: [{ id: 't1', state: { exited: null } }],
+      tabs: [{ id: 't1', createdAt: 0, state: { exited: null } }],
       activeTabId: 't1',
     });
 

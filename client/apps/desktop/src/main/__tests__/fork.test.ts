@@ -1188,7 +1188,7 @@ describe('forkSessionAtMessage', () => {
     expect(sv.sdkSessionId).toBeNull();
     expect(sv.remoteHostId).toBe(over.remoteHostId);
     expect(sv.extraDirs).toBe('["/ref/a"]');
-    expect(result._count.messages).toBe(2);
+    expect(result._count?.messages).toBe(2);
   });
 
   it('AWB 会话 (codex):同样跳过本机 SDK fork,tail-turn 留给首启分叉重算', async () => {

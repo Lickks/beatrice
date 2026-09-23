@@ -39,7 +39,7 @@ vi.mock('@/lib/fileBrowserTransport', () => ({
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
 
 import { useGitDecorations } from '../useGitDecorations';
-import type { DirEntry } from './useFileTree';
+import type { DirEntry } from '../useFileTree';
 
 function fileEntry(relPath: string): DirEntry {
   const name = relPath.includes('/') ? relPath.slice(relPath.lastIndexOf('/') + 1) : relPath;

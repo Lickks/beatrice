@@ -23,7 +23,7 @@ interface ScriptedExit {
   stderr?: string;
 }
 
-type FakeSpawn = ReturnType<typeof makeFakeSpawn>['spawn'];
+type FakeSpawn = Parameters<typeof copyFileToClipboardWindowsWithRetry>[1];
 
 function makeFakeSpawn(script: ScriptedExit[]) {
   const commands: string[] = [];

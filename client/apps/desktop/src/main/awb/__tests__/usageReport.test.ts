@@ -158,7 +158,7 @@ describe('reportAwbTurnUsage', () => {
       });
       expect(report).not.toBeNull();
       reportAwbTurnUsage({
-        ...report,
+        ...report!,
         model: 'gpt-5-codex',
         turnGroup: 'tg-1',
       });

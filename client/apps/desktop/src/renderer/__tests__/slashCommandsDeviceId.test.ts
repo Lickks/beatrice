@@ -130,7 +130,7 @@ describe('loadAllCommands deviceId', () => {
     expect(s.listAgentSkills).toHaveBeenCalled();
     // 面板行写运行时真名 `ponytail:ponytail-help`,不是 Server 那份裸别名——写裸名的话
     // 用户照着一敲两个引擎都不认。
-    const plugin = cmds.find((x) => x.source === 'plugin');
+    const plugin = cmds.find((x) => x.kind === 'agent-skill' && x.source === 'plugin');
     expect(plugin?.name).toBe('ponytail:ponytail-help');
     expect(plugin?.kind).toBe('agent-skill');
     expect(cmds.some((x) => x.name === 'ponytail-help')).toBe(false);
@@ -159,7 +159,7 @@ describe('loadAllCommands deviceId', () => {
       // codex 的插件技能进不了 agent-skill 那一路(上游按 plugins/cache 路径整体过滤),
       // 所以这一路是它们在面板里唯一的来源,必须按 codex 引擎拉。
       expect(s.listPlugins).toHaveBeenCalledWith('codex');
-      expect(cmds.some((x) => x.name === 'ponytail:ponytail-help' && x.source === 'plugin')).toBe(true);
+      expect(cmds.some((x) => x.kind === 'agent-skill' && x.name === 'ponytail:ponytail-help' && x.source === 'plugin')).toBe(true);
     }
   });
 });

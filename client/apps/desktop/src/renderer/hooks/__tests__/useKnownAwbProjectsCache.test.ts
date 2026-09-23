@@ -52,8 +52,8 @@ function installAwbBridge(rpc: RpcFn): { changedListeners: Array<() => void>; br
   return { changedListeners, bridge };
 }
 
-function okRpc(): RpcFn {
-  return vi.fn(async (method: string) => {
+function okRpc() {
+  return vi.fn<RpcFn>(async (method) => {
     if (method === 'workspace_list') return { workspaces: [{ name: 'alpha' }, { name: 'beta' }] };
     if (method === 'ssh_host_list') return { hosts: [] };
     return null;
