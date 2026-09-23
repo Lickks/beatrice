@@ -254,7 +254,7 @@ export function TerminalTabBody({ state, ctx, active, onExitedSuccessfully }: Pr
 
   // 渲染:slot 撑满,exited / runtimeError 在上面叠一层 overlay
   return (
-    <div className="relative h-full w-full bg-[#1c1c1c]">
+    <div className="relative h-full w-full bg-[var(--surface)]">
       <div ref={slotRef} className="absolute top-2 bottom-0 left-2 right-2" />
       {state.exited != null && !runtimeError && (
         <ExitedOverlay
