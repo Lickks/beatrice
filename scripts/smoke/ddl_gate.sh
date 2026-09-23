@@ -93,6 +93,28 @@ PY
     -p"$MYSQL_ROOT_PASSWORD" --no-data --skip-dump-date --skip-add-drop-table \
     --compact --skip-comments "$db" 2>/dev/null > "$actual"
 
+  # MySQL 8 与 MariaDB 客户端只在兼容指令版本和 sandbox banner 上有输出差异；
+  # baseline 守的是业务 DDL，不让客户端品牌差异制造假红。
+  "$PYTHON" - "$actual" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+lines = [
+    line.replace("/*!40101 SET character_set_client = utf8mb4 */;", "/*!50503 SET character_set_client = utf8mb4 */;")
+    for line in path.read_text(encoding="utf-8").splitlines()
+    if not line.startswith("/*M!999999\\- enable the sandbox mode */")
+]
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+
+  if [[ "${UPDATE_BASELINES:-0}" == "1" ]]; then
+    cp "$actual" "$baseline"
+    echo "DDL baseline updated: $role"
+    rm -f "$actual"
+    return 0
+  fi
+
   if diff -u "$baseline" "$actual"; then
     echo "DDL gate OK: $role"
     rm -f "$actual"
