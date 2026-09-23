@@ -93,10 +93,6 @@ export const PACKAGE_MANAGER_ALLOWLIST = [
   { pattern: "client/apps/desktop/src/main/beatrice-brain/forge.ts", reason: SECURITY_RULE_TEXT },
   { pattern: "client/packages/cindy-tools/src/ghost/mcpServer.ts", reason: SECURITY_RULE_TEXT },
   {
-    pattern: "AGENTS.md",
-    reason: "禁令：不要在远程测试机跑 `npx electron .` 之类拉起桌面客户端的命令",
-  },
-  {
     pattern: "client/docs/dev-rules/engineering-conventions.md",
     reason: "规则正文：讲「不许写这些命令」时必须把命令写出来当反例，否则规则读不懂",
   },
