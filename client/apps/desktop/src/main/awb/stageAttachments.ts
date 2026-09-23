@@ -221,16 +221,30 @@ function localFsPathFromRef(ref: string): string | null {
   return null;
 }
 
-async function resolveLocalBytes(
-  block: AttachmentBlock,
-): Promise<{ bytes: Uint8Array; mimeType?: string; name: string } | null> {
+type ResolvedAttachment = { mimeType?: string; name: string; size: number } & (
+  | { bytes: Uint8Array }
+  | { localPath: string }
+);
+
+/** Stat only — the bytes stream off disk at upload time, never whole into the heap. */
+async function localFileAttachment(
+  absPath: string,
+  mimeType: string | undefined,
+  name: string,
+): Promise<ResolvedAttachment> {
+  const st = await fs.stat(absPath);
+  if (!st.isFile()) throw new Error(`not a file: ${path.basename(absPath)}`);
+  return { localPath: absPath, size: st.size, mimeType, name };
+}
+
+async function resolveLocalAttachment(block: AttachmentBlock): Promise<ResolvedAttachment | null> {
   const mimeType = typeof block.mimeType === 'string' ? block.mimeType : undefined;
   const fallbackExt = extFromMime(mimeType);
 
   // 1) Inline base64 (F6 / uncached paste) — prefer before path so we don't need a local file.
   if (typeof block.base64 === 'string' && block.base64) {
     const bytes = Buffer.from(block.base64, 'base64');
-    return { bytes, mimeType, name: pickRemoteName(block, fallbackExt || '.bin') };
+    return { bytes, size: bytes.byteLength, mimeType, name: pickRemoteName(block, fallbackExt || '.bin') };
   }
 
   const rawPath = typeof block.path === 'string' ? block.path : '';
@@ -239,32 +253,25 @@ async function resolveLocalBytes(
   // 2) Managed media URLs → resolveSafe absolute path.
   if (rawPath.startsWith('cindy-media://')) {
     const resolved = cindyMediaBlobStore.resolveSafe(rawPath);
-    const bytes = await fs.readFile(resolved.absPath);
-    return {
-      bytes,
-      mimeType: mimeType ?? resolved.mimeType,
-      name: pickRemoteName(block, path.extname(resolved.absPath) || fallbackExt),
-    };
+    return localFileAttachment(
+      resolved.absPath,
+      mimeType ?? resolved.mimeType,
+      pickRemoteName(block, path.extname(resolved.absPath) || fallbackExt),
+    );
   }
   if (rawPath.startsWith('xdt-image://')) {
     const resolved = imageCacheStore.resolveSafe(rawPath);
-    const bytes = await fs.readFile(resolved.absPath);
-    return {
-      bytes,
-      mimeType: mimeType ?? resolved.mimeType,
-      name: pickRemoteName(block, path.extname(resolved.absPath) || fallbackExt),
-    };
+    return localFileAttachment(
+      resolved.absPath,
+      mimeType ?? resolved.mimeType,
+      pickRemoteName(block, path.extname(resolved.absPath) || fallbackExt),
+    );
   }
 
   // 3) Plain absolute / temp path (normalizeUserMessage materialization / mention chips).
   const fsPath = localFsPathFromRef(rawPath);
   if (fsPath) {
-    const bytes = await fs.readFile(fsPath);
-    return {
-      bytes,
-      mimeType,
-      name: pickRemoteName(block, path.extname(fsPath) || fallbackExt),
-    };
+    return localFileAttachment(fsPath, mimeType, pickRemoteName(block, path.extname(fsPath) || fallbackExt));
   }
 
   return null;
@@ -470,9 +477,9 @@ export async function stageAwbLocalAttachments(
       }
     }
 
-    let resolved: { bytes: Uint8Array; mimeType?: string; name: string } | null;
+    let resolved: ResolvedAttachment | null;
     try {
-      resolved = await resolveLocalBytes(block);
+      resolved = await resolveLocalAttachment(block);
     } catch (err) {
       log.warn('AWB attachment resolve failed', {
         path: pathStr.slice(0, 120),
@@ -497,7 +504,7 @@ export async function stageAwbLocalAttachments(
       continue;
     }
 
-    if (resolved.bytes.byteLength > uploadMax) {
+    if (resolved.size > uploadMax) {
       throw Object.assign(
         new Error(`附件过大，无法上传到远程工作区（max ${uploadMax} bytes）`),
         { code: 'AWB_ATTACHMENT_TOO_LARGE' },
@@ -506,7 +513,12 @@ export async function stageAwbLocalAttachments(
 
     const relPath = stagedRelPath(resolved.name, await ensureTakenUploadNames());
     try {
-      await awbUploadBytes(workdir, relPath, resolved.bytes, resolved.name);
+      if ('bytes' in resolved) {
+        await awbUploadBytes(workdir, relPath, resolved.bytes, resolved.name);
+      } else {
+        const source = awbUploadSourceFromBufferFile(resolved.localPath, resolved.size);
+        await awbUploadSourceWithContext(captureBoundAwbFsContext(), workdir, relPath, source, resolved.name);
+      }
     } catch (err) {
       log.warn('AWB attachment upload failed', {
         relPath,
@@ -525,7 +537,7 @@ export async function stageAwbLocalAttachments(
     log.info('staged local attachment into AWB workspace', {
       relPath,
       remotePath,
-      bytes: resolved.bytes.byteLength,
+      bytes: resolved.size,
       mimeType: resolved.mimeType,
       type: block.type,
     });

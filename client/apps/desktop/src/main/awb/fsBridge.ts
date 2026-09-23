@@ -372,7 +372,9 @@ export function awbUploadSourceFromBufferFile(localPath: string, size: number): 
   return {
     size,
     openStream: () => {
-      const stream = createReadStream(localPath);
+      // Stop at the stat'd size: a user file still being written (a live log)
+      // must not overrun the Content-Length this size was declared as.
+      const stream = createReadStream(localPath, size > 0 ? { end: size - 1 } : undefined);
       return {
         [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
       };

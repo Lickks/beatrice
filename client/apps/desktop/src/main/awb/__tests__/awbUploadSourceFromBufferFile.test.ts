@@ -26,4 +26,13 @@ describe('awbUploadSourceFromBufferFile', () => {
     expect(await readAll(source.openStream())).toBe('hello');
     expect(await readAll(source.openStream())).toBe('hello');
   });
+
+  it('stops at the declared size when the file grew after stat (a live log)', async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'awb-src-'));
+    const file = path.join(dir, 'live.log');
+    await fs.writeFile(file, 'line1\n');
+    const source = awbUploadSourceFromBufferFile(file, 6);
+    await fs.appendFile(file, 'line2\n');
+    expect(await readAll(source.openStream())).toBe('line1\n');
+  });
 });

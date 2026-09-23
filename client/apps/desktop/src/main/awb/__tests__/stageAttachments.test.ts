@@ -77,6 +77,16 @@ import {
   stageAwbLocalAttachments,
 } from '../stageAttachments.js';
 
+const fileStat = (size: number) => ({ isFile: () => true, isDirectory: () => false, size });
+
+/** Single-file attachments stream off disk: [relPath, source, name] of each upload. */
+const streamedUploads = () =>
+  awbUploadSourceWithContext.mock.calls.map((c: unknown[]) => ({
+    relPath: c[2] as string,
+    source: c[3] as { size: number; localPath: string },
+    name: c[4] as string,
+  }));
+
 /**
  * 默认按 Claude 口径调用:桌面端把图读出来内联,图片保留本机路径。
  * Codex 的口径(Server 自己读路径)在下面单独传 options 覆盖。
@@ -178,7 +188,7 @@ describe('stageAwbLocalAttachments', () => {
       mimeType: 'image/png',
       hash: 'f'.repeat(64),
     });
-    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+    stat.mockResolvedValue(fileStat(7));
 
     const result = await stageAsClaude('awb://beatrice', {
       type: 'user',
@@ -193,11 +203,16 @@ describe('stageAwbLocalAttachments', () => {
       ],
     });
 
-    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
-    const [workdir, relPath, bytes, name] = awbUploadBytes.mock.calls[0]!;
-    expect(workdir).toBe('awb://beatrice');
+    expect(awbUploadBytes).not.toHaveBeenCalled();
+    expect(readFile).not.toHaveBeenCalled();
+    expect(awbUploadSourceWithContext).toHaveBeenCalledTimes(1);
+    expect(awbUploadSourceWithContext.mock.calls[0]![1]).toBe('awb://beatrice');
+    const [{ relPath, source, name }] = streamedUploads();
     expect(relPath).toBe('uploads/shot.png');
-    expect(Buffer.from(bytes).toString()).toBe('PNGDATA');
+    expect(source).toMatchObject({
+      localPath: 'C:\\Users\\marcus\\AppData\\Roaming\\BeatriceGlobal\\cindy-media\\blobs\\f7\\x.png',
+      size: 7,
+    });
     expect(name).toBe('shot.png');
 
     if (typeof result === 'string' || typeof result.content === 'string') {
@@ -243,7 +258,7 @@ describe('stageAwbLocalAttachments', () => {
       mimeType: 'image/png',
       hash: 'f'.repeat(64),
     });
-    readFile.mockResolvedValue(Buffer.from('BURNED'));
+    stat.mockResolvedValue(fileStat(6));
 
     const result = await stageAsClaude('awb://beatrice', {
       type: 'user',
@@ -258,10 +273,9 @@ describe('stageAwbLocalAttachments', () => {
       ],
     });
 
-    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
-    const [, relPath, bytes] = awbUploadBytes.mock.calls[0]!;
+    const [{ relPath, source }] = streamedUploads();
     expect(relPath).toBe('uploads/annotated-1.png');
-    expect(Buffer.from(bytes).toString()).toBe('BURNED');
+    expect(source.size).toBe(6);
     if (typeof result === 'string' || typeof result.content === 'string') {
       throw new Error('expected block message');
     }
@@ -275,7 +289,7 @@ describe('stageAwbLocalAttachments', () => {
   // AWB 对标上游的本地会话:图片要由桌面端内联进消息,模型这一轮就能看见画面。
   // 所以上传照做(工作区留一份),但 path 保持本机可读路径,不改写成远端路径。
   it('keeps a readable desktop image path so the send pipeline can inline it', async () => {
-    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+    stat.mockResolvedValue(fileStat(7));
     const localPath = 'C:\\Users\\marcus\\AppData\\Roaming\\Beatrice\\cindy-media\\blobs\\f7\\x.png';
 
     const result = await stageAsClaude('awb://beatrice', {
@@ -283,7 +297,7 @@ describe('stageAwbLocalAttachments', () => {
       content: [{ type: 'image', path: localPath, mimeType: 'image/png', originalName: 'shot.png' }],
     });
 
-    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
+    expect(awbUploadSourceWithContext).toHaveBeenCalledTimes(1);
     if (typeof result === 'string' || typeof result.content === 'string') {
       throw new Error('expected block message');
     }
@@ -294,7 +308,7 @@ describe('stageAwbLocalAttachments', () => {
   // Codex 没有桌面端内联通道:协议里只有「本地路径让 Server 自己读」。留桌面路径
   // 就是让 Server 去读一个 Windows 路径 —— 读不到、模型看不见图,且不报错。
   it('rewrites a readable desktop image path to the workspace path for Codex', async () => {
-    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+    stat.mockResolvedValue(fileStat(7));
     const localPath = 'C:\\Users\\marcus\\AppData\\Roaming\\Beatrice\\cindy-media\\blobs\\f7\\x.png';
 
     const result = await stageAsCodex('awb://beatrice', {
@@ -310,7 +324,7 @@ describe('stageAwbLocalAttachments', () => {
       ],
     });
 
-    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
+    expect(awbUploadSourceWithContext).toHaveBeenCalledTimes(1);
     if (typeof result === 'string' || typeof result.content === 'string') {
       throw new Error('expected block message');
     }
@@ -343,7 +357,7 @@ describe('stageAwbLocalAttachments', () => {
       mimeType: 'image/png',
       hash: 'a'.repeat(64),
     });
-    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+    stat.mockResolvedValue(fileStat(7));
 
     await stageAsClaude('awb://beatrice', {
       type: 'user',
@@ -357,7 +371,7 @@ describe('stageAwbLocalAttachments', () => {
       ],
     });
 
-    expect(awbUploadBytes.mock.calls[0]![1]).toBe('uploads/截图 2026.png');
+    expect(streamedUploads()[0]!.relPath).toBe('uploads/截图 2026.png');
   });
 
   it('numbers around names already taken in uploads/ and within the same message', async () => {
@@ -367,7 +381,7 @@ describe('stageAwbLocalAttachments', () => {
       mimeType: 'image/png',
       hash: 'a'.repeat(64),
     });
-    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+    stat.mockResolvedValue(fileStat(7));
 
     const block = {
       type: 'image' as const,
@@ -381,7 +395,7 @@ describe('stageAwbLocalAttachments', () => {
     });
 
     // uploads/shot.png 已存在 → 两个附件各自让号,谁都不覆盖谁。
-    expect(awbUploadBytes.mock.calls.map((c: unknown[]) => c[1])).toEqual([
+    expect(streamedUploads().map((u) => u.relPath)).toEqual([
       'uploads/shot (2).png',
       'uploads/shot (3).png',
     ]);
@@ -404,8 +418,8 @@ describe('stageAwbLocalAttachments', () => {
       mimeType: 'image/png',
       hash: 'a'.repeat(64),
     });
-    readFile.mockResolvedValue(Buffer.from('x'));
-    awbUploadBytes.mockRejectedValue(new Error('network down'));
+    stat.mockResolvedValue(fileStat(1));
+    awbUploadSourceWithContext.mockRejectedValue(new Error('network down'));
 
     await expect(
       stageAsClaude('awb://default', {
@@ -418,6 +432,30 @@ describe('stageAwbLocalAttachments', () => {
         ],
       }),
     ).rejects.toThrow(/附件上传到远程工作区失败/);
+  });
+
+  it('rejects an oversized file from its stat, before reading or uploading it', async () => {
+    getAwbUploadMaxBytes.mockResolvedValue(10);
+    resolveCindy.mockReturnValue({
+      absPath: '/tmp/big.bin',
+      mimeType: 'application/octet-stream',
+      hash: 'a'.repeat(64),
+    });
+    stat.mockResolvedValue(fileStat(11));
+
+    await expect(
+      stageAsClaude('awb://default', {
+        type: 'user',
+        content: [
+          {
+            type: 'file',
+            path: 'cindy-media://blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bin',
+          },
+        ],
+      }),
+    ).rejects.toThrow(/附件过大/);
+    expect(readFile).not.toHaveBeenCalled();
+    expect(awbUploadSourceWithContext).not.toHaveBeenCalled();
   });
 });
 
