@@ -15,6 +15,7 @@
 set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MYSQLDUMP="${MYSQLDUMP:-mysqldump}"
+PYTHON="${PYTHON:-python}"
 export AWB_MYSQL_HOST="${AWB_MYSQL_HOST:-127.0.0.1}"
 export AWB_MYSQL_PORT="${AWB_MYSQL_PORT:-3306}"
 export AWB_MYSQL_USER="${AWB_MYSQL_USER:-awb}"
@@ -24,7 +25,7 @@ export MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-awbroot}"
 export AWB_DDLGATE_REPO="$REPO"
 
 require_mysql() {
-  python - <<'PY'
+  "$PYTHON" - <<'PY'
 import os
 import socket
 import sys
@@ -48,7 +49,7 @@ run_migration_gate() {
     node) test_name="test_node_v3_to_v6_preserves_existing_data" ;;
     *) echo "DDL gate FAILED: unknown role: $role" >&2; return 1 ;;
   esac
-  python -m pytest -q -p no:cacheprovider \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
     "$REPO/server/tests/test_mysql_1_1_to_1_2_migration.py::test_frozen_1_1_0_schema_fixtures_match_release_commit" \
     "$REPO/server/tests/test_mysql_1_1_to_1_2_migration.py::$test_name"
 }
@@ -60,7 +61,7 @@ gate_one() {
   local actual
   actual="$(mktemp)"
 
-  AWB_DDLGATE_DB="$db" python - "$role" <<'PY' || return 1
+  AWB_DDLGATE_DB="$db" "$PYTHON" - "$role" <<'PY' || return 1
 import os, sys, tempfile
 repo = os.environ["AWB_DDLGATE_REPO"]
 sys.path[:0] = [
@@ -104,7 +105,10 @@ PY
 rc=0
 require_mysql || exit 1
 for role in ${1:-node control}; do
-  run_migration_gate "$role" || rc=1
+  if ! run_migration_gate "$role"; then
+    rc=1
+    continue
+  fi
   gate_one "$role" || rc=1
 done
 exit $rc

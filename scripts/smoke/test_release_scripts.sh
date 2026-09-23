@@ -5,8 +5,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 EXPORT="$ROOT/deploy/production/offline/export-release.sh"
 DDL_GATE="$ROOT/scripts/smoke/ddl_gate.sh"
 MVP_SMOKE="$ROOT/scripts/smoke/smoke_mvp_all.sh"
-DOCKERFILE="$ROOT/deploy/production/sql/init-databases.sql"
-CP_SCHEMA="$ROOT/deploy/production/sql/init-schema-control.sql"
+DOCKERFILE="$ROOT/deploy/docker/Dockerfile"
+SQL="$ROOT/deploy/production/sql/init-databases.sql""$ROOT/deploy/production/sql/init-schema-control.sql"
 NODE_SCHEMA="$ROOT/deploy/production/sql/init-schema-node.sql"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
