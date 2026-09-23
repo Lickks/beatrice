@@ -54,6 +54,8 @@ export function rollbackEngineUpdates(token: string, engine: "claude" | "codex")
 }
 
 
+export type NodeStatus = "online" | "offline";
+
 export type NodeResourceSnapshot = {
   cpu_percent?: number | null;
   memory_used_bytes?: number | null;
