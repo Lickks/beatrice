@@ -8,6 +8,7 @@ import {
   parseAwbWorkdir,
   parseAwbWorkdirParts,
 } from '../../shared/awbProfile.js';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import { createLogger } from '../logger.js';
 import { AwbHttpClient } from './httpClient.js';
@@ -371,7 +372,7 @@ export function awbUploadSourceFromBufferFile(localPath: string, size: number): 
   return {
     size,
     openStream: () => {
-      const stream = fs.createReadStream(localPath);
+      const stream = createReadStream(localPath);
       return {
         [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
       };
