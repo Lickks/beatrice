@@ -148,22 +148,30 @@ function sameRuntimeIdentity(
 }
 
 /**
- * 0062 的 companion 曾在已发布版本中只改动了一处注释，产生了短暂的错误指纹。
- * 这里只允许该错误指纹单向收敛回最初发布的 canonical 指纹；其它 identity 变化仍失败关闭。
+ * 已发布的 0062 注释改动和 0100 SSH 终端归属修复各产生过一个旧 companion 指纹。
+ * 只允许这两组已知指纹单向收敛到当前版本；其它 identity 变化仍失败关闭。
  */
 function isKnownRuntimeIdentityRepair(
   applied: MigrationRuntimeIdentity,
   canonical: MigrationRuntimeIdentity,
 ): boolean {
   return (
-    applied.seq === 62 &&
-    applied.fileName === '0062_flaky_mimic.sql' &&
-    applied.sqlHash === '77b8741ac31c159eb422746c0165d102ad65693236c80d0ff055fd70cd43fe68' &&
-    applied.scriptHash === '0ea82003cac0419a4a483b0afc1743d6fdba0b50085104720d5b2561e721072d' &&
-    canonical.seq === applied.seq &&
-    canonical.fileName === applied.fileName &&
-    canonical.sqlHash === applied.sqlHash &&
-    canonical.scriptHash === '0a72ba2d89237b4b7322ffbbeb644c94e01be7d159851e220f51c03edfa80b78'
+    (applied.seq === 62 &&
+      applied.fileName === '0062_flaky_mimic.sql' &&
+      applied.sqlHash === '77b8741ac31c159eb422746c0165d102ad65693236c80d0ff055fd70cd43fe68' &&
+      applied.scriptHash === '0ea82003cac0419a4a483b0afc1743d6fdba0b50085104720d5b2561e721072d' &&
+      canonical.seq === applied.seq &&
+      canonical.fileName === applied.fileName &&
+      canonical.sqlHash === applied.sqlHash &&
+      canonical.scriptHash === '0a72ba2d89237b4b7322ffbbeb644c94e01be7d159851e220f51c03edfa80b78') ||
+    (applied.seq === 100 &&
+      applied.fileName === '0100_absent_luke_cage.sql' &&
+      applied.sqlHash === 'a869f6ee648218b276f3c4929033e8395e3281d8667a5eeda6cbb1f73b9044f0' &&
+      applied.scriptHash === '8347dd03fe39333c8ec921d5dcf1b5f3e6093d80daf5fdf046c3eb213db7bb11' &&
+      canonical.seq === applied.seq &&
+      canonical.fileName === applied.fileName &&
+      canonical.sqlHash === applied.sqlHash &&
+      canonical.scriptHash === '68392248542d7940986a58b1273b61a8f24b2754a42b98c5d2feb1dca9b4eb11')
   );
 }
 

@@ -264,6 +264,58 @@ describe('checkMigrationCompatibility', () => {
     }
   });
 
+  it('accepts only the known 0100 terminal migration companion identity', () => {
+    const sourceDrizzleDir = path.resolve(__dirname, '../../../../drizzle');
+    const drizzleDir = mkdtempSync(path.join(tmpdir(), 'cindy-terminal-identity-repair-'));
+    cleanupDirs.push(drizzleDir);
+    const scriptsDir = path.join(drizzleDir, 'scripts');
+    mkdirSync(scriptsDir);
+
+    const fileName = '0100_absent_luke_cage.sql';
+    const sqlPath = path.join(drizzleDir, fileName);
+    const scriptPath = path.join(scriptsDir, '0100_absent_luke_cage.ts');
+    const currentScript = readFileSync(path.join(sourceDrizzleDir, 'scripts', '0100_absent_luke_cage.ts'), 'utf8');
+    writeFileSync(sqlPath, readFileSync(path.join(sourceDrizzleDir, fileName), 'utf8'), 'utf8');
+    writeFileSync(scriptPath, currentScript, 'utf8');
+    expect(hashMigrationFile(scriptPath)).toBe(
+      '68392248542d7940986a58b1273b61a8f24b2754a42b98c5d2feb1dca9b4eb11',
+    );
+
+    const dbFilePath = path.join(drizzleDir, 'shared.db');
+    prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 100);
+    const manifestPath = `${dbFilePath}.migration-runtime.json`;
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      migrations: Array<{ scriptHash: string | null }>;
+    };
+    manifest.migrations[0]!.scriptHash =
+      '8347dd03fe39333c8ec921d5dcf1b5f3e6093d80daf5fdf046c3eb213db7bb11';
+    writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
+    const db = createDb(100);
+    try {
+      db.prepare(
+        `INSERT INTO migration_history (seq, file_name, content_hash, applied_at)
+         VALUES (?, ?, ?, ?)`,
+      ).run(100, fileName, hashMigrationFile(sqlPath), 123);
+      expect(checkMigrationCompatibility(db, drizzleDir, dbFilePath).compatible).toBe(true);
+      expect(() => prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 100)).not.toThrow();
+      const repaired = JSON.parse(readFileSync(`${dbFilePath}.migration-runtime.json`, 'utf8')) as {
+        migrations: Array<{ scriptHash: string | null }>;
+      };
+      expect(repaired.migrations[0]?.scriptHash).toBe(hashMigrationFile(scriptPath));
+
+      manifest.migrations[0]!.scriptHash = '0'.repeat(64);
+      writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
+      expect(checkMigrationCompatibility(db, drizzleDir, dbFilePath).issues).toContainEqual({
+        kind: 'runtime-manifest-mismatch',
+      });
+      expect(() => prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 100)).toThrow(
+        /applied migration runtime identity changed at seq 100/,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   it('fails closed when the runtime identity has not been published by a primary', () => {
     const drizzleDir = createDrizzleDir();
     const db = createDb(1);
