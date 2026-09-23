@@ -83,6 +83,13 @@ ACTUAL_CLAUDE_CODE_VERSION=$(docker run --rm --entrypoint claude "$NODE_TAG" --v
   || die "execution node Claude Code version mismatch: expected $EXPECTED_CLAUDE_CODE_VERSION, got ${ACTUAL_CLAUDE_CODE_VERSION:-unknown}"
 printf 'Verified Claude Code %s in %s.\n' "$ACTUAL_CLAUDE_CODE_VERSION" "$NODE_TAG"
 
+EXPECTED_CODEX_VERSION=$(sed -n 's/^ARG CODEX_VERSION=//p' "$REPO_ROOT/deploy/docker/Dockerfile")
+[[ -n $EXPECTED_CODEX_VERSION ]] || die "CODEX_VERSION is not pinned in deploy/docker/Dockerfile"
+ACTUAL_CODEX_VERSION=$(docker run --rm --entrypoint /opt/awb/codex/packages/standalone/current/codex "$NODE_TAG" --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+[[ $ACTUAL_CODEX_VERSION == "$EXPECTED_CODEX_VERSION" ]] \
+  || die "execution node Codex version mismatch: expected $EXPECTED_CODEX_VERSION, got ${ACTUAL_CODEX_VERSION:-unknown}"
+printf 'Verified Codex %s in %s.\n' "$ACTUAL_CODEX_VERSION" "$NODE_TAG"
+
 cleanup() {
   if [[ -n ${STAGING_DIR:-} && -d ${STAGING_DIR:-} ]]; then rm -rf "$STAGING_DIR"; fi
 }
