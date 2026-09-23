@@ -69,5 +69,7 @@ core.*
 
 # 本机临时的抓取 / 探测产物，不入库
 /.tmp_*
+/client/.tmp_*
+.zcodeignore
 /r2.txt
 /resp.txt
