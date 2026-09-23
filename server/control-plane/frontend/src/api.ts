@@ -49,6 +49,10 @@ export function getEngineUpdateStatus(token: string) {
   return rpc<EngineUpdateState>(token, "admin_engine_update_status");
 }
 
+export function getEngineNodeVersions(token: string) {
+  return rpc<{ nodes: Record<string, { claude?: string | null; codex?: string | null; error?: string }> }>(token, "admin_engine_node_versions");
+}
+
 export function rollbackEngineUpdates(token: string, engine: "claude" | "codex") {
   return rpc<EngineUpdateState>(token, "admin_engine_update_rollback", { engine });
 }

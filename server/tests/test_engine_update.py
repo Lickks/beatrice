@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import json
+import urllib.error
+from unittest.mock import patch
 import subprocess
 import threading
 from pathlib import Path
@@ -237,39 +241,86 @@ class _Response:
         return json.dumps(self.value).encode()
 
 
-def test_control_plane_check_returns_latest_versions(tmp_path: Path) -> None:
-    import json
-    from unittest.mock import patch
 
+class _Response:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+
+    def __enter__(self) -> "_Response":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return json.dumps(self.payload).encode()
+
+
+@contextlib.contextmanager
+def _control_plane(tmp_path: Path, urlopen):  # noqa: ANN001, ANN202
     from fastapi.testclient import TestClient
 
     from awb_common.config import Settings
     from awb_cp.app import create_control_plane_app
     from test_control_plane import sqlite_control_store
 
-    class Response:
-        def __init__(self, payload: dict) -> None:
-            self.payload = payload
-
-        def __enter__(self) -> "Response":
-            return self
-
-        def __exit__(self, *_: object) -> None:
-            return None
-
-        def read(self) -> bytes:
-            return json.dumps(self.payload).encode()
-
-    def urlopen(request, timeout=None):  # noqa: ANN001
-        if "npmjs" in request.full_url:
-            return Response({"latest": "2.3.4"})
-        return Response({"tag_name": "rust-v0.9.1"})
-
     settings = Settings(role="control-plane", data_dir=tmp_path, admin_token="admin-test", control_signing_key_path=tmp_path / "signing.key")
     with patch("awb_cp.control_store.ControlStore", return_value=sqlite_control_store()), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
-        client = TestClient(create_control_plane_app(settings))
-        response = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={"method": "admin_engine_update_check", "params": {}})
-    assert response.status_code == 200, response.text
-    result = response.json()["result"]
+        app = create_control_plane_app(settings)
+        client = TestClient(app)
+
+        def rpc(method: str) -> dict:
+            response = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={"method": method, "params": {}})
+            assert response.status_code == 200, response.text
+            return response.json()["result"]
+
+        yield rpc, app.state.control_plane
+
+
+def test_control_plane_check_returns_latest_versions(tmp_path: Path) -> None:
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        if "npmjs" in request.full_url:
+            return _Response({"latest": "2.3.4"})
+        return _Response({"tag_name": "rust-v0.9.1"})
+
+    with _control_plane(tmp_path, urlopen) as (rpc, _):
+        result = rpc("admin_engine_update_check")
     assert result["versions"] == {"claude": "2.3.4", "codex": "0.9.1"}
     assert result["checked_at"]
+
+
+def test_control_plane_node_versions_probe_online_nodes_only(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        calls.append(request.full_url)
+        if "node-down" in request.full_url:
+            raise urllib.error.URLError("refused")
+        return _Response({"result": {"engines": {}, "running_versions": {"claude": "2.1.3", "codex": "0.8.0"}}})
+
+    with _control_plane(tmp_path, urlopen) as (rpc, service):
+        nodes = {}
+        for name in ("node-a", "node-down", "node-off"):
+            created = service.create_node(name=name, public_url=f"https://{name}.example")
+            if name != "node-off":
+                service.heartbeat_node(node_id=created["node"]["id"], credential=created["credential"], metadata={})
+            nodes[name] = created["node"]["id"]
+        result = rpc("admin_engine_node_versions")["nodes"]
+    assert result[nodes["node-a"]] == {"claude": "2.1.3", "codex": "0.8.0"}
+    assert "unavailable" in result[nodes["node-down"]]["error"]
+    assert nodes["node-off"] not in result
+    assert not any("node-off" in url for url in calls)
+
+
+def test_node_status_reports_running_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_common.engine import models
+
+    class Updates:
+        def status(self) -> dict:
+            return {"engines": {}}
+
+    monkeypatch.setattr(models, "_claude_code_version", lambda: "2.1.3")
+    monkeypatch.setattr(models, "_codex_version", lambda: None)
+    ops = object.__new__(NodeOperations)
+    ops.engine_updates = Updates()
+    assert ops.engine_update_status({})["running_versions"] == {"claude": "2.1.3", "codex": None}

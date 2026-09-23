@@ -420,7 +420,8 @@ class NodeOperations:
     def engine_update_status(self, params: dict[str, Any]) -> dict[str, Any]:
         if self.engine_updates is None:
             raise NodeOpsError("engine updater unavailable", "unsupported")
-        return self.engine_updates.status()
+        from awb_common.engine import models
+        return {**self.engine_updates.status(), "running_versions": {ENGINE_CLAUDE: models._claude_code_version(), ENGINE_CODEX: models._codex_version()}}
 
     def engine_update_apply(self, params: dict[str, Any]) -> dict[str, Any]:
         if self.engine_updates is None:

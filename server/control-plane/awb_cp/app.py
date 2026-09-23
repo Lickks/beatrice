@@ -11,6 +11,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock, Thread
@@ -1200,6 +1201,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _engine_update_status(params: dict[str, Any]) -> dict[str, Any]:
         return _engine_update_state()
 
+    def _engine_node_versions(params: dict[str, Any]) -> dict[str, Any]:
+        def probe(node_id: str) -> dict[str, Any]:
+            try:
+                result = _node_admin_call(node_id, "engine_update_status", {}, timeout=15)
+                return dict(result.get("running_versions") or {})
+            except Exception as error:  # noqa: BLE001
+                return {"error": str(error)[:500]}
+        node_ids = [str(node["id"]) for node in service.list_nodes_with_user_counts() if node.get("status") == "online"]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            return {"nodes": dict(zip(node_ids, pool.map(probe, node_ids)))}
+
     def _engine_update_rollback(params: dict[str, Any]) -> dict[str, Any]:
         engine = str(params.get("engine") or "").strip().lower()
         if engine not in {"claude", "codex"}:
@@ -1232,6 +1244,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_engine_update_check": _engine_update_check,
         "admin_engine_update_start": _engine_update_start,
         "admin_engine_update_status": _engine_update_status,
+        "admin_engine_node_versions": _engine_node_versions,
         "admin_engine_update_rollback": _engine_update_rollback,
         "admin_node_list": lambda p: {"nodes": service.list_nodes_with_user_counts()},
         "admin_node_create": lambda p: service.create_node(
