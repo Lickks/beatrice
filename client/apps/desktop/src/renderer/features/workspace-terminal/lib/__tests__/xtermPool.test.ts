@@ -2,7 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { openTerminalExternalLink } from '../xtermPool';
+import { __resetPoolForTesting, getOrCreateXterm, openTerminalExternalLink } from '../xtermPool';
+import { themeService } from '@/themes/theme-service';
 
 const { warn } = vi.hoisted(() => ({
   warn: vi.fn(),
@@ -11,6 +12,40 @@ const { warn } = vi.hoisted(() => ({
 vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ warn }),
 }));
+
+describe('terminal theme', () => {
+  afterEach(() => {
+    __resetPoolForTesting();
+    document.documentElement.classList.remove('dark');
+    document.documentElement.style.removeProperty('--surface');
+    document.documentElement.style.removeProperty('--text-primary');
+    document.documentElement.style.removeProperty('--surface-chip');
+  });
+
+  it('uses a readable ANSI palette on light themes and updates pooled terminals on theme changes', () => {
+    const root = document.documentElement;
+    root.style.setProperty('--surface', '#ffffff');
+    root.style.setProperty('--text-primary', '#262626');
+    const entry = getOrCreateXterm('terminal-theme');
+    expect(entry.terminal.options.theme?.background).toBe('#ffffff');
+    expect(entry.terminal.options.theme?.red).toBe('#b42318');
+    expect(entry.terminal.options.theme?.brightBlue).toBe('#2458a6');
+
+    root.classList.add('dark');
+    root.style.setProperty('--surface', '#1f1f1e');
+    root.style.setProperty('--text-primary', '#d4d4d4');
+    themeService.applyTheme({ id: 'test-dark', name: 'Dark', type: 'dark', colors: {} });
+    expect(getOrCreateXterm('terminal-theme')).toBe(entry);
+    expect(entry.terminal.options.theme?.background).toBe('#1f1f1e');
+    expect(entry.terminal.options.theme?.red).toBeUndefined();
+
+    root.style.setProperty('--surface', '#ffffff');
+    root.style.setProperty('--text-primary', '#262626');
+    themeService.applyTheme({ id: 'test-light', name: 'Light', type: 'light', colors: {} });
+    expect(entry.terminal.options.theme?.background).toBe('#ffffff');
+    expect(entry.terminal.options.theme?.red).toBe('#b42318');
+  });
+});
 
 describe('openTerminalExternalLink', () => {
   afterEach(() => {

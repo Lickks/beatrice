@@ -57,7 +57,25 @@ const DEFAULT_OPTIONS: ITerminalOptions = {
   scrollback: 5000,
   // 允许 OSC 8 超链接(WebLinksAddon 也会处理裸 URL)
   allowProposedApi: false,
-  theme: getTerminalTheme(),
+};
+
+const LIGHT_ANSI: NonNullable<ITerminalOptions['theme']> = {
+  black: '#262626',
+  red: '#b42318',
+  green: '#116329',
+  yellow: '#805400',
+  blue: '#2458a6',
+  magenta: '#8f3f8f',
+  cyan: '#006b75',
+  white: '#686868',
+  brightBlack: '#595959',
+  brightRed: '#b42318',
+  brightGreen: '#116329',
+  brightYellow: '#805400',
+  brightBlue: '#2458a6',
+  brightMagenta: '#8f3f8f',
+  brightCyan: '#006b75',
+  brightWhite: '#404040',
 };
 
 function getCssColor(token: string, fallback: string): string {
@@ -75,6 +93,7 @@ function getTerminalTheme(): NonNullable<ITerminalOptions['theme']> {
     cursor: foreground,
     cursorAccent: background,
     selectionBackground: getCssColor('--surface-chip', '#3a4a5a'),
+    ...(document.documentElement.classList.contains('dark') ? {} : LIGHT_ANSI),
   };
 }
 
@@ -90,7 +109,7 @@ themeService.onDidChangeTheme(() => {
 export function getOrCreateXterm(tabId: string): XtermEntry {
   let entry = pool.get(tabId);
   if (entry) return entry;
-  const terminal = new Terminal(DEFAULT_OPTIONS);
+  const terminal = new Terminal({ ...DEFAULT_OPTIONS, theme: getTerminalTheme() });
   const fitAddon = new FitAddon();
   // xterm's default link handler uses `window.open()`. In an Electron
   // renderer that creates a popup window, which is intentionally blocked by
