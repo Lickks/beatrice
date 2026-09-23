@@ -1393,6 +1393,23 @@ def test_codex_home_customization_links(tmp_path: Path) -> None:
         _ensure_relative_link(foreign, "../../../../.codex/skills", uid, gid)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX sandbox paths")
+def test_engine_runtime_readonly_bind_for_agent_only(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    personal = data / "operators" / "alice"
+    work = personal / "workspaces" / "default"
+    work.mkdir(parents=True)
+    (personal / "home").mkdir()
+    runtime = data / "engine-runtimes"
+    runtime.mkdir()
+    op = make_operator(personal_root=str(personal), home_dir=str(personal / "home"))
+    agent = build_bwrap_command(op, ["codex", "--version"], cwd=work, uid=30001, gid=30001)
+    term = build_bwrap_command(op, ["bash"], cwd=work, uid=30001, gid=30001, include_agent_tools=False)
+    bind = ["--ro-bind", str(runtime), str(runtime)]
+    assert any(agent[i:i + 3] == bind for i in range(len(agent) - 2))
+    assert not any(term[i:i + 3] == bind for i in range(len(term) - 2))
+
+
 @pytest.mark.skipif(os.name == "nt", reason='需要 bwrap / POSIX 路径（本机没有 bwrap，路径契约也不成立）')
 def test_build_bwrap_command_codex_ro_bind(monkeypatch) -> None:
     """codex standalone is statically linked (musl, verified 2026-09-04) —

@@ -326,6 +326,7 @@ class NodeOperations:
             if EngineRuntimeManager is not Any
             else None
         )
+        self.explicit_engine_binaries: set[str] = set()
         self._provision_retry: set[str] = set()
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
@@ -395,6 +396,27 @@ class NodeOperations:
         except ValueError as error:
             raise NodeOpsError(str(error), "bad_params") from error
 
+    def _stop_engine_for_update(self, engine: str) -> dict[str, Any]:
+        host = self.ccmgr if engine == ENGINE_CLAUDE else self.codex
+        stopped = host.stop_for_update(list(self.store.list_operators()))
+        return {"stopped_daemons": stopped}
+
+    def _activate_engine_binary(self, engine: str, binary: Path) -> None:
+        env_name = "AWB_CLAUDE_BIN" if engine == ENGINE_CLAUDE else "AWB_CODEX_BIN"
+        os.environ[env_name] = str(binary)
+        from awb_common.engine import models
+        models._resolve_absolute_cache.clear()
+        if engine == ENGINE_CODEX:
+            models._codex_version_cache.clear()
+        else:
+            from awb_common.engine import engine_auth
+            with engine_auth._lock:
+                engine_auth._claude_code_version = None
+                engine_auth._claude_code_version_probed = False
+
+    def _engine_update_error(self, error: Exception) -> NodeOpsError:
+        return NodeOpsError(str(error), getattr(error, "code", "engine_update_failed"))
+
     def engine_update_status(self, params: dict[str, Any]) -> dict[str, Any]:
         if self.engine_updates is None:
             raise NodeOpsError("engine updater unavailable", "unsupported")
@@ -408,21 +430,30 @@ class NodeOperations:
         task_id = str(params.get("task_id") or "").strip() or None
         if not engine or not version:
             raise NodeOpsError("engine and version are required", "bad_params")
+        if engine in self.explicit_engine_binaries:
+            raise NodeOpsError("engine binary is explicitly managed on this node", "engine_binary_overridden")
         try:
-            return self.engine_updates.apply(engine, version, task_id=task_id)
+            return self.engine_updates.apply(
+                engine, version, task_id=task_id,
+                takeover=self._stop_engine_for_update,
+                activate=self._activate_engine_binary,
+            )
         except Exception as error:  # noqa: BLE001
-            code = getattr(error, "code", "engine_update_failed")
-            raise NodeOpsError(str(error), code) from error
+            raise self._engine_update_error(error) from error
 
     def engine_update_rollback(self, params: dict[str, Any]) -> dict[str, Any]:
         if self.engine_updates is None:
             raise NodeOpsError("engine updater unavailable", "unsupported")
         engine = str(params.get("engine") or "").strip().lower()
+        if engine in self.explicit_engine_binaries:
+            raise NodeOpsError("engine binary is explicitly managed on this node", "engine_binary_overridden")
         try:
-            return self.engine_updates.rollback(engine)
+            return self.engine_updates.rollback(
+                engine, takeover=self._stop_engine_for_update,
+                activate=self._activate_engine_binary,
+            )
         except Exception as error:  # noqa: BLE001
-            code = getattr(error, "code", "engine_update_failed")
-            raise NodeOpsError(str(error), code) from error
+            raise self._engine_update_error(error) from error
 
     def user_projection_reconcile(self, active_user_ids: set[str]) -> None:
         removed = set(self.projections.user_ids()) - active_user_ids

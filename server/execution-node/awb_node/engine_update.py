@@ -85,6 +85,7 @@ class EngineRuntimeManager:
         self._run = command_runner or subprocess.run
         self._urlopen = urlopen or urllib.request.urlopen
         self._lock = Lock()
+        self._update_lock = Lock()
         self._draining: set[str] = set()
         self._state_path = self.root / "state.json"
         self._state = self._load_state()
@@ -137,6 +138,8 @@ class EngineRuntimeManager:
         return result
 
     def binary_path(self, engine: str) -> Path | None:
+        if engine not in _VALID_ENGINES:
+            raise EngineUpdateError(f"unsupported engine: {engine}", "unsupported_engine")
         current = self.root / engine / "current"
         if not current.is_symlink():
             return None
@@ -176,7 +179,7 @@ class EngineRuntimeManager:
         if actual != expected:
             raise EngineUpdateError("Claude package integrity mismatch", "integrity_failed")
         prefix = staging / "release"
-        prefix.mkdir()
+        prefix.mkdir(mode=0o755)
         package = staging / "claude-package.tgz"
         shutil.copy2(archive, package)
         completed = self._run(
@@ -191,6 +194,9 @@ class EngineRuntimeManager:
         if not binary.exists():
             raise EngineUpdateError("Claude binary missing after install", "verify_failed")
         self._verify_binary(binary, version)
+        for directory in (prefix, *prefix.rglob("*")):
+            if directory.is_dir():
+                os.chmod(directory, 0o755)
         return actual
 
     def _codex_release(self, version: str) -> tuple[str, str]:
@@ -225,7 +231,7 @@ class EngineRuntimeManager:
         if len(candidates) != 1:
             raise EngineUpdateError("Codex binary missing after extraction", "verify_failed")
         target = staging / "release"
-        target.mkdir()
+        target.mkdir(mode=0o755)
         shutil.copy2(candidates[0], target / "codex")
         os.chmod(target / "codex", 0o555)
         self._verify_binary(target / "codex", version)
@@ -237,24 +243,49 @@ class EngineRuntimeManager:
         if getattr(result, "returncode", 1) != 0 or version not in output:
             raise EngineUpdateError(f"engine version verification failed for {version}", "verify_failed")
 
-    def apply(self, engine: str, version: str, *, task_id: str | None = None) -> dict[str, Any]:
+    def apply(
+        self, engine: str, version: str, *, task_id: str | None = None,
+        takeover: Callable[[str], dict[str, Any]] | None = None,
+        activate: Callable[[str, Path], None] | None = None,
+    ) -> dict[str, Any]:
         version = _version(version)
-        self.begin_drain(engine)
-        try:
-            return self._apply_drained(engine, version, task_id=task_id)
-        finally:
-            self.end_drain(engine)
+        with self._update_lock:
+            self.begin_drain(engine)
+            try:
+                return self._apply_drained(engine, version, task_id=task_id, takeover=takeover, activate=activate)
+            finally:
+                self.end_drain(engine)
 
-    def _apply_drained(self, engine: str, version: str, *, task_id: str | None = None) -> dict[str, Any]:
+    def _apply_drained(
+        self, engine: str, version: str, *, task_id: str | None = None,
+        takeover: Callable[[str], dict[str, Any]] | None = None,
+        activate: Callable[[str, Path], None] | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             current = self.status()["engines"].get(engine, {}).get("current_version")
             if current == version:
+                entry = self._state.setdefault("engines", {}).setdefault(engine, {})
+                if not entry.get("takeover_complete"):
+                    takeover_result = takeover(engine) if takeover is not None else {"stopped_daemons": 0}
+                    if not isinstance(takeover_result, dict) or takeover_result.get("ok", True) is False:
+                        raise EngineUpdateError("engine takeover failed", "takeover_failed")
+                    binary = self.binary_path(engine)
+                    if binary is None:
+                        raise EngineUpdateError("managed engine binary missing", "activate_failed")
+                    if activate is not None:
+                        activate(engine, binary)
+                    entry.update(state="applied", takeover_complete=True, stopped_daemons=int(takeover_result.get("stopped_daemons") or 0))
+                    self._save_state()
+                    return {"ok": True, "engine": engine, "version": version, "state": "applied", "stopped_daemons": entry["stopped_daemons"]}
                 return {"ok": True, "engine": engine, "version": version, "state": "applied", "idempotent": True}
             staging_root = self.root / "staging"
             staging_root.mkdir(mode=0o700, exist_ok=True)
             staging = Path(tempfile.mkdtemp(prefix=f"{engine}-{version}-", dir=staging_root))
             try:
                 digest = self._install_claude(version, staging) if engine == ENGINE_CLAUDE else self._install_codex(version, staging)
+                takeover_result = takeover(engine) if takeover is not None else {"stopped_daemons": 0}
+                if not isinstance(takeover_result, dict) or takeover_result.get("ok", True) is False:
+                    raise EngineUpdateError("engine takeover failed", "takeover_failed")
                 version_dir = self._engine_dir(engine) / version
                 if version_dir.exists():
                     shutil.rmtree(version_dir)
@@ -266,6 +297,21 @@ class EngineRuntimeManager:
                 next_link.unlink(missing_ok=True)
                 next_link.symlink_to(version_dir, target_is_directory=True)
                 os.replace(next_link, current_link)
+                if activate is not None:
+                    binary = self.binary_path(engine)
+                    if binary is None:
+                        raise EngineUpdateError("managed engine binary missing after switch", "activate_failed")
+                    try:
+                        activate(engine, binary)
+                    except Exception:
+                        if old_target and old_target.exists():
+                            rollback_link = self.root / engine / ".activate-rollback.tmp"
+                            rollback_link.unlink(missing_ok=True)
+                            rollback_link.symlink_to(old_target, target_is_directory=True)
+                            os.replace(rollback_link, current_link)
+                        else:
+                            current_link.unlink(missing_ok=True)
+                        raise
                 if old_target and old_target.exists():
                     previous_link.unlink(missing_ok=True)
                     previous_link.symlink_to(old_target, target_is_directory=True)
@@ -275,9 +321,11 @@ class EngineRuntimeManager:
                     "sha256": digest,
                     "task_id": task_id,
                     "state": "applied",
+                    "takeover_complete": True,
+                    "stopped_daemons": int(takeover_result.get("stopped_daemons") or 0),
                 }
                 self._save_state()
-                return {"ok": True, "engine": engine, "version": version, "state": "installed_pending_daemon", "sha256": digest}
+                return {"ok": True, "engine": engine, "version": version, "state": "applied", "sha256": digest, "stopped_daemons": int(takeover_result.get("stopped_daemons") or 0)}
             except EngineUpdateError:
                 raise
             except Exception as error:  # noqa: BLE001
@@ -285,23 +333,53 @@ class EngineRuntimeManager:
             finally:
                 shutil.rmtree(staging, ignore_errors=True)
 
-    def rollback(self, engine: str) -> dict[str, Any]:
+    def rollback(
+        self, engine: str, *, takeover: Callable[[str], dict[str, Any]] | None = None,
+        activate: Callable[[str, Path], None] | None = None,
+    ) -> dict[str, Any]:
         if engine not in _VALID_ENGINES:
             raise EngineUpdateError(f"unsupported engine: {engine}", "unsupported_engine")
+        with self._update_lock:
+            self.begin_drain(engine)
+            try:
+                return self._rollback_drained(engine, takeover=takeover, activate=activate)
+            finally:
+                self.end_drain(engine)
+
+    def _rollback_drained(
+        self, engine: str, *, takeover: Callable[[str], dict[str, Any]] | None = None,
+        activate: Callable[[str, Path], None] | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             previous = self.root / engine / "previous"
             if not previous.is_symlink() or not previous.resolve().exists():
                 raise EngineUpdateError("no previous engine version", "no_previous")
             current = self.root / engine / "current"
             old = current.resolve() if current.is_symlink() else None
+            takeover_result = takeover(engine) if takeover is not None else {"stopped_daemons": 0}
+            if not isinstance(takeover_result, dict) or takeover_result.get("ok", True) is False:
+                raise EngineUpdateError("engine takeover failed", "takeover_failed")
             temp = self.root / engine / ".rollback.tmp"
             temp.unlink(missing_ok=True)
             temp.symlink_to(previous.resolve(), target_is_directory=True)
             os.replace(temp, current)
+            if activate is not None:
+                binary = self.binary_path(engine)
+                if binary is None:
+                    raise EngineUpdateError("previous engine binary missing", "activate_failed")
+                try:
+                    activate(engine, binary)
+                except Exception:
+                    if old and old.exists():
+                        restore = self.root / engine / ".restore-current.tmp"
+                        restore.unlink(missing_ok=True)
+                        restore.symlink_to(old, target_is_directory=True)
+                        os.replace(restore, current)
+                    raise
             previous.unlink(missing_ok=True)
             if old and old.exists():
                 previous.symlink_to(old, target_is_directory=True)
             version = current.resolve().name
-            self._state.setdefault("engines", {}).setdefault(engine, {}).update({"current_version": version, "state": "rolled_back"})
+            self._state.setdefault("engines", {}).setdefault(engine, {}).update({"current_version": version, "state": "rolled_back", "takeover_complete": True})
             self._save_state()
             return {"ok": True, "engine": engine, "version": version, "state": "rolled_back"}

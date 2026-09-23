@@ -248,6 +248,7 @@ class CcMgrHost:
         # path the first one bound, leaving two live listeners and making the
         # bridge connect to a dead one (hello hangs).
         self._spawn_lock = threading.Lock()
+        self.update_gate: Callable[[], bool] | None = None
 
     # ------------------------------------------------------------------ #
     # Config / capability
@@ -391,6 +392,8 @@ class CcMgrHost:
         # Serialize the check+spawn so concurrent WS bridges can't both decide
         # the daemon is missing and spawn a second listener on the same path.
         with self._spawn_lock:
+            if self.update_gate is not None and self.update_gate():
+                raise CcMgrError("Claude Code is updating", "engine_updating")
             if self._daemon_running(op_id, op):
                 return sock
 
@@ -539,7 +542,7 @@ class CcMgrHost:
             pass
         return True
 
-    def _kill_stale_daemons(self, operator_id: str, sock: Path) -> None:
+    def _kill_stale_daemons(self, operator_id: str, sock: Path, *, sig: signal.Signals = signal.SIGTERM) -> None:
         """Kill cc-mgr daemons still listening on this operator's socket path.
 
         Daemons spawned by the pre-fix ``_daemon_running`` bug can survive a
@@ -568,8 +571,8 @@ class CcMgrHost:
             if pid == os.getpid():
                 continue
             try:
-                os.kill(pid, signal.SIGTERM)
-                log.info("killed stale cc-mgr daemon operator=%s pid=%s", operator_id, pid)
+                os.kill(pid, sig)
+                log.info("killed stale cc-mgr daemon operator=%s pid=%s signal=%s", operator_id, pid, sig)
             except (OSError, ProcessLookupError):
                 pass
 
@@ -579,6 +582,30 @@ class CcMgrHost:
             if self.stop_daemon(operator_id):
                 stopped += 1
         return stopped
+
+    def stop_for_update(self, operators: list[Operator]) -> int:
+        with self._spawn_lock:
+            stopped = self.stop_all()
+            for op in operators:
+                sock = self.socket_path(op.id, op)
+                if self._daemon_socket_alive(sock):
+                    self._kill_stale_daemons(op.id, sock)
+                    stopped += 1
+            deadline = time.monotonic() + _STOP_GRACE_SEC
+            while time.monotonic() < deadline:
+                if not any(self._daemon_socket_alive(self.socket_path(op.id, op)) for op in operators):
+                    break
+                time.sleep(0.1)
+            for op in operators:
+                sock = self.socket_path(op.id, op)
+                if self._daemon_socket_alive(sock):
+                    self._kill_stale_daemons(op.id, sock, sig=signal.SIGKILL)
+            for op in operators:
+                sock = self.socket_path(op.id, op)
+                if self._daemon_socket_alive(sock):
+                    raise CcMgrError(f"cc-mgr daemon still listening for {op.id}", "engine_takeover_failed")
+                sock.unlink(missing_ok=True)
+            return stopped
 
     def status(self, only_operator_id: str | None = None) -> dict[str, Any]:
         if not self.enabled:

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import subprocess
+import threading
 from pathlib import Path
 import os
 
 import pytest
 
 from awb_node.engine_update import EngineRuntimeManager, EngineUpdateError, _version
+from awb_node.session.ccmgr import CcMgrHost
+from awb_node.session.codex_host import CodexHost
+from awb_common.node_ops import NodeOperations
 
 
 def test_version_rejects_shell_path() -> None:
@@ -43,6 +47,179 @@ def test_apply_idempotent_without_network(tmp_path: Path) -> None:
     assert manager.status()["engines"]["claude"]["current_version"] == "2.1.280"
     again = manager.apply("claude", "2.1.280")
     assert again["idempotent"] is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
+def test_takeover_happens_after_validation(tmp_path: Path) -> None:
+    manager = EngineRuntimeManager(tmp_path)
+    events: list[str] = []
+
+    def install(version: str, staging: Path) -> str:
+        events.append("verified")
+        binary = staging / "release" / "codex"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        return "a" * 64
+
+    manager._install_codex = install  # type: ignore[method-assign]
+
+    def takeover(engine: str) -> dict[str, int]:
+        assert engine == "codex"
+        assert manager.gate(engine) == "engine_updating"
+        events.append("stopped")
+        return {"stopped_daemons": 2}
+
+    def activate(engine: str, binary: Path) -> None:
+        assert binary.exists()
+        events.append("activated")
+
+    result = manager.apply("codex", "0.156.1", takeover=takeover, activate=activate)
+    assert events == ["verified", "stopped", "activated"]
+    assert result["state"] == "applied"
+    assert result["stopped_daemons"] == 2
+    assert manager.gate("codex") is None
+    assert manager.status()["engines"]["codex"]["current_version"] == "0.156.1"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
+def test_verification_failure_never_stops_daemon(tmp_path: Path) -> None:
+    manager = EngineRuntimeManager(tmp_path)
+
+    def fail_install(version: str, staging: Path) -> str:
+        raise EngineUpdateError("invalid package", "verify_failed")
+
+    manager._install_claude = fail_install  # type: ignore[method-assign]
+    stopped: list[str] = []
+    with pytest.raises(EngineUpdateError, match="invalid package"):
+        manager.apply("claude", "2.1.280", takeover=lambda engine: stopped.append(engine) or {})
+    assert stopped == []
+    assert manager.gate("claude") is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
+def test_rollback_stops_daemon_and_activates_previous(tmp_path: Path) -> None:
+    manager = EngineRuntimeManager(tmp_path)
+    def install(version: str, staging: Path) -> str:
+        binary = staging / "release" / "codex"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        return "a" * 64
+    manager._install_codex = install  # type: ignore[method-assign]
+    manager.apply("codex", "0.145.0")
+    manager.apply("codex", "0.156.1")
+    events: list[str] = []
+    result = manager.rollback(
+        "codex",
+        takeover=lambda engine: events.append("stopped") or {"stopped_daemons": 1},
+        activate=lambda engine, binary: events.append(binary.resolve().as_posix()),
+    )
+    assert result["version"] == "0.145.0"
+    assert events[0] == "stopped"
+    assert "0.145.0" in events[1]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
+def test_failed_takeover_keeps_current_version(tmp_path: Path) -> None:
+    manager = EngineRuntimeManager(tmp_path)
+
+    def install(version: str, staging: Path) -> str:
+        binary = staging / "release" / "codex"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        return "a" * 64
+
+    manager._install_codex = install  # type: ignore[method-assign]
+    manager.apply("codex", "0.145.0")
+
+    def cannot_stop(engine: str) -> dict[str, int]:
+        raise EngineUpdateError("daemon still listening", "engine_takeover_failed")
+
+    with pytest.raises(EngineUpdateError, match="daemon still listening"):
+        manager.apply("codex", "0.156.1", takeover=cannot_stop)
+    assert manager.status()["engines"]["codex"]["current_version"] == "0.145.0"
+    assert manager.gate("codex") is None
+
+
+def test_node_ops_stops_only_selected_engine() -> None:
+    class Host:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def stop_for_update(self, operators: list[object]) -> int:
+            self.calls += 1
+            assert len(operators) == 1
+            return 1
+
+    class Store:
+        def list_operators(self) -> list[object]:
+            return [object()]
+
+    claude, codex = Host(), Host()
+    ops = object.__new__(NodeOperations)
+    ops.store = Store()
+    ops.ccmgr = claude
+    ops.codex = codex
+    assert ops._stop_engine_for_update("codex") == {"stopped_daemons": 1}
+    assert claude.calls == 0
+    assert codex.calls == 1
+
+
+def test_explicit_binary_override_blocks_update() -> None:
+    ops = object.__new__(NodeOperations)
+    ops.engine_updates = object()
+    ops.explicit_engine_binaries = {"claude"}
+    with pytest.raises(ValueError, match="explicitly managed"):
+        ops.engine_update_apply({"engine": "claude", "version": "2.1.280"})
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
+def test_existing_version_takeover_runs_once(tmp_path: Path) -> None:
+    manager = EngineRuntimeManager(tmp_path)
+
+    def install(version: str, staging: Path) -> str:
+        binary = staging / "release" / "codex"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        return "a" * 64
+
+    manager._install_codex = install  # type: ignore[method-assign]
+    manager.apply("codex", "0.145.0")
+    manager._state["engines"]["codex"].pop("takeover_complete")
+    manager._save_state()
+    calls: list[str] = []
+    first = manager.apply(
+        "codex", "0.145.0",
+        takeover=lambda engine: calls.append("stopped") or {"stopped_daemons": 1},
+        activate=lambda engine, binary: calls.append("activated"),
+    )
+    second = manager.apply("codex", "0.145.0", takeover=lambda engine: calls.append("again") or {})
+    assert first["state"] == "applied"
+    assert second["idempotent"] is True
+    assert calls == ["stopped", "activated"]
+
+
+@pytest.mark.parametrize("host_type", [CcMgrHost, CodexHost])
+def test_takeover_stops_untracked_daemon(host_type: type, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class Operator:
+        id = "op_1"
+
+    host = object.__new__(host_type)
+    host._spawn_lock = threading.Lock()
+    host._procs = {}
+    host._op_refs = {}
+    alive = {"value": True}
+    signals: list[object] = []
+    monkeypatch.setattr(host, "socket_path", lambda *_: tmp_path / "daemon.sock")
+    monkeypatch.setattr(host, "_daemon_socket_alive", lambda *_: alive["value"])
+
+    def kill(*args: object, **kwargs: object) -> None:
+        signals.append(kwargs.get("sig", "term"))
+        alive["value"] = False
+
+    monkeypatch.setattr(host, "_kill_stale_daemons", kill)
+    assert host.stop_for_update([Operator()]) == 1
+    assert signals == ["term"]
+    assert alive["value"] is False
 
 
 class _Response:

@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Thread
+from threading import RLock, Thread
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -1125,6 +1125,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             ),
         )
 
+    engine_update_lock = RLock()
+
     def _engine_update_state() -> dict[str, Any]:
         value = service.store.get_platform_setting("engine.update")
         return value if isinstance(value, dict) else {"generation": 0, "targets": {}, "nodes": {}}
@@ -1159,49 +1161,57 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _engine_update_start(params: dict[str, Any]) -> dict[str, Any]:
         checked = _engine_update_check(params)
-        old = _engine_update_state()
-        generation = int(old.get("generation") or 0) + 1
-        targets = checked["versions"]
-        nodes: dict[str, Any] = {}
-        for node in service.list_nodes_with_user_counts():
-            node_id = str(node["id"])
-            nodes[node_id] = {engine: {"state": "offline" if node.get("status") != "online" else "pending", "target_version": version}
-                              for engine, version in targets.items()}
-        state = {"generation": generation, "targets": targets, "checked_at": checked["checked_at"], "started_at": iso_utc(), "nodes": nodes}
-        service.store.set_platform_setting("engine.update", state, updated_by="admin")
+        with engine_update_lock:
+            old = _engine_update_state()
+            generation = int(old.get("generation") or 0) + 1
+            targets = checked["versions"]
+            nodes: dict[str, Any] = {}
+            for node in service.list_nodes_with_user_counts():
+                node_id = str(node["id"])
+                nodes[node_id] = {engine: {"state": "offline" if node.get("status") != "online" else "pending", "target_version": version}
+                                  for engine, version in targets.items()}
+            state = {"generation": generation, "targets": targets, "checked_at": checked["checked_at"], "started_at": iso_utc(), "nodes": nodes}
+            service.store.set_platform_setting("engine.update", state, updated_by="admin")
         def run_updates() -> None:
             for node in service.list_nodes_with_user_counts():
+                if int(_engine_update_state().get("generation") or 0) != generation:
+                    return
                 node_id = str(node["id"])
                 if node.get("status") != "online":
                     continue
                 for engine, version in targets.items():
+                    if int(_engine_update_state().get("generation") or 0) != generation:
+                        return
                     try:
                         result = _node_admin_call(node_id, "engine_update_apply", {"engine": engine, "version": version, "task_id": f"{generation}:{engine}"}, timeout=300)
                         nodes[node_id][engine] = {**nodes[node_id][engine], **result, "target_version": version}
                     except Exception as error:  # noqa: BLE001
                         nodes[node_id][engine] = {**nodes[node_id][engine], "state": "failed", "error": str(error)[:2000]}
-                service.store.set_platform_setting("engine.update", state, updated_by="node-update")
+                with engine_update_lock:
+                    if int(_engine_update_state().get("generation") or 0) != generation:
+                        return
+                    service.store.set_platform_setting("engine.update", state, updated_by="node-update")
         Thread(target=run_updates, name=f"engine-update-{generation}", daemon=True).start()
         return state
 
     def _engine_update_status(params: dict[str, Any]) -> dict[str, Any]:
-        state = _engine_update_state()
-        for node_id, engines in (state.get("nodes") or {}).items():
-            try:
-                remote = _node_admin_call(node_id, "engine_update_status", {}, timeout=10)
-            except Exception:
-                continue
-            for engine, result in (remote.get("engines") or {}).items():
-                if node_id in state["nodes"] and engine in state["nodes"][node_id]:
-                    state["nodes"][node_id][engine] = {**state["nodes"][node_id][engine], **result}
-        service.store.set_platform_setting("engine.update", state, updated_by="admin")
-        return state
+        return _engine_update_state()
 
     def _engine_update_rollback(params: dict[str, Any]) -> dict[str, Any]:
         engine = str(params.get("engine") or "").strip().lower()
         if engine not in {"claude", "codex"}:
             raise ControlPlaneError("engine must be claude or codex")
-        state = _engine_update_state()
+        with engine_update_lock:
+            state = _engine_update_state()
+            if any(
+                str(entry.get("state") or "") == "pending"
+                for engines in (state.get("nodes") or {}).values()
+                for name, entry in engines.items() if name == engine and isinstance(entry, dict)
+            ):
+                raise ControlPlaneError("engine update still running; wait for completion before rollback")
+            state["generation"] = int(state.get("generation") or 0) + 1
+            state.setdefault("targets", {}).pop(engine, None)
+            service.store.set_platform_setting("engine.update", state, updated_by="admin")
         for node in service.list_nodes_with_user_counts():
             if node.get("status") != "online":
                 continue

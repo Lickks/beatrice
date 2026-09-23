@@ -971,6 +971,10 @@ def build_bwrap_command(
         _ro_bind_if_exists(args, host)
 
     if include_agent_tools:
+        runtime_root = Path(personal.parents[1]) / "engine-runtimes"
+        if runtime_root.is_dir():
+            _declare_bind_parent_dirs(args, [str(runtime_root).replace("\\", "/")])
+            _ro_bind_if_exists(args, str(runtime_root))
         # Claude CLI + cc-mgr bundle only — never the Python server/control tree.
         _ro_bind_if_exists(args, "/opt/awb/cc-mgr")
         # codex standalone is statically linked (musl) — one ro-bind is enough,

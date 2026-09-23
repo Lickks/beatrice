@@ -364,16 +364,18 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     procs = ProcessRegistry()
     from awb_node.engine_update import EngineRuntimeManager
     engine_updates = EngineRuntimeManager(Path(settings.data_dir))
+    explicit_engine_binaries = {
+        engine for engine, env_name in ((ENGINE_CLAUDE, "AWB_CLAUDE_BIN"), (ENGINE_CODEX, "AWB_CODEX_BIN"))
+        if os.environ.get(env_name)
+    }
     if not os.environ.get("AWB_CLAUDE_BIN"):
-        managed_claude = engine_updates.binary_path("claude")
-        if managed_claude is not None:
-            os.environ["AWB_CLAUDE_BIN"] = str(managed_claude)
+        os.environ["AWB_CLAUDE_BIN"] = str(engine_updates.root / "claude" / "current" / "node_modules" / ".bin" / "claude") if engine_updates.binary_path("claude") else "claude"
     if not os.environ.get("AWB_CODEX_BIN"):
-        managed_codex = engine_updates.binary_path("codex")
-        if managed_codex is not None:
-            os.environ["AWB_CODEX_BIN"] = str(managed_codex)
+        os.environ["AWB_CODEX_BIN"] = str(engine_updates.root / "codex" / "current" / "codex") if engine_updates.binary_path("codex") else "/opt/awb/codex/packages/standalone/current/codex"
     ccmgr = CcMgrHost(settings)
     codex_host = CodexHost(settings)
+    ccmgr.update_gate = lambda: engine_updates.gate(ENGINE_CLAUDE) is not None
+    codex_host.update_gate = lambda: engine_updates.gate(ENGINE_CODEX) is not None
     reclaimer = SessionReclaimer(ccmgr, codex_host)
     term_host = TermHost(settings, store)
     platset.apply_live(settings=settings)
@@ -400,6 +402,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         admin=admin,
     )
     node_ops.engine_updates = engine_updates
+    node_ops.explicit_engine_binaries = explicit_engine_binaries
     verifier = _node_token_verifier(settings)
     node_id = str(getattr(settings, "node_id", "") or "")
 

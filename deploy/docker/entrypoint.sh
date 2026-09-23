@@ -28,10 +28,10 @@ case "$AWB_ROLE" in
     # 之后一直用它。管理端「资源 → 待审批」批准这台节点即完成接入。设了
     # AWB_NODE_CREDENTIAL 就用设的那个（老部署照旧可用）。
     export AWB_TOKEN_SIGNING_PUBLIC_KEY="${AWB_TOKEN_SIGNING_PUBLIC_KEY:-/keys/node-token.pub}"
-    export AWB_CLAUDE_BIN="${AWB_CLAUDE_BIN:-claude}"
+    claude_bin="${AWB_CLAUDE_BIN:-claude}"
     # 默认值与 awb_node/session/codex_host.py 的 _DEFAULT_CODEX_BIN 一致（跨组契约
     # §1 定死的托管安装路径，不在 PATH 上）。
-    export AWB_CODEX_BIN="${AWB_CODEX_BIN:-/opt/awb/codex/packages/standalone/current/codex}"
+    codex_bin="${AWB_CODEX_BIN:-/opt/awb/codex/packages/standalone/current/codex}"
     export AWB_CC_MGR_BUNDLE="${AWB_CC_MGR_BUNDLE:-/opt/awb/cc-mgr/cc-mgr.mjs}"
     export AWB_CC_MGR_ENABLED="${AWB_CC_MGR_ENABLED:-true}"
     export AWB_ISOLATION_SANDBOX="bwrap"
@@ -43,31 +43,31 @@ case "$AWB_ROLE" in
       echo "[entrypoint] execution-node requires bwrap" >&2
       exit 1
     fi
-    if ! command -v "$AWB_CLAUDE_BIN" >/dev/null 2>&1; then
-      echo "[entrypoint] Claude binary not found: $AWB_CLAUDE_BIN" >&2
+    if ! command -v "$claude_bin" >/dev/null 2>&1; then
+      echo "[entrypoint] Claude binary not found: $claude_bin" >&2
       exit 1
     fi
-    "$AWB_CLAUDE_BIN" --version
+    "$claude_bin" --version
     # 两个引擎一视同仁：codex 二进制坏了也必须在启动时就退出，而不是等用户开会话
     # 才拿到一个 codex_disabled。构建期 Dockerfile 已经 pin + 自检过一次，运行期这
     # 一次挡的是「镜像换了 / 挂载覆盖了 / AWB_CODEX_BIN 指错了」。
     # 托管安装路径是绝对路径、不在 PATH 上，所以绝对路径走可执行位判断，裸命令名
     # 才走 PATH 查找 —— 与 codex_host.codex_binary_present 同一口径。
-    case "$AWB_CODEX_BIN" in
+    case "$codex_bin" in
       /*)
-        if [[ ! -x "$AWB_CODEX_BIN" ]]; then
-          echo "[entrypoint] codex binary not executable: $AWB_CODEX_BIN" >&2
+        if [[ ! -x "$codex_bin" ]]; then
+          echo "[entrypoint] codex binary not executable: $codex_bin" >&2
           exit 1
         fi
         ;;
       *)
-        if ! command -v "$AWB_CODEX_BIN" >/dev/null 2>&1; then
-          echo "[entrypoint] codex binary not found on PATH: $AWB_CODEX_BIN" >&2
+        if ! command -v "$codex_bin" >/dev/null 2>&1; then
+          echo "[entrypoint] codex binary not found on PATH: $codex_bin" >&2
           exit 1
         fi
         ;;
     esac
-    "$AWB_CODEX_BIN" --version
+    "$codex_bin" --version
     ;;
   *)
     echo "[entrypoint] invalid AWB_ROLE: $AWB_ROLE" >&2
