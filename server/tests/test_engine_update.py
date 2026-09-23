@@ -235,3 +235,41 @@ class _Response:
     def read(self) -> bytes:
         import json
         return json.dumps(self.value).encode()
+
+
+def test_control_plane_check_returns_latest_versions(tmp_path: Path) -> None:
+    import json
+    from unittest.mock import patch
+
+    from fastapi.testclient import TestClient
+
+    from awb_common.config import Settings
+    from awb_cp.app import create_control_plane_app
+    from test_control_plane import sqlite_control_store
+
+    class Response:
+        def __init__(self, payload: dict) -> None:
+            self.payload = payload
+
+        def __enter__(self) -> "Response":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(self.payload).encode()
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        if "npmjs" in request.full_url:
+            return Response({"latest": "2.3.4"})
+        return Response({"tag_name": "rust-v0.9.1"})
+
+    settings = Settings(role="control-plane", data_dir=tmp_path, admin_token="admin-test", control_signing_key_path=tmp_path / "signing.key")
+    with patch("awb_cp.control_store.ControlStore", return_value=sqlite_control_store()), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
+        client = TestClient(create_control_plane_app(settings))
+        response = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={"method": "admin_engine_update_check", "params": {}})
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert result["versions"] == {"claude": "2.3.4", "codex": "0.9.1"}
+    assert result["checked_at"]

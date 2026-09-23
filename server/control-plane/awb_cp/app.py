@@ -118,6 +118,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ControlStore,
         ControlStoreError,
         NotFoundError,
+        iso_utc,
     )
     from awb_common.node_tokens import NodeTokenSigner, load_or_create_private_key
     from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, VALID_ENGINES
