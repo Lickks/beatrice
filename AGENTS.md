@@ -65,13 +65,13 @@
 
 ## 工作区隔离：任务一律走 worktree（强制）
 
-**主检出 `D:\Document\项目管理系统\beatrice` 只当集成与运行环境，不当编码现场。** 新功能、bug 修复、重构、改配置 / 文档等**任何会产生 diff 的操作**，先开 worktree 再动手；只读操作（查代码、读日志、跑只读检查、在现有 lab 上验证）不开。多会话并行时各占一个 worktree，主检出保持干净、随时可 `git pull`。
+**代码在 Linux 开发工作区（Beatrice 发行版里本仓所在的 AWB 工作区）写，主检出只当集成环境，不当编码现场。** 新功能、bug 修复、重构、改配置 / 文档等**任何会产生 diff 的操作**，先开 worktree 再动手；只读操作（查代码、读日志、跑只读检查、在现有 lab 上验证）不开。多会话并行时各占一个 worktree，主检出保持干净、停在 `Beatrice`、随时可 `git pull`。
 
 ```bash
-git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
+git worktree add -b task/<name> .beatrice-worktrees/<name> Beatrice
 ```
 
-- **目录跟仓库既有约定，手工任务分支用 `task/*`**：托管目录仍是 `.cindy-worktrees/<name>`（Server 端 `awb_node/workspace/worktree.py` 的 `MANAGED_WORKTREE_DIR_NAME` 常量，不要自造）；手工任务 worktree 的分支一律 `task/<name>`。**产品运行时那套分支是 `beatrice/<name>`**（代码事实源：Server `awb_node/workspace/worktree.py` 的 `BRANCH_PREFIX`、客户端 `client/apps/desktop/src/shared/managedWorktreeBranches.ts`），跑在 Server（Linux）上，`refs/heads/Beatrice` 与 `refs/heads/beatrice/<name>` 在大小写敏感的文件系统上不冲突。**手工任务在本机 Windows 检出上不要用 `beatrice/*`**：本机 NTFS 大小写不敏感，集成分支 `Beatrice` 会挡住 `beatrice/<name>`（`fatal: cannot lock ref … 'refs/heads/beatrice' exists`），建不出来，所以手工任务另起 `task/*`
+- **手工任务目录 `.beatrice-worktrees/<name>`、分支 `task/<name>`**。不要用 `.cindy-worktrees/` 和 `beatrice/*`：那是产品托管 worktree 的目录和分支前缀（代码事实源：Server `awb_node/workspace/worktree.py` 的 `MANAGED_WORKTREE_DIR_NAME` / `BRANCH_PREFIX`、客户端 `client/apps/desktop/src/shared/managedWorktreeBranches.ts`），本仓本身就是 AWB 工作区，在 Beatrice 里开 worktree 会话也会落到那里，混用就分不清哪些归产品回收
 - **一个任务一个 worktree 一个分支**。全局约定「完成即提交 → 提在当前主分支」在这里换成：先提到 `task/<name>`，验证通过再合回 `Beatrice`。**合的方式是先把分支 rebase 到最新 `Beatrice`，再 `--ff-only` 快进**，任务在图上留一条直线、不出 `merge:` 泡泡：
 
   ```bash
@@ -84,41 +84,46 @@ git worktree add -b task/<name> .cindy-worktrees/<name> Beatrice
   - **顺序是 rebase → 验证 → 合并**：rebase 生成的是新提交，先验完再 rebase 等于把没验过的代码合进主线
   - **推过远端的任务分支不要 rebase**，改走 `git merge`——rebase 会重写别人可能已拉过的提交，只能 force-push。哪个任务必须推远端才能验，那个就留 merge 泡泡
   - 上游 Cindy 接入的 `git merge --no-ff sync/cindy-<版本>` 是「上游一大坨 vs 我们的改动」的真实边界，照旧保留
-  - 每处检出一份：`git config pull.rebase true`（消掉 `pull` 产生的 `Merge branch 'Beatrice' of gitlab...` 噪声，本机与远程测试机都要设）、`git config rerere.enabled true`（rebase 反复调到同一处冲突时自动复用解法）
+  - 每处检出一份：`git config pull.rebase true`（消掉 `pull` 产生的 `Merge branch 'Beatrice' of gitlab...` 噪声，开发工作区、本机、远程测试机三处都要设）、`git config rerere.enabled true`（rebase 反复调到同一处冲突时自动复用解法）
 - **收尾**：相关单测 + 改动涉及的每个 package 的 `bun run --filter <包名> --if-present typecheck` 通过 → rebase 到最新 `Beatrice` → `--ff-only` 合回 → `git worktree remove`
 - **删 worktree 必须连它用过的分支一起删**：`git worktree remove` 之后补一条 `git branch -d task/<name>`（未 merge 的分支 git 会拒绝删除，正好当防线）。只删目录、不清分支，就会在 `git branch` 里堆一地没人认领的残枝。**用 rebase + ff 而不是 `merge --squash` 就是为了保住这条**：squash 落的是新 sha，任务分支在 git 眼里永远「未 merge」，`-d` 每次都拒绝、`--merged` 也列不出，最后只剩 `-D`，防线等于没有
 - **worktree 不共享 `node_modules`**：client 是 monorepo（`bunfig.toml` 里 `linker = "hoisted"`），新 worktree 首次要 `bun install`，几分钟起步。**不要软链回主检出**——[`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) 记过，软链会让 vitest 因路径解析不一致把整个文件报成 collect 失败、误判成「基线没这个问题」
-- **运行验证仍回主检出 + 唯一那套 lab**：worktree 里的改动对运行中的 dev 无效（Vite 只 watch 启动 dev 的那个 checkout）；lab 只有一套，容器名和端口全写死（见下节），两个 worktree 各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」。代码在 worktree 写，验证走主检出 pull 后重启客户端 + 远程那套 lab
+- **运行验证不在 worktree 里**：桌面 dev 跑在本机 Windows 检出，lab 跑在远程测试机检出，两边都只认推到 GitLab 的代码（见下节）；lab 只有一套，容器名和端口全写死，两个任务各起一次 compose 会撞容器名 / 端口，`--build` 还会用后来的源码覆盖同名镜像、共用同一份 MySQL volume，即「验不清是谁的代码」
 - **开发版只有一套 profile**：所有任务、所有 worktree 一律使用 `%APPDATA%\Beatrice-dev`，启动参数固定为 `--isolated=dev`；禁止创建或使用 `Beatrice-dev-<任务名>`。并行 worktree 的代码与 L0/L1 可以并行，但桌面 dev / L4 是共享独占资源，必须排队串行；发现 `Beatrice-dev` 正被别的会话使用时不要顶掉、不要换名字绕开，等待对方结束或由用户协调（见下节「起开发版」与 [`desktop-development.md`](client/docs/dev-rules/desktop-development.md)）
 - **交互式桌面 UI / CDP 走查必须使用用户级 `jev-electron`**，由 Jev/TypeSafe 模型观察现有 Beatrice 主窗口并选择动作；不得用裸 CDP、`cdp-eval.mjs` 或临时 `playwright-core.connectOverCDP()` 脚本代替。只有仓库内可重复执行、可提交的自动化脚本才使用 Playwright。完整命令与窗口附着约束见 [`测试规范.md`](docs/guides/测试规范.md#41-驱动) 和 [`ADR-0017`](docs/adr/0017-桌面UI走查使用Jev与Playwright.md)。
 - 上游只读 worktree（`.cindy-upstream/*`）不属这条规则，照旧只读
 
-## 在哪跑：桌面在本机，Server / lab 在远程测试机
+## 在哪跑：代码在开发工作区，桌面在本机，lab 在远程测试机
 
-远程 / 本机的分工、内存约束、`git stash` 禁令见全局约定，这里只记 Beatrice 特有的。
+内存约束、`git stash` 禁令见全局约定，这里只记 Beatrice 特有的。三处各干各的，文件系统互不相通，一律经 GitLab 同步：
 
-- 本机仓库路径 `D:\Document\项目管理系统\beatrice`；**桌面客户端（Electron，Windows 应用）在本机跑**
-- **Docker / lab / 服务端一律在远程测试机跑，不在本机起**。本机内存不够扛不住四个容器。远程测试机的地址、登录方式、已装环境、已知卡点见 [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)
-- `deploy/docker/docker-compose.yml` 里的节点地址由 `AWB_LAB_HOST` 参数化：本机 lab 用默认 `127.0.0.1`，远程 lab 在 `.env.lab` 里设成测试机地址（如 `10.0.9.227`）。**客户端直连节点**（cc-mgr / `fs/watch`），这个值填错就是「能登录、一发消息就连不上」
+| 地方 | 干什么 | 怎么够到 |
+|---|---|---|
+| **开发工作区**（Linux，本仓检出所在） | 写代码、commit、push；Python 单测、单文件 / 单包检查 | `Bash` 工具 |
+| **本机**（用户 Windows，`D:\Document\项目管理系统\beatrice`） | 只 `pull` + 跑桌面客户端（Electron）；**不在这份检出上改代码** | `host_exec` |
+| **远程测试机**（`10.0.9.227`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh` 工具，主机 `测试服务器` |
+
+- **Docker / lab / 服务端一律在远程测试机跑**。开发工作区没有 Docker，本机内存扛不住四个容器。远程测试机的地址、登录方式、已装环境、已知卡点见 [`docs/guides/开发手册-远程测试机.md`](docs/guides/开发手册-远程测试机.md)
+- `deploy/docker/docker-compose.yml` 里的节点地址由 `AWB_LAB_HOST` 参数化：缺省 `127.0.0.1` 只适用于桌面与 lab 同机，远程 lab 在 `.env.lab` 里设成测试机地址（如 `10.0.9.227`）。**客户端直连节点**（cc-mgr / `fs/watch`），这个值填错就是「能登录、一发消息就连不上」
 - 远程测试机只能验 Server 侧：Server 行为、admin-ui、Python 单测。**桌面 UI、渲染进程、Windows 路径 / 进程、打包产物必须在本机验**——客户端是 Windows 应用，远程无显示器
 
-**禁止在远程测试机上起 Electron。** 不要跑 `bun run --filter desktop dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存。
+**禁止在开发工作区和远程测试机上起 Electron。** 不要跑 `bun run --filter desktop dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存。
 
 `bun run --filter desktop typecheck` 单跑实测峰值 5.5 GB、堆上限 8 GB，非必要不跑 desktop 全包。全量单测（`bun run test:unit`、`test-workspaces.mjs` 全包）一轮十分钟起，还会把该看的失败埋进既有失败里；跨 package、动构建 / schema / 协议，或发版打包前才跑全量。细则见 `client/docs/dev-rules/development-workflow.md`。
 
 ### Server 测试怎么跑
 
-`server/tests/` 一个入口，`cd server && python -m pytest`。**本机直跑，不需要 `--ignore` 清单，也不该有红色**：依赖 MySQL 的用例由 `tests/conftest.py` 自动标 skip（本机连不上就跳，有库的环境真跑），POSIX 专属用例自带 `skipif(nt)`。全量十几秒到一分钟，够当结构性改动的回归网。
+`server/tests/` 一个入口，`cd server && python -m pytest`，在开发工作区直接跑，**不需要 `--ignore` 清单，也不该有红色**：依赖 MySQL 的用例由 `tests/conftest.py` 自动标 skip（连不上库就跳，有库的环境真跑），开发工作区缺的节点工具（如 `fd`）按缺什么逐条标 `skipif`。全量一分钟内，够当结构性改动的回归网。
 
 ```bash
 cd server && python -m pytest -q -p no:cacheprovider
 ```
 
-小改动只跑 `grep` 出的相关文件；动结构 / 改 import / 拆包先 `--collect-only` 验所有 import，再整跑——这类回归靠 grep 找不全。**本机跳掉的那些要在 Linux 容器里再跑一遍**（把改动过的 `server/tests/*.py` 拷进一次性容器，镜像 `beatrice-execution-node:lab` + `pip install pytest httpx`）：容器里 skip 数必须比本机少，否则就是「跳过换全绿」。分层规则见 [`docs/guides/测试规范.md`](docs/guides/测试规范.md) 第 8 节。
+小改动只跑 `grep` 出的相关文件；动结构 / 改 import / 拆包先 `--collect-only` 验所有 import，再整跑——这类回归靠 grep 找不全。**开发工作区跳掉的那些要到远程测试机的容器里再跑一遍**（镜像 `beatrice-execution-node:lab` + `pip install pytest httpx`），容器里 skip 数必须比开发工作区少，否则就是「跳过换全绿」。分层规则见 [`docs/guides/测试规范.md`](docs/guides/测试规范.md) 第 8 节。
 
 ### 改动同步到本机
 
-下面每一件事的前提。远程 `git push origin Beatrice` 后，用 `host_exec` 在本机执行（`cwd` 用 `D:\Document\项目管理系统\beatrice`，**不要**传远程工作区路径）：
+下面每一件事的前提。开发工作区 `git push origin Beatrice` 后，用 `host_exec` 在本机执行（`cwd` 用 `D:\Document\项目管理系统\beatrice`，**不要**传开发工作区路径）：
 
 ```bat
 git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
@@ -145,7 +150,7 @@ bun run restart:desktop:remote --region=global --isolated=dev
 
 ### 改完必须主动重启，不要等用户说「重启」
 
-都在本机、都走 `host_exec`，前提是改动已经 push 并在本机 pull 过。
+客户端在本机走 `host_exec`，Server 在远程测试机走 `beatrice_ssh`；前提是改动已经 push，对应那份检出 pull 过。
 
 **客户端**——改了 `client/apps/desktop/**`、被 desktop 引用的 `client/packages/**`、或任何影响 Electron 主进程/preload 的代码。HMR 对 main/preload/IPC 注册不可靠；预打包 hash 过期后 renderer 会白屏：
 

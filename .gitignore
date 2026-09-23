@@ -38,6 +38,8 @@ core.*
 /.cindy-upstream/
 # 会话工作树（任务隔离用 git worktree 检出，勿提交）
 /.cindy-worktrees/
+# 手工任务 worktree（见 AGENTS.md「工作区隔离」）
+/.beatrice-worktrees/
 
 # Buzz 参照源码（频道能力的设计蓝本，独立 clone，勿提交）
 /.buzz-upstream/
