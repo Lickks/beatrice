@@ -17,6 +17,7 @@ import { CCAgentSessionView } from '@/features/cc-agent/CCAgentSessionView';
 import * as sessionService from '@/lib/sessionService';
 import { createLogger } from '@/lib/logger';
 import { useDocumentVisible, useWindowVisible } from '@/hooks/useWindowVisible';
+import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
 import { SidebarHostSessionProvider } from '../../lib/sidebarHostSession';
 import { registerTabKind } from '../../registry';
 import type { TabKindHostContext, TabKindPlugin } from '../../types';
@@ -52,8 +53,11 @@ function SideChatTabBody({
   // 没有这道闸就会建出一串空任务。
   const creatingRef = useRef(false);
   const [hostTitle, setHostTitle] = useState<string | null>(null);
+  // 新会话还没发消息：主任务还不存在，没有可承接的上下文。
+  const hostIsDraft = isProjectDraftRightSidebarSessionId(ctx.sessionId);
 
   useEffect(() => {
+    if (hostIsDraft) return;
     if (state.sessionId) {
       setSessionId(state.sessionId);
       return;
@@ -87,6 +91,7 @@ function SideChatTabBody({
   }, [ctx.sessionId, state.sessionId]);
 
   useEffect(() => {
+    if (hostIsDraft) return;
     let cancelled = false;
     void sessionService
       .get(ctx.sessionId)
@@ -100,6 +105,14 @@ function SideChatTabBody({
       cancelled = true;
     };
   }, [ctx.sessionId]);
+
+  if (hostIsDraft) {
+    return (
+      <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
+        {t('rightSidebar.tabs.sideChat.needsHostMessage')}
+      </div>
+    );
+  }
 
   if (failed) {
     return (

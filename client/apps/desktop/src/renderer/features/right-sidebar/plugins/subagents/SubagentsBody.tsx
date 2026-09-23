@@ -36,6 +36,7 @@ import type {
 } from '@cindy/maker-shared/subagent-workspace';
 
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
 import type { TabKindHostContext } from '../../types';
 import type { SubagentsState } from './index';
 import { DetailView, type SubagentControlIntent } from './DetailView';
@@ -169,6 +170,13 @@ function ScopedSubagentsBody({
       if (append) setLoadingMore(true);
       else setLoadState((current) => (current === 'ready' ? current : 'loading'));
       try {
+        // 新会话还没发消息：没有会话行，也不可能有 Subagent，直接给空列表。
+        if (isProjectDraftRightSidebarSessionId(ctx.sessionId)) {
+          setRuns([]);
+          setNextCursor(null);
+          setLoadState('ready');
+          return;
+        }
         const input = { sessionId: ctx.sessionId, ...(cursor ? { cursor } : {}) };
         const response = remoteDevice
           ? await window.electronAPI.deviceLink.invoke(

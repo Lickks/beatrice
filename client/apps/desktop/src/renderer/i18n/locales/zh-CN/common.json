@@ -4489,7 +4489,8 @@
         "derivedFromUnknown": "承接自当前任务",
         "commandDescription": "开一条侧边对话，主任务不受影响",
         "creating": "正在开启侧边对话…",
-        "createFailed": "侧边对话开启失败，关掉这个标签页重开可以再试一次"
+        "createFailed": "侧边对话开启失败，关掉这个标签页重开可以再试一次",
+        "needsHostMessage": "主任务发出第一条消息后，才能开启侧边对话"
       },
       "overview": {
         "aria": "查看全部页签",

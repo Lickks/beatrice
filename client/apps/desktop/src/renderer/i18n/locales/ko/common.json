@@ -4463,7 +4463,8 @@
         "derivedFromUnknown": "현재 작업에서 이어짐",
         "commandDescription": "사이드 대화 열기 (메인 작업은 그대로)",
         "creating": "사이드 대화를 여는 중…",
-        "createFailed": "사이드 대화를 열지 못했습니다. 탭을 닫았다 다시 열면 재시도합니다"
+        "createFailed": "사이드 대화를 열지 못했습니다. 탭을 닫았다 다시 열면 재시도합니다",
+        "needsHostMessage": "이 작업에서 첫 메시지를 보낸 후 사이드 대화를 열 수 있습니다"
       },
       "overview": {
         "aria": "모든 탭 보기",

@@ -11,6 +11,7 @@ import path from 'node:path';
 
 import { eq } from 'drizzle-orm';
 
+import { parseProjectDraftRightSidebarSessionId } from '../../shared/rightSidebarDraftSession.js';
 import { resolveSessionGitDirLive } from '../git-context/sessionDirResolver.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { sessions } from '../localDb/schema.js';
@@ -47,6 +48,12 @@ export function defaultScopeResolverDeps(): ScopeResolverDeps {
     getSessionRow: async (sessionId) => {
       const snapshot = sessionRowSnapshot.getStore();
       if (snapshot?.id === sessionId) return snapshot;
+      // 新会话还没发消息：没有会话行，按草稿桶 id 里的工作目录读，
+      // 与发送后建出的会话同一口径（workingDir / remoteHostId 都来自草稿）。
+      const draft = parseProjectDraftRightSidebarSessionId(sessionId);
+      if (draft) {
+        return { id: sessionId, workingDir: draft.workdir, worktreePath: null, remoteHostId: draft.remoteHostId };
+      }
       const db = getDbClient().drizzle;
       const rows = await db
         .select({

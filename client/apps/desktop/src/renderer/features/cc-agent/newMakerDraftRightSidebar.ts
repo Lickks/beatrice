@@ -1,7 +1,9 @@
 import { isAwbBackedSession } from '../../../shared/awbProfile';
+import {
+  isProjectDraftRightSidebarSessionId,
+  makeProjectDraftRightSidebarSessionId,
+} from '../../../shared/rightSidebarDraftSession';
 import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';
-
-const PROJECT_DRAFT_RSB_SESSION_PREFIX = '__new_maker_project_draft__:';
 
 export interface NewMakerDraftRightSidebarInput {
   workingDir: string | null | undefined;
@@ -19,17 +21,6 @@ export interface NewMakerDraftRightSidebarState {
 }
 
 /**
- * 项目草稿还没有真实 sessionId，但 RSB store/布局都以 sessionId 分桶。
- * 用 workdir 做内存态临时桶，避免项目 A 的右栏 tab 泄漏到项目 B。
- *
- * AWB 逻辑工作区（awb://… + remoteHostId=awb）也走同一前缀；bucket 仍按
- * workdir 隔离，file/terminal 插件靠 remoteHostId 区分本机/服务端。
- */
-export function makeProjectDraftRightSidebarSessionId(workdir: string): string {
-  return `${PROJECT_DRAFT_RSB_SESSION_PREFIX}local:${workdir}`;
-}
-
-/**
  * RSB bucket sessionId → 该 bucket 可见 composer 的 composerDraftStore 键。
  *
  * 项目草稿页的 RSB bucket 是合成 id(上面的 prefix),但页面上挂载的 composer
@@ -39,7 +30,7 @@ export function makeProjectDraftRightSidebarSessionId(workdir: string): string {
  * sessionId 原样返回(会话页 composer 的草稿键就是 sessionId)。
  */
 export function composerDraftKeyForRightSidebarSession(sessionId: string): string {
-  return sessionId.startsWith(PROJECT_DRAFT_RSB_SESSION_PREFIX)
+  return isProjectDraftRightSidebarSessionId(sessionId)
     ? NEW_MAKER_DRAFT_KEY
     : sessionId;
 }
@@ -68,7 +59,7 @@ export function resolveNewMakerDraftRightSidebar(
 
   return {
     available: true,
-    sessionId: makeProjectDraftRightSidebarSessionId(workdir),
+    sessionId: makeProjectDraftRightSidebarSessionId(workdir, isAwbDraft ? remoteHostId : null),
     workdir,
     remoteHostId: isAwbDraft ? remoteHostId : null,
     deviceLinkDeviceId: null,

@@ -9,6 +9,7 @@ import {
   withSessionReviewRowSnapshot,
 } from '../scopeResolver';
 import { GitRunError, type GitRunResult } from '../gitRunner';
+import { makeProjectDraftRightSidebarSessionId } from '../../../shared/rightSidebarDraftSession';
 
 function deps(patch: Partial<ScopeResolverDeps> = {}): ScopeResolverDeps {
   return {
@@ -118,6 +119,21 @@ describe('git-review scopeResolver', () => {
     );
 
     expect(row).toEqual(snapshot);
+  });
+
+  it('reads a not-yet-sent draft from its right-sidebar bucket id instead of the sessions table', async () => {
+    for (const [workdir, host] of [
+      ['awb://ws-1', 'awb'],
+      ['ssh://web-1/srv/app', 'web-1'],
+    ] as const) {
+      const id = makeProjectDraftRightSidebarSessionId(workdir, host);
+      await expect(defaultScopeResolverDeps().getSessionRow(id)).resolves.toEqual({
+        id,
+        workingDir: workdir,
+        worktreePath: null,
+        remoteHostId: host,
+      });
+    }
   });
 
   it('distinguishes missing Git on the SSH host from a non-Git directory', async () => {

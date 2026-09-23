@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import {
   composerDraftKeyForRightSidebarSession,
-  makeProjectDraftRightSidebarSessionId,
   resolveNewMakerDraftRightSidebar,
 } from '@/features/cc-agent/newMakerDraftRightSidebar';
 import { NEW_MAKER_DRAFT_KEY } from '@/features/cc-agent/newMakerDraftKeys';
 import { AWB_REMOTE_HOST_ID } from '../../shared/awbProfile';
+import {
+  makeProjectDraftRightSidebarSessionId,
+  parseProjectDraftRightSidebarSessionId,
+} from '../../shared/rightSidebarDraftSession';
 
 describe('New Maker draft right sidebar', () => {
   it('enables the right sidebar for local project-backed drafts', () => {
@@ -34,7 +37,7 @@ describe('New Maker draft right sidebar', () => {
 
     expect(state).toEqual({
       available: true,
-      sessionId: makeProjectDraftRightSidebarSessionId('awb://agentim-recon-3'),
+      sessionId: makeProjectDraftRightSidebarSessionId('awb://agentim-recon-3', AWB_REMOTE_HOST_ID),
       workdir: 'awb://agentim-recon-3',
       remoteHostId: AWB_REMOTE_HOST_ID,
       deviceLinkDeviceId: null,
@@ -56,7 +59,7 @@ describe('New Maker draft right sidebar', () => {
 
     expect(state).toEqual({
       available: true,
-      sessionId: makeProjectDraftRightSidebarSessionId('ssh://web-1/srv/app'),
+      sessionId: makeProjectDraftRightSidebarSessionId('ssh://web-1/srv/app', 'web-1'),
       workdir: 'ssh://web-1/srv/app',
       remoteHostId: 'web-1',
       deviceLinkDeviceId: null,
@@ -98,5 +101,18 @@ describe('New Maker draft right sidebar', () => {
       ),
     ).toBe(NEW_MAKER_DRAFT_KEY);
     expect(composerDraftKeyForRightSidebarSession('session-uuid-1')).toBe('session-uuid-1');
+  });
+
+  it('round-trips the draft workdir and host so main can read the draft workspace', () => {
+    for (const [workdir, host] of [
+      ['C:\\Work\\XDMaker', null],
+      ['awb://agentim-recon-3/sub', AWB_REMOTE_HOST_ID],
+      ['ssh://web-1/srv/app', 'web:1'],
+    ] as const) {
+      expect(
+        parseProjectDraftRightSidebarSessionId(makeProjectDraftRightSidebarSessionId(workdir, host)),
+      ).toEqual({ workdir, remoteHostId: host });
+    }
+    expect(parseProjectDraftRightSidebarSessionId('session-uuid-1')).toBeNull();
   });
 });

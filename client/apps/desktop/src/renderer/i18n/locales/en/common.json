@@ -4491,7 +4491,8 @@
         "derivedFromUnknown": "Alongside the current task",
         "commandDescription": "Open a side chat; the main task keeps running",
         "creating": "Opening side chat…",
-        "createFailed": "Couldn't open the side chat. Close this tab and open it again to retry."
+        "createFailed": "Couldn't open the side chat. Close this tab and open it again to retry.",
+        "needsHostMessage": "Send the first message in this task to open a side chat."
       },
       "overview": {
         "aria": "View all tabs",

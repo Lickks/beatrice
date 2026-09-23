@@ -4488,7 +4488,8 @@
         "derivedFromUnknown": "承接自目前任務",
         "commandDescription": "開一條側邊對話，主任務不受影響",
         "creating": "正在開啟側邊對話…",
-        "createFailed": "側邊對話開啟失敗，關掉這個標籤頁重開可以再試一次"
+        "createFailed": "側邊對話開啟失敗，關掉這個標籤頁重開可以再試一次",
+        "needsHostMessage": "主任務送出第一則訊息後，才能開啟側邊對話"
       },
       "overview": {
         "aria": "檢視全部標籤頁",

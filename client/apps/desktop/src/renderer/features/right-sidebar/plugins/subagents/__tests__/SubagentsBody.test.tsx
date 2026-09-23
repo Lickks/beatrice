@@ -57,6 +57,7 @@ vi.mock('@/components/chat/AssistantMessage', () => ({
 }));
 
 import { SubagentsBody } from '../SubagentsBody';
+import { makeProjectDraftRightSidebarSessionId } from '../../../../../../shared/rightSidebarDraftSession';
 
 const OWNER_STAMP = { dataOwnerId: 'owner-1', ownerGeneration: 1 };
 
@@ -172,6 +173,21 @@ describe('SubagentsBody', () => {
     cleanup();
     dataOwnerTesting.reset();
     Reflect.deleteProperty(window, 'electronAPI');
+  });
+
+  it('shows the plain empty list for a not-yet-sent draft without reading the local DB', async () => {
+    render(
+      <SubagentsBody
+        state={{ selectedRunId: null, selectedProvider: null }}
+        ctx={{
+          tabId: 'tab-1', sessionId: makeProjectDraftRightSidebarSessionId('awb://ws-1', 'awb'),
+          workdir: 'awb://ws-1', remoteHostId: 'awb', deviceLinkDeviceId: null, patchState: vi.fn(),
+          onVisibilityChange: vi.fn(), setCloseInterceptor: vi.fn(() => () => undefined),
+        }}
+      />,
+    );
+    expect(await screen.findByText('rightSidebar.subagents.empty')).toBeTruthy();
+    expect(list).not.toHaveBeenCalled();
   });
 
   it('polls a local run to completion when no change push ever arrives', async () => {
