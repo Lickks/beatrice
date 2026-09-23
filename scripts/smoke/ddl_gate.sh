@@ -108,16 +108,25 @@ raw = [
 ]
 lines = []
 index_lines = []
+def flush_indexes(next_line: str | None) -> None:
+    if not index_lines:
+        return
+    ordered = sorted(
+        index_lines,
+        key=lambda item: re.match(r"  (?:UNIQUE )?KEY `([^`]+)`", item).group(1),
+    )
+    for offset, item in enumerate(ordered):
+        comma = "," if offset < len(ordered) - 1 or next_line is not None and not next_line.startswith(") ENGINE") else ""
+        lines.append(item.rstrip(",") + comma)
+    index_lines.clear()
+
 for line in raw:
     if line.startswith("  KEY ") or line.startswith("  UNIQUE KEY "):
         index_lines.append(line)
         continue
-    if index_lines:
-        lines.extend(sorted(index_lines, key=lambda item: re.match(r"  (?:UNIQUE )?KEY `([^`]+)`", item).group(1)))
-        index_lines = []
+    flush_indexes(line)
     lines.append(line)
-if index_lines:
-    lines.extend(sorted(index_lines, key=lambda item: re.match(r"  (?:UNIQUE )?KEY `([^`]+)`", item).group(1)))
+flush_indexes(None)
 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 
