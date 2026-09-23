@@ -295,8 +295,9 @@ def test_ensure_unlinks_mute_socket_and_respawns(tmp_path: Path, monkeypatch) ->
 
     op = _operator(tmp_path)
     helper = SshHelperHost(Settings())
-    sock = helper.socket_path(op)
-    sock.parent.mkdir(parents=True, exist_ok=True)
+    # 真实布局 <tmp_path>/operators/brady/state/ssh/helper.sock 在长 TMPDIR 下会超过 AF_UNIX 的 108 字节上限
+    sock = tmp_path / "helper.sock"
+    monkeypatch.setattr(helper, "socket_path", lambda _op: sock)
     mute = _MuteDaemon(sock)
     monkeypatch.setattr(sshhelper_mod, "PROBE_TIMEOUT_SEC", 0.2)
     spawned: list[Path] = []

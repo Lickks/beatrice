@@ -81,10 +81,13 @@ class EngineScopedStorageTests(unittest.TestCase):
         """Codex 刷新必须原样保留 Claude 的桶——旧实现整份回写会把它抹回旧值。"""
         claude = self._manager(ENGINE_CLAUDE, "claude-v1")
         codex = self._manager(ENGINE_CODEX, "codex-v1")
-        claude.refresh()
-        codex.refresh()
+        # refresh() 只起后台线程就返回，每步都要等落地：不等的话 claude 的 v1 线程可能
+        # 晚于 claude2 的 v2 写入，codex 的第二次刷新也可能被 singleflight 吞掉。
+        for manager in (claude, codex):
+            manager.refresh()
+            manager.wait_for_idle(5)
 
-        # 模拟并发交错：claude 换了目录（v2），随后 codex 再刷一次。
+        # claude 换了目录（v2），随后 codex 再刷一次。
         claude2 = ModelCatalogSnapshotManager(
             self.store,
             lambda: _catalog(ENGINE_CLAUDE, "claude-v2"),
@@ -92,8 +95,9 @@ class EngineScopedStorageTests(unittest.TestCase):
             now=lambda: self.now,
             engine=ENGINE_CLAUDE,
         )
-        claude2.refresh()
-        codex.refresh()
+        for manager in (claude2, codex):
+            manager.refresh()
+            manager.wait_for_idle(5)
 
         reread_claude = ModelCatalogSnapshotManager(
             self.store,

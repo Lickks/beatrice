@@ -102,9 +102,10 @@ class SecretFilterTests(unittest.TestCase):
         的,泄漏它等于泄漏平台账号身份。"""
         from awb_common.engine import codex_auth
 
+        # save_oauth 把凭证 chown 给 root；非 root 跑测试时 chown 必然 EPERM，属主不是这条要验的
         with tempfile.TemporaryDirectory() as tmp, patch.object(
             codex_auth, "STATE_DIR", Path(tmp) / "codex-auth"
-        ):
+        ), patch("os.chown", lambda *a, **k: None):
             try:
                 codex_auth.save_oauth(
                     {

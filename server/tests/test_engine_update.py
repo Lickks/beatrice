@@ -43,7 +43,7 @@ def test_apply_idempotent_without_network(tmp_path: Path) -> None:
 
     manager._install_claude = fake_install  # type: ignore[method-assign]
     result = manager.apply("claude", "2.1.280")
-    assert result["state"] == "applied"
+    assert result["state"] == "installed_pending_daemon"
     assert manager.status()["engines"]["claude"]["current_version"] == "2.1.280"
     again = manager.apply("claude", "2.1.280")
     assert again["idempotent"] is True
