@@ -153,15 +153,11 @@ let overlayDragSession: { startBounds: Rectangle; startCursor: Point } | null = 
 // 最近一次「浮窗真正呈现在哪」的 bounds。浮窗 hide 后会被停到屏幕外，实时
 // bounds 不能当锚点，全局浮窗路径的词典 toast 靠这份记录跟到同一块屏、同一位置。
 let lastPresentedOverlayBounds: Rectangle | null = null;
-// 浮窗呈现代次。焦点屏查询是异步的，它的回调必须能认出「这次呈现还算不算数」：
+// 浮窗呈现代次。显示和延迟提交都是异步的，它们的回调必须能认出「这次呈现还算不算数」：
 // 会话被取消（hide / 复位到 idle）或已经开始了新一次呈现时，迟到的回调不得再
 // 定位或显示窗口——浮窗是缓存复用的，hide 并不销毁它，只靠 isDestroyed() 判断
 // 会让已取消的浮窗重新出现。
 let overlayPresentationSeq = 0;
-// 多屏下浮窗会先等最多 90ms 的焦点屏答案再显示。这段窗口里呈现已经开始（麦克风
-// 在录）但窗口还不可见，所以「浮窗是否已打开」不能只看 isVisible()：否则等待期
-// 内再按一次快捷键不会走提交分支，而是又开一次呈现，用户那一下就丢了。
-let overlayPresentationAwaitingShow = false;
 
 const FOCUSED_WINDOW_SHORTCUT_CLAIM_TIMEOUT_MS = 120;
 let focusedWindowShortcutClaimSeq = 0;
@@ -196,13 +192,13 @@ export function isGlobalVoiceInputOverlayVisible(): boolean {
 }
 
 /**
- * 一次浮窗呈现是否处于「已打开」状态：呈现生效，且窗口已可见或正等着显示。
+ * 一次浮窗呈现是否处于「已打开」状态：呈现生效，且窗口已可见。
  * 快捷键的提交分支、Dock 激活让位判断都必须用这个，而不是裸 isVisible()。
  */
 function isOverlayPresentationOpen(overlay: BrowserWindow | null): boolean {
   if (!overlay || overlay.isDestroyed()) return false;
   if (!overlayPresentationActive) return false;
-  return overlay.isVisible() || overlayPresentationAwaitingShow;
+  return overlay.isVisible();
 }
 
 /**
@@ -860,7 +856,6 @@ function handleGlobalVoiceInputShortcut(phase?: Extract<GlobalVoiceInputShortcut
   log.debug('global shortcut invoked', {
     overlayOpen,
     overlayVisible: Boolean(overlay?.isVisible()),
-    overlayAwaitingShow: overlayPresentationAwaitingShow,
     appFocused: Boolean(BrowserWindow.getFocusedWindow()),
   });
   if (overlay && overlayOpen) {
@@ -1076,7 +1071,6 @@ function destroyOverlayWindow(): void {
   overlayPresentationActive = false;
   // 同 setOverlayIdlePresentationState：作废本次呈现，pending 的异步定位回调失效。
   overlayPresentationSeq += 1;
-  overlayPresentationAwaitingShow = false;
   pendingOverlayStart = null;
   pendingModifierOverlaySubmit = false;
   pendingModifierOverlaySuppressNextTap = false;
@@ -1090,9 +1084,8 @@ function destroyOverlayWindow(): void {
 function setOverlayIdlePresentationState(window: BrowserWindow): void {
   if (window.isDestroyed()) return;
   overlayPresentationActive = false;
-  // 作废本次呈现：pending 的焦点屏回调据此放弃定位与显示。
+  // 作废本次呈现：pending 的显示回调据此放弃显示。
   overlayPresentationSeq += 1;
-  overlayPresentationAwaitingShow = false;
   // `show: false` at BrowserWindow construction is not enough on macOS: a
   // prewarmed native window can still be unhidden when the app is activated by
   // a normal menu shortcut such as Cmd+,. Park the warm cache outside visible
@@ -1159,7 +1152,7 @@ async function showOverlayWindow(shortcutInvokedAt = Date.now()): Promise<void> 
 }
 
 function createOverlayWindow(shortcutInvokedAt: number): BrowserWindow {
-  // 建窗时的 bounds 只是占位：真正的定位在 positionOverlayWindow 里按焦点屏做。
+  // 建窗时的 bounds 只是占位：真正的定位在 positionOverlayWindow 里按鼠标所在屏做。
   const bounds = computeOverlayBounds(getCursorDisplay());
   // The global voice overlay behaves like an input-method candidate panel:
   // visible above other apps, not part of normal app switching, and not allowed
@@ -1255,6 +1248,11 @@ function createOverlayWindow(shortcutInvokedAt: number): BrowserWindow {
   }
   return window;
 }
+
+type DictionaryToastEntryPayload = {
+  entryId: string;
+  term: string;
+};
 
 function normalizeDictionaryToastEntries(payload: unknown): DictionaryToastEntryPayload[] {
   if (!payload || typeof payload !== 'object') return [];
@@ -1411,8 +1409,7 @@ function startLoadedOverlaySession(window: BrowserWindow, shortcutInvokedAt: num
     });
   }
   const show = (): void => {
-    // 两条路径（单屏的 setImmediate、多屏的等待回调）都要过这道校验：显示总是
-    // 延后至少一个 tick，期间用户可能已经取消。取消只让缓存窗口进 idle、不销毁，
+    // 显示延后一个 tick，期间用户可能已经取消。取消只让缓存窗口进 idle、不销毁，
     // 所以只查 isDestroyed() 会让已取消的浮窗重新出现。
     if (!isCurrentOverlayPresentation(window, presentationSeq)) {
       log.debug('global overlay show skipped: presentation no longer current');
@@ -1421,30 +1418,13 @@ function startLoadedOverlaySession(window: BrowserWindow, shortcutInvokedAt: num
     log.debug('global overlay ready to show', {
       elapsedSinceShortcutMs: Date.now() - shortcutInvokedAt,
     });
-    overlayPresentationAwaitingShow = false;
     window.showInactive();
     // showInactive preserves the user's focused app, but some Electron/macOS
     // combinations can still perturb app-level presence. Restore immediately
     // after showing without focusing the main app.
     scheduleMainAppPresenceRestore('global-voice-overlay-shown');
   };
-  if (!focusedDisplayQuery) {
-    setImmediate(show);
-    return;
-  }
-  // 多屏：先等一小会儿焦点屏答案，拿到就在显示前重新定位。窗口此刻还没可见，
-  // 所以重定位不会被看成跳动；超时则维持鼠标所在屏的定位直接显示。
-  // 这段等待期里呈现已经算「打开」（麦克风在录），见 overlayPresentationAwaitingShow。
-  overlayPresentationAwaitingShow = true;
-  void focusedDisplayQuery.then((focusedDisplay) => {
-    if (!isCurrentOverlayPresentation(window, presentationSeq)) {
-      // 等待期间用户取消了浮窗、或者已经开始了新一次呈现：这次的答案作废。
-      log.debug('focused display result dropped: overlay presentation no longer current');
-      return;
-    }
-    if (focusedDisplay) positionOverlayWindow(window, focusedDisplay);
-    show();
-  });
+  setImmediate(show);
 }
 
 /** 判断一次异步定位结果是否还属于「当前这次浮窗呈现」。 */
@@ -1476,12 +1456,13 @@ function showPassiveOverlayWindow(window: BrowserWindow): void {
 }
 
 /**
- * 把浮窗定位到焦点屏。`display` 省略时退回鼠标所在屏。
+ * 把浮窗定位到鼠标所在屏。
  *
  * 屏内位置沿用「记忆优先」：用户拖动过就用保存位置（clamp 进可见区域），
  * 保存位置在别的屏上时按相对比例迁移过来，从未拖动过则用该屏默认位置。
  */
-function positionOverlayWindow(window: BrowserWindow, display = getCursorDisplay()): void {
+function positionOverlayWindow(window: BrowserWindow): void {
+  const display = getCursorDisplay();
   const displays = getOverlayPlacementDisplays();
   const bounds = resolveOverlayInitialBounds({
     savedPosition: voiceInputOverlayPositionStore.read(),
