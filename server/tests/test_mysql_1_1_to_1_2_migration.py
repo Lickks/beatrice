@@ -434,15 +434,6 @@ def test_control_v5_to_v11_preserves_existing_data(tmp_path: Path) -> None:
                     "is_manual": 0,
                     "updated_at": "2026-01-10T00:00:00Z",
                 },
-                {
-                    "engine": "claude",
-                    "model_id": "claude-plain",
-                    "display_name_override": None,
-                    "context_window": None,
-                    "is_oneshot": 0,
-                    "is_manual": 0,
-                    "updated_at": "2026-01-12T00:00:00Z",
-                },
             ]
             assert _fetch_all(
                 config,

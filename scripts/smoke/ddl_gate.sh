@@ -72,7 +72,7 @@ import pymysql
 db = os.environ["AWB_DDLGATE_DB"]
 conn = dict(
     host=os.environ["AWB_MYSQL_HOST"], port=int(os.environ["AWB_MYSQL_PORT"]),
-    user=os.environ["AWB_MYSQL_USER"], password=os.environ["AWB_MYSQL_PASSWORD"],
+    user=os.environ["MYSQL_ROOT_USER"], password=os.environ["MYSQL_ROOT_PASSWORD"],
 )
 c = pymysql.connect(**conn); cur = c.cursor()
 cur.execute(f"DROP DATABASE IF EXISTS `{db}`")
@@ -89,8 +89,8 @@ else:
     ControlStore(cfg)
 PY
 
-  "$MYSQLDUMP" -h"$AWB_MYSQL_HOST" -P"$AWB_MYSQL_PORT" -u"$AWB_MYSQL_USER" \
-    -p"$AWB_MYSQL_PASSWORD" --no-data --skip-dump-date --skip-add-drop-table \
+  "$MYSQLDUMP" -h"$AWB_MYSQL_HOST" -P"$AWB_MYSQL_PORT" -u"$MYSQL_ROOT_USER" \
+    -p"$MYSQL_ROOT_PASSWORD" --no-data --skip-dump-date --skip-add-drop-table \
     --compact --skip-comments "$db" 2>/dev/null > "$actual"
 
   if diff -u "$baseline" "$actual"; then
