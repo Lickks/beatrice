@@ -42,10 +42,10 @@ import {
   useComposerSendShortcutPreference,
 } from '@/hooks/useComposerSendShortcutPreference';
 import { cn } from '@/lib/utils';
+import { CenteredState } from '../../CenteredState';
 import { ConversationStream } from './ConversationStream';
 import {
   ActivityRow,
-  CenteredState,
   HeaderBack,
   SectionTitle,
   StatusGlyph,

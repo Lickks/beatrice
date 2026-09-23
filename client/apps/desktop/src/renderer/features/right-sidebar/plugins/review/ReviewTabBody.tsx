@@ -36,6 +36,7 @@ import {
   GitMerge,
   Image,
   ImageOff,
+  LoaderCircle,
   Minus,
   MoreHorizontal,
   Plus,
@@ -81,6 +82,7 @@ import { isAwbBackedSession } from '../../../../../shared/awbProfile';
 import { dbToMakerAgentKind } from '../../../../../shared/agentKindConversion';
 import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
 import { getDraft } from '@/state/newMakerDraft';
+import { CenteredState } from '../../CenteredState';
 import { openFileInSidebarFileBrowser } from '../../lib/openInSidebarFileBrowser';
 import { extractIpcError } from '@/utils/ipcError';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -1331,9 +1333,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
   if (!sessionId) {
     return (
       <CenteredState
-        icon={<FileDiffIcon size={24} />}
-        title={t('rightSidebar.review.noSessionTitle')}
-        desc={t('rightSidebar.review.noSessionDesc')}
+        icon={FileDiffIcon}
+        label={t('rightSidebar.review.noSessionTitle')}
+        detail={t('rightSidebar.review.noSessionDesc')}
       />
     );
   }
@@ -1341,9 +1343,10 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
   if (source !== 'turn' && !data && sourceState.gitLoading) {
     return (
       <CenteredState
-        icon={<Spinner icon={RefreshCw} size={24} />}
-        title={t('rightSidebar.review.loadingTitle')}
-        desc={t('rightSidebar.review.loadingDesc')}
+        icon={RefreshCw}
+        spinning
+        label={t('rightSidebar.review.loadingTitle')}
+        detail={t('rightSidebar.review.loadingDesc')}
       />
     );
   }
@@ -1354,18 +1357,18 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     if (deviceLinkDeviceId && errorCode === 'DEVICE_LINK_CHANNEL_NOT_ALLOWED') {
       return (
         <CenteredState
-          icon={<AlertTriangle size={24} />}
-          title={t('rightSidebar.review.remote.deviceTooOldTitle')}
-          desc={t('rightSidebar.review.remote.deviceTooOldDesc')}
+          icon={AlertTriangle}
+          label={t('rightSidebar.review.remote.deviceTooOldTitle')}
+          detail={t('rightSidebar.review.remote.deviceTooOldDesc')}
         />
       );
     }
     if (deviceLinkDeviceId && isReviewRemoteOversizeError(sourceState.gitError)) {
       return (
         <CenteredState
-          icon={<AlertTriangle size={24} />}
-          title={t('rightSidebar.review.remote.oversizeTitle')}
-          desc={t('rightSidebar.review.remote.oversizeDesc')}
+          icon={AlertTriangle}
+          label={t('rightSidebar.review.remote.oversizeTitle')}
+          detail={t('rightSidebar.review.remote.oversizeDesc')}
           actionLabel={t('rightSidebar.review.refresh')}
           onAction={refresh}
         />
@@ -1373,9 +1376,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     }
     return (
       <CenteredState
-        icon={<AlertTriangle size={24} />}
-        title={t('rightSidebar.review.errorTitle')}
-        desc={sourceState.gitError}
+        icon={AlertTriangle}
+        label={t('rightSidebar.review.errorTitle')}
+        detail={sourceState.gitError}
         actionLabel={t('rightSidebar.review.refresh')}
         onAction={refresh}
       />
@@ -1391,9 +1394,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     });
     return (
       <CenteredState
-        icon={<AlertTriangle size={24} />}
-        title={disabledTitle}
-        desc={disabledDesc}
+        icon={AlertTriangle}
+        label={disabledTitle}
+        detail={disabledDesc}
         actionLabel={t('rightSidebar.review.refresh')}
         onAction={refresh}
       />
@@ -1594,15 +1597,16 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
       {source === 'turn' ? (
         loading ? (
           <CenteredState
-            icon={<Spinner size={24} />}
-            title={t('rightSidebar.review.loadingTitle')}
-            desc={t('rightSidebar.review.loadingDesc')}
+            icon={LoaderCircle}
+            spinning
+            label={t('rightSidebar.review.loadingTitle')}
+            detail={t('rightSidebar.review.loadingDesc')}
           />
         ) : error ? (
           <CenteredState
-            icon={<AlertTriangle size={24} />}
-            title={t('rightSidebar.review.errorTitle')}
-            desc={
+            icon={AlertTriangle}
+            label={t('rightSidebar.review.errorTitle')}
+            detail={
               error === REVIEW_TURN_LOCAL_ONLY_ERROR
                 ? t('rightSidebar.review.turn.localOnly')
                 : error
@@ -1612,9 +1616,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
           />
         ) : visibleDiffs.length === 0 ? (
           <CenteredState
-            icon={<FileDiffIcon size={24} />}
-            title={t('rightSidebar.review.turn.emptyTitle')}
-            desc={t('rightSidebar.review.turn.emptyDesc')}
+            icon={FileDiffIcon}
+            label={t('rightSidebar.review.turn.emptyTitle')}
+            detail={t('rightSidebar.review.turn.emptyDesc')}
           />
         ) : (
           <DiffList
@@ -1812,37 +1816,38 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
         />
       ) : source === 'last-turn' && lastTurnHydrating ? (
         <CenteredState
-          icon={<Spinner size={24} />}
-          title={t('rightSidebar.review.loadingTitle')}
-          desc={t('rightSidebar.review.loadingDesc')}
+          icon={LoaderCircle}
+          spinning
+          label={t('rightSidebar.review.loadingTitle')}
+          detail={t('rightSidebar.review.loadingDesc')}
         />
       ) : source === 'last-turn' && lastTurnHydrationError ? (
         <CenteredState
-          icon={<AlertTriangle size={24} />}
-          title={t('rightSidebar.review.errorTitle')}
-          desc={localizeReviewError(lastTurnHydrationError)}
+          icon={AlertTriangle}
+          label={t('rightSidebar.review.errorTitle')}
+          detail={localizeReviewError(lastTurnHydrationError)}
           actionLabel={t('rightSidebar.review.refresh')}
           onAction={refreshAll}
         />
       ) : source === 'last-turn' && sourceState.rawDiffCount === 0 ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.lastTurnEmpty.title')}
-          desc={t('rightSidebar.review.lastTurnEmpty.desc')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.lastTurnEmpty.title')}
+          detail={t('rightSidebar.review.lastTurnEmpty.desc')}
           actionLabel={t('rightSidebar.review.lastTurnEmpty.action')}
           onAction={() => setSource('branch')}
         />
       ) : !hasAnyDiff ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.emptyTitle')}
-          desc={t('rightSidebar.review.emptyDescGit')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.emptyTitle')}
+          detail={t('rightSidebar.review.emptyDescGit')}
         />
       ) : visibleDiffs.length === 0 ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.filterEmptyTitle')}
-          desc={t('rightSidebar.review.filterEmptyDesc')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.filterEmptyTitle')}
+          detail={t('rightSidebar.review.filterEmptyDesc')}
         />
       ) : (
         <DiffList
@@ -4286,9 +4291,9 @@ export function CappedSourceView({
             )}
             {listedDiffs.length === 0 ? (
               <CenteredState
-                icon={<FileDiffIcon size={24} />}
-                title={t('rightSidebar.review.capped.selectFileTitle')}
-                desc={t('rightSidebar.review.capped.selectFileDesc')}
+                icon={FileDiffIcon}
+                label={t('rightSidebar.review.capped.selectFileTitle')}
+                detail={t('rightSidebar.review.capped.selectFileDesc')}
               />
             ) : null}
             </div>
@@ -4376,9 +4381,9 @@ function CommitSourceView({
   if (!selectedCommitOid) {
     return (
       <CenteredState
-        icon={<FileDiffIcon size={24} />}
-        title={t('rightSidebar.review.noCommitsTitle')}
-        desc={t('rightSidebar.review.noCommitsDesc')}
+        icon={FileDiffIcon}
+        label={t('rightSidebar.review.noCommitsTitle')}
+        detail={t('rightSidebar.review.noCommitsDesc')}
       />
     );
   }
@@ -4387,29 +4392,30 @@ function CommitSourceView({
     <div className="flex min-h-0 flex-1 flex-col">
       {diffLoading ? (
         <CenteredState
-          icon={<Spinner icon={RefreshCw} size={24} />}
-          title={t('rightSidebar.review.commitDiffLoadingTitle')}
-          desc={selectedCommitOid.slice(0, 7)}
+          icon={RefreshCw}
+          spinning
+          label={t('rightSidebar.review.commitDiffLoadingTitle')}
+          detail={selectedCommitOid.slice(0, 7)}
         />
       ) : diffError && diffs.length === 0 ? (
         <CenteredState
-          icon={<AlertTriangle size={24} />}
-          title={t('rightSidebar.review.commitDiffErrorTitle')}
-          desc={diffError}
+          icon={AlertTriangle}
+          label={t('rightSidebar.review.commitDiffErrorTitle')}
+          detail={diffError}
           actionLabel={t('rightSidebar.review.refresh')}
           onAction={onRefreshDiff}
         />
       ) : diffs.length === 0 && rawDiffCount > 0 ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.filterEmptyTitle')}
-          desc={t('rightSidebar.review.filterEmptyDesc')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.filterEmptyTitle')}
+          detail={t('rightSidebar.review.filterEmptyDesc')}
         />
       ) : diffs.length === 0 ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.commitDiffEmptyTitle')}
-          desc={t('rightSidebar.review.commitDiffEmptyDesc')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.commitDiffEmptyTitle')}
+          detail={t('rightSidebar.review.commitDiffEmptyDesc')}
         />
       ) : (
         <DiffList
@@ -4492,18 +4498,19 @@ function BranchSourceView({
   if (diffLoading) {
     return (
       <CenteredState
-        icon={<Spinner icon={RefreshCw} size={24} />}
-        title={t('rightSidebar.review.branch.loadingTitle')}
-        desc={t('rightSidebar.review.branch.loadingDesc')}
+        icon={RefreshCw}
+        spinning
+        label={t('rightSidebar.review.branch.loadingTitle')}
+        detail={t('rightSidebar.review.branch.loadingDesc')}
       />
     );
   }
   if (diffError && rawDiffCount === 0) {
     return (
       <CenteredState
-        icon={<AlertTriangle size={24} />}
-        title={t('rightSidebar.review.branch.errorTitle')}
-        desc={diffError}
+        icon={AlertTriangle}
+        label={t('rightSidebar.review.branch.errorTitle')}
+        detail={diffError}
         actionLabel={t('rightSidebar.review.refresh')}
         onAction={onRefreshDiff}
       />
@@ -4514,29 +4521,29 @@ function BranchSourceView({
     <div className="flex min-h-0 flex-1 flex-col">
       {candidates.length === 0 ? (
         <CenteredState
-          icon={<GitBranch size={24} />}
-          title={t('rightSidebar.review.branch.noCandidatesTitle')}
-          desc={t('rightSidebar.review.branch.noCandidatesDesc')}
+          icon={GitBranch}
+          label={t('rightSidebar.review.branch.noCandidatesTitle')}
+          detail={t('rightSidebar.review.branch.noCandidatesDesc')}
         />
       ) : blockingWarning ? (
         <CenteredState
-          icon={<AlertTriangle size={24} />}
-          title={t('rightSidebar.review.branch.warningTitle')}
-          desc={branchWarningText(blockingWarning, t)}
+          icon={AlertTriangle}
+          label={t('rightSidebar.review.branch.warningTitle')}
+          detail={branchWarningText(blockingWarning, t)}
           actionLabel={t('rightSidebar.review.refresh')}
           onAction={onRefreshDiff}
         />
       ) : diffs.length === 0 && rawDiffCount > 0 ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.filterEmptyTitle')}
-          desc={t('rightSidebar.review.filterEmptyDesc')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.filterEmptyTitle')}
+          detail={t('rightSidebar.review.filterEmptyDesc')}
         />
       ) : diffs.length === 0 ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.branch.emptyTitle')}
-          desc={t('rightSidebar.review.branch.emptyDesc')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.branch.emptyTitle')}
+          detail={t('rightSidebar.review.branch.emptyDesc')}
         />
       ) : (
         <DiffList
@@ -4654,37 +4661,6 @@ function branchWarningText(
   }
 }
 
-function CenteredState({
-  icon,
-  title,
-  desc,
-  actionLabel,
-  onAction,
-}: {
-  icon: ReactNode;
-  title: string;
-  desc: string;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-      <div className="text-[var(--text-tertiary)]">{icon}</div>
-      <p className="text-13 font-medium text-[var(--text-primary)]">{title}</p>
-      <p className="max-w-[260px] text-11 leading-relaxed text-[var(--text-tertiary)]">{desc}</p>
-      {actionLabel && onAction && (
-        <button
-          type="button"
-          onClick={onAction}
-          className="mt-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-1.5 text-11 font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-        >
-          {actionLabel}
-        </button>
-      )}
-    </div>
-  );
-}
-
 function ActionButton({
   label,
   icon,
@@ -4796,15 +4772,15 @@ function StagedSourceView({
     <div className="flex min-h-0 flex-1 flex-col">
       {filteredEmpty ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.filterEmptyTitle')}
-          desc={t('rightSidebar.review.filterEmptyDesc')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.filterEmptyTitle')}
+          detail={t('rightSidebar.review.filterEmptyDesc')}
         />
       ) : diffs.length === 0 ? (
         <CenteredState
-          icon={<FileDiffIcon size={24} />}
-          title={t('rightSidebar.review.stagedEmptyTitle')}
-          desc={t('rightSidebar.review.stagedEmptyDesc')}
+          icon={FileDiffIcon}
+          label={t('rightSidebar.review.stagedEmptyTitle')}
+          detail={t('rightSidebar.review.stagedEmptyDesc')}
         />
       ) : (
         <DiffList

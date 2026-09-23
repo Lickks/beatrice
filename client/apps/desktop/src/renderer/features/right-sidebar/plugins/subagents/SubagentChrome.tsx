@@ -99,31 +99,6 @@ export function SectionTitle({ children }: { children: ReactNode }) {
   );
 }
 
-export function CenteredState({
-  icon: Icon,
-  label,
-  detail,
-  spinning = false,
-  action,
-}: {
-  icon: LucideIcon;
-  label: string;
-  detail?: string;
-  spinning?: boolean;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-8 text-center">
-      <Spinner icon={Icon} spinning={spinning} size={20} className="text-[var(--text-tertiary)]" />
-      <p className="mt-3 text-13 font-medium text-[var(--text-secondary)]">{label}</p>
-      {detail ? (
-        <p className="mt-1 text-12 leading-5 text-[var(--text-tertiary)]">{detail}</p>
-      ) : null}
-      {action}
-    </div>
-  );
-}
-
 /**
  * Classified failure card: an actionable sentence up front, the harness's raw
  * payload kept collapsed (DESIGN.md §11 — say what happened and what to do).

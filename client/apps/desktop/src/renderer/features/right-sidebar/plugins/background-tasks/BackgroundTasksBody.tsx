@@ -67,6 +67,7 @@ import { formatCompactTokens } from '@/lib/usageFormat';
 import type { Message } from '@/lib/ccAgent.types';
 import type { WorkflowProgress } from '../../../../../shared/workflow-progress';
 import type { TaskOutputTail } from '../../../../../shared/task-output';
+import { CenteredState } from '../../CenteredState';
 import type { TabKindHostContext } from '../../types';
 import type { BackgroundTasksState } from './index';
 import { listSessionTasks, type SessionTaskItem } from './listSessionTasks';
@@ -915,12 +916,7 @@ export function BackgroundTasksBody({
 
   if (runningResolved.length === 0 && completedResolved.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-        <ListTodo size={20} className="text-[var(--text-tertiary)]" aria-hidden="true" />
-        <div className="text-12 text-[var(--text-tertiary)]">
-          {t('rightSidebar.backgroundTasks.empty')}
-        </div>
-      </div>
+      <CenteredState icon={ListTodo} label={t('rightSidebar.backgroundTasks.empty')} />
     );
   }
 

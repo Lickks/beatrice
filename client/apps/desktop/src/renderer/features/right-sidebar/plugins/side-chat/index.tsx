@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { MessagesSquare } from 'lucide-react';
+import { AlertCircle, LoaderCircle, MessagesSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
@@ -18,6 +18,7 @@ import * as sessionService from '@/lib/sessionService';
 import { createLogger } from '@/lib/logger';
 import { useDocumentVisible, useWindowVisible } from '@/hooks/useWindowVisible';
 import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
+import { CenteredState } from '../../CenteredState';
 import { SidebarHostSessionProvider } from '../../lib/sidebarHostSession';
 import { registerTabKind } from '../../registry';
 import type { TabKindHostContext, TabKindPlugin } from '../../types';
@@ -108,25 +109,19 @@ function SideChatTabBody({
 
   if (hostIsDraft) {
     return (
-      <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-        {t('rightSidebar.tabs.sideChat.needsHostMessage')}
-      </div>
+      <CenteredState icon={MessagesSquare} label={t('rightSidebar.tabs.sideChat.needsHostMessage')} />
     );
   }
 
   if (failed) {
     return (
-      <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-        {t('rightSidebar.tabs.sideChat.createFailed')}
-      </div>
+      <CenteredState icon={AlertCircle} label={t('rightSidebar.tabs.sideChat.createFailed')} />
     );
   }
 
   if (!sessionId) {
     return (
-      <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-        {t('rightSidebar.tabs.sideChat.creating')}
-      </div>
+      <CenteredState icon={LoaderCircle} spinning label={t('rightSidebar.tabs.sideChat.creating')} />
     );
   }
 

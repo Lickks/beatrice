@@ -24,7 +24,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Bot, LoaderCircle, RefreshCw } from 'lucide-react';
+import { AlertCircle, Bot, LoaderCircle } from 'lucide-react';
 import type {
   SubagentProvider,
   SubagentRun,
@@ -37,11 +37,11 @@ import type {
 
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
+import { CenteredState } from '../../CenteredState';
 import type { TabKindHostContext } from '../../types';
 import type { SubagentsState } from './index';
 import { DetailView, type SubagentControlIntent } from './DetailView';
 import { RunList } from './RunList';
-import { CenteredState } from './SubagentChrome';
 import { runMatchesSelection } from './subagentFormat';
 import {
   isCurrentSubagentReadOwner,
@@ -635,16 +635,8 @@ function ScopedSubagentsBody({
       <CenteredState
         icon={AlertCircle}
         label={t('rightSidebar.subagents.loadFailed')}
-        action={
-          <button
-            type="button"
-            onClick={() => void loadRuns()}
-            className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-3 text-12 text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-          >
-            <RefreshCw size={13} aria-hidden="true" />
-            {t('rightSidebar.subagents.retry')}
-          </button>
-        }
+        actionLabel={t('rightSidebar.subagents.retry')}
+        onAction={() => void loadRuns()}
       />
     );
   }
