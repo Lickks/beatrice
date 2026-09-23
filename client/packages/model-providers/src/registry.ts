@@ -195,7 +195,7 @@ function hasEnabledAgentRuntime(provider: Provider, agent: AgentKind): boolean {
 }
 
 /** 该 agent 兼容的所有供应商（不论连接与否）—— 供应商页「可用」列表用。 */
-export function providersForAgent(views: ProviderView[], agent: AgentKind): ProviderView[] {
+export function providersForAgent(views: readonly ProviderView[], agent: AgentKind): ProviderView[] {
   return views.filter((p) => hasEnabledAgentRuntime(p, agent));
 }
 

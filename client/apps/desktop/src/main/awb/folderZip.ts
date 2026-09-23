@@ -594,8 +594,7 @@ export async function packLocalFolderToZip(
 
     for (const item of out.files) {
       const source = fsSync.createReadStream(item.localPath);
-      // size hint lets the zip module write accurate headers without seeking.
-      zip.append(source, { name: item.zipPath, size: item.size });
+      zip.append(source, { name: item.zipPath });
       // One entry in flight: wait until archiver finished this entry so at
       // most one file stream is buffered at a time (fixed memory bound).
       // NOTE: never call source.close() here — closing the read stream while

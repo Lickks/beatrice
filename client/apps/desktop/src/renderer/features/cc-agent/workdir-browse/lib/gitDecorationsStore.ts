@@ -147,7 +147,8 @@ function commitStatus(
 function refreshStatus(store: GitDecorationStore): Promise<void> {
   if (store.statusInFlight) return store.statusInFlight;
   const gen = ++store.statusGen;
-  const run = (async () => {
+  let run: Promise<void> | null = null;
+  run = (async () => {
     try {
       const result = await window.electronAPI.fileBrowser.gitStatus({
         workdir: store.workdir,
@@ -205,7 +206,8 @@ function refreshIgnoredForCurrentListed(store: GitDecorationStore): Promise<void
   const pending = computePendingIgnorePaths(store);
   if (pending.length === 0) return Promise.resolve();
   const gen = ++store.ignoreGen;
-  const run = (async () => {
+  let run: Promise<void> | null = null;
+  run = (async () => {
     try {
       const result = await window.electronAPI.fileBrowser.gitCheckIgnore({
         workdir: store.workdir,
@@ -215,23 +217,18 @@ function refreshIgnoredForCurrentListed(store: GitDecorationStore): Promise<void
       if (gen !== store.ignoreGen) return;
       for (const path of pending) store.ignoreQueried.add(path);
       const ignored = ignoredPathSetFromList(Array.isArray(result?.paths) ? result.paths : []);
-      let next = store.snapshot.ignoredPathSet;
-      let changed = false;
+      const current = store.snapshot.ignoredPathSet;
+      let next: Set<string> | null = null;
       for (const path of ignored) {
-        if (!next.has(path)) {
-          if (!changed) {
-            next = new Set(next);
-            changed = true;
-          }
-          next.add(path);
-        }
+        if (!current.has(path)) (next ??= new Set(current)).add(path);
       }
+      let changed = next !== null;
       if (result?.truncated && !store.snapshot.truncated) {
         store.snapshot = { ...store.snapshot, truncated: true };
         changed = true;
       }
       if (!changed) return;
-      store.snapshot = { ...store.snapshot, ignoredPathSet: next };
+      store.snapshot = { ...store.snapshot, ignoredPathSet: next ?? current };
       emit(store);
     } catch (err) {
       log.warn('gitCheckIgnore failed', err);

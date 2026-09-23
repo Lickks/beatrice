@@ -1237,7 +1237,9 @@ function ModelSelectorContentView({
   // 可能指向 suspended 来源(实际路由口径),connected 里查不到会误判 Fast 不可用。
   const fastEditable = (providerId: string | null, m: RowModel): boolean => {
     if (!onFastModeChange || !hasFastModeCap || !currentAgentKind) return false;
-    const provider = findProviderForAgent(providers, providerId ?? activeSourceId, currentAgentKind);
+    const sourceId = providerId ?? activeSourceId;
+    if (!sourceId) return false;
+    const provider = findProviderForAgent(providers, sourceId, currentAgentKind);
     return modelSupportsFastMode(provider, m.id, currentAgentKind);
   };
 

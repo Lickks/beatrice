@@ -547,7 +547,8 @@ export class PtyManager {
       }
     });
 
-    session.exitDisposer = input.pty.onExit(({ exitCode, signal, reason }) => {
+    // reason 只有 AWB 终端（termBridge）会带，node-pty 的事件类型里没有。
+    session.exitDisposer = input.pty.onExit(({ exitCode, signal, reason }: { exitCode: number; signal?: number; reason?: string }) => {
       const exitInfo: ExitInfo = {
         code: typeof exitCode === 'number' ? exitCode : null,
         signal: signal != null ? String(signal) : null,
