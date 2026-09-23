@@ -18,8 +18,13 @@ from awb_common.store.base import Store
 _lock = threading.Lock()
 
 
+def _is_test_database(name: str) -> bool:
+    return name == "awb_smoke" or name.startswith("awb_test_")
+
+
 def mysql_from_env(*, database: str | None = None) -> MysqlConfig:
-    # Prefer AWB_MYSQL_TEST_DATABASE so smokes never wipe the live lab DB (`awb`).
+    # 用例会清空这个库的所有表。``awb`` 账号对 lab 的 beatrice_control / beatrice_node_*
+    # 也有全权，``AWB_MYSQL_DATABASE`` 在 lab 容器里正指向它们，所以只认测试库名。
     base = MysqlConfig.from_parts(
         host=os.environ.get("AWB_MYSQL_HOST", "127.0.0.1"),
         port=int(os.environ.get("AWB_MYSQL_PORT", "3306")),
@@ -32,7 +37,30 @@ def mysql_from_env(*, database: str | None = None) -> MysqlConfig:
     )
     if database:
         base.database = database
+    elif not _is_test_database(base.database):
+        raise RuntimeError(
+            f"拒绝在非测试库 {base.database!r} 上跑用例（会清表）；"
+            "设 AWB_MYSQL_TEST_DATABASE=awb_test_<名字>"
+        )
     return base
+
+
+def ensure_test_database() -> None:
+    """建好 ``mysql_from_env()`` 指向的测试库（``awb`` 对 ``awb_test_%`` 有建库权限）。"""
+    import pymysql
+
+    cfg = mysql_from_env()
+    kwargs = cfg.connect_kwargs(database="")
+    kwargs.pop("database", None)
+    connection = pymysql.connect(**kwargs)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"CREATE DATABASE IF NOT EXISTS `{cfg.database}` "
+                "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+    finally:
+        connection.close()
 
 
 def wait_mysql(cfg: MysqlConfig, timeout: float = 60.0) -> None:

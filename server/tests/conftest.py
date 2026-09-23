@@ -3,14 +3,51 @@
 这里放两类东西，都是**所有用例共有**的问题，不是某个文件的私事：
 
 1. 模块级缓存的清理（``_reset_secret_filter_cache``，见其 docstring）。
-2. Windows 上跑不了的那部分：``os.chown`` 根本不存在，真 MySQL 也不在。
-   前者就地补上让它**真跑断言**；后者明确跳过并说明理由，别让它拖慢整轮。
+2. Windows 上跑不了的那部分：``os.chown`` 根本不存在，就地补上让它**真跑断言**。
+3. 真 MySQL 从哪来：本机 127.0.0.1 没有就借远程测试机那台，每个 checkout 用自己的
+   ``awb_test_<目录名>`` 库，并行会话互不清表；两处都连不上才跳过。
 """
 
 import os
+import re
 import socket
+from pathlib import Path
 
 import pytest
+
+#: 远程测试机的 lab MySQL（见 docs/guides/开发手册-远程测试机.md）。开发工作区没有
+#: MySQL，借它跑连库用例；测试机容器里 ``AWB_MYSQL_HOST`` 已设，不走这条。
+_LAB_MYSQL_HOST = "10.0.9.227"
+
+
+def _reachable(host: str, port: int, timeout: float = 1.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _configure_mysql() -> bool:
+    """定下 ``AWB_MYSQL_HOST`` 与 ``AWB_MYSQL_TEST_DATABASE``，建好测试库；返回能否连库。"""
+    port = int(os.environ.get("AWB_MYSQL_PORT", "3306"))
+    if "AWB_MYSQL_HOST" not in os.environ and not _reachable("127.0.0.1", port):
+        if not _reachable(_LAB_MYSQL_HOST, port):
+            return False
+        os.environ["AWB_MYSQL_HOST"] = _LAB_MYSQL_HOST
+    if not _reachable(os.environ.get("AWB_MYSQL_HOST", "127.0.0.1"), port):
+        return False
+    if "AWB_MYSQL_TEST_DATABASE" not in os.environ:
+        # ponytail: 按 checkout 目录分库；同一 checkout 同时跑两轮仍会互相清表
+        slug = re.sub(r"[^a-z0-9]+", "_", Path(__file__).resolve().parents[2].name.lower())
+        os.environ["AWB_MYSQL_TEST_DATABASE"] = f"awb_test_{slug}"[:64]
+    from test_mysql_util import ensure_test_database
+
+    ensure_test_database()
+    return True
+
+
+_MYSQL_OK = _configure_mysql()
 
 
 @pytest.fixture(autouse=True)
@@ -47,19 +84,9 @@ def _windows_has_no_chown(monkeypatch):
 
 
 #: 真 MySQL 依赖：这些模块 import 了 ``test_mysql_util`` 的构造器，用例体一律要
-#: 连库。本机没有 MySQL（Server 跑在远程 lab），不拦的话每个用例在 ``wait_mysql``
-#: 里干等 90 秒——整轮就是这样从十几秒拖成十几分钟的。
+#: 连库。连不上时不拦的话每个用例在 ``wait_mysql`` 里干等 90 秒——整轮就是这样
+#: 从十几秒拖成十几分钟的。
 _MYSQL_MODULE_MARKERS = ("store_for_test", "wait_mysql", "mysql_from_env", "settings_for_test")
-
-
-def _mysql_reachable(timeout: float = 1.0) -> bool:
-    host = os.environ.get("AWB_MYSQL_HOST", "127.0.0.1")
-    port = int(os.environ.get("AWB_MYSQL_PORT", "3306"))
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
 
 
 def pytest_collection_modifyitems(config, items):
@@ -68,9 +95,9 @@ def pytest_collection_modifyitems(config, items):
     判据是「模块里有没有 import 那几个构造器」，不是硬编码文件名：新写的连库用例
     自动被覆盖，不必回来改这里。
     """
-    if _mysql_reachable():
+    if _MYSQL_OK:
         return
-    skip = pytest.mark.skip(reason="需要 MySQL（本机没起，Server 测试跑在远程 lab）")
+    skip = pytest.mark.skip(reason="需要 MySQL（本机和远程测试机的 MySQL 都连不上）")
     for item in items:
         module = getattr(item, "module", None)
         if module is None:

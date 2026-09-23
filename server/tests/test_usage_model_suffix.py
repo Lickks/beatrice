@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from awb_common.store.models import TurnRow
-from awb_common.store.types import new_id
+from awb_common.store.types import _now, new_id
 from awb_common.store.usage import USER_TURN_SOURCE, normalize_model_id, usage_note
 from test_mysql_util import store_for_test
 
@@ -44,8 +44,8 @@ def _insert_raw_turn(
                 operator_id=operator.id,
                 status="done",
                 note=usage_note(USER_TURN_SOURCE),
-                created_at="2026-09-16T10:00:00+08:00",
-                finished_at="2026-09-16T10:00:00+08:00",
+                created_at=_now(),
+                finished_at=_now(),
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 cache_read_tokens=cache_read_tokens,

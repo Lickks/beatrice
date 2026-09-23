@@ -115,6 +115,10 @@ class UserProjectionStoreTests(unittest.TestCase):
             self.assertEqual(store.create_calls, [])
 
 
+@unittest.skipIf(
+    os.name == "posix" and os.geteuid() != 0,
+    "需要 root：节点启动要 bwrap 沙箱自检并 useradd 建 operator 用户",
+)
 class DownloadTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tempdir = tempfile.TemporaryDirectory(prefix="awb-download-test-")
