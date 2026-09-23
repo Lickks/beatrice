@@ -20,7 +20,9 @@ git lfs version
 ## 安装
 
 安装只走仓库根的 `install:deps`——它调 `scripts/bun-install.mjs`，统一补
-`--os=win32 --cpu=x64` 与 `--frozen-lockfile`，不要直接跑裸 `bun install`。
+`--frozen-lockfile`，不要直接跑裸 `bun install`。Windows 上补 `--os=win32 --cpu=x64`，
+只装发行目标；Linux 开发工作区装本机平台的包并 `--ignore-scripts`（没有编译工具链、
+不起 Electron），装完自动补 better-sqlite3 的预编译包，够跑类型检查和单测。
 
 ```bash
 git clone https://github.com/makecindy/cindy.git

@@ -3,8 +3,9 @@
  * bun install 的统一入口。
  *
  * 两项契约由本脚本坐实，bun 自己不读配置文件：
- *   - 安装目标只装 win32/x64：客户端只发 win32-x64，bun 没有
- *     supportedArchitectures 这类配置项，只能在这里补 --os / --cpu 旗标
+ *   - 安装目标按宿主机定：Windows 只装 win32/x64（客户端只发 win32-x64，bun 没有
+ *     supportedArchitectures 这类配置项，只能补 --os / --cpu 旗标）；Linux 开发工作区
+ *     装本机平台、跳过依赖的 install 脚本，装完补 better-sqlite3 预编译包
  *   - 默认 frozen lockfile：bun 只有 --frozen-lockfile 命令行旗标
  *
  * 用法：
@@ -16,10 +17,11 @@
 import { spawnSync } from 'node:child_process';
 
 import { resolveBunInvocation, usableBunExecPath } from './shared/bun-invocation.mjs';
-import { windowsInstallTargetArgs } from './shared/windows-install-target.mjs';
+import { ensureRootNodeNativeBinding } from './ensure-deps.mjs';
+import { installTargetArgs } from './shared/windows-install-target.mjs';
 
 const passthrough = process.argv.slice(2);
-const args = ['install', ...windowsInstallTargetArgs(), ...passthrough];
+const args = ['install', ...installTargetArgs(), ...passthrough];
 const hasFrozenFlag = args.some(
   (arg) => arg === '--frozen-lockfile' || arg === '--no-frozen-lockfile',
 );
@@ -53,3 +55,6 @@ if (result.status !== 0) {
   console.error('   请改用 bun add <pkg> / bun remove <pkg>，或加 --no-frozen-lockfile 重试。');
   process.exit(result.status ?? 1);
 }
+
+// --ignore-scripts 连 better-sqlite3 的预编译下载也跳过了，单测要它，单独补
+if (process.platform !== 'win32') ensureRootNodeNativeBinding();

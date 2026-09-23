@@ -18,7 +18,7 @@ copyleft、未锁定 Rust 依赖和未登记的二进制资产。
 
 闭包按显式安装目标收集，产物内容不受生成机器上装了哪些平台可选包影响。安装目标
 是 win32-x64，单一来源为 `scripts/shared/windows-install-target.mjs`：bun 没有
-`supportedArchitectures` 这类配置项，`bun run install:deps` 用 `--os=win32
---cpu=x64` 旗标装这一组。生成器判断可选依赖是否存在靠 `node_modules` 里有没有
+`supportedArchitectures` 这类配置项，Windows 上 `bun run install:deps` 用 `--os=win32
+--cpu=x64` 旗标装这一组。Linux 开发工作区装的是本机平台的包，声明要在 Windows 检出上生成。生成器判断可选依赖是否存在靠 `node_modules` 里有没有
 对应目录，所以目标平台是必填的——省掉它会让生成直接失败，而不是静默产出与本机
 相关的声明。

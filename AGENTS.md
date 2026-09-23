@@ -59,7 +59,7 @@ git worktree add -b task/<name> .beatrice-worktrees/<name> Beatrice
 ```
 
 - 不要用 `.cindy-worktrees/` 和 `beatrice/*`：那是产品托管 worktree 的目录和分支前缀，混用就分不清哪些归产品回收
-- 新 worktree 自己 `bun install`，不要软链主检出的 `node_modules`
+- 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测
 - 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck` → rebase 到最新 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
 - 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 只有一套，多个任务排队用

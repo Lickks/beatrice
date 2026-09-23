@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 import { resolveBunInvocation, usableBunExecPath } from './shared/bun-invocation.mjs';
-import { windowsInstallTargetArgs } from './shared/windows-install-target.mjs';
+import { installTargetArgs } from './shared/windows-install-target.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const ENTRY_FILE = fileURLToPath(import.meta.url);
@@ -277,11 +277,11 @@ function createElectronInstallEnv() {
 
 /**
  * bun install 的调用形态：默认补 --frozen-lockfile（bun 不读配置文件里的这一项），
- * 并带上 win32-x64 安装目标——bun 没有 supportedArchitectures 的配置等价物，
+ * 并按宿主机带上安装目标——bun 没有 supportedArchitectures 的配置等价物，
  * 只有命令行旗标，见 scripts/shared/windows-install-target.mjs 的单一来源。
  */
 export function resolveBunInstallInvocation(args = [], env = process.env, exists = fs.existsSync, options = {}) {
-  const bunArgs = ['install', ...windowsInstallTargetArgs(), ...args];
+  const bunArgs = ['install', ...installTargetArgs(options.platform), ...args];
   if (!bunArgs.includes('--no-frozen-lockfile') && !bunArgs.includes('--frozen-lockfile')) {
     bunArgs.push('--frozen-lockfile');
   }
@@ -650,7 +650,7 @@ function probeRootBetterSqliteNodeAbi() {
   return `${result.stderr || result.stdout || `exit ${result.status}`}`.trim();
 }
 
-function ensureRootNodeNativeBinding() {
+export function ensureRootNodeNativeBinding() {
   const failure = probeRootBetterSqliteNodeAbi();
   if (!failure) {
     log(`${ELECTRON_NATIVE_MODULE} root Node ABI 已就绪`);

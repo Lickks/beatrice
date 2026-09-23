@@ -127,23 +127,22 @@ test("the client workspace manifest declares bun and no retired platform package
 	}
 });
 
-test("install:deps targets exactly win32/x64 and keeps the lockfile frozen", () => {
+test("install:deps targets exactly win32/x64 on Windows and keeps the lockfile frozen", async () => {
 	const installTarget = read("scripts/shared/windows-install-target.mjs");
 	assert.match(
 		installTarget,
 		/WINDOWS_INSTALL_TARGET\s*=\s*\{\s*os:\s*"win32",\s*cpu:\s*"x64",?\s*\}/,
+		"发行目标只有 win32-x64 一个，不得出现跨平台矩阵",
 	);
-	assert.match(installTarget, /"--os=win32"/);
-	assert.match(installTarget, /"--cpu=x64"/);
-	assert.doesNotMatch(
-		installTarget,
-		/darwin|linux|arm64/,
-		"安装目标不得再出现跨平台矩阵",
-	);
+
+	const { installTargetArgs } = await import("../shared/windows-install-target.mjs");
+	assert.deepEqual(installTargetArgs("win32"), ["--os=win32", "--cpu=x64"]);
+	// Linux 开发工作区只跑类型检查和单测：装宿主平台，不带任何 --os / --cpu
+	assert.deepEqual(installTargetArgs("linux"), ["--ignore-scripts"]);
 
 	const wrapper = read("scripts/bun-install.mjs");
 	assert.match(wrapper, /--frozen-lockfile/);
-	assert.match(wrapper, /windowsInstallTargetArgs/);
+	assert.match(wrapper, /installTargetArgs\(\)/);
 });
 
 test("every npm/pnpm/npx/corepack mention is an allowlisted, justified exception", () => {

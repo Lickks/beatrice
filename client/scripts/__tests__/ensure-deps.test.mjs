@@ -6,23 +6,26 @@ import test from 'node:test';
 
 import { resolveBunInstallInvocation } from '../ensure-deps.mjs';
 
-test('runs bun directly with the win32-x64 install target and frozen lockfile', () => {
-  // bun 是单一原生可执行文件，没有包管理器入口形态分支；install 一律补上
-  // --frozen-lockfile 与 win32-x64 安装目标（bun 无 supportedArchitectures 配置项）。
-  const bunPath = '/Users/dev/.bun/bin/bun';
+test('on Windows installs the win32-x64 release target with frozen lockfile', () => {
+  // bun 无 supportedArchitectures 配置项，发行目标只能靠 --os / --cpu 旗标。
+  const invocation = resolveBunInstallInvocation([], { npm_execpath: 'C:/bun/bun.exe' }, () => true, {
+    platform: 'win32',
+    comSpec: 'C:/Windows/System32/cmd.exe',
+  });
+  assert.equal(invocation.displayCommand, 'bun install --os=win32 --cpu=x64 --frozen-lockfile');
+});
+
+test('on Linux dev workspaces installs host-platform packages without dependency scripts', () => {
+  // 开发工作区没有编译工具链、也不起 Electron：装宿主平台的 optional 包，跳过
+  // node-pty 编译 / electron 下载这类依赖脚本。
+  const bunPath = '/home/dev/.local/bin/bun';
   assert.deepEqual(
-    resolveBunInstallInvocation([], { npm_execpath: bunPath }, () => true, { platform: 'darwin' }),
+    resolveBunInstallInvocation([], { npm_execpath: bunPath }, () => true, { platform: 'linux' }),
     {
       command: bunPath,
-      args: [
-        'install',
-        '--os=win32',
-        '--cpu=x64',
-        '--frozen-lockfile',
-      ],
+      args: ['install', '--ignore-scripts', '--frozen-lockfile'],
       shell: false,
-      displayCommand:
-        'bun install --os=win32 --cpu=x64 --frozen-lockfile',
+      displayCommand: 'bun install --ignore-scripts --frozen-lockfile',
     },
   );
 });
