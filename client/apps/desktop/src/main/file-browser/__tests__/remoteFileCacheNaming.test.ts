@@ -58,8 +58,9 @@ describe('remote file cache naming', () => {
 
     expect(path.basename(dest)).toBe('发版说明.md');
     expect(path.dirname(path.dirname(dest))).toBe(getRemoteFileCacheRoot());
-    // 版本目录承载内部标识,文件名不再带它。
-    expect(path.basename(path.dirname(dest))).toMatch(/^[0-9a-f]{20}-5-1700000000123$/);
+    // 版本目录承载内部标识,文件名不再带它。v2 段是 size+mtimeMs 的精确哈希,
+    // 不再是取整拼接——避免亚毫秒差异被 Math.round 抹平导致版本误命中。
+    expect(path.basename(path.dirname(dest))).toMatch(/^[0-9a-f]{20}-v2-[0-9a-f]{20}$/);
     await expect(fs.readFile(dest, 'utf8')).resolves.toBe(bytes);
 
     await expect(findStaleCached(id)).resolves.toBe(dest);

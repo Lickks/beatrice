@@ -8,9 +8,9 @@
  *    不经 relay),下载完 best-effort 删中转对象。
  *
  * 缓存:userData/remote-file-cache/<版本目录>/<远端原文件名>,版本目录 =
- * sha1(transport+端点+workdir+relPath)-size-mtimeMs——远端文件变了版本目录即
- * 变,天然失效;命中直接复用(2GB 不用重拉)。LRU 按字节上限逐出(atime 用
- * 文件 mtime 近似:命中时 touch)。
+ * sha1(transport+端点+workdir+relPath)-v2-sha256(size+mtimeMs)——远端文件变了
+ * 版本目录即变,天然失效;命中直接复用(2GB 不用重拉)。LRU 按字节上限逐出
+ * (atime 用文件 mtime 近似:命中时 touch)。
  *
  * 内部标识只出现在目录名上:副本会被「定位 / 复制 / 用默认程序打开」直接端到
  * 用户面前,文件名必须就是远端那个名字。
@@ -146,27 +146,43 @@ function sanitizeBaseName(name: string): string {
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(cleaned) ? `_${cleaned}` : cleaned;
 }
 
-/** 截短到 maxLen 且**保留扩展名**:缓存副本的应用内预览(xdt-file:// 白名单、
+/** 截短到 maxBytes UTF-8 字节且**保留扩展名**:缓存副本的应用内预览(xdt-file:// 白名单、
  *  图片/视频分派)按缓存文件名的扩展名判定,截断丢了 .png/.mp4 会 415。
  *  超长"扩展名"(最后一个点离结尾很远)按无扩展名处理,不为它牺牲主干。 */
-function shortenKeepExt(name: string, maxLen: number): string {
-  if (name.length <= maxLen) return name;
+function shortenKeepExt(name: string, maxBytes: number): string {
+  if (Buffer.byteLength(name, 'utf8') <= maxBytes) return name;
+  const truncate = (text: string, budget: number) => {
+    let result = '';
+    for (const character of text) {
+      const bytes = Buffer.byteLength(character, 'utf8');
+      if (bytes > budget) break;
+      result += character;
+      budget -= bytes;
+    }
+    return result;
+  };
   const ext = path.extname(name);
-  if (ext.length > 1 && ext.length <= 16) {
-    return name.slice(0, Math.max(1, maxLen - ext.length)) + ext;
+  const extBytes = Buffer.byteLength(ext, 'utf8');
+  if (ext.length > 1 && extBytes <= 16) {
+    return truncate(name.slice(0, -ext.length), maxBytes - extBytes) + ext;
   }
-  return name.slice(0, maxLen);
+  return truncate(name, maxBytes);
 }
 
 function cachePathFor(id: RemoteFileIdentity): string {
-  // 版本目录 `<路径身份>-<size>-<mtime 取整>` 变 = 新版本;前缀段稳定 = 断线时
-  // 可按它找"最近一次成功取回的副本"。文件名保持远端原名给用户看。
+  // 版本目录 `<路径身份>-v2-<size+mtime 精确哈希>` 变 = 新版本;前缀段稳定 =
+  // 断线时可按它找"最近一次成功取回的副本"。v2 段避免旧版本(直接拼
+  // Math.round(mtimeMs))里被取整抹掉的亚毫秒差异,被误当成同一版本命中——
+  // 两份 mtimeMs 只差零点几毫秒时会四舍五入成同一个整数,取整方案会把
+  // 后一份内容当作命中前一份的旧缓存直接复用,读到过期字节。旧格式目录
+  // 名不再匹配新计算方式,不会被误当精确命中(findStaleCached 兜底扫描
+  // 仍能找到它们离线展示)。文件名保持远端原名给用户看。
   const base = shortenKeepExt(sanitizeBaseName(path.basename(id.relPath)) || 'file', 80);
-  return path.join(
-    cacheDir(),
-    `${prefixHashFor(id)}-${id.size}-${Math.round(id.mtimeMs)}`,
-    base,
-  );
+  const version = createHash('sha256')
+    .update(JSON.stringify([id.size, id.mtimeMs]))
+    .digest('hex')
+    .slice(0, 20);
+  return path.join(cacheDir(), `${prefixHashFor(id)}-v2-${version}`, base);
 }
 
 /** 版本目录里的成品副本(`.part` 是取回中的临时文件,不算);不是目录返回 null。 */
@@ -272,23 +288,12 @@ export async function fetchRemoteFileToCache(
     } finally {
       await fs.rm(tmp, { force: true }).catch(() => undefined);
     }
-    // 新版本落地即清同路径旧版本目录:被更新文件的历史副本不再占位等 LRU,
-    // 断线兜底也只会捞到最新成功副本。
-    void (async () => {
-      const prefix = `${prefixHashFor(id)}-`;
-      const currentDir = path.dirname(dest);
-      const names = await fs.readdir(cacheDir()).catch(() => [] as string[]);
-      for (const n of names) {
-        const full = path.join(cacheDir(), n);
-        if (!n.startsWith(prefix) || full === currentDir) continue;
-        // 目录里有 .part = 另一个版本正在取回,删了会让那次 rename 失败、
-        // 更新中的文件回落旧内容——只清已完成的旧版本副本。
-        const inner = await fs.readdir(full).catch(() => [] as string[]);
-        if (inner.some((f) => f.endsWith('.part'))) continue;
-        await fs.rm(full, { recursive: true, force: true }).catch(() => undefined);
-      }
-      await evictLru(dest);
-    })().catch((err) => log.warn('cache cleanup failed', { error: String(err) }));
+    // 不再在新版本落地时连带清掉同路径的其它版本目录:另一个预览可能正
+    // 打开着刚被换下的旧版本(同一远端路径、旧 size/mtime),这里在它文件
+    // 描述符仍然有效时把目录整个删掉,会让那个预览当场读不到文件。旧版本
+    // 的回收交给按字节预算 + mtime 的既有 LRU(evictLru 的 protectPath 只
+    // 保护本次刚落地的这份,其余按访问时间正常参与竞争,不再被这里抢跑)。
+    void evictLru(dest).catch((err) => log.warn('cache cleanup failed', { error: String(err) }));
     return dest;
   })();
 

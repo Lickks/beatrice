@@ -1,0 +1,127 @@
+/**
+ * 远程文件缓存的版本命名与并发落地:两个真正不同的版本(size/mtimeMs 有一项
+ * 不同)必须各自保留内容,不能互相覆盖或提前删除对方——旧实现在新版本落地时
+ * 会连带清掉同路径下"看起来是旧版本"的其它目录,只要另一个并发取回正在往
+ * 那个目录写内容,就会被这次清理打断(接入 62cd2bfda)。
+ */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const userDataDir = path.join(os.tmpdir(), `remote-file-cache-versions-${randomUUID()}`);
+
+vi.mock('electron', () => ({ app: { getPath: () => userDataDir } }));
+vi.mock('../../appSessionState.js', () => ({ dataOwnerStorageKey: (id: string) => id }));
+vi.mock('../../logger.js', () => ({
+  createLogger: () => ({ trace: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+}));
+
+const { fetchRemoteFileToCache, putCachedContent, findStaleCached, __cacheTesting } = await import(
+  '../remote-file-cache'
+);
+
+const baseId = {
+  transport: 'device' as const,
+  endpointId: 'device',
+  workdir: '/repo',
+  relPath: 'a.txt',
+  size: 3,
+  mtimeMs: 1000.1,
+};
+
+function barrier() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+afterEach(async () => {
+  await fs.rm(userDataDir, { recursive: true, force: true });
+});
+
+describe('remote file cache versions', () => {
+  it.each([true, false])('retains both returned versions when old finishes last: %s', async (oldLast) => {
+    const older = baseId;
+    const newer = { ...baseId, mtimeMs: 2000 };
+    const oldPath = __cacheTesting.cachePathFor(older);
+    const newPath = __cacheTesting.cachePathFor(newer);
+    const started = barrier();
+    const release = barrier();
+    // 慢的那次先开始、后完成;先完成的那次不得清掉另一次仍在写的目录。
+    const slow = fetchRemoteFileToCache(
+      oldLast ? older : newer,
+      async (dest) => {
+        started.resolve();
+        await release.promise;
+        await fs.writeFile(dest, oldLast ? 'old' : 'new');
+      },
+      vi.fn(),
+    );
+    await started.promise;
+    try {
+      await fetchRemoteFileToCache(
+        oldLast ? newer : older,
+        (dest) => fs.writeFile(dest, oldLast ? 'new' : 'old'),
+        vi.fn(),
+      );
+    } finally {
+      release.resolve();
+    }
+    await slow;
+    await expect(fs.readFile(oldPath, 'utf8')).resolves.toBe('old');
+    await expect(fs.readFile(newPath, 'utf8')).resolves.toBe('new');
+  });
+
+  it.each(['文'.repeat(70), '😀'.repeat(60)])('bounds multibyte cache components: %s', async (stem) => {
+    const file = { ...baseId, relPath: `${stem}.txt` };
+    const result = await fetchRemoteFileToCache(file, (dest) => fs.writeFile(dest, 'new'), vi.fn());
+    await expect(fs.readFile(result, 'utf8')).resolves.toBe('new');
+    expect(Buffer.byteLength(path.basename(result), 'utf8')).toBeLessThanOrEqual(80);
+    expect(path.extname(result)).toBe('.txt');
+    const inline = { ...file, mtimeMs: 2000 };
+    await putCachedContent(inline, 'end');
+    await expect(fs.readFile(__cacheTesting.cachePathFor(inline), 'utf8')).resolves.toBe('end');
+  });
+
+  it('distinguishes same-size sub-millisecond versions in downloads and write-through', async () => {
+    await putCachedContent(baseId, 'old');
+    const changed = { ...baseId, mtimeMs: 1000.2 };
+    const executor = vi.fn((dest: string) => fs.writeFile(dest, 'new'));
+    const newPath = await fetchRemoteFileToCache(changed, executor, vi.fn());
+    expect(executor).toHaveBeenCalledOnce();
+    await expect(fs.readFile(newPath, 'utf8')).resolves.toBe('new');
+    const hit = vi.fn();
+    expect(await fetchRemoteFileToCache(changed, hit, vi.fn())).toBe(newPath);
+    expect(hit).not.toHaveBeenCalled();
+    await putCachedContent({ ...baseId, mtimeMs: 1000.3 }, 'end');
+    await expect(
+      fs.readFile(__cacheTesting.cachePathFor({ ...baseId, mtimeMs: 1000.3 }), 'utf8'),
+    ).resolves.toBe('end');
+  });
+
+  it('keeps a legacy rounded-mtime version directory available offline without treating it as an exact hit', async () => {
+    // 旧版目录名是 `<prefixHash>-<size>-<Math.round(mtimeMs)>`(无 v2 段);
+    // 新计算方式改用精确哈希,两者目录名不再重合,新代码不会误把旧目录当
+    // 精确命中,但 findStaleCached 的前缀扫描仍要能找到它离线展示。
+    const exact = { ...baseId, mtimeMs: 1000 };
+    const currentPath = __cacheTesting.cachePathFor(exact);
+    const cacheRoot = path.dirname(path.dirname(currentPath));
+    const legacyPrefix = path.basename(path.dirname(currentPath)).split('-v2-')[0];
+    const legacyDir = path.join(cacheRoot, `${legacyPrefix}-3-1000`);
+    const legacyFile = path.join(legacyDir, 'a.txt');
+    await fs.mkdir(legacyDir, { recursive: true });
+    await fs.writeFile(legacyFile, 'old');
+
+    await expect(findStaleCached(exact)).resolves.toBe(legacyFile);
+
+    const executor = vi.fn((dest: string) => fs.writeFile(dest, 'new'));
+    await expect(fetchRemoteFileToCache(exact, executor, vi.fn())).resolves.toBe(currentPath);
+    expect(executor).toHaveBeenCalledOnce();
+    await expect(fs.readFile(currentPath, 'utf8')).resolves.toBe('new');
+  });
+});
