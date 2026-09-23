@@ -120,7 +120,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     )
     from awb_common.node_tokens import NodeTokenSigner, load_or_create_private_key
     from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX, VALID_ENGINES
-    from awb_cp.model_catalog import ModelCatalogSnapshotManager
+    from awb_cp.model_catalog import (
+        ModelCatalogSnapshotManager,
+        catalog_read_is_authoritative,
+        infer_catalog_engine,
+        infer_catalog_mode,
+    )
     from awb_cp.client_release import (
         ClientReleaseError,
         ClientReleaseService,
@@ -580,48 +585,66 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             key=lambda node: (node.get("status") != "online", str(node.get("id") or "")),
         )
 
-    def _fetch_model_catalog_snapshot() -> tuple[Any, str]:
+    def _fetch_engine_model_catalog_snapshot(engine: str) -> tuple[Any, str]:
         failures: list[str] = []
         nodes = _runtime_applied_model_nodes()
         if not nodes:
             raise ControlPlaneError(
                 "no execution node has applied the current runtime config for model catalog refresh"
             )
+        params = {} if engine == ENGINE_CLAUDE else {"engine": engine}
+        expected_mode = _catalog_mode_for(engine)
         for node in nodes:
             node_id = str(node.get("id") or "")
             try:
-                result = _node_admin_call(node_id, "model_catalog_refresh", {})
-                return result.get("catalog", result) if isinstance(result, dict) else result, node_id
+                result = _node_admin_call(node_id, "model_catalog_refresh", params)
+                catalog = result.get("catalog", result) if isinstance(result, dict) else result
             except ControlPlaneError as error:
                 failures.append(f"{node_id}: {error}")
+                continue
+
+            if not catalog_read_is_authoritative(catalog):
+                source = (
+                    str(catalog.get("source") or "unknown")
+                    if isinstance(catalog, dict)
+                    else "invalid"
+                )
+                reason = (
+                    str(catalog.get("error") or source)
+                    if isinstance(catalog, dict)
+                    else "invalid catalog"
+                )
+                failures.append(f"{node_id}: degraded catalog ({source}): {reason}")
+                continue
+
+            fetched_mode = infer_catalog_mode(catalog)
+            if fetched_mode != expected_mode:
+                failures.append(
+                    f"{node_id}: catalog auth_mode={fetched_mode or 'unknown'}, "
+                    f"expected {expected_mode}"
+                )
+                continue
+
+            fetched_engine = infer_catalog_engine(catalog)
+            if fetched_engine is not None and fetched_engine != engine:
+                failures.append(
+                    f"{node_id}: catalog engine={fetched_engine}, expected {engine}"
+                )
+                continue
+
+            return catalog, node_id
+
+        engine_name = "codex " if engine == ENGINE_CODEX else ""
         raise ControlPlaneError(
-            "no execution node accepted model catalog refresh"
+            f"no execution node returned an authoritative {engine_name}model catalog"
             + (": " + "; ".join(failures) if failures else "")
         )
 
+    def _fetch_model_catalog_snapshot() -> tuple[Any, str]:
+        return _fetch_engine_model_catalog_snapshot(ENGINE_CLAUDE)
+
     def _fetch_codex_model_catalog_snapshot() -> tuple[Any, str]:
-        # 与 _fetch_model_catalog_snapshot 平行——唯一区别是 model_catalog_refresh
-        # 这条节点 RPC 多传一个 engine=codex(node_ops.py 已按这个键转发给
-        # AdminService.model_catalog_refresh),节点侧返回的目录本身已经带
-        # engine="codex" 标注(_list_codex_models),ModelCatalogSnapshotManager
-        # 靠这个标注分桶,不需要在这里另做区分。
-        failures: list[str] = []
-        nodes = _runtime_applied_model_nodes()
-        if not nodes:
-            raise ControlPlaneError(
-                "no execution node has applied the current runtime config for model catalog refresh"
-            )
-        for node in nodes:
-            node_id = str(node.get("id") or "")
-            try:
-                result = _node_admin_call(node_id, "model_catalog_refresh", {"engine": ENGINE_CODEX})
-                return result.get("catalog", result) if isinstance(result, dict) else result, node_id
-            except ControlPlaneError as error:
-                failures.append(f"{node_id}: {error}")
-        raise ControlPlaneError(
-            "no execution node accepted codex model catalog refresh"
-            + (": " + "; ".join(failures) if failures else "")
-        )
+        return _fetch_engine_model_catalog_snapshot(ENGINE_CODEX)
 
     def _catalog_mode_for(engine: str) -> str:
         """这个引擎在 runtime.config 里的认证模式（分桶用）。

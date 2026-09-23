@@ -40,16 +40,24 @@ class _NodeResponse:
         return json.dumps(self.payload).encode("utf-8")
 
 
-def _catalog_result(model_id: str = "claude-sonnet-4-5") -> dict:
-    return {
-        "result": {
-            "catalog": {
-                "source": "gateway",
-                "auth_mode": "gateway",
-                "models": [{"id": model_id}],
-            }
-        }
+def _catalog_result(
+    model_id: str = "claude-sonnet-4-5",
+    *,
+    source: str = "gateway",
+    auth_mode: str = "gateway",
+    engine: str | None = None,
+    error: str | None = None,
+) -> dict:
+    catalog = {
+        "source": source,
+        "auth_mode": auth_mode,
+        "models": [] if not model_id else [{"id": model_id}],
     }
+    if engine is not None:
+        catalog["engine"] = engine
+    if error is not None:
+        catalog["error"] = error
+    return {"result": {"catalog": catalog}}
 
 
 class ModelCatalogRefreshRpcTests(unittest.TestCase):
@@ -241,6 +249,186 @@ class ModelCatalogRefreshRpcTests(unittest.TestCase):
                 "applied the current runtime config", settings["catalog_meta"]["last_error"]
             )
             self.assertTrue(settings["catalog_meta"]["stale"])
+
+    def test_subscription_refresh_fails_over_expired_node(self) -> None:
+        store = sqlite_control_store()
+        claude_requests: list[dict] = []
+        degraded_url = ""
+
+        def urlopen(request, timeout=None):
+            body = json.loads(request.data)
+            if (body.get("params") or {}).get("engine") == "codex":
+                return _NodeResponse(_catalog_result("codex-model", engine="codex"))
+            claude_requests.append(body)
+            if request.full_url.startswith(degraded_url):
+                return _NodeResponse(_catalog_result(
+                    source="static:anthropic HTTP 401",
+                    auth_mode="claude_subscription",
+                    error="anthropic HTTP 401",
+                ))
+            return _NodeResponse(_catalog_result(
+                "claude-opus-4-1",
+                source="anthropic",
+                auth_mode="claude_subscription",
+            ))
+
+        with self._app_client(store, urlopen) as (client, service):
+            service.update_runtime_settings({"auth_mode": "claude_subscription"})
+            nodes = [
+                self._applied_node(service, store, "subscription-a"),
+                self._applied_node(service, store, "subscription-b"),
+            ]
+            ordered_nodes = sorted(nodes, key=lambda node: node["id"])
+            degraded_url = ordered_nodes[0]["public_url"]
+            expected_node_id = ordered_nodes[1]["id"]
+            headers = {"Authorization": "Bearer admin-test"}
+
+            response = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_global_model_catalog_refresh", "params": {}},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            client.app.state.model_catalog_snapshots.wait_for_idle(5)
+
+            settings = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_get", "params": {}},
+            ).json()["result"]
+            self.assertGreaterEqual(len(claude_requests), 2)
+            self.assertTrue(all(request["params"] == {} for request in claude_requests))
+            self.assertEqual(settings["catalog"]["source"], "anthropic")
+            self.assertEqual(settings["catalog"]["models"], [{"id": "claude-opus-4-1"}])
+            self.assertEqual(settings["catalog_meta"]["node_id"], expected_node_id)
+            self.assertFalse(settings["catalog_meta"]["stale"])
+            self.assertIsNone(settings["catalog_meta"]["last_error"])
+
+    def test_codex_refresh_fails_over_degraded_node(self) -> None:
+        store = sqlite_control_store()
+        codex_requests: list[dict] = []
+        degraded_url = ""
+
+        def urlopen(request, timeout=None):
+            body = json.loads(request.data)
+            if (body.get("params") or {}).get("engine") != "codex":
+                return _NodeResponse(_catalog_result())
+            codex_requests.append(body)
+            if request.full_url.startswith(degraded_url):
+                return _NodeResponse(_catalog_result(
+                    source="gateway-stale",
+                    engine="codex",
+                    error="gateway unavailable",
+                ))
+            return _NodeResponse(_catalog_result("gpt-5.6", engine="codex"))
+
+        with self._app_client(store, urlopen) as (client, service):
+            nodes = [
+                self._applied_node(service, store, "codex-a"),
+                self._applied_node(service, store, "codex-b"),
+            ]
+            ordered_nodes = sorted(nodes, key=lambda node: node["id"])
+            degraded_url = ordered_nodes[0]["public_url"]
+            expected_node_id = ordered_nodes[1]["id"]
+            headers = {"Authorization": "Bearer admin-test"}
+
+            response = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_global_codex_model_catalog_refresh", "params": {}},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            client.app.state.codex_model_catalog_snapshots.wait_for_idle(5)
+
+            settings = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_get", "params": {}},
+            ).json()["result"]
+            self.assertGreaterEqual(len(codex_requests), 2)
+            self.assertTrue(
+                all(request["params"] == {"engine": "codex"} for request in codex_requests)
+            )
+            self.assertEqual(settings["codex_catalog"]["models"], [{"id": "gpt-5.6"}])
+            self.assertEqual(settings["codex_catalog_meta"]["node_id"], expected_node_id)
+            self.assertFalse(settings["codex_catalog_meta"]["stale"])
+
+    def test_all_degraded_nodes_keep_last_good_catalog(self) -> None:
+        store = sqlite_control_store()
+        phase = "seed"
+        degraded_calls: list[str] = []
+
+        def urlopen(request, timeout=None):
+            body = json.loads(request.data)
+            if (body.get("params") or {}).get("engine") == "codex":
+                return _NodeResponse(_catalog_result("codex-model", engine="codex"))
+            if phase == "seed":
+                return _NodeResponse(_catalog_result("model-from-last-good"))
+            degraded_calls.append(request.full_url)
+            return _NodeResponse(_catalog_result(
+                "stale-node-copy",
+                source="gateway-stale",
+                error="gateway unavailable",
+            ))
+
+        with self._app_client(store, urlopen) as (client, service):
+            nodes = [
+                self._applied_node(service, store, "degraded-a"),
+                self._applied_node(service, store, "degraded-b"),
+            ]
+            headers = {"Authorization": "Bearer admin-test"}
+            first = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_global_model_catalog_refresh", "params": {}},
+            )
+            self.assertEqual(first.status_code, 200, first.text)
+            client.app.state.model_catalog_snapshots.wait_for_idle(5)
+
+            phase = "degraded"
+            second = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_global_model_catalog_refresh", "params": {}},
+            )
+            self.assertEqual(second.status_code, 200, second.text)
+            client.app.state.model_catalog_snapshots.wait_for_idle(5)
+            self.assertGreaterEqual(len(degraded_calls), 2)
+
+            settings = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_get", "params": {}},
+            ).json()["result"]
+            self.assertEqual(settings["catalog"]["models"], [{"id": "model-from-last-good"}])
+            self.assertTrue(settings["catalog_meta"]["stale"])
+            for node in nodes:
+                self.assertIn(node["id"], settings["catalog_meta"]["last_error"])
+
+    def test_authoritative_empty_catalog_does_not_fail_over(self) -> None:
+        store = sqlite_control_store()
+        claude_calls = 0
+
+        def urlopen(request, timeout=None):
+            nonlocal claude_calls
+            body = json.loads(request.data)
+            if (body.get("params") or {}).get("engine") == "codex":
+                return _NodeResponse(_catalog_result("codex-model", engine="codex"))
+            claude_calls += 1
+            return _NodeResponse(_catalog_result(""))
+
+        with self._app_client(store, urlopen) as (client, service):
+            nodes = [
+                self._applied_node(service, store, "empty-a"),
+                self._applied_node(service, store, "empty-b"),
+            ]
+            expected_node_id = sorted(nodes, key=lambda node: node["id"])[0]["id"]
+            headers = {"Authorization": "Bearer admin-test"}
+            response = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_global_model_catalog_refresh", "params": {}},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            client.app.state.model_catalog_snapshots.wait_for_idle(5)
+
+            snapshot = client.app.state.model_catalog_snapshots.get()
+            self.assertEqual(claude_calls, 1)
+            self.assertEqual(snapshot["catalog"]["models"], [])
+            self.assertEqual(snapshot["catalog_meta"]["node_id"], expected_node_id)
+            self.assertFalse(snapshot["catalog_meta"]["stale"])
 
     def test_refresh_deadline_is_120_seconds(self) -> None:
         with self._app_client(sqlite_control_store(), lambda *a, **k: None) as (client, _service):
