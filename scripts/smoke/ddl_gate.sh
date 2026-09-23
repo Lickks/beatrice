@@ -97,14 +97,27 @@ PY
   # baseline 守的是业务 DDL，不让客户端品牌差异制造假红。
   "$PYTHON" - "$actual" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 path = Path(sys.argv[1])
-lines = [
+raw = [
     line.replace("/*!40101 SET character_set_client = utf8mb4 */;", "/*!50503 SET character_set_client = utf8mb4 */;")
     for line in path.read_text(encoding="utf-8").splitlines()
     if not line.startswith("/*M!999999\\- enable the sandbox mode */")
 ]
+lines = []
+index_lines = []
+for line in raw:
+    if line.startswith("  KEY ") or line.startswith("  UNIQUE KEY "):
+        index_lines.append(line)
+        continue
+    if index_lines:
+        lines.extend(sorted(index_lines, key=lambda item: re.match(r"  (?:UNIQUE )?KEY `([^`]+)`", item).group(1)))
+        index_lines = []
+    lines.append(line)
+if index_lines:
+    lines.extend(sorted(index_lines, key=lambda item: re.match(r"  (?:UNIQUE )?KEY `([^`]+)`", item).group(1)))
 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 
