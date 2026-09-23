@@ -7,15 +7,17 @@
 
 ARG BASE_IMAGE=python:3.11-slim-bookworm
 ARG NODE_BASE_IMAGE=node:22-bookworm-slim
-# Admin UI 用 bun 装依赖与构建。基础镜像里没有 bun，从 npm registry 装
+# Admin UI 与执行节点 bundle 用 bun 装依赖。基础镜像里没有 bun，从 npm registry 装
 # @oven/bun-linux-x64 比 curl install.sh 更可控（不依赖 GitHub 可达性，
 # 走的是与其它依赖同一个 registry）。
 ARG BUN_VERSION=1.3.14
 
-FROM ${NODE_BASE_IMAGE} AS admin-ui-build
+FROM ${NODE_BASE_IMAGE} AS bun-base
 ARG BUN_VERSION
-WORKDIR /opt/awb/admin-ui
 RUN npm install -g bun@${BUN_VERSION}
+
+FROM bun-base AS admin-ui-build
+WORKDIR /opt/awb/admin-ui
 COPY server/control-plane/frontend/package.json server/control-plane/frontend/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY server/control-plane/frontend/ ./
@@ -23,8 +25,8 @@ RUN bun run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
     && test -f /opt/awb/admin-ui/dist/index.html
 
 # 执行节点的五个 Node bundle（cc-mgr、beatrice-ssh + file-service、beatrice-helper、
-# beatrice-mcp-proxy）源码在 client/ 的 bun workspace 里，在镜像里编，构建机不用
-# 装 client 依赖、也不用事先备好 dist。
+# beatrice-mcp-proxy）源码在 client/ 的 bun workspace 里，在镜像里按 bun.lock 装依赖
+# 并编译，构建机不用装 client 依赖、也不用事先备好 dist。
 #
 # 先只取 workspace 清单（bun --frozen-lockfile 要全部 package.json 才能校验
 # lockfile），让「装依赖」这层只在清单变了时重跑；改源码只重跑下面的编译。
@@ -36,16 +38,13 @@ COPY client/apps/desktop/package.json ./apps/desktop/package.json
 COPY client/packages ./packages
 RUN find packages -type f ! -name package.json -delete
 
-FROM ${NODE_BASE_IMAGE} AS maker-bundles-build
-ARG BUN_VERSION
+FROM bun-base AS maker-bundles-build
 WORKDIR /opt/awb/client
-RUN npm install -g bun@${BUN_VERSION}
 COPY --from=maker-manifests /src ./
-RUN bun install --frozen-lockfile --ignore-scripts \
-      --filter @cindy/maker-cc-manager \
-      --filter @cindy/maker-beatrice-ssh \
-      --filter @cindy/maker-beatrice-helper \
-      --filter @cindy/maker-beatrice-mcp-proxy
+# 装全量而不是 --filter 这四个包：--filter 会改变依赖的嵌套布局（如 sdk 自带的 ajv
+# 被换成根目录那份），编出的 bundle 与开发机不一致。--ignore-scripts 跳过 Electron
+# 等原生包的下载 / 编译，bundle 用不到它们。
+RUN bun install --frozen-lockfile --ignore-scripts
 # 四个包加上它们源码级引用的 workspace 包。
 COPY client/packages/maker-shared ./packages/maker-shared
 COPY client/packages/file-browser-core ./packages/file-browser-core
