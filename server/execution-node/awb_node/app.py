@@ -59,6 +59,24 @@ _WS_CLOSE_REASON_MAX_BYTES = 123
 #: node — one tenant's SSH load would otherwise stall unrelated operators.
 SSH_RPC_EXECUTOR_WORKERS = 4
 
+#: Methods that block on an external service or a long subprocess (LLM
+#: one-shot, GitLab, subscription usage, git push/fetch, ``/cmd``, agent daemon
+#: start). They run on their own bounded pool; left on the default pool, a few
+#: of them in flight make millisecond RPCs (branch probe, skill list) queue for
+#: seconds behind them.
+SLOW_RPC_METHODS = frozenset({
+    "model_oneshot",
+    "git_exec",
+    "workspace_exec",
+    "claude_subscription_usage",
+    "codex_subscription_usage",
+    "issue_list",
+    "issue_get",
+    "issue_create",
+    "ccmgr_ensure",
+})
+SLOW_RPC_EXECUTOR_WORKERS = 16
+
 
 #: JSON 请求体上限：最大的正文是 20MB 技能 / 插件包的 base64（约 27MB）。
 MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
@@ -116,20 +134,23 @@ async def _dispatch_rpc(
     params: Any,
     *,
     ssh_executor: Any,
+    slow_executor: Any,
 ) -> Any:
     """Run one RPC on the pool its blocking profile belongs to.
 
-    ``router.dispatch`` is synchronous in both branches; this helper is the
-    only place that decides where it runs. SSH methods go to the bounded
-    ``ssh_executor`` so a slow remote op cannot starve the default thread pool
-    that carries every other RPC.
+    ``router.dispatch`` is synchronous everywhere; this helper is the only
+    place that decides where it runs. SSH methods and ``SLOW_RPC_METHODS`` go
+    to their own bounded executors so a slow op cannot starve the default
+    thread pool that carries every other RPC.
     """
     if _is_ssh_rpc_method(method):
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            ssh_executor, router.dispatch, ctx, method, params
-        )
-    return await asyncio.to_thread(router.dispatch, ctx, method, params)
+        executor = ssh_executor
+    elif method in SLOW_RPC_METHODS:
+        executor = slow_executor
+    else:
+        return await asyncio.to_thread(router.dispatch, ctx, method, params)
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(executor, router.dispatch, ctx, method, params)
 
 
 def _safe_ccmgr_close_reason(error: CcMgrError | CodexError) -> str:
@@ -483,6 +504,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         thread_name_prefix="ssh-rpc",
     )
     app.state.ssh_rpc_executor = ssh_rpc_executor
+    slow_rpc_executor = ThreadPoolExecutor(
+        max_workers=SLOW_RPC_EXECUTOR_WORKERS,
+        thread_name_prefix="slow-rpc",
+    )
+    app.state.slow_rpc_executor = slow_rpc_executor
 
     def _execution_auth(authorization: str | None) -> AuthContext:
         if verifier is None or not node_id:
@@ -570,8 +596,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             set_gateway_proxy(None)
         try:
             # Best-effort: a worker mid-call cannot be interrupted, but queued
-            # SSH RPCs should not outlive the app that accepted them.
+            # RPCs should not outlive the app that accepted them.
             ssh_rpc_executor.shutdown(wait=False, cancel_futures=True)
+            slow_rpc_executor.shutdown(wait=False, cancel_futures=True)
         except Exception:  # noqa: BLE001
             pass
 
@@ -638,6 +665,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 payload.method,
                 payload.params,
                 ssh_executor=app.state.ssh_rpc_executor,
+                slow_executor=app.state.slow_rpc_executor,
             )
             return {"result": result}
         except RpcError as e:
