@@ -117,7 +117,6 @@ def parse_status_porcelain(text: str) -> list[dict[str, Any]]:
                 "worktree": _status_kind(worktree),
                 "untracked": untracked,
                 "unmerged": index == "U" or worktree == "U",
-                "is_submodule": "160000" in rest or "/" in path and rest.startswith("160000"),
             }
         )
     return entries
