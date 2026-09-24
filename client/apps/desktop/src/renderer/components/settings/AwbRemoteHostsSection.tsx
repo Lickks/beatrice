@@ -168,7 +168,8 @@ export function AwbRemoteHostsSection() {
   const [auth, setAuth] = useState<AuthMethod>('key');
   const [secret, setSecret] = useState('');
   const [browseHostId, setBrowseHostId] = useState<string | null>(null);
-  const probedHostKeyRef = useRef('');
+  /** 已探测过(或不必再探测)的 host id 集合,只对新出现的 id 补测,增删其它主机不连带重测。 */
+  const probedHostIdsRef = useRef(new Set<string>());
 
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     try {
@@ -296,19 +297,16 @@ export function AwbRemoteHostsSection() {
 
   useEffect(() => {
     if (loading || !hostIdsKey) return;
-    if (probedHostKeyRef.current === hostIdsKey) return;
-    probedHostKeyRef.current = hostIdsKey;
-    const ids = hostIdsKey.split('\0').filter(Boolean);
-    let cancelled = false;
-    void Promise.all(
-      ids.map(async (hostId) => {
-        if (cancelled) return;
-        await testSaved(hostId, { silent: true });
-      }),
-    );
-    return () => {
-      cancelled = true;
-    };
+    const probed = probedHostIdsRef.current;
+    const currentIds = new Set(hostIdsKey.split('\0').filter(Boolean));
+    // 已删除的主机让出名额:同名重新添加时当作新主机再测一次。
+    for (const id of probed) {
+      if (!currentIds.has(id)) probed.delete(id);
+    }
+    const fresh = [...currentIds].filter((id) => !probed.has(id));
+    if (fresh.length === 0) return;
+    for (const id of fresh) probed.add(id);
+    void Promise.all(fresh.map((hostId) => testSaved(hostId, { silent: true })));
   }, [loading, hostIdsKey, testSaved]);
 
   const remove = async (hostId: string) => {
