@@ -430,7 +430,8 @@ export async function stat(
 
 /**
  * Stdout budget for one read command: the base64 of `cap` raw bytes plus the
- * `OK <size> <mtime>` header line. Base64 inflates 4/3, so a full 2MB read
+ * `OK <size> <mtime>` header line. The read script strips base64's 76-column
+ * line wraps, so the payload is exactly 4*ceil(cap/3). A full 2MB read
  * needs ~2.7MB of stdout — far past command-shell.ts's 512KB default, which is
  * why this is passed explicitly. A read that somehow still overruns the budget
  * is refused rather than half-decoded (`run.truncated` below).
@@ -511,7 +512,7 @@ elif [ ! -e "$f" ]; then
   printf 'MISSING\\n'
 elif st=$(${statCmd}) && [ -n "$st" ]; then
   printf 'OK %s\\n' "$st"
-  head -c ${cap} -- "$f" | base64
+  head -c ${cap} -- "$f" | base64 | tr -d '\\n'
 else
   printf 'NOSTAT\\n'
 fi`;
@@ -524,7 +525,7 @@ fi`;
     // silently corrupt the tail instead of raising, so refuse outright.
     throw new SshDiagError(
       'INTERNAL',
-      `remote read output for ${target} was cut off by the shell transport cap; try a smaller maxBytes or offset/limit`,
+      `remote read output for ${target} was cut off by the shell transport cap; try a smaller maxBytes`,
     );
   }
 

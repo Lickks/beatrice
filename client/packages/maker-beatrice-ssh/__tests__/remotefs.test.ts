@@ -8,7 +8,11 @@
  * shape-only test.
  */
 
+import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Client } from 'ssh2';
@@ -817,6 +821,44 @@ describe('readFile', () => {
  * than asked for, and taking that first short read as the whole chunk corrupts
  * every download of a file bigger than one server-side packet.
  */
+/**
+ * A "remote" shell that really runs each framed command in local bash, so the
+ * read script's own `head | base64` pipeline — line wraps included — is what
+ * the transport sees. Output arrives in 64KB `data` events like a real channel.
+ */
+class LocalBashStream extends EventEmitter {
+  readonly stderr = new EventEmitter();
+  write(data: string): void {
+    const run = spawnSync('bash', ['-c', data], { maxBuffer: 64 * 1024 * 1024 });
+    queueMicrotask(() => {
+      for (let i = 0; i < run.stdout.length; i += 64 * 1024) {
+        this.emit('data', run.stdout.subarray(i, i + 64 * 1024));
+      }
+      this.stderr.emit('data', run.stderr);
+    });
+  }
+  end(): void {}
+  destroy(): void {
+    queueMicrotask(() => this.emit('close'));
+  }
+}
+
+describe('readFile over a real shell', () => {
+  it('returns a capped read of a file past the 2MB default instead of a cut-off error', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bssh-read-'));
+    const file = path.join(dir, 'big.log');
+    fs.writeFileSync(file, 'a'.repeat(2 * 1024 * 1024 + 4096));
+    const pool = poolWithShell(new LocalBashStream() as unknown as FakeShellStream);
+
+    const result = await readFile(pool, HOST, file);
+
+    expect(result.truncated).toBe(true);
+    expect(result.content).toHaveLength(2 * 1024 * 1024);
+    pool.closeAll();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe('readFileChunk', () => {
   /** SFTP stand-in whose reads never return more than `maxRead` bytes at once. */
   function poolWithFile(content: Buffer, maxRead: number) {
