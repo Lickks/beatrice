@@ -45,6 +45,8 @@ describe('PR 状态刷新的省流门控', () => {
     expect(prRefsSource).toContain(
       'if (deviceId && isRemoteDeviceMarkedDisconnected(deviceId)) return;',
     );
+    // 失败结果不得覆盖已有成功态,否则徽标会随本机/远端两条轮询来回降级。
+    expect(prRefsSource).toContain('if (prev?.ok === true && result.ok === false) continue;');
   });
 
   it('断线判定只认明确的 disconnected 标记(fail-open)', () => {

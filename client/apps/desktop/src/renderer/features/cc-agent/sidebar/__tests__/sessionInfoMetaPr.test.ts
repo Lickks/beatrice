@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionInfoMeta } from '../SessionInfoMeta';
 import type { SessionPrRef } from '@/lib/gitContext.types';
 import type { PrStatusResult } from '@/lib/gitContext.types';
-import { prStatusKey } from '@/lib/prStatus';
 
 let status: PrStatusResult | undefined;
 
@@ -18,12 +17,9 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-// 本仓 PrRefsContext 只有整表订阅 usePrStatuses(未拆上游的 usePrActions / usePrStatus)。
 vi.mock('@/contexts/PrRefsContext', () => ({
-  usePrStatuses: () => ({
-    statuses: new Map(status === null ? [] : [[prStatusKey(prRef), status]]),
-    fetchStatusesForSession: vi.fn(),
-  }),
+  usePrActions: () => ({ fetchStatusesForSession: vi.fn() }),
+  usePrStatus: () => status,
 }));
 
 const prRef: SessionPrRef = {

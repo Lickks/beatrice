@@ -38,7 +38,7 @@ import { formatCompactTokens } from '@cindy/maker-shared/usage-format';
 import { useTranslation } from 'react-i18next';
 
 import { useIsDarkMode } from '@/components/markdown/useIsDarkMode';
-import { usePrStatuses } from '@/contexts/PrRefsContext';
+import { usePrActions, usePrStatus } from '@/contexts/PrRefsContext';
 import { cn } from '@/lib/utils';
 import type { Session } from '@/lib/ccAgent.types';
 import type { SessionPrRef } from '@/lib/gitContext.types';
@@ -159,13 +159,15 @@ function PrNumberPiece({ prRef, isActive }: { prRef: SessionPrRef; isActive?: bo
     });
     return () => observer.disconnect();
   }, [isActive, themeIsDark]);
-  // 本仓 PrRefsContext 只提供整表订阅 usePrStatuses(未拆 per-key 的 usePrActions/usePrStatus),
-  // statuses 与 fetch 都从它取。
-  const { statuses, fetchStatusesForSession } = usePrStatuses();
+  // fetch 从恒定的 actions context 拿——经 usePrStatuses 拿会连带订阅整表快照,
+  // 徽标就退化回"任一状态变化全体重渲染"。
+  const { fetchStatusesForSession } = usePrActions();
   useEffect(() => {
     fetchStatusesForSession(prRef.sessionId);
   }, [fetchStatusesForSession, prRef.sessionId]);
-  const status = statuses.get(prStatusKey(prRef));
+  // 按 key 精准订阅:整表快照会让任一 PR 的刷新惊动全部已挂载徽标;
+  // usePrStatus 在本 PR 结果未变时快照引用不变、不重渲染。
+  const status = usePrStatus(prStatusKey(prRef));
   const kind = status?.ok ? status.status : null;
   const unresolvedCount = status?.ok ? status.unresolvedCount : null;
   const showDot = shouldShowPrUnresolvedDot(kind, unresolvedCount);
