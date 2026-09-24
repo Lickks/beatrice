@@ -25,6 +25,27 @@ CROSS_SESSION_SCAN_MAX_DIRS = 200
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9]")
 
+#: sdk_session_id 是 Claude session 的 UUID，形状固定。拿它原样拼路径前必须校验，
+#: 否则 '../' 会被当作合法字符一路拼进 Path，落到 config_dir 树外。
+SDK_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def is_valid_sdk_session_id(value: str) -> bool:
+    return bool(SDK_SESSION_ID_RE.match(value))
+
+
+def _resolve_within(path: Path, root: Path) -> Path | None:
+    """path 解析后必须落在 root 内（跟随 symlink 之后一起算），否则返回 None。"""
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return None
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        return None
+    return resolved
+
 
 def resolve_claude_config_dir(home_dir: str | Path | None) -> Path | None:
     if home_dir is None:
@@ -211,13 +232,17 @@ def read_workflow_progress_for_session(
 ) -> dict[str, Any] | None:
     if not task_id or not working_dir:
         return None
+    try:
+        config_root = config_dir.resolve()
+    except OSError:
+        return None
+
     if sdk_session_id:
-        exact = read_workflow_progress_by_task_id(
-            derive_workflows_dir(config_dir, working_dir, sdk_session_id),
-            task_id,
-        )
-        if exact is not None:
-            return exact
+        workflows_dir = derive_workflows_dir(config_dir, working_dir, sdk_session_id)
+        if _resolve_within(workflows_dir, config_root) is not None:
+            exact = read_workflow_progress_by_task_id(workflows_dir, task_id)
+            if exact is not None:
+                return exact
 
     project_dir = derive_project_dir(config_dir, working_dir)
     try:
@@ -234,7 +259,10 @@ def read_workflow_progress_for_session(
         if scanned >= CROSS_SESSION_SCAN_MAX_DIRS:
             break
         scanned += 1
-        progress = read_workflow_progress_by_task_id(ent / "workflows", task_id)
+        workflows_dir = ent / "workflows"
+        if _resolve_within(workflows_dir, config_root) is None:
+            continue
+        progress = read_workflow_progress_by_task_id(workflows_dir, task_id)
         if progress is not None:
             return progress
     return None
