@@ -190,10 +190,8 @@ def _drop_bucket(operator_id: str) -> None:
 
 
 def _window_usage(store: "Store", operator_id: str, window_start: str) -> int:
-    try:
-        return int(store.token_usage_since(operator_id, window_start))
-    except Exception:  # noqa: BLE001 - SUM 失败时宁可重算一次也不要把桶记成 0
-        raise
+    # SUM 失败直接上抛：宁可下次判定重算，也不要把桶记成 0（记 0 会让本窗口额度闸失效）。
+    return int(store.token_usage_since(operator_id, window_start))
 
 
 def _valid_bucket(bucket: _Bucket | None, window_start: str, limit: int) -> _Bucket | None:
