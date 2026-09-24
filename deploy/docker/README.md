@@ -48,7 +48,6 @@ docker compose -f deploy/docker/docker-compose.yml ps
 ## 网络受限环境（远程测试机）
 
 - **Docker Hub 不可达**：基础镜像从国内加速器拉再打规范 tag，见[远程测试机手册](../../docs/guides/开发手册-远程测试机.md)。
-- **GitHub release 很慢**：预下好 codex tarball 放 `deploy/docker/vendor/`，Dockerfile 命中就跳过下载（sha256 照校验）。
 - **`Dockerfile.offline` 需已有基础镜像**：本机已有上一版 `awb-server:lab` 时，可从本地基础镜像重新复制当前代码和管理端产物，并从可访问的 pip 源补齐 Python 依赖（首次不适用）：
 
 ```bash

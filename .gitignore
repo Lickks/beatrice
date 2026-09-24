@@ -58,7 +58,6 @@ core.*
 /client/tc.err
 /deploy/docker/build-*.err
 # 预置的 codex 二进制（大体积，走传输不进 git；见开发手册-远程测试机）
-/deploy/docker/vendor/*.tar.gz
 /scripts/_cdp_*.py
 /assets/brand/*.png
 /assets/brand/*-preview.html

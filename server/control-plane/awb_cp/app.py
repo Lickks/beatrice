@@ -399,7 +399,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             with _NODE_DIRECT_OPENER.open(request, timeout=timeout) as response:
                 payload = json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as exc:
-            raise ControlPlaneError(f"execution node returned HTTP {exc.code}") from exc
+            try:
+                detail = str(json.loads(exc.read() or b"{}").get("error") or "")
+            except Exception:  # noqa: BLE001
+                detail = ""
+            raise ControlPlaneError(f"execution node returned HTTP {exc.code}" + (f": {detail}" if detail else "")) from exc
         except urllib.error.URLError as exc:
             raise ControlPlaneError(f"execution node unavailable: {exc.reason}") from exc
         if not isinstance(payload, dict):
@@ -1138,29 +1142,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _engine_update_check(params: dict[str, Any]) -> dict[str, Any]:
         """Resolve exact official versions once; nodes never choose their own latest."""
         versions: dict[str, str] = {}
-        try:
-            request = urllib.request.Request(
-                "https://registry.npmjs.org/-/package/@anthropic-ai%2fclaude-code/dist-tags",
-                headers={"User-Agent": "beatrice-control-plane"},
-            )
-            with _NODE_DIRECT_OPENER.open(request, timeout=30) as response:
-                payload = json.loads(response.read() or b"{}")
-            versions["claude"] = str(payload["latest"])
-        except Exception as error:  # noqa: BLE001
-            raise ControlPlaneError(f"Claude latest version unavailable: {error}") from error
-        try:
-            request = urllib.request.Request(
-                "https://api.github.com/repos/openai/codex/releases/latest",
-                headers={"Accept": "application/vnd.github+json", "User-Agent": "beatrice-control-plane"},
-            )
-            with _NODE_DIRECT_OPENER.open(request, timeout=30) as response:
-                payload = json.loads(response.read() or b"{}")
-            tag = str(payload.get("tag_name") or "")
-            if not tag.startswith("rust-v"):
-                raise ValueError("unexpected Codex release tag")
-            versions["codex"] = tag.removeprefix("rust-v")
-        except Exception as error:  # noqa: BLE001
-            raise ControlPlaneError(f"Codex latest version unavailable: {error}") from error
+        for engine, package in (("claude", "@anthropic-ai%2fclaude-code"), ("codex", "@openai%2fcodex")):
+            try:
+                request = urllib.request.Request(
+                    f"https://registry.npmjs.org/-/package/{package}/dist-tags",
+                    headers={"User-Agent": "beatrice-control-plane"},
+                )
+                with _NODE_DIRECT_OPENER.open(request, timeout=30) as response:
+                    payload = json.loads(response.read() or b"{}")
+                versions[engine] = str(payload["latest"])
+            except Exception as error:  # noqa: BLE001
+                raise ControlPlaneError(f"{engine} latest version unavailable: {error}") from error
         return {"versions": versions, "checked_at": iso_utc()}
 
     def _engine_update_start(params: dict[str, Any]) -> dict[str, Any]:

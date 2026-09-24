@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -22,8 +23,9 @@ ENGINE_CLAUDE = "claude"
 ENGINE_CODEX = "codex"
 _VALID_ENGINES = frozenset({ENGINE_CLAUDE, ENGINE_CODEX})
 _VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
-_CODEX_REPO = "openai/codex"
-_CODEX_ASSET = "codex-x86_64-unknown-linux-musl.tar.gz"
+# Codex 按平台单独发 npm 包（@openai/codex@<ver>-linux-x64），包内二进制与 GitHub
+# release 是同一个文件；走 npm 与 Claude Code 同源，也避开 GitHub 下载慢和 API 限流。
+_CODEX_NPM_PLATFORMS = {"x86_64": ("linux-x64", "x86_64-unknown-linux-musl"), "aarch64": ("linux-arm64", "aarch64-unknown-linux-musl")}
 
 
 class EngineUpdateError(RuntimeError):
@@ -45,10 +47,6 @@ def _hash_file(path: Path, algorithm: str = "sha256") -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def _sha256(path: Path) -> str:
-    return _hash_file(path, "sha256")
 
 
 def _integrity_hash(integrity: str) -> tuple[str, str]:
@@ -157,27 +155,29 @@ class EngineRuntimeManager:
         except (OSError, urllib.error.URLError) as error:
             raise EngineUpdateError(f"download failed: {url}: {error}", "download_failed") from error
 
-    def _npm_metadata(self, version: str) -> dict[str, Any]:
-        url = f"https://registry.npmjs.org/@anthropic-ai%2fclaude-code/{version}"
+    def _npm_metadata(self, package: str, version: str) -> dict[str, Any]:
+        url = f"https://registry.npmjs.org/{package.replace('/', '%2f')}/{version}"
         try:
             with self._urlopen(url, timeout=30) as response:
                 value = json.loads(response.read())
         except Exception as error:  # noqa: BLE001
-            raise EngineUpdateError(f"Claude package metadata unavailable: {error}", "resolve_failed") from error
+            raise EngineUpdateError(f"{package} package metadata unavailable: {error}", "resolve_failed") from error
         if not isinstance(value, dict) or not isinstance(value.get("dist"), dict):
-            raise EngineUpdateError("Claude package metadata is invalid", "resolve_failed")
+            raise EngineUpdateError(f"{package} package metadata is invalid", "resolve_failed")
         return value
 
-    def _install_claude(self, version: str, staging: Path) -> str:
-        metadata = self._npm_metadata(version)
-        dist = metadata["dist"]
-        tarball = str(dist.get("tarball") or "")
+    def _download_npm(self, package: str, version: str, archive: Path) -> str:
+        dist = self._npm_metadata(package, version)["dist"]
         expected_algorithm, expected = _integrity_hash(str(dist.get("integrity") or ""))
-        archive = staging / "claude.tgz"
-        self._download(tarball, archive)
+        self._download(str(dist.get("tarball") or ""), archive)
         actual = _hash_file(archive, expected_algorithm)
         if actual != expected:
-            raise EngineUpdateError("Claude package integrity mismatch", "integrity_failed")
+            raise EngineUpdateError(f"{package} package integrity mismatch", "integrity_failed")
+        return actual
+
+    def _install_claude(self, version: str, staging: Path) -> str:
+        archive = staging / "claude.tgz"
+        actual = self._download_npm("@anthropic-ai/claude-code", version, archive)
         prefix = staging / "release"
         prefix.mkdir(mode=0o755)
         package = staging / "claude-package.tgz"
@@ -199,40 +199,26 @@ class EngineRuntimeManager:
                 os.chmod(directory, 0o755)
         return actual
 
-    def _codex_release(self, version: str) -> tuple[str, str]:
-        url = f"https://api.github.com/repos/{_CODEX_REPO}/releases/tags/rust-v{version}"
-        try:
-            request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "beatrice-engine-updater"})
-            with self._urlopen(request, timeout=30) as response:
-                value = json.loads(response.read())
-        except Exception as error:  # noqa: BLE001
-            raise EngineUpdateError(f"Codex release metadata unavailable: {error}", "resolve_failed") from error
-        for asset in value.get("assets", []) if isinstance(value, dict) else []:
-            if asset.get("name") == _CODEX_ASSET and str(asset.get("digest") or "").startswith("sha256:"):
-                return str(asset["browser_download_url"]), str(asset["digest"])[7:]
-        raise EngineUpdateError("Codex release has no trusted SHA256 asset digest", "integrity_missing")
-
     def _install_codex(self, version: str, staging: Path) -> str:
-        url, expected = self._codex_release(version)
+        machine = platform.machine().lower()
+        target_platform = _CODEX_NPM_PLATFORMS.get({"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine))
+        if target_platform is None:
+            raise EngineUpdateError(f"unsupported Codex platform: {machine}", "unsupported_platform")
+        suffix, triple = target_platform
         archive = staging / "codex.tgz"
-        self._download(url, archive)
-        actual = _sha256(archive)
-        if actual != expected:
-            raise EngineUpdateError("Codex package integrity mismatch", "integrity_failed")
-        extract = staging / "extract"
-        extract.mkdir()
-        with tarfile.open(archive, "r:gz") as bundle:
-            root = extract.resolve()
-            for member in bundle.getmembers():
-                target = (extract / member.name).resolve()
-                target.relative_to(root)
-            bundle.extractall(extract)
-        candidates = list(extract.rglob("codex-x86_64-unknown-linux-musl"))
-        if len(candidates) != 1:
-            raise EngineUpdateError("Codex binary missing after extraction", "verify_failed")
+        actual = self._download_npm("@openai/codex", f"{version}-{suffix}", archive)
         target = staging / "release"
         target.mkdir(mode=0o755)
-        shutil.copy2(candidates[0], target / "codex")
+        # 包里还有语音、zsh 等附带资源（解开近 400MB），只取二进制，与 GitHub 独立版一致。
+        with tarfile.open(archive, "r:gz") as bundle:
+            try:
+                source = bundle.extractfile(f"package/vendor/{triple}/bin/codex")
+            except KeyError:
+                source = None
+            if source is None:
+                raise EngineUpdateError("Codex binary missing in npm package", "verify_failed")
+            with source, (target / "codex").open("wb") as handle:
+                shutil.copyfileobj(source, handle, length=1024 * 1024)
         os.chmod(target / "codex", 0o555)
         self._verify_binary(target / "codex", version)
         return actual

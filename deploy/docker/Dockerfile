@@ -132,33 +132,20 @@ RUN npm config set registry "$NPM_REGISTRY" \
     && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && claude --version
 
-# codex standalone from the official installer (GitHub release tarball), NOT
-# the npm @openai/codex package — that package does not produce the managed
-# standalone layout codex-rs's managed_install.rs checks for at this exact
-# path. Version/sha256 pinned here should track client/tools/codex/latest.json
-# (the desktop's own pin); keep both in sync when bumping.
+# codex 二进制取自 npm 平台包 @openai/codex@<ver>-linux-x64（与 GitHub release 是同一个
+# 文件，npm 镜像比 GitHub 快得多），只解出二进制放到 codex-rs managed_install.rs
+# 认的独立版路径；不 npm install -g，那样得不到这个布局。版本应跟
+# client/tools/codex/latest.json（桌面自己的 pin）一致；CODEX_SHA256 是 npm 包 tgz 的
+# sha256，换版本时一起换。
 ARG CODEX_VERSION=0.145.0
-ARG CODEX_SHA256=bfaf13c9ba34f2ad764e4a916c49cf7177aeba329cf0f719e2227566fc8d662a
-# 网络受限环境（远程测试机等，拉 GitHub release 只有 ~200KB/s）可把预下好的
-# 同名 tarball 放到 deploy/docker/vendor/ 下跳过下载，见
-# docs/guides/开发手册-远程测试机.md。该目录不进 git；sha256 照跑，放错版本会
-# 构建失败而不是静默用错二进制。
-COPY deploy/docker/vendor /tmp/codex-vendor
+ARG CODEX_SHA256=11239480f8e3efd1430f23bbe91c1a397856b8bbe6185ccbaee2382d25e03df2
 RUN mkdir -p /opt/awb/codex/packages/standalone/current \
-    && if [ -f /tmp/codex-vendor/codex-x86_64-unknown-linux-musl.tar.gz ]; then \
-         echo "using vendored codex tarball"; \
-         mv /tmp/codex-vendor/codex-x86_64-unknown-linux-musl.tar.gz /tmp/codex.tar.gz; \
-       else \
-         echo "downloading codex tarball from GitHub"; \
-         curl -fsSL -o /tmp/codex.tar.gz \
-              "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-x86_64-unknown-linux-musl.tar.gz"; \
-       fi \
-    && echo "${CODEX_SHA256}  /tmp/codex.tar.gz" | sha256sum -c - \
-    && tar -xzf /tmp/codex.tar.gz -C /opt/awb/codex/packages/standalone/current \
-    && mv /opt/awb/codex/packages/standalone/current/codex-x86_64-unknown-linux-musl \
-          /opt/awb/codex/packages/standalone/current/codex \
+    && curl -fsSL -o /tmp/codex.tgz "${NPM_REGISTRY}/@openai/codex/-/codex-${CODEX_VERSION}-linux-x64.tgz" \
+    && echo "${CODEX_SHA256}  /tmp/codex.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/codex.tgz -O package/vendor/x86_64-unknown-linux-musl/bin/codex \
+         > /opt/awb/codex/packages/standalone/current/codex \
     && chmod +x /opt/awb/codex/packages/standalone/current/codex \
-    && rm -rf /tmp/codex.tar.gz /tmp/codex-vendor \
+    && rm -f /tmp/codex.tgz \
     && /opt/awb/codex/packages/standalone/current/codex --version
 
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs

@@ -240,12 +240,9 @@ Node 升级是逐台换镜像重启。按顺序：
 
 「资源」页的「引擎版本」面板可以让所有 Node 自己从官方源下载最新版，不需要管理员上传包或进入容器执行更新。Control Plane 先锁定一次 Claude Code 与 Codex 的确切版本，在线 Node 立即领取，离线 Node 恢复心跳后自动领取。
 
-使用前确认每个 Node 容器能访问：
+使用前确认每个 Node 容器和 Control Plane 容器能访问 `registry.npmjs.org`：两个引擎都从 npm 官方源下载，Codex 取对应平台包（如 `@openai/codex@<版本>-linux-x64`）里的二进制。
 
-- `registry.npmjs.org`（Claude Code npm 包）；
-- `api.github.com` 与 GitHub Release 下载地址（Codex 官方 tarball）。
-
-操作路径：点击「检查更新」确认两个版本，再点击「全部更新」并确认。节点会下载到 `/data/engine-runtimes/`，校验官方 npm integrity 或 Codex Release SHA256 后保存版本；失败会保留原版本并在面板显示原因。`current` 和 `previous` 只在 Linux Node 上用原子链接切换，Windows 开发机不能模拟这一步。
+操作路径：点击「检查更新」确认两个版本，再点击「全部更新」并确认。节点会下载到 `/data/engine-runtimes/`，校验官方 npm integrity 后保存版本；已是目标版本的引擎直接跳过，不中断任务；失败会保留原版本并在面板显示原因。`current` 和 `previous` 只在 Linux Node 上用原子链接切换，Windows 开发机不能模拟这一步。
 
 校验成功后，节点立即停止对应引擎的全部运行进程，再切换到新版本；该引擎正在执行的任务会中断，另一引擎和终端、文件服务不受影响。下一次打开任务时会立即由新版进程接管，不必重启 Node 容器。更新期间该引擎的新发送会被暂时拒绝，失败时保持原版本。管理端回滚也会立即停止对应引擎的任务并切回上一版本。
 

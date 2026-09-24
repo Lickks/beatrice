@@ -28,11 +28,80 @@ def test_status_starts_empty(tmp_path: Path) -> None:
     assert status["engines"]["codex"].get("current_version") is None
 
 
-def test_codex_release_requires_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    manager = EngineRuntimeManager(tmp_path)
-    monkeypatch.setattr(manager, "_urlopen", lambda *args, **kwargs: _Response({"assets": [{"name": "codex-x86_64-unknown-linux-musl.tar.gz", "browser_download_url": "https://example.invalid/codex"}]}))
-    with pytest.raises(EngineUpdateError, match="trusted SHA256"):
-        manager._codex_release("0.1.0")
+def _codex_npm_tarball(tmp_path: Path, member: str) -> bytes:
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as bundle:
+        data = b"#!/bin/sh\necho codex-cli 0.9.1\n"
+        info = tarfile.TarInfo(member)
+        info.size = len(data)
+        bundle.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def _npm_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tarball: bytes, *, integrity: str | None = None):  # noqa: ANN202
+    import base64
+    import hashlib
+
+    requests: list[str] = []
+    digest = integrity or "sha512-" + base64.b64encode(hashlib.sha512(tarball).digest()).decode()
+
+    class Body:
+        def __init__(self, data: bytes) -> None:
+            self.data = data
+
+        def __enter__(self) -> "Body":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, size: int = -1) -> bytes:
+            chunk, self.data = (self.data, b"") if size < 0 else (self.data[:size], self.data[size:])
+            return chunk
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        url = request if isinstance(request, str) else request.full_url
+        requests.append(url)
+        if url.endswith(".tgz"):
+            return Body(tarball)
+        return Body(json.dumps({"dist": {"tarball": "https://registry.npmjs.org/@openai/codex/-/codex.tgz", "integrity": digest}}).encode())
+
+    def run(args, **kwargs):  # noqa: ANN001, ANN003
+        return subprocess.CompletedProcess(args, 0, stdout="codex-cli 0.9.1", stderr="")
+
+    monkeypatch.setattr("awb_node.engine_update.platform.machine", lambda: "x86_64")
+    return EngineRuntimeManager(tmp_path, urlopen=urlopen, command_runner=run), requests
+
+
+def test_codex_installs_binary_from_npm_platform_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tarball = _codex_npm_tarball(tmp_path, "package/vendor/x86_64-unknown-linux-musl/bin/codex")
+    manager, requests = _npm_manager(tmp_path, monkeypatch, tarball)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    manager._install_codex("0.9.1", staging)
+    assert requests[0] == "https://registry.npmjs.org/@openai%2fcodex/0.9.1-linux-x64"
+    assert (staging / "release" / "codex").read_bytes().startswith(b"#!/bin/sh")
+    assert not any("github" in url for url in requests)
+
+
+def test_codex_npm_package_integrity_mismatch_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tarball = _codex_npm_tarball(tmp_path, "package/vendor/x86_64-unknown-linux-musl/bin/codex")
+    manager, _ = _npm_manager(tmp_path, monkeypatch, tarball, integrity="sha512-" + "A" * 88)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    with pytest.raises(EngineUpdateError, match="integrity mismatch"):
+        manager._install_codex("0.9.1", staging)
+
+
+def test_codex_npm_package_without_binary_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manager, _ = _npm_manager(tmp_path, monkeypatch, _codex_npm_tarball(tmp_path, "package/README.md"))
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    with pytest.raises(EngineUpdateError, match="binary missing"):
+        manager._install_codex("0.9.1", staging)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
@@ -279,9 +348,7 @@ def _control_plane(tmp_path: Path, urlopen):  # noqa: ANN001, ANN202
 
 def test_control_plane_check_returns_latest_versions(tmp_path: Path) -> None:
     def urlopen(request, timeout=None):  # noqa: ANN001
-        if "npmjs" in request.full_url:
-            return _Response({"latest": "2.3.4"})
-        return _Response({"tag_name": "rust-v0.9.1"})
+        return _Response({"latest": "2.3.4" if "claude-code" in request.full_url else "0.9.1"})
 
     with _control_plane(tmp_path, urlopen) as (rpc, _):
         result = rpc("admin_engine_update_check")
@@ -296,11 +363,14 @@ def test_control_plane_node_versions_probe_online_nodes_only(tmp_path: Path) -> 
         calls.append(request.full_url)
         if "node-down" in request.full_url:
             raise urllib.error.URLError("refused")
+        if "node-bad" in request.full_url:
+            import io
+            raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(b'{"error": "download failed: timed out", "code": "download_failed"}'))
         return _Response({"result": {"engines": {}, "running_versions": {"claude": "2.1.3", "codex": "0.8.0"}}})
 
     with _control_plane(tmp_path, urlopen) as (rpc, service):
         nodes = {}
-        for name in ("node-a", "node-down", "node-off"):
+        for name in ("node-a", "node-down", "node-bad", "node-off"):
             created = service.create_node(name=name, public_url=f"https://{name}.example")
             if name != "node-off":
                 service.heartbeat_node(node_id=created["node"]["id"], credential=created["credential"], metadata={})
@@ -308,6 +378,7 @@ def test_control_plane_node_versions_probe_online_nodes_only(tmp_path: Path) -> 
         result = rpc("admin_engine_node_versions")["nodes"]
     assert result[nodes["node-a"]] == {"claude": "2.1.3", "codex": "0.8.0"}
     assert "unavailable" in result[nodes["node-down"]]["error"]
+    assert result[nodes["node-bad"]]["error"] == "execution node returned HTTP 400: download failed: timed out"
     assert nodes["node-off"] not in result
     assert not any("node-off" in url for url in calls)
 
