@@ -620,11 +620,11 @@ function supportsCodexResumeExcludeTurns(userAgent: string | undefined): boolean
 }
 
 /**
- * ``thread/resume`` 撞到被 archive 的 thread —— app-server 回
+ * ``thread/resume`` / ``thread/fork`` 撞到被 archive 的 thread —— app-server 回
  * ``-32600 ... is archived. Run `codex unarchive ...` ``。这是**预期内**的:
  * 节点侧空闲回收会对闲置 Codex 线程发 ``thread/archive``(那是唯一真正释放
- * 内存的杠杆), 桌面用会话时该线程可能正躺着 archived。识别出来就 unarchive
- * 再重试, 而不是把这条当致命错误弹给用户。
+ * 内存的杠杆), 桌面续聊主任务、或从它分叉辅助对话时该线程可能正躺着
+ * archived。识别出来就 unarchive 再重试, 而不是把这条当致命错误弹给用户。
  *
  * 判据按文案匹配是不得已: codex 的 JSON-RPC error 没有结构化子码区分
  * "archived" 与其它 invalid request(client.ts 已把 code 折进 message)。
@@ -635,41 +635,40 @@ function isThreadArchivedError(e: unknown): boolean {
 }
 
 /**
- * ``thread/resume`` 的归档容忍封装: 撞 ``is archived`` 时先 best-effort
- * unarchive 再重试一次 resume。
+ * 以 ``threadId`` 为对象的请求(resume / fork)的归档容忍封装: 撞 ``is archived``
+ * 时先 best-effort unarchive 再重试一次。
  *
  * **unarchive 的报错不能当失败。** 实测 codex 0.145: ``thread/archive`` 把
  * rollout 从 ``sessions/`` 移到 ``archived_sessions/``(内存随之释放),
  * ``thread/unarchive`` 已把文件移回、恢复成功, 却回一个
  * ``thread-store internal error: failed to read unarchived thread ...``;
  * 第二发再调反而回 ``no archived rollout`` —— 反证文件确实已恢复。所以真正的
- * 成功判据只有一条: 紧随其后的 resume 能不能过。unarchive 的错误只记日志。
+ * 成功判据只有一条: 紧随其后的重试能不能过。unarchive 的错误只记日志。
  */
-async function requestResumeToleratingArchive(
+async function requestToleratingArchivedThread<T>(
   host: AppServerHost,
-  params: ThreadResumeParams,
+  method: typeof Method.ThreadResume | typeof Method.ThreadFork,
+  params: { threadId: string },
   log: Logger,
-): Promise<ThreadResumeResponse> {
+  opts?: { timeoutMs?: number },
+): Promise<T> {
+  const send = () => (opts ? host.request<T>(method, params, opts) : host.request<T>(method, params));
   try {
-    return await host.request<ThreadResumeResponse>(Method.ThreadResume, params, {
-      timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
-    });
+    return await send();
   } catch (e) {
     if (!isThreadArchivedError(e)) throw e;
-    log.info('thread/resume hit archived thread; unarchiving (best-effort) then retrying', {
+    log.info(`${method} hit archived thread; unarchiving (best-effort) then retrying`, {
       threadId: params.threadId,
     });
     try {
       await host.unarchiveThread(params.threadId);
     } catch (unarchiveErr) {
-      log.warn('thread/unarchive reported an error; retrying resume anyway', {
+      log.warn(`thread/unarchive reported an error; retrying ${method} anyway`, {
         threadId: params.threadId,
         error: unarchiveErr instanceof Error ? unarchiveErr.message : String(unarchiveErr),
       });
     }
-    return await host.request<ThreadResumeResponse>(Method.ThreadResume, params, {
-      timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS,
-    });
+    return await send();
   }
 }
 
@@ -5944,7 +5943,13 @@ export class CodexAgent extends BaseAgent {
       try {
         acquireHostBindingLeaseIfNeeded();
         assertCurrentHost('thread/resume');
-        const resp = await requestResumeToleratingArchive(host, params, log);
+        const resp = await requestToleratingArchivedThread<ThreadResumeResponse>(
+          host,
+          Method.ThreadResume,
+          params,
+          log,
+          { timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS },
+        );
         assertCurrentHost('thread/resume');
         if (Object.hasOwn(resp, 'serviceTier')) {
           mutableServiceTier = normalizeServiceTier(resp.serviceTier) ?? null;
@@ -12122,7 +12127,13 @@ export class CodexAgent extends BaseAgent {
                 ...(mutableServiceTier !== undefined ? { serviceTier: mutableServiceTier } : {}),
                 ...(developerInstructions && !useProxyChannel ? { developerInstructions } : {}),
               };
-              const resumeResp = await requestResumeToleratingArchive(host, resumeParams, log);
+              const resumeResp = await requestToleratingArchivedThread<ThreadResumeResponse>(
+                host,
+                Method.ThreadResume,
+                resumeParams,
+                log,
+                { timeoutMs: CRITICAL_THREAD_RPC_TIMEOUT_MS },
+              );
               if (mutableModel === resumeModel && resumeModel === 'gpt-5' && resumeResp.model) {
                 mutableModel = resumeResp.model;
                 // 与 thread/start 的哨兵解析同理:'gpt-5' 是占位、不是目录条目, 解析出的真实
@@ -13204,7 +13215,12 @@ export class CodexAgent extends BaseAgent {
         ...(stripCopyPath ? { path: stripCopyPath } : {}),
         ...(input.workingDir ? { cwd: input.workingDir } : {}),
       };
-      const resp = await host.request<ThreadForkResponse>(Method.ThreadFork, params);
+      const resp = await requestToleratingArchivedThread<ThreadForkResponse>(
+        host,
+        Method.ThreadFork,
+        params,
+        log,
+      );
       let newSdkSessionId = resp.thread.id;
       createdThreadIds.add(newSdkSessionId);
       if (tailTurnsToDrop > 0) {

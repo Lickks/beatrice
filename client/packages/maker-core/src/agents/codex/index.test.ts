@@ -501,6 +501,7 @@ function installFakeHost(
     return { release: vi.fn() };
   });
   const unsubscribeThread = vi.fn(async () => {});
+  const unarchiveThread = vi.fn(async (_threadId: string) => {});
   const isCodexProxyActive = vi.fn(() => opts.codexProxyActive === true);
   const isCodexBrowserUseAvailable = vi.fn(
     () => opts.codexBrowserUseAvailable === true,
@@ -526,6 +527,7 @@ function installFakeHost(
     request,
     subscribeThread,
     unsubscribeThread,
+    unarchiveThread,
     isCodexProxyActive,
     isCodexBrowserUseAvailable,
     getCodexBrowserUseVersion,
@@ -20586,6 +20588,24 @@ describe('CodexAgent.forkSdkSession', () => {
     expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, expect.objectContaining({
       threadId: 'imported-source-thread',
     }));
+  });
+
+  it('源线程被节点空闲回收归档时，先 unarchive 再重试 thread/fork', async () => {
+    // 主任务闲置后开辅助对话：fork 撞 `is archived` 曾直接报 LAZY_CREATE_FAILED(2026-09-24 实报)。
+    let forkCalls = 0;
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent, (method) => {
+      if (method === Method.ThreadFork && forkCalls++ === 0) {
+        throw new Error('codex app-server thread/fork error -32600: session source-thread is archived.');
+      }
+      return undefined;
+    });
+    host.unarchiveThread.mockRejectedValueOnce(new Error('thread-store internal error'));
+
+    await agent.forkSdkSession({ sourceSdkSessionId: 'source-thread', upToMessageId: undefined });
+
+    expect(host.unarchiveThread).toHaveBeenCalledWith('source-thread');
+    expect(forkCalls).toBe(2);
   });
 
   it('does not call thread/fork when source-thread preparation fails', async () => {
