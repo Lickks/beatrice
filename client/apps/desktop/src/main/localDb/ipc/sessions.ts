@@ -1177,8 +1177,7 @@ export function registerSessionIpc(
     }
     const workspaceKind =
       (createBody?.workspaceKind as 'project' | 'dialogue' | undefined) ?? 'project';
-    const pendingRemoteHostId =
-      typeof createBody?.remoteHostId === 'string' ? createBody.remoteHostId : createBody?.remoteHostId;
+    const pendingRemoteHostId = normalizeRemoteHostId(createBody?.remoteHostId);
     const explicitWorkingDir =
       normalizeWorkingDirForStorage(
         typeof createBody?.workingDir === 'string' ? createBody.workingDir : null,
@@ -1189,7 +1188,7 @@ export function registerSessionIpc(
     if (
       isLocalProjectWorkspaceBlocked({
         workspaceKind,
-        remoteHostId: typeof pendingRemoteHostId === 'string' ? pendingRemoteHostId : null,
+        remoteHostId: pendingRemoteHostId,
       })
     ) {
       throwIpcError(
@@ -1201,7 +1200,7 @@ export function registerSessionIpc(
       isDialogueWorkspaceBlocked({
         workspaceKind,
         workingDir: explicitWorkingDir,
-        remoteHostId: typeof pendingRemoteHostId === 'string' ? pendingRemoteHostId : null,
+        remoteHostId: pendingRemoteHostId,
       })
     ) {
       throwIpcError(
