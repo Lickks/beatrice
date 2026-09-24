@@ -3,6 +3,7 @@
  * pidfile-based orphan cleanup.
  */
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -18,7 +19,22 @@ export type Transport = 'rpc' | 'shell' | 'sftp';
 const BACKOFF_MS = 30_000;
 const FS_HOME_DIR = '.beatrice-fs';
 const BUNDLE_FILENAME = 'file-service.mjs';
-const PIDFILE_NAME = 'file-service.pid';
+const PIDFILE_STEM = 'file-service';
+
+/**
+ * This process's owner token. The Server's per-operator helper daemon and every
+ * session's beatrice_ssh MCP process run as the same remote user and each start
+ * their own file-service on the host; a shared pidfile let each one reap the
+ * other's live daemon as an "orphan" on every reconnect. Each process now owns
+ * its own pidfile, and orphan cleanup only ever touches that one. Daemons of a
+ * process that died exit by themselves on stdin EOF when its SSH channel closes.
+ */
+const OWNER_TOKEN = randomBytes(6).toString('hex');
+
+/** This process's pidfile next to the installed bundle (`file-service.<token>.pid`). */
+export function ownedPidfilePath(pidfilePath: string): string {
+  return pidfilePath.replace(/\.pid$/, `.${OWNER_TOKEN}.pid`);
+}
 
 type ExecStream = Awaited<ReturnType<SshPool['execStream']>>;
 
@@ -161,7 +177,7 @@ export function buildUninstallScript(): string {
   const quotedNeedle = shellQuote(BUNDLE_FILENAME);
   const killBlock = buildPidfileKillBlock('"$pidfile"', quotedNeedle);
   return [
-    `for pidfile in "$HOME/${FS_HOME_DIR}"/*/${PIDFILE_NAME}; do`,
+    `for pidfile in "$HOME/${FS_HOME_DIR}"/*/${PIDFILE_STEM}*.pid; do`,
     `  [ -f "$pidfile" ] || continue`,
     killBlock,
     'done',
@@ -213,7 +229,7 @@ async function connectFresh(
     await pool.exec(
       host,
       buildOrphanCleanupScript({
-        pidfilePath: installed.pidfilePath,
+        pidfilePath: ownedPidfilePath(installed.pidfilePath),
         identityNeedle: identityNeedleFor(installed),
       }),
     );
@@ -223,7 +239,7 @@ async function connectFresh(
   }
 
   const command =
-    `BEATRICE_FS_PIDFILE=${shellQuote(installed.pidfilePath)} ` +
+    `BEATRICE_FS_PIDFILE=${shellQuote(ownedPidfilePath(installed.pidfilePath))} ` +
     `${shellQuote(installed.nodeBin)} ${shellQuote(installed.bundlePath)}`;
 
   let stream: ExecStream;

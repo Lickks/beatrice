@@ -42,7 +42,7 @@ AGENT_KINDS = ("claude-code", "codex")
 _SSH_FILESERVICE_UNINSTALL = """
 FS_ROOT="$HOME/.beatrice-fs"
 [ -d "$FS_ROOT" ] || exit 0
-for PIDFILE in "$FS_ROOT"/file-service.pid "$FS_ROOT"/*/file-service.pid; do
+for PIDFILE in "$FS_ROOT"/file-service.pid "$FS_ROOT"/*/file-service*.pid; do
   [ -f "$PIDFILE" ] || continue
   PID=$(cat "$PIDFILE" 2>/dev/null || true)
   case "$PID" in
