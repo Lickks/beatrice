@@ -23,7 +23,15 @@ class FakeShellStream extends EventEmitter {
   readonly writes: string[] = [];
   destroyed = false;
   /** Answer for each command in order. `kill` = the shell dies instead. */
-  script: Array<{ stdout?: string; stderr?: string; rc?: number; kill?: boolean; splitAtBytes?: number }> = [];
+  script: Array<{
+    stdout?: string;
+    stderr?: string;
+    rc?: number;
+    kill?: boolean;
+    splitAtBytes?: number;
+    /** Deliver the stdout marker as two `data` events split at this offset. */
+    splitMarkerAt?: number;
+  }> = [];
   /** Emitted before anything else, like a login MOTD. */
   banner: string | null = null;
   /** When true, a real command is left unanswered (still in flight). */
@@ -65,7 +73,13 @@ class FakeShellStream extends EventEmitter {
         }
       }
       if (step?.stderr) this.stderr.emit('data', Buffer.from(step.stderr));
-      this.emit('data', Buffer.from(`\n${id}${step?.rc ?? 0}\n`));
+      const stdoutMarker = `\n${id}${step?.rc ?? 0}\n`;
+      if (step?.splitMarkerAt !== undefined) {
+        this.emit('data', Buffer.from(stdoutMarker.slice(0, step.splitMarkerAt)));
+        this.emit('data', Buffer.from(stdoutMarker.slice(step.splitMarkerAt)));
+      } else {
+        this.emit('data', Buffer.from(stdoutMarker));
+      }
       this.stderr.emit('data', Buffer.from(`\n${id}\n`));
     });
   }
@@ -380,6 +394,31 @@ describe('CommandShell', () => {
 
     expect(res.stdout).toHaveLength(512 * 1024);
     expect(res.truncated).toBe(true);
+    shell.close();
+  });
+
+  it('still finds a marker split across chunks after the output overran its budget', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    stream.script = [{ rc: 0 }, { stdout: 'y'.repeat(600 * 1024), rc: 0, splitMarkerAt: 8 }];
+
+    const res = await shell.run('big');
+
+    expect(res.stdout).toHaveLength(512 * 1024);
+    expect(res.truncated).toBe(true);
+    expect(res.exitCode).toBe(0);
+    shell.close();
+  });
+
+  it('does not flag output that fills the budget exactly as truncated when the marker splits', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    stream.script = [{ rc: 0 }, { stdout: 'y'.repeat(512 * 1024), rc: 0, splitMarkerAt: 8 }];
+
+    const res = await shell.run('exact');
+
+    expect(res.stdout).toHaveLength(512 * 1024);
+    expect(res.truncated).toBe(false);
     shell.close();
   });
 

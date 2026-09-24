@@ -460,16 +460,29 @@ export class CommandShell {
       }
     }
 
-    if (pending.stdout.length > pending.maxOutputBytes) {
-      pending.stdout = pending.stdout.slice(0, pending.maxOutputBytes);
-      pending.truncated = true;
-    }
-    if (pending.stderr.length > pending.maxOutputBytes) {
-      pending.stderr = pending.stderr.slice(0, pending.maxOutputBytes);
-      pending.truncated = true;
-    }
+    pending.stdout = this.capOutput(pending, pending.stdout, pending.stdoutDone);
+    pending.stderr = this.capOutput(pending, pending.stderr, pending.stderrDone);
 
     if (pending.stdoutDone && pending.stderrDone) this.settle(pending);
+  }
+
+  /**
+   * Trim output past the budget. Until the marker has landed, keep the last
+   * marker-length of the overflow too: the marker can straddle two `data`
+   * chunks, and dropping its first half would leave the command waiting for a
+   * marker that never matches.
+   */
+  private capOutput(pending: Pending, text: string, done: boolean): string {
+    const max = pending.maxOutputBytes;
+    if (text.length <= max) return text;
+    if (done) {
+      pending.truncated = true;
+      return text.slice(0, max);
+    }
+    const keepFrom = text.length - (pending.id.length + 16);
+    if (keepFrom <= max) return text;
+    pending.truncated = true;
+    return text.slice(0, max) + text.slice(keepFrom);
   }
 
   private settle(pending: Pending): void {
