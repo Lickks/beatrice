@@ -252,10 +252,9 @@ async function lookupAwbWorkspacePath(
   const withRel = (base: string): string => (rel ? `${base}/${rel}` : base);
   const c = requireAwbClient();
   try {
-    // workspace_get takes name|id (fs_* take workspace); retry both spellings.
-    const got =
-      (await c.rpc<{ path?: string }>('workspace_get', { name: workspace })) ??
-      (await c.rpc<{ path?: string }>('workspace_get', { id: workspace }));
+    // Server 端 workspace_get 的 name/id 两个 key 按同一套 name==key OR id==key
+    // 查询,传 workspace 到 name 参数就够了。
+    const got = await c.rpc<{ path?: string }>('workspace_get', { name: workspace });
     const p = got?.path;
     if (typeof p === 'string' && p.trim()) {
       return { path: withRel(p.trim().replace(/\/+$/, '')), fromServer: true };

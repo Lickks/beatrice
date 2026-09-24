@@ -390,7 +390,7 @@ async function readEocd(
     const count64 = Number(rec.readBigUInt64LE(32));
     const cdSize64 = Number(rec.readBigUInt64LE(40));
     const cdOffset64 = Number(rec.readBigUInt64LE(48));
-    if (count64 > Number.MAX_SAFE_INTEGER || cdSize64 > Number.MAX_SAFE_INTEGER) return false as never;
+    if (count64 > Number.MAX_SAFE_INTEGER || cdSize64 > Number.MAX_SAFE_INTEGER) return null;
     cdSize = cdSize64;
     cdOffset = cdOffset64;
     // Entry count: prefer the real value; classic EOCD field may be truncated.

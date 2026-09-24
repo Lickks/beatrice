@@ -54,9 +54,7 @@ async function resolveAwbWorkspaceAbsRoot(workdir: string): Promise<string | nul
   const workspace = parseAwbWorkdir(workdir);
   try {
     const client = getAwbClientOrThrow();
-    const got =
-      (await client.rpc<{ path?: string }>('workspace_get', { name: workspace })) ??
-      (await client.rpc<{ path?: string }>('workspace_get', { id: workspace }));
+    const got = await client.rpc<{ path?: string }>('workspace_get', { name: workspace });
     const p = typeof got?.path === 'string' ? got.path.trim() : '';
     return p || null;
   } catch (err) {
