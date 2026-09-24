@@ -11,12 +11,14 @@ export type SessionNavigationIntentReporter = (
 const SessionNavigationIntentContext = createContext<SessionNavigationIntentReporter | null>(null);
 const SidebarTargetSessionIdContext = createContext<string | null>(null);
 const SidebarPanelHostSessionIdContext = createContext<string | null>(null);
+const IsSideChatSessionContext = createContext(false);
 
 export function SessionNavigationModeProvider({
   mode,
   onSessionNavigate,
   sidebarTargetSessionId,
   sidebarPanelHostSessionId,
+  isSideChat = false,
   children,
 }: {
   mode: SessionNavigationMode;
@@ -30,6 +32,8 @@ export function SessionNavigationModeProvider({
    * 表示「本视图里打不开该面板」。
    */
   sidebarPanelHostSessionId?: string;
+  /** 本视图的会话就是一条辅助对话:不能再从它开辅助对话(不嵌套)。 */
+  isSideChat?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -37,12 +41,17 @@ export function SessionNavigationModeProvider({
       <SessionNavigationIntentContext.Provider value={onSessionNavigate ?? null}>
         <SidebarTargetSessionIdContext.Provider value={sidebarTargetSessionId ?? null}>
           <SidebarPanelHostSessionIdContext.Provider value={sidebarPanelHostSessionId ?? null}>
-            {children}
+            <IsSideChatSessionContext.Provider value={isSideChat}>{children}</IsSideChatSessionContext.Provider>
           </SidebarPanelHostSessionIdContext.Provider>
         </SidebarTargetSessionIdContext.Provider>
       </SessionNavigationIntentContext.Provider>
     </SessionNavigationModeContext.Provider>
   );
+}
+
+/** 当前会话是辅助对话时为 true;`/side`、分叉、选中文字提问等开辅助对话的入口据此隐藏。 */
+export function useIsSideChatSession(): boolean {
+  return useContext(IsSideChatSessionContext);
 }
 
 export function useSessionNavigationMode(): SessionNavigationMode {

@@ -62,6 +62,7 @@ import { useForkAtMessage } from './useForkAtMessage';
 import { useDeleteMessage } from './useDeleteMessage';
 import {
   isInteractiveSessionNavigationMode,
+  useIsSideChatSession,
   useSessionNavigationMode,
 } from '@/features/cc-agent/embeddedSessionNavigation';
 
@@ -280,8 +281,11 @@ export const AssistantMessage = memo(function AssistantMessage({
     blocked: sessionRunning || isStreaming,
   });
   const navigationMode = useSessionNavigationMode();
+  // 分叉在 AWB / SSH 上就是开辅助对话;辅助对话里不再开(不嵌套)。
+  const isSideChatSession = useIsSideChatSession();
   const canFork =
     isInteractiveSessionNavigationMode(navigationMode) &&
+    !isSideChatSession &&
     Boolean(currentSessionId && messageClientId) &&
     forkSupported;
   // 远程会话的消息深链把归属设备冻进 `?device=`(粘滞解析,relay 重连窗口不丢),

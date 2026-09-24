@@ -4797,6 +4797,7 @@ export function CCAgentSessionView({
         sidebarPanelHostSessionId={
           ownsRoute || navigationMode === 'split-pane' ? sessionId : undefined
         }
+        isSideChat={session?.source === 'side-chat'}
       >
         <ChatDisplaySnapshotProvider value={chatDisplaySnapshot}>
           <TopRightChipStackProvider>{content}</TopRightChipStackProvider>

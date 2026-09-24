@@ -6,8 +6,8 @@
  *   (composerDraftStore.appendQuoteToDraft,非 silent → ChatInput 立即插入
  *   引用块并把光标放到其后)。
  * - 「在辅助对话中提问」:在右侧栏新开一条辅助对话,选中文本作为引用放进
- *   它的输入框。辅助对话挂在宿主会话旁边:内嵌在右侧栏里的流(辅助对话 /
- *   协同 worker)开到外层宿主,不嵌套。
+ *   它的输入框。辅助对话挂在宿主会话旁边:内嵌在右侧栏里的协同 worker 流开到
+ *   外层宿主;辅助对话自己的流里不出这个按钮,不嵌套。
  * 点完清除选区、按钮消失。
  *
  * 实现要点:
@@ -31,6 +31,7 @@ import { appendQuoteToDraft } from '@/lib/composerDraftStore';
 import { createLogger } from '@/lib/logger';
 import { openSideChatTab } from '@/features/right-sidebar/lib/openSideChatTab';
 import { useSidebarHostSessionId } from '@/features/right-sidebar/lib/sidebarHostSession';
+import { useIsSideChatSession } from '@/features/cc-agent/embeddedSessionNavigation';
 import { isProjectDraftRightSidebarSessionId } from '../../../shared/rightSidebarDraftSession';
 
 const log = createLogger('SelectionQuoteButton');
@@ -188,9 +189,12 @@ export function SelectionQuoteButton({
   const anchorRef = useRef<SelectionAnchor | null>(null);
   anchorRef.current = anchor;
 
-  // 辅助对话要挂在右侧栏可见的那个会话旁边;草稿页还没有主任务,开不了。
+  // 辅助对话要挂在右侧栏可见的那个会话旁边;草稿页还没有主任务,开不了;
+  // 本身就是辅助对话时不给,不嵌套。
   const sideChatHostSessionId = useSidebarHostSessionId() ?? sessionId;
-  const canAskInSideChat = !isProjectDraftRightSidebarSessionId(sideChatHostSessionId);
+  const isSideChatSession = useIsSideChatSession();
+  const canAskInSideChat =
+    !isSideChatSession && !isProjectDraftRightSidebarSessionId(sideChatHostSessionId);
 
   const buildQuote = useCallback((selectionAnchor: SelectionAnchor): ChatQuote => {
     const text =

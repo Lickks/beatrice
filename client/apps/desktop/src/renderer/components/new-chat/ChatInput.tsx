@@ -154,6 +154,7 @@ import {
   isSideChatComposerCommandText,
 } from './sideChatComposerCommand';
 import { openSideChatTab } from '@/features/right-sidebar/lib/openSideChatTab';
+import { useIsSideChatSession } from '@/features/cc-agent/embeddedSessionNavigation';
 import { PendingQueuePanel } from './PendingQueuePanel';
 import { SendButton } from './SendButton';
 import { FolderPickerPopover, addRecentFolder } from './FolderPickerPopover';
@@ -3479,8 +3480,10 @@ export function ChatInput({
       ? slashCommandLoadState.commands
       : EMPTY_SLASH_COMMANDS;
   const planModeCommandAvailable = planModeEntry !== undefined;
-  // 辅助对话要挂在一条真会话旁边:草稿页(还没有 sessionId)不给这个命令。
-  const sideChatCommandAvailable = Boolean(sessionId);
+  // 辅助对话要挂在一条真会话旁边:草稿页(还没有 sessionId)不给这个命令;
+  // 本身就是辅助对话时也不给,不嵌套。
+  const isSideChatSession = useIsSideChatSession();
+  const sideChatCommandAvailable = Boolean(sessionId) && !isSideChatSession;
   const composerSlashCommands = useMemo(
     () =>
       addSideChatComposerCommand(

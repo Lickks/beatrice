@@ -80,6 +80,7 @@ import { useForkAtMessage, textToTiptapDoc } from './useForkAtMessage';
 import { useDeleteMessage } from './useDeleteMessage';
 import {
   isInteractiveSessionNavigationMode,
+  useIsSideChatSession,
   useSessionNavigationMode,
 } from '@/features/cc-agent/embeddedSessionNavigation';
 import { RewindPreviewDialog } from './RewindPreviewDialog';
@@ -1212,8 +1213,11 @@ export function UserMessage({
   // 第一条 user 消息：fork 出来等价于复制整条 session（fork 点之前没东西），藏掉。
   // 同时按 capabilities.fork.supported gate (Codex 现支持; 未来若 agent 不支持自动隐藏)。
   const navigationMode = useSessionNavigationMode();
+  // 分叉在 AWB / SSH 上就是开辅助对话;辅助对话里不再开(不嵌套)。
+  const isSideChatSession = useIsSideChatSession();
   const canFork =
     isInteractiveSessionNavigationMode(navigationMode) &&
+    !isSideChatSession &&
     Boolean(sessionId && messageClientId) &&
     !isFirstUserMessage &&
     forkSupported &&
