@@ -5,6 +5,9 @@
  * connectivity，不依赖桌面 ConnectionPool。
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 export type SshErrorCode =
   | 'HOST_NOT_FOUND'
   | 'AMBIGUOUS_HOST'
@@ -113,4 +116,92 @@ export interface ToolContext {
    * does not exist here.
    */
   pool: import('../ssh2/pool.js').SshPool;
+}
+
+/**
+ * True when `child` is `parent` itself or nested inside it. Uses
+ * path.relative so the comparison is correct on both POSIX (case-sensitive)
+ * and Windows (case-insensitive) without hand-rolling `startsWith(parent +
+ * sep)`.
+ */
+function isInside(parent: string, child: string): boolean {
+  if (parent === child) return true;
+  const rel = path.relative(parent, child);
+  return rel.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/**
+ * Walk up from `p` until an existing path is found, then return its
+ * realpath. Used to symlink-check the deepest existing ancestor of a
+ * download target that may not exist on disk yet.
+ */
+function realpathNearestExisting(p: string): string {
+  let current = p;
+  for (;;) {
+    try {
+      return fs.realpathSync(current);
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) {
+        throw new Error(`cannot resolve any ancestor of path: ${p}`);
+      }
+      current = parent;
+    }
+  }
+}
+
+/**
+ * Resolve `rel` against the MCP process's cwd (the AWB workspace root) and
+ * assert the result stays inside it — defending both `..` traversal and
+ * symlink escapes, i.e. a symlink that already lives inside the workspace
+ * but points outside it. Shared by ssh_download and ssh_upload so the
+ * boundary is only implemented once.
+ *
+ * - `forWrite: true` (download): the target file may not exist yet, so the
+ *   nearest existing ancestor directory is realpath'd instead of the target
+ *   itself. An existing symlink already sitting at the target path is
+ *   rejected outright — the caller downloads into a same-directory temp
+ *   file and renames over the target, so a symlink there would otherwise
+ *   just get silently replaced (fine) but if it points outside the
+ *   workspace the *directory* check below wouldn't catch it.
+ * - `forWrite: false` (upload): the target must already exist (it is being
+ *   read), so it is realpath'd directly.
+ */
+export function resolveInsideWorkspace(rel: string, opts: { forWrite: boolean }): string {
+  const cwd = process.cwd();
+  const target = path.resolve(rel);
+  const insideLexically = target === cwd || target.startsWith(cwd + path.sep);
+  if (!insideLexically) {
+    throw new Error(`local path must stay inside the workspace (${cwd})`);
+  }
+
+  let cwdReal: string;
+  try {
+    cwdReal = fs.realpathSync(cwd);
+  } catch {
+    throw new Error(`workspace root is not accessible: ${cwd}`);
+  }
+
+  if (opts.forWrite) {
+    const lst = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (lst?.isSymbolicLink()) {
+      throw new Error(`local path must not already be a symlink: ${target}`);
+    }
+    const ancestorReal = realpathNearestExisting(target);
+    if (!isInside(cwdReal, ancestorReal)) {
+      throw new Error(`local path escapes the workspace via a symlink (${cwd})`);
+    }
+  } else {
+    let targetReal: string;
+    try {
+      targetReal = fs.realpathSync(target);
+    } catch {
+      throw new Error(`local path does not exist: ${target}`);
+    }
+    if (!isInside(cwdReal, targetReal)) {
+      throw new Error(`local path escapes the workspace via a symlink (${cwd})`);
+    }
+  }
+
+  return target;
 }

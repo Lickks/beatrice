@@ -3,29 +3,15 @@
  * SSH host over SFTP. Streamed binary-safe; no shell/base64.
  */
 
-import path from 'node:path';
 import fs from 'node:fs';
 import { z } from 'zod';
 
 import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
-import { mapSshError, okPayload, type ToolContext } from './_shared.js';
+import { mapSshError, okPayload, resolveInsideWorkspace, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { sftpPut, sftpStat } from '../ssh2/connect.js';
 import { SFTP_TRANSFER_TIMEOUT_MS } from '../ssh2/pool.js';
-
-function assertWithinWorkspace(rel: string): string {
-  const target = path.resolve(rel);
-  const cwd = process.cwd();
-  const inside = target === cwd || target.startsWith(cwd + path.sep);
-  if (!inside) {
-    throw new Error(`local path must stay inside the workspace (${cwd})`);
-  }
-  if (fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Error(`local path is a directory; only regular files can be uploaded`);
-  }
-  return target;
-}
 
 export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): void {
   const { home, pool } = ctx;
@@ -52,7 +38,10 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       try {
-        const local = assertWithinWorkspace(String(localPath));
+        const local = resolveInsideWorkspace(String(localPath), { forWrite: false });
+        if (fs.statSync(local).isDirectory()) {
+          throw new Error(`local path is a directory; only regular files can be uploaded`);
+        }
         const remote = String(remotePath);
         const bytes = await pool.withSftp(entry, async (sftp) => {
           await sftpPut(sftp, local, remote);
