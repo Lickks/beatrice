@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { METHODS, PROTOCOL_VERSION } from '@cindy/maker-cc-manager';
+import { BEATRICE_HELPER_SOCK_ENV, METHODS, PROTOCOL_VERSION } from '@cindy/maker-cc-manager';
 
 import {
   isAwbCcMgrUnauthorizedPayload,
@@ -24,6 +24,12 @@ const daemon = vi.hoisted(() => ({
   /** 模拟 consume loop 慢退出:kill 之后 session/list 仍报 alive。 */
   stayAliveAfterKill: false,
   killError: null as string | null,
+  /** 这个方法一律回错误。 */
+  failMethod: null as string | null,
+  /** callback/attach 回的 env;null = 旧 daemon 那样不带 env。 */
+  callbackEnv: null as Record<string, string> | null,
+  /** 每开一条桥记一个 socket,用来断言失败路径有没有收掉它。 */
+  sockets: [] as Array<{ terminate: { mock: { calls: unknown[] } }; emit: (e: string, ...a: unknown[]) => boolean }>,
 }));
 
 // 工厂会被 vitest 提升到 import 之前执行,所以这里不能在类定义期引用顶层的
@@ -37,6 +43,7 @@ vi.mock('ws', async () => {
 
     constructor() {
       super();
+      daemon.sockets.push(this as never);
       queueMicrotask(() => this.emit('open'));
     }
 
@@ -55,7 +62,11 @@ vi.mock('ws', async () => {
         daemon.requests.push({ method: msg.method, params: msg.params ?? {} });
         let result: unknown = {};
         let error: { code: string; message: string } | null = null;
-        if (msg.method === METHODS.PROTOCOL_HELLO) {
+        if (msg.method === daemon.failMethod) {
+          error = { code: 'SDK_ERROR', message: `${msg.method} failed` };
+        } else if (msg.method === METHODS.CALLBACK_ATTACH) {
+          result = daemon.callbackEnv ? { env: daemon.callbackEnv } : {};
+        } else if (msg.method === METHODS.PROTOCOL_HELLO) {
           result = { protocolVersion: PROTOCOL_VERSION, managerVersion: 'test' };
         } else if (msg.method === METHODS.SESSION_LIST) {
           result = {
@@ -192,7 +203,13 @@ beforeEach(() => {
   daemon.alive = true;
   daemon.stayAliveAfterKill = false;
   daemon.killError = null;
+  daemon.failMethod = null;
+  daemon.callbackEnv = null;
+  daemon.sockets = [];
 });
+
+const terminated = (index: number): boolean =>
+  (daemon.sockets[index]?.terminate.mock.calls.length ?? 0) > 0;
 
 describe('openAwbCcManagerSession forced fresh start', () => {
   it('forceFreshQuery + alive session: kill 后再 start, 绝不 attach', async () => {
@@ -249,6 +266,62 @@ describe('openAwbCcManagerSession forced fresh start', () => {
     ).rejects.toThrow(/still alive .* after kill/);
     expect(methodsSeen()).not.toContain(METHODS.SESSION_ATTACH);
     expect(methodsSeen()).not.toContain(METHODS.QUERY_START);
+    expect(terminated(0)).toBe(true);
+  });
+});
+
+/* ─────────────────────── 打开失败时收掉桥 ─────────────────────── */
+
+describe('openAwbCcManagerSession releases the bridge when opening fails', () => {
+  it('session/list 失败:收掉桥', async () => {
+    daemon.failMethod = METHODS.SESSION_LIST;
+    const { openAwbCcManagerSession } = await import('../ccBridge.js');
+    await expect(openAwbCcManagerSession(openOpts())).rejects.toThrow(/session\/list failed/);
+    expect(daemon.sockets).toHaveLength(1);
+    expect(terminated(0)).toBe(true);
+  });
+
+  it('query/start 失败:收掉桥,之后也不重连', async () => {
+    daemon.alive = false;
+    daemon.failMethod = METHODS.QUERY_START;
+    const { openAwbCcManagerSession } = await import('../ccBridge.js');
+    await expect(openAwbCcManagerSession(openOpts())).rejects.toThrow(/query\/start failed/);
+    expect(terminated(0)).toBe(true);
+    // 重连退避首项 1s:半建的 RemoteQuery 若还挂着断线回调,这时会再开一条桥去 attach。
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(daemon.sockets).toHaveLength(1);
+    expect(methodsSeen()).not.toContain(METHODS.SESSION_ATTACH);
+  });
+});
+
+describe('openAwbCcCallbackBridge releases bridges whose attach failed', () => {
+  const callbackOpts = () => ({
+    sessionId: 'sess-1',
+    onIssueSubmit: vi.fn(),
+    onMcpProxy: vi.fn(),
+    onMcpStream: vi.fn(),
+  });
+
+  it('首次 attach 失败:收掉这条桥再抛', async () => {
+    const { openAwbCcCallbackBridge } = await import('../ccBridge.js');
+    await expect(openAwbCcCallbackBridge(callbackOpts() as never)).rejects.toThrow(/env/);
+    expect(daemon.sockets).toHaveLength(1);
+    expect(terminated(0)).toBe(true);
+  });
+
+  it('重连时 attach 失败:收掉那一次新开的桥', async () => {
+    daemon.callbackEnv = { [BEATRICE_HELPER_SOCK_ENV]: '/tmp/cc-mgr.sock' };
+    const { openAwbCcCallbackBridge } = await import('../ccBridge.js');
+    const handle = await openAwbCcCallbackBridge(callbackOpts() as never);
+
+    daemon.callbackEnv = null;
+    daemon.sockets[0]!.emit('close', 1006, Buffer.alloc(0));
+    // 第一次重连在 1s 退避后。
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+
+    expect(daemon.sockets).toHaveLength(2);
+    expect(terminated(1)).toBe(true);
+    handle.dispose();
   });
 });
 

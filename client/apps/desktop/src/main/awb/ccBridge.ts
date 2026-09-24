@@ -33,6 +33,7 @@ import type {
   OAuthRefreshResult,
   QueryStartParams,
   RemoteQuery,
+  SessionListEntry,
   SessionListResult,
 } from '@cindy/maker-cc-manager';
 
@@ -208,11 +209,21 @@ export function wsToDuplex(ws: BridgeSocket): Duplex {
  * the standard cc-mgr handshake. Returns `{ ws, client, dispose }`; the caller
  * turns the connected `RpcClient` into a `RemoteQuery` via `openAwbCcQuery`.
  */
-export async function openAwbCcBridge(refreshed = false): Promise<{
+interface AwbCcBridge {
   ws: BridgeSocket;
   client: RpcClient;
   dispose: () => void;
-}> {
+}
+
+function disposeBridgeQuietly(bridge: AwbCcBridge): void {
+  try {
+    bridge.dispose();
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function openAwbCcBridge(refreshed = false): Promise<AwbCcBridge> {
   const credentials = readAwbSessionCredentials();
   if (!credentials) {
     throw new AwbCcBridgeError('AWB session not configured', 'not_configured');
@@ -252,11 +263,7 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
     });
   });
 
-  const retryAfterRefresh = async (): Promise<{
-    ws: BridgeSocket;
-    client: RpcClient;
-    dispose: () => void;
-  }> => {
+  const retryAfterRefresh = async (): Promise<AwbCcBridge> => {
     try {
       ws.terminate();
     } catch {
@@ -443,8 +450,8 @@ export async function openAwbCcCallbackBridge(opts: {
     });
   };
 
-  const attach = async (): Promise<Record<string, string>> => {
-    const result = await transport.client.request<CallbackAttachResult>(
+  const attach = async (client: RpcClient): Promise<Record<string, string>> => {
+    const result = await client.request<CallbackAttachResult>(
       METHODS.CALLBACK_ATTACH,
       { sessionId: opts.sessionId } satisfies CallbackAttachParams,
       { timeoutMs: RPC_REQUEST_TIMEOUT_MS },
@@ -459,21 +466,32 @@ export async function openAwbCcCallbackBridge(opts: {
     return env;
   };
 
-  const watchForReconnect = (): void => {
-    transport.ws.on('close', () => {
+  const watchForReconnect = (current: AwbCcBridge): void => {
+    current.ws.on('close', () => {
       if (disposed) return;
       void (async () => {
         for (let attempt = 0; attempt < 5 && !disposed; attempt += 1) {
           await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 15_000)));
           if (disposed) return;
+          // 新桥 attach 成功之前不挂到 transport 上:这一轮失败、或期间 handle 被
+          // dispose,都由这里收掉,否则它既没人回收,daemon 也会继续往它路由回连。
+          let next: AwbCcBridge | null = null;
           try {
-            transport = await openAwbCcBridge();
-            wireHandlers(transport.client);
-            await attach();
-            watchForReconnect();
+            next = await openAwbCcBridge();
+            if (!disposed) {
+              wireHandlers(next.client);
+              await attach(next.client);
+            }
+            if (disposed) {
+              disposeBridgeQuietly(next);
+              return;
+            }
+            transport = next;
+            watchForReconnect(next);
             log.info('awb cc-mgr callback bridge reconnected', { sessionId: opts.sessionId });
             return;
           } catch (err) {
+            if (next) disposeBridgeQuietly(next);
             log.warn('awb cc-mgr callback bridge reconnect failed', {
               sessionId: opts.sessionId,
               attempt: attempt + 1,
@@ -491,8 +509,14 @@ export async function openAwbCcCallbackBridge(opts: {
   };
 
   wireHandlers(transport.client);
-  const env = await attach();
-  watchForReconnect();
+  let env: Record<string, string>;
+  try {
+    env = await attach(transport.client);
+  } catch (err) {
+    disposeBridgeQuietly(transport);
+    throw err;
+  }
+  watchForReconnect(transport);
   log.info('awb cc-mgr callback bridge attached', {
     sessionId: opts.sessionId,
     sock: env[BEATRICE_HELPER_SOCK_ENV],
@@ -689,132 +713,148 @@ export async function openAwbCcManagerSession(opts: {
     });
   };
 
-  wireHandlers(transport.client);
+  /** 打开失败或 handle 已 dispose/detach:不再重连,在途重连开出的新桥当场收掉。 */
+  let abandoned = false;
 
   /**
    * 断线重连:重开一条桥、重挂 handler,交给 RemoteQuery 去 `sinceSeq` 续。
    * 旧桥已经死了,dispose 只是清计时器和 socket,best-effort。
    */
   const reopen = async (): Promise<RpcClient> => {
+    if (abandoned) throw new Error('awb cc-mgr session abandoned; not reconnecting');
     log.warn('awb cc-mgr bridge dropped, reconnecting', { sessionId: opts.sessionId });
-    try {
-      transport.dispose();
-    } catch {
-      /* ignore */
+    disposeBridgeQuietly(transport);
+    const next = await openAwbCcBridge();
+    if (abandoned) {
+      disposeBridgeQuietly(next);
+      throw new Error('awb cc-mgr session abandoned; not reconnecting');
     }
-    transport = await openAwbCcBridge();
+    transport = next;
     wireHandlers(transport.client);
     log.info('awb cc-mgr bridge reconnected', { sessionId: opts.sessionId });
     return transport.client;
   };
 
-  // start-vs-attach: reuse the same registry reconciliation as the SSH path.
-  const list = await transport.client.request<SessionListResult>(
-    METHODS.SESSION_LIST,
-    {},
-    {
-      timeoutMs: RPC_REQUEST_TIMEOUT_MS,
-    },
-  );
-  const listedSession = list.sessions.find((s) => s.sessionId === opts.sessionId);
+  // 从这里到拿到 RemoteQuery 的任一步失败都要收掉桥,写法对齐 SSH 版
+  // (maker-host/cc-manager-client.ts 的 catch → dispose → rethrow)。
+  let remoteQuery: RemoteQuery;
+  let existing: SessionListEntry | undefined;
+  let killAliveForFresh: boolean;
+  try {
+    wireHandlers(transport.client);
 
-  if (listedSession && !listedSession.alive) {
-    await transport.client
-      .request(
+    // start-vs-attach: reuse the same registry reconciliation as the SSH path.
+    const list = await transport.client.request<SessionListResult>(
+      METHODS.SESSION_LIST,
+      {},
+      {
+        timeoutMs: RPC_REQUEST_TIMEOUT_MS,
+      },
+    );
+    const listedSession = list.sessions.find((s) => s.sessionId === opts.sessionId);
+
+    if (listedSession && !listedSession.alive) {
+      await transport.client
+        .request(
+          METHODS.SESSION_KILL,
+          { sessionId: opts.sessionId },
+          { timeoutMs: RPC_REQUEST_TIMEOUT_MS },
+        )
+        .catch(() => undefined);
+      log.info('awb cc-mgr: dead session killed (fresh start)', { sessionId: opts.sessionId });
+    }
+
+    // forceFreshQuery:alive 也 kill + fresh。语义与实现对齐 SSH 侧
+    // (maker-host/cc-manager-client.ts 的 killAliveForFresh) —— 那里是 app 重启
+    // 后的 MCP 代际刷新,这边还多一条:maker-core 的 rewind/invalid-resume 重建。
+    // 两条路要的都是「拿全新 query」,只是理由不同。
+    killAliveForFresh = listedSession?.alive === true && opts.forceFreshQuery === true;
+    if (killAliveForFresh) {
+      // kill 失败不得吞错继续:旧 session 仍 alive 时 fresh start 必撞
+      // SESSION_ALREADY_EXISTS,且后续重试沿同一路径永久卡死。让错误上抛 →
+      // open 失败 → 调用方状态不提交,下次重试仍带 forceFreshQuery 重试 kill。
+      //
+      // 这里必须用 KILL_RPC_TIMEOUT_MS 而不是 RPC_REQUEST_TIMEOUT_MS:registry.kill
+      // 同步等 consume loop 退出(interrupt 无效时升级 query.close() 终止子进程,
+      // 最长 watchdog 10s + grace 5s),15s 的通用请求超时会在 daemon 正常但慢退出时
+      // 误判超时 —— 而超时后我们既不能降级 attach(见下),也无法确认旧 session 死活。
+      await transport.client.request(
         METHODS.SESSION_KILL,
         { sessionId: opts.sessionId },
-        { timeoutMs: RPC_REQUEST_TIMEOUT_MS },
-      )
-      .catch(() => undefined);
-    log.info('awb cc-mgr: dead session killed (fresh start)', { sessionId: opts.sessionId });
-  }
-
-  // forceFreshQuery:alive 也 kill + fresh。语义与实现对齐 SSH 侧
-  // (maker-host/cc-manager-client.ts 的 killAliveForFresh) —— 那里是 app 重启
-  // 后的 MCP 代际刷新,这边还多一条:maker-core 的 rewind/invalid-resume 重建。
-  // 两条路要的都是「拿全新 query」,只是理由不同。
-  const killAliveForFresh = listedSession?.alive === true && opts.forceFreshQuery === true;
-  if (killAliveForFresh) {
-    // kill 失败不得吞错继续:旧 session 仍 alive 时 fresh start 必撞
-    // SESSION_ALREADY_EXISTS,且后续重试沿同一路径永久卡死。让错误上抛 →
-    // open 失败 → 调用方状态不提交,下次重试仍带 forceFreshQuery 重试 kill。
-    //
-    // 这里必须用 KILL_RPC_TIMEOUT_MS 而不是 RPC_REQUEST_TIMEOUT_MS:registry.kill
-    // 同步等 consume loop 退出(interrupt 无效时升级 query.close() 终止子进程,
-    // 最长 watchdog 10s + grace 5s),15s 的通用请求超时会在 daemon 正常但慢退出时
-    // 误判超时 —— 而超时后我们既不能降级 attach(见下),也无法确认旧 session 死活。
-    await transport.client.request(
-      METHODS.SESSION_KILL,
-      { sessionId: opts.sessionId },
-      { timeoutMs: KILL_RPC_TIMEOUT_MS },
-    );
-    // registry.kill 对 alive session 是异步终止(consume loop 退出后才移除),
-    // 此处轮询只是 belt-and-braces,兜住旧 daemon(无同步 kill)的慢退出。
-    // 退避 (150ms→1s),总预算 30s。
-    //
-    // 超时只能上抛,不得降级 attach:kill 已 end 输入队列,AsyncQueue.push 在 end
-    // 后静默丢弃 —— attach 到仍在退出中的 query 会吞掉用户消息(表现为"发了没
-    // 反应",比直接报错更难排查)。慢退出场景由调用方重试自然覆盖(重试时 query
-    // 多已退出);consume loop 永不退出是 daemon 病态,任何客户端策略都无法恢复。
-    // 错误信息给出可操作指引(重启节点 cc-mgr)。
-    const killWaitDeadline = Date.now() + (opts.forceFreshKillWaitMs ?? 30_000);
-    let pollDelayMs = 150;
-    for (;;) {
-      const after = await transport.client.request<SessionListResult>(
-        METHODS.SESSION_LIST,
-        {},
-        { timeoutMs: RPC_REQUEST_TIMEOUT_MS },
+        { timeoutMs: KILL_RPC_TIMEOUT_MS },
       );
-      const stillAlive =
-        after.sessions.find((s) => s.sessionId === opts.sessionId)?.alive === true;
-      if (!stillAlive) break;
-      if (Date.now() > killWaitDeadline) {
-        throw new Error(
-          `awb cc-mgr: session ${opts.sessionId} still alive 30s after kill (forced fresh) — ` +
-            `the daemon's consume loop did not exit; retry shortly, or restart the node cc-mgr ` +
-            `daemon if it persists (a wedged consume loop cannot be recovered from the client side)`,
+      // registry.kill 对 alive session 是异步终止(consume loop 退出后才移除),
+      // 此处轮询只是 belt-and-braces,兜住旧 daemon(无同步 kill)的慢退出。
+      // 退避 (150ms→1s),总预算 30s。
+      //
+      // 超时只能上抛,不得降级 attach:kill 已 end 输入队列,AsyncQueue.push 在 end
+      // 后静默丢弃 —— attach 到仍在退出中的 query 会吞掉用户消息(表现为"发了没
+      // 反应",比直接报错更难排查)。慢退出场景由调用方重试自然覆盖(重试时 query
+      // 多已退出);consume loop 永不退出是 daemon 病态,任何客户端策略都无法恢复。
+      // 错误信息给出可操作指引(重启节点 cc-mgr)。
+      const killWaitDeadline = Date.now() + (opts.forceFreshKillWaitMs ?? 30_000);
+      let pollDelayMs = 150;
+      for (;;) {
+        const after = await transport.client.request<SessionListResult>(
+          METHODS.SESSION_LIST,
+          {},
+          { timeoutMs: RPC_REQUEST_TIMEOUT_MS },
         );
+        const stillAlive =
+          after.sessions.find((s) => s.sessionId === opts.sessionId)?.alive === true;
+        if (!stillAlive) break;
+        if (Date.now() > killWaitDeadline) {
+          throw new Error(
+            `awb cc-mgr: session ${opts.sessionId} still alive 30s after kill (forced fresh) — ` +
+              `the daemon's consume loop did not exit; retry shortly, or restart the node cc-mgr ` +
+              `daemon if it persists (a wedged consume loop cannot be recovered from the client side)`,
+          );
+        }
+        await new Promise((r) => setTimeout(r, pollDelayMs));
+        pollDelayMs = Math.min(pollDelayMs * 2, 1_000);
       }
-      await new Promise((r) => setTimeout(r, pollDelayMs));
-      pollDelayMs = Math.min(pollDelayMs * 2, 1_000);
-    }
-    log.info('awb cc-mgr: alive session killed for forced fresh start', {
-      sessionId: opts.sessionId,
-      daemonLastSeq: listedSession.lastSeq,
-    });
-  }
-
-  const existing =
-    listedSession?.alive && !killAliveForFresh ? listedSession : undefined;
-  const remoteQuery = existing
-    ? await createRemoteQuery({
-        client: transport.client,
+      log.info('awb cc-mgr: alive session killed for forced fresh start', {
         sessionId: opts.sessionId,
-        attach: { sinceSeq: existing.lastSeq },
-        onReplayLossy: (result) => {
-          log.warn('awb cc-mgr replay buffer lossy during reattach', {
-            sessionId: opts.sessionId,
-            currentSeq: result.currentSeq,
-          });
-        },
-        reopen,
-        rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
-        contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
-      })
-    : await createRemoteQuery({
-        client: transport.client,
-        sessionId: opts.sessionId,
-        startParams: startParamsWithBinary,
-        onReplayLossy: (result) => {
-          log.warn('awb cc-mgr replay buffer lossy during reconnect', {
-            sessionId: opts.sessionId,
-            currentSeq: result.currentSeq,
-          });
-        },
-        reopen,
-        rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
-        contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
+        daemonLastSeq: listedSession?.lastSeq,
       });
+    }
+
+    existing =
+      listedSession?.alive && !killAliveForFresh ? listedSession : undefined;
+    remoteQuery = existing
+      ? await createRemoteQuery({
+          client: transport.client,
+          sessionId: opts.sessionId,
+          attach: { sinceSeq: existing.lastSeq },
+          onReplayLossy: (result) => {
+            log.warn('awb cc-mgr replay buffer lossy during reattach', {
+              sessionId: opts.sessionId,
+              currentSeq: result.currentSeq,
+            });
+          },
+          reopen,
+          rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
+          contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
+        })
+      : await createRemoteQuery({
+          client: transport.client,
+          sessionId: opts.sessionId,
+          startParams: startParamsWithBinary,
+          onReplayLossy: (result) => {
+            log.warn('awb cc-mgr replay buffer lossy during reconnect', {
+              sessionId: opts.sessionId,
+              currentSeq: result.currentSeq,
+            });
+          },
+          reopen,
+          rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
+          contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
+        });
+  } catch (err) {
+    abandoned = true;
+    disposeBridgeQuietly(transport);
+    throw err;
+  }
 
   if (existing) {
     log.info('awb cc-mgr: reattached to existing session', { sessionId: opts.sessionId });
@@ -847,6 +887,7 @@ export async function openAwbCcManagerSession(opts: {
   return {
     remoteQuery,
     dispose: async () => {
+      abandoned = true;
       try {
         await originalRemoteQueryClose();
       } catch (err) {
@@ -858,6 +899,7 @@ export async function openAwbCcManagerSession(opts: {
       transport.dispose();
     },
     detach: async () => {
+      abandoned = true;
       try {
         await originalRemoteQueryDetach();
       } catch (err) {

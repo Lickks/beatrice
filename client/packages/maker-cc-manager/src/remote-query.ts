@@ -300,36 +300,42 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     });
   }
 
-  // Perform start or attach.
-  if (opts.startParams) {
-    const params: QueryStartParams = {
-      sessionId: opts.sessionId,
-      ...opts.startParams,
-    };
-    await client.request<QueryStartResult>(METHODS.QUERY_START, params, rpcOpts);
-  } else if (opts.attach) {
-    const params = {
-      sessionId: opts.sessionId,
-      ...(opts.attach.sinceSeq !== undefined ? { sinceSeq: opts.attach.sinceSeq } : {}),
-    };
-    const result = await client.request<SessionAttachResult>(METHODS.SESSION_ATTACH, params, rpcOpts);
-    if (result.contextUsage) {
-      enqueueContextUsage(result.contextUsage);
+  // Perform start or attach. 失败就按会话结束收尾再抛:已订阅的 close 回调若留着,
+  // 调用方收掉这条连接时会被当成断线,配了 reopen 的链路还会拉起重连。
+  try {
+    if (opts.startParams) {
+      const params: QueryStartParams = {
+        sessionId: opts.sessionId,
+        ...opts.startParams,
+      };
+      await client.request<QueryStartResult>(METHODS.QUERY_START, params, rpcOpts);
+    } else if (opts.attach) {
+      const params = {
+        sessionId: opts.sessionId,
+        ...(opts.attach.sinceSeq !== undefined ? { sinceSeq: opts.attach.sinceSeq } : {}),
+      };
+      const result = await client.request<SessionAttachResult>(METHODS.SESSION_ATTACH, params, rpcOpts);
+      if (result.contextUsage) {
+        enqueueContextUsage(result.contextUsage);
+      }
+      if (result.replayLossy) {
+        closed = true;
+        unsubscribe();
+        unsubscribeClose();
+        messageQueue.end();
+        opts.onReplayLossy?.(result);
+        throw new Error(
+          `RemoteQuery(${opts.sessionId}) replay buffer is lossy; start a new remote session`,
+        );
+      }
+      if (!result.alive) {
+        closed = true;
+        messageQueue.end();
+      }
     }
-    if (result.replayLossy) {
-      closed = true;
-      unsubscribe();
-      unsubscribeClose();
-      messageQueue.end();
-      opts.onReplayLossy?.(result);
-      throw new Error(
-        `RemoteQuery(${opts.sessionId}) replay buffer is lossy; start a new remote session`,
-      );
-    }
-    if (!result.alive) {
-      closed = true;
-      messageQueue.end();
-    }
+  } catch (err) {
+    endStream();
+    throw err;
   }
 
   async function send(message: unknown): Promise<void> {
