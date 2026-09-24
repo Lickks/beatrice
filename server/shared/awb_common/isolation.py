@@ -29,14 +29,12 @@ from typing import Any
 if sys.platform != "win32":
     import pwd  # noqa: F401  (POSIX only)
 
-from awb_common.config import Settings
+from awb_common.config import (
+    ISOLATION_ENV_FORBIDDEN_KEYS as _FORBIDDEN_KEYS,
+    ISOLATION_ENV_FORBIDDEN_PREFIXES as _FORBIDDEN_PREFIXES,
+    Settings,
+)
 from awb_common.store.types import Operator
-
-# Keys that always go through to operator children, plus per-key overrides.
-# Everything else in the server env is dropped. AWB control-plane secrets
-# (AWB_MYSQL_*, AWB_ADMIN_TOKEN, AWB_*) are intentionally absent.
-_FORBIDDEN_PREFIXES = ("AWB_", "MYSQL_", "ANTHROPIC_AUTH_TOKEN_CACHE_")
-_FORBIDDEN_KEYS = {"MYSQL_DSN", "AWB_ADMIN_TOKEN", "AWB_CONFIG"}
 
 
 @dataclass
@@ -434,6 +432,12 @@ def build_child_env(
     allow.add("PATH")
     out: dict[str, str] = {}
     for key in allow:
+        # 禁用名硬挡：哪怕运维手误把 AWB_*/MYSQL_* 一类的名字塞进了 allowlist
+        # 配置，也不能把 server 自己环境里的控制面密钥拷给 operator 子进程。
+        # 只挡从 src 读进来的键——extra 是服务端自己算出来的值（如 ccmgr 注入
+        # 的 AWB_OAUTH_REFRESH_*），不受这条限制。
+        if key in _FORBIDDEN_KEYS or key.startswith(_FORBIDDEN_PREFIXES):
+            continue
         if key in src and src[key] is not None:
             out[key] = src[key]
     if settings.isolation_env_anthropic_prefix:

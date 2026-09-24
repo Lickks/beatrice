@@ -15,7 +15,7 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_common.config import Settings  # noqa: E402
+from awb_common.config import Settings, load_settings  # noqa: E402
 from awb_common.isolation import (  # noqa: E402
     HOST_SANDBOX_APPARMOR_CODE,
     IsolationError,
@@ -128,6 +128,42 @@ def test_build_child_env_drops_secrets() -> None:
     assert "OTHER_RANDOM" not in out
     # explicitly-whitelisted session cap passes through
     assert out.get("CC_MGR_MAX_LIVE_SESSIONS") == "8"
+
+
+def test_build_child_env_forbidden_names_blocked_even_if_allowlisted() -> None:
+    """运维手误把控制面密钥的名字塞进 allowlist 配置也不能通过。"""
+    set_gateway_proxy(None)
+    settings = make_settings(
+        isolation_gateway_proxy=False,
+        isolation_env_allowlist=("PATH", "AWB_ADMIN_TOKEN", "MYSQL_DSN", "AWB_FOO", "CC_MGR_MAX_LIVE_SESSIONS"),
+    )
+    home = Path("/data/operators/alice/home")
+    source = {
+        "PATH": "/usr/bin:/bin",
+        "AWB_ADMIN_TOKEN": "admin-token-secret",
+        "MYSQL_DSN": "mysql://root:pw@db/awb",
+        "AWB_FOO": "whatever-future-awb-key",
+        "CC_MGR_MAX_LIVE_SESSIONS": "8",
+    }
+    out = build_child_env(settings, unix_user="awb_alice", home_dir=home, source=source)
+    assert "AWB_ADMIN_TOKEN" not in out
+    assert "MYSQL_DSN" not in out
+    assert "AWB_FOO" not in out
+    # 非禁用名照常通过，证明过滤没有误伤整个 allowlist 机制。
+    assert out.get("CC_MGR_MAX_LIVE_SESSIONS") == "8"
+
+
+def test_load_settings_strips_forbidden_names_from_env_allowlist(monkeypatch) -> None:
+    """AWB_ISOLATION_ENV_ALLOWLIST 配错了也不能让禁用名混进最终 allowlist。"""
+    monkeypatch.setenv(
+        "AWB_ISOLATION_ENV_ALLOWLIST", "PATH,AWB_ADMIN_TOKEN,MYSQL_DSN,CC_MGR_MAX_LIVE_SESSIONS"
+    )
+    monkeypatch.delenv("AWB_CONFIG", raising=False)
+    settings = load_settings(data_dir="/tmp/awb-iso-allowlist-test")
+    assert "AWB_ADMIN_TOKEN" not in settings.isolation_env_allowlist
+    assert "MYSQL_DSN" not in settings.isolation_env_allowlist
+    assert "PATH" in settings.isolation_env_allowlist
+    assert "CC_MGR_MAX_LIVE_SESSIONS" in settings.isolation_env_allowlist
 
 
 def test_build_child_env_proxy_strips_real_key() -> None:

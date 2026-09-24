@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,12 @@ try:
     import tomllib  # py311+
 except ModuleNotFoundError:  # pragma: no cover
     import tomli as tomllib  # type: ignore
+
+# 不管谁配置 isolation_env_allowlist（默认值、env、TOML），这些名字都不许出现：
+# 控制面自己的密钥/DSN 一旦经它拷进 operator 子进程 env，就是隔离穿透。
+# isolation.py 的 build_child_env 用同一份常量做硬禁过滤。
+ISOLATION_ENV_FORBIDDEN_PREFIXES = ("AWB_", "MYSQL_", "ANTHROPIC_AUTH_TOKEN_CACHE_")
+ISOLATION_ENV_FORBIDDEN_KEYS = {"MYSQL_DSN", "AWB_ADMIN_TOKEN", "AWB_CONFIG"}
 
 
 @dataclass
@@ -88,8 +95,6 @@ class Settings:
         "TMPDIR",
         "NODE_OPTIONS",
         "CC_MGR_MAX_LIVE_SESSIONS",
-        "AWB_OAUTH_REFRESH_URL",
-        "AWB_OAUTH_REFRESH_SECRET",
         "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL",
         # Codex — build_child_env stamps both explicitly for engine="codex"
@@ -154,6 +159,26 @@ class Settings:
             ssl_key=self.mysql_ssl_key,
             ssl_verify_identity=self.mysql_ssl_verify_identity,
         )
+
+
+def _drop_forbidden_allowlist_names(names: tuple[str, ...]) -> tuple[str, ...]:
+    """AWB_ISOLATION_ENV_ALLOWLIST / TOML 自定义 allowlist 里混进禁用名时剔除并告警。
+
+    build_child_env 本身也会挡，这里提前剔除是为了在启动日志里就能看到配置错了，
+    而不是等到有人翻子进程 env 才发现。
+    """
+    kept = []
+    dropped = []
+    for name in names:
+        if name in ISOLATION_ENV_FORBIDDEN_KEYS or name.startswith(ISOLATION_ENV_FORBIDDEN_PREFIXES):
+            dropped.append(name)
+        else:
+            kept.append(name)
+    if dropped:
+        logging.getLogger("awb.config").warning(
+            "isolation_env_allowlist 剔除禁用名（永不进 operator 子进程）：%s", dropped
+        )
+    return tuple(kept)
 
 
 def load_settings(
@@ -406,9 +431,13 @@ def load_settings(
         "isolation_env_allowlist"
     )
     if isinstance(allowlist, list):
-        s.isolation_env_allowlist = tuple(str(x) for x in allowlist if str(x).strip())
+        parsed_allowlist: tuple[str, ...] | None = tuple(str(x) for x in allowlist if str(x).strip())
     elif isinstance(allowlist, str):
-        s.isolation_env_allowlist = tuple(x.strip() for x in allowlist.split(",") if x.strip())
+        parsed_allowlist = tuple(x.strip() for x in allowlist.split(",") if x.strip())
+    else:
+        parsed_allowlist = None
+    if parsed_allowlist is not None:
+        s.isolation_env_allowlist = _drop_forbidden_allowlist_names(parsed_allowlist)
     s.isolation_env_anthropic_prefix = parse_bool_opt(
         os.environ.get("AWB_ISOLATION_ENV_ANTHROPIC") or cfg.get("isolation_env_anthropic_prefix"),
         name="AWB_ISOLATION_ENV_ANTHROPIC/isolation_env_anthropic_prefix",
