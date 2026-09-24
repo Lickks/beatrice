@@ -1512,3 +1512,33 @@ def test_loaded_thread_states_per_read_error_skips_thread(monkeypatch) -> None:
 
         states = host.loaded_thread_states(op.id)
         assert [row["threadId"] for row in states] == ["thread-good"]
+
+
+def test_prepare_daemon_tmp_dir_aliases_node_tmp_to_operator_dir(tmp_path: Path) -> None:
+    """codex ≥0.156 symlinks the --listen path to /tmp/codex-daemon-<uid>/<hash>;
+    the node-side alias must resolve to the same operator-owned dir the sandbox sees."""
+    sock_dir = tmp_path / "state" / "codex"
+    sock_dir.mkdir(parents=True)
+    node_tmp = tmp_path / "node-tmp"
+    node_tmp.mkdir()
+    uid, gid = os.getuid(), os.getgid()
+
+    host_dir, sandbox_path = codex_host.prepare_daemon_tmp_dir(sock_dir, uid, gid, node_tmp=node_tmp)
+    alias = node_tmp / f"codex-daemon-{uid}"
+    assert host_dir == sock_dir / "daemon"
+    assert sandbox_path == f"/tmp/codex-daemon-{uid}"
+    assert host_dir.stat().st_mode & 0o777 == 0o700
+    assert alias.resolve() == host_dir.resolve()
+
+    # A socket codex creates through the alias is visible from the node side.
+    (host_dir / "abc").write_text("")
+    assert (alias / "abc").exists()
+
+    # Idempotent, and a leftover real dir (e.g. an unsandboxed codex run) is replaced.
+    codex_host.prepare_daemon_tmp_dir(sock_dir, uid, gid, node_tmp=node_tmp)
+    assert alias.resolve() == host_dir.resolve()
+    alias.unlink()
+    alias.mkdir()
+    (alias / "stale").write_text("")
+    codex_host.prepare_daemon_tmp_dir(sock_dir, uid, gid, node_tmp=node_tmp)
+    assert alias.is_symlink() and alias.resolve() == host_dir.resolve()

@@ -109,6 +109,38 @@ _CODEX_INSTALL_ROOT = "/opt/awb/codex"
 # (见 ``awb_common.engine.codex_auth.provider_config_overrides``)。
 _CODEX_HOME_REL = ("home", ".xdt-server", "v1", "codex-home")
 
+# codex ≥0.156 不把 app-server socket 建在 ``--listen unix://PATH`` 指定处：真 socket
+# 固定落在 ``/tmp/codex-daemon-<uid>/<hash>``（不认 TMPDIR），PATH 只是指过去的符号
+# 链接。沙箱的 /tmp 是私有 tmpfs，节点顺着链接找不到目标，daemon 永远等不到就绪。
+# 所以把 operator 树里的一个目录挂到沙箱内这个固定路径，节点侧同名路径再软链到同一
+# 目录：链接在沙箱内外解析到同一个 inode，socket 实际落在本人树里（0700）。
+_CODEX_DAEMON_TMP_DIR = "codex-daemon-{uid}"
+
+
+def prepare_daemon_tmp_dir(
+    sock_dir: Path,
+    uid: int,
+    gid: int,
+    *,
+    node_tmp: Path = Path("/tmp"),
+) -> tuple[Path, str]:
+    """Create the operator-owned socket dir and the node-side alias; return
+    ``(host_dir, sandbox_path)`` for the bwrap tmp bind."""
+    host_dir = sock_dir / "daemon"
+    host_dir.mkdir(parents=True, exist_ok=True)
+    os.chown(host_dir, uid, gid)
+    host_dir.chmod(0o700)
+    name = _CODEX_DAEMON_TMP_DIR.format(uid=uid)
+    alias = node_tmp / name
+    if not (alias.is_symlink() and Path(os.readlink(alias)) == host_dir):
+        if alias.is_symlink() or alias.is_file():
+            alias.unlink()
+        elif alias.exists():
+            shutil.rmtree(alias)
+        alias.symlink_to(host_dir, target_is_directory=True)
+    return host_dir, f"/tmp/{name}"
+
+
 def resolve_codex_bin() -> str:
     """Resolve the binary before entering an operator-controlled PATH."""
     configured = os.environ.get("AWB_CODEX_BIN") or _DEFAULT_CODEX_BIN
@@ -314,9 +346,9 @@ class CodexHost:
     def socket_path(self, operator_id: str, op: Operator | None = None) -> Path:
         """Per-operator control socket, under the operator's own state tree.
 
-        codex 的 ``app-server --listen unix://PATH`` 接受调用方指定路径(实测
-        ``--help`` 确认,见模块 docstring),所以这里直接按跨组契约 §1 的字面
-        约定实现,不需要像 cc-mgr 之外的某些方案草稿那样退而求其次。
+        传给 ``app-server --listen unix://PATH``。codex ≥0.156 在这里放的是指向
+        ``/tmp/codex-daemon-<uid>/`` 的符号链接，靠 ``prepare_daemon_tmp_dir``
+        让它在节点侧也能解析。
         """
         if op is not None and op.home_dir:
             return Path(op.home_dir).parent / "state" / "codex" / f"{operator_id}.sock"
@@ -534,9 +566,9 @@ class CodexHost:
                 sock_dir.chmod(0o700)
             except (KeyError, PermissionError, OSError):
                 pass
-        # Stale socket from a previous daemon crash.
+        # Stale socket (or dangling codex ≥0.156 symlink) from a previous daemon.
         try:
-            if sock.exists():
+            if sock.exists() or sock.is_symlink():
                 sock.unlink()
         except OSError:
             pass
@@ -564,6 +596,13 @@ class CodexHost:
         #
         # provider 锁不在文件里了，改走下面 cmd 的 ``-c`` session flag。
         ident = operator_identity(op, self._settings)
+        try:
+            daemon_dir, sandbox_daemon_dir = prepare_daemon_tmp_dir(
+                sock_dir, ident.unix_uid, ident.unix_gid
+            )
+        except OSError as e:
+            log_handle.close()
+            raise CodexError(f"codex daemon socket dir setup failed: {e}", "codex_spawn_failed") from e
         gateway_url = None
         proxy = ensure_codex_proxy_for_operator(operator_id)
         if proxy is not None:
@@ -612,6 +651,7 @@ class CodexHost:
                 stderr=subprocess.STDOUT,
                 extra_ro_binds=[_CODEX_INSTALL_ROOT, str(self._settings.data_dir / "engine-runtimes")],
                 extra_ro_bind_pairs=ro_bind_pairs,
+                extra_tmp_bind_pairs=[(str(daemon_dir), sandbox_daemon_dir)],
             )
         except Exception as e:
             log_handle.close()

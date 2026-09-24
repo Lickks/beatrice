@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 if sys.platform != "win32":
@@ -746,6 +746,17 @@ def _validate_extra_bind(path: Path, personal: Path) -> Path:
     return resolved
 
 
+def _validate_sandbox_tmp_dest(raw: str) -> str:
+    """A tmp bind destination must sit strictly below the sandbox's own /tmp."""
+    dest = PurePosixPath(raw)
+    if ".." in dest.parts or len(dest.parts) < 3 or dest.parts[:2] != ("/", "tmp"):
+        raise IsolationError(
+            f"tmp bind destination {raw} is not below /tmp",
+            "isolation_sandbox_bind_escape",
+        )
+    return str(dest)
+
+
 def ensure_minimal_nss(settings: Settings, ident: OperatorIdentity) -> Path | None:
     """Generate a per-operator ``/etc/passwd`` + ``/etc/group`` for the sandbox.
 
@@ -804,6 +815,7 @@ def build_bwrap_command(
     extra_ro_binds: list[str] | None = None,
     extra_binds: list[str] | None = None,
     extra_ro_bind_pairs: list[tuple[str, str]] | None = None,
+    extra_tmp_bind_pairs: list[tuple[str, str]] | None = None,
     writable_root: Path | None = None,
     new_session: bool = True,
 ) -> list[str]:
@@ -845,6 +857,14 @@ def build_bwrap_command(
     a later bind at a path already covered by the broad ``personal_root``
     bind shadows just that one path (verified 2026-09-04: operator write →
     "Read-only file system", unlink → "Device or resource busy").
+
+    ``extra_tmp_bind_pairs`` mounts a writable directory from inside
+    ``personal_root`` at a fixed path under the sandbox-private ``/tmp``
+    (``src != dest``). It exists for daemons that insist on a hard-coded
+    ``/tmp`` location the host must also reach — codex ≥0.156 puts its
+    app-server socket in ``/tmp/codex-daemon-<uid>/``. The source must resolve
+    inside ``personal_root``; the destination must be a path below ``/tmp``,
+    which the sandbox mounts as its own tmpfs, so no host path is widened.
 
     ``new_session=False`` keeps the sandbox in the caller's process group so a
     short-lived ``Popen`` (``git_exec`` / ``workspace_exec`` / doctor smoke) can
@@ -1087,6 +1107,12 @@ def build_bwrap_command(
         if not _already_bound(args, dest_s):
             args.extend(["--ro-bind", str(src), dest_s])
 
+    for raw_src, raw_dest in extra_tmp_bind_pairs or ():
+        src = _validate_extra_bind(Path(raw_src), personal)
+        dest_s = _validate_sandbox_tmp_dest(raw_dest)
+        if not _already_bound(args, dest_s):
+            args.extend([bind_flag, str(src), dest_s])
+
     if not include_agent_tools:
         # Mask agent binaries AFTER user trees are bound.
         # - file: /dev/null overlay → exec fails
@@ -1148,6 +1174,7 @@ def spawn_as_operator(
     extra_ro_binds: list[str] | None = None,
     extra_binds: list[str] | None = None,
     extra_ro_bind_pairs: list[tuple[str, str]] | None = None,
+    extra_tmp_bind_pairs: list[tuple[str, str]] | None = None,
     writable_root: Path | None = None,
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
@@ -1227,6 +1254,7 @@ def spawn_as_operator(
             extra_ro_binds=extra_ro_binds,
             extra_binds=extra_binds,
             extra_ro_bind_pairs=extra_ro_bind_pairs,
+            extra_tmp_bind_pairs=extra_tmp_bind_pairs,
             writable_root=writable_root,
             nss_dir=ensure_minimal_nss(settings, ident),
             readonly_personal=readonly_personal,

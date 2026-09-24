@@ -1571,6 +1571,50 @@ def test_build_bwrap_command_codex_extra_ro_bind_pairs() -> None:
             raise AssertionError("expected isolation_sandbox_bind_escape")
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 bwrap / POSIX 路径')
+def test_build_bwrap_command_tmp_bind_pair_lands_after_private_tmp(tmp_path: Path) -> None:
+    """codex ≥0.156 socket dir: an operator-tree dir is bound writable at a fixed
+    path under the sandbox /tmp, after the private tmpfs so it is not shadowed."""
+    root = tmp_path / "alice"
+    (root / "home").mkdir(parents=True)
+    (root / "workspaces" / "default").mkdir(parents=True)
+    daemon_dir = root / "state" / "codex" / "daemon"
+    daemon_dir.mkdir(parents=True)
+    op = make_operator(personal_root=str(root), home_dir=str(root / "home"))
+
+    argv = build_bwrap_command(
+        op,
+        ["codex"],
+        cwd=root / "workspaces" / "default",
+        uid=30001,
+        gid=30001,
+        extra_tmp_bind_pairs=[(str(daemon_dir), "/tmp/codex-daemon-30001")],
+    )
+    bind_idx = next(
+        i for i, a in enumerate(argv[:-2]) if a == "--bind" and argv[i + 2] == "/tmp/codex-daemon-30001"
+    )
+    assert argv[bind_idx + 1] == str(daemon_dir.resolve())
+    assert bind_idx > argv.index("/tmp") > 0
+
+    for src, dest in (
+        (str(tmp_path / "elsewhere"), "/tmp/codex-daemon-30001"),
+        (str(daemon_dir), "/tmp"),
+        (str(daemon_dir), "/tmp/../etc"),
+        (str(daemon_dir), "/var/codex"),
+    ):
+        (tmp_path / "elsewhere").mkdir(exist_ok=True)
+        with pytest.raises(IsolationError) as exc:
+            build_bwrap_command(
+                op,
+                ["codex"],
+                cwd=root / "workspaces" / "default",
+                uid=30001,
+                gid=30001,
+                extra_tmp_bind_pairs=[(src, dest)],
+            )
+        assert exc.value.code == "isolation_sandbox_bind_escape"
+
+
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires real root (CAP_SETUID) to fork+drop uid")
 def test_codex_derived_auth_json_root_write_operator_read(tmp_path: Path, monkeypatch) -> None:
     """The 'root writes, operator reads' proof CLAUDE.md requires, for the
