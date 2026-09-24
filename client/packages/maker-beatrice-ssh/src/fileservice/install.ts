@@ -185,7 +185,7 @@ fi
 
 FS_VERSION_JSON=""
 if [ "\$FS_PRESENT" = "1" ] && [ -n "\$NODE_BIN" ]; then
-  FS_VERSION_JSON="\$("\$NODE_BIN" "\$FS_BIN" --version 2>/dev/null || true)"
+  FS_VERSION_JSON="\$("\$NODE_BIN" "\$FS_BIN" --version </dev/null 2>/dev/null || true)"
 fi
 printf 'FS_VERSION_JSON %s\\n' "\$FS_VERSION_JSON"
 
