@@ -108,14 +108,15 @@ def _enqueue_recompute(root_key: str) -> Future[int]:
         future = _executor.submit(_recompute, root_key)
         _inflight[root_key] = future
 
-        def _cleanup(done: Future[int], *, _key: str = root_key) -> None:
-            # 只清自己这一条:期间若有更新的重算顶掉了表项,不能误删。
-            with _inflight_lock:
-                if _inflight.get(_key) is done:
-                    _inflight.pop(_key, None)
+    def _cleanup(done: Future[int], *, _key: str = root_key) -> None:
+        # 只清自己这一条:期间若有更新的重算顶掉了表项,不能误删。
+        with _inflight_lock:
+            if _inflight.get(_key) is done:
+                _inflight.pop(_key, None)
 
-        future.add_done_callback(_cleanup)
-        return future
+    # 必须在锁外注册:walk 已经跑完时回调会在本线程当场执行,再拿 _inflight_lock 就自锁死。
+    future.add_done_callback(_cleanup)
+    return future
 
 
 def _fresh(key: str, *, max_age: float) -> tuple[int, bool]:

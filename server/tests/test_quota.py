@@ -302,3 +302,23 @@ def test_platform_write_invalidate_still_prevents_stale_walk(tmp_path: Path) -> 
     quota_mod.invalidate(op.personal_root)  # 平台写路径的既有记账
     # invalidate 清了缓存 → 下次判定立即看到 100（这就是「平台写立即记账」）。
     assert quota_mod.cached_usage(op.personal_root) == 100
+
+
+def test_cached_usage_does_not_deadlock_when_walk_finishes_immediately(tmp_path: Path) -> None:
+    """walk 在注册完成回调前就跑完（小工作区很常见），回调当场执行也不能自锁死。"""
+    from concurrent.futures import Future
+
+    class ImmediateExecutor:
+        def submit(self, fn, *args):  # noqa: ANN001, ANN002
+            future: Future[int] = Future()
+            future.set_result(fn(*args))
+            return future
+
+    result: list[int] = []
+    with patch.object(quota_mod, "_executor", ImmediateExecutor()):
+        worker = threading.Thread(target=lambda: result.append(quota_mod.cached_usage(tmp_path, max_age=0)), daemon=True)
+        worker.start()
+        worker.join(5)
+    assert not worker.is_alive(), "cached_usage deadlocked on _inflight_lock"
+    assert result == [0]
+    assert str(tmp_path.resolve()) not in quota_mod._inflight
