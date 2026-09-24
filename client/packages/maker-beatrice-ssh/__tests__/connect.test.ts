@@ -7,9 +7,14 @@
  * `openClient` passes to `client.connect(...)`.
  */
 
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
 
-import type { HostEntry } from '../src/hoststore.js';
+import { writeKnownHost, type HostEntry } from '../src/hoststore.js';
 
 const ssh2Capture = vi.hoisted(() => ({
   connectOptions: null as Record<string, unknown> | null,
@@ -42,6 +47,7 @@ vi.mock('ssh2', () => {
 import {
   KEEPALIVE_COUNT_MAX,
   KEEPALIVE_INTERVAL_MS,
+  makeHostVerifier,
   openClient,
   withPosixShell,
 } from '../src/ssh2/connect.js';
@@ -98,5 +104,42 @@ describe('withPosixShell', () => {
     expect(withPosixShell("BEATRICE_FS_PIDFILE=/h/fs.pid node /h/file-service.mjs")).toContain(
       "sh -c 'BEATRICE_FS_PIDFILE=/h/fs.pid node /h/file-service.mjs'",
     );
+  });
+});
+
+describe('makeHostVerifier', () => {
+  const keyA = Buffer.from('host-key-A');
+  const keyB = Buffer.from('host-key-B');
+  const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bssh-hostkey-'));
+
+  it('pins each port of one IP separately', () => {
+    const home = tmpHome();
+    expect(makeHostVerifier(home, '10.0.0.1', 22)(keyA)).toBe(true);
+    expect(makeHostVerifier(home, '10.0.0.1', 2222)(keyB)).toBe(true);
+    // Both pins hold on reconnect, and a swapped key is still refused.
+    expect(makeHostVerifier(home, '10.0.0.1', 22)(keyA)).toBe(true);
+    expect(makeHostVerifier(home, '10.0.0.1', 2222)(keyB)).toBe(true);
+    expect(() => makeHostVerifier(home, '10.0.0.1', 2222)(keyA)).toThrow(/changed/);
+  });
+
+  it('keeps honoring pins written by older builds for port 22', () => {
+    // Older builds pinned every port under the bare host (and host:22); the
+    // bare key alone must still be enough for port 22.
+    const legacyOnly = tmpHome();
+    const fp = createHash('sha256').update(keyA).digest('base64');
+    writeKnownHost(legacyOnly, '10.0.0.1', fp);
+
+    expect(makeHostVerifier(legacyOnly, '10.0.0.1', 22)(keyA)).toBe(true);
+    expect(() => makeHostVerifier(legacyOnly, '10.0.0.1', 22)(keyB)).toThrow(/changed/);
+    // A non-22 port never inherits the port-22 / bare pin.
+    expect(makeHostVerifier(legacyOnly, '10.0.0.1', 2222)(keyB)).toBe(true);
+  });
+
+  it('passes the configured port to the verifier', async () => {
+    const home = tmpHome();
+    writeKnownHost(home, '10.0.0.1', 'pinned-for-22');
+    await openClient({ host: { ...HOST, port: 2222 }, home, secret: 'PRIVATE KEY' });
+    const verify = ssh2Capture.connectOptions?.hostVerifier as (key: Buffer) => boolean;
+    expect(verify(keyB)).toBe(true);
   });
 });

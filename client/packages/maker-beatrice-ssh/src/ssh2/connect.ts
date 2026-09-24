@@ -101,22 +101,25 @@ function hostKeyFingerprint(key: Buffer): string {
 
 /**
  * Resolve the remote host key (TOFU): accept + persist an unknown key, and
- * reject a changed key. Mirrors the desktop FileHostKeyStore intent but kept
- * minimal and self-contained for the node bundle.
+ * reject a changed key. Identity is `host:port`, like the desktop
+ * FileHostKeyStore, so two sshd behind one IP on different ports keep separate
+ * pins. Port 22 also reads and writes the bare `host` key older builds used;
+ * no other port falls back to it.
  */
-function makeHostVerifier(home: string, host: string) {
+export function makeHostVerifier(home: string, host: string, port: number) {
+  const id = `${host}:${port}`;
   return (key: Buffer): boolean => {
     const fp = hostKeyFingerprint(key);
     const known = readKnownHosts(home);
-    const existing = known[`${host}:22`] ?? known[host];
+    const existing = known[id] ?? (port === 22 ? known[host] : undefined);
     if (existing !== undefined && existing !== fp) {
       throw new SshDiagError(
         'HOST_KEY_UNVERIFIED',
-        `host key for ${host} changed; refusing to connect (potential MITM)`,
+        `host key for ${id} changed; refusing to connect (potential MITM)`,
       );
     }
-    writeKnownHost(home, host, fp);
-    writeKnownHost(home, `${host}:22`, fp);
+    writeKnownHost(home, id, fp);
+    if (port === 22) writeKnownHost(home, host, fp);
     return true;
   };
 }
@@ -163,7 +166,7 @@ export function openClient(
         readyTimeout: connectTimeoutMs,
         keepaliveInterval: opts.keepaliveIntervalMs ?? KEEPALIVE_INTERVAL_MS,
         keepaliveCountMax: opts.keepaliveCountMax ?? KEEPALIVE_COUNT_MAX,
-        hostVerifier: makeHostVerifier(home, host.host),
+        hostVerifier: makeHostVerifier(home, host.host, host.port || 22),
       });
   });
 }
