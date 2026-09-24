@@ -50,6 +50,7 @@ class SessionMixin:
         workspace: Workspace,
         title: str = "",
         engine: str = DEFAULT_ENGINE,
+        session_id: str | None = None,
     ) -> dict[str, Any]:
         if workspace.operator_id != operator.id:
             raise ValueError("workspace not owned by operator")
@@ -58,7 +59,8 @@ class SessionMixin:
         # 用错引擎。取值来自客户端，必须在写库前挡住。
         if engine not in VALID_ENGINES:
             raise ValueError(f"unknown engine: {engine!r}; expected one of {VALID_ENGINES}")
-        sid = new_id("sess_")
+        # 调用方传确定性 id（合成记账桶）时，撞主键靠数据库自己拒，不额外查重。
+        sid = session_id or new_id("sess_")
         now = _now()
         with self._session() as s:
             s.add(

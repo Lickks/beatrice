@@ -16,11 +16,13 @@ compactor 的节点级续跑指针，账号迁移把汇总搬到目标节点后�
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as SASession
 
 from awb_common.engine import VALID_ENGINES
@@ -797,6 +799,12 @@ class UsageMixin:
 
         查找按 (operator, title) 走 ``idx_sess_op`` 一次点查；桶的 engine 列只在
         创建时定型，后续轮次的归属由 turns.engine 自带，桶本身不参与归属。
+
+        创建时用 (operator, title) 派生的确定性 id，而不是随机 id：两次并发的
+        「查无 → 建」撞的是同一个主键，后一个建表撞 IntegrityError 就回查刚才
+        赢的那条，不会建出第二条孤儿桶。旧版本随机 id 建的桶不受影响——它们照样
+        能被上面的 (operator, title) 查找命中并复用，不会因为新桶改了取 id 的
+        方式就被晾在一边、另起一条。
         """
         title = synthetic_usage_session_title(source)
         with self._session() as s:
@@ -809,9 +817,24 @@ class UsageMixin:
             ).first()
             if row:
                 return str(row[0])
-        ws_list = self.list_workspaces(operator)
-        ws = ws_list[0] if ws_list else self.create_workspace(operator, "default")
-        return str(self.create_session(operator, ws, title=title, engine=engine)["id"])
+        ws = self.get_workspace(operator, "default") or self.create_workspace(operator, "default")
+        sid = "sess_usage_" + hashlib.sha1(f"{operator.id}\0{title}".encode()).hexdigest()[:16]
+        try:
+            return str(
+                self.create_session(operator, ws, title=title, engine=engine, session_id=sid)["id"]
+            )
+        except IntegrityError:
+            with self._session() as s:
+                row = s.execute(
+                    text(
+                        "SELECT id FROM sessions WHERE operator_id = :op AND title = :title "
+                        "ORDER BY created_at LIMIT 1"
+                    ),
+                    {"op": operator.id, "title": title},
+                ).first()
+            if row:
+                return str(row[0])
+            raise
 
     def token_usage_since(self, operator_id: str, since_iso: str) -> int:
         """某账号从 ``since_iso`` 起处理的 token 总数（输入+输出+缓存读+缓存写）。

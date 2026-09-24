@@ -199,6 +199,71 @@ def test_合成桶按operator与source复用() -> None:
     assert len([s for s in store.list_sessions(op) if s["title"] == "usage:oneshot"]) == 1
 
 
+def test_合成桶复用旧版随机id的会话() -> None:
+    """换成确定性 id 之前建的合成桶（随机 id）必须继续被找到复用，不能因为
+    取 id 的方式变了就晾在一边、另起一条确定性 id 的新桶。"""
+    import tempfile
+
+    from awb_common.store.usage import synthetic_usage_session_title
+
+    store = sqlite_node_store(Path(tempfile.mkdtemp(prefix="awb-bind-")) / "ops")
+    op = _operator(store)
+    ws = store.create_workspace(op, "default")
+    title = synthetic_usage_session_title(INTERNAL_ONESHOT_SOURCE)
+    legacy = store.create_session(op, ws, title=title, engine="claude")
+
+    result = store.record_usage(op, input_tokens=1, source=INTERNAL_ONESHOT_SOURCE, engine="codex")
+
+    assert result["session_id"] == legacy["id"]
+    assert len([s for s in store.list_sessions(op) if s["title"] == title]) == 1
+
+
+def test_合成桶建桶撞主键时回查已存在的那条而不是报错() -> None:
+    """两次「查无 → 建」的建桶步骤撞同一个确定性主键时，要回查复用赢的那条，
+    不能把 IntegrityError 直接甩给调用方（更不能建出第二条）。用一个在真正
+    insert 前抢先插入同 id 竞争行的 create_session 包装，确定性地复现
+    「SELECT 都没查到、两边都要建」这个竞态窗口，不依赖真线程调度。"""
+    import tempfile
+
+    from awb_common.store.models import SessionRow
+    from awb_common.store.types import _now
+
+    store = sqlite_node_store(Path(tempfile.mkdtemp(prefix="awb-bind-")) / "ops")
+    op = _operator(store)
+
+    original_create_session = store.create_session
+    calls = {"n": 0}
+
+    def _racy_create_session(operator, workspace, *, title="", engine="claude", session_id=None):
+        calls["n"] += 1
+        # 模拟另一个并发调用者已经用同一个确定性 id 抢先建好了桶。
+        with store._session() as s:
+            s.add(
+                SessionRow(
+                    id=session_id,
+                    operator_id=operator.id,
+                    workspace_id=workspace.id,
+                    title=title,
+                    engine=engine,
+                    resume_id=None,
+                    status="idle",
+                    created_at=_now(),
+                    updated_at=_now(),
+                )
+            )
+        return original_create_session(operator, workspace, title=title, engine=engine, session_id=session_id)
+
+    store.create_session = _racy_create_session  # type: ignore[method-assign]
+
+    result = store._ensure_synthetic_usage_session(op, INTERNAL_ONESHOT_SOURCE, "claude")
+
+    assert calls["n"] == 1  # 真撞上了主键，不是侥幸没触发竞态
+    title = "usage:" + INTERNAL_ONESHOT_SOURCE
+    rows = [s for s in store.list_sessions(op) if s["title"] == title]
+    assert len(rows) == 1
+    assert result == rows[0]["id"]
+
+
 def test_辅助调用缺engine拒绝() -> None:
     """辅助调用没有会话行可派生 engine，缺了必须拒绝，绝不默认成 claude。"""
     import tempfile
