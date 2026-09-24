@@ -422,6 +422,21 @@ describe('CommandShell', () => {
     shell.close();
   });
 
+  it('caps CJK output by byte size, not character count', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    // 300K '中' characters is a 900KB UTF-8 string — well over the default
+    // 512KB byte budget, but its char count (300K) is well UNDER 512K, so a
+    // char-count comparison would leave it untouched.
+    stream.script = [{ rc: 0 }, { stdout: '中'.repeat(300 * 1024), rc: 0 }];
+
+    const res = await shell.run('cjk');
+
+    expect(Buffer.byteLength(res.stdout, 'utf8')).toBeLessThanOrEqual(512 * 1024);
+    expect(res.truncated).toBe(true);
+    shell.close();
+  });
+
   it('drops the shell and rejects when the caller aborts mid-command', async () => {
     const stream = new FakeShellStream();
     const shell = shellFor(stream);

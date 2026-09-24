@@ -44,13 +44,17 @@ vi.mock('ssh2', () => {
   return { Client: FakeClient };
 });
 
+import { EventEmitter } from 'node:events';
+
 import {
   KEEPALIVE_COUNT_MAX,
   KEEPALIVE_INTERVAL_MS,
   makeHostVerifier,
   openClient,
+  runExec,
   withPosixShell,
 } from '../src/ssh2/connect.js';
+import type { Client } from 'ssh2';
 
 const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' };
 
@@ -141,5 +145,82 @@ describe('makeHostVerifier', () => {
     await openClient({ host: { ...HOST, port: 2222 }, home, secret: 'PRIVATE KEY' });
     const verify = ssh2Capture.connectOptions?.hostVerifier as (key: Buffer) => boolean;
     expect(verify(keyB)).toBe(true);
+  });
+});
+
+describe('runExec', () => {
+  /** Minimal exec channel: an EventEmitter with a `stderr` sub-emitter. */
+  class FakeExecStream extends EventEmitter {
+    readonly stderr = new EventEmitter();
+    signal(): void {}
+    close(): void {}
+    end(): void {}
+    write(): void {}
+  }
+
+  function fakeExecClient(stream: FakeExecStream): Client {
+    return {
+      exec: (_command: string, _opts: unknown, cb: (err: Error | undefined, stream: FakeExecStream) => void) => {
+        queueMicrotask(() => cb(undefined, stream));
+      },
+    } as unknown as Client;
+  }
+
+  it('caps CJK stdout by byte size, not character count', async () => {
+    // '中' is 3 UTF-8 bytes but 1 UTF-16 code unit. A 300000-byte budget
+    // (100000 '中' characters) against 200K characters of input is under
+    // budget by character count but well over it by bytes — a char-count
+    // comparison would never truncate this.
+    const big = '中'.repeat(200 * 1024);
+    const stream = new FakeExecStream();
+    const client = fakeExecClient(stream);
+
+    const resultPromise = runExec(client, 'echo big', { maxOutputBytes: 300_000 });
+    queueMicrotask(() => {
+      stream.emit('data', Buffer.from(big, 'utf8'));
+      stream.emit('close', 0);
+    });
+    const result = await resultPromise;
+
+    expect(result.stdout).toBe('中'.repeat(100_000));
+    expect(Buffer.byteLength(result.stdout, 'utf8')).toBe(300_000);
+    expect(result.truncated).toBe(true);
+  });
+
+  it('keeps truncated=true once set, even after the byte budget stops advancing', async () => {
+    const stream = new FakeExecStream();
+    const client = fakeExecClient(stream);
+
+    const resultPromise = runExec(client, 'echo big', { maxOutputBytes: 10 });
+    queueMicrotask(() => {
+      // First chunk already exceeds the 10-byte budget; a later chunk full
+      // of short (low code-unit-count) characters must not un-truncate it.
+      stream.emit('data', Buffer.from('0123456789extra', 'utf8'));
+      stream.emit('data', Buffer.from('more', 'utf8'));
+      stream.emit('close', 0);
+    });
+    const result = await resultPromise;
+
+    expect(result.truncated).toBe(true);
+    expect(result.stdout).toBe('0123456789');
+  });
+
+  it('does not corrupt a complete character when the budget cuts off mid-sequence', async () => {
+    // '中' is 3 UTF-8 bytes (E4 B8 AD). A byte budget of 4 lands one byte
+    // into the second character; the decoder must still hand back the first
+    // character intact via StringDecoder rather than garbling both by
+    // slicing the raw buffer at a byte offset that ignores UTF-8 boundaries.
+    const stream = new FakeExecStream();
+    const client = fakeExecClient(stream);
+
+    const resultPromise = runExec(client, 'echo x', { maxOutputBytes: 4 });
+    queueMicrotask(() => {
+      stream.emit('data', Buffer.from('中中', 'utf8'));
+      stream.emit('close', 0);
+    });
+    const result = await resultPromise;
+
+    expect(result.stdout.startsWith('中')).toBe(true);
+    expect(result.truncated).toBe(true);
   });
 });

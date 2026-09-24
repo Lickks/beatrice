@@ -94,6 +94,24 @@ function marker(): string {
   return `__beatrice_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}__`;
 }
 
+/**
+ * The largest `text.slice(0, i)` whose UTF-8 byte length is `<= maxBytes`,
+ * walking whole code points (not UTF-16 code units) so the boundary never
+ * lands inside a surrogate pair or a multi-byte character.
+ */
+function byteBoundary(text: string, maxBytes: number): number {
+  let bytes = 0;
+  let i = 0;
+  while (i < text.length) {
+    const codePoint = text.codePointAt(i) as number;
+    const width = codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+    if (bytes + width > maxBytes) break;
+    bytes += width;
+    i += codePoint > 0xffff ? 2 : 1;
+  }
+  return i;
+}
+
 interface Pending {
   id: string;
   stdout: string;
@@ -467,22 +485,28 @@ export class CommandShell {
   }
 
   /**
-   * Trim output past the budget. Until the marker has landed, keep the last
-   * marker-length of the overflow too: the marker can straddle two `data`
-   * chunks, and dropping its first half would leave the command waiting for a
-   * marker that never matches.
+   * Trim output past the budget. `maxOutputBytes` is a byte count, not a
+   * character count — a JS string's `.length` is UTF-16 code units, which
+   * for CJK text is roughly a third of its UTF-8 byte size, so both the
+   * overflow check and the cut point are computed in bytes via
+   * `byteBoundary`, which walks code points so a cut always lands between
+   * characters, never inside one. Until the marker has landed, keep the
+   * last marker-length of the overflow too: the marker can straddle two
+   * `data` chunks, and dropping its first half would leave the command
+   * waiting for a marker that never matches.
    */
   private capOutput(pending: Pending, text: string, done: boolean): string {
     const max = pending.maxOutputBytes;
-    if (text.length <= max) return text;
+    const totalBytes = Buffer.byteLength(text, 'utf8');
+    if (totalBytes <= max) return text;
     if (done) {
       pending.truncated = true;
-      return text.slice(0, max);
+      return text.slice(0, byteBoundary(text, max));
     }
-    const keepFrom = text.length - (pending.id.length + 16);
-    if (keepFrom <= max) return text;
+    const keepFromBytes = totalBytes - (pending.id.length + 16);
+    if (keepFromBytes <= max) return text;
     pending.truncated = true;
-    return text.slice(0, max) + text.slice(keepFrom);
+    return text.slice(0, byteBoundary(text, max)) + text.slice(byteBoundary(text, keepFromBytes));
   }
 
   private settle(pending: Pending): void {

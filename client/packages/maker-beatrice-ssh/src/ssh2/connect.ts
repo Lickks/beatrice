@@ -318,6 +318,8 @@ export function runExec(
       }
       let stdout = '';
       let stderr = '';
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
       let stdoutTruncated = false;
       let stderrTruncated = false;
       let done = false;
@@ -333,17 +335,21 @@ export function runExec(
         emit();
       };
 
+      // `bytes` tracks the actual UTF-8 byte count fed to the decoder so far
+      // — `acc.length` is UTF-16 code units, which for CJK output is roughly
+      // a third of the byte size `maxOutputBytes` is meant to bound. Once
+      // truncated flips true it stays true: a later chunk must never un-set
+      // it just because the decoded string happens to still read short.
       const append = (
         buf: Buffer,
         acc: string,
+        bytes: number,
         truncated: boolean,
         decoder: StringDecoder,
-      ): [string, boolean] => {
-        if (truncated || acc.length >= maxOutputBytes) return [acc, acc.length >= maxOutputBytes];
-        const remaining = maxOutputBytes - acc.length;
-        if (remaining <= 0) return [acc, true];
-        const take = buf.subarray(0, Math.min(remaining, buf.length));
-        return [acc + decoder.write(take), buf.length > remaining];
+      ): [string, number, boolean] => {
+        if (truncated || bytes >= maxOutputBytes) return [acc, bytes, true];
+        const take = buf.subarray(0, Math.min(maxOutputBytes - bytes, buf.length));
+        return [acc + decoder.write(take), bytes + take.length, take.length < buf.length];
       };
 
       // One decoder per stream, holding a multi-byte UTF-8 sequence that
@@ -355,10 +361,10 @@ export function runExec(
       const stderrDecoder = new StringDecoder('utf8');
 
       stream.on('data', (d: Buffer) => {
-        [stdout, stdoutTruncated] = append(d, stdout, stdoutTruncated, stdoutDecoder);
+        [stdout, stdoutBytes, stdoutTruncated] = append(d, stdout, stdoutBytes, stdoutTruncated, stdoutDecoder);
       });
       stream.stderr.on('data', (d: Buffer) => {
-        [stderr, stderrTruncated] = append(d, stderr, stderrTruncated, stderrDecoder);
+        [stderr, stderrBytes, stderrTruncated] = append(d, stderr, stderrBytes, stderrTruncated, stderrDecoder);
       });
       stream.on('close', (code: number | null) => {
         settle(() => {
