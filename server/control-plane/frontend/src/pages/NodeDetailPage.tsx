@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   clearNodeClaudeAuth, getNode, getNodeClaudeUsage, getNodePlatformSettings, getNodeRuntimeSnapshot,
@@ -63,9 +63,13 @@ export default function NodeDetailPage() {
   const [usage, setUsage] = useState<AdminData | null>(null); const [usageError, setUsageError] = useState(""); const [usageLoading, setUsageLoading] = useState(false);
   const [name, setName] = useState(""); const [publicUrl, setPublicUrl] = useState("");
   const [sessionOffset, setSessionOffset] = useState(0); const [liveOnly, setLiveOnly] = useState(false); const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // 翻页只写这个 ref,不写 sessionOffset state 进 loadRuntime 的依赖 —— 否则每次翻页都会
+  // 换掉 loadRuntime 的引用,连带 refresh 也换引用,顶层 effect 因此重跑一次额外的
+  // loadNode() + loadRuntime(true)(refresh=true 是直打节点完整 probe,比翻页贵得多）。
+  const sessionOffsetRef = useRef(0);
   const loadNode = useCallback(async () => { if (!token || !nodeId) return; const value = await getNode(token, nodeId); setNode(value); setName(value.name || ""); setPublicUrl(value.public_url || ""); }, [token, nodeId]);
-  const loadRuntime = useCallback(async (refresh = false, offset = sessionOffset) => { if (!token || !nodeId) return; try { const [snapshot, sessions] = await Promise.all([getNodeRuntimeSnapshot(token, nodeId, refresh), listNodeSessions(token, nodeId, SESSION_PAGE_SIZE, offset)]); setRuntime(snapshot); setSessionData(sessions); setRuntimeError(""); } catch (reason) { setRuntimeError(`运行数据不可用：${message(reason)}`); } }, [token, nodeId, sessionOffset]);
-  const gotoSessionPage = (offset: number) => { setSessionOffset(offset); void loadRuntime(false, offset); };
+  const loadRuntime = useCallback(async (refresh = false, offset = sessionOffsetRef.current) => { if (!token || !nodeId) return; try { const [snapshot, sessions] = await Promise.all([getNodeRuntimeSnapshot(token, nodeId, refresh), listNodeSessions(token, nodeId, SESSION_PAGE_SIZE, offset)]); setRuntime(snapshot); setSessionData(sessions); setRuntimeError(""); } catch (reason) { setRuntimeError(`运行数据不可用：${message(reason)}`); } }, [token, nodeId]);
+  const gotoSessionPage = (offset: number) => { sessionOffsetRef.current = offset; setSessionOffset(offset); void loadRuntime(false, offset); };
   const loadUsage = useCallback(async (force = false) => { if (!token || !nodeId) return; setUsageLoading(true); try { setUsage(await getNodeClaudeUsage(token, nodeId, force)); setUsageError(""); } catch (reason) { setUsage(null); setUsageError(`订阅余量不可用：${message(reason)}`); } finally { setUsageLoading(false); } }, [token, nodeId]);
   const loadSettings = useCallback(async (refresh = false) => { if (!token || !nodeId) return; try { setSettings(await getNodePlatformSettings(token, nodeId, refresh)); setSettingsError(""); } catch (reason) { setSettingsError(`节点诊断数据不可用：${message(reason)}`); } }, [token, nodeId]);
   const refresh = useCallback(async () => { setError(""); await Promise.all([loadNode().catch((reason) => setError(message(reason))), loadRuntime(true), loadSettings()]); }, [loadNode, loadRuntime, loadSettings]);

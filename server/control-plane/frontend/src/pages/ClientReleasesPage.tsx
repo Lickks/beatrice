@@ -73,6 +73,18 @@ function emptyTopic(index = 0): NoticeTopic {
   return { id: `topic-${index + 1}`, title: "", category: "feature", contributors: [] };
 }
 
+/**
+ * 按 topics.length 生成 id 在「新增一个 → 删除较早一个 → 再新增」时会跟幸存的旧
+ * topic 撞号(导出/导入往返因此失败、React key 也会重复)。避开已有 id 找一个
+ * 没用过的编号,不重编号已有 topic(那会改掉已发布公告里的既有 id)。
+ */
+function nextTopicId(existing: readonly NoticeTopic[]): string {
+  const used = new Set(existing.map((topic) => topic.id));
+  let n = existing.length + 1;
+  while (used.has(`topic-${n}`)) n += 1;
+  return `topic-${n}`;
+}
+
 function emptyLocalizedContent(): LocalizedContent {
   return { intro: "", topics: [emptyTopic()] };
 }
@@ -357,10 +369,10 @@ export default function ClientReleasesPage() {
   };
 
   const addTopic = (locale: NoticeLocale) => {
-    updateLocalizedContent(locale, (content) => ({
-      ...content,
-      topics: [...(content.topics ?? []), emptyTopic(content.topics?.length ?? 0)],
-    }));
+    updateLocalizedContent(locale, (content) => {
+      const topics = content.topics ?? [];
+      return { ...content, topics: [...topics, { ...emptyTopic(), id: nextTopicId(topics) }] };
+    });
   };
 
   const removeTopic = (locale: NoticeLocale, index: number) => {
