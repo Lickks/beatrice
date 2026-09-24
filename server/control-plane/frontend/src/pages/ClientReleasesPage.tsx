@@ -648,6 +648,7 @@ export default function ClientReleasesPage() {
         }
       >
         <form id="client-release-form" className="release-form" onSubmit={save}>
+          {err && <p className="err">{err}</p>}
           <div className="form-section">
             <div className="release-form-grid">
               <label>
@@ -657,8 +658,11 @@ export default function ClientReleasesPage() {
                   onChange={(event) => setVersion(event.target.value)}
                   placeholder="1.2.3"
                   required
-                  disabled={Boolean(editingVersion)}
+                  disabled={Boolean(editingVersion) || Object.keys(assets).length > 0}
                 />
+                {!editingVersion && Object.keys(assets).length > 0 && (
+                  <span className="muted">已上传安装包，改版本号需重新新建</span>
+                )}
               </label>
               <label>
                 发布日期

@@ -49,6 +49,17 @@ function sessionCountOf(row: OperatorRow): number | null {
   return null;
 }
 
+/**
+ * 顶部统计卡片的会话合计：任一账号未采集（null）就不能把它当 0 求和，否则会把
+ * 「没采集」系统性低估成「更少会话」，同一个把戏 sessionCountOf 上面已经防过一次。
+ * 只要有一个未知，整个合计就显示「-」，全部已知才给出确切数字。
+ */
+function sessionCountTotal(rows: OperatorRow[]): string {
+  const counts = rows.map(sessionCountOf);
+  if (counts.some((value) => value === null)) return "-";
+  return String(counts.reduce((sum: number, value) => sum + (value ?? 0), 0));
+}
+
 function lifecycleOf(row: OperatorRow): string {
   return row.lifecycle || (row.active ? "active" : "suspended");
 }
@@ -131,7 +142,7 @@ export default function OperatorsPage() {
         <div className="stat-chip"><span className="stat-n">{rows.filter((row) => lifecycleOf(row) === "active").length}</span><span className="stat-l">启用</span></div>
         <div className="stat-chip"><span className="stat-n">{rows.filter((row) => !row.home_node_id).length}</span><span className="stat-l">未分配节点</span></div>
         <div className="stat-chip"><span className="stat-n">{rows.reduce((sum, row) => sum + count(row, "workspaces", "workspace_count"), 0)}</span><span className="stat-l">工作区</span></div>
-        <div className="stat-chip"><span className="stat-n">{rows.reduce((sum, row) => sum + (sessionCountOf(row) ?? 0), 0)}</span><span className="stat-l">会话</span></div>
+        <div className="stat-chip"><span className="stat-n">{sessionCountTotal(rows)}</span><span className="stat-l">会话</span></div>
       </div>
 
       <div className="row" style={{ margin: ".9rem 0" }}>
