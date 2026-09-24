@@ -108,8 +108,9 @@ function formatBytes(n: number): string {
 /**
  * User-facing rejection text. Import throws instead of returning a result, so
  * this message is what the renderer shows verbatim — it has to name what to remove.
+ * `action` names what was cancelled: 导入 for project import, 发送 for attachments.
  */
-export function describeTooLarge(err: FolderZipTooLargeError): string {
+export function describeTooLarge(err: FolderZipTooLargeError, action = '导入'): string {
   const limit = formatBytes(err.limit);
   if (err.oversized.length === 0) {
     const packed = typeof err.packedBytes === 'number' ? formatBytes(err.packedBytes) : '';
@@ -118,15 +119,15 @@ export function describeTooLarge(err: FolderZipTooLargeError): string {
         ? formatBytes(Math.max(0, err.packedBytes - err.limit))
         : '';
     return packed
-      ? `文件夹整体 ${packed}，超过上限 ${limit}（超出 ${over}），已取消导入`
-      : `文件夹整体超过上限 ${limit}，已取消导入`;
+      ? `文件夹整体 ${packed}，超过上限 ${limit}（超出 ${over}），已取消${action}`
+      : `文件夹整体超过上限 ${limit}，已取消${action}`;
   }
   const shown = err.oversized
     .slice(0, 3)
     .map((o) => `${path.basename(o.localPath)} (${formatBytes(o.size)})`)
     .join('、');
   const tail = err.oversized.length > 3 ? ` 等 ${err.oversized.length} 个文件` : '';
-  return `文件超过上限 ${limit}，已取消导入：${shown}${tail}`;
+  return `文件超过上限 ${limit}，已取消${action}：${shown}${tail}`;
 }
 
 function emitProgress(

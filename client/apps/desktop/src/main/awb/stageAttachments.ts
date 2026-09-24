@@ -479,7 +479,7 @@ export async function stageAwbLocalAttachments(
           throw Object.assign(
             new Error(
               tooLarge
-                ? describeTooLarge(err)
+                ? describeTooLarge(err, '发送')
                 : `文件夹上传到远程工作区失败：${err instanceof Error ? err.message : String(err)}`,
             ),
             { code: tooLarge ? 'AWB_ATTACHMENT_TOO_LARGE' : 'AWB_ATTACHMENT_STAGE_FAILED' },
