@@ -355,3 +355,46 @@ def test_ccmgr_status_scoping(tmp_path: Path) -> None:
     assert ccmgr.status_args[-1] == op.id
     router.ccmgr_status(admin_ctx, {})
     assert ccmgr.status_args[-1] is None
+
+
+class FakeCcMgrTwoOperators:
+    """两个 operator 各有一个 daemon，用来验证 ccmgr_ensure 不会把全节点状态还给调用方。"""
+
+    def __init__(self) -> None:
+        self.enabled = True
+        self.status_args: list[str | None] = []
+
+    def ensure_daemon(self, operator):
+        return Path(f"/tmp/{operator.id}.sock")
+
+    def status(self, only_operator_id=None):
+        self.status_args.append(only_operator_id)
+        rows = [
+            {"operator": "op_1", "pid": 100, "alive": True, "socket": "/tmp/op_1.sock"},
+            {"operator": "op_2", "pid": 200, "alive": True, "socket": "/tmp/op_2.sock"},
+        ]
+        if only_operator_id is not None:
+            rows = [row for row in rows if row["operator"] == only_operator_id]
+        return {"enabled": True, "daemons": rows}
+
+
+def test_ccmgr_ensure_only_returns_callers_own_status(tmp_path: Path) -> None:
+    op_a = _operator(tmp_path / "op_a")
+    op_b = Operator(
+        id="op_2",
+        name="bob",
+        display_name="Bob",
+        personal_root=str(tmp_path / "op_b"),
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    store = SimpleNamespace()
+    ccmgr = FakeCcMgrTwoOperators()
+    router = RpcRouter(store, ccmgr=ccmgr, settings=Settings(data_dir=tmp_path))  # type: ignore[arg-type]
+
+    result = router.ccmgr_ensure(AuthContext(kind="operator", operator=op_a), {})
+    daemons = result["status"]["daemons"]
+    assert [row["operator"] for row in daemons] == ["op_1"]
+    assert ccmgr.status_args[-1] == "op_1"
+
+    result_b = router.ccmgr_ensure(AuthContext(kind="operator", operator=op_b), {})
+    assert [row["operator"] for row in result_b["status"]["daemons"]] == ["op_2"]

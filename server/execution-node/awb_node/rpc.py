@@ -2405,5 +2405,6 @@ class RpcRouter:
         return {
             "operator": ctx.operator.id,
             "socket": str(sock),
-            "status": self.ccmgr.status(),
+            # 与 ccmgr_status 同一口径：operator 身份只看得到自己这一个 daemon。
+            "status": self.ccmgr.status(ctx.operator.id),
         }
