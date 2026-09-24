@@ -106,6 +106,17 @@ describe('Project 行内 + 也对标统一 New(delayed-create)', () => {
     expect(sidebarSource).toContain('patchNewMakerDraft({ workingDir: result.path, remoteHostId: null })');
     expect(sidebarSource).toContain('onCreateProject={handleCreateProject}');
   });
+
+  it('产品模式打开本机文件夹:上传后进草稿页由用户选引擎,不直接建 Claude 会话', () => {
+    const start = sidebarSource.indexOf('const handleCreateProject = useCallback(async () =>');
+    const body = sidebarSource.slice(start, sidebarSource.indexOf('const [sshBrowseOpen', start));
+    expect(body).toContain('await importLocalProjectToAwb(t)');
+    expect(body).toMatch(
+      /patchNewMakerDraft\(\{\s*workingDir: outcome\.imported\.workingDir,\s*remoteHostId: AWB_REMOTE_HOST_ID,/,
+    );
+    expect(body).not.toContain('sessionService.create');
+    expect(body).not.toContain("agentKind: 'cc'");
+  });
 });
 
 describe('archive dirty-worktree warning', () => {

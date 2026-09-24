@@ -93,7 +93,6 @@ import {
   parseAwbSshBrowseHosts,
   type AwbSshBrowseHost,
 } from '@/components/settings/awbSshBrowse';
-import { AWB_PROVIDER_ID } from '../../../shared/awbRemoteCatalog';
 import {
   awbHideDialogueEntry,
   awbRequireRemoteWorkspace,
@@ -127,6 +126,7 @@ import {
   useSessionAttentionSnapshot,
 } from '@/lib/sessionAttentionStore';
 import { patchDraft as patchNewMakerDraft } from '@/state/newMakerDraft';
+import { importLocalProjectToAwb } from '@/lib/awbImportLocalProject';
 import { consumePendingProjectFocus, usePendingProjectFocus } from '@/state/pendingProjectFocus';
 import { requestConversationSearch } from '@/state/conversationSearchRequest';
 
@@ -2260,160 +2260,25 @@ function ExpandedView({
   );
 
   const handleCreateProject = useCallback(async () => {
-    // Product path: pick local folder → upload into AWB workspace → open awb session.
+    // Product path: pick local folder → upload into AWB workspace → new-task draft on it.
     // Local project sessions (remoteHostId=null) are no longer created here.
     if (awbRequireRemoteWorkspace()) {
-      const awbApi = window.electronAPI?.awb;
-      if (!awbApi) {
-        toast.error(
-          t('ccAgent.sidebar.awbBridgeUnavailable', {
-            defaultValue: 'AWB 桥接不可用',
-          }),
-        );
+      const outcome = await importLocalProjectToAwb(t);
+      if (!outcome.ok) {
+        if (outcome.reason === 'canceled') return;
+        toast.error(outcome.message ?? t('ccAgent.sidebar.createProjectFailed'));
+        if (outcome.reason === 'unconfigured') navigate('/settings?tab=remote-control');
         return;
       }
-      let snap: { configured?: boolean } | null = null;
-      try {
-        snap = await awbApi.get();
-      } catch {
-        snap = null;
-      }
-      if (!snap?.configured) {
-        toast.error(
-          t('ccAgent.sidebar.awbNotConfigured', {
-            defaultValue: '请先登录 Beatrice',
-          }),
-        );
-        navigate('/settings?tab=remote-control');
-        return;
-      }
-      try {
-        const result = await window.electronAPI.showOpenDirectoryDialog();
-        if (result.canceled || !result.path) return;
-
-        handleClearSelection();
-        const importId = `proj-${Date.now().toString(36)}`;
-        const loadingToastId = toast.info(
-          t('ccAgent.sidebar.awbImporting', {
-            defaultValue: '正在上传工作区到 AWB…',
-          }),
-          { duration: 0 },
-        );
-        const unsub = awbApi.onImportLocalFolderProgress?.((payload) => {
-          if (payload.importId !== importId) return;
-          if (payload.phase === 'packing') {
-            toast.update(
-              loadingToastId,
-              t('ccAgent.sidebar.awbImportPacking', {
-                defaultValue: '正在本地打包文件夹…',
-              }),
-            );
-            return;
-          }
-          if (payload.phase === 'uploading') {
-            toast.update(
-              loadingToastId,
-              payload.totalFiles
-                ? t('ccAgent.sidebar.awbImportProgress', {
-                    defaultValue: '上传中 {{done}}/{{total}}…',
-                    done: payload.completedFiles ?? 0,
-                    total: payload.totalFiles,
-                  })
-                : t('ccAgent.sidebar.awbImportUploading', {
-                    defaultValue: '正在上传压缩包…',
-                  }),
-            );
-            return;
-          }
-          if (payload.phase === 'extracting') {
-            toast.update(
-              loadingToastId,
-              t('ccAgent.sidebar.awbImportExtracting', {
-                defaultValue: '服务端解压中…',
-              }),
-            );
-          }
-        });
-        try {
-          const test = await awbApi.testConnection();
-          if (!test.ok) {
-            throw new Error(
-              test.error ||
-                t('settings.awb.testFailed', { defaultValue: '连接失败' }),
-            );
-          }
-          const imported = await awbApi.importLocalFolderAsWorkspace({
-            localPath: result.path,
-            importId,
-          });
-
-          // 起点模型取目录第一个 —— 没有「默认模型」这个概念了,也不写死某个 id:
-          // 写死的那个网关未必供得出来,发过去就是 404。取不到就留空,由会话在
-          // 首次发送时按当时的目录解析。
-          let startModel = '';
-          try {
-            const res = await awbApi.rpc('model_list', {});
-            const body = (
-              res as { result?: { default_model?: string; models?: { id?: string }[] } }
-            )?.result;
-            startModel =
-              body?.default_model || body?.models?.find((m) => m?.id)?.id || '';
-          } catch {
-            // 目录读不到就不指定,不编一个模型出来
-          }
-
-          // Session keeps the default draft title (task). Project row identity comes from
-          // workingDir=awb://<workspaceName> + remoteHostId=awb → sidebar shows
-          // folder + workspace basename + "awb", not "AWB · …" as a task title.
-          const session = await sessionService.create({
-            agentKind: 'cc',
-            workingDir: imported.workingDir,
-            workspaceKind: 'project',
-            remoteHostId: AWB_REMOTE_HOST_ID,
-            ...(startModel ? { model: startModel } : {}),
-            providerId: AWB_PROVIDER_ID,
-            permissionMode: 'bypassPermissions',
-          });
-
-          toast.dismiss(loadingToastId);
-          const skipped = imported.errors?.length ?? 0;
-          if (skipped > 0) {
-            // Files are missing from the imported project — a success toast would
-            // read as "everything landed". Warn so the gap is visible.
-            toast.warning(
-              t('ccAgent.sidebar.awbImportDonePartial', {
-                defaultValue:
-                  '已创建 AWB 项目，但有 {{skipped}} 项未导入（成功 {{uploaded}} 个文件）',
-                uploaded: imported.uploaded.length,
-                skipped,
-              }),
-            );
-          } else {
-            toast.success(
-              t('ccAgent.sidebar.awbImportDone', {
-                defaultValue: '已上传并创建 AWB 项目会话',
-              }),
-            );
-          }
-          navigate(`/cc-agent/${session.id}`);
-        } catch (err) {
-          toast.dismiss(loadingToastId);
-          toast.error(
-            err instanceof Error
-              ? err.message
-              : t('ccAgent.sidebar.createProjectFailed'),
-          );
-        } finally {
-          unsub?.();
-        }
-      } catch (err) {
-        log.warn('create AWB project from local folder failed', err);
-        toast.error(
-          err instanceof Error
-            ? err.message
-            : t('ccAgent.sidebar.createProjectFailed'),
-        );
-      }
+      // 与项目行「新建」、SSH 入口同一条草稿路径:引擎和模型由草稿页按用户上次的选择定。
+      handleClearSelection();
+      patchNewMakerDraft({
+        workingDir: outcome.imported.workingDir,
+        remoteHostId: AWB_REMOTE_HOST_ID,
+        deviceLinkDeviceId: null,
+        deviceLinkDeviceName: null,
+      });
+      navigate('/cc-agent/new', { state: makeNewMakerRouteState('dialogue') });
       return;
     }
 
