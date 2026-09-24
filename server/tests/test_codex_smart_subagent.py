@@ -139,6 +139,27 @@ def test_subscription_mode_falls_back_to_bundled_when_subscription_catalog_empty
     assert "gpt-5.6-sol" not in ids
 
 
+def test_allowed_restricts_candidates_to_the_operators_model_group() -> None:
+    """管理员把 operator 限定在一个模型分组里时，候选不能越出这个分组。"""
+    candidates = smart.select_smart_subagent_candidates(
+        gateway_catalog(),
+        bundled=bundled_fixture(),
+        subscription_mode=False,
+        allowed={"gpt-5.6-luna"},
+    )
+    ids = [c["id"] for c in candidates]
+    assert ids == ["gpt-5.6-luna"]
+    assert "deepseek-v4-flash" not in ids
+
+
+def test_allowed_also_restricts_the_subscription_bundled_fallback() -> None:
+    """订阅模式没有网关目录，全靠 bundled 兜底——分组白名单同样要管到这条路径。"""
+    candidates = smart.select_smart_subagent_candidates(
+        [], bundled=bundled_fixture(), subscription_mode=True, allowed=set()
+    )
+    assert candidates == []
+
+
 def test_candidate_count_is_capped() -> None:
     many = [
         {"id": f"vendor-model-{i}", "name": f"m{i}", "context_window": 1000}

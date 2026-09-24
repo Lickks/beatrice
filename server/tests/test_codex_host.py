@@ -1261,6 +1261,32 @@ def test_provider_pin_args_land_on_the_spawn_command(monkeypatch) -> None:
         assert not any("model_providers." in a for a in sub_args)
 
 
+def test_mode_models_scopes_the_catalog_to_the_operators_model_group(monkeypatch) -> None:
+    """智能调配的候选来源必须按 operator 过模型分组，不能拿全量网关目录。
+
+    ``list_models`` 只有传了 ``operator=`` 才会按 ``allowed_model_ids`` 过滤——不传
+    (旧实现)就是全量放行，等于智能调配绕开了管理员配的模型分组。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        host = make_host(Path(td))
+        op = make_operator()
+        captured: dict[str, Any] = {}
+
+        import awb_common.engine.models as modelsmod
+
+        def fake_list_models(*, engine, operator=None, **_kwargs):
+            captured["engine"] = engine
+            captured["operator"] = operator
+            return {"models": [{"id": "gpt-5.6-luna"}]}
+
+        monkeypatch.setattr(modelsmod, "list_models", fake_list_models)
+
+        result = host._mode_models(op)
+        assert captured["engine"] == "codex"
+        assert captured["operator"] is op
+        assert result == [{"id": "gpt-5.6-luna"}]
+
+
 def test_apply_plugin_config_reloads_without_touching_the_file(monkeypatch) -> None:
     """平台的活只剩「让 daemon 重读」这一步。
 

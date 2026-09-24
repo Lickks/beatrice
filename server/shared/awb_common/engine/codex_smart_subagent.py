@@ -188,6 +188,7 @@ def select_smart_subagent_candidates(
     *,
     bundled: dict[str, Any] | None,
     subscription_mode: bool,
+    allowed: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """挑出可作子代理的候选模型(Server 目录形状 → 规范化的候选表)。
 
@@ -196,6 +197,10 @@ def select_smart_subagent_candidates(
     * 订阅模式:候选收窄到 **bundled 目录里的模型**(都是 OpenAI 自家模型,
       chatgpt.com 接得住)。此时 ``available_models`` 本就该是订阅目录,但那侧目录
       尚未实现(见 ``models._list_codex_models``),所以 bundled 是唯一可用的候选来源。
+
+    ``allowed``:调用方按 ``models.allowed_model_ids(operator, ENGINE_CODEX)`` 算出的
+    模型分组白名单,``None`` = 不限制。订阅模式的 bundled 兜底同样要受它约束——不然
+    分组限制在自动委派这条路径上形同虚设。
 
     排除项:已经是 native v2 的、review 专用模型、以及没有 ``id`` 的脏条目。
     """
@@ -207,6 +212,8 @@ def select_smart_subagent_candidates(
         if not mid or mid in seen:
             return
         if mid in NATIVE_V2_MODEL_IDS or mid in _EXCLUDED_MODEL_IDS:
+            return
+        if allowed is not None and mid not in allowed:
             return
         seen.add(mid)
         candidates.append(
@@ -220,13 +227,15 @@ def select_smart_subagent_candidates(
             }
         )
 
-    allowed: set[str] | None = set(bundled_model_ids(bundled)) if subscription_mode else None
+    subscription_allowed: set[str] | None = (
+        set(bundled_model_ids(bundled)) if subscription_mode else None
+    )
 
     for entry in available_models:
         if not isinstance(entry, dict):
             continue
         mid = str(entry.get("id") or "").strip()
-        if allowed is not None and mid not in allowed:
+        if subscription_allowed is not None and mid not in subscription_allowed:
             continue
         push(mid, entry)
 
@@ -456,16 +465,19 @@ def prepare_smart_catalog(
     available_models: list[dict[str, Any]],
     subscription_mode: bool,
     gid: int,
+    allowed: set[str] | None = None,
 ) -> tuple[str, str] | None:
     """生成扩展目录;返回 ``(沙箱内路径, 提示词)``,无候选/构造失败返回 None。
 
     返回 None 的调用方语义:**不注入任何智能调配配置**,codex 保持原生调配。
+
+    ``allowed``:模型分组白名单,透传给 ``select_smart_subagent_candidates``。
     """
     from awb_common.engine import codex_auth
 
     bundled = read_bundled_codex_catalog(binary_path)
     candidates = select_smart_subagent_candidates(
-        available_models, bundled=bundled, subscription_mode=subscription_mode
+        available_models, bundled=bundled, subscription_mode=subscription_mode, allowed=allowed
     )
     catalog = build_smart_model_catalog(bundled, candidates)
     if catalog is None:

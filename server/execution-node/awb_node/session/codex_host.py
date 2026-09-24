@@ -376,13 +376,17 @@ class CodexHost:
             if not smart_subagent.read_smart_routing_enabled(op.personal_root):
                 smart_subagent.remove_smart_catalog(operator_id)
                 return cmd, ro_bind_pairs
+            from awb_common.engine import ENGINE_CODEX
+            from awb_common.engine import models as modelsmod
+
             catalog = smart_subagent.prepare_smart_catalog(
                 binary_path=self._bin_path,
                 operator_id=operator_id,
                 personal_root=op.personal_root,
-                available_models=self._mode_models(),
+                available_models=self._mode_models(op),
                 subscription_mode=self._is_subscription_mode(),
                 gid=gid,
+                allowed=modelsmod.allowed_model_ids(op, ENGINE_CODEX),
             )
             if catalog is None:
                 return cmd, ro_bind_pairs
@@ -434,8 +438,11 @@ class CodexHost:
             args += ["-c", f"{key}={_toml_string(value)}"]
         return args
 
-    def _mode_models(self) -> list[dict[str, Any]]:
+    def _mode_models(self, op: Operator) -> list[dict[str, Any]]:
         """当前模式下 codex 可用的模型目录(网关=网关目录,订阅=订阅目录)。
+
+        按 op 传 operator——不传的话 `list_models` 会跳过模型分组过滤,把全量目录
+        当候选来源,让智能调配绕开管理员配的模型分组白名单。
 
         读不到时返回空表 —— 订阅模式的目录尚未实现,``select_smart_subagent_candidates``
         会用 bundled 目录兜底(那本就是订阅模式的白名单)。
@@ -443,7 +450,7 @@ class CodexHost:
         try:
             from awb_common.engine import models as modelsmod
 
-            payload = modelsmod.list_models(engine="codex")
+            payload = modelsmod.list_models(engine="codex", operator=op)
         except Exception as e:  # noqa: BLE001 — 目录只是候选来源,读不到不阻断
             log.warning("codex model catalog unavailable for smart routing: %s", e)
             return []
