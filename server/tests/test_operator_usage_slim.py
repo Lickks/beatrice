@@ -145,3 +145,24 @@ def test_两种口径的日序列都补齐到整段(slim):
     assert len(data["hourly"]) == 24
     yesterday = (datetime.now() - timedelta(days=1)).date().isoformat()
     assert any(p["day"] == yesterday for p in data["daily"])
+
+
+def test_rpc层days参数非法值转bad_params而不是裸500():
+    """operator_usage RPC 的 days 要和文件里其它数值参数一样，解析失败给 bad_params。"""
+    from awb_common.store.types import AuthContext, Operator
+    from awb_node.rpc import RpcError, RpcRouter
+
+    router = RpcRouter.__new__(RpcRouter)
+    operator = Operator(
+        id="op_1",
+        name="alice",
+        display_name="Alice",
+        personal_root="/tmp/does-not-matter",
+        created_at="2026-01-01T00:00:00+08:00",
+        active=True,
+        home_dir="/tmp/does-not-matter/home",
+    )
+    ctx = AuthContext(kind="operator", operator=operator)
+    with pytest.raises(RpcError) as excinfo:
+        router.operator_usage(ctx, {"days": "abc"})
+    assert excinfo.value.code == "bad_params"

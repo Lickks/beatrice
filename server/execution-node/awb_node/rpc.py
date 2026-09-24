@@ -322,7 +322,10 @@ class RpcRouter:
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        days = int(params.get("days") or 30)
+        try:
+            days = int(params.get("days") or 30)
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid days", "bad_params") from e
         data = self.store.operator_usage(
             ctx.operator.name, days=days, slim=bool(params.get("slim"))
         )
