@@ -1172,7 +1172,8 @@ class CodexHost:
         from awb_node.secret_filter import collect_secret_values, redact_json_line
 
         await websocket.accept()
-        sock = self.ensure_daemon(operator)
+        # 冷启动 daemon 最长轮询十几秒，放到线程里，别卡住全节点共用的事件循环。
+        sock = await asyncio.to_thread(self.ensure_daemon, operator)
 
         try:
             # compression=None 是必须的，不是调优。websockets 客户端默认在握手里

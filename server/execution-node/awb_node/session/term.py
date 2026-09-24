@@ -748,8 +748,9 @@ class TermHost:
         cols: int = 80,
         rows: int = 24,
     ) -> None:
-        session = self.open_session(
-            operator, workspace=workspace, cols=cols, rows=rows
+        # open_session 会查库、spawn 进程，放到线程里，别卡住全节点共用的事件循环。
+        session = await asyncio.to_thread(
+            self.open_session, operator, workspace=workspace, cols=cols, rows=rows
         )
         await websocket.accept()
         try:

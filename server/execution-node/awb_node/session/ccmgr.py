@@ -733,7 +733,8 @@ class CcMgrHost:
         # Accept first so spawn failures become a WS close, not HTTP 500
         # "ASGI callable returned without completing handshake".
         await websocket.accept()
-        sock = self.ensure_daemon(operator)
+        # 冷启动 daemon 最长轮询十几秒，放到线程里，别卡住全节点共用的事件循环。
+        sock = await asyncio.to_thread(self.ensure_daemon, operator)
 
         # asyncio unix-socket reader/writer.
         reader, writer = await asyncio.open_unix_connection(str(sock))

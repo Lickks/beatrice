@@ -416,7 +416,7 @@ async def bridge_terminal_websocket(
     import asyncio
     import base64
 
-    sock_path = helper.ensure(op)
+    sock_path = await asyncio.to_thread(helper.ensure, op)
     reader, writer = await asyncio.open_unix_connection(str(sock_path))
 
     def send(payload: dict[str, Any]) -> None:
@@ -531,7 +531,7 @@ async def bridge_ssh_fs_websocket(
     """
     import asyncio
 
-    sock_path = helper.ensure(op)
+    sock_path = await asyncio.to_thread(helper.ensure, op)
     reader, writer = await asyncio.open_unix_connection(str(sock_path))
 
     def send(payload: dict[str, Any]) -> None:

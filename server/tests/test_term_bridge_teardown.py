@@ -129,5 +129,29 @@ class BridgeTeardownTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("reason", exits[0])
 
 
+    async def test_open_session_runs_off_the_event_loop_thread(self) -> None:
+        # open_session 查库、spawn 进程，必须在线程里跑，不能卡住全节点共用的事件循环。
+        import threading
+
+        host = TermHost(settings=MagicMock(), store=MagicMock())
+        session = MagicMock()
+        session.master_fd = 125
+        session.proc = MagicMock()
+        session.proc.poll.return_value = 0
+        session.close_reason = None
+        seen: dict[str, int] = {}
+
+        def _open(*_a, **_k):
+            seen["open"] = threading.get_ident()
+            return session
+
+        host.open_session = _open  # type: ignore[method-assign]
+        host._read_master = staticmethod(lambda _fd: None)  # type: ignore[method-assign]
+        await asyncio.wait_for(
+            host.bridge_websocket(_FakeWebSocket(), MagicMock(id="op_test"), workspace="default"),
+            timeout=10,
+        )
+        self.assertNotEqual(seen["open"], threading.get_ident())
+
 if __name__ == "__main__":
     unittest.main()

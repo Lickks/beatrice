@@ -416,6 +416,34 @@ def test_websocket_bridge_preserves_runtime_model_hint(monkeypatch) -> None:
     assert sent == []
 
 
+def test_bridge_starts_daemon_off_the_event_loop_thread(monkeypatch) -> None:
+    """冷启动 daemon 会阻塞十几秒，必须在线程里跑，不能卡住全节点共用的事件循环。"""
+    import threading
+
+    writer = _BridgeWriter()
+
+    async def open_connection(path: str):
+        return _BridgeReader(), writer
+
+    monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
+    host = CcMgrHost.__new__(CcMgrHost)
+    host._settings = Settings()
+    seen: dict[str, int] = {}
+
+    def ensure(operator):
+        seen["ensure"] = threading.get_ident()
+        return Path("/tmp/ccmgr.sock")
+
+    monkeypatch.setattr(host, "ensure_daemon", ensure)
+
+    async def run() -> None:
+        seen["loop"] = threading.get_ident()
+        await host.bridge_websocket(_BridgeWebSocket([]), make_operator())
+
+    asyncio.run(run())
+    assert seen["ensure"] != seen["loop"]
+
+
 # ── 工作目录门禁（Claude 侧）───────────────────────────────────────────────
 #
 # cc-mgr 桥转发的是 operator 可控输入。帧级不验的话，改过的桌面可以把会话 cwd
