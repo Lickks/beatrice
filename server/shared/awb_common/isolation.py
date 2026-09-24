@@ -16,6 +16,7 @@ demo/dev mode only and OS-level checks are skipped.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -196,6 +197,22 @@ def sanitize_unix_user(operator_name: str, prefix: str = "awb_") -> str:
     if len(base) > 24:
         base = base[:24].rstrip("_")
     return f"{prefix}{base}"
+
+
+def derive_unix_user(username: str, user_id: str, *, taken: set[str], prefix: str = "awb_") -> str:
+    """Pick the Linux user for a new operator.
+
+    Keeps the readable ``sanitize_unix_user`` name when it maps back to the
+    username one-to-one and is free. Lossy names (``张三`` / ``李四`` both become
+    ``op``; ``zhang.san`` / ``zhang_san``; case or truncation) get a stable
+    ``user_id`` hash suffix instead, so two accounts never share one name.
+    """
+    name = sanitize_unix_user(username, prefix)
+    base = name[len(prefix):]
+    if base == username.strip() and name not in taken:
+        return name
+    digest = hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:8]
+    return f"{prefix}{base[:15].rstrip('_')}_{digest}"
 
 
 def host_used_uids() -> set[int]:

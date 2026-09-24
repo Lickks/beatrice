@@ -29,6 +29,7 @@ from awb_common.isolation import (  # noqa: E402
     is_posix,
     operator_identity,
     probe_host_sandbox,
+    derive_unix_user,
     sanitize_unix_user,
     set_gateway_proxy,
 )
@@ -75,6 +76,20 @@ def test_sanitize_unix_user() -> None:
     assert sanitize_unix_user("Alice Bob!") == "awb_alice_bob"
     assert sanitize_unix_user("a" * 40) == "awb_" + "a" * 24
     assert sanitize_unix_user("...") == "awb_op"
+
+
+def test_derive_unix_user_keeps_readable_name_or_adds_stable_hash() -> None:
+    assert derive_unix_user("alice", "u1", taken=set()) == "awb_alice"
+    # 已被占用、或清洗有损（中文 / 标点 / 大小写 / 截断）→ 加 user_id 哈希后缀，稳定且不撞名。
+    taken = derive_unix_user("alice", "u2", taken={"awb_alice"})
+    assert taken.startswith("awb_alice_") and taken != "awb_alice"
+    zh = derive_unix_user("张三", "u3", taken=set())
+    assert zh.startswith("awb_op_") and zh == derive_unix_user("张三", "u3", taken=set())
+    assert zh != derive_unix_user("李四", "u4", taken=set())
+    assert derive_unix_user("zhang.san", "u5", taken=set()) != "awb_zhang_san"
+    assert derive_unix_user("Alice", "u6", taken=set()) != "awb_alice"
+    long_name = derive_unix_user("a" * 40, "u7", taken=set())
+    assert len(long_name) <= 32 and long_name.startswith("awb_" + "a" * 15 + "_")
 
 
 def test_build_child_env_drops_secrets() -> None:

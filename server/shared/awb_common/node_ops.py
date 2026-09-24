@@ -9,7 +9,7 @@ from typing import Any
 
 from awb_common.admin.admin_service import AdminService
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
-from awb_common.isolation import sanitize_unix_user
+from awb_common.isolation import derive_unix_user
 from awb_common.store.base import Store
 from awb_common.store.types import UNCHANGED, Operator
 
@@ -217,7 +217,11 @@ class UserProjectionStore:
                 user_id,
                 display_name,
                 personal_root=personal_root,
-                unix_user=sanitize_unix_user(username),
+                unix_user=derive_unix_user(
+                    username,
+                    user_id,
+                    taken={o.unix_user for o in self.store.list_operators() if o.unix_user},
+                ),
                 home_dir=str(personal_root / "home"),
             )
         if display_name and display_name != operator.display_name:

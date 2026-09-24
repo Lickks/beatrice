@@ -27,6 +27,9 @@ class UserProjectionStoreTests(unittest.TestCase):
         def get_operator_by_name(self, name: str) -> Operator | None:
             return self.operators.get(name)
 
+        def list_operators(self) -> list[Operator]:
+            return list(self.operators.values())
+
         def create_operator(
             self,
             name: str,

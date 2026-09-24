@@ -61,6 +61,9 @@ class _NodeStoreStub:
     def get_operator_by_name(self, name: str) -> Operator | None:
         return self.operators.get(name)
 
+    def list_operators(self) -> list[Operator]:
+        return list(self.operators.values())
+
     def create_operator(self, name: str, display_name: str | None = None, **options) -> Operator:
         operator = Operator(
             id=f"op_{name}",
@@ -246,6 +249,20 @@ class ProjectionDurabilityTests(unittest.TestCase):
             # fail-closed 方向，靠下一次 reconcile 收敛，本用例只锁文件耐久性）。
             self.assertEqual(path.read_text(encoding="utf-8"), original)
             self.assertFalse(self.temp_path(path).exists())
+
+    def test_lossy_usernames_get_distinct_unix_users(self) -> None:
+        """清洗有损的用户名（纯中文、标点、大小写）建号时不能撞成同一个 Linux 用户。"""
+        with tempfile.TemporaryDirectory() as tmp_name:
+            store, _path = self.make_store(Path(tmp_name))
+            users = {}
+            for user_id, username in [
+                ("u1", "张三"), ("u2", "李四"), ("u3", "zhang.san"), ("u4", "zhang_san"), ("u5", "Bob"), ("u6", "bob"),
+            ]:
+                op = store.upsert({**_projection(user_id), "username": username})
+                users[username] = op.unix_user
+            self.assertEqual(len(set(users.values())), 6, users)
+            self.assertEqual(users["zhang_san"], "awb_zhang_san")
+            self.assertTrue(users["张三"].startswith("awb_op_"))
 
     def test_flush_keeps_sorted_json_format(self) -> None:
         """落盘字节与旧实现逐字节一致（sort_keys、无行尾换行），外部对账不受影响。"""
