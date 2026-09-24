@@ -69,7 +69,7 @@ RETENTION_DAYS = 30
 #: 单日单文件大小上限。超过就滚到 ``.1`` / ``.2`` —— 防日志风暴撑爆 /data volume。
 MAX_BYTES_PER_DAY = 32 * 1024 * 1024
 
-#: 单日最多续卷数。写满这么多就不再切，继续追加到最后一份（一天的总量因此有上界）。
+#: 单日最多续卷数。写满这么多就封顶：最后一份也写满后不再落盘，一天的总量因此有上界。
 MAX_DAILY_BACKUPS = 3
 
 #: 不记入访问日志的路径：健康检查与心跳是平台自己每几秒一次的轮询，属于噪声。
@@ -420,6 +420,7 @@ class DailyFileHandler(logging.Handler):
         self._stream = None
         self._date: str | None = None
         self._seq = 0
+        self._capped = False  # 当天最后一卷也写满：封顶，不再落盘
 
     # ---- 生命周期
 
@@ -450,24 +451,45 @@ class DailyFileHandler(logging.Handler):
         self._close()
         super().close()
 
-    def _ensure(self, stamp: float) -> None:
+    def _ensure(self, stamp: float) -> bool:
+        """确保当前文件可写，返回这条记录能不能落盘。
+
+        跨天：重新从 seq 0 开始（即使旧文件本身已经写满，下一次 _ensure 会按实际大小
+        重新滚动，同日重启以 append 打开已满文件也是走这条路径，不会无限增长）。
+        同一天：超过单份上限就滚下一卷；连最后一卷也写满，封顶——不再落盘，一天的
+        总量因此有上界，只留一行提示，后续记录改走 stderr。
+        """
         date = _date_key(stamp)
         if self._date != date:
             self._open(date, 0)
+            self._capped = False
             prune_daily_logs(self.directory, self.owner, retention_days=self.retention_days, now=stamp)
-            return
-        # 同一天：超过单份上限就滚下一卷（写满最后一卷就继续追加，一天总量有上界）。
+            return True
+        if self._capped:
+            return False
+        try:
+            size = self._stream.tell() if self._stream is not None else 0
+        except (OSError, ValueError):
+            size = 0
+        if size < self.max_bytes_per_day:
+            return True
         if self._seq < self.max_daily_backups:
+            self._open(date, self._seq + 1)
+            return True
+        self._capped = True
+        if self._stream is not None:
+            marker = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(stamp))
             try:
-                size = self._stream.tell() if self._stream is not None else 0
-            except (OSError, ValueError):
-                size = 0
-            if size >= self.max_bytes_per_day:
-                self._open(date, self._seq + 1)
+                self._stream.write(f"{marker} WARN  awb.logging_setup {date} 日志已达单日上限，后续记录只进 stderr\n")
+                self._stream.flush()
+            except OSError:
+                pass
+        return False
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            self._ensure(record.created)
+            if not self._ensure(record.created):
+                return
             if self._stream is None:
                 return
             self._stream.write(self.format(record) + "\n")

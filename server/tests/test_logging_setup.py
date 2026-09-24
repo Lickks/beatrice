@@ -217,6 +217,32 @@ class DailyRotationTests(unittest.TestCase):
         self.assertLessEqual(len(names), 4)
         self.assertTrue(any(n.endswith(".log.1") for n in names))
 
+    def test_caps_total_bytes_after_last_volume_fills(self) -> None:
+        """写满最后一卷后不再无限增长——单日总字节数真正有上界。"""
+        handler = self._handler(max_bytes_per_day=1024, max_daily_backups=1)
+        line = "x" * 200
+        for _ in range(50):
+            self._emit(handler, line, 1_700_000_000.0)
+        handler.close()
+        total = sum(p.stat().st_size for p in self.dir.glob("*.log*"))
+        # 最多两卷（seq 0 + seq 1），每卷上限 1024 字节，外加一行封顶提示。
+        self.assertLessEqual(total, 2 * 1024 + 512)
+
+    def test_reopening_full_file_same_day_still_caps(self) -> None:
+        """同日重启以 append 打开已经写满的文件：下一次写入要能正确识别已满并封顶。"""
+        handler = self._handler(max_bytes_per_day=100, max_daily_backups=1)
+        big = "x" * 150
+        self._emit(handler, big, 1_700_000_000.0)  # seq0 写满
+        self._emit(handler, big, 1_700_000_000.0)  # 滚到 seq1，写满
+        handler.close()
+        # 模拟同日重启：新 handler 实例，_date 从 None 开始，重新以 append 打开 seq0。
+        handler2 = self._handler(max_bytes_per_day=100, max_daily_backups=1)
+        for _ in range(10):
+            self._emit(handler2, big, 1_700_000_000.0)
+        handler2.close()
+        total = sum(p.stat().st_size for p in self.dir.glob("*.log*"))
+        self.assertLessEqual(total, 3 * 250)
+
     def test_prune_by_day(self) -> None:
         (self.dir / "node-2020-01-01.log").write_text("old", encoding="utf-8")
         (self.dir / "node-2020-01-02.log.1").write_text("old", encoding="utf-8")
