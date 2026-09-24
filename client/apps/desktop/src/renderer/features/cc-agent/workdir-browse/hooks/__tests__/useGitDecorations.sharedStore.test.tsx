@@ -236,7 +236,7 @@ describe('useGitDecorations shared store', () => {
   });
 
   it('gitCheckIgnore 在途时新增的 listed 路径不丢,resolve 后自动补查', async () => {
-    let resolveFirst: ((value: { paths: string[]; truncated: boolean }) => void) | null = null;
+    let resolveFirst: (value: { paths: string[]; truncated: boolean }) => void = () => {};
     mocks.gitCheckIgnore.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -259,7 +259,7 @@ describe('useGitDecorations shared store', () => {
     expect(ignoreCalls()).toBe(1);
 
     mocks.gitCheckIgnore.mockResolvedValue({ paths: [], truncated: false });
-    resolveFirst?.({ paths: [], truncated: false });
+    resolveFirst({ paths: [], truncated: false });
     await flushMicrotasks();
 
     // 飞行期间被短路的 b.ts 不会丢:resolve 后自动补跑一轮。
