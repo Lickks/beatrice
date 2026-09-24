@@ -438,10 +438,17 @@ export async function execOnRemote(
   }
 }
 
-function toTransferDiag(err: unknown): SshDiagError {
+/**
+ * Classify an SFTP failure. ssh2 sets a numeric SFTP status (2 = no such file,
+ * 3 = permission denied, …) when the server answered — the session is healthy
+ * and the caller just asked for something that is not there. Only errors
+ * without one (channel closed, "No response from server", socket errors) mean
+ * the connection is gone; the pool evicts and reconnects on those alone.
+ */
+export function sftpErrorDiag(err: unknown): SshDiagError {
   const msg = err instanceof Error ? err.message : String(err);
-  // SFTP 常见错误是可读文本；统一归为连接/传输失败。
-  return new SshDiagError('SSH_CONNECT_FAILED', msg);
+  const status = (err as { code?: unknown } | null)?.code;
+  return new SshDiagError(typeof status === 'number' ? 'INTERNAL' : 'SSH_CONNECT_FAILED', msg);
 }
 
 /**
@@ -460,7 +467,7 @@ export function sftpGet(
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     sftp.fastGet(remotePath, localPath, (err) =>
-      err ? reject(toTransferDiag(err)) : resolve(),
+      err ? reject(sftpErrorDiag(err)) : resolve(),
     );
   });
 }
@@ -473,7 +480,7 @@ export function sftpPut(
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     sftp.fastPut(localPath, remotePath, (err) =>
-      err ? reject(toTransferDiag(err)) : resolve(),
+      err ? reject(sftpErrorDiag(err)) : resolve(),
     );
   });
 }
@@ -484,6 +491,6 @@ export function sftpStat(
   remotePath: string,
 ): Promise<import('ssh2').Stats> {
   return new Promise<import('ssh2').Stats>((resolve, reject) => {
-    sftp.stat(remotePath, (err, st) => (err ? reject(toTransferDiag(err)) : resolve(st)));
+    sftp.stat(remotePath, (err, st) => (err ? reject(sftpErrorDiag(err)) : resolve(st)));
   });
 }

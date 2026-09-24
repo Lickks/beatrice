@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Client } from 'ssh2';
 
-import { SshDiagError } from '../src/ssh2/connect.js';
+import { SshDiagError, sftpErrorDiag } from '../src/ssh2/connect.js';
 import { SshPool } from '../src/ssh2/pool.js';
 import type { HostEntry } from '../src/hoststore.js';
 
@@ -307,6 +307,31 @@ describe('SshPool', () => {
     // A slow SFTP call is not a lost connection: no reconnect, no retry storm.
     expect(connects).toBe(1);
     pool.closeAll();
+  });
+
+  it('keeps the connection when SFTP answers "no such file"', async () => {
+    let connects = 0;
+    let attempts = 0;
+    const { pool } = makePool({ onConnect: () => (connects += 1) });
+
+    // ssh2 在服务端回了 STATUS 时给 err 挂数字 code（2 = no such file）：连接是好的。
+    const noSuchFile = Object.assign(new Error('No such file'), { code: 2 });
+    await expect(
+      pool.withSftp(HOST, async () => {
+        attempts += 1;
+        throw sftpErrorDiag(noSuchFile);
+      }),
+    ).rejects.toMatchObject({ code: 'INTERNAL' });
+    await pool.withClient(HOST, async () => 'still here');
+
+    expect(attempts).toBe(1);
+    expect(connects).toBe(1);
+    pool.closeAll();
+  });
+
+  it('classifies SFTP errors without a status code as a lost connection', () => {
+    expect(sftpErrorDiag(new Error('No response from server')).code).toBe('SSH_CONNECT_FAILED');
+    expect(sftpErrorDiag(Object.assign(new Error('Permission denied'), { code: 3 })).code).toBe('INTERNAL');
   });
 
   it('never re-runs a command when the connection drops', async () => {

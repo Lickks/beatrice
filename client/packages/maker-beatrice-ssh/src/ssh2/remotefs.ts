@@ -23,7 +23,7 @@ import { getFileServiceClient, markRpcDead } from '../fileservice/lifecycle.js';
 import { shellQuote } from '../target.js';
 import { trimPartialUtf8Tail } from '../utf8.js';
 import type { HostEntry } from '../hoststore.js';
-import { SshDiagError } from './connect.js';
+import { SshDiagError, sftpErrorDiag } from './connect.js';
 import { getRemoteCaps, statSizeMtimeCmd, type RemoteCaps } from './remote-caps.js';
 import type { SshPool } from './pool.js';
 
@@ -137,7 +137,7 @@ function isSpecialFileMode(mode: number | undefined): boolean {
 
 function sftpCall<T>(fn: (cb: (err: Error | null | undefined, value: T) => void) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    fn((err, value) => (err ? reject(new SshDiagError('SSH_CONNECT_FAILED', String(err.message ?? err))) : resolve(value)));
+    fn((err, value) => (err ? reject(sftpErrorDiag(err)) : resolve(value)));
   });
 }
 

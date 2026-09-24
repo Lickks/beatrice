@@ -53,6 +53,9 @@ export function mapSshError(err: unknown): ToolResult {
         'SSH_HANDSHAKE_TIMEOUT',
         `远端登录 shell 未能在规定时间内就绪（握手超时，你的命令还没开始跑，不是命令本身超时）：${message}`,
       );
+    case 'INTERNAL':
+      // 远端正常应答的业务错误（文件不存在、权限不足等），连接本身是好的。
+      return errorPayload('INTERNAL', `远端操作失败：${message}`);
     case 'SSH_CONNECT_FAILED':
     default:
       return errorPayload('SSH_CONNECT_FAILED', `连接/执行失败：${message}`);
