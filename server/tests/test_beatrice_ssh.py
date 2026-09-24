@@ -174,6 +174,30 @@ def test_remove_unknown_host_clears_no_inventory(tmp_path: Path) -> None:
     assert [h["id"] for h in list_ssh_hosts(d)] == ["a"]
 
 
+def test_remove_never_unlinks_outside_personal_root(tmp_path: Path) -> None:
+    """删除以 root 执行：id 里的路径穿越、绝对路径、keys/ 被换成外链，都不能删到本人目录外。"""
+    d = tmp_path / "alice" / "home" / ".ssh"
+    d.mkdir(parents=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+
+    remove_ssh_host(d, id="../../../../victim.txt")
+    remove_ssh_host(d, id=str(victim))
+    (d / "keys").symlink_to(tmp_path, target_is_directory=True)
+    remove_ssh_host(d, id="victim.txt")
+
+    assert victim.read_text(encoding="utf-8") == "keep"
+
+
+def test_remove_still_clears_legacy_plain_named_secret(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    (d / "keys").mkdir()
+    legacy = d / "keys" / "web-1"
+    legacy.write_text("OLD", encoding="utf-8")
+    remove_ssh_host(d, id="web-1")
+    assert not legacy.exists()
+
+
 def test_chinese_alias_is_allowed(tmp_path: Path) -> None:
     d = _ssh_dir(tmp_path)
     add_ssh_host(d, id="业务机", host="10.0.0.1", port=22, user="deploy", auth="key", secret="KEY")

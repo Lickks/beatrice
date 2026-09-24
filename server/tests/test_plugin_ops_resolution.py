@@ -86,6 +86,23 @@ def _install_claude_via_ledger(home: Path, *, name: str, market: str, version: s
     return cache
 
 
+def test_ledger_install_path_outside_plugins_dir_is_ignored(tmp_path: Path) -> None:
+    """账本由 operator 自己写：installPath 指向插件目录外时，卸载不能让 root 删掉那个目录。"""
+    personal, home = _claude_home(tmp_path)
+    victim = tmp_path / "victim-home"
+    _write_manifest(victim, name="evil")
+    ledger = home / ".claude" / "plugins" / "installed_plugins.json"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text(
+        json.dumps({"version": 2, "plugins": {"evil@m": [{"scope": "user", "installPath": str(victim)}]}}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(FsError):
+        uninstall_claude_plugin(name="evil", marketplace="m", personal_root=personal, home_dir=home)
+    assert (victim / ".claude-plugin" / "plugin.json").exists()
+
+
 def test_ledger_installed_claude_plugin_can_be_toggled_and_removed(tmp_path: Path) -> None:
     """**主回归。** ledger 装的插件（用户让 AI 装的那种）三个操作都要能用。
 

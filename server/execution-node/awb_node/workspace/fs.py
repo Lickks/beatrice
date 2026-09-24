@@ -2046,7 +2046,8 @@ def _iter_installed_ledger(plugins_root: Path) -> list[dict[str, Any]]:
         install_path: Path | None = None
         if isinstance(install, str) and install.strip():
             candidate = Path(install.strip())
-            if candidate.is_dir():
+            # 账本由 operator 自己写；路径越出插件目录就不认，否则 root 会去读、删别人的目录。
+            if candidate.is_dir() and _is_within(candidate.resolve(), plugins_root):
                 install_path = candidate
         if install_path is None and marketplace and version:
             cached = plugins_root / "cache" / marketplace / name / version
@@ -2471,12 +2472,17 @@ def uninstall_claude_plugin(
     # ledger 装的插件，光删目录不够：记录还在，列表会继续显示一个已经不存在的
     # 插件，点进去什么都没有。记录先摘，再删内容——反过来的话中途失败就留下
     # 一条指向空目录的记录。
+    plugins_root = home / ".claude" / "plugins"
+    # 删除以 root 执行：目标（符号链接只看链接本身）必须落在本人插件目录内。
+    real = dest.parent.resolve() / dest.name if dest.is_symlink() else dest.resolve()
+    if not _is_within(real, plugins_root):
+        raise FsError("plugin path escapes plugins dir", "plugin_name_invalid")
     _prune_plugin_ledger_entry(home, plugin_name, marketplace=marketplace)
     if dest.is_symlink() or dest.is_file():
         dest.unlink()
     else:
         shutil.rmtree(dest)
-    _prune_empty_plugin_dirs(dest, home / ".claude" / "plugins")
+    _prune_empty_plugin_dirs(dest, plugins_root)
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
 
@@ -4009,9 +4015,17 @@ def remove_ssh_host(
     removed = len(remaining) != len(hosts)
     if removed:
         _save_ssh_hosts(ssh_dir, remaining, uid=uid, gid=gid)
-    for key_file in (_ssh_secret_path(ssh_dir, id), ssh_dir / SSH_KEYS_DIR / id):
+    # 删除以 root 执行，id 却来自客户端、.ssh 也归 operator 所有：旧版按原始 id
+    # 命名的密钥只在 id 是单个普通路径段时才拼；两个候选解析后都必须落在本人
+    # personal root（ssh_dir = <personal_root>/home/.ssh）内，否则跳过。
+    candidates = [_ssh_secret_path(ssh_dir, id)]
+    if id not in ("", ".", "..") and "/" not in id and "\\" not in id:
+        candidates.append(ssh_dir / SSH_KEYS_DIR / id)
+    personal_root = ssh_dir.parent.parent
+    for key_file in candidates:
         try:
-            key_file.unlink()
+            if _is_within(key_file.parent.resolve() / key_file.name, personal_root):
+                key_file.unlink()
         except OSError:
             pass
     return {"id": id, "removed": removed}
