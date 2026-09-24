@@ -84,6 +84,9 @@ export function LoginPage() {
       if (!result.ok) {
         const message = result.error ?? '';
         if (isAuthError(message)) {
+          // 已存会话作废:主按钮切回提交表单,用户输的新密码才会走 api.login。
+          setHasSavedSession(false);
+          setOffline(false);
           setError(t('login.awb.sessionExpired', { defaultValue: '登录已失效，请重新输入密码' }));
           return;
         }
@@ -92,6 +95,8 @@ export function LoginPage() {
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       if (isAuthError(message)) {
+        setHasSavedSession(false);
+        setOffline(false);
         setError(t('login.awb.sessionExpired', { defaultValue: '登录已失效，请重新输入密码' }));
         return;
       }

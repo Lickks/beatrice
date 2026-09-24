@@ -533,6 +533,7 @@ export function LoginPage() {
         if (!test.ok) {
           const err = test.error ?? '';
           if (isAwbAuthError(err)) {
+            setAwbHasSavedSession(false);
             setAwbOffline(false);
             setAwbError(
               t('login.awb.sessionExpired', { defaultValue: '登录已失效，请重新输入密码' }),
@@ -546,6 +547,7 @@ export function LoginPage() {
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (isAwbAuthError(msg)) {
+          setAwbHasSavedSession(false);
           setAwbOffline(false);
           setAwbError(
             t('login.awb.sessionExpired', { defaultValue: '登录已失效，请重新输入密码' }),
