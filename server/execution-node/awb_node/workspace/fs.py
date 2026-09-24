@@ -1742,12 +1742,20 @@ def _extract_zip_package(
                 # zip still overwrites, matching the previous open(out_path,
                 # "wb") behavior; O_NOFOLLOW still refuses to write through a
                 # symlink regardless of whether the name is new or a repeat.
-                fd = os.open(
-                    leaf_name,
-                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
-                    0o644,
-                    dir_fd=parent_fd,
-                )
+                try:
+                    fd = os.open(
+                        leaf_name,
+                        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+                        0o644,
+                        dir_fd=parent_fd,
+                    )
+                except IsADirectoryError as e:
+                    # A directory entry for this same path was extracted earlier
+                    # in the archive; a file entry can't land where a directory
+                    # already stands.
+                    raise FsError(
+                        "archive contains conflicting entry paths", "fs_archive_conflict"
+                    ) from e
                 chown_fd_to_operator(fd, uid=owner_uid, gid=owner_gid, mode=0o644)
                 with zf.open(info) as src, os.fdopen(fd, "wb") as dst:
                     while True:
@@ -2759,13 +2767,33 @@ def _toml_parse(text: str) -> dict[str, Any]:
         return {}
 
 
+def _toml_string_starts(lines: list[str]) -> list[bool]:
+    """每一行开头是否仍处在一段未闭合的三引号字符串（``\"\"\"`` / ``'''``）内部。
+
+    只数行内三引号出现的次数来翻转状态，够用来跳过多行字符串内容行——不是
+    完整的 TOML 词法分析器。
+    """
+    flags: list[bool] = []
+    in_string = False
+    for line in lines:
+        flags.append(in_string)
+        markers = line.count('"""') + line.count("'''")
+        if markers % 2 == 1:
+            in_string = not in_string
+    return flags
+
+
 def _toml_table_span(lines: list[str], header: str) -> tuple[int, int] | None:
     """``header`` 这张表的 ``[起, 止)`` 行号区间；表不存在返回 None。
 
     止于下一个表头（``[x]`` 或 ``[[x]]``）——TOML 里键属于离它最近的那个表头。
+    多行字符串内部、恰好以 ``[`` 开头的内容行不算表头。
     """
     start: int | None = None
+    in_string_starts = _toml_string_starts(lines)
     for index, line in enumerate(lines):
+        if in_string_starts[index]:
+            continue
         stripped = line.strip()
         is_header = stripped.startswith("[") and not stripped.startswith("#")
         if not is_header:
@@ -2799,7 +2827,10 @@ def _toml_set_in_table(text: str, header: str, key: str, value_literal: str) -> 
         body = text if (not text or text.endswith("\n")) else text + "\n"
         return f"{body}\n{header}\n{key} = {value_literal}\n"
     start, end = span
+    in_string_starts = _toml_string_starts(lines)
     for index in range(start + 1, end):
+        if in_string_starts[index]:
+            continue
         if _toml_key_lhs_matches(lines[index], key):
             lines[index] = f"{key} = {value_literal}"
             return "\n".join(lines) + "\n"

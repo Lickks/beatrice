@@ -158,3 +158,27 @@ def test_agent_installed_plugin_shows_up_in_listing(tmp_path: Path) -> None:
 
     listed = fs.list_codex_plugins(personal_root=tmp_path / "op", home_dir=home)
     assert [(p["name"], p["enabled"]) for p in listed["plugins"]] == [("byagent", True)]
+
+
+def test_multiline_string_line_starting_with_bracket_is_not_a_table_header() -> None:
+    """三引号多行字符串里以 `[` 开头的内容行，不该被当成下一个表头。"""
+    text = (
+        '[plugins."p@m"]\n'
+        'note = """\n'
+        "intro text\n"
+        "[not a header]\n"
+        "more text\n"
+        '"""\n'
+        "enabled = false\n"
+    )
+    lines = text.splitlines()
+    span = fs._toml_table_span(lines, '[plugins."p@m"]')
+    assert span == (0, len(lines))
+
+    updated = fs._toml_set_in_table(text, '[plugins."p@m"]', "enabled", "true")
+    assert "[not a header]" in updated  # 字符串内容原样保留
+    assert 'enabled = true' in updated
+    assert updated.count('[plugins."p@m"]') == 1  # 没有因为误判表尾而重复插入表头
+
+    removed = fs._toml_remove_table(text, '[plugins."p@m"]')
+    assert removed == ""  # 整张表（含跨行字符串）被删干净，不留半截

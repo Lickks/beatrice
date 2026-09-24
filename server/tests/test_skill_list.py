@@ -961,6 +961,20 @@ def test_install_skill_package_rejects_dir_swapped_for_symlink_mid_extraction(tm
     assert dest_sub.is_symlink()
 
 
+def test_extract_zip_package_rejects_dir_file_name_conflict(tmp_path: Path) -> None:
+    """一份 zip 里先给目录条目 `foo/` 再给同名文件条目 `foo`，必须给结构化错误
+    （fs_archive_conflict），不能让底层 IsADirectoryError 原样冒出去。"""
+    from awb_node.workspace import fs as fsmod
+
+    blob = _zip_bytes({"pkg/plugin.json": "{}", "pkg/foo/": "", "pkg/foo": "now a file"})
+    dest = tmp_path / "dest"
+    with pytest.raises(FsError) as ei:
+        fsmod._extract_zip_package(
+            blob, dest, marker_files=("plugin.json",), owner_uid=None, owner_gid=None
+        )
+    assert ei.value.code == "fs_archive_conflict"
+
+
 def _codex_plugin_zip(name: str, description: str = "Demo") -> bytes:
     return _zip_bytes(
         {
