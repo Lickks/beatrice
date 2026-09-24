@@ -65,7 +65,7 @@ import {
   awbWebSocketWatchRegistry,
   isAwbWatchUnsupportedError,
 } from './awb-watch.js';
-import { sshFsStreamRegistry } from './ssh-watch.js';
+import { SshFsUnavailableError, sshFsStreamRegistry } from './ssh-watch.js';
 import { getRemoteFileBrowser } from './remote-deps.js';
 import { getRemoteWatchRegistry } from './remote-watch.js';
 import { throwRemoteFsIpcError } from './remote.js';
@@ -1774,8 +1774,9 @@ export function registerFileBrowserIpc(): void {
     const sshDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
     if (sshDir) {
       // SSH 项目:桌面没有远端凭证,watch 走 Server 的 /ssh-fs 桥;远端 daemon
-      // 内 fs.watch(recursive) 的 fileTree 事件经桥推到这张窗口。失败不 throw
-      // (renderer 靠聚焦刷新兜底,watch 是增强不是硬依赖)。
+      // 内 fs.watch(recursive) 的 fileTree 事件经桥推到这张窗口。首连瞬态失败
+      // 由注册表后台重连;节点没有 /ssh-fs 路由时回 UNSUPPORTED,renderer 渲染
+      // 手动刷新占位,与 AWB 分支同口径。
       try {
         await sshFsStreamRegistry.startWatch(
           window,
@@ -1787,6 +1788,10 @@ export function registerFileBrowserIpc(): void {
           args.subscriptionId,
         );
       } catch (err) {
+        if (err instanceof SshFsUnavailableError) {
+          log.info('ssh fs bridge unsupported by server', { workdir: sshDir });
+          return { ok: false, code: AWB_WATCH_UNSUPPORTED };
+        }
         log.warn('ssh start-watch failed', { workdir: sshDir, error: String(err) });
       }
       return { ok: true };

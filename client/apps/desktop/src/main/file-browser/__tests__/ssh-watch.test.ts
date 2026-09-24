@@ -217,6 +217,42 @@ describe('SshFsStreamRegistry watch', () => {
     expect(opens).toHaveLength(1);
   });
 
+  it('reconnects in the background when the very first dial fails', async () => {
+    const sockets: FakeSocket[] = [];
+    const factory = async (): Promise<SshFsSocket> => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      const first = sockets.length === 1;
+      setTimeout(() => (first ? socket.emit('error', new Error('ECONNREFUSED')) : socket.emit('open')), 0);
+      return socket;
+    };
+    const registry = new SshFsStreamRegistry(factory);
+    const { window } = makeWindow();
+
+    await registry.startWatch(window, 'ssh://web-1/srv/app', () => {});
+    const second = await waitForSocket(sockets, 2);
+    expect(second.sent).toContainEqual(
+      expect.objectContaining({ type: 'watch_open', path: '/srv/app' }),
+    );
+  });
+
+  it('rejects the watch without retrying when the node has no /ssh-fs bridge', async () => {
+    const sockets: FakeSocket[] = [];
+    const factory = async (): Promise<SshFsSocket> => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      setTimeout(() => socket.emit('unexpected-response', {}, { statusCode: 404 }), 0);
+      return socket;
+    };
+    const registry = new SshFsStreamRegistry(factory);
+    const { window } = makeWindow();
+
+    await expect(registry.startWatch(window, 'ssh://web-1/srv/app', () => {})).rejects.toMatchObject({
+      name: 'SshFsUnavailableError',
+    });
+    await new Promise((r) => setTimeout(r, 700));
+    expect(sockets).toHaveLength(1);
+  });
 });
 
 describe('SshFsStreamRegistry search', () => {

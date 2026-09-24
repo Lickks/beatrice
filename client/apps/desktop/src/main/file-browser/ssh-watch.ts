@@ -21,7 +21,8 @@
  * still-wanted watch is replayed.
  *
  * Every failure path is non-fatal: watch is an enhancement, so the caller's
- * focus refresh remains the fallback and a dead channel simply reconnects.
+ * focus refresh remains the fallback and a dead channel (including a first
+ * dial that fails) simply reconnects.
  */
 
 import { BrowserWindow } from 'electron';
@@ -121,7 +122,11 @@ export class SshFsStreamRegistry {
 
   constructor(private readonly socketFactory: SshFsSocketFactory = defaultSocketFactory) {}
 
-  /** Start (or join) a watch on an `ssh://host/dir` workdir. */
+  /**
+   * Start (or join) a watch on an `ssh://host/dir` workdir. Throws only
+   * SshFsUnavailableError (the node has no bridge); any other first-dial
+   * failure keeps the subscription and reconnects in the background.
+   */
   async startWatch(
     window: BrowserWindow,
     workdir: string,
@@ -140,7 +145,20 @@ export class SshFsStreamRegistry {
     const key = `${window.id}::${subscriptionId}`;
     entry.subscribers.set(key, onEvent);
     window.once('closed', () => this.stopAllForWindow(window.id));
-    await this.ensureConnected(conn);
+    try {
+      await this.ensureConnected(conn);
+    } catch (err) {
+      if (err instanceof SshFsUnavailableError) {
+        this.removeSubscribers(conn, workdir, (k) => k === key);
+        throw err;
+      }
+      log.warn('ssh fs watch initial connect failed; retrying in background', {
+        host: conn.host,
+        error: String(err),
+      });
+      this.scheduleReconnect(conn, false);
+      return;
+    }
     // connect() replays every known watch when it dials, so a first subscribe
     // is already armed; only a workdir added to an already-open socket needs
     // an explicit open.
