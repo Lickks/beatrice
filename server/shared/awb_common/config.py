@@ -75,7 +75,7 @@ class Settings:
     public_base_url: str | None = None
     # OS isolation (per-operator Linux users + filesystem sandbox).
     isolation_user_prefix: str = "awb_"
-    isolation_spawn_backend: str = "auto"  # auto | setuid | runuser | sudo | none
+    isolation_spawn_backend: str = "auto"  # auto (needs root) | none (kill switch)
     isolation_sandbox_backend: str = "auto"  # auto | none | bwrap | systemd-run
     isolation_uid_min: int | None = 30003
     isolation_uid_max: int | None = 39999

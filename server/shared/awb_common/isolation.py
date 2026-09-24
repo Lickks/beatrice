@@ -539,20 +539,17 @@ def build_child_env(
 
 
 def _choose_spawn_backend(settings: Settings) -> str:
-    backend = settings.isolation_spawn_backend or "auto"
-    if backend != "auto":
-        return backend
-    if not is_posix():
+    """Spawn always goes through bwrap + setpriv (both need real root).
+
+    ``isolation_spawn_backend = "none"`` is kept as an explicit kill switch;
+    any other configured value (including legacy setuid/runuser/sudo) falls
+    through to the actual privilege check.
+    """
+    if (settings.isolation_spawn_backend or "auto") == "none":
         return "none"
-    # The server runs as root (auto-provisioning model): setuid is the primary
-    # backend. runuser/sudo remain fallbacks for constrained hosts.
-    if hasattr(os, "setuid"):
-        return "setuid"
-    if shutil.which("runuser"):
-        return "runuser"
-    if shutil.which("sudo"):
-        return "sudo"
-    return "none"
+    if not is_posix() or os.geteuid() != 0:
+        return "none"
+    return "setuid"
 
 
 def _sandbox_requested(op: Operator, settings: Settings) -> bool:
@@ -1212,9 +1209,9 @@ def spawn_as_operator(
     ident = operator_identity(op, settings)
 
     backend = _choose_spawn_backend(settings)
-    if backend in ("none",):
+    if backend == "none":
         raise IsolationError(
-            "OS isolation requested but no spawn backend (setuid/runuser/sudo) available",
+            "OS isolation requested but the server is not running as root (required for bwrap + setpriv)",
             "isolation_no_spawn_backend",
         )
 
@@ -1874,7 +1871,7 @@ def doctor_operator(
         except OSError:
             _check("dir_data_root", False, "stat failed")
     backend = _choose_spawn_backend(settings)
-    _check("spawn_backend", backend in ("setuid", "runuser", "sudo"), f"backend={backend}")
+    _check("spawn_backend", backend == "setuid", f"backend={backend}")
 
     # Sandbox readiness is mandatory for every execution-node operator.
     try:

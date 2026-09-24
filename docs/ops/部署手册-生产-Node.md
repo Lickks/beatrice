@@ -101,7 +101,6 @@ AWB_CONTROL_PLANE_URL=http://beatrice.bgintech.local
 AWB_TOKEN_SIGNING_PUBLIC_KEY=/keys/node-token.pub
 AWB_CC_MGR_BUNDLE=/opt/awb/cc-mgr/cc-mgr.mjs
 AWB_CC_MGR_ENABLED=true
-AWB_ISOLATION_SPAWN=sudo
 ```
 
 `AWB_NODE_ID` / `AWB_NODE_PUBLIC_URL` / `AWB_CONTROL_PLANE_URL` 是容器入口的必填项，缺一个直接起不来。`AWB_NODE_NAME` 不填取 `AWB_NODE_ID`，`AWB_NODE_MANAGEMENT_URL` 不填取 `AWB_NODE_PUBLIC_URL`。文件里出现真实密码，权限收紧：`chmod 600 /etc/beatrice/node-01.env`。
