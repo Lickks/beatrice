@@ -39,6 +39,17 @@ const PROBE_CMD =
 /** Per-pool, per-host cache of in-flight/settled probes. */
 const cache = new WeakMap<SshPool, Map<string, Promise<RemoteCaps>>>();
 
+/**
+ * Keying on `host.id` alone would keep serving a stale dialect after
+ * `ssh_host_update` repoints the same id at a different box (e.g. reimaged
+ * from BSD to GNU) — the id survives the update, so the old probe result
+ * would too. Folding host/port into the key makes that a cache miss instead:
+ * a repointed id naturally probes fresh, with no explicit invalidation step.
+ */
+function cacheKey(host: HostEntry): string {
+  return `${host.id}\u0000${host.host}\u0000${host.port}`;
+}
+
 async function probe(pool: SshPool, host: HostEntry): Promise<RemoteCaps> {
   const run = await pool.runInternal(host, PROBE_CMD);
   const firstLine = (run.stdout.split('\n')[0] ?? '').trim();
@@ -53,7 +64,7 @@ async function probe(pool: SshPool, host: HostEntry): Promise<RemoteCaps> {
   );
 }
 
-/** Probe once per (pool, host id), cached for the pool's lifetime. */
+/** Probe once per (pool, host id + host + port), cached for the pool's lifetime. */
 export async function getRemoteCaps(pool: SshPool, host: HostEntry): Promise<RemoteCaps> {
   let byHost = cache.get(pool);
   if (!byHost) {
@@ -64,8 +75,9 @@ export async function getRemoteCaps(pool: SshPool, host: HostEntry): Promise<Rem
   // type — `byHost` itself is a closure-captured `let` and TS won't narrow
   // that across a function boundary.
   const map = byHost;
+  const key = cacheKey(host);
 
-  const cached = map.get(host.id);
+  const cached = map.get(key);
   if (cached) return cached;
 
   // Cache the in-flight promise, not just the resolved value: two callers
@@ -74,20 +86,11 @@ export async function getRemoteCaps(pool: SshPool, host: HostEntry): Promise<Rem
     // Never cache a permanent failure — a probe that failed because the host
     // was mid-reconnect deserves a real retry on the next call, not a
     // detection frozen as broken forever.
-    map.delete(host.id);
+    map.delete(key);
     throw err;
   });
-  map.set(host.id, probing);
+  map.set(key, probing);
   return probing;
-}
-
-/**
- * Drop a host's cached capabilities — callers use this after a
- * connection-lost error so a stale detection cannot stick around forever
- * (e.g. the box behind that host id got reimaged from BSD to GNU).
- */
-export function invalidateRemoteCaps(pool: SshPool, hostId: string): void {
-  cache.get(pool)?.delete(hostId);
 }
 
 /**

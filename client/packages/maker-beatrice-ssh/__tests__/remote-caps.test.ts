@@ -13,11 +13,7 @@ import type { Client } from 'ssh2';
 
 import { SshDiagError } from '../src/ssh2/connect.js';
 import { SshPool } from '../src/ssh2/pool.js';
-import {
-  getRemoteCaps,
-  invalidateRemoteCaps,
-  statSizeMtimeCmd,
-} from '../src/ssh2/remote-caps.js';
+import { getRemoteCaps, statSizeMtimeCmd } from '../src/ssh2/remote-caps.js';
 import type { HostEntry } from '../src/hoststore.js';
 
 const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' };
@@ -208,18 +204,20 @@ describe('getRemoteCaps', () => {
     poolB.closeAll();
   });
 
-  it('invalidateRemoteCaps drops the cached result so the next call re-probes', async () => {
+  it('re-probes when the same host id is repointed at a different host/port', async () => {
+    // ssh_host_update can repoint an existing id at a different box (e.g.
+    // reimaged from BSD to GNU) without changing its id — the cache key must
+    // include host/port so that repoint is a cache miss, not a stale hit.
     const stream = new FakeShellStream();
     stream.script = [{ rc: 0 }, { stdout: 'GNU 1 2\n', rc: 0 }, { stdout: 'BSD 3 4\n', rc: 0 }];
     const pool = poolWith(stream);
 
     const first = await getRemoteCaps(pool, HOST);
-    invalidateRemoteCaps(pool, HOST.id);
-    const second = await getRemoteCaps(pool, HOST);
+    const second = await getRemoteCaps(pool, { ...HOST, host: '10.0.0.2' });
 
     expect(first).toEqual({ statDialect: 'gnu' });
     expect(second).toEqual({ statDialect: 'bsd' });
-    // priming + two separate probes.
+    // priming + two separate probes, even though the host id didn't change.
     expect(stream.writes).toHaveLength(3);
     pool.closeAll();
   });
