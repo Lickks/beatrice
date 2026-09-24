@@ -24,6 +24,9 @@ vi.mock('../../awb/store.js', () => ({
     nodeId: 'node-1',
     operator: 'marcus',
   }),
+  // resolveAwbWorkspacePath 的缓存按凭证代际作废;这里不测换号,
+  // 固定代际就够,不然 awb-cc.ts 调用它会因为 mock 缺这个导出直接炸。
+  readAwbCredentialsGeneration: () => 0,
 }));
 
 vi.mock('../../awb/controlPlane.js', () => ({

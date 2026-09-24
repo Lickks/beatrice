@@ -19,6 +19,69 @@ import { resolve } from 'node:path';
 import type { IPty } from 'node-pty';
 import type { WebContents } from 'electron';
 
+// disposeRemoteSessions 覆盖:构一个跑真实 AWB 传输(termBridge)的远端 session。
+// sshFsBridge 只用到两个纯解析函数,给个最小实现,免得拉进它 import 的 fsBridge.js
+// 那一整条网络依赖链。
+vi.mock('../../awb/sshFsBridge.js', () => ({
+  isSshWorkdir: (wd: string | null | undefined): boolean =>
+    typeof wd === 'string' && wd.startsWith('ssh://'),
+  parseSshWorkdir: (wd: string): { host: string; root: string } => {
+    const rest = wd.slice('ssh://'.length);
+    const slash = rest.indexOf('/');
+    const host = (slash < 0 ? rest : rest.slice(0, slash)).trim();
+    const root = slash < 0 ? '/' : rest.slice(slash).replace(/\/+$/, '') || '/';
+    return { host, root };
+  },
+}));
+
+interface FakeAwbPty {
+  pid: number;
+  cols: number;
+  rows: number;
+  process: string;
+  handleFlowControl: boolean;
+  write: ReturnType<typeof vi.fn>;
+  resize: ReturnType<typeof vi.fn>;
+  kill: ReturnType<typeof vi.fn>;
+  onData: (listener: (s: string) => void) => { dispose(): void };
+  onExit: (listener: (info: { exitCode: number; signal?: number }) => void) => { dispose(): void };
+  disposeRemote: ReturnType<typeof vi.fn>;
+}
+
+function makeFakeAwbPty(): FakeAwbPty {
+  return {
+    pid: 999,
+    cols: 80,
+    rows: 24,
+    process: 'awb-bash',
+    handleFlowControl: false,
+    write: vi.fn(),
+    resize: vi.fn(),
+    kill: vi.fn(),
+    onData: () => ({ dispose() {} }),
+    onExit: () => ({ dispose() {} }),
+    disposeRemote: vi.fn(),
+  };
+}
+
+let lastFakeAwbPty: FakeAwbPty | null = null;
+const openAwbTermPty = vi.fn(async () => {
+  lastFakeAwbPty = makeFakeAwbPty();
+  return lastFakeAwbPty;
+});
+
+vi.mock('../../awb/termBridge.js', () => ({
+  openAwbTermPty: (...args: unknown[]) =>
+    (openAwbTermPty as unknown as (...a: unknown[]) => Promise<FakeAwbPty>)(...args),
+  AwbTermError: class AwbTermError extends Error {
+    code: string;
+    constructor(message: string, code = 'awb_term_error') {
+      super(message);
+      this.code = code;
+    }
+  },
+}));
+
 import { PtyManager, type DataPayload, type ExitPayload } from '../ptyManager';
 
 // ---------- Fake IPty ----------
@@ -720,5 +783,44 @@ describe('PtyManager 远端路由', () => {
     expect(awbBranch).toBeGreaterThan(sshBranch);
     // 判据必须走 awbProfile 的共享函数,不能退回字面量比较。
     expect(source).not.toMatch(/remoteHostId\s*[!=]==\s*'awb'/);
+  });
+});
+
+describe('PtyManager.disposeRemoteSessions', () => {
+  it('只关远端 session,本机 session 不受影响', async () => {
+    const mgr = makeManager();
+    const owner = makeFakeWebContents() as unknown as WebContents;
+    await mgr.create({ id: 'local1', cwd: '/tmp', owner });
+    const localPty = lastSpawn!;
+    await mgr.create({ id: 'remote1', cwd: 'awb://default', remoteHostId: 'awb', owner });
+    const remotePty = lastFakeAwbPty!;
+
+    mgr.disposeRemoteSessions();
+
+    expect(mgr.has('local1')).toBe(true);
+    expect(localPty.__killed).toBe(false);
+    expect(mgr.has('remote1')).toBe(false);
+    expect(remotePty.kill).toHaveBeenCalled();
+    expect(remotePty.disposeRemote).toHaveBeenCalled();
+  });
+
+  it('ssh:// 项目终端(remoteHostId 同样落 awb)也被关掉', async () => {
+    const mgr = makeManager();
+    const owner = makeFakeWebContents() as unknown as WebContents;
+    await mgr.create({ id: 'ssh1', cwd: 'ssh://box/srv/app', remoteHostId: 'box', owner });
+    const sshPty = lastFakeAwbPty!;
+
+    mgr.disposeRemoteSessions();
+
+    expect(mgr.has('ssh1')).toBe(false);
+    expect(sshPty.disposeRemote).toHaveBeenCalled();
+  });
+
+  it('没有远端 session 时是 no-op', async () => {
+    const mgr = makeManager();
+    const owner = makeFakeWebContents() as unknown as WebContents;
+    await mgr.create({ id: 'local1', cwd: '/tmp', owner });
+    expect(() => mgr.disposeRemoteSessions()).not.toThrow();
+    expect(mgr.has('local1')).toBe(true);
   });
 });

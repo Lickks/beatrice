@@ -18,11 +18,13 @@ import {
   readAwbSessionCredentials,
   readAwbPublic,
   readAwbState,
+  readAwbTerminalTabsOwner,
   resolveAwbControlPlaneUrl,
   saveAwbSessionCredentials,
+  setAwbTerminalTabsOwner,
 } from './store.js';
 import { importLocalFolderAsWorkspace } from './importLocalFolder.js';
-import { recordAwbModelCatalog } from './modelCatalogSnapshot.js';
+import { recordAwbModelCatalog, resetAwbModelCatalogSnapshot } from './modelCatalogSnapshot.js';
 import { applyModelChoiceReconcile } from './applyModelChoiceReconcile.js';
 import { findPluginPackageRoot, zipDirectoryContents } from '../skillhub/zipDirectory.js';
 import { validatePluginDirectory, validatePluginZip } from '../skillhub/validatePluginPackage.js';
@@ -33,6 +35,8 @@ import {
   awbUninstallPlugin,
   clearAwbScanResultCache,
 } from './fsBridge.js';
+import { disposeRemoteTerminalSessions } from '../maker-ipc/terminal-handlers.js';
+import { deleteRemoteWorkspaceTerminalTabs } from '../localDb/ipc/workspaceTerminalTabs.js';
 
 export const AWB_CHANGED_CHANNEL = 'awb:changed';
 
@@ -94,10 +98,28 @@ export function registerAwbIpc(): void {
         const credentials = await loginAwb(operator, password, controlPlaneUrl);
         const { clearAwbSessionMap } = await import('./chatTransport.js');
         const { awbWebSocketWatchRegistry } = await import('../file-browser/awb-watch.js');
+        // 身份（controlPlaneUrl + operator）真的换了才关远端终端 —— 掉线后用新密码
+        // 重登同一账号不该打断正在跑的 shell。旧凭证为空（首次登录 / 登出后干净登录）
+        // 时 previous 就是 null，不用管：要关的终端登出那一步已经关过了。
+        if (previous && (previousUrl !== controlPlaneUrl || previous.operator !== credentials.operator)) {
+          disposeRemoteTerminalSessions();
+        }
         bumpAwbCredentialsGeneration();
         clearAwbScanResultCache();
+        resetAwbModelCatalogSnapshot();
         awbWebSocketWatchRegistry.stopAll();
         await clearAwbSessionMap();
+        // 本地终端页签表按 workspaceKey 分桶,不认 operator —— 登录后账号变了就把
+        // 上一个账号留下的 awb:// / ssh:// 页签行清掉,否则新账号打开同名工作区会
+        // 看到"幽灵页签"。标记为 null(老用户升级,字段刚上线)只记身份不删行。
+        const terminalTabsOwner = `${controlPlaneUrl}|${credentials.operator}`;
+        const priorTerminalTabsOwner = readAwbTerminalTabsOwner();
+        if (priorTerminalTabsOwner !== null && priorTerminalTabsOwner !== terminalTabsOwner) {
+          await deleteRemoteWorkspaceTerminalTabs();
+        }
+        if (priorTerminalTabsOwner !== terminalTabsOwner) {
+          setAwbTerminalTabsOwner(terminalTabsOwner);
+        }
         const snap = saveAwbSessionCredentials(credentials);
         broadcast(snap);
         return snap;
@@ -127,8 +149,12 @@ export function registerAwbIpc(): void {
     }
     const { clearAwbSessionMap } = await import('./chatTransport.js');
     const { awbWebSocketWatchRegistry } = await import('../file-browser/awb-watch.js');
+    // 登出总是关远端终端：这个账号的 /term、/ssh-term WS 是用它自己的 token 建的,
+    // 服务端不会因为客户端登出就主动断线。
+    disposeRemoteTerminalSessions();
     bumpAwbCredentialsGeneration();
     clearAwbScanResultCache();
+    resetAwbModelCatalogSnapshot();
     awbWebSocketWatchRegistry.stopAll();
     await clearAwbSessionMap();
     const snap = clearAwbSessionCredentials();

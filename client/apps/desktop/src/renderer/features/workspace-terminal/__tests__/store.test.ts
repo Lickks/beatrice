@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  __resetAwbIdentityForTesting,
   __setBucketForTesting,
+  __triggerAwbIdentityChangeForTesting,
   _resetStore,
   addTerminal,
   closeTerminal,
@@ -43,6 +45,7 @@ function installIpc(overrides: Partial<FakeIpc> = {}): FakeIpc {
 
 beforeEach(() => {
   _resetStore();
+  __resetAwbIdentityForTesting();
   vi.restoreAllMocks();
 });
 
@@ -212,5 +215,117 @@ describe('workspace terminal store', () => {
     expect(ipc.upsert).toHaveBeenCalledWith(
       expect.objectContaining({ id: 't1', workspaceKey: 'awb://default' }),
     );
+  });
+});
+
+// 换 AWB 账号后,上一个账号缓存的终端列表不能被下一个账号复用。
+describe('AWB identity change clears cached buckets', () => {
+  it('身份变化时清空 cache,bucket 变回未 hydrated,但订阅者仍收到通知', () => {
+    installIpc();
+    // 先建立基线身份(alice 已登录)——第一次观察到的事件只记基线,不清缓存;
+    // 这一步之后再种测试数据,才对应生产里"cache 里的行都是当前身份 alice 建的"。
+    __triggerAwbIdentityChangeForTesting({
+      configured: true,
+      controlPlaneUrl: 'http://cp.example',
+      operator: 'alice',
+      user: null,
+      displayName: null,
+      nodeId: null,
+      nodeExpiresAt: null,
+      lastOkAt: null,
+      lastError: null,
+    });
+    __setBucketForTesting('awb://default', {
+      hydrated: true,
+      tabs: [{ id: 't1', createdAt: 0, state: null }],
+      activeTabId: 't1',
+    });
+
+    const seen: string[] = [];
+    const off = subscribe((key) => seen.push(key));
+
+    // 换成 bob → 身份真的变了,清空 + 对原有 key 广播。
+    __triggerAwbIdentityChangeForTesting({
+      configured: true,
+      controlPlaneUrl: 'http://cp.example',
+      operator: 'bob',
+      user: null,
+      displayName: null,
+      nodeId: null,
+      nodeExpiresAt: null,
+      lastOkAt: null,
+      lastError: null,
+    });
+
+    expect(getBucket('awb://default')).toEqual({ hydrated: false, tabs: [], activeTabId: null });
+    expect(seen).toEqual(['awb://default']);
+    off();
+  });
+
+  it('登出(身份变空)也算一次变化', () => {
+    installIpc();
+    __triggerAwbIdentityChangeForTesting({
+      configured: true,
+      controlPlaneUrl: 'http://cp.example',
+      operator: 'alice',
+      user: null,
+      displayName: null,
+      nodeId: null,
+      nodeExpiresAt: null,
+      lastOkAt: null,
+      lastError: null,
+    });
+    __setBucketForTesting('awb://default', { hydrated: true, tabs: [], activeTabId: null });
+    expect(getBucket('awb://default').hydrated).toBe(true);
+
+    __triggerAwbIdentityChangeForTesting({
+      configured: false,
+      controlPlaneUrl: '',
+      operator: null,
+      user: null,
+      displayName: null,
+      nodeId: null,
+      nodeExpiresAt: null,
+      lastOkAt: null,
+      lastError: null,
+    });
+    expect(getBucket('awb://default').hydrated).toBe(false);
+  });
+
+  it('还没有基线时收到的第一条广播只记基线,不清已有缓存', () => {
+    installIpc();
+    __setBucketForTesting('awb://default', { hydrated: true, tabs: [], activeTabId: null });
+    __triggerAwbIdentityChangeForTesting({
+      configured: true,
+      controlPlaneUrl: 'http://cp.example',
+      operator: 'alice',
+      user: null,
+      displayName: null,
+      nodeId: null,
+      nodeExpiresAt: null,
+      lastOkAt: 1,
+      lastError: null,
+    });
+    expect(getBucket('awb://default').hydrated).toBe(true);
+  });
+
+  it('同身份重复广播不清 cache(相同身份不动)', () => {
+    installIpc();
+    const snap = {
+      configured: true,
+      controlPlaneUrl: 'http://cp.example',
+      operator: 'alice',
+      user: null,
+      displayName: null,
+      nodeId: null,
+      nodeExpiresAt: null,
+      lastOkAt: null,
+      lastError: null,
+    };
+    __triggerAwbIdentityChangeForTesting(snap);
+    __setBucketForTesting('awb://default', { hydrated: true, tabs: [], activeTabId: null });
+    // 同一个身份再广播一次(如 test-connection 刷新 lastOkAt)不该把刚 hydrate 的清掉。
+    __triggerAwbIdentityChangeForTesting({ ...snap });
+    expect(getBucket('awb://default').hydrated).toBe(true);
   });
 });

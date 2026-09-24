@@ -57,6 +57,20 @@ export interface TerminalHandlersOptions {
   getFallbackOwner?: () => WebContents | null;
 }
 
+/** registerTerminalHandlers 建的单例，供 disposeRemoteTerminalSessions 用。
+ *  per main 进程只会 new 一次（重复注册会被 ipcMain 抛错），模块级变量够用，
+ *  不必搞一套依赖注入。 */
+let sharedManager: PtyManager | null = null;
+
+/**
+ * 换 AWB 账号（登出 / 登入不同身份）时调用：关掉全部远端终端 session，防止
+ * 下一个账号接管上一个账号仍在运行的 server shell。main/awb/ipc.ts 用。
+ * registerTerminalHandlers 还没调过（manager 未建）时是 no-op。
+ */
+export function disposeRemoteTerminalSessions(): void {
+  sharedManager?.disposeRemoteSessions();
+}
+
 /**
  * 在 main 进程注册所有终端 IPC handler。
  * 必须只调一次（重复注册会被 ipcMain 抛错）。返回 PtyManager 实例供调用方在
@@ -76,6 +90,7 @@ export function registerTerminalHandlers(options?: TerminalHandlersOptions): Pty
       ? () => options.getFallbackOwner?.() ?? null
       : undefined,
   });
+  sharedManager = manager;
 
   ipcMain.handle(TERMINAL_INVOKE.CREATE, async (event: IpcMainInvokeEvent, params: unknown) => {
     const opts = parseCreateParams(params, event.sender);

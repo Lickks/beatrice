@@ -180,9 +180,19 @@ export function disposeXterm(tabId: string): void {
   }
 }
 
+/**
+ * 换 AWB 账号（登出 / 登入不同身份）时调用：dispose 池里全部 xterm 实例。不这么做
+ * 的话 A→B 往返后,B 打开同名工作区会从 pool 直接拿到 A 的实例(含 A 的 5000 行
+ * scrollback、ptyAttached=true),TerminalTabBody 会因此跳过 re-attach 直接把键入
+ * 转发给残留的旧连接。
+ */
+export function disposeAllXterm(): void {
+  for (const [id] of pool) disposeXterm(id);
+}
+
 /** 测试用 */
 export function __resetPoolForTesting(): void {
-  for (const [id] of pool) disposeXterm(id);
+  disposeAllXterm();
 }
 
 function attachSelectionCopyShortcut(terminal: Terminal): void {

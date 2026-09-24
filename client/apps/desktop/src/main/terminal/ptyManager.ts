@@ -373,6 +373,19 @@ export class PtyManager {
     }
   }
 
+  /**
+   * 关闭全部远端 session（remoteHostId 非空，AWB 工作区终端与 SSH 项目终端都算——
+   * 两者共用同一条 Server 传输，spawnAwbSession 一律打 remoteHostId='awb' 标记）。
+   * 换 AWB 账号（登出 / 登入不同身份）时调用：上一个账号的 /term、/ssh-term WS
+   * 建立时带的是它自己的 nodeAccessToken，登出不会让服务端主动断线，必须客户端
+   * 主动 dispose，否则下一个账号打开同名工作区会拿到上一个账号仍在运行的 shell。
+   */
+  disposeRemoteSessions(): void {
+    for (const [id, session] of this.sessions) {
+      if (session.remoteHostId) this.dispose(id);
+    }
+  }
+
   /** 测试用：枚举当前 session（包含 exit 状态）。 */
   __debugListSessions(): Array<{
     id: string;

@@ -53,7 +53,10 @@ export function useWorkspaceTerminalBucket(workdir: string): UseWorkspaceTermina
     void ensureHydrated(workspaceKey).catch((err) => {
       log.error('terminal hydrate failed', { workspaceKey, err });
     });
-  }, [workspaceKey]);
+    // bucket.hydrated 入依赖:换 AWB 账号时 store 会清空 cache 把它拨回 false
+    // （身份变化 → 逐 key notify），这里要跟着重新拉一次；已 hydrated 时
+    // ensureHydrated 内部命中 cache 直接返回，不会多打 IPC。
+  }, [workspaceKey, bucket.hydrated]);
 
   return { workspace, workspaceKey, bucket };
 }

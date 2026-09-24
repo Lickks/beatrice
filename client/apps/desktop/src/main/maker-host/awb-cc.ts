@@ -53,7 +53,7 @@ import {
   sshScratchWorkspaceName,
 } from '../../shared/awbProfile.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
-import { readAwbSessionCredentials } from '../awb/store.js';
+import { readAwbCredentialsGeneration, readAwbSessionCredentials } from '../awb/store.js';
 import {
   disposeDesktopMcpProxySession,
   handleDesktopMcpProxy,
@@ -214,15 +214,21 @@ function appendToSystemPrompt(existing: unknown, note: string): unknown {
  * `workspace_get`;`ssh://` 还要多一次 `workspace_list`/`workspace_create`。
  *
  * TTL 而不是显式失效:同一个工作区被多个会话共用,按会话清会误伤别的会话。
- * 工作区被删、换账号这些变化最多 stale 这么久,代价只是几条多余的 RPC。
+ * 工作区被删这类变化最多 stale 这么久,代价只是几条多余的 RPC。
+ *
+ * 换账号靠代际作废(gen)——不能靠 TTL 兜:同一桌面进程内登出 A、60 秒内登入 B,
+ * B 打开一个 A 曾经打开过的同名工作区(如都有的 `default`)会直接命中 A 遗留的
+ * 缓存,把 A 在 Server 上的真实绝对路径当成合法值发给 B 的新会话。写入条目时
+ * 带上 `readAwbCredentialsGeneration()`,命中但 gen 已经不是当前代际时按未命中
+ * 处理并删除该条目——awb:login / awb:logout 已经会 bump 代际,这里不用重复接线。
  */
 const WORKSPACE_PATH_TTL_MS = 60_000;
-const workspacePathCache = new Map<string, { path: string; at: number }>();
+const workspacePathCache = new Map<string, { path: string; at: number; gen: number }>();
 
 function cachedWorkspacePath(key: string): string | undefined {
   const hit = workspacePathCache.get(key);
   if (!hit) return undefined;
-  if (Date.now() - hit.at >= WORKSPACE_PATH_TTL_MS) {
+  if (hit.gen !== readAwbCredentialsGeneration() || Date.now() - hit.at >= WORKSPACE_PATH_TTL_MS) {
     workspacePathCache.delete(key);
     return undefined;
   }
@@ -279,8 +285,13 @@ export async function resolveAwbWorkspacePath(cwd: string | undefined): Promise<
   const cacheKey = cwd || 'default';
   const cached = cachedWorkspacePath(cacheKey);
   if (cached !== undefined) return cached;
+  const gen = readAwbCredentialsGeneration();
   const got = await lookupAwbWorkspacePath(cwd);
-  if (got.fromServer) workspacePathCache.set(cacheKey, { path: got.path, at: Date.now() });
+  // 只在代际没变时才写缓存:查询期间发生了登出/换号(gen 已经前进),这份结果
+  // 是上一个账号的,写进去就是把它的真实路径喂给下一个账号的新代际。
+  if (got.fromServer && gen === readAwbCredentialsGeneration()) {
+    workspacePathCache.set(cacheKey, { path: got.path, at: Date.now(), gen });
+  }
   return got.path;
 }
 

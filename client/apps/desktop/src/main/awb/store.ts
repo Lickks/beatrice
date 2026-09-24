@@ -28,6 +28,13 @@ export interface AwbConnectionState {
   lastControlPlaneUrl: string | null;
   lastOkAt: number | null;
   lastError: string | null;
+  /**
+   * 本地 `workspace_terminal_tabs` 表当前记的是哪个账号的页签，`${controlPlaneUrl}|${operator}`。
+   * 与 profile 无关地跨登出存活（见 clearAwbSessionCredentials）——它答的是"表里的行
+   * 是谁的"，不是"现在登的是谁"。旧文件没有这个字段时读成 null（老用户升级不清任何行，
+   * 由 ipc.ts 的登录流程识别 null 并直接记成当前身份）。
+   */
+  terminalTabsOwner: string | null;
 }
 
 const EMPTY_STATE: AwbConnectionState = {
@@ -35,6 +42,7 @@ const EMPTY_STATE: AwbConnectionState = {
   lastControlPlaneUrl: null,
   lastOkAt: null,
   lastError: null,
+  terminalTabsOwner: null,
 };
 
 function storedControlPlaneUrl(raw: Record<string, unknown>, key: string): string | null {
@@ -107,6 +115,7 @@ function readRaw(): AwbConnectionState {
         tryNormalizeAwbControlPlaneUrl(profile?.controlPlaneUrl),
       lastOkAt: typeof raw.lastOkAt === 'number' ? raw.lastOkAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
+      terminalTabsOwner: typeof raw.terminalTabsOwner === 'string' ? raw.terminalTabsOwner : null,
     };
   } catch {
     try {
@@ -211,6 +220,19 @@ export function isAwbCredentialsIdentityCurrent(
   return credentials ? awbCacheEndpointId(credentials) === context.endpointId : false;
 }
 
+/** 本地终端页签当前记在哪个账号名下；旧文件 / 从未登录过时为 null。 */
+export function readAwbTerminalTabsOwner(): string | null {
+  return readAwbState().terminalTabsOwner;
+}
+
+/** 登录流程判完「删不删 workspace_terminal_tabs 的 awb:// / ssh:// 行」之后调用，
+ *  把标记更新成当前身份。不是凭证变更，不 bump generation、不广播。 */
+export function setAwbTerminalTabsOwner(owner: string | null): void {
+  const next: AwbConnectionState = { ...readAwbState(), terminalTabsOwner: owner };
+  cache = next;
+  writeStateToDiskNow(next);
+}
+
 export function readAwbCredentialsGeneration(): number {
   return credentialsGeneration;
 }
@@ -306,12 +328,16 @@ function writeState(next: AwbConnectionState, bump = false): void {
 
 export function saveAwbSessionCredentials(credentials: AwbSessionCredentials): AwbPublicSnapshot {
   const controlPlaneUrl = resolveAwbControlPlaneUrl(credentials);
+  // terminalTabsOwner 与凭证无关地跨登入存活——这里只是换了 profile，不是这个
+  // 标记的写点（写点是 ipc.ts 的登录流程,判完删不删行之后）。
+  const terminalTabsOwner = readAwbState().terminalTabsOwner;
   writeState(
     {
       profile: { ...credentials, controlPlaneUrl },
       lastControlPlaneUrl: controlPlaneUrl,
       lastOkAt: null,
       lastError: null,
+      terminalTabsOwner,
     },
     true,
   );
@@ -319,8 +345,14 @@ export function saveAwbSessionCredentials(credentials: AwbSessionCredentials): A
 }
 
 export function clearAwbSessionCredentials(): AwbPublicSnapshot {
-  const lastControlPlaneUrl = readAwbState().lastControlPlaneUrl;
-  writeState({ ...EMPTY_STATE, lastControlPlaneUrl }, true);
+  const state = readAwbState();
+  // terminalTabsOwner 同样跨登出存活：它记的是"表里的行是谁的"，登出不动那些行，
+  // 标记也不该被登出抹掉——否则下次登录（哪怕是同账号重登）永远读到 null，
+  // 换号该删的行反而删不掉。
+  writeState(
+    { ...EMPTY_STATE, lastControlPlaneUrl: state.lastControlPlaneUrl, terminalTabsOwner: state.terminalTabsOwner },
+    true,
+  );
   return readAwbPublic();
 }
 

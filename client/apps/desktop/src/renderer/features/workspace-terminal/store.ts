@@ -16,6 +16,7 @@
 
 import { createLogger } from '@/lib/logger';
 import { extractIpcError } from '@/utils/ipcError';
+import type { AwbPublicSnapshot } from '../../../shared/awbProfile';
 
 const log = createLogger('workspaceTerminal.store');
 
@@ -85,6 +86,67 @@ export function subscribe(listener: Listener): () => void {
     listeners.delete(listener);
   };
 }
+
+function awbIdentityOf(snap: Pick<AwbPublicSnapshot, 'configured' | 'controlPlaneUrl' | 'operator'> | null | undefined): string {
+  // 登出后身份为空字符串 —— 与任何"真身份"字符串都不同,视为一次变化。
+  if (!snap?.configured) return '';
+  return `${snap.controlPlaneUrl ?? ''}|${snap.operator ?? ''}`;
+}
+
+/** 当前登录身份的基线，renderer 启动时由 awb.get() 填上；填上之前收到的第一条
+ *  awb:changed 只当基线。连接检测等不换身份的广播也走 onChanged，不能当成换号。 */
+let lastAwbIdentity: string | undefined;
+
+/**
+ * 换 AWB 账号（同一桌面进程内登出再登入另一账号，登出后身份变空也算）时，
+ * cache/inflight 里可能留着上一个账号的终端列表 —— 按 workspaceKey 分桶，不认
+ * operator，B 打开跟 A 同名的工作区会直接命中 A 的缓存。清空后逐个原有 key
+ * notify，让已挂载的 useSyncExternalStore 订阅方重新走 ensureHydrated。
+ *
+ * 不调 `_resetStore()`：它连 listeners 一起清，会让当前挂载的订阅方再也收不到
+ * 后续通知。
+ */
+function handleAwbIdentityChanged(snap: AwbPublicSnapshot | null | undefined): void {
+  const identity = awbIdentityOf(snap);
+  if (lastAwbIdentity === undefined) {
+    // 还没拿到基线（启动时的 awb.get() 未返回）：这条只当基线，不清缓存。
+    lastAwbIdentity = identity;
+    return;
+  }
+  if (identity === lastAwbIdentity) return;
+  lastAwbIdentity = identity;
+  const keys = Array.from(cache.keys());
+  cache.clear();
+  inflight.clear();
+  for (const key of keys) notify(key);
+  // 动态 import:这个 store 的单测跑在不带 DOM 的 node 环境,xtermPool 静态 import
+  // 会带上 @xterm/xterm + CSS,只在真的发生身份变化时才需要付这个代价。
+  void import('./lib/xtermPool')
+    .then(({ disposeAllXterm }) => disposeAllXterm())
+    .catch((err) => log.warn('dispose xterm pool on identity change failed', { err }));
+}
+
+/** 测试辅助：直接触发一次身份变化，不必真的搭一条 IPC。 */
+export function __triggerAwbIdentityChangeForTesting(snap: AwbPublicSnapshot | null): void {
+  handleAwbIdentityChanged(snap);
+}
+
+/** 测试辅助：把身份基线复位为「未观察到过」，隔离用例之间的状态。 */
+export function __resetAwbIdentityForTesting(): void {
+  lastAwbIdentity = undefined;
+}
+
+(function subscribeToAwbIdentityChanges(): void {
+  const api = typeof window !== 'undefined' ? window.electronAPI?.awb : undefined;
+  if (!api?.onChanged) return;
+  api.onChanged((snap: unknown) => handleAwbIdentityChanged(snap as AwbPublicSnapshot));
+  void api
+    .get?.()
+    .then((snap: AwbPublicSnapshot) => {
+      if (lastAwbIdentity === undefined) lastAwbIdentity = awbIdentityOf(snap);
+    })
+    .catch(() => {});
+})();
 
 /** 首次访问某工作区时拉列表；命中 cache 即 noop。并发调用 dedupe。 */
 export async function ensureHydrated(workspaceKey: string): Promise<void> {
@@ -254,7 +316,7 @@ export async function reorderTerminals(
   }
 }
 
-/** 测试 / 登出清理。 */
+/** 测试用：只清 cache/inflight/listeners，不动 lastAwbIdentity 基线。 */
 export function _resetStore(): void {
   cache.clear();
   inflight.clear();

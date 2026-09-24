@@ -13,6 +13,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const rpc = vi.fn();
 const awbEnsureWorkspaceNamed = vi.fn(async (_name: string) => ({ name: 'ok' }));
 
+let credentialsGeneration = 0;
+
 vi.mock('../../awb/store.js', () => ({
   readAwbSessionCredentials: () => ({
     nodeUrl: 'http://node.example',
@@ -20,6 +22,11 @@ vi.mock('../../awb/store.js', () => ({
     nodeId: 'node-1',
     operator: 'marcus',
   }),
+  readAwbCredentialsGeneration: () => credentialsGeneration,
+  bumpAwbCredentialsGeneration: () => {
+    credentialsGeneration += 1;
+    return credentialsGeneration;
+  },
 }));
 
 vi.mock('../../awb/controlPlane.js', () => ({
@@ -54,6 +61,7 @@ vi.mock('../../logger.js', () => ({
 beforeEach(() => {
   rpc.mockReset();
   awbEnsureWorkspaceNamed.mockClear();
+  credentialsGeneration = 0;
 });
 
 describe('resolveAwbWorkspacePath', () => {
@@ -156,5 +164,24 @@ describe('resolveAwbWorkspacePath', () => {
     await expect(resolveAwbWorkspacePath('awb://flaky')).resolves.toBe(
       '/data/operators/marcus/workspaces/flaky',
     );
+  });
+
+  // 换号靠凭证代际作废,不靠 TTL——同一桌面进程内 60 秒 TTL 窗口内
+  // 换账号,不能让下一个账号读到上一个账号真实工作区路径的缓存值。
+  it('凭证代际前进后, 命中的旧缓存视为未命中, 重新发 workspace_get', async () => {
+    const { bumpAwbCredentialsGeneration } = await import('../../awb/store.js');
+    rpc.mockResolvedValueOnce({ path: '/data/operators/alice/workspaces/default' });
+    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
+    await expect(resolveAwbWorkspacePath('awb://default')).resolves.toBe(
+      '/data/operators/alice/workspaces/default',
+    );
+    expect(rpc.mock.calls.filter((c) => c[0] === 'workspace_get')).toHaveLength(1);
+
+    bumpAwbCredentialsGeneration();
+    rpc.mockResolvedValueOnce({ path: '/data/operators/bob/workspaces/default' });
+    await expect(resolveAwbWorkspacePath('awb://default')).resolves.toBe(
+      '/data/operators/bob/workspaces/default',
+    );
+    expect(rpc.mock.calls.filter((c) => c[0] === 'workspace_get')).toHaveLength(2);
   });
 });
