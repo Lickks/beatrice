@@ -16,8 +16,9 @@
  *
  * One socket per host, not per directory: a single channel carries every watch
  * and search on that machine. Watches are refcounted per (host, workdir)
- * across windows so a second window closing its tree does not kill the first
- * window's live refresh; on reconnect every still-wanted watch is replayed.
+ * across `${windowId}::${subscriptionId}` subscriptions so one panel or window
+ * dropping its tree does not kill another's live refresh; on reconnect every
+ * still-wanted watch is replayed.
  *
  * Every failure path is non-fatal: watch is an enhancement, so the caller's
  * focus refresh remains the fallback and a dead channel simply reconnects.
@@ -83,15 +84,11 @@ export interface SshFsSearchStartOptions {
   maxMatches?: number;
 }
 
-interface WatchSubscriber {
-  windowId: number;
-  onEvent: (event: FileTreeEvent) => void;
-}
-
 interface WatchState {
   /** Absolute remote root this `ssh://` workdir maps to. */
   root: string;
-  subscribers: Map<number, WatchSubscriber>;
+  /** `${windowId}::${subscriptionId}` → event callback. */
+  subscribers: Map<string, (event: FileTreeEvent) => void>;
 }
 
 /** One in-flight or streaming search awaiting/using its host searchId. */
@@ -129,48 +126,41 @@ export class SshFsStreamRegistry {
     window: BrowserWindow,
     workdir: string,
     onEvent: (event: FileTreeEvent) => void,
+    subscriptionId = 'default',
   ): Promise<void> {
     const scope = parseSshWorkdir(workdir);
     const conn = this.ensureHost(scope.host);
     const wasConnected = conn.ws !== null;
     let entry = conn.watches.get(workdir);
+    const created = !entry;
     if (!entry) {
       entry = { root: scope.root, subscribers: new Map() };
       conn.watches.set(workdir, entry);
     }
-    entry.subscribers.set(window.id, { windowId: window.id, onEvent });
-    window.once('closed', () => this.stopWatch(window.id, workdir));
+    const key = `${window.id}::${subscriptionId}`;
+    entry.subscribers.set(key, onEvent);
+    window.once('closed', () => this.stopAllForWindow(window.id));
     await this.ensureConnected(conn);
     // connect() replays every known watch when it dials, so a first subscribe
     // is already armed; only a workdir added to an already-open socket needs
-    // an explicit open, and only the first subscriber arms it.
-    if (wasConnected && entry.subscribers.size === 1) {
+    // an explicit open.
+    if (wasConnected && created) {
       this.send(conn, { type: 'watch_open', host: conn.host, path: entry.root });
     }
   }
 
-  /** Drop one window's subscription; stops the remote watch at zero. */
-  stopWatch(windowId: number, workdir: string): void {
-    let host: string;
-    try {
-      host = parseSshWorkdir(workdir).host;
-    } catch {
-      return;
-    }
-    const conn = this.hosts.get(host);
-    if (!conn) return;
-    const entry = conn.watches.get(workdir);
-    if (!entry) return;
-    entry.subscribers.delete(windowId);
-    if (entry.subscribers.size > 0) return;
-    conn.watches.delete(workdir);
-    this.send(conn, { type: 'watch_close', host, path: entry.root });
-    this.maybeCloseHost(conn);
+  /** Drop one subscription; stops the remote watch at zero. */
+  stopWatch(windowId: number, workdir: string, subscriptionId = 'default'): void {
+    const key = `${windowId}::${subscriptionId}`;
+    this.removeSubscribers(this.hostFor(workdir), workdir, (k) => k === key);
   }
 
   stopAllForWindow(windowId: number): void {
+    const prefix = `${windowId}::`;
     for (const conn of [...this.hosts.values()]) {
-      for (const workdir of [...conn.watches.keys()]) this.stopWatch(windowId, workdir);
+      for (const workdir of [...conn.watches.keys()]) {
+        this.removeSubscribers(conn, workdir, (k) => k.startsWith(prefix));
+      }
     }
   }
 
@@ -227,6 +217,30 @@ export class SshFsStreamRegistry {
   }
 
   // ── internals ────────────────────────────────────────────────────────────
+
+  private hostFor(workdir: string): HostConnection | undefined {
+    try {
+      return this.hosts.get(parseSshWorkdir(workdir).host);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private removeSubscribers(
+    conn: HostConnection | undefined,
+    workdir: string,
+    match: (key: string) => boolean,
+  ): void {
+    const entry = conn?.watches.get(workdir);
+    if (!conn || !entry) return;
+    for (const key of [...entry.subscribers.keys()]) {
+      if (match(key)) entry.subscribers.delete(key);
+    }
+    if (entry.subscribers.size > 0) return;
+    conn.watches.delete(workdir);
+    this.send(conn, { type: 'watch_close', host: conn.host, path: entry.root });
+    this.maybeCloseHost(conn);
+  }
 
   private ensureHost(host: string): HostConnection {
     let conn = this.hosts.get(host);
@@ -394,8 +408,8 @@ export class SshFsStreamRegistry {
     // Route by absolute root: one host may hold several ssh:// projects.
     for (const [workdir, entry] of conn.watches) {
       if (entry.root !== evt.path) continue;
-      for (const sub of entry.subscribers.values()) {
-        sub.onEvent({
+      for (const onEvent of entry.subscribers.values()) {
+        onEvent({
           workdir,
           type: evt.type as FileTreeEvent['type'],
           relPath: evt.relPath,

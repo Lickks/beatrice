@@ -178,6 +178,45 @@ describe('SshFsStreamRegistry watch', () => {
 
     expect(seen).toEqual([]);
   });
+
+  it('keeps two subscriptions of one window apart; stopping one leaves the other live', async () => {
+    const { factory, sockets } = makeFactory();
+    const registry = new SshFsStreamRegistry(factory);
+    const { window } = makeWindow();
+    const tree: string[] = [];
+    const mention: string[] = [];
+
+    await registry.startWatch(window, 'ssh://web-1/srv/app', (e) => tree.push(e.relPath), 'tree');
+    await registry.startWatch(window, 'ssh://web-1/srv/app', (e) => mention.push(e.relPath), 'mention');
+    registry.stopWatch(window.id, 'ssh://web-1/srv/app', 'mention');
+
+    const socket = sockets[0];
+    expect(socket.sent.filter((f) => f.type === 'watch_open')).toHaveLength(1);
+    expect(socket.sent.filter((f) => f.type === 'watch_close')).toHaveLength(0);
+    socket.emit(
+      'message',
+      JSON.stringify({
+        type: 'event',
+        host: 'web-1',
+        event: 'fileTree',
+        data: { path: '/srv/app', type: 'add', relPath: 'a.ts' },
+      }),
+    );
+    expect(tree).toEqual(['a.ts']);
+    expect(mention).toEqual([]);
+  });
+
+  it('does not re-arm watch_open when the same subscription starts twice', async () => {
+    const { factory, sockets } = makeFactory();
+    const registry = new SshFsStreamRegistry(factory);
+    const { window } = makeWindow();
+    await registry.startWatch(window, 'ssh://web-1/srv/other', () => {});
+    await registry.startWatch(window, 'ssh://web-1/srv/app', () => {}, 's');
+    await registry.startWatch(window, 'ssh://web-1/srv/app', () => {}, 's');
+    const opens = sockets[0].sent.filter((f) => f.type === 'watch_open' && f.path === '/srv/app');
+    expect(opens).toHaveLength(1);
+  });
+
 });
 
 describe('SshFsStreamRegistry search', () => {

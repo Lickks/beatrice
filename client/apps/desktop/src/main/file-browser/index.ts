@@ -1777,10 +1777,15 @@ export function registerFileBrowserIpc(): void {
       // 内 fs.watch(recursive) 的 fileTree 事件经桥推到这张窗口。失败不 throw
       // (renderer 靠聚焦刷新兜底,watch 是增强不是硬依赖)。
       try {
-        await sshFsStreamRegistry.startWatch(window, sshDir, (fsEvent) => {
-          if (window.isDestroyed()) return;
-          window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
-        });
+        await sshFsStreamRegistry.startWatch(
+          window,
+          sshDir,
+          (fsEvent) => {
+            if (window.isDestroyed()) return;
+            window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
+          },
+          args.subscriptionId,
+        );
       } catch (err) {
         log.warn('ssh start-watch failed', { workdir: sshDir, error: String(err) });
       }
@@ -1855,7 +1860,7 @@ export function registerFileBrowserIpc(): void {
     if (!window) return { ok: true };
     const sshDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
     if (sshDir) {
-      sshFsStreamRegistry.stopWatch(window.id, sshDir);
+      sshFsStreamRegistry.stopWatch(window.id, sshDir, args.subscriptionId);
       return { ok: true };
     }
     if (isAwbRemoteHostId(args.remoteHostId)) {
