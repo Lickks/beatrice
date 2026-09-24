@@ -142,6 +142,40 @@ class SavepointTests(unittest.TestCase):
         # The chain is unchanged: still only the turn-start.
         self.assertEqual(len(savepoints.list_savepoints(self.root, self.op, "sess_1")), 1)
 
+    def test_concurrent_captures_do_not_lose_a_savepoint(self) -> None:
+        """Two threads racing capture() for the same session must both land on
+        the chain — no lock/CAS means the second update-ref silently drops the
+        first commit from ``refs/beatrice/savepoints/<sid>``."""
+        import threading
+
+        results: dict[str, str | None] = {}
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(2)
+
+        def do_capture(name: str) -> None:
+            (self.root / f"{name}.txt").write_text(f"{name}\n", encoding="utf-8")
+            barrier.wait()
+            try:
+                result = savepoints.capture(
+                    self.root, self.op, session_id="sess_race", kind="manual", label=name
+                )
+                results[name] = result["commit"]
+            except BaseException as error:  # noqa: BLE001
+                errors.append(error)
+
+        threads = [threading.Thread(target=do_capture, args=(name,)) for name in ("alpha", "beta")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(set(results), {"alpha", "beta"})
+        self.assertNotEqual(results["alpha"], results["beta"])
+        chain = _git(self.root, "rev-list", savepoints._ref_for("sess_race")).stdout.split()
+        self.assertIn(results["alpha"], chain)
+        self.assertIn(results["beta"], chain)
+
     def test_capture_rejects_non_git_workspace(self) -> None:
         plain = Path(self.tmp.name) / "not-a-repo"
         plain.mkdir()

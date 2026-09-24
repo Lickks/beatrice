@@ -34,6 +34,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,37 @@ _BLOCKED_STATE_MARKERS = (
 )
 
 _GIT_TIMEOUT_SEC = 120.0
+
+#: One savepoint-chain writer at a time per (repo, session): the RPC layer runs
+#: every request on its own thread (``asyncio.to_thread``), so two concurrent
+#: captures for the same session would otherwise both read the same chain tip
+#: and race on ``update-ref``, silently dropping whichever commit-tree the
+#: loser produced. Mirrors ``git_exec._write_lock``'s per-repo table.
+_chain_locks: dict[str, threading.Lock] = {}
+_chain_locks_guard = threading.Lock()
+
+#: How many times to retry a CAS-losing update-ref before giving up.
+_CAS_RETRIES = 3
+
+
+def _chain_lock(root: Path, session_id: str) -> threading.Lock:
+    key = f"{root}:{session_id}"
+    with _chain_locks_guard:
+        lock = _chain_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _chain_locks[key] = lock
+        return lock
+
+
+def _cas_update_ref(root: Path, op: Operator, sid: str, commit: str, parent: str | None) -> bool:
+    """``update-ref <ref> <new> <old>``: only lands if the ref is still at ``parent``.
+
+    Empty ``old`` means "the ref must not exist yet" — same convention as the
+    desktop's ``commitTreeToSavepointRef`` (``gitSnapshotService.ts``).
+    """
+    proc = _run(root, ["update-ref", _ref_for(sid), commit, parent or ""], op=op)
+    return proc.returncode == 0
 
 #: Trailers are continuation-folded with a leading space, like git trailer blocks.
 _TRAILER_RE = re.compile(r"^X-Beatrice-([A-Za-z0-9]+):\s?(.*)$")
@@ -365,22 +397,23 @@ def capture(
 
         message = f"{label or kind}\n\n{build_trailer_block(meta)}"
 
-        parent = savepoint_tip(root, op, sid)
-        commit_args = ["commit-tree", tree]
-        if parent:
-            commit_args += ["-p", parent]
-        commit_args += ["-m", message]
-        commit = _run_ok(root, commit_args, op=op, what="commit-tree").decode().strip()
-        if not commit:
-            raise SavepointError("commit-tree produced no commit", "git_error")
-
-        _run_ok(
-            root,
-            ["update-ref", _ref_for(sid), commit],
-            op=op,
-            what="update-ref",
-        )
-        return {"commit": commit, "tree": tree, "skipped": False}
+        # Read-tip -> commit-tree -> update-ref must be one atomic step: two
+        # concurrent captures for the same session (turn-end and the next
+        # turn-start commonly overlap) must not both build on the same parent
+        # and have the loser's commit vanish from the chain.
+        with _chain_lock(root, sid):
+            for _attempt in range(_CAS_RETRIES):
+                parent = savepoint_tip(root, op, sid)
+                commit_args = ["commit-tree", tree]
+                if parent:
+                    commit_args += ["-p", parent]
+                commit_args += ["-m", message]
+                commit = _run_ok(root, commit_args, op=op, what="commit-tree").decode().strip()
+                if not commit:
+                    raise SavepointError("commit-tree produced no commit", "git_error")
+                if _cas_update_ref(root, op, sid, commit, parent):
+                    return {"commit": commit, "tree": tree, "skipped": False}
+            raise SavepointError("savepoint chain tip changed concurrently", "savepoint_conflict")
     finally:
         try:
             os.unlink(index_path)
@@ -702,34 +735,6 @@ def marker(
     _ensure_ready(root, op)
     root = root.resolve()
 
-    parent = savepoint_tip(root, op, sid)
-    if parent:
-        proc = _run(root, ["rev-parse", f"{parent}^{{tree}}"], op=op)
-        if proc.returncode != 0:
-            return None
-        tree = (proc.stdout or b"").decode().strip()
-    else:
-        fd, index_path = tempfile.mkstemp(prefix="sp-empty-", dir=str(_state_dir(op)))
-        os.close(fd)
-        os.unlink(index_path)
-        try:
-            tree = _run_ok(
-                root,
-                ["write-tree"],
-                op=op,
-                extra_env={"GIT_INDEX_FILE": index_path},
-                what="write-tree",
-            ).decode().strip()
-        except SavepointError:
-            return None
-        finally:
-            try:
-                os.unlink(index_path)
-            except OSError:
-                pass
-    if not tree:
-        return None
-
     head = _head_commit_or_none(root, op)
     branch = _current_branch(root, op) if head else None
     meta: dict[str, Any] = {
@@ -742,17 +747,50 @@ def marker(
         meta["branch"] = branch
     if head:
         meta["baseHead"] = head
-
     message = f"{label or kind}\n\n{build_trailer_block(meta)}"
-    commit_args = ["commit-tree", tree]
-    if parent:
-        commit_args += ["-p", parent]
-    commit_args += ["-m", message]
-    commit = _run_ok(root, commit_args, op=op, what="commit-tree").decode().strip()
-    if not commit:
+
+    # Same chain-tip race as capture(): the tree a marker reuses depends on the
+    # parent it reads, so read-tip -> commit-tree -> update-ref is one step.
+    with _chain_lock(root, sid):
+        for _attempt in range(_CAS_RETRIES):
+            parent = savepoint_tip(root, op, sid)
+            if parent:
+                proc = _run(root, ["rev-parse", f"{parent}^{{tree}}"], op=op)
+                if proc.returncode != 0:
+                    return None
+                tree = (proc.stdout or b"").decode().strip()
+            else:
+                fd, index_path = tempfile.mkstemp(prefix="sp-empty-", dir=str(_state_dir(op)))
+                os.close(fd)
+                os.unlink(index_path)
+                try:
+                    tree = _run_ok(
+                        root,
+                        ["write-tree"],
+                        op=op,
+                        extra_env={"GIT_INDEX_FILE": index_path},
+                        what="write-tree",
+                    ).decode().strip()
+                except SavepointError:
+                    return None
+                finally:
+                    try:
+                        os.unlink(index_path)
+                    except OSError:
+                        pass
+            if not tree:
+                return None
+
+            commit_args = ["commit-tree", tree]
+            if parent:
+                commit_args += ["-p", parent]
+            commit_args += ["-m", message]
+            commit = _run_ok(root, commit_args, op=op, what="commit-tree").decode().strip()
+            if not commit:
+                return None
+            if _cas_update_ref(root, op, sid, commit, parent):
+                return commit
         return None
-    _run_ok(root, ["update-ref", _ref_for(sid), commit], op=op, what="update-ref")
-    return commit
 
 
 def delete_session_savepoints(root: Path, op: Operator, session_id: str) -> bool:
