@@ -109,7 +109,7 @@ function formatBytes(n: number): string {
  * User-facing rejection text. Import throws instead of returning a result, so
  * this message is what the renderer shows verbatim — it has to name what to remove.
  */
-function describeTooLarge(err: FolderZipTooLargeError): string {
+export function describeTooLarge(err: FolderZipTooLargeError): string {
   const limit = formatBytes(err.limit);
   if (err.oversized.length === 0) {
     const packed = typeof err.packedBytes === 'number' ? formatBytes(err.packedBytes) : '';

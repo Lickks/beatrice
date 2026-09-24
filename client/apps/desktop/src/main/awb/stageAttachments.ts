@@ -40,8 +40,10 @@ import {
   cleanupPackedFolderArchive,
   awbTempArchiveRelPath,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
+  isFolderZipTooLargeError,
   packLocalFolderToZip,
 } from './folderZip.js';
+import { describeTooLarge } from './importLocalFolder.js';
 
 const log = createLogger('awb/stage-attachments');
 
@@ -327,8 +329,12 @@ async function stageLocalDirectory(
     const uploadMax = await getAwbUploadMaxBytes();
     const archiveSize = packed.packedBytes;
     if (archiveSize > uploadMax) {
+      // 与 packLocalFolderToZip 的整包超限同形,调用方能按同一套文案报给用户。
       throw Object.assign(new Error(`file too large (max ${uploadMax} bytes)`), {
         code: 'FS_TOO_LARGE',
+        oversized: [],
+        limit: uploadMax,
+        packedBytes: archiveSize,
       });
     }
     const source = awbUploadSourceFromBufferFile(packedArchivePath, archiveSize);
@@ -441,39 +447,57 @@ export async function stageAwbLocalAttachments(
     // Directory mention / folder drop: pack → upload → extract.
     const localPath = localFsPathFromRef(pathStr);
     if (localPath && !hasBase64) {
+      let isDirectory = false;
       try {
-        const st = await fs.stat(localPath);
-        if (st.isDirectory()) {
-          const displayName =
-            (typeof block.originalName === 'string' && block.originalName) ||
-            (typeof block.name === 'string' && block.name) ||
-            path.basename(localPath);
-          const relPath = await stageLocalDirectory(
+        isDirectory = (await fs.stat(localPath)).isDirectory();
+      } catch (err) {
+        // Unreadable — fall through to file byte staging, which reports it.
+        log.debug('local path stat for dir stage failed; trying file stage', {
+          path: pathStr.slice(0, 120),
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      if (isDirectory) {
+        const displayName =
+          (typeof block.originalName === 'string' && block.originalName) ||
+          (typeof block.name === 'string' && block.name) ||
+          path.basename(localPath);
+        let relPath: string;
+        try {
+          relPath = await stageLocalDirectory(
             workdir,
             localPath,
             displayName,
             await ensureTakenUploadNames(),
           );
-          const root = await ensureWorkspaceAbsRoot();
-          const remotePath = toRemoteAgentPath(relPath, root);
-          log.info('staged local directory into AWB workspace', {
-            localPath: localPath.slice(0, 160),
-            relPath,
-            remotePath,
+        } catch (err) {
+          log.warn('AWB folder attachment stage failed', {
+            path: pathStr.slice(0, 120),
+            error: err instanceof Error ? err.message : String(err),
           });
-          block.path = remotePath;
-          if (typeof block.originalPath === 'string') delete block.originalPath;
-          // Keep mention kind=dir if present; file/image blocks become path refs.
-          changed = true;
-          out.push(block);
-          continue;
+          const tooLarge = isFolderZipTooLargeError(err);
+          throw Object.assign(
+            new Error(
+              tooLarge
+                ? describeTooLarge(err)
+                : `文件夹上传到远程工作区失败：${err instanceof Error ? err.message : String(err)}`,
+            ),
+            { code: tooLarge ? 'AWB_ATTACHMENT_TOO_LARGE' : 'AWB_ATTACHMENT_STAGE_FAILED' },
+          );
         }
-      } catch (err) {
-        // Not a directory / unreadable — fall through to file byte staging.
-        log.debug('local path stat for dir stage failed; trying file stage', {
-          path: pathStr.slice(0, 120),
-          error: err instanceof Error ? err.message : String(err),
+        const root = await ensureWorkspaceAbsRoot();
+        const remotePath = toRemoteAgentPath(relPath, root);
+        log.info('staged local directory into AWB workspace', {
+          localPath: localPath.slice(0, 160),
+          relPath,
+          remotePath,
         });
+        block.path = remotePath;
+        if (typeof block.originalPath === 'string') delete block.originalPath;
+        // Keep mention kind=dir if present; file/image blocks become path refs.
+        changed = true;
+        out.push(block);
+        continue;
       }
     }
 

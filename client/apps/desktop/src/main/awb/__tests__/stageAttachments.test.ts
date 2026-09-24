@@ -46,6 +46,10 @@ vi.mock('../fsBridge.js', () => ({
 
 vi.mock('../folderZip.js', () => ({
   packLocalFolderToZip,
+  isFolderZipTooLargeError: (err: unknown) =>
+    err instanceof Error &&
+    (err as { code?: unknown }).code === 'FS_TOO_LARGE' &&
+    Array.isArray((err as { oversized?: unknown }).oversized),
   cleanupPackedFolderArchive,
   awbTempArchiveRelPath: (label = 'folder') => `.awb-upload-tmp/${label}-test.zip`,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES: new Set(['node_modules']),
@@ -573,7 +577,10 @@ describe('stageAwbLocalAttachments — folder streaming upload (E2c)', () => {
       errors: [],
     });
 
-    await stageAsClaude('awb://beatrice', folderMessage()).catch(() => undefined);
+    await expect(stageAsClaude('awb://beatrice', folderMessage())).rejects.toMatchObject({
+      code: 'AWB_ATTACHMENT_TOO_LARGE',
+      message: expect.stringContaining('文件夹整体'),
+    });
 
     // 超限在打开流之前就抛:既不把归档读回内存,也不开流上传。
     expect(awbUploadSourceFromBufferFile).not.toHaveBeenCalled();
@@ -597,12 +604,33 @@ describe('stageAwbLocalAttachments — folder streaming upload (E2c)', () => {
     });
     awbUploadSourceWithContext.mockRejectedValue(new Error('stream broke'));
 
-    await stageAsClaude('awb://beatrice', folderMessage()).catch(() => undefined);
+    // 上传失败的真实原因要报给用户,不能退成按单文件读再报 not a file。
+    await expect(stageAsClaude('awb://beatrice', folderMessage())).rejects.toMatchObject({
+      code: 'AWB_ATTACHMENT_STAGE_FAILED',
+      message: expect.stringContaining('stream broke'),
+    });
 
     // 归档确实走了流式上传(source.size = 落盘字节数),且失败后临时归档被清掉。
     expect(awbUploadSourceWithContext).toHaveBeenCalledTimes(1);
     expect(awbUploadSourceWithContext.mock.calls[0]![3].size).toBe(512);
     expect(readFile.mock.calls.filter((c) => c[0] === ARCHIVE_PATH)).toEqual([]);
     expect(cleanupPackedFolderArchive).toHaveBeenCalledWith(ARCHIVE_PATH);
+  });
+
+  it('reports an oversized file inside the folder instead of falling back to file staging', async () => {
+    packLocalFolderToZip.mockRejectedValue(
+      Object.assign(new Error('file too large'), {
+        code: 'FS_TOO_LARGE',
+        oversized: [{ localPath: `${LOCAL_DIR}/big.bin`, size: 600 * 1024 * 1024 }],
+        limit: 500 * 1024 * 1024,
+      }),
+    );
+
+    const err = await stageAsClaude('awb://beatrice', folderMessage()).catch((e: Error) => e);
+
+    expect(err).toMatchObject({ code: 'AWB_ATTACHMENT_TOO_LARGE' });
+    expect((err as Error).message).toContain('big.bin');
+    expect((err as Error).message).not.toContain('not a file');
+    expect(readFile).not.toHaveBeenCalled();
   });
 });
