@@ -43,6 +43,7 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
     if (productMode) {
       const workspaces = knownAwbProjects
         .filter((project) => !project.host)
+        .sort((a, b) => a.name.localeCompare(b.name))
         .map<FolderPickerOption>((project) => ({
           key: `awb:${project.name}`,
           path: `awb://${project.name}`,
