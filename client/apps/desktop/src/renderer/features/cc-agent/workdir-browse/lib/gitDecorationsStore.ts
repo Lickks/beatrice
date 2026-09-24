@@ -69,6 +69,8 @@ interface GitDecorationStore {
   ignoreQueried: Set<string>;
   ignoreGen: number;
   ignoreInFlight: Promise<void> | null;
+  /** 有 ignore 请求在飞行期间又来过新触发(新增 listed 路径):飞行结束后补跑一轮。 */
+  ignoreDirty: boolean;
   /** 最近喂进来的 listed paths(clearListedPaths 时按引用对账移除)。 */
   listedSources: Map<ReadonlyMap<string, readonly DirEntry[]>, readonly string[]>;
 
@@ -199,10 +201,14 @@ function computePendingIgnorePaths(store: GitDecorationStore): string[] {
  * 对所有 listed 源并集中尚未查过缓存的路径发一次增量 check-ignore。
  * singleflight:同窗口内的多个触发点(status 收敛 / setListedPaths)共享同一次
  * RPC;缓存语义是「已查路径不重查」。pending 为空时直接返回、不占 in-flight 槽
- * (否则空窗口会闩死后续所有增查)。
+ * (否则空窗口会闩死后续所有增查)。飞行期间又有新触发(新增 listed 路径)时置
+ * ignoreDirty,飞行结束后补跑一轮,不丢被短路掉的那批新路径。
  */
 function refreshIgnoredForCurrentListed(store: GitDecorationStore): Promise<void> {
-  if (store.ignoreInFlight) return store.ignoreInFlight;
+  if (store.ignoreInFlight) {
+    store.ignoreDirty = true;
+    return store.ignoreInFlight;
+  }
   const pending = computePendingIgnorePaths(store);
   if (pending.length === 0) return Promise.resolve();
   const gen = ++store.ignoreGen;
@@ -219,21 +225,35 @@ function refreshIgnoredForCurrentListed(store: GitDecorationStore): Promise<void
       const ignored = ignoredPathSetFromList(Array.isArray(result?.paths) ? result.paths : []);
       const current = store.snapshot.ignoredPathSet;
       let next: Set<string> | null = null;
-      for (const path of ignored) {
-        if (!current.has(path)) (next ??= new Set(current)).add(path);
+      // 只对本轮实际查过的路径做增删对账:被判 ignored 的加入,不再是
+      // ignored(取消忽略/重新纳入 git)的从集合里删掉,未查过的路径不动。
+      for (const path of pending) {
+        const nowIgnored = ignored.has(path);
+        const wasIgnored = current.has(path);
+        if (nowIgnored === wasIgnored) continue;
+        const set = (next ??= new Set(current));
+        if (nowIgnored) set.add(path);
+        else set.delete(path);
       }
       let changed = next !== null;
       if (result?.truncated && !store.snapshot.truncated) {
         store.snapshot = { ...store.snapshot, truncated: true };
         changed = true;
       }
-      if (!changed) return;
-      store.snapshot = { ...store.snapshot, ignoredPathSet: next ?? current };
-      emit(store);
+      if (changed) {
+        store.snapshot = { ...store.snapshot, ignoredPathSet: next ?? current };
+        emit(store);
+      }
     } catch (err) {
       log.warn('gitCheckIgnore failed', err);
     } finally {
-      if (store.ignoreInFlight === run) store.ignoreInFlight = null;
+      if (store.ignoreInFlight === run) {
+        store.ignoreInFlight = null;
+        if (store.ignoreDirty) {
+          store.ignoreDirty = false;
+          void refreshIgnoredForCurrentListed(store);
+        }
+      }
     }
   })();
   store.ignoreInFlight = run;
@@ -273,6 +293,7 @@ export function consumeGitDecorationStore(opts: {
     ignoreQueried: new Set(),
     ignoreGen: 0,
     ignoreInFlight: null,
+    ignoreDirty: false,
     listedSources: new Map(),
     watchOff: null,
     focusOff: null,

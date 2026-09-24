@@ -125,17 +125,42 @@ function pathHasDirtyChild(
   return false;
 }
 
+/** path → 该目录直属(parentRelPath 命中)的 status 条目,由 groupStatusByParent 建一次。 */
+export type GitStatusByParent = ReadonlyMap<string, ReadonlyArray<readonly [string, GitDecorationKind]>>;
+
+/**
+ * 把 statusByPath 按 parentRelPath 分桶,供 mergeGhostEntries 按目录取候选,
+ * 不必每个展开目录各自把整张 statusByPath 扫一遍。调用方(FileTreeView 的
+ * flattenTree)建一次,同一轮渲染里的所有 childrenOf 调用共享。
+ */
+export function groupStatusByParent(
+  statusByPath: ReadonlyMap<string, GitDecorationKind>,
+): GitStatusByParent {
+  const byParent = new Map<string, Array<readonly [string, GitDecorationKind]>>();
+  for (const [path, kind] of statusByPath) {
+    const parent = parentRelPath(path);
+    const bucket = byParent.get(parent);
+    if (bucket) bucket.push([path, kind]);
+    else byParent.set(parent, [[path, kind]]);
+  }
+  return byParent;
+}
+
 export function mergeGhostEntries(
   parentRel: string,
   listed: readonly DirEntry[],
   statusByPath: ReadonlyMap<string, GitDecorationKind>,
   dirtyAncestors?: ReadonlySet<string>,
+  byParent?: GitStatusByParent,
 ): DirEntry[] {
   if (statusByPath.size === 0) return listed.slice();
   const listedSet = new Set(listed.map((entry) => entry.relPath));
   const extra: DirEntry[] = [];
-  for (const [path, kind] of statusByPath) {
-    if (parentRelPath(path) !== parentRel) continue;
+  const candidates: Iterable<readonly [string, GitDecorationKind]> = byParent
+    ? (byParent.get(parentRel) ?? [])
+    : statusByPath;
+  for (const [path, kind] of candidates) {
+    if (!byParent && parentRelPath(path) !== parentRel) continue;
     if (listedSet.has(path)) continue;
     const isDir = kind === 'untracked' && pathHasDirtyChild(path, statusByPath, dirtyAncestors);
     extra.push({

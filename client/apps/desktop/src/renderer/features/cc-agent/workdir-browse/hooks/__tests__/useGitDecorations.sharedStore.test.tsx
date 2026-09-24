@@ -87,7 +87,9 @@ describe('useGitDecorations shared store', () => {
   });
 
   it('双 consumer 挂同一 workdir 只发一组 status/ignore RPC 并共享一次 watch 订阅', async () => {
-    const entries = entriesOf('a.ts');
+    // 'build' 必须在 listed 路径里才会被查询到、进而按响应判定为 ignored——
+    // check-ignore 只对本轮实际查过的路径做增删对账(不再无条件信任整份响应)。
+    const entries = entriesOf('a.ts', 'build');
     const first = renderHook(() =>
       useGitDecorations({ workdir: 'awb://git-store-1', remoteHostId: 'awb', entries }),
     );
@@ -231,6 +233,63 @@ describe('useGitDecorations shared store', () => {
     expect(result.current.statusByPath).not.toBe(statusRef);
     expect(result.current.statusByPath.get('src/deep/mod.ts')).toBe('untracked');
     expect(result.current.folderKinds.get('src')).toBe('untracked');
+  });
+
+  it('gitCheckIgnore 在途时新增的 listed 路径不丢,resolve 后自动补查', async () => {
+    let resolveFirst: ((value: { paths: string[]; truncated: boolean }) => void) | null = null;
+    mocks.gitCheckIgnore.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    const { rerender } = renderHook(
+      ({ entries }: { entries: ReadonlyMap<string, readonly DirEntry[]> }) =>
+        useGitDecorations({ workdir: 'awb://git-store-8', remoteHostId: 'awb', entries }),
+      { initialProps: { entries: entriesOf('a.ts') } },
+    );
+    await flushMicrotasks();
+    expect(ignoreCalls()).toBe(1);
+    expect((mocks.gitCheckIgnore.mock.calls[0]?.[0] as { paths: string[] }).paths).toEqual(['a.ts']);
+
+    // 第一次 gitCheckIgnore 还没 resolve 时,展开另一个目录喂入新路径 b.ts。
+    rerender({ entries: entriesOf('a.ts', 'b.ts') });
+    await flushMicrotasks();
+    // 仍是同一次 in-flight,不并发重发。
+    expect(ignoreCalls()).toBe(1);
+
+    mocks.gitCheckIgnore.mockResolvedValue({ paths: [], truncated: false });
+    resolveFirst?.({ paths: [], truncated: false });
+    await flushMicrotasks();
+
+    // 飞行期间被短路的 b.ts 不会丢:resolve 后自动补跑一轮。
+    expect(ignoreCalls()).toBe(2);
+    const lastCall = mocks.gitCheckIgnore.mock.calls.at(-1)?.[0] as { paths: string[] };
+    expect(lastCall.paths).toEqual(['b.ts']);
+  });
+
+  it('porcelain 变化重查后,不再被忽略的路径会从 ignoredPathSet 里移除', async () => {
+    const entries = entriesOf('build');
+    mocks.gitCheckIgnore.mockResolvedValueOnce({ paths: ['build/'], truncated: false });
+    const { result } = renderHook(() =>
+      useGitDecorations({ workdir: 'awb://git-store-9', remoteHostId: 'awb', entries }),
+    );
+    await flushMicrotasks();
+    expect(result.current.ignoredPathSet.has('build')).toBe(true);
+
+    // porcelain 真变化 → 缓存整体失效一次,随后全量重查;这轮 build 不再被忽略。
+    mocks.gitStatus.mockResolvedValueOnce({
+      isGitRepo: true,
+      truncated: false,
+      files: [{ path: 'other.ts', kind: 'modified' }],
+    });
+    mocks.gitCheckIgnore.mockResolvedValueOnce({ paths: [], truncated: false });
+    await act(async () => {
+      await result.current.refresh();
+    });
+    await flushMicrotasks();
+
+    expect(result.current.ignoredPathSet.has('build')).toBe(false);
   });
 
   it('非 AWB host(SSH/device-link)不建 store、不发 RPC、不订阅', async () => {

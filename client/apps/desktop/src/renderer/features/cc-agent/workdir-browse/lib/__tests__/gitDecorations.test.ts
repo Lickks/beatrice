@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   dirtyAncestorSetFromStatus,
+  groupStatusByParent,
   inheritUntrackedKind,
   mergeGhostEntries,
   resolveRowGitKind,
@@ -130,6 +131,7 @@ describe('gitDecorations', () => {
     const listed = [file('keep.ts')];
     const status = statusMapFromFiles([{ path: 'new-dir', kind: 'untracked' }]);
     const dirtyAncestors = dirtyAncestorSetFromStatus(status);
+    const byParent = groupStatusByParent(status);
 
     // 机械判据:旧线性扫(pathHasDirtyChild)对每次 ghost 判型重新迭代整张
     // status 表(for...of keys());预计算路径只做 Set.has。Map 的 for...of 走
@@ -148,8 +150,9 @@ describe('gitDecorations', () => {
       }
     }
     const counted = new CountingMap(status);
-    mergeGhostEntries('', listed, counted, dirtyAncestors);
-    expect(counted.iterCalls).toBe(1);
+    mergeGhostEntries('', listed, counted, dirtyAncestors, byParent);
+    // 传了 byParent 时主循环走的是分桶数组,不是这个 Map 本身。
+    expect(counted.iterCalls).toBe(0);
     expect(counted.keysCalls).toBe(0);
 
     // 对照组:不传预计算集合(旧线性路径)→ 主循环 + 判型各迭代一次。
@@ -157,5 +160,32 @@ describe('gitDecorations', () => {
     mergeGhostEntries('', listed, countedOld);
     expect(countedOld.iterCalls).toBe(1);
     expect(countedOld.keysCalls).toBe(1);
+  });
+
+  it('groupStatusByParent 只分桶一次,多个目录的 mergeGhostEntries 调用共享它、不重扫整张 status', () => {
+    const listed = [file('keep.ts')];
+    const status = statusMapFromFiles([
+      { path: 'dirA/new-file.ts', kind: 'untracked' },
+      { path: 'dirB/gone.ts', kind: 'deleted' },
+      { path: 'root-file.ts', kind: 'modified' },
+    ]);
+
+    class CountingMap<K, V> extends Map<K, V> {
+      iterCalls = 0;
+      override [Symbol.iterator](): MapIterator<[K, V]> {
+        this.iterCalls += 1;
+        return super[Symbol.iterator]();
+      }
+    }
+    const counted = new CountingMap(status);
+    const byParent = groupStatusByParent(counted);
+    expect(counted.iterCalls).toBe(1);
+
+    mergeGhostEntries('dirA', listed, status, undefined, byParent);
+    mergeGhostEntries('dirB', listed, status, undefined, byParent);
+    mergeGhostEntries('', listed, status, undefined, byParent);
+
+    // 分桶只建一次;逐目录调用之后,原始 status Map 再没被完整迭代过。
+    expect(counted.iterCalls).toBe(1);
   });
 });

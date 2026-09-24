@@ -107,6 +107,7 @@ import {
   GIT_KIND_I18N,
   GIT_KIND_LETTER,
   GIT_KIND_LETTER_CLASS,
+  groupStatusByParent,
   mergeGhostEntries,
   resolveRowGitKind,
   shouldShowInChangesOnly,
@@ -257,9 +258,11 @@ function flattenTree(
   const out: Row[] = [];
   const status = gitStatusByPath ?? EMPTY_GIT_STATUS;
   const folders = gitFolderKinds ?? EMPTY_GIT_STATUS;
+  // 按父目录分桶一次,后面每个展开目录只取自己的候选桶,不再各自重扫整张 status。
+  const byParent = groupStatusByParent(status);
   const childrenOf = (parentRel: string): readonly DirEntry[] => {
     const listed = entries.get(parentRel) ?? [];
-    const merged = mergeGhostEntries(parentRel, listed, status, gitDirtyAncestors);
+    const merged = mergeGhostEntries(parentRel, listed, status, gitDirtyAncestors, byParent);
     if (!gitChangesOnly) return merged;
     return merged.filter((entry) => shouldShowInChangesOnly(entry.relPath, status, folders));
   };
