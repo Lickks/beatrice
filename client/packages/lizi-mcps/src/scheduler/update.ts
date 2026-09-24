@@ -101,7 +101,7 @@ export function registerScheduleUpdateTool(
         // 「script 模式不接受 SSH 项目目录」不在这里判:patch 是 partial,只看
         // 本次显式带的字段会漏掉两种真 partial 场景 —— 已是 script 的任务只改
         // workingDir、或 SSH 项目里的 agent 任务只切 executionMode 不带
-        // workingDir(C17/BF-005)。engine 的 validateScheduleExecutionShape 是
+        // workingDir。engine 的 validateScheduleExecutionShape 是
         // create/update 唯一的合并点(校验的是 patch 与现值合并后的候选值),
         // 按合并后的最终形态判,由它统一兜底,不在工具层重复写一遍同类判断。
         if ((patch as { targetSessionId?: string | null }).targetSessionId === null) {

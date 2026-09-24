@@ -536,7 +536,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     workspaceKind: form.workspaceKind,
     // AWB 工作区（awb://…）→ 远端会话身份 'awb'；ssh:// 项目 → 该 host。表单不
     // 单独展示该字段，恒按当前 workingDir 推导，换项目/换主机时旧值自动让位
-    // (C10/BF-002:旧值优先会让编辑后保存的 remoteHostId 与新 workingDir 不匹配)。
+    // (旧值优先会让编辑后保存的 remoteHostId 与新 workingDir 不匹配)。
     // 只有 workingDir 不带 scheme(旧版裸路径 SSH 行)时才落回表单已存的旧值。
     remoteHostId: deriveRemoteHostIdForWorkingDir(form.workingDir, form.remoteHostId),
     // Server 工作区(`awb://` 与 `ssh://host/dir` 项目)不支持工作副本:Server 上的
@@ -584,7 +584,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     if (awbRequireRemoteWorkspace()) {
       base.workingDir = form.workingDir.trim() || AWB_DEFAULT_WORKDIR;
       // 直接覆盖:「对话」形态没有项目/主机可推导,旧值(例如切走前是某台 SSH
-      // 主机)必须让位,否则保存出去的身份与"对话"语义矛盾(C10/BF-002)。
+      // 主机)必须让位,否则保存出去的身份与"对话"语义矛盾。
       base.remoteHostId = AWB_REMOTE_HOST_ID;
     }
     base.useWorktree = false;

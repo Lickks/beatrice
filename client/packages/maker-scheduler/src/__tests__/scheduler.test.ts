@@ -439,7 +439,7 @@ describe('Scheduler', () => {
   });
 
   /**
-   * C17/BF-005:「script 模式不接受 SSH 项目目录」必须按 update 合并后的最终
+   * 「script 模式不接受 SSH 项目目录」必须按 update 合并后的最终
    * 形态判,不能只在 patch 显式带 executionMode:'script' 时才判 —— 否则两种真
    * partial patch 都能绕过:(a) 已是 script 的任务只改 workingDir 成 ssh://;
    * (b) SSH 项目里的 agent 任务只切 executionMode 成 script、不带 workingDir。

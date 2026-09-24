@@ -392,7 +392,7 @@ describe('schedule session identity', () => {
   });
 
   /**
-   * C10/BF-002 回归:编辑已有任务时 useScheduleForm.makeFormFromSchedule 把存量
+   * 回归:编辑已有任务时 useScheduleForm.makeFormFromSchedule 把存量
    * remoteHostId 原样回填进 form。若用户随后只改选了另一台主机/工作区(常见交互:
    * ProjectChip onChange / ScheduleChips 只更新 workingDir),buildScheduleInput
    * 必须按新的 workingDir 重新推导身份,不能沿用回填进来的旧值 —— 否则保存出去

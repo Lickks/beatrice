@@ -322,7 +322,7 @@ describe('MakerScheduleRunner workingDir fallback(未指定目录回退 dialogue
     expect(opts.permissionMode).toBe('bypassPermissions');
   });
 
-  // C10/BF-002:编辑已有任务换了项目/主机后,落库的 schedule.remoteHostId 可能是
+  // 编辑已有任务换了项目/主机后,落库的 schedule.remoteHostId 可能是
   // 一次保存没跟上的脏值。fire 时必须按当前 workingDir 优先推导,不能沿用这个
   // 旧字段 —— 否则任务换到新主机后每次触发都带着旧身份下发。
   it.each([

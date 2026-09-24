@@ -802,7 +802,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 的 remoteHostId 为准（该 row 建任务时就已带身份，不需要再推导）。
     // 按当前 workingDir 优先推导(与表单侧 buildScheduleInput 同一份口径)：编辑时
     // 换了项目/主机但落库的 schedule.remoteHostId 还没来得及重算的脏行，fire 时
-    // 也能按真实工作目录自愈，不必等一次成功保存(C10/BF-002)。
+    // 也能按真实工作目录自愈，不必等一次成功保存。
     const remoteHostId = isHeartbeat
       ? undefined
       : deriveRemoteHostIdForWorkingDir(

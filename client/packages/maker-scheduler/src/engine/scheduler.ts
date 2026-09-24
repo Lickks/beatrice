@@ -79,7 +79,7 @@ function validateScheduleExecutionShape(
   // create/update 唯一的合并点(update 传入的是 patch 与现值合并后的完整候选),
   // 按合并后的最终形态判——只在 patch 显式带 executionMode:'script' 时才判会漏掉
   // 「已是 script 的任务只改 workingDir」「agent 任务改 script 但不带 workingDir」
-  // 这两种真 partial 场景(C17/BF-005)。
+  // 这两种真 partial 场景。
   if (schedule.workingDir.trim().startsWith('ssh://')) {
     throw new Error('script execution is not supported for SSH projects yet');
   }
