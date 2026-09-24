@@ -25,6 +25,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from awb_common.ownership import chown_path_to_operator
 from awb_node.workspace.fs import FsError, chown_tree_to_operator
 from awb_node.git.git_probe import run_git
 
@@ -240,6 +241,8 @@ def create(
     wt_dir = root / MANAGED_WORKTREE_DIR_NAME
     wt_path = wt_dir / name
     wt_dir.mkdir(parents=True, exist_ok=True)
+    # git worktree add 以 operator 身份在 wt_dir 下建目录；root 建的空壳要先交给 operator。
+    chown_path_to_operator(wt_dir, uid=uid, gid=gid)
     branch = f"{BRANCH_PREFIX}/{name}"
     # --no-checkout: 只建 worktree 元数据，全量 checkout 由 agent 第一次触碰时补。
     try:

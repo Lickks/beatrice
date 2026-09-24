@@ -95,6 +95,28 @@ def test_create_and_remove_roundtrip(git_repo: Path) -> None:
     assert "beatrice/delta" in branches
 
 
+def test_create_hands_managed_dir_to_operator_before_git(git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """root 建的 .cindy-worktrees 要先交给 operator，否则降权的 git worktree add 建不了子目录。"""
+    import awb_node.workspace.worktree as wtmod
+
+    events: list[tuple[str, object]] = []
+    real_git = wtmod._git
+
+    def fake_chown(path: Path, *, uid: int | None, gid: int | None, mode: int | None = None) -> None:
+        events.append(("chown", (Path(path).name, uid, gid)))
+
+    def fake_git(root: Path, *args: str, uid: int | None, gid: int | None, timeout: int = 60):
+        if args[:2] == ("worktree", "add"):
+            events.append(("git", uid))
+        return real_git(root, *args, uid=None, gid=None, timeout=timeout)
+
+    monkeypatch.setattr(wtmod, "chown_path_to_operator", fake_chown)
+    monkeypatch.setattr(wtmod, "chown_tree_to_operator", lambda *a, **k: None)
+    monkeypatch.setattr(wtmod, "_git", fake_git)
+    wtmod.create(git_repo, "echo", "main", uid=4242, gid=4242)
+    assert events[:2] == [("chown", (".cindy-worktrees", 4242, 4242)), ("git", 4242)]
+
+
 def test_create_invalid_name(git_repo: Path) -> None:
     from awb_node.workspace.worktree import WorktreeError
 
