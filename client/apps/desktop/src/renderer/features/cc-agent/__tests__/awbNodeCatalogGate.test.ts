@@ -15,7 +15,11 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { isAwbRemoteHostId, reconstructSshProjectWorkingDir } from '../../../../shared/awbProfile';
+import {
+  isAwbBackedSession,
+  isAwbRemoteHostId,
+  reconstructSshProjectWorkingDir,
+} from '../../../../shared/awbProfile';
 
 const sessionViewSource = readFileSync(
   resolve(__dirname, '..', 'CCAgentSessionView.tsx'),
@@ -44,15 +48,29 @@ describe('awb node-catalog gate', () => {
     expect(serverBacked('C:/code/app', '')).toBe(false);
   });
 
+  it('shared isAwbBackedSession also covers awb:// rows whose remoteHostId drifted', () => {
+    expect(isAwbBackedSession('awb://web', 'web-1')).toBe(true);
+    expect(isAwbBackedSession('ssh://测试服务器/home/dev', '测试服务器')).toBe(true);
+    expect(isAwbBackedSession('/home/dev', '测试服务器', 'device-1')).toBe(false);
+  });
+
   it('gates the session view on the wider predicate, not remoteHostId alone', () => {
     // 发送门禁
     expect(sessionViewSource).toContain('if (!remoteDeviceId && !usesAwbNodeCatalog) {');
     // 「零可用模型 → 去连接供应商」引导条
     expect(sessionViewSource).toContain('{!remoteDeviceId && !usesAwbNodeCatalog && (');
-    // 判据本身必须把 ssh:// 项目算进去。
+    // 判据本身用共享的 isAwbBackedSession(awb:// 与 ssh:// 都算)。
     expect(sessionViewSource).toMatch(
-      /const usesAwbNodeCatalog =[\s\S]{0,400}?reconstructSshProjectWorkingDir\(/,
+      /const awbBackedSession =[\s\S]{0,200}?isAwbBackedSession\(/,
     );
+    expect(sessionViewSource).toContain('const usesAwbNodeCatalog = awbBackedSession;');
+  });
+
+  it('feeds the Server catalog to context-window resolution for ssh:// sessions too', () => {
+    // 圆环 / 占用提醒 / 压缩确认框 / 切模型后的窗口都要用 Server 目录,不只 remoteHostId=awb。
+    expect(sessionViewSource).not.toMatch(/awbModels: isAwbSession/);
+    expect(sessionViewSource.match(/awbModels: usesAwbNodeCatalog \?/g)).toHaveLength(2);
+    expect(sessionViewSource).toContain('const awbWindow = usesAwbNodeCatalog');
   });
 
   it('keeps the draft route predicate covering ssh:// too', () => {

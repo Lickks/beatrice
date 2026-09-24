@@ -1553,7 +1553,7 @@ export function CCAgentSessionView({
   const awbBackedSession =
     isAwbRemoteHostId(session?.remoteHostId) ||
     (isAwbProductModeEnabled() &&
-      reconstructSshProjectWorkingDir(session?.workingDir, session?.remoteHostId) !== null);
+      isAwbBackedSession(session?.workingDir, session?.remoteHostId, remoteDeviceId));
   // displayAgentKind(而非 realAgentKind):目录喂给模型选择器等 UI,跨引擎切换意图
   // 在途时应立刻反映目标引擎的目录,与下方 sessionCaps 的取法一致。
   const awbCatalog = useAwbRemoteCatalog(
@@ -2452,9 +2452,9 @@ export function CCAgentSessionView({
   const handleModelDidChange = useCallback(
     (newModelId: string) => {
       refreshServerSession();
-      // AWB: Server catalog is authoritative for bare gateway ids (1M). Local
-      // getModelById often only knows deepseek/… prefixes and would leave 0/200K.
-      const awbWindow = isAwbSession
+      // Server-backed (awb:// and ssh://): Server catalog is authoritative for bare gateway
+      // ids (1M). Local getModelById often only knows deepseek/… prefixes and would leave 0/200K.
+      const awbWindow = usesAwbNodeCatalog
         ? awbCatalog.capabilities?.availableModels?.find(
             (m) => m.id === newModelId || m.id.endsWith(`/${newModelId}`),
           )?.contextWindow
@@ -2491,7 +2491,7 @@ export function CCAgentSessionView({
       sessionCaps,
       session?.providerId,
       session?.agentKind,
-      isAwbSession,
+      usesAwbNodeCatalog,
       awbCatalog.capabilities?.availableModels,
       resetFastMode,
       refreshServerSession,
@@ -3237,7 +3237,7 @@ export function CCAgentSessionView({
         // 与圆环同口径：normalizeDbAgentKind 对 'cc' / 'codex' 幂等，等价于旧的 `?? 'cc'`。
         vendorKey: normalizeDbAgentKind(sourceSession.agentKind),
         deviceId: remoteDeviceId,
-        awbModels: isAwbSession ? awbCatalog.capabilities?.availableModels : null,
+        awbModels: usesAwbNodeCatalog ? awbCatalog.capabilities?.availableModels : null,
       });
       const used = Math.min(agentStatus.contextTokens, contextWindow || Infinity);
       const pct = Math.round(percentage);
@@ -3322,6 +3322,7 @@ export function CCAgentSessionView({
   }, [
     agentStatus.contextTokens,
     agentStatus.contextWindow,
+    awbCatalog.capabilities?.availableModels,
     compactChannel,
     compactRequestGuard,
     compactSession,
@@ -3329,6 +3330,7 @@ export function CCAgentSessionView({
     remoteDeviceId,
     session,
     t,
+    usesAwbNodeCatalog,
   ]);
 
   // M32: Retry — ErrorBanner 的 retryText 现在只是兼容展示值。真正的
@@ -3920,7 +3922,7 @@ export function CCAgentSessionView({
     model: agentSwitchIntent?.model ?? session?.model ?? '',
     vendorKey: normalizeDbAgentKind(displayAgentKind),
     deviceId: remoteDeviceId,
-    awbModels: isAwbSession ? awbCatalog.capabilities?.availableModels : null,
+    awbModels: usesAwbNodeCatalog ? awbCatalog.capabilities?.availableModels : null,
   });
 
   const content = (
