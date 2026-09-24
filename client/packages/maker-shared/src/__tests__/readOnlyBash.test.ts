@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isReadOnlyBashCommand } from '../turn-change-bash.js';
+import { isReadOnlyBashCommand } from '../readOnlyBash.js';
 
 describe('isReadOnlyBashCommand', () => {
   it('放行纯读命令', () => {
@@ -12,6 +12,10 @@ describe('isReadOnlyBashCommand', () => {
       'cat package.json | head -20',
       'cd client && ls',
       'find . -name "*.ts"',
+      'ls & git status',
+      'sort -n a.txt',
+      'uniq a.txt',
+      'git log --oneline -5',
     ]) {
       expect(isReadOnlyBashCommand(command), command).toBe(true);
     }
@@ -32,6 +36,16 @@ describe('isReadOnlyBashCommand', () => {
       'ls `rm -rf x`',
       'echo $(rm -rf x)',
       'git status && rm x',
+      'ls & rm -rf x',
+      'cat a & mv a b',
+      'find . -delete',
+      "find . -name '*.log' -exec rm {} +",
+      'fd -e log -x rm',
+      'sort -o a b',
+      'sort --output=a b',
+      'uniq in out',
+      'tree -o out.txt',
+      'git diff --output=p.patch',
     ]) {
       expect(isReadOnlyBashCommand(command), command).toBe(false);
     }

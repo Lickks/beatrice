@@ -144,7 +144,7 @@ import { resolveSideChatFork } from './side-chat-fork.js';
 import { ensureClaudeTranscriptInWorkingDir } from './transcript-relocation.js';
 import { findClaudeSessionJsonl } from './claude-projects-fs.js';
 import { normalizeClaudeSessionJsonlToolIds } from './jsonl-tool-id-normalize.js';
-import { isReadOnlyBashCommand } from './turn-change-bash.js';
+import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
 import { isClaudeResumeSessionNotFound } from './invalid-resume.js';
 import { translateSdkMessage, newRuntimeState, type TurnState, type RuntimeState } from './translator.js';
 import { resetClaudeGenerationTiming } from './generation-timing.js';

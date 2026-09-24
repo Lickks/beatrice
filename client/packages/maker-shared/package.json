@@ -45,6 +45,7 @@
     "./permission-mode": "./src/permissionMode.ts",
     "./presentation-localization": "./src/presentationLocalization.ts",
     "./queue": "./src/queue.ts",
+    "./read-only-bash": "./src/readOnlyBash.ts",
     "./schedule-delete": "./src/scheduleDelete.ts",
     "./schedule-events": "./src/scheduleEvents.ts",
     "./schedule-form": "./src/scheduleForm.ts",

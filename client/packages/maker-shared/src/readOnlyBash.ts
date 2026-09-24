@@ -6,9 +6,12 @@
  * `git status` / `ls` / `grep` 这类纯读命令, 一个字节都没写, 却照样让卡片降级并挂
  * 警告条 —— 提示永远亮就等于没有提示。
  *
- * 这里用**白名单**收窄降级触发: 首个词命中只读表、且整条命令没有输出重定向, 才认定
- * 不写文件; 认不出的命令(含未知二进制、脚本、构建工具)一律当成会写。方向刻意保守 ——
- * 宁可多报一次 partial, 不可漏报导致用户以为改动可撤销。
+ * 这里用**白名单**收窄降级触发: 首个词命中只读表、没带会写盘的参数、且整条命令没有
+ * 输出重定向, 才认定不写文件; 认不出的命令(含未知二进制、脚本、构建工具)一律当成会写。
+ * 方向刻意保守 —— 宁可多报一次 partial, 不可漏报导致用户以为改动可撤销。
+ *
+ * 本机 Claude 会话(maker-core 的 turnChangeCaptureHook)和 Server 上 cc-mgr daemon 的
+ * 捕获钩子共用这一份。
  */
 
 const READ_ONLY_BASH_COMMANDS: ReadonlySet<string> = new Set([
@@ -51,6 +54,30 @@ const READ_ONLY_BASH_COMMANDS: ReadonlySet<string> = new Set([
   'false',
 ]);
 
+const FIND_WRITE_ACTIONS: ReadonlySet<string> = new Set([
+  '-delete',
+  '-exec',
+  '-execdir',
+  '-ok',
+  '-okdir',
+  '-fprint',
+  '-fprint0',
+  '-fprintf',
+  '-fls',
+]);
+
+/** 白名单命令里能执行其它命令或写文件的参数; 命中即判定为写。 */
+const WRITE_ARGS: Readonly<Record<string, (args: readonly string[]) => boolean>> = {
+  find: (args) => args.some((arg) => FIND_WRITE_ACTIONS.has(arg)),
+  fd: (args) => args.some((arg) => arg.startsWith('--exec') || /^-[^-]*[xX]/.test(arg)),
+  rg: (args) => args.some((arg) => arg.startsWith('--pre')),
+  // 短选项可以合写(`-uo out`), 含 o 就当写。
+  sort: (args) => args.some((arg) => arg.startsWith('--output') || /^-[^-]*o/.test(arg)),
+  // `uniq in out` 的第二个位置参数是输出文件。
+  uniq: (args) => args.filter((arg) => !arg.startsWith('-')).length > 1,
+  tree: (args) => args.some((arg) => arg.startsWith('-o')),
+};
+
 /** `git <sub>` 只读子命令; 其它 git 子命令(checkout / commit / clean …)会动工作区。 */
 const READ_ONLY_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'status',
@@ -72,11 +99,16 @@ function segmentIsReadOnly(segment: string): boolean {
   const tokens = segment.trim().split(/\s+/).filter(Boolean);
   const command = tokens[0];
   if (!command) return true; // 空段(如结尾的 `;`)不代表执行了什么
+  const args = tokens.slice(1);
   if (command === 'git') {
-    const sub = tokens.find((token, index) => index > 0 && !token.startsWith('-'));
-    return sub !== undefined && READ_ONLY_GIT_SUBCOMMANDS.has(sub);
+    const sub = args.find((token) => !token.startsWith('-'));
+    return (
+      sub !== undefined &&
+      READ_ONLY_GIT_SUBCOMMANDS.has(sub) &&
+      !args.some((arg) => arg === '--output' || arg.startsWith('--output='))
+    );
   }
-  return READ_ONLY_BASH_COMMANDS.has(command);
+  return READ_ONLY_BASH_COMMANDS.has(command) && !WRITE_ARGS[command]?.(args);
 }
 
 /**
@@ -90,6 +122,6 @@ export function isReadOnlyBashCommand(command: unknown): boolean {
   // 反引号 / $() 里可以藏任意命令, 拆不出来就别猜。
   if (text.includes('`') || text.includes('$(')) return false;
   return text
-    .split(/&&|\|\||[;|\n]/)
+    .split(/&&|\|\||[;&|\n]/)
     .every((segment) => segmentIsReadOnly(segment));
 }

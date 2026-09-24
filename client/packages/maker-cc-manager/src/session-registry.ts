@@ -33,6 +33,8 @@ import {
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
 
+import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
+
 import { createAsyncQueue, type AsyncQueue } from './async-queue.js';
 
 /* ============================== SDK-shaped types ============================== */
@@ -1571,6 +1573,12 @@ function createFileCaptureHooks(
       input.hook_event_name === 'PostToolUseFailure'
     ) {
       if (toolName !== 'Bash' && !toolName.startsWith('mcp__')) return { continue: true };
+      if (
+        toolName === 'Bash' &&
+        isReadOnlyBashCommand((input.tool_input as Record<string, unknown> | undefined)?.command)
+      ) {
+        return { continue: true };
+      }
       emit({ type: OPAQUE_WRITE_EVENT, data: { toolName } });
     }
     return { continue: true };

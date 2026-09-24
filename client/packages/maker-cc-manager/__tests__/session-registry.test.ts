@@ -219,6 +219,23 @@ describe('SessionRegistry', () => {
       type: OPAQUE_WRITE_EVENT,
     });
 
+    // 确定只读的 Bash 不标;会写的照标。
+    await postToolUse!({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: 'git status && ls' },
+    });
+    await postToolUse!({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: 'ls & rm -rf x' },
+    });
+    await waitFor(() => events.length >= 5);
+    expect(events).toHaveLength(5);
+    expect((events[4] as { payload: { message: unknown } }).payload.message).toMatchObject({
+      type: OPAQUE_WRITE_EVENT,
+    });
+
     await rm(dir, { recursive: true, force: true });
   });
 
