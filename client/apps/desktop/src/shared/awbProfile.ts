@@ -26,6 +26,26 @@ export function buildSshProjectWorkingDir(host: string, dir: string): string {
   return `${SSH_WORKDIR_SCHEME}${host}${abs || '/'}`;
 }
 
+/**
+ * 按当前 workingDir 推导远端会话身份 —— workingDir 决定身份,不是反过来。
+ * `awb://` 前缀恒为 AWB;`ssh://host/dir` 恒为该 host,两种 scheme 都不认旧值,
+ * 防止编辑任务换了工作区/主机后,已存的 remoteHostId 还留着旧身份。只有
+ * workingDir 不带 scheme(旧版裸路径 SSH 行,scheme 前建的存量数据)时才没有
+ * 别的信息来源,才落回 fallback(调用方已存的 remoteHostId)。
+ *
+ * 定时任务表单(scheduleFormLogic.buildScheduleInput)与 runner 触发时
+ * (scheduler-host/runner.ts)共用同一份口径,避免两处各写一次同类判断。
+ */
+export function deriveRemoteHostIdForWorkingDir(
+  workingDir: string | null | undefined,
+  fallback: string | null | undefined,
+): string | undefined {
+  const dir = (workingDir ?? '').trim();
+  if (dir.startsWith('awb://')) return AWB_REMOTE_HOST_ID;
+  if (dir.startsWith(SSH_WORKDIR_SCHEME)) return parseSshProjectWorkingDir(dir)?.host ?? undefined;
+  return fallback?.trim() || undefined;
+}
+
 export function sshProjectBasename(dir: string): string {
   const cleaned = dir.trim().replace(/\/+$/, '') || '/';
   if (cleaned === '/') return '/';

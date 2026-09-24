@@ -322,6 +322,31 @@ describe('MakerScheduleRunner workingDir fallback(未指定目录回退 dialogue
     expect(opts.permissionMode).toBe('bypassPermissions');
   });
 
+  // C10/BF-002:编辑已有任务换了项目/主机后,落库的 schedule.remoteHostId 可能是
+  // 一次保存没跟上的脏值。fire 时必须按当前 workingDir 优先推导,不能沿用这个
+  // 旧字段 —— 否则任务换到新主机后每次触发都带着旧身份下发。
+  it.each([
+    ['ssh:// 换主机', 'ssh://web-2/srv/app', 'web-1', 'web-2'],
+    ['ssh:// 换成 awb 工作区', 'awb://ws2', 'web-1', 'awb'],
+  ])('%s 时按当前 workingDir 自愈脏的 schedule.remoteHostId', async (
+    _label,
+    workingDir,
+    staleRemoteHostId,
+    expectedHost,
+  ) => {
+    const h = createSessionHarness();
+    const { runner, createSession } = createRunnerHarness(h.session);
+
+    await fireToCompletion(
+      runner,
+      baseSchedule({ workingDir, agentKind: 'codex', remoteHostId: staleRemoteHostId }),
+      h,
+    );
+
+    const opts = createSession.mock.calls[0][0] as Record<string, unknown>;
+    expect(opts.remoteHostId).toBe(expectedHost);
+  });
+
   it.each([
     ['awb:// 工作区', 'awb://default'],
     ['ssh:// 项目', 'ssh://box/srv/app'],

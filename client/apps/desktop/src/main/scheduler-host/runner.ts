@@ -70,9 +70,8 @@ import {
 } from '../maker-host/codex-credential-switch.js';
 import { ensureDialogueWorkspaceDir } from '../localDb/dialogueWorkspace';
 import {
-  AWB_REMOTE_HOST_ID,
+  deriveRemoteHostIdForWorkingDir,
   isAwbBackedWorkdir,
-  parseSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
 import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
 import { resolveProductDialogueWorkingDir } from '../../shared/awbProductMode.js';
@@ -801,14 +800,15 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 没有身份，会被整个客户端当本地会话处理）。本地会话会被 requireRemoteWorkspace
     // 政策拒掉。device-link 远端调度不支持。heartbeat 复用已有 session 时以 live row
     // 的 remoteHostId 为准（该 row 建任务时就已带身份，不需要再推导）。
+    // 按当前 workingDir 优先推导(与表单侧 buildScheduleInput 同一份口径)：编辑时
+    // 换了项目/主机但落库的 schedule.remoteHostId 还没来得及重算的脏行，fire 时
+    // 也能按真实工作目录自愈，不必等一次成功保存(C10/BF-002)。
     const remoteHostId = isHeartbeat
       ? undefined
-      : (schedule.remoteHostId?.trim() || undefined) ??
-        (typeof workingDir === 'string'
-          ? workingDir.trim().startsWith('awb://')
-            ? AWB_REMOTE_HOST_ID
-            : (parseSshProjectWorkingDir(workingDir)?.host ?? undefined)
-          : undefined);
+      : deriveRemoteHostIdForWorkingDir(
+          typeof workingDir === 'string' ? workingDir : undefined,
+          schedule.remoteHostId,
+        );
     const explicitProviderId = schedule.providerId?.trim() ? schedule.providerId.trim() : null;
     const defaultRouteProviderId = explicitProviderId ?? (isHeartbeat ? heartbeatProviderId : null);
     const modelHint = rawModel?.trim() ? rawModel : defaultModelFor(effectiveAgentKind);

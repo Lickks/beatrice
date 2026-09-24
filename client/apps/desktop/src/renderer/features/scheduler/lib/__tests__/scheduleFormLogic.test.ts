@@ -390,6 +390,53 @@ describe('schedule session identity', () => {
       ).useWorktree,
     ).toBe(true);
   });
+
+  /**
+   * C10/BF-002 回归:编辑已有任务时 useScheduleForm.makeFormFromSchedule 把存量
+   * remoteHostId 原样回填进 form。若用户随后只改选了另一台主机/工作区(常见交互:
+   * ProjectChip onChange / ScheduleChips 只更新 workingDir),buildScheduleInput
+   * 必须按新的 workingDir 重新推导身份,不能沿用回填进来的旧值 —— 否则保存出去
+   * 的 remoteHostId 与新 workingDir 不匹配,任务此后每次触发都带错误身份下发。
+   */
+  it('re-derives the remoteHostId when an edited ssh:// task switches host', () => {
+    const edited = makeForm({
+      workspaceKind: 'project',
+      workingDir: 'ssh://web-2/srv/other',
+      remoteHostId: 'web-1', // 回填自 makeFormFromSchedule 的旧值(原任务在 web-1 上)
+    });
+    expect(buildScheduleInput(edited).remoteHostId).toBe('web-2');
+  });
+
+  it('re-derives the remoteHostId when an edited ssh:// task switches to an awb workspace', () => {
+    const edited = makeForm({
+      workspaceKind: 'project',
+      workingDir: 'awb://ws2',
+      remoteHostId: 'web-1',
+    });
+    expect(buildScheduleInput(edited).remoteHostId).toBe('awb');
+  });
+
+  it('forces the awb identity when an edited ssh:// task switches to 对话(dialogue)', () => {
+    // 该分支只在产品模式(要求远端工作区)下生效;文件顶部 beforeEach 把
+    // AWB_PRODUCT_MODE 重置为 '0',这里显式打开,与下方 preRunHook/script 用例
+    // 同样的做法(见 buildScriptConfig 用例)。
+    process.env.AWB_PRODUCT_MODE = '1';
+    const edited = makeForm({
+      workspaceKind: 'dialogue',
+      workingDir: '',
+      remoteHostId: 'web-1',
+    });
+    expect(buildScheduleInput(edited).remoteHostId).toBe('awb');
+  });
+
+  it('still trusts the stored remoteHostId for legacy scheme-less ssh rows', () => {
+    const legacy = makeForm({
+      workspaceKind: 'project',
+      workingDir: '/srv/legacy-no-scheme',
+      remoteHostId: 'web-1',
+    });
+    expect(buildScheduleInput(legacy).remoteHostId).toBe('web-1');
+  });
 });
 
 describe('schedule timing mode conversion', () => {
