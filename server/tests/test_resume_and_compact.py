@@ -173,6 +173,44 @@ def test_create_session_rejects_unknown_engine() -> None:
         assert row["engine"] == good
 
 
+def test_compliance_engine_column_migration_skips_modify_once_already_correct() -> None:
+    """compliance_hits.engine 一旦是 NOT NULL DEFAULT 'claude'，下一次进程启动
+    不该再对它跑一次 MODIFY COLUMN——那是一条即使列定义没变、InnoDB 上也可能
+    触发表重建或元数据锁的 DDL，没必要每次启动都来一遍。"""
+    from sqlalchemy import event
+
+    from awb_common.db import make_engine, make_sessionmaker
+    from awb_common.store.base import Store
+    from test_mysql_util import mysql_from_env, wait_mysql
+
+    cfg = mysql_from_env()
+    wait_mysql(cfg, timeout=90.0)
+
+    # 先正常构造一次，把表建好、迁移跑完——模拟已经上线过、迁移已生效的库。
+    tmp = Path(tempfile.mkdtemp(prefix="awb-compliance-migrate-"))
+    store_for_test(tmp / "ops")
+
+    # 模拟进程重启：新连接、新 Store，对着同一张已经迁移过的表再跑一次
+    # _init_schema，盯的是这一次还会不会再发 MODIFY COLUMN。
+    engine2 = make_engine(cfg)
+    statements: list[str] = []
+
+    @event.listens_for(engine2, "before_cursor_execute")
+    def _capture(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001
+        statements.append(statement)
+
+    store2 = Store.__new__(Store)
+    store2.mysql = cfg
+    store2.operators_root = tmp / "ops2"
+    store2.operators_root.mkdir(parents=True, exist_ok=True)
+    store2.engine = engine2
+    store2._sessionmaker = make_sessionmaker(engine2)
+    store2._init_schema()
+
+    modify_stmts = [s for s in statements if "MODIFY COLUMN engine" in s]
+    assert modify_stmts == [], modify_stmts
+
+
 if __name__ == "__main__":
     test_fake_resume_prefix_rejected()
     test_real_resume_accepted()

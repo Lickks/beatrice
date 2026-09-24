@@ -145,16 +145,29 @@ class SchemaMixin:
                         "ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT 'claude' AFTER session_id"
                     )
                 )
+            # 幂等空跑：稳定状态下没有空字符串可改，代价可以忽略，所以不加门槛。
             s.execute(
                 text("UPDATE compliance_hits SET engine = 'claude' WHERE engine = ''")
             )
-            if self.engine.dialect.name == "mysql":
-                s.execute(
-                    text(
-                        "ALTER TABLE compliance_hits MODIFY COLUMN engine "
-                        "VARCHAR(64) NOT NULL DEFAULT 'claude'"
-                    )
+        # MODIFY COLUMN 不一样：InnoDB 上即便列定义没变也可能触发表重建或元数据
+        # 锁，且会把没重述的列属性（比如 COMMENT）一并抹掉，列已经是这个状态就跳过。
+        if self.engine.dialect.name != "mysql":
+            return
+        col = next(
+            (c for c in inspect(self.engine).get_columns("compliance_hits") if c["name"] == "engine"),
+            None,
+        )
+        default = str(col.get("default") or "").strip("'\"") if col else ""
+        if col is not None and not col.get("nullable", True) and default == "claude":
+            return
+        with self._session() as s:
+            s.execute(
+                text(
+                    "ALTER TABLE compliance_hits MODIFY COLUMN engine "
+                    "VARCHAR(64) NOT NULL DEFAULT 'claude' "
+                    "COMMENT '拒答来自哪个引擎：claude / codex；1.1.0 历史行统一为 claude'"
                 )
+            )
 
     def _drop_operator_control_plane_columns(self) -> None:
         """Remove account and mode fields that belong to the Control Plane."""
