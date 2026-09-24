@@ -1199,6 +1199,8 @@ class RpcRouter:
         sdk_session_id = normalize_claude_resume_id(
             params.get("sdk_session_id") or params.get("sdkSessionId")
         )
+        if sdk_session_id and not wfprog.is_valid_sdk_session_id(sdk_session_id):
+            raise RpcError("invalid sdk_session_id", "bad_params")
 
         if sid:
             sess = self.store.get_session(ctx.operator, sid)
@@ -1209,6 +1211,8 @@ class RpcRouter:
                 working_dir = ws_path
             if not sdk_session_id:
                 sdk_session_id = normalize_claude_resume_id(sess.get("resume_id"))
+                if sdk_session_id and not wfprog.is_valid_sdk_session_id(sdk_session_id):
+                    sdk_session_id = ""
 
         config_dir = wfprog.resolve_claude_config_dir(ctx.operator.home_dir)
         if config_dir is None or not working_dir:

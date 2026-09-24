@@ -398,3 +398,17 @@ def test_ccmgr_ensure_only_returns_callers_own_status(tmp_path: Path) -> None:
 
     result_b = router.ccmgr_ensure(AuthContext(kind="operator", operator=op_b), {})
     assert [row["operator"] for row in result_b["status"]["daemons"]] == ["op_2"]
+
+
+@pytest.mark.parametrize("sid", ["../../other", "/etc", "a/b"])
+def test_workflow_progress_get_rejects_path_like_sdk_session_id(tmp_path: Path, sid: str) -> None:
+    from awb_node.rpc import RpcError
+
+    op = _operator(tmp_path / "op")
+    router = RpcRouter(SimpleNamespace(), settings=Settings(data_dir=tmp_path))  # type: ignore[arg-type]
+    with pytest.raises(RpcError) as exc:
+        router.workflow_progress_get(
+            AuthContext(kind="operator", operator=op),
+            {"task_id": "t1", "working_dir": "/w", "sdk_session_id": sid},
+        )
+    assert exc.value.code == "bad_params"
