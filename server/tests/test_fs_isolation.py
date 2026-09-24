@@ -282,7 +282,54 @@ def test_zip_normal_extract_ok(tmp_path: Path) -> None:
     assert (root / "b.txt").read_text(encoding="utf-8") == "yo"
 
 
+def test_zip_extract_rejects_dir_swapped_for_symlink_mid_extraction(tmp_path: Path, monkeypatch) -> None:
+    """S06/BF-004 regression.
+
+    fs_extract_archive used to validate every entry's path with a resolve() +
+    relative_to() check, then reuse that same path string for the actual
+    mkdir/open/replace later. A concurrent process owned by the same operator
+    (their own running agent turn, say) could swap an already-existing
+    intermediate directory for a symlink in the gap between the check and the
+    write, and root would follow it and write outside the workspace. The fix
+    walks each directory component through an O_NOFOLLOW dir_fd chain instead,
+    so the swap makes the open fail rather than being followed. Confirm on
+    the pre-fix code that this reproduces (fails without the fix) before
+    trusting it as a regression guard.
+    """
+    if not _can_symlink():
+        print("  [skip] symlink tests on non-POSIX")
+        return
+    root = tmp_path / "ws"
+    (root / "sub").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    archive = root / "race.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("sub/payload.txt", "pwned")
+
+    real_open = os.open
+    swapped = False
+
+    def _racy_open(path, flags, mode=0o777, *, dir_fd=None):
+        nonlocal swapped
+        if not swapped and path == "sub" and (flags & os.O_DIRECTORY):
+            swapped = True
+            (root / "sub").rmdir()
+            (root / "sub").symlink_to(outside, target_is_directory=True)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr("awb_node.workspace.fs.os.open", _racy_open)
+    _expect("fs_archive_traversal", lambda: fs_extract_archive(root, "race.zip"))
+    assert swapped, "race hook never fired — test stopped exercising the code path"
+    assert list(outside.iterdir()) == []
+    assert (root / "sub").is_symlink()
+
+
 def test_zip_extract_chowns_only_what_it_wrote(tmp_path: Path, monkeypatch) -> None:
+    # Extraction chowns via dir_fd/fd (chown_fd_to_operator / chown_name_to_operator)
+    # rather than re-resolving a path string — see fs_extract_archive. Reconstruct
+    # each call's target path from its fd (os.readlink on /proc/self/fd) so this
+    # still asserts "only what it wrote", without needing real chown privileges.
     root = tmp_path / "ws"
     (root / "old").mkdir(parents=True)
     (root / "old" / "x.txt").write_text("pre-existing", encoding="utf-8")
@@ -290,12 +337,17 @@ def test_zip_extract_chowns_only_what_it_wrote(tmp_path: Path, monkeypatch) -> N
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("dir/a.txt", "hi")
         zf.writestr("old/y.txt", "yo")
-    seen: list[tuple[Path, int | None, int | None]] = []
+    seen: list[tuple[Path, int, int]] = []
 
-    def _fake_chown(path, *, uid, gid, mode=None):
-        seen.append((Path(path), uid, gid))
+    def _fake_chown_fd(fd, *, uid, gid, mode=None):
+        seen.append((Path(os.readlink(f"/proc/self/fd/{fd}")), uid, gid))
 
-    monkeypatch.setattr("awb_node.workspace.fs.chown_path_to_operator", _fake_chown)
+    def _fake_chown_name(dir_fd, name, *, uid, gid):
+        parent = Path(os.readlink(f"/proc/self/fd/{dir_fd}"))
+        seen.append((parent / name, uid, gid))
+
+    monkeypatch.setattr("awb_node.workspace.fs.chown_fd_to_operator", _fake_chown_fd)
+    monkeypatch.setattr("awb_node.workspace.fs.chown_name_to_operator", _fake_chown_name)
     fs_extract_archive(root, "ok.zip", owner_uid=30002, owner_gid=30002)
     ws = root.resolve()
     assert sorted(seen) == sorted(

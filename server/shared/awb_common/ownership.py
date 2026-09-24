@@ -42,6 +42,53 @@ def chown_path_to_operator(
         return
 
 
+def chown_fd_to_operator(
+    fd: int,
+    *,
+    uid: int | None,
+    gid: int | None,
+    mode: int | None = None,
+) -> None:
+    """fd-scoped twin of :func:`chown_path_to_operator`.
+
+    Operates on an already-open file descriptor instead of re-resolving a path
+    string, so a rename or symlink swap of that path after the caller opened it
+    cannot redirect the chown/chmod. Used after O_NOFOLLOW-anchored directory
+    creation during archive extraction, where root writes as a concurrent
+    operator process races the path between the traversal check and the write.
+    """
+    if uid is None or gid is None:
+        return
+    try:
+        os.fchown(fd, int(uid), int(gid))
+        if mode is not None:
+            os.fchmod(fd, mode)
+    except (AttributeError, NotImplementedError, OSError, TypeError, ValueError):
+        return
+
+
+def chown_name_to_operator(
+    dir_fd: int,
+    name: str,
+    *,
+    uid: int | None,
+    gid: int | None,
+) -> None:
+    """dir_fd-scoped twin of :func:`chown_path_to_operator` for a leaf whose own
+    fd the caller no longer holds (e.g. after :func:`os.replace`).
+
+    ``follow_symlinks=False`` means that even if ``name`` was swapped for a
+    symlink in the gap between the write and this call, only the symlink itself
+    is chowned, never whatever it points at.
+    """
+    if uid is None or gid is None:
+        return
+    try:
+        os.chown(name, int(uid), int(gid), dir_fd=dir_fd, follow_symlinks=False)
+    except (AttributeError, NotImplementedError, OSError, TypeError, ValueError):
+        return
+
+
 def chown_tree_to_operator(
     root: Path,
     *,

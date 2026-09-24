@@ -918,6 +918,49 @@ def test_install_skill_package_rejects_duplicate(tmp_path: Path) -> None:
     assert ei.value.code == "package_exists"
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 symlink 权限（Windows 非开发者模式下创建符号链接被拒）')
+def test_install_skill_package_rejects_dir_swapped_for_symlink_mid_extraction(tmp_path: Path, monkeypatch) -> None:
+    """S06/BF-004 regression: _extract_zip_package (skill/plugin zip installer)
+    shares fs_extract_archive's dir_fd walk. The install destination starts
+    empty, so the race window is the gap between root creating a subdirectory
+    and reopening it to get its fd — swap that name for a symlink right there
+    and the reopen must reject it (ELOOP under O_NOFOLLOW) instead of having
+    root follow it and write the rest of the package outside the operator's
+    skill directory.
+    """
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    blob = _zip_bytes(
+        {
+            "pack/SKILL.md": "---\nname: race-skill\ndescription: d\n---\n\n# R\n",
+            "pack/sub/payload.txt": "pwned",
+        }
+    )
+    dest_sub = home / ".agents" / "skills" / "race-skill" / "sub"
+
+    real_mkdir = os.mkdir
+    swapped = False
+
+    def _racy_mkdir(path, mode=0o777, *, dir_fd=None):
+        nonlocal swapped
+        real_mkdir(path, mode, dir_fd=dir_fd)
+        if not swapped and path == "sub":
+            swapped = True
+            dest_sub.rmdir()
+            dest_sub.symlink_to(outside, target_is_directory=True)
+
+    monkeypatch.setattr("awb_node.workspace.fs.os.mkdir", _racy_mkdir)
+    with pytest.raises(FsError) as ei:
+        install_claude_skill_package(archive=blob, personal_root=personal, home_dir=home)
+    assert ei.value.code == "fs_archive_traversal"
+    assert swapped, "race hook never fired — test stopped exercising the code path"
+    assert list(outside.iterdir()) == []
+    assert dest_sub.is_symlink()
+
+
 def _codex_plugin_zip(name: str, description: str = "Demo") -> bytes:
     return _zip_bytes(
         {

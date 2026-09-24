@@ -8,7 +8,6 @@ import re
 import subprocess
 import shutil
 import stat
-import tempfile
 import time
 import uuid
 import zipfile
@@ -22,6 +21,8 @@ except ModuleNotFoundError:  # pragma: no cover - py<3.11
 
 from awb_common.ownership import (
     SSH_KEYS_DIR,
+    chown_fd_to_operator,
+    chown_name_to_operator,
     chown_path_to_operator,
     chown_tree_to_operator,
     repair_ssh_tree_to_operator,
@@ -314,6 +315,80 @@ def normalize_imported_git_worktree(
         return None
 
 
+def _open_root_dir_fd(path: Path) -> int:
+    """Open an already-resolved directory O_NOFOLLOW.
+
+    The fd every subsequent archive-extraction lookup below is anchored to.
+    """
+    try:
+        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise FsError("workspace root is not accessible", "fs_archive_traversal") from e
+
+
+def _open_dir_component(parent_fd: int, name: str, *, mode: int = 0o777) -> tuple[int, bool]:
+    """Open ``name`` as a directory under ``parent_fd``, creating it if missing.
+
+    Every open (and the mkdir it falls back to when the component doesn't
+    exist yet) uses O_NOFOLLOW, so a concurrent process that swaps this path
+    component for a symlink between the earlier traversal check
+    (``resolve()`` + ``relative_to()``, which only validates a path string)
+    and this call gets ELOOP/ENOTDIR here instead of having root follow the
+    link and write outside the workspace. Returns ``(fd, created)``.
+    """
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        return os.open(name, flags, dir_fd=parent_fd), False
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise FsError("archive path escapes workspace", "fs_archive_traversal") from e
+    try:
+        os.mkdir(name, mode, dir_fd=parent_fd)
+    except FileExistsError:
+        pass  # lost a mkdir race to another entry of the same archive; reopen below
+    except OSError as e:
+        raise FsError("archive path escapes workspace", "fs_archive_traversal") from e
+    try:
+        return os.open(name, flags, dir_fd=parent_fd), True
+    except OSError as e:
+        raise FsError("archive path escapes workspace", "fs_archive_traversal") from e
+
+
+def _walk_dir_chain(
+    root_fd: int,
+    parts: tuple[str, ...],
+    cache: dict[tuple[str, ...], int],
+    created: list[tuple[int, str, int]],
+    *,
+    mode: int = 0o777,
+) -> int:
+    """Return an O_NOFOLLOW dir_fd for ``root_fd/<parts>``, creating missing
+    components along the way.
+
+    Every step is anchored to the previous component's own fd rather than a
+    re-resolved path string, so nothing along the chain can be swapped for a
+    symlink mid-extraction. ``cache`` reuses fds already opened for a shared
+    prefix (two entries under the same new subdirectory); ``created`` collects
+    the newly-made ``(parent_fd, name, fd)`` so the caller can fchown/rmdir
+    them later without ever touching a path string again.
+    """
+    fd = cache.setdefault((), root_fd)
+    prefix: tuple[str, ...] = ()
+    for part in parts:
+        prefix += (part,)
+        cached = cache.get(prefix)
+        if cached is not None:
+            fd = cached
+            continue
+        parent_fd = fd
+        fd, was_created = _open_dir_component(parent_fd, part, mode=mode)
+        cache[prefix] = fd
+        if was_created:
+            created.append((parent_fd, part, fd))
+    return fd
+
+
 def fs_extract_archive(
     root: Path,
     rel: str,
@@ -354,50 +429,51 @@ def fs_extract_archive(
     dest_root = root.resolve()
     entries: list[tuple[zipfile.ZipInfo, str, Path, bool]] = []
     summary: list[dict[str, Any]] = []
-    staged: list[tuple[Path, Path, str, int]] = []
-    created_dirs: list[Path] = []
-    backups: list[tuple[Path, Path]] = []
-    committed_new_files: list[Path] = []
+    # All of these are (dir_fd, name, ...) rather than Path strings from here on:
+    # the checks above only validate a path string, and a concurrent process in
+    # the same workspace (the owning operator's own agent turn, say) can swap an
+    # intermediate directory for a symlink between that check and the write below.
+    # Every open/mkdir/replace/chown past this point is anchored to a dir_fd
+    # opened O_NOFOLLOW, so such a swap makes the next step fail instead of
+    # having root follow the link and write outside the workspace.
+    staged: list[tuple[int, str, str]] = []  # (parent_fd, temp_name, leaf_name)
+    created_dirs: list[tuple[int, str, int]] = []  # (parent_fd, name, fd)
+    backups: list[tuple[int, str, str]] = []  # (parent_fd, backup_name, leaf_name)
+    committed_new_files: list[tuple[int, str]] = []  # (parent_fd, leaf_name)
+    dir_fd_cache: dict[tuple[str, ...], int] = {}
     extracted = 0
     carried_git_dir = False
     declared_bytes = 0
     actual_bytes = 0
     entry_kinds: dict[Path, bool] = {}
 
-    def _mkdirs(path: Path) -> None:
-        missing: list[Path] = []
-        current = path
-        while current != dest_root and not current.exists():
-            missing.append(current)
-            current = current.parent
-        path.mkdir(parents=True, exist_ok=True)
-        created_dirs.extend(reversed(missing))
-
     def _cleanup_staged() -> None:
-        for temp_path, _out_path, _out_rel, _size in staged:
+        for parent_fd, temp_name, _leaf_name in staged:
             try:
-                temp_path.unlink(missing_ok=True)
+                os.unlink(temp_name, dir_fd=parent_fd)
             except OSError:
                 pass
 
     def _rollback_committed() -> None:
-        for path in reversed(committed_new_files):
+        for parent_fd, leaf_name in reversed(committed_new_files):
             try:
-                path.unlink(missing_ok=True)
+                os.unlink(leaf_name, dir_fd=parent_fd)
             except OSError:
                 pass
-        for backup, original in reversed(backups):
+        for parent_fd, backup_name, leaf_name in reversed(backups):
             try:
-                os.replace(backup, original)
+                os.replace(backup_name, leaf_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
             except OSError:
                 pass
-        for path in reversed(created_dirs):
+        for parent_fd, name, _fd in reversed(created_dirs):
             try:
-                path.rmdir()
+                os.rmdir(name, dir_fd=parent_fd)
             except OSError:
                 pass
 
     try:
+        root_fd = _open_root_dir_fd(dest_root)
+        dir_fd_cache[()] = root_fd
         with zipfile.ZipFile(target) as zf:
             for info in zf.infolist():
                 # Normalize and reject traversal / absolute entries.
@@ -460,15 +536,21 @@ def fs_extract_archive(
                     item["size"] = info.file_size
                 summary.append(item)
 
-            for info, out_rel, out_path, is_dir_entry in entries:
+            for info, out_rel, _out_path, is_dir_entry in entries:
                 if is_dir_entry:
                     continue
-                _mkdirs(out_path.parent)
-                fd, temp_name = tempfile.mkstemp(prefix=".awb-extract-", dir=out_path.parent)
-                os.close(fd)
-                temp_path = Path(temp_name)
-                staged.append((temp_path, out_path, out_rel, info.file_size))
-                with zf.open(info) as src, open(temp_path, "wb") as dst:
+                parts = PurePosixPath(out_rel).parts
+                parent_fd = _walk_dir_chain(root_fd, parts[:-1], dir_fd_cache, created_dirs)
+                leaf_name = parts[-1]
+                temp_name = f".awb-extract-{uuid.uuid4().hex}"
+                fd = os.open(
+                    temp_name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=parent_fd,
+                )
+                staged.append((parent_fd, temp_name, leaf_name))
+                with zf.open(info) as src, os.fdopen(fd, "wb") as dst:
                     while True:
                         chunk = src.read(1024 * 1024)
                         if not chunk:
@@ -483,23 +565,30 @@ def fs_extract_archive(
                             capacity_check(actual_bytes)
                         dst.write(chunk)
 
-            for _info, _out_rel, out_path, is_dir_entry in entries:
+            for _info, out_rel, _out_path, is_dir_entry in entries:
                 if is_dir_entry:
-                    _mkdirs(out_path)
-            for temp_path, out_path, _out_rel, _size in staged:
-                if out_path.exists():
-                    fd, backup_name = tempfile.mkstemp(prefix=".awb-extract-backup-", dir=out_path.parent)
-                    os.close(fd)
-                    backup = Path(backup_name)
-                    os.replace(out_path, backup)
-                    backups.append((backup, out_path))
-                else:
-                    committed_new_files.append(out_path)
-                os.replace(temp_path, out_path)
+                    _walk_dir_chain(root_fd, PurePosixPath(out_rel).parts, dir_fd_cache, created_dirs)
 
-            for backup, _original in backups:
+            for parent_fd, temp_name, leaf_name in staged:
                 try:
-                    backup.unlink(missing_ok=True)
+                    existing_stat = os.lstat(leaf_name, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    existing_stat = None
+                if existing_stat is not None and stat.S_ISLNK(existing_stat.st_mode):
+                    # Swapped for a symlink after the pre-extraction conflict check
+                    # above; never follow it to replace whatever it points at.
+                    raise FsError("archive entry target is a symlink", "fs_archive_conflict")
+                if existing_stat is not None:
+                    backup_name = f".awb-extract-backup-{uuid.uuid4().hex}"
+                    os.replace(leaf_name, backup_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+                    backups.append((parent_fd, backup_name, leaf_name))
+                else:
+                    committed_new_files.append((parent_fd, leaf_name))
+                os.replace(temp_name, leaf_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+
+            for parent_fd, backup_name, _leaf_name in backups:
+                try:
+                    os.unlink(backup_name, dir_fd=parent_fd)
                 except OSError:
                     pass
     except zipfile.BadZipFile as e:
@@ -510,6 +599,27 @@ def fs_extract_archive(
         _cleanup_staged()
         _rollback_committed()
         raise
+    else:
+        # Import/upload extract as root; isolation Claude runs as the operator.
+        # Leave mixed ownership and Git 2.35+ will also reject the workspace as
+        # "dubious ownership", hiding the create-page branch chip. Only what this
+        # call wrote: a whole-tree walk would cost O(workspace), not O(upload),
+        # every time a small folder lands in a big repo. Chowns run here, before
+        # the fds get closed below, via the still-open fd (directories) or the
+        # dir_fd + name with follow_symlinks=False (files) — never by
+        # re-resolving a path string, which is what let a symlink swapped in
+        # after the write redirect the chown outside the workspace.
+        if extracted:
+            for _parent_fd, _name, fd in created_dirs:
+                chown_fd_to_operator(fd, uid=owner_uid, gid=owner_gid)
+            for parent_fd, _temp_name, leaf_name in staged:
+                chown_name_to_operator(parent_fd, leaf_name, uid=owner_uid, gid=owner_gid)
+    finally:
+        for fd in dir_fd_cache.values():
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     if delete_archive:
         try:
@@ -517,15 +627,6 @@ def fs_extract_archive(
         except OSError:
             # Extraction already succeeded; leftover temp zip is non-fatal.
             pass
-
-    # Import/upload extract as root; isolation Claude runs as the operator.
-    # Leave mixed ownership and Git 2.35+ will also reject the workspace as
-    # "dubious ownership", hiding the create-page branch chip.
-    # Only what this call wrote: a whole-tree walk would cost O(workspace), not
-    # O(upload), every time a small folder lands in a big repo.
-    if extracted:
-        for path in [*created_dirs, *(out_path for _t, out_path, _r, _s in staged)]:
-            chown_path_to_operator(path, uid=owner_uid, gid=owner_gid)
 
     # Only when this archive brought its own `.git` — i.e. a repo import, not a
     # plain folder upload into an existing workspace.
@@ -1581,6 +1682,15 @@ def _extract_zip_package(
     dest_dir.mkdir(parents=True, exist_ok=True)
     written: list[str] = []
     uncompressed = 0
+    # Same dir_fd + O_NOFOLLOW discipline as fs_extract_archive and for the same
+    # reason: dest_dir is freshly emptied by the caller's _replace_dir(), but a
+    # concurrent process in the operator's own home (a running agent turn) can
+    # still swap a directory this loop is about to create/enter for a symlink
+    # between the resolve()+relative_to() check below and the actual write.
+    dir_fd_cache: dict[tuple[str, ...], int] = {}
+    created_dirs: list[tuple[int, str, int]] = []
+    root_fd = _open_root_dir_fd(dest_dir)
+    dir_fd_cache[()] = root_fd
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
             infos = zf.infolist()
@@ -1613,30 +1723,51 @@ def _extract_zip_package(
                     raise FsError("archive contains traversal path", "fs_archive_traversal")
                 if stat.S_ISLNK(info.external_attr >> 16):
                     raise FsError("archive symlinks are not allowed", "fs_archive_symlink")
+                # Cheap path-string filter; the dir_fd walk below is what actually
+                # keeps a symlink swapped in mid-extraction from escaping dest_dir.
                 out_path = (dest_dir / name).resolve()
                 try:
                     out_path.relative_to(dest_dir)
                 except ValueError as e:
                     raise FsError("archive entry escapes dest", "fs_archive_traversal") from e
                 if is_dir:
-                    out_path.mkdir(parents=True, exist_ok=True)
-                    chown_path_to_operator(out_path, uid=owner_uid, gid=owner_gid, mode=0o755)
+                    _walk_dir_chain(root_fd, parts, dir_fd_cache, created_dirs, mode=0o755)
                     continue
                 uncompressed += max(int(info.file_size), 0)
                 if uncompressed > _MAX_PACKAGE_UNCOMPRESSED:
                     raise FsError("uncompressed archive too large", "package_too_large")
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                chown_path_to_operator(out_path.parent, uid=owner_uid, gid=owner_gid, mode=0o755)
-                with zf.open(info) as src, open(out_path, "wb") as dst:
+                parent_fd = _walk_dir_chain(root_fd, parts[:-1], dir_fd_cache, created_dirs, mode=0o755)
+                leaf_name = parts[-1]
+                # O_TRUNC (not O_EXCL): a duplicate entry name within the same
+                # zip still overwrites, matching the previous open(out_path,
+                # "wb") behavior; O_NOFOLLOW still refuses to write through a
+                # symlink regardless of whether the name is new or a repeat.
+                fd = os.open(
+                    leaf_name,
+                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+                    0o644,
+                    dir_fd=parent_fd,
+                )
+                chown_fd_to_operator(fd, uid=owner_uid, gid=owner_gid, mode=0o644)
+                with zf.open(info) as src, os.fdopen(fd, "wb") as dst:
                     while True:
                         chunk = src.read(1024 * 1024)
                         if not chunk:
                             break
                         dst.write(chunk)
-                chown_path_to_operator(out_path, uid=owner_uid, gid=owner_gid, mode=0o644)
                 written.append(name)
     except zipfile.BadZipFile as e:
         raise FsError("invalid zip archive", "fs_archive_invalid") from e
+    finally:
+        # dest_dir itself too: root just made it via mkdir above.
+        chown_fd_to_operator(root_fd, uid=owner_uid, gid=owner_gid, mode=0o755)
+        for _parent_fd, _name, fd in created_dirs:
+            chown_fd_to_operator(fd, uid=owner_uid, gid=owner_gid, mode=0o755)
+        for fd in dir_fd_cache.values():
+            try:
+                os.close(fd)
+            except OSError:
+                pass
     if not written:
         raise FsError("archive produced no files", "package_empty")
     return written
