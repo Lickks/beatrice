@@ -76,8 +76,8 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │   └── requirements.txt
 │
 ├── deploy/                    # 【部署底稿】
-│   ├── config.example.toml    # 裸机/systemd 配置样例
-│   ├── systemd/               # unit 样例
+│   ├── config.example.toml    # 本地开发配置样例（生产走 Docker + 环境变量）
+│   ├── systemd/               # 宿主 AppArmor 守护 unit（beatrice-apparmor-guard，供 Docker 生产用）
 │   ├── production/            # 生产离线交付模板（应用镜像 / 数据库 SQL）
 │   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
 │
@@ -103,7 +103,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 | `server/control-plane/` | 控制面：Admin Web 前端 + 后端（建号、节点归属、隔离 Doctor、用量） | 管理员 |
 | `server/execution-node/` | 执行节点：跑 Claude 的后端 + `awbctl` 应急 CLI | 运维 / 自动化 |
 | `server/shared/` | 两个角色都加载的公共后端代码 | 后端开发 |
-| `deploy/` | lab 与生产部署样例（Compose / TOML / systemd） | 运维 |
+| `deploy/` | lab 与生产部署样例（Compose / TOML / 宿主 AppArmor 守护 unit） | 运维 |
 | `docs/` | 说明与 runbook；实现以代码为准 | 所有人 |
 | `scripts/` | 一键 smoke、契约测试 | CI / 本地验收 |
 | `data/` | 本机/容器挂载的 Personal Root 与运行态 | 运行时 |

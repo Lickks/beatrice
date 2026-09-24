@@ -20,7 +20,7 @@
 | `server/execution-node/` | 执行节点 `awb_node/` + `cli/` awbctl |
 | `server/shared/awb_common/` | 两个角色共用的地基 |
 | `server/tests/` | Server 全部 Python 用例 |
-| `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、systemd |
+| `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、宿主 AppArmor 守护 unit |
 | `docs/guides/` | 给 AI 读的规范、现状与内部手册 |
 | `docs/ops/` | 部署手册，随发布包发给运维，按运维视角写 |
 | `docs/plans/` | 在办方案，做完即删 |
