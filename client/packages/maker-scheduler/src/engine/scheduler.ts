@@ -74,6 +74,15 @@ function validateScheduleExecutionShape(
   if (schedule.workspaceKind !== 'project' || !schedule.workingDir?.trim()) {
     throw new Error('script execution requires a local project workspace');
   }
+  // ssh:// 项目代码在远程机器上,Server 侧只有一个空 scratch 工作区,两边都不是
+  // 脚本要跑的位置(scheduler-host/script-runner.ts 触发时同样拒绝)。这里是
+  // create/update 唯一的合并点(update 传入的是 patch 与现值合并后的完整候选),
+  // 按合并后的最终形态判——只在 patch 显式带 executionMode:'script' 时才判会漏掉
+  // 「已是 script 的任务只改 workingDir」「agent 任务改 script 但不带 workingDir」
+  // 这两种真 partial 场景(C17/BF-005)。
+  if (schedule.workingDir.trim().startsWith('ssh://')) {
+    throw new Error('script execution is not supported for SSH projects yet');
+  }
   if (schedule.useWorktree || schedule.targetSessionId || schedule.persistentSession) {
     throw new Error('script execution does not support worktrees or bound sessions');
   }

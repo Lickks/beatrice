@@ -8,11 +8,7 @@
 import { z } from 'zod';
 
 import { AGENT_KIND, EFFORT, EXECUTION_MODE, SCRIPT_CAPABILITY } from './_enums.js';
-import {
-  assertCronAndTimezoneValid,
-  assertScriptWorkdirSupported,
-  withScheduler,
-} from './_shared.js';
+import { assertCronAndTimezoneValid, withScheduler } from './_shared.js';
 import type { LiziMcpSessionContext, SchedulerMcpDeps } from '../types.js';
 import type { SchedulerToolRegistry } from '../cindy_schedulerToolRegistry.js';
 import { stabilizePreRunHookForUpdate, type UpdateScheduleInput } from '@cindy/maker-scheduler';
@@ -102,12 +98,12 @@ export function registerScheduleUpdateTool(
     handler: async ({ id, bindToCurrentSession, ...patch }) =>
       withScheduler(deps, async (scheduler) => {
         let input = patch as UpdateScheduleInput;
-        // 与 schedule_create 同一条闸门:script 模式不接受 SSH 项目目录。
-        // 只在本次 patch 会让任务处于 script 形态时才判 —— agent 模式的任务
-        // 换到 SSH 项目目录是合法的(引擎按那台 host 起 SSH 项目会话)。
-        if ((patch as { executionMode?: string }).executionMode === 'script') {
-          assertScriptWorkdirSupported((patch as { workingDir?: string }).workingDir);
-        }
+        // 「script 模式不接受 SSH 项目目录」不在这里判:patch 是 partial,只看
+        // 本次显式带的字段会漏掉两种真 partial 场景 —— 已是 script 的任务只改
+        // workingDir、或 SSH 项目里的 agent 任务只切 executionMode 不带
+        // workingDir(C17/BF-005)。engine 的 validateScheduleExecutionShape 是
+        // create/update 唯一的合并点(校验的是 patch 与现值合并后的候选值),
+        // 按合并后的最终形态判,由它统一兜底,不在工具层重复写一遍同类判断。
         if ((patch as { targetSessionId?: string | null }).targetSessionId === null) {
           // JSON 边界的"解绑"表达:null → 归一成 undefined 但保留 key(storage patch
           // 按 hasOwnProperty 判定,key 在且 undefined = 清列 NULL,同 preRunHook 约定)。

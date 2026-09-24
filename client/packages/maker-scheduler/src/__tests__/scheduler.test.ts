@@ -438,6 +438,44 @@ describe('Scheduler', () => {
     ).rejects.toThrow('prompt is required for agent execution mode');
   });
 
+  /**
+   * C17/BF-005:「script 模式不接受 SSH 项目目录」必须按 update 合并后的最终
+   * 形态判,不能只在 patch 显式带 executionMode:'script' 时才判 —— 否则两种真
+   * partial patch 都能绕过:(a) 已是 script 的任务只改 workingDir 成 ssh://;
+   * (b) SSH 项目里的 agent 任务只切 executionMode 成 script、不带 workingDir。
+   * engine 的 validateScheduleExecutionShape 是 create/update 唯一的合并点
+   * (update 校验的是 patch 与现值合并后的 candidate),在这里堵是唯一根因位置。
+   */
+  it('rejects an ssh:// workingDir for script schedules regardless of which patch field carries it', async () => {
+    const script = await h.scheduler.create({
+      ...baseInput,
+      executionMode: 'script',
+      scriptConfig: { command: 'node task.mjs', capabilities: [] },
+      workspaceKind: 'project',
+      workingDir: '/repo',
+      prompt: '',
+    });
+    // (a) 已是 script 的任务只改 workingDir
+    await expect(
+      h.scheduler.update(script.id, { workingDir: 'ssh://box/srv/app' }),
+    ).rejects.toThrow('not supported for SSH projects');
+    // 拒绝后原 workingDir 保持不变(校验失败不落库)
+    expect((await h.storage.get(script.id))?.workingDir).toBe('/repo');
+
+    const agentOnSsh = await h.scheduler.create({
+      ...baseInput,
+      workspaceKind: 'project',
+      workingDir: 'ssh://box/srv/app',
+    });
+    // (b) SSH 项目里的 agent 任务只切 executionMode,不带 workingDir
+    await expect(
+      h.scheduler.update(agentOnSsh.id, {
+        executionMode: 'script',
+        scriptConfig: { command: 'node task.mjs', capabilities: [] },
+      }),
+    ).rejects.toThrow('not supported for SSH projects');
+  });
+
   it('recurring fire updates lastFiredAt and recomputes nextFireAt', async () => {
     const sch = await h.scheduler.create({ ...baseInput });
     h.clock.setTo(Date.UTC(2026, 0, 1, 0, 1, 5));
