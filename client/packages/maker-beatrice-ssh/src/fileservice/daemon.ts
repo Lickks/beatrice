@@ -455,6 +455,10 @@ async function grep(params: Params<'grep'>): Promise<Result<'grep'>> {
     'never',
     ...shared,
     ...(modeFlag ? [modeFlag] : []),
+    // rg only honors .gitignore inside a git repo, so a plain deploy dir would
+    // otherwise be searched through node_modules/dist/venv like grep's
+    // --exclude-dir below skips them. The caller's glob comes later and wins.
+    ...TREE_IGNORE_DIRS.flatMap((d) => ['--glob', `!${d}/`]),
     ...(params?.glob ? ['--glob', params.glob] : []),
     '-e',
     pattern,

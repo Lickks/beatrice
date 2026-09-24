@@ -289,6 +289,23 @@ describe('file-service daemon', () => {
     expect(searchId).toBe('RG_UNAVAILABLE');
   });
 
+  it('grep skips node_modules and build dirs even outside a git repo', async () => {
+    // The temp root has no .git/.gitignore, so rg would walk node_modules on
+    // its own; the explicit excludes must keep both tools' results the same.
+    await mkdir(path.join(root, 'node_modules', 'dep'), { recursive: true });
+    await mkdir(path.join(root, 'dist'));
+    await fsWriteFile(path.join(root, 'node_modules', 'dep', 'i.js'), 'needle\n', 'utf8');
+    await fsWriteFile(path.join(root, 'dist', 'o.js'), 'needle\n', 'utf8');
+    await fsWriteFile(path.join(root, 'src', 'n.ts'), 'needle\n', 'utf8');
+    await client.connect();
+    const result = await client.request('grep', {
+      path: root,
+      pattern: 'needle',
+      outputMode: 'files_with_matches',
+    });
+    expect(result.matches.map((m) => m.replace(/^\.\//, ''))).toEqual(['src/n.ts']);
+  });
+
   it('rejects a relative path with BAD_REQUEST', async () => {
     await client.connect();
     await expect(client.request('stat', { path: 'relative/path' })).rejects.toMatchObject({

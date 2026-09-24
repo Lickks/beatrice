@@ -1134,6 +1134,9 @@ async function grepViaShell(
     .join(' ');
   const modeFlag = mode === 'files_with_matches' ? '-l' : mode === 'count' ? '-c' : '';
 
+  // Same heavy-dir skip as grep's --exclude-dir; rg's .gitignore handling
+  // only applies inside a git repo. The caller's glob comes later and wins.
+  const rgExcludes = TREE_IGNORE_DIRS.map((d) => `--glob ${shellQuote(`!${d}/`)}`).join(' ');
   const rgGlob = opts.glob ? `--glob ${shellQuote(opts.glob)}` : '';
   // grep has no --glob; `--include` is the same idea and is widely supported.
   const grepGlob = opts.glob ? `--include=${shellQuote(opts.glob)}` : '';
@@ -1145,7 +1148,7 @@ async function grepViaShell(
   const command =
     `cd ${shellQuote(root)} 2>/dev/null || exit 66; ` +
     `if command -v rg >/dev/null 2>&1; then ` +
-    `echo RG; rg --no-heading --line-number --color never ${shared} ${modeFlag} ${rgGlob} ` +
+    `echo RG; rg --no-heading --line-number --color never ${shared} ${modeFlag} ${rgExcludes} ${rgGlob} ` +
     `-e ${quoted} . | head -n ${max}; ` +
     `else echo GREP; grep -rnI ${excludes} ${shared} ${modeFlag} ${grepGlob} ` +
     `-e ${quoted} .${dropZeroCounts} | head -n ${max}; fi`;

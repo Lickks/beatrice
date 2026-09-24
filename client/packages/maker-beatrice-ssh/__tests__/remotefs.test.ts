@@ -452,6 +452,21 @@ describe('grep', () => {
     pool.closeAll();
   });
 
+  it('makes rg skip the same heavy dirs grep excludes', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'RG\n' });
+
+    await grep(pool, HOST, '/srv/app', 'hit', { glob: '*.ts' });
+
+    const cmd = innerScript(counters.commands[0]);
+    const rgPart = cmd.slice(cmd.indexOf('rg --no-heading'), cmd.indexOf('else'));
+    expect(rgPart).toContain("--glob '!node_modules/'");
+    expect(rgPart).toContain("--glob '!.git/'");
+    // The caller's glob comes after the excludes so it can still override them.
+    expect(rgPart.indexOf("--glob '*.ts'")).toBeGreaterThan(rgPart.indexOf("--glob '!node_modules/'"));
+    pool.closeAll();
+  });
+
   it('drops context lines outside content mode, where they mean nothing', async () => {
     const counters = newCounters();
     const pool = poolWith(counters, { stdout: 'RG\n' });
