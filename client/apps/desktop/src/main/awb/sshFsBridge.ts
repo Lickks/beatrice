@@ -388,17 +388,41 @@ function foldCaseForRemoteGrep(query: string, caseSensitive: boolean): string {
   return query.replace(/[a-zA-Z]/g, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
 }
 
-/** `./src/app.ts:12:const x = 1` → its three parts (text may contain colons). */
-function parseGrepLine(line: string): { relPath: string; lineNumber: number; text: string } | null {
-  const first = line.indexOf(':');
-  if (first <= 0) return null;
-  const second = line.indexOf(':', first + 1);
-  if (second < 0) return null;
-  const lineNumber = Number(line.slice(first + 1, second));
-  if (!Number.isInteger(lineNumber) || lineNumber <= 0) return null;
-  const relPath = line.slice(0, first).replace(/\\/g, '/').replace(/^\.\//, '');
-  if (!relPath) return null;
-  return { relPath, lineNumber, text: line.slice(second + 1) };
+/**
+ * `./src/app.ts:12:const x = 1` → its three parts (text may contain colons).
+ *
+ * The remote `rg`/`grep -n` this reads is plain "path:line:text" text, no
+ * structured framing — a path itself may legally contain colons (a
+ * timestamp-named log/backup file, say), which can put a colon-digits-colon
+ * run in the path before the real line-number delimiter. Trying only the
+ * first colon pair would mis-split those on a segment that isn't actually
+ * numeric (e.g. a zero-padded `:00:` from "T10:00:00.log") and drop the
+ * match outright. So this tries each colon pair left to right and takes the
+ * first one whose middle segment is a plausible positive line number,
+ * falling through past ones that aren't — for the ordinary case (no colons
+ * before the real delimiter) that is still the first pair, unchanged.
+ *
+ * This is a best-effort heuristic, not a real parse: a path whose embedded
+ * colon happens to be followed by digits (e.g. a file literally named
+ * `notes:5:draft.txt`) still gets misread as path="notes" line=5, same as
+ * before — no purely textual rule can tell those apart from the read
+ * "path:line:" without the remote side framing paths unambiguously (e.g.
+ * NUL-terminated), which this narrow, rare case doesn't warrant.
+ */
+export function parseGrepLine(line: string): { relPath: string; lineNumber: number; text: string } | null {
+  let first = line.indexOf(':');
+  while (first > 0) {
+    const second = line.indexOf(':', first + 1);
+    if (second < 0) return null;
+    const lineNumber = Number(line.slice(first + 1, second));
+    if (Number.isInteger(lineNumber) && lineNumber > 0) {
+      const relPath = line.slice(0, first).replace(/\\/g, '/').replace(/^\.\//, '');
+      if (!relPath) return null;
+      return { relPath, lineNumber, text: line.slice(second + 1) };
+    }
+    first = second;
+  }
+  return null;
 }
 
 /**
