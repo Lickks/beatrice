@@ -2030,7 +2030,7 @@ function CommitOrPushDropdown({
       })
     : t('rightSidebar.review.topAction.disabledWriteGate');
   const triggerDisabled = getReviewCommitDropdownTriggerDisabled(pending);
-  const triggerTooltip = !canWrite
+  const triggerTooltip = !canWrite && !pending
     ? writeDisabledTooltip
     : t('rightSidebar.review.topAction.label');
   const commitDisabledReason = getReviewCommitActionDisabledReason({
