@@ -13,6 +13,7 @@
 import type { IPty, IDisposable } from 'node-pty';
 
 import { createLogger } from '../logger.js';
+import { isAwbCcMgrUnauthorizedPayload } from './ccBridge.js';
 import { refreshAwbSession } from './controlPlane.js';
 import { readAwbSessionCredentials } from './store.js';
 
@@ -167,7 +168,13 @@ export async function openAwbTermPty(
               error?: string;
             };
             if (obj && typeof obj.error === 'string') {
-              const errCode = typeof obj.code === 'string' && obj.code ? obj.code : 'term_error';
+              // 节点对过期票据是先 accept、再发 auth_required 并 close(4401)，
+              // 归成 node_unauthorized 才会走下面的换票重连。
+              const errCode = isAwbCcMgrUnauthorizedPayload(trimmed)
+                ? 'node_unauthorized'
+                : typeof obj.code === 'string' && obj.code
+                  ? obj.code
+                  : 'term_error';
               fail(new AwbTermError(obj.error, errCode));
               try {
                 ws.terminate();
@@ -229,9 +236,13 @@ export async function openAwbTermPty(
       fail(new AwbTermError(`AWB term bridge error: ${err.message}`, 'bridge_error'));
     });
 
-    ws.on('close', () => {
+    ws.on('close', (code) => {
       clearTimeout(timer);
-      fail(new AwbTermError('AWB term bridge disconnected', 'bridge_disconnected'));
+      fail(
+        code === 4401
+          ? new AwbTermError('AWB term ticket expired', 'node_unauthorized')
+          : new AwbTermError('AWB term bridge disconnected', 'bridge_disconnected'),
+      );
       emitExit(1);
     });
   });

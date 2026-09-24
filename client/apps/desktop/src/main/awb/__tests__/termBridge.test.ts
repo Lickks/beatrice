@@ -13,6 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 class FakeWebSocket extends EventEmitter {
   static last: FakeWebSocket | null = null;
+  /** 接下来几条连接要被节点当过期票据踢掉（先 accept，再 auth_required + close 4401）。 */
+  static kicks = 0;
+  static opened = 0;
 
   readonly OPEN = 1;
   readyState = this.OPEN;
@@ -24,6 +27,15 @@ class FakeWebSocket extends EventEmitter {
   constructor(..._args: unknown[]) {
     super();
     FakeWebSocket.last = this;
+    FakeWebSocket.opened += 1;
+    if (FakeWebSocket.kicks > 0) {
+      FakeWebSocket.kicks -= 1;
+      queueMicrotask(() => {
+        this.emit('message', JSON.stringify({ error: 'unauthorized', code: 'auth_required' }), false);
+        this.emit('close', 4401, Buffer.from(''));
+      });
+      return;
+    }
     // 服务端 accept 后立刻发 ready;用微任务模拟,openAwbTermPty 才能 resolve。
     queueMicrotask(() => this.emit('message', JSON.stringify({ type: 'ready', pid: 42 }), false));
   }
@@ -65,6 +77,8 @@ async function openTerminal() {
 
 beforeEach(() => {
   FakeWebSocket.last = null;
+  FakeWebSocket.kicks = 0;
+  FakeWebSocket.opened = 0;
 });
 
 afterEach(() => {
@@ -102,5 +116,24 @@ describe('openAwbTermPty 的收尾语义', () => {
     ws.emit('close', 1006, Buffer.alloc(0));
 
     expect(exits).toHaveLength(0);
+  });
+});
+
+describe('openAwbTermPty 的过期票据', () => {
+  it('被节点踢掉（auth_required + 4401）时换票重连一次', async () => {
+    const { refreshAwbSession } = await import('../controlPlane.js');
+    vi.mocked(refreshAwbSession).mockClear();
+    FakeWebSocket.kicks = 1;
+
+    await openTerminal();
+
+    expect(refreshAwbSession).toHaveBeenCalledTimes(1);
+    expect(FakeWebSocket.opened).toBe(2);
+  });
+
+  it('换票后仍被踢就报错，不无限重连', async () => {
+    FakeWebSocket.kicks = 2;
+    await expect(openTerminal()).rejects.toMatchObject({ code: 'node_unauthorized' });
+    expect(FakeWebSocket.opened).toBe(2);
   });
 });
