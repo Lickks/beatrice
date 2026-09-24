@@ -41,6 +41,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureBinary } from '../../../scripts/ensure-agent-binaries.mjs';
+import { resolveBunInvocation, usableBunExecPath } from '../../../scripts/shared/bun-invocation.mjs';
 import { desktopClientBuildEnv } from '../../../scripts/shared/client-endpoint-build-env.mjs';
 import {
   DESKTOP_ROOT,
@@ -211,13 +212,19 @@ function runForgeMake({ region, version, noSign }) {
   if (noSign) delete forgeEnv.CINDY_WIN_SIGN_CMD;
   // 走 bun 的本地 bin 解析(仓库没有 npm runner):electron-forge 是
   // apps/desktop 的 devDependency,`bun run --cwd <包目录> <bin>` 会把它解析到
-  // 本地安装的那份再执行。用 execFileSync 数组传参,不经 shell,路径里的元字符
-  // 不会被外层展开。
-  execFileSync(
-    'bun',
+  // 本地安装的那份再执行。bun 的调用形态走仓库唯一真源
+  // resolveBunInvocation(Windows 上 bun 可能只有 .cmd/.ps1 垫片,不走 shell 时
+  // Node 不认 PATHEXT);helper 用环境变量传参,路径里的元字符同样不会被展开。
+  const bunMake = resolveBunInvocation(
     ['run', '--cwd', DESKTOP_ROOT, 'electron-forge', 'make', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
-    { stdio: 'inherit', env: forgeEnv },
+    { bunExecPath: usableBunExecPath(process.env.npm_execpath, (target) => fs.existsSync(target)) },
   );
+  execFileSync(bunMake.command, bunMake.args, {
+    stdio: 'inherit',
+    shell: bunMake.shell,
+    ...(bunMake.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    env: { ...forgeEnv, ...(bunMake.env ?? {}) },
+  });
   // electron-packager 把应用目录命名成 <appName>-<platform>-<arch>：appName 由
   // region 派生（cn/global 都是 Beatrice），不是平台键本身。
   const packagedDir = path.join(DESKTOP_ROOT, 'out', `${packagedAppName(region)}-${TARGET_PLATFORM_KEY}`);
