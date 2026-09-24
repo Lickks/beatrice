@@ -13,6 +13,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 import { makerChatStore, type ChatMessage } from '@/lib/makerChatStore';
 import { collectLastTurnPaths } from '../../lib/lastTurnChangedFiles';
+import { LruCache } from './DiffViewer/highlight';
 
 const EMPTY_PATHS: Set<string> = new Set();
 
@@ -22,7 +23,9 @@ interface LastTurnPathSnapshot {
   paths: Set<string>;
 }
 
-const lastTurnPathCache = new Map<string, LastTurnPathSnapshot>();
+// 有界:每条 entry 强引用该会话当时的 messages 数组(可达 MB 级)。原生 Map
+// 只增不删会在一个 renderer 生命周期内随看过的会话数无界增长(内存泄漏)。
+const lastTurnPathCache = new LruCache<string, LastTurnPathSnapshot>(20);
 
 export {
   absoluteToWorkdirRelative as absoluteToRepoRelative,

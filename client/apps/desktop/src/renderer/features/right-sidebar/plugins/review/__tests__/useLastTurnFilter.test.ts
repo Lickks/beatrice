@@ -124,4 +124,30 @@ describe('useLastTurnFilter path collection', () => {
     expect(result.current).toBe(first);
     expect([...result.current]).toEqual(['src/app.ts']);
   });
+
+  it('bounds the per-session path cache (LRU) instead of growing forever across sessions', () => {
+    chat.listeners.clear();
+    chat.setMessages([
+      msg({ role: 'user', content: 'edit' }),
+      msg({
+        role: 'tool_use',
+        toolName: 'Edit',
+        toolInput: { file_path: '/repo/src/app.ts' },
+      }),
+    ] as ChatMessage[]);
+
+    const { result: firstResult } = renderHook(() => useLastTurnFilter('lru-session-0', '/repo'));
+    const firstPaths = firstResult.current;
+
+    // 依次访问 20 个不同的会话,把最早那个(session-0)挤出有界缓存。
+    for (let i = 1; i <= 20; i += 1) {
+      renderHook(() => useLastTurnFilter(`lru-session-${i}`, '/repo'));
+    }
+
+    const { result: again } = renderHook(() => useLastTurnFilter('lru-session-0', '/repo'));
+    // 有界缓存:session-0 的 entry 已被挤出,这里拿到的是重新计算的新 Set,
+    // 而不是无界 Map 下永远保留的旧引用(旧引用会一直强抓着当时的 messages)。
+    expect(again.current).not.toBe(firstPaths);
+    expect([...again.current]).toEqual([...firstPaths]);
+  });
 });
