@@ -54,6 +54,7 @@ class NodeAgent:
         projection_upsert: Callable[[dict[str, Any]], Any] | None = None,
         projection_reconcile: Callable[[set[str]], Any] | None = None,
         apply_engine_update: Callable[[dict[str, Any]], Any] | None = None,
+        engine_update_progress: Callable[[], dict[str, Any]] | None = None,
         transport: Callable[[str, dict[str, Any], str], dict[str, Any]] = post_json,
         heartbeat_interval: float | None = None,
     ) -> None:
@@ -65,6 +66,7 @@ class NodeAgent:
         self.projection_upsert = projection_upsert
         self.projection_reconcile = projection_reconcile
         self.apply_engine_update = apply_engine_update
+        self.engine_update_progress = engine_update_progress
         self.transport = transport
         self.heartbeat_interval = float(
             heartbeat_interval
@@ -197,6 +199,8 @@ class NodeAgent:
             "config_revision": self.config_revision,
             "config_sync_status": self.config_sync_status,
             "config_sync_error": self.config_sync_error,
+            # 引擎更新由节点按心跳里的目标版本自己执行，进度也只从这里回到控制面。
+            "metadata": {"engine_update": self.engine_update_progress() if self.engine_update_progress else {}},
         }
 
     async def heartbeat_once(self) -> dict[str, Any]:

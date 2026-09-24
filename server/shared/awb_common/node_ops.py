@@ -327,6 +327,7 @@ class NodeOperations:
             else None
         )
         self.explicit_engine_binaries: set[str] = set()
+        self._engine_progress: dict[str, dict[str, Any]] = {}
         self._provision_retry: set[str] = set()
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
@@ -427,27 +428,42 @@ class NodeOperations:
         from awb_common.engine import models
         return {ENGINE_CLAUDE: models._claude_code_version(), ENGINE_CODEX: models._codex_version()}
 
+    def engine_update_progress(self) -> dict[str, dict[str, Any]]:
+        """每个引擎最近一次更新的进度，随心跳上报；控制面按 task_id 认领当前这一轮。"""
+        return {engine: dict(entry) for engine, entry in self._engine_progress.items()}
+
     def engine_update_apply(self, params: dict[str, Any]) -> dict[str, Any]:
         if self.engine_updates is None:
             raise NodeOpsError("engine updater unavailable", "unsupported")
         engine = str(params.get("engine") or "").strip().lower()
         version = str(params.get("version") or "").strip()
         task_id = str(params.get("task_id") or "").strip() or None
-        if not engine or not version:
+        if engine not in (ENGINE_CLAUDE, ENGINE_CODEX) or not version:
             raise NodeOpsError("engine and version are required", "bad_params")
-        if engine in self.explicit_engine_binaries:
-            raise NodeOpsError("engine binary is explicitly managed on this node", "engine_binary_overridden")
-        # 在用的已是目标版本（常见于镜像自带版本）就不装，免得白停一轮任务。
-        if self._running_engine_versions().get(engine) == version.lstrip("v"):
-            return {"ok": True, "engine": engine, "version": version, "state": "applied", "idempotent": True}
+        entry: dict[str, Any] = {"task_id": task_id, "target_version": version, "state": "downloading", "error": None}
+        self._engine_progress[engine] = entry
+
+        def takeover(name: str) -> dict[str, Any]:
+            entry["state"] = "takeover"
+            return self._stop_engine_for_update(name)
+
         try:
-            return self.engine_updates.apply(
-                engine, version, task_id=task_id,
-                takeover=self._stop_engine_for_update,
-                activate=self._activate_engine_binary,
-            )
+            if engine in self.explicit_engine_binaries:
+                raise NodeOpsError("engine binary is explicitly managed on this node", "engine_binary_overridden")
+            # 在用的已是目标版本（常见于镜像自带版本）就不装，免得白停一轮任务。
+            if self._running_engine_versions().get(engine) == version.lstrip("v"):
+                result = {"ok": True, "engine": engine, "version": version, "state": "applied", "idempotent": True}
+            else:
+                result = self.engine_updates.apply(
+                    engine, version, task_id=task_id, takeover=takeover, activate=self._activate_engine_binary,
+                )
         except Exception as error:  # noqa: BLE001
+            entry.update(state="failed", error=str(error)[:2000])
+            if isinstance(error, NodeOpsError):
+                raise
             raise self._engine_update_error(error) from error
+        entry["state"] = "applied"
+        return result
 
     def engine_update_rollback(self, params: dict[str, Any]) -> dict[str, Any]:
         if self.engine_updates is None:

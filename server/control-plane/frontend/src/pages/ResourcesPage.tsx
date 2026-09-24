@@ -35,11 +35,9 @@ function snapshotStale(row: NodeRow): boolean {
 function engineUpdateLabel(state?: string): string {
   const labels: Record<string, string> = {
     pending: "等待更新",
-    downloading: "下载中",
-    verifying: "校验中",
+    downloading: "下载校验中",
     takeover: "正在接管",
     applied: "已接管",
-    installed_pending_daemon: "等待接管",
     failed: "更新失败",
     offline: "离线，等待上线",
     rolled_back: "已回滚",

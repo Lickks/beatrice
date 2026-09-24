@@ -418,6 +418,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         projection_upsert=lambda payload: node_ops.dispatch("user_projection_upsert", payload),
         projection_reconcile=node_ops.user_projection_reconcile,
         apply_engine_update=lambda payload: node_ops.dispatch("engine_update_apply", payload),
+        engine_update_progress=node_ops.engine_update_progress,
     )
 
     app = FastAPI(title="Beatrice Execution Node", version="0.1.0")

@@ -241,6 +241,7 @@ def test_explicit_binary_override_blocks_update() -> None:
     ops = object.__new__(NodeOperations)
     ops.engine_updates = object()
     ops.explicit_engine_binaries = {"claude"}
+    ops._engine_progress = {}
     with pytest.raises(ValueError, match="explicitly managed"):
         ops.engine_update_apply({"engine": "claude", "version": "2.1.280"})
 
@@ -406,6 +407,100 @@ def test_apply_skips_when_running_version_is_target(monkeypatch: pytest.MonkeyPa
     ops = object.__new__(NodeOperations)
     ops.engine_updates = Updates()
     ops.explicit_engine_binaries = set()
+    ops._engine_progress = {}
     assert ops.engine_update_apply({"engine": "codex", "version": "0.8.0"})["idempotent"] is True
     with pytest.raises(NodeOpsError, match="must not reinstall"):
         ops.engine_update_apply({"engine": "claude", "version": "2.1.4"})
+
+
+def _progress_ops(monkeypatch: pytest.MonkeyPatch, updates: object) -> NodeOperations:
+    monkeypatch.setattr(NodeOperations, "_running_engine_versions", staticmethod(lambda: {"claude": "2.1.3", "codex": "0.8.0"}))
+    ops = object.__new__(NodeOperations)
+    ops.engine_updates = updates
+    ops.explicit_engine_binaries = set()
+    ops._engine_progress = {}
+    ops._stop_engine_for_update = lambda engine: {"stopped_daemons": 0}  # type: ignore[method-assign]
+    ops._activate_engine_binary = lambda engine, binary: None  # type: ignore[method-assign]
+    return ops
+
+
+def test_node_reports_update_progress_through_takeover(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    class Updates:
+        def apply(self, engine: str, version: str, *, task_id: str, takeover, activate) -> dict:  # noqa: ANN001
+            seen.append(ops.engine_update_progress()[engine]["state"])
+            takeover(engine)
+            seen.append(ops.engine_update_progress()[engine]["state"])
+            return {"ok": True, "state": "applied"}
+
+    ops = _progress_ops(monkeypatch, Updates())
+    ops.engine_update_apply({"engine": "codex", "version": "0.9.1", "task_id": "3:codex"})
+    assert seen == ["downloading", "takeover"]
+    assert ops.engine_update_progress()["codex"] == {"task_id": "3:codex", "target_version": "0.9.1", "state": "applied", "error": None}
+
+
+def test_node_reports_update_failure_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Updates:
+        def apply(self, *args: object, **kwargs: object) -> dict:
+            raise EngineUpdateError("download failed: timed out", "download_failed")
+
+    ops = _progress_ops(monkeypatch, Updates())
+    with pytest.raises(NodeOpsError):
+        ops.engine_update_apply({"engine": "claude", "version": "2.1.4", "task_id": "3:claude"})
+    progress = ops.engine_update_progress()["claude"]
+    assert progress["state"] == "failed"
+    assert progress["error"] == "download failed: timed out"
+
+
+def test_heartbeat_carries_engine_update_progress() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from awb_node.agent import NodeAgent
+
+    sent: list[dict] = []
+    settings = SimpleNamespace(node_id="node-a", node_name="node-a", node_public_url="https://node-a.example", control_plane_url="https://control.example", node_credential="credential")
+    agent = NodeAgent(
+        settings, snapshot=lambda: {},
+        engine_update_progress=lambda: {"codex": {"task_id": "3:codex", "state": "downloading"}},
+        transport=lambda url, payload, credential: sent.append(payload) or {"result": {}},
+    )
+    asyncio.run(agent.heartbeat_once())
+    assert sent[0]["metadata"]["engine_update"] == {"codex": {"task_id": "3:codex", "state": "downloading"}}
+
+
+def test_control_plane_update_progress_comes_from_node_heartbeats(tmp_path: Path) -> None:
+    node_calls: list[str] = []
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        if "registry.npmjs.org" not in request.full_url:
+            node_calls.append(request.full_url)
+        return _Response({"latest": "2.3.4" if "claude-code" in request.full_url else "0.9.1"})
+
+    with _control_plane(tmp_path, urlopen) as (rpc, service):
+        ids = {}
+        for name in ("node-a", "node-b", "node-off"):
+            created = service.create_node(name=name, public_url=f"https://{name}.example")
+            ids[name] = (created["node"]["id"], created["credential"])
+            if name != "node-off":
+                service.heartbeat_node(node_id=ids[name][0], credential=ids[name][1], metadata={})
+        started = rpc("admin_engine_update_start")
+        generation = started["generation"]
+        assert node_calls == []
+        assert started["nodes"][ids["node-a"][0]]["codex"]["state"] == "pending"
+        assert started["nodes"][ids["node-off"][0]]["codex"]["state"] == "offline"
+
+        service.heartbeat_node(node_id=ids["node-a"][0], credential=ids["node-a"][1], metadata={"engine_update": {
+            "claude": {"task_id": f"{generation}:claude", "state": "applied", "error": None},
+            "codex": {"task_id": f"{generation}:codex", "state": "failed", "error": "download failed: timed out"},
+        }})
+        service.heartbeat_node(node_id=ids["node-b"][0], credential=ids["node-b"][1], metadata={"engine_update": {
+            "codex": {"task_id": f"{generation - 1}:codex", "state": "applied", "error": None},
+        }})
+        status = rpc("admin_engine_update_status")
+    node_a, node_b = status["nodes"][ids["node-a"][0]], status["nodes"][ids["node-b"][0]]
+    assert node_a["claude"]["state"] == "applied"
+    assert node_a["codex"] == {"task_id": f"{generation}:codex", "state": "failed", "error": "download failed: timed out", "target_version": "0.9.1"}
+    assert node_b["codex"]["state"] == "pending", "上一轮的进度不能算作这一轮已完成"
+    assert node_calls == []
