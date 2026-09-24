@@ -47,6 +47,7 @@ export async function executeSidebarCommand(command: RsbWindowCommand): Promise<
       ...(command.forkAtMessageClientId
         ? { forkAtMessageClientId: command.forkAtMessageClientId }
         : {}),
+      ...(command.quote ? { quote: command.quote } : {}),
     });
     return;
   }

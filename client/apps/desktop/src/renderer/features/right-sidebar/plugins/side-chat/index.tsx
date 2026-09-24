@@ -1,5 +1,5 @@
 /**
- * side-chat plugin —— 右侧栏「侧边对话」tab。
+ * side-chat plugin —— 右侧栏「辅助对话」tab。
  *
  * 用途:主任务跑到一半想岔开问一句,又不想污染主线。开一个 tab,里面是一条
  * 独立任务,继承宿主会话的项目 / 工作目录 / 模型 / 来源,主任务原样不动。
@@ -15,6 +15,7 @@ import type { TFunction } from 'i18next';
 
 import { CCAgentSessionView } from '@/features/cc-agent/CCAgentSessionView';
 import * as sessionService from '@/lib/sessionService';
+import { appendQuoteToDraft } from '@/lib/composerDraftStore';
 import { createLogger } from '@/lib/logger';
 import { useDocumentVisible, useWindowVisible } from '@/hooks/useWindowVisible';
 import { isProjectDraftRightSidebarSessionId } from '../../../../../shared/rightSidebarDraftSession';
@@ -72,9 +73,12 @@ function SideChatTabBody({
           forkAtMessageClientId: state.forkAtMessageClientId,
         });
         if (cancelled) return;
+        // 先写草稿再挂会话视图:输入框挂载时直接读到引用。
+        if (state.pendingQuote) appendQuoteToDraft(created.id, state.pendingQuote);
         setSessionId(created.id);
-        // 分叉点已经落到会话行上,tab state 不再留一份(留着只会在重开时误导)。
-        ctx.patchState({ sessionId: created.id } satisfies SideChatState);
+        // 分叉点已经落到会话行上、引用已经进了草稿,tab state 不再留一份
+        // (留着只会在重开时误导)。
+        ctx.patchState({ sessionId: created.id, pendingQuote: null } satisfies SideChatState);
       } catch (err) {
         log.warn('create side chat session failed', err);
         if (!cancelled) {
@@ -126,7 +130,7 @@ function SideChatTabBody({
   }
 
   return (
-    // 内嵌会话里的侧栏入口要开到宿主会话的可见桶,而不是侧边对话自己的桶。
+    // 内嵌会话里的侧栏入口要开到宿主会话的可见桶,而不是辅助对话自己的桶。
     <SidebarHostSessionProvider sessionId={ctx.sessionId}>
       <div className="flex h-full min-h-0 w-full flex-col">
         <div

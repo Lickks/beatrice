@@ -306,7 +306,7 @@ export function sessionCreateToRow(
         providerId?: string | null;
         /**
          * 会话来源。缺省走 schema 默认 'desktop';显式传入的当前只有 'side-chat'
-         * (右侧栏侧边对话,不进侧栏可见白名单),由 IPC 层校验后透传。
+         * (右侧栏辅助对话,不进侧栏可见白名单),由 IPC 层校验后透传。
          */
         source?: SessionSource;
       }

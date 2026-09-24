@@ -4481,15 +4481,15 @@
         "collaboration": "協同",
         "unknown": "未知標籤頁",
         "ghostPanel": "插件面板",
-        "sideChat": "側邊對話"
+        "sideChat": "輔助對話"
       },
       "sideChat": {
         "derivedFrom": "承接自：{{title}}",
         "derivedFromUnknown": "承接自目前任務",
-        "commandDescription": "開一條側邊對話，主任務不受影響",
-        "creating": "正在開啟側邊對話…",
-        "createFailed": "側邊對話開啟失敗，關掉這個標籤頁重開可以再試一次",
-        "needsHostMessage": "主任務送出第一則訊息後，才能開啟側邊對話"
+        "commandDescription": "開一條輔助對話，主任務不受影響",
+        "creating": "正在開啟輔助對話…",
+        "createFailed": "輔助對話開啟失敗，關掉這個標籤頁重開可以再試一次",
+        "needsHostMessage": "主任務送出第一則訊息後，才能開啟輔助對話"
       },
       "overview": {
         "aria": "檢視全部標籤頁",
@@ -4515,7 +4515,7 @@
         "desc": "在右側開啟檔案、審查、資源用量、內建瀏覽器或終端，與左側對話並行工作。",
         "openFile": "開啟檔案",
         "fileSub": "檔案",
-        "openSideChat": "開啟側邊對話",
+        "openSideChat": "開啟輔助對話",
         "sideChatSub": "帶著主任務的上下文，另起一條不打擾主線",
         "openReview": "開啟審查",
         "reviewSub": "審查",
@@ -6246,7 +6246,8 @@
       "noText": "(未填寫註釋文字)"
     },
     "quote": {
-      "addToChat": "新增到對話",
+      "addToChat": "新增到目前任務",
+      "askInSideChat": "在輔助對話中提問",
       "remove": "移除引用",
       "selectionCount_one": "{{count}} 處引用",
       "selectionCount_other": "{{count}} 處引用"

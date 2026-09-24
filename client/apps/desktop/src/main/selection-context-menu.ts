@@ -72,11 +72,11 @@ function localizedActionLabel(
   const preview = compactSelectionLabel(selectionText);
   const resolvedLocale = resolveSystemLocale(locale);
   if (action === 'addToChat') {
-    if (resolvedLocale === 'zh-CN') return '添加到对话';
-    if (resolvedLocale === 'zh-TW') return '新增到對話';
-    if (resolvedLocale === 'ja') return 'チャットに追加';
-    if (resolvedLocale === 'ko') return '대화에 추가';
-    return 'Add to chat';
+    if (resolvedLocale === 'zh-CN') return '添加到当前任务';
+    if (resolvedLocale === 'zh-TW') return '新增到目前任務';
+    if (resolvedLocale === 'ja') return '現在のタスクに追加';
+    if (resolvedLocale === 'ko') return '현재 작업에 추가';
+    return 'Add to current task';
   }
   // Copy 是两套菜单共用的同一条命令,标签只保留 catalog 一处正本。
   if (action === 'copy') return editableMenuLabels(locale).copy;
@@ -234,7 +234,7 @@ async function showSelectionContextMenu(
 ): Promise<void> {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return;
   if (params.isEditable) {
-    // 可编辑目标不问 renderer:「添加到对话」只对只读引用区有意义,少一次
+    // 可编辑目标不问 renderer:「添加到当前任务」只对只读引用区有意义,少一次
     // executeJavaScript 也让输入框右键即时弹出。
     showEditableContextMenu(win, params, process.platform);
     return;

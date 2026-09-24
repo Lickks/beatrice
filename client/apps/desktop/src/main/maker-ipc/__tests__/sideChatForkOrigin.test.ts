@@ -8,14 +8,14 @@ import {
 } from '../sideChatForkOrigin';
 
 describe('shouldForkFromHostSession', () => {
-  it('侧边对话首启：认', () => {
+  it('辅助对话首启：认', () => {
     expect(
       shouldForkFromHostSession({ source: 'side-chat', parentSessionId: 'host-1', sdkSessionId: null }),
     ).toBe(true);
   });
 
   it('已经有自己的转录：不再分叉', () => {
-    // 这条是关键：首轮之后再分叉一次，等于把侧边对话自己聊出来的内容整段丢掉。
+    // 这条是关键：首轮之后再分叉一次，等于把辅助对话自己聊出来的内容整段丢掉。
     expect(
       shouldForkFromHostSession({
         source: 'side-chat',
@@ -27,8 +27,8 @@ describe('shouldForkFromHostSession', () => {
 
   it('AWB 绑定串 awb:<id> 不算「已有转录」，仍要分叉', () => {
     // AWB 会话打开/attach 时会把 sdk_session_id 写成绑定串 awb:<serverSessionId>,
-    // 它不是真转录。用裸 !sdkSessionId 判会把每个 AWB 侧边对话当成「已分叉过」,
-    // 分叉永不发生 —— 实测表现就是侧边对话拿不到宿主上下文(2026-09-15 实报)。
+    // 它不是真转录。用裸 !sdkSessionId 判会把每个 AWB 辅助对话当成「已分叉过」,
+    // 分叉永不发生 —— 实测表现就是辅助对话拿不到宿主上下文(2026-09-15 实报)。
     expect(
       shouldForkFromHostSession({
         source: 'side-chat',
@@ -134,7 +134,7 @@ describe('applySideChatForkOrigin', () => {
     expect(co.vendorOptions).toEqual({ forkFromSdkSessionId: 'host-sdk-id' });
   });
 
-  it('宿主从没跑过：什么都不做，侧边对话以空白会话起', async () => {
+  it('宿主从没跑过：什么都不做，辅助对话以空白会话起', async () => {
     // 拿一个不存在的 resume id 去 spawn 只会让 SDK 报 "No conversation found"。
     const co: { vendorOptions?: Record<string, unknown> } = {};
     await applySideChatForkOrigin(row, co, { resolveHostResumeId: async () => undefined });

@@ -8,6 +8,7 @@
 
 import { ipcMain } from 'electron';
 import type { BrowserWindow } from 'electron';
+import type { ChatQuote } from '@cindy/maker-shared/chat-quotes';
 import type { SubagentProvider } from '@cindy/maker-shared/subagent-workspace';
 
 import { MAKER_INVOKE, MAKER_SEND } from '../maker-ipc/channels.js';
@@ -50,6 +51,27 @@ function parseContext(raw: unknown): RsbWindowContext {
     remoteHostId: nullableString(r.remoteHostId, 'remoteHostId'),
     ...(deviceLinkDeviceId === undefined ? {} : { deviceLinkDeviceId }),
     available: r.available,
+  };
+}
+
+function parseQuote(raw: unknown): ChatQuote {
+  const q = requireObject(raw, 'command.quote');
+  if (typeof q.text !== 'string' || q.text.length === 0) {
+    throwIpcError('INVALID_PARAMS', 'command.quote.text required');
+  }
+  if (q.sourcePath !== undefined && typeof q.sourcePath !== 'string') {
+    throwIpcError('INVALID_PARAMS', 'command.quote.sourcePath must be string');
+  }
+  for (const key of ['startLine', 'endLine'] as const) {
+    if (q[key] !== undefined && !Number.isInteger(q[key])) {
+      throwIpcError('INVALID_PARAMS', `command.quote.${key} must be integer`);
+    }
+  }
+  return {
+    text: q.text,
+    ...(q.sourcePath ? { sourcePath: q.sourcePath as string } : {}),
+    ...(q.startLine !== undefined ? { startLine: q.startLine as number } : {}),
+    ...(q.endLine !== undefined ? { endLine: q.endLine as number } : {}),
   };
 }
 
@@ -103,12 +125,14 @@ function parseCommand(raw: unknown): RsbWindowCommand {
     if (r.forkAtMessageClientId !== undefined && typeof r.forkAtMessageClientId !== 'string') {
       throwIpcError('INVALID_PARAMS', 'command.forkAtMessageClientId must be string');
     }
+    const quote = r.quote === undefined ? undefined : parseQuote(r.quote);
     return {
       type: 'open-side-chat',
       sessionId: r.sessionId,
       ...(r.forkAtMessageClientId
         ? { forkAtMessageClientId: r.forkAtMessageClientId as string }
         : {}),
+      ...(quote ? { quote } : {}),
     };
   }
   if (r.type === 'open-background-tasks-tab') {

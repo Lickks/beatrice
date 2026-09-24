@@ -1,7 +1,7 @@
 /**
- * openSideChatTab —— 「侧边对话」的统一程序入口(`/side` 与右侧栏「+」共用)。
+ * openSideChatTab —— 「辅助对话」的统一程序入口(`/side`、右侧栏「+」、选中文字「在辅助对话中提问」共用)。
  *
- * 与 web-browser 同构:**每次都是新页签**,不做单例。侧边对话的用途就是随手岔
+ * 与 web-browser 同构:**每次都是新页签**,不做单例。辅助对话的用途就是随手岔
  * 开问一句,岔第二条、第三条是正常需求;做成单例反而会把上一条顶掉。
  *
  * 会话本身不在这里建 —— tab 挂载后由 side-chat plugin 的 TabBody 建,建出来的
@@ -9,13 +9,20 @@
  * 会话的空页签。
  */
 
+import type { ChatQuote } from '@/lib/chatQuotes';
+
 import { addTab, ensureHydrated } from '../store';
 import { routeSidebarCommand } from './detachedSidebarRouting';
 import { requestRightSidebarVisibility } from './sidebarCommands';
 
 export async function openSideChatTab(
   sessionId: string,
-  options: { userInitiated?: boolean; forkAtMessageClientId?: string | null } = {},
+  options: {
+    userInitiated?: boolean;
+    forkAtMessageClientId?: string | null;
+    /** 建好后作为引用放进辅助对话输入框的选中文字。 */
+    quote?: ChatQuote;
+  } = {},
 ): Promise<void> {
   const userInitiated = options.userInitiated !== false;
   const forkAt = options.forkAtMessageClientId || null;
@@ -24,6 +31,7 @@ export async function openSideChatTab(
       type: 'open-side-chat',
       sessionId,
       ...(forkAt ? { forkAtMessageClientId: forkAt } : {}),
+      ...(options.quote ? { quote: options.quote } : {}),
     },
     { userInitiated },
   );
@@ -38,6 +46,7 @@ export async function openSideChatTab(
   await addTab(sessionId, 'side-chat', {
     sessionId: null,
     ...(forkAt ? { forkAtMessageClientId: forkAt } : {}),
+    ...(options.quote ? { pendingQuote: options.quote } : {}),
   });
   requestRightSidebarVisibility('open', { sessionId, userInitiated });
 }

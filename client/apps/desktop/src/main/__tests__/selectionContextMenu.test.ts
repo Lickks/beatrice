@@ -23,7 +23,7 @@ describe('selection context menu platform shape', () => {
 
     expect(template.map((item) => item.role ?? item.label ?? item.type)).toEqual([
       'copy',
-      'Add to chat',
+      'Add to current task',
       'separator',
       'Look Up “selected words”',
     ]);
@@ -43,7 +43,7 @@ describe('selection context menu platform shape', () => {
 
     expect(template.map((item) => item.role ?? item.label ?? item.type)).toEqual([
       'copy',
-      '添加到对话',
+      '添加到当前任务',
       'separator',
       '在网页中搜索“selected words”',
     ]);
@@ -59,7 +59,7 @@ describe('selection context menu platform shape', () => {
 
     expect(template.map((item) => item.role ?? item.label ?? item.type)).toEqual([
       'copy',
-      '新增到對話',
+      '新增到目前任務',
       'separator',
       '在網頁中搜尋「selected words」',
     ]);
@@ -78,7 +78,7 @@ describe('selection context menu platform shape', () => {
     expect(String(template[3]?.label).length).toBeLessThan(80);
   });
 
-  it('omits Add to chat outside chat/file selection contexts', () => {
+  it('omits Add to current task outside chat/file selection contexts', () => {
     const template = buildSelectionContextMenuTemplate(
       'darwin',
       'en-US',

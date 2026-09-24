@@ -676,16 +676,16 @@ export async function forkSessionAtMessage(
 }
 
 /**
- * 侧边对话（Codex 宿主）首启时用：算出「从宿主哪条消息分叉、要裁掉尾部多少个完整
+ * 辅助对话（Codex 宿主）首启时用：算出「从宿主哪条消息分叉、要裁掉尾部多少个完整
  * turn」。
  *
  * 与 `forkSessionAtMessage` 共用同一套前缀计算口径：定位目标消息真正所属的原生
  * thread（跨 agent_switch 用 from*），算 copyBoundary（user 不含自身 / assistant 带到
  * 下一条 user），再 countCodexTailTurns 数出 copy boundary 之后的 user turn 数。
  *
- * 只是把这段纯计算抽出来给「侧边对话分叉」复用 —— 真正的 fork 由 agent.startSession
+ * 只是把这段纯计算抽出来给「辅助对话分叉」复用 —— 真正的 fork 由 agent.startSession
  * 在第一次发送时执行（见 codex agent 的 resolveCodexSideChatFork）。抛错时调用方丢弃
- * 整个分叉（不写 vendorOptions），宁可空白侧边对话也不 resume 宿主污染主任务。
+ * 整个分叉（不写 vendorOptions），宁可空白辅助对话也不 resume 宿主污染主任务。
  */
 export async function resolveCodexForkTailTurnsForMessage(
   sourceSessionId: string,

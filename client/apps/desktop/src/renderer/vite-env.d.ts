@@ -4199,9 +4199,9 @@ interface ElectronAPI {
          */
         remoteHostId?: string | null;
         providerId?: string | null;
-        /** 渲染端只被允许显式传 'side-chat'(右侧栏侧边对话);其余来源 main 侧拒。 */
+        /** 渲染端只被允许显式传 'side-chat'(右侧栏辅助对话);其余来源 main 侧拒。 */
         source?: 'side-chat';
-        /** 派生溯源:本会话由哪条会话衍生。侧边对话用它指回宿主任务。 */
+        /** 派生溯源:本会话由哪条会话衍生。辅助对话用它指回宿主任务。 */
         parentSessionId?: string | null;
         /** 在宿主会话的哪条消息处分叉(messages.client_id)。空 = 从最新处。 */
         forkedAtMessageId?: string | null;

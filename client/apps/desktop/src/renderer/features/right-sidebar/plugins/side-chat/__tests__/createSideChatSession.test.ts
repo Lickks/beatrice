@@ -1,5 +1,5 @@
 /**
- * 侧边对话的字段继承规则。
+ * 辅助对话的字段继承规则。
  *
  * 重点是 AWB 项目(`awb://`)与 SSH 项目(`ssh://`)必须同样被覆盖 —— 两者都是
  * AWB-backed 会话,漏掉后者的典型失败方式不是报错,是静默把工作目录解析错。
@@ -77,7 +77,7 @@ describe('sideChatCreateBodyFrom', () => {
     expect(body.remoteHostId).toBe('build-box');
   });
 
-  it('附加引用目录复制成新数组，改侧边对话不会动到宿主', () => {
+  it('附加引用目录复制成新数组，改辅助对话不会动到宿主', () => {
     const host = makeHost({ extraDirs: ['/ref/a', '/ref/b'] });
     const body = sideChatCreateBodyFrom(host);
 

@@ -1161,7 +1161,7 @@ export function registerSessionIpc(
     ) {
       throwIpcError('INVALID_PARAMS', `invalid workspaceKind: ${String(bodyObj.workspaceKind)}`);
     }
-    // renderer 只被允许显式指定 'side-chat'(右侧栏侧边对话)。其余 source 各有自己的
+    // renderer 只被允许显式指定 'side-chat'(右侧栏辅助对话)。其余 source 各有自己的
     // 建会话路径,放开这里等于让渲染端随便把会话标成 scheduler / review,fail-closed。
     const ALLOWED_CREATE_SOURCES = new Set<string>(['side-chat']);
     if (bodyObj.source !== undefined && !ALLOWED_CREATE_SOURCES.has(bodyObj.source as string)) {

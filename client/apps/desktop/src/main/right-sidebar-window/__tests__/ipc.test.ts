@@ -344,6 +344,26 @@ describe('right-sidebar-window IPC', () => {
     expect(controller.routeCommand).toHaveBeenCalledWith({ command, allowOpen: true });
   });
 
+  it('open-side-chat 带上选中文字引用，跨窗口不丢字段', async () => {
+    const controller = makeController();
+    const { handler, mainWebContents } = registerController(controller);
+    const command = {
+      type: 'open-side-chat',
+      sessionId: 's1',
+      quote: { text: '选中的话', sourcePath: 'a.md', startLine: 3, endLine: 4 },
+    };
+
+    await handler({ sender: mainWebContents }, { command, allowOpen: true });
+
+    expect(controller.routeCommand).toHaveBeenCalledWith({ command, allowOpen: true });
+    await expect(
+      handler(
+        { sender: mainWebContents },
+        { command: { type: 'open-side-chat', sessionId: 's1', quote: { text: '' } }, allowOpen: true },
+      ),
+    ).rejects.toThrow(/command.quote.text required/);
+  });
+
   it('drops commands from secondary renderers but still validates their payloads', async () => {
     const controller = makeController();
     const { handler } = registerController(controller);

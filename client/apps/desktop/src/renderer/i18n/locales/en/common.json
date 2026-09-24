@@ -6250,7 +6250,8 @@
       "noText": "(no comment text)"
     },
     "quote": {
-      "addToChat": "Add to chat",
+      "addToChat": "Add to current task",
+      "askInSideChat": "Ask in side chat",
       "remove": "Remove quote",
       "selectionCount_one": "{{count}} selection",
       "selectionCount_other": "{{count}} selections"

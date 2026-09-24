@@ -3486,7 +3486,7 @@ export function ChatInput({
       ? slashCommandLoadState.commands
       : EMPTY_SLASH_COMMANDS;
   const planModeCommandAvailable = planModeEntry !== undefined;
-  // 侧边对话要挂在一条真会话旁边:草稿页(还没有 sessionId)不给这个命令。
+  // 辅助对话要挂在一条真会话旁边:草稿页(还没有 sessionId)不给这个命令。
   const sideChatCommandAvailable = Boolean(sessionId);
   const composerSlashCommands = useMemo(
     () =>

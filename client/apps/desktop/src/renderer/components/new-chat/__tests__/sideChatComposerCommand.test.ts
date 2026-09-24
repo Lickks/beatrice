@@ -14,7 +14,7 @@ const realSide: UnifiedCommand = {
 
 describe('addSideChatComposerCommand', () => {
   it('可用时插到候选列表最前面', () => {
-    const out = addSideChatComposerCommand([], '开一条侧边对话');
+    const out = addSideChatComposerCommand([], '开一条辅助对话');
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ kind: 'desktop', name: 'side' });
   });
@@ -24,7 +24,7 @@ describe('addSideChatComposerCommand', () => {
   });
 
   it('会话侧已有同名命令时让位，不覆盖真命令', () => {
-    const out = addSideChatComposerCommand([realSide], '开一条侧边对话');
+    const out = addSideChatComposerCommand([realSide], '开一条辅助对话');
     expect(out).toEqual([realSide]);
   });
 });

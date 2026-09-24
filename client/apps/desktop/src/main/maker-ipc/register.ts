@@ -8597,7 +8597,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           row.sdkSessionId,
         );
       }
-      // 侧边对话首启:让跑在 Server 上的 agent 从宿主任务的转录分叉出自己的一条。
+      // 辅助对话首启:让跑在 Server 上的 agent 从宿主任务的转录分叉出自己的一条。
       // 放在 resume 校正之后 —— 两者都以 DB 行为真源,顺序上先定自己的 resume,
       // 再决定要不要改成"分叉宿主"。
       await applySideChatForkOrigin(row, co, {
@@ -8617,7 +8617,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // 必须按宿主的 agentKind 取,否则 codex 宿主会被拿去当 Claude 转录解析。
           const hostIsCodex = host.agentKind === 'codex';
           // 与上面同一条判据:宿主是 ssh:// 项目时,它的 resume 标识同样只在
-          // Server 上,按 host id 判会让侧边对话分叉不到宿主转录(静默开白板)。
+          // Server 上,按 host id 判会让辅助对话分叉不到宿主转录(静默开白板)。
           if (isAwbBackedSession(host.workingDir, host.remoteHostId)) {
             const { resolveAwbClaudeResumeId, resolveAwbCodexResumeId } =
               await import('../awb/chatTransport.js');
@@ -8675,7 +8675,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       });
     } catch (error) {
       // 校正读库失败按原 opts 继续(与切换功能上线前行为一致)。但**必须留日志** ——
-      // 这里静默会把「侧边对话分叉来源没写进去」这类故障一起吞掉,表现为分叉后
+      // 这里静默会把「辅助对话分叉来源没写进去」这类故障一起吞掉,表现为分叉后
       // 拿不到宿主上下文且没有任何线索。
       log.warn('reconcileCreateOptsAgainstDb failed; continuing with original opts', {
         sessionId,

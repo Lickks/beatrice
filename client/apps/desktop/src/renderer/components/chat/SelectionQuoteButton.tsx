@@ -1,10 +1,14 @@
 /**
- * SelectionQuoteButton — 聊天消息流的"选中文字 → 添加到对话"浮动按钮。
+ * SelectionQuoteButton — 聊天消息流的"选中文字"浮动按钮组。
  *
- * 交互(对标图片标注的"发送到对话"心智):在消息流([data-scroll-container])
- * 内选中任意文字,选区上方浮出胶囊按钮;点击把选中文本追加进当前会话草稿的
- * 正文(composerDraftStore.appendQuoteToDraft,非 silent → ChatInput 立即插入
- * 引用块并把光标放到其后),随后清除选区、按钮消失。
+ * 在消息流([data-scroll-container])内选中任意文字,选区旁浮出两个按钮:
+ * - 「添加到当前任务」:把选中文本追加进当前会话草稿的正文
+ *   (composerDraftStore.appendQuoteToDraft,非 silent → ChatInput 立即插入
+ *   引用块并把光标放到其后)。
+ * - 「在辅助对话中提问」:在右侧栏新开一条辅助对话,选中文本作为引用放进
+ *   它的输入框。辅助对话挂在宿主会话旁边:内嵌在右侧栏里的流(辅助对话 /
+ *   协同 worker)开到外层宿主,不嵌套。
+ * 点完清除选区、按钮消失。
  *
  * 实现要点:
  * - selectionchange 只负责"选区塌缩就隐藏";按钮定位在 mouseup 时计算一次
@@ -19,11 +23,17 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { MessageSquarePlus } from 'lucide-react';
+import { MessageSquarePlus, MessagesSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { ChatQuote } from '@/lib/chatQuotes';
 import { appendQuoteToDraft } from '@/lib/composerDraftStore';
+import { createLogger } from '@/lib/logger';
+import { openSideChatTab } from '@/features/right-sidebar/lib/openSideChatTab';
+import { useSidebarHostSessionId } from '@/features/right-sidebar/lib/sidebarHostSession';
+import { isProjectDraftRightSidebarSessionId } from '../../../shared/rightSidebarDraftSession';
+
+const log = createLogger('SelectionQuoteButton');
 
 /** 单条引用的长度上限:防止误选整篇转录把 prompt 撑爆;超出截断并加省略号。 */
 const QUOTE_MAX_CHARS = 4000;
@@ -178,19 +188,32 @@ export function SelectionQuoteButton({
   const anchorRef = useRef<SelectionAnchor | null>(null);
   anchorRef.current = anchor;
 
-  const commitQuote = useCallback((selectionAnchor: SelectionAnchor) => {
+  // 辅助对话要挂在右侧栏可见的那个会话旁边;草稿页还没有主任务,开不了。
+  const sideChatHostSessionId = useSidebarHostSessionId() ?? sessionId;
+  const canAskInSideChat = !isProjectDraftRightSidebarSessionId(sideChatHostSessionId);
+
+  const buildQuote = useCallback((selectionAnchor: SelectionAnchor): ChatQuote => {
     const text =
       selectionAnchor.text.length > QUOTE_MAX_CHARS
         ? `${selectionAnchor.text.slice(0, QUOTE_MAX_CHARS)}…`
         : selectionAnchor.text;
     const metadata = getQuoteMetadata?.() ?? null;
-    appendQuoteToDraft(
-      sessionId,
-      sourcePath ? { text, sourcePath, ...(metadata ?? {}) } : { text },
+    return sourcePath ? { text, sourcePath, ...(metadata ?? {}) } : { text };
+  }, [getQuoteMetadata, sourcePath]);
+
+  const commitQuote = useCallback((selectionAnchor: SelectionAnchor) => {
+    appendQuoteToDraft(sessionId, buildQuote(selectionAnchor));
+    window.getSelection()?.removeAllRanges();
+    setAnchor(null);
+  }, [buildQuote, sessionId]);
+
+  const askInSideChat = (selectionAnchor: SelectionAnchor) => {
+    void openSideChatTab(sideChatHostSessionId, { quote: buildQuote(selectionAnchor) }).catch(
+      (err) => log.error('open side chat from selection failed', err),
     );
     window.getSelection()?.removeAllRanges();
     setAnchor(null);
-  }, [getQuoteMetadata, sessionId, sourcePath]);
+  };
 
   useEffect(() => {
     // Position follows the actual selected text edge, not the mouse-up point. This keeps
@@ -260,17 +283,14 @@ export function SelectionQuoteButton({
 
   if (!anchor) return null;
 
-  const handleAdd = () => {
-    commitQuote(anchor);
-  };
+  const buttonCls =
+    'flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 hover:bg-[var(--surface-hover)]';
 
   return createPortal(
-    <button
-      type="button"
+    <div
       // mousedown 先于 click 触发浏览器清选区;preventDefault 保住选区与按钮。
       onMouseDown={(e) => e.preventDefault()}
-      onClick={handleAdd}
-      className="fixed z-[60] flex w-max items-center gap-2.5 whitespace-nowrap rounded-full px-3 py-1.5 text-12 shadow-[var(--shadow-menu)]"
+      className="fixed z-[60] flex w-max items-center gap-0.5 rounded-full p-0.5 text-12 shadow-[var(--shadow-menu)]"
       style={{
         left: clamp(anchor.x, BUTTON_MIN_X_PX, window.innerWidth - BUTTON_RIGHT_MARGIN_PX),
         top:
@@ -289,9 +309,17 @@ export function SelectionQuoteButton({
         color: 'var(--text-primary)',
       }}
     >
-      <MessageSquarePlus className="h-3.5 w-3.5" />
-      {t('chat.quote.addToChat')}
-    </button>,
+      <button type="button" className={buttonCls} onClick={() => commitQuote(anchor)}>
+        <MessageSquarePlus className="h-3.5 w-3.5" />
+        {t('chat.quote.addToChat')}
+      </button>
+      {canAskInSideChat ? (
+        <button type="button" className={buttonCls} onClick={() => askInSideChat(anchor)}>
+          <MessagesSquare className="h-3.5 w-3.5" />
+          {t('chat.quote.askInSideChat')}
+        </button>
+      ) : null}
+    </div>,
     document.body,
   );
 }

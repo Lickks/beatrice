@@ -70,11 +70,11 @@ export async function create(body?: {
   planModeEnabled?: boolean;
   agentKind?: 'cc' | 'codex' | 'pi';
   /**
-   * 会话来源。渲染端只被允许显式传 'side-chat'（右侧栏侧边对话，不进侧栏可见白名单）；
+   * 会话来源。渲染端只被允许显式传 'side-chat'（右侧栏辅助对话，不进侧栏可见白名单）；
    * 其余来源各有自己的建会话路径，main 侧会拒。缺省 = 'desktop'。
    */
   source?: 'side-chat';
-  /** fork/派生溯源：本会话由哪条会话衍生而来。侧边对话用它指回宿主任务。 */
+  /** fork/派生溯源：本会话由哪条会话衍生而来。辅助对话用它指回宿主任务。 */
   parentSessionId?: string | null;
   /** 在宿主会话的哪条消息处分叉（messages.client_id）。空 = 从最新处分叉。 */
   forkedAtMessageId?: string | null;

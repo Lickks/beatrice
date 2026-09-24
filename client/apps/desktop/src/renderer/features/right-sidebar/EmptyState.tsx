@@ -63,7 +63,7 @@ export function EmptyState({
           sub={t('rightSidebar.tabs.empty.fileSub')}
           onClick={onAddFileTab}
         />
-        {/* 侧边对话:顺序与 + dropdown 一致(file-browser order=10 → side-chat
+        {/* 辅助对话:顺序与 + dropdown 一致(file-browser order=10 → side-chat
             order=12 → review order=15)。 */}
         <ActionRow
           icon={MessagesSquare}

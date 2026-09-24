@@ -1247,7 +1247,7 @@ describe('forkSessionAtMessage', () => {
 });
 
 describe('resolveCodexForkTailTurnsForMessage', () => {
-  // 侧边对话（Codex 宿主）首启时用它算「在目标消息处分叉，要裁掉尾部几个 turn」。
+  // 辅助对话（Codex 宿主）首启时用它算「在目标消息处分叉，要裁掉尾部几个 turn」。
   // 与 forkSessionAtMessage 同一套前缀计算，只是不落库、不调 SDK。
   it('在 user 提问上分叉：数出目标之后的 user turn 数', async () => {
     const target = makeMessageRow({ id: 'target-user', role: 'user', createdAt: 3000 });

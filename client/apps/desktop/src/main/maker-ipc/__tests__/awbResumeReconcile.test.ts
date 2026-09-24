@@ -86,11 +86,11 @@ describe('reconcileCreateOptsAgainstDb 的 resume 恢复', () => {
 
   it('createOpts 没带工作目录时回落 DB 行,不会退化成本机会话', () => {
     // row.workingDir 没进 select 的话这行编译就过不去,所以不另钉 select 本身
-    // (侧边对话那段的 select 里本来就有同名列,钉了会误命中)。
+    // (辅助对话那段的 select 里本来就有同名列,钉了会误命中)。
     expect(reconcile).toContain("co.workingDir || row.workingDir || ''");
   });
 
-  it('侧边对话取宿主 resume 用同一条判据', () => {
+  it('辅助对话取宿主 resume 用同一条判据', () => {
     expect(reconcile).toContain('isAwbBackedSession(host.workingDir, host.remoteHostId)');
     expect(reconcile).not.toContain("(host.remoteHostId ?? '').trim() === 'awb'");
   });

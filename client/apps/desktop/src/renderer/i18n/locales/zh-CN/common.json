@@ -4482,15 +4482,15 @@
         "collaboration": "协同",
         "unknown": "未知标签页",
         "ghostPanel": "插件面板",
-        "sideChat": "侧边对话"
+        "sideChat": "辅助对话"
       },
       "sideChat": {
         "derivedFrom": "承接自：{{title}}",
         "derivedFromUnknown": "承接自当前任务",
-        "commandDescription": "开一条侧边对话，主任务不受影响",
-        "creating": "正在开启侧边对话…",
-        "createFailed": "侧边对话开启失败，关掉这个标签页重开可以再试一次",
-        "needsHostMessage": "主任务发出第一条消息后，才能开启侧边对话"
+        "commandDescription": "开一条辅助对话，主任务不受影响",
+        "creating": "正在开启辅助对话…",
+        "createFailed": "辅助对话开启失败，关掉这个标签页重开可以再试一次",
+        "needsHostMessage": "主任务发出第一条消息后，才能开启辅助对话"
       },
       "overview": {
         "aria": "查看全部页签",
@@ -4516,7 +4516,7 @@
         "desc": "在右侧打开文件、审查、资源用量、内置浏览器或终端，与左侧对话并行工作。",
         "openFile": "打开文件",
         "fileSub": "文件",
-        "openSideChat": "开启侧边对话",
+        "openSideChat": "开启辅助对话",
         "sideChatSub": "带着主任务的上下文，另起一条不打扰主线",
         "openReview": "打开审查",
         "reviewSub": "审查",
@@ -6247,7 +6247,8 @@
       "noText": "(未填写注释文字)"
     },
     "quote": {
-      "addToChat": "添加到对话",
+      "addToChat": "添加到当前任务",
+      "askInSideChat": "在辅助对话中提问",
       "remove": "移除引用",
       "selectionCount_one": "{{count}} 处引用",
       "selectionCount_other": "{{count}} 处引用"

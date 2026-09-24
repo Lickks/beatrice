@@ -1,7 +1,7 @@
 /**
- * 侧边对话首启时的"从宿主任务分叉"决策。
+ * 辅助对话首启时的"从宿主任务分叉"决策。
  *
- * 侧边对话要能接着主任务往下聊,靠的是让跑在 Server / 本机的 agent 从主任务的转录
+ * 辅助对话要能接着主任务往下聊,靠的是让跑在 Server / 本机的 agent 从主任务的转录
  * 分叉出一条新的 —— 桌面不搬运任何对话内容,分叉发生在 agent 那一侧。
  *
  * 这里只负责"要不要分叉、从哪条转录分叉、截到哪";真正的分叉原语两个引擎不同:
@@ -11,7 +11,7 @@
  *     (协议无 message uuid,等价于 thread/fork 宿主线程后 rollback 尾部 N 个 turn)。
  *
  * 两边共享同一条不变量:**要么真分叉、要么不动**。一旦 resume 了宿主却没成功 fork,
- * 侧边对话的消息会写进主任务转录 —— 不可逆。
+ * 辅助对话的消息会写进主任务转录 —— 不可逆。
  */
 
 import { claudeResumeSessionId } from '../../shared/awbProfile.js';
@@ -72,7 +72,7 @@ export function resolveForkAnchorUuid(
  * 该不该让这次 spawn 从宿主任务分叉。
  *
  * 三个条件缺一不可:
- *   - 是侧边对话,或显式带了分叉点的普通任务(消息旁分叉按钮在 AWB / SSH 会话上
+ *   - 是辅助对话,或显式带了分叉点的普通任务(消息旁分叉按钮在 AWB / SSH 会话上
  *     建出的新任务;不带分叉点的普通任务不该继承别人的上下文)
  *   - 挂在某条宿主任务上
  *   - **自己还没有转录**。有了就说明首轮已经跑过、分叉早已完成,再分叉一次会把
@@ -80,8 +80,8 @@ export function resolveForkAnchorUuid(
  *
  * 「还没有转录」不能用裸 `!sdkSessionId` 判:AWB 会话在打开/attach 时会把本地
  * `sessions.sdk_session_id` 写成**绑定串** `awb:<serverSessionId>`(不是真转录),
- * 裸判会把每个 AWB 侧边对话都当成「已经分叉过」,分叉永不发生 —— 实测表现为
- * 侧边对话拿不到宿主上下文(2026-09-15 实报,Codex 侧;Claude 侧同样中招,只是
+ * 裸判会把每个 AWB 辅助对话都当成「已经分叉过」,分叉永不发生 —— 实测表现为
+ * 辅助对话拿不到宿主上下文(2026-09-15 实报,Codex 侧;Claude 侧同样中招,只是
  * 之前没人注意到这条判据把两种形态混为一谈)。
  *
  * 正确判据是「这个值像不像一个真的 resume id」,`claudeResumeSessionId` 正是这个
@@ -119,7 +119,7 @@ export async function applySideChatForkOrigin(
     /**
      * Codex 专用:把"在哪条消息分叉"换算成要 rollback 掉的尾部完整 turn 数。
      * 只在宿主是 codex 且指定了分叉点时调用;抛错或返回 undefined 时该次分叉整段
-     * 放弃(不写 vendorOptions),宁可空白侧边对话也不 resume 宿主污染主任务。
+     * 放弃(不写 vendorOptions),宁可空白辅助对话也不 resume 宿主污染主任务。
      */
     resolveCodexForkTailTurns?: (
       hostSessionId: string,

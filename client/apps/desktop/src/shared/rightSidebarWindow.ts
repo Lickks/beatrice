@@ -6,6 +6,7 @@
  */
 
 import type { SubagentProvider } from '@cindy/maker-shared/subagent-workspace';
+import type { ChatQuote } from '@cindy/maker-shared/chat-quotes';
 
 import type { ConversationSearchJump } from './conversationSearchJump.js';
 
@@ -46,10 +47,11 @@ export type RsbWindowCommand =
     }
   | { type: 'close-orca-workers-tab'; sessionId: string }
   /**
-   * 从 `/side`、右侧栏「+」或消息旁的分叉按钮开一条侧边对话。非单例:每次都是新的一条。
+   * 从 `/side`、右侧栏「+」或消息旁的分叉按钮开一条辅助对话。非单例:每次都是新的一条。
    * forkAtMessageClientId 有值 = 从主任务的那条消息处分叉;缺省 = 从最新处分叉。
+   * quote 有值 = 选中文字「在辅助对话中提问」:建好后作为引用放进它的输入框。
    */
-  | { type: 'open-side-chat'; sessionId: string; forkAtMessageClientId?: string }
+  | { type: 'open-side-chat'; sessionId: string; forkAtMessageClientId?: string; quote?: ChatQuote }
   /** 打开/聚焦「后台任务」页签(每会话单例);focusTaskId 定位到对应 workflow 详情。 */
   | {
       type: 'open-background-tasks-tab';

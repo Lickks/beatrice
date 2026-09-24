@@ -260,7 +260,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     currentSessionId ? originDeviceId(sessionFileOrigin) : undefined,
   );
   const isRemote = Boolean(remoteHostId);
-  // 与 UserMessage 同款:AWB / SSH 会话的分叉走"右侧栏侧边对话 + Server 端从宿主
+  // 与 UserMessage 同款:AWB / SSH 会话的分叉走"右侧栏辅助对话 + Server 端从宿主
   // 转录分叉"。两个引擎都接:Claude 用 uuid 锚点,Codex 用 tail-turn 锚点。
   const awbBackedFork = isAwbBackedSession(
     workingDir,

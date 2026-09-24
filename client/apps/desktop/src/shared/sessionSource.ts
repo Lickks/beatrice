@@ -41,7 +41,7 @@ export function isReviewSessionSource(source: unknown): source is 'review' {
 //         按下发送,不该出现在侧栏 / 搜索 / IM 项目列表。首条消息发出时由
 //         sessions:patch-meta 翻成 'desktop',这一刻它才成为一个真任务;
 //         用户放弃草稿则整行删除。
-// side-chat **不在**白名单里:右侧栏「侧边对话」是主任务的辅助对话,归属主任务
+// side-chat **不在**白名单里:右侧栏「辅助对话」挂在主任务旁边,归属主任务
 //         (parent_session_id 指回去),不是侧栏里一条平级任务。它随主任务的右侧栏
 //         tab 进出,不该出现在侧栏 / 搜索 / IM 项目列表里,也不会翻成 'desktop'。
 export const DESKTOP_VISIBLE_SESSION_SOURCES: SessionSource[] = [
