@@ -1224,6 +1224,16 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError("rollback failed on " + "; ".join(errors))
         return _engine_update_view()
 
+    def _admin_node_get(params: dict[str, Any]) -> dict[str, Any]:
+        node_id = str(params.get("node_id") or "")
+        node = next(
+            (n for n in service.list_nodes_with_user_counts() if n["id"] == node_id),
+            None,
+        )
+        if node is None:
+            raise NotFoundError(f"node not found: {node_id}")
+        return node
+
     control_methods = {
         "whoami": lambda p: {"kind": "admin", "role": "admin"},
         "admin_engine_update_check": _engine_update_check,
@@ -1236,10 +1246,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             name=str(p.get("name") or ""),
             public_url=str(p.get("public_url") or ""),
         ),
-        "admin_node_get": lambda p: next(
-            node for node in service.list_nodes_with_user_counts()
-            if node["id"] == str(p.get("node_id") or "")
-        ),
+        "admin_node_get": lambda p: _admin_node_get(p),
         "admin_node_update": lambda p: service.update_node(
             str(p.get("node_id") or ""),
             name=p.get("name"),

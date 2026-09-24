@@ -1629,6 +1629,28 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 },
             )
 
+    def test_admin_node_get_missing_node_returns_404(self) -> None:
+        """查不存在的 node_id 要拿到结构化 404，不能穿透成裸 500。"""
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore",
+            return_value=store,
+        ):
+            settings = Settings(
+                role="control-plane",
+                data_dir=Path(tmp),
+                admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            response = client.post(
+                "/rpc",
+                headers={"Authorization": "Bearer admin-test"},
+                json={"method": "admin_node_get", "params": {"node_id": "does-not-exist"}},
+            )
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.json()["code"], "not_found")
+
     def test_node_list_reports_unknown_active_sessions_as_none(self) -> None:
         """心跳不再逐个探测 daemon，采不到时留 null；不能塌成 0 谎报「没有会话」。"""
         store = sqlite_control_store()
