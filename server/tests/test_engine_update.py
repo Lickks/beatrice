@@ -104,6 +104,52 @@ def test_codex_npm_package_without_binary_rejected(tmp_path: Path, monkeypatch: 
         manager._install_codex("0.9.1", staging)
 
 
+def test_install_claude_npm_timeout_fails_closed(tmp_path: Path) -> None:
+    """npm install 卡死要能超时失败，而不是无限挂住持有 _update_lock。"""
+    import base64
+    import hashlib
+
+    tarball = b"placeholder"  # npm install 被打桩，不会真的解包这份 tarball
+    digest = "sha512-" + base64.b64encode(hashlib.sha512(tarball).digest()).decode()
+
+    class Body:
+        def __init__(self, data: bytes) -> None:
+            self.data = data
+
+        def __enter__(self) -> "Body":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, size: int = -1) -> bytes:
+            chunk, self.data = (self.data, b"") if size < 0 else (self.data[:size], self.data[size:])
+            return chunk
+
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        url = request if isinstance(request, str) else request.full_url
+        if url.endswith(".tgz"):
+            return Body(tarball)
+        return Body(json.dumps({"dist": {"tarball": "https://registry.npmjs.org/x.tgz", "integrity": digest}}).encode())
+
+    seen_timeout: list[float | None] = []
+
+    def run(args, **kwargs):  # noqa: ANN001, ANN003
+        if args[:2] == ["npm", "install"]:
+            seen_timeout.append(kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd=args, timeout=kwargs.get("timeout"))
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    manager = EngineRuntimeManager(tmp_path, urlopen=urlopen, command_runner=run)
+    with pytest.raises(EngineUpdateError, match="timed out") as excinfo:
+        manager.apply("claude", "2.1.280")
+    assert excinfo.value.code == "install_timeout"
+    # apply 失败要正常释放锁、结束 drain，进度回到未应用，管理端才能重试。
+    assert manager.gate("claude") is None
+    assert manager.status()["engines"]["claude"].get("current_version") is None
+    assert seen_timeout == [600]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
 def test_apply_idempotent_without_network(tmp_path: Path) -> None:
     manager = EngineRuntimeManager(tmp_path)

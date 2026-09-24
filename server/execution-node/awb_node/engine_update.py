@@ -182,12 +182,16 @@ class EngineRuntimeManager:
         prefix.mkdir(mode=0o755)
         package = staging / "claude-package.tgz"
         shutil.copy2(archive, package)
-        completed = self._run(
-            ["npm", "install", "--prefix", str(prefix), str(package)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            completed = self._run(
+                ["npm", "install", "--no-audit", "--no-fund", "--prefix", str(prefix), str(package)],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise EngineUpdateError("Claude package install timed out", "install_timeout") from error
         if getattr(completed, "returncode", 1) != 0:
             raise EngineUpdateError("Claude package install failed", "install_failed")
         binary = prefix / "node_modules" / ".bin" / "claude"
