@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import select
 import subprocess
 import threading
 import time
@@ -18,6 +16,7 @@ from awb_common.isolation import (
     spawn_as_operator,
 )
 from awb_common.store.types import Operator
+from awb_node.session.proc_io import kill_process, read_pipes_bounded
 
 log = logging.getLogger("awb.operator_path")
 
@@ -42,59 +41,25 @@ class _PathProbeError(RuntimeError):
         self.category = category
 
 
-def _kill_process(proc: subprocess.Popen[bytes]) -> None:
-    try:
-        proc.terminate()
-        proc.wait(timeout=0.2)
-        return
-    except Exception:
-        pass
-    try:
-        proc.kill()
-    except Exception:
-        pass
-    try:
-        proc.wait(timeout=1.0)
-    except Exception:
-        pass
-
-
 def _read_bounded(
     proc: subprocess.Popen[bytes],
     streams: tuple[BinaryIO, BinaryIO],
 ) -> bytes:
     """Collect stdout/stderr with a combined cap and a wall-clock deadline."""
     deadline = time.monotonic() + _TIMEOUT_SEC
-    live = {stream.fileno(): stream for stream in streams}
-    chunks: list[bytes] = []
-    size = 0
-    while live:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            _kill_process(proc)
-            raise _PathProbeError("timeout")
-        readable, _, _ = select.select(list(live), [], [], remaining)
-        if not readable:
-            _kill_process(proc)
-            raise _PathProbeError("timeout")
-        for fd in readable:
-            chunk = os.read(fd, 4096)
-            if not chunk:
-                live.pop(fd, None)
-                continue
-            size += len(chunk)
-            if size > _MAX_OUTPUT_BYTES:
-                _kill_process(proc)
-                raise _PathProbeError("output_limit")
-            chunks.append(chunk)
+    bufs, stop = read_pipes_bounded(
+        proc, streams, deadline=deadline, max_bytes=_MAX_OUTPUT_BYTES, stop_on_overflow=True
+    )
+    if stop:
+        raise _PathProbeError(stop)
     try:
         code = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired as error:
-        _kill_process(proc)
+        kill_process(proc)
         raise _PathProbeError("timeout") from error
     if code != 0:
         raise _PathProbeError("nonzero")
-    return b"".join(chunks)
+    return b"".join(bufs)
 
 
 def _probe_script() -> str:
@@ -186,7 +151,7 @@ def resolve_operator_path(
             new_session=False,
         )
         if proc.stdout is None or proc.stderr is None:
-            _kill_process(proc)
+            kill_process(proc)
             raise _PathProbeError("spawn")
         resolved = _parse_path(_read_bounded(proc, (proc.stdout, proc.stderr)))
         with _CACHE_LOCK:

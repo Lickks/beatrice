@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,15 @@ from awb_node.workspace.workspace_exec import (
     resolve_exec_cwd,
     run_workspace_command,
 )
+
+
+def _real_proc(script: str) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        ["sh", "-c", script],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
 
 
 class WorkspaceExecPureTests(unittest.TestCase):
@@ -84,17 +94,11 @@ class WorkspaceExecPureTests(unittest.TestCase):
         )()
         seen: dict[str, object] = {}
 
-        class _Proc:
-            returncode = 0
-
-            def communicate(self, timeout=None):
-                return b"ok\n", b""
-
         from unittest import mock
 
         def _fake_spawn(*_a, **kwargs):
             seen.update(kwargs)
-            return _Proc()
+            return _real_proc("echo ok")
 
         with (
             mock.patch(
@@ -120,6 +124,53 @@ class WorkspaceExecPureTests(unittest.TestCase):
         self.assertEqual(result["exitCode"], 0)
         self.assertIs(seen.get("new_session"), False)
         self.assertEqual(seen["env"]["PATH"], "/operator/bin:/usr/bin:/bin")
+
+
+    def _run_real(self, script: str) -> dict:
+        op = type(
+            "Op",
+            (),
+            {
+                "isolation_mode": "os_user_sandbox",
+                "personal_root": str(self.personal),
+                "home_dir": str(self.personal / "home"),
+                "unix_user": "awb_test",
+                "unix_uid": 30001,
+                "unix_gid": 30001,
+            },
+        )()
+        from unittest import mock
+
+        identity = type(
+            "Identity",
+            (),
+            {"unix_user": "awb_test", "unix_uid": 30001, "unix_gid": 30001, "home_dir": self.personal / "home"},
+        )()
+        with (
+            mock.patch("awb_node.workspace.workspace_exec.operator_identity", return_value=identity),
+            mock.patch("awb_node.workspace.workspace_exec.resolve_operator_path", return_value="/usr/bin:/bin"),
+            mock.patch(
+                "awb_node.workspace.workspace_exec.spawn_as_operator",
+                side_effect=lambda *_a, **_k: _real_proc(script),
+            ),
+        ):
+            return run_workspace_command(Settings(), op, self.root, "x")
+
+    def test_huge_output_is_capped_while_reading_and_command_finishes(self) -> None:
+        # 8MB 输出：内存里只留上限内的部分，命令本身照常跑完、退出码保留。
+        result = self._run_real("head -c 8000000 /dev/zero | tr '\\0' x; echo done >&2; exit 3")
+        self.assertEqual(result["exitCode"], 3)
+        self.assertFalse(result["timedOut"])
+        self.assertLess(len(result["stdout"]), 70 * 1024)
+        self.assertIn("truncated", result["stdout"])
+
+    def test_timeout_kills_command(self) -> None:
+        from unittest import mock
+
+        with mock.patch("awb_node.workspace.workspace_exec.CMD_TIMEOUT_SEC", 0.5):
+            result = self._run_real("echo started; sleep 10")
+        self.assertTrue(result["timedOut"])
+        self.assertIn("started", result["stdout"])
 
 
 class WorkspaceExecRpcTests(unittest.TestCase):
@@ -150,12 +201,6 @@ class WorkspaceExecRpcTests(unittest.TestCase):
         self.assertEqual(result["spawnError"], "empty command")
 
     def test_rpc_echo(self) -> None:
-        class _Proc:
-            returncode = 0
-
-            def communicate(self, timeout=None):
-                return b"hello-awb\n", b""
-
         from unittest import mock
 
         with (
@@ -172,7 +217,10 @@ class WorkspaceExecRpcTests(unittest.TestCase):
                     },
                 )(),
             ),
-            mock.patch("awb_node.workspace.workspace_exec.spawn_as_operator", return_value=_Proc()),
+            mock.patch(
+                "awb_node.workspace.workspace_exec.spawn_as_operator",
+                side_effect=lambda *_a, **_k: _real_proc("echo hello-awb"),
+            ),
         ):
             result = self.router.dispatch(
                 self.ctx,

@@ -17,6 +17,7 @@ from awb_common.config import Settings
 from awb_common.isolation import IsolationError, operator_identity, spawn_as_operator
 from awb_common.store.types import Operator
 from awb_node.session.operator_path import resolve_operator_path
+from awb_node.session.proc_io import kill_process, read_pipes_bounded
 from awb_node.session.term import (
     build_term_env,
     discover_term_hide_paths,
@@ -24,7 +25,6 @@ from awb_node.session.term import (
 )
 
 CMD_TIMEOUT_SEC = 30.0
-CMD_KILL_GRACE_SEC = 5.0
 MAX_OUTPUT_BYTES = 64 * 1024
 MAX_CMD_CHARS = 8 * 1024
 
@@ -171,26 +171,22 @@ def run_workspace_command(
             spawn_error=str(e),
         )
 
-    timed_out = False
-    try:
-        out_b, err_b = proc.communicate(timeout=CMD_TIMEOUT_SEC)
-    except Exception:
-        timed_out = True
+    # 边读边限：超出上限的输出直接丢弃，命令照常跑完，节点内存不随输出增长。
+    deadline = time.monotonic() + CMD_TIMEOUT_SEC
+    (out_b, err_b), stop = read_pipes_bounded(
+        proc,
+        (proc.stdout, proc.stderr),
+        deadline=deadline,
+        max_bytes=2 * MAX_OUTPUT_BYTES + 1,
+        stop_on_overflow=False,
+    )
+    timed_out = stop == "timeout"
+    if not timed_out:
         try:
-            proc.terminate()
-        except OSError:
-            pass
-        try:
-            out_b, err_b = proc.communicate(timeout=CMD_KILL_GRACE_SEC)
-        except Exception:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-            try:
-                out_b, err_b = proc.communicate(timeout=2)
-            except Exception:
-                out_b, err_b = b"", b""
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            kill_process(proc)
+            timed_out = True
 
     stdout, _ = clip_output(out_b or b"")
     stderr, _ = clip_output(err_b or b"")
