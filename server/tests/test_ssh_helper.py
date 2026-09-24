@@ -381,3 +381,80 @@ def test_call_uses_per_op_budget_and_names_the_op_on_timeout(
     assert excinfo.value.code == "ssh_helper_timeout"
     assert "fs_tree" in excinfo.value.message
     assert seen["timeout"] == sshhelper_mod.OP_TIMEOUT_SEC["fs_tree"] + sshhelper_mod.CALL_GRACE_SEC
+
+
+def test_bridge_terminal_websocket_logs_the_losing_task_exception(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """任一侧先完成、另一侧被 cancel 后，还没人取走的异常不能被默默吞掉。
+
+    这里让 ws_to_helper 侧先因非法 resize 帧崩掉，helper_to_ws 侧还卡在
+    reader.readline() 上（daemon 故意不回话）成为被取消的那个。修复前，
+    整段函数根本不 await gather 的结果，ws_to_helper 那个异常没人取，只会在
+    垃圾回收时被 asyncio 自己用 ERROR 级别打一次——这里改成显式 warning 日志，
+    抓的就是这条。
+    """
+    import asyncio
+    import json as jsonmod
+
+    from awb_node.tools import sshhelper as sshhelper_mod
+
+    op = _operator(tmp_path)
+    sock_path = tmp_path / "helper.sock"
+
+    async def _daemon(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        line = await reader.readline()
+        req = jsonmod.loads(line.decode("utf-8"))
+        reply = {"id": req.get("id"), "ok": True, "data": {"term_id": "t1"}}
+        writer.write((jsonmod.dumps(reply) + "\n").encode("utf-8"))
+        await writer.drain()
+        # 之后故意不再回任何东西——helper_to_ws 会一直卡在 readline() 上，
+        # 直到被取消，扮演「另一侧」。
+        while await reader.readline():
+            pass
+
+    class _FakeWebSocket:
+        def __init__(self) -> None:
+            self.ready = asyncio.Event()
+            self.sent_json: list[dict] = []
+
+        async def accept(self) -> None:
+            return None
+
+        async def send_bytes(self, _data: bytes) -> None:
+            return None
+
+        async def send_json(self, obj: dict) -> None:
+            self.sent_json.append(obj)
+            if obj.get("type") == "ready":
+                self.ready.set()
+
+        async def receive(self) -> dict:
+            # 等 term_id 就绪（daemon 的 ok 回复已经被 helper_to_ws 处理）再
+            # 发一帧非法 resize，确保 ws_to_helper 崩的时候 term_id 已经有值。
+            await self.ready.wait()
+            return {
+                "type": "websocket.receive",
+                "text": jsonmod.dumps({"type": "resize", "cols": "not-a-number", "rows": 24}),
+            }
+
+    async def _run() -> None:
+        server = await asyncio.start_unix_server(_daemon, path=str(sock_path))
+        helper = SshHelperHost(Settings())
+        monkeypatch.setattr(helper, "ensure", lambda _op: sock_path)
+        ws = _FakeWebSocket()
+        try:
+            await asyncio.wait_for(
+                sshhelper_mod.bridge_terminal_websocket(helper, ws, op, host="web-1"),
+                timeout=5,
+            )
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    with caplog.at_level("WARNING", logger="awb.sshhelper"):
+        asyncio.run(_run())
+
+    assert any(
+        "bridge_terminal_websocket task failed" in record.message for record in caplog.records
+    ), [r.message for r in caplog.records]

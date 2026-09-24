@@ -490,14 +490,17 @@ async def bridge_terminal_websocket(
             })
             next_id += 1
 
+    tasks = [asyncio.create_task(helper_to_ws()), asyncio.create_task(ws_to_helper())]
     try:
-        done, pending = await asyncio.wait(
-            [asyncio.create_task(helper_to_ws()), asyncio.create_task(ws_to_helper())],
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        for task in tasks:
+            task.cancel()
+        # 等两个任务真正落地，避免 "Task was destroyed but it is pending"；
+        # 顺带捞一下没人取走的异常，不让它们只在 asyncio 日志里裸抛一遍。
+        for result in await asyncio.gather(*tasks, return_exceptions=True):
+            if isinstance(result, Exception) and not isinstance(result, asyncio.CancelledError):
+                log.warning("bridge_terminal_websocket task failed: %s", result)
         # Ask the daemon to tear the pty down, then drop this socket so
         # its `close` handler also runs. writer.close() without
         # wait_closed() left the unix connection half-open and a remote
@@ -640,14 +643,17 @@ async def bridge_ssh_fs_websocket(
                 continue
             next_id += 1
 
+    tasks = [asyncio.create_task(helper_to_ws()), asyncio.create_task(ws_to_helper())]
     try:
-        done, pending = await asyncio.wait(
-            [asyncio.create_task(helper_to_ws()), asyncio.create_task(ws_to_helper())],
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        for task in tasks:
+            task.cancel()
+        # 等两个任务真正落地，避免 "Task was destroyed but it is pending"；
+        # 顺带捞一下没人取走的异常，不让它们只在 asyncio 日志里裸抛一遍。
+        for result in await asyncio.gather(*tasks, return_exceptions=True):
+            if isinstance(result, Exception) and not isinstance(result, asyncio.CancelledError):
+                log.warning("bridge_ssh_fs_websocket task failed: %s", result)
         # Drop the socket so the daemon's `close` handler runs and stops every
         # watch / rg child this connection armed.
         writer.close()
