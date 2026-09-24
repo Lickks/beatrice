@@ -308,4 +308,29 @@ describe('SshFsStreamRegistry search', () => {
     socket.emit('message', JSON.stringify({ type: 'error', code: 'RG_UNAVAILABLE', error: 'no rg' }));
     await expect(pending).rejects.toMatchObject({ message: 'no rg', code: 'RG_UNAVAILABLE' });
   });
+
+  it('fails in-flight searches when the socket drops, so later acks are not misrouted', async () => {
+    const { factory, sockets } = makeFactory();
+    const registry = new SshFsStreamRegistry(factory);
+    const streamed: Array<{ searchId?: string; type?: string }> = [];
+
+    const acked = registry.startSearch({ host: 'web-1', root: '/srv', query: 'a' }, (e) =>
+      streamed.push(e as { searchId?: string; type?: string }),
+    );
+    const socket = await waitForSocket(sockets);
+    socket.emit('message', JSON.stringify({ type: 'search_ack', searchId: 's1' }));
+    await acked;
+    const orphan = registry.startSearch({ host: 'web-1', root: '/srv', query: 'b' }, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+
+    socket.emit('close', 4401);
+    await expect(orphan).rejects.toThrow('ssh fs stream closed');
+    expect(streamed).toContainEqual(expect.objectContaining({ searchId: 's1', type: 'error' }));
+
+    // The next search on a fresh socket gets its own ack instead of a zombie taking it.
+    const next = registry.startSearch({ host: 'web-1', root: '/srv', query: 'c' }, () => {});
+    const fresh = await waitForSocket(sockets, 2);
+    fresh.emit('message', JSON.stringify({ type: 'search_ack', searchId: 's3' }));
+    await expect(next).resolves.toMatchObject({ searchId: 's3' });
+  });
 });

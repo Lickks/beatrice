@@ -22,7 +22,9 @@
  *
  * Every failure path is non-fatal: watch is an enhancement, so the caller's
  * focus refresh remains the fallback and a dead channel (including a first
- * dial that fails) simply reconnects.
+ * dial that fails) simply reconnects. Searches do not survive a dropped
+ * socket: they end with an error instead of waiting for an ack or end frame
+ * that the host will never send.
  */
 
 import { BrowserWindow } from 'electron';
@@ -203,6 +205,12 @@ export class SshFsStreamRegistry {
         settle: resolve,
         fail: reject,
       };
+      // The socket may have dropped between connect and here; nothing would
+      // ever fail a search queued on a dead socket.
+      if (!conn.ws) {
+        reject(new Error('ssh fs stream closed'));
+        return;
+      }
       conn.awaitingAck.push(state);
       try {
         this.send(conn, {
@@ -342,6 +350,9 @@ export class SshFsStreamRegistry {
     ws.on('close', (code) => {
       if (conn.stopped || conn.ws !== ws) return;
       conn.ws = null;
+      // The host cancels this connection's searches when it drops, so no ack
+      // or end frame will ever come; only watches are replayed on reconnect.
+      this.failSearches(conn);
       if (code === 4401) {
         void refreshAwbSession()
           .then(() => this.scheduleReconnect(conn, true))
@@ -460,8 +471,19 @@ export class SshFsStreamRegistry {
     this.closeHost(conn);
   }
 
+  /** End every search on a dead socket so callers and maybeCloseHost see no work. */
+  private failSearches(conn: HostConnection): void {
+    const message = 'ssh fs stream closed';
+    for (const state of conn.awaitingAck.splice(0)) state.fail?.(new Error(message));
+    for (const [searchId, state] of conn.searches) {
+      state.onEvent({ type: 'error', searchId, message });
+    }
+    conn.searches.clear();
+  }
+
   private closeHost(conn: HostConnection): void {
     conn.stopped = true;
+    this.failSearches(conn);
     if (conn.reconnectTimer) clearTimeout(conn.reconnectTimer);
     conn.reconnectTimer = null;
     conn.ws?.terminate();
