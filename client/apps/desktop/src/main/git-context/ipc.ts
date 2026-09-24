@@ -222,7 +222,7 @@ export function registerGitContextIpc(): void {
         if (isAwbRemoteHostId(remoteHostId)) {
           try {
             const { awbSessionGitContext } = await import('../awb/worktree.js');
-            return await awbSessionGitContext(fallbackWorktreePath ?? fallbackWorkingDir);
+            return await awbSessionGitContext(sessionId, fallbackWorktreePath ?? fallbackWorkingDir);
           } catch (err) {
             log.warn('AWB git context detect failed', {
               sessionId,

@@ -19,7 +19,7 @@ describe('git-context remote IPC security contract', () => {
     expect(ipcSource).toContain('const deviceLinkInvoke = isDeviceLinkInvoke();');
   });
 
-  it('resolves AWB session git context via worktree_detect instead of returning empty', () => {
+  it('resolves AWB session git context instead of returning empty', () => {
     expect(ipcSource).toContain('awbSessionGitContext');
     expect(ipcSource).toContain('AWB git context detect failed');
     expect(ipcSource).not.toMatch(

@@ -36,6 +36,7 @@ import type {
   WorktreeMeta,
   WorktreeError,
 } from '../worktree/types';
+import type { ReviewScope } from '../../shared/gitReviewWire';
 import { createLogger } from '../logger';
 import { AwbHttpClient, AwbHttpError } from './httpClient';
 import { createAwbNodeClient } from './controlPlane';
@@ -120,29 +121,51 @@ export async function awbDetectCwd(cwd: string): Promise<DetectCwdResp> {
   };
 }
 
+type AwbSessionHead = { kind: 'branch' | 'detached'; branch: string | null; shortSha: string | null };
+
+type ReadSessionReviewScope = (
+  sessionId: string,
+) => Promise<Pick<ReviewScope, 'repoRoot' | 'branch' | 'headOid' | 'isDetached' | 'disabledReason'>>;
+
+async function readSessionReviewScope(sessionId: string) {
+  const { withSessionReviewExecution } = await import('../git-review/sshReviewBackend.js');
+  const { resolveReviewScope } = await import('../git-review/scopeResolver.js');
+  return withSessionReviewExecution(sessionId, () => resolveReviewScope(sessionId));
+}
+
 /**
  * Session-header git context for AWB (`remoteHostId=awb`).
- * Server has no SSH probe path; reuse worktree_detect and map HEAD to the
- * same GitHeadInfo shape local/SSH sessions already consume.
+ * Reads HEAD from the same Server directory the review panel and branch
+ * switcher use (workspace root + session sub-path, e.g. a managed worktree),
+ * so the header branch and the switcher's checked branch cannot disagree.
+ * SSH projects keep no header branch: their scratch workspace is not the
+ * user's remote repository.
  */
-export async function awbSessionGitContext(workdir: string | null | undefined): Promise<{
+export async function awbSessionGitContext(
+  sessionId: string,
+  workdir: string | null | undefined,
+  readScope: ReadSessionReviewScope = readSessionReviewScope,
+): Promise<{
   workdir: string | null;
-  head: { kind: 'branch' | 'detached'; branch: string | null; shortSha: string | null } | null;
+  head: AwbSessionHead | null;
   source: 'remote' | null;
 }> {
   const raw = (workdir ?? '').trim();
   if (!raw) return { workdir: null, head: null, source: null };
+  if (isSshProjectInput(raw)) return { workdir: raw, head: null, source: 'remote' };
   try {
-    const detected = await awbDetectCwd(raw);
-    if (!detected.isGitRepo) return { workdir: raw, head: null, source: 'remote' };
-    const branch = detected.currentBranch?.trim() || '';
-    return {
-      workdir: raw,
-      head: branch
-        ? { kind: 'branch', branch, shortSha: null }
-        : { kind: 'detached', branch: null, shortSha: 'HEAD' },
-      source: 'remote',
-    };
+    const scope = await readScope(sessionId);
+    if (!scope.repoRoot) {
+      return scope.disabledReason === 'non-git'
+        ? { workdir: raw, head: null, source: 'remote' }
+        : { workdir: null, head: null, source: null };
+    }
+    const head: AwbSessionHead | null = scope.isDetached
+      ? { kind: 'detached', branch: null, shortSha: scope.headOid?.slice(0, 8) ?? 'HEAD' }
+      : scope.branch
+        ? { kind: 'branch', branch: scope.branch, shortSha: null }
+        : null;
+    return { workdir: raw, head, source: 'remote' };
   } catch (err) {
     log.warn('[awb session git] detect failed', {
       workdir: raw,
