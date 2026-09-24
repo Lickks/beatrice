@@ -374,16 +374,6 @@ const ComposerHardBreak = HardBreak.extend({
 const TOOLBAR_DENSE_MAX_WIDTH = 520;
 const TOOLBAR_COMPACT_MAX_WIDTH = 448;
 
-// 预测去重:同一 session 在多个窗口(openSessionInNewWindow)打开时,每个 ChatInput
-// 实例都会独立检测到 turn 结束并触发 predictNextPrompt,导致重复的 provider 调用。
-// 模块级 Map<sessionId, turnGen> 跟踪正在进行的预测(renderer 端辅助跟踪),
-// 主要用于 cleanup 时防止误删其他窗口的条目。主进程级去重(main 侧 title.ts)
-// 使用 DB session.updatedAt 作为跨窗口一致的去重键,才是真正的付费调用防线。
-// 当旧 turn 的预测仍在途时新 turn 触发预测,新 turn 的 turnGen 不同,
-// 会替换旧条目并允许新预测通过(main 侧也通过 updatedAt 变化放行)。
-const _predictingSessions = new Map<string, number>();
-
-
 function isPointInsideElement(
   element: HTMLElement | null,
   clientX: number,
@@ -1209,6 +1199,9 @@ export function ChatInput({
       return;
     }
 
+    // 同一 session 多窗口(openSessionInNewWindow)打开时的预测去重靠两道防线:
+    // promptRecommendationStore(renderer 端 requestSeq)+ main 侧 title.ts 用
+    // DB session.updatedAt 做跨窗口一致的去重键,后者才是真正防重复付费调用的关口。
     const requestSeq = beginPromptRecommendationPrediction(sessionId, recommendation.revision);
     if (requestSeq == null) return;
     const requestSessionId = sessionId;

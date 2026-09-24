@@ -26,7 +26,7 @@ export type AwbClaudeSubscriptionUsageState = {
   snapshot: ClaudeSubscriptionUsageSnapshot | null;
   available: boolean;
   reason: string | null;
-  status: 'idle' | 'loading' | 'ready' | 'error';
+  status: 'idle' | 'ready' | 'error';
   refresh: (force?: boolean) => void;
 };
 
@@ -155,7 +155,7 @@ interface SharedState {
   snapshot: ClaudeSubscriptionUsageSnapshot | null;
   available: boolean;
   reason: string | null;
-  status: 'idle' | 'loading' | 'ready' | 'error';
+  status: 'idle' | 'ready' | 'error';
 }
 
 const shared: SharedState = { snapshot: null, available: false, reason: null, status: 'idle' };

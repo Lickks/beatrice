@@ -1,7 +1,6 @@
 /** 执行 main 已裁决并推给当前 renderer host 的 RSB command。 */
 
 import type { RsbWindowCommand } from '../../../../shared/rightSidebarWindow';
-import { addOrFocusSingletonTab, ensureHydrated } from '../store';
 import { openTerminalInHost } from '@/features/workspace-terminal/actions';
 import {
   closeOrcaWorkersTabAfterTeamEnd,

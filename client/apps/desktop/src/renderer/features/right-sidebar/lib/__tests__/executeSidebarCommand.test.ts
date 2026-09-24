@@ -1,9 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../store', () => ({
-  ensureHydrated: vi.fn(async () => undefined),
-  addOrFocusSingletonTab: vi.fn(async () => undefined),
-}));
 vi.mock('../openInSidebarBrowser', () => ({
   openUrlInSidebarBrowser: vi.fn(async () => undefined),
 }));

@@ -5,8 +5,9 @@
  *   - desktop       : main 进程 DesktopCommandRegistry, 通过 IPC 拉取
  *   - agent-builtin : agent 子类硬编码白名单, 通过 IPC 拉取
  *   - agent-skill   : agent 用户/项目目录扫描, 通过 IPC 拉取（AWB 走 skill_list）
- *   - agent-plugin  : Server 会话的 Claude Code 专属, 走独立 plugin_list.commands,
- *                     不混进 skill_list(装的是 Claude 原生 `~/.claude/plugins`)
+ *   - agent-plugin  : Server 托管会话(awb:// 与 ssh://)两个引擎都走, 按 engine 调
+ *                     plugin_list 取插件导出的技能/命令, 不混进 skill_list(codex 的
+ *                     skills/list 会把 plugins/cache 下的技能整体挡掉)
  *
  * 合并成 UnifiedCommand[] 给 SlashCommandPalette 渲染。
  * dispatch 时按 cmd.kind 分流:
@@ -374,7 +375,7 @@ export function slashCommandSkillScopeLabel(
 }
 
 /**
- * 拉三路 IPC, 合并成 UnifiedCommand[]。
+ * 拉四路 IPC(desktop / builtin / skill / plugin), 合并成 UnifiedCommand[]。
  *
  * - 任何一路失败按空列表处理(已在 main 端做 try/catch + 返回 success:false), 不阻塞 palette。
  * - workingDir 为空时 Claude 仍扫描全局 skills。
