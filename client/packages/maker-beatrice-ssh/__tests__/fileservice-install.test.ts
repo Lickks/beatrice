@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import type { HostEntry } from '../src/hoststore.js';
+import { FILE_SERVICE_SCHEMA_VERSION } from '../src/fileservice/protocol.js';
 import {
-  BEATRICE_FS_ROOT,
   FileServiceInstallError,
   MIN_NODE_MAJOR,
   buildProbeScript,
-  buildUploadScript,
   ensureInstalled,
   layoutFor,
   parseProbeOutput,
@@ -17,6 +16,8 @@ const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy
 const BUNDLE_VERSION = '0.1.0';
 const BUNDLE_BYTES = Buffer.from('file-service-bundle');
 
+const MATCHING_FS_VERSION = { schemaVersion: FILE_SERVICE_SCHEMA_VERSION, bundleVersion: BUNDLE_VERSION };
+
 interface ProbeState {
   home?: string;
   nodeBin?: string | null;
@@ -26,6 +27,13 @@ interface ProbeState {
   fsRoot?: string;
   bundlePath?: string;
   bundlePresent?: boolean;
+  /**
+   * What `--version` reports for the installed bundle. `undefined` with
+   * `bundlePresent: true` defaults to a version matching what this client
+   * expects — set it explicitly (or `null`) to simulate a stale/corrupt
+   * bundle that's present but not usable.
+   */
+  fsVersion?: { schemaVersion: number; bundleVersion: string } | null;
   homeWritable?: boolean;
   noexec?: boolean;
   diskFreeKb?: number | null;
@@ -47,6 +55,11 @@ function formatProbe(p: ProbeState): string {
   lines.push(`FS_ROOT ${fsRoot}`);
   lines.push(`FS_BIN ${bundlePath}`);
   lines.push(`FS_PRESENT ${p.bundlePresent ? '1' : '0'}`);
+  // Mirrors buildProbeScript: only probed when a bundle exists and a node
+  // binary was found to run it with.
+  const fsVersion =
+    p.bundlePresent && p.nodeBin ? (p.fsVersion === undefined ? MATCHING_FS_VERSION : p.fsVersion) : null;
+  lines.push(`FS_VERSION_JSON ${fsVersion ? JSON.stringify(fsVersion) : ''}`);
   lines.push(`HOME_WRITABLE ${p.homeWritable === false ? '0' : '1'}`);
   lines.push(`NOEXEC ${p.noexec ? '1' : '0'}`);
   if (p.diskFreeKb === null) lines.push('DISK_FREE');
@@ -74,6 +87,7 @@ function makePool(initial: ProbeState) {
       if (Buffer.isBuffer(opts?.input)) {
         if (command.includes('file-service.mjs')) {
           state.bundlePresent = true;
+          state.fsVersion = MATCHING_FS_VERSION;
         } else {
           const home = state.home ?? '/home/x';
           state.nodeBin = `${home}/.beatrice-fs/node-${process.versions.node}/bin/node`;
@@ -86,22 +100,15 @@ function makePool(initial: ProbeState) {
   };
 }
 
-describe('buildProbeScript / buildUploadScript', () => {
-  it('uses ~/.beatrice-fs, cats stdin, and never mentions pkill or .xdt-server', () => {
+describe('buildProbeScript', () => {
+  it('uses ~/.beatrice-fs, probes the installed bundle version, and never mentions pkill or .xdt-server', () => {
     const probe = buildProbeScript(BUNDLE_VERSION);
     expect(probe).toContain('.beatrice-fs');
-    expect(probe).toContain(BEATRICE_FS_ROOT.replace('$HOME/', ''));
     expect(probe).toContain(String(MIN_NODE_MAJOR));
     expect(probe).toContain('uname -m');
+    expect(probe).toContain('--version');
     expect(probe).not.toContain('.xdt-server');
     expect(probe).not.toContain('pkill');
-
-    const upload = buildUploadScript(`$HOME/.beatrice-fs/${BUNDLE_VERSION}/file-service.mjs`);
-    expect(upload).toContain('.beatrice-fs');
-    expect(upload).toContain('cat >');
-    expect(upload).toContain("'$HOME'/*");
-    expect(upload).not.toContain('.xdt-server');
-    expect(upload).not.toContain('pkill');
   });
 });
 
@@ -237,10 +244,65 @@ describe('ensureInstalled', () => {
     expect(bufferCalls[0]?.command).toContain('cat >');
     expect(bufferCalls[0]?.command).toContain(`node-${process.versions.node}`);
     expect(bufferCalls[0]?.timeoutMs).toBe(60_000);
+    // Uploads write to a same-directory temp file and `mv -f` it into place
+    // rather than `cat`-ing straight into the final path — a connection
+    // that dies mid-upload must leave the old file intact, not a truncated
+    // one sitting where the daemon expects a complete bundle.
+    expect(bufferCalls[0]?.command).toContain('.upload.$$');
+    expect(bufferCalls[0]?.command).toContain('mv -f');
     expect(bufferCalls[1]?.input).toBe(BUNDLE_BYTES);
     expect(bufferCalls[1]?.command).toContain('file-service.mjs');
+    expect(bufferCalls[1]?.command).toContain('mv -f');
     expect(info.uploaded).toBe(true);
     expect(info.nodeBin).toContain('/.beatrice-fs/node-');
     expect(info.bundlePath).toBe('/home/x/.beatrice-fs/0.1.0/file-service.mjs');
+  });
+
+  it('bundle 文件存在但 --version 报告的 schema 与本客户端不一致 → 视为不可用，重新上传', async () => {
+    const pool = makePool({
+      nodeBin: '/usr/bin/node',
+      nodeVersion: '22.14.0',
+      bundlePresent: true,
+      // Directory name (bundleVersion) matches, but the daemon's own
+      // reported schemaVersion has drifted — exactly the ca7beafa4-style
+      // gap BF-005 was about: presence alone said "fine", it wasn't.
+      fsVersion: { schemaVersion: FILE_SERVICE_SCHEMA_VERSION + 1, bundleVersion: BUNDLE_VERSION },
+    });
+    const info = await ensureInstalled(pool, HOST, {
+      bundleVersion: BUNDLE_VERSION,
+      bundleBytes: BUNDLE_BYTES,
+    });
+    const bufferCalls = pool.calls.filter((c) => Buffer.isBuffer(c.input));
+    expect(bufferCalls).toHaveLength(1);
+    expect(bufferCalls[0]?.command).toContain('file-service.mjs');
+    expect(info.uploaded).toBe(true);
+  });
+
+  it('bundle 存在但从未成功探测过版本（--version 失败/输出不可解析） → 视为不可用，重新上传', async () => {
+    const pool = makePool({
+      nodeBin: '/usr/bin/node',
+      nodeVersion: '22.14.0',
+      bundlePresent: true,
+      fsVersion: null,
+    });
+    const info = await ensureInstalled(pool, HOST, {
+      bundleVersion: BUNDLE_VERSION,
+      bundleBytes: BUNDLE_BYTES,
+    });
+    expect(info.uploaded).toBe(true);
+  });
+
+  it('force:true 即便版本匹配也重新上传', async () => {
+    const pool = makePool({
+      nodeBin: '/usr/bin/node',
+      nodeVersion: '22.14.0',
+      bundlePresent: true,
+    });
+    const info = await ensureInstalled(pool, HOST, {
+      bundleVersion: BUNDLE_VERSION,
+      bundleBytes: BUNDLE_BYTES,
+      force: true,
+    });
+    expect(info.uploaded).toBe(true);
   });
 });

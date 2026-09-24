@@ -1,16 +1,20 @@
 /**
  * Remote file-service install: probe the host, optionally drop a Node binary
  * into ~/.beatrice-fs/node-<ver>/, and upload file-service.mjs into a
- * per-bundle-version directory. Never overwrites an existing bundle, never
- * starts the daemon.
+ * per-bundle-version directory. Skips the upload when a bundle already sits
+ * there and reports the version this client expects (probed via
+ * `--version`, not just file presence — a truncated upload or a build whose
+ * schema drifted without a directory-name bump both look "present" but
+ * are not usable); re-uploads over it atomically otherwise. Never starts
+ * the daemon.
  */
 
 import { readFile } from 'node:fs/promises';
 
 import type { HostEntry } from '../hoststore.js';
 import { shellQuote } from '../target.js';
+import { FILE_SERVICE_SCHEMA_VERSION } from './protocol.js';
 
-export const BEATRICE_FS_ROOT = '$HOME/.beatrice-fs';
 export const MIN_NODE_MAJOR = 20;
 
 const MIN_DISK_FREE_KB = 64 * 1024;
@@ -43,6 +47,13 @@ export interface ProbeResult {
   fsRoot: string;
   bundlePath: string;
   bundlePresent: boolean;
+  /**
+   * What the installed bundle itself reports via `--version`, when a node
+   * binary was available to run it. `null` when no bundle is present, the
+   * probe couldn't run it (e.g. no usable node yet), or its output wasn't
+   * parseable JSON — any of which must be treated the same as "not usable".
+   */
+  fsVersion: { schemaVersion: number; bundleVersion: string } | null;
   homeWritable: boolean;
   noexec: boolean;
   diskFreeKb: number | null;
@@ -87,17 +98,18 @@ export function layoutFor(
   };
 }
 
-export function buildUploadScript(remotePath: string): string {
-  return buildUploadScriptWithMode(remotePath, '644');
-}
-
+/**
+ * Writes stdin to a same-directory temp file, then `mv -f`s it over the
+ * destination. `mv` within one directory is a rename, atomic on POSIX, so a
+ * reader never observes a partially-written bundle — either the old file or
+ * the complete new one, never a truncated one from a connection that died
+ * mid-upload.
+ */
 function buildUploadScriptWithMode(remotePath: string, mode: '644' | '755'): string {
   return [
-    `REMOTE_PATH=${shellQuote(remotePath)}`,
-    `case "$REMOTE_PATH" in`,
-    `  '$HOME'/*) REMOTE_PATH="$HOME/\${REMOTE_PATH#\\$HOME/}" ;;`,
-    `esac`,
-    `mkdir -p "$(dirname "$REMOTE_PATH")" && cat > "$REMOTE_PATH" && chmod ${mode} "$REMOTE_PATH"`,
+    `DEST=${shellQuote(remotePath)}`,
+    `TMP="$DEST.upload.$$"`,
+    `mkdir -p "$(dirname "$DEST")" && cat > "$TMP" && chmod ${mode} "$TMP" && mv -f "$TMP" "$DEST" || { rm -f "$TMP"; exit 1; }`,
   ].join('\n');
 }
 
@@ -114,10 +126,11 @@ FS_BIN="\$FS_ROOT/\$BUNDLE_VERSION/file-service.mjs"
 printf 'FS_ROOT %s\\n' "\$FS_ROOT"
 printf 'FS_BIN %s\\n' "\$FS_BIN"
 if [ -f "\$FS_BIN" ]; then
-  printf 'FS_PRESENT 1\\n'
+  FS_PRESENT=1
 else
-  printf 'FS_PRESENT 0\\n'
+  FS_PRESENT=0
 fi
+printf 'FS_PRESENT %s\\n' "\$FS_PRESENT"
 
 ARCH="\$(uname -m 2>/dev/null || true)"
 printf 'ARCH %s\\n' "\$ARCH"
@@ -169,6 +182,12 @@ if [ -n "\$NODE_BIN" ]; then
 else
   printf 'NODE_MISSING\\n'
 fi
+
+FS_VERSION_JSON=""
+if [ "\$FS_PRESENT" = "1" ] && [ -n "\$NODE_BIN" ]; then
+  FS_VERSION_JSON="\$("\$NODE_BIN" "\$FS_BIN" --version 2>/dev/null || true)"
+fi
+printf 'FS_VERSION_JSON %s\\n' "\$FS_VERSION_JSON"
 
 HOME_WRITABLE=0
 WTEST="\$HOME_DIR/.beatrice-fs-wtest-\$\$"
@@ -228,6 +247,26 @@ export function parseProbeOutput(stdout: string): ProbeResult {
     if (Number.isFinite(n)) diskFreeKb = n;
   }
 
+  const fsVersionRaw = get('FS_VERSION_JSON');
+  let fsVersion: ProbeResult['fsVersion'] = null;
+  if (fsVersionRaw) {
+    try {
+      const parsed: unknown = JSON.parse(fsVersionRaw);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        typeof (parsed as { schemaVersion?: unknown }).schemaVersion === 'number' &&
+        typeof (parsed as { bundleVersion?: unknown }).bundleVersion === 'string'
+      ) {
+        fsVersion = parsed as { schemaVersion: number; bundleVersion: string };
+      }
+    } catch {
+      // Not parseable JSON (truncated bundle, node crashed, `--version` not
+      // supported by an ancient build) — treated the same as "no version
+      // info", which ensureInstalled reads as "not usable, re-upload".
+    }
+  }
+
   return {
     home,
     nodeBin,
@@ -237,6 +276,7 @@ export function parseProbeOutput(stdout: string): ProbeResult {
     fsRoot,
     bundlePath,
     bundlePresent: get('FS_PRESENT') === '1',
+    fsVersion,
     homeWritable: get('HOME_WRITABLE') === '1',
     noexec: get('NOEXEC') === '1',
     diskFreeKb,
@@ -255,6 +295,15 @@ export async function probeFileService(
   return parseProbeOutput(result.stdout);
 }
 
+/** Does the probed bundle match what this client expects, well enough to skip re-upload? */
+function bundleVersionOk(probe: ProbeResult, expectedBundleVersion: string): boolean {
+  return (
+    probe.fsVersion !== null &&
+    probe.fsVersion.schemaVersion === FILE_SERVICE_SCHEMA_VERSION &&
+    probe.fsVersion.bundleVersion === expectedBundleVersion
+  );
+}
+
 export async function ensureInstalled(
   pool: FileServiceExecPool,
   host: HostEntry,
@@ -262,6 +311,8 @@ export async function ensureInstalled(
     bundleVersion: string;
     bundleBytes: Buffer;
     supplyNode?: (arch: string, libc: string) => Promise<Buffer>;
+    /** Re-upload even if the probe reports a matching version. */
+    force?: boolean;
   },
 ): Promise<InstalledInfo> {
   const probe = await probeFileService(pool, host, opts.bundleVersion);
@@ -276,7 +327,8 @@ export async function ensureInstalled(
   }
 
   const needNode = !probe.nodeBin;
-  const needBundle = !probe.bundlePresent;
+  const needBundle =
+    opts.force || !probe.bundlePresent || !bundleVersionOk(probe, opts.bundleVersion);
   if (
     (needNode || needBundle) &&
     probe.diskFreeKb !== null &&
@@ -347,6 +399,12 @@ export async function ensureInstalled(
   }
   if (!finalProbe.bundlePresent) {
     throw new FileServiceInstallError('BUNDLE_START_FAILED', 'bundle missing after upload');
+  }
+  if (needBundle && !bundleVersionOk(finalProbe, opts.bundleVersion)) {
+    throw new FileServiceInstallError(
+      'BUNDLE_START_FAILED',
+      `bundle version mismatch after upload: ${JSON.stringify(finalProbe.fsVersion)}`,
+    );
   }
 
   const layout = layoutFor(finalProbe.home, opts.bundleVersion, finalProbe.nodeVersion ?? undefined);

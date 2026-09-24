@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { HostEntry } from '../hoststore.js';
 import type { SshPool } from '../ssh2/pool.js';
 import { shellQuote } from '../target.js';
-import { FileServiceClient } from './client.js';
+import { FileServiceClient, FileServiceRpcError } from './client.js';
 import { ensureInstalled } from './install.js';
 import { FILE_SERVICE_BUNDLE_VERSION } from './protocol.js';
 
@@ -203,10 +203,20 @@ function readBundleBytes(opts?: { bundleBytes?: Buffer }): Buffer | null {
   }
 }
 
+/**
+ * `force=true` on the retry only: `ensureInstalled` already probes the
+ * bundle's own reported version and re-uploads on a mismatch before this
+ * ever spawns a daemon, so a schema mismatch at handshake time should only
+ * happen for a residual race (the file changed between that probe and this
+ * connect). One forced re-upload + reconnect covers that; capped at one so
+ * a host that can never agree on a schema falls back to the normal 30s
+ * backoff instead of looping forever.
+ */
 async function connectFresh(
   pool: SshPool,
   host: HostEntry,
   opts?: { bundleBytes?: Buffer },
+  forceReinstall = false,
 ): Promise<FileServiceClient | null> {
   const bundleBytes = readBundleBytes(opts);
   if (!bundleBytes) {
@@ -219,6 +229,7 @@ async function connectFresh(
     installed = await ensureInstalled(pool, host, {
       bundleVersion: FILE_SERVICE_BUNDLE_VERSION,
       bundleBytes,
+      force: forceReinstall,
     });
   } catch {
     recordBackoff(host.id);
@@ -259,7 +270,7 @@ async function connectFresh(
   try {
     await client.connect();
     if (client.isDead) throw new Error('dead after handshake');
-  } catch {
+  } catch (err) {
     try {
       stream.kill();
     } catch {
@@ -269,6 +280,9 @@ async function connectFresh(
       client.dispose();
     } catch {
       /* already gone */
+    }
+    if (!forceReinstall && err instanceof FileServiceRpcError && err.code === 'SCHEMA_MISMATCH') {
+      return connectFresh(pool, host, opts, true);
     }
     recordBackoff(host.id);
     return null;
