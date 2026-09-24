@@ -1,9 +1,6 @@
 /** Read-only renderer IPC for Beatrice-owned durable Subagent records. */
 
-import { createHash } from 'node:crypto';
-import path from 'node:path';
-
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
 import {
   SUBAGENT_RUNS_CHANGED_CHANNEL,
   type SubagentCapabilities,
@@ -16,7 +13,7 @@ import {
   type SubagentRunsListResponse,
 } from '@cindy/maker-shared/subagent-workspace';
 
-import { activeOwnerScopeKey, getActiveDataOwnerPushStamp } from '../../appSessionState.js';
+import { getActiveDataOwnerPushStamp } from '../../appSessionState.js';
 import { isAwbBackedSession } from '../../../shared/awbProfile.js';
 import { isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
 import {
@@ -38,97 +35,9 @@ import {
   getSubagentRunDetail,
   getSubagentRunSessionTransport,
   listSubagentRuns,
-  persistSubagentTaskUpdate,
 } from '../subagentRuns.js';
 
 const log = createLogger('subagent-runs-ipc');
-
-const RUN_DIRECTORY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-/**
- * Write-skip cache for reconciliation.
- *
- * Both the list and the detail IPC reconcile, and the remote detail view polls
- * both once a second, so a session with N historical runs produced ~2N SQLite
- * writes per second with nothing changing — every readable run re-wrote its
- * alias rows and main row on each poll, and several controllers multiplied that
- * into write-lock contention.
- *
- * The fingerprint is taken over the *exact payload* that would be persisted
- * rather than a hand-picked field list, so it cannot drift from what the UI
- * renders: a terminal run whose truncated output is later backfilled changes
- * the payload, therefore changes the fingerprint, therefore still writes.
- *
- * Scoped by owner key so a stale entry can never suppress the first write into
- * a replaced database, and bounded so a long-lived process cannot grow it
- * without limit.
- */
-const RECONCILE_FINGERPRINT_SESSION_LIMIT = 64;
-let reconcileFingerprintOwnerKey: string | null = null;
-const reconcileFingerprints = new Map<string, Map<string, string>>();
-
-/** The two projections of one task; a write under either invalidates the other. */
-const RUN_FINGERPRINT_PREFIX = 'run:';
-const DIAGNOSTIC_FINGERPRINT_PREFIX = 'diagnostic:';
-
-function reconcileFingerprintsFor(sessionId: string, ownerKey: string): Map<string, string> {
-  if (reconcileFingerprintOwnerKey !== ownerKey) {
-    reconcileFingerprintOwnerKey = ownerKey;
-    reconcileFingerprints.clear();
-  }
-  let perSession = reconcileFingerprints.get(sessionId);
-  if (!perSession) {
-    if (reconcileFingerprints.size >= RECONCILE_FINGERPRINT_SESSION_LIMIT) {
-      const oldest = reconcileFingerprints.keys().next();
-      if (!oldest.done) reconcileFingerprints.delete(oldest.value);
-    }
-    perSession = new Map();
-    reconcileFingerprints.set(sessionId, perSession);
-  }
-  return perSession;
-}
-
-function reconcileFingerprint(update: unknown, observedAt: number): string {
-  return createHash('sha1').update(JSON.stringify([update, observedAt])).digest('base64');
-}
-
-/** Test-only: forget every cached fingerprint. */
-export function __resetSubagentReconcileFingerprintsForTests(): void {
-  reconcileFingerprintOwnerKey = null;
-  reconcileFingerprints.clear();
-}
-
-/**
- * Serialiser for durable Subagent projection writes.
- *
- * The agent event path writes this projection through the main-process durable
- * FIFO (`enqueueDurableWrite`). Reconciliation used to call
- * `persistSubagentTaskUpdate` directly, so the first sighting of a run could be
- * projected twice: both writers read "no matching row" and both inserted, and
- * no unique constraint stops a duplicate at that visible generation — the
- * sidebar then shows the same Subagent twice and later updates land on only one
- * of the rows.
- *
- * Injected rather than imported: `messagePersistBroadcaster` (which owns the
- * FIFO) already imports `localDb/client` and `localDb/schema`, so importing it
- * back from here would close a module cycle and invert the storage layering.
- * The composition root (`localDb/ipc/registerAll.ts`) already depends upward on
- * main-level modules, so it is the clean place to supply it.
- *
- * An atomic select-then-insert inside one SQLite transaction was the other
- * candidate. It is not reachable cheaply: `DbClient.drizzle` is a
- * `createDrizzleProxy` over a worker transport, so better-sqlite3's synchronous
- * transaction is not available in this process and a transactional op would
- * have to be added to the worker protocol first.
- */
-type DurableWriteEnqueue = <T>(label: string, fn: () => Promise<T> | T) => Promise<T>;
-
-/** No queue injected (unit tests): run inline, preserving the previous shape. */
-const runProjectionWriteDirectly: DurableWriteEnqueue = (_label, fn) =>
-  Promise.resolve().then(fn);
-
-let enqueueProjectionWrite: DurableWriteEnqueue = runProjectionWriteDirectly;
-
 
 const SUBAGENT_PROVIDERS = [
   'claude-code',
@@ -175,8 +84,8 @@ export function broadcastSubagentRunsInvalidated(
  * Is the parent task loaded as a live PI session right now?
  *
  * Injected from the composition root rather than imported, because the storage
- * layer must not reach back into the Maker (see the durable-write note below).
- * Absent means "assume it is" — the pre-existing behaviour, so a caller that
+ * layer must not reach back into main-level modules (`localDb/ipc/registerAll.ts`
+ * wires this up). Absent means "assume it is" — the pre-existing behaviour, so a caller that
  * does not wire this up is unchanged.
  */
 type ParentPiSessionLivePredicate = (sessionId: string) => boolean;
@@ -208,8 +117,8 @@ function maskUnavailableResume<T extends { status: SubagentRunStatus; capabiliti
  * 取一条 Codex 子代理的 harness 原件(任务说明 / 回传结果)。
  *
  * 注入而不是 import:AWB 记录在 Server 上,读它要走 `awb/*` 那条链路,而本层是存储
- * 投影 —— 与上面 `enqueueDurableWrite` 同一条理由,向上依赖由组合根
- * (`registerAll.ts`)提供。没有注入时保持原样(取不到就是取不到),不报错。
+ * 投影 —— 存储层不反向依赖 main 级模块,由组合根(`registerAll.ts`)注入。
+ * 没有注入时保持原样(取不到就是取不到),不报错。
  */
 export type CodexSubagentRecordResolver = (input: {
   providerRunIds: readonly string[];
@@ -270,12 +179,10 @@ async function fillCodexRecord(
 
 export function registerSubagentRunsIpc(
   options: {
-    enqueueDurableWrite?: DurableWriteEnqueue;
     isParentPiSessionLive?: ParentPiSessionLivePredicate;
     readCodexSubagentRecord?: CodexSubagentRecordResolver;
   } = {},
 ): void {
-  enqueueProjectionWrite = options.enqueueDurableWrite ?? runProjectionWriteDirectly;
   isParentPiSessionLive = options.isParentPiSessionLive ?? (() => true);
   resolveCodexSubagentRecord = options.readCodexSubagentRecord ?? null;
   const assertTrustedCaller = (event: Electron.IpcMainInvokeEvent): void => {
