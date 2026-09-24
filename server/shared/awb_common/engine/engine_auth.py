@@ -1012,6 +1012,8 @@ def refresh_access_token(
             via_cli = _refresh_via_cli(latest)
             if via_cli is not None:
                 _note_refresh_result(latest.get("refreshToken"), ok=True)
+                # CLI 自己写回凭证文件、不经 save_oauth,下一轮预续期要在这里排。
+                _schedule_proactive_renewal(via_cli)
                 return via_cli
 
         lock = _acquire_oauth_lock()

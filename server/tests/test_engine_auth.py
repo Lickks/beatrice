@@ -614,6 +614,27 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(out["accessToken"], "at-new")
         self.assertEqual(http_calls["n"], 0)
 
+    def test_refresh_via_cli_schedules_next_renewal(self) -> None:
+        """CLI 写回凭证不经 save_oauth,下一轮预续期必须按新 token 排上。"""
+        self._enable_cli_refresh()
+        now_ms = int(time.time() * 1000)
+        engine_auth.save_oauth(
+            {"accessToken": "at-old", "refreshToken": "rt-1", "expiresAt": now_ms + 1000}
+        )
+        fresh = {
+            "accessToken": "at-new",
+            "refreshToken": "rt-2",
+            "expiresAt": now_ms + 8 * 3600 * 1000,
+        }
+        scheduled: list[dict] = []
+        with patch.object(engine_auth, "_refresh_via_cli", return_value=fresh):
+            with patch.object(
+                engine_auth, "_schedule_proactive_renewal", side_effect=scheduled.append
+            ):
+                out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
+        self.assertEqual(out, fresh)
+        self.assertEqual([o["accessToken"] for o in scheduled], ["at-new"])
+
     def test_refresh_falls_back_to_http_when_cli_does_not_refresh(self) -> None:
         """CLI 没能推进 expiresAt(缺失 / 超时 / 无效)→ 退回直发 HTTP。"""
         self._enable_cli_refresh()

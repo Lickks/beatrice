@@ -39,7 +39,9 @@ function parseEnvMs(name: string, defaultValue: number): number {
   return parseEnvInt(name, defaultValue);
 }
 
-const AWB_OAUTH_REFRESH_TIMEOUT_MS = 12_000;
+// 节点 401 路径会同步跑一次 CLI 刷新(上限 REFRESH_CLI_TIMEOUT_SEC=20s);cc 等
+// oauth_token_refresh 回调最多 30s。取两者之间,别让还在刷的请求被这里先掐掉。
+const AWB_OAUTH_REFRESH_TIMEOUT_MS = 25_000;
 
 async function refreshAwbHostedOAuth(staleToken?: string): Promise<OAuthRefreshResult> {
   const url = (process.env.AWB_OAUTH_REFRESH_URL || '').trim();
