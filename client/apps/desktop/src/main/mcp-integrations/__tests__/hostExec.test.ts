@@ -19,6 +19,7 @@ vi.mock('../../terminal/shellResolver.js', () => ({
 
 import { decodeOutputBuffer } from '../../commands/decodeOutput.js';
 import {
+  createHostExecMcpServer,
   editHostFile,
   planShell,
   readHostFile,
@@ -281,5 +282,16 @@ describe('host_read slicing', () => {
     const r = await readHostFile(file);
     expect(r.content).toBe('a\nb\n');
     expect(r.startLine).toBeUndefined();
+  });
+});
+
+describe('host_exec tool description', () => {
+  it('tells the model gitbash / detached calls do not share the resident shell state', () => {
+    const server = createHostExecMcpServer() as unknown as {
+      _registeredTools: Record<string, { description?: string } | undefined>;
+    };
+    const description = server._registeredTools.host_exec?.description ?? '';
+    expect(description).toContain('只有默认外壳常驻');
+    expect(description).toMatch(/gitbash[\s\S]*detached[\s\S]*一次性进程/);
   });
 });

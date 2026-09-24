@@ -584,6 +584,8 @@ const DESCRIPTION =
   'exitCode 非 0 会如实返回(不算工具错误),由你判断语义。' +
   '**命令跑在这台机器的一条常驻外壳里,状态在多次调用之间保留**:`cd` 换的目录、' +
   '`$env:` / `export` 设的变量、激活的虚拟环境都对后续命令有效,不需要每条都写全路径。' +
+  '只有默认外壳常驻:shell:"gitbash" 和 detached:true 每次都是新开的一次性进程,' +
+  '不继承上次的目录和变量,要在哪个目录跑就每次传 cwd,或在同一条命令里 `cd X && ...`。' +
   '同一会话的命令按调用顺序串行执行(和你的 Bash 工具一样),要并行就自己转后台。' +
   '超时会重置这条外壳(工作目录和已设变量随之丢失);命令里写 `exit` 也会结束它。' +
   '**默认外壳是 PowerShell**(Windows 上 pwsh 优先、退回 Windows PowerShell;' +
@@ -637,7 +639,10 @@ export function createHostExecMcpServer(deps: HostExecDeps = {}): McpServer {
     DESCRIPTION,
     {
       command: z.string().min(1).describe('要在用户本机 shell 里执行的命令(原样传入)'),
-      cwd: z.string().optional().describe('用户本机的工作目录(绝对路径)。省略则用桌面进程当前目录。'),
+      cwd: z.string().optional().describe(
+          '用户本机的工作目录(绝对路径)。省略时默认外壳沿用上一条命令留下的目录;' +
+            'gitbash / detached 用桌面进程当前目录。',
+        ),
       timeoutMs: z
         .number()
         .int()
