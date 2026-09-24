@@ -60,6 +60,45 @@ _WS_CLOSE_REASON_MAX_BYTES = 123
 SSH_RPC_EXECUTOR_WORKERS = 4
 
 
+#: JSON 请求体上限：最大的正文是 20MB 技能 / 插件包的 base64（约 27MB）。
+MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
+#: 按块流式落盘、自己控量的上传端点，不受上面的上限约束。
+_STREAMING_UPLOAD_PATHS = frozenset({"/fs/upload", "/internal/admin/transfer/import"})
+
+
+class _BodySizeLimit:
+    """Refuse oversized request bodies before FastAPI buffers them.
+
+    FastAPI reads and parses the whole body before running auth dependencies,
+    so without this one unauthenticated multi-GB POST lands in the memory of
+    the node process every operator shares.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or scope["path"] in _STREAMING_UPLOAD_PATHS:
+            await self.app(scope, receive, send)
+            return
+        for key, value in scope.get("headers") or ():
+            if key == b"content-length" and value.isdigit() and int(value) > MAX_REQUEST_BODY_BYTES:
+                await JSONResponse({"detail": "request body too large"}, status_code=413)(scope, receive, send)
+                return
+        received = 0
+
+        async def limited_receive() -> Any:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body") or b"")
+                if received > MAX_REQUEST_BODY_BYTES:
+                    raise HTTPException(status_code=413, detail="request body too large")
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
 def _is_ssh_rpc_method(method: str) -> bool:
     """True for every helper-backed method.
 
@@ -422,6 +461,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     )
 
     app = FastAPI(title="Beatrice Execution Node", version="0.1.0")
+    app.add_middleware(_BodySizeLimit)
     app.state.role = "execution-node"
     app.state.settings = settings
     app.state.store = store
