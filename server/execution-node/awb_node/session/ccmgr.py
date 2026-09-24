@@ -364,9 +364,8 @@ class CcMgrHost:
             extra=extra,
         )
         # Session cap (read by cc-mgr SessionRegistry). 值来自引擎中立的共享会话策略
-        # (platform_settings.sessions_max_live);上层若没推下来, 退回 daemon 自己的默认值。
-        if "CC_MGR_MAX_LIVE_SESSIONS" not in child_env:
-            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = extra.get("CC_MGR_MAX_LIVE_SESSIONS", "8")
+        # (platform_settings.sessions_max_live)；上层没推下来就不传这个变量，交给
+        # daemon 用它自己的默认值（cc-mgr session-registry.ts 的 DEFAULT_MAX_LIVE_SESSIONS）。
         if "AWB_OAUTH_REFRESH_URL" not in child_env:
             child_env["AWB_OAUTH_REFRESH_URL"] = extra["AWB_OAUTH_REFRESH_URL"]
         if "AWB_OAUTH_REFRESH_SECRET" not in child_env:

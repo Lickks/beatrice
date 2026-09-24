@@ -313,6 +313,35 @@ def test_daemon_env_drops_server_secrets() -> None:
                     os.environ[name] = value
 
 
+def test_daemon_env_omits_session_cap_when_platform_lookup_fails() -> None:
+    """平台会话上限读取失败、又没有旧版兜底 env 时，不该塞一个跟 daemon 默认值
+    对不上的硬编码值——不传这个变量，交给 daemon 用它自己的默认值。"""
+    from awb_common.admin import platform_settings as ps
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root, bundle=root / "cc-mgr.mjs")
+        saved = {
+            name: os.environ.get(name)
+            for name in ("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS")
+        }
+        for name in saved:
+            os.environ.pop(name, None)
+        orig = ps.sessions_max_live
+        ps.sessions_max_live = lambda: (_ for _ in ()).throw(RuntimeError("platform settings unavailable"))
+        try:
+            op = make_operator()
+            env = host._build_daemon_env(op, op.id)
+            assert "CC_MGR_MAX_LIVE_SESSIONS" not in env
+        finally:
+            ps.sessions_max_live = orig
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+
 def test_daemon_env_passes_log_level_only_when_set() -> None:
     """daemon 的日志级别闸只在节点显式设了 AWB_CC_MGR_LOG_LEVEL 时下发。
 
