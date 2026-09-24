@@ -156,14 +156,7 @@ def _agent_message_as_message(item: dict[str, Any]) -> dict[str, Any]:
 @dataclass
 class GatewayProxyConfig:
     upstream_base: str  # e.g. http://10.0.9.221:3000 or https://api.anthropic.com
-    # Static key (gateway mode). Ignored when key_provider is set and returns a value.
     upstream_key: str = ""
-    # Dynamic credential (subscription mode): returns live OAuth access token.
-    key_provider: KeyProvider | None = None
-    # How to inject the credential toward upstream.
-    # "api_key"  → x-api-key + Authorization: Bearer <key>  (lab gateways)
-    # "bearer"   → Authorization: Bearer <access> only       (Anthropic OAuth)
-    auth_style: str = "api_key"
     bind_host: str = "127.0.0.1"
     bind_port: int = 0  # 0 = ephemeral
     # Label for logs: "gateway" | "subscription"
@@ -204,30 +197,13 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802
         self._forward()
 
-    def _resolve_key(self, cfg: GatewayProxyConfig, *, force_refresh: bool = False) -> str | None:
-        if cfg.key_provider is not None:
-            try:
-                # Subscription provider may accept force_refresh via closure; call plain.
-                key = cfg.key_provider()
-            except TypeError:
-                key = cfg.key_provider()  # type: ignore[misc]
-            except Exception as e:  # noqa: BLE001
-                log.warning("proxy key_provider failed: %s", e)
-                return None
-            if isinstance(key, str) and key.strip():
-                return key.strip()
-            return None
+    def _resolve_key(self, cfg: GatewayProxyConfig) -> str | None:
         k = (cfg.upstream_key or "").strip()
         return k or None
 
-    def _apply_auth(self, headers: dict[str, str], cfg: GatewayProxyConfig, key: str) -> None:
-        style = (cfg.auth_style or "api_key").strip().lower()
-        if style == "bearer":
-            headers["Authorization"] = f"Bearer {key}"
-            # Do not set x-api-key for OAuth access — Anthropic expects Bearer.
-        else:
-            headers["x-api-key"] = key
-            headers["Authorization"] = f"Bearer {key}"
+    def _apply_auth(self, headers: dict[str, str], key: str) -> None:
+        headers["x-api-key"] = key
+        headers["Authorization"] = f"Bearer {key}"
 
     def _forward(self) -> None:
         cfg = self._cfg()
@@ -284,7 +260,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         if not key:
             self.send_error(503, "upstream credential unavailable")
             return
-        self._apply_auth(headers, cfg, key)
+        self._apply_auth(headers, key)
         headers["Host"] = upstream.netloc
         if body:
             headers["Content-Length"] = str(len(body))
@@ -295,32 +271,6 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         )
         if stream is None:
             return
-
-        # One retry on 401 when using dynamic OAuth (token may have just expired).
-        if status == 401 and cfg.key_provider is not None:
-            try:
-                stream.close()
-            except Exception:  # noqa: BLE001
-                pass
-            # Force platform refresh by calling load_oauth(refresh_if_needed=True)
-            # again after a short nudge — provider already refreshes on skew.
-            key2 = self._resolve_key(cfg, force_refresh=True)
-            if key2 and key2 != key:
-                headers2 = {k: v for k, v in headers.items() if k.lower() not in auth_drop}
-                # re-copy non-auth from original request headers
-                headers2 = {}
-                for k, v in self.headers.items():
-                    lk = k.lower()
-                    if lk in hop or lk in auth_drop:
-                        continue
-                    headers2[k] = v
-                self._apply_auth(headers2, cfg, key2)
-                headers2["Host"] = upstream.netloc
-                status, reason, resp_headers, stream = self._upstream_exchange(
-                    upstream, path, body, headers2
-                )
-                if stream is None:
-                    return
 
         try:
             self.send_response(status, reason)
@@ -417,7 +367,7 @@ class GatewayProxy:
         return self.cfg.purpose
 
     def reconfigure(self, **kwargs: Any) -> None:
-        """Hot-swap upstream/key_provider without rebinding the listen port."""
+        """Hot-swap upstream/key without rebinding the listen port."""
         for k, v in kwargs.items():
             if hasattr(self.cfg, k):
                 setattr(self.cfg, k, v)
@@ -510,7 +460,6 @@ def start_from_env(
         GatewayProxyConfig(
             upstream_base=base,
             upstream_key=key,
-            auth_style="api_key",
             bind_host=bind_host,
             bind_port=bind_port,
             purpose="gateway",
@@ -565,7 +514,6 @@ def ensure_codex_proxy_for_operator(
             GatewayProxyConfig(
                 upstream_base=base,
                 upstream_key=key,
-                auth_style="api_key",
                 bind_host=bind_host,
                 bind_port=bind_port,
                 purpose="codex",

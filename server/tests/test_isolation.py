@@ -284,7 +284,6 @@ def test_gateway_proxy_close_does_not_recurse() -> None:
                 bind_host="127.0.0.1",
                 bind_port=0,
                 purpose="gateway",
-                auth_style="api_key",
             )
         )
         url = proxy.start()
@@ -341,7 +340,6 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
                 bind_host="127.0.0.1",
                 bind_port=0,
                 purpose="gateway",
-                auth_style="api_key",
             )
         )
         url = proxy.start()
@@ -447,7 +445,6 @@ def test_gateway_proxy_forwards_sse_without_64k_buffer() -> None:
                 bind_host="127.0.0.1",
                 bind_port=0,
                 purpose="gateway",
-                auth_style="api_key",
             )
         )
         url = proxy.start()
@@ -700,78 +697,6 @@ def test_stop_all_codex_proxies_empty_is_a_noop() -> None:
     assert stop_all_codex_proxies() == 0
 
 
-def test_subscription_proxy_injects_bearer_access_not_in_child() -> None:
-    """Subscription proxy: outbound Bearer=access; child env has only dummy."""
-    import http.server
-    import socketserver
-    import threading
-    import urllib.request
-
-    captured: dict[str, str] = {}
-
-    class _Up(http.server.BaseHTTPRequestHandler):
-        def do_POST(self) -> None:  # noqa: N802
-            length = int(self.headers.get("Content-Length") or 0)
-            _ = self.rfile.read(length) if length else b""
-            captured["authorization"] = self.headers.get("Authorization") or ""
-            captured["x-api-key"] = self.headers.get("x-api-key") or ""
-            body = b'{"ok":true}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args: object) -> None:  # noqa: A003
-            return
-
-    up = socketserver.TCPServer(("127.0.0.1", 0), _Up)
-    up_port = up.server_address[1]
-    t = threading.Thread(target=up.serve_forever, daemon=True)
-    t.start()
-    try:
-        access = "at-live-subscription-access"
-
-        def _provider() -> str | None:
-            return access
-
-        proxy = GatewayProxy(
-            GatewayProxyConfig(
-                upstream_base=f"http://127.0.0.1:{up_port}",
-                key_provider=_provider,
-                auth_style="bearer",
-                purpose="subscription",
-                bind_host="127.0.0.1",
-                bind_port=0,
-            )
-        )
-        url = proxy.start()
-        child = proxy.child_env_overrides()
-        assert child["ANTHROPIC_API_KEY"] == OPERATOR_DUMMY_TOKEN
-        assert access not in child.values()
-        assert "CLAUDE_CODE_OAUTH_TOKEN" not in child
-
-        req = urllib.request.Request(
-            url + "/v1/messages",
-            data=b'{"model":"claude-sonnet-4-5"}',
-            headers={
-                "Content-Type": "application/json",
-                "x-api-key": OPERATOR_DUMMY_TOKEN,
-                "Authorization": f"Bearer {OPERATOR_DUMMY_TOKEN}",
-            },
-            method="POST",
-        )
-        with _no_proxy_urlopen(req, timeout=5) as resp:
-            assert resp.status == 200
-        assert captured["authorization"] == f"Bearer {access}"
-        # OAuth path: no x-api-key required toward Anthropic
-        assert captured.get("x-api-key") in ("", None)
-        proxy.stop()
-    finally:
-        up.shutdown()
-        up.server_close()
-
-
 def test_build_child_env_disables_anthropic_keepalive() -> None:
     settings = make_settings(isolation_env_anthropic_prefix=False)
     source = {"PATH": "/bin", "ANTHROPIC_API_KEY": "secret", "HOME": "/root"}
@@ -924,6 +849,24 @@ def test_doctor_missing_identity_fails() -> None:
         assert "identity" in names
     else:
         assert res["ok"] is False
+
+
+def test_choose_spawn_backend_requires_real_root() -> None:
+    """Having os.setuid on the platform is not root privilege; must check euid."""
+    import awb_common.isolation as iso
+
+    settings = make_settings()
+    orig_geteuid = os.geteuid
+    try:
+        os.geteuid = lambda: 1000  # noqa: SLF001 - simulate non-root
+        assert iso._choose_spawn_backend(settings) == "none"  # noqa: SLF001
+        os.geteuid = lambda: 0  # noqa: SLF001 - simulate root
+        assert iso._choose_spawn_backend(settings) == "setuid"  # noqa: SLF001
+    finally:
+        os.geteuid = orig_geteuid
+    # Explicit kill switch always wins, root or not.
+    settings.isolation_spawn_backend = "none"
+    assert iso._choose_spawn_backend(settings) == "none"  # noqa: SLF001
 
 
 def test_classify_sandbox_host_failure_apparmor() -> None:
