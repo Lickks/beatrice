@@ -204,3 +204,31 @@ def test_download_withdrawn_release_is_404(release_app, tmp_path: Path) -> None:
     response = _download(client, "win32-x64/1.0.0/Beatrice.zip")
     assert response.status_code == 404
     assert response.json()["code"] == "not_found"
+
+
+def test_download_draft_release_is_404(release_app, tmp_path: Path) -> None:
+    """只 upload + save、没点发布的草稿版本不能被未鉴权下载端点直接拿到（S01/BF-002）。"""
+    import asyncio
+
+    app, _store = release_app
+    content = b"draft-payload-" * 512
+    service = app.state.client_releases
+
+    class AsyncFile:
+        def __init__(self, payload: bytes) -> None:
+            import io
+
+            self.stream = io.BytesIO(payload)
+
+        async def read(self, size: int) -> bytes:
+            return self.stream.read(size)
+
+    asset = asyncio.run(
+        service.upload("2.0.0", "win32-x64", "Beatrice.zip", AsyncFile(content))
+    )
+    service.save({"version": "2.0.0", "date": "2026-09-24", "assets": {"win32-x64": asset}})
+    client = TestClient(app)
+
+    response = _download(client, "win32-x64/2.0.0/Beatrice.zip")
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"

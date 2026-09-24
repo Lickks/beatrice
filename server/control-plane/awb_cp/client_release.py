@@ -394,8 +394,8 @@ class ClientReleaseService:
         """下载端点专用：返回「注册资产元数据 + 本地路径」（C2）。
 
         发布元数据是唯一 ETag 权威：sha256 与 size 在上传/登记时已算好入库，
-        下载路径零读盘算哈希。未登记（路径不对应任何 release 资产）或已撤回
-        的资源明确 404；文件缺失或大小与元数据不符同样 404 拒绝发送，
+        下载路径零读盘算哈希。未登记（路径不对应任何 release 资产）、未发布
+        或已撤回的资源一律 404；文件缺失或大小与元数据不符同样 404 拒绝发送，
         绝不现场 hash 兜底。
         """
         parts = PurePosixPath(str(relative or "").replace("\\", "/")).parts
@@ -406,7 +406,7 @@ class ClientReleaseService:
         with self._lock:
             state = self._load()
             release = self._find(state, version)
-        if release is None or release.get("status") == "withdrawn":
+        if release is None or release.get("status") != "published":
             raise ClientReleaseError("file not found", "not_found", 404)
         asset = (release.get("assets") or {}).get(platform)
         if not isinstance(asset, dict) or asset.get("file") != expected_file:
