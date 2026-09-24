@@ -170,6 +170,20 @@ describe('CommandShell', () => {
     shell.close();
   });
 
+  it('always enters an explicitly requested cwd, even when unchanged', async () => {
+    // 上一条命令里 `cd frontend` 过，shell 已不在 /srv/app；调用方显式要 /srv/app 就必须切回去。
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+
+    await shell.run('cd frontend && npm run build', { cwd: '/srv/app' });
+    await shell.run('rm -rf dist', { cwd: '/srv/app', forceCwd: true });
+
+    const cds = stream.writes.filter((w) => /^cd '/m.test(w));
+    expect(cds).toHaveLength(2);
+    expect(cds[1]).toContain("cd '/srv/app'");
+    shell.close();
+  });
+
   it('feeds stdin through a heredoc so the markers are not swallowed', async () => {
     const stream = new FakeShellStream();
     const shell = shellFor(stream);

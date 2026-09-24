@@ -303,12 +303,15 @@ export class CommandShell {
   /**
    * Run one command. `cwd` is the directory the caller wants as a starting
    * point: it is only sent when it changes, so a `cd` the command itself does
-   * survives into the next call, exactly like a real terminal.
+   * survives into the next call, exactly like a real terminal. `forceCwd`
+   * marks a directory the caller asked for explicitly: that one is always
+   * entered, because the shell may have left it via an earlier command's `cd`.
    */
   async run(
     command: string,
     opts: {
       cwd?: string;
+      forceCwd?: boolean;
       input?: string;
       timeoutMs?: number;
       /** Cap on stdout/stderr for this command; defaults to 512KB. */
@@ -336,6 +339,7 @@ export class CommandShell {
     command: string,
     opts: {
       cwd?: string;
+      forceCwd?: boolean;
       input?: string;
       timeoutMs?: number;
       discard?: boolean;
@@ -409,7 +413,7 @@ export class CommandShell {
       }
 
       const lines: string[] = [];
-      if (opts.cwd && opts.cwd !== this.baseCwd) {
+      if (opts.cwd && (opts.forceCwd || opts.cwd !== this.baseCwd)) {
         lines.push(`cd ${shellQuote(opts.cwd)}`);
         this.baseCwd = opts.cwd;
       }

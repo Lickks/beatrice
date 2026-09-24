@@ -344,7 +344,7 @@ export class SshPool {
   async run(
     host: HostEntry,
     command: string,
-    opts: { cwd?: string; input?: string; timeoutMs?: number; secret?: string } = {},
+    opts: { cwd?: string; forceCwd?: boolean; input?: string; timeoutMs?: number; secret?: string } = {},
   ): Promise<SshExecResult & { shellReset: boolean }> {
     const entry = await this.acquire(host, opts.secret);
     if (!entry.shell) entry.shell = new CommandShell(entry.client, host.loginShell);
@@ -357,6 +357,7 @@ export class SshPool {
       try {
         const { freshShell, ...result } = await shell.run(command, {
           cwd: opts.cwd,
+          forceCwd: opts.forceCwd,
           input: opts.input,
           timeoutMs: opts.timeoutMs,
         });

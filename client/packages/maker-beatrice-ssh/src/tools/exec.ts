@@ -55,8 +55,8 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
         .string()
         .optional()
         .describe(
-          '远端起始工作目录（绝对路径）。省略则用本会话绑定的目录。' +
-            '只在与 shell 当前所在目录不同时才切换，所以命令自己 `cd` 过去的位置不会被重置。',
+          '远端起始工作目录（绝对路径）。传了就先 cd 到该目录再执行；' +
+            '省略则沿用 shell 当前所在目录（首次为本会话绑定的目录），命令自己 `cd` 过去的位置会保留到下一次调用。',
         ),
       timeoutMs: z.number().int().positive().max(MAX_TIMEOUT_MS).optional().describe(`超时毫秒数，默认 ${DEFAULT_TIMEOUT_MS}`),
       input: z.string().optional().describe('写入远端命令 stdin 的内容（可选）'),
@@ -78,6 +78,7 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
         // for the next one.
         const run = await pool.run(entry, String(command), {
           cwd: workingDir,
+          forceCwd: cwd !== undefined,
           input: input !== undefined ? String(input) : undefined,
           timeoutMs: Number(timeoutMs) || DEFAULT_TIMEOUT_MS,
         });
