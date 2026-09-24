@@ -18,10 +18,13 @@ vi.mock('@/lib/logger', () => ({
 
 type RpcFn = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
+type ImportProgressPayload = { phase: string };
+
 interface AwbBridge {
   awb: {
     rpc: RpcFn;
     onChanged: (cb: () => void) => () => void;
+    onImportLocalFolderProgress?: (cb: (payload: ImportProgressPayload) => void) => () => void;
   };
 }
 
@@ -34,8 +37,13 @@ function setRpc(next: RpcFn): void {
   (window as unknown as { electronAPI: AwbBridge }).electronAPI.awb.rpc = next;
 }
 
-function installAwbBridge(rpc: RpcFn): { changedListeners: Array<() => void>; bridge: AwbBridge } {
+function installAwbBridge(rpc: RpcFn): {
+  changedListeners: Array<() => void>;
+  importProgressListeners: Array<(payload: ImportProgressPayload) => void>;
+  bridge: AwbBridge;
+} {
   const changedListeners: Array<() => void> = [];
+  const importProgressListeners: Array<(payload: ImportProgressPayload) => void> = [];
   const bridge: AwbBridge = {
     awb: {
       rpc,
@@ -46,10 +54,17 @@ function installAwbBridge(rpc: RpcFn): { changedListeners: Array<() => void>; br
           if (i >= 0) changedListeners.splice(i, 1);
         };
       },
+      onImportLocalFolderProgress: (cb: (payload: ImportProgressPayload) => void) => {
+        importProgressListeners.push(cb);
+        return () => {
+          const i = importProgressListeners.indexOf(cb);
+          if (i >= 0) importProgressListeners.splice(i, 1);
+        };
+      },
     },
   };
   (window as unknown as { electronAPI: unknown }).electronAPI = bridge;
-  return { changedListeners, bridge };
+  return { changedListeners, importProgressListeners, bridge };
 }
 
 function okRpc() {
@@ -184,4 +199,42 @@ describe('useKnownAwbProjects fetch discipline', () => {
     expect(hook.result.current.map((p) => p.name)).toEqual(['alpha']);
     expect(rpc2.mock.calls.length).toBe(2);
     hook.unmount();
-  });});
+  });
+
+  it('导入本机文件夹完成(phase: done)后立即重拉,新工作区不必等 60s TTL', async () => {
+    const { importProgressListeners } = installAwbBridge(okRpc());
+    const { useKnownAwbProjects } = await import('../useKnownAwbProjects');
+
+    const hook = renderHook(() => useKnownAwbProjects());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(hook.result.current.map((p) => p.name)).toEqual(['alpha', 'beta']);
+    expect(currentRpc().mock.calls.length).toBe(2);
+    expect(importProgressListeners.length).toBe(1);
+
+    // 导入过程中的中间阶段不该触发重拉。
+    const rpc2 = vi.fn(async (method: string) => {
+      if (method === 'workspace_list') {
+        return { workspaces: [{ name: 'alpha' }, { name: 'beta' }, { name: 'imported' }] };
+      }
+      if (method === 'ssh_host_list') return { hosts: [] };
+      return null;
+    });
+    setRpc(rpc2);
+    await act(async () => {
+      importProgressListeners.forEach((cb) => cb({ phase: 'uploading' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(rpc2.mock.calls.length).toBe(0);
+
+    // done 阶段:TTL 内也必须立即重拉,新工作区随之出现。
+    await act(async () => {
+      importProgressListeners.forEach((cb) => cb({ phase: 'done' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(hook.result.current.map((p) => p.name)).toEqual(['alpha', 'beta', 'imported']);
+    expect(rpc2.mock.calls.length).toBe(2);
+    hook.unmount();
+  });
+});

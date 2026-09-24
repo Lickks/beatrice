@@ -78,7 +78,6 @@ describe('Shared create project picker', () => {
     // 独立表 —— 归档/删除某目录下所有 session 时,该目录仍保留在最近列表里。
     // 产品模式(AWB)例外:remote 项目不进 recent_workdirs,改读 workspace_list。
     expect(projectPickerOptionsHookSource).toContain('useRecentWorkdirs()');
-    expect(projectPickerOptionsHookSource).toContain('useAwbWorkspaceProjects');
     expect(projectPickerOptionsHookSource).toContain('awbRequireRemoteWorkspace');
     expect(projectPickerOptionsHookSource).toContain('extractDisplayName(');
     expect(projectPickerOptionsHookSource).toContain('getProjectPickerEmptyLabelKey');
@@ -134,6 +133,17 @@ describe('Shared create project picker', () => {
     ]) {
       expect(source).not.toContain('sshProject: true');
     }
+  });
+
+  /**
+   * AWB 工作区与 SSH 项目本就是同一个 useKnownAwbProjects 缓存(workspace_list +
+   * ssh_host_list 只发一组)。这里同时挂 useAwbWorkspaceProjects 会让每个首次挂载
+   * 的选择器界面多打一组重叠的 RPC —— 反向防回退,不许再挂回去。
+   */
+  it('AWB 工作区行直接从 useKnownAwbProjects 取,不再重复挂 useAwbWorkspaceProjects', () => {
+    expect(projectPickerOptionsHookSource).toContain('awbWorkspace: true');
+    expect(projectPickerOptionsHookSource).not.toMatch(/[Uu]seAwbWorkspaceProjects\(/);
+    expect(projectPickerOptionsHookSource).not.toContain("from '@/hooks/useAwbWorkspaceProjects'");
   });
 
   it('automation form uses the same project picker source and popover', () => {

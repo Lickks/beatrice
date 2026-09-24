@@ -54,6 +54,7 @@ let inflight: Promise<void> | null = null;
 const listeners = new Set<(rows: KnownAwbProject[]) => void>();
 let hookSubscriberCount = 0;
 let awbChangeUnsubscribe: (() => void) | null = null;
+let importProgressUnsubscribe: (() => void) | null = null;
 
 function notify(): void {
   for (const fn of listeners) fn(cache);
@@ -181,6 +182,25 @@ function unsubscribeFromAwbWorkspaceChanges(): void {
   awbChangeUnsubscribe = null;
 }
 
+/**
+ * 导入本机文件夹落成新工作区后不会走 awb:changed(那条只覆盖 workspace_delete /
+ * login / logout),这里单独订阅 import 的 done 事件,让新工作区立即出现在
+ * 所有消费方(项目选择器、侧栏分组)而不必等 60s TTL。
+ */
+function subscribeToImportProgress(): void {
+  if (importProgressUnsubscribe) return;
+  const api = window.electronAPI?.awb;
+  if (!api?.onImportLocalFolderProgress) return;
+  importProgressUnsubscribe = api.onImportLocalFolderProgress((payload) => {
+    if (payload.phase === 'done') void refreshKnownAwbProjects();
+  });
+}
+
+function unsubscribeFromImportProgress(): void {
+  importProgressUnsubscribe?.();
+  importProgressUnsubscribe = null;
+}
+
 export function useKnownAwbProjects(): KnownAwbProject[] {
   const [rows, setRows] = useState<KnownAwbProject[]>(cache);
 
@@ -189,12 +209,18 @@ export function useKnownAwbProjects(): KnownAwbProject[] {
   useEffect(() => {
     listeners.add(onChange);
     hookSubscriberCount += 1;
-    if (hookSubscriberCount === 1) subscribeToAwbWorkspaceChanges();
+    if (hookSubscriberCount === 1) {
+      subscribeToAwbWorkspaceChanges();
+      subscribeToImportProgress();
+    }
     void ensureFresh();
     return () => {
       listeners.delete(onChange);
       hookSubscriberCount -= 1;
-      if (hookSubscriberCount === 0) unsubscribeFromAwbWorkspaceChanges();
+      if (hookSubscriberCount === 0) {
+        unsubscribeFromAwbWorkspaceChanges();
+        unsubscribeFromImportProgress();
+      }
     };
   }, [onChange]);
 

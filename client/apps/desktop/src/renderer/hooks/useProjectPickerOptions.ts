@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { extractDisplayName } from '@/features/cc-agent/lib/projectGrouping';
-import { useAwbWorkspaceProjects } from '@/hooks/useAwbWorkspaceProjects';
 import { useKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { useRecentWorkdirs } from '@/hooks/useRecentWorkdirs';
 import { isAwbDefaultWorkdir } from '../../shared/awbProfile';
@@ -30,18 +29,27 @@ function toPosixPath(p: string): string {
  * 注意 SSH 项目只支持 AI 任务:脚本模式 / 前置检查 / 工作副本在调度引擎侧对
  * `ssh://` 是明确拒绝的(代码在那台远端机器上,Server 侧只有空的中转工作区)。
  * 表单要按 isSshProjectWorkdir 把这三项置灰,别让用户建出注定失败的任务。
+ *
+ * AWB 工作区与 SSH 项目都从 useKnownAwbProjects 这一份共享缓存取(host===null
+ * 的行是 AWB 工作区,host 非空的行是 SSH 项目),不再另挂 useAwbWorkspaceProjects
+ * 各自发一组 workspace_list + ssh_host_list RPC —— 两边数据本就是同一个源。
  */
 export function useProjectPickerOptions(): FolderPickerOption[] {
   const productMode = awbRequireRemoteWorkspace();
   const { entries } = useRecentWorkdirs();
-  // Always call the hook (rules of hooks); it no-ops when product mode is off.
-  const { projects: awbProjects } = useAwbWorkspaceProjects(productMode);
   const knownAwbProjects = useKnownAwbProjects();
 
   return useMemo<FolderPickerOption[]>(() => {
     if (productMode) {
-      // `default` is the product dialogue workspace, not a selectable project.
-      const workspaces = awbProjects.filter((project) => !isAwbDefaultWorkdir(project.path));
+      const workspaces = knownAwbProjects
+        .filter((project) => !project.host)
+        .map<FolderPickerOption>((project) => ({
+          key: `awb:${project.name}`,
+          path: `awb://${project.name}`,
+          name: project.name,
+          description: `awb://${project.name}`,
+          awbWorkspace: true,
+        }));
       const sshProjects = knownAwbProjects
         .filter((project) => project.host && project.workingDir.startsWith('ssh://'))
         .map<FolderPickerOption>((project) => ({
@@ -64,7 +72,7 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
         missing: entry.exists === false,
       };
     });
-  }, [productMode, awbProjects, knownAwbProjects, entries]);
+  }, [productMode, knownAwbProjects, entries]);
 }
 
 export function getProjectPickerDisplayName(
