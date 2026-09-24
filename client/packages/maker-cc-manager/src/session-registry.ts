@@ -338,7 +338,7 @@ export interface SessionRegistryOptions {
   /**
    * Max concurrently alive sessions in this daemon (one daemon ≈ one operator).
    * When create() would exceed the cap, the least-recently-active session is
-   * closed first. Default 8. `0` disables the cap.
+   * closed first. Default 5. `0` disables the cap.
    */
   maxLiveSessions?: number;
   /**
@@ -388,7 +388,7 @@ export interface SessionRegistryOptions {
 const DEFAULT_BUFFER_CAPACITY = 4000;
 const DEFAULT_KILL_SETTLE_WATCHDOG_MS = 10_000;
 const DEFAULT_KILL_CLOSE_GRACE_MS = 5_000;
-/** Default: at most 8 live sessions per operator daemon (working-set cap). */
+/** Default: at most 5 live sessions per operator daemon (working-set cap). */
 const DEFAULT_MAX_LIVE_SESSIONS = 5;
 
 export class SessionRegistry {
