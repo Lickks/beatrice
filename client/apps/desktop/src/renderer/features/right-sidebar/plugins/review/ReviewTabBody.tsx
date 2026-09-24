@@ -1046,7 +1046,7 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
 
   const applyPushResult = useCallback(
     (result: ReviewPushResult) => {
-      updateReviewDataFromWrite(result.data);
+      if (result.kind === 'pushed') updateReviewDataFromWrite(result.data);
       return result;
     },
     [updateReviewDataFromWrite],

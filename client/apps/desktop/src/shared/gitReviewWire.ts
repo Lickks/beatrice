@@ -427,7 +427,6 @@ export interface ReviewPushPushedResult {
 
 export interface ReviewPushNeedsForceResult {
   kind: 'needs-force';
-  data: ReviewData;
   remote: string;
   remoteRef: string;
   remoteOid: string;
@@ -445,7 +444,6 @@ export interface ReviewPushNeedsForceResult {
  */
 export interface ReviewPushNeedsConfirmResult {
   kind: 'needs-confirm';
-  data: ReviewData;
   remote: string;
   remoteRef: string;
   remoteBranch: string;

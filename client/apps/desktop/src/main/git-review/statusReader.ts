@@ -226,29 +226,35 @@ const OPERATION_MARKERS: Array<{ name: string; kind: GitOperationKind }> = [
   { name: 'SQUASH_MSG', kind: 'squash' },
 ];
 
-async function readGitPath(repoRoot: string, marker: string): Promise<string | null> {
+/** One `rev-parse` for every marker: each probe is a Server round trip on AWB. */
+async function readGitPaths(repoRoot: string, markers: readonly string[]): Promise<string[] | null> {
   try {
-    const { stdout } = await runGit(['rev-parse', '--git-path', marker], { cwd: repoRoot });
-    const p = stdout.trim();
-    if (!p) return null;
+    const { stdout } = await runGit(
+      ['rev-parse', ...markers.flatMap((marker) => ['--git-path', marker])],
+      { cwd: repoRoot },
+    );
+    const lines = stdout.split(/\r?\n/).map((line) => line.trim());
     // A remote repoRoot is a POSIX path even when the controller is Windows.
     const pathApi = path.posix.isAbsolute(repoRoot) ? path.posix : path;
-    return pathApi.isAbsolute(p) ? p : pathApi.resolve(repoRoot, p);
+    return markers.map((_, index) => {
+      const p = lines[index] ?? '';
+      if (!p) return '';
+      return pathApi.isAbsolute(p) ? p : pathApi.resolve(repoRoot, p);
+    });
   } catch {
     return null;
   }
 }
 
 export async function readInProgressState(repoRoot: string): Promise<GitInProgressState[]> {
-  const result: GitInProgressState[] = [];
-  for (const marker of OPERATION_MARKERS) {
-    const gitPath = await readGitPath(repoRoot, marker.name);
-    if (!gitPath) continue;
-    if (await reviewWorktreePathExists(gitPath)) {
-      result.push({ kind: marker.kind, marker: marker.name, path: gitPath });
-    }
-  }
-  return result;
+  const gitPaths = await readGitPaths(repoRoot, OPERATION_MARKERS.map((marker) => marker.name));
+  if (!gitPaths) return [];
+  const exists = await Promise.all(
+    gitPaths.map((gitPath) => (gitPath ? reviewWorktreePathExists(gitPath) : false)),
+  );
+  return OPERATION_MARKERS.flatMap((marker, index) =>
+    exists[index] ? [{ kind: marker.kind, marker: marker.name, path: gitPaths[index] }] : [],
+  );
 }
 
 export async function readStatus(scope: ReviewScope): Promise<ReviewStatus> {
@@ -265,14 +271,17 @@ export async function readStatus(scope: ReviewScope): Promise<ReviewStatus> {
       dirty: false,
     };
   }
-  const { stdout } = await runGit(['status', '--porcelain=2', '-z', '--branch', '--renames', '--untracked-files=all'], {
-    cwd: scope.repoRoot,
-    maxStdoutBytes: STATUS_MAX_STDOUT_BYTES,
-  });
-  const status = parsePorcelainV2Status(stdout, scope);
   // SSH review is read-only regardless of merge/rebase markers. Never probe a
   // controlled-side path with the controller's local fs APIs.
-  status.inProgress = scope.source === 'remote' ? [] : await readInProgressState(scope.repoRoot);
+  const [{ stdout }, inProgress] = await Promise.all([
+    runGit(['status', '--porcelain=2', '-z', '--branch', '--renames', '--untracked-files=all'], {
+      cwd: scope.repoRoot,
+      maxStdoutBytes: STATUS_MAX_STDOUT_BYTES,
+    }),
+    scope.source === 'remote' ? [] : readInProgressState(scope.repoRoot),
+  ]);
+  const status = parsePorcelainV2Status(stdout, scope);
+  status.inProgress = inProgress;
   if (status.inProgress.length > 0) status.writeDisabledReasons.push('in-progress');
   return status;
 }

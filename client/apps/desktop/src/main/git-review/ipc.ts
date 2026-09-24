@@ -459,10 +459,9 @@ export async function runReviewPush(
       const scope = await deps.resolveScope(sessionId);
       const status = await deps.readStatus(scope);
       const push = await pushBranch(status.scope, status, confirmForce, confirmProtected);
+      // Nothing changed until the user confirms; skip the full review re-read.
+      if (push.kind === 'needs-force' || push.kind === 'needs-confirm') return push;
       const data = await readReviewData(sessionId, deps);
-      if (push.kind === 'needs-force' || push.kind === 'needs-confirm') {
-        return { data, ...push };
-      }
       return { data, ...push, aheadBehind: data.scope.aheadBehind };
     });
   } catch (err) {
