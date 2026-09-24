@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { AwbPublicSnapshot } from '../../shared/awbProfile.js';
+import { createLogger } from '../logger.js';
 import { atomicWriteFileSync } from '../utils/atomicWriteFile.js';
 import {
   bakedInAwbControlPlaneUrl,
   tryNormalizeAwbControlPlaneUrl,
 } from './controlPlaneUrl.js';
+
+const log = createLogger('awb/store');
 
 const FILE_NAME = 'awb-session.json';
 
@@ -100,12 +103,30 @@ export function parseStoredAwbSessionCredentials(raw: unknown): AwbSessionCreden
   return credentials;
 }
 
+/** 读盘时遇到的瞬时 I/O 错误(EBUSY/EPERM/EACCES/EMFILE 等)——文件本身可能没坏,
+ *  不删文件、也不能把这次的空状态当结果缓存下来,下次调用要重读。 */
+class AwbStateReadIoError extends Error {}
+
 function readRaw(): AwbConnectionState {
+  const p = filePath();
+  if (!fs.existsSync(p)) return { ...EMPTY_STATE };
+
+  let text: string;
   try {
-    const p = filePath();
-    if (!fs.existsSync(p)) return { ...EMPTY_STATE };
-    const text = fs.readFileSync(p, 'utf8');
-    if (text.length > 64 * 1024) return { ...EMPTY_STATE };
+    text = fs.readFileSync(p, 'utf8');
+  } catch (err) {
+    log.warn('awb-session.json read failed (transient I/O error); keeping file, will retry', {
+      code: (err as NodeJS.ErrnoException)?.code ?? null,
+    });
+    throw new AwbStateReadIoError(err instanceof Error ? err.message : String(err));
+  }
+
+  if (text.length > 64 * 1024) {
+    log.warn('awb-session.json exceeds 64KB; treating as empty for this read');
+    return { ...EMPTY_STATE };
+  }
+
+  try {
     const raw = JSON.parse(text) as Partial<AwbConnectionState> & Record<string, unknown>;
     const profile = raw.profile ? parseStoredAwbSessionCredentials(raw.profile) : null;
     return {
@@ -117,9 +138,14 @@ function readRaw(): AwbConnectionState {
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
       terminalTabsOwner: typeof raw.terminalTabsOwner === 'string' ? raw.terminalTabsOwner : null,
     };
-  } catch {
+  } catch (err) {
+    // JSON 解析失败,或字段校验(requiredString / requiredExpiry / URL 协议)没过:
+    // 文件内容本身不可用,删掉重置为空状态。
+    log.warn('awb-session.json invalid; credentials reset', {
+      reason: err instanceof Error ? err.message : String(err),
+    });
     try {
-      fs.rmSync(filePath(), { force: true });
+      fs.rmSync(p, { force: true });
     } catch {
       // Best effort cleanup of incompatible state.
     }
@@ -147,7 +173,16 @@ export function onAwbSessionCredentialsChanged(listener: () => void): () => void
 }
 
 export function readAwbState(): AwbConnectionState {
-  if (!cache) cache = readRaw();
+  if (cache) return cache;
+  try {
+    cache = readRaw();
+  } catch (err) {
+    if (err instanceof AwbStateReadIoError) {
+      // 瞬时 I/O 错误:这次调用看到空状态,但不缓存——下次调用会重新读盘。
+      return { ...EMPTY_STATE };
+    }
+    throw err;
+  }
   return cache;
 }
 
