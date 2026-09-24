@@ -212,6 +212,7 @@ export function FolderPickerPopover({
   };
 
   const handleRemoveProject = (project: FolderPickerOption) => {
+    if (project.sshProject) return;
     if (project.awbWorkspace) {
       // AWB 行不在 recent_workdirs 里，「移除」对它没有意义；X 的语义是删除项目。
       setAwbDeleteName(awbWorkspaceNameFromWorkingDir(project.path));
@@ -227,9 +228,9 @@ export function FolderPickerPopover({
   const renderProject = (project: FolderPickerOption) => {
 const canRemove = project.awbWorkspace
     ? isAwbWorkspaceDeletable(awbWorkspaceNameFromWorkingDir(project.path))
-    : !project.remoteDevice && !project.sshProject
-      ? true
-      : onRemoveRemoteProject !== undefined;
+    : project.sshProject
+      ? false
+      : !project.remoteDevice || onRemoveRemoteProject !== undefined;
     return (
       /* 行容器**不可交互**(Codex review P1):选择与删除是**兄弟**控件。
          之前为了避开 <button> 里嵌 <button> 的非法 HTML,把外层改成 div[role="button"] ——
