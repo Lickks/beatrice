@@ -30,6 +30,8 @@ import {
   buildMobileClientPromptNote,
   shouldPrependMobileClientPromptNote,
 } from './mobileClientPromptNote.js';
+import { getResolvedMainLocale } from '../i18n.js';
+import { buildUiLanguageErrorNote, turnUiLanguageFromSendOpts } from './uiLanguageErrorNote.js';
 import type { MakerSessionCreateOpts } from './sessionRequest.js';
 
 type CreateOpts = MakerSessionCreateOpts;
@@ -64,6 +66,8 @@ type MakerSendOptions = {
    * 入队时的 async context 早已结束,只靠 isMobileClientInvoke() 实际读不到来源。
    */
   fromMobileClient?: boolean;
+  /** Coordinator-stamped interface language. Direct wire values are stripped. */
+  uiLanguage?: string;
   persistUserMessage?: {
     clientId?: unknown;
     content?: unknown;
@@ -911,9 +915,17 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         && shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
           ? buildMobileClientPromptNote()
           : null;
-      const outgoing = mobileClientNote
+      const withMobileNote = mobileClientNote
         ? prependNoteToWireUserMessage(withPlanReconcile as HandoffWireMessage, mobileClientNote)
         : withPlanReconcile;
+      // 界面语言说明:与手机说明同层、同占位规则(原生命令必须留在消息开头)。跟随
+      // 发起端(本机 / mobile / scheduler 排队)声明的界面语言,取不到落回 main 语言。
+      const uiLanguageNote = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+        ? buildUiLanguageErrorNote(turnUiLanguageFromSendOpts(so, getResolvedMainLocale()))
+        : null;
+      const outgoing = uiLanguageNote
+        ? prependNoteToWireUserMessage(withMobileNote as HandoffWireMessage, uiLanguageNote)
+        : withMobileNote;
       const meta = await deps.getSessionMeta(sessionId).catch(() => null);
       let persistUserMessage = readPersistUserMessageOption(so);
       const topLevelClearBoundary = normalizeExpectedClearBoundary(so.expectedClearBoundaryMs);

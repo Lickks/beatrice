@@ -56,6 +56,19 @@ void i18n.use(initReactI18next).init({
     // @cindy/maker-shared/branding 的 BRAND_NAME(见该文件对"不跟随改名"标识符的说明)。
     defaultVariables: { appName: BRAND_NAME },
   },
+  parseMissingKeyHandler(key: string, defaultValue?: string) {
+    if (
+      (key.startsWith('ipcError.') || key.startsWith('chat.remoteError.')) &&
+      key !== 'ipcError.INTERNAL'
+    ) {
+      const lng = i18n.resolvedLanguage || i18n.language;
+      const fallback =
+        i18n.getResource(lng, 'common', 'ipcError.INTERNAL') ??
+        i18n.getResource('en', 'common', 'ipcError.INTERNAL');
+      if (typeof fallback === 'string') return fallback;
+    }
+    return defaultValue ?? key;
+  },
   returnNull: false,
 });
 

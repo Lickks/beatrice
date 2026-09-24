@@ -204,6 +204,7 @@ export interface AgentInputSendOpts {
    * 最终 wire 消息。**由 main 构造,不是 wire 输入。**
    */
   fromMobileClient?: boolean;
+  uiLanguage?: string;
   /** Main-owned clear token captured when this input became active. */
   expectedClearBoundaryMs?: number | null;
   /** Main-owned input generation captured before async preparation. */
@@ -2010,6 +2011,7 @@ export class AgentInputCoordinator {
             : {}),
           // 同 drain:steer 投递也在入队时的 async context 之外。
           ...(item.fromMobileClient ? { fromMobileClient: true } : {}),
+          ...(item.uiLanguage ? { uiLanguage: item.uiLanguage } : {}),
         },
       );
       if (steerResult === 'restart-as-new-turn') {
@@ -3758,6 +3760,7 @@ export class AgentInputCoordinator {
           ...(head.origin?.kind === 'scheduler' ? { origin: head.origin } : {}),
           // 手机来源透传到 send 事务:drain 已脱离入队时的 async context。
           ...(head.fromMobileClient ? { fromMobileClient: true } : {}),
+          ...(head.uiLanguage ? { uiLanguage: head.uiLanguage } : {}),
           persistUserMessage: {
             clientId: head.clientId,
             content: head.persistedContent,

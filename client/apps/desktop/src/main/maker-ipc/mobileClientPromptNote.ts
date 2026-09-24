@@ -148,12 +148,14 @@ export function stripMainOnlySendOpts(sendOpts: unknown): unknown {
     !('expectedTurnGeneration' in opts) &&
     !('steerMode' in opts) &&
     !('inputAbortSignal' in opts) &&
-    !('signal' in opts)
+    !('signal' in opts) &&
+    !('uiLanguage' in opts)
   ) {
     return sendOpts;
   }
   const {
     fromMobileClient: _ignoredMobile,
+    uiLanguage: _ignoredUiLanguage,
     expectedInputGeneration: _ignoredGeneration,
     expectedTurnSession: _ignoredTurnSession,
     expectedTurnGeneration: _ignoredTurnGeneration,

@@ -14,6 +14,21 @@ import {
 } from '../makerSendTransaction';
 import type { MakerSessionCreateOpts } from '../sessionRequest';
 import { CredentialModeSwitchBusyError } from '../../maker-host/codex-credential-switch';
+import { getResolvedMainLocale } from '../../i18n';
+import { buildMobileClientPromptNote } from '../mobileClientPromptNote';
+import { buildUiLanguageErrorNote } from '../uiLanguageErrorNote';
+
+function uiLanguageNote(): string {
+  return buildUiLanguageErrorNote(getResolvedMainLocale());
+}
+
+function withUiLanguageNote(content: string): string {
+  return `${uiLanguageNote()}\n\n${content}`;
+}
+
+function withUiLanguageUserMessage(content: string): { type: 'user'; content: string } {
+  return { type: 'user', content: withUiLanguageNote(content) };
+}
 
 function createSession(overrides: Partial<MakerSendTransactionSession> = {}): MakerSendTransactionSession {
   return {
@@ -130,7 +145,7 @@ describe('maker SEND transaction', () => {
     });
     expect(deps.prepareSendUserMessage).toHaveBeenCalledWith('session-1', { type: 'user', content: 'hello' });
     expect(session.send).toHaveBeenCalledWith(
-      { type: 'user', content: 'hello' },
+      withUiLanguageUserMessage('hello'),
       expect.objectContaining({
         logTitle: '现有会话',
         messageUuid: 'message-uuid',
@@ -233,7 +248,7 @@ describe('maker SEND transaction', () => {
     );
 
     expect(session.send).toHaveBeenCalledWith(
-      { type: 'user', content: 'hb prompt' },
+      withUiLanguageUserMessage('hb prompt'),
       expect.objectContaining({ origin }),
     );
     expect(deps.createDbMessage).toHaveBeenCalledWith(
@@ -266,7 +281,7 @@ describe('maker SEND transaction', () => {
     );
 
     expect(session.send).toHaveBeenCalledWith(
-      { type: 'user', content: 'orca prompt' },
+      withUiLanguageUserMessage('orca prompt'),
       expect.not.objectContaining({ origin }),
     );
     expect(deps.createDbMessage).toHaveBeenCalledWith(
@@ -1015,6 +1030,58 @@ describe('maker SEND transaction', () => {
     expect(lazySession.send).toHaveBeenCalled();
   });
 
+  it('activates a forked Pi business session once with the latest DB route on its first send', async () => {
+    const lazySession = createSession({
+      id: 'forked-pi-session',
+      agentKind: 'pi',
+      workDir: 'D:\\forked-pi',
+    });
+    const reconcileCreateOptsWithDb = vi.fn(async (_sessionId, createOpts) => {
+      createOpts.agentKind = 'pi';
+      createOpts.model = 'gpt-5.5';
+      createOpts.providerId = 'xd';
+      createOpts.resumeSessionId = 'pi-fork-jsonl';
+    });
+    const { deps } = createDeps({
+      getSession: vi.fn(() => undefined),
+      reconcileCreateOptsWithDb,
+      bootstrapSession: vi.fn(async () => ({
+        session: lazySession,
+        didInjectOrcaInstructions: false,
+        didInjectProjectContext: false,
+      })),
+    });
+    const transaction = createMakerSendTransaction(deps);
+    const staleCreateOpts: MakerSessionCreateOpts = {
+      id: 'forked-pi-session',
+      agentKind: 'pi',
+      workingDir: 'D:\\forked-pi',
+      model: 'chatgpt/gpt-5.5',
+      providerId: 'openai',
+      resumeSessionId: 'stale-pi-session',
+    };
+
+    await expect(
+      transaction.sendToAgentAccepted('forked-pi-session', 'first fork message', staleCreateOpts),
+    ).resolves.toMatchObject({
+      accepted: true,
+      outcome: { kind: 'session-dispatch', dispatched: true },
+    });
+
+    expect(reconcileCreateOptsWithDb).toHaveBeenCalledOnce();
+    expect(deps.bootstrapSession).toHaveBeenCalledOnce();
+    expect(deps.bootstrapSession).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'forked-pi-session',
+      agentKind: 'pi',
+      model: 'gpt-5.5',
+      providerId: 'xd',
+      resumeSessionId: 'pi-fork-jsonl',
+    }));
+    expect(deps.broadcastSessionCreated).toHaveBeenCalledOnce();
+    expect(lazySession.send).toHaveBeenCalledOnce();
+    expect(lazySession.send).toHaveBeenCalledWith(withUiLanguageNote('first fork message'), expect.anything());
+  });
+
   it('returns lazy-create failure without dispatching when bootstrap fails', async () => {
     const { deps } = createDeps({
       getSession: vi.fn(() => undefined),
@@ -1350,8 +1417,7 @@ describe('mobile client prompt note', () => {
     });
 
     const sent = vi.mocked(session.send).mock.calls[0]?.[0];
-    expect(sent).toEqual(expect.stringMatching(/^\[客户端说明\]/));
-    expect(sent).toEqual(expect.stringMatching(/\n\nhello$/));
+    expect(sent).toBe(`${uiLanguageNote()}\n\n${buildMobileClientPromptNote()}\n\nhello`);
     expect(vi.mocked(deps.createDbMessage).mock.calls[0]?.[1].content).toBe('hello');
   });
 
@@ -1379,7 +1445,7 @@ describe('mobile client prompt note', () => {
     await transaction.sendToAgentAccepted('session-1', '/compact');
 
     const sent = vi.mocked(session.send).mock.calls[0]?.[0];
-    expect(sent).toEqual(expect.stringMatching(/^\[客户端说明\]/));
+    expect(sent).toBe(`${uiLanguageNote()}\n\n${buildMobileClientPromptNote()}\n\n/compact`);
   });
 
   it('applies the same command bypass to coordinator-drained mobile messages', async () => {
@@ -1419,7 +1485,7 @@ describe('session-agent-switch handoff injection', () => {
 
     // wire:前缀注入
     expect(session.send).toHaveBeenCalledWith(
-      { type: 'user', content: 'HANDOFF-TEXT\n\n新消息' },
+      withUiLanguageUserMessage('HANDOFF-TEXT\n\n新消息'),
       expect.anything(),
     );
     // 落库:用户原文,不带交接段(display 与 sent 分离)
@@ -1444,7 +1510,7 @@ describe('session-agent-switch handoff injection', () => {
     expect(consumePendingHandoff).not.toHaveBeenCalled();
   });
 
-  it('无 pending 时 wire payload 原样透传', async () => {
+  it('无 pending 时不注入交接段', async () => {
     const consumePendingHandoff = vi.fn();
     const { deps, session } = createDeps({
       peekPendingHandoff: vi.fn(async () => null),
@@ -1453,7 +1519,7 @@ describe('session-agent-switch handoff injection', () => {
     const transaction = createMakerSendTransaction(deps);
 
     await transaction.sendToAgentAccepted('session-1', { type: 'user', content: '新消息' }, undefined, {});
-    expect(session.send).toHaveBeenCalledWith({ type: 'user', content: '新消息' }, expect.anything());
+    expect(session.send).toHaveBeenCalledWith(withUiLanguageUserMessage('新消息'), expect.anything());
     expect(consumePendingHandoff).not.toHaveBeenCalled();
   });
 
@@ -1468,7 +1534,7 @@ describe('session-agent-switch handoff injection', () => {
     });
 
     expect(session.send).toHaveBeenCalledWith(
-      { type: 'user', content: 'RECONCILE-NOTE\n\n新消息' },
+      withUiLanguageUserMessage('RECONCILE-NOTE\n\n新消息'),
       expect.anything(),
     );
     const persisted = vi.mocked(deps.createDbMessage).mock.calls[0]?.[1];
@@ -1487,7 +1553,7 @@ describe('session-agent-switch handoff injection', () => {
       persistUserMessage: { clientId: 'client-1', content: '{"text":"新消息","images":[],"files":[]}' },
     });
     expect(session.send).toHaveBeenCalledWith(
-      { type: 'user', content: 'RECONCILE-NOTE\n\nHANDOFF-TEXT\n\n新消息' },
+      withUiLanguageUserMessage('RECONCILE-NOTE\n\nHANDOFF-TEXT\n\n新消息'),
       expect.anything(),
     );
   });
@@ -1502,7 +1568,7 @@ describe('session-agent-switch handoff injection', () => {
       origin: { kind: 'scheduler', scheduleId: 's1', scheduleName: 'n' },
     });
     expect(session.send).toHaveBeenLastCalledWith(
-      { type: 'user', content: '定时活' },
+      withUiLanguageUserMessage('定时活'),
       expect.anything(),
     );
 
@@ -1511,7 +1577,7 @@ describe('session-agent-switch handoff injection', () => {
       persistUserMessage: { clientId: 'c2', content: '继续', autoResume: true },
     });
     expect(session.send).toHaveBeenLastCalledWith(
-      { type: 'user', content: '继续' },
+      withUiLanguageUserMessage('继续'),
       expect.anything(),
     );
 
@@ -1520,7 +1586,7 @@ describe('session-agent-switch handoff injection', () => {
       persistUserMessage: { clientId: 'c3', content: '{"text":"/compact","images":[],"files":[]}' },
     });
     expect(session.send).toHaveBeenLastCalledWith(
-      { type: 'user', content: '/compact' },
+      withUiLanguageUserMessage('/compact'),
       expect.anything(),
     );
 
@@ -1529,14 +1595,14 @@ describe('session-agent-switch handoff injection', () => {
       persistUserMessage: { clientId: 'c4', content: '{"text":"[UI_ACTION_TRIGGER]Continue"}' },
     });
     expect(session.send).toHaveBeenLastCalledWith(
-      { type: 'user', content: '[UI_ACTION_TRIGGER]Continue' },
+      withUiLanguageUserMessage('[UI_ACTION_TRIGGER]Continue'),
       expect.anything(),
     );
 
     // 不落可显示 user 行的派发(无 persistUserMessage)
     await transaction.sendToAgentAccepted('session-1', { type: 'user', content: '内部控制' }, undefined, {});
     expect(session.send).toHaveBeenLastCalledWith(
-      { type: 'user', content: '内部控制' },
+      withUiLanguageUserMessage('内部控制'),
       expect.anything(),
     );
 
@@ -1563,7 +1629,7 @@ describe('session-agent-switch handoff injection', () => {
       },
     );
     expect(session.send).toHaveBeenLastCalledWith(
-      { type: 'user', content: 'RECONCILE-NOTE\n\n/tmp/build.log 为什么失败' },
+      withUiLanguageUserMessage('RECONCILE-NOTE\n\n/tmp/build.log 为什么失败'),
       expect.anything(),
     );
 
@@ -1580,7 +1646,7 @@ describe('session-agent-switch handoff injection', () => {
       },
     );
     expect(session.send).toHaveBeenLastCalledWith(
-      { type: 'user', content: '/compact' },
+      withUiLanguageUserMessage('/compact'),
       expect.anything(),
     );
 
@@ -1597,7 +1663,7 @@ describe('session-agent-switch handoff injection', () => {
       },
     );
     expect(session.send).toHaveBeenLastCalledWith(
-      { type: 'user', content: 'RECONCILE-NOTE\n\n解释一下 /compact 做了什么' },
+      withUiLanguageUserMessage('RECONCILE-NOTE\n\n解释一下 /compact 做了什么'),
       expect.anything(),
     );
   });
@@ -1631,7 +1697,7 @@ describe('session-agent-switch handoff injection', () => {
     const transaction = createMakerSendTransaction(deps);
 
     await transaction.sendToAgentAccepted('session-1', { type: 'user', content: '新消息' }, undefined, {});
-    expect(session.send).toHaveBeenCalledWith({ type: 'user', content: '新消息' }, expect.anything());
+    expect(session.send).toHaveBeenCalledWith(withUiLanguageUserMessage('新消息'), expect.anything());
   });
 
   it('lazy-create 前调用 reconcileCreateOptsWithDb 以 DB 行校正 createOpts', async () => {
@@ -1725,8 +1791,10 @@ describe('session-agent-switch handoff injection', () => {
     const newSend = vi.mocked((newEngineSession as unknown as MakerSendTransactionSession).send);
     expect(newSend).toHaveBeenCalledTimes(1);
     const [sentMessage, sentOpts] = newSend.mock.calls[0];
-    expect((sentMessage as { content: string }).content.startsWith('[切换交接]')).toBe(true);
-    expect((sentMessage as { content: string }).content).toContain('PR #193 heartbeat prompt');
+    const sentContent = (sentMessage as { content: string }).content;
+    expect(sentContent.startsWith(uiLanguageNote())).toBe(true);
+    expect(sentContent.indexOf('[切换交接]')).toBeGreaterThan(uiLanguageNote().length);
+    expect(sentContent.indexOf('PR #193 heartbeat prompt')).toBeGreaterThan(sentContent.indexOf('[切换交接]'));
     expect((sentOpts as { origin?: unknown })?.origin).toEqual(schedulerOrigin);
     // 4. 落库是用户原文,不含交接段(display 与 sent 分离)。
     const persisted = vi.mocked(deps.createDbMessage).mock.calls[0]?.[1];
