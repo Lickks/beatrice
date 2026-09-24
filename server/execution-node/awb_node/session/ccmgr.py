@@ -463,6 +463,22 @@ class CcMgrHost:
         ensure_os_tree(op, self._settings)
         child_env = self._build_daemon_env(op, operator_id)
 
+        from awb_common.engine import ENGINE_CLAUDE, engine_auth
+
+        if engine_auth.get_mode(ENGINE_CLAUDE) == engine_auth.MODE_SUBSCRIPTION and not child_env.get(
+            "CLAUDE_CODE_OAUTH_TOKEN"
+        ):
+            # 订阅模式的凭证就是那个 OAuth token，finalize_child_env 拿不到就只会
+            # 把 ANTHROPIC_* 剥掉、不抛错——daemon 会带着零凭证正常起来，直到用户
+            # 发第一条消息才在 Claude SDK 内部认证失败，报错含糊也无法自愈。与
+            # codex_host._spawn_daemon 的 codex_credential_lock_missing 对齐：
+            # 直接拒绝 spawn，桌面下次连接会重试，凭证恢复后自愈。
+            log_handle.close()
+            raise CcMgrError(
+                "Claude 订阅凭证未就绪：平台没有可用的 OAuth token，拒绝启动 cc-mgr",
+                "ccmgr_credential_missing",
+            )
+
         try:
             proc = spawn_as_operator(
                 self._settings,

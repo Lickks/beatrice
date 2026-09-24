@@ -182,6 +182,79 @@ def test_ensure_daemon_kills_only_when_socket_dead() -> None:
         assert calls == [f"stop:{op.id}", f"kill:{op.id}", "spawn"]
 
 
+def test_spawn_daemon_fails_closed_when_subscription_mode_has_no_oauth_token(monkeypatch) -> None:
+    """订阅模式下 child env 没有任何 OAuth token 时必须拒绝 spawn（对齐 codex_host
+    的 codex_credential_lock_missing）,而不是带着零凭证起一个永远认证失败的 daemon。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "cc-mgr.mjs"
+        bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        host = _AlwaysEnabledHost(
+            Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+        )
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        sock = host.socket_path(op.id, op)
+
+        from awb_common.engine import engine_auth
+
+        monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
+        monkeypatch.setattr("awb_node.session.ccmgr.ensure_os_tree", lambda *_a, **_k: None)
+
+        def _unexpected_spawn(*_a, **_k):
+            raise AssertionError("spawn_as_operator must not be called when credentials are missing")
+
+        monkeypatch.setattr("awb_node.session.ccmgr.spawn_as_operator", _unexpected_spawn)
+
+        try:
+            host._spawn_daemon(op.id, op, sock)
+        except CcMgrError as e:
+            assert e.code == "ccmgr_credential_missing"
+        else:
+            raise AssertionError("expected ccmgr_credential_missing")
+
+
+def test_spawn_daemon_gateway_mode_is_not_blocked_by_credential_check(monkeypatch) -> None:
+    """网关/API key 模式不查订阅 OAuth token, 闸只对订阅模式生效。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "cc-mgr.mjs"
+        bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        host = _AlwaysEnabledHost(
+            Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+        )
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        sock = host.socket_path(op.id, op)
+
+        from awb_common.engine import engine_auth
+
+        monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
+        monkeypatch.setattr("awb_node.session.ccmgr.ensure_os_tree", lambda *_a, **_k: None)
+
+        reached: list[bool] = []
+
+        def _fake_spawn(*_a, **_k):
+            reached.append(True)
+            raise RuntimeError("stop before actually spawning a process")
+
+        monkeypatch.setattr("awb_node.session.ccmgr.spawn_as_operator", _fake_spawn)
+
+        try:
+            host._spawn_daemon(op.id, op, sock)
+        except CcMgrError as e:
+            # 走到了 spawn_as_operator，只是被我们的假实现挡下——证明没有被
+            # 订阅凭证检查提前拦截。
+            assert e.code == "ccmgr_spawn_failed"
+        else:
+            raise AssertionError("expected ccmgr_spawn_failed")
+        assert reached == [True]
+
+
 def test_ensure_daemon_raises_when_disabled() -> None:
     with tempfile.TemporaryDirectory() as td:
         host = make_host(Path(td), bundle=None)
