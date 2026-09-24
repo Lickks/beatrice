@@ -84,7 +84,8 @@ def authenticate(
 
 
 def secrets_equal(a: str, b: str) -> bool:
-    if a is None or b is None:
+    # 空串不算相等：两边都取不到凭证时不能因为 "" == "" 就放行。
+    if not a or not b:
         return False
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 

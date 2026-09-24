@@ -26,6 +26,11 @@ CREDENTIAL_FILE_NAME = "node-credential"
 #: 与 ``new_opaque_token`` 同形的前缀，方便在日志里一眼认出这是什么东西。
 _CREDENTIAL_PREFIX = "ncred_"
 
+#: 数据目录写不进盘时现生成的临时凭证，按 data_dir 记在进程内——保证同一进程里
+#: 之后的每次调用（含 create=False 的只读路径）拿到的都是同一枚，而不是每次都
+#: 现造一个新的、谁都对不上的值。
+_ephemeral_credentials: dict[str, str] = {}
+
 
 def credential_path(data_dir: Path | str) -> Path:
     return Path(data_dir) / CREDENTIAL_FILE_NAME
@@ -51,6 +56,11 @@ def load_or_create_credential(data_dir: Path | str, *, log: object | None = None
     if existing:
         return existing
 
+    cache_key = str(Path(data_dir))
+    cached = _ephemeral_credentials.get(cache_key)
+    if cached:
+        return cached
+
     path = credential_path(data_dir)
     value = _CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
     try:
@@ -63,11 +73,14 @@ def load_or_create_credential(data_dir: Path | str, *, log: object | None = None
     except OSError:
         # 落不了盘（只读挂载等）也得能起来报到：用一枚进程内的凭证，代价是控制面
         # 那边每次重启都要重新批准一次。宁可这样，也不要因为写不进文件就整个起不来。
+        # 缓存住它：同一进程之后再取（含 create=False 的只读路径），必须拿到同一枚，
+        # 否则鉴权比对的目标值每次都不一样，等于谁都对不上。
         if log is not None:
             getattr(log, "warning", lambda *_a, **_k: None)(
                 "node credential could not be persisted at %s; falling back to an ephemeral one",
                 path,
             )
+        _ephemeral_credentials[cache_key] = value
         return value
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(value + "\n")
@@ -85,5 +98,5 @@ def resolve_credential(settings: object, *, log: object | None = None, create: b
         return configured
     data_dir = getattr(settings, "data_dir", Path("./data"))
     if not create:
-        return read_credential(data_dir) or ""
+        return read_credential(data_dir) or _ephemeral_credentials.get(str(Path(data_dir))) or ""
     return load_or_create_credential(data_dir, log=log)

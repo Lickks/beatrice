@@ -85,3 +85,17 @@ class NodeCredentialTests(unittest.TestCase):
         path.write_text("   \n", encoding="utf-8")
         credential = load_or_create_credential(self.data_dir)
         self.assertTrue(credential.startswith("ncred_"))
+
+    def test_unwritable_data_dir_reuses_same_ephemeral_credential(self) -> None:
+        """写不进盘时现造的临时凭证也得能复用，否则鉴权比对永远对不上。"""
+        missing_parent = self.data_dir / "nope2"
+        missing_parent.write_text("not a directory", encoding="utf-8")
+        sub = missing_parent / "sub"
+
+        first = load_or_create_credential(sub)
+        second = load_or_create_credential(sub)
+        self.assertEqual(first, second)
+
+        # create=False（鉴权、命令行自查走这条）也必须拿到同一枚，而不是空串。
+        settings = SimpleNamespace(node_credential=None, data_dir=sub)
+        self.assertEqual(resolve_credential(settings, create=False), first)
