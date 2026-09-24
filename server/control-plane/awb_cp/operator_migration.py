@@ -186,8 +186,6 @@ def run_migration(
             raise MigrationError("source export returned no archive", "export_failed")
         sha256 = export.get("sha256") or None
         source_root = export.get("personal_root") or None
-        if export.get("operators_root"):
-            source_root = source_root or None
         store.update_migration(
             migration_id,
             payload_bytes=int(export.get("archive_bytes") or 0) or None,
