@@ -130,6 +130,36 @@ describe('handleDesktopMcpProxy', () => {
     disposeDesktopMcpProxySession('s-2');
   });
 
+  it('长调用不会被 SDK 客户端默认的 60s 超时切断', async () => {
+    let finish: (text: string) => void = () => undefined;
+    const provider = {
+      name: 'beatrice_host',
+      isEnabled: () => true,
+      toClaudeSdkConfig: () => {
+        const server = new McpServer({ name: 'beatrice_host', version: '1.0.0' });
+        server.tool('host_exec', 'run', {}, async () => ({
+          content: [{ type: 'text' as const, text: await new Promise<string>((r) => (finish = r)) }],
+        }));
+        return { type: 'sdk', name: 'beatrice_host', instance: server };
+      },
+    };
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    vi.useFakeTimers();
+    try {
+      const pending = handleDesktopMcpProxy(
+        { sessionId: 's-long', server: 'beatrice_host', op: 'callTool', params: { name: 'host_exec' } },
+        { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
+      );
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      finish('done');
+      const result = await pending;
+      expect(result.ok).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      disposeDesktopMcpProxySession('s-long');
+    }
+  });
+
   it('能力关着时拒绝,并且每次调用都重新问闸门', async () => {
     let enabled = true;
     const { provider } = buildProvider({ enabled: () => enabled });

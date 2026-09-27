@@ -107,6 +107,7 @@ export const CC_MGR_BUNDLE_VERSION = '0.0.29' as const;
  *
  * 三层必须 listTools 短、callTool 长,且 bundle 略长于 daemon:
  *   desktop connect/listTools 5s;工具自身上限(host_exec / host_upload 等)540s
+ *     < desktop 内存 MCP 客户端 callTool 570s(SDK 默认 60s,必须显式给)
  *     ≤ daemon → desktop reverse-RPC(listTools 5s / callTool 570s)
  *       < bundle → daemon(listTools 8s / callTool 585s)
  *         < Claude / Codex 单次 MCP 工具调用上限 10min

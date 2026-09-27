@@ -26,6 +26,7 @@ import {
   BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
   BEATRICE_SCHEDULER_MCP_SERVER,
+  MCP_PROXY_CALL_TOOL_TIMEOUT_MS,
   MCP_PROXY_LIST_TOOLS_TIMEOUT_MS,
   type McpProxyParams,
   type McpProxyResult,
@@ -327,10 +328,16 @@ export async function handleDesktopMcpProxy(
       return { ok: true, payload };
     }
     const callParams = (params.params ?? {}) as { name: string; arguments?: unknown };
-    const payload = await entry.client.callTool({
-      name: callParams.name,
-      arguments: (callParams.arguments ?? {}) as Record<string, unknown>,
-    });
+    // SDK 客户端默认只等 60s;不显式给,host_exec / host_upload 这类长调用
+    // 会在桌面这一层先被切断。与 daemon 的回连超时同值,工具自己的上限更短。
+    const payload = await entry.client.callTool(
+      {
+        name: callParams.name,
+        arguments: (callParams.arguments ?? {}) as Record<string, unknown>,
+      },
+      undefined,
+      { timeout: MCP_PROXY_CALL_TOOL_TIMEOUT_MS },
+    );
     log.info('mcp proxy ok', { server, sessionId, op, ms: Date.now() - started });
     return { ok: true, payload };
   } catch (err) {
