@@ -179,6 +179,13 @@ export async function sidebarStatus(page, label) {
   await closeMenus(page);
 }
 
+/** 展开右侧栏（会话页右上角「展开」；已展开时按钮叫「收起」，不动）。新会话默认收起。 */
+export async function expandRightPanel(page) {
+  const expand = page.locator('button[aria-label="展开"]').first();
+  if (await expand.count()) await press(expand);
+  await page.locator('button[aria-label="收起"]').first().waitFor();
+}
+
 /** 侧栏里某个会话的那一行。 */
 export function sessionRow(page, id) {
   return page.locator(`[data-sidebar-session-row="true"][data-session-id="${id}"]`);

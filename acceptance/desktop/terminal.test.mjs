@@ -1,7 +1,7 @@
 // 终端：D-18 打开终端执行命令有回显，所在目录是项目目录。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { acc, app, deleteSession, detach, ensureFixtureProject, newSession } from './desktop.mjs';
+import { acc, app, deleteSession, detach, ensureFixtureProject, expandRightPanel, newSession } from './desktop.mjs';
 
 let page;
 let WS;
@@ -20,8 +20,11 @@ after(async () => {
 test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   const id = await newSession(page, WS);
   created.push(id);
-  // Ctrl+` 打开终端面板（已开则聚焦），不受右侧栏收起 / 上次停在哪个标签影响。
-  await page.keyboard.press('Control+Backquote');
+  // 新会话右侧栏默认收起：先展开，再从空态入口或已有的终端页签打开终端。
+  await expandRightPanel(page);
+  const open = page.getByRole('button', { name: /^打开终端/ }).filter({ visible: true }).first();
+  if (await open.count()) await open.click();
+  else await page.getByTestId('right-sidebar-tab-bar').getByText(/^终端 \d+$/).first().click();
   const term = page.locator('.xterm').filter({ visible: true }).first();
   await term.waitFor({ timeout: 20_000 });
   const width = await term.evaluate((el) => el.getBoundingClientRect().width);
