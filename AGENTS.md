@@ -50,6 +50,16 @@
 - 动 `server/**` 目录结构后，在 `client/` 里 grep `awb_server`、`awb_cp`、`awb_node`、`awb_common`、`admin-ui`、`server/cli`、`python -m awb`（文档、注释、集成测试会引用，客户端测试发现不了）
 - Server 写入 `/data/operators/<user>/`、operator `HOME`、workspace、`state`、`~/.ssh` 时，显式设置 operator 的 UID/GID 和 mode；补一条「root 写入后 operator 可读写」测试，在容器里用 `stat` 验，Claude/cc-mgr 要读的文件从 operator 身份实际读一次
 
+## 行为验收用例
+
+[`acceptance/用例清单.md`](acceptance/用例清单.md) 是用户拍板的行为验收标准。push 后 GitLab 流水线自动跑：lab 用例在远程测试机，桌面用例在用户本机（重启 `Beatrice-dev` 后附着）。
+
+- 收尾汇报附上本次 push 的流水线结果，快档不绿不算完成
+- 新功能、修 bug：先在清单加行并经用户拍板，再写用例、再改代码；修 bug 的用例先在旧代码上跑红
+- 已入库用例的期望不改、不 skip、不放宽；认为用例错了就停下问用户
+- 流水线拦下「同一次 push 既改产品代码又改已有用例」时，确认只能由用户在 GitLab 上带 `ACC_CASES_APPROVED=1` 重跑，不要替用户触发
+- 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号；用例建的东西带 `acc-` 前缀并清理
+
 ## 任务走 worktree
 
 代码在 Linux 开发工作区写。主检出停在 `Beatrice` 只做集成，任何会产生 diff 的任务先开 worktree：
