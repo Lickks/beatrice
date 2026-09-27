@@ -19,8 +19,11 @@ after(async () => {
   for (const dir of dirs) {
     await removeSshProject(dir).catch(() => {});
     await n.rpc('ssh_fs_delete', { host: SSH_HOST, path: `${SSH_BASE}/${dir}/seed.txt` });
-    await withSshUploadEnabled(() => n.rpc('ssh_fs_delete', { host: SSH_HOST, path: `${SSH_BASE}/${dir}` }));
   }
+  // 删远端目录要临时打开 SSH 上传开关（全局设置，等下发较慢），所有目录一次删完。
+  await withSshUploadEnabled(async () => {
+    for (const dir of dirs) await n.rpc('ssh_fs_delete', { host: SSH_HOST, path: `${SSH_BASE}/${dir}` });
+  });
   await detach();
 });
 
@@ -40,7 +43,7 @@ async function addSshProject(dir) {
   const dialog = page.getByRole('dialog');
   await dialog.locator('input[placeholder^="/home/"]').last().fill(`${SSH_BASE}/${dir}`);
   await dialog.getByRole('button', { name: '转到', exact: true }).click();
-  await dialog.getByText('seed.txt', { exact: true }).first().waitFor();
+  await page.waitForFunction((path) => [...document.querySelectorAll('[role="dialog"]')].some((d) => d.innerText.includes(path)), `${SSH_BASE}/${dir}`);
   await dialog.getByRole('button', { name: '添加为项目', exact: true }).click();
   await sshRow(dir).waitFor({ timeout: 20_000 });
 }
