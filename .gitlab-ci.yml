@@ -1,0 +1,65 @@
+# Beatrice 行为验收流水线。用例与档位见 acceptance/用例清单.md。
+# push：按改到的端跑快档；定时任务（每晚）：lab 重建 + 全量。
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE =~ /^(push|schedule|web)$/
+
+stages: [guard, deploy, test]
+
+default:
+  tags: [beatrice-lab]
+
+.server_paths: &server_paths
+  - server/**/*
+  - deploy/**/*
+  - client/packages/maker-*/**/*
+
+cases:
+  stage: guard
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+  script:
+    - python3 acceptance/check_cases.py
+    - python3 acceptance/ci/guard_case_edits.py
+
+lab-deploy:
+  stage: deploy
+  resource_group: lab
+  rules:
+    - if: $CI_COMMIT_BRANCH != "Beatrice"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - changes: *server_paths
+  script:
+    - sh acceptance/ci/lab_deploy.sh
+
+lab-fast:
+  stage: test
+  resource_group: lab-tests
+  needs: [{job: lab-deploy, optional: true}]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - changes:
+        - server/**/*
+        - deploy/**/*
+        - client/packages/maker-*/**/*
+        - acceptance/lab/**/*
+  script:
+    - cd acceptance/lab && ~/acc-venv/bin/python -m pytest -m "not nightly" --junitxml=report.xml
+  artifacts:
+    when: always
+    reports: {junit: acceptance/lab/report.xml}
+
+lab-nightly:
+  stage: test
+  resource_group: lab-tests
+  timeout: 3h
+  needs: [{job: lab-deploy, optional: true}]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  script:
+    - cd acceptance/lab && ~/acc-venv/bin/python -m pytest --junitxml=report.xml
+  artifacts:
+    when: always
+    reports: {junit: acceptance/lab/report.xml}
