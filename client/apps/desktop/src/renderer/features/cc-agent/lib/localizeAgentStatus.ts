@@ -1,3 +1,4 @@
+import { humanizeToolToken, parseToolName } from '@cindy/maker-shared';
 import type { TFunction } from 'i18next';
 
 const STATUS_KEYS = new Map<string, string>([
@@ -61,7 +62,11 @@ export function localizeAgentStatus(status: string, t: TFunction): string {
 
   const runningTool = trimmedStatus.match(/^(.+?) running(?:\.{3}|…)$/i);
   if (runningTool) {
-    return t('ccAgent.agentStatus.runningTool', { tool: runningTool[1] });
+    // MCP 工具只露工具名(`mcp__beatrice_host__host_exec` → `host exec`),与工具卡片口径一致;
+    // 普通工具名 / 命令首词原样保留。
+    const parsed = parseToolName(runningTool[1]);
+    const tool = parsed.kind === 'plain' ? runningTool[1] : humanizeToolToken(parsed.tool);
+    return t('ccAgent.agentStatus.runningTool', { tool });
   }
 
   return status;

@@ -290,7 +290,7 @@ function collabStatusTextForTool(tool: string | undefined): string {
  * item.type → chip status 文案 (对齐 claude-code 6 类). null = 该 item 不触发 chip 切换
  * (imageView/plan/userMessage/hookPrompt 等是 completed-only 或 UI 不暴露的 item)。
  */
-function statusTextForItem(item: { type?: string; command?: string; tool?: string; kind?: string }): string | null {
+function statusTextForItem(item: { type?: string; command?: string; tool?: string; server?: string; kind?: string }): string | null {
   switch (item.type) {
     case 'reasoning':            return 'Thinking...';
     case 'agentMessage':         return 'Generating...';
@@ -304,7 +304,8 @@ function statusTextForItem(item: { type?: string; command?: string; tool?: strin
       return `${head} running...`;
     }
     case 'fileChange':           return 'Editing files...';
-    case 'mcpToolCall':          return `${item.tool ?? 'mcp'} running...`;
+    // 带上 server 拼成 `mcp:server:tool`,桌面状态条与 Claude 的 `mcp__server__tool` 走同一套解析。
+    case 'mcpToolCall':          return item.server && item.tool ? `mcp:${item.server}:${item.tool} running...` : `${item.tool ?? 'mcp'} running...`;
     case 'dynamicToolCall':      return `${item.tool ?? 'tool'} running...`;
     // 协作通道只给固定状态词,不拼 item.tool:`wait` / `sendInput` 这些原始工具名会原样
     // 落进状态条(中文界面显示「wait 运行中…」),而且它们是对已有子代理的调度动作,

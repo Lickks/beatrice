@@ -24,9 +24,17 @@ describe('localizeAgentStatus', () => {
 
   it('keeps the command or tool name while localizing the running suffix', () => {
     expect(localizeAgentStatus('powershell running...', i18n.t)).toBe('powershell 运行中…');
-    expect(localizeAgentStatus('mcp__cindy__tool running…', i18n.t)).toBe(
-      'mcp__cindy__tool 运行中…',
+  });
+
+  it('shows only the humanized tool name for MCP tools from both engines', () => {
+    expect(localizeAgentStatus('mcp__beatrice_host__host_exec running...', i18n.t)).toBe(
+      'host exec 运行中…',
     );
+    expect(localizeAgentStatus('mcp:beatrice_ssh:ssh_exec running...', i18n.t)).toBe(
+      'ssh exec 运行中…',
+    );
+    expect(localizeAgentStatus('Bash running...', i18n.t)).toBe('Bash 运行中…');
+    expect(localizeAgentStatus('my_script running...', i18n.t)).toBe('my_script 运行中…');
   });
 
   it('localizes Cindy-owned turn-start phrases without changing the user name', () => {
