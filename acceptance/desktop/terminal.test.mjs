@@ -27,9 +27,10 @@ test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   const width = await term.evaluate((el) => el.getBoundingClientRect().width);
   assert.ok(width > 50, `终端面板宽度只有 ${width}px，看不见也输入不了`);
   const screen = async () => (await term.locator('.xterm-rows').innerText()).replace(/\n/g, '');
-  // 新开的终端要等后台 shell 连上（打出启动提示）再输入，否则按键会丢。
+  // 新开的终端要等后台 shell 连上（开始有输出）再输入，否则按键会丢。
   const ready = Date.now() + 20_000;
-  while (!(await screen()).includes('no job control') && Date.now() < ready) await page.waitForTimeout(300);
+  while (!(await screen()).trim() && Date.now() < ready) await page.waitForTimeout(300);
+  await page.waitForTimeout(1000);
   await term.locator('.xterm-helper-textarea').focus();
   // 终端进程在收起、切会话时都不结束，可能停在分页或补全提问里：先退出、清空当前行。
   for (const key of ['q', 'Control+C', 'Control+C']) await page.keyboard.press(key);
