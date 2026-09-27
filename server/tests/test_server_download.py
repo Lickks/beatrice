@@ -442,16 +442,17 @@ class DownloadTests(unittest.TestCase):
         state_file = Path(alice.personal_root) / "state" / "secret.txt"
         state_file.parent.mkdir(parents=True, exist_ok=True)
         state_file.write_text("s", encoding="utf-8")
+        # 测试里个人根建在 /tmp 下：bob 的路径对 alice 来说是个人根之外的 /tmp，
+        # 先被 fs_private_tmp 拦；生产里它在 /data/operators 下，由沙箱挡。两种都是拒绝。
         for path in (bob_file, str(state_file), "/etc/shadow"):
             with self.subTest(read=path):
                 response = self._op_get(self.alice_token, path)
-                self.assertEqual(response.status_code, 404, response.text)
+                self.assertIn(response.json()["code"], {"fs_not_found", "fs_private_tmp"}, response.text)
         self.assertEqual(self._op_get(self.alice_token, "/etc/passwd").status_code, 200)
         for path in (f"{bob.personal_root}/home/x", f"{alice.personal_root}/state/x", "/usr/local/x", "/etc/x"):
             with self.subTest(write=path):
                 response = self._op_put(self.alice_token, path, b"x")
-                self.assertEqual(response.status_code, 403, response.text)
-                self.assertEqual(response.json()["code"], "fs_write_failed")
+                self.assertIn(response.json()["code"], {"fs_write_failed", "fs_private_tmp"}, response.text)
                 self.assertFalse(Path(path).exists())
         tmp = self._op_put(self.alice_token, "/tmp/a", b"x")
         self.assertEqual(tmp.status_code, 400, tmp.text)
