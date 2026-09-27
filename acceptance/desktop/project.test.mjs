@@ -41,7 +41,11 @@ async function addSshProject(dir) {
   await page.locator('select').first().selectOption(SSH_HOST);
   // 弹窗是个远端目录浏览器：填路径后要点「转到」进到目标目录，「添加为项目」加的是当前所在目录。
   const dialog = page.getByRole('dialog');
-  await dialog.locator('input[placeholder^="/home/"]').last().fill(`${SSH_BASE}/${dir}`);
+  const pathInput = dialog.locator('input[placeholder^="/home/"]').last();
+  // 选主机后会异步载入主机的默认目录并改写路径框，等它载完再填，否则会被覆盖。
+  await dialog.getByText('显示隐藏目录', { exact: true }).waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] input')].some((i) => i.value.startsWith('/')));
+  await pathInput.fill(`${SSH_BASE}/${dir}`);
   await dialog.getByRole('button', { name: '转到', exact: true }).click();
   await page.waitForFunction(
     (path) => [...document.querySelectorAll('[role="dialog"] input')].some((i) => i.value === path) &&
@@ -49,7 +53,19 @@ async function addSshProject(dir) {
     `${SSH_BASE}/${dir}`,
   );
   await dialog.getByRole('button', { name: '添加为项目', exact: true }).click();
-  await sshRow(dir).waitFor({ timeout: 20_000 });
+  // 添加成功后弹窗关闭，并直接为这个项目开一个新草稿（顶部显示项目名）。
+  await page.getByTestId('create-agent-shell').getByText(dir, { exact: false }).first().waitFor({ timeout: 20_000 });
+}
+
+/** 侧栏已知项目有缓存，新加的项目要切一下路由触发重新挂载才出现。 */
+async function waitSshRow(dir, timeoutMs = 90_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await go(page, '#/');
+    await go(page, '#/cc-agent/new');
+    if (await sshRow(dir).waitFor({ timeout: 3000 }).then(() => true, () => false)) return;
+  }
+  throw new Error(`侧栏 ${timeoutMs / 1000} 秒内没出现 SSH 项目 ${dir}`);
 }
 
 async function removeSshProject(dir) {
@@ -68,6 +84,7 @@ async function removeSshProject(dir) {
 test(acc.case('D-04', '新建 SSH 项目：项目出现，文件树列出远端文件'), async () => {
   const dir = accName('sshproj');
   await addSshProject(dir);
+  await waitSshRow(dir);
   await sshRow(dir).click({ button: 'right' });
   await page.getByRole('menuitem', { name: '查看文件', exact: true }).click();
   await page.locator('[class*="group/file-row"]').filter({ hasText: /^seed\.txt$/ }).first().waitFor({ timeout: 20_000 });
@@ -76,6 +93,7 @@ test(acc.case('D-04', '新建 SSH 项目：项目出现，文件树列出远端�
 test(acc.case('D-05', '右键移除 SSH 项目，项目消失'), async () => {
   const dir = accName('sshdel');
   await addSshProject(dir);
+  await waitSshRow(dir);
   await removeSshProject(dir);
   await go(page, '#/');
   await go(page, '#/cc-agent/new');
