@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, accName, app, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node, projectMenu,
+  acc, accName, app, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node, press, projectMenu,
 } from './desktop.mjs';
 
 let page;
@@ -120,7 +120,8 @@ test(acc.case('D-17', '打开文件编辑保存，关掉重开内容已保存'),
   await eventually(async () => (await n.rpc('fs_read', { workspace: WS, path: `${DIR}/edit.txt` })).body.result?.content === text,
     'Server 上的文件内容应变成保存的新内容');
 
-  await page.getByRole('button', { name: '关闭 edit.txt' }).click();
+  // 以前的运行可能留着同名页签，关最后打开的这个。
+  await press(page.getByRole('button', { name: '关闭 edit.txt' }).last());
   await fileRow('edit.txt').click();
   await page.locator('.cm-content').first().getByText(text).waitFor();
 });

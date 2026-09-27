@@ -1,5 +1,6 @@
 // 项目：D-04 新建 SSH 项目、D-05 右键移除 SSH 项目。
 import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
 import {
   acc, accName, app, closeMenus, detach, fileRow, go, node, press, withSshUploadEnabled,
 } from './desktop.mjs';
@@ -87,7 +88,10 @@ test(acc.case('D-04', '新建 SSH 项目：项目出现，文件树列出远端�
   await waitSshRow(dir);
   await sshRow(dir).click({ button: 'right' });
   await page.getByRole('menuitem', { name: '查看文件', exact: true }).click();
-  await fileRow(page, 'seed.txt').waitFor({ timeout: 20_000 });
+  if (!(await fileRow(page, 'seed.txt').waitFor({ timeout: 20_000 }).then(() => true, () => false))) {
+    const rows = await page.locator('[class*="group/file-row"]').allInnerTexts();
+    assert.fail(`文件树应列出远端的 seed.txt，实际：${rows.join(' / ') || '（空）'}，页面 ${await page.evaluate(() => location.hash)}`);
+  }
 });
 
 test(acc.case('D-05', '右键移除 SSH 项目，项目消失'), async () => {

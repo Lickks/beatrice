@@ -54,9 +54,8 @@ test(acc.case('D-26', '新建会话选 worktree：建出独立 worktree 并显�
   await closeMenus(page);
   await go(page, '#/cc-agent/new');
   const sshRow = page.locator('[data-project-header="true"]').filter({ hasText: /^ssh-/ }).first();
-  await sshRow.hover();
-  await sshRow.getByRole('button', { name: '在此目录新建任务' }).first().dispatchEvent('click');
-  await page.getByTestId('create-agent-shell').getByText(/ssh-|sshtest/).first().waitFor();
+  const sshName = (await sshRow.innerText()).split('\n')[0].trim();
+  await openNewDraftForProject(page, sshName);
   assert.equal(await page.getByTestId('create-agent-shell').getByRole('button', { name: '启用 worktree 隔离' }).count(), 0,
     'SSH 项目的新建页不应提供 worktree 选项');
 });

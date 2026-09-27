@@ -211,9 +211,9 @@ export async function openRightTab(page, name) {
   const empty = page.getByRole('button', { name: new RegExp(`^打开${name}`) }).filter({ visible: true }).first();
   if (await empty.count()) { await empty.click(); return; }
   await press(page.locator('button[aria-label="添加标签"]').first());
-  await page.locator('[role^="menuitem"]').filter({ hasText: new RegExp(`^${name}`) }).first().click();
+  await press(page.locator('[role^="menuitem"]').filter({ hasText: new RegExp(`^${name}`) }).first());
   // 菜单新建的页签不一定成为当前页签，再点一下切过去。
-  await bar.getByText(new RegExp(`^${name}`)).filter({ visible: true }).first().click();
+  await press(bar.getByText(new RegExp(`^${name}`)).filter({ visible: true }).first());
 }
 
 /** 切权限档（'默认权限' | '允许编辑' | '自动审批' | '完全访问'）。 */
