@@ -17,7 +17,8 @@
 
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -29,6 +30,7 @@ import { resolveShellById } from '../terminal/shellResolver.js';
 import { HostCommandShell, planResidentShell } from './host-shell.js';
 import { HostOutputAccumulator, MAX_OUTPUT_BYTES } from './hostOutputAccumulator.js';
 import { globHostFiles, grepHostFiles, type GrepOptions } from './host-search.js';
+import type { HostServerFiles } from './host-transfer.js';
 
 const log = createLogger('mcp/beatrice_host');
 
@@ -574,6 +576,59 @@ export async function editHostFile(
   return { bytes: Buffer.byteLength(text, 'utf8'), replaced, edits: edits.length };
 }
 
+/* ---------------------------- 与 Server 互传 ---------------------------- */
+
+/** host_download:本机文件 → Server。Server 那头能写到哪由执行节点按 operator 身份判定。 */
+export async function copyHostFileToServer(
+  hostPath: string,
+  serverPath: string,
+  overwrite: boolean,
+  files: HostServerFiles,
+): Promise<{ hostPath: string; serverPath: string; bytes: number }> {
+  const source = requireAbsolute(hostPath);
+  const info = await stat(source);
+  if (!info.isFile()) throw new Error(`not a regular file: ${source}`);
+  const max = await files.maxUploadBytes();
+  if (info.size > max) throw new Error(`file is ${info.size} bytes (> ${max}), too large to transfer`);
+  const res = await files.put(source, info.size, serverPath, overwrite);
+  return { hostPath: source, serverPath: res.path, bytes: res.size };
+}
+
+/** host_upload:Server 文件 → 本机。覆盖保护与 host_write 同口径,overwrite 显式放行。 */
+export async function copyServerFileToHost(
+  serverPath: string,
+  hostPath: string,
+  overwrite: boolean,
+  files: HostServerFiles,
+  seenHostFiles: SeenHostFiles = defaultSeenHostFiles,
+): Promise<{ serverPath: string; hostPath: string; bytes: number }> {
+  const target = requireAbsolute(hostPath);
+  if (!overwrite) {
+    const blocked = await hostOverwriteBlocker(target, seenHostFiles);
+    if (blocked) throw new Error(`${blocked}确认要覆盖就传 overwrite: true。`);
+  }
+  await mkdir(path.dirname(target), { recursive: true });
+  const tmp = `${target}.beatrice-tmp-${randomBytes(4).toString('hex')}`;
+  let bytes = 0;
+  try {
+    const handle = await open(tmp, 'w');
+    try {
+      await files.get(serverPath, async (chunk) => {
+        await handle.write(chunk);
+        bytes += chunk.byteLength;
+      });
+    } finally {
+      await handle.close();
+    }
+    await rename(tmp, target);
+  } catch (err) {
+    await rm(tmp, { force: true });
+    throw err;
+  }
+  await rememberAfterWrite(target, seenHostFiles);
+  return { serverPath, hostPath: target, bytes };
+}
+
 /* ------------------------------ MCP server ------------------------------ */
 
 const DESCRIPTION =
@@ -610,6 +665,11 @@ export interface HostExecDeps {
    * 两个工具回落到纯 Node 遍历。
    */
   rgPath?: () => string;
+  /**
+   * 会话所在 Server 的文件读写,供 host_upload / host_download。由调用方按会话
+   * 注入(见 host-transfer.ts);缺省时两个工具不注册。
+   */
+  serverFiles?: HostServerFiles;
 }
 
 export function createHostExecMcpServer(deps: HostExecDeps = {}): McpServer {
@@ -823,6 +883,49 @@ export function createHostExecMcpServer(deps: HostExecDeps = {}): McpServer {
         }),
       ),
   );
+
+  const serverFiles = deps.serverFiles;
+  if (serverFiles) {
+    const SERVER_PATH_NOTE =
+      'serverPath 是会话所在 Server 上的路径:绝对路径不限工作区,你账号在 Server 上能读写的位置都行' +
+      '(和你自己在 Bash 里 cp 能碰到的范围一致;Server 的 /tmp、/var/tmp 是每个进程私有的,不能用);' +
+      '相对路径按当前会话的工作区解析。二进制安全、逐块传输,不要改用 base64 拼命令。';
+
+    server.tool(
+      'host_download',
+      '把**用户本机**的一个文件传到会话所在的 Server 上。' +
+        'Server 上已有同名文件时默认拒绝,确认要覆盖就传 overwrite:true。' +
+        SERVER_PATH_NOTE +
+        HOST_PATH_NOTE,
+      {
+        hostPath: z.string().min(1).describe('用户本机源文件的绝对路径'),
+        serverPath: z.string().min(1).describe('Server 上的目标路径(绝对路径,或相对当前工作区)'),
+        overwrite: z.boolean().optional().describe('Server 上目标已存在时是否覆盖,默认 false'),
+      },
+      async ({ hostPath, serverPath, overwrite }) =>
+        fileTool('host_download', () =>
+          copyHostFileToServer(hostPath, serverPath, overwrite === true, serverFiles),
+        ),
+    );
+
+    server.tool(
+      'host_upload',
+      '把会话所在 Server 上的一个文件传到**用户本机**(先写临时文件再 rename,不会留下半截文件)。' +
+        '父目录不存在会自动创建。本机目标已存在时,要么本会话 host_read 过它且之后没被改动,' +
+        '要么显式传 overwrite:true,否则拒绝。' +
+        SERVER_PATH_NOTE +
+        HOST_PATH_NOTE,
+      {
+        serverPath: z.string().min(1).describe('Server 上的源文件路径(绝对路径,或相对当前工作区)'),
+        hostPath: z.string().min(1).describe('用户本机目标文件的绝对路径'),
+        overwrite: z.boolean().optional().describe('本机目标已存在时直接覆盖,默认 false'),
+      },
+      async ({ serverPath, hostPath, overwrite }) =>
+        fileTool('host_upload', () =>
+          copyServerFileToHost(serverPath, hostPath, overwrite === true, serverFiles, seenFiles),
+        ),
+    );
+  }
 
   return server;
 }

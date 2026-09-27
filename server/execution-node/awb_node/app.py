@@ -12,10 +12,11 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from awb_node.workspace import fs as fsmod
+from awb_node.workspace import operator_fs
 from awb_common.quota import disk as quota_mod
 from awb_common.quota import token as token_quota
 from awb_common.admin.admin_service import AdminService
@@ -81,7 +82,7 @@ SLOW_RPC_EXECUTOR_WORKERS = 16
 #: JSON 请求体上限：最大的正文是 20MB 技能 / 插件包的 base64（约 27MB）。
 MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 #: 按块流式落盘、自己控量的上传端点，不受上面的上限约束。
-_STREAMING_UPLOAD_PATHS = frozenset({"/fs/upload", "/internal/admin/transfer/import"})
+_STREAMING_UPLOAD_PATHS = frozenset({"/fs/upload", "/fs/operator/put", "/internal/admin/transfer/import"})
 
 
 class _BodySizeLimit:
@@ -747,6 +748,75 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return _error(e)
         except fsmod.FsError as e:
             return JSONResponse(status_code=404 if e.code == "fs_not_found" else 400, content={"error": e.message, "code": e.code})
+
+    # 桌面 host_upload / host_download：不限工作区，operator 自己够得着的都行，
+    # 由 operator 身份在沙箱里读写（见 workspace/operator_fs.py）。
+    def _operator_fs_target(ctx: AuthContext, path: str, workspace: str | None) -> str:
+        require_operator(ctx)
+        root = router._workspace_root(ctx, {"workspace": workspace}) if workspace else None
+        return operator_fs.resolve_target(path, root)
+
+    @app.get("/fs/operator/get")
+    async def fs_operator_get(
+        path: str = Query(...),
+        workspace: str | None = Query(None),
+        ctx: AuthContext = Depends(execution_auth),
+    ) -> Any:
+        try:
+            target = _operator_fs_target(ctx, path, workspace)
+            assert ctx.operator is not None
+            spawn = operator_fs.operator_spawn(settings, ctx.operator)
+            size, body = await asyncio.to_thread(operator_fs.open_read, spawn, target)
+            return StreamingResponse(
+                body,
+                media_type="application/octet-stream",
+                headers={"Content-Length": str(size)},
+            )
+        except RpcError as e:
+            return _error(e)
+        except fsmod.FsError as e:
+            return JSONResponse(status_code=400, content={"error": e.message, "code": e.code})
+        except operator_fs.OperatorFsError as e:
+            return JSONResponse(status_code=e.http_status, content={"error": e.message, "code": e.code})
+
+    @app.post("/fs/operator/put")
+    async def fs_operator_put(
+        path: str = Form(...),
+        workspace: str | None = Form(None),
+        overwrite: bool = Form(False),
+        file: UploadFile = File(...),
+        ctx: AuthContext = Depends(execution_auth),
+    ) -> Any:
+        try:
+            target = _operator_fs_target(ctx, path, workspace)
+            assert ctx.operator is not None
+            size = file.size
+            if size is None:
+                raise RpcError("upload size unknown", "bad_params")
+            limit = platset.upload_max_bytes()
+            if size > limit:
+                return JSONResponse(
+                    status_code=413,
+                    content={"error": f"file too large (max {limit} bytes)", "code": "fs_too_large"},
+                )
+            router._quota_check(ctx, delta=size)
+            spawn = operator_fs.operator_spawn(settings, ctx.operator)
+            put = await asyncio.to_thread(operator_fs.PutSession, spawn, target, size, overwrite)
+            try:
+                while chunk := await file.read(operator_fs.CHUNK_BYTES):
+                    await asyncio.to_thread(put.write, chunk)
+            except BaseException:
+                await asyncio.to_thread(put.abort)
+                raise
+            result = await asyncio.to_thread(put.finish)
+            router._quota_invalidate(ctx)
+            return {"result": result}
+        except RpcError as e:
+            return _error(e)
+        except fsmod.FsError as e:
+            return JSONResponse(status_code=400, content={"error": e.message, "code": e.code})
+        except operator_fs.OperatorFsError as e:
+            return JSONResponse(status_code=e.http_status, content={"error": e.message, "code": e.code})
 
     async def _ws_auth(websocket: WebSocket) -> AuthContext | None:
         header = websocket.headers.get("authorization") or (f"Bearer {websocket.query_params.get('token')}" if websocket.query_params.get("token") else None)

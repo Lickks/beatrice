@@ -457,8 +457,35 @@ export class AwbHttpClient {
     filename?: string,
     opts?: AwbUploadStreamOptions,
   ): Promise<{ path: string; size: number; written: boolean }> {
+    const name = filename || path.split('/').pop() || 'upload.bin';
+    return this.uploadMultipart('/fs/upload', { workspace, path }, source, name, opts);
+  }
+
+  /**
+   * Upload to any path the operator itself can write (POST /fs/operator/put).
+   * The Server writes as the operator inside its sandbox; `workspace` anchors a
+   * relative `path`, null means `path` is absolute.
+   */
+  fsOperatorPut(
+    workspace: string | null,
+    path: string,
+    source: AwbUploadSource,
+    overwrite: boolean,
+  ): Promise<{ path: string; size: number; written: boolean }> {
+    const fields: Record<string, string> = { path, overwrite: overwrite ? 'true' : 'false' };
+    if (workspace) fields.workspace = workspace;
+    const name = path.split('/').pop() || 'upload.bin';
+    return this.uploadMultipart('/fs/operator/put', fields, source, name);
+  }
+
+  private uploadMultipart(
+    endpoint: string,
+    fields: Record<string, string>,
+    source: AwbUploadSource,
+    name: string,
+    opts?: AwbUploadStreamOptions,
+  ): Promise<{ path: string; size: number; written: boolean }> {
     return this.withNodeRefresh(async () => {
-      const name = filename || path.split('/').pop() || 'upload.bin';
       const boundary = `----awb${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
 
       const sendOnce = async (): Promise<{
@@ -468,14 +495,12 @@ export class AwbHttpClient {
         const stream = source.openStream();
         const head = Buffer.from(
           [
-            `--${boundary}`,
-            `Content-Disposition: form-data; name="workspace"`,
-            '',
-            workspace,
-            `--${boundary}`,
-            `Content-Disposition: form-data; name="path"`,
-            '',
-            path,
+            ...Object.entries(fields).flatMap(([key, value]) => [
+              `--${boundary}`,
+              `Content-Disposition: form-data; name="${key}"`,
+              '',
+              value,
+            ]),
             `--${boundary}`,
             `Content-Disposition: form-data; name="file"; filename="${name.replace(/"/g, '')}"`,
             'Content-Type: application/octet-stream',
@@ -487,7 +512,7 @@ export class AwbHttpClient {
         const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
         const contentLength = head.byteLength + source.size + tail.byteLength;
 
-        const { req, response } = openStreamingRequest(joinUrl(this.serverUrl, '/fs/upload'), {
+        const { req, response } = openStreamingRequest(joinUrl(this.serverUrl, endpoint), {
           headers: this.authHeaders({
             'Content-Type': `multipart/form-data; boundary=${boundary}`,
             'Content-Length': String(contentLength),
@@ -639,10 +664,23 @@ export class AwbHttpClient {
    * inside the operator's own personal root (chat-file fetch); the Server decides
    * whether it is in scope and answers `fs_path_escape` when it is not.
    */
-  async fsDownload(workspace: string | null, path: string): Promise<Response> {
+  fsDownload(workspace: string | null, path: string): Promise<Response> {
+    return this.downloadFrom('/fs/download', workspace, path);
+  }
+
+  /**
+   * Stream any file the operator itself can read (GET /fs/operator/get), read
+   * as the operator inside its sandbox. `workspace` anchors a relative `path`.
+   * Content-Length carries the size; a short body means the read broke midway.
+   */
+  fsOperatorGet(workspace: string | null, path: string): Promise<Response> {
+    return this.downloadFrom('/fs/operator/get', workspace, path);
+  }
+
+  private async downloadFrom(endpoint: string, workspace: string | null, path: string): Promise<Response> {
     return this.withNodeRefresh(async () => {
       const query = new URLSearchParams(workspace ? { workspace, path } : { path });
-      const res = await nodeRequestRaw(`${joinUrl(this.serverUrl, '/fs/download')}?${query}`, {
+      const res = await nodeRequestRaw(`${joinUrl(this.serverUrl, endpoint)}?${query}`, {
         headers: this.authHeaders(),
       });
       if (res.status < 200 || res.status >= 300) {

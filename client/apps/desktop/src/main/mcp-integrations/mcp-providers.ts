@@ -30,7 +30,7 @@ import { searchSessionsFn } from '../maker-host/session-search.js';
 import { readLspModeSettings } from '../maker-host/lsp-mode-store.js';
 import { tryGetOrcaCollabService } from '../maker-ipc/register.js';
 import { submitGithubIssueForSession } from '../github-issue/index.js';
-import { sshScratchWorkspaceName } from '../../shared/awbProfile.js';
+import { awbAttachmentWorkdir, sshScratchWorkspaceName } from '../../shared/awbProfile.js';
 
 /**
  * 文档产物要落到 Server 上的哪个工作区。
@@ -87,6 +87,7 @@ import { readSystemContacts, writeSystemContacts } from '../maker-host/system-co
 import { BUILTIN_LIZI_MCP_IDS, pluginIdForProviderName } from '../maker-host/plugins/builtin-plugins.js';
 import { GLOBAL_PLUGIN_IDS } from '../maker-host/plugins/types.js';
 import { createHostExecMcpServer } from './host-exec.js';
+import { createAwbServerFiles } from './host-transfer.js';
 import { getRipgrepBinaryPath } from '../maker-host/runtime-configs.js';
 import {
   createCustomMcpServer,
@@ -560,12 +561,19 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     // 机器上,Bash 已经能干同样的事,再给一个同义工具只会让工具面变浑。
     // workingDir 不参与判定:GLOBAL_PLUGIN_IDS 已把它标成机器级开关。
     isEnabled: (ctx) => Boolean(ctx.remoteHostId) && pluginRegistry.isEnabled('host-exec'),
-    toClaudeSdkConfig: () => ({
+    toClaudeSdkConfig: (ctx) => ({
       type: 'sdk',
       name: 'beatrice_host',
       // host_glob / host_grep 走打包的 ripgrep,才认 .gitignore。路径在这里解析
       // (本模块已经在 main 侧、拿得到 runtime-configs),host-exec 不直接依赖它。
-      instance: createHostExecMcpServer({ rgPath: getRipgrepBinaryPath }),
+      // host_upload / host_download 的相对路径挂在会话的 Server 工作区下;SSH 项目
+      // 落到它的 scratch 工作区。
+      instance: createHostExecMcpServer({
+        rgPath: getRipgrepBinaryPath,
+        serverFiles: createAwbServerFiles(() =>
+          awbAttachmentWorkdir(ctx.workingDir, ctx.remoteHostId),
+        ),
+      }),
     }),
   });
 

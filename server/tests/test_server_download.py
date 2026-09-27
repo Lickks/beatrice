@@ -393,6 +393,70 @@ class DownloadTests(unittest.TestCase):
         other = self._download(self.bob_token, "private/secret.bin")
         self.assertEqual(other.status_code, 404, other.text)
 
+    def _op_put(self, token: str, path: str, content: bytes, *, workspace: str | None = None, overwrite: bool = False):
+        data = {"path": path, "overwrite": "true" if overwrite else "false"}
+        if workspace:
+            data["workspace"] = workspace
+        return self.client.post(
+            "/fs/operator/put",
+            headers=self._headers(token),
+            data=data,
+            files={"file": ("f", content, "application/octet-stream")},
+        )
+
+    def _op_get(self, token: str, path: str, *, workspace: str | None = None):
+        params = {"path": path}
+        if workspace:
+            params["workspace"] = workspace
+        return self.client.get("/fs/operator/get", headers=self._headers(token), params=params)
+
+    def test_operator_fs_reaches_home_as_the_operator(self) -> None:
+        alice = self.store.get_operator_by_name("alice")
+        target = f"{alice.personal_root}/home/xfer/a.bin"
+        content = os.urandom(300 * 1024)
+        put = self._op_put(self.alice_token, target, content)
+        self.assertEqual(put.status_code, 200, put.text)
+        st = os.stat(target)
+        # operator 自己写的：属主是它，不是 root。
+        self.assertEqual((st.st_uid, st.st_gid), (alice.unix_uid, alice.unix_gid))
+        self.assertEqual(st.st_mode & 0o777, 0o644)
+        self.assertEqual(os.stat(Path(target).parent).st_uid, alice.unix_uid)
+        got = self._op_get(self.alice_token, target)
+        self.assertEqual(got.status_code, 200, got.text)
+        self.assertEqual(got.content, content)
+        again = self._op_put(self.alice_token, target, b"x")
+        self.assertEqual(again.status_code, 409, again.text)
+        self.assertEqual(self._op_put(self.alice_token, target, b"x", overwrite=True).status_code, 200)
+
+    def test_operator_fs_relative_path_lands_in_workspace(self) -> None:
+        put = self._op_put(self.alice_token, "out/r.txt", b"rel", workspace="proj")
+        self.assertEqual(put.status_code, 200, put.text)
+        self.assertEqual(self._download(self.alice_token, "out/r.txt").content, b"rel")
+        self.assertEqual(self._op_get(self.alice_token, "out/r.txt", workspace="proj").content, b"rel")
+
+    def test_operator_fs_stays_inside_operator_reach(self) -> None:
+        alice = self.store.get_operator_by_name("alice")
+        bob = self.store.get_operator_by_name("bob")
+        bob_file = f"{bob.personal_root}/home/bob.txt"
+        self.assertEqual(self._op_put(self.bob_token, bob_file, b"bob").status_code, 200)
+        state_file = Path(alice.personal_root) / "state" / "secret.txt"
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        state_file.write_text("s", encoding="utf-8")
+        for path in (bob_file, str(state_file), "/etc/shadow"):
+            with self.subTest(read=path):
+                response = self._op_get(self.alice_token, path)
+                self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(self._op_get(self.alice_token, "/etc/passwd").status_code, 200)
+        for path in (f"{bob.personal_root}/home/x", f"{alice.personal_root}/state/x", "/usr/local/x", "/etc/x"):
+            with self.subTest(write=path):
+                response = self._op_put(self.alice_token, path, b"x")
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertEqual(response.json()["code"], "fs_write_failed")
+                self.assertFalse(Path(path).exists())
+        tmp = self._op_put(self.alice_token, "/tmp/a", b"x")
+        self.assertEqual(tmp.status_code, 400, tmp.text)
+        self.assertEqual(tmp.json()["code"], "fs_private_tmp")
+
     def test_fs_list_returns_entries(self) -> None:
         self.assertEqual(self._upload(self.alice_token, "listed.bin", b"listed").status_code, 200)
         response = self._rpc(
