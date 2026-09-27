@@ -14,8 +14,8 @@ const names = [...new Set(labels.filter((t) => /^\S+$/.test(t) && ACC.test(t)))]
 
 let removed = 0;
 for (const name of names) {
-  await removeProject(page, name);
-  removed += 1;
+  if (await removeProject(page, name)) removed += 1;
+  else console.log(`purge: 没能去掉项目 ${name}`);
 }
 
 // 名字带 acc- 的会话：右键删除。

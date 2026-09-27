@@ -178,30 +178,34 @@ export async function projectMenu(page, name, item) {
   const row = sidebarProject(page, name);
   if (!(await row.count())) return false;
   await row.click({ button: 'right' });
-  await press(page.getByRole('menuitem', { name: item, exact: true }).first());
+  await page.getByRole('menuitem', { name: item, exact: true }).first().click();
   const dialog = page.getByRole('alertdialog');
   if (await dialog.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false)) {
-    await press(dialog.getByRole('button', { name: /^(删除|移除|确认|确定)/ }).last());
+    // 删除 AWB 项目要先输入项目名再点「永久删除」。
+    const confirmInput = dialog.locator('input');
+    if (await confirmInput.count()) await confirmInput.fill(name);
+    await dialog.getByRole('button', { name: /^(永久删除|删除|移除|确认|确定)/ }).first().click();
     await dialog.waitFor({ state: 'hidden' });
   }
   return true;
 }
 
-/** 从侧栏去掉一个项目：AWB 项目删除、SSH 项目移除，已不存在的只从侧栏移除。 */
+/** 从侧栏去掉一个项目：AWB 项目删除、SSH 项目移除，已不存在的只从侧栏移除。去掉了返回 true。 */
 export async function removeProject(page, name) {
   for (const item of ['删除项目', '移除项目', '从侧栏移除项目']) {
     const row = sidebarProject(page, name);
-    if (!(await row.count())) return;
+    if (!(await row.count())) return false;
+    await page.keyboard.press('Escape');
     await row.click({ button: 'right' });
     const entry = page.getByRole('menuitem', { name: item, exact: true }).first();
     const has = await entry.waitFor({ state: 'visible', timeout: 1000 }).then(() => true, () => false);
     await page.keyboard.press('Escape');
     if (has) {
       await projectMenu(page, name, item);
-      await row.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
-      return;
+      return row.waitFor({ state: 'detached', timeout: 10_000 }).then(() => true, () => false);
     }
   }
+  return false;
 }
 
 // ── lab 对外接口：准备数据、独立核对 ─────────────────────────────────────────
