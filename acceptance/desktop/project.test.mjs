@@ -43,7 +43,11 @@ async function addSshProject(dir) {
   const dialog = page.getByRole('dialog');
   await dialog.locator('input[placeholder^="/home/"]').last().fill(`${SSH_BASE}/${dir}`);
   await dialog.getByRole('button', { name: '转到', exact: true }).click();
-  await page.waitForFunction((path) => [...document.querySelectorAll('[role="dialog"]')].some((d) => d.innerText.includes(path)), `${SSH_BASE}/${dir}`);
+  await page.waitForFunction(
+    (path) => [...document.querySelectorAll('[role="dialog"] input')].some((i) => i.value === path) &&
+      [...document.querySelectorAll('[role="dialog"]')].some((d) => d.innerText.includes('没有子目录')),
+    `${SSH_BASE}/${dir}`,
+  );
   await dialog.getByRole('button', { name: '添加为项目', exact: true }).click();
   await sshRow(dir).waitFor({ timeout: 20_000 });
 }
