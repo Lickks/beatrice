@@ -134,12 +134,45 @@ export async function openNewDraftForProject(page, projectName) {
   await page.waitForTimeout(300);
 }
 
-/** 当前草稿/会话的消息编辑器里输入一段文字并点发送。 */
+/** 当前草稿/会话的消息编辑器里输入一段文字并点发送。草稿会记住上次没发出的文字，先清空。 */
 export async function sendChatMessage(page, text) {
   const editor = page.locator('[contenteditable="true"]').first();
   await editor.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Delete');
   await editor.type(text);
   await page.getByRole('button', { name: '发送消息' }).click();
+}
+
+/** 在项目下发一条消息开出一个真实会话，返回会话 id（取自地址栏）。
+ * 会话标题由模型按首条消息生成、不可预测，之后一律按 id 定位侧栏行。 */
+export async function newSession(page, projectName, text = 'acc：请只回复 OK') {
+  await openNewDraftForProject(page, projectName);
+  await sendChatMessage(page, text);
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  return page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+}
+
+/** 侧栏里某个会话的那一行。 */
+export function sessionRow(page, id) {
+  return page.locator(`[data-sidebar-session-row="true"][data-session-id="${id}"]`);
+}
+
+/** 等会话这一轮跑完（侧栏行上的「运行中」标记消失）。正在跑的会话不能归档、删除会先停。 */
+export async function waitSessionIdle(page, id, timeoutMs = 180_000) {
+  await sessionRow(page, id).getByRole('img', { name: '运行中' })
+    .waitFor({ state: 'detached', timeout: timeoutMs });
+}
+
+/** 等 API 建的工作区出现在侧栏（已知项目列表有缓存，切一下路由触发重新挂载）。 */
+export async function waitProjectInSidebar(page, name, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await go(page, '#/');
+    await go(page, '#/cc-agent/new');
+    if (await sidebarProject(page, name).waitFor({ timeout: 3000 }).then(() => true, () => false)) return;
+  }
+  throw new Error(`侧栏 ${timeoutMs / 1000} 秒内没出现项目 ${name}`);
 }
 
 /** 打开右侧栏的一个面板 tab（'文件浏览器' | '审查' | '终端' 等）。空态直接有对应按钮；
