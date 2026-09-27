@@ -119,20 +119,14 @@ export async function ensureLoggedIn(page, { username = USER, password = PASSWOR
 }
 
 /** 侧栏项目 hover 后露出的「在此目录新建任务」：创建一条指向该 AWB/SSH 项目的新草稿。
- * 项目名要已被左侧栏的已知项目列表看到——API 建的工作区先 go('#/') 再 go 回目标路由触发一次重新挂载即可,
- * 不用等 60s 缓存 TTL。 */
+ * API 建的工作区先用 waitProjectInSidebar 等它出现在侧栏。 */
 export async function openNewDraftForProject(page, projectName) {
   await closeMenus(page);
-  await go(page, '#/');
   await go(page, '#/cc-agent/new');
-  await page.waitForTimeout(400);
-  const row = page
-    .getByText(projectName, { exact: true })
-    .first()
-    .locator('xpath=ancestor::*[contains(@class,"group")][1]');
+  const row = sidebarProject(page, projectName);
   await row.hover();
   await press(row.getByRole('button', { name: '在此目录新建任务' }).first());
-  await page.waitForTimeout(300);
+  await page.getByTestId('create-agent-shell').getByText(projectName, { exact: true }).first().waitFor();
 }
 
 /** 当前草稿/会话的消息编辑器里输入一段文字并点发送。草稿会记住上次没发出的文字，先清空。 */
@@ -219,7 +213,7 @@ export async function openRightPanel(page, kind) {
 
 /** 侧栏里名字精确等于 name 的项目行。 */
 export function sidebarProject(page, name) {
-  return page.getByRole('button').filter({ has: page.getByText(name, { exact: true }) }).first();
+  return page.locator('[data-project-header="true"]').filter({ has: page.getByText(name, { exact: true }) }).first();
 }
 
 /** 右键侧栏项目并点菜单项（'从侧栏移除项目' | '移除项目' | '删除项目' | '查看文件' | ...）。
