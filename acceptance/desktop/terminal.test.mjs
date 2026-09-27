@@ -27,6 +27,8 @@ test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   const width = await term.evaluate((el) => el.getBoundingClientRect().width);
   assert.ok(width > 50, `终端面板宽度只有 ${width}px，看不见也输入不了`);
   await term.locator('.xterm-helper-textarea').focus();
+  // 终端进程在收起、切会话时都不结束，可能停在分页或补全提问里：先退出、清空当前行。
+  for (const key of ['q', 'Control+C', 'Control+C']) await page.keyboard.press(key);
   // 命令里没有 42，只有真的执行了输出里才会出现 acc-42。
   await page.keyboard.type('echo acc-$((20+22)); pwd\n');
   // 终端按列宽折行、窗口尺寸变化时会重绘，每次都重新读整屏文字（去掉换行）判断。
