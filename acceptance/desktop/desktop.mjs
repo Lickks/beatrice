@@ -359,6 +359,23 @@ export async function node(username = USER, password = PASSWORD) {
     async rpc(method, params = {}) {
       return http('POST', `${url}/rpc`, { body: { jsonrpc: '2.0', id: 1, method, params }, token });
     },
+    /** 准备数据用：经节点 /term 在工作区里跑一段 shell（git init 这类接口没有的操作），返回输出。 */
+    async shell(workspace, script, timeoutMs = 20_000) {
+      const wsUrl = `${url.replace(/^http/, 'ws')}/term?workspace=${encodeURIComponent(workspace)}&token=${encodeURIComponent(token)}`;
+      const sock = new WebSocket(wsUrl);
+      const marker = `__acc_done_${randomBytes(3).toString('hex')}__`;
+      let out = '';
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { sock.close(); reject(new Error(`shell 超时，输出：${out.slice(-300)}`)); }, timeoutMs);
+        sock.onopen = () => sock.send(`${script}\necho ${marker.slice(0, 6)}""${marker.slice(6)}\n`);
+        sock.onmessage = async (ev) => {
+          out += typeof ev.data === 'string' ? ev.data : Buffer.from(await ev.data.arrayBuffer()).toString();
+          if (out.includes(marker)) { clearTimeout(timer); sock.close(); resolve(); }
+        };
+        sock.onerror = () => { clearTimeout(timer); reject(new Error(`打开 /term 失败：${wsUrl.split('?')[0]}`)); };
+      });
+      return out;
+    },
     async must(method, params = {}) {
       const x = await this.rpc(method, params);
       if (x.status !== 200 || x.body.error) throw new Error(`${method} 失败: ${x.status} ${JSON.stringify(x.body).slice(0, 300)}`);
