@@ -13,7 +13,7 @@ import {
 after(async () => {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    const r = await (await node()).rpc('whoami').catch(() => null);
+    const r = await node().then((x) => x.rpc('whoami')).catch(() => null);
     if (r?.status === 200) break;
     await new Promise((res) => setTimeout(res, 2000));
   }
