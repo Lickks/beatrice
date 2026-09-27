@@ -306,6 +306,36 @@ describe('file-service daemon', () => {
     expect(result.matches.map((m) => m.replace(/^\.\//, ''))).toEqual(['src/n.ts']);
   });
 
+  it('grep honors maxDepth with rg and with the find + grep fallback', async () => {
+    await mkdir(path.join(root, 'src', 'deep'));
+    await fsWriteFile(path.join(root, 'top.ts'), 'needle\n', 'utf8');
+    await fsWriteFile(path.join(root, 'src', 'deep', 'd.ts'), 'needle\n', 'utf8');
+    await client.connect();
+    const search = async () =>
+      (
+        await client.request('grep', {
+          path: root,
+          pattern: 'needle',
+          outputMode: 'files_with_matches',
+          maxDepth: 1,
+        })
+      ).matches.map((m) => m.replace(/^\.\//, ''));
+    expect(await search()).toEqual(['top.ts']);
+    // A PATH without rg: the daemon falls back to find + xargs + grep.
+    const bin = await mkdtemp(path.join(os.tmpdir(), 'be-fs-bin-'));
+    for (const tool of ['sh', 'find', 'xargs', 'grep']) {
+      await symlink(tool === 'sh' ? '/bin/sh' : `/usr/bin/${tool}`, path.join(bin, tool));
+    }
+    const savedPath = process.env.PATH;
+    process.env.PATH = bin;
+    try {
+      expect(await search()).toEqual(['top.ts']);
+    } finally {
+      process.env.PATH = savedPath;
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+
   it('rejects a relative path with BAD_REQUEST', async () => {
     await client.connect();
     await expect(client.request('stat', { path: 'relative/path' })).rejects.toMatchObject({

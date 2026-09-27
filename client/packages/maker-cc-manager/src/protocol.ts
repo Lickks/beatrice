@@ -84,6 +84,11 @@
  * 底层数据(custom_mcp_servers 表)只存在桌面本地 SQLite,执行节点摸不到。
  * 早于本版的 daemon 不认这个名字、不给它注入回连坐标,节点上起的是只会失败的
  * 空壳,所以必须 bump 让桌面触发远端升级。加法变更,不 bump PROTOCOL_VERSION。
+ *
+ * 0.0.29: 桌面能力 callTool 的回连超时从 180s / 195s 提到 570s / 585s,让
+ * host_exec / host_upload 等 540s 以内的调用不再被转发层中途切断。超时在
+ * daemon 与节点空壳里生效,旧 daemon 仍是 180s,所以 bump 让桌面触发远端升级。
+ * 不改线上格式,不 bump PROTOCOL_VERSION。
  */
 export const PROTOCOL_VERSION = 5 as const;
 
@@ -94,22 +99,22 @@ export const PROTOCOL_VERSION = 5 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.28' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.29' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
  * 已经生成完的回复当人质;callTool 才是真的开网页 / 跑本机命令。
  *
  * 三层必须 listTools 短、callTool 长,且 bundle 略长于 daemon:
- *   desktop connect/listTools 5s
- *     ≤ daemon → desktop reverse-RPC(listTools 5s / callTool 180s)
- *       < bundle → daemon(listTools 8s / callTool 195s)
- *         < SDK MCP 工具 deadline 10min
+ *   desktop connect/listTools 5s;工具自身上限(host_exec / host_upload 等)540s
+ *     ≤ daemon → desktop reverse-RPC(listTools 5s / callTool 570s)
+ *       < bundle → daemon(listTools 8s / callTool 585s)
+ *         < Claude / Codex 单次 MCP 工具调用上限 10min
  */
 export const MCP_PROXY_LIST_TOOLS_TIMEOUT_MS = 5_000;
-export const MCP_PROXY_CALL_TOOL_TIMEOUT_MS = 180_000;
+export const MCP_PROXY_CALL_TOOL_TIMEOUT_MS = 570_000;
 export const MCP_PROXY_LIST_TOOLS_FORWARD_TIMEOUT_MS = 8_000;
-export const MCP_PROXY_CALL_TOOL_FORWARD_TIMEOUT_MS = 195_000;
+export const MCP_PROXY_CALL_TOOL_FORWARD_TIMEOUT_MS = 585_000;
 
 /**
  * daemon → 桌面的合成事件类型(走 query/event,混在 SDK 消息流里)。

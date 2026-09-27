@@ -22,8 +22,11 @@ import {
   GREP_TIMEOUT_MS,
   TREE_IGNORE_DIRS,
   TREE_TIMEOUT_MS,
+  buildGlobCommand,
   buildTreeCommand,
   deleteEntry,
+  glob,
+  globToRegExp,
   grep,
   joinRemoteHome,
   listDir,
@@ -1499,5 +1502,98 @@ describe('time budget forwarding', () => {
 
     expect(seen[0].timeoutMs).toBe(GREP_TIMEOUT_MS);
     pool.closeAll();
+  });
+});
+
+describe('glob', () => {
+  it('follows the Glob tool rules: `*` stays in one directory, a bare name matches at any depth', () => {
+    expect(globToRegExp('src/*.ts').test('src/a.ts')).toBe(true);
+    expect(globToRegExp('src/*.ts').test('src/deep/c.ts')).toBe(false);
+    expect(globToRegExp('src/**/*.ts').test('src/a.ts')).toBe(true);
+    expect(globToRegExp('src/**/*.ts').test('src/deep/c.ts')).toBe(true);
+    expect(globToRegExp('*.ts').test('src/deep/c.ts')).toBe(true);
+    expect(globToRegExp('*.TS').test('a.ts')).toBe(true);
+  });
+
+  it('returns only matching files, one internal command, sorted and capped', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: ['./src/b.ts', './src/deep/c.ts', './README.md', './src/a.ts', ''].join('\n') });
+
+    const result = await glob(pool, HOST, '/srv/app', 'src/*.ts', { cap: 1 });
+
+    expect(counters.shellRuns).toBe(1);
+    expect(result).toEqual({ root: '/srv/app', files: ['src/a.ts'], truncated: true });
+    pool.closeAll();
+  });
+
+  it('gives the same files with and without ripgrep on the host', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-glob-'));
+    for (const rel of ['a.ts', '.env.ts', 'src/b.ts', 'src/deep/c.ts', '.hidden/x.ts', 'node_modules/y.ts', 'README.md']) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), '');
+    }
+    // A PATH holding only find and head: `command -v rg` fails, so the find branch runs.
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-glob-bin-'));
+    for (const tool of ['find', 'head']) fs.symlinkSync(`/usr/bin/${tool}`, path.join(bin, tool));
+    const run = (pattern: string, env: NodeJS.ProcessEnv) => {
+      const out = spawnSync('/bin/sh', ['-c', buildGlobCommand(root, 12, pattern, 500)], { env, encoding: 'utf8' }).stdout;
+      const re = globToRegExp(pattern);
+      return out
+        .split('\n')
+        .map((l) => l.trim().replace(/^\.\//, ''))
+        .filter((l) => l && re.test(l))
+        .sort();
+    };
+    try {
+      const expected = ['.env.ts', 'a.ts', 'src/b.ts', 'src/deep/c.ts'];
+      expect(run('*.ts', { PATH: bin })).toEqual(expected);
+      if (spawnSync('/bin/sh', ['-c', 'command -v rg']).status === 0) {
+        expect(run('*.ts', { PATH: process.env.PATH })).toEqual(expected);
+      }
+      expect(run('src/*.ts', { PATH: bin })).toEqual(['src/b.ts']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(bin, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('grep maxDepth', () => {
+  it('limits both rg and the find + grep fallback to the given depth', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'RG\n' });
+
+    await grep(pool, HOST, '/srv/app', 'hit', { maxDepth: 2 });
+
+    const script = innerScript(counters.commands[0]);
+    expect(script).toContain('--max-depth 2');
+    expect(script).toContain('find . -maxdepth 2');
+    expect(script).toContain('xargs -0 -r grep -nIH');
+    pool.closeAll();
+  });
+
+  it('stops at the depth when the host has no ripgrep', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-grep-'));
+    fs.mkdirSync(path.join(root, 'a/b'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'top.txt'), 'hit\n');
+    fs.writeFileSync(path.join(root, 'a/b/deep.txt'), 'hit\n');
+    // A PATH without rg, so the find + grep fallback runs.
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-grep-bin-'));
+    for (const tool of ['find', 'head', 'xargs', 'grep']) fs.symlinkSync(`/usr/bin/${tool}`, path.join(bin, tool));
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'GREP\n' });
+    try {
+      await grep(pool, HOST, root, 'hit', { maxDepth: 1 });
+      const out = spawnSync('/bin/sh', ['-c', innerScript(counters.commands[0])], {
+        env: { PATH: bin },
+        encoding: 'utf8',
+      }).stdout;
+      expect(out).toContain('./top.txt:1:hit');
+      expect(out).not.toContain('deep.txt');
+    } finally {
+      pool.closeAll();
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(bin, { recursive: true, force: true });
+    }
   });
 });

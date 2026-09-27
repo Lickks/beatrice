@@ -11,7 +11,9 @@ import { mapSshError, okPayload, truncateOutput, type ToolContext } from './_sha
 import type { ToolRegistry } from './registry.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
-const MAX_TIMEOUT_MS = 600_000;
+// Same ceiling as host_exec: under the 10-minute tool-call limit of both
+// Claude and Codex, so the command's own timeout always fires first.
+const MAX_TIMEOUT_MS = 540_000;
 const OUTPUT_CAP_CHARS = 32_000;
 
 export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void {

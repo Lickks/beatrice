@@ -387,6 +387,89 @@ export async function tree(
   return { path: dir, items, truncated: items.length >= cap || run.truncated };
 }
 
+/** Default and ceiling for how many files `glob` returns. */
+export const GLOB_DEFAULT_CAP = 500;
+/** Files the no-ripgrep fallback lists before filtering; beyond this the result is marked truncated. */
+const GLOB_SCAN_MAX = 20_000;
+
+/**
+ * Glob → RegExp with the same rules as `host_glob` and the local Glob tool:
+ * `*` stays inside one directory, `**` crosses any number of them (none
+ * included), `?` is one character, matching is case-insensitive, and a
+ * pattern without `/` matches the file name at any depth.
+ */
+export function globToRegExp(pattern: string): RegExp {
+  const nameOnly = !pattern.includes('/');
+  let out = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        i += 1;
+        if (pattern[i + 1] === '/') i += 1;
+        out += '(?:.*/)?';
+      } else {
+        out += '[^/]*';
+      }
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else {
+      out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(nameOnly ? `(?:^|/)${out}$` : `^${out}$`, 'i');
+}
+
+/**
+ * List files under `dir` for `glob`: ripgrep when the host has it (so
+ * `.gitignore` applies, like `host_glob`), otherwise `find`. Dot directories
+ * and the heavy build/cache dirs are skipped; dot files are kept. Both
+ * branches are filtered again with `globToRegExp`, so they return the same set.
+ */
+export function buildGlobCommand(dir: string, maxDepth: number, pattern: string, cap: number): string {
+  const depth = Math.max(1, Math.floor(maxDepth));
+  const rgIgnore = ['!.*/', ...TREE_IGNORE_DIRS.map((d) => `!${d}`)]
+    .map((g) => `--iglob ${shellQuote(g)}`)
+    .join(' ');
+  const prune = TREE_IGNORE_DIRS.map((name) => `-name ${shellQuote(name)}`).join(' -o ');
+  return (
+    `cd ${shellQuote(dir)} 2>/dev/null || exit 66; ` +
+    `if command -v rg >/dev/null 2>&1; then ` +
+    `rg --files --no-messages --no-require-git --hidden --max-depth ${depth} ` +
+    // include first: a later rg glob wins, so the excludes must come after it.
+    `--iglob ${shellQuote(pattern)} ${rgIgnore} . | head -n ${cap + 1}; ` +
+    `else find . -maxdepth ${depth} \\( -type d \\( ${prune} -o -name '.?*' \\) -prune \\) ` +
+    `-o -type f -print | head -n ${GLOB_SCAN_MAX}; fi`
+  );
+}
+
+export async function glob(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  pattern: string,
+  opts: { cap?: number; maxDepth?: number } = {},
+): Promise<{ root: string; files: string[]; truncated: boolean }> {
+  const root = requireAbsolute(path);
+  const cap = Math.min(Math.max(1, opts.cap ?? GLOB_DEFAULT_CAP), TREE_MAX_ITEMS);
+  const maxDepth = Math.min(Math.max(1, opts.maxDepth ?? TREE_MAX_DEPTH), TREE_MAX_DEPTH);
+  const run = await pool.runInternal(host, buildGlobCommand(root, maxDepth, pattern, cap), {
+    maxOutputBytes: 4 * 1024 * 1024,
+    timeoutMs: TREE_TIMEOUT_MS,
+  });
+  if (run.exitCode === 66) {
+    throw new SshDiagError('INTERNAL', `remote directory not found: ${root}`);
+  }
+  const lines = run.stdout.split('\n').map(toRelPath).filter((l): l is string => l !== null);
+  const re = globToRegExp(pattern);
+  const all = lines.filter((l) => re.test(l)).sort();
+  return {
+    root,
+    files: all.slice(0, cap),
+    truncated: all.length > cap || lines.length >= GLOB_SCAN_MAX || run.truncated,
+  };
+}
+
 async function statViaSftp(
   pool: SshPool,
   host: HostEntry,
@@ -1070,6 +1153,8 @@ export interface GrepOptions {
   fixedStrings?: boolean;
   /** Only search paths matching this shell glob, e.g. `*.ts`. */
   glob?: string;
+  /** How many directory levels to descend; 1 = only files directly in the root. */
+  maxDepth?: number;
   /**
    * Per-op budget from the requester. `grepViaShell` falls back to
    * `GREP_TIMEOUT_MS` when absent; the RPC path carries its own remote budget.
@@ -1146,13 +1231,22 @@ async function grepViaShell(
   // rg omits those. Drop them so the two tools return the same thing.
   const dropZeroCounts = mode === 'count' ? " | grep -v ':0$'" : '';
 
+  const depth = opts.maxDepth === undefined ? undefined : Math.max(1, Math.floor(opts.maxDepth));
+  const rgDepth = depth === undefined ? '' : `--max-depth ${depth}`;
+  // grep has no depth limit: let find pick the files, then grep them.
+  const prune = TREE_IGNORE_DIRS.map((d) => `-name ${shellQuote(d)}`).join(' -o ');
+  const grepRun =
+    depth === undefined
+      ? `grep -rnI ${excludes} ${shared} ${modeFlag} ${grepGlob} -e ${quoted} .`
+      : `find . -maxdepth ${depth} \\( -type d \\( ${prune} \\) -prune \\) -o -type f -print0 | ` +
+        `xargs -0 -r grep -nIH ${shared} ${modeFlag} ${grepGlob} -e ${quoted}`;
+
   const command =
     `cd ${shellQuote(root)} 2>/dev/null || exit 66; ` +
     `if command -v rg >/dev/null 2>&1; then ` +
-    `echo RG; rg --no-heading --line-number --color never ${shared} ${modeFlag} ${rgExcludes} ${rgGlob} ` +
+    `echo RG; rg --no-heading --line-number --color never ${shared} ${modeFlag} ${rgDepth} ${rgExcludes} ${rgGlob} ` +
     `-e ${quoted} . | head -n ${max}; ` +
-    `else echo GREP; grep -rnI ${excludes} ${shared} ${modeFlag} ${grepGlob} ` +
-    `-e ${quoted} .${dropZeroCounts} | head -n ${max}; fi`;
+    `else echo GREP; ${grepRun}${dropZeroCounts} | head -n ${max}; fi`;
 
   const run = await pool.runInternal(host, command, {
     maxOutputBytes: 1024 * 1024,
@@ -1191,6 +1285,7 @@ export async function grep(
       caseInsensitive: opts.caseInsensitive,
       fixedStrings: opts.fixedStrings,
       glob: opts.glob,
+      maxDepth: opts.maxDepth,
     },
     (raw) => mapGrepResult(raw, mode),
   );

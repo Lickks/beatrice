@@ -47,7 +47,7 @@ describe('runHostCommand output cap', () => {
   it('marks stderr truncation independently', async () => {
     const toStderr = isWindows
       ? `[Console]::Error.WriteLine(("HEAD" + ('e' * 50000) + "TAIL"))`
-      : `printf 'HEAD%.0s' 1; printf 'e%.0s' $(seq 1 50000); printf 'TAIL\\n' >&2`;
+      : `{ printf 'HEAD%.0s' 1; printf 'e%.0s' $(seq 1 50000); printf 'TAIL\\n'; } >&2`;
     const r = await runHostCommandWithCap({ command: toStderr }, 1_000);
     expect(r.truncated).toBe(true);
     expect(r.exitCode).toBe(0);
@@ -68,11 +68,13 @@ describe('resident shell holder applies the model-side 32k char cap', () => {
     }
     const r = await pending;
     holder.close();
-    // 常驻路径必须与 oneshot 同口径：字符层截到 32k，而不是把 ~1MiB 的
-    // accumulator head/tail 直接塞进 tool payload。
+    // 常驻路径必须与 oneshot 同口径：字符层截到 32k（外加中间一行省略标记），
+    // 而不是把 ~1MiB 的 accumulator head/tail 直接塞进 tool payload。保头留尾：
+    // 命令的报错通常在末尾。
     expect(r.truncated).toBe(true);
-    expect(r.stdout.length).toBeLessThanOrEqual(32_000);
+    expect(r.stdout.length).toBeLessThanOrEqual(32_100);
     expect(r.stdout).toContain('HEAD');
+    expect(r.stdout).toContain('TAIL');
   });
 
   it('leaves output under the cap untouched', async () => {

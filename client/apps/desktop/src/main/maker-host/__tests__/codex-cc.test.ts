@@ -191,6 +191,16 @@ describe('buildAwbCodexMcpServersConfig', () => {
     expect(out['mcp_servers.blender.env']).toEqual(CALLBACK_ENV);
   });
 
+  it('每个 server 都把单次工具调用超时放宽到 10 分钟, 与 Claude 会话一致', async () => {
+    listCustomStdioMcpIdsMock.mockReturnValue(['blender']);
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
+    // codex 默认只等 60s, host_exec / ssh_exec 的 540s 上限会被它先切断。
+    for (const name of serversOf(out)) {
+      expect(out[`mcp_servers.${name}.tool_timeout_sec`]).toBe(600);
+    }
+  });
+
   it('拿不到回连 env 时用户自定义本机 MCP 也不下发 —— 同样是必失败的工具', async () => {
     listCustomStdioMcpIdsMock.mockReturnValue(['blender']);
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');

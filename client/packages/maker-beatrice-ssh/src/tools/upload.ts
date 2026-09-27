@@ -22,7 +22,7 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
     description:
       '把会话所在 Server 上的一个文件用 SFTP 上传到已配置 SSH 主机（二进制安全，逐块传输，' +
       '先写远端临时文件再 rename，断线不会留下半截文件）。' +
-      '参数：host=已配置主机（id 或 hostname），localPath=Server 上的源文件，' +
+      '参数：host=已配置主机（id 或 hostname），serverPath=Server 上的源文件，' +
       'remotePath=远端目标绝对路径（含文件名）。' +
       '远端已有同名文件时默认拒绝，确认要覆盖就传 overwrite:true（保留原文件权限）。' +
       '不要在 Bash 里手拼 scp/base64。',
@@ -32,20 +32,20 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
         .min(1)
         .optional()
         .describe('主机 id 或 hostname/IP（须已配置）。省略则用本会话绑定的 SSH 目标。'),
-      localPath: z
+      serverPath: z
         .string()
         .min(1)
         .describe('Server 上的源文件：绝对路径，或相对当前工作区（如 config/app.yaml）'),
       remotePath: z.string().min(1).describe('远端目标绝对路径，含文件名（如 /opt/app/app.yaml）'),
       overwrite: z.boolean().optional().describe('远端目标已存在时是否覆盖，默认 false'),
     },
-    handler: async ({ host, localPath, remotePath, overwrite }) => {
+    handler: async ({ host, serverPath, remotePath, overwrite }) => {
       const hosts = readHosts(home);
       const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       try {
-        const local = path.resolve(String(localPath));
+        const local = path.resolve(String(serverPath));
         if (fs.statSync(local).isDirectory()) {
           throw new Error(`local path is a directory; only regular files can be uploaded`);
         }
@@ -62,7 +62,7 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
         }
         return okPayload({
           host: entry.id,
-          localPath: local,
+          serverPath: local,
           remotePath: remote,
           bytes,
         });

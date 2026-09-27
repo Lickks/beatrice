@@ -1,5 +1,5 @@
 /**
- * host-search —— beatrice_host 的「按名字找文件」与「按内容搜」。
+ * host-search —— beatrice_host 的「看一层目录」「按名字找文件」与「按内容搜」。
  *
  * 主实现走**打包在应用里的 ripgrep**(与 file-browser 的搜索同一份二进制,
  * 见 maker-host/runtime-configs 的 getRipgrepBinaryPath),因为只有它才认
@@ -22,7 +22,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { DEFAULT_IGNORE_DIRS } from '../pathResolver.js';
@@ -43,7 +43,7 @@ export type GrepOutputMode = 'content' | 'files_with_matches' | 'count';
  * `src/**\/*.py` 这类用法,不引依赖。**不区分大小写**,与 rg 侧的 `--iglob`
  * 同口径 —— 两边必须给一样的匹配集合。
  *
- * 不含 `/` 的模式只匹配文件名,与本机 Glob 工具以及 ssh_tree 的口径一致 ——
+ * 不含 `/` 的模式只匹配文件名,与本机 Glob 工具以及 ssh_glob 的口径一致 ——
  * `*.ts` 应该在任意深度都命中。
  */
 export function globToRegExp(pattern: string): RegExp {
@@ -134,6 +134,40 @@ function throwIfRegexError(run: RgRun): void {
   if (run.code !== 2) return;
   const first = run.stderr.trim().split('\n').find((l) => l.trim()) ?? '';
   throw new Error(`invalid regular expression: ${first || '(rg rejected the pattern)'}`);
+}
+
+/* ------------------------------ list ------------------------------ */
+
+export interface HostDirEntry {
+  name: string;
+  /** 符号链接按它指向的东西算;指向目录 / 普通文件以外(或断链)才是 link。 */
+  type: 'file' | 'dir' | 'link';
+  size: number;
+  /** 秒级,与 ssh_list 同口径。 */
+  mtime: number;
+}
+
+/** 列一层目录,形态与 ssh_list 一致:名字不区分大小写排序,不跳过任何条目。 */
+export async function listHostDir(dir: string): Promise<{ path: string; entries: HostDirEntry[] }> {
+  const names = await readdir(dir);
+  const entries = await Promise.all(
+    names.map(async (name): Promise<HostDirEntry> => {
+      const full = path.join(dir, name);
+      try {
+        const st = await lstat(full);
+        let type: HostDirEntry['type'] = st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'link';
+        if (st.isSymbolicLink()) {
+          const target = await stat(full).catch(() => null);
+          type = target?.isDirectory() ? 'dir' : target?.isFile() ? 'file' : 'link';
+        }
+        return { name, type, size: st.size, mtime: Math.floor(st.mtimeMs / 1000) };
+      } catch {
+        return { name, type: 'file', size: 0, mtime: 0 };
+      }
+    }),
+  );
+  entries.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  return { path: dir, entries };
 }
 
 /* ------------------------------ glob ------------------------------ */

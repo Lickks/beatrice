@@ -93,7 +93,7 @@ describe('beatrice_ssh transfer tools', () => {
     registerDownloadTool(registry, ctxWith(home));
     const target = path.join(home, 'kept.txt');
     fs.writeFileSync(target, 'keep me');
-    const res = await registry.call('ssh_download', { host: 'web-1', remotePath: '/etc/hosts', localPath: target });
+    const res = await registry.call('ssh_download', { host: 'web-1', remotePath: '/etc/hosts', serverPath: target });
     expect(res.isError).toBe(true);
     expect(text(res)).toContain('overwrite: true');
     expect(fs.readFileSync(target, 'utf8')).toBe('keep me');
@@ -107,14 +107,14 @@ describe('beatrice_ssh transfer tools', () => {
     const registry = new ToolRegistry();
     registerUploadTool(registry, ctxWith(home, fake.sftp));
 
-    const refused = await registry.call('ssh_upload', { host: 'web-1', localPath: src, remotePath: '/srv/a.txt' });
+    const refused = await registry.call('ssh_upload', { host: 'web-1', serverPath: src, remotePath: '/srv/a.txt' });
     expect(refused.isError).toBe(true);
     expect(text(refused)).toContain('overwrite: true');
     expect(fake.calls).toEqual([]);
 
     const ok = await registry.call('ssh_upload', {
       host: 'web-1',
-      localPath: src,
+      serverPath: src,
       remotePath: '/srv/a.txt',
       overwrite: true,
     });

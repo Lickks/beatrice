@@ -422,6 +422,21 @@ describe('CommandShell', () => {
     shell.close();
   });
 
+  it('keeps the head and the latest tail when output overruns the budget', async () => {
+    const stream = new FakeShellStream();
+    const shell = shellFor(stream);
+    const out = 'H'.repeat(300 * 1024) + 'm'.repeat(300 * 1024) + 'T'.repeat(300 * 1024);
+    stream.script = [{ rc: 0 }, { stdout: out, rc: 0, splitMarkerAt: 8 }];
+
+    const res = await shell.run('big');
+
+    expect(res.stdout).toHaveLength(512 * 1024);
+    expect(res.stdout.startsWith('H'.repeat(256 * 1024))).toBe(true);
+    expect(res.stdout.endsWith('T'.repeat(256 * 1024))).toBe(true);
+    expect(res.truncated).toBe(true);
+    shell.close();
+  });
+
   it('caps CJK output by byte size, not character count', async () => {
     const stream = new FakeShellStream();
     const shell = shellFor(stream);

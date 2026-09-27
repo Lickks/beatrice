@@ -485,28 +485,30 @@ export class CommandShell {
   }
 
   /**
-   * Trim output past the budget. `maxOutputBytes` is a byte count, not a
-   * character count — a JS string's `.length` is UTF-16 code units, which
-   * for CJK text is roughly a third of its UTF-8 byte size, so both the
-   * overflow check and the cut point are computed in bytes via
-   * `byteBoundary`, which walks code points so a cut always lands between
-   * characters, never inside one. Until the marker has landed, keep the
-   * last marker-length of the overflow too: the marker can straddle two
-   * `data` chunks, and dropping its first half would leave the command
-   * waiting for a marker that never matches.
+   * Trim output past the budget, keeping the first half and the latest half:
+   * the end of a command's output is usually where its error is.
+   * `maxOutputBytes` is a byte count, not a character count — a JS string's
+   * `.length` is UTF-16 code units, which for CJK text is roughly a third of
+   * its UTF-8 byte size — so both cuts are computed in bytes and land between
+   * code points. Re-applying this on every chunk keeps the head stable and
+   * slides the tail forward. Until the marker has landed the tail keeps one
+   * marker-length of slack: the marker can straddle two `data` chunks, and
+   * output that fills the budget exactly is not truncated.
    */
   private capOutput(pending: Pending, text: string, done: boolean): string {
+    const slack = done ? 0 : pending.id.length + 16;
     const max = pending.maxOutputBytes;
     const totalBytes = Buffer.byteLength(text, 'utf8');
-    if (totalBytes <= max) return text;
-    if (done) {
-      pending.truncated = true;
-      return text.slice(0, byteBoundary(text, max));
-    }
-    const keepFromBytes = totalBytes - (pending.id.length + 16);
-    if (keepFromBytes <= max) return text;
+    if (totalBytes <= max + slack) return text;
     pending.truncated = true;
-    return text.slice(0, byteBoundary(text, max)) + text.slice(byteBoundary(text, keepFromBytes));
+    const half = Math.floor(max / 2);
+    const drop = totalBytes - (max - half + slack);
+    // First index whose suffix fits in the tail budget.
+    let tailStart = byteBoundary(text, drop);
+    if (Buffer.byteLength(text.slice(0, tailStart), 'utf8') < drop) {
+      tailStart += (text.codePointAt(tailStart) as number) > 0xffff ? 2 : 1;
+    }
+    return text.slice(0, byteBoundary(text, half)) + text.slice(tailStart);
   }
 
   private settle(pending: Pending): void {

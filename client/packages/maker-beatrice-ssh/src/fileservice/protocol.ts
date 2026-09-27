@@ -15,7 +15,7 @@
 export const FILE_SERVICE_SCHEMA_VERSION = 2;
 
 /** Human-readable bundle version; also the remote directory name (fs-safe). */
-export const FILE_SERVICE_BUNDLE_VERSION = '0.2.1';
+export const FILE_SERVICE_BUNDLE_VERSION = '0.2.2';
 
 export type FsRpcErrorCode =
   | 'BINARY_FILE'
@@ -180,6 +180,7 @@ export interface FsRpcMethods {
       caseInsensitive?: boolean;
       fixedStrings?: boolean;
       glob?: string;
+      maxDepth?: number;
     };
     result: {
       matches: string[];

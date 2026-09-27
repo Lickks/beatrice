@@ -53,12 +53,12 @@ export const DEFAULT_SFTP_OP_TIMEOUT_MS = 120_000;
 
 /**
  * Ceiling for a whole-file transfer driven by an MCP tool (`ssh_upload` /
- * `ssh_download`), which no node envelope budgets. Generous on purpose: a
- * multi-gigabyte file over a slow link is legitimate and must not be cut off,
- * while a peer that has stopped answering entirely still gets cleaned up
- * instead of hanging the tool call forever.
+ * `ssh_download`), which no node envelope budgets. Same as host_upload /
+ * host_download: under the 10-minute tool-call limit of both Claude and Codex,
+ * so the transfer is stopped and its temp file cleaned up before the agent
+ * gives up on the call and moves on.
  */
-export const SFTP_TRANSFER_TIMEOUT_MS = 30 * 60_000;
+export const SFTP_TRANSFER_TIMEOUT_MS = 540_000;
 
 interface PoolEntry {
   client: Client;
@@ -337,7 +337,7 @@ export class SshPool {
    * tool should never leave open. Commands that must overlap are backgrounded
    * with `&`, which now survives because the shell does.
    *
-   * `ssh_tree` / `ssh_grep` stay on `exec` for that reason: they are internal,
+   * `ssh_glob` / `ssh_grep` stay on `exec` for that reason: they are internal,
    * must not queue behind somebody's five minute build, and have no business
    * seeing a `cd` a user command left behind.
    */

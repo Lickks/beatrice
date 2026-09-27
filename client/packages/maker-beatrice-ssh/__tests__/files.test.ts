@@ -333,10 +333,10 @@ describe('path resolution', () => {
 });
 
 describe('tool surface', () => {
-  it('registers the five remote file tools plus the tree walk', async () => {
+  it('registers the six remote file tools', async () => {
     const registry = await registryFor({ host: 'web-1' });
     const names = registry.list().map((t) => t.name);
-    for (const name of ['ssh_list', 'ssh_tree', 'ssh_read', 'ssh_write', 'ssh_edit', 'ssh_grep']) {
+    for (const name of ['ssh_list', 'ssh_glob', 'ssh_read', 'ssh_write', 'ssh_edit', 'ssh_grep']) {
       expect(names).toContain(name);
     }
   });

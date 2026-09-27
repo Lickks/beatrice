@@ -185,7 +185,7 @@ function sshProjectNote(cwd: string | undefined): string | null {
   return (
     `本项目的文件在远程主机 ${host} 的 ${dir} 目录下，不在你的当前工作目录里。\n` +
     '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +
-    'ssh_tree / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n' +
+    'ssh_glob / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n' +
     '你自己的 Read / Write / Edit / Glob / Grep / Bash 作用在服务端的一个临时目录上，' +
     '对本项目文件无效 —— 用它们不会报错，但改不到任何东西。临时目录只适合放草稿和下载的文件。\n' +
     '用户在对话框里拖入或粘贴的附件会上传到这个临时目录的 uploads/ 下，' +

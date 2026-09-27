@@ -448,6 +448,8 @@ async function grep(params: Params<'grep'>): Promise<Result<'grep'>> {
   if (after) shared.push('-A', String(after));
   const modeFlag = mode === 'files_with_matches' ? '-l' : mode === 'count' ? '-c' : '';
 
+  const depth =
+    typeof params?.maxDepth === 'number' ? Math.max(1, Math.floor(params.maxDepth)) : undefined;
   const rgArgs = [
     '--no-heading',
     '--line-number',
@@ -455,6 +457,7 @@ async function grep(params: Params<'grep'>): Promise<Result<'grep'>> {
     'never',
     ...shared,
     ...(modeFlag ? [modeFlag] : []),
+    ...(depth === undefined ? [] : ['--max-depth', String(depth)]),
     // rg only honors .gitignore inside a git repo, so a plain deploy dir would
     // otherwise be searched through node_modules/dist/venv like grep's
     // --exclude-dir below skips them. The caller's glob comes later and wins.
@@ -464,16 +467,29 @@ async function grep(params: Params<'grep'>): Promise<Result<'grep'>> {
     pattern,
     '.',
   ];
-  const grepArgs = [
-    '-rnI',
-    ...TREE_IGNORE_DIRS.flatMap((d) => [`--exclude-dir=${d}`]),
+  const grepFlags = [
     ...shared,
     ...(modeFlag ? [modeFlag] : []),
     ...(params?.glob ? [`--include=${params.glob}`] : []),
     '-e',
     pattern,
-    '.',
   ];
+  // grep has no depth limit: let find pick the files, then grep them. The
+  // flags travel as positional args, so nothing here is shell-parsed.
+  const prune = TREE_IGNORE_DIRS.map((d) => `-name '${d}'`).join(' -o ');
+  const grepCmd: [string, string[]] =
+    depth === undefined
+      ? ['grep', ['-rnI', ...TREE_IGNORE_DIRS.map((d) => `--exclude-dir=${d}`), ...grepFlags, '.']]
+      : [
+          'sh',
+          [
+            '-c',
+            `d=$1; shift; find . -maxdepth "$d" \\( -type d \\( ${prune} \\) -prune \\) -o -type f -print0 | xargs -0 -r grep -nIH "$@"`,
+            'sh',
+            String(depth),
+            ...grepFlags,
+          ],
+        ];
 
   const takeMatches = (stdout: string, dropZeroCounts: boolean): string[] => {
     let lines = stdout.split('\n').filter((l) => l.trim().length > 0);
@@ -492,7 +508,7 @@ async function grep(params: Params<'grep'>): Promise<Result<'grep'>> {
     };
   }
 
-  const grepRun = await spawnCollect('grep', grepArgs, root);
+  const grepRun = await spawnCollect(grepCmd[0], grepCmd[1], root);
   if (grepRun.error) {
     failed(`neither rg nor grep is available: ${grepRun.error.message}`);
   }

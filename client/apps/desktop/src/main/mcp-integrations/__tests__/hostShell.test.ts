@@ -83,6 +83,12 @@ describe('planResidentShell', () => {
 });
 
 describe('HostCommandShell', () => {
+  it('does not flag the very first shell as a reset', async () => {
+    const shell = shellFor();
+    expect((await run(shell, dialect.echo('first'))).shellReset).toBeUndefined();
+    shell.close();
+  });
+
   it('returns only the command output, with no marker lines', async () => {
     const shell = shellFor();
     const r = await run(shell, dialect.echo('hello'));
@@ -150,7 +156,11 @@ describe('HostCommandShell', () => {
     );
     // The killed shell's `close` lands after the next command has already
     // started on a fresh one; it must not claim that innocent command.
-    expect(line((await run(shell, dialect.echo('alive'))).stdout)).toBe('alive');
+    const next = await run(shell, dialect.echo('alive'));
+    expect(line(next.stdout)).toBe('alive');
+    // The fresh shell lost the old cd / variables; the result says so.
+    expect(next.shellReset).toBe(true);
+    expect((await run(shell, dialect.echo('again'))).shellReset).toBeUndefined();
     shell.close();
   });
 

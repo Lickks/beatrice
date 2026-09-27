@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -293,5 +293,51 @@ describe('host_exec tool description', () => {
     const description = server._registeredTools.host_exec?.description ?? '';
     expect(description).toContain('只有默认外壳常驻');
     expect(description).toMatch(/gitbash[\s\S]*detached[\s\S]*一次性进程/);
+  });
+});
+
+describe('tool results use the beatrice_ssh shape', () => {
+  type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<{
+    content: { text: string }[];
+    isError?: boolean;
+  }>;
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const server = createHostExecMcpServer() as unknown as {
+      _registeredTools: Record<string, { handler: Handler } | undefined>;
+    };
+    const res = await server._registeredTools[name]!.handler(args, {});
+    return { isError: res.isError === true, body: JSON.parse(res.content[0]!.text) };
+  };
+
+  it('host_list lists one directory with type, size and mtime in seconds', async () => {
+    const dir = path.dirname(await scratch('b.txt'));
+    await writeHostFile(path.join(dir, 'b.txt'), 'hello');
+    await mkdir(path.join(dir, 'A-sub'), { recursive: true });
+    const { isError, body } = await call('host_list', { path: dir });
+    expect(isError).toBe(false);
+    expect(body.ok).toBe(true);
+    const names = body.entries.map((e: { name: string }) => e.name);
+    expect(names.indexOf('A-sub')).toBeLessThan(names.indexOf('b.txt'));
+    const file = body.entries.find((e: { name: string }) => e.name === 'b.txt');
+    expect(file).toMatchObject({ type: 'file', size: 5 });
+    expect(file.mtime).toBeLessThan(Date.now() / 1000 + 1);
+    expect(file.mtime).toBeGreaterThan(Date.now() / 1000 - 600);
+    expect(body.entries.find((e: { name: string }) => e.name === 'A-sub').type).toBe('dir');
+  });
+
+  it('failures come back as ok:false with an errorCode and a hint', async () => {
+    const { isError, body } = await call('host_read', { path: path.join(tmpdir(), 'no-such-file-xyz') });
+    expect(isError).toBe(true);
+    expect(body.ok).toBe(false);
+    expect(body.errorCode).toBe('INTERNAL');
+    expect(typeof body.data.hint).toBe('string');
+  });
+
+  it('a command timeout is EXEC_TIMEOUT, not a successful result', async () => {
+    const command = process.platform === 'win32' ? 'Start-Sleep -Seconds 30' : 'sleep 30';
+    const { isError, body } = await call('host_exec', { command, timeoutMs: 400 });
+    expect(isError).toBe(true);
+    expect(body.errorCode).toBe('EXEC_TIMEOUT');
+    expect(body.data.hint).toContain('超时');
   });
 });

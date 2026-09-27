@@ -471,11 +471,12 @@ export class AwbHttpClient {
     path: string,
     source: AwbUploadSource,
     overwrite: boolean,
+    signal?: AbortSignal,
   ): Promise<{ path: string; size: number; written: boolean }> {
     const fields: Record<string, string> = { path, overwrite: overwrite ? 'true' : 'false' };
     if (workspace) fields.workspace = workspace;
     const name = path.split('/').pop() || 'upload.bin';
-    return this.uploadMultipart('/fs/operator/put', fields, source, name);
+    return this.uploadMultipart('/fs/operator/put', fields, source, name, { signal });
   }
 
   private uploadMultipart(
@@ -673,15 +674,21 @@ export class AwbHttpClient {
    * as the operator inside its sandbox. `workspace` anchors a relative `path`.
    * Content-Length carries the size; a short body means the read broke midway.
    */
-  fsOperatorGet(workspace: string | null, path: string): Promise<Response> {
-    return this.downloadFrom('/fs/operator/get', workspace, path);
+  fsOperatorGet(workspace: string | null, path: string, signal?: AbortSignal): Promise<Response> {
+    return this.downloadFrom('/fs/operator/get', workspace, path, signal);
   }
 
-  private async downloadFrom(endpoint: string, workspace: string | null, path: string): Promise<Response> {
+  private async downloadFrom(
+    endpoint: string,
+    workspace: string | null,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     return this.withNodeRefresh(async () => {
       const query = new URLSearchParams(workspace ? { workspace, path } : { path });
       const res = await nodeRequestRaw(`${joinUrl(this.serverUrl, endpoint)}?${query}`, {
         headers: this.authHeaders(),
+        signal,
       });
       if (res.status < 200 || res.status >= 300) {
         // 错误响应:有界 collector 解析 JSON 错误体(而非消费文件流)。

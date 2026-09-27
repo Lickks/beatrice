@@ -123,7 +123,7 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
     category: 'ssh',
     description:
       '列出远端目录内容，返回 {entries:[{name,type,size,mtime}]}（一次往返，不逐个 stat）。' +
-      'type 为 file/dir/link。要一次拿到整棵子树用 ssh_tree。',
+      'type 为 file/dir/link。按文件名找文件用 ssh_glob。',
     inputShape: { host: HOST_ARG, path: PATH_ARG('要列出的远端目录') },
     handler: async ({ host, path: p }) => {
       const call = resolveCall(ctx, host);
@@ -138,35 +138,38 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
   });
 
   registry.register({
-    name: 'ssh_tree',
+    name: 'ssh_glob',
     category: 'ssh',
     description:
-      '一次往返列出远端子树（远端跑 find，不是逐层展开）。' +
-      '默认跳过 .git/node_modules 等重目录与点文件，返回扁平 items:[{name,type,relPath}]。' +
-      `默认上限 ${remotefs.TREE_MAX_ITEMS} 项、深度 ${remotefs.TREE_MAX_DEPTH}；truncated=true 表示被截断。` +
-      '**按文件名找东西时传 glob**（本机 Glob 工具的位置，如 `*.ts`、`**/*.test.ts`、' +
-      '`src/**/*.py`）：过滤发生在远端，不要整棵树拉回来自己筛，也不要退回 ssh_exec find。' +
-      '按文件内容找用 ssh_grep。',
+      '在远端按文件名找文件（你的 Glob 工具在那台机器上的位置）。' +
+      '从 path 往下走，只回匹配 pattern 的文件相对路径；跳过 .git / node_modules 等重目录与点目录，' +
+      '远端有 ripgrep 时还按 .gitignore 过滤。' +
+      '模式支持 `*`（不跨目录）、`**`（跨任意层，含零层）、`?`；不含 `/` 的模式按文件名匹配，' +
+      '在任意深度都生效（如 `*.ts`）。按文件内容找用 ssh_grep，看一层目录用 ssh_list。',
     inputShape: {
       host: HOST_ARG,
-      path: PATH_ARG('子树根目录'),
-      glob: z
-        .string()
+      path: PATH_ARG('起始目录'),
+      pattern: z.string().min(1).describe('如 `*.ts`、`**/*.test.ts`、`src/**/*.py`'),
+      cap: z
+        .number()
+        .int()
+        .positive()
+        .max(remotefs.TREE_MAX_ITEMS)
         .optional()
-        .describe(
-          '只返回匹配该模式的文件，如 `*.ts` 或 `src/**/*.py`。目录始终完整返回。' +
-            '注意含 `/` 的模式按整路径匹配，其中 `*` 会跨越目录分隔符，' +
-            '所以 `src/*.ts` 也会命中 `src/deep/c.ts`；只要直接子级请配合 maxDepth。',
-        ),
-      cap: z.number().int().positive().max(remotefs.TREE_MAX_ITEMS).optional().describe('最多返回多少项'),
-      maxDepth: z.number().int().positive().max(remotefs.TREE_MAX_DEPTH).optional().describe('最大深度'),
+        .describe(`最多返回多少个文件，默认 ${remotefs.GLOB_DEFAULT_CAP}`),
+      maxDepth: z
+        .number()
+        .int()
+        .positive()
+        .max(remotefs.TREE_MAX_DEPTH)
+        .optional()
+        .describe(`最大目录深度，默认 ${remotefs.TREE_MAX_DEPTH}`),
     },
-    handler: async ({ host, path: p, glob, cap, maxDepth }) => {
+    handler: async ({ host, path: p, pattern, cap, maxDepth }) => {
       const call = resolveCall(ctx, host);
       if (isToolResult(call)) return call;
       try {
-        const res = await remotefs.tree(pool, call.entry, call.abs(String(p)), {
-          glob: glob === undefined ? undefined : String(glob),
+        const res = await remotefs.glob(pool, call.entry, call.abs(String(p)), String(pattern), {
           cap: cap === undefined ? undefined : Number(cap),
           maxDepth: maxDepth === undefined ? undefined : Number(maxDepth),
         });
@@ -355,6 +358,13 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
       caseInsensitive: z.boolean().optional().describe('忽略大小写'),
       fixedStrings: z.boolean().optional().describe('把 pattern 当字面量，不当正则'),
       glob: z.string().optional().describe('只搜匹配该 glob 的文件，如 `*.ts`'),
+      maxDepth: z
+        .number()
+        .int()
+        .positive()
+        .max(remotefs.TREE_MAX_DEPTH)
+        .optional()
+        .describe(`最大目录深度，默认 ${remotefs.TREE_MAX_DEPTH}`),
     },
     handler: async ({
       host,
@@ -367,6 +377,7 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
       caseInsensitive,
       fixedStrings,
       glob,
+      maxDepth,
     }) => {
       const call = resolveCall(ctx, host);
       if (isToolResult(call)) return call;
@@ -379,6 +390,7 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
           caseInsensitive: caseInsensitive === true,
           fixedStrings: fixedStrings === true,
           glob: glob === undefined ? undefined : String(glob),
+          maxDepth: maxDepth === undefined ? remotefs.TREE_MAX_DEPTH : Number(maxDepth),
         });
         return okPayload({ host: call.entry.id, ...res });
       } catch (err) {

@@ -81,6 +81,8 @@ export interface ResidentRunResult {
   stderr: string;
   exitCode: number | null;
   truncated: boolean;
+  /** 这条命令跑在重开的外壳里(之前那条被回收了),上次的目录和变量已丢失。 */
+  shellReset?: true;
 }
 
 interface Pending {
@@ -173,6 +175,8 @@ export class HostCommandShell {
   private baseCwd: string | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  /** 开过至少一次外壳;之后再新开就是「重置」。 */
+  private everStarted = false;
 
   constructor(
     private readonly plan: ResidentPlan,
@@ -202,8 +206,11 @@ export class HostCommandShell {
     command: string,
     opts: { cwd?: string; input?: string; timeoutMs: number },
   ): Promise<ResidentRunResult> {
+    const reset = this.everStarted && !(this.child && !this.child.killed);
     const child = await this.start();
-    return this.dispatch(child, command, opts);
+    this.everStarted = true;
+    const result = await this.dispatch(child, command, opts);
+    return reset ? { ...result, shellReset: true } : result;
   }
 
   private start(): Promise<ChildProcess> {

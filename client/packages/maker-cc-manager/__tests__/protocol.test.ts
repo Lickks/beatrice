@@ -42,7 +42,7 @@ describe('protocol constants', () => {
    * 改完记得把这里的期望值也跟上(0.0.23 那次就漏了,红了一段时间没人管)。
    */
   it('bumps the daemon bundle when the wire contract changes', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.28');
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.29');
   });
 
   /**
@@ -66,9 +66,9 @@ describe('protocol constants', () => {
 
   it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {
     expect(mcpProxyDesktopTimeoutMs('listTools')).toBe(5_000);
-    expect(mcpProxyDesktopTimeoutMs('callTool')).toBe(180_000);
+    expect(mcpProxyDesktopTimeoutMs('callTool')).toBe(570_000);
     expect(mcpProxyForwardTimeoutMs('listTools')).toBe(8_000);
-    expect(mcpProxyForwardTimeoutMs('callTool')).toBe(195_000);
+    expect(mcpProxyForwardTimeoutMs('callTool')).toBe(585_000);
     expect(mcpProxyForwardTimeoutMs('listTools')).toBeGreaterThan(mcpProxyDesktopTimeoutMs('listTools'));
     expect(mcpProxyForwardTimeoutMs('callTool')).toBeGreaterThan(mcpProxyDesktopTimeoutMs('callTool'));
   });

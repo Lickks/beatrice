@@ -16,7 +16,7 @@ SSH 只作为**会话内工具**，让 operator 的 Claude 对**该用户自己�
 
 1. **新增 `beatrice_ssh` MCP 工具**（Node + ssh2，stdio 注入 cc-mgr），入口只暴露
    `list_tools` + `call_tool`，具体工具在内部注册表里：`ssh_list_hosts` /
-   `ssh_host_status` / `ssh_exec`，以及远程文件面 `ssh_list` / `ssh_tree` /
+   `ssh_host_status` / `ssh_exec`，以及远程文件面 `ssh_list` / `ssh_glob` /
    `ssh_read` / `ssh_write` / `ssh_edit` / `ssh_grep` / `ssh_upload` / `ssh_download`。
 2. **主机与私钥按 operator 隔离**，存该用户的 HOME：`/data/operators/<user>/home/.ssh/`
    （`hosts.json` + `keys/<id>`），Server 以 `ctx.operator` 作用域读写，不存在全局共享表。

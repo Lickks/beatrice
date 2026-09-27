@@ -73,11 +73,41 @@ describe('createAwbServerFiles', () => {
     );
   });
 
+  it('aborts a transfer that runs past the deadline and says why', async () => {
+    fakeClient.fsOperatorGet.mockImplementationOnce(
+      (_ws: unknown, _path: unknown, signal: AbortSignal) =>
+        new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))),
+    );
+    await expect(createAwbServerFiles(() => 'awb://proj', 20).get('a', async () => undefined)).rejects.toThrow(
+      /超过 0 秒被中断/,
+    );
+    // 响应已经开始、流却卡住:到时限同样中断,而不是把半截当成传完。
+    fakeClient.fsOperatorGet.mockResolvedValueOnce(
+      new Response(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array([1])) })),
+    );
+    const got: number[] = [];
+    await expect(
+      createAwbServerFiles(() => 'awb://proj', 20).get('a', async (chunk) => void got.push(...chunk)),
+    ).rejects.toThrow(/被中断/);
+    expect(got).toEqual([1]);
+    const dir = await tmp();
+    const local = path.join(dir, 'a.bin');
+    await writeFile(local, 'abc');
+    fakeClient.fsOperatorPut.mockImplementationOnce(
+      (_ws: unknown, _path: unknown, _src: unknown, _ow: unknown, signal: AbortSignal) =>
+        new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))),
+    );
+    await expect(createAwbServerFiles(() => 'awb://proj', 20).put(local, 3, 'a.bin', false)).rejects.toThrow(
+      /被中断/,
+    );
+  });
+
   it('refuses sessions that are not on the Server', async () => {
     await expect(createAwbServerFiles(() => null).get('/x', async () => undefined)).rejects.toThrow(/不在 Beatrice Server/);
   });
 
   it('sends relative paths with the workspace and absolute ones without', async () => {
+    fakeClient.fsOperatorPut.mockClear();
     const dir = await tmp();
     const local = path.join(dir, 'a.bin');
     await writeFile(local, 'abc');

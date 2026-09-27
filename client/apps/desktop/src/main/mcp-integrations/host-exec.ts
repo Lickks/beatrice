@@ -29,14 +29,16 @@ import { createLogger } from '../logger.js';
 import { resolveShellById } from '../terminal/shellResolver.js';
 import { HostCommandShell, planResidentShell } from './host-shell.js';
 import { HostOutputAccumulator, MAX_OUTPUT_BYTES } from './hostOutputAccumulator.js';
-import { globHostFiles, grepHostFiles, type GrepOptions } from './host-search.js';
+import { globHostFiles, grepHostFiles, listHostDir, type GrepOptions } from './host-search.js';
 import type { HostServerFiles } from './host-transfer.js';
 
 const log = createLogger('mcp/beatrice_host');
 
 /** 与 ssh_exec 同口径,模型对这套数字已经有预期。 */
 const DEFAULT_TIMEOUT_MS = 60_000;
-const MAX_TIMEOUT_MS = 600_000;
+// 与 ssh_exec 同一上限:低于 Claude / Codex 单次工具调用的 10 分钟,且高于
+// 回连转发链路以外的开销 —— 命令自己的超时总是先触发。
+const MAX_TIMEOUT_MS = 540_000;
 /**
  * 回给模型的**字符**数上限,与 ssh_exec 同口径。
  * 内存层面的输出上限是 MAX_OUTPUT_BYTES(8 MiB,HostOutputAccumulator):超限
@@ -141,15 +143,38 @@ function killTree(pid: number): void {
   }
 }
 
+/** 超限保头留尾:命令的报错通常在输出末尾。 */
 function cap(text: string): { text: string; truncated: boolean } {
   if (text.length <= OUTPUT_CAP_CHARS) return { text, truncated: false };
-  return { text: text.slice(0, OUTPUT_CAP_CHARS), truncated: true };
+  const tail = 8_000;
+  const head = OUTPUT_CAP_CHARS - tail;
+  return {
+    text:
+      text.slice(0, head) +
+      `\n...[truncated ${text.length - head - tail} chars]...\n` +
+      text.slice(text.length - tail),
+    truncated: true,
+  };
 }
 
-function payload(value: Record<string, unknown>, isError = false) {
+/** 返回形态与 beatrice_ssh 一致:成功 {ok:true,...},失败 {ok:false, errorCode, data:{hint,...}}。 */
+function okPayload(data: Record<string, unknown>) {
+  return { content: [{ type: 'text' as const, text: JSON.stringify({ ok: true, ...data }) }] };
+}
+
+function errorPayload(
+  errorCode: 'EXEC_TIMEOUT' | 'INTERNAL',
+  hint: string,
+  extra?: Record<string, unknown>,
+) {
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }],
-    ...(isError ? { isError: true as const } : {}),
+    content: [
+      {
+        type: 'text' as const,
+        text: JSON.stringify({ ok: false, errorCode, data: { hint, ...(extra ?? {}) } }),
+      },
+    ],
+    isError: true as const,
   };
 }
 
@@ -172,6 +197,8 @@ export interface HostExecResult {
   timedOut?: true;
   pid?: number;
   detached?: true;
+  shellReset?: true;
+  notice?: string;
 }
 
 /**
@@ -223,6 +250,13 @@ export function createHostShellHolder(): HostShellHolder {
             stdout: out.text,
             stderr: err.text,
             exitCode: r.exitCode,
+            ...(r.shellReset
+              ? {
+                  shellReset: true as const,
+                  notice:
+                    '这条命令跑在新开的外壳里(上一个已被回收:空闲超时、命令超时或外壳自己退出),之前的 cd、设的变量、激活的环境都已失效。',
+                }
+              : {}),
             ...(out.truncated || err.truncated || r.truncated ? { truncated: true as const } : {}),
           };
         })
@@ -647,7 +681,9 @@ const DESCRIPTION =
   '只有默认外壳常驻:shell:"gitbash" 和 detached:true 每次都是新开的一次性进程,' +
   '不继承上次的目录和变量,要在哪个目录跑就每次传 cwd,或在同一条命令里 `cd X && ...`。' +
   '同一会话的命令按调用顺序串行执行(和你的 Bash 工具一样),要并行就自己转后台。' +
-  '超时会重置这条外壳(工作目录和已设变量随之丢失);命令里写 `exit` 也会结束它。' +
+  '超时会重置这条外壳(工作目录和已设变量随之丢失);空闲超过 5 分钟也会被回收;' +
+  '命令里写 `exit` 也会结束它。结果带 `shellReset: true` 时就是这种情况:之前的 `cd`、' +
+  '设的变量、激活的环境都已失效,需要的话先重新设置再继续。' +
   '**默认外壳是 PowerShell**(Windows 上 pwsh 优先、退回 Windows PowerShell;' +
   '非 Windows 是 /bin/sh),所以别默认写 cmd 语法(`%VAR%`、`set X=1 &&`、`dir /b`);' +
   '真要 cmd 就在命令里写 `cmd /c ...`。命令是 bash 语法(`VAR=1 cmd`、`&&` 串管道等)' +
@@ -737,12 +773,23 @@ export function createHostExecMcpServer(deps: HostExecDeps = {}): McpServer {
     async (args) => {
       try {
         const req = args as HostExecRequest;
-        const result = (await resident.run(req)) ?? (await runHostCommand(req));
-        return payload({ ...result });
+        const residentRun = resident.run(req);
+        const result = (await residentRun) ?? (await runHostCommand(req));
+        if (result.timedOut) {
+          const { timedOut: _timedOut, ...partial } = result;
+          return errorPayload(
+            'EXEC_TIMEOUT',
+            residentRun
+              ? '命令超时被终止,常驻外壳随之重置:之前的 cd、设的变量已失效。已拿到的输出见 stdout / stderr。'
+              : '命令超时被终止。已拿到的输出见 stdout / stderr。',
+            partial,
+          );
+        }
+        return okPayload({ ...result });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         log.warn('host_exec failed', { message });
-        return payload({ error: 'EXEC_FAILED', message }, true);
+        return errorPayload('INTERNAL', `本机执行失败:${message}`);
       }
     },
   );
@@ -752,11 +799,11 @@ export function createHostExecMcpServer(deps: HostExecDeps = {}): McpServer {
 
   const fileTool = async <T>(label: string, run: () => Promise<T>) => {
     try {
-      return payload({ ...(await run()) } as Record<string, unknown>);
+      return okPayload({ ...(await run()) } as Record<string, unknown>);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       log.warn(`${label} failed`, { message });
-      return payload({ error: 'FILE_FAILED', message }, true);
+      return errorPayload('INTERNAL', message);
     }
   };
 
@@ -838,11 +885,21 @@ export function createHostExecMcpServer(deps: HostExecDeps = {}): McpServer {
   );
 
   server.tool(
+    'host_list',
+    '列出**用户本机**一个目录的内容,返回 {entries:[{name,type,size,mtime}]}(mtime 为秒)。' +
+      'type 为 file/dir/link,符号链接按它指向的东西算。按文件名找文件用 host_glob,' +
+      '不要用 host_exec 跑 dir / ls 再自己解析。' +
+      HOST_PATH_NOTE,
+    { path: z.string().min(1).describe('要列出的目录的绝对路径') },
+    async ({ path: dir }) => fileTool('host_list', () => listHostDir(requireAbsolute(dir))),
+  );
+
+  server.tool(
     'host_glob',
     '在**用户本机**按文件名找文件(你的 Glob 工具在这台机器上的位置)。' +
       '从 path 往下走,只回匹配 pattern 的文件相对路径;跳过 .git / node_modules 等重目录与点目录。' +
       '模式支持 `*`(不跨目录)、`**`(跨任意层,含零层)、`?`;不含 `/` 的模式按文件名匹配,' +
-      '在任意深度都生效(如 `*.ts`)。按文件内容找用 host_grep。' +
+      '在任意深度都生效(如 `*.ts`)。按文件内容找用 host_grep,看一层目录用 host_list。' +
       HOST_PATH_NOTE,
     {
       path: z.string().min(1).describe('起始目录的绝对路径'),

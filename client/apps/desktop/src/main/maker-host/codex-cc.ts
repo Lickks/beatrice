@@ -116,6 +116,12 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
  * 拿不到回连 env 时(daemon 太老 / 没配 socket 路径)只下发 beatrice_ssh —— 口径与
  * cc-mgr 的 `withHelperCallbackEnv` 一致: 不留必失败的工具。
  */
+/**
+ * codex 单次 MCP 工具调用默认只等 60s,远短于 host_exec / ssh_exec / 传文件的
+ * 540s 上限。与 Claude 会话同样给到 10 分钟,两个引擎的超时规则才一致。
+ */
+const AWB_CODEX_MCP_TOOL_TIMEOUT_SEC = 600;
+
 export function buildAwbCodexMcpServersConfig(opts: {
   sessionId: string;
   workingDir: string;
@@ -136,6 +142,7 @@ export function buildAwbCodexMcpServersConfig(opts: {
       '--session',
       opts.sessionId,
     ],
+    [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.tool_timeout_sec`]: AWB_CODEX_MCP_TOOL_TIMEOUT_SEC,
   };
   const { callbackEnv } = opts;
   if (!callbackEnv) return config;
@@ -143,6 +150,7 @@ export function buildAwbCodexMcpServersConfig(opts: {
     config[`mcp_servers.${name}.command`] = command;
     config[`mcp_servers.${name}.args`] = args;
     config[`mcp_servers.${name}.env`] = { ...callbackEnv };
+    config[`mcp_servers.${name}.tool_timeout_sec`] = AWB_CODEX_MCP_TOOL_TIMEOUT_SEC;
   };
 
   addCallbackServer(BEATRICE_ISSUE_MCP_SERVER, BEATRICE_HELPER_NODE_BIN, [
@@ -213,7 +221,7 @@ function sshProjectNote(cwd: string | undefined): string {
   return (
     `本项目的文件在远程主机 ${host} 的 ${dir} 目录下，不在你的当前工作目录里。\n` +
     '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +
-    'ssh_tree / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n' +
+    'ssh_glob / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n' +
     '你自己的 shell 与 apply_patch 作用在服务端的一个临时目录上，对本项目文件无效 —— ' +
     '用它们不会报错，但改不到任何东西。临时目录只适合放草稿和下载的文件。\n' +
     '用户在对话框里拖入或粘贴的附件会上传到这个临时目录的 uploads/ 下，' +
