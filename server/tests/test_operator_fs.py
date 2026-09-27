@@ -19,6 +19,9 @@ from awb_node.workspace import operator_fs
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="读写脚本是 POSIX sh")
 
 
+ALICE = "/data/operators/alice"
+
+
 def _spawn(argv: list[str]) -> subprocess.Popen:
     return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -44,23 +47,29 @@ def _code(fn) -> str:
 
 def test_resolve_relative_against_workspace() -> None:
     root = Path("/data/operators/alice/workspaces/proj")
-    assert operator_fs.resolve_target("out/a.png", root) == f"{root}/out/a.png"
-    assert operator_fs.resolve_target("../other/a", root) == "/data/operators/alice/workspaces/other/a"
-    assert operator_fs.resolve_target("/data/operators/alice/home/x", None) == "/data/operators/alice/home/x"
+    assert operator_fs.resolve_target("out/a.png", root, ALICE) == f"{root}/out/a.png"
+    assert operator_fs.resolve_target("../other/a", root, ALICE) == "/data/operators/alice/workspaces/other/a"
+    assert operator_fs.resolve_target("/data/operators/alice/home/x", None, ALICE) == "/data/operators/alice/home/x"
 
 
 @pytest.mark.parametrize("path", ["", "/", "rel/path"])
 def test_resolve_rejects_missing_or_unanchored(path: str) -> None:
     with pytest.raises(fsmod.FsError) as exc:
-        operator_fs.resolve_target(path, None)
+        operator_fs.resolve_target(path, None, ALICE)
     assert exc.value.code == "fs_path_invalid"
 
 
 @pytest.mark.parametrize("path", ["/tmp", "/tmp/a.png", "/var/tmp/x", "/data/../tmp/a"])
 def test_resolve_rejects_private_tmp(path: str) -> None:
     with pytest.raises(fsmod.FsError) as exc:
-        operator_fs.resolve_target(path, None)
+        operator_fs.resolve_target(path, None, ALICE)
     assert exc.value.code == "fs_private_tmp"
+
+
+def test_personal_root_under_tmp_is_still_reachable() -> None:
+    # 沙箱把个人根挂在 tmpfs 之上，放在 /tmp 下也照样通。
+    root = "/tmp/awb-test/operators/alice"
+    assert operator_fs.resolve_target(f"{root}/home/a", None, root) == f"{root}/home/a"
 
 
 def test_read_binary_roundtrip(tmp_path: Path) -> None:

@@ -753,8 +753,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     # 由 operator 身份在沙箱里读写（见 workspace/operator_fs.py）。
     def _operator_fs_target(ctx: AuthContext, path: str, workspace: str | None) -> str:
         require_operator(ctx)
+        assert ctx.operator is not None
         root = router._workspace_root(ctx, {"workspace": workspace}) if workspace else None
-        return operator_fs.resolve_target(path, root)
+        return operator_fs.resolve_target(path, root, ctx.operator.personal_root)
 
     @app.get("/fs/operator/get")
     async def fs_operator_get(

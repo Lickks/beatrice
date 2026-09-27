@@ -9,8 +9,9 @@ decide, not a prefix check:
 
 - ``home/`` and ``workspaces/`` are writable; ``state/`` is not mounted
 - the ro OS runtime (``/usr``, a few ``/etc`` files) is readable
-- ``/tmp`` and ``/var/tmp`` are a tmpfs private to each sandbox, so nothing
-  put there is ever seen by the agent — refused up front with a clear message
+- ``/tmp`` and ``/var/tmp`` (outside the operator's own tree) are a tmpfs
+  private to each sandbox, so nothing put there is ever seen by the agent —
+  refused up front with a clear message
 """
 
 from __future__ import annotations
@@ -84,10 +85,12 @@ class OperatorFsError(Exception):
         self.http_status = http_status
 
 
-def resolve_target(path: str, workspace_root: Path | None) -> str:
+def resolve_target(path: str, workspace_root: Path | None, personal_root: Path | str) -> str:
     """Absolute, normalized target. Relative paths hang off ``workspace_root``.
 
-    No containment check on purpose — the sandbox is the boundary.
+    No containment check on purpose — the sandbox is the boundary. The private
+    tmp refusal skips the operator's own tree: it is bound on top of the tmpfs,
+    so it stays reachable even when it lives under /tmp (test setups do).
     """
     text = (path or "").replace("\\", "/").strip()
     if not text:
@@ -99,6 +102,9 @@ def resolve_target(path: str, workspace_root: Path | None) -> str:
     target = posixpath.normpath(text)
     if target == "/":
         raise fsmod.FsError("path required", "fs_path_invalid")
+    personal = Path(personal_root).as_posix().rstrip("/")
+    if target == personal or target.startswith(personal + "/"):
+        return target
     for tmp in PRIVATE_TMP_ROOTS:
         if target == tmp or target.startswith(tmp + "/"):
             raise fsmod.FsError(
