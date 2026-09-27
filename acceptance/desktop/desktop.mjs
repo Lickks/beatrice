@@ -228,7 +228,8 @@ export async function currentEngine(page) {
 export async function chooseEngine(page, name) {
   await closeMenus(page);
   await page.getByRole('button', { name: /^选择引擎：/ }).click();
-  await page.locator('[role^="menuitem"],[role="option"]').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
+  // 下拉展开动画期间会被遮挡、重挂，click() 等不到稳定；按事件派发。
+  await press(page.locator('[role^="menuitem"],[role="option"]').filter({ hasText: new RegExp(`^${name}$`) }).first());
   await page.getByRole('button', { name: `选择引擎：${name}` }).waitFor();
 }
 
@@ -240,6 +241,11 @@ export async function chooseModel(page, model) {
   await list.waitFor();
   await list.getByRole('option').filter({ hasText: new RegExp(`^${model}`) }).first().click();
   await page.getByRole('button', { name: new RegExp(`^选择模型。当前：.*${model}`) }).waitFor();
+}
+
+/** 文件树里名字恰为 name 的那一行。项目是 git 仓库时行尾还带状态字母（U / M），不能按整行文字匹配。 */
+export function fileRow(page, name) {
+  return page.locator('[class*="group/file-row"]').filter({ has: page.getByText(name, { exact: true }) }).first();
 }
 
 /** 侧栏里某个会话的那一行。 */

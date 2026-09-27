@@ -35,8 +35,9 @@ test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   while (!(await screen()).trim() && Date.now() < ready) await page.waitForTimeout(300);
   await page.waitForTimeout(1000);
   await term.locator('.xterm-helper-textarea').focus();
-  // 终端进程在收起、切会话时都不结束，可能停在分页或补全提问里：先退出、清空当前行。
-  for (const key of ['q', 'Control+C', 'Control+C']) await page.keyboard.press(key);
+  // 终端进程在收起、切会话时都不结束，可能停在分页或补全提问里：先退出，再回车把残留的一行交掉
+  // （这个 shell 没有作业控制，Ctrl+C 不一定能清掉当前行）。
+  for (const key of ['q', 'Control+C', 'Enter']) await page.keyboard.press(key);
   // 命令里没有 42，只有真的执行了输出里才会出现 acc-42。
   await page.keyboard.type('echo acc-$((20+22)); pwd\n');
   // 终端按列宽折行，按整屏文字（去掉换行）判断。

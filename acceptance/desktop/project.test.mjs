@@ -1,7 +1,7 @@
 // 项目：D-04 新建 SSH 项目、D-05 右键移除 SSH 项目。
 import { test, before, after } from 'node:test';
 import {
-  acc, accName, app, closeMenus, detach, go, node, press, withSshUploadEnabled,
+  acc, accName, app, closeMenus, detach, fileRow, go, node, press, withSshUploadEnabled,
 } from './desktop.mjs';
 
 const SSH_HOST = 'sshwalk-target';
@@ -37,7 +37,8 @@ async function addSshProject(dir) {
   await closeMenus(page);
   await go(page, '#/cc-agent/new');
   await press(page.locator('button[aria-label="新建项目"]').first());
-  await page.locator('[role^="menuitem"]').filter({ hasText: /^远程连接$/ }).first().click();
+  // 菜单可能弹在可视区外，click() 会一直等滚动；按事件派发。
+  await press(page.locator('[role^="menuitem"]').filter({ hasText: /^远程连接$/ }).first());
   await page.locator('select').first().selectOption(SSH_HOST);
   // 弹窗是个远端目录浏览器：填路径后要点「转到」进到目标目录，「添加为项目」加的是当前所在目录。
   const dialog = page.getByRole('dialog');
@@ -86,7 +87,7 @@ test(acc.case('D-04', '新建 SSH 项目：项目出现，文件树列出远端�
   await waitSshRow(dir);
   await sshRow(dir).click({ button: 'right' });
   await page.getByRole('menuitem', { name: '查看文件', exact: true }).click();
-  await page.locator('[class*="group/file-row"]').filter({ hasText: /^seed\.txt$/ }).first().waitFor({ timeout: 20_000 });
+  await fileRow(page, 'seed.txt').waitFor({ timeout: 20_000 });
 });
 
 test(acc.case('D-05', '右键移除 SSH 项目，项目消失'), async () => {

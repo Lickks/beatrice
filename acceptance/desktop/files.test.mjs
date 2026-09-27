@@ -2,7 +2,9 @@
 // 每一步都经 Server 接口独立核对，不只看界面。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { acc, accName, app, closeMenus, detach, ensureFixtureProject, go, node, projectMenu } from './desktop.mjs';
+import {
+  acc, accName, app, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node, projectMenu,
+} from './desktop.mjs';
 
 let page;
 let n;
@@ -24,7 +26,7 @@ after(async () => {
   await detach();
 });
 
-const fileRow = (name) => page.locator('[class*="group/file-row"]').filter({ hasText: new RegExp(`^${name}$`) }).first();
+const fileRow = (name) => row(page, name);
 
 async function openFiles() {
   await closeMenus(page);
