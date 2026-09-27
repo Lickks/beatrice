@@ -205,6 +205,8 @@ export async function openRightTab(page, name) {
   if (await empty.count()) { await empty.click(); return; }
   await press(page.locator('button[aria-label="添加标签"]').first());
   await page.locator('[role^="menuitem"]').filter({ hasText: new RegExp(`^${name}`) }).first().click();
+  // 菜单新建的页签不一定成为当前页签，再点一下切过去。
+  await bar.getByText(new RegExp(`^${name}`)).filter({ visible: true }).first().click();
 }
 
 /** 侧栏里某个会话的那一行。 */
