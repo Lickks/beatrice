@@ -17,7 +17,7 @@ async function currentEngine() {
 async function chooseEngine(name) {
   await closeMenus(page);
   await page.getByRole('button', { name: /^选择引擎：/ }).click();
-  await page.locator('[role^="menuitem"]').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
+  await page.locator('[role^="menuitem"],[role="option"]').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
   await page.getByRole('button', { name: `选择引擎：${name}` }).waitFor();
 }
 
