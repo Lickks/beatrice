@@ -28,16 +28,17 @@ def test_status_starts_empty(tmp_path: Path) -> None:
     assert status["engines"]["codex"].get("current_version") is None
 
 
-def _codex_npm_tarball(tmp_path: Path, member: str) -> bytes:
+def _codex_npm_tarball(tmp_path: Path, *members: str) -> bytes:
     import io
     import tarfile
 
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as bundle:
-        data = b"#!/bin/sh\necho codex-cli 0.9.1\n"
-        info = tarfile.TarInfo(member)
-        info.size = len(data)
-        bundle.addfile(info, io.BytesIO(data))
+        for member in members:
+            data = f"#!/bin/sh\necho {member}\n".encode()
+            info = tarfile.TarInfo(member)
+            info.size = len(data)
+            bundle.addfile(info, io.BytesIO(data))
     return buffer.getvalue()
 
 
@@ -84,7 +85,22 @@ def test_codex_installs_binary_from_npm_platform_package(tmp_path: Path, monkeyp
     manager._install_codex("0.9.1", staging)
     assert requests[0] == "https://registry.npmjs.org/@openai%2fcodex/0.9.1-linux-x64"
     assert (staging / "release" / "codex").read_bytes().startswith(b"#!/bin/sh")
+    assert not (staging / "release" / "codex-code-mode-host").exists()
     assert not any("github" in url for url in requests)
+
+
+def test_codex_installs_code_mode_host_next_to_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """code mode 下的工具调用由同目录的 codex-code-mode-host 执行，漏装则所有工具调用失败。"""
+    bin_dir = "package/vendor/x86_64-unknown-linux-musl/bin"
+    tarball = _codex_npm_tarball(tmp_path, f"{bin_dir}/codex", f"{bin_dir}/codex-code-mode-host", "package/vendor/x86_64-unknown-linux-musl/codex-resources/zsh/bin/zsh")
+    manager, _ = _npm_manager(tmp_path, monkeypatch, tarball)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    manager._install_codex("0.9.1", staging)
+    host = staging / "release" / "codex-code-mode-host"
+    assert host.read_bytes().endswith(b"codex-code-mode-host\n")
+    assert os.access(host, os.X_OK)
+    assert sorted(p.name for p in (staging / "release").iterdir()) == ["codex", "codex-code-mode-host"]
 
 
 def test_codex_npm_package_integrity_mismatch_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

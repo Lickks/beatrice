@@ -213,17 +213,21 @@ class EngineRuntimeManager:
         actual = self._download_npm("@openai/codex", f"{version}-{suffix}", archive)
         target = staging / "release"
         target.mkdir(mode=0o755)
-        # 包里还有语音、zsh 等附带资源（解开近 400MB），只取二进制，与 GitHub 独立版一致。
+        # 包里还有语音、zsh 等附带资源（解开近 400MB），只取 bin/ 下的可执行文件。
+        # codex-code-mode-host 必须和 codex 同目录：code mode 下的工具调用都由它执行。
         with tarfile.open(archive, "r:gz") as bundle:
-            try:
-                source = bundle.extractfile(f"package/vendor/{triple}/bin/codex")
-            except KeyError:
-                source = None
-            if source is None:
-                raise EngineUpdateError("Codex binary missing in npm package", "verify_failed")
-            with source, (target / "codex").open("wb") as handle:
-                shutil.copyfileobj(source, handle, length=1024 * 1024)
-        os.chmod(target / "codex", 0o555)
+            for name, required in (("codex", True), ("codex-code-mode-host", False)):
+                try:
+                    source = bundle.extractfile(f"package/vendor/{triple}/bin/{name}")
+                except KeyError:
+                    source = None
+                if source is None:
+                    if required:
+                        raise EngineUpdateError("Codex binary missing in npm package", "verify_failed")
+                    continue
+                with source, (target / name).open("wb") as handle:
+                    shutil.copyfileobj(source, handle, length=1024 * 1024)
+                os.chmod(target / name, 0o555)
         self._verify_binary(target / "codex", version)
         return actual
 

@@ -133,7 +133,8 @@ RUN npm config set registry "$NPM_REGISTRY" \
     && claude --version
 
 # codex 二进制取自 npm 平台包 @openai/codex@<ver>-linux-x64（与 GitHub release 是同一个
-# 文件，npm 镜像比 GitHub 快得多），只解出二进制放到 codex-rs managed_install.rs
+# 文件，npm 镜像比 GitHub 快得多），只解出 bin/ 下的 codex 和 codex-code-mode-host
+# （code mode 的工具调用由它执行，必须与 codex 同目录）放到 codex-rs managed_install.rs
 # 认的独立版路径；不 npm install -g，那样得不到这个布局。版本应跟
 # client/tools/codex/latest.json（桌面自己的 pin）一致；CODEX_SHA256 是 npm 包 tgz 的
 # sha256，换版本时一起换。
@@ -142,9 +143,10 @@ ARG CODEX_SHA256=11239480f8e3efd1430f23bbe91c1a397856b8bbe6185ccbaee2382d25e03df
 RUN mkdir -p /opt/awb/codex/packages/standalone/current \
     && curl -fsSL -o /tmp/codex.tgz "${NPM_REGISTRY}/@openai/codex/-/codex-${CODEX_VERSION}-linux-x64.tgz" \
     && echo "${CODEX_SHA256}  /tmp/codex.tgz" | sha256sum -c - \
-    && tar -xzf /tmp/codex.tgz -O package/vendor/x86_64-unknown-linux-musl/bin/codex \
-         > /opt/awb/codex/packages/standalone/current/codex \
-    && chmod +x /opt/awb/codex/packages/standalone/current/codex \
+    && tar -xzf /tmp/codex.tgz -C /opt/awb/codex/packages/standalone/current --strip-components=4 \
+         package/vendor/x86_64-unknown-linux-musl/bin/codex \
+         package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host \
+    && chmod 0755 /opt/awb/codex/packages/standalone/current/codex /opt/awb/codex/packages/standalone/current/codex-code-mode-host \
     && rm -f /tmp/codex.tgz \
     && /opt/awb/codex/packages/standalone/current/codex --version
 
