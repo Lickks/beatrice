@@ -36,6 +36,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';
 import { createWorkerLabel } from './workerLabel';
+import { createAwbDraftWarmupSlot } from './awbDraftWarmup';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -3020,40 +3021,20 @@ export function NewMakerDraftRoute() {
    * 发送前侧栏 / 搜索 / IM 项目列表都看不见它;用户按下发送时 promoteWarmup 翻成
    * 'desktop',这一刻它才成为一个真任务。
    */
-  const awbWarmupIdRef = useRef<string | null>(null);
-  const awbWarmupKeyRef = useRef<string | null>(null);
-  const awbWarmupPromiseRef = useRef<Promise<string | null> | null>(null);
-  const takeAwbWarmupSessionId = useCallback((expectedKey: string): string | null => {
-    if (awbWarmupKeyRef.current !== expectedKey) return null;
-    const id = awbWarmupIdRef.current;
-    awbWarmupIdRef.current = null;
-    awbWarmupKeyRef.current = null;
-    awbWarmupPromiseRef.current = null;
-    return id;
-  }, []);
+  const [awbWarmup] = useState(createAwbDraftWarmupSlot);
   /**
    * 回收没用上的预热会话(离开草稿页、或发送时参数与预热对不上)。
    *
    * 必须先等在途的 createSession 落地再删:promise 还没 resolve 时 DB 行尚未写入,
-   * 删除是空操作 —— 卸载路径上曾因此把 refs 清空后什么都没删,留下一条永远回收不掉的
-   * 隐身会话(以及它已经拉起的 Claude 进程)。
+   * 删除是空操作,会留下一条永远回收不掉的隐身会话(以及它已经拉起的 agent 进程)。
    */
   const discardWarmupSession = useCallback(() => {
-    const pending = awbWarmupPromiseRef.current;
-    const knownId = awbWarmupIdRef.current;
-    awbWarmupIdRef.current = null;
-    awbWarmupKeyRef.current = null;
-    awbWarmupPromiseRef.current = null;
-    if (!knownId && !pending) return;
-    void Promise.resolve(pending)
-      .catch(() => null)
-      .then((resolvedId) => {
-        const id = knownId ?? resolvedId;
-        if (!id) return;
-        void window.electronAPI.maker.closeSession(id).catch(() => undefined);
-        void sessionService.setStatus(id, 'deleted').catch(() => undefined);
-      });
-  }, []);
+    void awbWarmup.discard().then((id) => {
+      if (!id) return;
+      void window.electronAPI.maker.closeSession(id).catch(() => undefined);
+      void sessionService.setStatus(id, 'deleted').catch(() => undefined);
+    });
+  }, [awbWarmup]);
 
   useEffect(() => {
     if (sendInFlightRef.current) return;
@@ -3081,48 +3062,38 @@ export function NewMakerDraftRoute() {
     // patched → forceRefreshAll → 重渲染 → 参数再抖一次,自己喂自己,整个界面反复闪
     // (2026-08-26 实报)。参数真的变了也不亏:发送时 key 对不上就回收这条,照常走
     // 正常建会话,只是这一次白预热。
-    if (awbWarmupKeyRef.current !== null) return;
+    if (awbWarmup.busy) return;
 
     const sessionId = makeDraftSessionId();
-    awbWarmupIdRef.current = sessionId;
-    awbWarmupKeyRef.current = warmupKey;
-    const promise = window.electronAPI.maker
-      .createSession({
-        id: sessionId,
-        agentKind: capabilityAgentKind,
-        workingDir,
-        remoteHostId: effectiveRemoteHostId,
-        model: draftInitialModel,
-        effort: draftInitialEffort,
-        permissionMode: chatInitialPermissionMode,
-        fastMode: effectiveFastMode,
-        planMode: effectivePlanMode,
-        userPrompt: getUserPrompt(),
-        makerMemoryEnabled: getMakerMemoryEnabled(),
-        displayReasoning: 'summarized',
-        workspaceKind: resolveDraftWorkspaceKind(workingDir),
-        extraDirs: effectiveExtraDirs,
-        providerId: chatInitialProviderId,
-        // 用户还没按发送 —— 这一行对侧栏 / 搜索不可见,发送时才 promoteWarmup 转正。
-        warmup: true,
-      } as unknown as Parameters<typeof window.electronAPI.maker.createSession>[0])
-      .then((created) => {
-        if (awbWarmupKeyRef.current !== warmupKey) return null;
-        const id = created?.sessionId ?? sessionId;
-        awbWarmupIdRef.current = id;
-        return id;
-      })
-      .catch((err) => {
-        log.warn('[awb draft warmup] createSession failed', err);
-        if (awbWarmupKeyRef.current === warmupKey) {
-          awbWarmupIdRef.current = null;
-          awbWarmupKeyRef.current = null;
-          awbWarmupPromiseRef.current = null;
-        }
-        return null;
-      });
-    awbWarmupPromiseRef.current = promise;
+    awbWarmup.start(warmupKey, () =>
+      window.electronAPI.maker
+        .createSession({
+          id: sessionId,
+          agentKind: capabilityAgentKind,
+          workingDir,
+          remoteHostId: effectiveRemoteHostId,
+          model: draftInitialModel,
+          effort: draftInitialEffort,
+          permissionMode: chatInitialPermissionMode,
+          fastMode: effectiveFastMode,
+          planMode: effectivePlanMode,
+          userPrompt: getUserPrompt(),
+          makerMemoryEnabled: getMakerMemoryEnabled(),
+          displayReasoning: 'summarized',
+          workspaceKind: resolveDraftWorkspaceKind(workingDir),
+          extraDirs: effectiveExtraDirs,
+          providerId: chatInitialProviderId,
+          // 用户还没按发送 —— 这一行对侧栏 / 搜索不可见,发送时才 promoteWarmup 转正。
+          warmup: true,
+        } as unknown as Parameters<typeof window.electronAPI.maker.createSession>[0])
+        .then((created) => created?.sessionId ?? sessionId)
+        .catch((err) => {
+          log.warn('[awb draft warmup] createSession failed', err);
+          throw err;
+        }),
+    );
   }, [
+    awbWarmup,
     capabilityAgentKind,
     chatInitialPermissionMode,
     chatInitialProviderId,
@@ -3732,22 +3703,14 @@ export function NewMakerDraftRoute() {
             : null;
           let warmedId: string | null = null;
           if (warmupKey && !selectedWorktree.enabled) {
-            warmedId = takeAwbWarmupSessionId(warmupKey);
-            if (!warmedId && awbWarmupPromiseRef.current) {
-              const pendingId = await awbWarmupPromiseRef.current;
-              if (pendingId && awbWarmupKeyRef.current === warmupKey) {
-                warmedId = takeAwbWarmupSessionId(warmupKey) ?? pendingId;
-              }
-            }
+            warmedId = await awbWarmup.take(warmupKey);
           }
           // 预热用不上(参数中途改过 / 走 worktree 分支)→ 就地回收。发送在途时卸载
           // 回收会被 sendInFlight 挡掉,不在这里收就会留下一条已 spawn 的隐身会话。
-          // 取用成功时 refs 已被清空,这里是 no-op。
+          // 取用成功时槽已清空,这里是 no-op。
           if (!warmedId) discardWarmupSession();
           const sessionId = warmedId ?? makeDraftSessionId();
-          // 乐观标题必须挂在最终 sessionId 上 —— 预热命中时会话 id 来自
-          // takeAwbWarmupSessionId,先前那份「另起一个 id 再发预览」的写法既让
-          // 预览落到一个没人用的会话上,又和下面这行重复声明,构建直接失败。
+          // 乐观标题必须挂在最终 sessionId 上(预热命中时就是预热会话的 id)。
           const optimisticTitle = optimisticFirstMessageTitle(
             message,
             files,
@@ -4141,7 +4104,7 @@ export function NewMakerDraftRoute() {
       authVendor,
       persistedAgentKind,
       capabilityAgentKind,
-      takeAwbWarmupSessionId,
+      awbWarmup,
       effectiveFastMode,
       // 计划模式一次性开关: handleSend 内读取 + 消耗(patchActivePrefs 清勾选),
       // 漏在依赖里会让"切换后立即发送"用到旧值(bot review P2)。
