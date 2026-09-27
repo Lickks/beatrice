@@ -64,7 +64,7 @@ git worktree add -b task/<name> .beatrice-worktrees/<name> Beatrice
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
 - 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 只有一套，多个任务排队用
 - 桌面 dev 只有一个 profile `Beatrice-dev`，多个任务排队用，被占用时等或找用户协调
-- 交互式桌面 UI 走查用用户级 `jev-electron`，不用裸 CDP / `cdp-eval.mjs` / 临时 Playwright 脚本（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Jev与Playwright.md)）
+- 交互式桌面 UI 走查用 Playwright `connectOverCDP` 附着 dev 实例，不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
 
 ## 在哪跑
 
