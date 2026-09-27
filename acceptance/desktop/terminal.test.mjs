@@ -26,17 +26,20 @@ test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   await term.waitFor({ timeout: 20_000 });
   const width = await term.evaluate((el) => el.getBoundingClientRect().width);
   assert.ok(width > 50, `终端面板宽度只有 ${width}px，看不见也输入不了`);
+  const screen = async () => (await term.locator('.xterm-rows').innerText()).replace(/\n/g, '');
+  // 新开的终端要等后台 shell 连上（打出启动提示）再输入，否则按键会丢。
+  const ready = Date.now() + 20_000;
+  while (!(await screen()).includes('no job control') && Date.now() < ready) await page.waitForTimeout(300);
   await term.locator('.xterm-helper-textarea').focus();
   // 终端进程在收起、切会话时都不结束，可能停在分页或补全提问里：先退出、清空当前行。
   for (const key of ['q', 'Control+C', 'Control+C']) await page.keyboard.press(key);
   // 命令里没有 42，只有真的执行了输出里才会出现 acc-42。
   await page.keyboard.type('echo acc-$((20+22)); pwd\n');
-  // 终端按列宽折行、窗口尺寸变化时会重绘，每次都重新读整屏文字（去掉换行）判断。
+  // 终端按列宽折行，按整屏文字（去掉换行）判断。
   const deadline = Date.now() + 15_000;
   let text = '';
   while (Date.now() < deadline) {
-    text = await page.evaluate(() => [...document.querySelectorAll('.xterm-rows')]
-      .map((r) => r.innerText).join('').replace(/\n/g, ''));
+    text = await screen();
     if (text.includes('acc-42') && text.includes(`/${WS}`)) return;
     await page.waitForTimeout(300);
   }
