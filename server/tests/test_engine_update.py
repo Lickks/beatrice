@@ -185,6 +185,28 @@ def test_apply_idempotent_without_network(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
+def test_same_codex_version_reinstalled_when_code_mode_host_missing(tmp_path: Path) -> None:
+    """旧安装器只取了 codex；同版本重新下发时要补装，不能按幂等跳过。"""
+    manager = EngineRuntimeManager(tmp_path)
+    files = [["codex"], ["codex", "codex-code-mode-host"]]
+
+    def install(version: str, staging: Path) -> str:
+        release = staging / "release"
+        release.mkdir(parents=True)
+        for name in files.pop(0):
+            (release / name).touch()
+        return "a" * 64
+
+    manager._install_codex = install  # type: ignore[method-assign]
+    manager.apply("codex", "0.156.1")
+    assert manager.incomplete("codex")
+    again = manager.apply("codex", "0.156.1")
+    assert "idempotent" not in again
+    assert not manager.incomplete("codex")
+    assert manager.apply("codex", "0.156.1")["idempotent"] is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows symlink privilege is not available in the test runner")
 def test_takeover_happens_after_validation(tmp_path: Path) -> None:
     manager = EngineRuntimeManager(tmp_path)
     events: list[str] = []
@@ -316,6 +338,7 @@ def test_existing_version_takeover_runs_once(tmp_path: Path) -> None:
         binary = staging / "release" / "codex"
         binary.parent.mkdir(parents=True)
         binary.touch()
+        (binary.parent / "codex-code-mode-host").touch()
         return "a" * 64
 
     manager._install_codex = install  # type: ignore[method-assign]
@@ -462,6 +485,9 @@ def test_node_status_reports_running_versions(monkeypatch: pytest.MonkeyPatch) -
 
 def test_apply_skips_when_running_version_is_target(monkeypatch: pytest.MonkeyPatch) -> None:
     class Updates:
+        def incomplete(self, engine: str) -> bool:
+            return False
+
         def apply(self, *args: object, **kwargs: object) -> dict:
             raise AssertionError("already on target, must not reinstall or stop daemons")
 
@@ -473,6 +499,26 @@ def test_apply_skips_when_running_version_is_target(monkeypatch: pytest.MonkeyPa
     assert ops.engine_update_apply({"engine": "codex", "version": "0.8.0"})["idempotent"] is True
     with pytest.raises(NodeOpsError, match="must not reinstall"):
         ops.engine_update_apply({"engine": "claude", "version": "2.1.4"})
+
+
+def test_apply_reinstalls_running_codex_missing_code_mode_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    applied: list[str] = []
+
+    class Updates:
+        def incomplete(self, engine: str) -> bool:
+            return engine == "codex"
+
+        def apply(self, engine: str, version: str, **kwargs: object) -> dict:
+            applied.append(f"{engine}@{version}")
+            return {"ok": True, "state": "applied"}
+
+    monkeypatch.setattr(NodeOperations, "_running_engine_versions", staticmethod(lambda: {"claude": "2.1.3", "codex": "0.8.0"}))
+    ops = object.__new__(NodeOperations)
+    ops.engine_updates = Updates()
+    ops.explicit_engine_binaries = set()
+    ops._engine_progress = {}
+    ops.engine_update_apply({"engine": "codex", "version": "0.8.0"})
+    assert applied == ["codex@0.8.0"]
 
 
 def _progress_ops(monkeypatch: pytest.MonkeyPatch, updates: object) -> NodeOperations:

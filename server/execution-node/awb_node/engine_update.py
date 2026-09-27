@@ -147,6 +147,11 @@ class EngineRuntimeManager:
             candidate = current / "codex"
         return candidate if candidate.exists() else None
 
+    def incomplete(self, engine: str) -> bool:
+        """已激活的 Codex 缺 codex-code-mode-host（旧安装器只取了 codex），同版本也要重装。"""
+        current = self.root / engine / "current"
+        return engine == ENGINE_CODEX and current.is_symlink() and not (current / "codex-code-mode-host").exists()
+
     def _download(self, url: str, destination: Path) -> None:
         try:
             with self._urlopen(urllib.request.Request(url, headers={"User-Agent": "beatrice-engine-updater"}), timeout=120) as response:
@@ -257,7 +262,7 @@ class EngineRuntimeManager:
     ) -> dict[str, Any]:
         with self._lock:
             current = self.status()["engines"].get(engine, {}).get("current_version")
-            if current == version:
+            if current == version and not self.incomplete(engine):
                 entry = self._state.setdefault("engines", {}).setdefault(engine, {})
                 if not entry.get("takeover_complete"):
                     takeover_result = takeover(engine) if takeover is not None else {"stopped_daemons": 0}

@@ -455,7 +455,7 @@ class NodeOperations:
             if engine in self.explicit_engine_binaries:
                 raise NodeOpsError("engine binary is explicitly managed on this node", "engine_binary_overridden")
             # 在用的已是目标版本（常见于镜像自带版本）就不装，免得白停一轮任务。
-            if self._running_engine_versions().get(engine) == version.lstrip("v"):
+            if self._running_engine_versions().get(engine) == version.lstrip("v") and not self.engine_updates.incomplete(engine):
                 result = {"ok": True, "engine": engine, "version": version, "state": "applied", "idempotent": True}
             else:
                 result = self.engine_updates.apply(
