@@ -12,7 +12,8 @@
  * through the pool, or every call pays a TCP handshake plus a key exchange.
  */
 
-import { createHash } from 'node:crypto';
+import crypto, { createHash } from 'node:crypto';
+import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { Client } from 'ssh2';
 
@@ -492,6 +493,58 @@ export function sftpPut(
       err ? reject(sftpErrorDiag(err)) : resolve(),
     );
   });
+}
+
+/** Stat a remote path, or null when nothing is there. */
+export function sftpStatOrNull(
+  sftp: import('ssh2').SFTPWrapper,
+  remotePath: string,
+): Promise<import('ssh2').Stats | null> {
+  return new Promise((resolve, reject) => {
+    sftp.stat(remotePath, (err, st) => {
+      if (!err) return resolve(st);
+      // SSH_FX_NO_SUCH_FILE
+      if ((err as { code?: unknown }).code === 2) return resolve(null);
+      reject(sftpErrorDiag(err));
+    });
+  });
+}
+
+/**
+ * Upload to a same-directory temp file, then rename it over `remotePath`, so
+ * a transfer cut off halfway never leaves a truncated target behind. An
+ * existing target keeps its permission bits.
+ */
+export async function sftpPutAtomic(
+  sftp: import('ssh2').SFTPWrapper,
+  localPath: string,
+  remotePath: string,
+  existingMode: number | null,
+): Promise<void> {
+  const tmp = path.posix.join(
+    path.posix.dirname(remotePath),
+    `.${path.posix.basename(remotePath)}.${crypto.randomBytes(6).toString('hex')}.tmp`,
+  );
+  const call = (fn: (cb: (err?: Error | null) => void) => void) =>
+    new Promise<void>((resolve, reject) => fn((err) => (err ? reject(sftpErrorDiag(err)) : resolve())));
+  try {
+    await sftpPut(sftp, localPath, tmp);
+    if (existingMode !== null) await call((cb) => sftp.chmod(tmp, existingMode & 0o7777, cb));
+    try {
+      await call((cb) => sftp.ext_openssh_rename(tmp, remotePath, cb));
+    } catch (err) {
+      if (!(err instanceof Error && /does not support/.test(err.message))) throw err;
+      // Plain SFTP rename refuses an existing target; without the OpenSSH
+      // extension the old file has to go first (a short non-atomic window).
+      if (existingMode !== null) await call((cb) => sftp.unlink(remotePath, cb));
+      await call((cb) => sftp.rename(tmp, remotePath, cb));
+    }
+  } catch (err) {
+    // ponytail: if the pool timeout already closed the SFTP session this
+    // cleanup cannot reach the host and the dot-temp file stays behind.
+    sftp.unlink(tmp, () => {});
+    throw err;
+  }
 }
 
 /** Stat a path **on the remote host**. */

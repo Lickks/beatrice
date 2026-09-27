@@ -2,23 +2,58 @@ import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import crypto from 'node:crypto';
 
 import { registerDownloadTool, registerUploadTool } from '../src/index.js';
 import { ToolRegistry } from '../src/tools/registry.js';
-import { readHosts } from '../src/hoststore.js';
 import { readSessionTarget } from '../src/target.js';
-import { resolveInsideWorkspace, type ToolContext } from '../src/tools/_shared.js';
+import type { ToolContext } from '../src/tools/_shared.js';
 import { SshPool } from '../src/ssh2/pool.js';
+import { sftpPutAtomic } from '../src/ssh2/connect.js';
 
-/** Tool context for a session with no bound SSH target. */
-function ctxFor(home: string): ToolContext {
-  return {
-    home,
-    sessionId: null,
-    target: () => readSessionTarget(home, null),
-    pool: new SshPool({ home }),
+type Cb = (err?: Error | null) => void;
+
+/** In-memory SFTP stand-in: path → mode. */
+function fakeSftp(opts: { existing?: Record<string, number>; posixRename?: boolean; failPut?: boolean }) {
+  const files = new Map<string, number>(Object.entries(opts.existing ?? {}));
+  const calls: string[] = [];
+  const sftp = {
+    stat(p: string, cb: (err: Error | undefined, st?: unknown) => void) {
+      const mode = files.get(p);
+      if (mode === undefined) return cb(Object.assign(new Error('No such file'), { code: 2 }));
+      cb(undefined, { mode, size: 3, isDirectory: () => false });
+    },
+    fastPut(_l: string, r: string, cb: Cb) {
+      if (opts.failPut) return cb(new Error('connection lost'));
+      calls.push('put');
+      files.set(r, 0o100644);
+      cb();
+    },
+    chmod(p: string, m: number, cb: Cb) {
+      calls.push(`chmod ${m.toString(8)}`);
+      files.set(p, m);
+      cb();
+    },
+    ext_openssh_rename(a: string, b: string, cb: Cb) {
+      if (!opts.posixRename) throw new Error('Server does not support this extended request');
+      calls.push('posix-rename');
+      files.set(b, files.get(a)!);
+      files.delete(a);
+      cb();
+    },
+    rename(a: string, b: string, cb: Cb) {
+      if (files.has(b)) return cb(new Error('Failure'));
+      calls.push('rename');
+      files.set(b, files.get(a)!);
+      files.delete(a);
+      cb();
+    },
+    unlink(p: string, cb: Cb) {
+      calls.push(`unlink ${path.posix.basename(p).endsWith('.tmp') ? 'tmp' : p}`);
+      files.delete(p);
+      cb();
+    },
   };
+  return { sftp: sftp as unknown as import('ssh2').SFTPWrapper, files, calls };
 }
 
 function makeHome(): string {
@@ -31,11 +66,20 @@ function makeHome(): string {
   return home;
 }
 
+/** Tool context whose pool hands every withSftp call the given fake. */
+function ctxWith(home: string, sftp?: import('ssh2').SFTPWrapper): ToolContext {
+  const pool = sftp
+    ? ({ withSftp: (_e: unknown, fn: (s: typeof sftp) => unknown) => fn(sftp) } as unknown as SshPool)
+    : new SshPool({ home });
+  return { home, sessionId: null, target: () => readSessionTarget(home, null), pool };
+}
+
+const text = (res: { content: unknown[] }) => (res.content[0] as { text: string }).text;
+
 describe('beatrice_ssh transfer tools', () => {
   it('registers ssh_download and ssh_upload', () => {
     const registry = new ToolRegistry();
-    const home = makeHome();
-    const ctx = ctxFor(home);
+    const ctx = ctxWith(makeHome());
     registerDownloadTool(registry, ctx);
     registerUploadTool(registry, ctx);
     const names = registry.list().map((t) => t.name);
@@ -43,175 +87,62 @@ describe('beatrice_ssh transfer tools', () => {
     expect(names).toContain('ssh_upload');
   });
 
-  it('rejects workspace-escaping local paths', async () => {
+  it('ssh_download refuses an existing target outside the workspace unless overwrite', async () => {
     const registry = new ToolRegistry();
     const home = makeHome();
-    const ctx = ctxFor(home);
-    registerDownloadTool(registry, ctx);
-    registerUploadTool(registry, ctx);
-    const cwd = process.cwd();
-    // 上传与下载都强制本地路径留在工作区内。
-    const res = await registry.call('ssh_download', {
+    registerDownloadTool(registry, ctxWith(home));
+    const target = path.join(home, 'kept.txt');
+    fs.writeFileSync(target, 'keep me');
+    const res = await registry.call('ssh_download', { host: 'web-1', remotePath: '/etc/hosts', localPath: target });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain('overwrite: true');
+    expect(fs.readFileSync(target, 'utf8')).toBe('keep me');
+  });
+
+  it('ssh_upload refuses an existing remote file unless overwrite', async () => {
+    const home = makeHome();
+    const src = path.join(home, 'a.txt');
+    fs.writeFileSync(src, 'new');
+    const fake = fakeSftp({ existing: { '/srv/a.txt': 0o100755 }, posixRename: true });
+    const registry = new ToolRegistry();
+    registerUploadTool(registry, ctxWith(home, fake.sftp));
+
+    const refused = await registry.call('ssh_upload', { host: 'web-1', localPath: src, remotePath: '/srv/a.txt' });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain('overwrite: true');
+    expect(fake.calls).toEqual([]);
+
+    const ok = await registry.call('ssh_upload', {
       host: 'web-1',
-      remotePath: '/etc/passwd',
-      localPath: path.join(cwd, '..', 'escape.bin'),
+      localPath: src,
+      remotePath: '/srv/a.txt',
+      overwrite: true,
     });
-    expect((res.content[0] as { text: string }).text).toContain('stay inside the workspace');
-    expect(readHosts(home)).toHaveLength(1);
+    expect(ok.isError).toBeFalsy();
+    expect(fake.calls).toEqual(['put', 'chmod 755', 'posix-rename']);
+    expect([...fake.files.keys()]).toEqual(['/srv/a.txt']);
   });
 
-  it('ssh_upload also rejects `..` escapes', async () => {
-    const registry = new ToolRegistry();
-    const home = makeHome();
-    const ctx = ctxFor(home);
-    registerUploadTool(registry, ctx);
-    const cwd = process.cwd();
-    const outside = path.join(cwd, '..', `be-tr-outside-${crypto.randomUUID()}.txt`);
-    fs.writeFileSync(outside, 'secret');
-    try {
-      const res = await registry.call('ssh_upload', {
-        host: 'web-1',
-        localPath: path.join(cwd, '..', path.basename(outside)),
-        remotePath: '/tmp/x',
-      });
-      expect((res.content[0] as { text: string }).text).toContain('stay inside the workspace');
-    } finally {
-      fs.rmSync(outside, { force: true });
-    }
-  });
-
-  // C15/BF-002 — the workspace boundary must not be defeated by a symlink
-  // that already lives inside the workspace but resolves outside it.
-  describe('symlink workspace escapes are rejected', () => {
-    /** A workspace-internal symlink (dir or file) pointing outside the workspace. */
-    function makeEscape(kind: 'dir' | 'file'): { linkPath: string; externalRoot: string; cleanup: () => void } {
-      const cwd = process.cwd();
-      const externalRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'be-tr-escape-'));
-      const linkName = `be-tr-link-${crypto.randomUUID()}${kind === 'file' ? '.txt' : ''}`;
-      const linkPath = path.join(cwd, linkName);
-      if (kind === 'dir') {
-        fs.symlinkSync(externalRoot, linkPath, 'dir');
-      } else {
-        const externalFile = path.join(externalRoot, 'secret.txt');
-        fs.writeFileSync(externalFile, 'top secret');
-        fs.symlinkSync(externalFile, linkPath, 'file');
-      }
-      return {
-        linkPath,
-        externalRoot,
-        cleanup: () => {
-          fs.rmSync(linkPath, { force: true });
-          fs.rmSync(externalRoot, { recursive: true, force: true });
-        },
-      };
-    }
-
-    it('ssh_download rejects writing through a symlinked directory', async () => {
-      const registry = new ToolRegistry();
-      const home = makeHome();
-      const ctx = ctxFor(home);
-      registerDownloadTool(registry, ctx);
-      const escape = makeEscape('dir');
-      try {
-        const res = await registry.call('ssh_download', {
-          host: 'web-1',
-          remotePath: '/etc/passwd',
-          localPath: `${path.basename(escape.linkPath)}/out.txt`,
-        });
-        expect(res.isError).toBe(true);
-        expect((res.content[0] as { text: string }).text).toContain('symlink');
-        expect(fs.existsSync(path.join(escape.externalRoot, 'out.txt'))).toBe(false);
-      } finally {
-        escape.cleanup();
-      }
+  describe('sftpPutAtomic', () => {
+    it('falls back to unlink + rename when posix-rename is unavailable', async () => {
+      const fake = fakeSftp({ existing: { '/srv/a.txt': 0o100600 } });
+      await sftpPutAtomic(fake.sftp, '/local/a', '/srv/a.txt', 0o100600);
+      expect(fake.calls).toEqual(['put', 'chmod 600', 'unlink /srv/a.txt', 'rename']);
+      expect(fake.files.get('/srv/a.txt')).toBe(0o600);
     });
 
-    it('ssh_download rejects a localPath that is itself a symlink', async () => {
-      const registry = new ToolRegistry();
-      const home = makeHome();
-      const ctx = ctxFor(home);
-      registerDownloadTool(registry, ctx);
-      const escape = makeEscape('file');
-      try {
-        const res = await registry.call('ssh_download', {
-          host: 'web-1',
-          remotePath: '/etc/passwd',
-          localPath: path.basename(escape.linkPath),
-        });
-        expect(res.isError).toBe(true);
-        expect((res.content[0] as { text: string }).text).toContain('symlink');
-        expect(fs.readFileSync(escape.linkPath, 'utf8')).toBe('top secret');
-      } finally {
-        escape.cleanup();
-      }
+    it('new file: no chmod, no unlink', async () => {
+      const fake = fakeSftp({});
+      await sftpPutAtomic(fake.sftp, '/local/a', '/srv/new.txt', null);
+      expect(fake.calls).toEqual(['put', 'rename']);
+      expect([...fake.files.keys()]).toEqual(['/srv/new.txt']);
     });
 
-    it('ssh_upload rejects reading through a symlinked directory', async () => {
-      const registry = new ToolRegistry();
-      const home = makeHome();
-      const ctx = ctxFor(home);
-      registerUploadTool(registry, ctx);
-      const escape = makeEscape('dir');
-      const secretInExternalDir = path.join(escape.externalRoot, 'secret.txt');
-      fs.writeFileSync(secretInExternalDir, 'top secret');
-      try {
-        const res = await registry.call('ssh_upload', {
-          host: 'web-1',
-          localPath: `${path.basename(escape.linkPath)}/secret.txt`,
-          remotePath: '/tmp/x',
-        });
-        expect(res.isError).toBe(true);
-        expect((res.content[0] as { text: string }).text).toContain('symlink');
-      } finally {
-        escape.cleanup();
-      }
-    });
-
-    it('ssh_upload rejects a localPath that is itself a symlink to an outside file', async () => {
-      const registry = new ToolRegistry();
-      const home = makeHome();
-      const ctx = ctxFor(home);
-      registerUploadTool(registry, ctx);
-      const escape = makeEscape('file');
-      try {
-        const res = await registry.call('ssh_upload', {
-          host: 'web-1',
-          localPath: path.basename(escape.linkPath),
-          remotePath: '/tmp/x',
-        });
-        expect(res.isError).toBe(true);
-        expect((res.content[0] as { text: string }).text).toContain('symlink');
-      } finally {
-        escape.cleanup();
-      }
-    });
-  });
-
-  describe('resolveInsideWorkspace still allows normal in-workspace paths', () => {
-    it('accepts a plain relative path for a download target that does not exist yet', () => {
-      const cwd = process.cwd();
-      const rel = `be-tr-normal-${crypto.randomUUID()}.txt`;
-      const resolved = resolveInsideWorkspace(rel, { forWrite: true });
-      expect(resolved).toBe(path.join(cwd, rel));
-    });
-
-    it('accepts a plain relative path for an existing upload source', () => {
-      const cwd = process.cwd();
-      const rel = `be-tr-normal-${crypto.randomUUID()}.txt`;
-      const abs = path.join(cwd, rel);
-      fs.writeFileSync(abs, 'ok');
-      try {
-        const resolved = resolveInsideWorkspace(rel, { forWrite: false });
-        expect(resolved).toBe(abs);
-      } finally {
-        fs.rmSync(abs, { force: true });
-      }
-    });
-
-    it('still rejects `..` traversal', () => {
-      expect(() => resolveInsideWorkspace('../escape.bin', { forWrite: true })).toThrow(
-        'stay inside the workspace',
-      );
+    it('a failed transfer leaves the target untouched and removes the temp file', async () => {
+      const fake = fakeSftp({ existing: { '/srv/a.txt': 0o100644 }, failPut: true });
+      await expect(sftpPutAtomic(fake.sftp, '/local/a', '/srv/a.txt', 0o100644)).rejects.toThrow('connection lost');
+      expect(fake.calls).toEqual(['unlink tmp']);
+      expect([...fake.files.keys()]).toEqual(['/srv/a.txt']);
     });
   });
 });

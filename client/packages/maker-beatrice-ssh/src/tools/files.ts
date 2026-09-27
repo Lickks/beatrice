@@ -185,7 +185,7 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
       '二进制文件会报错而不是返回乱码；超大文件按 maxBytes 截断（truncated=true）。' +
       'offset / limit 按行切片（和本机 Read 工具一样）：只要某个函数附近几十行时，' +
       '不要整文件读回来再自己找；传了切片会额外返回 {startLine,totalLines}。' +
-      '要下载二进制或整文件到工作区用 ssh_download。',
+      '要把二进制或整文件下载到 Server 用 ssh_download。',
     inputShape: {
       host: HOST_ARG,
       path: PATH_ARG('要读的远端文件'),

@@ -1,6 +1,6 @@
 /**
- * tools/download.ts — ssh_download tool: copy a remote file into the AWB
- * workspace over SFTP. Streamed binary-safe; no shell/base64.
+ * tools/download.ts — ssh_download tool: copy a remote file onto this machine
+ * (the Server the session runs on) over SFTP. Streamed binary-safe; no shell/base64.
  */
 
 import path from 'node:path';
@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
-import { mapSshError, okPayload, resolveInsideWorkspace, type ToolContext } from './_shared.js';
+import { errorPayload, mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { sftpGet } from '../ssh2/connect.js';
 import { SFTP_TRANSFER_TIMEOUT_MS } from '../ssh2/pool.js';
@@ -21,9 +21,11 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
     name: 'ssh_download',
     category: 'ssh',
     description:
-      '把已配置 SSH 主机上的一个文件用 SFTP 下载到当前工作区（二进制安全，逐块传输）。' +
+      '把已配置 SSH 主机上的一个文件用 SFTP 下载到会话所在的 Server（二进制安全，逐块传输，' +
+      '先写临时文件再 rename，断线不会留下半截文件）。' +
       '参数：host=已配置主机（id 或 hostname），remotePath=远端绝对路径，' +
-      'localPath=工作区内的相对路径（不允许 .. 或越出工作区）。' +
+      'localPath=Server 上的目标路径：绝对路径不限工作区，你账号能写的位置都行；相对路径按当前工作区解析。' +
+      'Server 上已有同名文件时默认拒绝，确认要覆盖就传 overwrite:true。' +
       '不要在 Bash 里手拼 scp/base64。',
     inputShape: {
       host: z
@@ -32,24 +34,31 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
         .optional()
         .describe('主机 id 或 hostname/IP（须已配置）。省略则用本会话绑定的 SSH 目标。'),
       remotePath: z.string().min(1).describe('远端文件的绝对路径（如 /var/log/nginx/access.log）'),
-      localPath: z.string().min(1).describe('保存到当前工作区的相对路径（如 logs/access.log）'),
+      localPath: z
+        .string()
+        .min(1)
+        .describe('Server 上的保存路径：绝对路径，或相对当前工作区（如 logs/access.log）'),
+      overwrite: z.boolean().optional().describe('Server 上目标已存在时是否覆盖，默认 false'),
     },
-    handler: async ({ host, remotePath, localPath }) => {
+    handler: async ({ host, remotePath, localPath, overwrite }) => {
       const hosts = readHosts(home);
       const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       let tmp: string | undefined;
       try {
-        const local = resolveInsideWorkspace(String(localPath), { forWrite: true });
+        const local = path.resolve(String(localPath));
         const remote = String(remotePath);
+        const existing = fs.lstatSync(local, { throwIfNoEntry: false });
+        if (existing?.isDirectory()) throw new Error(`local path is a directory: ${local}`);
+        if (existing && overwrite !== true) {
+          return errorPayload('INTERNAL', `${local} 已存在。确认要覆盖就传 overwrite: true。`);
+        }
         // `logs/access.log` should not fail because `logs/` isn't there yet.
         fs.mkdirSync(path.dirname(local), { recursive: true });
         // Download into a same-directory temp file first, then rename over
-        // the target. Renaming (rather than sftpGet writing the target
-        // directly) means a symlink planted at `local` between the
-        // boundary check above and the write below just gets atomically
-        // replaced, never followed (TOCTOU guard).
+        // the target: a transfer cut off halfway leaves the target untouched,
+        // and a symlink sitting at `local` gets replaced, never followed.
         tmp = path.join(
           path.dirname(local),
           `.${path.basename(local)}.${crypto.randomBytes(6).toString('hex')}.tmp`,
