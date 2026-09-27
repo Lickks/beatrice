@@ -87,7 +87,8 @@ test(acc.case('D-04', '新建 SSH 项目：项目出现，文件树列出远端�
   await addSshProject(dir);
   await waitSshRow(dir);
   await sshRow(dir).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '查看文件', exact: true }).click();
+  await press(page.getByRole('menuitem', { name: '查看文件', exact: true }).first());
+  await page.waitForFunction(() => location.hash.includes('/cc-agent/files/'));
   if (!(await fileRow(page, 'seed.txt').waitFor({ timeout: 20_000 }).then(() => true, () => false))) {
     const rows = await page.locator('[class*="group/file-row"]').allInnerTexts();
     assert.fail(`文件树应列出远端的 seed.txt，实际：${rows.join(' / ') || '（空）'}，页面 ${await page.evaluate(() => location.hash)}`);
