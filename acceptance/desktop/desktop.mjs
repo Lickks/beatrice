@@ -195,6 +195,18 @@ export async function expandRightPanel(page) {
   await page.waitForTimeout(300); // 展开有 250ms 动画
 }
 
+/** 打开右侧栏的某个页签（'审查' | '文件' | ...）：已有就点它，没有就从「添加标签」菜单开。 */
+export async function openRightTab(page, name) {
+  await expandRightPanel(page);
+  const bar = page.getByTestId('right-sidebar-tab-bar');
+  const existing = bar.getByText(new RegExp(`^${name}`)).filter({ visible: true }).first();
+  if (await existing.count()) { await existing.click(); return; }
+  const empty = page.getByRole('button', { name: new RegExp(`^打开${name}`) }).filter({ visible: true }).first();
+  if (await empty.count()) { await empty.click(); return; }
+  await press(page.locator('button[aria-label="添加标签"]').first());
+  await page.locator('[role^="menuitem"]').filter({ hasText: new RegExp(`^${name}`) }).first().click();
+}
+
 /** 侧栏里某个会话的那一行。 */
 export function sessionRow(page, id) {
   return page.locator(`[data-sidebar-session-row="true"][data-session-id="${id}"]`);
