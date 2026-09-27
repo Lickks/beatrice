@@ -13,7 +13,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 import { app, ipcMain, BrowserWindow, shell, type IpcMainInvokeEvent } from 'electron';
 
@@ -25,8 +25,9 @@ import { getMaker, restartCodexAfterAuthModeChange } from '../maker-host/index.j
 import { shutdownCodexEnvironment } from '../mcp-integrations/codexEnvironment.js';
 import { getDesktopProviderService } from '../maker-host/createDesktopProviderService.js';
 import { getModelVisibilityOverride } from '../maker-host/model-visibility-mirror.js';
-import { resolveFreshSourceBranch, WorktreeManager } from '../worktree/index.js';
+import { WorktreeManager } from '../worktree/index.js';
 import { prepareHandoffWorktree } from '../maker-ipc/handoffWorktree.js';
+import { createHandoffWorktreeDeps } from '../maker-ipc/handoffWorktreeDeps.js';
 import {
   onUiContinuation,
   onUiSessionIntervention,
@@ -341,23 +342,13 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
       }),
       runner: createMakerHookSessionRunner({ log }),
       buildContextPrefix: buildGroupContextPrefix,
-      // 新建 hook 会话默认预建独立 worktree(并发隔离); deps 组装与
-      // maker-ipc/register.ts 的 use_worktree 分支同款。失败由 dispatcher
+      // 新建 hook 会话默认预建独立 worktree(并发隔离); deps 与
+      // maker-ipc/register.ts 的 use_worktree 分支共用。失败由 dispatcher
       // 回退共享目录。
       prepareWorktree: async (workingDir) => {
         try {
           const prep = await prepareHandoffWorktree(
-            {
-              getForSession: WorktreeManager.getForSession,
-              listAll: WorktreeManager.listAll,
-              detectCwd: WorktreeManager.detectCwd,
-              suggestName: WorktreeManager.suggestName,
-              listBranches: WorktreeManager.listBranches,
-              resolveCommit: WorktreeManager.revParseCommit,
-              createWorktree: WorktreeManager.createWorktree,
-              createId: () => randomUUID(),
-              resolveFreshSource: resolveFreshSourceBranch,
-            },
+            createHandoffWorktreeDeps(),
             undefined, // hook 派发没有 dispatcher session, 直接从 workingDir 解析 base repo
             workingDir,
           );

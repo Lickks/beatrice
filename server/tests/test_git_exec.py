@@ -25,12 +25,16 @@ from awb_node.git.git_exec import (
 def test_read_commands_pass() -> None:
     assert validate_argv(["status", "--porcelain=v2"])[0] == "status"
     assert validate_argv(["rev-parse", "--show-toplevel"])[0] == "rev-parse"
+    assert not is_write_command(validate_argv(["ls-remote", "--symref", "origin", "HEAD"]))
     assert not is_write_command(validate_argv(["diff", "--cached"]))
 
 
 def test_write_commands_pass_and_are_marked() -> None:
     assert is_write_command(validate_argv(["commit", "-F", "-"]))
     assert is_write_command(validate_argv(["push", "--porcelain", "origin", "HEAD"]))
+    assert is_write_command(
+        validate_argv(["fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+    )
     assert is_write_command(validate_argv(["apply", "--cached", "-"]))
     assert is_write_command(validate_argv(["switch", "--no-guess", "--", "main"]))
     assert is_write_command(validate_argv(["switch", "--no-guess", "-c", "feat/x"]))
@@ -42,7 +46,6 @@ def test_write_commands_pass_and_are_marked() -> None:
         ["clone", "https://example.com/x.git"],
         ["daemon"],
         ["-c", "core.pager=sh", "status"],
-        ["fetch"],
         ["checkout", "main"],
         ["switch", "--detach", "main"],
         ["switch", "-c", "feat/x"],
@@ -64,6 +67,7 @@ def test_denied_subcommands(argv: list[str]) -> None:
         ["diff", "--textconv"],
         ["log", "--output=/etc/passwd"],
         ["push", "--receive-pack=/bin/sh", "origin", "HEAD"],
+        ["fetch", "--upload-pack=/bin/sh", "origin"],
         ["ls-files", "--exec=/bin/sh"],
     ],
 )

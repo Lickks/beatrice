@@ -48,24 +48,31 @@ export interface FreshSourceResolution {
   reason?: string;
 }
 
-async function tryGit(
+/** 跑一条 git;非零退出码必须 throw。本机是 gitExec,AWB 工作区走 Server 的 git_exec RPC。 */
+export type FreshBaseGit = (
   args: readonly string[],
   cwd: string,
   opts?: GitExecOpts,
-): Promise<string | null> {
-  try {
-    return (await gitExec(args, cwd, opts)).stdout.trim();
-  } catch {
-    return null;
-  }
-}
+) => Promise<{ stdout: string }>;
 
 export async function resolveFreshSourceBranch(
   baseRepo: string,
   fallback: string,
   /** 网络总预算覆盖(测试注入/调优用);≤0 表示不做任何网络操作,纯本地回退。 */
   totalBudgetMs: number = NET_TOTAL_BUDGET_MS,
+  git: FreshBaseGit = gitExec,
 ): Promise<FreshSourceResolution> {
+  const tryGit = async (
+    args: readonly string[],
+    cwd: string,
+    opts?: GitExecOpts,
+  ): Promise<string | null> => {
+    try {
+      return (await git(args, cwd, opts)).stdout.trim();
+    } catch {
+      return null;
+    }
+  };
   let remote: 'upstream' | 'origin' | null = null;
   if ((await tryGit(['remote', 'get-url', 'upstream'], baseRepo)) !== null) {
     remote = 'upstream';
@@ -124,7 +131,7 @@ export async function resolveFreshSourceBranch(
       // 裸 `fetch <remote> <branch>` 只更新 FETCH_HEAD 不建 remote-tracking ref,
       // 后续 rev-parse 查不到该 ref 就会退回陈旧基底(远端默认分支改名场景必踩)。
       // `+` 前缀允许非快进更新,与标准 clone refspec 语义一致。
-      await gitExec(
+      await git(
         [
           'fetch',
           '--quiet',

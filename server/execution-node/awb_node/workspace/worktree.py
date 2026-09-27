@@ -1,6 +1,6 @@
 """Git worktree lifecycle for AWB workspaces (mirrors the desktop workflow).
 
-AWB creates isolated git worktrees at ``<repo>/.cindy-worktrees/<name>`` on
+AWB creates isolated git worktrees at ``<repo>/.beatrice-worktrees/<name>`` on
 branch ``beatrice/<name>``; sessions then run inside the worktree so agent edits
 never touch the base checkout.  AWB workspaces live on the
 Server, so the same lifecycle runs here against the workspace's real directory:
@@ -8,11 +8,14 @@ Server, so the same lifecycle runs here against the workspace's real directory:
 - ``detect``        — is the workspace a git repo / already inside a worktree
 - ``list_branches`` — local branch list + current branch
 - ``suggest_name``  — unique adjective-scientist worktree name
-- ``create``        — ``git worktree add -b beatrice/<name> <ws>/.cindy-worktrees/<name>``
+- ``create``        — ``git worktree add -b beatrice/<name> <ws>/.beatrice-worktrees/<name>``
 - ``remove``        — remove worktree directory, keep the branch
 
+Worktrees created before the rename live under ``.cindy-worktrees`` /
+``.xdt-worktrees``; they are still recognised for naming and removal.
+
 Path safety mirrors the desktop: names must match ``[a-z0-9-]`` (single safe path
-segment), worktree paths always stay under ``<workspace>/.cindy-worktrees/``.
+segment), worktree paths always stay under one of ``MANAGED_WORKTREE_DIR_NAMES``.
 All functions take the workspace root explicitly; RPC layer resolves it from the
 workspace name and enforces personal-root containment.
 """
@@ -29,7 +32,9 @@ from awb_common.ownership import chown_path_to_operator
 from awb_node.workspace.fs import FsError, chown_tree_to_operator
 from awb_node.git.git_probe import run_git
 
-MANAGED_WORKTREE_DIR_NAME = ".cindy-worktrees"
+MANAGED_WORKTREE_DIR_NAME = ".beatrice-worktrees"
+#: New dir first, then legacy dirs (kept for naming / removal of existing worktrees).
+MANAGED_WORKTREE_DIR_NAMES = (MANAGED_WORKTREE_DIR_NAME, ".cindy-worktrees", ".xdt-worktrees")
 BRANCH_PREFIX = "beatrice"
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,18}[a-z0-9]$|^[a-z0-9]$")
@@ -164,11 +169,12 @@ def list_branches(root: Path, *, uid: int | None = None, gid: int | None = None)
 def _taken_names(root: Path, *, uid: int | None, gid: int | None) -> set[str]:
     """Worktree names already in use (existing dirs + managed branches)."""
     taken: set[str] = set()
-    wt_dir = root / MANAGED_WORKTREE_DIR_NAME
-    if wt_dir.is_dir():
-        for child in wt_dir.iterdir():
-            if child.is_dir():
-                taken.add(child.name)
+    for dir_name in MANAGED_WORKTREE_DIR_NAMES:
+        wt_dir = root / dir_name
+        if wt_dir.is_dir():
+            for child in wt_dir.iterdir():
+                if child.is_dir():
+                    taken.add(child.name)
     try:
         proc = _git(root, "branch", "--format=%(refname:short)", uid=uid, gid=gid)
         marker = f"{BRANCH_PREFIX}/"
@@ -202,7 +208,7 @@ def create(
     uid: int | None = None,
     gid: int | None = None,
 ) -> dict[str, Any]:
-    """Create an isolated worktree at ``<root>/.cindy-worktrees/<name>``.
+    """Create an isolated worktree at ``<root>/.beatrice-worktrees/<name>``.
 
     Mirrors desktop WorktreeManager.createWorktreeInner's guard order:
     detect → source branch check → name collision avoidance → git worktree add.
@@ -255,29 +261,31 @@ def create(
 
     # 容器内 root 创建的目录必须交给 operator（isolation 下 Claude 以 operator 运行）。
     chown_tree_to_operator(wt_path, uid=uid, gid=gid)
-    return {        "name": name,
+    return {
+        "name": name,
         "branch": branch,
         "path": str(wt_path),
+        "rel": f"{MANAGED_WORKTREE_DIR_NAME}/{name}",
         "base_repo": str(root),
     }
 
 
-def remove(root: Path, name: str, *, uid: int | None = None, gid: int | None = None) -> bool:
+def remove(
+    root: Path,
+    name: str,
+    *,
+    dir_name: str = MANAGED_WORKTREE_DIR_NAME,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> bool:
     """Remove a managed worktree directory; keep its branch.
 
-    Only removes directories that live under ``<root>/.cindy-worktrees/`` and are
-    real git worktrees. Returns True when the directory no longer exists.
+    Only removes directories that live under ``<root>/<dir_name>/`` (one of
+    ``MANAGED_WORKTREE_DIR_NAMES``) and are real git worktrees. Returns True when
+    the directory no longer exists.
     """
     root = Path(root).resolve()
-    name = name.strip()
-    err = validate_worktree_name(name)
-    if err:
-        raise WorktreeError(f"worktree 名称非法: {err}", "unknown")
-    wt_path = (root / MANAGED_WORKTREE_DIR_NAME / name).resolve()
-    try:
-        wt_path.relative_to((root / MANAGED_WORKTREE_DIR_NAME).resolve())
-    except ValueError:
-        raise WorktreeError("worktree 路径越界", "unknown") from None
+    wt_path = resolve_managed_worktree_path(root, name, dir_name=dir_name)
 
     if not wt_path.exists():
         try:
@@ -305,16 +313,20 @@ def remove(root: Path, name: str, *, uid: int | None = None, gid: int | None = N
         raise WorktreeError("worktree 目录移除失败", "unknown") from None
 
 
-def resolve_managed_worktree_path(root: Path, name: str) -> Path:
-    """Resolve and validate a managed worktree path (used by RPC remove/detect)."""
+def resolve_managed_worktree_path(
+    root: Path, name: str, *, dir_name: str = MANAGED_WORKTREE_DIR_NAME
+) -> Path:
+    """Resolve and validate a managed worktree path under one of the managed dirs."""
     root = Path(root).resolve()
+    if dir_name not in MANAGED_WORKTREE_DIR_NAMES:
+        raise WorktreeError(f"不是托管的 worktree 目录: {dir_name}", "unknown")
     name = name.strip()
     err = validate_worktree_name(name)
     if err:
         raise WorktreeError(f"worktree 名称非法: {err}", "unknown")
-    wt_path = (root / MANAGED_WORKTREE_DIR_NAME / name).resolve()
+    wt_path = (root / dir_name / name).resolve()
     try:
-        wt_path.relative_to((root / MANAGED_WORKTREE_DIR_NAME).resolve())
+        wt_path.relative_to((root / dir_name).resolve())
     except ValueError:
         raise WorktreeError("worktree 路径越界", "unknown") from None
     return wt_path

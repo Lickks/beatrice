@@ -36,10 +36,11 @@ core.*
 /release/
 # Cindy 上游参照 worktree（git worktree 检出，勿提交）
 /.cindy-upstream/
-# 会话工作树（任务隔离用 git worktree 检出，勿提交）
-/.cindy-worktrees/
-# 手工任务 worktree（见 AGENTS.md「工作区隔离」）
+# 产品托管的会话工作树（改名前的 .cindy-worktrees 仍可能存在，勿提交）
 /.beatrice-worktrees/
+/.cindy-worktrees/
+# 手工任务 worktree（见 AGENTS.md「任务走 worktree」）
+/.task-worktrees/
 
 # Buzz 参照源码（频道能力的设计蓝本，独立 clone，勿提交）
 /.buzz-upstream/

@@ -40,7 +40,7 @@ const BANNED_TERMS = [
   /\bIM bots?\b/i,
   /voice input|dictation/i,
   /my devices|device[- ]link/i,
-  // `.cindy` plugin packs are gone; `.cindy-worktrees/` is still a real path.
+  // `.cindy` plugin packs are gone; legacy `.cindy-worktrees/` must not trip it.
   /\.cindy(?![\w-])/i,
   /\bghost\b/i,
 ];

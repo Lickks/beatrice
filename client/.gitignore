@@ -145,8 +145,9 @@ config/endpoint.local.json
 config/endpoint.dev.json
 # 发布机本地地区 / 签名配置；仓库只保留对应的 .example 文件。
 apps/desktop/scripts/release-regions.json
+.beatrice-worktrees/
+# 改名前已创建的 worktree 仍需保持 ignored。
 .cindy-worktrees/
-# 品牌迁移前已创建的 worktree 仍需保持 ignored。
 .xdt-worktrees/
 .xdtworktreeinclude
 /start-claude-clean.bat

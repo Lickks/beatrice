@@ -7,7 +7,7 @@
  *
  * Scope handling matches the other AWB bridges: the workspace is derived from
  * the session's `awb://<ws>[/…]` workdir, and a worktree session's logical
- * workdir maps onto its `.cindy-worktrees/<name>` sub-path.
+ * workdir maps onto its `.beatrice-worktrees/<name>` sub-path.
  */
 
 import { createLogger } from '../logger';

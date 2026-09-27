@@ -9,6 +9,7 @@ import {
 
 describe('worktreePaths', () => {
   it('collapses Beatrice-managed worktrees (current and legacy dir name) to their base repo', () => {
+    expect(managedWorktreeBaseRepo('/repo/.beatrice-worktrees/serene-lovelace')).toBe('/repo');
     expect(managedWorktreeBaseRepo('/repo/.cindy-worktrees/serene-lovelace')).toBe('/repo');
     expect(managedWorktreeBaseRepo('/repo/.cindy-worktrees/serene-lovelace/src/main')).toBe('/repo');
     expect(managedWorktreeBaseRepo('/repo/.xdt-worktrees/pensive-pasteur')).toBe('/repo');
@@ -66,6 +67,7 @@ describe('worktreePaths', () => {
   });
 
   it('recognizes managed worktree container directory names', () => {
+    expect(isManagedWorktreeDirectoryName('.beatrice-worktrees')).toBe(true);
     expect(isManagedWorktreeDirectoryName('.cindy-worktrees')).toBe(true);
     expect(isManagedWorktreeDirectoryName('.xdt-worktrees')).toBe(true);
     expect(isManagedWorktreeDirectoryName('.worktrees')).toBe(false);

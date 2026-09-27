@@ -8,7 +8,7 @@ import { managedWorktreeBaseRepo } from '@cindy/maker-shared/worktree-paths';
 
 export {
   isManagedWorktreeDirectoryName,
-  LEGACY_MANAGED_WORKTREE_DIR_NAME,
+  LEGACY_MANAGED_WORKTREE_DIR_NAMES,
   MANAGED_WORKTREE_DIR_NAME,
   MANAGED_WORKTREE_DIR_NAMES,
 } from '@cindy/maker-shared/worktree-paths';

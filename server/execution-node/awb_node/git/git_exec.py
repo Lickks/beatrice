@@ -1,7 +1,8 @@
 """Operator-identity git execution for the desktop review panel.
 
 The desktop review panel (右侧栏「审查」) runs a fixed set of git commands on the
-session workdir. Local / SSH sessions run them on the controller side; AWB
+session workdir; worktree creation also uses it to fetch the remote default
+branch as the new worktree's base. Local / SSH sessions run them on the controller side; AWB
 sessions live on the Server, so the desktop sends the argv here instead.
 
 Two hard rules:
@@ -52,6 +53,7 @@ READ_COMMANDS = frozenset(
         "for-each-ref",
         "log",
         "ls-files",
+        "ls-remote",
         "merge-base",
         "remote",
         "rev-list",
@@ -68,6 +70,7 @@ WRITE_COMMANDS = frozenset(
         "apply",
         "clean",
         "commit",
+        "fetch",
         "push",
         "reset",
         "restore",

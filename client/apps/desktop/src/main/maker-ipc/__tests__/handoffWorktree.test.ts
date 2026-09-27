@@ -247,17 +247,81 @@ describe('shouldRecycleHandoffWorktreeOnFailure', () => {
 
 describe('handoffWorktreeSupported', () => {
   it('本机会话(无 remoteHostId)允许预建 worktree', () => {
-    expect(handoffWorktreeSupported(undefined)).toBe(true);
-    expect(handoffWorktreeSupported(null)).toBe(true);
-    expect(handoffWorktreeSupported('  ')).toBe(true);
+    expect(handoffWorktreeSupported('/repo', undefined)).toBe(true);
+    expect(handoffWorktreeSupported('/repo', null)).toBe(true);
+    expect(handoffWorktreeSupported('/repo', '  ')).toBe(true);
   });
 
-  // AWB 项目与 SSH 项目必须一起覆盖:两者工作区都在 Server 上,只挡其中一个
-  // 会让另一类静默走到桌面本机 git。
+  it('AWB 会话允许预建 worktree(git 在 Server 上跑)', () => {
+    expect(handoffWorktreeSupported('awb://app', 'awb')).toBe(true);
+    expect(handoffWorktreeSupported('awb://app/.beatrice-worktrees/x', 'awb')).toBe(true);
+  });
+
+  // SSH 项目的两种写法都要挡:仓库在远程机器上,桌面与 Server 都建不了 worktree。
   it.each([
-    ['AWB 项目', 'awb'],
-    ['SSH 项目', 'web-1'],
-  ])('%s 拒绝预建 worktree', (_label, remoteHostId) => {
-    expect(handoffWorktreeSupported(remoteHostId)).toBe(false);
+    ['ssh:// 工作目录', 'ssh://web-1/srv/app', 'web-1'],
+    ['旧行的裸路径 + host', '/srv/app', 'web-1'],
+  ])('SSH 项目(%s)拒绝预建 worktree', (_label, workingDir, remoteHostId) => {
+    expect(handoffWorktreeSupported(workingDir, remoteHostId)).toBe(false);
+  });
+});
+
+describe('AWB 逻辑路径', () => {
+  const AWB_BASE = 'awb://app';
+  const AWB_WT = 'awb://app/.beatrice-worktrees/pensive-turing';
+
+  it('dispatcher 在 AWB worktree 里 → 用绑定的 baseRepo,并跟随那个 worktree 当前分支', async () => {
+    const listBranches = vi.fn(async (repoDir: string) =>
+      repoDir === AWB_WT
+        ? { branches: ['main', 'beatrice/pensive-turing'], current: 'beatrice/pensive-turing' }
+        : { branches: ['main', 'beatrice/pensive-turing'], current: 'main' },
+    );
+    const resolveFreshSource = vi.fn(async () => ({ sourceBranch: 'refs/remotes/origin/main' }));
+    const deps = makeDeps({
+      getForSession: vi.fn(() =>
+        meta({ path: AWB_WT, baseRepo: AWB_BASE, branch: 'beatrice/pensive-turing' }),
+      ),
+      listBranches,
+      resolveFreshSource,
+    });
+    const res = await prepareHandoffWorktree(deps, 'disp-1', `${AWB_WT}/src`);
+    expect(res.ok).toBe(true);
+    expect(deps.detectCwd).not.toHaveBeenCalled();
+    expect(resolveFreshSource).not.toHaveBeenCalled();
+    expect(deps.createWorktree).toHaveBeenCalledWith(
+      expect.objectContaining({ baseRepo: AWB_BASE, sourceBranch: 'beatrice/pensive-turing' }),
+    );
+  });
+
+  it('前缀相同的兄弟 worktree 不算「在其下」', async () => {
+    const deps = makeDeps({
+      getForSession: vi.fn(() => meta({ path: AWB_WT, baseRepo: AWB_BASE })),
+      detectCwd: vi.fn(async () => ({
+        isGitRepo: true,
+        isInsideWorktree: false,
+        gitInstalled: true,
+        repoRoot: AWB_BASE,
+      })),
+    });
+    await resolveHandoffBaseRepo(deps, 'disp-1', `${AWB_WT}-2`);
+    expect(deps.detectCwd).toHaveBeenCalledWith(`${AWB_WT}-2`);
+  });
+
+  it('从 AWB 工作区主检出派发 → 新任务走 resolveFreshSource', async () => {
+    const resolveFreshSource = vi.fn(async () => ({ sourceBranch: 'refs/remotes/origin/main' }));
+    const deps = makeDeps({
+      detectCwd: vi.fn(async () => ({
+        isGitRepo: true,
+        isInsideWorktree: false,
+        gitInstalled: true,
+        repoRoot: AWB_BASE,
+      })),
+      resolveFreshSource,
+    });
+    await prepareHandoffWorktree(deps, 'disp-1', AWB_BASE);
+    expect(resolveFreshSource).toHaveBeenCalledWith(AWB_BASE, 'main');
+    expect(deps.createWorktree).toHaveBeenCalledWith(
+      expect.objectContaining({ baseRepo: AWB_BASE, sourceBranch: 'refs/remotes/origin/main' }),
+    );
   });
 });

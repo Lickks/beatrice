@@ -5,6 +5,7 @@
 .git
 .gitattributes
 .cindy-worktrees
+.task-worktrees
 .cindy-upstream
 **/node_modules
 **/.vite

@@ -562,7 +562,7 @@ class RpcRouter:
         """AWB /review 第一眼 git 证据（status + 带上限 diff，脱敏）。
 
         params: workspace / workspace_name（必填），cwd / path 可选（工作区相对
-        子目录，工作树会话传 `.cindy-worktrees/<name>`）。返回结构对齐桌面
+        子目录，工作树会话传 `.beatrice-worktrees/<name>`）。返回结构对齐桌面
         ReviewWorkspaceEvidence，桌面直接喂给 buildReviewPrompt。
         """
         root = self._workspace_root(ctx, params)
@@ -606,7 +606,7 @@ class RpcRouter:
         """File-tree decorations: porcelain kind map, no diffs.
 
         params: workspace / workspace_name（必填），cwd / path 可选（工作区相对
-        子目录，工作树会话传 `.cindy-worktrees/<name>`）。失败返回空列表，
+        子目录，工作树会话传 `.beatrice-worktrees/<name>`）。失败返回空列表，
         不把文件树打挂。
         """
         root = self._workspace_root(ctx, params)
@@ -663,7 +663,7 @@ class RpcRouter:
         """桌面「审查」面板的 git 执行通道（读 + 写，以 operator 身份）。
 
         params: workspace / workspace_name（必填），argv 或 commands（二选一），
-        cwd（工作区相对子目录，工作树会话传 `.cindy-worktrees/<name>`），
+        cwd（工作区相对子目录，工作树会话传 `.beatrice-worktrees/<name>`），
         stdin / timeout_sec / max_stdout_bytes 可选。commands 是同白名单的
         argv 数组，一座沙箱里顺序执行。
         """
@@ -698,7 +698,7 @@ class RpcRouter:
     # savepoints.py。
 
     def _savepoint_repo_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path:
-        """工作树仓库根: workspace + cwd(工作树会话传 `.cindy-worktrees/<name>`)。
+        """工作树仓库根: workspace + cwd(工作树会话传 `.beatrice-worktrees/<name>`)。
 
         快照链挂在**仓库根**上, 所以这里必须按 cwd 解析而不是一律取 workspace 根 —
         否则工作树会话的 savepoint 会落到主工作区, 回退的基线与实际改动位置对不上。
@@ -1330,7 +1330,9 @@ class RpcRouter:
             raise RpcError(e.message, e.kind) from e
 
     def worktree_branches(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        root = self._workspace_root(ctx, params)
+        """Branch list + current branch; ``cwd`` (工作树会话传 `.beatrice-worktrees/<name>`)
+        reads that worktree's own checkout instead of the workspace root's."""
+        root = self._savepoint_repo_root(ctx, params)
         uid, gid = self._owner_ids(ctx)
         try:
             return worktree_mod.list_branches(root, uid=uid, gid=gid)
@@ -1346,7 +1348,7 @@ class RpcRouter:
             raise RpcError(e.message, e.kind) from e
 
     def worktree_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Create a managed worktree ``<ws>/.cindy-worktrees/<name>`` (branch beatrice/<name>)."""
+        """Create a managed worktree ``<ws>/.beatrice-worktrees/<name>`` (branch beatrice/<name>)."""
         root = self._workspace_root(ctx, params)
         name = str(params.get("name") or "").strip()
         source_branch = str(params.get("source_branch") or "").strip() or "HEAD"
@@ -1361,14 +1363,21 @@ class RpcRouter:
         return result
 
     def worktree_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Remove a managed worktree directory; keep its beatrice/<name> branch."""
+        """Remove a managed worktree directory; keep its beatrice/<name> branch.
+
+        ``dir`` is the managed container the worktree lives in (legacy worktrees
+        stay under `.cindy-worktrees` / `.xdt-worktrees`).
+        """
         root = self._workspace_root(ctx, params)
         name = str(params.get("name") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")
+        dir_name = str(params.get("dir") or "").strip()
+        if not dir_name:
+            raise RpcError("dir required", "bad_params")
         uid, gid = self._owner_ids(ctx)
         try:
-            return {"removed": worktree_mod.remove(root, name, uid=uid, gid=gid)}
+            return {"removed": worktree_mod.remove(root, name, dir_name=dir_name, uid=uid, gid=gid)}
         except worktree_mod.WorktreeError as e:
             raise RpcError(e.message, e.kind) from e
 

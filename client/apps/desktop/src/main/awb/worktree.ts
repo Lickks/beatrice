@@ -6,7 +6,7 @@
  * WorktreeManager IPC contract (DetectCwdResp / ListBranchesResp / SuggestNameResp
  * / CreateWorktreeResp / WorktreeMeta) but execute on the Server via the new
  * `worktree_*` RPC methods, mapping the Server physical path back to the AWB
- * logical path (`awb://<ws>/.cindy-worktrees/<name>`) for desktop-side storage.
+ * logical path (`awb://<ws>/.beatrice-worktrees/<name>`) for desktop-side storage.
  *
  * Routing rule: when `worktree:*` IPC input (cwd / baseRepo) is Server-side
  * (`awb://` workspace or `ssh://` project), `main/worktree/index.ts` dispatches
@@ -37,11 +37,17 @@ import type {
   WorktreeError,
 } from '../worktree/types';
 import type { ReviewScope } from '../../shared/gitReviewWire';
+import { isManagedWorktreeDirectoryName } from '../../shared/managedWorktreePaths';
 import { createLogger } from '../logger';
 import { AwbHttpClient, AwbHttpError } from './httpClient';
 import { createAwbNodeClient } from './controlPlane';
 import * as worktreeStore from '../worktree/worktreeStore';
 import { readAwbSessionCredentials } from './store';
+import {
+  resolveFreshSourceBranch,
+  type FreshBaseGit,
+  type FreshSourceResolution,
+} from '../worktree/freshBase';
 
 const log = createLogger('awb/worktree');
 
@@ -176,14 +182,16 @@ export async function awbSessionGitContext(
 }
 
 /** `worktree:list-branches` for `awb://` baseRepo. */
-export async function awbListBranches(baseRepo: string): Promise<ListBranchesResp> {
-  if (isSshProjectInput(baseRepo)) throw new Error(SSH_PROJECT_WORKTREE_MESSAGE);
-  const { workspace } = parseAwbWorkdirParts(baseRepo);
+export async function awbListBranches(repoDir: string): Promise<ListBranchesResp> {
+  if (isSshProjectInput(repoDir)) throw new Error(SSH_PROJECT_WORKTREE_MESSAGE);
+  // repoDir 可以是 worktree 路径(`awb://<ws>/.beatrice-worktrees/<name>`):带上 rel,
+  // current 才是那个 worktree 自己检出的分支,而不是工作区主检出的。
+  const { workspace, rel } = parseAwbWorkdirParts(repoDir);
   const client = requireAwbClient();
   const res = await client.rpc<{
     branches?: string[];
     current?: string;
-  }>('worktree_branches', { workspace });
+  }>('worktree_branches', { workspace, ...(rel ? { cwd: rel } : {}) });
   return {
     branches: Array.isArray(res.branches) ? res.branches : [],
     current: res.current || '',
@@ -199,10 +207,53 @@ export async function awbSuggestName(baseRepo: string): Promise<SuggestNameResp>
   return { name: res.name || '' };
 }
 
+/** `ref` 在 repoDir(`awb://<ws>[/rel]`)里解析出的 commit SHA;解析不了返回 null。 */
+export async function awbRevParseCommit(repoDir: string, ref: string): Promise<string | null> {
+  const { workspace, rel } = parseAwbWorkdirParts(repoDir);
+  try {
+    const { awbGitExec } = await import('./gitExec');
+    const res = await awbGitExec({
+      workspace,
+      cwd: rel,
+      argv: ['rev-parse', '--verify', `${ref}^{commit}`],
+    });
+    const sha = res.stdout.toString('utf8').trim();
+    return res.exitCode === 0 && sha ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 新任务 worktree 的基底:与本机同一套 fetch 远端默认分支的逻辑,git 在 Server 上以
+ * operator 身份跑(git_exec RPC)。任何一步失败都回退 fallback。
+ */
+export async function awbResolveFreshSource(
+  baseRepo: string,
+  fallback: string,
+): Promise<FreshSourceResolution> {
+  const { workspace, rel } = parseAwbWorkdirParts(baseRepo);
+  // 懒加载:gitExec → fsBridge 会拉进 electron-store,只有真用到时才加载。
+  const { awbGitExec } = await import('./gitExec');
+  const git: FreshBaseGit = async (args, _cwd, opts) => {
+    const res = await awbGitExec({
+      workspace,
+      cwd: rel,
+      argv: args,
+      ...(opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+    });
+    if (res.exitCode !== 0) {
+      throw new Error(`git ${args.join(' ')} failed with exit code ${res.exitCode}: ${res.stderr.trim()}`);
+    }
+    return { stdout: res.stdout.toString('utf8') };
+  };
+  return resolveFreshSourceBranch(baseRepo, fallback, undefined, git);
+}
+
 /**
  * `worktree:create` for `awb://` baseRepo.
  *
- * The Server creates `<ws>/.cindy-worktrees/<name>` on branch `beatrice/<name>` and
+ * The Server creates `<ws>/.beatrice-worktrees/<name>` on branch `beatrice/<name>` and
  * returns the physical path. We persist a WorktreeMeta keyed by desktop sessionId
  * (logical path + baseRepo) so badges / session view / recycle all keep working.
  */
@@ -217,17 +268,18 @@ export async function awbCreateWorktree(req: CreateWorktreeReq): Promise<CreateW
       name?: string;
       branch?: string;
       path?: string;
+      rel?: string;
       base_repo?: string;
     }>('worktree_create', {
       workspace,
       name: req.name,
       source_branch: req.sourceBranch || 'HEAD',
     });
-    if (!res.name || !res.branch) {
+    if (!res.name || !res.branch || !res.rel) {
       return { ok: false, error: { kind: 'unknown', message: 'worktree 创建返回异常' } };
     }
     const name = res.name;
-    const logicalPath = `awb://${workspace}/.cindy-worktrees/${name}`;
+    const logicalPath = `awb://${workspace}/${res.rel}`;
     const meta: WorktreeMeta = {
       sessionId: req.sessionId,
       name,
@@ -257,14 +309,15 @@ export async function awbCreateWorktree(req: CreateWorktreeReq): Promise<CreateW
 export async function awbRemoveWorktree(meta: Pick<WorktreeMeta, 'path'>): Promise<void> {
   const { workspace, rel } = parseAwbWorkdirParts(meta.path);
   const segments = rel.split('/').filter(Boolean);
-  if (segments.length < 2 || segments[0] !== '.cindy-worktrees') {
+  if (segments.length < 2 || !isManagedWorktreeDirectoryName(segments[0])) {
     log.warn('[awb worktree remove] not a managed AWB worktree path', { path: meta.path });
     return;
   }
+  const dir = segments[0];
   const name = segments.slice(1).join('/');
   const client = requireAwbClient();
   try {
-    await client.rpc<{ removed?: boolean }>('worktree_remove', { workspace, name });
+    await client.rpc<{ removed?: boolean }>('worktree_remove', { workspace, dir, name });
   } catch (err) {
     log.warn('[awb worktree remove] RPC failed', {
       workspace,

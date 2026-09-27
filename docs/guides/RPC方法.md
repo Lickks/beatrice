@@ -87,8 +87,8 @@ CP `admin_*` RPC 分组：
 | `workspace_exec` | `workspace`, `cmd`, `cwd?` | 工作区内一次性命令 |
 | `git_status` | `workspace`, `cwd?` / `path?` | 文件树 git 装饰：`{is_git_repo, files:[{path,kind}], truncated}`。kind 为 untracked/added/modified/deleted/renamed。不含 diff |
 | `git_check_ignore` | `workspace`, `paths`，`cwd?` / `path?` | 文件树 gitignore 置灰：对已列出的相对路径跑 `git check-ignore`，返回 `{paths, truncated}`。失败空列表 |
-| `review_evidence` | `workspace`, `cwd?` / `path?` | 桌面「审查」第一眼的 git 证据（status + 带上限 diff，已脱敏）；工作树会话传 `.cindy-worktrees/<name>` |
-| `git_exec` | `workspace`，`argv` 或 `commands`（二选一），`cwd?`，`stdin?`，`timeout_sec?`，`max_stdout_bytes?` | 桌面「审查」面板的 git 通道：以 operator 身份在工作区跑白名单 git。单条返回 `{exitCode, stdoutBase64, stderr, truncated, timedOut, workspaceRoot, cwd}`；`commands` 为同形对象数组（最多 32 条），一座沙箱顺序执行，返回 `{results, workspaceRoot}`。argv 是位置参数数组（不过 shell）；读命令白名单见 `git_exec.READ_COMMANDS`，写命令为 add/apply/clean/commit/push/reset/restore/rm；`--output` / `--exec` / `--upload-pack` / `--receive-pack` / `--ext-diff` / `--textconv` 一律拒绝，`config` 只允许 `--get/--get-all`。写命令按工作区串行 |
+| `review_evidence` | `workspace`, `cwd?` / `path?` | 桌面「审查」第一眼的 git 证据（status + 带上限 diff，已脱敏）；工作树会话传 `.beatrice-worktrees/<name>` |
+| `git_exec` | `workspace`，`argv` 或 `commands`（二选一），`cwd?`，`stdin?`，`timeout_sec?`，`max_stdout_bytes?` | 桌面「审查」面板的 git 通道：以 operator 身份在工作区跑白名单 git。单条返回 `{exitCode, stdoutBase64, stderr, truncated, timedOut, workspaceRoot, cwd}`；`commands` 为同形对象数组（最多 32 条），一座沙箱顺序执行，返回 `{results, workspaceRoot}`。argv 是位置参数数组（不过 shell）；读命令白名单见 `git_exec.READ_COMMANDS`，写命令为 add/apply/clean/commit/fetch/push/reset/restore/rm（`fetch` / `ls-remote` 也供新建工作树取远端默认分支作基底）；`--output` / `--exec` / `--upload-pack` / `--receive-pack` / `--ext-diff` / `--textconv` 一律拒绝，`config` 只允许 `--get/--get-all`。写命令按工作区串行 |
 | `model_oneshot` | `prompt`, `model?`, `max_tokens?` | 单次文本补全，桌面所有辅助模型调用的唯一通道（会话自动起标题、重命名 Magic、置顶卡摘要、help 兜底、Auto 审阅、提交信息生成）：`{text, model, elapsedMs}`。不是聊天通道——无工具、无流式、无上下文；prompt ≤ 24000 字符、`max_tokens` ≤ 1024、输出 ≤ 4000 字符。模型缺省取目录里的轻量档（flash / lite / mini / haiku / nano）。token 用量记进 operator 账但打内部来源标签：只有管理端看得见，桌面用量页和 5 小时额度都不算它——辅助调用不是用户要的，也不该由用户的额度买单 |
 | `fs_list` | `workspace`, `path?` | 目录列表 |
 | `fs_tree` | `workspace`, `path?`, `cap?`, `max_depth?` | 一次性整树遍历（带上限和 ignore），桌面 `@` 引用和查找器用 |
@@ -125,15 +125,15 @@ CP `admin_*` RPC 分组：
 
 ### 工作树
 
-桌面「工作树」面板用，托管目录固定为 `<workspace>/.cindy-worktrees/<name>`，分支 `beatrice/<name>`。
+桌面「工作树」面板用，托管目录固定为 `<workspace>/.beatrice-worktrees/<name>`，分支 `beatrice/<name>`；改名前建在 `.cindy-worktrees` / `.xdt-worktrees` 下的照常识别和删除。桌面新建会话勾选工作树、`send_to_session` 的 `use_worktree`、hook 派发都走这组方法。
 
 | method | params | result / notes |
 |---|---|---|
 | `worktree_detect` | `workspace` | 探测工作区是否是 git 仓库、能否开工作树 |
-| `worktree_branches` | `workspace` | 可选源分支列表 |
+| `worktree_branches` | `workspace`, `cwd?` | 分支列表 + 当前分支；`cwd` 传 `.beatrice-worktrees/<name>` 时 current 是那个工作树自己检出的分支 |
 | `worktree_suggest_name` | `workspace` | 建议一个不冲突的工作树名 |
-| `worktree_create` | `workspace`, `name`, `source_branch?` | 创建托管工作树 |
-| `worktree_remove` | `workspace`, `name` | 删除工作树目录，保留 `beatrice/<name>` 分支 |
+| `worktree_create` | `workspace`, `name`, `source_branch?` | 创建托管工作树，返回 `{name, branch, path, rel, base_repo}`；`rel` 是工作区相对路径，桌面据此拼 `awb://<ws>/<rel>` |
+| `worktree_remove` | `workspace`, `dir`, `name` | 删除工作树目录，保留 `beatrice/<name>` 分支 |
 
 ### 用量
 

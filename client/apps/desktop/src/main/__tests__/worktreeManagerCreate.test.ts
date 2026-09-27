@@ -88,7 +88,7 @@ describe('createWorktree naming authority', () => {
       ok: true,
       meta: {
         name: 'pensive-lederberg',
-        path: path.join(baseRepo, '.cindy-worktrees', 'pensive-lederberg'),
+        path: path.join(baseRepo, '.beatrice-worktrees', 'pensive-lederberg'),
         branch: 'beatrice/pensive-lederberg',
       },
     });
@@ -101,7 +101,7 @@ describe('createWorktree naming authority', () => {
       ok: true,
       meta: {
         name: 'auto-abc123',
-        path: path.join(baseRepo, '.cindy-worktrees', 'auto-abc123'),
+        path: path.join(baseRepo, '.beatrice-worktrees', 'auto-abc123'),
         branch: 'beatrice/auto-abc123',
       },
     });
@@ -113,7 +113,7 @@ describe('createWorktree naming authority', () => {
       ok: true,
       meta: {
         name: 'fix-login',
-        path: path.join(baseRepo, '.cindy-worktrees', 'fix-login'),
+        path: path.join(baseRepo, '.beatrice-worktrees', 'fix-login'),
         branch: 'beatrice/fix-login',
       },
     });
@@ -131,7 +131,7 @@ describe('createWorktree naming authority', () => {
     storeMap.set('existing-session', {
       sessionId: 'existing-session',
       name: takenName,
-      path: path.join(baseRepo, '.cindy-worktrees', takenName),
+      path: path.join(baseRepo, '.beatrice-worktrees', takenName),
       baseRepo,
       branch: `beatrice/${takenName}`,
       sourceBranch: 'main',
@@ -144,7 +144,7 @@ describe('createWorktree naming authority', () => {
       ok: true,
       meta: {
         name: 'pensive-lederberg-2',
-        path: path.join(baseRepo, '.cindy-worktrees', 'pensive-lederberg-2'),
+        path: path.join(baseRepo, '.beatrice-worktrees', 'pensive-lederberg-2'),
         branch: 'beatrice/pensive-lederberg-2',
       },
     });

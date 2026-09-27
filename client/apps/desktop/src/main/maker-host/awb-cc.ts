@@ -274,7 +274,7 @@ async function lookupAwbWorkspacePath(
 /**
  * Map `awb://<workspace>[/rel]` (desktop workingDir) → the Server-side real path
  * the cc-mgr daemon needs as the SDK `cwd`. A worktree session's workingDir is
- * `awb://<ws>/.cindy-worktrees/<name>` — the daemon must land inside that
+ * `awb://<ws>/.beatrice-worktrees/<name>` — the daemon must land inside that
  * worktree so agent edits stay isolated.
  *
  * Exported (engine-agnostic — 契约 §5): codex-cc.ts imports this exact function

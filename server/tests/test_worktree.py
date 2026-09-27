@@ -84,7 +84,8 @@ def test_create_and_remove_roundtrip(git_repo: Path) -> None:
     wt = Path(meta["path"])
     assert wt.is_dir()
     assert meta["branch"] == "beatrice/delta"
-    assert wt.parent.name == ".cindy-worktrees"
+    assert wt.parent.name == ".beatrice-worktrees"
+    assert meta["rel"] == ".beatrice-worktrees/delta"
     assert (wt / "README.md").exists()
 
     removed = remove(git_repo, "delta")
@@ -96,7 +97,7 @@ def test_create_and_remove_roundtrip(git_repo: Path) -> None:
 
 
 def test_create_hands_managed_dir_to_operator_before_git(git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """root 建的 .cindy-worktrees 要先交给 operator，否则降权的 git worktree add 建不了子目录。"""
+    """root 建的 .beatrice-worktrees 要先交给 operator，否则降权的 git worktree add 建不了子目录。"""
     import awb_node.workspace.worktree as wtmod
 
     events: list[tuple[str, object]] = []
@@ -114,7 +115,46 @@ def test_create_hands_managed_dir_to_operator_before_git(git_repo: Path, monkeyp
     monkeypatch.setattr(wtmod, "chown_tree_to_operator", lambda *a, **k: None)
     monkeypatch.setattr(wtmod, "_git", fake_git)
     wtmod.create(git_repo, "echo", "main", uid=4242, gid=4242)
-    assert events[:2] == [("chown", (".cindy-worktrees", 4242, 4242)), ("git", 4242)]
+    assert events[:2] == [("chown", (".beatrice-worktrees", 4242, 4242)), ("git", 4242)]
+
+
+def _legacy_worktree(repo: Path, name: str) -> Path:
+    """改名前建在 .cindy-worktrees 下的托管 worktree。"""
+    wt = repo / ".cindy-worktrees" / name
+    subprocess.run(
+        ["git", "worktree", "add", "-b", f"beatrice/{name}", str(wt), "main"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    return wt
+
+
+def test_legacy_worktree_dir_still_removable(git_repo: Path) -> None:
+    from awb_node.workspace.worktree import WorktreeError
+
+    wt = _legacy_worktree(git_repo, "golf")
+    # 按新目录找不到它；必须带上它实际所在的旧目录。
+    assert remove(git_repo, "golf") is True
+    assert wt.exists()
+    assert remove(git_repo, "golf", dir_name=".cindy-worktrees") is True
+    assert not wt.exists()
+    with pytest.raises(WorktreeError):
+        remove(git_repo, "golf", dir_name="elsewhere")
+
+
+def test_suggest_name_skips_legacy_dir_names(git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import awb_node.workspace.worktree as wtmod
+
+    (git_repo / ".cindy-worktrees" / "pensive-lederberg").mkdir(parents=True)
+    assert "pensive-lederberg" in wtmod._taken_names(git_repo, uid=None, gid=None)
+    assert suggest_name(git_repo) != "pensive-lederberg"
+
+
+def test_list_branches_in_worktree_reports_its_own_checkout(git_repo: Path) -> None:
+    meta = create(git_repo, "hotel", "main")
+    assert list_branches(Path(meta["path"]))["current"] == "beatrice/hotel"
+    assert list_branches(git_repo)["current"] == "main"
 
 
 def test_create_invalid_name(git_repo: Path) -> None:

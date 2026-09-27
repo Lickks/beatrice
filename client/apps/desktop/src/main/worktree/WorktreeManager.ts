@@ -652,7 +652,7 @@ export async function copyClaudeSiviDirs(
  * 串行步骤 (任一失败 → classifyError → 返回 ok:false; 已建半成品需回滚):
  *   1. detectCwd 校验(isGitRepo / gitInstalled / !isInsideWorktree)
  *   2. listBranches 校验 sourceBranch 存在
- *   3. 计算 path = baseRepo/.cindy-worktrees/<name>; 已存在 → 重新 avoidCollision 拿一个
+ *   3. 计算 path = baseRepo/.beatrice-worktrees/<name>; 已存在 → 重新 avoidCollision 拿一个
  *   4. mkdirp parent
  *   5. git worktree add -b beatrice/<name> <path> <sourceBranch>
  *      失败时若 stderr 含 core.longpaths → 自动 git config --global core.longpaths true 重试一次

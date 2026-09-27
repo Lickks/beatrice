@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { isAwbBackedSession, reconstructSshProjectWorkingDir } from '../../shared/awbProfile.js';
 import type {
   CreateWorktreeReq,
   CreateWorktreeResp,
@@ -13,8 +14,11 @@ import type {
  *
  * 职责:从 dispatcher session 的 workingDir 解析出 base repo,然后为「即将创建的
  * 新 session」预建一个正规的 session worktree(与 UI 新会话勾选 worktree 产出的
- * 完全同类:.cindy-worktrees/<name> + beatrice/<name> 分支、worktreeStore 绑定、关闭时
- * auto-stash 清理)。调用方拿到 worktree 路径后以其为 workingDir 创建 session。
+ * 完全同类:.beatrice-worktrees/<name> + beatrice/<name> 分支、worktreeStore 绑定、关闭时
+ * 回收)。调用方拿到 worktree 路径后以其为 workingDir 创建 session。
+ *
+ * 本机会话与 AWB 会话都支持:deps 按路径分流(worktree/index.ts 的 routedWorktree),
+ * `awb://` 路径的 git 操作都在 Server 上跑。
  *
  * base repo 解析的三种情况(按序):
  *  1. dispatcher 自己就是 worktree session(store 里有绑定)→ 直接用绑定的 baseRepo,
@@ -49,8 +53,17 @@ export interface HandoffWorktreeDeps {
 export type PrepareHandoffWorktreeResult =
   { ok: true; sessionId: string; meta: WorktreeMeta } | { ok: false; message: string };
 
-/** a 是否等于 b 或位于 b 目录之下(大小写按 Windows 习惯不敏感比较,POSIX 敏感)。 */
+/**
+ * a 是否等于 b 或位于 b 目录之下(大小写按 Windows 习惯不敏感比较,POSIX 敏感)。
+ * `awb://` 逻辑路径不是本机路径,按 `/` 分段的字符串比较。
+ */
 function isSamePathOrUnder(a: string, b: string): boolean {
+  if (a.startsWith('awb://') || b.startsWith('awb://')) {
+    const trim = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+    const na = trim(a);
+    const nb = trim(b);
+    return na === nb || na.startsWith(nb + '/');
+  }
   const norm = (p: string) => {
     const r = path.resolve(p);
     return process.platform === 'win32' ? r.toLowerCase() : r;
@@ -96,6 +109,19 @@ export async function resolveHandoffBaseRepo(
 }
 
 /**
+ * handoff 能否为新会话预建 worktree:本机会话与 AWB 会话可以;SSH 项目不行 —— 仓库在
+ * 那台远程机器上,桌面与 Server 都够不到它去建 worktree。其它带 remoteHostId 的会话
+ * (上游 SSH remote host)同理。
+ */
+export function handoffWorktreeSupported(
+  workingDir: string | null | undefined,
+  remoteHostId: string | null | undefined,
+): boolean {
+  if (reconstructSshProjectWorkingDir(workingDir, remoteHostId) !== null) return false;
+  return !(remoteHostId ?? '').trim() || isAwbBackedSession(workingDir, remoteHostId);
+}
+
+/**
  * create 失败路径上「该不该回收刚建的 worktree」的决策(register.ts 的 catch 消费):
  *  - session 未建成(bootstrapSession 前 / 中失败)→ 回收:worktree 无主,不删会留下
  *    孤儿目录与 store 绑定,且 skill 侧拿到 ok:false 不会记绑定,下轮重投会再建一套。
@@ -104,19 +130,6 @@ export async function resolveHandoffBaseRepo(
  *    删掉会让该会话变成指向不存在目录的孤儿——BUSY 分支甚至还有 turn 正在其中跑,
  *    强删等于抽走运行中的工作目录。它随 session 正常 close 生命周期回收即可。
  */
-/**
- * handoff 能否为新会话预建 worktree。
- *
- * 远端会话(AWB 项目 remoteHostId='awb'、SSH 项目 remoteHostId=<ssh host>)的工作区
- * 在 Beatrice Server 上,`prepareHandoffWorktree` 走的却是桌面本机 git —— 对
- * `awb://` / `ssh://` 逻辑路径只会报「不是 git 仓库」,即便建出来也是「本机 worktree
- * 路径 + 远端 remoteHostId」的矛盾组合。所以按 remoteHostId 一刀切拒绝:它对两类
- * 远端会话都为真,不用再去分别匹配两种路径前缀。
- */
-export function handoffWorktreeSupported(remoteHostId: string | null | undefined): boolean {
-  return !(remoteHostId ?? '').trim();
-}
-
 export function shouldRecycleHandoffWorktreeOnFailure(sessionCreated: boolean): boolean {
   return !sessionCreated;
 }

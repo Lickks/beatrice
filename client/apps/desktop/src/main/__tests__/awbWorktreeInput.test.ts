@@ -44,7 +44,7 @@ import {
 describe('isAwbWorktreeInput', () => {
   it('awb:// 与 ssh:// 都归 Server 侧,桌面本机路径不归', () => {
     expect(isAwbWorktreeInput('awb://default')).toBe(true);
-    expect(isAwbWorktreeInput('awb://proj/.cindy-worktrees/x')).toBe(true);
+    expect(isAwbWorktreeInput('awb://proj/.beatrice-worktrees/x')).toBe(true);
     expect(isAwbWorktreeInput('ssh://web-1/srv/app')).toBe(true);
 
     expect(isAwbWorktreeInput('/home/dev/proj')).toBe(false);

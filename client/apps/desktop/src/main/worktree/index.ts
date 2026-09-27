@@ -50,9 +50,36 @@ import {
   awbCreateWorktree,
   awbDetectCwd,
   awbListBranches,
+  awbResolveFreshSource,
+  awbRevParseCommit,
   awbSuggestName,
   isAwbWorktreeInput,
 } from '../awb/worktree';
+import { resolveFreshSourceBranch } from './freshBase';
+
+/** 按路径分流的 worktree 操作:IPC 与 handoff 预建 worktree 共用这一份。 */
+export const routedWorktree = {
+  detectCwd: (cwd: string) =>
+    isAwbWorktreeInput(cwd) ? awbDetectCwd(cwd) : WorktreeManager.detectCwd(cwd),
+  suggestName: async (baseRepo: string): Promise<string> =>
+    isAwbWorktreeInput(baseRepo)
+      ? (await awbSuggestName(baseRepo)).name
+      : WorktreeManager.suggestName(baseRepo),
+  listBranches: (repoDir: string) =>
+    isAwbWorktreeInput(repoDir) ? awbListBranches(repoDir) : WorktreeManager.listBranches(repoDir),
+  revParseCommit: (repoDir: string, ref: string) =>
+    isAwbWorktreeInput(repoDir)
+      ? awbRevParseCommit(repoDir, ref)
+      : WorktreeManager.revParseCommit(repoDir, ref),
+  createWorktree: (req: CreateWorktreeReq) =>
+    isAwbWorktreeInput(req?.baseRepo)
+      ? awbCreateWorktree(req)
+      : WorktreeManager.createWorktree(req),
+  resolveFreshSource: (baseRepo: string, fallback: string) =>
+    isAwbWorktreeInput(baseRepo)
+      ? awbResolveFreshSource(baseRepo, fallback)
+      : resolveFreshSourceBranch(baseRepo, fallback),
+};
 
 /**
  * 注册所有 worktree 相关 IPC handler。重复调用会抛(ipcMain 不允许重复 handle)——
@@ -60,13 +87,11 @@ import {
  */
 export function registerWorktreeIpc(ipcMain: IpcMain = ipcMainType): void {
   ipcMain.handle('worktree:create', (_e, req: CreateWorktreeReq) =>
-    isAwbWorktreeInput(req?.baseRepo)
-      ? awbCreateWorktree(req)
-      : WorktreeManager.createWorktree(req),
+    routedWorktree.createWorktree(req),
   );
 
   ipcMain.handle('worktree:detect-cwd', (_e, req: DetectCwdReq) =>
-    isAwbWorktreeInput(req?.cwd) ? awbDetectCwd(req.cwd) : WorktreeManager.detectCwd(req.cwd),
+    routedWorktree.detectCwd(req?.cwd),
   );
 
   ipcMain.handle('worktree:get-for-session', (_e, sessionId: string) =>
@@ -119,16 +144,12 @@ export function registerWorktreeIpc(ipcMain: IpcMain = ipcMainType): void {
     }
   });
 
-  ipcMain.handle('worktree:suggest-name', async (_e, req: SuggestNameReq) =>
-    isAwbWorktreeInput(req?.baseRepo)
-      ? awbSuggestName(req.baseRepo)
-      : { name: await WorktreeManager.suggestName(req.baseRepo) },
-  );
+  ipcMain.handle('worktree:suggest-name', async (_e, req: SuggestNameReq) => ({
+    name: await routedWorktree.suggestName(req?.baseRepo),
+  }));
 
   ipcMain.handle('worktree:list-branches', (_e, req: ListBranchesReq) =>
-    isAwbWorktreeInput(req?.baseRepo)
-      ? awbListBranches(req.baseRepo)
-      : WorktreeManager.listBranches(req.baseRepo),
+    routedWorktree.listBranches(req?.baseRepo),
   );
 
   // ── P1: 删除确认预检 + 回收后恢复 ──────────────────────────────────────────

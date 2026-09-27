@@ -10,7 +10,7 @@
  * 互相看不见」，以及「在 A 项目开终端把 B 项目的终端挤掉」。
  *
  * 三种工作目录形态，各自取工作区：
- *   - `awb://<name>` / `awb://<name>/.cindy-worktrees/<x>` → `awb://<name>`
+ *   - `awb://<name>` / `awb://<name>/.beatrice-worktrees/<x>` → `awb://<name>`
  *     worktree 只是同一工作区里的一棵子树，不该把终端拆成两组。
  *   - `ssh://<host>/<dir>` → 整个项目串（host + dir）即工作区。同一台机器上的
  *     两个项目各有一组终端，与 AWB 的「一个工作区一组」对齐。
@@ -61,7 +61,7 @@ export function resolveTerminalWorkspace(
     return { key, kind: 'ssh', name: ssh.host, dir: ssh.dir };
   }
 
-  // AWB 工作区。worktree 子树（`awb://<name>/.cindy-worktrees/<x>`）取到的是第一段
+  // AWB 工作区。worktree 子树（`awb://<name>/.beatrice-worktrees/<x>`）取到的是第一段
   // 工作区名，自然归回同一个工作区。本机绝对路径在这里返回 null（parseAwbWorkspaceName
   // 只认 scheme 前缀或无分隔符的裸名）。
   const name = parseAwbWorkspaceName(raw);

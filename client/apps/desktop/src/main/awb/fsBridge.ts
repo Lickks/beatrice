@@ -27,7 +27,7 @@ const log = createLogger('awb/fsBridge');
 
 /**
  * Workdir scope for AWB fs operations. A worktree session's logical workdir is
- * `awb://<ws>/.cindy-worktrees/<name>` — the Server fs_* RPCs take a path
+ * `awb://<ws>/.beatrice-worktrees/<name>` — the Server fs_* RPCs take a path
  * relative to the *workspace* root, so every relative path must be prefixed
  * with the worktree sub-path. Callers keep seeing worktree-relative paths.
  */

@@ -562,6 +562,7 @@ import {
   shouldRecycleHandoffWorktreeOnFailure,
 } from './handoffWorktree.js';
 import { validateHandoffWorkingDir } from './handoffWorkingDir.js';
+import { createHandoffWorktreeDeps } from './handoffWorktreeDeps.js';
 import {
   type AwbWorkspaceProbe,
   validateAwbHandoffWorkingDir,
@@ -588,7 +589,6 @@ import { registerPrecreatedWorktreeDiscardHandler } from './precreatedWorktreeDi
 import { registerNewMakerWorktreePreferenceHandler } from './newMakerWorktreePreferenceHandler.js';
 import { registerNewMakerWorktreeBranchPreferenceHandler } from './newMakerWorktreeBranchPreferenceHandler.js';
 import {
-  resolveFreshSourceBranch,
   restoreMissingManagedWorktreeForSession,
   WorktreeManager as worktreeManager,
   worktreeStore,
@@ -9168,31 +9168,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // id 必须用预生成的那个(worktree 绑定已按它登记)。失败硬报 WORKTREE_UNAVAILABLE
           // ——调用方显式要隔离,静默降级会让新 session 落在共享工作树里(dispatcher 若在
           // ephemeral worktree 里跑,新 session 还会随那个 worktree 一起被回收)。
-          if (useWorktree && !handoffWorktreeSupported(meta.remoteHostId)) {
-            // 远端会话(AWB / SSH 项目)的工作区在 Server 上。prepareHandoffWorktree
-            // 走的是桌面本机 git,对 `awb://` / `ssh://` 逻辑路径只会报「不是 git
-            // 仓库」;就算侥幸建出来,新会话也会拿到一个本机 worktree 路径 + 远端
-            // remoteHostId 的矛盾组合。fail-closed。
+          if (useWorktree && !handoffWorktreeSupported(resolvedWorkDir, meta.remoteHostId)) {
+            // SSH 项目的仓库在那台远程机器上,桌面与 Server 都建不了 worktree。fail-closed。
             return {
               ok: false,
               errorCode: 'WORKTREE_UNAVAILABLE',
               message:
-                '来源会话的工作区在 Beatrice Server 上,handoff 暂不支持为新会话预建 worktree;去掉 use_worktree 重试(新会话与来源会话共享同一工作区)',
+                'SSH 项目的仓库在远程机器上,handoff 不支持为新会话预建 worktree;去掉 use_worktree 重试(新会话与来源会话共享同一工作区)',
             };
           }
           if (useWorktree) {
             const prep = await prepareHandoffWorktree(
-              {
-                getForSession: worktreeManager.getForSession,
-                listAll: worktreeManager.listAll,
-                detectCwd: worktreeManager.detectCwd,
-                suggestName: worktreeManager.suggestName,
-                listBranches: worktreeManager.listBranches,
-                resolveCommit: worktreeManager.revParseCommit,
-                createWorktree: worktreeManager.createWorktree,
-                createId: () => randomUUID(),
-                resolveFreshSource: resolveFreshSourceBranch,
-              },
+              createHandoffWorktreeDeps(),
               // working_dir 覆盖时不带 dispatcherSessionId:resolveHandoffBaseRepo
               // 的「dispatcher 自身 worktree」捷径按路径包含判定——覆盖目录若指向
               // dispatcher worktree 树内的**嵌套独立仓库**,捷径会跳过 detectCwd、

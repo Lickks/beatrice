@@ -10,8 +10,8 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
 
 ## 1. Dogfooding：在本仓 worktree 会话里工作
 
-如果你是 Cindy 内嵌的 agent，且 cwd 位于 `<baseRepo>/.cindy-worktrees/<name>`（或迁移前的
-`.xdt-worktrees/<name>`）下（会话级 git worktree），遵守以下契约：
+如果你是 Cindy 内嵌的 agent，且 cwd 位于 `<baseRepo>/.beatrice-worktrees/<name>`（或改名前的
+`.cindy-worktrees/<name>` / `.xdt-worktrees/<name>`）下（会话级 git worktree），遵守以下契约：
 
 - **先等 checkout 完成再确认依赖**：worktree 创建返回时后台完整 checkout 可能仍在进行；
   跑任何 `bun` 命令前先确认 `package.json` 存在且 `git status` 干净。worktree 与 baseRepo
@@ -25,7 +25,7 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
   `apps/desktop/logs/`，读日志时拼 baseRepo 的绝对路径。
 - **结束前必须 commit**：会话被删除或归档时脏 worktree 会先存内容快照再删目录。**PR
   merged／closed 不等于 Cindy 会话已结束**：只要 owning session 仍 active，任何外部 Git
-  cleanup 都必须跳过该 `.cindy-worktrees` / `.xdt-worktrees` 目录与本地 `cindy/*` / `xdt/*` 分支，交给
+  cleanup 都必须跳过该 `.beatrice-worktrees` / `.cindy-worktrees` / `.xdt-worktrees` 目录与本地 `cindy/*` / `xdt/*` 分支，交给
   用户显式归档／删除会话时回收；禁止手动 `git worktree remove` 造成 active session 的 cwd
   悬空。手动干活时可放 `.worktree-keep` 哨兵文件豁免自动回收。
 - **stale prebundle 白屏**：给带依赖的内部包新增 export 后，运行中实例可能因 stale Vite
