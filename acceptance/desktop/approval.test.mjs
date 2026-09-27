@@ -72,12 +72,16 @@ for (const engine of ['Claude', 'Codex']) {
       await page.waitForTimeout(1000);
     }
     assert.ok(content?.includes(allowSecret), `允许后家目录里应出现 ${allowName}`);
+    // agent 写完可能还想做后续操作（比如读回检查）再次请求审批：这一轮里一律允许，直到结束。
+    while (await approvalCard().waitFor({ timeout: 5000 }).then(() => true, () => false)) await page.keyboard.press('Enter');
     await waitSessionIdle(page, id);
 
     const denyName = `${accName('d15d')}.txt`;
     await sendChatMessage(page, writeHome(denyName, 'deny'));
     await approvalCard().waitFor({ timeout: 120_000 });
     await page.keyboard.press('Escape');
+    // 拒绝后 agent 可能换个办法再试：这一轮里一律拒绝，直到结束。
+    while (await approvalCard().waitFor({ timeout: 5000 }).then(() => true, () => false)) await page.keyboard.press('Escape');
     await waitSessionIdle(page, id);
     assert.equal(await n.readOperatorFile(`${HOME}/${denyName}`), null, '拒绝后不应写出文件');
     // 拒绝后会话还能继续。
