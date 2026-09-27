@@ -63,3 +63,49 @@ lab-nightly:
   artifacts:
     when: always
     reports: {junit: acceptance/lab/report.xml}
+
+# 桌面：用户 Windows 本机的 runner，在用户登录会话里运行。app 从用户那份检出启动（Beatrice-dev），
+# 测试代码从 runner 自己的检出跑。
+.desktop:
+  tags: [beatrice-desktop]
+  variables:
+    GIT_DEPTH: "1"
+
+desktop-deploy:
+  extends: .desktop
+  stage: deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH != "Beatrice"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - changes: [client/**/*]
+  script:
+    - '& "C:\Program Files\Git\bin\bash.exe" acceptance/ci/desktop_deploy.sh'
+
+.desktop-test:
+  extends: .desktop
+  stage: test
+  resource_group: desktop
+  needs:
+    - {job: desktop-deploy, optional: true}
+    - {job: lab-deploy, optional: true}
+  script:
+    - node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=report.xml "acceptance/desktop/*.test.mjs"
+  artifacts:
+    when: always
+    reports: {junit: report.xml}
+
+desktop-fast:
+  extends: .desktop-test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - changes: [client/**/*, acceptance/desktop/**/*]
+
+desktop-nightly:
+  extends: .desktop-test
+  timeout: 3h
+  variables:
+    ACC_NIGHTLY: "1"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
