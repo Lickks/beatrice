@@ -210,6 +210,14 @@ export async function openRightTab(page, name) {
   await bar.getByText(new RegExp(`^${name}`)).filter({ visible: true }).first().click();
 }
 
+/** 切权限档（'默认权限' | '允许编辑' | '自动审批' | '完全访问'）。 */
+export async function choosePermission(page, label) {
+  await closeMenus(page);
+  await page.getByRole('button', { name: /^选择权限模式：/ }).click();
+  await page.getByRole('listbox', { name: '权限模式' }).getByText(label, { exact: true }).first().click();
+  await page.getByRole('button', { name: `选择权限模式：${label}` }).waitFor();
+}
+
 /** 草稿页当前选的引擎（'Claude' | 'Codex'）。 */
 export async function currentEngine(page) {
   const label = await page.getByRole('button', { name: /^选择引擎：/ }).getAttribute('aria-label');
@@ -413,6 +421,11 @@ export async function node(username = USER, password = PASSWORD) {
     token,
     async rpc(method, params = {}) {
       return http('POST', `${url}/rpc`, { body: { jsonrpc: '2.0', id: 1, method, params }, token });
+    },
+    /** 读 operator 名下任意文件（工作区外也行，用来核对 agent 在家目录写的东西）。不存在返回 null。 */
+    async readOperatorFile(path) {
+      const res = await fetch(`${url}/fs/operator/get?path=${encodeURIComponent(path)}`, { headers: { Authorization: `Bearer ${token}` } });
+      return res.ok ? res.text() : null;
     },
     /** 准备数据用：经节点 /term 在工作区里跑一段 shell（git init 这类接口没有的操作），返回输出。 */
     async shell(workspace, script, timeoutMs = 20_000) {
