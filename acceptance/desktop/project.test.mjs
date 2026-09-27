@@ -47,11 +47,10 @@ async function addSshProject(dir) {
   await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] input')].some((i) => i.value.startsWith('/')));
   await pathInput.fill(`${SSH_BASE}/${dir}`);
   await dialog.getByRole('button', { name: '转到', exact: true }).click();
-  await page.waitForFunction(
-    (path) => [...document.querySelectorAll('[role="dialog"] input')].some((i) => i.value === path) &&
-      [...document.querySelectorAll('[role="dialog"]')].some((d) => d.innerText.includes('没有子目录')),
-    `${SSH_BASE}/${dir}`,
-  );
+  // 真正进到了目标目录：列表里不再有它自己（父目录的列表里有），并显示「没有子目录」。
+  // 只看路径框不行 —— 刚填进去的值马上就等于目标路径，跳转还没发生。
+  await page.waitForFunction((name) => [...document.querySelectorAll('[role="dialog"]')].some((d) =>
+    d.innerText.includes('没有子目录') && ![...d.querySelectorAll('button')].some((b) => b.innerText.trim() === name)), dir);
   await dialog.getByRole('button', { name: '添加为项目', exact: true }).click();
   // 添加成功后弹窗关闭，并直接为这个项目开一个新草稿（顶部显示项目名）。
   await page.getByTestId('create-agent-shell').getByText(dir, { exact: false }).first().waitFor({ timeout: 20_000 });
