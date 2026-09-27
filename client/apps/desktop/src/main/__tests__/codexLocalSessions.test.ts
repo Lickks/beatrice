@@ -604,6 +604,44 @@ describe('Codex local session import', () => {
     });
   });
 
+  it('restores a Codex row that an older import turned into a Claude session', async () => {
+    const dbPath = createStateDb(externalHome);
+    const rolloutPath = path.join(externalHome, 'sessions', `rollout-2026-05-13-${threadId}.jsonl`);
+    fs.mkdirSync(path.dirname(rolloutPath), { recursive: true });
+    fs.writeFileSync(rolloutPath, '');
+    insertThread(dbPath, threadId, rolloutPath, { updatedAt: 1_000 });
+
+    currentTestDb()
+      .prepare(
+        `
+      INSERT INTO sessions (
+        id, title, working_dir, workspace_kind, model, effort, permission_mode, status,
+        sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
+        context_window, fast_mode, cleared_at, pinned_at, user_send_at,
+        agent_kind, parent_session_id, forked_at_message_id, worktree_path,
+        source, feishu_open_id, feishu_bot_app_id, used_project_context,
+        extra_dirs, created_at, updated_at
+      )
+      VALUES (
+        ?, 'Converted', 'awb://proj', 'project', 'grok-4.6', 'medium', 'auto', 'active',
+        NULL, 0, 0, 0, 0, 0, NULL, NULL, 2000000,
+        'cc', NULL, NULL, NULL, 'desktop', NULL, NULL, 0, '[]', 2000000, 2000000
+      )
+    `,
+      )
+      .run(`codex-${threadId}`);
+
+    await importExternalCodexSessions([threadId]);
+
+    const row = currentTestDb()
+      .prepare(
+        `SELECT agent_kind AS agentKind, model, effort, sdk_session_id AS sdkSessionId
+         FROM sessions WHERE id = ?`,
+      )
+      .get(`codex-${threadId}`);
+    expect(row).toEqual({ agentKind: 'codex', model: 'gpt-5.5', effort: 'high', sdkSessionId: threadId });
+  });
+
   it('maps external Codex archived state while preserving the project working dir', async () => {
     const dbPath = createStateDb(externalHome);
     const rolloutPath = path.join(

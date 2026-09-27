@@ -4772,9 +4772,12 @@ async function upsertLocalSession(thread: CodexThreadSummary): Promise<'inserted
       -- This lets a re-import fix rows previously misclassified as projects
       -- while preserving newer local title/metadata via the CASE clauses.
       workspace_kind = excluded.workspace_kind,
-      model = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.model ELSE sessions.model END,
-      effort = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.effort ELSE sessions.effort END,
-      permission_mode = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.permission_mode ELSE sessions.permission_mode END,
+      -- codex-<threadId> 行永远是 Codex 会话。旧版产品模式导入会把它改成 cc 并套上
+      -- Claude 的模型 / 权限档;重新导入时引擎和这三项一并以 rollout 为准纠正回来。
+      agent_kind = 'codex',
+      model = CASE WHEN sessions.agent_kind <> 'codex' OR sessions.updated_at <= excluded.updated_at THEN excluded.model ELSE sessions.model END,
+      effort = CASE WHEN sessions.agent_kind <> 'codex' OR sessions.updated_at <= excluded.updated_at THEN excluded.effort ELSE sessions.effort END,
+      permission_mode = CASE WHEN sessions.agent_kind <> 'codex' OR sessions.updated_at <= excluded.updated_at THEN excluded.permission_mode ELSE sessions.permission_mode END,
       status = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.status ELSE sessions.status END,
       sdk_session_id = excluded.sdk_session_id,
       total_token_usage = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.total_token_usage ELSE sessions.total_token_usage END,
