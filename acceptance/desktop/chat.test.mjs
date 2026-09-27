@@ -79,11 +79,12 @@ test(acc.case('D-10', '生成中点停止：流式中断，可以接着发'), ni
   await page.getByText(/^\s*20\s*$/).first().waitFor({ timeout: 120_000 }); // 已经开始出字
   await stop.click();
   await stop.waitFor({ state: 'detached', timeout: 15_000 });
-  const len = async () => (await page.locator('main').first().innerText()).length;
-  const before = await len();
+  // 停下后数字不再往上涨（页面上别的状态文字会变，只看数到了几）。
+  const maxShown = async () => Math.max(0, ...((await page.locator('main').first().innerText()).match(/^\s*\d{1,3}\s*$/gm) ?? []).map(Number));
+  const before = await maxShown();
   await page.waitForTimeout(3000);
-  assert.equal(await len(), before, '点停止后回复不应再继续增长');
-  assert.equal(await page.getByText(/^\s*400\s*$/).count(), 0, '不应数到 400');
+  assert.equal(await maxShown(), before, '点停止后回复不应再继续往下数');
+  assert.ok(before < 400, `不应数到 400（停在 ${before}）`);
   // 停下后可以接着发。
   const q = question();
   await sendChatMessage(page, q.text);
@@ -100,8 +101,18 @@ test(acc.case('D-11', '上传附件后提问，agent 能读到附件内容（AWB
   await openNewDraftForProject(page, WS);
   await chooseEngine(page, 'Claude');
   await chooseModel(page, FAST_MODEL);
-  await page.locator('input[type="file"]').first().setInputFiles(file);
-  await page.getByRole('button', { name: 'Remove acc-attach.txt' }).waitFor();
+  // 附件入口在 @ 面板第一项「添加文件、图片或视频…」，由应用自己弹文件选择框。
+  const editor = page.locator('[contenteditable="true"]').first();
+  await editor.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Delete');
+  await editor.type('@');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('添加文件、图片或视频…', { exact: true }).first().click(),
+  ]);
+  await chooser.setFiles(file);
+  await page.getByText(/已上传 1 个文件到远程工作区/).first().waitFor({ timeout: 30_000 });
   await sendChatMessage(page, '附件里的暗号是什么？只回复暗号本身。');
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   created.push(page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1]);
