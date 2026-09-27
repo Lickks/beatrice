@@ -508,9 +508,14 @@ async function rememberAfterWrite(target: string, seenHostFiles: SeenHostFiles):
 /** 先写临时文件再 rename,断电/崩溃不会在原路径留下半截内容。 */
 async function writeAtomically(target: string, content: string): Promise<void> {
   await mkdir(path.dirname(target), { recursive: true });
-  const tmp = `${target}.beatrice-tmp`;
-  await writeFile(tmp, content, 'utf8');
-  await rename(tmp, target);
+  const tmp = `${target}.beatrice-tmp-${randomBytes(4).toString('hex')}`;
+  try {
+    await writeFile(tmp, content, 'utf8');
+    await rename(tmp, target);
+  } catch (err) {
+    await rm(tmp, { force: true });
+    throw err;
+  }
 }
 
 export async function writeHostFile(
