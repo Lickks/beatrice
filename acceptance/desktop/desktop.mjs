@@ -52,12 +52,119 @@ export async function go(page, hash) {
   await page.evaluate((h) => { location.hash = h; }, hash);
 }
 
-/** radix 菜单 / 弹窗常被相邻元素遮挡，.click() 会超时；按真实指针事件序列派发。 */
-export async function press(locator) {
-  await locator.waitFor({ state: 'visible' });
-  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-    await locator.dispatchEvent(type, { bubbles: true, button: 0 });
+/** radix 菜单 / 弹窗常被相邻元素遮挡，.click() 会超时；按真实指针事件序列派发。
+ * 侧栏「+」这类按钮外面还包一层 Tip（tooltip provider），偶尔会在定位器刚解析完那一刻
+ * 恰好被同一次侧栏重渲染卸载重挂，单次 dispatchEvent 也会连「解析元素」这一步一起超时——
+ * 重试几次比死等一次更划算。 */
+export async function press(locator, { retries = 3 } = {}) {
+  let lastError;
+  for (let attempt = 0; attempt < retries; attempt += 1) {
+    try {
+      await locator.waitFor({ state: 'attached', timeout: 5_000 });
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        await locator.dispatchEvent(type, { bubbles: true, button: 0 });
+      }
+      return;
+    } catch (error) {
+      lastError = error;
+    }
   }
+  throw lastError;
+}
+
+/** 登录面板（含"正在恢复上次登录…"的过渡态）当前是否可见。 */
+export async function onLoginPage(page) {
+  return page
+    .locator('[data-testid="login-panel-awb"], [data-testid="login-panel-awb-restoring"]')
+    .first()
+    .isVisible()
+    .catch(() => false);
+}
+
+/** 点侧栏底部头像卡打开设置页。头像是开关而不是纯链接——已经开着时再点一下会关掉，
+ * 所以点完要确认「退出登录」按钮真的出现了，没出现就再点一次（最多 3 次）。 */
+export async function openProfileSettings(page) {
+  await go(page, '#/');
+  const avatar = page.getByText(USER === 'marcus' ? 'Marcus' : USER, { exact: false }).first();
+  await avatar.waitFor({ state: 'visible', timeout: 15_000 });
+  for (let i = 0; i < 3; i += 1) {
+    if (await page.getByRole('button', { name: '退出登录' }).first().isVisible().catch(() => false)) return;
+    await avatar.click();
+    await page.waitForTimeout(600);
+  }
+}
+
+/** 结束状态兜底：不在登录页什么都不做；在登录页则用 marcus 登回主界面。 */
+export async function ensureLoggedIn(page, { username = USER, password = PASSWORD, serverUrl = CP_URL } = {}) {
+  if (!(await onLoginPage(page))) return;
+  await page.waitForSelector('[data-testid="login-panel-awb"]', { timeout: 15_000 });
+  const resume = page.getByTestId('login-awb-resume');
+  if (await resume.count()) {
+    await resume.click();
+    await page.waitForTimeout(1000);
+    if (!(await onLoginPage(page))) return;
+  }
+  await page.getByTestId('login-awb-server-url').fill(serverUrl);
+  await page.getByPlaceholder('账号').fill(username);
+  await page.getByPlaceholder('密码').fill(password);
+  await page.getByTestId('login-awb-submit').click();
+  await page.waitForFunction(() => !location.hash.startsWith('#/login'), { timeout: 15_000 }).catch(() => {});
+  // 主界面渲染有延迟：下一个测试文件是全新进程，一连上 CDP 就会摸侧栏头像，
+  // 这里要等到它真的出现才能把 page 交还，否则下一个文件一开局就等不到它。
+  await page
+    .getByText(USER === 'marcus' ? 'Marcus' : USER, { exact: false })
+    .first()
+    .waitFor({ state: 'visible', timeout: 15_000 })
+    .catch(() => {});
+}
+
+/** 侧栏项目 hover 后露出的「在此目录新建任务」：创建一条指向该 AWB/SSH 项目的新草稿。
+ * 项目名要已被左侧栏的已知项目列表看到——API 建的工作区先 go('#/') 再 go 回目标路由触发一次重新挂载即可,
+ * 不用等 60s 缓存 TTL。 */
+export async function openNewDraftForProject(page, projectName) {
+  await go(page, '#/');
+  await go(page, '#/cc-agent/new');
+  await page.waitForTimeout(400);
+  const row = page
+    .getByText(projectName, { exact: true })
+    .first()
+    .locator('xpath=ancestor::*[contains(@class,"group")][1]');
+  await row.hover();
+  await press(row.getByRole('button', { name: '在此目录新建任务' }).first());
+  await page.waitForTimeout(300);
+}
+
+/** 当前草稿/会话的消息编辑器里输入一段文字并点发送。 */
+export async function sendChatMessage(page, text) {
+  const editor = page.locator('[contenteditable="true"]').first();
+  await editor.click();
+  await editor.type(text);
+  await page.getByRole('button', { name: '发送消息' }).click();
+}
+
+/** 打开右侧栏的一个面板 tab（'文件浏览器' | '审查' | '终端' 等）。空态直接有对应按钮；
+ * 已有别的 tab 打开时走顶部「添加标签」菜单；已经开过同名 tab 就直接点它切过去。 */
+export async function openRightPanel(page, kind) {
+  const directOpen = page.getByText(`打开${kind}`, { exact: true });
+  if (await directOpen.count()) {
+    await press(directOpen.first());
+    await page.waitForTimeout(400);
+    return;
+  }
+  const addTab = page.locator('button[aria-label="添加标签"]');
+  if (await addTab.count()) {
+    await press(addTab.first());
+    await page.waitForTimeout(200);
+    const menuItem = page.getByText(kind, { exact: true }).last();
+    if (await menuItem.count()) {
+      await press(menuItem);
+      await page.waitForTimeout(400);
+      return;
+    }
+    await page.keyboard.press('Escape');
+  }
+  await press(page.getByText(kind, { exact: true }).last());
+  await page.waitForTimeout(400);
 }
 
 // ── lab 对外接口：准备数据、独立核对 ─────────────────────────────────────────
@@ -78,6 +185,34 @@ export async function admin(method, params = {}) {
   const r = await http('POST', `${CP_URL}/rpc`, { body: { method, params }, token: ADMIN_TOKEN });
   if (r.status !== 200 || r.body.error) throw new Error(`${method} 失败: ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
   return r.body.result;
+}
+
+/** SSH 侧新建/改名/删除服务端由 upload_ssh_enabled 这个平台开关兜底（desktop 只是隐藏了菜单项，
+ * 真正的门在服务端）。这个开关是全平台共享状态，跑的时候临时开一下、跑完照原样恢复，
+ * 别把别的并行用例（比如验这个开关本身的 C-02）落地的值覆盖掉。 */
+async function setSshUploadEnabled(value) {
+  const result = await admin('admin_platform_settings_set', { upload_ssh_enabled: value });
+  const desired = result?.revision;
+  // 值本身在 CP 侧立即可读，但真正挡 ssh_fs_mkdir/delete 的是执行节点 node_a 拉到并
+  // applied 这条 revision——期间可能被并行跑 C-02 的用例连续抢着改，desired 也会跳动，
+  // 所以按 node_a 是否追上「这一次」的 desired 判定，不是傻等一个固定时长。
+  for (let i = 0; i < 20; i += 1) {
+    const current = await admin('admin_platform_settings_get');
+    const nodeA = current?.sync?.nodes?.find((n) => n.node_id === 'node_a');
+    if (Boolean(current?.upload?.ssh_enabled) === value && nodeA?.applied_revision >= desired) return;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+export async function withSshUploadEnabled(fn) {
+  const before = await admin('admin_platform_settings_get');
+  const original = Boolean(before?.upload?.ssh_enabled);
+  await setSshUploadEnabled(true);
+  try {
+    return await fn();
+  } finally {
+    await setSshUploadEnabled(original).catch(() => {});
+  }
 }
 
 /** marcus（或给定账号）在自己节点上的 RPC 客户端。 */
