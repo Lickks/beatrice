@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, accName, app, detach, node, newSession, projectMenu, removeProject, sessionRow,
+  acc, accName, app, detach, node, newSession, removeProject, sessionRow, sidebarStatus,
   waitProjectInSidebar, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -28,10 +28,10 @@ test(acc.case('D-06', '会话重命名后列表显示新名字'), async () => {
   const input = row.locator('input');
   await input.fill(title);
   await input.press('Enter');
-  await row.getByText(title, { exact: true }).waitFor();
+  await row.getByText(title, { exact: true }).first().waitFor();
   // 切走再回来仍是新名字（不是只改了输入框）。
   await page.evaluate(() => { location.hash = '#/'; });
-  await sessionRow(page, id).getByText(title, { exact: true }).waitFor();
+  await sessionRow(page, id).getByText(title, { exact: true }).first().waitFor();
 });
 
 test(acc.case('D-07', '归档要点第二下确认，4 秒不操作自动撤回；取消归档回到列表'), async () => {
@@ -50,7 +50,14 @@ test(acc.case('D-07', '归档要点第二下确认，4 秒不操作自动撤回�
   await archive.click();
   await row.waitFor({ state: 'detached' });
 
-  await projectMenu(page, WS, '全部取消归档');
+  await sidebarStatus(page, '已归档');
+  try {
+    await sessionRow(page, id).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '取消归档', exact: true }).click();
+    await sessionRow(page, id).waitFor({ state: 'detached' });
+  } finally {
+    await sidebarStatus(page, '活跃');
+  }
   await sessionRow(page, id).waitFor();
 });
 

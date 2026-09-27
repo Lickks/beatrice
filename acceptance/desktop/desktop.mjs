@@ -122,6 +122,7 @@ export async function ensureLoggedIn(page, { username = USER, password = PASSWOR
  * 项目名要已被左侧栏的已知项目列表看到——API 建的工作区先 go('#/') 再 go 回目标路由触发一次重新挂载即可,
  * 不用等 60s 缓存 TTL。 */
 export async function openNewDraftForProject(page, projectName) {
+  await closeMenus(page);
   await go(page, '#/');
   await go(page, '#/cc-agent/new');
   await page.waitForTimeout(400);
@@ -151,6 +152,22 @@ export async function newSession(page, projectName, text = 'acc：请只回复 O
   await sendChatMessage(page, text);
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   return page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+}
+
+/** 关掉残留的菜单 / 弹窗（上一个用例中途失败时可能留着，会挡住后续点击）。 */
+export async function closeMenus(page) {
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('Escape');
+}
+
+/** 侧栏「整理侧边栏 → 筛选 → 状态」切到某个状态（'活跃' | '已归档' | ...）。 */
+export async function sidebarStatus(page, label) {
+  await closeMenus(page);
+  const item = (re) => page.locator('[role^="menuitem"]').filter({ hasText: re }).first();
+  await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
+  await item(/^筛选/).click({ force: true });
+  await item(/^状态/).click({ force: true });
+  await item(new RegExp(`^${label}$`)).click({ force: true });
+  await closeMenus(page);
 }
 
 /** 侧栏里某个会话的那一行。 */
