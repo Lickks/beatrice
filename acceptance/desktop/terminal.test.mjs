@@ -26,12 +26,12 @@ test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   await term.locator('.xterm-helper-textarea').focus();
   // 命令里没有 42，只有真的执行了输出里才会出现 acc-42。
   await page.keyboard.type('echo acc-$((20+22)); pwd\n');
-  // 终端按列宽折行，按整屏文字（去掉换行）判断。
-  const rows = term.locator('.xterm-rows');
+  // 终端按列宽折行、窗口尺寸变化时会重绘，每次都重新读整屏文字（去掉换行）判断。
   const deadline = Date.now() + 15_000;
   let text = '';
   while (Date.now() < deadline) {
-    text = (await rows.innerText()).replace(/\n/g, '');
+    text = await page.evaluate(() => [...document.querySelectorAll('.xterm-rows')]
+      .map((r) => r.innerText).join('').replace(/\n/g, ''));
     if (text.includes('acc-42') && text.includes(`/${WS}`)) return;
     await page.waitForTimeout(300);
   }
