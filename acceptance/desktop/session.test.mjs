@@ -38,16 +38,20 @@ test(acc.case('D-07', '归档要点第二下确认，4 秒不操作自动撤回�
   const id = await newSession(page, WS);
   await waitSessionIdle(page, id);
   const row = sessionRow(page, id);
-  const archive = row.getByRole('button', { name: '归档' });
+  // 归档图标与点第一下后出现的红色确认按钮都叫「归档」，只点当前看得见的那个。
+  const archive = () => row.getByRole('button', { name: '归档' }).filter({ visible: true }).first();
 
   await row.hover();
-  await archive.click();
+  await archive().click();
+  const pill = row.locator('button.absolute').filter({ hasText: '归档' });
+  await pill.waitFor();
   await page.waitForTimeout(4500);
-  assert.equal(await row.count(), 1, '只点一下、4 秒不操作应自动撤回，会话仍在列表');
+  assert.equal(await pill.isVisible(), false, '4 秒不操作，确认按钮应自动撤回');
+  assert.equal(await row.count(), 1, '只点一下不应真的归档，会话仍在列表');
 
   await row.hover();
-  await archive.click();
-  await archive.click();
+  await archive().click();
+  await archive().click();
   await row.waitFor({ state: 'detached' });
 
   await sidebarStatus(page, '已归档');
