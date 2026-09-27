@@ -3,12 +3,22 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   acc, accName, admin, app, CP_URL, PASSWORD, USER,
-  detach, ensureLoggedIn, go, onLoginPage, openProfileSettings,
+  detach, ensureLoggedIn, go, node, onLoginPage, openProfileSettings,
 } from './desktop.mjs';
 
 // node --test 不会自动退出：CDP 的 WebSocket 连接一直开着会把进程挂住，
 // 每个测试文件跑完必须断开，否则 host_exec 那端要等到超时才回。
-after(detach);
+// 登出会让 marcus 名下所有 token 作废，且新 token 要等会话代数同步到节点（最长约 15 秒）才能用。
+// 所以这个文件排在最后（文件名 zz-），结束时等 marcus 的 token 恢复可用再交还。
+after(async () => {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const r = await (await node()).rpc('whoami').catch(() => null);
+    if (r?.status === 200) break;
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+  await detach();
+});
 
 test(acc.case('D-01', '服务器地址或密码填错提示登录失败，填对进主界面，登出回登录页'), async () => {
   const { page } = await app();

@@ -50,6 +50,11 @@ for (const w of list.workspaces ?? list) {
   }
 }
 
+// 共用测试项目里用例留下的文件：文件树是虚拟列表，堆多了新建的行会排到可视区外。
+if ((await n.rpc('fs_list', { workspace: FIXTURE_PROJECT, path: '' })).status === 200) {
+  await n.shell(FIXTURE_PROJECT, 'rm -rf acc-dir-* acc-mention-* acc-probe acc-top.txt uploads/acc-*').catch(() => {});
+}
+
 console.log(`purge: removed ${removed}`);
 await detach();
 process.exit(0);

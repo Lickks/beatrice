@@ -13,6 +13,8 @@ before(async () => {
   ({ page } = await app());
   n = await node();
   WS = await ensureFixtureProject(page);
+  // 文件树是虚拟列表：先清掉以前留下的 acc- 文件，免得新建的行排到可视区外渲染不出来。
+  await n.shell(WS, 'rm -rf acc-dir-* acc-mention-* acc-probe acc-top.txt');
 });
 
 after(async () => {
