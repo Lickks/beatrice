@@ -30,10 +30,7 @@ async function worktrees() {
 
 test(acc.case('D-26', '新建会话选 worktree：建出独立 worktree 并显示分支；SSH 项目不提供'), async () => {
   const before = await worktrees();
-  await openNewDraftForProject(page, WS);
-  const toggle = page.getByTestId('create-agent-shell').getByRole('button', { name: '启用 worktree 隔离' });
-  await toggle.click();
-  await page.getByTestId('create-agent-shell').getByRole('button', { name: '启用 worktree 隔离', pressed: true }).waitFor();
+  await openNewDraftForProject(page, WS, { worktree: true });
   await sendChatMessage(page, '只回复 OK。');
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 60_000 });
   created.push(page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1]);

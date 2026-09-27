@@ -53,6 +53,11 @@ for (const w of list.workspaces ?? list) {
 // 共用测试项目里用例留下的文件：文件树是虚拟列表，堆多了新建的行会排到可视区外。
 if ((await n.rpc('fs_list', { workspace: FIXTURE_PROJECT, path: '' })).status === 200) {
   await n.shell(FIXTURE_PROJECT, 'rm -rf acc-dir-* acc-mention-* acc-probe acc-top.txt uploads/acc-*').catch(() => {});
+  // 开了 worktree 的会话留下的 worktree 和分支、git 用例没走完留下的分支和改动。
+  await n.shell(FIXTURE_PROJECT, 'export GIT_PAGER=cat; [ -d .git ] || exit 0; '
+    + "git worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2 | xargs -r -n1 git worktree remove --force; "
+    + 'git worktree prune; git switch -q -f main; '
+    + "git branch --list 'beatrice/*' 'acc-br-*' | tr -d ' *+' | xargs -r git branch -D").catch(() => {});
 }
 
 console.log(`purge: removed ${removed}`);

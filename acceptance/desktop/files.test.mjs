@@ -106,7 +106,8 @@ test(acc.case('D-17', '打开文件编辑保存，关掉重开内容已保存'),
   await n.must('fs_write', { workspace: WS, path: `${DIR}/edit.txt`, content: 'before' });
   await openFiles();
   await refresh();
-  await fileRow(DIR).click();
+  // 目录可能还保持着上个用例展开的状态，这时再点会收起。
+  if (!(await fileRow('edit.txt').waitFor({ timeout: 2000 }).then(() => true, () => false))) await fileRow(DIR).click();
   await fileRow('edit.txt').click();
   const editor = page.locator('.cm-content').first();
   await editor.getByText('before').waitFor();

@@ -135,13 +135,19 @@ export async function ensureLoggedIn(page, { username = USER, password = PASSWOR
 
 /** 侧栏项目 hover 后露出的「在此目录新建任务」：创建一条指向该 AWB/SSH 项目的新草稿。
  * API 建的工作区先用 waitProjectInSidebar 等它出现在侧栏。 */
-export async function openNewDraftForProject(page, projectName) {
+export async function openNewDraftForProject(page, projectName, { worktree = false } = {}) {
   await closeMenus(page);
   await go(page, '#/cc-agent/new');
   const row = sidebarProject(page, projectName);
   await row.hover();
   await press(row.getByRole('button', { name: '在此目录新建任务' }).first());
-  await page.getByTestId('create-agent-shell').getByText(projectName, { exact: true }).first().waitFor();
+  const shell = page.getByTestId('create-agent-shell');
+  await shell.getByText(projectName, { exact: true }).first().waitFor();
+  // 新建页记住上次的 worktree 开关，每次显式设好；SSH 项目和非 git 项目没有这个开关。
+  const toggle = shell.getByRole('button', { name: '启用 worktree 隔离' });
+  if (!(await toggle.waitFor({ timeout: 3000 }).then(() => true, () => false))) return;
+  if ((await toggle.getAttribute('aria-pressed') === 'true') !== worktree) await toggle.click();
+  await shell.getByRole('button', { name: '启用 worktree 隔离', pressed: worktree }).waitFor();
 }
 
 /** 当前草稿/会话的消息编辑器里输入一段文字并点发送。草稿会记住上次没发出的文字，先清空。 */
