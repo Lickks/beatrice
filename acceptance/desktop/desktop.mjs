@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 
 export const APP_CHECKOUT = process.env.ACC_APP_CHECKOUT ?? 'D:/Document/项目管理系统/beatrice';
 export const CDP_URL = process.env.ACC_CDP_URL ?? 'http://127.0.0.1:9222';
@@ -35,8 +36,22 @@ export async function app() {
   const page = pages.find((p) => /^http:\/\/localhost:\d+\/#\//.test(p.url()) || /^http:\/\/localhost:\d+\/?$/.test(p.url()));
   if (!page) throw new Error(`没找到 Beatrice 主窗口，当前页面: ${pages.map((p) => p.url()).join(', ')}`);
   page.setDefaultTimeout(15_000);
+  await restoreIfMinimized(page);
   shared = { browser, page };
   return shared;
+}
+
+/** 窗口最小化时 Chromium 把动画帧节流到约每秒 1 帧，Playwright 的「稳定」判断和终端刷新都会卡住。
+ * 用 Windows 接口把 dev 实例的主窗口还原（不动发行版 Beatrice.exe）。 */
+async function restoreIfMinimized(page) {
+  const [w, h] = await page.evaluate(() => [outerWidth, outerHeight]);
+  if (w > 400 && h > 300) return;
+  const ps = [
+    "Add-Type -Name W -Namespace U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr h, int n);'",
+    "Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path -like '*\\client\\node_modules\\electron\\*' } | ForEach-Object { [U.W]::ShowWindowAsync($_.MainWindowHandle, 9) | Out-Null }",
+  ].join('; ');
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'ignore' });
+  await page.waitForFunction(() => outerWidth > 400 && outerHeight > 300, null, { timeout: 5000 }).catch(() => {});
 }
 
 /** 只断开 CDP，不关应用。 */
