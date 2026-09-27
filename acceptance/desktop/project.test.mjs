@@ -36,8 +36,12 @@ async function addSshProject(dir) {
   await press(page.locator('button[aria-label="新建项目"]').first());
   await page.locator('[role^="menuitem"]').filter({ hasText: /^远程连接$/ }).first().click();
   await page.locator('select').first().selectOption(SSH_HOST);
-  await page.locator('input[placeholder^="/home/"]').last().fill(`${SSH_BASE}/${dir}`);
-  await page.getByText('添加为项目', { exact: true }).last().click();
+  // 弹窗是个远端目录浏览器：填路径后要点「转到」进到目标目录，「添加为项目」加的是当前所在目录。
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[placeholder^="/home/"]').last().fill(`${SSH_BASE}/${dir}`);
+  await dialog.getByRole('button', { name: '转到', exact: true }).click();
+  await dialog.getByText('seed.txt', { exact: true }).first().waitFor();
+  await dialog.getByRole('button', { name: '添加为项目', exact: true }).click();
   await sshRow(dir).waitFor({ timeout: 20_000 });
 }
 
