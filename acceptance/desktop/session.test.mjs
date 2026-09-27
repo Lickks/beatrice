@@ -2,26 +2,26 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, accName, app, detach, node, newSession, removeProject, sessionRow, sidebarStatus,
-  waitProjectInSidebar, waitSessionIdle,
+  acc, accName, app, deleteSession, detach, ensureFixtureProject, newSession, sessionRow, sidebarStatus, waitSessionIdle,
 } from './desktop.mjs';
 
-const WS = accName('ws');
 let page;
+let WS;
 
 before(async () => {
   ({ page } = await app());
-  await (await node()).must('workspace_create', { name: WS });
-  await waitProjectInSidebar(page, WS);
+  WS = await ensureFixtureProject(page);
 });
 
+const created = [];
 after(async () => {
-  await removeProject(page, WS);
+  for (const id of created) await deleteSession(page, id).catch(() => {});
   await detach();
 });
 
 test(acc.case('D-06', '会话重命名后列表显示新名字'), async () => {
   const id = await newSession(page, WS);
+  created.push(id);
   const row = sessionRow(page, id);
   const title = accName('renamed');
   await row.dblclick();
@@ -36,6 +36,7 @@ test(acc.case('D-06', '会话重命名后列表显示新名字'), async () => {
 
 test(acc.case('D-07', '归档要点第二下确认，4 秒不操作自动撤回；取消归档回到列表'), async () => {
   const id = await newSession(page, WS);
+  created.push(id);
   await waitSessionIdle(page, id);
   const row = sessionRow(page, id);
   // 归档图标与点第一下后出现的红色确认按钮都叫「归档」，只点当前看得见的那个。

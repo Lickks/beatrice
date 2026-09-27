@@ -169,10 +169,41 @@ export function sessionRow(page, id) {
   return page.locator(`[data-sidebar-session-row="true"][data-session-id="${id}"]`);
 }
 
+/** 删除会话（清理用）：右键 → 删除 → 确认。行不在侧栏时什么都不做。 */
+export async function deleteSession(page, id) {
+  await closeMenus(page);
+  const row = sessionRow(page, id);
+  if (!(await row.count())) return;
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /^删除/ }).first().click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: /^(删除|确认)/ }).first().click();
+  await row.waitFor({ state: 'detached' });
+}
+
 /** 等会话这一轮跑完（侧栏行上的「运行中」标记消失）。正在跑的会话不能归档、删除会先停。 */
 export async function waitSessionIdle(page, id, timeoutMs = 180_000) {
   await sessionRow(page, id).getByRole('img', { name: '运行中' })
     .waitFor({ state: 'detached', timeout: timeoutMs });
+}
+
+/** 桌面用例共用的 AWB 项目：长期保留，不在用例里删（新建工作区要等侧栏已知项目缓存约 60 秒才出现，
+ * 而 Server 上删掉的项目在侧栏里删不掉）。用例只在里面建、删自己的会话和文件。 */
+export const FIXTURE_PROJECT = 'acc-desktop';
+
+export async function ensureFixtureProject(page) {
+  await go(page, '#/cc-agent/new');
+  if (await sidebarProject(page, FIXTURE_PROJECT).waitFor({ timeout: 3000 }).then(() => true, () => false)) {
+    return FIXTURE_PROJECT;
+  }
+  const n = await node();
+  const list = await n.must('workspace_list');
+  if (!(list.workspaces ?? list).some((w) => w.name === FIXTURE_PROJECT)) {
+    await n.must('workspace_create', { name: FIXTURE_PROJECT });
+  }
+  await waitProjectInSidebar(page, FIXTURE_PROJECT, 120_000);
+  return FIXTURE_PROJECT;
 }
 
 /** 等 API 建的工作区出现在侧栏（已知项目列表有缓存，切一下路由触发重新挂载）。 */
