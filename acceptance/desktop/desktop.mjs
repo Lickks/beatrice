@@ -179,11 +179,20 @@ export async function sidebarStatus(page, label) {
   await closeMenus(page);
 }
 
-/** 展开右侧栏（会话页右上角「展开」；已展开时按钮叫「收起」，不动）。新会话默认收起。 */
+/** 展开右侧栏（会话页右上角「展开」）。切会话后右侧栏会按该会话记住的开关状态收起 / 展开一次
+ * （新会话默认收起），先等它定下来再判断。 */
 export async function expandRightPanel(page) {
-  const expand = page.locator('button[aria-label="展开"]').first();
-  if (await expand.count()) await press(expand);
-  await page.locator('button[aria-label="收起"]').first().waitFor();
+  const width = () => page.evaluate(() => document.querySelector('[data-testid="right-sidebar-tab-bar"]')?.getBoundingClientRect().width ?? 0);
+  let prev = -1;
+  for (let i = 0; i < 10; i += 1) {
+    const w = await width();
+    if (w === prev) break;
+    prev = w;
+    await page.waitForTimeout(400);
+  }
+  if (prev < 100) await press(page.locator('button[aria-label="展开"]').first());
+  await page.waitForFunction(() => (document.querySelector('[data-testid="right-sidebar-tab-bar"]')?.getBoundingClientRect().width ?? 0) > 200);
+  await page.waitForTimeout(300); // 展开有 250ms 动画
 }
 
 /** 侧栏里某个会话的那一行。 */
