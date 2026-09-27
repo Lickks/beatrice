@@ -228,7 +228,7 @@ export async function chooseEngine(page, name) {
 export async function chooseModel(page, model) {
   await closeMenus(page);
   await page.getByRole('button', { name: /^选择模型/ }).click();
-  const list = page.getByRole('listbox');
+  const list = page.getByRole('listbox', { name: '模型列表' });
   await list.waitFor();
   await list.getByRole('option').filter({ hasText: new RegExp(`^${model}`) }).first().click();
   await page.getByRole('button', { name: new RegExp(`^选择模型。当前：.*${model}`) }).waitFor();

@@ -12,7 +12,7 @@ const ENGINES = { Claude: 'claude-code', Codex: 'codex' };
 async function openModels() {
   await closeMenus(page);
   await page.getByRole('button', { name: /^选择模型/ }).click();
-  const list = page.getByRole('listbox');
+  const list = page.getByRole('listbox', { name: '模型列表' });
   await list.waitFor();
   return list;
 }
