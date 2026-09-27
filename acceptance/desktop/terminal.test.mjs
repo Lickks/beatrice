@@ -37,5 +37,3 @@ test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   }
   throw new Error(`终端里应出现 acc-42 和项目目录 /${WS}，实际末尾：${text.slice(-200)}`);
 });
-  await rows.getByText(new RegExp(`/${WS}\\s*$`, 'm')).first().waitFor({ timeout: 5_000 });
-});
