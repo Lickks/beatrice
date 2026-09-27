@@ -12,7 +12,8 @@ test(acc.case('D-21', '设置里新增 MCP 服务器，保存后出现在列表�
   const name = accName('mcp');
   await closeMenus(page);
   await go(page, TOOLS);
-  await page.getByText('添加 MCP 服务器', { exact: true }).first().click();
+  // 弹窗标题也叫「添加 MCP 服务器」，按按钮定位。
+  await page.getByRole('button', { name: /添加 MCP 服务器/ }).first().click();
   await page.getByPlaceholder('例如 我的工具箱').fill(name);
   await page.getByPlaceholder('https://example.com/mcp').fill('http://127.0.0.1:9/acc-mcp');
   await page.getByRole('button', { name: '保存', exact: true }).click();

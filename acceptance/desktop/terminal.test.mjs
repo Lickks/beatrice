@@ -23,7 +23,7 @@ test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   await page.keyboard.press('Control+Backquote');
   const term = page.locator('.xterm').filter({ visible: true }).first();
   await term.waitFor({ timeout: 20_000 });
-  // Ctrl+` 打开后焦点已在终端里，直接输入。
+  await term.locator('.xterm-helper-textarea').focus();
   // 命令里没有 42，只有真的执行了输出里才会出现 acc-42。
   await page.keyboard.type('echo acc-$((20+22)); pwd\n');
   const rows = term.locator('.xterm-rows');
