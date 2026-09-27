@@ -165,6 +165,7 @@ export async function newSession(page, projectName, text = 'acc：请只回复 O
 
 /** 关掉残留的菜单 / 弹窗（上一个用例中途失败时可能留着，会挡住后续点击）。 */
 export async function closeMenus(page) {
+  await restoreIfMinimized(page);
   for (let i = 0; i < 3; i += 1) await page.keyboard.press('Escape');
 }
 
