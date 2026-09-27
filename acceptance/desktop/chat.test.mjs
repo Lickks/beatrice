@@ -59,3 +59,96 @@ for (const engine of ['Claude', 'Codex']) {
 test(acc.case('D-09', '发消息后出现流式回复（SSH 项目，双引擎）'), { skip: !NIGHTLY && '夜间档' }, async () => {
   assert.fail('SSH 项目的一半：需要侧栏里有 SSH 测试项目，受「新建 SSH 项目不出现在侧栏」问题阻塞，待补');
 });
+
+const nightly = { skip: !NIGHTLY && '夜间档' };
+
+/** 当前会话里等到回复区出现某段文字。 */
+async function waitReply(text, timeout = 120_000) {
+  await page.getByText(text).first().waitFor({ timeout });
+}
+
+test(acc.case('D-10', '生成中点停止：流式中断，可以接着发'), nightly, async () => {
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Claude');
+  await chooseModel(page, FAST_MODEL);
+  await sendChatMessage(page, '请从 1 数到 400，每行一个数字，不要省略，不要说别的。');
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+  const stop = page.getByRole('button', { name: '停止生成' });
+  await page.getByText(/^\s*20\s*$/).first().waitFor({ timeout: 120_000 }); // 已经开始出字
+  await stop.click();
+  await stop.waitFor({ state: 'detached', timeout: 15_000 });
+  const len = async () => (await page.locator('main').first().innerText()).length;
+  const before = await len();
+  await page.waitForTimeout(3000);
+  assert.equal(await len(), before, '点停止后回复不应再继续增长');
+  assert.equal(await page.getByText(/^\s*400\s*$/).count(), 0, '不应数到 400');
+  // 停下后可以接着发。
+  const q = question();
+  await sendChatMessage(page, q.text);
+  await waitReply(q.answer);
+});
+
+test(acc.case('D-11', '上传附件后提问，agent 能读到附件内容（AWB 项目）'), nightly, async () => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const secret = `ACC-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'acc-')), 'acc-attach.txt');
+  writeFileSync(file, `附件里的暗号是 ${secret}\n`);
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Claude');
+  await chooseModel(page, FAST_MODEL);
+  await page.locator('input[type="file"]').first().setInputFiles(file);
+  await page.getByRole('button', { name: 'Remove acc-attach.txt' }).waitFor();
+  await sendChatMessage(page, '附件里的暗号是什么？只回复暗号本身。');
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  created.push(page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1]);
+  await waitReply(secret);
+});
+
+test(acc.case('D-12', '输入 @ 选文件插入引用，agent 能读到这个文件'), nightly, async () => {
+  const n = await (await import('./desktop.mjs')).node();
+  const secret = `ACC-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+  const name = `acc-mention-${secret.slice(4).toLowerCase()}.txt`;
+  await n.must('fs_write', { workspace: WS, path: name, content: `文件里的暗号是 ${secret}\n` });
+  try {
+    await openNewDraftForProject(page, WS);
+    await chooseEngine(page, 'Claude');
+    await chooseModel(page, FAST_MODEL);
+    const editor = page.locator('[contenteditable="true"]').first();
+    await editor.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await editor.type(`@${name.slice(0, 14)}`);
+    await page.getByText(name).first().click();
+    await editor.type(' 这个文件里的暗号是什么？只回复暗号本身。');
+    await page.getByRole('button', { name: '发送消息' }).click();
+    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+    created.push(page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1]);
+    await waitReply(secret);
+  } finally {
+    await n.rpc('fs_delete', { workspace: WS, path: name });
+  }
+});
+
+test(acc.case('D-29', '会话里切换模型后发消息，这条用的是新模型（Claude）'), nightly, async () => {
+  const n = await (await import('./desktop.mjs')).node();
+  const turnsOf = async (model) => ((await n.must('operator_usage', { days: 1, slim: true })).daily_by_model ?? [])
+    .filter((p) => p.model === model).reduce((a, p) => a + (p.turns ?? 0), 0);
+  const { id, q } = await askInNewSession('Claude');
+  await waitReply(q.answer);
+  await waitSessionIdle(page, id);
+  const other = 'deepseek-flash';
+  const before = await turnsOf(other);
+  await chooseModel(page, other);
+  const q2 = question();
+  await sendChatMessage(page, q2.text);
+  await waitReply(q2.answer);
+  await waitSessionIdle(page, id);
+  const deadline = Date.now() + 20_000;
+  let after = before;
+  while (Date.now() < deadline && (after = await turnsOf(other)) <= before) await page.waitForTimeout(1000);
+  assert.ok(after > before, `切到 ${other} 后发的这条应记在 ${other} 名下（Server 用量 ${before} → ${after}）`);
+});
