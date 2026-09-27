@@ -35,7 +35,7 @@ lab-deploy:
 
 lab-fast:
   stage: test
-  resource_group: lab-tests
+  resource_group: acceptance
   needs: [{job: lab-deploy, optional: true}]
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -53,7 +53,7 @@ lab-fast:
 
 lab-nightly:
   stage: test
-  resource_group: lab-tests
+  resource_group: acceptance
   timeout: 3h
   needs: [{job: lab-deploy, optional: true}]
   rules:
@@ -85,7 +85,7 @@ desktop-deploy:
 .desktop-test:
   extends: .desktop
   stage: test
-  resource_group: desktop
+  resource_group: acceptance
   needs:
     - {job: desktop-deploy, optional: true}
     - {job: lab-deploy, optional: true}

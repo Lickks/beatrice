@@ -1,0 +1,262 @@
+"""技能、插件、MCP：K-04、K-06、K-07（夜间，[双]）。
+
+K-04 / K-06 改的是 marcus 自己的插件/技能配置，用完在 finally 里恢复。
+"""
+
+from __future__ import annotations
+
+import secrets
+
+import pytest
+
+from bridge import ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
+from lab import Node, acc_name
+from test_agent_dialog import CLAUDE_BIN, _cwd_for
+
+#: 一个最小的、能通过 stdin/stdout 说 MCP 协议的假 server：initialize / tools/list /
+#: tools/call 三个方法，工具 acc_echo(text) 原样回显。用 python3 -c 内联跑，
+#: 不需要另外往工作区或节点镜像里放文件。
+_FAKE_MCP_SERVER_PY = r"""
+import sys, json
+def w(o):
+    sys.stdout.write(json.dumps(o) + chr(10)); sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        m = json.loads(line)
+    except Exception:
+        continue
+    mid = m.get("id"); method = m.get("method")
+    if method == "initialize":
+        w({"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+            "serverInfo": {"name": "acc-fake-mcp", "version": "0.0.0"}}})
+    elif method == "notifications/initialized":
+        pass
+    elif method == "tools/list":
+        w({"jsonrpc": "2.0", "id": mid, "result": {"tools": [{
+            "name": "acc_echo", "description": "echo sentinel",
+            "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}]}})
+    elif method == "tools/call":
+        args = (m.get("params") or {}).get("arguments") or {}
+        w({"jsonrpc": "2.0", "id": mid, "result": {"content": [
+            {"type": "text", "text": "ACC_ECHO:" + str(args.get("text", ""))}]}})
+    elif mid is not None:
+        w({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "unknown method " + str(method)}})
+"""
+
+
+@pytest.mark.case("K-04")
+@pytest.mark.nightly
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_k04_disabled_plugin_has_no_effect_in_new_session(me: Node, workspace: str, engine: str) -> None:
+    """禁用插件 → 新会话里不生效。用户名下现成的 ``ponytail`` 插件当靶子。"""
+    agent = "claude-code" if engine == "claude" else "codex"
+    cwd = _cwd_for(me, workspace)
+
+    me.must("plugin_set_enabled", {"agent": agent, "name": "ponytail", "enabled": False})
+    try:
+        listed = me.must("plugin_list", {"agent": agent})
+        row = next((p for p in listed["plugins"] if p["name"] == "ponytail"), None)
+        assert row is not None and row["enabled"] is False, f"plugin_list 没有反映禁用：{row!r}"
+
+        if engine == "claude":
+            model = pick_cheap_model(me, "claude-code")
+
+            def run() -> dict:
+                b = ClaudeBridge(me.url, me.token)
+                try:
+                    b.hello()
+                    b.start(
+                        session_id=acc_name("sess"),
+                        cwd=cwd,
+                        model=model,
+                        permission_mode="bypassPermissions",
+                        extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
+                    )
+                    b.send_text("Reply with exactly OK and nothing else.")
+                    turn = b.drain_turn(timeout=60.0)
+                    b.close_query()
+                    return turn
+                finally:
+                    b.close()
+
+            turn = retry_on_disconnect(run)
+            init = next(
+                (m for m in turn["messages"] if m.get("type") == "system" and m.get("subtype") == "init"), None
+            )
+            assert init is not None, "没有收到 init 事件"
+            plugin_names = {p.get("source") or p.get("name") for p in init.get("plugins") or []}
+            hook_fired = any(
+                m.get("type") == "system" and m.get("subtype") == "hook_started" and "SessionStart" in str(m.get("hook_event"))
+                for m in turn["messages"]
+            )
+            assert "ponytail@ponytail" not in plugin_names and not hook_fired, (
+                f"新会话仍然带着 ponytail 插件跑（plugins={init.get('plugins')!r}, "
+                f"SessionStart hook 触发={hook_fired}）—— plugin_set_enabled(enabled=False) "
+                f"在 plugin_list 里生效了，但对新会话实际加载的插件没有效果，这是产品现状。"
+            )
+        else:
+            model = pick_cheap_model(me, "codex")
+
+            def run() -> dict:
+                b = CodexBridge(me.url, me.token)
+                try:
+                    b.initialize()
+                    return b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
+                finally:
+                    b.close()
+
+            result = retry_on_disconnect(run)
+            disabled_ids = result.get("disabledPluginIds") or []
+            assert "ponytail@ponytail" in disabled_ids, (
+                f"thread/start 返回的 disabledPluginIds 里没有 ponytail@ponytail："
+                f"{disabled_ids!r} —— plugin_set_enabled 对新 thread 没有生效，这是产品现状。"
+            )
+    finally:
+        me.must("plugin_set_enabled", {"agent": agent, "name": "ponytail", "enabled": True})
+
+
+@pytest.mark.case("K-06")
+@pytest.mark.nightly
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engine: str) -> None:
+    """新增 MCP 服务器 → 新会话里 agent 能调用它的工具。
+
+    黑盒里"新增 MCP 服务器"就是桌面会在 query/start（Claude）/ thread/start
+    （Codex）里带上的那份配置——这里由测试直接构造，等价于验证"配了就能用"。
+    """
+    cwd = _cwd_for(me, workspace)
+    sentinel = "ACC-K06-" + secrets.token_hex(4).upper()
+
+    if engine == "claude":
+        model = pick_cheap_model(me, "claude-code")
+
+        def run() -> dict:
+            b = ClaudeBridge(me.url, me.token)
+            try:
+                b.hello()
+                b.start(
+                    session_id=acc_name("sess"),
+                    cwd=cwd,
+                    model=model,
+                    permission_mode="bypassPermissions",
+                    mcp_servers={"acc_test": {"type": "stdio", "command": "python3", "args": ["-c", _FAKE_MCP_SERVER_PY]}},
+                    extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
+                )
+                b.send_text(
+                    f"You have an MCP tool named mcp__acc_test__acc_echo(text). Call it "
+                    f"with text='{sentinel}' and then reply with exactly the tool's "
+                    f"returned text and nothing else."
+                )
+                turn = b.drain_turn(timeout=90.0)
+                b.close_query()
+                return turn
+            finally:
+                b.close()
+
+        turn = retry_on_disconnect(run)
+        assert sentinel in turn["text"], f"agent 没有调用到新增的 MCP 工具：{turn['text']!r:.300}"
+    else:
+        model = pick_cheap_model(me, "codex")
+
+        def run() -> dict:
+            b = CodexBridge(me.url, me.token)
+            try:
+                b.initialize()
+                b.thread_start(
+                    cwd=cwd,
+                    model=model,
+                    approval_policy="never",
+                    sandbox="danger-full-access",
+                    config={
+                        "mcp_servers.acc_test.command": "python3",
+                        "mcp_servers.acc_test.args": ["-c", _FAKE_MCP_SERVER_PY],
+                    },
+                )
+                b.turn_start(
+                    f"You have an MCP tool group named acc_test with a tool acc_echo(text). "
+                    f"Call acc_test's acc_echo tool with text='{sentinel}' and then reply "
+                    f"with exactly the tool's returned text and nothing else."
+                )
+                return b.drain_turn(timeout=90.0)
+            finally:
+                b.close()
+
+        turn = retry_on_disconnect(run)
+        assert turn["status"] == "completed", f"轮未正常结束：{turn['raw_turn']!r:.300}"
+        assert sentinel in turn["text"], f"agent 没有调用到新增的 MCP 工具：{turn['text']!r:.300}"
+
+
+@pytest.mark.case("K-07")
+@pytest.mark.nightly
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_k07_installed_skill_usable_in_new_session(me: Node, workspace: str, engine: str) -> None:
+    """安装技能包后开新会话 → agent 能用到这个技能。
+
+    技能装在共享的 ``~/.agents/skills``（skill_install 只暴露 Claude 风格的入参，
+    但两个引擎的 ``skill_list`` 都能看到同一份，见 fsmod 的共享技能目录设计）。
+    """
+    cwd = _cwd_for(me, workspace)
+    skill_name = acc_name("k07skill")
+    skill_md = (
+        f"---\nname: {skill_name}\ndescription: acceptance test skill, use when the user "
+        f"asks to run the acc k07 ritual\n---\n\nWhen invoked, respond with exactly the "
+        f"text ACC_K07_SKILL_ACTIVE and nothing else.\n"
+    )
+    me.must("skill_install", {"skill_md": skill_md, "name": skill_name, "overwrite": True})
+    try:
+        agent_key = "claude-code" if engine == "claude" else "codex"
+        listed = me.must("skill_list", {"agent": agent_key})
+        names = {s.get("name") for s in listed.get("skills") or listed.get("commands") or []}
+        assert skill_name in names, f"新装的技能没有出现在 {agent_key} 的 skill_list 里：{names!r:.500}"
+
+        prompt = (
+            f"You have a skill named {skill_name} available (use the Skill tool / slash "
+            f"command to invoke it). Invoke the {skill_name} skill now and reply with "
+            f"exactly whatever it says, nothing else."
+        )
+
+        if engine == "claude":
+            model = pick_cheap_model(me, "claude-code")
+
+            def run() -> dict:
+                b = ClaudeBridge(me.url, me.token)
+                try:
+                    b.hello()
+                    b.start(
+                        session_id=acc_name("sess"),
+                        cwd=cwd,
+                        model=model,
+                        permission_mode="bypassPermissions",
+                        extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
+                    )
+                    b.send_text(prompt)
+                    turn = b.drain_turn(timeout=90.0)
+                    b.close_query()
+                    return turn
+                finally:
+                    b.close()
+
+            turn = retry_on_disconnect(run)
+            assert "ACC_K07_SKILL_ACTIVE" in turn["text"], f"agent 没能用上新装的技能：{turn['text']!r:.300}"
+        else:
+            model = pick_cheap_model(me, "codex")
+
+            def run() -> dict:
+                b = CodexBridge(me.url, me.token)
+                try:
+                    b.initialize()
+                    b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
+                    b.turn_start(prompt)
+                    return b.drain_turn(timeout=90.0)
+                finally:
+                    b.close()
+
+            turn = retry_on_disconnect(run)
+            assert turn["status"] == "completed", f"轮未正常结束：{turn['raw_turn']!r:.300}"
+            assert "ACC_K07_SKILL_ACTIVE" in turn["text"], f"agent 没能用上新装的技能：{turn['text']!r:.300}"
+    finally:
+        me.rpc("skill_uninstall", {"name": skill_name})
