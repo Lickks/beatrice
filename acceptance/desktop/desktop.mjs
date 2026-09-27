@@ -210,6 +210,30 @@ export async function openRightTab(page, name) {
   await bar.getByText(new RegExp(`^${name}`)).filter({ visible: true }).first().click();
 }
 
+/** 草稿页当前选的引擎（'Claude' | 'Codex'）。 */
+export async function currentEngine(page) {
+  const label = await page.getByRole('button', { name: /^选择引擎：/ }).getAttribute('aria-label');
+  return label.replace('选择引擎：', '');
+}
+
+/** 草稿页切引擎。 */
+export async function chooseEngine(page, name) {
+  await closeMenus(page);
+  await page.getByRole('button', { name: /^选择引擎：/ }).click();
+  await page.locator('[role^="menuitem"],[role="option"]').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
+  await page.getByRole('button', { name: `选择引擎：${name}` }).waitFor();
+}
+
+/** 草稿 / 会话页切模型（按模型名）。 */
+export async function chooseModel(page, model) {
+  await closeMenus(page);
+  await page.getByRole('button', { name: /^选择模型/ }).click();
+  const list = page.getByRole('listbox');
+  await list.waitFor();
+  await list.getByRole('option').filter({ hasText: new RegExp(`^${model}`) }).first().click();
+  await page.getByRole('button', { name: new RegExp(`^选择模型。当前：.*${model}`) }).waitFor();
+}
+
 /** 侧栏里某个会话的那一行。 */
 export function sessionRow(page, id) {
   return page.locator(`[data-sidebar-session-row="true"][data-session-id="${id}"]`);

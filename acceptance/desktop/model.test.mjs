@@ -1,25 +1,13 @@
 // 模型选择：D-13 下拉按引擎给出该引擎的模型、搜索能过滤。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { acc, app, closeMenus, detach, go, node } from './desktop.mjs';
+import { acc, app, chooseEngine, closeMenus, currentEngine, detach, go, node } from './desktop.mjs';
 
 let page;
 before(async () => { ({ page } = await app()); });
 after(detach);
 
 const ENGINES = { Claude: 'claude-code', Codex: 'codex' };
-
-async function currentEngine() {
-  const label = await page.getByRole('button', { name: /^选择引擎：/ }).getAttribute('aria-label');
-  return label.replace('选择引擎：', '');
-}
-
-async function chooseEngine(name) {
-  await closeMenus(page);
-  await page.getByRole('button', { name: /^选择引擎：/ }).click();
-  await page.locator('[role^="menuitem"],[role="option"]').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
-  await page.getByRole('button', { name: `选择引擎：${name}` }).waitFor();
-}
 
 async function openModels() {
   await closeMenus(page);
@@ -31,11 +19,11 @@ async function openModels() {
 
 test(acc.case('D-13', '模型下拉按引擎给出该引擎的模型，搜索能过滤'), async () => {
   await go(page, '#/cc-agent/new');
-  const original = await currentEngine();
+  const original = await currentEngine(page);
   const n = await node();
   try {
     for (const [name, agent] of Object.entries(ENGINES)) {
-      await chooseEngine(name);
+      await chooseEngine(page, name);
       const expected = (await n.must('agent_capabilities', { agent })).availableModels.map((m) => m.displayName);
       assert.ok(expected.length > 0, `Server 上 ${name} 的模型目录不应为空`);
 
@@ -55,6 +43,6 @@ test(acc.case('D-13', '模型下拉按引擎给出该引擎的模型，搜索能
       await closeMenus(page);
     }
   } finally {
-    await chooseEngine(original);
+    await chooseEngine(page, original);
   }
 });

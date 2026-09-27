@@ -56,8 +56,8 @@ async function addSshProject(dir) {
   await page.getByTestId('create-agent-shell').getByText(dir, { exact: false }).first().waitFor({ timeout: 20_000 });
 }
 
-/** 侧栏已知项目有缓存，新加的项目要切一下路由触发重新挂载才出现。 */
-async function waitSshRow(dir, timeoutMs = 90_000) {
+/** 新加的项目应在侧栏出现（切一下路由触发重新挂载）。给 20 秒：再久用户会以为没加上。 */
+async function waitSshRow(dir, timeoutMs = 20_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await go(page, '#/');
