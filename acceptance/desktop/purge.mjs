@@ -17,7 +17,7 @@ const names = [...new Set(labels.filter((t) => /^\S+$/.test(t) && ACC.test(t) &&
 const n = await node();
 let removed = 0;
 for (const name of names) {
-  if (await removeProject(page, name)) removed += 1;
+  if (await removeProject(page, name).catch(() => false)) removed += 1;
   // Server 上工作区已不在的项目，界面删除只会报「删除项目失败」，删不掉。
   else console.log(`purge: 没能去掉项目 ${name}`);
 }

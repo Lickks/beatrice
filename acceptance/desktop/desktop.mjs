@@ -343,7 +343,8 @@ export async function projectMenu(page, name, item) {
   const row = sidebarProject(page, name);
   if (!(await row.count())) return false;
   await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: item, exact: true }).first().click();
+  // 菜单弹出动画期间 click() 常因「不稳定 / 被重挂」超时，按事件派发。
+  await press(page.getByRole('menuitem', { name: item, exact: true }).first());
   const dialog = page.getByRole('alertdialog');
   if (await dialog.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false)) {
     // 删除 AWB 项目要先输入项目名再点「永久删除」。
