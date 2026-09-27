@@ -167,6 +167,43 @@ export async function openRightPanel(page, kind) {
   await page.waitForTimeout(400);
 }
 
+/** 侧栏里名字精确等于 name 的项目行。 */
+export function sidebarProject(page, name) {
+  return page.getByRole('button').filter({ has: page.getByText(name, { exact: true }) }).first();
+}
+
+/** 右键侧栏项目并点菜单项（'从侧栏移除项目' | '移除项目' | '删除项目' | '查看文件' | ...）。
+ * 删除类操作会弹确认框，点其中的确认按钮。项目不在侧栏时返回 false。 */
+export async function projectMenu(page, name, item) {
+  const row = sidebarProject(page, name);
+  if (!(await row.count())) return false;
+  await row.click({ button: 'right' });
+  await press(page.getByRole('menuitem', { name: item, exact: true }).first());
+  const dialog = page.getByRole('alertdialog');
+  if (await dialog.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false)) {
+    await press(dialog.getByRole('button', { name: /^(删除|移除|确认|确定)/ }).last());
+    await dialog.waitFor({ state: 'hidden' });
+  }
+  return true;
+}
+
+/** 从侧栏去掉一个项目：AWB 项目删除、SSH 项目移除，已不存在的只从侧栏移除。 */
+export async function removeProject(page, name) {
+  for (const item of ['删除项目', '移除项目', '从侧栏移除项目']) {
+    const row = sidebarProject(page, name);
+    if (!(await row.count())) return;
+    await row.click({ button: 'right' });
+    const entry = page.getByRole('menuitem', { name: item, exact: true }).first();
+    const has = await entry.waitFor({ state: 'visible', timeout: 1000 }).then(() => true, () => false);
+    await page.keyboard.press('Escape');
+    if (has) {
+      await projectMenu(page, name, item);
+      await row.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+      return;
+    }
+  }
+}
+
 // ── lab 对外接口：准备数据、独立核对 ─────────────────────────────────────────
 
 async function http(method, url, { body, token } = {}) {
