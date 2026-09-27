@@ -5,6 +5,8 @@ import { app, detach, go, node, press, removeProject } from './desktop.mjs';
 const ACC = /(^|-)acc-[a-z0-9-]+/;
 
 const { page } = await app();
+// 残留的模态框会把背景按钮标成 aria-hidden，先关掉。
+for (let i = 0; i < 3; i += 1) await page.keyboard.press('Escape');
 await go(page, '#/cc-agent/new');
 await page.waitForTimeout(800);
 
