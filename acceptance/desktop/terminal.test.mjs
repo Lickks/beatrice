@@ -19,9 +19,12 @@ after(async () => {
 test(acc.case('D-18', '打开终端执行命令有回显'), async () => {
   const id = await newSession(page, WS);
   created.push(id);
-  await page.getByRole('button', { name: /^打开终端/ }).first().click();
-  const term = page.locator('.xterm').first();
-  await term.waitFor();
+  // 右侧栏会记住上次开过的标签：终端已经在就直接用，不在才点入口。
+  const term = page.locator('.xterm').filter({ visible: true }).first();
+  if (!(await term.waitFor({ timeout: 3000 }).then(() => true, () => false))) {
+    await page.getByRole('button', { name: /^(打开终端|显示终端)/ }).first().click();
+    await term.waitFor();
+  }
   await term.click();
   // 命令里没有 42，只有真的执行了输出里才会出现 acc-42。
   await page.keyboard.type('echo acc-$((20+22)); pwd\n');
