@@ -287,4 +287,20 @@ describe('sidebar-embedded action target', () => {
     );
     expect(openFileInSidebarFileBrowser).not.toHaveBeenCalled();
   });
+
+  it('opens a remote file outside the workdir as a read-only preview of its local copy', async () => {
+    vi.mocked(fetchChatFileWithToasts).mockResolvedValue('C:\\cache\\a.txt');
+    render(remoteWrapper(<RemoteOpenWithProbe />));
+
+    fireEvent.click(screen.getByText('chat.markdownRenderer.openInSidebarFileBrowser'));
+
+    await waitFor(() =>
+      expect(openExternalFileInSidebarFileBrowser).toHaveBeenCalledWith(
+        'awb-session',
+        'C:\\cache\\a.txt',
+      ),
+    );
+    expect(fetchChatFileWithToasts).toHaveBeenCalledWith({ kind: 'awb' }, 'awb://default', '/remote/a.txt');
+    expect(openFileInSidebarFileBrowser).not.toHaveBeenCalled();
+  });
 });

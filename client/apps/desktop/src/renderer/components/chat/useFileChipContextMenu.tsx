@@ -211,13 +211,13 @@ export function useFileChipContextMenu({
         await openFileInSidebarFileBrowser(sessionId, rel);
         return;
       }
-      // 远程来源的绝对路径位于远端机器，不能按“本机外部拖入”读取；本地来源则
-      // 复用文件浏览器的外部文件拖入语义，以只读方式预览 workdir 外文件。
-      if (remoteOrigin) {
-        toast.error(t('chat.markdownRenderer.openInSidebarFileBrowserOutsideWorkdir'));
-        return;
-      }
-      await openExternalFileInSidebarFileBrowser(sessionId, abs);
+      // workdir 外文件复用文件浏览器的外部文件拖入语义，只读预览。远程来源的
+      // 绝对路径在远端机器上，先取回本机缓存副本再预览副本。
+      const localPath = remoteOrigin
+        ? await fetchChatFileWithToasts(remoteOrigin, sessionFileCtx.workingDir, abs)
+        : abs;
+      if (!localPath) return;
+      await openExternalFileInSidebarFileBrowser(sessionId, localPath);
     } catch {
       toast.error(t('chat.markdownRenderer.openInSidebarFileBrowserFailed'));
     }
