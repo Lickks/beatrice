@@ -106,6 +106,8 @@ export type SessionExpiredReason =
   | 'device-mismatch'
   /** 账号被禁用 / 删除。 */
   | 'account-unavailable'
+  /** Beatrice Server 作废了登录态:账号在别处退出、或密码被管理员修改。 */
+  | 'session-revoked'
   /** 本机凭证文件被共享 userData 的外部实例清除(磁盘 token 消失但本会话活着)。 */
   | 'credential-lost'
   /** 无法归因的确定性失效,走通用文案。 */

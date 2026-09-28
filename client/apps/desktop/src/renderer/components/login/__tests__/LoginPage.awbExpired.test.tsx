@@ -51,3 +51,54 @@ describe('AWB login with an expired saved session', () => {
     );
   });
 });
+
+/** 登录态被 Server 作废（停用 / 在别处退出）后回到登录页，要说清原因。 */
+describe('AWB login after the Server revoked the session', () => {
+  it.each([
+    ['account-unavailable', 'logic.confirm.sessionExpiredReason.account-unavailable'],
+    ['session-revoked', 'logic.confirm.sessionExpiredReason.session-revoked'],
+    ['expired', '登录已失效，请重新输入密码'],
+  ])('credentials already cleared with reason %s', async (reason, text) => {
+    const awb = {
+      get: vi.fn(async () => ({
+        configured: false,
+        controlPlaneUrl: 'http://cp.example:8788',
+        operator: null,
+        signedOutReason: reason,
+      })),
+      testConnection: vi.fn(),
+      login: vi.fn(),
+    };
+    vi.stubGlobal('electronAPI', { awb, authEnterLocal: vi.fn(async () => undefined) });
+
+    render(<LoginPage />);
+
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(awb.testConnection).not.toHaveBeenCalled();
+  });
+
+  it('saved session found revoked while restoring: shows the reason instead of going offline', async () => {
+    const authEnterLocal = vi.fn(async () => undefined);
+    const awb = {
+      get: vi.fn(async () => ({
+        configured: true,
+        controlPlaneUrl: 'http://cp.example:8788',
+        operator: 'alice',
+      })),
+      testConnection: vi.fn(async () => ({
+        ok: false,
+        error: 'session user is inactive (auth_user_disabled)',
+        snapshot: { configured: false, signedOutReason: 'account-unavailable' },
+      })),
+      login: vi.fn(),
+    };
+    vi.stubGlobal('electronAPI', { awb, authEnterLocal });
+
+    render(<LoginPage />);
+
+    expect(
+      await screen.findByText('logic.confirm.sessionExpiredReason.account-unavailable'),
+    ).toBeTruthy();
+    expect(authEnterLocal).not.toHaveBeenCalled();
+  });
+});

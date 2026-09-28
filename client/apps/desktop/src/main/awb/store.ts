@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { AwbPublicSnapshot } from '../../shared/awbProfile.js';
+import type { AwbPublicSnapshot, AwbSignedOutReason } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
 import { atomicWriteFileSync } from '../utils/atomicWriteFile.js';
 import {
@@ -38,6 +38,8 @@ export interface AwbConnectionState {
    * 由 ipc.ts 的登录流程识别 null 并直接记成当前身份）。
    */
   terminalTabsOwner: string | null;
+  /** 登录态被 Server 作废时记下原因，下次登录成功清掉。 */
+  signedOutReason: AwbSignedOutReason | null;
 }
 
 const EMPTY_STATE: AwbConnectionState = {
@@ -46,7 +48,14 @@ const EMPTY_STATE: AwbConnectionState = {
   lastOkAt: null,
   lastError: null,
   terminalTabsOwner: null,
+  signedOutReason: null,
 };
+
+const SIGNED_OUT_REASONS: ReadonlySet<string> = new Set<AwbSignedOutReason>([
+  'account-unavailable',
+  'session-revoked',
+  'expired',
+]);
 
 function storedControlPlaneUrl(raw: Record<string, unknown>, key: string): string | null {
   return tryNormalizeAwbControlPlaneUrl(raw[key]);
@@ -137,6 +146,10 @@ function readRaw(): AwbConnectionState {
       lastOkAt: typeof raw.lastOkAt === 'number' ? raw.lastOkAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
       terminalTabsOwner: typeof raw.terminalTabsOwner === 'string' ? raw.terminalTabsOwner : null,
+      signedOutReason:
+        typeof raw.signedOutReason === 'string' && SIGNED_OUT_REASONS.has(raw.signedOutReason)
+          ? (raw.signedOutReason as AwbSignedOutReason)
+          : null,
     };
   } catch (err) {
     // JSON 解析失败,或字段校验(requiredString / requiredExpiry / URL 协议)没过:
@@ -203,6 +216,7 @@ export function readAwbPublic(): AwbPublicSnapshot {
     nodeExpiresAt: p?.nodeExpiresAt ?? null,
     lastOkAt: state.lastOkAt,
     lastError: state.lastError,
+    signedOutReason: state.signedOutReason,
   };
 }
 
@@ -373,19 +387,28 @@ export function saveAwbSessionCredentials(credentials: AwbSessionCredentials): A
       lastOkAt: null,
       lastError: null,
       terminalTabsOwner,
+      signedOutReason: null,
     },
     true,
   );
   return readAwbPublic();
 }
 
-export function clearAwbSessionCredentials(): AwbPublicSnapshot {
+/** @param signedOutReason 登录态是被 Server 作废的才传；用户自己登出不传。 */
+export function clearAwbSessionCredentials(
+  signedOutReason: AwbSignedOutReason | null = null,
+): AwbPublicSnapshot {
   const state = readAwbState();
   // terminalTabsOwner 同样跨登出存活：它记的是"表里的行是谁的"，登出不动那些行，
   // 标记也不该被登出抹掉——否则下次登录（哪怕是同账号重登）永远读到 null，
   // 换号该删的行反而删不掉。
   writeState(
-    { ...EMPTY_STATE, lastControlPlaneUrl: state.lastControlPlaneUrl, terminalTabsOwner: state.terminalTabsOwner },
+    {
+      ...EMPTY_STATE,
+      lastControlPlaneUrl: state.lastControlPlaneUrl,
+      terminalTabsOwner: state.terminalTabsOwner,
+      signedOutReason,
+    },
     true,
   );
   return readAwbPublic();

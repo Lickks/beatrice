@@ -341,10 +341,10 @@ export class AwbHttpClient {
       return await request();
     } catch (error) {
       if (!(error instanceof AwbHttpError) || error.status !== 401 || !this.refresh) throw error;
-      // 会话被撤销(登出 / 改密码 / 停用)换票也救不回来 —— 服务端比的是撤销计数,
-      // 再拿旧票去换只会再被拒一次。直接抛上去让上层清登录态、要求重新登录。
-      if (error.code === 'auth_session_revoked') throw error;
-      // auth_assignment_stale(迁移换了归属)与票自然过期,都是换一次新的就好。
+      // 任何 401 都先换票,包括 auth_session_revoked:节点只知道「票的代数旧了」,
+      // 分不清停用还是在别处退出(也可能只是本节点投影缺失);控制面换票才给得出准话,
+      // 换票被拒时由 refreshAwbSession 统一清登录态回登录页。
+      // auth_assignment_stale(迁移换了归属)与票自然过期,换一次新的就好。
       await this.refresh();
       return request();
     }

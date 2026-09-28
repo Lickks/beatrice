@@ -9153,7 +9153,8 @@
         "replaced-elsewhere": "Your account was signed out on another device or instance, so this device's login is no longer valid. Please log in again.",
         "credential-lost": "The login credential on this device is no longer valid (another instance on this device may have signed out). Please log in again.",
         "device-mismatch": "Your login no longer matches this device. Please log in again.",
-        "account-unavailable": "Your account is unavailable (it may have been disabled or deleted). Contact your administrator if needed."
+        "account-unavailable": "Your account is unavailable (it may have been disabled or deleted). Contact your administrator if needed.",
+        "session-revoked": "Your account was signed out elsewhere or its password was changed. Please log in again."
       },
       "voiceApiKeyAuthTitle": "Beatrice AI required",
       "voiceApiKeyAuthDescription": "The current voice input provider uses Beatrice AI. Beatrice AI is not connected yet, so voice input cannot start. Open Model Providers to connect it?",

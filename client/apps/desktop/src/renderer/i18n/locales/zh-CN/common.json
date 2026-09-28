@@ -9144,7 +9144,8 @@
         "replaced-elsewhere": "你的账号已在其他设备或实例上退出登录，本机的登录状态已失效，请重新登录。",
         "credential-lost": "本机的登录凭证已失效（可能是同一台设备上的其他实例退出了登录），请重新登录。",
         "device-mismatch": "登录状态与本设备不匹配，请重新登录。",
-        "account-unavailable": "账号不可用（可能已被禁用或删除），如有疑问请联系管理员。"
+        "account-unavailable": "账号不可用（可能已被禁用或删除），如有疑问请联系管理员。",
+        "session-revoked": "你的账号已在别处退出登录，或密码已被修改，请重新登录。"
       },
       "voiceApiKeyAuthTitle": "需要配置 Beatrice AI",
       "voiceApiKeyAuthDescription": "语音输入当前使用 Beatrice AI 语音识别服务。尚未连接 Beatrice AI，无法开始语音输入。是否前往「模型供应商」连接？",

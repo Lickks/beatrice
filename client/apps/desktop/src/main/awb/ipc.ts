@@ -4,7 +4,8 @@ import fs from 'node:fs';
 
 import type { AgentKind } from '@cindy/maker-core';
 
-import type { AwbPublicSnapshot } from '../../shared/awbProfile.js';
+import type { AwbPublicSnapshot, AwbSignedOutReason } from '../../shared/awbProfile.js';
+import { getActiveAppSession } from '../appSessionState.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
@@ -111,6 +112,54 @@ function broadcast(snap: AwbPublicSnapshot): void {
   }
 }
 
+/**
+ * 清掉本机这份 AWB 登录态和挂在它上面的运行时（远端终端、文件监听、会话映射、缓存）。
+ * 凭证最先同步清掉：之后不会再有请求拿这枚票出去。
+ */
+async function clearLocalAwbSession(
+  signedOutReason: AwbSignedOutReason | null,
+): Promise<AwbPublicSnapshot> {
+  const snap = clearAwbSessionCredentials(signedOutReason);
+  // 这个账号的 /term、/ssh-term WS 是用它自己的票建的,服务端不会因为客户端登出就主动断线。
+  disposeRemoteTerminalSessions();
+  bumpAwbCredentialsGeneration();
+  clearAwbScanResultCache();
+  resetAwbModelCatalogSnapshot();
+  const { clearAwbSessionMap } = await import('./chatTransport.js');
+  const { awbWebSocketWatchRegistry } = await import('../file-browser/awb-watch.js');
+  awbWebSocketWatchRegistry.stopAll();
+  await clearAwbSessionMap();
+  broadcast(snap);
+  return snap;
+}
+
+/**
+ * 登录态被 Server 作废（账号停用 / 在别处退出 / 改密码 / 票过期太久）的唯一入口：
+ * 清本机登录态，并经 authManager.invalidateSession 回到登录页、弹出原因。
+ * 由 refreshAwbSession 在控制面换票回 401 时调用 —— 节点 HTTP、各 WS 桥遇到 401/4401
+ * 都先换票，所以任何一处发现被吊销都汇到这里。
+ *
+ * `rejectedToken` 是控制面刚拒掉的那枚票：等待期间用户可能已重新登录，新票不能被旧失败
+ * 清掉。这枚票已被控制面确定性拒绝，对共享同一 userData 的每个实例都是死票，passive
+ * 实例清掉它不算销毁 primary 的凭证。
+ */
+export async function expireAwbSession(
+  reason: AwbSignedOutReason,
+  rejectedToken: string,
+): Promise<void> {
+  if (readAwbSessionCredentials()?.nodeAccessToken !== rejectedToken) return;
+  log.warn('AWB session rejected by control plane; signing out', { reason });
+  const signedIn = getActiveAppSession().mode !== 'signed-out';
+  const cleared = clearLocalAwbSession(reason);
+  // 登录页上（signed-out）恢复旧会话时撞到的：只清凭证、记原因，登录页自己显示，不再弹窗。
+  if (signedIn) {
+    const { invalidateSession } = await import('../authManager.js');
+    // 不 await：teardown 可能要等正卡在这次换票上的调用收尾。
+    void invalidateSession(reason);
+  }
+  await cleared;
+}
+
 /** Session credentials 未变化但 Server workspace 列表变化时，复用同一通道让 renderer 重拉。 */
 export function broadcastAwbWorkspaceChanged(): void {
   broadcast(readAwbPublic());
@@ -148,7 +197,7 @@ export function registerAwbIpc(): void {
           : '';
         if (previous && previousUrl !== controlPlaneUrl) {
           try {
-            await logoutAwbSession();
+            await logoutAwbSession(previous);
           } catch {
             // 旧 CP 不可达时不阻塞改连新地址。
           }
@@ -196,27 +245,18 @@ export function registerAwbIpc(): void {
   ipcMain.handle('awb:logout', async (event) => {
     assertTrustedAppRendererEvent(event);
     const credentials = readAwbSessionCredentials();
+    // 先清本地再通知服务端：服务端登出会立刻作废这枚票，期间在途请求换票失败时
+    // 本地已经没有这枚票，不会被 expireAwbSession 当成「在别处退出」弹窗。
+    const snap = await clearLocalAwbSession(null);
     let revoked = false;
     if (credentials) {
       try {
-        await logoutAwbSession();
+        await logoutAwbSession(credentials);
         revoked = true;
       } catch {
         // 服务端不可达 / token 已吊销：本地照常清理，不阻塞登出。
       }
     }
-    const { clearAwbSessionMap } = await import('./chatTransport.js');
-    const { awbWebSocketWatchRegistry } = await import('../file-browser/awb-watch.js');
-    // 登出总是关远端终端：这个账号的 /term、/ssh-term WS 是用它自己的 token 建的,
-    // 服务端不会因为客户端登出就主动断线。
-    disposeRemoteTerminalSessions();
-    bumpAwbCredentialsGeneration();
-    clearAwbScanResultCache();
-    resetAwbModelCatalogSnapshot();
-    awbWebSocketWatchRegistry.stopAll();
-    await clearAwbSessionMap();
-    const snap = clearAwbSessionCredentials();
-    broadcast(snap);
     // 产品身份（账号卡上的 operator 名字）随登出一并清掉，回到未登录卡片。
     const { clearAwbOperatorIdentity } = await import('../authManager.js');
     clearAwbOperatorIdentity();

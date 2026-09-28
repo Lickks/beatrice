@@ -539,6 +539,7 @@ type AuthSessionExpiredReason =
   | 'expired'
   | 'device-mismatch'
   | 'account-unavailable'
+  | 'session-revoked'
   | 'credential-lost'
   | 'unknown';
 

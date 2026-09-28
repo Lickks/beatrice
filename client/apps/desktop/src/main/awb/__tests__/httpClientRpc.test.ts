@@ -180,7 +180,7 @@ describe('AwbHttpClient.rpc (node direct)', () => {
     expect(refreshes).toBe(1);
   });
 
-  it('does not retry when the session was revoked (logout / password / suspend)', async () => {
+  it('revoked sessions go through refresh too, and a rejected refresh is not retried', async () => {
     let calls = 0;
     const started = await listen((_req, res) => {
       calls += 1;
@@ -191,12 +191,12 @@ describe('AwbHttpClient.rpc (node direct)', () => {
     let refreshes = 0;
     const client = new AwbHttpClient(started.baseUrl, async () => {
       refreshes += 1;
-      return {};
+      // 控制面才分得清停用还是在别处退出；换票被拒就是终局。
+      throw new AwbHttpError('session user is inactive', 'auth_user_disabled', 401);
     });
     const error = await client.rpc('session_list', {}).then(() => null).catch((e: unknown) => e);
-    expect((error as AwbHttpError).code).toBe('auth_session_revoked');
-    // 撤销换票也救不回来：不该白跑一次续期。
-    expect(refreshes).toBe(0);
+    expect((error as AwbHttpError).code).toBe('auth_user_disabled');
+    expect(refreshes).toBe(1);
     expect(calls).toBe(1);
   });
 });

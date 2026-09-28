@@ -26,11 +26,17 @@ const H = vi.hoisted(() => {
     FakeInvalidAwbControlPlaneUrlError,
     ipcMainHandlers,
     // 持久化状态的受控替身;每个用例自己摆当前值。
-    storedPrevious: null as { operator: string; controlPlaneUrl?: string } | null,
+    storedPrevious: null as {
+      operator: string;
+      controlPlaneUrl?: string;
+      nodeAccessToken?: string;
+    } | null,
+    sessionMode: 'local' as 'local' | 'signed-out',
+    invalidateSession: vi.fn(async () => {}),
     storedLastControlPlaneUrl: null as string | null,
     storedTerminalTabsOwner: null as string | null,
     loginAwb: vi.fn(),
-    logoutAwbSession: vi.fn(async () => {}),
+    logoutAwbSession: vi.fn(async (_credentials?: unknown) => {}),
     bumpAwbCredentialsGeneration: vi.fn(),
     saveAwbSessionCredentials: vi.fn(),
     clearAwbSessionCredentials: vi.fn(),
@@ -69,7 +75,7 @@ vi.mock('../httpClient.js', () => ({
 vi.mock('../controlPlane.js', () => ({
   createAwbNodeClient: vi.fn(() => ({})),
   loginAwb: (...args: unknown[]) => H.loginAwb(...args),
-  logoutAwbSession: () => H.logoutAwbSession(),
+  logoutAwbSession: (credentials: unknown) => H.logoutAwbSession(credentials),
 }));
 
 vi.mock('../controlPlaneUrl.js', () => ({
@@ -86,8 +92,8 @@ vi.mock('../sessionBridge.js', () => ({ awbEnsureWorkspace: vi.fn() }));
 
 vi.mock('../store.js', () => ({
   bumpAwbCredentialsGeneration: () => H.bumpAwbCredentialsGeneration(),
-  clearAwbSessionCredentials: () =>
-    H.clearAwbSessionCredentials() ?? {
+  clearAwbSessionCredentials: (...args: unknown[]) =>
+    H.clearAwbSessionCredentials(...args) ?? {
       configured: false,
       operator: null,
       controlPlaneUrl: H.storedLastControlPlaneUrl ?? '',
@@ -156,10 +162,19 @@ vi.mock('../../file-browser/awb-watch.js', () => ({
 
 vi.mock('../../authManager.js', () => ({
   clearAwbOperatorIdentity: () => H.clearAwbOperatorIdentity(),
+  invalidateSession: (...args: unknown[]) => H.invalidateSession(...args),
+}));
+
+vi.mock('../../appSessionState.js', () => ({
+  getActiveAppSession: () => ({ mode: H.sessionMode }),
 }));
 
 import { ipcMain } from 'electron';
-import { registerAwbIpc, runPendingAwbGhostTerminalTabsCleanup } from '../ipc.js';
+import {
+  expireAwbSession,
+  registerAwbIpc,
+  runPendingAwbGhostTerminalTabsCleanup,
+} from '../ipc.js';
 
 function getHandler(channel: string) {
   const handlers = (ipcMain as unknown as { __handlers: Map<string, (...a: unknown[]) => unknown> })
@@ -180,6 +195,45 @@ beforeEach(() => {
   H.storedPrevious = null;
   H.storedLastControlPlaneUrl = null;
   H.storedTerminalTabsOwner = null;
+  H.sessionMode = 'local';
+});
+
+describe('expireAwbSession（登录态被 Server 作废的统一入口）', () => {
+  it('在用中：清本地登录态并记原因，经 invalidateSession 回登录页', async () => {
+    H.storedPrevious = { operator: 'alice', nodeAccessToken: 'dead' };
+    await expireAwbSession('account-unavailable', 'dead');
+    expect(H.invalidateSession).toHaveBeenCalledWith('account-unavailable');
+    expect(H.clearAwbSessionCredentials).toHaveBeenCalledWith('account-unavailable');
+    expect(H.disposeRemoteTerminalSessions).toHaveBeenCalledTimes(1);
+    expect(H.awbWatchStopAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('本地票已换成别的（期间重新登录过）→ 什么都不动', async () => {
+    H.storedPrevious = { operator: 'alice', nodeAccessToken: 'new-login' };
+    await expireAwbSession('session-revoked', 'dead');
+    expect(H.invalidateSession).not.toHaveBeenCalled();
+    expect(H.clearAwbSessionCredentials).not.toHaveBeenCalled();
+  });
+
+  it('已在登录页（signed-out）→ 只清凭证记原因，不再弹会话过期', async () => {
+    H.sessionMode = 'signed-out';
+    H.storedPrevious = { operator: 'alice', nodeAccessToken: 'dead' };
+    await expireAwbSession('session-revoked', 'dead');
+    expect(H.invalidateSession).not.toHaveBeenCalled();
+    expect(H.clearAwbSessionCredentials).toHaveBeenCalledWith('session-revoked');
+  });
+});
+
+describe('awb:logout 用户自己登出', () => {
+  it('先清本地再通知服务端，且不记被作废原因', async () => {
+    H.storedPrevious = { operator: 'alice', nodeAccessToken: 'tok' };
+    await getHandler('awb:logout')({});
+    expect(H.clearAwbSessionCredentials).toHaveBeenCalledWith(null);
+    expect(H.logoutAwbSession).toHaveBeenCalledWith(H.storedPrevious);
+    expect(H.clearAwbSessionCredentials.mock.invocationCallOrder[0]).toBeLessThan(
+      H.logoutAwbSession.mock.invocationCallOrder[0],
+    );
+  });
 });
 
 const NEW_CREDENTIALS_BASE = {
