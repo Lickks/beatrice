@@ -1599,8 +1599,12 @@ export function invalidateSession(reason: string): Promise<void> {
   clearAuth({ notify: false, deferSessionCommit: true });
   notifyAuthListeners();
   // invalidateSession 的 reason 是调用方语境串而非服务端失效码,这里只把
-  // 「账号不可用」显式归类,其余统一走通用过期文案。
-  notifySessionExpired(reason === 'account-unavailable' ? 'account-unavailable' : 'unknown');
+  // 能对用户说清原因的几类显式归类,其余统一走通用过期文案。
+  notifySessionExpired(
+    reason === 'account-unavailable' || reason === 'session-revoked' || reason === 'expired'
+      ? reason
+      : 'unknown',
+  );
 
   const clearIfCurrent = (): void => {
     if (sessionInvalidationPromise === run) sessionInvalidationPromise = null;

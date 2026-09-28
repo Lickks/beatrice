@@ -1314,6 +1314,16 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 [(p["user_id"], p["session_epoch"]) for p in pushed()], [(user_id, epoch())]
             )
 
+            def refresh_code(ticket: str) -> tuple[int, str]:
+                response = client.post(
+                    "/auth/node-token", headers={"Authorization": f"Bearer {ticket}"}
+                )
+                return response.status_code, response.json().get("code")
+
+            # 客户端按码告诉用户为什么被退出：登出 / 改密与停用必须是两个码。
+            self.assertEqual(refresh_code(token), (401, "auth_session_revoked"))
+            self.assertEqual(refresh_code("not-a-ticket"), (401, "auth_invalid"))
+
             # 只改显示名不动代数，也就不推。
             rpc("admin_operator_update", {"user_id": user_id, "display_name": "Alice"})
             self.assertEqual(pushed(), [])
@@ -1331,10 +1341,13 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(epoch(), before + 1)
             node_down = False
 
+            live = login()
+            node_calls.clear()
             rpc("admin_operator_set_active", {"user_id": user_id, "active": False})
             self.assertEqual(
                 [(p["active"], p["session_epoch"]) for p in pushed()], [(False, epoch())]
             )
+            self.assertEqual(refresh_code(live), (401, "auth_user_disabled"))
 
     def test_runtime_config_strips_retired_isolation_default_mode(self) -> None:
         from awb_common.node_ops import NodeOperations

@@ -4301,6 +4301,11 @@ const registerIpcHandlers = () => {
     }
   });
 
+  // 账号被停用 / 在别处退出时，停在主界面不动也要尽快发现（见 sessionLiveness）。
+  void import('./awb/sessionLiveness.js').then(({ startAwbSessionLiveness }) =>
+    startAwbSessionLiveness(),
+  );
+
   // AWB product mode (C1): if still signed-out after auth handlers are up,
   // enter local mode so cloud login is not a hard gate for Workbench.
   void import('./awb/productBootstrap.js')

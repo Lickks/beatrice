@@ -119,6 +119,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ControlStore,
         ControlStoreError,
         NotFoundError,
+        SessionRevokedError,
+        UserDisabledError,
         iso_utc,
     )
     from awb_common.node_tokens import NodeTokenSigner, load_or_create_private_key
@@ -193,6 +195,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _result(call: Any) -> Any:
         try:
             return {"result": call()}
+        except (SessionRevokedError, UserDisabledError) as e:
+            return JSONResponse(status_code=401, content={"error": str(e), "code": e.code})
         except AuthenticationError as e:
             return JSONResponse(status_code=401, content={"error": str(e), "code": "auth_invalid"})
         except NotFoundError as e:

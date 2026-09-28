@@ -106,14 +106,15 @@ describe('desktop auth session-expiry detection', () => {
     expect(body).toContain("broadcastToRenderers('auth:session-expired', { message: '', reason });");
   });
 
-  it('invalidateSession 只显式归类 account-unavailable,其余走通用文案', () => {
+  it('invalidateSession 只显式归类能说清原因的几类,其余走通用文案', () => {
     const start = authSource.indexOf('export function invalidateSession(');
     const end = authSource.indexOf('\n}\n\n/** Ensure a terminal auth teardown', start);
     const body = authSource.slice(start, end);
 
     expect(body).toContain(
-      "notifySessionExpired(reason === 'account-unavailable' ? 'account-unavailable' : 'unknown');",
+      "reason === 'account-unavailable' || reason === 'session-revoked' || reason === 'expired'",
     );
+    expect(body).toContain(": 'unknown',");
     // 弹窗必须发生在清态之后(渲染面保持到用户确认,但 main 侧立即转登出)。
     expect(body.indexOf('clearAuth({ notify: false });')).toBeLessThan(
       body.indexOf('notifySessionExpired('),

@@ -9130,7 +9130,8 @@
         "replaced-elsewhere": "你的帳號已在其他裝置或例項上退出登入，本機的登入狀態已失效，請重新登入。",
         "credential-lost": "本機的登入憑證已失效（可能是同一臺裝置上的其他例項退出了登入），請重新登入。",
         "device-mismatch": "登入狀態與本裝置不匹配，請重新登入。",
-        "account-unavailable": "帳號不可用（可能已被停用或刪除），如有疑問請聯絡管理員。"
+        "account-unavailable": "帳號不可用（可能已被停用或刪除），如有疑問請聯絡管理員。",
+        "session-revoked": "你的帳號已在別處登出，或密碼已被修改，請重新登入。"
       },
       "voiceApiKeyAuthTitle": "需要配置 Beatrice AI",
       "voiceApiKeyAuthDescription": "語音輸入當前使用 Beatrice AI 語音識別服務。尚未連線 Beatrice AI，無法開始語音輸入。是否前往「模型供應商」連線？",

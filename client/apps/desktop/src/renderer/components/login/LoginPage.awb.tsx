@@ -6,6 +6,8 @@ import { LOGIN_HANDOFF_TIMINGS, useLoginHandoff } from '@/contexts/LoginHandoffC
 import { createLogger } from '@/lib/logger';
 import { endLoginFirstLaunchLightGate, loginFirstLaunchLightActive } from '@/hooks/useTheme';
 
+import type { AwbSignedOutReason } from '../../../shared/awbProfile';
+
 import { LoginErrorText, LoginInput, LoginLoadingRing, LoginPanel, LoginPrimaryButton, LoginTitleBlock } from './LoginControls';
 import { LoginStage } from './LoginStage';
 import { DRAG_BAR_HEIGHT, LOADING_RING } from './loginDesignTokens';
@@ -64,6 +66,12 @@ export function LoginPage() {
     window.location.hash = '#/';
   };
 
+  // 登录态被 Server 作废时按原因说清楚（与会话过期弹窗同一套文案）；其余一律「登录已失效」。
+  const signedOutMessage = (reason: AwbSignedOutReason | null | undefined): string =>
+    reason === 'account-unavailable' || reason === 'session-revoked'
+      ? t(`logic.confirm.sessionExpiredReason.${reason}`)
+      : t('login.awb.sessionExpired', { defaultValue: '登录已失效，请重新输入密码' });
+
   const restoreSavedSession = async () => {
     const api = window.electronAPI?.awb;
     if (!api?.get) return;
@@ -75,6 +83,7 @@ export function LoginPage() {
     if (!snapshot?.configured || !snapshot.operator) {
       setHasSavedSession(false);
       setOffline(false);
+      if (snapshot?.signedOutReason) setError(signedOutMessage(snapshot.signedOutReason));
       return;
     }
     setHasSavedSession(true);
@@ -83,11 +92,12 @@ export function LoginPage() {
       const result = await api.testConnection();
       if (!result.ok) {
         const message = result.error ?? '';
-        if (isAuthError(message)) {
+        const reason = result.snapshot?.signedOutReason;
+        if (reason || isAuthError(message)) {
           // 已存会话作废:主按钮切回提交表单,用户输的新密码才会走 api.login。
           setHasSavedSession(false);
           setOffline(false);
-          setError(t('login.awb.sessionExpired', { defaultValue: '登录已失效，请重新输入密码' }));
+          setError(signedOutMessage(reason));
           return;
         }
         setOffline(true);

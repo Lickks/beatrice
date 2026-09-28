@@ -1,3 +1,4 @@
+import type { AwbSignedOutReason } from '../../shared/awbProfile.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
 import { bakedInAwbControlPlaneUrl, normalizeAwbControlPlaneUrl } from './controlPlaneUrl.js';
 import {
@@ -99,18 +100,30 @@ export async function loginAwb(
 
 let refreshFlight: Promise<AwbSessionCredentials> | null = null;
 
+/** 控制面换票 401 的码 → 给用户看的原因。旧版控制面只回 `auth_invalid`，按过期说。 */
+export function signedOutReasonForCode(code: string | undefined): AwbSignedOutReason {
+  if (code === 'auth_user_disabled') return 'account-unavailable';
+  if (code === 'auth_session_revoked') return 'session-revoked';
+  return 'expired';
+}
+
 export function refreshAwbSession(): Promise<AwbSessionCredentials> {
   if (refreshFlight) return refreshFlight;
   refreshFlight = (async () => {
     const current = readAwbSessionCredentials();
     if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
     const controlPlaneUrl = resolveAwbControlPlaneUrl(current);
-    const refreshed = await controlRequest(
-      '/auth/node-token',
-      current.nodeAccessToken,
-      {},
-      controlPlaneUrl,
-    );
+    let refreshed: AwbSessionCredentials;
+    try {
+      refreshed = await controlRequest('/auth/node-token', current.nodeAccessToken, {}, controlPlaneUrl);
+    } catch (error) {
+      // 控制面对换票回 401 = 这枚票被确定性作废，重试救不回来；网络错误、5xx 不算。
+      if (error instanceof AwbHttpError && error.status === 401) {
+        const { expireAwbSession } = await import('./ipc.js');
+        await expireAwbSession(signedOutReasonForCode(error.code), current.nodeAccessToken);
+      }
+      throw error;
+    }
     saveAwbSessionCredentials(refreshed);
     return refreshed;
   })().finally(() => {
@@ -119,10 +132,12 @@ export function refreshAwbSession(): Promise<AwbSessionCredentials> {
   return refreshFlight;
 }
 
-export async function logoutAwbSession(): Promise<void> {
-  const current = readAwbSessionCredentials();
-  if (!current) return;
-  const client = new AwbHttpClient(resolveAwbControlPlaneUrl(current), current.nodeAccessToken);
+/** 通知控制面作废 `credentials` 这枚票；调用方可能已先清了本地凭证，所以票由调用方传入。 */
+export async function logoutAwbSession(credentials: AwbSessionCredentials): Promise<void> {
+  const client = new AwbHttpClient(
+    resolveAwbControlPlaneUrl(credentials),
+    credentials.nodeAccessToken,
+  );
   await client.requestJson('/auth/logout', {
     method: 'POST',
     authenticated: true,

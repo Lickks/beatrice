@@ -243,4 +243,12 @@ export interface AwbPublicSnapshot {
   nodeExpiresAt: number | null;
   lastOkAt: number | null;
   lastError: string | null;
+  /** 上次登录态是被 Server 作废的（不是用户自己登出）：登录页据此说明原因。 */
+  signedOutReason?: AwbSignedOutReason | null;
 }
+
+/**
+ * Server 作废登录态的原因（控制面换票回 401 的码归类）。取值与
+ * `logic.confirm.sessionExpiredReason.*` 文案 key 对齐，弹窗和登录页共用一套文案。
+ */
+export type AwbSignedOutReason = 'account-unavailable' | 'session-revoked' | 'expired';

@@ -22,7 +22,7 @@ Node access token 不暴露给 renderer。它含用户、节点、assignment rev
 | method | path | auth | body / result |
 |---|---|---|---|
 | `POST` | `/auth/login` | 无 | `{username, password}` → 用户信息、节点地址、Node access token 与其过期时间 |
-| `POST` | `/auth/node-token` | Node access token | 换一枚新的 Node access token，按当前归属节点签发 |
+| `POST` | `/auth/node-token` | Node access token | 换一枚新的 Node access token，按当前归属节点签发。换不了回 401：`auth_user_disabled`（账号停用或删除）、`auth_session_revoked`（登出 / 改密码作废了这枚票）、`auth_invalid`（票无效或过期超过宽限）；客户端据此清登录态回登录页并说明原因 |
 | `POST` | `/auth/logout` | Node access token | 作废该账号已发出的全部节点票 |
 | `GET` | `/health`、`/ready` | 无 | 返回 `role=control-plane` 与依赖状态 |
 
