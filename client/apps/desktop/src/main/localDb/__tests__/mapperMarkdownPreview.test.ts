@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { extractMessagePreview } from '../mapper';
+import { extractMessagePreview, finalizePlainPreview } from '../mapper';
 
 describe('sidebar Markdown preview', () => {
   const markdown =
@@ -10,6 +10,13 @@ describe('sidebar Markdown preview', () => {
   it('keeps link labels and the conclusion in live and serialized previews', () => {
     expect(extractMessagePreview(JSON.stringify(markdown), 'assistant')).toBe(plain);
     expect(extractMessagePreview(JSON.stringify({ text: markdown }), 'user')).toBe(plain);
+  });
+
+  it('handles bracketed code spans that made the old link lexer backtrack', () => {
+    const markdown = '[' + '`````a`````'.repeat(15) + ']';
+    const expected = ('[' + ('a' + '`'.repeat(10)).repeat(14) + 'a]').slice(0, 140);
+    expect(finalizePlainPreview(markdown, 'user')).toBe(expected);
+    expect(extractMessagePreview(JSON.stringify({ text: markdown }), 'user')).toBe(expected);
   });
 
   // 「normalizes existing raw cached previews on read」用例未接入:它测的是
@@ -54,6 +61,8 @@ describe('sidebar Markdown preview', () => {
     ['<img src="javascript:alert(1)" alt="不支持的图片">', null],
     ['<img src="https://example.com/image.png">', null],
     ['<script><img src="https://example.com/image.png" alt="隐藏内容"></script>', null],
+    ['![reference alt][image]\n\n[image]: https://example.com/image.png', 'reference alt'],
+    ['&amp; &#x1f600; &lt;tag&gt;', '& 😀 <tag>'],
     ['---', null],
   ])('extracts readable content from %s', (text, expected) => {
     expect(extractMessagePreview(JSON.stringify(text), 'assistant')).toBe(expected);
