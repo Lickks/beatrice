@@ -47,6 +47,7 @@ from awb_common.isolation import (
     build_child_env,
     ensure_os_tree,
     operator_identity,
+    pty_ctty_preexec_fn,
     spawn_as_operator,
 )
 from awb_common.store.base import Store
@@ -662,6 +663,14 @@ class TermHost:
                 hide_paths=hide,
                 writable_root=root,
                 extra_ro_binds=term_ro_binds(home, helper_dir),
+                # We setsid()+TIOCSCTTY ourselves (see pty_ctty_preexec_fn) so the
+                # shell gets a real controlling terminal and job control works
+                # (Ctrl-C/Ctrl-Z/fg/bg, pagers). bwrap's own --new-session would
+                # setsid() a second time in an ancestor of the shell without ever
+                # reattaching the pty, leaving bash with no controlling terminal.
+                new_session=False,
+                preexec_fn=pty_ctty_preexec_fn(slave_fd),
+                pass_fds=(slave_fd,),
             )
             # Parent keeps master only; child holds the slave.
             try:

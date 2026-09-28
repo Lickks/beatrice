@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -1158,6 +1159,43 @@ def build_bwrap_command(
     return args
 
 
+def pty_ctty_preexec_fn(slave_fd: int) -> Callable[[], None]:
+    """``preexec_fn`` for an interactive PTY shell: setsid() + TIOCSCTTY.
+
+    ``bwrap --new-session`` calls setsid() *inside* the sandbox (in bwrap's own
+    process, an ancestor of the final shell once ``--unshare-pid``'s reaper and
+    ``setpriv`` have forked further) but never reattaches a controlling
+    terminal. The forked shell ends up in a session that has never had one,
+    so its own job-control setup (``tcsetpgrp`` in ``give_terminal_to()``) fails
+    with ENOTTY — surfaced as ``bash: cannot set terminal process group (…):
+    Inappropriate ioctl for device`` / ``no job control in this shell``. Ctrl-C,
+    Ctrl-Z, fg/bg and pagers all depend on that controlling terminal existing.
+
+    Fix: do the setsid()+TIOCSCTTY ourselves, in the Python fork that is about
+    to exec bwrap, and pass ``new_session=False`` to ``spawn_as_operator`` so
+    bwrap does not setsid() again afterwards and undo it. ``TIOCSCTTY`` requires
+    the calling process to already be a session leader with no controlling
+    terminal — true right after our own setsid(), so this must run before
+    bwrap (or anything else) forks again. Session id and controlling-terminal
+    association both survive fork()/execve() unchanged, so bwrap's own
+    ``--unshare-pid`` reaper indirection and the final ``setpriv``-invoked shell
+    all inherit it correctly.
+
+    Callers must also pass ``pass_fds=(slave_fd,)`` to ``spawn_as_operator`` —
+    with ``close_fds`` (the default), a bare fd number surviving into
+    ``preexec_fn`` is otherwise not guaranteed.
+    """
+
+    def _preexec() -> None:
+        import fcntl
+        import termios
+
+        os.setsid()
+        fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+
+    return _preexec
+
+
 def spawn_as_operator(
     settings: Settings,
     op: Operator,
@@ -1177,6 +1215,8 @@ def spawn_as_operator(
     writable_root: Path | None = None,
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
+    preexec_fn: Callable[[], None] | None = None,
+    pass_fds: Sequence[int] = (),
 ) -> subprocess.Popen:
     """Spawn ``cmd`` as the operator's Linux identity.
 
@@ -1191,7 +1231,16 @@ def spawn_as_operator(
     ``new_session`` defaults True for daemons and interactive shells. Short-lived
     commands that the caller ``wait()``s must pass False — ``bwrap --new-session``
     makes a session leader whose pid-namespace children reparent to container
-    PID 1, and a Python PID 1 never reaps them.
+    PID 1, and a Python PID 1 never reaps them. Interactive /term also passes
+    False (see ``pty_ctty_preexec_fn``): it does its own setsid()+TIOCSCTTY
+    before bwrap ever runs, and letting bwrap setsid() again afterwards would
+    hand the session to a bwrap-internal process that is never the one that
+    holds the pty open, leaving the final shell without a controlling terminal.
+
+    ``preexec_fn`` / ``pass_fds`` forward to ``subprocess.Popen`` as-is (fork+exec
+    path, called in the child before bwrap execs — see caveats in the stdlib
+    docs: keep it trivial, no locks, no I/O beyond what ``pass_fds`` already
+    keeps open).
 
     Personal workspace quota: over quota ⇒ refuse to start agent/cc-mgr
     processes (L2 gate, covers new turns/daemons); interactive /term may still
@@ -1268,6 +1317,8 @@ def spawn_as_operator(
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
+            preexec_fn=preexec_fn,
+            pass_fds=pass_fds,
         )
 
     raise IsolationError(

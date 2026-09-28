@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -30,9 +33,11 @@ from awb_common.isolation import (  # noqa: E402
     merge_legacy_claude_enabled_plugins,
     operator_identity,
     probe_host_sandbox,
+    pty_ctty_preexec_fn,
     derive_unix_user,
     sanitize_unix_user,
     set_gateway_proxy,
+    spawn_as_operator,
 )
 from awb_common.engine.gateway_proxy import (  # noqa: E402
     OPERATOR_DUMMY_TOKEN,
@@ -1995,3 +2000,209 @@ def _no_proxy_urlopen(req, *, timeout):
     return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
         req, timeout=timeout
     )
+
+
+# Runs entirely in its own subprocess (see test below for why): opens a PTY,
+# forks twice — mirroring bwrap's own process (setsid, via ``ctty_fn``) plus
+# the extra fork its ``--unshare-pid`` reaper indirection adds before the
+# final shell exec — then reports what the shell saw on that terminal.
+# ``ctty_fn`` is ``"fixed"`` (setsid()+TIOCSCTTY, i.e. pty_ctty_preexec_fn) or
+# ``"broken"`` (bare setsid(), i.e. what bwrap --new-session does on its own)
+# so the same script proves both the bug and the fix.
+_PTY_JOB_CONTROL_PROBE = r"""
+import fcntl, json, os, pty, select, sys, termios, time
+
+ctty_fn = sys.argv[1]
+bash = sys.argv[2]
+shared_dir = sys.argv[3]
+
+master_fd, slave_fd = pty.openpty()
+outer_pid = os.fork()
+if outer_pid == 0:
+    if ctty_fn == "fixed":
+        # Exercise the real function under test, not a re-implementation —
+        # a regression in pty_ctty_preexec_fn itself must fail this test.
+        sys.path.insert(0, shared_dir)
+        from awb_common.isolation import pty_ctty_preexec_fn
+        pty_ctty_preexec_fn(slave_fd)()
+    else:
+        os.setsid()  # what bwrap --new-session does on its own — the bug
+    os.dup2(slave_fd, 0)
+    os.dup2(slave_fd, 1)
+    os.dup2(slave_fd, 2)
+    inner = os.fork()
+    if inner == 0:
+        os.execvp(bash, [bash, "-i"])
+        os._exit(127)
+    os.waitpid(inner, 0)
+    os._exit(0)
+
+os.close(slave_fd)
+
+def read_until(marker, timeout=5.0):
+    out = b""
+    end = time.time() + timeout
+    while time.time() < end and marker not in out:
+        r, _, _ = select.select([master_fd], [], [], 0.2)
+        if not r:
+            continue
+        try:
+            chunk = os.read(master_fd, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+    return out
+
+banner = read_until(b"$")
+# The pty echoes typed keystrokes verbatim (kernel line discipline), so a
+# literal "TESTDONE" in the command we send would show up in `out` from the
+# echo alone, before the shell has executed anything. Split the marker with
+# an empty quoted string bash's own word-splitting joins back together: the
+# raw echo shows "TES''TDONE" (never the contiguous marker), only bash's
+# actual printf output does.
+os.write(master_fd, b"tty; set -o | grep monitor; printf '%s\\n' TES''TDONE\n")
+out = read_until(b"TESTDONE").decode(errors="replace")
+os.write(master_fd, b"exit\n")
+os.waitpid(outer_pid, 0)
+print(json.dumps({"out": banner.decode(errors="replace") + out}))
+"""
+
+
+def _run_pty_job_control_probe(ctty_fn: str, bash: str) -> str:
+    shared_dir = str(_SERVER / "shared")
+    result = subprocess.run(
+        [sys.executable, "-c", _PTY_JOB_CONTROL_PROBE, ctty_fn, bash, shared_dir],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, f"probe crashed: {result.stderr}"
+    return json.loads(result.stdout)["out"]
+
+
+def test_pty_ctty_preexec_fn_gives_shell_job_control() -> None:
+    """Regression: interactive /term bash had no job control.
+
+    ``bwrap --new-session`` calls setsid() in an ancestor of the final shell
+    (bwrap's own process, before its ``--unshare-pid`` reaper and ``setpriv``
+    fork further) but never reattaches a controlling terminal — the shell
+    ends up in a session that never had one, and bash's own job-control setup
+    fails with ``cannot set terminal process group (…): Inappropriate ioctl
+    for device`` / ``no job control in this shell``.
+
+    ``_PTY_JOB_CONTROL_PROBE`` reproduces that exact process shape without
+    bwrap or root (an extra fork between the setsid() and the final shell
+    exec, mirroring the ``--unshare-pid`` reaper indirection) and proves both
+    directions: ``"broken"`` (bare setsid(), what bwrap does on its own) hits
+    the bug; ``"fixed"`` (setsid()+TIOCSCTTY, ``pty_ctty_preexec_fn``'s actual
+    body) does not.
+
+    Runs the probe in a fresh subprocess rather than forking straight out of
+    the pytest worker: this worker's own session/controlling-terminal state
+    is harness-dependent (observed already being its own session leader with
+    no ctty under this runner), which would silently change what the fork
+    tree inherits and make the assertions test the harness, not the fix.
+    """
+    if not is_posix():
+        pytest.skip("PTY job control is POSIX-only")
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("bash not available")
+
+    broken = _run_pty_job_control_probe("broken", bash)
+    assert "cannot set terminal process group" in broken, broken
+    assert "no job control" in broken, broken
+
+    fixed = _run_pty_job_control_probe("fixed", bash)
+    assert "cannot set terminal process group" not in fixed, fixed
+    assert "no job control" not in fixed, fixed
+    tty_line = next(line for line in fixed.splitlines() if line.startswith("/dev/"))
+    assert tty_line.startswith("/dev/pts/"), fixed
+    assert re.search(r"monitor\s+on", fixed), fixed
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() != 0,
+    reason="requires real root (CAP_SETUID) to fork+drop uid into bwrap",
+)
+def test_spawn_as_operator_interactive_shell_has_job_control(tmp_path: Path) -> None:
+    """End-to-end: the same fix through the real ``spawn_as_operator``+bwrap
+    path used by ``awb_node.session.term``. Skipped without real root; run in
+    the lab container (docker exec into execution-node, root) to verify.
+    """
+    import pty
+
+    from awb_common.store.types import Operator as _Operator
+
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    (personal / "workspaces" / "default").mkdir(parents=True)
+    os.chmod(tmp_path, 0o711)
+    os.chmod(personal, 0o711)
+
+    op = _Operator(
+        id="op_pty_e2e",
+        name="ptye2e",
+        display_name="PTY E2E",
+        personal_root=str(personal),
+        created_at="2026-01-01T00:00:00+08:00",
+        unix_user="awb_ptye2e",
+        unix_uid=30099,
+        unix_gid=30099,
+        home_dir=str(home),
+    )
+    settings = load_settings()
+
+    master_fd, slave_fd = pty.openpty()
+    proc = spawn_as_operator(
+        settings,
+        op,
+        ["/bin/bash", "-i"],
+        cwd=personal / "workspaces" / "default",
+        env={"PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "HOME": str(home)},
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        include_agent_tools=False,
+        writable_root=personal / "workspaces" / "default",
+        new_session=False,
+        preexec_fn=pty_ctty_preexec_fn(slave_fd),
+        pass_fds=(slave_fd,),
+    )
+    os.close(slave_fd)
+    try:
+        import select
+        import time
+
+        def read_until(marker: bytes, timeout: float = 5.0) -> bytes:
+            out = b""
+            end = time.time() + timeout
+            while time.time() < end and marker not in out:
+                r, _, _ = select.select([master_fd], [], [], 0.2)
+                if not r:
+                    continue
+                try:
+                    chunk = os.read(master_fd, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                out += chunk
+            return out
+
+        read_until(b"$")
+        # See _PTY_JOB_CONTROL_PROBE: split the marker so the raw tty echo of
+        # our own keystrokes can't satisfy read_until before bash executes.
+        os.write(master_fd, b"tty; set -o | grep monitor; printf '%s\\n' TES''TDONE\n")
+        out = read_until(b"TESTDONE").decode(errors="replace")
+        os.write(master_fd, b"exit\n")
+    finally:
+        os.close(master_fd)
+        proc.wait(timeout=5)
+
+    assert "cannot set terminal process group" not in out, out
+    assert "no job control" not in out, out
+    assert re.search(r"monitor\s+on", out), out
