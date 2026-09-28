@@ -32,7 +32,8 @@ let shared;
 /** 附着 dev 实例的主窗口。一个 CDP context 里有主界面、资源用量副窗口、语音浮层，按 URL 选主窗口。 */
 export async function app() {
   if (shared) return shared;
-  const browser = await chromium.connectOverCDP(CDP_URL);
+  // isLocal：dev 实例就在本机，setInputFiles 才会把磁盘路径交给页面（和用户从文件框选的一样）。
+  const browser = await chromium.connectOverCDP(CDP_URL, { isLocal: true });
   const pages = browser.contexts().flatMap((c) => c.pages());
   const page = pages.find((p) => /^http:\/\/localhost:\d+\/#\//.test(p.url()) || /^http:\/\/localhost:\d+\/?$/.test(p.url()));
   if (!page) throw new Error(`没找到 Beatrice 主窗口，当前页面: ${pages.map((p) => p.url()).join(', ')}`);

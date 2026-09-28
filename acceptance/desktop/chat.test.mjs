@@ -121,7 +121,8 @@ test(acc.case('D-11', '上传附件后提问，agent 能读到附件内容（AWB
     page.getByText('添加文件、图片或视频…', { exact: true }).first().click(),
   ]);
   await chooser.setFiles(file);
-  await page.getByText(/已上传 1 个文件到远程工作区/).first().waitFor({ timeout: 30_000 });
+  // 选完附件出现在输入框上（附件卡的按钮名是「Preview <文件名>」）。
+  await page.getByRole('button', { name: /acc-attach\.txt/ }).first().waitFor({ timeout: 30_000 });
   await sendChatMessage(page, '附件里的暗号是什么？只回复暗号本身。');
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   created.push(page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1]);
