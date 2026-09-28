@@ -199,19 +199,23 @@ describe('DesktopSessionStorage.update sdkSessionId', () => {
   it('Claude + awb:// 工作区: 保留 awb: 绑定, 不写 SDK uuid', async () => {
     h.selectRows = [row({})];
     await new DesktopSessionStorage().update('s1', { sdkSessionId: 'uuid-from-sdk' });
-    expect(h.updateSet).not.toHaveProperty('sdkSessionId');
+    // 绑定保留后没有要写的字段,整条 update 不发 —— 也就不推 updatedAt。
+    expect(h.updateSet).toBeNull();
   });
 
   it('Claude + ssh:// 项目 (remoteHostId 是真实 host id): 同样保留 awb: 绑定', async () => {
     h.selectRows = [row({ workingDir: 'ssh://box/srv/app', remoteHostId: 'box' })];
     await new DesktopSessionStorage().update('s1', { sdkSessionId: 'uuid-from-sdk' });
-    expect(h.updateSet).not.toHaveProperty('sdkSessionId');
+    // 绑定保留后没有要写的字段,整条 update 不发 —— 也就不推 updatedAt。
+    expect(h.updateSet).toBeNull();
   });
 
   it('Codex + awb:// 工作区: threadId 必须落库, 不被 awb: 绑定挡住', async () => {
     h.selectRows = [row({ agentKind: 'codex' })];
     await new DesktopSessionStorage().update('s1', { sdkSessionId: 'thread-uuid' });
     expect(h.updateSet?.sdkSessionId).toBe('thread-uuid');
+    // 回收后重连回写 threadId 不是用户活动,不能把侧栏时间推到「刚刚」。
+    expect(h.updateSet).not.toHaveProperty('updatedAt');
   });
 
   it('Codex + ssh:// 项目: threadId 同样落库', async () => {
@@ -244,7 +248,7 @@ describe('DesktopSessionStorage.compareAndClearSdkSessionId', () => {
     h.updateReturning = [{ id: 'session-1' }];
     await expect(storage.compareAndClearSdkSessionId('session-1', 'sdk-old')).resolves.toBe(true);
     expect(h.updateSet?.sdkSessionId).toBeNull();
-    expect(h.updateSet?.updatedAt).toEqual(expect.any(Number));
+    expect(h.updateSet).not.toHaveProperty('updatedAt');
     expect(h.whereCalled).toBe(true);
     h.updateReturning = [];
     await expect(storage.compareAndClearSdkSessionId('session-1', 'sdk-stale')).resolves.toBe(false);

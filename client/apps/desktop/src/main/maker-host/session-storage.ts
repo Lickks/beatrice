@@ -129,7 +129,10 @@ export class DesktopSessionStorage implements SessionStorage {
 
   async update(id: string, patch: Partial<SessionMeta>): Promise<SessionMeta> {
     const db = getDbClient().drizzle;
-    const updateFields: Record<string, unknown> = { updatedAt: Date.now() };
+    // updatedAt 是侧栏「最近聊天时间」。这里的调用方(maker-core)只回写 sdkSessionId 等
+    // 记账字段,会话被回收后重连也会走到;推时间会让没人说话的会话跳到「刚刚」。
+    // 真实活动由 userSendAt / 回合结束的 sessions:update 推进。
+    const updateFields: Record<string, unknown> = {};
     if (patch.title !== undefined) updateFields.title = patch.title;
     if (patch.model !== undefined) updateFields.model = patch.model;
     if (patch.sdkSessionId !== undefined) {
@@ -163,7 +166,9 @@ export class DesktopSessionStorage implements SessionStorage {
     }
     // DB 的 status 列 ('active'|'archived'|'deleted') 是产品归档语义, 走 IPC local-db:sessions:update,
     // 不在这里写 —— maker-core 接口已经移除了 status 字段。
-    await db.update(sessions).set(updateFields).where(eq(sessions.id, id));
+    if (Object.keys(updateFields).length > 0) {
+      await db.update(sessions).set(updateFields).where(eq(sessions.id, id));
+    }
     const updated = await this.get(id);
     if (!updated) throw new Error(`Session ${id} not found after update`);
     return updated;
@@ -176,7 +181,7 @@ export class DesktopSessionStorage implements SessionStorage {
     const db = getDbClient().drizzle;
     const changed = await db
       .update(sessions)
-      .set({ sdkSessionId: null, updatedAt: Date.now() })
+      .set({ sdkSessionId: null })
       .where(and(eq(sessions.id, id), eq(sessions.sdkSessionId, expectedSdkSessionId)))
       .returning({ id: sessions.id });
     return changed.length > 0;

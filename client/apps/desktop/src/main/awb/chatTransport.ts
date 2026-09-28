@@ -120,9 +120,11 @@ async function persistDesktopAwbBinding(
     const { sessions } = await import('../localDb/schema.js');
     const { eq } = await import('drizzle-orm');
     const { broadcastSessionPatched } = await import('../localDb/ipc/sessions.js');
+    // 只记绑定,不推 updatedAt:打开会话、回收后重连每次都会走到这里,
+    // 推了侧栏「最近聊天时间」就会跳到「刚刚」。
     await getDbClient()
       .drizzle.update(sessions)
-      .set({ sdkSessionId: encoded, updatedAt: Date.now() })
+      .set({ sdkSessionId: encoded })
       .where(eq(sessions.id, desktopSessionId));
     broadcastSessionPatched(desktopSessionId, { sdkSessionId: encoded });
   } catch (err) {
