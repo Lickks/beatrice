@@ -775,6 +775,7 @@ export function RightSidebarShell({
               workdir={workdir}
               remoteHostId={remoteHostId}
               active={terminalOwnsContent}
+              shellVisible={shellVisible}
             />
           </div>
         )}

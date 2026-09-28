@@ -18,7 +18,10 @@
  * 退出原因：`state.exited.reason === 'capacity'` 表示平台按上限关掉的（工作区或
  * 账号终端数到顶），文案要区别于「进程已退出」—— 后者读起来像崩溃。
  *
- * resize：ResizeObserver 监听 slot 尺寸 → fitAddon.fit() → 拿 cols/rows → IPC.terminal.resize
+ * resize：ResizeObserver 监听 slot 尺寸 → fitAddon.fit() → 拿 cols/rows → IPC.terminal.resize；
+ * `shellVisible`（右栏折叠 ↔ 展开）从 false 变 true 时额外补一次同样的 fit + resize——折叠期间
+ * 容器宽度是 0，那期间 fit 出来的 cols/rows 不能信，不能只指望 ResizeObserver 在展开动画里
+ * 正好也踩中一帧。
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -39,6 +42,15 @@ interface Props {
   ctx: TabKindHostContext;
   active?: boolean;
   /**
+   * 整个宿主面板是否可见（右栏折叠 ↔ 展开）。缺省 true —— 底部横条宿主没有这种
+   * 「面板本身收起到 0 尺寸但内容仍挂载」的中间态（收起就整体 unmount），只有右栏
+   * 宿主会把 RightSidebar 的 `!displayCollapsed` 传下来。
+   *
+   * 折叠期间容器尺寸是 0，此时算出的 fit 结果（cols/rows）不能信；`false → true`
+   * 这一跳专门用来在容器重新有了真实尺寸后补一次 fit + 推 resize，见下方 effect。
+   */
+  shellVisible?: boolean;
+  /**
    * 终端**成功**退出（码 0）时回调 —— 宿主据此自动关掉这条页签。
    *
    * 传 undefined 就不自动关（保持页签，用户自己处置）：独立子窗口等宿主没有实现
@@ -56,7 +68,13 @@ interface RuntimeError {
   detail: string;
 }
 
-export function TerminalTabBody({ state, ctx, active, onExitedSuccessfully }: Props) {
+export function TerminalTabBody({
+  state,
+  ctx,
+  active,
+  shellVisible = true,
+  onExitedSuccessfully,
+}: Props) {
   const { tabId, workdir, remoteHostId, patchState } = ctx;
   const { t } = useTranslation();
   // 回调放进 ref：退出事件订阅只在 mount 时建立（依赖数组里放回调会让每次父组件
@@ -228,6 +246,23 @@ export function TerminalTabBody({ state, ctx, active, onExitedSuccessfully }: Pr
       entryRef.current.terminal.focus();
     });
   }, [active, tabId]);
+
+  // ─── 4.1 shellVisible 从收起变展开时补一次 fit(不 focus)───
+  // 右栏折叠时宽度是 0，容器仍挂着（不 unmount），ResizeObserver 在折叠期间也会按 0
+  // 宽 fit 一次；展开动画走 CSS width transition，理论上 ResizeObserver 该跟着多次
+  // 触发，但终端创建于折叠期间时曾观察到没有自动纠正、要手动拖一下面板才恢复
+  // （用户实测）。这里补一次显式触发，不依赖 ResizeObserver 是否踩中最终帧。不带
+  // focus：单纯展开侧栏不该把键盘焦点从聊天输入框抢走，只有用户主动切到本 tab
+  // （上面的 active 分支）才该抢。
+  useEffect(() => {
+    if (!active || !shellVisible) return;
+    const entry = entryRef.current;
+    if (!entry) return;
+    requestAnimationFrame(() => {
+      if (!aliveRef.current || !entryRef.current) return;
+      fitAndPushSize(entryRef.current, tabId);
+    });
+  }, [shellVisible, active, tabId]);
 
   // ─── 5. Restart 按钮 handler ───
   const onRestart = useCallback(async () => {

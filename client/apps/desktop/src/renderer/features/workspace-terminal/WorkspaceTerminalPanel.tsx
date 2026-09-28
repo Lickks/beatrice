@@ -27,6 +27,13 @@ interface Props {
   /** 是否显示终端。false 时仍挂载（保 scrollback），只是 hidden。 */
   active: boolean;
   /**
+   * 整个宿主面板是否可见。右栏宿主传 RightSidebar 的 `!displayCollapsed`——折叠时
+   * 面板宽度是 0 但内容不 unmount，`false → true` 这一跳用来在 TerminalTabBody 里
+   * 补一次 fit + resize（见该文件顶部注释）。底部横条宿主收起就整体 unmount，没有
+   * 这种中间态，缺省 true 即可，不用传。
+   */
+  shellVisible?: boolean;
+  /**
    * 终端**成功**退出时是否自动关掉这条页签。缺省开启 —— 主窗口两个宿主都支持
    * 「关掉这一条」。独立子窗口等没有这个语义的宿主不传。
    */
@@ -38,6 +45,7 @@ export function WorkspaceTerminalPanel({
   workdir,
   remoteHostId,
   active,
+  shellVisible = true,
   autoCloseOnSuccess = true,
   className,
 }: Props) {
@@ -73,6 +81,7 @@ export function WorkspaceTerminalPanel({
                 tabId={tab.id}
                 state={tab.state}
                 active={isActive}
+                shellVisible={shellVisible}
                 workspaceKey={workspaceKey}
                 workdir={workdir}
                 remoteHostId={remoteHostId}
@@ -93,6 +102,7 @@ function WorkspaceTerminalBody({
   tabId,
   state,
   active,
+  shellVisible,
   workspaceKey,
   workdir,
   remoteHostId,
@@ -102,6 +112,8 @@ function WorkspaceTerminalBody({
   state: unknown;
   /** 面板整体可见**且**它是本工作区的 active 终端（决定 fit / focus 时机）。 */
   active: boolean;
+  /** 转发给 TerminalTabBody —— 见该 prop 上的注释。 */
+  shellVisible: boolean;
   workspaceKey: string;
   workdir: string;
   remoteHostId: string | null;
@@ -154,6 +166,7 @@ function WorkspaceTerminalBody({
         state={hydrated}
         ctx={ctx}
         active={active}
+        shellVisible={shellVisible}
         onExitedSuccessfully={handleExitedSuccessfully}
       />
     </div>
