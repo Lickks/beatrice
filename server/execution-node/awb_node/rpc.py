@@ -1669,9 +1669,12 @@ class RpcRouter:
                     personal_root=Path(ctx.operator.personal_root),
                     home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
                 )
+            uid, gid = self._owner_ids(ctx)
             return fsmod.list_claude_plugins(
                 personal_root=Path(ctx.operator.personal_root),
                 home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                owner_uid=uid,
+                owner_gid=gid,
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e

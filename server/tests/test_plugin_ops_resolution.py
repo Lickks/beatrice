@@ -143,6 +143,25 @@ def test_ledger_installed_claude_plugin_can_be_toggled_and_removed(tmp_path: Pat
     assert list_claude_plugins(personal_root=personal, home_dir=home)["plugins"] == []
 
 
+def test_upgrade_carries_forward_a_previously_disabled_plugin(tmp_path: Path) -> None:
+    """**迁移回归。** 升级前在旧位置（``<home>/.claude/settings.json``）禁用过
+    ponytail 的用户，升级后什么都不用做，这个选择也得继续生效——不能因为
+    ``plugin_list``/``set_claude_plugin_enabled`` 改读写真正的
+    ``$CLAUDE_CONFIG_DIR/settings.json`` 就被判定成默认启用。
+    """
+    personal, home = _claude_home(tmp_path)
+    _install_claude_via_ledger(home, name="ponytail", market="ponytail")
+    legacy = home / ".claude" / "settings.json"
+    legacy.write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}), encoding="utf-8")
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home, owner_uid=30001, owner_gid=30001)
+    assert listed["plugins"][0]["enabled"] is False
+
+    # 迁移已经落盘到真正的位置——不是只在这一次调用里临时合并出来的。
+    settings = _claude_settings_json(home)
+    assert settings["enabledPlugins"]["ponytail@ponytail"] is False
+
+
 def test_uninstall_ledger_plugin_prunes_the_ledger_entry(tmp_path: Path) -> None:
     """光删目录不够：``installed_plugins.json`` 里那条记录还在的话，列表会继续
     显示一个已经不存在的东西，点进去什么都没有。"""

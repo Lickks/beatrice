@@ -17,6 +17,7 @@ demo/dev mode only and OS-level checks are skipped.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -34,6 +35,7 @@ from awb_common.config import (
     ISOLATION_ENV_FORBIDDEN_PREFIXES as _FORBIDDEN_PREFIXES,
     Settings,
 )
+from awb_common.ownership import chown_path_to_operator
 from awb_common.store.types import Operator
 
 
@@ -1341,6 +1343,58 @@ def claude_home_dir(root: Path) -> Path:
     return root / "home" / ".xdt-server" / "v1" / "claude-home"
 
 
+def _read_json_dict(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def merge_legacy_claude_enabled_plugins(
+    home: Path,
+    *,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> dict[str, bool]:
+    """一次性把旧位置的 ``enabledPlugins`` 补进真正的 ``$CLAUDE_CONFIG_DIR/settings.json``。
+
+    升级前 ``plugin_set_enabled`` 把开关写错了地方——``<home>/.claude/settings.json``
+    从未桥接给真正跑起来的 Claude Code 进程（上面 ``_link_claude_home_customizations``
+    只桥接 ``skills/commands/agents/plugins`` 四个目录，不含 ``settings.json``）。
+    改对地方之后，用户升级前禁用过的插件在新文件里查无此键，会被判定成默认启用——
+    用户什么都没做，选择却丢了（隔离不变量：插件/凭证/偏好升级后必须无感沿用）。
+
+    只补新文件里还没有的键：已经在新文件里的键（用户升级后自己改过的）不覆盖，
+    其余字段原样保留。返回合并后的完整 ``enabledPlugins`` 映射，供调用方直接
+    拿去判断插件是否启用——``uid``/``gid`` 都给到才会持久化落盘；缺一个就只在
+    内存里合并返回，不写文件（没法把归属交还给 operator 的写入违反硬约束）。
+    """
+    real_path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+    real = _read_json_dict(real_path) or {}
+    real_enabled = real.get("enabledPlugins")
+    real_enabled = dict(real_enabled) if isinstance(real_enabled, dict) else {}
+
+    legacy = _read_json_dict(home / ".claude" / "settings.json")
+    legacy_enabled = legacy.get("enabledPlugins") if legacy else None
+    if not isinstance(legacy_enabled, dict):
+        return real_enabled
+
+    missing = {k: v for k, v in legacy_enabled.items() if k not in real_enabled}
+    if not missing:
+        return real_enabled
+
+    merged = {**real_enabled, **missing}
+    if uid is not None and gid is not None:
+        real["enabledPlugins"] = merged
+        real_path.parent.mkdir(parents=True, exist_ok=True)
+        real_path.write_text(json.dumps(real, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        chown_path_to_operator(real_path, uid=uid, gid=gid, mode=0o644)
+    return merged
+
+
 def claude_home_link_target(name: str) -> str:
     """Relative link body, resolved from inside claude-home."""
     return f"{_CLAUDE_HOME_LINK_TARGET_PREFIX}/{name}"
@@ -1576,6 +1630,8 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
     for path in managed_dirs:
         _chown(path, 0o700)
     _link_claude_home_customizations(root, uid, gid)
+    # 一次性迁移：升级前禁用过的 Claude 插件不能因为改对了读写位置就变回启用。
+    merge_legacy_claude_enabled_plugins(root / "home", uid=uid, gid=gid)
     _link_codex_home_customizations(root, uid, gid)
     # SSH private-key dir must be 700; the dir itself is already covered above.
     for ssh_dir in (root / "home" / ".ssh", root / "home" / ".ssh" / "keys", root / "home" / ".ssh" / "private"):

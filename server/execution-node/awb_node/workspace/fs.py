@@ -19,6 +19,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - py<3.11
     import tomli as tomllib  # type: ignore
 
+from awb_common.isolation import merge_legacy_claude_enabled_plugins
 from awb_common.ownership import (
     SSH_KEYS_DIR,
     chown_fd_to_operator,
@@ -2429,18 +2430,32 @@ def list_claude_plugins(
     *,
     personal_root: Path | None = None,
     home_dir: Path | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
 ) -> dict[str, Any]:
     """List Claude-native plugins and the slash commands they export.
 
     ``plugins`` is the management catalog (directory import + official ledger).
     ``commands`` is the ``/`` palette catalog: enabled plugins' skills/commands.
     This is intentionally separate from ``list_agent_skills``.
+
+    ``owner_uid``/``owner_gid`` let this double as the one-time legacy
+    ``enabledPlugins`` migration point (see ``merge_legacy_claude_enabled_plugins``):
+    session provisioning (``ensure_os_tree``) already runs it before any new
+    session can start, but a stale still-running cc-mgr daemon means that may
+    not have happened yet for this operator — passing owner ids here lets the
+    plugin page persist the same merge instead of just showing it once and
+    forgetting. Without them (ids unavailable to the caller) the merge still
+    happens, just in memory, so the list is never wrong even when it can't
+    write.
     """
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
         return {"plugins": [], "commands": [], "default_scope": "user"}
     root = home / ".claude" / "plugins"
-    settings = _load_json_object(_claude_settings_json_path(home))
+    settings = {
+        "enabledPlugins": merge_legacy_claude_enabled_plugins(home, uid=owner_uid, gid=owner_gid)
+    }
     by_name: dict[str, dict[str, Any]] = {}
 
     if root.is_dir():

@@ -27,6 +27,7 @@ from awb_common.isolation import (  # noqa: E402
     ensure_os_tree,
     harden_data_dir,
     is_posix,
+    merge_legacy_claude_enabled_plugins,
     operator_identity,
     probe_host_sandbox,
     derive_unix_user,
@@ -821,6 +822,150 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
     codex_customization = root / "home" / ".codex"
     assert codex_customization.is_dir()
     assert codex_customization in touched
+
+
+def test_ensure_os_tree_migrates_legacy_claude_plugin_settings(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """会话供给（每次 cc-mgr daemon spawn 前都跑一次 ``ensure_os_tree``）必须
+    自己带上这次迁移——这是保证「用户什么都不用做，升级前禁用过的插件继续被
+    禁用」的那一步，不能指望用户先去点开插件页才补上。
+    """
+    import awb_common.isolation as iso
+
+    root = tmp_path / "alice"
+    op = make_operator(personal_root=str(root), home_dir=str(root / "home"))
+
+    legacy = root / "home" / ".claude" / "settings.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}), encoding="utf-8")
+
+    class _Passwd:
+        pw_uid = 30001
+        pw_gid = 30001
+
+    monkeypatch.setattr(iso, "is_posix", lambda: True)
+    monkeypatch.setattr(
+        iso, "pwd", type("Pwd", (), {"getpwnam": lambda _user: _Passwd()}), raising=False
+    )
+    monkeypatch.setattr(iso.os, "chown", lambda path, uid, gid, **_kw: None, raising=False)
+    monkeypatch.setattr(Path, "chmod", lambda self, mode, **_kw: None)
+    monkeypatch.setattr(iso, "harden_data_dir", lambda _settings: None)
+
+    if os.name == "nt":
+        pytest.skip("claude-home customization uses POSIX symlinks")
+    ensure_os_tree(op, make_settings(data_dir=tmp_path))
+
+    real_path = root / "home" / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+    settings = json.loads(real_path.read_text(encoding="utf-8"))
+    assert settings["enabledPlugins"]["ponytail@ponytail"] is False
+
+
+def test_merge_legacy_claude_enabled_plugins_only_fills_missing_keys(tmp_path: Path) -> None:
+    """升级前禁用过的插件不能因为改对了读写位置就变回启用；已经在新文件里的键
+    （用户升级后自己又改过的）不能被旧文件的值覆盖，其余字段原样保留。
+
+    没给 uid/gid：只在内存里合并给调用方展示，不落盘——没法把归属交还给
+    operator 的写入本身就违反硬约束，宁可只影响展示。
+    """
+    home = tmp_path / "home"
+    legacy = home / ".claude" / "settings.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(
+        json.dumps({"enabledPlugins": {"ponytail@ponytail": False, "kept-new@x": True}}),
+        encoding="utf-8",
+    )
+    real_path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+    real_path.parent.mkdir(parents=True)
+    real_path.write_text(
+        json.dumps({"enabledPlugins": {"kept-new@x": False}, "otherField": "keep-me"}),
+        encoding="utf-8",
+    )
+
+    merged = merge_legacy_claude_enabled_plugins(home)
+
+    assert merged == {"kept-new@x": False, "ponytail@ponytail": False}
+    # 没传 uid/gid：只是内存里的展示合并，真文件必须原样未动。
+    on_disk = json.loads(real_path.read_text(encoding="utf-8"))
+    assert on_disk == {"enabledPlugins": {"kept-new@x": False}, "otherField": "keep-me"}
+
+
+def test_merge_legacy_claude_enabled_plugins_persists_and_keeps_other_fields(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """给了 uid/gid 才落盘——迁移只做一次，第二次调用因为键已经都在新文件里，
+    不会再触发写入（幂等）。写完必须把归属交还给 operator：这里断言
+    ``chown_path_to_operator`` 真的带着 uid/gid/mode 被调用过。
+    """
+    import awb_common.isolation as iso
+
+    calls: list[tuple[Path, int | None, int | None, int | None]] = []
+    monkeypatch.setattr(
+        iso,
+        "chown_path_to_operator",
+        lambda path, *, uid, gid, mode=None: calls.append((Path(path), uid, gid, mode)),
+    )
+
+    home = tmp_path / "home"
+    legacy = home / ".claude" / "settings.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}), encoding="utf-8")
+    real_path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+    real_path.parent.mkdir(parents=True)
+    real_path.write_text(json.dumps({"enabledPlugins": {}, "modelSettings": {"x": 1}}), encoding="utf-8")
+
+    merged = merge_legacy_claude_enabled_plugins(home, uid=30001, gid=30001)
+    assert merged == {"ponytail@ponytail": False}
+    on_disk = json.loads(real_path.read_text(encoding="utf-8"))
+    assert on_disk == {"enabledPlugins": {"ponytail@ponytail": False}, "modelSettings": {"x": 1}}
+    assert calls == [(real_path, 30001, 30001, 0o644)]
+
+    # 幂等：键已经在新文件里了，第二次调用不该再写一遍（没有新东西要迁移）。
+    calls.clear()
+    merge_legacy_claude_enabled_plugins(home, uid=30001, gid=30001)
+    assert calls == []
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires real root to chown")
+def test_merge_legacy_claude_enabled_plugins_root_write_operator_read(tmp_path: Path) -> None:
+    """CLAUDE.md 硬约束：root 写入 operator 树下的文件必须显式设 UID/GID/mode，
+    并且真的验一遍 operator 能读得动——这里不 mock chown，用真实 os.chown。
+
+    这份沙箱和大多数 CI 不是 root，环境探测（``os.geteuid() != 0``）后跳过，
+    真在 root 下跑才会走真实的属主边界，不是拿 mock 冒充通过。
+    """
+    home = tmp_path / "home"
+    legacy = home / ".claude" / "settings.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}), encoding="utf-8")
+
+    operator_uid, operator_gid = 64301, 64302
+    merge_legacy_claude_enabled_plugins(home, uid=operator_uid, gid=operator_gid)
+
+    real_path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+    st = real_path.stat()
+    assert (st.st_uid, st.st_gid) == (operator_uid, operator_gid)
+    assert (st.st_mode & 0o777) == 0o644
+    # mode 0o644 有 world-read 位：任何 uid 的进程都能读，这正是 cc-mgr/Claude
+    # （以 operator 身份跑，不是 root）读这份文件要靠的那一位。
+    for ancestor in (real_path.parent, real_path.parent.parent, real_path.parent.parent.parent, home, tmp_path):
+        os.chmod(ancestor, 0o711)
+
+    def _read_as_operator() -> str:
+        os.setresgid(operator_gid, operator_gid, operator_gid)
+        os.setresuid(operator_uid, operator_uid, operator_uid)
+        return real_path.read_text(encoding="utf-8")
+
+    pid = os.fork()
+    if pid == 0:  # child
+        try:
+            content = _read_as_operator()
+            os._exit(0 if '"ponytail@ponytail": false' in content else 1)
+        except Exception:  # noqa: BLE001
+            os._exit(2)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, "operator 身份读不到刚写的文件"
 
 
 def test_doctor_reports_unix_uid_collision() -> None:
