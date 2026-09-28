@@ -2,8 +2,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SSH_BASE, SSH_HOST, acc, accName, addSshProject as addSshProjectVia, app, closeMenus, detach, fileRow, go, node,
-  presetOpenDialog, press, projectMenu, removeProject, sshProjectRow, waitProjectInSidebar, waitSshProjectRow,
+  SSH_BASE, SSH_HOST, acc, accName, addSshProject as addSshProjectVia, app, closeMenus, detach, go, node,
+  presetOpenDialog, press, removeProject, sshProjectRow, waitFileInRightPanel, waitProjectInSidebar, waitSshProjectRow,
   withSshUploadEnabled,
 } from './desktop.mjs';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -80,25 +80,17 @@ test(acc.case('D-03', '选本机文件夹 → 上传成工作区，项目出现�
   const read = await n.must('fs_read', { workspace: ws, path: 'hello.txt' });
   assert.equal((read.content ?? '').trim(), secret, '上传后的 hello.txt 内容应与本机原文件一致');
 
+  // 导入后停在绑了新项目的新建页；新项目还没有会话，文件在右侧栏的文件浏览器里看。
+  for (const f of ['hello.txt', 'sub']) await waitFileInRightPanel(page, f);
   await waitProjectInSidebar(page, ws, 90_000);
-  await projectMenu(page, ws, '查看文件');
-  await page.waitForFunction(() => location.hash.includes('/cc-agent/files/'));
-  for (const f of ['hello.txt', 'sub']) {
-    await fileRow(page, f).waitFor({ timeout: 20_000 });
-  }
 });
 
 test(acc.case('D-04', '新建 SSH 项目：项目出现，文件树列出远端文件'), async () => {
   const dir = accName('sshproj');
   await addSshProject(dir);
+  // 加完停在绑了新项目的新建页；新项目还没有会话，文件在右侧栏的文件浏览器里看。
+  await waitFileInRightPanel(page, 'seed.txt');
   await waitSshRow(dir);
-  await sshRow(dir).click({ button: 'right' });
-  await press(page.getByRole('menuitem', { name: '查看文件', exact: true }).first());
-  await page.waitForFunction(() => location.hash.includes('/cc-agent/files/'));
-  if (!(await fileRow(page, 'seed.txt').waitFor({ timeout: 20_000 }).then(() => true, () => false))) {
-    const rows = await page.locator('[class*="group/file-row"]').allInnerTexts();
-    assert.fail(`文件树应列出远端的 seed.txt，实际：${rows.join(' / ') || '（空）'}，页面 ${await page.evaluate(() => location.hash)}`);
-  }
 });
 
 test(acc.case('D-05', '右键移除 SSH 项目，项目消失'), async () => {

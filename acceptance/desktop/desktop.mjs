@@ -149,7 +149,8 @@ export async function ensureLoggedIn(page, { username = USER, password = PASSWOR
 }
 
 /** 侧栏项目 hover 后露出的「在此目录新建任务」：创建一条指向该 AWB/SSH 项目的新草稿。
- * API 建的工作区先用 waitProjectInSidebar 等它出现在侧栏。 */
+ * API 建的工作区先用 waitProjectInSidebar 等它出现在侧栏。SSH 项目没有 worktree 开关，传 worktree: null
+ * （开关的出现和消失都是异步的，按有没有开关判断会误点上一个项目残留的开关）。 */
 export async function openNewDraftForProject(page, projectName, { worktree = false } = {}) {
   await closeMenus(page);
   await go(page, '#/cc-agent/new');
@@ -158,7 +159,8 @@ export async function openNewDraftForProject(page, projectName, { worktree = fal
   await press(row.getByRole('button', { name: '在此目录新建任务' }).first());
   const shell = page.getByTestId('create-agent-shell');
   await shell.getByText(projectName, { exact: true }).first().waitFor();
-  // 新建页记住上次的 worktree 开关，每次显式设好；SSH 项目和非 git 项目没有这个开关。
+  if (worktree === null) return;
+  // 新建页记住上次的 worktree 开关，每次显式设好；非 git 项目没有这个开关。
   const toggle = shell.getByRole('button', { name: '启用 worktree 隔离' });
   if (!(await toggle.waitFor({ timeout: 3000 }).then(() => true, () => false))) return;
   if ((await toggle.getAttribute('aria-pressed') === 'true') !== worktree) await toggle.click();
@@ -383,6 +385,13 @@ export async function waitProjectInSidebar(page, name, timeoutMs = 60_000) {
     if (await sidebarProject(page, name).waitFor({ timeout: 3000 }).then(() => true, () => false)) return;
   }
   throw new Error(`侧栏 ${timeoutMs / 1000} 秒内没出现项目 ${name}`);
+}
+
+/** 当前页右侧栏的文件浏览器里等到某个文件。 */
+export async function waitFileInRightPanel(page, name, timeout = 20_000) {
+  await expandRightPanel(page);
+  await openRightPanel(page, '文件浏览器');
+  await fileRow(page, name).waitFor({ timeout });
 }
 
 /** 打开右侧栏的一个面板 tab（'文件浏览器' | '审查' | '终端' 等）。空态直接有对应按钮；

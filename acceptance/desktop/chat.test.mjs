@@ -34,8 +34,8 @@ function question() {
   return { text: `请计算 ${a} 加 ${b}，只回复结果数字，不要任何其他内容。`, answer: String(a + b) };
 }
 
-async function askInNewSession(engine, project = WS) {
-  await openNewDraftForProject(page, project);
+async function askInNewSession(engine, project = WS, draft = {}) {
+  await openNewDraftForProject(page, project, draft);
   await chooseEngine(page, engine);
   await chooseModel(page, FAST_MODEL);
   const q = question();
@@ -58,7 +58,7 @@ for (const engine of ['Claude', 'Codex']) {
 
 for (const engine of ['Claude', 'Codex']) {
   test(acc.case('D-09', `发消息后出现用户气泡和流式回复（${engine} · SSH 项目）`), { skip: !NIGHTLY && '夜间档' }, async () => {
-    const { id, q } = await askInNewSession(engine, await ensureFixtureSshProject(page));
+    const { id, q } = await askInNewSession(engine, await ensureFixtureSshProject(page), { worktree: null });
     await page.getByText(q.text, { exact: true }).first().waitFor();
     await page.getByText(q.answer).first().waitFor({ timeout: 120_000 });
     await waitSessionIdle(page, id);

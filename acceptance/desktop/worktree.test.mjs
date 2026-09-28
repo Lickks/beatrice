@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, app, closeMenus, deleteSession, detach, ensureFixtureProject, go, node, openNewDraftForProject, sendChatMessage,
+  acc, app, closeMenus, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go, node, openNewDraftForProject, sendChatMessage,
 } from './desktop.mjs';
 
 let page;
@@ -53,9 +53,9 @@ test(acc.case('D-26', '新建会话选 worktree：建出独立 worktree 并显�
   // SSH 项目：草稿页上没有 worktree 开关（只打开草稿，不建会话）。
   await closeMenus(page);
   await go(page, '#/cc-agent/new');
-  const sshRow = page.locator('[data-project-header="true"]').filter({ hasText: /^ssh-/ }).first();
-  const sshName = (await sshRow.innerText()).split('\n')[0].trim();
-  await openNewDraftForProject(page, sshName);
+  await openNewDraftForProject(page, await ensureFixtureSshProject(page), { worktree: null });
+  // 开关的有无是异步判定的，给它时间收起。
+  await page.waitForTimeout(2000);
   assert.equal(await page.getByTestId('create-agent-shell').getByRole('button', { name: '启用 worktree 隔离' }).count(), 0,
     'SSH 项目的新建页不应提供 worktree 选项');
 });
