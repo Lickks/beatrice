@@ -64,7 +64,7 @@ before(async () => { ({ page } = await app()); });
 after(async () => {
   try {
     // 删不掉要报出来：每分钟触发的任务留下会一直开新会话，拖垮后面的用例。
-  for (const name of created) await deleteAutomation(name);
+    for (const name of created) await deleteAutomation(name);
   } finally {
     await detach();
   }
