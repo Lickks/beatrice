@@ -55,7 +55,8 @@
 
 import path from 'node:path';
 
-import { ipcMain, BrowserWindow, dialog, type IpcMainEvent } from 'electron';
+import { ipcMain, BrowserWindow, type IpcMainEvent } from 'electron';
+import { showOpenDialog } from '../openDialog';
 import { and, eq, like, ne, sql } from 'drizzle-orm';
 
 import { getDbClient } from '../localDb/client/current';
@@ -250,7 +251,7 @@ export function startImOrchestrators(): void {
     assertTrustedAppRendererEvent(event);
     const owner = BrowserWindow.fromWebContents(event.sender);
     if (!owner || owner.isDestroyed()) throw new Error('WECHAT_SETTINGS_WINDOW_UNAVAILABLE');
-    const result = await dialog.showOpenDialog(owner, {
+    const result = await showOpenDialog(owner, {
       properties: ['openDirectory', 'createDirectory'],
     });
     if (result.canceled || !result.filePaths[0]) {

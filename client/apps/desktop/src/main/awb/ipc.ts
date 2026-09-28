@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
+import { showOpenDialog } from '../openDialog.js';
 import fs from 'node:fs';
 
 import type { AgentKind } from '@cindy/maker-core';
@@ -461,9 +462,7 @@ export function registerAwbIpc(): void {
           properties: ['openFile'],
           filters: [{ name: 'Plugin zip', extensions: ['zip'] }],
         };
-    const picked = win
-      ? await dialog.showOpenDialog(win, dialogOpts)
-      : await dialog.showOpenDialog(dialogOpts);
+    const picked = await showOpenDialog(win, dialogOpts);
     if (picked.canceled || !picked.filePaths[0]) {
       return { canceled: true };
     }

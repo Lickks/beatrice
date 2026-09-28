@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Maker } from '@cindy/maker-core';
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
+import { showOpenDialog } from '../openDialog.js';
 import { getCurrentDataOwnerId } from '../authManager';
 import { isAppSessionBoundaryPending } from '../appSessionState';
 import { ensureReady as ensureLocalDbReady, getRawDb } from '../localDb';
@@ -787,7 +788,7 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
         return { success: false, errorCode: 'INTERNAL', message: '无法打开文件选择器' };
       }
       const pickFolder = raw && typeof raw === 'object' && raw.mode === 'folder';
-      const picked = await dialog.showOpenDialog(owner, pickFolder
+      const picked = await showOpenDialog(owner, pickFolder
         ? {
             title: '选择技能文件夹',
             properties: ['openDirectory'],

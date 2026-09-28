@@ -12,7 +12,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { dialog, type BrowserWindow } from 'electron';
+import type { BrowserWindow } from 'electron';
+import { showOpenDialog } from '../openDialog.js';
 
 import { isLocalThemeId, LOCAL_THEME_SUFFIX } from '../../shared/local-themes';
 import {
@@ -215,9 +216,7 @@ export async function importExternalTheme(
         { name: 'Obsidian (*.css)', extensions: ['css'] },
       ],
     };
-    const picked = deps.parentWindow
-      ? await dialog.showOpenDialog(deps.parentWindow, options)
-      : await dialog.showOpenDialog(options);
+    const picked = await showOpenDialog(deps.parentWindow, options);
     if (picked.canceled || picked.filePaths.length === 0) {
       return { canceled: true };
     }

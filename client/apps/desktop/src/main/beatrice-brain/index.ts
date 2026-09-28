@@ -7,6 +7,7 @@ import {
   shell,
   type WebContents,
 } from 'electron';
+import { showOpenDialog } from '../openDialog.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -2278,7 +2279,7 @@ export function getGhostPickSlot(): GhostPickSlot {
         if (!win || win.isDestroyed()) throw new Error('没有可挂靠的宿主窗口');
         // main 侧 t() 只插值 {{appName}},插件名在调用点替换(与 bootstrap 菜单同做法)。
         const message = t('settings.ghosts.pick.dialogMessage').replaceAll('{{name}}', ghostName);
-        const result = await dialog.showOpenDialog(win, {
+        const result = await showOpenDialog(win, {
           title: t('settings.ghosts.pick.dialogTitle'),
           message: purpose ? `${message}\n${purpose}` : message,
           properties: ['openDirectory', 'createDirectory'],
@@ -2319,7 +2320,7 @@ export function getGhostWorkspaceSlot(): GhostWorkspaceSlot {
           '{{name}}',
           ghostName,
         );
-        const result = await dialog.showOpenDialog(win, {
+        const result = await showOpenDialog(win, {
           title: t('settings.ghosts.workspace.dialogTitle'),
           message: purpose ? `${message}\n${purpose}` : message,
           properties: ['openDirectory', 'createDirectory'],
@@ -5278,7 +5279,7 @@ export function registerGhostIpc(): void {
       filters: [{ name: 'Beatrice Ghost', extensions: ['cindy'] }],
       properties: ['openFile' as const],
     };
-    const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    const picked = await showOpenDialog(win, opts);
     if (picked.canceled || picked.filePaths.length === 0) return { canceled: true };
     return { filePath: picked.filePaths[0] };
   });

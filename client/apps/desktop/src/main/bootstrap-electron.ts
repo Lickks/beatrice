@@ -17,6 +17,7 @@ import {
   Tray,
   type WebContents,
 } from 'electron';
+import { showOpenDialog } from './openDialog';
 import { resolveVibrancyConfig } from './vibrancyConfig';
 import { rememberResolvedAppTheme } from './resolved-app-theme.js';
 import { applyVibrancyToSecondaryWindows } from './secondary-windows';
@@ -4386,7 +4387,7 @@ const registerIpcHandlers = () => {
     getCurrentUserId: () => authManager.getCurrentUserId(),
     getServerProfile: () => authManager.getServerProfile(),
     showAvatarOpenDialog: async () => {
-      const result = await dialog.showOpenDialog({
+      const result = await showOpenDialog(null, {
         properties: ['openFile'],
         filters: [{ name: 'Images', extensions: profileEdit.AVATAR_FILE_EXTENSIONS }],
       });
@@ -4861,7 +4862,7 @@ const registerIpcHandlers = () => {
     async (): Promise<{ canceled: boolean; path?: string }> => {
       const targetWin = getWindow() ?? BrowserWindow.getFocusedWindow();
       if (!targetWin) return { canceled: true };
-      const result = await dialog.showOpenDialog(targetWin, {
+      const result = await showOpenDialog(targetWin, {
         properties: ['openDirectory', 'createDirectory'],
       });
       if (result.canceled || result.filePaths.length === 0) {
@@ -5190,7 +5191,7 @@ const registerIpcHandlers = () => {
     async (_event, { defaultPath }: { defaultPath?: string } = {}) => {
       const targetWin = getWindow() ?? BrowserWindow.getFocusedWindow();
       if (!targetWin) return { success: true, path: null };
-      const result = await dialog.showOpenDialog(targetWin, {
+      const result = await showOpenDialog(targetWin, {
         // createDirectory:macOS 显示"新建文件夹"按钮(Windows 自带);
         // 否则用户在 picker 里没法当场建一个目标目录,只能先去 Finder 建。
         properties: ['openDirectory', 'createDirectory'],
@@ -5222,7 +5223,7 @@ const registerIpcHandlers = () => {
       if (!targetWin) return { success: true, path: null, paths: [] as string[] };
       const props: Array<'openFile' | 'multiSelections'> = ['openFile'];
       if (multiSelections) props.push('multiSelections');
-      const result = await dialog.showOpenDialog(targetWin, {
+      const result = await showOpenDialog(targetWin, {
         properties: props,
         ...(defaultPath ? { defaultPath } : {}),
         ...(filters ? { filters } : {}),
@@ -5266,7 +5267,7 @@ const registerIpcHandlers = () => {
         const picked = await pickNativeAtResource(
           {
             platform: process.platform,
-            showOpenDialog: (options) => dialog.showOpenDialog(owner, options),
+            showOpenDialog: (options) => showOpenDialog(owner, options),
             isDirectory: (selectedPath) => fs.statSync(selectedPath).isDirectory(),
           },
           defaultPathValue,

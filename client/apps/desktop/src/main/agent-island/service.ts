@@ -1,4 +1,5 @@
-import { dialog, ipcMain, screen, BrowserWindow, type Display, type OpenDialogOptions } from 'electron';
+import { ipcMain, screen, BrowserWindow, type Display, type OpenDialogOptions } from 'electron';
+import { showOpenDialog } from '../openDialog.js';
 import path from 'node:path';
 import { SESSION_ACTIVITY_CHANNEL, type SessionActivityPayload } from '@cindy/device-link';
 import {
@@ -551,9 +552,7 @@ export class AgentIslandService {
           },
         ],
       };
-      const result = owner
-        ? await dialog.showOpenDialog(owner, options)
-        : await dialog.showOpenDialog(options);
+      const result = await showOpenDialog(owner, options);
       const filePath = result.canceled ? null : (result.filePaths[0] ?? null);
       return {
         ok: true,

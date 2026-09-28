@@ -13,6 +13,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
 import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { showOpenDialog } from '../../openDialog.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 
 import { isIpcErrorCode } from '../../../shared/ipc-errors.js';
@@ -113,7 +114,7 @@ export function registerSessionShareIpc(): void {
       if (!filePath) {
         const targetWin = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
         if (!targetWin) return { status: 'canceled' };
-        const result = await dialog.showOpenDialog(targetWin, {
+        const result = await showOpenDialog(targetWin, {
           properties: ['openFile'],
           // 旧扩展名 .xdtshare 仍可导入(文件内容格式未变,仅改了后缀)。
           filters: [

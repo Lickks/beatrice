@@ -9,7 +9,8 @@ import {
   type VisiblePluginDetail,
   type VisiblePluginSummary,
 } from '@cindy/plugin-protocol';
-import { app, dialog } from 'electron';
+import { app } from 'electron';
+import { showOpenDialog } from '../openDialog.js';
 
 import {
   diffGhostPermissionItems,
@@ -986,7 +987,7 @@ export class PluginMarketService {
     // 选完再捕获会把账户 A 发起的选择持久化进账户 B 的 store。返回后先校验
     // 同一代际,漂移即拒,再让 addSource 在同一 owner 下落盘。
     const owner = captureMarketOwner();
-    const picked = await dialog.showOpenDialog({
+    const picked = await showOpenDialog(null, {
       properties: ['openDirectory'],
       ...(defaultPath ? { defaultPath } : {}),
     });
