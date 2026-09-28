@@ -20,10 +20,13 @@ before(async () => {
 });
 
 after(async () => {
-  const list = await n.rpc('fs_list', { workspace: WS, path: DIR });
-  for (const e of list.body.result?.entries ?? []) await n.rpc('fs_delete', { workspace: WS, path: `${DIR}/${e.name}` });
-  await n.rpc('fs_delete', { workspace: WS, path: DIR });
-  await detach();
+  try {
+    const list = await n.rpc('fs_list', { workspace: WS, path: DIR });
+    for (const e of list.body.result?.entries ?? []) await n.rpc('fs_delete', { workspace: WS, path: `${DIR}/${e.name}` });
+    await n.rpc('fs_delete', { workspace: WS, path: DIR });
+  } finally {
+    await detach();
+  }
 });
 
 const fileRow = (name) => row(page, name);

@@ -15,8 +15,11 @@ before(async () => {
 
 const created = [];
 after(async () => {
-  for (const id of created) await deleteSession(page, id).catch(() => {});
-  await detach();
+  try {
+    for (const id of created) await deleteSession(page, id).catch(() => {});
+  } finally {
+    await detach();
+  }
 });
 
 test(acc.case('D-06', '会话重命名后列表显示新名字'), async () => {

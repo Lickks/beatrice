@@ -26,10 +26,13 @@ before(async () => {
 });
 
 after(async () => {
-  for (const id of created) await deleteSession(page, id).catch(() => {});
-  await openNewDraftForProject(page, WS).catch(() => {});
-  if (originalEngine) await chooseEngine(page, originalEngine).catch(() => {});
-  await detach();
+  try {
+    for (const id of created) await deleteSession(page, id).catch(() => {});
+    await openNewDraftForProject(page, WS).catch(() => {});
+    if (originalEngine) await chooseEngine(page, originalEngine).catch(() => {});
+  } finally {
+    await detach();
+  }
 });
 
 async function newSessionWith(engine, permission, text) {

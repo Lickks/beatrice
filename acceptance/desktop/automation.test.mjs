@@ -58,8 +58,11 @@ async function deleteAutomation(name) {
 before(async () => { ({ page } = await app()); });
 
 after(async () => {
-  for (const name of created) await deleteAutomation(name).catch(() => {});
-  await detach();
+  try {
+    for (const name of created) await deleteAutomation(name).catch(() => {});
+  } finally {
+    await detach();
+  }
 });
 
 test(acc.case('D-23', '在 SSH 项目上建自动化任务 → 能保存；表单不提供脚本模式、前置检查和工作副本，并说明原因'), async () => {

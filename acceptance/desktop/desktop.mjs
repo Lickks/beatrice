@@ -43,16 +43,27 @@ export async function app() {
   return shared;
 }
 
-/** 窗口最小化时 Chromium 把动画帧节流到约每秒 1 帧，Playwright 的「稳定」判断和终端刷新都会卡住。
- * 用 Windows 接口把 dev 实例的主窗口还原（不动发行版 Beatrice.exe）。 */
+/** 对 dev 实例主窗口依次调用 ShowWindowAsync(cmd)（6 最小化、9 还原），不动发行版 Beatrice.exe。 */
+function showDevWindow(...cmds) {
+  const calls = cmds.map((c) => `[U.W]::ShowWindowAsync($_.MainWindowHandle, ${c}) | Out-Null; Start-Sleep -Milliseconds 300`).join('; ');
+  const ps = [
+    "Add-Type -Name W -Namespace U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr h, int n);'",
+    `Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path -like '*\\client\\node_modules\\electron\\*' } | ForEach-Object { ${calls} }`,
+  ].join('; ');
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'ignore' });
+}
+
+/** 窗口最小化时 Chromium 把动画帧节流到约每秒 1 帧，Playwright 的「稳定」判断和终端刷新都会卡住。 */
 async function restoreIfMinimized(page) {
   const [w, h] = await page.evaluate(() => [outerWidth, outerHeight]);
   if (w > 400 && h > 300) return;
-  const ps = [
-    "Add-Type -Name W -Namespace U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr h, int n);'",
-    "Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path -like '*\\client\\node_modules\\electron\\*' } | ForEach-Object { [U.W]::ShowWindowAsync($_.MainWindowHandle, 9) | Out-Null }",
-  ].join('; ');
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'ignore' });
+  showDevWindow(9);
+  await page.waitForFunction(() => outerWidth > 400 && outerHeight > 300, null, { timeout: 5000 }).catch(() => {});
+}
+
+/** 让 dev 主窗口失焦再拿回焦点（最小化再还原），模拟用户切走又切回来。 */
+export async function refocusWindow(page) {
+  showDevWindow(6, 9);
   await page.waitForFunction(() => outerWidth > 400 && outerHeight > 300, null, { timeout: 5000 }).catch(() => {});
 }
 
@@ -271,7 +282,7 @@ export async function chooseModel(page, model) {
 
 /** 文件树里名字恰为 name 的那一行。项目是 git 仓库时行尾还带状态字母（U / M），不能按整行文字匹配。 */
 export function fileRow(page, name) {
-  return page.locator('[class*="group/file-row"]').filter({ has: page.getByText(name, { exact: true }) }).first();
+  return page.locator('[class*="group/file-row"]').filter({ has: page.getByText(name, { exact: true }), visible: true }).first();
 }
 
 /** 侧栏里某个会话的那一行。 */

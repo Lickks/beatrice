@@ -21,19 +21,22 @@ before(async () => {
 });
 
 after(async () => {
-  for (const ws of workspaces) {
-    await removeProject(page, ws).catch(() => {});
-    await n.rpc('workspace_delete', { name: ws, confirm_name: ws });
+  try {
+    for (const ws of workspaces) {
+      await removeProject(page, ws).catch(() => {});
+      await n.rpc('workspace_delete', { name: ws, confirm_name: ws });
+    }
+    for (const dir of dirs) {
+      await removeSshProject(dir).catch(() => {});
+      await n.rpc('ssh_fs_delete', { host: SSH_HOST, path: `${SSH_BASE}/${dir}/seed.txt` });
+    }
+    // 删远端目录要临时打开 SSH 上传开关（全局设置，等下发较慢），所有目录一次删完。
+    await withSshUploadEnabled(async () => {
+      for (const dir of dirs) await n.rpc('ssh_fs_delete', { host: SSH_HOST, path: `${SSH_BASE}/${dir}` });
+    });
+  } finally {
+    await detach();
   }
-  for (const dir of dirs) {
-    await removeSshProject(dir).catch(() => {});
-    await n.rpc('ssh_fs_delete', { host: SSH_HOST, path: `${SSH_BASE}/${dir}/seed.txt` });
-  }
-  // 删远端目录要临时打开 SSH 上传开关（全局设置，等下发较慢），所有目录一次删完。
-  await withSshUploadEnabled(async () => {
-    for (const dir of dirs) await n.rpc('ssh_fs_delete', { host: SSH_HOST, path: `${SSH_BASE}/${dir}` });
-  });
-  await detach();
 });
 
 async function addSshProject(dir) {

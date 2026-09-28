@@ -3,7 +3,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   acc, accName, admin, app, CP_URL, PASSWORD, USER,
-  detach, ensureLoggedIn, go, node, onLoginPage, openProfileSettings,
+  detach, ensureLoggedIn, node, onLoginPage, openProfileSettings, refocusWindow,
 } from './desktop.mjs';
 
 // node --test 不会自动退出：CDP 的 WebSocket 连接一直开着会把进程挂住，
@@ -11,13 +11,16 @@ import {
 // 登出会让 marcus 名下所有 token 作废，且新 token 要等会话代数同步到节点（最长约 15 秒）才能用。
 // 所以这个文件排在最后（文件名 zz-），结束时等 marcus 的 token 恢复可用再交还。
 after(async () => {
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    const r = await node().then((x) => x.rpc('whoami')).catch(() => null);
-    if (r?.status === 200) break;
-    await new Promise((res) => setTimeout(res, 2000));
+  try {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      const r = await node().then((x) => x.rpc('whoami')).catch(() => null);
+      if (r?.status === 200) break;
+      await new Promise((res) => setTimeout(res, 2000));
+    }
+  } finally {
+    await detach();
   }
-  await detach();
 });
 
 test(acc.case('D-01', '服务器地址或密码填错提示登录失败，填对进主界面，登出回登录页'), async () => {
@@ -123,16 +126,19 @@ test(acc.case('D-02', '管理员禁用账号后客户端回到登录页或给出
 
     await admin('admin_operator_set_active', { name: username, active: false });
 
-    // 禁用是异步生效的：触发一次真实交互（切回主列表），给它机会把结果显出来。
+    // 用户停在主界面时，客户端在窗口重新获得焦点时校验登录态（两次校验至少隔 10 秒）。
     let sawEffect = false;
-    for (let i = 0; i < 10 && !sawEffect; i += 1) {
-      await go(page, '#/');
-      await page.waitForTimeout(1000);
-      if (await onLoginPage(page)) { sawEffect = true; break; }
-      const toastVisible = await page.getByText(/失效|禁用|无法访问|重新登录/).first().isVisible().catch(() => false);
-      if (toastVisible) { sawEffect = true; break; }
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline && !sawEffect) {
+      await page.waitForTimeout(11_000);
+      await refocusWindow(page);
+      sawEffect = await page.getByText('登录已过期', { exact: true }).first()
+        .waitFor({ timeout: 5000 }).then(() => true, () => false);
     }
-    assert.equal(sawEffect, true, '账号被禁用后客户端应回到登录页或给出明确提示');
+    assert.equal(sawEffect, true, '账号被禁用后客户端应弹出「登录已过期」');
+    await page.getByRole('button', { name: '重新登录', exact: true }).first().click();
+    await page.waitForSelector('[data-testid="login-panel-awb"]', { timeout: 15_000 });
+    await page.getByText(/账号不可用（可能已被禁用或删除）/).first().waitFor({ timeout: 5000 });
   } finally {
     if (created) {
       await admin('admin_operator_node_data_cleanup', {

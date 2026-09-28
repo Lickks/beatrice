@@ -13,8 +13,11 @@ before(async () => {
 });
 
 after(async () => {
-  for (const id of created) await deleteSession(page, id).catch(() => {});
-  await detach();
+  try {
+    for (const id of created) await deleteSession(page, id).catch(() => {});
+  } finally {
+    await detach();
+  }
 });
 
 test(acc.case('D-18', '打开终端执行命令有回显'), async () => {

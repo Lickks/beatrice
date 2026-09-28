@@ -23,9 +23,12 @@ before(async () => {
 });
 
 after(async () => {
-  await n.shell(WS, `${GIT} git checkout -q -- ${FILE}; git switch -q main; git branch -D ${BRANCH}`).catch(() => {});
-  for (const id of created) await deleteSession(page, id).catch(() => {});
-  await detach();
+  try {
+    await n.shell(WS, `${GIT} git checkout -q -- ${FILE}; git switch -q main; git branch -D ${BRANCH}`).catch(() => {});
+    for (const id of created) await deleteSession(page, id).catch(() => {});
+  } finally {
+    await detach();
+  }
 });
 
 async function headBranch() {
