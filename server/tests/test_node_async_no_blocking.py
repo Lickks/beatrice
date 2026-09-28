@@ -13,7 +13,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1] / "execution-node" / "awb_node" / "app.py"
 BLOCKING = re.compile(
     r"(platset\.|\bstore\.|_workspace_root|_operator_fs_target|_execution_auth|operator_spawn"
-    r"|resolve_operator_path|ensure_can_write|_quota_check)"
+    r"|resolve_operator_path|ensure_can_write|_quota_check|get_fresh_access_token)"
 )
 
 
@@ -36,3 +36,17 @@ def test_async_handlers_do_not_call_blocking_helpers_on_the_loop() -> None:
         if BLOCKING.search(name)
     ]
     assert offenders == []
+
+
+def test_hot_endpoints_stay_off_the_anyio_pool() -> None:
+    """同步路由要排 anyio 池（40 个名额）的队：健康检查和凭证刷新回调必须是 async。
+
+    池一满，Docker 每 5 秒一次的健康检查会超时误判；凭证过期时所有会话同时
+    来等刷新，占着名额最坏约 30 秒。
+    """
+    names = {
+        fn.name
+        for fn in ast.walk(ast.parse(APP.read_text(encoding="utf-8")))
+        if isinstance(fn, ast.AsyncFunctionDef)
+    }
+    assert {"health", "claude_oauth_refresh"} <= names

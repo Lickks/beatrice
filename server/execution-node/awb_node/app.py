@@ -57,7 +57,9 @@ _WS_CLOSE_REASON_MAX_BYTES = 123
 #: whole remote round trip (up to a per-op budget of minutes), so they must
 #: not occupy the default thread pool that serves every other RPC on this
 #: node — one tenant's SSH load would otherwise stall unrelated operators.
-SSH_RPC_EXECUTOR_WORKERS = 4
+#: 整树列出 / 全文搜索 / 远程执行各可跑 300s，4 个在途就会让所有人点开 SSH
+#: 目录排队；按 10 人峰值、每人一两个慢操作给足。
+SSH_RPC_EXECUTOR_WORKERS = 16
 
 #: Methods that block on an external service, a git/fd/rg subprocess or a big
 #: tree walk (LLM one-shot, model catalog fetch, GitLab, subscription usage,
@@ -632,7 +634,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         return host in {"127.0.0.1", "::1", "localhost", "testclient"}
 
     @app.post("/internal/claude/oauth/refresh")
-    def claude_oauth_refresh(
+    async def claude_oauth_refresh(
         request: Request,
         payload: OAuthRefreshBody = Body(default_factory=OAuthRefreshBody),
         authorization: str | None = Header(default=None),
@@ -653,7 +655,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         raw = payload.staleToken or payload.stale_token
         if isinstance(raw, str) and raw.strip():
             stale = raw.strip()
-        token = engine_auth.get_fresh_access_token(stale)
+        # 平台共享凭证过期时所有会话同时来等同一次刷新（最坏约 30s）：在线程里等，
+        # 不占 anyio 池（同步路由和每个请求的鉴权都从那里取名额）。
+        token = await asyncio.to_thread(engine_auth.get_fresh_access_token, stale)
         if not token:
             return JSONResponse(
                 status_code=401,
@@ -662,7 +666,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         return {"token": token}
 
     @app.get("/health")
-    def health() -> dict[str, Any]:
+    async def health() -> dict[str, Any]:  # 健康检查不排 anyio 池的队
         return {"status": "ok", "service": "awb-execution-node", "role": "execution-node", "node_id": node_id}
 
     @app.get("/ready")
