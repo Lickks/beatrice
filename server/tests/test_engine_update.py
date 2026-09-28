@@ -14,6 +14,7 @@ import pytest
 from awb_node.engine_update import EngineRuntimeManager, EngineUpdateError, _version
 from awb_node.session.ccmgr import CcMgrHost
 from awb_node.session.codex_host import CodexHost
+from awb_node.session.spawn_locks import OperatorSpawnLocks
 from awb_common.node_ops import NodeOperations, NodeOpsError
 
 
@@ -363,7 +364,7 @@ def test_takeover_stops_untracked_daemon(host_type: type, monkeypatch: pytest.Mo
         id = "op_1"
 
     host = object.__new__(host_type)
-    host._spawn_lock = threading.Lock()
+    host._spawn_locks = OperatorSpawnLocks()
     host._procs = {}
     host._op_refs = {}
     alive = {"value": True}

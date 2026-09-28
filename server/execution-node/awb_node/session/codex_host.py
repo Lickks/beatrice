@@ -75,6 +75,7 @@ from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layo
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
 from awb_node.session.operator_path import resolve_operator_path
+from awb_node.session.spawn_locks import OperatorSpawnLocks
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
 if TYPE_CHECKING:
@@ -326,10 +327,10 @@ class CodexHost:
         self._procs: dict[str, subprocess.Popen] = {}
         self._op_refs: dict[str, Operator] = {}
         self._lock = threading.Lock()
-        # 同 ccmgr:串行化整个 ensure_daemon 查活+起的流程,避免两条并发 WS
-        # 都判定"未运行"而各自 spawn 一个,第二个 unlink() 偷走第一个绑定的
-        # socket 路径。
-        self._spawn_lock = threading.Lock()
+        # 同 ccmgr:按 operator 串行化 ensure_daemon 查活+起的流程,避免两条
+        # 并发 WS 都判定"未运行"而各自 spawn 一个,第二个 unlink() 偷走第一个
+        # 绑定的 socket 路径。
+        self._spawn_locks = OperatorSpawnLocks()
         self.update_gate: Callable[[], bool] | None = None
 
     # ------------------------------------------------------------------ #
@@ -530,7 +531,7 @@ class CodexHost:
             )
         sock = self.socket_path(op_id, op)
         # 串行化查活+起,避免两条并发 WS 都判定"未运行"而各自 spawn 一个。
-        with self._spawn_lock:
+        with self._spawn_locks.lock(op_id):
             if self.update_gate is not None and self.update_gate():
                 raise CodexError("Codex is updating", "engine_updating")
             if self._daemon_running(op_id, op):
@@ -580,7 +581,7 @@ class CodexHost:
         """Spawn ``codex app-server --listen unix://<sock>`` and wait for the
         socket to accept connections.
 
-        Called with ``self._spawn_lock`` held (from ``ensure_daemon``) so two
+        Called with the operator's spawn lock held (from ``ensure_daemon``) so two
         concurrent WS bridges can never spawn two daemons on the same path.
 
         Unlike an earlier draft of this module, this is a normal foreground
@@ -791,7 +792,8 @@ class CodexHost:
         return stopped
 
     def stop_for_update(self, operators: list[Operator]) -> int:
-        with self._spawn_lock:
+        # 同 ccmgr:拿齐所有 operator 的锁,等在途 spawn 落定再停。
+        with self._spawn_locks.all([op.id for op in operators] + list(self._procs)):
             stopped = self.stop_all()
             for op in operators:
                 sock = self.socket_path(op.id, op)

@@ -37,6 +37,7 @@ from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layo
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
 from awb_node.session.operator_path import resolve_operator_path
+from awb_node.session.spawn_locks import OperatorSpawnLocks
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
 if TYPE_CHECKING:
@@ -248,12 +249,12 @@ class CcMgrHost:
         self._procs: dict[str, subprocess.Popen] = {}
         self._op_refs: dict[str, Operator] = {}
         self._lock = threading.Lock()
-        # Serializes the whole ensure_daemon spawn flow per host. Two WS
+        # Serializes the ensure_daemon check+spawn flow per operator. Two WS
         # requests racing in concurrently both see "not running" and would
         # each spawn a daemon — the second one's unlink() steals the socket
         # path the first one bound, leaving two live listeners and making the
         # bridge connect to a dead one (hello hangs).
-        self._spawn_lock = threading.Lock()
+        self._spawn_locks = OperatorSpawnLocks()
         self.update_gate: Callable[[], bool] | None = None
 
     # ------------------------------------------------------------------ #
@@ -396,7 +397,7 @@ class CcMgrHost:
         sock = self.socket_path(op_id, op)
         # Serialize the check+spawn so concurrent WS bridges can't both decide
         # the daemon is missing and spawn a second listener on the same path.
-        with self._spawn_lock:
+        with self._spawn_locks.lock(op_id):
             if self.update_gate is not None and self.update_gate():
                 raise CcMgrError("Claude Code is updating", "engine_updating")
             if self._daemon_running(op_id, op):
@@ -453,7 +454,7 @@ class CcMgrHost:
     def _spawn_daemon(self, operator_id: str, op: Operator | None, sock: Path) -> Path:
         """Spawn a fresh cc-mgr daemon for the operator and wait for its socket.
 
-        Called with ``self._spawn_lock`` held (from ``ensure_daemon``) so two
+        Called with the operator's spawn lock held (from ``ensure_daemon``) so two
         concurrent WS bridges can never spawn two daemons on the same path.
         """
         self._settings.cc_mgr_dir.mkdir(parents=True, exist_ok=True)
@@ -633,7 +634,9 @@ class CcMgrHost:
         return stopped
 
     def stop_for_update(self, operators: list[Operator]) -> int:
-        with self._spawn_lock:
+        # 拿齐所有 operator 的锁：等在途的 spawn 落定再停，之后的 ensure_daemon
+        # 进锁即被 update_gate 拒绝。
+        with self._spawn_locks.all([op.id for op in operators] + list(self._procs)):
             stopped = self.stop_all()
             for op in operators:
                 sock = self.socket_path(op.id, op)

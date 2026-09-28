@@ -32,6 +32,7 @@ from typing import Any
 from awb_common.config import Settings
 from awb_common.isolation import Operator, ensure_os_tree, spawn_as_operator
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
+from awb_node.session.spawn_locks import OperatorSpawnLocks
 
 log = logging.getLogger("awb.sshhelper")
 
@@ -102,19 +103,10 @@ class SshHelperHost:
         # One lock per operator: a slow spawn for tenant A must not serialize
         # tenant B's callers. Same-operator callers still share one lock, so
         # two concurrent RPCs cannot race to bind the same socket path.
-        self._spawn_locks: dict[str, threading.Lock] = {}
-        self._spawn_locks_guard = threading.Lock()
+        self._spawn_locks = OperatorSpawnLocks()
         self._procs: dict[str, subprocess.Popen] = {}
         self._next_id = 0
         self._id_lock = threading.Lock()
-
-    def _spawn_lock_for(self, operator_id: str) -> threading.Lock:
-        with self._spawn_locks_guard:
-            lock = self._spawn_locks.get(operator_id)
-            if lock is None:
-                lock = threading.Lock()
-                self._spawn_locks[operator_id] = lock
-            return lock
 
     # ---------------------------------------------------------------- paths
 
@@ -213,7 +205,7 @@ class SshHelperHost:
         # One lock per operator: two concurrent RPCs for the same tenant must
         # not both decide the daemon is missing and race to bind one path, but
         # a slow spawn for this tenant must not block callers of another.
-        with self._spawn_lock_for(op.id):
+        with self._spawn_locks.lock(op.id):
             if self._socket_alive(sock):
                 return sock
             # The ping failed, so anything bound at this path is stale. Clear
