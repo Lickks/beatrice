@@ -54,6 +54,9 @@ test(acc.case('D-26', '新建会话选 worktree：建出独立 worktree 并显�
   }
 
   // SSH 项目：草稿页上没有 worktree 开关（只打开草稿，不建会话）。
+  // 开关记着用户上次的选择：勾着的时候切到 SSH 项目仍会显示，好让用户关掉（发送会被拦下）。
+  // 这里按默认的未勾选状态核对。
+  await openNewDraftForProject(page, WS, { worktree: false });
   await closeMenus(page);
   await go(page, '#/cc-agent/new');
   await openNewDraftForProject(page, await ensureFixtureSshProject(page), { worktree: null });
