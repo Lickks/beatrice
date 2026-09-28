@@ -91,7 +91,7 @@ _BLOCKED_STATE_MARKERS = (
 _GIT_TIMEOUT_SEC = 120.0
 
 #: One savepoint-chain writer at a time per (repo, session): the RPC layer runs
-#: every request on its own thread (``asyncio.to_thread``), so two concurrent
+#: every request on a pool thread (``_dispatch_rpc``), so two concurrent
 #: captures for the same session would otherwise both read the same chain tip
 #: and race on ``update-ref``, silently dropping whichever commit-tree the
 #: loser produced. Mirrors ``git_exec._write_lock``'s per-repo table.

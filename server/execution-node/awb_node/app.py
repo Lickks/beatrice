@@ -59,15 +59,33 @@ _WS_CLOSE_REASON_MAX_BYTES = 123
 #: node — one tenant's SSH load would otherwise stall unrelated operators.
 SSH_RPC_EXECUTOR_WORKERS = 4
 
-#: Methods that block on an external service or a long subprocess (LLM
-#: one-shot, GitLab, subscription usage, git push/fetch, ``/cmd``, agent daemon
+#: Methods that block on an external service, a git/fd/rg subprocess or a big
+#: tree walk (LLM one-shot, model catalog fetch, GitLab, subscription usage,
+#: git, savepoints, file search, archive import, workspace delete, agent daemon
 #: start). They run on their own bounded pool; left on the default pool, a few
 #: of them in flight make millisecond RPCs (branch probe, skill list) queue for
 #: seconds behind them.
 SLOW_RPC_METHODS = frozenset({
     "model_oneshot",
+    "model_list",
+    "agent_capabilities",
     "git_exec",
+    "git_status",
+    "git_check_ignore",
+    "review_evidence",
+    "savepoint_capture",
+    "savepoint_marker",
+    "savepoint_list",
+    "savepoint_changed_paths",
+    "savepoint_restore",
+    "savepoint_delete",
+    "worktree_create",
+    "worktree_remove",
     "workspace_exec",
+    "workspace_delete",
+    "fs_tree",
+    "fs_grep",
+    "fs_extract_archive",
     "claude_subscription_usage",
     "codex_subscription_usage",
     "issue_list",
@@ -75,7 +93,13 @@ SLOW_RPC_METHODS = frozenset({
     "issue_create",
     "ccmgr_ensure",
 })
-SLOW_RPC_EXECUTOR_WORKERS = 16
+#: 峰值按 10 人、每人两三个在途慢操作估。
+SLOW_RPC_EXECUTOR_WORKERS = 32
+
+#: asyncio 默认线程池（``to_thread`` 与其余 RPC 共用）。不设时是 min(32, cpu+4)，
+#: 8 核只有 12 个；这里的线程大多在等子进程、socket 或磁盘，不抢 CPU，按固定
+#: 数目给足，不跟机器核数走。
+DEFAULT_EXECUTOR_WORKERS = 64
 
 
 #: JSON 请求体上限：最大的正文是 20MB 技能 / 插件包的 base64（约 27MB）。
@@ -548,6 +572,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     @app.on_event("startup")
     async def startup() -> None:
         import os
+
+        asyncio.get_running_loop().set_default_executor(
+            ThreadPoolExecutor(max_workers=DEFAULT_EXECUTOR_WORKERS, thread_name_prefix="rpc")
+        )
 
         if os.name == "posix":
             host_sandbox = await asyncio.to_thread(probe_host_sandbox)
