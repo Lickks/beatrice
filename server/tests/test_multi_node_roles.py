@@ -244,6 +244,23 @@ class ExecutionAuthTests(unittest.TestCase):
             _code(projection_revision=lambda user_id: 1, projection_epoch=lambda user_id: None),
             "auth_session_revoked",
         )
+        # 旧格式投影没有代数（记 0）：同样 fail-closed，等心跳补齐。
+        self.assertEqual(
+            _code(projection_revision=lambda user_id: 1, projection_epoch=lambda user_id: 0),
+            "auth_session_revoked",
+        )
+        # 票比投影新：改密码后重新登录拿到的新票，投影还没同步到 —— 放行，不能拒到下一次心跳。
+        ctx = authenticate(
+            FakeStore(),
+            "",
+            f"Bearer {access}",
+            allow_admin=False,
+            node_id="node-1",
+            node_token_verifier=verifier,
+            projection_revision=lambda user_id: 1,
+            projection_epoch=lambda user_id: 2,
+        )
+        self.assertEqual(ctx.kind, "operator")
         # 迁移：revision 变了，仍报「归属变了」而不是「被撤销」。
         self.assertEqual(
             _code(projection_revision=lambda user_id: 2, projection_epoch=lambda user_id: 3),

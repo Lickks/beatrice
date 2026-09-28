@@ -147,6 +147,9 @@ class ControlPlaneService:
     #: 账号跨节点迁移的节点通信实现，由 app 层注入（见 awb_cp.operator_migration）。
     #: 编排逻辑只认这个协议，测试传假的即可覆盖阶段机而不用起节点。
     migration_transport: Any | None = None
+    #: 把一个用户的投影立刻推给节点（``user_projection_upsert``），由 app 层注入。
+    #: 会话代数推进后靠它让节点当场知道，不等下一次心跳。
+    push_projection: Callable[[str, dict[str, Any]], Any] | None = None
 
     def ping(self) -> bool:
         return self.store.ping()
@@ -449,6 +452,7 @@ class ControlPlaneService:
         epoch_bumped = password is not None or active is False
         if epoch_bumped:
             user = self.store.get_user(user_id) or user
+            self._push_revocation(user_id)
         assignment = self.store.get_user_assignment(user_id)
         warnings: list[str] = []
         if node_id is not None:
@@ -490,7 +494,32 @@ class ControlPlaneService:
         """
         claims = self._user_claims_allow_expired(node_token)
         bumped = self.store.bump_user_session_epoch(str(claims["sub"]))
+        if bumped:
+            self._push_revocation(str(claims["sub"]))
         return {"logged_out": bool(bumped)}
+
+    def _push_revocation(self, user_id: str) -> None:
+        """会话代数推进后，把新投影立刻推给归属节点。
+
+        节点票校验拿本地投影里的代数对账，投影平时靠心跳（15 秒一次）同步；不推的话
+        登出 / 改密 / 停用前签发的票在节点上还能用到下一次心跳。推不到（节点离线、
+        超时）只记日志不报错：登出本身已在库里生效，心跳对账会补上。
+        """
+        if self.push_projection is None:
+            return
+        user = self.store.get_user(user_id)
+        assignment = self.store.get_user_assignment(user_id)
+        if user is None or assignment is None:
+            return
+        try:
+            result = self.push_projection(str(assignment["node_id"]), user)
+        except Exception as error:  # noqa: BLE001 - 推送失败不能让登出/改密失败
+            result = {"ok": False, "error": str(error)}
+        if isinstance(result, dict) and result.get("ok") is False:
+            log.warning(
+                "revocation push to node %s for user %s failed, heartbeat will reconcile: %s",
+                assignment["node_id"], user_id, result.get("error"),
+            )
 
     # Admin UI/RPC adapters. Control Plane users are presented as operators there.
     def admin_node_list(self) -> list[dict[str, Any]]:
@@ -1136,8 +1165,10 @@ class ControlPlaneService:
             {"id": current["id"], "lifecycle": lifecycle, "reason": reason}
         )
         user = self.store.update_user(current["id"], lifecycle=lifecycle)
-        # 停用/归档让 active 变 false，store 里已连带推进会话代数（票立即作废），
-        # 这里不重复推一次。
+        # 停用/归档让 active 变 false，store 里已连带推进会话代数；把新代数也推给节点，
+        # 否则在下一次心跳前恢复账号，停用前签发的旧票会跟着复活。
+        if not user["active"]:
+            self._push_revocation(user["id"])
         return {"operator": self.operator_view(user["id"]), "node": node_result}
 
     def delete_operator(self, identifier: str) -> dict[str, Any]:

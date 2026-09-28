@@ -1240,6 +1240,102 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 f"心跳收敛不该向节点出站，实际发了: {node_calls}",
             )
 
+    def test_session_revocation_is_pushed_to_node_immediately(self) -> None:
+        """登出 / 改密 / 停用推进会话代数后，当场把新投影推给归属节点。
+
+        节点票校验拿本地投影里的代数对账；只靠心跳同步的话，旧票在节点上还能用到
+        下一次心跳（15 秒）。推不到节点时登出照常成功，由心跳兜底。
+        """
+        import urllib.error
+
+        node_calls: list[dict] = []
+        node_down = False
+
+        class _FakeResponse:
+            def read(self) -> bytes:
+                return b'{"result": {"ok": true}}'
+
+            def __enter__(self) -> "_FakeResponse":
+                return self
+
+            def __exit__(self, *exc: object) -> bool:
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            if node_down:
+                raise urllib.error.URLError("connection refused")
+            node_calls.append(json.loads(request.data.decode("utf-8")))
+            return _FakeResponse()
+
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=fake_urlopen):
+            settings = Settings(
+                role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            node_id = service.create_node(name="node-a", public_url="https://node-a.example")["node"]["id"]
+            user_id = service.create_user(
+                username="alice", password="password-123", node_id=node_id
+            )["user"]["id"]
+
+            def login() -> str:
+                response = client.post(
+                    "/auth/login", json={"username": "alice", "password": "password-123"}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()["result"]["node_token"]
+
+            def rpc(method: str, params: dict) -> dict:
+                response = client.post(
+                    "/rpc",
+                    headers={"Authorization": "Bearer admin-test"},
+                    json={"method": method, "params": params},
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()["result"]
+
+            def pushed() -> list[dict]:
+                calls = [c["params"] for c in node_calls if c["method"] == "user_projection_upsert"]
+                node_calls.clear()
+                return calls
+
+            def epoch() -> int:
+                return int(service.store.get_user(user_id)["session_epoch"])
+
+            token = login()
+            node_calls.clear()
+            logout = client.post("/auth/logout", headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual(logout.status_code, 200, logout.text)
+            self.assertEqual(
+                [(p["user_id"], p["session_epoch"]) for p in pushed()], [(user_id, epoch())]
+            )
+
+            # 只改显示名不动代数，也就不推。
+            rpc("admin_operator_update", {"user_id": user_id, "display_name": "Alice"})
+            self.assertEqual(pushed(), [])
+
+            rpc("admin_operator_update", {"user_id": user_id, "password": "password-123"})
+            self.assertEqual([p["session_epoch"] for p in pushed()], [epoch()])
+
+            # 节点不可达：登出照常成功，代数在库里照常推进。
+            token = login()
+            before = epoch()
+            node_down = True
+            logout = client.post("/auth/logout", headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual(logout.status_code, 200, logout.text)
+            self.assertTrue(logout.json()["result"]["logged_out"])
+            self.assertEqual(epoch(), before + 1)
+            node_down = False
+
+            rpc("admin_operator_set_active", {"user_id": user_id, "active": False})
+            self.assertEqual(
+                [(p["active"], p["session_epoch"]) for p in pushed()], [(False, epoch())]
+            )
+
     def test_runtime_config_strips_retired_isolation_default_mode(self) -> None:
         from awb_common.node_ops import NodeOperations
 

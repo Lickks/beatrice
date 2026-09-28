@@ -62,9 +62,12 @@ def authenticate(
             if projection_epoch is not None:
                 epoch = projection_epoch(user_id)
                 # 登出 / 改密码 / 停用会把这个人属下的票整体作废。节点票是签名票、
-                # 没有吊销名单，只能拿这个计数对账。None = 本节点还没有此人的投影，
-                # 按不匹配处理（fail-closed）：否则刚被摘掉投影的账号还能拿旧票接着用。
-                if epoch is None or int(epoch) != int(claims["session_epoch"]):
+                # 没有吊销名单，只能拿这个计数对账：票的代数比本地投影旧 = 已撤销。
+                # 票比投影新只说明投影还没同步到（控制面只按当前代数签票），照常放行，
+                # 否则刚改完密码重新登录的人要被拒到下一次心跳。
+                # None / 0 = 本节点还没有此人的投影、或是没有代数的旧格式投影，按撤销
+                # 处理（fail-closed）：否则刚被摘掉投影的账号还能拿旧票接着用。
+                if not epoch or int(claims["session_epoch"]) < int(epoch):
                     raise HTTPException(
                         status_code=401,
                         detail={"error": "session was revoked", "code": "auth_session_revoked"},

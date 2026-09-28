@@ -308,16 +308,22 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
         return _result(heartbeat)
 
-    def _push_user_projection(node_id: str, user: dict[str, Any]) -> dict[str, Any] | None:
+    def _push_user_projection(
+        node_id: str, user: dict[str, Any], *, timeout: float = 45
+    ) -> dict[str, Any] | None:
         try:
             return _node_admin_call(
                 node_id,
                 "user_projection_upsert",
                 service.projection_payload(user),
-                timeout=45,
+                timeout=timeout,
             )
         except ControlPlaneError as error:
             return {"ok": False, "error": str(error), "code": "projection_push_failed"}
+
+    # 吊销推送挂在登出 / 改密请求上同步跑；节点卡住时别把这些请求拖满 45 秒，
+    # 推不到有心跳兜底。
+    service.push_projection = lambda node_id, user: _push_user_projection(node_id, user, timeout=10)
 
     def _update_operator(params: dict[str, Any]) -> dict[str, Any]:
         current = service.operator_view(operator_identifier(params))
