@@ -267,6 +267,10 @@ def _passwd_by_uid(uid: int):
         return None
 
 
+#: useradd/userdel 走 NSS，接了 LDAP 之类时可能挂住；不设上限会永久占住请求线程。
+_USER_CMD_TIMEOUT_SEC = 30
+
+
 def ensure_unix_user(
     operator_name: str,
     *,
@@ -333,7 +337,10 @@ def ensure_unix_user(
     cmd = ["useradd", "-M", "-s", "/usr/sbin/nologin", "-u", str(uid), user]
     # -M: do not create /home/<user> under the distro default; we own
     # personal_root/home via ensure_os_tree instead.
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_USER_CMD_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired as e:
+        raise IsolationError(f"useradd {user!r} timed out", "isolation_useradd_failed") from e
     if proc.returncode != 0:
         try:
             entry = pwd.getpwnam(user)
@@ -373,7 +380,10 @@ def remove_unix_user(user: str) -> bool:
         pwd.getpwnam(user)
     except KeyError:
         return False
-    proc = subprocess.run(["userdel", user], capture_output=True, text=True)
+    try:
+        proc = subprocess.run(["userdel", user], capture_output=True, text=True, timeout=_USER_CMD_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired:
+        return False
     return proc.returncode == 0
 
 

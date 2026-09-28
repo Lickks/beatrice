@@ -180,12 +180,18 @@ def make_engine(cfg: MysqlConfig) -> Engine:
     ``pool_pre_ping`` 挡的是 MySQL 侧 ``wait_timeout`` 掐掉的空闲连接：管理端半天
     没人点，下一次点开就吃一个 "MySQL server has gone away"。``pool_recycle`` 按
     默认 8 小时之前主动换连接。
+
+    连接池 10+20：同步路由跑在 40 线程的 anyio 池里，默认 5+10 在并发高时会让
+    线程在取连接上排队（最长 ``pool_timeout`` 30s）。每个进程最多 30 条，
+    控制面 + 执行节点合计别超过 MySQL ``max_connections``（默认 151）。
     """
     return create_engine(
         cfg.sqlalchemy_url(),
         connect_args=cfg.sqlalchemy_connect_args(),
         pool_pre_ping=True,
         pool_recycle=3600,
+        pool_size=10,
+        max_overflow=20,
         future=True,
     )
 
