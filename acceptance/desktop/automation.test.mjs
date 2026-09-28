@@ -53,7 +53,9 @@ async function deleteAutomation(name) {
   await press(page.getByRole('menuitem', { name: '删除自动化' }).first());
   const dialog = page.getByRole('alertdialog');
   await dialog.waitFor();
-  await press(dialog.getByRole('button', { name: /^(停止并删除|删除)$/ }).first());
+  // 删除时要选它已生成的任务怎么处理：一并删除。确认按钮随选项变成「删除自动化和任务」。
+  await press(dialog.getByRole('radio', { name: /^删除任务/ }).first());
+  await press(dialog.getByRole('button', { name: /删除自动化/ }).first());
   await cell.waitFor({ state: 'detached' });
 }
 
@@ -61,7 +63,8 @@ before(async () => { ({ page } = await app()); });
 
 after(async () => {
   try {
-    for (const name of created) await deleteAutomation(name).catch(() => {});
+    // 删不掉要报出来：每分钟触发的任务留下会一直开新会话，拖垮后面的用例。
+    for (const name of created) await deleteAutomation(name);
   } finally {
     await detach();
   }
