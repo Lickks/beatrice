@@ -389,7 +389,7 @@ import {
   startAutoConnectHostsBackground,
 } from './remote-ssh';
 // AWB (Beatrice Server) — Token+HTTP remote; product path, not SSH.
-import { registerAwbIpc } from './awb';
+import { registerAwbIpc, runPendingAwbGhostTerminalTabsCleanup } from './awb';
 import {
   registerHookControlIpc,
   startHookControlAccount,
@@ -6834,6 +6834,19 @@ app.on('ready', async () => {
           mode: dbClientTakeover.mode,
         });
         return;
+      }
+      // AWB「退出登录→登录新账号」这条主路径会落在 auth:exit-local 已经拆掉本地
+      // DbClient、auth:enter-local 还没重建完的窗口里,把幽灵终端页签清理延后到了
+      // 这里(见 awb/ipc.ts runPendingAwbGhostTerminalTabsCleanup)。DbClient 刚确认
+      // 就绪,先补跑一次;没有待处理目标时是零开销的直接返回。放在 unchanged/worker/
+      // inproc-fallback 三个分支之前统一处理一次,这三个分支都要经过这里。失败只记
+      // 日志、不阻断后续 scheduler / embedding 等启动钩子——只是清理,不是就绪的前提。
+      try {
+        await runPendingAwbGhostTerminalTabsCleanup();
+      } catch (err) {
+        dbClientLog.warn('[DbClient] pending AWB ghost terminal tab cleanup failed (non-fatal):', {
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
       if (dbClientTakeover.mode === 'unchanged') {
         // 副窗口会再次走 localDb.ensureReady；同 owner 的 lifecycle client 已由首个

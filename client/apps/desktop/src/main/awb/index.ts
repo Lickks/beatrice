@@ -1,4 +1,9 @@
-export { registerAwbIpc, getAwbHttpClientOrNull, AWB_CHANGED_CHANNEL } from './ipc.js';
+export {
+  registerAwbIpc,
+  getAwbHttpClientOrNull,
+  runPendingAwbGhostTerminalTabsCleanup,
+  AWB_CHANGED_CHANNEL,
+} from './ipc.js';
 export {
   importLocalFolderAsWorkspace,
   sanitizeWorkspaceName,

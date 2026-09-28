@@ -37,10 +37,67 @@ import {
 } from './fsBridge.js';
 import { disposeRemoteTerminalSessions } from '../maker-ipc/terminal-handlers.js';
 import { deleteRemoteWorkspaceTerminalTabs } from '../localDb/ipc/workspaceTerminalTabs.js';
+import { isDbClientNotReadyError } from '../localDb/client/current.js';
+import { createLogger } from '../logger.js';
+
+const log = createLogger('awb/ipc');
 
 export const AWB_CHANGED_CHANNEL = 'awb:changed';
 
 let registered = false;
+
+/**
+ * 幽灵终端页签清理延后到本地 DbClient 就绪之后再补跑的目标身份
+ * (`${controlPlaneUrl}|${operator}`)。只有一个槛位：更晚的一次登录会直接覆盖
+ * 它——反正 deleteRemoteWorkspaceTerminalTabs() 是不分账号的一次性删表,谁的
+ * 登录把它清干净都一样,没必要按账号排队。
+ */
+let pendingGhostTerminalTabsCleanupOwner: string | null = null;
+
+function currentAwbOwnerKey(): string | null {
+  const credentials = readAwbSessionCredentials();
+  if (!credentials) return null;
+  return `${resolveAwbControlPlaneUrl(credentials, readAwbState().lastControlPlaneUrl)}|${credentials.operator}`;
+}
+
+/**
+ * 删掉上一个身份留下的 awb:// / ssh:// 终端页签行,成功后把归属标记写成
+ * `targetOwner`。本地 DbClient 尚未就绪(「退出登录→登录新账号」这条主路径:
+ * auth:exit-local 已经 teardown、auth:enter-local 还没重建完)时不重试等、
+ * 也不吞掉——记下目标,交给 `runPendingAwbGhostTerminalTabsCleanup` 在 DbClient
+ * 就绪后补跑;owner 标记这里不写,身份仍算"未清理",不会漏删。除此以外的真实
+ * 失败原样往上抛,不静默吞掉。
+ */
+async function cleanupGhostTerminalTabsOrDefer(targetOwner: string): Promise<void> {
+  try {
+    await deleteRemoteWorkspaceTerminalTabs();
+  } catch (err) {
+    if (!isDbClientNotReadyError(err)) throw err;
+    pendingGhostTerminalTabsCleanupOwner = targetOwner;
+    log.warn(
+      'ghost terminal tab cleanup deferred: local DbClient not ready yet, retrying once it comes up',
+      { error: err instanceof Error ? err.message : String(err) },
+    );
+    return;
+  }
+  setAwbTerminalTabsOwner(targetOwner);
+}
+
+/**
+ * 挂在本地 DbClient 就绪钩子(registerLocalDbIpc 的 onReady)上,每次 DbClient
+ * 变为就绪都会调一次。没有待处理目标时是零开销的直接返回。
+ *
+ * 就绪之后先核对「当前 AWB 身份」是否还是当初调度这次清理时的目标——等待期间
+ * 用户可能又登出/登了别的账号,那次目标已经过期,交给（已经覆盖了这个槛位的）
+ * 更新的那次登录自己的调度去处理,这里不删、不写标记。
+ */
+export async function runPendingAwbGhostTerminalTabsCleanup(): Promise<void> {
+  const target = pendingGhostTerminalTabsCleanupOwner;
+  if (!target) return;
+  pendingGhostTerminalTabsCleanupOwner = null;
+  if (currentAwbOwnerKey() !== target) return;
+  await cleanupGhostTerminalTabsOrDefer(target);
+}
 
 function broadcast(snap: AwbPublicSnapshot): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -111,14 +168,14 @@ export function registerAwbIpc(): void {
         await clearAwbSessionMap();
         // 本地终端页签表按 workspaceKey 分桶,不认 operator —— 登录后账号变了就把
         // 上一个账号留下的 awb:// / ssh:// 页签行清掉,否则新账号打开同名工作区会
-        // 看到"幽灵页签"。标记为 null(老用户升级,字段刚上线)只记身份不删行。
+        // 看到"幽灵页签"。标记为 null(老用户升级,字段刚上线)只记身份不删行,
+        // 不需要经过 cleanupGhostTerminalTabsOrDefer(没有行要删,不碰 DbClient)。
         const terminalTabsOwner = `${controlPlaneUrl}|${credentials.operator}`;
         const priorTerminalTabsOwner = readAwbTerminalTabsOwner();
-        if (priorTerminalTabsOwner !== null && priorTerminalTabsOwner !== terminalTabsOwner) {
-          await deleteRemoteWorkspaceTerminalTabs();
-        }
-        if (priorTerminalTabsOwner !== terminalTabsOwner) {
+        if (priorTerminalTabsOwner === null) {
           setAwbTerminalTabsOwner(terminalTabsOwner);
+        } else if (priorTerminalTabsOwner !== terminalTabsOwner) {
+          await cleanupGhostTerminalTabsOrDefer(terminalTabsOwner);
         }
         const snap = saveAwbSessionCredentials(credentials);
         broadcast(snap);

@@ -104,6 +104,9 @@ vi.mock('../store.js', () => ({
   ) => credentials?.controlPlaneUrl ?? last ?? 'http://baked.example.test',
   saveAwbSessionCredentials: (c: { operator: string; controlPlaneUrl?: string }) => {
     H.saveAwbSessionCredentials(c);
+    // 落到受控替身里,好让「DbClient 就绪后补跑清理」这类跨调用读 readAwbSessionCredentials()
+    // 的逻辑,在测试里看到的是登录之后真实生效的身份,不是登录之前那个 stale 值。
+    H.storedPrevious = { operator: c.operator, controlPlaneUrl: c.controlPlaneUrl };
     return { configured: true, operator: c.operator, controlPlaneUrl: c.controlPlaneUrl ?? '' };
   },
   setAwbTerminalTabsOwner: (owner: string | null) => {
@@ -156,7 +159,7 @@ vi.mock('../../authManager.js', () => ({
 }));
 
 import { ipcMain } from 'electron';
-import { registerAwbIpc } from '../ipc.js';
+import { registerAwbIpc, runPendingAwbGhostTerminalTabsCleanup } from '../ipc.js';
 
 function getHandler(channel: string) {
   const handlers = (ipcMain as unknown as { __handlers: Map<string, (...a: unknown[]) => unknown> })
@@ -307,6 +310,72 @@ describe('awb:login 终端页签归属标记', () => {
     const handler = getHandler('awb:login');
     await handler({}, 'alice', 'new-pw', 'http://cp.example');
     expect(H.deleteRemoteWorkspaceTerminalTabs).not.toHaveBeenCalled();
+    expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
+  });
+});
+
+describe('awb:login 换身份时本地 DbClient 尚未就绪(退出本地模式→重新登录边界)——清理延后补跑', () => {
+  // 复现:「退出登录」经 auth:exit-local 先 teardown 本地 DbClient,重新登录一个
+  // 全新 / 不同的 operator 时,这段幽灵页签清理会在 DbClient 重建完成前(auth:enter-local
+  // 还没跑到)抢先执行,撞上 getDbClient() 抛出的 "DbClient not ready"。删除只是清理,
+  // 不该拖垮整次登录,但也不能一遇到就永久跳过 —— 「退出登录→登录另一个账号」是主路径,
+  // 每次都会落在这个窗口里,直接跳过等于这条路径上的清理永远失效。正确做法是把这次
+  // 清理延后到 DbClient 真正就绪之后,由 runPendingAwbGhostTerminalTabsCleanup 补跑。
+  async function loginBobWhileDbClientNotReady() {
+    H.storedPrevious = { operator: 'alice', controlPlaneUrl: 'http://cp.example' };
+    H.storedTerminalTabsOwner = 'http://cp.example|alice';
+    H.loginAwb.mockResolvedValue({
+      ...NEW_CREDENTIALS_BASE,
+      operator: 'bob',
+      controlPlaneUrl: 'http://cp.example',
+    });
+    H.deleteRemoteWorkspaceTerminalTabs.mockRejectedValueOnce(new Error('DbClient not ready'));
+    const handler = getHandler('awb:login');
+    return handler({}, 'bob', 'pw', 'http://cp.example');
+  }
+
+  it('1. 未就绪时登录:登录成功,此时不删、不写回标记', async () => {
+    const result = await loginBobWhileDbClientNotReady();
+    expect(result).toMatchObject({ operator: 'bob' });
+    // 尝试过一次(撞上 DbClient not ready),但没有删成功。
+    expect(H.deleteRemoteWorkspaceTerminalTabs).toHaveBeenCalledTimes(1);
+    // owner 标记不写回:身份仍算"未清理",留给 DbClient 就绪后补跑,不会漏删。
+    expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
+  });
+
+  it('2. 之后新账号的 DbClient 就绪:幽灵页签被删掉,owner 标记写回新身份', async () => {
+    await loginBobWhileDbClientNotReady();
+    // 模拟 registerLocalDbIpc 的 onReady 钩子在 DbClient 就绪后调用补跑;
+    // 这次 deleteRemoteWorkspaceTerminalTabs 没有预设失败,走默认实现(成功)。
+    await runPendingAwbGhostTerminalTabsCleanup();
+    // 登录时失败一次 + 补跑成功一次 = 2 次。
+    expect(H.deleteRemoteWorkspaceTerminalTabs).toHaveBeenCalledTimes(2);
+    expect(H.setAwbTerminalTabsOwner).toHaveBeenCalledTimes(1);
+    expect(H.setAwbTerminalTabsOwner).toHaveBeenCalledWith('http://cp.example|bob');
+  });
+
+  it('3. 就绪后发现账号已经又换了:不删、不改标记', async () => {
+    await loginBobWhileDbClientNotReady();
+    // 等待期间身份又变了(比如又登出/登了第三个账号)——这里不走完整登录流程,
+    // 只改受控的"当前身份"状态,单独隔离出「补跑时核对身份」这一步的行为。
+    H.storedPrevious = { operator: 'charlie', controlPlaneUrl: 'http://cp.example' };
+    await runPendingAwbGhostTerminalTabsCleanup();
+    // 补跑发现当前身份不是 bob,直接放弃这次目标,不会再调用删除。
+    expect(H.deleteRemoteWorkspaceTerminalTabs).toHaveBeenCalledTimes(1);
+    expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
+  });
+
+  it('删除幽灵页签撞到非瞬时错误 → 仍按原有行为让登录失败,不会被当成"未就绪"延后', async () => {
+    H.storedPrevious = { operator: 'alice', controlPlaneUrl: 'http://cp.example' };
+    H.storedTerminalTabsOwner = 'http://cp.example|alice';
+    H.loginAwb.mockResolvedValue({
+      ...NEW_CREDENTIALS_BASE,
+      operator: 'bob',
+      controlPlaneUrl: 'http://cp.example',
+    });
+    H.deleteRemoteWorkspaceTerminalTabs.mockRejectedValueOnce(new Error('disk full'));
+    const handler = getHandler('awb:login');
+    await expect(handler({}, 'bob', 'pw', 'http://cp.example')).rejects.toThrow();
     expect(H.setAwbTerminalTabsOwner).not.toHaveBeenCalled();
   });
 });
