@@ -99,21 +99,24 @@ def test_k04_disabled_plugin_has_no_effect_in_new_session(me: Node, workspace: s
                 f"在 plugin_list 里生效了，但对新会话实际加载的插件没有效果，这是产品现状。"
             )
         else:
-            model = pick_cheap_model(me, "codex")
-
-            def run() -> dict:
+            # thread/start 回的 disabledPluginIds 只回显本线程请求里带的禁用列表，不反映全局配置；
+            # 新连上的 app-server 客户端看到的插件状态和已加载的 hook 才是新会话实际用的。
+            def run() -> tuple[dict, dict]:
                 b = CodexBridge(me.url, me.token)
                 try:
                     b.initialize()
-                    return b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
+                    return b.request("plugin/list", {}), b.request("hooks/list", {})
                 finally:
                     b.close()
 
-            result = retry_on_disconnect(run)
-            disabled_ids = result.get("disabledPluginIds") or []
-            assert "ponytail@ponytail" in disabled_ids, (
-                f"thread/start 返回的 disabledPluginIds 里没有 ponytail@ponytail："
-                f"{disabled_ids!r} —— plugin_set_enabled 对新 thread 没有生效，这是产品现状。"
+            plugins, hooks = retry_on_disconnect(run)
+            entry = next(
+                (p for m in plugins["marketplaces"] for p in m["plugins"] if p["id"] == "ponytail@ponytail"), None
+            )
+            hook_keys = [h["key"] for d in hooks["data"] for h in d["hooks"]]
+            assert entry is not None and entry["enabled"] is False, f"codex plugin/list 没有反映禁用：{entry!r}"
+            assert not any(k.startswith("ponytail@ponytail:") for k in hook_keys), (
+                f"禁用后 codex 仍加载 ponytail 的 hook：{hook_keys!r}"
             )
     finally:
         me.must("plugin_set_enabled", {"agent": agent, "name": "ponytail", "enabled": True})

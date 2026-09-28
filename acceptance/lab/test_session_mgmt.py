@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 import time
 
 import pytest
 
 from bridge import BridgeError, ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
 from lab import Node, acc_name
-from test_agent_dialog import CLAUDE_BIN, _cwd_for
+from test_agent_dialog import CLAUDE_BIN, _cwd_for, _write_probe_claude, _write_probe_codex
 
 
 @pytest.mark.case("O-01")
@@ -69,26 +72,55 @@ def test_o01_admin_lists_and_force_stops_running_session(me: Node, cp, workspace
 
 
 @pytest.mark.case("O-02")
-def test_o02_orphan_reap_does_not_leave_stale_occupancy(me: Node) -> None:
-    """进程意外退出留下孤儿会话，执行回收 → 不再占用。
+@pytest.mark.nightly
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_o02_daemon_crash_self_heals_for_new_session(cp, tmp_account, engine: str) -> None:
+    """引擎守护进程意外退出 → 下一条新会话自动恢复，照常能用。
 
-    黑盒范围内够不到真正让某个「轮」的子进程半路死掉再触发回收的手段——
-    `orphan_reap`（``/internal/admin/orphans/reap``）只认节点自己的
-    ``ProcessRegistry``，而全仓搜索找不到任何 ``ProcessRegistry.register()`` 的调用点
-    （见 server/execution-node/awb_node/session/process_registry.py 与
-    server/execution-node/awb_node/app.py:425）。也就是说当前架构下这张表永远是空的，
-    orphan_reap 目前无货可收。这里只能验证它本身可安全重复调用、不报错、
-    不误杀任何东西（``reaped`` 为空列表），并如实记录这一发现。
+    临时号独占自己的守护进程，杀掉它不影响公用账号。
     """
-    resp = me.rpc("agent_capabilities", {"agent": "claude-code"})  # 占位：确认 node 在线可用
-    assert resp.ok
+    if shutil.which("docker") is None:
+        pytest.skip("需要 docker exec 进节点容器杀进程，只在测试机上跑")
+    acct = tmp_account()
+    node = acct.login()
+    ws = acc_name("ws")
+    node.must("workspace_create", {"name": ws})
+    cwd = _cwd_for(node, ws)
+    agent = "claude-code" if engine == "claude" else "codex"
+    model = pick_cheap_model(node, agent)
+    probe = _write_probe_claude if engine == "claude" else _write_probe_codex
+    # 先跑一轮，确保守护进程起来了。
+    probe(node, cwd, model, "ACC_O02_A", "o02a.txt")
 
-    pytest.fail(
-        "O-02 无法通过 Server 对外入口（/rpc、/fs/*、cc-mgr、codex-app-server）复现"
-        "「进程意外退出留下孤儿会话」的前置条件：orphan_reap 依赖的"
-        "ProcessRegistry.register() 在当前 daemon 架构下没有任何调用点（见测试 docstring），"
-        "这是产品现状，不是测试没写对；保持红色，不放宽断言。"
+    pattern = "cc-mgr.mjs daemon" if engine == "claude" else "app-server --listen"
+    killed = subprocess.run(
+        ["docker", "exec", "beatrice-node-a", "pkill", "-9", "-u", f"awb_{acct.username}", "-f", pattern],
+        capture_output=True,
+        text=True,
     )
+    assert killed.returncode == 0, f"没找到 {acct.username} 的 {engine} 守护进程：{killed.stderr}"
+
+    # 不重试：守护进程死了之后的第一条新会话就该成功。
+    b = ClaudeBridge(node.url, node.token) if engine == "claude" else CodexBridge(node.url, node.token)
+    try:
+        if engine == "claude":
+            b.hello()
+            b.start(
+                session_id=acc_name("sess"),
+                cwd=cwd,
+                model=model,
+                permission_mode="bypassPermissions",
+                extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
+            )
+            b.send_text("Reply with exactly ACC_O02_B and nothing else.")
+        else:
+            b.initialize()
+            b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
+            b.turn_start("Reply with exactly ACC_O02_B and nothing else.")
+        turn = b.drain_turn(timeout=120.0)
+    finally:
+        b.close()
+    assert "ACC_O02_B" in json.dumps(turn, ensure_ascii=False), f"守护进程被杀后新会话没跑通：{turn!r}"[:2000]
 
 
 @pytest.mark.case("O-03")
