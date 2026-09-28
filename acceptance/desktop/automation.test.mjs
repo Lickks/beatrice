@@ -22,7 +22,9 @@ async function closeDialog() {
 async function newAutomation(name, project) {
   await closeDialog();
   await go(page, '#/cc-agent/scheduled');
-  await press(page.getByRole('button', { name: '新建自动化', exact: true }).first());
+  const create = page.getByRole('button', { name: '新建自动化', exact: true }).first();
+  await create.waitFor({ timeout: 30_000 }); // 自动化页首次打开要等列表载入
+  await press(create);
   const dialog = form();
   await dialog.getByPlaceholder('为这个自动化命名').fill(name);
   // 项目：提示词下面那个项目按钮。
