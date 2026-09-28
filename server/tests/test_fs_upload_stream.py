@@ -388,3 +388,39 @@ def test_fs_write_bytes_still_available_for_small_callers(tmp_path: Path) -> Non
     result = fs_write_bytes(target.parent, "small.bin", b"tiny")
     assert result["written"] is True and result["size"] == 4
     assert target.read_bytes() == b"tiny"
+
+
+def test_fs_upload_quota_wait_does_not_block_event_loop(tmp_path: Path, monkeypatch) -> None:
+    """配额重算要等（最长 10s）：等待必须在线程里，事件循环照常调度别的协程。"""
+    import time
+
+    import awb_common.quota.disk as quota_disk
+    import awb_node.app as node_app
+
+    operator = _make_operator(tmp_path, uid=None, gid=None)
+    ws_root = tmp_path / "personal" / "workspaces" / "proj"
+    ws_root.mkdir(parents=True)
+    monkeypatch.setattr(quota_disk, "ensure_can_write", lambda *a, **k: time.sleep(0.3))
+
+    async def run() -> int:
+        ticks = 0
+
+        async def ticker() -> None:
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        task = asyncio.create_task(ticker())
+        await node_app._fs_upload_stream(
+            _AsyncUploadFile(PAYLOAD),
+            root=ws_root,
+            rel="up/hello.bin",
+            operator=operator,
+            limit=512 * 1024 * 1024,
+            settings=None,
+        )
+        task.cancel()
+        return ticks
+
+    assert asyncio.run(run()) >= 10

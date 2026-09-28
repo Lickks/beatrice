@@ -311,7 +311,8 @@ async def _fs_upload_stream(
             if total > limit:
                 raise _StagedUploadTooLarge(limit)
             if operator:
-                quota_mod.ensure_can_write(operator, settings, delta=total)
+                # 缓存过期时要等整树重算（最长 10s），不能压在事件循环上。
+                await asyncio.to_thread(quota_mod.ensure_can_write, operator, settings, delta=total)
             yield piece
 
     try:
@@ -795,7 +796,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                     status_code=413,
                     content={"error": f"file too large (max {limit} bytes)", "code": "fs_too_large"},
                 )
-            router._quota_check(ctx, delta=size)
+            await asyncio.to_thread(router._quota_check, ctx, delta=size)
             spawn = operator_fs.operator_spawn(settings, ctx.operator)
             put = await asyncio.to_thread(operator_fs.PutSession, spawn, target, size, overwrite)
             try:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -3800,26 +3801,41 @@ async def fs_stream_to_file(
     ``chunks`` 是 ``async for chunk in ...`` 的字节块迭代器（如
     ``file.read(UPLOAD_STREAM_CHUNK_BYTES)`` 按固定块分片），禁止一次读全。
     返回写入字节数。
+
+    所有磁盘操作都走 ``asyncio.to_thread``：慢盘上的 write/fsync 留在事件循环
+    上会冻住节点上所有人的会话流。
     """
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # parent 目录 chown 语义与 fs_write_bytes 一致（mkdir 之后交给 operator）。
-    chown_path_to_operator(target.parent, uid=owner_uid, gid=owner_gid)
-    temporary = target.parent / f"{UPLOAD_TMP_PREFIX}{uuid.uuid4().hex}.tmp"
-    total = 0
-    try:
-        with temporary.open("wb") as handle:
-            async for chunk in chunks:
-                handle.write(chunk)
-                total += len(chunk)
+
+    def prepare() -> Any:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # parent 目录 chown 语义与 fs_write_bytes 一致（mkdir 之后交给 operator）。
+        chown_path_to_operator(target.parent, uid=owner_uid, gid=owner_gid)
+        return temporary.open("wb")
+
+    def seal(handle: Any) -> None:
+        with handle:
             handle.flush()
             os.fsync(handle.fileno())
         # 临时文件与最终文件是同一个 inode：落位前 chown/chmod 即最终文件的
         # 属主与 mode（0o644，与 fs_write_bytes 现状一致）。
         chown_path_to_operator(temporary, uid=owner_uid, gid=owner_gid, mode=0o644)
         os.replace(temporary, target)
+
+    def discard(handle: Any) -> None:
+        handle.close()
+        temporary.unlink(missing_ok=True)
+
+    temporary = target.parent / f"{UPLOAD_TMP_PREFIX}{uuid.uuid4().hex}.tmp"
+    total = 0
+    handle = await asyncio.to_thread(prepare)
+    try:
+        async for chunk in chunks:
+            await asyncio.to_thread(handle.write, chunk)
+            total += len(chunk)
+        await asyncio.to_thread(seal, handle)
         return total
     finally:
-        temporary.unlink(missing_ok=True)
+        await asyncio.to_thread(discard, handle)
 
 
 def fs_mkdir(
