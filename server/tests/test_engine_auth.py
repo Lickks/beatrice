@@ -54,6 +54,7 @@ class EngineAuthTests(unittest.TestCase):
                 "ANTHROPIC_MODEL",
                 engine_auth.REFRESH_VIA_CLI_ENV,
                 "AWB_CLAUDE_BIN",
+                "HOME",
             )
         }
         # 默认关掉 CLI 委托:多数用例打桩 _request_refresh,而 CLI 路径跑在它之前,
