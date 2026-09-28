@@ -88,7 +88,10 @@ for (const engine of ['Claude', 'Codex']) {
     await waitSessionIdle(page, id);
     assert.equal(await n.readOperatorFile(`${HOME}/${denyName}`), null, '拒绝后不应写出文件');
     // 拒绝后会话还能继续。
-    await sendChatMessage(page, '只回复 CONTINUE。');
-    await page.getByText('CONTINUE', { exact: true }).first().waitFor({ timeout: 120_000 });
+    // 用随机加法题：让模型「只回复某个词」时它可能翻译成中文。
+    const a = 1000 + Math.floor(Math.random() * 8000);
+    const b = 1000 + Math.floor(Math.random() * 8000);
+    await sendChatMessage(page, `请计算 ${a} 加 ${b}，只回复结果数字，不要任何其他内容。`);
+    await page.getByText(String(a + b)).first().waitFor({ timeout: 120_000 });
   });
 }

@@ -160,7 +160,7 @@ test(acc.case('D-29', '会话里切换模型后发消息，这条用的是新模
   const { id, q } = await askInNewSession('Claude');
   await waitReply(q.answer);
   await waitSessionIdle(page, id);
-  const other = 'deepseek-flash';
+  const other = 'gpt-5.6-terra'; // lab 网关的 Claude 通道上 deepseek-flash 不通，换一个能用的
   const before = await turnsOf(other);
   await chooseModel(page, other);
   const q2 = question();
