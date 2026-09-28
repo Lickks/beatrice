@@ -11,6 +11,7 @@ import { extractIpcError } from '@/utils/ipcError';
 import { Tip } from '@/components/ui/tooltip';
 import { useAgentCapabilities, type ModelDescriptor } from '@/hooks/useAgentCapabilities';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
+import { getDefaultModelForVendor } from '@/lib/modelDefinitions';
 import { useProviders } from '@/hooks/useProviders';
 import {
   sessionModelSupportsFastMode,
@@ -42,6 +43,7 @@ import {
   parsePreRunHookTimeoutMs,
   resolveScheduleGenerationProviderId,
   resolveScheduleModelEfforts,
+  resolveScheduleModelFallback,
   usesBoundSessionGenerationModel,
 } from '../lib/scheduleFormLogic';
 import type { RunMode, ScheduleFormState } from '../hooks/useScheduleForm';
@@ -164,6 +166,16 @@ export function ScheduleFormDialog({
   const effectiveHasFastMode = awbCatalog.active
     ? Boolean(awbCatalog.capabilities?.hasFastMode)
     : Boolean(caps.capabilities?.hasFastMode);
+  // 该 agent 目录当前的"起点模型"——已下架的显式模型(上次用过的 / 编辑打开的旧存量)
+  // 校准时的落点,与 resolveScheduleModelFallback 配对使用。AWB 会话直接用 Server 已经
+  // 算好的 startModel;本机会话复用聊天新会话同一套目录默认口径(getDefaultModelForVendor),
+  // 不在这里另起一套排序。目录还没到位(本机 capabilities 未拉回)时给 null,不拿冷启动
+  // 占位 id 顶上——resolveScheduleModelFallback 会因为它不在 availableModels 里而按兵不动。
+  const catalogDefaultModelId = useMemo<string | null>(() => {
+    if (awbCatalog.active) return awbCatalog.startModel;
+    if (!caps.capabilities) return null;
+    return getDefaultModelForVendor(form.agentKind === 'codex' ? 'codex' : 'cc').id || null;
+  }, [awbCatalog.active, awbCatalog.startModel, caps.capabilities, form.agentKind]);
   const { providers } = useProviders();
   // "运行会话"三态(fresh / persistent / bound)与心跳形态派生值。
   // hasRealBinding = targetSessionId 为真实会话 id(B 已绑 / C 已选 / MCP 手绑),
@@ -517,8 +529,42 @@ export function ScheduleFormDialog({
   // 显式模型,下次 fire runner setModel 反向改掉绑定会话的模型。
   useEffect(() => {
     if (form.targetSessionId.trim()) return;
-    if (!form.model) setField('model', getScheduleDefaultModel(form.agentKind));
-  }, [form.model, form.agentKind, form.targetSessionId, setField]);
+    if (!form.model) {
+      setField('model', getScheduleDefaultModel(form.agentKind));
+      return;
+    }
+    // 三级回退挑出的默认(上次建任务选的 / 对话上次选的)、切引擎时重算的默认、
+    // 或编辑打开的存量任务model,都可能是目录已经下架的旧值 —— getScheduleDefaultModel
+    // 是纯函数拿不到目录,只能在这里(拿到 effectiveAvailableModels 的地方)校准一次。
+    // 目录未就绪(undefined)或模型仍在目录里时 resolveScheduleModelFallback 原样返回,
+    // 不产生多余的 setField(见其内部 isExplicitScheduleModelUnavailable 短路)。
+    const next = resolveScheduleModelFallback({
+      model: form.model,
+      availableModels: effectiveAvailableModels,
+      catalogDefaultModelId,
+    });
+    if (next !== form.model) setField('model', next);
+  }, [
+    form.model,
+    form.agentKind,
+    form.targetSessionId,
+    effectiveAvailableModels,
+    catalogDefaultModelId,
+    setField,
+  ]);
+
+  // 编辑已有自动化时,存量 model 若已从目录下架:上面那条 effect 会静默换成目录当前
+  // 起点模型,但用户带着记忆点“保存”时不该毫无知觉地发现模型变了 —— 目录到位后
+  // 一次性提示(与提交时的 modelUnavailable 文案同源),不阻塞编辑本身。
+  const initialModel = initial?.model;
+  useEffect(() => {
+    if (!open || !isEdit || !initialModel) return;
+    if (isExplicitScheduleModelUnavailable(initialModel, effectiveAvailableModels)) {
+      toast.warning(t('scheduler.editor.validation.modelUnavailable', { model: initialModel }));
+    }
+    // initialId 而非 initial 对象引用作依赖:父层每次渲染都可能给出新的 Schedule 对象
+    // 引用,只按 id/model 变化重新判定,避免同一条任务反复弹同一条提示。
+  }, [open, isEdit, initialId, initialModel, effectiveAvailableModels, t]);
 
   useEffect(() => {
     if (!currentModelEfforts || !form.effort) return;

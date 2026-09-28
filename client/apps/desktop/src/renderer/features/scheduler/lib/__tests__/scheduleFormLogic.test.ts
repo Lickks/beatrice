@@ -35,6 +35,7 @@ import {
   needsBoundSessionGenerationRouteResolution,
   resolveScheduleGenerationProviderId,
   resolveScheduleModelEfforts,
+  resolveScheduleModelFallback,
   resolveTemplateAgentFields,
   sessionAgentKindToScheduleAgentKind,
   shouldFollowBoundSessionGenerationRoute,
@@ -273,6 +274,58 @@ describe('isExplicitScheduleModelUnavailable', () => {
   it('allows blank follow-session semantics and available explicit models', () => {
     expect(isExplicitScheduleModelUnavailable('', [])).toBe(false);
     expect(isExplicitScheduleModelUnavailable('available-model', [{ id: 'available-model' }])).toBe(false);
+  });
+});
+
+describe('resolveScheduleModelFallback', () => {
+  it('keeps a model that is still in the catalog', () => {
+    expect(
+      resolveScheduleModelFallback({
+        model: 'claude-sonnet-4-6',
+        availableModels: [{ id: 'claude-sonnet-4-6' }, { id: 'claude-opus-5' }],
+        catalogDefaultModelId: 'claude-opus-5',
+      }),
+    ).toBe('claude-sonnet-4-6');
+  });
+
+  it('does not touch the value while the catalog snapshot is not ready yet', () => {
+    expect(
+      resolveScheduleModelFallback({
+        model: 'deepseek-v4-flash-0731',
+        availableModels: undefined,
+        catalogDefaultModelId: 'gpt-5.5',
+      }),
+    ).toBe('deepseek-v4-flash-0731');
+  });
+
+  // 复现 2026-09 报的 bug:上次用过 / 上次对话选过的模型已从目录下架,三级回退
+  // (getScheduleDefaultModel)仍会把它当默认值填进表单,新建自动化点"创建"直接
+  // 撞上"模型已不可用"的提交拦截。修复前该断言会失败(返回原样的下架 id)。
+  it('swaps a decommissioned explicit model for the catalog default', () => {
+    expect(
+      resolveScheduleModelFallback({
+        model: 'deepseek-v4-flash-0731',
+        availableModels: [{ id: 'gpt-5.5' }, { id: 'gpt-5.6-sol' }],
+        catalogDefaultModelId: 'gpt-5.5',
+      }),
+    ).toBe('gpt-5.5');
+  });
+
+  it('leaves the decommissioned model in place when the catalog default is unavailable too', () => {
+    expect(
+      resolveScheduleModelFallback({
+        model: 'deepseek-v4-flash-0731',
+        availableModels: [{ id: 'gpt-5.5' }],
+        catalogDefaultModelId: null,
+      }),
+    ).toBe('deepseek-v4-flash-0731');
+    expect(
+      resolveScheduleModelFallback({
+        model: 'deepseek-v4-flash-0731',
+        availableModels: [{ id: 'gpt-5.5' }],
+        catalogDefaultModelId: 'also-not-in-catalog',
+      }),
+    ).toBe('deepseek-v4-flash-0731');
   });
 });
 

@@ -53,6 +53,32 @@ export function isExplicitScheduleModelUnavailable(
 }
 
 /**
+ * 目录到位后，把已下架的显式模型换成该 agent 目录当前的起点模型。
+ *
+ * 三级回退(getScheduleDefaultModel)选出的"上次用过的模型"可能早已从目录下架 ——
+ * 它本身是纯函数、拿不到目录,校验只能在这里(拿到 effectiveAvailableModels 的
+ * 调用方)做。`catalogDefaultModelId` 由调用方按 agent 传入,直接复用已有的目录
+ * 默认口径,不在这里重新排序:AWB 会话传 useAwbRemoteCatalog 的 `startModel`
+ * (Server 已经算好"网关模式取目录第一个,订阅模式给一个"),本机会话传
+ * modelDefinitions.getDefaultModelForVendor 的结果(目录排序第一的默认可见模型)。
+ * availableModels 为 undefined(快照未就绪)或模型仍在目录里时原样返回,不抖动。
+ * 兜底本身也不在目录里(目录暂时为空)时同样原样返回,交给
+ * isExplicitScheduleModelUnavailable 在提交前拦一次并提示用户重新选择。
+ */
+export function resolveScheduleModelFallback(input: {
+  model: string;
+  availableModels: readonly { id: string }[] | undefined;
+  catalogDefaultModelId: string | null;
+}): string {
+  if (!isExplicitScheduleModelUnavailable(input.model, input.availableModels)) return input.model;
+  const fallback = input.catalogDefaultModelId;
+  if (fallback && input.availableModels?.some((candidate) => candidate.id === fallback)) {
+    return fallback;
+  }
+  return input.model;
+}
+
+/**
  * Resolve the provider represented by the schedule picker. An empty stored
  * providerId means "use the effective source", not "use the utility fallback
  * chain", so generation must materialize that source before crossing IPC.
