@@ -65,8 +65,6 @@ class Settings:
     control_signing_public_key: str | None = None
     node_heartbeat_interval_sec: float = 15.0
     node_offline_after_sec: float = 60.0
-    # Phase 5 hardening
-    orphan_max_age_sec: float = 3600.0
     # cc-mgr (Node Claude SDK) hosting — original remote Claude path.
     cc_mgr_bundle: Path | None = None
     cc_mgr_node: str = "node"
@@ -226,11 +224,6 @@ def load_settings(
             or os.environ.get("AWB_ADMIN_TOKEN")
             or cfg.get("admin_token")
             or Settings.admin_token
-        ),
-        orphan_max_age_sec=float(
-            os.environ.get("AWB_ORPHAN_MAX_AGE_SEC")
-            or cfg.get("orphan_max_age_sec")
-            or Settings.orphan_max_age_sec
         ),
     )
 

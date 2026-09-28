@@ -824,7 +824,7 @@ def build_bwrap_command(
     Intentional non-binds (deny by absence):
     - other operators under /data/operators/*
     - /data control plane (profiles, sqlite, ccmgr)
-    - /opt/awb/server and /opt/awb/control (supervisor code)
+    - /opt/awb/server (supervisor code)
 
     ``include_agent_tools=False`` (interactive /term): do not bind cc-mgr /
     extra Claude paths, and overlay any ``hide_paths`` with ``/dev/null`` so a

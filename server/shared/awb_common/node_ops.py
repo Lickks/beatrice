@@ -306,7 +306,6 @@ class NodeOperations:
         resources: Any,
         ccmgr: Any,
         codex: Any,
-        procs: Any,
         settings: Any,
         admin: AdminService | None = None,
     ) -> None:
@@ -315,7 +314,6 @@ class NodeOperations:
         self.resources = resources
         self.ccmgr = ccmgr
         self.codex = codex
-        self.procs = procs
         self.settings = settings
         self.admin = admin or AdminService(
             store,
@@ -323,7 +321,6 @@ class NodeOperations:
             settings=settings,
             ccmgr=ccmgr,
             codex=codex,
-            process_registry=procs,
         )
         self.engine_updates = (
             EngineRuntimeManager(Path(settings.data_dir))
@@ -342,12 +339,8 @@ class NodeOperations:
             "claude_status": self.claude_status,
             "session_list": self.session_list,
             "session_stop": lambda p: self.session_stop(str(p.get("session_id") or "")),
-            "orphan_reap": self.orphan_reap,
-            "credential_status": self.credential_status,
             "resource_snapshot": self.resource_snapshot,
             "subscription_status": self.claude_status,
-            "process_list": self.process_list,
-            "process_reap": self.orphan_reap,
             "ccmgr_status": self.ccmgr_status,
             "codex_status": self.codex_status,
             "client_log_list": self.client_log_list,
@@ -584,10 +577,6 @@ class NodeOperations:
         engine = str(session.get("engine") or "claude")
         # resume_id 按引擎存：Claude 是 SDK session uuid，Codex 是 app-server threadId。
         resume_id = str(session.get("resume_id") or "").strip()
-        killed = sum(
-            1 for process in self.procs.list_alive()
-            if str(process.get("session_id")) == session_id and self.procs.kill_turn(str(process["turn_id"]))
-        )
         notified = 0
         codex_daemons_not_notified = 0
         if engine == "codex":
@@ -607,7 +596,7 @@ class NodeOperations:
                 if codex_daemons_not_notified:
                     log.warning(
                         "session_stop: codex daemon 未能按会话停止（threadId 缺失或终止失败），"
-                        "session_id=%s；进程已杀、会话已标记 interrupted，但 daemon 内的该轮可能仍在跑",
+                        "session_id=%s；会话已标记 interrupted，但 daemon 内的该轮可能仍在跑",
                         session_id,
                     )
         else:
@@ -628,7 +617,6 @@ class NodeOperations:
             "ok": True,
             "session_id": session_id,
             "engine": engine,
-            "killed_processes": killed,
             "notified_daemons": notified,
             "codex_daemons_not_notified": codex_daemons_not_notified,
         }
@@ -676,56 +664,8 @@ class NodeOperations:
             log.warning("session_stop: codex thread/archive failed", exc_info=True)
             return False
 
-    def orphan_reap(self, params: dict[str, Any]) -> dict[str, Any]:
-        max_age = params.get("max_age_sec")
-        if max_age is None:
-            max_age = getattr(self.settings, "orphan_max_age_sec", 3600.0)
-        max_age = float(max_age)
-        if max_age <= 0:
-            raise NodeOpsError("max_age_sec must be positive", "bad_params")
-        return {"ok": True, "reaped": self.procs.reap_orphans(max_age_sec=max_age)}
-
-    def credential_status(self, params: dict[str, Any]) -> dict[str, Any]:
-        """本节点接入控制面用的凭证是什么、从哪来（节点运维自查用）。
-
-        凭证由节点自持，所以这里两件事都答得了：``source`` 说它来自环境变量还是本机
-        文件，``fingerprint`` 是那枚凭证的 SHA-256 前 12 位——报给管理员就能对上
-        「管理端批准的是不是我现在用的这一枚」，而不用把凭证本身发出去。
-        """
-        from awb_node.node_credential import read_credential
-
-        configured = str(getattr(self.settings, "node_credential", "") or "").strip()
-        if configured:
-            credential, source = configured, "env"
-        else:
-            credential = read_credential(getattr(self.settings, "data_dir", Path("./data"))) or ""
-            source = "file" if credential else "missing"
-        fingerprint = None
-        if credential:
-            import hashlib
-
-            fingerprint = hashlib.sha256(credential.encode("utf-8")).hexdigest()[:12]
-        return {
-            "ok": bool(credential),
-            "configured": bool(credential),
-            "source": source,
-            "fingerprint": fingerprint,
-            "node_id": str(getattr(self.settings, "node_id", "") or ""),
-            "control_plane_url": str(getattr(self.settings, "control_plane_url", "") or ""),
-        }
-
     def resource_snapshot(self, params: dict[str, Any]) -> Any:
         return self.resources.snapshot(refresh=bool(params.get("refresh")))
-
-    def process_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        operator = self._operator(params, required=False)
-        processes = self.procs.list_alive()
-        if operator:
-            processes = [
-                row for row in processes
-                if str(row.get("operator_id") or "") == operator.id
-            ]
-        return {"processes": processes}
 
     def ccmgr_status(self, params: dict[str, Any]) -> Any:
         return self.ccmgr.status()

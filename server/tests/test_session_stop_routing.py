@@ -30,16 +30,6 @@ from awb_common.config import Settings  # noqa: E402
 from awb_common.node_ops import NodeOperations  # noqa: E402
 
 
-class _FakeProcAlive:
-    """ProcessRegistry 的最小替身:没有本机子进程可杀。"""
-
-    def list_alive(self) -> list[dict[str, Any]]:
-        return []
-
-    def kill_turn(self, turn_id: str) -> bool:
-        return False
-
-
 class _FakeProjections:
     def user_ids(self) -> set[str]:
         return set()
@@ -120,7 +110,6 @@ def _make_ops(store: _FakeStore, ccmgr: _FakeCcMgr, codex: _FakeCodex) -> NodeOp
         resources=None,
         ccmgr=ccmgr,  # type: ignore[arg-type]
         codex=codex,  # type: ignore[arg-type]
-        procs=_FakeProcAlive(),  # type: ignore[arg-type]
         settings=Settings(data_dir=Path(tempfile.mkdtemp())),
         admin=None,
     )

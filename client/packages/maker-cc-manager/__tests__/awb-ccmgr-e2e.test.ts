@@ -2,8 +2,7 @@
  * E2E (gated): real AWB cc-mgr turn over the WebSocket bridge — the original
  * remote Claude path, end to end.
  *
- * Unlike awb-bridge.integration.test.ts (which boots a local AWB server), this
- * connects to an EXISTING AWB Server that hosts the cc-mgr daemon (Linux/Docker
+ * Connects to an EXISTING AWB Server that hosts the cc-mgr daemon (Linux/Docker
  * with `--no-strip-env` inheriting the server gateway env). It starts a real
  * cc-mgr SDK session and sends one user message, proving:
  *

@@ -156,7 +156,6 @@ COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-ssh/dist
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY --from=maker-bundles-build /opt/awb/client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
 COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
-COPY server/execution-node/cli /opt/awb/control
 # 这批 bundle 是以 operator 身份（awb_marcus 这类，既非属主也不在 awb 组）用
 # `node <file>` 读的，读不到就 EACCES 退出、Claude/SSH 会话全都起不来。下面的自检
 # 以 root 跑，root 读得动 0640，拦不住，所以权限在这里钉死。

@@ -46,11 +46,10 @@ server/
       app.py            Node 应用
       rpc.py            whoami / workspace_* / fs_* / session_* / usage_report
       workspace/        Personal Root / workspace 沙箱、文件监听、命令执行、worktree
-      session/          cc-mgr host、终端、进程登记与回收、workflow 进度
+      session/          cc-mgr host、终端、workflow 进度
       git/              审查面板的 git 执行、状态、探针与证据
       tools/            MCP 工具服务端（beatrice_ssh、beatrice_issue）
       agent.py resources.py secret_filter.py model_oneshot.py
-    cli/                awbctl 应急 CLI
   shared/awb_common/
       config.py auth.py store.py isolation.py ownership.py resume_id.py
       roles.py          CP / Node 角色判定与路由可用性
@@ -77,7 +76,6 @@ PYTHONPATH 要带上 `shared` 和本角色那一层，例如节点：
 | 应用 | `awb_cp/app.py` | `awb_node/app.py` |
 | 后端包 | `awb_cp/` | `awb_node/` |
 | 前端 | `control-plane/frontend/` | 无 |
-| awbctl | 无 | `execution-node/cli/`（容器里在 `/opt/awb/control`） |
 
 `shared/awb_common/` 两个角色都加载；镜像只拷本角色那一个包，所以 CP 镜像里
 没有 `awb_node`，Node 镜像里也没有 `awb_cp`。
@@ -86,7 +84,6 @@ PYTHONPATH 要带上 `shared` 和本角色那一层，例如节点：
 
 - 建号默认：目录树 +（Linux）OS 用户 + 一次性初始密码
 - 工作区写入/导入 chown 为 operator，避免 Claude 写到错误 HOME
-- 审计子系统已移除；限流 / 吊销 / 孤儿回收仍在
+- 审计子系统已移除；限流 / 吊销仍在
 - 架构与数据归属：[`../docs/guides/多节点统一管理架构.md`](../docs/guides/多节点统一管理架构.md)
 - 生产部署：[`../docs/ops/部署手册-生产总览.md`](../docs/ops/部署手册-生产总览.md)
-- 节点应急 CLI：[`../server/execution-node/cli/README.md`](../server/execution-node/cli/README.md)

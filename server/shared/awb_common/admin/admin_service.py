@@ -38,7 +38,6 @@ class AdminService:
         settings: Settings | None = None,
         ccmgr: Any | None = None,
         codex: Any | None = None,
-        process_registry: Any | None = None,
     ) -> None:
         self.store = store
         self.settings = settings or Settings()
@@ -48,7 +47,6 @@ class AdminService:
         # codex daemon 留在旧凭证 / 旧 provider 配置上 —— 它们的 config.toml 与凭证锁
         # 是 spawn 时下发的，不停就不会重下发。
         self.codex = codex
-        self.procs = process_registry
 
     def _repair_operator_tree(
         self,
@@ -96,22 +94,19 @@ class AdminService:
         }
 
     def _stop_operator_runtime(self, op: Operator) -> dict[str, Any]:
-        """Stop the operator's live processes + both engines' daemons.
+        """Stop both engines' daemons for the operator.
 
         Called on suspend/archive/delete so a deactivated operator cannot keep
-        running turns (burning subscription quota) or leave orphaned processes.
+        running turns (burning subscription quota).
         Codex gets the same treatment as cc-mgr: leaving its daemon alive here
         also leaves that operator's codex loopback proxy (gateway_proxy._codex_proxies)
         running, so it is torn down explicitly rather than relying on
         ``self.codex.stop_daemon`` alone.
         """
         stopped: dict[str, Any] = {
-            "killed_turns": 0,
             "ccmgr_daemon": False,
             "codex_daemon": False,
         }
-        if self.procs is not None:
-            stopped["killed_turns"] = self.procs.kill_operator(op.id)
         if self.ccmgr is not None:
             try:
                 stopped["ccmgr_daemon"] = self.ccmgr.stop_daemon(op.id)

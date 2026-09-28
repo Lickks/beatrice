@@ -131,7 +131,7 @@ class RoleRoutingTests(unittest.TestCase):
         self.assertFalse(route_available("control-plane", "/fs/download"))
         self.assertFalse(route_available("control-plane", "/cc-mgr"))
         self.assertFalse(route_available("control-plane", "/ssh-term"))
-        self.assertFalse(route_available("control-plane", "/internal/admin/node/status"))
+        self.assertFalse(route_available("control-plane", "/internal/admin"))
         self.assertFalse(route_available("control-plane", "/events"))
         self.assertFalse(route_available("control-plane", "/stream"))
 
@@ -139,7 +139,7 @@ class RoleRoutingTests(unittest.TestCase):
         self.assertTrue(route_available("execution-node", "/fs/watch"))
         self.assertTrue(route_available("execution-node", "/ssh-term"))
         self.assertTrue(route_available("execution-node", "/fs/download"))
-        self.assertTrue(route_available("execution-node", "/internal/admin/node/status"))
+        self.assertTrue(route_available("execution-node", "/internal/admin"))
         self.assertFalse(route_available("execution-node", "/events"))
         self.assertFalse(route_available("execution-node", "/stream"))
         self.assertFalse(route_available("execution-node", "/auth/login"))

@@ -34,7 +34,6 @@ from awb_node.agent import NodeAgent
 from awb_node.node_credential import resolve_credential as resolve_node_credential
 from awb_common.node_ops import NodeOperations, NodeOpsError, UserProjectionStore
 from awb_common.node_tokens import NodeTokenError, NodeTokenVerifier
-from awb_node.session.process_registry import ProcessRegistry
 from awb_node.resources import ResourceSnapshotService
 from awb_node.rpc import RpcError, RpcRouter
 from awb_node.secret_filter import redact_text
@@ -422,7 +421,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             gateway_proxy = None
         set_gateway_proxy(gateway_proxy)
 
-    procs = ProcessRegistry()
     from awb_node.engine_update import EngineRuntimeManager
     engine_updates = EngineRuntimeManager(Path(settings.data_dir))
     explicit_engine_binaries = {
@@ -450,7 +448,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         settings=settings,
         ccmgr=ccmgr,
         codex=codex_host,
-        process_registry=procs,
     )
     node_ops = NodeOperations(
         store,
@@ -458,7 +455,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         resources=resources,
         ccmgr=ccmgr,
         codex=codex_host,
-        procs=procs,
         settings=settings,
         admin=admin,
     )
@@ -492,7 +488,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     app.state.admin = admin
     app.state.node_agent = node_agent
     app.state.projections = projections
-    app.state.procs = procs
     app.state.ccmgr = ccmgr
     app.state.codex = codex_host
     app.state.term = term_host
@@ -536,9 +531,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return verifier.verify_admin_token(token, node_id=node_id)
         except NodeTokenError as error:
             client_host = request.client.host if request.client else ""
-            # 本机命令行（awbctl）用节点自己的凭证当管理票。凭证来自 env 或数据目录里
-            # 那份自持文件，取法必须与节点进程和 awbctl 完全一致，否则会出现「节点跑着、
-            # 命令行说凭证不对」。这里只读不建：鉴权失败不该凭空造出一枚凭证。
+            # 节点容器里的本机脚本（smoke 等）用节点自己的凭证当管理票。凭证来自 env 或
+            # 数据目录里那份自持文件，取法必须与节点进程完全一致，否则会出现「节点跑着、
+            # 本机脚本说凭证不对」。这里只读不建：鉴权失败不该凭空造出一枚凭证。
             if client_host in {"127.0.0.1", "::1", "localhost", "testclient"} and secrets_equal(
                 token,
                 resolve_node_credential(settings, create=False),
@@ -1105,44 +1100,10 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             status = 404 if e.code in {"not_found", "unknown_method"} else 400
             return JSONResponse(status_code=status, content={"error": str(e), "code": e.code})
 
-    @app.get("/internal/admin/node/status")
-    def node_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
-        _admin_auth(request, authorization)
-        return ops("node_status")
-
-    @app.get("/internal/admin/claude/status")
-    def claude_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
-        _admin_auth(request, authorization)
-        return ops("claude_status")
-
-    @app.get("/internal/admin/codex/status")
-    def codex_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
-        _admin_auth(request, authorization)
-        return ops("codex_status")
-
-    @app.get("/internal/admin/sessions")
-    def sessions(
-        request: Request,
-        user_id: str | None = Query(default=None),
-        authorization: str | None = Header(default=None),
-    ) -> Any:
-        _admin_auth(request, authorization)
-        return ops("session_list", {"user_id": user_id} if user_id else {})
-
     @app.post("/internal/admin/sessions/{session_id}/stop")
     def stop_session(session_id: str, request: Request, authorization: str | None = Header(default=None)) -> Any:
         _admin_auth(request, authorization)
         return ops("session_stop", {"session_id": session_id})
-
-    @app.post("/internal/admin/orphans/reap")
-    def reap(request: Request, authorization: str | None = Header(default=None)) -> Any:
-        _admin_auth(request, authorization)
-        return ops("orphan_reap")
-
-    @app.get("/internal/admin/credential/status")
-    def credential(request: Request, authorization: str | None = Header(default=None)) -> Any:
-        _admin_auth(request, authorization)
-        return ops("credential_status")
 
     @app.post("/internal/admin")
     def internal_admin(payload: RpcBody, request: Request, authorization: str | None = Header(default=None)) -> Any:

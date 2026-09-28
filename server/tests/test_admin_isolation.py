@@ -280,7 +280,6 @@ def test_projection_upsert_creates_default_workspace() -> None:
             resources=None,
             ccmgr=None,
             codex=None,
-            procs=None,
             settings=settings,
             admin=svc,
         )
@@ -321,7 +320,6 @@ def test_projection_upsert_backfills_missing_default_workspace() -> None:
             resources=None,
             ccmgr=None,
             codex=None,
-            procs=None,
             settings=settings,
             admin=svc,
         )
@@ -351,7 +349,6 @@ def test_projection_upsert_skips_archived_unprojected_user() -> None:
             resources=None,
             ccmgr=None,
             codex=None,
-            procs=None,
             settings=settings,
             admin=svc,
         )
@@ -377,7 +374,6 @@ def test_projection_upsert_retries_failed_provision() -> None:
             resources=None,
             ccmgr=None,
             codex=None,
-            procs=None,
             settings=settings,
             admin=svc,
         )
@@ -424,7 +420,6 @@ def test_projection_reconcile_stops_removed_operator_runtime() -> None:
             resources=None,
             ccmgr=None,
             codex=None,
-            procs=None,
             settings=settings,
             admin=svc,
         )

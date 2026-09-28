@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 5 smoke: process registry.
+"""Phase 5 smoke: operator RPC + 本机凭证走节点管理入口.
 
 Prints SMOKE_AWB_HARDENING_OK
 """
@@ -18,7 +18,6 @@ for _p in (_SERVER / "shared", _SERVER / "control-plane", _SERVER / "execution-n
         sys.path.insert(0, str(_p))
 
 from awb_common.cli import create_app
-from awb_node.session.process_registry import ProcessRegistry
 from test_mysql_util import settings_and_signer_for_test
 
 
@@ -32,36 +31,12 @@ def main() -> int:
         print("fastapi required", file=sys.stderr)
         return 2
 
-    # --- unit: process registry reap ---
-    class FakeProc:
-        def __init__(self, pid: int, alive: bool = True) -> None:
-            self.pid = pid
-            self._alive = alive
-            self.killed = False
-
-        def poll(self):
-            return None if self._alive else 0
-
-        def kill(self):
-            self.killed = True
-            self._alive = False
-
-        def wait(self, timeout=None):
-            return 0
-
-    reg = ProcessRegistry()
-    fp = FakeProc(4242)
-    reg.register("turn_x", "sess_x", fp)  # type: ignore[arg-type]
-    reaped = reg.reap_orphans(max_age_sec=0)
-    assert len(reaped) == 1 and reaped[0]["pid"] == 4242
-    assert fp.killed
-
     tmp = Path(tempfile.mkdtemp(prefix="awb-hard-"))
     try:
         settings, signer = settings_and_signer_for_test(tmp, admin_token="admin-hard-token")
         app = create_app(settings)
         app.state.projections.upsert(
-            {"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1}
+            {"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1, "session_epoch": 1}
         )
         tok, _ = signer.issue_access_token(
             user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300
@@ -77,10 +52,11 @@ def main() -> int:
                 )
                 assert r.status_code == 200, r.text
 
-            # admin process list
-            r = client.get(
-                "/internal/admin/node/status",
+            # 本机凭证当管理票（节点容器里的脚本就这么调）
+            r = client.post(
+                "/internal/admin",
                 headers={"Authorization": f"Bearer {settings.node_credential}"},
+                json={"method": "node_status", "params": {}},
             )
             assert r.status_code == 200, r.text
 

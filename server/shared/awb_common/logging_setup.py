@@ -23,7 +23,7 @@ daemon 日志（cc-mgr / codex / ssh-helper）由子进程自己 ``open(..., "a"
 保留默认 **30 天**（:data:`RETENTION_DAYS`），与客户端本机日志、客户端上报同量级：
 全仓就一条心法——「日志按天，找那天的日期」。
 
-## 行格式（``operator_diagnostics`` 按它反解，改动要同步 ``parse_log_line``）::
+## 行格式（改动要同步 ``parse_log_line``）::
 
     2026-09-14T12:34:56.789Z INFO  awb.rpc op=alice sess=s_9f2 message
 

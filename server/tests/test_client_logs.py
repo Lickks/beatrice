@@ -245,7 +245,6 @@ class NodeOpsDispatchTest(unittest.TestCase):
             resources=MagicMock(),
             ccmgr=MagicMock(),
             codex=MagicMock(),
-            procs=MagicMock(),
             settings=Settings(data_dir=self.data),
             admin=MagicMock(),
         )

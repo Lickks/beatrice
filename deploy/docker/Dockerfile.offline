@@ -35,7 +35,6 @@ ENTRYPOINT ["/entrypoint.sh"]
 FROM current-base AS execution-node
 ENV AWB_ROLE=execution-node PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node AWB_CLAUDE_BIN=claude
 COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
-COPY server/execution-node/cli /opt/awb/control
 COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
 COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
 COPY client/packages/maker-beatrice-ssh/dist/file-service.mjs /opt/awb/cc-mgr/file-service.mjs

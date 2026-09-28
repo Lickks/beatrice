@@ -199,24 +199,15 @@ class DownloadTests(unittest.TestCase):
         )
 
     def test_internal_admin_accepts_local_credential_and_node_admin_token(self) -> None:
-        local = self.client.get(
-            "/internal/admin/credential/status",
-            headers=self._headers("node-local-secret"),
-        )
+        local = self._internal("node_status", token="node-local-secret")
         self.assertEqual(local.status_code, 200, local.text)
-        self.assertTrue(local.json()["configured"])
+        self.assertEqual(local.json()["result"]["node_id"], "node-test")
 
-        remote = self.client.get(
-            "/internal/admin/node/status",
-            headers=self._headers(self.node_admin_token),
-        )
+        remote = self._internal("node_status")
         self.assertEqual(remote.status_code, 200, remote.text)
-        self.assertEqual(remote.json()["node_id"], "node-test")
+        self.assertEqual(remote.json()["result"]["node_id"], "node-test")
 
-        rejected = self.client.get(
-            "/internal/admin/node/status",
-            headers=self._headers("wrong-secret"),
-        )
+        rejected = self._internal("node_status", token="wrong-secret")
         self.assertEqual(rejected.status_code, 401, rejected.text)
 
     def test_internal_admin_rejects_unknown_method_with_http_contract(self) -> None:
@@ -329,7 +320,7 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(provision.call_count, 2)
         rebind.assert_called_once()
 
-    def test_session_and_process_lists_filter_by_user_id(self) -> None:
+    def test_session_list_filters_by_user_id(self) -> None:
         # engine 必填是本轮 A2 的产品契约（缺省成 claude 会静默记错账）。
         # session_create 落的是占位行（resume_id 空、status idle），session_list
         # 默认只列真实会话，这里传 include_placeholders 才能查到刚建的行。
@@ -338,18 +329,6 @@ class DownloadTests(unittest.TestCase):
         sessions = self._internal("session_list", {"user_id": "alice", "include_placeholders": True})
         self.assertEqual(sessions.status_code, 200, sessions.text)
         self.assertEqual({row["operator"] for row in sessions.json()["result"]["sessions"]}, {"alice"})
-
-        with mock.patch.object(
-            self.app.state.procs,
-            "list_alive",
-            return_value=[
-                {"turn_id": "a", "operator_id": self.store.get_operator_by_name("alice").id},
-                {"turn_id": "b", "operator_id": self.store.get_operator_by_name("bob").id},
-            ],
-        ):
-            processes = self._internal("process_list", {"user_id": "alice"})
-        self.assertEqual(processes.status_code, 200, processes.text)
-        self.assertEqual([row["turn_id"] for row in processes.json()["result"]["processes"]], ["a"])
 
     def test_disabled_limit_preserves_auth_and_revocation(self) -> None:
         for _ in range(4):

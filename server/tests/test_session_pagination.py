@@ -106,15 +106,9 @@ class _RecordingStore:
         return 137
 
 
-class _NoProcs:
-    def list_alive(self) -> list[dict[str, Any]]:
-        return []
-
-
 def _ops(store: Any) -> NodeOperations:
     ops = NodeOperations.__new__(NodeOperations)
     ops.store = store
-    ops.procs = _NoProcs()
     return ops
 
 

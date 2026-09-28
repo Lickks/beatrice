@@ -6,11 +6,11 @@ import argparse
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import sqlite3
-import subprocess
 import tempfile
+import urllib.error
+import urllib.request
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
@@ -498,7 +498,7 @@ def collect_plan(args) -> tuple[dict[str, Any], dict[str, Any]]:
                 "node_table_counts": {n: {t: len(rows) for t, rows in tables.items()} for n, tables in routed.items()},
                 "operator_projection": {
                     "name": "user_id",
-                    "post_apply_check": "provision_and_doctor_via_node_command",
+                    "post_apply_check": "provision_and_doctor_via_control_plane",
                 },
                 "settings": {"control_plane": [r["setting_key"] for r in cp_settings], "each_node": [r["setting_key"] for r in node_settings]},
                 "excluded": {t: len(fetch_all(conns["legacy"], t)) if t in actual_legacy_tables else 0 for t in ("tokens", "claims")},
@@ -568,25 +568,41 @@ def verify_applied(context, swaps: list[FileSwap]) -> dict[str, Any]:
         for conn in nodes.values(): conn.close()
 
 
-def run_node_readiness(context, commands: dict[str, list[str]]) -> dict[str, Any]:
+READINESS_METHODS = (
+    ("provision", "admin_operator_node_provision"),
+    ("doctor", "admin_operator_node_doctor"),
+)
+
+
+def control_plane_rpc(cp_url: str, admin_token: str, method: str, params: dict[str, Any]) -> Any:
+    request = urllib.request.Request(
+        f"{cp_url.rstrip('/')}/rpc",
+        data=json.dumps({"method": method, "params": params}).encode("utf-8"),
+        headers={"Authorization": f"Bearer {admin_token}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.load(response).get("result")
+    except urllib.error.HTTPError as exc:
+        raise MigrationError(f"{method} HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')}") from exc
+
+
+def run_node_readiness(context, cp_url: str, admin_token: str) -> dict[str, Any]:
+    """迁移落库后经控制面 Admin API 让每个账号的归属节点补 OS 目录并体检。"""
     results: dict[str, list[dict[str, Any]]] = {}
     for node in sorted(context["node_dsns"]):
-        prefix = commands[node]
         results[node] = []
         for operator in context["routed"].get(node, {}).get("operators", []):
-            for action in ("provision-os", "doctor"):
-                command = [*prefix, "operator", action, operator["id"]]
+            for action, method in READINESS_METHODS:
                 try:
-                    completed = subprocess.run(command, text=True, capture_output=True, check=False)
+                    payload = control_plane_rpc(cp_url, admin_token, method, {"user_id": operator["id"]})
                     result = {
-                        "operator_id": operator["id"], "action": action, "ok": completed.returncode == 0,
-                        "returncode": completed.returncode, "stdout": completed.stdout.strip(), "stderr": completed.stderr.strip(),
+                        "operator_id": operator["id"], "action": action,
+                        "ok": isinstance(payload, dict) and payload.get("ok") is True, "result": payload,
                     }
-                except OSError as exc:
-                    result = {
-                        "operator_id": operator["id"], "action": action, "ok": False,
-                        "returncode": None, "stdout": "", "stderr": str(exc),
-                    }
+                except (MigrationError, OSError, ValueError) as exc:
+                    result = {"operator_id": operator["id"], "action": action, "ok": False, "error": str(exc)}
                 results[node].append(result)
     return {"ok": all(item["ok"] for items in results.values() for item in items), "nodes": results}
 
@@ -596,12 +612,11 @@ def apply_migration(args, report, context) -> dict[str, Any]:
         raise MigrationError("--apply requires explicit --map entries")
     if report["blockers"]:
         raise MigrationError("apply blocked: " + ", ".join(report["blockers"]))
-    node_command_values = parse_pairs(args.node_command, "--node-command")
-    if set(node_command_values) != set(context["node_dsns"]):
-        raise MigrationError("--node-command must name every target node exactly once")
-    node_commands = {node: shlex.split(command) for node, command in node_command_values.items()}
-    if any(not command for command in node_commands.values()):
-        raise MigrationError("--node-command cannot be empty")
+    if not args.cp_url:
+        raise MigrationError("--apply requires --cp-url for post-apply provision/doctor")
+    admin_token = os.environ.get("AWB_ADMIN_TOKEN", "").strip()
+    if not admin_token:
+        raise MigrationError("--apply requires AWB_ADMIN_TOKEN for the control-plane Admin API")
     conn = context["cp_dsn"].connect()
     swaps = build_file_swaps(args, context["legacy"]["operators"], context["mapping"], context["node_dirs"])
     try:
@@ -670,7 +685,7 @@ def apply_migration(args, report, context) -> dict[str, Any]:
     if not verification["ok"]:
         report.update({"ok": False, "status": "committed_not_ready", "applied_at": utc_now(), "verification": verification})
         return report
-    readiness = run_node_readiness(context, node_commands)
+    readiness = run_node_readiness(context, args.cp_url, admin_token)
     verification["precommit"] = precommit
     verification["cleanup_warnings"] = cleanup_warnings
     verification["readiness"] = readiness
@@ -692,7 +707,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cp-data-dir", type=Path)
     parser.add_argument("--node-data-dir", action="append", default=[], metavar="NODE=DIR")
     parser.add_argument("--node-runtime-data-dir", action="append", default=[], metavar="NODE=DIR")
-    parser.add_argument("--node-command", action="append", default=[], metavar="NODE=COMMAND")
+    parser.add_argument("--cp-url", help="control-plane base URL; --apply provisions + doctors every migrated user through its Admin API (token from AWB_ADMIN_TOKEN)")
     parser.add_argument("--secrets-node", action="append", default=[], metavar="NODE")
     parser.add_argument("--password-env-prefix", default="AWB_MIGRATE_PASSWORD_")
     parser.add_argument("--report", type=Path)

@@ -7,7 +7,7 @@
 | 桌面客户端 | **Beatrice** — 基于开源 [Cindy](https://github.com/makecindy/cindy) 桌面 fork（`client/`），产品默认裁剪，不含 Android / iOS |
 | 远程 | **应用协议**（HTTP/WS + Control session / 短期 Node token），**不是 SSH 主路径** |
 | 引擎 | 服务器 Claude Code；产品聊天走 **cc-mgr**（Node Claude SDK WebSocket） |
-| 供给 | Control Plane Admin Web `/admin/` + `awbctl`：账号 / 节点 / 隔离；元数据 **MySQL** |
+| 供给 | Control Plane Admin Web `/admin/`：账号 / 节点 / 隔离；元数据 **MySQL** |
 | 隔离 | 每 Operator 独立 Linux uid + HOME/workspace/state；可选 bwrap 沙箱 |
 
 ### 命名
@@ -69,8 +69,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │   │   ├── frontend/          #   Admin Web（React），构建产物 → awb_cp/static/admin/
 │   │   └── awb_cp/            #   后端包：登录、节点归属、控制面库、客户端发版
 │   ├── execution-node/        # 执行节点：只有后端
-│   │   ├── awb_node/          #   后端包：RPC、工作区、会话、git、MCP 工具
-│   │   └── cli/               #   awbctl 应急 CLI
+│   │   └── awb_node/          #   后端包：RPC、工作区、会话、git、MCP 工具
 │   ├── shared/awb_common/     # 两个角色都加载：配置、鉴权、节点库、隔离、配额、引擎
 │   ├── tests/                 # Server 全部 Python 用例 + smoke_fs
 │   └── requirements.txt
@@ -101,7 +100,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 | `client/` | 用户侧桌面客户端（账号登录、聊天、文件树、审批） | 终端用户 / 桌面开发 |
 | `server/` | 鉴权、工作区 FS、会话、cc-mgr、隔离、Admin API | 服务器 / 后端开发 |
 | `server/control-plane/` | 控制面：Admin Web 前端 + 后端（建号、节点归属、隔离 Doctor、用量） | 管理员 |
-| `server/execution-node/` | 执行节点：跑 Claude 的后端 + `awbctl` 应急 CLI | 运维 / 自动化 |
+| `server/execution-node/` | 执行节点：跑 Claude 的后端 | 运维 / 自动化 |
 | `server/shared/` | 两个角色都加载的公共后端代码 | 后端开发 |
 | `deploy/` | lab 与生产部署样例（Compose / TOML / 宿主 AppArmor 守护 unit） | 运维 |
 | `docs/` | 说明与 runbook；实现以代码为准 | 所有人 |
@@ -124,7 +123,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 | Control Plane Admin Web 建号 / 节点归属 / 用量 / 设置 | 完成 |
 | 账号密码登录、Node token 刷新与登出 | 完成 |
 | 建号自动 **OS 用户 + 目录树 provision**（Linux） | 完成 |
-| 即时吊销 / 孤儿进程回收 | 完成 |
+| 即时吊销 | 完成 |
 | 文件夹上传（zip 管道 + `fs_extract_archive`） | 完成 |
 | 审计子系统（`audit_events` / 审计页） | **已移除** |
 | 正式上线交付（CP/Node 镜像 / 数据库 SQL / HTTP CP） | 完成 |
@@ -143,7 +142,6 @@ cp deploy/docker/.env.lab.example deploy/docker/.env.lab
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
 
 # 或裸机
-python server/execution-node/cli/awbctl.py --data-dir ./data operator create alice
 cd server && PYTHONPATH=shared:control-plane python -m awb_cp --data-dir ../data --port 8788
 # Admin: http://127.0.0.1:8788/admin/
 ```
@@ -163,7 +161,7 @@ bash scripts/smoke/smoke_mvp_all.sh
 ```bash
 python server/tests/smoke_fs.py                      # SMOKE_FS_OK
 python scripts/smoke/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
-python scripts/smoke/smoke_awb_hardening.py          # 吊销/回收
+python scripts/smoke/smoke_awb_hardening.py          # SMOKE_AWB_HARDENING_OK
 node scripts/smoke/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
 ```
 
@@ -187,7 +185,6 @@ AWB_PRODUCT_MODE=1 bun run --filter desktop dev
 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
 | [`docs/guides/多节点统一管理架构.md`](docs/guides/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
 | [`docs/guides/RPC方法.md`](docs/guides/RPC方法.md) | RPC 一览 |
-| [`server/execution-node/cli/README.md`](server/execution-node/cli/README.md) | `awbctl` 节点应急 CLI |
 | [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
 | [`docs/adr/0002-Cindy底座主路径.md`](docs/adr/0002-Cindy底座主路径.md) | ADR：以 Cindy 为 UI 底座 → 产品品牌 Beatrice |
 | [`docs/adr/0003-应用协议非SSH.md`](docs/adr/0003-应用协议非SSH.md) | ADR：应用协议非 SSH |

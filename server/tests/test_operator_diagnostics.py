@@ -1,9 +1,6 @@
 """operator_diagnostics：日志文件的白名单、规范名、按天清单与单文件下载。
 
 锁住的判据：
-- 进程日志按 ``op=<用户名>`` 过滤，别人的行不进来；
-- Traceback 续行挂到上一条记录（不然堆栈丢了，排障最需要的恰恰是那一串）；
-- 时间窗（since_ms）真的在过滤；
 - **规范名** ``<归属>-<日期>.<扩展名>``：daemon 当前文件不带日期也要补上；
 - 客户端上报按 **user_id** 筛（可能落在别的节点的账号上）；
 - 越界/猜测的 ``rel`` 查不到（白名单派生，不拼路径）。
@@ -14,102 +11,13 @@ from __future__ import annotations
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
 from awb_common.admin import operator_diagnostics as diag
 
 
-def _line(ts: str, level: str, operator: str, msg: str, session: str = "") -> str:
-    ctx = f"op={operator} " + (f"sess={session} " if session else "")
-    return f"{ts} {level} awb.rpc {ctx}{msg}"
-
-
 def _today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
-
-
-def _recent(seconds_ago: int = 60) -> str:
-    """最近 N 秒前的时间戳。
-
-    用例里的行必须落在 ``read_node_log`` 的默认窗口内：``since_ms=0`` 不是「不设
-    下限」，而是走 ``_DEFAULT_SINCE_MS``（最近 24 小时）。写死日期的话，过了那天
-    这些行就整片读不到，断言变成「0 != 2」，看起来像过滤逻辑坏了。
-    """
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - seconds_ago)) + ".000Z"
-
-
-class ReadNodeLogTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.data = Path(self._tmp.name)
-        (self.data / "logs").mkdir(parents=True)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
-
-    def _write(self, name: str, text: str) -> None:
-        (self.data / "logs" / name).write_text(text, encoding="utf-8")
-
-    def test_filters_by_operator(self) -> None:
-        self._write(
-            "execution-node.log",
-            "\n".join(
-                [
-                    _line(_recent(120), "INFO", "alice", "a1", "s1"),
-                    _line(_recent(90), "INFO", "bob", "b1"),
-                    _line(_recent(60), "ERROR", "alice", "a2", "s1"),
-                ]
-            )
-            + "\n",
-        )
-        result = diag.read_node_log(self.data, "alice", since_ms=0)
-        self.assertEqual(result["matched"], 2)
-        self.assertEqual([row["msg"] for row in result["lines"]], ["a1", "a2"])
-        self.assertEqual(result["lines"][0]["session"], "s1")
-
-    def test_traceback_continuation_attached(self) -> None:
-        self._write(
-            "execution-node.log",
-            _line(_recent(60), "ERROR", "alice", "boom")
-            + "\n  File \"x.py\", line 3, in <module>\n    raise ValueError()\n",
-        )
-        result = diag.read_node_log(self.data, "alice", since_ms=0)
-        self.assertEqual(result["matched"], 1)
-        self.assertIn("File \"x.py\"", result["lines"][0]["msg"])
-        self.assertIn("raise ValueError()", result["lines"][0]["msg"])
-
-    def test_since_window_filters(self) -> None:
-        now = time.time()
-        old = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now - 7200))
-        fresh = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now - 60))
-        self._write(
-            "execution-node.log",
-            _line(f"{old}.000Z", "INFO", "alice", "old") + "\n"
-            + _line(f"{fresh}.000Z", "INFO", "alice", "fresh") + "\n",
-        )
-        result = diag.read_node_log(self.data, "alice", since_ms=int((now - 3600) * 1000))
-        self.assertEqual([row["msg"] for row in result["lines"]], ["fresh"])
-
-    def test_rotated_files_included(self) -> None:
-        # 轮转出来的旧档也要读：事故现场常刚好落在那里面。
-        self._write("execution-node.log.1", _line(_recent(120), "WARNING", "alice", "rotated") + "\n")
-        self._write("execution-node.log", _line(_recent(60), "INFO", "alice", "current") + "\n")
-        result = diag.read_node_log(self.data, "alice", since_ms=0)
-        self.assertEqual({row["msg"] for row in result["lines"]}, {"rotated", "current"})
-
-    def test_until_bounds_the_window(self) -> None:
-        """按天看账号时用 [since, until) 圈住那一天：第二天的行不该混进来。"""
-        self._write(
-            "execution-node.log",
-            _line("2026-09-14T23:00:00.000Z", "INFO", "alice", "day1") + "\n"
-            + _line("2026-09-15T01:00:00.000Z", "INFO", "alice", "day2") + "\n",
-        )
-        day1_start = int(datetime(2026, 9, 14, tzinfo=timezone.utc).timestamp() * 1000)
-        result = diag.read_node_log(
-            self.data, "alice", since_ms=day1_start, until_ms=day1_start + 86_400_000
-        )
-        self.assertEqual([row["msg"] for row in result["lines"]], ["day1"])
 
 
 class HousekeepMigratesNamesTests(unittest.TestCase):
@@ -158,52 +66,6 @@ class HousekeepMigratesNamesTests(unittest.TestCase):
             diag.housekeep_daemon_logs(_Store()),
             {"rotated": 0, "pruned": 0, "migrated": 0},
         )
-
-
-class DaemonLogTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.data = Path(self._tmp.name)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
-
-    def test_reads_state_tree_without_db(self) -> None:
-        root = self.data / "operators" / "alice" / "state"
-        (root / "ccmgr").mkdir(parents=True)
-        (root / "codex").mkdir(parents=True)
-        (root / "ssh").mkdir(parents=True)
-        (root / "ccmgr" / "ccmgr.log").write_text("[cc-mgr][info] cc ready\n", encoding="utf-8")
-        (root / "codex" / "codex.log").write_text("[codex] codex ready\n", encoding="utf-8")
-        (root / "ssh" / "ssh-helper.log").write_text("[ssh] helper ready\n", encoding="utf-8")
-
-        rows = diag.read_daemon_logs_by_name(self.data, "alice")
-        self.assertEqual({row["name"] for row in rows}, {"ccmgr", "codex", "ssh-helper"})
-        by_name = {row["name"]: row for row in rows}
-        self.assertIn("cc ready", by_name["ccmgr"]["text"])
-
-    def test_missing_daemon_logs_is_empty(self) -> None:
-        self.assertEqual(diag.read_daemon_logs_by_name(self.data, "nobody"), [])
-
-    def test_archives_are_bounded_to_current_plus_latest(self) -> None:
-        """daemon 按天归档后会越攒越多；诊断只取「当前 + 最近一份归档」，别把 30 天全带上。
-
-        回归锁定：曾经用 ``ccmgr/*.log`` 全 glob，30 天 × 3 子系统的正文会一起塞进诊断响应。
-        """
-        root = self.data / "operators" / "alice" / "state"
-        (root / "ccmgr").mkdir(parents=True)
-        (root / "ccmgr" / "ccmgr.log").write_text("", encoding="utf-8")  # 刚跨天被清空
-        for day in ("2026-09-10", "2026-09-12", "2026-09-14"):
-            (root / "ccmgr" / f"ccmgr-{day}.log").write_text(f"ccmgr {day}\n", encoding="utf-8")
-        (root / "codex").mkdir(parents=True)
-        (root / "codex" / "codex.log").write_text("codex current\n", encoding="utf-8")
-
-        rows = diag.read_daemon_logs_by_name(self.data, "alice")
-        names = sorted(Path(row["path"]).name for row in rows)
-        # 空的当前文件跳过 → cc-mgr 只留最近归档；codex 只有当前文件。
-        self.assertEqual(names, ["ccmgr-2026-09-14.log", "codex.log"])
-        ccmgr = next(r for r in rows if r["name"] == "ccmgr")
-        self.assertIn("2026-09-14", ccmgr["text"])
 
 
 class ExportDayTests(unittest.TestCase):
@@ -426,32 +288,6 @@ class _FakeOperator:
         self.personal_root = f"/data/operators/{username}"
         self.home_dir = home_dir or self.personal_root + "/home"
         self.display_name = "Marcus"
-
-
-class CollectKeyTests(unittest.TestCase):
-    """⚠️ 回归锁定：日志按 **username** 过滤，客户端上报存的是 **user_id**，两者不能混。
-
-    节点侧 operators 表的 name 列存的是 user_id（不是用户名），username 只能从
-    personal_root 末段取。这一条曾经把 op=<id> 写进日志、并用用户名去查客户端上报，
-    两边都错——按用户名过滤日志会一行都匹配不到。
-    """
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.data = Path(self._tmp.name)
-        (self.data / "logs").mkdir(parents=True)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
-
-    def test_filters_log_by_username(self) -> None:
-        (self.data / "logs" / "node_a.log").write_text(
-            _line(_recent(120), "INFO", "marcus", "real username") + "\n"
-            + _line(_recent(60), "INFO", "op_deadbeef", "id, must not match") + "\n",
-            encoding="utf-8",
-        )
-        result = diag.read_node_log(self.data, "marcus", since_ms=0)
-        self.assertEqual([row["msg"] for row in result["lines"]], ["real username"])
 
 
 if __name__ == "__main__":

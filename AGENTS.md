@@ -17,7 +17,7 @@
 |---|---|
 | `client/` | 桌面 Electron monorepo；`apps/desktop/` 是主工程（AWB 接线、产品模式、登录） |
 | `server/control-plane/` | 控制面：`frontend/` Admin Web（build 产物进 `awb_cp/static/admin`）+ `awb_cp/` |
-| `server/execution-node/` | 执行节点 `awb_node/` + `cli/` awbctl |
+| `server/execution-node/` | 执行节点 `awb_node/` |
 | `server/shared/awb_common/` | 两个角色共用的地基 |
 | `server/tests/` | Server 全部 Python 用例 |
 | `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、宿主 AppArmor 守护 unit |

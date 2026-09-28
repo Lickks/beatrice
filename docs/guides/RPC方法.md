@@ -193,9 +193,8 @@ CP `admin_*` RPC 分组：
 | `WebSocket /term` | Node access token | 当前用户工作区终端；query 为 `workspace`、`cols?`、`rows?` |
 | `WebSocket /ssh-term` | Node access token | 已登记 SSH 主机的交互终端；query 为 `host`、`cwd?`、`cols?`、`rows?` |
 | `POST /internal/claude/oauth/refresh` | 仅 loopback + 内部 secret | cc-mgr 撞 401 时的换票回调，只返回 access token，永不返回 refresh token |
-| `GET /internal/admin/node/status`、`/claude/status`、`/sessions`、`/credential/status` | Node credential 或 Node admin token | 节点状态只读接口 |
-| `POST /internal/admin/sessions/{id}/stop`、`/internal/admin/orphans/reap` | Node credential 或 Node admin token | 停会话、回收孤儿进程 |
-| `POST /internal/admin` | Node credential 或 Node admin token | 节点管理 RPC 总入口（CP 代理与 `awbctl` 都走这里） |
+| `POST /internal/admin/sessions/{id}/stop` | Node credential 或 Node admin token | 停会话 |
+| `POST /internal/admin` | Node credential 或 Node admin token | 节点管理 RPC 总入口（CP 代理走这里；节点容器内的本机脚本用本机凭证） |
 | `GET /internal/admin/transfer/archive` | Node admin token | 取走一个账号迁移归档（GB 级，流式，不走一次性 JSON） |
 | `POST /internal/admin/transfer/import` | Node admin token | 收下归档并落盘到目标账号（流式请求体，服务端边收边写临时文件） |
 

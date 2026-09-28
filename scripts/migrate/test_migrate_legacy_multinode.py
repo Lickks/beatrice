@@ -143,28 +143,38 @@ class MigrationHelperTests(unittest.TestCase):
                 "node_b": {"operators": [{"id": "op_c"}]},
             },
         }
-        completed = [
-            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
-            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
-            SimpleNamespace(returncode=1, stdout='{"ok":false}', stderr="failed"),
-            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
-            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
-            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
+        results = [
+            {"ok": True},
+            {"ok": True},
+            {"ok": False, "code": "isolation_unix_user_missing"},
+            {"ok": True},
+            {"ok": True},
+            migration.MigrationError("admin_operator_node_doctor HTTP 400"),
         ]
-        with patch.object(migration.subprocess, "run", side_effect=completed) as run:
-            readiness = migration.run_node_readiness(
-                context, {"node_a": ["docker", "exec", "node-a", "awbctl"], "node_b": ["ssh", "node-b", "awbctl"]},
-            )
+        with patch.object(migration, "control_plane_rpc", side_effect=results) as rpc:
+            readiness = migration.run_node_readiness(context, "http://cp:8788", "admin-token")
         self.assertFalse(readiness["ok"])
         self.assertEqual(len(readiness["nodes"]["node_a"]), 4)
         self.assertEqual(len(readiness["nodes"]["node_b"]), 2)
-        self.assertEqual(run.call_args_list[0].args[0], ["docker", "exec", "node-a", "awbctl", "operator", "provision-os", "op_a"])
-        self.assertEqual(run.call_args_list[-1].args[0], ["ssh", "node-b", "awbctl", "operator", "doctor", "op_c"])
+        self.assertFalse(readiness["nodes"]["node_a"][2]["ok"])
+        self.assertIn("HTTP 400", readiness["nodes"]["node_b"][1]["error"])
+        self.assertEqual(
+            rpc.call_args_list[0].args,
+            ("http://cp:8788", "admin-token", "admin_operator_node_provision", {"user_id": "op_a"}),
+        )
+        self.assertEqual(
+            rpc.call_args_list[-1].args,
+            ("http://cp:8788", "admin-token", "admin_operator_node_doctor", {"user_id": "op_c"}),
+        )
 
-    def test_apply_requires_command_for_every_target_node(self):
-        args = SimpleNamespace(map=["alice=node_a"], node_command=[])
-        with self.assertRaisesRegex(migration.MigrationError, "--node-command"):
+    def test_apply_requires_control_plane_url_and_admin_token(self):
+        args = SimpleNamespace(map=["alice=node_a"], cp_url=None)
+        with self.assertRaisesRegex(migration.MigrationError, "--cp-url"):
             migration.apply_migration(args, {"blockers": []}, {"node_dsns": {"node_a": object()}})
+        args = SimpleNamespace(map=["alice=node_a"], cp_url="http://cp:8788")
+        with patch.dict(migration.os.environ, {"AWB_ADMIN_TOKEN": ""}):
+            with self.assertRaisesRegex(migration.MigrationError, "AWB_ADMIN_TOKEN"):
+                migration.apply_migration(args, {"blockers": []}, {"node_dsns": {"node_a": object()}})
 
     def test_pair_parser_rejects_duplicates(self):
         with self.assertRaises(migration.MigrationError):
