@@ -377,17 +377,17 @@ export async function waitSshProjectRow(page, dir, timeoutMs = 20_000) {
   throw new Error(`侧栏 ${timeoutMs / 1000} 秒内没出现 SSH 项目 ${dir}`);
 }
 
-/** 共用 SSH 项目：侧栏里没有就加上。返回远端目录名（也是项目名）。 */
+/** 共用 SSH 项目：Server 上没有就加上，有就等它出现在侧栏（侧栏的项目列表是异步拉的）。返回远端目录名。 */
 export async function ensureFixtureSshProject(page) {
-  await go(page, '#/cc-agent/new');
-  if (!(await sshProjectRow(page, FIXTURE_SSH_PROJECT).waitFor({ timeout: 3000 }).then(() => true, () => false))) {
-    await addSshProject(page, FIXTURE_SSH_PROJECT);
-    await waitSshProjectRow(page, FIXTURE_SSH_PROJECT);
-  }
+  const n = await node();
+  const { hosts = [] } = await n.must('ssh_host_list');
+  const exists = hosts.some((h) => h.id === SSH_HOST
+    && (h.projects ?? []).some((p) => p.dir.replace(/\/+$/, '') === `${SSH_BASE}/${FIXTURE_SSH_PROJECT}`));
+  if (!exists) await addSshProject(page, FIXTURE_SSH_PROJECT);
+  await waitSshProjectRow(page, FIXTURE_SSH_PROJECT);
   return FIXTURE_SSH_PROJECT;
 }
 
-/** 等 API 建的工作区出现在侧栏（已知项目列表有缓存，切一下路由触发重新挂载）。 */
 export async function waitProjectInSidebar(page, name, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
