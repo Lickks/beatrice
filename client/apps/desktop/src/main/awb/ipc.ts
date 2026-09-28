@@ -366,6 +366,14 @@ export function registerAwbIpc(): void {
       return { deleted: true as const, name: result?.name ?? name };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      // Server 上已经不存在(被别的端 / 接口删了):对调用方而言目标状态已达成,
+      // 按已删除处理——否则本地残留的会话行永远等不到下面的软删,侧栏留着
+      // 一个删不掉的僵尸项目。仍然保留 markAwbError,不吞真实的连接失败。
+      if (e instanceof AwbHttpError && e.code === 'not_found') {
+        markAwbOk();
+        broadcastAwbWorkspaceChanged();
+        return { deleted: true as const, name };
+      }
       markAwbError(msg);
       if (e instanceof AwbHttpError) {
         throwIpcError('INTERNAL', `${e.message} [${e.code}]`);
