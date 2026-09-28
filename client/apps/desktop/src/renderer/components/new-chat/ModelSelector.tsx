@@ -3027,8 +3027,18 @@ export function ModelSelector({
     </button>
   );
 
+  const panelOpen = (open || keepOpenForAgentConfirmation) && !disabled;
+  // 每次打开都是一块新面板(搜索词、展开的行选项从零开始)。MorphPopover / Radix 收合
+  // 动画期间内容还挂着,动画没播完就再次打开会复用上一次的内容 —— 旧搜索词会把新列表
+  // 过滤得只剩一两个模型,切过引擎后看起来就像目录残缺。按打开次数给内容换 key。
+  const [panelSession, setPanelSession] = useState({ open: panelOpen, id: 0 });
+  if (panelSession.open !== panelOpen) {
+    setPanelSession({ open: panelOpen, id: panelOpen ? panelSession.id + 1 : panelSession.id });
+  }
+
   const content = (
     <ModelSelectorContentView
+      key={panelSession.id}
       modelId={modelId}
       effort={effort}
       onModelChange={onModelChange}
@@ -3074,7 +3084,7 @@ export function ModelSelector({
   if (morphEnabled) {
     return (
       <MorphPopover
-        open={(open || keepOpenForAgentConfirmation) && !disabled}
+        open={panelOpen}
         onOpenChange={handleOpenChange}
         side={popoverSide}
         align="end"
@@ -3090,7 +3100,7 @@ export function ModelSelector({
 
   return (
     <Popover
-      open={(open || keepOpenForAgentConfirmation) && !disabled}
+      open={panelOpen}
       onOpenChange={handleOpenChange}
     >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>

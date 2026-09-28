@@ -536,6 +536,32 @@ describe('ModelSelector provider groups', () => {
     expect(restoredFloatingOptions.elements.reference.isConnected).toBe(true);
   });
 
+  it('clears the search when reopened before the close animation unmounts the panel', async () => {
+    // MorphPopover 收合动画期间(约 240ms)面板还挂着；这时再点开复用的是同一份内容。
+    // 上一次输入的搜索词不能带进新的一次打开 —— 否则切了引擎再开下拉，列表被旧搜索词
+    // 过滤成只剩一个模型，看起来像目录残缺。
+    renderSelector({ useMorphPopover: true });
+    await openDropdown();
+    const searchInput = await waitForSearchInputFocus();
+    await act(async () => {
+      fireEvent.change(searchInput, { target: { value: 'qwen' } });
+    });
+    expect(within(screen.getByRole('listbox', { name: '模型列表' })).queryByText('Opus 4.8')).toBeNull();
+
+    const trigger = screen.getByRole('button', { name: /Select model/ });
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Escape' });
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    await openDropdown();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');
+    const list = screen.getByRole('listbox', { name: '模型列表' });
+    expect(within(list).getByText('Opus 4.8')).toBeTruthy();
+    expect(within(list).getByText('qwen3.7-plus')).toBeTruthy();
+  });
+
   it('keeps the existing Radix secondary popover outside the create-agent variant', async () => {
     renderSelector();
     await openDropdown();
