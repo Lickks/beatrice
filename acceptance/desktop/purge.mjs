@@ -1,6 +1,6 @@
 // 清掉桌面侧栏里用例留下的 acc- 项目与会话（用例中途失败时 finally 可能没走完）。
 // 流水线在桌面用例前后各跑一次；只动名字带 acc- 的东西。
-import { FIXTURE_PROJECT, app, detach, go, node, press, removeProject } from './desktop.mjs';
+import { FIXTURE_PROJECT, FIXTURE_SSH_PROJECT, app, detach, go, node, press, removeProject } from './desktop.mjs';
 
 const ACC = /(^|-)acc-[a-z0-9-]+/;
 
@@ -12,7 +12,7 @@ await page.waitForTimeout(800);
 
 const labels = await page.getByRole('button').evaluateAll((els) =>
   els.map((e) => (e.firstElementChild?.textContent ?? e.textContent ?? '').trim()));
-const names = [...new Set(labels.filter((t) => /^\S+$/.test(t) && ACC.test(t) && t !== FIXTURE_PROJECT))];
+const names = [...new Set(labels.filter((t) => /^\S+$/.test(t) && ACC.test(t) && t !== FIXTURE_PROJECT && t !== FIXTURE_SSH_PROJECT))];
 
 const n = await node();
 let removed = 0;

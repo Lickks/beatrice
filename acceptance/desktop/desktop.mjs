@@ -296,6 +296,66 @@ export async function ensureFixtureProject(page) {
   return FIXTURE_PROJECT;
 }
 
+// ── SSH 项目 ───────────────────────────────────────────────────────────────
+
+export const SSH_HOST = 'sshwalk-target';
+export const SSH_BASE = '/home/sshtest';
+/** 桌面用例共用的 SSH 项目（远端目录名），同 FIXTURE_PROJECT 长期保留。 */
+export const FIXTURE_SSH_PROJECT = 'acc-desktop-ssh';
+
+/** SSH 项目在侧栏的名字由主机和路径拼成，按目录名匹配项目行。 */
+export function sshProjectRow(page, dir) {
+  return page.locator('[data-project-header="true"]').filter({ hasText: dir }).first();
+}
+
+/** 侧栏「新建项目 → 远程连接」，选主机、填远端路径、添加为项目（远端目录里先放一个 seed.txt）。 */
+export async function addSshProject(page, dir) {
+  const n = await node();
+  await n.must('ssh_fs_write', { host: SSH_HOST, path: `${SSH_BASE}/${dir}/seed.txt`, content: 'acc seed\n' });
+  await closeMenus(page);
+  await go(page, '#/cc-agent/new');
+  await press(page.locator('button[aria-label="新建项目"]').first());
+  // 菜单可能弹在可视区外，click() 会一直等滚动；按事件派发。
+  await press(page.locator('[role^="menuitem"]').filter({ hasText: /^远程连接$/ }).first());
+  await page.locator('select').first().selectOption(SSH_HOST);
+  // 弹窗是个远端目录浏览器：填路径后要点「转到」进到目标目录，「添加为项目」加的是当前所在目录。
+  const dialog = page.getByRole('dialog');
+  const pathInput = dialog.locator('input[placeholder^="/home/"]').last();
+  // 选主机后会异步载入主机的默认目录并改写路径框，等它载完再填，否则会被覆盖。
+  await dialog.getByText('显示隐藏目录', { exact: true }).waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] input')].some((i) => i.value.startsWith('/')));
+  await pathInput.fill(`${SSH_BASE}/${dir}`);
+  await dialog.getByRole('button', { name: '转到', exact: true }).click();
+  // 真正进到了目标目录：列表里不再有它自己（父目录的列表里有），并显示「没有子目录」。
+  // 只看路径框不行 —— 刚填进去的值马上就等于目标路径，跳转还没发生。
+  await page.waitForFunction((name) => [...document.querySelectorAll('[role="dialog"]')].some((d) =>
+    d.innerText.includes('没有子目录') && ![...d.querySelectorAll('button')].some((b) => b.innerText.trim() === name)), dir);
+  await dialog.getByRole('button', { name: '添加为项目', exact: true }).click();
+  // 添加成功后弹窗关闭，并直接为这个项目开一个新草稿（顶部显示项目名）。
+  await page.getByTestId('create-agent-shell').getByText(dir, { exact: false }).first().waitFor({ timeout: 20_000 });
+}
+
+/** 新加的 SSH 项目应在侧栏出现（切一下路由触发重新挂载）。默认给 20 秒：再久用户会以为没加上。 */
+export async function waitSshProjectRow(page, dir, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await go(page, '#/');
+    await go(page, '#/cc-agent/new');
+    if (await sshProjectRow(page, dir).waitFor({ timeout: 3000 }).then(() => true, () => false)) return;
+  }
+  throw new Error(`侧栏 ${timeoutMs / 1000} 秒内没出现 SSH 项目 ${dir}`);
+}
+
+/** 共用 SSH 项目：侧栏里没有就加上。返回远端目录名（也是项目名）。 */
+export async function ensureFixtureSshProject(page) {
+  await go(page, '#/cc-agent/new');
+  if (!(await sshProjectRow(page, FIXTURE_SSH_PROJECT).waitFor({ timeout: 3000 }).then(() => true, () => false))) {
+    await addSshProject(page, FIXTURE_SSH_PROJECT);
+    await waitSshProjectRow(page, FIXTURE_SSH_PROJECT);
+  }
+  return FIXTURE_SSH_PROJECT;
+}
+
 /** 等 API 建的工作区出现在侧栏（已知项目列表有缓存，切一下路由触发重新挂载）。 */
 export async function waitProjectInSidebar(page, name, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
