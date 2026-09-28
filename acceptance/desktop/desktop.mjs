@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 
 export const APP_CHECKOUT = process.env.ACC_APP_CHECKOUT ?? 'D:/Document/项目管理系统/beatrice';
 export const CDP_URL = process.env.ACC_CDP_URL ?? 'http://127.0.0.1:9222';
@@ -449,6 +450,14 @@ export async function removeProject(page, name) {
     }
   }
   return false;
+}
+
+/** dev 实例的 userData 目录。 */
+export const USER_DATA = process.env.ACC_USER_DATA ?? `${process.env.APPDATA}/Beatrice-dev`;
+
+/** 预设下一次原生「打开文件 / 文件夹」框的结果（dev 版读到即删，只生效一次）。 */
+export function presetOpenDialog(filePaths) {
+  writeFileSync(`${USER_DATA}/acc-dialog-response.json`, JSON.stringify({ filePaths }));
 }
 
 // ── lab 对外接口：准备数据、独立核对 ─────────────────────────────────────────

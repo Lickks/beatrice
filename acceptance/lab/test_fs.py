@@ -170,7 +170,7 @@ def test_tree_depth_and_hide_meta_files(me: Node, workspace: str) -> None:
 
     def watch(hide: int):
         url = me.ws_url(f"/fs/watch?workspace={workspace}&path=meta_dir&hide_meta_files={hide}")
-        sock = connect(url, additional_headers={"Authorization": f"Bearer {me.token}"}, legacy=True)
+        sock = connect(url, additional_headers={"Authorization": f"Bearer {me.token}"})
         sock.recv(timeout=5)
         return sock
 
@@ -196,7 +196,7 @@ def test_tree_depth_and_hide_meta_files(me: Node, workspace: str) -> None:
 def test_watch_reports_changes_and_rejects_non_dir(me: Node, workspace: str) -> None:
     me.must("fs_mkdir", {"workspace": workspace, "path": "watched"})
     url = me.ws_url(f"/fs/watch?workspace={workspace}&path=watched")
-    sock = connect(url, additional_headers={"Authorization": f"Bearer {me.token}"}, legacy=True)
+    sock = connect(url, additional_headers={"Authorization": f"Bearer {me.token}"})
     try:
         ready = json.loads(sock.recv(timeout=5))
         assert ready["type"] == "ready"
@@ -211,7 +211,7 @@ def test_watch_reports_changes_and_rejects_non_dir(me: Node, workspace: str) -> 
 
     me.must("fs_write", {"workspace": workspace, "path": "not_a_dir.txt", "content": "x"})
     bad_url = me.ws_url(f"/fs/watch?workspace={workspace}&path=not_a_dir.txt")
-    bad_sock = connect(bad_url, additional_headers={"Authorization": f"Bearer {me.token}"}, legacy=True)
+    bad_sock = connect(bad_url, additional_headers={"Authorization": f"Bearer {me.token}"})
     try:
         msg = json.loads(bad_sock.recv(timeout=5))
         assert msg["type"] == "error", f"监听非目录应报错: {msg}"

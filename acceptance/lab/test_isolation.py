@@ -68,7 +68,7 @@ def test_path_escape_denied(me, workspace: str) -> None:
 
 def _open_term(node, workspace: str):
     ws_url = node.ws_url(f"/term?workspace={workspace}")
-    sock = connect(ws_url, additional_headers={"Authorization": f"Bearer {node.token}"}, legacy=True)
+    sock = connect(ws_url, additional_headers={"Authorization": f"Bearer {node.token}"})
     ready = sock.recv(timeout=10)
     return sock, ready
 
