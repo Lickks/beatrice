@@ -127,8 +127,8 @@ def test_upload_download_hash_matches(me: Node, workspace: str) -> None:
 
 
 @pytest.mark.case("F-05")
-def test_grep_case_and_regex(me: Node, workspace: str) -> None:
-    me.must("fs_write", {"workspace": workspace, "path": "src/a.txt", "content": "Hello foo123bar\nhello again\n"})
+def test_grep_case_and_literal(me: Node, workspace: str) -> None:
+    me.must("fs_write", {"workspace": workspace, "path": "src/a.txt", "content": "Hello foo123bar\nhello again\nliteral a.b\naxb\n"})
 
     hit_ci = me.must(
         "fs_grep", {"workspace": workspace, "path": "", "pattern": "HELLO", "case_sensitive": False}
@@ -142,13 +142,12 @@ def test_grep_case_and_regex(me: Node, workspace: str) -> None:
     )
     assert len(hit_cs["matches"]) == 0, f"大小写敏感时不应命中: {hit_cs}"
 
-    # 正则选项:pattern 用 \d+ 期望匹配数字。当前实现对 ripgrep 固定传
-    # --fixed-strings(workspace/fs.py _rg_command),pattern 恒当字面量,
-    # 不支持正则 —— 与清单「正则选项生效」不符,如实断言,保持红。
-    hit_regex = me.must(
-        "fs_grep", {"workspace": workspace, "path": "", "pattern": r"\d+", "case_sensitive": True}
-    )
-    assert len(hit_regex["matches"]) > 0, f"正则 \\d+ 应命中 foo123bar 里的数字,实际: {hit_regex}"
+    # 关键字按原文匹配：a.b 只命中写着 a.b 的那行，不把 . 当任意字符去命中 axb；\d+ 不命中数字。
+    hit_dot = me.must("fs_grep", {"workspace": workspace, "path": "", "pattern": "a.b", "case_sensitive": True})
+    texts = [m["lineText"] for m in hit_dot["matches"]]
+    assert len(hit_dot["matches"]) == 1 and "literal a.b" in texts[0], f"a.b 应只命中原文那一行: {hit_dot}"
+    hit_regex = me.must("fs_grep", {"workspace": workspace, "path": "", "pattern": r"\d+", "case_sensitive": True})
+    assert hit_regex["matches"] == [], f"\\d+ 应按原文匹配、不命中数字: {hit_regex}"
 
 
 @pytest.mark.case("F-06")

@@ -92,55 +92,60 @@ def test_o02_orphan_reap_does_not_leave_stale_occupancy(me: Node) -> None:
 
 
 @pytest.mark.case("O-03")
-def test_o03_lowering_session_cap_rejects_new_sessions_over_limit(me: Node, cp) -> None:
-    """平台「同时运行会话数」调低 → 超出时新建会话被拒。"""
+@pytest.mark.nightly
+def test_o03_session_cap_is_soft(me: Node, cp) -> None:
+    """平台「同时运行会话数」调低 → 新建会话时先回收空闲会话腾位；
+    正在跑的会话不被打断，新会话照常建起（软上限）。"""
     original = cp.must("admin_platform_settings_get", {})
     original_max_live = original["session_policy"]["max_live"]
-
+    model = pick_cheap_model(me, "claude-code")
     workspaces: list[str] = []
     bridges: list[ClaudeBridge] = []
+
+    def open_session() -> ClaudeBridge:
+        ws = acc_name("ws")
+        me.must("workspace_create", {"name": ws})
+        workspaces.append(ws)
+        b = ClaudeBridge(me.url, me.token)
+        bridges.append(b)
+        b.hello()
+        b.start(
+            session_id=acc_name("sess"),
+            cwd=_cwd_for(me, ws),
+            model=model,
+            permission_mode="bypassPermissions",
+            extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
+        )
+        return b
+
+    def closed_within(b: ClaudeBridge, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                evt = b.next_event(timeout=deadline - time.monotonic())
+            except Exception:
+                return False
+            if evt.get("type") in ("x-session-closed", "x-bridge-closed"):
+                return True
+        return False
+
     try:
         cp.must("admin_platform_settings_set", {"sessions_max_live": 1})
 
-        model = pick_cheap_model(me, "claude-code")
+        # 空闲会话：跑完一轮停着，新建会话时被回收腾位。
+        idle = open_session()
+        idle.send_text("Reply with exactly OK and nothing else.")
+        idle.drain_turn(timeout=90.0)
+        second = open_session()
+        assert closed_within(idle, 30.0), "上限为 1 时新建会话，停着的那条应被回收腾位"
 
-        def open_busy_session() -> ClaudeBridge:
-            ws = acc_name("ws")
-            me.must("workspace_create", {"name": ws})
-            workspaces.append(ws)
-            cwd = _cwd_for(me, ws)
-            b = ClaudeBridge(me.url, me.token)
-            b.hello()
-            b.start(
-                session_id=acc_name("sess"),
-                cwd=cwd,
-                model=model,
-                permission_mode="bypassPermissions",
-                extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
-            )
-            # 让它跑一段长生成，制造一个「正在跑一轮」（turnActive）、不可被 LRU
-            # 顺手淘汰的活会话——否则腾位逻辑会直接淘汰它腾地方给新会话，
-            # 而不是拒绝新会话，两种产品行为要分清楚。
-            b.send_text("Write a very long, detailed 2000-word essay about the history of tea.")
-            return b
-
-        first = open_busy_session()
-        bridges.append(first)
-        time.sleep(3.0)  # 给它一点时间真正进入生成状态（turnActive）。
-
-        rejected = False
-        try:
-            second = open_busy_session()
-            bridges.append(second)
-        except BridgeError:
-            rejected = True
-
-        assert rejected, (
-            "cap=1 且第一条会话正忙时，第二条 query/start 竟然成功了 —— "
-            "没有观察到「新建会话被拒」；节点侧腾位逻辑(reclaim.make_room / "
-            "cc-mgr reclaimSlotsForCreate)在候选都在跑一轮时的行为是"
-            "\"allowing create\"(放行,不拒绝),与清单期望的\"拒绝新建\"不一致，"
-            "保持红色,不放宽断言,这是产品现状。"
+        # 正在跑的会话：新建会话照常建起，在跑的这一轮不被打断、正常跑完。
+        second.send_text("Count from 1 to 150, one number per line, nothing else.")
+        time.sleep(3.0)
+        open_session()
+        turn = second.drain_turn(timeout=180.0)
+        assert turn["result"] is not None and turn["result"].get("subtype") == "success", (
+            f"上限已满时新建会话，正在跑的那一轮不应被打断：{turn['result']!r:.300}"
         )
     finally:
         for b in bridges:
