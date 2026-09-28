@@ -10,6 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
@@ -183,6 +185,46 @@ def test_ensure_daemon_kills_only_when_socket_dead() -> None:
         assert calls == [f"stop:{op.id}", f"kill:{op.id}", "spawn"]
 
 
+def _ensure_with_real_socket(root: Path, fake_daemon, reply: bytes | None) -> tuple[list[str], list[bytes]]:
+    """真 socket 走一遍 ensure_daemon（不替换 ``_daemon_socket_alive``），进程视为已死。"""
+    bundle = root / "cc-mgr.mjs"
+    bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    host = _AlwaysEnabledHost(
+        Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+    )
+    op = make_operator(home_dir=str(root / "operators" / "alice" / "home"))
+    sock = host.socket_path(op.id, op)
+    received = fake_daemon(sock, reply)
+    calls: list[str] = []
+    host._daemon_process_alive = lambda operator_id, path: False  # type: ignore[method-assign]
+    host.stop_daemon = lambda operator_id: calls.append("stop") or False  # type: ignore[method-assign]
+    host._kill_stale_daemons = lambda operator_id, path: calls.append("kill")  # type: ignore[method-assign]
+    host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+    assert host.ensure_daemon(op) == sock
+    return calls, received
+
+
+@pytest.mark.skipif(os.name == "nt", reason="需要 AF_UNIX socket")
+def test_ensure_daemon_respawns_when_socket_connects_but_daemon_never_answers(fake_daemon) -> None:
+    """被 SIGKILL、还没退干净的 cc-mgr：connect 得上但不会回话。只看 connect 就会把
+    它交给新会话，桥接随即断开——与 codex 侧 O-02 同一个坑。"""
+    with tempfile.TemporaryDirectory() as td:
+        calls, _ = _ensure_with_real_socket(Path(td), fake_daemon, None)
+    assert calls == ["stop", "kill", "spawn"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="需要 AF_UNIX socket")
+def test_ensure_daemon_reuses_daemon_that_answers_protocol_hello(fake_daemon) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        calls, received = _ensure_with_real_socket(
+            Path(td), fake_daemon, b'{"type":"response","id":0,"result":{}}\n'
+        )
+    assert calls == []
+    frame = json.loads(received[0].decode("utf-8"))
+    assert frame["type"] == "request"
+    assert frame["method"] == "protocol/hello"
+
+
 def test_ensure_daemon_waits_and_reuses_when_process_alive_but_socket_transiently_unreachable(
     monkeypatch,
 ) -> None:
@@ -204,7 +246,7 @@ def test_ensure_daemon_waits_and_reuses_when_process_alive_but_socket_transientl
         monkeypatch.setattr(
             ccmgr.daemon_probe,
             "wait_for_socket_alive",
-            lambda _sock, *, budget_s, poll_interval_s: (
+            lambda _sock, *, budget_s, poll_interval_s, **_k: (
                 wait_calls.append((budget_s, poll_interval_s)) or (True, 0.7)
             ),
         )
@@ -270,7 +312,7 @@ def test_ensure_daemon_rebuilds_after_stuck_wait_budget_exceeded(monkeypatch, ca
         monkeypatch.setattr(
             ccmgr.daemon_probe,
             "wait_for_socket_alive",
-            lambda _sock, *, budget_s, poll_interval_s: (False, budget_s),
+            lambda _sock, *, budget_s, poll_interval_s, **_k: (False, budget_s),
         )
         host.stop_daemon = lambda operator_id: calls.append(f"stop:{operator_id}") or False  # type: ignore[method-assign]
         host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]

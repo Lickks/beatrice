@@ -90,6 +90,17 @@ _STOP_GRACE_SEC = 5.0
 # 见 ensure_daemon 里对 _daemon_process_alive 的调用；与 ccmgr.py 同值。
 _STUCK_DAEMON_WAIT_SEC = 10.0
 _STUCK_DAEMON_POLL_SEC = 0.3
+# 判活的开场白：控制 socket 本身是 WebSocket server，只有真在跑的 daemon 才会回
+# ``101``；被 SIGKILL 还没退干净的只会让 connect 成功、随后 EOF（见 daemon_probe）。
+# 不带 permessage-deflate：codex 不接受这个扩展，会一声不吭地断开。
+_PROBE_HELLO = (
+    b"GET / HTTP/1.1\r\n"
+    b"Host: localhost\r\n"
+    b"Upgrade: websocket\r\n"
+    b"Connection: Upgrade\r\n"
+    b"Sec-WebSocket-Key: YXdiLWRhZW1vbi1wcm9iZQ==\r\n"
+    b"Sec-WebSocket-Version: 13\r\n\r\n"
+)
 
 # codex-rs 的 managed_install 硬约束的 standalone 安装路径(契约 §1)。可用
 # AWB_CODEX_BIN 可覆盖；裸命令名只允许由节点服务自己的 PATH 解析成绝对路径，
@@ -376,9 +387,9 @@ class CodexHost:
     # ------------------------------------------------------------------ #
 
     def _daemon_socket_alive(self, sock: Path) -> bool:
-        """True when something is still listening on this operator's codex control socket.
+        """True when this operator's codex daemon answers on its control socket.
 
-        必须用 socket connect 判活,不能查进程表:Server 重启后 ``_procs`` 是空的,
+        必须用 socket 判活,不能查进程表:Server 重启后 ``_procs`` 是空的,
         用进程表判活会把活着的 daemon 误判成"未运行"进而 SIGTERM 掉——
         ccmgr.py 的教训原样适用（同一个 ``daemon_probe.unix_socket_alive``）。
 
@@ -386,7 +397,7 @@ class CodexHost:
         kill/腾位)时,单次 0.4s 探测偶然超时会被判"没在跑",牵连 SIGTERM 掉
         整个 operator 的共享 daemon——把这条探测触发者自己的会话也一并杀掉。
         """
-        return daemon_probe.unix_socket_alive(sock)
+        return daemon_probe.unix_socket_alive(sock, hello=_PROBE_HELLO)
 
     def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         return self._daemon_socket_alive(self.socket_path(operator_id, op))
@@ -544,13 +555,16 @@ class CodexHost:
             # 还在就按更宽的预算等 socket 恢复,而不是直接杀掉重建。
             if self._daemon_process_alive(op_id, sock):
                 settled, waited_s = daemon_probe.wait_for_socket_alive(
-                    sock, budget_s=_STUCK_DAEMON_WAIT_SEC, poll_interval_s=_STUCK_DAEMON_POLL_SEC
+                    sock,
+                    hello=_PROBE_HELLO,
+                    process_alive=lambda: self._daemon_process_alive(op_id, sock),
+                    budget_s=_STUCK_DAEMON_WAIT_SEC,
+                    poll_interval_s=_STUCK_DAEMON_POLL_SEC,
                 )
                 if settled:
                     return sock
                 log.warning(
-                    "codex daemon process alive but socket unreachable after %.1fs "
-                    "(operator=%s); treating as stuck, restarting",
+                    "codex daemon socket unreachable after %.1fs (operator=%s); restarting",
                     waited_s, op_id,
                 )
 

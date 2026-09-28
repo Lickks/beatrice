@@ -226,6 +226,54 @@ def test_ensure_daemon_kills_stale_when_socket_dead() -> None:
             os.environ.pop("AWB_CODEX_BIN", None)
 
 
+def _ensure_with_real_socket(root: Path, fake_daemon, reply: bytes | None) -> tuple[list[str], list[bytes]]:
+    """真 socket 走一遍 ensure_daemon（不替换 ``_daemon_socket_alive``），进程视为已死。"""
+    binary = root / "codex"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    os.environ["AWB_CODEX_BIN"] = str(binary)
+    try:
+        host = make_host(root)
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        sock = host.socket_path(op.id, op)
+        received = fake_daemon(sock, reply)
+        calls: list[str] = []
+        host._daemon_process_alive = lambda operator_id, path: False  # type: ignore[method-assign]
+        host.stop_daemon = lambda operator_id: calls.append("stop") or False  # type: ignore[method-assign]
+        host._kill_stale_daemons = lambda operator_id, path: calls.append("kill")  # type: ignore[method-assign]
+        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+        assert host.ensure_daemon(op) == sock
+        return calls, received
+    finally:
+        os.environ.pop("AWB_CODEX_BIN", None)
+
+
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
+def test_ensure_daemon_respawns_when_socket_connects_but_daemon_never_answers(fake_daemon) -> None:
+    """O-02：``pkill -9`` 之后 daemon 还没退干净，socket 照样 connect 得上，只是握手
+    等到 EOF。旧判活只看 connect，就把这个正在死去的 daemon 交给了新会话，桥接报
+    ``failed to connect to codex control socket: did not receive a valid HTTP response``。"""
+    with tempfile.TemporaryDirectory() as td:
+        calls, _ = _ensure_with_real_socket(Path(td), fake_daemon, None)
+    assert calls == ["stop", "kill", "spawn"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
+def test_ensure_daemon_reuses_daemon_that_answers_the_websocket_upgrade(fake_daemon) -> None:
+    """判活发的是 codex 控制 socket 真正要的东西：一个 WebSocket Upgrade 请求。"""
+    with tempfile.TemporaryDirectory() as td:
+        calls, received = _ensure_with_real_socket(
+            Path(td), fake_daemon, b"HTTP/1.1 101 Switching Protocols\r\n\r\n"
+        )
+    assert calls == []
+    request = received[0].decode("ascii")
+    assert request.startswith("GET / HTTP/1.1\r\n")
+    assert "Upgrade: websocket" in request
+    assert "permessage-deflate" not in request  # codex 不接受这个扩展，会直接断开
+
+
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
 def test_ensure_daemon_waits_and_reuses_when_process_alive_but_socket_transiently_unreachable(
     monkeypatch,
@@ -252,7 +300,7 @@ def test_ensure_daemon_waits_and_reuses_when_process_alive_but_socket_transientl
             monkeypatch.setattr(
                 codex_host.daemon_probe,
                 "wait_for_socket_alive",
-                lambda _sock, *, budget_s, poll_interval_s: (
+                lambda _sock, *, budget_s, poll_interval_s, **_k: (
                     wait_calls.append((budget_s, poll_interval_s)) or (True, 0.7)
                 ),
             )
@@ -330,7 +378,7 @@ def test_ensure_daemon_rebuilds_after_stuck_wait_budget_exceeded(monkeypatch, ca
             monkeypatch.setattr(
                 codex_host.daemon_probe,
                 "wait_for_socket_alive",
-                lambda _sock, *, budget_s, poll_interval_s: (False, budget_s),
+                lambda _sock, *, budget_s, poll_interval_s, **_k: (False, budget_s),
             )
             host.stop_daemon = lambda operator_id: calls.append(f"stop:{operator_id}") or False  # type: ignore[method-assign]
             host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]

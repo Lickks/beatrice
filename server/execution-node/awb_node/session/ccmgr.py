@@ -62,6 +62,20 @@ _STUCK_DAEMON_POLL_SEC = 0.3
 # (maker-cc-manager/src/server.ts 的 protocol/hello)直接 INVALID_PROTOCOL_VERSION,
 # 资源快照整条失败。test_ccmgr.py 里有一条守卫测试盯着这个等式。
 _PROTOCOL_VERSION = 5
+# 判活的开场白：任何请求 cc-mgr 都会回一行 response（版本不符也回 error），被
+# SIGKILL 还没退干净的只会让 connect 成功、随后 EOF（见 daemon_probe）。
+_PROBE_HELLO = (
+    json.dumps(
+        {
+            "type": "request",
+            "id": 0,
+            "method": "protocol/hello",
+            "params": {"protocolVersion": _PROTOCOL_VERSION, "clientId": "awb-daemon-probe"},
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    + b"\n"
+)
 
 # 会开新一轮、真正烧 token 的两个请求（protocol.ts 的 METHODS）。审批回包、中断、
 # 取上下文用量这些不烧 token，不进额度闸。
@@ -319,7 +333,7 @@ class CcMgrHost:
     # ------------------------------------------------------------------ #
 
     def _daemon_socket_alive(self, sock: Path) -> bool:
-        """True when something is still listening on this operator's cc-mgr socket.
+        """True when this operator's cc-mgr daemon answers on its socket.
 
         ``_procs`` only tracks daemons this Server process spawned. After a
         restart the table is empty while the unix socket is still live; treating
@@ -334,7 +348,7 @@ class CcMgrHost:
         live session for this operator — including the one that triggered
         this very probe.
         """
-        return daemon_probe.unix_socket_alive(sock)
+        return daemon_probe.unix_socket_alive(sock, hello=_PROBE_HELLO)
 
     def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         # 必须用带 op 的 socket 路径判断：spawn 用的路径是 operator 自己的
@@ -413,13 +427,16 @@ class CcMgrHost:
             # the socket to come back instead of SIGTERMing it.
             if self._daemon_process_alive(op_id, sock):
                 settled, waited_s = daemon_probe.wait_for_socket_alive(
-                    sock, budget_s=_STUCK_DAEMON_WAIT_SEC, poll_interval_s=_STUCK_DAEMON_POLL_SEC
+                    sock,
+                    hello=_PROBE_HELLO,
+                    process_alive=lambda: self._daemon_process_alive(op_id, sock),
+                    budget_s=_STUCK_DAEMON_WAIT_SEC,
+                    poll_interval_s=_STUCK_DAEMON_POLL_SEC,
                 )
                 if settled:
                     return sock
                 log.warning(
-                    "cc-mgr daemon process alive but socket unreachable after %.1fs "
-                    "(operator=%s); treating as stuck, restarting",
+                    "cc-mgr daemon socket unreachable after %.1fs (operator=%s); restarting",
                     waited_s, op_id,
                 )
 

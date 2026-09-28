@@ -4,13 +4,16 @@
 
 1. 模块级缓存的清理（``_reset_secret_filter_cache``，见其 docstring）。
 2. Windows 上跑不了的那部分：``os.chown`` 根本不存在，就地补上让它**真跑断言**。
-3. 真 MySQL 从哪来：本机 127.0.0.1 没有就借远程测试机那台，每个 checkout 用自己的
+3. 假的 daemon unix socket（``fake_daemon``），``daemon_probe`` 与两个引擎的
+   ``ensure_daemon`` 共用。
+4. 真 MySQL 从哪来：本机 127.0.0.1 没有就借远程测试机那台，每个 checkout 用自己的
    ``awb_test_<目录名>`` 库，并行会话互不清表；两处都连不上才跳过。
 """
 
 import os
 import re
 import socket
+import threading
 from pathlib import Path
 
 import pytest
@@ -81,6 +84,56 @@ def _windows_has_no_chown(monkeypatch):
 
     with patch("os.chown", lambda *a, **k: None, create=True):
         yield
+
+
+@pytest.fixture
+def fake_daemon():
+    """在给定路径上起一个 unix socket 监听者，按 ``reply`` 决定怎么应答：
+
+    - ``reply=None``：接进来立刻关掉、一个字节都不回——就是被 SIGKILL、还没退干净
+      的 daemon：内核照样完成 connect，握手却只等到 EOF（lab 上 codex 回的
+      ``did not receive a valid HTTP response``）。
+    - ``reply=b"..."``：读到对端发来的第一块数据后回 ``reply``，收到的数据记在
+      ``received`` 里供断言。
+    """
+    started: list[tuple[socket.socket, threading.Thread]] = []
+
+    def start(path: Path, reply: bytes | None) -> list[bytes]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        server.listen(8)
+        received: list[bytes] = []
+
+        def serve() -> None:
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn:
+                    if reply is None:
+                        continue
+                    conn.settimeout(2.0)
+                    try:
+                        received.append(conn.recv(4096))
+                        conn.sendall(reply)
+                    except OSError:
+                        pass
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        started.append((server, thread))
+        return received
+
+    yield start
+    for server, thread in started:
+        try:
+            server.shutdown(socket.SHUT_RDWR)  # 唤醒阻塞在 accept 上的线程
+        except OSError:
+            pass
+        server.close()
+        thread.join(timeout=2.0)
 
 
 #: 真 MySQL 依赖：这些模块 import 了 ``test_mysql_util`` 的构造器，用例体一律要
