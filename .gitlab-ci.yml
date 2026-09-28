@@ -22,9 +22,10 @@ cases:
     - python3 acceptance/check_cases.py
     - python3 acceptance/ci/guard_case_edits.py
 
+# 部署和用例共用一个资源组：重建 lab、重启 Beatrice-dev 不能和正在跑的用例同时发生。
 lab-deploy:
   stage: deploy
-  resource_group: lab
+  resource_group: acceptance
   rules:
     - if: $CI_COMMIT_BRANCH != "Beatrice"
       when: never
@@ -74,6 +75,7 @@ lab-nightly:
 desktop-deploy:
   extends: .desktop
   stage: deploy
+  resource_group: acceptance
   rules:
     - if: $CI_COMMIT_BRANCH != "Beatrice"
       when: never
