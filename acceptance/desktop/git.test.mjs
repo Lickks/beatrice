@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, accName, app, closeMenus, deleteSession, detach, ensureFixtureProject, newSession, node, openRightTab,
+  acc, accName, app, closeMenus, deleteSession, detach, ensureFixtureProject, newSession, node, openRightTab, waitSessionIdle,
 } from './desktop.mjs';
 
 let page;
@@ -44,6 +44,8 @@ test(acc.case('D-19', '改文件后审查面板按文件显示改动；切换分
   await openRightTab(page, '审查');
   await page.getByText(FILE, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
 
+  // 会话这一轮还在跑时分支切换器是只读的，等它停下。
+  await waitSessionIdle(page, id);
   await closeMenus(page);
   await page.getByRole('button', { name: '切换 Git 分支' }).click();
   await page.getByRole('button', { name: BRANCH, exact: true }).click();
