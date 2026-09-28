@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
-from watchfiles import Change, DefaultFilter, awatch
+from watchfiles import Change, DefaultFilter, watch
 
 
 _WATCH_CLOSE_ERROR = 4410
@@ -97,12 +98,53 @@ def _relative_event(root: Path, change: Change, raw_path: str) -> dict[str, str]
 WatchFactory = Callable[..., AsyncIterator[set[tuple[Change, str]]]]
 
 
+async def threaded_awatch(
+    *paths: Path | str,
+    stop_event: asyncio.Event | None = None,
+    **kwargs: Any,
+) -> AsyncIterator[set[tuple[Change, str]]]:
+    """``watchfiles.awatch`` 的替身：阻塞的 ``watch`` 跑在这条监听自己的线程里。
+
+    ``awatch`` 用 ``anyio.to_thread`` 跑，每条连接长期占 anyio 池（默认 40，
+    同步路由和每个请求的鉴权都要从这里拿名额）的一个名额，监听一多整个节点
+    都变慢。``stop_event`` 只被 Rust 侧读 ``is_set()``，跨线程读是安全的。
+    """
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    stop = stop_event if stop_event is not None else asyncio.Event()
+    done = object()
+
+    def post(item: Any) -> None:
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+        except RuntimeError:  # 事件循环已关（节点退出）
+            pass
+
+    def run() -> None:
+        try:
+            for changes in watch(*paths, stop_event=stop, raise_interrupt=False, **kwargs):
+                post(changes)
+        except BaseException as error:  # noqa: BLE001 — 交给协程侧抛
+            post(error)
+        else:
+            post(done)
+
+    threading.Thread(target=run, name="fs-watch", daemon=True).start()
+    try:
+        while (item := await queue.get()) is not done:
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        stop.set()
+
+
 class WorkspaceWatchHost:
     def __init__(
         self,
         *,
         max_per_operator: int = 16,
-        watch_factory: WatchFactory = awatch,
+        watch_factory: WatchFactory = threaded_awatch,
     ) -> None:
         self.max_per_operator = max(1, max_per_operator)
         self._watch_factory = watch_factory
