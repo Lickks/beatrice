@@ -207,10 +207,11 @@ export async function closeMenus(page) {
 export async function sidebarStatus(page, label) {
   await closeMenus(page);
   const item = (re) => page.locator('[role^="menuitem"]').filter({ hasText: re }).first();
-  await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
-  await item(/^筛选/).click({ force: true });
-  await item(/^状态/).click({ force: true });
-  await item(new RegExp(`^${label}$`)).click({ force: true });
+  // 多级子菜单有展开动画，click() 常落空；按事件派发。
+  await press(page.getByRole('button', { name: /^整理侧边栏/ }));
+  await press(item(/^筛选/));
+  await press(item(/^状态/));
+  await press(item(new RegExp(`^${label}$`)));
   await closeMenus(page);
 }
 
