@@ -1693,10 +1693,17 @@ export function buildRenderItems(
   };
 
   let turnStartIdx = 0;
+  // 当前 turn 第一个 render item 的下标(turn 边界处的 user 行本身)。
+  let turnFirstItemIdx = 0;
+  // 排在某个 turn 正文之后的 item:收尾卡(改动 / 子代理媒体 / 产物文件)与收尾后才到的
+  // system card(宿主空闲自动压缩、本地命令卡、引擎切换线等)。事后补插的后台任务卡
+  // 不能落在它们后面,否则会压在收尾卡下面(见 orphan 任务卡插入处)。
+  const turnTailItems = new Set<RenderItem>();
   const flushTurnChanges = (lo: number, hi: number): void => {
     if (hi <= lo) return;
     const anchorClientId = messages[lo]?.clientId;
     if (!anchorClientId) return;
+    const tail: RenderItem[] = [];
     const changeSets = (opts?.turnChangeSets ?? []).filter(
       (changeSet) => changeSet.anchorClientId === anchorClientId,
     );
@@ -1716,7 +1723,7 @@ export function buildRenderItems(
       // Zero-file entries have nothing the user can inspect or act on. Keep their
       // diagnostic sidecars in Main, but do not add a warning-only chat card.
       if (!hasReviewableTurnChanges(changeSet)) continue;
-      items.push({
+      tail.push({
         type: 'turn_changes',
         key: `turnchanges-${changeSet.id}`,
         changeSet,
@@ -1741,7 +1748,7 @@ export function buildRenderItems(
         }
       }
       if (hiddenMedia.length > 0) {
-        items.push({
+        tail.push({
           type: 'tool_media',
           key: `subagent-media-${anchorClientId}`,
           items: hiddenMedia,
@@ -1749,32 +1756,50 @@ export function buildRenderItems(
       }
     }
 
-    const workingDir = opts?.workingDir ?? '';
-    if (!workingDir || hi <= lo) return;
     const slice = originalTurnSlice(lo, hi);
-    const generatedFiles = collectGeneratedFiles(slice, workingDir).filter((file) => {
-      const normalized = pathKey(file.path);
-      return !exactPaths.has(normalized) || changeSets.length === 0;
-    });
-    if (generatedFiles.length === 0) return;
-    let turnStartMs: number | null = null;
-    for (const message of slice) {
-      const timestamp = Date.parse(message.createdAt ?? '');
-      if (Number.isFinite(timestamp) && (turnStartMs === null || timestamp < turnStartMs)) {
-        turnStartMs = timestamp;
-      }
-    }
-    const boundaryTimestamp = Date.parse(messages[hi]?.createdAt ?? '');
     const hasFollowingUser = hi < messages.length;
     const turnSealed = isGeneratedFilesTurnSealed(slice, hasFollowingUser);
-    items.push({
-      type: 'generated_files',
-      key: `genfiles-${messages[lo].clientId}`,
-      files: generatedFiles,
-      turnStartMs,
-      turnEndMs: Number.isFinite(boundaryTimestamp) ? boundaryTimestamp : null,
-      turnSealed,
-    });
+    const workingDir = opts?.workingDir ?? '';
+    const generatedFiles = workingDir
+      ? collectGeneratedFiles(slice, workingDir).filter((file) => {
+          const normalized = pathKey(file.path);
+          return !exactPaths.has(normalized) || changeSets.length === 0;
+        })
+      : [];
+    if (generatedFiles.length > 0) {
+      let turnStartMs: number | null = null;
+      for (const message of slice) {
+        const timestamp = Date.parse(message.createdAt ?? '');
+        if (Number.isFinite(timestamp) && (turnStartMs === null || timestamp < turnStartMs)) {
+          turnStartMs = timestamp;
+        }
+      }
+      const boundaryTimestamp = Date.parse(messages[hi]?.createdAt ?? '');
+      tail.push({
+        type: 'generated_files',
+        key: `genfiles-${messages[lo].clientId}`,
+        files: generatedFiles,
+        turnStartMs,
+        turnEndMs: Number.isFinite(boundaryTimestamp) ? boundaryTimestamp : null,
+        turnSealed,
+      });
+    }
+
+    // 收尾后才到的 system card(宿主空闲自动压缩、/help 等本地命令卡、引擎切换线、
+    // goal 达成卡)不属于本轮正文,是两轮之间的分隔:排到收尾卡后面。turn 未收口时
+    // 不挪 —— 例如压缩发生在工作中途,后续内容还会接在它后面,挪了会上下跳。
+    const postTurnCards: RenderItem[] = [];
+    if (turnSealed) {
+      while (items.length > turnFirstItemIdx) {
+        const last = items[items.length - 1];
+        if (last.type !== 'message' || !last.message.systemCardType) break;
+        postTurnCards.unshift(items.pop()!);
+      }
+    }
+    for (const item of [...tail, ...postTurnCards]) {
+      items.push(item);
+      turnTailItems.add(item);
+    }
   };
   let i = 0;
   while (i < messages.length) {
@@ -1785,6 +1810,7 @@ export function buildRenderItems(
       flushSegment();
       flushTurnChanges(turnStartIdx, i);
       turnStartIdx = i;
+      turnFirstItemIdx = items.length;
     }
 
     // ask_user: pending lives in the bottom input overlay; expired/unanswered
@@ -2100,34 +2126,37 @@ export function buildRenderItems(
   if (taskUpdates) {
     // 父会话自己的 Bash 调用集合:local_bash 任务卡(#247 的「后台命令」卡,含
     // 停止按钮)的**唯一**渲染来源就是本孤儿循环(Bash toolCall 走 tool_segment,
-    // 不进 agent_task 配对分支),必须按 parentToolUseId 命中保留;命不中的才是
-    // workflow / 子 agent 内部启动的后台命令 —— 只进后台任务面板,不进聊天流刷屏
-    // (对齐官方:聊天流只呈现父会话自己的调用)。
+    // 不进 agent_task 配对分支),必须按 parentToolUseId 命中保留;子 agent 内部
+    // 启动的后台命令只进后台任务面板,不进聊天流刷屏(对齐官方:聊天流只呈现父
+    // 会话自己的调用)。
     //
-    // 归属只能靠「父 Bash 调用在不在 messages 里」判定(AgentTaskUpdate 没有
-    // 结构化的「谁 spawn 的」字段),而 messages 是分页窗口(首屏 50 行)。窗口
-    // 不完整时父调用可能只是还没翻到,此时**不丢**:宁可临时多显示 workflow 内部
-    // 的后台命令卡(本 PR 之前就是这个形态),也不能把用户自己还在跑的后台命令
-    // 及其停止按钮从聊天流里抹掉。翻到旧页 / 加载完历史后过滤自动恢复。
+    // 归属靠发起它的 Bash 调用判定(AgentTaskUpdate 没有结构化的「谁 spawn 的」
+    // 字段):在原始序列里找,子代理内部行虽不渲染但已加载,命中即可确定归属。
+    // 两边都没找到时 messages 可能只是分页窗口(首屏 50 行)、父调用还没翻到,
+    // 窗口不完整就**不丢**:宁可临时多显示 workflow 内部的后台命令卡,也不能把
+    // 用户自己还在跑的后台命令及其停止按钮从聊天流里抹掉。
     const historyWindowIncomplete = opts?.historyWindowIncomplete === true;
-    const parentBashByToolUseId = new Map<string, ChatMessage>();
-    for (const m of messages) {
+    const bashByToolUseId = new Map<string, ChatMessage>();
+    for (const m of allMessages) {
       if (
         m.role === 'tool_use' &&
         m.toolName === 'Bash' &&
         typeof m.toolUseId === 'string' &&
         m.toolUseId.length > 0 &&
-        !parentBashByToolUseId.has(m.toolUseId)
+        !bashByToolUseId.has(m.toolUseId)
       ) {
-        parentBashByToolUseId.set(m.toolUseId, m);
+        bashByToolUseId.set(m.toolUseId, m);
       }
     }
     const seenTaskIds = new Set<string>();
     for (const update of taskUpdates.values()) {
+      const sourceBash = update.parentToolUseId
+        ? bashByToolUseId.get(update.parentToolUseId)
+        : undefined;
+      const sourceBashIsSubagent = sourceBash !== undefined && isSubagentInternalMessage(sourceBash);
       if (
         update.taskType === 'local_bash' &&
-        !historyWindowIncomplete &&
-        !(update.parentToolUseId && parentBashByToolUseId.has(update.parentToolUseId))
+        (sourceBashIsSubagent || (!sourceBash && !historyWindowIncomplete))
       ) {
         continue;
       }
@@ -2145,9 +2174,7 @@ export function buildRenderItems(
       // 卡片现成的 toolInput.command 读取才生效。clientId 清空:同一条 Bash 消息
       // 已经以工具行的形态挂了一个 data-message-client-id 锚点,重复挂会让
       // 「点后台任务面板跳聊天」的定位跳到卡片上。
-      const parentBash = update.parentToolUseId
-        ? parentBashByToolUseId.get(update.parentToolUseId)
-        : undefined;
+      const parentBash = sourceBashIsSubagent ? undefined : sourceBash;
       const item: AgentTaskRenderItem = {
         type: 'agent_task',
         key: `task-update-${primaryKey}`,
@@ -2155,16 +2182,18 @@ export function buildRenderItems(
         ...(parentBash ? { toolCall: { ...parentBash, clientId: '' } } : {}),
       };
       const itemMs = renderItemStartMs(item);
-      if (itemMs === null) {
-        items.push(item);
-        continue;
-      }
-      const insertAt = items.findIndex((candidate) => {
-        const candidateMs = renderItemStartMs(candidate);
-        return candidateMs !== null && candidateMs > itemMs;
-      });
-      if (insertAt < 0) items.push(item);
-      else items.splice(insertAt, 0, item);
+      let insertAt =
+        itemMs === null
+          ? -1
+          : items.findIndex((candidate) => {
+              const candidateMs = renderItemStartMs(candidate);
+              return candidateMs !== null && candidateMs > itemMs;
+            });
+      if (insertAt < 0) insertAt = items.length;
+      // 任务卡属于某个 turn 的正文:插入点落在该 turn 的收尾卡 / 收尾后分隔卡之后时
+      // (比正文都晚、排到下一轮 user 行前面、或没有时间戳),退回到它们前面。
+      while (insertAt > 0 && turnTailItems.has(items[insertAt - 1])) insertAt--;
+      items.splice(insertAt, 0, item);
     }
   }
 
