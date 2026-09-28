@@ -13,7 +13,8 @@
  * 与 main 侧 awbCacheEndpointId 同一口径);模块级监听只挂一份。
  *
  * 取数纪律:TTL 内 remount 零 RPC;过期后 inflight singleflight,多 consumer
- * 共享一轮拉取,由 store 内的共享刷新定时器续期。
+ * 共享一轮拉取,由 store 内的共享刷新定时器续期。读取失败(Server 重启、断网)
+ * 得到的空目录兜底只挂 ERROR_RETRY_MS 就重拉,Server 回来后几秒内恢复完整目录。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -32,6 +33,8 @@ import { createLogger } from '@/lib/logger';
 const log = createLogger('useAwbRemoteCatalog');
 
 const CACHE_TTL_MS = 60_000;
+/** 读取失败时的空目录兜底只挂这么久就重拉:它说明的是「这次没读到」,不是目录现状。 */
+const ERROR_RETRY_MS = 5_000;
 /** 调用方不指定 agent 时的回落值,与历史上写死的 'claude-code' 保持一致。 */
 const DEFAULT_AGENT: AwbCatalogAgent = 'claude-code';
 
@@ -49,6 +52,8 @@ interface CatalogIdentity {
 interface CatalogCacheEntry {
   cache: AwbRemoteCatalog | null;
   cacheUpdatedAt: number;
+  /** 这份缓存多久后过期:正常目录 CACHE_TTL_MS,读取失败的兜底 ERROR_RETRY_MS。 */
+  cacheTtlMs: number;
   inflight: Promise<AwbRemoteCatalog> | null;
   /** 共享刷新定时器:TTL 到点重拉一次,让长挂载的 UI 也收敛到新目录。 */
   refreshTimer: ReturnType<typeof setTimeout> | null;
@@ -84,6 +89,7 @@ function entryFor(agent: AwbCatalogAgent, identity: CatalogIdentity): CatalogCac
     entry = {
       cache: null,
       cacheUpdatedAt: 0,
+      cacheTtlMs: CACHE_TTL_MS,
       inflight: null,
       refreshTimer: null,
       gen: 0,
@@ -105,7 +111,7 @@ function clearRefreshTimer(entry: CatalogCacheEntry): void {
 function scheduleRefresh(agent: AwbCatalogAgent, entry: CatalogCacheEntry): void {
   clearRefreshTimer(entry);
   if (!entry.cacheUpdatedAt) return;
-  const delay = Math.max(0, entry.cacheUpdatedAt + CACHE_TTL_MS - Date.now());
+  const delay = Math.max(0, entry.cacheUpdatedAt + entry.cacheTtlMs - Date.now());
   entry.refreshTimer = setTimeout(() => {
     entry.refreshTimer = null;
     // 长挂载时 TTL 到点后台续拉一轮,失败/成功都照常通知;再排下一轮。
@@ -123,7 +129,7 @@ async function fetchCatalog(
   agent: AwbCatalogAgent,
   entry: CatalogCacheEntry,
 ): Promise<AwbRemoteCatalog> {
-  if (entry.cache && Date.now() - entry.cacheUpdatedAt < CACHE_TTL_MS) return entry.cache;
+  if (entry.cache && Date.now() - entry.cacheUpdatedAt < entry.cacheTtlMs) return entry.cache;
   if (entry.inflight) return entry.inflight;
   const startGen = entry.gen;
   const api = window.electronAPI?.awb;
@@ -143,6 +149,7 @@ async function fetchCatalog(
       if (startGen === entry.gen) {
         entry.cache = catalog;
         entry.cacheUpdatedAt = Date.now();
+        entry.cacheTtlMs = CACHE_TTL_MS;
         entry.inflight = null;
         entry.lastError = null;
         notify(entry, { status: 'ready', catalog });
@@ -155,6 +162,7 @@ async function fetchCatalog(
       if (startGen === entry.gen) {
         entry.cache = catalog;
         entry.cacheUpdatedAt = Date.now();
+        entry.cacheTtlMs = ERROR_RETRY_MS;
         entry.inflight = null;
         entry.lastError = msg;
         notify(entry, { status: 'error', error: msg, catalog });

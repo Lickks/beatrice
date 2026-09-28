@@ -109,6 +109,34 @@ describe('useAwbRemoteCatalog cache', () => {
     hook.unmount();
   });
 
+  it('读取失败的兜底目录不按 60 秒缓存，Server 回来后几秒内重拉到完整目录', async () => {
+    // Server 重启期间 RPC 失败 → 空目录兜底。兜底只是「这次没读到」，不能像正常目录一样
+    // 缓存满一个 TTL，否则 Server 已经起来了界面还要空着等到下一轮。两个引擎同一套逻辑。
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-18T00:00:00Z'));
+    let serverUp = false;
+    const rpc = vi.fn((_method: string, params?: Record<string, unknown>) =>
+      serverUp
+        ? Promise.resolve({ result: catalog(params?.agent === 'codex' ? 'gpt-x' : 'claude-x') })
+        : Promise.reject(new Error('connect ECONNREFUSED')),
+    );
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+    const claude = renderHook(() => useAwbRemoteCatalog('awb', 'claude-code'));
+    const codex = renderHook(() => useAwbRemoteCatalog('awb', 'codex'));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(codex.result.current.error).toBe('connect ECONNREFUSED');
+    expect(claude.result.current.error).toBe('connect ECONNREFUSED');
+
+    serverUp = true;
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(codex.result.current.startModel).toBe('gpt-x');
+    expect(codex.result.current.error).toBeNull();
+    expect(claude.result.current.startModel).toBe('claude-x');
+    claude.unmount();
+    codex.unmount();
+  });
+
   it('TTL 内 remount 零 RPC, 过期后 singleflight 恰好一轮', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-18T00:00:00Z'));
