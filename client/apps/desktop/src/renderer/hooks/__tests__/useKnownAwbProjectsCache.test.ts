@@ -173,6 +173,35 @@ describe('useKnownAwbProjects fetch discipline', () => {
     hook.unmount();
   });
 
+  it('Server 暂时不可达时沿用上一次的项目, 未登录才清空', async () => {
+    installAwbBridge(okRpc());
+    const { useKnownAwbProjects, refreshKnownAwbProjects } = await import(
+      '../useKnownAwbProjects'
+    );
+    const hook = renderHook(() => useKnownAwbProjects());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(hook.result.current.map((p) => p.name)).toEqual(['alpha', 'beta']);
+
+    setRpc(vi.fn(async () => {
+      throw new Error('fetch failed: ECONNREFUSED');
+    }));
+    await act(async () => {
+      await refreshKnownAwbProjects();
+    });
+    expect(hook.result.current.map((p) => p.name)).toEqual(['alpha', 'beta']);
+
+    setRpc(vi.fn(async () => {
+      throw new Error("Error invoking remote method 'awb:rpc': AWB session not configured");
+    }));
+    await act(async () => {
+      await refreshKnownAwbProjects();
+    });
+    expect(hook.result.current).toEqual([]);
+    hook.unmount();
+  });
+
   it('awb:changed 广播让挂载中的实例丢缓存重拉并更新', async () => {
     const { changedListeners } = installAwbBridge(okRpc());
     const { useKnownAwbProjects } = await import('../useKnownAwbProjects');

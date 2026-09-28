@@ -119,20 +119,32 @@ function parseWorkspaces(result: unknown, hidden: ReadonlySet<string>): KnownAwb
  */
 let fetchGeneration = 0;
 
+/**
+ * 上一次成功拿到的两份原始结果。某个 RPC 这一轮失败（Server 重启、网络抖动）时沿用它，
+ * 不然一次抖动就会让还没有会话的项目从侧栏消失，直到下次有人触发重拉。
+ * 只有「没登录」才清空：登出、换账号后不能再显示上一个账号的项目。
+ */
+let lastWorkspaces: unknown = null;
+let lastHosts: unknown = null;
+
+const NOT_SIGNED_IN = 'AWB session not configured';
+
+function rpcOrLast(method: 'workspace_list' | 'ssh_host_list', last: unknown): Promise<unknown> {
+  return window.electronAPI.awb.rpc(method).catch((err: unknown) => {
+    log.debug(`${method} failed`, { error: String(err) });
+    return String(err).includes(NOT_SIGNED_IN) ? null : last;
+  });
+}
+
 async function fetchOnce(): Promise<void> {
   const gen = ++fetchGeneration;
   const [workspaces, hosts] = await Promise.all([
-    window.electronAPI.awb.rpc('workspace_list').catch((err: unknown) => {
-      log.debug('workspace_list failed', { error: String(err) });
-      return null;
-    }),
-    window.electronAPI.awb.rpc('ssh_host_list').catch((err: unknown) => {
-      log.debug('ssh_host_list failed', { error: String(err) });
-      return null;
-    }),
+    rpcOrLast('workspace_list', lastWorkspaces),
+    rpcOrLast('ssh_host_list', lastHosts),
   ]);
   if (gen !== fetchGeneration) return; // 已经被更晚发起的一轮取代,结果作废。
-  // Not logged in / no Server: no known projects, not an error worth showing.
+  lastWorkspaces = workspaces;
+  lastHosts = hosts;
   cache = [
     ...parseWorkspaces(unwrap(workspaces), sshScratchWorkspaceNames(hosts)),
     ...parseSshProjects(unwrap(hosts)),
