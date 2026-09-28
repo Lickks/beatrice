@@ -1443,6 +1443,15 @@ class ControlPlaneService:
 
     # ---- cross-node rollups ---------------------------------------------
 
+    def _nodes_for_aggregation(self) -> list[dict[str, Any]]:
+        """跨节点汇总（用量/额度/合规）要扇出的节点：跳过已停用的。
+
+        已停用节点没有账号在跑，扇出去只会白白报错或拖慢整页；在线/离线的判断
+        交给逐台请求自己失败，不在这里过滤——一台在用节点离线时其余节点要照常
+        显示，不能整页失败。
+        """
+        return [node for node in self.list_nodes_with_user_counts() if node.get("status") != "disabled"]
+
     def quota_overview(self, fetch_quota: Callable[[str], Any]) -> dict[str, Any]:
         """跨节点汇总每个账号的 5 小时 token 额度与本档用量。
 
@@ -1454,9 +1463,9 @@ class ControlPlaneService:
         by_node: dict[str, dict[str, Any]] = {}
         errors: list[dict[str, str]] = []
         resets_at: int | None = None
-        for node in self.list_nodes_with_user_counts():
+        for node in self._nodes_for_aggregation():
             node_id = str(node.get("id") or "")
-            if not node_id or node.get("status") == "disabled":
+            if not node_id:
                 continue
             try:
                 result = fetch_quota(node_id) or {}
@@ -1612,7 +1621,7 @@ class ControlPlaneService:
             copied.sort(key=lambda item: item["total_tokens"], reverse=True)
             return copied
 
-        for node in self.list_nodes_with_user_counts():
+        for node in self._nodes_for_aggregation():
             node_id = str(node.get("id") or "")
             node_name = str(node.get("name") or node_id)
             node_status = str(node.get("status") or "offline")
@@ -1792,7 +1801,7 @@ class ControlPlaneService:
         hits: list[dict[str, Any]] = []
         failures: list[dict[str, str]] = []
 
-        for node in self.list_nodes_with_user_counts():
+        for node in self._nodes_for_aggregation():
             node_id = str(node.get("id") or "")
             node_name = str(node.get("name") or node_id)
             try:

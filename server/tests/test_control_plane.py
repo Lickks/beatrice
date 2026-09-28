@@ -1533,6 +1533,100 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertIn("unavailable", failed["error"])
             self.assertEqual(result["node_failures"][0]["node_id"], created["node-b"]["id"])
 
+    def test_usage_overview_skips_disabled_nodes(self) -> None:
+        """已停用节点不该被扇出请求用量——请求不到它，也不该出现在失败列表里。"""
+        import json
+
+        requested: list[str] = []
+
+        class NodeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self):
+                return json.dumps({"result": self.payload}).encode()
+
+        def urlopen(request, timeout=0):
+            requested.append(request.full_url)
+            return NodeResponse({
+                "totals": {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5, "turns": 1, "operators": 1},
+                "daily": [],
+                "models": [],
+                "per_operator": [],
+            })
+
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
+            settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                                control_signing_key_path=Path(tmp) / "signing.key")
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            created = {name: service.create_node(name=name, public_url=f"https://{name}.example")["node"]
+                       for name in ("node-a", "node-b")}
+            service.update_node(created["node-b"]["id"], status="disabled")
+
+            result = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={
+                "method": "admin_usage_overview",
+                "params": {"start_date": "2026-08-18", "end_date": "2026-08-18"},
+            }).json()["result"]
+
+            self.assertTrue(all("node-b.example" not in url for url in requested))
+            self.assertEqual(len(result["per_node"]), 1)
+            self.assertEqual(result["per_node"][0]["node_id"], created["node-a"]["id"])
+            self.assertEqual(result["node_failures"], [])
+            self.assertTrue(result["complete"])
+
+    def test_compliance_overview_skips_disabled_nodes(self) -> None:
+        """合规总览同样按已停用状态跳过节点，不扇出请求、不进失败列表。"""
+        import json
+
+        requested: list[str] = []
+
+        class NodeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self):
+                return json.dumps({"result": self.payload}).encode()
+
+        def urlopen(request, timeout=0):
+            requested.append(request.full_url)
+            return NodeResponse({"per_operator": [], "hits": []})
+
+        store = sqlite_control_store()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
+            settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                                control_signing_key_path=Path(tmp) / "signing.key")
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            created = {name: service.create_node(name=name, public_url=f"https://{name}.example")["node"]
+                       for name in ("node-a", "node-b")}
+            service.update_node(created["node-b"]["id"], status="disabled")
+
+            result = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={
+                "method": "admin_compliance_overview",
+                "params": {"days": 7},
+            }).json()["result"]
+
+            self.assertTrue(all("node-b.example" not in url for url in requested))
+            self.assertEqual(result["failures"], [])
+
     def test_token_quota_list_merges_nodes_and_survives_one_failure(self) -> None:
         """额度总表：按节点扇出，一台挂了不影响其余，没下发到节点的账号照样列出来。"""
         import json
