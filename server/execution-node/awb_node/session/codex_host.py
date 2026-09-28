@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from awb_common.config import Settings
+from awb_common.daemon_probe import unix_socket_alive
 from awb_common.engine import codex_auth
 from awb_common.engine import codex_smart_subagent as smart_subagent
 from awb_common.engine.gateway_proxy import (
@@ -374,17 +375,13 @@ class CodexHost:
 
         必须用 socket connect 判活,不能查进程表:Server 重启后 ``_procs`` 是空的,
         用进程表判活会把活着的 daemon 误判成"未运行"进而 SIGTERM 掉——
-        ccmgr.py:276-298 的教训原样适用。
+        ccmgr.py 的教训原样适用（同一个 ``daemon_probe.unix_socket_alive``）。
+
+        重试几次才判死:daemon 事件循环恰好在忙(比如正处理另一条会话的
+        kill/腾位)时,单次 0.4s 探测偶然超时会被判"没在跑",牵连 SIGTERM 掉
+        整个 operator 的共享 daemon——把这条探测触发者自己的会话也一并杀掉。
         """
-        if not sock.exists():
-            return False
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.settimeout(0.4)
-                conn.connect(str(sock))
-            return True
-        except OSError:
-            return False
+        return unix_socket_alive(sock)
 
     def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         return self._daemon_socket_alive(self.socket_path(operator_id, op))

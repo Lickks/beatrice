@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from awb_common.config import Settings
+from awb_common.daemon_probe import unix_socket_alive
 from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
@@ -318,16 +319,16 @@ class CcMgrHost:
         restart the table is empty while the unix socket is still live; treating
         that as "not running" used to SIGTERM the live daemon and drop every
         attached session at once. Probe the socket instead of the Popen table.
+
+        Retries a few times (``daemon_probe.unix_socket_alive``) before giving
+        up: a single 0.4s attempt can lose the race against the daemon's own
+        event loop being briefly busy (e.g. mid-``session/kill`` for another
+        session's cross-engine reclaim), and a false "not running" here means
+        ``ensure_daemon`` SIGTERMs the shared daemon and drops every other
+        live session for this operator — including the one that triggered
+        this very probe.
         """
-        if not sock.exists():
-            return False
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.settimeout(0.4)
-                conn.connect(str(sock))
-            return True
-        except OSError:
-            return False
+        return unix_socket_alive(sock)
 
     def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         # 必须用带 op 的 socket 路径判断：spawn 用的路径是 operator 自己的
