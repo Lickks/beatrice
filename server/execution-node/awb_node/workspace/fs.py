@@ -2380,6 +2380,22 @@ def _resolve_codex_plugin_root(
     return None
 
 
+def _claude_settings_json_path(home: Path) -> Path:
+    """真正的 ``$CLAUDE_CONFIG_DIR/settings.json``——Claude Code 读 ``enabledPlugins``
+    的地方。
+
+    ``<home>/.claude/`` 只是 SkillHub 的安装落点，``isolation.py`` 的
+    ``_link_claude_home_customizations`` 只把 ``skills/commands/agents/plugins``
+    四个目录桥接到 ``$CLAUDE_CONFIG_DIR``（``<home>/.xdt-server/v1/claude-home``），
+    ``settings.json`` 不在这张桥接名单里——写到 ``.claude/settings.json`` 只是平台
+    自己看得到，真正跑起来的 Claude Code 进程（``CLAUDE_CONFIG_DIR`` 由
+    cc-mgr 钉死在 ``.xdt-server/v1/claude-home``，见
+    ``remote-claude-env.ts``）永远读不到，等价于开关没接线。必须直接写这里，
+    与 Codex 侧 ``_codex_config_toml_path`` 同一个道理。
+    """
+    return home.joinpath(*REMOTE_CLAUDE_CONFIG_SEGMENTS) / "settings.json"
+
+
 def _mark_plugin_enabled(
     home: Path,
     plugin_name: str,
@@ -2389,7 +2405,7 @@ def _mark_plugin_enabled(
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> None:
-    settings_path = home / ".claude" / "settings.json"
+    settings_path = _claude_settings_json_path(home)
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     data = _load_json_object(settings_path) or {}
     enabled_plugins = data.get("enabledPlugins")
@@ -2424,7 +2440,7 @@ def list_claude_plugins(
     if home is None:
         return {"plugins": [], "commands": [], "default_scope": "user"}
     root = home / ".claude" / "plugins"
-    settings = _load_json_object(home / ".claude" / "settings.json")
+    settings = _load_json_object(_claude_settings_json_path(home))
     by_name: dict[str, dict[str, Any]] = {}
 
     if root.is_dir():
@@ -2635,7 +2651,8 @@ def set_claude_plugin_enabled(
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> dict[str, Any]:
-    """Toggle a Claude plugin's enabledPlugins entry in $HOME/.claude/settings.json.
+    """Toggle a Claude plugin's enabledPlugins entry in the real
+    ``$CLAUDE_CONFIG_DIR/settings.json`` (see ``_claude_settings_json_path``).
 
     ``enabledPlugins`` 的键是 ``<name>@<marketplace>``（ledger 装的）或裸 ``<name>``
     （目录导入的）。两种都写：列表的判据是「带 marketplace 的键优先、裸名兜底」，
@@ -2672,7 +2689,10 @@ def set_claude_plugin_enabled(
 #
 # Codex 插件和 Claude 插件是两套完全不同的格式，不套用同一份实现：manifest 位置
 # 不同（``.codex-plugin/plugin.json`` vs ``.claude-plugin/plugin.json``），启用
-# 状态记账的地方也不同——Claude 记在 ``~/.claude/settings.json``，Codex 记在
+# 状态记账的地方也不同——Claude 记在真正的 ``$CLAUDE_CONFIG_DIR/settings.json``
+# （``<home>/.xdt-server/v1/claude-home/settings.json``，见
+# ``_claude_settings_json_path``；不是 ``<home>/.claude/settings.json``，那份
+# 只是 SkillHub 的安装落点，没有桥接给真正跑起来的 Claude Code 进程），Codex 记在
 # ``$CODEX_HOME/config.toml``。
 #
 # codex 加载一个本地插件只认两件事（桌面 codex-global-plugins.ts 桥接真实 codex

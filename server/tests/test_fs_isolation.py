@@ -370,8 +370,12 @@ def test_mark_plugin_enabled_chowns_settings(tmp_path: Path, monkeypatch) -> Non
 
     monkeypatch.setattr("awb_node.workspace.fs.chown_path_to_operator", _fake_chown)
     _mark_plugin_enabled(home, "demo-plugin", owner_uid=30001, owner_gid=30001)
-    assert (home / ".claude" / "settings.json").exists()
-    assert seen == [(home / ".claude" / "settings.json", 30001, 30001)]
+    # 真正跑起来的 Claude Code 读 $CLAUDE_CONFIG_DIR/settings.json
+    # (<home>/.xdt-server/v1/claude-home)，不是 <home>/.claude —— 那份没有桥接
+    # 给真实进程，写在那里等于开关没接线。
+    settings_path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+    assert settings_path.exists()
+    assert seen == [(settings_path, 30001, 30001)]
 
 
 def test_zip_extract_with_dest_prefix_and_delete(tmp_path: Path) -> None:

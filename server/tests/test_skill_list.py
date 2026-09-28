@@ -30,6 +30,13 @@ from awb_node.workspace.fs import (
 )
 
 
+def _claude_config_settings_path(home: Path) -> Path:
+    """真正跑起来的 Claude Code 读 ``enabledPlugins`` 的地方：
+    ``$CLAUDE_CONFIG_DIR/settings.json``（``<home>/.xdt-server/v1/claude-home``），
+    不是 ``<home>/.claude`` —— 那份只是 SkillHub 的安装落点，没有桥接给真实进程。"""
+    return home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+
+
 def _zip_bytes(files: dict[str, str]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -534,7 +541,7 @@ def test_install_plugin_package_and_list(tmp_path: Path) -> None:
     assert "demo-plugin" in names
     assert names["demo-plugin"]["enabled"] is True
     assert listed["commands"] == []
-    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    settings = json.loads(_claude_config_settings_path(home).read_text(encoding="utf-8"))
     assert settings["enabledPlugins"]["demo-plugin"] is True
     uninstall_claude_plugin(name="demo-plugin", personal_root=personal, home_dir=home)
     assert not dest.exists()
@@ -638,8 +645,9 @@ def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    (home / ".claude").mkdir(parents=True, exist_ok=True)
-    (home / ".claude" / "settings.json").write_text(
+    settings_path = _claude_config_settings_path(home)
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(
         json.dumps({"enabledPlugins": {"ponytail@ponytail": True}}),
         encoding="utf-8",
     )
@@ -652,7 +660,7 @@ def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
     assert {c["name"] for c in listed["commands"]} == {"review"}
     assert listed["commands"][0]["runtime_command_name"] == "ponytail:review"
 
-    (home / ".claude" / "settings.json").write_text(
+    settings_path.write_text(
         json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}),
         encoding="utf-8",
     )
@@ -779,7 +787,7 @@ def test_plugin_set_enabled_toggles_settings(tmp_path: Path) -> None:
         personal_root=personal,
         home_dir=home,
     )
-    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    settings = json.loads(_claude_config_settings_path(home).read_text(encoding="utf-8"))
     assert settings["enabledPlugins"]["demo-plugin"] is False
     listed = list_claude_plugins(personal_root=personal, home_dir=home)
     assert listed["plugins"][0]["enabled"] is False
@@ -790,7 +798,7 @@ def test_plugin_set_enabled_toggles_settings(tmp_path: Path) -> None:
         personal_root=personal,
         home_dir=home,
     )
-    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    settings = json.loads(_claude_config_settings_path(home).read_text(encoding="utf-8"))
     assert settings["enabledPlugins"]["demo-plugin"] is True
     assert list_claude_plugins(personal_root=personal, home_dir=home)["plugins"][0]["enabled"] is True
 
@@ -835,8 +843,9 @@ def test_plugin_ledger_v2_array_and_personal_skill_wins(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    (home / ".claude").mkdir(parents=True, exist_ok=True)
-    (home / ".claude" / "settings.json").write_text(
+    settings_path = _claude_config_settings_path(home)
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(
         json.dumps({"enabledPlugins": {"ponytail@ponytail": True}}),
         encoding="utf-8",
     )

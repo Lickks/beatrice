@@ -55,6 +55,14 @@ def _codex_home(tmp_path: Path) -> tuple[Path, Path]:
     return personal, home
 
 
+def _claude_settings_json(home: Path) -> dict:
+    """真正跑起来的 Claude Code 读 ``enabledPlugins`` 的地方：``$CLAUDE_CONFIG_DIR``
+    （``<home>/.xdt-server/v1/claude-home``），不是 ``<home>/.claude``——那份只是
+    SkillHub 的安装落点，没有桥接给真实进程。"""
+    path = home / ".xdt-server" / "v1" / "claude-home" / "settings.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 # ── Claude ──────────────────────────────────────────────────────────────────
 
 
@@ -123,7 +131,7 @@ def test_ledger_installed_claude_plugin_can_be_toggled_and_removed(tmp_path: Pat
         name=entry["name"], marketplace=entry["marketplace"], enabled=False,
         personal_root=personal, home_dir=home,
     )
-    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    settings = _claude_settings_json(home)
     # 键要跟列表的判据对上：带 marketplace 的那个键是首选判据。
     assert settings["enabledPlugins"]["ponytail@ponytail"] is False
     assert list_claude_plugins(personal_root=personal, home_dir=home)["plugins"][0]["enabled"] is False
@@ -169,7 +177,7 @@ def test_marketplace_picks_between_same_named_plugins(tmp_path: Path) -> None:
     set_claude_plugin_enabled(
         name="twin", marketplace="beta", enabled=False, personal_root=personal, home_dir=home
     )
-    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    settings = _claude_settings_json(home)
     assert settings["enabledPlugins"]["twin@beta"] is False
     assert "twin@alpha" not in settings["enabledPlugins"]
 
@@ -188,7 +196,7 @@ def test_directory_imported_plugin_still_works(tmp_path: Path) -> None:
     _write_manifest(direct, name="mine")
 
     set_claude_plugin_enabled(name="mine", enabled=False, personal_root=personal, home_dir=home)
-    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    settings = _claude_settings_json(home)
     # 目录导入没有 marketplace，写裸名。
     assert settings["enabledPlugins"]["mine"] is False
 
@@ -353,5 +361,5 @@ def test_rpc_without_marketplace_still_works_for_old_clients(tmp_path: Path) -> 
 
     router.plugin_set_enabled(ctx, {"agent": "claude-code", "name": "solo", "enabled": False})
 
-    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    settings = _claude_settings_json(home)
     assert settings["enabledPlugins"]["solo@only"] is False
