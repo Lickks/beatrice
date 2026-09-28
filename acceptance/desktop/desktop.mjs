@@ -559,6 +559,15 @@ export async function node(username = USER, password = PASSWORD) {
       const res = await fetch(`${url}/fs/operator/get?path=${encodeURIComponent(path)}`, { headers: { Authorization: `Bearer ${token}` } });
       return res.ok ? res.text() : null;
     },
+    /** 以 operator 身份写它名下任意文件（工作区外也行，已存在则覆盖）。 */
+    async writeOperatorFile(path, content) {
+      const form = new FormData();
+      form.set('path', path);
+      form.set('overwrite', 'true');
+      form.set('file', new Blob([content]), path.split('/').pop());
+      const res = await fetch(`${url}/fs/operator/put`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+      if (!res.ok) throw new Error(`写 ${path} 失败: ${res.status} ${(await res.text()).slice(0, 300)}`);
+    },
     /** 准备数据用：经节点 /term 在工作区里跑一段 shell（git init 这类接口没有的操作），返回输出。 */
     async shell(workspace, script, timeoutMs = 20_000) {
       const wsUrl = `${url.replace(/^http/, 'ws')}/term?workspace=${encodeURIComponent(workspace)}&token=${encodeURIComponent(token)}`;

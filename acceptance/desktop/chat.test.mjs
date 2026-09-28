@@ -173,3 +173,33 @@ test(acc.case('D-29', '会话里切换模型后发消息，这条用的是新模
   while (Date.now() < deadline && (after = await turnsOf(other)) <= before) await page.waitForTimeout(1000);
   assert.ok(after > before, `切到 ${other} 后发的这条应记在 ${other} 名下（Server 用量 ${before} → ${after}）`);
 });
+
+for (const [kind, gate] of [['AWB', {}], ['SSH', nightly]]) {
+  test(acc.case('D-30', `工作区外的新文件右键在侧边栏文件浏览器中打开（${kind} 项目）`), gate, async () => {
+    const n = await (await import('./desktop.mjs')).node();
+    const secret = `ACC-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+    // 家目录下、不在任何工作区里。文件名固定、每次覆盖，只留这一个文件。
+    // 终端 /term 沙箱里的家目录是临时挂载，只能经 /fs/operator/put 写。
+    const { personal_root: root } = await n.must('whoami');
+    const absDir = `${root}/home/acc-outside`;
+    const name = 'acc-outside.txt';
+    const absPath = `${absDir}/${name}`;
+    await n.writeOperatorFile(absPath, `外部文件暗号 ${secret}\n`);
+    const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
+    await openNewDraftForProject(page, project, kind === 'AWB' ? {} : { worktree: null });
+    await chooseEngine(page, 'Claude');
+    await chooseModel(page, FAST_MODEL);
+    // 目录和文件名分开给：完整路径只会出现在 agent 的回复里。
+    await sendChatMessage(page, `目录 ${absDir} 下有个文件叫 ${name}。请只回复它的完整绝对路径，用一对反引号包成行内代码，不要任何其他内容，也不要调用工具。`);
+    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+    const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+    created.push(id);
+    const chip = page.locator('code[role="button"]').filter({ hasText: absPath }).first();
+    await chip.waitFor({ timeout: 120_000 });
+    await waitSessionIdle(page, id);
+    await chip.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '在侧边栏文件浏览器中打开' }).first().click();
+    await page.getByText(`外部文件暗号 ${secret}`).first().waitFor({ timeout: 30_000 });
+    assert.equal(await page.getByText('不在当前任务工作目录内').count(), 0, '不应再提示文件不在工作区');
+  });
+}
