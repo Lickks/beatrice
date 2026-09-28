@@ -425,8 +425,8 @@ def _control_plane(tmp_path: Path, urlopen):  # noqa: ANN001, ANN202
         app = create_control_plane_app(settings)
         client = TestClient(app)
 
-        def rpc(method: str) -> dict:
-            response = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={"method": method, "params": {}})
+        def rpc(method: str, params: dict | None = None) -> dict:
+            response = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={"method": method, "params": params or {}})
             assert response.status_code == 200, response.text
             return response.json()["result"]
 
@@ -613,3 +613,105 @@ def test_control_plane_update_progress_comes_from_node_heartbeats(tmp_path: Path
     assert node_a["codex"] == {"task_id": f"{generation}:codex", "state": "failed", "error": "download failed: timed out", "target_version": "0.9.1"}
     assert node_b["codex"]["state"] == "pending", "上一轮的进度不能算作这一轮已完成"
     assert node_calls == []
+
+
+def test_download_trickle_hits_total_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """连接不断、只是一点点往回滴数据时，单次读的 socket 超时永远不触发；必须有总时限。"""
+    clock = [0.0]
+
+    class Trickle:
+        def __enter__(self) -> "Trickle":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read1(self, size: int = -1) -> bytes:
+            clock[0] += 60  # 每分钟只到一小块
+            return b"x" if clock[0] < 24 * 3600 else b""
+
+        read = read1
+
+    import time
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    manager = EngineRuntimeManager(tmp_path, urlopen=lambda request, timeout=None: Trickle())
+    with pytest.raises(EngineUpdateError) as caught:
+        manager._download("https://registry.npmjs.org/x.tgz", tmp_path / "x.tgz")
+    assert caught.value.code == "download_timeout"
+    assert clock[0] <= 11 * 60, "应在总时限到点后立即放弃，而不是等数据流完"
+
+
+def test_node_restart_reapplies_current_target_for_both_engines(tmp_path: Path) -> None:
+    """节点进程重启后没有内存里的进度，报到时拿到的目标版本要按当前 generation 重新执行。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from awb_node.agent import NodeAgent
+
+    applied: list[dict] = []
+    desired = {"result": {"node": {"id": "node-b"}, "engine_update": {"generation": 7, "targets": {"claude": "2.1.4", "codex": "0.9.1"}}}}
+    settings = SimpleNamespace(node_id="node-b", node_name="node-b", node_public_url="https://node-b.example", control_plane_url="https://control.example", node_credential="credential")
+
+    async def run() -> None:
+        agent = NodeAgent(settings, snapshot=lambda: {}, apply_engine_update=applied.append, transport=lambda url, payload, credential: desired)
+        await agent.register_once()
+        await agent.heartbeat_once()
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run())
+    assert sorted(item["task_id"] for item in applied) == ["7:claude", "7:codex"], "同一进程内同一轮只执行一次"
+
+    staging = tmp_path / "engine-runtimes" / "staging" / "codex-0.9.1-leftover"
+    staging.mkdir(parents=True)
+    EngineRuntimeManager(tmp_path)
+    assert not staging.exists(), "上一个进程中途被停留下的半截下载要在启动时清掉"
+
+
+def _started_long_ago(service, minutes: int) -> None:  # noqa: ANN001
+    from datetime import datetime, timedelta, timezone
+
+    state = service.store.get_platform_setting("engine.update")
+    state["started_at"] = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+    service.store.set_platform_setting("engine.update", state, updated_by="test")
+
+
+def test_control_plane_times_out_update_without_progress(tmp_path: Path) -> None:
+    def urlopen(request, timeout=None):  # noqa: ANN001
+        if "registry.npmjs.org" in request.full_url:
+            return _Response({"latest": "2.3.4" if "claude-code" in request.full_url else "0.9.1"})
+        return _Response({"result": {"ok": True}})
+
+    with _control_plane(tmp_path, urlopen) as (rpc, service):
+        created = service.create_node(name="node-b", public_url="https://node-b.example")
+        node_id, credential = created["node"]["id"], created["credential"]
+        service.heartbeat_node(node_id=node_id, credential=credential, metadata={})
+        generation = rpc("admin_engine_update_start")["generation"]
+        service.heartbeat_node(node_id=node_id, credential=credential, metadata={"engine_update": {
+            "codex": {"task_id": f"{generation}:codex", "state": "downloading", "error": None},
+        }})
+
+        # 时限内：仍在进行，回滚照旧被拒。
+        _started_long_ago(service, 30)
+        assert rpc("admin_engine_update_status")["nodes"][node_id]["codex"]["state"] == "downloading"
+        with pytest.raises(AssertionError, match="still running"):
+            rpc("admin_engine_update_rollback", {"engine": "codex"})
+
+        # 超过时限：节点报的 downloading、以及从没领到任务的 pending 都判失败并带原因。
+        _started_long_ago(service, 61)
+        entries = rpc("admin_engine_update_status")["nodes"][node_id]
+        for engine in ("claude", "codex"):
+            assert entries[engine]["state"] == "failed", entries
+            assert "60" in entries[engine]["error"]
+
+        # 节点事后真的装好了，以节点的终态为准。
+        service.heartbeat_node(node_id=node_id, credential=credential, metadata={"engine_update": {
+            "codex": {"task_id": f"{generation}:codex", "state": "applied", "error": None},
+        }})
+        assert rpc("admin_engine_update_status")["nodes"][node_id]["codex"]["state"] == "applied"
+
+        # 判失败后回滚、重新发起都重新可用。
+        _started_long_ago(service, 61)
+        rolled = rpc("admin_engine_update_rollback", {"engine": "claude"})
+        assert "claude" not in rolled["targets"]
+        assert rolled["nodes"][node_id]["codex"]["state"] == "pending", "回滚开了新一轮，计时从这一轮重新算"

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -26,6 +27,10 @@ _VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
 # Codex 按平台单独发 npm 包（@openai/codex@<ver>-linux-x64），包内二进制与 GitHub
 # release 是同一个文件；走 npm 与 Claude Code 同源，也避开 GitHub 下载慢和 API 限流。
 _CODEX_NPM_PLATFORMS = {"x86_64": ("linux-x64", "x86_64-unknown-linux-musl"), "aarch64": ("linux-arm64", "aarch64-unknown-linux-musl")}
+# 下载总时限。urlopen 的 timeout 只管单次读，对端一点点往回滴数据时永远不触发，
+# 节点会一直停在 downloading。Codex 包约 160MB，正常链路不到一分钟；10 分钟相当于
+# 要求不低于约 270KB/s，再慢就判失败交给管理员重试。
+_DOWNLOAD_DEADLINE_SEC = 10 * 60
 
 
 class EngineUpdateError(RuntimeError):
@@ -87,6 +92,8 @@ class EngineRuntimeManager:
         self._draining: set[str] = set()
         self._state_path = self.root / "state.json"
         self._state = self._load_state()
+        # 进程刚起还没有更新在跑，staging 里只可能是上个进程中途被停留下的半截下载。
+        shutil.rmtree(self.root / "staging", ignore_errors=True)
 
     def _load_state(self) -> dict[str, Any]:
         try:
@@ -153,10 +160,19 @@ class EngineRuntimeManager:
         return engine == ENGINE_CODEX and current.is_symlink() and not (current / "codex-code-mode-host").exists()
 
     def _download(self, url: str, destination: Path) -> None:
+        deadline = time.monotonic() + _DOWNLOAD_DEADLINE_SEC
         try:
             with self._urlopen(urllib.request.Request(url, headers={"User-Agent": "beatrice-engine-updater"}), timeout=120) as response:
+                # read1 每次至多一次 socket 读就返回，到点能立刻放弃；read(n) 会一直攒满 n 字节。
+                read = getattr(response, "read1", response.read)
                 with destination.open("wb") as handle:
-                    shutil.copyfileobj(response, handle, length=1024 * 1024)
+                    while chunk := read(1024 * 1024):
+                        handle.write(chunk)
+                        if time.monotonic() > deadline:
+                            raise EngineUpdateError(
+                                f"download too slow: not finished within {_DOWNLOAD_DEADLINE_SEC // 60} minutes: {url}",
+                                "download_timeout",
+                            )
         except (OSError, urllib.error.URLError) as error:
             raise EngineUpdateError(f"download failed: {url}: {error}", "download_failed") from error
 

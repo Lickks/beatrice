@@ -1144,6 +1144,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         )
 
     engine_update_lock = RLock()
+    # 一轮更新从发起起超过这个时长仍未到终态，就按失败显示，回滚和重试随之可用。
+    # 节点自己的最坏耗时：每个引擎下载 ≤10 分钟 + npm install ≤10 分钟 + 校验与接管
+    # 约 1 分钟，两个引擎在节点上串行，合计约 45 分钟；取 60 分钟，只兜节点挂死、
+    # 下线不回或旧版本节点这类自己报不出失败的情况，不抢正常慢的更新。
+    ENGINE_UPDATE_TIMEOUT_SEC = 60 * 60
+    ENGINE_UPDATE_RUNNING = frozenset({"pending", "downloading", "takeover"})
 
     def _engine_update_state() -> dict[str, Any]:
         """控制面只存目标版本；节点凭心跳领取、自己执行，进度见 _engine_update_view。"""
@@ -1155,6 +1161,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _engine_update_view() -> dict[str, Any]:
         state = _engine_update_state()
         generation = int(state.get("generation") or 0)
+        try:
+            started_at = datetime.fromisoformat(str(state.get("started_at") or "").replace("Z", "+00:00"))
+            expired = (datetime.now(timezone.utc) - started_at).total_seconds() > ENGINE_UPDATE_TIMEOUT_SEC
+        except ValueError:
+            expired = False
         reported = {str(node["id"]): (node.get("metadata") or {}).get("engine_update") or {} for node in service.list_nodes()}
         nodes: dict[str, Any] = {}
         for node in service.list_nodes_with_user_counts():
@@ -1166,6 +1177,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     entries[engine] = {**progress, "target_version": version}
                 else:
                     entries[engine] = {"state": "pending" if node.get("status") == "online" else "offline", "target_version": version}
+                if expired and entries[engine].get("state") in ENGINE_UPDATE_RUNNING:
+                    entries[engine].update(
+                        state="failed",
+                        error=f"超过 {ENGINE_UPDATE_TIMEOUT_SEC // 60} 分钟没有完成（停在 {entries[engine]['state']}），按失败处理",
+                    )
             nodes[node_id] = entries
         return {**state, "nodes": nodes}
 
@@ -1213,13 +1229,14 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError("engine must be claude or codex")
         with engine_update_lock:
             if any(
-                str((entries.get(engine) or {}).get("state") or "") in {"pending", "downloading", "takeover"}
+                str((entries.get(engine) or {}).get("state") or "") in ENGINE_UPDATE_RUNNING
                 for entries in _engine_update_view()["nodes"].values()
             ):
                 raise ControlPlaneError("engine update still running; wait for completion before rollback")
             # 先撤掉该引擎的目标版本，免得节点下一次心跳又把它装回去。
             state = _engine_update_state()
             state["generation"] = int(state.get("generation") or 0) + 1
+            state["started_at"] = iso_utc()
             state.setdefault("targets", {}).pop(engine, None)
             service.store.set_platform_setting("engine.update", state, updated_by="admin")
         errors = []
