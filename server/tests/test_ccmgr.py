@@ -14,6 +14,7 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
+from awb_node.session import ccmgr  # noqa: E402
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost, scrub_ndjson_block  # noqa: E402
 from awb_common.config import Settings  # noqa: E402
 from awb_node.app import _safe_ccmgr_close_reason  # noqa: E402
@@ -180,6 +181,109 @@ def test_ensure_daemon_kills_only_when_socket_dead() -> None:
 
         assert host.ensure_daemon(op) == sock
         assert calls == [f"stop:{op.id}", f"kill:{op.id}", "spawn"]
+
+
+def test_ensure_daemon_waits_and_reuses_when_process_alive_but_socket_transiently_unreachable(
+    monkeypatch,
+) -> None:
+    """daemon 进程还活着、socket 只是暂时连不上(事件循环忙/慢一拍):等它自己
+    恢复,不杀不重建——否则会牵连杀掉这个 operator 名下所有其它活着的会话。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "cc-mgr.mjs"
+        bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        host = _AlwaysEnabledHost(
+            Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+        )
+        op = make_operator(home_dir=str(root / "operators" / "alice" / "home"))
+        sock = host.socket_path(op.id, op)
+        calls: list[str] = []
+        host._daemon_socket_alive = lambda path: False  # type: ignore[method-assign]
+        host._daemon_process_alive = lambda operator_id, sock: True  # type: ignore[method-assign]
+        wait_calls: list[tuple[float, float]] = []
+        monkeypatch.setattr(
+            ccmgr.daemon_probe,
+            "wait_for_socket_alive",
+            lambda _sock, *, budget_s, poll_interval_s: (
+                wait_calls.append((budget_s, poll_interval_s)) or (True, 0.7)
+            ),
+        )
+        host.stop_daemon = lambda operator_id: calls.append(f"stop:{operator_id}") or False  # type: ignore[method-assign]
+        host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
+            f"kill:{operator_id}"
+        )
+        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+
+        assert host.ensure_daemon(op) == sock
+        assert calls == [], "进程还活着、socket 等到了就该直接复用，不该杀/重建"
+        assert len(wait_calls) == 1
+
+
+def test_ensure_daemon_rebuilds_immediately_when_process_is_gone(monkeypatch) -> None:
+    """daemon 进程确实不在了(不是暂时忙):保持老行为，立刻清理重建，不额外等待。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "cc-mgr.mjs"
+        bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        host = _AlwaysEnabledHost(
+            Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+        )
+        op = make_operator(home_dir=str(root / "operators" / "alice" / "home"))
+        sock = host.socket_path(op.id, op)
+        calls: list[str] = []
+        host._daemon_socket_alive = lambda path: False  # type: ignore[method-assign]
+        host._daemon_process_alive = lambda operator_id, sock: False  # type: ignore[method-assign]
+        wait_calls: list[bool] = []
+        monkeypatch.setattr(
+            ccmgr.daemon_probe,
+            "wait_for_socket_alive",
+            lambda *_a, **_k: wait_calls.append(True) or (False, 0.0),
+        )
+        host.stop_daemon = lambda operator_id: calls.append(f"stop:{operator_id}") or False  # type: ignore[method-assign]
+        host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
+            f"kill:{operator_id}"
+        )
+        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+
+        assert host.ensure_daemon(op) == sock
+        assert calls == [f"stop:{op.id}", f"kill:{op.id}", "spawn"]
+        assert wait_calls == [], "进程都不在了，不该走等待分支"
+
+
+def test_ensure_daemon_rebuilds_after_stuck_wait_budget_exceeded(monkeypatch, caplog) -> None:
+    """daemon 进程活着但一直连不上(真卡死):等满预算之后才当"卡死"，走杀掉
+    重建那条老路，并留一条 warning 写明等了多久。"""
+    import logging
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "cc-mgr.mjs"
+        bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        host = _AlwaysEnabledHost(
+            Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+        )
+        op = make_operator(home_dir=str(root / "operators" / "alice" / "home"))
+        sock = host.socket_path(op.id, op)
+        calls: list[str] = []
+        host._daemon_socket_alive = lambda path: False  # type: ignore[method-assign]
+        host._daemon_process_alive = lambda operator_id, sock: True  # type: ignore[method-assign]
+        monkeypatch.setattr(
+            ccmgr.daemon_probe,
+            "wait_for_socket_alive",
+            lambda _sock, *, budget_s, poll_interval_s: (False, budget_s),
+        )
+        host.stop_daemon = lambda operator_id: calls.append(f"stop:{operator_id}") or False  # type: ignore[method-assign]
+        host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
+            f"kill:{operator_id}"
+        )
+        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+
+        with caplog.at_level(logging.WARNING, logger="awb.ccmgr"):
+            assert host.ensure_daemon(op) == sock
+        assert calls == [f"stop:{op.id}", f"kill:{op.id}", "spawn"]
+        assert any(
+            "unreachable" in r.getMessage() and op.id in r.getMessage() for r in caplog.records
+        ), "该打一条 warning 写明等了多久才判定卡死"
 
 
 def test_spawn_daemon_fails_closed_when_subscription_mode_has_no_oauth_token(monkeypatch) -> None:

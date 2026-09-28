@@ -30,8 +30,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from awb_common import daemon_probe
 from awb_common.config import Settings
-from awb_common.daemon_probe import unix_socket_alive
 from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
@@ -47,6 +47,11 @@ log = logging.getLogger("awb.ccmgr")
 _DAEMON_READY_TIMEOUT_SEC = 15.0
 _DAEMON_READY_POLL_SEC = 0.1
 _STOP_GRACE_SEC = 5.0
+# 探活连不上、但 daemon 进程确认还活着时，最多等它把 socket 恢复过来的预算——
+# 见 ensure_daemon 里对 _daemon_process_alive 的调用。超过这个预算才当"卡死"，
+# 走杀掉重建那条路。
+_STUCK_DAEMON_WAIT_SEC = 10.0
+_STUCK_DAEMON_POLL_SEC = 0.3
 # 必须与 client/packages/maker-cc-manager/src/protocol.ts 的 PROTOCOL_VERSION 相等。
 # 这里只用在 CcMgrHost.request() 给 daemon 发的短连接 hello 上(管理端节点资源快照
 # 走这条);桌面↔daemon 的主桥是字节管道,用的是 TS 侧常量,不吃这个数字。
@@ -328,7 +333,7 @@ class CcMgrHost:
         live session for this operator — including the one that triggered
         this very probe.
         """
-        return unix_socket_alive(sock)
+        return daemon_probe.unix_socket_alive(sock)
 
     def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         # 必须用带 op 的 socket 路径判断：spawn 用的路径是 operator 自己的
@@ -397,13 +402,53 @@ class CcMgrHost:
             if self._daemon_running(op_id, op):
                 return sock
 
-            # Socket is gone or not accepting. Only then tear down leftovers
-            # (this process's Popen, or a listener bound to a dead inode) and
-            # spawn. A connectable socket must not reach SIGTERM — that is the
+            # Socket didn't answer even after unix_socket_alive's own retries —
+            # but that alone doesn't mean the daemon is dead. Its event loop may
+            # just be busy (mid-kill for another session's cross-engine reclaim,
+            # a slow disk, GC). Killing the shared daemon on that guess drops
+            # every other live session for this operator, including the one
+            # that triggered this very probe. Check the *process* before
+            # concluding it's dead: if it's still running, wait (bounded) for
+            # the socket to come back instead of SIGTERMing it.
+            if self._daemon_process_alive(op_id, sock):
+                settled, waited_s = daemon_probe.wait_for_socket_alive(
+                    sock, budget_s=_STUCK_DAEMON_WAIT_SEC, poll_interval_s=_STUCK_DAEMON_POLL_SEC
+                )
+                if settled:
+                    return sock
+                log.warning(
+                    "cc-mgr daemon process alive but socket unreachable after %.1fs "
+                    "(operator=%s); treating as stuck, restarting",
+                    waited_s, op_id,
+                )
+
+            # Either the process is genuinely gone, or it's alive but wedged
+            # past the wait budget above. Only now tear down leftovers (this
+            # process's Popen, or a listener bound to a dead inode) and spawn.
+            # A connectable socket must not reach SIGTERM — that is the
             # "two sessions die in the same second" path.
             self.stop_daemon(op_id)
             self._kill_stale_daemons(op_id, sock)
             return self._spawn_daemon(op_id, op, sock)
+
+    def _stale_daemon_pattern(self, sock: Path) -> str:
+        """按命令行匹配这个 operator 的 cc-mgr daemon——``_kill_stale_daemons``与
+        ``_daemon_process_alive`` 共用同一个模式串，判定口径不会漂。
+        """
+        return f"cc-mgr.mjs daemon --socket {sock}"
+
+    def _daemon_process_alive(self, operator_id: str, sock: Path) -> bool:
+        """探活连不上时，daemon 进程本身是不是还在——不满足这条就不该 SIGTERM
+        掉整个 operator 共享的 daemon。
+
+        本进程 spawn 的记在 ``_procs``；Server 重启后该表是空的，退回
+        ``_kill_stale_daemons`` 同一套按命令行匹配的口径。
+        """
+        with self._lock:
+            proc = self._procs.get(operator_id)
+        if proc is not None and proc.poll() is None:
+            return True
+        return bool(daemon_probe.pgrep_pids(self._stale_daemon_pattern(sock)))
 
     def _spawn_daemon(self, operator_id: str, op: Operator | None, sock: Path) -> Path:
         """Spawn a fresh cc-mgr daemon for the operator and wait for its socket.
@@ -567,23 +612,11 @@ class CcMgrHost:
         leaves multiple listeners, and the bridge may connect to a dead one.
         Match them by command line and signal them; the Server runs as root so
         it can signal processes inside the per-operator bwrap tree.
+
+        Same pattern as ``_daemon_process_alive`` (``_stale_daemon_pattern``) —
+        one match criterion for both "is it still alive" and "go kill it".
         """
-        try:
-            out = subprocess.run(
-                ["pgrep", "-f", f"cc-mgr.mjs daemon --socket {sock}"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return
-        if out.returncode != 0 or not out.stdout.strip():
-            return
-        for pid_str in out.stdout.split():
-            try:
-                pid = int(pid_str)
-            except ValueError:
-                continue
+        for pid in daemon_probe.pgrep_pids(self._stale_daemon_pattern(sock)):
             if pid == os.getpid():
                 continue
             try:

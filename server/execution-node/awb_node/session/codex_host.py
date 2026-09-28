@@ -57,8 +57,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from awb_common import daemon_probe
 from awb_common.config import Settings
-from awb_common.daemon_probe import unix_socket_alive
 from awb_common.engine import codex_auth
 from awb_common.engine import codex_smart_subagent as smart_subagent
 from awb_common.engine.gateway_proxy import (
@@ -85,6 +85,10 @@ log = logging.getLogger("awb.codex")
 _DAEMON_READY_TIMEOUT_SEC = 15.0
 _DAEMON_READY_POLL_SEC = 0.1
 _STOP_GRACE_SEC = 5.0
+# 探活连不上、但 daemon 进程确认还活着时，最多等它把 socket 恢复过来的预算——
+# 见 ensure_daemon 里对 _daemon_process_alive 的调用；与 ccmgr.py 同值。
+_STUCK_DAEMON_WAIT_SEC = 10.0
+_STUCK_DAEMON_POLL_SEC = 0.3
 
 # codex-rs 的 managed_install 硬约束的 standalone 安装路径(契约 §1)。可用
 # AWB_CODEX_BIN 可覆盖；裸命令名只允许由节点服务自己的 PATH 解析成绝对路径，
@@ -381,7 +385,7 @@ class CodexHost:
         kill/腾位)时,单次 0.4s 探测偶然超时会被判"没在跑",牵连 SIGTERM 掉
         整个 operator 的共享 daemon——把这条探测触发者自己的会话也一并杀掉。
         """
-        return unix_socket_alive(sock)
+        return daemon_probe.unix_socket_alive(sock)
 
     def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         return self._daemon_socket_alive(self.socket_path(operator_id, op))
@@ -531,9 +535,46 @@ class CodexHost:
                 raise CodexError("Codex is updating", "engine_updating")
             if self._daemon_running(op_id, op):
                 return sock
+
+            # socket 探测(含它自己的重试)都没连上,不代表 daemon 真死了——它的
+            # 事件循环可能只是正忙(比如正在处理另一条会话的 kill/腾位)。误判
+            # "没在跑"就会 SIGTERM 掉整个 operator 共享的 daemon,牵连杀掉所有
+            # 其它活着的会话,包括触发这次探测的那一个。先看进程还在不在,
+            # 还在就按更宽的预算等 socket 恢复,而不是直接杀掉重建。
+            if self._daemon_process_alive(op_id, sock):
+                settled, waited_s = daemon_probe.wait_for_socket_alive(
+                    sock, budget_s=_STUCK_DAEMON_WAIT_SEC, poll_interval_s=_STUCK_DAEMON_POLL_SEC
+                )
+                if settled:
+                    return sock
+                log.warning(
+                    "codex daemon process alive but socket unreachable after %.1fs "
+                    "(operator=%s); treating as stuck, restarting",
+                    waited_s, op_id,
+                )
+
             self.stop_daemon(op_id)
             self._kill_stale_daemons(op_id, sock)
             return self._spawn_daemon(op_id, op, sock)
+
+    def _stale_daemon_pattern(self, sock: Path) -> str:
+        """按命令行匹配这个 operator 的 codex daemon——``_kill_stale_daemons``
+        与 ``_daemon_process_alive`` 共用同一个模式串，判定口径不会漂。
+        """
+        return f"app-server --listen unix://{sock}"
+
+    def _daemon_process_alive(self, operator_id: str, sock: Path) -> bool:
+        """探活连不上时，daemon 进程本身是不是还在——不满足这条就不该 SIGTERM
+        掉整个 operator 共享的 daemon。
+
+        本进程 spawn 的记在 ``_procs``；Server 重启后该表是空的，退回
+        ``_kill_stale_daemons`` 同一套按命令行匹配的口径。
+        """
+        with self._lock:
+            proc = self._procs.get(operator_id)
+        if proc is not None and proc.poll() is None:
+            return True
+        return bool(daemon_probe.pgrep_pids(self._stale_daemon_pattern(sock)))
 
     def _spawn_daemon(self, operator_id: str, op: Operator | None, sock: Path) -> Path:
         """Spawn ``codex app-server --listen unix://<sock>`` and wait for the
@@ -729,23 +770,11 @@ class CodexHost:
         unlike an earlier draft where it lived only in an env var and
         couldn't be matched this way) and signal them; the Server runs as
         root so it can signal processes inside any operator's bwrap tree.
+
+        Same pattern as ``_daemon_process_alive`` (``_stale_daemon_pattern``) —
+        one match criterion for both "is it still alive" and "go kill it".
         """
-        try:
-            out = subprocess.run(
-                ["pgrep", "-f", f"app-server --listen unix://{sock}"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return
-        if out.returncode != 0 or not out.stdout.strip():
-            return
-        for pid_str in out.stdout.split():
-            try:
-                pid = int(pid_str)
-            except ValueError:
-                continue
+        for pid in daemon_probe.pgrep_pids(self._stale_daemon_pattern(sock)):
             if pid == os.getpid():
                 continue
             try:
