@@ -221,6 +221,9 @@ export async function choosePermission(page, label) {
   await closeMenus(page);
   await page.getByRole('button', { name: /^选择权限模式：/ }).click();
   await page.getByRole('listbox', { name: '权限模式' }).getByText(label, { exact: true }).first().click();
+  // 「完全访问」要在确认框里再点一次「开启 Full access」。
+  const confirm = page.getByRole('button', { name: /^开启 Full access/ });
+  if (await confirm.waitFor({ timeout: 1500 }).then(() => true, () => false)) await press(confirm.first());
   await page.getByRole('button', { name: `选择权限模式：${label}` }).waitFor();
 }
 

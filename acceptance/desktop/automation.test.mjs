@@ -8,11 +8,14 @@ import {
 
 let page;
 const created = [];
+const FAST_MODEL = 'glm-5.3-flash';
+/** 新建自动化表单（下拉浮层也是 role=dialog，按表单标题区分）。 */
+const form = () => page.getByRole('dialog', { name: '创建自动化' });
 
 /** 新建 / 编辑表单按 Esc 关不掉，点它自己的「关闭」。 */
 async function closeDialog() {
   await closeMenus(page);
-  const close = page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true });
+  const close = form().getByRole('button', { name: '关闭', exact: true });
   if (await close.count()) await press(close.first());
 }
 
@@ -21,12 +24,16 @@ async function newAutomation(name, project) {
   await closeDialog();
   await go(page, '#/cc-agent/scheduled');
   await press(page.getByRole('button', { name: '新建自动化', exact: true }).first());
-  const dialog = page.getByRole('dialog');
+  const dialog = form();
   await dialog.getByPlaceholder('为这个自动化命名').fill(name);
   // 项目：提示词下面那个项目按钮。
   await press(dialog.locator('textarea').locator('xpath=following::button[1]'));
   await press(page.getByRole('button', { name: new RegExp(`^${project} `) }).first());
   await dialog.locator('textarea').fill('acc：请只回复 OK');
+  // 表单默认带上次用过的模型，可能已不在 Server 目录里；显式选一个在用的。
+  await press(dialog.getByRole('button', { name: '模型', exact: true }));
+  await press(page.getByRole('listbox', { name: '模型列表' }).getByRole('option').filter({ hasText: new RegExp(`^${FAST_MODEL}`) }).first());
+  await page.keyboard.press('Escape');
   return dialog;
 }
 
