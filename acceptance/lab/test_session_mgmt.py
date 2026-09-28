@@ -85,7 +85,7 @@ def test_o02_daemon_crash_self_heals_for_new_session(cp, tmp_account, engine: st
     # 新号默认模型组只有 deepseek-flash，它在 lab 网关的 Claude 通道上不稳；挂到带 glm 的组。
     groups = cp.must("admin_model_group_list", {})["groups"]
     group = next(g for g in groups if "glm-5.3-flash" in g["model_ids"]["claude"])
-    cp.must("admin_operator_set_model_group", {"name": acct.username, "group_id": group["id"]})
+    cp.must("admin_operator_set_model_group", {"user_id": acct.user_id, "group_id": group["id"]})
     node = acct.login()
     ws = acc_name("ws")
     node.must("workspace_create", {"name": ws})
