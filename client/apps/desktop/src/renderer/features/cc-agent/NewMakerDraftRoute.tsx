@@ -4930,7 +4930,7 @@ export function NewMakerDraftRoute() {
                   data-testid="create-agent-mode-pill"
                   disabled={wtCreating || sendInFlight}
                   className="inline-flex h-[30px] min-w-20 max-w-[220px] items-center justify-center gap-1.5 rounded-full border border-[var(--create-agent-control-border)] bg-[var(--create-agent-control-bg)] px-3 text-12 font-medium leading-[1.167] text-[var(--create-agent-control-text)] transition-colors hover:bg-[var(--create-agent-control-bg-hover)] active:bg-[var(--create-agent-control-bg-pressed)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--create-agent-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
-                  aria-label={t('newChat.collaboration.modeLabel')}
+                  aria-label={t('newChat.folderPicker.selectProject')}
                 >
                   <MessageSquare
                     size={12}
