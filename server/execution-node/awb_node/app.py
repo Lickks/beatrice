@@ -709,7 +709,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ctx: AuthContext = Depends(execution_auth),
     ) -> Any:
         try:
-            root = router._workspace_root(ctx, {"workspace": workspace})
+            root = await asyncio.to_thread(router._workspace_root, ctx, {"workspace": workspace})
             rel = (path or "").replace("\\", "/").lstrip("/")
             if not rel or rel in (".", "/"):
                 raise RpcError("path required (relative file path)", "bad_params")
@@ -722,7 +722,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 root=root,
                 rel=rel,
                 operator=op,
-                limit=platset.upload_max_bytes(),
+                limit=await asyncio.to_thread(platset.upload_max_bytes),
                 settings=settings,
             )
             return {"result": result}
@@ -788,9 +788,9 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ctx: AuthContext = Depends(execution_auth),
     ) -> Any:
         try:
-            target = _operator_fs_target(ctx, path, workspace)
+            target = await asyncio.to_thread(_operator_fs_target, ctx, path, workspace)
             assert ctx.operator is not None
-            spawn = operator_fs.operator_spawn(settings, ctx.operator)
+            spawn = await asyncio.to_thread(operator_fs.operator_spawn, settings, ctx.operator)
             size, body = await asyncio.to_thread(operator_fs.open_read, spawn, target)
             return StreamingResponse(
                 body,
@@ -813,19 +813,19 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ctx: AuthContext = Depends(execution_auth),
     ) -> Any:
         try:
-            target = _operator_fs_target(ctx, path, workspace)
+            target = await asyncio.to_thread(_operator_fs_target, ctx, path, workspace)
             assert ctx.operator is not None
             size = file.size
             if size is None:
                 raise RpcError("upload size unknown", "bad_params")
-            limit = platset.upload_max_bytes()
+            limit = await asyncio.to_thread(platset.upload_max_bytes)
             if size > limit:
                 return JSONResponse(
                     status_code=413,
                     content={"error": f"file too large (max {limit} bytes)", "code": "fs_too_large"},
                 )
             await asyncio.to_thread(router._quota_check, ctx, delta=size)
-            spawn = operator_fs.operator_spawn(settings, ctx.operator)
+            spawn = await asyncio.to_thread(operator_fs.operator_spawn, settings, ctx.operator)
             put = await asyncio.to_thread(operator_fs.PutSession, spawn, target, size, overwrite)
             try:
                 while chunk := await file.read(operator_fs.CHUNK_BYTES):
@@ -846,7 +846,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     async def _ws_auth(websocket: WebSocket) -> AuthContext | None:
         header = websocket.headers.get("authorization") or (f"Bearer {websocket.query_params.get('token')}" if websocket.query_params.get("token") else None)
         try:
-            return _execution_auth(header)
+            # 鉴权要查库：放进线程，库一慢不至于卡住节点上所有人的会话流。
+            return await asyncio.to_thread(_execution_auth, header)
         except HTTPException:
             await websocket.accept()
             await websocket.send_json({"error": "unauthorized", "code": "auth_required"})
@@ -871,7 +872,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             await websocket.close(code=4400)
             return
         try:
-            workspace_root = router._workspace_root(ctx, {"workspace": workspace})
+            workspace_root = await asyncio.to_thread(router._workspace_root, ctx, {"workspace": workspace})
             target = fsmod.resolve_under(
                 workspace_root,
                 rel,
