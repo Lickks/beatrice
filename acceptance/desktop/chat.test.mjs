@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   NIGHTLY, acc, app, chooseEngine, chooseModel, currentEngine, deleteSession, detach, ensureFixtureProject,
-  openNewDraftForProject, sendChatMessage, sessionRow, waitSessionIdle,
+  ensureFixtureSshProject, openNewDraftForProject, sendChatMessage, sessionRow, waitSessionIdle,
 } from './desktop.mjs';
 
 /** 两个引擎的模型目录里都有、出字快的模型。 */
@@ -34,8 +34,8 @@ function question() {
   return { text: `请计算 ${a} 加 ${b}，只回复结果数字，不要任何其他内容。`, answer: String(a + b) };
 }
 
-async function askInNewSession(engine) {
-  await openNewDraftForProject(page, WS);
+async function askInNewSession(engine, project = WS) {
+  await openNewDraftForProject(page, project);
   await chooseEngine(page, engine);
   await chooseModel(page, FAST_MODEL);
   const q = question();
@@ -56,9 +56,15 @@ for (const engine of ['Claude', 'Codex']) {
   });
 }
 
-test(acc.case('D-09', '发消息后出现流式回复（SSH 项目，双引擎）'), { skip: !NIGHTLY && '夜间档' }, async () => {
-  assert.fail('SSH 项目的一半：需要侧栏里有 SSH 测试项目，受「新建 SSH 项目不出现在侧栏」问题阻塞，待补');
-});
+for (const engine of ['Claude', 'Codex']) {
+  test(acc.case('D-09', `发消息后出现用户气泡和流式回复（${engine} · SSH 项目）`), { skip: !NIGHTLY && '夜间档' }, async () => {
+    const { id, q } = await askInNewSession(engine, await ensureFixtureSshProject(page));
+    await page.getByText(q.text, { exact: true }).first().waitFor();
+    await page.getByText(q.answer).first().waitFor({ timeout: 120_000 });
+    await waitSessionIdle(page, id);
+    assert.equal(await sessionRow(page, id).count(), 1, '会话应出现在侧栏');
+  });
+}
 
 const nightly = { skip: !NIGHTLY && '夜间档' };
 
