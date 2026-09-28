@@ -148,6 +148,21 @@ describe('wsToDuplex', () => {
     await close;
     expect(stream.errored).toBeNull();
   });
+
+  it('a write failing after the RPC client let go does not crash the process', async () => {
+    // ws 在连接关闭时回给压缩中写入的错误；此时流上已没有 RpcClient 的 error 监听。
+    const ws = new FakeWebSocket();
+    ws.send = (_data, callback) => {
+      setImmediate(() => callback?.(new Error('The socket was closed while data was being compressed')));
+    };
+    const stream = wsToDuplex(ws);
+    const close = new Promise<void>((resolve) => stream.once('close', resolve));
+
+    stream.write(Buffer.from('{}\n'));
+
+    await close;
+    expect(stream.errored?.message).toBe('The socket was closed while data was being compressed');
+  });
 });
 
 describe('isAwbCcMgrUnauthorizedPayload', () => {

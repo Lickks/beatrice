@@ -201,6 +201,9 @@ export function wsToDuplex(ws: BridgeSocket): Duplex {
     duplex.destroy(message ? new Error(message) : undefined);
   });
   ws.on('error', (err) => duplex.destroy(err));
+  // RpcClient.dispose() 会摘掉它挂的 error 监听。之后连接关掉时，还在压缩中的写入、4410 关闭原因
+  // 都会把错误交给这个流；没人接，Node 就把它当 uncaughtException 打掉整个主进程。
+  duplex.on('error', (err) => log.debug('awb cc-mgr bridge stream error', { error: err.message }));
   return duplex;
 }
 
