@@ -140,5 +140,5 @@ Claude Code 和 Codex 一起做，不接受「Codex 以后补」；某侧确实�
 
 - 判定用 `isAwbBackedSession`（`shared/awbProfile.ts`），不写 `remoteHostId === 'awb'`
 - 路径前缀判断 `awb://` 和 `ssh://` 同时列上；`ssh://` 落工作区按 `awbAttachmentWorkdir` 的口径转成 scratch 工作区
-- 接不了 SSH 项目的能力（如自动化任务）在入口报错，说清原因和用户能怎么办
+- 接不了 SSH 项目的能力（如脚本模式的自动化任务）在入口报错，说清原因和用户能怎么办
 - 新增前缀判断或 SSH 门禁，测试同时覆盖 `awb://` 和 `ssh://`
