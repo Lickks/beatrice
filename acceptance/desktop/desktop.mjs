@@ -208,22 +208,22 @@ export async function closeMenus(page) {
 export async function sidebarStatus(page, label) {
   await closeMenus(page);
   const item = (re) => page.locator('[role^="menuitem"]').filter({ hasText: re }).first();
-  // radix 子菜单靠指针悬停展开，展开动画中点击常落空：悬停后等下一级出现，
-  // 没出现就聚焦入口按方向键右展开。
+  // radix 子菜单靠指针悬停展开，展开动画中点击常落空、派发事件又会把菜单关掉重开；
+  // 打开根菜单后全程用键盘：聚焦入口 → 方向键右展开 → 回车选中。
+  await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
   const openSub = async (trigger, next) => {
     for (let i = 0; i < 3; i += 1) {
-      await trigger.hover();
-      if (await next.waitFor({ timeout: 1500 }).then(() => true, () => false)) return;
       await trigger.focus();
       await page.keyboard.press('ArrowRight');
-      if (await next.waitFor({ timeout: 1500 }).then(() => true, () => false)) return;
+      if (await next.waitFor({ timeout: 2000 }).then(() => true, () => false)) return;
     }
     await next.waitFor({ timeout: 1000 });
   };
-  await press(page.getByRole('button', { name: /^整理侧边栏/ }));
+  const target = item(new RegExp(`^${label}$`));
   await openSub(item(/^筛选/), item(/^状态/));
-  await openSub(item(/^状态/), item(new RegExp(`^${label}$`)));
-  await press(item(new RegExp(`^${label}$`)));
+  await openSub(item(/^状态/), target);
+  await target.focus();
+  await page.keyboard.press('Enter');
   await closeMenus(page);
 }
 
