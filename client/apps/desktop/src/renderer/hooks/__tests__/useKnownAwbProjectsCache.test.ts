@@ -201,6 +201,58 @@ describe('useKnownAwbProjects fetch discipline', () => {
     hook.unmount();
   });
 
+  it('refreshKnownAwbProjects 撞上一个在改动落地前就发起的 in-flight 请求时,必须补发一轮而不是直接复用', async () => {
+    // 复现 SSH 项目新建后侧栏迟迟不出现:mount 触发的首轮 fetch 还没落地,
+    // 添加成功后紧接着调用 refreshKnownAwbProjects——旧实现会直接 join 那个
+    // "改动落地前发出"的 in-flight 请求,拿到一份缺新项目的缓存,且此后没有
+    // 计时器兜底重拉,只能等下一次自然挂载才会再试。
+    let resolveFirst!: (v: { workspaces: Array<{ name: string }> }) => void;
+    const firstListPromise = new Promise<{ workspaces: Array<{ name: string }> }>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let workspaceListCalls = 0;
+    const rpc = vi.fn<RpcFn>(async (method) => {
+      if (method === 'workspace_list') {
+        workspaceListCalls += 1;
+        // 第一次调用(mount 触发)故意悬着,模拟"改动落地前就发出、此刻还没
+        // 返回"的旧请求;第二次调用(refresh 补发)立即返回最新数据。
+        return workspaceListCalls === 1
+          ? firstListPromise
+          : { workspaces: [{ name: 'alpha' }, { name: 'ssh-new-project' }] };
+      }
+      if (method === 'ssh_host_list') return { hosts: [] };
+      return null;
+    });
+    installAwbBridge(rpc);
+    const { useKnownAwbProjects, refreshKnownAwbProjects } = await import(
+      '../useKnownAwbProjects'
+    );
+
+    const hook = renderHook(() => useKnownAwbProjects());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // mount 那一轮还悬着,项目列表仍是初始空快照。
+    expect(hook.result.current).toEqual([]);
+
+    // 用户这一刻添加了新 SSH 项目,dialog 立即调用 refreshKnownAwbProjects。
+    const refreshDone = refreshKnownAwbProjects();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // 补发的第二轮已经跑完并落到缓存里,不必等悬着的第一轮。
+    expect(hook.result.current.map((p) => p.name)).toEqual(['alpha', 'ssh-new-project']);
+
+    // mount 那一轮终于落地(旧数据),不应把已经刷新的缓存覆盖回旧值。
+    resolveFirst({ workspaces: [{ name: 'alpha' }] });
+    await act(async () => {
+      await refreshDone;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(hook.result.current.map((p) => p.name)).toEqual(['alpha', 'ssh-new-project']);
+    hook.unmount();
+  });
+
   it('导入本机文件夹完成(phase: done)后立即重拉,新工作区不必等 60s TTL', async () => {
     const { importProgressListeners } = installAwbBridge(okRpc());
     const { useKnownAwbProjects } = await import('../useKnownAwbProjects');

@@ -606,6 +606,15 @@ export async function awbEnsureWorkspaceNamedWithClient(
     if (isAwbWorkspaceAlreadyExistsError(error)) return;
     throw error;
   }
+  // 刚建出一个 Server 端之前没有的新工作区:侧栏的已知项目列表(useKnownAwbProjects)
+  // 有 60s TTL,不广播的话新项目要等下一次自然刷新才出现。只在“真的新建了”这条
+  // 分支广播——续聊、attach 已存在工作区(known=true 早退)不走到这里,不会刷屏。
+  try {
+    const { broadcastAwbWorkspaceChanged } = await import('./ipc.js');
+    broadcastAwbWorkspaceChanged();
+  } catch {
+    // 广播只是让侧栏立刻刷新的锦上添花;拿不到 Electron 运行时(如单测)就算了。
+  }
 }
 
 export async function awbEnsureWorkspaceNamed(

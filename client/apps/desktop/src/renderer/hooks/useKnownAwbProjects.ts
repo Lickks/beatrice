@@ -112,7 +112,15 @@ function parseWorkspaces(result: unknown, hidden: ReadonlySet<string>): KnownAwb
   return rows;
 }
 
+/**
+ * 每次真正发起的 fetch 都占一个新世代;写缓存前核对世代号,乱序落地的旧请求
+ * 发现自己已经被更晚发起的一轮取代,直接丢弃结果——不然一个「改动落地前就
+ * 发出、这时才姗姗来迟」的旧请求会用过期数据把刚刷新的缓存覆盖回去。
+ */
+let fetchGeneration = 0;
+
 async function fetchOnce(): Promise<void> {
+  const gen = ++fetchGeneration;
   const [workspaces, hosts] = await Promise.all([
     window.electronAPI.awb.rpc('workspace_list').catch((err: unknown) => {
       log.debug('workspace_list failed', { error: String(err) });
@@ -123,6 +131,7 @@ async function fetchOnce(): Promise<void> {
       return null;
     }),
   ]);
+  if (gen !== fetchGeneration) return; // 已经被更晚发起的一轮取代,结果作废。
   // Not logged in / no Server: no known projects, not an error worth showing.
   cache = [
     ...parseWorkspaces(unwrap(workspaces), sshScratchWorkspaceNames(hosts)),
@@ -132,12 +141,8 @@ async function fetchOnce(): Promise<void> {
   notify();
 }
 
-/**
- * shared singleflight:并发调用合并成同一组请求;全部失败(抛错)时清空 inflight,
- * 让下一次挂载还有机会重试,cache 保持旧值不动。
- */
-function refetchShared(): Promise<void> {
-  if (inflight) return inflight;
+/** 发起一轮新 fetch 并记为当前 inflight(不管之前是否已有别的在跑)。 */
+function startFetch(): Promise<void> {
   const p = fetchOnce()
     .catch((err: unknown) => {
       log.debug('known projects refresh failed', { error: String(err) });
@@ -147,6 +152,11 @@ function refetchShared(): Promise<void> {
     });
   inflight = p;
   return p;
+}
+
+/** 被动刷新(mount 触发的 TTL 检查):有正在跑的就复用,避免同一轮挂载重复发请求。 */
+function refetchShared(): Promise<void> {
+  return inflight ?? startFetch();
 }
 
 function ensureFresh(): Promise<void> {
@@ -160,10 +170,18 @@ function ensureFresh(): Promise<void> {
 /**
  * 显式 invalidate:绕过 TTL 立即重拉一轮。项目增删、导入完成、登录登出这类
  * 「我们刚知道 Server 变了」的入口走这里。
+ *
+ * 不能像 ensureFresh 那样复用已有的 inflight:调用这里时可能已经有一个由
+ * 别的挂载点(其它消费方 mount 时的 ensureFresh)在改动落地**之前**发起的
+ * fetch 正跑着,那一轮请求里还看不到刚做的改动——直接 join 它会让调用方
+ * 拿到一份仍然缺新项目的缓存,且此后没有计时器兜底重拉,只能等下一次自然
+ * 挂载才会再试(SSH 项目新建到出现在侧栏因此可能卡到几分钟)。这里总是
+ * 强开一轮新请求,和旧的并行跑;哪个先落地不重要,fetchOnce 的世代号保证
+ * 旧请求即便后到也不会用过期数据覆盖新数据。
  */
 export function refreshKnownAwbProjects(): Promise<void> {
   if (!window.electronAPI?.awb?.rpc) return Promise.resolve();
-  return refetchShared();
+  return startFetch();
 }
 
 function subscribeToAwbWorkspaceChanges(): void {
