@@ -70,6 +70,18 @@ class AuthenticationError(ControlStoreError):
     code = "authentication_failed"
 
 
+class SessionRevokedError(AuthenticationError):
+    """票被登出 / 改密码作废（会话代数已推进）。客户端据此提示「已在别处退出」。"""
+
+    code = "auth_session_revoked"
+
+
+class UserDisabledError(AuthenticationError):
+    """账号已被停用或删除。客户端据此提示「账号已被停用」。"""
+
+    code = "auth_user_disabled"
+
+
 #: 管理端可覆盖的模型属性列（都在 model_overrides 表上）。
 MODEL_ATTRIBUTE_COLUMNS = (
     "display_name_override",

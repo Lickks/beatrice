@@ -15,6 +15,8 @@ from awb_cp.control_store import (
     ConflictError,
     ControlStore,
     NotFoundError,
+    SessionRevokedError,
+    UserDisabledError,
     hash_secret,
     iso_utc,
     new_opaque_token,
@@ -550,11 +552,12 @@ class ControlPlaneService:
         """
         claims = self._user_claims_allow_expired(node_token)
         user = self.store.get_user(str(claims["sub"]))
+        # 停用 / 删除与登出 / 改密是两个码：客户端按码告诉用户为什么被退出。
         if user is None or not user["active"]:
-            raise AuthenticationError("session user is inactive")
+            raise UserDisabledError("session user is inactive")
         # 票被登出/改密/停用作废之后不许再续，否则撤销形同虚设。
         if int(user.get("session_epoch") or 1) != int(claims["session_epoch"]):
-            raise AuthenticationError("session was revoked")
+            raise SessionRevokedError("session was revoked")
         return self._issue_session(user)
 
     def _user_claims_allow_expired(self, node_token: str) -> dict[str, Any]:
