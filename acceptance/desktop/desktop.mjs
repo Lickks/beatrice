@@ -37,6 +37,7 @@ export async function app() {
   if (!page) throw new Error(`没找到 Beatrice 主窗口，当前页面: ${pages.map((p) => p.url()).join(', ')}`);
   page.setDefaultTimeout(15_000);
   await restoreIfMinimized(page);
+  await ensureTestAccount(page);
   shared = { browser, page };
   return shared;
 }
@@ -100,13 +101,26 @@ export async function onLoginPage(page) {
  * 所以点完要确认「退出登录」按钮真的出现了，没出现就再点一次（最多 3 次）。 */
 export async function openProfileSettings(page) {
   await go(page, '#/');
-  const avatar = page.getByText(USER === 'marcus' ? 'Marcus' : USER, { exact: false }).first();
+  const avatar = page.getByRole('link', { name: /^设置，当前用户：/ }).first();
   await avatar.waitFor({ state: 'visible', timeout: 15_000 });
   for (let i = 0; i < 3; i += 1) {
     if (await page.getByRole('button', { name: '退出登录' }).first().isVisible().catch(() => false)) return;
     await avatar.click();
     await page.waitForTimeout(600);
   }
+}
+
+/** 当前登录的是不是公用测试账号：侧栏头像的 aria-label 是「设置，当前用户：<显示名>」。
+ * 上一轮用例中途失败时可能停在临时账号上（D-01/D-02），这时后面所有用例都会跑在错的账号上。 */
+async function ensureTestAccount(page) {
+  if (await onLoginPage(page)) return ensureLoggedIn(page);
+  const label = await page.getByRole('link', { name: /^设置，当前用户：/ }).first()
+    .getAttribute('aria-label', { timeout: 10_000 }).catch(() => null);
+  if (!label || label.endsWith(USER === 'marcus' ? 'Marcus' : USER)) return;
+  await openProfileSettings(page);
+  await page.getByRole('button', { name: '退出登录' }).first().click();
+  await page.waitForSelector('[data-testid="login-panel-awb"]', { timeout: 15_000 });
+  await ensureLoggedIn(page);
 }
 
 /** 结束状态兜底：不在登录页什么都不做；在登录页则用 marcus 登回主界面。 */
