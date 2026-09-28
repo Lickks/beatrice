@@ -208,10 +208,21 @@ export async function closeMenus(page) {
 export async function sidebarStatus(page, label) {
   await closeMenus(page);
   const item = (re) => page.locator('[role^="menuitem"]').filter({ hasText: re }).first();
-  // 多级子菜单有展开动画，click() 常落空；按事件派发。
+  // radix 子菜单靠指针悬停展开，展开动画中点击常落空：悬停后等下一级出现，
+  // 没出现就聚焦入口按方向键右展开。
+  const openSub = async (trigger, next) => {
+    for (let i = 0; i < 3; i += 1) {
+      await trigger.hover();
+      if (await next.waitFor({ timeout: 1500 }).then(() => true, () => false)) return;
+      await trigger.focus();
+      await page.keyboard.press('ArrowRight');
+      if (await next.waitFor({ timeout: 1500 }).then(() => true, () => false)) return;
+    }
+    await next.waitFor({ timeout: 1000 });
+  };
   await press(page.getByRole('button', { name: /^整理侧边栏/ }));
-  await press(item(/^筛选/));
-  await press(item(/^状态/));
+  await openSub(item(/^筛选/), item(/^状态/));
+  await openSub(item(/^状态/), item(new RegExp(`^${label}$`)));
   await press(item(new RegExp(`^${label}$`)));
   await closeMenus(page);
 }
