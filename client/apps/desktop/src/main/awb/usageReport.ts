@@ -60,8 +60,14 @@ export function isAwbSessionId(value: unknown): value is string {
  * 把一个 desktop session 解析成它绑定的 AWB Server 会话号(`sess_*`)。
  *
  * Claude 与 Codex 共用这一个函数 —— 两个引擎的桌面会话落的是同一张绑定表
- * (内存 sessionMap / 本地 DB `awb:<sess_*>`),不存在引擎差异。`known.live`
- * 让调用方把手上现成的 live 绑定传进来,省一次 DB 读。
+ * (进程内 sessionMap → 内存 `awb:` 标记 → 本地 DB `awb:<sess_*>`),不存在
+ * 引擎差异。`known.live` 让调用方把手上现成的 live 绑定传进来,省一次 DB 读。
+ *
+ * 纯读取,不发 RPC、不写库、不建新 Server 会话 —— 上报本身不该有这些副作用:
+ * 建新会话会把这一轮用量记到一个凭空多出来的会话上;而对 Codex 写库会把
+ * `sessions.sdkSessionId` 这一列覆盖成 `awb:` 绑定标记,正好顶掉冷启动 resume
+ * 依赖的 threadId,拿"修记账"的名义把会话续不上的锅埋下去。真正的可靠性由
+ * `readAwbSessionIdBinding` 的 sessionMap 优先读法保证(见该函数注释)。
  *
  * 拿不到绑定返回 null:**不编造**。调用方(上报入口)对 null 记 warn 指明
  * 「缺 sess 绑定」,让现场可查;是否仍发送由入口的语义决定。

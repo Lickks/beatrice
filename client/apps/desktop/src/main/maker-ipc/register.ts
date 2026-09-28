@@ -5179,10 +5179,13 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
             reportAwbTurnUsage({
               ...report,
-              // 不带 awbSessionId: 这一轮走的是桌面直连 /codex-app-server 桥,
-              // 手上没有 sess_*。Server 的 record_usage 对这种情况按
-              // desktop_session_id 找 attach 时建的那条会话行(引擎也从它派生),
-              // 归桶复用同一条, 不会每轮新建。
+              // report 不带 awbSessionId(codex 走桌面直连 /codex-app-server 桥,
+              // 手上没有现成 sess_*)。入口(resolveAwbSessionIdForReport)从绑定
+              // 链路解析:codex 会话的本地 DB sdkSessionId 这一列存的是 app-server
+              // threadId、不是 `awb:` 绑定(冷启动 resume 全靠它),thread 一回填
+              // threadId 就会把绑定盖掉,读 DB 常年落空 —— 入口优先查进程内
+              // sessionMap(本轮 attach 已经写过,不受这一列被覆盖影响),不是
+              // 绑定真的丢了。
               model: await modelPromise.catch(() => null),
               turnGroup: randomUUID(),
             });

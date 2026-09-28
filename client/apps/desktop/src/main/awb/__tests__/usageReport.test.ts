@@ -25,8 +25,10 @@ vi.mock('../store.js', () => ({
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() }),
 }));
-// 绑定链路在 chatTransport(内存 sessionMap → 本地 DB `awb:` 标记),mock 掉,
-// 由每个用例给定「有没有绑定」。
+// 绑定链路在 chatTransport(进程内 sessionMap → 本地 DB `awb:` 标记),mock 掉,
+// 由每个用例给定「有没有绑定」。sessionMap 优先读法本身的行为(含 Codex 那一列
+// 被 threadId 覆盖时仍能命中缓存)在 chatTransport 自己的
+// __tests__/awbSessionBinding.test.ts 里锁,这里只锁上报入口的取值/降级顺序。
 vi.mock('../chatTransport.js', () => ({
   readAwbSessionIdBinding: (...args: unknown[]) => readAwbSessionIdBinding(...args),
 }));

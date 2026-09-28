@@ -92,17 +92,27 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
  * Resolve the bound AWB Server session id (`sess_*`) for a desktop session,
  * for call sites that already hold the binding in hand (usage reporting).
  *
- * Precedence: live `awb:` marker → DB row. The DB fallback is the durable
- * binding that survives restarts (`sessions.sdk_session_id = awb:<sess_*>`),
- * so existing installs keep reporting after upgrade without any user action.
- * Returns null when neither side carries a binding — resume-style ids
- * (`uuid` / `resume_*` / thread ids) are deliberately not treated as
- * bindings; the caller decides what a missing binding means.
+ * Precedence: process-memory `sessionMap` → live `awb:` marker → DB row.
+ *
+ * `sessionMap` 排第一:它是 `ensureAwbServerSession` 的 attach 结果,本轮 send
+ * 前 `ensureRemoteReadyForSessionStart` 必然已经 attach 过,缓存必然是新的。
+ * 排它在 DB 前面是因为 DB 那一列在 Codex 会话上不可靠 —— 这一列存的是
+ * app-server threadId(冷启动 resume 全靠它,`DesktopSessionStorage.update`
+ * 故意不为 codex 保留 `awb:` 前缀),thread 一回填 threadId 就会把刚 attach
+ * 写进去的绑定盖掉,读 DB 常年落空,不是绑定真的丢了;内存缓存不受这次覆盖
+ * 影响。纯读取,不发 RPC、不写库、不建新 Server 会话——查不到就是查不到,
+ * 调用方对 null 自行决定是 warn 还是重试,不在这里制造副作用。
+ *
+ * DB 行是兜底(存量绑定 / 进程重启后的冷启动),`sessions.sdk_session_id =
+ * awb:<sess_*>` 让现有安装升级后照常可用。三层都没有时返回 null —— resume
+ * 样式的 id(`uuid` / `resume_*` / thread id)不当绑定,调用方决定缺失意味着什么。
  */
 export async function readAwbSessionIdBinding(
   desktopSessionId: string,
   known?: { live?: string | null; db?: string | null },
 ): Promise<string | null> {
+  const cached = sessionMap.get(desktopSessionId);
+  if (cached) return cached.awbSessionId;
   const live = decodeAwbSdkSessionId(known?.live);
   if (live) return live;
   if (known && known.db !== undefined) return decodeAwbSdkSessionId(known.db);
