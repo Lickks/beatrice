@@ -90,6 +90,17 @@ def test_codex_installs_binary_from_npm_platform_package(tmp_path: Path, monkeyp
     assert not any("github" in url for url in requests)
 
 
+def test_engine_packages_come_from_configured_npm_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """内网部署配 AWB_ENGINE_NPM_REGISTRY 指到内网镜像，引擎包从那里下载。"""
+    monkeypatch.setenv("AWB_ENGINE_NPM_REGISTRY", "http://npm.internal:4873/")
+    tarball = _codex_npm_tarball(tmp_path, "package/vendor/x86_64-unknown-linux-musl/bin/codex")
+    manager, requests = _npm_manager(tmp_path, monkeypatch, tarball)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    manager._install_codex("0.9.1", staging)
+    assert requests[0] == "http://npm.internal:4873/@openai%2fcodex/0.9.1-linux-x64"
+
+
 def test_codex_installs_code_mode_host_next_to_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """code mode 下的工具调用由同目录的 codex-code-mode-host 执行，漏装则所有工具调用失败。"""
     bin_dir = "package/vendor/x86_64-unknown-linux-musl/bin"

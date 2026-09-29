@@ -177,7 +177,8 @@ class EngineRuntimeManager:
             raise EngineUpdateError(f"download failed: {url}: {error}", "download_failed") from error
 
     def _npm_metadata(self, package: str, version: str) -> dict[str, Any]:
-        url = f"https://registry.npmjs.org/{package.replace('/', '%2f')}/{version}"
+        registry = os.environ.get("AWB_ENGINE_NPM_REGISTRY") or "https://registry.npmjs.org"
+        url = f"{registry.rstrip('/')}/{package.replace('/', '%2f')}/{version}"
         try:
             with self._urlopen(url, timeout=30) as response:
                 value = json.loads(response.read())

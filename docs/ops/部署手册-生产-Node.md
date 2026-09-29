@@ -107,6 +107,8 @@ AWB_CC_MGR_ENABLED=true
 
 `AWB_NODE_CREDENTIAL` 不再是必填项，通常整行不写（凭证由节点自己在 `$AWB_DATA_DIR` 里生成保管，见 [1.3](#13-节点身份不用提前建)）。只有两类情况需要显式写它：沿用旧部署里已经写死的那一枚；或者你要主动换一枚。写了就以它为准，本地那份文件被忽略。
 
+管理后台「引擎更新」默认从 `registry.npmjs.org` 下载 Claude Code / Codex 的 npm 包（Codex 一个包约 160MB，10 分钟没下完判失败）。节点访问外网慢时，加一行 `AWB_ENGINE_NPM_REGISTRY=<内网 npm 镜像地址>` 指到内网镜像。
+
 镜像里的 `ANTHROPIC_*=REPLACE-ME` 是占位符，不要拿它当现场配置；网关变量只用于开发联调，生产不要设。
 
 ### 1.6 起容器
