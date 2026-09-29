@@ -241,30 +241,33 @@ export async function closeMenus(page) {
 
 /** 侧栏「整理侧边栏 → 筛选 → 状态」切到某个状态（'活跃' | '已归档' | ...）。 */
 export async function sidebarStatus(page, label) {
-  await closeMenus(page);
   const item = (re) => page.locator('[role^="menuitem"]').filter({ hasText: re }).first();
+  const target = item(new RegExp(`^${label}$`));
   // radix 子菜单靠指针悬停展开，展开动画中点击常落空、派发事件又会把菜单关掉重开；
   // 打开根菜单后全程用键盘：聚焦入口 → 方向键右展开 → 回车选中。
-  // 根菜单偶尔点了没弹出（侧栏正在重渲染），没弹出就再点。
-  for (let i = 0; i < 3; i += 1) {
-    await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
-    if (await item(/^筛选/).waitFor({ timeout: 2000 }).then(() => true, () => false)) break;
-    await page.keyboard.press('Escape');
-  }
   const openSub = async (trigger, next) => {
-    for (let i = 0; i < 3; i += 1) {
-      await trigger.focus();
-      await page.keyboard.press('ArrowRight');
-      if (await next.waitFor({ timeout: 2000 }).then(() => true, () => false)) return;
-    }
-    await next.waitFor({ timeout: 1000 });
+    await trigger.focus({ timeout: 2000 });
+    await page.keyboard.press('ArrowRight');
+    await next.waitFor({ timeout: 2000 });
   };
-  const target = item(new RegExp(`^${label}$`));
-  await openSub(item(/^筛选/), item(/^状态/));
-  await openSub(item(/^状态/), target);
-  await target.focus();
-  await page.keyboard.press('Enter');
-  await closeMenus(page);
+  // 侧栏重渲染（会话自动起标题等）会把整串菜单关掉，任何一步没等到就从根菜单重来。
+  let lastError;
+  for (let i = 0; i < 4; i += 1) {
+    await closeMenus(page);
+    try {
+      await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
+      await item(/^筛选/).waitFor({ timeout: 2000 });
+      await openSub(item(/^筛选/), item(/^状态/));
+      await openSub(item(/^状态/), target);
+      await target.focus({ timeout: 2000 });
+      await page.keyboard.press('Enter');
+      await closeMenus(page);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 /** 展开右侧栏（会话页右上角「展开」）。切会话后右侧栏会按该会话记住的开关状态收起 / 展开一次
