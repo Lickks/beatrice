@@ -9,7 +9,7 @@
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 上游当前最新 | `57a266872`（2026-08-27，tag `v0.1.66`），只读 worktree 在 `.cindy-upstream/latest` |
+| 上游当前最新 | `da94e838e`（2026-09-28，tag `v0.1.94`），只读 worktree 在 `.cindy-upstream/latest` |
 | 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07） |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
