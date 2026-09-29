@@ -98,6 +98,25 @@ export function visibleSidebarProjects(
 }
 
 /**
+ * 「最近 N 天」筛选开着时，去掉任务全被筛掉的项目。
+ *
+ * 分组会把已知项目补成空行，保证归档 / 删掉最后一个任务后项目还在。
+ * 从来没有任务的项目（刚加的 SSH 目录等）和置顶项目照旧保留，与 Agent 筛选同口径。
+ */
+export function withoutProjectsEmptiedByActivityFilter(
+  projects: readonly ProjectNode[],
+  projectKeysWithSessions: ReadonlySet<string>,
+  pinnedProjectKeys: ReadonlySet<string>,
+): ProjectNode[] {
+  return projects.filter(
+    (project) =>
+      project.sessions.length > 0 ||
+      !projectKeysWithSessions.has(project.projectKey) ||
+      pinnedProjectKeys.has(project.projectKey),
+  );
+}
+
+/**
  * Build the sidebar presentation without mutating the persisted session.
  *
  * A removed project's tasks stay associated with their working directory so

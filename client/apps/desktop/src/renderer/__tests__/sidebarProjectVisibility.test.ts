@@ -7,6 +7,7 @@ import {
   projectKeyComparisonSetHas,
   sidebarSessionsWithHiddenProjectsAsDialogues,
   visibleSidebarProjects,
+  withoutProjectsEmptiedByActivityFilter,
 } from '@/features/cc-agent/lib/sidebarProjectVisibility';
 import { groupSessions, type ProjectNode } from '@/features/cc-agent/lib/projectGrouping';
 import type { Session } from '@/lib/ccAgent.types';
@@ -204,5 +205,33 @@ describe('sidebar project visibility', () => {
         'linux',
       ).map((entry) => entry.projectKey),
     ).toEqual(['remote:host-a:/one', 'local:/two']);
+  });
+});
+
+describe('最近 N 天筛选下的空项目', () => {
+  const node = (projectKey: string, sessionCount: number) =>
+    ({ projectKey, sessions: Array.from({ length: sessionCount }, () => ({})) }) as unknown as ProjectNode;
+
+  it('任务全被筛掉的项目不显示，从来没有任务的项目和置顶项目照常显示', () => {
+    const projects = [
+      node('remote:awb:awb://recent', 1),
+      node('remote:awb:awb://stale', 0),
+      node('remote:host:/home/stale-ssh', 0),
+      node('remote:host:/home/new-ssh', 0),
+      node('remote:awb:awb://pinned-stale', 0),
+    ];
+    const keysWithSessions = new Set([
+      'remote:awb:awb://recent',
+      'remote:awb:awb://stale',
+      'remote:host:/home/stale-ssh',
+      'remote:awb:awb://pinned-stale',
+    ]);
+    const pinned = new Set(['remote:awb:awb://pinned-stale']);
+
+    expect(
+      withoutProjectsEmptiedByActivityFilter(projects, keysWithSessions, pinned).map(
+        (p) => p.projectKey,
+      ),
+    ).toEqual(['remote:awb:awb://recent', 'remote:host:/home/new-ssh', 'remote:awb:awb://pinned-stale']);
   });
 });

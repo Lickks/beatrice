@@ -177,6 +177,7 @@ import {
   projectKeyComparisonSetHas,
   sidebarSessionsWithHiddenProjectsAsDialogues,
   visibleSidebarProjects,
+  withoutProjectsEmptiedByActivityFilter,
 } from './lib/sidebarProjectVisibility';
 import {
   collectRestorableProjectKeys,
@@ -1480,27 +1481,6 @@ function ExpandedView({
     gcDoneRef.current = true;
   }, [projectUniverse.projects.length, gcProjectKeys, filter]);
 
-  /* ---- F-PJ-10: 在 render 阶段把 filter.projects 应用到 ProjectNode 列表 ---- */
-  const visibleProjects = useMemo(() => {
-    const notHidden = visibleSidebarProjects(
-      groupsWithPinnedProjects.projects,
-      hiddenProjectKeys,
-      localPlatform,
-    );
-    if (filter.projectsAsSet === null) return notHidden;
-    const allowed = filter.projectsAsSet;
-    return notHidden.filter((project) =>
-      projectFilterIncludes(allowed, project.projectKey, localPlatform),
-    );
-  }, [groupsWithPinnedProjects.projects, hiddenProjectKeys, filter.projectsAsSet, localPlatform]);
-
-  /* ---- M41: Vendor 过滤 — 应用到 pinned / unclassified / project sessions ---- */
-  const vendorPredicate = useMemo(() => {
-    if (filter.vendor === 'all') return null;
-    const v = filter.vendor;
-    return (s: { agentKind?: string | null }) => (s.agentKind ?? 'cc') === v;
-  }, [filter.vendor]);
-
   const pinnedProjectKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const entryId of filter.manualPinnedOrder) {
@@ -1509,6 +1489,49 @@ function ExpandedView({
     }
     return keys;
   }, [filter.manualPinnedOrder]);
+
+  const projectKeysWithSessions = useMemo(
+    () =>
+      new Set(
+        allProjectGroups.projects
+          .filter((project) => project.sessions.length > 0)
+          .map((project) => project.projectKey),
+      ),
+    [allProjectGroups.projects],
+  );
+
+  /* ---- F-PJ-10: 在 render 阶段把 filter.projects 应用到 ProjectNode 列表 ---- */
+  const visibleProjects = useMemo(() => {
+    const activityScoped =
+      cutoffForLastActivity(filter.lastActivity) === null
+        ? groupsWithPinnedProjects.projects
+        : withoutProjectsEmptiedByActivityFilter(
+            groupsWithPinnedProjects.projects,
+            projectKeysWithSessions,
+            pinnedProjectKeys,
+          );
+    const notHidden = visibleSidebarProjects(activityScoped, hiddenProjectKeys, localPlatform);
+    if (filter.projectsAsSet === null) return notHidden;
+    const allowed = filter.projectsAsSet;
+    return notHidden.filter((project) =>
+      projectFilterIncludes(allowed, project.projectKey, localPlatform),
+    );
+  }, [
+    groupsWithPinnedProjects.projects,
+    filter.lastActivity,
+    projectKeysWithSessions,
+    pinnedProjectKeys,
+    hiddenProjectKeys,
+    filter.projectsAsSet,
+    localPlatform,
+  ]);
+
+  /* ---- M41: Vendor 过滤 — 应用到 pinned / unclassified / project sessions ---- */
+  const vendorPredicate = useMemo(() => {
+    if (filter.vendor === 'all') return null;
+    const v = filter.vendor;
+    return (s: { agentKind?: string | null }) => (s.agentKind ?? 'cc') === v;
+  }, [filter.vendor]);
 
   const restorableProjectKeys = useMemo(
     () =>
