@@ -154,6 +154,7 @@ interface Harness {
 
 async function makeHarness(opts?: {
   schedulerNotReady?: boolean;
+  checkModel?: (agentKind: string, model: string) => Promise<string | null>;
 }): Promise<Harness> {
   const storage = new InMemoryStorage();
   const clock = new FakeClock();
@@ -174,6 +175,7 @@ async function makeHarness(opts?: {
       }
       return scheduler;
     },
+    ...(opts?.checkModel ? { checkModel: opts.checkModel } : {}),
   });
 
   const [clientTx, serverTx] = InMemoryTransport.createLinkedPair();
@@ -743,6 +745,40 @@ describe('beatrice_scheduler MCP server (in-process smoke)', () => {
     expect((okEnv.data as Schedule).executionMode).toBe('script');
     expect((okEnv.data as Schedule).targetSessionId).toBeUndefined();
 
+    await h.cleanup();
+  });
+});
+
+describe('schedule_create / schedule_update — 模型必须在该引擎的可用目录里', () => {
+  const catalog: Record<string, string[]> = { 'claude-code': ['glm-5.3-flash'], codex: ['gpt-5.6-terra'] };
+  const checkModel = async (agentKind: string, model: string) =>
+    catalog[agentKind]?.includes(model) ? null : `模型 ${model} 不在 ${agentKind} 可用的模型里，可选：${catalog[agentKind]?.join(', ')}`;
+
+  async function call(h: Harness, name: string, args: Record<string, unknown>) {
+    const result = await h.client.callTool({ name: 'call_tool', arguments: { name, args } });
+    return parseToolResult(result as { content: unknown[]; isError?: boolean }).envelope;
+  }
+
+  it('给 Codex 任务配 Claude 引擎的模型 → INVALID_PARAMS，列出可选模型，不落库', async () => {
+    const h = await makeHarness({ checkModel });
+    const env = await call(h, 'schedule_create', { ...baseCreate, agentKind: 'codex', model: 'glm-5.3-flash' });
+    expect(env).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
+    if (env.ok) throw new Error('unreachable');
+    expect(env.message).toContain('gpt-5.6-terra');
+    expect(await h.scheduler.list()).toHaveLength(0);
+    await h.cleanup();
+  });
+
+  it('模型在目录里照常创建；只改引擎时原模型不在新引擎目录里 → INVALID_PARAMS', async () => {
+    const h = await makeHarness({ checkModel });
+    const created = await call(h, 'schedule_create', { ...baseCreate, model: 'glm-5.3-flash' });
+    if (!created.ok) throw new Error(created.message);
+    const id = (created.data as Schedule).id;
+    const env = await call(h, 'schedule_update', { id, agentKind: 'codex' });
+    expect(env).toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
+    expect((await h.scheduler.get(id))?.agentKind).toBe('claude-code');
+    const ok = await call(h, 'schedule_update', { id, agentKind: 'codex', model: 'gpt-5.6-terra' });
+    expect(ok).toMatchObject({ ok: true });
     await h.cleanup();
   });
 });

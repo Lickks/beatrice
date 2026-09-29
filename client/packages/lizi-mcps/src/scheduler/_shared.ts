@@ -148,3 +148,17 @@ export function assertScriptWorkdirSupported(workingDir: string | undefined): vo
       '或者换一个普通 Beatrice 工作区建这条脚本任务。',
   );
 }
+
+/**
+ * 模型不在该引擎的可用目录里就报 INVALID_PARAMS(消息含可选模型,供模型自纠),
+ * 免得给 Codex 任务配上 Claude 的模型、或配上已下架的模型,到点才被悄悄换掉。
+ */
+export async function assertModelAvailable(
+  deps: SchedulerMcpDeps,
+  agentKind: string | undefined,
+  model: string | undefined,
+): Promise<void> {
+  if (!deps.checkModel || !agentKind || !model?.trim()) return;
+  const problem = await deps.checkModel(agentKind, model.trim());
+  if (problem) throw new Error(`invalid request: ${problem}`);
+}

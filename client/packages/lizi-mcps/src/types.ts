@@ -220,6 +220,12 @@ export interface SchedulerMcpDeps {
    * (同 MemoryMcpDeps.searchSessions 模式)。
    */
   hookScript?: SchedulerHookScriptService;
+  /**
+   * 可选:检查模型是否在该引擎可用的模型目录里(host 注入,desktop 实现为按引擎读 Server 目录)。
+   * 返回 null = 可用或无从判断(放行);返回字符串 = 不可用的原因(含可选模型),工具据此报
+   * INVALID_PARAMS 让模型自纠。缺省 = 不校验。
+   */
+  checkModel?: (agentKind: string, model: string) => Promise<string | null>;
   logger?: LiziMcpLogger;
 }
 

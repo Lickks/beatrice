@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 import { AGENT_KIND, EFFORT, EXECUTION_MODE, SCRIPT_CAPABILITY } from './_enums.js';
-import { assertCronAndTimezoneValid, withScheduler } from './_shared.js';
+import { assertCronAndTimezoneValid, assertModelAvailable, withScheduler } from './_shared.js';
 import type { LiziMcpSessionContext, SchedulerMcpDeps } from '../types.js';
 import type { SchedulerToolRegistry } from '../cindy_schedulerToolRegistry.js';
 import { stabilizePreRunHookForUpdate, type UpdateScheduleInput } from '@cindy/maker-scheduler';
@@ -135,6 +135,15 @@ export function registerScheduleUpdateTool(
           input = { ...input, targetSessionId: sessionId };
         }
         return scheduler.updateFromCurrent(id, async (existing) => {
+          // 改了模型或引擎就按改后的组合校验(只改引擎时,原模型也得在新引擎的目录里)。
+          if (input.model !== undefined || input.agentKind !== undefined) {
+            const nextTarget = Object.prototype.hasOwnProperty.call(input, 'targetSessionId')
+              ? input.targetSessionId
+              : existing.targetSessionId;
+            if (!nextTarget) {
+              await assertModelAvailable(deps, input.agentKind ?? existing.agentKind, input.model ?? existing.model);
+            }
+          }
           // preRunHook.timeoutMs 的真 partial 表达:只改 command 时沿用任务现有超时
           // (此前整对象替换会把省略的 timeoutMs 静默清成"不限时");传 null 才显式清除。
           // null 在进入引擎前剥掉 —— 引擎/storage 只认 number | undefined。

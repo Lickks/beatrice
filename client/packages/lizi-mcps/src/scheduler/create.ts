@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { AGENT_KIND, EFFORT, EXECUTION_MODE, SCRIPT_CAPABILITY } from './_enums.js';
 import {
   assertCronAndTimezoneValid,
+  assertModelAvailable,
   assertScriptWorkdirSupported,
   withScheduler,
 } from './_shared.js';
@@ -213,6 +214,8 @@ export function registerScheduleCreateTool(
           }
           input = { ...input, targetSessionId: sessionId };
         }
+        // heartbeat(绑定会话)模式忽略 model,不校验。
+        if (!input.targetSessionId) await assertModelAvailable(deps, input.agentKind, input.model);
         if (input.preRunHook?.command?.trim()) {
           if (!deps.hookScript?.stabilizeCommand) {
             throw new Error(
