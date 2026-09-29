@@ -55,7 +55,7 @@ describe('Claude Code translator is_error result guard', () => {
     'API Error: 403 {"error":{"code":"user_model_access_denied","param":"model","message":"Access denied"}}',
   ])('classifies model access denial separately from SDK authentication_failed: %s', async (message) => {
     const queue = createAsyncQueue<AgentEvent>();
-    const ctx = createCtx(new UsageTracker(), 'custom-provider');
+    const ctx = createCtx(new UsageTracker());
     translateSdkMessage({ type: 'assistant', error: 'authentication_failed',
       message: { content: [{ type: 'text', text: message }] } }, queue, ctx);
     translateSdkMessage({ type: 'result', is_error: true, result: message }, queue, ctx);
@@ -119,7 +119,7 @@ describe('Claude Code translator is_error result guard', () => {
     'API Error: 403 {"error":{"type":"authentication_error","message":"Invalid credentials"}}',
   ])('does not turn a different failure into model access denial: %s', async (message) => {
     const queue = createAsyncQueue<AgentEvent>();
-    const ctx = createCtx(new UsageTracker(), 'custom-provider');
+    const ctx = createCtx(new UsageTracker());
     // A later error envelope replaces the earlier diagnosis in the same turn.
     translateSdkMessage({ type: 'assistant', error: 'authentication_failed',
       message: { content: [{ type: 'text', text: 'API Error: 403 user not allowed to access model' }] },
@@ -136,7 +136,7 @@ describe('Claude Code translator is_error result guard', () => {
 
   it('classifies a result-only model denial without losing usage accounting', async () => {
     const queue = createAsyncQueue<AgentEvent>();
-    const ctx = createCtx(new UsageTracker(), 'custom-provider');
+    const ctx = createCtx(new UsageTracker());
     translateSdkMessage({ type: 'result', is_error: true,
       result: 'API Error: 403 user not allowed to access model',
       total_cost_usd: 0.25, usage: { input_tokens: 100, output_tokens: 2 },
@@ -152,7 +152,7 @@ describe('Claude Code translator is_error result guard', () => {
 
   it('keeps a structured denial signal across redaction and SDK retry metadata', async () => {
     const queue = createAsyncQueue<AgentEvent>();
-    const ctx = createCtx(new UsageTracker(), 'custom-provider');
+    const ctx = createCtx(new UsageTracker());
     translateSdkMessage({ type: 'assistant', error: 'authentication_failed',
       message: { content: [{ type: 'text', text:
         'API Error: 403 {"error":{"type":"user_model_access_denied","message":"Denied","api_key":"fake-never-valid-key"}}',
