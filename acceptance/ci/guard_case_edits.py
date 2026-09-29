@@ -15,7 +15,10 @@ ZERO = "0" * 40
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    # quotepath=off：用例清单是中文文件名，默认会被引号包起来，判不出它在 acceptance/ 下。
+    return subprocess.run(
+        ["git", "-c", "core.quotepath=off", *args], check=True, capture_output=True, text=True
+    ).stdout
 
 
 def base() -> str:
