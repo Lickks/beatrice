@@ -245,7 +245,12 @@ export async function sidebarStatus(page, label) {
   const item = (re) => page.locator('[role^="menuitem"]').filter({ hasText: re }).first();
   // radix 子菜单靠指针悬停展开，展开动画中点击常落空、派发事件又会把菜单关掉重开；
   // 打开根菜单后全程用键盘：聚焦入口 → 方向键右展开 → 回车选中。
-  await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
+  // 根菜单偶尔点了没弹出（侧栏正在重渲染），没弹出就再点。
+  for (let i = 0; i < 3; i += 1) {
+    await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
+    if (await item(/^筛选/).waitFor({ timeout: 2000 }).then(() => true, () => false)) break;
+    await page.keyboard.press('Escape');
+  }
   const openSub = async (trigger, next) => {
     for (let i = 0; i < 3; i += 1) {
       await trigger.focus();

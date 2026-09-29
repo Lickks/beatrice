@@ -25,10 +25,15 @@ after(async () => {
 test(acc.case('D-06', '会话重命名后列表显示新名字'), async () => {
   const id = await newSession(page, WS);
   created.push(id);
+  // 首轮跑完后模型会自动起标题、整行重渲染，会把刚打开的改名框顶掉；等这一轮跑完再改。
+  await waitSessionIdle(page, id);
   const row = sessionRow(page, id);
   const title = accName('renamed');
-  await row.dblclick();
   const input = row.locator('input');
+  for (let i = 0; i < 3 && !(await input.isVisible()); i += 1) {
+    await row.dblclick();
+    await input.waitFor({ timeout: 3000 }).catch(() => {});
+  }
   await input.fill(title);
   await input.press('Enter');
   await row.getByText(title, { exact: true }).first().waitFor();
