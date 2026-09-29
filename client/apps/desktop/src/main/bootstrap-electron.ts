@@ -1474,6 +1474,16 @@ if (!app.isPackaged) {
   app.commandLine.appendSwitch('remote-allow-origins', '*');
 }
 
+// 验收流水线附着 dev 跑用例时，dev 窗口常被用户正在用的别的窗口盖住：Windows 把被遮挡的窗口
+// 当成隐藏，Chromium 随之暂停出帧、压低定时器，用例会偶发卡住。流水线重启 dev 时带
+// AWB_ACC_NO_BACKGROUND_THROTTLE=1 关掉这几项降速（启动开关，不在运行中切 backgroundThrottling，
+// 不走下方 surface recovery 说的那条白屏路径）；手动起的 dev 和打包版都不受影响。
+if (!app.isPackaged && process.env.AWB_ACC_NO_BACKGROUND_THROTTLE === '1') {
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+}
+
 // ── Webview hardener (RSB Phase 4) ──────────────────────────────────────
 // 必须在 app ready 之前 install:Electron 的 `web-contents-created` listener 在
 // ready 前注册也有效,内部缓冲到 fire 时才投递,确保主窗 / 任何 webContents

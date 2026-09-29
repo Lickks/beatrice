@@ -652,11 +652,13 @@ test("devEnvPrefix passes Beatrice product mode and control plane URL to Desktop
 		{
 			AWB_PRODUCT_MODE: "1",
 			AWB_CONTROL_PLANE_URL: "http://10.0.9.227:8788",
+			AWB_ACC_NO_BACKGROUND_THROTTLE: "1",
 		},
 		"win32",
 	);
 	assert.match(prefix, /set "AWB_PRODUCT_MODE=1"/);
 	assert.match(prefix, /set "AWB_CONTROL_PLANE_URL=http:\/\/10\.0\.9\.227:8788"/);
+	assert.match(prefix, /set "AWB_ACC_NO_BACKGROUND_THROTTLE=1"/);
 });
 
 test("devEnvPrefix passes XDT_LOGIN_SCENARIO and VITE_SPLASH_PHASE_FIXTURE through on macOS with shell-safe quoting", () => {

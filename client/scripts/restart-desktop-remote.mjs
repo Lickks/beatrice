@@ -666,6 +666,8 @@ export function devEnvPrefix(env = process.env, platform = process.platform) {
     ['CINDY_AUTH_REGION', env.CINDY_AUTH_REGION],
     ['AWB_PRODUCT_MODE', env.AWB_PRODUCT_MODE],
     ['AWB_CONTROL_PLANE_URL', env.AWB_CONTROL_PLANE_URL],
+    // 验收流水线重启 dev 时带上，关掉被遮挡窗口的后台降速（bootstrap-electron 消费）。
+    ['AWB_ACC_NO_BACKGROUND_THROTTLE', env.AWB_ACC_NO_BACKGROUND_THROTTLE],
     ['XDT_VOICE_INPUT_RECORD', env.XDT_VOICE_INPUT_RECORD],
     // 登录 scenario harness(dev-only 状态遍历,implementation-plan Step 0):
     // XDT_LOGIN_SCENARIO 由 authManager 消费(附录 A 值域);
