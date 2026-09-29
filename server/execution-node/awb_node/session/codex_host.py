@@ -237,6 +237,15 @@ _WORKDIR_FIELDS = frozenset({"cwd", "runtimeWorkspaceRoots", "cwds"})
 _CODEX_TOKEN_GATED_METHODS = ("thread/start", "turn/start")
 _CODEX_PATH_POLICY_METHODS = frozenset({"thread/start", "thread/resume", "thread/fork"})
 _CODEX_QUOTA_ERROR_CODE = "codex_quota_exceeded"
+# 审批请求一直没人应答时，节点代答拒绝的时限。与 cc-mgr 的 30 分钟一致：桌面没接住
+# （断网、窗口关了、用户走开）时两个引擎的卡片寿命相同，这一轮按拒绝收口、会话还能继续。
+_CODEX_APPROVAL_TIMEOUT_SEC = 30 * 60
+_CODEX_APPROVAL_DENY: dict[str, dict[str, Any]] = {
+    "item/commandExecution/requestApproval": {"decision": "decline"},
+    "item/fileChange/requestApproval": {"decision": "decline"},
+    "item/permissions/requestApproval": {"permissions": {}, "scope": "turn"},
+    "mcpServer/elicitation/request": {"action": "decline", "content": None, "_meta": None},
+}
 # 拒绝帧的 message 前面挂上客户端认得的 marker。桌面侧的额度识别 / 剥壳显示 /
 # 收掉半成品会话都是按这个字面量做的(见 makerSendTransaction.ts 与
 # agent-input-coordinator.ts),两个引擎共用同一条链路——这里给出同一个码,
@@ -1243,7 +1252,10 @@ class CodexHost:
         Starlette already).
 
         Not needed here (unlike cc-mgr): a ``canUseTool`` reverse-RPC channel
-        (codex's approvals live inside its own JSON-RPC).
+        (codex's approvals live inside its own JSON-RPC). The bridge does watch
+        those approval requests: one left unanswered for
+        ``_CODEX_APPROVAL_TIMEOUT_SEC`` is declined on the client's behalf, and
+        the client's late answer to it is dropped.
 
         ``send_gate`` 是发消息的准入检查(token 额度):只有 ``turn/start``
         (见 ``_CODEX_TOKEN_GATED_METHODS``)要过它,返回非空字符串就把这条
@@ -1285,6 +1297,37 @@ class CodexHost:
         except Exception as e:  # noqa: BLE001 — surfaced as CodexError; caller (app.py) closes the WS
             raise CodexError(f"failed to connect to codex control socket: {e}", "codex_socket_unavailable") from e
 
+        # 等桌面应答的审批请求（key 是 JSON 化的请求 id）→ 到点代答拒绝的计时任务。
+        approval_timers: dict[str, asyncio.Task[None]] = {}
+        # 已由节点代答拒绝的请求：桌面迟到的应答不再转给 codex。
+        approvals_expired: set[str] = set()
+
+        async def expire_approval(key: str, request_id: Any, method: str) -> None:
+            await asyncio.sleep(_CODEX_APPROVAL_TIMEOUT_SEC)
+            approval_timers.pop(key, None)
+            approvals_expired.add(key)
+            log.warning(
+                "codex approval unanswered for %ss, declining operator=%s method=%s",
+                _CODEX_APPROVAL_TIMEOUT_SEC, operator.id, method,
+            )
+            try:
+                await inner.send(json.dumps({"id": request_id, "result": _CODEX_APPROVAL_DENY[method]}))
+            except Exception:  # noqa: BLE001 —— 连接已断，codex 那边随会话一起收场
+                pass
+
+        def watch_approval(raw: str) -> None:
+            if '"method"' not in raw or not any(m in raw for m in _CODEX_APPROVAL_DENY):
+                return
+            try:
+                frame = json.loads(raw)
+            except (ValueError, TypeError):
+                return
+            if isinstance(frame, dict) and frame.get("method") in _CODEX_APPROVAL_DENY and "id" in frame:
+                key = json.dumps(frame["id"])
+                approval_timers[key] = asyncio.create_task(
+                    expire_approval(key, frame["id"], frame["method"])
+                )
+
         async def send_text_upstream(text: str) -> None:
             """把一行入站文本转给 codex：先按字段校验工作目录，``turn/start``
             再过一遍 token 额度闸。
@@ -1300,6 +1343,14 @@ class CodexHost:
             if not isinstance(frame, dict):
                 await inner.send(text)
                 return
+            if "method" not in frame and "id" in frame:
+                key = json.dumps(frame["id"])
+                timer = approval_timers.pop(key, None)
+                if timer is not None:
+                    timer.cancel()
+                elif key in approvals_expired:
+                    approvals_expired.discard(key)
+                    return
             try:
                 check_workdir_frame(frame, operator.personal_root, fields=_WORKDIR_FIELDS)
             except WorkdirEscape as error:
@@ -1409,6 +1460,7 @@ class CodexHost:
                         continue
                     out = redact_json_line(raw, secrets)
                     await websocket.send_text(out)
+                    watch_approval(raw)
                     if on_refusal is not None:
                         hit = scan_codex_refusal(out)
                         if hit is not None:
@@ -1433,6 +1485,8 @@ class CodexHost:
         except asyncio.CancelledError:
             pass
         finally:
+            for timer in approval_timers.values():
+                timer.cancel()
             try:
                 await inner.close()
             except Exception:

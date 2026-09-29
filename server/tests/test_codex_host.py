@@ -1712,3 +1712,68 @@ def test_prepare_daemon_tmp_dir_aliases_node_tmp_to_operator_dir(tmp_path: Path)
     (alias / "stale").write_text("")
     codex_host.prepare_daemon_tmp_dir(sock_dir, uid, gid, node_tmp=node_tmp)
     assert alias.is_symlink() and alias.resolve() == host_dir.resolve()
+
+
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
+def test_bridge_declines_approval_left_unanswered(monkeypatch) -> None:
+    """审批请求到时限没人应答 → 节点替桌面回拒绝，这一轮能收口；桌面迟到的应答不再转给 codex。
+    按时应答的请求照常转发，不会被代答。"""
+    import asyncio
+
+    from websockets.asyncio.server import unix_serve
+
+    monkeypatch.setattr(codex_host, "_CODEX_APPROVAL_TIMEOUT_SEC", 0.3)
+    received_by_daemon: list[dict[str, Any]] = []
+
+    async def daemon_handler(conn) -> None:
+        await conn.send(json.dumps({"id": 70, "method": "item/fileChange/requestApproval", "params": {"threadId": "t1"}}))
+        await conn.send(json.dumps({"id": 71, "method": "item/commandExecution/requestApproval", "params": {"threadId": "t1"}}))
+        async for message in conn:
+            received_by_daemon.append(json.loads(message))
+
+    class _OuterWebSocket:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+            self.inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+        async def accept(self) -> None:
+            return None
+
+        async def receive(self) -> dict[str, Any]:
+            return await self.inbox.get()
+
+        async def send_text(self, data: str) -> None:
+            self.sent.append(data)
+
+        async def send_bytes(self, data: bytes) -> None:
+            self.sent.append(data)
+
+        async def close(self, code: int = 1000) -> None:
+            return None
+
+    async def scenario() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sock_path = Path(td) / "codex-control.sock"
+            async with unix_serve(daemon_handler, path=str(sock_path)):
+                host = CodexHost.__new__(CodexHost)
+                host._settings = Settings()
+                host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
+                ws = _OuterWebSocket()
+
+                async def client() -> None:
+                    await asyncio.sleep(0.1)
+                    # 71 按时应答；70 不理，等节点代答后再迟到地应答一次。
+                    await ws.inbox.put({"type": "websocket.receive", "text": json.dumps({"id": 71, "result": {"decision": "accept"}})})
+                    await asyncio.sleep(0.6)
+                    await ws.inbox.put({"type": "websocket.receive", "text": json.dumps({"id": 70, "result": {"decision": "accept"}})})
+                    await asyncio.sleep(0.2)
+                    await ws.inbox.put({"type": "websocket.disconnect"})
+
+                await asyncio.gather(host.bridge_websocket(ws, make_operator()), client())
+
+                assert received_by_daemon == [
+                    {"id": 71, "result": {"decision": "accept"}},
+                    {"id": 70, "result": {"decision": "decline"}},
+                ]
+
+    asyncio.run(scenario())
