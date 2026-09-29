@@ -1,9 +1,9 @@
-// 聊天：D-09 发消息 → 出现用户气泡，随后流式出现回复 [双]（SSH 项目的一半在夜间档）。
-import { test, before, after } from 'node:test';
+// 聊天：D-09 发消息 → 出现用户气泡，随后流式出现回复 [双]（SSH 项目的一半在每周档）。
 import assert from 'node:assert/strict';
 import {
-  NIGHTLY, acc, app, chooseEngine, chooseModel, currentEngine, deleteSession, detach, ensureFixtureProject,
-  ensureFixtureSshProject, openNewDraftForProject, sendChatMessage, sessionRow, waitSessionIdle,
+  WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
+  ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, sendChatMessage, sessionRow, test,
+  waitSessionIdle,
 } from './desktop.mjs';
 
 /** 两个引擎的模型目录里都有、出字快的模型。 */
@@ -60,7 +60,7 @@ for (const engine of ['Claude', 'Codex']) {
 }
 
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-09', `发消息后出现用户气泡和流式回复（${engine} · SSH 项目）`), { skip: !NIGHTLY && '夜间档' }, async () => {
+  test(acc.case('D-09', `发消息后出现用户气泡和流式回复（${engine} · SSH 项目）`), { skip: !WEEKLY && '每周档' }, async () => {
     const { id, q } = await askInNewSession(engine, await ensureFixtureSshProject(page), { worktree: null });
     await page.getByText(q.text, { exact: true }).first().waitFor();
     await page.getByText(q.answer).first().waitFor({ timeout: 120_000 });
@@ -69,14 +69,14 @@ for (const engine of ['Claude', 'Codex']) {
   });
 }
 
-const nightly = { skip: !NIGHTLY && '夜间档' };
+const weekly = { skip: !WEEKLY && '每周档' };
 
 /** 当前会话里等到回复区出现某段文字。 */
 async function waitReply(text, timeout = 120_000) {
   await page.getByText(text).first().waitFor({ timeout });
 }
 
-test(acc.case('D-10', '生成中点停止：流式中断，可以接着发'), nightly, async () => {
+test(acc.case('D-10', '生成中点停止：流式中断，可以接着发'), weekly, async () => {
   await openNewDraftForProject(page, WS);
   await chooseEngine(page, 'Claude');
   await chooseModel(page, FAST_MODEL);
@@ -100,7 +100,7 @@ test(acc.case('D-10', '生成中点停止：流式中断，可以接着发'), ni
   await waitReply(q.answer);
 });
 
-test(acc.case('D-11', '上传附件后提问，agent 能读到附件内容（AWB 项目）'), nightly, async () => {
+test(acc.case('D-11', '上传附件后提问，agent 能读到附件内容（AWB 项目）'), weekly, async () => {
   const { writeFileSync, mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const path = await import('node:path');
@@ -129,7 +129,7 @@ test(acc.case('D-11', '上传附件后提问，agent 能读到附件内容（AWB
   await waitReply(secret);
 });
 
-test(acc.case('D-12', '输入 @ 选文件插入引用，agent 能读到这个文件'), nightly, async () => {
+test(acc.case('D-12', '输入 @ 选文件插入引用，agent 能读到这个文件'), weekly, async () => {
   const n = await (await import('./desktop.mjs')).node();
   const secret = `ACC-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
   const name = `acc-mention-${secret.slice(4).toLowerCase()}.txt`;
@@ -154,7 +154,7 @@ test(acc.case('D-12', '输入 @ 选文件插入引用，agent 能读到这个文
   }
 });
 
-test(acc.case('D-29', '会话里切换模型后发消息，这条用的是新模型（Claude）'), nightly, async () => {
+test(acc.case('D-29', '会话里切换模型后发消息，这条用的是新模型（Claude）'), weekly, async () => {
   const n = await (await import('./desktop.mjs')).node();
   const turnsOf = async (model) => ((await n.must('operator_usage', { days: 1, slim: true })).daily_by_model ?? [])
     .filter((p) => p.model === model).reduce((a, p) => a + (p.turns ?? 0), 0);
@@ -174,7 +174,7 @@ test(acc.case('D-29', '会话里切换模型后发消息，这条用的是新模
   assert.ok(after > before, `切到 ${other} 后发的这条应记在 ${other} 名下（Server 用量 ${before} → ${after}）`);
 });
 
-for (const [kind, gate] of [['AWB', {}], ['SSH', nightly]]) {
+for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
   test(acc.case('D-30', `工作区外的新文件右键在侧边栏文件浏览器中打开（${kind} 项目）`), gate, async () => {
     const n = await (await import('./desktop.mjs')).node();
     const secret = `ACC-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;

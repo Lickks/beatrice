@@ -1,9 +1,9 @@
 // 自动化：D-23 SSH 项目上建自动化任务、D-24 AWB 项目上建自动化任务并到点执行。
 // 自动化任务和运行记录只存在桌面本地，Server 没有对外接口可查，只能看界面。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  NIGHTLY, acc, accName, app, closeMenus, detach, ensureFixtureProject, ensureFixtureSshProject, go, press,
+  WEEKLY, acc, accName, after, app, automationCell, before, closeMenus, deleteAutomation, detach, ensureFixtureProject,
+  ensureFixtureSshProject, go, press, test,
 } from './desktop.mjs';
 
 let page;
@@ -38,25 +38,9 @@ async function create(dialog, name) {
   await press(dialog.getByRole('button', { name: '创建自动化' }));
   await dialog.waitFor({ state: 'hidden' });
   created.push(name);
-  const cell = page.getByRole('button').filter({ hasText: name }).first();
+  const cell = automationCell(page, name);
   await cell.waitFor();
   return cell;
-}
-
-/** 删掉用例建的自动化，免得之后每分钟都在测试项目里开新会话。 */
-async function deleteAutomation(name) {
-  await closeDialog();
-  await go(page, '#/cc-agent/scheduled');
-  const cell = page.getByRole('button').filter({ hasText: name }).first();
-  if (!(await cell.waitFor({ timeout: 3000 }).then(() => true, () => false))) return;
-  await cell.click({ button: 'right' });
-  await press(page.getByRole('menuitem', { name: '删除自动化' }).first());
-  const dialog = page.getByRole('alertdialog');
-  await dialog.waitFor();
-  // 删除时要选它已生成的任务怎么处理：一并删除。确认按钮随选项变成「删除自动化和任务」。
-  await press(dialog.getByRole('radio', { name: /^删除任务/ }).first());
-  await press(dialog.getByRole('button', { name: /删除自动化/ }).first());
-  await cell.waitFor({ state: 'detached' });
 }
 
 before(async () => { ({ page } = await app()); });
@@ -64,7 +48,7 @@ before(async () => { ({ page } = await app()); });
 after(async () => {
   try {
     // 删不掉要报出来：每分钟触发的任务留下会一直开新会话，拖垮后面的用例。
-    for (const name of created) await deleteAutomation(name);
+    for (const name of created) await deleteAutomation(page, name);
   } finally {
     await detach();
   }
@@ -81,7 +65,7 @@ test(acc.case('D-23', '在 SSH 项目上建自动化任务 → 能保存；表�
   await create(dialog, name);
 });
 
-test(acc.case('D-24', '在 AWB 项目上建自动化任务 → 保存成功，到点执行'), { skip: !NIGHTLY && '夜间档' }, async () => {
+test(acc.case('D-24', '在 AWB 项目上建自动化任务 → 保存成功，到点执行'), { skip: !WEEKLY && '每周档' }, async () => {
   const project = await ensureFixtureProject(page);
   const name = accName('auto');
   const dialog = await newAutomation(name, project);

@@ -1,4 +1,4 @@
-"""技能、插件、MCP：K-04、K-06、K-07（夜间，[双]）。
+"""技能、插件、MCP：K-04、K-06、K-07（每周档，[双]）。
 
 K-04 / K-06 改的是 marcus 自己的插件/技能配置，用完在 finally 里恢复。
 """
@@ -49,7 +49,7 @@ for line in sys.stdin:
 
 
 @pytest.mark.case("K-04")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k04_disabled_plugin_has_no_effect_in_new_session(me: Node, workspace: str, engine: str) -> None:
     """禁用插件 → 新会话里不生效。用户名下现成的 ``ponytail`` 插件当靶子。"""
@@ -123,7 +123,7 @@ def test_k04_disabled_plugin_has_no_effect_in_new_session(me: Node, workspace: s
 
 
 @pytest.mark.case("K-06")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engine: str) -> None:
     """新增 MCP 服务器 → 新会话里 agent 能调用它的工具。
@@ -194,7 +194,7 @@ def test_k06_new_mcp_server_usable_in_new_session(me: Node, workspace: str, engi
 
 
 @pytest.mark.case("K-07")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_k07_installed_skill_usable_in_new_session(me: Node, workspace: str, engine: str) -> None:
     """安装技能包后开新会话 → agent 能用到这个技能。

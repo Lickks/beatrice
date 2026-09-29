@@ -160,12 +160,17 @@ class TmpAccount:
         return self.cp.login(self.username, self.password)
 
     def delete(self) -> None:
-        self.cp.admin(
-            "admin_operator_node_data_cleanup",
-            {"name": self.username, "scopes": ["runtime", "sessions", "workspaces", "isolation"]},
-            timeout=120,
-        )
-        self.cp.admin("admin_operator_delete", {"name": self.username})
+        delete_operator(self.cp, self.username)
+
+
+def delete_operator(cp: Cp, username: str) -> None:
+    """删号并清它在节点上的数据。"""
+    cp.admin(
+        "admin_operator_node_data_cleanup",
+        {"name": username, "scopes": ["runtime", "sessions", "workspaces", "isolation"]},
+        timeout=120,
+    )
+    cp.admin("admin_operator_delete", {"name": username})
 
 
 def target_sh(script: str, user: str = "sshtest") -> tuple[int, str]:

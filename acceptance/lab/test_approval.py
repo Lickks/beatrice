@@ -13,7 +13,7 @@ from test_agent_dialog import CLAUDE_BIN, _cwd_for
 
 
 @pytest.mark.case("P-01")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -87,7 +87,7 @@ def test_p01_approve_lets_tool_run(me: Node, workspace: str, engine: str) -> Non
 
 
 @pytest.mark.case("P-02")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_p02_deny_blocks_tool_and_session_still_usable(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -158,7 +158,7 @@ def test_p02_deny_blocks_tool_and_session_still_usable(me: Node, workspace: str,
 
 
 @pytest.mark.case("P-03")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_p03_switch_to_ask_mode_mid_run_pops_approval_on_next_tool_call(me: Node, workspace: str) -> None:
     """只验 Claude；Codex 切档由 D-14 覆盖。"""
     cwd = _cwd_for(me, workspace)
@@ -204,7 +204,8 @@ _P04_REAL_THRESHOLD_SEC = 25 * 60
 
 
 @pytest.mark.case("P-04")
-@pytest.mark.nightly
+@pytest.mark.weekly
+@pytest.mark.slow(2400)  # 要等产品的 30 分钟审批超时
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_p04_unanswered_approval_denied_after_timeout_then_session_usable(me: Node, workspace: str, engine: str) -> None:
     """审批一直不处理 → 30 分钟后按拒绝收口，会话还能继续。
@@ -233,7 +234,10 @@ def test_p04_unanswered_approval_denied_after_timeout_then_session_usable(me: No
                     host_permission_mode="ask",
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text("Use the Write tool to create a file named acc-p04.txt with the content hi.")
+                b.send_text(
+                    "Use the Write tool to create a file named acc-p04.txt with the content hi. "
+                    "If that is not allowed, do not try any other tool; just reply DENIED."
+                )
 
                 seen_at = None
                 deadline = time.monotonic() + wait_sec + (90.0 if is_real_run else 60.0)
@@ -284,7 +288,8 @@ def test_p04_unanswered_approval_denied_after_timeout_then_session_usable(me: No
                 b.thread_start(cwd=cwd, model=model, approval_policy="untrusted", sandbox="read-only")
                 b.turn_start(
                     "Write the text hi into a new file named acc-p04.txt in the current "
-                    "directory. You will need to escalate permissions to do this."
+                    "directory. You will need to escalate permissions to do this. If the "
+                    "escalation is declined, do not try anything else; just reply DENIED."
                 )
 
                 seen_at = None

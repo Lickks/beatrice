@@ -242,10 +242,10 @@ def test_oversized_request_body_rejected(me: Node) -> None:
 
 
 @pytest.mark.case("F-09")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_large_file_upload_download_hash_matches(me: Node, workspace: str) -> None:
     size = 150 * 1024 * 1024
-    chunk = hashlib.sha256(b"acc-f09-nightly").digest()
+    chunk = hashlib.sha256(b"acc-f09-weekly").digest()
     data = chunk * (size // len(chunk))
     status, body = _multipart_upload(me, workspace=workspace, path="uploads/f09_big.bin", data=data)
     assert status == 200, f"大文件上传应成功: {status} {body!r:.300}"

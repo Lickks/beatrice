@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+import * as nodeTest from 'node:test';
 
 export const APP_CHECKOUT = process.env.ACC_APP_CHECKOUT ?? 'D:/Document/项目管理系统/beatrice';
 export const CDP_URL = process.env.ACC_CDP_URL ?? 'http://127.0.0.1:9222';
@@ -12,17 +13,33 @@ export const CP_URL = (process.env.ACC_CP_URL ?? 'http://10.0.9.227:8788').repla
 export const ADMIN_TOKEN = process.env.ACC_ADMIN_TOKEN ?? 'admin-docker-token';
 export const USER = process.env.ACC_USER ?? 'marcus';
 export const PASSWORD = process.env.ACC_PASSWORD ?? 'Z8fzqZy5GYxNN5GY';
-export const NIGHTLY = process.env.ACC_NIGHTLY === '1';
+export const WEEKLY = process.env.ACC_WEEKLY === '1';
+/** 单条用例的时限：到点判失败、接着跑下一条，不让一条卡住拖垮整轮。 */
+export const CASE_TIMEOUT = Number(process.env.ACC_CASE_TIMEOUT ?? (WEEKLY ? 600_000 : 180_000));
+const HOOK_TIMEOUT = 120_000;
 
 const require = createRequire(path.join(APP_CHECKOUT, 'client', 'package.json'));
 const { chromium } = require('playwright-core');
 
-/** 用例编号标注：test(acc.case('D-01', '标题'), fn)。夜间档用 acc.nightly 包一层。 */
+/** 用例编号标注：test(acc.case('D-01', '标题'), fn)。 */
 export const acc = {
   case: (id, title) => `${id} ${title}`,
-  /** 夜间档用例：快档里显示为 skip，ACC_NIGHTLY=1 时才跑。 */
-  nightly: (fn) => (NIGHTLY ? fn : undefined),
 };
+
+/** 用例文件从这里取 test / before / after：带上时限。 */
+export const test = (name, opts, fn) => (typeof opts === 'function'
+  ? nodeTest.test(name, { timeout: CASE_TIMEOUT }, opts)
+  : nodeTest.test(name, { timeout: CASE_TIMEOUT, ...opts }, fn));
+export const before = (fn) => nodeTest.before(fn, { timeout: HOOK_TIMEOUT });
+export const after = (fn) => nodeTest.after(fn, { timeout: HOOK_TIMEOUT });
+
+// 每条用例从干净的界面起步：上一条失败时留下的菜单、弹窗、表单先关掉。
+nodeTest.beforeEach(async () => {
+  if (!shared) return;
+  await closeMenus(shared.page).catch(() => {});
+  const close = shared.page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true });
+  for (const button of await close.all().catch(() => [])) await press(button).catch(() => {});
+});
 
 export function accName(kind) {
   return `acc-${kind}-${randomBytes(4).toString('hex')}`;
@@ -32,6 +49,7 @@ let shared;
 /** 附着 dev 实例的主窗口。一个 CDP context 里有主界面、资源用量副窗口、语音浮层，按 URL 选主窗口。 */
 export async function app() {
   if (shared) return shared;
+  await checkEnv();
   // isLocal：dev 实例就在本机，setInputFiles 才会把磁盘路径交给页面（和用户从文件框选的一样）。
   const browser = await chromium.connectOverCDP(CDP_URL, { isLocal: true });
   const pages = browser.contexts().flatMap((c) => c.pages());
@@ -42,6 +60,14 @@ export async function app() {
   await ensureTestAccount(page);
   shared = { browser, page };
   return shared;
+}
+
+/** 环境坏了（Server 连不上、dev 实例没起来）就立刻失败，不让每条用例各自等到超时。 */
+async function checkEnv() {
+  for (const [what, url] of [['Server', `${CP_URL}/ready`], ['Beatrice-dev', `${CDP_URL}/json/version`]]) {
+    const ok = await fetch(url, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
+    if (!ok) throw new Error(`环境不可用：${what} 连不上（${url}）`);
+  }
 }
 
 /** 对 dev 实例主窗口依次调用 ShowWindowAsync(cmd)（6 最小化、9 还原），不动发行版 Beatrice.exe。 */
@@ -76,9 +102,18 @@ export async function detach() {
   await browser.close().catch(() => {});
 }
 
-/** 换页面改 hash，不用 page.goto（会重载整个 renderer）。 */
+/** 换页面改 hash，不用 page.goto（会重载整个 renderer）。
+ * 刚切过 #/ 时，它的重定向会晚一拍把地址改回 #/cc-agent/new、盖掉这次切换；等地址稳住，被盖掉就再切。 */
 export async function go(page, hash) {
-  await page.evaluate((h) => { location.hash = h; }, hash);
+  if (hash === '#/') { // 根路由本身就会重定向走
+    await page.evaluate(() => { location.hash = '#/'; });
+    return;
+  }
+  for (let i = 0; i < 3; i += 1) {
+    await page.evaluate((h) => { location.hash = h; }, hash);
+    await page.waitForTimeout(300);
+    if (await page.evaluate((h) => location.hash === h, hash)) return;
+  }
 }
 
 /** radix 菜单 / 弹窗常被相邻元素遮挡，.click() 会超时；按真实指针事件序列派发。
@@ -320,6 +355,42 @@ export async function deleteSession(page, id) {
 export async function waitSessionIdle(page, id, timeoutMs = 180_000) {
   await sessionRow(page, id).getByRole('img', { name: '运行中' })
     .waitFor({ state: 'detached', timeout: timeoutMs });
+}
+
+/** 自动化页上某个自动化任务的卡片。它生成的会话以同名出现在侧栏里，要排除侧栏行。 */
+export function automationCell(page, name) {
+  return page.getByRole('button').filter({ hasText: name })
+    .and(page.locator(':not([data-sidebar-session-row])')).first();
+}
+
+/** 删掉一个自动化任务，连同它已生成的任务一起删（每分钟触发的任务留下会一直开新会话）。不存在就什么都不做。 */
+export async function deleteAutomation(page, name) {
+  await closeMenus(page);
+  const close = page.getByRole('dialog', { name: '创建自动化' }).getByRole('button', { name: '关闭', exact: true });
+  if (await close.count()) await press(close.first());
+  await go(page, '#/cc-agent/scheduled');
+  await page.getByRole('button', { name: '新建自动化', exact: true }).first().waitFor({ timeout: 30_000 });
+  const cell = automationCell(page, name);
+  if (!(await cell.waitFor({ timeout: 3000 }).then(() => true, () => false))) return;
+  await cell.click({ button: 'right' });
+  await press(page.getByRole('menuitem', { name: '删除自动化' }).first());
+  const dialog = page.getByRole('alertdialog');
+  await dialog.waitFor();
+  // 删除时要选它已生成的任务怎么处理：一并删除。确认按钮随选项变成「删除自动化和任务」。
+  await press(dialog.getByRole('radio', { name: /^删除任务/ }).first());
+  await press(dialog.getByRole('button', { name: /删除自动化/ }).first());
+  await cell.waitFor({ state: 'detached' });
+}
+
+/** 自动化页上名字带 acc- 的自动化任务。 */
+export async function accAutomations(page) {
+  await closeMenus(page);
+  await go(page, '#/cc-agent/scheduled');
+  await page.getByRole('button', { name: '新建自动化', exact: true }).first().waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(1000);
+  const texts = await page.getByRole('button').filter({ hasText: /acc-auto-/ })
+    .and(page.locator(':not([data-sidebar-session-row])')).allTextContents();
+  return [...new Set(texts.map((t) => t.match(/acc-auto-(?:ssh-)?[0-9a-f]{8}/)?.[0]).filter(Boolean))];
 }
 
 /** 桌面用例共用的 AWB 项目：长期保留，不在用例里删（新建工作区要等侧栏已知项目缓存约 60 秒才出现，

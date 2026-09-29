@@ -1,8 +1,8 @@
 // worktree：D-26 新建会话选 worktree → 建出独立 worktree 并显示分支；SSH 项目不提供这个选项。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, app, closeMenus, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject, go, node, openNewDraftForProject, sendChatMessage,
+  acc, after, app, before, closeMenus, deleteSession, detach, ensureFixtureProject, ensureFixtureSshProject,
+  go, node, openNewDraftForProject, sendChatMessage, test,
 } from './desktop.mjs';
 
 let page;

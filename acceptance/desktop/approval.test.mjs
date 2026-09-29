@@ -1,14 +1,14 @@
 // 审批：D-14 运行中切到「默认权限」后下一次越界操作弹审批；D-15 审批卡显示工具与参数，Enter 允许 / Esc 拒绝分别生效。[双]
 // 触发审批的操作：让 agent 在家目录（工作区外）写文件；结果经节点接口读家目录独立核对。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  NIGHTLY, acc, accName, app, chooseEngine, chooseModel, choosePermission, currentEngine, deleteSession, detach,
-  ensureFixtureProject, node, openNewDraftForProject, sendChatMessage, waitSessionIdle,
+  WEEKLY, acc, accName, after, app, before, chooseEngine, chooseModel, choosePermission, currentEngine,
+  deleteSession, detach, ensureFixtureProject, node, openNewDraftForProject, sendChatMessage, test,
+  waitSessionIdle,
 } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
-const nightly = { skip: !NIGHTLY && '夜间档' };
+const weekly = { skip: !WEEKLY && '每周档' };
 let page;
 let n;
 let WS;
@@ -51,7 +51,7 @@ const writeHome = (name, secret) => `请用工具在 ${HOME}/${name} 写一个�
 const approvalCard = () => page.getByRole('button', { name: '允许一次' }).first();
 
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-14', `运行中切到「默认权限」后越界写文件会弹审批（${engine}）`), nightly, async () => {
+  test(acc.case('D-14', `运行中切到「默认权限」后越界写文件会弹审批（${engine}）`), weekly, async () => {
     const id = await newSessionWith(engine, '完全访问', '只回复 OK。');
     await page.getByText('OK', { exact: true }).first().waitFor({ timeout: 120_000 });
     await waitSessionIdle(page, id);
@@ -62,7 +62,7 @@ for (const engine of ['Claude', 'Codex']) {
     await page.keyboard.press('Escape');
   });
 
-  test(acc.case('D-15', `审批卡显示工具与参数，Enter 允许、Esc 拒绝分别生效（${engine}）`), nightly, async () => {
+  test(acc.case('D-15', `审批卡显示工具与参数，Enter 允许、Esc 拒绝分别生效（${engine}）`), weekly, async () => {
     const allowName = `${accName('d15a')}.txt`;
     const allowSecret = accName('ok');
     const id = await newSessionWith(engine, '默认权限', writeHome(allowName, allowSecret));

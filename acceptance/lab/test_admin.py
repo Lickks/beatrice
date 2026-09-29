@@ -221,7 +221,7 @@ def test_ssh_upload_switch_gates_mutations(cp: Cp, me: Node) -> None:
 
 
 @pytest.mark.case("C-03")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_usage_overview_survives_node_offline(cp: Cp) -> None:
     if shutil.which("docker") is None:
         pytest.skip("需要 docker 控制节点容器，只在测试机上跑")
@@ -388,13 +388,14 @@ def test_gitlab_token_configured_flag_never_echoes_raw(cp: Cp) -> None:
 
 
 # ---------------------------------------------------------------------------
-# C-09 引擎更新（会真的对在线节点触发引擎升级/回滚；夜间没人用 lab，用户已拍板
+# C-09 引擎更新（会真的对在线节点触发引擎升级/回滚；每周档在周日晚上跑，没人用 lab，用户已拍板
 # 接受这条代价）
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.case("C-09")
-@pytest.mark.nightly
+@pytest.mark.weekly
+@pytest.mark.slow(900)  # 真的下载引擎包
 def test_engine_update_rollback_blocked_while_in_progress(cp: Cp) -> None:
     engine = "codex"
     checked = cp.must("admin_engine_update_check")
@@ -459,7 +460,7 @@ def test_engine_update_rollback_blocked_while_in_progress(cp: Cp) -> None:
 
 
 @pytest.mark.case("C-10")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_codex_auth_mode_switch_marks_catalog_stale(cp: Cp) -> None:
     before = cp.must("admin_platform_settings_get")
     current_mode = ((before.get("auth") or {}).get("engines") or {}).get("codex") or "gateway"
@@ -478,7 +479,7 @@ def test_codex_auth_mode_switch_marks_catalog_stale(cp: Cp) -> None:
 
 
 @pytest.mark.case("C-11")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_codex_model_catalog_refresh_returns_then_converges(cp: Cp) -> None:
     r = cp.must("admin_global_codex_model_catalog_refresh", {})
     assert "codex_catalog_meta" in r
@@ -506,7 +507,7 @@ def test_operator_assign_to_node_b_is_recognized(cp: Cp, tmp_account) -> None:
 
 
 @pytest.mark.case("C-12")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_operator_migrate_moves_data_and_cleans_source(cp: Cp, tmp_account) -> None:
     acct = tmp_account("node_a")
     node = acct.login()

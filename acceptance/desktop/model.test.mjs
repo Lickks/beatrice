@@ -1,7 +1,6 @@
 // 模型选择：D-13 下拉按引擎给出该引擎的模型、搜索能过滤。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { acc, app, chooseEngine, closeMenus, currentEngine, detach, go, node } from './desktop.mjs';
+import { acc, after, app, before, chooseEngine, closeMenus, currentEngine, detach, go, node, test } from './desktop.mjs';
 
 let page;
 before(async () => { ({ page } = await app()); });

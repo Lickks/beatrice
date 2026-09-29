@@ -1,10 +1,9 @@
 // 项目：D-03 选本机文件夹上传成工作区、D-04 新建 SSH 项目、D-05 右键移除 SSH 项目。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SSH_BASE, SSH_HOST, acc, accName, addSshProject as addSshProjectVia, app, closeMenus, detach, go, node,
-  presetOpenDialog, press, removeProject, sshProjectRow, waitFileInRightPanel, waitProjectInSidebar, waitSshProjectRow,
-  withSshUploadEnabled,
+  SSH_BASE, SSH_HOST, acc, accName, addSshProject as addSshProjectVia, after, app, before, closeMenus, detach,
+  go, node, presetOpenDialog, press, removeProject, sshProjectRow, test, waitFileInRightPanel,
+  waitProjectInSidebar, waitSshProjectRow, withSshUploadEnabled,
 } from './desktop.mjs';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

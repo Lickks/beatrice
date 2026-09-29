@@ -1,8 +1,8 @@
 // Git：D-19 改文件后审查面板按文件显示改动；切换分支生效。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, accName, app, closeMenus, deleteSession, detach, ensureFixtureProject, newSession, node, openRightTab, waitSessionIdle,
+  acc, accName, after, app, before, closeMenus, deleteSession, detach, ensureFixtureProject, newSession, node,
+  openRightTab, test, waitSessionIdle,
 } from './desktop.mjs';
 
 let page;

@@ -1,8 +1,8 @@
 // 会话管理：D-06 重命名、D-07 归档（二次确认、4 秒自动撤回、取消归档）、D-08 删除。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, accName, app, deleteSession, detach, ensureFixtureProject, newSession, sessionRow, sidebarStatus, waitSessionIdle,
+  acc, accName, after, app, before, deleteSession, detach, ensureFixtureProject, newSession, sessionRow,
+  sidebarStatus, test, waitSessionIdle,
 } from './desktop.mjs';
 
 let page;

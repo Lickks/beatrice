@@ -1,9 +1,8 @@
 // 登录 / 账号状态：D-01、D-02。
-import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, accName, admin, app, CP_URL, PASSWORD, USER,
-  detach, ensureLoggedIn, node, onLoginPage, openProfileSettings, refocusWindow,
+  CP_URL, PASSWORD, USER, acc, accName, admin, after, app, detach, ensureLoggedIn, node, onLoginPage,
+  openProfileSettings, refocusWindow, test,
 } from './desktop.mjs';
 
 // node --test 不会自动退出：CDP 的 WebSocket 连接一直开着会把进程挂住，

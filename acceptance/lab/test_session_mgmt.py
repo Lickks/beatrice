@@ -1,4 +1,4 @@
-"""会话管理：O-01 ~ O-03（夜间）。"""
+"""会话管理：O-01 ~ O-03（每周档）。"""
 
 from __future__ import annotations
 
@@ -10,8 +10,16 @@ import time
 import pytest
 
 from bridge import BridgeError, ClaudeBridge, CodexBridge, pick_cheap_model, retry_on_disconnect
-from lab import Node, acc_name
+from lab import Node, TmpAccount, acc_name
 from test_agent_dialog import CLAUDE_BIN, _cwd_for, _write_probe_claude, _write_probe_codex
+
+
+def _usable_login(cp, acct: TmpAccount) -> Node:
+    """临时号登录。新号默认模型组只有 deepseek-flash，它在 lab 网关的 Claude 通道上不稳；挂到带 glm 的组。"""
+    groups = cp.must("admin_model_group_list", {})["groups"]
+    group = next(g for g in groups if "glm-5.3-flash" in g["model_ids"]["claude"])
+    cp.must("admin_operator_set_model_group", {"user_id": acct.user_id, "group_id": group["id"]})
+    return acct.login()
 
 
 @pytest.mark.case("O-01")
@@ -72,7 +80,7 @@ def test_o01_admin_lists_and_force_stops_running_session(me: Node, cp, workspace
 
 
 @pytest.mark.case("O-02")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_o02_daemon_crash_self_heals_for_new_session(cp, tmp_account, engine: str) -> None:
     """引擎守护进程意外退出 → 下一条新会话自动恢复，照常能用。
@@ -82,11 +90,7 @@ def test_o02_daemon_crash_self_heals_for_new_session(cp, tmp_account, engine: st
     if shutil.which("docker") is None:
         pytest.skip("需要 docker exec 进节点容器杀进程，只在测试机上跑")
     acct = tmp_account()
-    # 新号默认模型组只有 deepseek-flash，它在 lab 网关的 Claude 通道上不稳；挂到带 glm 的组。
-    groups = cp.must("admin_model_group_list", {})["groups"]
-    group = next(g for g in groups if "glm-5.3-flash" in g["model_ids"]["claude"])
-    cp.must("admin_operator_set_model_group", {"user_id": acct.user_id, "group_id": group["id"]})
-    node = acct.login()
+    node = _usable_login(cp, acct)
     ws = acc_name("ws")
     node.must("workspace_create", {"name": ws})
     cwd = _cwd_for(node, ws)
@@ -128,10 +132,13 @@ def test_o02_daemon_crash_self_heals_for_new_session(cp, tmp_account, engine: st
 
 
 @pytest.mark.case("O-03")
-@pytest.mark.nightly
-def test_o03_session_cap_is_soft(me: Node, cp) -> None:
+@pytest.mark.weekly
+def test_o03_session_cap_is_soft(cp, tmp_account) -> None:
     """平台「同时运行会话数」调低 → 新建会话时先回收空闲会话腾位；
-    正在跑的会话不被打断，新会话照常建起（软上限）。"""
+    正在跑的会话不被打断，新会话照常建起（软上限）。
+
+    用临时号：上限按账号算，公用账号上别处开着的会话（桌面、自动化任务）会挤掉这里的会话。"""
+    me = _usable_login(cp, tmp_account())
     original = cp.must("admin_platform_settings_get", {})
     original_max_live = original["session_policy"]["max_live"]
     model = pick_cheap_model(me, "claude-code")

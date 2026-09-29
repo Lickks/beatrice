@@ -1,9 +1,9 @@
 // 文件：D-16 文件树（展开、刷新、新建、改名、删除）、D-17 打开文件编辑保存。
 // 每一步都经 Server 接口独立核对，不只看界面。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  acc, accName, app, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node, press, projectMenu,
+  acc, accName, after, app, before, closeMenus, detach, ensureFixtureProject, fileRow as row, go, node, press,
+  projectMenu, test,
 } from './desktop.mjs';
 
 let page;

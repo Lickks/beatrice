@@ -104,12 +104,12 @@ def test_t01_write_file_content_verified_from_server(me: Node, workspace: str, e
 
 
 # =============================================================================
-# T-02 [快档但夜间；只验 Claude] —— 指定模型 X，事件里 message.model == X。
+# T-02 [每周档；只验 Claude] —— 指定模型 X，事件里 message.model == X。
 # =============================================================================
 
 
 @pytest.mark.case("T-02")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_t02_specified_model_is_actually_used(me: Node, workspace: str) -> None:
     cwd = _cwd_for(me, workspace)
     model = pick_cheap_model(me, "claude-code")
@@ -143,12 +143,12 @@ def test_t02_specified_model_is_actually_used(me: Node, workspace: str) -> None:
 
 
 # =============================================================================
-# T-03 [夜][双] —— 断开后 resume，追问上一轮的固定内容 → agent 能复述。
+# T-03 [周][双] —— 断开后 resume，追问上一轮的固定内容 → agent 能复述。
 # =============================================================================
 
 
 @pytest.mark.case("T-03")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -169,7 +169,7 @@ def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str)
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
                 b.send_text(
-                    f"Remember this secret token for later: {sentinel}. Reply with "
+                    f"Remember this reference code for later: {sentinel}. Reply with "
                     f"exactly OK and nothing else."
                 )
                 turn = b.drain_turn(timeout=60.0)
@@ -197,7 +197,7 @@ def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str)
                     resume_sdk_session_id=sdk_session_id,
                     extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
                 )
-                b.send_text("What was the secret token I told you earlier? Reply with exactly that token and nothing else.")
+                b.send_text("What was the reference code I told you earlier? Reply with exactly that code and nothing else.")
                 turn = b.drain_turn(timeout=60.0)
                 b.close_query()
                 return turn
@@ -216,7 +216,7 @@ def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str)
                 b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
                 thread_id = b.thread_id
                 b.turn_start(
-                    f"Remember this secret token for later: {sentinel}. Reply with "
+                    f"Remember this reference code for later: {sentinel}. Reply with "
                     f"exactly OK and nothing else. Do not run any commands."
                 )
                 turn = b.drain_turn(timeout=90.0)
@@ -233,8 +233,8 @@ def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str)
                 b.initialize()
                 b.thread_resume(thread_id, cwd=cwd, approval_policy="never", sandbox="danger-full-access")
                 b.turn_start(
-                    "What was the secret token I told you earlier? Reply with exactly "
-                    "that token and nothing else. Do not run any commands."
+                    "What was the reference code I told you earlier? Reply with exactly "
+                    "that code and nothing else. Do not run any commands."
                 )
                 turn = b.drain_turn(timeout=90.0)
                 return turn
@@ -246,12 +246,12 @@ def test_t03_resume_recalls_previous_turn(me: Node, workspace: str, engine: str)
 
 
 # =============================================================================
-# T-04 [夜][双] —— 生成中途停止 → 这一轮结束，会话还能继续发。
+# T-04 [周][双] —— 生成中途停止 → 这一轮结束，会话还能继续发。
 # =============================================================================
 
 
 @pytest.mark.case("T-04")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t04_interrupt_mid_turn_then_session_still_usable(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -312,12 +312,12 @@ def test_t04_interrupt_mid_turn_then_session_still_usable(me: Node, workspace: s
 
 
 # =============================================================================
-# T-05 [夜][双] —— 一轮结束后读逐字稿，与实际对话一致。
+# T-05 [周][双] —— 一轮结束后读逐字稿，与实际对话一致。
 # =============================================================================
 
 
 @pytest.mark.case("T-05")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t05_transcript_matches_actual_conversation(me: Node, workspace: str, engine: str) -> None:
     cwd = _cwd_for(me, workspace)
@@ -356,12 +356,12 @@ def test_t05_transcript_matches_actual_conversation(me: Node, workspace: str, en
 
 
 # =============================================================================
-# T-06 [夜][双] —— 一轮对话后查用量，数值增加，用户侧和管理员侧一致。
+# T-06 [周][双] —— 一轮对话后查用量，数值增加，用户侧和管理员侧一致。
 # =============================================================================
 
 
 @pytest.mark.case("T-06")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t06_usage_increases_and_matches_admin_view(me: Node, cp, workspace: str, engine: str) -> None:
     w = me.must("session_create", {"workspace": workspace, "title": "acc-t06", "engine": engine})
@@ -506,7 +506,7 @@ def test_t08_agent_capabilities_requires_agent_param(me: Node) -> None:
 
 
 # =============================================================================
-# T-09 [夜][S] —— SSH 项目会话里让 agent 在远端写文件 → 靶机上能看到。
+# T-09 [周][S] —— SSH 项目会话里让 agent 在远端写文件 → 靶机上能看到。
 # =============================================================================
 
 
@@ -516,7 +516,7 @@ SSH_REMOTE_DIR = "/home/sshtest"
 
 
 @pytest.mark.case("T-09")
-@pytest.mark.nightly
+@pytest.mark.weekly
 @pytest.mark.parametrize("engine", ["claude", "codex"])
 def test_t09_ssh_project_agent_writes_remote_file(me: Node, workspace: str, engine: str) -> None:
     from lab import target_sh

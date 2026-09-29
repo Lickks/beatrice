@@ -204,7 +204,7 @@ def test_ssh_terminal_opens_in_project_dir(me: Node, ssh_host: str) -> None:
 
 
 @pytest.mark.case("S-05")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_ssh_host_remove_cleans_remote_fileservice(me: Node, ssh_host: str) -> None:
     # 先触发一次远端文件面操作，让文件服务在靶机上部署起来。
     r = _fs(me, ssh_host, "ssh_fs_list", path=f"/home/{TARGET_USER}")
@@ -236,7 +236,7 @@ def test_ssh_host_remove_cleans_remote_fileservice(me: Node, ssh_host: str) -> N
 
 
 @pytest.mark.case("S-06")
-@pytest.mark.nightly
+@pytest.mark.weekly
 def test_ssh_unreachable_host_fails_fast(me: Node) -> None:
     host_id = acc_name("unreach")
     started = time.time()

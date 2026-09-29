@@ -1,7 +1,6 @@
 // 设置：D-21 新增 MCP 服务器后出现在列表里（切走再回来仍在），删掉后消失。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { acc, accName, app, closeMenus, detach, go, node } from './desktop.mjs';
+import { acc, accName, after, app, before, closeMenus, detach, go, node, test } from './desktop.mjs';
 
 let page;
 before(async () => { ({ page } = await app()); });

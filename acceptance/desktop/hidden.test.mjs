@@ -1,8 +1,7 @@
 // AWB 隐藏清单：D-20。逐项对照 docs/guides/AWB-隐藏清单.md 里「设置页」「其它入口」两张表，
 // 抽样覆盖每个分区（不是清单里每一行都单独断言，那样一改文案全红；抽样按「这个分区藏没藏」判）。
-import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { acc, app, detach, ensureLoggedIn, go } from './desktop.mjs';
+import { acc, after, app, detach, ensureLoggedIn, go, test } from './desktop.mjs';
 
 after(detach);
 

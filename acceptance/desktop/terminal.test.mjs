@@ -1,7 +1,6 @@
 // 终端：D-18 打开终端执行命令有回显，所在目录是项目目录。
-import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { acc, app, deleteSession, detach, ensureFixtureProject, expandRightPanel, newSession } from './desktop.mjs';
+import { acc, after, app, before, deleteSession, detach, ensureFixtureProject, expandRightPanel, newSession, test } from './desktop.mjs';
 
 let page;
 let WS;
