@@ -14,6 +14,7 @@
 import { addOrFocusSingletonTab, ensureHydrated, getBucket, patchTabState } from '../store';
 import { requestRightSidebarVisibility } from './sidebarCommands';
 import { routeSidebarCommand } from './detachedSidebarRouting';
+import { yieldSidebarToTabs } from '../../workspace-terminal/useTerminalDock';
 
 /** 打开(或聚焦)指定 session 的后台任务面板,并确保侧边栏可见。 */
 export async function openBackgroundTasksTab(
@@ -47,5 +48,6 @@ export async function openBackgroundTasksTab(
       return { ...base, focusTaskId: opts.focusTaskId };
     });
   }
+  yieldSidebarToTabs();
   requestRightSidebarVisibility('open', { sessionId });
 }

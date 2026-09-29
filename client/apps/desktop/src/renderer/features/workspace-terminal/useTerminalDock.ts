@@ -107,6 +107,15 @@ export function hideTerminal(): void {
 }
 
 /**
+ * 让右栏内容区改回显示 RSB 页签：终端停靠在右栏且正占着内容区时把它收起（不关终端）。
+ * 「在侧边栏文件浏览器中打开」这类命令激活了某个 RSB 页签后调用，不然页签切过去了，
+ * 内容区仍被终端盖着，用户什么也看不到。停靠在底部时终端不占右栏，不动。
+ */
+export function yieldSidebarToTabs(): void {
+  if (state.dock === 'sidebar' && state.showing) emit({ showing: false });
+}
+
+/**
  * 非 React 调用方读「底部横条当下是否展开」—— 收尾类动作（关掉最后一条终端）
  * 需要先看一眼再决定收不收，走 hook 拿不到。
  */

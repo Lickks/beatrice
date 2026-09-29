@@ -1,6 +1,7 @@
 import { addOrFocusSingletonTab, ensureHydrated, patchTabState } from '../store';
 import { routeSidebarCommand } from './detachedSidebarRouting';
 import { requestRightSidebarVisibility } from './sidebarCommands';
+import { yieldSidebarToTabs } from '../../workspace-terminal/useTerminalDock';
 
 let nextRequestNonce = 0;
 
@@ -60,5 +61,6 @@ export async function openTurnReview(
       },
     };
   });
+  yieldSidebarToTabs();
   requestRightSidebarVisibility('open', { sessionId: hostSessionId });
 }

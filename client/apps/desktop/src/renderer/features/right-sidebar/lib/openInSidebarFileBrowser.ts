@@ -17,6 +17,7 @@
 import { addTab, ensureHydrated, getBucket, patchTabState, setActiveTab } from '../store';
 import { requestRightSidebarVisibility } from './sidebarCommands';
 import { routeSidebarCommand } from './detachedSidebarRouting';
+import { yieldSidebarToTabs } from '../../workspace-terminal/useTerminalDock';
 
 /** 在指定 session 的侧边栏文件浏览器里定位到 workdir 相对目录,并确保侧边栏可见。 */
 export async function openDirInSidebarFileBrowser(
@@ -54,6 +55,7 @@ export async function openDirInSidebarFileBrowser(
       revealDirNonce: 1,
     });
   }
+  yieldSidebarToTabs();
   requestRightSidebarVisibility('open', { sessionId });
 }
 
@@ -97,6 +99,7 @@ export async function openFileInSidebarFileBrowser(
       revealFileNonce: 1,
     });
   }
+  yieldSidebarToTabs();
   requestRightSidebarVisibility('open', { sessionId });
 }
 
@@ -144,5 +147,6 @@ export async function openExternalFileInSidebarFileBrowser(
       externalFileNonce: 1,
     });
   }
+  yieldSidebarToTabs();
   requestRightSidebarVisibility('open', { sessionId });
 }

@@ -28,10 +28,14 @@ vi.mock('../sidebarCommands', () => ({
 vi.mock('../detachedSidebarRouting', () => ({
   routeSidebarCommand: vi.fn(async () => 'attached'),
 }));
+vi.mock('../../../workspace-terminal/useTerminalDock', () => ({
+  yieldSidebarToTabs: vi.fn(),
+}));
 
 import { addTab, ensureHydrated, patchTabState, setActiveTab } from '../../store';
 import { requestRightSidebarVisibility } from '../sidebarCommands';
 import { routeSidebarCommand } from '../detachedSidebarRouting';
+import { yieldSidebarToTabs } from '../../../workspace-terminal/useTerminalDock';
 import {
   openDirInSidebarFileBrowser,
   openExternalFileInSidebarFileBrowser,
@@ -114,6 +118,14 @@ describe('openInSidebarFileBrowser', () => {
       externalFilePath: 'C:\\tmp\\note.md',
       externalFileNonce: 3,
     });
+  });
+
+  it('takes the content area back from a sidebar-docked terminal so the opened file is visible', async () => {
+    await openExternalFileInSidebarFileBrowser('s1', '/home/me/notes.txt');
+    await openFileInSidebarFileBrowser('s1', 'src/App.tsx');
+    await openDirInSidebarFileBrowser('s1', 'src');
+
+    expect(yieldSidebarToTabs).toHaveBeenCalledTimes(3);
   });
 
   it('routes detached file and directory opens without writing the main renderer store', async () => {

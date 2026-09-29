@@ -14,6 +14,7 @@ import type { ChatQuote } from '@/lib/chatQuotes';
 import { addTab, ensureHydrated } from '../store';
 import { routeSidebarCommand } from './detachedSidebarRouting';
 import { requestRightSidebarVisibility } from './sidebarCommands';
+import { yieldSidebarToTabs } from '../../workspace-terminal/useTerminalDock';
 
 export async function openSideChatTab(
   sessionId: string,
@@ -48,5 +49,6 @@ export async function openSideChatTab(
     ...(forkAt ? { forkAtMessageClientId: forkAt } : {}),
     ...(options.quote ? { pendingQuote: options.quote } : {}),
   });
+  yieldSidebarToTabs();
   requestRightSidebarVisibility('open', { sessionId, userInitiated });
 }

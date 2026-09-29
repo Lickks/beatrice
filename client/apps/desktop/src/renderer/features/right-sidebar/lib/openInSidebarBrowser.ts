@@ -18,6 +18,7 @@ import { addTab, ensureHydrated } from '../store';
 import { requestRightSidebarVisibility } from './sidebarCommands';
 import { routeSidebarCommand } from './detachedSidebarRouting';
 import { isBrowserOpenablePath } from '../../../../shared/browserOpenableExts';
+import { yieldSidebarToTabs } from '../../workspace-terminal/useTerminalDock';
 
 /**
  * 绝对路径 → file:// URL。macOS/Linux POSIX 路径与 Windows 盘符路径都支持:
@@ -116,5 +117,6 @@ export async function openUrlInSidebarBrowser(
     favicon: null,
     isAudible: false,
   });
+  yieldSidebarToTabs();
   requestRightSidebarVisibility('open', { sessionId, userInitiated });
 }
