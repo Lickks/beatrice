@@ -266,14 +266,40 @@ class EngineRuntimeManager:
     ) -> dict[str, Any]:
         version = _version(version)
         with self._update_lock:
+            # 下载、校验放在排空之前：下载可能要好几分钟，这段时间新会话照常能开；
+            # 只有停旧守护进程、切版本那一下才拒新会话。
+            staged = None if self._up_to_date(engine, version) else self._stage(engine, version)
             self.begin_drain(engine)
             try:
-                return self._apply_drained(engine, version, task_id=task_id, takeover=takeover, activate=activate)
+                return self._apply_drained(
+                    engine, version, staged=staged, task_id=task_id, takeover=takeover, activate=activate
+                )
             finally:
                 self.end_drain(engine)
+                if staged is not None:
+                    shutil.rmtree(staged[0], ignore_errors=True)
+
+    def _up_to_date(self, engine: str, version: str) -> bool:
+        current = self.status()["engines"].get(engine, {}).get("current_version")
+        return current == version and not self.incomplete(engine)
+
+    def _stage(self, engine: str, version: str) -> tuple[Path, str]:
+        """下载并校验到 staging，返回 (staging 目录, 包摘要)。"""
+        staging_root = self.root / "staging"
+        staging_root.mkdir(mode=0o700, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f"{engine}-{version}-", dir=staging_root))
+        try:
+            digest = self._install_claude(version, staging) if engine == ENGINE_CLAUDE else self._install_codex(version, staging)
+        except EngineUpdateError:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        except Exception as error:  # noqa: BLE001
+            shutil.rmtree(staging, ignore_errors=True)
+            raise EngineUpdateError(str(error), "install_failed") from error
+        return staging, digest
 
     def _apply_drained(
-        self, engine: str, version: str, *, task_id: str | None = None,
+        self, engine: str, version: str, *, staged: tuple[Path, str] | None = None, task_id: str | None = None,
         takeover: Callable[[str], dict[str, Any]] | None = None,
         activate: Callable[[str, Path], None] | None = None,
     ) -> dict[str, Any]:
@@ -294,11 +320,8 @@ class EngineRuntimeManager:
                     self._save_state()
                     return {"ok": True, "engine": engine, "version": version, "state": "applied", "stopped_daemons": entry["stopped_daemons"]}
                 return {"ok": True, "engine": engine, "version": version, "state": "applied", "idempotent": True}
-            staging_root = self.root / "staging"
-            staging_root.mkdir(mode=0o700, exist_ok=True)
-            staging = Path(tempfile.mkdtemp(prefix=f"{engine}-{version}-", dir=staging_root))
+            staging, digest = staged if staged is not None else self._stage(engine, version)
             try:
-                digest = self._install_claude(version, staging) if engine == ENGINE_CLAUDE else self._install_codex(version, staging)
                 takeover_result = takeover(engine) if takeover is not None else {"stopped_daemons": 0}
                 if not isinstance(takeover_result, dict) or takeover_result.get("ok", True) is False:
                     raise EngineUpdateError("engine takeover failed", "takeover_failed")

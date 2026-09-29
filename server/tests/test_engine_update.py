@@ -101,6 +101,32 @@ def test_engine_packages_come_from_configured_npm_registry(tmp_path: Path, monke
     assert requests[0] == "http://npm.internal:4873/@openai%2fcodex/0.9.1-linux-x64"
 
 
+def test_sessions_are_only_refused_while_switching_not_while_downloading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """下载可能要好几分钟，这段时间新会话照常能开；只有停旧守护进程、切版本时才拒。"""
+    tarball = _codex_npm_tarball(tmp_path, "package/vendor/x86_64-unknown-linux-musl/bin/codex")
+    manager, _ = _npm_manager(tmp_path, monkeypatch, tarball)
+    gate_while_downloading: list[str | None] = []
+    install = manager._install_codex
+
+    def install_and_probe(version: str, staging: Path) -> str:
+        gate_while_downloading.append(manager.gate("codex"))
+        return install(version, staging)
+
+    monkeypatch.setattr(manager, "_install_codex", install_and_probe)
+    gate_while_switching: list[str | None] = []
+
+    def takeover(engine: str) -> dict:
+        gate_while_switching.append(manager.gate(engine))
+        return {"stopped_daemons": 0}
+
+    result = manager.apply("codex", "0.9.1", takeover=takeover)
+
+    assert result["state"] == "applied"
+    assert gate_while_downloading == [None]
+    assert gate_while_switching == ["engine_updating"]
+    assert manager.gate("codex") is None
+
+
 def test_codex_installs_code_mode_host_next_to_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """code mode 下的工具调用由同目录的 codex-code-mode-host 执行，漏装则所有工具调用失败。"""
     bin_dir = "package/vendor/x86_64-unknown-linux-musl/bin"
