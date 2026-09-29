@@ -288,7 +288,9 @@ class ResourceSnapshotService:
         except OSError as e:
             disk_info = {"available": False, "path": str(self.settings.data_dir), "error": str(e)}
 
-        operators = self.store.list_operators()
+        # 只报本节点在册的账号：删号、迁走的账号节点库里留着 active=0 的行，全报上去快照会随
+        # 删号次数无限变大（它整份存进控制面 nodes 表，超过 MySQL 排序缓冲就连节点列表都查不了）。
+        operators = [op for op in self.store.list_operators() if op.active]
         daemon_by_operator = self._daemon_pids()
         codex_daemon_by_operator = self._daemon_pids_for(self.codex)
         sessions = self._live_sessions(daemon_by_operator) if probe_agent_sessions else {}

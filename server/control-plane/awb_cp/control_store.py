@@ -441,7 +441,9 @@ class ControlStore:
 
     def list_nodes(self) -> list[dict[str, Any]]:
         with self._session() as session:
-            rows = session.scalars(select(m.Node).order_by(m.Node.created_at, m.Node.id))
+            # 在 Python 里排序：metadata_json 里的资源快照可能有几百 KB，SQL 带 ORDER BY 时整行
+            # 进 MySQL 排序缓冲（默认 256KB），超了直接报 Out of sort memory。
+            rows = sorted(session.scalars(select(m.Node)), key=lambda row: (row.created_at, row.id))
             return [self._public_node(row) for row in rows]
 
     def get_node(self, node_id: str) -> dict[str, Any] | None:

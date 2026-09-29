@@ -242,6 +242,18 @@ def test_proc_not_scanned_when_no_daemon_running(tmp_path: Path) -> None:
     assert snap["operators"][0]["claude"]["process_count"] == 0
 
 
+def test_snapshot_lists_only_operators_active_on_this_node(tmp_path: Path) -> None:
+    """删号、迁走的账号在节点库留着 active=0 的行，不进快照，否则快照随删号次数无限变大。"""
+    service, store, _ccmgr, _cg = _fixture(tmp_path)
+    gone = store.operator.__class__(**{**store.operator.__dict__, "id": "op_gone", "name": "gone", "active": False})
+    store.list_operators = lambda: [store.operator, gone]  # type: ignore[method-assign]
+
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False):
+        snap = service.snapshot(refresh=True)
+
+    assert [row["operator_id"] for row in snap["operators"]] == [store.operator.name]
+
+
 def test_proc_cpu_counter_excludes_idle_and_iowait(tmp_path: Path) -> None:
     proc_root = tmp_path / "proc"
     proc_root.mkdir()
