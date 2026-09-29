@@ -239,7 +239,7 @@ export async function closeMenus(page) {
   for (let i = 0; i < 3; i += 1) await page.keyboard.press('Escape');
 }
 
-/** 侧栏「整理侧边栏 → 筛选 → 状态」切到某个状态（'活跃' | '已归档' | ...）。 */
+/** 侧栏「整理侧边栏 → 任务状态」切到某个状态（'活跃' | '已归档' | '全部'）。 */
 export async function sidebarStatus(page, label) {
   const item = (re) => page.locator('[role^="menuitem"]').filter({ hasText: re }).first();
   const target = item(new RegExp(`^${label}$`));
@@ -256,9 +256,8 @@ export async function sidebarStatus(page, label) {
     await closeMenus(page);
     try {
       await page.getByRole('button', { name: /^整理侧边栏/ }).click({ force: true });
-      await item(/^筛选/).waitFor({ timeout: 2000 });
-      await openSub(item(/^筛选/), item(/^状态/));
-      await openSub(item(/^状态/), target);
+      await item(/^任务状态/).waitFor({ timeout: 2000 });
+      await openSub(item(/^任务状态/), target);
       await target.focus({ timeout: 2000 });
       await page.keyboard.press('Enter');
       await closeMenus(page);
