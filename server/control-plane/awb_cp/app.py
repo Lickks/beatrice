@@ -767,6 +767,31 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         node_params["user_id"] = current["id"]
         return _node_admin_call(node_id, method, node_params)
 
+    def _delete_operator(params: dict[str, Any]) -> dict[str, Any]:
+        """删号：先删归属节点上的账号（Linux 用户、个人目录、节点库记录），成功了再删控制面这一行。
+
+        节点那一步失败就整体失败、控制面这行保留，节点恢复后管理员再删一次即可；
+        反过来先删控制面，节点上的残留就再也对不上号了。
+        """
+        current = service.operator_view(operator_identifier(params))
+        node_id = str(current.get("home_node_id") or "")
+        if node_id:
+            _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=EXPORT_TIMEOUT)
+        return service.delete_operator(current["id"])
+
+    def _node_orphan_cleanup(params: dict[str, Any]) -> dict[str, Any]:
+        """清旧版删号留在节点上的账号残留。不给 node_id 就逐个在线节点清。"""
+        known = [str(v) for user in service.store.list_users() for v in (user.get("id"), user.get("username")) if v]
+        node_ids = [str(params["node_id"])] if params.get("node_id") else [
+            str(node["id"]) for node in service.list_nodes() if node.get("status") == "online"
+        ]
+        return {
+            "nodes": {
+                node_id: _node_admin_call(node_id, "orphan_cleanup", {"known": known}, timeout=EXPORT_TIMEOUT)
+                for node_id in node_ids
+            }
+        }
+
     def _client_log_list(params: dict[str, Any]) -> dict[str, Any]:
         """跨节点汇总客户端日志上报的**清单**（编号 / 环境 / 时间）。
 
@@ -1318,7 +1343,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_migrate": lambda p: service.start_operator_migration(p),
         "admin_operator_migration_status": lambda p: service.operator_migration_status(p),
         "admin_operator_migrate_cleanup_source": lambda p: service.cleanup_migrated_source(p),
-        "admin_operator_delete": lambda p: service.delete_operator(operator_identifier(p)),
+        "admin_operator_delete": _delete_operator,
+        "admin_node_orphan_cleanup": _node_orphan_cleanup,
         "admin_model_group_list": lambda p: service.model_group_overview(),
         "admin_model_group_create": lambda p: service.create_model_group(p),
         "admin_model_group_update": lambda p: service.update_model_group(p),

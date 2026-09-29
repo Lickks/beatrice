@@ -243,15 +243,21 @@ def test_proc_not_scanned_when_no_daemon_running(tmp_path: Path) -> None:
 
 
 def test_snapshot_lists_only_operators_active_on_this_node(tmp_path: Path) -> None:
-    """删号、迁走的账号在节点库留着 active=0 的行，不进快照，否则快照随删号次数无限变大。"""
+    """迁走、删掉的账号在节点库留着 active=0 的行，不进快照，否则快照随删号次数无限变大；
+    停用的账号也是 active=0，但仍在册，照常显示。"""
     service, store, _ccmgr, _cg = _fixture(tmp_path)
-    gone = store.operator.__class__(**{**store.operator.__dict__, "id": "op_gone", "name": "gone", "active": False})
-    store.list_operators = lambda: [store.operator, gone]  # type: ignore[method-assign]
+    base = store.operator.__dict__
+    gone = store.operator.__class__(**{**base, "id": "op_gone", "name": "gone", "active": False})
+    suspended = store.operator.__class__(
+        **{**base, "id": "op_sus", "name": "sus", "active": False, "lifecycle": "suspended"}
+    )
+    store.list_operators = lambda: [store.operator, gone, suspended]  # type: ignore[method-assign]
+    store.list_workspaces = lambda op: [store.workspace] if op.id == store.operator.id else []  # type: ignore[method-assign]
 
     with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False):
         snap = service.snapshot(refresh=True)
 
-    assert [row["operator_id"] for row in snap["operators"]] == [store.operator.name]
+    assert [row["operator_id"] for row in snap["operators"]] == [store.operator.name, "sus"]
 
 
 def test_proc_cpu_counter_excludes_idle_and_iowait(tmp_path: Path) -> None:

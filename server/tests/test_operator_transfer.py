@@ -716,3 +716,50 @@ def test_projection_remove_revokes_revision_and_deactivates(tmp_path: Path) -> N
     assert refreshed is not None and refreshed.active is False
     # 幂等：再摘一次返回 False，不报错
     assert projections.remove(operator.name) is False
+
+
+def _ops_with_real_delete(store: Store):
+    from awb_common.node_ops import NodeOperations
+
+    ops = NodeOperations.__new__(NodeOperations)
+    ops.store = store
+    ops.admin = MagicMock()
+
+    def delete(operator_id: str) -> dict:
+        op = store.get_operator(operator_id)
+        store.delete_operator(operator_id)
+        return {"ok": True, "name": op.name}
+
+    ops.admin.delete_operator.side_effect = delete
+    return ops
+
+
+def test_user_delete_removes_operator_and_tolerates_missing(tmp_path: Path) -> None:
+    """控制面删号先调节点 user_delete：节点上的账号真删掉；本节点没有这个账号也算删完。"""
+    store = sqlite_node_store(tmp_path / "operators")
+    operator = _make_operator(store, "gone")
+    ops = _ops_with_real_delete(store)
+
+    assert ops.user_delete({"user_id": operator.id})["removed"] is True
+    assert store.get_operator(operator.id) is None
+    assert ops.user_delete({"user_id": operator.id}) == {"ok": True, "removed": False}
+
+
+def test_orphan_cleanup_only_removes_inactive_operators_unknown_to_control_plane(tmp_path: Path) -> None:
+    """只清「节点已不在册、控制面也没有」的账号；在册的、停用的、迁走但控制面仍在的都不动。"""
+    store = sqlite_node_store(tmp_path / "operators")
+    live = _make_operator(store, "live", uid=30010)
+    orphan = _make_operator(store, "orphan", uid=30011)
+    moved = _make_operator(store, "moved", uid=30012)
+    suspended = _make_operator(store, "sus", uid=30013)
+    for op in (orphan, moved):
+        store.set_operator_active(op.id, False)
+    store.set_operator_lifecycle(suspended.id, "suspended")
+    ops = _ops_with_real_delete(store)
+
+    result = ops.orphan_cleanup({"known": [live.name, moved.name, suspended.name]})
+
+    assert result == {"ok": True, "removed": [orphan.name], "failed": []}
+    assert {op.name for op in store.list_operators()} == {live.name, moved.name, suspended.name}
+    with pytest.raises(Exception):
+        ops.orphan_cleanup({"known": []})

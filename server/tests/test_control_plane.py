@@ -671,6 +671,65 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(rejected.status_code, 400, rejected.text)
             self.assertEqual(len(requests), before)
 
+    def test_operator_delete_removes_node_account_first_and_keeps_row_on_node_failure(self) -> None:
+        """删号先删归属节点上的账号，节点失败就不删控制面这一行（节点恢复后能重删）；
+        清残留把控制面在册账号的 id 与用户名一起交给节点比对。"""
+        import json
+
+        class NodeResponse:
+            def __init__(self, payload: dict) -> None:
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self) -> bytes:
+                return json.dumps(self.payload).encode("utf-8")
+
+        store = sqlite_control_store()
+        calls: list[dict] = []
+        node_down = {"value": True}
+
+        def urlopen(request, timeout=0):
+            body = json.loads(request.data)
+            calls.append(body)
+            if node_down["value"]:
+                return NodeResponse({"error": "node is broken"})
+            return NodeResponse({"result": {"ok": True}})
+
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen):
+            settings = Settings(
+                role="control-plane",
+                data_dir=Path(tmp),
+                admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            node_id = service.create_node(name="node-a", public_url="https://node-a.example")["node"]["id"]
+            user = service.create_user(username="alice", password="password-123", node_id=node_id)["user"]
+            headers = {"Authorization": "Bearer admin-test"}
+
+            failed = client.post("/rpc", headers=headers, json={"method": "admin_operator_delete", "params": {"user_id": user["id"]}})
+            self.assertEqual(failed.status_code, 400, failed.text)
+            self.assertEqual(calls[-1], {"method": "user_delete", "params": {"user_id": user["id"]}})
+            self.assertIsNotNone(store.get_user(user["id"]))
+
+            node_down["value"] = False
+            cleanup = client.post("/rpc", headers=headers, json={"method": "admin_node_orphan_cleanup", "params": {"node_id": node_id}})
+            self.assertEqual(cleanup.status_code, 200, cleanup.text)
+            self.assertEqual(calls[-1]["method"], "orphan_cleanup")
+            self.assertEqual(set(calls[-1]["params"]["known"]), {user["id"], "alice"})
+
+            deleted = client.post("/rpc", headers=headers, json={"method": "admin_operator_delete", "params": {"user_id": user["id"]}})
+            self.assertEqual(deleted.status_code, 200, deleted.text)
+            self.assertIsNone(store.get_user(user["id"]))
+
     def test_global_model_ops_use_applied_runtime_node(self) -> None:
         import json
 

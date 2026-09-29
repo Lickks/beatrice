@@ -380,6 +380,8 @@ class NodeOperations:
             "user_lifecycle_set": self.user_lifecycle_set,
             "user_usage": self.user_usage,
             "user_data_cleanup": self.user_data_cleanup,
+            "user_delete": self.user_delete,
+            "orphan_cleanup": self.orphan_cleanup,
             "user_data_export": self.user_data_export,
             "user_data_import": self.user_data_import,
             "user_data_export_cleanup": self.user_data_export_cleanup,
@@ -1018,6 +1020,43 @@ class NodeOperations:
         operator = self._operator(params)
         days = max(1, min(int(params.get("days") or 30), 280))
         return self.store.operator_usage(operator.name, days=days)
+
+    def user_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        """控制面删号时先调这里：停运行时、删 Linux 用户、个人目录和本节点的账号记录。
+
+        本节点上没有这个账号（从没登录过、已经删过）算删完了，控制面照常删自己那一行。
+        """
+        try:
+            operator = self._operator(params)
+        except NodeOpsError as error:
+            if error.code != "not_found":
+                raise
+            return {"ok": True, "removed": False}
+        result = self.admin.delete_operator(operator.id)
+        if not result.get("ok"):
+            raise NodeOpsError(str(result.get("error") or "user delete failed"), "node_operation_failed")
+        return {**result, "removed": True}
+
+    def orphan_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
+        """清掉控制面早已删除、却还留在本节点的账号（旧版删号只删控制面那一行）。
+
+        只动两个条件同时满足的：本节点已不把它当在册账号（active=0），且控制面给的在册账号清单
+        （id 和用户名）里没有它。迁到别的节点的账号在控制面仍在册，不会被误删。
+        """
+        known = {str(item) for item in params.get("known") or [] if str(item).strip()}
+        if not known:
+            raise NodeOpsError("known user list required", "bad_params")
+        removed: list[str] = []
+        failed: list[dict[str, str]] = []
+        for operator in self.store.list_operators():
+            if operator.active or operator.id in known or operator.name in known:
+                continue
+            result = self.admin.delete_operator(operator.id)
+            if result.get("ok"):
+                removed.append(operator.name)
+            else:
+                failed.append({"name": operator.name, "error": str(result.get("error") or "")})
+        return {"ok": not failed, "removed": removed, "failed": failed}
 
     def user_data_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)
