@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""清掉用例留在 lab 上的 acc- 数据：用例自己的收尾没走完时的兜底。
+
+流水线在 lab 用例开跑前、跑完后各扫一次（conftest 里，ACC_SWEEP=1 时）；跑完后还扫出东西，
+说明有用例没收拾干净，整轮判红。也可以手动跑：python sweep.py。
+桌面用例长期共用的项目不动（FIXTURES）。
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+from lab import SSHD_CONTAINER, Cp, Node, delete_operator
+
+#: 桌面用例长期共用的 AWB 项目、SSH 项目（远端目录名），及 SSH 项目在 Server 上的 scratch 工作区。
+FIXTURES = {"acc-desktop", "acc-desktop-ssh", "ssh-sshwalk-target-home-sshtest-acc-desktop-ssh"}
+#: 用例在容器里留文件的目录（按 acc- 前缀删）。
+CONTAINER_DIRS = {SSHD_CONTAINER: ["/home/sshtest", "/tmp"], "beatrice-node-a": ["/tmp"], "beatrice-node-b": ["/tmp"]}
+
+
+def _acc(name: str) -> bool:
+    return (name.startswith("acc-") or "-acc-" in name) and name not in FIXTURES
+
+
+def _container_leftovers(container: str, dirs: list[str]) -> list[str]:
+    keep = " ".join(f"! -name {f}" for f in sorted(FIXTURES))
+    find = f"find {' '.join(dirs)} -mindepth 1 -maxdepth 1 -name 'acc-*' {keep}"
+    p = subprocess.run(
+        ["docker", "exec", "-u", "root", container, "sh", "-c", f"{find} -print -exec rm -rf {{}} +"],
+        capture_output=True,
+        text=True,
+    )
+    return [f"{container}:{line}" for line in p.stdout.split()]
+
+
+def sweep(cp: Cp, me: Node) -> list[str]:
+    """删掉所有 acc- 遗留，返回删了什么。"""
+    removed: list[str] = []
+    ops = cp.must("admin_operator_list")
+    for op in ops.get("operators", ops) if isinstance(ops, dict) else ops:
+        name = str(op.get("username") or op.get("name") or "")
+        if name.startswith("acc_tmp_"):
+            delete_operator(cp, name)
+            removed.append(f"临时账号 {name}")
+    for host in me.must("ssh_host_list").get("hosts", []):
+        if _acc(host["id"]):
+            me.rpc("ssh_host_remove", {"id": host["id"]})
+            removed.append(f"SSH 主机 {host['id']}")
+            continue
+        for proj in host.get("projects") or []:
+            if _acc(str(proj.get("dir", "")).rstrip("/").rsplit("/", 1)[-1]):
+                me.rpc("ssh_project_remove", {"host": host["id"], "dir": proj["dir"]})
+                removed.append(f"SSH 项目 {host['id']}:{proj['dir']}")
+    ws = me.must("workspace_list")
+    for w in ws.get("workspaces", ws) if isinstance(ws, dict) else ws:
+        if _acc(w["name"]):
+            me.rpc("workspace_delete", {"name": w["name"], "confirm_name": w["name"]})
+            removed.append(f"工作区 {w['name']}")
+    for container, dirs in CONTAINER_DIRS.items():
+        removed += _container_leftovers(container, dirs)
+    return removed
+
+
+if __name__ == "__main__":
+    cp = Cp()
+    gone = sweep(cp, cp.login())
+    print("\n".join(gone) or "没有遗留")
+    sys.exit(0)

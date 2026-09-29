@@ -1,5 +1,7 @@
 # Beatrice 行为验收流水线。用例与档位见 acceptance/用例清单.md。
-# push：按改到的端跑快档；定时任务（每晚）：lab 重建 + 全量。
+# push：按改到的端跑快档；定时任务（每周日 22:00）：lab 重建 + 全量。
+# 防雪崩：单条用例有时限（快档 3 分钟、每周档 10 分钟，个别长等待用例单独给），超时判失败接着跑下一条；
+# 环境不可用时整轮立即停；job 有总时限。用例前后各清一次 acc- 遗留，跑完还清出东西就判红。
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE =~ /^(push|schedule|web)$/
@@ -37,6 +39,8 @@ lab-deploy:
 lab-fast:
   stage: test
   resource_group: acceptance
+  timeout: 20m
+  variables: {ACC_SWEEP: "1", ACC_CASE_TIMEOUT: "180"}
   needs: [{job: lab-deploy, optional: true}]
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -47,15 +51,17 @@ lab-fast:
         - client/packages/maker-*/**/*
         - acceptance/lab/**/*
   script:
-    - cd acceptance/lab && ~/acc-venv/bin/python -m pytest -m "not nightly" --junitxml=report.xml
+    - cd acceptance/lab && ~/acc-venv/bin/python -m pytest -m "not weekly" --junitxml=report.xml
   artifacts:
     when: always
     reports: {junit: acceptance/lab/report.xml}
 
-lab-nightly:
+# P-04 按期望要等满 30 分钟审批超时（两个引擎各一次），每周档总时限因此放到 2 小时。
+lab-weekly:
   stage: test
   resource_group: acceptance
-  timeout: 3h
+  timeout: 2h
+  variables: {ACC_SWEEP: "1", ACC_CASE_TIMEOUT: "600"}
   needs: [{job: lab-deploy, optional: true}]
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -92,22 +98,23 @@ desktop-deploy:
     - {job: desktop-deploy, optional: true}
     - {job: lab-deploy, optional: true}
   script:
-    - node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=report.xml "acceptance/desktop/*.test.mjs"
+    - '& "C:\Program Files\Git\bin\bash.exe" acceptance/ci/desktop_test.sh'
   artifacts:
     when: always
     reports: {junit: report.xml}
 
 desktop-fast:
   extends: .desktop-test
+  timeout: 20m
+  variables: {ACC_FILE_TIMEOUT: "600000"}
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - changes: [client/**/*, acceptance/desktop/**/*]
 
-desktop-nightly:
+desktop-weekly:
   extends: .desktop-test
-  timeout: 3h
-  variables:
-    ACC_NIGHTLY: "1"
+  timeout: 90m
+  variables: {ACC_WEEKLY: "1", ACC_FILE_TIMEOUT: "2400000"}
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
