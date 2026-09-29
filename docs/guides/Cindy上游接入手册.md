@@ -10,7 +10,7 @@
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 上游当前最新 | `da94e838e`（2026-09-28，tag `v0.1.94`），只读 worktree 在 `.cindy-upstream/latest` |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07） |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条（见接入历史 2026-09-29，待接见 `docs/plans/Cindy上游接入清单-2026-09-29.md`） |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -20,6 +20,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-09-29 | v0.1.94 分档清单第一批 A 档修复 27 条，接入 18 条：会话与重连（`c3ed73cd4` 加载更多锁死、`50079b1b7` 上游流断自动重连、`219ccc685` 交互边界后同段回复不再重复落库〔去掉本仓没有的 agentMessageId 身份透传，只保留「交互行仍是最后一条」窗口〕、`afc8f968f` 自动恢复期间不发完成通知、`0e3545f34` 无错误码的服务不可用也重连且鉴权/额度类不重试〔只接共享部分〕）；工具循环与 Codex（`1b4ef81bb` 正常轮询不判死循环〔剥离三方合并夹带的契约错误第 4 层等前置〕、`6bba06150` Codex 原生 collab:wait 豁免〔分档时误判为 Orca MCP，实为 Codex 自带 multi_agent 协议〕、`6ef63428b` 回归用例、`c98b1fd45` exec 续接误报〔改回本仓 YIELDED_EXEC_CELL_RE，不夹带 #3763〕、`d432f6808` 确认卡串线/提交丢失/提前完成）；本地数据（`1c6385d74` `.returning()` 回传真实命中行、`abf10fc7c` CAS 改 `.run()`、`0721f493e` 固定 effort 不写 null〔修在 `persistSessionFields` 收口，不吃上游 `register.ts` 的 handleSetModel 重构〕）；自动化（`d2f5a9c13` 切引擎丢弃旧模型路由〔`assertModelAvailable` 改按清空后的值校验〕、`25a437cc0` cron 夏令时）；界面（`257597b8c` / `be65ebe86` 消息流贴底、`967e959c7` 唤醒后恢复最大化）。不接 6 条：`4ad3f2c78` 本仓 `isVersionStrictlyGreater` 已有同等防降级；`10c2ecfef` / `91c10ae3d` 只改原版登录页链路，产品模式走 `LoginPage.awb.tsx`；`662801291` 被 `0721f493e` 的收口覆盖；`f50c58dfc` 本仓 FTS 是 0095 trigram 方案，没有 CJK 分词 TEMP 触发器；`c61a4b4ee` 延迟重启闸门排除带 remoteHostId 的会话，AWB 不触发。缺前置转 C 档 3 条：`0ce888f20`（vendorTurnGeneration 子系统）、`dfc5264b8`（useRemoteSessionScheduleInfo）、`0f65d9823`（更新渠道失效机制 + zip 摘要信任锚，只接 Rust 会让 win32 更新失效） | `da94e838e`（`v0.1.94`） | `Beatrice` |
 | 2026-09-16 | `c3814d6d8b`（PR #3476）单条直取：修流式出字时产物文件卡每批 token 重挂、把整页文字拽得上下跳——改为工具完成后才查盘、按内容指纹增量 stat、内容未变的卡片复用引用（`GeneratedFilesCard` 加 `memo`，`MessageStream` 加 item 层引用复用，`generatedFiles.ts` 加 `ready` 与可见指纹）。连带上游 main 侧给失败工具结果补 `<tool_use_error>` 标记（本仓该 wire 不传 `isError`，卡片另有结构化 status 判断兜底）。cherry-pick 零冲突，上游三个测试文件（153 条）一并带入 | `57a266872`（`v0.1.66`） | `Beatrice` |
 | 2026-09-07 | Codex 引擎线整线追平（按文件而非按 PR）：`agents/codex/**`、`maker-host/codex-*`、三个 bridge 包、`model-providers` 整包 + catalog JSON、`provider-route` / `active-catalog` / `provider-access-policy` / `model-plane` 依赖链；新增 `yielded-exec-cell.ts`、`localDb/codexPlanState.ts`（drizzle 0096）、`codexExecFunctionAdapter.e2e.test.ts`、`codexAuthIsolatedSandbox.test.ts`。本仓没有的两个上游子系统按门禁口径剔除：视觉桥、本机 Ollama / local-connect | `57a266872`（`v0.1.66`） | `Beatrice` |
 | 2026-08-27 | A 档 51 条（Claude 引擎护栏、启动与 Windows 稳定性、会话与消息流、模型与来源、自动化任务与 MCP、界面细节、主题色阶改版） | `351cf5bd4` | `sync/cindy-a-tier` |
