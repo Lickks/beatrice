@@ -90,6 +90,7 @@ import { useAutomationGroupsCollapsed } from '../../hooks/useAutomationGroupColl
 import type { SessionClickHandler } from '../SessionItem';
 import type { ProjectNode as ProjectNodeData } from '../../lib/projectGrouping';
 import type { UseSidebarFilterReturn } from '../../hooks/useSidebarFilter';
+import { DialogueStatusMenu } from './DialogueStatusMenu';
 import type {
   AutomationScheduleAction,
   AutomationScheduleSessionInfo,
@@ -618,6 +619,8 @@ export function ProjectsSection({
           onToggle={() => setDialogueCollapsed(!dialogueGroupCollapsed)}
           onCreateDialogue={onCreateDialogue}
           isCreateDisabled={isCreateDialogueDisabled}
+          dialogueStatus={filter.status}
+          onDialogueStatusChange={filter.setStatus}
           parentSectionCollapsed={isSectionCollapsed}
           disableSessionCollapse={disableSessionCollapse}
           activeSessionId={activeSessionId}
@@ -854,6 +857,8 @@ function DialogueGroupNode({
   onToggle,
   onCreateDialogue,
   isCreateDisabled,
+  dialogueStatus,
+  onDialogueStatusChange,
   parentSectionCollapsed,
   disableSessionCollapse,
   activeSessionId,
@@ -877,6 +882,9 @@ function DialogueGroupNode({
   /** 组头右侧的新建入口(与项目行 SquarePen 等位):新建不绑项目的对话任务。 */
   onCreateDialogue: () => void;
   isCreateDisabled: boolean;
+  /** 与「整理侧边栏」同一份全局 filter.status,组头放一个快捷入口。 */
+  dialogueStatus: UseSidebarFilterReturn['status'];
+  onDialogueStatusChange: UseSidebarFilterReturn['setStatus'];
   parentSectionCollapsed: boolean;
   disableSessionCollapse: boolean;
   activeSessionId?: string;
@@ -936,13 +944,25 @@ function DialogueGroupNode({
         {/* 悬浮工具组:与 ProjectNode Header 同款——常态隐藏,hover 整行淡入。
             对话组没有项目那套 More 菜单,只保留新建(SquarePen,与项目行等位)。
             AWB 产品模式关闭无工作区对话时整个入口不渲染(与 rail 面板同口径)。 */}
-        {!awbHideDialogueEntry() && (
         <div
           className={cn(
             'flex shrink-0 items-center gap-0.5',
             'opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100',
           )}
         >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            <DialogueStatusMenu
+              status={dialogueStatus}
+              onStatusChange={onDialogueStatusChange}
+              buttonClassName="size-5"
+              iconSize={13}
+            />
+          </div>
+          {!awbHideDialogueEntry() && (
           <Tip text={t('ccAgent.sidebar.newDialogue')}>
             <button
               type="button"
@@ -964,8 +984,8 @@ function DialogueGroupNode({
               <SquarePen size={14} strokeWidth={2} />
             </button>
           </Tip>
+          )}
         </div>
-        )}
       </div>
       {/* 组内会话:与 ProjectNode 的会话区同款容器(gap / pt / pb 呼吸、list 缩进)
           与同一份折叠上限(getProjectSessionCollapseLimit)。 */}

@@ -188,6 +188,8 @@ import {
 import { PinnedSection, type PinnedSidebarEntry } from './sidebar/sections/PinnedSection';
 import { ProjectNode as ProjectNodeView } from './sidebar/sections/ProjectNode';
 import { compareDialogueSessions, type DialogueSortBy } from './sidebar/sections/DialogueSection';
+import { DialogueStatusMenu } from './sidebar/sections/DialogueStatusMenu';
+import type { FilterStatus } from './hooks/useSidebarFilter';
 import { holdSidebarViewedPriority, ProjectsSection } from './sidebar/sections/ProjectsSection';
 import { isAutomationGeneratedSession } from './lib/scheduledSessionGrouping';
 import { sidebarPriorityContext } from './lib/sidebarPriorityContext';
@@ -3802,6 +3804,8 @@ function ExpandedView({
         onScheduleAction={handleScheduleAction}
         onCreateDialogue={handleCreateDialogue}
         isCreateDialogueDisabled={dialogueCreatePending}
+        dialogueStatus={filter.status}
+        onDialogueStatusChange={filter.setStatus}
         onCreateInProject={handleCreateInProject}
         onToggleProjectPin={handleToggleProjectPin}
         onRemoveProjectFromSidebar={handleRemoveProjectFromSidebar}
@@ -4101,6 +4105,10 @@ interface RailPanelsProps {
   /** 新建对话(对话面板头部 SquarePen)——展开态 DialogueSection 段头同源 handler。 */
   onCreateDialogue: () => void;
   isCreateDialogueDisabled: boolean;
+  /** 对话区状态筛选:与「整理侧边栏」的全局 filter.status 是同一份状态,只是
+   *  折叠 rail 的对话面板头上放一个快捷入口,不用为切归档视图专门展开侧栏。 */
+  dialogueStatus: FilterStatus;
+  onDialogueStatusChange: (status: FilterStatus) => void;
   /** 在此项目内新建(项目行右键菜单 + 三级面板头部)——展开态 ProjectNode
    *  的 newInDirectory 主操作同源 handler(内置远程写保护)。 */
   onCreateInProject: (project: ProjectNode) => void;
@@ -4140,6 +4148,8 @@ function RailPanels({
   onScheduleAction,
   onCreateDialogue,
   isCreateDialogueDisabled,
+  dialogueStatus,
+  onDialogueStatusChange,
   onCreateInProject,
   onToggleProjectPin,
   onRemoveProjectFromSidebar,
@@ -4505,13 +4515,21 @@ function RailPanels({
             {panelHead(
               t('ccAgent.sidebar.railNav.dialogues'),
               dialogues.length,
-              awbHideDialogueEntry()
-                ? null
-                : panelHeadCreateButton(
-                    t('ccAgent.sidebar.newDialogue'),
-                    onCreateDialogue,
-                    isCreateDialogueDisabled,
-                  ),
+              <div className="flex shrink-0 items-center gap-0.5">
+                <DialogueStatusMenu
+                  status={dialogueStatus}
+                  onStatusChange={onDialogueStatusChange}
+                  buttonClassName="h-6 w-6 -my-1 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+                  iconSize={14}
+                />
+                {awbHideDialogueEntry()
+                  ? null
+                  : panelHeadCreateButton(
+                      t('ccAgent.sidebar.newDialogue'),
+                      onCreateDialogue,
+                      isCreateDialogueDisabled,
+                    )}
+              </div>,
             )}
             <div className="max-h-[420px] overflow-y-auto [scrollbar-width:thin]">
               <SessionEntryList
