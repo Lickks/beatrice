@@ -467,6 +467,13 @@ export interface AgentDeps {
    * 缺省 / 返回 undefined → 回退到全局 process.env.XDT_CC_DEBUG_FILE。
    */
   resolveCcDebugFile?: (sessionId?: string) => string | undefined;
+  /**
+   * 登记一个正在被打开的本地 debug 文件 tailer/writer(host 注入)。返回的 disposer
+   * 在子进程 exit/error 时调用一次 —— 与 registerLocalAgentProcess 同款的"资源跟着
+   * 进程走"生命周期,防止 XDT_CC_DEBUG_NET=1 长会话下 debug 文件描述符 / 内存无界
+   * 累积(#4759)。缺省 → 不额外跟踪,现状零变化。
+   */
+  trackCcDebugFile?: (filePath: string, sessionId?: string) => () => void;
 
   /**
    * MCP server 提供者列表（host 注入）。agent 在 startSession 时按上下文挑选
