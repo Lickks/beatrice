@@ -56,6 +56,8 @@ vi.mock('node:fs', async () => {
 vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
   Client: vi.fn().mockImplementation(() => ({
     callTool: mcpCallToolMock,
+    request: (request: { params: unknown }, _schema: unknown, options: unknown) =>
+      mcpCallToolMock(request.params, undefined, options),
     close: mcpCloseMock,
     connect: mcpConnectMock,
     listTools: mcpListToolsMock,
@@ -312,9 +314,16 @@ describe('computer mcp integration', () => {
     mcpCallToolMock.mockReset();
     mcpCloseMock.mockReset().mockResolvedValue(undefined);
     mcpConnectMock.mockReset().mockResolvedValue(undefined);
-    mcpListToolsMock.mockReset().mockResolvedValue({ tools: [
-      ...COMPUTER_TOOLS.map((tool) => tool.name), 'set_agent_cursor_motion', 'set_agent_cursor_style', 'end_session',
-    ].map((name) => ({ name, inputSchema: { type: 'object', additionalProperties: true } })) });
+    mcpListToolsMock
+      .mockReset()
+      .mockResolvedValue({
+        tools: [
+          ...COMPUTER_TOOLS.map((tool) => tool.name),
+          'set_agent_cursor_motion',
+          'set_agent_cursor_style',
+          'end_session',
+        ].map((name) => ({ name, inputSchema: { type: 'object', additionalProperties: true } })),
+      });
     transportCloseMock.mockReset().mockResolvedValue(undefined);
     transportCtorMock.mockReset();
     for (const key of driverResolutionEnvKeys) {
@@ -1276,6 +1285,185 @@ describe('computer mcp integration', () => {
 
     expect(mcpConnectMock).toHaveBeenCalledTimes(2);
     expect(mcpCloseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a structured driver error after discovering output schemas', async () => {
+    mcpListToolsMock.mockResolvedValue({
+      tools: [
+        {
+          name: 'list_windows',
+          inputSchema: { type: 'object' },
+          outputSchema: { type: 'object', required: ['windows'] },
+        },
+      ],
+    });
+    mcpCallToolMock.mockResolvedValue({
+      isError: true,
+      content: [],
+      structuredContent: {
+        code: 'ax_window_unresolved',
+        message: 'Cannot resolve the target AX window',
+      },
+    });
+    await expect(
+      callComputerDriverTool('list_windows', {}, { sessionId: 'structured-error' }),
+    ).rejects.toMatchObject({
+      code: 'ax_window_unresolved',
+      message: 'Cannot resolve the target AX window',
+    });
+    expect(mcpCallToolMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks partial error delivery as unknown and never sends the next input chunk', async () => {
+    mcpCallToolMock.mockResolvedValue({
+      isError: true,
+      content: [{ type: 'text', text: 'type_text incomplete: delivered 12 of 13 characters' }],
+      structuredContent: { code: 'type_text_incomplete', effect: 'partial', delivered_chars: 12, requested_chars: 13 },
+    });
+    await expect(callComputerDriverTool('type_text', { pid: 1, window_id: 2, text: 'a'.repeat(850) }, { sessionId: 'partial-input-error' })).rejects.toMatchObject({
+      code: 'type_text_incomplete',
+      outcomeUnknown: true,
+    });
+    expect(mcpCallToolMock.mock.calls.filter(([request]) => request.name === 'type_text')).toHaveLength(1);
+  });
+
+  it('stops long input on malformed successful output and never sends the next chunk', async () => {
+    mcpListToolsMock.mockResolvedValue({
+      tools: [
+        {
+          name: 'type_text',
+          inputSchema: { type: 'object' },
+          outputSchema: { type: 'object', required: ['effect'] },
+        },
+      ],
+    });
+    mcpCallToolMock.mockResolvedValue({ content: [], structuredContent: { unexpected: true } });
+    await expect(
+      callComputerDriverTool(
+        'type_text',
+        { pid: 1, window_id: 2, text: 'a'.repeat(850) },
+        { sessionId: 'malformed-input-result' },
+      ),
+    ).rejects.toMatchObject({
+      code: 'DRIVER_OUTPUT_SCHEMA_MISMATCH',
+      outcomeUnknown: true,
+    });
+    expect(mcpCallToolMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['darwin', undefined, 'foreground'],
+    ['darwin', 'background', 'background'],
+    ['darwin', 'foreground', 'foreground'],
+    ['win32', undefined, undefined],
+    ['linux', undefined, undefined],
+  ] as const)(
+    'uses the platform drag default without overriding explicit mode: %s/%s',
+    async (platform, mode, expected) => {
+      setPlatform(platform);
+      mcpListToolsMock.mockResolvedValue({
+        tools: [
+          {
+            name: 'drag',
+            inputSchema: {
+              type: 'object',
+              properties: { delivery_mode: {} },
+              additionalProperties: true,
+            },
+          },
+        ],
+      });
+      mcpCallToolMock.mockResolvedValue({
+        content: [],
+        structuredContent: { effect: 'confirmed' },
+      });
+      const args = {
+        pid: 1,
+        window_id: 2,
+        from_x: 1,
+        from_y: 1,
+        to_x: 5,
+        to_y: 5,
+        ...(mode ? { delivery_mode: mode } : {}),
+      };
+      await callComputerDriverTool('drag', args, { sessionId: 'drag-default' });
+      const calls = mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'drag');
+      expect(calls).toHaveLength(1);
+      expect(calls[0]![0].arguments.delivery_mode).toBe(expected);
+      expect(args).toEqual({
+        pid: 1,
+        window_id: 2,
+        from_x: 1,
+        from_y: 1,
+        to_x: 5,
+        to_y: 5,
+        ...(mode ? { delivery_mode: mode } : {}),
+      });
+    },
+  );
+
+  it('does not inject a delivery mode into a legacy driver that does not advertise it', async () => {
+    setPlatform('darwin');
+    const args = { pid: 1, window_id: 2, from_x: 1, from_y: 1, to_x: 5, to_y: 5 };
+    mcpListToolsMock.mockResolvedValue({
+      tools: [
+        {
+          name: 'drag',
+          inputSchema: {
+            type: 'object',
+            properties: Object.fromEntries(Object.keys(args).map((key) => [key, {}])),
+            additionalProperties: false,
+          },
+        },
+      ],
+    });
+    mcpCallToolMock.mockResolvedValue({ content: [], structuredContent: { effect: 'confirmed' } });
+    await callComputerDriverTool('drag', args, { sessionId: 'legacy-drag' });
+    expect(mcpCallToolMock).toHaveBeenCalledTimes(1);
+    expect(mcpCallToolMock.mock.calls[0]![0].arguments).toEqual(args);
+  });
+
+  it('preserves a named driver error stored in the error field', async () => {
+    mcpCallToolMock.mockResolvedValue({
+      isError: true,
+      content: [{ type: 'text', text: "No installed macOS app found for name 'Example'." }],
+      structuredContent: { error: 'APP_NOT_INSTALLED', name: 'Example' },
+    });
+    await expect(
+      callComputerDriverTool('launch_app', { name: 'Example' }, { sessionId: 'app-error-code' }),
+    ).rejects.toMatchObject({ code: 'APP_NOT_INSTALLED' });
+    expect(mcpCallToolMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not escalate or repeat an explicitly refused background drag', async () => {
+    setPlatform('darwin');
+    mcpCallToolMock.mockImplementation(async ({ name }) =>
+      name === 'drag'
+        ? {
+            isError: true,
+            content: [{ type: 'text', text: 'background unavailable' }],
+            structuredContent: { code: 'background_unavailable' },
+          }
+        : { content: [], structuredContent: { ok: true } },
+    );
+    await expect(
+      callComputerDriverTool(
+        'drag',
+        {
+          pid: 1,
+          window_id: 2,
+          from_x: 1,
+          from_y: 1,
+          to_x: 5,
+          to_y: 5,
+          delivery_mode: 'background',
+        },
+        { sessionId: 'explicit-background' },
+      ),
+    ).rejects.toMatchObject({ code: 'background_unavailable' });
+    const calls = mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'drag');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0].arguments.delivery_mode).toBe('background');
   });
 
   it('chunks long type_text calls before sending them to cua-driver', async () => {
