@@ -305,6 +305,7 @@ import {
 } from '@/../shared/awbProfile';
 import { isAwbProductModeEnabled } from '@/../shared/awbProductMode';
 import { AWB_PROVIDER_ID, catalogContainsModel } from '@/../shared/awbRemoteCatalog';
+import { isSelectableVendor } from '@/lib/agentVendors';
 import { chatEligibleSourcesForModel, effectiveSourceIdForModel } from '@cindy/model-providers';
 import {
   deriveModelsFromProviders,
@@ -6029,10 +6030,15 @@ export function ChatInput({
   //     身份未加载时 resolveModelSelectorAgentIdentity 返回 undefined → 不画
   //     (绝不拿 vendorKey 的 Claude Code 回退冒充,见 runtimeAgentKind 的 prop 说明);
   //   · 草稿:没有 session 身份可言,当前引擎就是 vendorKey 本身。
-  const composerEngineMarkVendor = sessionId
+  // engineMarkVendor 只认 SelectableVendor(cc/codex)：本仓统一选择器不接 Pi
+  // （SELECTABLE_VENDORS 现状只有 cc/codex），Pi 会话不画尾标而不是抛类型错误。
+  const rawComposerEngineMarkVendor = sessionId
     ? (resolveModelSelectorAgentIdentity(runtimeAgentKind, agentSwitchIntent?.target)?.vendorKey ??
       null)
     : (vendorKey ?? null);
+  const composerEngineMarkVendor = isSelectableVendor(rawComposerEngineMarkVendor)
+    ? rawComposerEngineMarkVendor
+    : null;
 
   /**
    * 下发给统一面板的收藏锚点:草稿用调用方(NewMakerDraftRoute)持有的那一份,会话用上面
@@ -6463,7 +6469,7 @@ export function ChatInput({
           if (isAwbSession) {
             await sessionService.update(sessionId, { effort: newEffort });
             onEffortDidChange?.(newEffort, sessionId);
-            return;
+            return true;
           }
           const remoteDeviceId = deviceLinkDeviceId ?? getSessionDeviceId(sessionId);
           if (remoteDeviceId) {

@@ -1359,10 +1359,12 @@ function ModelSelectorContentView({
       const markedAgent = markedAgents.includes(entry.recommended)
         ? entry.recommended
         : markedAgents[0]!;
+      // seedDefaultFavorite 只认 cc/codex（本仓统一选择器不接 Pi）；markedAgents 的过滤条件
+      // 已把它限定在 'claude-code' | 'codex' 里，这里不再留 Pi 分支。
       seedDefaultFavorite({
         providerId: entry.providerId,
         modelId: entry.modelId,
-        agent: markedAgent === 'claude-code' ? 'cc' : markedAgent === 'codex' ? 'codex' : 'pi',
+        agent: markedAgent === 'claude-code' ? 'cc' : 'codex',
       });
       break;
     }

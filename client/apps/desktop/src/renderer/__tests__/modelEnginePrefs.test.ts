@@ -139,7 +139,7 @@ describe('modelEnginePrefs store', () => {
 
   it('clear = 删 override(恢复推荐),不是写推荐值快照', async () => {
     const m = await loadModule();
-    m.setModelEngineOverride('anthropic', 'claude-opus-4-8', 'pi');
+    m.setModelEngineOverride('anthropic', 'claude-opus-4-8', 'codex');
     m.clearModelEngineOverride('anthropic', 'claude-opus-4-8');
 
     expect(m.getModelEngineOverride('anthropic', 'claude-opus-4-8')).toBeUndefined();
@@ -160,10 +160,10 @@ describe('modelEnginePrefs store', () => {
   it('clear 只删目标条目,不动其它模型的 override', async () => {
     const m = await loadModule();
     m.setModelEngineOverride('xd', 'gpt-5.5', 'cc');
-    m.setModelEngineOverride('xd', 'claude-sonnet-5', 'pi');
+    m.setModelEngineOverride('xd', 'claude-sonnet-5', 'codex');
     m.clearModelEngineOverride('xd', 'gpt-5.5');
     expect(m.getModelEngineOverride('xd', 'gpt-5.5')).toBeUndefined();
-    expect(m.getModelEngineOverride('xd', 'claude-sonnet-5')).toBe('pi');
+    expect(m.getModelEngineOverride('xd', 'claude-sonnet-5')).toBe('codex');
   });
 
   it("providerId 保留位 '*' 读写两侧都拒绝", async () => {
@@ -272,7 +272,7 @@ describe('modelEnginePrefs store', () => {
     m.clearModelEngineOverride('xd', 'gpt-5.5');
     expect(seen).toHaveBeenCalledTimes(2);
     unsubscribe();
-    m.setModelEngineOverride('xd', 'gpt-5.5', 'pi');
+    m.setModelEngineOverride('xd', 'gpt-5.5', 'codex');
     expect(seen).toHaveBeenCalledTimes(2);
   });
 
@@ -294,10 +294,10 @@ describe('modelEnginePrefs store', () => {
     m.subscribeModelEnginePrefs(seen);
 
     // 另一个窗口写入(共享 localStorage)后事件送达。
-    const serialized = JSON.stringify({ 'xd:gpt-5.5': { agent: 'pi' } });
+    const serialized = JSON.stringify({ 'xd:gpt-5.5': { agent: 'codex' } });
     memStorage.setItem(m.__STORAGE_KEY, serialized);
     onStorage?.({ key: m.__STORAGE_KEY, newValue: serialized } as StorageEvent);
-    expect(m.getModelEngineOverride('xd', 'gpt-5.5')).toBe('pi');
+    expect(m.getModelEngineOverride('xd', 'gpt-5.5')).toBe('codex');
     expect(seen).toHaveBeenCalledTimes(1);
 
     // 迟到的旧事件:payload 是旧值,但 localStorage 里已经是新值 → 重读后无变化,不回滚。
@@ -306,7 +306,7 @@ describe('modelEnginePrefs store', () => {
       key: m.__STORAGE_KEY,
       newValue: JSON.stringify({ 'xd:gpt-5.5': { agent: 'codex' } }),
     } as StorageEvent);
-    expect(m.getModelEngineOverride('xd', 'gpt-5.5')).toBe('pi');
+    expect(m.getModelEngineOverride('xd', 'gpt-5.5')).toBe('codex');
     expect(seen).not.toHaveBeenCalled();
 
     // 别的 key 的事件不理会。
@@ -335,7 +335,7 @@ describe('modelEnginePrefs store', () => {
     m.subscribeModelEnginePrefs(seen);
 
     const otherKey = `${m.__STORAGE_KEY}:owner-b`;
-    memStorage.setItem(otherKey, JSON.stringify({ 'xd:gpt-5.5': { agent: 'pi' } }));
+    memStorage.setItem(otherKey, JSON.stringify({ 'xd:gpt-5.5': { agent: 'codex' } }));
     onStorage?.({ key: otherKey, newValue: memStorage.getItem(otherKey) } as StorageEvent);
     expect(seen).not.toHaveBeenCalled();
     expect(m.getModelEngineOverride('xd', 'gpt-5.5')).toBe('cc');
@@ -357,11 +357,11 @@ describe('modelEnginePrefs store', () => {
     );
 
     // 本窗口继续写另一条:整表写回必须落在**新鲜基底**上,不能拿陈旧缓存覆盖。
-    m.setModelEngineOverride('openai', 'gpt-5.6', 'pi');
+    m.setModelEngineOverride('openai', 'gpt-5.6', 'codex');
     expect(JSON.parse(memStorage.getItem(m.__STORAGE_KEY) ?? '{}')).toEqual({
       'xd:gpt-5.5': { agent: 'cc' },
       'anthropic:claude-opus-5': { agent: 'codex' },
-      'openai:gpt-5.6': { agent: 'pi' },
+      'openai:gpt-5.6': { agent: 'codex' },
     });
   });
 
@@ -387,14 +387,14 @@ describe('modelEnginePrefs store', () => {
     memStorage.setItem(
       m.__STORAGE_KEY,
       JSON.stringify({
-        'xd:gpt-5.5': { agent: 'pi' },
+        'xd:gpt-5.5': { agent: 'codex' },
         'anthropic:claude-opus-5': { agent: 'codex' },
       }),
     );
     // 本窗口要写的正是另一窗口已经写好的那个值 → 同值短路(基底是新鲜的,判等才准)。
-    m.setModelEngineOverride('xd', 'gpt-5.5', 'pi');
+    m.setModelEngineOverride('xd', 'gpt-5.5', 'codex');
     expect(JSON.parse(memStorage.getItem(m.__STORAGE_KEY) ?? '{}')).toEqual({
-      'xd:gpt-5.5': { agent: 'pi' },
+      'xd:gpt-5.5': { agent: 'codex' },
       'anthropic:claude-opus-5': { agent: 'codex' },
     });
   });
@@ -492,15 +492,15 @@ describe('modelEnginePrefs store · 跨 renderer 并发写', () => {
 
     a.setModelEngineOverride('xd', 'gpt-5.5', 'cc');
     // B 在 A 写回**之前**读了空表 → 它的整表写回把 A 那条抹掉。
-    withStaleRead('{}', () => b.setModelEngineOverride('anthropic', 'claude-opus-5', 'pi'));
+    withStaleRead('{}', () => b.setModelEngineOverride('anthropic', 'claude-opus-5', 'codex'));
     expect(Object.keys(persisted(key))).toEqual(['anthropic:claude-opus-5']);
 
     await locks.settle();
     expect(persisted(key)).toEqual({
       'xd:gpt-5.5': { agent: 'cc' },
-      'anthropic:claude-opus-5': { agent: 'pi' },
+      'anthropic:claude-opus-5': { agent: 'codex' },
     });
-    expect(a.getModelEngineOverride('anthropic', 'claude-opus-5')).toBe('pi');
+    expect(a.getModelEngineOverride('anthropic', 'claude-opus-5')).toBe('codex');
     expect(b.getModelEngineOverride('xd', 'gpt-5.5')).toBe('cc');
   });
 
@@ -531,13 +531,13 @@ describe('modelEnginePrefs store · 跨 renderer 并发写', () => {
     const key = a.__STORAGE_KEY;
     a.setModelEngineOverride('xd', 'gpt-5.5', 'cc');
     // B 在同一条上改成 pi,基底是 A 写回之前的空表。
-    withStaleRead('{}', () => b.setModelEngineOverride('xd', 'gpt-5.5', 'pi'));
+    withStaleRead('{}', () => b.setModelEngineOverride('xd', 'gpt-5.5', 'codex'));
     await locks.settle();
     // A 的重放先跑(先入队),把 cc 写回;B 的重放随后把它改成自己那次显式选择 pi。
     // 同一条 key 上两次显式选择本来就要分先后 —— 重放保证的是「最后一次显式选择真的落盘」,
     // 而不是把先写者的值凭空留下。A 那边的缓存由 storage 事件拉齐(见上一组用例)。
-    expect(persisted(key)).toEqual({ 'xd:gpt-5.5': { agent: 'pi' } });
-    expect(b.getModelEngineOverride('xd', 'gpt-5.5')).toBe('pi');
+    expect(persisted(key)).toEqual({ 'xd:gpt-5.5': { agent: 'codex' } });
+    expect(b.getModelEngineOverride('xd', 'gpt-5.5')).toBe('codex');
   });
 
   it('重放与 storage 事件不互相回滚:迟到的旧事件仍被重读挡下', async () => {
@@ -590,14 +590,14 @@ describe('modelEnginePrefs store · 跨 renderer 并发写', () => {
     const key = `${a.__STORAGE_KEY}:owner-a`;
 
     a.setModelEngineOverride('xd', 'gpt-5.5', 'cc');
-    withStaleRead('{}', () => b.setModelEngineOverride('anthropic', 'claude-opus-5', 'pi'));
+    withStaleRead('{}', () => b.setModelEngineOverride('anthropic', 'claude-opus-5', 'codex'));
     // 调和还在锁队列里排着,用户就登出了。
     a.setModelEnginePrefsOwner(null);
     await settleAll();
 
     expect(persisted(key)).toEqual({
       'xd:gpt-5.5': { agent: 'cc' },
-      'anthropic:claude-opus-5': { agent: 'pi' },
+      'anthropic:claude-opus-5': { agent: 'codex' },
     });
     // 旧分区的内容不会被灌进当前(未登录)分区的内存态。
     expect(a.getModelEngineOverride('xd', 'gpt-5.5')).toBeUndefined();
@@ -617,16 +617,16 @@ describe('modelEnginePrefs store · 跨 renderer 并发写', () => {
     a.setModelEngineOverride('xd', 'gpt-5.5', 'cc');
     await settleAll();
     // ③ B 这才 persist(基底是 ① 的旧快照)→ A 那条被整表覆盖掉。
-    withStaleRead('{}', () => b.setModelEngineOverride('anthropic', 'claude-opus-5', 'pi'));
-    expect(persisted(key)).toEqual({ 'anthropic:claude-opus-5': { agent: 'pi' } });
+    withStaleRead('{}', () => b.setModelEngineOverride('anthropic', 'claude-opus-5', 'codex'));
+    expect(persisted(key)).toEqual({ 'anthropic:claude-opus-5': { agent: 'codex' } });
 
     // ④ 事件驱动的调和补回。
     await settleAll();
     expect(persisted(key)).toEqual({
       'xd:gpt-5.5': { agent: 'cc' },
-      'anthropic:claude-opus-5': { agent: 'pi' },
+      'anthropic:claude-opus-5': { agent: 'codex' },
     });
-    expect(a.getModelEngineOverride('anthropic', 'claude-opus-5')).toBe('pi');
+    expect(a.getModelEngineOverride('anthropic', 'claude-opus-5')).toBe('codex');
     expect(b.getModelEngineOverride('xd', 'gpt-5.5')).toBe('cc');
 
     // ⑤ 收敛:静默之后不再互相触发。

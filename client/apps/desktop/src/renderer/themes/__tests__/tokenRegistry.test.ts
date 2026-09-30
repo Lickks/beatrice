@@ -90,10 +90,10 @@ describe('主题注册表 · Ask/Plan badge 文字语义', () => {
 /**
  * 统一模型选择器 badge 行的**引擎徽标标识色**(2026-08-17 review 第三项)。
  *
- * 原状:三支色以裸 hex 常量住在 `UnifiedModelRow.tsx` 里,徽标底(14%)、描边(30%)与
- * PiMark 的 currentColor 都从它派生 —— 组件持有一份、主题层一份都没有,换肤 / 双模式
- * 交付门槛在这三处完全失效。迁进注册表后锁两件事:
- *   ① 三个 token 都注册了,且 **light === dark** —— 「这一行挂在哪个引擎上」是身份信号,
+ * 原状:两支色以裸 hex 常量住在 `UnifiedModelRow.tsx` 里,徽标底(14%)与描边(30%)
+ * 都从它派生 —— 组件持有一份、主题层一份都没有,换肤 / 双模式交付门槛在这两处完全
+ * 失效。迁进注册表后锁两件事(本仓统一选择器不接 Pi,只登记 cc/codex 两支色):
+ *   ① 两个 token 都注册了,且 **light === dark** —— 「这一行挂在哪个引擎上」是身份信号,
  *      不表达界面明暗层次,同值是有意决策,不是漏配 dark;
  *   ② 组件只经 `var(--engine-badge-*)` 消费,不留 hex 副本(留一份就会两边漂移)。
  */
@@ -101,7 +101,6 @@ describe('主题注册表 · 引擎徽标标识色', () => {
   const ENGINE_BADGE_TOKENS = {
     'engine-badge-cc': '#d97757',
     'engine-badge-codex': '#7a9dff',
-    'engine-badge-pi': '#a78bfa',
   } as const;
 
   it.each(Object.entries(ENGINE_BADGE_TOKENS))(

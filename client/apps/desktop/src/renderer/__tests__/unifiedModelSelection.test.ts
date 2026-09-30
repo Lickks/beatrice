@@ -457,7 +457,7 @@ describe('会话内形态(同引擎过滤 / pinnedEngine)', () => {
     });
     expect(forced.engine).toBe('cc');
     // 不在候选内的 forceEngine 忽略(防御脏数据),回落正常链。
-    const ignored = resolveUnifiedRowConfig({ entry: codexOnly, forceEngine: 'pi' });
+    const ignored = resolveUnifiedRowConfig({ entry: codexOnly, forceEngine: 'cc' });
     expect(ignored.engine).toBe('codex');
   });
 

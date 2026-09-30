@@ -159,7 +159,7 @@ describe('modelFavorites store', () => {
     const lower = m.addModelFavorite({ ...OPUS, effort: 'low' });
     expect(lower).not.toBe(first);
     // 引擎不同。
-    const pi = m.addModelFavorite({ ...OPUS, agent: 'pi', effort: 'high' });
+    const pi = m.addModelFavorite({ ...OPUS, agent: 'codex', effort: 'high' });
     // Fast 不同。
     const fast = m.addModelFavorite({ ...OPUS, effort: 'high', fast: true });
     // 「跟随推荐档」(effort 缺省)与显式 high 是两种配置。
@@ -217,12 +217,12 @@ describe('modelFavorites store', () => {
     const a = m.addModelFavorite({ ...OPUS, effort: 'high' });
     const b = m.addModelFavorite({ ...OPUS, effort: 'low' });
 
-    m.updateModelFavorite(a, { agent: 'pi', effort: 'max', fast: true });
+    m.updateModelFavorite(a, { agent: 'codex', effort: 'max', fast: true });
     expect(m.getModelFavorite(a)).toEqual({
       uid: a,
       providerId: 'anthropic',
       modelId: 'claude-opus-4-8',
-      agent: 'pi',
+      agent: 'codex',
       effort: 'max',
       fast: true,
     });

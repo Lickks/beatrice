@@ -16,7 +16,6 @@ import { EFFORT_TIER_COLORS, PRICE_TIER_COLORS } from '@/themes/effortTierColors
 
 import { ClaudeMark } from '@/components/icons/ClaudeMark';
 import { CodexMark } from '@/components/icons/CodexMark';
-import { PiMark } from '@/components/icons/PiMark';
 import type { ModelPickerLayout } from '@/state/modelPickerLayout';
 
 import { agentOptionOf } from './agentOptions';
@@ -31,15 +30,12 @@ import {
 
 /**
  * badge 样式的引擎徽标底色 —— 一律走**语义 token**(themes/colors.ts 的
- * `engine-badge-*`),这里只持有变量名,不留任何 hex 字面量:数值正本在注册处,
- * 那边也写清了三支色各自的来源与「light / dark 同值是有意决策」的理由。
- * 徽标底(14%)与描边(30%)由下面的 color-mix 从**同一个 var** 派生,PiMark 的
- * currentColor 也接它 —— 一处改色三处同步,不会出现组件与主题各画各的。
+ * `engine-badge-*`),这里只持有变量名,不留任何 hex 字面量:数值正本在注册处。
+ * 本仓统一面板不接 Pi(SELECTABLE_VENDORS 只有 cc/codex),只保留两支色。
  */
 const ENGINE_BADGE_TINT: Record<UnifiedEngine, string> = {
   cc: 'var(--engine-badge-cc)',
   codex: 'var(--engine-badge-codex)',
-  pi: 'var(--engine-badge-pi)',
 };
 
 /**
@@ -299,18 +295,14 @@ export function UnifiedModelRow({
     const badgeMark =
       config.engine === 'cc' ? (
         <ClaudeMark size={13} variant="brand" />
-      ) : config.engine === 'codex' ? (
-        <CodexMark size={14} variant="brand" />
       ) : (
-        // PiMark 上游无官方品牌色,只有 currentColor 一条路 —— 底色由下面 badgeStyle 的
-        // `color` 给,取的就是 ENGINE_BADGE_TINT.pi,不在这里手抄第二份色号。
-        <PiMark size={13} />
+        <CodexMark size={14} variant="brand" />
       );
     const badgeStyle = {
       backgroundColor: `color-mix(in srgb, ${tint} 14%, transparent)`,
       boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${tint} 30%, transparent)`,
-      // 给 currentColor 兜底(pi 的 mark 靠它染色);cc / codex 的 brand variant 自带
-      // 固定配色,继承下来的 color 用不上。
+      // cc / codex 的 brand variant 自带固定配色,继承下来的 color 用不上;保留字段
+      // 只是不打破 badgeStyle 的既有形状。
       color: tint,
     };
     return (

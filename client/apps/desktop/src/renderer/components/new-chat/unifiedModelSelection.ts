@@ -28,14 +28,15 @@ import type { ModelFavoriteItem } from '@/state/modelFavorites';
 /** 引擎在**选择器 / 草稿链路**里的口径(vendor);catalog / capabilities 侧是 AgentKind。 */
 export type UnifiedEngine = SelectableVendor;
 
-/** vendor → AgentKind(查目录 / 能力 / 记忆时用)。 */
+/** vendor → AgentKind(查目录 / 能力 / 记忆时用)。本仓 UnifiedEngine 不含 Pi
+ * (SelectableVendor 只有 cc/codex,SELECTABLE_VENDORS 现状同口径)。 */
 export function agentKindOfEngine(engine: UnifiedEngine): AgentKind {
-  return engine === 'cc' ? 'claude-code' : engine === 'codex' ? 'codex' : 'pi';
+  return engine === 'cc' ? 'claude-code' : 'codex';
 }
 
-/** AgentKind → vendor(落 store / draft 时用)。未知值回落 cc,与既有 sanitize 方向一致。 */
+/** AgentKind → vendor(落 store / draft 时用)。未知值(含 Pi)回落 cc,与既有 sanitize 方向一致。 */
 export function engineOfAgentKind(agent: AgentKind): UnifiedEngine {
-  return agent === 'codex' ? 'codex' : agent === 'pi' ? 'pi' : 'cc';
+  return agent === 'codex' ? 'codex' : 'cc';
 }
 
 /**
