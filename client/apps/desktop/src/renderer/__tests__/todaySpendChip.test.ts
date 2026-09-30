@@ -280,6 +280,15 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(compact(source)).toContain(compact('isClaudeSubscriptionAlerting,'));
     expect(compact(source)).not.toContain(compact('function isClaudeSubscriptionAlerting('));
     expect(compact(source)).not.toContain(compact('function hasAlertingClaudeSessionWindow('));
+    // 告警只染达到条件的那一段:窗口自身 alerting 优先，chip 上一个都没达标时才整条兜底
+    // (受限但看不出哪个窗口告警的情况，如 headers rejected)。
+    expect(compact(source)).toContain(compact('isClaudeUsageWindowAlerting(fiveHour)'));
+    expect(compact(source)).toContain(compact('isClaudeUsageWindowAlerting(weekly.window)'));
+    expect(compact(source)).toContain(
+      compact('const hasAlertingChipWindow = chipWindows.some((window) => window.alerting);'),
+    );
+    expect(compact(source)).toContain(compact('!hasAlertingChipWindow &&'));
+    expect(compact(source)).toContain(compact('function interpolateRemaining('));
     // Claude 订阅 / bridge 订阅不读 gateway quota (不反映订阅花费); 默认路由 key reconcile
     // 完成前形态未定, 同样不放行网关 quota 读 (避免形态闪切)。这些前置条件收敛到
     // isClaudeGateway 里, 由 usesGatewayQuota 统一放行 quota 读取。
