@@ -1344,9 +1344,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 6. send 并在 onAccepted 中落库 user prompt（不要 close session）。
     // onAccepted 失败表示产品层输入没有完成接受，必须按 pre-dispatch failure 收口，
     // 不继续等待 terminal event，避免无人值守 run 永久挂起。
-    // 静默运行:成功 run 默认已由 scheduler 标记为静默;这里只给 agent 一条隐藏协议,
-    // 告知"有事才主动上报"。落库仍保留用户原始 prompt,避免运行历史暴露工具协议。
-    const promptToSend = `${schedule.prompt}${holder.preRunHookOutput ?? ''}${
+    // 每轮都把 ctx.firedAt 作为隐藏运行上下文交给 agent,避免模型拿会话 current_date
+    // 覆盖调度器已经落定的时间窗口。静默运行:成功 run 默认已由 scheduler 标记为
+    // 静默;这里只给 agent 一条隐藏协议,告知"有事才主动上报"。落库仍保留用户原始
+    // prompt,避免运行历史暴露工具协议。
+    const promptToSend = `${schedule.prompt}${holder.preRunHookOutput ?? ''}${buildScheduledRunContextInstruction(schedule, ctx)}${
       schedule.silentWhenIdle ? buildSilentRunInstruction() : ''
     }`;
     let sendError: string | undefined;
@@ -1712,7 +1714,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
   ): Promise<FireResult> {
     const sq = this.deps.schedulerQueue;
     if (!sq) throw new Error('fireHeartbeatViaQueue requires schedulerQueue dep');
-    const promptToSend = `${schedule.prompt}${holder.preRunHookOutput ?? ''}${
+    const promptToSend = `${schedule.prompt}${holder.preRunHookOutput ?? ''}${buildScheduledRunContextInstruction(schedule, ctx)}${
       schedule.silentWhenIdle ? buildSilentRunInstruction() : ''
     }`;
     const origin = {
@@ -2741,6 +2743,44 @@ export class MakerScheduleRunner implements ScheduleRunner {
       /* notifier 已做兜底，再炸只能 swallow */
     }
   }
+}
+
+/**
+ * 每次 fire 注入的权威时间上下文。UI / DB 仍展示用户原始 prompt；这里只让 agent
+ * 明确知道本轮 run.firedAt；具体查询时间范围仍由任务 prompt 决定。
+ * 采用 epoch ms + UTC ISO，避免 UTC 日期与任务时区的壁钟日期被直接比较。
+ */
+export function buildScheduledRunContextInstruction(
+  schedule: Pick<Schedule, 'timezone'>,
+  ctx: Pick<FireContext, 'firedAt'>,
+): string {
+  const zonedParts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: schedule.timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(ctx.firedAt)
+      .filter((part) => part.type !== 'literal')
+      .map((part) => [part.type, part.value]),
+  );
+  const hour = zonedParts.hour === '24' ? '00' : zonedParts.hour;
+  const firedAtInScheduleTimezone = `${zonedParts.year}-${zonedParts.month}-${zonedParts.day}T${hour}:${zonedParts.minute}:${zonedParts.second}[${schedule.timezone}]`;
+  return [
+    '',
+    '',
+    '---',
+    '[Scheduled run context]',
+    `firedAtEpochMs: ${ctx.firedAt}`,
+    `firedAtUtc: ${new Date(ctx.firedAt).toISOString()}`,
+    `firedAtInScheduleTimezone: ${firedAtInScheduleTimezone}`,
+    'These timestamps identify when this run was triggered, not when a queued run started processing. Use the task instructions to determine the requested time range.',
+  ].join('\n');
 }
 
 /**
