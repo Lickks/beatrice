@@ -2256,9 +2256,24 @@ async function callCuaMcpToolWithTypeTextChunks(
   let processedChunks = 0;
   for (let index = 0; index < chunks.length; index += 1) {
     const chunk = chunks[index];
-    signal?.throwIfAborted();
-    assertActive();
-    lastResult = await callCuaMcpTool(entry, name, { ...args, text: chunk }, timeoutMs, signal);
+    let attempted = false;
+    try {
+      signal?.throwIfAborted();
+      assertActive();
+      attempted = true;
+      lastResult = await callCuaMcpTool(entry, name, { ...args, text: chunk }, timeoutMs, signal);
+    } catch (error) {
+      // A completed prefix must survive cancellation/yield/transport errors.
+      // Never encourage replay of the whole string or guess the in-flight chunk.
+      throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+        outcomeUnknown: attempted || inserted > 0,
+        inputProgress: {
+          completed_chars: inserted,
+          attempted_chars: attempted ? Array.from(chunk).length : 0,
+          remaining_chars: Array.from(chunks.slice(index + (attempted ? 1 : 0)).join('')).length,
+        },
+      });
+    }
     const resultObject = objectValue(lastResult);
     processedChunks += 1;
     const outcome = computerResultOutcome(name, lastResult);
@@ -3409,13 +3424,19 @@ export async function callComputerDriverTool(
     });
     if (signal?.aborted) {
       await cleanupCuaMcpSessionAfterError(sessionId, entry).catch(() => undefined);
-      throw new ComputerDriverError('Computer Use cancelled. An action already dispatched may have taken effect; observe before acting again.', 'REQUEST_CANCELLED', getComputerTool(name)?.readOnly !== true);
+      throw Object.assign(
+        new ComputerDriverError('Computer Use cancelled. An action already dispatched may have taken effect; observe before acting again.', 'REQUEST_CANCELLED', getComputerTool(name)?.readOnly !== true),
+        { inputProgress: (err as { inputProgress?: unknown })?.inputProgress },
+      );
     }
     if (shouldCleanupCuaMcpSessionAfterError(err)) {
       const cleanup = cleanupCuaMcpSessionAfterError(sessionId, entry);
       if (getComputerTool(name)?.readOnly !== true) {
         await cleanup.catch(() => undefined);
-        throw new ComputerDriverError('Driver connection failed during an action. Its outcome is unknown; the action was not replayed. Take fresh state before continuing.', 'ACTION_OUTCOME_UNKNOWN', true);
+        throw Object.assign(
+          new ComputerDriverError('Driver connection failed during an action. Its outcome is unknown; the action was not replayed. Take fresh state before continuing.', 'ACTION_OUTCOME_UNKNOWN', true),
+          { inputProgress: (err as { inputProgress?: unknown })?.inputProgress },
+        );
       }
       if (shouldUseCliFallbackAfterError(name, err)) {
         try {

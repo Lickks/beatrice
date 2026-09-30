@@ -1539,6 +1539,7 @@ describe('computer mcp integration', () => {
       pid: 123, window_id: 7, text: 'a'.repeat(850),
     }, { sessionId: 'text-interrupted' })).rejects.toMatchObject({
       code: 'ACTION_OUTCOME_UNKNOWN', outcomeUnknown: true,
+      inputProgress: { completed_chars: 400, attempted_chars: 400, remaining_chars: 50 },
     });
     expect(typed).toBe(2);
     expect(mcpConnectMock).toHaveBeenCalledTimes(1);
