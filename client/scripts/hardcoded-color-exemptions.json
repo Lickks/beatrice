@@ -173,5 +173,20 @@
   "glob": "apps/desktop/src/main/sessionChibiToastHtml.ts",
   "reason": "会话终态角落 Q 版是独立透明 BrowserWindow 的自包含 HTML,拿不到 renderer token;色值与 oauthResultPage 品牌卡同源(深底 #2A2828 / 浅底 #FBFBFB / 标题 #252222)",
   "owner": "session-chibi-toast"
+ },
+ {
+  "glob": "scripts/shared/design-inventory.mjs",
+  "reason": "台账生成器里说明 Token 计数口径的 `hsl(var(--token)` 字样,是匹配器自述不是组件色值",
+  "owner": "design-system"
+ },
+ {
+  "glob": "scripts/__tests__/design-inventory.test.mjs",
+  "reason": "钉死共享颜色匹配器行为的样例串(hex/rgb/rgba/hsl/hsla),同 tokenRegistry.test.ts 先例",
+  "owner": "design-system"
+ },
+ {
+  "glob": "docs/design-rules/design-inventory.md",
+  "reason": "台账 GENERATED 区块自述计数口径(`hsl(var(--token)`),同 DESIGN.md 文档示例先例",
+  "owner": "design-system"
  }
 ]
