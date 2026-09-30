@@ -38,7 +38,7 @@ def test_cross_account_workspace_file_access_denied(cp: Cp, tmp_account) -> None
 
 @pytest.mark.case("I-02")
 def test_token_rejected_on_unassigned_node(me) -> None:
-    node_b_url = "http://10.0.9.227:8790"
+    node_b_url = "http://10.0.9.217:8790"
     from lab import http
 
     r = http(

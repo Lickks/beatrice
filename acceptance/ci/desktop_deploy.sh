@@ -20,5 +20,5 @@ git merge --ff-only -q "$CI_COMMIT_SHA"
 
 cd client
 # AWB_ACC_NO_BACKGROUND_THROTTLE：dev 窗口被用户别的窗口盖住时不降速，免得用例偶发卡住。
-AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL="${ACC_CP_URL:-http://10.0.9.227:8788}" AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
+AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL="${ACC_CP_URL:-http://10.0.9.217:8788}" AWB_ACC_NO_BACKGROUND_THROTTLE=1 \
   bun run restart:desktop:remote --region=global --isolated=dev
