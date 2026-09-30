@@ -20,6 +20,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import * as blobStore from './blobStore';
+import { normalizeBase64Payload, parseDataUrl } from './dataUrl';
 import { ingestMedia } from './ingest';
 import type { LedgerDb } from './ledger';
 
@@ -177,10 +178,17 @@ export function safeGeneratedImageFilename(raw: string): string {
   return 'generated-image.png';
 }
 
+/**
+ * 生成图 data URL 可达数百万字符;不对整段 base64 载荷跑带捕获组的正则
+ * (大图在这类正则上有可观的回溯/内存代价),改用结构性解析(indexOf 切分 +
+ * 逐字符扫描,零正则)。
+ */
 function parseDataImageUrl(url: string): { mimeType: string; buffer: Buffer } | null {
-  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(url);
-  if (!match) return null;
-  return { mimeType: match[1], buffer: Buffer.from(match[2], 'base64') };
+  const parsed = parseDataUrl(url);
+  if (!parsed || !parsed.base64 || !/^image\/[a-zA-Z0-9.+-]+$/.test(parsed.mimeType)) return null;
+  const payload = normalizeBase64Payload(parsed.payload);
+  if (payload === null) return null;
+  return { mimeType: parsed.mimeType, buffer: Buffer.from(payload, 'base64') };
 }
 
 /**

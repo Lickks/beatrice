@@ -1,4 +1,5 @@
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { base64DecodedByteLength, parseDataUrl } from './dataUrl.js';
 
 const MAX_LOG_STRING_CHARS = 20_000;
 const MAX_LOG_DEPTH = 24;
@@ -11,19 +12,18 @@ function boundedText(value: string): string {
   return `${redacted.slice(0, MAX_LOG_STRING_CHARS)}...[truncated ${redacted.length - MAX_LOG_STRING_CHARS} chars]`;
 }
 
+/**
+ * data URL 摘要:参考图展开成 base64 后单段可达数百万字符,不能对整段载荷跑
+ * 带捕获组的正则(大图会在这里付出可观的回溯/内存代价);改用结构性解析
+ * (parseDataUrl / base64DecodedByteLength,逐字符扫描,零正则)。
+ */
 function dataUrlSummary(value: string): string | null {
-  const match = /^data:([^;,]+)(;base64)?,([\s\S]*)$/i.exec(value);
-  if (!match) return null;
-  const mimeType = match[1].toLowerCase();
-  const encoded = match[3].replace(/\s/g, '');
-  const bytes = match[2]
-    ? Math.max(
-        0,
-        Math.floor((encoded.length * 3) / 4) -
-          (encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0),
-      )
-    : Buffer.byteLength(encoded, 'utf8');
-  return `[data URL mime=${mimeType} bytes=${bytes}]`;
+  const parsed = parseDataUrl(value);
+  if (!parsed) return null;
+  const bytes = parsed.base64
+    ? base64DecodedByteLength(parsed.payload)
+    : Buffer.byteLength(parsed.payload.replace(/\s/g, ''), 'utf8');
+  return `[data URL mime=${parsed.mimeType} bytes=${bytes}]`;
 }
 
 function urlForLog(rawUrl: string, stripFragment: boolean): string {
