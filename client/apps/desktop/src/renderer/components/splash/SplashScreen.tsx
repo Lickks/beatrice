@@ -136,18 +136,19 @@ export function SplashScreen() {
   });
 
   const splashLifecycleActive =
-    realPhase !== 'fading_out' &&
-    realPhase !== 'splash_done' &&
-    realPhase !== 'splash_skipped';
+    realPhase !== 'fading_out' && realPhase !== 'splash_done' && realPhase !== 'splash_skipped';
 
   useEffect(() => {
-    if (prevCoverHeldRef.current && !coverHeld && (realPhase === 'splash_done' || realPhase === 'splash_skipped')) {
-      // reduced-motion 把 --splash-fade-duration 置 0ms。再留 500ms 透明全屏层
-      // 会吞掉主界面刚露出时的点击(层未 pointer-events:none)。
-      if (reducedMotion) {
-        prevCoverHeldRef.current = coverHeld;
-        return;
-      }
+    const splashFinished = realPhase === 'splash_done' || realPhase === 'splash_skipped';
+    // If reduced-motion is enabled while the shell fade is in progress, the
+    // effect cleanup cancels its timer. Clear the in-flight fade explicitly so
+    // the Splash can still report completion and unmount.
+    if (reducedMotion && !coverHeld && splashFinished) {
+      setShellCoverFading(false);
+      prevCoverHeldRef.current = coverHeld;
+      return;
+    }
+    if (prevCoverHeldRef.current && !coverHeld && splashFinished) {
       setShellCoverFading(true);
       const timer = window.setTimeout(() => setShellCoverFading(false), 500);
       prevCoverHeldRef.current = coverHeld;
@@ -158,6 +159,19 @@ export function SplashScreen() {
   }, [coverHeld, holdAfterDone, realPhase, reducedMotion]);
 
   const shellCoverVisible = holdAfterDone || shellCoverFading;
+  // The cover-release effect below sets shellCoverFading in a subsequent
+  // render. Include that one-render handoff window in the lock so completion
+  // cannot be reported before the fade state is visible to this component.
+  const shellCoverFadePending =
+    !reducedMotion &&
+    prevCoverHeldRef.current &&
+    !coverHeld &&
+    (realPhase === 'splash_done' || realPhase === 'splash_skipped');
+  const splashCanUnmount =
+    !fixture &&
+    (realPhase === 'splash_done' || realPhase === 'splash_skipped') &&
+    !shellCoverVisible &&
+    !shellCoverFadePending;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -185,9 +199,20 @@ export function SplashScreen() {
     }
   }, [realPhase, handoff]);
 
+  // 布局锁定要覆盖整个 opacity fade；只有 Splash 真正进入 done/skipped 并卸载后，
+  // 未登录分支才允许 LoginBrandStage 切到带面板避让的登录布局。
+  const splashExitCompletedRef = useRef(false);
+  useEffect(() => {
+    if (splashExitCompletedRef.current) return;
+    if (splashCanUnmount) {
+      splashExitCompletedRef.current = true;
+      handoff.reportSplashExitCompleted();
+    }
+  }, [handoff, splashCanUnmount]);
+
   // dev fixture 激活时冻结停留:真实生命周期跑完也不退场,供状态遍历/视觉走查
   // (readSplashPhaseFixture 在 PROD 恒 null,本分支不可达)。
-  if (!fixture && (realPhase === 'splash_done' || realPhase === 'splash_skipped') && !shellCoverVisible) {
+  if (splashCanUnmount) {
     return null;
   }
 
