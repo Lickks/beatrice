@@ -6188,7 +6188,8 @@
       "dismissTitle": "이 중단 알림 닫기"
     },
     "unreadFailedScheduleBanner": {
-      "text": "일부 예약 작업이 완료되지 않았습니다. 실행 기록을 확인하세요."
+      "text": "일부 예약 작업이 완료되지 않았습니다. 실행 기록을 확인하세요.",
+      "dismissTitle": "지난 실패 알림 닫기"
     },
     "worktreeRestoreBanner": {
       "text": "이 세션의 워크트리가 정리되었습니다(디렉터리가 존재하지 않음).",

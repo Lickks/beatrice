@@ -1575,7 +1575,7 @@ export function CCAgentSessionView({
   // device-link 远程会话用被控端经隧道带来的 providers(per-provider,fast 判定与本地同口径)。
   // AWB 会话用 Server catalog 合成 ProviderView。
   const { providers: localProviders } = useProviders();
-  const { mode: authMode, user: authUser } = useAuth();
+  const { mode: authMode, user: authUser, dataOwnerId } = useAuth();
   const { providers: deviceProviders } = useDeviceProviders(remoteDeviceId);
   // `ssh://host/dir` 项目的模型同样来自 Server catalog(本机 provider 目录里根本没有
   // 它的来源), 只按 remoteHostId 判会让 SSH 会话拿不到模型列表。口径与输入框一致。
@@ -4384,6 +4384,7 @@ export function CCAgentSessionView({
             {!errorTailMsg &&
               !interruptedFromSession &&
               scheduleSessionInfo?.hasFailedRun &&
+              scheduleSessionInfo.latestFailedRun &&
               !syntheticContinuationPending &&
               !error &&
               !credentialSwitchWait &&
@@ -4392,6 +4393,9 @@ export function CCAgentSessionView({
               sessionId && (
                 <UnreadFailedScheduleBanner
                   key={sessionId}
+                  dataOwnerId={dataOwnerId}
+                  sessionId={sessionId}
+                  latestFailedRun={scheduleSessionInfo.latestFailedRun}
                   style={{ width: inputWidth }}
                   className="py-1"
                 />
