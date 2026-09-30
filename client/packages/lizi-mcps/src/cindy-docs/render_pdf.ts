@@ -19,7 +19,9 @@ import { z } from 'zod';
 import type { DocsToolRegistry } from '../cindy_docsToolRegistry.js';
 import {
   assertOutputExtension,
+  commitDocsOutput,
   describeOutput,
+  docsReadOptions,
   DocsPathError,
   isAwbRoot,
   prepareInputPath,
@@ -80,6 +82,7 @@ const LOCAL_RESOURCE_MIME_TYPES: Record<string, string> = {
 
 interface ResourceSnapshotContext {
   root: string;
+  sessionCtx?: DocsMcpSessionCtx;
   totalBytes: number;
   resourceReferences: number;
   cache: Map<string, string>;
@@ -806,7 +809,8 @@ async function snapshotLocalResource(
   const lexicalCacheKey = `${path.resolve(absPath)}\0${mimeOverride ?? ''}`;
   const lexicalCached = context.lexicalCache.get(lexicalCacheKey);
   if (lexicalCached) return `${lexicalCached}${fragment}`;
-  const preparedPath = await prepareInputPath(context.root, absPath);
+  const prepared = await prepareInputPath(context.root, absPath, context.sessionCtx, 'render_pdf');
+  const preparedPath = prepared.abs;
   const cacheKey = `${path.resolve(preparedPath)}\0${mimeOverride ?? ''}`;
   const cached = context.cache.get(cacheKey);
   if (cached) return `${cached}${fragment}`;
@@ -825,6 +829,8 @@ async function snapshotLocalResource(
         `本地资源过大: ${preparedPath}`,
         `这份本地资源有 ${(size / 1024 / 1024).toFixed(1)} MB,超过单个资源上限(8 MB)。请压缩或改成更小的 data URI。`,
       ),
+    undefined,
+    docsReadOptions(prepared),
   );
   const afterDirectory = await captureDirectorySnapshot(resourceDirectory);
   if (!sameDirectorySnapshot(beforeDirectory, afterDirectory)) {
@@ -867,9 +873,11 @@ async function inlineLocalResources(
   html: string,
   expectedSourceDirectory?: DirectorySnapshot,
   initialDirectorySnapshots?: Map<string, DirectorySnapshot>,
+  sessionCtx?: DocsMcpSessionCtx,
 ): Promise<string> {
   const context: ResourceSnapshotContext = {
     root,
+    sessionCtx,
     totalBytes: 0,
     resourceReferences: 0,
     cache: new Map(),
@@ -1070,20 +1078,22 @@ export function registerRenderPdfTool(
       try {
         const root = resolveSessionRoot(sessionCtx);
         assertOutputExtension(outPath, '.pdf');
-        const abs = await prepareOutputPath(root, outPath, overwrite);
+        const prepared = await prepareOutputPath(root, outPath, overwrite, sessionCtx, 'render_pdf');
+        const abs = prepared.abs;
 
-        // --- AWB: 远程文件 + 跳过本机资源内联 ---
+        // --- AWB/SSH: 远程文件 + 跳过本机资源内联 ---
         let snapshotHtml: string;
         if (isAwbRoot(root)) {
-          // ponytail: AWB 跳过 inlineLocalResources(远端文件不在本机),
+          // ponytail: AWB/SSH 跳过 inlineLocalResources(远端文件不在本机),
           // HTML 必须自包含(内联样式/图片)。readRemoteFile 读 htmlPath。
           let sourceHtml: string;
           if (hasPath) {
-            const relPath = await prepareInputPath(root, htmlPath!);
+            const relPathPrepared = await prepareInputPath(root, htmlPath!, sessionCtx, 'render_pdf');
+            const relPath = relPathPrepared.abs;
             if (!readRemoteFile) {
               throw new DocsPathError(
                 'REMOTE_SESSION_UNSUPPORTED',
-                'AWB 会话读取远程 HTML 文件需要 readRemoteFile 回调',
+                'AWB/SSH 会话读取远程 HTML 文件需要 readRemoteFile 回调',
                 '请改用 html 参数传入内联 HTML 源码。',
               );
             }
@@ -1102,16 +1112,24 @@ export function registerRenderPdfTool(
           }
           snapshotHtml = sourceHtml;
         } else {
-          // --- 本机: 原有流程 ---
-          const sourcePath = hasPath ? await prepareInputPath(root, htmlPath!) : undefined;
+          // --- 本机: 边界钳制 → 会话权限 → 快照 → 有界读取 → 内联 ---
+          const sourcePrepared = hasPath ? await prepareInputPath(root, htmlPath!, sessionCtx, 'render_pdf') : undefined;
+          const sourcePath = sourcePrepared?.abs;
           const sourceDirectory = sourcePath
             ? await captureDirectorySnapshot(path.dirname(sourcePath))
             : undefined;
           const initialDirectorySnapshots = sourceDirectory
             ? new Map([[path.resolve(path.dirname(sourcePath!)), sourceDirectory]])
             : undefined;
+          // Capture the source's canonical relative location before reading. Keep the
+          // lexical root prefix (macOS commonly exposes /var as /private/var through
+          // realpath) so later resource boundary checks use the same root spelling.
+          // The bounded reader below verifies the source identity and root again; using
+          // this stable relative location prevents a parent-path rebind from changing
+          // the resource base between the HTML snapshot and inlining.
           const sourceSnapshotPath = sourcePath
             ? await (async () => {
+                if (sourcePrepared?.authorizedOutsideWorkdir) return sourcePath;
                 const [realRoot, realSource] = await Promise.all([
                   fs.realpath(root),
                   fs.realpath(sourcePath),
@@ -1138,6 +1156,8 @@ export function registerRenderPdfTool(
                     `HTML 过大: ${bytes} 字节`,
                     `这份 HTML 有 ${(bytes / 1024 / 1024).toFixed(1)} MB,超出 PDF 渲染上限(16 MB)。请压缩内联图片/字体或拆分文档后重试。`,
                   ),
+                undefined,
+                sourcePrepared ? docsReadOptions(sourcePrepared) : undefined,
               )
             : undefined;
           const sourceHtml = sourceBytes ? decodeUnicodeText(sourceBytes, 'HTML') : html!;
@@ -1157,6 +1177,7 @@ export function registerRenderPdfTool(
             sourceHtml,
             sourceDirectory,
             initialDirectorySnapshots,
+            sessionCtx,
           );
         }
         const palette = resolveDocsTheme((theme ?? DEFAULT_DOCS_THEME) as DocsThemeName);
@@ -1206,7 +1227,7 @@ export function registerRenderPdfTool(
             {},
           );
         }
-        await writeDocsOutput({ root, path: abs, data: buffer, overwrite });
+        await commitDocsOutput(writeDocsOutput, root, prepared, buffer, overwrite);
 
         const described = describeOutput(root, abs, buffer.byteLength);
         const warnings: string[] = [];
