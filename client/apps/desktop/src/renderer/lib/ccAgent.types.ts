@@ -274,6 +274,12 @@ export interface Session {
    */
   extraDirs: string[];
   /**
+   * 用户逐目录明确授予的附加可读写目录(绝对路径)。与 extraDirs(只读引用)是
+   * 独立的轴,不从 extraDirs 推导。未升级到迁移之前的老 session 默认 []。
+   * 可选:构造点尚未接入前按 undefined 处理,等同空数组。
+   */
+  writableDirs?: string[];
+  /**
    * Remote codex (P2): 远端 SSH host alias (`@cindy/maker-remote-ssh`
    * ConnectionPool 里的 id)。设置后 codex agent 跑在远端机器, workingDir
    * 是远端路径。null/undefined = 本地。仅 Codex 支持。

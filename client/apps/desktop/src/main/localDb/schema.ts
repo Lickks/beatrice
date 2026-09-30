@@ -178,6 +178,12 @@ export const sessions = sqliteTable(
      */
     extraDirs: text('extra_dirs').notNull().default('[]'),
     /**
+     * Session 附加可读写目录列表(JSON 字符串数组,绝对路径)。与 extraDirs 并列的
+     * 独立轴：用户逐目录明确授予，不从 extraDirs(只读引用)推导；旧会话默认空,
+     * 不隐式提权。反序列化由 mapper 兜底(失败 fallback []),不抛错。
+     */
+    writableDirs: text('writable_dirs').notNull().default('[]'),
+    /**
      * 远端目标 host id (`@cindy/maker-remote-ssh` ConnectionPool 里的 alias)。
      * 非空 = 这个 session 跑在远端机器上 (agent 在远端、workingDir 是远端路径)。
      * 应用重启 / session 切换都能恢复远端目标; 本地 session 字段为 null,
