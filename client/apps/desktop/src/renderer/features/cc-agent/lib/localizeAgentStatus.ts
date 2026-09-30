@@ -12,6 +12,8 @@ const STATUS_KEYS = new Map<string, string>([
   ['waiting for subagents', 'ccAgent.agentStatus.waitingSubagents'],
   ['coordinating subagents', 'ccAgent.agentStatus.coordinatingSubagents'],
   ['done', 'ccAgent.agentStatus.done'],
+  ['waiting on approval', 'ccAgent.sidebar.card.awaitingPermission'],
+  ['waiting on input', 'ccAgent.sidebar.card.awaitingQuestion'],
   ['just wait', 'ccAgent.agentStatus.waiting'],
   ['working', 'ccAgent.agentStatus.working'],
   ['running', 'ccAgent.agentStatus.running'],
