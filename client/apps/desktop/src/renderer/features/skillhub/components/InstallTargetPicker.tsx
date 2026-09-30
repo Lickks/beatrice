@@ -219,12 +219,10 @@ export function InstallTargetPicker({
 
   const dialog = (
     <div className="fixed inset-0 z-[9000] flex items-center justify-center">
-      <button
-        type="button"
-        aria-label={t('skillhub.common.close')}
+      <div
+        aria-hidden="true"
         className="absolute inset-0 h-full w-full cursor-default"
         style={{ backgroundColor: 'var(--overlay-modal)' }}
-        onClick={onClose}
       />
       <div
         role="dialog"
