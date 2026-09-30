@@ -73,6 +73,8 @@ const log = createLogger('messagePersistBroadcaster');
 interface AssistantBlock {
   persistId: string;
   text: string;
+  /** Provider message identity;身份变化即视为一个新的 assistant block 边界。 */
+  agentMessageId?: string;
   agentMeta: AgentMeta | null;
   createdAt: number;
 }
@@ -81,6 +83,7 @@ const assistantBlocks = new Map<string, AssistantBlock>();
 interface SealedAssistantLateFinalCandidate {
   persistId: string;
   text: string;
+  agentMessageId?: string;
   requestId?: string;
   uuid?: string;
 }
@@ -114,12 +117,25 @@ const sealedAssistantLateFinalBySession = new Map<string, SealedAssistantLateFin
  * (见 notePersistedMessage),否则更晚到达的交互行会仅凭角色把陈旧记录重新激活,
  * 把当前这条 assistant 的终态全文写到更早那一行上。
  */
-const lastBoundaryFlushedAssistantBySession = new Map<string, { persistId: string; text: string }>();
+const lastBoundaryFlushedAssistantBySession = new Map<
+  string,
+  { persistId: string; text: string; agentMessageId?: string }
+>();
 
 function matchesSealedAssistantIdentity(
   candidate: SealedAssistantLateFinalCandidate,
   agentMeta: AgentMeta | null,
+  agentMessageId: string | undefined,
 ): boolean {
+  // provider item 身份明确不同时,不管 requestId/uuid 是否碰巧相同都不能复用——
+  // 同一 turn 里前后两条不同 assistant 消息文本相同也必须保留为两条(#2617)。
+  if (
+    candidate.agentMessageId !== undefined &&
+    agentMessageId !== undefined &&
+    candidate.agentMessageId !== agentMessageId
+  ) {
+    return false;
+  }
   if (!agentMeta) return false;
   if (candidate.requestId !== undefined && agentMeta.requestId !== undefined) {
     return candidate.requestId === agentMeta.requestId;
@@ -308,9 +324,18 @@ export function setLastAssistantTranscriptUuid(sessionId: string, uuid: string |
  * ask_user / plan_review)入队都会刷新这条记录 → role 不再是 assistant,从而"中间夹了别的
  * 消息"的两条相同文本不会被误删(与 renderer messages[last] 语义 1:1,避免误吞合法重复回复)。
  */
-const lastPersistedMsgBySession = new Map<string, { role: string; text: string; persistId: string }>();
+const lastPersistedMsgBySession = new Map<
+  string,
+  { role: string; text: string; persistId: string; agentMessageId?: string }
+>();
 
-function notePersistedMessage(sessionId: string, role: string, persistId: string, text = ''): void {
+function notePersistedMessage(
+  sessionId: string,
+  role: string,
+  persistId: string,
+  text = '',
+  agentMessageId?: string,
+): void {
   // 边界复用候选只在"交互行紧随 flush 落库"时有效:flushAssistantBlock 与
   // onInteractionMessage 在同一段同步代码里先后落库,所以 flush 之后第一条落库的不是
   // 交互行,就说明这次 flush 不是交互边界(或交互行不是紧邻的那条)。立即作废候选,
@@ -319,7 +344,7 @@ function notePersistedMessage(sessionId: string, role: string, persistId: string
   if (role !== 'ask_user' && role !== 'plan_review') {
     lastBoundaryFlushedAssistantBySession.delete(sessionId);
   }
-  lastPersistedMsgBySession.set(sessionId, { role, text, persistId });
+  lastPersistedMsgBySession.set(sessionId, { role, text, persistId, agentMessageId });
 }
 
 /**
@@ -586,6 +611,7 @@ function enqueuePersistAssistant(
   content: string,
   agentMeta: AgentMeta | null,
   createdAt: number,
+  agentMessageId?: string,
 ): void {
   // 有新的 assistant 行要落库:上一条边界 flush 身份作废,防止迟到的全文快照
   // 误复用到更早的消息上。flushAssistantBlockInternal 在本函数返回后重新登记。
@@ -598,7 +624,7 @@ function enqueuePersistAssistant(
     agentMeta: agentMeta ?? null,
     createdAt,
   });
-  notePersistedMessage(sessionId, 'assistant', clientId, content);
+  notePersistedMessage(sessionId, 'assistant', clientId, content, agentMessageId);
   lastAssistantPersistIdBySession.set(sessionId, clientId);
   if (
     isTopLevelTitleAssistant(
@@ -1814,12 +1840,28 @@ export function resetTurnPersistState(sessionId: string): void {
  */
 export function onAssistantTextEvent(
   sessionId: string,
-  data: { text?: unknown; isFinal?: unknown; isFullText?: unknown },
+  data: { text?: unknown; isFinal?: unknown; isFullText?: unknown; agentMessageId?: unknown },
   agentMeta: AgentMeta | null,
 ): string | undefined {
   const text = typeof data.text === 'string' ? data.text : '';
   const isFinal = data.isFinal === true;
   const isFullText = data.isFullText === true;
+  const agentMessageId =
+    typeof data.agentMessageId === 'string' && data.agentMessageId
+      ? data.agentMessageId
+      : undefined;
+
+  // provider item 身份变了:在飞 block 属于上一条 assistant 消息,必须先按原身份
+  // flush,不能把新消息的文本累加进旧 block(#2617,同一 turn 内容相同的两条消息
+  // 会被误合成一条)。
+  const activeBlockForIdentity = assistantBlocks.get(sessionId);
+  if (
+    activeBlockForIdentity?.agentMessageId &&
+    agentMessageId &&
+    activeBlockForIdentity.agentMessageId !== agentMessageId
+  ) {
+    flushAssistantBlock(sessionId);
+  }
 
   if (isFinal) {
     const visible = text;
@@ -1827,7 +1869,7 @@ export function onAssistantTextEvent(
     if (
       lateFinalCandidate &&
       visible.length > 0 &&
-      matchesSealedAssistantIdentity(lateFinalCandidate, agentMeta) &&
+      matchesSealedAssistantIdentity(lateFinalCandidate, agentMeta, agentMessageId) &&
       (isFullText ||
         visible === lateFinalCandidate.text ||
         visible.startsWith(lateFinalCandidate.text))
@@ -1871,6 +1913,7 @@ export function onAssistantTextEvent(
         block.text = text;
       }
       if (agentMeta) block.agentMeta = agentMeta;
+      if (agentMessageId && !block.agentMessageId) block.agentMessageId = agentMessageId;
       return block.persistId;
     }
     // 边界 flush 后同源的全文快照:交互边界(ask_user / plan_review)会先落
@@ -1887,10 +1930,15 @@ export function onAssistantTextEvent(
     const lastPersisted = lastPersistedMsgBySession.get(sessionId);
     const atInteractionBoundary =
       lastPersisted?.role === 'ask_user' || lastPersisted?.role === 'plan_review';
+    const boundaryFlushedIdentityMatches =
+      boundaryFlushed?.agentMessageId === undefined ||
+      agentMessageId === undefined ||
+      boundaryFlushed.agentMessageId === agentMessageId;
     if (
       boundaryFlushed &&
       visible &&
       atInteractionBoundary &&
+      boundaryFlushedIdentityMatches &&
       (boundaryFlushed.text === visible || isFullText)
     ) {
       // 命中后不删记录:同一份终态快照可能被重复投递(对齐紧邻 DUP-SKIP 的存在意义),
@@ -1946,11 +1994,16 @@ export function onAssistantTextEvent(
       // persistId、不再 create,把重复行挡在 main 落库层。中间夹过别的消息则 last.role
       // 不是 assistant,不会误删合法的相同文本回复。
       const last = lastPersistedMsgBySession.get(sessionId);
-      if (last && last.role === 'assistant' && last.text === text) {
+      if (
+        last &&
+        last.role === 'assistant' &&
+        last.text === text &&
+        (!agentMessageId || !last.agentMessageId || last.agentMessageId === agentMessageId)
+      ) {
         return last.persistId;
       }
       const persistId = createId();
-      enqueuePersistAssistant(sessionId, persistId, text, agentMeta, Date.now());
+      enqueuePersistAssistant(sessionId, persistId, text, agentMeta, Date.now(), agentMessageId);
       return persistId;
     }
     return undefined;
@@ -1962,11 +2015,12 @@ export function onAssistantTextEvent(
     // 新的 delta block 已开始:上一条边界 flush 的身份不再可复用(它的全文快照
     // 已经过去,或会走 block 分支),避免吞掉这条新消息。
     lastBoundaryFlushedAssistantBySession.delete(sessionId);
-    block = { persistId: createId(), text, agentMeta, createdAt: Date.now() };
+    block = { persistId: createId(), text, agentMessageId, agentMeta, createdAt: Date.now() };
     assistantBlocks.set(sessionId, block);
   } else {
     block.text += text;
     if (agentMeta) block.agentMeta = agentMeta;
+    if (agentMessageId && !block.agentMessageId) block.agentMessageId = agentMessageId;
   }
   return block.persistId;
 }
@@ -1989,7 +2043,7 @@ export function flushAssistantBlock(
 function flushAssistantBlockInternal(
   sessionId: string,
   agentMetaFallback: AgentMeta | null,
-): { persistId: string; text: string; agentMeta: AgentMeta | null } | undefined {
+): { persistId: string; text: string; agentMessageId?: string; agentMeta: AgentMeta | null } | undefined {
   const block = assistantBlocks.get(sessionId);
   if (!block) return undefined;
   assistantBlocks.delete(sessionId);
@@ -1997,14 +2051,27 @@ function flushAssistantBlockInternal(
   // 三级兜底,对齐 renderer 老逻辑:本 block 自带 meta → 边界事件 meta(tool_use/done
   // 同属或携带这条 assistant 的 meta)→ 会话最近一次非空 meta(interaction 边界靠这级)。
   const meta = block.agentMeta ?? agentMetaFallback ?? lastAgentMetaBySession.get(sessionId) ?? null;
-  enqueuePersistAssistant(sessionId, block.persistId, block.text, meta, block.createdAt);
+  enqueuePersistAssistant(
+    sessionId,
+    block.persistId,
+    block.text,
+    meta,
+    block.createdAt,
+    block.agentMessageId,
+  );
   // 登记这次边界 flush 的身份,供随后到达的同源 isFinal 全文快照复用(见
   // onAssistantTextEvent 的 burst 分支)。
   lastBoundaryFlushedAssistantBySession.set(sessionId, {
     persistId: block.persistId,
     text: block.text,
+    agentMessageId: block.agentMessageId,
   });
-  return { persistId: block.persistId, text: block.text, agentMeta: meta };
+  return {
+    persistId: block.persistId,
+    text: block.text,
+    ...(block.agentMessageId ? { agentMessageId: block.agentMessageId } : {}),
+    agentMeta: meta,
+  };
 }
 
 /**
@@ -2025,6 +2092,7 @@ export function sealAssistantBlockForLateFinal(
   sealedAssistantLateFinalBySession.set(sessionId, {
     persistId: flushed.persistId,
     text: flushed.text,
+    ...(flushed.agentMessageId ? { agentMessageId: flushed.agentMessageId } : {}),
     ...(requestId ? { requestId } : {}),
     ...(uuid ? { uuid } : {}),
   });
