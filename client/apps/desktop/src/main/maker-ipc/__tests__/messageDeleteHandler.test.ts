@@ -11,7 +11,12 @@ function makeDeps(
   overrides: Partial<MessageDeleteHandlerDeps> = {},
 ): MessageDeleteHandlerDeps {
   return {
-    getSessionRow: vi.fn(async () => ({ status: 'active', agentKind: 'cc' })),
+    getSessionRow: vi.fn(async () => ({
+      status: 'active',
+      agentKind: 'cc',
+      workingDir: 'C:\\Work\\repo',
+      remoteHostId: null,
+    })),
     getMessage: vi.fn(async () => ({
       id: 'target-row',
       role: 'user' as const,
@@ -34,6 +39,7 @@ function makeDeps(
       preview: 'keep after',
     })),
     setPendingHandoff: vi.fn(),
+    clearAwbServerResumeBinding: vi.fn(async () => undefined),
     onCommitted: vi.fn(),
     withCloseSuppressed: vi.fn(async (_sessionId, fn) => fn()),
     log: { info: vi.fn() },
@@ -143,6 +149,32 @@ describe('performMessageDeletion', () => {
       },
       'target',
     );
+  });
+
+  it.each([
+    ['claude-code', 'awb://demo', 'awb'],
+    ['codex', 'awb://demo', 'awb'],
+    ['claude-code', 'ssh://web-1/srv/app', 'web-1'],
+    ['codex', 'ssh://web-1/srv/app', 'web-1'],
+  ])('clears the AWB Server resume binding after commit (%s, %s)', async (agentKind, workingDir, remoteHostId) => {
+    const deps = makeDeps({
+      getSessionRow: vi.fn(async () => ({ status: 'active', agentKind, workingDir, remoteHostId })),
+    });
+
+    await performMessageDeletion(deps, { sessionId: 's1', clientId: 'target' });
+
+    expect(deps.clearAwbServerResumeBinding).toHaveBeenCalledWith('s1');
+    expect(vi.mocked(deps.commitDeletion).mock.invocationCallOrder[0]!).toBeLessThan(
+      vi.mocked(deps.clearAwbServerResumeBinding).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('leaves the Server resume binding alone for local sessions', async () => {
+    const deps = makeDeps();
+
+    await performMessageDeletion(deps, { sessionId: 's1', clientId: 'target' });
+
+    expect(deps.clearAwbServerResumeBinding).not.toHaveBeenCalled();
   });
 
   it('recomputes the deletion range and handoff after queued records become durable', async () => {

@@ -8804,7 +8804,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   registerMakerMessageDeleteHandler(makerSessionRegistry, {
     getSessionRow: async (sessionId) => {
       const [row] = await getDbClient()
-        .drizzle.select({ status: sessions.status, agentKind: sessions.agentKind })
+        .drizzle.select({
+          status: sessions.status,
+          agentKind: sessions.agentKind,
+          workingDir: sessions.workingDir,
+          remoteHostId: sessions.remoteHostId,
+        })
         .from(sessions)
         .where(eq(sessions.id, sessionId))
         .limit(1);
@@ -8819,6 +8824,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     commitDeletion: commitMessageDeletion,
     setPendingHandoff: (sessionId, handoff, expectedGeneration) =>
       agentHandoffPending.set(sessionId, handoff, expectedGeneration),
+    // 懒加载:chatTransport 反向依赖本模块,顶层 import 成环。
+    clearAwbServerResumeBinding: async (sessionId) => {
+      const { clearAwbServerResumeBindingForSession } = await import('../awb/chatTransport.js');
+      await clearAwbServerResumeBindingForSession(sessionId);
+    },
     readPendingHandoffGeneration: (sessionId) => agentHandoffPending.readGeneration(sessionId),
     onCommitted: (
       { sessionId, deletedClientIds, subagentRunIds, updatedAt, preview },

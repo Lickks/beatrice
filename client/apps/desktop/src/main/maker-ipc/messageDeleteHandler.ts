@@ -6,8 +6,11 @@
  * handler 先关闭 idle live session，再由 DB 原子事务清除消息内容、清 sdkSessionId、
  * 写隐藏 handoff 标记。下一次任意发送入口复用 agentHandoffPending，把删除后的
  * 有效历史作为 wire-only 前缀注入到全新原生会话，显示/落库仍只有用户新消息。
+ * AWB / SSH 项目的原生会话 id 存在 Server `sessions.resume_id`，本地清空后续接会回退
+ * 到它，所以还要一并清掉，否则下一轮接回含被删消息的旧 transcript。
  */
 
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import { buildHandoffText, type HandoffSourceMessage } from './agentHandoff.js';
 import { MAKER_INVOKE } from './channels.js';
 import type { IpcHandlerRegistry } from './ipcHandlerRegistry.js';
@@ -24,6 +27,8 @@ interface ContextSourceMessage extends HandoffSourceMessage {
 interface MessageDeleteSessionRow {
   status: string;
   agentKind: string;
+  workingDir: string | null;
+  remoteHostId: string | null;
 }
 
 /**
@@ -59,6 +64,8 @@ export interface MessageDeleteHandlerDeps {
   ): Promise<MessageDeleteCommittedPayload>;
   /** 见 sessionAgentSwitchHandler 同名字段:带代次写,防 /clear 竞态。 */
   setPendingHandoff(sessionId: string, handoff: string, expectedGeneration?: number): void;
+  /** 清 AWB Server `sessions.resume_id`,让下一轮从交接前缀全新起会话。 */
+  clearAwbServerResumeBinding(sessionId: string): Promise<void>;
   /** 读交接注册表的当前代次(在读历史之前取一次)。 */
   readPendingHandoffGeneration?(sessionId: string): number;
   onCommitted(
@@ -147,6 +154,9 @@ export async function performMessageDeletion(
       target.subagentTurnWindow,
     );
     deps.setPendingHandoff(sessionId, handoff, handoffGeneration);
+    if (isAwbBackedSession(sessionRow.workingDir, sessionRow.remoteHostId)) {
+      await deps.clearAwbServerResumeBinding(sessionId);
+    }
     await deps.onCommitted(committed, clientId);
     deps.log.info('message delete committed; native context will rebuild on next send', {
       sessionId,
