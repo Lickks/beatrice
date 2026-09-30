@@ -29,11 +29,13 @@ import { cn } from '@/lib/utils';
 import { CHROME_ACTIONS_GEOMETRY } from './chromeActionsGeometry';
 
 /**
- * Windows 窗口控制按钮宽度（3 × 46px）。窗口控制按钮已 hoist 到 MainLayout
- * 顶层浮层（恒钉窗口右上角、浮在右栏之上），这里在右端留出等宽占位，防止
- * 注入的 header 内容滑到浮动 min/max/close 按钮下面。
+ * Windows 右上按钮簇宽度：28px 按钮、间距 2px、右距 8px。按钮簇已 hoist 到
+ * MainLayout 顶层浮层（恒钉窗口右上角、浮在右栏之上），这里在右端留出等宽占位，
+ * 防止注入的 header 内容滑到浮动按钮下面。右栏在场时多出终端与面板两个开关。
  */
-const WIN_CONTROLS_WIDTH = 138;
+const winCaptionClusterWidth = (buttons: number) => buttons * 28 + (buttons - 1) * 2 + 8;
+const WIN_CONTROLS_WIDTH = winCaptionClusterWidth(3);
+const WIN_CONTROLS_WITH_TOGGLES_WIDTH = winCaptionClusterWidth(5);
 
 /**
  * mac 右栏折叠按钮宽度占位（按钮 28 + 右距 8;2026-07 随左右按钮簇统一缩到
@@ -67,8 +69,8 @@ interface ContentHeaderProps {
   isSidebarRail: boolean;
   /** mac 右上浮层按钮是否在场(2026-07-09 口径:右栏在场即 true,不分贴哪侧 ——
    *  折叠 toggle 恒钉窗口右上角,面板贴左时它压在本 header 右端)。mac 据此在
-   *  右端留折叠按钮占位 + 决定是否留住空 header;Windows 仅影响空 header 判定,
-   *  占位恒为窗口控制按钮宽。 */
+   *  右端留折叠按钮占位 + 决定是否留住空 header;Windows 据此决定占位是否算上
+   *  终端与面板两个开关。 */
   rightSidebarAvailable: boolean;
   /** MainLayout 经 useContentHeaderHidden 预判的结果(与 --content-header-h 同源)。 */
   hidden: boolean;
@@ -175,14 +177,18 @@ export function ContentHeader({
             折叠按钮本身已 hoist 到 MainLayout 顶层浮层（钉窗口右上角，右栏打开时
             落在右栏顶部 toolbar 条右端，实现「始终在最右」）；这里仅占位防注入
             内容被压到浮层按钮下。不在场则右端留空。
-          - Windows：留出 WIN_CONTROLS_WIDTH 等宽占位（窗口控制按钮已 hoist 到
-            MainLayout 顶层浮层）；右栏开关走聊天视图的 chip 栈，不在这里。 */}
+          - Windows：留出右上按钮簇等宽占位（按钮簇已 hoist 到 MainLayout 顶层浮层）；
+            右栏在场时按钮簇多出终端与面板两个开关。 */}
       {isMac ? (
         rightSidebarAvailable && (
           <div aria-hidden className="h-full shrink-0" style={{ width: MAC_RIGHT_TOGGLE_WIDTH }} />
         )
       ) : (
-        <div aria-hidden className="h-full shrink-0" style={{ width: WIN_CONTROLS_WIDTH }} />
+        <div
+          aria-hidden
+          className="h-full shrink-0"
+          style={{ width: rightSidebarAvailable ? WIN_CONTROLS_WITH_TOGGLES_WIDTH : WIN_CONTROLS_WIDTH }}
+        />
       )}
     </header>
   );

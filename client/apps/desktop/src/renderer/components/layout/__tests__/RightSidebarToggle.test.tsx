@@ -17,9 +17,7 @@ function iconClass(): string {
 }
 
 describe('RightSidebarToggle', () => {
-  it('draws the icon at 16, matching the window control glyphs beside it', () => {
-    // Win 顶栏同排是 − / × (16) 与 Square (14,方框撑满故意小一号)；曾用 15，
-    // 两个面板开关并排肉眼可见偏小一截。
+  it('draws the icon at 16 outside the Windows caption row', () => {
     render(<RightSidebarToggle collapsed onToggle={vi.fn()} />);
     const svg = screen.getByRole('button').querySelector('svg');
     expect(svg?.getAttribute('width')).toBe('16');
@@ -72,13 +70,13 @@ describe('RightSidebarToggle', () => {
     render(<RightSidebarToggle collapsed onToggle={vi.fn()} />);
     expect(screen.getByRole('button').className).toContain('pointer-events-auto');
   });
-  it('caption 模式吃窗口控制按钮的 footprint：46px 通栏直角、同 hover', () => {
-    // Windows 顶栏：两个开关与 min/max/close 连成一排零间距，footprint 与 hover
+  it('caption 模式吃窗口控制按钮的 footprint：28px 直角、同 hover、图标 14', () => {
+    // Windows 顶栏：两个开关与 min/max/close 连成一排，footprint、图标与 hover
     // 手感必须一致（ZCode 的 Windows 顶栏同款）；默认仍是 28px 圆角盒。
     render(<RightSidebarToggle collapsed onToggle={vi.fn()} captionSpacing />);
     const cap = screen.getByRole('button').className;
-    expect(cap).toContain('h-9');
-    expect(cap).toContain('w-[46px]');
+    expect(cap).toContain('h-7 w-7');
+    expect(screen.getByRole('button').querySelector('svg')?.getAttribute('width')).toBe('14');
     expect(cap).toContain('rounded-none');
     expect(cap).toContain('hover:bg-titlebar-control-hover');
     cleanup();

@@ -1472,15 +1472,15 @@ export function MainLayout() {
             按钮挤左」的问题。no-drag（按钮可点），周围窗口拖拽区由 ContentHeader /
             左栏顶行提供。
             按钮顺序照 ZCode：终端在前、侧边面板在后、窗口控制按钮收尾。两个开关吃
-            captionSpacing（46px 通栏直角、同 hover），整排零间距 —— 五个按钮的图标
-            节奏与 hover 手感一致（ZCode 的 Windows 顶栏同款）。两个开关都是会话区的
+            captionSpacing（与窗口控制按钮同为 28px 直角、同 hover、图标 14），整排
+            间距 2px —— 五个按钮的图标节奏与 hover 手感一致。两个开关都是会话区的
             入口，只在会话视图在场（rightSidebarAvailable）时渲染 —— 设置页等全屏
             接管路由上不该出现终端/面板入口（用户口径：处于会话中才展示）；窗口
             控制按钮仍然常驻，且按钮排右对齐，开关消失不挤动 min/max/close。
             mac 不渲染本块（用系统红绿灯）。 */}
         {!isMac && (
           <div
-            className="absolute right-0 top-0 z-50 flex h-[46px] items-center pr-2"
+            className="absolute right-0 top-0 z-50 flex h-[46px] items-center gap-0.5 pr-2"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
             {rightSidebarAvailable && rsbWindow.loaded && (

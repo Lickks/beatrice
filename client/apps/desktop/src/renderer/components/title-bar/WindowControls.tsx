@@ -69,7 +69,7 @@ export function WindowControls({
 
   const controlBase = cn(
     'flex items-center justify-center',
-    'h-9 w-[46px]',
+    'h-7 w-7',
     iconClassName,
     'transition-colors',
   );
@@ -161,13 +161,13 @@ export function WindowControls({
 
   return (
     <>
-      <div className="flex">
+      <div className="flex gap-0.5">
         <button
           className={cn(controlBase, 'hover:bg-titlebar-control-hover')}
           onClick={() => window.electronAPI.windowMinimize()}
           aria-label={t('titleBar.minimize')}
         >
-          <Minus size={16} />
+          <Minus size={14} />
         </button>
         <button
           className={cn(controlBase, 'hover:bg-titlebar-control-hover')}
@@ -182,7 +182,7 @@ export function WindowControls({
           aria-label={t('titleBar.close')}
           disabled={closing}
         >
-          <X size={16} />
+          <X size={14} />
         </button>
       </div>
       <ConfirmDialog

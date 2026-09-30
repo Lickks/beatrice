@@ -4,10 +4,9 @@
  * 与 `RightSidebarToggle` 同一规格族，并排放在窗口右上角 —— 「开右栏」和「开底部
  * 终端」是两个同级的入口，放同一处用户才找得到（ZCode 同款：两个开关都在最顶栏）。
  *
- * 两种 footprint：默认 28px 圆角小盒（mac 浮层）；`captionSpacing` 是 Windows 顶栏
- * 专用 —— 46px 宽、36px 高、直角、与 WindowControls 同一个 hover 色，五个按钮连成
- * 一排零间距，图标节奏与 hover 手感跟最小化/最大化/关闭完全一致（ZCode 的 Windows
- * 顶栏同款：它的两个面板开关也吃 `--windows-caption-control-width` 通栏规格）。
+ * 两种 footprint：默认 28px 圆角小盒、图标 16（mac 浮层）；`captionSpacing` 是 Windows
+ * 顶栏专用 —— 与 WindowControls 同规格：28px 方盒、直角、同一个 hover 色、图标 14，
+ * 五个按钮间距 2px 连成一排，图标节奏与 hover 手感跟最小化/最大化/关闭一致。
  *
  * 图标取 ZCode 的 `SquareTerminal`（方框里一个提示符），不是裸的 `Terminal` ——
  * 它与右栏那个方框系图标同一族，两个开关并排看着才是一套（用户口径：照 ZCode 的
@@ -42,7 +41,7 @@ export function TerminalToggleButton({ active, onToggle, captionSpacing }: Termi
       className={cn(
         'pointer-events-auto flex items-center justify-center',
         captionSpacing
-          ? 'h-9 w-[46px] rounded-none hover:bg-titlebar-control-hover'
+          ? 'h-7 w-7 rounded-none hover:bg-titlebar-control-hover'
           : 'h-7 w-7 rounded-md hover:bg-titlebar-button-hover',
         'text-titlebar-icon transition-colors',
         active && 'bg-[var(--surface)] text-[var(--text-primary)]',
@@ -52,9 +51,8 @@ export function TerminalToggleButton({ active, onToggle, captionSpacing }: Termi
       title={label}
       aria-expanded={active}
     >
-      {/* 16 与同排窗口控制按钮的 − / × 同高（Square 的方框撑满显大、故意 14）；
-          曾用 15，并排肉眼可见偏小一截。 */}
-      <SquareTerminal size={16} />
+      {/* Windows 顶栏与同排 − / □ / × 同为 14。 */}
+      <SquareTerminal size={captionSpacing ? 14 : 16} />
     </button>
   );
 }
