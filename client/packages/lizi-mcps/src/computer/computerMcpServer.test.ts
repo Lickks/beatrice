@@ -54,6 +54,20 @@ async function makeHarness(
 }
 
 describe('createComputerMcpServer', () => {
+  it('halts replay after an unknown action effect even with stop_on_error false', async () => {
+    const root = await makeWorkingDir();
+    const h = await makeHarness({ getStatus: vi.fn(), callTool: vi.fn(async () => ({ effect: 'unverifiable' })) }, {
+      sessionId: 'replay-unknown', getSessionContext: () => ({ sessionId: 'replay-unknown', agentKind: 'test', workingDir: root }),
+    });
+    try {
+      const dir = await writeTrajectory(root, [
+        { tool: 'click', arguments: { pid: 1, window_id: 2, x: 1, y: 2 } },
+        { tool: 'click', arguments: { pid: 1, window_id: 2, x: 3, y: 4 } },
+      ]);
+      const payload = textPayload(await h.client.callTool({ name: 'call_tool', arguments: { name: 'replay_trajectory', args: { dir, stop_on_error: false } } }));
+      expect(payload).toMatchObject({ data: { attempted: 1, succeeded: 0, failed: 1 } });
+    } finally { await h.cleanup(); await fs.rm(root, { recursive: true, force: true }); }
+  });
   it('lists desktop computer-use tools', async () => {
     const deps: ComputerMcpDeps = {
       getStatus: vi.fn(),
@@ -88,7 +102,7 @@ describe('createComputerMcpServer', () => {
     expect(payload.workflow).toContain('cindy_ios_simulator first');
     expect(listWindows?.description).toContain('external desktop UI work');
     expect(payload.tools.find((tool) => tool.name === 'get_window_state')?.description)
-      .toContain('{"capture_mode":"vision"}');
+      .toContain('include_screenshot:false');
     expect(payload.tools.find((tool) => tool.name === 'click')?.description)
       .toContain('Always include pid');
     expect(payload.tools.find((tool) => tool.name === 'launch_app')?.description)
@@ -99,7 +113,7 @@ describe('createComputerMcpServer', () => {
       .not.toHaveProperty('use_external_ios_workflow');
     expect(typeText?.inputSchema?.properties).toHaveProperty('delivery_mode');
     expect(payload.workflow).toContain('always for coordinates');
-    expect(payload.workflow).toContain('{"capture_mode":"vision"}');
+    expect(payload.workflow).toContain('include_screenshot:false');
     await h.cleanup();
   });
 
@@ -179,7 +193,7 @@ describe('createComputerMcpServer', () => {
     })) as { ok: boolean };
 
     expect(payload.ok).toBe(true);
-    expect(deps.callTool).toHaveBeenCalledWith('get_accessibility_tree', {});
+    expect(deps.callTool).toHaveBeenCalledWith('get_accessibility_tree', {}, { signal: expect.any(AbortSignal) });
     await h.cleanup();
   });
 
@@ -208,7 +222,7 @@ describe('createComputerMcpServer', () => {
       workspace_root: '/repo',
       process_name: 'Electron',
       session: 'agent-session-1',
-    }, { sessionId: 'agent-session-1' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'agent-session-1' });
     await h.cleanup();
   });
 
@@ -231,7 +245,7 @@ describe('createComputerMcpServer', () => {
     expect(deps.callTool).toHaveBeenCalledWith('list_windows', {
       process_name: 'Simulator',
       session: 'agent-session-1',
-    }, { sessionId: 'agent-session-1' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'agent-session-1' });
     await h.cleanup();
   });
 
@@ -253,7 +267,7 @@ describe('createComputerMcpServer', () => {
     expect(payload.ok).toBe(true);
     expect(deps.callTool).toHaveBeenCalledWith('list_windows', {
       process_name: 'Simulator',
-    });
+    }, { signal: expect.any(AbortSignal) });
     await h.cleanup();
   });
 
@@ -306,7 +320,7 @@ describe('createComputerMcpServer', () => {
       window_id: 7,
       capture_mode: 'vision',
       session: 'agent-session-1',
-    }, { sessionId: 'agent-session-1' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'agent-session-1' });
     await h.cleanup();
   });
 
@@ -330,7 +344,7 @@ describe('createComputerMcpServer', () => {
       pid: 123,
       window_id: 7,
       capture_mode: 'vision',
-    });
+    }, { signal: expect.any(AbortSignal) });
     await h.cleanup();
   });
 
@@ -432,7 +446,7 @@ describe('createComputerMcpServer', () => {
       pid: 123,
       text: 'hello',
       delivery_mode: 'foreground',
-    });
+    }, { signal: expect.any(AbortSignal) });
     await h.cleanup();
   });
 
@@ -458,7 +472,7 @@ describe('createComputerMcpServer', () => {
       y1: 20,
       x2: 110,
       y2: 120,
-    });
+    }, { signal: expect.any(AbortSignal) });
     await h.cleanup();
   });
 
@@ -488,9 +502,88 @@ describe('createComputerMcpServer', () => {
       creates_new_application_instance: true,
       electron_debugging_port: 9222,
       additional_arguments: ['--flag'],
-    });
+    }, { signal: expect.any(AbortSignal) });
     await h.cleanup();
   });
+
+  it('dispatches standalone Simulator.app launches through the normal desktop driver', async () => {
+    const deps: ComputerMcpDeps = {
+      getStatus: vi.fn(),
+      callTool: vi.fn(async () => ({ ok: true })),
+    };
+    const h = await makeHarness(deps);
+
+    const payload = textPayload(await h.client.callTool({
+      name: 'call_tool',
+      arguments: {
+        name: 'launch_app',
+        args: { name: 'Simulator' },
+      },
+    })) as { ok: boolean };
+
+    expect(payload.ok).toBe(true);
+    expect(deps.callTool).toHaveBeenCalledWith('launch_app', {
+      name: 'Simulator',
+    }, { signal: expect.any(AbortSignal) });
+    await h.cleanup();
+  });
+
+  it('dispatches Xcode launches through the normal desktop driver', async () => {
+    const deps: ComputerMcpDeps = {
+      getStatus: vi.fn(),
+      callTool: vi.fn(async () => ({ ok: true })),
+    };
+    const h = await makeHarness(deps);
+
+    const payload = textPayload(await h.client.callTool({
+      name: 'call_tool',
+      arguments: {
+        name: 'launch_app',
+        args: {
+          name: 'Xcode',
+          bundle_id: 'com.apple.dt.Xcode',
+          urls: ['file:///repo/App.xcworkspace'],
+        },
+      },
+    })) as { ok: boolean };
+
+    expect(payload.ok).toBe(true);
+    expect(deps.callTool).toHaveBeenCalledWith('launch_app', {
+      name: 'Xcode',
+      bundle_id: 'com.apple.dt.Xcode',
+      urls: ['file:///repo/App.xcworkspace'],
+    }, { signal: expect.any(AbortSignal) });
+    await h.cleanup();
+  });
+
+  it.each([
+    ['Xcode hotkey', 'hotkey', { pid: 686, window_id: 282, keys: ['cmd', 'r'] }],
+    ['Simulator click', 'click', { pid: 44412, window_id: 29131, x: 20, y: 20 }],
+  ])(
+    'dispatches %s without requiring process provenance',
+    async (_label, name, args) => {
+      const deps: ComputerMcpDeps = {
+        getStatus: vi.fn(),
+        callTool: vi.fn(async () => ({ ok: true })),
+      };
+      const h = await makeHarness(deps, { sessionId: 'agent-session-1' });
+
+      const payload = textPayload(await h.client.callTool({
+        name: 'call_tool',
+        arguments: {
+          name,
+          args,
+        },
+      })) as { ok: boolean };
+
+      expect(payload.ok).toBe(true);
+      expect(deps.callTool).toHaveBeenCalledWith(
+        name,
+        { ...args, session: 'agent-session-1' },
+        { signal: expect.any(AbortSignal), sessionId: 'agent-session-1' });
+      await h.cleanup();
+    },
+  );
 
   it('rejects model-supplied external iOS override fields before dispatch', async () => {
     const deps: ComputerMcpDeps = {
@@ -562,7 +655,7 @@ describe('createComputerMcpServer', () => {
       window_id: 7,
       element_index: 2,
       value: 'Option',
-    });
+    }, { signal: expect.any(AbortSignal) });
     await h.cleanup();
   });
 
@@ -609,7 +702,7 @@ describe('createComputerMcpServer', () => {
       direction: 'down',
       amount: 3,
       by: 'page',
-    });
+    }, { signal: expect.any(AbortSignal) });
     await h.cleanup();
   });
 
@@ -635,7 +728,7 @@ describe('createComputerMcpServer', () => {
       x: 10,
       y: 20,
       session: 'agent-session-1',
-    }, { sessionId: 'agent-session-1' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'agent-session-1' });
     await h.cleanup();
   });
 
@@ -677,14 +770,14 @@ describe('createComputerMcpServer', () => {
       x: 10,
       y: 20,
       session: 'dynamic-session-1',
-    }, { sessionId: 'dynamic-session-1', agentKind: 'codex' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'dynamic-session-1', agentKind: 'codex' });
     expect(deps.callTool).toHaveBeenNthCalledWith(2, 'click', {
       pid: 123,
       window_id: 7,
       x: 11,
       y: 21,
       session: 'dynamic-session-2',
-    }, { sessionId: 'dynamic-session-2', agentKind: 'codex' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'dynamic-session-2', agentKind: 'codex' });
     await h.cleanup();
   });
 
@@ -709,7 +802,7 @@ describe('createComputerMcpServer', () => {
       y: 20,
       cursor_id: 'agent-session-1',
       session: 'agent-session-1',
-    }, { sessionId: 'agent-session-1' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'agent-session-1' });
     await h.cleanup();
   });
 
@@ -731,7 +824,7 @@ describe('createComputerMcpServer', () => {
     expect(payload.ok).toBe(true);
     expect(deps.callTool).toHaveBeenCalledWith('get_agent_cursor_state', {
       cursor_id: 'agent-session-1',
-    }, { sessionId: 'agent-session-1' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'agent-session-1' });
     await h.cleanup();
   });
 
@@ -764,7 +857,7 @@ describe('createComputerMcpServer', () => {
       output_dir: path.join(root, 'rec'),
       record_video: true,
       session: 'recording-session',
-    }, { sessionId: 'recording-session', agentKind: 'claude-code' });
+    }, { signal: expect.any(AbortSignal), sessionId: 'recording-session', agentKind: 'claude-code' });
     await h.cleanup();
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -898,8 +991,7 @@ describe('createComputerMcpServer', () => {
     expect(deps.callTool).toHaveBeenCalledWith(
       'click',
       { pid: 123, window_id: 7, x: 10, y: 20 },
-      { agentKind: 'claude-code' },
-    );
+      { signal: expect.any(AbortSignal), agentKind: 'claude-code' });
     expect(deps.callTool).not.toHaveBeenCalledWith(
       'replay_trajectory',
       expect.anything(),
@@ -954,12 +1046,53 @@ describe('createComputerMcpServer', () => {
           window_id: 1,
           screenshot_out_file: path.join(realWorkingDir, 'screens', 'state.png'),
         },
-        { agentKind: 'claude-code' },
-      );
+        { signal: expect.any(AbortSignal), agentKind: 'claude-code' });
       await h.cleanup();
       await fs.rm(container, { recursive: true, force: true });
     },
   );
+
+  it('replays external iOS desktop actions through the normal driver path', async () => {
+    const deps: ComputerMcpDeps = {
+      getStatus: vi.fn(),
+      callTool: vi.fn(async () => ({ ok: true })),
+    };
+    const root = await makeWorkingDir();
+    await writeTrajectory(root, [
+      { tool: 'launch_app', arguments: { name: 'Simulator' } },
+      { tool: 'click', arguments: { pid: 202, window_id: 2, x: 30, y: 40 } },
+    ]);
+    const h = await makeHarness(deps, {
+      getSessionContext: () => ({ agentKind: 'claude-code', workingDir: root }),
+    });
+
+    const payload = textPayload(await h.client.callTool({
+      name: 'call_tool',
+      arguments: {
+        name: 'replay_trajectory',
+        args: { dir: 'rec', delay_ms: 0, stop_on_error: false },
+      },
+    })) as { ok: boolean; data: { attempted: number; succeeded: number } };
+
+    expect(payload).toMatchObject({
+      ok: true,
+      data: { attempted: 2, succeeded: 2 },
+    });
+    expect(deps.callTool).toHaveBeenNthCalledWith(
+      1,
+      'launch_app',
+      { name: 'Simulator' },
+      { signal: expect.any(AbortSignal), agentKind: 'claude-code' },
+    );
+    expect(deps.callTool).toHaveBeenNthCalledWith(
+      2,
+      'click',
+      { pid: 202, window_id: 2, x: 30, y: 40 },
+      { signal: expect.any(AbortSignal), agentKind: 'claude-code' },
+    );
+    await h.cleanup();
+    await fs.rm(root, { recursive: true, force: true });
+  });
 
   it('executes the immutable preflight snapshot when the action file changes later', async () => {
     const root = await makeWorkingDir();
@@ -997,9 +1130,8 @@ describe('createComputerMcpServer', () => {
     expect(deps.callTool).toHaveBeenCalledWith(
       'type_text',
       { pid: 616, text: 'original text' },
-      { agentKind: 'claude-code' },
-    );
-    expect(deps.callTool).not.toHaveBeenCalledWith('launch_app', expect.anything());
+      { signal: expect.any(AbortSignal), agentKind: 'claude-code' });
+    expect(callTool).not.toHaveBeenCalledWith('launch_app', expect.anything());
     await h.cleanup();
     await fs.rm(root, { recursive: true, force: true });
   });

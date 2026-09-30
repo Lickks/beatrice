@@ -9,7 +9,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./submit-feedback-contract": "./src/xdt-helper/submit_feedback_contract.ts",
-    "./xdt-helper-payload": "./src/xdt-helper/_payload.ts"
+    "./xdt-helper-payload": "./src/xdt-helper/_payload.ts",
+    "./computer": "./src/computer/index.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",
