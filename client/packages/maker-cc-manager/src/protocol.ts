@@ -89,8 +89,35 @@
  * host_exec / host_upload 等 540s 以内的调用不再被转发层中途切断。超时在
  * daemon 与节点空壳里生效,旧 daemon 仍是 180s,所以 bump 让桌面触发远端升级。
  * 不改线上格式,不 bump PROTOCOL_VERSION。
+ *
+ * v6: 增加 subagent/model-access 反向请求(daemon 在 Agent/Task PreToolUse 时
+ * 查询 desktop 当前账号与路由下的模型准入)。**这条本身是纯加法**:daemon 只有
+ * `onSubagentModelAccessRequest` 时才发起,旧桌面不认这个方法会以 UNKNOWN_METHOD
+ * 拒绝,daemon 的 SessionRegistry 早已把这类失败捕获降级成 `{ status: 'unknown' }`
+ * (不拦截 —— 与 v0.0.29 之前 OAUTH_REFRESH 的降级同款,见该方法注释),因此
+ * bump 到这里**不是因为不兼容**,只是给这批新增的 desktop 与 daemon 一个共同的
+ * "我已经知道 subagent/model-access 这件事"的版本坐标,方便后续排障按版本号
+ * 反查能力矩阵。
+ *
+ * 协商规则见 {@link MIN_COMPATIBLE_PROTOCOL_VERSION}:v5 桌面连 v6 节点、v6
+ * 桌面连 v5 节点都必须继续工作 —— 执行节点镜像随 Server 发布重建,与桌面应用的
+ * 灰度升级节奏不同步,任何一侧短暂落后都不能让会话直接起不来(手册「已知的坑」
+ * 17c9604c2:照抄协议版本号会让 AWB 会话起不来)。只有真正破坏线上帧格式的改动
+ * (v1〜v5 历史上的 toolGuards / captureFileChanges 那一类)才提升
+ * MIN_COMPATIBLE_PROTOCOL_VERSION 强制拒绝旧对端;本条不属于这一类。
  */
-export const PROTOCOL_VERSION = 5 as const;
+export const PROTOCOL_VERSION = 6 as const;
+
+/**
+ * 握手能接受的最低对端协议版本(闭区间下限,上限恒为 {@link PROTOCOL_VERSION})。
+ *
+ * v1〜v5 的每一次 bump 都对应一次**执行边界**变化(toolGuards 权限收紧 /
+ * captureFileChanges 等),旧对端会静默按旧语义运行、造成安全或功能倒退,因此
+ * 历史上这里一直是与 PROTOCOL_VERSION 相等的严格匹配。v6 的 subagent/model-access
+ * 是可降级的加法(见上),不需要这条硬门槛,所以从 v6 起下限维持在 5、只随未来
+ * 真正不兼容的改动才继续上调 —— 而不是每次 PROTOCOL_VERSION += 1 就跟着 += 1。
+ */
+export const MIN_COMPATIBLE_PROTOCOL_VERSION = 5 as const;
 
 /**
  * cc-mgr bundle 版本号 — 手动 bump。
@@ -99,7 +126,7 @@ export const PROTOCOL_VERSION = 5 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.29' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.30' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -317,6 +344,12 @@ export const SERVER_METHODS = {
    */
   OAUTH_REFRESH: 'oauth/refresh',
   /**
+   * Agent/Task 的 PreToolUse 向 desktop 查询当前账号与路由下的实时模型准入状态。
+   * Additive:旧桌面不认这个方法 → UNKNOWN_METHOD → registry 的 catch 落成
+   * `{ status: 'unknown' }`(不拦截),与 OAUTH_REFRESH 同款降级,不需要硬性协议门槛。
+   */
+  SUBAGENT_MODEL_ACCESS: 'subagent/model-access',
+  /**
    * 节点上的 helper bundle 调了 submit_feedback —— daemon 把整形后的入参转给
    * desktop, desktop 走它自己的 IssueConfirmBridge 弹确认卡, 用户确认后由
    * desktop 提交并回传结果。daemon 全程不碰内容。
@@ -450,6 +483,18 @@ export interface QueryStartResult {
   sessionId: string;
   /** SDK-assigned session UUID once the first message arrives. May be empty initially. */
   sdkSessionId?: string;
+}
+
+/** `subagent/model-access` 入参(daemon → desktop reverse-request)。 */
+export interface SubagentModelAccessParams {
+  sessionId: string;
+  /** 已按 CLAUDE_CODE_SUBAGENT_MODEL 优先级及 [1m] 后缀归一化。 */
+  model: string;
+}
+
+export interface SubagentModelAccessResult {
+  status: 'allowed' | 'denied' | 'unknown';
+  reason?: string;
 }
 
 export interface QuerySendParams {

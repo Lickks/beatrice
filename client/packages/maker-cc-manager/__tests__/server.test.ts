@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { RpcClient, RpcClientError } from '../src/client.js';
 import { createLevelGatedLogger, ManagerServer, resolveManagerLogLevel } from '../src/server.js';
-import { PROTOCOL_VERSION } from '../src/protocol.js';
+import { MIN_COMPATIBLE_PROTOCOL_VERSION, PROTOCOL_VERSION } from '../src/protocol.js';
 
 interface Ctx {
   server: ManagerServer;
@@ -77,12 +77,35 @@ describe('ManagerServer Phase 1 skeleton', () => {
     expect(res.managerVersion).toBe('test-0.0.0');
   });
 
-  it('rejects mismatched protocol version', async () => {
+  it('rejects a protocol version outside the compatible range', async () => {
     await expect(
       ctx!.client.request('protocol/hello', { protocolVersion: 999 }),
     ).rejects.toBeInstanceOf(RpcClientError);
     try {
       await ctx!.client.request('protocol/hello', { protocolVersion: 999 });
+    } catch (err) {
+      expect((err as RpcClientError).rpcError.code).toBe('INVALID_PROTOCOL_VERSION');
+    }
+  });
+
+  // 执行节点镜像与桌面应用的升级节奏不同步:旧桌面短暂连到刚重建的新节点、或
+  // 新桌面短暂连到还没重建的旧节点,都不能直接起不来(手册「已知的坑」
+  // 17c9604c2)。MIN_COMPATIBLE_PROTOCOL_VERSION..PROTOCOL_VERSION 闭区间内的
+  // 任何版本都该被接受。
+  it('accepts every protocol version in the compatible range', async () => {
+    for (let v = MIN_COMPATIBLE_PROTOCOL_VERSION; v <= PROTOCOL_VERSION; v += 1) {
+      const res = await ctx!.client.request('protocol/hello', { protocolVersion: v });
+      expect(res).toMatchObject({ protocolVersion: PROTOCOL_VERSION });
+    }
+  });
+
+  it('rejects a protocol version just below the compatible range', async () => {
+    try {
+      await ctx!.client.request(
+        'protocol/hello',
+        { protocolVersion: MIN_COMPATIBLE_PROTOCOL_VERSION - 1 },
+      );
+      throw new Error('expected rejection');
     } catch (err) {
       expect((err as RpcClientError).rpcError.code).toBe('INVALID_PROTOCOL_VERSION');
     }

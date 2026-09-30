@@ -24,6 +24,7 @@ import * as path from 'node:path';
 import { NDJSONDecoder, encodeMessage } from './codec.js';
 import {
   METHODS,
+  MIN_COMPATIBLE_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   isRpcRequest,
   isRpcResponse,
@@ -131,6 +132,13 @@ export interface ClientCtx {
   initialized: boolean;
   /** Optional client identifier from hello — for log correlation. */
   clientId?: string;
+  /**
+   * Peer's protocolVersion as declared in its hello, once accepted (may differ
+   * from this daemon's own PROTOCOL_VERSION — see MIN_COMPATIBLE_PROTOCOL_VERSION).
+   * Kept for diagnostics / future per-capability gating; forwarders degrade via
+   * UNKNOWN_METHOD rather than branching on this field today.
+   */
+  peerProtocolVersion?: number;
 }
 
 /**
@@ -264,14 +272,24 @@ export class ManagerServer {
       if (typeof p.protocolVersion !== 'number') {
         throw makeServerError('INVALID_PARAMS', 'protocolVersion is required (number)');
       }
-      if (p.protocolVersion !== PROTOCOL_VERSION) {
+      // 协商而非严格相等:MIN_COMPATIBLE_PROTOCOL_VERSION..PROTOCOL_VERSION 闭区间
+      // 内的任何客户端版本都放行 —— 执行节点镜像与桌面应用的升级节奏不同步,旧桌面
+      // 连新节点、新桌面连未及时重建的旧节点都必须继续工作(手册「已知的坑」
+      // 17c9604c2)。真正不兼容的历史 bump(toolGuards 等执行边界变化)靠上调
+      // MIN_COMPATIBLE_PROTOCOL_VERSION 强制拒绝,不是靠这里的严格相等。
+      if (
+        p.protocolVersion < MIN_COMPATIBLE_PROTOCOL_VERSION
+        || p.protocolVersion > PROTOCOL_VERSION
+      ) {
         throw makeServerError(
           'INVALID_PROTOCOL_VERSION',
-          `client version ${p.protocolVersion} != server version ${PROTOCOL_VERSION}`,
+          `client version ${p.protocolVersion} outside compatible range ` +
+            `[${MIN_COMPATIBLE_PROTOCOL_VERSION}, ${PROTOCOL_VERSION}] of server version ${PROTOCOL_VERSION}`,
         );
       }
       ctx.initialized = true;
       ctx.clientId = p.clientId;
+      ctx.peerProtocolVersion = p.protocolVersion;
       const result: HelloResult = {
         protocolVersion: PROTOCOL_VERSION,
         ...(this.managerVersion ? { managerVersion: this.managerVersion } : {}),

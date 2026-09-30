@@ -407,6 +407,61 @@ describe('SessionRegistry', () => {
     });
   });
 
+  it('denies an Agent/Task call the desktop preflight rejects', async () => {
+    const { factory: baseFactory } = buildFakeFactory();
+    let captured: SdkQueryFactoryOptions | undefined;
+    const registry = new SessionRegistry({
+      sdkQueryFactory: (opts) => {
+        captured = opts;
+        return baseFactory(opts);
+      },
+      onSubagentModelAccessRequest: async (_sessionId, params) =>
+        params.model === 'sonnet' ? { status: 'denied', reason: 'not entitled' } : { status: 'allowed' },
+    });
+    registry.create({ sessionId: 's-subagent-model-denied', cwd: '/x', model: 'm', env: {} });
+    const preToolUse = captured?.hooks?.PreToolUse?.[0]?.hooks[0];
+    expect(preToolUse).toBeDefined();
+
+    await expect(preToolUse!({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'sonnet' },
+    })).resolves.toMatchObject({
+      hookSpecificOutput: {
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'not entitled',
+      },
+    });
+    await expect(preToolUse!({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'opus' },
+    })).resolves.toEqual({ continue: true });
+  });
+
+  it('fails open to unknown when the desktop preflight throws or is not attached', async () => {
+    const { factory: baseFactory } = buildFakeFactory();
+    let captured: SdkQueryFactoryOptions | undefined;
+    const registry = new SessionRegistry({
+      sdkQueryFactory: (opts) => {
+        captured = opts;
+        return baseFactory(opts);
+      },
+      onSubagentModelAccessRequest: async () => {
+        throw new Error('UNKNOWN_METHOD');
+      },
+    });
+    registry.create({ sessionId: 's-subagent-model-unknown', cwd: '/x', model: 'm', env: {} });
+    const preToolUse = captured?.hooks?.PreToolUse?.[0]?.hooks[0];
+    expect(preToolUse).toBeDefined();
+
+    await expect(preToolUse!({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'sonnet' },
+    })).resolves.toEqual({ continue: true });
+  });
+
   it('keeps explicit selection across accepted same-turn steering inputs', async () => {
     let captured: SdkQueryFactoryOptions | undefined;
     const factory: SdkQueryFactory = (opts) => {
