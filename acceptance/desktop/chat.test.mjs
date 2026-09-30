@@ -203,3 +203,45 @@ for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
     assert.equal(await page.getByText('不在当前任务工作目录内').count(), 0, '不应再提示文件不在工作区');
   });
 }
+
+/** 删掉消息里那一条用户消息：悬停气泡 → 更多消息操作 → 删除本条消息 → 确认。 */
+async function deleteUserMessage(text) {
+  const bubble = page.getByText(text, { exact: true }).first();
+  await bubble.hover();
+  const more = bubble.locator('xpath=ancestor::div[.//button[@aria-label="更多消息操作"]][1]')
+    .getByRole('button', { name: '更多消息操作' });
+  await more.click();
+  await page.getByRole('menuitem', { name: '删除本条消息' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: '删除本条消息' }).click();
+  await bubble.waitFor({ state: 'detached', timeout: 30_000 });
+}
+
+for (const engine of ['Claude', 'Codex']) {
+  for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
+    test(acc.case('D-31', `删除消息后 agent 不再记得其中内容（${engine} · ${kind} 项目）`), gate, async () => {
+      const secret = `ACC-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+      const remember = `请记住暗号 ${secret}。只回复「收到」两个字。`;
+      const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
+      await openNewDraftForProject(page, project, kind === 'AWB' ? {} : { worktree: null });
+      await chooseEngine(page, engine);
+      await chooseModel(page, FAST_MODEL);
+      await sendChatMessage(page, remember);
+      await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+      const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+      created.push(id);
+      await page.getByText('收到', { exact: true }).first().waitFor({ timeout: 120_000 });
+      await waitSessionIdle(page, id);
+
+      await deleteUserMessage(remember);
+      assert.equal(await page.getByText(secret).count(), 0, '删除后界面上不应再有暗号');
+
+      // 答案只可能是暗号或「UNKNOWN」；UNKNOWN 在提问里也出现，按整段文字等回复气泡。
+      await sendChatMessage(page, '我之前让你记住的暗号是什么？知道就只回复暗号本身；不知道就只回复 UNKNOWN。');
+      await page.getByText(secret).or(page.getByText('UNKNOWN', { exact: true })).first()
+        .waitFor({ timeout: 120_000 });
+      await waitSessionIdle(page, id);
+      assert.equal(await page.getByText(secret).count(), 0, '删掉的消息不应再留在 agent 的上下文里');
+    });
+  }
+}
