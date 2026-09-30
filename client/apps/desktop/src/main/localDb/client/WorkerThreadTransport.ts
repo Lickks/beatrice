@@ -820,8 +820,8 @@ function sessionsSoftDeleteByWorkspace(readyDb, args) {
 }
 
 function escapeLikePattern(pattern) {
-  return pattern.replace(/[\\%_]/g, function (ch) {
-    return '\\' + ch;
+  return pattern.replace(/[\\\\%_]/g, function (ch) {
+    return '\\\\' + ch;
   });
 }
 
