@@ -1358,6 +1358,16 @@ export class Scheduler extends EventEmitter {
     }
     const existing = await this.storage.get(id);
     if (!existing) throw new Error(`Schedule not found: ${id}`);
+    // 改成 script 模式时静默运行不适用:script 不会调 schedule_notify_current_run,
+    // 留着旧值会让脚本每轮成功都被永久静默、用户再也看不到任何反馈。只在调用方没
+    // 显式给 silentWhenIdle 时才纠正,不覆盖显式意图。
+    if (
+      patch.executionMode === 'script' &&
+      existing.executionMode !== 'script' &&
+      patch.silentWhenIdle === undefined
+    ) {
+      updates.silentWhenIdle = false;
+    }
     // 换引擎(agentKind 变了)时,上一引擎的 model / providerId / effort 是另一套模型
     // 目录里的路由,对新引擎没有意义,patch 没显式给就丢弃(带 key 的 undefined →
     // storage 清列 NULL),让任务回到新引擎的默认路由。否则陈旧路由会被原样带过去:

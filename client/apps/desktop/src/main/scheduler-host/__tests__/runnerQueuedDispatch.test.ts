@@ -86,6 +86,7 @@ import {
   type SchedulerQueueDeps,
 } from '../runner';
 import { isHeadlessGhostSetupTurn } from '../../mcp-integrations/ghostSetupInteractionSurface';
+import { UI_ACTION_TRIGGER_PREFIX } from '../../../shared/interruptedTurn.js';
 
 type SessionSendOptions = Parameters<Session['send']>[1];
 type SendImpl = (
@@ -372,13 +373,15 @@ describe('MakerScheduleRunner queued dispatch (busy bound session)', () => {
 
     const firePromise = runner.fire(heartbeatSchedule(), createFireContext());
 
-    // 入队参数:发送正文带静默协议后缀,落库/展示用原始 prompt,origin=scheduler。
+    // 入队参数:发送正文带静默协议后缀;落库/展示用原始 prompt 但打
+    // UI_ACTION_TRIGGER_PREFIX(渲染层据此把它收起成系统触发提示,不当真人消息),
+    // origin=scheduler。
     await vi.waitFor(() => expect(queue.enqueueCalls.length).toBe(1));
     const req = queue.enqueueCalls[0]!;
     expect(req.sessionId).toBe(SESSION_ID);
     expect(req.text).toContain('PR #971 heartbeat prompt');
     expect(req.text).toContain('[Silent scheduled run]');
-    expect(req.persistedContent).toBe('PR #971 heartbeat prompt');
+    expect(req.persistedContent).toBe(`${UI_ACTION_TRIGGER_PREFIX}PR #971 heartbeat prompt`);
     expect(req.origin).toEqual({
       kind: 'scheduler',
       scheduleId: 'schedule-hb',

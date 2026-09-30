@@ -5,6 +5,13 @@ import { describe, expect, it } from 'vitest';
 
 import { useScheduleForm } from '../useScheduleForm';
 
+it('keeps a blank reminder audible until the user opts into quiet checks', () => {
+  const { result } = renderHook(() => useScheduleForm(null));
+  expect(result.current.toInput().silentWhenIdle).toBe(false);
+  act(() => result.current.setField('silentWhenIdle', true));
+  expect(result.current.toInput().silentWhenIdle).toBe(true);
+});
+
 /**
  * 回归(codex review #966):script 模式不展示前置检查区块,buildScheduleInput
  * 的 script 分支也会把它清空。若用户在 agent 模式下开了前置检查、命令留空,
