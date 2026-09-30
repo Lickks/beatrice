@@ -235,14 +235,16 @@ for (const engine of ['Claude', 'Codex']) {
       await waitSessionIdle(page, id);
 
       await deleteUserMessage(remember);
-      assert.equal(await page.getByText(secret).count(), 0, '删除后界面上不应再有暗号');
+      // 只看消息区：会话标题由首条消息生成，可能带着暗号，不在本用例范围内。
+      const stream = page.locator('.msg-stream-items');
+      assert.equal(await stream.getByText(secret).count(), 0, '删除后界面上不应再有暗号');
 
       // 答案只可能是暗号或「UNKNOWN」；UNKNOWN 在提问里也出现，按整段文字等回复气泡。
       await sendChatMessage(page, '我之前让你记住的暗号是什么？知道就只回复暗号本身；不知道就只回复 UNKNOWN。');
-      await page.getByText(secret).or(page.getByText('UNKNOWN', { exact: true })).first()
+      await stream.getByText(secret).or(stream.getByText('UNKNOWN', { exact: true })).first()
         .waitFor({ timeout: 120_000 });
       await waitSessionIdle(page, id);
-      assert.equal(await page.getByText(secret).count(), 0, '删掉的消息不应再留在 agent 的上下文里');
+      assert.equal(await stream.getByText(secret).count(), 0, '删掉的消息不应再留在 agent 的上下文里');
     });
   }
 }
