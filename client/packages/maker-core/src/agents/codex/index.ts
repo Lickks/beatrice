@@ -10,7 +10,7 @@
  *  - ✅ Approval:  setRequestHandler 接 commandExecution / fileChange RequestApproval
  *                  → dispatchInteraction (复用 Claude 那条 PermissionPrompt 通道)
  *  - ✅ 运行时切:  setModel / setEffort / setPermissionMode 都生效, 下一 turn 自动透传
- *  - ✅ Fork:      thread/fork(lastTurnId)；旧历史回退 fork + rollback → 新 thread_id
+ *  - ✅ Fork:      thread/fork(lastTurnId)；分页历史查询原生边界，旧 daemon 回退 rollback
  *  - ✅ oneShot:   走 host 临时 thread (起标题), Phase 4 删 SDK dep 后唯一通路
  *
  * 输出契约:
@@ -188,6 +188,7 @@ import { MemoryFlushController } from '../../memory/flush-controller.js';
 import { resolveMemoryScopeKey } from '../../memory/scope-resolver.js';
 import { CODEX_AGENT_COMMANDS } from './commands.js';
 import { CodexForkError, type CodexForkStage } from './fork-error.js';
+import { resolveForkTurnAnchor } from './fork-turn-anchor.js';
 import {
   canReuseCodexHostForCredentialMode,
   resolveAgentCredentialMode,
@@ -13255,7 +13256,7 @@ export class CodexAgent extends BaseAgent {
    * 与 Claude 不同:
    *  - Claude fork 可 truncate 到指定 message uuid (sdkForkSession upToMessageId)
    *  - Codex 新消息保存原生 turn id,直接用 lastTurnId 精确 fork
-   *  - 老消息没有原生锚点时,仍先 fork latest 再 rollback 尾部 turn
+   *  - 老消息没有原生锚点时,分页 daemon 查 turn 元数据；旧 daemon 才用 rollback
    *
    * opts.upToMessageId 在 Codex 这里被忽略。uuidMap 返回空 — Codex 不使用
    * Claude message uuid；原生 turn 锚点由 usedNativeForkAnchor 单独声明可复用。
@@ -13357,6 +13358,7 @@ export class CodexAgent extends BaseAgent {
     sourceSdkSessionId: string;
     tailTurnsToDrop: number;
     lastTurnId?: string;
+    forkAtTimestampMs?: number;
     remoteHostId?: string | null;
     workingDir?: string;
     model?: string;
@@ -13371,7 +13373,7 @@ export class CodexAgent extends BaseAgent {
     }
     const stripEncryptedReasoning = input.stripEncryptedReasoning === true;
     const tailTurnsToDrop = input.tailTurnsToDrop;
-    const lastTurnId = input.lastTurnId;
+    let lastTurnId = input.lastTurnId;
     let stripCopyPath: string | undefined;
     // fork 跨 host-create / thread-fork / thread-rollback 好几步,裸抛的原始错误
     // 到调用方只剩 "ECONNRESET" 这种没有阶段信息的噪声。用 stage 记下失败发生在
@@ -13456,6 +13458,20 @@ export class CodexAgent extends BaseAgent {
             preparedRolloutPath,
           );
         }
+      }
+      if (
+        !lastTurnId && (tailTurnsToDrop > 0 || input.forkAtTimestampMs !== undefined) && !stripEncryptedReasoning
+        && codexUserAgentAtLeast(initResp.userAgent, [0, 153, 4])
+      ) {
+        // 老消息 / 失败消息没有落地的原生锚点。分页线程不支持 rollback,先靠
+        // 时间戳在 thread/turns/list 的元数据里查出真正的边界,不去猜本地数的
+        // turn 数(隐藏的失败重试会让本地计数和 server 的原生 turn 数对不上)。
+        stage = 'source-prepare';
+        lastTurnId = await resolveForkTurnAnchor(
+          (method, params) => host.request(method, params),
+          input.sourceSdkSessionId,
+          input.forkAtTimestampMs,
+        );
       }
       // native-turn fork 直接把 lastTurnId 交给 thread/fork 定边界,不需要再回传
       // 完整历史给后续 rollback 裁剪;剥离 reasoning 场景仍要旧的完整 fork+改写
@@ -13576,6 +13592,7 @@ export class CodexAgent extends BaseAgent {
       sourceSdkSessionId: opts.sourceSdkSessionId,
       tailTurnsToDrop: normalizeTailTurnsToDrop(opts.tailTurnsToDrop),
       lastTurnId: normalizeNativeForkTurnId(opts.lastTurnId),
+      forkAtTimestampMs: opts.forkAtTimestampMs,
       remoteHostId: opts.remoteHostId,
       workingDir: opts.workingDir,
       model: opts.model,

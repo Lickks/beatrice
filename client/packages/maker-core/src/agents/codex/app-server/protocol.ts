@@ -497,6 +497,20 @@ export interface ThreadRollbackResponse {
   [k: string]: unknown;
 }
 
+/** Codex 0.153.4: bounded turn metadata, including failed/interrupted turns. */
+export interface ThreadTurnsListParams {
+  threadId: string;
+  cursor?: string;
+  limit: number;
+  sortDirection: 'desc';
+  itemsView: 'notLoaded';
+}
+
+export interface ThreadTurnsListResponse {
+  data: Array<{ id: string; status: string; startedAt?: number | null }>;
+  nextCursor: string | null;
+}
+
 /** Release the app-server's live state for a thread without archiving its history. */
 export interface ThreadUnsubscribeParams {
   threadId: string;
@@ -1294,6 +1308,7 @@ export const Method = {
   ThreadResume: 'thread/resume',
   ThreadFork: 'thread/fork',
   ThreadRollback: 'thread/rollback',
+  ThreadTurnsList: 'thread/turns/list',
   ThreadUnsubscribe: 'thread/unsubscribe',
   ThreadArchive: 'thread/archive',
   ThreadUnarchive: 'thread/unarchive',
