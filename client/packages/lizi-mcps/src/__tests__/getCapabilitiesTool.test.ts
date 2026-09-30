@@ -104,6 +104,17 @@ describe('capabilities data source', () => {
     // SSH 项目同样是 Server 侧工作区,漏掉这条模型就会说"我跑在你另一台机器上"。
     expect(findCapability('awb-workspace')!.detail).toContain('ssh://');
   });
+
+  it('session-handoff 写明 send_to_session 发给已有任务时 target_session_id 必传, 省略即静默新建 (#4884)', () => {
+    const entry = findCapability('session-handoff');
+    expect(entry).toBeDefined();
+    expect(entry!.detail).toContain('target_session_id 必传');
+    expect(entry!.detail).toContain('list_sessions');
+    expect(entry!.detail).toContain('wake_kind=created');
+    // jump 撞忙已改为入队,旧的「本工具不排队」说法会误导 skill 自己 retry/backoff。
+    expect(entry!.detail).not.toContain('本工具不排队');
+    expect(entry!.detail).toContain('wake_kind=queued');
+  });
 });
 
 describe('get_capabilities tool', () => {
