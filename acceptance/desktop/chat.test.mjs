@@ -248,3 +248,34 @@ for (const engine of ['Claude', 'Codex']) {
     });
   }
 }
+
+test(acc.case('D-32', '生成中点速度弹出速度历史浮窗，移开鼠标仍在，再点关闭（Claude · AWB 项目）'), async () => {
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Claude');
+  await chooseModel(page, FAST_MODEL);
+  await sendChatMessage(page, '请从 1 数到 1500，每行一个数字，不要省略，不要说别的。');
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+  try {
+    // 速度出现在状态栏：按钮的无障碍名是「<耗时> · 最近速度: N tok/s」。
+    const speed = page.locator('[data-running-status-meta] button').filter({ hasText: 'tok/s' }).first();
+    await speed.waitFor({ timeout: 120_000 });
+    await speed.click();
+    const panel = page.getByRole('dialog', { name: '生成速度历史' });
+    await panel.waitFor({ timeout: 10_000 });
+    for (const label of ['本轮平均', '累计输出', '峰值']) {
+      assert.ok((await panel.innerText()).includes(label), `浮窗里应有「${label}」`);
+    }
+    // 移开鼠标：固定的浮窗不收起。
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(1500);
+    assert.ok(await panel.isVisible(), '点开固定后移开鼠标，浮窗应仍在');
+    await speed.click();
+    await panel.waitFor({ state: 'hidden', timeout: 10_000 });
+  } finally {
+    const stop = page.getByRole('button', { name: '停止生成' });
+    if (await stop.count()) await stop.click().catch(() => {});
+    await waitSessionIdle(page, id).catch(() => {});
+  }
+});
