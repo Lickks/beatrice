@@ -7,11 +7,11 @@
  *   - 未探测到时引导去 Chrome 官方下载页
  * 以及「直接操作电脑」能力 (beatrice_computer MCP, machine-wide opt-in).
  *
- * 数据流 (规则 7: 先拉数据再渲染, 无 loading 闪屏):
+ * 数据流:
  *   - mount → 并行拉 plugins.getState('browser', workingDir) (取 browser 开关态)
  *     + browser.status()。注意 browser 是 HOSTED_ELSEWHERE, 不在 plugins.list()
  *     里, 必须按 id 直接读单个状态, 否则 find() 永远 undefined。
- *   - 两者都到位后一次性渲染
+ *   - 基础配置到位后渲染;电脑权限与浏览器健康检测独立补齐,不阻塞整页。
  * 浏览器开关读写完全复用 builtin plugin IPC, 不新造持久化通道。
  */
 
@@ -373,6 +373,37 @@ export function ComputerUseSection({
 
   useEffect(() => {
     let cancelled = false;
+    // Machine-wide status is independent of workingDir and may include slow
+    // daemon recovery / TCC probes. Never make it a prerequisite for this page.
+    void window.electronAPI.maker.computer.status({
+      refreshPermissionGuide: false,
+      forcePermissionProbe: true,
+      bypassPermissionProbeCache: true,
+      passivePermissionProbeOnly: true,
+    }).catch((err) => {
+      log.warn('computer.status failed', err);
+      return {
+        installed: false,
+        executablePath: null,
+        version: null,
+        daemonRunning: false,
+        installCommand: 'cua-driver install instructions: https://cua.ai/docs/cua-driver',
+        docsUrl: 'https://cua.ai/docs/cua-driver',
+        error: String(err),
+      } as ComputerDriverStatus;
+    }).then((computer) => {
+      if (cancelled) return;
+      // A native permission-guide event may already have supplied newer state.
+      setComputerStatus((current) => current ?? computer);
+      log.debug('computer initial status loaded', getComputerPermissionLogSummary(computer));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     const backendHealthSeq = ++browserBackendHealthSeqRef.current;
     // Start the slow health/recovery path alongside the base reads, but do not
     // include it in their render gate. The Automation cards are useful while
@@ -390,7 +421,7 @@ export function ComputerUseSection({
       }
     })();
     void (async () => {
-      const [browserState, computerState, avail, computer, backendState] = await Promise.all([
+      const [browserState, computerState, avail, backendState] = await Promise.all([
         // `browser` is hidden from plugins.list() (HOSTED_ELSEWHERE), so read its
         // enable state directly by id — list().find() would always be undefined
         // and the toggle would wrongly reset to enabled on every remount.
@@ -406,27 +437,6 @@ export function ComputerUseSection({
           log.warn('browser.status failed', err);
           return { detected: false, browserKind: null, executablePath: null } as BrowserAvailability;
         }),
-        // Entering Automation is the shared refresh boundary for every card.
-        // CuaDriver 0.12.2+ reports its own TCC state without opening the legacy
-        // grant flow. Bypass our prior-result cache so reopening this page
-        // reflects the latest settings without requiring a manual Recheck.
-        window.electronAPI.maker.computer.status({
-          forcePermissionProbe: true,
-          bypassPermissionProbeCache: true,
-          passivePermissionProbeOnly: true,
-        }).catch((err) => {
-          log.warn('computer.status failed', err);
-          return {
-            installed: false,
-            executablePath: null,
-            version: null,
-            daemonRunning: false,
-            installCommand:
-              'cua-driver install instructions: https://cua.ai/docs/cua-driver',
-            docsUrl: 'https://cua.ai/docs/cua-driver',
-            error: String(err),
-          } as ComputerDriverStatus;
-        }),
         window.electronAPI.browserBackend?.getState?.().catch((err) => {
           log.warn('browserBackend.getState failed', err);
           return null;
@@ -439,8 +449,6 @@ export function ComputerUseSection({
       const effectiveComputerEnabled = computerState ? computerState.effectiveEnabled : false;
       setComputerEnabled(effectiveComputerEnabled);
       setAvailability(avail);
-      setComputerStatus(computer);
-      log.debug('computer initial status loaded', getComputerPermissionLogSummary(computer));
       // Phase 5: backend kind 拉不到时(老版本 preload / IPC 缺失)安全 fallback
       // 到 'external',保持现有 Chrome 探测 / 登录 UI 可见 — 总比因为 IPC 失败
       // 让卡片整张瘫成内置态强。
@@ -949,10 +957,9 @@ export function ComputerUseSection({
   const automationViewLoading =
     browserEnabled === null
     || computerEnabled === null
-    || availability === null
-    || computerStatus === null;
+    || availability === null;
 
-  // First render: blank until all reads land (no flash, rule 7).
+  // Only base configuration gates the page; runtime probes update independently.
   if (automationViewLoading) {
     return null;
   }
@@ -965,7 +972,7 @@ export function ComputerUseSection({
     computerAccessibilityGranted &&
     !computerScreenRecordingGranted;
   const computerReady =
-    computerStatus.installed && isComputerPermissionReady(computerStatus);
+    computerStatus?.installed && isComputerPermissionReady(computerStatus);
   // Persisted opt-in and runtime readiness are separate states. Keeping an
   // unavailable enabled configuration checked lets the user turn it off
   // instead of forcing the only interaction back into onboarding.
@@ -975,7 +982,7 @@ export function ComputerUseSection({
     computerEnableIntentRef.current,
   );
   const computerSwitchDisabled =
-    computerTogglePending || computerInstallPending || computerPermissionPending;
+    computerStatus === null || computerTogglePending || computerInstallPending || computerPermissionPending;
 
   return (
     <div className="flex flex-col gap-[14px]">
@@ -1113,6 +1120,13 @@ export function ComputerUseSection({
             aria-label={t('settings.computerUse.directControl.toggleAria')}
           />
         </div>
+        {computerStatus === null ? (
+          <div role="status" className="flex items-center gap-2 border-t border-[var(--settings-theme-card-border)] px-4 py-4 text-12 text-[var(--settings-section-desc)]">
+            <Spinner size={12} />
+            {t('settings.computerUse.directControl.status.checking')}
+          </div>
+        ) : (
+          <>
         {/* Windows/Linux 没有 macOS TCC 权限,整块隐藏;安装进度改在下方状态行展示。 */}
         {window.electronAPI.platform === 'darwin' ? (
           <div className="border-t border-[var(--settings-theme-card-border)] px-4 py-4">
@@ -1311,6 +1325,8 @@ export function ComputerUseSection({
             </div>
           </div>
         ) : null}
+          </>
+        )}
       </div>
     </div>
   );
