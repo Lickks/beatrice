@@ -221,7 +221,8 @@ for (const engine of ['Claude', 'Codex']) {
   for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
     test(acc.case('D-31', `删除消息后 agent 不再记得其中内容（${engine} · ${kind} 项目）`), gate, async () => {
       const secret = `ACC-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
-      const remember = `请记住暗号 ${secret}。只回复「收到」两个字。`;
+      // 不说「记住」、不许调工具：否则 agent 会把暗号写进 beatrice_memory，工具调用随同轮 AI 输出保留，暗号从那里漏回来。
+      const remember = `这一轮的暗号是 ${secret}。不要调用任何工具，也不要写入记忆，只回复「收到」两个字。`;
       const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
       await openNewDraftForProject(page, project, kind === 'AWB' ? {} : { worktree: null });
       await chooseEngine(page, engine);
