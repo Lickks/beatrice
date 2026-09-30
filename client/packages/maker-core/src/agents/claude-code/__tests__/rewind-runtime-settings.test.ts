@@ -2100,6 +2100,27 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
     });
     expect(handle.isTurnRunning?.()).toBe(false);
   });
+
+  it('does not need a rebuild when a live switch stays on the same Explore inherit-cap policy', async () => {
+    // Claude → Claude(sonnet)都不触发 shouldDisableExploreInheritCap,策略不跨界,
+    // setModel 不该抛 REMOTE_MODEL_SWITCH_ROUTE_CHANGE、也不该改写 spawn env。
+    const { handle, firstQuery } = await startRewindableSession();
+    void (async () => {
+      try { for await (const _event of handle.events()) { /* drain */ } } catch { /* ignore */ }
+    })();
+    firstQuery.stream.emit({ type: 'system', subtype: 'init', session_id: 'sdk-explore-cap-same' });
+    await vi.waitFor(() => {
+      expect(handle.id).toBe('sdk-explore-cap-same');
+    });
+
+    await handle.setModel?.('claude-sonnet-5');
+    await handle.send({ type: 'user', content: 'same-policy switch' });
+
+    expect(sdkMock.query).toHaveBeenCalledTimes(1);
+    expect(firstQuery.setModel).toHaveBeenCalledWith('claude-sonnet-5');
+
+    await handle.close();
+  });
 });
 
 describe('remote rewind rebuild asks for a genuinely fresh query', () => {

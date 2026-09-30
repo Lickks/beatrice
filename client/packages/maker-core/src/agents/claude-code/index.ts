@@ -111,9 +111,11 @@ import { formatManagedImageReferences } from '../shared/managed-image-reference.
 import { pickTurnStartStatus, type OneShotState } from '../shared/turn-start-phrases.js';
 import { ToolLoopGuard } from '../shared/loop-guard.js';
 import {
+  applyExploreInheritCapEnv,
   applyOAuthSpawnEntrypointGate,
   applySubagentModelEnv,
   buildClaudeEnv,
+  exploreInheritCapEnvNeedsSync,
   REMOTE_ROUTE_OVERRIDE_ENV_KEYS,
 } from './env-builder.js';
 import { buildClaudeFlagSettings, resolveClaudeMemoryOverride } from './flag-settings.js';
@@ -1158,6 +1160,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       credentialMode,
       sessionProviderId: opts.providerId ?? null,
       sessionAwbBacked: awbBacked,
+      activeModel: sdkModel,
       modelContextWindows: envModelContextWindows,
       smallFastModel,
       // 先按「不设」建好 env(顺带删掉可能从 process.env 继承来的残留),真正的判定在下面
@@ -1276,6 +1279,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           credentialMode,
           sessionProviderId: opts.providerId ?? null,
           mode: 'remote',
+          activeModel: sdkModel,
           modelContextWindows: envModelContextWindows,
           smallFastModel,
           // 远端不做本地扫描(见上),这里的值就是路由感知后的设置值 —— 保持 env 强制覆盖语义。
@@ -6546,7 +6550,34 @@ export class ClaudeCodeAgent extends BaseAgent {
         }
         const sdkModel = sdkModelFor(newModel);
         const isControlBlocked = controlRequestsBlocked();
-        log.debug('setModel', { from: mutableModel, to: newModel, sdk: sdkModel, controlRequestsBlocked: isControlBlocked });
+        // 内置 Explore 的 inherit-cap 开关是 spawn 时钉进子进程 env 的(见
+        // env-builder.ts shouldDisableExploreInheritCap)。热切跨过 Claude / 非 Claude
+        // 边界时,已跑起来的子进程读不到新值 —— 远端 daemon 直接烤死 spawn env,拒绝
+        // 切换并提示重建(与上面的路由变化同码);本机把内存里的 env 字典原地更新,
+        // 让下一次真正重建 Query(如 rewind)时带上新值 —— 本仓暂无 c1c7bdb16 那套
+        // additionalDirectories 生成代际扫描,做不到"热切后立即用 resume+fork 强制
+        // 重建当前 Query",这里先保证事实源(env 字典)不失真,不做主动重建。
+        const liveEnv = opts.remoteHostId ? remoteEnv : env;
+        const exploreInheritCapNeedsRebuild = liveEnv
+          ? exploreInheritCapEnvNeedsSync(liveEnv, sdkModel)
+          : false;
+        if (exploreInheritCapNeedsRebuild && opts.remoteHostId) {
+          // 与远端路由变化同码:daemon 烤死 spawn env,热切改不了 Explore cap。
+          // host 已把 REMOTE_MODEL_SWITCH_ROUTE_CHANGE 映射成「关闭并重建远程任务」。
+          throw new Error(
+            `[REMOTE_MODEL_SWITCH_ROUTE_CHANGE] switching to "${newModel}" would desync the remote Explore inherit-cap env; close and recreate the remote session to apply it`,
+          );
+        }
+        log.debug('setModel', {
+          from: mutableModel,
+          to: newModel,
+          sdk: sdkModel,
+          controlRequestsBlocked: isControlBlocked,
+          exploreInheritCapNeedsRebuild,
+        });
+        if (exploreInheritCapNeedsRebuild && liveEnv && !opts.remoteHostId) {
+          applyExploreInheritCapEnv(liveEnv, sdkModel, 'replace');
+        }
         if (!isControlBlocked) {
           // flag settings 只在 Query 创建时写入。热切若只调 setModel,Claude Code
           // 仍按启动时的组织白名单校验,后加载的网关模型会报
