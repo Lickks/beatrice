@@ -351,7 +351,7 @@ describe('TodaySpendChip dashboard routing', () => {
     // 第三类 sanctioned motion); 锚点 = 正在揭晓的窗口段元素(粒子沿整段文字宽度散布),
     // 兜底 chip 容器
     expect(compact(source)).toContain(compact("import { QuotaResetConfetti } from './QuotaResetConfetti';"));
-    expect(compact(source)).toContain(compact('if (celebrating && !prevCelebratingRef.current)'));
+    expect(compact(source)).toContain(compact('const key = quotaFullCelebrations.observe('));
     expect(compact(source)).toContain(compact('segmentElsRef.current[window.key] = el;'));
     expect(compact(source)).toContain(compact('?? chipRef.current;'));
     expect(compact(source)).toContain(compact('<QuotaResetConfetti'));
