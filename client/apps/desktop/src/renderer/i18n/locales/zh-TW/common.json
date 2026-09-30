@@ -2292,8 +2292,9 @@
       "description": "分別設定 Claude Code 和 Codex 執行子任務時使用的預設模型，併為 Codex Subagent 配置執行護欄。設定按入口生效，不會為每個模型單獨儲存。",
       "descriptionAwb": "設定 Claude Code 執行子任務時使用的預設模型，以及 Codex 的子代理調配方式。模型來自 Beatrice Server。",
       "unspecified": "不指定（跟隨原邏輯）",
-      "hint": "可選模型取決於已連線的模型來源；留空表示使用 Agent 原本的預設設定。Claude Code 的修改從新建的 Agent 會話開始生效；Codex 的修改在空閒時立即重啟生效，有任務執行時會在本地 Codex 會話全部空閒後自動應用。",
-      "hintAwb": "可選模型來自 Beatrice Server 目錄。留空表示使用 Agent 原本的預設設定。Claude Code 的修改從新建的工作階段開始生效；Codex 智慧調配會在 Codex 空閒後套用。",
+      "hint": "Claude Code Subagent 僅支援指定模型，推理強度沿用 Claude Code 原生邏輯。可選模型取決於已連線的模型來源；留空表示使用 Agent 原本的預設設定。Claude Code 的修改從新建的 Agent 會話開始生效；Codex 的修改在空閒時立即重啟生效，有任務執行時會在本地 Codex 會話全部空閒後自動應用。",
+      "hintAwb": "Claude Code Subagent 僅支援指定模型，推理強度沿用 Claude Code 原生邏輯。可選模型來自 Beatrice Server 目錄。留空表示使用 Agent 原本的預設設定。Claude Code 的修改從新建的工作階段開始生效；Codex 智慧調配會在 Codex 空閒後套用。",
+      "codexV2ModelHint": "Subagent 預設模型必須是 Codex 自身模型目錄內的模型，目錄外的模型（如經相容橋接入的第三方模型）會被 Codex 拒絕；Sol / Terra（Multi-Agent V2）進一步只接受 V2 目錄模型（當前為 gpt-5.6-sol 與 gpt-5.6-terra），舊版（V1）無 V2 限制。",
       "smartRouting": {
         "label": "Codex 智慧調配",
         "nativeHint": "關閉時完全使用 Codex 原生的 Sol / Terra 分配方式。",
@@ -2301,6 +2302,23 @@
         "aria": "啟用 Codex 智慧調配",
         "saved": "設定已儲存",
         "saveFailed": "儲存 Subagent 設定失敗"
+      },
+      "guardrails": {
+        "title": "Codex Subagent 護欄",
+        "enableHint": "允許 Codex 在執行任務時建立一次性 Subagent。關閉後對舊版（V1）和 Sol / Terra（V2）都生效。",
+        "enableAria": "允許 Codex 使用 Subagent",
+        "cindyPolicyLabel": "使用 Cindy 自訂 Subagent 策略",
+        "cindyPolicyHint": "開啟後，Cindy 會注入策略，引導 Codex 在探索型任務中主動使用 Subagent。對於本身已擅長規劃與委派的模型，額外引導可能適得其反；關閉後不再注入，改用 Codex 的原生預設行為。",
+        "cindyPolicyAria": "使用 Cindy 自訂 Subagent 策略",
+        "concurrencyLabel": "Subagent 併發上限",
+        "concurrencyHint": "同時執行的 Subagent 數量上限。每個 Subagent 都會消耗模型配額，調低更省；Ultra 檔位下併發達到 8 時 Codex 會發出用量警告。",
+        "concurrencyFollowDefault": "跟隨 Codex 預設（舊版 V1 為 6，Sol / Terra 為 3）",
+        "concurrencyAria": "調整 Codex Subagent 併發上限",
+        "concurrencyCustomAria": "自定義 Codex Subagent 併發上限",
+        "nestedLabel": "允許 Subagent 再建立 Subagent",
+        "nestedHint": "僅舊版 Codex Multi-Agent（V1）生效，Sol / Terra（V2）會忽略此設定。",
+        "nestedAria": "允許 Subagent 再建立 Subagent",
+        "localOnlyHint": "以上護欄僅對本機執行的 Codex 生效，SSH 遠端連線的 Codex 不受影響。"
       },
       "saveFailed": "儲存 Subagent 設定失敗",
       "toast": {

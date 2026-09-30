@@ -2281,8 +2281,9 @@
       "description": "Choose the default model used for sub tasks in Claude Code and Codex, and set guardrails for Codex subagents. The setting applies per entry, not per model.",
       "descriptionAwb": "Choose the Subagent model for Claude Code, and set how Codex picks Subagent models. Models come from the Beatrice Server.",
       "unspecified": "Not specified (use default behavior)",
-      "hint": "Available models depend on your connected model sources. Leave it unspecified to use the agent's normal default. Claude Code changes apply to new sessions; Codex changes restart the local Codex runtime right away when idle, or after running sessions finish their current task.",
-      "hintAwb": "Available models come from the Beatrice Server catalog. Leave it unspecified to use the agent’s normal default. Claude Code changes apply to new sessions; Codex smart routing takes effect once Codex is idle.",
+      "hint": "Claude Code subagents only support choosing a model; reasoning effort follows Claude Code's native behavior. Available models depend on your connected model sources. Leave it unspecified to use the agent's normal default. Claude Code changes apply to new sessions; Codex changes restart the local Codex runtime right away when idle, or after running sessions finish their current task.",
+      "hintAwb": "Claude Code subagents only support choosing a model; reasoning effort follows Claude Code's native behavior. Available models come from the Beatrice Server catalog. Leave it unspecified to use the agent’s normal default. Claude Code changes apply to new sessions; Codex smart routing takes effect once Codex is idle.",
+      "codexV2ModelHint": "The subagent default must be a model from Codex's own catalog; models outside it (such as third-party models connected through the compatibility bridge) are rejected by Codex. Sol / Terra (multi-agent V2) further only accept V2 catalog models (currently gpt-5.6-sol and gpt-5.6-terra); legacy multi-agent (V1) has no V2 restriction.",
       "smartRouting": {
         "label": "Codex smart routing",
         "nativeHint": "When off, Codex uses its native Sol / Terra assignment.",
@@ -2290,6 +2291,23 @@
         "aria": "Enable Codex smart routing",
         "saved": "Setting saved",
         "saveFailed": "Failed to save subagent setting"
+      },
+      "guardrails": {
+        "title": "Codex subagent guardrails",
+        "enableHint": "Allow Codex to spawn one-off subagents while working. Turning this off applies to both legacy multi-agent (V1) and Sol / Terra (V2).",
+        "enableAria": "Allow Codex subagents",
+        "cindyPolicyLabel": "Use Cindy’s custom subagent policy",
+        "cindyPolicyHint": "When enabled, Cindy injects guidance that encourages Codex to use subagents proactively for exploratory tasks. For models that already plan and delegate well, the extra guidance may be counterproductive. Turn it off to use Codex’s native default behavior instead.",
+        "cindyPolicyAria": "Use Cindy’s custom subagent policy",
+        "concurrencyLabel": "Concurrent subagent limit",
+        "concurrencyHint": "Maximum number of subagents running at the same time. Each subagent consumes model quota; Codex warns when concurrency reaches 8 at Ultra reasoning.",
+        "concurrencyFollowDefault": "Follow Codex default (6 for legacy V1, 3 for Sol / Terra)",
+        "concurrencyAria": "Adjust the Codex concurrent subagent limit",
+        "concurrencyCustomAria": "Customize the Codex concurrent subagent limit",
+        "nestedLabel": "Allow subagents to spawn subagents",
+        "nestedHint": "Only applies to legacy multi-agent (V1); Sol / Terra (V2) ignore this setting.",
+        "nestedAria": "Allow subagents to spawn subagents",
+        "localOnlyHint": "These guardrails only apply to Codex running on this machine; Codex over SSH remotes is not affected."
       },
       "saveFailed": "Failed to save subagent settings",
       "toast": {
