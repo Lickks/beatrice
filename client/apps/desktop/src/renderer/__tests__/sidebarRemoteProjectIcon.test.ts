@@ -66,6 +66,10 @@ describe('project kind icons', () => {
     }
   });
 
+  it('does not let nested card controls keyboard-activate the session row', () => {
+    expect(sessionCardSource).toContain('if (e.target !== e.currentTarget) return');
+  });
+
   it('lets the title text shrink instead of pushing trailing content to the row edge', () => {
     expect(sessionItemSource).toContain(
       'className="sidebar-title-marquee min-w-0 max-w-full shrink overflow-hidden"',
