@@ -15,6 +15,7 @@
  */
 
 import { eq, desc, and, isNull, isNotNull, inArray, notInArray, or, sql } from 'drizzle-orm';
+import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { broadcastSessionPatched } from '../localDb/ipc/sessions.js';
 
@@ -321,6 +322,52 @@ function legacyRunFromSession(
 export class DrizzleScheduleStorage implements ScheduleStorage {
   constructor(private readonly getDb: () => SchedulerDrizzleDb) {}
 
+  private sidebarIndexGeneration = 0;
+  private sidebarIndexCache: {
+    generation: number;
+    revision: string;
+    runs: ScheduleSidebarIndexRun[];
+  } | null = null;
+
+  private bumpSidebarIndexCache(): void {
+    this.sidebarIndexGeneration += 1;
+    this.sidebarIndexCache = null;
+  }
+
+  private async readSidebarIndexRevision(): Promise<string> {
+    const db = this.getDb();
+    const [runStats] = await db
+      .select({
+        n: sql<number>`count(*)`.mapWith(Number),
+        maxFired: sql<number>`coalesce(max(${scheduleRuns.firedAt}), 0)`.mapWith(Number),
+        maxRead: sql<number>`coalesce(max(${scheduleRuns.readAt}), 0)`.mapWith(Number),
+        maxFinished: sql<number>`coalesce(max(${scheduleRuns.finishedAt}), 0)`.mapWith(Number),
+        running: sql<number>`coalesce(sum(case when ${scheduleRuns.status} = 'running' then 1 else 0 end), 0)`.mapWith(Number),
+      })
+      .from(scheduleRuns);
+    // nextFireAt / status 会被另一 Cindy 进程改（dev/release 双开共用 DB，见 claimDueFire），
+    // 本进程 generation 不会 bump。行数和 max(firedAt/readAt) 覆盖不到这些 UPDATE。
+    const [scheduleStats] = await db
+      .select({
+        n: sql<number>`count(*)`.mapWith(Number),
+        nextFireSum: sql<number>`coalesce(sum(${schedules.nextFireAt}), 0)`.mapWith(Number),
+        nextFireN: sql<number>`coalesce(sum(case when ${schedules.nextFireAt} is not null then 1 else 0 end), 0)`.mapWith(Number),
+        activeN: sql<number>`coalesce(sum(case when ${schedules.status} = 'active' then 1 else 0 end), 0)`.mapWith(Number),
+      })
+      .from(schedules);
+    return [
+      runStats?.n ?? 0,
+      runStats?.maxFired ?? 0,
+      runStats?.maxRead ?? 0,
+      runStats?.maxFinished ?? 0,
+      runStats?.running ?? 0,
+      scheduleStats?.n ?? 0,
+      scheduleStats?.nextFireSum ?? 0,
+      scheduleStats?.nextFireN ?? 0,
+      scheduleStats?.activeN ?? 0,
+    ].join(':');
+  }
+
   // ---------- Schedule CRUD ----------
 
   async list(filter?: ListFilter): Promise<Schedule[]> {
@@ -353,6 +400,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       // 理论上不可能：刚插完；防御性 throw 让上层立刻看到
       throw new Error(`DrizzleScheduleStorage: insert verify failed for id=${s.id}`);
     }
+    this.bumpSidebarIndexCache();
     return inserted;
   }
 
@@ -365,13 +413,16 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     }
     await db.update(schedules).set(setObj).where(eq(schedules.id, id));
     // drizzle update 不会 throw "not found"——主动 SELECT 验证
-    return this.get(id);
+    const updated = await this.get(id);
+    if (updated) this.bumpSidebarIndexCache();
+    return updated;
   }
 
   async delete(id: string): Promise<void> {
     const db = this.getDb();
     // schedule_runs.schedule_id ON DELETE CASCADE，相关 run 由 SQLite 自动清
     await db.delete(schedules).where(eq(schedules.id, id));
+    this.bumpSidebarIndexCache();
   }
 
   /**
@@ -407,6 +458,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       throw new Error('claimDueFire: sqlite driver did not report changes count');
     }
     if (changes === 0) return null;
+    this.bumpSidebarIndexCache();
     return this.get(id);
   }
 
@@ -419,6 +471,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     if (!row) {
       throw new Error(`DrizzleScheduleStorage: insertRun verify failed for id=${run.id}`);
     }
+    this.bumpSidebarIndexCache();
     return scheduleRunToCamel(row);
   }
 
@@ -449,6 +502,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         updatedAt: new Date(patch.finishedAt).toISOString(),
       });
     }
+    if (row) this.bumpSidebarIndexCache();
     return row ? scheduleRunToCamel(row) : null;
   }
 
@@ -587,96 +641,106 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
    * - 额外包含无 sessionId 的未读终态 run，保证自动化任务列表的小红点不被漏掉。
    */
   async listSidebarIndexRuns(): Promise<ScheduleSidebarIndexRun[]> {
-    const db = this.getDb();
-    const rows = await db
-      .select({
-        runId: scheduleRuns.id,
-        scheduleId: schedules.id,
-        scheduleName: schedules.name,
-        scheduleStatus: schedules.status,
-        scheduleSource: schedules.source,
-        nextFireAt: schedules.nextFireAt,
-        workingDir: schedules.workingDir,
-        projectConfigId: schedules.projectConfigId,
-        sessionId: scheduleRuns.sessionId,
-        status: scheduleRuns.status,
-        readAt: scheduleRuns.readAt,
-        firedAt: scheduleRuns.firedAt,
-      })
-      .from(scheduleRuns)
-      .innerJoin(schedules, eq(scheduleRuns.scheduleId, schedules.id))
-      .where(
-        or(
-          isNotNull(scheduleRuns.sessionId),
-          and(
-            isNull(scheduleRuns.readAt),
-            inArray(scheduleRuns.status, UNREAD_TERMINAL_RUN_STATUSES),
+    return runAsBackgroundDbRpc(async () => {
+      const revision = await this.readSidebarIndexRevision();
+      const cached = this.sidebarIndexCache;
+      if (cached && cached.revision === revision) return cached.runs;
+      const generation = this.sidebarIndexGeneration;
+      const db = this.getDb();
+      const rows = await db
+        .select({
+          runId: scheduleRuns.id,
+          scheduleId: schedules.id,
+          scheduleName: schedules.name,
+          scheduleStatus: schedules.status,
+          scheduleSource: schedules.source,
+          nextFireAt: schedules.nextFireAt,
+          workingDir: schedules.workingDir,
+          projectConfigId: schedules.projectConfigId,
+          sessionId: scheduleRuns.sessionId,
+          status: scheduleRuns.status,
+          readAt: scheduleRuns.readAt,
+          firedAt: scheduleRuns.firedAt,
+        })
+        .from(scheduleRuns)
+        .innerJoin(schedules, eq(scheduleRuns.scheduleId, schedules.id))
+        .where(
+          or(
+            isNotNull(scheduleRuns.sessionId),
+            and(
+              isNull(scheduleRuns.readAt),
+              inArray(scheduleRuns.status, UNREAD_TERMINAL_RUN_STATUSES),
+            ),
           ),
-        ),
+        );
+
+      const indexedRuns = rows.map((row) => ({
+        runId: row.runId,
+        scheduleId: row.scheduleId,
+        scheduleName: row.scheduleName,
+        scheduleStatus: row.scheduleStatus,
+        scheduleSource: toScheduleSource(row.scheduleSource),
+        nextFireAt: row.nextFireAt ?? undefined,
+        workingDir: row.workingDir ?? undefined,
+        projectConfigId: row.projectConfigId ?? undefined,
+        sessionId: row.sessionId ?? undefined,
+        status: row.status,
+        readAt: row.readAt ?? undefined,
+        firedAt: row.firedAt ?? undefined,
+      }));
+
+      const linkedSessionIds = new Set(
+        indexedRuns.map((run) => run.sessionId).filter((id): id is string => Boolean(id)),
       );
+      const scheduleByLegacyKey = await this.listSchedulesByLegacyKey(db);
+      const legacySessions = await db
+        .select({
+          id: sessions.id,
+          title: sessions.title,
+          workspaceKind: sessions.workspaceKind,
+          workingDir: sessions.workingDir,
+          updatedAt: sessions.updatedAt,
+        })
+        .from(sessions)
+        .where(legacyTitleWhere());
+      const legacyRuns: ScheduleSidebarIndexRun[] = [];
 
-    const indexedRuns = rows.map((row) => ({
-      runId: row.runId,
-      scheduleId: row.scheduleId,
-      scheduleName: row.scheduleName,
-      scheduleStatus: row.scheduleStatus,
-      scheduleSource: toScheduleSource(row.scheduleSource),
-      nextFireAt: row.nextFireAt ?? undefined,
-      workingDir: row.workingDir ?? undefined,
-      projectConfigId: row.projectConfigId ?? undefined,
-      sessionId: row.sessionId ?? undefined,
-      status: row.status,
-      readAt: row.readAt ?? undefined,
-      firedAt: row.firedAt ?? undefined,
-    }));
+      for (const session of legacySessions) {
+        if (linkedSessionIds.has(session.id)) continue;
+        const name = legacyScheduleNameFromSessionTitle(session.title);
+        if (!name) continue;
+        const schedule = scheduleByLegacyKey.get(
+          legacyScheduleKey({
+            name,
+            workspaceKind: session.workspaceKind,
+            workingDir: session.workingDir,
+          }),
+        );
+        if (!schedule) continue;
 
-    const linkedSessionIds = new Set(
-      indexedRuns.map((run) => run.sessionId).filter((id): id is string => Boolean(id)),
-    );
-    const scheduleByLegacyKey = await this.listSchedulesByLegacyKey(db);
-    const legacySessions = await db
-      .select({
-        id: sessions.id,
-        title: sessions.title,
-        workspaceKind: sessions.workspaceKind,
-        workingDir: sessions.workingDir,
-        updatedAt: sessions.updatedAt,
-      })
-      .from(sessions)
-      .where(legacyTitleWhere());
-    const legacyRuns: ScheduleSidebarIndexRun[] = [];
+        legacyRuns.push({
+          runId: `${LEGACY_SESSION_RUN_ID_PREFIX}${session.id}`,
+          scheduleId: schedule.id,
+          scheduleName: schedule.name,
+          scheduleStatus: schedule.status,
+          scheduleSource: schedule.source,
+          nextFireAt: schedule.nextFireAt,
+          workingDir: schedule.workingDir,
+          projectConfigId: schedule.projectConfigId,
+          sessionId: session.id,
+          status: 'success',
+          // Legacy rows have no schedule_runs.read_at. Treat them as read so old
+          // history can group under the real schedule without creating new dots.
+          readAt: session.updatedAt,
+        });
+      }
 
-    for (const session of legacySessions) {
-      if (linkedSessionIds.has(session.id)) continue;
-      const name = legacyScheduleNameFromSessionTitle(session.title);
-      if (!name) continue;
-      const schedule = scheduleByLegacyKey.get(
-        legacyScheduleKey({
-          name,
-          workspaceKind: session.workspaceKind,
-          workingDir: session.workingDir,
-        }),
-      );
-      if (!schedule) continue;
-
-      legacyRuns.push({
-        runId: `${LEGACY_SESSION_RUN_ID_PREFIX}${session.id}`,
-        scheduleId: schedule.id,
-        scheduleName: schedule.name,
-        scheduleStatus: schedule.status,
-        scheduleSource: schedule.source,
-        nextFireAt: schedule.nextFireAt,
-        workingDir: schedule.workingDir,
-        projectConfigId: schedule.projectConfigId,
-        sessionId: session.id,
-        status: 'success',
-        // Legacy rows have no schedule_runs.read_at. Treat them as read so old
-        // history can group under the real schedule without creating new dots.
-        readAt: session.updatedAt,
-      });
-    }
-
-    return [...indexedRuns, ...legacyRuns];
+      const runs = [...indexedRuns, ...legacyRuns];
+      if (generation === this.sidebarIndexGeneration) {
+        this.sidebarIndexCache = { generation, revision, runs };
+      }
+      return runs;
+    });
   }
 
   /**
@@ -1001,6 +1065,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     const [row] = await db.select().from(scheduleRuns).where(eq(scheduleRuns.id, id)).limit(1);
     if (!row) return null;
     await db.delete(scheduleRuns).where(eq(scheduleRuns.id, id));
+    this.bumpSidebarIndexCache();
     return scheduleRunToCamel(row);
   }
 
@@ -1093,6 +1158,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         ),
       )
       .run();
+    this.bumpSidebarIndexCache();
     return [...new Set(staleRows.map((r) => r.scheduleId))];
   }
 
@@ -1159,6 +1225,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       return null;
     }
     await db.update(scheduleRuns).set({ readAt: Date.now() }).where(eq(scheduleRuns.id, runId));
+    this.bumpSidebarIndexCache();
     return row.scheduleId;
   }
 
@@ -1190,7 +1257,9 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       )
       .run();
     const changes = (result as unknown as { changes?: number }).changes;
-    return typeof changes === 'number' ? changes : 0;
+    const updated = typeof changes === 'number' ? changes : 0;
+    if (updated > 0) this.bumpSidebarIndexCache();
+    return updated;
   }
 
   async markAllRunsRead(scheduleId: string): Promise<number> {
@@ -1208,7 +1277,9 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       )
       .run();
     const changes = (result as unknown as { changes?: number }).changes;
-    return typeof changes === 'number' ? changes : 0;
+    const updated = typeof changes === 'number' ? changes : 0;
+    if (updated > 0) this.bumpSidebarIndexCache();
+    return updated;
   }
 
   /**

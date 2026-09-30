@@ -280,6 +280,69 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     }
   });
 
+  it('reuses the sidebar index snapshot until runs change', async () => {
+    const harness = createStorageHarness();
+    try {
+      await harness.storage.insert(baseSchedule({ id: 'sch-cache' }));
+      await harness.storage.insertRun({
+        id: 'run-cache-1',
+        scheduleId: 'sch-cache',
+        status: 'success',
+        firedAt: 1,
+        readAt: 2,
+      });
+      const first = await harness.storage.listSidebarIndexRuns();
+      const second = await harness.storage.listSidebarIndexRuns();
+      expect(second).toBe(first);
+      await harness.storage.insertRun({
+        id: 'run-cache-2',
+        scheduleId: 'sch-cache',
+        status: 'failed',
+        firedAt: 3,
+      });
+      const third = await harness.storage.listSidebarIndexRuns();
+      expect(third).not.toBe(first);
+      expect(third.some((run) => run.runId === 'run-cache-2')).toBe(true);
+    } finally {
+      harness.close();
+    }
+  });
+
+  it('rebuilds sidebar index when another writer changes run status or nextFireAt', async () => {
+    const harness = createStorageHarness();
+    try {
+      await harness.storage.insert(baseSchedule({ id: 'sch-ext', nextFireAt: 9_000 }));
+      // 无 sessionId 的 run 只有落在未读终态才会进侧栏索引查询——用 'failed'
+      // 而不是 'running',好让这条 run 全程留在结果里,专注验证跨进程改写触发重建。
+      await harness.storage.insertRun({
+        id: 'run-ext',
+        scheduleId: 'sch-ext',
+        status: 'failed',
+        firedAt: 1,
+      });
+      const cached = await harness.storage.listSidebarIndexRuns();
+      expect(cached.find((run) => run.runId === 'run-ext')).toMatchObject({
+        status: 'failed',
+        nextFireAt: 9_000,
+      });
+      expect(await harness.storage.listSidebarIndexRuns()).toBe(cached);
+
+      harness.db.run(sql`
+        UPDATE schedule_runs SET status = 'success', finished_at = 2 WHERE id = 'run-ext'
+      `);
+      const afterFinish = await harness.storage.listSidebarIndexRuns();
+      expect(afterFinish).not.toBe(cached);
+      expect(afterFinish.find((run) => run.runId === 'run-ext')?.status).toBe('success');
+
+      harness.db.run(sql`UPDATE schedules SET next_fire_at = 12000 WHERE id = 'sch-ext'`);
+      const afterReschedule = await harness.storage.listSidebarIndexRuns();
+      expect(afterReschedule).not.toBe(afterFinish);
+      expect(afterReschedule.find((run) => run.runId === 'run-ext')?.nextFireAt).toBe(12_000);
+    } finally {
+      harness.close();
+    }
+  });
+
   it('hydrates exact run cost from persisted assistant runId metadata', async () => {
     const harness = createStorageHarness();
     const schedule = baseSchedule({ id: 'sch-run-cost' });
