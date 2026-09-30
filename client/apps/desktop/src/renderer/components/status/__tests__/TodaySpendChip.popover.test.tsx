@@ -65,6 +65,7 @@ vi.mock('react-i18next', () => ({
         'quotaCard.includedLabel': '其中 {{name}}',
         'quotaCard.modelWeeklyLabel': '{{model}} 周限',
         'quotaCard.usedPercent': '已用 {{percent}}%',
+        'quotaCard.remainingPercent': '剩余 {{percent}}%',
         'quotaCard.resetAt': '{{at}} 重置',
         'quotaCard.turnCostUnavailable': '本轮费用暂无法估算',
         'quotaCard.tokenLabel': 'Token',
@@ -831,7 +832,8 @@ describe('TodaySpendChip Claude subscription popover', () => {
       within(card)
         .getAllByRole('progressbar')
         .map((bar) => bar.getAttribute('aria-valuenow')),
-    ).toEqual(['22', '48']);
+    ).toEqual(['22', '52']);
+    expect(within(card).getByText('剩余 52%')).toBeTruthy();
   });
 
   it('Grok 无订阅额度数据源时只尽力显示限流头明细，不臆造进度条', () => {

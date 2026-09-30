@@ -9,6 +9,8 @@ import { formatCompactTokens } from '@/lib/usageFormat';
 export interface UsageCardWindow {
   key: string;
   title: string;
+  /** Weekly quotas show the available percentage; other windows retain used percentage. */
+  showRemaining?: boolean;
   window: {
     utilization: number;
     /** Epoch seconds, matching provider reset timestamps. */
@@ -106,7 +108,16 @@ export function buildClaudeUsageCard(
     announcements?: UsageCardWindow['announcements'],
   ) => {
     if (window && Number.isFinite(window.utilization))
-      windows.push({ key, title, window, paceWindowMinutes, announcements });
+      windows.push({
+        key,
+        title,
+        window,
+        paceWindowMinutes,
+        announcements,
+        // 5h 窗口(含 AWB 个人额度 myQuota,同属短周期)显示已用;周限窗口(总周限 /
+        // 分模型周限)改显示还能用多少 —— 用户更关心的是"还剩多久能发下一条"。
+        showRemaining: key !== 'five-hour' && key !== 'my-quota',
+      });
   };
   if (snapshot.myQuota && Number.isFinite(snapshot.myQuota.utilization)) {
     add(
@@ -174,6 +185,7 @@ export function buildCodexUsageCard(
     windows.push({
       key,
       title: quotaWindowLabel(window.windowMinutes, t),
+      showRemaining: window.windowMinutes === 10_080,
       window: { utilization: window.usedPercent, resetsAt: window.resetsAt },
       paceWindowMinutes: window.windowMinutes === 10_080 ? 10_080 : undefined,
     });

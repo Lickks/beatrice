@@ -519,6 +519,25 @@ describe('shared usage-card provider projections', () => {
     expect(card.windows[1].key).toBe('five-hour');
   });
 
+  it('shows used% for short 5h-style windows and remaining% for weekly windows (AWB and node subscription alike)', () => {
+    const card = buildClaudeUsageCard(
+      {
+        myQuota: { utilization: 40, used: 4000, limit: 10000 },
+        fiveHour: { utilization: 10 },
+        sevenDay: { utilization: 34 },
+        scoped: [{ modelDisplayName: 'Opus', utilization: 76 }],
+        subscriptionType: 'max',
+      },
+      t,
+    );
+    expect(card.windows.map((w) => [w.key, w.showRemaining])).toEqual([
+      ['my-quota', false],
+      ['five-hour', false],
+      ['seven-day', true],
+      ['scoped-0', true],
+    ]);
+  });
+
   it('attaches the AWB shared-node note without local snapshots needing to know about it', () => {
     const card = buildClaudeUsageCard({ fiveHour: { utilization: 10 } }, t, '节点共享订阅');
     expect(card.note).toBe('节点共享订阅');
