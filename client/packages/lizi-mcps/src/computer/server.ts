@@ -33,7 +33,7 @@ const DESCRIPTION_LIST =
   'For interacting with web page DOM/JS/site content, use beatrice_browser instead — this server is for OS-level GUI (launching apps, clicking/typing on windows, screenshots).';
 
 const DESCRIPTION_CALL =
-  'Invoke a local desktop computer-use tool. Arguments are validated before dispatching to the host driver.';
+  'Invoke a local desktop computer-use tool. After status/permission checks, include session_goal in the first call\'s args as a short English name for the overall objective (not the current step); omit it thereafter. Arguments are validated before dispatching to the host driver.';
 
 function textResult(value: unknown, isError?: boolean) {
   return {
