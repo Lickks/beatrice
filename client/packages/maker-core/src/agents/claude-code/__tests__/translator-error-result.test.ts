@@ -747,4 +747,25 @@ describe('Claude Code translator is_error result guard', () => {
     expect(events.some((e) => e.type === 'error')).toBe(false);
     expect(events.some((e) => e.type === 'done')).toBe(true);
   });
+
+  it('strips internal web citation markers from a successful result too (#3598)', async () => {
+    // 之前只有 is_error 分支走 redactSensitiveText;成功结果原样透传,内部引用标记
+    // (cite...)会一路带到 done 事件的 result 字段。
+    const queue = createAsyncQueue<AgentEvent>();
+    const ctx = createCtx(new UsageTracker());
+    translateSdkMessage(
+      {
+        type: 'result',
+        result: 'answercitehttps://example.com continues',
+        stop_reason: 'end_turn',
+        total_cost_usd: 0,
+        usage: { input_tokens: 10, output_tokens: 5 },
+      },
+      queue,
+      ctx,
+    );
+    const events = await drain(queue);
+    const done = events.find((e) => e.type === 'done');
+    expect((done?.data as { result?: string } | undefined)?.result).toBe('answer continues');
+  });
 });
