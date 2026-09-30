@@ -12,6 +12,9 @@
 
 ## 2026-09
 
+- **09-07** **设置分段选中态修复（用户要求修复）**：分段选项误借页面级 `chat-input-chip-bg`，CINDY Dark 下选中 `#1D1D1D` 与卡底 `#1F1F1F` 几乎同色；统一复用 `SettingsSegmentedControl`，补完整 radio 键盘语义。用户选定原「浏览器自动化目标」效果：无外描边的 `surface-chip` 轨道，选中使用 `surface-elevated` 与 `border-default` 胶囊边框；链接打开方式、浏览器自动化目标、外观分区的侧栏视图切换与窗口关闭行为均采用同一组件。本仓不接用量历史点击日期图形改动（本仓 `UsageHeatmap` 无点击筛选、`UsageTokenBars` 不存在）。
+
+- **09-06** **键盘快捷键外框统一使用 4px 圆角（用户裁决，PR #4001）**：所有可见快捷键外框，无论使用 `<kbd>` 还是承载快捷键的交互按钮，统一采用 `rounded-[4px]`；边框、填充、内边距和文字颜色按所在表面保留上下文差异。该规则是圆角体系的注册例外，覆盖 08-29「4px 不入档」对键盘键帽的适用范围；`DESIGN.md §5` 与 `design-governance.md §10` 已同步回写。
 - **09-03** **DS-4 Button / Input 规格缺口六项裁决（拍板人 = 用户/设计师）**——
   背景：`DESIGN.md §4` 按钮 `height ⚠ not yet specified`，hover / pressed / 字号字重 /
   secondary token 归属 / SettingsTextInput ivory 底均未写死。本张把既有

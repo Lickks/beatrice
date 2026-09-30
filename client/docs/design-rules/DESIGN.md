@@ -290,6 +290,14 @@ Reference implementation: `apps/desktop/src/renderer/components/ui/confirm-dialo
 - Active: Light Gray bg (`--surface-chip`); Inactive: transparent
 - All pill-shaped (9999px)
 
+### Settings segmented controls
+
+- Use `components/settings/SettingsSegmentedControl.tsx` for a compact, mutually exclusive setting on a settings card. This is a radio group, not navigation between tab panels.
+- Use the original browser automation target treatment (user preference, 2026-09-07): a borderless pill track with `--surface-chip`, 32px height, 3px padding and 2px gap. Options: 28px height, 12px text with line-height 1, 12px horizontal padding and a reserved 1px border.
+- Selected: `--surface-elevated`, `--settings-section-title`, weight 500, and a 1px `--border-default` outline. The outline and raised fill distinguish selection from the track; `--surface-chip` is only the track, never the selected fill.
+- Unselected: transparent fill/border, `--text-secondary`, weight 400; enabled hover uses `--text-primary`. Disabled options retain the selected mark at 50% opacity and cannot change value or gain hover feedback. Keyboard focus uses `--focus-ring`.
+- Use `radiogroup` / `radio` / `aria-checked`. Tab enters at the selected option (or first option when no preset matches); arrows move focus and selection, wrap at the ends, and respect RTL. Home/End select the first/last option. Space/Enter activate the focused option.
+
 ## 5. Layout Principles
 
 ### Spacing System
@@ -315,9 +323,10 @@ Reference implementation: `apps/desktop/src/renderer/components/ui/confirm-dialo
 
 Three tiers — **these three only**:
 
-- **Inner control (8px)**: the narrow third tier, **only** for small interactive pieces that cannot wear the pill: multi-line inputs (textarea), selected/hover row highlights in dropdowns/menus, small in-block cells. Implemented as Tailwind `rounded-lg` (8px).
-- **Container (12px)**: box radius — code blocks, cards, panels, dialogs. Implemented as Tailwind `rounded-xl` (12px).
-- **Pill (9999px)**: every interactive element that can wear the pill — buttons, tabs, single-line inputs, tags, badges.
+- **Pill (9999px)**: **every ordinary button is a pill**; registered bare text buttons and keyboard keycaps follow their specific exceptions. Anything that commits a decision or triggers an action otherwise wears the pill: buttons (permission approve/deny included), tabs, single-line inputs, tags, badges — including buttons with transparent or outlined fills (dialog secondary/cancel are pills with a transparent fill; a control's fill style never changes its tier). **Bare text buttons with no background of their own** (wizard back-navigation "← 上一步", the §16.3 login text-button category) have no shape to round — text, not a button-shaped control — so they carry no radius at all. Register any new bare-text-button usage in the component entry that introduces it.
+- **Container (12px)**: the box that holds content — code blocks, cards, panels, dialogs. Implemented as Tailwind `rounded-xl` (12px).
+- **Keyboard keycap (4px)**: every visible keyboard shortcut frame, whether rendered as `<kbd>` or as an interactive button that accepts the shortcut, uses a 4px outer radius (`rounded-[4px]`). Keep its border, fill, padding, and text colors appropriate to the surrounding control; the radius is the shared cross-surface rule. This is the sole 4px exception and keeps keyboard hints visually distinct from pill buttons and containers.
+- **Inner control (8px)**: multi-line inputs (textarea) — **always 8px, whether the textarea sits inside a visible container or is the outermost control of a form area** — plus selected/hover row highlights in dropdowns/menus and small in-block cells nested inside a container. Implemented as Tailwind `rounded-lg` (8px).
 
 *No 4px / 6px / 10px, and no arbitrary radii. Most elements still pick between the 12px container and the pill; 8px is a narrow exception for controls that don't fit the pill. Mind nesting: an 8px row highlight inside a 12px panel must stay smaller than its container to nest cleanly (hence 8, not 12) — a pill there becomes a lozenge, 12px looks bloated.*
 
