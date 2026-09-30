@@ -8,23 +8,22 @@ vi.mock('electron', () => ({ app: { getPath: () => paths.userData } }));
 
 import {
   __testing, readBrowserBackendSettingsState, resetBrowserBackendSettings,
-  writeBrowserBackendKind, writeBrowserUseRealProfile,
+  writeBrowserBackendKind,
 } from '../browser-backend-settings-store.js';
 
 describe('browser-backend explicit preferences', () => {
   beforeEach(() => { paths.userData = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-settings-')); });
   afterEach(() => { fs.rmSync(paths.userData, { recursive: true, force: true }); });
 
-  it('preserves an explicit default and other preferences until reset', () => {
-    writeBrowserUseRealProfile(true);
+  it('preserves an explicit choice at the default until reset', () => {
     writeBrowserBackendKind('rsb-webview');
     writeBrowserBackendKind('external');
     expect(readBrowserBackendSettingsState().customizedKeys).toContain('kind');
     expect(JSON.parse(fs.readFileSync(path.join(paths.userData, 'browser-backend-settings.json'), 'utf8')))
-      .toEqual({ kind: 'external', useRealProfile: true });
+      .toEqual({ kind: 'external' });
     resetBrowserBackendSettings();
     expect(readBrowserBackendSettingsState()).toMatchObject({
-      value: { kind: 'external', useRealProfile: false }, isCustomized: false, customizedKeys: [],
+      value: { kind: 'external' }, isCustomized: false, customizedKeys: [],
     });
     expect(fs.existsSync(path.join(paths.userData, 'browser-backend-settings.json'))).toBe(false);
     writeBrowserBackendKind('external');
@@ -33,25 +32,9 @@ describe('browser-backend explicit preferences', () => {
 });
 
 describe('browser-backend-settings-store normalize', () => {
-  it('defaults useRealProfile to false', () => {
-    expect(__testing.normalize(undefined)).toEqual({
-      kind: 'external',
-      useRealProfile: false,
-    });
-    expect(__testing.normalize({ kind: 'rsb-webview' })).toEqual({
-      kind: 'rsb-webview',
-      useRealProfile: false,
-    });
-  });
-
-  it('only accepts an explicit true for useRealProfile', () => {
-    expect(__testing.normalize({ useRealProfile: true })).toEqual({
-      kind: 'external',
-      useRealProfile: true,
-    });
-    expect(__testing.normalize({ useRealProfile: 'true' })).toEqual({
-      kind: 'external',
-      useRealProfile: false,
-    });
+  it('falls back to the default kind for missing or invalid input', () => {
+    expect(__testing.normalize(undefined)).toEqual({ kind: 'external' });
+    expect(__testing.normalize({ kind: 'rsb-webview' })).toEqual({ kind: 'rsb-webview' });
+    expect(__testing.normalize({ kind: 'not-a-kind' })).toEqual({ kind: 'external' });
   });
 });

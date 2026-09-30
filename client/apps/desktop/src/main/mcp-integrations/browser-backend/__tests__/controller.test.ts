@@ -3,11 +3,22 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BrowserControlRequest, BrowserControlResult } from '@cindy/browser-control-runtime';
 
 import { BrowserBackendController } from '../controller.js';
-import { createBrowserProfileLifecycleQueue } from '../../browser-real-profile/runtime-stop.js';
 import type { BackendKind, BrowserBackend } from '../types.js';
 
 function fakeLogger() {
   return { info: vi.fn(), warn: vi.fn() };
+}
+
+/** Minimal FIFO async queue, mirroring what a real caller (e.g. Settings) would serialize with. */
+function createTestQueue(): { run<T>(operation: () => Promise<T>): Promise<T> } {
+  let tail: Promise<void> = Promise.resolve();
+  return {
+    run<T>(operation: () => Promise<T>): Promise<T> {
+      const result = tail.then(operation);
+      tail = result.then(() => undefined, () => undefined);
+      return result;
+    },
+  };
 }
 
 function fakeBackend(kind: BackendKind): BrowserBackend & {
@@ -33,7 +44,7 @@ function fakeBackend(kind: BackendKind): BrowserBackend & {
 
 describe('BrowserBackendController', () => {
   it('serializes reset cleanup after outgoing profile disposal without deadlocking', async () => {
-    const queue = createBrowserProfileLifecycleQueue();
+    const queue = createTestQueue();
     const external = fakeBackend('external');
     const events: string[] = [];
     let release!: () => void;
