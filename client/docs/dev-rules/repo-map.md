@@ -32,6 +32,7 @@
 | 包 | 一句话用途 | 主要使用方 |
 |---|---|---|
 | `maker-core` | Cindy 核心：agent 抽象（BaseAgent）、session 编排与事件流，零 Electron 依赖；改动前必读 [`maker-core-and-agent-behavior.md`](maker-core-and-agent-behavior.md) | desktop、lizi-mcps、orca-workflow |
+| [`design-tokens`](../../packages/design-tokens/README.md) | DTCG reference / semantic / 薄 component 影子字典；当前与冻结快照一致，未来设计值生成合同见 README | 当前影子层，无生产消费者；后续按设计治理路线 DS-8 接管 |
 | `maker-shared` | 展示层契约模型，零 React／Electron 依赖 | desktop |
 | `maker-cc-manager` | cc-remote：跑在远程 SSH 机器上的 NDJSON RPC 守护进程，封装 Claude Agent SDK，向本地桌面暴露多会话／detach-reattach 能力 | desktop（remote-ssh） |
 | `maker-remote-ssh` | SSH remote：连接池、`~/.ssh/config` 读写、凭据解析，零 Electron 依赖 | desktop |
