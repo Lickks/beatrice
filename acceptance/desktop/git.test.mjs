@@ -47,7 +47,10 @@ test(acc.case('D-19', '改文件后审查面板按文件显示改动；切换分
   // 会话这一轮还在跑时分支切换器是只读的，等它停下。
   await waitSessionIdle(page, id);
   await closeMenus(page);
-  await page.getByRole('button', { name: '切换 Git 分支' }).click();
+  // 会话顶栏也有一个同名的分支徽标，这里点的是右侧栏审查面板里的那个。
+  const rightSidebar = page.getByTestId('right-sidebar-tab-bar')
+    .locator('xpath=ancestor::*[.//button[@aria-label="切换 Git 分支"]][1]');
+  await rightSidebar.getByRole('button', { name: '切换 Git 分支' }).click();
   await page.getByRole('button', { name: BRANCH, exact: true }).click();
   const deadline = Date.now() + 15_000;
   let head = '';
