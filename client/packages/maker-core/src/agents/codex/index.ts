@@ -187,6 +187,7 @@ import {
 import { MemoryFlushController } from '../../memory/flush-controller.js';
 import { resolveMemoryScopeKey } from '../../memory/scope-resolver.js';
 import { CODEX_AGENT_COMMANDS } from './commands.js';
+import { CodexForkError, type CodexForkStage } from './fork-error.js';
 import {
   canReuseCodexHostForCredentialMode,
   resolveAgentCredentialMode,
@@ -13453,6 +13454,13 @@ export class CodexAgent extends BaseAgent {
     const stripEncryptedReasoning = input.stripEncryptedReasoning === true;
     const tailTurnsToDrop = input.tailTurnsToDrop;
     let stripCopyPath: string | undefined;
+    // fork 跨 host-create / thread-fork / thread-rollback 好几步,裸抛的原始错误
+    // 到调用方只剩 "ECONNRESET" 这种没有阶段信息的噪声。用 stage 记下失败发生在
+    // 哪一步,包进 CodexForkError 再抛,cleanup(finally 里的 unsubscribe/retire)
+    // 失败时只置 cleanupFailed 标记,不覆盖真正的失败原因。
+    let stage: CodexForkStage = 'source-prepare';
+    let operationFailed = false;
+    let forkFailure: CodexForkError | undefined;
     // 唯一 key 的一次性 host：fork 是离线控制面操作（不跑 turn、无订阅者），
     // 超限只让 fork 自己失败，不波及活跃任务。远端 key 以 `remote:<id>:fork:` 开头，
     // 与共享 host 的 hostKey(remoteHostId)=`remote:<id>` 区分，不会被会话复用。
@@ -13499,12 +13507,14 @@ export class CodexAgent extends BaseAgent {
             providerId: input.providerId,
             model: input.model,
           });
+      stage = 'host-create';
       const host = await this.getHost(remoteHostId, forkCredentialMode, {
         keyOverride: forkHostKey,
         hostPurpose: 'control-plane',
         ...(awbBacked ? { awbBacked: true } : {}),
       });
       forkHost = host;
+      stage = 'host-start';
       const initResp = await host.ensureStarted();
       // 本机才需要 codexHome 定位 rollout；远端会话的 rollout 在 Server，赋值只会把
       // 跨会话共享的 codexHome 污染成远端路径。
@@ -13515,6 +13525,7 @@ export class CodexAgent extends BaseAgent {
         // fork must cross the same preparation boundary before thread/fork or the
         // fork app-server cannot resolve a freshly imported thread.
         // 远端没有本机 CODEX_HOME 可 prepare，整段跳过。
+        stage = 'source-prepare';
         const preparedRolloutResult = await this.deps.prepareCodexResumeSession?.(input.sourceSdkSessionId);
         const preparedRolloutPath = typeof preparedRolloutResult === 'string'
           ? preparedRolloutResult
@@ -13537,6 +13548,9 @@ export class CodexAgent extends BaseAgent {
         ...(stripCopyPath ? { path: stripCopyPath } : {}),
         ...(input.workingDir ? { cwd: input.workingDir } : {}),
       };
+      // 已发出去的请求即便响应丢了,child thread 也可能已经在 app-server 那侧建出来
+      // 了;下面 catch 里按 stage 归因,不代表"没建成功"。
+      stage = 'thread-fork';
       const resp = await requestToleratingArchivedThread<ThreadForkResponse>(
         host,
         Method.ThreadFork,
@@ -13552,6 +13566,7 @@ export class CodexAgent extends BaseAgent {
         };
         // thread/rollback 没有 excludeTurns 对应物,响应仍可能携带完整历史;
         // 超限时熔断的只是这台一次性 host,活跃 session 不受影响。
+        stage = 'thread-rollback';
         const rollbackResp = await host.request<ThreadRollbackResponse>(
           Method.ThreadRollback,
           rollbackParams,
@@ -13562,9 +13577,25 @@ export class CodexAgent extends BaseAgent {
       }
       log.info('forkThread ◀', { newSdkSessionId, tailTurnsToDrop, remoteHostId: remoteHostId ?? null });
       return newSdkSessionId;
+    } catch (error) {
+      operationFailed = true;
+      // 认证失效 / resume 准备被阻塞 / 主动 abort 是调用方要消费的控制信号,不能
+      // 被包进 CodexForkError —— 调用方靠 instanceof 分流重登 / 排队提示。
+      if (
+        error instanceof AgentNotAuthenticatedError ||
+        error instanceof CodexResumePreparationBlockedError ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) throw error;
+      forkFailure = new CodexForkError(stage, error);
+      throw forkFailure;
     } finally {
       try {
         await cleanupCreatedThreads();
+      } catch (error) {
+        // cleanup 失败绝不能顶替主失败原因;主流程本身成功时才让 cleanup 失败
+        // 直接冒泡(没有更早的失败可归因)。
+        if (!operationFailed) throw new CodexForkError('child-cleanup', error);
+        if (forkFailure) forkFailure.cleanupFailed = true;
       } finally {
         // 一次性 host 用完即收,无论成败。key 唯一、无 session 绑定,
         // retire 不会波及任何共享 host 或活跃会话。
@@ -13574,6 +13605,7 @@ export class CodexAgent extends BaseAgent {
             logPrefix: 'codex fork host cleanup',
             expectedHost: forkHost,
           }).catch((err) => {
+            if (forkFailure) forkFailure.cleanupFailed = true;
             log.warn('fork host retire failed', {
               forkHostKey,
               err: err instanceof Error ? err.message : String(err),
