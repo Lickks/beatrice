@@ -1672,6 +1672,13 @@ export interface AgentSessionHandle {
    * 默认实现为 false (capability 缺失时 host 不该问)。
    */
   isTurnRunning?(): boolean;
+
+  /**
+   * agent 自己发起的准备型 turn(如 rewind/切模型注入的 /compact bridge)仍先于已接受
+   * 的用户输入在跑。host 的超时兜底不能拿通用 CONTINUE 续跑它 —— 必须在 abort 清掉
+   * provider 既有准备状态**之前**同步读取。
+   */
+  isPreparingUserTurn?(): boolean;
 }
 
 export abstract class BaseAgent {
