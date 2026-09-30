@@ -41,6 +41,8 @@ export interface PreRunHookStdinPayload {
    * skip 都会把它推新,脚本会永久自锁;这类条件应自己落盘记录上次放行时间。
    */
   lastFinishedAt?: number;
+  /** 脚本绑定的目标会话(owner),仅心跳式/绑定会话任务才有。 */
+  targetSessionId?: string;
 }
 
 export interface PreRunHookInput {

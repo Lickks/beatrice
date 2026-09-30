@@ -213,13 +213,36 @@ export class ScriptScheduleRunner {
     }
   }
 
+  /**
+   * 绑定会话(owner)是脚本任务的生命周期归属,不是执行模式——目标会话已归档/
+   * 删除时任务体面退役(暂停 + skipped),不当失败。放在 hook 之前检查,空闲脚本
+   * (本轮没有 sessions.dispatch 事件要发)也一样能停下来,不用等派发失败才发现。
+   */
+  private async retireUnavailableOwner(schedule: Schedule, ctx: FireContext): Promise<FireResult | null> {
+    if (schedule.targetSessionId) {
+      if (!this.deps.getDb || !this.deps.scheduler) {
+        throw new Error('bound script execution requires session storage and scheduler');
+      }
+      const [owner] = await this.deps.getDb()
+        .select({ status: sessions.status }).from(sessions)
+        .where(eq(sessions.id, schedule.targetSessionId)).limit(1);
+      if (!owner || owner.status === 'archived' || owner.status === 'deleted') {
+        await this.deps.scheduler.pause(schedule.id, { exemptRunId: ctx.runId });
+        return { sessionId: '', skipped: true,
+          resultText: `Script stopped: target session ${owner?.status ?? 'missing'}` };
+      }
+    }
+
+    return null;
+  }
+
   private async fireInner(schedule: Schedule, ctx: FireContext): Promise<FireResult> {
     const config = schedule.scriptConfig;
     if (schedule.executionMode !== 'script' || !config?.command.trim()) {
       throw new Error('script execution requires a non-empty command');
     }
-    if (schedule.useWorktree || schedule.targetSessionId || schedule.persistentSession) {
-      throw new Error('script execution does not support worktrees or bound sessions');
+    if (schedule.useWorktree || schedule.persistentSession) {
+      throw new Error('script execution does not support worktrees or persistent sessions');
     }
     // AWB 工作区脚本:命令在 Server workspace_exec 单发执行(无帧协议/capability,
     // 仅支持一次性命令 + 超时)。带 capability 的协议脚本暂不支持,明确拒绝。
@@ -236,6 +259,11 @@ export class ScriptScheduleRunner {
       throw new Error('script execution requires a local project workspace');
     }
 
+    if (schedule.targetSessionId) {
+      const retired = await this.retireUnavailableOwner(schedule, ctx);
+      if (retired) return retired;
+    }
+
     if (schedule.preRunHook?.command?.trim()) {
       const hook = await executePreRunHook({
         command: schedule.preRunHook.command,
@@ -250,6 +278,7 @@ export class ScriptScheduleRunner {
           firedAt: ctx.firedAt,
           workingDir: schedule.workingDir,
           lastFinishedAt: schedule.lastFinishedAt,
+          ...(schedule.targetSessionId ? { targetSessionId: schedule.targetSessionId } : {}),
         },
       });
       await ctx.onPreRunHookCompleted?.(hook);
@@ -424,7 +453,22 @@ export class ScriptScheduleRunner {
             : result;
         writeFrame({ type: 'call_result', id: frame.id, ok: true, result: responseResult });
       } catch (error) {
-        writeFrame({ type: 'call_result', id: frame.id, ok: false, error: safeError(error) });
+        // 目标会话可能在前置检查之后才被归档。只有对该绑定 owner 的
+        // sessions.dispatch 收到明确分类的拒绝才退役任务；瞬时失败和
+        // 未绑定/多目标脚本维持原有生命周期,不误伤。
+        const failure = safeError(error);
+        if (schedule.targetSessionId && frame.method === 'sessions.dispatch'
+          && (!frame.params?.target_session_id || frame.params.target_session_id === schedule.targetSessionId)
+          && ['ARCHIVED', 'DELETED', 'NOT_FOUND'].includes(failure.code)) {
+          try {
+            // 重查权威状态:NOT_FOUND 也可能只是运行期查找的瞬时失败,不能
+            // 据此就把一个仍存活的 owner 永久暂停。
+            await this.retireUnavailableOwner(schedule, ctx);
+          } catch (pauseError) {
+            deferredCallFailure = pauseError instanceof Error ? pauseError : new Error(String(pauseError));
+          }
+        }
+        writeFrame({ type: 'call_result', id: frame.id, ok: false, error: failure });
         if (completeReceived && !deferredCallFailure) {
           deferredCallFailure = error instanceof Error ? error : new Error(safeError(error).message);
         }

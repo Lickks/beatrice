@@ -407,18 +407,15 @@ export function buildMobileScheduleInput(draft: MobileScheduleDraft): RemoteSche
     },
   };
   if (draft.executionMode === 'script') {
-    // 仅运行脚本任务:引擎合并态校验对 script 模式拒绝 worktree/绑定/持续会话/
-    // silentWhenIdle 与非 project 工作区——表单残留或误操作的这些 agent-only
-    // 字段一律钉回 script 合法值,否则一个可见控件就能让整个保存失败(codex
-    // review 发现)。model/effort/fastMode 不带(= 不修改),targetSessionId 为
-    // undefined 时 JSON 序列化自然丢 key(= 不修改)。
+    // 脚本任务从移动端编辑时保留生命周期绑定的目标会话;仍在自己的项目
+    // cwd 下运行、不启动 agent turn。
     return {
       ...input,
       workspaceKind: 'project',
       workingDir: draft.workingDir.trim(),
       useWorktree: false,
       persistentSession: false,
-      targetSessionId: undefined,
+      targetSessionId: targetSessionId || undefined,
       silentWhenIdle: false,
     };
   }
