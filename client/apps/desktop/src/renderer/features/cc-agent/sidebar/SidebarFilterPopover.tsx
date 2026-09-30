@@ -490,9 +490,10 @@ export function SidebarFilterPopover({
             高度兜底:菜单展开后可能超过 470px,窗口矮 / 触发按钮居中时上下都放不下,
             而 DropdownMenuContent 基础样式带 overflow-hidden 且无 max-height,
             超出部分会被静默切掉。按 Radix 给出的可用高度收口并允许纵向滚动——
+            禁止横向滚动,避免分隔线的负边距撑出底部滚动条占位。
             滚动容器放内层(与下方项目列表同款做法),不与 content 的
             overflow-hidden 抢同一属性。减 0.75rem 让出 content 的 p-1 与边框。 */}
-        <div className="max-h-[calc(var(--radix-dropdown-menu-content-available-height)-0.75rem)] overflow-y-auto">
+        <div className="max-h-[calc(var(--radix-dropdown-menu-content-available-height)-0.75rem)] overflow-x-hidden overflow-y-auto">
           {/* ── 分组:独立复选(D 期)。「按项目分组」关 = flat 平铺;
               「对话归为一组」控制无项目任务是否收进对话组。 */}
           <MenuSubRow
