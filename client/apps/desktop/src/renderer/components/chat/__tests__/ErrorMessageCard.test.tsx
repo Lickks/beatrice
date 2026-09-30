@@ -70,4 +70,23 @@ describe('ErrorMessageCard', () => {
     // 「按 reason 走 i18n 而不是原样透出英文」）。
     expect(screen.queryByText(raw)).toBeNull();
   });
+
+  it('shows the inner upstream message instead of the OpenAI JSON envelope', () => {
+    const raw = `OpenAI API error (400): ${JSON.stringify({
+      message: `litellm.BadRequestError: XaiException - ${JSON.stringify({
+        error: {
+          message: 'Upstream rejected the request!',
+          type: 'invalid_request_error',
+        },
+      })}`,
+      type: null,
+      param: null,
+      code: '400',
+    })}`;
+    render(createElement(ErrorMessageCard, { message: raw }));
+    expect(screen.getByText('Upstream rejected the request!')).toBeTruthy();
+    expect(screen.queryByText(raw)).toBeNull();
+    fireEvent.click(screen.getByText('chat.errorBanner.networkShowRaw'));
+    expect(screen.getByText(raw)).toBeTruthy();
+  });
 });
