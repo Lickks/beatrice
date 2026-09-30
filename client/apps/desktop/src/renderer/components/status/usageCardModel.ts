@@ -1,0 +1,271 @@
+/** Provider snapshots are adapted here; the card renders only this common presentation model. */
+import type { TFunction } from 'i18next';
+import type { CodexRateLimitResetSummary } from '@cindy/maker-shared/session-controls';
+import type { RateLimitSnapshot } from '@/hooks/useAccountUsage';
+import type { XaiRateLimitSnapshot } from '@/hooks/useXaiRateLimit';
+import type { ClaudeSubscriptionUsageSnapshot } from '../../../shared/claudeSubscriptionUsage';
+import { formatCompactTokens } from '@/lib/usageFormat';
+
+export interface UsageCardWindow {
+  key: string;
+  title: string;
+  window: {
+    utilization: number;
+    /** Epoch seconds, matching provider reset timestamps. */
+    resetsAt?: number | null;
+    severity?: string | null;
+  };
+  /** Only set when the provider supplies a known duration and observation time. */
+  paceWindowMinutes?: number;
+  detail?: string;
+  /** Composition of this window, not independently enforceable quota windows. */
+  breakdown?: ReadonlyArray<{ label: string; value: string }>;
+  /**
+   * 覆盖默认的告警屏幕阅读器文案 —— 默认那对说的是「套餐限额」，对管理员配的
+   * 账号额度不成立(用完不是套餐满了，是管理员给的份额用完了)。仅 myQuota 用。
+   */
+  announcements?: { crit: string; warn: string };
+}
+
+export interface UsageCardAccount {
+  title?: string;
+  planLabel?: string | null;
+  windows: UsageCardWindow[];
+  details?: string[];
+  notices?: Array<{ text: string; tone: 'warn' | 'crit' }>;
+  emptyText?: string;
+  updatedAt?: number | null;
+  /** AWB 节点共享订阅说明；本机订阅不填。 */
+  note?: string | null;
+}
+
+const PLAN_LABELS: Record<string, string> = {
+  free: 'Free',
+  go: 'Go',
+  plus: 'Plus',
+  pro: 'Pro',
+  prolite: 'Pro Lite',
+  max: 'Max',
+  team: 'Team',
+  business: 'Business',
+  enterprise: 'Enterprise',
+  edu: 'Edu',
+  unknown: 'Unknown',
+  self_serve_business_usage_based: 'Self Serve Business Usage Based',
+  enterprise_cbp_usage_based: 'Enterprise CBP Usage Based',
+};
+
+function formatPlanType(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const trimmed = value.trim();
+  return (
+    PLAN_LABELS[trimmed.toLowerCase()] ??
+    trimmed.replace(/[_-]+/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
+  );
+}
+
+export function formatQuotaResetAt(
+  resetsAt: number | null | undefined,
+  nowMs: number,
+  locale?: string,
+): string | null {
+  if (typeof resetsAt !== 'number' || !Number.isFinite(resetsAt) || resetsAt <= 0) return null;
+  const date = new Date(resetsAt * 1000);
+  if (!Number.isFinite(date.getTime())) return null;
+  const now = new Date(nowMs);
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  const time = new Intl.DateTimeFormat(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+  return sameDay
+    ? time
+    : `${new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(date)} ${time}`;
+}
+
+/**
+ * Claude 订阅(本机或 AWB 节点代查)投影成卡片数据。个人额度(myQuota,仅 AWB 节点共享
+ * 订阅下发)排在最前 —— 用户先关心「我还能发多少」，再关心节点整体订阅余量。
+ */
+export function buildClaudeUsageCard(
+  snapshot: ClaudeSubscriptionUsageSnapshot | null,
+  t: TFunction,
+  note?: string | null,
+): UsageCardAccount {
+  if (!snapshot) return { title: 'Claude', windows: [], emptyText: t('quotaCard.waiting'), note };
+  const windows: UsageCardWindow[] = [];
+  const add = (
+    key: string,
+    title: string,
+    window: UsageCardWindow['window'] | null | undefined,
+    paceWindowMinutes?: number,
+    announcements?: UsageCardWindow['announcements'],
+  ) => {
+    if (window && Number.isFinite(window.utilization))
+      windows.push({ key, title, window, paceWindowMinutes, announcements });
+  };
+  if (snapshot.myQuota && Number.isFinite(snapshot.myQuota.utilization)) {
+    add(
+      'my-quota',
+      t('quotaCard.myQuotaLabel', {
+        used: formatCompactTokens(Math.max(0, Math.floor(snapshot.myQuota.used))),
+        limit: formatCompactTokens(Math.max(0, Math.floor(snapshot.myQuota.limit))),
+      }),
+      snapshot.myQuota,
+      undefined,
+      { crit: 'quotaCard.myQuotaRejected', warn: 'quotaCard.myQuotaWarning' },
+    );
+  }
+  add('five-hour', t('quotaCard.fiveHourLabel'), snapshot.fiveHour);
+  add('seven-day', t('quotaCard.weeklyLabel'), snapshot.sevenDay, 10_080);
+  for (const [index, scoped] of (Array.isArray(snapshot.scoped) ? snapshot.scoped : []).entries()) {
+    if (!scoped) continue;
+    add(
+      `scoped-${index}`,
+      t('quotaCard.modelWeeklyLabel', { model: scoped.modelDisplayName }),
+      scoped,
+    );
+  }
+  const rawRateLimitStatus = snapshot.rateLimitStatus;
+  const status =
+    typeof rawRateLimitStatus === 'string' ? rawRateLimitStatus.trim().toLowerCase() : undefined;
+  return {
+    title: 'Claude',
+    planLabel: formatPlanType(snapshot.subscriptionType),
+    windows,
+    updatedAt: snapshot.updatedAt,
+    emptyText: windows.length ? undefined : t('quotaCard.noWindows'),
+    notices:
+      status === 'rejected'
+        ? [{ text: t('quotaCard.limitRejected'), tone: 'crit' }]
+        : status === 'allowed_warning'
+          ? [{ text: t('quotaCard.limitWarning'), tone: 'warn' }]
+          : [],
+    details: snapshot.extraUsage?.isEnabled === true ? [t('quotaCard.extraUsageEnabled')] : [],
+    note,
+  };
+}
+
+/** Window labels follow the upstream duration, never assume a fixed pair of windows. */
+export function quotaWindowLabel(minutes: number | null | undefined, t: TFunction): string {
+  if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0)
+    return t('todaySpend.codex.limitWindow');
+  if (minutes === 10_080) return t('quotaCard.weeklyLabel');
+  if (minutes % 1440 === 0) return t('todaySpend.codex.daysWindow', { days: minutes / 1440 });
+  if (minutes === 300) return t('quotaCard.fiveHourLabel');
+  return minutes % 60 === 0 ? `${minutes / 60}h` : `${Math.round(minutes)}m`;
+}
+
+export function buildCodexUsageCard(
+  snapshot: RateLimitSnapshot | null,
+  resetSummary: CodexRateLimitResetSummary | null,
+  t: TFunction,
+  nowMs: number,
+  locale?: string,
+): UsageCardAccount {
+  const windows: UsageCardWindow[] = [];
+  for (const key of ['primary', 'secondary'] as const) {
+    const window = snapshot?.[key];
+    if (!window || !Number.isFinite(window.usedPercent)) continue;
+    windows.push({
+      key,
+      title: quotaWindowLabel(window.windowMinutes, t),
+      window: { utilization: window.usedPercent, resetsAt: window.resetsAt },
+      paceWindowMinutes: window.windowMinutes === 10_080 ? 10_080 : undefined,
+    });
+  }
+  const details: string[] = [];
+  const credits = snapshot?.credits;
+  const balance =
+    typeof credits?.balance === 'string' ? credits.balance.trim().replace(/,/g, '') : '';
+  const numericBalance = balance ? Number(balance) : NaN;
+  const hasBalance = Number.isFinite(numericBalance);
+  if (hasBalance)
+    details.push(
+      t('todaySpend.codex.creditsLine', {
+        credits: numericBalance.toLocaleString(locale, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }),
+      }),
+    );
+  if (credits?.unlimited) details.push(t('todaySpend.codex.balanceUnlimited'));
+  else if (credits && !credits.hasCredits) details.push(t('todaySpend.codex.balanceDepleted'));
+  else if (credits?.hasCredits && !hasBalance) details.push(t('todaySpend.codex.balanceAvailable'));
+  if (resetSummary?.hasResetCreditCount)
+    details.push(
+      t('todaySpend.codex.resetCreditsAvailableLine', { count: resetSummary.availableCount }),
+    );
+  const expiryAt = formatQuotaResetAt(resetSummary?.earliestExpiryAt, nowMs, locale);
+  if (expiryAt) details.push(t('todaySpend.codex.resetCreditEarliestExpiryLine', { at: expiryAt }));
+  const reason = snapshot?.rateLimitReachedType;
+  const exhausted = windows.some(({ window }) => window.utilization >= 99.95);
+  return {
+    title: 'ChatGPT',
+    planLabel: formatPlanType(snapshot?.planType),
+    windows,
+    details,
+    updatedAt: snapshot?.updatedAt,
+    emptyText: windows.length ? undefined : t('quotaCard.noWindows'),
+    notices:
+      exhausted && reason && !reason.includes('credits_depleted')
+        ? [
+            {
+              text: t('todaySpend.codex.limitReached', {
+                reason: reason
+                  .replace(/[_-]+/g, ' ')
+                  .replace(/\b\w/g, (char) => char.toUpperCase()),
+              }),
+              tone: 'crit',
+            },
+          ]
+        : [],
+    ...(!snapshot ? { emptyText: t('quotaCard.waiting') } : {}),
+  };
+}
+
+/**
+ * xAI(SuperGrok bridge)—— 尽力档:本仓没有周订阅额度数据源(未接 useXaiSubscriptionUsage),
+ * 只有 bridge 抓到的 x-ratelimit-* 头。不显示窗口进度条，只在 details 里列剩余请求/tokens；
+ * 两者都拿不到就诚实标注「无订阅额度明细」。
+ */
+export function buildXaiUsageCard(
+  rateLimit: XaiRateLimitSnapshot | null,
+  t: TFunction,
+): UsageCardAccount {
+  const details: string[] = [];
+  if (
+    rateLimit &&
+    typeof rateLimit.remainingRequests === 'number' &&
+    typeof rateLimit.limitRequests === 'number'
+  ) {
+    details.push(
+      t('todaySpend.xai.requestsLine', {
+        remaining: rateLimit.remainingRequests.toLocaleString(),
+        limit: rateLimit.limitRequests.toLocaleString(),
+      }),
+    );
+  }
+  if (
+    rateLimit &&
+    typeof rateLimit.remainingTokens === 'number' &&
+    typeof rateLimit.limitTokens === 'number'
+  ) {
+    details.push(
+      t('todaySpend.xai.tokensLine', {
+        remaining: formatCompactTokens(rateLimit.remainingTokens),
+        limit: formatCompactTokens(rateLimit.limitTokens),
+      }),
+    );
+  }
+  return {
+    title: 'Grok',
+    windows: [],
+    details,
+    emptyText: details.length ? undefined : t('todaySpend.xai.noQuotaDetail'),
+  };
+}
