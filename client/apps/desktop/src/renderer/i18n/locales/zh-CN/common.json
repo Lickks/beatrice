@@ -1519,6 +1519,7 @@
         "enableModel": "启用此模型",
         "capabilityGroupHint": "不会出现在对话模型选择中，仅供图像生成等功能使用",
         "accessWriteFailed": "停用设置未能保存，请重试",
+        "visibilityWriteFailed": "模型显示设置未能保存，请重试；如果仍然失败，请重启 Beatrice。",
         "disabledGroup": "已停用",
         "enableAllModels": "全部启用",
         "priceOverride": {
