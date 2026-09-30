@@ -15,7 +15,11 @@ import type { TaskTag } from '@cindy/maker-shared/task-tags';
 import { useTaskTagCatalog } from './useTaskTagCatalog';
 import { taskTagDisplayName } from './taskTagDisplay';
 import { toast } from '@/lib/toast';
-import { MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from '../cc-agent/sidebar/menuStyles';
+
+// 标签区不是 DropdownMenuItem / Separator，拿不到共享菜单的默认外观，行和分隔线在这里自带。
+const TAG_MENU_ROW_CLASS =
+  'flex h-8 cursor-pointer select-none items-center gap-2 rounded-lg px-2 text-sm outline-none text-[var(--cmd-palette-item-text)] transition-colors hover:bg-[var(--cmd-palette-item-hover)] focus-visible:bg-[var(--cmd-palette-item-hover)]';
+const TAG_MENU_SEPARATOR_CLASS = 'my-1 h-px bg-[var(--cmd-palette-border)]';
 
 /** 标签色点(纯装饰,读屏只念旁边的标签名)。 */
 export function TagSwatch({ tag, className }: { tag: TaskTag; className?: string }) {
@@ -348,7 +352,7 @@ export function TaskTagEditor({
           </div>
         ))}
       </div>
-      <div className={MENU_SEPARATOR_CLASS} />
+      <div className={TAG_MENU_SEPARATOR_CLASS} />
       {creating ? (
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <input
@@ -394,7 +398,7 @@ export function TaskTagEditor({
         <button
           type="button"
           onClick={() => setCreating(true)}
-          className={cn(MENU_ITEM_CLASS, 'w-full')}
+          className={cn(TAG_MENU_ROW_CLASS, 'w-full')}
         >
           <Plus size={14} className="shrink-0" />
           <span className="truncate">{t('taskTags.add')}</span>

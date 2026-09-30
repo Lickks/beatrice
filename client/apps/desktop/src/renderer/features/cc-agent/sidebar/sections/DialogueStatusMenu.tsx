@@ -18,7 +18,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { FilterStatus } from '../../hooks/useSidebarFilter';
-import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS } from '../menuStyles';
+import { MENU_ITEM_CLASS } from '../menuStyles';
 
 export const DIALOGUE_STATUS_OPTIONS: ReadonlyArray<{
   value: FilterStatus;
@@ -69,7 +69,7 @@ export function DialogueStatusMenu({
         side="bottom"
         align="end"
         sideOffset={8}
-        className={cn(MENU_CONTENT_CLASS, 'w-[180px]')}
+        className="w-[180px]"
       >
         <div className="px-2 py-1.5 text-xs font-medium text-[var(--cmd-palette-item-meta)]">
           {t('ccAgent.sidebar.filterStatusHeading')}

@@ -59,7 +59,7 @@ import { GitContextBadge } from './GitContextBadge';
 import { SessionRenameInput } from './SessionRenameInput';
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
 import { ScheduleBindingBadge } from './sidebar/ScheduleBindingBadge';
-import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from './sidebar/menuStyles';
+import { MENU_ITEM_CLASS } from './sidebar/menuStyles';
 import { SessionShareExportDialog } from './sidebar/SessionShareExportDialog';
 import { SessionBranchTreeDialog } from './SessionBranchTreeDialog';
 import { useRemoteProjectSessions } from '@/features/device-link/remoteProjectsStore';
@@ -554,7 +554,7 @@ export function SessionContentHeader({
           <DropdownMenuContent
             align="start"
             sideOffset={4}
-            className={cn(MENU_CONTENT_CLASS, 'min-w-32 overflow-hidden')}
+            className="min-w-32 overflow-hidden"
           >
             {/* 菜单变体、条目与分组顺序对齐 SessionItem 右键菜单：
                 - Archived：Rename / Unarchive / [导出会话] / Copy ‖ Delete
@@ -599,7 +599,7 @@ export function SessionContentHeader({
                     {t('ccAgent.sidebar.sessionMenu.sessionBranches')}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={() => void handleDelete()}
@@ -623,7 +623,7 @@ export function SessionContentHeader({
                 >
                   {t('ccAgent.sidebar.sessionMenu.copySessionLink')}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={() => void handleDelete()}
@@ -650,7 +650,7 @@ export function SessionContentHeader({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => void handleCopyDeepLink()}
                   className={MENU_ITEM_CLASS}
@@ -700,7 +700,7 @@ export function SessionContentHeader({
                       : t('ccAgent.sidebar.sessionMenu.compact')}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={() => void handleArchive()}

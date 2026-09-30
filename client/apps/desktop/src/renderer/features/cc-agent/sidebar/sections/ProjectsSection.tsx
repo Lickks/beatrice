@@ -44,7 +44,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS } from '../menuStyles';
+import { MENU_ITEM_CLASS } from '../menuStyles';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useSidebarMainViewMode } from '@/hooks/useSidebarCardMode';
@@ -739,7 +739,7 @@ export function ProjectsSection({
                 <DropdownMenuContent
                   align="end"
                   sideOffset={4}
-                  className={cn(MENU_CONTENT_CLASS, 'min-w-[180px] overflow-hidden')}
+                  className="min-w-[180px] overflow-hidden"
                 >
                   {onCreateProject && (
                     <DropdownMenuItem onClick={onCreateProject} className={MENU_ITEM_CLASS}>

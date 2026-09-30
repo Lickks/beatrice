@@ -48,7 +48,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from './menuStyles';
+import { MENU_ITEM_CLASS } from './menuStyles';
 import { toast } from '@/lib/toast';
 import { buildSessionDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
@@ -1129,7 +1129,7 @@ export const SessionItem = memo(function SessionItem({
             onClick={(e) => e.stopPropagation()}
             // 统一菜单 surface(menuStyles)。min-w-32:基线 128px,长 label
             // (如「复制 SDK Session ID」)按 Radix 内容自适应,避免被截断。
-            className={cn(MENU_CONTENT_CLASS, 'min-w-32 overflow-hidden')}
+            className="min-w-32 overflow-hidden"
           >
             {isArchived ? (
               <>
@@ -1148,7 +1148,7 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.unarchive')}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <TaskTagMenuSection
                   sessionId={session.id}
                   sessionTags={session.tags}
@@ -1157,10 +1157,10 @@ export const SessionItem = memo(function SessionItem({
                     setMenuPos(null);
                   }}
                 />
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 {exportShareMenuItem}
                 {copySessionIdSubmenu}
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleDeleteSelect}
@@ -1180,7 +1180,7 @@ export const SessionItem = memo(function SessionItem({
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
                 {copySessionIdSubmenu}
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleDeleteSelect}
@@ -1208,7 +1208,7 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <TaskTagMenuSection
                   sessionId={session.id}
                   sessionTags={session.tags}
@@ -1217,7 +1217,7 @@ export const SessionItem = memo(function SessionItem({
                     setMenuPos(null);
                   }}
                 />
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 {copySessionIdSubmenu}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
@@ -1227,7 +1227,7 @@ export const SessionItem = memo(function SessionItem({
                   {t('ccAgent.sidebar.sessionMenu.openInNewWindow')}
                 </DropdownMenuItem>
                 {exportShareMenuItem}
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleArchiveSelect}

@@ -44,7 +44,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from './menuStyles';
+import { MENU_ITEM_CLASS } from './menuStyles';
 import { toast } from '@/lib/toast';
 import { buildSessionDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
@@ -937,7 +937,7 @@ export const SessionCard = memo(function SessionCard({
             align="start"
             sideOffset={2}
             onClick={(e) => e.stopPropagation()}
-            className={cn(MENU_CONTENT_CLASS, 'min-w-32 overflow-hidden')}
+            className="min-w-32 overflow-hidden"
           >
             {isArchived ? (
               <>
@@ -946,7 +946,7 @@ export const SessionCard = memo(function SessionCard({
                   sessionTags={session.tags}
                   onOpenEditor={() => setTagEditorPos(menuPos)}
                 />
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleRenameSelect}
@@ -963,7 +963,7 @@ export const SessionCard = memo(function SessionCard({
                 </DropdownMenuItem>
                 {exportShareMenuItem}
                 {copySessionIdSubmenu}
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleDeleteSelect}
@@ -982,7 +982,7 @@ export const SessionCard = memo(function SessionCard({
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
                 {copySessionIdSubmenu}
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleDeleteSelect}
@@ -998,7 +998,7 @@ export const SessionCard = memo(function SessionCard({
                   sessionTags={session.tags}
                   onOpenEditor={() => setTagEditorPos(menuPos)}
                 />
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handlePinSelect}
@@ -1015,7 +1015,7 @@ export const SessionCard = memo(function SessionCard({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 {copySessionIdSubmenu}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
@@ -1025,7 +1025,7 @@ export const SessionCard = memo(function SessionCard({
                   {t('ccAgent.sidebar.sessionMenu.openInNewWindow')}
                 </DropdownMenuItem>
                 {exportShareMenuItem}
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleArchiveSelect}

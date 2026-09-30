@@ -82,13 +82,7 @@ import type {
 } from '../hooks/useSidebarFilter';
 import { DIALOGUE_FILTER_KEY, projectFilterIncludes } from '../hooks/helpers/sidebarFilterCore';
 import { useTaskInfoFields, type TaskInfoField } from '../hooks/useTaskInfoFields';
-import {
-  MENU_CONTENT_CLASS,
-  MENU_ITEM_CLASS,
-  MENU_ROW_CLASS,
-  MENU_SEPARATOR_CLASS,
-  MENU_SUB_CONTENT_CLASS,
-} from './menuStyles';
+import { MENU_ITEM_CLASS, MENU_ROW_CLASS } from './menuStyles';
 import { ProjectKindIcon } from './RemoteProjectIcon';
 
 type Option<T extends string> = {
@@ -250,7 +244,7 @@ function MenuSubRow({
         </span>
         <ChevronRight size={14} className="shrink-0 text-[var(--cmd-palette-item-meta)]" />
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent sideOffset={8} className={cn(MENU_SUB_CONTENT_CLASS, 'w-[220px]')}>
+      <DropdownMenuSubContent sideOffset={8} className="w-[220px]">
         {children}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
@@ -492,7 +486,7 @@ export function SidebarFilterPopover({
         sideOffset={isContextMode ? 2 : 8}
         // 与窗口边缘留白:菜单向上翻转时不顶死在标题栏上(仓库既有 8~16 的先例)。
         collisionPadding={8}
-        className={cn(MENU_CONTENT_CLASS, 'w-[248px]')}
+        className="w-[248px]"
       >
         {/* 菜单自身的标题行已去掉(2026-08-12 用户裁决,节约高度;与远程机器菜单
             2026-07 的「无标题行」同规)——触发按钮的 tooltip 已经说明这是什么。
@@ -562,7 +556,7 @@ export function SidebarFilterPopover({
             </MenuSubRow>
           )}
 
-          <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+          <DropdownMenuSeparator />
 
           {/* ── 任务状态:从筛选里拆出的独立一级入口,不计入筛选摘要与重置。 ── */}
           <MenuSubRow
@@ -598,7 +592,7 @@ export function SidebarFilterPopover({
             >
               <span className="truncate">{t('taskTags.filterAll')}</span>
             </DropdownMenuCheckboxItem>
-            {taskTagCatalog.length > 0 && <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />}
+            {taskTagCatalog.length > 0 && <DropdownMenuSeparator />}
             <div className="max-h-[256px] overflow-y-auto">
               {taskTagCatalog.map((tag) => (
                 <DropdownMenuCheckboxItem
@@ -643,7 +637,7 @@ export function SidebarFilterPopover({
                 )}
               </DropdownMenuItem>
               {allKnownProjects.length > 0 && (
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <DropdownMenuSeparator />
               )}
               <div className="max-h-[256px] overflow-y-auto">
                 {allKnownProjects.map((project) => {
@@ -725,7 +719,7 @@ export function SidebarFilterPopover({
               ))}
             </MenuSubRow>
 
-            <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               onSelect={(event) => {
                 event.preventDefault();
@@ -741,7 +735,7 @@ export function SidebarFilterPopover({
             </DropdownMenuItem>
           </MenuSubRow>
 
-          <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+          <DropdownMenuSeparator />
 
           {/* ── 显示：主列表形态 ── */}
           <MenuSubRow

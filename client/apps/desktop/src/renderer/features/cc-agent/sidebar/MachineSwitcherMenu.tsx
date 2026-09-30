@@ -71,7 +71,7 @@ import {
   useMachineSwitcher,
   useRemoteSessionBootstrapLoading,
 } from '@/features/device-link/useMachineSwitcher';
-import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from './menuStyles';
+import { MENU_ITEM_CLASS } from './menuStyles';
 import { useHoverOpenMenu } from './useHoverOpenMenu';
 
 export function MachineSwitcherMenu(): ReactNode {
@@ -188,7 +188,7 @@ export function MachineSwitcherMenu(): ReactNode {
         align="start"
         sideOffset={4}
         {...contentProps}
-        className={cn(MENU_CONTENT_CLASS, 'min-w-48')}
+        className="min-w-48"
       >
         <MachineMenuItem
           label={t('ccAgent.sidebar.machineSwitcher.allMachines')}
@@ -224,7 +224,7 @@ export function MachineSwitcherMenu(): ReactNode {
             />
           );
         })}
-        <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+        <DropdownMenuSeparator />
         <DropdownMenuItem
           className={MENU_ITEM_CLASS}
           onSelect={() => navigate('/settings?tab=remote-control')}
