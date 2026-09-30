@@ -39,6 +39,7 @@ import { sessionsStore } from '@/lib/sessionsStore';
 import { isSidebarWindow } from '@/lib/sidebarWindow';
 import { isGhostPanelWindow } from '@/lib/ghostPanelWindow';
 import { setNewMakerDraftOwner } from '@/state/newMakerDraft';
+import { setModelVisibilityOwner } from '@/state/modelVisibilityPrefs';
 import { setComposerDraftOwner } from '@/lib/composerDraftStore';
 import { setPendingHandoffOwner } from '@/state/pendingFirstMessage';
 import { invalidateProvidersSnapshot } from '@/lib/providersSnapshotStore';
@@ -186,6 +187,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         state.mode === 'cloud' && state.isAuthenticated && state.dataOwnerId !== null,
       );
       if (chatEmbeddingOwnerChanged) void refreshChatEmbeddingFromMain();
+      setModelVisibilityOwner(state.dataOwnerId, state.ownerGeneration, state.mode);
       if (ownerChanged) {
         setMemorySettingsOwner(state.dataOwnerId);
         void bootstrapMemorySettingsFromMain();
