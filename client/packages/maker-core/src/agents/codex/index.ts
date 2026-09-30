@@ -6041,7 +6041,7 @@ export class CodexAgent extends BaseAgent {
         tailTurnsToDrop: codexSideChatFork.tailTurnsToDrop,
         remoteHostId: opts.remoteHostId ?? null,
       });
-      const forkedThreadId = await this.forkThreadFromSource({
+      const { newSdkSessionId: forkedThreadId } = await this.forkThreadFromSource({
         sourceSdkSessionId: codexSideChatFork.forkFrom,
         tailTurnsToDrop: codexSideChatFork.tailTurnsToDrop,
         remoteHostId: opts.remoteHostId,
@@ -13328,101 +13328,18 @@ export class CodexAgent extends BaseAgent {
   }
 
   /**
-   * 精确单 turn fork：只在本地会话尝试。用共享 host 上的 thread/fork(lastTurnId,
-   * excludeTurns) 直接 fork 到目标 turn 边界，不再走"fork latest + rollback 尾部
-   * N 个 turn"的旧路径。远端（AWB / SSH）没有共享 host 可复用同一份订阅状态，
-   * 且 `getHost(undefined, ...)` 恒指本地 host，调用方必须在 `!remoteHostId` 时
-   * 才传 lastTurnId 触发这条路径；旧版 / 不支持 native-turn 的 daemon、远端会话
-   * 一律落回 `forkThreadFromSource` 的 fork+rollback 老路径。
-   */
-  private async tryForkSdkSessionAtNativeTurn(
-    opts: ForkSdkSessionOptions,
-    lastTurnId: string,
-    credentialMode: AgentCredentialMode | undefined,
-  ): Promise<ForkSdkSessionResult | null> {
-    const log = this.deps.logger.child('codex/fork');
-    const sharedHostKey = hostKey();
-    let releaseHostBindingLease: (() => void) | null = null;
-    let nativeForkRequestStarted = false;
-    const startedAt = Date.now();
-    try {
-      await this.waitForHostCredentialModeSwitch(sharedHostKey);
-      releaseHostBindingLease = this.acquireHostSessionBindingLease(sharedHostKey);
-      const hostStartedAt = Date.now();
-      const sharedHost = await this.getHost(undefined, credentialMode, {
-        ignoreBindingLeases: 1,
-      });
-      const initResp = await sharedHost.ensureStarted();
-      const hostReadyMs = Date.now() - hostStartedAt;
-      if (!supportsCodexNativeTurnFork(initResp.userAgent)) {
-        log.info('native-turn fork unavailable; using legacy isolated fallback', {
-          userAgent: initResp.userAgent ?? null,
-        });
-        return null;
-      }
-
-      if (initResp.codexHome) this.codexHome = initResp.codexHome;
-      const prepareStartedAt = Date.now();
-      if (!sharedHost.hasThreadSubscription(opts.sourceSdkSessionId)) {
-        await this.deps.prepareCodexResumeSession?.(opts.sourceSdkSessionId);
-      }
-      const prepareMs = Date.now() - prepareStartedAt;
-      const forkStartedAt = Date.now();
-      nativeForkRequestStarted = true;
-      const resp = await sharedHost.request<ThreadForkResponse>(Method.ThreadFork, {
-        threadId: opts.sourceSdkSessionId,
-        lastTurnId,
-        excludeTurns: true,
-        ...(opts.workingDir ? { cwd: opts.workingDir } : {}),
-      } satisfies ThreadForkParams);
-      const threadForkMs = Date.now() - forkStartedAt;
-      const newSdkSessionId = resp.thread.id;
-      const cleanupStartedAt = Date.now();
-      try {
-        await sharedHost.unsubscribeThread(newSdkSessionId);
-      } catch (error) {
-        log.warn('precise fork child cleanup failed', {
-          threadId: newSdkSessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        throw error;
-      }
-      const cleanupMs = Date.now() - cleanupStartedAt;
-      log.info('forkSdkSession ◀', {
-        newSdkSessionId,
-        mode: 'native-turn',
-        hostReadyMs,
-        prepareMs,
-        threadForkMs,
-        cleanupMs,
-        totalMs: Date.now() - startedAt,
-      });
-      return {
-        newSdkSessionId,
-        uuidMap: new Map(),
-        usedNativeForkAnchor: true,
-      };
-    } catch (error) {
-      if (nativeForkRequestStarted) throw error;
-      log.warn('shared host unavailable before precise fork; using legacy isolated fallback', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return null;
-    } finally {
-      releaseHostBindingLease?.();
-    }
-  }
-
-  /**
-   * 在独立的一次性 app-server host 上把 `sourceSdkSessionId` fork 成新 thread，
-   * 并按 `tailTurnsToDrop` 用 thread/rollback 裁掉尾部 N 个完整 turn，返回新 threadId。
+   * 在独立的一次性 app-server host 上把 `sourceSdkSessionId` fork 成新 thread。
    *
-   * Codex 协议没有 message uuid，所以「精确 fork」= fork latest + rollback 尾部 N 个
-   * turn（等价于在倒数第 N 个 turn 之前分叉）。0.153+ 分页线程改走上面的
-   * `tryForkSdkSessionAtNativeTurn`（thread/fork 直接指定 lastTurnId），这条老路径
-   * 只服务：远端（AWB / SSH，没有共享 host 可复用）、没有 lastTurnId 锚点的历史
-   * 消息、`stripEncryptedReasoning` 剥离场景、以及 native-turn 尝试判定不支持后的
-   * 兜底。
+   * 有 `lastTurnId`(且非 stripEncryptedReasoning、daemon 支持 native-turn)时走
+   * 精确单 turn fork:thread/fork 直接指定 lastTurnId 定位边界,不再需要
+   * thread/rollback 二次裁剪。否则落回旧路径:fork latest + rollback 尾部 N 个
+   * 完整 turn(Codex 协议没有 message uuid,靠数 turn 数等价定位)。
+   *
+   * 这条路径**不能**改在共享 host 上做:Codex 0.153 起 unsubscribeThread 只是
+   * 排队卸载、不是立即生效的屏障,子 thread 的 writer 要等进程退出才真正释放,
+   * 共享 host 不会为一次 fork 退出,新会话 resume 这个子 thread 时会一直卡住
+   * (fork 后子任务发不出消息)。一次性 host 用完即 retire,进程退出即天然是
+   * 释放屏障,thread/rollback 组合就没有这个问题。
    *
    * 远端（AWB / SSH scratch 项目）与本地共用这条实现，差别只在三处：
    *   - host 用 `remoteHostId` 建（transport 由 host 的 getRemoteCodexTransport 指到
@@ -13439,12 +13356,13 @@ export class CodexAgent extends BaseAgent {
   private async forkThreadFromSource(input: {
     sourceSdkSessionId: string;
     tailTurnsToDrop: number;
+    lastTurnId?: string;
     remoteHostId?: string | null;
     workingDir?: string;
     model?: string;
     providerId?: string | null;
     stripEncryptedReasoning?: boolean;
-  }): Promise<string> {
+  }): Promise<{ newSdkSessionId: string; usedNativeForkAnchor: boolean }> {
     const log = this.deps.logger.child('codex/fork');
     const remoteHostId = input.remoteHostId?.trim() || undefined;
     const awbBacked = isAwbBackedSession(input.workingDir, remoteHostId);
@@ -13453,6 +13371,7 @@ export class CodexAgent extends BaseAgent {
     }
     const stripEncryptedReasoning = input.stripEncryptedReasoning === true;
     const tailTurnsToDrop = input.tailTurnsToDrop;
+    const lastTurnId = input.lastTurnId;
     let stripCopyPath: string | undefined;
     // fork 跨 host-create / thread-fork / thread-rollback 好几步,裸抛的原始错误
     // 到调用方只剩 "ECONNRESET" 这种没有阶段信息的噪声。用 stage 记下失败发生在
@@ -13538,9 +13457,15 @@ export class CodexAgent extends BaseAgent {
           );
         }
       }
+      // native-turn fork 直接把 lastTurnId 交给 thread/fork 定边界,不需要再回传
+      // 完整历史给后续 rollback 裁剪;剥离 reasoning 场景仍要旧的完整 fork+改写
+      // 流程,不能用这条近路。
+      const usedNativeForkAnchor = Boolean(
+        lastTurnId && !stripEncryptedReasoning && supportsCodexNativeTurnFork(initResp.userAgent),
+      );
       const params: ThreadForkParams = {
         threadId: input.sourceSdkSessionId,
-        persistExtendedHistory: true,
+        ...(usedNativeForkAnchor ? { lastTurnId } : { persistExtendedHistory: true }),
         // 响应体瘦身:fork 后 Cindy 自己的会话数据负责历史展示,thread.turns 全量
         // 回传只会撑爆单行上限。老 daemon 不认识该字段则保持 legacy 行为 —— 此时
         // 一次性 host 的隔离仍兜住故障半径。
@@ -13559,7 +13484,7 @@ export class CodexAgent extends BaseAgent {
       );
       let newSdkSessionId = resp.thread.id;
       createdThreadIds.add(newSdkSessionId);
-      if (tailTurnsToDrop > 0) {
+      if (!usedNativeForkAnchor && tailTurnsToDrop > 0) {
         const rollbackParams: ThreadRollbackParams = {
           threadId: newSdkSessionId,
           numTurns: tailTurnsToDrop,
@@ -13575,8 +13500,13 @@ export class CodexAgent extends BaseAgent {
         createdThreadIds.add(rollbackThreadId);
         newSdkSessionId = rollbackThreadId;
       }
-      log.info('forkThread ◀', { newSdkSessionId, tailTurnsToDrop, remoteHostId: remoteHostId ?? null });
-      return newSdkSessionId;
+      log.info('forkThread ◀', {
+        newSdkSessionId,
+        tailTurnsToDrop,
+        usedNativeForkAnchor,
+        remoteHostId: remoteHostId ?? null,
+      });
+      return { newSdkSessionId, usedNativeForkAnchor };
     } catch (error) {
       operationFailed = true;
       // 认证失效 / resume 准备被阻塞 / 主动 abort 是调用方要消费的控制信号,不能
@@ -13594,17 +13524,31 @@ export class CodexAgent extends BaseAgent {
       } catch (error) {
         // cleanup 失败绝不能顶替主失败原因;主流程本身成功时才让 cleanup 失败
         // 直接冒泡(没有更早的失败可归因)。
-        if (!operationFailed) throw new CodexForkError('child-cleanup', error);
+        if (!operationFailed) {
+          operationFailed = true;
+          forkFailure = new CodexForkError('child-cleanup', error);
+          throw forkFailure;
+        }
         if (forkFailure) forkFailure.cleanupFailed = true;
       } finally {
         // 一次性 host 用完即收,无论成败。key 唯一、无 session 绑定,
         // retire 不会波及任何共享 host 或活跃会话。
+        //
+        // retire 失败不能只打日志放行:0.153 起 unsubscribeThread 只是排队卸载,
+        // 子 thread 的 writer 真正释放要等 host 进程退出——retire 没confirm 住,
+        // 就不能让调用方拿着"分叉成功"的新 sessionId 去 resume 一个 writer
+        // 可能还占着的 thread(那正是 c651c3765 修的卡死)。
         if (forkHost) {
           await this.retireHostKey(forkHostKey, 'Codex fork host is single-use', {
             failIfActive: false,
             logPrefix: 'codex fork host cleanup',
             expectedHost: forkHost,
           }).catch((err) => {
+            if (!operationFailed) {
+              operationFailed = true;
+              forkFailure = new CodexForkError('host-retire', err);
+              throw forkFailure;
+            }
             if (forkFailure) forkFailure.cleanupFailed = true;
             log.warn('fork host retire failed', {
               forkHostKey,
@@ -13625,34 +13569,24 @@ export class CodexAgent extends BaseAgent {
   }
 
   async forkSdkSession(opts: ForkSdkSessionOptions): Promise<ForkSdkSessionResult> {
-    const remoteHostId = opts.remoteHostId?.trim() || undefined;
-    const lastTurnId = normalizeNativeForkTurnId(opts.lastTurnId);
-    // 精确单 turn fork 只在本地会话尝试:tryForkSdkSessionAtNativeTurn 内部
-    // getHost(undefined, ...) 恒指本地共享 host,远端(AWB / SSH)没有对应的
-    // 共享订阅状态可复用,一律走下面 forkThreadFromSource 的 fork+rollback 老路径。
-    if (!remoteHostId && lastTurnId && !opts.stripEncryptedReasoning) {
-      const forkCredentialMode = resolveAgentCredentialMode({
-        agentKind: 'codex',
-        providerId: opts.providerId,
-        model: opts.model,
-      });
-      const nativeForkResult = await this.tryForkSdkSessionAtNativeTurn(
-        opts,
-        lastTurnId,
-        forkCredentialMode,
-      );
-      if (nativeForkResult) return nativeForkResult;
-    }
-    const newSdkSessionId = await this.forkThreadFromSource({
+    // native-turn fork(lastTurnId 直接定边界)与旧的 fork+rollback 路径共用同一个
+    // 一次性 host——两者都必须retire 该 host 进程才算真正把子 thread 的 writer
+    // 交出去,共享 host 不满足这一点(见 forkThreadFromSource 顶部注释)。
+    const { newSdkSessionId, usedNativeForkAnchor } = await this.forkThreadFromSource({
       sourceSdkSessionId: opts.sourceSdkSessionId,
       tailTurnsToDrop: normalizeTailTurnsToDrop(opts.tailTurnsToDrop),
+      lastTurnId: normalizeNativeForkTurnId(opts.lastTurnId),
       remoteHostId: opts.remoteHostId,
       workingDir: opts.workingDir,
       model: opts.model,
       providerId: opts.providerId,
       stripEncryptedReasoning: opts.stripEncryptedReasoning,
     });
-    return { newSdkSessionId, uuidMap: new Map() };
+    return {
+      newSdkSessionId,
+      uuidMap: new Map(),
+      ...(usedNativeForkAnchor ? { usedNativeForkAnchor: true } : {}),
+    };
   }
 
   /**
