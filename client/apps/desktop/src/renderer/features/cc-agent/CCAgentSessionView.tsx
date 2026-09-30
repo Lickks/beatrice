@@ -1,5 +1,4 @@
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
-import { shouldShowFailedScheduleNotice } from '@cindy/maker-shared/schedule-model';
 /**
  * CCAgentSessionView
  * ---------------------------------------------------------------------------
