@@ -253,29 +253,27 @@ test(acc.case('D-32', '生成中点速度弹出速度历史浮窗，移开鼠标
   await openNewDraftForProject(page, WS);
   await chooseEngine(page, 'Claude');
   await chooseModel(page, FAST_MODEL);
-  await sendChatMessage(page, '请从 1 数到 1500，每行一个数字，不要省略，不要说别的。');
+  // 输出用量要等一次请求结束才回报，单次长回复在结束前测不出速度；
+  // 用多轮工具调用让一轮里有好几次请求，状态栏在工具间隙就有速度可点。
+  await sendChatMessage(page, '请用 Bash 工具依次执行 6 条命令：sleep 4 && echo acc-1、sleep 4 && echo acc-2、sleep 4 && echo acc-3、sleep 4 && echo acc-4、sleep 4 && echo acc-5、sleep 4 && echo acc-6。每条单独调用一次工具，不要合并。全部执行完后只回复「完成」。');
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   created.push(id);
-  try {
-    // 速度出现在状态栏：按钮的无障碍名是「<耗时> · 最近速度: N tok/s」。
-    const speed = page.locator('[data-running-status-meta] button').filter({ hasText: 'tok/s' }).first();
-    await speed.waitFor({ timeout: 120_000 });
-    await speed.click();
-    const panel = page.getByRole('dialog', { name: '生成速度历史' });
-    await panel.waitFor({ timeout: 10_000 });
-    for (const label of ['本轮平均', '累计输出', '峰值']) {
-      assert.ok((await panel.innerText()).includes(label), `浮窗里应有「${label}」`);
-    }
-    // 移开鼠标：固定的浮窗不收起。
-    await page.mouse.move(5, 5);
-    await page.waitForTimeout(1500);
-    assert.ok(await panel.isVisible(), '点开固定后移开鼠标，浮窗应仍在');
-    await speed.click();
-    await panel.waitFor({ state: 'hidden', timeout: 10_000 });
-  } finally {
-    const stop = page.getByRole('button', { name: '停止生成' });
-    if (await stop.count()) await stop.click().catch(() => {});
-    await waitSessionIdle(page, id).catch(() => {});
+  // 有了速度样本后状态栏右侧的耗时变成可点的按钮。
+  const speed = page.locator('[data-running-status-meta] button').first();
+  await speed.waitFor({ timeout: 120_000 });
+  await speed.click();
+  const panel = page.getByRole('dialog', { name: '生成速度历史' });
+  await panel.waitFor({ timeout: 10_000 });
+  const text = await panel.innerText();
+  for (const label of ['本轮平均', '累计输出', '峰值']) {
+    assert.ok(text.includes(label), `浮窗里应有「${label}」`);
   }
+  // 移开鼠标：固定的浮窗不收起。
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(1500);
+  assert.ok(await panel.isVisible(), '点开固定后移开鼠标，浮窗应仍在');
+  await speed.click();
+  await panel.waitFor({ state: 'hidden', timeout: 10_000 });
+  await waitSessionIdle(page, id);
 });
