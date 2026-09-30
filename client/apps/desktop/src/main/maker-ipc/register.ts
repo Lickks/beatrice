@@ -5259,13 +5259,18 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             completionTokens?: number;
             reasoningTokens?: number;
             cachedTokens?: number;
+            cacheCreationTokens?: number;
             durationMs?: number;
             turnDurationMs?: number;
           };
           const promptTokens = Number(u.promptTokens) || 0;
           const completionTokens = Number(u.completionTokens) || 0;
           const cachedTokens = Number(u.cachedTokens) || 0;
-          void recordSessionTurnTokens(session.id, promptTokens + completionTokens + cachedTokens);
+          const cacheCreationTokens = Number(u.cacheCreationTokens) || 0;
+          void recordSessionTurnTokens(
+            session.id,
+            promptTokens + completionTokens + cachedTokens + cacheCreationTokens,
+          );
           // 先落 daily_model_usage token 行, 再等价格表补 API cost。首页 usage push 会在
           // ~2s 后刷新, 不能让冷价格表 / 离线 fetch 把模型 token 行延后到刷新之后。
           // 后续 cost-only 增量不会重复累计 token。
@@ -5329,7 +5334,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               inputTokensDelta: promptTokens,
               outputTokensDelta: completionTokens,
               cacheReadTokensDelta: cachedTokens,
-              cacheCreateTokensDelta: 0,
+              cacheCreateTokensDelta: cacheCreationTokens,
             }).finally(() => rebroadcastCodexTodayUsage());
 
             // Codex SDK 不报 $, 用价格表折算。普通模型 + oauth(订阅)显示为 token 价值;api 模式和 codex/
@@ -5345,7 +5350,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               inputTokens: promptTokens,
               outputTokens: completionTokens,
               cacheReadTokens: cachedTokens,
-              cacheCreateTokens: 0,
+              cacheCreateTokens: cacheCreationTokens,
               model: turnModel,
               durationMs: u.durationMs,
               turnDurationMs: u.turnDurationMs,
