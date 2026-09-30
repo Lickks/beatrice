@@ -1,5 +1,5 @@
 // 清掉用例留下的 acc- 自动化任务、项目、会话和文件（用例中途失败时 finally 可能没走完）。
-// 流水线在桌面用例前后各跑一次；只动名字带 acc- 的东西，共用的测试项目只清里面的文件。
+// desktop_test.sh 在桌面用例前后各跑一次；只动名字带 acc- 的东西，共用的测试项目只清里面的文件。
 // 带 --after（跑完后那次）：还清出了东西，说明有用例没收拾干净，退出码 2 让这一轮判红。
 import {
   FIXTURE_PROJECT, FIXTURE_SSH_PROJECT, accAutomations, app, deleteAutomation, detach, go, node, press, removeProject,

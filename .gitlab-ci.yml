@@ -1,5 +1,6 @@
 # Beatrice 行为验收流水线。用例与档位见 acceptance/用例清单.md。
-# push：按改到的端跑快档；定时任务（每周日 22:00）：lab 重建 + 全量。
+# push：改到 Server 跑 lab 快档，改到客户端只在用户本机拉代码并重启 Beatrice-dev（桌面用例不进流水线，按需手动跑）；
+# 定时任务（每周日 22:00）：lab 重建 + 全量。
 # 防雪崩：单条用例有时限（快档 3 分钟、每周档 10 分钟，个别长等待用例单独给），超时判失败接着跑下一条；
 # 环境不可用时整轮立即停；job 有总时限。用例前后各清一次 acc- 遗留，跑完还清出东西就判红。
 workflow:
@@ -86,35 +87,7 @@ desktop-deploy:
     - if: $CI_COMMIT_BRANCH != "Beatrice"
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
     - changes: [client/**/*]
   script:
     - '& "C:\Program Files\Git\bin\bash.exe" acceptance/ci/desktop_deploy.sh'
-
-.desktop-test:
-  extends: .desktop
-  stage: test
-  resource_group: acceptance
-  needs:
-    - {job: desktop-deploy, optional: true}
-    - {job: lab-deploy, optional: true}
-  script:
-    - '& "C:\Program Files\Git\bin\bash.exe" acceptance/ci/desktop_test.sh'
-  artifacts:
-    when: always
-    reports: {junit: report.xml}
-
-desktop-fast:
-  extends: .desktop-test
-  timeout: 20m
-  variables: {ACC_FILE_TIMEOUT: "600000"}
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - changes: [client/**/*, acceptance/desktop/**/*]
-
-desktop-weekly:
-  extends: .desktop-test
-  timeout: 90m
-  variables: {ACC_WEEKLY: "1", ACC_FILE_TIMEOUT: "2400000"}
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
