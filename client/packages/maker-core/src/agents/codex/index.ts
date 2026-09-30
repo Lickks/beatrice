@@ -10603,6 +10603,13 @@ export class CodexAgent extends BaseAgent {
           || overloadRetryPending()
           || yieldContinuationInFlight
           || activeYieldContinuationClaim() != null;
+        log.info('Codex session forced retirement received', {
+          threadId,
+          turnId: currentTurnId,
+          reason,
+          hadPendingWork,
+          pendingToolCount: pendingToolItemIds.size,
+        });
         if (!hadPendingWork) {
           log.info('idle Codex session invalidated by forced host retirement', { threadId });
           eventQueue.end();
@@ -13512,6 +13519,10 @@ export class CodexAgent extends BaseAgent {
       }
     }
     const hostsSnapshot = Array.from(this.hosts.values());
+    // 退役 host 会静默清空订阅者。不先发与 retireHostKey(failIfActive: false) 相同的
+    // 强制退役通知，挂在这个 host 上的 in-flight turn(如 Computer Use)会在 transport
+    // 消失后永远 busy。先通知，让会话发出终态中断、释放输入与 turn 归属。
+    for (const host of hostsSnapshot) host.notifySubscribersOfForcedRetire('CodexAgent.dispose()');
     for (const key of this.hosts.keys()) {
       this.hostGenerations.set(key, (this.hostGenerations.get(key) ?? 0) + 1);
     }
