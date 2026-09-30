@@ -5014,8 +5014,11 @@ function RunningStatusBar({
   // component returns null below so the composer does not retain an empty line.
   const [showContent, setShowContent] = useState(visible);
   const [fading, setFading] = useState(false);
-  const reconnecting = reconnectStatus !== null;
   const [ratePanelPinned, setRatePanelPinned] = useState(false);
+  const reconnecting = reconnectStatus !== null;
+  useEffect(() => {
+    if (reconnecting) setRatePanelPinned(false);
+  }, [reconnecting]);
 
   useEffect(() => {
     if (visible) {
@@ -5135,6 +5138,7 @@ function RunningStatusBar({
     generationDurationMs,
     generationReliable:
       generationReliable &&
+      !reconnecting &&
       !sideTaskRunning &&
       !backgroundTasksRunning &&
       !workflowWaiting,
@@ -5152,7 +5156,7 @@ function RunningStatusBar({
     !reconnecting && !isHidden && usageMeta.kind === 'rate'
       ? latestRateText !== null
         ? t('chat.runningStatus.tokenRate', { rate: latestRateText })
-        : t('chat.runningStatus.waitingSample')
+        : null
       : null;
 
   // 淡入淡出/隐藏占位样式 —— 同时作用于左(状态)、右(elapsed/tokens)两段。
@@ -5165,12 +5169,12 @@ function RunningStatusBar({
     pointerEvents: isHidden ? 'none' : 'auto',
   };
   const showRatePanel =
-    ratePanelPinned ||
-    (!workflowWaiting &&
-      !sideTaskRunning &&
-      !backgroundTasksRunning &&
-      Boolean(rateText) &&
-      usageMeta.kind === 'rate');
+    !reconnecting &&
+    (ratePanelPinned ||
+      (!workflowWaiting &&
+        !sideTaskRunning &&
+        !backgroundTasksRunning &&
+        usageMeta.kind === 'rate'));
   // A pinned panel keeps its anchor mounted through idle and subsequent turns.
   // 空闲后真正收起,不再给输入框上方留下固定空行。overlay 的 ResizeObserver 会在
   // DOM 尺寸变化后补齐 MessageStream 的 bottomPadding,因此不靠硬编码高度制造跳变。
@@ -5248,7 +5252,7 @@ function RunningStatusBar({
                 elapsedText={elapsedText}
                 rate={latestRateText}
                 rateText={
-                  reconnecting || workflowWaiting || sideTaskRunning || backgroundTasksRunning
+                  workflowWaiting || sideTaskRunning || backgroundTasksRunning
                     ? null
                     : usageMeta.kind === 'tokens'
                       ? tokenCountText
