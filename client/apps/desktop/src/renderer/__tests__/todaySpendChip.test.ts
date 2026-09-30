@@ -196,16 +196,18 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(compact(source)).not.toContain(compact('CODEX_CREDIT_USD_RATE'));
     expect(compact(source)).not.toContain(compact('usdFormatted'));
     expect(compact(source)).not.toContain(compact('function getSessionCostSegment('));
-    expect(compact(source)).toContain(compact('const cost = formatTurnCostMoney(sessionMoney)'));
-    expect(compact(source)).toContain(compact("tooltipLabel: t('todaySpend.tooltip.sessionUsed'"));
     expect(compact(source)).toContain(compact('cost: DEFAULT_MONEY_PLACEHOLDER'));
     // 会话实际费用与价值估算都无条件读取；当前 provider 只影响配额窗口，
-    // 不再决定“本对话”金额取哪一条链路。
+    // 不再决定“本对话”金额取哪一条链路。totalMoney 可能因旧版歧义估值口径归零，
+    // 回退拼接 actualMoney / estimatedValueMoney 两个分量，不让累计价值消失。
     expect(source).toMatch(
       /useSessionUsageMoney\(sessionId, sessionInitialMoney, sessionInitialCostUsd\)/,
     );
-    expect(compact(source)).toContain(compact('const sessionMoney = sessionUsage.totalMoney;'));
-    expect(compact(source)).toContain(compact('const sessionSegment = sessionMoney?.amount'));
+    expect(compact(source)).toContain(compact('const sessionSegment = sessionUsage.totalMoney?.amount'));
+    expect(compact(source)).toContain(
+      compact("sessionUsage.totalMoney.kind === 'value-estimate'"),
+    );
+    expect(compact(source)).toContain(compact("t('todaySpend.tooltip.sessionUsed'"));
     expect(compact(source)).toContain(compact('function getCodexChipWindows('));
     expect(compact(source)).toContain(compact("'todaySpend.codex.windowSegment'"));
     expect(compact(source)).toContain(compact('if (sessionSegment) chipSegments.push(sessionSegment);'));
