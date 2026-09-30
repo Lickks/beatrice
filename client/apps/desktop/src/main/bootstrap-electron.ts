@@ -353,6 +353,8 @@ import { isMainShellWindowUrl } from './beatrice-brain/scheduleSlot.js';
 import { sanitizeGhostNoticeText } from './beatrice-brain/notifySlot.js';
 import { isIpcError } from '../shared/ipc-errors';
 import { readFileBytesForPreview } from './fileReadBytes.js';
+import { copyPngToClipboard } from './pngClipboard.js';
+import { COPY_PNG_TO_CLIPBOARD_CHANNEL } from '../shared/pngClipboard.js';
 import { initHeartbeatService } from './heartbeatService';
 import { initAnalyticsSettingsService, noteAuthColdStartState } from './analyticsSettingsService';
 import { initLogUploadService, scheduleDailyUpload, scheduleStartupBackfill } from './log-upload';
@@ -5937,6 +5939,16 @@ const registerIpcHandlers = () => {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
+
+  // Local export bytes stay in memory; never route this to a remote host.
+  ipcMain.handle(COPY_PNG_TO_CLIPBOARD_CHANNEL, (event, params) =>
+    copyPngToClipboard(event, params, {
+      assertTrustedSender: assertTrustedAppRendererEvent,
+      decode: (bytes) => nativeImage.createFromBuffer(bytes),
+      write: (data) => clipboard.write(data),
+    }),
+  );
+
 
   // ── Native clipboard helpers (media:copy-to-clipboard) ──
   //
