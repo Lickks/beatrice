@@ -85,7 +85,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 |---|---|---|
 | 开发工作区（Linux，本仓所在） | 写代码、commit、push；Python 单测、单文件 / 单包检查 | `Bash` |
 | 本机（用户 Windows，`D:\Document\项目管理系统\beatrice`） | 只 `pull` + 跑桌面客户端，不在这份检出上改代码 | `host_exec` |
-| 远程测试机（`10.0.9.227`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh`，主机 `测试服务器` |
+| 远程测试机（`10.0.9.217`） | Docker lab：CP、执行节点、MySQL | `beatrice_ssh`，主机 `测试服务器02` |
 
 - 开发工作区和远程测试机上不起 Electron；桌面 UI、Windows 路径 / 进程、打包产物只能在本机验
 - desktop 全包 typecheck 峰值 5.5 GB，非必要不跑；全量单测只在跨 package、动构建 / schema / 协议、发版前跑
@@ -104,7 +104,7 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 **客户端**（改了 `client/apps/desktop/**`、它引用的 `client/packages/**`、main/preload）：用 `host_exec`，`cwd` 为本机 `client` 目录，`shell: 'gitbash'`：
 
 ```bash
-AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.227:8788 \
+AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8788 \
 bun run restart:desktop:remote --region=global --isolated=dev
 ```
 

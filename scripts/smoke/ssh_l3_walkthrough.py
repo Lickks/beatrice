@@ -5,7 +5,7 @@
 每一步都用 `docker exec` 到靶机上独立核对文件系统，不用被验的代码自证。
 
 用法（在有 docker、能连 CP 的机器上）：
-    python3 ssh_l3_walkthrough.py --cp-url http://10.0.9.227:8788 \
+    python3 ssh_l3_walkthrough.py --cp-url http://10.0.9.217:8788 \
         --container beatrice-sshd-lab --admin-token admin-docker-token
 
 覆盖：
