@@ -138,8 +138,8 @@ RUN npm config set registry "$NPM_REGISTRY" \
 # 认的独立版路径；不 npm install -g，那样得不到这个布局。版本应跟
 # client/tools/codex/latest.json（桌面自己的 pin）一致；CODEX_SHA256 是 npm 包 tgz 的
 # sha256，换版本时一起换。
-ARG CODEX_VERSION=0.145.0
-ARG CODEX_SHA256=11239480f8e3efd1430f23bbe91c1a397856b8bbe6185ccbaee2382d25e03df2
+ARG CODEX_VERSION=0.158.0
+ARG CODEX_SHA256=3fe84106aaf2fbfc13299068510d34b3d0157eeb9af4b37be8cf5416f485a6bb
 RUN mkdir -p /opt/awb/codex/packages/standalone/current \
     && curl -fsSL -o /tmp/codex.tgz "${NPM_REGISTRY}/@openai/codex/-/codex-${CODEX_VERSION}-linux-x64.tgz" \
     && echo "${CODEX_SHA256}  /tmp/codex.tgz" | sha256sum -c - \
