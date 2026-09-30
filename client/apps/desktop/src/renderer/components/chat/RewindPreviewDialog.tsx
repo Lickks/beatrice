@@ -102,8 +102,14 @@ export function RewindPreviewDialog({
             insertions: result.insertions ?? 0,
             deletions: result.deletions ?? 0,
           });
+        } else if (result.canRewind && result.conversationOnly) {
+          // 对话仍可回退，但没有可用的文件恢复计划(非 Git 项目 / 缺保存点等)。
+          setState({
+            kind: 'empty',
+            note: t('chat.rewind.conversationOnlyNotice'),
+          });
         } else if (result.canRewind) {
-          // 文件层面没有改动可回滚，仅截断对话历史。
+          // 文件层面没有检测到改动，仍允许用户回退聊天记录。
           setState({ kind: 'empty' });
         } else {
           // SDK 软拒绝（最常见："No file checkpoint found for this message"
@@ -145,7 +151,10 @@ export function RewindPreviewDialog({
     if (state.kind !== 'running' && state.kind !== 'default' && state.kind !== 'empty') return;
     setCommitting(true);
     try {
-      const session = await rewindCommit(sessionId, clientId, { stopIfRunning: true });
+      const session = await rewindCommit(sessionId, clientId, {
+        stopIfRunning: true,
+        ...(state.kind === 'empty' ? { allowFileRestore: false } : {}),
+      });
       onCommitted(session);
       onOpenChange(false);
     } catch (err) {

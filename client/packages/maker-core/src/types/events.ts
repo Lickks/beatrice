@@ -404,6 +404,8 @@ export interface ImageEventData {
 
 export interface RewindFilesResult {
   canRewind: boolean;
+  /** True when conversation rewind can proceed but no file restore plan exists. */
+  conversationOnly?: boolean;
   error?: string;
   filesChanged?: string[];
   insertions?: number;

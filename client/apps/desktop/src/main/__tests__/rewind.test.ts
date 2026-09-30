@@ -1129,6 +1129,7 @@ describe('commitRewindAtMessage', () => {
     await blocker;
     await expect(preview).resolves.toEqual({
       canRewind: true,
+      conversationOnly: true,
       filesChanged: [],
       insertions: 0,
       deletions: 0,
@@ -1211,6 +1212,40 @@ describe('commitRewindAtMessage', () => {
     if (!txCall) throw new Error('缺少 rewind.commit tx 调用');
     expect(txCall.args).toMatchObject({ sdkSessionId: 'restore-thread-id' });
     expect(result.id).toBe('sess-1');
+  });
+
+  it('Codex commit: allowFileRestore=false skips file restore even if savepoints exist', async () => {
+    // 接入 3a7de7ce4 的通用部分:preview 承诺"仅截断对话"后,确认阶段不能因为
+    // 期间冒出的保存点又重新算出 file-restore 计划、悄悄把文件也恢复了。
+    useFakeSession('codex');
+    detectCwdMock.mockResolvedValueOnce({ gitInstalled: true, isGitRepo: true, repoRoot: '/repo', isInsideWorktree: false });
+    listShadowSavepointsMock.mockResolvedValueOnce([
+      {
+        commit: 'sc1',
+        sessionId: 'sess-1',
+        kind: 'after-edit',
+        source: 'cindy',
+        parentCount: 1,
+        anchor: 'client-id',
+        baselineCommit: 'base1',
+        label: '本轮修改',
+        time: '2026-08-04T00:00:00+08:00',
+      },
+    ]);
+    commitRewindFilesMock.mockResolvedValueOnce({ sdkSessionId: 'conversation-thread-id' });
+    selectQueue.push(
+      [makeUserMessageRow({ agentMeta: null })],
+      [],
+      [makeUserMessageRow({ clientId: 'client-id', createdAt: 3000 })],
+      [makeSessionRow({ agentKind: 'codex' })],
+    );
+
+    await commitRewindAtMessage('sess-1', 'client-id', { allowFileRestore: false });
+
+    expect(executeCodexFileRestorePlanWithThreadRollbackMock).not.toHaveBeenCalled();
+    expect(executeCodexFileRewindPlanWithThreadRollbackMock).not.toHaveBeenCalled();
+    expect(listShadowSavepointsMock).not.toHaveBeenCalled();
+    expect(commitRewindFilesMock).toHaveBeenCalledWith('', '', { tailTurnsToDrop: 1 });
   });
 
   it('Codex commit: legacy file-rewind 计划仍分发给 revert 执行器', async () => {
@@ -1392,11 +1427,41 @@ describe('commitRewindAtMessage', () => {
 
     await expect(previewRewindAtMessage('sess-1', 'client-id')).resolves.toEqual({
       canRewind: true,
+      conversationOnly: true,
       filesChanged: [],
       insertions: 0,
       deletions: 0,
     });
     expect(awbListSavepointsMock).not.toHaveBeenCalled();
     expect(awbPreviewSavepointDiffMock).not.toHaveBeenCalled();
+  });
+
+  it('AWB Codex commit: allowFileRestore=false skips file restore even if savepoints exist', async () => {
+    // 接入 3a7de7ce4 的通用部分:preview 承诺"仅截断对话"后,确认阶段不能因为
+    // 冒出的节点保存点又悄悄把文件恢复了——AWB 与本机 git 两条分支都要守住。
+    useAwbCodexSession();
+    awbListSavepointsMock.mockResolvedValueOnce([
+      {
+        commit: 'sc1',
+        kind: 'after-edit',
+        label: '本轮修改',
+        parentCount: 1,
+        anchor: 'client-id',
+        baselineCommit: 'base1',
+      },
+    ]);
+    selectQueue.push(
+      [makeUserMessageRow({ agentMeta: null })],
+      [],
+      [makeUserMessageRow({ clientId: 'client-id', createdAt: 3000 })],
+      [makeSessionRow({ agentKind: 'codex' })],
+    );
+
+    await commitRewindAtMessage('sess-1', 'client-id', { allowFileRestore: false });
+
+    expect(awbSavepointCaptureMock).not.toHaveBeenCalled();
+    expect(awbRestoreSavepointPathsMock).not.toHaveBeenCalled();
+    expect(awbListSavepointsMock).not.toHaveBeenCalled();
+    expect(commitRewindFilesMock).toHaveBeenCalledWith('', '', { tailTurnsToDrop: 1 });
   });
 });

@@ -73,11 +73,17 @@ export interface CommitEditAndResendOptions {
   pastedTextRanges?: PastedTextRange[];
   /** 原消息 slash range；undefined 表示缺少显式 range，空数组表示明确无 slash。 */
   slashCommandRanges?: SlashCommandRange[];
+  /** Bound from conversation-only preview so commit cannot restore files. */
+  allowFileRestore?: boolean;
 }
 
 /** 依赖注入口 — 单测用内存假件替换,生产走默认实现。 */
 export interface CommitEditAndResendDeps {
-  rewindCommit: (sessionId: string, clientId: string) => Promise<Session>;
+  rewindCommit: (
+    sessionId: string,
+    clientId: string,
+    opts?: { allowFileRestore?: boolean },
+  ) => Promise<Session>;
   emitPatch: typeof emitSessionPatch;
   dropMessagesFromClientId: (sessionId: string, clientId: string) => void;
   sendMessage: typeof makerChatStore.sendMessage;
@@ -126,10 +132,11 @@ const defaultDeps: CommitEditAndResendDeps = {
   // renderer 侧的 isStreaming 是 stopSession 乐观清出来的,不是 turn 真停了的
   // 证据;按它判断 idle 就会在 AWB / SSH 会话(每一跳都过 Server,停止往返
   // 数百 ms 起)上把重发挤进中断落地之前,新 turn 刚起就被上一次的 stop 打死。
-  rewindCommit: (sessionId, clientId) =>
+  rewindCommit: (sessionId, clientId, opts) =>
     rewindCommitService(sessionId, clientId, {
       requireLatestUser: true,
       stopIfRunning: true,
+      ...(opts?.allowFileRestore === false ? { allowFileRestore: false } : {}),
     }),
   emitPatch: emitSessionPatch,
   dropMessagesFromClientId: (sessionId, clientId) =>
@@ -263,7 +270,9 @@ export async function commitEditAndResend(
   }
 
   const session = await withTimeout(
-    deps.rewindCommit(opts.sessionId, opts.clientId),
+    opts.allowFileRestore === false
+      ? deps.rewindCommit(opts.sessionId, opts.clientId, { allowFileRestore: false })
+      : deps.rewindCommit(opts.sessionId, opts.clientId),
     deps.rewindCommitTimeoutMs ?? REWIND_COMMIT_TIMEOUT_MS,
   );
 

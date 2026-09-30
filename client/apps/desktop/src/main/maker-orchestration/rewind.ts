@@ -396,6 +396,7 @@ export async function previewRewindAtMessage(
     // 老 Claude 消息没有 user uuid：文件层面没有可预览 checkpoint，仅截断对话历史。
     return {
       canRewind: true,
+      conversationOnly: true,
       filesChanged: [],
       insertions: 0,
       deletions: 0,
@@ -431,7 +432,17 @@ async function previewAwbCodexFileRestorePlan(
 }
 
 async function previewCodexFileRewindPlan(plan: CodexRewindPlan): Promise<RewindFilesResult> {  if (plan.mode === 'file-restore') return previewCodexFileRestorePlan(plan);
-  if (plan.mode !== 'file-rewind') return { canRewind: true, filesChanged: [], insertions: 0, deletions: 0 };
+  if (plan.mode !== 'file-rewind') {
+    // 预览承诺"仅截断对话"时,确认阶段不能因为期间冒出的保存点又悄悄恢复文件
+    // (allowFileRestore 穿透见 commitRewindAtMessage;接入 3a7de7ce4 的通用部分)。
+    return {
+      canRewind: true,
+      conversationOnly: true,
+      filesChanged: [],
+      insertions: 0,
+      deletions: 0,
+    };
+  }
   const files = new Set<string>(); let insertions = 0; let deletions = 0;
   for (const commit of plan.revertCommitsNewestFirst) {
     const { stdout } = await gitExec(['show', '--format=', '--numstat', commit], plan.repoRoot);
@@ -731,7 +742,7 @@ function isAwbRewindPlan(
 export async function commitRewindAtMessage(
   sessionId: string,
   clientId: string,
-  opts?: { requireLatestUser?: boolean },
+  opts?: { requireLatestUser?: boolean; allowFileRestore?: boolean },
 ): Promise<Session> {
   const ctx = await loadRewindContext(sessionId, clientId, opts);
 
@@ -746,45 +757,55 @@ export async function commitRewindAtMessage(
   // pendingRewindTo, 下次 send 仍走三件套 (forkSession=true CLI 端兜底回滚)。
   let rewindResult: Awaited<ReturnType<typeof makerSession.commitRewindFiles>> | undefined;
   if (ctx.agentKind === 'codex' || ctx.agentKind === 'pi') {
-    const filePlan = await buildCodexFilePlanForSession(sessionId, clientId, ctx.codexUserMessages ?? [], makerSession);
     const commitThreadRollback = () =>
       makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop });
-    const logCompensationError = (compErr: unknown, rollbackCommit: string | null) => {
-      log.error(`[rewind commit] ${ctx.agentKind} file rewind compensation failed`, {
-        sessionId,
-        rollbackCommit,
-        error: compErr instanceof Error ? compErr.message : String(compErr),
-      });
-    };
-    // shadow 保存点走文件恢复执行器,legacy 保存点走原 revert 执行器;
-    // conversation-only 计划两个执行器都会直接透传 thread rollback。
-    if (filePlan.mode === 'file-restore' && isAwbRewindPlan(makerSession)) {
-      rewindResult = await executeAwbCodexFileRestoreWithThreadRollback(
-        filePlan,
-        makerSession.workDir,
-        () => makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop }),
-        sessionId,
-      );
+    // Preview 告诉用户"仅截断对话、文件不动"之后,确认阶段不能因为期间冒出的
+    // 保存点又重新算出 file-restore/file-rewind 计划、悄悄把文件也恢复了
+    // (接入 3a7de7ce4 的 allowFileRestore 穿透部分)。AWB 与本机 git 两条分支
+    // 都要接:isAwbRewindPlan 的会话同样可能在 preview→confirm 之间冒出保存点。
+    if (opts?.allowFileRestore === false) {
+      rewindResult = await commitThreadRollback();
     } else {
-      const result =
-        filePlan.mode === 'file-restore'
-          ? await executeCodexFileRestorePlanWithThreadRollback(filePlan, sessionId, {
-              commitThreadRollback,
-              onCompensationError: (compErr, execution) =>
-                logCompensationError(compErr, execution.rollbackCommit),
-            })
-          : await executeCodexFileRewindPlanWithThreadRollback(filePlan, sessionId, {
-              commitThreadRollback,
-              onCompensationError: (compErr, execution) =>
-                logCompensationError(compErr, execution.rollbackCommit),
-            });
-      rewindResult = result.threadRollback;
+      const filePlan = await buildCodexFilePlanForSession(sessionId, clientId, ctx.codexUserMessages ?? [], makerSession);
+      const logCompensationError = (compErr: unknown, rollbackCommit: string | null) => {
+        log.error(`[rewind commit] ${ctx.agentKind} file rewind compensation failed`, {
+          sessionId,
+          rollbackCommit,
+          error: compErr instanceof Error ? compErr.message : String(compErr),
+        });
+      };
+      // shadow 保存点走文件恢复执行器,legacy 保存点走原 revert 执行器;
+      // conversation-only 计划两个执行器都会直接透传 thread rollback。
+      if (filePlan.mode === 'file-restore' && isAwbRewindPlan(makerSession)) {
+        rewindResult = await executeAwbCodexFileRestoreWithThreadRollback(
+          filePlan,
+          makerSession.workDir,
+          () => makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop }),
+          sessionId,
+        );
+      } else {
+        const result =
+          filePlan.mode === 'file-restore'
+            ? await executeCodexFileRestorePlanWithThreadRollback(filePlan, sessionId, {
+                commitThreadRollback,
+                onCompensationError: (compErr, execution) =>
+                  logCompensationError(compErr, execution.rollbackCommit),
+              })
+            : await executeCodexFileRewindPlanWithThreadRollback(filePlan, sessionId, {
+                commitThreadRollback,
+                onCompensationError: (compErr, execution) =>
+                  logCompensationError(compErr, execution.rollbackCommit),
+              });
+        rewindResult = result.threadRollback;
+      }
     }
-  } else if (ctx.userUuid) {
+  } else if (ctx.userUuid && opts?.allowFileRestore !== false) {
     rewindResult = await makerSession.commitRewindFiles(ctx.userUuid, ctx.assistantUuid!);
   } else {
     log.info(
-      `[rewind commit] sid=${sessionId.slice(0, 8)} userUuid missing — skip SDK rewindFiles, only set pendingRewindTo via empty userUuid path`,
+      opts?.allowFileRestore === false
+        ? `[rewind commit] sid=${sessionId.slice(0, 8)} allowFileRestore=false — skip SDK rewindFiles`
+        : `[rewind commit] sid=${sessionId.slice(0, 8)} userUuid missing — skip SDK rewindFiles, only set pendingRewindTo via empty userUuid path`,
     );
     // 走一遍仅为了让 maker-core 设 pendingRewindTo. 它内部 rewindFiles('') 会 SDK 报错,
     // 我们 catch 了 warn + 继续 (close + 设标记仍执行)。这与老链路 "userUuid 缺时跳过

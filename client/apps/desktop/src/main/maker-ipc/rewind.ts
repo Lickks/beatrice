@@ -40,7 +40,7 @@ const STOPPED_REWIND_TIMEOUT_MS = 15_000;
 async function commitAfterStopping(
   sessionId: string,
   clientId: string,
-  opts: { requireLatestUser: boolean },
+  opts: { requireLatestUser: boolean; allowFileRestore?: boolean },
 ) {
   const deadline = Date.now() + STOPPED_REWIND_TIMEOUT_MS;
   while (true) {
@@ -58,7 +58,7 @@ async function commitAfterStopping(
 async function commitAfterPersistBarrier(
   sessionId: string,
   clientId: string,
-  opts: { requireLatestUser: boolean },
+  opts: { requireLatestUser: boolean; allowFileRestore?: boolean },
 ) {
   // Rewind must see every chat/Subagent observation that was already queued
   // before its transaction chooses the visible tail. Otherwise a delayed
@@ -114,6 +114,17 @@ export function registerMakerRewindIpc(): void {
       const stopIfRunning =
         !!opts && typeof opts === 'object' &&
         (opts as { stopIfRunning?: unknown }).stopIfRunning === true;
+      // Bound from a conversation-only preview so confirm cannot restore files
+      // that appeared to no longer be part of the plan (接入 3a7de7ce4)。
+      const allowFileRestore =
+        !!opts && typeof opts === 'object' &&
+        (opts as { allowFileRestore?: unknown }).allowFileRestore === false
+          ? false
+          : undefined;
+      const commitOpts = {
+        requireLatestUser,
+        ...(allowFileRestore === false ? { allowFileRestore: false as const } : {}),
+      };
       let subagentFence: SubagentRewindFence | null = null;
       // This flag controls observation-generation advancement, not whether
       // the underlying message transaction has already committed.
@@ -129,8 +140,8 @@ export function registerMakerRewindIpc(): void {
         // transaction. Edit-last-message keeps its existing direct orchestration.
         const result = stopIfRunning
           ? await withSessionInputStoppedForRewind(sid, () =>
-              commitAfterStopping(sid, cid, { requireLatestUser }))
-          : await commitAfterPersistBarrier(sid, cid, { requireLatestUser });
+              commitAfterStopping(sid, cid, commitOpts))
+          : await commitAfterPersistBarrier(sid, cid, commitOpts);
         visibleSubagentIdentitiesAfterCommit =
           await listVisibleSubagentObservationIdentities(sid);
         // The fence may advance generations only after the post-commit
