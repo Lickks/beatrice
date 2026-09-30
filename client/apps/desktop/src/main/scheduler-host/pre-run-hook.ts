@@ -178,6 +178,8 @@ export async function executePreRunHook(input: PreRunHookInput): Promise<PreRunH
                 : 'failed';
       resolve({
         status,
+        ...((status === 'passed' || status === 'skipped') && !stdoutTruncated
+          && stdout.split(/\r?\n/).includes('BEATRICE_PRECHECK_OK') ? { checkSucceeded: true as const } : {}),
         decision: status === 'passed' ? 'run' : status === 'skipped' ? 'skip' : 'block',
         exitCode,
         durationMs: Date.now() - startedAt,
@@ -323,6 +325,10 @@ async function executeAwbPreRunHook(
               : 'failed';
     return {
       status,
+      ...((status === 'passed' || status === 'skipped')
+        && (result?.stdout ?? '').split(/\r?\n/).includes('BEATRICE_PRECHECK_OK')
+        ? { checkSucceeded: true as const }
+        : {}),
       decision: status === 'passed' ? 'run' : status === 'skipped' ? 'skip' : 'block',
       exitCode,
       durationMs: Date.now() - startedAt,

@@ -525,6 +525,18 @@ export class MakerScheduleRunner implements ScheduleRunner {
     }
   }
 
+  /** 目标会话已归档/删除的心跳任务:保留历史,暂停自身(幂等),不当失败收口。 */
+  private async retireHeartbeat(
+    schedule: Schedule,
+    ctx: FireContext,
+    status: string,
+  ): Promise<FireResult> {
+    await this.scheduler?.pause(schedule.id, { exemptRunId: ctx.runId }).catch((err) => {
+      this.deps.logger.warn?.('scheduler.pause failed', err);
+    });
+    return { sessionId: '', skipped: true, resultText: `Heartbeat stopped: target session ${status}` };
+  }
+
   private async fireInner(
     schedule: Schedule,
     ctx: FireContext,
@@ -535,6 +547,15 @@ export class MakerScheduleRunner implements ScheduleRunner {
       const errMsg = `invalid effort: ${schedule.effort}`;
       await this.notifyFailureSilent(schedule, ctx, errMsg);
       throw new Error(errMsg);
+    }
+
+    // 1.2 心跳目标会话已归档/删除:提前收口,免得白跑一次前置检查脚本。
+    // persistentSession 仍走 2. 的自我续命分支(自动换新 session),不在此拦。
+    if (schedule.targetSessionId && !schedule.persistentSession) {
+      const target = await getSessionRowSnapshot(schedule.targetSessionId);
+      if (target?.status === 'archived' || target?.status === 'deleted') {
+        return this.retireHeartbeat(schedule, ctx, target.status);
+      }
     }
 
     // 1.5 前置检查脚本(Pre-run Hook):放在一切查询 / worktree 创建 / session 创建
@@ -679,6 +700,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
           sessionId = randomUUID();
           // resumeSessionId / heartbeatWorkingDir / heartbeatModel 仍是 undefined,
           // 下方 workingDir 解析自然走 schedule.workingDir + schedule.useWorktree 分支
+        } else if (row?.status === 'archived' || row?.status === 'deleted') {
+          // 1.2 的提前检查和这里之间隔着可能很慢的前置检查脚本,目标会话在这段
+          // 等待里才变成 archived/deleted 的竞态由此兜底,同样按体面退役收口,
+          // 不算失败。row 整行缺失(非 archived/deleted)仍走下面的失败分支。
+          return this.retireHeartbeat(schedule, ctx, row.status);
         } else {
           const errMsg = `target session not available (${row?.status ?? 'missing'})`;
           // exemptRunId=本轮自己:pause 会 abortInflightAndWait,本 run 已在
