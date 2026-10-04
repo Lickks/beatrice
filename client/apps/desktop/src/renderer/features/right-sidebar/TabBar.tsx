@@ -330,6 +330,7 @@ export function TabStrip({
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const closeDropdown = useCallback(() => setDropdownOpen(false), []);
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const addButtonWrapperRef = useRef<HTMLDivElement | null>(null);
   const existingKinds = useMemo(() => new Set<TabKindId>(tabs.map((t) => t.kind)), [tabs]);
@@ -491,40 +492,37 @@ export function TabStrip({
           {/* 终端页签组 —— 非空时才占位（没有终端的会话不该多出一段空白）。 */}
           {extraTabs}
           {/* 「+」按钮 wrapper:弹性行末尾、shrink-0。页签少时贴着最后一个页签(行尾空白留在
-              它右边)，溢出时随页签一起滚。dropdown portal 到 body(fixed 定位,以本
-              wrapper 为 anchor),不被容器 overflow/mask 裁剪。 */}
+              它右边)，溢出时随页签一起滚。菜单 portal 到 body,不被容器 overflow/mask
+              裁剪;非 modal,点菜单外的控件照常生效。 */}
           <div
             ref={addButtonWrapperRef}
             className={cn('relative flex shrink-0 items-center', addButtonWrapperClassName)}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            <button
-              type="button"
-              aria-label={t('rightSidebar.tabs.addAria')}
-              aria-haspopup="menu"
-              aria-expanded={dropdownOpen}
-              onClick={() => setDropdownOpen((v) => !v)}
-              className={cn(
-                'inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors',
-                addButtonClassName,
-                dropdownOpen
-                  ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]'
-                  : 'text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              <Plus size={13} />
-            </button>
-            {dropdownOpen && (
+            <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen} modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t('rightSidebar.tabs.addAria')}
+                  className={cn(
+                    'inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors',
+                    addButtonClassName,
+                    dropdownOpen
+                      ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]'
+                      : 'text-[var(--titlebar-icon)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+                  )}
+                >
+                  <Plus size={13} />
+                </button>
+              </DropdownMenuTrigger>
               <AddTabDropdown
+                open={dropdownOpen}
                 anchorRef={addButtonWrapperRef}
-                onClose={() => setDropdownOpen(false)}
-                onSelect={(kind) => {
-                  onAdd(kind);
-                  setDropdownOpen(false);
-                }}
+                onClose={closeDropdown}
+                onSelect={onAdd}
                 existingKinds={existingKinds}
               />
-            )}
+            </DropdownMenu>
           </div>
         </div>
       </div>

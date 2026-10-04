@@ -206,7 +206,8 @@ describe('RightSidebarShell × 工作区终端', () => {
       height: 24,
       toJSON: () => ({}),
     } as DOMRect);
-    fireEvent.click(addButton);
+    // 「+」是 Radix DropdownMenu 的触发器，按下指针即打开。
+    fireEvent.pointerDown(addButton, { button: 0, ctrlKey: false });
     fireEvent.click(
       await screen.findByRole('menuitem', { name: 'rightSidebar.tabs.kinds.terminal' }),
     );
