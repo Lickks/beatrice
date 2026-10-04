@@ -191,17 +191,10 @@ export function AwbSshBrowseDialog({
   return (
     <Dialog.Root open={open} onOpenChange={busy ? undefined : onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay
-          className="fixed inset-0 z-50"
-          style={{ backgroundColor: 'var(--overlay-modal, rgba(0,0,0,0.4))' }}
-        />
+        <Dialog.Overlay className="modal-scrim fixed inset-0 z-50" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 flex w-[560px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl shadow-[var(--confirm-shadow)]"
-          style={{
-            backgroundColor: 'var(--surface-elevated, #ffffff)',
-            border: '1px solid var(--border-default, #d4d4d4)',
-            maxHeight: '88vh',
-          }}
+          className="modal-panel fixed left-1/2 top-1/2 z-50 flex w-[560px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col"
+          style={{ maxHeight: '88vh' }}
           onEscapeKeyDown={busy ? (e) => e.preventDefault() : undefined}
           onInteractOutside={(e) => e.preventDefault()}
           onOpenAutoFocus={(e) => {
