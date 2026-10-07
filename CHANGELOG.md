@@ -16,13 +16,12 @@
 
 ## 1.2.0
 
-### 服务端 — 待打包
+### 服务端 — 2026-10-07
 
-- 准备日期：2026-10-07
 - 功能截止 commit：`897e242c7ce`
-- 打包截止 commit：待服务端实际打包时记录
+- 截止 commit：本节打包前提交
 - 上一版：`b3adb06c38c`（1.1.1 实际打包，记录 tag `f41280eff9e`）
-- 计划产物：`release/1.2.0/server/beatrice-release-1.2.0.tar.gz`
+- 产物：`release/1.2.0/server/beatrice-release-1.2.0.tar.gz`
 - SHA256：待打包后补
 
 相对上一版：
