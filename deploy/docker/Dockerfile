@@ -59,6 +59,13 @@ RUN for p in maker-cc-manager maker-beatrice-ssh maker-beatrice-helper maker-bea
 
 FROM ${BASE_IMAGE} AS python-base
 
+ARG DEBIAN_MIRROR=
+RUN if [ -n "$DEBIAN_MIRROR" ]; then \
+      case "$DEBIAN_MIRROR" in https://*) ;; *) echo 'DEBIAN_MIRROR must use HTTPS' >&2; exit 1 ;; esac; \
+      sed -i "s|http://deb.debian.org/debian-security|${DEBIAN_MIRROR%/}/debian-security|g; s|http://deb.debian.org/debian|${DEBIAN_MIRROR%/}/debian|g" \
+        /etc/apt/sources.list.d/debian.sources; \
+    fi
+
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     AWB_DATA_DIR=/data \

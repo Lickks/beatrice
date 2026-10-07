@@ -67,8 +67,13 @@ printf 'Building Admin UI...\n'
 (cd "$REPO_ROOT/server/control-plane/frontend" && bun install --frozen-lockfile && bun run build)
 
 printf 'Building production images...\n'
-docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
-docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
+BUILD_ARGS=()
+if [[ -n ${AWB_BUILD_DEBIAN_MIRROR:-} ]]; then
+  [[ $AWB_BUILD_DEBIAN_MIRROR == https://* ]] || die "AWB_BUILD_DEBIAN_MIRROR must use HTTPS"
+  BUILD_ARGS+=(--build-arg "DEBIAN_MIRROR=$AWB_BUILD_DEBIAN_MIRROR")
+fi
+docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
+docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
 
 EXPECTED_CLAUDE_CODE_VERSION=$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' "$REPO_ROOT/deploy/docker/Dockerfile")
 [[ -n $EXPECTED_CLAUDE_CODE_VERSION ]] || die "CLAUDE_CODE_VERSION is not pinned in deploy/docker/Dockerfile"
