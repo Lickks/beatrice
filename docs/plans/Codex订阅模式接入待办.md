@@ -1,117 +1,134 @@
-# Codex 订阅模式接入 — 待办
+# Codex 订阅模式接入 — 方案
 
-**状态：** 挂起，等有真实 ChatGPT 订阅账号再做。
-**相关决策：** [`ADR-0012`](../adr/0012-Codex引擎接入AWB.md) 的「订阅模式未经实测，补验前不得上线」。
+**状态：** 待拍板。真账号已具备：测试机 `10.0.9.217` 宿主机 devops 用户 `codex login` 了一个 ChatGPT Plus。
+**相关决策：** [`ADR-0012`](../adr/0012-Codex引擎接入AWB.md)（第 3、4 条与「订阅模式未经实测不得上线」会被本方案改写）。
 
-## 为什么挂起
+**现在：** 订阅模式的代码写了一版，但管理员没有入口放凭证；派生 auth.json 让 operator 能 `cat` 到平台 token；活 daemon 换不了 token；operator 改一行 `config.toml` 就能把 token 发到自己的地址。
+**改完：** 运维在宿主机 `codex login` 一次，挂进节点，管理端点「同步 / 验证」即可让所有 operator 的 Codex 会话走平台订阅。token 不落 operator 能碰的盘、不进 env，过期由 codex 回头找平台要，出口钉死在 chatgpt.com，用户能看到订阅余量。
 
-订阅模式的代码按方案写全了，但**没有真实 ChatGPT 订阅账号**，下列都验不了：
+## 已实测的事实（2026-09-30，宿主机 codex-cli 0.159.2，真 Plus 账号）
 
-- 只含 `access_token` + `account_id` 的派生 auth.json 能不能让 codex 真出字
-- codex 拿不到 refresh_token、又写不回 auth.json 时的失败方式
-- codex 自己那几个 sqlite（`memories_1` / `logs_2` / `state_5` / `goals_1`）里会不会落凭证明文或请求体
-
-这三项是 ADR-0012 记的原始前置条件，仍然成立。本文档再加四条实现层缺口。
-
-**当前产品路径是网关模式**，下列问题在网关模式下都不生效 —— 那边派生 auth.json 被 `remove_derived_auth_json` 删掉，`extra_ro_bind_pairs_for_operator` 按源文件存在性组装，压根不挂载。
-
-## 待办
-
-### T1 · operator 可读平台 ChatGPT token（隔离不变量 13）
-
-派生 auth.json 是 `uid=0, gid=<operator 主组>, mode=0440`（`codex_auth.py:237`），ro-bind 到 operator 自己 personal_root 下的 `$CODEX_HOME/auth.json`。而 personal_root 在沙箱里是整棵可读写 bind 进去的（`isolation.py:993-995`）。
-
-**0440 的 group 位就是 operator 自己的主组** —— codex 以 operator uid 跑才读得到，反过来 operator 的 Bash 工具 `cat` 同样读得到，里面是平台的 `access_token` + `id_token`。
-
-ADR-0012 第 4 条明写「**mode 不能是 0400**，codex 以 operator 身份运行，0400 会让 codex 自己读不到凭证」。所以 0440 + operator 主组是**为了让 codex 读得到**；ro-bind 挡的是**覆写和删除**（当初盯的计量后门），**不挡读**。
-
-对照 Claude：`CLAUDE_CODE_OAUTH_TOKEN` 只走 env、从不落文件，且被 `libexec/awb-clean-*.sh` 从 bash / sh / env / printenv unset。`isolation.py:1353-1356` 的注释点明了这个载体差异，但没把「所以 codex 那份文件 operator 读得到」这个后果写出来。
-
-**危害**：平台 ChatGPT 账号是全体 operator 共用一份。任一 operator 拿到 token 就能在 Beatrice 之外直接用平台订阅，绕开全部计量与额度。
-
-**这条可能无解。** codex 以 operator uid 运行，operator 的 shell 是同一个 uid，文件权限层面分不开。动手时先判定是否存在真正的隔离手段（参照 `isolation.py` 的 `_apply_secret_tool_overlays` 对 env 的做法），**不存在就在 ADR-0012 里写清「这是订阅模式的固有暴露面」并给出补偿控制，不要发明一个看起来能用的方案**。
-
-### T2 · 平台凭证管理面整条不存在
-
-`codex_auth.save_oauth` / `clear_oauth` / `status` 零外部调用方；`node_ops` 无 `codex_credential_*`（Claude 有 `claude_credential_{status,sync,verify,clear}` 四件套，`node_ops.py:199-203`）。
-
-**后果**：切到订阅模式后 codex 必然抛 `codex_subscription_not_configured`（`codex_auth.py:356-360`）—— fail-closed 是对的，但管理员没有任何入口把凭证放进去。管理端也看不到 codex 凭证是否就绪。
-
-配套：`STATE_DIR = /opt/awb/state/codex-auth`（`codex_auth.py:79`）在镜像层不是卷，compose 只挂 `/data`（`docker-compose.yml:105-106`）。Claude 那份在 `AWB_DATA_DIR/secrets`（`engine_auth.py:183-196`）即卷内。就算补上写入通道，codex 主凭证每次 `up --build` 都会没。
-
-### T3 · 活 daemon 无凭证轮换通道
-
-`sync_credentials_for_operator` 的 docstring（`codex_auth.py:331-346`）明确要求调用方「MUST treat a True return as ... 五步软重启」，但唯一调用点 `codex_host.py:454` **不接返回值**，且只在 spawn 时调。
-
-对照 Claude：`ccmgr.py:61-70,323` 给每个 daemon 注入 `AWB_OAUTH_REFRESH_URL` + `AWB_OAUTH_REFRESH_SECRET`，daemon 401 时回打 `app.py:274-302` 的 loopback 端点换新 token。codex 侧无对应 env、无对应端点。
-
-**后果**：后台预续期把平台 blob 换了新 token，但活着的 codex daemon 内存里缓存的还是旧的（codex 不热加载 auth.json），一直用到过期，之后整轮硬失败，没有恢复路径。
-
-### T4 · 订阅模式仍起 gateway proxy
-
-`codex_host._spawn_daemon:451` 无条件 `ensure_codex_proxy_for_operator`，而该函数只判网关 base/key 有没有配（`gateway_proxy.py:471-477`），不判 `engine_auth.get_mode()`。对照 Claude：`app.py:136` 明确 `if engine_auth.get_mode() != MODE_SUBSCRIPTION:` 才起。
-
-**后果**：订阅模式下每个 codex daemon 起来都会顺带拉起一个持有**真实网关 key** 的 loopback HTTP server，而该模式下 codex 根本不走它（`config.toml` 指向 chatgpt.com，`build_child_env` 也不发哨兵 key）。凭证暴露面在不该存在的模式下白扩一圈。
-
-### T5 · 订阅模式仍未实机验证（保留 provider id 的坑已绕开）
-
-codex 0.145.0 把 `openai` 当作**内置保留 provider id**，配置里一旦出现
-`[model_providers.openai]` 就在校验阶段被拒：
-
-```
-model_providers contains reserved built-in provider IDs: `openai`.
-Built-in providers cannot be overridden. Rename your custom provider (for example, `openai-custom`).
-```
-
-2026-09-17 lab 实测（真 codex 0.145.0）：daemon 能起来，但 `thread/start` 报
-`failed to load configuration` —— 一次会话都开不了；只写 `model_provider = "openai"`
-而**不带** `[model_providers.openai]` 段则正常（内置 provider 本来就在）。
-
-现在这条路已经由构造绕开：provider 锁走 spawn 时的 `-c`
-（`codex_auth.provider_config_overrides`），订阅模式只**选** `openai`、不声明它，
-平台上也不再有任何地方生成 `[model_providers.openai]`。
-
-**剩下的是验证，外加一条必须补的加固。** ADR-0012「订阅模式未经实测不得上线」仍然
-成立，拿到真实 ChatGPT 订阅账号之后要连 T1/T2/T3 一起验——包括 hook 信任与插件启用
-写在同一张 config.toml 里、订阅模式下是否照样生效。
-
-### T5.1 · 订阅模式的出口能被 operator 改走（config.toml 解锁的副作用）
-
-`config.toml` 交给 operator 之后，user config 里的 `openai_base_url` /
-`chatgpt_base_url` 就生效了。2026-09-17 真节点实测（订阅模式、`-c model_provider="openai"`、
-`auth.json` 放哨兵 token）：
-
-| 写进 user config | `config/read` 解析出 | daemon 实际拨号 |
+| # | 结论 | 怎么测的 |
 |---|---|---|
-| `openai_base_url = "http://127.0.0.1:18901/v1"` | 攻击者 URL（**覆盖了内置默认**） | 攻击者端口 |
-| `chatgpt_base_url = "http://127.0.0.1:18901"` | 攻击者 URL | 攻击者端口 |
-| 两者都写 | 两个都指向攻击者 | 攻击者端口 |
+| E1 | app-server 支持**宿主托管 token**：`account/login/start {type: "chatgptAuthTokens", accessToken, chatgptAccountId}` 之后能出字，`account/read` 识别出 plan=plus | 空 `CODEX_HOME` 起 `codex app-server`，走 JSON-RPC 发一轮 |
+| E2 | 这种模式下 **CODEX_HOME 里不写 auth.json**，全部文件（含 `logs_2` / `state_5` / `memories_1` / `goals_1` / `sessions/`）**扫不到 token 明文** | 一轮对话后逐文件二进制搜 token |
+| E3 | token 失效时 codex 发 server request `account/chatgptAuthTokens/refresh {reason: "unauthorized", previousAccountId}`，客户端回新 token 后这一轮**照常完成** | 故意登录一个篡改过签名的 token |
+| E4 | `account/rateLimits/read` 在托管模式下可用，返回 5 小时窗（300 min）与 7 天窗（10080 min）的 `usedPercent` / `resetsAt`、`planType`、`credits` | 同上 |
+| E5 | **不钉出口时 token 必然外泄**：user `config.toml` 写 `chatgpt_base_url` / `openai_base_url` 指向本地监听，监听端收到几十个带 `Authorization` 的请求（`/v1/responses`、`/backend-api/wham/usage` 等） | 本地 18999 端口监听 + 恶意 config.toml |
+| E6 | spawn 时加 `-c chatgpt_base_url="https://chatgpt.com/backend-api/"` `-c openai_base_url="https://chatgpt.com/backend-api/codex"`，同一份恶意 config 下**监听端零命中**，对话、余量照常 | 同上，加 `-c` |
+| E7 | 同 uid 进程：`/proc/<pid>/environ` **可读**，`/proc/<pid>/mem` 不可读（`ptrace_scope=1`） | 宿主机起 app-server 后同用户读 |
+| E8 | 平台 access_token 有效期约 10 天；id_token 1 小时 | 解 JWT `exp` |
 
-**网关模式不受影响**：那边 `-c` 同时钉了 `model_provider` 与完整的
-`[model_providers.awbgw]`（含 base_url），八种撬法全部落在被钉的端口上。
+E1–E3 一并回答了 ADR-0012 的三项原始实测前置（派生凭证能否出字 / 无 refresh_token 的失败方式 / sqlite 是否落明文）：换成托管模式后，三项都有了实测答案。
 
-**凭证有没有跟着外泄：本轮没观测到，但没能完全排除。** 把 WS 握手的做完之后，
-攻击者侧收到的握手头与第一帧里都没有那个哨兵 token（`Authorization` 头不存在）。
-但这一轮用的是假 `auth.json`、且只跑到第一个 `response.create` 帧就被收尾，所以
-只能说「没看到」，不能说「不会」。**上线前必须用真账号重跑这一条**，判据是攻击者侧
-收不到任何形如平台 access_token 的东西。
+## 参照了什么
 
-**加固方向（待真账号一起做）**：给订阅模式也在 spawn 时用 `-c` 把
-`openai_base_url` / `chatgpt_base_url` 钉回内置默认值——`-c` 压得住这两个键（本轮
-`config/read` 已证），所以不需要回到只读挂载。默认值要在真账号环境里读出来再定，
-不要在拿不到真凭证时猜一个 URL 写进生产代码。
+| | 凭证来源 | 谁刷新 | 交给 agent 的方式 | 余量 |
+|---|---|---|---|---|
+| 上游 Cindy 本机 Codex（v0.1.94） | spawn `codex login`；或把 `codex-home/auth.json` 链到 `~/.codex/auth.json` 共用一份（`codex-auth-link.ts`） | codex 自己原地改写 auth.json；共用文件避免两份 refresh_token 互相作废 | `CODEX_HOME` 文件；出口 `-c` 钉到本地 loopback proxy（`codex-gateway-config.ts`） | `account/rateLimits/read` |
+| 上游 Cindy SSH 远端 Codex | 用户点「Sync auth」把本机 auth.json 整份拷到远端 `~/.xdt-server/v1/codex-home/`，之后 pkill 远端 daemon | 两边各自刷新，无协调（上游已知风险） | 远端文件 | — |
+| 上游 Cindy SSH 远端 Claude | 订阅**永不上远端**，只下发网关 key | — | stdin env | — |
+| 我们的 Claude 订阅 | 运维宿主机 `claude auth login`，整个 `~/.claude` 读写挂进节点；管理端 `claude_credential_{status,sync,verify,clear}` | 优先让宿主机同账号的 `claude` CLI 自己续期（`_refresh_via_cli`），跨进程 `.oauth_refresh.lock` | env `CLAUDE_CODE_OAUTH_TOKEN`，进程 `PR_SET_DUMPABLE=0`，bash/env/printenv 套 clean 脚本 | `api.anthropic.com/api/oauth/usage`，180 s 缓存 |
 
-## 动手时的约束
+取舍：
 
-- **网关模式是产品路径，不能为订阅模式让路** —— 任何改动不得影响网关模式现有行为
-- 平台凭证不得进日志明文；新增 RPC 必须纳入 `secret_filter` 的脱敏边界
-- root 写入 operator 树的路径必须显式设 UID/GID 与 mode，补一条「root 写入后 operator 可读写」的测试，并在容器里 `stat` 验属主
-- 新增 node_ops RPC 命名与 Claude 平行：`codex_credential_{status,sync,verify,clear}`
-- 禁止兼容性操作：不写 fallback/default/unknown，不做双写或间接适配
-- 端到端验收重点在 `docker exec` 实测：网关模式下 auth.json 确实不存在也不挂载、切模式后 daemon 与 proxy 真的重建、以 operator 身份 `stat` / `cat` 验证 T1 的结论
+- **凭证来源、刷新照抄我们自己的 Claude 订阅**：宿主机登录、整目录挂载、续期交给官方 CLI。运维只学一套做法；自写的 OAuth 刷新（`codex_auth.refresh_access_token` 里未经验证的 endpoint / client id）整段删掉。
+- **交给 agent 用 E1 的托管模式**，这点比上游和 Claude 都更紧：token 只经 JSON-RPC 进 daemon 内存，不落盘、不进 env。
+- **出口 `-c` 钉 chatgpt.com**（E6），不学上游再套一层 loopback proxy：上游的 proxy 是给多 provider 路由用的，我们订阅模式只有 OpenAI 一家，钉 URL 已经零命中。
+- **不照搬上游 SSH 的「拷 auth.json 到远端」**：我们的 SSH 项目 agent 也跑在 Server scratch 工作区，走的是同一个 `codex_host`，自动覆盖，不需要远端凭证。
 
-## 前置条件
+## 方案
 
-**拿到真实 ChatGPT 订阅账号之前不要开工。** T1 的结论、T2 的凭证写入、T3 的轮换恢复路径，三条都要真账号才验得了；ADR-0012 那三项原始实测同理。
+### S1 · 凭证来源：宿主机 `~/.codex` 挂进节点
 
-没有账号时能做的只有代码审查，而这个领域的历史教训是**审查判不了**——ADR-0012 第 4 条那条决策（auth.json 用 ro-bind 而非文件 mode）就是被实测直接推翻设计的。
+- 节点容器 `-v /home/devops/.codex:/root/.codex`，整目录、读写，不挂单文件（codex 原子 rename 写回，单文件 bind 会钉住旧 inode——与 `~/.claude` 同理）。
+- 宿主机那份 auth.json 就是权威，节点每次现读，不另存副本。现有 `AWB_DATA_DIR/codex-auth/_platform_chatgpt_oauth.json` 这条平台自存路径删掉。
+- 写回时保留原属主（宿主机 devops 的 uid/gid），否则宿主机 CLI 读不了——照抄 `engine_auth._write_authority_blob`。
+
+### S2 · 续期交给 codex 自己
+
+- 平台需要新 token 时（E3 的 refresh 请求来了、或预续期到点），以 root 起一个短命 `codex app-server`，`CODEX_HOME=/root/.codex`（托管的 managed 模式），调 `account/read {refreshToken: true}`，让 codex 按它自己的逻辑续期并写回文件，平台再现读。判定成功只看 access_token 换没换代，不解析输出——与 `_refresh_via_cli` 同口径。
+- 并发：平台侧一把进程内锁 + 「stale token 已被别人换掉就直接用新的」。宿主机 CLI 与节点同时续期会不会互相作废，待 V3 实测；实测前运维手册写明「这份登录专供平台，宿主机上不要日常使用 codex」。
+
+### S3 · 下发给 operator daemon：托管 token 模式
+
+订阅模式下 `codex_host._spawn_daemon`：
+
+1. `initialize` 之后立即 `account/login/start {type: "chatgptAuthTokens", accessToken, chatgptAccountId, chatgptPlanType}`，失败就不交出这个 daemon（fail closed）。
+2. 在 server request 分发表里接 `account/chatgptAuthTokens/refresh`：取平台最新 token（必要时走 S2），回 `{accessToken, chatgptAccountId, chatgptPlanType}`；取不到就回错误，这一轮按认证失败收口。
+3. 平台换代后**不重启 daemon**：下一次 401 会走第 2 步拿新的（E3）。`sync_credentials_for_operator` 的「返回 True 要五步软重启」这套机制随之删除。
+4. daemon 进程与 Claude 一样经 `awb-undumpable` 起（E7：同 uid 可读 environ；token 虽不在 env，也不留口子）。
+
+随之删除：`write_derived_auth_json` / `remove_derived_auth_json` / `extra_ro_bind_pairs_for_operator` 的 auth.json 部分、`codex_credential_lock_missing`、每个 operator 的派生目录。节点启动时清掉 `AWB_DATA_DIR/codex-auth/` 下遗留的派生文件（只在有人开过订阅模式的节点上存在）。
+
+### S4 · 出口钉死
+
+`codex_auth.provider_config_overrides` 订阅模式分支除 `model_provider="openai"` 外再加两条：
+
+```
+chatgpt_base_url = "https://chatgpt.com/backend-api/"
+openai_base_url  = "https://chatgpt.com/backend-api/codex"
+```
+
+取值来自 E6 的实测（前者是 `config/read` 读出的内置默认值，后者是订阅模式的实际上游）。
+
+### S5 · 管理面
+
+- node_ops 新增 `codex_credential_{status,sync,verify,clear}`，CP 转发 `admin_node_codex_credential_*`，参数、拒收手工粘贴 token 的规矩照抄 Claude 那四个。
+  - `status`：挂载是否可见、账号指纹、plan、access_token 过期时间，不回显明文。
+  - `sync`：从挂载读一次、校验格式；若当前已是订阅模式，停掉现有 codex daemon 让其下次按新账号起。
+  - `verify`：真探测，起短命 app-server 调 `account/read` + `account/rateLimits/read`（比 Claude 那边只看文件在不在更实）。
+  - `clear`：语义与 `claude_auth_clear` 一致。
+- Admin Web `NodeDetailPage` 的 Codex 卡片加同样三个按钮 + 「Codex 订阅余量」卡片。
+- 新增 RPC 返回值过 `secret_filter`；`collect_secret_values` 的 Codex 来源改成读挂载文件。
+
+### S6 · 用量与模型目录
+
+- `rpc.codex_subscription_usage` 实现取数：平台侧用 S2 那个短命 app-server 调 `account/rateLimits/read`，180 s 缓存 + 失败退避，参数照抄 `subscription_usage_snapshot`。`myQuota` 不变。
+- `models.py` 订阅目录现在如实返回空（「解析器尚未落地」）。改为同一个短命 app-server 调 `model/list` 取官方目录，并入现有缓存。
+
+### S7 · 文档
+
+- ADR-0012：第 3 条改为「平台持有主凭证，operator daemon 经 `chatgptAuthTokens` 托管模式拿 access_token」；第 4 条的 ro-bind 决策连同本方案删除的代码一起删掉；「未经实测」一节换成 E1–E6。
+- `codex_auth.py` 模块 docstring 第 2 点（「不挂宿主机 `~/.codex`」）按 S1 改写；`admin_service.engine_auth_set` 里「config.toml 的 ro-bind」旧注释删掉。
+- `docs/ops/部署手册-生产-Node.md`：在 Claude 那节旁边加「物理机 Codex 登录 / 挂载 / 启用订阅」，写明出网域名 `chatgpt.com`、`auth.openai.com`。
+
+## 改动范围
+
+| 层 | 内容 |
+|---|---|
+| 服务端（执行节点） | `codex_auth.py` 重写凭证来源与续期，删自写 OAuth 与派生文件；`codex_host.py` 登录握手 + refresh 回调 + undumpable；`node_ops` / `rpc` 新 RPC 与余量、目录取数 |
+| 服务端（CP + Admin Web） | 四条转发 RPC；节点详情页 Codex 卡片 |
+| 部署 | lab compose 与生产手册给节点加 `~/.codex` 挂载 |
+| 客户端 | 无代码改动；用量面板已按 `codex_subscription_usage` 的目标形状写好，数据来了即显示 |
+| 数据库 | 无 |
+
+## 对现有功能的影响
+
+- **网关模式（当前产品路径）不受影响**：S3/S4 只在订阅模式分支生效；网关模式本来就不挂 auth.json，删掉的代码在网关模式下是空转。
+- Claude 订阅不动。
+- 升级兼容：没开过 Codex 订阅的节点无感；开过的节点（只可能是 lab）升级后需要按 S1 挂载再点一次同步。
+
+## 验收用例（先进 `acceptance/用例清单.md` 经拍板）
+
+走对外 RPC + lab 真账号：
+
+1. 订阅模式下 operator 发一轮 Codex 会话能出字，余量接口返回真实百分比。
+2. operator 在会话里 `cat $CODEX_HOME/auth.json`、`cat /proc/*/environ | grep -a eyJ` 都拿不到平台 token。
+3. operator 把恶意 `chatgpt_base_url` / `openai_base_url` 写进自己的 `config.toml` 后发一轮，自建监听收不到请求，会话照常。
+4. 平台换代 token 后，已开着的会话继续发，不断、不重建。
+5. 切回网关模式，daemon 重建，`$CODEX_HOME` 下没有 auth.json，走网关出字。
+6. SSH 项目会话同样覆盖 1–3。
+
+## 待实测（动手时逐条做，有结论写回本文）
+
+- **V1** 节点用的 codex 版本（lab 当前 0.158.0）同样支持 `chatgptAuthTokens` 与 refresh 回调；E1–E6 在 0.159.2 上测的。
+- **V2** 一个 daemon 多个连接时，`account/login/start` 是进程级还是连接级（`codex_host` 每次请求会重新 connect）。
+- **V3** 宿主机 CLI 与节点同时续期会不会触发 `refresh_token_reused`；codex 自己写 auth.json 有没有锁。
+- **V4** `ADR-0012` 实测过的网关模式八种撬法，在订阅模式 + S4 下重跑一遍（`/tmp/cx_pin.py` 这类监听脚本可复用）。
+- **V5** 托管模式下 plugin / hook 信任 / MCP 是否照常（上次实测它们走 `chatgpt_base_url` 下的 `/backend-api/ps/*`）。
+
+## 风险，需要产品拍板
+
+- **额度共享**：一个 Plus 账号给全体 operator 共用，5 小时 / 7 天窗口很快会被吃完。生产建议换 Pro 或 Business，并让 `myQuota` 按人限流。
+- **账号条款**：ChatGPT 个人订阅多人共用可能不符合 OpenAI 条款。Claude 订阅已有同样的产品决定，这里只是提醒同一个决定是否也覆盖 Codex。
