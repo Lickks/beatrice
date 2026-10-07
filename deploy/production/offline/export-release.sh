@@ -72,6 +72,10 @@ if [[ -n ${AWB_BUILD_DEBIAN_MIRROR:-} ]]; then
   [[ $AWB_BUILD_DEBIAN_MIRROR == https://* ]] || die "AWB_BUILD_DEBIAN_MIRROR must use HTTPS"
   BUILD_ARGS+=(--build-arg "DEBIAN_MIRROR=$AWB_BUILD_DEBIAN_MIRROR")
 fi
+if [[ -n ${AWB_BUILD_PYTHON_INDEX:-} ]]; then
+  [[ $AWB_BUILD_PYTHON_INDEX == https://* ]] || die "AWB_BUILD_PYTHON_INDEX must use HTTPS"
+  BUILD_ARGS+=(--build-arg "PYTHON_PACKAGE_INDEX=$AWB_BUILD_PYTHON_INDEX")
+fi
 docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
 docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
 
