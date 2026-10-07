@@ -16,11 +16,13 @@
 
 ## 1.2.0
 
-### 服务端 — 2026-10-07
+### 服务端 — 待打包
 
-- 截止 commit：本节首次提交（功能截止是 `897e242c7ce`）
+- 准备日期：2026-10-07
+- 功能截止 commit：`897e242c7ce`
+- 打包截止 commit：待服务端实际打包时记录
 - 上一版：`b3adb06c38c`（1.1.1 实际打包，记录 tag `f41280eff9e`）
-- 产物：`release/1.2.0/server/beatrice-release-1.2.0.tar.gz`
+- 计划产物：`release/1.2.0/server/beatrice-release-1.2.0.tar.gz`
 - SHA256：待打包后补
 
 相对上一版：
@@ -71,12 +73,13 @@
 
 ### 客户端 — 2026-10-07
 
-- 截止 commit：本节首次提交（功能截止是 `897e242c7ce`）
+- 截止 commit：`b763a91c220`（功能截止是 `897e242c7ce`）
 - 上一版：`a6297a919da`（1.1.0 实际打包）
 - 产物：`release/1.2.0/client/win32-x64/`
-  - `beatrice-1.2.0-Setup.exe`（首次安装）SHA256：待打包后补
-  - `beatrice-1.2.0-hotfix.zip`（热更新，管理端上传；SHA256 由管理端计算）
-- 公告：`docs/release/发版公告-1.2.0.json`
+  - `beatrice-1.2.0-Setup.exe`（首次安装，220.9 MB，未签名）SHA256：`d2ed950c5c941383e26bef49aa6536205284a887de61c2e89be09a051d3166ef`
+  - `beatrice-1.2.0-hotfix.zip`（热更新，管理端上传；300.4 MB；SHA256 由管理端计算）
+  - `build-info.json`（版本、打包提交、数据库版本、产物大小及哈希）
+- 公告：`docs/release/发版公告-1.2.0.json`（随客户端产物归档）
 
 相对上一版：
 
