@@ -76,6 +76,11 @@ if [[ -n ${AWB_BUILD_PYTHON_INDEX:-} ]]; then
   [[ $AWB_BUILD_PYTHON_INDEX == https://* ]] || die "AWB_BUILD_PYTHON_INDEX must use HTTPS"
   BUILD_ARGS+=(--build-arg "PYTHON_PACKAGE_INDEX=$AWB_BUILD_PYTHON_INDEX")
 fi
+for proxy_arg in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
+  if [[ -n ${!proxy_arg:-} ]]; then
+    BUILD_ARGS+=(--build-arg "$proxy_arg")
+  fi
+done
 docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
 docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
 
