@@ -55,4 +55,18 @@ describe('resolveDesktopReleaseBaseUrl', () => {
     );
     expect(requestMock.mock.calls[0]?.[0]).not.toContain('-canary.json');
   });
+
+  it('aborts an unread non-200 response before removing cancellation ownership', async () => {
+    const request = Object.assign(new EventEmitter(), { end: vi.fn(), abort: vi.fn() });
+    const response = Object.assign(new EventEmitter(), { statusCode: 404 });
+    requestMock.mockReturnValueOnce(request);
+    const controller = new AbortController();
+    const { fetchManifest } = await import('../manifestService');
+    const pending = fetchManifest(1_000, controller.signal);
+    request.emit('response', response);
+    await expect(pending).resolves.toBeNull();
+    expect(request.abort).toHaveBeenCalledTimes(1);
+    controller.abort();
+    expect(request.abort).toHaveBeenCalledTimes(1);
+  });
 });
