@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -1723,6 +1725,30 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
     return ident
 
 
+def registered_workspace_root_stat(op: Operator, path: Path) -> os.stat_result | None:
+    """Validate a registered root; missing historical data stays unavailable."""
+    path = Path(path)
+    workspaces_root = (Path(op.personal_root) / "workspaces").resolve()
+    candidate = path.resolve()
+    try:
+        candidate.relative_to(workspaces_root)
+    except ValueError as error:
+        raise IsolationError(
+            f"workspace outside operator root: {candidate}",
+            "isolation_workspace_escape",
+        ) from error
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        # Only absence of the root is tolerated, never repair/traversal failure.
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        raise IsolationError(f"workspace root cannot be a symlink: {path}", "isolation_path_symlink")
+    if not stat.S_ISDIR(info.st_mode):
+        raise IsolationError(f"workspace root is not a directory: {path}", "isolation_workspace_invalid")
+    return info
+
+
 def repair_os_tree(
     op: Operator,
     settings: Settings,
@@ -1749,17 +1775,15 @@ def repair_os_tree(
         gid=ident.unix_gid,
         strict=True,
     )
-    workspaces_root = (root / "workspaces").resolve()
     for path in workspace_paths or []:
-        candidate = Path(path).resolve()
-        try:
-            candidate.relative_to(workspaces_root)
-        except ValueError as error:
-            raise IsolationError(
-                f"workspace outside operator root: {candidate}",
-                "isolation_workspace_escape",
-            ) from error
-        chown_tree_to_operator(candidate, uid=ident.unix_uid, gid=ident.unix_gid, strict=True)
+        if registered_workspace_root_stat(op, path) is None:
+            logging.getLogger("awb.isolation").warning(
+                "registered workspace unavailable during repair operator_id=%s workspace_name=%s",
+                op.id,
+                Path(path).name,
+            )
+            continue
+        chown_tree_to_operator(Path(path), uid=ident.unix_uid, gid=ident.unix_gid, strict=True)
     return ident
 
 

@@ -103,6 +103,127 @@ def test_default_ensure_does_not_walk_existing_workspace(tmp_path):
     assert store.get_workspace(op, "default") == ws
 
 
+@pytest.fixture
+def workspace_repair_host(monkeypatch):
+    """Keep real registered-root checks and recursive repair, fake host identity."""
+    def ensure(op, _settings):
+        root = Path(op.personal_root)
+        for relative in ("home/tmp", "home/.claude", "home/.codex", "home/.agents",
+                         "home/.xdt-server", "home/.ssh/keys", "state"):
+            (root / relative).mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(unix_uid=op.unix_uid, unix_gid=op.unix_gid)
+
+    monkeypatch.setattr("awb_common.admin.admin_service.is_posix", lambda: True)
+    monkeypatch.setattr("awb_common.admin.admin_service.ensure_os_tree", ensure)
+    monkeypatch.setattr("awb_common.isolation.ensure_os_tree", ensure)
+    monkeypatch.setattr("awb_common.admin.admin_service.doctor_operator", lambda *_a, **_k: {"ok": True})
+    monkeypatch.setattr("awb_common.ownership.os.chown", lambda *_a, **_k: None, raising=False)
+    # Windows cannot chmod with follow_symlinks=False. Linux keeps real modes.
+    import os
+    if os.name == "nt":
+        original_chmod = Path.chmod
+        monkeypatch.setattr(Path, "chmod", lambda path, mode, **_k: original_chmod(path, mode))
+
+
+@pytest.mark.parametrize("name", ["default", "acc-history", "ssh-scratch"])
+@pytest.mark.parametrize("completed", [False, True])
+def test_missing_registered_workspace_keeps_record_without_recreation(tmp_path, workspace_repair_host, caplog, name, completed):
+    from awb_node.session.term import TermError, resolve_workspace_root
+    from awb_node.workspace.workspace_exec import run_workspace_command
+
+    store, admin, _, ops = services(tmp_path)
+    op = store.create_operator("alice", unix_user="awb_alice", unix_uid=30001, unix_gid=30001)
+    store.create_workspace(op, "default")
+    ws = store.get_workspace(op, name) or store.create_workspace(op, name)
+    if completed:
+        assert admin.reconcile_operator_unix_users()["ok"]
+    Path(ws.path).rmdir()
+    for _ in range(2):
+        assert admin.reconcile_operator_unix_users()["ok"]
+        assert store.get_workspace(op, name) == ws
+        assert not Path(ws.path).exists()
+        with pytest.raises(TermError) as error:
+            resolve_workspace_root(store, op, name)
+        assert error.value.code == "workspace_missing"
+        result = run_workspace_command(admin.settings, op, Path(ws.path), "pwd")
+        assert result["exitCode"] == -1
+        assert result["spawnError"] == "workspace path missing"
+    warnings = [record.getMessage() for record in caplog.records if record.name == "awb.isolation"]
+    assert len(warnings) == (0 if completed else 1)
+    assert all(str(tmp_path) not in message for message in warnings)
+    # Explicit provision/Doctor and a repeated projection must also preserve loss.
+    assert admin.provision_operator(op.id)["ok"]
+    assert admin.ensure_default_workspace(op)["name"] == "default"
+    ops.user_projection_upsert(payload())
+    ops.user_projection_upsert(payload())
+    assert store.get_workspace(op, name) == ws
+    assert not Path(ws.path).exists()
+
+
+@pytest.mark.parametrize("name", ["default", "acc-history"])
+@pytest.mark.parametrize("failure", ["permission", "file", "escape", "symlink", "broken_symlink"])
+def test_registered_workspace_unsafe_root_still_blocks_repair(tmp_path, workspace_repair_host, monkeypatch, name, failure):
+    store, admin, _, _ = services(tmp_path)
+    op = store.create_operator("alice", unix_user="awb_alice", unix_uid=30001, unix_gid=30001)
+    store.create_workspace(op, "default")
+    ws = store.get_workspace(op, name) or store.create_workspace(op, name)
+    path = Path(ws.path)
+    if failure == "permission":
+        original_lstat = Path.lstat
+        def denied(candidate, *args, **kwargs):
+            if candidate == path:
+                raise PermissionError("registered root denied")
+            return original_lstat(candidate, *args, **kwargs)
+        monkeypatch.setattr(Path, "lstat", denied)
+    else:
+        path.rmdir()
+        if failure == "file":
+            path.write_text("keep", encoding="utf-8")
+        elif failure == "escape":
+            ws.path = str(tmp_path / "outside-missing")
+        else:
+            target = path.parent / "link-target"
+            if failure == "symlink":
+                target.mkdir()
+            try:
+                path.symlink_to(target, target_is_directory=True)
+            except OSError as error:
+                pytest.skip(f"host cannot create symlink: {error}")
+    result = admin.provision_operator(op.id)
+    assert not result["ok"]
+    marker, _ = admin._repair_marker(op, admin.settings)
+    assert not marker.exists()
+    if failure == "escape":
+        assert result["code"] == "isolation_workspace_escape"
+        assert not Path(ws.path).exists()
+    elif failure in ("symlink", "broken_symlink"):
+        assert result["code"] == "isolation_path_symlink"
+        assert path.is_symlink()
+    elif failure == "permission":
+        assert "registered root denied" in result["error"]
+    else:
+        assert path.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize("error_type", [PermissionError, FileNotFoundError])
+def test_registered_workspace_child_failure_is_not_missing_root(tmp_path, workspace_repair_host, monkeypatch, error_type):
+    store, admin, _, _ = services(tmp_path)
+    op = store.create_operator("alice", unix_user="awb_alice", unix_uid=30001, unix_gid=30001)
+    ws = store.create_workspace(op, "default")
+    child = Path(ws.path) / "root-written.txt"
+    child.write_text("keep", encoding="utf-8")
+    def chown(path, *_args, **_kwargs):
+        if Path(path) == child:
+            raise error_type("recursive child failed")
+    monkeypatch.setattr("awb_common.ownership.os.chown", chown, raising=False)
+    result = admin.provision_operator(op.id)
+    assert not result["ok"]
+    assert "recursive child failed" in result["error"]
+    assert child.read_text(encoding="utf-8") == "keep"
+    marker, _ = admin._repair_marker(op, admin.settings)
+    assert not marker.exists()
+
+
 def test_startup_repairs_once_and_identity_or_version_change_repairs_again(tmp_path):
     import awb_common.isolation as isolation
     store, admin, _, _ = services(tmp_path)

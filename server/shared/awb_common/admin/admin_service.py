@@ -16,6 +16,7 @@ from awb_common.isolation import (
     ensure_unix_user,
     ensure_os_tree,
     is_posix,
+    registered_workspace_root_stat,
     repair_os_tree,
 )
 from awb_common.store.base import Store
@@ -160,13 +161,11 @@ class AdminService:
                 existing = self.store.get_workspace(op, "default")
                 if existing is None:
                     raise
-        if op.unix_uid is not None and op.unix_gid is not None:
+        path = Path(existing.path)
+        info = registered_workspace_root_stat(op, path)
+        if info is not None and op.unix_uid is not None and op.unix_gid is not None:
             from awb_common.ownership import chown_path_to_operator
 
-            path = Path(existing.path)
-            info = path.lstat()
-            if stat.S_ISLNK(info.st_mode):
-                raise ValueError("default workspace cannot be a symlink")
             if created or (info.st_uid, info.st_gid) != (op.unix_uid, op.unix_gid):
                 chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid, mode=0o755)
         return {
