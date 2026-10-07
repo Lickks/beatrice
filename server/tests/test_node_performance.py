@@ -42,6 +42,13 @@ class LocalStore:
         self.operators[name] = op
         return op
 
+    def used_unix_uids(self, *, exclude_operator_id=None):
+        return {op.unix_uid for op in self.operators.values()
+                if op.unix_uid is not None and op.id != exclude_operator_id}
+
+    def set_operator_os_binding(self, identifier, **fields):
+        return self.update_operator(identifier, **fields)
+
     def get_workspace(self, op, name):
         return self.workspaces.get((op.id, name))
 
@@ -114,6 +121,7 @@ def workspace_repair_host(monkeypatch):
         return SimpleNamespace(unix_uid=op.unix_uid, unix_gid=op.unix_gid)
 
     monkeypatch.setattr("awb_common.admin.admin_service.is_posix", lambda: True)
+    monkeypatch.setattr("awb_common.admin.admin_service.ensure_unix_user", lambda *_a, **_k: ("awb_alice", 30001, 30001))
     monkeypatch.setattr("awb_common.admin.admin_service.ensure_os_tree", ensure)
     monkeypatch.setattr("awb_common.isolation.ensure_os_tree", ensure)
     monkeypatch.setattr("awb_common.admin.admin_service.doctor_operator", lambda *_a, **_k: {"ok": True})
@@ -222,6 +230,116 @@ def test_registered_workspace_child_failure_is_not_missing_root(tmp_path, worksp
     assert child.read_text(encoding="utf-8") == "keep"
     marker, _ = admin._repair_marker(op, admin.settings)
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("name", ["default", "acc-history", "ssh-scratch"])
+@pytest.mark.parametrize("method,params", [
+    ("fs_write", {"path": "acc-new/file.txt", "content": "keep"}),
+    ("fs_write_bytes", {"path": "acc-new/file.bin", "content_base64": "a2VlcA=="}),
+    ("fs_mkdir", {"path": "acc-new/sub"}),
+    ("fs_list", {"path": ""}),
+    ("fs_read", {"path": "acc-new/file.txt"}),
+    ("workspace_exec", {"cmd": "pwd"}),
+])
+def test_missing_workspace_rpc_rejects_access_without_creating_root(tmp_path, name, method, params):
+    from awb_common.auth import AuthContext
+    from awb_node.rpc import RpcError, RpcRouter
+
+    store, admin, _, _ = services(tmp_path)
+    op = store.create_operator("alice")
+    ws = store.create_workspace(op, name)
+    Path(ws.path).rmdir()
+    router = RpcRouter(store, settings=admin.settings)
+    with pytest.raises(RpcError) as error:
+        router.dispatch(AuthContext(kind="operator", operator=op), method, {"workspace": name, **params})
+    assert error.value.code == "workspace_missing"
+    assert "unavailable" in error.value.message
+    assert store.get_workspace(op, name) == ws
+    assert not Path(ws.path).exists()
+
+
+@pytest.mark.parametrize("name", ["default", "acc-history"])
+def test_existing_workspace_rpc_writes_and_reads_still_work(tmp_path, name):
+    from awb_common.auth import AuthContext
+    from awb_node.rpc import RpcRouter
+
+    store, admin, _, _ = services(tmp_path)
+    op = store.create_operator("alice")
+    ws = store.create_workspace(op, name)
+    router = RpcRouter(store, settings=admin.settings)
+    ctx = AuthContext(kind="operator", operator=op)
+    router.dispatch(ctx, "fs_mkdir", {"workspace": name, "path": "acc-dir"})
+    router.dispatch(ctx, "fs_write", {"workspace": name, "path": "acc-dir/text.txt", "content": "keep"})
+    router.dispatch(ctx, "fs_write_bytes", {"workspace": name, "path": "acc-dir/bytes.bin", "content_base64": "a2VlcA=="})
+    assert router.dispatch(ctx, "fs_read", {"workspace": name, "path": "acc-dir/text.txt"})["content"] == "keep"
+    assert (Path(ws.path) / "acc-dir/bytes.bin").read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("failure,code", [
+    ("escape", "fs_path_escape"), ("state", "fs_path_forbidden"),
+    ("file", "workspace_missing"), ("permission", "workspace_unavailable"),
+])
+def test_workspace_rpc_root_guard_keeps_boundary_errors(tmp_path, monkeypatch, failure, code):
+    from awb_common.auth import AuthContext
+    from awb_node.rpc import RpcError, RpcRouter
+
+    store, admin, _, _ = services(tmp_path)
+    op = store.create_operator("alice")
+    ws = store.create_workspace(op, "acc-history")
+    root = Path(ws.path)
+    root.rmdir()
+    if failure == "escape":
+        ws.path = str(tmp_path / "outside-missing")
+    elif failure == "state":
+        ws.path = str(Path(op.personal_root) / "state/missing")
+    elif failure == "file":
+        root.write_text("keep", encoding="utf-8")
+    else:
+        root.mkdir()
+        original_stat = Path.stat
+        def denied(path, *args, **kwargs):
+            if path == root:
+                raise PermissionError("denied")
+            return original_stat(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "stat", denied)
+    router = RpcRouter(store, settings=admin.settings)
+    with pytest.raises(RpcError) as error:
+        router.dispatch(AuthContext(kind="operator", operator=op), "fs_write",
+                        {"workspace": ws.name, "path": "acc-new.txt", "content": "keep"})
+    assert error.value.code == code
+    if failure != "file":
+        assert not (Path(ws.path) / "acc-new.txt").exists()
+    else:
+        assert root.read_text(encoding="utf-8") == "keep"
+
+
+def test_workspace_rpc_internal_symlink_still_writes_but_escape_is_rejected(tmp_path):
+    from awb_common.auth import AuthContext
+    from awb_node.rpc import RpcError, RpcRouter
+
+    store, admin, _, _ = services(tmp_path)
+    op = store.create_operator("alice")
+    ws = store.create_workspace(op, "acc-history")
+    root = Path(ws.path)
+    root.rmdir()
+    target = root.parent / "acc-real"
+    target.mkdir()
+    try:
+        root.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"host cannot create symlink: {error}")
+    router = RpcRouter(store, settings=admin.settings)
+    ctx = AuthContext(kind="operator", operator=op)
+    router.dispatch(ctx, "fs_write", {"workspace": ws.name, "path": "acc-new.txt", "content": "keep"})
+    assert (target / "acc-new.txt").read_text(encoding="utf-8") == "keep"
+    root.unlink()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    root.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(RpcError) as error:
+        router.dispatch(ctx, "fs_write", {"workspace": ws.name, "path": "acc-new.txt", "content": "keep"})
+    assert error.value.code == "fs_path_escape"
+    assert not (outside / "acc-new.txt").exists()
 
 
 def test_startup_repairs_once_and_identity_or_version_change_repairs_again(tmp_path):
@@ -373,7 +491,7 @@ def test_restored_fixed_directory_invalidates_marker_and_marker_removal_failure_
         assert repair.call_count == 2
 
 
-def test_same_revision_updates_lifecycle_epoch_and_single_calls_are_durable(tmp_path):
+def test_same_revision_updates_lifecycle_epoch_and_single_calls_are_durable(tmp_path, workspace_repair_host):
     store, _, projections, ops = services(tmp_path)
     ops.user_projection_batch([payload()])
     ops.user_projection_batch([payload(active=False, lifecycle="suspended", session_epoch=4, model_group_id="g")])
@@ -439,7 +557,7 @@ def test_failed_revoke_database_and_flush_is_retried_by_same_empty_batch(tmp_pat
     assert json.loads(projections.path.read_text()) == {}
 
 
-def test_inflight_old_projection_cannot_overwrite_management_revocation(tmp_path):
+def test_inflight_old_projection_cannot_overwrite_management_revocation(tmp_path, workspace_repair_host):
     store, _, projections, ops = services(tmp_path)
     ops.user_projection_upsert(payload())
     old_entered, release_old = threading.Event(), threading.Event()
