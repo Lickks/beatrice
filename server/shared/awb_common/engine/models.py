@@ -529,14 +529,26 @@ def _known_context_window(model_id: str) -> int | None:
     return KNOWN_CONTEXT_WINDOWS.get(model_id)
 
 
-def _override_for(model_id: str, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
+def _catalog_overrides(
+    engine: str, overrides: dict[str, dict[str, Any]] | None
+) -> dict[str, dict[str, Any]]:
+    """本次目录构建共用一份规范化覆盖表；独立调用时读取当前设置。"""
+    if overrides is not None:
+        return overrides
+    from awb_common.admin import platform_settings as ps
+
+    return ps.model_overrides(engine)
+
+
+def _override_for(
+    model_id: str, engine: str = DEFAULT_ENGINE, *,
+    overrides: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     """Admin-configured override entry for a model id under one engine, if any.
 
     engine 是覆盖的第二层键：同一个 id 在两个引擎下各有一份，互不覆盖。
     """
-    from awb_common.admin import platform_settings as ps
-
-    return ps.model_overrides(engine).get(model_id)
+    return _catalog_overrides(engine, overrides).get(model_id)
 
 
 def allowed_model_ids(operator: Any, engine: str = DEFAULT_ENGINE) -> set[str] | None:
@@ -570,12 +582,13 @@ def allowed_model_ids(operator: Any, engine: str = DEFAULT_ENGINE) -> set[str] |
 
 
 def _effective_context_window(
-    model_id: str, reported: Any = None, *, engine: str = DEFAULT_ENGINE
+    model_id: str, reported: Any = None, *, engine: str = DEFAULT_ENGINE,
+    overrides: dict[str, dict[str, Any]] | None = None,
 ) -> int:
     """Resolve context window: admin override > gateway-reported > known > default."""
     from awb_common.admin import platform_settings as ps
 
-    override = _override_for(model_id, engine)
+    override = _override_for(model_id, engine, overrides=overrides)
     if override and override.get("context_window"):
         return ps.normalize_context_window(model_id, int(override["context_window"]))
     if reported is not None:
@@ -592,9 +605,10 @@ def _effective_context_window(
 
 
 def _effective_display_name(
-    model_id: str, reported: str | None, *, engine: str = DEFAULT_ENGINE
+    model_id: str, reported: str | None, *, engine: str = DEFAULT_ENGINE,
+    overrides: dict[str, dict[str, Any]] | None = None,
 ) -> str:
-    override = _override_for(model_id, engine)
+    override = _override_for(model_id, engine, overrides=overrides)
     if override and override.get("display_name"):
         return str(override["display_name"])
     return reported or model_id
@@ -763,22 +777,26 @@ def _probe_default_effort(probe: dict[str, Any], efforts: list[str]) -> str:
     return efforts[-1]
 
 
-def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, Any] | None:
+def _normalize_model_entry(
+    raw: Any, engine: str = DEFAULT_ENGINE, *,
+    overrides: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     """一个网关条目 → 目录条目。``engine`` 决定读哪一份管理端覆盖。"""
+    overrides = _catalog_overrides(engine, overrides)
     if isinstance(raw, str):
         mid = raw.strip()
         if not mid:
             return None
         return {
             "id": mid,
-            "name": _effective_display_name(mid, mid, engine=engine),
-            "display_name": _effective_display_name(mid, mid, engine=engine),
-            "context_window": _effective_context_window(mid, engine=engine),
+            "name": _effective_display_name(mid, mid, engine=engine, overrides=overrides),
+            "display_name": _effective_display_name(mid, mid, engine=engine, overrides=overrides),
+            "context_window": _effective_context_window(mid, engine=engine, overrides=overrides),
             "efforts": _effective_efforts(mid, None, engine=engine),
             "default_effort": _effective_default_effort(mid, engine=engine),
             "effort_source": _effort_source(mid, None, engine=engine),
             "mode": "chat",
-            "override": bool(_override_for(mid, engine)),
+            "override": bool(_override_for(mid, engine, overrides=overrides)),
         }
     if not isinstance(raw, dict):
         return None
@@ -790,23 +808,23 @@ def _normalize_model_entry(raw: Any, engine: str = DEFAULT_ENGINE) -> dict[str, 
     try:
         # Prefer the admin override, then the gateway-reported window, then the
         # known-window table, then the default.
-        context_window = _effective_context_window(mid, ctx, engine=engine)
+        context_window = _effective_context_window(mid, ctx, engine=engine, overrides=overrides)
     except (TypeError, ValueError):
-        context_window = _effective_context_window(mid, engine=engine)
+        context_window = _effective_context_window(mid, engine=engine, overrides=overrides)
     if context_window <= 0:
-        context_window = _effective_context_window(mid, engine=engine)
+        context_window = _effective_context_window(mid, engine=engine, overrides=overrides)
     mode = str(raw.get("mode") or raw.get("type") or "chat").strip() or "chat"
     efforts = _effective_efforts(mid, raw, engine=engine)
     return {
         "id": mid,
-        "name": _effective_display_name(mid, name, engine=engine),
-        "display_name": _effective_display_name(mid, name, engine=engine),
+        "name": _effective_display_name(mid, name, engine=engine, overrides=overrides),
+        "display_name": _effective_display_name(mid, name, engine=engine, overrides=overrides),
         "context_window": context_window,
         "efforts": efforts,
         "default_effort": _effective_default_effort(mid, efforts, engine=engine),
         "effort_source": _effort_source(mid, raw, engine=engine),
         "mode": mode,
-        "override": bool(_override_for(mid, engine)),
+        "override": bool(_override_for(mid, engine, overrides=overrides)),
     }
 
 
@@ -853,11 +871,15 @@ def invalidate_model_catalogs() -> None:
     engine_auth.invalidate_subscription_catalog_cache()
 
 
-def _normalize_gateway_items(items: list[Any], engine: str) -> list[dict[str, Any]]:
+def _normalize_gateway_items(
+    items: list[Any], engine: str, *,
+    overrides: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    overrides = _catalog_overrides(engine, overrides)
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for raw in items:
-        entry = _normalize_model_entry(raw, engine)
+        entry = _normalize_model_entry(raw, engine, overrides=overrides)
         if not entry or entry["id"] in seen:
             continue
         seen.add(entry["id"])
@@ -866,18 +888,20 @@ def _normalize_gateway_items(items: list[Any], engine: str) -> list[dict[str, An
 
 
 def _fetch_gateway_models(
-    timeout_sec: float = 5.0, *, force_refresh: bool = False, engine: str = DEFAULT_ENGINE
+    timeout_sec: float = 5.0, *, force_refresh: bool = False, engine: str = DEFAULT_ENGINE,
+    overrides: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     global _gateway_raw_cache
+    overrides = _catalog_overrides(engine, overrides)
     now = time.monotonic()
     if not force_refresh and _gateway_raw_cache is not None:
         cached_at, items = _gateway_raw_cache
         if now - cached_at < _GATEWAY_MODELS_CACHE_TTL_SEC:
-            return _normalize_gateway_items(items, engine), None
+            return _normalize_gateway_items(items, engine, overrides=overrides), None
     stale = _gateway_raw_cache[1] if _gateway_raw_cache is not None else []
 
     def failed(error: str) -> tuple[list[dict[str, Any]], str]:
-        return (_normalize_gateway_items(stale, engine) if stale else []), error
+        return (_normalize_gateway_items(stale, engine, overrides=overrides) if stale else []), error
 
     base = _gateway_base()
     if not base:
@@ -913,28 +937,29 @@ def _fetch_gateway_models(
         items = payload
     else:
         items = []
-    out = _normalize_gateway_items(items, engine)
+    out = _normalize_gateway_items(items, engine, overrides=overrides)
     if not out:
         return failed("gateway returned no models")
     _gateway_raw_cache = (now, items)
     return out, None
 
 
-def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]]:
+def _manual_override_models(
+    engine: str = DEFAULT_ENGINE, *,
+    overrides: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Entries for models the admin **manually added** (``manual`` flag) under this engine.
 
     只有显式手工添加的模型才注入目录：旧设计里「只要有一条覆盖就把模型拉回目录」，
     把已经下架的模型也救了回来，管理端点进去必然失败。手工项不属于上游，注入是它的
     唯一来源。
     """
-    from awb_common.admin import platform_settings as ps
-
-    overrides = ps.model_overrides(engine)
+    overrides = _catalog_overrides(engine, overrides)
     out: list[dict[str, Any]] = []
     for mid, ov in overrides.items():
         if not ov.get("manual"):
             continue
-        display = _effective_display_name(mid, None, engine=engine)
+        display = _effective_display_name(mid, None, engine=engine, overrides=overrides)
         # 档位先按「探测 > 启发式」算，管理员自定义的档位随后由 apply_admin_overrides 盖上。
         efforts = _effective_efforts(mid, None, engine=engine)
         out.append(
@@ -943,7 +968,7 @@ def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]
                 "name": display,
                 "display_name": display,
                 "context_window": _effective_context_window(
-                    mid, ov.get("context_window"), engine=engine
+                    mid, ov.get("context_window"), engine=engine, overrides=overrides
                 ),
                 "efforts": efforts,
                 "default_effort": _effective_default_effort(mid, efforts, engine=engine),
@@ -957,7 +982,8 @@ def _manual_override_models(engine: str = DEFAULT_ENGINE) -> list[dict[str, Any]
 
 
 def apply_admin_overrides(
-    models: list[dict[str, Any]], *, inject_missing: bool = False, engine: str = DEFAULT_ENGINE
+    models: list[dict[str, Any]], *, inject_missing: bool = False, engine: str = DEFAULT_ENGINE,
+    overrides: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Stamp one engine's admin overrides onto a catalog in place.
 
@@ -969,15 +995,16 @@ def apply_admin_overrides(
     """
     from awb_common.admin import platform_settings as ps
 
+    overrides = _catalog_overrides(engine, overrides)
     ids = {str(m.get("id") or "") for m in models}
     if inject_missing:
-        for entry in _manual_override_models(engine):
+        for entry in _manual_override_models(engine, overrides=overrides):
             if entry["id"] not in ids:
                 models.append(entry)
                 ids.add(entry["id"])
     for entry in models:
         mid = str(entry.get("id") or "")
-        ov = _override_for(mid, engine)
+        ov = _override_for(mid, engine, overrides=overrides)
         if not ov:
             if ps.is_claude_model_id(mid) and entry.get("context_window"):
                 entry["context_window"] = ps.normalize_context_window(
@@ -1028,6 +1055,7 @@ def list_models(
         return [m for m in entries if str(m.get("id") or "") in allowed]
 
     mode = engine_auth.get_mode(DEFAULT_ENGINE)
+    overrides = _catalog_overrides(DEFAULT_ENGINE, None)
     if mode == engine_auth.MODE_SUBSCRIPTION:
         meta = engine_auth.subscription_catalog_meta(force_refresh=force_refresh)
         models = _visible(
@@ -1035,6 +1063,7 @@ def list_models(
                 [dict(m) for m in meta["models"]],
                 inject_missing=False,
                 engine=DEFAULT_ENGINE,
+                overrides=overrides,
             )
         )
         st = engine_auth.status()
@@ -1052,9 +1081,11 @@ def list_models(
         }
 
     if force_refresh:
-        models, err = _fetch_gateway_models(force_refresh=True, engine=DEFAULT_ENGINE)
+        models, err = _fetch_gateway_models(
+            force_refresh=True, engine=DEFAULT_ENGINE, overrides=overrides
+        )
     else:
-        models, err = _fetch_gateway_models(engine=DEFAULT_ENGINE)
+        models, err = _fetch_gateway_models(engine=DEFAULT_ENGINE, overrides=overrides)
     if models:
         source = "gateway-stale" if err else "gateway"
     else:
@@ -1078,7 +1109,9 @@ def list_models(
                 list(entry.get("efforts") or []),
                 engine=DEFAULT_ENGINE,
             )
-    apply_admin_overrides(models, inject_missing=True, engine=DEFAULT_ENGINE)
+    apply_admin_overrides(
+        models, inject_missing=True, engine=DEFAULT_ENGINE, overrides=overrides
+    )
     models = _visible(models)
     models.sort(key=lambda m: m["id"])
     return {
@@ -1139,7 +1172,10 @@ def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> 
             "auth_mode": mode,
         }
 
-    models, err = _fetch_gateway_models(force_refresh=force_refresh, engine=ENGINE_CODEX)
+    overrides = _catalog_overrides(ENGINE_CODEX, None)
+    models, err = _fetch_gateway_models(
+        force_refresh=force_refresh, engine=ENGINE_CODEX, overrides=overrides
+    )
     for entry in models:
         if entry.get("efforts") is None:
             entry["efforts"] = _effective_efforts(
@@ -1151,7 +1187,9 @@ def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> 
                 list(entry.get("efforts") or []),
                 engine=ENGINE_CODEX,
             )
-    apply_admin_overrides(models, inject_missing=True, engine=ENGINE_CODEX)
+    apply_admin_overrides(
+        models, inject_missing=True, engine=ENGINE_CODEX, overrides=overrides
+    )
     models = _visible(models)
     models.sort(key=lambda m: m["id"])
     source = "unavailable" if not models else ("gateway-stale" if err else "gateway")
