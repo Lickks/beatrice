@@ -501,6 +501,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         apply_runtime_config=lambda payload: node_ops.dispatch("runtime_config_apply", payload),
         projection_upsert=lambda payload: node_ops.dispatch("user_projection_upsert", payload),
         projection_reconcile=node_ops.user_projection_reconcile,
+        projection_batch=node_ops.user_projection_batch,
         apply_engine_update=lambda payload: node_ops.dispatch("engine_update_apply", payload),
         engine_update_progress=node_ops.engine_update_progress,
     )

@@ -40,13 +40,18 @@ def _sandbox_provision(
     uid: int = 30001,
     doctor_ok: bool = True,
 ):
+    def repair_directories(op, _settings, **_options):
+        root = Path(op.personal_root)
+        for directory in (root, root / "home", root / "state", root / "workspaces"):
+            directory.mkdir(parents=True, exist_ok=True)
+
     with (
         mock.patch("awb_common.admin.admin_service.is_posix", return_value=True),
         mock.patch(
             "awb_common.admin.admin_service.ensure_unix_user",
             return_value=(user, uid, uid),
         ),
-        mock.patch("awb_common.admin.admin_service.repair_os_tree", return_value=None),
+        mock.patch("awb_common.admin.admin_service.repair_os_tree", side_effect=repair_directories),
         mock.patch(
             "awb_common.admin.admin_service.doctor_operator",
             return_value={"ok": doctor_ok, "checks": []},

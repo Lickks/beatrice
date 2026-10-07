@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +14,7 @@ from awb_common.isolation import (
     allocate_unix_uid,
     doctor_operator,
     ensure_unix_user,
+    ensure_os_tree,
     is_posix,
     repair_os_tree,
 )
@@ -48,6 +54,90 @@ class AdminService:
         # 是 spawn 时下发的，不停就不会重下发。
         self.codex = codex
 
+    def _repair_marker(self, op: Operator, settings: Settings, *, inspect_roots: bool = True) -> tuple[Path, dict[str, Any]]:
+        from awb_common.isolation import OS_TREE_REPAIR_VERSION
+
+        name = hashlib.sha256(op.id.encode("utf-8")).hexdigest()
+        path = Path(settings.data_dir) / "isolation-repairs" / f"{name}.json"
+        roots = {}
+        root = Path(op.personal_root)
+        for name, directory in (("root", root), ("home", root / "home"),
+                                ("state", root / "state"), ("workspaces", root / "workspaces")):
+            if not inspect_roots:
+                break
+            try:
+                info = directory.lstat()
+            except FileNotFoundError:
+                roots[name] = None
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                raise ValueError(f"repair directory missing or symlink: {directory}")
+            roots[name] = [info.st_dev, info.st_ino]
+        return path, {
+            "roots": roots,
+            "version": OS_TREE_REPAIR_VERSION, "operator_id": op.id,
+            "personal_root": str(Path(op.personal_root).resolve()),
+            "home": str(Path(op.home_dir or str(Path(op.personal_root) / "home")).resolve()),
+            "unix_user": op.unix_user, "uid": op.unix_uid, "gid": op.unix_gid,
+        }
+
+    def operator_tree_repair_current(self, op: Operator, settings: Settings | None = None) -> bool:
+        try:
+            path, expected = self._repair_marker(op, settings or self.settings)
+            if any(value is None for value in expected["roots"].values()):
+                return False
+            if path.is_symlink() or path.parent.is_symlink():
+                return False
+            info = path.stat()
+            parent = path.parent.stat()
+            if os.name == "posix" and (
+                info.st_uid != 0 or parent.st_uid != 0
+                or info.st_mode & 0o077 or parent.st_mode & 0o077
+            ):
+                return False
+            return json.loads(path.read_text(encoding="utf-8")) == expected
+        except (OSError, ValueError):
+            return False
+
+    def _invalidate_repair_marker(self, op: Operator, settings: Settings) -> None:
+        path, _ = self._repair_marker(op, settings, inspect_roots=False)
+        # Failure to revoke a completed marker must not leave repair trusted.
+        if path.parent.is_symlink():
+            raise ValueError("repair marker directory cannot be a symlink")
+        path.unlink(missing_ok=True)
+
+    def _record_repair_marker(self, op: Operator, settings: Settings) -> None:
+        path, value = self._repair_marker(op, settings)
+        if any(identity is None for identity in value["roots"].values()):
+            raise ValueError("cannot record repair with missing fixed directories")
+        directory = path.parent
+        if directory.is_symlink():
+            raise ValueError("repair marker directory cannot be a symlink")
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.chmod(0o700)
+        if os.name == "posix":
+            os.chown(directory, 0, 0, follow_symlinks=False)
+        fd, temporary = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                if os.name == "posix":
+                    os.fchown(stream.fileno(), 0, 0)
+                    os.fchmod(stream.fileno(), 0o600)
+                json.dump(value, stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+            if os.name == "posix":
+                directory_fd = os.open(directory, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+            raise
+
     def _repair_operator_tree(
         self,
         op: Operator,
@@ -62,6 +152,7 @@ class AdminService:
     def ensure_default_workspace(self, op: Operator) -> dict[str, Any]:
         """Create workspace ``default`` if the operator does not already have one."""
         existing = self.store.get_workspace(op, "default")
+        created = existing is None
         if existing is None:
             try:
                 existing = self.store.create_workspace(op, "default")
@@ -70,22 +161,14 @@ class AdminService:
                 if existing is None:
                     raise
         if op.unix_uid is not None and op.unix_gid is not None:
-            try:
-                from awb_common.ownership import chown_path_to_operator, chown_tree_to_operator
+            from awb_common.ownership import chown_path_to_operator
 
-                chown_path_to_operator(
-                    Path(existing.path),
-                    uid=op.unix_uid,
-                    gid=op.unix_gid,
-                    mode=0o755,
-                )
-                chown_tree_to_operator(
-                    Path(existing.path),
-                    uid=op.unix_uid,
-                    gid=op.unix_gid,
-                )
-            except Exception:
-                pass
+            path = Path(existing.path)
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                raise ValueError("default workspace cannot be a symlink")
+            if created or (info.st_uid, info.st_gid) != (op.unix_uid, op.unix_gid):
+                chown_path_to_operator(path, uid=op.unix_uid, gid=op.unix_gid, mode=0o755)
         return {
             "id": existing.id,
             "name": existing.name,
@@ -205,10 +288,14 @@ class AdminService:
         # Full OS tree + ownership right after create (not a separate admin click).
         if auto_provision and op.unix_user and op.unix_uid is not None:
             try:
+                ws = self.ensure_default_workspace(op) if create_default_workspace else None
+                self._invalidate_repair_marker(op, self.settings)
                 self._repair_operator_tree(op)
                 doctor = doctor_operator(op, self.settings, store=self.store)
                 provision = {"ok": doctor.get("ok"), "doctor": doctor}
-                if not doctor.get("ok"):
+                if doctor.get("ok"):
+                    self._record_repair_marker(op, self.settings)
+                else:
                     # Soft note: account exists; caller sees doctor failures.
                     provision["warning"] = "os tree provisioned but doctor reported issues"
             except Exception as e:  # noqa: BLE001
@@ -257,6 +344,10 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         settings = settings or self.settings
+        try:
+            self._invalidate_repair_marker(op, settings)
+        except (OSError, ValueError) as error:
+            return {"ok": False, "code": "isolation_error", "error": str(error)}
         if not op.unix_user or op.unix_uid is None or op.unix_gid is None:
             try:
                 user, uid, gid = ensure_unix_user(
@@ -286,9 +377,11 @@ class AdminService:
         try:
             default_workspace = self.ensure_default_workspace(op)
             self._repair_operator_tree(op, settings)
+            doctor = doctor_operator(op, settings, store=self.store)
+            if doctor.get("ok"):
+                self._record_repair_marker(op, settings)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
-        doctor = doctor_operator(op, settings, store=self.store)
         return {
             "ok": doctor.get("ok"),
             "operator": op.name,
@@ -419,6 +512,7 @@ class AdminService:
         )
         op = updated or op
         try:
+            self._invalidate_repair_marker(op, self.settings)
             self._repair_operator_tree(op)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
@@ -482,7 +576,19 @@ class AdminService:
             if op.lifecycle == "archived":
                 skipped.append(op.name)
                 continue
-            result = self.provision_operator(op.id)
+            if self.operator_tree_repair_current(op):
+                try:
+                    ensure_os_tree(op, self.settings)
+                    default_workspace = self.ensure_default_workspace(op)
+                    result = {"ok": True, "default_workspace": default_workspace}
+                    doctor = doctor_operator(op, self.settings, store=self.store)
+                    result.update(ok=bool(doctor.get("ok")), doctor=doctor)
+                    if not result["ok"]:
+                        self._invalidate_repair_marker(op, self.settings)
+                except Exception as error:  # noqa: BLE001
+                    result = {"ok": False, "code": getattr(error, "code", "isolation_error"), "error": str(error)}
+            else:
+                result = self.provision_operator(op.id)
             if not result.get("ok") and result.get("code") == "isolation_unix_user_missing":
                 rebound = self.rebind_operator_unix(op.id)
                 if rebound.get("ok"):

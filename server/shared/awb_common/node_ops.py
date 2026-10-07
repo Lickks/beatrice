@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+from contextlib import contextmanager
 from pathlib import Path
-from threading import Lock
+from threading import Lock, RLock, local
 from typing import Any
 
 from awb_common.admin.admin_service import AdminService
@@ -47,6 +48,9 @@ class UserProjectionStore:
         self.store = store
         self.path = path
         self._lock = Lock()
+        self._mutation_lock = RLock()
+        self._batch = local()
+        self._dirty = False
         self.corrupt = False
         self._clear_stale_temp()
         self._entries = self._load()
@@ -151,18 +155,52 @@ class UserProjectionStore:
         with self._lock:
             return set(self._entries)
 
+    @contextmanager
+    def batch(self):
+        """Defer this worker's writes, without locking readers during provisioning."""
+        previous = getattr(self._batch, "defer", False)
+        self._batch.defer = True
+        try:
+            yield
+        finally:
+            self._batch.defer = previous
+            if not previous:
+                with self._lock:
+                    self._persist_locked()
+
+    def _persist_locked(self) -> None:
+        if self._dirty or self.corrupt:
+            self._flush_locked()
+            # Only a completed durable write clears pending changes.
+            self._dirty = False
+
+    def _persist_if_immediate_locked(self) -> None:
+        if not getattr(self._batch, "defer", False):
+            self._persist_locked()
+
     def reconcile(self, active_user_ids: set[str]) -> None:
+        with self._mutation_lock:
+            self._reconcile_locked(active_user_ids)
+
+    def _reconcile_locked(self, active_user_ids: set[str]) -> None:
         with self._lock:
             removed = set(self._entries) - active_user_ids
             for user_id in removed:
                 self._entries.pop(user_id, None)
-                operator = self.store.get_operator_by_name(user_id)
-                if operator is not None and operator.active:
-                    self.store.set_operator_active(operator.id, False)
-            if removed:
-                self._flush_locked()
+                self._dirty = True
+            try:
+                for user_id in removed:
+                    operator = self.store.get_operator_by_name(user_id)
+                    if operator is not None and operator.active:
+                        self.store.set_operator_active(operator.id, False)
+            finally:
+                self._persist_if_immediate_locked()
 
     def remove(self, user_id: str) -> bool:
+        with self._mutation_lock:
+            return self._remove_locked(user_id)
+
+    def _remove_locked(self, user_id: str) -> bool:
         """立刻摘掉一个用户的投影（revision 与 epoch 一起）。
 
         迁移把账号切走时用：控制面不等源节点下一次心跳，直接让它的旧节点票作废 ——
@@ -172,14 +210,30 @@ class UserProjectionStore:
         """
         with self._lock:
             if self._entries.pop(user_id, None) is None:
+                self._persist_if_immediate_locked()
                 return False
-            operator = self.store.get_operator_by_name(user_id)
-            if operator is not None and operator.active:
-                self.store.set_operator_active(operator.id, False)
-            self._flush_locked()
+            self._dirty = True
+            try:
+                operator = self.store.get_operator_by_name(user_id)
+                if operator is not None and operator.active:
+                    self.store.set_operator_active(operator.id, False)
+            finally:
+                self._persist_if_immediate_locked()
             return True
 
     def upsert(self, payload: dict[str, Any]) -> Operator:
+        # Serialize metadata and authorization mutations separately from readers.
+        with self._mutation_lock:
+            user_id = str(payload.get("user_id") or payload.get("id") or "").strip()
+            revision = int(payload.get("assignment_revision") or 0)
+            epoch = int(payload.get("session_epoch") or 0)
+            with self._lock:
+                current = self._entries.get(user_id)
+                if current and (revision < current["revision"] or epoch < current["epoch"]):
+                    raise NodeOpsError("stale user projection", "auth_assignment_stale")
+            return self._upsert_locked(payload)
+
+    def _upsert_locked(self, payload: dict[str, Any]) -> Operator:
         user_id = str(payload.get("user_id") or payload.get("id") or "").strip()
         username = str(payload.get("username") or "").strip()
         revision = int(payload.get("assignment_revision") or 0)
@@ -236,8 +290,11 @@ class UserProjectionStore:
         if model_group_id != operator.model_group_id:
             operator = self.store.set_operator_model_group(operator.id, model_group_id) or operator
         with self._lock:
-            self._entries[user_id] = {"revision": revision, "epoch": session_epoch}
-            self._flush_locked()
+            entry = {"revision": revision, "epoch": session_epoch}
+            if self._entries.get(user_id) != entry:
+                self._entries[user_id] = entry
+                self._dirty = True
+            self._persist_if_immediate_locked()
         return operator
 
 
@@ -478,13 +535,30 @@ class NodeOperations:
         except Exception as error:  # noqa: BLE001
             raise self._engine_update_error(error) from error
 
+    def user_projection_batch(self, projections: list[dict[str, Any]]) -> None:
+        active_user_ids: set[str] = set()
+        with self.projections.batch():
+            for projection in projections:
+                if not isinstance(projection, dict):
+                    continue
+                user_id = str(projection.get("user_id") or "")
+                if user_id:
+                    active_user_ids.add(user_id)
+                try:
+                    self.user_projection_upsert(projection)
+                except Exception as error:  # noqa: BLE001
+                    log.warning("user projection upsert failed for %s: %s", user_id or "unknown", error)
+            self.user_projection_reconcile(active_user_ids)
+
     def user_projection_reconcile(self, active_user_ids: set[str]) -> None:
         removed = set(self.projections.user_ids()) - active_user_ids
-        for user_id in removed:
-            operator = self.store.get_operator_by_name(user_id)
-            if operator is not None and operator.active:
-                self.admin._stop_operator_runtime(operator)
-        self.projections.reconcile(active_user_ids)
+        try:
+            for user_id in removed:
+                operator = self.store.get_operator_by_name(user_id)
+                if operator is not None and operator.active:
+                    self.admin._stop_operator_runtime(operator)
+        finally:
+            self.projections.reconcile(active_user_ids)
 
     def _needs_os_provision(self, operator: Operator) -> bool:
         if operator.lifecycle == "archived":
@@ -492,6 +566,8 @@ class NodeOperations:
         if operator.id in self._provision_retry:
             return True
         if not operator.unix_user or operator.unix_uid is None or operator.unix_gid is None:
+            return True
+        if not self.admin.operator_tree_repair_current(operator):
             return True
         return self.store.get_workspace(operator, "default") is None
 

@@ -53,6 +53,7 @@ class NodeAgent:
         apply_runtime_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         projection_upsert: Callable[[dict[str, Any]], Any] | None = None,
         projection_reconcile: Callable[[set[str]], Any] | None = None,
+        projection_batch: Callable[[list[dict[str, Any]]], Any] | None = None,
         apply_engine_update: Callable[[dict[str, Any]], Any] | None = None,
         engine_update_progress: Callable[[], dict[str, Any]] | None = None,
         transport: Callable[[str, dict[str, Any], str], dict[str, Any]] = post_json,
@@ -65,6 +66,8 @@ class NodeAgent:
         self.apply_runtime_config = apply_runtime_config
         self.projection_upsert = projection_upsert
         self.projection_reconcile = projection_reconcile
+        self.projection_batch = projection_batch
+        self._response_lock = asyncio.Lock()
         self.apply_engine_update = apply_engine_update
         self.engine_update_progress = engine_update_progress
         self.transport = transport
@@ -104,11 +107,14 @@ class NodeAgent:
         return resolve_credential(self.settings, log=log)
 
     def _apply_projections(self, response: dict[str, Any]) -> None:
-        if self.projection_upsert is None:
+        if self.projection_upsert is None and self.projection_batch is None:
             return
         payload = response.get("result") if isinstance(response.get("result"), dict) else response
         projections = payload.get("user_projections") if isinstance(payload, dict) else None
         if not isinstance(projections, list):
+            return
+        if self.projection_batch is not None:
+            self.projection_batch(projections)
             return
         active_user_ids: set[str] = set()
         for projection in projections:
@@ -124,8 +130,27 @@ class NodeAgent:
         if self.projection_reconcile is not None:
             self.projection_reconcile(active_user_ids)
 
-    def _apply_response(self, response: dict[str, Any]) -> None:
-        self._apply_projections(response)
+    async def _apply_response(self, response: dict[str, Any]) -> None:
+        # Shield the entire serialized application: cancellation cannot release
+        # the lock while a synchronous worker is still mutating local state.
+        application = asyncio.create_task(self._apply_response_serialized(response))
+        try:
+            await asyncio.shield(application)
+        except asyncio.CancelledError:
+            while not application.done():
+                try:
+                    await asyncio.shield(application)
+                except asyncio.CancelledError:
+                    continue
+            application.result()
+            raise
+
+    async def _apply_response_serialized(self, response: dict[str, Any]) -> None:
+        async with self._response_lock:
+            await self._apply_response_locked(response)
+
+    async def _apply_response_locked(self, response: dict[str, Any]) -> None:
+        await asyncio.to_thread(self._apply_projections, response)
         payload = response.get("result") if isinstance(response.get("result"), dict) else response
         desired_engine = payload.get("engine_update") if isinstance(payload, dict) else None
         if self.apply_engine_update is not None and isinstance(desired_engine, dict):
@@ -147,7 +172,7 @@ class NodeAgent:
         if revision <= self.config_revision or self.apply_runtime_config is None:
             return
         try:
-            self.apply_runtime_config(dict(desired.get("settings") or {}))
+            await asyncio.to_thread(self.apply_runtime_config, dict(desired.get("settings") or {}))
         except Exception as error:
             self.config_sync_status = "failed"
             self.config_sync_error = str(error)[:2000]
@@ -177,7 +202,7 @@ class NodeAgent:
             self._credential(),
         )
         self.registration_pending = not self._payload(response).get("node")
-        self._apply_response(response)
+        await self._apply_response(response)
         self.last_response = response
         return response
 
@@ -215,7 +240,7 @@ class NodeAgent:
             payload,
             self._credential(),
         )
-        self._apply_response(response)
+        await self._apply_response(response)
         self.last_response = response
         return response
 
