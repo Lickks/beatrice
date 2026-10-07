@@ -36,6 +36,7 @@ from awb_common.isolation import build_child_env, ensure_os_tree, operator_ident
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
 from awb_common.quota.token import QUOTA_EXCEEDED_CODE
 from awb_common.store.types import Operator
+from awb_node.session.ndjson_buffer import NdjsonBuffer
 from awb_node.session.operator_path import resolve_operator_path
 from awb_node.session.spawn_locks import OperatorSpawnLocks
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
@@ -241,6 +242,20 @@ class _BridgeStats:
 
 
 _BRIDGE_STATS_REPORT_SEC = 30.0
+# Normal 64 KiB reads stay inline; expensive complete messages run off the loop.
+_BRIDGE_OFFLOAD_BYTES = 256 * 1024
+
+
+async def _bridge_work(size: int, function: Callable[..., Any], *args: Any) -> Any:
+    if size >= _BRIDGE_OFFLOAD_BYTES:
+        return await asyncio.to_thread(function, *args)
+    return function(*args)
+
+
+async def _join_fragments(parts: list[bytes]) -> bytes:
+    if len(parts) == 1:
+        return parts[0]
+    return await _bridge_work(sum(map(len, parts)), b"".join, parts)
 
 
 class CcMgrError(RuntimeError):
@@ -810,17 +825,13 @@ class CcMgrHost:
 
         async def forward(payload: bytes) -> None:
             """按 NDJSON 切行上行：每行先过工作目录门禁，开新一轮的请求再过额度闸。"""
-            nonlocal up_buf
-            up_buf += payload
-            while True:
-                nl = up_buf.find(b"\n")
-                if nl < 0:
-                    return
-                line, up_buf = up_buf[: nl + 1], up_buf[nl + 1 :]
-                blocked = _workdir_reject(line)
+            for parts in up_buf.feed(payload):
+                line = await _join_fragments(parts)
+                blocked = await _bridge_work(len(line), _workdir_reject, line)
                 if blocked is None and send_gate is not None:
                     blocked = await _gate_reject(line)
-                if blocked is None and on_before_create is not None and _is_create_frame(line):
+                if (blocked is None and on_before_create is not None
+                        and await _bridge_work(len(line), _is_create_frame, line)):
                     # 创建前腾位:跨引擎合计上限(LRU 淘汰最久未活动的空闲会话)。
                     # 放行**之后**才会真正 spawn,所以要在 writer.write 之前跑完。
                     await _make_room()
@@ -834,7 +845,7 @@ class CcMgrHost:
         async def _with_operator_path(line: bytes) -> bytes:
             """At the node boundary, replace only query/start's PATH."""
             try:
-                msg = json.loads(line)
+                msg = await _bridge_work(len(line), json.loads, line)
             except (ValueError, UnicodeDecodeError):
                 return line
             if not isinstance(msg, dict) or msg.get("method") != "query/start":
@@ -852,11 +863,10 @@ class CcMgrHost:
                 engine="claude",
             )
             params["env"] = {**env, "PATH": resolved}
-            return json.dumps(
-                msg,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ).encode("utf-8") + b"\n"
+            def encode() -> bytes:
+                return json.dumps(msg, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
+
+            return await _bridge_work(len(line), encode)
 
         def _is_create_frame(line: bytes) -> bool:
             """这条上行帧是不是「建一条活会话」——只有它会让活跃数变多。"""
@@ -908,7 +918,7 @@ class CcMgrHost:
         async def _gate_reject(line: bytes) -> bytes | None:
             """返回要回给客户端的 error 帧；None = 放行。"""
             try:
-                msg = json.loads(line)
+                msg = await _bridge_work(len(line), json.loads, line)
             except (ValueError, UnicodeDecodeError):
                 return None
             if not isinstance(msg, dict) or msg.get("type") != "request":
@@ -937,7 +947,7 @@ class CcMgrHost:
             }
             return (json.dumps(error, ensure_ascii=False) + "\n").encode("utf-8")
 
-        up_buf = b""
+        up_buf = NdjsonBuffer()
 
         async def ws_to_socket() -> None:
             try:
@@ -973,7 +983,7 @@ class CcMgrHost:
             async def emit(block: bytes) -> None:
                 """脱敏并转发一整块完整行，一次一帧。"""
                 t0 = perf()
-                out, scrubbed = scrub_ndjson_block(block, secrets)
+                out, scrubbed = await _bridge_work(len(block), scrub_ndjson_block, block, secrets)
                 t1 = perf()
                 await websocket.send_bytes(out)
 
@@ -983,7 +993,7 @@ class CcMgrHost:
                 stats.scrub_ns += int((t1 - t0) * 1e9)
 
                 if on_refusal is not None:
-                    for hit in scan_refusals(out):
+                    for hit in await _bridge_work(len(out), scan_refusals, out):
                         log.info(
                             "cc-mgr compliance refusal operator=%s session=%s category=%s",
                             operator.id,
@@ -1001,23 +1011,18 @@ class CcMgrHost:
                     # 它回答的是「桥从没停过」，而这件事进程活着就成立，不值得占 INFO。
                     log.debug("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=False))
 
-            buf = b""
+            buf = NdjsonBuffer()
             try:
                 while True:
                     chunk = await reader.read(64 * 1024)
                     if not chunk:
-                        if buf:
-                            await emit(buf)
+                        parts = buf.finish()
+                        if parts:
+                            await emit(await _join_fragments(parts))
                         break
-                    buf += chunk
-                    # 一次 read 里拿到的所有完整行合成一帧下发。逐行一帧会在
-                    # 流式（每个 token 一行）时把 await / WS 帧放大到 token 频率；
-                    # 桌面 NDJSONDecoder 按字节流切行，一帧多行完全等价。
-                    nl = buf.rfind(b"\n")
-                    if nl < 0:
-                        continue
-                    block, buf = buf[: nl + 1], buf[nl + 1 :]
-                    await emit(block)
+                    # Keep the existing one-frame-per-read batching of complete lines.
+                    for parts in buf.feed(chunk, block=True):
+                        await emit(await _join_fragments(parts))
             except (asyncio.CancelledError, ConnectionError, OSError):
                 pass
             finally:

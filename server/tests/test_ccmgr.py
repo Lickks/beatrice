@@ -23,6 +23,18 @@ from awb_node.app import _safe_ccmgr_close_reason  # noqa: E402
 from awb_common.store.types import Operator  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _windows_pwd_for_daemon_policy_tests(monkeypatch):
+    """Exercise credential decisions on Windows without requiring a Unix account DB."""
+    if os.name == "nt":
+        import types
+
+        def getpwnam(_name):
+            raise KeyError(_name)
+
+        monkeypatch.setitem(sys.modules, "pwd", types.SimpleNamespace(getpwnam=getpwnam))
+
+
 def make_host(data_dir: Path, *, bundle: Path | None = None, enabled: bool = True) -> CcMgrHost:
     settings = Settings(
         data_dir=data_dir,
@@ -623,7 +635,7 @@ class _BridgeWriter:
         self.data = b""
 
     def write(self, data: bytes) -> None:
-        self.data += data
+        self.data += bytes(data)
 
     async def drain(self) -> None:
         return None
@@ -653,6 +665,213 @@ def _run_bridge(monkeypatch, messages: list[dict], *, operator=None):
     ws = _BridgeWebSocket(messages)
     asyncio.run(host.bridge_websocket(ws, operator or make_operator()))
     return writer.data, ws.sent
+
+
+class _CountedBytes(bytes):
+    """Count buffer copying/scanning through the real bridge, without wall-clock budgets."""
+
+    copied = 0
+    scanned = 0
+
+    def __add__(self, other):
+        type(self).copied += len(self) + len(other)
+        return type(self)(bytes(self) + bytes(other))
+
+    def __radd__(self, other):
+        type(self).copied += len(self) + len(other)
+        return type(self)(bytes(other) + bytes(self))
+
+    def __getitem__(self, key):
+        value = super().__getitem__(key)
+        if isinstance(key, slice):
+            type(self).copied += len(value)
+            return type(self)(value)
+        return value
+
+    def find(self, sub, start=0, end=None):
+        type(self).scanned += len(self) - start if end is None else end - start
+        return super().find(sub, start, len(self) if end is None else end)
+
+    def rfind(self, sub, start=0, end=None):
+        type(self).scanned += len(self) - start if end is None else end - start
+        return super().rfind(sub, start, len(self) if end is None else end)
+
+
+def _run_downstream(monkeypatch, chunks, *, secrets=(), on_refusal=None, on_read=None):
+    class Reader:
+        async def read(self, size):
+            if on_read is not None:
+                on_read(ws.sent)
+            return next(chunks, b"")
+
+    ws = _BridgeWebSocket([])
+    writer = _BridgeWriter()
+
+    async def open_connection(path):
+        return Reader(), writer
+
+    monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
+    monkeypatch.setattr("awb_node.secret_filter.collect_secret_values", lambda: secrets)
+    host = CcMgrHost(Settings())
+    monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
+    asyncio.run(host.bridge_websocket(ws, make_operator(), on_refusal=on_refusal))
+    return ws.sent
+
+
+def test_bridge_long_downstream_line_scans_and_copies_linearly(monkeypatch):
+    payload = json.dumps({"text": "x" * (4 * 1024 * 1024)}).encode() + b"\n"
+    chunks = iter(_CountedBytes(payload[i:i + 4096]) for i in range(0, len(payload), 4096))
+    _CountedBytes.copied = _CountedBytes.scanned = 0
+    sent = _run_downstream(monkeypatch, chunks)
+    assert b"".join(sent) == payload
+    assert _CountedBytes.scanned <= 2 * len(payload), "不要重复扫描累积的长行"
+    assert _CountedBytes.copied <= 4 * len(payload), "不要逐块复制累积的长行"
+
+
+def test_bridge_many_upstream_lines_does_not_copy_remainder(monkeypatch):
+    payload = b'{"method":"noop"}\n' * 2000
+    _CountedBytes.copied = _CountedBytes.scanned = 0
+    forwarded, _ = _run_bridge(monkeypatch, [{"type": "websocket.receive", "bytes": _CountedBytes(payload)}])
+    assert forwarded == payload
+    assert _CountedBytes.copied <= 4 * len(payload), "不能每消费一行都复制其后的整块"
+
+
+def test_bridge_split_secret_utf8_refusal_and_eof_tail(monkeypatch):
+    secret = "secret-token-value-5678"
+    refusal = {"method": "query/event", "params": {"sessionId": "s1", "message": {"message": {
+        "stop_details": {"type": "refusal", "category": "cyber", "explanation": "拒绝"},
+        "model": "m", "text": "文" * 1000 + secret,
+    }}}}
+    line = json.dumps(refusal, ensure_ascii=False).encode() + b"\n"
+    tail = json.dumps({"text": "尾" + secret}, ensure_ascii=False).encode()
+    chunks = iter([line[:101], line[101:-20], line[-20:] + tail[:10], tail[10:]])
+    hits = []
+
+    async def on_refusal(hit):
+        hits.append(hit)
+
+    reads = []
+    sent = _run_downstream(monkeypatch, chunks, secrets=(secret,), on_refusal=on_refusal,
+                           on_read=lambda frames: reads.append(len(frames)))
+    assert reads[:3] == [0, 0, 0], "完整行脱敏之前不能输出任何字节"
+    out = b"".join(sent)
+    assert secret.encode() not in out
+    first, last = out.split(b"\n")
+    assert json.loads(first)["params"]["message"]["message"]["text"] == "文" * 1000 + "[redacted]"
+    assert json.loads(last) == {"text": "尾[redacted]"}
+    assert hits == [{"session_id": "s1", "category": "cyber", "explanation": "拒绝", "model": "m"}]
+
+
+def test_bridge_large_scrub_does_not_block_event_loop(monkeypatch):
+    import threading
+    from awb_node.session import ccmgr
+
+    entered = threading.Event()
+    released = threading.Event()
+    seen = []
+    original = ccmgr.scrub_ndjson_block
+
+    def scrub(block, secrets):
+        entered.set()
+        seen.append(released.wait(0.5))
+        return original(block, secrets)
+
+    monkeypatch.setattr(ccmgr, "scrub_ndjson_block", scrub)
+    payload = b'{"text":"' + b"x" * (2 * 1024 * 1024) + b'"}\n'
+    writer = _BridgeWriter()
+
+    class Reader:
+        chunks = iter([payload])
+        async def read(self, size):
+            return next(self.chunks, b"")
+
+    async def open_connection(path):
+        return Reader(), writer
+
+    monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
+    monkeypatch.setattr("awb_node.secret_filter.collect_secret_values", lambda: ())
+    host = CcMgrHost(Settings())
+    monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
+
+    async def run():
+        async def probe():
+            while not entered.is_set():
+                await asyncio.sleep(0)
+            released.set()
+        await asyncio.gather(host.bridge_websocket(_BridgeWebSocket([]), make_operator()), probe())
+
+    asyncio.run(run())
+    assert seen == [True], "超长消息脱敏时其他连接必须能在 loop 上运行"
+
+
+def test_bridge_fragmented_upstream_preserves_workdir_and_quota_order(monkeypatch):
+    secret_line = _query_start("/etc", request_id=9)
+    allowed = _query_start("/data/operators/alice/workspaces/proj", request_id=10)
+    line = secret_line + allowed
+    ws = _BridgeWebSocket([
+        {"type": "websocket.receive", "bytes": line[:20]},
+        {"type": "websocket.receive", "bytes": line[20:-8]},
+        {"type": "websocket.receive", "bytes": line[-8:]},
+    ])
+    writer = _BridgeWriter()
+    calls = []
+
+    async def open_connection(path):
+        return _BridgeReader(), writer
+
+    async def gate():
+        calls.append("quota")
+        return "quota denied"
+
+    async def before_create():
+        calls.append("create")
+
+    monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
+    host = CcMgrHost(Settings())
+    monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
+    asyncio.run(host.bridge_websocket(ws, make_operator(), send_gate=gate, on_before_create=before_create))
+    assert writer.data == b""
+    assert [json.loads(frame)["id"] for frame in ws.sent] == [9, 10]
+    assert json.loads(ws.sent[0])["error"]["code"] == "INVALID_PARAMS"
+    assert "quota denied" in json.loads(ws.sent[1])["error"]["message"]
+    assert calls == ["quota"], "越界先拦，quota拒绝后不能创建会话"
+
+
+def test_bridge_large_upstream_validation_does_not_block_loop(monkeypatch):
+    import threading
+    from awb_node.session import ccmgr
+
+    entered, released = threading.Event(), threading.Event()
+    seen = []
+    original = ccmgr.check_workdir_frame
+
+    def check(frame, *args, **kwargs):
+        entered.set()
+        seen.append(released.wait(0.5))
+        return original(frame, *args, **kwargs)
+
+    monkeypatch.setattr(ccmgr, "check_workdir_frame", check)
+    payload = json.dumps({"method": "noop", "text": "文" * (256 * 1024)}, ensure_ascii=False).encode() + b"\n"
+    writer = _BridgeWriter()
+
+    async def open_connection(path):
+        return _BridgeReader(), writer
+
+    monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
+    host = CcMgrHost(Settings())
+    monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
+    ws = _BridgeWebSocket([{"type": "websocket.receive", "bytes": payload}])
+
+    async def run():
+        async def probe():
+            while not entered.is_set():
+                await asyncio.sleep(0)
+            released.set()
+        await asyncio.gather(host.bridge_websocket(ws, make_operator()), probe())
+
+    asyncio.run(run())
+    assert seen == [True]
+    assert writer.data == payload
 
 
 def test_websocket_bridge_preserves_runtime_model_hint(monkeypatch) -> None:
