@@ -31,6 +31,7 @@ CREATE TABLE `model_overrides` (
   `context_window` int DEFAULT NULL,
   `is_oneshot` tinyint(1) NOT NULL DEFAULT '0',
   `is_manual` tinyint(1) NOT NULL DEFAULT '0',
+  `custom_efforts` json DEFAULT NULL,
   `updated_at` varchar(40) NOT NULL,
   PRIMARY KEY (`engine`,`model_id`),
   KEY `idx_control_model_overrides_oneshot` (`engine`,`is_oneshot`)
