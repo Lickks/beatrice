@@ -1,4 +1,3 @@
-import { Button } from '@/components/ui/button';
 /**
  * ContactsListPane — 通讯录管理区左列: 搜索 / 过滤 chips / 分组筛选 / 新建 / 列表。
  * 纯展示组件, 状态与数据由 ContactsSection 下发。
@@ -8,7 +7,6 @@ import { useTranslation } from 'react-i18next';
 import { Building2, Plus, Search, User } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { SegmentedControl } from '@/components/ui/segmented-control';
 import type { ContactGroupWithCount, ContactSummary } from '@/lib/contactsService';
 
 export type ContactsFilter = 'all' | 'person' | 'org' | 'pending';
@@ -116,42 +114,43 @@ export function ContactsListPane(props: Props) {
           >
             {newKind === 'person' ? <User size={14} /> : <Building2 size={14} />}
           </button>
-          <Button
-            variant="cta"
-            size="md"
-            compact
+          <button
             type="button"
             onClick={submitCreate}
             disabled={!newName.trim()}
+            className={cn(
+              'h-8 shrink-0 rounded-lg px-2.5 text-13 font-medium transition-colors',
+              'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)]',
+              'disabled:cursor-not-allowed disabled:opacity-40',
+            )}
           >
             {t('settings.contacts.list.newConfirm')}
-          </Button>
+          </button>
         </div>
       )}
 
       {/* 过滤 chips + 分组筛选 */}
       <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2">
-        <SegmentedControl
-          aria-label={t('settings.contacts.title')}
-          value={props.filter}
-          onValueChange={props.onFilterChange}
-          height={28}
-          optionHeight={24}
-          optionClassName="gap-1 px-2.5"
-          options={filters.map((filter) => ({
-            value: filter.id,
-            label: (
-              <>
-                {filter.label}
-                {filter.id === 'pending' && (filter.badge ?? 0) > 0 && (
-                  <span className="rounded-full bg-[var(--status-bar-accent)] px-1.5 text-11 leading-[1.455] text-[var(--status-badge-fg)]">
-                    {filter.badge}
-                  </span>
-                )}
-              </>
-            ),
-          }))}
-        />
+        {filters.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => props.onFilterChange(f.id)}
+            className={cn(
+              'flex h-6 items-center gap-1 rounded-full px-2.5 text-12 transition-colors',
+              props.filter === f.id
+                ? 'bg-[var(--settings-menu-bg-selected)] font-medium text-[var(--settings-menu-text-selected)] border border-[var(--settings-menu-border-selected)]'
+                : 'border border-transparent bg-[var(--settings-input-bg)] text-[var(--settings-section-desc)] hover:text-[var(--settings-section-title)]',
+            )}
+          >
+            {f.label}
+            {f.id === 'pending' && (f.badge ?? 0) > 0 && (
+              <span className="rounded-full bg-[var(--status-bar-accent)] px-1.5 text-11 leading-[1.455] text-[var(--status-badge-fg)]">
+                {f.badge}
+              </span>
+            )}
+          </button>
+        ))}
         {props.groups.length > 0 && (
           <select
             value={props.groupFilter ?? ''}
@@ -223,17 +222,16 @@ export function ContactsListPane(props: Props) {
               </button>
             ))}
             {props.hasMore && (
-              <Button
-                variant="secondary"
-                tone="quiet"
-                size="md"
-                compact
+              <button
                 type="button"
                 onClick={props.onLoadMore}
-                className="mt-1 w-full"
+                className={cn(
+                  'mt-1 flex h-8 w-full items-center justify-center rounded-lg text-12 transition-colors',
+                  'text-[var(--settings-section-desc)] hover:bg-[var(--settings-menu-bg-hover)] hover:text-[var(--settings-section-title)]',
+                )}
               >
                 {t('settings.contacts.list.loadMore')}
-              </Button>
+              </button>
             )}
           </>
         )}

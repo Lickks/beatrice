@@ -1,4 +1,3 @@
-import { Button } from '@/components/ui/button';
 /**
  * ContactsSection — Settings → 个性化 下的「智能通讯录」小节。
  *
@@ -214,14 +213,22 @@ export function ContactsSection() {
         <div className="flex shrink-0 items-center gap-2">
           {/* 管理入口不随开关禁用: 开关只 gate agent 侧访问, 关闭后用户仍需要
               能进来浏览/清理既有数据(数据 CRUD IPC 通道本就不受 gate) */}
-          <Button variant="secondary" size="md" compact type="button" onClick={() => setManagerOpen(true)}>
+          <button
+            type="button"
+            onClick={() => setManagerOpen(true)}
+            className={cn(
+              'flex h-[30px] items-center gap-1.5 rounded-lg px-3 text-13 transition-colors',
+              'text-[var(--settings-section-title)] bg-[var(--settings-input-bg)]',
+              'hover:bg-[var(--settings-menu-bg-hover)]',
+            )}
+          >
             {t('settings.contacts.manage')}
             {pendingCount > 0 && (
               <span className="rounded-full bg-[var(--status-bar-accent)] px-1.5 text-11 leading-[1.455] text-[var(--accent-pure-cta-fg)]">
                 {pendingCount}
               </span>
             )}
-          </Button>
+          </button>
           <Switch
             checked={enabled}
             disabled={togglePending}
@@ -273,23 +280,28 @@ export function ContactsSection() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {syncStatus?.enabled && (
-            <Button
-              variant="secondary"
-              size="md"
-              compact
-              loading={syncPending}
+            <button
               type="button"
               onClick={() => void handleSyncNow()}
               disabled={syncPending || syncStatus.onlineDeviceCount === 0}
+              className={cn(
+                'flex h-[30px] items-center gap-1.5 rounded-lg px-3 text-13 transition-colors',
+                'text-[var(--settings-section-title)] bg-[var(--settings-input-bg)]',
+                'hover:bg-[var(--settings-menu-bg-hover)]',
+                'disabled:cursor-not-allowed disabled:opacity-50',
+              )}
             >
               <span
-                className={cn('inline-flex', syncPending && 'animate-spinner motion-reduce:animate-none')}
+                className={cn(
+                  'inline-flex',
+                  syncPending && 'animate-spinner motion-reduce:animate-none',
+                )}
                 aria-hidden="true"
               >
                 <RefreshCw size={13} />
               </span>
               {t('settings.contacts.sync.syncNow')}
-            </Button>
+            </button>
           )}
           <Switch
             checked={syncStatus?.enabled ?? false}
