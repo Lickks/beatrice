@@ -138,17 +138,9 @@ function collectStyleFiles(repoRoot, roots, { missing = [] } = {}) {
 
 const TOKEN_REF_RE = /(?:hsl\(\s*var\(|var\()(--[a-zA-Z0-9-]+)/g;
 
-/**
- * 台账统计层的裸色过滤，与共享匹配器刻意分离：
- * `matchBareColors` 与 hardcoded-color-audit 共用（治理合同：两边必须同一套正则），
- * audit 扫 diff 新增行的宽松口径不能动；台账按「迁移债务」的语义收敛两类假命中——
- *   1. `hsl(var(--token))`：HEX 正则的 `#` 不会命中，但 rgb/hsl 分支会把函数体前缀
- *      `hsl(var(--content-area)` 整段当命中——这是语义 token 消费，不是裸值；
- *   2. 注释里的 PR 编号（`PR #104`）、坐标（`@698,1046`）等 3-8 位十六进制形状文本
- *      ——注释引用不是组件样式。
- */
+/** Compatibility export; classification now belongs entirely to the shared matcher. */
 export function filterInventoryBareColors(hits) {
-  return hits.filter((hit) => !/^(?:hsl|rgb)a?\(\s*var\(/.test(hit));
+  return hits;
 }
 
 /**
@@ -168,7 +160,7 @@ function scanStyleStats(repoRoot, styleRoots, { missingRoots = [] } = {}) {
   for (const relPath of files) {
     const source = fs.readFileSync(path.join(repoRoot, ...relPath.split('/')), 'utf8');
     const scanSource = statsSourceForColorScan(source);
-    bareColors += filterInventoryBareColors(matchBareColors(scanSource)).length;
+    bareColors += matchBareColors(source).length;
     bareRadii += (scanSource.match(createBareRadiusRe()) ?? []).length;
     for (const match of scanSource.matchAll(TOKEN_REF_RE)) tokenHits.add(match[1]);
   }
@@ -951,6 +943,7 @@ export function buildGeneratedSurfaces(repoRoot, { catalog = catalogSurfaces() }
         ...surface.styleRoots,
         ...extraRefs.flatMap((id) => byId.get(id)?.styleRoots ?? []),
       ];
+      for (const root of roots) if (!fs.existsSync(path.join(repoRoot, ...root.split('/')))) missingStyleRoots.push(root);
       const stats = scanStyleStats(repoRoot, roots, {
         missingRoots: missingStyleRoots,
       });
@@ -1026,9 +1019,9 @@ export function renderGeneratedBlock(
     '本区块由 `scripts/design-inventory.mjs` 生成，请勿手改。',
     '重新生成：`pnpm design:inventory`；校验：`pnpm check:design-inventory`。',
     '',
-    `计数快照日期：${snapshotDate}。生成命令：\`${generateCommand}\`。裸颜色匹配与 \`scripts/hardcoded-color-audit.mjs\` 共用 \`scripts/shared/hardcoded-color-match.mjs\`（HEX / rgb() / rgba() / hsl() / hsla()），台账统计层额外剔除 \`var()\` 包装与注释（TS/TSX 剥块注释与整行注释）——语义 token 消费与注释引用不是迁移债务；裸圆角为粗粒度（\`rounded*\` class、\`border-radius:\` 与 React style 对象的 \`borderRadius:\`）。Token 计数为样式源里 \`var(--token)\` / \`hsl(var(--token)\` 的去重 ID 数。`,
+    `计数快照日期：${snapshotDate}。生成命令：\`${generateCommand}\`。裸颜色匹配与 \`scripts/hardcoded-color-audit.mjs\` 共用 \`scripts/shared/hardcoded-color-match.mjs\`（HEX / RGB / HSL / OKLCH 等字面通道），两者在共享 matcher 内统一排除纯语义包装、注释及 PR 编号；字面 fallback 仍计入——语义 token 消费与注释引用不是迁移债务；裸圆角为粗粒度（\`rounded*\` class、\`border-radius:\` 与 React style 对象的 \`borderRadius:\`）。Token 计数为样式源里 \`var(--token)\` / \`hsl(var(--token)\` 的去重 ID 数。`,
     '',
-    `登记 surface 数：${surfaces.length}。平台本轮仅 Desktop。`,
+    `登记 surface 数：${surfaces.length}。平台仅 Desktop（本仓无移动端）；静态入口发现不表示已迁移或已实机验证。`,
     '',
     ...renderTable(
       ['ID', '平台', '标题', '生产入口', '可达组件', '样式来源', 'Token 数', '裸颜色', '裸圆角'],
@@ -1133,8 +1126,6 @@ export function defaultHumanSeed(surfaces) {
     '## 人工标注',
     '',
     '生成器不得改本表。首轮（DS-2a）：全部 `legacy`；暂无归属写 `unassigned`。`protected` 与迁移状态正交。',
-    '',
-    'Mobile 尚未展开顶层 screen，**待 DS-7 增量发现**；数值接管在 DS-10。',
     '',
     '另册 / 排除（不进必做迁移清单）：',
     '',

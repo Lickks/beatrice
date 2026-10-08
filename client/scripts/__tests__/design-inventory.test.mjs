@@ -324,7 +324,7 @@ test('GENERATED 含 §2.1 六项字段,裸颜色与 audit 共用匹配器', () =
   assert.equal(generated.includes('hardcoded-color-match.mjs'), true);
 
   const auditSource = fs.readFileSync(path.join(ROOT, 'scripts', 'hardcoded-color-audit.mjs'), 'utf8');
-  assert.equal(auditSource.includes('from "./shared/hardcoded-color-match.mjs"'), true);
+  assert.equal(/from ['"]\.\/shared\/hardcoded-color-match\.mjs['"]/.test(auditSource), true);
   assert.equal(/HEX_RE\s*=/.test(auditSource), false, 'audit 不得再内联第二套 HEX 正则');
 
   const hits = matchBareColors('color:#fff; bg:rgb(1, 2, 3); overlay:rgba(0,0,0,.4); hsl(120, 10%, 20%); hsla(1,2%,3%,.5)');
@@ -628,19 +628,11 @@ test('Orca 工作台继承会话视图样式事实,不再把聊天界面统计�
   assert.ok(orca.bareRadii >= session.bareRadii && orca.bareRadii > 0);
 });
 
-test('统计层排除 var() 包装与注释伪裸色,共享匹配器口径不变', () => {
-  // 1) hsl(var(--token)) 是语义 token 消费,不是裸值——audit 共享匹配器会命中
-  //    `hsl(var(--content-area)` 前缀,台账统计层必须过滤。
-  assert.deepEqual(
-    filterInventoryBareColors(['hsl(var(--content-area)', 'hsla(var(--accent)', '#fff']),
-    ['#fff'],
-  );
-  assert.deepEqual(filterInventoryBareColors(['rgba(var(--overlay)', 'rgb(1,2,3)']), ['rgb(1,2,3)']);
-  // 2) 共享匹配器本身不动:audit 侧仍按宽松口径命中(治理合同要求两边同一套正则)。
-  assert.equal(matchBareColors('hsl(var(--content-area))').length, 1);
-  assert.equal(matchBareColors('/* PR #104 */').includes('#104'), true);
-  // 3) 注释里的 PR 编号、坐标不是组件样式:TS/TSX 统计前剥注释(块注释与整行 //
-  //    注释;行尾 // 注释是已知边界,与本仓 stripJsComments 路由解析同口径)。
+test('inventory 与 audit 共用语义色、注释与 fallback 分类', () => {
+  assert.deepEqual(matchBareColors('hsl(var(--content-area))'), []);
+  assert.deepEqual(matchBareColors('/* PR #104 */'), []);
+  assert.deepEqual(matchBareColors('hsl(var(--content-area, #fff))'), ['#fff']);
+  assert.deepEqual(filterInventoryBareColors(matchBareColors('rgba(var(--overlay)) rgb(1,2,3)')), ['rgb(1,2,3)']);
   const withComments = `
     // PR #104 撤 wave4 双红渐变
     /* 坐标 @(698,1046) */
@@ -1060,7 +1052,6 @@ test('defaultHumanSeed: 全量 legacy + unassigned,protected 与迁移状态正�
   assert.equal(seed.includes('unassigned'), true);
   assert.equal(seed.includes('| legacy |'), true);
   assert.equal(seed.includes('| pilot |'), false);
-  assert.equal(seed.includes('待 DS-7 增量发现'), true);
   assert.equal(seed.includes('cindy-updater/ui'), true);
   assert.equal(seed.includes('DESIGN.md §16 登录链路'), true);
   assert.equal(seed.includes('DESIGN.md §15 CINDY 皮肤族'), true);
@@ -1210,3 +1201,5 @@ test('os.tmpdir 仅作隔离证明:测试不得把绝对路径写进 GENERATED',
   assert.equal(generated.includes(os.tmpdir()), false);
   assert.equal(generated.includes(ROOT), false);
 });
+
+// Mobile routes use POSIX repository-relative paths on every host OS.
