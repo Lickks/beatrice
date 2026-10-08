@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as os from 'node:os';
@@ -42,6 +42,47 @@ function assertWindowsX64Target(platform: string, arch: string): void {
         'macOS / Linux 与其它架构的打包链路已从 forge.config.ts 移除。',
     );
   }
+}
+
+const CINDY_SOURCE_METADATA_PATH = path.join(__dirname, 'resources', 'cindy-source.json');
+
+function resolveSourceCommit(): string {
+  return execSync('git rev-parse HEAD', { cwd: __dirname, encoding: 'utf8' }).trim();
+}
+
+function formatLocalBuildTime(date = new Date()): string {
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0');
+  const offsetMinutes = -date.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const absoluteOffset = Math.abs(offsetMinutes);
+  const offsetHours = Math.floor(absoluteOffset / 60);
+  const offsetRemainder = absoluteOffset % 60;
+  return [
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`,
+    `${sign}${pad(offsetHours)}:${pad(offsetRemainder)}`,
+  ].join('');
+}
+
+/**
+ * Stage the source identity file before electron-packager copies extraResource
+ * files into the application. It is generated at build time so installed
+ * Beatrice can identify the exact source checkout that produced it, even when
+ * package.json still contains the 0.0.0 placeholder.
+ */
+function stageCindySourceMetadata(): void {
+  const sourceCommit = resolveSourceCommit();
+  const builtAt = formatLocalBuildTime();
+  fs.writeFileSync(
+    CINDY_SOURCE_METADATA_PATH,
+    `${JSON.stringify({ sourceCommit, builtAt }, null, 2)}\n`,
+    'utf8',
+  );
+  console.log(`[forge:prePackage] staged source metadata (${sourceCommit})`);
+}
+
+function removeCindySourceMetadata(): void {
+  fs.rmSync(CINDY_SOURCE_METADATA_PATH, { force: true });
 }
 
 // ── 构建期身份(2026-07-17 Cindy 渠道分叉) ─────────────────────────────────────
@@ -678,6 +719,7 @@ function extraResourcesForTarget(): string[] {
     `resources/${WINDOWS_UPDATER_RUNTIME_DIRECTORY}`,
     'resources/icon.png',
     'resources/chibi',
+    'resources/cindy-source.json',
     'resources/tools',
     'drizzle',
     'resources/cc-manager',
@@ -855,6 +897,7 @@ const config: ForgeConfig = {
     // the package — guarantees the shipped updater matches HEAD.
     prePackage: async (_forgeConfig, platform, arch) => {
       assertWindowsX64Target(platform, arch);
+      stageCindySourceMetadata();
       const runtimeManifest = validateBundledWindowsUpdaterRuntime(
         path.join(__dirname, 'resources'),
       );
@@ -868,11 +911,15 @@ const config: ForgeConfig = {
     // Setup.exe 内嵌的、和 publish 阶段从同一 packagedDir 打的热更 ZIP 内嵌的，
     // 都是已签名版本。详见 signPackagedExes() 注释。
     postPackage: async (_forgeConfig, opts) => {
-      for (const buildPath of opts.outputPaths) {
-        assertWindowsX64Target(opts.platform, opts.arch);
-        const noticeName = stagePackagedThirdPartyNotices(buildPath);
-        console.log(`[forge:postPackage] staged ${noticeName} + restricted component disclosure`);
-        signPackagedExes(buildPath);
+      try {
+        for (const buildPath of opts.outputPaths) {
+          assertWindowsX64Target(opts.platform, opts.arch);
+          const noticeName = stagePackagedThirdPartyNotices(buildPath);
+          console.log(`[forge:postPackage] staged ${noticeName} + restricted component disclosure`);
+          signPackagedExes(buildPath);
+        }
+      } finally {
+        removeCindySourceMetadata();
       }
     },
   },

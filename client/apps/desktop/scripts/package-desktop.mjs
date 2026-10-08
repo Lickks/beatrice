@@ -99,6 +99,35 @@ function collectBuildMeta() {
   return { schemaVersionMax, migrationFiles, commitSha, electronVersion };
 }
 
+function verifyPackagedSourceMetadata({ packagedDir, expectedCommit }) {
+  const metadataPath = path.join(packagedDir, 'resources', 'cindy-source.json');
+  if (!fs.existsSync(metadataPath)) {
+    throw new Error(`packaged source metadata missing at ${metadataPath}`);
+  }
+  let metadata;
+  try {
+    metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+  } catch (err) {
+    throw new Error(`packaged source metadata is invalid JSON: ${err.message}`);
+  }
+  if (
+    !metadata ||
+    typeof metadata.sourceCommit !== 'string' ||
+    !metadata.sourceCommit ||
+    typeof metadata.builtAt !== 'string' ||
+    !metadata.builtAt ||
+    Number.isNaN(Date.parse(metadata.builtAt))
+  ) {
+    throw new Error(`packaged source metadata has invalid sourceCommit/builtAt: ${metadataPath}`);
+  }
+  if (metadata.sourceCommit !== expectedCommit) {
+    throw new Error(
+      `packaged source metadata commit mismatch: expected ${expectedCommit}, got ${metadata.sourceCommit}`,
+    );
+  }
+  console.log(`    verified packaged source metadata: ${metadata.sourceCommit}`);
+}
+
 // ── CDN 基线(仅 --version major/minor/patch 时调用,只读)─────────────────────
 
 async function fetchCdnBaselineVersion(platformKey, region) {
@@ -428,16 +457,15 @@ async function main() {
   cleanOutDir();
   runForgeMake({ region, version, noSign });
 
-  // drizzle 资源校验(packaged 内路径)。
-  verifyPackagedDrizzle(
-    path.join(
-      DESKTOP_ROOT,
-      'out',
-      `${packagedAppName(region)}-${TARGET_PLATFORM_KEY}`,
-      'resources',
-      'drizzle',
-    ),
+  const packagedDir = path.join(
+    DESKTOP_ROOT,
+    'out',
+    `${packagedAppName(region)}-${TARGET_PLATFORM_KEY}`,
   );
+  verifyPackagedSourceMetadata({ packagedDir, expectedCommit: meta.commitSha });
+
+  // drizzle 资源校验(packaged 内路径)。
+  verifyPackagedDrizzle(path.join(packagedDir, 'resources', 'drizzle'));
 
   if (skipSmoke) {
     console.log('==> Skipping packaged smoke test (--skip-smoke)');
