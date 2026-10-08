@@ -60,9 +60,7 @@ import {
   captureDataOwnerBroadcastScope,
   isDataOwnerBroadcastScopeCurrent,
 } from '../device-link/broadcast-tap.js';
-import { beginQuietScheduledOutput } from './silent-output.js';
 import { untrustedJsonBlock } from '../../shared/untrustedPrompt.js';
-import { UI_ACTION_TRIGGER_PREFIX } from '../../shared/interruptedTurn.js';
 import {
   getSessionProvider,
   setSessionProvider,
@@ -319,6 +317,8 @@ interface TurnCompletionWaiter {
   turnFinished: Promise<void>;
   stopListening: () => void;
   getAssistantText: () => string;
+  /** 本轮流式文本已覆盖最终答复；false 表示最终答复只在 done 上（或与流式不同），需单独落库。 */
+  finalTextMatchesStream: () => boolean;
 }
 
 interface TurnCompletionWaiterOptions {
@@ -488,14 +488,10 @@ export class MakerScheduleRunner implements ScheduleRunner {
    */
   async fire(schedule: Schedule, ctx: FireContext): Promise<FireResult> {
     const holder: EphemeralSessionHolder = {};
-    const closeQuietOutput = schedule.silentWhenIdle
-      ? beginQuietScheduledOutput(schedule.id, ctx.runId)
-      : undefined;
     try {
       throwIfFireAborted(ctx.signal, 'runner entry');
       return await this.fireInner(schedule, ctx, holder);
     } finally {
-      closeQuietOutput?.();
       holder.releaseAgentSwitchLock?.();
       holder.releaseAgentSwitchLock = undefined;
       await this.clearSchedulerRunContext(holder);
@@ -1461,9 +1457,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
             await createMessage(session.id, {
               clientId: randomUUID(),
               role: 'user',
-              content: schedule.silentWhenIdle
-                ? `${UI_ACTION_TRIGGER_PREFIX}${schedule.prompt}`
-                : schedule.prompt,
+              // 自动运行保留完整聊天过程：静默只关完成通知，任务里照常展示用户指令。
+              content: schedule.prompt,
               agentMeta: { origin },
             });
           } catch (err) {
@@ -1579,7 +1574,14 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 正常结束(没 abort),listener 仍持有 session 引用,会阻止 GC。手动摘干净。
     ctx.signal.removeEventListener('abort', onAbort);
 
-    return this.finalizeRun(schedule, ctx, session.id, runError, waiter.getAssistantText());
+    return this.finalizeRun(
+      schedule,
+      ctx,
+      session.id,
+      runError,
+      waiter.getAssistantText(),
+      waiter.finalTextMatchesStream(),
+    );
   }
 
   /**
@@ -1832,9 +1834,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     const enqueueResult = await sq.enqueuePrompt({
       sessionId,
       text: promptToSend,
-      persistedContent: schedule.silentWhenIdle
-        ? `${UI_ACTION_TRIGGER_PREFIX}${schedule.prompt}`
-        : schedule.prompt,
+      persistedContent: schedule.prompt,
       origin,
       onAccepted: async () => {
         dispatched = true;
@@ -2129,7 +2129,14 @@ export class MakerScheduleRunner implements ScheduleRunner {
       assistantText = activeWaiter.getAssistantText();
     }
     ctx.signal.removeEventListener('abort', onAbort);
-    return this.finalizeRun(schedule, ctx, sessionId, runError, assistantText);
+    return this.finalizeRun(
+      schedule,
+      ctx,
+      sessionId,
+      runError,
+      assistantText,
+      activeWaiter?.finalTextMatchesStream() ?? false,
+    );
   }
 
   /**
@@ -2335,6 +2342,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     sessionId: string,
     runError: string | undefined,
     assistantText: string,
+    finalTextMatchesStream: boolean,
   ): Promise<FireResult> {
     const finalRun: ScheduleRun = {
       id: ctx.runId,
@@ -2366,6 +2374,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 用户主动 pause/delete 的那条路径本来也不该弹成功 —— 引擎记 aborted 且不通知,
     // 语义一致。
     const successAfterAbort = finalRun.status === 'success' && ctx.signal.aborted;
+    // 聊天过程照常经 text 事件落库；只有最终答复没出现在流里（只在 done 上发布，
+    // 或 done 的权威答复替换了半截流式文本）时才补存一条，避免重复。静默只关通知，
+    // 不吞这条答复。
+    const missingFinalReply =
+      !finalTextMatchesStream && finalRun.status === 'success' && !!assistantText.trim();
     let reportPersistFailed = false;
     if (abandoned) {
       this.deps.logger.info?.(
@@ -2377,7 +2390,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         '[runner] run was aborted; suppressing the contradictory success notification',
         { scheduleId: schedule.id, runId: ctx.runId },
       );
-    } else if (silenced) {
+    } else if (silenced && !missingFinalReply) {
       this.deps.logger.info?.('[runner] run silenced; skipping completion notification', {
         scheduleId: schedule.id,
         runId: ctx.runId,
@@ -2390,13 +2403,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
       //
       // 认领不看投递结果:notifier 自己已做兜底,throw 也当投过处理 —— 引擎补发解决不了
       // notifier 坏掉的问题,重复打扰用户更没意义。
-      ctx.onRunnerNotified?.(finalRun.status === 'success' ? 'success' : 'failure');
+      if (!silenced) ctx.onRunnerNotified?.(finalRun.status === 'success' ? 'success' : 'failure');
       const ownerScope = captureDataOwnerBroadcastScope();
-      // 静默任务走到这一支,说明 agent 主动叫醒了(schedule_notify_current_run),
-      // 有值得看的结果。把它整理成一条干净的最终报告落库,而不是让用户翻遍这一轮
-      // 全部工具调用去拼结论。落库失败必须让这一轮改判失败并重新走失败通知 ——
-      // 否则 agent 判定"已上报"，但用户其实什么都没收到。
-      if (schedule.silentWhenIdle && finalRun.status === 'success' && assistantText.trim()) {
+      // 最终答复不在已落库的流式文本里时补存一条。落库失败必须让这一轮改判失败并
+      // 重新走失败通知 —— 否则用户在任务里看不到这一轮的结论。
+      if (missingFinalReply) {
         try {
           await createMessage(
             sessionId,
@@ -2430,7 +2441,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
         }
       }
       try {
-        if (isDataOwnerBroadcastScopeCurrent(ownerScope) && !(finalRun.status === 'success' && ctx.signal.aborted)) {
+        if (
+          (!silenced || reportPersistFailed) &&
+          isDataOwnerBroadcastScopeCurrent(ownerScope) &&
+          !(finalRun.status === 'success' && ctx.signal.aborted)
+        ) {
           await this.deps.notifier.notify(schedule, finalRun);
         }
       } catch (err) {
@@ -2464,6 +2479,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
   ): TurnCompletionWaiter {
     const sessionId = initialSession.id;
     let assistantText = '';
+    let finalTextMatchesStream = false;
     let stopped = false;
     let stopListeningTurn: (() => void) | undefined;
     const turnFinished = new Promise<void>((resolve, reject) => {
@@ -2568,6 +2584,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         if (ev.type === 'text') {
           const data = ev.data as { text?: string; isFinal?: boolean } | null;
           if (data && typeof data.text === 'string') {
+            if (data.text.trim()) finalTextMatchesStream = true;
             if (data.isFinal) assistantText = data.text;
             else assistantText += data.text;
           }
@@ -2576,9 +2593,19 @@ export class MakerScheduleRunner implements ScheduleRunner {
         if (ev.type === 'done') {
           // 某些 provider 只在 done 上发布权威最终答案(比如流被截断后);
           // 不要重放之前的过程文本。
+          // Codex done 带 result（最终回答原文）时以它为准，运行记录的结果即最终回答。
           const terminal = ev.data as { result?: unknown; finalText?: unknown } | null;
-          if (typeof terminal?.result === 'string') assistantText = terminal.result;
-          else if (typeof terminal?.finalText === 'string') assistantText = terminal.finalText;
+          const canonical =
+            typeof terminal?.result === 'string'
+              ? terminal.result
+              : typeof terminal?.finalText === 'string'
+                ? terminal.finalText
+                : undefined;
+          if (canonical !== undefined) {
+            finalTextMatchesStream =
+              finalTextMatchesStream && assistantText.trim() === canonical.trim();
+            assistantText = canonical;
+          }
           if (ignorePairedInterruptedDone) {
             ignorePairedInterruptedDone = false;
             clearInterruptedDoneTimer();
@@ -2707,6 +2734,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         stopListeningTurn = undefined;
       },
       getAssistantText: (): string => assistantText,
+      finalTextMatchesStream: (): boolean => finalTextMatchesStream,
     };
   }
 
@@ -2791,10 +2819,8 @@ export function buildScheduledRunContextInstruction(
 export function buildSilentRunInstruction(): string {
   return [
     '\n\n---\n[Silent scheduled run]',
-    'Successful checks without changes stay quiet. Do not announce checks or routine progress. ' +
-      'If there is a new actionable result, a check failure, or this is an explicit ' +
-      'reminder/scheduled delivery, call beatrice_scheduler call_tool({ name: "schedule_notify_current_run", args: {} }), ' +
-      'then write the concise final report. Only that final report is published.',
+    'Successful runs do not notify by default. Chat instructions, progress, tool activity and results remain visible in the task. ' +
+      'If this run needs user attention, call beatrice_scheduler call_tool({ name: "schedule_notify_current_run", args: {} }).',
   ].join('');
 }
 

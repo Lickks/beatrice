@@ -86,7 +86,6 @@ import {
   type SchedulerQueueDeps,
 } from '../runner';
 import { isHeadlessGhostSetupTurn } from '../../mcp-integrations/ghostSetupInteractionSurface';
-import { UI_ACTION_TRIGGER_PREFIX } from '../../../shared/interruptedTurn.js';
 
 type SessionSendOptions = Parameters<Session['send']>[1];
 type SessionStatus = Parameters<Parameters<Session['onStatusChange']>[0]>[0];
@@ -410,9 +409,8 @@ describe('MakerScheduleRunner queued dispatch (busy bound session)', () => {
     const { runner, notifier } = createRunnerHarness(harness.session, queue.deps);
 
     const firePromise = runner.fire(heartbeatSchedule(), createFireContext());
-
-    // 入队参数:发送正文带 firedAt 上下文与静默协议后缀;落库/展示用原始 prompt 但打
-    // UI_ACTION_TRIGGER_PREFIX(渲染层据此把它收起成系统触发提示,不当真人消息),
+    // 入队参数:发送正文带 firedAt 上下文与静默协议后缀;落库/展示用原始 prompt(自动运行
+    // 保留完整聊天过程,静默只关完成通知),origin=scheduler。
     // origin=scheduler。
     await vi.waitFor(() => expect(queue.enqueueCalls.length).toBe(1));
     const req = queue.enqueueCalls[0]!;
@@ -421,7 +419,7 @@ describe('MakerScheduleRunner queued dispatch (busy bound session)', () => {
     expect(req.text).toContain('[Scheduled run context]');
     expect(req.text).toContain('firedAtEpochMs: 1700000000100');
     expect(req.text).toContain('[Silent scheduled run]');
-    expect(req.persistedContent).toBe(`${UI_ACTION_TRIGGER_PREFIX}PR #971 heartbeat prompt`);
+    expect(req.persistedContent).toBe('PR #971 heartbeat prompt');
     expect(req.origin).toEqual({
       kind: 'scheduler',
       scheduleId: 'schedule-hb',
