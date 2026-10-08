@@ -28,13 +28,18 @@ import {
   scheduleClearSilencedRun,
 } from '@/lib/silencedSessionDoneStore';
 import type { AutomationScheduleSessionInfo } from '../lib/automationSidebarGrouping';
-import { isUnreadFailedScheduleRun, isUnreadScheduleRun } from '../../scheduler/lib/runUnread';
+import {
+  isActiveFailedScheduleRun,
+  isUnreadFailedScheduleRun,
+  isUnreadScheduleRun,
+} from '../../scheduler/lib/runUnread';
 import { loadScheduleSidebarIndexSnapshot } from '../../scheduler/lib/scheduleSidebarIndexRuns';
 import { subscribeScheduleRunReadSync } from '../../scheduler/lib/scheduleRunReadSync';
+import { compareFailedScheduleRuns } from '../../scheduler/lib/failedScheduleDismissal';
 
 const log = createLogger('AutomationScheduleSessionIndex');
 
-/** 侧栏 hook 写入、会话视图只读。避免每个聊天窗再跑一遍全量 listSidebarIndexRuns。 */
+/** 窗口级 owner 写入，侧栏和任务视图只读；折叠侧栏不会中断索引。 */
 let publishedIndex: ReadonlyMap<string, AutomationScheduleSessionInfo> = new Map();
 const publishedIndexListeners = new Set<() => void>();
 
@@ -108,6 +113,17 @@ function subscribePublishedIndex(listener: () => void): () => void {
   return () => {
     publishedIndexListeners.delete(listener);
   };
+}
+
+export function usePublishedAutomationScheduleSessionIndex(): ReadonlyMap<
+  string,
+  AutomationScheduleSessionInfo
+> {
+  return useSyncExternalStore(
+    subscribePublishedIndex,
+    () => publishedIndex,
+    () => publishedIndex,
+  );
 }
 
 export function useAutomationScheduleSessionInfo(
@@ -193,7 +209,7 @@ export function useAutomationScheduleSessionIndex(
       }
 
       const next = new Map<string, AutomationScheduleSessionInfo>();
-      const latestFailedFiredAt = new Map<string, number>();
+      const latestUnreadFailedFiredAt = new Map<string, number>();
       for (const run of runs) {
         if (!run.sessionId) continue;
         const existing = next.get(run.sessionId);
@@ -202,15 +218,30 @@ export function useAutomationScheduleSessionIndex(
           ? [...existing.unreadFailedRunIds]
           : [];
         // 只对未读 run 累加(与 isUnreadScheduleRun 对齐)。failed / interrupted
-        // 未读 run 拉高本 session 的 urgency 让侧栏涂红而不是涂绿。
-        const isRunUnread = isUnreadScheduleRun(run);
+        // 未读 run 拉高本 session 的 urgency 让侧栏涂红而不是涂绿。已被之后的运行
+        // 证实恢复的失败仍留在历史里,但不再亮红点(恢复后也不变成假的完成点)。
+        const activeFailure = isActiveFailedScheduleRun(run);
+        const isUnreadFailure = activeFailure && isUnreadFailedScheduleRun(run);
+        const isRunUnread = isUnreadScheduleRun(run) && (run.status === 'success' || isUnreadFailure);
         if (isRunUnread) unreadRunIds.push(run.runId);
+        let latestFailedRun = existing?.latestFailedRun;
+        if (activeFailure) {
+          const candidate = {
+            runId: run.runId,
+            firedAt: run.firedAt ?? 0,
+            failureKind: run.failureKind,
+          };
+          if (!latestFailedRun || compareFailedScheduleRuns(candidate, latestFailedRun) > 0)
+            latestFailedRun = candidate;
+        }
         let latestUnreadFailedRunId = existing?.latestUnreadFailedRunId;
-        if (isUnreadFailedScheduleRun(run)) {
+        if (isUnreadFailure) {
           unreadFailedRunIds.push(run.runId);
           const firedAt = run.firedAt ?? 0;
-          if (firedAt >= (latestFailedFiredAt.get(run.sessionId) ?? Number.NEGATIVE_INFINITY)) {
-            latestFailedFiredAt.set(run.sessionId, firedAt);
+          if (
+            firedAt >= (latestUnreadFailedFiredAt.get(run.sessionId) ?? Number.NEGATIVE_INFINITY)
+          ) {
+            latestUnreadFailedFiredAt.set(run.sessionId, firedAt);
             latestUnreadFailedRunId = run.runId;
           }
         }
@@ -225,6 +256,8 @@ export function useAutomationScheduleSessionIndex(
           unreadRunIds,
           unreadFailedRunIds,
           latestUnreadFailedRunId,
+          latestFailedRun,
+          hasFailedRun: Boolean(latestFailedRun),
           hasUnreadRun: unreadRunIds.length > 0,
           hasUnreadFailedRun: unreadFailedRunIds.length > 0,
         });

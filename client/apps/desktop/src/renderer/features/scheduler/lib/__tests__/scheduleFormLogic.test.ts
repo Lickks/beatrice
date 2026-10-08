@@ -31,6 +31,7 @@ import {
   deriveRunMode,
   hasRealBinding,
   isExplicitScheduleModelUnavailable,
+  missingRequiredTemplateParamLabel,
   isFollowingSessionSelection,
   needsBoundSessionGenerationRouteResolution,
   resolveScheduleGenerationProviderId,
@@ -47,7 +48,9 @@ import {
   cronExprToIntervalMs,
   intervalMsToCronExpr,
   resolveScheduleTimingPresentation,
+  resolveIntervalMinutesPresetValue,
   switchScheduleTimingMode,
+  SUPPORTED_INTERVAL_MINUTES,
 } from '../cronCodexPreset';
 
 beforeEach(() => {
@@ -352,7 +355,7 @@ describe('canSubmitSessionBinding', () => {
     })).toBe(false);
   });
 
-  it('allows script mode to clear an unavailable stale binding', () => {
+  it('allows script edits while the host handles unavailable lifecycle owners', () => {
     expect(canSubmitSessionBinding('script', 'bound', undefined)).toBe(true);
     expect(
       canSubmitSessionBinding('script', 'bound', { sessionId: 'session-1', state: 'deleted' }),
@@ -515,9 +518,14 @@ describe('schedule timing mode conversion', () => {
   });
 
   it('converts only the minute/hour presets supported by the timing-mode switch', () => {
+    expect(SUPPORTED_INTERVAL_MINUTES).toEqual([1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30]);
     expect(cronExprToIntervalMs('*/10 * * * *')).toBe(10 * 60_000);
     expect(intervalMsToCronExpr(10 * 60_000)).toBe('*/10 * * * *');
     expect(intervalMsToCronExpr(2 * 60 * 60_000)).toBe('0 */2 * * *');
+    expect(cronExprToIntervalMs('*/28 * * * *')).toBeUndefined();
+    expect(cronExprToIntervalMs('*/59 * * * *')).toBeUndefined();
+    expect(intervalMsToCronExpr(28 * 60_000)).toBeUndefined();
+    expect(intervalMsToCronExpr(59 * 60_000)).toBeUndefined();
     expect(intervalMsToCronExpr(90_000)).toBeUndefined();
   });
 
@@ -539,6 +547,36 @@ describe('schedule timing mode conversion', () => {
     expect(switchScheduleTimingMode('*/2 * * * *', undefined, 'interval')).toEqual({
       cronExpr: '*/2 * * * *',
       intervalMs: 2 * 60_000,
+    });
+  });
+
+  it('preserves legacy unsupported minute Crons when switching to interval mode', () => {
+    expect(switchScheduleTimingMode('*/28 * * * *', undefined, 'interval')).toEqual({
+      cronExpr: '*/28 * * * *',
+      intervalMs: 28 * 60_000,
+    });
+    expect(switchScheduleTimingMode('*/59 * * * *', undefined, 'interval')).toEqual({
+      cronExpr: '*/59 * * * *',
+      intervalMs: 59 * 60_000,
+    });
+  });
+
+  it('falls back to a supported minute preset after an exact legacy interval', () => {
+    expect(resolveIntervalMinutesPresetValue({ mode: 'intervalMinutes', intervalMinutes: 28 })).toBe(5);
+    expect(resolveIntervalMinutesPresetValue({ mode: 'intervalMinutes', intervalMinutes: 20 })).toBe(20);
+    expect(resolveIntervalMinutesPresetValue({ mode: 'interval', intervalMinutes: 20 })).toBe(5);
+  });
+
+  it.each([7, 28, 59])('switches legacy %i-minute intervals using the authoritative value', (minutes) => {
+    const result = switchScheduleTimingMode('*/5 * * * *', minutes * 60_000, 'cron');
+    expect(result).toEqual({ cronExpr: `*/${minutes} * * * *`, intervalMs: undefined });
+    expect(switchScheduleTimingMode(result.cronExpr, undefined, 'interval')).toEqual({
+      cronExpr: result.cronExpr, intervalMs: minutes * 60_000,
+    });
+    // Conversion compatibility must not reintroduce these values into new presets.
+    expect(intervalMsToCronExpr(minutes * 60_000)).toBeUndefined();
+    expect(resolveScheduleTimingPresentation('*/5 * * * *', minutes * 60_000)).toEqual({
+      kind: 'intervalExact',
     });
   });
 });
@@ -1034,5 +1072,50 @@ describe('formToProjectConfig — preRunHook 序列化(项目自动化)', () => 
     } as never;
     const config = scheduleToProjectConfig(schedule, 'auto-x');
     expect(config.preRunHook).toEqual({ command: 'node scripts/check.mjs', timeoutMs: 30_000 });
+  });
+});
+
+describe('missingRequiredTemplateParamLabel', () => {
+  const radar = {
+    parameters: [
+      { key: 'topic', label: '关注主题', type: 'string', required: true },
+    ],
+  } as ScheduleTemplate;
+  const competitors = {
+    parameters: [
+      { key: 'competitors', label: '竞品名单', type: 'string', required: true },
+    ],
+  } as ScheduleTemplate;
+
+  it('returns the visible label when a required parameter is empty', () => {
+    expect(missingRequiredTemplateParamLabel(radar, {})).toBe('关注主题');
+    expect(missingRequiredTemplateParamLabel(competitors, { competitors: '   ' })).toBeNull();
+  });
+
+  it('accepts a filled value or a non-empty default', () => {
+    expect(missingRequiredTemplateParamLabel(radar, { topic: 'AI Agent' })).toBeNull();
+    expect(missingRequiredTemplateParamLabel({
+      parameters: [
+        { key: 'topic', label: '关注主题', type: 'string', required: true, default: 'AI' },
+      ],
+    } as ScheduleTemplate, {})).toBeNull();
+    expect(missingRequiredTemplateParamLabel({
+      parameters: [
+        { key: 'suite', label: 'Suite', type: 'string', required: true, default: 'full' },
+      ],
+    } as ScheduleTemplate, { suite: '' })).toBeNull();
+  });
+});
+
+describe('script lifecycle serialization', () => {
+  it('preserves owner and installed gate while keeping script cwd', () => {
+    const input = buildScheduleInput(makeForm({ executionMode: 'script',
+      targetSessionId: 'owner', workingDir: '/watcher', scriptCommand: 'node run.mjs',
+      preRunHookEnabled: true, preRunHookCommand: 'node /watcher/gate.mjs',
+    }));
+    expect(input.targetSessionId).toBe('owner');
+    expect(input.workingDir).toBe('/watcher');
+    expect(input.preRunHook?.command).toBe('node /watcher/gate.mjs');
+    expect(buildScheduleInput(makeForm({ executionMode: 'script', targetSessionId: '__pending__' })).targetSessionId).toBeUndefined();
   });
 });

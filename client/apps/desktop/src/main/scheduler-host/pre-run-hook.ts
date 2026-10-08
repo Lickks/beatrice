@@ -41,6 +41,8 @@ export interface PreRunHookStdinPayload {
    * skip 都会把它推新,脚本会永久自锁;这类条件应自己落盘记录上次放行时间。
    */
   lastFinishedAt?: number;
+  /** 脚本绑定的目标会话(owner),仅心跳式/绑定会话任务才有。 */
+  targetSessionId?: string;
 }
 
 export interface PreRunHookInput {
@@ -178,6 +180,8 @@ export async function executePreRunHook(input: PreRunHookInput): Promise<PreRunH
                 : 'failed';
       resolve({
         status,
+        ...((status === 'passed' || status === 'skipped') && !stdoutTruncated
+          && stdout.split(/\r?\n/).includes('BEATRICE_PRECHECK_OK') ? { checkSucceeded: true as const } : {}),
         decision: status === 'passed' ? 'run' : status === 'skipped' ? 'skip' : 'block',
         exitCode,
         durationMs: Date.now() - startedAt,
@@ -323,6 +327,10 @@ async function executeAwbPreRunHook(
               : 'failed';
     return {
       status,
+      ...((status === 'passed' || status === 'skipped')
+        && (result?.stdout ?? '').split(/\r?\n/).includes('BEATRICE_PRECHECK_OK')
+        ? { checkSucceeded: true as const }
+        : {}),
       decision: status === 'passed' ? 'run' : status === 'skipped' ? 'skip' : 'block',
       exitCode,
       durationMs: Date.now() - startedAt,

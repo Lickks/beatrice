@@ -15,8 +15,8 @@
  *   3. workingDir：useWorktree=true 走 workdir-resolver 建 ephemeral worktree
  *      （绝不手动注册清理，maker-host:116-122 onClose 会自动清）
  *   4. maker.createSession（heartbeat 模式不传 title，让现有 row 标题保留）
- *   5. 一次性 listener：onEvent 收 done/error 任一立刻 unsubscribe
- *      （硬规则：listener 加 session 不加 maker；done/error 后立刻 unsub 防泄漏）
+ *   5. 一次性 turn listener：监听当前 Session 实例；自动恢复重建同一业务 Session 时，
+ *      经 Maker 生命周期事件把 listener 重绑到新实例，done/error 后统一 unsubscribe。
  *   6. session.send（硬规则：send 后**不要**立刻 closeSession，会切断后续事件）
  *   7. 收到 done/error 后组装 ScheduleRun，主动调 notifier.notify
  *      （Phase 1 changelog L1141 方案 A：runner 内部主动 notify，
@@ -60,9 +60,7 @@ import {
   captureDataOwnerBroadcastScope,
   isDataOwnerBroadcastScopeCurrent,
 } from '../device-link/broadcast-tap.js';
-import { beginQuietScheduledOutput } from './silent-output.js';
 import { untrustedJsonBlock } from '../../shared/untrustedPrompt.js';
-import { UI_ACTION_TRIGGER_PREFIX } from '../../shared/interruptedTurn.js';
 import {
   getSessionProvider,
   setSessionProvider,
@@ -319,6 +317,8 @@ interface TurnCompletionWaiter {
   turnFinished: Promise<void>;
   stopListening: () => void;
   getAssistantText: () => string;
+  /** 本轮流式文本已覆盖最终答复；false 表示最终答复只在 done 上（或与流式不同），需单独落库。 */
+  finalTextMatchesStream: () => boolean;
 }
 
 interface TurnCompletionWaiterOptions {
@@ -488,14 +488,10 @@ export class MakerScheduleRunner implements ScheduleRunner {
    */
   async fire(schedule: Schedule, ctx: FireContext): Promise<FireResult> {
     const holder: EphemeralSessionHolder = {};
-    const closeQuietOutput = schedule.silentWhenIdle
-      ? beginQuietScheduledOutput(schedule.id, ctx.runId)
-      : undefined;
     try {
       throwIfFireAborted(ctx.signal, 'runner entry');
       return await this.fireInner(schedule, ctx, holder);
     } finally {
-      closeQuietOutput?.();
       holder.releaseAgentSwitchLock?.();
       holder.releaseAgentSwitchLock = undefined;
       await this.clearSchedulerRunContext(holder);
@@ -525,6 +521,18 @@ export class MakerScheduleRunner implements ScheduleRunner {
     }
   }
 
+  /** 目标会话已归档/删除的心跳任务:保留历史,暂停自身(幂等),不当失败收口。 */
+  private async retireHeartbeat(
+    schedule: Schedule,
+    ctx: FireContext,
+    status: string,
+  ): Promise<FireResult> {
+    await this.scheduler?.pause(schedule.id, { exemptRunId: ctx.runId }).catch((err) => {
+      this.deps.logger.warn?.('scheduler.pause failed', err);
+    });
+    return { sessionId: '', skipped: true, resultText: `Heartbeat stopped: target session ${status}` };
+  }
+
   private async fireInner(
     schedule: Schedule,
     ctx: FireContext,
@@ -535,6 +543,15 @@ export class MakerScheduleRunner implements ScheduleRunner {
       const errMsg = `invalid effort: ${schedule.effort}`;
       await this.notifyFailureSilent(schedule, ctx, errMsg);
       throw new Error(errMsg);
+    }
+
+    // 1.2 心跳目标会话已归档/删除:提前收口,免得白跑一次前置检查脚本。
+    // persistentSession 仍走 2. 的自我续命分支(自动换新 session),不在此拦。
+    if (schedule.targetSessionId && !schedule.persistentSession) {
+      const target = await getSessionRowSnapshot(schedule.targetSessionId);
+      if (target?.status === 'archived' || target?.status === 'deleted') {
+        return this.retireHeartbeat(schedule, ctx, target.status);
+      }
     }
 
     // 1.5 前置检查脚本(Pre-run Hook):放在一切查询 / worktree 创建 / session 创建
@@ -679,6 +696,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
           sessionId = randomUUID();
           // resumeSessionId / heartbeatWorkingDir / heartbeatModel 仍是 undefined,
           // 下方 workingDir 解析自然走 schedule.workingDir + schedule.useWorktree 分支
+        } else if (row?.status === 'archived' || row?.status === 'deleted') {
+          // 1.2 的提前检查和这里之间隔着可能很慢的前置检查脚本,目标会话在这段
+          // 等待里才变成 archived/deleted 的竞态由此兜底,同样按体面退役收口,
+          // 不算失败。row 整行缺失(非 archived/deleted)仍走下面的失败分支。
+          return this.retireHeartbeat(schedule, ctx, row.status);
         } else {
           const errMsg = `target session not available (${row?.status ?? 'missing'})`;
           // exemptRunId=本轮自己:pause 会 abortInflightAndWait,本 run 已在
@@ -1318,9 +1340,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 6. send 并在 onAccepted 中落库 user prompt（不要 close session）。
     // onAccepted 失败表示产品层输入没有完成接受，必须按 pre-dispatch failure 收口，
     // 不继续等待 terminal event，避免无人值守 run 永久挂起。
-    // 静默运行:成功 run 默认已由 scheduler 标记为静默;这里只给 agent 一条隐藏协议,
-    // 告知"有事才主动上报"。落库仍保留用户原始 prompt,避免运行历史暴露工具协议。
-    const promptToSend = `${schedule.prompt}${holder.preRunHookOutput ?? ''}${
+    // 每轮都把 ctx.firedAt 作为隐藏运行上下文交给 agent,避免模型拿会话 current_date
+    // 覆盖调度器已经落定的时间窗口。静默运行:成功 run 默认已由 scheduler 标记为
+    // 静默;这里只给 agent 一条隐藏协议,告知"有事才主动上报"。落库仍保留用户原始
+    // prompt,避免运行历史暴露工具协议。
+    const promptToSend = `${schedule.prompt}${holder.preRunHookOutput ?? ''}${buildScheduledRunContextInstruction(schedule, ctx)}${
       schedule.silentWhenIdle ? buildSilentRunInstruction() : ''
     }`;
     let sendError: string | undefined;
@@ -1433,9 +1457,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
             await createMessage(session.id, {
               clientId: randomUUID(),
               role: 'user',
-              content: schedule.silentWhenIdle
-                ? `${UI_ACTION_TRIGGER_PREFIX}${schedule.prompt}`
-                : schedule.prompt,
+              // 自动运行保留完整聊天过程：静默只关完成通知，任务里照常展示用户指令。
+              content: schedule.prompt,
               agentMeta: { origin },
             });
           } catch (err) {
@@ -1551,7 +1574,14 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 正常结束(没 abort),listener 仍持有 session 引用,会阻止 GC。手动摘干净。
     ctx.signal.removeEventListener('abort', onAbort);
 
-    return this.finalizeRun(schedule, ctx, session.id, runError, waiter.getAssistantText());
+    return this.finalizeRun(
+      schedule,
+      ctx,
+      session.id,
+      runError,
+      waiter.getAssistantText(),
+      waiter.finalTextMatchesStream(),
+    );
   }
 
   /**
@@ -1686,7 +1716,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
   ): Promise<FireResult> {
     const sq = this.deps.schedulerQueue;
     if (!sq) throw new Error('fireHeartbeatViaQueue requires schedulerQueue dep');
-    const promptToSend = `${schedule.prompt}${holder.preRunHookOutput ?? ''}${
+    const promptToSend = `${schedule.prompt}${holder.preRunHookOutput ?? ''}${buildScheduledRunContextInstruction(schedule, ctx)}${
       schedule.silentWhenIdle ? buildSilentRunInstruction() : ''
     }`;
     const origin = {
@@ -1804,9 +1834,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     const enqueueResult = await sq.enqueuePrompt({
       sessionId,
       text: promptToSend,
-      persistedContent: schedule.silentWhenIdle
-        ? `${UI_ACTION_TRIGGER_PREFIX}${schedule.prompt}`
-        : schedule.prompt,
+      persistedContent: schedule.prompt,
       origin,
       onAccepted: async () => {
         dispatched = true;
@@ -2101,7 +2129,14 @@ export class MakerScheduleRunner implements ScheduleRunner {
       assistantText = activeWaiter.getAssistantText();
     }
     ctx.signal.removeEventListener('abort', onAbort);
-    return this.finalizeRun(schedule, ctx, sessionId, runError, assistantText);
+    return this.finalizeRun(
+      schedule,
+      ctx,
+      sessionId,
+      runError,
+      assistantText,
+      activeWaiter?.finalTextMatchesStream() ?? false,
+    );
   }
 
   /**
@@ -2307,6 +2342,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     sessionId: string,
     runError: string | undefined,
     assistantText: string,
+    finalTextMatchesStream: boolean,
   ): Promise<FireResult> {
     const finalRun: ScheduleRun = {
       id: ctx.runId,
@@ -2338,6 +2374,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 用户主动 pause/delete 的那条路径本来也不该弹成功 —— 引擎记 aborted 且不通知,
     // 语义一致。
     const successAfterAbort = finalRun.status === 'success' && ctx.signal.aborted;
+    // 聊天过程照常经 text 事件落库；只有最终答复没出现在流里（只在 done 上发布，
+    // 或 done 的权威答复替换了半截流式文本）时才补存一条，避免重复。静默只关通知，
+    // 不吞这条答复。
+    const missingFinalReply =
+      !finalTextMatchesStream && finalRun.status === 'success' && !!assistantText.trim();
     let reportPersistFailed = false;
     if (abandoned) {
       this.deps.logger.info?.(
@@ -2349,7 +2390,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         '[runner] run was aborted; suppressing the contradictory success notification',
         { scheduleId: schedule.id, runId: ctx.runId },
       );
-    } else if (silenced) {
+    } else if (silenced && !missingFinalReply) {
       this.deps.logger.info?.('[runner] run silenced; skipping completion notification', {
         scheduleId: schedule.id,
         runId: ctx.runId,
@@ -2362,13 +2403,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
       //
       // 认领不看投递结果:notifier 自己已做兜底,throw 也当投过处理 —— 引擎补发解决不了
       // notifier 坏掉的问题,重复打扰用户更没意义。
-      ctx.onRunnerNotified?.(finalRun.status === 'success' ? 'success' : 'failure');
+      if (!silenced) ctx.onRunnerNotified?.(finalRun.status === 'success' ? 'success' : 'failure');
       const ownerScope = captureDataOwnerBroadcastScope();
-      // 静默任务走到这一支,说明 agent 主动叫醒了(schedule_notify_current_run),
-      // 有值得看的结果。把它整理成一条干净的最终报告落库,而不是让用户翻遍这一轮
-      // 全部工具调用去拼结论。落库失败必须让这一轮改判失败并重新走失败通知 ——
-      // 否则 agent 判定"已上报"，但用户其实什么都没收到。
-      if (schedule.silentWhenIdle && finalRun.status === 'success' && assistantText.trim()) {
+      // 最终答复不在已落库的流式文本里时补存一条。落库失败必须让这一轮改判失败并
+      // 重新走失败通知 —— 否则用户在任务里看不到这一轮的结论。
+      if (missingFinalReply) {
         try {
           await createMessage(
             sessionId,
@@ -2402,7 +2441,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
         }
       }
       try {
-        if (isDataOwnerBroadcastScopeCurrent(ownerScope) && !(finalRun.status === 'success' && ctx.signal.aborted)) {
+        if (
+          (!silenced || reportPersistFailed) &&
+          isDataOwnerBroadcastScopeCurrent(ownerScope) &&
+          !(finalRun.status === 'success' && ctx.signal.aborted)
+        ) {
           await this.deps.notifier.notify(schedule, finalRun);
         }
       } catch (err) {
@@ -2431,18 +2474,12 @@ export class MakerScheduleRunner implements ScheduleRunner {
    * 不再按静默时长猜完成。
    */
   private createTurnCompletionWaiter(
-    session: Pick<Awaited<ReturnType<Maker['createSession']>>, 'id' | 'onEvent'> & {
-      beginTurnContinuationWait?: (continuationId?: number) => TurnContinuationState | null;
-      onTurnContinuationChange?: (
-        listener: (continuationId: number, state: TurnContinuationState) => void,
-      ) => () => void;
-      onStatusChange?: (
-        listener: (status: 'active' | 'aborting' | 'closed' | 'error') => void,
-      ) => () => void;
-    },
+    initialSession: Session,
     options: TurnCompletionWaiterOptions,
   ): TurnCompletionWaiter {
+    const sessionId = initialSession.id;
     let assistantText = '';
+    let finalTextMatchesStream = false;
     let stopped = false;
     let stopListeningTurn: (() => void) | undefined;
     const turnFinished = new Promise<void>((resolve, reject) => {
@@ -2451,8 +2488,10 @@ export class MakerScheduleRunner implements ScheduleRunner {
       let pendingSettleUnsub: (() => void) | undefined;
       let pendingContinuationUnsub: (() => void) | undefined;
       let autoResumeFailureUnsub: (() => void) | undefined;
+      let makerLifecycleUnsub: (() => void) | undefined;
       let off: () => void = () => undefined;
       let offStatus: () => void = () => undefined;
+      let currentSession: Session | null = null;
       let settled = false;
       const clearInterruptedDoneTimer = (): void => {
         if (interruptedDoneTimer) {
@@ -2462,19 +2501,27 @@ export class MakerScheduleRunner implements ScheduleRunner {
       };
       const isCurrentAutoResumePending = (): boolean =>
         this.deps.schedulerQueue?.isAutoResumePending?.(
-          session.id,
+          sessionId,
           options.origin.runId,
         ) === true;
+      const clearSessionListeners = (): void => {
+        pendingContinuationUnsub?.();
+        pendingContinuationUnsub = undefined;
+        off();
+        off = () => undefined;
+        offStatus();
+        offStatus = () => undefined;
+        currentSession = null;
+      };
       const cleanup = (): void => {
         clearInterruptedDoneTimer();
         pendingSettleUnsub?.();
         pendingSettleUnsub = undefined;
-        pendingContinuationUnsub?.();
-        pendingContinuationUnsub = undefined;
         autoResumeFailureUnsub?.();
         autoResumeFailureUnsub = undefined;
-        off();
-        offStatus();
+        makerLifecycleUnsub?.();
+        makerLifecycleUnsub = undefined;
+        clearSessionListeners();
         stopListeningTurn = undefined;
       };
       const finish = (): void => {
@@ -2489,11 +2536,29 @@ export class MakerScheduleRunner implements ScheduleRunner {
         cleanup();
         reject(err);
       };
-      offStatus = session.onStatusChange?.((status) => {
+
+      const onSessionStatus = (
+        owner: Session,
+        status: 'active' | 'aborting' | 'closed' | 'error',
+      ): void => {
+        if (owner !== currentSession) return;
         if (status !== 'closed' && status !== 'error') return;
+        if (isCurrentAutoResumePending()) {
+          // AutoResumeBookkeeping owns the retry decision. A dead provider instance is
+          // therefore not the logical run terminal: detach from it and wait for Maker's
+          // existing same-id lazy rebuild. No second recovery state or timer lives here.
+          clearSessionListeners();
+          this.deps.logger.info?.(
+            '[runner] scheduler session instance ended during auto-resume; waiting for replacement',
+            { sessionId, runId: options.origin.runId, status },
+          );
+          return;
+        }
         fail(new Error(`scheduler session ended without a terminal event (${status})`));
-      }) ?? (() => undefined);
-      off = session.onEvent((ev: AgentEvent) => {
+      };
+
+      const onSessionEvent = (owner: Session, ev: AgentEvent): void => {
+        if (owner !== currentSession) return;
         // 一个绑定会话可能在自动续跑退避期间被用户接管。waiter 只消费本 run
         // 的 scheduler turn（初始派发与 autoResume 都保留同一 origin）；其它 run、
         // 手动消息与 /compact 的事件既不能刷新本 run 的存活时间，也不能改写结果。
@@ -2519,6 +2584,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         if (ev.type === 'text') {
           const data = ev.data as { text?: string; isFinal?: boolean } | null;
           if (data && typeof data.text === 'string') {
+            if (data.text.trim()) finalTextMatchesStream = true;
             if (data.isFinal) assistantText = data.text;
             else assistantText += data.text;
           }
@@ -2527,9 +2593,19 @@ export class MakerScheduleRunner implements ScheduleRunner {
         if (ev.type === 'done') {
           // 某些 provider 只在 done 上发布权威最终答案(比如流被截断后);
           // 不要重放之前的过程文本。
+          // Codex done 带 result（最终回答原文）时以它为准，运行记录的结果即最终回答。
           const terminal = ev.data as { result?: unknown; finalText?: unknown } | null;
-          if (typeof terminal?.result === 'string') assistantText = terminal.result;
-          else if (typeof terminal?.finalText === 'string') assistantText = terminal.finalText;
+          const canonical =
+            typeof terminal?.result === 'string'
+              ? terminal.result
+              : typeof terminal?.finalText === 'string'
+                ? terminal.finalText
+                : undefined;
+          if (canonical !== undefined) {
+            finalTextMatchesStream =
+              finalTextMatchesStream && assistantText.trim() === canonical.trim();
+            assistantText = canonical;
+          }
           if (ignorePairedInterruptedDone) {
             ignorePairedInterruptedDone = false;
             clearInterruptedDoneTimer();
@@ -2548,7 +2624,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
           const continuationId = ev.turnContinuationId;
           const continuationState = continuationId === undefined
             ? null
-            : session.beginTurnContinuationWait?.(continuationId) ?? null;
+            : owner.beginTurnContinuationWait?.(continuationId) ?? null;
           if (continuationState === 'cancelled') {
             // Provider already observed an explicit stop/teardown. Session
             // gets a separate ordered boundary; this run can settle now.
@@ -2559,7 +2635,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
             // 当前 SDK turn 已结束，但 provider 确认 wake 任务会自动续开下一
             // turn —— 不定格，等待续 turn 自己的 done。
             pendingContinuationUnsub?.();
-            pendingContinuationUnsub = session.onTurnContinuationChange?.(
+            pendingContinuationUnsub = owner.onTurnContinuationChange?.(
               (changedContinuationId, state) => {
                 if (
                   state !== 'cancelled' ||
@@ -2574,17 +2650,17 @@ export class MakerScheduleRunner implements ScheduleRunner {
             );
             this.deps.logger.info?.(
               '[runner] turn done with pending provider continuation; deferring run finalization',
-              { sessionId: session.id },
+              { sessionId },
             );
             return;
           }
           if (isSilentStopDone) {
             this.deps.logger.info?.(
               '[runner] silent-stop done deferred; waiting for auto-resume or settled',
-              { sessionId: session.id },
+              { sessionId },
             );
             pendingSettleUnsub?.();
-            pendingSettleUnsub = onSilentStopSettled(session.id, (_sid, reason) => {
+            pendingSettleUnsub = onSilentStopSettled(sessionId, (_sid, reason) => {
               pendingSettleUnsub?.();
               pendingSettleUnsub = undefined;
               if (reason === 'exhausted') {
@@ -2613,9 +2689,34 @@ export class MakerScheduleRunner implements ScheduleRunner {
             if (!claimed) fail(new Error(error));
           });
         }
-      });
+      };
+
+      const bindSession = (nextSession: Session): void => {
+        if (settled || nextSession.id !== sessionId || currentSession === nextSession) return;
+        clearSessionListeners();
+        currentSession = nextSession;
+        offStatus =
+          nextSession.onStatusChange?.((status) => onSessionStatus(nextSession, status)) ??
+          (() => undefined);
+        off = nextSession.onEvent((event) => onSessionEvent(nextSession, event));
+      };
+
+      // Maker is already the source of truth for same-business-id Session replacement.
+      // Subscribe before the turn can fail so a fast lazy rebuild cannot be missed.
+      makerLifecycleUnsub =
+        this.deps.maker.on?.((event) => {
+          if (
+            event.type !== 'session:created' ||
+            event.session.id !== sessionId ||
+            !isCurrentAutoResumePending()
+          ) {
+            return;
+          }
+          bindSession(event.session);
+        }) ?? (() => undefined);
+      bindSession(initialSession);
       autoResumeFailureUnsub = this.deps.schedulerQueue?.onAutoResumeFailed?.(
-        session.id,
+        sessionId,
         options.origin.runId,
         () => fail(new Error('scheduled task auto-resume failed')),
       );
@@ -2633,6 +2734,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         stopListeningTurn = undefined;
       },
       getAssistantText: (): string => assistantText,
+      finalTextMatchesStream: (): boolean => finalTextMatchesStream,
     };
   }
 
@@ -2672,6 +2774,44 @@ export class MakerScheduleRunner implements ScheduleRunner {
 }
 
 /**
+ * 每次 fire 注入的权威时间上下文。UI / DB 仍展示用户原始 prompt；这里只让 agent
+ * 明确知道本轮 run.firedAt；具体查询时间范围仍由任务 prompt 决定。
+ * 采用 epoch ms + UTC ISO，避免 UTC 日期与任务时区的壁钟日期被直接比较。
+ */
+export function buildScheduledRunContextInstruction(
+  schedule: Pick<Schedule, 'timezone'>,
+  ctx: Pick<FireContext, 'firedAt'>,
+): string {
+  const zonedParts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: schedule.timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(ctx.firedAt)
+      .filter((part) => part.type !== 'literal')
+      .map((part) => [part.type, part.value]),
+  );
+  const hour = zonedParts.hour === '24' ? '00' : zonedParts.hour;
+  const firedAtInScheduleTimezone = `${zonedParts.year}-${zonedParts.month}-${zonedParts.day}T${hour}:${zonedParts.minute}:${zonedParts.second}[${schedule.timezone}]`;
+  return [
+    '',
+    '',
+    '---',
+    '[Scheduled run context]',
+    `firedAtEpochMs: ${ctx.firedAt}`,
+    `firedAtUtc: ${new Date(ctx.firedAt).toISOString()}`,
+    `firedAtInScheduleTimezone: ${firedAtInScheduleTimezone}`,
+    'These timestamps identify when this run was triggered, not when a queued run started processing. Use the task instructions to determine the requested time range.',
+  ].join('\n');
+}
+
+/**
  * 静默运行任务在每次 fire 时由 runner 追加到模型输入末尾的隐藏协议。UI / DB
  * 仍展示用户原始 prompt。注意:这是 per-fire user message suffix,不是系统提示词
  * (不进 system 段,不影响 prompt cache 前缀)。
@@ -2679,10 +2819,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
 export function buildSilentRunInstruction(): string {
   return [
     '\n\n---\n[Silent scheduled run]',
-    'Successful checks without changes stay quiet. Do not announce checks or routine progress. ' +
-      'If there is a new actionable result, a check failure, or this is an explicit ' +
-      'reminder/scheduled delivery, call beatrice_scheduler call_tool({ name: "schedule_notify_current_run", args: {} }), ' +
-      'then write the concise final report. Only that final report is published.',
+    'Successful runs do not notify by default. Chat instructions, progress, tool activity and results remain visible in the task. ' +
+      'If this run needs user attention, call beatrice_scheduler call_tool({ name: "schedule_notify_current_run", args: {} }).',
   ].join('');
 }
 

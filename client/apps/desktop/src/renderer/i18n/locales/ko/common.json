@@ -6212,9 +6212,10 @@
       "dismissTitle": "이 중단 알림 닫기"
     },
     "unreadFailedScheduleBanner": {
-      "text": "이 예약 작업이 완료되지 않았습니다.",
-      "markAsRead": "읽음으로 표시",
-      "markAsReadTitle": "이 실패 읽지 않음 표시를 지웁니다"
+      "text": "일부 예약 작업이 완료되지 않았습니다. 실행 기록을 확인하세요.",
+      "precheck": "자동 확인이 일시적으로 차단되었습니다.",
+      "rateLimited": "요청 한도 초과로 자동 확인이 일시적으로 차단되었습니다.",
+      "dismissTitle": "지난 실패 알림 닫기"
     },
     "worktreeRestoreBanner": {
       "text": "이 세션의 워크트리가 정리되었습니다(디렉터리가 존재하지 않음).",
@@ -7991,7 +7992,7 @@
         "enable": "사용",
         "tooltip": "작업이 트리거될 때 이 스크립트를 먼저 실행합니다. 종료 코드 0이면 이번 회차를 진행하고, 종료 코드 2면 이번 회차를 건너뜁니다(Agent를 시작하지 않고 토큰도 사용하지 않음). 스크립트 오류나 시간 초과 시에는 실행을 차단하고 실패 결과를 기록합니다. 스크립트는 작업 디렉터리에서 실행됩니다. Windows에서는 명시적 인터프리터(예: node check.mjs)를 사용하세요.",
         "infoAria": "사전 검사 규칙 보기",
-        "protocol": "스크립트 작성 규칙: 종료 코드 0 = 이번 회차 실행, 종료 코드 2 = 이번 회차 건너뜀(사용량 소모 없음). 그 외 종료 코드, 오류, 시간 초과는 실행을 차단합니다",
+        "protocol": "스크립트 작성 규칙: 종료 코드 0 = 이번 회차 실행, 종료 코드 2 = 이번 회차 건너뜀(사용량 소모 없음). 그 외 종료 코드, 오류, 시간 초과는 실행을 차단합니다. 확인이 완전히 성공한 경우(처리할 내용이 없어 건너뛰는 경우 포함), exit 0/2 전에 stdout의 별도 줄에 BEATRICE_PRECHECK_OK를 출력하세요. 이전 사전 확인 경고만 해제하며 실행 실패는 해제하지 않습니다. 요청 제한으로 대기 중이거나 확인이 불완전한 경우에는 출력하지 마세요.",
         "commandPlaceholder": "node scripts/schedule-checks/check.mjs",
         "test": "테스트",
         "testing": "테스트 중…",
@@ -8040,7 +8041,9 @@
         "selectProject": "프로젝트 디렉토리를 선택하세요",
         "modelUnavailable": "모델 {{model}}을 더 이상 사용할 수 없습니다. 다른 모델을 선택하세요.",
         "reasoningInvalid": "Reasoning은 {{values}} 중 하나여야 합니다",
-        "preRunHookCommandRequired": "사전 검사 스크립트 명령을 입력하세요"
+        "preRunHookCommandRequired": "사전 검사 스크립트 명령을 입력하세요",
+        "templateParamRequired": "{{label}}을(를) 입력하세요",
+        "templateApplyFailed": "템플릿을 적용할 수 없습니다. 매개변수를 확인한 후 다시 시도하세요."
       }
     },
     "chips": {
@@ -8071,7 +8074,7 @@
         "intervalChip": "완료 후 대기 · {{schedule}}"
       },
       "scheduleMenu": {
-        "intervalMinutes": "Minutes (N분마다)",
+        "intervalMinutes": "분 (N분마다)",
         "interval": "Hourly (N시간마다)",
         "daily": "Daily (매일)",
         "weekdays": "Weekdays (평일)",
@@ -8092,7 +8095,10 @@
         "minuteLabel": "분",
         "scheduleHourAria": "스케줄 시간",
         "scheduleMinuteAria": "스케줄 분",
-        "openTimePickerAria": "시간 선택기 열기"
+        "intervalMinutesAria": "반복 간격(분)",
+        "openTimePickerAria": "시간 선택기 열기",
+        "minuteIntervalHint": "1시간을 나눌 수 있는 분 간격만 사용할 수 있습니다: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30분. 60분은 ‘1시간마다’를 선택하세요.",
+        "unsupportedMinuteInterval": "이 작업은 {{count}}분의 이전 Cron 설정을 사용 중입니다. 사용 가능한 간격을 선택해 수정하세요."
       },
       "model": {
         "loading": "모델 로드 중…",

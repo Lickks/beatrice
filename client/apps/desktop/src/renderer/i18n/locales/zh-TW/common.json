@@ -6238,9 +6238,10 @@
       "dismissTitle": "關閉此中斷提示"
     },
     "unreadFailedScheduleBanner": {
-      "text": "這次定時任務沒有完成。",
-      "markAsRead": "標為已讀",
-      "markAsReadTitle": "清除這條失敗未讀"
+      "text": "此前有定時任務未完成，可查看執行記錄。",
+      "precheck": "自動檢查暫時受阻。",
+      "rateLimited": "自動檢查暫時受阻：請求限流。",
+      "dismissTitle": "關閉歷史失敗提示"
     },
     "worktreeRestoreBanner": {
       "text": "該任務的 worktree 已被回收（目錄不存在）。",
@@ -8019,7 +8020,7 @@
         "enable": "啟用",
         "tooltip": "任務觸發時先執行該指令碼：退出碼 0 放行本輪；退出碼 2 跳過本輪（不啟動 Agent、不消耗 token）；指令碼報錯或超時將阻止執行並記錄失敗結果。指令碼在任務工作目錄下執行，Windows 上請寫顯式直譯器（如 node check.mjs）。",
         "infoAria": "檢視前置檢查規則",
-        "protocol": "指令碼寫法：結束時退出碼 0 = 本輪執行任務，退出碼 2 = 本輪跳過（不消耗用量）；其他退出碼、報錯或超時會阻止執行",
+        "protocol": "指令碼寫法：結束時退出碼 0 = 本輪執行任務，退出碼 2 = 本輪跳過（不消耗用量）；其他退出碼、報錯或超時會阻止執行。檢查完整成功後（包括正常無事可做），在 exit 0/2 前向 stdout 單獨輸出一行 BEATRICE_PRECHECK_OK，僅恢復先前的檢查警告，不恢復執行失敗；限流退避或檢查不完整時不要輸出。",
         "commandPlaceholder": "node scripts/schedule-checks/check.mjs",
         "test": "測試",
         "testing": "測試中…",
@@ -8068,7 +8069,9 @@
         "selectProject": "請選擇專案目錄",
         "modelUnavailable": "模型 {{model}} 已不可用，請重新選擇",
         "reasoningInvalid": "Reasoning 必須是 {{values}} 之一",
-        "preRunHookCommandRequired": "請填寫前置檢查指令碼命令"
+        "preRunHookCommandRequired": "請填寫前置檢查指令碼命令",
+        "templateParamRequired": "請填寫{{label}}",
+        "templateApplyFailed": "無法套用模板，請檢查參數後重試"
       }
     },
     "chips": {
@@ -8099,7 +8102,7 @@
         "intervalChip": "完成後計時 · {{schedule}}"
       },
       "scheduleMenu": {
-        "intervalMinutes": "Minutes（每 N 分鐘）",
+        "intervalMinutes": "分鐘（每 N 分鐘）",
         "interval": "Hourly（每 N 小時）",
         "daily": "Daily（每天）",
         "weekdays": "Weekdays（工作日）",
@@ -8120,7 +8123,10 @@
         "minuteLabel": "分鐘",
         "scheduleHourAria": "計劃小時",
         "scheduleMinuteAria": "計劃分鐘",
-        "openTimePickerAria": "開啟時間選擇器"
+        "intervalMinutesAria": "重複間隔（分鐘）",
+        "openTimePickerAria": "開啟時間選擇器",
+        "minuteIntervalHint": "僅支援可整除 60 的分鐘間隔：1、2、3、4、5、6、10、12、15、20、30 分鐘；60 分鐘請選擇「每 1 小時」。",
+        "unsupportedMinuteInterval": "目前任務使用了 {{count}} 分鐘的舊 Cron 設定；請選擇可用的間隔來修正。"
       },
       "model": {
         "loading": "載入模型中…",

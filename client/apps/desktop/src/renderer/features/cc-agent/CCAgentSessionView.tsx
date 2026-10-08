@@ -87,8 +87,9 @@ import { ErrorBanner } from '@/components/chat/ErrorBanner';
 import {
   ErrorTailErrorBanner,
   InterruptedTurnBanner,
-  UnreadFailedScheduleBanner,
 } from '@/components/chat/InterruptedTurnBanner';
+import { UnreadFailedScheduleBanner } from '@/components/chat/UnreadFailedScheduleBanner';
+import { useReadFailedScheduleRuns } from '@/features/scheduler/hooks/useReadFailedScheduleRuns';
 import { useAutomationScheduleSessionInfo } from './hooks/useAutomationScheduleSessionIndex';
 import { markScheduleRunsReadAndSync } from '../scheduler/lib/scheduleRunReadSync';
 import { useBackgroundBashTasks } from '@/hooks/useBackgroundBashTasks';
@@ -1698,7 +1699,7 @@ export function CCAgentSessionView({
   // device-link 远程会话用被控端经隧道带来的 providers(per-provider,fast 判定与本地同口径)。
   // AWB 会话用 Server catalog 合成 ProviderView。
   const { providers: localProviders } = useProviders();
-  const { mode: authMode, user: authUser } = useAuth();
+  const { mode: authMode, user: authUser, dataOwnerId } = useAuth();
   const { providers: deviceProviders } = useDeviceProviders(remoteDeviceId);
   // `ssh://host/dir` 项目的模型同样来自 Server catalog(本机 provider 目录里根本没有
   // 它的来源), 只按 remoteHostId 判会让 SSH 会话拿不到模型列表。口径与输入框一致。
@@ -1891,6 +1892,7 @@ export function CCAgentSessionView({
   const scheduleSessionInfo = useAutomationScheduleSessionInfo(sessionId);
   const unreadFailedScheduleRunIds =
     scheduleSessionInfo?.unreadFailedRunIds ?? EMPTY_UNREAD_FAILED_RUN_IDS;
+  useReadFailedScheduleRuns(unreadFailedScheduleRunIds, viewVisible && historyLoaded);
   const currentUnreadFailedRunId =
     scheduleSessionInfo?.latestUnreadFailedRunId ?? unreadFailedScheduleRunIds[0];
   const markCurrentUnreadFailedScheduleRun = useCallback(async (): Promise<boolean> => {
@@ -1904,9 +1906,6 @@ export function CCAgentSessionView({
     );
     return false;
   }, [currentUnreadFailedRunId, t]);
-  const handleUnreadFailedScheduleDismiss = useCallback(() => {
-    void markCurrentUnreadFailedScheduleRun();
-  }, [markCurrentUnreadFailedScheduleRun]);
   const errorTailMsg = useMemo(() => {
     const last = messages.length > 0 ? messages[messages.length - 1] : undefined;
     return last && last.role === 'error' && !last.errorDismissed ? last : null;
@@ -4625,7 +4624,8 @@ export function CCAgentSessionView({
 
             {!errorTailMsg &&
               !interruptedFromSession &&
-              unreadFailedScheduleRunIds.length > 0 &&
+              scheduleSessionInfo?.hasFailedRun &&
+              scheduleSessionInfo.latestFailedRun &&
               !syntheticContinuationPending &&
               !error &&
               !credentialSwitchWait &&
@@ -4633,7 +4633,10 @@ export function CCAgentSessionView({
               !agentStatus.isRunning &&
               sessionId && (
                 <UnreadFailedScheduleBanner
-                  onDismiss={handleUnreadFailedScheduleDismiss}
+                  key={sessionId}
+                  dataOwnerId={dataOwnerId}
+                  sessionId={sessionId}
+                  latestFailedRun={scheduleSessionInfo.latestFailedRun}
                   style={{ width: inputWidth }}
                   className="py-1"
                 />

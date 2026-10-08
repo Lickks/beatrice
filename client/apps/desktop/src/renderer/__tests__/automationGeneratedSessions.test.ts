@@ -513,13 +513,13 @@ describe('automation-generated sessions', () => {
     ).toEqual(['ok']);
   });
 
-  it('surfaces unread failed schedule runs as an in-session mark-as-read banner', () => {
+  it('routes historical failures to the seen receipt while keeping retry scoped to one run', () => {
     const sessionViewSource = readTextLf(
       new URL('../features/cc-agent/CCAgentSessionView.tsx', import.meta.url),
       'utf8',
     );
     const bannerSource = readTextLf(
-      new URL('../components/chat/InterruptedTurnBanner.tsx', import.meta.url),
+      new URL('../components/chat/UnreadFailedScheduleBanner.tsx', import.meta.url),
       'utf8',
     );
     const zh = JSON.parse(
@@ -527,17 +527,17 @@ describe('automation-generated sessions', () => {
     );
 
     expect(sessionViewSource).toContain('<UnreadFailedScheduleBanner');
-    expect(sessionViewSource).toContain('unreadFailedScheduleRunIds.length > 0');
+    expect(sessionViewSource).toContain('scheduleSessionInfo?.hasFailedRun');
     expect(sessionViewSource).toContain('useAutomationScheduleSessionInfo(sessionId)');
     expect(sessionViewSource).not.toContain('useAutomationScheduleSessionIndex()');
     expect(sessionViewSource).toContain('latestUnreadFailedRunId');
     expect(sessionViewSource).toContain('markScheduleRunsReadAndSync([currentUnreadFailedRunId])');
-    expect(sessionViewSource).not.toContain(
-      'void markScheduleRunsReadAndSync(unreadFailedScheduleRunIds)',
+    expect(sessionViewSource).toContain(
+      'useReadFailedScheduleRuns(unreadFailedScheduleRunIds, viewVisible && historyLoaded)',
     );
-    expect(bannerSource).toContain("t('chat.unreadFailedScheduleBanner.text')");
-    expect(zh.chat.unreadFailedScheduleBanner.text).toBe('这次定时任务没有完成。');
-    expect(zh.chat.unreadFailedScheduleBanner.markAsRead).toBe('标为已读');
+    expect(bannerSource).toContain('scheduleFailureMessageKey(latestFailedRun)');
+    expect(zh.chat.unreadFailedScheduleBanner.text).toBe('此前有定时任务未完成，可查看运行记录。');
+    expect(sessionViewSource).toContain('latestFailedRun={scheduleSessionInfo.latestFailedRun}');
   });
 
   it('maps a focused schedule to the status bucket that can reveal it', () => {

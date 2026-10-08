@@ -65,7 +65,6 @@ vi.mock('../runners/_shared', () => ({
 }));
 
 import { MakerScheduleRunner } from '../runner';
-import { UI_ACTION_TRIGGER_PREFIX } from '../../../shared/interruptedTurn.js';
 
 type SessionSendOptions = Parameters<Session['send']>[1];
 type SendImpl = (
@@ -221,41 +220,102 @@ describe('MakerScheduleRunner silent-run notification skip', () => {
     expect(sent.content).toContain('review changed');
     expect(sent.content).not.toContain('</data>');
     expect(mocks.createMessage.mock.calls[0][1].content).toBe(
-      `${UI_ACTION_TRIGGER_PREFIX}check the PR status`,
+      'check the PR status',
     );
   });
 
-  it.each([
-    [true, false],
-    [false, false],
-    [false, true],
-  ])(
-    'buffers quiet output and publishes only an opted-in final report (silenced=%s, terminalOnly=%s)',
-    async (silenced, terminalOnly) => {
+  it.each([true, false])(
+    'keeps task events visible without duplicating the streamed final report (silenced=%s)',
+    async (silenced) => {
       const h = createSessionHarness(acceptingSend());
       const { runner, notifier } = createRunnerHarness(h.session, { silenced });
       const promise = runner.fire(baseSchedule({ silentWhenIdle: true }), createFireContext());
       await vi.waitFor(() => expect(mocks.createMessage).toHaveBeenCalled());
-      h.emit({ type: 'text', data: { text: 'I will check now' } });
-      if (!terminalOnly) {
-        h.emit({ type: 'text', data: { text: 'A new review needs attention', isFinal: true } });
-      }
-      h.emit({
-        type: 'done',
-        data: terminalOnly ? { result: 'A new review needs attention' } : {},
-      });
+      h.emit({ type: 'text', data: { text: 'Review fixed', isFinal: true } });
+      h.emit({ type: 'done', data: { result: 'Review fixed' } });
       await promise;
-      const reports = mocks.createMessage.mock.calls.filter(([, body]) => body.role === 'assistant');
-      expect(reports).toHaveLength(silenced ? 0 : 1);
-      if (!silenced) {
-        expect(reports[0][1]).toMatchObject({
-          clientId: 'schedule-result:run-1',
-          content: 'A new review needs attention',
-        });
-      }
+      expect(mocks.createMessage.mock.calls[0][1].content).toBe('check the PR status');
+      expect(
+        mocks.createMessage.mock.calls.filter(([, body]) => body.role === 'assistant'),
+      ).toHaveLength(0);
       expect(notifier.notify).toHaveBeenCalledTimes(silenced ? 0 : 1);
     },
   );
+
+  it.each(
+    [true, false].flatMap((silenced) =>
+      ['result', 'finalText'].map((field) => ({ silenced, field })),
+    ),
+  )(
+    'saves terminal-only $field while preserving notification silence=$silenced',
+    async ({ silenced, field }) => {
+      const h = createSessionHarness(acceptingSend());
+      const { runner, notifier } = createRunnerHarness(h.session, { silenced });
+      const promise = runner.fire(baseSchedule({ silentWhenIdle: true }), createFireContext());
+      await vi.waitFor(() => expect(mocks.createMessage).toHaveBeenCalled());
+      h.emit({ type: 'done', data: { [field]: 'Final answer' } });
+      await promise;
+      expect(
+        mocks.createMessage.mock.calls.filter(([, body]) => body.role === 'assistant'),
+      ).toHaveLength(1);
+      expect(mocks.createMessage).toHaveBeenCalledWith(
+        h.session.id,
+        expect.objectContaining({
+          clientId: 'schedule-result:run-1',
+          content: 'Final answer',
+        }),
+        expect.anything(),
+      );
+      expect(notifier.notify).toHaveBeenCalledTimes(silenced ? 0 : 1);
+    },
+  );
+
+  it.each(
+    [true, false].flatMap((silenced) =>
+      ['result', 'finalText'].flatMap((field) =>
+        ['partial', 'deltas', 'final'].map((stream) => ({ silenced, field, stream })),
+      ),
+    ),
+  )(
+    'preserves canonical $field after $stream text (silenced=$silenced)',
+    async ({ silenced, field, stream }) => {
+      const h = createSessionHarness(acceptingSend());
+      const { runner, notifier } = createRunnerHarness(h.session, { silenced });
+      const fire = runner.fire(baseSchedule({ silentWhenIdle: true }), createFireContext());
+      await vi.waitFor(() => expect(mocks.createMessage).toHaveBeenCalled());
+      if (stream === 'partial') h.emit({ type: 'text', data: { text: 'Working on it' } });
+      if (stream === 'deltas') {
+        h.emit({ type: 'text', data: { text: 'Final ' } });
+        h.emit({ type: 'text', data: { text: 'answer' } });
+      }
+      if (stream === 'final') {
+        h.emit({ type: 'text', data: { text: 'Working on it' } });
+        h.emit({ type: 'text', data: { text: 'Final answer', isFinal: true } });
+      }
+      h.emit({ type: 'done', data: { [field]: 'Final answer' } });
+      await expect(fire).resolves.toMatchObject({ resultText: 'Final answer' });
+      const saved = mocks.createMessage.mock.calls.filter(([, body]) => body.role === 'assistant');
+      expect(saved).toHaveLength(stream === 'partial' ? 1 : 0);
+      if (stream === 'partial') expect(saved[0][1].content).toBe('Final answer');
+      expect(notifier.notify).toHaveBeenCalledTimes(silenced ? 0 : 1);
+    },
+  );
+
+  it('surfaces terminal-only persistence failures even when notifications were silent', async () => {
+    const h = createSessionHarness(acceptingSend());
+    const { runner, notifier } = createRunnerHarness(h.session, { silenced: true });
+    mocks.createMessage.mockImplementation(async (_id, body) => {
+      if (body.role === 'assistant') throw new Error('database unavailable');
+    });
+    const promise = runner.fire(baseSchedule({ silentWhenIdle: true }), createFireContext());
+    await vi.waitFor(() => expect(mocks.createMessage).toHaveBeenCalled());
+    h.emit({ type: 'done', data: { result: 'Final answer' } });
+    await expect(promise).rejects.toThrow('Scheduled result could not be saved');
+    expect(notifier.notify).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ status: 'failed' }),
+    );
+  });
 
   it('does not broadcast or notify into a new owner after persisting the final report', async () => {
     const h = createSessionHarness(acceptingSend());
@@ -461,7 +521,7 @@ describe('MakerScheduleRunner silent-run notification skip', () => {
     expect(h.vendorOptions[SCHEDULER_RUN_ID_VENDOR_OPTION]).toBeUndefined();
   });
 
-  it('silentWhenIdle=true → 发送隐藏主动上报协议,落库仍保留原始 prompt', async () => {
+  it('每轮发送权威 firedAt 上下文,静默任务再追加主动上报协议,落库仍保留原始 prompt', async () => {
     const h = createSessionHarness(acceptingSend());
     const { runner } = createRunnerHarness(h.session, { silenced: false });
 
@@ -479,16 +539,20 @@ describe('MakerScheduleRunner silent-run notification skip', () => {
       content: string;
     };
     expect(sent.content.startsWith('check the PR status')).toBe(true);
+    expect(sent.content).toContain('[Scheduled run context]');
+    expect(sent.content).toContain('firedAtEpochMs: 1700000000100');
+    expect(sent.content).toContain('firedAtUtc: 2023-11-14T22:13:20.100Z');
+    expect(sent.content).toContain('firedAtInScheduleTimezone: 2023-11-15T06:13:20[Asia/Shanghai]');
     expect(sent.content).toContain('schedule_notify_current_run');
-    expect(sent.content).toContain('Successful checks without changes stay quiet');
+    expect(sent.content).toContain('Successful runs do not notify by default');
     expect(sent.content).toContain('call_tool');
     expect(sent.content).toContain('args: {}');
     expect(sent.content).not.toContain('run-1');
     const [, body] = mocks.createMessage.mock.calls[0];
-    expect(body.content).toBe(`${UI_ACTION_TRIGGER_PREFIX}check the PR status`);
+    expect(body.content).toBe('check the PR status');
   });
 
-  it('silentWhenIdle=false → prompt 原样,不注入协议', async () => {
+  it('silentWhenIdle=false → 仍注入 firedAt 上下文,但不注入静默协议', async () => {
     const h = createSessionHarness(acceptingSend());
     const { runner } = createRunnerHarness(h.session, { silenced: false });
 
@@ -497,7 +561,43 @@ describe('MakerScheduleRunner silent-run notification skip', () => {
     const sent = (h.session.send as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
       content: string;
     };
-    expect(sent.content).toBe('check the PR status');
+    expect(sent.content.startsWith('check the PR status')).toBe(true);
+    expect(sent.content).toContain('[Scheduled run context]');
+    expect(sent.content).toContain('firedAtEpochMs: 1700000000100');
+    expect(sent.content).not.toContain('[Silent scheduled run]');
+    const [, body] = mocks.createMessage.mock.calls[0];
+    expect(body.content).toBe('check the PR status');
+  });
+
+  it('successive runs retain their own trigger time across Auckland DST and a UTC date boundary', async () => {
+    const h = createSessionHarness(acceptingSend());
+    const { runner } = createRunnerHarness(h.session, { silenced: false });
+    const schedule = baseSchedule({
+      timezone: 'Pacific/Auckland',
+      prompt: 'Find appointments for the next seven days',
+    });
+    const cases: Array<[string, string]> = [
+      ['2026-09-26T12:00:00.000Z', '2026-09-27T00:00:00[Pacific/Auckland]'],
+      ['2026-09-26T13:59:59.123Z', '2026-09-27T01:59:59[Pacific/Auckland]'],
+      ['2026-09-26T14:00:00.456Z', '2026-09-27T03:00:00[Pacific/Auckland]'],
+    ];
+    for (const [index, [utc, local]] of cases.entries()) {
+      const fire = runner.fire(schedule, {
+        ...createFireContext(`run-${index}`),
+        firedAt: Date.parse(utc),
+      });
+      await vi.waitFor(() => expect(mocks.createMessage).toHaveBeenCalledTimes(index + 1));
+      h.emit({ type: 'done', data: {} });
+      await fire;
+      const sent = (h.session.send as ReturnType<typeof vi.fn>).mock.calls[index][0] as {
+        content: string;
+      };
+      expect(sent.content).toContain(`firedAtEpochMs: ${Date.parse(utc)}`);
+      expect(sent.content).toContain(`firedAtUtc: ${utc}`);
+      expect(sent.content).toContain(`firedAtInScheduleTimezone: ${local}`);
+      expect(sent.content.startsWith(schedule.prompt)).toBe(true);
+      expect(mocks.createMessage.mock.calls[index][1].content).toBe(schedule.prompt);
+    }
   });
 
   it('failed + silenced → 仍然通知(fail-safe,异常必须可见)', async () => {

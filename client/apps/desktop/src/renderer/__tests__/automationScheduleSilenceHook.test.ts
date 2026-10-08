@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement, type PropsWithChildren } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SchedulerEvent } from '@cindy/maker-scheduler';
 
 import {
   resetAutomationScheduleOptimisticUnreadForTests,
   useAutomationScheduleSessionIndex,
+  usePublishedAutomationScheduleSessionIndex,
 } from '@/features/cc-agent/hooks/useAutomationScheduleSessionIndex';
+import { ScheduleSessionIndexOwner } from '@/features/scheduler/components/ScheduleSessionIndexOwner';
 import {
   addSessionAttention,
   clearSessionAttentionMany,
@@ -691,5 +695,80 @@ describe('useAutomationScheduleSessionIndex marker reconciliation', () => {
       expect(result.current.get('session-1')?.unreadFailedRunIds).toContain('run-failed');
     });
     expect(hasSessionAttention('session-1')).toBe(false);
+  });
+
+  it('publishes failure history without mounting a sidebar in a task window', async () => {
+    stubApiWithRuns([indexRun({ runId: 'aux-failure', status: 'failed', readAt: undefined })]);
+    const { result } = renderHook(() => usePublishedAutomationScheduleSessionIndex(), {
+      wrapper: ({ children }: PropsWithChildren) =>
+        createElement(
+          MemoryRouter,
+          { initialEntries: ['/cc-agent/session-1'] },
+          createElement(ScheduleSessionIndexOwner),
+          children,
+        ),
+    });
+    await waitFor(() =>
+      expect(result.current.get('session-1')).toMatchObject({
+        hasFailedRun: true,
+        unreadFailedRunIds: ['aux-failure'],
+      }),
+    );
+    expect(window.electronAPI.maker.schedule.listSidebarIndexRuns).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps read failure history without a red dot after reopening', async () => {
+    stubApiWithRuns([
+      indexRun({ runId: 'read-failure', status: 'failed', readAt: 30, firedAt: 10 }),
+      indexRun({ runId: 'latest-success', status: 'success', readAt: 30, firedAt: 20 }),
+    ]);
+    const view = renderHook(() => useAutomationScheduleSessionIndex());
+    await waitFor(() => {
+      expect(view.result.current.get('session-1')).toMatchObject({
+        hasFailedRun: true,
+        latestFailedRun: { runId: 'read-failure', firedAt: 10 },
+        hasUnreadFailedRun: false,
+        hasUnreadRun: false,
+        unreadRunIds: [],
+        unreadFailedRunIds: [],
+      });
+    });
+    view.unmount();
+    const reopened = renderHook(() => useAutomationScheduleSessionIndex());
+    await waitFor(() => {
+      expect(reopened.result.current.get('session-1')).toMatchObject({
+        hasFailedRun: true,
+        hasUnreadFailedRun: false,
+      });
+    });
+  });
+
+  it('drops recovered failure urgency and notice without marking the failure read', async () => {
+    stubApiWithRuns([
+      indexRun({ runId: 'failure', status: 'failed', readAt: undefined, firedAt: 10, failureRecovered: true }),
+      indexRun({ runId: 'success', status: 'success', readAt: undefined, firedAt: 20 }),
+    ]);
+    const { result } = renderHook(() => useAutomationScheduleSessionIndex());
+    await waitFor(() => expect(result.current.get('session-1')).toMatchObject({
+      hasUnreadFailedRun: false, hasFailedRun: false, hasUnreadRun: true,
+      unreadRunIds: ['success'], unreadFailedRunIds: [],
+    }));
+    expect(result.current.get('session-1')?.latestFailedRun).toBeUndefined();
+  });
+
+  it('selects the latest failure independently of read state and snapshot row order', async () => {
+    stubApiWithRuns([
+      indexRun({ runId: 'read-z', status: 'interrupted', readAt: 30, firedAt: 20 }),
+      indexRun({ runId: 'read-a', status: 'failed', readAt: 30, firedAt: 20 }),
+      indexRun({ runId: 'older-unread', status: 'failed', readAt: undefined, firedAt: 10 }),
+      indexRun({ runId: 'success', status: 'success', readAt: 30, firedAt: 25 }),
+    ]);
+    const { result } = renderHook(() => useAutomationScheduleSessionIndex());
+    await waitFor(() =>
+      expect(result.current.get('session-1')).toMatchObject({
+        latestFailedRun: { runId: 'read-z', firedAt: 20 },
+        latestUnreadFailedRunId: 'older-unread',
+      }),
+    );
   });
 });

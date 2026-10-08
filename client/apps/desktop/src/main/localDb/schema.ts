@@ -1100,6 +1100,45 @@ export const scheduleRuns = sqliteTable(
   },
   (t) => ({
     idxBySchedule: index('idx_schedule_runs_schedule').on(t.scheduleId, t.firedAt),
+    idxRunningSchedule: index('idx_schedule_runs_running_schedule')
+      .on(t.scheduleId)
+      .where(sql`${t.status} = 'running'`),
+    idxRunningHeartbeat: index('idx_schedule_runs_running_heartbeat')
+      .on(t.heartbeatAt)
+      .where(sql`${t.status} = 'running' AND ${t.heartbeatAt} IS NOT NULL`),
+    idxRunningLegacy: index('idx_schedule_runs_running_legacy')
+      .on(t.firedAt)
+      .where(sql`${t.status} = 'running' AND ${t.heartbeatAt} IS NULL`),
+    idxUnreadTerminal: index('idx_schedule_runs_unread_terminal')
+      .on(t.scheduleId, t.status, t.firedAt)
+      .where(
+        sql`${t.readAt} IS NULL AND ${t.status} IN ('success', 'failed', 'aborted', 'interrupted')`,
+      ),
+    idxSessionLatest: index('idx_schedule_runs_session_latest')
+      .on(t.sessionId, t.firedAt, t.id)
+      .where(sql`${t.sessionId} IS NOT NULL`),
+  }),
+);
+
+/**
+ * 自动化 Sidebar 索引用的物化"每 session 最新 run"映射，取代原来每次刷新都对
+ * 全表按 session 分组扫描最新行的写法（perf(desktop) #3556）。写路径与
+ * scheduleRuns 的落库/删除同事务维护，读路径只是一次主键 join，不随同一
+ * 任务的运行次数增长。
+ */
+export const scheduleSessionLatestRuns = sqliteTable(
+  'schedule_session_latest_runs',
+  {
+    sessionId: text('session_id')
+      .primaryKey()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    runId: text('run_id')
+      .notNull()
+      .references(() => scheduleRuns.id, { onDelete: 'cascade' }),
+    firedAt: integer('fired_at').notNull(),
+  },
+  (t) => ({
+    idxRun: uniqueIndex('idx_schedule_session_latest_runs_run').on(t.runId),
   }),
 );
 

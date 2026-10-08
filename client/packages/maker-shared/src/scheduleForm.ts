@@ -23,6 +23,9 @@ export const MOBILE_SCHEDULE_EFFORT_VALUES = [
   'ultra',
 ] as const;
 
+/** Minute steps that map to stable fixed slots across hour boundaries. */
+export const SUPPORTED_INTERVAL_MINUTES = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30] as const;
+
 export type MobileScheduleEffort = (typeof MOBILE_SCHEDULE_EFFORT_VALUES)[number];
 export type MobileScheduleRunMode = 'recurring' | 'manual';
 export type MobileScheduleSessionMode = 'fresh' | 'persistent' | 'bound';
@@ -41,7 +44,7 @@ export interface MobileScheduleDraft {
   timezone: string;
   intervalMinutes: string;
   /**
-   * 原任务的 intervalMs。表单只表达得了 1-59 分钟 / 整点小时,MCP 可以设出
+   * 原任务的 intervalMs。表单只表达得了能整除 60 的分钟间隔 / 整点小时,MCP 可以设出
    * 表单区间外的间隔(如 90 分钟),这时 intervalMinutes 折叠成 '' ——保存时
    * 必须能区分「表达不了」和「用户清空」,否则只改 prompt 也会静默清掉间隔
    * (copilot review 发现)。
@@ -404,18 +407,15 @@ export function buildMobileScheduleInput(draft: MobileScheduleDraft): RemoteSche
     },
   };
   if (draft.executionMode === 'script') {
-    // 仅运行脚本任务:引擎合并态校验对 script 模式拒绝 worktree/绑定/持续会话/
-    // silentWhenIdle 与非 project 工作区——表单残留或误操作的这些 agent-only
-    // 字段一律钉回 script 合法值,否则一个可见控件就能让整个保存失败(codex
-    // review 发现)。model/effort/fastMode 不带(= 不修改),targetSessionId 为
-    // undefined 时 JSON 序列化自然丢 key(= 不修改)。
+    // 脚本任务从移动端编辑时保留生命周期绑定的目标会话;仍在自己的项目
+    // cwd 下运行、不启动 agent turn。
     return {
       ...input,
       workspaceKind: 'project',
       workingDir: draft.workingDir.trim(),
       useWorktree: false,
       persistentSession: false,
-      targetSessionId: undefined,
+      targetSessionId: targetSessionId || undefined,
       silentWhenIdle: false,
     };
   }
@@ -640,7 +640,7 @@ function validateIntervalMinutes(
       'intervalMinutes',
       localizer,
       'devices.automations.presentation.validation.intervalUnsupported',
-      '分钟间隔只支持 1-59 分钟，或 1-23 小时的整点间隔',
+      '分钟间隔必须能整除 60：请选择 ' + SUPPORTED_INTERVAL_MINUTES.join('、') + ' 分钟，或 1-23 小时的整点间隔',
     );
   }
   return null;
@@ -655,7 +655,7 @@ function parseSupportedIntervalMinutes(value: string): number | null {
 
 function intervalMinutesToCronExpr(minutes: number): string | null {
   if (minutes === 1) return '* * * * *';
-  if (minutes >= 2 && minutes <= 59) return `*/${minutes} * * * *`;
+  if ((SUPPORTED_INTERVAL_MINUTES as readonly number[]).includes(minutes)) return `*/${minutes} * * * *`;
   if (minutes === 60) return '0 * * * *';
   if (minutes % 60 === 0) {
     const hours = minutes / 60;

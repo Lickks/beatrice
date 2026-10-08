@@ -6212,9 +6212,10 @@
       "dismissTitle": "この中断通知を閉じる"
     },
     "unreadFailedScheduleBanner": {
-      "text": "このスケジュール実行は完了しませんでした。",
-      "markAsRead": "既読にする",
-      "markAsReadTitle": "この失敗の未読を消す"
+      "text": "一部の自動実行が完了しませんでした。実行履歴をご確認ください。",
+      "precheck": "自動チェックが一時的に停止しています。",
+      "rateLimited": "リクエスト制限により自動チェックが一時的に停止しています。",
+      "dismissTitle": "過去の失敗通知を閉じる"
     },
     "worktreeRestoreBanner": {
       "text": "このセッションのワークツリーは回収されました（ディレクトリが存在しません）。",
@@ -7991,7 +7992,7 @@
         "enable": "有効化",
         "tooltip": "タスクの起動時にこのスクリプトを先に実行します。終了コード 0 で今回の実行を許可し、終了コード 2 で今回をスキップします（Agent は起動せず、トークンも消費しません）。スクリプトのエラーやタイムアウト時は実行を阻止し、失敗結果を記録します。スクリプトはタスクの作業ディレクトリで実行されます。Windows では明示的なインタープリタ（例: node check.mjs）を指定してください。",
         "infoAria": "事前チェックのルールを表示",
-        "protocol": "スクリプトの書き方:終了コード 0 = 今回タスクを実行、終了コード 2 = 今回はスキップ(使用量を消費しません)。その他の終了コード、エラー、タイムアウトは実行を阻止します",
+        "protocol": "スクリプトの書き方:終了コード 0 = 今回タスクを実行、終了コード 2 = 今回はスキップ(使用量を消費しません)。その他の終了コード、エラー、タイムアウトは実行を阻止します。チェックが正常に完了したら（処理対象がない場合も含む）、exit 0/2 の前に stdout の独立した行に BEATRICE_PRECHECK_OK を出力してください。過去の事前チェックの警告だけを解除し、実行失敗は解除しません。レート制限による待機中やチェックが不完全な場合は出力しないでください。",
         "commandPlaceholder": "node scripts/schedule-checks/check.mjs",
         "test": "テスト",
         "testing": "テスト中…",
@@ -8040,7 +8041,9 @@
         "selectProject": "プロジェクトディレクトリを選択してください",
         "modelUnavailable": "モデル {{model}} は利用できません。別のモデルを選択してください",
         "reasoningInvalid": "Reasoning は {{values}} のいずれかである必要があります",
-        "preRunHookCommandRequired": "事前チェックスクリプトのコマンドを入力してください"
+        "preRunHookCommandRequired": "事前チェックスクリプトのコマンドを入力してください",
+        "templateParamRequired": "{{label}}を入力してください",
+        "templateApplyFailed": "テンプレートを適用できませんでした。パラメータを確認して再試行してください。"
       }
     },
     "chips": {
@@ -8071,7 +8074,7 @@
         "intervalChip": "完了後に計時 · {{schedule}}"
       },
       "scheduleMenu": {
-        "intervalMinutes": "Minutes（N 分ごと）",
+        "intervalMinutes": "分（N 分ごと）",
         "interval": "Hourly（N 時間ごと）",
         "daily": "Daily（毎日）",
         "weekdays": "Weekdays（平日）",
@@ -8092,7 +8095,10 @@
         "minuteLabel": "分",
         "scheduleHourAria": "スケジュール時",
         "scheduleMinuteAria": "スケジュール分",
-        "openTimePickerAria": "時刻ピッカーを開く"
+        "intervalMinutesAria": "繰り返し間隔（分）",
+        "openTimePickerAria": "時刻ピッカーを開く",
+        "minuteIntervalHint": "1 時間を割り切れる分間隔のみ使用できます：1、2、3、4、5、6、10、12、15、20、30 分。60 分の場合は「1 時間ごと」を選択してください。",
+        "unsupportedMinuteInterval": "このタスクは {{count}} 分の旧 Cron 設定を使用しています。利用可能な間隔を選んで修正してください。"
       },
       "model": {
         "loading": "モデルを読み込み中…",
