@@ -54,6 +54,7 @@ import { toast } from '@/lib/toast';
 import { buildSessionDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
 import { buildSessionInfoPieces, SessionInfoMeta } from './SessionInfoMeta';
+import { TaskTagEditorPopover, TaskTagMenuSection } from '@/features/task-tags/TaskTagMenuSection';
 import { useTaskInfoWorktree } from './sessionWorktreeInfo';
 import { useTaskInfoFields } from '../hooks/useTaskInfoFields';
 import { highlightSegments } from '../lib/highlightSegments';
@@ -488,6 +489,8 @@ export const SessionItem = memo(function SessionItem({
   // 右键菜单弹出位置：null = 关闭；{x,y} = 在该屏幕坐标处弹出（fixed 定位的
   // 隐形 trigger 锚定到这里）。与 ProjectNode 同款 coordinate-anchored 模式。
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  // 「更多标签」编辑器锚在右键菜单原位;菜单关闭后才打开,两者不同时挂着。
+  const [tagEditorPos, setTagEditorPos] = useState<{ x: number; y: number } | null>(null);
 
   // Codex 风行内 archive 确认：archivePending=true 时右侧图标按钮被一个红色
   // "Confirm" 胶囊替换；4s 不动 or 点别处 → 自动撤回。第二次点击 Confirm 才真正
@@ -1154,6 +1157,12 @@ export const SessionItem = memo(function SessionItem({
             {isArchived ? (
               <>
                 {/* Archived 变体：Rename / Unarchive / [Copy Session ID submenu] / Delete */}
+                <TaskTagMenuSection
+                  sessionId={session.id}
+                  sessionTags={session.tags}
+                  onOpenEditor={() => setTagEditorPos(menuPos)}
+                />
+                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleRenameSelect}
@@ -1202,6 +1211,12 @@ export const SessionItem = memo(function SessionItem({
             ) : (
               <>
                 {/* 标准 / Pinned 变体：Pin↔Unpin / Rename / [Copy Session ID submenu] / Archived / Delete */}
+                <TaskTagMenuSection
+                  sessionId={session.id}
+                  sessionTags={session.tags}
+                  onOpenEditor={() => setTagEditorPos(menuPos)}
+                />
+                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handlePinSelect}
@@ -1247,6 +1262,14 @@ export const SessionItem = memo(function SessionItem({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+      )}
+
+      {tagEditorPos && (
+        <TaskTagEditorPopover
+          sessionId={session.id}
+          anchor={tagEditorPos}
+          onClose={() => setTagEditorPos(null)}
+        />
       )}
 
       {/* 导出 .cshare 弹窗:仅打开时挂载,避免侧栏每行常驻 Dialog 实例。 */}

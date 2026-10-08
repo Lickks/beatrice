@@ -45,6 +45,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   SquareTerminal,
+  Tags,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
@@ -55,6 +56,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { useSidebarMainViewMode, type SidebarMainViewMode } from '@/hooks/useSidebarCardMode';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -64,6 +66,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { ProjectNode as ProjectNodeData } from '../lib/projectGrouping';
+import { useTaskTagCatalog } from '@/features/task-tags/useTaskTagCatalog';
+import { useTaskTagFilter } from '@/features/task-tags/useTaskTagFilter';
+import { taskTagDisplayName } from '@/features/task-tags/taskTagDisplay';
 import { getRemoteProjectMachineIdentity } from '../lib/remoteProjectIdentity';
 import type {
   FilterGroupBy,
@@ -166,6 +171,7 @@ const TASK_INFO_OPTIONS: ReadonlyArray<Option<TaskInfoField>> = [
   { value: 'worktree', labelKey: 'ccAgent.sidebar.taskInfo.worktree', Icon: Folders },
   { value: 'tokens', labelKey: 'ccAgent.sidebar.taskInfo.tokens', Icon: Coins },
   { value: 'cost', labelKey: 'ccAgent.sidebar.taskInfo.cost', Icon: Wallet },
+  { value: 'tags', labelKey: 'ccAgent.sidebar.taskInfo.tags', Icon: Tags },
 ];
 
 /**
@@ -375,6 +381,10 @@ export function SidebarFilterPopover({
 
   // 任务信息复选(独立共享状态:列表行与本菜单同源,见 useTaskInfoFields)。
   const { fields: taskInfoFields, toggleField: toggleTaskInfoField } = useTaskInfoFields();
+  // 按标签筛选:本机标签目录 + 本机选中态(跨项目生效,与项目/状态筛选取交集)。
+  const { tags: taskTagCatalog } = useTaskTagCatalog();
+  const { selectedTagId, setSelectedTagId } = useTaskTagFilter();
+  const selectedTag = taskTagCatalog.find((tag) => tag.id === selectedTagId);
 
   // 主列表显示形态(独立于置顶段的三态设置,B 期拆分)。
   const { mode: mainViewMode, setMode: setMainViewMode } = useSidebarMainViewMode();
@@ -569,6 +579,41 @@ export function SidebarFilterPopover({
                 onSelect={() => setStatus(option.value)}
               />
             ))}
+          </MenuSubRow>
+
+          {/* ── 按标签筛选:选中某标签后侧栏只剩打了该标签的任务(跨项目)。 ── */}
+          <MenuSubRow
+            label={t('taskTags.filterHeading')}
+            value={selectedTag ? taskTagDisplayName(selectedTag, t) : t('taskTags.filterAll')}
+            valueEmphasized={!!selectedTag}
+            Icon={Tags}
+          >
+            <DropdownMenuCheckboxItem
+              checked={!selectedTag}
+              onSelect={(event) => {
+                event.preventDefault();
+                setSelectedTagId(null);
+              }}
+              className={cn(MENU_ITEM_CLASS, 'pl-8')}
+            >
+              <span className="truncate">{t('taskTags.filterAll')}</span>
+            </DropdownMenuCheckboxItem>
+            {taskTagCatalog.length > 0 && <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />}
+            <div className="max-h-[256px] overflow-y-auto">
+              {taskTagCatalog.map((tag) => (
+                <DropdownMenuCheckboxItem
+                  key={tag.id}
+                  checked={selectedTagId === tag.id}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    setSelectedTagId(selectedTagId === tag.id ? null : tag.id);
+                  }}
+                  className={cn(MENU_ITEM_CLASS, 'pl-8')}
+                >
+                  {taskTagDisplayName(tag, t)}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </div>
           </MenuSubRow>
 
           {/* ── 筛选（一行入口 → 二级三维度 + 重置） ── */}

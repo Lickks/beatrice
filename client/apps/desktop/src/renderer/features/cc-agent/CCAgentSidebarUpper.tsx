@@ -66,7 +66,6 @@ import { useOwnTopNavScrollableRows, useSidebarCollapsedState } from '../feature
 import { SidebarTopNav } from '@/components/sidebar/SidebarTopNav';
 import { SidebarFilterPopover } from './sidebar/SidebarFilterPopover';
 import { stripTrailingPathSeparators } from '../../../shared/pathText';
-import { useRefreshWorktrees } from '@/contexts/WorktreeContext';
 import {
   SessionAttentionUrgencyProvider,
   useSessionAttentionUrgencySet,
@@ -80,7 +79,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Tooltip } from '@/components/ui/tooltip';
+import { Tip, Tooltip } from '@/components/ui/tooltip';
 import * as sessionService from '@/lib/sessionService';
 import {
   AWB_DEFAULT_WORKDIR,
@@ -189,6 +188,9 @@ import {
 import { PinnedSection, type PinnedSidebarEntry } from './sidebar/sections/PinnedSection';
 import { ProjectNode as ProjectNodeView } from './sidebar/sections/ProjectNode';
 import { compareDialogueSessions, type DialogueSortBy } from './sidebar/sections/DialogueSection';
+import { DialogueStatusMenu } from './sidebar/sections/DialogueStatusMenu';
+import type { FilterStatus } from './hooks/useSidebarFilter';
+import { useTaskTagFilter } from '@/features/task-tags/useTaskTagFilter';
 import { holdSidebarViewedPriority, ProjectsSection } from './sidebar/sections/ProjectsSection';
 import { isAutomationGeneratedSession } from './lib/scheduledSessionGrouping';
 import { sidebarPriorityContext } from './lib/sidebarPriorityContext';
@@ -490,7 +492,16 @@ export function CCAgentSidebarUpper() {
     [searchProjectSessions, hiddenProjectKeys, localPlatform],
   );
   const attentionNotifications = useSessionAttentionSnapshot();
-  const scheduleSessionIndex = useAutomationScheduleSessionIndex();
+  // Sidebar is rendered outside the :sessionId route, so useParams won't work.
+  // Use useMatch to extract the active session id from the URL.
+  const match = useMatch('/cc-agent/:sessionId');
+  const orcaMatch = useMatch('/cc-agent/orca/:sessionId');
+  const filesMatch = useMatch('/cc-agent/files/:sessionId');
+  const activeSessionId = orcaMatch?.params.sessionId ?? match?.params.sessionId;
+  const filesSessionId = filesMatch?.params.sessionId;
+  // files 路由下用户注视的就是该会话(ExpandedView 的 viewedSessionId 同一口径),
+  // 可见成功同样不该给它点 done 角标。
+  const scheduleSessionIndex = useAutomationScheduleSessionIndex(activeSessionId ?? filesSessionId);
   // 侧栏右侧 urgent 红点的"额外"来源:定时任务未读且失败(status != 'success')。
   // sessionAttentionStore 只跟踪 chat 内 attention;schedule 未读通过 sidebarNotifications
   // 合并进 hasAttentionNotification,但 attentionKind 缺失导致默认走绿(见 SessionItem
@@ -505,17 +516,9 @@ export function CCAgentSidebarUpper() {
   }, [scheduleSessionIndex]);
   const navigate = useNavigate();
 
-  // Sidebar is rendered outside the :sessionId route, so useParams won't work.
-  // Use useMatch to extract the active session id from the URL.
-  const match = useMatch('/cc-agent/:sessionId');
-  const orcaMatch = useMatch('/cc-agent/orca/:sessionId');
-  const activeSessionId = orcaMatch?.params.sessionId ?? match?.params.sessionId;
-
   // Workdir-browse mode (skillhub Market sidebar pattern). When the user
   // clicked the file-text button on a Project, we swap sidebar contents to
   // the lazy file tree of that session's workdir.
-  const filesMatch = useMatch('/cc-agent/files/:sessionId');
-  const filesSessionId = filesMatch?.params.sessionId;
   const filesSession = useMemo(
     () => resolveDocModeFilesSession(allSessionsForAttention, filesSessionId),
     [allSessionsForAttention, filesSessionId],
@@ -778,7 +781,6 @@ function ExpandedView({
     setProjectHidden,
     initialSnapshot: sidebarSettingsSnapshot,
   } = hiddenProjects;
-  const refreshWorktrees = useRefreshWorktrees();
   const projectPickerOptions = useProjectPickerOptions();
 
   // 自动化任务本身仍在顶部 Automations 入口管理；自动化任务 fire 后创建出的
@@ -803,7 +805,6 @@ function ExpandedView({
   const handleScheduleDeleted = useCallback(
     async ({ disposition, affectedSessionIds }: DeletedScheduleGeneratedSessionResult) => {
       await refreshSessions();
-      void refreshWorktrees();
       // 重定向判定用 viewedSessionId(files 路由兜底,与其余归档/删除 handler
       // 同口径):从面板删 schedule 连带清掉正在浏览的会话时也要跳离文件视图。
       if (
@@ -814,7 +815,7 @@ function ExpandedView({
         navigate('/cc-agent');
       }
     },
-    [viewedSessionId, navigate, refreshSessions, refreshWorktrees],
+    [viewedSessionId, navigate, refreshSessions],
   );
   const { requestDeleteSchedule, deleteScheduleDialog } = useDeleteScheduleWithSessions({
     onDeleted: handleScheduleDeleted,
@@ -837,9 +838,8 @@ function ExpandedView({
         const sessionIds = group.sessions.map((session) => session.id);
         clearSessionAttentionMany(sessionIds);
         try {
-          const { processed, failed } = await window.electronAPI.localDb.sessions.dismissPendingAlerts(
-            sessionIds,
-          );
+          const { processed, failed } =
+            await window.electronAPI.localDb.sessions.dismissPendingAlerts(sessionIds);
           clearSessionAttentionMany(processed, { intent: 'explicit' });
           if (failed.length > 0) log.warn('some pending alerts were not dismissed', failed);
         } catch (e) {
@@ -1337,18 +1337,32 @@ function ExpandedView({
     [scopedSidebarSessions, hiddenProjectKeys, localPlatform],
   );
 
+  // 按标签筛选(本机偏好,跨项目):选中后只留打了该标签的任务,置顶区同样收窄。
+  const { selectedTagId } = useTaskTagFilter();
+  const hasSelectedTag = useCallback(
+    (session: Session) =>
+      selectedTagId === null || !!session.tags?.some((tag) => tag.id === selectedTagId),
+    [selectedTagId],
+  );
   const activityFilteredSessions = useMemo(() => {
     const cutoff = cutoffForLastActivity(filter.lastActivity);
-    if (cutoff === null) return sidebarSessions;
-    return sidebarSessions.filter((s) => sessionActivityMs(s) >= cutoff);
-  }, [sidebarSessions, filter.lastActivity]);
+    const tagged = selectedTagId === null ? sidebarSessions : sidebarSessions.filter(hasSelectedTag);
+    if (cutoff === null) return tagged;
+    return tagged.filter((s) => sessionActivityMs(s) >= cutoff);
+  }, [sidebarSessions, filter.lastActivity, selectedTagId, hasSelectedTag]);
 
   /* ---- Grouping & collapse ---- */
   const allGroups = useProjectGroups(sidebarSessions, projectAliases.aliases);
   // `true` at the end: a project stays in the sidebar even with no sessions.
   // Archiving or deleting the last conversation must not take away the only
   // place to start a new one; projects leave only when deleted explicitly.
-  const groups = useProjectGroups(activityFilteredSessions, projectAliases.aliases, false, true);
+  // 标签筛选生效时不保留空项目行:筛选结果里只该出现打了该标签的任务。
+  const groups = useProjectGroups(
+    activityFilteredSessions,
+    projectAliases.aliases,
+    false,
+    selectedTagId === null,
+  );
   // 普通项目目录也需要保留「所有会话都已单独置顶」的项目身份，供用户继续
   // 从 ProjectNode 菜单置顶整个项目；实际项目子行在渲染前仍会排除已置顶会话。
   const groupsWithPinnedProjects = useProjectGroups(
@@ -1585,17 +1599,23 @@ function ExpandedView({
 
   const visiblePinnedEntries = useMemo<PinnedSidebarEntry[]>(() => {
     const entries: PinnedSidebarEntry[] = [
-      ...visiblePinnedSessions.map((session) => ({
+      ...visiblePinnedSessions.filter(hasSelectedTag).map((session) => ({
         kind: 'session' as const,
         id: session.id,
         session,
       })),
-      ...visiblePinnedProjects.map(({ project, displaySessions }) => ({
-        kind: 'project' as const,
-        id: pinnedProjectEntryId(project.projectKey),
-        project,
-        displaySessions,
-      })),
+      ...visiblePinnedProjects.flatMap(({ project, displaySessions }) => {
+        const shown = selectedTagId === null ? displaySessions : displaySessions.filter(hasSelectedTag);
+        if (selectedTagId !== null && shown.length === 0) return [];
+        return [
+          {
+            kind: 'project' as const,
+            id: pinnedProjectEntryId(project.projectKey),
+            project,
+            displaySessions: shown,
+          },
+        ];
+      }),
     ];
 
     // Entries in the persisted order rank first. Legacy pinned conversations
@@ -1609,7 +1629,13 @@ function ExpandedView({
       const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
       return ra - rb;
     });
-  }, [visiblePinnedSessions, visiblePinnedProjects, filter.manualPinnedOrder]);
+  }, [
+    visiblePinnedSessions,
+    visiblePinnedProjects,
+    filter.manualPinnedOrder,
+    selectedTagId,
+    hasSelectedTag,
+  ]);
 
   const visibleUnclassified = useMemo(() => {
     const sessions = vendorPredicate
@@ -1627,8 +1653,10 @@ function ExpandedView({
   );
 
   const visibleDialogues = useMemo(() => {
-    return vendorPredicate ? groups.dialogues.filter(vendorPredicate) : groups.dialogues;
-  }, [groups.dialogues, vendorPredicate]);
+    const sessions = vendorPredicate ? groups.dialogues.filter(vendorPredicate) : groups.dialogues;
+    if (filter.projectsAsSet === null) return sessions;
+    return filter.projectsAsSet.has(DIALOGUE_FILTER_KEY) ? sessions : [];
+  }, [groups.dialogues, vendorPredicate, filter.projectsAsSet]);
 
   // 对话段排序状态提升到此处:DialogueSection(展开态)受控消费,rail 对话
   // 面板按同一排序渲染——否则折叠后面板的前 N 条/折叠溢出与展开态刚排好的
@@ -1641,22 +1669,19 @@ function ExpandedView({
 
   const hostProjectSort = useMemo(() => {
     const scope = projectOrderWriteScopeForSelection(selectedMachineId);
-    const hostSnapshot = scope.kind === 'host' && scope.deviceId === null
-      ? localHostProjectOrder.snapshot
-      : scope.kind === 'host' && scope.deviceId
-        ? remoteHostProjectOrders.get(scope.deviceId)
-        : undefined;
-    const hostManual = scope.kind === 'host' && scope.deviceId === null
-      ? localHostProjectOrder.snapshot.manualProjectOrder
-      : scope.kind === 'host' && scope.deviceId
-        ? controllerManualOrderForDevice(scope.deviceId, hostSnapshot) ?? []
-        : [];
-    const displayed = resolveDisplayedProjectOrder(
-      scope,
-      hostSnapshot,
-      filter,
-      hostManual,
-    );
+    const hostSnapshot =
+      scope.kind === 'host' && scope.deviceId === null
+        ? localHostProjectOrder.snapshot
+        : scope.kind === 'host' && scope.deviceId
+          ? remoteHostProjectOrders.get(scope.deviceId)
+          : undefined;
+    const hostManual =
+      scope.kind === 'host' && scope.deviceId === null
+        ? localHostProjectOrder.snapshot.manualProjectOrder
+        : scope.kind === 'host' && scope.deviceId
+          ? (controllerManualOrderForDevice(scope.deviceId, hostSnapshot) ?? [])
+          : [];
+    const displayed = resolveDisplayedProjectOrder(scope, hostSnapshot, filter, hostManual);
     return {
       order: displayed.manualProjectOrder,
       projectOrder: displayed.projectOrder,
@@ -1696,12 +1721,7 @@ function ExpandedView({
       hostProjectSort.order,
       hostProjectSort.projectOrder,
     );
-  }, [
-    visibleProjects,
-    pinnedProjectKeys,
-    vendorPredicate,
-    hostProjectSort,
-  ]);
+  }, [visibleProjects, pinnedProjectKeys, vendorPredicate, hostProjectSort]);
 
   // 折叠 rail 没有独立的 Pinned 项目瓷砖，因此项目面板必须保留置顶项目，
   // 否则侧栏折叠后这些项目及其取消置顶入口都会完全不可达。
@@ -1769,12 +1789,26 @@ function ExpandedView({
 
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(() => new Set());
   const [selectionAnchorSessionId, setSelectionAnchorSessionId] = useState<string | null>(null);
-  // 这三个值 handleSessionClick 只在「点击那一刻」读一次。留在它的 deps 里会让
+  // 这几个值 handleSessionClick 只在「点击那一刻」读一次。留在它的 deps 里会让
   // 每次点击(:setSelectionAnchorSessionId 必触发)和每次切换都重建 handler,
   // 行的 onClick 跟着换引用 → 整表 memo 失效重画一遍(SessionItem.tsx 不变量 #3)。
   // 经 ref 读还顺带避开闭包陈旧:拿到的是最新值而非渲染时快照。
+  // attention / running / 未读集合更是:点进去会先清通知,若留在 deps 里,刚点的
+  // 那一下就会换掉整表 onClick,把「切任务」变成「全表重画」。
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
+  const urgentSetRef = useRef(urgentSet);
+  urgentSetRef.current = urgentSet;
+  const attentionKindsRef = useRef(attentionKinds);
+  attentionKindsRef.current = attentionKinds;
+  const runningSessionIdsRef = useRef(runningSessionIds);
+  runningSessionIdsRef.current = runningSessionIds;
+  // 钉住优先级要跟排序同口径(含 starting / 后台活动),否则刚发送、还没进入
+  // runningSessionIds 的任务点开后 hold 会立刻被判成 rest。
+  const displayRunningSessionIdsRef = useRef(displayRunningSessionIds);
+  displayRunningSessionIdsRef.current = displayRunningSessionIds;
+  const sidebarNotificationsRef = useRef(sidebarNotifications);
+  sidebarNotificationsRef.current = sidebarNotifications;
   // viewedSessionId 同理:handleActionClick 只在触发归档那一刻用它算重定向目标。
   const viewedSessionIdRef = useRef(viewedSessionId);
   viewedSessionIdRef.current = viewedSessionId;
@@ -1972,6 +2006,9 @@ function ExpandedView({
   );
 
   const pruneSelectionToRenderedRows = useCallback(() => {
+    if (selectedSessionIdsRef.current.size === 0 && selectionAnchorSessionIdRef.current == null) {
+      return;
+    }
     const renderedSessionIds = new Set(getVisibleSidebarSessionIds(sidebarScrollRef.current));
     setSelectedSessionIds((prev) => {
       const next = new Set([...prev].filter((id) => renderedSessionIds.has(id)));
@@ -1980,17 +2017,19 @@ function ExpandedView({
     setSelectionAnchorSessionId((prev) => (prev && renderedSessionIds.has(prev) ? prev : null));
   }, []);
 
+  // 只在真有多选集合时才盯 DOM。单击也会写下 selectionAnchorSessionId 当
+  // Shift 范围锚点,那不算多选;锚点失效时 Shift 点击会现场用可见行校验。
+  // 若把锚点算进去,首次点击后观察器会一直挂着,运行态/未读子节点增删又把
+  // getVisibleSidebarSessionIds 打回整表布局税。
+  const hasSidebarSelection = selectedSessionIds.size > 0;
   useEffect(() => {
-    pruneSelectionToRenderedRows();
-  });
-
-  useEffect(() => {
+    if (!hasSidebarSelection) return undefined;
     const root = sidebarScrollRef.current;
     if (!root) return undefined;
     const observer = new MutationObserver(pruneSelectionToRenderedRows);
     observer.observe(root, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [pruneSelectionToRenderedRows]);
+  }, [hasSidebarSelection, pruneSelectionToRenderedRows]);
 
   const handleClearSelection = useCallback(() => {
     setSelectedSessionIds((prev) => (prev.size === 0 ? prev : new Set()));
@@ -2109,8 +2148,8 @@ function ExpandedView({
       setSelectionAnchorSessionId(id);
       // 清点会先于路由更新抹掉 attention。必须先按当前档位钉住,否则
       // ProjectsSection 首次 hold 只能读到 rest,刚打开的完成未读仍会立刻沉底。
-      const waiting = new Set(urgentSet);
-      for (const [sessionId, kind] of attentionKinds) {
+      const waiting = new Set(urgentSetRef.current);
+      for (const [sessionId, kind] of attentionKindsRef.current) {
         if (kind === 'awaiting' || kind === 'error') waiting.add(sessionId);
       }
       // 排序用 displayRunningSessionIds(含 starting / 后台活动),钉住必须同口径,
@@ -2120,8 +2159,8 @@ function ExpandedView({
         id,
         sidebarPriorityContext(
           {
-            runningSessionIds: displayRunningSessionIds,
-            attentionSessionIds: sidebarNotifications,
+            runningSessionIds: displayRunningSessionIdsRef.current,
+            attentionSessionIds: sidebarNotificationsRef.current,
             waitingSessionIds: waiting,
           },
           target ? [target] : [],
@@ -2136,15 +2175,7 @@ function ExpandedView({
       if (import.meta.env.DEV) perfLog.debug(`sidebar:click sid=${id}`); // 纯诊断,生产剔除
       navigate(await resolveSessionRoute(id, target));
     },
-    [
-      navigate,
-      clearNotification,
-      markAutomationSessionRunsRead,
-      urgentSet,
-      attentionKinds,
-      displayRunningSessionIds,
-      sidebarNotifications,
-    ],
+    [navigate, clearNotification, markAutomationSessionRunsRead],
   );
 
   /* ---- mod+1..9 快速切换对话 + 按住修饰键浮现序号徽标(复刻 Codex 桌面版) ----
@@ -3069,15 +3100,17 @@ function ExpandedView({
       for (const session of candidates) {
         makerChatStore.closeSessionQuery(session.id);
         try {
-          // patchMeta 按来源路由:远程会话经隧道写被控端 patch-meta(allowlist 内),本地仍走 update。
-          await sessionService.patchMeta(session.id, { status: 'deleted' });
+          // 先固定本次状态写目标:关闭远端控制后,复制库里与 sticky origin 同 ID 的任务
+          // 必须按本地任务删除；真正远端任务仍固定经隧道写被控端。
+          const statusWriteTarget = await sessionService.resolveStatusWriteTarget(session.id);
+          await sessionService.setStatus(session.id, 'deleted', statusWriteTarget);
           makerChatStore.purgeSession(session.id);
           discardComposerDraft(session.id);
           // RSB 布局偏好(fraction / treeWidth / collapsed)走 localStorage 是
           // 本机概念,本地 + 远程 session 都要清(被控端的 localStorage 由被控端自己处理)。
           cleanupSessionLayoutPrefs(session.id);
           // 图片缓存清理是本机概念;远程会话的图在被控端,由被控端自己的删除流程处理。
-          if (!session.deviceLinkDeviceId) {
+          if (statusWriteTarget.kind === 'local') {
             void window.electronAPI.cleanupSessionImages(session.id).catch((err: unknown) => {
               log.warn('[bulk session delete] cleanup images failed', err);
             });
@@ -3093,7 +3126,6 @@ function ExpandedView({
         candidates.filter((session) => !failedIds.has(session.id)).map((session) => session.id),
       );
       await refreshSessions();
-      void refreshWorktrees();
 
       if (viewedSessionId && succeededIds.has(viewedSessionId)) {
         const redirectRoute = await resolveSessionRemovalRedirect(
@@ -3131,7 +3163,6 @@ function ExpandedView({
     handleClearSelection,
     navigate,
     refreshSessions,
-    refreshWorktrees,
     resolveSessionRemovalRedirect,
     selectedSessions,
     t,
@@ -3215,10 +3246,12 @@ function ExpandedView({
       for (const session of candidates) {
         makerChatStore.closeSessionQuery(session.id);
         try {
-          // patchMeta 按来源路由:远程会话经隧道写被控端;本地仍走 update。
-          await sessionService.patchMeta(session.id, { status: 'archived', pinnedAt: null });
+          // 与单条归档共用同一目标判定,避免复制数据库后的 sticky sessionId 冲突
+          // 被误送往已经关闭控制的设备。
+          const statusWriteTarget = await sessionService.resolveStatusWriteTarget(session.id);
+          await sessionService.setStatus(session.id, 'archived', statusWriteTarget);
           // 乐观本地 patch 只对本机会话;远程会话由隧道广播 sessions:patched → applyPatch 更新远程分片。
-          if (!session.deviceLinkDeviceId) {
+          if (statusWriteTarget.kind === 'local') {
             patchLocal(session.id, { status: 'archived', pinnedAt: null });
           }
           makerChatStore.purgeSession(session.id);
@@ -3234,7 +3267,6 @@ function ExpandedView({
         candidates.filter((session) => !failedIds.has(session.id)).map((session) => session.id),
       );
       await refreshSessions();
-      void refreshWorktrees();
 
       if (viewedSessionId && succeededIds.has(viewedSessionId)) {
         navigate('/cc-agent');
@@ -3267,7 +3299,6 @@ function ExpandedView({
     navigate,
     patchLocal,
     refreshSessions,
-    refreshWorktrees,
     runningSessionIds,
     selectedSessions,
     t,
@@ -3418,7 +3449,6 @@ function ExpandedView({
       const succeededIds = new Set(candidates.filter((s) => !failedIds.has(s.id)).map((s) => s.id));
 
       await refreshSessions();
-      void refreshWorktrees();
 
       // 当前注视中的 session 被归档了 → 走 /cc-agent 让 CCAgentIndexRedirect
       // 做 Orca-aware 的「选下一条 / 空则跳 new」决策(见 runSessionAction 同位置注释)。
@@ -3442,7 +3472,6 @@ function ExpandedView({
       runningSessionIds,
       confirmDialog,
       refreshSessions,
-      refreshWorktrees,
       viewedSessionId,
       navigate,
       patchLocal,
@@ -3802,6 +3831,8 @@ function ExpandedView({
         onScheduleAction={handleScheduleAction}
         onCreateDialogue={handleCreateDialogue}
         isCreateDialogueDisabled={dialogueCreatePending}
+        dialogueStatus={filter.status}
+        onDialogueStatusChange={filter.setStatus}
         onCreateInProject={handleCreateInProject}
         onToggleProjectPin={handleToggleProjectPin}
         onRemoveProjectFromSidebar={handleRemoveProjectFromSidebar}
@@ -4101,6 +4132,10 @@ interface RailPanelsProps {
   /** 新建对话(对话面板头部 SquarePen)——展开态 DialogueSection 段头同源 handler。 */
   onCreateDialogue: () => void;
   isCreateDialogueDisabled: boolean;
+  /** 对话区状态筛选:与「整理侧边栏」的全局 filter.status 是同一份状态,只是
+   *  折叠 rail 的对话面板头上放一个快捷入口,不用为切归档视图专门展开侧栏。 */
+  dialogueStatus: FilterStatus;
+  onDialogueStatusChange: (status: FilterStatus) => void;
   /** 在此项目内新建(项目行右键菜单 + 三级面板头部)——展开态 ProjectNode
    *  的 newInDirectory 主操作同源 handler(内置远程写保护)。 */
   onCreateInProject: (project: ProjectNode) => void;
@@ -4140,6 +4175,8 @@ function RailPanels({
   onScheduleAction,
   onCreateDialogue,
   isCreateDialogueDisabled,
+  dialogueStatus,
+  onDialogueStatusChange,
   onCreateInProject,
   onToggleProjectPin,
   onRemoveProjectFromSidebar,
@@ -4442,28 +4479,47 @@ function RailPanels({
   /** 面板头部的新建按钮(展开态段头 SquarePen 同款配色);创建动作导航去
    *  新建页,面板随之收起。disabled = 远程写保护(与展开态 ProjectAction
    *  同语义置灰,不收面板不丢上下文,codex review)。 */
-  const panelHeadCreateButton = (label: string, onCreate: () => void, disabled = false) => (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={() => {
-        railPanelStore.closeAll();
-        onCreate();
-      }}
-      className={cn(
-        'flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-md -my-1',
-        'text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-secondary)]',
-        // globals.css 移除了 Chromium 默认 outline,键盘可达按钮必须自带
-        // token 化 focus 环(DESIGN.md §10;codex review)。
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-        'disabled:opacity-40 disabled:hover:text-[var(--text-tertiary)]',
-      )}
-    >
-      <SquarePen size={14} strokeWidth={2} />
-    </button>
-  );
+  const panelHeadCreateButton = (
+    actionLabel: string,
+    onCreate: () => void,
+    disabled = false,
+    disabledReason?: string,
+  ) => {
+    const label = disabled && disabledReason ? `${actionLabel} — ${disabledReason}` : actionLabel;
+
+    return (
+      <Tip text={label} side="bottom">
+        <span
+          role={disabled ? 'button' : undefined}
+          aria-disabled={disabled ? true : undefined}
+          aria-label={disabled ? label : undefined}
+          tabIndex={disabled ? 0 : undefined}
+          className="inline-flex self-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        >
+          <button
+            type="button"
+            aria-label={actionLabel}
+            aria-hidden={disabled ? true : undefined}
+            disabled={disabled}
+            onClick={() => {
+              railPanelStore.closeAll();
+              onCreate();
+            }}
+            className={cn(
+              'flex h-6 w-6 shrink-0 items-center justify-center rounded-md -my-1',
+              'text-[var(--text-tertiary)] transition-colors hover:text-[var(--text-secondary)]',
+              // globals.css 移除了 Chromium 默认 outline,键盘可达按钮必须自带
+              // token 化 focus 环(DESIGN.md §10;codex review)。
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+              'disabled:opacity-40 disabled:hover:text-[var(--text-tertiary)]',
+            )}
+          >
+            <SquarePen size={14} strokeWidth={2} />
+          </button>
+        </span>
+      </Tip>
+    );
+  };
 
   if (!panelState.openSection || !panelState.anchor) return null;
 
@@ -4486,13 +4542,21 @@ function RailPanels({
             {panelHead(
               t('ccAgent.sidebar.railNav.dialogues'),
               dialogues.length,
-              awbHideDialogueEntry()
-                ? null
-                : panelHeadCreateButton(
-                    t('ccAgent.sidebar.newDialogue'),
-                    onCreateDialogue,
-                    isCreateDialogueDisabled,
-                  ),
+              <div className="flex shrink-0 items-center gap-0.5">
+                <DialogueStatusMenu
+                  status={dialogueStatus}
+                  onStatusChange={onDialogueStatusChange}
+                  buttonClassName="h-6 w-6 -my-1 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+                  iconSize={14}
+                />
+                {awbHideDialogueEntry()
+                  ? null
+                  : panelHeadCreateButton(
+                      t('ccAgent.sidebar.newDialogue'),
+                      onCreateDialogue,
+                      isCreateDialogueDisabled,
+                    )}
+              </div>,
             )}
             <div className="max-h-[420px] overflow-y-auto [scrollbar-width:thin]">
               <SessionEntryList

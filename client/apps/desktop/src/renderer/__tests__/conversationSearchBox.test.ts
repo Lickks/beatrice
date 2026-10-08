@@ -232,29 +232,6 @@ describe('ConversationSearchBox live search', () => {
     expect(hybridMode).toBeGreaterThan(keywordMode);
   });
 
-  it('ignores delayed keyword results once the hybrid refresh has started', () => {
-    const keywordStaleGuard = source.indexOf('if (semanticStartedSeqRef.current === seq) return;');
-    const hybridStartedMark = source.indexOf('semanticStartedSeqRef.current = seq;');
-    const hybridMode = source.indexOf("semanticMode: 'hybrid'");
-
-    expect(source).toContain('semanticStartedSeqRef');
-    expect(keywordStaleGuard).toBeGreaterThan(-1);
-    expect(hybridStartedMark).toBeGreaterThan(keywordStaleGuard);
-    expect(hybridStartedMark).toBeLessThan(hybridMode);
-  });
-
-  it('restores a terminal state if the hybrid refresh fails first', () => {
-    const hybridCatch = source.indexOf("semanticMode: 'hybrid'");
-    const resetSemanticGuard = source.indexOf('semanticStartedSeqRef.current = 0;', hybridCatch);
-    const terminalStatus = source.indexOf(
-      "setStatus((current) => current === 'searching' ? 'error' : current);",
-      hybridCatch,
-    );
-
-    expect(resetSemanticGuard).toBeGreaterThan(hybridCatch);
-    expect(terminalStatus).toBeGreaterThan(resetSemanticGuard);
-  });
-
   it('opens with a locked project filter and searches only that project at runtime', async () => {
     vi.mocked(searchConversations).mockResolvedValue({
       query: 'needle',

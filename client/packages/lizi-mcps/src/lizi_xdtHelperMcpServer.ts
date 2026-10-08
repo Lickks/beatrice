@@ -59,6 +59,7 @@ import type { SendToSessionCallback } from './xdt-helper/send_to_session.js';
 import type { XdtHelperHistoryDeps } from './xdt-helper/_history_types.js';
 import type { SessionQueueDeps } from './xdt-helper/list_session_queue.js';
 import type { SessionControlDeps } from './xdt-helper/session_control.js';
+import { registerSessionTagTools, type SessionTagsCallback } from './xdt-helper/session_tags.js';
 import type { LiziMcpLogger } from './types.js';
 import { resolveLiziMcpSessionContext } from './session-context.js';
 import { logToolResultErrorCode } from './tool-error-telemetry.js';
@@ -237,6 +238,12 @@ export interface XdtHelperMcpDeps {
   /** 本机 session 的统一控制面；host 注入后注册队列编辑/撤回、插话、停止与运行探针。 */
   sessionControl?: Omit<SessionControlDeps, 'getSessionContext'>;
   /**
+   * 任务标签目录的读写回调。host 注入后注册 list/get/find/create/update/reorder/
+   * delete_task_tag 与 add/remove_task_tags；标签只存本机，不因会话跑在 Server 上
+   * (AWB / SSH)而收紧成只读，与 sessionControl / sendToSession 同一放行口径。
+   */
+  sessionTags?: SessionTagsCallback;
+  /**
    * Session handoff 回调。host 注入后, send_to_session 工具注册到 handoff 类目(走
    * call_tool);不注入则工具不出现。此工具是 skill(如 maker-github-issue)做跨会话
    * 路由的原语, 放在 essential 的 beatrice_helper 下常开保证 skill 永不断。
@@ -332,6 +339,12 @@ export function createXdtHelperMcpServer(
     registerSteerSessionTool(registry, controlDeps);
     registerStopSessionTurnTool(registry, controlDeps);
     registerGetSessionRuntimeTool(registry, controlDeps);
+  }
+  if (deps.sessionTags) {
+    registerSessionTagTools(registry, {
+      getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
+      execute: deps.sessionTags,
+    });
   }
 
   // send_to_session: 仅 host 注入了 sendToSession 回调时注册到 handoff 类目(走 call_tool)。

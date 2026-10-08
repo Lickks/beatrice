@@ -520,8 +520,12 @@ export function MainLayout() {
   // 防止 HMR listener 累积或 Electron click 异常多次触发时反复 navigate。
   const currentPathRef = useRef(`${location.pathname}${location.search}`);
   currentPathRef.current = `${location.pathname}${location.search}`;
+  // 每次跳转请求领一个序号;resolveSessionRoute 是异步的,先点的通知若后解析完,
+  // 不能把用户已经点开的更新目标覆盖掉。
+  const sessionNavigationSeqRef = useRef(0);
   const navigateToSession = useCallback(
     (sessionId: string, messageClientId?: string) => {
+      const seq = ++sessionNavigationSeqRef.current;
       // device-link 远程会话本地无 row:resolveSessionRoute 内部的 sessionService.get
       // 会 miss → 远程 Orca lead/worker 被当普通会话路由,CCAgentSessionView 再
       // redirect 到 orca 路由时会丢 searchJump 锚点。传入远程镜像的 session 对象,
@@ -529,6 +533,7 @@ export function MainLayout() {
       const remoteSession =
         remoteProjectsStore.getMergedRemoteSessions().find((s) => s.id === sessionId) ?? null;
       void resolveSessionRoute(sessionId, remoteSession).then((target) => {
+        if (seq !== sessionNavigationSeqRef.current) return;
         const visibleSession = resolveAgentIslandVisibleSessionFromRouteTarget(target);
         if (messageClientId) {
           // 带消息锚点:即使已在目标路由也要 navigate——新的 location.state 才能

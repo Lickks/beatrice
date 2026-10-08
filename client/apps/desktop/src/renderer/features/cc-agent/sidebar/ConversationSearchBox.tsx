@@ -209,7 +209,6 @@ export function useConversationSearch({
   const [status, setStatus] = useState<'idle' | 'searching' | 'done' | 'error'>('idle');
   const [response, setResponse] = useState<ConversationSearchResponse | null>(null);
   const requestSeqRef = useRef(0);
-  const semanticStartedSeqRef = useRef(0);
   const requestProjectKey = projectFilterRequest?.projectKey ?? null;
   const requestProjectName = projectFilterRequest?.projectName ?? null;
   const requestProjectSessionIds = projectFilterRequest?.sessionIds ?? EMPTY_SESSION_IDS;
@@ -239,8 +238,10 @@ export function useConversationSearch({
     ) {
       indexedSessionIds = lockedProjectSessionIds;
     }
-    if (allowedSessionIdSet == null) return indexedSessionIds;
-    return indexedSessionIds.filter((sessionId) => allowedSessionIdSet.has(sessionId));
+    if (allowedSessionIdSet == null) return [...new Set(indexedSessionIds)].sort();
+    return [...new Set(indexedSessionIds)]
+      .filter((sessionId) => allowedSessionIdSet.has(sessionId))
+      .sort();
   }, [
     allKnownProjects,
     allowedSessionIdSet,
@@ -249,6 +250,10 @@ export function useConversationSearch({
     localPlatform,
     projectSelection,
   ]);
+  // 侧栏 store 刷新会重建 allKnownProjects,搜索范围没变也会换数组引用、调整会话顺序;
+  // 搜索 effect 按去重排序后的内容触发,否则每次刷新都重发搜索、结果反复闪现。
+  const selectedSessionIdsKey =
+    selectedProjectSessionIds == null ? null : JSON.stringify(selectedProjectSessionIds);
   const activeFilterCount = useMemo(() => {
     let count = 0;
     if (statusFilter !== 'all') count += 1;
@@ -276,7 +281,6 @@ export function useConversationSearch({
   useEffect(() => {
     requestSeqRef.current += 1;
     const seq = requestSeqRef.current;
-    semanticStartedSeqRef.current = 0;
     if (!enabled || !trimmed) {
       setStatus('idle');
       setResponse(null);
@@ -292,41 +296,55 @@ export function useConversationSearch({
         status: statusFilter,
         agentKind: agentFilter,
         lastActivity: lastActivityFilter,
-        sessionIds: selectedProjectSessionIds,
+        sessionIds:
+          selectedSessionIdsKey == null ? null : (JSON.parse(selectedSessionIdsKey) as string[]),
       },
     } as const;
+    // 关键词与混合两路谁先回都行:混合页一到就以它为准,关键词页只在混合页缺席时顶上。
+    // 空结果要等两路都结算才算定论,否则先回的空页会闪一下「无结果」再被后到的命中顶掉;
+    // 两路都失败才报错。
+    let keywordPage: ConversationSearchResponse | null = null;
+    let hybridPage: ConversationSearchResponse | null = null;
+    let keywordSettled = false;
+    let hybridSettled = false;
+    const publish = () => {
+      if (seq !== requestSeqRef.current) return;
+      const page = hybridPage ?? keywordPage;
+      const allSettled = keywordSettled && hybridSettled;
+      if (!page) {
+        if (allSettled) setStatus('error');
+        return;
+      }
+      if (page.results.length === 0 && !allSettled) return;
+      setResponse(page);
+      setStatus('done');
+    };
     const keywordTimer = window.setTimeout(() => {
       searchConversations({
         ...request,
         semanticMode: 'keyword',
       })
         .then((next) => {
-          if (seq !== requestSeqRef.current) return;
-          if (semanticStartedSeqRef.current === seq) return;
-          setResponse(next);
-          setStatus('done');
+          keywordPage = next;
         })
-        .catch(() => {
-          if (seq !== requestSeqRef.current) return;
-          if (semanticStartedSeqRef.current === seq) return;
-          setStatus('error');
+        .catch(() => {})
+        .finally(() => {
+          keywordSettled = true;
+          publish();
         });
     }, DEBOUNCE_MS);
     const semanticTimer = window.setTimeout(() => {
-      semanticStartedSeqRef.current = seq;
       searchConversations({
         ...request,
         semanticMode: 'hybrid',
       })
         .then((next) => {
-          if (seq !== requestSeqRef.current) return;
-          setResponse(next);
-          setStatus('done');
+          hybridPage = next;
         })
-        .catch(() => {
-          if (seq !== requestSeqRef.current) return;
-          semanticStartedSeqRef.current = 0;
-          setStatus((current) => current === 'searching' ? 'error' : current);
+        .catch(() => {})
+        .finally(() => {
+          hybridSettled = true;
+          publish();
         });
     }, SEMANTIC_SEARCH_DEBOUNCE_MS);
     return () => {
@@ -337,7 +355,7 @@ export function useConversationSearch({
     agentFilter,
     lastActivityFilter,
     enabled,
-    selectedProjectSessionIds,
+    selectedSessionIdsKey,
     sortBy,
     statusFilter,
     trimmed,

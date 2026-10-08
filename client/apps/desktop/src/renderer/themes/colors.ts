@@ -2307,3 +2307,17 @@ registerColor('caret-accent', {
   light: 'var(--accent-cta-bg)',
   dark: 'var(--accent-cta-bg)',
 }, 'Editable caret accent; CINDY overrides to focus blue #417CDD per user decision 2026-07-18(撤红改蓝)');
+
+registerColor('task-tag-red', { light: '#ed615f', dark: '#ed615f' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-orange', { light: '#eea34e', dark: '#eea34e' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-yellow', { light: '#e5c744', dark: '#e5c744' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-green', { light: '#70b568', dark: '#70b568' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-blue', { light: '#609bd4', dark: '#609bd4' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-purple', { light: '#ab7bc6', dark: '#ab7bc6' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-gray', { light: '#969696', dark: '#969696' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-pink', { light: '#df83b0', dark: '#e79fc1' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-coral', { light: '#de8970', dark: '#e6a08c' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-teal', { light: '#53a89d', dark: '#75bfb4' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-indigo', { light: '#7c83cf', dark: '#999fdf' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-white', { light: '#ffffff', dark: '#ffffff' }, 'Task label identity color; independent of runtime status');
+registerColor('task-tag-white-check', { light: '#525252', dark: '#525252' }, 'Checkmark tint on the white task label swatch');

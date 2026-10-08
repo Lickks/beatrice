@@ -20,7 +20,7 @@
  * DraggableCardColumns 错落瀑布(每列独立 SortableJS 实例 + 跨列 group,多列也可整卡拖拽)。
  */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type {
   DragEvent as ReactDragEvent,
   MouseEvent as ReactMouseEvent,
@@ -52,6 +52,7 @@ import { createLogger } from '@/lib/logger';
 import type { Session } from '@/lib/ccAgent.types';
 import { usePrActions, usePrRefsForSession } from '@/contexts/PrRefsContext';
 import { buildSessionInfoPieces, SessionInfoMeta, type SessionInfoPiece } from './SessionInfoMeta';
+import { TaskTagEditorPopover, TaskTagMenuSection } from '@/features/task-tags/TaskTagMenuSection';
 import { useTaskInfoWorktree, type SessionWorktreeInfo } from './sessionWorktreeInfo';
 import type { SessionPrRef } from '@/lib/gitContext.types';
 import { useTaskInfoFields } from '../hooks/useTaskInfoFields';
@@ -123,7 +124,7 @@ export type SessionCardProps = SessionItemProps & {
   hideBottomDivider?: boolean;
 };
 
-export function SessionCard({
+export const SessionCard = memo(function SessionCard({
   session,
   isActive,
   isRunning,
@@ -231,6 +232,7 @@ export function SessionCard({
   }, [wantsPrInfo, remoteDeviceId, session.id, registerPrConsumer]);
 
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [tagEditorPos, setTagEditorPos] = useState<{ x: number; y: number } | null>(null);
   const [archivePending, setArchivePending] = useState(false);
   const [shareExportOpen, setShareExportOpen] = useState(false);
   const confirmPillRef = useRef<HTMLButtonElement>(null);
@@ -964,6 +966,12 @@ export function SessionCard({
           >
             {isArchived ? (
               <>
+                <TaskTagMenuSection
+                  sessionId={session.id}
+                  sessionTags={session.tags}
+                  onOpenEditor={() => setTagEditorPos(menuPos)}
+                />
+                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleRenameSelect}
@@ -1010,6 +1018,12 @@ export function SessionCard({
               </>
             ) : (
               <>
+                <TaskTagMenuSection
+                  sessionId={session.id}
+                  sessionTags={session.tags}
+                  onOpenEditor={() => setTagEditorPos(menuPos)}
+                />
+                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handlePinSelect}
@@ -1057,6 +1071,14 @@ export function SessionCard({
         </DropdownMenu>
       )}
 
+      {tagEditorPos && (
+        <TaskTagEditorPopover
+          sessionId={session.id}
+          anchor={tagEditorPos}
+          onClose={() => setTagEditorPos(null)}
+        />
+      )}
+
       {shareExportOpen && (
         <SessionShareExportDialog
           open={shareExportOpen}
@@ -1066,7 +1088,7 @@ export function SessionCard({
       )}
     </div>
   );
-}
+});
 
 /** 右上角时间槽位——card / list 变体共用。默认显示 [worktree + 时间];hover/菜单打开
  *  时整组让位给操作按钮(More + Archive/Undo),archivePending 时显示红色二次确认胶囊。

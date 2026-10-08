@@ -20,6 +20,7 @@ import { registerSessionImportIpc } from './session-import';
 import { registerSessionShareIpc } from './session-share';
 import { registerRecentWorkdirsIpc } from './recentWorkdirs';
 import { registerProjectAliasesIpc } from './projectAliases';
+import { registerTaskTagsIpc } from './taskTags';
 import { registerRightSidebarTabsIpc } from './rightSidebarTabs';
 import { registerWorkspaceTerminalTabsIpc } from './workspaceTerminalTabs';
 import { registerSubagentRunsIpc } from './subagentRuns';
@@ -205,6 +206,7 @@ export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
   registerOrcaWorkflowIpc();
   registerRecentWorkdirsIpc();
   registerProjectAliasesIpc();
+  registerTaskTagsIpc();
   registerRightSidebarTabsIpc();
   registerWorkspaceTerminalTabsIpc();
   registerSubagentRunsIpc({ readCodexSubagentRecord });

@@ -1,4 +1,5 @@
 import { join as pathJoin } from 'node:path';
+import { executeTaskTags } from '../localDb/ipc/taskTags.js';
 
 import {
   createBeatriceIssueMcpServer,
@@ -373,6 +374,13 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
         steerSession: wrap((service, params) => service.steerSession(params)),
         stopSessionTurn: wrap((service, params) => service.stopSessionTurn(params)),
         getSessionRuntime: wrap((service, params) => service.getSessionRuntime(params)),
+      },
+      // agent 自助打标签:与 sessionControl 同一放行口径(control/handoff 全部类目
+      // 对 AWB / SSH 会话照常注册，见 59b61f6a2)，'update' / 'delete' 会动到别的
+      // 会话且与调用方无关，回包不带 sessions 快照，避免误导调用方以为改的是自己。
+      sessionTags: async (request: import('@cindy/maker-shared/task-tags').TaskTagRequest) => {
+        const result = await executeTaskTags(request);
+        return ['update', 'delete'].includes(request.action) ? { ...result, sessions: [] } : result;
       },
       setCurrentSessionTitle: async ({ sessionId, title }) => {
         if (!tryGetDbClient()) {
