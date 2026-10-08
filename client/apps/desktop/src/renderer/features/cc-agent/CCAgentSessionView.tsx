@@ -221,6 +221,7 @@ import type { PastedTextRange, SlashCommandRange } from '@/lib/imageRef';
 import { createLogger } from '@/lib/logger';
 import { getModelById, getDefaultModelForVendor } from '@/lib/modelDefinitions';
 import { resolveSessionContextUsage } from '@/lib/contextUsage';
+import { resolveSessionContextWindow } from '../../../shared/sessionContextWindow';
 import {
   formatRecentOutputTokenRate,
   formatRunningTokenCount,
@@ -3526,6 +3527,7 @@ export function CCAgentSessionView({
         vendorKey: normalizeDbAgentKind(sourceSession.agentKind),
         deviceId: remoteDeviceId,
         awbModels: usesAwbNodeCatalog ? awbCatalog.capabilities?.availableModels : null,
+        verifiedContextWindow: resolveSessionContextWindow({ providers }, sourceSession),
       });
       const used = Math.min(agentStatus.contextTokens, contextWindow || Infinity);
       const pct = Math.round(percentage);
@@ -3615,6 +3617,7 @@ export function CCAgentSessionView({
     compactRequestGuard,
     compactSession,
     confirmDialog,
+    providers,
     remoteDeviceId,
     session,
     t,
@@ -4226,6 +4229,14 @@ export function CCAgentSessionView({
     vendorKey: normalizeDbAgentKind(displayAgentKind),
     deviceId: remoteDeviceId,
     awbModels: usesAwbNodeCatalog ? awbCatalog.capabilities?.availableModels : null,
+    verifiedContextWindow: resolveSessionContextWindow(
+      { providers },
+      {
+        agentKind: normalizeDbAgentKind(displayAgentKind),
+        model: agentSwitchIntent?.model ?? session?.model,
+        providerId: agentSwitchIntent ? agentSwitchIntent.providerId : session?.providerId,
+      },
+    ),
   });
 
   const content = (
