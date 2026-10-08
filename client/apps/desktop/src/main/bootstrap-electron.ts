@@ -3109,7 +3109,11 @@ const registerIpcHandlers = () => {
   // 设置 → 存储：按需统计当前账号本机数据库占用（只读 stat，不打开数据库）。
   ipcMain.handle('database-size:measure', (event) => {
     assertTrustedAppRendererEvent(event);
-    return collectDatabaseSizeStatus({ getCurrentDbPath: localDbGetCurrentDbPath });
+    return collectDatabaseSizeStatus({
+      getCurrentDbPath: localDbGetCurrentDbPath,
+      getCurrentUserId: getCurrentDbClientUserId,
+      resolveDbPathForUser: getDbPathForUser,
+    });
   });
 
   // Find the primary app window, skipping transient utility BrowserWindows like
