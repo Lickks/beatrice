@@ -102,6 +102,7 @@ import {
   isDataOwnerIdCurrent,
 } from '@/contexts/dataOwnerGeneration';
 import { subscribeSessionLinkInsert } from '@/lib/composerActionsBus';
+import { resolveComposerModelSelection } from './composerModelSelection';
 import {
   ModelSelector,
   resolveRemoteModelListStatus,
@@ -324,7 +325,6 @@ import {
   getProviderModelFast,
   setProviderModelFast,
 } from '@/state/providerModelMemory';
-import { useModelPickerLayout } from '@/state/modelPickerLayout';
 import {
   setSessionFavoriteAnchor as setSessionFavoriteAnchorMemory,
   useSessionFavoriteAnchor,
@@ -1539,6 +1539,7 @@ export function ChatInput({
     model: string;
     effort: Effort;
     providerId: string | null;
+    fastMode: boolean;
   } | null>(null);
   // device-link 远程切换的「禁用」只绑定隧道 await 进行中(被控端 ack 即解除),**不**等完整 mirror 回流。
   // 原因:providerId 等字段在控制端 mirror 上回流不可靠(远程会话 serverSession 恒空、mirrorSessionFields
@@ -1771,12 +1772,24 @@ export function ChatInput({
   const awbCapabilitiesByAgent = isAwbSession
     ? { 'claude-code': awbCatalogCc.capabilities, codex: awbCatalogCodex.capabilities }
     : null;
-  const requestedModel =
-    agentSwitchIntent?.model ??
-    pendingRemoteSwitch?.model ??
-    initialModel ??
-    (isAwbSession ? awbCatalog.startModel : null) ??
-    localVendorDefaults.model;
+  // 展示用的 (引擎, 模型, 来源, 深度, Fast) 统一取一份快照(83903a5eb):切换意图 > 乐观的
+  // 远程/AWB 改选 > 会话当前值。AWB 的「当前值」在 initialModel 缺席时落 Server catalog 的
+  // 起始模型,不落本机 lastByVendor 默认(本地 catalog 没有,trigger 会显示「添加模型」)。
+  const composerSelection = resolveComposerModelSelection({
+    current: {
+      agentKind: runtimeAgentKind ?? vendorKeyToAgentKind(vendorKey),
+      model:
+        initialModel ??
+        (isAwbSession ? awbCatalog.startModel : null) ??
+        localVendorDefaults.model,
+      providerId: initialProviderId ?? null,
+      effort: initialEffort ?? localVendorDefaults.effort,
+      fastMode: fastMode === true,
+    },
+    intent: agentSwitchIntent,
+    optimistic: pendingRemoteSwitch,
+  });
+  const requestedModel = composerSelection.display.model;
   const activeModel =
     isAwbSession &&
     requestedModel &&
@@ -1784,11 +1797,8 @@ export function ChatInput({
     !catalogContainsModel(awbCatalog, requestedModel)
       ? (awbCatalog.startModel ?? requestedModel)
       : requestedModel;
-  const activeEffort =
-    (agentSwitchIntent?.effort as Effort | undefined) ??
-    pendingRemoteSwitch?.effort ??
-    initialEffort ??
-    localVendorDefaults.effort;
+  // 跨引擎意图没带深度时沿用会话当前深度(真正的目标深度在切换事务里按目标引擎解析)。
+  const activeEffort = composerSelection.display.effort ?? composerSelection.current.effort;
   const activePermissionMode: PermissionMode =
     initialPermissionMode ?? localVendorDefaults.permissionMode;
 
@@ -1812,7 +1822,7 @@ export function ChatInput({
   // 意图期的来源与模型/Agent 同属一份乐观展示快照。不能让旧会话的
   // selectedProviderId 继续参与断开态、默认来源与发送来源解析，否则会形成
   // 「目标 Agent + 目标模型 + 旧来源」的混合状态；null 仍表示跟随目标引擎默认路由。
-  const activeProviderId = agentSwitchIntent ? agentSwitchIntent.providerId : selectedProviderId;
+  const activeProviderId = composerSelection.pending ? composerSelection.display.providerId : selectedProviderId;
 
   /**
    * 会话内经统一面板选中的**收藏锚点**(model-selector-unified §1.5,2026-08-17 review 第三轮 G4)。
@@ -1852,14 +1862,15 @@ export function ChatInput({
     const settled =
       initialModel === pendingRemoteSwitch.model &&
       initialEffort === pendingRemoteSwitch.effort &&
-      (initialProviderId ?? null) === pendingRemoteSwitch.providerId;
+      (initialProviderId ?? null) === pendingRemoteSwitch.providerId &&
+      (fastMode === true) === pendingRemoteSwitch.fastMode;
     if (settled) {
       setPendingRemoteSwitch(null);
       return;
     }
     const timer = setTimeout(() => setPendingRemoteSwitch(null), 5000);
     return () => clearTimeout(timer);
-  }, [initialModel, initialEffort, initialProviderId, pendingRemoteSwitch]);
+  }, [initialModel, initialEffort, initialProviderId, fastMode, pendingRemoteSwitch]);
 
   const agentKind = vendorKeyToAgentKind(vendorKey);
   // Slash / @ 扫描共用：必须紧跟 agentKind 声明，避免 TDZ
@@ -1985,6 +1996,9 @@ export function ChatInput({
   // 「有没有已连接来源」。vendorKey 锁定时直接信任;否则按 capabilities 反推
   // (按 availableModels 归类,不靠 id 前缀猜)。
   const currentModelAgentKind: AgentKind | null = useMemo(() => {
+    if (composerSelection.pending && composerSelection.display.agentKind) {
+      return composerSelection.display.agentKind;
+    }
     if (agentKind) return agentKind;
     if ((ccCaps.capabilities?.availableModels ?? []).some((m) => m.id === activeModel)) {
       return 'claude-code';
@@ -1996,7 +2010,7 @@ export function ChatInput({
       return 'pi';
     }
     return null;
-  }, [activeModel, agentKind, ccCaps.capabilities, codexCaps.capabilities, piCaps.capabilities]);
+  }, [activeModel, agentKind, composerSelection.pending, composerSelection.display.agentKind, ccCaps.capabilities, codexCaps.capabilities, piCaps.capabilities]);
   // 供应商连接态。effectiveSourceId / sendProviderId / dispatchSend 预检用它。device-link 远程会话 /
   // 草稿用**被控端**供应商目录(隧道); AWB 会话用 Server catalog 合成 ProviderView; 否则本机。
   const localProviders = useProviders();
@@ -2034,8 +2048,7 @@ export function ChatInput({
       ? remoteModelListStatus === 'loading'
       : localProvidersLoading;
   // 统一模型选择器(model-selector-unified M5 / M6)在 composer 上的开关 —— **能力级**那一半
-  // (下面还要叠形态偏好才是真正启用,见 unifiedPanelCapable / unifiedPanelActive;
-  // NewMakerDraftRoute 的 unifiedModelPanelEnabled / unifiedModelPanelActive 与这两级逐字对应)。
+  // 下方还会核对任务引擎是否已确认；不再叠加本地样式偏好。
   //
   // 这一级唯一的降级条件是**没有供应商目录可用**:联合列表(unifiedModelEntries)只认目录里的
   // (provider, agent) 条目,而老被控端不支持 provider:list 时控制端只有一份拍平的
@@ -5670,6 +5683,7 @@ export function ChatInput({
       modelId: string,
       expectedRevision?: number,
       effort?: Effort,
+      fastMode?: boolean,
     ) => void | boolean | Promise<void | boolean>;
     byModel: (
       modelId: string,
@@ -5937,6 +5951,7 @@ export function ChatInput({
                 newModelId,
                 result.sameEngineRevision,
                 newEffort,
+                targetFast,
               )
             : await sameEngineReselectRef.current.byModel(newModelId, result.sameEngineRevision);
           // 被更新的选择超车(byProvider / byModel 自带修订号守卫)→ 同样按「没切」上报。
@@ -6124,7 +6139,7 @@ export function ChatInput({
   // engineMarkVendor 只认 SelectableVendor(cc/codex)：本仓统一选择器不接 Pi
   // （SELECTABLE_VENDORS 现状只有 cc/codex），Pi 会话不画尾标而不是抛类型错误。
   const rawComposerEngineMarkVendor = sessionId
-    ? (resolveModelSelectorAgentIdentity(runtimeAgentKind, null)?.vendorKey ?? null)
+    ? (resolveModelSelectorAgentIdentity(runtimeAgentKind, composerSelection.pending ? composerSelection.display.agentKind : null)?.vendorKey ?? null)
     : (vendorKey ?? null);
   const composerEngineMarkVendor = isSelectableVendor(rawComposerEngineMarkVendor)
     ? rawComposerEngineMarkVendor
@@ -6134,11 +6149,8 @@ export function ChatInput({
    * 下发给统一面板的收藏锚点:草稿用调用方(NewMakerDraftRoute)持有的那一份,会话用上面
    * 那份内存态。
    *
-   * 收藏是**独立选中项**(Chris 2026-08-20):选中身份就是那条收藏的 uid,不拿正在跑的
-   * 模型 / 引擎 / 思维去对副本 —— 对上才会勾,等于让下面的同名模型行把焦点抢走(点了
-   * Pi 收藏、任务还停在 Claude 时必现)。uid 指向的收藏被删 / 换账号后查无此条,由面板
-   * 侧 activeFavoriteUid 兜底。用户点普通模型行时 favoriteUid 显式置 null,那才是离开
-   * 这条收藏。
+   * uid 只记录用户曾选过哪条收藏。面板统一核对来源、模型、引擎、深度与 Fast，
+   * 完整匹配才选中收藏；旧任务与已编辑的收藏不一致时，显示实际模型行。
    */
   const effectiveSelectedFavoriteUid = sessionId
     ? (sessionFavoriteAnchor?.uid ?? null)
@@ -6162,14 +6174,10 @@ export function ChatInput({
   const inSessionEngineLocked = Boolean(sessionId) && !sessionEngineFilter;
   const lockedSessionAgentKind =
     inSessionEngineLocked && sessionEngineConfirmed ? (runtimeAgentKind ?? agentKind) : null;
-  // 形态偏好(三档并存,Chris 2026-08-17):'original' = 最原始选择器(含旧 harness
-  // 分段切换,agentSwitch 因 unifiedPanelActive=false 自动回来);'classic'/'badge' =
-  // 新选择器 A/B 版。capable 表示统一面板**可用**(老面板 footer 据此摆「尝试新
-  // 选择器」入口),active 才真正启用。
-  const modelPickerLayoutPref = useModelPickerLayout();
+  // 新旧用户统一使用 A；仅在远端能力或任务引擎尚未确认时回落兼容列表。
   const unifiedPanelCapable =
     unifiedModelPanelEnabled && (!inSessionEngineLocked || lockedSessionAgentKind !== null);
-  const unifiedPanelActive = unifiedPanelCapable && modelPickerLayoutPref !== 'original';
+  const unifiedPanelActive = unifiedPanelCapable;
   // 草稿页(无 sessionId)保留 AgentSelect 作为唯一换引擎入口，统一面板在草稿页固定成
   // 当前 vendor 单档——不摆「全部」rail、不出现另一引擎的行，保证已入库验收用例 D-13
   // 「模型下拉按引擎分组/数量一致」继续成立。会话内换引擎仍走 lockedSessionAgentKind /
@@ -6313,6 +6321,7 @@ export function ChatInput({
               model: newModelId,
               effort: newEffort,
               providerId,
+              fastMode: fastMode === true,
             });
             setSelectedProviderId(providerId);
             try {
@@ -6343,6 +6352,7 @@ export function ChatInput({
               model: newModelId,
               effort: newEffort,
               providerId: selectedProviderId,
+              fastMode: atomicFast,
             });
             setRemoteSwitchInFlight(true);
             // 被控端可能返回 { deferred }(会话在跑,凭证切换登记为 pending、turn 结束生效);
@@ -6577,6 +6587,7 @@ export function ChatInput({
               model: activeModel,
               effort: newEffort,
               providerId: selectedProviderId,
+              fastMode: fastMode === true,
             });
             setRemoteSwitchInFlight(true);
             try {
@@ -6743,7 +6754,10 @@ export function ChatInput({
           intent.target,
           reconciledModelId ?? intent.model,
           newProviderId,
-          { ...(nextEffort ? { effort: nextEffort as Effort } : {}) },
+          {
+            ...(nextEffort ? { effort: nextEffort as Effort } : {}),
+            ...(reconciledFast !== undefined ? { fastMode: reconciledFast } : {}),
+          },
         );
       }
       let rollbackProviderAfterPersistFailure: {
@@ -6773,6 +6787,7 @@ export function ChatInput({
           model: targetModel,
           effort: targetEffort,
           providerId,
+          fastMode: fastMode === true,
         });
         setSelectedProviderId(providerId);
         try {
@@ -6820,6 +6835,7 @@ export function ChatInput({
           model: targetModel,
           effort: targetEffort,
           providerId: newProviderId,
+          fastMode: restoredFast,
         });
         setRemoteSwitchInFlight(true);
         // deferred 语义同 handleModelChange 远程分支(被控端会话在跑 → pending、turn 结束生效)。
@@ -7091,14 +7107,22 @@ export function ChatInput({
 
   // performAgentSwitch 的"选回当前引擎"分支经 ref 调用(两 handler 声明在其后,TDZ)。
   sameEngineReselectRef.current = {
-    byProvider: (providerId, modelId, expectedRevision, effort) =>
-      handleProviderChange(providerId, modelId, effort, expectedRevision),
+    byProvider: (providerId, modelId, expectedRevision, effort, fastMode) =>
+      handleProviderChange(providerId, modelId, effort, expectedRevision, fastMode),
     byModel: (modelId, expectedRevision) => handleModelChange(modelId, expectedRevision),
   };
 
   const handleNavigateToProviders = useCallback(() => {
     navigate('/settings?tab=providers');
   }, [navigate]);
+
+  const handleReconnectSource = useCallback(() => {
+    const params = new URLSearchParams({ tab: 'providers' });
+    if (activeProviderId) params.set('connect', activeProviderId);
+    if (activeModel) params.set('model', activeModel);
+    if (currentModelAgentKind) params.set('agent', currentModelAgentKind);
+    navigate(`/settings?${params.toString()}`);
+  }, [navigate, activeProviderId, activeModel, currentModelAgentKind]);
 
   const handlePermissionModeChange = useCallback(
     async (newMode: PermissionMode) => {
@@ -7818,11 +7842,8 @@ export function ChatInput({
                     effort={activeEffort}
                     onModelChange={handleModelChange}
                     onEffortChange={handleEffortChange}
-                    fastMode={
-                      agentSwitchIntent?.fastMode !== undefined
-                        ? agentSwitchIntent.fastMode
-                        : fastMode
-                    }
+                    fastMode={composerSelection.display.fastMode}
+                    currentSelection={sessionId && runtimeAgentKind ? { ...composerSelection.current, agentKind: runtimeAgentKind } : undefined}
                     onFastModeChange={handleFastModeChange}
                     modelMemory={modelMemory}
                     vendorKey={
@@ -7841,7 +7862,7 @@ export function ChatInput({
                       sessionId
                         ? resolveModelSelectorAgentIdentity(
                             runtimeAgentKind,
-                            agentSwitchIntent?.target,
+                            composerSelection.pending ? composerSelection.display.agentKind : null,
                           )
                         : undefined
                     }
@@ -7852,13 +7873,8 @@ export function ChatInput({
                     // 「模型名 + 引擎小标 + 思考深度」。会话内取已确认 / 意图中的引擎
                     // (agentIdentity 同一口径:身份没加载完就不画,不拿 vendorKey 的
                     // Claude Code 回退冒充);草稿直接取当前引擎。
-                    // original 形态不传:老 pill 仍写 harness 名字文本(agentIdentity),
-                    // 引擎小标是统一面板时代的形态,别把两代形态混在一颗 pill 上。
                     engineMarkVendor={unifiedPanelActive ? composerEngineMarkVendor : null}
                     unifiedPanel={unifiedPanelActive}
-                    // 统一面板「可用但未启用」(original 形态)时,老面板 footer 摆
-                    // 「尝试新选择器」入口 —— 可用性与启用态分开传,设置类入口两者皆无。
-                    unifiedPanelAvailable={unifiedPanelCapable}
                     // 联合列表只列**运行时已注册**的引擎(撤掉 AgentSelect 后接住它的
                     // hiddenVendors 门禁);未加载时不传 = 不隐藏任何引擎。会话内没有
                     // 跨引擎切换事务可走时锁定当前引擎(见 inSessionEngineLocked)。
@@ -7947,6 +7963,8 @@ export function ChatInput({
                       handleProviderChange(providerId, modelId, effort, undefined, fast)
                     }
                     onNavigateToProviders={handleNavigateToProviders}
+                    // 重新连接跳本机设置→供应商页；AWB / SSH 会话的模型只来自 Server catalog，不给这个入口。
+                    onReconnectSource={isAwbSession ? undefined : handleReconnectSource}
                     switching={remoteSwitchInFlight}
                     disabled={
                       disabled || settingsLocked || agentSendDispatchInFlight || agentSwitchInFlight

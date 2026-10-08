@@ -5511,6 +5511,7 @@
         "discountedVsStandard": "折扣中，较标准价省 {{percent}}%"
       },
       "trigger": {
+        "currentAndNext": "当前：{{current}}\n下条消息：{{next}}",
         "placeholder": "选择模型",
         "aria": "选择模型。当前：{{model}}",
         "ariaWithEffort": "选择模型。当前：{{model}}，推理强度：{{effort}}",
@@ -5552,6 +5553,9 @@
         "fastBadge": "快速"
       },
       "source": {
+        "unavailable": "模型不可用",
+        "reconnect": "重新连接",
+        "manage": "管理来源",
         "railLabel": "来源",
         "connect": "添加模型",
         "connectCta": "连接来源 →",
@@ -5568,10 +5572,6 @@
         "railAll": "全部",
         "favoritesGroup": "收藏",
         "favoritesEmpty": "还没有收藏——把鼠标停到模型行上，点 ☆ 存到这里",
-        "layoutBadge": "尝试样式B",
-        "layoutClassic": "切回样式A",
-        "layoutTryUnified": "尝试新选择器",
-        "layoutOriginal": "切回老版",
         "addFavorite": "存为收藏",
         "customize": "自定义",
         "removeFavorite": "取消收藏",
