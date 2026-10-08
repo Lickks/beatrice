@@ -806,28 +806,13 @@ export interface AgentDeps {
   getGhostRosterPrompt?: (ctx: { workingDir?: string }) => string;
 
   /**
-   * Host-side MCP approval policy, shared by **both** agents. `auto-approve`
-   * skips the permission prompt; `prompt` preserves the normal approval UI and
-   * its optional session grant; `prompt-each-time` always asks and never
-   * persists a server/tool grant.
-   *
-   * 背景:
-   *  - Codex CLI 对 raw `mcp_servers.*` 的 write 类 tool call 弹 user approval 是 known
-   *    limitation (openai/codex Issues #15437 / #19430 / #13476, 未修)。raw mcp_servers
-   *    没有像 `apps.*.default_tools_approval_mode=approve` 那样的 auto-approve 配置。
-   *  - host 自家可信的 MCP server (e.g. lizi_*) 每次写都弹严重影响 UX, 这里给一个
-   *    宿主策略短路。渐进式 server 还可利用 toolName/toolParams 区分 inner action,
-   *    让查询保持无打扰而删除/外部写入逐次确认。
-   *  - 同一个第一方 MCP 在两个 agent 下必须给出同一个答案。历史上 Claude 只有一份
-   *    静态 allowedTools 白名单、不查这个 hook, 结果 `beatrice_browser` 之类高频 server
-   *    的 `call_tool` 在 Codex 侧静默执行、在 Claude 侧每调用一次弹一次窗。
-   *
-   * 实现位置:
-   *  - codex/index.ts mcpServerElicitation handler 在 dispatchInteraction 之前查这里;
-   *  - claude-code/index.ts canUseTool 对 `mcp__<server>__<tool>` 形态的工具查这里。
-   * 两侧同义: auto-approve 直接放行, prompt-each-time 禁掉 session persistence。
-   *
-   * 缺省 / undefined → 走原 dispatchInteraction (弹 UI), 行为与改动前一致。
+   * Host MCP risk classification shared by Claude Code and Codex.
+   * `auto-approve` permits a trusted shortcut. In Auto, both other grades go
+   * through the AI reviewer with the actual tool identity and arguments;
+   * only its ask verdict (including unavailable fallback) opens a user card.
+   * Outside Auto, prompt retains normal UI/session grants and prompt-each-time
+   * requires a one-time decision without persisting a server/tool grant.
+   * Missing or failed classifiers cannot grant a trusted shortcut.
    */
   getMcpToolApprovalPolicy?: (context: McpToolApprovalContext) => McpToolApprovalPolicy;
 
@@ -1325,10 +1310,18 @@ export interface StartSessionOptions {
 }
 
 /**
+ * 本次 send 的用户原始内容(Session 把图片替换成生成描述之前)。Symbol 键过不了
+ * Electron 结构化克隆边界,Renderer 伪造不出来;Auto 审阅只拿它作为用户授权依据,
+ * 生成的图片描述不能续期授权。
+ */
+export const AUTO_REVIEW_SOURCE_CONTENT = Symbol('cindy.auto-review-source-content');
+
+/**
  * Session.send / handle.send 的可选附加项。
  * 缺省 / 不识别字段必须安全忽略。
  */
 export interface SendOptions {
+  readonly [AUTO_REVIEW_SOURCE_CONTENT]?: UserMessage['content'];
   /**
    * 当前 session 的展示 title (renderer / IPC 层在调 send 前查到的最新值)。
    * 仅用于在 SDK ▷ token usage 等诊断日志里多一行可读上下文,
