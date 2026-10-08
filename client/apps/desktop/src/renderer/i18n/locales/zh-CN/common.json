@@ -6350,6 +6350,7 @@
       "promptSend": "发送",
       "promptCancel": "取消"
     },
+    "toolResultCompacted": "归档后已释放完整工具输出（原大小 {{size}}）",
     "agentActionRow": {
       "noContent": "无可展示内容",
       "fileChange": {
