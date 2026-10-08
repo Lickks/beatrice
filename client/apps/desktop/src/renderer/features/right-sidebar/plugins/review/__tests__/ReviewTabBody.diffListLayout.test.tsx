@@ -277,12 +277,8 @@ describe('ReviewTabBody virtualized file list layout', () => {
     expect(rowStarts(container)).toEqual(EXPECTED_STARTS);
   });
 
-  // 上游同名回归还断言"卡片变高后视口内行数减少"(rowStarts 长度从 4 收窄到 3)。
-  // 那依赖 fileVirtualizer 的 overscan 调优到能让 @tanstack/virtual-core 真正裁剪
-  // 掉视口外的行——本仓 overscan:8 大于本用例 4 个文件的总数,rangeExtractor 数学上
-  // 恒定返回全部索引,不可能裁剪,且 overscan 是与本条提交无关的既有调优值,不在这次
-  // 改动范围内跟着改。故本仓只保留「卡片高度变化由 item wrapper 的 ResizeObserver
-  // 正确回填 translateY,不依赖 measure()」这条核心断言,略去裁剪行数这条边界断言。
+  // 修复的前提是「卡片高度变化由 item wrapper 的 ResizeObserver 兜住」。这是异步内容
+  // (Markdown 富文本、图片)落地后布局仍然正确的**唯一**机制,必须单独钉住。
   it('re-measures a card through the resize observer when async content grows it', async () => {
     const { container } = renderDiffList();
 
@@ -293,11 +289,12 @@ describe('ReviewTabBody virtualized file list layout', () => {
     expect(rowStarts(container)).toEqual(EXPECTED_STARTS);
 
     // 第一张 Markdown 卡片富文本落地后变高 520 → 900。后续卡片整体下移:
-    // 变高前是 [0, 520, 820, 1460],变高后是 [0, 900, 1200, 1840]。
+    // 变高前是 [0, 520, 820, 1460],变高后是 [0, 900, 1200](全展开行数超阈值后
+    // overscan 收到 2,卡片变高后视口内行数减少)。
     await act(async () => {
       CARD_HEIGHTS['unstaged:AGENTS.md'] = 900;
       redeliverObservedSizes();
     });
-    expect(rowStarts(container)).toEqual([0, 900, 1200, 1840]);
+    expect(rowStarts(container)).toEqual([0, 900, 1200]);
   });
 });
