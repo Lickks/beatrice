@@ -581,6 +581,15 @@ export interface AgentDeps {
   ) => number | null;
 
   /**
+   * 该路由显式配置的上下文预算(AWB 为 Server 模型目录的 context_window)。
+   * 返回 null / 缺省不注入 = 不覆盖引擎原生窗口与自动压缩阈值。
+   */
+  resolveModelContextLimit?: (
+    providerId: string | null | undefined,
+    modelId: string,
+  ) => number | null;
+
+  /**
    * Agent 起 session 时追加到 system prompt 末尾的字符串（host 注入）。
    * **本轮一阶段不消费**，仅占位。后续接通后 desktop 可以传项目级 prompt。
    */

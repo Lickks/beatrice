@@ -4,11 +4,12 @@
  * Stage 2 C2 重构后:SDK 调用全部走 maker-core 的 Session.previewRewindFiles /
  * commitRewindFiles。本文件只剩业务编排:
  *   - Claude: 反向找 prior assistant uuid (跳 subagent / 跳 rewinded)
- *   - Codex: 计算 target 之后要裁掉的完整 user turn 数，交给 thread/rollback
+ *   - Codex: 计算 target 之后要裁掉的完整 user turn 数与原生 turn 边界，交给
+ *     maker-core(thread/rollback;不可用时按边界 fork,第一轮换空线程)
  *   - SQLite 事务 (messages.rewind_at + sessions reset tokens + bump userSendAt)
  *
  * Claude 三件套 (resume + resumeSessionAt + forkSession) 重启逻辑封装在
- * ClaudeCodeAgent 内部。Codex 的 thread/rollback 会立即更新 app-server 上下文。
+ * ClaudeCodeAgent 内部。Codex 的回退会立即更新 app-server 上下文。
  *
  * 关键 uuid 拆解 (与重构前一致):
  *   - resumeSessionAt 锚点 = **prior assistant uuid** (SDK 类型注释:
@@ -18,10 +19,10 @@
  *     user uuid 缺失 (老消息) → preview 走 Empty, commit 跳过文件回滚交
  *     forkSession=true 兜底 (功能不残)。
  *   - Codex 没有 message uuid / file checkpoint，preview 永远是 Empty，commit 用
- *     tailTurnsToDrop 调 thread/rollback。
+ *     tailTurnsToDrop + 原生边界交给 maker-core。
  */
 
-import { and, asc, eq, gt, gte, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, isNull, lt, or, sql } from 'drizzle-orm';
 
 import { getDbClient } from '../localDb/client/current';
 import { sessions, messages } from '../localDb/schema';
@@ -33,6 +34,7 @@ import type { RewindFilesResult } from '@cindy/maker-core';
 import { createLogger } from '../logger';
 import { setLastAssistantTranscriptUuid } from '../messagePersistBroadcaster.js';
 import { recomputePrRefsForSession } from '../git-context/prRefsStore.js';
+import { isCodexNativeThreadStart, resolveCodexForkEventTimestamp, resolveCodexTurnAnchor } from './fork.js';
 import {
   buildCodexFileRewindPlan,
   CodexFileRewindPlanError,
@@ -158,6 +160,8 @@ interface RewindContext {
   /** 不可为 null：前置校验通过后必有 LiveSession entry。 */
   // 业务函数自己读 isRunning / 拿 query；这里只暴露 sessionId 之类的元数据
   targetCreatedAt: number;
+  /** target 行的 rowid(同 createdAt 时的次序键);Codex 原生边界查询用。 */
+  targetRowid?: number;
   targetMessageId: string;
   targetClientId: string;
   /** 当前 agent kind；Claude checkpoint 与 conversation-tree rollback 机制不同。 */
@@ -232,14 +236,24 @@ async function loadRewindContext(
   // agent_switch 行 = target 属于上一个引擎时代——当前引擎的原生会话里没有那些
   // turn 的锚点(Claude 的 assistant uuid / Codex 的 tail turn 计数都会错配),
   // 强行执行要么报错要么错删。v1 每次切换重新交接,不保留切回指针,故直接拒绝。
+  // Codex / Pi 还要拦 context_rebuild(原生会话重建):重建后的 live thread 里没有
+  // 重建前那些 turn,按 tail turn 数 rollback 或按边界 fork 都对不上目标。
+  // context_rebuild 的写入契约是 rewind_at 固定非 NULL(schema.ts),与 fork.ts 的
+  // 边界查询一样对它豁免可见性过滤,否则守卫永远不命中。
+  const boundaryRole =
+    agentKind === 'claude-code'
+      ? and(eq(messages.role, 'agent_switch'), isNull(messages.rewindAt))
+      : or(
+          and(eq(messages.role, 'agent_switch'), isNull(messages.rewindAt)),
+          eq(messages.role, 'context_rebuild'),
+        );
   const [boundaryAfterTarget] = await db
     .select({ rowid: messageRowid })
     .from(messages)
     .where(
       and(
         eq(messages.sessionId, sessionId),
-        eq(messages.role, 'agent_switch'),
-        isNull(messages.rewindAt),
+        boundaryRole,
         or(
           gt(messages.createdAt, target.createdAt),
           and(eq(messages.createdAt, target.createdAt), gt(messageRowid, target.rowid)),
@@ -250,7 +264,7 @@ async function loadRewindContext(
   if (boundaryAfterTarget) {
     throw rewindError(
       'REWIND_UNSUPPORTED_HISTORY',
-      '目标消息在引擎切换边界之前,当前引擎的会话历史无法回滚到那里',
+      '目标消息在引擎切换或会话重建边界之前,当前引擎的会话历史无法回滚到那里',
     );
   }
 
@@ -285,6 +299,7 @@ async function loadRewindContext(
     );
     return {
       targetCreatedAt: target.createdAt,
+      targetRowid: target.rowid,
       targetMessageId: target.id,
       targetClientId: target.clientId,
       agentKind,
@@ -722,18 +737,150 @@ function isAwbRewindPlan(
 }
 
 /**
+ * Codex 回退的原生边界:thread/rollback 不可用(分页线程,或 0.156.0 起运行时已移除
+ * 该方法)时 maker-core 按它 fork。target 之前的时间线里,最近一个已完成 turn 的持久化
+ * nativeForkAnchor(lastTurnId);没有锚点(旧数据/上一轮失败)时退到最近一条真实模型/
+ * 工具输出的时间戳,由 maker-core 经 thread/turns/list 解析。两者都没有且 target 是
+ * 当前原生线程的第一轮时标记 rewindsToNativeThreadStart,由 maker-core 换成空线程;
+ * 否则什么都不传。判定逻辑与 fork 共用,原生 turn 计数含失败/重试轮次,不能拿可见
+ * user 消息数去数。
+ */
+async function readSessionClearedAt(sessionId: string): Promise<number | null> {
+  const [sessionRow] = await getDbClient()
+    .drizzle
+    .select({ clearedAt: sessions.clearedAt })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId))
+    .limit(1);
+  return sessionRow?.clearedAt ?? null;
+}
+
+async function rereadSessionClearedAt(sessionId: string): Promise<number | null> {
+  // SDK 副作用前的代次复核必须独立于 rewind.test.ts 的 drizzle select 队列。
+  const row = await getDbClient().queryOne<{ cleared_at: number | null }>(
+    'SELECT cleared_at FROM sessions WHERE id = ?',
+    [sessionId],
+  );
+  return row?.cleared_at ?? null;
+}
+
+function assertTargetVisibleAfterClear(targetCreatedAt: number, clearedAt: number | null): void {
+  if (clearedAt !== null && targetCreatedAt <= clearedAt) {
+    throw rewindError(
+      'REWIND_UNSUPPORTED_HISTORY',
+      '目标消息在 /clear 边界之前,当前引擎的会话历史无法回滚到那里',
+    );
+  }
+}
+
+async function assertClearGenerationUnchanged(
+  sessionId: string,
+  expectedClearedAt: number | null,
+  targetCreatedAt: number,
+): Promise<void> {
+  const clearedAt = await rereadSessionClearedAt(sessionId);
+  if ((clearedAt ?? -1) !== (expectedClearedAt ?? -1)) {
+    throw rewindError(
+      'REWIND_UNSUPPORTED_HISTORY',
+      '会话在回退判定后被 /clear，当前引擎的会话历史无法回滚到原目标',
+    );
+  }
+  assertTargetVisibleAfterClear(targetCreatedAt, clearedAt);
+}
+
+async function loadCodexRewindNativeBoundary(
+  sessionId: string,
+  ctx: Pick<RewindContext, 'targetCreatedAt' | 'targetRowid'>,
+  liveSdkSessionId: string | undefined,
+): Promise<{
+  sdkSessionId?: string;
+  lastTurnId?: string;
+  forkAtTimestampMs?: number;
+  rewindsToNativeThreadStart?: true;
+  expectedClearedAt: number | null;
+}> {
+  const currentSessionMeta = await getMaker().getSessionMeta(sessionId);
+  const sdkSessionId =
+    activeSdkSessionId(liveSdkSessionId) ??
+    activeSdkSessionId(currentSessionMeta?.sdkSessionId);
+  if (!sdkSessionId) return { expectedClearedAt: null };
+  const db = getDbClient().drizzle;
+  const clearedAt = await readSessionClearedAt(sessionId);
+  // /clear 之后旧 target 已不在当前原生线程。空时间线不能当成第一轮,否则会换空
+  // 线程并把 clear 之后的新消息一并软删。
+  assertTargetVisibleAfterClear(ctx.targetCreatedAt, clearedAt);
+  const beforeTarget =
+    ctx.targetRowid === undefined
+      ? lt(messages.createdAt, ctx.targetCreatedAt)
+      : or(
+          lt(messages.createdAt, ctx.targetCreatedAt),
+          and(eq(messages.createdAt, ctx.targetCreatedAt), lt(messageRowid, ctx.targetRowid)),
+        );
+  // /clear 与 context_rebuild 之后是新的原生线程,之前的行不能拿来当锚点或时间戳。
+  // context_rebuild 的写入契约是 rewind_at 固定非 NULL,需豁免可见性过滤才能看到边界。
+  const inTimeline = and(
+    eq(messages.sessionId, sessionId),
+    sql`${messages.createdAt} > ${clearedAt ?? -1}`,
+    beforeTarget,
+  );
+  // 只需回看到上一条 user / 引擎切换边界;取最近 200 行足够覆盖一轮的工具输出。
+  const recent = await db
+    .select({
+      role: messages.role,
+      content: messages.content,
+      agentMeta: messages.agentMeta,
+      createdAt: messages.createdAt,
+    })
+    .from(messages)
+    .where(and(inTimeline, or(isNull(messages.rewindAt), eq(messages.role, 'context_rebuild'))))
+    .orderBy(desc(messages.createdAt), desc(messageRowid))
+    .limit(200);
+  const rows = [...recent].reverse();
+  const lastTurnId = resolveCodexTurnAnchor(rows, sdkSessionId);
+  if (lastTurnId) return { sdkSessionId, lastTurnId, expectedClearedAt: clearedAt };
+  const forkAtTimestampMs = resolveCodexForkEventTimestamp(rows);
+  if (forkAtTimestampMs !== undefined) return { sdkSessionId, forkAtTimestampMs, expectedClearedAt: clearedAt };
+  // 第一轮判定要看完整时间线:切回停泊线程时,更早的片段仍属于当前线程。只取 user 与
+  // 边界行,user 正文不参与判定,不读出来。
+  const timeline = await db
+    .select({
+      role: messages.role,
+      content: sql<string>`CASE WHEN ${messages.role} = 'agent_switch' THEN ${messages.content} ELSE '' END`,
+      createdAt: messages.createdAt,
+    })
+    .from(messages)
+    .where(
+      and(
+        inTimeline,
+        or(
+          and(eq(messages.role, 'user'), isNull(messages.rewindAt)),
+          and(eq(messages.role, 'agent_switch'), isNull(messages.rewindAt)),
+          eq(messages.role, 'context_rebuild'),
+        ),
+      ),
+    )
+    .orderBy(asc(messages.createdAt), asc(messageRowid));
+  return isCodexNativeThreadStart(
+    timeline.map((row) => ({ ...row, agentMeta: null })),
+    sdkSessionId,
+  )
+    ? { sdkSessionId, rewindsToNativeThreadStart: true, expectedClearedAt: clearedAt }
+    : { sdkSessionId, expectedClearedAt: clearedAt };
+}
+
+/**
  * Commit：真执行 rewind。
  *
  * Stage 2 C2 后 agent 那一刀全部封装在 maker session.commitRewindFiles 里:
  *   - Claude: rewindFiles(userUuid, dryRun:false) + close + pendingRewindTo
- *   - Codex: thread/rollback(numTurns)
+ *   - Codex: thread/rollback(numTurns);不可用时按原生 turn 边界 fork,第一轮换空线程
  *
  * 本函数额外负责:
  *   ④ SQLite 事务: messages.rewind_at + sessions reset tokens + bump userSendAt
  *      + 可选 sdk_session_id replacement thread id 同步写回。
  *
- * Claude 的 SDK 重启发生在用户下一次 send 时；Codex 的 thread/rollback 立即
- * 更新 app-server 里的 thread history。
+ * Claude 的 SDK 重启发生在用户下一次 send 时；Codex 的回退立即更新 app-server
+ * 里的 thread history。
  *
  * 已知 Claude V1 限制 (与重构前一致): pendingRewindTo 仅存内存, commit 后立即关 app
  * → 标记丢失, 下次启动 resume 走老 jsonl 模型仍能看到被 hide 的消息。建议用户
@@ -756,9 +903,26 @@ export async function commitRewindAtMessage(
   // userUuid 缺失 (老消息) 时跳 SDK 文件回滚, 直接进 DB 段; ctx.assistantUuid 设进
   // pendingRewindTo, 下次 send 仍走三件套 (forkSession=true CLI 端兜底回滚)。
   let rewindResult: Awaited<ReturnType<typeof makerSession.commitRewindFiles>> | undefined;
+  let nativeForkAnchorSessionMap: Array<[string, string]> | undefined;
+  let expectedClearedAt: number | null = null;
   if (ctx.agentKind === 'codex' || ctx.agentKind === 'pi') {
+    // thread/rollback 不可用(分页线程、0.156.0 起已移除):把 target 之前的原生 turn
+    // 边界(持久化锚点、事件时间戳或线程第一轮标记)一并交给 maker-core,由它改走
+    // thread/fork 或换空线程。
+    const {
+      sdkSessionId: previousSdkSessionId,
+      expectedClearedAt: codexExpectedClearedAt,
+      ...nativeBoundary
+    } =
+      ctx.agentKind === 'codex'
+        ? await loadCodexRewindNativeBoundary(sessionId, ctx, makerSession.sdkSessionId)
+        : { expectedClearedAt: await rereadSessionClearedAt(sessionId) };
+    expectedClearedAt = codexExpectedClearedAt ?? null;
+    // /clear 可能在读完时间线之后、SDK 换空线程之前落库。副作用前再核一次代次,
+    // 最终 rewind.commit 事务再 CAS 同一值。
+    await assertClearGenerationUnchanged(sessionId, expectedClearedAt, ctx.targetCreatedAt);
     const commitThreadRollback = () =>
-      makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop });
+      makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop, ...nativeBoundary });
     // Preview 告诉用户"仅截断对话、文件不动"之后,确认阶段不能因为期间冒出的
     // 保存点又重新算出 file-restore/file-rewind 计划、悄悄把文件也恢复了
     // (接入 3a7de7ce4 的 allowFileRestore 穿透部分)。AWB 与本机 git 两条分支
@@ -780,7 +944,7 @@ export async function commitRewindAtMessage(
         rewindResult = await executeAwbCodexFileRestoreWithThreadRollback(
           filePlan,
           makerSession.workDir,
-          () => makerSession.commitRewindFiles('', '', { tailTurnsToDrop: ctx.tailTurnsToDrop }),
+          commitThreadRollback,
           sessionId,
         );
       } else {
@@ -799,18 +963,33 @@ export async function commitRewindAtMessage(
         rewindResult = result.threadRollback;
       }
     }
-  } else if (ctx.userUuid && opts?.allowFileRestore !== false) {
-    rewindResult = await makerSession.commitRewindFiles(ctx.userUuid, ctx.assistantUuid!);
+    // thread/rollback 或分页 fork 换出新 thread id 时,保留消息里的 nativeForkAnchor
+    // 仍指向旧 thread,下一次回退/fork 会把它们判为异线程锚点丢弃。与 fork.session
+    // 一样在同一事务里把 sdkSessionId 重映射到新 thread。
+    if (
+      ctx.agentKind === 'codex' &&
+      previousSdkSessionId &&
+      rewindResult?.sdkSessionId &&
+      rewindResult.sdkSessionId !== previousSdkSessionId
+    ) {
+      nativeForkAnchorSessionMap = [[previousSdkSessionId, rewindResult.sdkSessionId]];
+    }
   } else {
-    log.info(
-      opts?.allowFileRestore === false
-        ? `[rewind commit] sid=${sessionId.slice(0, 8)} allowFileRestore=false — skip SDK rewindFiles`
-        : `[rewind commit] sid=${sessionId.slice(0, 8)} userUuid missing — skip SDK rewindFiles, only set pendingRewindTo via empty userUuid path`,
-    );
-    // 走一遍仅为了让 maker-core 设 pendingRewindTo. 它内部 rewindFiles('') 会 SDK 报错,
-    // 我们 catch 了 warn + 继续 (close + 设标记仍执行)。这与老链路 "userUuid 缺时跳过
-    // 文件回滚但保留三件套重启" 行为一致。
-    rewindResult = await makerSession.commitRewindFiles('', ctx.assistantUuid!);
+    expectedClearedAt = await rereadSessionClearedAt(sessionId);
+    await assertClearGenerationUnchanged(sessionId, expectedClearedAt, ctx.targetCreatedAt);
+    if (ctx.userUuid && opts?.allowFileRestore !== false) {
+      rewindResult = await makerSession.commitRewindFiles(ctx.userUuid, ctx.assistantUuid!);
+    } else {
+      log.info(
+        opts?.allowFileRestore === false
+          ? `[rewind commit] sid=${sessionId.slice(0, 8)} allowFileRestore=false — skip SDK rewindFiles`
+          : `[rewind commit] sid=${sessionId.slice(0, 8)} userUuid missing — skip SDK rewindFiles, only set pendingRewindTo via empty userUuid path`,
+      );
+      // 走一遍仅为了让 maker-core 设 pendingRewindTo. 它内部 rewindFiles('') 会 SDK 报错,
+      // 我们 catch 了 warn + 继续 (close + 设标记仍执行)。这与老链路 "userUuid 缺时跳过
+      // 文件回滚但保留三件套重启" 行为一致。
+      rewindResult = await makerSession.commitRewindFiles('', ctx.assistantUuid!);
+    }
   }
 
   // ── 段 2：SQLite 事务（软删消息 + 同步写回 replacement sdk_session_id）──
@@ -831,7 +1010,9 @@ export async function commitRewindAtMessage(
       preserveMessageUuid: ctx.preserveMessageUuid,
       sdkSessionId: rewindResult?.sdkSessionId,
       now,
+      expectedClearedAt,
       ...(opts?.requireLatestUser ? { requireLatestUser: true } : {}),
+      ...(nativeForkAnchorSessionMap ? { nativeForkAnchorSessionMap } : {}),
     });
     if (ctx.assistantUuid) {
       setLastAssistantTranscriptUuid(sessionId, ctx.assistantUuid);
@@ -839,6 +1020,15 @@ export async function commitRewindAtMessage(
   } catch (err) {
     // 原子守卫命中:软删未发生(并发落库的新消息被保住)。必须向上抛而不能
     // 沿用"warn + 继续"——继续会让编辑链路误以为 rewind 成功并触发重发。
+    if (err instanceof Error && err.message.includes('CLEAR_GENERATION_CHANGED')) {
+      log.error(
+        `[rewind commit] sid=${sessionId.slice(0, 8)} /clear 代次在软删临界区内已变——事务未执行(文件回滚可能已发生)`,
+      );
+      throw rewindError(
+        'REWIND_UNSUPPORTED_HISTORY',
+        '会话在回退判定后被 /clear，当前引擎的会话历史无法回滚到原目标',
+      );
+    }
     if (err instanceof Error && err.message.includes('REWIND_TARGET_NOT_LATEST')) {
       log.error(
         `[rewind commit] sid=${sessionId.slice(0, 8)} target 在软删临界区内被新 user 消息超越——事务未执行(文件回滚可能已发生)`,

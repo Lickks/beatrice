@@ -95,8 +95,8 @@ import { createCommandConcurrencyGate } from './command-concurrency-gate.js';
 import {
   deriveAvailableModels,
   refreshCatalogDerivedModels,
-  resolveVerifiedContextWindow,
 } from './catalog-to-descriptors.js';
+import { resolveVerifiedContextWindow } from '../../shared/sessionContextWindow.js';
 import { getAwbModelContextWindow } from '../awb/modelCatalogSnapshot.js';
 import { clearChatgptBridgeCredentialCache } from './anthropic-responses-bridge-host.js';
 import {
@@ -1431,6 +1431,10 @@ export function getMaker(): Maker {
         resolveVerifiedContextWindow: (providerId, modelId) =>
           getAwbModelContextWindow('codex', modelId)
           ?? resolveVerifiedContextWindow(getDesktopSelectableCatalog(), 'codex', providerId, modelId),
+        // 同一份 Server 目录窗口也是显式上下文预算:交给 app-server 的 model_context_window
+        // 与自动压缩阈值,否则 codex 按它对目录外模型的默认窗口提前压缩。Claude 侧经
+        // awb-cc.ts 的 CLAUDE_CODE_MAX_CONTEXT_TOKENS 走自己的通道;非 AWB 场景表恒空。
+        resolveModelContextLimit: (_providerId, modelId) => getAwbModelContextWindow('codex', modelId),
         onCodexLocalModelsListed: (models) => {
           setDiscoveredCodexModels(mapCodexAppServerModelsToCatalog(models));
         },

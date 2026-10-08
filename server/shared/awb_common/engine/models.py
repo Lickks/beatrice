@@ -1320,7 +1320,8 @@ def _codex_agent_capabilities(*, operator: Any = None) -> dict[str, Any]:
         # 审批经双向 WS 桥透传，桌面复用与 Claude 同款的计划卡片。
         "planMode": {"supported": True},
         "fork": {"supported": False, "reason": "not-implemented"},
-        # rewind 已接：对话走 app-server thread/rollback 透传，文件回退走节点侧
+        # rewind 已接：对话走 app-server thread/fork 透传（0.156 起协议已无
+        # thread/rollback，桌面改为精确 fork 到目标 turn），文件回退走节点侧
         # savepoint RPC（见 awb_node/git/savepoints.py）。
         "rewind": {"supported": True},
         "manualCompact": {"supported": False, "reason": "not-implemented"},
