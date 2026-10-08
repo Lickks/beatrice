@@ -237,6 +237,10 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
   // 与远程 fetchRefsForRemoteSession 对称(2026-08-13 review P1)。
   const localRefsInFlight = useRef(new Map<string, number>());
   const localRefsFetchedAt = useRef(new Map<string, number>());
+  // 本机 / SSH 引用上次刷新失败的会话(pr-refs-changed 推送或按会话补拉抛错)。
+  // 旧引用照常留着显示,但不能再因「已有引用」或 TTL 跳过补查,否则失败后
+  // 要等下一次引用变化推送才会更新;由周期 / 聚焦刷新补查,成功后摘除。
+  const localRefsFailed = useRef(new Set<string>());
   const remoteDeviceBySession = useRef(new Map<string, string>());
   // 正在展示 PR 信息的会话(sessionId → {deviceId?, count})。顶栏(打开的会话)
   // 与侧栏行(勾选 pr)都注册到这里;引用计数支持同一会话多处并存。refs 异步
@@ -261,6 +265,7 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
       store.clearAll();
       remoteRefsFetchedAt.current.clear();
       localRefsFetchedAt.current.clear();
+      localRefsFailed.current.clear();
       remoteDeviceBySession.current.clear();
     }
     if (dataOwnerId === null) return;
@@ -316,6 +321,7 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
         try {
           const refs = await window.electronAPI.gitContext.listPrRefs(data.sessionId);
           if (cancelled) return;
+          localRefsFailed.current.delete(data.sessionId);
           store.setSessionRefs(data.sessionId, refs);
           // 该会话有消费者在展示(顶栏/侧栏徽标)→ 引用变化后立即刷状态,
           // 不等 90s 周期(对齐顶栏旧行为:引用变化即时补状态)。
@@ -323,6 +329,7 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
             fetchStatusesForRefs(data.sessionId, refs);
           }
         } catch (err) {
+          if (!cancelled) localRefsFailed.current.add(data.sessionId);
           log.warn('pr refs refresh failed', String(err));
         }
       })();
@@ -430,12 +437,17 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
   }).current;
 
   const fetchRefsForLocalSession = useRef((sessionId: string) => {
-    // 启动全表已经命中的会话不必再打 IPC;缺席才按会话回退。
-    if (store.getRefs(sessionId).length > 0) return;
+    // 已有引用且上次刷新没失败就不必再打 IPC;缺席或上次失败才按会话补查。
+    const refsFailed = localRefsFailed.current.has(sessionId);
+    if (store.getRefs(sessionId).length > 0 && !refsFailed) return;
     const gen = ownerGenRef.current;
     if (localRefsInFlight.current.get(sessionId) === gen) return;
     const fetchedAt = localRefsFetchedAt.current.get(sessionId);
-    if (fetchedAt !== undefined && Date.now() - fetchedAt < PR_STATUS_REFRESH_INTERVAL_MS - 5_000) {
+    if (
+      !refsFailed &&
+      fetchedAt !== undefined &&
+      Date.now() - fetchedAt < PR_STATUS_REFRESH_INTERVAL_MS - 5_000
+    ) {
       return;
     }
     localRefsInFlight.current.set(sessionId, gen);
@@ -444,11 +456,13 @@ export function PrRefsProvider({ children }: { children: ReactNode }) {
         const refs = await window.electronAPI.gitContext.listPrRefs(sessionId);
         if (gen !== ownerGenRef.current) return;
         localRefsFetchedAt.current.set(sessionId, Date.now());
+        localRefsFailed.current.delete(sessionId);
         store.setSessionRefs(sessionId, refs);
         if (refs.length > 0 && prConsumers.current.has(sessionId)) {
           fetchStatusesForRefs(sessionId, refs);
         }
       } catch (err) {
+        if (gen === ownerGenRef.current) localRefsFailed.current.add(sessionId);
         log.warn('local pr refs fetch failed', String(err));
       } finally {
         if (localRefsInFlight.current.get(sessionId) === gen) {
