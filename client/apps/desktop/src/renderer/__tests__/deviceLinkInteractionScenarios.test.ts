@@ -910,8 +910,8 @@ describe('远程交互接线不变式', () => {
     const src = read('components/new-chat/ChatInput.tsx');
     const start = src.indexOf('if (sourceRemoteDeviceId) {');
     expect(start).toBeGreaterThan(-1);
-    const body = src.slice(start, start + 2800);
-    const atomic = body.indexOf('? { effort: newEffort, fastMode: restoredFast }');
+    const body = src.slice(start, start + 4400);
+    const atomic = body.indexOf('effort: atomicEffort,', body.indexOf('useAtomicSelection'));
     const fallback = body.indexOf('if (!useAtomicSelection) {');
     const persist = body.indexOf('fastPersisted = await persistFastModeChange(restoredFast, {');
     const sync = body.indexOf('syncSessionDraftModelPrefs(');
@@ -935,7 +935,7 @@ describe('远程交互接线不变式', () => {
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const body = src.slice(start, end);
-    const atomic = body.indexOf('? { effort: targetEffort, fastMode: restoredFast }');
+    const atomic = body.indexOf('effort: remoteAtomicEffort,', body.indexOf('useAtomicSelection'));
     const fallback = body.indexOf('if (!useAtomicSelection) {');
     const persist = body.indexOf('fastPersisted = await persistFastModeChange(restoredFast, {');
     const sync = body.indexOf('syncSessionDraftModelPrefs(');
@@ -1205,7 +1205,7 @@ describe('远程交互接线不变式', () => {
 
     const applyStart = src.indexOf('const applyModelAndEffort = async');
     expect(applyStart).toBeGreaterThan(-1);
-    const applyBody = src.slice(applyStart, applyStart + 3200);
+    const applyBody = src.slice(applyStart, applyStart + 5200);
     expect(applyBody).toContain('modelMemory?.setFast(');
     expect(applyBody).toMatch(
       /modelMemory\?\.setFast\(\s*currentModelAgentKind,\s*newProviderId,\s*modelId,\s*restoredFast,?\s*\)/,
@@ -1219,10 +1219,11 @@ describe('远程交互接线不变式', () => {
     const end = src.indexOf('const handleNavigateToProviders', start);
     expect(end).toBeGreaterThan(start);
     const body = src.slice(start, end);
+    // 本仓不接 SET_MODEL 窗口闸延期确认(main/register.ts 那一半),本机会话直接 setModel。
     const runtimeGate = body.indexOf(
       'const setModelResult = await window.electronAPI.maker.setModel(',
     );
-    const atomicSelection = body.indexOf('{ effort: eff, fastMode: restoredFast }');
+    const atomicSelection = body.indexOf('effort: atomicEffort, fastMode: restoredFast', runtimeGate);
     const applyUi = body.indexOf('applyProviderSelection();');
     expect(runtimeGate).toBeGreaterThan(-1);
     expect(atomicSelection).toBeGreaterThan(runtimeGate);
@@ -1241,10 +1242,7 @@ describe('远程交互接线不变式', () => {
     const runtimeGate = body.indexOf(
       'const setModelResult = await window.electronAPI.maker.setModel(',
     );
-    const atomicSelection = body.indexOf(
-      '{ effort: newEffort, fastMode: restoredFast }',
-      runtimeGate,
-    );
+    const atomicSelection = body.indexOf('effort: atomicEffort, fastMode: atomicFast', runtimeGate);
     const applyUi = body.indexOf('onModelDidChange?.(newModelId)');
     expect(runtimeGate).toBeGreaterThan(-1);
     expect(atomicSelection).toBeGreaterThan(runtimeGate);
