@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from typing import Any
 
@@ -126,9 +127,9 @@ def test_max_tokens_is_clamped() -> None:
     assert model_oneshot._clamp_max_tokens("nope") == model_oneshot.DEFAULT_MAX_TOKENS
 
 
-def test_every_request_disables_thinking(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_every_gateway_request_disables_thinking(monkeypatch: pytest.MonkeyPatch) -> None:
     """推理模型默认先写 reasoning_content,预算被思考吃光后正文是空的 ——
-    实测同一段标题素材过半概率空响应。关思考必须固定带上,不能只在某个模型上补。"""
+    实测同一段标题素材过半概率空响应。网关上关思考必须固定带上,不能只在某个模型上补。"""
     bodies: list[dict[str, Any]] = []
 
     class _Response:
@@ -154,6 +155,59 @@ def test_every_request_disables_thinking(monkeypatch: pytest.MonkeyPatch) -> Non
     # 其余请求形状不变:换了模型也一样带。
     assert bodies[0]["model"] == "claude-haiku-4-5"
     assert bodies[0]["messages"] == [{"role": "user", "content": "hi"}]
+
+
+def test_subscription_request_leaves_thinking_alone(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """订阅直连官方:Claude 5.5 一代关思考就 400。带了 disabled,所有候选全判死,AI 命名全挂。
+    上游拒绝时把状态码和原文记进节点日志,线上才查得到原因。"""
+    monkeypatch.setattr(model_oneshot.engine_auth, "get_mode", lambda engine="claude": "claude_subscription")
+    monkeypatch.setattr(
+        model_oneshot.engine_auth, "load_oauth", lambda **_: {"accessToken": "tok"}
+    )
+    bodies: list[dict[str, Any]] = []
+    urls: list[str] = []
+
+    class _Response:
+        def __enter__(self) -> "_Response":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _n: int) -> bytes:
+            return _OK_BODY
+
+    def _urlopen(request: Any, **_k: Any) -> _Response:
+        body = json.loads(request.data.decode())
+        urls.append(request.full_url)
+        bodies.append(body)
+        if "thinking" in body:
+            raise model_oneshot.urllib.error.HTTPError(  # type: ignore[arg-type]
+                request.full_url, 400, "bad", {},
+                io.BytesIO(b'{"error":{"message":"thinking cannot be disabled"}}'),
+            )
+        return _Response()
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+
+    result = run_oneshot(_Store(), _operator(), prompt="hi")
+
+    assert result["text"] == "标题"
+    assert urls[0].startswith(model_oneshot.engine_auth.ANTHROPIC_API_BASE)
+    assert "thinking" not in bodies[0]
+
+    # 上游拒绝时节点日志里要有状态码和原文。
+    def _reject(request: Any, **_k: Any) -> Any:
+        raise model_oneshot.urllib.error.HTTPError(  # type: ignore[arg-type]
+            request.full_url, 400, "bad", {}, io.BytesIO(b'{"error":{"message":"nope-detail"}}')
+        )
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _reject)
+    with caplog.at_level("WARNING", logger="awb.oneshot"), pytest.raises(OneShotError):
+        run_oneshot(_Store(), _operator(), prompt="hi")
+    assert "status=400" in caplog.text and "nope-detail" in caplog.text
 
 
 def test_successful_call_returns_text_and_records_usage(monkeypatch: pytest.MonkeyPatch) -> None:
