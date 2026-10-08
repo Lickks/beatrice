@@ -51,7 +51,7 @@ export function ContextCapacityHover({
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openSourceRef = useRef<'hover' | 'focus' | null>(null);
 
-  const usedTokens = Math.min(Math.max(0, contextTokens), contextWindow || Infinity);
+  const usedTokens = Math.max(0, contextTokens);
   const percentage = contextUsagePercent(contextTokens, contextWindow);
   const roundedPercentage = Math.round(percentage);
   const fillColor = percentage > 90

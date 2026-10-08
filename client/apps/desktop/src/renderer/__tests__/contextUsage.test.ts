@@ -19,19 +19,22 @@ const localRoute: Provider = {
 };
 
 describe('resolveSessionContextUsage verified route window', () => {
-  it.each(['cc', 'codex'] as const)('local %s route: the verified window replaces a restored snapshot', (agentKind) => {
+  it.each(['cc', 'codex'] as const)('local %s route: the verified window fills in until runtime reports one', (agentKind) => {
     const verifiedContextWindow = resolveSessionContextWindow(
       { providers: [localRoute] },
       { agentKind, model: 'gpt-6-astra', providerId: 'openai' },
     );
     expect(verifiedContextWindow).toBe(272_000);
-    expect(resolveSessionContextUsage({
+    const usage = (sdkContextWindow: number) => resolveSessionContextUsage({
       contextTokens: 136_000,
-      sdkContextWindow: 1_050_000,
+      sdkContextWindow,
       model: 'gpt-6-astra',
       vendorKey: agentKind,
       verifiedContextWindow,
-    })).toEqual({ contextWindow: 272_000, percentage: 50 });
+    });
+    expect(usage(0)).toEqual({ contextWindow: 272_000, percentage: 50 });
+    // 运行时已上报的窗口就是已应用的预算，目录值不再改写它。
+    expect(usage(544_000)).toEqual({ contextWindow: 544_000, percentage: 25 });
   });
 
   it.each([

@@ -55,8 +55,8 @@ export interface SessionContextUsageInput {
   /** AWB Server catalog 模型（1M 窗口的裸网关 id）。 */
   awbModels?: ReadonlyArray<AwbCatalogModel> | null;
   /**
-   * 会话实际路由上已核实的窗口（shared/sessionContextWindow 的 resolveSessionContextWindow）。
-   * AWB / ssh:// 会话的目录由 Server catalog 合成，不带 contextWindowVerified，恒为 null，
+   * 会话实际路由上已核实的窗口（shared/sessionContextWindow 的 resolveSessionContextWindow），
+   * 只在运行时还没上报窗口时补缺。AWB / ssh:// 会话的目录由 Server catalog 合成，不带 contextWindowVerified，恒为 null，
    * 窗口仍由 awbModels 给出。
    */
   verifiedContextWindow: number | null;
