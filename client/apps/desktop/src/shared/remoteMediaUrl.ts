@@ -227,7 +227,8 @@ export function parseRemoteMediaUrl(
  *  - device 来源:LOCAL_MEDIA_SCHEMES 全量改写(media:fetch 都能取)。
  *  - ssh 来源:仅 workdir 内带路径的 xdt-file / xdt-audio(见 isSshRewritableMediaUrl)。
  *  - awb 来源:xdt-file / xdt-audio 且 path 能换回当前 workspace 相对路径
- *    (合成 `awb://<ws>/rel` 或 Server `/.../workspaces/<ws>/rel`)。
+ *    (合成 `awb://<ws>/rel` 或 Server `/.../workspaces/<ws>/rel`),或是工作区外的
+ *    POSIX 绝对路径(走 Server 个人根通道,个人根之外由 Server 拒绝)。
  *  - 其它(http(s)、data: 等)→ 原样返回。
  */
 export function rewriteToRemoteMediaOrigin(
@@ -242,7 +243,9 @@ export function rewriteToRemoteMediaOrigin(
   }
   if (origin.kind === 'awb') {
     const absPath = extractMediaPathQuery(url);
-    if (!absPath || !toWorkdirRel(origin.workdir, absPath)) return url;
+    if (!absPath) return url;
+    // 工作区外的 Server 绝对路径(scratchpad、~/tmp)也去 Server 取,由个人根通道判归属。
+    if (!toWorkdirRel(origin.workdir, absPath) && !absPath.startsWith('/')) return url;
     return buildRemoteMediaUrl(origin, url);
   }
   if (!isSshRewritableMediaUrl(url, origin.workdir)) return url;
