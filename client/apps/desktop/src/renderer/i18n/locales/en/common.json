@@ -107,17 +107,7 @@
       "restored": "Restored default settings",
       "restoreFailed": "Failed to restore default settings"
     },
-    "dbStorage": {
-      "title": "Local database",
-      "description": "Chat history and other local data are stored in a database on this computer. Beatrice never deletes it automatically.",
-      "usage": "Using {{size}}",
-      "unknown": "Unknown",
-      "refresh": "Refresh usage",
-      "refreshFailed": "Could not read database usage",
-      "mediaHint": "Media files and caches are managed under About → Storage."
-    },
     "tabs": {
-      "storage": "Storage",
       "general": "General",
       "billing": "Usage and billing",
       "personalization": "Personalization",

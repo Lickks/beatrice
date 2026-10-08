@@ -23,8 +23,7 @@ export type SettingsTab =
   | 'computer-use'
   | 'im-bot'
   | 'help'
-  | 'about'
-  | 'storage';
+  | 'about';
 
 export const TAB_IDS: ReadonlyArray<SettingsTab> = [
   'general',
@@ -50,7 +49,6 @@ export const TAB_IDS: ReadonlyArray<SettingsTab> = [
   'remote-control',
   'builtin-tools',
   'computer-use',
-  'storage',
   'help',
   'about',
 ];
@@ -72,7 +70,6 @@ export const TAB_LABEL_KEY: Record<SettingsTab, string> = {
   'im-bot': 'settings.tabs.imBot',
   help: 'settings.tabs.help',
   about: 'settings.tabs.about',
-  storage: 'settings.tabs.storage',
 };
 
 // 只校验当前「可见/可路由」的 tab(即 TAB_IDS 里的项)。注意 `tina` 仍保留在
