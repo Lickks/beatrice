@@ -2,7 +2,7 @@
  * BackgroundTasksBody —— 「后台任务」tab 的内容区。
  *
  * 两个视图:
- *  - 列表:Running / Completed 两分区(排序由 listSessionTasks 保证:running 按
+ *  - 列表:Running / Completed 两分区,不含子 Agent(在「子代理」页展示)(排序由 listSessionTasks 保证:running 按
  *    启动升序、completed 按完成倒序),行 = kind 图标 + 状态图标 + 标题 + meta
  *    (状态 · 时长 · tokens · 工具调用),running 的 claude-code 任务行尾给 Stop。
  *  - workflow 详情:返回按钮 + 头部(标题 + Stop)+ WorkflowProgressTree 逐 agent
@@ -731,19 +731,20 @@ export function BackgroundTasksBody({
     };
   }, [sessionId, taskUpdatesEmpty, deviceConnectivity]);
 
-  const { running, completed } = useMemo(
-    () =>
-      listSessionTasks({
-        // listSessionTasks 签名按 DB 行(ccAgent.types.Message)声明,其
-        // readToolCall 已显式兼容 store 侧 ChatMessage 形态(顶层 toolName /
-        // toolInput),此处按契约文档喂 store 消息数组,只做类型断言不改数据。
-        messages: inputs.messages as unknown as readonly Message[],
-        taskUpdates: inputs.taskUpdates,
-        isSessionStreaming: inputs.isStreaming,
-        subagentRunStatuses,
-      }),
-    [inputs, subagentRunStatuses],
-  );
+  const { running, completed } = useMemo(() => {
+    const lists = listSessionTasks({
+      // listSessionTasks 签名按 DB 行(ccAgent.types.Message)声明,其
+      // readToolCall 已显式兼容 store 侧 ChatMessage 形态(顶层 toolName /
+      // toolInput),此处按契约文档喂 store 消息数组,只做类型断言不改数据。
+      messages: inputs.messages as unknown as readonly Message[],
+      taskUpdates: inputs.taskUpdates,
+      isSessionStreaming: inputs.isStreaming,
+      subagentRunStatuses,
+    });
+    // 子 Agent 只在「子代理」页展示,本面板只列 Workflow / 后台命令 / 未识别类型。
+    const notSubagent = (it: SessionTaskItem) => it.kind !== 'agent';
+    return { running: lists.running.filter(notSubagent), completed: lists.completed.filter(notSubagent) };
+  }, [inputs, subagentRunStatuses]);
 
   // 历史 workflow 行的终态修正:workflow 的 tool_result 是启动回执(失败也存在),
   // 重载后 update 清空时消息推导只能给出 completed —— failed/stopped 会被涂绿。

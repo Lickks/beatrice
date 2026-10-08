@@ -41,6 +41,7 @@
 | 模型下拉 | 来源断开时的「重新连接来源」 | `ChatInput` 对 AWB / SSH 会话不传 `onReconnectSource`；模型来自 Server，没有本机来源可重连 |
 | 新建 / 添加远程 | device-link 对端设备目标 | AWB 编译 flavor 不装载 device-link runtime；本机空目录项目被 `requireRemoteWorkspace` 拦截 |
 | 新建对话首屏 / 会话顶部 | 「连接供应商」引导卡与引导条 | `useProviderOnboarding` 的 `visible` 判定含 `isAwbProductModeEnabled()`；模型来自 Server catalog，本机供应商目录恒为零连接，不加门禁则每个新用户首屏必现 |
+| 右栏「后台任务」页 | 子 Agent 条目（Claude / Codex） | `BackgroundTasksBody` 把 `listSessionTasks` 结果里 `kind === 'agent'` 的条目滤掉；子 Agent 只在「子代理」页看，聊天里的子 Agent 卡也跳那里，后台任务页只留 Workflow 和后台命令 |
 | 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |
 | 侧栏会话菜单 | 「导出会话」.cshare | `SessionItem.canExportShare` 要求 `!remoteHostId`，AWB 行自动没这项 |
 | 侧栏项目右键 | 「同步此项目的 Codex 任务」 | 读的是桌面本机 rollout 文件，AWB 下 codex 跑在 Server，本机没有对应数据源；`ProjectNode` 产品模式不渲染该菜单项 |
