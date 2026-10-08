@@ -1195,7 +1195,8 @@ describe('ChatInput 的入口门控与调用路由', () => {
     // 1d:意图期改选模型 / 来源必须 await 并把结果交回去,不能 fire-and-forget 返回
     // undefined 让上游读成「已应用」。
     expect(source).not.toContain('void performAgentSwitch(');
-    expect(source).toContain('return await performAgentSwitch(intent.target, newModelId, null);');
+    // 本仓 #3494:意图期改选模型仍把显式思考档带进切换事务。
+    expect(source).toMatch(/return await performAgentSwitch\(intent\.target, newModelId, null, \{/);
   });
 
   /**

@@ -66,9 +66,10 @@ describe('ChatInput model source switching wiring', () => {
     expect(chatInputSource).toContain(
       'unifiedModelPanelEnabled && (!inSessionEngineLocked || lockedSessionAgentKind !== null)',
     );
-    expect(chatInputSource).toContain(
-      'lockedSessionAgentKind ? [lockedSessionAgentKind] : unifiedAgents',
-    );
+    expect(chatInputSource).toContain('if (lockedSessionAgentKind) return [lockedSessionAgentKind];');
+    // 本仓草稿页保留 AgentSelect 为唯一换引擎入口:统一面板在草稿页锁定为当前 vendor 单引擎,
+    // 不出现跨引擎联合列表(已入库验收用例 D-13 依赖按引擎过滤的模型列表)。
+    expect(chatInputSource).toContain('if (!sessionId && agentKind) return [agentKind];');
   });
 
   /**
@@ -121,8 +122,9 @@ describe('ChatInput model source switching wiring', () => {
     // device-link 老被控端 capabilities-only:联合列表的数据源是供应商目录,没有目录
     // 就是一张空列表。判据必须是结构化的 unsupported,不是 providers.length===0
     // (后者在加载中恒成立,会让面板每次打开先闪一下旧布局)。
-    expect(chatInputSource).toContain(
-      'const unifiedModelPanelEnabled = !deviceLinkDeviceId || !remoteProviders.unsupported;',
+    // AWB-backed 会话恒有 Server 目录,不受这条降级影响。
+    expect(chatInputSource).toMatch(
+      /const unifiedModelPanelEnabled =\s*isAwbSession \|\| !deviceLinkDeviceId \|\| !remoteProviders\.unsupported;/,
     );
   });
 

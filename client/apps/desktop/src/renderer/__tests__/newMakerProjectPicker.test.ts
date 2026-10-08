@@ -1819,25 +1819,20 @@ describe('New Maker 草稿的 wire model id 口径', () => {
     );
   });
 
-  it('六条建会话成功路径都把草稿锚点延续到会话槽,且用各分支实际提交的 model/providerId', () => {
+  it('本仓四条建会话成功路径都把草稿锚点延续到会话槽,且用各分支实际提交的 model/providerId', () => {
     // carryDraftFavoriteAnchorToSession(Chris 2026-08-19):草稿选了收藏、发送建会话后,
-    // 会话面板必须还勾在那一条上。调用点 = SSH / device-link 远程发送 / 本地发送 /
-    // 新建目标(本地) / Goal(本地) / **Goal(device-link 远端)**,共 6 处;
-    // 少一处 = 那条路建出来的会话锚点丢失(远端 Goal 正是 review 抓到的遗漏)。
+    // 会话面板必须还勾在那一条上。本仓调用点 = SSH / 本地发送 / 新建目标(本地) / Goal(本地),
+    // 共 4 处;上游另有两处 device-link 远程分支,本仓 device-link 不接,一并剔除。
     const carryCalls =
       newMakerDraftRouteSource.match(/carryDraftFavoriteAnchorToSession\(/g) ?? [];
-    // 恰好 6 处调用(定义是 `= useCallback(`,不带同名左括号,不计入)。
-    expect(carryCalls.length).toBe(6);
+    // 恰好 4 处调用(定义是 `= useCallback(`,不带同名左括号,不计入)。
+    expect(carryCalls.length).toBe(4);
     // SSH 分支用 ssh 侧解析的提交值(≠ draftInitialModel)。
     expect(newMakerDraftRouteSource).toContain(
       'carryDraftFavoriteAnchorToSession(newSession.id, draftVendor, sshModel, sshProviderId)',
     );
-    // 两条 device-link 远程分支(发送 / Goal)都用 createArgs 里实际提交的 model
-    // (被控端目录校准后的值),各自出现在 remoteSessionId 之后。
-    expect(
-      (newMakerDraftRouteSource.match(
-        /carryDraftFavoriteAnchorToSession\(\s*remoteSessionId,\s*persistedAgentKind,\s*createArgs\.model,/g,
-      ) ?? []).length,
-    ).toBe(2);
+    expect(newMakerDraftRouteSource).not.toMatch(
+      /carryDraftFavoriteAnchorToSession\(\s*remoteSessionId/,
+    );
   });
 });

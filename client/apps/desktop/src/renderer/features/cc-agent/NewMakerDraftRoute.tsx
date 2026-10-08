@@ -134,7 +134,6 @@ import {
   setProviderModelFast,
   useProviderModelMemoryVersion,
 } from '@/state/providerModelMemory';
-import { useModelPickerLayout } from '@/state/modelPickerLayout';
 import {
   rememberRecoverableHandoff,
   setPending,
@@ -1223,20 +1222,9 @@ export function NewMakerDraftRoute() {
     : effectiveDeviceLinkDeviceId
       ? deviceProviders
       : localProviders;
-  // 统一面板的启用判据是**两级**,与 ChatInput 的 unifiedPanelCapable / unifiedPanelActive
-  // 一一对应:
-  //   · capable(本变量)—— 联合列表只认供应商目录,老被控端(不支持 provider:list)只有
-  //     一份拍平 capabilities → 开了就是空列表,composer 那边会降级回旧面板;
-  //   · active —— 再叠上形态偏好(modelPickerLayout)。
-  // 本仓草稿页的换引擎入口固定是 AgentSelect(不随 active 去留、也不因此撤掉工具条的
-  // 引擎下拉——见下方 middleToolbarSlot),统一面板启用时只是换一种方式渲染**同一个
-  // 已选引擎**的模型列表(unifiedAgents 会被锁定为当前 vendor,详见 ChatInput 的
-  // effectiveUnifiedAgents),不接手换引擎这件事,D-13 的「按引擎过滤」因此始终成立。
-  const unifiedModelPanelEnabled =
-    usesAwbNodeCatalog || !effectiveDeviceLinkDeviceId || !deviceProvidersUnsupported;
-  const modelPickerLayoutPref = useModelPickerLayout();
-  const unifiedModelPanelActive =
-    unifiedModelPanelEnabled && modelPickerLayoutPref !== 'original';
+  // 本仓草稿页的换引擎入口固定是 AgentSelect(见下方 middleToolbarSlot);统一面板是否启用
+  // 由 ChatInput 自己判定,启用时只渲染**同一个已选引擎**的模型列表(ChatInput 的
+  // effectiveUnifiedAgents 在草稿页锁定为当前 vendor),D-13 的「按引擎过滤」因此始终成立。
   const remoteModelListStatus = !isDeviceLinkDraft
     ? 'idle'
     : capabilitiesError || (deviceProvidersError && !deviceProvidersUnsupported)
@@ -4745,16 +4733,6 @@ export function NewMakerDraftRoute() {
             nowIso: new Date().toISOString(),
             logTag: 'draft goal',
           });
-          // 草稿里选中的那条收藏跟着会话走(见 carryDraftFavoriteAnchorToSession)。远端 Goal
-          // 与远端普通发送同口径:锚点是**控制端的 UI 态**,按对端会话 id 记在本机 renderer
-          // localStorage,不进任何 payload;model / providerId 用 createArgs 里**实际提交**的值
-          // (经被控端目录校准,与 draftInitialModel 可能不同)。
-          carryDraftFavoriteAnchorToSession(
-            remoteSessionId,
-            persistedAgentKind,
-            createArgs.model,
-            createArgs.providerId ?? null,
-          );
           // setGoal 不在这里发:重 topic session:<id> 订阅要等 CCAgentSessionView
           // mount 才建立,在 /cc-agent/new 就起 goal 首轮会让 maker:event/status 推送
           // 掉在订阅建立前的窗口里(Codex review #548)。与首条消息同款交接 ——
@@ -5314,7 +5292,7 @@ export function NewMakerDraftRoute() {
                   showFolderPicker={false}
                   // 本仓草稿页不采用上游「撤掉 AgentSelect」的默认形态：唯一换引擎入口固定是
                   // AgentSelect（下方 middleToolbarSlot / compactMiddleToolbarSlot），不随
-                  // unifiedModelPanelActive 去留——D-13 依赖它按选定引擎过滤模型列表数量。
+                  // 统一面板启用与否去留——D-13 依赖它按选定引擎过滤模型列表数量。
                   middleToolbarSlot={
                     <AgentSelect
                       value={draft.vendor}
