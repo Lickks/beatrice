@@ -82,7 +82,7 @@ describe('forwardSubmitFeedback', () => {
 
     const result = await forwardSubmitFeedback(
       { sockPath: sock, sessionId: 'sess-1' },
-      { title: '原始标题', body: '正文', type: 'bug' },
+      { title: '原始标题', body: '正文', type: 'bug', includeRelatedLogs: true },
     );
 
     expect(received).toEqual({
@@ -90,6 +90,7 @@ describe('forwardSubmitFeedback', () => {
       title: '原始标题',
       body: '正文',
       type: 'bug',
+      includeRelatedLogs: true,
     });
     expect(result).toMatchObject({ ok: true, issueNumber: 42, finalTitle: '用户改过的标题' });
   });
@@ -97,7 +98,7 @@ describe('forwardSubmitFeedback', () => {
   it('daemon 不在时立刻返回 HOST_NOT_READY,不挂起', async () => {
     const result = await forwardSubmitFeedback(
       { sockPath: tmpSock('missing'), sessionId: 'sess-1' },
-      { title: 't', body: 'b', type: 'feature' },
+      { title: 't', body: 'b', type: 'feature', includeRelatedLogs: false },
     );
     expect(result).toMatchObject({ ok: false, errorCode: 'HOST_NOT_READY' });
   });
@@ -112,7 +113,7 @@ describe('forwardSubmitFeedback', () => {
 
     const result = await forwardSubmitFeedback(
       { sockPath: sock, sessionId: 'sess-1' },
-      { title: 't', body: 'b', type: 'bug' },
+      { title: 't', body: 'b', type: 'bug', includeRelatedLogs: false },
     );
     expect(result).toMatchObject({ ok: false, errorCode: 'USER_CANCELLED' });
   });

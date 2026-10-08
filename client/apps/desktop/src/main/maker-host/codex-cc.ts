@@ -271,6 +271,7 @@ export async function openAwbCodexSession(opts: {
           title: params.title,
           body: params.body,
           type: params.type,
+          includeRelatedLogs: params.includeRelatedLogs === true,
         });
       },
       onMcpProxy: async (params) =>

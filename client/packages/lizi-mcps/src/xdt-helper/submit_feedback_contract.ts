@@ -20,6 +20,7 @@ export const SUBMIT_FEEDBACK_DESCRIPTION = [
   '【流程硬约束】',
   '1) 调用前必须先与用户对话澄清,只针对缺失或含糊的信息提问,不要重复已回答的问题,也不要急着调用。bug 至少确认:现象、复现步骤、期望行为、实际行为、复现频率、已尝试的解决办法;feature 至少确认:使用场景、当前痛点或替代方案、期望结果和建议范围。用户不知道的内容标记为未知,不要猜。',
   '2) Bug 和功能建议都遵循最小公开原则:默认概括、泛化用户提供的场景与示例,不要逐字复制用户消息、会话标题、真实姓名、账号、业务内容或其它可识别信息。只有复现问题确实需要且用户明确同意公开时,才保留最小必要片段。Bug 可以主动收集用户提供的错误摘要、经过脱敏的日志片段和必要截图说明,但先解释会公开到 GitLab,取得用户同意后再纳入正文。优先摘要而不是整段原始日志;不要提交令牌、密码、邮箱、个人路径、内部域名、私有代码或与问题无关的文件内容。系统会在确认卡前自动隐藏部分常见敏感信息,但不能识别所有语义隐私,仍要让用户检查最终正文。',
+  '2a) 用户明确同意公开脱敏后的客户端相关日志时才传 include_related_logs=true;系统会在正文末尾生成独立的「相关日志」模块(只取本机客户端最近 2 小时的日志,经来源/字段白名单、脱敏和长度限制),不要把本地日志原文直接复制到 body。',
   '3) 本工具被调用后会在 App 内弹出系统确认卡片,用户可以编辑标题/正文并确认或取消;最终提交内容以用户确认的版本为准(返回的 final_title 可能与你传入的不同)。确认前不得创建 issue。',
   `4) ${BRAND_NAME} 官方 Bot 是默认且始终可用的提交身份,不要求用户安装插件或配置 GitLab。不要去找 beatrice_helper 或 GitHub。用户确认身份后,提交失败不会静默切换身份。`,
   '5) errorCode 语义: USER_CANCELLED = 用户主动取消了本次提交,如实告知即可,不要换参数自动重试; CONFIRM_TIMEOUT = 确认卡片超时无人响应(用户可能不在电脑前),告知用户可以再说一声重新发起; AUTH_NOT_READY / NETWORK_ERROR / SERVER_ERROR / HOST_NOT_READY = 提交失败,如实转告原因,不存在任何绕过确认、权限或失败的提交途径。',
@@ -42,3 +43,6 @@ export const SUBMIT_FEEDBACK_BODY_MIN = 20;
 export const SUBMIT_FEEDBACK_BODY_MAX = 4000;
 
 export const SUBMIT_FEEDBACK_TYPE_DOC = 'bug=缺陷, feature=功能建议。决定 GitLab label。';
+
+export const SUBMIT_FEEDBACK_INCLUDE_RELATED_LOGS_DOC =
+  '仅在用户明确同意公开脱敏后的客户端相关日志后设为 true;否则不传或传 false。';

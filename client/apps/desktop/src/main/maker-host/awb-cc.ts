@@ -614,6 +614,7 @@ export async function openAwbCcQueryFactory(opts: {
         title: params.title,
         body: params.body,
         type: params.type,
+        includeRelatedLogs: params.includeRelatedLogs === true,
       });
     },
     // 桌面能力的 tools/list / tools/call 落回桌面本机执行。会话身份由这里补

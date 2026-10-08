@@ -40,7 +40,8 @@ import { createLogger, getLogDir } from '../logger';
 import { getPreviousRunReports } from '../startup-diagnostics';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
-import { collectLogs, dateKeyLocal, type CollectDeps } from './collect';
+import { dateKeyLocal } from './collect';
+import { collectLogsFromDisk } from './collectRuntime';
 import {
   crashAtFromMarker,
   selectBackfillGrouping,
@@ -55,7 +56,6 @@ import {
   AUTO_MAX_BYTES_TOTAL,
   DAILY_UPLOAD_CHECK_INTERVAL_MS,
 } from './limits';
-import type { RandomAccessFile } from './mainLogReader';
 import { PendingMarkerStore, type MarkerFs } from './pendingMarkers';
 import type { LogUploadMeta, LogUploadTarget } from './types';
 import { AutoUploadCursor, type CursorFs } from './uploadCursor';
@@ -143,52 +143,6 @@ const gateDeps: ConsentGateDeps = {
   isTargetConfigured: () => currentTarget() !== null,
 };
 
-/** 打开一个只能随机读的文件句柄。不存在 / 不可读返回 null（跳过，不算失败）。 */
-async function openReadOnly(
-  filePath: string,
-): Promise<(RandomAccessFile & { close(): Promise<void> }) | null> {
-  let handle: fs.promises.FileHandle;
-  try {
-    handle = await fs.promises.open(filePath, 'r');
-  } catch {
-    return null;
-  }
-  return {
-    async size() {
-      const stat = await handle.stat();
-      return stat.size;
-    },
-    async read(offset: number, length: number) {
-      if (length <= 0) return Buffer.alloc(0);
-      const buffer = Buffer.alloc(length);
-      let read = 0;
-      // 网络盘 / FUSE 上单次 read 不保证填满请求区间,读满循环避免把内容截断。
-      while (read < length) {
-        const { bytesRead } = await handle.read(buffer, read, length - read, offset + read);
-        if (bytesRead === 0) break;
-        read += bytesRead;
-      }
-      return buffer.subarray(0, read);
-    },
-    async close() {
-      await handle.close();
-    },
-  };
-}
-
-function collectDeps(): CollectDeps {
-  return {
-    logDir: getLogDir(),
-    listDir: (dir) => fs.promises.readdir(dir),
-    openFile: openReadOnly,
-    now: () => Date.now(),
-    homeDir: os.homedir(),
-    // setImmediate 让出一次:采集跑在 main 上,连续同步解析几 MB 会造成可感知的卡顿。
-    yieldToEventLoop: () => new Promise<void>((resolve) => setImmediate(resolve)),
-    joinPath: (...parts) => path.join(...parts),
-  };
-}
-
 function buildMeta(args: {
   uploadCode: string;
   reason: LogUploadReason;
@@ -223,7 +177,7 @@ function runnerDeps(withAutoCursor: boolean) {
       lookbackDays?: number;
       recordCap?: number;
       maxBytesTotal?: number;
-    }) => collectLogs(collectDeps(), request),
+    }) => collectLogsFromDisk(request),
     send: (target: LogUploadTarget, meta: LogUploadMeta, records: Parameters<typeof sendLogs>[3]) =>
       sendLogs(
         {

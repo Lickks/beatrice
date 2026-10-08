@@ -17,6 +17,7 @@ import {
   SUBMIT_FEEDBACK_BODY_MAX,
   SUBMIT_FEEDBACK_BODY_MIN,
   SUBMIT_FEEDBACK_DESCRIPTION,
+  SUBMIT_FEEDBACK_INCLUDE_RELATED_LOGS_DOC,
   SUBMIT_FEEDBACK_TITLE_DOC,
   SUBMIT_FEEDBACK_TITLE_MAX,
   SUBMIT_FEEDBACK_TITLE_MIN,
@@ -55,12 +56,21 @@ export function createBeatriceHelperMcpServer(deps: BeatriceHelperMcpDeps): McpS
           .max(SUBMIT_FEEDBACK_BODY_MAX)
           .describe(SUBMIT_FEEDBACK_BODY_DOC),
         type: z.enum(['bug', 'feature']).describe(SUBMIT_FEEDBACK_TYPE_DOC),
+        include_related_logs: z
+          .boolean()
+          .optional()
+          .describe(SUBMIT_FEEDBACK_INCLUDE_RELATED_LOGS_DOC),
       },
     },
-    async ({ title, body, type }) => {
+    async ({ title, body, type, include_related_logs }) => {
       const result = await forwardSubmitFeedback(
         { sockPath: deps.sockPath, sessionId: deps.sessionId },
-        { title: title.trim(), body: body.trim(), type },
+        {
+          title: title.trim(),
+          body: body.trim(),
+          type,
+          includeRelatedLogs: include_related_logs === true,
+        },
       );
       if (!result.ok) {
         return errorPayload(result.errorCode, result.message);

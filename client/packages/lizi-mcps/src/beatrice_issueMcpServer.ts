@@ -34,6 +34,7 @@ import {
   SUBMIT_FEEDBACK_BODY_MAX,
   SUBMIT_FEEDBACK_BODY_MIN,
   SUBMIT_FEEDBACK_DESCRIPTION,
+  SUBMIT_FEEDBACK_INCLUDE_RELATED_LOGS_DOC,
   SUBMIT_FEEDBACK_TITLE_DOC,
   SUBMIT_FEEDBACK_TITLE_MAX,
   SUBMIT_FEEDBACK_TITLE_MIN,
@@ -84,6 +85,7 @@ export interface BeatriceIssueMcpDeps {
     title: string;
     body: string;
     type: 'bug' | 'feature';
+    includeRelatedLogs: boolean;
   }) => Promise<SubmitFeedbackHostResult>;
 }
 
@@ -105,8 +107,9 @@ export function createBeatriceIssueMcpServer(deps: BeatriceIssueMcpDeps): McpSer
         .max(SUBMIT_FEEDBACK_BODY_MAX)
         .describe(SUBMIT_FEEDBACK_BODY_DOC),
       type: z.enum(['bug', 'feature']).describe(SUBMIT_FEEDBACK_TYPE_DOC),
+      include_related_logs: z.boolean().optional().describe(SUBMIT_FEEDBACK_INCLUDE_RELATED_LOGS_DOC),
     },
-    async ({ title, body, type }) => {
+    async ({ title, body, type, include_related_logs }) => {
       const ctx = deps.getSessionContext();
       if (!ctx.sessionId) {
         return errorPayload(
@@ -130,6 +133,7 @@ export function createBeatriceIssueMcpServer(deps: BeatriceIssueMcpDeps): McpSer
         title: title.trim(),
         body: body.trim(),
         type,
+        includeRelatedLogs: include_related_logs === true,
       });
 
       if (!result.ok) {

@@ -513,6 +513,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         title: String(p.title ?? ''),
         body: String(p.body ?? ''),
         type: p.type === 'feature' ? 'feature' : 'bug',
+        includeRelatedLogs: p.includeRelatedLogs === true,
       } satisfies IssueSubmitParams,
       ISSUE_SUBMIT_FORWARD_TIMEOUT_MS,
       'Beatrice 桌面端未连接到本会话,无法弹出提交确认卡片。',
