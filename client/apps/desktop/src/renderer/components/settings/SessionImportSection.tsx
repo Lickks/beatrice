@@ -11,7 +11,6 @@ import { AWB_DEFAULT_WORKDIR } from '../../../shared/awbProfile';
 import { awbRequireRemoteWorkspace } from '../../../shared/awbProductMode';
 import { toast } from '@/lib/toast';
 import { emitRefresh } from '@/lib/sessionsBus';
-import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { formatSidebarTime, formatSidebarTimeAbsolute } from '@/features/cc-agent/lib/formatSidebarTime';
 import { SessionShareImportWizard } from './SessionShareImportWizard';
