@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  AUTO_REVIEW_CONTINUATION_POLICY,
   DEFAULT_AUTO_REVIEW_TIMEOUT_POLICY,
   type AutoReviewRequest,
 } from '@cindy/maker-core';
@@ -48,6 +49,14 @@ describe('buildAutoPermissionReviewPrompt', () => {
     expect(prompt).not.toContain('session-1');
     expect(prompt).not.toContain('current-provider');
     expect(prompt).not.toContain('current-model');
+  });
+
+  it('treats scoped scheduled follow-up and tool discovery as part of the authorized work', () => {
+    const prompt = buildAutoPermissionReviewPrompt(request());
+
+    expect(prompt).toContain(AUTO_REVIEW_CONTINUATION_POLICY);
+    expect(prompt).toContain('allow read-only discovery of available tools and their schemas');
+    expect(prompt).toContain('adds an unrelated');
   });
 
   it('separates the writable workspace root from read-only reference roots', () => {
