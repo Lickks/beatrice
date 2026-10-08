@@ -1,6 +1,6 @@
 {
   "source": "apps/desktop/src/renderer/themes/colors.ts",
-  "count": 511,
+  "count": 526,
   "colors": [
     {
       "id": "surface",
@@ -1163,6 +1163,76 @@
       "dark": "var(--text-secondary)"
     },
     {
+      "id": "favorite-star",
+      "light": "#d99a06",
+      "dark": "#e8b425"
+    },
+    {
+      "id": "effort-tier-minimal",
+      "light": "#2AAE5B",
+      "dark": "#2AAE5B"
+    },
+    {
+      "id": "effort-tier-low",
+      "light": "#2AAE5B",
+      "dark": "#2AAE5B"
+    },
+    {
+      "id": "effort-tier-medium",
+      "light": "#14B8A6",
+      "dark": "#14B8A6"
+    },
+    {
+      "id": "effort-tier-high",
+      "light": "#3B82F6",
+      "dark": "#3B82F6"
+    },
+    {
+      "id": "effort-tier-xhigh",
+      "light": "#4F46E5",
+      "dark": "#4F46E5"
+    },
+    {
+      "id": "effort-tier-max",
+      "light": "#8B5CF6",
+      "dark": "#8B5CF6"
+    },
+    {
+      "id": "effort-tier-ultra",
+      "light": "#8B5CF6",
+      "dark": "#8B5CF6"
+    },
+    {
+      "id": "price-tier-t1",
+      "light": "#2AAE5B",
+      "dark": "#2AAE5B"
+    },
+    {
+      "id": "price-tier-t2",
+      "light": "#B58A1F",
+      "dark": "#B58A1F"
+    },
+    {
+      "id": "price-tier-t3",
+      "light": "#C05353",
+      "dark": "#C05353"
+    },
+    {
+      "id": "fast-accent",
+      "light": "#3B9EFF",
+      "dark": "#3B9EFF"
+    },
+    {
+      "id": "engine-badge-cc",
+      "light": "#d97757",
+      "dark": "#d97757"
+    },
+    {
+      "id": "engine-badge-codex",
+      "light": "#7a9dff",
+      "dark": "#7a9dff"
+    },
+    {
       "id": "perm-item-selected-bg",
       "light": "#f8f8f6",
       "dark": "#3c3c3a"
@@ -2251,6 +2321,11 @@
       "id": "text-selection-bg",
       "light": "var(--focus-ring-soft)",
       "dark": "var(--focus-ring-soft)"
+    },
+    {
+      "id": "shadow-chip-raised",
+      "light": "0 1px 2px rgba(0, 0, 0, 0.12)",
+      "dark": "0 1px 2px rgba(0, 0, 0, 0.4)"
     },
     {
       "id": "shadow-menu",
