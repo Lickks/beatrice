@@ -159,6 +159,17 @@ describe('bundled catalog validity (dynamic-first contract)', () => {
     });
   });
 
+  it('openai ships GPT Image 2.5 plus previous GPT Image 2', () => {
+    expect(provider('openai').imageModels?.map((m) => m.id)).toEqual([
+      'openai/gpt-image-2.5-sunburst',
+      'openai/gpt-image-2.5-flare',
+      'openai/gpt-image-2',
+    ]);
+    for (const m of provider('openai').imageModels ?? []) {
+      expect(m.modalities).toEqual({ input: ['text', 'image'], output: ['image'] });
+    }
+  });
+
   it('xai ships both Grok Imagine subscription image models', () => {
     expect(provider('xai').imageModels).toEqual([
       { id: 'xai/grok-imagine-image', name: 'Grok Imagine Image' },
