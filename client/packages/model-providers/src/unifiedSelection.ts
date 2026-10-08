@@ -728,8 +728,10 @@ export function unifiedModelEntries(opts: UnifiedModelEntriesOptions): UnifiedMo
   for (const key of order) {
     const draft = drafts.get(key);
     if (!draft) continue;
-    const provider = providers.find((entry) => entry.id === draft.providerId);
-    if (!provider) continue;
+    // 同 id 双份来源(AWB 两引擎合成来源)下每格都必须取**该引擎自己那份**拷贝:只按 id find
+    // 会命中排前面的别家引擎拷贝,能力恒 null、整行被丢(新建页切到 Codex 后列表全空)。
+    const providerFor = (agent: AgentKind): ProviderView | undefined =>
+      providersForAgent(providers, agent).find((entry) => entry.id === draft.providerId);
     // 候选与能力**一次求齐**,保证「capabilities 键集 = candidates」这条不变量成立:
     //   1. 校验用枚举时记下的**该引擎自己的 wire id**(不是行的归一化 id)—— 归一化 id 在
     //      bridge 引擎的目录里根本不存在,拿它重查会把校验做成一次运气;
@@ -752,17 +754,27 @@ export function unifiedModelEntries(opts: UnifiedModelEntriesOptions): UnifiedMo
         const sourceId = resolveSourceId(providers, draft.providerId, wireId, agent, scope);
         if (sourceId !== draft.providerId) continue;
       }
-      const capability = capabilityOf(provider, wireId, agent);
+      const agentProvider = providerFor(agent);
+      const capability = agentProvider ? capabilityOf(agentProvider, wireId, agent) : null;
       if (!capability) continue;
       candidates.push(agent);
       capabilities[agent] = capability;
     }
     if (candidates.length === 0) continue;
+    // 原生底座 / 推荐按 recommendedAgentForModel 同一口径:取服务候选引擎的那份拷贝。
+    const provider = providers.find(
+      (entry) =>
+        entry.id === draft.providerId && entry.agents.some((agent) => candidates.includes(agent)),
+    );
     const recommended = pickRecommendedAgent(provider, draft.keyModelId, candidates);
     if (recommended === null) continue;
     // 展示元数据取推荐引擎那条(同 id 跨 agent 元数据可不同)。推荐必在候选内,而候选的
     // wire id 与能力上面已经解析成功,所以这一查恒命中 —— 不再写第二层回落。
-    const display = findCatalogModel(provider, draft.wireIds[recommended]!, recommended);
+    const display = findCatalogModel(
+      providerFor(recommended),
+      draft.wireIds[recommended]!,
+      recommended,
+    );
     out.push({
       providerId: draft.providerId,
       modelId: draft.keyModelId,
