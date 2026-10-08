@@ -113,7 +113,7 @@ JS
   git merge-base --is-ancestor "$COMMIT" "$PACKAGING_COMMIT" \
     || die "reuse image commit must be an ancestor of packaging HEAD: $COMMIT"
   # Fail closed: only release packaging inputs may differ from the accepted image.
-  changed_paths=$(git diff --name-only --no-renames "$COMMIT" "$PACKAGING_COMMIT" --) \
+  changed_paths=$(git -c core.quotepath=false diff --name-only --no-renames "$COMMIT" "$PACKAGING_COMMIT" --) \
     || die "cannot compare reuse image commit with packaging commit"
   while IFS= read -r changed_path; do
     [[ -n $changed_path ]] || continue

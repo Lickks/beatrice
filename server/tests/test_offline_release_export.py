@@ -197,6 +197,24 @@ def test_reuse_accepted_images_tracks_packaging_commit_without_build(release):
             assert archive.getnames() == []
 
 
+def test_reuse_allows_chinese_docs_with_git_quotepath_enabled(release):
+    git(release.repo, "config", "core.quotepath", "true")
+    write(release.repo / "docs/ops/部署手册-生产总览.md", "Updated deployment instructions\n")
+    packaging_commit = release.checkpoint()
+    quoted_paths = git(release.repo, "diff", "--name-only", release.commit, packaging_commit)
+    assert quoted_paths.startswith('"docs/ops/')
+    assert_ok(release.reuse())
+    manifest = json.loads((release.release() / "manifest.json").read_text())
+    assert manifest["commit"] == release.commit
+    assert manifest["packaging_commit"] == packaging_commit
+    assert manifest["dirty"] is False
+    assert [image["id"] for image in manifest["images"]] == IDS
+    assert git(release.repo, "config", "core.quotepath") == "true"
+    commands = release.commands()
+    assert all(cmd[0] == "docker" and cmd[1] != "build" for cmd in commands)
+    assert [cmd[-1] for cmd in commands if cmd[1] == "save"] == TAGS
+
+
 @pytest.mark.parametrize("path", [
     "AGENTS.md",
     ".agents/skills/beatrice-release-notes/SKILL.md",
