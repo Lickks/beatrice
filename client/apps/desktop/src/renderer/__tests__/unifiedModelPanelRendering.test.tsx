@@ -222,6 +222,8 @@ function renderPanel(
       currentProviderId: 'anthropic',
       onProviderChange,
       onFastModeChange: vi.fn(),
+      // 统一面板默认关闭;本文件测的就是面板本身,显式开启。
+      unifiedPanel: true,
       ...props,
     }),
   );
@@ -603,7 +605,7 @@ describe('统一面板 · 会话内形态', () => {
     expect(within(screen.getByRole('listbox')).getByText('Opus 5')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^仅 / })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cindy AI' }));
-    rerender(React.createElement(ModelSelectorContent, { ...props, sessionEngineFilter }));
+    rerender(React.createElement(ModelSelectorContent, { ...props, unifiedPanel: true, sessionEngineFilter }));
     expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(screen.getByRole('listbox')).getByText('Opus 5')).toBeTruthy();
   });
@@ -3675,7 +3677,7 @@ describe('统一面板 · 清收藏锚点也等待回执', () => {
   });
 });
 
-describe('global default A contract', () => {
+describe('unified panel entry contract', () => {
   it.each([false, ['pi'] as const])('hides Fast when this entry cannot dispatch it (%s)', async (fastModeConfigurable) => {
     const select = vi.fn();
     renderPanel({ vendorKey: 'codex', modelId: 'gpt-5.5', currentProviderId: 'xd',
@@ -3686,7 +3688,16 @@ describe('global default A contract', () => {
     expect(select).toHaveBeenCalledWith(expect.objectContaining({ engine: 'codex', fast: false }));
   });
 
-  it('defaults to A and limits a model-only settings field to its writable Harness', async () => {
+  it('defaults to the per-engine panel when unifiedPanel is not passed', () => {
+    const { container } = render(React.createElement(ModelSelectorContent, {
+      modelId: 'claude-opus-5', effort: 'medium', vendorKey: 'cc',
+      onModelChange: vi.fn(), onEffortChange: vi.fn(),
+      currentProviderId: 'anthropic', onProviderChange: vi.fn(),
+    }));
+    expect(container.querySelector('[data-unified-model-panel]')).toBeNull();
+  });
+
+  it('limits a model-only settings field to its writable Harness', async () => {
     const change = vi.fn();
     const { container } = renderPanel({ vendorKey: 'cc', onProviderChange: change,
       onFastModeChange: undefined });
@@ -3741,6 +3752,7 @@ describe('harness configuration keeps the model menu open', () => {
     function Picker() {
       const [pendingTarget, setPendingTarget] = React.useState<'claude-code' | undefined>();
       return <ModelSelector
+        unifiedPanel
         modelId="gpt-5.5" effort="high" vendorKey="codex"
         currentProviderId="xd" onModelChange={vi.fn()} onEffortChange={vi.fn()}
         sessionEngineFilter={{

@@ -27,6 +27,7 @@ import { applyTemplateParams } from '@cindy/maker-scheduler/template-engine';
 import { ScriptCapabilityMultiSelect } from './ScriptCapabilityMultiSelect';
 
 import {
+  getScheduleAgentPrefs,
   getScheduleDefaultModel,
   rememberScheduleFormPrefs,
   useScheduleForm,
@@ -56,6 +57,7 @@ import {
   generateProjectScheduleId,
 } from '../lib/projectAutomationConfig';
 import {
+  AgentTabs,
   ModelEffortChip,
   ProjectChip,
   ScheduleChip,
@@ -1553,6 +1555,21 @@ export function ScheduleFormDialog({
                         </>
                       )}
                     <div className="min-w-0 flex-1" />
+                    {/* 换 Harness = 一次显式模型选择:模型取该引擎的记忆 / 默认,来源、深度、Fast
+                        沿用该引擎的任务记忆。绑定任务同样可选,下次触发时切换绑定会话的引擎。 */}
+                    <AgentTabs
+                      value={form.agentKind}
+                      onChange={(v) => {
+                        const prefs = getScheduleAgentPrefs(v);
+                        selectModelConfiguration({
+                          agentKind: v,
+                          model: getScheduleDefaultModel(v),
+                          providerId: prefs.providerId,
+                          effort: prefs.effort,
+                          fastMode: prefs.fastMode,
+                        });
+                      }}
+                    />
                     <ModelEffortChip
                       onSelect={({ engine, modelId, providerId, effort, fast }) => selectModelConfiguration({
                         agentKind: sessionAgentKindToScheduleAgentKind(engine),

@@ -2074,17 +2074,10 @@ export function ChatInput({
     : deviceLinkDeviceId
       ? remoteModelListStatus === 'loading'
       : localProvidersLoading;
-  // 统一模型选择器(model-selector-unified M5 / M6)在 composer 上的开关 —— **能力级**那一半
-  // 下方还会核对任务引擎是否已确认；不再叠加本地样式偏好。
-  //
-  // 这一级唯一的降级条件是**没有供应商目录可用**:联合列表(unifiedModelEntries)只认目录里的
-  // (provider, agent) 条目,而老被控端不支持 provider:list 时控制端只有一份拍平的
-  // capabilities —— 那种情况下开了统一面板就是一张空列表(见 ModelSelector.unifiedPanel
-  // 的「已知边界」)。unsupported 是**结构化**判定(isDeviceProvidersUnsupportedError),
-  // 不是 providers.length===0:后者在首帧加载中恒成立,拿它当条件会让面板每次打开先闪
-  // 一下旧版布局。AWB 恒有 Server 目录,不受这条降级影响。
-  const unifiedModelPanelEnabled =
-    isAwbSession || !deviceLinkDeviceId || !remoteProviders.unsupported;
+  // 模型选择器使用分引擎的旧面板；已建会话换引擎走 agentSwitch 两步分段（先选 Claude Code /
+  // Codex，再选该引擎的模型）。统一模型面板（UnifiedModelPanel）的代码保留但不启用：
+  // 这里固定为 false，下游 unifiedPanelActive / sessionEngineFilter / onUnifiedSelect 随之不生效。
+  const unifiedModelPanelEnabled = false;
   // 联合列表参与哪些引擎 —— 以**运行时注册结果**为准(device-link 取被控端的)。
   // 本仓保留 AgentSelect,新会话工具条不撤它;这里只服务**已建会话**的统一面板
   // 「全部」rail —— Pi 二进制缺失时模型目录照样投影 Pi 模型,只看目录会让用户一路选到
@@ -6251,7 +6244,7 @@ export function ChatInput({
   const inSessionEngineLocked = Boolean(sessionId) && !sessionEngineFilter;
   const lockedSessionAgentKind =
     inSessionEngineLocked && sessionEngineConfirmed ? (runtimeAgentKind ?? agentKind) : null;
-  // 新旧用户统一使用 A；仅在远端能力或任务引擎尚未确认时回落兼容列表。
+  // unifiedModelPanelEnabled 固定为 false（见其定义处），这里恒为 false，composer 用旧面板。
   const unifiedPanelCapable =
     unifiedModelPanelEnabled && (!inSessionEngineLocked || lockedSessionAgentKind !== null);
   const unifiedPanelActive = unifiedPanelCapable;
@@ -7935,9 +7928,8 @@ export function ChatInput({
                           )
                         : undefined
                     }
-                    // 统一模型选择器(M5 新会话 / M6 会话内)。composer 是它的两个真实入口;
-                    // 其余 7 个消费者(scheduler / IM / Hook / Subagent / Worker /
-                    // GhostErrand / 设置)本版一律不开。
+                    // 统一模型选择器当前不启用(unifiedPanelActive 恒为 false),以下几项只在它
+                    // 启用时生效。
                     // pill 形态(model-selector-unified §1.1):不写 harness 名字,改成
                     // 「模型名 + 引擎小标 + 思考深度」。会话内取已确认 / 意图中的引擎
                     // (agentIdentity 同一口径:身份没加载完就不画,不拿 vendorKey 的
@@ -7968,11 +7960,8 @@ export function ChatInput({
                     // 支持(隧道到被控端执行,与手机端同一套 channel),入口按被控端能力位
                     // 门控。草稿(无 sessionId)仍不传。
                     //
-                    // 统一面板下**刻意不传**:那两步分段已被「同引擎默认 + 显式跨引擎入口 +
-                    // 行浮层引擎胶囊」完整取代(见 ModelSelectorContentProps.sessionEngineFilter
-                    // 的 prop 说明),两者同时传会得到一个永远不渲染的分段;只在 device-link
-                    // 老被控端 capabilities-only 降级(unifiedModelPanelEnabled=false)时才回落
-                    // 这套两步分段。
+                    // 与统一面板的 sessionEngineFilter 互斥:统一面板启用时不传(两者同时传会
+                    // 得到一个永远不渲染的分段)。当前统一面板不启用,已建会话换引擎走这套分段。
                     //
                     // AWB-backed 会话(awb:// 工作区与 ssh:// 项目)必须放行:两个引擎都跑
                     // 在同一台 Beatrice Server 上、共用同一个工作区,切引擎跟本机会话是

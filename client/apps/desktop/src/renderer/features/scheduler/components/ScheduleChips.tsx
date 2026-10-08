@@ -4,6 +4,8 @@ import { ChevronDown, ExternalLink, Folder, MessageCircle, Timer, SlidersHorizon
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
+import { agentKindToVendor } from '@/components/sidebar/VendorIcon';
+import { AgentSelect } from '@/components/new-chat/AgentSelect';
 import {
   addRecentFolder,
   FolderPickerPopover,
@@ -30,6 +32,7 @@ import {
   getProjectPickerEmptyLabelKey,
 } from '@/hooks/useProjectPickerOptions';
 import {
+  awbHiddenVendors,
   isAwbProductModeEnabled,
   resolveProductDialogueWorkingDir,
 } from '../../../../shared/awbProductMode';
@@ -173,6 +176,29 @@ export function ProjectChip({
         className="[&>span:nth-child(2)]:min-w-[94px] max-w-[220px] gap-[7px]"
       />
     </FolderPickerPopover>
+  );
+}
+
+/**
+ * 自动化表单的 Harness 选择:模型选择器是分引擎的旧面板,换引擎靠这里。
+ * 与 IM 设置、聊天共用同一个 AgentSelect 下拉。
+ */
+export function AgentTabs({ value, onChange, disabled }: { value: AgentKind; onChange: (v: AgentKind) => void; disabled?: boolean }) {
+  return (
+    <AgentSelect
+      value={agentKindToVendor(value)}
+      hiddenVendors={awbHiddenVendors()}
+      disabled={disabled}
+      side="top"
+      // ScheduleFormDialog 是 Radix modal。MorphPopover 的 custom portal 不在
+      // Dialog focus scope 内，动画结束聚焦选中项时会被拉回并立即自动收起；
+      // 此处使用 Radix Popover，让嵌套焦点与 outside-interaction 语义正确组合。
+      useMorphPopover={false}
+      overlayContentClassName="z-[10010]"
+      onChange={(vendor) => {
+        onChange(vendor === 'cc' ? 'claude-code' : 'codex');
+      }}
+    />
   );
 }
 

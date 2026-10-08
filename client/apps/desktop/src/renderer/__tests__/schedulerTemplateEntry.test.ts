@@ -202,6 +202,11 @@ vi.mock('@/state/newMakerDraft', () => ({
 vi.mock('@/features/scheduler/components/ScheduleChips', async () => {
   const React = await import('react');
   return {
+    AgentTabs: ({ value, onChange }: { value: string; onChange: (v: 'claude-code' | 'codex') => void }) =>
+      React.createElement('button', {
+        type: 'button', 'aria-label': 'Switch Harness', 'data-value': value,
+        onClick: () => onChange(value === 'codex' ? 'claude-code' : 'codex'),
+      }),
     ModelEffortChip: ({ modelValue, agentKind, fastMode, onChangeFast }: {
       modelValue: string; agentKind: string; fastMode?: boolean; onChangeFast?: (enabled: boolean) => void;
     }) =>
@@ -515,6 +520,32 @@ describe('editing legacy bound automations', () => {
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       targetSessionId: 'bound-task', agentKind: 'codex', modelAgentKind: 'codex',
       model: 'gpt-5.5', providerId: 'custom-fast', effort: 'high', fastMode,
+    }), true);
+  });
+});
+
+describe('automation Harness picker', () => {
+  it('switching the Harness saves the target Harness with its default model', async () => {
+    const initial: Schedule = {
+      id: 'fresh-claude', name: 'Fresh automation', prompt: 'Summarize the repo',
+      kind: 'cron', cronExpr: '0 * * * *', timezone: 'UTC', recurring: true, manual: false,
+      agentKind: 'claude-code', model: 'claude-sonnet-4-6', effort: 'high',
+      workspaceKind: 'dialogue', useWorktree: false,
+      notify: { desktop: true, feishu: false }, status: 'active', createdAt: 1, updatedAt: 1,
+    };
+    const onSubmit = vi.fn(async () => undefined);
+    render(createElement(ScheduleFormDialog, {
+      open: true, onOpenChange: vi.fn(), initial, onSubmit,
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch Harness' }));
+    expect(screen.getByTestId('agent-kind').textContent).toBe('codex');
+    expect(screen.getByTestId('model-value').textContent).toBe('gpt-5.5');
+    fireEvent.click(screen.getByRole('button', { name: 'scheduler.editor.promptDialog.saveAria' }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      agentKind: 'codex', modelAgentKind: 'codex', model: 'gpt-5.5',
     }), true);
   });
 });

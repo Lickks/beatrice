@@ -118,13 +118,18 @@ describe('ChatInput model source switching wiring', () => {
     expect(chatInputSource).toContain(': (vendorKey ?? null);');
   });
 
-  it('falls back to the legacy panel only when the controlled device has no provider catalog', () => {
-    // device-link 老被控端 capabilities-only:联合列表的数据源是供应商目录,没有目录
-    // 就是一张空列表。判据必须是结构化的 unsupported,不是 providers.length===0
-    // (后者在加载中恒成立,会让面板每次打开先闪一下旧布局)。
-    // AWB-backed 会话恒有 Server 目录,不受这条降级影响。
-    expect(chatInputSource).toMatch(
-      /const unifiedModelPanelEnabled =\s*isAwbSession \|\| !deviceLinkDeviceId \|\| !remoteProviders\.unsupported;/,
+  it('keeps the composer on the per-engine panel; sessions switch engines via the agentSwitch segment', () => {
+    // 统一模型面板不启用:能力级开关固定为 false,下游 unifiedPanelActive 随之为 false。
+    expect(chatInputSource).toMatch(/const unifiedModelPanelEnabled = false;/);
+    const selectorStart = chatInputSource.lastIndexOf('<ModelSelector');
+    const selectorBlock = chatInputSource.slice(
+      selectorStart,
+      chatInputSource.indexOf('/>', selectorStart) + 2,
+    );
+    expect(selectorBlock).toContain('unifiedPanel={unifiedPanelActive}');
+    // 已建会话(含 AWB / ssh:// 会话)换引擎走两步分段:先选 Claude Code / Codex,再选模型。
+    expect(selectorBlock).toMatch(
+      /agentSwitch=\{\s*!unifiedPanelActive &&\s*sessionId &&\s*vendorKey &&\s*\(!remoteHostId \|\| isAwbSession\) &&/,
     );
   });
 

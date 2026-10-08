@@ -722,7 +722,7 @@ interface ModelSelectorProps {
   maxVisibleModelRows?: number;
   /** 关闭模型的 effort / Fast 编辑入口与行内状态摘要；只选择模型 id 的设置项使用。 */
   configurationEnabled?: boolean;
-  /** 语义同 ModelSelectorContentProps.unifiedPanel（统一模型选择器面板，默认开启）。 */
+  /** 语义同 ModelSelectorContentProps.unifiedPanel（统一模型选择器面板，默认关闭）。 */
   unifiedPanel?: boolean;
   /** 语义同 ModelSelectorContentProps.sessionEngineFilter（统一面板的会话内形态）。 */
   sessionEngineFilter?: UnifiedModelPanelProps['sessionEngineFilter'];
@@ -858,7 +858,10 @@ interface ModelSelectorContentProps {
   configurationEnabled?: boolean;
   /** Restrict Fast to the Harnesses this entry can persist and dispatch; false disables it. */
   fastModeConfigurable?: boolean | readonly AgentKind[];
-  /** A is the default for every entry. False is reserved for capabilities-only remote compatibility. */
+  /**
+   * 统一模型选择器面板（UnifiedModelPanel）。默认关闭，所有入口用分引擎的旧面板；
+   * 传 true 才启用（device-link 老被控端只有 capabilities 时仍强制旧面板）。
+   */
   unifiedPanel?: boolean;
   /**
    * 统一面板的**会话内形态**(model-selector-unified §1.6,M6 面板侧)。仅在
@@ -1069,7 +1072,7 @@ function ModelSelectorContentView({
   followSession,
   configurationEnabled = true,
   fastModeConfigurable = true,
-  unifiedPanel: useUnifiedPanel = true,
+  unifiedPanel: useUnifiedPanel = false,
   sessionEngineFilter,
   unifiedAgents: requestedUnifiedAgents,
   selectedFavoriteUid = null,
@@ -3123,7 +3126,7 @@ export function ModelSelector({
   popoverSide = 'top',
   maxVisibleModelRows,
   configurationEnabled = true,
-  unifiedPanel: useUnifiedPanel = true,
+  unifiedPanel: useUnifiedPanel = false,
   sessionEngineFilter,
   unifiedAgents,
   engineMarkVendor = null,
