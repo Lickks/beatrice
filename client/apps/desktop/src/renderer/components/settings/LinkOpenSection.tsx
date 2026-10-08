@@ -13,7 +13,7 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { SettingsSegmentedControl } from './SettingsSegmentedControl';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 
 import { toast } from '@/lib/toast';
 import {
@@ -59,7 +59,7 @@ export function LinkOpenSection() {
           {t('settings.linkOpen.card.description')}
         </p>
 
-        <SettingsSegmentedControl
+        <SegmentedControl
           aria-label={t('settings.linkOpen.card.ariaLabel')}
           value={preference}
           onValueChange={setPreference}

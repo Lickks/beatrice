@@ -2035,6 +2035,30 @@
     "cmd-palette-shadow": {
       "light": "component.defaults.cmd-palette-shadow.light",
       "dark": "component.defaults.cmd-palette-shadow.dark"
+    },
+    "segmented-track": {
+      "light": "semantic.defaults.segmented-track.light",
+      "dark": "semantic.defaults.segmented-track.dark"
+    },
+    "segmented-selected-shadow": {
+      "light": "semantic.defaults.segmented-selected-shadow.light",
+      "dark": "semantic.defaults.segmented-selected-shadow.dark"
+    },
+    "segmented-selected-bg": {
+      "light": "component.defaults.segmented-selected-bg.light",
+      "dark": "component.defaults.segmented-selected-bg.dark"
+    },
+    "segmented-selected-border": {
+      "light": "component.defaults.segmented-selected-border.light",
+      "dark": "component.defaults.segmented-selected-border.dark"
+    },
+    "segmented-option-fg": {
+      "light": "component.defaults.segmented-option-fg.light",
+      "dark": "component.defaults.segmented-option-fg.dark"
+    },
+    "segmented-hover-bg": {
+      "light": "component.defaults.segmented-hover-bg.light",
+      "dark": "component.defaults.segmented-hover-bg.dark"
     }
   },
   "retained": {
@@ -2342,7 +2366,11 @@
         "sidebar-nav-text": "themes.cindy-dark.sidebar-nav-text",
         "sidebar-user-card-bg-hover": "themes.cindy-dark.sidebar-user-card-bg-hover",
         "sidebar-user-card-border": "themes.cindy-dark.sidebar-user-card-border",
-        "sidebar-user-card-text": "themes.cindy-dark.sidebar-user-card-text"
+        "sidebar-user-card-text": "themes.cindy-dark.sidebar-user-card-text",
+        "segmented-selected-bg": "themes.cindy-dark.segmented-selected-bg",
+        "segmented-selected-border": "themes.cindy-dark.segmented-selected-border",
+        "segmented-option-fg": "themes.cindy-dark.segmented-option-fg",
+        "segmented-hover-bg": "themes.cindy-dark.segmented-hover-bg"
       },
       "retained": {
         "surface-translucent-sidebar": "CINDY_ACRYLIC_WINDOW_BACKING.dark"
@@ -2517,7 +2545,11 @@
         "completion-badge-fg": "themes.cindy-light.completion-badge-fg",
         "create-agent-control-bg-hover": "themes.cindy-light.create-agent-control-bg-hover",
         "create-agent-control-bg-pressed": "themes.cindy-light.create-agent-control-bg-pressed",
-        "create-agent-send-icon": "themes.cindy-light.create-agent-send-icon"
+        "create-agent-send-icon": "themes.cindy-light.create-agent-send-icon",
+        "segmented-selected-bg": "themes.cindy-light.segmented-selected-bg",
+        "segmented-selected-border": "themes.cindy-light.segmented-selected-border",
+        "segmented-option-fg": "themes.cindy-light.segmented-option-fg",
+        "segmented-hover-bg": "themes.cindy-light.segmented-hover-bg"
       },
       "retained": {
         "surface-translucent-sidebar": "CINDY_ACRYLIC_WINDOW_BACKING.light"

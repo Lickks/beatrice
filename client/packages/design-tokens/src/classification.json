@@ -1,12 +1,12 @@
 {
   "source": "apps/desktop/src/renderer/themes/colors.ts",
   "generatedBy": "packages/design-tokens/src/classify.ts",
-  "snapshotCount": 529,
+  "snapshotCount": 535,
   "categories": {
-    "literal": 255,
-    "alias": 237,
+    "literal": 256,
+    "alias": 241,
     "hsl-triplet": 6,
-    "runtime-derived-or-protected": 31
+    "runtime-derived-or-protected": 32
   },
   "entries": [
     {
@@ -5278,6 +5278,70 @@
       "destination": "register-only",
       "lightKind": "color-mix",
       "darkKind": "color-mix",
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "segmented-track",
+      "category": "literal",
+      "destination": "reference-candidate",
+      "lightKind": "rgb",
+      "darkKind": "rgb",
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "segmented-selected-bg",
+      "category": "alias",
+      "destination": "semantic-or-component-candidate",
+      "lightKind": "alias",
+      "darkKind": "alias",
+      "aliasOf": {
+        "light": "surface-elevated",
+        "dark": "surface-elevated"
+      },
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "segmented-selected-border",
+      "category": "alias",
+      "destination": "semantic-or-component-candidate",
+      "lightKind": "alias",
+      "darkKind": "alias",
+      "aliasOf": {
+        "light": "border-default",
+        "dark": "border-default"
+      },
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "segmented-selected-shadow",
+      "category": "runtime-derived-or-protected",
+      "destination": "register-only",
+      "lightKind": "shadow",
+      "darkKind": "shadow",
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "segmented-option-fg",
+      "category": "alias",
+      "destination": "semantic-or-component-candidate",
+      "lightKind": "alias",
+      "darkKind": "alias",
+      "aliasOf": {
+        "light": "text-secondary",
+        "dark": "text-secondary"
+      },
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "segmented-hover-bg",
+      "category": "alias",
+      "destination": "semantic-or-component-candidate",
+      "lightKind": "alias",
+      "darkKind": "alias",
+      "aliasOf": {
+        "light": "surface-hover",
+        "dark": "surface-hover"
+      },
       "modeledAsSemantic": false
     }
   ]

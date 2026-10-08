@@ -10,6 +10,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SegmentedControl } from '@/components/ui/segmented-control';
+
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
@@ -256,34 +258,16 @@ export function AgentResourceSection() {
               })}
             </div>
           </div>
-          <div
-            role="radiogroup"
+          <SegmentedControl
             aria-label={t('settings.agentResource.preset')}
-            className="flex w-fit shrink-0 items-center gap-0.5 rounded-full border border-[var(--settings-theme-card-border)] p-0.5"
-          >
-            {(['full', 'balanced', 'background'] as const).map((id) => {
-              const active = activePreset === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  disabled={applyingPreset}
-                  onClick={() => void applyPreset(id)}
-                  className={cn(
-                    'rounded-full px-2.5 py-1 text-xs transition-colors',
-                    active
-                      ? 'bg-[var(--chat-input-chip-bg)] font-medium text-[var(--msg-assistant-text)]'
-                      : 'text-[var(--settings-section-sublabel)] hover:bg-sidebar-item-hover',
-                    applyingPreset && 'opacity-60',
-                  )}
-                >
-                  {t(`settings.agentResource.presets.${id}`)}
-                </button>
-              );
-            })}
-          </div>
+            value={activePreset}
+            onValueChange={(id) => void applyPreset(id)}
+            options={(['full', 'balanced', 'background'] as const).map((id) => ({
+              value: id,
+              label: t(`settings.agentResource.presets.${id}`),
+            }))}
+            disabled={applyingPreset}
+          />
         </div>
 
         <div className={DIVIDER_CLASS} />
@@ -332,33 +316,16 @@ export function AgentResourceSection() {
             </p>
             <p className={ROW_HINT_CLASS}>{t('settings.agentResource.priorityHint')}</p>
           </div>
-          <div
-            role="radiogroup"
+          <SegmentedControl
             aria-label={t('settings.agentResource.priority')}
-            className="flex w-fit shrink-0 items-center gap-0.5 rounded-full border border-[var(--settings-theme-card-border)] p-0.5"
-          >
-            {PRIORITY_OPTIONS.map((tier) => {
-              const active = settings.processPriority === tier;
-              return (
-                <button
-                  key={tier}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  disabled={applyingPreset}
-                  onClick={() => persist('processPriority', tier)}
-                  className={cn(
-                    'rounded-full px-2.5 py-1 text-xs transition-colors',
-                    active
-                      ? 'bg-[var(--chat-input-chip-bg)] font-medium text-[var(--msg-assistant-text)]'
-                      : 'text-[var(--settings-section-sublabel)] hover:bg-sidebar-item-hover',
-                  )}
-                >
-                  {t(`settings.agentResource.priorityOptions.${tier}`)}
-                </button>
-              );
-            })}
-          </div>
+            value={settings.processPriority}
+            onValueChange={(tier) => persist('processPriority', tier)}
+            options={PRIORITY_OPTIONS.map((tier) => ({
+              value: tier,
+              label: t(`settings.agentResource.priorityOptions.${tier}`),
+            }))}
+            disabled={applyingPreset}
+          />
         </div>
 
         <div className={DIVIDER_CLASS} />

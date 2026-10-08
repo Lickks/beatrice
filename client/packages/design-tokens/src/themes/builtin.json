@@ -1270,6 +1270,22 @@
       "sidebar-user-card-text": {
         "$type": "color",
         "$value": "{reference.themes.cindy-dark.value-sidebar-user-card-text}"
+      },
+      "segmented-selected-bg": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-dark.value-segmented-selected-bg}"
+      },
+      "segmented-selected-border": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-dark.value-segmented-selected-border}"
+      },
+      "segmented-option-fg": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-dark.value-segmented-option-fg}"
+      },
+      "segmented-hover-bg": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-dark.value-segmented-hover-bg}"
       }
     },
     "cindy-light": {
@@ -2143,6 +2159,22 @@
       "create-agent-send-icon": {
         "$type": "color",
         "$value": "{reference.themes.cindy-light.value-create-agent-send-icon}"
+      },
+      "segmented-selected-bg": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-light.value-segmented-selected-bg}"
+      },
+      "segmented-selected-border": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-light.value-segmented-selected-border}"
+      },
+      "segmented-option-fg": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-light.value-segmented-option-fg}"
+      },
+      "segmented-hover-bg": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-light.value-segmented-hover-bg}"
       }
     },
     "default-dark": {

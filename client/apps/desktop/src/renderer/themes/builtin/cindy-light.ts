@@ -180,6 +180,10 @@ const GENERATED_OVERRIDES = {
   "create-agent-control-bg-hover": "var(--surface-hover)",
   "create-agent-control-bg-pressed": "var(--surface-hover-soft)",
   "create-agent-send-icon": "#FCFCFC",
+  "segmented-selected-bg": "#FDFDF8",
+  "segmented-selected-border": "#F0F0EB",
+  "segmented-option-fg": "#6B6B67",
+  "segmented-hover-bg": "#E4E4DF",
 } as const;
 // END GENERATED DS-8: theme
 

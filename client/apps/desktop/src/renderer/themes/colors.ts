@@ -2036,6 +2036,30 @@ const GENERATED_DEFAULTS = {
   "cmd-palette-shadow": {
     "light": "var(--shadow-soft-panel)",
     "dark": "var(--shadow-soft-panel)"
+  },
+  "segmented-track": {
+    "light": "rgba(0, 0, 0, 0.06)",
+    "dark": "rgba(0, 0, 0, 0.25)"
+  },
+  "segmented-selected-shadow": {
+    "light": "0 1px 2px rgba(0, 0, 0, 0.1), 0 3px 8px rgba(0, 0, 0, 0.06)",
+    "dark": "0 1px 2px rgba(0, 0, 0, 0.4), 0 3px 8px rgba(0, 0, 0, 0.24)"
+  },
+  "segmented-selected-bg": {
+    "light": "var(--surface-elevated)",
+    "dark": "var(--surface-elevated)"
+  },
+  "segmented-selected-border": {
+    "light": "var(--border-default)",
+    "dark": "var(--border-default)"
+  },
+  "segmented-option-fg": {
+    "light": "var(--text-secondary)",
+    "dark": "var(--text-secondary)"
+  },
+  "segmented-hover-bg": {
+    "light": "var(--surface-hover)",
+    "dark": "var(--surface-hover)"
   }
 } as const;
 
@@ -2933,3 +2957,11 @@ registerColor('button-cta-pressed', {
   light: 'color-mix(in srgb, var(--button-cta-hover) 90%, var(--accent-pure-cta-fg))',
   dark: 'color-mix(in srgb, var(--button-cta-hover) 90%, var(--accent-pure-cta-fg))',
 }, 'DS-4 button/cta pressed — 自 cta hover 朝 CTA 前景再推 10%');
+
+// Desktop Segmented v8, owner-approved 2026-09-18. Component-local roles.
+registerColor('segmented-track', GENERATED_DEFAULTS["segmented-track"], 'Desktop segmented control: adaptive black-alpha track');
+registerColor('segmented-selected-bg', GENERATED_DEFAULTS["segmented-selected-bg"], 'Desktop segmented control: raised selected pill');
+registerColor('segmented-selected-border', GENERATED_DEFAULTS["segmented-selected-border"], 'Desktop segmented control: low-contrast selected border');
+registerColor('segmented-selected-shadow', GENERATED_DEFAULTS["segmented-selected-shadow"], 'Desktop segmented control: selected pill elevation');
+registerColor('segmented-option-fg', GENERATED_DEFAULTS["segmented-option-fg"], 'Desktop segmented control: unselected label');
+registerColor('segmented-hover-bg', GENERATED_DEFAULTS["segmented-hover-bg"], 'Desktop segmented control: hover plate');
