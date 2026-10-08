@@ -133,14 +133,14 @@ def test_o02_daemon_crash_self_heals_for_new_session(cp, tmp_account, engine: st
 
 @pytest.mark.case("O-03")
 @pytest.mark.weekly
-def test_o03_session_cap_is_soft(cp, tmp_account) -> None:
-    """平台「同时运行会话数」调低 → 新建会话时先回收空闲会话腾位；
-    正在跑的会话不被打断，新会话照常建起（软上限）。
+def test_o03_idle_sessions_are_reclaimed(cp, tmp_account) -> None:
+    """平台「会话空闲回收」调成 1 分钟 → 跑完一轮停着的会话约 1 分钟后被回收（用户侧收到结束）；
+    正在跑一轮、且跑得比 1 分钟还久的会话不被打断，正常跑完。
 
-    用临时号：上限按账号算，公用账号上别处开着的会话（桌面、自动化任务）会挤掉这里的会话。"""
+    空闲时长是平台级设置，收尾必须改回原值。"""
     me = _usable_login(cp, tmp_account())
     original = cp.must("admin_platform_settings_get", {})
-    original_max_live = original["session_policy"]["max_live"]
+    original_idle_ms = original["session_policy"]["idle_ms"]
     model = pick_cheap_model(me, "claude-code")
     workspaces: list[str] = []
     bridges: list[ClaudeBridge] = []
@@ -173,23 +173,27 @@ def test_o03_session_cap_is_soft(cp, tmp_account) -> None:
         return False
 
     try:
-        cp.must("admin_platform_settings_set", {"sessions_max_live": 1})
+        cp.must("admin_platform_settings_set", {"sessions_idle_ms": 60_000})
 
-        # 空闲会话：跑完一轮停着，新建会话时被回收腾位。
+        # 空闲会话：跑完一轮停着。设置下发到节点（心跳 15s）+ 节点按旧间隔睡完一轮（≤60s）
+        # + 闲置 60s + 新间隔一轮（20s），留足余量。
         idle = open_session()
         idle.send_text("Reply with exactly OK and nothing else.")
         idle.drain_turn(timeout=90.0)
-        second = open_session()
-        assert closed_within(idle, 30.0), "上限为 1 时新建会话，停着的那条应被回收腾位"
+        assert closed_within(idle, 240.0), "空闲回收调成 1 分钟后，停着的会话应被回收"
 
-        # 正在跑的会话：新建会话照常建起，在跑的这一轮不被打断、正常跑完。
-        second.send_text("Count from 1 to 150, one number per line, nothing else.")
-        time.sleep(3.0)
-        open_session()
-        turn = second.drain_turn(timeout=180.0)
-        assert turn["result"] is not None and turn["result"].get("subtype") == "success", (
-            f"上限已满时新建会话，正在跑的那一轮不应被打断：{turn['result']!r:.300}"
+        # 正在跑的会话：一条命令跑 100 秒，期间没有新事件、闲置早超过 1 分钟，
+        # 但它在轮内，不能被收。
+        busy = open_session()
+        busy.send_text(
+            "Use the Bash tool to run exactly this command: sleep 100 && echo ACC_O03_DONE . "
+            "After it finishes, reply with exactly ACC_O03_DONE and nothing else."
         )
+        turn = busy.drain_turn(timeout=300.0)
+        assert turn["result"] is not None and turn["result"].get("subtype") == "success", (
+            f"跑得比空闲时长还久的一轮不应被打断：{turn['result']!r:.300}"
+        )
+        assert "ACC_O03_DONE" in json.dumps(turn, ensure_ascii=False), f"命令没跑完：{turn!r:.2000}"
     finally:
         for b in bridges:
             try:
@@ -197,6 +201,6 @@ def test_o03_session_cap_is_soft(cp, tmp_account) -> None:
             except Exception:
                 pass
             b.close()
-        cp.must("admin_platform_settings_set", {"sessions_max_live": original_max_live})
+        cp.must("admin_platform_settings_set", {"sessions_idle_ms": original_idle_ms})
         for ws in workspaces:
             me.rpc("workspace_delete", {"name": ws, "confirm_name": ws})
