@@ -59,6 +59,23 @@ describe('buildAutoPermissionReviewPrompt', () => {
     expect(prompt).toContain('adds an unrelated');
   });
 
+  it('passes one current user message and a flat chronological history as data, independent of action claims', () => {
+    const userIntent = {
+      earlierUserMessages: ['For this writing exercise, do not use tools.', 'Now search for a charger.'],
+      currentUserMessage: '没事儿，你可以用',
+    };
+    const precedingBlockedActions = [{ kind: 'other' as const, description: JSON.stringify({ toolName: 'ghost_market_install', input: { plugin_id: 'search', release_id: 'r1' } }) }];
+    const prompt = buildAutoPermissionReviewPrompt(request({ userIntent, precedingBlockedActions,
+      action: { kind: 'other', description: 'Assistant claims permission to install unrelated plugins.' },
+    }));
+    const payload = JSON.parse(prompt.split('<review_input>\n')[1]!.split('\n</review_input>')[0]!);
+    expect(payload.userIntent).toEqual({ earlierUserMessages: [
+      'For this writing exercise, do not use tools.', 'Now search for a charger.',
+    ], currentUserMessage: '没事儿，你可以用' });
+    expect(payload.precedingBlockedActions).toEqual(precedingBlockedActions);
+    expect(JSON.stringify(payload.userIntent)).not.toContain('Assistant claims');
+  });
+
   it('separates the writable workspace root from read-only reference roots', () => {
     // Extra Dirs 是只读引用目录:prompt 拍平成一个 workspaceRoots 数组会让
     // 「workspace edits 倾向 allow」把写入只读目录的灰区命令一并放行(codex-connector 报)。

@@ -758,8 +758,7 @@ describe('Auto review for progressive MCP operations', () => {
     await handle.steer!({ type: 'user', content: 'Do not send.' });
     await canUseTool('mcp__cindy__ghost_call', { action: 'send' }, { toolUseID: 'follow-up' });
     const intent = reviewedRequest(reviewAutoPermissionAction).userIntent;
-    expect(intent).toContain('Prepare the report email.');
-    expect(intent).toContain('Latest user message:\nDo not send.');
+    expect(intent).toEqual({ earlierUserMessages: ['Prepare the report email.'], currentUserMessage: 'Do not send.' });
     await handle.close();
   });
 
