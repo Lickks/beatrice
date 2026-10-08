@@ -61,6 +61,7 @@ import {
   type OneShotOptions,
   type SendOptions,
   type TurnPermissionPolicy,
+  AUTO_REVIEW_SOURCE_CONTENT,
   isAwbBackedSession,
 } from '../base-agent.js';
 import { SYSTEM_PROMPT_APPEND as MAKER_SYSTEM_PROMPT_APPEND } from './system-prompt-append.js';
@@ -5820,7 +5821,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           }
           userInputAccepted = true;
           activeCapabilitySelectionText = userMessageTextForCapabilityRouting(message.content);
-          setAutoReviewIntent(message.content);
+          setAutoReviewIntent(sendOpts?.[AUTO_REVIEW_SOURCE_CONTENT] ?? message.content);
           replayableUserInput = sdkInput;
           sendInAcceptPhase = false;
           // upstream-response-idle watchdog 起表 — 放在 inputQueue.push 之后, 避免把
@@ -5909,7 +5910,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         appendActiveCapabilitySelectionText(
           userMessageTextForCapabilityRouting(message.content),
         );
-        setAutoReviewIntent(message.content);
+        setAutoReviewIntent(sendOpts?.[AUTO_REVIEW_SOURCE_CONTENT] ?? message.content);
         armUpstreamResponseIdle();
       },
 

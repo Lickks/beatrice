@@ -30,7 +30,7 @@ import type {
 } from '@cindy/maker-core';
 // AWB 附件 staging 按引擎分叉:图片留本机路径(桌面端内联)还是改写成工作区路径
 // (Server 自己读)。判据在 maker-core,这里只消费,不自己拼引擎判断。
-import { agentInlinesControllerImageBytes } from '@cindy/maker-core';
+import { AUTO_REVIEW_SOURCE_CONTENT, agentInlinesControllerImageBytes } from '@cindy/maker-core';
 import { createId } from '@paralleldrive/cuid2';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
@@ -11430,6 +11430,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
     await assertReviewExternalInputAllowed(sessionId);
     const so = (sendOpts ?? {}) as {
+      readonly [AUTO_REVIEW_SOURCE_CONTENT]?: string;
       messageUuid?: string;
       userName?: string;
       signal?: AbortSignal;
@@ -11526,6 +11527,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       assertCurrentInputGeneration(sessionId, readExpectedInputGeneration(sendOpts));
       sess = readCurrentSteerSession();
       const steerResult = await sess.steer(steerPayload as never, {
+        ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
+          ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
+          : {}),
         logTitle: meta?.title,
         messageUuid: so.messageUuid,
         userName: so.userName,

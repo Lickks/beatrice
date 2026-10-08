@@ -24,10 +24,12 @@
  * 它只提交 intent payload；排序、投递模式、回滚和持久化由本模块决定。
  */
 
+import { AUTO_REVIEW_SOURCE_CONTENT } from '@cindy/maker-core';
 import { QUOTA_EXCEEDED_ERROR_CODE } from '@cindy/maker-cc-manager';
 import { isUnsupportedResponsesImageErrorPayload } from '@cindy/responses-chat-bridge';
 import { isPiImageInputUnsupportedError } from '../../shared/inputError.js';
 import { createLogger } from '../logger.js';
+import { autoReviewSourceContentForQueuedItem } from './autoReviewUserIntent.js';
 import { createMessage as createDbMessage } from '../localDb/ipc/messages.js';
 import { touchUserSendInDb } from '../localDb/ipc/sessions.js';
 import type { InterruptedTurnErrorSignals } from './interruptedTurnAutoResume.js';
@@ -183,6 +185,8 @@ function hasRetryableQueuedContent(item: AgentInputQueuedMessage): boolean {
 }
 
 export interface AgentInputSendOpts {
+  /** 用户本人原始消息内容，派发给 auto-review 做意图来源（见 maker-core AUTO_REVIEW_SOURCE_CONTENT）。 */
+  readonly [AUTO_REVIEW_SOURCE_CONTENT]?: string;
   messageUuid?: string;
   userName?: string;
   throwOnStartFailure?: boolean;
@@ -1991,6 +1995,7 @@ export class AgentInputCoordinator {
         this.clearSteerAbortController(sessionId, item.clientId, steerAbort);
         return finishSteerRequest(false);
       }
+      const steerAutoReviewSourceContent = autoReviewSourceContentForQueuedItem(item);
       item.persistedContent = attachSessionReferenceMetadata(
         item.persistedContent,
         referenceContexts,
@@ -1999,6 +2004,7 @@ export class AgentInputCoordinator {
         sessionId,
         buildMakerUserMessage(item, referenceContexts),
         {
+          [AUTO_REVIEW_SOURCE_CONTENT]: steerAutoReviewSourceContent,
           messageUuid,
           userName: item.userName,
           steerMode: 'interrupt-current',
@@ -3762,6 +3768,7 @@ export class AgentInputCoordinator {
       // post-dispatch acknowledgements must remain older than that marker.
       const preVendorDispatchAt = Math.max(0, Date.now() - 1);
       const referenceContexts = await this.resolveReferenceContexts(head);
+      const autoReviewSourceContent = autoReviewSourceContentForQueuedItem(head);
       head.persistedContent = attachSessionReferenceMetadata(
         head.persistedContent,
         referenceContexts,
@@ -3771,6 +3778,7 @@ export class AgentInputCoordinator {
         buildMakerUserMessage(head, referenceContexts),
         head.createOpts,
         {
+          [AUTO_REVIEW_SOURCE_CONTENT]: autoReviewSourceContent,
           messageUuid: active.messageUuid,
           userName: head.userName,
           throwOnStartFailure: true,

@@ -40,6 +40,7 @@ import {
   type RefreshLocalModelsOptions,
   type SendOptions,
   type TurnPermissionPolicy,
+  AUTO_REVIEW_SOURCE_CONTENT,
   isAwbBackedSession,
 } from '../base-agent.js';
 import { resolveCodexSideChatFork } from './side-chat-fork.js';
@@ -11870,7 +11871,9 @@ export class CodexAgent extends BaseAgent {
         const autoReviewIntent = (sendOpts as CodexInternalSendOptions | undefined)?.[
           CODEX_AUTO_REVIEW_INTENT
         ];
-        setAutoReviewIntent(autoReviewIntent ?? message.content);
+        setAutoReviewIntent(
+          autoReviewIntent ?? sendOpts?.[AUTO_REVIEW_SOURCE_CONTENT] ?? message.content,
+        );
         assertCurrentHost('turn/start');
         // 本条消息的计划意图:sendOpts.planMode 是点击发送瞬间的快照(排队行透传),
         // 权威于 agent 当前武装态;undefined 走旧语义(消耗武装态)。一次性语义:
@@ -12698,7 +12701,7 @@ export class CodexAgent extends BaseAgent {
             turnId: steeredTurnId,
           });
         }
-        setAutoReviewIntent(message.content);
+        setAutoReviewIntent(sendOpts?.[AUTO_REVIEW_SOURCE_CONTENT] ?? message.content);
       },
 
       async requestGracefulStop(stopOpts) {

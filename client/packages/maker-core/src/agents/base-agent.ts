@@ -1300,10 +1300,18 @@ export interface StartSessionOptions {
 }
 
 /**
+ * 用户本人写下的原始消息内容（Host 在插件改写、引用投影、交接前缀、手机提示等装饰
+ * 之前捕获）。只用作 auto-review 的用户意图来源，不进 wire。Symbol 键过不了 IPC 的
+ * structured clone，renderer / device-link 无法伪造；缺省时引擎回退到 message.content。
+ */
+export const AUTO_REVIEW_SOURCE_CONTENT = Symbol('beatrice.auto-review-source-content');
+
+/**
  * Session.send / handle.send 的可选附加项。
  * 缺省 / 不识别字段必须安全忽略。
  */
 export interface SendOptions {
+  readonly [AUTO_REVIEW_SOURCE_CONTENT]?: UserMessage['content'];
   /**
    * 当前 session 的展示 title (renderer / IPC 层在调 send 前查到的最新值)。
    * 仅用于在 SDK ▷ token usage 等诊断日志里多一行可读上下文,
