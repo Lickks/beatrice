@@ -603,18 +603,18 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       return runs;
     }
 
-    const rows = (
-      await Promise.all(
-        chunkArray([...sessionIds], SQLITE_IN_CHUNK_SIZE).map((sessionIdChunk) =>
-          db
-            .select({ agentMeta: messages.agentMeta })
-            .from(messages)
-            .where(
-              and(inArray(messages.sessionId, sessionIdChunk), eq(messages.role, 'assistant')),
-            ),
-        ),
-      )
-    ).flat();
+    const rows: { agentMeta: string | null }[] = [];
+    // 分块不仅要压住 bind 参数个数，也要压住对 DB worker 的 RPC 并发扇出。
+    for (const sessionIdChunk of chunkArray([...sessionIds], SQLITE_IN_CHUNK_SIZE)) {
+      rows.push(
+        ...(await db
+          .select({ agentMeta: messages.agentMeta })
+          .from(messages)
+          .where(
+            and(inArray(messages.sessionId, sessionIdChunk), eq(messages.role, 'assistant')),
+          )),
+      );
+    }
     const ledger = new Map<
       string,
       { costValues: RegionalMoney[]; estimatedValues: RegionalMoney[] }
@@ -881,38 +881,38 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       linkedScheduleIds.add(schedule.id);
     }
 
-    const messageRows =
-      scanSessionIds.size === 0
-        ? []
-        : (
-            await Promise.all(
-              chunkArray([...scanSessionIds], SQLITE_IN_CHUNK_SIZE).map((sessionIdChunk) =>
-                db
-                  .select({
-                    sessionId: messages.sessionId,
-                    role: messages.role,
-                    agentMeta: messages.agentMeta,
-                    createdAt: messages.createdAt,
-                    id: messages.id,
-                  })
-                  .from(messages)
-                  .where(
-                    and(
-                      inArray(messages.sessionId, sessionIdChunk),
-                      inArray(messages.role, ['user', 'assistant']),
-                    ),
-                  )
-                  .orderBy(
-                    messages.sessionId,
-                    messages.createdAt,
-                    // If a scheduler user message and its assistant result land in the
-                    // same millisecond, the user row must establish activeScheduleId first.
-                    sql`case ${messages.role} when 'user' then 0 else 1 end`,
-                    messages.id,
-                  ),
-              ),
-            )
-          ).flat();
+    const messageRows: Pick<
+      typeof messages.$inferSelect,
+      'sessionId' | 'role' | 'agentMeta' | 'createdAt' | 'id'
+    >[] = [];
+    // 分块逐个顺序读：压住对 DB worker 的 RPC 并发扇出，长历史下不堵写入。
+    for (const sessionIdChunk of chunkArray([...scanSessionIds], SQLITE_IN_CHUNK_SIZE)) {
+      messageRows.push(
+        ...(await db
+          .select({
+            sessionId: messages.sessionId,
+            role: messages.role,
+            agentMeta: messages.agentMeta,
+            createdAt: messages.createdAt,
+            id: messages.id,
+          })
+          .from(messages)
+          .where(
+            and(
+              inArray(messages.sessionId, sessionIdChunk),
+              inArray(messages.role, ['user', 'assistant']),
+            ),
+          )
+          .orderBy(
+            messages.sessionId,
+            messages.createdAt,
+            // If a scheduler user message and its assistant result land in the
+            // same millisecond, the user row must establish activeScheduleId first.
+            sql`case ${messages.role} when 'user' then 0 else 1 end`,
+            messages.id,
+          )),
+      );
+    }
 
     let activeSessionId: string | null = null;
     let activeScheduleId: string | null = null;
