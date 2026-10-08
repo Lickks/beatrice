@@ -5,8 +5,9 @@ import { useSyncExternalStore } from 'react';
 import { ArrowLeft } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { TAB_IDS, TAB_LABEL_KEY, isSettingsTab } from '@/lib/tabLabels';
+import { TAB_IDS, isSettingsTab } from '@/lib/tabLabels';
 import type { SettingsTab } from '@/lib/tabLabels';
+import { SettingsSidebarNav } from './SettingsSidebarNav';
 import { UserProfileCard } from './UserProfileCard';
 import { VoiceInputSection } from './VoiceInputSection';
 import { AppearanceSection } from './AppearanceSection';
@@ -216,30 +217,11 @@ export function SettingsView() {
           </div>
 
           {/* Tab list —— 全部是普通 cell(「IM 机器人」的分栏切换在其页面内部) */}
-          <nav role="tablist" aria-label={t('settings.title')} className="flex flex-col gap-0.5">
-            {visibleTabIds.map((tabId) => {
-              const selected = activeTab === tabId;
-              return (
-                <button
-                  key={tabId}
-                  id={`settings-tab-${tabId}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-controls={`settings-panel-${tabId}`}
-                  onClick={() => handleSelectTab(tabId)}
-                  className={cn(
-                    'flex h-9 items-center rounded-full px-3 text-sm transition-colors',
-                    selected
-                      ? 'border border-[var(--sidebar-item-active-border)] bg-sidebar-item-active font-medium text-[var(--sidebar-item-active-foreground)]'
-                      : 'border border-transparent text-[var(--settings-menu-text)] hover:bg-sidebar-item-hover',
-                  )}
-                >
-                  {t(TAB_LABEL_KEY[tabId])}
-                </button>
-              );
-            })}
-          </nav>
+          <SettingsSidebarNav
+            tabIds={visibleTabIds}
+            activeTab={activeTab}
+            onSelectTab={handleSelectTab}
+          />
         </aside>
 
         {/* Content column — capped and centered in the remaining space.
