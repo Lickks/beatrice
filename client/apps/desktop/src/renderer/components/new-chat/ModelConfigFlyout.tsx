@@ -14,7 +14,7 @@ import { EFFORT_TIER_COLORS } from '@/themes/effortTierColors';
 import type { AgentKind } from '@/hooks/useAgentCapabilities';
 
 import { agentOptionOf } from './agentOptions';
-import { EffortSlider } from './EffortSlider';
+import { EffortSlider } from '@/components/ui/effort-slider';
 import {
   engineOfAgentKind,
   type UnifiedEngine,

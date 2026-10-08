@@ -144,6 +144,12 @@ interface Exemption {
 }
 
 const EXEMPTIONS: Exemption[] = [
+  {
+    file: 'src/renderer/components/chat/MarkdownRenderer.tsx',
+    rule: 'tw-weight',
+    reason: 'DESIGN §3: content strong is absolute 700, including nested strong; ordinary UI weights remain capped at 600.',
+    signatures: [{ match: 'font-bold', expected: 1 }],
+  },
   // 登录/Splash 品牌画布域:Tailwind font-bold ×7 + 内联 700 五处形态
   // (238 直接字面量、290 filled/error 三元、300/310 focus/blur style 赋值、748 内联 style)。
   {
@@ -204,10 +210,13 @@ const EXEMPTIONS: Exemption[] = [
     signatures: [{ match: 'text-[length:calc(var(--app-code-font-size)_-_1px)]', expected: 1 }],
   },
   {
-    file: 'src/renderer/components/chat/DiffView.tsx',
+    file: 'src/renderer/components/chat/chatChrome.ts',
     rule: 'arb-size',
-    reason: '紧凑代码字号派生值',
-    signatures: [{ match: 'text-[length:calc(var(--app-code-font-size)_-_1px)]', expected: 1 }],
+    reason: 'DS-9 将既有代码字号与紧凑派生值集中到共享样式；仅迁移签名，不扩大值域',
+    signatures: [
+      { match: 'text-[length:var(--app-code-font-size)]', expected: 1 },
+      { match: 'text-[length:calc(var(--app-code-font-size)_-_1px)]', expected: 1 },
+    ],
   },
   {
     file: 'src/renderer/components/chat/GhostSummonCard.tsx',
@@ -231,7 +240,7 @@ const EXEMPTIONS: Exemption[] = [
     file: 'src/renderer/components/chat/MarkdownRenderer.tsx',
     rule: 'arb-size',
     reason: '代码字号变量',
-    signatures: [{ match: 'text-[length:var(--app-code-font-size)]', expected: 2 }],
+    signatures: [{ match: 'text-[length:var(--app-code-font-size)]', expected: 1 }],
   },
   {
     file: 'src/renderer/components/chat/SystemCard.tsx',
@@ -241,18 +250,6 @@ const EXEMPTIONS: Exemption[] = [
       { match: 'text-[length:calc(var(--app-code-font-size)_-_1.5px)]', expected: 1 },
       { match: 'text-[length:calc(var(--app-code-font-size)_-_1px)]', expected: 2 },
     ],
-  },
-  {
-    file: 'src/renderer/components/chat/ToolCallCard.tsx',
-    rule: 'arb-size',
-    reason: '紧凑代码字号派生值',
-    signatures: [{ match: 'text-[length:calc(var(--app-code-font-size)_-_1px)]', expected: 2 }],
-  },
-  {
-    file: 'src/renderer/components/chat/ToolPayloadLightbox.tsx',
-    rule: 'arb-size',
-    reason: '紧凑代码字号派生值',
-    signatures: [{ match: 'text-[length:calc(var(--app-code-font-size)_-_1px)]', expected: 3 }],
   },
   {
     file: 'src/renderer/components/chat/UserMessage.tsx',

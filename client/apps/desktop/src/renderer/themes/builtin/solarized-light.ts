@@ -126,6 +126,7 @@ const GENERATED_OVERRIDES = {
   "update-btn-border": "#859900",
   "update-btn-text": "#859900",
   "search-match-bg": "45 100% 62%",
+  "form-field-hint": "#686868",
 } as const;
 // END GENERATED DS-8: theme
 

@@ -176,7 +176,7 @@ describe("DS-8 production source", () => {
       ts.forEachChild(node, visit);
     };
     visit(source);
-    expect(new Set(ids).size).toBe(546);
+    expect(new Set(ids).size).toBe(551);
     expect(
       [
         ...Object.keys(bindings.defaults),

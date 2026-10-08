@@ -1286,6 +1286,21 @@
       "segmented-hover-bg": {
         "$type": "color",
         "$value": "{reference.themes.cindy-dark.value-segmented-hover-bg}"
+      },
+      "slider-track": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-dark.value-slider-track}",
+        "$description": "Slider 用户定稿 2026-09-17;与 Switch 独立"
+      },
+      "slider-fill": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-dark.value-slider-fill}",
+        "$description": "Slider 用户定稿 2026-09-17;与 Switch 独立"
+      },
+      "slider-thumb": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-dark.value-slider-thumb}",
+        "$description": "Slider 用户定稿 2026-09-17;与 Switch 独立"
       }
     },
     "cindy-light": {
@@ -2175,6 +2190,21 @@
       "segmented-hover-bg": {
         "$type": "color",
         "$value": "{reference.themes.cindy-light.value-segmented-hover-bg}"
+      },
+      "slider-track": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-light.value-slider-track}",
+        "$description": "Slider 用户定稿 2026-09-17;与 Switch 独立"
+      },
+      "slider-fill": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-light.value-slider-fill}",
+        "$description": "Slider 用户定稿 2026-09-17;与 Switch 独立"
+      },
+      "slider-thumb": {
+        "$type": "color",
+        "$value": "{reference.themes.cindy-light.value-slider-thumb}",
+        "$description": "Slider 用户定稿 2026-09-17;与 Switch 独立"
       }
     },
     "default-dark": {
@@ -4363,6 +4393,10 @@
       "update-btn-text": {
         "$type": "color",
         "$value": "{reference.themes.one-dark-pro.palette-BLUE_PRIMARY}"
+      },
+      "form-field-hint": {
+        "$type": "color",
+        "$value": "{reference.themes.one-dark-pro.palette-HINT_TEXT}"
       }
     },
     "solarized-light": {
@@ -4807,6 +4841,10 @@
       "search-match-bg": {
         "$type": "color",
         "$value": "{reference.themes.solarized-light.value-search-match-bg}"
+      },
+      "form-field-hint": {
+        "$type": "color",
+        "$value": "{reference.themes.solarized-light.palette-HINT_TEXT}"
       }
     }
   }

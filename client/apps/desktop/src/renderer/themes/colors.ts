@@ -2104,6 +2104,26 @@ const GENERATED_DEFAULTS = {
   "segmented-hover-bg": {
     "light": "var(--surface-hover)",
     "dark": "var(--surface-hover)"
+  },
+  "form-field-hint": {
+    "light": "var(--text-secondary-mid)",
+    "dark": "var(--text-secondary-mid)"
+  },
+  "slider-track": {
+    "light": "var(--border-default)",
+    "dark": "var(--border-default)"
+  },
+  "slider-fill": {
+    "light": "var(--text-primary)",
+    "dark": "var(--text-primary)"
+  },
+  "slider-thumb": {
+    "light": "var(--surface-elevated)",
+    "dark": "var(--text-primary)"
+  },
+  "slider-thumb-shadow": {
+    "light": "0 1px 3px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.08)",
+    "dark": "0 1px 3px rgb(0 0 0 / 0.3), 0 2px 6px rgb(0 0 0 / 0.16)"
   }
 } as const;
 
@@ -2197,7 +2217,7 @@ registerColor('text-primary-hsl', GENERATED_DEFAULTS["text-primary-hsl"], 'Prima
 registerColor('text-secondary', GENERATED_DEFAULTS["text-secondary"], 'Secondary 文字 / meta / icon');
 registerColor('text-secondary-cross', GENERATED_DEFAULTS["text-secondary-cross"], '跨主题 secondary 文字');
 registerColor('text-secondary-mid', GENERATED_DEFAULTS["text-secondary-mid"], '偏深 secondary 文字');
-registerColor('text-tertiary', GENERATED_DEFAULTS["text-tertiary"], 'Tertiary / placeholder 文字');
+registerColor('text-tertiary', GENERATED_DEFAULTS["text-tertiary"], 'Tertiary metadata（占位符使用 text-placeholder）');
 registerColor('text-tertiary-stone', GENERATED_DEFAULTS["text-tertiary-stone"], 'Stone 跨主题三级文字');
 registerColor('text-tertiary-mid', GENERATED_DEFAULTS["text-tertiary-mid"], 'Mid Gray 三级文字');
 registerColor('text-tertiary-hsl', GENERATED_DEFAULTS["text-tertiary-hsl"], 'Sidebar / welcome muted HSL');
@@ -2493,8 +2513,8 @@ registerColor('cmd-palette-tooltip-body', GENERATED_DEFAULTS["cmd-palette-toolti
 // Send button — grayscale pill
 registerColor('send-btn-bg', GENERATED_DEFAULTS["send-btn-bg"], 'Near Black — per cc-agent-view spec');
 registerColor('send-btn-icon', GENERATED_DEFAULTS["send-btn-icon"], 'Send button — grayscale pill');
-registerColor('send-btn-disabled-bg', GENERATED_DEFAULTS["send-btn-disabled-bg"], 'Light Gray');
-registerColor('send-btn-disabled-icon', GENERATED_DEFAULTS["send-btn-disabled-icon"], 'Silver');
+registerColor('send-btn-disabled-bg', GENERATED_DEFAULTS["send-btn-disabled-bg"], '历史禁用底色接口；SendButton 采用正常底色 + 40% opacity，当前不消费此字段');
+registerColor('send-btn-disabled-icon', GENERATED_DEFAULTS["send-btn-disabled-icon"], '历史禁用图标接口；SendButton 采用正常图标色 + 40% opacity，当前不消费此字段');
 registerColor('send-btn-hover-bg', GENERATED_DEFAULTS["send-btn-hover-bg"], 'Send button hover bg(default 同 bg,默认皮肤维持 opacity-85 hover;CINDY override 反相中性 hover #2E3237/#E2E2E2,E1D 纳入值表)');
 registerColor('send-btn-pressed-bg', GENERATED_DEFAULTS["send-btn-pressed-bg"], 'Send button pressed bg(default 同 bg;CINDY override 反相中性 pressed #25282C/#D4D4D4,E1D 纳入值表)');
 
@@ -3012,3 +3032,14 @@ registerColor('segmented-selected-border', GENERATED_DEFAULTS["segmented-selecte
 registerColor('segmented-selected-shadow', GENERATED_DEFAULTS["segmented-selected-shadow"], 'Desktop segmented control: selected pill elevation');
 registerColor('segmented-option-fg', GENERATED_DEFAULTS["segmented-option-fg"], 'Desktop segmented control: unselected label');
 registerColor('segmented-hover-bg', GENERATED_DEFAULTS["segmented-hover-bg"], 'Desktop segmented control: hover plate');
+
+// DS-11 readable form help; preserves existing Cindy secondary-information colors.
+registerColor('form-field-hint', GENERATED_DEFAULTS["form-field-hint"], '表单阅读说明；独立于 metadata 与 placeholder，允许主题单独调节');
+
+registerColor('slider-track', GENERATED_DEFAULTS["slider-track"], '共享 Slider 组件颜色');
+
+registerColor('slider-fill', GENERATED_DEFAULTS["slider-fill"], '共享 Slider 组件颜色');
+
+registerColor('slider-thumb', GENERATED_DEFAULTS["slider-thumb"], '共享 Slider 组件颜色');
+
+registerColor('slider-thumb-shadow', GENERATED_DEFAULTS["slider-thumb-shadow"], 'Slider 滑块阴影:用户批准 2026-09-17');

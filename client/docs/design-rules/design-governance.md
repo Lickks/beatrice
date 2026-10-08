@@ -59,7 +59,7 @@ Process gates 要求）仍走 §11 登记的 `hardcoded-color-exemptions.json` �
 在 `packages/design-tokens` 建立并完成生产生成切换（路线图 DS-8）**之前**，`colors.ts`
 仍是 Desktop **颜色**数值权威——这与 `DESIGN.md §10`「`colors.ts` itself is the only
 authoritative inventory」的现行表述一致（该句本身也限定在颜色 Token 登记范围内），本合同
-不提前改变它；Desktop 非颜色数值的现行来源见上表。DS-8 本地候选已建立 DTCG→Terrazzo→Desktop 生产链；fixture 仅作独立预期。实际范围、保留项与验证状态见 Token README 和唯一主计划。接管按族登记：DS-8 交付 Desktop 的颜色与非颜色生成消费链，DS-10 才接管 Mobile；未切换族继续沿用原权威，不可提前宣称已统一。完整转换与双端样本合同见 [Token README](../../packages/design-tokens/README.md)。
+不提前改变它；Desktop 非颜色数值的现行来源见上表。已合并的 DS-8 已建立 DTCG→Terrazzo→Desktop 生产链；fixture 仅作独立预期。实际范围、保留项与验证状态见 Token README 和唯一主计划。接管按族登记：DS-8 交付 Desktop 的颜色与非颜色生成消费链，Mobile 独立阶段再接管；未切换族继续沿用原权威，不可提前宣称已统一。完整转换与双端样本合同见 [Token README](../../packages/design-tokens/README.md)。
 
 ### 2.1 台账 schema（现行生成与人工维护合同）
 
@@ -249,7 +249,7 @@ commit 模式不覆盖未提交内容。正式 CI 比较事件 base 与当前候
 回退本批新增颜色检查时，可把该 CI 步骤切到 `bun run report:design-colors` 或撤回新增
 接线；保留现有主题、排版、Mobile、单测、类型、Windows 与 verify 汇总。台账发现和
 有效回归样本可保留。任何新颜色例外须带正式依据、具体角色/值、owner、复查日期，
-不能因旧文件出现过就获准；规则扩大仍走报告→反例→回放→管理员审核。DS-12 接收
+不能因旧文件出现过就获准；规则扩大仍走报告→反例→回放→管理员审核。DS-10 接收
 未知几何、动态通道/拼接、自绘内容、跨端报告和表单采用：kirozeng 协调、执行者维护，
 2026-09-17 复查待决事项；未成熟不转阻断。合并前须有管理员实际批准，本地自测不代替它。
 
@@ -273,9 +273,11 @@ ls apps/desktop/src/renderer/themes/builtin/*.ts | wc -l
 | --- | --- | --- | --- |
 | PermissionPrompt 圆角 | **已关闭（2026-08-29 裁决，#3619 回写）**：三档不变、按钮一律胶囊（唯一豁免 = 已登记的裸文字按钮）、8px = textarea 一律 8px + 盒内非按钮、4px 不入档（含裸 `rounded` / `rounded-sm` 等价写法，**前提 = 主题未覆盖 `colors.radius`**；存量为债、新代码禁止）、「看起来小」不是改档理由。`DESIGN.md §5` 已加硬，全文归档于 [`design-decision-log.md`](./design-decision-log.md)「08-29」条 | 设计师 | 已按 `DESIGN.md §13` 机制回写并归档（与回写同一 PR 生效） |
 | `radius` 主题覆盖 | 待裁决（随 DS-7 棘轮设计一并关）：本地主题 JSON 可覆盖 `colors.radius`（`resolveThemeValue` 优先 `theme.colors[id]`），届时 `rounded-sm`/`rounded-md` 的 computed 值整体平移、不再等于 4px/6px。是否冻结 `radius` 为不可覆盖不变量（涉及 `local-themes-normalize` 白名单 + 既有本地主题兼容红线）；裁决前 DS-7 按类名建基线、以默认主题 computed 值为准 | 设计师 | 未关闭前 DS-7 棘轮不得把覆盖了 `radius` 的本地主题报为违规；结论回写 `DESIGN.md` §5 与 decision-log |
-| Permission 迁移余项 | 待裁决：允许/拒绝按钮的视觉主次、危险授权样式、权限弹窗几何是否一致 | 设计师 | 余项未关闭前，Permission 相关文件不得进入任何迁移 PR 的 diff（DS-6 前置）；结论同样回写 `DESIGN.md` 并归档 |
+| Permission 迁移余项 | **Desktop 已关闭（2026-09-11 DS-9 裁决）**：允许一次突出、其余保持中性、沿用当前密度；无可信风险字段，不新增危险样式；外卡与密度保持，按钮接标准胶囊 | 用户/设计师 | 已回写 `DESIGN.md §4` 与 decision-log 同日条目 |
 
 **DS-6 已批准、验收另记（2026-09-08）**：D1 单行输入 focus 环收口为 soft/50%（`--focus-ring-soft`），此前「spec 与实现不一致」的待裁决项随之关闭，亮暗/错误/旧主题可辨识度仍须验收；不通过须提供实际对照再讨论该项。D2 elevated 默认＋用途明确的 ivory，保留局部覆盖。D3 普通确认保留反相中性主按钮、轮廓次/第三按钮、主→第三→取消排列、默认 Cancel / 显式主按钮 / typed 输入优先分支及 default/destructive；仅指定两处删除入口 opt-in，授权不迁。D4 原必填/格式规则转字段错误并定位首错，服务失败保留 Toast。D5 仅实际保存禁止重复提交及 Cancel/Esc/遮罩关闭，成功关闭/失败恢复，不锁独立测试连接/获取模型，不改业务语义。实现与实际证据见 [DS-6 索引](../design-evidence/2026-09-08/ds6-forms.md)，未验证不记通过。
+
+**DS-9 Desktop Permission 已裁决（2026-09-11）**：真实组件对照后用户选择允许一次突出、保持中性、沿用当前密度；适用边界见 DESIGN §4「Desktop chat and operation authorization」及 decision-log 同日条目。上表「Permission 迁移余项」在 Desktop 随之关闭。工程实现、用户最终视觉验收分别登记。
 
 ## 11. 存量门禁与文档处置表
 
@@ -284,11 +286,11 @@ ls apps/desktop/src/renderer/themes/builtin/*.ts | wc -l
 
 | 资产 | 现定位 | 去向 |
 | --- | --- | --- |
-| `scripts/hardcoded-color-audit.mjs` + `scripts/hardcoded-color-exemptions.json` | 新增行颜色审计、共享 matcher 与窄例外 | DS-7 已合入报告/精确位置/候选扫描，范围与回退见 §8；DS-12 按证据扩大成熟范围，不另造平行系统 |
-| `scripts/check-pr-design-basis.mjs` | UI PR 设计依据校验 | DS-7 / DS-12 按成熟范围复用；UI 路径定义抽成唯一来源供其共读，证据锚点校验若确有需要在其上扩展；现有字段检查不代表视觉质量审核 |
+| `scripts/hardcoded-color-audit.mjs` + `scripts/hardcoded-color-exemptions.json` | 新增行颜色审计、共享 matcher 与窄例外 | DS-7 已合入报告/精确位置/候选扫描，范围与回退见 §8；DS-10 按证据扩大成熟范围，不另造平行系统 |
+| `scripts/check-pr-design-basis.mjs` | UI PR 设计依据校验 | DS-7 / DS-10 按成熟范围复用；UI 路径定义抽成唯一来源供其共读，证据锚点校验若确有需要在其上扩展；现有字段检查不代表视觉质量审核 |
 | `scripts/brand-terminology-guard.mjs` | 品牌术语门禁 | 保持现状，不受本计划影响 |
-| `.github/PULL_REQUEST_TEMPLATE.md` | PR 模板（UI 变化 + 设计规范引用字段） | DS-7 / DS-12 若需证据锚点检查，随对应门禁同步模板，不单为记账另拆 PR |
-| `apps/mobile/scripts/visual-baseline-check.mjs` + `apps/mobile/e2e/maestro/` | Mobile 视觉基线与流程 | DS-10 Mobile 接管复用并扩展；不建第二套 baseline 工具 |
+| `.github/PULL_REQUEST_TEMPLATE.md` | PR 模板（UI 变化 + 设计规范引用字段） | DS-7 / DS-10 若需证据锚点检查，随对应门禁同步模板，不单为记账另拆 PR |
+| `apps/mobile/scripts/visual-baseline-check.mjs` + `apps/mobile/e2e/maestro/` | Mobile 视觉基线与流程 | Mobile 后续独立接管时复用并扩展；不建第二套 baseline 工具 |
 | `docs/design-rules/token-decision-table.md` | 登录改版 token 决策记录（其自身已声明非现行清单） | 维持决策档案定位，非数值真相 |
 | `docs/design-rules/design-decision-log.md` | 全局设计决策史台账 | 维持只增不改；治理裁决（含 §10 待裁决项）关闭后在此归档 |
 | `DESIGN.md §10` Tier-1 slot 表 | DS-8 GENERATED 精确值摘要（用途与规则人工维护） | DS-8 同一 Terrazzo 流程生成，不再人工编辑表中数值 |
@@ -299,7 +301,7 @@ ls apps/desktop/src/renderer/themes/builtin/*.ts | wc -l
 
 本节是开源贡献者可读的路线摘要与实际 PR 链接入口；逐 surface 的事实、owner、迁移状态与下一动作只维护在 [inventory](./design-inventory.md)。项目完整施工安排与过程记录由项目负责人持续维护，不作为贡献者必读依赖；仓内须足以定位规则、当前能力、未决项及下一批工作。不要在本节复制个人施工日志，也不另建逐 surface 台账。
 
-**编号就是执行顺序**：已合入 DS-1—9 保留；本期剩余 DS-10，为桌面保护、维护与最终验收。每批默认一张 PR。Mobile 延至独立阶段，暂不编号，已有兼容保护和检查保留。Permission 桌面三项仅阻塞对应文件；所有门禁升级继续受 §8 管理员审核约束。
+**编号就是执行顺序**：已合入 DS-1—10 保留；DS-10 的平台与人工验收缺项继续分别跟进；2026-09-15 用户追加 DS-11，合并处理复核确认的修复与逐项视觉对照。每批默认一张 PR。Mobile 延至独立阶段，暂不编号，已有兼容保护和检查保留。Permission 桌面三项仅阻塞对应文件；所有门禁升级继续受 §8 管理员审核约束。
 
 ### 系列命名规则
 
@@ -323,11 +325,12 @@ ls apps/desktop/src/renderer/themes/builtin/*.ts | wc -l
 | DS-8 | Desktop 颜色、排版、间距、圆角/尺寸与动效的 DTCG → 生成 → 生产链；旧主题兼容，结束影子阶段 | 零视觉接管 | 已合并 [#4268](https://github.com/makecindy/cindy/pull/4268)，merge `2e74488d21`；人工及平台证据缺口继续登记 |
 | DS-9 | 统一桌面聊天、代码与附件；核跨入口继承；按正式决定整理桌面授权呈现 | 有意可见 | [#4300](https://github.com/makecindy/cindy/pull/4300) 已于 09-12 合并，最终 head `023bde86ac` / merge `f1955f9354`；09-11 用户视觉验收通过，后续媒体 FocusScope 修复有测试与 CI 证据，实机复验另记 |
 | DS-10 | 完善报告准确性、维护交接与 Desktop G1—G4 验收 | CI 门禁 | 本地验证完成，待提交；基线 `07eac89584`；复用已有接线与阻断，不新增 required；[本地结果与未验收项](../design-evidence/2026-09-13/ds10-desktop-guards.md)分别记录，不额外拆批 |
+| DS-11 | 收尾复核确认的字体、焦点、表单、通知与规范冲突；Cindy 两模式逐项前后对照 | 有意可见 / 交互修复 | 正式 PR [#4455](https://github.com/makecindy/cindy/pull/4455)；[方案、结果与证据边界](../design-evidence/2026-09-15/ds11-review-fixes.md)；接续 DS-10，独立审查与用户最终视觉验收分别跟进 |
 | Mobile 后续（未编号） | 接同一数值源，保留平台适配；独立裁决授权呈现，验证 iOS/Android | 按实际变化分类 | 新重构方案就绪后另行启动；沿用 fingerprint 冷更规则与既有兼容检查 |
 
 ### 完成条件：分别验收 G1—G4
 
-不以 PR 数、Token 数、迁移百分比或固定张数合完判断成功。DS-12 后在既有证据索引与本节记录以下结果；验收和回填本身不预造另一张 PR，发现真实修复再按其风险安排。
+不以 PR 数、Token 数、迁移百分比或固定张数合完判断成功。DS-10 内先对 Desktop 在既有证据索引与本节记录以下结果；Mobile 同样目标在独立阶段验收；验收和回填本身不预造另一张 PR，发现真实修复再按其风险安排。
 
 | 目标 | 必须拿出的结果 | 当前结论 |
 | --- | --- | --- |
@@ -345,7 +348,7 @@ ls apps/desktop/src/renderer/themes/builtin/*.ts | wc -l
 1. **词法扫描的边界**——共享 matcher 在新增行上下文中识别 HEX 与完整字面颜色函数，
    纯语义包装/PR编号/注释排除，嵌套字面 fallback 仍检查。默认阻断仅限 §8 列出的
    Desktop renderer 消费者后缀；`.svg`、assets/vendor、Mobile 和其它路径仅报告。
-   它不是 JS/CSS AST 或运行期求值器：命名色、拼接/转义字符串、部分数值通道、动态
+   DS-11 对 Tailwind 字面色板类增加 candidate report（不新增阻断），须人工核对用途/例外。它不是 JS/CSS AST 或运行期求值器：命名 CSS 色、拼接/转义字符串、部分数值通道、动态
    样式、自绘 canvas/xterm、复杂模板嵌套、间接调用和裸数字几何仍须 review。普通
    `color(surface)` 与空函数文档不是颜色；未知写法不能据“未命中”判合规。
    `--worktree` 扫 staged/unstaged/指定源码目录内 untracked，commit 模式仅扫明确 refs。

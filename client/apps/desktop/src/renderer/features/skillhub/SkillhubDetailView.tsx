@@ -1,3 +1,4 @@
+import { pickFileIcon } from '@/components/ui/file-type-icon';
 /**
  * SkillhubDetailView — route for /skillhub/{kind}/{global|project}/[hash]/:name.
  *
@@ -16,7 +17,7 @@
  */
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertCircle, AlertTriangle, ArrowLeft, ArrowUp, Bot, CheckCircle, ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Globe, type LucideIcon, Package, Pencil, Save, Search, SquareTerminal, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowLeft, ArrowUp, Bot, CheckCircle, ChevronDown, ChevronRight, Folder, FolderOpen, Globe, type LucideIcon, Package, Pencil, Save, Search, SquareTerminal, Trash2, Upload, X } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -912,7 +913,7 @@ function FileTreeRow({ entry, parentDir, depth, currentPath, onSelectFile }: Fil
   };
 
   const Caret = expanded ? ChevronDown : ChevronRight;
-  const TypeIcon = entry.kind === 'dir' ? (expanded ? FolderOpen : Folder) : FileText;
+  const TypeIcon = entry.kind === 'dir' ? (expanded ? FolderOpen : Folder) : pickFileIcon(entry.name);
   const isSelected = entry.kind !== 'dir' && currentPath === fullPath;
 
   return (
