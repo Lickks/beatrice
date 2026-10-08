@@ -1,18 +1,42 @@
-import type { WindowsCloseBehavior } from '../shared/windowBehavior.js';
+/** BrowserWindow surface needed to reveal the renderer-owned close behavior dialog. */
+export interface MainWindowClosePromptWindow {
+  focus(): void;
+  isDestroyed(): boolean;
+  isMinimized(): boolean;
+  isVisible(): boolean;
+  restore(): void;
+  show(): void;
+  webContents: {
+    isDestroyed(): boolean;
+    send(channel: string): void;
+  };
+}
 
-/** Injectable side effects for the renderer-first Windows close prompt flow. */
-export interface WindowsClosePromptFallbackDependencies {
-  readBehavior(): WindowsCloseBehavior | null;
+/** Keep the main window visible and ask its renderer to show the platform chooser. */
+export function requestMainWindowCloseBehavior(
+  window: MainWindowClosePromptWindow,
+  channel: string,
+): void {
+  if (window.isDestroyed() || window.webContents.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  if (!window.isVisible()) window.show();
+  window.focus();
+  window.webContents.send(channel);
+}
+
+/** Injectable side effects for the renderer-first close behavior prompt flow. */
+export interface CloseBehaviorPromptFallbackDependencies<TBehavior> {
+  readBehavior(): TBehavior | null;
   showRendererPrompt(): void;
-  showNativePrompt(): WindowsCloseBehavior;
-  persistBehavior(behavior: WindowsCloseBehavior): void;
-  applyBehavior(behavior: WindowsCloseBehavior): void;
+  showNativePrompt(): TBehavior;
+  persistBehavior(behavior: TBehavior): void;
+  applyBehavior(behavior: TBehavior): void;
   schedule(callback: () => void, delayMs: number): unknown;
   cancel(handle: unknown): void;
 }
 
 /** Lifecycle exposed to the Electron adapter for requests, renderer ACKs, and shutdown. */
-export interface WindowsClosePromptFallbackController {
+export interface CloseBehaviorPromptFallbackController {
   request(): void;
   acknowledge(): void;
   dispose(): void;
@@ -22,10 +46,10 @@ export interface WindowsClosePromptFallbackController {
  * Prefer the Beatrice renderer dialog, but fall back to a native prompt if the renderer never
  * confirms that the dialog mounted. This keeps first-close reliable during startup or crashes.
  */
-export function createWindowsClosePromptFallbackController(
-  deps: WindowsClosePromptFallbackDependencies,
+export function createCloseBehaviorPromptFallbackController<TBehavior>(
+  deps: CloseBehaviorPromptFallbackDependencies<TBehavior>,
   fallbackDelayMs: number,
-): WindowsClosePromptFallbackController {
+): CloseBehaviorPromptFallbackController {
   let fallbackHandle: unknown;
 
   const cancelFallback = (): void => {
