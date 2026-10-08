@@ -47,19 +47,20 @@ DEFAULT_MODEL_ENGINE = DEFAULT_ENGINE
 
 
 def _migrate_session_policy_keys(settings: dict[str, Any]) -> dict[str, Any]:
-    """把存量 runtime.config 里的旧会话策略键 ccmgr_* 改名成引擎中立的 sessions_*。
+    """把存量 runtime.config 里的会话策略键迁到现行的 ``sessions_idle_ms``。
 
-    会话上限改成跨引擎共享后键名变了（见 platform_settings 的同名说明）。
-    存量部署的 runtime.config 里还留着旧键，读新键读不到会让管理端显示为空、
-    节点也拿不到值。新键已存在时以新键为准，旧键一律删掉，不留两份。已删除的
-    空闲/回收间隔键没有目标，直接丢弃。
+    旧的 ``ccmgr_session_idle_ms`` 改名过来（新键已存在时以新键为准）；条数上限、
+    回收间隔两项策略已删，键直接丢弃。存量配置里一个空闲键都没有时补默认值，
+    否则管理端显示为空、校验也过不去。
     """
+    from awb_common.admin.platform_settings import SESSIONS_IDLE_MS_DEFAULT
+
     legacy = {
-        "ccmgr_max_live_sessions": "sessions_max_live",
+        "ccmgr_session_idle_ms": "sessions_idle_ms",
     }
     retired = (
-        "ccmgr_session_idle_ms",
-        "sessions_idle_ms",
+        "ccmgr_max_live_sessions",
+        "sessions_max_live",
         "ccmgr_idle_reap_interval_ms",
         "sessions_reap_interval_ms",
     )
@@ -70,6 +71,8 @@ def _migrate_session_policy_keys(settings: dict[str, Any]) -> dict[str, Any]:
         if old in out:
             value = out.pop(old)
             out.setdefault(new, value)
+    if out.get("sessions_idle_ms") is None:
+        out["sessions_idle_ms"] = SESSIONS_IDLE_MS_DEFAULT
     return out
 
 
@@ -607,14 +610,13 @@ class ControlPlaneService:
         存量配置里可能留着早就退役的键（``isolation_default_mode`` 之类），每次读
         都过一遍白名单并回写，否则它们会一直跟着 revision 漂到节点上。
         """
+        from awb_common.admin.platform_settings import SESSIONS_IDLE_MS_DEFAULT
         from awb_common.node_ops import NodeOperations
 
         saved = self.store.get_platform_setting("runtime.config")
         if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
             filtered = NodeOperations.filter_runtime_settings(dict(saved["settings"]))
-            # 会话策略键名引擎中立化后的迁移：存量 runtime.config 里是旧的 ccmgr_*，
-            # 改成 sessions_* 并删掉旧键，否则 platform_settings() 读新键读不到、
-            # 管理端三项显示为空。只迁一次，迁完与 filtered 一起回写。
+            # 会话策略键迁移：旧键改名或丢弃、缺了补默认值，迁完与 filtered 一起回写。
             filtered = _migrate_session_policy_keys(filtered)
             if filtered != saved["settings"]:
                 saved = {**saved, "settings": filtered}
@@ -634,10 +636,8 @@ class ControlPlaneService:
             "model_overrides": {},
             "model_groups": {},
             "default_model_group_id": "",
-            "sessions_max_live": int(
-                os.environ.get("AWB_SESSION_MAX_LIVE")
-                or os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS")
-                or 8
+            "sessions_idle_ms": int(
+                os.environ.get("AWB_SESSION_IDLE_MS") or SESSIONS_IDLE_MS_DEFAULT
             ),
             "upload_max_bytes": int(getattr(self.settings, "upload_max_bytes", 500 * 1024 * 1024)),
             "workspace_quota_enabled": bool(self.settings.workspace_quota_enabled),
@@ -671,6 +671,7 @@ class ControlPlaneService:
         from awb_common.node_ops import NodeOperations
         from awb_common.admin.platform_settings import (
             MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN,
+            SESSIONS_IDLE_MS_MAX, SESSIONS_IDLE_MS_MIN,
             TOKEN_QUOTA_MAX,
             UPLOAD_MAX_BYTES_MAX, UPLOAD_MAX_BYTES_MIN, WORKSPACE_QUOTA_BYTES_MAX,
             normalize_context_window,
@@ -690,7 +691,7 @@ class ControlPlaneService:
         if params.get("clear_gitlab_token"):
             values["gitlab_token"] = None
         for key, low, high in (
-            ("sessions_max_live", 1, 100),
+            ("sessions_idle_ms", SESSIONS_IDLE_MS_MIN, SESSIONS_IDLE_MS_MAX),
             ("upload_max_bytes", UPLOAD_MAX_BYTES_MIN, UPLOAD_MAX_BYTES_MAX),
             ("workspace_quota_bytes", 0, WORKSPACE_QUOTA_BYTES_MAX),
             ("token_quota_5h", 0, TOKEN_QUOTA_MAX),
@@ -1373,7 +1374,7 @@ class ControlPlaneService:
                 "api_key_fingerprint": gateway_secret["fingerprint"],
             },
             "session_policy": {
-                "max_live": values.get("sessions_max_live"),
+                "idle_ms": values.get("sessions_idle_ms"),
                 "scope": "claude+codex",
             },
             "upload": {

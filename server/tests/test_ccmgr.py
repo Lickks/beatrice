@@ -430,21 +430,10 @@ def test_daemon_env_drops_server_secrets() -> None:
         host = make_host(root, bundle=root / "cc-mgr.mjs")
         saved = {
             name: os.environ.get(name)
-            for name in (
-                "AWB_MYSQL_PASSWORD",
-                "AWB_ADMIN_TOKEN",
-                "AWB_SESSION_MAX_LIVE",
-                "AWB_CC_MGR_MAX_LIVE_SESSIONS",
-                "CC_MGR_MAX_LIVE_SESSIONS",
-            )
+            for name in ("AWB_MYSQL_PASSWORD", "AWB_ADMIN_TOKEN")
         }
         os.environ["AWB_MYSQL_PASSWORD"] = "super-secret-db-pass"
         os.environ["AWB_ADMIN_TOKEN"] = "admin-token-secret"
-        # 会话上限的 env 是引擎中立名（AWB_SESSION_MAX_LIVE）；旧 ccmgr 名只做读取兜底。
-        # 空闲回收已删，不再有任何 idle env。
-        os.environ.pop("AWB_CC_MGR_MAX_LIVE_SESSIONS", None)
-        os.environ.pop("CC_MGR_MAX_LIVE_SESSIONS", None)
-        os.environ["AWB_SESSION_MAX_LIVE"] = "3"
         try:
             op = make_operator()
             env = host._build_daemon_env(op, op.id)
@@ -453,46 +442,11 @@ def test_daemon_env_drops_server_secrets() -> None:
             assert "AWB_MYSQL_USER" not in env
             # operator identity stamped
             assert env["USER"] == "awb_alice"
-            # explicit AWB_SESSION_MAX_LIVE is remapped to CC_MGR_MAX_LIVE_SESSIONS
-            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "3"
             assert env["AWB_OAUTH_REFRESH_URL"].endswith("/internal/claude/oauth/refresh")
             assert env["AWB_OAUTH_REFRESH_SECRET"]
-
-            # default applied when nothing is set
-            for name in ("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS"):
-                os.environ.pop(name, None)
-            env = host._build_daemon_env(op, op.id)
-            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "5"
-        finally:
-            for name, value in saved.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
-
-
-def test_daemon_env_omits_session_cap_when_platform_lookup_fails() -> None:
-    """平台会话上限读取失败、又没有旧版兜底 env 时，不该塞一个跟 daemon 默认值
-    对不上的硬编码值——不传这个变量，交给 daemon 用它自己的默认值。"""
-    from awb_common.admin import platform_settings as ps
-
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        host = make_host(root, bundle=root / "cc-mgr.mjs")
-        saved = {
-            name: os.environ.get(name)
-            for name in ("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS")
-        }
-        for name in saved:
-            os.environ.pop(name, None)
-        orig = ps.sessions_max_live
-        ps.sessions_max_live = lambda: (_ for _ in ()).throw(RuntimeError("platform settings unavailable"))
-        try:
-            op = make_operator()
-            env = host._build_daemon_env(op, op.id)
+            # 会话回收由节点按空闲时长统一做，daemon 不收任何会话策略 env。
             assert "CC_MGR_MAX_LIVE_SESSIONS" not in env
         finally:
-            ps.sessions_max_live = orig
             for name, value in saved.items():
                 if value is None:
                     os.environ.pop(name, None)
@@ -823,18 +777,15 @@ def test_bridge_fragmented_upstream_preserves_workdir_and_quota_order(monkeypatc
         calls.append("quota")
         return "quota denied"
 
-    async def before_create():
-        calls.append("create")
-
     monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
     host = CcMgrHost(Settings())
     monkeypatch.setattr(host, "ensure_daemon", lambda _: Path("/tmp/ccmgr.sock"))
-    asyncio.run(host.bridge_websocket(ws, make_operator(), send_gate=gate, on_before_create=before_create))
+    asyncio.run(host.bridge_websocket(ws, make_operator(), send_gate=gate))
     assert writer.data == b""
     assert [json.loads(frame)["id"] for frame in ws.sent] == [9, 10]
     assert json.loads(ws.sent[0])["error"]["code"] == "INVALID_PARAMS"
     assert "quota denied" in json.loads(ws.sent[1])["error"]["message"]
-    assert calls == ["quota"], "越界先拦，quota拒绝后不能创建会话"
+    assert calls == ["quota"], "越界先拦，不过额度闸"
 
 
 def test_bridge_large_upstream_validation_does_not_block_loop(monkeypatch):

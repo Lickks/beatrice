@@ -22,13 +22,16 @@ log = logging.getLogger("awb.platform_settings")
 KEY_PUBLIC_BASE_URL = "public.base_url"
 KEY_GATEWAY_BASE = "gateway.base_url"
 KEY_GATEWAY_KEY = "gateway.api_key"
-# 会话策略是**引擎中立**的一份:Claude 与 Codex 共享同一个工作集上限,
-# 由节点统一裁决(两个引擎的会话内存都在节点上的 daemon 里,只有节点能同时看到
-# 两边)。这两个键取代了早先只给 cc-mgr 用的 ``ccmgr.*``;旧键保留在下面的
-# ``_LEGACY_CCMGR_*`` 里只做一次性读取兜底(升级后 DB 里存的是旧键时仍读得到)。
-KEY_SESSIONS_MAX = "sessions.max_live"
+# 会话策略是**引擎中立**的一份:Claude 与 Codex 共用同一个空闲时长,由节点统一
+# 定时回收(两个引擎的会话内存都在节点上的 daemon 里,只有节点能同时看到两边)。
+# 它取代了早先只给 cc-mgr 用的 ``ccmgr.session_idle_ms``;旧键只做读取兜底(DB 里
+# 存的是旧键时仍读得到)。
+KEY_SESSIONS_IDLE = "sessions.idle_ms"
 # 旧键名,仅用于升级迁移的读取兜底,不再写入。
-_LEGACY_CCMGR_MAX = "ccmgr.max_live_sessions"
+_LEGACY_CCMGR_IDLE = "ccmgr.session_idle_ms"
+SESSIONS_IDLE_MS_MIN = 60_000
+SESSIONS_IDLE_MS_MAX = 86_400_000
+SESSIONS_IDLE_MS_DEFAULT = 1_800_000
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_UPLOAD_SSH = "upload.ssh_enabled"
 KEY_MODEL_OVERRIDES = "models.overrides"
@@ -245,33 +248,27 @@ def _read_sessions_policy(new_key: str, legacy_key: str) -> Any:
     return raw
 
 
-def sessions_max_live() -> int:
-    """Combined live-session cap across **both** engines, per operator.
+def sessions_idle_ms() -> int:
+    """Idle time (ms) after which a live session is reclaimed, **both** engines.
 
-    This is a working-set size, not a lifetime limit: it exists because a live
-    Claude session is a resident ~90 MB process, so a user who never releases
-    sessions would pile them up on a shared node. Enforced by the node (it is the
-    only party that can see Claude and Codex live sessions together); cc-mgr's own
-    per-engine cap is a same-value synchronous fast gate.
-
-    There is deliberately **no idle timeout**: a live session is only reclaimed
-    when a new one would exceed this cap (LRU). Time-based reaping was removed —
-    it guessed "is anyone using this?" and got it wrong for users who keep several
-    sessions open and switch between them.
+    A live Claude session is a resident ~90 MB process; the node scans
+    periodically and reclaims any session (not mid-turn) idle longer than this.
+    There is no live-session count cap. A reclaimed session resumes on the next
+    message.
     """
-    raw = _read_sessions_policy(KEY_SESSIONS_MAX, _LEGACY_CCMGR_MAX)
+    raw = _read_sessions_policy(KEY_SESSIONS_IDLE, _LEGACY_CCMGR_IDLE)
     if raw is not None:
         try:
-            return max(1, min(100, int(raw)))
+            return max(SESSIONS_IDLE_MS_MIN, min(SESSIONS_IDLE_MS_MAX, int(raw)))
         except (TypeError, ValueError):
             pass
-    env = _env_str("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS")
+    env = _env_str("AWB_SESSION_IDLE_MS")
     if env:
         try:
-            return max(1, min(100, int(env)))
+            return max(SESSIONS_IDLE_MS_MIN, min(SESSIONS_IDLE_MS_MAX, int(env)))
         except ValueError:
             pass
-    return 5
+    return SESSIONS_IDLE_MS_DEFAULT
 
 
 def upload_max_bytes() -> int:
@@ -830,7 +827,7 @@ def snapshot() -> dict[str, Any]:
             engine: (oneshot_model(engine) or None) for engine in VALID_ENGINES
         },
         "session_policy": {
-            "max_live": sessions_max_live(),
+            "idle_ms": sessions_idle_ms(),
             "scope": "claude+codex",
         },
         "upload": {
@@ -865,10 +862,10 @@ def snapshot() -> dict[str, Any]:
             ),
             "gateway_base_url": _source(KEY_GATEWAY_BASE, bool(_env_str("ANTHROPIC_BASE_URL"))),
             "gateway_api_key": "db" if key_in_db else ("env" if key_in_env else "missing"),
-            "sessions_max_live": _source(
-                KEY_SESSIONS_MAX,
-                bool(_env_str("AWB_SESSION_MAX_LIVE", "AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS"))
-                or _unwrap(_read(_LEGACY_CCMGR_MAX)) is not None,
+            "sessions_idle_ms": _source(
+                KEY_SESSIONS_IDLE,
+                bool(_env_str("AWB_SESSION_IDLE_MS"))
+                or _unwrap(_read(_LEGACY_CCMGR_IDLE)) is not None,
             ),
             "upload_max_bytes": _source(
                 KEY_UPLOAD_MAX,
@@ -934,12 +931,14 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             _write(KEY_GATEWAY_KEY, key, actor=actor)
             changed.append("gateway_api_key")
 
-    if "sessions_max_live" in patch and patch["sessions_max_live"] is not None:
-        n = int(patch["sessions_max_live"])
-        if n < 1 or n > 100:
-            raise ValueError("sessions_max_live must be 1-100")
-        _write(KEY_SESSIONS_MAX, n, actor=actor)
-        changed.append("sessions_max_live")
+    if "sessions_idle_ms" in patch and patch["sessions_idle_ms"] is not None:
+        n = int(patch["sessions_idle_ms"])
+        if n < SESSIONS_IDLE_MS_MIN or n > SESSIONS_IDLE_MS_MAX:
+            raise ValueError(
+                f"sessions_idle_ms must be {SESSIONS_IDLE_MS_MIN}-{SESSIONS_IDLE_MS_MAX}"
+            )
+        _write(KEY_SESSIONS_IDLE, n, actor=actor)
+        changed.append("sessions_idle_ms")
 
     if "upload_max_bytes" in patch and patch["upload_max_bytes"] is not None:
         n = int(patch["upload_max_bytes"])
@@ -1130,14 +1129,6 @@ def apply_to_environ() -> None:
         else:
             os.environ.pop(name, None)
     os.environ.pop("ANTHROPIC_MODEL", None)
-    # 会话上限跨两个引擎共享(配置 N = Claude+Codex 合计 N),由**节点**统一裁决
-    # (见节点「创建前腾位」)——只有节点能同时看到两边。cc-mgr 那份上限保留、值设成同一个
-    # N:它是「Claude 自己不超过 N」的同步快闸,和节点的「合计不超过 N」不冲突
-    # (节点是超集,淘汰同样是 LRU)。没有定时回收——只在开新会话时按 LRU 腾位。
-    os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"] = str(sessions_max_live())
-    os.environ["CC_MGR_MAX_LIVE_SESSIONS"] = str(sessions_max_live())
-    # 节点自己的创建前腾位读这个引擎中立值。
-    os.environ["AWB_SESSION_MAX_LIVE"] = str(sessions_max_live())
     os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
     os.environ["AWB_UPLOAD_SSH_ENABLED"] = "true" if ssh_upload_enabled() else "false"
     os.environ["AWB_WORKSPACE_QUOTA_ENABLED"] = "true" if workspace_quota_enabled() else "false"

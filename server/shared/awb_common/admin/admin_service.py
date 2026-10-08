@@ -1249,12 +1249,11 @@ class AdminService:
         gateway_catalog_touch = any(
             k in changed for k in ("gateway_base_url", "gateway_api_key")
         )
-        session_policy_touch = "sessions_max_live" in changed
         proxy_note = "unchanged"
         if gateway_touch:
             proxy_note = self._restart_gateway_proxy()
         restarted = 0
-        if gateway_touch or session_policy_touch:
+        if gateway_touch:
             restarted = self._stop_all_daemons()
 
         probe = None

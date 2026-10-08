@@ -92,7 +92,6 @@ class Settings:
         "TZ",
         "TMPDIR",
         "NODE_OPTIONS",
-        "CC_MGR_MAX_LIVE_SESSIONS",
         "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL",
         # Codex — build_child_env stamps both explicitly for engine="codex"

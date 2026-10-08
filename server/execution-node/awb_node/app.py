@@ -23,7 +23,7 @@ from awb_common.admin.admin_service import AdminService
 from awb_common.auth import AuthContext, authenticate, extract_bearer, require_operator, secrets_equal
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_node.session.codex_host import CodexError, CodexHost
-from awb_node.session.reclaim import SessionReclaimer
+from awb_node.session.reclaim import SCAN_INTERVAL_MAX_S, SessionReclaimer, scan_interval_s
 from awb_common.config import Settings
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_node.workspace.fs_watch import FsWatchError, WorkspaceWatchHost
@@ -609,6 +609,25 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 await asyncio.sleep(3600.0)
 
         asyncio.create_task(log_housekeep_loop())
+
+        async def session_reclaim_loop() -> None:
+            """按空闲时长回收两个引擎的会话（见 ``session/reclaim.py``）。
+
+            间隔每轮按当前空闲时长重算，管理员改了阈值下一轮就生效。
+            """
+            log = logging.getLogger("awb.session_reclaim")
+            while True:
+                try:
+                    interval = scan_interval_s(await asyncio.to_thread(platset.sessions_idle_ms))
+                except Exception:  # noqa: BLE001 — 策略读不到按上限间隔等
+                    interval = SCAN_INTERVAL_MAX_S
+                await asyncio.sleep(interval)
+                try:
+                    await asyncio.to_thread(reclaimer.scan_once)
+                except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
+                    log.exception("session reclaim pass failed")
+
+        asyncio.create_task(session_reclaim_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
 
@@ -947,14 +966,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 model=hit["model"],
             )
 
-        async def on_before_create() -> None:
-            """创建新会话前腾位：按跨引擎合计上限淘汰最久未活动的空闲会话。
-
-            ``make_room`` 要走 socket 往返，阻塞调用必须扔线程，别卡桥的事件循环。
-            失败由桥侧吞掉并放行（回收闸坏了不该把用户挡在门外）。
-            """
-            await asyncio.to_thread(reclaimer.make_room, operator.id)
-
         try:
             # 桥与 daemon 的生命周期日志都在这一支里产生（spawn/ready/重连/放弃），
             # 它们是排查「发消息卡住」的主线。绑定用户名，让这些行按 op=<name> 就能过滤到
@@ -965,7 +976,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                     operator,
                     send_gate=send_gate,
                     on_refusal=on_refusal,
-                    on_before_create=on_before_create,
                 )
         except CcMgrError as error:
             try:
@@ -1013,10 +1023,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                 model=hit["model"],
             )
 
-        async def on_before_create() -> None:
-            """创建新 thread 前腾位。对齐 /cc-mgr 的同名闭包（阻塞调用扔线程）。"""
-            await asyncio.to_thread(reclaimer.make_room, operator.id)
-
         try:
             # 同 /cc-mgr：Codex 的 daemon 与桥日志在这一支里，按 op=<name> 绑定。
             with bind_log_context(operator=operator.username):
@@ -1025,7 +1031,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                     operator,
                     send_gate=send_gate,
                     on_refusal=on_refusal,
-                    on_before_create=on_before_create,
                 )
         except CodexError as error:
             # _safe_ccmgr_close_reason 只是"redact + 单行 + utf8 定长截断"的通用

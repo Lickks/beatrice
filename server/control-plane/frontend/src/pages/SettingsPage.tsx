@@ -54,7 +54,7 @@ type FormState = {
   codexAuthMode: string;
   gatewayUrl: string;
   gatewayKey: string;
-  maxLiveSessions: string;
+  sessionIdleMinutes: string;
   uploadMaxMb: string;
   uploadSshEnabled: boolean;
   workspaceQuotaEnabled: boolean;
@@ -119,7 +119,7 @@ function toForm(settings: ControlSettings): FormState {
     codexAuthMode: settings.auth?.engines?.codex || settings.auth?.mode || settings.engine?.mode || "gateway",
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
-    maxLiveSessions: String(settings.session_policy?.max_live ?? 5),
+    sessionIdleMinutes: String(Math.round((settings.session_policy?.idle_ms ?? 1_800_000) / 60_000)),
     uploadMaxMb: String(Math.round((settings.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
     uploadSshEnabled: settings.upload?.ssh_enabled === true,
     workspaceQuotaEnabled: settings.workspace?.quota_enabled === true,
@@ -692,7 +692,7 @@ export default function SettingsPage() {
     event.preventDefault();
     try {
       void save({
-        sessions_max_live: positiveNumber(form.maxLiveSessions, "最大活动会话数"),
+        sessions_idle_ms: Math.round(positiveNumber(form.sessionIdleMinutes, "会话闲置回收时长") * 60_000),
         upload_max_bytes: Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024),
         upload_ssh_enabled: form.uploadSshEnabled,
         workspace_quota_enabled: form.workspaceQuotaEnabled,
@@ -1157,7 +1157,8 @@ export default function SettingsPage() {
     </>}
 
     {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>会话与工作区</h3>
-      <div className="row"><label>每账号最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label></div>
+      <div className="row"><label>会话闲置多久后回收（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label></div>
+      <p className="muted">Claude 与 Codex 会话共用。正在跑一轮的会话不会被回收；被回收的会话下次发消息时自动接上。</p>
       <h3 style={{ marginTop: "1.2rem" }}>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.uploadSshEnabled} onChange={(event) => setField("uploadSshEnabled", event.target.checked)} />允许上传到 SSH 项目</label></div>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label></div>

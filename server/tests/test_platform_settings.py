@@ -29,7 +29,7 @@ class PlatformSettingsTests(unittest.TestCase):
                 "ANTHROPIC_AUTH_TOKEN",
                 "ANTHROPIC_MODEL",
                 "AWB_PUBLIC_BASE_URL",
-                "AWB_CC_MGR_MAX_LIVE_SESSIONS",
+                "AWB_SESSION_IDLE_MS",
                 "AWB_ISOLATION_MODE",
                 "AWB_GITLAB_BASE_URL",
                 "AWB_GITLAB_PROJECT_PATH",
@@ -207,7 +207,6 @@ class PlatformSettingsTests(unittest.TestCase):
         ps.apply_patch(
             {
                 "gateway_base_url": "http://gw.internal:3000",
-                "sessions_max_live": 3,
             },
             actor="admin",
         )
@@ -216,9 +215,20 @@ class PlatformSettingsTests(unittest.TestCase):
         # 「默认模型」已移除:ANTHROPIC_MODEL 不再由平台设置写,残留值要被清掉,
         # 否则升级前配的死模型会一直跟着每个 Claude 子进程走。
         self.assertNotIn("ANTHROPIC_MODEL", os.environ)
-        # 会话上限引擎中立:cc-mgr 那份与之同源(Claude 内部快闸), 节点另读一份。
-        self.assertEqual(os.environ["CC_MGR_MAX_LIVE_SESSIONS"], "3")
-        self.assertEqual(os.environ["AWB_SESSION_MAX_LIVE"], "3")
+
+    def test_sessions_idle_ms_patch_default_and_legacy(self) -> None:
+        os.environ.pop("AWB_SESSION_IDLE_MS", None)
+        self.assertEqual(ps.sessions_idle_ms(), 1_800_000)
+        # 旧部署 DB 里只有 ccmgr.* 旧键时照样读得到。
+        self.db["ccmgr.session_idle_ms"] = {"value": 600_000}
+        ps._cache_clear("ccmgr.session_idle_ms")
+        self.assertEqual(ps.sessions_idle_ms(), 600_000)
+        ps.apply_patch({"sessions_idle_ms": 120_000}, actor="admin")
+        self.assertEqual(ps.sessions_idle_ms(), 120_000)
+        self.assertEqual(ps.snapshot()["session_policy"]["idle_ms"], 120_000)
+        for bad in (59_999, 86_400_001):
+            with self.assertRaises(ValueError):
+                ps.apply_patch({"sessions_idle_ms": bad}, actor="admin")
 
 
 if __name__ == "__main__":

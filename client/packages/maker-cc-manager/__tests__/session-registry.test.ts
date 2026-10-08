@@ -1198,28 +1198,6 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
 
     expect(captured[0]?.getOAuthToken).toBeUndefined();
   });
-
-  it('evicts LRU sessions when maxLiveSessions is exceeded on create', async () => {
-    const { factory } = buildFakeFactory();
-    const registry = new SessionRegistry({
-      sdkQueryFactory: factory,
-      maxLiveSessions: 2,
-    });
-    registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {} });
-    await waitFor(() => (registry.list().find((s) => s.sessionId === 's1')?.lastSeq ?? 0) >= 1);
-    // Make s1 older: create s2 later.
-    await new Promise((r) => setTimeout(r, 5));
-    registry.create({ sessionId: 's2', cwd: '/x', model: 'm', env: {} });
-    await waitFor(() => (registry.list().find((s) => s.sessionId === 's2')?.lastSeq ?? 0) >= 1);
-    // Touch s2 so s1 is LRU.
-    registry.sendMessage('s2', { type: 'user', text: 'ping' });
-    await waitFor(() => (registry.list().find((s) => s.sessionId === 's2')?.lastSeq ?? 0) >= 2);
-
-    registry.create({ sessionId: 's3', cwd: '/x', model: 'm', env: {} });
-    const alive = registry.list().filter((s) => s.alive).map((s) => s.sessionId).sort();
-    expect(alive).toEqual(['s2', 's3']);
-    expect(registry.list().find((s) => s.sessionId === 's1')?.alive).toBe(false);
-  });
 });
 
 describe('回连型 bundle 的坐标注入', () => {

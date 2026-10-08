@@ -81,10 +81,6 @@ _PROBE_HELLO = (
 # 会开新一轮、真正烧 token 的两个请求（protocol.ts 的 METHODS）。审批回包、中断、
 # 取上下文用量这些不烧 token，不进额度闸。
 _TOKEN_GATED_METHODS = ("query/start", "query/send")
-# 会**新建一条活会话**的请求（protocol.ts 的 METHODS）。跨引擎回收的「创建前腾位」
-# 只在这些请求上触发 —— 会话数只会因为它们变多。``query/send`` 是往既有会话发消息,
-# 不新增会话,不在其列。
-_SESSION_CREATE_METHODS = ("query/start",)
 # 必须与 protocol.ts 的 RpcErrorCode 里同名成员一致。
 _QUOTA_ERROR_CODE = QUOTA_EXCEEDED_CODE
 _WORKDIR_ERROR_CODE = "INVALID_PARAMS"
@@ -374,18 +370,11 @@ class CcMgrHost:
     def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
         """Allowlisted env for a cc-mgr daemon (never the full server env).
 
-        Only allowlisted keys + ANTHROPIC_* gateway creds + CC_MGR_* session
-        policy pass through; AWB_MYSQL_*/AWB_ADMIN_TOKEN/control-plane config
+        Only allowlisted keys + ANTHROPIC_* gateway creds + CC_MGR_* knobs
+        pass through; AWB_MYSQL_*/AWB_ADMIN_TOKEN/control-plane config
         are dropped so Claude-side `printenv` cannot exfiltrate them.
         """
         extra: dict[str, str] = {}
-        try:
-            from awb_common.admin import platform_settings as ps
-
-            extra["CC_MGR_MAX_LIVE_SESSIONS"] = str(ps.sessions_max_live())
-        except Exception:
-            if os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS"):
-                extra["CC_MGR_MAX_LIVE_SESSIONS"] = os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"]
         # daemon 的日志级别闸。默认不传 —— cc-mgr 自己就是 info 档，连接/断开那类
         # debug 行不落盘。要把级别调到 debug 时给节点进程设 AWB_CC_MGR_LOG_LEVEL，
         # 别在节点上常年开着 debug：这份日志每次探活都会长两条连接行。
@@ -399,9 +388,6 @@ class CcMgrHost:
             home_dir=Path(op.home_dir) if (op and op.home_dir) else self._settings.cc_mgr_dir,
             extra=extra,
         )
-        # Session cap (read by cc-mgr SessionRegistry). 值来自引擎中立的共享会话策略
-        # (platform_settings.sessions_max_live)；上层没推下来就不传这个变量，交给
-        # daemon 用它自己的默认值（cc-mgr session-registry.ts 的 DEFAULT_MAX_LIVE_SESSIONS）。
         if "AWB_OAUTH_REFRESH_URL" not in child_env:
             child_env["AWB_OAUTH_REFRESH_URL"] = extra["AWB_OAUTH_REFRESH_URL"]
         if "AWB_OAUTH_REFRESH_SECRET" not in child_env:
@@ -791,7 +777,6 @@ class CcMgrHost:
         *,
         send_gate: Callable[[], Awaitable[str | None]] | None = None,
         on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
-        on_before_create: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Pipe bytes between a client WebSocket and the operator's cc-mgr socket.
 
@@ -809,10 +794,6 @@ class CcMgrHost:
         ``query/start`` / ``query/send`` 要过它，返回非空字符串就把这条请求
         拦下来、原地回一个 JSON-RPC error，不转发给 daemon——审批回包、中断这些
         不烧 token 的请求一律直接放行。
-
-        ``on_before_create`` 是**创建新会话前腾位**的钩子：只在 ``query/start``
-        （见 ``_SESSION_CREATE_METHODS``）放行之前 await 一次，用来把跨引擎合计活跃数
-        压回上限。它只负责收，不拦截创建——腾不出位也照常放行。
         """
         # Accept first so spawn failures become a WS close, not HTTP 500
         # "ASGI callable returned without completing handshake".
@@ -830,11 +811,6 @@ class CcMgrHost:
                 blocked = await _bridge_work(len(line), _workdir_reject, line)
                 if blocked is None and send_gate is not None:
                     blocked = await _gate_reject(line)
-                if (blocked is None and on_before_create is not None
-                        and await _bridge_work(len(line), _is_create_frame, line)):
-                    # 创建前腾位:跨引擎合计上限(LRU 淘汰最久未活动的空闲会话)。
-                    # 放行**之后**才会真正 spawn,所以要在 writer.write 之前跑完。
-                    await _make_room()
                 if blocked is not None:
                     await websocket.send_bytes(blocked)
                     continue
@@ -867,22 +843,6 @@ class CcMgrHost:
                 return json.dumps(msg, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
 
             return await _bridge_work(len(line), encode)
-
-        def _is_create_frame(line: bytes) -> bool:
-            """这条上行帧是不是「建一条活会话」——只有它会让活跃数变多。"""
-            try:
-                msg = json.loads(line)
-            except (ValueError, UnicodeDecodeError):
-                return False
-            return isinstance(msg, dict) and msg.get("method") in _SESSION_CREATE_METHODS
-
-        async def _make_room() -> None:
-            """跑一次腾位;失败只记日志——回收闸坏了不该把用户挡在门外。"""
-            assert on_before_create is not None
-            try:
-                await on_before_create()
-            except Exception:  # noqa: BLE001
-                log.exception("cc-mgr make-room failed; allowing create")
 
         def _workdir_reject(line: bytes) -> bytes | None:
             """工作目录门禁：返回要回给客户端的 error 帧；None = 放行。

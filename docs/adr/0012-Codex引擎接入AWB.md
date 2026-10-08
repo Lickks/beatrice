@@ -181,11 +181,11 @@ Codex 与 Claude 共用同一个网关、名录同源，所以 Codex 目录直�
 模型在 Codex 协议下能否用，走管理端「测试连接」（单个模型、按 Codex 协议打一次
 Responses，不落目录）。
 
-## 修订 2026-09-14：会话回收按共享额度裁决，Codex 的杠杆是 archive
+## 修订 2026-10-08：会话按空闲时长回收，Codex 的杠杆是 archive
 
-Codex 原先完全没有会话回收——thread 挂在 per-operator 长命 app-server daemon 上，
-只在换凭证 / 管理端操作 / 节点重启这类离散事件才被收掉，闲置就白占内存。补这块时
-实测推翻了若干想当然，记下来免得后人改回去。
+Codex 的 thread 挂在 per-operator 长命 app-server daemon 上，除了换凭证 / 管理端操作 /
+节点重启这类离散事件，不会被收掉，闲置就白占内存。补这块时实测推翻了若干想当然，
+记下来免得后人改回去。
 
 ### 真正释放内存的是 `thread/archive`，不是 `thread/unsubscribe`
 
@@ -199,32 +199,30 @@ codex unarchive ...`），必须先 `thread/unarchive`。而 0.145 的 `thread/u
 `no archived rollout`，反证已恢复）——所以客户端把它当 best-effort，真正的成功判据
 是紧随的 resume 能不能过。
 
-### 裁决权放节点，两个引擎共享一份上限
+### 裁决权放节点，两个引擎共用一个空闲时长
 
 两个引擎的会话内存都在节点上的 daemon 里（Claude→cc-mgr，Codex→codex app-server），
-只有节点能同时看到两边、也只有节点在桌面崩溃后仍活着。所以配置用引擎中立的
-`sessions.max_live`，语义是「两引擎合计」，由节点侧 `SessionReclaimer` 统一裁决：
+只有节点能同时看到两边、也只有节点在桌面崩溃后仍活着。所以回收由节点侧
+`SessionReclaimer`（`session/reclaim.py`）统一做，配置用引擎中立的平台设置
+`sessions.idle_ms`（没设时兜底读旧键 `ccmgr.session_idle_ms`），默认 30 分钟，范围
+1 分钟 ~ 24 小时，Claude 与 Codex 共用：
 
-- 合计上限 LRU 淘汰，跨引擎同一张 LRU 表
+- **判据只有空闲时长，没有条数上限。** 距上次活动超过阈值就收，被收掉的会话下次发消息
+  靠 `resume` 接上。不设条数上限是因为数字员工加入很多频道时，条数上限会让它的频道
+  会话互相挤掉；代价是用户离开超过阈值再切回来，多一次 resume 冷启动
+- **定时扫描。** 节点启动时挂一个循环，每轮间隔 `min(60 秒, 空闲时长 / 3)`（每轮按
+  当前阈值重算，管理员改了下一轮就生效），调 `scan_once()` 遍历有活 daemon 的 operator。
+  活动时间只记在两个 daemon 里（Claude 的 `lastActivityAtMs`、Codex thread 的
+  `updatedAt`），所以是定时去读，而不是在节点另记一份 TTL。扫描要走 socket 往返，
+  放 `asyncio.to_thread` 跑；单个 operator 或单条会话失败只记日志，下一轮重试
 - **绝不碰正在跑一轮的会话**：Claude 的 `session/kill` 会 interrupt、Codex 的
   archive 会把 mid-turn 线程摘走，两侧「是否在轮内」都取各自 daemon 的真实状态
-- 回收手段按引擎区分：Claude→`session/kill`，Codex→`thread/archive`
+- 回收手段按引擎区分：Claude→cc-mgr `session/kill`；Codex→`thread/archive`，对没跑过轮、
+  磁盘上没有 rollout 的空 thread，archive 报 `no rollout found`，回退 `thread/delete`
+  （非空 thread 不走 delete，它会彻底删掉历史）
 
-cc-mgr 自己那份上限保留、值同源（Claude 引擎内部的同步快闸），与节点的合计上限不冲突。
-
-**触发点是「创建前腾位」，不是定时扫描。** 会话数只会因为「新开一条」变多，所以在
-建会话的请求（Claude 的 `query/start`、Codex 的 `thread/start`）放行**之前**查一次、
-超了就按 LRU 收掉最久没动的空闲会话即可。节点的两个 WS 桥本来就在逐帧解析 `method`
-（token 额度闸同一个位置），加一个创建钩子不引入新机制。腾不出位（剩下的都在跑）就
-放行——宁可短暂超限，也不打断用户。钩子里的扫描要走 socket 往返，必须扔
-`asyncio.to_thread`，否则会卡住桥的事件循环；失败 fail-open。
-
-早先的两条路径都已删除：按空闲时长（默认 30 分钟）回收——它猜「这条还有没有人在用」，
-对「一次开好几条、来回切着聊」的用法判错（把用户正切回来、也没在跑的那条踢掉，用户实测：
-一天开十几批、每批几个）；以及周期扫描 + 可配的回收间隔——创建前腾位已覆盖唯一的增长
-入口，定时器和那个间隔旋钮都没有额外作用，一并下线。Claude 一条 live 会话约 90 MB 私有
-内存（RSS 会重复计入每个进程里那份 ~99 MB 的 claude 二进制页），所以这个上限本质是在管
-Claude 的内存；默认 5。
+Claude 一条 live 会话约 90 MB 私有内存（RSS 会重复计入每个进程里那份 ~99 MB 的 claude
+二进制页），空闲回收主要就是在收这部分内存。
 
 ### 桌面不需要单独的回收器
 

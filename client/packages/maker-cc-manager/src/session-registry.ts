@@ -350,12 +350,6 @@ export interface SessionRegistryOptions {
    */
   killCloseGraceMs?: number;
   /**
-   * Max concurrently alive sessions in this daemon (one daemon ≈ one operator).
-   * When create() would exceed the cap, the least-recently-active session is
-   * closed first. Default 5. `0` disables the cap.
-   */
-  maxLiveSessions?: number;
-  /**
    * Called when a session's SDK canUseTool fires and a client is attached.
    * Implementation should send a reverse-request RPC to the client. If not
    * provided (or if no client is attached), the registry defaults to 'deny'.
@@ -408,8 +402,6 @@ export interface SessionRegistryOptions {
 const DEFAULT_BUFFER_CAPACITY = 4000;
 const DEFAULT_KILL_SETTLE_WATCHDOG_MS = 10_000;
 const DEFAULT_KILL_CLOSE_GRACE_MS = 5_000;
-/** Default: at most 5 live sessions per operator daemon (working-set cap). */
-const DEFAULT_MAX_LIVE_SESSIONS = 5;
 
 export class SessionRegistry {
   private readonly sessions = new Map<string, SessionState>();
@@ -423,7 +415,6 @@ export class SessionRegistry {
   private readonly ccMgrSocketPath?: string;
   private readonly killSettleWatchdogMs: number;
   private readonly killCloseGraceMs: number;
-  private readonly maxLiveSessions: number;
 
   constructor(opts: SessionRegistryOptions) {
     this.factory = opts.sdkQueryFactory;
@@ -435,7 +426,6 @@ export class SessionRegistry {
     this.ccMgrSocketPath = opts.ccMgrSocketPath;
     this.killSettleWatchdogMs = opts.killSettleWatchdogMs ?? DEFAULT_KILL_SETTLE_WATCHDOG_MS;
     this.killCloseGraceMs = opts.killCloseGraceMs ?? DEFAULT_KILL_CLOSE_GRACE_MS;
-    this.maxLiveSessions = opts.maxLiveSessions ?? DEFAULT_MAX_LIVE_SESSIONS;
     this.logger =
       opts.logger ?? {
         debug: () => undefined,
@@ -530,9 +520,6 @@ export class SessionRegistry {
       // 尚未实现)。删掉这个内存 entry 是安全的,不影响未来的 jsonl recovery。
       this.sessions.delete(opts.sessionId);
     }
-    // Cap live sessions per daemon (≈ per operator) before allocating a new one.
-    // Synchronous mark-dead so create() never exceeds the cap even briefly.
-    this.reclaimSlotsForCreate(opts.sessionId);
     const inputQueue = createAsyncQueue<unknown>();
 
     // sessionRef is captured by the canUseTool closure (called later, after session is assigned).
@@ -1290,60 +1277,6 @@ export class SessionRegistry {
         session.buffer.length = 0;
       }
     }, 60_000);
-  }
-
-  private countAliveSessions(): number {
-    let n = 0;
-    for (const s of this.sessions.values()) {
-      if (s.alive && !s.killing) n += 1;
-    }
-    return n;
-  }
-
-  /**
-   * Before creating a new live session, mark the least-recently-active sessions
-   * dead until there is room under maxLiveSessions. Evicts overall LRU (except
-   * mid-turn / killing). Stays synchronous so create() never races past the cap.
-   */
-  private reclaimSlotsForCreate(incomingSessionId: string): void {
-    if (this.maxLiveSessions <= 0) return;
-    const limit = this.maxLiveSessions;
-    let alive = this.countAliveSessions();
-    if (alive < limit) return;
-
-    const victims: SessionState[] = [];
-    for (const s of this.sessions.values()) {
-      if (!s.alive || s.killing) continue;
-      if (s.sessionId === incomingSessionId) continue;
-      if (s.toolGuardTurnActive) continue;
-      victims.push(s);
-    }
-    victims.sort((a, b) => a.lastActivityAtMs - b.lastActivityAtMs);
-
-    for (const s of victims) {
-      if (alive < limit) return;
-      this.logger.info('closing session for maxLiveSessions cap', {
-        sessionId: s.sessionId,
-        maxLiveSessions: this.maxLiveSessions,
-        lastActivityAtMs: s.lastActivityAtMs,
-      });
-      // Same early alive=false as close(), but no await — create() must stay sync.
-      s.alive = false;
-      s.killing = true;
-      try {
-        s.inputQueue.end();
-      } catch {
-        /* ignore */
-      }
-      void s.query.interrupt().catch((err) => {
-        this.logger.warn('interrupt during maxLiveSessions reclaim threw', {
-          sessionId: s.sessionId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-      this.notifyClosed(s, 'closed', 'evicted: LRU under maxLiveSessions cap');
-      alive -= 1;
-    }
   }
 }
 
