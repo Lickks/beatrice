@@ -157,6 +157,33 @@ describe('孤儿 local_bash 不进聊天流', () => {
     expect(card?.type === 'agent_task' && card.toolCall?.clientId).toBe('');
   });
 
+  it('前台 Bash(没带 run_in_background)运行中不出「后台命令」卡,中途转后台后才出', () => {
+    // Claude Code 给前台命令也发 local_bash 事件;没转后台前后台任务面板不列它,
+    // 出卡的话点开在面板里找不到这一行。
+    const bashCall: ChatMessage = {
+      clientId: 'b1',
+      role: 'tool_use',
+      content: '',
+      toolUseId: 'tu-b1',
+      toolName: 'Bash',
+      toolInput: { command: 'sleep 70', timeout: 300000 },
+    };
+    const taskUpdates = new Map<string, AgentTaskUpdate>([
+      ['tu-b1', { ...mkBashUpdate('bash-b1', 'running'), parentToolUseId: 'tu-b1' }],
+    ]);
+    const running = buildRenderItems([mkUser('u1'), bashCall], taskUpdates).items;
+    expect(running.some((it) => it.type === 'agent_task')).toBe(false);
+
+    const receipt: ChatMessage = {
+      clientId: 'r1',
+      role: 'tool_result',
+      content: 'Command running in background with ID: bash-b1. Output is being written to: /tmp/tasks/bash-b1.output',
+      toolUseId: 'tu-b1',
+    };
+    const moved = buildRenderItems([mkUser('u1'), bashCall, receipt], taskUpdates).items;
+    expect(moved.some((it) => it.type === 'agent_task' && it.update?.taskId === 'bash-b1')).toBe(true);
+  });
+
   it('workflow 内部 agent 的后台 Bash(parentToolUseId 不在父会话消息里)不出聊天卡', () => {
     const messages: ChatMessage[] = [mkUser('u1'), mkAssistant('a1', '在跑了。')];
     const taskUpdates = new Map<string, AgentTaskUpdate>([

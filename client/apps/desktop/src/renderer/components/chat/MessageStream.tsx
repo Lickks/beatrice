@@ -358,6 +358,7 @@ import { collectAssistantTurnUsageDetails } from '@/lib/userTurnUsage';
 import type { TurnUsageDetails } from '../../../shared/turnUsageDetails';
 import { hasReviewableTurnChanges, type TurnChangeSetSummary } from '../../../shared/turnChangeSet';
 import { isAwbBackedSession } from '../../../shared/awbProfile';
+import { extractBashTaskLaunch } from '@/features/right-sidebar/plugins/background-tasks/listSessionTasks';
 
 interface MessageStreamProps {
   /** Active session id — used to reset scroll state on session switch. */
@@ -2122,15 +2123,30 @@ export function buildRenderItems(
         bashByToolUseId.set(m.toolUseId, m);
       }
     }
+    const bashResultByToolUseId = new Map<string, ChatMessage>();
+    for (const m of allMessages) {
+      if (m.role === 'tool_result' && typeof m.toolUseId === 'string' && bashByToolUseId.has(m.toolUseId)) {
+        bashResultByToolUseId.set(m.toolUseId, m);
+      }
+    }
     const seenTaskIds = new Set<string>();
     for (const update of taskUpdates.values()) {
       const sourceBash = update.parentToolUseId
         ? bashByToolUseId.get(update.parentToolUseId)
         : undefined;
       const sourceBashIsSubagent = sourceBash !== undefined && isSubagentInternalMessage(sourceBash);
+      // 前台命令(没带 run_in_background)Claude Code 也发 local_bash 事件,便于中途
+      // 转后台;没转之前它只是一条普通工具行,不出「后台命令」卡 —— 与后台任务面板
+      // 同口径,否则卡片点开在面板里找不到这一行。
+      const sourceBashIsForeground =
+        sourceBash !== undefined &&
+        (sourceBash.toolInput as Record<string, unknown> | undefined)?.run_in_background !== true &&
+        // 中途转了后台:结果是启动回执(与后台任务面板同一提取实现)。
+        extractBashTaskLaunch(bashResultByToolUseId.get(update.parentToolUseId ?? '')?.content).taskId !==
+          update.taskId;
       if (
         update.taskType === 'local_bash' &&
-        (sourceBashIsSubagent || (!sourceBash && !historyWindowIncomplete))
+        (sourceBashIsSubagent || sourceBashIsForeground || (!sourceBash && !historyWindowIncomplete))
       ) {
         continue;
       }
