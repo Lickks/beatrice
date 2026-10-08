@@ -109,7 +109,6 @@ import { UsageTracker } from '../shared/usage-tracker.js';
 import { getDefaultImageResizer } from '../shared/image-resizer.js';
 import { formatManagedImageReferences } from '../shared/managed-image-reference.js';
 import { pickTurnStartStatus, type OneShotState } from '../shared/turn-start-phrases.js';
-import { ToolLoopGuard } from '../shared/loop-guard.js';
 import {
   applyExploreInheritCapEnv,
   applyOAuthSpawnEntrypointGate,
@@ -2420,37 +2419,6 @@ export class ClaudeCodeAgent extends BaseAgent {
         return decision;
       });
     };
-    // All models share the same detector, with independent per-sidechain history.
-    const toolLoopGuards = new Map<string | null, ToolLoopGuard>();
-    /**
-     * 错误归属用的模型:sidechain 用该 subagent 的实际模型
-     * (Agent 异步回执的 resolvedModel 优先,其次 sidechain 流内消息的 model),
-     * 两者都未知时回落会话模型(维持旧行为);顶层恒用会话模型。
-     * runtimeState 声明在后,仅在 forward loop 回调期调用,无 TDZ 风险。
-     */
-    const toolLoopGuardModelForScope = (parentToolUseId?: string): string => {
-      if (parentToolUseId) {
-        const sidechainModel =
-          runtimeState.resolvedSubagentModelByParentToolUseId.get(parentToolUseId)
-          ?? runtimeState.streamModelByParentToolUseId.get(parentToolUseId);
-        if (sidechainModel) return sidechainModel;
-      }
-      return mutableModel;
-    };
-    const getToolLoopGuard = (parentToolUseId?: string): ToolLoopGuard => {
-      const scopeKey = parentToolUseId ?? null;
-      let guard = toolLoopGuards.get(scopeKey);
-      if (!guard) {
-        // 本仓 ToolLoopGuard 没有上游同类契约错误连续计数的第 4 层(见 session.ts
-        // beginTurnControl 的同款说明),不需要传 contractConsecutiveLimit 来关掉它。
-        guard = new ToolLoopGuard();
-        toolLoopGuards.set(scopeKey, guard);
-      }
-      return guard;
-    };
-    const resetToolLoopGuards = (): void => {
-      toolLoopGuards.clear();
-    };
     let mutableEffort: Effort = opts.effort ?? 'high';
     let mutablePermissionMode: PermissionMode = reviewMode ? 'ask' : opts.permissionMode ?? 'default';
     // 计划模式(与 permissionMode 正交, **一次性选择**): mutablePlanMode 是 UI 勾选的
@@ -2599,7 +2567,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       turnState.lastAssistantMsgHadSubstance = true;
       // 代际前进: 迟到的被打断 result 据此被 translator 识别为已被本 send 接管。
       turnState.generation += 1;
-      // interruptRequested **刻意不在这里清**: watchdog / tool-loop guard 先置
+      // interruptRequested **刻意不在这里清**: watchdog 先置
       // turnInFlight=false 再 q.interrupt(), 用户立刻 send 会让 beginNewTurn 抢在
       // 被打断的 ResultMessage(error_during_execution) drain 之前执行 —— 在此清掉
       // 唯一的抑制位, 旧 result 会被 translator 当成新 turn 的终态失败双发 banner
@@ -2864,7 +2832,6 @@ export class ClaudeCodeAgent extends BaseAgent {
         sdkSessionId,
       });
       beginNewTurn();
-      resetToolLoopGuards();
       turnInFlight = true;
       if (origin === 'idle') hostAutoCompactInFlight = true;
       inputQueue.push({
@@ -4787,15 +4754,13 @@ export class ClaudeCodeAgent extends BaseAgent {
             // 自动续跑 turn 的 in-flight 补登记:后台 subagent 完成后 SDK 经
             // task_notification 自动续跑新 turn,**不经过 handle.send**,turnInFlight
             // 停留在 false → isTurnRunning() 误报空闲,session.send 的 SESSION_RUNNING
-            // 守卫失守(scheduler 心跳曾借此把 prompt 注入运行中的 turn)、tool-loop
-            // guard / upstream-idle watchdog 也整段失效。这里以"turn 内才会出现的
+            // 守卫失守(scheduler 心跳曾借此把 prompt 注入运行中的 turn)、
+            // upstream-idle watchdog 也整段失效。这里以"turn 内才会出现的
             // 消息"(assistant / stream_event)为证据补登记；若 provider 已给上一
             // done 锁存 continuation claim，result-only 也能证明自动续 turn 已开始。
-            // 随后镜像 send 入口的
-            // per-turn 状态重置(beginNewTurn + resetToolLoopGuards),否则 guard
-            // 会带着上一轮的陈旧计数误判。
+            // 随后镜像 send 入口的 per-turn 状态重置(beginNewTurn)。
             // 排除两种非新 turn 场景:
-            //  - interruptRequested:watchdog / tool-loop 已 q.interrupt(),SDK 残留
+            //  - interruptRequested:watchdog 已 q.interrupt(),SDK 残留
             //    的 assistant 消息仍会 drain 到这里;此时 beginNewTurn 的 generation++
             //    会让 translator 把随后的 interrupted result 当作"已被新 send 接管"
             //    而吞掉终态,turn 永远收不了尾。
@@ -4836,7 +4801,6 @@ export class ClaudeCodeAgent extends BaseAgent {
                 sdkSessionId,
               });
               beginNewTurn();
-              resetToolLoopGuards();
               turnInFlight = true;
             }
             noteUpstreamResponseActivity(typeof rawType === 'string' ? rawType : 'unknown');
@@ -4878,72 +4842,12 @@ export class ClaudeCodeAgent extends BaseAgent {
                 }
                 completeTranslatedTurnEnd();
               },
-              onToolUseStart: (
-                id: string,
-                toolName?: unknown,
-                input?: unknown,
-                parentToolUseId?: string,
-              ) => {
+              onToolUseStart: (id: string) => {
                 pendingToolIds.add(id);
-                getToolLoopGuard(parentToolUseId)?.onToolUse(id, toolName, input);
                 clearUpstreamResponseIdle();
               },
-              onToolResultDone: (id: string, output: string, parentToolUseId?: string) => {
+              onToolResultDone: (id: string) => {
                 pendingToolIds.delete(id);
-                if (turnInFlight) {
-                  const verdict = getToolLoopGuard(parentToolUseId)?.onToolResult(id, output);
-                  if (verdict?.kind === 'hard') {
-                    const loopHint = verdict.reason === 'consecutive'
-                      ? `连续 ${verdict.count} 次发起完全相同的 ${verdict.toolName} 调用`
-                      : `最近 ${verdict.count} 次工具调用一直在极少数几种(含 ${verdict.toolName})之间反复打转`;
-                    // 报错归属:sidechain 命中时报 subagent 实际模型,不冤枉会话模型。
-                    const loopModel = toolLoopGuardModelForScope(parentToolUseId);
-                    // 与 upstream-idle watchdog 同款兜底: tool-loop 中断 = "整个 turn 序列已死",
-                    // bridge counter 归零避免 filter 吞掉本条 error / counter 永久停在 >0。
-                    // 实践上 bridge /compact turn 不用 tool, 该分支难以触发, 归零是防御性一致。
-                    if (bridgeStateActive()) {
-                      const interruptedBridgeKind = activeBridgeKind;
-                      const interruptedRewindResumeAt = activeBridgeRewindResumeAt;
-                      log.warn('tool-loop hard interrupt fired during bridge — clearing bridge state', {
-                        queuedBridgeTurns,
-                        activeBridgeKind,
-                        activeBridgeRewindResumeAt,
-                      });
-                      restoreBridgeAutoCompactSnapshot('tool_loop_hard_interrupt');
-                      autoCompactController?.onCompactCanceled('tool_loop_hard_interrupt');
-                      clearBridgeState();
-                      preserveBridgeRetryTarget(interruptedBridgeKind, interruptedRewindResumeAt);
-                    }
-                    eventQueue.push({
-                      type: 'error',
-                      data: {
-                        message:
-                          `上游模型 ${loopModel} ${loopHint},疑似陷入死循环,` +
-                          `已自动中断当前 turn。可以直接发下一条消息继续,` +
-                          `已完成的 tool result 都保留。`,
-                        isTerminal: true,
-                        reason: 'tool_use_loop_detected',
-                        loopKind: verdict.reason,
-                        loopCount: verdict.count,
-                        model: loopModel,
-                      },
-                      source: 'claude-code',
-                    });
-                    turnInFlight = false;
-                    pendingToolIds.clear();
-                    // 上面已推过带 reason 的 terminal error, interrupt 后 SDK drain 出的
-                    // is_error result 不能再触发 translator 的失败兜底(双 error banner),
-                    // 与 watchdog / abort 的置位对齐。
-                    turnState.interruptRequested = true;
-                    turnState.interruptGeneration = turnState.generation;
-                    void q.interrupt().catch((e) => {
-                      // interrupt 失败 → 无 result 消费标记, 回收防误抑制(同 watchdog)。
-                      turnState.interruptRequested = false;
-                      log.warn('tool loop guard: interrupt threw', { error: String(e) });
-                    });
-                    return;
-                  }
-                }
                 // 归零立即 arm: ball 回上游, 不等下一条 SDK message 起表 (会留 idle 窗口)。
                 if (pendingToolIds.size === 0) armUpstreamResponseIdle();
               },
@@ -5259,7 +5163,6 @@ export class ClaudeCodeAgent extends BaseAgent {
       // 全新 query + startForwardLoop 等价于 startSession 首次起 q 的空闲态。
       if (replayInput) {
         beginNewTurn();
-        resetToolLoopGuards();
         turnInFlight = true;
       }
       try {
@@ -5888,7 +5791,6 @@ export class ClaudeCodeAgent extends BaseAgent {
         // 兜底重置 currentTurn —— 上一 turn 异常 / abort 时 endTurn 可能没跑,
         // 防止 currentTurn 残留累加到下一 turn (lastApi / contextWindow / cost 跨 turn 保留)
         beginNewTurn();
-        resetToolLoopGuards();
         // 标记 turn 进入 in-flight 态 (translator.onTurnEnd 在 result 事件回调时清);
         // rewind preview/commit 守卫读 isTurnRunning() 决定能否操作。
         sendInAcceptPhase = true;
@@ -6038,8 +5940,8 @@ export class ClaudeCodeAgent extends BaseAgent {
           throw new Error('No active Claude turn to steer');
         }
         warnIfRemoteDesktopAttachment(message.content, content);
-        // Same-turn steering deliberately does NOT call beginTurn(), reset the
-        // tool-loop guard, or emit a new running status. Those are turn-start
+        // Same-turn steering deliberately does NOT call beginTurn() or emit a
+        // new running status. Those are turn-start
         // side effects; doing them here would corrupt usage attribution and make
         // the UI believe a fresh turn started even though Claude is still inside
         // the existing streaming-input query.
@@ -6688,8 +6590,6 @@ export class ClaudeCodeAgent extends BaseAgent {
             triggerAutoCompactIfNeeded();
           }
         }
-        // A model change begins a fresh observation history in every scope.
-        resetToolLoopGuards();
       },
 
       async setEffort(newEffort: Effort) {

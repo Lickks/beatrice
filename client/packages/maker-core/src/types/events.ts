@@ -146,18 +146,6 @@ export interface AgentEvent {
   /** 事件来源标识，便于调试 */
   source?: 'claude-code' | 'codex' | 'pi';
   /**
-   * 发出本事件的会话实例(同一个 sessionId 可能因 resume/重连产生多个并存的
-   * handle 实例)。本仓翻译层尚未普遍打这个标,只在显式携带时才用于排除
-   * 工具循环检测里的外族实例事件——undefined 视为属于当前实例，不当异族拦截
-   * (session.ts 的 observeToolLoop)。
-   */
-  sessionInstanceId?: string;
-  /**
-   * 迟到事件真正归属的 turn 代号(session.ts 的 turnGeneration)。不设时按 fan-out
-   * 时快照的 generation 参数走,仅在显式携带时用于 observeToolLoop 排除旧 turn 结果。
-   */
-  sessionTurnGeneration?: number;
-  /**
    * Events that finish work owned by a completed turn can still arrive after a
    * later turn has started (for example, a V1 collab child). These are still
    * useful to render, but must not inherit the later turn's attribution or

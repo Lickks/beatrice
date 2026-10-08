@@ -49,16 +49,6 @@ describe('isInterruptedTurnError', () => {
     expect(isInterruptedTurnError({ message: availabilityError, reason: 'pi-gateway-drop' })).toBe(false);
   });
 
-  it('never automatically resumes a detected tool loop, even with network-like text', () => {
-    // 只锁 isInterruptedTurnError 本身的白名单收紧:上游同批还带了
-    // isAcceptedTurnContinuationOnlyReason,本仓未接入这个判据(不在
-    // interruptedTurnAutoResume.ts 的导出里,也非本条提交自己的改动,
-    // 属另一条未接入的上游修复),不越权补它的定义。
-    expect(isInterruptedTurnError({
-      reason: 'tool_use_loop_detected', message: 'Request timed out',
-      toolLoop: { kind: 'rotation', count: 128 },
-    })).toBe(false);
-  });
   it.each(['bridge_upstream_response_idle_timeout', 'bridge_turn_no_event_timeout'])(
     'does not continue a bridge timeout before the user input has executed: %s', (reason) => {
     expect(isInterruptedTurnError({ reason, message: 'request timed out' })).toBe(false);

@@ -674,22 +674,16 @@ interface TranslateContext {
    */
   onTurnEnd?: () => void;
   /**
-   * upstream-response-idle watchdog / loop guard: assistant / stream_event 含 tool_use 时回调。
-   * parentToolUseId 用于隔离并发 subagent；缺省表示顶层 agent。
+   * upstream-response-idle watchdog: assistant / stream_event 含 tool_use 时回调。
    */
-  onToolUseStart?: (
-    toolUseId: string,
-    toolName?: unknown,
-    input?: unknown,
-    parentToolUseId?: string,
-  ) => void;
+  onToolUseStart?: (toolUseId: string) => void;
   /**
    * upstream-response-idle watchdog: user 含 tool_result 时出队, 配对 onToolUseStart。
    * 不要复用 extractToolResultFullText — 那里 fullText.length>0 过滤会漏空内容 result
    * (Bash 无 stdout / Write 成功 / MCP return null), 导致 pendingToolIds 永远漏减,
-   * watchdog 整 turn 失效。parentToolUseId 与 tool_use 同源，用于隔离并发 subagent。
+   * watchdog 整 turn 失效。
    */
-  onToolResultDone?: (toolUseId: string, output: string, parentToolUseId?: string) => void;
+  onToolResultDone?: (toolUseId: string) => void;
   onSubagentTaskLaunched?: (task: {
     taskId: string;
     parentToolUseId: string;
@@ -858,7 +852,7 @@ export function translateSdkMessage(
             const pair = rawPair ? normalizeToolResultFullText(rawPair, ctx.rt) : null;
             if (!pair) continue;
             completedToolUseIds.add(pair.toolUseId);
-            ctx.onToolResultDone(pair.toolUseId, pair.fullText, parentToolUseId);
+            ctx.onToolResultDone(pair.toolUseId);
           }
         }
       } else if (Array.isArray(content)) {
@@ -1440,7 +1434,6 @@ function handleAssistant(
   else observeMainAssistant(ctx, assistantRequestId);
   // 完整 child assistant 是实际执行模型的正式观测来源。SDK 不保证 child 的
   // partial message_start 一定向外暴露，所以不能只靠 handleStreamEvent 填模型；
-  // 同时保持 main 新增的 loop guard 按 parent scope 读取同一张 stream model 表。
   // resolvedModel 若已由启动回执给出仍保持更高优先级；这里把观测提升成 parent-linked
   // task update，让实时卡片与后续 task_notification 都能沿用同一个 actual model。
   const assistantModel = typeof assistantMeta.model === 'string' && assistantMeta.model
@@ -1516,7 +1509,7 @@ function handleAssistant(
       if (toolUseId) {
         // 完整 assistant 消息已带工具参数,即使没有 stream_event 也可在此停表。
         if (!parentToolUseId) pauseClaudeGenerationForToolUse(ctx, toolUseId);
-        ctx.onToolUseStart?.(toolUseId, block.name, block.input, parentToolUseId);
+        ctx.onToolUseStart?.(toolUseId);
       }
       queue.push({
         type: 'tool_use',
@@ -1640,12 +1633,12 @@ function handleStreamEvent(
     if (cb && cb.type === 'tool_use') {
       const toolUseId = rememberClaudeToolUseId(ctx, cb.id, cb.name);
       if (toolUseId) {
-        // watchdog / loop-guard 仍要立刻拿到 tool id。生成计时要等
+        // watchdog 仍要立刻拿到 tool id。生成计时要等
         // message_delta 或完整 assistant tool_use: content_block_start
         // 早于参数 input_json_delta,这里停表会把参数生成时间从分母抠掉,
         // 而后续 message_delta 仍把这些 token 加进 outputTokens。
         if (!parentToolUseId) ctx.rt.mainRequestToolUseIds.add(toolUseId);
-        ctx.onToolUseStart?.(toolUseId, cb.name, cb.input, parentToolUseId);
+        ctx.onToolUseStart?.(toolUseId);
       }
     }
   }

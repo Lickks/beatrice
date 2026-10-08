@@ -20,7 +20,6 @@ export const ERROR_REASON_I18N_KEYS: Record<string, string> = {
   'silent-stop-exhausted': 'logic.errors.silentStopExhausted',
   'yield-continuation-incomplete': 'logic.errors.executionResultUnavailable',
   'output-limit': 'logic.errors.outputLimit',
-  tool_use_loop_detected: 'logic.errors.toolUseLoopDetected',
   'permission-tighten-interrupt-failed': 'logic.errors.permissionTightenInterruptFailed',
   'codex-auto-review-unavailable': 'logic.errors.codexAutoReviewUnavailable',
   'host-shell-command-blocked': 'logic.errors.hostShellCommandBlocked',

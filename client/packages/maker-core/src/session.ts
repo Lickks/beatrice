@@ -11,7 +11,6 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { ToolLoopGuard } from './agents/shared/loop-guard.js';
 
 import {
   extractNonSecretErrorSignals,
@@ -354,8 +353,6 @@ export type SessionGracefulStopResult =
 
 type TurnControlState = {
   generation: number;
-  toolLoopGuard: ToolLoopGuard | null;
-  pendingToolLoop: { toolUseId: string; verdict: Extract<ReturnType<ToolLoopGuard['onToolResult']>, { kind: 'hard' }> } | null;
   activeToolIds: Set<string>;
   anonymousActiveTools: number;
   pendingInteractionToolIds: Map<string, number>;
@@ -1543,14 +1540,6 @@ export class Session {
   private beginTurnControl(generation: number): void {
     this.turnControlState = {
       generation,
-      // Claude owns per-sidechain guards before translation. Pi/Codex share
-      // the same detector here, paired with this product turn's lifecycle.
-      // 本仓 ToolLoopGuard 尚未接入上游同类契约错误连续计数的第 4 层(该层不在
-      // 1b4ef81bb/6ef63428b 自身的 diff 里,是更早一条未接入的上游修复的前置——见
-      // loop-guard.ts 顶部说明),故不传对应的 contractConsecutiveLimit 选项。
-      // 6ef63428b 把三个引擎的这条计数规则统一关掉,本仓等价于「本来就没有」。
-      toolLoopGuard: this.agentKind === 'claude-code' ? null : new ToolLoopGuard(),
-      pendingToolLoop: null,
       activeToolIds: new Set(),
       anonymousActiveTools: 0,
       pendingInteractionToolIds: new Map(),
@@ -1821,65 +1810,6 @@ export class Session {
     } else if (isCurrentGeneration && isTurnWatchdogLivenessEvent(event)) {
       this.armTurnStallWatchdog();
     }
-    // Deliver the completed tool result before the loop error; never discard
-    // evidence or count both full and summary projections of the same result.
-    if (isCurrentGeneration) this.observeToolLoop(event, observedGeneration);
-  }
-
-  private observeToolLoop(event: AgentEvent, generation: number): void {
-    if (event.type !== 'tool_use' && event.type !== 'tool_result_full' && event.type !== 'tool_result') return;
-    const control = this.turnControlState;
-    // 迟到的旧 turn 结果可能携带自己的 sessionTurnGeneration(打标见 fanOutEvent);
-    // 有它时优先信它而不是 fan-out 时快照的 generation 参数,否则旧 turn 的结果会被
-    // 当成当前 turn 的证据误判循环。本仓未接入上游完整的 resolveSessionTurnGeneration
-    // 打标链路(session.ts 的另一处前置,不在本条提交范围),这里只做最小识别。
-    const effectiveGeneration = event.sessionTurnGeneration ?? generation;
-    if (!control?.toolLoopGuard || control.generation !== effectiveGeneration ||
-      effectiveGeneration !== this.turnGeneration || this.status !== 'active' || this.closePromise ||
-      event.turnScope === 'background' ||
-      (event.sessionInstanceId !== undefined && event.sessionInstanceId !== this.instanceId) ||
-      this.pendingInteractions > 0 || control.gracefulStopState !== 'none') return;
-    const data = event.data && typeof event.data === 'object'
-      ? event.data as Record<string, unknown> : {};
-    if (data.runtimeActivity === 'snapshot') return;
-    if (event.type === 'tool_result') {
-      const pending = control.pendingToolLoop;
-      if (!pending || !Array.isArray(data.toolUseIds) || !data.toolUseIds.includes(pending.toolUseId)) return;
-      control.pendingToolLoop = null;
-      this.interruptToolLoop(pending.verdict, effectiveGeneration);
-      return;
-    }
-    if (typeof data.toolUseId !== 'string' || control.pendingToolLoop) return;
-    if (event.type === 'tool_use') {
-      control.toolLoopGuard.onToolUse(data.toolUseId, data.toolName, data.input);
-      return;
-    }
-    if (event.type !== 'tool_result_full' || typeof data.fullText !== 'string') return;
-    const verdict = control.toolLoopGuard.onToolResult(data.toolUseId, data.fullText, data.isError === true);
-    if (verdict.kind !== 'hard') return;
-    // Both translators enqueue full text before its summary. Let listeners
-    // consume both projections before terminal cleanup clears their pairing.
-    // This belongs to TurnControlState so termination/takeover discards it.
-    control.pendingToolLoop = { toolUseId: data.toolUseId, verdict };
-  }
-
-  private interruptToolLoop(verdict: Extract<ReturnType<ToolLoopGuard['onToolResult']>, { kind: 'hard' }>, generation: number): void {
-    this.fanOutEvent({
-      type: 'error',
-      data: {
-        message: `Repeated tool calls (${verdict.count}) indicate a tool loop; this turn was interrupted. You can send the next message to continue.`,
-        isTerminal: true,
-        reason: 'tool_use_loop_detected',
-        toolLoop: { kind: verdict.reason, count: verdict.count },
-      },
-      source: this.agentKind,
-    });
-    // A listener can synchronously take over. Never interrupt its replacement.
-    if (generation !== this.turnGeneration) return;
-    // abort() already owns confirmation/rebuild fallback; no second watchdog.
-    void this.abort().catch((error) => {
-      this.logger.warn('tool loop interrupt failed', { error: String(error) });
-    });
   }
 
   private clearTurnStallWatchdog(refresh = false): void {

@@ -101,6 +101,12 @@ apps/desktop/src/renderer/features/plugin/Ghost*
 apps/desktop/src/renderer/features/plugin/*Marketplace*
 apps/desktop/src/renderer/features/plugin/MarketPluginDetailView.tsx
 
+# ── 退役功能:工具调用死循环检测 ─────────────────────────────────────
+# 按工具调用形态猜死循环并自动中断,误杀正常工作,两个引擎都已删。
+# session.ts / claude-code/index.ts 里的接线要人工剔除,这里只拦检测器本体。
+packages/maker-core/src/agents/shared/loop-guard*
+packages/maker-core/src/session.tool-loop.test.ts
+
 # ── 已藏的设置项(SettingsView 在产品模式下不渲染)─────────────────────
 apps/desktop/src/renderer/components/settings/CollaborationSection.tsx
 apps/desktop/src/renderer/components/settings/AgentResourceSection.tsx

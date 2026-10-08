@@ -10,7 +10,7 @@
  * 覆盖:
  *  - 无 send 的 assistant 消息(自动续跑证据)→ isTurnRunning 翻 true
  *  - 续跑 turn 的 result → isTurnRunning 回 false(既有清理路径不回归)
- *  - watchdog/tool-loop interrupt 后的残留 assistant 消息 → **不**触发补登记
+ *  - watchdog interrupt 后的残留 assistant 消息 → **不**触发补登记
  *    (否则 beginNewTurn 的 generation++ 会吞掉 interrupted result 的终态)
  */
 import { promises as fs } from 'node:fs';
