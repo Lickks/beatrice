@@ -6033,8 +6033,6 @@
     },
     "agentTask": {
       "emptyTitle": "Subagent task",
-      "showDetails": "Show subagent details",
-      "hideDetails": "Hide subagent details",
       "provider": {
         "claude": "Claude Code",
         "codex": "Codex",
@@ -6055,9 +6053,7 @@
       "workflowProgressCount": "{{done}}/{{total}} agents",
       "tokens": "{{count}} tokens",
       "toolUses_one": "{{count}} tool use",
-      "toolUses_other": "{{count}} tool uses",
-      "lastTool": "Last tool: {{tool}}",
-      "outputFile": "Output: {{path}}"
+      "toolUses_other": "{{count}} tool uses"
     },
     "planPill": {
       "step": "Step {{current}} of {{total}}",

@@ -24,13 +24,6 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/hooks/useExpandedBlockMemory', () => ({
-  useExpandedBlockMemory: () => ({
-    expanded: true,
-    setExpanded: vi.fn(),
-  }),
-}));
-
 const { openBackgroundTasksTabMock } = vi.hoisted(() => ({
   openBackgroundTasksTabMock: vi.fn().mockResolvedValue(undefined),
 }));
@@ -94,32 +87,8 @@ describe('AgentTaskCard', () => {
     expect(container.textContent).not.toContain('Completed');
   });
 
-  it('shows the assignment, not the reply, in a subagent card expand region', () => {
-    // 展开区只放任务原文:回传结果另有去处(右栏子代理详情的「回传结果」),就地再铺
-    // 一遍等于把同一段文字说两次 —— 与列表行、活动记录这次收掉的是同一类冗余。
-    const tail = 'TAIL_MARKER_NOT_RENDERED';
-    const longResult = `Summary start\n\n${'x'.repeat(500)}\n${tail}`;
-
-    const { container } = render(
-      React.createElement(AgentTaskCard, {
-        result: longResult,
-        update: {
-          provider: 'claude-code',
-          taskId: 'task-1',
-          status: 'completed',
-          title: 'Inspect files',
-          description: 'Reply with the single word: alpha',
-        },
-      }),
-    );
-
-    expect(container.textContent).toContain('Reply with the single word: alpha');
-    expect(container.textContent).not.toContain(tail);
-    expect(container.textContent).not.toContain('Summary start');
-  });
-
-  it('does not fall back to the reply when a subagent card has no assignment', () => {
-    // 没有任务原文时展开区留空,而不是拿回执的 tool_result 或 task 摘要顶上 ——
+  it('never renders the reply or the launch receipt on the card', () => {
+    // 卡片只有标题 + 状态 + meta;任务原文与回传结果都在右栏子代理详情里看。
     // Claude 的回执是 harness 内部元数据,原文明确要求不要外传。
     const { container } = render(
       React.createElement(AgentTaskCard, {
@@ -129,6 +98,7 @@ describe('AgentTaskCard', () => {
           taskId: 'task-1',
           status: 'completed',
           title: 'Inspect files',
+          description: 'ASSIGNMENT_NOT_ON_CARD',
           summary: 'Task notification summary only',
         },
       }),
@@ -136,26 +106,26 @@ describe('AgentTaskCard', () => {
 
     expect(container.textContent).not.toContain('Async agent launched successfully');
     expect(container.textContent).not.toContain('Task notification summary only');
+    expect(container.textContent).not.toContain('ASSIGNMENT_NOT_ON_CARD');
+    expect(container.querySelector('[aria-expanded]')).toBeNull();
   });
 
-  it('keeps the workflow fallback expand region rendering description and summary', () => {
-    // workflow 卡的主视图在右栏面板,进不去时才用展开区兜底 —— 那里 description /
-    // summary 是仅有的可读内容,不受子代理卡「只放任务原文」的收窄影响。
-    const { container } = render(
-      React.createElement(AgentTaskCard, {
-        update: {
-          provider: 'claude-code',
-          taskId: 'wf-1',
-          status: 'completed',
-          taskType: 'local_workflow',
-          description: 'WORKFLOW_DESCRIPTION_KEPT',
-          summary: 'WORKFLOW_SUMMARY_KEPT',
-        },
-      }),
-    );
-
-    expect(container.textContent).toContain('WORKFLOW_DESCRIPTION_KEPT');
-    expect(container.textContent).toContain('WORKFLOW_SUMMARY_KEPT');
+  it('shows the status as an icon, keeping visible text only for failures', () => {
+    const statusText = (status: 'running' | 'failed') => {
+      const { container } = render(
+        React.createElement(AgentTaskCard, {
+          update: { provider: 'claude-code', taskId: `task-${status}`, status, title: 'Inspect files' },
+        }),
+      );
+      const el = container.querySelector<HTMLElement>(`[data-agent-task-status="${status}"]`)!;
+      const text = el.querySelector(':scope > span:last-child')!;
+      // 文字始终留给读屏与悬停提示。
+      expect(text.textContent).toBeTruthy();
+      expect(el.getAttribute('title')).toBe(text.textContent);
+      return text;
+    };
+    expect(statusText('running').className).toContain('sr-only');
+    expect(statusText('failed').className).not.toContain('sr-only');
   });
 
   // subagent-model-chip --------------------------------------------------------
@@ -232,6 +202,8 @@ describe('AgentTaskCard', () => {
   });
 
   // bash-task-card + 停止按钮 ---------------------------------------------------
+  const cardButton = (container: HTMLElement) =>
+    container.querySelector<HTMLButtonElement>('button[data-agent-task-open-panel="true"]');
   const stopButton = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>('[data-agent-task-stop="true"]');
 
@@ -335,52 +307,53 @@ describe('AgentTaskCard', () => {
     expect(stopButton(container)).toBeNull();
   });
 
-  it('keeps a bash card on the expand toggle and puts the panel entry on the side icon', () => {
-    // 后台命令卡整卡 = 就地展开(命令原文/摘要),完整输出走右上角图标进面板。
+  it('opens the background tasks panel when a bash card is clicked, and stop does not', async () => {
     openBackgroundTasksTabMock.mockClear();
-    const { container } = render(
-      withPanelHost(
-        'session-1',
-        React.createElement(AgentTaskCard, {
-          sessionId: 'session-1',
-          toolCall: {
-            clientId: 'bash-call-1',
-            role: 'tool_use',
-            content: '',
-            toolUseId: 'tu-bash-1',
-            toolName: 'Bash',
-            toolInput: { command: 'pnpm test:unit', run_in_background: true },
-          },
-          update: {
-            provider: 'claude-code',
-            taskId: 'bash-1',
-            status: 'running',
-            title: 'pnpm test:unit',
-            taskType: 'local_bash',
-          },
-        }),
-      ),
-    );
-    const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    expect(toggle).not.toBeNull();
-    act(() => {
-      toggle!.click();
-    });
-    expect(openBackgroundTasksTabMock).not.toHaveBeenCalled();
-    // 展开区就地可读命令原文。
-    expect(container.textContent).toContain('pnpm test:unit');
-    expect(stopButton(container)).not.toBeNull();
+    const stopAgentTask = vi.fn().mockResolvedValue({ ok: true });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { maker: { stopAgentTask } };
+    try {
+      const { container } = render(
+        withPanelHost(
+          'session-1',
+          React.createElement(AgentTaskCard, {
+            sessionId: 'session-1',
+            toolCall: {
+              clientId: 'bash-call-1',
+              role: 'tool_use',
+              content: '',
+              toolUseId: 'tu-bash-1',
+              toolName: 'Bash',
+              toolInput: { command: 'pnpm test:unit', run_in_background: true },
+            },
+            update: {
+              provider: 'claude-code',
+              taskId: 'bash-1',
+              status: 'running',
+              title: 'pnpm test:unit',
+              taskType: 'local_bash',
+            },
+          }),
+        ),
+      );
+      expect(container.querySelector('[aria-expanded]')).toBeNull();
+      expect(container.querySelector('.lucide-panel-right')).toBeNull();
+      await act(async () => {
+        stopButton(container)!.click();
+        await Promise.resolve();
+      });
+      expect(stopAgentTask).toHaveBeenCalledWith('session-1', 'bash-1');
+      expect(openBackgroundTasksTabMock).not.toHaveBeenCalled();
 
-    const panelEntry = headerButton(container);
-    expect(panelEntry).not.toBeNull();
-    expect(panelEntry!.querySelector('.lucide-panel-right')).not.toBeNull();
-    act(() => {
-      panelEntry!.click();
-    });
-    expect(openBackgroundTasksTabMock).toHaveBeenCalledWith('session-1', { focusTaskId: 'bash-1' });
+      act(() => {
+        cardButton(container)!.click();
+      });
+      expect(openBackgroundTasksTabMock).toHaveBeenCalledWith('session-1', { focusTaskId: 'bash-1' });
+    } finally {
+      delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+    }
   });
 
-  it('opens the subagents panel from the side icon of a subagent card', () => {
+  it('opens the subagents panel when a subagent card is clicked', () => {
     openSubagentsTabMock.mockClear();
     openBackgroundTasksTabMock.mockClear();
     const { container } = render(
@@ -397,15 +370,12 @@ describe('AgentTaskCard', () => {
         }),
       ),
     );
-    const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    expect(toggle).not.toBeNull();
-
-    const panelEntry = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="chat.agentTask.openInSubagentsPanel"]',
-    );
-    expect(panelEntry).not.toBeNull();
+    expect(container.querySelector('[aria-expanded]')).toBeNull();
+    const btn = cardButton(container);
+    expect(btn).not.toBeNull();
+    expect(btn!.getAttribute('title')).toBe('chat.agentTask.openInSubagentsPanel');
     act(() => {
-      panelEntry!.click();
+      btn!.click();
     });
     expect(openSubagentsTabMock).toHaveBeenCalledWith('session-1', {
       focusRunId: 'task-1',
@@ -414,9 +384,6 @@ describe('AgentTaskCard', () => {
     expect(openBackgroundTasksTabMock).not.toHaveBeenCalled();
   });
 
-  // workflow-card:整卡 = 后台任务面板入口 -------------------------------------
-  const headerButton = (container: HTMLElement) =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="chat.agentTask.openInPanel"]');
 
   it('opens the background tasks panel focused on the task when a workflow card is clicked', () => {
     openBackgroundTasksTabMock.mockClear();
@@ -435,10 +402,9 @@ describe('AgentTaskCard', () => {
         }),
       ),
     );
-    const btn = headerButton(container);
+    const btn = cardButton(container);
     expect(btn).not.toBeNull();
-    // workflow 卡不是展开 toggle:无 aria-expanded。
-    expect(btn!.hasAttribute('aria-expanded')).toBe(false);
+    expect(btn!.getAttribute('title')).toBe('chat.agentTask.openInPanel');
     act(() => {
       btn!.click();
     });
@@ -464,9 +430,8 @@ describe('AgentTaskCard', () => {
       ),
     );
 
-    const btn = headerButton(container);
+    const btn = cardButton(container);
     expect(btn).not.toBeNull();
-    expect(btn!.hasAttribute('aria-expanded')).toBe(false);
     act(() => {
       btn!.click();
     });
@@ -475,13 +440,11 @@ describe('AgentTaskCard', () => {
     });
   });
 
-  it('falls back to the expand toggle when sessionId or taskId is missing on a workflow card', () => {
-    // 历史重载 workflow 卡(无 live taskId / sessionId):面板侧无该任务数据,
-    // 入口模式退回传统展开交互,description/summary 仍就地可读,不做假入口。
+  it('renders a static card when sessionId is missing', () => {
+    // 历史重载卡没有 sessionId:面板定位不到,卡片只展示,不做假入口。
     openBackgroundTasksTabMock.mockClear();
     const { container } = render(
       React.createElement(AgentTaskCard, {
-        // sessionId 缺失 → 不是面板入口,而是可展开卡。
         update: {
           provider: 'claude-code',
           taskId: 'wf-1',
@@ -491,15 +454,8 @@ describe('AgentTaskCard', () => {
         },
       }),
     );
-    // 无面板入口按钮,但有展开 toggle(aria-expanded 存在)。
-    expect(headerButton(container)).toBeNull();
-    const toggleBtn = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    expect(toggleBtn).not.toBeNull();
-    act(() => {
-      toggleBtn!.click();
-    });
-    expect(openBackgroundTasksTabMock).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('WORKFLOW_HISTORY_SUMMARY');
+    expect(container.querySelector('button')).toBeNull();
+    expect(container.textContent).not.toContain('WORKFLOW_HISTORY_SUMMARY');
   });
 
   it('corrects a restored workflow card to the file terminal status (failed not painted green)', async () => {
@@ -553,7 +509,7 @@ describe('AgentTaskCard', () => {
         }),
       ),
     );
-    const btn = headerButton(container);
+    const btn = cardButton(container);
     expect(btn).not.toBeNull();
     act(() => {
       btn!.click();
@@ -581,41 +537,28 @@ describe('AgentTaskCard', () => {
         }),
       ),
     );
-    // useExpandedBlockMemory mock 恒为 expanded=true,仍不得渲染展开区内容。
     expect(container.textContent).not.toContain('WORKFLOW_DESCRIPTION_HIDDEN');
     expect(container.textContent).not.toContain('WORKFLOW_SUMMARY_HIDDEN');
     expect(container.querySelector('[aria-expanded]')).toBeNull();
   });
 
-  it('falls back to the expand toggle in embedded hosts where the panel bucket is invisible', () => {
+  it.each([
+    ['workflow', { taskId: 'wf-1', taskType: 'local_workflow' as const, workflowName: 'Release pipeline' }],
+    ['subagent', { taskId: 'task-1', title: 'Inspect files' }],
+  ])('renders a static %s card in embedded hosts where the panel bucket is invisible', (_kind, extra) => {
     // 协同 worker 面板 / workdir-browse 窄 rail:右栏显示的是别的会话(这里 lead),
-    // 往本会话 bucket 写 tab 用户看不到 —— 必须退回展开区,不给「点了没反应」的
-    // 假入口,也不能因为面板入口化就在这些宿主里彻底没有详情可读。
-    openBackgroundTasksTabMock.mockClear();
+    // 往本会话 bucket 写 tab 用户看不到 —— 卡片只展示,不给「点了没反应」的假入口。
     const { container } = render(
       withPanelHost(
         'lead-session',
         React.createElement(AgentTaskCard, {
           sessionId: 'worker-session',
-          update: {
-            provider: 'claude-code',
-            taskId: 'wf-1',
-            status: 'running',
-            taskType: 'local_workflow',
-            workflowName: 'Release pipeline',
-            summary: 'WORKFLOW_SUMMARY_IN_EMBEDDED_HOST',
-          },
+          update: { provider: 'claude-code', status: 'running', ...extra },
         }),
       ),
     );
-    expect(headerButton(container)).toBeNull();
-    const toggleBtn = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    expect(toggleBtn).not.toBeNull();
-    act(() => {
-      toggleBtn!.click();
-    });
-    expect(openBackgroundTasksTabMock).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('WORKFLOW_SUMMARY_IN_EMBEDDED_HOST');
+    expect(cardButton(container)).toBeNull();
+    expect(container.querySelector('[aria-expanded]')).toBeNull();
   });
 
   const progressLine = (container: HTMLElement) =>
@@ -681,8 +624,7 @@ describe('AgentTaskCard', () => {
     expect(progressLine(container)?.textContent).toBe('2/2 Agent');
   });
 
-  it('renders no progress line when workflowProgress is absent, and keeps non-workflow cards off the panel entry', () => {
-    openBackgroundTasksTabMock.mockClear();
+  it('renders no progress line when workflowProgress is absent', () => {
     const workflow = render(
       React.createElement(AgentTaskCard, {
         sessionId: 'session-1',
@@ -695,25 +637,5 @@ describe('AgentTaskCard', () => {
       }),
     );
     expect(progressLine(workflow.container)).toBeNull();
-
-    const normal = render(
-      React.createElement(AgentTaskCard, {
-        sessionId: 'session-1',
-        update: {
-          provider: 'claude-code',
-          taskId: 'task-1',
-          status: 'running',
-          title: 'Inspect files',
-        },
-      }),
-    );
-    // 普通卡头部仍是展开 toggle,不触发面板。
-    const toggleBtn = normal.container.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    expect(toggleBtn).not.toBeNull();
-    act(() => {
-      toggleBtn!.click();
-    });
-    expect(openBackgroundTasksTabMock).not.toHaveBeenCalled();
-    expect(progressLine(normal.container)).toBeNull();
   });
 });

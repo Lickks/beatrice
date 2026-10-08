@@ -6029,8 +6029,6 @@
     },
     "agentTask": {
       "emptyTitle": "Subagent 任務",
-      "showDetails": "展開 Subagent 詳情",
-      "hideDetails": "收起 Subagent 詳情",
       "provider": {
         "claude": "Claude Code",
         "codex": "Codex",
@@ -6051,9 +6049,7 @@
       "workflowProgressCount": "{{done}}/{{total}} Agent",
       "tokens": "{{count}} tokens",
       "toolUses_one": "{{count}} 次工具呼叫",
-      "toolUses_other": "{{count}} 次工具呼叫",
-      "lastTool": "最近工具：{{tool}}",
-      "outputFile": "輸出：{{path}}"
+      "toolUses_other": "{{count}} 次工具呼叫"
     },
       "planPill": {
         "step": "第 {{current}} / {{total}} 步",
