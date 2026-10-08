@@ -21,6 +21,7 @@ import * as path from 'node:path';
 
 import { isIpcErrorCode } from '../shared/ipc-errors';
 import { throwIpcError } from './utils/ipcValidate';
+import { normalizeBase64Payload, parseDataUrl } from './cindy-media/dataUrl';
 
 // ---------------------------------------------------------------------------
 // 纯函数:媒体源分类
@@ -107,9 +108,14 @@ export function classifyLightboxMediaUrl(url: string): LightboxMediaSource {
     return { kind: 'remote-media', url };
   }
   if (url.startsWith('data:')) {
-    const match = /^data:(image\/[a-z0-9+.-]+);base64,(.+)$/i.exec(url);
-    if (!match) return { kind: 'unsupported' };
-    return { kind: 'data', mimeType: match[1].toLowerCase(), base64: match[2] };
+    // 大图 base64 可达数百万字符:不对载荷跑带捕获组的正则,走结构性解析。
+    const parsed = parseDataUrl(url);
+    if (!parsed || !parsed.base64 || !/^image\/[a-z0-9+.-]+$/.test(parsed.mimeType)) {
+      return { kind: 'unsupported' };
+    }
+    const base64 = normalizeBase64Payload(parsed.payload);
+    if (!base64) return { kind: 'unsupported' };
+    return { kind: 'data', mimeType: parsed.mimeType, base64 };
   }
   return { kind: 'unsupported' };
 }
