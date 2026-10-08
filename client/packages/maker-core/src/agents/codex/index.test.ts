@@ -31444,6 +31444,53 @@ describe('Codex native model context overrides', () => {
     await handle.close();
   });
 
+  // AWB / SSH 共用一条远端 daemon:预算只跟每个 thread/start / thread/resume 的
+  // config 走,换预算不能关掉别的任务也在用的 transport。
+  it.each([
+    ['awb', 'awb://default', false],
+    ['awb', 'awb://default', true],
+    ['web-1', 'ssh://web-1/srv/app', false],
+    ['web-1', 'ssh://web-1/srv/app', true],
+  ] as const)('applies %s thread budgets on the shared remote daemon (%s, resume=%s)', async (remoteHostId, workingDir, resume) => {
+    const transport = new MockCodexTransport();
+    const getRemoteCodexTransport = vi.fn(() => transport);
+    let budget: number | null = 100_000;
+    const agent = new CodexAgent(createDeps({}, {
+      getRemoteCodexTransport,
+      prepareRemoteCodexSession: (async () => ({
+        config: { 'mcp_servers.beatrice_ssh.command': 'node' },
+        developerInstructionsAppend: '',
+      })) as unknown as AgentDeps['prepareRemoteCodexSession'],
+      resolveModelContextLimit: () => budget,
+    }));
+    const options = {
+      sessionId: `${remoteHostId}-context-budget`, model: 'gpt-5.4', providerId: 'openai', remoteHostId, workingDir,
+      ...(resume ? { resumeSessionId: '123e4567-e89b-12d3-a456-426614174000' } : {}),
+    };
+    const peer = await agent.startSession({ ...options, sessionId: `${remoteHostId}-peer`, resumeSessionId: undefined });
+    const lastLifecycleConfig = (): Record<string, unknown> | undefined => {
+      const method = resume ? Method.ThreadResume : Method.ThreadStart;
+      const request = transport.lines.map((line) => JSON.parse(line) as {
+        method?: string; params?: { config?: Record<string, unknown>; threadId?: string };
+      }).filter((frame) => frame.method === method).at(-1);
+      if (resume) expect(request?.params?.threadId).toBe(options.resumeSessionId);
+      return request?.params?.config;
+    };
+    let handle = await agent.startSession(options);
+    expect(lastLifecycleConfig()).toMatchObject({ model_context_window: 100_000, model_auto_compact_token_limit: 90_000 });
+    await handle.close();
+    expect(transport.closed).toBe(false);
+    budget = null;
+    handle = await agent.startSession(options);
+    expect(lastLifecycleConfig()?.model_context_window).toBeUndefined();
+    expect(lastLifecycleConfig()?.model_auto_compact_token_limit).toBeUndefined();
+    expect(createdStdioOptions).toHaveLength(0);
+    expect(transport.closed).toBe(false);
+    await handle.close();
+    await peer.close();
+    await agent.dispose();
+  });
+
   it('leaves native defaults untouched when no local override exists', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent);
