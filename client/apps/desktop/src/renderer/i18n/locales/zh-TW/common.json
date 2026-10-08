@@ -93,7 +93,17 @@
       "restored": "已恢復預設設定",
       "restoreFailed": "恢復預設設定失敗"
     },
+    "dbStorage": {
+      "title": "本機資料庫",
+      "description": "聊天記錄等本機資料儲存在這台電腦的資料庫中，Beatrice 不會自動刪除。",
+      "usage": "佔用 {{size}}",
+      "unknown": "未知",
+      "refresh": "重新整理佔用",
+      "refreshFailed": "讀取資料庫佔用失敗",
+      "mediaHint": "媒體檔案與快取在「關於 → 儲存空間」中管理。"
+    },
     "tabs": {
+      "storage": "儲存",
       "general": "通用",
       "billing": "用量和計費",
       "personalization": "個性化",

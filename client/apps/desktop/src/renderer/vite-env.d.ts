@@ -4189,6 +4189,8 @@ interface ElectronAPI {
           };
         }
     >;
+    /** 当前账号本机数据库文件（含 -wal/-shm）占用；未打开数据库时为 null。 */
+    measureDatabaseSize: () => Promise<{ databaseBytes: number | null }>;
     sessions: {
       list: (
         limit?: number,

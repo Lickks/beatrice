@@ -5,6 +5,7 @@ import {
   Boxes,
   CircleDollarSign,
   CircleHelp,
+  Database,
   FileUp,
   Info,
   Keyboard,
@@ -46,6 +47,7 @@ const TAB_ICON: Record<SettingsTab, ComponentType<LucideProps>> = {
   'im-bot': MessageCircle,
   help: CircleHelp,
   about: Info,
+  storage: Database,
 };
 
 interface SettingsSidebarNavProps {

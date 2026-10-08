@@ -93,7 +93,17 @@
       "restored": "デフォルト設定に戻しました",
       "restoreFailed": "デフォルト設定に戻せませんでした"
     },
+    "dbStorage": {
+      "title": "ローカルデータベース",
+      "description": "チャット履歴などのローカルデータはこのコンピューターのデータベースに保存されます。Beatrice が自動で削除することはありません。",
+      "usage": "使用量 {{size}}",
+      "unknown": "不明",
+      "refresh": "使用量を更新",
+      "refreshFailed": "データベースの使用量を取得できませんでした",
+      "mediaHint": "メディアファイルとキャッシュは「情報 → ストレージ」で管理します。"
+    },
     "tabs": {
+      "storage": "ストレージ",
       "general": "一般",
       "billing": "使用量と請求",
       "personalization": "パーソナライズ",

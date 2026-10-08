@@ -257,6 +257,7 @@ import * as cindyMediaBlobStore from './cindy-media/blobStore';
 import * as cindyChatAttachments from './cindy-media/chatAttachments';
 import { openOrCreateFixedDirectory } from './cindy-media/fixedDirectory';
 import { createStorageIpcHandlers } from './cindy-media/storageIpc';
+import { collectDatabaseSizeStatus } from './database-size-status';
 import {
   getAllRegisteredDraftUrls,
   reportDraftUrls as registerWindowDraftUrls,
@@ -3081,6 +3082,12 @@ function parseOptionalDeviceLinkDeviceId(value: unknown): string | null | undefi
 }
 
 const registerIpcHandlers = () => {
+  // 设置 → 存储：按需统计当前账号本机数据库占用（只读 stat，不打开数据库）。
+  ipcMain.handle('database-size:measure', (event) => {
+    assertTrustedAppRendererEvent(event);
+    return collectDatabaseSizeStatus({ getCurrentDbPath: localDbGetCurrentDbPath });
+  });
+
   // Find the primary app window, skipping transient utility BrowserWindows like
   // the voice-input overlay (minimizable:false, maximizable:false). Electron's
   // BrowserWindow.getAllWindows() ordering is not guaranteed to be stable across

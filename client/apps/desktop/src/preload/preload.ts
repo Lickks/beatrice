@@ -4818,6 +4818,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       userId: string,
     ): Promise<{ ready: true } | { ready: false; error: { code: string; message: string } }> =>
       ipcRenderer.invoke('local-db:ensure-ready', userId),
+    /** 当前账号本机数据库文件（含 -wal/-shm）占用；未打开数据库时为 null。 */
+    measureDatabaseSize: (): Promise<{ databaseBytes: number | null }> =>
+      ipcRenderer.invoke('database-size:measure'),
     sessions: {
       list: (
         limit?: number,
