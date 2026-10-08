@@ -30,7 +30,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ChevronRight, Layers, Sparkles } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
+import { useStableTranslation as useTranslation } from '@/hooks/useStableTranslation';
 
 import { cn } from '@/lib/utils';
 import type { ChatMessage } from '@/lib/makerChatStore';
@@ -290,7 +290,10 @@ export function WorkGroupBlock({
 
   // 多取一条即可判断展开是否能露出更多活动，显示仍只取最近 5 条。
   const recentActivities = useMemo(
-    () => projectRecentWorkActivities(childItems, isStreaming, MAX_LIVE_WORK_ACTIVITIES + 1),
+    () =>
+      isStreaming
+        ? projectRecentWorkActivities(childItems, true, MAX_LIVE_WORK_ACTIVITIES + 1)
+        : [],
     [childItems, isStreaming],
   );
   const liveActivities = useMemo(
@@ -438,18 +441,19 @@ export function WorkGroupBlock({
               'flex flex-col gap-2',
             )}
           >
-            {childItems.map((child) => (
-              <Fragment key={child.key}>
-                <ExpandedWorkGroupChild
-                  child={child}
-                  toolActivities={
-                    child.kind === 'tools'
-                      ? activityProjection?.toolActivitiesByChildKey.get(child.key)
-                      : undefined
-                  }
-                />
-              </Fragment>
-            ))}
+            {effectiveExpanded &&
+              childItems.map((child) => (
+                <Fragment key={child.key}>
+                  <ExpandedWorkGroupChild
+                    child={child}
+                    toolActivities={
+                      child.kind === 'tools'
+                        ? activityProjection?.toolActivitiesByChildKey.get(child.key)
+                        : undefined
+                    }
+                  />
+                </Fragment>
+              ))}
           </div>
         </Collapse>
       </div>
