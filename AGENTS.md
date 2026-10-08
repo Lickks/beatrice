@@ -37,6 +37,7 @@
 | 藏 / 露出原版 Cindy 功能入口 | [`AWB-隐藏清单`](docs/guides/AWB-隐藏清单.md)，改完同步它 |
 | 隔离、供给、env 注入、resume、审批、凭证 | [`隔离不变量`](docs/guides/隔离不变量.md)，破坏任一条按 P0 |
 | 发版 | [`发版说明`](docs/release/发版说明.md)，打包前先写并提交 `CHANGELOG.md` |
+| 编写 / 补全 / 审查客户端公告 | 使用仓库 skill [`beatrice-release-notes`](.agents/skills/beatrice-release-notes/SKILL.md)，按实际发版边界审查全部提交后写中英文公告 |
 | 接入上游 Cindy | [`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) |
 | 桌面起停 | [`开发手册-本地启动`](docs/guides/开发手册-本地启动.md) |
 | lab / Server 起停 | [`开发手册-远程测试机`](docs/guides/开发手册-远程测试机.md) |
