@@ -286,7 +286,7 @@
 | 2f7a901c4 | 按本仓语义重写 S | 改生成器后对本仓依赖重跑 |
 | 714ec5b1f | 接 S | client tools/claude/latest.json 2.1.219 → 2.1.280，对齐 Server |
 | 859deed9f | 部分接 L | 搜索部分接；SkillHub 用量部分与本仓 4e0df095e（AWB 改读 Server）冲突 → 不接那部分；迁移占位重编号 |
-| 8e01210cc | 接 M | CJK 分词；迁移占位重编号 |
+| 8e01210cc | 不接（D30） | 与本仓 0095 trigram FTS 互斥，接了要撤 0095、全量重建 FTS 并重写三处查询构造；单字 / 两字中文搜不到另立项在 trigram 上做 instr/LIKE 兜底 |
 | 80c3020bb | 冲突需拍板 M | 测试跨 worktree 端口锁改 opt-in，本仓多 worktree 并行需要锁 → 建议不改默认 |
 
 ## 第 21 组 清单外：界面与杂项
