@@ -197,6 +197,25 @@ def test_reuse_accepted_images_tracks_packaging_commit_without_build(release):
             assert archive.getnames() == []
 
 
+@pytest.mark.parametrize("path", [
+    "AGENTS.md",
+    ".agents/skills/beatrice-release-notes/SKILL.md",
+    ".agents/skills/beatrice-release-notes/scripts/validate_notice.py",
+])
+def test_reuse_allows_development_rules_and_skills_diff(release, path):
+    write(release.repo / path, "Updated development guidance\n")
+    packaging_commit = release.checkpoint()
+    assert_ok(release.reuse())
+    manifest = json.loads((release.release() / "manifest.json").read_text())
+    assert manifest["commit"] == release.commit
+    assert manifest["packaging_commit"] == packaging_commit
+    assert manifest["dirty"] is False
+    assert [image["id"] for image in manifest["images"]] == IDS
+    commands = release.commands()
+    assert all(cmd[0] == "docker" and cmd[1] != "build" for cmd in commands)
+    assert [cmd[-1] for cmd in commands if cmd[1] == "save"] == TAGS
+
+
 @pytest.mark.parametrize("fault,reason", [
     ("version", "version mismatch"), ("dirty", "dirty must be false"),
     ("tag", "image tags"), ("duplicate", "image tags"),

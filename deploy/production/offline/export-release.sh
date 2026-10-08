@@ -12,7 +12,7 @@ usage() {
     '' 'Run from the repository root. Default: build images and verify both engine versions.' \
     'SQL: three init files plus ALTER files ending exactly in -to-VERSION.sql; zero ALTER files is allowed.' \
     'Reuse: require a clean tree and a clean same-version manifest with the two expected tags and exact current Docker image IDs.' \
-    'Only packaging/docs/SQL/test changes since the image commit are allowed; no bun or image build runs.' \
+    'Only packaging/docs/SQL/test/development-guidance (AGENTS.md, .agents/skills/*) changes since the image commit are allowed; no bun or image build runs.' \
     'Reuse still verifies Claude/Codex versions and runs docker save; commit stays the image commit, packaging_commit is HEAD.' \
     '--allow-dirty applies only to default builds. --tar also creates a .tar.gz archive.'
 }
@@ -118,7 +118,7 @@ JS
   while IFS= read -r changed_path; do
     [[ -n $changed_path ]] || continue
     case "$changed_path" in
-      docs/*|deploy/production/offline/*|deploy/production/sql/*|server/tests/*|acceptance/*|CHANGELOG.md) ;;
+      docs/*|deploy/production/offline/*|deploy/production/sql/*|server/tests/*|acceptance/*|CHANGELOG.md|AGENTS.md|.agents/skills/*) ;;
       *) die "product/build inputs changed since reuse image commit: $changed_path" ;;
     esac
   done <<< "$changed_paths"
