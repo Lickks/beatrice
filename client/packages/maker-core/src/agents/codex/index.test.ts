@@ -13015,6 +13015,72 @@ describe('CodexAgent MCP thread context hooks', () => {
     await handle.close();
   });
 
+  it.each([undefined, '11111111-1111-1111-1111-111111111111'].flatMap(resumeSessionId =>
+    (['auto', 'ask', 'bypassPermissions'] as const).map(permissionMode => ({ resumeSessionId, permissionMode }))))(
+    'preinstalls scoped follow-up policy on start/resume ($permissionMode, $resumeSessionId)', async ({ resumeSessionId, permissionMode }) => {
+      const agent = new CodexAgent(createDeps());
+      const host = installFakeHost(agent, method => method === Method.TurnStart
+        ? { turn: { id: 'turn-followup-policy' } } : undefined, { userAgent: 'codex_cli_rs/0.145.0' });
+      const handle = await agent.startSession({
+        sessionId: 'session-followup-policy', model: 'gpt-5.5', providerId: 'openai',
+        workingDir: '/repo', permissionMode, ...(resumeSessionId ? { resumeSessionId } : {}),
+      });
+      const method = resumeSessionId ? Method.ThreadResume : Method.ThreadStart;
+      const params = host.request.mock.calls.find(([name]) => name === method)?.[1] as {
+        config?: Record<string, unknown>; approvalsReviewer?: string; approvalPolicy?: string;
+      };
+      expect(params.approvalsReviewer).toBe(permissionMode === 'auto' ? 'auto_review'
+        : permissionMode === 'ask' ? 'user' : undefined);
+      expect(params.approvalPolicy).toBe(permissionMode === 'bypassPermissions' ? 'never' : 'on-request');
+      expect(params.config?.['auto_review.policy']).toContain('authorization to complete work');
+      expect(params.config?.['auto_review.policy']).toContain('### Data Exfiltration');
+      await handle.setPermissionMode?.('auto');
+      await handle.send({ type: 'user', content: 'continue' });
+      expect(host.request.mock.calls.find(([name]) => name === Method.TurnStart)?.[1]).toMatchObject({
+        approvalPolicy: 'on-request', approvalsReviewer: 'auto_review',
+      });
+      await handle.close();
+    },
+  );
+
+  // AWB 执行节点跑的是 0.158.0:远端 daemon 上同样要读它自己的 config 并装上
+  // 对应版本的完整原生策略,awb:// 与 ssh:// 两种项目都走这条。
+  it.each([
+    ['awb', 'awb://default'],
+    ['web-1', 'ssh://web-1/srv/app'],
+  ])('preinstalls the 0.158.0 follow-up policy on %s Codex threads', async (remoteHostId, workingDir) => {
+    MockCodexTransport.onCreate = (transport) => {
+      transport.setMockResponse(Method.Initialize, {
+        result: { userAgent: 'codex_cli_rs/0.158.0 (Linux)', codexHome: '/srv/codex-home' },
+      });
+      transport.setMockResponse(Method.ConfigRead, { result: { config: {} } });
+    };
+    const agent = new CodexAgent(createDeps({}, {
+      getRemoteCodexTransport: vi.fn(() => {
+        const transport = new MockCodexTransport();
+        createdTransports.push(transport);
+        return transport;
+      }),
+      prepareRemoteCodexSession: (async () => ({
+        config: { 'mcp_servers.beatrice_ssh.command': 'node' },
+        developerInstructionsAppend: '',
+      })) as unknown as AgentDeps['prepareRemoteCodexSession'],
+    }));
+    const handle = await agent.startSession({
+      sessionId: `${remoteHostId}-followup-policy`, model: 'gpt-5.5', providerId: 'openai',
+      workingDir, remoteHostId, permissionMode: 'auto',
+    });
+    const frames = createdTransports[0].lines.map((line) => JSON.parse(line) as {
+      method?: string; params?: { cwd?: string; config?: Record<string, unknown> };
+    });
+    expect(frames.find((frame) => frame.method === Method.ConfigRead)?.params?.cwd).toBe(workingDir);
+    const policy = frames.find((frame) => frame.method === Method.ThreadStart)?.params?.config?.['auto_review.policy'];
+    expect(policy).toContain('## Scoped continuation of authorized work');
+    expect(policy).toContain('### Data Exfiltration');
+    await handle.close();
+    await agent.dispose();
+  });
+
   it('maps auto permission mode to Codex built-in automatic approval review', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, (method) => {
