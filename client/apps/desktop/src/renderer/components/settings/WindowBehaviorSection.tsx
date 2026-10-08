@@ -1,7 +1,9 @@
 /**
  * WindowBehaviorSection — 「应用行为」section:本机相关的应用级开关。
  *
- * 三项设置:
+ * 四项设置:
+ *  0. 「登录电脑后自动启动」(loginItem):仅 Windows 显示,读写系统登录启动项,默认不注册;
+ *     本机应用级设置,产品模式照留。
  *  1. 「保持电脑唤醒」(keepAwake):main 用 powerSaveBlocker 防系统休眠、放行锁屏。
  *     **AWB 产品模式不渲染这一行**:keepAwake 的读写通道住在 device-link,而产品模式
  *     编译 flavor 不装载 device-link runtime 与 IPC(preload 给的是会抛错的 disabled
@@ -24,6 +26,7 @@ import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { useSwallowActivationClickSettings } from '@/hooks/useSwallowActivationClickSettings';
 import { useKeepAwakeSetting } from '@/hooks/useKeepAwakeSetting';
+import { useLoginItemSetting } from '@/hooks/useLoginItemSetting';
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import type { WindowsCloseBehavior } from '../../../shared/windowBehavior';
 
@@ -46,6 +49,7 @@ function BehaviorCard({
   checked,
   onCheckedChange,
   ariaLabel,
+  disabled,
 }: {
   label: string;
   hint: string;
@@ -53,6 +57,7 @@ function BehaviorCard({
   checked: boolean;
   onCheckedChange: (next: boolean) => void;
   ariaLabel: string;
+  disabled?: boolean;
 }) {
   return (
     <div
@@ -75,7 +80,12 @@ function BehaviorCard({
         {note}
       </div>
 
-      <Switch checked={checked} onCheckedChange={onCheckedChange} aria-label={ariaLabel} />
+      <Switch
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        aria-label={ariaLabel}
+        disabled={disabled}
+      />
     </div>
   );
 }
@@ -85,6 +95,7 @@ export function WindowBehaviorSection() {
   // 产品模式下 keepAwake 通道不存在,传 false 让 hook 不去读一台没有该 IPC 的 main。
   const awbProduct = isAwbProductModeEnabled();
   const { keepAwake, setKeepAwake } = useKeepAwakeSetting(!awbProduct);
+  const loginItem = useLoginItemSetting();
   const { t } = useTranslation();
   // macOS 上 acceptFirstMouse 是 Cocoa 级参数、只在 BrowserWindow 构造时读一次,
   // 用户切完开关下次启动才生效——单独渲染一行"需要重启应用"避免和主 hint 混在
@@ -133,6 +144,29 @@ export function WindowBehaviorSection() {
           checked={keepAwake}
           onCheckedChange={(v) => void setKeepAwake(v)}
           ariaLabel={t('settings.devices.keepAwake')}
+        />
+      )}
+
+      {loginItem.supported && (
+        <BehaviorCard
+          label={t('settings.windowBehavior.loginItem.label')}
+          hint={t('settings.windowBehavior.loginItem.hint')}
+          checked={Boolean(loginItem.state?.enabled)}
+          disabled={!loginItem.state?.available || loginItem.busy}
+          onCheckedChange={(enabled) => void loginItem.setEnabled(enabled)}
+          ariaLabel={t('settings.windowBehavior.loginItem.label')}
+          note={
+            <div
+              className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)]"
+              aria-live="polite"
+            >
+              {loginItem.error ? (
+                <p role="alert">{t(`settings.windowBehavior.loginItem.${loginItem.error}`)}</p>
+              ) : loginItem.busy ? (
+                <p>{t('settings.windowBehavior.loginItem.loading')}</p>
+              ) : null}
+            </div>
+          }
         />
       )}
 
