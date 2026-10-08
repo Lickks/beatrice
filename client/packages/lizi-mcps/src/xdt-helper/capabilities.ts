@@ -179,7 +179,6 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       `【逻辑路径】${BRAND_NAME} 项目的工作目录形如 awb://<工作区名>/<相对路径>, 这是逻辑路径不是本机磁盘路径。文件真身在 ${BRAND_NAME} Server 上, agent 进程也跑在那里。用户说"我电脑上的那个文件"时先分清: 客户端里看到的文件树是 Server 上的, 本机文件要用侧栏上传进来才存在。`,
       `【SSH 项目也是 ${BRAND_NAME} 项目】工作目录形如 ssh://<主机>/<目录> 的项目, agent 同样跑在 Server 建的临时工作区里、烧同一份订阅, 只是额外用 beatrice_ssh 工具去操作那台目标机器。不要理解成"我跑在用户的另一台机器上": 你的进程、你的 cwd、你写的临时文件都在 Server, 要动目标机上的东西必须经 beatrice_ssh, 用普通 shell 命令是够不着的。`,
       '【怎么判断当前是哪种】看当前工作目录前缀: awb:// 是普通项目, ssh:// 是 SSH 项目。拿不准就说明, 不要断言文件在用户本机。',
-      '【本条清单是产品全貌, 不是你当前的工具面】这两种会话里 beatrice_helper 只放行只读类目(自省与聊天历史), 会话控制与 handoff 相关的能力(session-control / session-handoff 两条)描述的是客户端里的功能, 你调不到。用户问起就说明"这个能力在客户端里有, 但当前会话我操作不了", 不要假装能做, 也不要反复试探。',
     ].join(' '),
   },
   {

@@ -304,4 +304,44 @@ describe("beatrice_helper MCP server", () => {
       await server.close();
     }
   });
+  it.each([
+    ["awb://acc-workspace/src", "codex" as const],
+    ["ssh://acc-host/srv/app", "claude-code" as const],
+  ])("registers the task tag tools for Server-backed session %s and tags the current task", async (workingDir, agentKind) => {
+    const sessionTags = vi.fn(async () => ({ tags: [], sessions: [] }));
+    const server = createXdtHelperMcpServer(
+      { sessionTags },
+      { agentKind, workingDir, sessionId: "acc-current" },
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "task-tags-test", version: "0.0.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const control = parsePayload(
+        await client.callTool({ name: "list_tools", arguments: { category: "control" } }),
+      );
+      expect((control.tools as Array<{ name: string }>).map((tool) => tool.name)).toContain(
+        "add_task_tags",
+      );
+      const history = parsePayload(
+        await client.callTool({ name: "list_tools", arguments: { category: "history" } }),
+      );
+      expect((history.tools as Array<{ name: string }>).map((tool) => tool.name)).toContain(
+        "list_task_tags",
+      );
+      const result = await client.callTool({
+        name: "call_tool",
+        arguments: { name: "add_task_tags", args: { tag_ids: ["acc-tag-id"] } },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(sessionTags).toHaveBeenCalledWith({
+        action: "attach",
+        tagIds: ["acc-tag-id"],
+        sessionIds: ["acc-current"],
+      });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
 });

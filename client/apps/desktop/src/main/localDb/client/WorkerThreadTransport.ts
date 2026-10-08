@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { runTaskTagsTransaction } from '../worker/opHandlers/taskTagsTx.js';
 
 import {
   createDbTransportError,
@@ -18,6 +19,7 @@ import { isBackgroundDbRpc } from './rpcAdmission.js';
 const WORKER_CODE = `
 // 旧版 inline worker fallback。默认运行时走 .vite/build/dbWorker.js；
 // 这段只作为打包路径回滚口保留，后续验证 macOS / Windows packaged 后删除。
+const runTaskTagsTransaction = ${runTaskTagsTransaction.toString()};
 const { parentPort, workerData } = require('node:worker_threads');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -272,6 +274,8 @@ function dispatchTx(readyDb, payload) {
   const request = asRecord(payload, 'tx args');
   const name = expectString(request.name, 'name');
   switch (name) {
+    case 'taskTags.execute':
+      return runTaskTagsTransaction(readyDb, request.args);
     case 'codex.importMessages':
       return codexImportMessages(readyDb, request.args);
     case 'claude.importMessages':

@@ -1,4 +1,7 @@
+import type { TaskTagRequest, TaskTagResult } from '@cindy/maker-shared/task-tags';
+
 export type DbTxName =
+  | 'taskTags.execute'
   | 'codex.importMessages'
   | 'claude.importMessages'
   | 'rewind.commit'
@@ -771,6 +774,7 @@ export interface WechatUnbindCleanupResult {
 }
 
 export type DbTxArgsByName = {
+  'taskTags.execute': TaskTagRequest & { newId?: string };
   'codex.importMessages': CodexImportMessagesArgs;
   'claude.importMessages': ClaudeImportMessagesArgs;
   'rewind.commit': RewindCommitArgs;
@@ -817,6 +821,7 @@ export type DbTxArgsByName = {
 };
 
 export type DbTxResultByName = {
+  'taskTags.execute': TaskTagResult;
   'codex.importMessages': { changed: number };
   'claude.importMessages': { changed: number };
   'rewind.commit': undefined;

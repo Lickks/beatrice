@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { app } from 'electron';
+import { initializeTaskTagPresets } from './taskTagPresets';
 import { createLogger } from '../logger';
 import {
   backupDb,
@@ -130,40 +131,51 @@ export async function runMigrations(
   );
 
   try {
-    runMigrationReplay(db, {
-      drizzleDir,
-      currentVersion,
-      onMigrationStart: (m) => {
-        log.info(
-          JSON.stringify({
-            event: 'localDb.migrate.apply.begin',
-            seq: m.seq,
-            fileName: m.fileName,
-            hasTsScript: !!m.tsScriptPath,
-          }),
-        );
-      },
-      onMigrationApplied: (m, durationMs) => {
-        log.info(
-          JSON.stringify({
-            event: 'localDb.migrate.apply.ok',
-            seq: m.seq,
-            fileName: m.fileName,
-            durationMs,
-          }),
-        );
-      },
-      onMigrationHistoryWriteFailed: (failure) => {
-        log.warn(
-          JSON.stringify({
-            event: 'localDb.migrate.history.writeFailed',
-            seq: failure.seq,
-            fileName: failure.fileName,
-            error: failure.error instanceof Error ? failure.error.message : String(failure.error),
-          }),
-        );
-      },
-    });
+    const applyPending = () =>
+      runMigrationReplay(db, {
+        drizzleDir,
+        currentVersion,
+        onMigrationStart: (m) => {
+          log.info(
+            JSON.stringify({
+              event: 'localDb.migrate.apply.begin',
+              seq: m.seq,
+              fileName: m.fileName,
+              hasTsScript: !!m.tsScriptPath,
+            }),
+          );
+        },
+        onMigrationApplied: (m, durationMs) => {
+          log.info(
+            JSON.stringify({
+              event: 'localDb.migrate.apply.ok',
+              seq: m.seq,
+              fileName: m.fileName,
+              durationMs,
+            }),
+          );
+        },
+        onMigrationHistoryWriteFailed: (failure) => {
+          log.warn(
+            JSON.stringify({
+              event: 'localDb.migrate.history.writeFailed',
+              seq: failure.seq,
+              fileName: failure.fileName,
+              error: failure.error instanceof Error ? failure.error.message : String(failure.error),
+            }),
+          );
+        },
+      });
+    // 0109 是本仓任务标签目录的首个迁移(建表 + 播种 7 个颜色标签)。崩溃不能把
+    // 临时颜色种子标记成"已完成初始化",种子与 schema 版本号必须同一事务提交。
+    if (currentVersion < 109) {
+      db.transaction(() => {
+        applyPending();
+        initializeTaskTagPresets(db);
+      })();
+    } else {
+      applyPending();
+    }
   } catch (err) {
     log.error(
       JSON.stringify({

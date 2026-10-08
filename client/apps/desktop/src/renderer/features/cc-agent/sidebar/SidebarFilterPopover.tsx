@@ -45,6 +45,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   SquareTerminal,
+  Tags,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
@@ -166,6 +167,7 @@ const TASK_INFO_OPTIONS: ReadonlyArray<Option<TaskInfoField>> = [
   { value: 'worktree', labelKey: 'ccAgent.sidebar.taskInfo.worktree', Icon: Folders },
   { value: 'tokens', labelKey: 'ccAgent.sidebar.taskInfo.tokens', Icon: Coins },
   { value: 'cost', labelKey: 'ccAgent.sidebar.taskInfo.cost', Icon: Wallet },
+  { value: 'tags', labelKey: 'ccAgent.sidebar.taskInfo.tags', Icon: Tags },
 ];
 
 /**

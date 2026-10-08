@@ -4,7 +4,7 @@
  * 全部默认项对老新安装一致,不再按安装新旧分叉:
  *   - 分组:按项目 + 按设备 + 对话归组
  *   - 排序:优先级(等回复 / 未读 / 运行中排前面)
- *   - 显示:文字版;任务信息只显示时间
+ *   - 显示:文字版;任务信息显示标签和时间
  * 显式设过的值、以及从旧 cardMode 的一次性迁移,优先级都高于默认。
  */
 
@@ -78,12 +78,12 @@ describe('侧边栏升级兼容性:默认配置', () => {
     uninstallLocalStorage();
   });
 
-  it('新用户默认:项目 + 设备 + 对话三层分组,按优先级排序,任务信息只显示时间', () => {
+  it('新用户默认:项目 + 设备 + 对话三层分组,按优先级排序,任务信息显示标签和时间', () => {
     expect(loadGroupBy()).toBe('project');
     expect(loadGroupDevice()).toBe(true);
     expect(loadGroupDialogue()).toBe(true);
     expect(loadSortBy()).toBe('priority');
-    expect(loadTaskInfoFields()).toEqual(['time']);
+    expect(loadTaskInfoFields()).toEqual(['tags', 'time']);
   });
 
   it('分组默认不受任何存量使用痕迹影响', () => {

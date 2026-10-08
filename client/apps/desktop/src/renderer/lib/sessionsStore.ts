@@ -42,6 +42,8 @@
  *     （scheduler runner 在 main 进程创建 session，不一定走 localDb sessionsPush）
  */
 
+import { emitTaskTagCatalog } from '@/features/task-tags/taskTagEvents';
+import { normalizeTaskTags, reconcileTaskTags } from '@cindy/maker-shared/task-tags';
 import type { Session } from '@/lib/ccAgent.types';
 import * as sessionService from '@/lib/sessionService';
 import type { ListStatusFilter } from '@/lib/sessionService';
@@ -1139,6 +1141,21 @@ if (typeof window !== 'undefined') {
       });
     },
   );
+
+  // 标签目录整体变更(改名/改色/删除/重排):已加载桶里缓存的 tags 快照要跟着改口径,
+  // 否则改名后侧栏仍显示旧标签名,直到下次无关刷新才纠正。单条打/摘标签走下面
+  // sessionsPush.onPatched 的逐会话 patch,这里只管目录本身。
+  window.electronAPI?.localDb?.taskTags?.onChanged?.(({ tags }, ownerStamp) => {
+    if (!isDataOwnerPushCurrent(ownerStamp)) return;
+    const catalog = normalizeTaskTags(tags, 256);
+    emitTaskTagCatalog(undefined, catalog);
+    for (const [filter, rows] of cache)
+      cache.set(
+        filter,
+        rows.map((row) => ({ ...row, tags: reconcileTaskTags(row.tags, catalog) })),
+      );
+    notify();
+  });
 
   const sessionsPush = window.electronAPI?.localDb?.sessionsPush;
   if (sessionsPush) {

@@ -12,6 +12,7 @@ import { ipcMain, app, BrowserWindow } from 'electron';
 import { eq, ne, and, desc, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 
 import { DEFAULT_DRAFT_SESSION_TITLE, normalizeAutoTitle } from '@cindy/maker-shared/session-title';
+import { normalizeTaskTags } from '@cindy/maker-shared/task-tags';
 
 import { getDbClient } from '../client/current';
 import * as currentDb from '../client/current';
@@ -587,6 +588,21 @@ const LATEST_MSG_ROLE_SQL = sql<string | null>`(
 )`.as('latest_message_role');
 
 /**
+ * 会话已打的任务标签，correlated 子查询打包成 JSON 数组一次带出，不额外一趟
+ * round-trip。字段名与 TaskTag 驼峰对齐，出参过 normalizeTaskTags 兜底。
+ */
+const TASK_TAGS_JSON_SQL = sql<string>`(
+  SELECT coalesce(json_group_array(json_object(
+    'id', t.id, 'name', t.name,
+    'nameCustomized', json(CASE WHEN t.name_customized THEN 'true' ELSE 'false' END),
+    'color', t.color, 'favoriteOrder', t.favorite_order, 'sortOrder', t.sort_order,
+    'revision', t.revision
+  )), '[]')
+  FROM task_tags t JOIN session_task_tags st ON st.tag_id = t.id
+  WHERE st.session_id = ${sessions.id}
+)`.as('tags_json');
+
+/**
  * 按 session id 查 desktop 端 sessions 表的产品快照。
  * 与 maker-core SessionMeta 不重叠 —— SessionMeta 故意不带 status (那是 desktop 产品语义)。
  * Resume 路径(scheduler runner / send_to_session)用它做归档/删除兜底和展示元数据返回。
@@ -1114,6 +1130,7 @@ export function registerSessionIpc(
         return mergedRows.map((r) =>
           sessionToCamel({
             ...r.session,
+            tags: normalizeTaskTags(JSON.parse(r.tagsJson || '[]')),
             messageCount: r.messageCount,
             latestMessageContent: r.latestMessageContent,
             latestMessageRole: r.latestMessageRole,
@@ -2074,6 +2091,7 @@ interface SessionListRow {
   messageCount: number;
   latestMessageContent: string | null;
   latestMessageRole: string | null;
+  tagsJson: string;
 }
 
 /**
@@ -2130,6 +2148,7 @@ function selectSessionListRows(
       messageCount: SESSION_MESSAGE_COUNT_SQL,
       latestMessageContent: LATEST_MSG_CONTENT_SQL,
       latestMessageRole: LATEST_MSG_ROLE_SQL,
+      tagsJson: TASK_TAGS_JSON_SQL,
     })
     .from(sessions)
     .innerJoin(picked, eq(picked.id, sessions.id))
@@ -2150,6 +2169,7 @@ async function selectSessionWithCount(
       messageCount: SESSION_MESSAGE_COUNT_SQL,
       latestMessageContent: LATEST_MSG_CONTENT_SQL,
       latestMessageRole: LATEST_MSG_ROLE_SQL,
+      tagsJson: TASK_TAGS_JSON_SQL,
     })
     .from(sessions)
     .where(eq(sessions.id, id))
@@ -2157,6 +2177,7 @@ async function selectSessionWithCount(
   if (!r) return undefined;
   return {
     ...r.session,
+    tags: normalizeTaskTags(JSON.parse(r.tagsJson || '[]')),
     messageCount: r.messageCount,
     latestMessageContent: r.latestMessageContent,
     latestMessageRole: r.latestMessageRole,

@@ -4942,6 +4942,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       /** Small invalidation push; consumers re-read through list/detail. */
       onChanged: createIpcFanOut('local-db:subagent-runs:changed'),
     },
+    taskTags: {
+      onChanged: createIpcFanOut('local-db:task-tags:changed'),
+      execute: (
+        request: import('@cindy/maker-shared/task-tags').TaskTagRequest,
+      ): Promise<import('@cindy/maker-shared/task-tags').TaskTagResult> =>
+        ipcRenderer.invoke('local-db:task-tags:execute', request),
+    },
     projectAliases: {
       list: (): Promise<unknown> => ipcRenderer.invoke('local-db:project-aliases:list'),
       set: (input: { projectKey: string; alias: string }): Promise<unknown> =>

@@ -199,6 +199,8 @@ export interface CcMeta {
 export type AgentMeta = CcMeta;
 
 export interface Session {
+  /** 本机任务标签目录里的条目;只本机存储,不同步 Server。 */
+  tags?: import('@cindy/maker-shared/task-tags').TaskTag[];
   id: string;
   userId: string;
   title: string;
