@@ -8,6 +8,10 @@ import { cn } from '@/lib/utils';
 import { TAB_IDS, isSettingsTab } from '@/lib/tabLabels';
 import type { SettingsTab } from '@/lib/tabLabels';
 import { SettingsSidebarNav } from './SettingsSidebarNav';
+import { resolveSettingsSearchEntry } from './settingsSearchCatalog';
+import { SettingsSearchNavigationContext } from './SettingsSearchNavigation';
+import type { SettingsSearchContext } from './settingsSearchTypes';
+import { useSettingsSectionTarget } from './useSettingsSectionTarget';
 import { UserProfileCard } from './UserProfileCard';
 import { VoiceInputSection } from './VoiceInputSection';
 import { AppearanceSection } from './AppearanceSection';
@@ -48,6 +52,7 @@ import { BillingSettingsSection } from '@/features/billing/BillingPage';
 import { canAccessBillingSettings } from './billingVisibility';
 import { AwbUsageSection } from './AwbUsageSection';
 import { awbHiddenSettingsTabs, isAwbProductModeEnabled } from '../../../shared/awbProductMode';
+import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion';
 
 const DEFAULT_SETTINGS_MENU_WIDTH = 260;
 
@@ -60,6 +65,7 @@ export function SettingsView() {
   const outletContext = useOutletContext<SettingsOutletContext | null>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useTranslation();
+  const [searchActivation, setSearchActivation] = useState(0);
   const { mode, dataOwnerId, user } = useAuth();
   const menuWidth = outletContext?.sidebarWidth ?? DEFAULT_SETTINGS_MENU_WIDTH;
   const [helpAssistantOpen, setHelpAssistantOpen] = useState(false);
@@ -146,6 +152,21 @@ export function SettingsView() {
     [activeTab, searchParams, setSearchParams],
   );
 
+  const handleSelectSearchResult = useCallback(
+    ({ tab, sectionId }: { tab: SettingsTab; sectionId: string }) => {
+      setSearchActivation((value) => value + 1);
+      const next = new URLSearchParams(searchParams);
+      for (const key of ['openPanel', 'ghost', 'imGroup', 'connect', 'wizard', 'intent']) {
+        next.delete(key);
+      }
+      if (tab === 'general') next.delete('tab');
+      else next.set('tab', tab);
+      next.set('section', sectionId);
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+
   useEffect(() => {
     if (activeTab !== 'help') {
       setHelpAssistantOpen(false);
@@ -168,27 +189,33 @@ export function SettingsView() {
     [canAccessBilling, productHiddenTabs],
   );
 
-  // deep-link: ?section=... → scroll to a section inside the active tab.
-  useEffect(() => {
-    const section = searchParams.get('section');
-    const sectionId =
-      section === 'collaboration'
-        ? 'settings-collaboration'
-        : section === 'notifications'
-          ? 'settings-notifications'
-          : section === 'contacts'
-            ? 'settings-contacts'
-            : null;
-    if (!sectionId) return;
-    const el = document.getElementById(sectionId);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [searchParams]);
+  const searchContext = useMemo<SettingsSearchContext>(() => ({
+    region: CURRENT_CINDY_REGION,
+    mode,
+    membershipKind: user?.membershipKind ?? null,
+    platform: window.electronAPI?.platform ?? '',
+  }), [mode, user?.membershipKind]);
+  // deep-link: ?section=<目录 id / 短别名 / 锚点 id> → 滚到当前 tab 内对应分区并短暂高亮。
+  const requestedEntry = resolveSettingsSearchEntry(activeTab, searchParams.get('section'));
+  const searchEntry =
+    requestedEntry?.isVisible && !requestedEntry.isVisible(searchContext) ? null : requestedEntry;
+  const searchNavigation = useMemo(
+    () => ({ entry: searchEntry, activation: searchActivation }),
+    [searchEntry, searchActivation],
+  );
+  useSettingsSectionTarget(
+    searchEntry?.targetId ?? null,
+    contentScrollRef,
+    searchParams.toString() + ':' + searchActivation,
+    searchEntry?.fallbackTargetId,
+  );
 
   // The plugin catalog moved to the top-level /plugins route. Keep old links
   // working without leaving a second plugin management UI under Settings.
   if (shouldRedirectToPlugins) return <Navigate to="/plugins" replace />;
 
   return (
+    <SettingsSearchNavigationContext.Provider value={searchNavigation}>
     <div
       className="h-full w-full overflow-hidden bg-[var(--settings-bg)]"
       role="main"
@@ -220,8 +247,10 @@ export function SettingsView() {
           {/* Tab list —— 全部是普通 cell(「IM 机器人」的分栏切换在其页面内部) */}
           <SettingsSidebarNav
             tabIds={visibleTabIds}
+            searchContext={searchContext}
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
+            onSelectSearchResult={handleSelectSearchResult}
           />
         </aside>
 
@@ -256,17 +285,17 @@ export function SettingsView() {
                 aria-labelledby="settings-tab-general"
               >
                 {/* Section — User Info (pb 18) */}
-                <section className="pb-[18px]" aria-label={t('settings.sections.user')}>
+                <section id="settings-search-target-general-user" className="pb-[18px]" aria-label={t('settings.sections.user')}>
                   <UserProfileCard />
                 </section>
 
                 {/* Section — Appearance (py 18) */}
-                <section className="py-[18px]" aria-label={t('settings.sections.appearance')}>
+                <section id="settings-search-target-general-appearance" className="py-[18px]" aria-label={t('settings.sections.appearance')}>
                   <AppearanceSection />
                 </section>
 
                 {/* Section — Language (py 18) */}
-                <section className="py-[18px]" aria-label={t('settings.sections.language')}>
+                <section id="settings-search-target-general-language" className="py-[18px]" aria-label={t('settings.sections.language')}>
                   <LanguageSection />
                 </section>
 
@@ -327,13 +356,13 @@ export function SettingsView() {
                 )}
 
                 {!isAwbProductModeEnabled() && (
-                  <section className="py-[18px]" aria-label={t('settings.sections.gitSafety')}>
+                  <section id="settings-search-target-general-git-safety" className="py-[18px]" aria-label={t('settings.sections.gitSafety')}>
                     <GitSafetySection />
                   </section>
                 )}
 
                 {!isAwbProductModeEnabled() && (
-                  <section className="py-[18px]" aria-label={t('settings.sections.experimental')}>
+                  <section id="settings-search-target-general-experimental" className="py-[18px]" aria-label={t('settings.sections.experimental')}>
                     <ExperimentalSection />
                   </section>
                 )}
@@ -372,13 +401,13 @@ export function SettingsView() {
                 id="settings-panel-personalization"
                 aria-labelledby="settings-tab-personalization"
               >
-                <section className="pb-[18px]" aria-label={t('settings.sections.personalization')}>
+                <section id="settings-search-target-personalization-user-prompt" className="pb-[18px]" aria-label={t('settings.sections.personalization')}>
                   <UserPromptSection />
                 </section>
-                <section className="pb-[18px]" aria-label={t('settings.sections.memory')}>
+                <section id="settings-search-target-personalization-memory" className="pb-[18px]" aria-label={t('settings.sections.memory')}>
                   <MemorySection />
                 </section>
-                <section className="pb-[18px]" aria-label={t('settings.sections.subagentModels')}>
+                <section id="settings-search-target-personalization-subagents" className="pb-[18px]" aria-label={t('settings.sections.subagentModels')}>
                   <SubagentModelSection key={`subagent-models:${mode}:${dataOwnerId ?? 'none'}`} />
                 </section>
                 {!isAwbProductModeEnabled() && (
@@ -390,26 +419,26 @@ export function SettingsView() {
                     <ContactsSection key={`contacts:${dataOwnerId ?? 'none'}`} />
                   </section>
                 )}
-                <section className="pb-[18px]" aria-label={t('settings.sections.compaction')}>
+                <section id="settings-search-target-personalization-compaction" className="pb-[18px]" aria-label={t('settings.sections.compaction')}>
                   <CompactionSection key={`compaction:${mode}:${dataOwnerId ?? 'none'}`} />
                 </section>
                 {!isAwbProductModeEnabled() && (
-                  <section className="pb-[18px]" aria-label={t('settings.sections.terminalShell')}>
+                  <section id="settings-search-target-personalization-terminal-shell" className="pb-[18px]" aria-label={t('settings.sections.terminalShell')}>
                     <TerminalShellSection />
                   </section>
                 )}
                 {/* 消息流链接/HTML 文件左键的默认打开位置(内置侧边栏 / 系统浏览器) */}
-                <section className="pb-[18px]" aria-label={t('settings.sections.linkOpen')}>
+                <section id="settings-search-target-personalization-link-open" className="pb-[18px]" aria-label={t('settings.sections.linkOpen')}>
                   <LinkOpenSection />
                 </section>
                 {/* 流式输出淡入动效开关(默认开;reduced-motion 时无条件关) */}
-                <section className="pb-[18px]" aria-label={t('settings.sections.streamFade')}>
+                <section id="settings-search-target-personalization-stream-fade" className="pb-[18px]" aria-label={t('settings.sections.streamFade')}>
                   <StreamFadeSection />
                 </section>
                 {/* "小技巧" section —— TipsSection 内部把多个功能性 cell
                     (SilentEncryptedRetryCell / ChatEmbeddingCell) 装在一个共享灰底 container,
                     形态跟 MemorySection 对齐 (单标题 + 多 cell + divider)。 */}
-                <section className="pb-[18px]" aria-label={t('settings.sections.compatMode')}>
+                <section id="settings-search-target-personalization-tips" className="pb-[18px]" aria-label={t('settings.sections.compatMode')}>
                   <TipsSection />
                 </section>
               </div>
@@ -552,5 +581,6 @@ export function SettingsView() {
       </div>
       <HelpAssistantPanel open={helpAssistantOpen} onClose={() => setHelpAssistantOpen(false)} />
     </div>
+    </SettingsSearchNavigationContext.Provider>
   );
 }

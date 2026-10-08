@@ -260,7 +260,7 @@ export function StorageManagementCard() {
       <div className="flex flex-col gap-2 px-[18px] py-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-13 text-[var(--settings-section-sublabel)]">
+            <span id="settings-search-settings-about-storage-cleanupLabel" className="text-13 text-[var(--settings-section-sublabel)]">
               {t('settings.about.storage.cleanupLabel')}
             </span>
             <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
@@ -355,7 +355,7 @@ export function StorageManagementCard() {
       <div className="flex flex-col gap-1.5 px-[18px] py-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-13 text-[var(--settings-section-sublabel)]">
+            <span id="settings-search-settings-about-storage-reconcileLabel" className="text-13 text-[var(--settings-section-sublabel)]">
               {t('settings.about.storage.reconcileLabel')}
             </span>
             <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">

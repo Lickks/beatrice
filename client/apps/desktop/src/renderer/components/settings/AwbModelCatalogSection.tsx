@@ -40,7 +40,10 @@ export function AwbModelCatalogSection() {
 
   return (
     <div className="flex flex-col gap-3">
-      <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
+      <h2
+        id="settings-search-awb-model-catalog"
+        className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]"
+      >
         {t('settings.awb.catalog.title')}
       </h2>
 

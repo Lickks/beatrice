@@ -601,6 +601,7 @@ export function SubagentModelSection() {
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 flex-col gap-1">
                   <p
+                    id="settings-search-settings-subagentModels-smartRouting-label"
                     className="text-13 font-medium text-[var(--settings-section-sublabel)]"
                     style={{ letterSpacing: '0.12px' }}
                   >
