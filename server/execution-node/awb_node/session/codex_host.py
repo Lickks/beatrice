@@ -128,34 +128,50 @@ _CODEX_HOME_REL = ("home", ".xdt-server", "v1", "codex-home")
 
 # codex ≥0.156 不把 app-server socket 建在 ``--listen unix://PATH`` 指定处：真 socket
 # 固定落在 ``/tmp/codex-daemon-<uid>/<hash>``（不认 TMPDIR），PATH 只是指过去的符号
-# 链接。沙箱的 /tmp 是私有 tmpfs，节点顺着链接找不到目标，daemon 永远等不到就绪。
-# 所以把 operator 树里的一个目录挂到沙箱内这个固定路径，节点侧同名路径再软链到同一
-# 目录：链接在沙箱内外解析到同一个 inode，socket 实际落在本人树里（0700）。
-_CODEX_DAEMON_TMP_DIR = "codex-daemon-{uid}"
+# 链接。沙箱的 /tmp 是私有 tmpfs，所以把节点侧一个目录挂到沙箱内这个固定路径。
+#
+# 这个目录只给 Server 连（方案 S8）：app-server 会把托管的平台 token 交给任何连上来的
+# 连接（``getAuthStatus``），而 agent 与 daemon 同 uid 同沙箱。所以——
+# * 目录放在平台侧 ``data_dir/codex-daemon/<operator>/``，父目录 root 0700：留在
+#   operator 树里（整棵 rw 绑进沙箱）的话，agent 能把它改名、换成自己的目录；
+# * daemon 绑好 socket 之后目录收归 ``root:root 0700``，沙箱里列不了也连不上，
+#   daemon 自己握着监听 fd 不受影响（实测 E12/E13）；重新拉起前再交还 operator；
+# * Server 直连这个目录里的真 socket，不经 operator 树里那条 codex 建的符号链接
+#   （agent 能把它指向自己的监听）。
+_CODEX_DAEMON_SANDBOX_DIR = "/tmp/codex-daemon-{uid}"
 
 
-def prepare_daemon_tmp_dir(
-    sock_dir: Path,
-    uid: int,
-    gid: int,
-    *,
-    node_tmp: Path = Path("/tmp"),
-) -> tuple[Path, str]:
-    """Create the operator-owned socket dir and the node-side alias; return
-    ``(host_dir, sandbox_path)`` for the bwrap tmp bind."""
-    host_dir = sock_dir / "daemon"
-    host_dir.mkdir(parents=True, exist_ok=True)
+def prepare_daemon_dir(host_dir: Path, uid: int, gid: int) -> str:
+    """Hand the (platform-side) socket dir to the operator for one spawn; clear
+    sockets left by a previous daemon. Returns the sandbox mount point."""
+    host_dir.parent.mkdir(parents=True, exist_ok=True)
+    os.chown(host_dir.parent, 0, 0)
+    host_dir.parent.chmod(0o700)
+    host_dir.mkdir(exist_ok=True)
+    for entry in host_dir.iterdir():
+        if entry.is_socket():
+            entry.unlink()
     os.chown(host_dir, uid, gid)
     host_dir.chmod(0o700)
-    name = _CODEX_DAEMON_TMP_DIR.format(uid=uid)
-    alias = node_tmp / name
-    if not (alias.is_symlink() and Path(os.readlink(alias)) == host_dir):
-        if alias.is_symlink() or alias.is_file():
-            alias.unlink()
-        elif alias.exists():
-            shutil.rmtree(alias)
-        alias.symlink_to(host_dir, target_is_directory=True)
-    return host_dir, f"/tmp/{name}"
+    return _CODEX_DAEMON_SANDBOX_DIR.format(uid=uid)
+
+
+def lock_daemon_dir(host_dir: Path) -> None:
+    """Take the socket dir back once the daemon listens: only root gets in."""
+    os.chown(host_dir, 0, 0)
+    host_dir.chmod(0o700)
+
+
+def daemon_socket(host_dir: Path) -> Path | None:
+    """The daemon's real control socket inside ``host_dir`` (None if not bound)."""
+    try:
+        entries = list(host_dir.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if not entry.is_symlink() and entry.is_socket():
+            return entry
+    return None
 
 
 def resolve_codex_bin() -> str:
@@ -214,6 +230,29 @@ class CodexError(RuntimeError):
 #: 越出这个 operator 的工作区根**。桥是 operator 送进来的东西，不验等于让改过的
 #: 客户端自己点名 cwd。
 _WORKDIR_FIELDS = frozenset({"cwd", "runtimeWorkspaceRoots", "cwds"})
+
+
+# ── 账号面：桥上行只放行读余量 ─────────────────────────────────────────────
+#
+# 订阅模式下 daemon 握着平台 token（托管模式），而 app-server 对任何连接都不设防：
+# ``getAuthStatus {includeToken}`` 原样交出 token，``account/logout`` 能把全员登出，
+# ``account/login/start`` 能换账号，``account/rateLimitResetCredit/consume`` 花的是
+# 平台的 credits，``account/read`` 回平台账号的邮箱（实测 E10）。桌面只用得到读余量。
+# ``account/`` 整个前缀按白名单放，codex 以后加的账号方法默认就挡住；外加 v1 的
+# 认证类方法名（不在 ``account/`` 下）。
+_ACCOUNT_METHOD_ALLOW = frozenset({"account/rateLimits/read"})
+_LEGACY_AUTH_METHODS = frozenset(
+    {"getAuthStatus", "loginApiKey", "loginChatGpt", "cancelLoginChatGpt", "logoutChatGpt"}
+)
+_TOKEN_REFRESH_METHOD = "account/chatgptAuthTokens/refresh"
+
+
+def is_blocked_upstream_method(method: Any) -> bool:
+    if not isinstance(method, str):
+        return False
+    if method in _LEGACY_AUTH_METHODS:
+        return True
+    return method.startswith("account/") and method not in _ACCOUNT_METHOD_ALLOW
 
 
 # ── 额度闸:上行「新建会话 / 开新一轮」的请求要过 token 额度 ────────────────
@@ -352,6 +391,9 @@ class CodexHost:
         # 绑定的 socket 路径。
         self._spawn_locks = OperatorSpawnLocks()
         self.update_gate: Callable[[], bool] | None = None
+        # 订阅模式下最近一次交给各 operator daemon 的 access token：daemon 回头说它
+        # 401 了，平台就知道「坏的是哪一张」，文件里已经换过就不必再续一次。
+        self._issued_tokens: dict[str, str] = {}
 
     # ------------------------------------------------------------------ #
     # Config / capability
@@ -370,15 +412,20 @@ class CodexHost:
         return resolve_codex_bin()
 
     def socket_path(self, operator_id: str, op: Operator | None = None) -> Path:
-        """Per-operator control socket, under the operator's own state tree.
-
-        传给 ``app-server --listen unix://PATH``。codex ≥0.156 在这里放的是指向
-        ``/tmp/codex-daemon-<uid>/`` 的符号链接，靠 ``prepare_daemon_tmp_dir``
-        让它在节点侧也能解析。
+        """The ``--listen unix://PATH`` argument (also how stale daemons are matched
+        by command line). codex ≥0.156 only drops a symlink here, inside the
+        operator's tree — never connect through it; use ``control_socket``.
         """
         if op is not None and op.home_dir:
             return Path(op.home_dir).parent / "state" / "codex" / f"{operator_id}.sock"
         return self._settings.data_dir / "codex" / f"{operator_id}.sock"
+
+    def daemon_dir(self, operator_id: str) -> Path:
+        """Platform-side dir the daemon binds its real socket in (see ``prepare_daemon_dir``)."""
+        return self._settings.data_dir / "codex-daemon" / operator_id
+
+    def control_socket(self, operator_id: str) -> Path | None:
+        return daemon_socket(self.daemon_dir(operator_id))
 
     def log_path(self, operator_id: str, op: Operator | None = None) -> Path:
         """Subsystem-named log (``codex.log``) — see ``CcMgrHost.log_path``.
@@ -409,7 +456,8 @@ class CodexHost:
         return daemon_probe.unix_socket_alive(sock, hello=_PROBE_HELLO)
 
     def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
-        return self._daemon_socket_alive(self.socket_path(operator_id, op))
+        sock = self.control_socket(operator_id)
+        return sock is not None and self._daemon_socket_alive(sock)
 
     def _apply_smart_routing(
         self,
@@ -498,8 +546,7 @@ class CodexHost:
         按 op 传 operator——不传的话 `list_models` 会跳过模型分组过滤,把全量目录
         当候选来源,让智能调配绕开管理员配的模型分组白名单。
 
-        读不到时返回空表 —— 订阅模式的目录尚未实现,``select_smart_subagent_candidates``
-        会用 bundled 目录兜底(那本就是订阅模式的白名单)。
+        读不到时返回空表,``select_smart_subagent_candidates`` 会用 bundled 目录兜底。
         """
         try:
             from awb_common.engine import models as modelsmod
@@ -554,24 +601,25 @@ class CodexHost:
         with self._spawn_locks.lock(op_id):
             if self.update_gate is not None and self.update_gate():
                 raise CodexError("Codex is updating", "engine_updating")
+            control = self.control_socket(op_id)
             if self._daemon_running(op_id, op):
-                return sock
+                return control
 
             # socket 探测(含它自己的重试)都没连上,不代表 daemon 真死了——它的
             # 事件循环可能只是正忙(比如正在处理另一条会话的 kill/腾位)。误判
             # "没在跑"就会 SIGTERM 掉整个 operator 共享的 daemon,牵连杀掉所有
             # 其它活着的会话,包括触发这次探测的那一个。先看进程还在不在,
             # 还在就按更宽的预算等 socket 恢复,而不是直接杀掉重建。
-            if self._daemon_process_alive(op_id, sock):
+            if control is not None and self._daemon_process_alive(op_id, sock):
                 settled, waited_s = daemon_probe.wait_for_socket_alive(
-                    sock,
+                    control,
                     hello=_PROBE_HELLO,
                     process_alive=lambda: self._daemon_process_alive(op_id, sock),
                     budget_s=_STUCK_DAEMON_WAIT_SEC,
                     poll_interval_s=_STUCK_DAEMON_POLL_SEC,
                 )
                 if settled:
-                    return sock
+                    return control
                 log.warning(
                     "codex daemon socket unreachable after %.1fs (operator=%s); restarting",
                     waited_s, op_id,
@@ -638,8 +686,8 @@ class CodexHost:
         migrate_daemon_log_layout(sock_dir.parent, "codex")
 
         # --ws-auth/--ws-token-file 不加:codex --help 把它们标为"非 loopback
-        # listener 用"(给 ws://IP:PORT 这种网络暴露的绑定用的);unix socket
-        # 本身就是文件系统权限门(0600、属主=起进程的 operator),等效 loopback。
+        # listener 用"(给 ws://IP:PORT 这种网络暴露的绑定用的)。unix socket 的门是
+        # 文件系统权限:就绪后 socket 目录收归 root(见 prepare_daemon_dir 上方注释)。
         cmd = [self._bin_path, "app-server", "--listen", f"unix://{sock}"]
         log_file = self.log_path(operator_id, op)
         log_file.parent.mkdir(parents=True, exist_ok=True)
@@ -649,19 +697,20 @@ class CodexHost:
         ensure_os_tree(op, self._settings)
         child_env = self._build_daemon_env(op, operator_id)
 
-        # 凭证：每次 spawn 前把该 operator 的 auth.json 按当前 engine_auth 模式写到
-        # 平台侧（operator 树之外），再用 ro-bind 覆盖进 $CODEX_HOME。这一步不能靠
-        # 文件权限代替：$CODEX_HOME 必须归 operator（codex 每轮要在顶层写十几项，
-        # 只读会让它自己起不来），而 unlink 只看目录写权限——放在里面的文件不管什么
-        # mode，operator 都能删掉重写。实测过：不挂 ro-bind 时 operator 能写自己的
-        # auth.json，订阅凭证就被换掉了。
-        #
-        # provider 锁不在文件里了，改走下面 cmd 的 ``-c`` session flag。
+        # 订阅模式：daemon 起来后经 JSON-RPC 拿平台 token（托管模式，见 codex_auth），
+        # 不落 operator 能碰的盘、不进 env。先取到手再 spawn——没有身份就不起（fail closed）。
+        login: dict[str, Any] | None = None
+        if self._is_subscription_mode():
+            try:
+                login = codex_auth.current_login()
+            except codex_auth.CodexAuthError as e:
+                log_handle.close()
+                raise CodexError(e.message, e.code) from e
+
         ident = operator_identity(op, self._settings)
+        daemon_dir = self.daemon_dir(operator_id)
         try:
-            daemon_dir, sandbox_daemon_dir = prepare_daemon_tmp_dir(
-                sock_dir, ident.unix_uid, ident.unix_gid
-            )
+            sandbox_daemon_dir = prepare_daemon_dir(daemon_dir, ident.unix_uid, ident.unix_gid)
         except OSError as e:
             log_handle.close()
             raise CodexError(f"codex daemon socket dir setup failed: {e}", "codex_spawn_failed") from e
@@ -669,27 +718,11 @@ class CodexHost:
         proxy = ensure_codex_proxy_for_operator(operator_id)
         if proxy is not None:
             gateway_url = proxy.listen_url
-        codex_auth.sync_credentials_for_operator(
-            operator_id, root=Path(op.personal_root), gid=ident.unix_gid, gateway_base_url=gateway_url
-        )
-        ro_bind_pairs = codex_auth.extra_ro_bind_pairs_for_operator(
-            Path(op.personal_root), operator_id
-        )
-        if self._is_subscription_mode() and not ro_bind_pairs:
-            # 订阅模式的凭证就是那个 auth.json，sync 之后它必须存在——没有等于
-            # codex 起在一份没有身份的配置上。网关模式则本就没有文件（token 由
-            # 环回 proxy 注入），所以只对订阅模式 fail closed。
-            raise CodexError(
-                "codex 订阅凭证锁未就绪：没有可 ro-bind 的 auth.json，拒绝 spawn",
-                "codex_credential_lock_missing",
-            )
 
-        # provider 锁：把出口 provider 钉在 session flag 层（见 codex_auth.
-        # provider_config_overrides）。这一层在 config.toml 的 user 层之上、且能
-        # 穿过 config/batchWrite 重载，所以 operator 就算把 config.toml 改成指向
-        # 别的 base_url 也带不走这家 daemon——实测八种撬法全落在被钉的端口上。
-        # 放在这里而不是 config.toml 里，同时换来插件可装：codex 的插件启用与
-        # hook 信任只能写 config.toml，那个文件必须是 operator/codex 自有的。
+        # provider 锁：把出口钉在 session flag 层（见 codex_auth.provider_config_overrides）。
+        # 这一层在 config.toml 的 user 层之上、且能穿过 config/batchWrite 重载，operator
+        # 改自己的 config.toml 带不走这家 daemon。放在这里而不是 config.toml 里，同时换来
+        # 插件可装：codex 的插件启用与 hook 信任只能写 config.toml。
         cmd += self._provider_pin_args(gateway_url)
 
         # 「Codex 智能调配」：开关打开时把扩展目录交给 codex，让它能在原生 Sol/Terra
@@ -698,7 +731,7 @@ class CodexHost:
         # 一个布尔，改它不能扩大可用模型范围。关掉/无候选时清掉旧目录，避免 codex 继续
         # 读上一版。
         cmd, ro_bind_pairs = self._apply_smart_routing(
-            cmd, ro_bind_pairs, operator_id=operator_id, op=op, gid=ident.unix_gid
+            cmd, [], operator_id=operator_id, op=op, gid=ident.unix_gid
         )
 
         try:
@@ -735,9 +768,19 @@ class CodexHost:
                     f"codex daemon exited early (exit={proc.returncode}); log tail:\n{tail}",
                     "codex_exited",
                 )
-            if sock.exists():
+            control = daemon_socket(daemon_dir)
+            if control is not None and self._daemon_socket_alive(control):
+                try:
+                    lock_daemon_dir(daemon_dir)
+                    if login is not None:
+                        self._hosted_login(operator_id, control, login)
+                except (OSError, CodexError) as e:
+                    self.stop_daemon(operator_id)
+                    if isinstance(e, CodexError):
+                        raise
+                    raise CodexError(f"codex daemon socket dir lock failed: {e}", "codex_spawn_failed") from e
                 log.info("codex daemon ready operator=%s", operator_id)
-                return sock
+                return control
             time.sleep(_DAEMON_READY_POLL_SEC)
 
         tail = self._tail_log(operator_id, op, 20)
@@ -746,6 +789,41 @@ class CodexHost:
             f"codex daemon did not become ready in {_DAEMON_READY_TIMEOUT_SEC}s; log tail:\n{tail}",
             "codex_timeout",
         )
+
+    def _hosted_login(self, operator_id: str, control: Path, login: dict[str, Any]) -> None:
+        """Hand the platform token to a fresh daemon (``chatgptAuthTokens``).
+
+        Login is process-wide (实测 E9), so one connection right after spawn covers
+        every later bridge. Failing here fails the spawn: a subscription daemon
+        without an identity must not be handed out."""
+        from websockets.sync.client import unix_connect
+
+        deadline = time.monotonic() + 10.0
+        try:
+            with unix_connect(
+                str(control), uri="ws://localhost/", compression=None, ping_interval=None,
+                open_timeout=5.0, close_timeout=1.0,
+            ) as ws:
+                self._ws_rpc(ws, 1, "initialize", {"clientInfo": {"name": "awb-node", "version": "1"}}, deadline)
+                self._ws_rpc(
+                    ws, 2, "account/login/start",
+                    {"type": "chatgptAuthTokens", **codex_auth.hosted_tokens(login)}, deadline,
+                )
+            self._issued_tokens[operator_id] = login["accessToken"]
+        except CodexError as e:
+            raise CodexError(f"codex subscription login failed: {e}", "codex_subscription_login_failed") from e
+        except Exception as e:  # noqa: BLE001
+            raise CodexError(f"codex subscription login failed: {e}", "codex_subscription_login_failed") from e
+
+    def _refreshed_tokens(self, operator_id: str) -> dict[str, Any]:
+        """Answer a daemon's ``account/chatgptAuthTokens/refresh`` (it got a 401)."""
+        if not self._is_subscription_mode():
+            raise CodexError("codex is not in subscription mode", "codex_not_subscription")
+        login = codex_auth.refresh(stale_access_token=self._issued_tokens.get(operator_id))
+        if login is None:
+            raise CodexError("平台 Codex 订阅登录续期失败，请管理员在节点上重新 codex login", "codex_refresh_failed")
+        self._issued_tokens[operator_id] = login["accessToken"]
+        return codex_auth.hosted_tokens(login)
 
     def _tail_log(self, operator_id: str, op: Operator | None, lines: int = 20) -> str:
         p = self.log_path(operator_id, op)
@@ -819,24 +897,21 @@ class CodexHost:
         with self._spawn_locks.all([op.id for op in operators] + list(self._procs)):
             stopped = self.stop_all()
             for op in operators:
-                sock = self.socket_path(op.id, op)
-                if self._daemon_socket_alive(sock):
-                    self._kill_stale_daemons(op.id, sock)
+                if self._daemon_running(op.id, op):
+                    self._kill_stale_daemons(op.id, self.socket_path(op.id, op))
                     stopped += 1
             deadline = time.monotonic() + _STOP_GRACE_SEC
             while time.monotonic() < deadline:
-                if not any(self._daemon_socket_alive(self.socket_path(op.id, op)) for op in operators):
+                if not any(self._daemon_running(op.id, op) for op in operators):
                     break
                 time.sleep(0.1)
             for op in operators:
-                sock = self.socket_path(op.id, op)
-                if self._daemon_socket_alive(sock):
-                    self._kill_stale_daemons(op.id, sock, sig=signal.SIGKILL)
+                if self._daemon_running(op.id, op):
+                    self._kill_stale_daemons(op.id, self.socket_path(op.id, op), sig=signal.SIGKILL)
             for op in operators:
-                sock = self.socket_path(op.id, op)
-                if self._daemon_socket_alive(sock):
+                if self._daemon_running(op.id, op):
                     raise CodexError(f"codex daemon still listening for {op.id}", "engine_takeover_failed")
-                sock.unlink(missing_ok=True)
+                self.socket_path(op.id, op).unlink(missing_ok=True)
             return stopped
 
     def status(self, only_operator_id: str | None = None) -> dict[str, Any]:
@@ -853,7 +928,7 @@ class CodexHost:
                         "operator": operator_id,
                         "pid": proc.pid,
                         "alive": proc.poll() is None,
-                        "socket": str(self.socket_path(operator_id, self._op_refs.get(operator_id))),
+                        "socket": str(self.control_socket(operator_id) or ""),
                     }
                 )
         return {"enabled": True, "daemons": daemons}
@@ -884,25 +959,13 @@ class CodexHost:
 
         同步实现(不是 async),供线程池里的回收扫描与 ``node_ops`` 同步调用点复用。
         """
-        if isinstance(operator, str):
-            op_id = operator
-            op: Operator | None = None
-        else:
-            op_id = operator.id
-            op = operator
+        op_id = operator if isinstance(operator, str) else operator.id
         with self._lock:
             proc = self._procs.get(op_id)
-            # 只给了 operator id 时必须从登记表取回 op —— socket_path 靠 op 里的
-            # home_dir 才能拼出真正的 per-operator 路径；拿 None 会退化成 data_dir
-            # 下的兜底路径，那条 socket 根本不存在，于是所有 RPC 都静默失败成
-            # "codex socket unavailable"（回收扫描/session_stop/资源快照一起哑掉）。
-            # cc-mgr 的 request() 同样在这里查 _op_refs。
-            if op is None:
-                op = self._op_refs.get(op_id)
-        sock = self.socket_path(op_id, op)
+        sock = self.control_socket(op_id)
         if proc is None or proc.poll() is not None:
             raise CodexError("codex daemon not running", "codex_not_running")
-        if not sock.exists():
+        if sock is None:
             raise CodexError("codex socket unavailable", "codex_socket_unavailable")
 
         from websockets.sync.client import unix_connect
@@ -970,8 +1033,8 @@ class CodexHost:
 
         Public because a caller that only needs to decide "is there anything to
         apply this to, or does it wait for the next spawn" should not have to
-        reach into ``_daemon_running``. Socket-connect based, so it is correct
-        after a Server restart too (see ``_daemon_socket_alive``).
+        reach into the probes. Socket-connect based, so it is correct after a
+        Server restart too (see ``_daemon_socket_alive``).
         """
         return self._daemon_running(operator.id, operator)
 
@@ -1125,20 +1188,13 @@ class CodexHost:
         宁可不回收/不显示,也不冒误伤风险),deadline 到了把已拿到的部分返回,
         绝不挂死。
         """
-        if isinstance(operator, str):
-            op_id = operator
-            op: Operator | None = None
-        else:
-            op_id = operator.id
-            op = operator
+        op_id = operator if isinstance(operator, str) else operator.id
         with self._lock:
             proc = self._procs.get(op_id)
-            if op is None:
-                op = self._op_refs.get(op_id)
-        sock = self.socket_path(op_id, op)
+        sock = self.control_socket(op_id)
         if proc is None or proc.poll() is not None:
             raise CodexError("codex daemon not running", "codex_not_running")
-        if not sock.exists():
+        if sock is None:
             raise CodexError("codex socket unavailable", "codex_socket_unavailable")
 
         # thread/loaded/list 与逐 thread 的 thread/read 全部走同一条连接:
@@ -1297,6 +1353,21 @@ class CodexHost:
         approval_timers: dict[str, asyncio.Task[None]] = {}
         # 已由节点代答拒绝的请求：桌面迟到的应答不再转给 codex。
         approvals_expired: set[str] = set()
+        # codex 发来的 token 续期请求（key 同上）：节点自己应答，不下发桌面。
+        refresh_ids: set[str] = set()
+        refresh_tasks: set[asyncio.Task[None]] = set()
+
+        async def answer_token_refresh(request_id: Any) -> None:
+            try:
+                tokens = await asyncio.to_thread(self._refreshed_tokens, operator.id)
+                reply: dict[str, Any] = {"id": request_id, "result": tokens}
+            except CodexError as e:
+                log.error("codex token refresh failed operator=%s: %s", operator.id, e)
+                reply = {"id": request_id, "error": {"code": -32000, "message": str(e)}}
+            try:
+                await inner.send(json.dumps(reply))
+            except Exception:  # noqa: BLE001 —— 连接已断，这一轮随会话收场
+                pass
 
         async def expire_approval(key: str, request_id: Any, method: str) -> None:
             await asyncio.sleep(_CODEX_APPROVAL_TIMEOUT_SEC)
@@ -1334,10 +1405,31 @@ class CodexHost:
             try:
                 frame = json.loads(text)
             except (ValueError, TypeError):
-                await inner.send(text)
-                return
+                frame = None
             if not isinstance(frame, dict):
-                await inner.send(text)
+                # 过不了下面按字段 / 按方法的闸，就不转（JSON 数组批量帧会绕过方法黑名单）。
+                log.warning("codex bridge dropped non-object frame operator=%s", operator.id)
+                return
+            if "method" not in frame and "id" in frame and json.dumps(frame["id"]) in refresh_ids:
+                return  # 平台 token 的续期只由节点应答
+            if is_blocked_upstream_method(frame.get("method")):
+                log.warning(
+                    "codex bridge blocked method operator=%s method=%s", operator.id, frame.get("method")
+                )
+                if frame.get("id") is not None:
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "id": frame["id"],
+                                "error": {
+                                    "code": -32601,
+                                    "message": f"{frame.get('method')} is not available in Beatrice",
+                                    "data": {"code": "codex_method_blocked"},
+                                },
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
                 return
             if "method" not in frame and "id" in frame:
                 key = json.dumps(frame["id"])
@@ -1446,6 +1538,17 @@ class CodexHost:
                         # 结构化脱敏用不上;codex 协议目前也不预期走二进制帧。
                         await websocket.send_bytes(bytes(raw))
                         continue
+                    if _TOKEN_REFRESH_METHOD in raw:
+                        try:
+                            frame = json.loads(raw)
+                        except (ValueError, TypeError):
+                            frame = None
+                        if isinstance(frame, dict) and frame.get("method") == _TOKEN_REFRESH_METHOD:
+                            refresh_ids.add(json.dumps(frame.get("id")))
+                            task = asyncio.create_task(answer_token_refresh(frame.get("id")))
+                            refresh_tasks.add(task)
+                            task.add_done_callback(refresh_tasks.discard)
+                            continue
                     out = redact_json_line(raw, secrets)
                     await websocket.send_text(out)
                     watch_approval(raw)
@@ -1473,7 +1576,7 @@ class CodexHost:
         except asyncio.CancelledError:
             pass
         finally:
-            for timer in approval_timers.values():
+            for timer in [*approval_timers.values(), *refresh_tasks]:
                 timer.cancel()
             try:
                 await inner.close()

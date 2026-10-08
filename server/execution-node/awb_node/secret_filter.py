@@ -76,19 +76,15 @@ def collect_secret_values(extra: dict[str, str] | None = None) -> tuple[str, ...
     if isinstance(oauth, dict):
         _add(found, oauth.get("accessToken"))
         _add(found, oauth.get("refreshToken"))
-    # Codex 的平台 ChatGPT 凭证与 Claude 那份同等敏感,同样是平台维护、operator
-    # 拿不到的一份;idToken 也要收 —— account_id 就是从它解出来的,泄漏它等于泄漏
-    # 平台账号身份。
+    # Codex 的平台 ChatGPT 登录与 Claude 那份同等敏感：节点挂载的宿主 auth.json 里
+    # access / refresh / id token 都收（account_id 从 id_token 解得出来）。
     try:
         from awb_common.engine import codex_auth
 
-        codex_oauth = codex_auth.load_oauth(refresh_if_needed=False)
+        for value in codex_auth.secret_values():
+            _add(found, value)
     except Exception:  # noqa: BLE001
-        codex_oauth = None
-    if isinstance(codex_oauth, dict):
-        _add(found, codex_oauth.get("accessToken"))
-        _add(found, codex_oauth.get("refreshToken"))
-        _add(found, codex_oauth.get("idToken"))
+        pass
     values = tuple(sorted(found, key=len, reverse=True))
     if use_cache:
         _cached = (values, time.monotonic())

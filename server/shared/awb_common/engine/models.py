@@ -1128,6 +1128,54 @@ def list_models(
     }
 
 
+#: 订阅模式官方目录缓存：``(time.monotonic(), entries)``。目录每取一次要起一个 codex 进程。
+_CODEX_SUBSCRIPTION_CATALOG: tuple[float, list[dict[str, Any]]] | None = None
+_CODEX_SUBSCRIPTION_CATALOG_TTL_SEC = 300.0
+
+
+def _codex_subscription_models(*, force_refresh: bool = False) -> tuple[list[dict[str, Any]], str | None]:
+    """官方目录（``model/list``）映射成目录条目；失败时退回上一份成功的结果。"""
+    global _CODEX_SUBSCRIPTION_CATALOG
+    from awb_common.engine import codex_auth
+
+    cached = _CODEX_SUBSCRIPTION_CATALOG
+    if not force_refresh and cached is not None and time.monotonic() - cached[0] < _CODEX_SUBSCRIPTION_CATALOG_TTL_SEC:
+        return [dict(m) for m in cached[1]], None
+    try:
+        raw = codex_auth.model_list()
+    except codex_auth.CodexAuthError as e:
+        return ([dict(m) for m in cached[1]] if cached else []), e.message
+    entries: list[dict[str, Any]] = []
+    for item in raw:
+        mid = str(item.get("id") or item.get("model") or "").strip()
+        if not mid:
+            continue
+        reported = [
+            str(e.get("reasoningEffort"))
+            for e in item.get("supportedReasoningEfforts") or []
+            if isinstance(e, dict) and e.get("reasoningEffort")
+        ]
+        efforts = _valid_efforts(reported, engine=ENGINE_CODEX) or _effective_efforts(mid, None, engine=ENGINE_CODEX)
+        default = item.get("defaultReasoningEffort")
+        name = str(item.get("displayName") or mid)
+        entries.append(
+            {
+                "id": mid,
+                "name": name,
+                "display_name": name,
+                "context_window": _effective_context_window(mid, engine=ENGINE_CODEX),
+                "efforts": efforts,
+                "default_effort": default
+                if default in efforts
+                else _effective_default_effort(mid, efforts, engine=ENGINE_CODEX),
+                "effort_source": {"source": "reported"} if reported else _effort_source(mid, None, engine=ENGINE_CODEX),
+                "mode": "chat",
+            }
+        )
+    _CODEX_SUBSCRIPTION_CATALOG = (time.monotonic(), entries)
+    return [dict(m) for m in entries], None
+
+
 def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> dict[str, Any]:
     """Codex 版 list_models —— 与上面的 Claude 实现平行、互不改写。
 
@@ -1145,9 +1193,9 @@ def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> 
     窗口、推理档位都按 engine 各存一份（`engine=codex`），所以同一个 id 可以给两个
     引擎配出不同的样子。手工添加的模型也只注入到它所属的引擎。
 
-    订阅模式的官方目录解析器归 `codex_auth.py`（尚未落地）—— 这里如实返回空目录 +
-    明确 error，不编造数据，也不允许悄悄退回 Claude 的目录（那是明令禁止的
-    「读不到就退回 claude」兜底）。
+    订阅模式的目录是官方的：节点挂载的平台 codex 登录跑一次 ``model/list``
+    （``_codex_subscription_models``）。读不到如实返回空目录 + error，不退回网关目录，
+    也不退回 Claude 的目录。
     """
     from awb_common.engine import engine_auth
 
@@ -1160,12 +1208,16 @@ def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> 
 
     mode = engine_auth.get_mode(ENGINE_CODEX)
     if mode == engine_auth.MODE_SUBSCRIPTION:
+        models, err = _codex_subscription_models(force_refresh=force_refresh)
+        overrides = _catalog_overrides(ENGINE_CODEX, None)
+        apply_admin_overrides(models, inject_missing=False, engine=ENGINE_CODEX, overrides=overrides)
+        models = _visible(models)
         return {
-            "models": [],
-            "default_model": None,
-            "source": "subscription-unconfigured",
+            "models": models,
+            "default_model": models[0]["id"] if models else None,
+            "source": "subscription" if models else "subscription-unavailable",
             "gateway_base": None,
-            "error": "codex subscription catalog not implemented",
+            "error": err,
             "permission_modes": CODEX_PERMISSION_MODES,
             "effort_levels": CODEX_EFFORTS,
             "engine": "codex",

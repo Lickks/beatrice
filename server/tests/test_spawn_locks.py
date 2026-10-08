@@ -20,6 +20,8 @@ def test_ensure_daemon_locks_per_operator(host_type: type, monkeypatch: pytest.M
     monkeypatch.setattr(host_type, "enabled", property(lambda self: True))
     monkeypatch.setattr(host, "socket_path", lambda op_id, op: tmp_path / f"{op_id}.sock")
     monkeypatch.setattr(host, "_daemon_running", lambda op_id, op: True)
+    if host_type is CodexHost:  # codex 连平台侧目录里的真 socket，不经 socket_path
+        monkeypatch.setattr(host, "control_socket", lambda op_id: tmp_path / f"{op_id}.sock")
 
     def ensure_in_thread(op_id: str) -> threading.Event:
         done = threading.Event()

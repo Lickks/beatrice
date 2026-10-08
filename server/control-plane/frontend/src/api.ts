@@ -360,6 +360,76 @@ export function getNodeClaudeUsage(token: string, nodeId: string, force = false)
   return rpc<AdminData>(token, "admin_node_claude_usage", nodeParams(nodeId, { force }));
 }
 
+/** 节点挂载的宿主 Codex 登录（`codex login`）摘要，不含 token。 */
+export type CodexSubscriptionMeta = {
+  configured: boolean;
+  account_id: string | null;
+  plan_type: string | null;
+  /** epoch 毫秒 */
+  expires_at: number | null;
+  token_fingerprint: string | null;
+  source: string | null;
+  host_store: { mounted: boolean; path: string; writable: boolean; reason: string | null };
+};
+
+/** mode 的 "claude_subscription" 就是订阅模式（值名历史原因带 claude，两个引擎共用）。 */
+export type CodexCredentialStatus = {
+  mode: "gateway" | "claude_subscription";
+  ready: boolean;
+  status: string;
+  gateway_base: string | null;
+  error?: string | null;
+  subscription: CodexSubscriptionMeta;
+};
+
+export type CodexUsageWindow = {
+  used_percent: number;
+  limit_window_seconds: number | null;
+  /** epoch 秒 */
+  reset_at: number | null;
+};
+
+export type CodexUsage =
+  | { available: false; reason: string }
+  | {
+      available: true;
+      rate_limit: {
+        limit_reached: boolean;
+        /** 5 小时窗 */
+        primary_window: CodexUsageWindow | null;
+        /** 7 天窗 */
+        secondary_window: CodexUsageWindow | null;
+      };
+      plan_type: string | null;
+      credits: { balance: string | number | null; has_credits: boolean | null; unlimited: boolean | null } | null;
+    };
+
+export function getNodeCodexAuthStatus(token: string, nodeId: string) {
+  return rpc<CodexCredentialStatus>(token, "admin_node_codex_credential_status", nodeParams(nodeId));
+}
+
+/** 节点上没有 Codex 登录时 RPC 报错，message 是中文说明。 */
+export function syncNodeCodexAuth(token: string, nodeId: string) {
+  return rpc<CodexCredentialStatus & { daemons_stopped: number; synced: CodexSubscriptionMeta }>(
+    token, "admin_node_codex_credential_sync", nodeParams(nodeId));
+}
+
+export function verifyNodeCodexAuth(token: string, nodeId: string) {
+  return rpc<CodexCredentialStatus & {
+    verify: { ok: boolean; kind: string; detail: string; plan_type?: string | null; usage?: unknown };
+  }>(token, "admin_node_codex_credential_verify", nodeParams(nodeId));
+}
+
+/** 删除节点挂载的 Codex 登录文件。 */
+export function clearNodeCodexAuth(token: string, nodeId: string) {
+  return rpc<CodexCredentialStatus & { daemons_stopped: number }>(
+    token, "admin_node_codex_credential_clear", nodeParams(nodeId));
+}
+
+export function getNodeCodexUsage(token: string, nodeId: string) {
+  return rpc<CodexUsage>(token, "admin_node_codex_usage", nodeParams(nodeId));
+}
+
 export function refreshNodeModelCatalog(token: string, nodeId: string) {
   return rpc<AdminData>(token, "admin_node_model_catalog_refresh", nodeParams(nodeId));
 }

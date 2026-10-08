@@ -1268,15 +1268,23 @@ def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bo
 def status(engine: str = ENGINE_CLAUDE) -> EngineAuthStatus:
     """这个引擎的认证状态。engine 缺省 claude（既有调用方行为）。
 
-    网关分支两个引擎一样（网关 base/key 是平台共享的一份）；订阅分支两侧的凭证
-    载体不同：Claude 读宿主 `.claude` 登录，Codex 读平台 ChatGPT 主凭证（派生给
-    operator 的是最小副本）。
+    网关分支两个引擎一样（网关 base/key 是平台共享的一份）；订阅分支两侧都读宿主
+    登录：Claude 是挂进来的 `~/.claude`，Codex 是挂进来的 `~/.codex`。
     """
     from awb_common.admin import platform_settings as ps
 
     mode = get_mode(engine)
     gateway_base = ps.gateway_base() or None
-    unused_subscription = _unused_subscription_meta() if mode == MODE_GATEWAY else {}
+    unused_subscription: dict[str, Any] = {}
+    if mode == MODE_GATEWAY:
+        if engine == ENGINE_CODEX:
+            from awb_common.engine import codex_auth
+
+            unused_subscription = codex_auth.public_subscription_meta(codex_auth.read_login())
+            if unused_subscription["configured"]:
+                unused_subscription["unused_in_gateway"] = True
+        else:
+            unused_subscription = _unused_subscription_meta()
     if mode == MODE_GATEWAY:
         key = ps.gateway_api_key()
         if not gateway_base:
@@ -1355,17 +1363,12 @@ def status(engine: str = ENGINE_CLAUDE) -> EngineAuthStatus:
 
 
 def _codex_subscription_status(mode: str) -> EngineAuthStatus:
-    """Codex 订阅模式的认证状态。
-
-    凭证载体与 Claude 不同：Claude 是宿主 `.claude` 登录，Codex 是平台维护的
-    ChatGPT 主凭证（见 ``codex_auth``）。这里只报「配没配」，不加载/刷新 ——
-    codex 那条链路的凭证由 ``codex_auth.sync_credentials_for_operator`` 负责。
-    """
+    """Codex 订阅模式的认证状态：读节点挂载的宿主 ``codex login``（见 ``codex_auth``），
+    只看文件，不触发续期。"""
     try:
         from awb_common.engine import codex_auth
 
-        oauth = codex_auth.load_oauth(refresh_if_needed=False)
-        meta = codex_auth.public_subscription_meta(oauth)
+        meta = codex_auth.public_subscription_meta(codex_auth.read_login())
     except Exception as e:  # noqa: BLE001 — 状态查询不该抛
         return EngineAuthStatus(
             mode=mode,
@@ -1382,7 +1385,20 @@ def _codex_subscription_status(mode: str) -> EngineAuthStatus:
             status="missing_credentials",
             gateway_base=None,
             subscription=meta,
-            error="Codex 订阅模式已启用但平台未配置 ChatGPT 凭证",
+            error=(
+                "节点上没有 Codex 订阅登录。在物理机执行 codex login，"
+                f"把整个 ~/.codex 目录读写挂到容器 {meta['host_store']['path']}，再点「同步」。"
+            ),
+        )
+    store = meta["host_store"]
+    if not store.get("writable"):
+        return EngineAuthStatus(
+            mode=mode,
+            ready=False,
+            status="host_store_readonly",
+            gateway_base=None,
+            subscription=meta,
+            error=str(store.get("reason") or "Codex 登录目录不可写"),
         )
     return EngineAuthStatus(
         mode=mode,

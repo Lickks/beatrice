@@ -618,6 +618,11 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 "admin_node_claude_credential_sync": ("claude_credential_sync", {}),
                 "admin_node_claude_credential_verify": ("claude_credential_verify", {}),
                 "admin_node_claude_credential_clear": ("claude_credential_clear", {}),
+                "admin_node_codex_credential_status": ("codex_credential_status", {}),
+                "admin_node_codex_credential_sync": ("codex_credential_sync", {}),
+                "admin_node_codex_credential_verify": ("codex_credential_verify", {}),
+                "admin_node_codex_credential_clear": ("codex_credential_clear", {}),
+                "admin_node_codex_usage": ("codex_usage", {}),
                 "admin_node_session_list": ("session_list", {"user_id": user["id"]}),
             }
             for rpc_method, (node_method, params) in node_methods.items():

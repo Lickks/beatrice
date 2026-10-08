@@ -408,6 +408,8 @@ def test_takeover_stops_untracked_daemon(host_type: type, monkeypatch: pytest.Mo
     signals: list[object] = []
     monkeypatch.setattr(host, "socket_path", lambda *_: tmp_path / "daemon.sock")
     monkeypatch.setattr(host, "_daemon_socket_alive", lambda *_: alive["value"])
+    if host_type is CodexHost:  # codex 连平台侧目录里的真 socket，不经 socket_path
+        monkeypatch.setattr(host, "control_socket", lambda *_: tmp_path / "daemon.sock")
 
     def kill(*args: object, **kwargs: object) -> None:
         signals.append(kwargs.get("sig", "term"))

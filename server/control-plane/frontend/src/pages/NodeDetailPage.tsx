@@ -1,12 +1,13 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
-  clearNodeClaudeAuth, getNode, getNodeClaudeUsage, getNodePlatformSettings, getNodeRuntimeSnapshot,
+  clearNodeClaudeAuth, clearNodeCodexAuth, getNode, getNodeClaudeUsage, getNodeCodexUsage, getNodePlatformSettings, getNodeRuntimeSnapshot,
   listNodeSessions, refreshNodeModelCatalog, stopNodeSession,
-  syncNodeClaudeAuth, testNodeModelConnection, updateNode, verifyNodeClaudeAuth,
-  type AdminData, type ControlPlaneNode,
+  syncNodeClaudeAuth, syncNodeCodexAuth, testNodeModelConnection, updateNode, verifyNodeClaudeAuth, verifyNodeCodexAuth,
+  type AdminData, type CodexUsage, type ControlPlaneNode,
 } from "../api";
 import { useAuth } from "../auth";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { nodeStatus } from "../components/NodeSelect";
 import {
   ENGINES, OperatorResourceDetails, bytes, count, daemonTone, diskText, engineSplit, normalizeUser,
@@ -33,13 +34,35 @@ const USAGE_REASONS: Record<string, string> = {
   rate_limited: "上游用量端点限流，稍后再刷新。",
   empty: "上游没有返回可解析的用量窗口。",
 };
-/** 一条用量窗口：已用百分比 + 重置时间。窗口数据缺失时不渲染。 */
-function UsageMeter({ label, window: win }: { label: string; window: AdminData | null | undefined }) {
-  const used = number(pick(obj(win), "utilization"));
+const CODEX_USAGE_REASONS: Record<string, string> = {
+  gateway_mode_no_subscription: "节点 Codex 当前是网关认证，没有订阅余量可看。",
+  codex_usage_unavailable: "暂时读不到 Codex 订阅余量：节点还没同步 Codex 登录，或上游读取失败，稍后再刷新。",
+};
+/** 一条用量窗口：已用百分比 + 重置时间（epoch 秒）。窗口数据缺失时不渲染。字段名两个引擎不同，用 usedKey / resetKey 指定。 */
+function UsageMeter({ label, window: win, usedKey = "utilization", resetKey = "resetsAt" }: { label: string; window: AdminData | null | undefined; usedKey?: string; resetKey?: string }) {
+  const used = number(pick(obj(win), usedKey));
   if (used === null) return null;
-  const resets = number(pick(obj(win), "resetsAt"));
+  const resets = number(pick(obj(win), resetKey));
   return <div className="quota-row"><div className="row" style={{ justifyContent: "space-between" }}><span>{label}</span><strong>{used.toFixed(used >= 10 ? 0 : 1)}%</strong></div><progress max={100} value={Math.min(100, Math.max(0, used))} />{resets ? <span className="muted">重置于 {time(resets * 1000)}</span> : null}</div>;
 }
+/** 订阅余量卡片外壳：标题 + 刷新、错误、不可用原因；可用时渲染 children。 */
+function UsagePanel({ title, usage, error, loading, reasons, onRefresh, children }: { title: string; usage: AdminData | null; error: string; loading: boolean; reasons: Record<string, string>; onRefresh: () => void; children: ReactNode }) {
+  const available = pick(obj(usage), "available") === true;
+  return <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>{title}</h3></div><button className="secondary" disabled={loading} onClick={onRefresh}><IconRefresh />{loading ? "刷新中..." : "刷新余量"}</button></div>
+    <FieldError value={error} />
+    {!error && !available && <p className="muted">{reasons[String(pick(obj(usage), "reason") || "")] || (loading ? "读取中…" : "订阅余量不可用。")}</p>}
+    {available && children}
+  </section>;
+}
+function codexCredits(credits: AdminData | null | undefined): string { const c = obj(credits); if (c.unlimited === true) return "不限"; if (c.has_credits === false) return "无"; return c.balance != null ? String(c.balance) : "不可用"; }
+/** 两个引擎的订阅凭据操作。Codex 验证结果 ok=false 时不抛错，这里转成报错；清除要先二次确认（见页面里的 ConfirmDialog）。 */
+const CREDENTIALS = {
+  claude: { dir: "~/.claude", sync: syncNodeClaudeAuth, verify: verifyNodeClaudeAuth, clear: clearNodeClaudeAuth },
+  codex: {
+    dir: "~/.codex", sync: syncNodeCodexAuth, clear: clearNodeCodexAuth,
+    verify: async (token: string, nodeId: string) => { const result = await verifyNodeCodexAuth(token, nodeId); if (!result.verify?.ok) throw new Error(`Codex 凭据验证失败：${result.verify?.detail || "未知原因"}`); return result; },
+  },
+} as const;
 const SESSION_LABELS: Record<string, string> = { interrupted: "已中断", idle: "空闲" };
 /**
  * 配置同步异常时的告警文案，正常（已同步）返回 null 不占版面。
@@ -61,6 +84,8 @@ export default function NodeDetailPage() {
   const [tab, setTab] = useState<Tab>("resources"); const [node, setNode] = useState<ControlPlaneNode | null>(null); const [runtime, setRuntime] = useState<AdminData>({}); const [sessionData, setSessionData] = useState<AdminData>({}); const [settings, setSettings] = useState<AdminData>({});
   const [runtimeError, setRuntimeError] = useState(""); const [settingsError, setSettingsError] = useState(""); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
   const [usage, setUsage] = useState<AdminData | null>(null); const [usageError, setUsageError] = useState(""); const [usageLoading, setUsageLoading] = useState(false);
+  const [codexUsage, setCodexUsage] = useState<CodexUsage | null>(null); const [codexUsageError, setCodexUsageError] = useState(""); const [codexUsageLoading, setCodexUsageLoading] = useState(false);
+  const [confirmCodexClear, setConfirmCodexClear] = useState(false);
   const [name, setName] = useState(""); const [publicUrl, setPublicUrl] = useState("");
   const [sessionOffset, setSessionOffset] = useState(0); const [liveOnly, setLiveOnly] = useState(false); const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // 翻页只写这个 ref,不写 sessionOffset state 进 loadRuntime 的依赖 —— 否则每次翻页都会
@@ -71,10 +96,11 @@ export default function NodeDetailPage() {
   const loadRuntime = useCallback(async (refresh = false, offset = sessionOffsetRef.current) => { if (!token || !nodeId) return; try { const [snapshot, sessions] = await Promise.all([getNodeRuntimeSnapshot(token, nodeId, refresh), listNodeSessions(token, nodeId, SESSION_PAGE_SIZE, offset)]); setRuntime(snapshot); setSessionData(sessions); setRuntimeError(""); } catch (reason) { setRuntimeError(`运行数据不可用：${message(reason)}`); } }, [token, nodeId]);
   const gotoSessionPage = (offset: number) => { sessionOffsetRef.current = offset; setSessionOffset(offset); void loadRuntime(false, offset); };
   const loadUsage = useCallback(async (force = false) => { if (!token || !nodeId) return; setUsageLoading(true); try { setUsage(await getNodeClaudeUsage(token, nodeId, force)); setUsageError(""); } catch (reason) { setUsage(null); setUsageError(`订阅余量不可用：${message(reason)}`); } finally { setUsageLoading(false); } }, [token, nodeId]);
+  const loadCodexUsage = useCallback(async () => { if (!token || !nodeId) return; setCodexUsageLoading(true); try { setCodexUsage(await getNodeCodexUsage(token, nodeId)); setCodexUsageError(""); } catch (reason) { setCodexUsage(null); setCodexUsageError(`订阅余量不可用：${message(reason)}`); } finally { setCodexUsageLoading(false); } }, [token, nodeId]);
   const loadSettings = useCallback(async (refresh = false) => { if (!token || !nodeId) return; try { setSettings(await getNodePlatformSettings(token, nodeId, refresh)); setSettingsError(""); } catch (reason) { setSettingsError(`节点诊断数据不可用：${message(reason)}`); } }, [token, nodeId]);
   const refresh = useCallback(async () => { setError(""); await Promise.all([loadNode().catch((reason) => setError(message(reason))), loadRuntime(true), loadSettings()]); }, [loadNode, loadRuntime, loadSettings]);
   useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => { if (tab === "models") void loadUsage(); }, [tab, loadUsage]);
+  useEffect(() => { if (tab === "models") { void loadUsage(); void loadCodexUsage(); } }, [tab, loadUsage, loadCodexUsage]);
   const action = async (fn: () => Promise<any>, ok: string, reload: "runtime" | "settings" | "node" = "settings") => { setBusy(true); setError(""); setNotice(""); try { await fn(); setNotice(ok); if (reload === "runtime") await loadRuntime(true); else if (reload === "node") await loadNode(); else await loadSettings(true); } catch (reason) { setError(message(reason)); } finally { setBusy(false); } };
   const sessions = useMemo(() => rows(sessionData, "sessions"), [sessionData]); const sessionTotal = number(pick(sessionData, "total")) ?? sessions.length; const operators = useMemo(() => rows(runtime, "operators"), [runtime]);
   const users = useMemo(() => operators.map(normalizeUser), [operators]);
@@ -92,6 +118,7 @@ export default function NodeDetailPage() {
   const engines = obj(pick(settings, "engines") || {}); const engine = obj(pick(engines, "claude") || pick(settings, "engine") || {}); const subscription = obj(pick(engine, "subscription") || {});
   const memoryUsed = number(pick(resource, "memory.used_bytes", "memory_used_bytes")); const memoryTotal = number(pick(resource, "memory.total_bytes", "memory_total_bytes")); const memoryPercent = number(pick(resource, "memory.usage_percent", "memory_percent")) ?? (memoryUsed !== null && memoryTotal ? memoryUsed / memoryTotal * 100 : null);
   const sessionCount = sum(users.map((user) => user.sessionCount)); const processCount = sum(users.map((user) => user.processes));
+  const codexQuota = codexUsage?.available === true ? codexUsage : null;
   const visibleSessions = liveOnly ? sessions.filter(isLive) : sessions;
   const catalogOf = (engineKey: string) => { const bucket = obj(pick(settings, engineKey === "codex" ? "codex_catalog" : "catalog") || {}); return { source: pick(bucket, "source"), count: number(pick(bucket, "model_count")), error: pick(bucket, "error"), models: rows(bucket, "models") }; };
   // 账号行 + 展开明细行：明细行自己占一条横跨整行的表行。
@@ -122,21 +149,22 @@ export default function NodeDetailPage() {
       </>}
 
     {tab === "models" && <><FieldError value={settingsError} />
-      {ENGINES.map((item) => { const state = obj(pick(engines, item.key)); const bucket = catalogOf(item.key); return <section className="panel" key={item.key}><div className="row" style={{ justifyContent: "space-between" }}><div><h3>{item.label} 认证与模型</h3></div><div className="row"><span className="badge neutral">认证模式 {pick(state, "mode") || "不可用"}</span><span className={`badge ${pick(state, "ready") ? "ok" : "danger"}`}>{pick(state, "status") || "不可用"}</span></div></div>
+      {ENGINES.map((item) => { const state = obj(pick(engines, item.key)); const bucket = catalogOf(item.key); const auth = item.key === "claude" ? engine : state; const sub = item.key === "claude" ? subscription : obj(pick(state, "subscription")); const cred = CREDENTIALS[item.key]; return <section className="panel" key={item.key}><div className="row" style={{ justifyContent: "space-between" }}><div><h3>{item.label} 认证与模型</h3></div><div className="row"><span className="badge neutral">认证模式 {pick(state, "mode") || "不可用"}</span><span className={`badge ${pick(state, "ready") ? "ok" : "danger"}`}>{pick(state, "status") || "不可用"}</span></div></div>
         {pick(state, "error") && <p className="resource-warning">{String(pick(state, "error"))}</p>}
-        <dl className="node-facts"><div><dt>目录来源</dt><dd>{bucket.source || "还没探过"}</dd></div><div><dt>模型数</dt><dd>{bucket.count ?? "不可用"}</dd></div>{item.key === "claude" && <><div><dt>凭据已配置</dt><dd>{pick(subscription, "configured") === true ? (pick(engine, "mode") === "gateway" ? "已同步，当前未使用" : "是") : pick(engine, "mode") === "gateway" && pick(engine, "ready") ? "网关凭据就绪" : "否"}</dd></div><div><dt>宿主目录</dt><dd>{pick(subscription, "host_store.mounted") === true ? (pick(subscription, "host_store.writable") === true ? "已挂载，可写" : "已挂载，不可写") : "未挂载"}</dd></div><div><dt>订阅类型</dt><dd>{pick(subscription, "subscription_type") || "不可用"}</dd></div><div><dt>过期时间</dt><dd>{time(pick(subscription, "expires_at"))}</dd></div></>}</dl>
-        {item.key === "claude" && pick(engine, "mode") === "gateway" && pick(subscription, "configured") === true && <p className="resource-warning">Claude 订阅已同步，但当前是网关认证。到「设置 → 模型与认证」切换后才会使用。</p>}
-        {item.key === "claude" && pick(subscription, "host_store.mounted") === true && pick(subscription, "host_store.writable") !== true && <p className="resource-warning">{String(pick(subscription, "host_store.reason") || "宿主 Claude 登录目录不可写，请以读写方式挂载 ~/.claude。")}</p>}
-        <div className="row" style={{ margin: ".75rem 0" }}><button className="secondary" disabled={busy} onClick={() => void action(() => refreshNodeModelCatalog(token!, nodeId), "模型目录已重新探测")}><IconRefresh />重新探测目录</button>{item.key === "claude" && <><button className="secondary" disabled={busy} onClick={() => void action(() => syncNodeClaudeAuth(token!, nodeId), "已从节点 Claude 登录同步凭据")}>从节点 Claude 登录同步</button><button className="secondary" disabled={busy} onClick={() => void action(() => verifyNodeClaudeAuth(token!, nodeId), "Claude 凭据验证通过")}>验证凭据</button><button className="danger" disabled={busy} onClick={() => void action(() => clearNodeClaudeAuth(token!, nodeId), "Claude 凭据已清除")}>清除凭据</button></>}</div>
+        <dl className="node-facts"><div><dt>目录来源</dt><dd>{bucket.source || "还没探过"}</dd></div><div><dt>模型数</dt><dd>{bucket.count ?? "不可用"}</dd></div><div><dt>凭据已配置</dt><dd>{pick(sub, "configured") === true ? (pick(auth, "mode") === "gateway" ? "已同步，当前未使用" : "是") : pick(auth, "mode") === "gateway" && pick(auth, "ready") ? "网关凭据就绪" : "否"}</dd></div><div><dt>宿主目录</dt><dd>{pick(sub, "host_store.mounted") === true ? (pick(sub, "host_store.writable") === true ? "已挂载，可写" : "已挂载，不可写") : "未挂载"}{item.key === "codex" && pick(sub, "host_store.path") ? <><br /><span className="muted mono">{String(pick(sub, "host_store.path"))}</span></> : null}</dd></div>{item.key === "claude" ? <div><dt>订阅类型</dt><dd>{pick(sub, "subscription_type") || "不可用"}</dd></div> : <><div><dt>账号</dt><dd className="mono">{pick(sub, "account_id") || "不可用"}</dd></div><div><dt>套餐</dt><dd>{pick(sub, "plan_type") || "不可用"}</dd></div></>}<div><dt>过期时间</dt><dd>{time(pick(sub, "expires_at"))}</dd></div></dl>
+        {pick(auth, "mode") === "gateway" && pick(sub, "configured") === true && <p className="resource-warning">{item.label} 订阅已同步，但当前是网关认证。到「设置 → 模型与认证」切换后才会使用。</p>}
+        {pick(sub, "host_store.mounted") === true && pick(sub, "host_store.writable") !== true && <p className="resource-warning">{String(pick(sub, "host_store.reason") || `宿主 ${item.label} 登录目录不可写，请以读写方式挂载 ${cred.dir}。`)}</p>}
+        <div className="row" style={{ margin: ".75rem 0" }}><button className="secondary" disabled={busy} onClick={() => void action(() => refreshNodeModelCatalog(token!, nodeId), "模型目录已重新探测")}><IconRefresh />重新探测目录</button><button className="secondary" disabled={busy} onClick={() => void action(() => cred.sync(token!, nodeId), `已从节点 ${item.label} 登录同步凭据`)}>从节点 {item.label} 登录同步</button><button className="secondary" disabled={busy} onClick={() => void action(() => cred.verify(token!, nodeId), `${item.label} 凭据验证通过`)}>验证凭据</button><button className="danger" disabled={busy} onClick={() => item.key === "codex" ? setConfirmCodexClear(true) : void action(() => cred.clear(token!, nodeId), `${item.label} 凭据已清除`)}>清除凭据</button></div>
         {bucket.error && <p className="resource-warning">{String(bucket.error)}</p>}
         <DataTable headers={["模型", "显示名", "上下文", "默认 effort", "连接诊断"]} empty={`节点未返回 ${item.label} 模型目录`} data={bucket.models.map((model) => { const id = String(model.id || model.name || ""); return { cells: [<code>{id}</code>, model.display_name || model.name || "-", number(model.context_window)?.toLocaleString("zh-CN") || "不可用", model.default_effort || "-", <button className="secondary sm" disabled={busy || !id} onClick={() => void action(async () => { const result = await testNodeModelConnection(token!, nodeId, id); if (!result?.ok) throw new Error(String(result?.detail || result?.code || `${id} 连接测试失败`)); }, `${id} 连接测试通过`)}>测试</button>] }; })} />
       </section>; })}
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>Claude 订阅余量</h3></div><button className="secondary" disabled={usageLoading} onClick={() => void loadUsage(true)}><IconRefresh />{usageLoading ? "刷新中..." : "刷新余量"}</button></div>
-        <FieldError value={usageError} />
-        {!usageError && pick(obj(usage), "available") !== true && <p className="muted">{USAGE_REASONS[String(pick(obj(usage), "reason") || "")] || (usageLoading ? "读取中…" : "订阅余量不可用。")}</p>}
-        {pick(obj(usage), "available") === true && <><dl className="node-facts"><div><dt>套餐</dt><dd>{pick(obj(usage), "subscriptionType") || "不可用"}</dd></div><div><dt>采集时间</dt><dd>{time(pick(obj(usage), "updatedAt"))}</dd></div></dl>
-          <div className="quota-rows"><UsageMeter label="5 小时窗口" window={pick(obj(usage), "fiveHour")} /><UsageMeter label="本周总额" window={pick(obj(usage), "sevenDay")} />{rows(obj(usage), "scoped").map((row, index) => <UsageMeter key={index} label={`本周 · ${pick(row, "modelDisplayName") || "未知模型"}`} window={row} />)}{pick(obj(usage), "extraUsage.isEnabled") === true && <UsageMeter label="额外用量（usage credits）" window={obj(pick(obj(usage), "extraUsage"))} />}</div></>}
-      </section></>}
+      <UsagePanel title="Claude 订阅余量" usage={usage} error={usageError} loading={usageLoading} reasons={USAGE_REASONS} onRefresh={() => void loadUsage(true)}><dl className="node-facts"><div><dt>套餐</dt><dd>{pick(obj(usage), "subscriptionType") || "不可用"}</dd></div><div><dt>采集时间</dt><dd>{time(pick(obj(usage), "updatedAt"))}</dd></div></dl>
+          <div className="quota-rows"><UsageMeter label="5 小时窗口" window={pick(obj(usage), "fiveHour")} /><UsageMeter label="本周总额" window={pick(obj(usage), "sevenDay")} />{rows(obj(usage), "scoped").map((row, index) => <UsageMeter key={index} label={`本周 · ${pick(row, "modelDisplayName") || "未知模型"}`} window={row} />)}{pick(obj(usage), "extraUsage.isEnabled") === true && <UsageMeter label="额外用量（usage credits）" window={obj(pick(obj(usage), "extraUsage"))} />}</div></UsagePanel>
+      <UsagePanel title="Codex 订阅余量" usage={codexUsage} error={codexUsageError} loading={codexUsageLoading} reasons={CODEX_USAGE_REASONS} onRefresh={() => void loadCodexUsage()}>{codexQuota && <>
+        {codexQuota.rate_limit?.limit_reached && <p className="resource-warning">已触达 Codex 订阅用量上限，等窗口重置后才能继续用。</p>}
+        <dl className="node-facts"><div><dt>套餐</dt><dd>{codexQuota.plan_type || "不可用"}</dd></div><div><dt>额度（credits）</dt><dd>{codexCredits(codexQuota.credits)}</dd></div></dl>
+        <div className="quota-rows"><UsageMeter label="5 小时窗口" window={codexQuota.rate_limit?.primary_window} usedKey="used_percent" resetKey="reset_at" /><UsageMeter label="7 天窗口" window={codexQuota.rate_limit?.secondary_window} usedKey="used_percent" resetKey="reset_at" /></div></>}</UsagePanel></>}
+    <ConfirmDialog open={confirmCodexClear} title="清除节点 Codex 登录？" body={<p className="muted">会删除节点挂载目录里的 Codex 登录文件（auth.json），订阅模式下还会停掉正在跑的 Codex 进程。之后要在物理机重新执行 codex login，再点「从节点 Codex 登录同步」。</p>} confirmLabel="确认清除" danger busy={busy} onConfirm={() => { setConfirmCodexClear(false); void action(() => CREDENTIALS.codex.clear(token!, nodeId), "Codex 凭据已清除"); }} onCancel={() => setConfirmCodexClear(false)} />
 
     {tab === "access" && <>
       <form className="panel" onSubmit={(event) => { event.preventDefault(); void action(() => updateNode(token!, nodeId, { name: name.trim(), public_url: publicUrl.trim() }), "节点配置已保存", "node"); }}><h3>节点配置</h3><p className="muted">客户端直连节点用这个地址，填错会导致能登录但发不出消息。</p><div className="row"><label>节点名称<input value={name} onChange={(event) => setName(event.target.value)} required /></label><label>公开地址<input value={publicUrl} onChange={(event) => setPublicUrl(event.target.value)} /></label></div><div className="row" style={{ marginTop: ".75rem" }}><button disabled={busy || !name.trim()}>保存配置</button></div></form>

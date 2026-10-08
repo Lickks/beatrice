@@ -535,7 +535,7 @@ class CcMgrHost:
             # 订阅模式的凭证就是那个 OAuth token，finalize_child_env 拿不到就只会
             # 把 ANTHROPIC_* 剥掉、不抛错——daemon 会带着零凭证正常起来，直到用户
             # 发第一条消息才在 Claude SDK 内部认证失败，报错含糊也无法自愈。与
-            # codex_host._spawn_daemon 的 codex_credential_lock_missing 对齐：
+            # codex_host._spawn_daemon 的 codex_subscription_not_configured 对齐：
             # 直接拒绝 spawn，桌面下次连接会重试，凭证恢复后自愈。
             log_handle.close()
             raise CcMgrError(

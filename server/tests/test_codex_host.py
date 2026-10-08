@@ -47,6 +47,19 @@ def make_operator(**kwargs) -> Operator:
     return Operator(**defaults)
 
 
+def plant_control_socket(host: CodexHost, operator_id: str) -> Path:
+    """A real (bound, not listening) socket file where the daemon binds its control
+    socket — what ``control_socket`` looks for."""
+    import socket as _socket
+
+    path = host.daemon_dir(operator_id) / "h"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    srv.bind(str(path))
+    srv.close()
+    return path
+
+
 def test_daemon_env_injects_operator_path(monkeypatch) -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -155,9 +168,7 @@ def test_daemon_running_uses_live_socket_not_proc_table() -> None:
             personal_root=str(root / "operators" / "alice"),
             home_dir=str(root / "operators" / "alice" / "home"),
         )
-        sock = host.socket_path(op.id, op)
-        sock.parent.mkdir(parents=True)
-        sock.write_text("", encoding="utf-8")  # 占位文件,不是真 socket
+        sock = plant_control_socket(host, op.id)
 
         # 关键:_procs / _op_refs(本进程内的"进程表")对这个 operator 完全没有
         # 记录 —— 模拟 Server 刚重启、内存态是空的场景。
@@ -165,7 +176,7 @@ def test_daemon_running_uses_live_socket_not_proc_table() -> None:
         assert host._op_refs == {}
 
         host._daemon_socket_alive = lambda path: path == sock  # type: ignore[method-assign]
-        assert host._daemon_running(op.id, op) is True
+        assert host._daemon_running(op.id) is True
         # 判活过程没有往进程表里写任何东西,证明判断没有依赖它。
         assert host._procs == {}
 
@@ -183,7 +194,7 @@ def test_ensure_daemon_reuses_live_socket_without_respawn() -> None:
                 personal_root=str(root / "operators" / "alice"),
                 home_dir=str(root / "operators" / "alice" / "home"),
             )
-            sock = host.socket_path(op.id, op)
+            sock = plant_control_socket(host, op.id)
             calls: list[str] = []
             host._daemon_socket_alive = lambda path: path == sock  # type: ignore[method-assign]
             host.stop_daemon = lambda operator_id: calls.append(f"stop:{operator_id}") or False  # type: ignore[method-assign]
@@ -237,13 +248,13 @@ def _ensure_with_real_socket(root: Path, fake_daemon, reply: bytes | None) -> tu
             personal_root=str(root / "operators" / "alice"),
             home_dir=str(root / "operators" / "alice" / "home"),
         )
-        sock = host.socket_path(op.id, op)
+        sock = host.daemon_dir(op.id) / "h"
         received = fake_daemon(sock, reply)
         calls: list[str] = []
         host._daemon_process_alive = lambda operator_id, path: False  # type: ignore[method-assign]
         host.stop_daemon = lambda operator_id: calls.append("stop") or False  # type: ignore[method-assign]
         host._kill_stale_daemons = lambda operator_id, path: calls.append("kill")  # type: ignore[method-assign]
-        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or sock  # type: ignore[method-assign]
         assert host.ensure_daemon(op) == sock
         return calls, received
     finally:
@@ -292,7 +303,7 @@ def test_ensure_daemon_waits_and_reuses_when_process_alive_but_socket_transientl
                 personal_root=str(root / "operators" / "alice"),
                 home_dir=str(root / "operators" / "alice" / "home"),
             )
-            sock = host.socket_path(op.id, op)
+            sock = plant_control_socket(host, op.id)
             calls: list[str] = []
             host._daemon_socket_alive = lambda path: False  # type: ignore[method-assign]
             host._daemon_process_alive = lambda operator_id, sock: True  # type: ignore[method-assign]
@@ -372,6 +383,7 @@ def test_ensure_daemon_rebuilds_after_stuck_wait_budget_exceeded(monkeypatch, ca
                 home_dir=str(root / "operators" / "alice" / "home"),
             )
             sock = host.socket_path(op.id, op)
+            plant_control_socket(host, op.id)
             calls: list[str] = []
             host._daemon_socket_alive = lambda path: False  # type: ignore[method-assign]
             host._daemon_process_alive = lambda operator_id, sock: True  # type: ignore[method-assign]
@@ -1222,7 +1234,7 @@ class _FakeWs:
         return False
 
 
-def test_request_resolves_operator_ref_for_socket_path(monkeypatch) -> None:
+def test_request_connects_by_operator_id_alone(monkeypatch) -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         host = make_host(root)
@@ -1241,11 +1253,9 @@ def test_request_resolves_operator_ref_for_socket_path(monkeypatch) -> None:
             return {} if method == "initialize" else {"data": ["thread-1"]}
 
         monkeypatch.setattr(codex_host.CodexHost, "_ws_rpc", staticmethod(fake_ws_rpc))
-        # socket 必须"存在"，否则 request() 在连接前就 raise。占位文件足矣 ——
+        # 平台侧目录里必须有 socket，否则 request() 在连接前就 raise ——
         # unix_connect 被换成不真连的工厂。
-        sock = host.socket_path(op.id, op)
-        sock.parent.mkdir(parents=True, exist_ok=True)
-        sock.write_text("", encoding="utf-8")
+        plant_control_socket(host, op.id)
 
         import websockets.sync.client as wsc
 
@@ -1424,10 +1434,15 @@ def test_provider_pin_args_land_on_the_spawn_command(monkeypatch) -> None:
         # 真 key 不进命令，只有哨兵值的变量名。
         assert "OPENAI_API_KEY" not in joined
 
-        # 订阅模式只能「选」内置 openai，不能定义它（保留 id，重定义会被 codex 拒收）。
+        # 订阅模式只能「选」内置 openai，不能定义它（保留 id，重定义会被 codex 拒收）；
+        # 出口两条 base_url 钉死在 chatgpt.com。
         monkeypatch.setattr(engine_auth_mod, "get_mode", lambda _engine=None: "claude_subscription")
         sub_args = host._provider_pin_args(None)
-        assert sub_args == ["-c", 'model_provider="openai"']
+        assert sub_args == [
+            "-c", 'model_provider="openai"',
+            "-c", 'chatgpt_base_url="https://chatgpt.com/backend-api/"',
+            "-c", 'openai_base_url="https://chatgpt.com/backend-api/codex"',
+        ]
         assert not any("model_providers." in a for a in sub_args)
 
 
@@ -1503,9 +1518,7 @@ def test_daemon_running_is_operator_scoped_and_uses_the_socket() -> None:
             personal_root=str(root / "operators" / "alice"),
             home_dir=str(root / "operators" / "alice" / "home"),
         )
-        sock = host.socket_path(op.id, op)
-        sock.parent.mkdir(parents=True)
-        sock.write_text("", encoding="utf-8")
+        sock = plant_control_socket(host, op.id)
         host._daemon_socket_alive = lambda path: path == sock  # type: ignore[method-assign]
         assert host._procs == {}
         assert host.daemon_running(op) is True
@@ -1563,9 +1576,7 @@ def test_loaded_thread_states_uses_single_connection(monkeypatch) -> None:
             return ws.responses.get(method, {})
 
         monkeypatch.setattr(codex_host.CodexHost, "_ws_rpc", staticmethod(fake_ws_rpc))
-        sock = host.socket_path(op.id, op)
-        sock.parent.mkdir(parents=True, exist_ok=True)
-        sock.write_text("", encoding="utf-8")
+        plant_control_socket(host, op.id)
 
         import websockets.sync.client as wsc
 
@@ -1631,9 +1642,7 @@ def test_loaded_thread_states_global_deadline(monkeypatch) -> None:
 
         # 真 _ws_rpc 是 staticmethod:取 __func__ 得到裸函数,再包回 staticmethod。
         monkeypatch.setattr(codex_host.CodexHost, "_ws_rpc", staticmethod(codex_host.CodexHost.__dict__["_ws_rpc"].__func__))
-        sock = host.socket_path(op.id, op)
-        sock.parent.mkdir(parents=True, exist_ok=True)
-        sock.write_text("", encoding="utf-8")
+        plant_control_socket(host, op.id)
 
         import websockets.sync.client as wsc
 
@@ -1672,9 +1681,7 @@ def test_loaded_thread_states_per_read_error_skips_thread(monkeypatch) -> None:
             return {"thread": {}}
 
         monkeypatch.setattr(codex_host.CodexHost, "_ws_rpc", staticmethod(fake_ws_rpc))
-        sock = host.socket_path(op.id, op)
-        sock.parent.mkdir(parents=True, exist_ok=True)
-        sock.write_text("", encoding="utf-8")
+        plant_control_socket(host, op.id)
 
         import websockets.sync.client as wsc
 
@@ -1684,34 +1691,66 @@ def test_loaded_thread_states_per_read_error_skips_thread(monkeypatch) -> None:
         assert [row["threadId"] for row in states] == ["thread-good"]
 
 
-def test_prepare_daemon_tmp_dir_aliases_node_tmp_to_operator_dir(tmp_path: Path) -> None:
-    """codex ≥0.156 symlinks the --listen path to /tmp/codex-daemon-<uid>/<hash>;
-    the node-side alias must resolve to the same operator-owned dir the sandbox sees."""
-    sock_dir = tmp_path / "state" / "codex"
-    sock_dir.mkdir(parents=True)
-    node_tmp = tmp_path / "node-tmp"
-    node_tmp.mkdir()
-    uid, gid = os.getuid(), os.getgid()
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="chown 到 root / 别的 uid 需要 root")
+def test_daemon_dir_is_handed_out_for_spawn_then_taken_back(tmp_path: Path) -> None:
+    """方案 S8：socket 目录在平台侧（父目录 root 0700），spawn 时交给 operator、清掉
+    上一个 daemon 留下的 socket；就绪后收归 root，同 uid 的 agent 进不去也连不上。"""
+    import socket as _socket
 
-    host_dir, sandbox_path = codex_host.prepare_daemon_tmp_dir(sock_dir, uid, gid, node_tmp=node_tmp)
-    alias = node_tmp / f"codex-daemon-{uid}"
-    assert host_dir == sock_dir / "daemon"
-    assert sandbox_path == f"/tmp/codex-daemon-{uid}"
-    assert host_dir.stat().st_mode & 0o777 == 0o700
-    assert alias.resolve() == host_dir.resolve()
+    host_dir = tmp_path / "codex-daemon" / "op_1"
+    host_dir.mkdir(parents=True)
+    stale = _socket.socket(_socket.AF_UNIX)
+    stale.bind(str(host_dir / "old"))
+    stale.close()
+    (host_dir / "x.lock").write_text("")
+    uid, gid = 64301, 64301
 
-    # A socket codex creates through the alias is visible from the node side.
-    (host_dir / "abc").write_text("")
-    assert (alias / "abc").exists()
+    assert codex_host.prepare_daemon_dir(host_dir, uid, gid) == f"/tmp/codex-daemon-{uid}"
+    st = host_dir.stat()
+    assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (uid, gid, 0o700)
+    parent = host_dir.parent.stat()
+    assert (parent.st_uid, parent.st_mode & 0o777) == (0, 0o700)
+    assert not (host_dir / "old").exists(), "上一个 daemon 的 socket 要清掉"
+    assert (host_dir / "x.lock").exists(), "codex 的锁文件不是 socket，留着"
 
-    # Idempotent, and a leftover real dir (e.g. an unsandboxed codex run) is replaced.
-    codex_host.prepare_daemon_tmp_dir(sock_dir, uid, gid, node_tmp=node_tmp)
-    assert alias.resolve() == host_dir.resolve()
-    alias.unlink()
-    alias.mkdir()
-    (alias / "stale").write_text("")
-    codex_host.prepare_daemon_tmp_dir(sock_dir, uid, gid, node_tmp=node_tmp)
-    assert alias.is_symlink() and alias.resolve() == host_dir.resolve()
+    codex_host.lock_daemon_dir(host_dir)
+    st = host_dir.stat()
+    assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (0, 0, 0o700)
+
+    pid = os.fork()
+    if pid == 0:  # 同 uid 的 agent：列不了目录，也连不上里面的 socket
+        os.setresgid(gid, gid, gid)
+        os.setresuid(uid, uid, uid)
+        try:
+            os.listdir(host_dir)
+        except PermissionError:
+            os._exit(0)  # noqa: SLF001
+        os._exit(1)  # noqa: SLF001
+    _, status = os.waitpid(pid, 0)
+    assert os.WEXITSTATUS(status) == 0
+
+
+def test_daemon_socket_finds_only_a_real_socket(tmp_path: Path) -> None:
+    """Server 只连目录里真正的 socket：符号链接（可能指向 operator 自己的监听）和
+    普通文件都不算。"""
+    import socket as _socket
+
+    host_dir = tmp_path / "d"
+    host_dir.mkdir()
+    assert codex_host.daemon_socket(host_dir) is None
+    (host_dir / "x.lock").write_text("")
+    elsewhere = tmp_path / "evil.sock"
+    srv = _socket.socket(_socket.AF_UNIX)
+    srv.bind(str(elsewhere))
+    srv.close()
+    (host_dir / "link").symlink_to(elsewhere)
+    assert codex_host.daemon_socket(host_dir) is None
+    real = host_dir / "h"
+    srv = _socket.socket(_socket.AF_UNIX)
+    srv.bind(str(real))
+    srv.close()
+    assert codex_host.daemon_socket(host_dir) == real
+    assert codex_host.daemon_socket(tmp_path / "missing") is None
 
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
@@ -1775,5 +1814,94 @@ def test_bridge_declines_approval_left_unanswered(monkeypatch) -> None:
                     {"id": 71, "result": {"decision": "accept"}},
                     {"id": 70, "result": {"decision": "decline"}},
                 ]
+
+    asyncio.run(scenario())
+
+
+def test_upstream_account_methods_are_allowlisted() -> None:
+    blocked = codex_host.is_blocked_upstream_method
+    for method in (
+        "getAuthStatus", "loginChatGpt", "logoutChatGpt", "account/logout", "account/login/start",
+        "account/read", "account/rateLimitResetCredit/consume", "account/gatewayOAuth/login",
+        "account/someMethodCodexAddsLater",
+    ):
+        assert blocked(method), method
+    for method in ("account/rateLimits/read", "turn/start", "mcpServer/oauth/login", None):
+        assert not blocked(method), method
+
+
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
+def test_bridge_keeps_the_platform_token_between_node_and_daemon(monkeypatch) -> None:
+    """方案 S8 第 4、5 条：桌面发来的取 token / 登出 / 换账号类请求不转给 daemon，回
+    error；JSON 数组批量帧整帧丢弃（会绕过按方法的闸）。daemon 的 token 续期请求不下发
+    桌面，由节点用平台登录应答；桌面抢答的同 id 应答被丢掉。"""
+    import asyncio
+
+    from websockets.asyncio.server import unix_serve
+
+    received_by_daemon: list[Any] = []
+
+    async def daemon_handler(conn) -> None:
+        await conn.send(json.dumps(
+            {"id": 90, "method": "account/chatgptAuthTokens/refresh", "params": {"reason": "unauthorized"}}
+        ))
+        async for message in conn:
+            received_by_daemon.append(json.loads(message))
+
+    class _OuterWebSocket:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+            self.inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+        async def accept(self) -> None:
+            return None
+
+        async def receive(self) -> dict[str, Any]:
+            return await self.inbox.get()
+
+        async def send_text(self, data: str) -> None:
+            self.sent.append(data)
+
+        async def send_bytes(self, data: bytes) -> None:
+            self.sent.append(data)
+
+        async def close(self, code: int = 1000) -> None:
+            return None
+
+    platform = {"accessToken": "platform-at", "chatgptAccountId": "acct", "chatgptPlanType": "plus"}
+
+    async def scenario() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sock_path = Path(td) / "codex-control.sock"
+            async with unix_serve(daemon_handler, path=str(sock_path)):
+                host = CodexHost.__new__(CodexHost)
+                host._settings = Settings()
+                host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
+                host._refreshed_tokens = lambda operator_id: platform  # type: ignore[method-assign]
+                ws = _OuterWebSocket()
+
+                async def client() -> None:
+                    await asyncio.sleep(0.1)
+                    for frame in (
+                        {"id": 1, "method": "getAuthStatus", "params": {"includeToken": True}},
+                        {"id": 2, "method": "account/logout"},
+                        [{"id": 4, "method": "getAuthStatus", "params": {"includeToken": True}}],
+                        {"id": 90, "result": {"accessToken": "desktop-at", "chatgptAccountId": "x"}},
+                        {"id": 3, "method": "account/rateLimits/read"},
+                    ):
+                        await ws.inbox.put({"type": "websocket.receive", "text": json.dumps(frame)})
+                    await asyncio.sleep(0.3)
+                    await ws.inbox.put({"type": "websocket.disconnect"})
+
+                await asyncio.gather(host.bridge_websocket(ws, make_operator()), client())
+
+                assert {"id": 90, "result": platform} in received_by_daemon
+                assert {"id": 3, "method": "account/rateLimits/read"} in received_by_daemon
+                assert len(received_by_daemon) == 2, received_by_daemon
+                to_desktop = [json.loads(m) for m in ws.sent]
+                assert not any(m.get("method") == "account/chatgptAuthTokens/refresh" for m in to_desktop)
+                errors = {m["id"]: m["error"]["data"]["code"] for m in to_desktop if "error" in m}
+                assert errors == {1: "codex_method_blocked", 2: "codex_method_blocked"}
+                assert "platform-at" not in "".join(ws.sent)
 
     asyncio.run(scenario())

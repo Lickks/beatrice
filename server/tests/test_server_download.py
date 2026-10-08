@@ -270,6 +270,10 @@ class DownloadTests(unittest.TestCase):
             "claude_credential_sync": ("claude_auth_sync_host", {}, {"ready": True}),
             "claude_credential_verify": ("claude_auth_verify", {}, {"verify": {"ok": True}}),
             "claude_credential_clear": ("claude_auth_clear", {}, {"ready": False}),
+            "codex_credential_status": ("codex_auth_status", {}, {"ready": True}),
+            "codex_credential_sync": ("codex_auth_sync_host", {}, {"ready": True}),
+            "codex_credential_verify": ("codex_auth_verify", {}, {"verify": {"ok": True}}),
+            "codex_credential_clear": ("codex_auth_clear", {}, {"ready": False}),
             "user_detail": ("get_operator", {"user_id": user_id}, {"name": user_id}),
             "user_workspace_create": ("create_workspace", {"user_id": user_id, "workspace_name": "docs"}, {"name": "docs"}),
             "user_quota_set": ("update_operator", {"user_id": user_id, "workspace_quota_bytes": 0}, {"name": user_id}),
@@ -296,6 +300,8 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(snapshot.status_code, 200, snapshot.text)
 
         leaked = self._internal("claude_credential_sync", {"accessToken": "must-not-cross-cp"})
+        self.assertEqual(leaked.status_code, 400, leaked.text)
+        leaked = self._internal("codex_credential_sync", {"accessToken": "must-not-cross-cp"})
         self.assertEqual(leaked.status_code, 400, leaked.text)
         self.assertNotIn("must-not-cross-cp", str(self.app.state.admin.engine_auth_get()))
         removed_setting = self._internal("settings_patch", {"removed_setting": True})

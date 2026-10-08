@@ -860,8 +860,7 @@ def build_bwrap_command(
 
     ``extra_ro_bind_pairs`` is for overlaying a file that lives *outside*
     ``personal_root`` onto a path *inside* it (``src != dest``) — the codex
-    locked auth.json (see ``codex_home_dir`` above and
-    ``codex_auth.extra_ro_bind_pairs_for_operator``). The destination must
+    smart-subagent model catalog (``codex_smart_subagent``). The destination must
     still resolve inside ``personal_root``; the source is trusted caller
     input (root-owned platform state), not validated against it. These are
     applied after the ``personal_root`` bind below, same as
@@ -1521,25 +1520,14 @@ def _lchown(path: Path, uid: int, gid: int) -> None:
         pass
 
 
-# Codex reads $CODEX_HOME. Unlike Claude's CLAUDE_CONFIG_DIR (operator-owned,
-# but nothing sensitive lives inside it — the OAuth token travels as an env
-# var, never a file), $CODEX_HOME must ALSO be operator-owned 0700: codex
-# writes a dozen top-level items on every run (its own config.toml, sqlite
-# state, sessions/, shell_snapshots/, skills/.system/, ...) and fails closed
-# with "Permission denied" if the top level is root-owned (measured
-# 2026-09-04). That measurement is
-# also why the locked auth.json is NOT a plain file chmod'd inside this
-# directory: unlink() only checks the *directory's* write bit, and the
-# operator owns this one, so `rm -f` on a root:root 0400 file here succeeds —
-# 0400 is decorative. The actual gate is a bwrap ro-bind mounted over that path
-# at spawn time from a file that lives *outside* the operator's tree entirely
-# (see codex_auth.py's extra_ro_bind_pairs_for_operator and the
-# extra_ro_bind_pairs handling in build_bwrap_command below) — that is enforced
-# by the mount table, not a permission bit the operator's own directory
-# ownership could route around. config.toml is deliberately NOT locked: codex
-# reads and writes it for its own plugin enablement and hook trust, so a mount
-# there is what made Codex plugins impossible to install. The provider lock
-# moved to spawn-time session flags instead — see
+# Codex reads $CODEX_HOME, which must be operator-owned 0700: codex writes a
+# dozen top-level items on every run (its own config.toml, sqlite state,
+# sessions/, shell_snapshots/, skills/.system/, ...) and fails closed with
+# "Permission denied" if the top level is root-owned (measured 2026-09-04).
+# Nothing platform-owned therefore lives in it: the subscription token reaches
+# the daemon over JSON-RPC and is never written here (see ``codex_auth``), and
+# config.toml stays codex's own (plugin enablement and hook trust live there) —
+# the provider lock is a spawn-time session flag instead, see
 # ``codex_auth.provider_config_overrides``.
 #
 # Link names below mirror the desktop's own local-isolation bridge — NOT

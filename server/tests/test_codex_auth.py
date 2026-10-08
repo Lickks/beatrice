@@ -1,18 +1,10 @@
 #!/usr/bin/env python3
 """Unit tests for platform engine auth: Codex (engine.codex_auth).
 
-Mirrors test_engine_auth.py's shape for the pieces codex_auth.py actually
-implements. Two things are deliberately NOT exercised here because they
-require a real bwrap sandbox + root — see test_isolation.py instead:
-- the bwrap ro-bind mechanism that actually gates auth.json/config.toml
-  (build_bwrap_command's extra_ro_bind_pairs)
-- the "root writes, operator reads" fork+setresuid proof
-
-Refresh-endpoint network calls are not mocked deeply here (no real ChatGPT
-subscription to validate the wire shape against this round — see 接入方案
-§6/#2); what's covered instead is the surrounding logic that must hold
-regardless of the exact response shape: backoff bookkeeping, fail-closed
-behavior with no refresh token, and the local persistence/round-trip.
+The mounted host login is a real ``auth.json`` in a temp dir; the short-lived
+``codex app-server`` is a fake executable speaking the same stdio JSON-RPC, so
+the subprocess plumbing (one request at a time, error frames, exit before
+answer) is exercised for real.
 """
 
 from __future__ import annotations
@@ -20,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import stat
 import sys
 import tempfile
 import time
@@ -39,172 +32,251 @@ def _b64url(payload: dict) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-class CodexAuthOauthShapeTests(unittest.TestCase):
-    """_normalize_oauth / _account_id_from_id_token — pure logic, no I/O."""
-
-    def test_requires_access_token(self) -> None:
-        with self.assertRaises(ValueError):
-            codex_auth._normalize_oauth({"accountId": "acct-1"})
-
-    def test_requires_account_id_or_decodable_id_token(self) -> None:
-        with self.assertRaises(ValueError):
-            codex_auth._normalize_oauth({"accessToken": "at-1"})
-
-    def test_accepts_direct_account_id_field(self) -> None:
-        oauth = codex_auth._normalize_oauth({"accessToken": "at-1", "accountId": "acct-1"})
-        self.assertEqual(oauth["accountId"], "acct-1")
-        self.assertIsNone(oauth["refreshToken"])
-
-    def test_accepts_snake_case_aliases(self) -> None:
-        oauth = codex_auth._normalize_oauth(
-            {"access_token": "at-1", "refresh_token": "rt-1", "account_id": "acct-1", "expires_in": 3600}
-        )
-        self.assertEqual(oauth["accessToken"], "at-1")
-        self.assertEqual(oauth["refreshToken"], "rt-1")
-        now_ms = int(time.time() * 1000)
-        self.assertTrue(now_ms < oauth["expiresAt"] <= now_ms + 3600 * 1000 + 5000)
-
-    def test_derives_account_id_from_id_token_claim(self) -> None:
-        id_token = "h." + _b64url({"chatgpt_account_id": "acct-from-jwt"}) + ".sig"
-        oauth = codex_auth._normalize_oauth({"accessToken": "at-1", "idToken": id_token})
-        self.assertEqual(oauth["accountId"], "acct-from-jwt")
-        # Preserved verbatim, not just consumed for the account_id claim —
-        # write_derived_auth_json needs the raw id_token itself (codex
-        # 0.145.0 requires tokens.id_token to be present, see
-        # DERIVED_AUTH_JSON_REQUIRED_TOKEN_FIELDS).
-        self.assertEqual(oauth["idToken"], id_token)
-
-    def test_id_token_absent_when_not_supplied(self) -> None:
-        oauth = codex_auth._normalize_oauth({"accessToken": "at-1", "accountId": "acct-1"})
-        self.assertIsNone(oauth["idToken"])
-
-    def test_derives_account_id_from_nested_auth_claim(self) -> None:
-        id_token = "h." + _b64url({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-nested"}}) + ".sig"
-        oauth = codex_auth._normalize_oauth({"accessToken": "at-1", "idToken": id_token})
-        self.assertEqual(oauth["accountId"], "acct-nested")
-
-    def test_malformed_id_token_does_not_raise_and_yields_no_account_id(self) -> None:
-        self.assertIsNone(codex_auth._account_id_from_id_token("not-a-jwt"))
-        self.assertIsNone(codex_auth._account_id_from_id_token("a.b"))  # only 1 dot
-        self.assertIsNone(codex_auth._account_id_from_id_token("a.%%%not-base64%%%.c"))
+def _jwt(claims: dict) -> str:
+    return f"{_b64url({'alg': 'none'})}.{_b64url(claims)}.sig"
 
 
-class CodexAuthPlatformSecretTests(unittest.TestCase):
-    """load/save/clear round-trip against STATE_DIR (chown mocked — this
-    sandbox is not root; the real chown(uid=0) path is exercised by the
-    root-gated tests in test_isolation.py)."""
+def _access_token(*, exp: float, plan: str = "plus", nonce: str = "a") -> str:
+    return _jwt({"exp": int(exp), "nonce": nonce, "https://api.openai.com/auth": {"chatgpt_plan_type": plan}})
 
+
+def _write_auth(home: Path, access: str, *, refresh: str = "rt-secret-value-1", account: str = "acct-1") -> None:
+    (home / "auth.json").write_text(
+        json.dumps(
+            {
+                "auth_mode": "chatgpt",
+                "tokens": {
+                    "access_token": access,
+                    "refresh_token": refresh,
+                    "id_token": "idt-secret-value-1",
+                    "account_id": account,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+# Fake ``codex app-server`` (behavior picked by ``$CODEX_HOME/.fake_mode``, since
+# the real call passes only PATH/HOME/CODEX_HOME through): answers initialize, account/read (and with
+# refreshToken rewrites auth.json with a new access token), rateLimits, model/list.
+_FAKE_CODEX = r"""#!/usr/bin/env python3
+import json, os, sys, time, base64
+home = os.environ["CODEX_HOME"]
+mode_file = os.path.join(home, ".fake_mode")
+mode = open(mode_file).read() if os.path.exists(mode_file) else "ok"
+def b64(d):
+    return base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+for line in sys.stdin:
+    req = json.loads(line)
+    if "id" not in req:
+        continue
+    m, p = req["method"], req.get("params") or {}
+    if mode == "exit":
+        sys.exit(1)
+    if mode == "error" and m != "initialize":
+        print(json.dumps({"id": req["id"], "error": {"code": -1, "message": "boom"}}), flush=True)
+        continue
+    print(json.dumps({"method": "account/updated", "params": {}}), flush=True)
+    if m == "account/read" and p.get("refreshToken") and mode != "norotate":
+        path = os.path.join(home, "auth.json")
+        d = json.load(open(path))
+        d["tokens"]["access_token"] = "%s.%s.sig" % (b64({"alg": "none"}), b64({"exp": int(time.time()) + 864000, "rotated": True}))
+        json.dump(d, open(path, "w"))
+    result = {
+        "initialize": {},
+        "account/read": {"account": {"type": "chatgpt", "email": "x@example.com", "planType": "plus"}},
+        "account/rateLimits/read": {"rateLimits": {"primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1791473077},
+            "secondary": {"usedPercent": 3, "windowDurationMins": 10080, "resetsAt": 1792033284},
+            "credits": {"hasCredits": False, "unlimited": False, "balance": "0"}, "planType": "plus", "rateLimitReachedType": None}},
+        "model/list": {"data": [{"id": "gpt-x", "displayName": "GPT-X", "hidden": False},
+                                {"id": "gpt-hidden", "hidden": True}]},
+    }[m]
+    print(json.dumps({"id": req["id"], "result": result}), flush=True)
+"""
+
+
+class _LoginDirCase(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
-        self._chown_patch.start()
-        # 0o440 在 Windows 上没有对应语义(只会把文件打成只读属性),而生产里写这个
-        # 文件的进程是 root、本来就不受 mode 位约束。测试同样中性化掉,才验得到写路径本身。
-        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
-        self._chmod_patch.start()
-        self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
-        self._state_dir_patch.start()
-        codex_auth._oauth_cache = None  # type: ignore[attr-defined]
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.home = root / "codex-login"
+        self.home.mkdir()
+        fake = root / "codex"
+        fake.write_text(_FAKE_CODEX, encoding="utf-8")
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        self._env = patch.dict(
+            os.environ,
+            {codex_auth.LOGIN_DIR_ENV: str(self.home), "AWB_CODEX_BIN": str(fake)},
+        )
+        self._env.start()
+        codex_auth._clear_usage_cache()
 
     def tearDown(self) -> None:
-        codex_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
-        codex_auth._oauth_cache = None  # type: ignore[attr-defined]
-        codex_auth._refresh_inflight = False  # type: ignore[attr-defined]
-        codex_auth._refresh_fail_token = None  # type: ignore[attr-defined]
-        codex_auth._refresh_fail_count = 0  # type: ignore[attr-defined]
-        codex_auth._refresh_fail_until = 0.0  # type: ignore[attr-defined]
-        self._state_dir_patch.stop()
-        self._chown_patch.stop()
-        self._chmod_patch.stop()
-        self._tmpdir.cleanup()
-
-    def test_load_returns_none_when_unconfigured(self) -> None:
-        self.assertIsNone(codex_auth.load_oauth(refresh_if_needed=False))
-
-    def test_save_then_load_round_trips(self) -> None:
-        codex_auth.save_oauth({"accessToken": "at-live", "refreshToken": "rt-hidden", "accountId": "acct-1"})
-        loaded = codex_auth.load_oauth(refresh_if_needed=False)
-        self.assertEqual(loaded["accessToken"], "at-live")
-        self.assertEqual(loaded["accountId"], "acct-1")
-
-    def test_public_meta_never_exposes_raw_refresh_token(self) -> None:
-        meta = codex_auth.save_oauth({"accessToken": "at-live", "refreshToken": "rt-hidden", "accountId": "acct-1"})
-        self.assertTrue(meta["has_refresh"])
-        self.assertNotIn("rt-hidden", json.dumps(meta))
-        self.assertNotIn("refreshToken", meta)
-        self.assertNotIn("refresh_token", meta)
-
-    def test_clear_removes_secret(self) -> None:
-        codex_auth.save_oauth({"accessToken": "at-live", "accountId": "acct-1"})
-        codex_auth.clear_oauth()
-        self.assertIsNone(codex_auth.load_oauth(refresh_if_needed=False))
-
-    def test_clear_is_idempotent_when_nothing_configured(self) -> None:
-        codex_auth.clear_oauth()  # must not raise FileNotFoundError outward
+        self._env.stop()
+        self._tmp.cleanup()
 
 
-class CodexAuthRefreshLogicTests(unittest.TestCase):
-    """Refresh bookkeeping that must hold regardless of the (unverified) wire
-    shape: fail-closed with no refresh token, backoff accounting."""
+class ReadLoginTests(_LoginDirCase):
+    def test_missing_login_reads_as_none_and_spawn_fails_closed(self) -> None:
+        self.assertIsNone(codex_auth.read_login())
+        with self.assertRaises(codex_auth.CodexAuthError) as ctx:
+            codex_auth.current_login()
+        self.assertEqual(ctx.exception.code, "codex_subscription_not_configured")
+
+    def test_reads_token_account_plan_and_expiry(self) -> None:
+        exp = time.time() + 86400
+        access = _access_token(exp=exp, plan="pro")
+        _write_auth(self.home, access)
+        login = codex_auth.read_login()
+        assert login is not None
+        self.assertEqual(login["accessToken"], access)
+        self.assertEqual(login["accountId"], "acct-1")
+        self.assertEqual(login["planType"], "pro")
+        self.assertEqual(login["expiresAt"], int(exp) * 1000)
+        self.assertEqual(
+            codex_auth.hosted_tokens(login),
+            {"accessToken": access, "chatgptAccountId": "acct-1", "chatgptPlanType": "pro"},
+        )
+
+    def test_secret_values_cover_every_token_in_the_file(self) -> None:
+        access = _access_token(exp=time.time() + 86400)
+        _write_auth(self.home, access)
+        self.assertEqual(
+            set(codex_auth.secret_values()), {access, "rt-secret-value-1", "idt-secret-value-1"}
+        )
+
+    def test_public_meta_never_carries_a_token(self) -> None:
+        access = _access_token(exp=time.time() + 86400)
+        _write_auth(self.home, access)
+        meta = codex_auth.public_subscription_meta(codex_auth.read_login())
+        text = json.dumps(meta)
+        for secret in codex_auth.secret_values():
+            self.assertNotIn(secret, text)
+        self.assertTrue(meta["configured"])
+        self.assertTrue(meta["host_store"]["mounted"])
+
+
+class RefreshTests(_LoginDirCase):
+    def test_current_login_renews_a_token_about_to_expire(self) -> None:
+        old = _access_token(exp=time.time() + 60)
+        _write_auth(self.home, old)
+        login = codex_auth.current_login()
+        self.assertNotEqual(login["accessToken"], old)
+        # the rotation landed in the mounted file itself, not in a platform copy
+        self.assertEqual(codex_auth.read_login()["accessToken"], login["accessToken"])
+
+    def test_fresh_token_is_used_without_starting_codex(self) -> None:
+        access = _access_token(exp=time.time() + 86400)
+        _write_auth(self.home, access)
+        with patch.object(codex_auth, "run_login_app_server", side_effect=AssertionError("no codex")):
+            self.assertEqual(codex_auth.current_login()["accessToken"], access)
+
+    def test_already_renewed_by_someone_else_skips_the_round_trip(self) -> None:
+        current = _access_token(exp=time.time() + 86400, nonce="new")
+        _write_auth(self.home, current)
+        with patch.object(codex_auth, "run_login_app_server", side_effect=AssertionError("no codex")):
+            login = codex_auth.refresh(stale_access_token="the-token-the-daemon-had")
+        self.assertEqual(login["accessToken"], current)
+
+    def test_refresh_that_does_not_rotate_reports_failure(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 86400))
+        (self.home / ".fake_mode").write_text("norotate")
+        self.assertIsNone(codex_auth.refresh(stale_access_token=None))
+
+    def test_codex_error_frame_and_early_exit_surface_as_errors(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 86400))
+        for mode in ("error", "exit"):
+            (self.home / ".fake_mode").write_text(mode)
+            with self.subTest(mode=mode), self.assertRaises(codex_auth.CodexAuthError):
+                codex_auth.run_login_app_server([("account/read", {})])
+
+
+class UsageAndCatalogTests(_LoginDirCase):
+    def test_rate_limits_map_to_the_wham_usage_shape(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 86400))
+        usage = codex_auth.usage_snapshot()
+        assert usage is not None
+        self.assertEqual(
+            usage["rate_limit"]["primary_window"],
+            {"used_percent": 12, "limit_window_seconds": 18000, "reset_at": 1791473077},
+        )
+        self.assertEqual(usage["rate_limit"]["secondary_window"]["limit_window_seconds"], 604800)
+        self.assertFalse(usage["rate_limit"]["limit_reached"])
+        self.assertEqual(usage["plan_type"], "plus")
+        self.assertEqual(usage["credits"], {"balance": "0", "has_credits": False, "unlimited": False})
+
+    def test_usage_is_unavailable_without_a_login(self) -> None:
+        self.assertIsNone(codex_auth.usage_snapshot())
+
+    def test_model_list_drops_hidden_models(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 86400))
+        self.assertEqual([m["id"] for m in codex_auth.model_list()], ["gpt-x"])
+
+    def test_verify_reports_plan(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 86400))
+        result = codex_auth.verify()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["plan_type"], "plus")
+
+    def test_clear_removes_the_mounted_login(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 86400))
+        codex_auth.clear()
+        self.assertIsNone(codex_auth.read_login())
+        codex_auth.clear()  # idempotent
+
+
+class LegacyCredentialMigrationTests(unittest.TestCase):
+    """升级前运维手工导入的平台凭证：没挂登录目录的节点升级后照旧可用。"""
 
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
-        self._chown_patch.start()
-        # 0o440 在 Windows 上没有对应语义(只会把文件打成只读属性),而生产里写这个
-        # 文件的进程是 root、本来就不受 mode 位约束。测试同样中性化掉,才验得到写路径本身。
-        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
-        self._chmod_patch.start()
-        self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
-        self._state_dir_patch.start()
-        codex_auth._oauth_cache = None  # type: ignore[attr-defined]
+        self._tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self._tmp.name) / "codex-auth"
+        self.state.mkdir()
+        self._patches = [
+            patch.object(codex_auth, "STATE_DIR", self.state),
+            patch.object(codex_auth, "DEFAULT_LOGIN_DIR", str(Path(self._tmp.name) / "no-mount")),
+            patch.object(codex_auth, "_legacy_checked", False),
+            patch.dict(os.environ, {}, clear=False),
+            patch("os.chown", lambda *a, **k: None),
+        ]
+        for p in self._patches:
+            p.start()
+        os.environ.pop(codex_auth.LOGIN_DIR_ENV, None)
 
     def tearDown(self) -> None:
-        codex_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
-        codex_auth._oauth_cache = None  # type: ignore[attr-defined]
-        codex_auth._refresh_inflight = False  # type: ignore[attr-defined]
-        codex_auth._refresh_fail_token = None  # type: ignore[attr-defined]
-        codex_auth._refresh_fail_count = 0  # type: ignore[attr-defined]
-        codex_auth._refresh_fail_until = 0.0  # type: ignore[attr-defined]
-        self._state_dir_patch.stop()
-        self._chown_patch.stop()
-        self._chmod_patch.stop()
-        self._tmpdir.cleanup()
+        for p in reversed(self._patches):
+            p.stop()
+        self._tmp.cleanup()
 
-    def test_force_refresh_with_no_stored_credential_returns_none(self) -> None:
-        self.assertIsNone(codex_auth.refresh_access_token(force=True))
+    def _legacy(self, **oauth: str) -> Path:
+        path = self.state / "_platform_chatgpt_oauth.json"
+        path.write_text(json.dumps({"oauth": oauth, "updated_by": "admin"}), encoding="utf-8")
+        return path
 
-    def test_force_refresh_without_refresh_token_fails_closed_not_silently(self) -> None:
-        """codex's own refresh path is unusable once we hand it a
-        refresh-token-less derived credential; the PLATFORM credential this
-        function operates on must therefore report a clean None (caller can
-        surface "re-authenticate"), never crash and never fabricate a token."""
-        codex_auth.save_oauth({"accessToken": "at-expiring", "accountId": "acct-1"})
-        with self.assertLogs("awb.codex_auth", level="ERROR"):
-            result = codex_auth.refresh_access_token(force=True)
-        self.assertIsNone(result)
+    def test_imported_credential_becomes_a_codex_login(self) -> None:
+        access = _access_token(exp=time.time() + 86400)
+        legacy = self._legacy(accessToken=access, refreshToken="rt", idToken="idt", accountId="acct-9")
+        (self.state / "op_1.auth.json").write_text("{}")
+        home = codex_auth.login_dir()
+        self.assertEqual(home, self.state.parent / "codex-login")
+        login = codex_auth.read_login()
+        self.assertEqual((login["accessToken"], login["accountId"]), (access, "acct-9"))
+        tokens = json.loads((home / "auth.json").read_text())["tokens"]
+        self.assertEqual(tokens["refresh_token"], "rt")
+        self.assertFalse(legacy.exists(), "迁移后旧文件删掉，避免两份凭证分叉")
+        self.assertFalse((self.state / "op_1.auth.json").exists(), "派生给各 operator 的副本清掉")
 
-    def test_non_expiring_token_is_returned_without_network_call(self) -> None:
-        far_future = int(time.time() * 1000) + 3_600_000
-        codex_auth.save_oauth(
-            {"accessToken": "at-fresh", "refreshToken": "rt-1", "accountId": "acct-1", "expiresAt": far_future}
-        )
-        with patch("urllib.request.urlopen") as mocked:
-            result = codex_auth.refresh_access_token(force=False)
-            mocked.assert_not_called()
-        self.assertEqual(result["accessToken"], "at-fresh")
+    def test_incomplete_credential_is_left_alone(self) -> None:
+        legacy = self._legacy(accessToken="at", accountId="acct-9")  # no refresh / id token
+        self.assertIsNone(codex_auth.read_login())
+        self.assertTrue(legacy.exists())
 
-    def test_refresh_backoff_escalates_then_resets_on_success(self) -> None:
-        codex_auth._note_refresh_result("rt-1", ok=False)
-        self.assertTrue(codex_auth._refresh_backoff_active("rt-1"))
-        first_until = codex_auth._refresh_fail_until
-        codex_auth._note_refresh_result("rt-1", ok=False)
-        self.assertGreater(codex_auth._refresh_fail_until, first_until)
-        codex_auth._note_refresh_result("rt-1", ok=True)
-        self.assertFalse(codex_auth._refresh_backoff_active("rt-1"))
-
-    def test_get_fresh_access_token_returns_none_cleanly_on_failure(self) -> None:
-        self.assertIsNone(codex_auth.get_fresh_access_token())
+    def test_mount_wins_over_migration(self) -> None:
+        mount = Path(self._tmp.name) / "no-mount"
+        mount.mkdir()
+        self._legacy(accessToken="at", refreshToken="rt", idToken="idt", accountId="a")
+        self.assertEqual(codex_auth.login_dir(), mount)
 
 
 class ProviderConfigOverridesTests(unittest.TestCase):
@@ -232,14 +304,22 @@ class ProviderConfigOverridesTests(unittest.TestCase):
         self.assertNotIn("approval_policy", joined)
         self.assertNotIn("sandbox_mode", joined)
 
-    def test_subscription_selects_builtin_openai_without_redefining_it(self) -> None:
+    def test_subscription_selects_builtin_openai_and_pins_chatgpt_egress(self) -> None:
         """``openai`` 是 codex 的保留内置 provider id，重定义它会直接报
         "contains reserved built-in provider IDs" 而起不来（2026-09-17 实测）。
-        所以订阅模式只**选**它，绝不定义它。"""
+        所以订阅模式只**选**它；出口两条 base_url 钉死在 chatgpt.com——不钉的话
+        operator 在自己的 config.toml 里改指向，token 就跟着请求发过去了（方案 E5/E6）。"""
         pairs = codex_auth.provider_config_overrides(
             mode=engine_auth.MODE_SUBSCRIPTION, gateway_base_url=None
         )
-        self.assertEqual(pairs, [("model_provider", "openai")])
+        self.assertEqual(
+            pairs,
+            [
+                ("model_provider", "openai"),
+                ("chatgpt_base_url", "https://chatgpt.com/backend-api/"),
+                ("openai_base_url", "https://chatgpt.com/backend-api/codex"),
+            ],
+        )
         self.assertFalse(
             any(key.startswith("model_providers.") for key, _ in pairs),
             "subscription must not define openai — it is a reserved built-in id",
@@ -249,176 +329,6 @@ class ProviderConfigOverridesTests(unittest.TestCase):
         with self.assertRaises(codex_auth.CodexAuthError) as ctx:
             codex_auth.provider_config_overrides(mode=engine_auth.MODE_GATEWAY, gateway_base_url=None)
         self.assertEqual(ctx.exception.code, "codex_gateway_url_missing")
-
-
-class SyncCredentialsForOperatorTests(unittest.TestCase):
-    """The exposed spawn-prep hook (方案 §1.5) — file-level half only; daemon
-    lifecycle (guard/closeSession/dispose) is CodexHost's (A group).
-
-    只管 auth.json：config.toml 已经交还给 operator 与 codex 自己，spawn 前不再
-    重写它（provider 锁走 ``provider_config_overrides``）。
-    """
-
-    def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._root = Path(self._tmpdir.name) / "operator-root"
-        self._chown_patch = patch("os.chown", lambda *a, **k: None, create=True)
-        self._chown_patch.start()
-        self._chmod_patch = patch("os.chmod", lambda *a, **k: None, create=True)
-        self._chmod_patch.start()
-        self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
-        self._state_dir_patch.start()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
-        self._mode_patch.start()
-        codex_auth._oauth_cache = None  # type: ignore[attr-defined]
-
-    def _sync(self, operator_id: str = "op_1", *, gateway_base_url: str | None, gid: int = 30001) -> bool:
-        return codex_auth.sync_credentials_for_operator(
-            operator_id, root=self._root, gid=gid, gateway_base_url=gateway_base_url
-        )
-
-    def tearDown(self) -> None:
-        self._mode_patch.stop()
-        self._state_dir_patch.stop()
-        self._chown_patch.stop()
-        self._chmod_patch.stop()
-        codex_auth._oauth_cache = None  # type: ignore[attr-defined]
-        self._tmpdir.cleanup()
-
-    def test_gateway_mode_removes_any_stale_auth_json(self) -> None:
-        auth_path = codex_auth.auth_json_source_path("op_1")
-        auth_path.parent.mkdir(parents=True, exist_ok=True)
-        auth_path.write_text('{"tokens":{"access_token":"stale"}}', encoding="utf-8")
-        changed = self._sync(gateway_base_url="http://127.0.0.1:1")
-        self.assertTrue(changed)
-        self.assertFalse(auth_path.exists(), "stale auth.json must be removed in gateway mode")
-
-    def test_gateway_mode_without_url_fails_closed(self) -> None:
-        with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            self._sync(gateway_base_url=None)
-        self.assertEqual(ctx.exception.code, "codex_gateway_url_missing")
-
-    def test_gateway_mode_second_call_is_a_no_op(self) -> None:
-        self._sync(gateway_base_url="http://127.0.0.1:1")
-        changed_again = self._sync(gateway_base_url="http://127.0.0.1:1")
-        self.assertFalse(changed_again, "identical content re-synced must report unchanged")
-
-    def test_subscription_mode_without_platform_oauth_fails_closed(self) -> None:
-        self._mode_patch.stop()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
-        self._mode_patch.start()
-        with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            self._sync(gateway_base_url=None)
-        self.assertEqual(ctx.exception.code, "codex_subscription_not_configured")
-
-    def test_subscription_mode_writes_only_the_whitelisted_fields(self) -> None:
-        """方案 §3.4b explicit requirement: never dump the platform's full
-        oauth blob (which carries the refresh token) into the per-operator
-        derived file — whitelist is DERIVED_AUTH_JSON_REQUIRED_TOKEN_FIELDS
-        (widened to 3 fields by the 2026-09-04 id_token finding; the
-        never-dump-everything rule itself did not change)."""
-        self._mode_patch.stop()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
-        self._mode_patch.start()
-        codex_auth.save_oauth(
-            {
-                "accessToken": "at-live",
-                "refreshToken": "rt-must-not-leak",
-                "accountId": "acct-1",
-                "idToken": "idt-live",
-            }
-        )
-        self._sync(gateway_base_url=None)
-        derived = json.loads(codex_auth.auth_json_source_path("op_1").read_text(encoding="utf-8"))
-        self.assertEqual(
-            derived,
-            {"tokens": {"access_token": "at-live", "account_id": "acct-1", "id_token": "idt-live"}},
-        )
-        self.assertNotIn("rt-must-not-leak", json.dumps(derived))
-
-    def test_subscription_mode_missing_id_token_fails_loud(self) -> None:
-        """codex 0.145.0 实测:缺 id_token 的 auth.json 会被 codex 拒绝解析。
-        sync_credentials_for_operator 必须在写入时就炸,不能吞掉写一份
-        codex 起不来的半成品文件（契约 §6）。"""
-        self._mode_patch.stop()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
-        self._mode_patch.start()
-        codex_auth.save_oauth({"accessToken": "at-live", "accountId": "acct-1"})  # no idToken
-        with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            self._sync(gateway_base_url=None)
-        self.assertEqual(ctx.exception.code, "codex_auth_missing_required_field")
-        self.assertFalse(codex_auth.auth_json_source_path("op_1").exists())
-
-    def test_extra_ro_bind_pairs_cover_auth_json_only(self) -> None:
-        """config.toml 不再进 ro-bind —— 那条挂载正是插件装不上的原因。"""
-        self.assertEqual(codex_auth.extra_ro_bind_pairs_for_operator(self._root, "op_1"), [])
-        self._sync(gateway_base_url="http://127.0.0.1:1")
-        # 网关模式本就没有凭证文件。
-        self.assertEqual(codex_auth.extra_ro_bind_pairs_for_operator(self._root, "op_1"), [])
-
-        self._mode_patch.stop()
-        self._mode_patch = patch.object(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
-        self._mode_patch.start()
-        codex_auth.save_oauth({"accessToken": "at", "accountId": "acct", "idToken": "idt"})
-        self._sync(gateway_base_url=None)
-        pairs = codex_auth.extra_ro_bind_pairs_for_operator(self._root, "op_1")
-        dests = [dest for _src, dest in pairs]
-        self.assertTrue(any(dest.endswith("auth.json") for dest in dests))
-        self.assertFalse(
-            any(dest.endswith("config.toml") for dest in dests),
-            "config.toml must stay operator-writable — no ro-bind on it",
-        )
-        for src, dest in pairs:
-            self.assertTrue(os.path.isabs(src))
-            self.assertTrue(dest.startswith(str(self._root)))
-
-    def test_sync_never_writes_into_codex_home(self) -> None:
-        """插件的启用状态、hook 信任、codex 自己的 sqlite 都在 $CODEX_HOME 里，
-        spawn 前那一步不能再往上盖任何东西 —— 盖一次就丢一次用户/agent 的改动。"""
-        config_path = codex_auth.codex_home_dir(self._root) / "config.toml"
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        marker = '[plugins."mine@m"]\nenabled = true\n'
-        config_path.write_text(marker, encoding="utf-8")
-        self._sync(gateway_base_url="http://127.0.0.1:1")
-        self.assertEqual(config_path.read_text(encoding="utf-8"), marker)
-
-
-class WriteDerivedAuthJsonValidationTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._state_dir_patch = patch.object(codex_auth, "STATE_DIR", Path(self._tmpdir.name) / "codex-auth")
-        self._state_dir_patch.start()
-
-    def tearDown(self) -> None:
-        self._state_dir_patch.stop()
-        self._tmpdir.cleanup()
-
-    def test_rejects_empty_access_token(self) -> None:
-        with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            codex_auth.write_derived_auth_json(
-                "op_1", gid=30001, access_token="  ", account_id="acct-1", id_token="idt-1"
-            )
-        self.assertEqual(ctx.exception.code, "codex_auth_missing_required_field")
-        self.assertIn("access_token", ctx.exception.message)
-
-    def test_rejects_empty_account_id(self) -> None:
-        with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            codex_auth.write_derived_auth_json(
-                "op_1", gid=30001, access_token="at-1", account_id="", id_token="idt-1"
-            )
-        self.assertEqual(ctx.exception.code, "codex_auth_missing_required_field")
-        self.assertIn("account_id", ctx.exception.message)
-
-    def test_rejects_missing_id_token(self) -> None:
-        """codex 0.145.0 实测:auth.json 缺 tokens.id_token 直接拒绝解析
-        ("missing field `id_token`"),会话起不来 —— 这条必须在写入时就拒绝,
-        不能等到 daemon 起不来才发现（契约 §6 fail-loud）。"""
-        with self.assertRaises(codex_auth.CodexAuthError) as ctx:
-            codex_auth.write_derived_auth_json(
-                "op_1", gid=30001, access_token="at-1", account_id="acct-1", id_token=""
-            )
-        self.assertEqual(ctx.exception.code, "codex_auth_missing_required_field")
-        self.assertIn("id_token", ctx.exception.message)
 
 
 class StateDirDerivesFromAwbDataDirTests(unittest.TestCase):

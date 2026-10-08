@@ -1,54 +1,28 @@
 """Platform engine auth for Codex: shared ChatGPT subscription vs gateway.
 
-Mirrors ``awb_common.engine.engine_auth``'s shape for the Claude subscription
-(load/save/refresh, proactive renewal, fail-closed on missing refresh token),
-adapted for OpenAI/ChatGPT. Mode is the SAME shared ``engine_auth.mode``
-platform toggle (gateway | claude_subscription) — Codex does not get its own
-mode switch (Codex 接入跨组契约 §6).
+Subscription mode, end to end (方案 ``docs/plans/Codex订阅模式接入待办.md`` S1–S4):
 
-Two things this module deliberately does NOT do, both confirmed by the
-2026-09-04 lab measurement that overturned the original "root:root 0400
-file inside $CODEX_HOME" plan:
-
-1. It never writes the derived per-operator auth.json INSIDE the operator's
-   ``$CODEX_HOME``. Codex itself needs that directory operator-owned and
-   writable (it drops a dozen top-level items there on every run — its own
-   sqlite state, sessions/, skills/.system/, ...), so nothing inside it can be
-   a security boundary: unlink() only checks the *directory's* write bit, and
-   `rm -f` on a root-owned 0400 file there succeeds instantly. The derived
-   auth.json lives under ``STATE_DIR`` — entirely outside every operator's
-   tree, never even traversable by an operator sandbox — and gets bwrap
-   ro-bind-mounted onto ``$CODEX_HOME/auth.json`` at spawn time (see
-   ``extra_ro_bind_pairs_for_operator`` and ``isolation.build_bwrap_command``'s
-   ``extra_ro_bind_pairs``). Mode 0440 (root:<operator's own gid>) is a second,
-   weaker layer on top — it lets codex (running as the operator uid) actually
-   open() the file directly should something ever read it outside the ro-bind
-   (e.g. future doctor/introspection tooling) without the operator being able
-   to write or chmod it (chmod authority follows ownership, not current mode
-   bits, so the file must NOT be operator-owned either). The ro-bind is the
-   real gate; this comment intentionally repeats that so a future edit does not
-   delete the ro-bind wiring on the assumption the mode bits alone are
-   sufficient — that is exactly the assumption the 2026-09-04 measurement
-   disproved.
-
-   ``config.toml`` used to be locked the same way, and no longer is. It is now
-   a plain operator-owned file that codex itself reads and writes — that is
-   what makes Codex plugins installable at all (a plugin's enablement and its
-   hook trust are stored in exactly this file, and codex has no other place to
-   put them). The provider lock moved to ``provider_config_overrides``; see its
-   docstring for why the mount had to go and why session flags are the stronger
-   gate.
-2. It never talks to a host-mounted ``~/.codex`` login directory the way
-   ``engine_auth.py`` optionally reads a mounted host ``~/.claude``. Codex's
-   platform credential is ALWAYS execution-node-local (contract §1 / 隔离
-   不变量 #12): there is no "shared with a host CLI" dual-writer scenario to
-   arbitrate, which is why this module skips engine_auth.py's cross-process
-   mkdir lockfile — only an in-process lock guards concurrent refreshes here.
-
-Refresh endpoint / client id below are the codex-rs CLI's own OAuth values
-(public in the openai/codex source) — UNVERIFIED against a real account this
-round (no ChatGPT subscription available for testing, see 接入方案 §6/#2).
-Every failure path logs; nothing is silently swallowed.
+1. **Source.** Ops runs ``codex login`` once on the physical host and mounts that
+   whole ``~/.codex`` read-write at ``login_dir()`` (default ``/codex-login``;
+   without a mount, a node upgraded from the manual-import era keeps using the
+   credential it had — see ``_migrated_login_dir``).
+   The mounted ``auth.json`` is the only copy: the node re-reads it every time
+   and never keeps one of its own. Whole directory, never a single-file bind —
+   codex rewrites ``auth.json`` by rename, which a file bind would pin to the old
+   inode (same as ``~/.claude``).
+2. **Renewal is codex's job.** ``refresh()`` starts a short-lived
+   ``codex app-server`` *on the login dir itself*, as the owner of that dir, and
+   asks ``account/read {refreshToken: true}``; codex runs its own refresh flow
+   and writes the file back. Success is judged only by the access token
+   changing. Running as the owner (not root) keeps every file codex touches in
+   that dir readable by the host CLI.
+3. **Hand-off.** Operator daemons never see this dir. They get the access token
+   over JSON-RPC (``account/login/start {type: "chatgptAuthTokens"}``) and come
+   back via ``account/chatgptAuthTokens/refresh`` on a 401 — see ``codex_host``.
+   In that mode codex writes no ``auth.json`` into ``$CODEX_HOME``.
+4. **Egress.** ``provider_config_overrides`` pins ``chatgpt_base_url`` /
+   ``openai_base_url`` as session flags, which beat anything the operator writes
+   into their own ``config.toml``.
 """
 
 from __future__ import annotations
@@ -58,74 +32,45 @@ import hashlib
 import json
 import logging
 import os
+import subprocess
 import threading
 import time
-import urllib.error
-import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from awb_common.engine import ENGINE_CODEX, engine_auth
-from awb_common.isolation import codex_home_dir
 
 log = logging.getLogger("awb.codex_auth")
 
-MODE_SUBSCRIPTION = engine_auth.MODE_SUBSCRIPTION  # same shared toggle, see contract §6
+MODE_SUBSCRIPTION = engine_auth.MODE_SUBSCRIPTION  # same mode value, per-engine setting
 
-# codex-rs's own OAuth client (login/src/token_data.rs upstream) — see module
-# docstring: unverified against a live account this round.
-CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
-CODEX_OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token"
-REFRESH_SKEW_MS = 5 * 60 * 1000
-REFRESH_TIMEOUT_SEC = 10.0
-PROACTIVE_MIN_DELAY_SEC = 30.0
-REFRESH_FAIL_BACKOFF_BASE_SEC = 5.0
-REFRESH_FAIL_BACKOFF_MAX_SEC = 300.0
+LOGIN_DIR_ENV = "AWB_CODEX_LOGIN_DIR"
+DEFAULT_LOGIN_DIR = "/codex-login"
+CHATGPT_BASE_URL = "https://chatgpt.com/backend-api/"
+OPENAI_BASE_URL = "https://chatgpt.com/backend-api/codex"
+#: A daemon is never handed a token that dies sooner than this.
+MIN_VALID_SEC = 3600
+CLI_TIMEOUT_SEC = 30.0
+USAGE_CACHE_TTL_SEC = 180.0
+USAGE_FAIL_BACKOFF_SEC = 300.0
+DEFAULT_CODEX_BIN = "/opt/awb/codex/packages/standalone/current/codex"
+
 
 def _codex_auth_root() -> Path:
-    """State root, derived from ``AWB_DATA_DIR`` — same env var
-    ``engine_auth.py``'s ``_ensure_secrets_dir`` resolves through Settings.data_dir
-    (config.py). ``/opt/awb`` is the image's install root (baked into the
-    container layer, wiped on every rebuild); ``AWB_DATA_DIR`` is the mounted
-    volume (``deploy/docker/docker-compose.yml``'s ``beatrice-node-*-data``).
-    A hardcoded ``/opt/awb/state`` path would silently drop every operator's
-    codex platform credential (the ChatGPT oauth blob, per-operator derived
-    auth.json/config.toml) on every redeploy.
-
-    codex_auth has no ``configure()`` hook (module docstring point 2: no
-    cross-process dual-writer to arbitrate), so this reads the env var
-    directly rather than mirroring engine_auth's injected ``_data_dir`` —
-    the env var is already how Settings.data_dir itself resolves
-    ``AWB_DATA_DIR`` when no ``--data-dir`` CLI override is given.
-    """
+    """Platform-side state root under ``AWB_DATA_DIR`` (the mounted volume, so it
+    survives redeploys). Root-owned, outside every operator tree."""
     root = (os.environ.get("AWB_DATA_DIR") or "").strip()
     return (Path(root) if root else Path("./data")) / "codex-auth"
 
 
-# Root-owned, outside every operator's tree — see module docstring point 1.
 STATE_DIR = _codex_auth_root()
 
 
-@dataclass
 class CodexAuthError(RuntimeError):
-    message: str
-    code: str = "codex_auth_error"
-
     def __init__(self, message: str, code: str = "codex_auth_error") -> None:
         super().__init__(message)
         self.message = message
         self.code = code
-
-
-_lock = threading.RLock()
-_oauth_cache: dict[str, Any] | None = None
-_proactive_timer: threading.Timer | None = None
-_refresh_inflight = False
-_refresh_cond = threading.Condition(_lock)
-_refresh_fail_token: str | None = None
-_refresh_fail_count = 0
-_refresh_fail_until = 0.0  # time.monotonic()
 
 
 def _ensure_state_dir() -> Path:
@@ -138,28 +83,24 @@ def _ensure_state_dir() -> Path:
     return STATE_DIR
 
 
-def _platform_secret_path() -> Path:
-    """The single platform-wide ChatGPT credential (refresh token included).
+def _atomic_write(path: Path, content: str, *, uid: int, gid: int, mode: int) -> None:
+    """tmp + rename, owner/mode set on the tmp file so the final path is never
+    observable with a wrong owner/mode."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.chown(tmp, uid, gid)
+        os.chmod(tmp, mode)
+        tmp.replace(path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
-    Never mounted into, copied into, or readable from any operator tree —
-    this is the "one copy the platform maintains" 隔离不变量 #12 requires.
-    """
-    return _ensure_state_dir() / "_platform_chatgpt_oauth.json"
 
-
-def auth_json_source_path(operator_id: str) -> Path:
-    """Per-operator derived auth.json (access_token + account_id only)."""
-    return _ensure_state_dir() / f"{operator_id}.auth.json"
-
-
-#: Gateway-mode provider id. Arbitrary TOML key with no meaning to codex beyond
-#: matching ``model_provider``; kept identical to the value measured end-to-end
-#: on 2026-09-04 (real codex 0.145.0, real output) on principle.
+#: Gateway-mode provider id; arbitrary key that only has to match ``model_provider``.
 GATEWAY_PROVIDER_ID = "awbgw"
-#: Subscription-mode provider. ``openai`` is a RESERVED built-in provider id and
-#: codex rejects a user config that redefines it ("contains reserved built-in
-#: provider IDs ... Built-in providers cannot be overridden"); the overrides
-#: below therefore never define a provider by that name, they only select it.
+#: Subscription-mode provider. ``openai`` is a reserved built-in id: we select it,
+#: never redefine it (codex rejects a config that does).
 SUBSCRIPTION_PROVIDER_ID = "openai"
 
 
@@ -168,41 +109,21 @@ def provider_config_overrides(
     mode: str,
     gateway_base_url: str | None,
 ) -> list[tuple[str, str]]:
-    """``(key, toml_value)`` pairs pinning the outbound provider, for ``-c``.
+    """``(key, toml_value)`` pairs pinning the outbound endpoint, for ``-c``.
 
-    This is the metering gate now that ``config.toml`` is operator-writable.
-    The gate's job is "the operator cannot redirect this daemon's traffic to an
-    endpoint of their choosing"; a session flag does that better than the old
-    ro-bind did, for two independent reasons:
-
-    1. **Layer order.** ``-c`` lands on codex's ``sessionFlags`` config layer,
-       which sits *above* the user layer and survives ``config/batchWrite``
-       reloads. Measured on a real node 2026-09-17 (codex 0.145.0): with
-       ``config.toml`` writable and hostile, all eight vectors tried — switching
-       ``model_provider``, redefining the pinned provider outright, a ``profile``
-       switch, ``openai_base_url``, combinations of those, a full redefinition
-       carrying ``http_headers``, deleting ``config.toml``, and emptying it —
-       the daemon still dialled the pinned endpoint every time. Two listeners
-       were watching; only the pinned one ever got a request.
-    2. **It cannot be un-mounted.** The ro-bind was enforced by the mount table
-       of the sandbox — real, but it also made the file read-only to *codex
-       itself*, which is what broke plugin installation. A flag on the spawn
-       argv has no such side effect: nothing in the sandbox can drop it, and
-       nothing has to be locked to keep it.
-
-    ``env_key`` is set in gateway mode so codex reads its (dummy) token out of
-    ``XDT_CODEX_API_KEY``; the loopback proxy that accepts that token is created
-    alongside the daemon (``engine.gateway_proxy``), so this is only ever called
-    with a live daemon in that mode.
-
-    Returning the pairs rather than a TOML string keeps the escaping at the
-    spawn site, where ``_toml_string`` already lives.
+    ``config.toml`` is operator-writable (plugins and hook trust live there), so
+    the egress gate is the ``sessionFlags`` config layer instead: it sits above
+    the user layer and survives ``config/batchWrite`` reloads. Measured: eight
+    hostile ``config.toml`` variants in gateway mode, and in subscription mode a
+    config pointing ``chatgpt_base_url`` / ``openai_base_url`` at a local
+    listener — with these flags the listener got zero requests (方案 E5/E6).
     """
     if mode == MODE_SUBSCRIPTION:
-        # No provider definition: ``openai`` is built in (it is what
-        # ``requires_openai_auth`` means). Selecting it explicitly is what
-        # matters, so a user config naming some other provider cannot win.
-        return [("model_provider", SUBSCRIPTION_PROVIDER_ID)]
+        return [
+            ("model_provider", SUBSCRIPTION_PROVIDER_ID),
+            ("chatgpt_base_url", CHATGPT_BASE_URL),
+            ("openai_base_url", OPENAI_BASE_URL),
+        ]
     if not gateway_base_url:
         raise CodexAuthError(
             "gateway_base_url required to pin the codex provider",
@@ -217,553 +138,422 @@ def provider_config_overrides(
     ]
 
 
-def extra_ro_bind_pairs_for_operator(root: Path, operator_id: str) -> list[tuple[str, str]]:
-    """(src, dest) pairs for ``build_bwrap_command``'s ``extra_ro_bind_pairs``.
-
-    Only auth.json now: the locked ``config.toml`` is gone (see the module
-    docstring), so this mounts one file per operator in subscription mode and
-    nothing at all in gateway mode (``remove_derived_auth_json`` runs on the
-    mode switch, and the loopback proxy supplies the token by env instead).
-    """
-    home = codex_home_dir(root)
-    pairs: list[tuple[str, str]] = []
-    auth_src = auth_json_source_path(operator_id)
-    if auth_src.is_file():
-        pairs.append((str(auth_src), str(home / "auth.json")))
-    return pairs
+# ── The mounted host login ────────────────────────────────────────────────
 
 
-def _atomic_write(path: Path, content: str, *, uid: int, gid: int, mode: int) -> None:
-    """tmp + rename, chown/chmod applied to the tmp file before the rename so
-    the final path is never observable with a wrong owner/mode. A half-written
-    auth.json/config.toml would otherwise make the codex daemon fail to start
-    on the very next spawn (方案 §3.4b)."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+def login_dir() -> Path:
+    """Where the platform's codex login lives: ``$AWB_CODEX_LOGIN_DIR``, else the
+    ``/codex-login`` mount, else (no mount) the node-local dir an upgrade migrated
+    the old manually-imported credential into."""
+    configured = (os.environ.get(LOGIN_DIR_ENV) or "").strip()
+    if configured:
+        return Path(configured)
+    if Path(DEFAULT_LOGIN_DIR).is_dir():
+        return Path(DEFAULT_LOGIN_DIR)
+    return _migrated_login_dir()
+
+
+#: Before the mount, ops imported the ChatGPT credential by hand into this file and
+#: the node derived a per-operator ``<operator>.auth.json`` next to it.
+_LEGACY_SECRET_NAME = "_platform_chatgpt_oauth.json"
+_legacy_checked = False
+
+
+def _migrated_login_dir() -> Path:
+    """Node-local login dir, seeded once from the legacy imported credential so a
+    node that ran Codex subscription before the upgrade keeps working without a
+    mount. Root-owned; codex renews it in place like a mounted one."""
+    global _legacy_checked
+    target = STATE_DIR.parent / "codex-login"
+    if _legacy_checked:
+        return target
+    _legacy_checked = True
     try:
-        tmp.write_text(content, encoding="utf-8")
-        os.chown(tmp, uid, gid)
-        os.chmod(tmp, mode)
-        tmp.replace(path)
-    except OSError:
-        try:
-            tmp.unlink(missing_ok=True)
-        except TypeError:  # pragma: no cover - py<3.8 signature, unused here
-            if tmp.exists():
-                tmp.unlink()
-        raise
-
-
-def _read_text_if_exists(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return None
-
-
-# codex 0.145.0 实测(2026-09-04):派生
-# auth.json 缺 tokens.id_token 时拒绝解析——"missing field `id_token` at line
-# 1 column 68",三种 sandbox_mode 下一致,会话直接起不来。方案 §1.2/§3.4b 原定
-# 「只写 access_token + account_id 两个字段」这条规格已被证伪。
-# 完整必需字段集**未验**(没有真实 ChatGPT 订阅号跑不全,见接入方案 §6/#2)——
-# 这里显式列成一个白名单常量,以后发现还缺别的字段就在这里加一项,不要散改。
-# 白名单机制本身不变:仍然只写这个元组里列出的字段,绝不 dump 平台那份完整
-# oauth blob(refresh token 等)。
-DERIVED_AUTH_JSON_REQUIRED_TOKEN_FIELDS = ("access_token", "account_id", "id_token")
-
-
-def write_derived_auth_json(
-    operator_id: str, *, gid: int, access_token: str, account_id: str, id_token: str
-) -> Path:
-    """Write ONLY the fields in ``DERIVED_AUTH_JSON_REQUIRED_TOKEN_FIELDS`` —
-    never the platform's refresh token, never the full oauth blob (方案
-    §3.4b / 契约 §1 explicit requirement — the whitelist got one field wider
-    after the 2026-09-04 measurement, the "never dump everything" rule did
-    not change). ``mode=0440, group=<operator's own gid>``: see module
-    docstring point 1 for why this is a second layer, not the gate.
-
-    Raises rather than silently omitting a field: a codex daemon spawned
-    against an incomplete auth.json fails to parse it and never starts —
-    that failure must be observable here, not discovered later as "codex
-    won't come up" with no clue why (契约 §6: 禁止吞异常、禁止静默降级).
-    """
-    fields = {"access_token": access_token, "account_id": account_id, "id_token": id_token}
-    missing = [
-        name for name in DERIVED_AUTH_JSON_REQUIRED_TOKEN_FIELDS if not (fields.get(name) or "").strip()
-    ]
-    if missing:
-        raise CodexAuthError(
-            f"derived auth.json missing required field(s): {', '.join(missing)}",
-            "codex_auth_missing_required_field",
+        for derived in STATE_DIR.glob("*.auth.json"):
+            derived.unlink()  # per-operator copies: nothing reads them any more
+        legacy = STATE_DIR / _LEGACY_SECRET_NAME
+        if (target / "auth.json").exists() or not legacy.is_file():
+            return target
+        raw = json.loads(legacy.read_text(encoding="utf-8"))
+        oauth = raw.get("oauth", raw) if isinstance(raw, dict) else {}
+        tokens = {
+            "id_token": oauth.get("idToken"),
+            "access_token": oauth.get("accessToken"),
+            "refresh_token": oauth.get("refreshToken"),
+            "account_id": oauth.get("accountId"),
+        }
+        if not all(tokens.values()):
+            log.error("legacy codex credential is incomplete (%s); not migrated", sorted(k for k, v in tokens.items() if not v))
+            return target
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _atomic_write(
+            target / "auth.json",
+            json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": tokens, "last_refresh": None}),
+            uid=0,
+            gid=0,
+            mode=0o600,
         )
-    payload = {"tokens": {name: fields[name] for name in DERIVED_AUTH_JSON_REQUIRED_TOKEN_FIELDS}}
-    path = auth_json_source_path(operator_id)
-    _atomic_write(path, json.dumps(payload, ensure_ascii=False), uid=0, gid=gid, mode=0o440)
-    log.info(
-        "codex derived auth.json written for operator %s (access token fingerprint %s)",
-        operator_id,
-        _fingerprint(access_token),
-    )
-    return path
+        legacy.unlink()
+        log.info("migrated legacy codex credential into %s", target)
+    except (OSError, ValueError) as e:
+        log.error("legacy codex credential migration failed: %s", e)
+    return target
 
 
-def remove_derived_auth_json(operator_id: str) -> bool:
-    """Gateway mode must not leave a stale auth.json behind — codex would
-    dual-auth (ro-bind file + gateway sentinel env) against two different
-    identities at once. Returns True when a file was actually removed."""
-    path = auth_json_source_path(operator_id)
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        return False
-    except OSError as e:
-        log.error("codex derived auth.json removal failed for operator %s: %s", operator_id, e)
-        raise
-    log.info("codex derived auth.json removed for operator %s (gateway mode)", operator_id)
-    return True
-
-
-def sync_credentials_for_operator(
-    operator_id: str,
-    *,
-    root: Path,
-    gid: int,
-    gateway_base_url: str | None,
-) -> bool:
-    """Call before every codex daemon (re)spawn/ensure — the exposed hook for
-    方案 §1.5's five-step soft restart.
-
-    Brings this operator's derived auth.json in line with the current
-    ``engine_auth`` mode. Returns True when the *content* just changed (a mode
-    switch, or a rotated access token). The caller (CodexHost) MUST treat a True
-    return as "any live daemon for this operator is running on stale
-    credentials" and drive it through the five-step dance — guard against
-    concurrent rotation, suppressed closeSession to preserve worktrees/temp
-    attachments, fail in-flight turns closed, idempotent dispose (which must NOT
-    touch these files itself), then lazy-recreate + ``thread/resume`` on the
-    next send — not a bare ``stop_daemon()``. codex caches auth.json in memory
-    at startup with no reload path at all, so a bare stop leaves the old process
-    serving stale credentials until something else kills it, and a bare restart
-    throws away that operator's live session history.
-
-    ``config.toml`` is NOT written here (and no longer anywhere): it belongs to
-    the operator and to codex now. The provider lock travels as spawn-time
-    session flags instead — see ``provider_config_overrides``. Everything codex
-    persists in that file (installed plugins, hook trust, trusted projects) is
-    therefore untouched by a credential rotation, where the old
-    regenerate-the-whole-file approach had to carry those entries across by
-    hand.
-
-    Raises ``CodexAuthError`` rather than writing a half-valid state when
-    subscription mode has no credentials configured, or gateway mode has no
-    proxy URL yet — a codex daemon must never spawn against an empty/invalid
-    provider (fail closed, not a silent default).
-    """
-    mode = engine_auth.get_mode(ENGINE_CODEX)
-    changed = False
-
-    if mode == MODE_SUBSCRIPTION:
-        oauth = load_oauth(refresh_if_needed=True)
-        if oauth is None:
-            raise CodexAuthError(
-                "订阅模式已启用但平台未配置 ChatGPT 凭证，拒绝以空凭证起 codex daemon",
-                "codex_subscription_not_configured",
-            )
-        access_token = str(oauth.get("accessToken") or "")
-        account_id = str(oauth.get("accountId") or "")
-        id_token = str(oauth.get("idToken") or "")
-        before = _read_text_if_exists(auth_json_source_path(operator_id))
-        write_derived_auth_json(
-            operator_id, gid=gid, access_token=access_token, account_id=account_id, id_token=id_token
-        )
-        after = _read_text_if_exists(auth_json_source_path(operator_id))
-        changed = before != after
-    else:
-        changed = remove_derived_auth_json(operator_id) or changed
-
-    # provider_config_overrides 也要在这里校验一次：它在 spawn 时才被调用，那时
-    # 已经无从补救。缺 proxy URL 的网关模式必须在这里就炸，而不是让 codex 起在
-    # 一个没有 provider 的配置上。
-    provider_config_overrides(mode=mode, gateway_base_url=gateway_base_url)
-    return changed
-
-
-def status() -> dict[str, Any]:
-    """Codex-specific slice of engine auth status, for the ``codex_status``
-    node RPC (A group, node_ops.py)."""
-    mode = engine_auth.get_mode(ENGINE_CODEX)
-    if mode != MODE_SUBSCRIPTION:
-        return {"mode": mode, "ready": True, "subscription": public_subscription_meta(None)}
-    oauth = load_oauth(refresh_if_needed=True)
-    meta = public_subscription_meta(oauth)
-    return {"mode": mode, "ready": bool(meta.get("configured")), "subscription": meta}
-
-
-# ── Platform ChatGPT credential (access + refresh + account id) ─────────────
+def auth_json_path() -> Path:
+    return login_dir() / "auth.json"
 
 
 def _fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
 
 
-def _normalize_expiry(expires: Any) -> int | None:
-    if not isinstance(expires, (int, float)):
-        return None
-    n = int(expires)
-    if n < 10_000_000_000:
-        if n < 30 * 24 * 3600:  # looks like a duration (expires_in), not an epoch ms
-            return int(time.time() * 1000) + n * 1000
-        return n
-    return n
-
-
-def _account_id_from_id_token(id_token: str | None) -> str | None:
-    """Best-effort ``chatgpt_account_id`` claim extraction from the OAuth
-    ``id_token`` JWT — UNVERIFIED this round (module docstring). No signature
-    check: the token only ever reaches us straight from OpenAI's own token
-    endpoint over TLS, and this is read-only local bookkeeping, not an
-    authorization decision. Never raises; a bad/missing id_token just means
-    the caller falls back to requiring an explicit account_id field."""
-    if not id_token or id_token.count(".") != 2:
-        return None
+def _jwt_claims(token: str | None) -> dict[str, Any]:
+    """Unverified JWT payload — local bookkeeping only (expiry, plan), never an
+    authorization decision; the token came from codex's own login."""
+    if not token or token.count(".") != 2:
+        return {}
     try:
-        payload_b64 = id_token.split(".")[1]
-        padding = "=" * (-len(payload_b64) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(payload_b64 + padding))
-    except Exception as e:  # noqa: BLE001
-        log.warning("codex id_token claim decode failed: %s", e)
+        part = token.split(".")[1]
+        data = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except Exception:  # noqa: BLE001
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_login() -> dict[str, Any] | None:
+    """The mounted login as ``{accessToken, accountId, planType, expiresAt}``
+    (``expiresAt`` in epoch ms), or None when absent / unusable."""
+    try:
+        data = json.loads(auth_json_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(payload, dict):
+    tokens = data.get("tokens") if isinstance(data, dict) else None
+    if not isinstance(tokens, dict):
         return None
-    direct = payload.get("chatgpt_account_id")
-    if isinstance(direct, str) and direct.strip():
-        return direct.strip()
-    nested = payload.get("https://api.openai.com/auth")
-    if isinstance(nested, dict):
-        val = nested.get("chatgpt_account_id")
-        if isinstance(val, str) and val.strip():
-            return val.strip()
-    return None
-
-
-def _normalize_oauth(raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, dict):
-        raise ValueError("oauth payload must be an object")
-
-    def pick(*keys: str) -> Any:
-        for k in keys:
-            if k in raw and raw[k] is not None:
-                return raw[k]
+    access = str(tokens.get("access_token") or "").strip()
+    account = str(tokens.get("account_id") or "").strip()
+    if not access or not account:
         return None
-
-    access = pick("accessToken", "access_token")
-    if not isinstance(access, str) or not access.strip():
-        raise ValueError("accessToken required")
-    refresh = pick("refreshToken", "refresh_token")
-    id_token = pick("idToken", "id_token")
-    id_token = id_token.strip() if isinstance(id_token, str) and id_token.strip() else None
-    account_id = pick("accountId", "account_id", "chatgpt_account_id")
-    if not isinstance(account_id, str) or not account_id.strip():
-        account_id = _account_id_from_id_token(id_token) if id_token else None
-    if not isinstance(account_id, str) or not account_id.strip():
-        raise ValueError("account_id required (direct field, or a decodable id_token)")
+    claims = _jwt_claims(access)
+    auth_claims = claims.get("https://api.openai.com/auth")
+    plan = auth_claims.get("chatgpt_plan_type") if isinstance(auth_claims, dict) else None
+    exp = claims.get("exp")
     return {
-        "accessToken": access.strip(),
-        "refreshToken": (str(refresh).strip() or None) if refresh is not None else None,
-        "accountId": account_id.strip(),
-        # id_token is separately REQUIRED to build a working derived
-        # auth.json (see DERIVED_AUTH_JSON_REQUIRED_TOKEN_FIELDS) but not
-        # enforced here — the admin-supplied initial payload or a refresh
-        # response might omit it transiently; write_derived_auth_json is
-        # where its absence must fail loudly, right before a daemon spawn.
-        "idToken": id_token,
-        "expiresAt": _normalize_expiry(pick("expiresAt", "expires_at", "expires_in")),
+        "accessToken": access,
+        "accountId": account,
+        "planType": plan if isinstance(plan, str) and plan else None,
+        "expiresAt": int(exp) * 1000 if isinstance(exp, (int, float)) else None,
     }
 
 
-def _load_oauth_raw() -> dict[str, Any] | None:
-    global _oauth_cache
-    with _lock:
-        if _oauth_cache is not None:
-            return dict(_oauth_cache)
-        path = _platform_secret_path()
-        if not path.is_file():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            oauth = _normalize_oauth(data.get("oauth", data))
-        except (OSError, json.JSONDecodeError, ValueError) as e:
-            log.warning("codex platform oauth unreadable: %s", e)
-            return None
-        _oauth_cache = dict(oauth)
-        return dict(oauth)
-
-
-def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
-    oauth = _load_oauth_raw()
-    if oauth is None:
-        return None
-    if refresh_if_needed:
-        oauth = _maybe_refresh(oauth, block=False)
-    return oauth
-
-
-def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
-    global _oauth_cache
-    oauth = _normalize_oauth(raw)
-    path = _platform_secret_path()
-    payload = {
-        "oauth": oauth,
-        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "updated_by": actor,
-    }
-    _atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2), uid=0, gid=0, mode=0o600)
-    with _lock:
-        _oauth_cache = dict(oauth)
-    log.info("codex platform oauth saved (fingerprint %s)", _fingerprint(oauth["accessToken"]))
-    _schedule_proactive_renewal(oauth)
-    return public_subscription_meta(oauth)
-
-
-def clear_oauth(*, actor: str = "admin") -> None:  # noqa: ARG001 - actor kept for symmetry/audit logging
-    global _oauth_cache
-    path = _platform_secret_path()
+def secret_values() -> list[str]:
+    """Every token string in the mounted auth.json, for output redaction."""
     try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
+        data = json.loads(auth_json_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    tokens = data.get("tokens") if isinstance(data, dict) else None
+    if not isinstance(tokens, dict):
+        return []
+    return [str(tokens[k]) for k in ("access_token", "refresh_token", "id_token") if tokens.get(k)]
+
+
+def hosted_tokens(login: dict[str, Any]) -> dict[str, Any]:
+    """Payload shared by ``account/login/start`` and the refresh reply."""
+    return {
+        "accessToken": login["accessToken"],
+        "chatgptAccountId": login["accountId"],
+        "chatgptPlanType": login.get("planType"),
+    }
+
+
+def _expiring(login: dict[str, Any], min_valid_sec: float) -> bool:
+    exp = login.get("expiresAt")
+    return isinstance(exp, int) and exp - time.time() * 1000 < min_valid_sec * 1000
+
+
+def current_login() -> dict[str, Any]:
+    """Login good for at least ``MIN_VALID_SEC``; renews first when it is not.
+
+    Raises when there is no login at all — a daemon must never come up
+    without an identity (fail closed)."""
+    login = read_login()
+    if login is None:
+        raise CodexAuthError(
+            f"Codex 订阅模式已启用，但节点上没有可用的 ChatGPT 登录（{auth_json_path()}）",
+            "codex_subscription_not_configured",
+        )
+    if _expiring(login, MIN_VALID_SEC):
+        return refresh(stale_access_token=login["accessToken"]) or login
+    return login
+
+
+_refresh_lock = threading.Lock()
+
+
+def refresh(*, stale_access_token: str | None) -> dict[str, Any] | None:
+    """Renew the mounted login via codex itself; None when that failed.
+
+    ``stale_access_token`` is the token the caller knows to be bad. If the file
+    already holds a different one (someone renewed while we waited), that one is
+    returned without another round trip."""
+    with _refresh_lock:
+        before = read_login()
+        if before is None:
+            return None
+        if stale_access_token and before["accessToken"] != stale_access_token:
+            return before
+        try:
+            run_login_app_server([("account/read", {"refreshToken": True})])
+        except CodexAuthError as e:
+            log.error("codex login refresh failed: %s", e)
+            return None
+        after = read_login()
+        if after is None or after["accessToken"] == before["accessToken"]:
+            log.error("codex login refresh did not rotate the access token")
+            return None
+        log.info(
+            "codex login refreshed (%s -> %s)",
+            _fingerprint(before["accessToken"]),
+            _fingerprint(after["accessToken"]),
+        )
+        _clear_usage_cache()
+        return after
+
+
+def _codex_bin() -> str:
+    return (os.environ.get("AWB_CODEX_BIN") or "").strip() or DEFAULT_CODEX_BIN
+
+
+def run_login_app_server(
+    calls: list[tuple[str, Any]], *, timeout: float = CLI_TIMEOUT_SEC
+) -> list[Any]:
+    """Run one short-lived ``codex app-server`` (stdio) on the mounted login dir
+    and return each call's ``result``. Raises ``CodexAuthError`` on any error.
+
+    Runs as the owner of the login dir so files codex writes there stay usable by
+    the host CLI. Egress is pinned like an operator daemon's."""
+    home = login_dir()
+    try:
+        st = home.stat()
     except OSError as e:
-        log.error("codex platform oauth clear failed: %s", e)
-        raise
-    with _lock:
-        _oauth_cache = None
-    _cancel_proactive_renewal()
+        raise CodexAuthError(f"Codex 登录目录不可用：{home}（{e}）", "codex_login_dir_missing") from e
+    cmd = [_codex_bin(), "app-server"]
+    for key, value in provider_config_overrides(mode=MODE_SUBSCRIPTION, gateway_base_url=None):
+        cmd += ["-c", f"{key}={json.dumps(value)}"]
+    if os.geteuid() == 0 and st.st_uid != 0:
+        cmd = ["setpriv", f"--reuid={st.st_uid}", f"--regid={st.st_gid}", "--clear-groups", "--", *cmd]
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "CODEX_HOME": str(home)}
+    requests = [
+        {"id": 0, "method": "initialize", "params": {"clientInfo": {"name": "awb-node", "version": "1"}}},
+        {"method": "initialized"},
+        *({"id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls, 1)),
+    ]
+    proc = subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True
+    )
+    results: dict[int, Any] = {}
+    timer = threading.Timer(timeout, proc.kill)
+    timer.start()
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        # One request at a time: ``account/read {refreshToken}`` must finish
+        # (and write auth.json) before anything after it reads the account.
+        for req in requests:
+            proc.stdin.write(json.dumps(req) + "\n")
+            proc.stdin.flush()
+            if "id" not in req:
+                continue
+            while True:
+                line = proc.stdout.readline()
+                if not line:
+                    raise CodexAuthError(f"codex app-server exited before answering {req['method']}", "codex_cli_failed")
+                try:
+                    frame = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(frame, dict) or "method" in frame or frame.get("id") != req["id"]:
+                    continue
+                if "error" in frame:
+                    err = frame["error"]
+                    message = err.get("message") if isinstance(err, dict) else str(err)
+                    raise CodexAuthError(f"codex {req['method']} failed: {message}", "codex_cli_failed")
+                results[req["id"]] = frame.get("result")
+                break
+    except OSError as e:
+        raise CodexAuthError(f"codex app-server unavailable: {e}", "codex_cli_failed") from e
+    finally:
+        timer.cancel()
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            pass
+    return [results[i] for i in range(1, len(calls) + 1)]
 
 
-def public_subscription_meta(oauth: dict[str, Any] | None) -> dict[str, Any]:
-    if not oauth or not oauth.get("accessToken"):
+# ── Admin-facing status / verify / clear ─────────────────────────────────
+
+
+def _probe_login_dir() -> dict[str, Any]:
+    home = login_dir()
+    if not home.is_dir():
+        return {"mounted": False, "path": str(home), "writable": False, "reason": None}
+    try:
+        st = home.stat()
+    except OSError as e:
+        return {"mounted": True, "path": str(home), "writable": False, "reason": str(e)}
+    writable = os.access(home, os.W_OK) and (st.st_mode & 0o200 != 0)
+    return {
+        "mounted": True,
+        "path": str(home),
+        "writable": writable,
+        "reason": None if writable else "Codex 登录目录不可写；续期要写回 auth.json，请读写挂载，不要用 :ro",
+    }
+
+
+def public_subscription_meta(login: dict[str, Any] | None) -> dict[str, Any]:
+    store = _probe_login_dir()
+    if not login:
         return {
             "configured": False,
-            "has_refresh": False,
-            "expires_at": None,
             "account_id": None,
+            "plan_type": None,
+            "expires_at": None,
             "token_fingerprint": None,
+            "source": None,
+            "host_store": store,
         }
     return {
         "configured": True,
-        "has_refresh": bool(oauth.get("refreshToken")),
-        "expires_at": oauth.get("expiresAt"),
-        "account_id": oauth.get("accountId"),
-        "token_fingerprint": _fingerprint(str(oauth["accessToken"])),
+        "account_id": login["accountId"],
+        "plan_type": login.get("planType"),
+        "expires_at": login.get("expiresAt"),
+        "token_fingerprint": _fingerprint(login["accessToken"]),
+        "source": "host_codex_login",
+        "host_store": store,
     }
 
 
-def _expiring_soon(oauth: dict[str, Any], *, now_ms: int | None = None) -> bool:
-    expires_at = oauth.get("expiresAt")
-    if not isinstance(expires_at, (int, float)):
-        return False
-    if now_ms is None:
-        now_ms = int(time.time() * 1000)
-    return expires_at - now_ms <= REFRESH_SKEW_MS
+def status() -> dict[str, Any]:
+    """Codex slice of engine auth status (``codex_status`` / admin cards)."""
+    mode = engine_auth.get_mode(ENGINE_CODEX)
+    meta = public_subscription_meta(read_login())
+    if mode != MODE_SUBSCRIPTION:
+        return {"mode": mode, "ready": True, "subscription": meta}
+    return {"mode": mode, "ready": bool(meta["configured"] and meta["host_store"]["writable"]), "subscription": meta}
 
 
-def _maybe_refresh(oauth: dict[str, Any], *, block: bool) -> dict[str, Any]:
-    if not _expiring_soon(oauth) or not oauth.get("refreshToken"):
-        _schedule_proactive_renewal(oauth)
-        return oauth
-    if not block:
-        _kick_background_refresh()
-        return oauth
-    refreshed = refresh_access_token(force=False)
-    return refreshed or oauth
+def verify() -> dict[str, Any]:
+    """Real probe: ask codex for the account and its rate limits."""
+    if read_login() is None:
+        return {"ok": False, "kind": "subscription", "detail": f"no login at {auth_json_path()}"}
+    try:
+        account, limits = run_login_app_server([("account/read", {}), ("account/rateLimits/read", None)])
+    except CodexAuthError as e:
+        return {"ok": False, "kind": "subscription", "detail": e.message}
+    acct = account.get("account") if isinstance(account, dict) else None
+    plan = acct.get("planType") if isinstance(acct, dict) else None
+    _store_usage(limits)
+    return {
+        "ok": isinstance(acct, dict) and acct.get("type") == "chatgpt",
+        "kind": "subscription",
+        "detail": f"chatgpt account, plan={plan}",
+        "plan_type": plan,
+        "usage": usage_from_rate_limits(limits),
+    }
 
 
-def _refresh_backoff_active(refresh_token: Any) -> bool:
-    if not refresh_token:
-        return False
-    with _lock:
-        return _refresh_fail_token == refresh_token and time.monotonic() < _refresh_fail_until
+def clear() -> None:
+    """Remove the mounted login (``auth.json``); the node then has no identity."""
+    try:
+        auth_json_path().unlink()
+    except FileNotFoundError:
+        pass
+    _clear_usage_cache()
 
 
-def _note_refresh_result(refresh_token: Any, *, ok: bool) -> None:
-    global _refresh_fail_token, _refresh_fail_count, _refresh_fail_until
-    with _lock:
-        if ok or not refresh_token:
-            _refresh_fail_token = None
-            _refresh_fail_count = 0
-            _refresh_fail_until = 0.0
-            return
-        if _refresh_fail_token != refresh_token:
-            _refresh_fail_token = refresh_token
-            _refresh_fail_count = 0
-        _refresh_fail_count += 1
-        delay = min(
-            REFRESH_FAIL_BACKOFF_BASE_SEC * (2 ** (_refresh_fail_count - 1)),
-            REFRESH_FAIL_BACKOFF_MAX_SEC,
-        )
-        _refresh_fail_until = time.monotonic() + delay
+# ── Subscription usage (rate limits) ─────────────────────────────────────
+
+_usage_lock = threading.Lock()
+_usage_cache: tuple[float, dict[str, Any]] | None = None
+_usage_fail_until = 0.0
 
 
-def refresh_access_token(*, stale_token: str | None = None, force: bool = False) -> dict[str, Any] | None:
-    """401-path / proactive refresh. Failure always returns None (``force``)
-    or the last-known-good oauth — never raises, never returns a token known
-    to be bad. Every failure branch logs (契约 §6: 禁止吞异常、禁止静默降级).
-    """
-    global _refresh_inflight
-    current = _load_oauth_raw()
-    if not current or not current.get("accessToken"):
+def _clear_usage_cache() -> None:
+    global _usage_cache, _usage_fail_until
+    with _usage_lock:
+        _usage_cache = None
+        _usage_fail_until = 0.0
+
+
+def usage_from_rate_limits(raw: Any) -> dict[str, Any] | None:
+    """``account/rateLimits/read`` → the ``wham/usage`` shape the desktop parses."""
+    limits = raw.get("rateLimits") if isinstance(raw, dict) else None
+    if not isinstance(limits, dict):
         return None
-    if stale_token and current.get("accessToken") != stale_token:
-        return current
-    if not force and not _expiring_soon(current):
-        _schedule_proactive_renewal(current)
-        return current
-    if not current.get("refreshToken"):
-        log.error("codex oauth needs refresh but no refresh_token is stored — platform must re-authenticate")
-        return None if force else current
-    if _refresh_backoff_active(current.get("refreshToken")):
-        return None if force else current
 
-    owned = False
-    with _refresh_cond:
-        while _refresh_inflight:
-            _refresh_cond.wait()
-        latest = _load_oauth_raw()
-        if not latest or not latest.get("accessToken"):
+    def window(w: Any) -> dict[str, Any] | None:
+        if not isinstance(w, dict) or not isinstance(w.get("usedPercent"), (int, float)):
             return None
-        if stale_token and latest.get("accessToken") != stale_token:
-            return latest
-        if not force and not _expiring_soon(latest):
-            return latest
-        if not latest.get("refreshToken"):
-            return None if force else latest
-        _refresh_inflight = True
-        owned = True
+        mins = w.get("windowDurationMins")
+        return {
+            "used_percent": w["usedPercent"],
+            "limit_window_seconds": int(mins) * 60 if isinstance(mins, (int, float)) else None,
+            "reset_at": w.get("resetsAt"),
+        }
 
-    try:
-        if _refresh_backoff_active(latest.get("refreshToken")):
-            return None if force else latest
-        next_oauth, invalid_grant = _request_refresh(latest)
-        _note_refresh_result(latest.get("refreshToken"), ok=next_oauth is not None)
-        if next_oauth is None:
-            if invalid_grant:
-                log.error("codex oauth refresh token revoked by server (invalid_grant) — platform must re-authenticate")
-            else:
-                log.error("codex oauth refresh request failed")
-            return None if force else latest
-        try:
-            save_oauth(next_oauth, actor="system-refresh")
-        except Exception as e:  # noqa: BLE001
-            log.error("persist refreshed codex oauth failed: %s", e)
-            return None if force else latest
-        return next_oauth
-    finally:
-        if owned:
-            with _refresh_cond:
-                _refresh_inflight = False
-                _refresh_cond.notify_all()
-
-
-def get_fresh_access_token(stale_token: str | None = None) -> str | None:
-    oauth = refresh_access_token(stale_token=stale_token, force=True)
-    token = oauth.get("accessToken") if oauth else None
-    return token.strip() if isinstance(token, str) and token.strip() else None
-
-
-def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
-    """POST refresh_token. Returns (oauth, invalid_grant)."""
-    refresh = current.get("refreshToken")
-    if not refresh:
-        return None, False
-    body: dict[str, Any] = {
-        "grant_type": "refresh_token",
-        "refresh_token": refresh,
-        "client_id": CODEX_OAUTH_CLIENT_ID,
-        "scope": "openid profile email",
+    credits = limits.get("credits")
+    return {
+        "rate_limit": {
+            "limit_reached": bool(limits.get("rateLimitReachedType")),
+            "primary_window": window(limits.get("primary")),
+            "secondary_window": window(limits.get("secondary")),
+        },
+        "plan_type": limits.get("planType"),
+        "credits": {
+            "balance": credits.get("balance"),
+            "has_credits": credits.get("hasCredits"),
+            "unlimited": credits.get("unlimited"),
+        }
+        if isinstance(credits, dict)
+        else None,
     }
-    req = urllib.request.Request(
-        CODEX_OAUTH_TOKEN_URL,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-        method="POST",
-    )
+
+
+def _store_usage(raw: Any) -> None:
+    global _usage_cache
+    usage = usage_from_rate_limits(raw)
+    if usage is not None:
+        with _usage_lock:
+            _usage_cache = (time.monotonic(), usage)
+
+
+def usage_snapshot() -> dict[str, Any] | None:
+    """Cached subscription usage (180 s); None while unavailable."""
+    global _usage_fail_until
+    with _usage_lock:
+        if _usage_cache is not None and time.monotonic() - _usage_cache[0] < USAGE_CACHE_TTL_SEC:
+            return _usage_cache[1]
+        if time.monotonic() < _usage_fail_until:
+            return _usage_cache[1] if _usage_cache else None
+    if read_login() is None:
+        return None
     try:
-        with urllib.request.urlopen(req, timeout=REFRESH_TIMEOUT_SEC) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as e:
-        error_code = ""
-        try:
-            parsed = json.loads(e.read().decode("utf-8", errors="replace"))
-            if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
-                error_code = parsed["error"]
-        except Exception:  # noqa: BLE001
-            pass
-        log.warning("codex oauth refresh HTTP %s%s", e.code, f" {error_code}" if error_code else "")
-        return None, error_code == "invalid_grant"
-    except Exception as e:  # noqa: BLE001
-        log.warning("codex oauth refresh failed: %s", e)
-        return None, False
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        log.warning("codex oauth refresh returned non-JSON body")
-        return None, False
-    access = data.get("access_token")
-    if not isinstance(access, str) or not access.strip():
-        log.warning("codex oauth refresh response missing access_token")
-        return None, False
-    next_oauth = dict(current)
-    next_oauth["accessToken"] = access.strip()
-    if data.get("refresh_token"):
-        next_oauth["refreshToken"] = str(data["refresh_token"])
-    if isinstance(data.get("expires_in"), (int, float)):
-        next_oauth["expiresAt"] = int(time.time() * 1000) + int(data["expires_in"]) * 1000
-    id_token = data.get("id_token")
-    if isinstance(id_token, str) and id_token.strip():
-        next_oauth["idToken"] = id_token.strip()
-        account_id = _account_id_from_id_token(id_token)
-        if account_id:
-            next_oauth["accountId"] = account_id
-    return next_oauth, False
+        (raw,) = run_login_app_server([("account/rateLimits/read", None)])
+    except CodexAuthError as e:
+        log.warning("codex usage read failed: %s", e)
+        with _usage_lock:
+            _usage_fail_until = time.monotonic() + USAGE_FAIL_BACKOFF_SEC
+            return _usage_cache[1] if _usage_cache else None
+    _store_usage(raw)
+    with _usage_lock:
+        return _usage_cache[1] if _usage_cache else None
 
 
-def _kick_background_refresh() -> None:
-    with _lock:
-        if _refresh_inflight:
-            return
-    thread = threading.Thread(target=_background_refresh_worker, name="awb-codex-oauth-refresh", daemon=True)
-    thread.start()
-
-
-def _background_refresh_worker() -> None:
-    try:
-        refresh_access_token(force=False)
-    except Exception as e:  # noqa: BLE001
-        log.warning("codex background oauth refresh failed: %s", e)
-
-
-def _cancel_proactive_renewal() -> None:
-    global _proactive_timer
-    with _lock:
-        timer = _proactive_timer
-        _proactive_timer = None
-    if timer is not None:
-        timer.cancel()
-
-
-def _schedule_proactive_renewal(oauth: dict[str, Any] | None) -> None:
-    global _proactive_timer
-    if not oauth or not oauth.get("refreshToken"):
-        return
-    expires_at = oauth.get("expiresAt")
-    if not isinstance(expires_at, (int, float)):
-        return
-    delay_sec = max(
-        (expires_at - int(time.time() * 1000) - REFRESH_SKEW_MS) / 1000.0,
-        PROACTIVE_MIN_DELAY_SEC,
-    )
-    _cancel_proactive_renewal()
-    timer = threading.Timer(delay_sec, _kick_background_refresh)
-    timer.daemon = True
-    with _lock:
-        _proactive_timer = timer
-    timer.start()
+def model_list() -> list[dict[str, Any]]:
+    """Official subscription model catalog (``model/list``), visible entries only."""
+    (raw,) = run_login_app_server([("model/list", {})])
+    data = raw.get("data") if isinstance(raw, dict) else None
+    return [m for m in data if isinstance(m, dict) and not m.get("hidden")] if isinstance(data, list) else []

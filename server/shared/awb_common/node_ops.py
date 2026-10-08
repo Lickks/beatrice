@@ -425,6 +425,11 @@ class NodeOperations:
             "claude_credential_verify": lambda p: self._claude_credential_call(p, "verify"),
             "claude_credential_clear": lambda p: self._claude_credential_call(p, "clear"),
             "claude_usage": self.claude_usage,
+            "codex_credential_status": lambda p: self._codex_credential_call(p, "status"),
+            "codex_credential_sync": lambda p: self._codex_credential_call(p, "sync"),
+            "codex_credential_verify": lambda p: self._codex_credential_call(p, "verify"),
+            "codex_credential_clear": lambda p: self._codex_credential_call(p, "clear"),
+            "codex_usage": self.codex_usage,
             "user_detail": self.user_detail,
             "user_workspace_list": self.user_workspace_list,
             "user_workspace_create": self.user_workspace_create,
@@ -1041,6 +1046,30 @@ class NodeOperations:
             "clear": self.admin.claude_auth_clear,
         }
         return handlers[action]()
+
+    def _codex_credential_call(self, params: dict[str, Any], action: str) -> dict[str, Any]:
+        if params:
+            raise NodeOpsError("codex credential operations do not accept credential payloads", "bad_params")
+        handlers = {
+            "status": self.admin.codex_auth_status,
+            "sync": self.admin.codex_auth_sync_host,
+            "verify": self.admin.codex_auth_verify,
+            "clear": self.admin.codex_auth_clear,
+        }
+        return handlers[action]()
+
+    def codex_usage(self, params: dict[str, Any]) -> dict[str, Any]:
+        """节点共享 Codex（ChatGPT）订阅余量，``wham/usage`` 同形（只读，不含 token）。"""
+        if params:
+            raise NodeOpsError("codex_usage accepts no params", "bad_params")
+        from awb_common.engine import ENGINE_CODEX, codex_auth, engine_auth
+
+        if engine_auth.get_mode(ENGINE_CODEX) != engine_auth.MODE_SUBSCRIPTION:
+            return {"available": False, "reason": "gateway_mode_no_subscription"}
+        usage = codex_auth.usage_snapshot()
+        if usage is None:
+            return {"available": False, "reason": "codex_usage_unavailable"}
+        return {"available": True, **usage}
 
     def user_detail(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

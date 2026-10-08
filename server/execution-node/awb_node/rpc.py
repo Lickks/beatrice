@@ -365,26 +365,19 @@ class RpcRouter:
 
     def codex_subscription_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """节点代查 Codex(ChatGPT)订阅余量,形状对齐
-        ``chatgpt.com/backend-api/wham/usage``(契约 §4):
-        ``rate_limit.primary_window`` / ``secondary_window`` + ``plan_type`` +
-        ``credits``。桌面侧解析与渲染读这个形状,不改。
+        ``chatgpt.com/backend-api/wham/usage``:``rate_limit.primary_window`` /
+        ``secondary_window`` + ``plan_type`` + ``credits``。桌面侧解析与渲染读这个形状。
 
-        与 ``claude_subscription_usage`` 的关键差别:目前既没有网关模式下的
-        "订阅余量对象"(codex 网关模式下这个概念本身不适用),订阅模式也还没有
-        平台侧 ChatGPT 主凭证的存取通道(那是 engine_auth 的新增面,不在本组
-        scope、也还没有其他组落地——见交接汇报)。两种情况都必须如实报告
-        "不可用"并留日志,禁止伪造 0 值或让异常裸着往外抛(契约 §6)。
+        数据来自节点挂载的平台 codex 登录(``codex_auth.usage_snapshot``,180 s 缓存),
+        不经 operator 的 daemon。网关模式下没有订阅对象,取不到时如实报不可用,不伪造 0 值。
 
-        ``myQuota``(本账号在当前 5 小时档的 token 额度)不受上面这条限制:
-        它是平台自己的额度闸(``token_quota``),按 operator 汇总 ``turns``
-        表用量,跟 codex 有没有 ChatGPT 订阅快照无关——两个引擎烧的是同一个
-        每人 5 小时预算(见 ``/codex-app-server`` 的 ``send_gate``)。这里没有
-        codex 自己的订阅窗口可对齐,直接用 ``token_quota.status`` 的滚动窗口
-        退化口径(不传 snapshot)。
+        ``myQuota``(本账号在当前 5 小时档的 token 额度)是平台自己的额度闸,按
+        operator 汇总 ``turns`` 表用量,两个引擎烧的是同一个每人 5 小时预算(见
+        ``/codex-app-server`` 的 ``send_gate``)。
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from awb_common.engine import ENGINE_CODEX, engine_auth
+        from awb_common.engine import ENGINE_CODEX, codex_auth, engine_auth
         from awb_common.quota import token as token_quota
 
         status = token_quota.status(ctx.operator, self.store)
@@ -409,21 +402,14 @@ class RpcRouter:
             "myQuota": my_quota,
         }
         if engine_auth.get_mode(ENGINE_CODEX) != engine_auth.MODE_SUBSCRIPTION:
+            # 网关模式下取不到订阅快照是预期稳态，客户端会周期轮询，不留日志。
             unavailable["reason"] = "gateway_mode_no_subscription"
-            # debug：这是**预期的稳态**（网关模式下本来就取不到订阅快照），而客户端会
-            # 周期性轮询它，留 INFO 等于每分钟写一行恒定文本。不可用这件事已经由返回值
-            # 的 reason 字段表达，日志不必再说一遍。
-            log.debug(
-                "codex_subscription_usage unavailable: gateway mode (operator=%s)",
-                ctx.operator.id,
-            )
             return unavailable
-        unavailable["reason"] = "codex_usage_source_not_configured"
-        log.debug(
-            "codex_subscription_usage unavailable: usage source not configured (operator=%s)",
-            ctx.operator.id,
-        )
-        return unavailable
+        usage = codex_auth.usage_snapshot()
+        if usage is None:
+            unavailable["reason"] = "codex_usage_unavailable"
+            return unavailable
+        return {"available": True, "reason": "", **usage, "myQuota": my_quota}
 
     # --- 客户端日志上报 ---
 

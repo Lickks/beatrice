@@ -837,8 +837,8 @@ class AdminService:
                 except Exception:  # noqa: BLE001
                     restarted = 0
         if prev != new_mode and target == ENGINE_CODEX:
-            # codex daemon 同样要停。它的 provider 锁(config.toml 的 ro-bind)与
-            # 网关 proxy 地址都是 spawn 时下发的，不停的话切完模式仍按旧模式出字。
+            # codex daemon 同样要停。出口钉死的 -c 参数、网关 proxy 地址与订阅的
+            # 托管登录都是 spawn 时下发的，不停的话切完模式仍按旧模式出字。
             if self.codex is not None:
                 try:
                     codex_restarted = int(self.codex.stop_all() or 0)
@@ -989,6 +989,56 @@ class AdminService:
             ),
         }
         return result
+
+    # ------------------------------------------------------------------ #
+    # Codex subscription credential (mounted host ``codex login``)
+    # ------------------------------------------------------------------ #
+
+    def codex_auth_status(self) -> dict[str, Any]:
+        from awb_common.engine import ENGINE_CODEX, engine_auth
+
+        return engine_auth.status(ENGINE_CODEX).to_public()
+
+    def _stop_codex_if_subscription(self) -> int:
+        from awb_common.engine import ENGINE_CODEX, engine_auth
+
+        if self.codex is None or engine_auth.get_mode(ENGINE_CODEX) != engine_auth.MODE_SUBSCRIPTION:
+            return 0
+        try:
+            return int(self.codex.stop_all() or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def codex_auth_sync_host(self) -> dict[str, Any]:
+        """Re-read the mounted login; in subscription mode restart codex daemons so
+        the next session logs in with it (a live daemon keeps its old account)."""
+        from awb_common.engine import codex_auth
+
+        login = codex_auth.read_login()
+        if login is None:
+            raise ValueError(
+                f"节点上没有 Codex 登录：{codex_auth.auth_json_path()}。"
+                "请在物理机执行 codex login，并把整个 ~/.codex 目录读写挂进容器。"
+            )
+        out = self.codex_auth_status()
+        out["daemons_stopped"] = self._stop_codex_if_subscription()
+        out["synced"] = codex_auth.public_subscription_meta(login)
+        return out
+
+    def codex_auth_verify(self) -> dict[str, Any]:
+        from awb_common.engine import codex_auth
+
+        out = self.codex_auth_status()
+        out["verify"] = codex_auth.verify()
+        return out
+
+    def codex_auth_clear(self) -> dict[str, Any]:
+        from awb_common.engine import codex_auth
+
+        codex_auth.clear()
+        out = self.codex_auth_status()
+        out["daemons_stopped"] = self._stop_codex_if_subscription()
+        return out
 
     # ------------------------------------------------------------------ #
     # Platform settings (public URL / gateway / model / policy)

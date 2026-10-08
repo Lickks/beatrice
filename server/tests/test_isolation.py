@@ -814,9 +814,8 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
     # $CODEX_HOME must be chowned to the OPERATOR (not left root-owned): codex
     # writes a dozen top-level items on every run and fails closed with
     # "Permission denied" if the top level is root-only (measured 2026-09-04).
-    # The auth.json/config.toml gate
-    # lives elsewhere (a bwrap ro-bind, not directory ownership) — see
-    # test_build_bwrap_command_codex_extra_ro_bind_pairs below.
+    # Nothing platform-owned lives in it (the subscription token travels over
+    # JSON-RPC, see codex_auth).
     from awb_common.isolation import codex_home_dir
 
     codex_home = codex_home_dir(root)
@@ -1706,100 +1705,6 @@ def test_build_bwrap_command_tmp_bind_pair_lands_after_private_tmp(tmp_path: Pat
                 extra_tmp_bind_pairs=[(src, dest)],
             )
         assert exc.value.code == "isolation_sandbox_bind_escape"
-
-
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires real root (CAP_SETUID) to fork+drop uid")
-def test_codex_derived_auth_json_root_write_operator_read(tmp_path: Path, monkeypatch) -> None:
-    """The 'root writes, operator reads' proof CLAUDE.md requires, for the
-    codex metering gate specifically: root (uid 0) writes the derived
-    auth.json at 0440 (root:<operator's own gid>) OUTSIDE the operator's
-    tree; a process at the operator's real (uid, gid) must be able to READ
-    it, but never WRITE, DELETE, or CHMOD it. This is the file-permission
-    layer only (module docstring point 1 in codex_auth.py: the *real* gate
-    against the operator's own $CODEX_HOME ownership is the bwrap ro-bind
-    tested in test_build_bwrap_command_codex_extra_ro_bind_pairs; the actual
-    EROFS/EBUSY-from-a-busy-mount behavior was independently measured in a
-    live bwrap sandbox on 2026-09-04).
-
-    This sandbox and most CI runners are not root, so this environment-probes
-    (os.geteuid() != 0, not "config missing") and skips rather than faking a
-    pass — when it *does* run as root it exercises real uid boundaries via
-    fork()+setresuid(), never mocking permission checks.
-    """
-    from awb_common.engine import codex_auth
-
-    monkeypatch.setattr(codex_auth, "STATE_DIR", tmp_path / "codex-auth")
-    operator_gid = 64222
-    other_gid = 64223
-    path = codex_auth.write_derived_auth_json(
-        "op_root_read_test",
-        gid=operator_gid,
-        access_token="at-live-secret",
-        account_id="acct-1",
-        id_token="idt-live-secret",
-    )
-    # Test-only: STATE_DIR itself is 0700 in production (no operator can even
-    # traverse to it — the operator only ever reaches this content via the
-    # bwrap ro-bind at $CODEX_HOME/auth.json). Loosening just the traverse
-    # bit here isolates and proves the FILE's own permission bits, which is
-    # what this test is about; the directory-traversal half of the guarantee
-    # needs no fork test — it is a plain stat() fact, asserted below too.
-    os.chmod(path.parent, 0o711)
-
-    # pytest 的私有 tmp 根（/tmp/pytest-of-root/pytest-N/…）整条链是 0700，
-    # drop 到 operator uid 的子进程还没走到 STATE_DIR 就被挡在链上。把链上
-    # 三级目录放开到 0711（可穿越不可列目录），保持被测对象只有文件位本身。
-    for ancestor in (tmp_path, tmp_path.parent, tmp_path.parent.parent):
-        os.chmod(ancestor, 0o711)
-
-    st = path.stat()
-    assert st.st_uid == 0
-    assert st.st_gid == operator_gid
-    assert (st.st_mode & 0o777) == 0o440
-
-    def _run_as(uid: int, gid: int, fn) -> tuple[bool, str]:
-        read_fd, write_fd = os.pipe()
-        pid = os.fork()
-        if pid == 0:
-            os.close(read_fd)
-            try:
-                os.setresgid(gid, gid, gid)
-                os.setresuid(uid, uid, uid)
-                result = fn()
-                payload = "OK:" + (result if isinstance(result, str) else "")
-            except Exception as e:  # noqa: BLE001
-                payload = f"ERR:{type(e).__name__}:{e}"
-            os.write(write_fd, payload.encode("utf-8"))
-            os.close(write_fd)
-            os._exit(0)  # noqa: SLF001
-        os.close(write_fd)
-        chunks: list[bytes] = []
-        while True:
-            chunk = os.read(read_fd, 65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        os.close(read_fd)
-        os.waitpid(pid, 0)
-        text = b"".join(chunks).decode("utf-8", "replace")
-        ok, _, rest = text.partition(":")
-        return ok == "OK", rest
-
-    ok, result = _run_as(64100, operator_gid, lambda: path.read_text(encoding="utf-8"))
-    assert ok, result
-    assert json.loads(result)["tokens"]["access_token"] == "at-live-secret"
-
-    ok, _result = _run_as(64101, other_gid, lambda: path.read_text(encoding="utf-8"))
-    assert not ok, "a different operator's gid must not be able to read this file"
-
-    ok, _result = _run_as(64100, operator_gid, lambda: (path.write_text("x", encoding="utf-8"), "")[1])
-    assert not ok, "operator must not be able to overwrite the derived auth.json in place"
-
-    ok, _result = _run_as(64100, operator_gid, lambda: (os.chmod(path, 0o600), "")[1])
-    assert not ok, "operator must not be able to chmod a file it does not own"
-
-    ok, _result = _run_as(64100, operator_gid, lambda: (path.unlink(), "")[1])
-    assert not ok, "operator must not be able to delete the derived auth.json"
 
 
 def test_harden_data_dir_modes() -> None:

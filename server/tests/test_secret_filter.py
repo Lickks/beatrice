@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -96,36 +97,40 @@ class SecretFilterTests(unittest.TestCase):
         self.assertIn(secret_filter.REDACTED, out)
 
     def test_collect_secret_values_auto_collects_codex_token(self) -> None:
-        """Codex 的平台 ChatGPT 凭证与 Claude 那份同等敏感,同样必须自动脱敏。
+        """Codex 的平台 ChatGPT 登录与 Claude 那份同等敏感,同样必须自动脱敏。
 
-        access / refresh / id 三个 token 都要收:account_id 是从 idToken 解出来
-        的,泄漏它等于泄漏平台账号身份。"""
+        节点挂载的宿主 auth.json 里 access / refresh / id 三个 token 都要收:
+        account_id 是从 id_token 解出来的,泄漏它等于泄漏平台账号身份。"""
         from awb_common.engine import codex_auth
 
-        # save_oauth 把凭证 chown 给 root；非 root 跑测试时 chown 必然 EPERM，属主不是这条要验的
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
-            codex_auth, "STATE_DIR", Path(tmp) / "codex-auth"
-        ), patch("os.chown", lambda *a, **k: None):
-            try:
-                codex_auth.save_oauth(
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {codex_auth.LOGIN_DIR_ENV: tmp}
+        ):
+            (Path(tmp) / "auth.json").write_text(
+                json.dumps(
                     {
-                        "accessToken": "codex-secret-should-be-collected-XYZ",
-                        "refreshToken": "codex-refresh-should-be-collected-XYZ",
-                        "accountId": "acct-1",
+                        "tokens": {
+                            "access_token": "codex-secret-should-be-collected-XYZ",
+                            "refresh_token": "codex-refresh-should-be-collected-XYZ",
+                            "id_token": "codex-id-should-be-collected-XYZ",
+                            "account_id": "acct-1",
+                        }
                     }
-                )
+                ),
+                encoding="utf-8",
+            )
+            try:
                 secret_filter._cached = None  # type: ignore[attr-defined]
                 secrets = secret_filter.collect_secret_values()
                 self.assertIn("codex-secret-should-be-collected-XYZ", secrets)
                 self.assertIn("codex-refresh-should-be-collected-XYZ", secrets)
+                self.assertIn("codex-id-should-be-collected-XYZ", secrets)
                 out = secret_filter.redact_text(
                     "Authorization: Bearer codex-secret-should-be-collected-XYZ", secrets
                 )
                 self.assertNotIn("codex-secret-should-be-collected-XYZ", out)
             finally:
                 secret_filter._cached = None  # type: ignore[attr-defined]
-                codex_auth._oauth_cache = None  # type: ignore[attr-defined]
-                codex_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
 
 
 if __name__ == "__main__":
