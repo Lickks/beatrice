@@ -1,10 +1,10 @@
 {
   "source": "apps/desktop/src/renderer/themes/colors.ts",
   "generatedBy": "packages/design-tokens/src/classify.ts",
-  "snapshotCount": 546,
+  "snapshotCount": 547,
   "categories": {
     "literal": 267,
-    "alias": 241,
+    "alias": 242,
     "hsl-triplet": 6,
     "runtime-derived-or-protected": 32
   },
@@ -5429,6 +5429,18 @@
       "aliasOf": {
         "light": "surface-hover",
         "dark": "surface-hover"
+      },
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "form-field-hint",
+      "category": "alias",
+      "destination": "semantic-or-component-candidate",
+      "lightKind": "alias",
+      "darkKind": "alias",
+      "aliasOf": {
+        "light": "text-secondary-mid",
+        "dark": "text-secondary-mid"
       },
       "modeledAsSemantic": false
     }

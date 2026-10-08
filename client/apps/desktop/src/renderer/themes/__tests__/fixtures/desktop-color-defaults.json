@@ -1,6 +1,6 @@
 {
   "source": "apps/desktop/src/renderer/themes/colors.ts",
-  "count": 546,
+  "count": 547,
   "colors": [
     {
       "id": "surface",
@@ -2731,6 +2731,11 @@
       "id": "segmented-hover-bg",
       "light": "var(--surface-hover)",
       "dark": "var(--surface-hover)"
+    },
+    {
+      "id": "form-field-hint",
+      "light": "var(--text-secondary-mid)",
+      "dark": "var(--text-secondary-mid)"
     }
   ]
 }

@@ -9029,6 +9029,24 @@
               ]
             }
           }
+        },
+        "palette-HINT_TEXT": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.545098,
+              0.564706,
+              0.603922
+            ]
+          },
+          "$extensions": {
+            "com.cindy.desktop": {
+              "format": "hex",
+              "uppercase": false,
+              "alpha": false
+            }
+          }
         }
       },
       "solarized-light": {
@@ -9804,6 +9822,24 @@
                 0,
                 0
               ]
+            }
+          }
+        },
+        "palette-HINT_TEXT": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.407843,
+              0.407843,
+              0.407843
+            ]
+          },
+          "$extensions": {
+            "com.cindy.desktop": {
+              "format": "hex",
+              "uppercase": false,
+              "alpha": false
             }
           }
         }
