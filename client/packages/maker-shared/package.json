@@ -67,6 +67,7 @@
     "./thinking-text": "./src/thinkingText.ts",
     "./turn-continuation": "./src/turnContinuation.ts",
     "./tool-use-descriptor": "./src/toolUseDescriptor.ts",
+    "./tool-result-compaction": "./src/toolResultCompaction.ts",
     "./url-text-boundary": "./src/urlTextBoundary.ts",
     "./usage-format": "./src/usageFormat.ts",
     "./work-activity-projection": "./src/workActivityProjection.ts",

@@ -20,6 +20,7 @@ export type DbTxName =
   | 'sessions.renameTitles'
   | 'sessions.setStatus'
   | 'sessions.softDeleteByWorkspace'
+  | 'toolResults.compactSession'
   | 'session.agentSwitchFallback'
   | 'message.delete'
   | 'im.deleteBindings'
@@ -376,6 +377,16 @@ export interface SessionsSetStatusResultItem {
   workingDir: string | null;
   workspaceKind: string | null;
   status: 'active' | 'archived';
+}
+
+export interface CompactSessionToolResultsArgs {
+  sessionId: string;
+  now: number;
+}
+
+export interface CompactSessionToolResultsResult {
+  compactedRows: number;
+  originalBytes: number;
 }
 
 /** session.importShare 的单条 session 行(lead 与协同 Worker 共用形状)。 */
@@ -792,6 +803,7 @@ export type DbTxArgsByName = {
   'sessions.renameTitles': SessionsRenameTitlesArgs;
   'sessions.setStatus': SessionsSetStatusArgs;
   'sessions.softDeleteByWorkspace': SessionsSoftDeleteByWorkspaceArgs;
+  'toolResults.compactSession': CompactSessionToolResultsArgs;
   'session.agentSwitchFallback': SessionAgentSwitchFallbackArgs;
   'message.delete': MessageDeleteArgs;
   'im.deleteBindings': ImDeleteBindingsArgs;
@@ -838,6 +850,7 @@ export type DbTxResultByName = {
   'sessions.renameTitles': SessionsRenameTitleResult[];
   'sessions.setStatus': SessionsSetStatusResultItem[];
   'sessions.softDeleteByWorkspace': SessionsSoftDeleteByWorkspaceResult;
+  'toolResults.compactSession': CompactSessionToolResultsResult;
   'session.agentSwitchFallback': undefined;
   'message.delete': MessageDeleteResult;
   'im.deleteBindings': undefined;

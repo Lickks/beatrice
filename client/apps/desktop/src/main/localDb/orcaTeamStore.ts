@@ -8,6 +8,7 @@ import { createLogger } from '../logger.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
 import { notifyAgentIslandSessionPatch } from './agentIslandSessionPatch.js';
+import { compactSessionToolResultsBestEffort } from './toolResultCompaction.js';
 
 const log = createLogger('orca-team-store');
 
@@ -246,11 +247,15 @@ export async function markTeamEnded(
  * orca_role 字段保留 'worker' 不动 — 历史上下文识别需要它。
  */
 export async function archiveWorkersByTeam(teamId: string): Promise<string[]> {
-  const updatedIds = await getDbClient().tx('orca.archiveWorkersByTeam', {
+  const client = getDbClient();
+  const updatedIds = await client.tx('orca.archiveWorkersByTeam', {
     teamId,
     now: Date.now(),
   });
-  for (const id of updatedIds) broadcastSessionPatch(id, { status: 'archived' });
+  for (const id of updatedIds) {
+    broadcastSessionPatch(id, { status: 'archived' });
+    void compactSessionToolResultsBestEffort({ client, sessionId: id });
+  }
   return updatedIds;
 }
 
@@ -283,11 +288,15 @@ export async function markWorkersStatusByTeam(
 export async function reconcileInactiveTeamWorkersForLead(
   leadSessionId: string,
 ): Promise<string[]> {
-  const updatedIds = await getDbClient().tx('orca.reconcileInactiveTeamWorkersForLead', {
+  const client = getDbClient();
+  const updatedIds = await client.tx('orca.reconcileInactiveTeamWorkersForLead', {
     leadSessionId,
     now: Date.now(),
   });
-  for (const id of updatedIds) broadcastSessionPatch(id, { status: 'archived' });
+  for (const id of updatedIds) {
+    broadcastSessionPatch(id, { status: 'archived' });
+    void compactSessionToolResultsBestEffort({ client, sessionId: id });
+  }
   return updatedIds;
 }
 
@@ -486,12 +495,14 @@ export async function restoreWorkerDoneIfIdle(workerId: string): Promise<boolean
  * 这条路径只服务失败清理，不影响正常协同结束时保留历史 worker link 的语义。
  */
 export async function removeWorker(workerId: string): Promise<void> {
-  const removedSessionId = await getDbClient().tx('orca.removeWorker', {
+  const client = getDbClient();
+  const removedSessionId = await client.tx('orca.removeWorker', {
     workerId,
     now: Date.now(),
   });
   if (removedSessionId) {
     broadcastSessionPatch(removedSessionId, { status: 'archived', orcaRole: null });
+    void compactSessionToolResultsBestEffort({ client, sessionId: removedSessionId });
   }
 }
 
@@ -510,14 +521,17 @@ export async function setWorkerFocus(teamId: string, workerId: string): Promise<
  * 归档单个 worker session, 不牵连同 team 其他 worker。
  */
 export async function archiveSingleWorkerSession(sessionId: string): Promise<void> {
-  const db = getDbClient().drizzle;
+  const client = getDbClient();
   const now = Date.now();
-  const result = await db
+  const result = await client.drizzle
     .update(sessions)
     .set({ status: 'archived', updatedAt: now })
     .where(and(eq(sessions.id, sessionId), ne(sessions.status, 'deleted')))
     .run();
-  if (result.changes > 0) broadcastSessionPatch(sessionId, { status: 'archived' });
+  if (result.changes > 0) {
+    broadcastSessionPatch(sessionId, { status: 'archived' });
+    void compactSessionToolResultsBestEffort({ client, sessionId });
+  }
 }
 
 export async function setSessionOrcaRole(
