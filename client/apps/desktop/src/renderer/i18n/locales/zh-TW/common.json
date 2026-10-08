@@ -1,6 +1,7 @@
 {
   "ipcError": {
     "INVALID_PARAMS": "引數無效，請檢查後重試。",
+    "PRECONDITION_FAILED": "目前狀態下無法執行此操作，請稍後再試。",
     "SESSION_RUNNING": "當前任務正在執行，請稍後再試。",
     "PI_IMAGE_INPUT_UNSUPPORTED": "當前 Pi 模型未啟用圖片輸入。請切換到支援圖片的模型；如果這是自定義模型，請在供應商設定中開啟“支援圖片輸入”，然後新建 Pi 任務。",
     "CREDENTIAL_SWITCH_BUSY": "Codex 正在其它任務中執行，本次來源切換未生效（本任務仍使用原來源）。等它結束後再試。",
@@ -41,6 +42,12 @@
     "details": "錯誤詳情"
   },
   "localDbFatal": {
+    "databaseCleanup": {
+      "interruptedTitle": "資料庫清理中斷",
+      "interruptedDescription": "資料庫清理異常中斷。請重新啟動 Beatrice，系統會根據維護記錄安全復原。",
+      "recoveryFailedTitle": "無法安全復原本地資料庫",
+      "recoveryFailedDescription": "資料庫清理復原失敗，Beatrice 已停止開啟本地資料庫，以避免覆寫原始資料。"
+    },
     "updateReady": {
       "title": "需要更新後才能繼續",
       "description": "本地資料已由更新版本的 Beatrice 升級，當前版本無法開啟。新版本已下載就緒，重啟安裝後即可恢復使用。",
@@ -744,6 +751,51 @@
         "chatAttachmentsClearConfirmButton": "清理附件快取",
         "chatAttachmentsCleared": "訊息附件快取已清理",
         "chatAttachmentsClearFailed": "無法清理訊息附件快取，請重試",
+        "dbSlimmingBackupDirectoryDialogTitle": "選擇資料庫清理備份目錄",
+        "dbSlimmingLabel": "資料庫清理",
+        "dbSlimmingDescription": "掃描軟刪除任務和長時間封存任務中的歷史訊息，確認後重新啟動 Beatrice，在資料庫開啟前清理並壓縮。不會刪除磁碟附件或生成媒體。清理後本機歷史無法復原，Server 上仍可繼續對話。",
+        "dbSlimmingScanButton": "掃描資料庫",
+        "dbSlimmingScanLoading": "正在掃描資料庫，請稍候…",
+        "dbSlimmingScanResultTitle": "資料庫掃描結果",
+        "dbSlimmingExecutionLoading": "正在準備資料庫清理，Beatrice 即將重新啟動…",
+        "dbSlimmingArchiveAgeLabel": "清理封存時間超過",
+        "dbSlimmingArchiveAgeOption7Days": "7 天",
+        "dbSlimmingArchiveAgeOption1": "1 個月",
+        "dbSlimmingArchiveAgeOption3": "3 個月",
+        "dbSlimmingArchiveAgeOption6": "6 個月",
+        "dbSlimmingBackupLabel": "清理前備份資料庫",
+        "dbSlimmingBackupDefaultLocation": "資料庫所在目錄（只保留最近一次清理備份）",
+        "dbSlimmingUseDefaultDirectoryButton": "使用預設目錄",
+        "dbSlimmingChooseDirectoryButton": "選擇備份目錄",
+        "dbSlimmingBackupDirectoryFailed": "無法選擇備份目錄，請重試",
+        "dbSlimmingScanFailed": "無法掃描資料庫，請重試",
+        "dbSlimmingScheduleFailed": "無法安排資料庫清理，請重新掃描後重試",
+        "dbSlimmingBackupMissing": "找不到最近一次清理備份",
+        "dbSlimmingBackupOpenFailed": "無法開啟清理備份位置，請重試",
+        "dbSlimmingReportTasks": "將清理軟刪除任務 {{deleted}} 個、封存任務 {{archived}} 個",
+        "dbSlimmingReportMessages": "預計清理 {{count}} 則訊息內容（約 {{size}}）",
+        "dbSlimmingReportSpace": "資料庫 {{database}}；暫存空間至少需要 {{temporary}}；目前可用 {{free}}",
+        "dbSlimmingSpaceUnknown": "未知",
+        "dbSlimmingInsufficientSpace": "目前磁碟空間不足，無法安全建立工作副本並壓縮資料庫。",
+        "dbSlimmingConfirmButton": "確認資料庫清理",
+        "dbSlimmingConfirmTitle": "重新啟動並清理資料庫？",
+        "dbSlimmingConfirmDescriptionWithBackup": "Beatrice 將正常重新啟動，並在下次啟動、資料庫開啟前完成備份、歷史清理、壓縮和完整性檢查。備份寫入並通過檢查後才會清理資料。",
+        "dbSlimmingConfirmDescriptionWithoutBackup": "Beatrice 將正常重新啟動，並在下次啟動、資料庫開啟前清理和壓縮。本次不建立備份，清除的歷史內容無法復原。",
+        "dbSlimmingRestartButton": "重新啟動並清理資料庫",
+        "dbSlimmingResultCompleted": "已清除 {{tasks}} 個任務中的 {{messages}} 則訊息，資料庫縮小 {{size}}。",
+        "dbSlimmingOpenBackupButton": "開啟清理備份",
+        "dbSlimmingToastCompleted": "資料庫清理完成，已釋放 {{size}}",
+        "dbSlimmingHistoryCleared": "歷史內容已清除",
+        "dbSlimmingFailure": {
+          "backup-failed": "未能建立或保留資料庫備份，未清理歷史內容。",
+          "cleanup-failed": "資料庫清理未完成，原資料庫保持不變。",
+          "database-in-use": "資料庫正被其他執行個體使用，未執行清理。",
+          "insufficient-space": "磁碟空間不足，未執行資料庫清理。",
+          "integrity-check-failed": "資料庫完整性檢查未通過，已復原原資料庫。",
+          "replacement-failed": "無法安裝壓縮後的資料庫，已復原原資料庫。",
+          "recovery-failed": "資料庫復原失敗，Beatrice 已停止開啟資料庫以保護原始資料。",
+          "unknown": "資料庫清理未完成，請重試。"
+        },
         "cleanupLabel": "磁碟清理",
         "cleanupDescription": "掃描沒有被任何任務引用的媒體檔案、超限快取與廢棄目錄。先報數，確認後才刪除；輸入框草稿和排隊訊息裡的圖片會被自動保護。",
         "scanButton": "掃描",
@@ -4185,7 +4237,8 @@
     "browserWaiting": "請在瀏覽器中完成驗證",
     "browserCallback": {
       "successTitle": "登入成功",
-      "successBody": "你可以關閉此頁面，回到 {{appName}} 繼續。",
+      "successBody": "登入已成功，現在可以關閉此頁面了。",
+      "closeCountdown": "{{count}}秒後自動關閉",
       "errorTitle": "登入未完成",
       "errorBody": "請回到 {{appName}} 重新登入。",
       "returnButton": "回到 {{appName}}"
@@ -4238,6 +4291,32 @@
       "envFailed": "環境初始化失敗，點選重試"
     },
     "downloadStats": "{{percent}}% · {{speed}} MB/s · {{done}} MB / {{total}} MB",
+    "databaseCleanup": {
+      "title": "正在清理資料庫",
+      "progressLabel": "資料庫清理進度",
+      "phase": {
+        "preparing": "正在準備清理",
+        "backingUp": "正在備份資料庫",
+        "copying": "正在建立清理工作副本",
+        "cleaning": "正在刪除過期訊息",
+        "compacting": "正在壓縮資料庫",
+        "verifying": "正在驗證資料庫",
+        "finalizing": "正在安全替換資料庫",
+        "cancelling": "正在取消清理"
+      },
+      "elapsedAndRemaining": "已用 {{elapsed}} · 約剩 {{remaining}}",
+      "elapsedFinalizing": "已用 {{elapsed}} · 即將完成",
+      "duration": {
+        "seconds": "{{count}} 秒",
+        "minutes": "{{count}} 分鐘"
+      },
+      "cancelAction": "取消清理並進入 Beatrice",
+      "cancellingAction": "正在取消清理…",
+      "finalizingAction": "即將完成，請稍候…",
+      "cancelHint": "可隨時取消；取消後會保留原資料庫並繼續啟動 Beatrice。",
+      "cancellingHint": "正在停止清理，原資料庫不會被修改。",
+      "finalizingHint": "正在安全替換資料庫，請勿關閉 Beatrice。"
+    },
     "envFailed": {
       "title": "環境初始化失敗",
       "retry": "重試"
@@ -4485,6 +4564,11 @@
   },
   "rightSidebar": {
     "ariaLabel": "右側邊欄",
+    "panelError": {
+      "title": "面板載入失敗",
+      "description": "此面板目前無法顯示，其他面板仍可繼續使用。",
+      "reload": "重新載入面板"
+    },
     "window": {
       "title": "側邊欄",
       "mergeBack": "合併回主視窗",
@@ -5229,6 +5313,13 @@
       "description": "請先將 {{appName}} 移動到「應用程式」資料夾，才能使用自動更新功能。",
       "move": "立即移動（推薦）",
       "download": "手動下載新版本"
+    },
+    "windowsRuntimeMissing": {
+      "title": "需要安裝 Microsoft Visual C++ 執行階段",
+      "description": "這台電腦缺少更新程式所需的 Microsoft Visual C++ 執行階段。已下載的更新套件會保留；請安裝 Microsoft 官方 x64 執行階段後重新檢查。",
+      "download": "下載執行階段",
+      "retry": "重新檢查",
+      "later": "稍後安裝"
     },
     "moveToApplications": {
       "title": "移動到應用程式資料夾",
@@ -8512,6 +8603,7 @@
       "titleLabel": "標題",
       "bodyLabel": "正文(Markdown)",
       "privacyHint": "Issue 的標題和正文將公開顯示，並可能被搜尋或快取。系統只能遮蔽部分常見敏感資訊，無法辨識所有語義隱私。",
+      "relatedLogsHint": "本次提交包含上方顯示的相關客戶端日誌；日誌在公開前已經過來源與欄位篩選、脫敏及長度限制。",
       "privacyConfirm": "我已檢查以上公開內容，不包含不應公開的個人、對話或業務資訊",
       "submissionMethodLabel": "釋出方式",
       "identityGithubUser": "GitHub 帳號 @{{login}} 直接釋出",

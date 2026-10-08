@@ -126,6 +126,7 @@ describe('beatrice_issue MCP server', () => {
       title: VALID_ARGS.title,
       body: VALID_ARGS.body,
       type: 'bug',
+      includeRelatedLogs: false,
     });
     expect(parse(res)).toEqual({
       ok: true,
@@ -135,6 +136,15 @@ describe('beatrice_issue MCP server', () => {
       edited_by_user: false,
       privacy_redacted: false,
     });
+  });
+
+  it('用户同意后透传 include_related_logs', async () => {
+    const { client, submit } = await connect();
+    await client.callTool({
+      name: 'submit_feedback',
+      arguments: { ...VALID_ARGS, include_related_logs: true },
+    });
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ includeRelatedLogs: true }));
   });
 
   it('host 错误码原样透传给模型', async () => {

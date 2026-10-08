@@ -51,6 +51,7 @@ import { noteQuitDisposersCompleted, noteShutdownBegin } from './startup-diagnos
 import { isGhostSandboxWebContentsId } from './beatrice-brain/runtime/electronSandboxAdapter';
 import { isRsbNativePopupWebContentsId } from './rsb-browser-bridge/native-popup-surfaces';
 import { isResourceUsageWebContentsId } from './resource-usage-window/registry.js';
+import { isRsbWindowWebContentsId } from './right-sidebar-window/registry.js';
 import { isReviewArtifactConfirmWebContentsId } from './reviewer/reviewArtifactConfirmWindowRegistry.js';
 
 /**
@@ -644,6 +645,7 @@ export function installQuitHandler(timeoutMs = 2000): void {
   // 例外 3:RSB popup 虽然是 `window` 类型,但它是局部网页 surface；崩溃时由
   // native popup manager 回收并让对应 tab 展示恢复态,不能拖垮主窗口。
   // 例外 4:资源用量窗是预热复用的辅助 renderer；Controller 会有限重建，崩溃不影响主界面。
+  // 例外 5:右侧栏分离窗是独立辅助 renderer，崩溃只丢这一扇窗，用户关窗或合回即可恢复。
   app.on('render-process-gone', (_event, webContents, details) => {
     if (isGhostSandboxWebContentsId(webContents.id)) {
       log.warn(
@@ -666,6 +668,12 @@ export function installQuitHandler(timeoutMs = 2000): void {
     if (isResourceUsageWebContentsId(webContents.id)) {
       log.warn(
         `resource usage render-process-gone (isolated, no shutdown): reason=${details.reason} exitCode=${details.exitCode}`,
+      );
+      return;
+    }
+    if (isRsbWindowWebContentsId(webContents.id)) {
+      log.warn(
+        `right sidebar render-process-gone (isolated, no shutdown): reason=${details.reason} exitCode=${details.exitCode}`,
       );
       return;
     }

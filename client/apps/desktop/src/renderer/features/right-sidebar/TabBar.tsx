@@ -40,6 +40,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { ChromeIconButton } from '@/components/title-bar/ChromeIconButton';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { cn } from '@/lib/utils';
@@ -856,15 +857,3 @@ const TITLE_FADE_STYLE: React.CSSProperties = {
   maskImage:
     'linear-gradient(to right, black calc(100% - var(--tab-fade-offset, 0px) - 0.5rem), transparent calc(100% - var(--tab-fade-offset, 0px)))',
 };
-
-function ChromeIconButton({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      type="button"
-      {...rest}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--titlebar-icon)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-    >
-      {children}
-    </button>
-  );
-}

@@ -30,8 +30,35 @@ function makeController() {
     markReady: vi.fn(),
     setContext: vi.fn(),
     routeCommand: vi.fn(async () => 'routed'),
-  } as unknown as RsbWindowController & { routeCommand: ReturnType<typeof vi.fn> };
+  } as unknown as RsbWindowController & {
+    getState: ReturnType<typeof vi.fn>;
+    getSidebarWebContents: ReturnType<typeof vi.fn>;
+    setDetached: ReturnType<typeof vi.fn>;
+    routeCommand: ReturnType<typeof vi.fn>;
+  };
 }
+
+function getSetDetachedHandler() {
+  const handlers = (
+    ipcMain as unknown as {
+      __handlers: Map<string, (e: unknown, detached: unknown, handoff?: unknown) => unknown>;
+    }
+  ).__handlers;
+  const handler = handlers.get(MAKER_INVOKE.RSB_WINDOW_SET_DETACHED);
+  if (!handler) throw new Error('RSB_WINDOW_SET_DETACHED handler not registered');
+  return handler;
+}
+
+const memoryOnlyHandoff = {
+  snapshots: [
+    {
+      sessionId: 's1',
+      tabs: [{ id: 't1', kind: 'web-browser', state: { url: 'https://example.com' } }],
+      activeTabId: 't1',
+      persistable: false,
+    },
+  ],
+};
 
 function getSendCommandHandler() {
   const handlers = (
@@ -484,6 +511,40 @@ describe('right-sidebar-window IPC', () => {
     expect(controller.open).toHaveBeenNthCalledWith(3, { userInitiated: false });
 
     expect(() => open({}, { userInitiated: 1 })).toThrow(/options.userInitiated/);
+  });
+
+  it('合并时只接受分离窗交回的内存态 tab 快照', () => {
+    const controller = makeController();
+    const sidebarWebContents = { id: 3 };
+    controller.getState.mockReturnValue({ detached: true, lastOpen: true, open: true });
+    controller.getSidebarWebContents.mockReturnValue(sidebarWebContents);
+    registerController(controller);
+    const setDetached = getSetDetachedHandler();
+
+    setDetached({ sender: sidebarWebContents }, false, memoryOnlyHandoff);
+    expect(controller.setDetached).toHaveBeenCalledWith(false, memoryOnlyHandoff);
+
+    expect(() => setDetached({ sender: { id: 4 } }, false, memoryOnlyHandoff)).toThrow(/sender/);
+    expect(() =>
+      setDetached({ sender: sidebarWebContents }, false, {
+        snapshots: [{ sessionId: 's1', tabs: [], activeTabId: null, persistable: true }],
+      }),
+    ).toThrow(/non-persistable/);
+  });
+
+  it('分离时只接受主窗交出的内存态 tab 快照', () => {
+    const controller = makeController();
+    const sidebarWebContents = { id: 3 };
+    controller.getState.mockReturnValue({ detached: false, lastOpen: false, open: false });
+    controller.getSidebarWebContents.mockReturnValue(sidebarWebContents);
+    const { mainWebContents } = registerController(controller);
+    const setDetached = getSetDetachedHandler();
+
+    setDetached({ sender: mainWebContents }, true, memoryOnlyHandoff);
+    expect(controller.setDetached).toHaveBeenCalledWith(true, memoryOnlyHandoff);
+    expect(() => setDetached({ sender: sidebarWebContents }, true, memoryOnlyHandoff)).toThrow(
+      /main window/,
+    );
   });
 
   it('requires an explicit allowOpen boolean in the IPC envelope', async () => {

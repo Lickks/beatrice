@@ -117,3 +117,23 @@ export type RsbWindowCommandRouteResult =
   | 'routed'
   | 'queued'
   | 'stale-context';
+
+/**
+ * 主 renderer 与分离侧栏 renderer 切换宿主时双向交接的内存态 tab 快照。
+ *
+ * 只用于 persistable=false 的 session（草稿等不在本机 sessions 表里的会话）。
+ * 普通会话的权威来源仍是 SQLite，避免用子窗口里可能过期的 renderer 快照覆盖持久化真相。
+ */
+export interface RsbWindowTabSnapshot {
+  sessionId: string;
+  tabs: Array<{ id: string; kind: string; state: unknown }>;
+  activeTabId: string | null;
+  persistable: boolean;
+}
+
+export interface RsbWindowTabHandoff {
+  snapshots: RsbWindowTabSnapshot[];
+}
+
+/** main → 宿主 renderer：分离 / 合并时交接不可持久化 session 的 tab 快照。 */
+export const RSB_WINDOW_TAB_HANDOFF_CHANNEL = 'maker:rsb-window:tab-handoff';

@@ -401,6 +401,8 @@ interface MessageStreamProps {
   workingDir: string;
   messages: ChatMessage[];
   historyLoaded: boolean;
+  /** The task shell remains, but all prior message content was intentionally cleared. */
+  historyCleared?: boolean;
   taskUpdates?: ReadonlyMap<string, AgentTaskUpdate>;
   /** Host `subagent_runs` status of this task's Subagents (local tasks only). */
   subagentRunStatuses?: SubagentRunStatusIndex;
@@ -633,6 +635,19 @@ function ForkOriginMarker({
         <GitFork size={15} strokeWidth={2} className="shrink-0" aria-hidden="true" />
         <span>{t('chat.forkOrigin.label')}</span>
       </button>
+      <div className="h-px flex-1 bg-[var(--border-default)]" />
+    </div>
+  );
+}
+
+function HistoryClearedMarker() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex items-center gap-4 py-3" role="status">
+      <div className="h-px flex-1 bg-[var(--border-default)]" />
+      <span className="shrink-0 text-12 text-[var(--text-tertiary)]">
+        {t('settings.about.storage.dbSlimmingHistoryCleared')}
+      </span>
       <div className="h-px flex-1 bg-[var(--border-default)]" />
     </div>
   );
@@ -2420,6 +2435,7 @@ export function MessageStream({
   workingDir,
   messages,
   historyLoaded,
+  historyCleared = false,
   taskUpdates,
   subagentRunStatuses,
   isSessionStreaming = false,
@@ -5428,6 +5444,9 @@ export function MessageStream({
                   maxWidth: contentWidth ?? 880,
                 }}
               >
+                {historyLoaded && historyCleared && (
+                  <HistoryClearedMarker />
+                )}
                 {/* Keep pagination feedback inside the existing top padding so
                     toggling it never changes message positions or scrollHeight. */}
                 {isLoadingMore && (

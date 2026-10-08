@@ -1,6 +1,7 @@
 {
   "ipcError": {
     "INVALID_PARAMS": "パラメータが無効です。確認して再試行してください。",
+    "PRECONDITION_FAILED": "現在の状態ではこの操作を実行できません。しばらくしてから再試行してください。",
     "SESSION_RUNNING": "このセッションは現在タスクを実行中です。しばらくしてからもう一度お試しください。",
     "PI_IMAGE_INPUT_UNSUPPORTED": "現在の Pi モデルでは画像入力が有効になっていません。画像に対応するモデルへ切り替えてください。カスタムモデルの場合は、プロバイダー設定で「画像入力に対応」を有効にしてから、新しい Pi タスクを開始してください。",
     "CREDENTIAL_SWITCH_BUSY": "他の Codex タスクが実行中のため、今回のプロバイダー切り替えは適用されませんでした（セッションは元のプロバイダーのままです）。他のタスクが終わってからもう一度お試しください。",
@@ -41,6 +42,12 @@
     "details": "エラー詳細"
   },
   "localDbFatal": {
+    "databaseCleanup": {
+      "interruptedTitle": "データベースのクリーンアップが中断されました",
+      "interruptedDescription": "データベースのクリーンアップが予期せず中断されました。Beatrice を再起動してください。保存されたメンテナンス状態に基づいて安全に復旧します。",
+      "recoveryFailedTitle": "ローカルデータベースを安全に復旧できませんでした",
+      "recoveryFailedDescription": "データベースのクリーンアップから復旧できませんでした。元のデータが上書きされないように、Beatrice はローカルデータベースを開く処理を停止しました。"
+    },
     "updateReady": {
       "title": "続行にはアップデートが必要です",
       "description": "ローカルデータは新しいバージョンの Beatrice によって更新されているため、現在のバージョンでは開けません。新しいバージョンのダウンロードは完了しています。再起動してインストールすると復旧します。",
@@ -744,6 +751,51 @@
         "chatAttachmentsClearConfirmButton": "添付ファイルキャッシュを削除",
         "chatAttachmentsCleared": "メッセージ添付ファイルのキャッシュをクリーンアップしました",
         "chatAttachmentsClearFailed": "メッセージ添付ファイルのキャッシュをクリーンアップできませんでした。もう一度お試しください。",
+        "dbSlimmingBackupDirectoryDialogTitle": "データベースのクリーンアップ用バックアップ先を選択",
+        "dbSlimmingLabel": "データベースのクリーンアップ",
+        "dbSlimmingDescription": "論理削除されたタスクと長期間アーカイブされたタスクのメッセージ履歴をスキャンします。確認後に Beatrice を再起動し、データベースを開く前に履歴を削除して圧縮します。ディスク上の添付ファイルや生成メディアは削除しません。クリーンアップ後、この端末の履歴は復元できませんが、Server 上では引き続き会話できます。",
+        "dbSlimmingScanButton": "データベースをスキャン",
+        "dbSlimmingScanLoading": "データベースをスキャンしています…",
+        "dbSlimmingScanResultTitle": "データベースのスキャン結果",
+        "dbSlimmingExecutionLoading": "データベースのクリーンアップを準備しています。Beatrice はまもなく再起動します…",
+        "dbSlimmingArchiveAgeLabel": "次の期間を超えてアーカイブされているタスクを整理",
+        "dbSlimmingArchiveAgeOption7Days": "7 日",
+        "dbSlimmingArchiveAgeOption1": "1 か月",
+        "dbSlimmingArchiveAgeOption3": "3 か月",
+        "dbSlimmingArchiveAgeOption6": "6 か月",
+        "dbSlimmingBackupLabel": "クリーンアップ前にデータベースをバックアップ",
+        "dbSlimmingBackupDefaultLocation": "データベースのフォルダ（最新のクリーンアップ用バックアップのみ保持）",
+        "dbSlimmingUseDefaultDirectoryButton": "既定のフォルダを使用",
+        "dbSlimmingChooseDirectoryButton": "バックアップ先を選択",
+        "dbSlimmingBackupDirectoryFailed": "バックアップ先を選択できませんでした。もう一度お試しください。",
+        "dbSlimmingScanFailed": "データベースをスキャンできませんでした。もう一度お試しください。",
+        "dbSlimmingScheduleFailed": "データベースのクリーンアップを予約できませんでした。再スキャンしてお試しください。",
+        "dbSlimmingBackupMissing": "最新のクリーンアップ用バックアップが見つかりません。",
+        "dbSlimmingBackupOpenFailed": "クリーンアップ用バックアップの場所を開けませんでした。もう一度お試しください。",
+        "dbSlimmingReportTasks": "論理削除タスク {{deleted}} 件、アーカイブ済みタスク {{archived}} 件を削除します",
+        "dbSlimmingReportMessages": "削除予定のメッセージ内容：{{count}} 件（約 {{size}}）",
+        "dbSlimmingReportSpace": "データベース {{database}}、必要な一時領域は最低 {{temporary}}、空き容量 {{free}}",
+        "dbSlimmingSpaceUnknown": "不明",
+        "dbSlimmingInsufficientSpace": "作業コピーを安全に作成してデータベースを圧縮するための空き容量がありません。",
+        "dbSlimmingConfirmButton": "データベースのクリーンアップを確認",
+        "dbSlimmingConfirmTitle": "再起動してデータベースをクリーンアップしますか？",
+        "dbSlimmingConfirmDescriptionWithBackup": "Beatrice を正常に再起動し、次回起動時にデータベースを開く前にバックアップ、履歴削除、圧縮、整合性確認を行います。バックアップの書き込みと検証が完了するまでデータは削除しません。",
+        "dbSlimmingConfirmDescriptionWithoutBackup": "Beatrice を正常に再起動し、次回起動時にデータベースを開く前に履歴を削除して圧縮します。今回はバックアップを作成しないため、削除した履歴は復元できません。",
+        "dbSlimmingRestartButton": "再起動してデータベースをクリーンアップ",
+        "dbSlimmingResultCompleted": "{{tasks}} 件のタスクから {{messages}} 件のメッセージを削除し、データベースを {{size}} 縮小しました。",
+        "dbSlimmingOpenBackupButton": "クリーンアップ用バックアップを開く",
+        "dbSlimmingToastCompleted": "データベースのクリーンアップが完了し、{{size}} 解放しました",
+        "dbSlimmingHistoryCleared": "履歴は削除されました",
+        "dbSlimmingFailure": {
+          "backup-failed": "データベースのバックアップを作成または保持できなかったため、履歴は削除していません。",
+          "cleanup-failed": "データベースのクリーンアップは完了しませんでした。元のデータベースは変更されていません。",
+          "database-in-use": "別のインスタンスがデータベースを使用しているため、クリーンアップを実行しませんでした。",
+          "insufficient-space": "空き容量が不足しているため、データベースのクリーンアップを実行しませんでした。",
+          "integrity-check-failed": "整合性確認に失敗したため、元のデータベースを復元しました。",
+          "replacement-failed": "圧縮後のデータベースを配置できなかったため、元のデータベースを復元しました。",
+          "recovery-failed": "データベースの復元に失敗しました。元データを保護するため、Beatrice はデータベースを開いていません。",
+          "unknown": "データベースのクリーンアップは完了しませんでした。もう一度お試しください。"
+        },
         "cleanupLabel": "ディスククリーンアップ",
         "cleanupDescription": "どのセッションからも参照されていないメディアファイル、上限を超えたキャッシュ、不要になったフォルダをスキャンします。まず件数を表示し、確認後にのみ削除します。入力欄の下書きや送信待ちメッセージ内の画像は自動的に保護されます。",
         "scanButton": "スキャン",
@@ -4160,7 +4212,8 @@
     "browserWaiting": "ブラウザで認証を完了してください",
     "browserCallback": {
       "successTitle": "ログイン完了",
-      "successBody": "このページを閉じて {{appName}} に戻れます。",
+      "successBody": "ログインが完了しました。このページは閉じて構いません。",
+      "closeCountdown": "{{count}}秒後に自動で閉じます",
       "errorTitle": "ログインを完了できませんでした",
       "errorBody": "{{appName}} に戻ってもう一度ログインしてください。",
       "returnButton": "{{appName}} に戻る"
@@ -4213,6 +4266,32 @@
       "envFailed": "環境の初期化に失敗しました。クリックして再試行してください"
     },
     "downloadStats": "{{percent}}% · {{speed}} MB/s · {{done}} MB / {{total}} MB",
+    "databaseCleanup": {
+      "title": "データベースをクリーンアップ中",
+      "progressLabel": "データベースのクリーンアップ進行状況",
+      "phase": {
+        "preparing": "クリーンアップを準備中",
+        "backingUp": "データベースをバックアップ中",
+        "copying": "クリーンアップ用の作業コピーを作成中",
+        "cleaning": "期限切れメッセージを削除中",
+        "compacting": "データベースを圧縮中",
+        "verifying": "データベースを検証中",
+        "finalizing": "データベースを安全に置き換え中",
+        "cancelling": "クリーンアップをキャンセル中"
+      },
+      "elapsedAndRemaining": "経過 {{elapsed}} · 残り約 {{remaining}}",
+      "elapsedFinalizing": "経過 {{elapsed}} · まもなく完了",
+      "duration": {
+        "seconds": "{{count}} 秒",
+        "minutes": "{{count}} 分"
+      },
+      "cancelAction": "キャンセルして Beatrice を開く",
+      "cancellingAction": "キャンセル中…",
+      "finalizingAction": "完了処理中…",
+      "cancelHint": "安全にキャンセルできます。元のデータベースを保持して Beatrice の起動を続けます。",
+      "cancellingHint": "クリーンアップを停止中です。元のデータベースは変更されません。",
+      "finalizingHint": "データベースを安全に置き換えています。Beatrice を終了しないでください。"
+    },
     "envFailed": {
       "title": "環境の初期化に失敗しました",
       "retry": "再試行"
@@ -4460,6 +4539,11 @@
   },
   "rightSidebar": {
     "ariaLabel": "右サイドバー",
+    "panelError": {
+      "title": "パネルの読み込みに失敗しました",
+      "description": "このパネルは現在表示できません。他のパネルは引き続き利用できます。",
+      "reload": "パネルを再読み込み"
+    },
     "window": {
       "title": "サイドバー",
       "mergeBack": "メインウィンドウに戻す",
@@ -5204,6 +5288,13 @@
       "description": "自動更新を有効にするには、{{appName}} を「アプリケーション」フォルダに移動してください。",
       "move": "今すぐ移動（推奨）",
       "download": "手動でダウンロード"
+    },
+    "windowsRuntimeMissing": {
+      "title": "Microsoft Visual C++ ランタイムが必要です",
+      "description": "この PC にはアップデーターに必要な Microsoft Visual C++ ランタイムがありません。ダウンロード済みの更新は保持されます。Microsoft 公式の x64 ランタイムをインストールしてから、もう一度確認してください。",
+      "download": "ランタイムをダウンロード",
+      "retry": "もう一度確認",
+      "later": "後でインストール"
     },
     "moveToApplications": {
       "title": "アプリケーションフォルダに移動",
@@ -8484,6 +8575,7 @@
       "titleLabel": "タイトル",
       "bodyLabel": "本文(Markdown)",
       "privacyHint": "Issue のタイトルと本文は公開され、検索やキャッシュの対象となる場合があります。自動検出は一部の一般的なパターンのみをカバーし、すべての機密コンテキストを検出することはできません。",
+      "relatedLogsHint": "この送信には、上に表示された関連するクライアントログが含まれます。公開前にフィルタリング、マスキング、長さ制限が適用されます。",
       "privacyConfirm": "上記の公開内容を確認し、非公開にすべき個人情報、会話、またはビジネス情報が含まれていないことを確認しました",
       "submissionMethodLabel": "送信元",
       "identityGithubUser": "自分の GitHub アカウント @{{login}}",

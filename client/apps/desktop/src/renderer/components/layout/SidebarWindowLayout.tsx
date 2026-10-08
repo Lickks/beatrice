@@ -40,6 +40,8 @@ import { pinSidebarWindowContext } from '@/features/right-sidebar/lib/sidebarWin
 import {
   closeTab,
   getBucket,
+  getTabSnapshot,
+  importTabSnapshot,
 } from '@/features/right-sidebar/store';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
@@ -77,12 +79,18 @@ export function SidebarWindowLayout() {
       // 同工作区内主窗切会话 → 钉住原 sessionId,本窗口的 tab / 文件浏览器不重建。
       setCtx((prev) => pinSidebarWindowContext(prev, next));
     });
+    // 必须早于 ready 握手注册：主窗交来的快照由 main 在 READY 回调里投递，
+    // 晚注册会丢掉这条一次性交接。
+    const offTabHandoff = window.electronAPI.rightSidebarWindow.onTabHandoff((handoff) => {
+      for (const snapshot of handoff.snapshots) importTabSnapshot(snapshot);
+    });
     void window.electronAPI.rightSidebarWindow.ready().catch((err) => {
       log.warn('ready handshake failed', err);
     });
     return () => {
       cancelled = true;
       offCtx();
+      offTabHandoff();
     };
   }, []);
 
@@ -171,7 +179,9 @@ export function SidebarWindowLayout() {
           <button
             type="button"
             onClick={() => {
-              void window.electronAPI.rightSidebarWindow.setDetached(false).catch((err) => {
+              const snapshot = getTabSnapshot(sessionId);
+              const handoff = snapshot ? { snapshots: [snapshot] } : undefined;
+              void window.electronAPI.rightSidebarWindow.setDetached(false, handoff).catch((err) => {
                 log.warn('merge back failed', err);
               });
             }}

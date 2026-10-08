@@ -51,7 +51,7 @@ export interface ForwardDeps {
 
 export async function forwardSubmitFeedback(
   deps: ForwardDeps,
-  draft: { title: string; body: string; type: 'bug' | 'feature' },
+  draft: { title: string; body: string; type: 'bug' | 'feature'; includeRelatedLogs: boolean },
 ): Promise<IssueSubmitResult> {
   let socket: net.Socket;
   try {
@@ -73,6 +73,7 @@ export async function forwardSubmitFeedback(
         title: draft.title,
         body: draft.body,
         type: draft.type,
+        includeRelatedLogs: draft.includeRelatedLogs,
       } satisfies IssueSubmitParams,
       { timeoutMs: FORWARD_TIMEOUT_MS },
     );

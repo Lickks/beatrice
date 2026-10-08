@@ -919,6 +919,11 @@ export interface IssueSubmitParams {
   title: string;
   body: string;
   type: 'bug' | 'feature';
+  /**
+   * 用户已明确同意附带脱敏后的客户端相关日志。可选:老 bundle / 老 daemon 不带这个字段,
+   * 桌面按未同意处理,新旧两端共存。
+   */
+  includeRelatedLogs?: boolean;
 }
 
 /**

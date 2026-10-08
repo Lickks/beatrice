@@ -88,6 +88,7 @@ function makeHarness(
     },
     contextChannel: 'ctx-channel',
     commandChannel: 'cmd-channel',
+    tabHandoffChannel: 'handoff-channel',
     isQuitting: () => quitting,
     log: { info: vi.fn(), warn: vi.fn() },
   };
@@ -262,6 +263,78 @@ describe('setDetached', () => {
     expect(h.getSettings().detached).toBe(false);
     expect(state.open).toBe(false);
     expect(h.broadcasts.at(-1)).toEqual({ detached: false, open: false });
+  });
+
+  const handoffCtx = { sessionId: 's1', workdir: '/w', remoteHostId: null, available: true };
+
+  it('true:内存态 tab 快照排队到分离窗 READY 后才投递', () => {
+    const h = makeHarness();
+    h.controller.setContext(handoffCtx);
+    const handoff = {
+      snapshots: [
+        {
+          sessionId: 's1',
+          tabs: [{ id: 't1', kind: 'web-browser', state: { url: 'about:blank' } }],
+          activeTabId: 't1',
+          persistable: false,
+        },
+      ],
+    };
+
+    h.controller.setDetached(true, handoff);
+    const win = h.windows[0];
+    expect(h.sends.some((entry) => entry.channel === 'handoff-channel')).toBe(false);
+
+    h.controller.markReady();
+
+    const handoffIndex = h.sends.findIndex((entry) => entry.channel === 'handoff-channel');
+    expect(h.sends[handoffIndex]).toEqual({ channel: 'handoff-channel', payload: handoff });
+    expect(h.sendTargets[handoffIndex]).toBe(win.webContents.id);
+  });
+
+  it('true:READY 前主窗切走会话，排队的快照作废', () => {
+    const h = makeHarness();
+    h.controller.setContext(handoffCtx);
+    h.controller.setDetached(true, {
+      snapshots: [
+        {
+          sessionId: 's1',
+          tabs: [{ id: 't1', kind: 'web-browser', state: null }],
+          activeTabId: 't1',
+          persistable: false,
+        },
+      ],
+    });
+    h.controller.setContext({ ...handoffCtx, sessionId: 's2' });
+
+    h.controller.markReady();
+
+    expect(h.sends.some((entry) => entry.channel === 'handoff-channel')).toBe(false);
+  });
+
+  it('false:关窗前把分离窗的内存态快照交回主窗；丢弃 persistable 快照、保留旧会话快照', () => {
+    const h = makeHarness({ detached: true });
+    h.controller.open();
+    h.controller.markReady();
+    h.controller.setContext(handoffCtx);
+    h.controller.setContext({ ...handoffCtx, sessionId: 's2' });
+
+    h.controller.setDetached(false, {
+      snapshots: [
+        { sessionId: 's1', tabs: [], activeTabId: null, persistable: true },
+        { sessionId: 'other', tabs: [], activeTabId: null, persistable: false },
+      ],
+    });
+
+    const handoffIndex = h.sends.findIndex((entry) => entry.channel === 'handoff-channel');
+    expect(h.sends[handoffIndex]).toEqual({
+      channel: 'handoff-channel',
+      payload: {
+        snapshots: [{ sessionId: 'other', tabs: [], activeTabId: null, persistable: false }],
+      },
+    });
+    expect(h.sendTargets[handoffIndex]).toBe(h.mainWin.webContents.id);
+    expect(h.windows[0].close).toHaveBeenCalledOnce();
   });
 });
 

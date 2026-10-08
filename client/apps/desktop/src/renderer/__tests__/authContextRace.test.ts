@@ -46,15 +46,19 @@ describe('AuthContext auth-state races', () => {
   });
 
   it('repartitions the unified-picker stores on local-mode boundaries too', () => {
-    // 本地模式进出同样是一次 dataOwnerId 切换,而它们不经 applyIncomingState ——
-    // 漏接两个新 setter 会让本地模式读写上一个身份的收藏 / 引擎 override(2026-08-17
-    // review 第五轮 M5)。行为断言在 authContextSessionBoundary.test.tsx。
+    // 本地模式进出同样是一次 dataOwnerId 切换，走 applyIncomingState；那里漏接两个新
+    // setter 会让本地模式读写上一个身份的收藏 / 引擎 override(2026-08-17 review 第五轮
+    // M5)。行为断言在 authContextSessionBoundary.test.tsx。
+    const applyStart = source.indexOf('const applyIncomingState = useCallback');
+    expect(applyStart).toBeGreaterThan(-1);
+    const applyBlock = source.slice(applyStart, source.indexOf('const enterLocalMode = useCallback'));
+    expect(applyBlock).toContain('setModelEnginePrefsOwner(state.dataOwnerId);');
+    expect(applyBlock).toContain('setModelFavoritesOwner(state.dataOwnerId);');
     for (const entry of ['const enterLocalMode = useCallback', 'const exitLocalMode = useCallback']) {
       const start = source.indexOf(entry);
       expect(start).toBeGreaterThan(-1);
-      const block = source.slice(start, source.indexOf('[runDataOwnerBoundary]', start));
-      expect(block).toContain('setModelEnginePrefsOwner(state.dataOwnerId);');
-      expect(block).toContain('setModelFavoritesOwner(state.dataOwnerId);');
+      const block = source.slice(start, source.indexOf('[applyIncomingState, runDataOwnerBoundary]', start));
+      expect(block).toContain('applyIncomingState(state);');
     }
   });
 
@@ -72,9 +76,8 @@ describe('AuthContext auth-state races', () => {
     expect(source).toContain('cancelRemoteOptimisticSendsForDataOwnerBoundary();');
     expect(source).toContain('setDataOwnerGeneration(dataOwnerId, ownerGeneration);');
     expect(source).toContain('invalidateProvidersSnapshot();');
-    expect(source).toContain(
-      'publishDataOwnerGeneration(state.dataOwnerId, state.ownerGeneration);',
-    );
+    expect(source).toContain('publishDataOwnerGeneration(');
+    expect(source).toContain('{ finalizeSessions: ownerBoundaryCommitted && !initialOwnerHydration }');
     expect(source).toContain(
       '// Invalidate in-flight remote sends before the confirmation dialog resolves.',
     );
@@ -82,20 +85,14 @@ describe('AuthContext auth-state races', () => {
     expect(source.indexOf('cancelRemoteOptimisticSendsForDataOwnerBoundary();')).toBeLessThan(
       source.indexOf('setDataOwnerGeneration(dataOwnerId, ownerGeneration);'),
     );
-    const enterLocal = source.indexOf('const enterLocalMode = useCallback');
-    const exitLocal = source.indexOf('const exitLocalMode = useCallback');
-    expect(
-      source.indexOf(
-        'publishDataOwnerGeneration(state.dataOwnerId, state.ownerGeneration);',
-        enterLocal,
-      ),
-    ).toBeLessThan(exitLocal);
-    expect(
-      source.indexOf(
-        'publishDataOwnerGeneration(state.dataOwnerId, state.ownerGeneration);',
-        exitLocal,
-      ),
-    ).toBeGreaterThan(exitLocal);
+    // 本地模式进出同样是一次 dataOwnerId 切换，走 applyIncomingState 的完整 owner 收口，
+    // 已提交的边界由它统一 finalize（行为断言在 authContextSessionBoundary.test.tsx）。
+    for (const entry of ['const enterLocalMode = useCallback', 'const exitLocalMode = useCallback']) {
+      const start = source.indexOf(entry);
+      expect(start).toBeGreaterThan(-1);
+      const block = source.slice(start, source.indexOf('[applyIncomingState, runDataOwnerBoundary]', start));
+      expect(block).toContain('applyIncomingState(state);');
+    }
     expect(source).toContain('activeDataOwnerGenerationRef.current');
     expect(source).toContain('setDataOwnerRecoveryEpoch((epoch) => epoch + 1);');
     expect(appSource).toContain("`${dataOwnerId ?? 'signed-out'}:${dataOwnerRecoveryEpoch}`");
