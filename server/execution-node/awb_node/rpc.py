@@ -144,6 +144,7 @@ class RpcRouter:
             "skill_install": self.skill_install,
             "skill_install_package": self.skill_install_package,
             "skill_uninstall": self.skill_uninstall,
+            "skill_set_enabled": self.skill_set_enabled,
             "plugin_list": self.plugin_list,
             "plugin_install_package": self.plugin_install_package,
             "plugin_uninstall": self.plugin_uninstall,
@@ -1654,6 +1655,11 @@ class RpcRouter:
         name = str(params.get("name") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")
+        # 先清掉开关状态：卸了再装同名技能不该还是关着的。
+        try:
+            self._set_skill_enabled(ctx, name, True)
+        except fsmod.FsError:
+            pass
         try:
             return fsmod.uninstall_claude_skill(
                 name=name,
@@ -1662,6 +1668,32 @@ class RpcRouter:
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+
+    def skill_set_enabled(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """打开 / 关闭个人目录里的一个技能（两个引擎一起），见 ``fsmod.set_skill_enabled``。
+
+        params: ``name``、``enabled``。对已经在跑的 codex daemon 立即生效，
+        Claude 从下一个新会话起生效。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name or not isinstance(params.get("enabled"), bool):
+            raise RpcError("name and enabled required", "bad_params")
+        try:
+            return self._set_skill_enabled(ctx, name, params["enabled"])
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def _set_skill_enabled(self, ctx: AuthContext, name: str, enabled: bool) -> dict[str, Any]:
+        result = fsmod.set_skill_enabled(name=name, enabled=enabled, **self._personal_home_kwargs(ctx))
+        if "codex" in result["engines"] and self.codex is not None and ctx.operator is not None:
+            try:
+                if self.codex.daemon_running(ctx.operator):
+                    result["live"] = self.codex.apply_plugin_config(ctx.operator)
+            except Exception:  # noqa: BLE001 — 下一次 spawn 会读到同一份文件
+                log.exception("codex skill config reload failed")
+        return result
 
     def plugin_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """List plugins for one engine.

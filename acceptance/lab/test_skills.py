@@ -103,6 +103,31 @@ def test_skill_install_appears_in_list(me: Node) -> None:
         me.rpc("skill_uninstall", {"name": name})
 
 
+@pytest.mark.case("K-08")
+def test_skill_toggle_reflected_in_both_engines(me: Node) -> None:
+    """关掉一个技能 → 两个引擎的技能列表里都标为已关闭；重新打开 → 恢复为已开启。"""
+    name = acc_name("skill").replace("_", "-")
+    skill_md = f"---\nname: {name}\ndescription: acc 验收占位技能\n---\n\n# {name}\n"
+
+    def states() -> dict[str, object]:
+        out = {}
+        for agent in ("claude-code", "codex"):
+            row = next((s for s in me.must("skill_list", {"agent": agent})["skills"] if s["name"] == name), None)
+            assert row is not None, f"{agent} 的 skill_list 里没有 {name}"
+            out[agent] = row.get("enabled")
+        return out
+
+    me.must("skill_install", {"skill_md": skill_md, "name": name})
+    try:
+        assert states() == {"claude-code": True, "codex": True}
+        me.must("skill_set_enabled", {"name": name, "enabled": False})
+        assert states() == {"claude-code": False, "codex": False}
+        me.must("skill_set_enabled", {"name": name, "enabled": True})
+        assert states() == {"claude-code": True, "codex": True}
+    finally:
+        me.must("skill_uninstall", {"name": name})
+
+
 @pytest.mark.case("K-02")
 def test_skill_uninstall_removes_from_list_and_disk(me: Node) -> None:
     name = acc_name("skill").replace("_", "-")

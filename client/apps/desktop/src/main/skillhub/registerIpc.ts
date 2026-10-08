@@ -48,6 +48,7 @@ import {
   readAwbSkillHubFile,
   requireAwbRemoteSkillTarget,
   scanAwbRemoteSkills,
+  setAwbSkillEnabled,
   uninstallAwbSkillByPathOrName,
   writeAwbSkillHubFile,
 } from './awbRemoteInstall.js';
@@ -944,6 +945,26 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
       if (!result.success) return result;
       await refreshCodexProjectSkillCache(result.projectWorkingDir);
       return { success: true };
+    },
+  );
+
+  // 开关只对 AWB 个人目录里的技能开放（扫描时带了 cindyEnabled 的那些）。
+  ipcMain.handle(
+    'skillhub:set-enabled',
+    async (_event, { name, enabled }: { name: string; enabled: boolean }) => {
+      if (typeof name !== 'string' || !name || typeof enabled !== 'boolean') {
+        return { success: false, errorCode: 'INVALID_PARAMS', message: 'name and enabled required' };
+      }
+      try {
+        await setAwbSkillEnabled(name, enabled);
+        return { success: true };
+      } catch (err) {
+        return {
+          success: false,
+          errorCode: 'INTERNAL',
+          message: err instanceof Error ? err.message : String(err),
+        };
+      }
     },
   );
 

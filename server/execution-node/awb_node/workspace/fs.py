@@ -1388,6 +1388,7 @@ def list_agent_skills(
     for item in discovered:
         merged[str(item["name"])] = item
     items = sorted(merged.values(), key=lambda x: str(x["name"]).lower())
+    _annotate_skill_enabled(items, agent, home)
     return {
         "skills": items,
         "commands": [c for c in items if c.get("kind") == "command"],
@@ -3298,6 +3299,160 @@ def set_codex_plugin_enabled(
         owner_gid=owner_gid,
     )
     return {"name": plugin_name, "enabled": bool(enabled)}
+
+
+# ---------------------------------------------------------------------------
+# 技能开关
+#
+# 开关状态不另存，直接落在两个引擎各自读的那份配置里，列表也从那里读回：
+#
+# - Claude：``$CLAUDE_CONFIG_DIR/settings.json`` 的 ``skillOverrides``，按技能名，
+#   ``"off"`` 对模型和 ``/name`` 都隐藏；打开就删掉这一项。
+# - Codex：``$CODEX_HOME/config.toml`` 的 ``[[skills.config]] path=… enabled=false``。
+#   codex 按 SKILL.md 的真实路径认（``.agents/skills/x`` 软链到 ``.claude/skills/x``
+#   时它报的是后者），打开就删掉这一段——与 codex 自己的 ``skills/config/write``
+#   写法一致（0.158.0 实测）。
+#
+# 只管个人目录（user scope）里的技能；插件带的技能由插件开关管。
+# ---------------------------------------------------------------------------
+
+_SKILLS_CONFIG_HEADER = "[[skills.config]]"
+
+
+def _claude_skill_overrides(home: Path) -> dict[str, Any]:
+    data = _load_json_object(_claude_settings_json_path(home)) or {}
+    overrides = data.get("skillOverrides")
+    return overrides if isinstance(overrides, dict) else {}
+
+
+def _codex_disabled_skill_paths(text: str) -> set[str]:
+    skills = _toml_parse(text).get("skills")
+    entries = skills.get("config") if isinstance(skills, dict) else None
+    if not isinstance(entries, list):
+        return set()
+    return {
+        str(e["path"])
+        for e in entries
+        if isinstance(e, dict) and isinstance(e.get("path"), str) and e.get("enabled") is False
+    }
+
+
+def _skill_real_path(path: str) -> str:
+    try:
+        return os.path.realpath(path)
+    except OSError:
+        return path
+
+
+def _annotate_skill_enabled(items: list[dict[str, Any]], agent: str, home: Path | None) -> None:
+    if home is None:
+        return
+    if agent == "codex":
+        disabled = _codex_disabled_skill_paths(_read_codex_config_toml(home))
+        is_off = lambda item: _skill_real_path(str(item["path"])) in disabled  # noqa: E731
+    else:
+        overrides = _claude_skill_overrides(home)
+        is_off = lambda item: overrides.get(str(item["name"])) == "off"  # noqa: E731
+    for item in items:
+        if item.get("kind") == "skill":
+            item["enabled"] = not is_off(item)
+
+
+def _set_claude_skill_enabled(
+    home: Path, name: str, enabled: bool, *, owner_uid: int | None, owner_gid: int | None
+) -> None:
+    settings_path = _claude_settings_json_path(home)
+    data = _load_json_object(settings_path) or {}
+    overrides = data.get("skillOverrides")
+    overrides = dict(overrides) if isinstance(overrides, dict) else {}
+    if enabled:
+        overrides.pop(name, None)
+    else:
+        overrides[name] = "off"
+    if overrides:
+        data["skillOverrides"] = overrides
+    else:
+        data.pop("skillOverrides", None)
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    chown_path_to_operator(settings_path, uid=owner_uid, gid=owner_gid, mode=0o644)
+
+
+def _toml_drop_skill_config(text: str, skill_path: str) -> str:
+    """删掉 ``path`` 等于 ``skill_path`` 的所有 ``[[skills.config]]`` 段。"""
+    lines = text.splitlines()
+    in_string_starts = _toml_string_starts(lines)
+    headers = [
+        i for i, line in enumerate(lines)
+        if not in_string_starts[i] and line.strip().startswith("[")
+    ]
+    drop: list[tuple[int, int]] = []
+    for n, start in enumerate(headers):
+        if lines[start].strip() != _SKILLS_CONFIG_HEADER:
+            continue
+        end = headers[n + 1] if n + 1 < len(headers) else len(lines)
+        body = _toml_parse("\n".join(lines[start + 1:end]))
+        if body.get("path") == skill_path:
+            drop.append((start, end))
+    for start, end in reversed(drop):
+        del lines[start:end]
+    out = "\n".join(lines).rstrip("\n")
+    return out + "\n" if out else ""
+
+
+def _set_codex_skill_enabled(
+    home: Path, skill_path: str, enabled: bool, *, owner_uid: int | None, owner_gid: int | None
+) -> None:
+    updated = _toml_drop_skill_config(_read_codex_config_toml(home), skill_path)
+    if not enabled:
+        prefix = updated + "\n" if updated else ""
+        updated = (
+            f"{prefix}{_SKILLS_CONFIG_HEADER}\npath = {_toml_basic_string(skill_path)}\nenabled = false\n"
+        )
+    if (skill_path in _codex_disabled_skill_paths(updated)) is enabled:
+        raise FsError("codex config.toml skill entry did not take", "config_toml_write_failed")
+    write_codex_config_toml(home, updated, owner_uid=owner_uid, owner_gid=owner_gid)
+
+
+def set_skill_enabled(
+    *,
+    name: str,
+    enabled: bool,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
+    """打开 / 关闭个人目录里的一个技能，对看得到它的每个引擎都生效。
+
+    返回 ``engines``：实际改了哪些引擎的配置（调用方据此决定要不要让 codex
+    daemon 重读）。
+    """
+    skill_name = str(name or "").strip()
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
+    engines: list[str] = []
+    for agent in _AGENT_SKILL_LAYOUT:
+        listed = list_agent_skills(
+            agent=agent, home_dir=home, scopes=["user"], owner_uid=owner_uid, owner_gid=owner_gid
+        )["skills"]
+        item = next((s for s in listed if s["name"] == skill_name and s.get("kind") == "skill"), None)
+        if item is None:
+            continue
+        if agent == "codex":
+            _set_codex_skill_enabled(
+                home, _skill_real_path(str(item["path"])), bool(enabled),
+                owner_uid=owner_uid, owner_gid=owner_gid,
+            )
+        else:
+            _set_claude_skill_enabled(
+                home, skill_name, bool(enabled), owner_uid=owner_uid, owner_gid=owner_gid
+            )
+        engines.append(agent)
+    if not engines:
+        raise FsError(f"skill not found: {skill_name}", "skill_not_found")
+    return {"name": skill_name, "enabled": bool(enabled), "engines": engines}
 
 
 #: 技能面板能打开 / 编辑的个人目录。必须覆盖 ``list_agent_skills`` 会列出来的每一

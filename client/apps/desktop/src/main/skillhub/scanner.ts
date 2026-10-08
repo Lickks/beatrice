@@ -99,6 +99,8 @@ export interface Skill {
    * 仅 kind=skill 才会填；command/agent 始终 null。
    */
   registryEntry: StoredInstall | null;
+  /** 仅 AWB 个人目录里的 skill：是否开着。缺省 = 不支持开关（不显示）。 */
+  cindyEnabled?: boolean;
 }
 
 export type SourceStatus =

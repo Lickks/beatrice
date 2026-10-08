@@ -263,3 +263,80 @@ def test_k07_installed_skill_usable_in_new_session(me: Node, workspace: str, eng
             assert "ACC_K07_SKILL_ACTIVE" in turn["text"], f"agent 没能用上新装的技能：{turn['text']!r:.300}"
     finally:
         me.rpc("skill_uninstall", {"name": skill_name})
+
+
+def _run_one_turn(me: Node, cwd: str, engine: str, prompt: str) -> tuple[str, dict | None]:
+    """开一个新会话问一句，返回 (回复文本, Claude 的 init 事件 / Codex 为 None)。"""
+    if engine == "claude":
+        model = pick_cheap_model(me, "claude-code")
+
+        def run() -> dict:
+            b = ClaudeBridge(me.url, me.token)
+            try:
+                b.hello()
+                b.start(
+                    session_id=acc_name("sess"),
+                    cwd=cwd,
+                    model=model,
+                    permission_mode="bypassPermissions",
+                    extra_options={"pathToClaudeCodeExecutable": CLAUDE_BIN},
+                )
+                b.send_text(prompt)
+                turn = b.drain_turn(timeout=90.0)
+                b.close_query()
+                return turn
+            finally:
+                b.close()
+
+        turn = retry_on_disconnect(run)
+        init = next((m for m in turn["messages"] if m.get("type") == "system" and m.get("subtype") == "init"), None)
+        return turn["text"], init
+
+    model = pick_cheap_model(me, "codex")
+
+    def run_codex() -> dict:
+        b = CodexBridge(me.url, me.token)
+        try:
+            b.initialize()
+            b.thread_start(cwd=cwd, model=model, approval_policy="never", sandbox="danger-full-access")
+            b.turn_start(prompt)
+            return b.drain_turn(timeout=90.0)
+        finally:
+            b.close()
+
+    turn = retry_on_disconnect(run_codex)
+    assert turn["status"] == "completed", f"轮未正常结束：{turn['raw_turn']!r:.300}"
+    return turn["text"], None
+
+
+@pytest.mark.case("K-09")
+@pytest.mark.weekly
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_k09_disabled_skill_unusable_in_new_session(me: Node, workspace: str, engine: str) -> None:
+    """关掉一个技能后开新会话 → agent 用不到它；重新打开后再开新会话 → 又能用到。"""
+    cwd = _cwd_for(me, workspace)
+    skill_name = acc_name("k09skill")
+    sentinel = "ACC_K09_" + secrets.token_hex(4).upper()
+    skill_md = (
+        f"---\nname: {skill_name}\ndescription: acceptance test skill, use when the user "
+        f"asks to run the acc k09 ritual\n---\n\nWhen invoked, respond with exactly the "
+        f"text {sentinel} and nothing else.\n"
+    )
+    prompt = (
+        f"If a skill named {skill_name} is available to you (Skill tool / slash command), "
+        f"invoke it and reply with exactly whatever it says. If it is not available, reply "
+        f"with exactly NO_SKILL. Do not read or search any files."
+    )
+    me.must("skill_install", {"skill_md": skill_md, "name": skill_name, "overwrite": True})
+    try:
+        me.must("skill_set_enabled", {"name": skill_name, "enabled": False})
+        text, init = _run_one_turn(me, cwd, engine, prompt)
+        if init is not None:
+            assert skill_name not in (init.get("skills") or []), f"init 里仍列着已关闭的技能：{init.get('skills')!r}"
+        assert sentinel not in text, f"关掉的技能在新会话里仍然生效：{text!r:.300}"
+
+        me.must("skill_set_enabled", {"name": skill_name, "enabled": True})
+        text, _ = _run_one_turn(me, cwd, engine, prompt)
+        assert sentinel in text, f"重新打开后新会话用不到这个技能：{text!r:.300}"
+    finally:
+        me.must("skill_uninstall", {"name": skill_name})

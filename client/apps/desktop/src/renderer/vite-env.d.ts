@@ -3334,6 +3334,10 @@ interface ElectronAPI {
     uninstall: (
       absolutePath: string,
     ) => Promise<{ success: true } | { success: false; errorCode: string; message: string }>;
+    setEnabled: (params: {
+      name: string;
+      enabled: boolean;
+    }) => Promise<{ success: true } | { success: false; errorCode: string; message: string }>;
     /** 在 main 内选择并检查本地包，成功时签发绑定当前 renderer 的短期导入授权。 */
     pickLocal: (params?: { mode?: 'file' | 'folder' }) => Promise<
       | { success: true; canceled: true }
@@ -6284,6 +6288,8 @@ interface SkillhubSkill {
    * Only set for kind=skill; command/agent always null.
    */
   registryEntry: StoredInstall | null;
+  /** 仅 AWB 个人目录里的 skill：是否开着。缺省 = 不支持开关（不显示）。 */
+  cindyEnabled?: boolean;
 }
 
 type SkillhubSourceStatus =

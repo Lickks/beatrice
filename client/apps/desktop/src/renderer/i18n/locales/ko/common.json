@@ -8668,6 +8668,13 @@
     }
   },
   "skillhub": {
+    "management": {
+      "enabledLabel": "스킬 “{{name}}” 활성화",
+      "enabledToast": "스킬 “{{name}}”이 활성화되었습니다. 새 세션부터 반영됩니다",
+      "disabledToast": "스킬 “{{name}}”이 비활성화되었습니다. 새 세션부터 반영됩니다",
+      "toggleFailed": "스킬 설정을 저장하지 못했습니다. 다시 시도하세요",
+      "activationHint": "Claude와 Codex 모두에 적용되며 새 세션부터 반영됩니다"
+    },
     "home": {
       "title": "스킬",
       "description": "로컬 스킬을 관리하거나 Skill Hub에서 새로운 스킬을 찾아 설치하세요.",

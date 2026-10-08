@@ -13,6 +13,7 @@ import {
   awbListSkillFiles,
   awbListAllSkills,
   awbReadSkillFile,
+  awbSetSkillEnabled,
   awbUninstallSkill,
   awbWriteSkillFile,
   isAwbRemoteSkillPath,
@@ -73,6 +74,9 @@ export function mapAwbSkillsToSkillhub(remote: Awaited<ReturnType<typeof awbList
         updatedAt: 0,
         origin: 'imported',
       },
+      ...(kind === 'skill' && scope === 'global' && typeof item.enabled === 'boolean'
+        ? { cindyEnabled: item.enabled }
+        : {}),
     } satisfies Skill;
   });
 }
@@ -191,6 +195,11 @@ export async function writeAwbSkillHubFile(
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+export async function setAwbSkillEnabled(name: string, enabled: boolean): Promise<void> {
+  requireAwbRemoteSkillTarget();
+  await awbSetSkillEnabled(name, enabled);
 }
 
 export async function uninstallAwbSkillByPathOrName(absolutePath: string): Promise<void> {

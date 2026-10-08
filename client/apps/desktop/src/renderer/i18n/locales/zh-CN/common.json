@@ -8707,6 +8707,13 @@
     }
   },
   "skillhub": {
+    "management": {
+      "enabledLabel": "启用技能「{{name}}」",
+      "enabledToast": "已启用技能「{{name}}」，新开会话后生效",
+      "disabledToast": "已禁用技能「{{name}}」，新开会话后生效",
+      "toggleFailed": "无法保存技能开关，请重试",
+      "activationHint": "对 Claude 和 Codex 都生效，新开会话后生效"
+    },
     "home": {
       "title": "技能",
       "description": "管理本地技能，或从 Skill Hub 发现并安装更多技能。",

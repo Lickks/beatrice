@@ -8668,6 +8668,13 @@
     }
   },
   "skillhub": {
+    "management": {
+      "enabledLabel": "スキル「{{name}}」を有効にする",
+      "enabledToast": "スキル「{{name}}」を有効にしました。新しいセッションから反映されます",
+      "disabledToast": "スキル「{{name}}」を無効にしました。新しいセッションから反映されます",
+      "toggleFailed": "スキルの設定を保存できませんでした。もう一度お試しください",
+      "activationHint": "Claude と Codex の両方に適用され、新しいセッションから反映されます"
+    },
     "home": {
       "title": "スキル",
       "description": "ローカルスキルを管理し、Skill Hub から新しいスキルを見つけてインストールできます。",

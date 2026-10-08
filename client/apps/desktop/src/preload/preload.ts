@@ -3235,6 +3235,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ): Promise<{ success: true } | { success: false; errorCode: string; message: string }> =>
       ipcRenderer.invoke('skillhub:uninstall', { absolutePath }),
 
+    setEnabled: (params: {
+      name: string;
+      enabled: boolean;
+    }): Promise<{ success: true } | { success: false; errorCode: string; message: string }> =>
+      ipcRenderer.invoke('skillhub:set-enabled', params),
+
     /** 在 main 内选择并检查本地包，成功时签发绑定当前 renderer 的短期导入授权。 */
     pickLocal: (params?: {
       mode?: 'file' | 'folder';

@@ -8696,6 +8696,13 @@
     }
   },
   "skillhub": {
+    "management": {
+      "enabledLabel": "啟用技能「{{name}}」",
+      "enabledToast": "已啟用技能「{{name}}」，開啟新會話後生效",
+      "disabledToast": "已停用技能「{{name}}」，開啟新會話後生效",
+      "toggleFailed": "無法儲存技能開關，請重試",
+      "activationHint": "對 Claude 和 Codex 都生效，開啟新會話後生效"
+    },
     "home": {
       "title": "技能",
       "description": "管理本地技能，或從 Skill Hub 發現並安裝更多技能。",

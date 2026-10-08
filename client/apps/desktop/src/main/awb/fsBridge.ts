@@ -1142,6 +1142,8 @@ export interface AwbRemoteSkill {
   scope: 'user' | 'project' | 'global' | string;
   path?: string;
   kind?: 'skill' | 'command' | string;
+  /** Server 只给 kind=skill 的条目；`false` = 用户在技能中心关掉了。 */
+  enabled?: boolean;
 }
 
 /** 服务端 skill_list / transcript_* 的引擎取值。RPC 侧必填,没有默认值。 */
@@ -1202,6 +1204,7 @@ export async function awbListSkills(
         scope,
         ...(path ? { path } : {}),
         ...(kind ? { kind } : {}),
+        ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
       } satisfies AwbRemoteSkill;
     })
     .filter((x): x is AwbRemoteSkill => !!x);
@@ -1304,6 +1307,11 @@ export async function awbUninstallSkill(
     name: String(res.name ?? name).trim(),
     uninstalled: Boolean(res.uninstalled),
   };
+}
+
+/** 打开 / 关闭个人目录里的技能，Server 对看得到它的两个引擎一起改。 */
+export async function awbSetSkillEnabled(name: string, enabled: boolean): Promise<void> {
+  await getAwbClientOrThrow().rpc('skill_set_enabled', { name, enabled });
 }
 
 export interface AwbRemotePlugin {

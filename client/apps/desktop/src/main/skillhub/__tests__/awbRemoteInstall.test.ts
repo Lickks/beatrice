@@ -18,6 +18,7 @@ vi.mock('../../awb/fsBridge.js', () => ({
   awbListSkillFiles: vi.fn(),
   awbListSkills: vi.fn(),
   awbReadSkillFile: vi.fn(),
+  awbSetSkillEnabled: vi.fn(),
   awbUninstallSkill: vi.fn(),
   awbWriteSkillFile: vi.fn(),
   isAwbRemoteSkillPath: () => false,
@@ -28,6 +29,18 @@ vi.mock('../../awb/fsBridge.js', () => ({
 import { mapAwbSkillsToSkillhub } from '../awbRemoteInstall.js';
 
 describe('mapAwbSkillsToSkillhub', () => {
+  it('carries the on/off state only for personal skills', () => {
+    const [off, project, legacy] = mapAwbSkillsToSkillhub([
+      { name: 'a', source: 'skill', scope: 'user', kind: 'skill', path: '/h/.agents/skills/a/SKILL.md', enabled: false },
+      { name: 'b', source: 'skill', scope: 'project', kind: 'skill', path: '/w/.agents/skills/b/SKILL.md', enabled: false },
+      { name: 'c', source: 'skill', scope: 'user', kind: 'skill', path: '/h/.agents/skills/c/SKILL.md' },
+    ]);
+    expect(off!.cindyEnabled).toBe(false);
+    expect(project!.cindyEnabled).toBeUndefined();
+    // 旧 Server 不回 enabled：不显示开关，而不是显示成「开着」
+    expect(legacy!.cindyEnabled).toBeUndefined();
+  });
+
   it('marks a skill discovered under .agents/skills as shared with codex', () => {
     const [skill] = mapAwbSkillsToSkillhub([
       {

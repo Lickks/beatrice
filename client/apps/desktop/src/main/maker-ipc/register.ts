@@ -6767,7 +6767,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           const visible = await awbListSkills(skillServerWorkdir, skillAgent);
           return {
             success: true,
-            skills: visible.map((s) => ({
+            // 技能中心里关掉的技能，agent 加载不到，斜杠菜单也不列。
+            skills: visible.filter((s) => s.enabled !== false).map((s) => ({
               name: s.name,
               description: s.description,
               // palette: command md → source 'user'; SKILL.md folder → 'skill'

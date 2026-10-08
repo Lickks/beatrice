@@ -8720,6 +8720,13 @@
     }
   },
   "skillhub": {
+    "management": {
+      "enabledLabel": "Enable Skill “{{name}}”",
+      "enabledToast": "Skill “{{name}}” enabled. Takes effect in new sessions.",
+      "disabledToast": "Skill “{{name}}” disabled. Takes effect in new sessions.",
+      "toggleFailed": "Could not save the Skill setting. Try again.",
+      "activationHint": "Applies to both Claude and Codex. Takes effect in new sessions."
+    },
     "home": {
       "title": "Skills",
       "description": "Manage local skills, or discover and install more from Skill Hub.",
