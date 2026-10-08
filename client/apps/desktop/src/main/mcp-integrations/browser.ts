@@ -11,6 +11,7 @@ import nodePath from 'node:path';
 import { app, ipcMain } from 'electron';
 import {
   createBrowserControlRuntime,
+  type BrowserProxyRoute,
   type BrowserControlRuntime,
 } from '@cindy/browser-control-runtime';
 
@@ -18,13 +19,13 @@ import { createLogger } from '../logger.js';
 import { extractBrowserAvailability, type BrowserAvailability } from './browser-availability.js';
 import { loadUserBrowserRecipes, type UserRecipesResult } from '../browser-recipes/loader.js';
 import { writeUserRecipe, type WriteUserRecipeResult } from '../browser-recipes/writer.js';
-import { stopRuntimeForQuitIfUsed, trackBrowserRuntimeUsage } from './browser-dispose.js';
 import {
   BrowserBackendController,
   BrowserBackendHealthService,
   ExternalChromeBackend,
   RsbWebviewBackend,
   type BackendKind,
+  type BrowserBackend,
 } from './browser-backend/index.js';
 import { getRsbBrowserBridge } from '../rsb-browser-bridge/index.js';
 import {
@@ -38,7 +39,11 @@ import {
   setActiveRsbSessionId,
 } from '../rsb-browser-bridge/active-session.js';
 import { requireObject, optionalNullableString } from '../utils/ipcValidate.js';
-import { buildManagedConfig, MANAGED_PROFILE } from './browser-managed-config.js';
+import {
+  buildManagedConfig,
+  MANAGED_PROFILE,
+  managedBrowserGuardIdentity,
+} from './browser-managed-config.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { createBrowserBackendIpcHandlers } from './browser-backend/settings-ipc.js';
 
@@ -72,31 +77,48 @@ function healLegacyManagedProfileDir(): void {
 }
 healLegacyManagedProfileDir();
 
-// Single shared runtime for the desktop process. Boots with the managed profile
-// (electron-free, safe at module-eval); logs route into the unified logger.
-//
-// `vendoredRuntime` is the raw upstream object behind a thin usage-tracking
-// wrapper (see `trackBrowserRuntimeUsage`): every consumer in this module —
-// the `ExternalChromeBackend` (behind the lifecycle controller, which is what
-// @cindy/mcps via `getBrowserMcpDeps` and host helpers below receive), the
-// availability probe and the login helper — calls through the wrapper, so
-// `disposeBrowserRuntime` can tell whether the runtime saw ANY traffic this
-// session. We never hand the raw object out; swapping the active backend in
-// Backend switching and recovery stay behind the process-wide controller.
-const vendoredRuntime = trackBrowserRuntimeUsage(
-  createBrowserControlRuntime({
-    config: buildManagedConfig(),
-    logSink: (level, scope, args) => {
-      // Bind to `logger`: the unified logger's methods rely on `this`, and calling
-      // a detached `logger[level]` reference would lose it (undefined in strict
-      // mode) and silently break the browser runtime's log channel.
-      const fn = (logger[level] ?? logger.info).bind(logger);
-      fn(`[${scope}]`, ...args);
-    },
-  }),
-);
+const browserRuntimeLogSink = (
+  level: 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal',
+  scope: string,
+  args: unknown[],
+) => {
+  // Bind to `logger`: the unified logger's methods rely on `this`, and calling
+  // a detached `logger[level]` reference would lose it (undefined in strict
+  // mode) and silently break the browser runtime's log channel.
+  const hostLevel = level === 'trace' ? 'debug' : level === 'fatal' ? 'error' : level;
+  const fn = (logger[hostLevel] ?? logger.info).bind(logger);
+  fn(`[${scope}]`, ...args);
+};
 
-const externalBackend = new ExternalChromeBackend(vendoredRuntime, logger);
+/** Create an immutable-config runtime for one managed-browser launch route. */
+function createManagedRuntime(route: BrowserProxyRoute): BrowserControlRuntime {
+  return createBrowserControlRuntime({
+    config: buildManagedConfig({
+      proxyServer: route.mode === 'proxied' ? route.server : undefined,
+      proxyAllowedHostnames: route.allowedHostnames,
+    }),
+    logSink: browserRuntimeLogSink,
+  });
+}
+
+// Boots with the managed profile in direct mode (electron-free, safe at
+// module-eval). A `start` carrying `proxyServer` makes the backend stop this
+// browser and swap in a runtime built by `createManagedRuntime` for that route.
+// The backend owns usage tracking: quit-time dispose skips the stop when the
+// runtime saw no traffic this session.
+const directBrowserRuntime = createBrowserControlRuntime({
+  config: buildManagedConfig(),
+  logSink: browserRuntimeLogSink,
+});
+
+const guardIdentity = managedBrowserGuardIdentity(process.env.XDT_BROWSER_RUNTIME_DIR);
+const externalChromeBackend = new ExternalChromeBackend(directBrowserRuntime, logger, {
+  createRuntime: createManagedRuntime,
+  cdpHttpUrl: guardIdentity.cdpHttpUrl,
+  managedUserDataDir: guardIdentity.managedUserDataDir,
+});
+
+const externalBackend: BrowserBackend = externalChromeBackend;
 
 type SessionUploadRootResolver = (sessionId: string) => Promise<string[]>;
 
@@ -281,7 +303,7 @@ export function getBrowserMcpDeps(): {
  * Probe whether a local browser is available (drives the Settings UI's
  * "未检测到本机浏览器 / 下载 Chrome" cell).
  *
- * **Always** goes to the vendored runtime, NOT the active controller — this probe asks
+ * **Always** goes to the external managed-browser backend, NOT the active controller — this probe asks
  * "did the user install Chrome on their machine?", which is purely a property
  * of the EXTERNAL backend. The RSB-webview backend uses Electron's bundled
  * Chromium and is always available; routing through the active controller would make the
@@ -289,7 +311,7 @@ export function getBrowserMcpDeps(): {
  * backend selected, even on a machine with Chrome installed.
  */
 export async function getBrowserAvailability(): Promise<BrowserAvailability> {
-  const res = await vendoredRuntime.call({ action: 'status' });
+  const res = await externalBackend.call({ action: 'status' });
   return extractBrowserAvailability(res.data);
 }
 
@@ -389,26 +411,43 @@ export async function openBrowserForLogin(): Promise<void> {
   // doing so raced with Chrome's own initial tab on a cold start and produced a
   // duplicate tab on the first open.
   //
-  // **Always** goes to the vendored runtime, NOT the active controller — "打开 Agent 专用浏
+  // **Always** goes to the external managed-browser backend, NOT the active controller — "打开 Agent 专用浏
   // 览器" is the external Chrome workflow: user clicks it to log into sites in
   // the dedicated `Beatrice` profile. If the user picked the rsb-webview backend
   // they don't need this button at all (logins go through the sidebar webview);
   // routing through the active controller would either no-op (rsb backend's `start` is a
   // no-op) or open the wrong thing.
-  const started = await vendoredRuntime.call({ action: 'start' });
-  if (!started.ok) {
-    throw new Error(started.message ?? `browser start failed (HTTP ${started.status ?? '?'})`);
+  // `start` without proxyServer is an explicit request for direct mode. Probe
+  // first so opening the login browser never tears down an already-running
+  // caller-selected proxy route just to raise its window.
+  const status = await externalBackend.call({ action: 'status' });
+  if (!status.ok) {
+    throw new Error(status.message ?? `browser status failed (HTTP ${status.status ?? '?'})`);
+  }
+  const running = (status.data as { running?: unknown } | undefined)?.running;
+  if (running !== true && running !== false) {
+    throw new Error('browser status did not report whether the managed browser is running');
+  }
+  // A running browser whose route is unknown (Beatrice restarted and inherited
+  // a Chrome from a previous launch) cannot be driven until `start` adopts or
+  // replaces it and reinstates its request guard, so run `start` then too.
+  const proxyMode = (status.data as { proxy?: { mode?: unknown } } | undefined)?.proxy?.mode;
+  if (!running || proxyMode === 'unknown') {
+    const started = await externalBackend.call({ action: 'start' });
+    if (!started.ok) {
+      throw new Error(started.message ?? `browser start failed (HTTP ${started.status ?? '?'})`);
+    }
   }
   // Best-effort raise: if the browser was already open, `start` is a no-op and its
   // window stays behind ours — focus an existing tab to bring the OS window to front
   // (no-op-safe on a fresh launch, which is already frontmost). Never opens a tab.
-  const tabsRes = await vendoredRuntime.call({ action: 'tabs' });
+  const tabsRes = await externalBackend.call({ action: 'tabs' });
   const tabs = (tabsRes.data as { tabs?: Array<{ targetId?: string; suggestedTargetId?: string }> } | undefined)
     ?.tabs;
   const first = Array.isArray(tabs) ? tabs[0] : undefined;
   const targetId = first?.suggestedTargetId ?? first?.targetId;
   if (tabsRes.ok && targetId) {
-    await vendoredRuntime.call({ action: 'focus', targetId });
+    await externalBackend.call({ action: 'focus', targetId });
   }
 }
 
@@ -417,13 +456,13 @@ export async function openBrowserForLogin(): Promise<void> {
  *
  * Registered into the lifecycle disposer chain (bootstrap-electron.ts
  * `onQuit('browser-runtime', …, 'async')`). The managed browser is a lazily
- * spawned process owned by the vendored runtime; nothing else sends `stop`, so
+ * spawned process owned by the external managed-browser backend; nothing else sends `stop`, so
  * without this the headed Chrome + its locked user-data-dir survive app
  * quit / crash / dev-reload, and the next launch has to recover a stale
- * SingletonLock. Goes through the electron-free `stopRuntimeForQuitIfUsed`
- * (which swallows errors — see browser-dispose.ts).
+ * SingletonLock. Goes through the external backend's serialized disposer,
+ * which swallows errors.
  *
- * NOTE (Windows): the vendored stop sends SIGTERM→SIGKILL to the launched Chrome
+ * NOTE (Windows): the managed runtime stop sends SIGTERM→SIGKILL to the launched Chrome
  * process. Chromium's child renderer/GPU processes normally exit with their
  * parent, but full process-tree teardown on win32 is not yet verified — if
  * orphans are observed, add a host-side `taskkill /F /T /PID <pid>` fallback here
@@ -432,19 +471,18 @@ export async function openBrowserForLogin(): Promise<void> {
  * not run on the auto-update relaunch path; stale-lock recovery covers that case.
  */
 export function disposeBrowserRuntime(): Promise<void> {
-  // Always stop the vendored Chrome directly, NOT through the active controller.
+  // Always stop the external managed Chrome directly, NOT through the active controller.
   // The controller may currently point at RsbWebviewBackend, whose dispose only
   // releases control listeners and does not own the external Chrome process. If
   // we only dispose through the active backend, a user who switched to external Chrome and back
-  // leaves a headed Chrome process surviving app quit (the vendored runtime
+  // leaves a headed Chrome process surviving app quit (the external backend
   // doesn't know about the swap and Phase 5 swap-time dispose already ran;
   // a stale-lock recovery on next launch is the symptom).
   //
-  // Short-circuit via the usage tracker: the vendored dispatch bridge boots
-  // the browser control service (dynamic playwright import included) before
-  // routing ANY action, `stop` included — so on a session that never touched
-  // the browser runtime, an unconditional stop would START services during
-  // quit, which is an exit-hang amplifier. If the runtime WAS used, `stop` is
-  // idempotent and safe regardless of which backend is currently active.
-  return stopRuntimeForQuitIfUsed(vendoredRuntime, logger);
+  // The external backend tracks whether its runtime was used and skips an
+  // unnecessary stop for a browser-less session (the vendored dispatch bridge
+  // would otherwise boot services during quit). If it was used, stop is
+  // idempotent and safe even when the active backend is the embedded webview.
+  externalChromeBackend.beginQuiescence();
+  return externalBackend.dispose();
 }

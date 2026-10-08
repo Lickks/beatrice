@@ -14,6 +14,17 @@ export type {
   BrowserSnapshotMode,
   BrowserSnapshotRefs,
 } from './types.js';
+export {
+  browserProxyRouteKey,
+  isBrowserProxyRequestUrlAllowed,
+  isBrowserProxyRequestUrlAllowedAsync,
+  resetBrowserProxyDnsVerdictCache,
+  parseBrowserProxyServer,
+  redactBrowserProxyRoute,
+  redactBrowserProxyText,
+  type BrowserProxyRoute,
+  type LookupFn,
+} from './proxy.js';
 export { createUnavailableBrowserRuntime } from './unavailable.js';
 export {
   createBrowserControlRuntime,
@@ -25,6 +36,11 @@ export {
 // the runtime — config reads hot-reload per request inside the dispatcher.
 export { setBrowserRuntimeConfig as setBrowserControlRuntimeConfig } from './shim/runtime-config-snapshot.js';
 export { isPublicHttpResourceUrl } from './resource-url-policy.js';
+export {
+  managedProfilePidOwnsCdpPort,
+  pidIsManagedChromeForProfile,
+  readManagedProfileOwnerPid,
+} from './_generated/extension/src/browser/chrome.js';
 // Re-export the effective-config type under a neutral name so host code stays
 // free of the vendored type's product-specific identifier.
 export type {
