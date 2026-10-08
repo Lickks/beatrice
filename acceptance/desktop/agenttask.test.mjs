@@ -64,7 +64,7 @@ test(acc.case('D-46', '前台命令不出后台命令卡，点后台命令卡打
   await chooseModel(page, FAST_MODEL);
   await sendChatMessage(page, [
     '按顺序做两件事，不要做别的：',
-    '1. 用 Bash 工具在前台执行 `sleep 40 && echo acc-fg-done`，不要设置 run_in_background；',
+    '1. 用 Bash 工具在前台执行 `sleep 70 && echo acc-fg-done`，参数 timeout 设为 300000，不要设置 run_in_background；',
     '2. 它结束后，用 Bash 工具、设置 run_in_background 为 true，执行 `sleep 300 && echo acc-bg-done`。启动后立刻只回复「完成」，不要等它结束。',
   ].join('\n'));
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
@@ -73,15 +73,13 @@ test(acc.case('D-46', '前台命令不出后台命令卡，点后台命令卡打
 
   const stream = page.locator('.msg-stream-items');
   const cards = stream.locator('button[data-agent-task-open-panel="true"]');
-  // 前台命令运行期间：聊天里只有它的工具行，没有任务卡。
-  await stream.getByText('acc-fg-done', { exact: false }).first().waitFor({ timeout: 120_000 });
-  await page.waitForTimeout(10_000);
-  assert.equal(await cards.count(), 0, '前台命令运行中不应出现「后台命令」卡');
+  // 前台命令要跑 70 秒：发出后的头 60 秒里聊天流不该冒出任何任务卡。
+  const fgCard = await cards.first().waitFor({ timeout: 60_000 }).then(() => true, () => false);
+  assert.equal(fgCard, false, '前台命令运行中不应出现「后台命令」卡');
 
   // 后台命令：出卡，点击整卡 → 右栏是这条命令的详情。
-  await stream.getByText('acc-bg-done', { exact: false }).first().waitFor({ timeout: 120_000 });
   const card = cards.first();
-  await card.waitFor({ timeout: 60_000 });
+  await card.waitFor({ timeout: 180_000 });
   await card.click();
   await page.waitForFunction(() => [...document.querySelectorAll('pre')].some((el) =>
     !el.closest('.msg-stream-items') && el.offsetParent !== null && el.textContent.includes('acc-bg-done')),
