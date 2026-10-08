@@ -215,7 +215,7 @@ describe('ProvidersSection — Beatrice AI 账户资产模块', () => {
     // --accent-cta-bg-pure + --accent-pure-cta-fg;--accent-cta-bg 在默认 Light
     // 下是 #262626,差一档,回归防再犯。
     const topupButton = screen.getByText('billing.settings.topupCard.action').closest('button');
-    expect(topupButton?.className).toContain('bg-[var(--accent-cta-bg-pure)]');
+    expect(topupButton?.className).toContain('[--button-face-bg:var(--accent-cta-bg-pure)]');
     expect(topupButton?.className).toContain('text-[var(--accent-pure-cta-fg)]');
   });
 

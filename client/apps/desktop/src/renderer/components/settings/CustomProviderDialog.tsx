@@ -26,6 +26,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, Plug, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 
+import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
@@ -2031,43 +2032,33 @@ export function CustomProviderDialog({
                 OAuth 形态隐藏——登录前无凭证可测，保存并授权后可在供应商行验证。 */}
             {authMode !== 'oauth' && (
               <div className="flex min-h-[32px] flex-wrap items-center gap-2.5">
-                <button
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  compact
+                  loading={test[activeTab].status === 'testing'}
                   type="button"
                   onClick={() => void handleTest()}
                   disabled={test[activeTab].status === 'testing'}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-12 font-medium transition-colors active:scale-[0.98]',
-                    'border-[var(--settings-input-border)] text-[var(--settings-section-title)] hover:bg-[var(--surface-hover)]',
-                    test[activeTab].status === 'testing' && 'cursor-not-allowed opacity-60',
-                  )}
                 >
-                  {test[activeTab].status === 'testing' ? (
-                    <Spinner size={13} />
-                  ) : (
-                    <Plug size={13} />
-                  )}
-                  {test[activeTab].status === 'testing'
-                    ? t('settings.providers.custom.test.testing')
-                    : t('settings.providers.custom.test.button')}
-                </button>
+                  <Plug size={13} />
+                  {t('settings.providers.custom.test.button')}
+                </Button>
                 {/* 获取模型列表：GET 该供应商的列模型端点，成功后开勾选弹层填进上方模型行。
                   disabled 用 anyFetching（单飞）：另一 Tab 在途时本 Tab 也不许发起。 */}
-                <button
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  compact
+                  loading={fetchingModels[activeTab]}
                   ref={modelPickerTriggerRef}
                   type="button"
                   onClick={() => void handleFetchModels()}
                   disabled={anyFetching}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-12 font-medium transition-colors active:scale-[0.98]',
-                    'border-[var(--settings-input-border)] text-[var(--settings-section-title)] hover:bg-[var(--surface-hover)]',
-                    anyFetching && 'cursor-not-allowed opacity-60',
-                  )}
                 >
-                  {fetchingModels[activeTab] ? <Spinner size={13} /> : <RefreshCw size={13} />}
-                  {fetchingModels[activeTab]
-                    ? t('settings.providers.custom.fetch.fetching')
-                    : t('settings.providers.custom.fetch.button')}
-                </button>
+                  <RefreshCw size={13} />
+                  {t('settings.providers.custom.fetch.button')}
+                </Button>
                 {test[activeTab].status === 'ok' && (
                   <span
                     className="flex items-center gap-1 text-12"
@@ -2332,31 +2323,20 @@ export function ModelPickerOverlay({
           </div>
           {/* Footer */}
           <div className="flex justify-end gap-2.5 px-5 py-3.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className={cn(
-                'inline-flex items-center justify-center rounded-full border bg-transparent px-5 py-2 text-13 font-medium transition-colors active:scale-[0.98]',
-                'border-[var(--confirm-btn-secondary-border)] text-[var(--confirm-btn-secondary-text)] hover:bg-[var(--confirm-btn-secondary-hover)]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-              )}
-            >
+            <Button variant="secondary" size="md" compact type="button" onClick={onClose}>
               {t('settings.providers.custom.cancel')}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="cta"
+              size="md"
+              compact
               ref={primaryButtonRef}
               type="button"
               onClick={onConfirm}
               disabled={picker.selected.size === 0}
-              className={cn(
-                'inline-flex items-center justify-center rounded-full px-5 py-2 text-13 font-medium transition-colors active:scale-[0.98]',
-                'bg-[var(--confirm-btn-primary-bg)] text-[var(--confirm-btn-primary-text)] hover:bg-[var(--confirm-btn-primary-hover)]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-                picker.selected.size === 0 && 'cursor-not-allowed opacity-50',
-              )}
             >
               {t('settings.providers.custom.fetch.confirm', { count: picker.selected.size })}
-            </button>
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

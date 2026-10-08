@@ -19,6 +19,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { getAllDraftAttachmentUrls } from '@/lib/composerDraftStore';
@@ -397,19 +398,15 @@ function CardButton({
   emphasis?: boolean;
 }) {
   return (
-    <button
+    <Button
+      variant={emphasis ? 'cta' : 'secondary'}
+      size="sm"
+      compact
       type="button"
       onClick={onClick}
-      className={cn(
-        'shrink-0 rounded-full px-2.5 py-1 text-12 font-medium transition-colors',
-        'border border-[var(--settings-theme-card-border)]',
-        emphasis
-          ? 'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] border-transparent hover:opacity-90'
-          : 'text-[var(--settings-section-title)] hover:bg-[var(--settings-theme-card-border)]/40',
-      )}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

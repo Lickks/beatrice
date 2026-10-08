@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const colorsSource = readFileSync(resolve(__dirname, '..', 'themes', 'colors.ts'), 'utf8');
+const buttonSource = readFileSync(resolve(__dirname, '..', 'components', 'ui', 'button.tsx'), 'utf8');
 const globalsSource = readFileSync(resolve(__dirname, '..', 'styles', 'globals.css'), 'utf8');
 const makerExperimentalSource = readFileSync(
   resolve(__dirname, '..', 'features', 'maker-experimental', 'MakerExperimentalView.tsx'),
@@ -30,5 +31,6 @@ describe('Desktop disabled cursor visual contract', () => {
     expect(makerExperimentalSource).not.toContain('var(--cursor-not-allowed');
     expect(makerExperimentalSource).not.toContain("window.electronAPI.platform === 'win32'");
     expect(makerExperimentalSource).toContain("cursor: m.session ? 'default' : 'pointer'");
+    expect(buttonSource).toContain('disabled:cursor-not-allowed');
   });
 });

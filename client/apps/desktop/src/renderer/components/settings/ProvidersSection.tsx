@@ -2217,19 +2217,17 @@ export function ProvidersSection() {
               className="border-t p-2"
               style={{ borderColor: 'var(--settings-theme-card-border)' }}
             >
-              <button
+              <Button
+                variant="secondary"
+                size="lg"
                 ref={addProviderButtonRef}
                 type="button"
                 onClick={() => setWizard({})}
-                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-full border border-dashed text-13 font-medium transition-colors hover:bg-[var(--surface-hover)]"
-                style={{
-                  borderColor: 'var(--settings-btn-secondary-border)',
-                  color: 'var(--settings-section-desc)',
-                }}
+                className="w-full"
               >
                 <Plus size={15} />
                 {t('settings.providers.addProvider')}
-              </button>
+              </Button>
             </div>
           </div>
 

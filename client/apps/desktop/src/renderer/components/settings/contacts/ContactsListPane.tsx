@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button';
 /**
  * ContactsListPane — 通讯录管理区左列: 搜索 / 过滤 chips / 分组筛选 / 新建 / 列表。
  * 纯展示组件, 状态与数据由 ContactsSection 下发。
@@ -224,16 +225,17 @@ export function ContactsListPane(props: Props) {
               </button>
             ))}
             {props.hasMore && (
-              <button
+              <Button
+                variant="secondary"
+                tone="quiet"
+                size="md"
+                compact
                 type="button"
                 onClick={props.onLoadMore}
-                className={cn(
-                  'mt-1 flex h-8 w-full items-center justify-center rounded-lg text-12 transition-colors',
-                  'text-[var(--settings-section-desc)] hover:bg-[var(--settings-menu-bg-hover)] hover:text-[var(--settings-section-title)]',
-                )}
+                className="mt-1 w-full"
               >
                 {t('settings.contacts.list.loadMore')}
-              </button>
+              </Button>
             )}
           </>
         )}
