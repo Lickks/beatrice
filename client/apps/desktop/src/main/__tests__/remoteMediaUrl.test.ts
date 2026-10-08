@@ -218,8 +218,8 @@ describe('rewriteToRemoteMediaOrigin(按来源白名单)', () => {
     const other = 'xdt-file://local/?path=awb%3A%2F%2Fother%2Fa.png';
     expect(rewriteToRemoteMediaOrigin(other, AWB)).toBe(other);
   });
-  it('awb 来源:工作区外的 Server 绝对路径改写(个人根通道);Windows 路径不改写', () => {
-    for (const origin of [AWB, { kind: 'awb', workdir: 'ssh://box/srv/app' } as RemoteMediaOrigin]) {
+  it('awb 来源与 AWB 的 SSH 项目:工作区外的绝对路径也改写;Windows 路径不改写', () => {
+    for (const origin of [AWB, { kind: 'ssh', remoteHostId: 'box', workdir: 'ssh://box/srv/app' } as RemoteMediaOrigin]) {
       const scratch = 'xdt-file://local/?path=%2Fdata%2Foperators%2Falice%2Fhome%2Ftmp%2Fs%2Fscratchpad%2Fa.png';
       expect(parseRemoteMediaUrl(rewriteToRemoteMediaOrigin(scratch, origin))).toEqual({ origin, origUrl: scratch });
       const win = 'xdt-file://local/?path=C%3A%5CTemp%5Ca.png';

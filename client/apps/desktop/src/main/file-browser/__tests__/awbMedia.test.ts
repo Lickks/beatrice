@@ -11,6 +11,7 @@ vi.mock('../../awb/fsBridge.js', () => ({
   isAwbOutOfScopeError: (e: { code?: string }) => e?.code === 'FS_PATH_ESCAPE',
   isAwbNotFoundError: (e: { code?: string }) => e?.code === 'FS_NOT_FOUND',
 }));
+vi.mock('../../awb/sshFsBridge.js', () => ({ sshStatAbs: vi.fn(), sshDownloadFileAbs: vi.fn() }));
 vi.mock('../remote-deps.js', () => ({ getRemoteFileBrowser: vi.fn() }));
 vi.mock('../../logger', () => ({
   createLogger: () => ({ warn: vi.fn() }),
@@ -22,7 +23,7 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...actual, promises: { ...actual.promises, open } };
 });
 
-import { serveAwbRemoteMedia, type AwbMediaDeps } from '../awb-media';
+import { serveAwbRemoteMedia, serveAwbSshProjectMedia, type AwbMediaDeps } from '../awb-media';
 
 function makeDeps(overrides: Partial<AwbMediaDeps> = {}): AwbMediaDeps {
   return {
@@ -36,6 +37,10 @@ function makeDeps(overrides: Partial<AwbMediaDeps> = {}): AwbMediaDeps {
     }) as unknown as AwbMediaDeps['fetchToCache'],
     personalStat: vi.fn().mockResolvedValue({ type: 'file', size: 4, mtimeMs: 456 }),
     personalDownload: vi.fn(async (_absPath, onChunk) => {
+      await onChunk(new Uint8Array([1, 2, 3, 4]));
+    }),
+    sshStat: vi.fn().mockResolvedValue({ type: 'file', size: 4, mtimeMs: 789 }),
+    sshDownload: vi.fn(async (_workdir, _absPath, onChunk) => {
       await onChunk(new Uint8Array([1, 2, 3, 4]));
     }),
     cacheEndpointId: vi.fn(() => 'awb:profile-a'),
@@ -104,19 +109,6 @@ describe('serveAwbRemoteMedia', () => {
     );
   });
 
-  it('applies the personal-root channel to SSH-project sessions too', async () => {
-    const deps = makeDeps();
-    const scratch = '/data/operators/alice/home/tmp/a.png';
-    const response = await serveAwbRemoteMedia(
-      { workdir: 'ssh://box/srv/app' },
-      `xdt-file://local/?path=${encodeURIComponent(scratch)}`,
-      null,
-      deps,
-    );
-    expect(response.status).toBe(200);
-    expect(deps.personalStat).toHaveBeenCalledWith(scratch);
-  });
-
   it('returns 403 without downloading when the Server refuses a path outside the personal root', async () => {
     const deps = makeDeps({
       personalStat: vi.fn().mockRejectedValue(Object.assign(new Error('escape'), { code: 'FS_PATH_ESCAPE' })),
@@ -133,5 +125,42 @@ describe('serveAwbRemoteMedia', () => {
     expect(response.status).toBe(403);
     expect(deps.personalStat).not.toHaveBeenCalled();
     expect(deps.stat).not.toHaveBeenCalled();
+  });
+});
+
+describe('serveAwbSshProjectMedia', () => {
+  const origin = { remoteHostId: 'box', workdir: 'ssh://box/srv/app' };
+  const urlOf = (p: string) => `xdt-file://local/?path=${encodeURIComponent(p)}`;
+
+  it('serves from the SSH machine first, cached under the SSH host identity', async () => {
+    const deps = makeDeps();
+    const response = await serveAwbSshProjectMedia(origin, urlOf('/srv/app/out/a.png'), null, deps);
+    expect(response.status).toBe(200);
+    expect(deps.sshStat).toHaveBeenCalledWith('ssh://box/srv/app', '/srv/app/out/a.png');
+    expect(deps.personalStat).not.toHaveBeenCalled();
+    expect(deps.fetchToCache).toHaveBeenCalledWith(
+      { transport: 'ssh', endpointId: 'box', workdir: '', relPath: '/srv/app/out/a.png', size: 4, mtimeMs: 789 },
+      expect.any(Function),
+      expect.any(Function),
+    );
+  });
+
+  it('falls back to the Server personal root when the SSH machine does not have it', async () => {
+    const scratch = '/data/operators/alice/home/tmp/s/scratchpad/a.png';
+    const deps = makeDeps({ sshStat: vi.fn().mockRejectedValue(new Error('No such file')) });
+    const response = await serveAwbSshProjectMedia(origin, urlOf(scratch), null, deps);
+    expect(response.status).toBe(200);
+    expect(deps.personalStat).toHaveBeenCalledWith(scratch);
+    expect(deps.personalDownload).toHaveBeenCalledWith(scratch, expect.any(Function));
+  });
+
+  it('returns 403 when neither the SSH machine nor the personal root has it', async () => {
+    const deps = makeDeps({
+      sshStat: vi.fn().mockRejectedValue(new Error('No such file')),
+      personalStat: vi.fn().mockRejectedValue(Object.assign(new Error('escape'), { code: 'FS_PATH_ESCAPE' })),
+    });
+    const response = await serveAwbSshProjectMedia(origin, urlOf('/etc/a.png'), null, deps);
+    expect(response.status).toBe(403);
+    expect(deps.fetchToCache).not.toHaveBeenCalled();
   });
 });
