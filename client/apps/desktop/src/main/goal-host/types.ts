@@ -150,6 +150,7 @@ export interface SessionLike {
     },
   ): Promise<SessionSendResult>;
   onEvent(listener: (event: AgentEvent) => void): () => void;
+  getTurnGeneration?(): number;
   isTurnRunning(): boolean;
   abort(): Promise<void>;
 }
