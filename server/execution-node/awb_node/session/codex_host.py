@@ -69,6 +69,7 @@ from awb_common.isolation import (
     build_child_env,
     ensure_os_tree,
     operator_identity,
+    platform_socket_root,
     spawn_as_operator,
 )
 from awb_common.logging_setup import daemon_current_log, migrate_daemon_log_layout
@@ -132,7 +133,7 @@ _CODEX_HOME_REL = ("home", ".xdt-server", "v1", "codex-home")
 #
 # 这个目录只给 Server 连（方案 S8）：app-server 会把托管的平台 token 交给任何连上来的
 # 连接（``getAuthStatus``），而 agent 与 daemon 同 uid 同沙箱。所以——
-# * 目录放在平台侧 ``data_dir/codex-daemon/<operator>/``，父目录 root 0700：留在
+# * 目录放在平台侧 ``platform_socket_root/<operator>/codex``，上两级 root 0700：留在
 #   operator 树里（整棵 rw 绑进沙箱）的话，agent 能把它改名、换成自己的目录；
 # * daemon 绑好 socket 之后目录收归 ``root:root 0700``，沙箱里列不了也连不上，
 #   daemon 自己握着监听 fd 不受影响（实测 E12/E13）；重新拉起前再交还 operator；
@@ -144,10 +145,10 @@ _CODEX_DAEMON_SANDBOX_DIR = "/tmp/codex-daemon-{uid}"
 def prepare_daemon_dir(host_dir: Path, uid: int, gid: int) -> str:
     """Hand the (platform-side) socket dir to the operator for one spawn; clear
     sockets left by a previous daemon. Returns the sandbox mount point."""
-    host_dir.parent.mkdir(parents=True, exist_ok=True)
-    os.chown(host_dir.parent, 0, 0)
-    host_dir.parent.chmod(0o700)
-    host_dir.mkdir(exist_ok=True)
+    host_dir.mkdir(parents=True, exist_ok=True)
+    for parent in (host_dir.parent, host_dir.parent.parent):
+        os.chown(parent, 0, 0)
+        parent.chmod(0o700)
     for entry in host_dir.iterdir():
         if entry.is_socket():
             entry.unlink()
@@ -422,7 +423,7 @@ class CodexHost:
 
     def daemon_dir(self, operator_id: str) -> Path:
         """Platform-side dir the daemon binds its real socket in (see ``prepare_daemon_dir``)."""
-        return self._settings.data_dir / "codex-daemon" / operator_id
+        return platform_socket_root(self._settings.data_dir, operator_id) / "codex"
 
     def control_socket(self, operator_id: str) -> Path | None:
         return daemon_socket(self.daemon_dir(operator_id))

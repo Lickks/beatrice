@@ -1693,11 +1693,11 @@ def test_loaded_thread_states_per_read_error_skips_thread(monkeypatch) -> None:
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="chown 到 root / 别的 uid 需要 root")
 def test_daemon_dir_is_handed_out_for_spawn_then_taken_back(tmp_path: Path) -> None:
-    """方案 S8：socket 目录在平台侧（父目录 root 0700），spawn 时交给 operator、清掉
+    """方案 S8：socket 目录在平台侧（上两级 root 0700），spawn 时交给 operator、清掉
     上一个 daemon 留下的 socket；就绪后收归 root，同 uid 的 agent 进不去也连不上。"""
     import socket as _socket
 
-    host_dir = tmp_path / "codex-daemon" / "op_1"
+    host_dir = tmp_path / "daemon-sockets" / "op_1" / "codex"
     host_dir.mkdir(parents=True)
     stale = _socket.socket(_socket.AF_UNIX)
     stale.bind(str(host_dir / "old"))
@@ -1708,8 +1708,9 @@ def test_daemon_dir_is_handed_out_for_spawn_then_taken_back(tmp_path: Path) -> N
     assert codex_host.prepare_daemon_dir(host_dir, uid, gid) == f"/tmp/codex-daemon-{uid}"
     st = host_dir.stat()
     assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (uid, gid, 0o700)
-    parent = host_dir.parent.stat()
-    assert (parent.st_uid, parent.st_mode & 0o777) == (0, 0o700)
+    for parent in (host_dir.parent, host_dir.parent.parent):
+        st_parent = parent.stat()
+        assert (st_parent.st_uid, st_parent.st_mode & 0o777) == (0, 0o700)
     assert not (host_dir / "old").exists(), "上一个 daemon 的 socket 要清掉"
     assert (host_dir / "x.lock").exists(), "codex 的锁文件不是 socket，留着"
 

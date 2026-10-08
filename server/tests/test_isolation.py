@@ -1665,8 +1665,9 @@ def test_build_bwrap_command_codex_extra_ro_bind_pairs() -> None:
 
 @pytest.mark.skipif(os.name == "nt", reason='需要 bwrap / POSIX 路径')
 def test_build_bwrap_command_tmp_bind_pair_lands_after_private_tmp(tmp_path: Path) -> None:
-    """codex ≥0.156 socket dir: an operator-tree dir is bound writable at a fixed
-    path under the sandbox /tmp, after the private tmpfs so it is not shadowed."""
+    """codex ≥0.156 socket dir: a dir from the operator tree or its platform-side
+    socket root is bound writable at a fixed path under the sandbox /tmp, after
+    the private tmpfs so it is not shadowed; anything else is refused."""
     root = tmp_path / "alice"
     (root / "home").mkdir(parents=True)
     (root / "workspaces" / "default").mkdir(parents=True)
@@ -1688,8 +1689,23 @@ def test_build_bwrap_command_tmp_bind_pair_lands_after_private_tmp(tmp_path: Pat
     assert argv[bind_idx + 1] == str(daemon_dir.resolve())
     assert bind_idx > argv.index("/tmp") > 0
 
+    # The operator's platform-side socket root (outside its tree) is the one other allowed source.
+    socket_root = tmp_path / "data" / "daemon-sockets" / op.id
+    (socket_root / "codex").mkdir(parents=True)
+    argv = build_bwrap_command(
+        op,
+        ["codex"],
+        cwd=root / "workspaces" / "default",
+        uid=30001,
+        gid=30001,
+        extra_tmp_bind_pairs=[(str(socket_root / "codex"), "/tmp/codex-daemon-30001")],
+        socket_root=socket_root,
+    )
+    assert str((socket_root / "codex").resolve()) in argv
+
     for src, dest in (
         (str(tmp_path / "elsewhere"), "/tmp/codex-daemon-30001"),
+        (str(tmp_path / "data" / "daemon-sockets"), "/tmp/codex-daemon-30001"),
         (str(daemon_dir), "/tmp"),
         (str(daemon_dir), "/tmp/../etc"),
         (str(daemon_dir), "/var/codex"),
@@ -1703,6 +1719,7 @@ def test_build_bwrap_command_tmp_bind_pair_lands_after_private_tmp(tmp_path: Pat
                 uid=30001,
                 gid=30001,
                 extra_tmp_bind_pairs=[(src, dest)],
+                socket_root=socket_root,
             )
         assert exc.value.code == "isolation_sandbox_bind_escape"
 

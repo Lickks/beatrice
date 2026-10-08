@@ -758,6 +758,15 @@ def _validate_extra_bind(path: Path, personal: Path) -> Path:
     return resolved
 
 
+def platform_socket_root(data_dir: Path | str, operator_id: str) -> Path:
+    """Platform-side, per-operator home for daemon control sockets only the Server
+    may reach (codex app-server hands its hosted token to any connection — see
+    ``codex_host.prepare_daemon_dir``). Outside the operator tree, so the operator
+    cannot rename or replace it; the only writable tmp-bind source allowed besides
+    ``personal_root``."""
+    return Path(data_dir) / "daemon-sockets" / operator_id
+
+
 def _validate_sandbox_tmp_dest(raw: str) -> str:
     """A tmp bind destination must sit strictly below the sandbox's own /tmp."""
     dest = PurePosixPath(raw)
@@ -828,6 +837,7 @@ def build_bwrap_command(
     extra_binds: list[str] | None = None,
     extra_ro_bind_pairs: list[tuple[str, str]] | None = None,
     extra_tmp_bind_pairs: list[tuple[str, str]] | None = None,
+    socket_root: Path | None = None,
     writable_root: Path | None = None,
     new_session: bool = True,
 ) -> list[str]:
@@ -869,13 +879,13 @@ def build_bwrap_command(
     bind shadows just that one path (verified 2026-09-04: operator write →
     "Read-only file system", unlink → "Device or resource busy").
 
-    ``extra_tmp_bind_pairs`` mounts a writable directory from inside
-    ``personal_root`` at a fixed path under the sandbox-private ``/tmp``
-    (``src != dest``). It exists for daemons that insist on a hard-coded
-    ``/tmp`` location the host must also reach — codex ≥0.156 puts its
-    app-server socket in ``/tmp/codex-daemon-<uid>/``. The source must resolve
-    inside ``personal_root``; the destination must be a path below ``/tmp``,
-    which the sandbox mounts as its own tmpfs, so no host path is widened.
+    ``extra_tmp_bind_pairs`` mounts a writable directory at a fixed path under
+    the sandbox-private ``/tmp`` (``src != dest``). It exists for daemons that
+    insist on a hard-coded ``/tmp`` location the host must also reach — codex
+    ≥0.156 puts its app-server socket in ``/tmp/codex-daemon-<uid>/``. The source
+    must resolve inside ``personal_root`` or inside ``socket_root`` (this
+    operator's ``platform_socket_root``); the destination must be a path below
+    ``/tmp``, which the sandbox mounts as its own tmpfs, so no host path is widened.
 
     ``new_session=False`` keeps the sandbox in the caller's process group so a
     short-lived ``Popen`` (``git_exec`` / ``workspace_exec`` / doctor smoke) can
@@ -1119,7 +1129,12 @@ def build_bwrap_command(
             args.extend(["--ro-bind", str(src), dest_s])
 
     for raw_src, raw_dest in extra_tmp_bind_pairs or ():
-        src = _validate_extra_bind(Path(raw_src), personal)
+        try:
+            src = _validate_extra_bind(Path(raw_src), personal)
+        except IsolationError:
+            if socket_root is None:
+                raise
+            src = _validate_extra_bind(Path(raw_src), Path(socket_root).resolve())
         dest_s = _validate_sandbox_tmp_dest(raw_dest)
         if not _already_bound(args, dest_s):
             args.extend([bind_flag, str(src), dest_s])
@@ -1314,6 +1329,7 @@ def spawn_as_operator(
             extra_binds=extra_binds,
             extra_ro_bind_pairs=extra_ro_bind_pairs,
             extra_tmp_bind_pairs=extra_tmp_bind_pairs,
+            socket_root=platform_socket_root(settings.data_dir, op.id),
             writable_root=writable_root,
             nss_dir=ensure_minimal_nss(settings, ident),
             readonly_personal=readonly_personal,
