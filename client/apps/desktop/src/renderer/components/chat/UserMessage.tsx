@@ -1,3 +1,4 @@
+import { FileTypeIcon } from '@/components/ui/file-type-icon';
 /**
  * UserMessage
  * ---------------------------------------------------------------------------
@@ -20,7 +21,6 @@ import {
   ChevronRight,
   ChevronUp,
   Download,
-  File as FileIcon,
   FileText,
   Folder as FolderIcon,
   Sparkles,
@@ -250,7 +250,7 @@ function UserFileChip({
     <>
       <InlineReferenceChip
         label={fileName}
-        icon={<FileIcon aria-hidden />}
+        icon={<FileTypeIcon name={fileName} />}
         tooltip={refText}
         tooltipMono
         ariaLabel={fileName}
@@ -366,7 +366,7 @@ function UserAttachmentChip({
         {downloadOnly ? (
           <Download size={14} className="shrink-0 text-[var(--msg-user-text)]" />
         ) : (
-          <FileText size={14} className="shrink-0 text-[var(--msg-user-text)]" />
+          <FileTypeIcon name={file.name} size={14} className="shrink-0 text-[var(--msg-user-text)]" />
         )}
         <span className="truncate">{file.name}</span>
       </button>
@@ -666,7 +666,7 @@ function renderContentWithoutPastedText(
               <InlineReferenceChip
                 key={key}
                 label={fileName}
-                icon={<FileIcon aria-hidden />}
+                icon={<FileTypeIcon name={fileName} />}
                 tooltip={ref}
                 tooltipMono
                 ariaLabel={fileName}

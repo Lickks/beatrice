@@ -1,3 +1,4 @@
+import { FileTypeIcon } from '@/components/ui/file-type-icon';
 /**
  * GeneratedFilesCard — 每个 user turn 结尾的「本轮产出文件」卡。
  * ---------------------------------------------------------------------------
@@ -29,7 +30,7 @@
 
 import { CHAT_FOCUS_CLASS, CHAT_COLOR_TRANSITION_CLASS } from './chatChrome';
 import { memo, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, FileText } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -330,13 +331,13 @@ function GeneratedFileChip({ file }: { file: GeneratedFileRef }) {
                 </span>
               </span>
               <span className="shrink-0 text-[var(--text-tertiary)] transition-colors group-hover:text-[var(--text-secondary)]">
-                <FileText size={15} aria-hidden="true" />
+                <FileTypeIcon name={file.name} size={15} aria-hidden="true" />
               </span>
             </span>
           </>
         ) : (
           <>
-            <FileText size={14} className="shrink-0 opacity-70" />
+            <FileTypeIcon name={file.name} size={14} className="shrink-0 opacity-70" />
             <span className="truncate">{file.name}</span>
           </>
         )}
