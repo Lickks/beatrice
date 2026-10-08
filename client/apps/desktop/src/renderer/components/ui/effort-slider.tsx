@@ -8,6 +8,8 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import './slider.css';
+
 import { cn } from '@/lib/utils';
 import type { Effort } from '@/lib/userPreferences.types';
 import { effortTierColor, effortTierColorAt } from '@/themes/effortTierColors';
@@ -51,6 +53,15 @@ export function EffortSlider({
   const [dragPos, setDragPos] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const draggingRef = useRef(false);
+  const pointerIdRef = useRef<number | null>(null);
+
+  const stopsKey = stops.join(',');
+  useEffect(() => {
+    setDragging(false);
+    draggingRef.current = false;
+    pointerIdRef.current = null;
+    setDragPos(null);
+  }, [stopsKey]);
 
   const lastIndex = Math.max(0, stops.length - 1);
   const valueIndex = Math.max(0, value ? stops.indexOf(value) : -1);
@@ -58,8 +69,7 @@ export function EffortSlider({
   const activeStop = stops[Math.min(lastIndex, Math.max(0, activeIndex))] ?? stops[0];
   const position = dragPos ?? valueIndex;
   const percent = lastIndex > 0 ? (position / lastIndex) * 100 : 0;
-  const color =
-    dragPos === null ? effortTierColor(activeStop) : effortTierColorAt(stops, dragPos);
+  const color = dragPos === null ? effortTierColor(activeStop) : effortTierColorAt(stops, dragPos);
 
   const positionFromEvent = useCallback(
     (clientX: number): number => {
@@ -84,10 +94,12 @@ export function EffortSlider({
   useEffect(() => {
     if (!dragging) return;
     const onMove = (event: PointerEvent) => {
+      if (event.pointerId !== pointerIdRef.current || disabled) return;
       draggingRef.current = true;
       setDragPos(positionFromEvent(event.clientX));
     };
     const onUp = (event: PointerEvent) => {
+      if (event.pointerId !== pointerIdRef.current) return;
       const index = Math.round(positionFromEvent(event.clientX));
       setDragging(false);
       draggingRef.current = false;
@@ -95,15 +107,19 @@ export function EffortSlider({
       if (!disabled) commit(index);
       setDragPos(null);
     };
-    const onCancel = () => {
+    const onCancel = (event?: PointerEvent | Event) => {
+      if (event && 'pointerId' in event && event.pointerId !== pointerIdRef.current) return;
       setDragging(false);
       draggingRef.current = false;
       setDragPos(null);
     };
+    if (disabled) onCancel();
+    window.addEventListener('blur', onCancel);
     document.addEventListener('pointermove', onMove);
     document.addEventListener('pointerup', onUp);
     document.addEventListener('pointercancel', onCancel);
     return () => {
+      window.removeEventListener('blur', onCancel);
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onUp);
       document.removeEventListener('pointercancel', onCancel);
@@ -111,7 +127,9 @@ export function EffortSlider({
   }, [commit, disabled, dragging, positionFromEvent]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || event.button !== 0 || event.isPrimary === false) return;
+    pointerIdRef.current = event.pointerId;
+    event.currentTarget.focus();
     event.preventDefault();
     setDragging(true);
     draggingRef.current = false;
@@ -141,7 +159,7 @@ export function EffortSlider({
   const live = dragging && draggingRef.current;
   const transition = live
     ? 'none'
-    : 'left var(--motion-base) var(--motion-ease-out), width var(--motion-base) var(--motion-ease-out), background-color var(--motion-base) var(--motion-ease-out)';
+    : 'left var(--motion-base) var(--motion-ease-out), width var(--motion-fast) var(--motion-ease-out), background-color var(--motion-base) var(--motion-ease-out)';
 
   return (
     <div
@@ -150,6 +168,7 @@ export function EffortSlider({
       <div
         ref={trackRef}
         role="slider"
+        data-dragging={dragging || undefined}
         tabIndex={disabled ? -1 : 0}
         aria-label={t('newChat.modelSelector.effortLabel')}
         aria-valuemin={0}
@@ -160,12 +179,11 @@ export function EffortSlider({
         onPointerDown={onPointerDown}
         onKeyDown={onKeyDown}
         className={cn(
-          'relative flex h-[38px] touch-none items-center',
-          disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+          'cindy-effort-slider relative flex h-[38px] touch-none items-center',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
         )}
       >
-        <div className="absolute inset-x-0 h-3 rounded-full bg-[var(--surface-chip)]" />
+        <div className="absolute inset-x-0 h-3 rounded-full bg-[var(--slider-track)]" />
         <div
           data-effort-fill
           className="absolute left-0 z-[1] h-3 rounded-full"
@@ -181,8 +199,7 @@ export function EffortSlider({
               className="absolute z-[2] h-[5px] w-[5px] -translate-x-1/2 rounded-full"
               style={{
                 left: `${(index / lastIndex) * 100}%`,
-                backgroundColor:
-                  'color-mix(in srgb, var(--model-dropdown-bg) 65%, transparent)',
+                backgroundColor: 'color-mix(in srgb, var(--model-dropdown-bg) 65%, transparent)',
               }}
             />
           ),
@@ -190,8 +207,7 @@ export function EffortSlider({
         <div
           data-effort-thumb
           className={cn(
-            'absolute z-[3] h-[21px] w-[21px] -translate-x-1/2 rounded-full border-[2.5px] border-[var(--model-dropdown-bg)]',
-            dragging && 'scale-110',
+            'absolute z-[3] -translate-x-1/2 rounded-full border-[2.5px] border-[var(--model-dropdown-bg)]',
           )}
           style={{
             left: `${percent}%`,
@@ -199,7 +215,7 @@ export function EffortSlider({
             // 设计稿的滑块「描边环」:2.5px 面板底色描边 + 4px 同色 22% 外晕。
             // 外晕是滑块在深浅两种轨道色上都能被一眼找到的原因,不是装饰。
             boxShadow: `0 0 0 4px color-mix(in srgb, ${color} 22%, transparent)`,
-            transition: `${transition}, box-shadow var(--motion-fast) var(--motion-ease-out)`,
+            transition: `${live ? '' : 'left var(--motion-base) var(--motion-ease-out), background-color var(--motion-base) var(--motion-ease-out), '}width var(--motion-fast) var(--motion-ease-out), height var(--motion-fast) var(--motion-ease-out), box-shadow var(--motion-fast) var(--motion-ease-out)`,
           }}
         >
           <div

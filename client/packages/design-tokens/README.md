@@ -39,7 +39,7 @@ Effort/price 静态表也由 colors.ts 生成并导出，`effortTierColors.ts` i
 
 ## 已接管与保留
 
-基线为 **547 ID / 11 内置主题**。DS-11 新增独立 `form-field-hint` 角色（默认保留 secondary-mid alias，One Dark Pro / Solarized 单独补可读性）。Switch 新增独立 `switch-thumb-on` 角色（默认保留 background alias，CINDY Dark 使用近白滑块），Segmented 新增 6 个独立组件角色（轨道、选中药丸底 / 描边 / 阴影、未选文字、悬停底），任务标签 13 个身份色（`task-tag-*`，light/dark 各自取值、不随运行状态变）同样走 DTCG 源，当前 525 注册项接管，20 项原位保留：7 个 Markdown `inherit`、2 个登录背景 `none`、8 个 color-mix 运行期表达式，以及 annotation-accent / login-brand-accent / login-brand-accent-pressed 三个 register-only 保护 singleton。静态阴影、透明度、radius 和 splash 动效已建模，不能统称动态值漏掉。
+基线为 **551 ID / 11 内置主题**。DS-11 新增独立 `form-field-hint` 角色（默认保留 secondary-mid alias，One Dark Pro / Solarized 单独补可读性）。Switch 新增独立 `switch-thumb-on` 角色（默认保留 background alias，CINDY Dark 使用近白滑块），Segmented 新增 6 个独立组件角色（轨道、选中药丸底 / 描边 / 阴影、未选文字、悬停底），任务标签 13 个身份色（`task-tag-*`，light/dark 各自取值、不随运行状态变），Slider 新增 4 个共享角色（轨道、填充、滑块、滑块阴影；CINDY 两模式单独定稿）同样走 DTCG 源，当前 529 注册项接管，20 项原位保留：7 个 Markdown `inherit`、2 个登录背景 `none`、8 个 color-mix 运行期表达式，以及 annotation-accent / login-brand-accent / login-brand-accent-pressed 三个 register-only 保护 singleton。静态阴影、透明度、radius 和 splash 动效已建模，不能统称动态值漏掉。
 
 动态模型 OKLCH 配色、effort 插值、字体选择/缩放/compact、reduced-motion、Diff 测量/Worker/缓存、数据几何及业务计时继续留在原代码。通用 Tailwind 尺度已接源，不代表所有局部任意值、第三方编辑器/终端/登录画布几何或各业务组件已完成设计迁移；这些保持现有登记与后续批次边界，不新增标准档位。
 

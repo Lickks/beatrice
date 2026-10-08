@@ -2107,6 +2107,22 @@
     "form-field-hint": {
       "light": "component.defaults.form-field-hint.light",
       "dark": "component.defaults.form-field-hint.dark"
+    },
+    "slider-track": {
+      "light": "component.defaults.slider-track.light",
+      "dark": "component.defaults.slider-track.dark"
+    },
+    "slider-fill": {
+      "light": "component.defaults.slider-fill.light",
+      "dark": "component.defaults.slider-fill.dark"
+    },
+    "slider-thumb": {
+      "light": "component.defaults.slider-thumb.light",
+      "dark": "component.defaults.slider-thumb.dark"
+    },
+    "slider-thumb-shadow": {
+      "light": "semantic.defaults.slider-thumb-shadow.light",
+      "dark": "semantic.defaults.slider-thumb-shadow.dark"
     }
   },
   "retained": {
@@ -2418,7 +2434,10 @@
         "segmented-selected-bg": "themes.cindy-dark.segmented-selected-bg",
         "segmented-selected-border": "themes.cindy-dark.segmented-selected-border",
         "segmented-option-fg": "themes.cindy-dark.segmented-option-fg",
-        "segmented-hover-bg": "themes.cindy-dark.segmented-hover-bg"
+        "segmented-hover-bg": "themes.cindy-dark.segmented-hover-bg",
+        "slider-track": "themes.cindy-dark.slider-track",
+        "slider-fill": "themes.cindy-dark.slider-fill",
+        "slider-thumb": "themes.cindy-dark.slider-thumb"
       },
       "retained": {
         "surface-translucent-sidebar": "CINDY_ACRYLIC_WINDOW_BACKING.dark"
@@ -2597,7 +2616,10 @@
         "segmented-selected-bg": "themes.cindy-light.segmented-selected-bg",
         "segmented-selected-border": "themes.cindy-light.segmented-selected-border",
         "segmented-option-fg": "themes.cindy-light.segmented-option-fg",
-        "segmented-hover-bg": "themes.cindy-light.segmented-hover-bg"
+        "segmented-hover-bg": "themes.cindy-light.segmented-hover-bg",
+        "slider-track": "themes.cindy-light.slider-track",
+        "slider-fill": "themes.cindy-light.slider-fill",
+        "slider-thumb": "themes.cindy-light.slider-thumb"
       },
       "retained": {
         "surface-translucent-sidebar": "CINDY_ACRYLIC_WINDOW_BACKING.light"
