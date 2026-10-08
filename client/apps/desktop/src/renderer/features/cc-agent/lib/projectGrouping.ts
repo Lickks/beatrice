@@ -360,7 +360,7 @@ const toMs = (iso: string | null | undefined): number => {
  */
 const sortTimeMs = (s: Session): number => Math.max(toMs(s.updatedAt), toMs(s.userSendAt));
 
-const sortTimeIso = (s: Session): string =>
+export const sortTimeIso = (s: Session): string =>
   toMs(s.updatedAt) >= toMs(s.userSendAt) ? s.updatedAt ?? '' : s.userSendAt ?? '';
 
 export const compareSessionsBySortTimeDesc = (a: Session, b: Session): number =>

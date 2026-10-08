@@ -549,7 +549,13 @@ export function ProjectsSection({
         collapsed.has(project.projectKey) ? collapsedAttentionToneFor(project.sessions) : null
       }
       parentSectionCollapsed={isSectionCollapsed}
-      activeSessionId={activeSessionId}
+      // Unrelated projects keep an undefined selection prop across navigation,
+      // so ProjectNode's memo need not rebuild every session list on a click.
+      activeSessionId={
+        project.sessions.some((session) => session.id === activeSessionId)
+          ? activeSessionId
+          : undefined
+      }
       runningSessionIds={runningSessionIds}
       attachedSessionIds={attachedSessionIds}
       notifications={notifications}
