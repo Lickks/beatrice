@@ -36,6 +36,13 @@ afterEach(() => {
 });
 
 describe('ContextCapacityHover', () => {
+  it('已用量超出窗口时如实展示, 不钳到窗口', () => {
+    render(<ContextCapacityHover contextTokens={6_000} contextWindow={1_000} cacheStats={cacheStats} />);
+    fireEvent.mouseEnter(screen.getByRole('status'));
+    act(() => vi.advanceTimersByTime(0));
+    expect(within(screen.getByTestId('context-capacity-hover')).getByText('6K / 1K (100%)')).toBeTruthy();
+  });
+
   it('悬停同步展示容量和缓存命中率且不发请求', () => {
     const requestUsage = vi.fn();
     render(

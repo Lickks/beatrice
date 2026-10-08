@@ -4,28 +4,34 @@ import { resolveDisplayContextWindow } from '@/lib/contextWindow';
 import { makerChatStore } from '@/lib/makerChatStore';
 
 describe('resolveDisplayContextWindow', () => {
-  it('replaces a restored large window only with verified route metadata', () => {
+  it.each([272_000, 500_000, 1_050_000])(
+    'keeps the applied runtime window %s even when the verified route disagrees',
+    (sdkContextWindow) => {
+      expect(resolveDisplayContextWindow({
+        sdkContextWindow,
+        modelContextWindow: 1_050_000,
+        verifiedContextWindow: 272_000,
+      })).toBe(sdkContextWindow);
+    },
+  );
+
+  it('uses verified route metadata only before runtime usage is available', () => {
     expect(resolveDisplayContextWindow({
-      sdkContextWindow: 1_050_000,
-      modelContextWindow: 272_000,
+      sdkContextWindow: 0,
+      modelContextWindow: 1_050_000,
       verifiedContextWindow: 272_000,
     })).toBe(272_000);
-    expect(resolveDisplayContextWindow({
-      sdkContextWindow: 1_050_000,
-      modelContextWindow: 272_000,
-    })).toBe(1_050_000);
-  });
-
-  it('follows an explicit long window and ignores invalid verified values', () => {
-    expect(resolveDisplayContextWindow({
-      sdkContextWindow: 272_000,
-      verifiedContextWindow: 872_000,
-    })).toBe(872_000);
     for (const verifiedContextWindow of [null, 0, -1, NaN, Infinity]) {
       expect(resolveDisplayContextWindow({ sdkContextWindow: 872_000, verifiedContextWindow }))
         .toBe(872_000);
+      expect(resolveDisplayContextWindow({
+        sdkContextWindow: 0,
+        modelContextWindow: 262_144,
+        verifiedContextWindow,
+      })).toBe(262_144);
     }
   });
+
   it('prefers maker capability when SDK reports the unknown-model 200K default', () => {
     expect(resolveDisplayContextWindow({
       modelContextWindow: 992_000,
