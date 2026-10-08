@@ -172,7 +172,9 @@
 | M7 | i18n(zh/en+术语表)/token 登记/超长适配 | locales / globals.css / tailwind |
 | M8 | 测试:新逻辑单测 + 更新受影响测试锁(逐条列明有意变更) | `__tests__/` |
 
-设置类入口(scheduler/IM/Hook/Subagent/GhostErrand/CreateWorker)**不改交互结构**;其内嵌 ModelSelector 面板通过组件演进自然更新,回归验证纳入 M8。
+自动化入口复用统一面板:删除单独的 Harness 控件,经 `onUnifiedSelect` 一次提交 Harness、来源、模型、effort 与 Fast。绑定已有任务的自动化在保存时只更新自动化配置,下次触发时才通过现有任务切换流程应用;目标正忙时顺延,不抢占当前轮次。新增的 `modelAgentKind` 标识显式 Harness 选择,旧记录不补默认值,继续跟随绑定任务的 Harness;选择「跟随」清除整套显式覆盖。项目自动化的 `schedules.json` 同样保存可选的 `modelAgentKind`。AWB 工作区与 `ssh://` 项目的任务按 Server 目录解析,两个引擎都可切换。
+
+其余设置类入口(IM/Hook/Subagent/GhostErrand/CreateWorker)**不改交互结构**;其内嵌 ModelSelector 面板通过组件演进自然更新,回归验证纳入 M8。
 
 ---
 

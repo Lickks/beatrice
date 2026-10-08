@@ -6,7 +6,9 @@ const h = vi.hoisted(() => ({
   effectiveSourceIdForModel: vi.fn(),
 }));
 
-vi.mock('@cindy/model-providers', () => ({
+vi.mock('@cindy/model-providers', async (importOriginal) => ({
+  findCatalogModel: (await importOriginal<typeof import('@cindy/model-providers')>()).findCatalogModel,
+  effortRank: (await importOriginal<typeof import('@cindy/model-providers')>()).effortRank,
   connectedProvidersForAgent: vi.fn(() => []),
   effectiveSourceIdForModel: h.effectiveSourceIdForModel,
   getModel: vi.fn(() => null),
@@ -35,7 +37,14 @@ vi.mock('../model-plane/modelPlanePolicy.js', () => ({
   MODEL_PLANE_POLICIES: new Map(),
 }));
 
-import { resolveDefaultScheduleRoute } from '../model-route-guard-live.js';
+vi.mock('../../awb/modelCatalogSnapshot.js', () => ({
+  getAwbModelIdsSnapshot: (agent: string) => (agent === 'codex' ? ['gpt-5.5'] : null),
+}));
+
+import {
+  resolveDefaultScheduleRoute,
+  resolveScheduledModelSelectionLive,
+} from '../model-route-guard-live.js';
 
 describe('resolveDefaultScheduleRoute', () => {
   beforeEach(() => {
@@ -112,5 +121,25 @@ describe('resolveDefaultScheduleRoute', () => {
     await expect(
       resolveDefaultScheduleRoute('claude-code', null, 'claude-first-fire'),
     ).resolves.toBeNull();
+  });
+});
+describe('scheduled selection uses the live source copy', () => {
+  it('reads the current catalog without claiming credentials and preserves the requested route', async () => {
+    const selection = { agentKind: 'pi' as const, model: 'same-model', providerId: 'selected', effort: 'ultra' as const, fastMode: true };
+    h.listProviders.mockResolvedValue([
+      { id: 'other', connected: true, models: { pi: [{ id: 'same-model', efforts: ['ultra'], defaultEffort: 'ultra', supportsFastMode: true }] } },
+      { id: 'selected', connected: true, models: { pi: [{ id: 'same-model', efforts: ['medium'], defaultEffort: 'medium', supportsFastMode: false }] } },
+    ]);
+    await expect(resolveScheduledModelSelectionLive(selection, false)).resolves.toEqual({ ...selection, effort: 'medium', fastMode: false });
+    expect(h.listProviders).toHaveBeenLastCalledWith({ allowSideEffects: false, catalog: h.catalog });
+    expect(selection).toMatchObject({ effort: 'ultra', fastMode: true });
+  });
+
+  it('resolves AWB-backed routes against the Server catalog snapshot, not the local rail', async () => {
+    h.listProviders.mockClear();
+    const selection = { agentKind: 'codex' as const, model: 'gpt-5.5', providerId: null, effort: 'high' as const, fastMode: true };
+    await expect(resolveScheduledModelSelectionLive(selection, true)).resolves.toEqual({ ...selection, providerId: 'awb-server' });
+    await expect(resolveScheduledModelSelectionLive({ ...selection, model: 'gone' }, true)).rejects.toThrow('unavailable');
+    expect(h.listProviders).not.toHaveBeenCalled();
   });
 });

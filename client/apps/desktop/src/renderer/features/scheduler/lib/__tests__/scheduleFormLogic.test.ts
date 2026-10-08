@@ -17,11 +17,12 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ScheduleTemplate } from '@cindy/maker-scheduler';
+import type { Schedule, ScheduleTemplate } from '@cindy/maker-scheduler';
 import type { ProviderView } from '@cindy/model-providers';
 
 import {
   PENDING_SESSION_ID,
+  scheduleToUserCreateInput,
   buildHookCommandForScriptFile,
   applyRunMode,
   buildScheduleInput,
@@ -1117,5 +1118,20 @@ describe('script lifecycle serialization', () => {
     expect(input.workingDir).toBe('/watcher');
     expect(input.preRunHook?.command).toBe('node /watcher/gate.mjs');
     expect(buildScheduleInput(makeForm({ executionMode: 'script', targetSessionId: '__pending__' })).targetSessionId).toBeUndefined();
+  });
+});
+
+describe('scheduleToUserCreateInput', () => {
+  it.each([undefined, 'pi'] as const)('copies the full model choice into an unbound task (override: %s)', (modelAgentKind) => {
+    const original = { id: 'project-job', name: 'Job', source: 'project', projectConfigId: 'project',
+      agentKind: 'codex', modelAgentKind, model: 'shared-model', providerId: 'selected', effort: 'high',
+      fastMode: true, targetSessionId: 'old-target', persistentSession: true,
+    } as Schedule;
+    const input = scheduleToUserCreateInput(original, { name: 'Copy' });
+    expect(input).toMatchObject({ name: 'Copy', agentKind: modelAgentKind ?? 'codex', modelAgentKind,
+      model: 'shared-model', providerId: 'selected', effort: 'high', fastMode: true, persistentSession: true });
+    expect(input).not.toHaveProperty('targetSessionId');
+    expect(input).not.toHaveProperty('projectConfigId');
+    expect(original.agentKind).toBe('codex');
   });
 });

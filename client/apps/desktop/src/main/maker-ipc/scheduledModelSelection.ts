@@ -1,0 +1,139 @@
+import type { AgentKind, Effort } from '@cindy/maker-core';
+import {
+  effectiveSourceIdForModel,
+  effortRank,
+  findCatalogModel,
+  type CatalogModel,
+  type ProviderView,
+} from '@cindy/model-providers';
+
+import { bareModelId } from '../awb/reconcileSessionModel.js';
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
+import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
+
+/** A saved automation choice, applied only while its target's send lock is held. */
+export interface ScheduledModelSelection {
+  agentKind: AgentKind;
+  model: string;
+  providerId: string | null;
+  effort: Effort | null;
+  fastMode: boolean;
+}
+
+export interface ScheduledModelSelectionLease {
+  release: () => void;
+  selection: ScheduledModelSelection;
+}
+
+export class ScheduledModelSelectionBusyError extends Error {}
+
+interface ScheduledModelTarget {
+  agentKind: AgentKind;
+  status: string;
+  workingDir?: string | null;
+  remoteHostId?: string | null;
+  orcaRole?: string | null;
+}
+
+/**
+ * Enforce the existing runtime boundary at save time as well as dispatch. Same rule as
+ * performSessionAgentSwitch: AWB workspaces and ssh:// projects run both engines on the
+ * Beatrice Server and may switch; only true SSH remote sessions and Orca roles keep theirs.
+ */
+export function assertScheduledHarnessSupported(
+  target: ScheduledModelTarget | null,
+  agentKind: AgentKind | undefined,
+): void {
+  if (target?.status !== 'active' || !agentKind || target.agentKind === agentKind) return;
+  if (
+    (target.remoteHostId && !isAwbBackedSession(target.workingDir, target.remoteHostId)) ||
+    target.orcaRole
+  ) {
+    throw new Error('SSH and Orca automation targets must keep their current Harness');
+  }
+}
+
+/** Keep a supported tier; otherwise the route default, else the nearest supported tier. */
+function resolveCompatibleEffort(model: CatalogModel, requested: Effort | null): Effort | null {
+  if (model.efforts.length === 0) return null;
+  if (requested && model.efforts.includes(requested)) return requested;
+  if (model.defaultEffort && model.efforts.includes(model.defaultEffort)) return model.defaultEffort;
+  if (!requested) return model.efforts[0] ?? null;
+  const requestedRank = effortRank(requested);
+  return (
+    [...model.efforts].sort(
+      (a, b) => Math.abs(effortRank(a) - requestedRank) - Math.abs(effortRank(b) - requestedRank),
+    )[0] ?? null
+  );
+}
+
+/** Saved selections may outlive catalog effort/Fast support; resolve the actual route first. */
+export function resolveScheduledModelSelection(
+  selection: ScheduledModelSelection,
+  providers: ProviderView[],
+): ScheduledModelSelection {
+  const providerId = selection.providerId ??
+    effectiveSourceIdForModel(providers, null, selection.model, selection.agentKind);
+  const provider = providers.find((candidate) => candidate.id === providerId);
+  const model = findCatalogModel(provider, selection.model, selection.agentKind, { exact: true });
+  if (!provider?.connected || !model) {
+    throw new Error(`Scheduled model "${selection.model}" is unavailable from provider "${providerId ?? 'default'}"`);
+  }
+  return {
+    ...selection,
+    providerId,
+    effort: resolveCompatibleEffort(model, selection.effort),
+    fastMode: selection.fastMode && model.supportsFastMode === true,
+  };
+}
+
+/**
+ * AWB-backed route: the Server catalog is the only source of truth, and main only keeps
+ * its model ids (`awb/modelCatalogSnapshot`). The provider is the synthetic `awb-server`
+ * unless the task saved its own; effort and Fast stay as saved and the Server enforces them.
+ * Catalog not read yet (null / empty) → no judgement, same boundary as ADR-0015.
+ */
+export function resolveAwbScheduledModelSelection(
+  selection: ScheduledModelSelection,
+  catalogModelIds: readonly string[] | null,
+): ScheduledModelSelection {
+  if (!toAwbCatalogAgent(selection.agentKind)) {
+    throw new Error(`Scheduled Harness "${selection.agentKind}" is not available on Beatrice Server`);
+  }
+  const bare = bareModelId(selection.model);
+  if (catalogModelIds?.length && !catalogModelIds.some((id) => id === selection.model || id === bare)) {
+    throw new Error(`Scheduled model "${selection.model}" is unavailable from provider "${AWB_PROVIDER_ID}"`);
+  }
+  return { ...selection, providerId: selection.providerId ?? AWB_PROVIDER_ID };
+}
+
+/** Reuse the ordinary history handoff; never stage an automation intent on a busy task. */
+export async function applyScheduledModelSelection(
+  selection: ScheduledModelSelection,
+  deps: {
+    getTarget: () => Promise<ScheduledModelTarget | null>;
+    isBusy: () => boolean;
+    resolveSelection: (
+      selection: ScheduledModelSelection,
+      target: ScheduledModelTarget | null,
+    ) => Promise<ScheduledModelSelection>;
+    switchHarness: (selection: ScheduledModelSelection) => Promise<{ engineReady: boolean; retryPending?: boolean }>;
+  },
+): Promise<ScheduledModelSelection> {
+  const target = await deps.getTarget();
+  // The runner owns missing/archived target recovery, including persistent-task rebinding.
+  // An archived row still tells which backend the recovered run lands on.
+  if (!target || target.status === 'archived' || target.status === 'deleted') {
+    return deps.resolveSelection(selection, target);
+  }
+  if (deps.isBusy()) throw new ScheduledModelSelectionBusyError('Scheduled model selection waits for the current turn');
+  assertScheduledHarnessSupported(target, selection.agentKind);
+  const resolved = await deps.resolveSelection(selection, target);
+  if (target.agentKind !== resolved.agentKind) {
+    // The switch commits model / provider / effort / Fast for the new engine. Same-engine
+    // model, effort and provider changes go through the runner's bound-session path.
+    const result = await deps.switchHarness(resolved);
+    if (!result.engineReady || result.retryPending) throw new Error('Scheduled Harness switch did not become ready');
+  }
+  return resolved;
+}

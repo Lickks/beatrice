@@ -4,15 +4,14 @@ import { ChevronDown, ExternalLink, Folder, MessageCircle, Timer, SlidersHorizon
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
-import { agentKindToVendor } from '@/components/sidebar/VendorIcon';
-import { AgentSelect } from '@/components/new-chat/AgentSelect';
 import {
   addRecentFolder,
   FolderPickerPopover,
   type FolderPickerOption,
 } from '@/components/new-chat/FolderPickerPopover';
 import { useDetectCwd } from '@/hooks/useWorktreeQueries';
-import { useAgentCapabilities, type ModelDescriptor } from '@/hooks/useAgentCapabilities';
+import { useAgentCapabilities, type AgentCapabilities, type ModelDescriptor } from '@/hooks/useAgentCapabilities';
+import { useModelPickerAgents } from '@/hooks/useAvailableAgents';
 import { useProviders } from '@/hooks/useProviders';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { ModelIconMark, ModelSelectorContent } from '@/components/new-chat/ModelSelector';
@@ -31,7 +30,6 @@ import {
   getProjectPickerEmptyLabelKey,
 } from '@/hooks/useProjectPickerOptions';
 import {
-  awbHiddenVendors,
   isAwbProductModeEnabled,
   resolveProductDialogueWorkingDir,
 } from '../../../../shared/awbProductMode';
@@ -175,29 +173,6 @@ export function ProjectChip({
         className="[&>span:nth-child(2)]:min-w-[94px] max-w-[220px] gap-[7px]"
       />
     </FolderPickerPopover>
-  );
-}
-
-/**
- * Scheduler compatibility adapter: keep the persisted scheduler kind shape,
- * while sharing the same AgentSelect dropdown used by IM settings and chat.
- */
-export function AgentTabs({ value, onChange, disabled }: { value: AgentKind; onChange: (v: AgentKind) => void; disabled?: boolean }) {
-  return (
-    <AgentSelect
-      value={agentKindToVendor(value)}
-      hiddenVendors={awbHiddenVendors()}
-      disabled={disabled}
-      side="top"
-      // ScheduleFormDialog 是 Radix modal。MorphPopover 的 custom portal 不在
-      // Dialog focus scope 内，动画结束聚焦选中项时会被拉回并立即自动收起；
-      // 此处使用 Radix Popover，让嵌套焦点与 outside-interaction 语义正确组合。
-      useMorphPopover={false}
-      overlayContentClassName="z-[10010]"
-      onChange={(vendor) => {
-        onChange(vendor === 'cc' ? 'claude-code' : 'codex');
-      }}
-    />
   );
 }
 
@@ -1076,6 +1051,8 @@ function previewConfigFor(mode: EditableScheduleMenuMode, current: CodexSchedule
 }
 
 export function ModelEffortChip({
+  onSelect,
+  onFollowSession,
   agentKind,
   modelValue,
   onChangeModel,
@@ -1089,6 +1066,8 @@ export function ModelEffortChip({
   fastMode,
   onChangeFast,
 }: {
+  onSelect: NonNullable<React.ComponentProps<typeof ModelSelectorContent>['onUnifiedSelect']>;
+  onFollowSession: () => void;
   agentKind: AgentKind;
   modelValue: string;
   onChangeModel: (v: string) => void;
@@ -1107,7 +1086,7 @@ export function ModelEffortChip({
   onChangeProviderId: (providerId: string) => void;
   /** 0 个 / 引导连接来源时跳设置→供应商页;不传则来源轨不显示「连接」入口。 */
   onNavigateToProviders?: () => void;
-  /** Fast 模式状态 + 回调(与聊天一致,收进模型选择器 Edit 配置列)。heartbeat 态不传 → Edit 无 Fast。 */
+  /** Fast 模式状态 + 回调(与聊天一致,收进模型选择器 Edit 配置列)。绑定任务同样保存，下一次触发时应用。 */
   fastMode?: boolean;
   onChangeFast?: (v: boolean) => void;
 }) {
@@ -1136,8 +1115,13 @@ export function ModelEffortChip({
     },
     [disabled, discovery],
   );
+  const pickerAgents = useModelPickerAgents(agentKind);
   const caps = useAgentCapabilities(agentKind);
-  const awbCatalog = useAwbRemoteCatalog(undefined, agentKind);
+  // 统一面板同时列出两个引擎:AWB 下两份 Server catalog 都要喂给面板(与聊天输入框同口径),
+  // trigger 文案仍按当前引擎那一份解析。
+  const awbCatalogCc = useAwbRemoteCatalog(undefined, 'claude-code');
+  const awbCatalogCodex = useAwbRemoteCatalog(undefined, 'codex');
+  const awbCatalog = agentKind === 'codex' ? awbCatalogCodex : awbCatalogCc;
   // 触发器(trigger)展示用:仍按 codex/ 折扣模型的 XD 网关来源可见性过滤,算出当前
   // 选中模型名。下拉内容本体改用聊天的 ModelSelectorContent(它内部按来源/api-key 自行
   // 过滤 + 分组),这里只为 trigger 文案保留最小化 model 解析。
@@ -1179,9 +1163,12 @@ export function ModelEffortChip({
   const followsSessionModel = usesBoundSessionModel({ followSession, model: modelValue });
   const effectiveId = followsSessionModel ? '' : modelValue || getScheduleDefaultModel(agentKind);
   const current = models.find((m) => m.id === effectiveId);
-  const allowedEfforts = (current?.efforts ?? []) as readonly EffortValue[];
-  const fallbackEffort = (current?.defaultEffort ?? 'high') as EffortValue;
-  const effectiveEffort: EffortValue = effortValue && allowedEfforts.includes(effortValue) ? effortValue : fallbackEffort;
+  const sourceId = effectiveSourceIdForModel(providers, providerId || null, effectiveId, agentKind);
+  const source = providers.find((provider) => provider.id === sourceId);
+  const catalogModel = source ? getModel(source, effectiveId, agentKind) : undefined;
+  const effectiveEffort = effortValue || catalogModel?.defaultEffort || current?.defaultEffort || '';
+  const modelLabel = catalogModel?.name || current?.displayName || effectiveId;
+  const agentLabel = t(`newChat.modelSelector.trigger.agent.${agentKind === 'claude-code' ? 'claudeCode' : agentKind}`);
   const effortLabel = (e: EffortValue) => t(`effortLevels.${e}`);
   const display = followsSessionModel
     ? [
@@ -1191,9 +1178,8 @@ export function ModelEffortChip({
         : null,
       effortValue ? effortLabel(effortValue) : null,
     ].filter(Boolean).join(' · ')
-    : current
-      ? `${current.displayName} · ${allowedEfforts.length ? effortLabel(effectiveEffort) : t('scheduler.chips.model.effortDefault')}`
-      : t('scheduler.chips.model.default');
+    : [agentLabel, modelLabel, effectiveEffort ? effortLabel(effectiveEffort as EffortValue) : null,
+      fastMode ? '⚡' : null].filter(Boolean).join(' · ');
 
   // railSources 仅用于 nativeDefault 归一化(下拉宽度由 ModelSelectorContent 内容自适应,见 w-auto)。
   const vendorKey = agentKind === 'claude-code' ? 'cc' : agentKind;
@@ -1261,6 +1247,10 @@ export function ModelEffortChip({
         {/* 直接复用聊天的下拉内容本体(唯一真源:聊天选择器改了这里跟着变)。
             来源轨 / 模型分组 / 搜索 / effort / 空态全套自带;followSession 行为 opt-in。 */}
         <ModelSelectorContent
+          fastModeConfigurable={['codex', 'pi']}
+          // AWB 的引擎来自 Server catalog,不看本机已注册的 runtime。
+          unifiedAgents={awbCatalog.active ? undefined : pickerAgents}
+          onUnifiedSelect={onSelect}
           vendorKey={vendorKey}
           modelId={effectiveId}
           effort={effectiveEffort}
@@ -1269,12 +1259,16 @@ export function ModelEffortChip({
           fastMode={fastMode}
           onFastModeChange={onChangeFast}
           onDismiss={() => setOpenWithoutAutoRefresh(false)}
-          providersOverride={awbCatalog.active ? awbCatalog.providers : undefined}
-          // ModelSelector 的 capabilitiesOverride 按引擎分桶(claude-code/codex),这里没有
-          // session-agent-switch 浏览态,单值按当前 agentKind 装进对应 key 即可。
+          providersOverride={
+            awbCatalog.active ? [...awbCatalogCc.providers, ...awbCatalogCodex.providers] : undefined
+          }
+          // ModelSelector 的 capabilitiesOverride 按引擎分桶(claude-code/codex)。
+          // 与聊天输入框同一个收窄:Server 目录的能力形状是 AgentCapabilities 的子集。
           capabilitiesOverride={
             awbCatalog.active
-              ? { [agentKind as 'claude-code' | 'codex']: awbCatalog.capabilities }
+              ? ({ 'claude-code': awbCatalogCc.capabilities, codex: awbCatalogCodex.capabilities } as Partial<
+                  Record<'claude-code' | 'codex', AgentCapabilities | null>
+                >)
               : undefined
           }
           currentProviderId={providerId || null}
@@ -1300,9 +1294,7 @@ export function ModelEffortChip({
                   active: isFollowingSession,
                   label: t('scheduler.chips.model.followSession'),
                   onFollow: () => {
-                    onChangeModel('');
-                    onChangeEffort('');
-                    onChangeProviderId('');
+                    onFollowSession();
                   },
                 }
               : undefined
