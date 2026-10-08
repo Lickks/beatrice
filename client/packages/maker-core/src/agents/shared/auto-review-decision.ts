@@ -1,5 +1,5 @@
 import type { AgentKind, UserMessage } from '../../types/common.js';
-import { AUTO_REVIEW_SOURCE_CONTENT, type SendOptions } from '../base-agent.js';
+import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, type SendOptions } from '../base-agent.js';
 
 import {
   MAX_AUTO_REVIEW_ACTION_TEXT_CHARS,
@@ -180,6 +180,15 @@ export function isSystemPermissionDenialReason(reason: unknown): boolean {
   if (typeof reason !== 'string' || reason.length === 0) return false;
   if (SYSTEM_PERMISSION_DENIAL_REASONS.has(reason)) return true;
   return SYSTEM_PERMISSION_DENIAL_PREFIXES.some((prefix) => reason.startsWith(prefix));
+}
+
+/** Model-visible text on the rejected tool result, never an extra conversation message. */
+export function formatPermissionDenial(source: 'auto' | 'user' | 'system', reason?: string): string {
+  const label = source === 'auto' ? 'Beatrice Auto-review denied this tool call'
+    : source === 'user' ? 'User denied this tool call via Beatrice'
+      : 'Beatrice could not approve this tool call';
+  const detail = reason?.trim().slice(0, 240);
+  return detail ? `${label}: ${detail}` : `${label}.`;
 }
 
 export function isAutoReviewUnavailableMetadata(
@@ -520,6 +529,11 @@ export function normalizeAutoReviewUserIntent(intent: AutoReviewUserIntent): Aut
 
 /** Preserve chronological user messages; scope is assessed, never assumed permanent. */
 export function appendAutoReviewUserIntent(previous: AutoReviewUserIntent, content: UserMessage['content'], sendOpts?: SendOptions): AutoReviewUserIntent {
+  // A restored snapshot already includes the current input and its preceding restrictions.
+  // Re-appending live adapter state would duplicate history or resurrect an older grant.
+  if (sendOpts?.[AUTO_REVIEW_USER_INTENT] !== undefined) {
+    return normalizeAutoReviewUserIntent(sendOpts[AUTO_REVIEW_USER_INTENT]);
+  }
   // 桌面单用户:授权依据就是本次 send 的用户原文。Session 把图片替换成生成描述后,
   // 用 AUTO_REVIEW_SOURCE_CONTENT 取回替换前的原文 —— 生成描述不能续期授权。
   const sourceContent = sendOpts?.[AUTO_REVIEW_SOURCE_CONTENT] ?? content;

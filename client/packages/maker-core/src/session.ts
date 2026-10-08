@@ -54,9 +54,11 @@ import type {
   TurnContinuationState,
 } from './agents/base-agent.js';
 import {
+  AUTO_REVIEW_USER_INTENT,
   TurnDispatchRejectedError,
   TurnDispatchUnconfirmedError,
 } from './agents/base-agent.js';
+import type { AutoReviewUserIntent } from './agents/shared/auto-review-decision.js';
 import { formatManagedImageReferences } from './agents/shared/managed-image-reference.js';
 import type { Logger } from './interfaces/logger.js';
 
@@ -275,6 +277,11 @@ function appendManagedImageReferences(
 }
 
 export interface SessionSendOptions extends SendOptions {
+  /**
+   * Host 在全部异步准备之后、vendor 派发之前刷新本轮授权（定时跟进等 Host 发起的
+   * turn 用：授权来自原任务的用户历史，不是这条 prompt）。抛错即本轮不派发。
+   */
+  resolveAutoReviewUserIntent?: () => Promise<AutoReviewUserIntent>;
   /**
    * Turn reservation 建立后的原子准备钩子。
    *
@@ -505,7 +512,15 @@ export class Session {
   }
 
   async send(message: UserMessage | string, opts?: SessionSendOptions): Promise<SessionSendResult> {
-    const { afterTurnReserved, beforeProviderStart, onAccepted, onDispatching, ...handleOpts } = opts ?? {};
+    const {
+      afterTurnReserved,
+      beforeProviderStart,
+      onAccepted,
+      onDispatching,
+      resolveAutoReviewUserIntent,
+      ...preparedOpts
+    } = opts ?? {};
+    let handleOpts: SendOptions = preparedOpts;
     const cancelledBeforeReservation = (): SessionSendResult | null =>
       handleOpts.signal?.aborted === true
         ? { accepted: false, reason: 'cancelled-before-dispatch' }
@@ -599,6 +614,11 @@ export class Session {
       this.ensureActive();
       const cancelledAfterAcceptance = finishCancelledBeforeDispatch();
       if (cancelledAfterAcceptance !== null) return cancelledAfterAcceptance;
+      if (resolveAutoReviewUserIntent) {
+        handleOpts = { ...handleOpts, [AUTO_REVIEW_USER_INTENT]: await resolveAutoReviewUserIntent() };
+        const cancelledAfterAuthorization = finishCancelledBeforeDispatch();
+        if (cancelledAfterAuthorization !== null) return cancelledAfterAuthorization;
+      }
       reservation.phase = 'dispatching';
       // 越过 dispatch 边界才记 origin — cancelled-before-dispatch 早返回不会到这,
       // 不会污染下一个无 origin 的 turn。先存下当前值,handle.send 失败时**还原**而非

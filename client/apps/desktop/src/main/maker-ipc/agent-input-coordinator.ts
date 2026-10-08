@@ -24,12 +24,16 @@
  * 它只提交 intent payload；排序、投递模式、回滚和持久化由本模块决定。
  */
 
-import { AUTO_REVIEW_SOURCE_CONTENT } from '@cindy/maker-core';
+import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, type AutoReviewUserIntent } from '@cindy/maker-core';
 import { QUOTA_EXCEEDED_ERROR_CODE } from '@cindy/maker-cc-manager';
 import { isUnsupportedResponsesImageErrorPayload } from '@cindy/responses-chat-bridge';
 import { isPiImageInputUnsupportedError } from '../../shared/inputError.js';
 import { createLogger } from '../logger.js';
-import { autoReviewSourceContentForQueuedItem } from './autoReviewUserIntent.js';
+import {
+  autoReviewSourceContentForQueuedItem,
+  readAutoReviewUserText,
+  SCHEDULED_MODES_CHANGED_MESSAGE,
+} from './autoReviewUserIntent.js';
 import { createMessage as createDbMessage } from '../localDb/ipc/messages.js';
 import { touchUserSendInDb } from '../localDb/ipc/sessions.js';
 import type { InterruptedTurnErrorSignals } from './interruptedTurnAutoResume.js';
@@ -187,6 +191,8 @@ function hasRetryableQueuedContent(item: AgentInputQueuedMessage): boolean {
 export interface AgentInputSendOpts {
   /** 用户本人原始消息内容，派发给 auto-review 做意图来源（见 maker-core AUTO_REVIEW_SOURCE_CONTENT）。 */
   readonly [AUTO_REVIEW_SOURCE_CONTENT]?: string;
+  /** 带资源的插话：只认本条作者正文，旧的指代授权作废（见 maker-core AUTO_REVIEW_USER_INTENT）。 */
+  readonly [AUTO_REVIEW_USER_INTENT]?: AutoReviewUserIntent;
   messageUuid?: string;
   userName?: string;
   throwOnStartFailure?: boolean;
@@ -1899,6 +1905,10 @@ export class AgentInputCoordinator {
     this.registerSteerAbortController(sessionId, item.clientId, steerAbort);
     this.emit(sessionId);
 
+    // 作者正文在插件改写、附加会话引用元数据之前取，并随本条落库供之后恢复授权；
+    // 带资源的插话只认本条正文，旧的指代授权作废。
+    item.autoReviewUserText = autoReviewSourceContentForQueuedItem(item);
+    const steerReplacesIntent = readAutoReviewUserText(item.persistedContent) === null;
     // 意识拦截钩(订阅槽①):同轮注入与普通派发同权——drain() 在派发前筛,
     // steer 直达 steerToAgent 不经 drain,这里必须补同一道筛查,否则被拦 /
     // 待改写的消息可经 ⌘+Enter 或队列行 ⬆️ 原样注入并落库(review #939 第四轮)。
@@ -1995,7 +2005,6 @@ export class AgentInputCoordinator {
         this.clearSteerAbortController(sessionId, item.clientId, steerAbort);
         return finishSteerRequest(false);
       }
-      const steerAutoReviewSourceContent = autoReviewSourceContentForQueuedItem(item);
       item.persistedContent = attachSessionReferenceMetadata(
         item.persistedContent,
         referenceContexts,
@@ -2004,7 +2013,8 @@ export class AgentInputCoordinator {
         sessionId,
         buildMakerUserMessage(item, referenceContexts),
         {
-          [AUTO_REVIEW_SOURCE_CONTENT]: steerAutoReviewSourceContent,
+          [AUTO_REVIEW_SOURCE_CONTENT]: item.autoReviewUserText,
+          ...(steerReplacesIntent ? { [AUTO_REVIEW_USER_INTENT]: item.autoReviewUserText } : {}),
           messageUuid,
           userName: item.userName,
           steerMode: 'interrupt-current',
@@ -3444,6 +3454,7 @@ export class AgentInputCoordinator {
   private toProjectedItem(item: AgentInputQueuedMessage): AgentInputQueuedMessage {
     const projected = { ...item };
     delete projected.hostAcceptedAtMs;
+    delete projected.autoReviewUserText;
     delete projected.trustedSessionReferenceContexts;
     delete projected.sessionReferencesRequireTrustedSnapshot;
     // Recovery hints are main-owned evidence for the next vendor turn, not
@@ -3713,6 +3724,8 @@ export class AgentInputCoordinator {
     this.emit(sessionId);
 
     try {
+      // 作者正文在插件改写、附加会话引用元数据之前取，经 send 事务随本条落库。
+      head.autoReviewUserText = autoReviewSourceContentForQueuedItem(head);
       // 意识拦截钩(订阅槽①):落库/派发之前问一遍——block 即丢弃本项
       // (不入库不起 turn),通知宿主降级气泡,继续放行后续排队消息;
       // rewrite 用新正文替换 head(送 agent / 落库 / 显示都用它),通知宿主
@@ -3768,7 +3781,6 @@ export class AgentInputCoordinator {
       // post-dispatch acknowledgements must remain older than that marker.
       const preVendorDispatchAt = Math.max(0, Date.now() - 1);
       const referenceContexts = await this.resolveReferenceContexts(head);
-      const autoReviewSourceContent = autoReviewSourceContentForQueuedItem(head);
       head.persistedContent = attachSessionReferenceMetadata(
         head.persistedContent,
         referenceContexts,
@@ -3778,7 +3790,7 @@ export class AgentInputCoordinator {
         buildMakerUserMessage(head, referenceContexts),
         head.createOpts,
         {
-          [AUTO_REVIEW_SOURCE_CONTENT]: autoReviewSourceContent,
+          [AUTO_REVIEW_SOURCE_CONTENT]: head.autoReviewUserText,
           messageUuid: active.messageUuid,
           userName: head.userName,
           throwOnStartFailure: true,
@@ -3855,7 +3867,9 @@ export class AgentInputCoordinator {
       if (this.discardOnStaleActiveTurn(sessionId, active, isSendDispatched(result))) return;
       active.persisting = false;
       if (!isSendDispatched(result)) {
-        this.handleSendNotDispatched(sessionId, active, head, result);
+        const rewound = await this.rewindSchedulerPreparationFailure(sessionId, active, head, result);
+        if (this.discardOnStaleActiveTurn(sessionId, active)) return;
+        this.handleSendNotDispatched(sessionId, active, head, result, rewound);
         return;
       }
       active.dispatchLifecycle = 'dispatched';
@@ -3944,7 +3958,9 @@ export class AgentInputCoordinator {
         this.emit(sessionId);
         return;
       }
-      latest.error = errorMessage(err);
+      const rewound = await this.rewindSchedulerPreparationFailure(sessionId, active, head, err);
+      if (this.discardOnStaleActiveTurn(sessionId, active)) return;
+      latest.error = rewound ? null : errorMessage(err);
       latest.stickyError = null;
       // 同 handleSendNotDispatched:调度来源的 prompt 不留可被人手动 Retry 的 recovery
       // (review #944 第九轮 P1;判据内建在 setActiveTurnRecovery)。
@@ -3961,7 +3977,8 @@ export class AgentInputCoordinator {
       this.notifyUndispatchedUserTurn(sessionId, head, 'failed');
       // 已落库的派发失败:补一条 error 行。没有它,聊天里只剩用户气泡、没有红条 ——
       // 用户看到「消息发出去了但什么也没发生」,重试入口也不稳定(上游 v0.1.66 同款)。
-      this.persistTerminalSendError(sessionId, latest.error);
+      // 已回滚的定时跟进连那条跟进行都没了,不补。
+      if (latest.error !== null) this.persistTerminalSendError(sessionId, latest.error);
       this.emit(sessionId);
       // 派发边界刚刚放开,队里可能还压着别的消息 —— 用户那条路靠 clearError 顺带唤醒,
       // scheduler 这条没有人点,必须自己唤一次。
@@ -3973,11 +3990,46 @@ export class AgentInputCoordinator {
     }
   }
 
+  /**
+   * 只有确认在准备阶段就被拒的定时跟进,才能抹掉已落库的跟进行:派发前被取消,
+   * 或排队以来会话 / 权限 / 计划模式变了(send 事务 PRECONDITION_FAILED)。
+   * 结果不明的派发与用户自己的消息保留原样。
+   */
+  private async rewindSchedulerPreparationFailure(
+    sessionId: string,
+    active: ActiveTurn,
+    item: AgentInputQueuedMessage,
+    outcome: unknown,
+  ): Promise<boolean> {
+    if (!active.persisted || item.origin?.kind !== 'scheduler' || !this.deps.rewindPersistedUserMessageAfterClear) {
+      return false;
+    }
+    const failure = outcome as { kind?: string; reason?: string; code?: string; message?: string } | null;
+    const message = failure?.message ?? errorMessage(outcome);
+    const preparationRejected =
+      (failure?.kind === 'session-dispatch' && failure.reason === 'cancelled-before-dispatch') ||
+      message.startsWith('[SEND_CANCELLED_BEFORE_DISPATCH]') ||
+      (failure?.code === 'PRECONDITION_FAILED' && message.includes(SCHEDULED_MODES_CHANGED_MESSAGE));
+    if (!preparationRejected) return false;
+    try {
+      await this.deps.rewindPersistedUserMessageAfterClear(sessionId, item.clientId);
+      return true;
+    } catch (err) {
+      log.warn('scheduled preparation rollback failed; retaining failure presentation', {
+        sessionId,
+        clientId: item.clientId,
+        error: errorMessage(err),
+      });
+      return false;
+    }
+  }
+
   private handleSendNotDispatched(
     sessionId: string,
     active: ActiveTurn,
     item: AgentInputQueuedMessage,
     result: AgentInputSendFailure,
+    rewoundScheduler = false,
   ): void {
     if (!this.isActiveTurnCurrent(sessionId, active)) return;
     // 这条 turn 没派出去 → 暂存的 error 候选不会再有接管决策(settle 只挂在已派发那条路上),
@@ -4035,7 +4087,7 @@ export class AgentInputCoordinator {
     }
 
     latest.activeTurn = null;
-    latest.error = message;
+    latest.error = rewoundScheduler ? null : message;
     latest.stickyError = null;
     // 调度来源的 prompt **不留 active-turn recovery**。它的 Retry 走的是普通用户 turn:
     // 没有 scheduler 回调、没有 run 跟踪 —— 而这条 run 此刻已经顺延或落终态了,留着就等于
@@ -4065,8 +4117,8 @@ export class AgentInputCoordinator {
     );
     // 用户自己去按 Stop / 会话被关掉这两种「取消」不是失败 —— 正是用户要的结果,
     // 补一条错误行反而是在造噪音。真正要补的是派发失败那一种(与上面 notify* 同判据)。
-    if (!cancelledByUserBoundary && !cancelledBySessionClose) {
-      this.persistTerminalSendError(sessionId, latest.error);
+    if (!cancelledByUserBoundary && !cancelledBySessionClose && !rewoundScheduler) {
+      this.persistTerminalSendError(sessionId, message);
     }
     this.emit(sessionId);
     // activeTurn 上面已置空,但队里可能还压着别的消息 —— 用户那条路靠 clearError 顺带
@@ -5245,6 +5297,7 @@ export class AgentInputCoordinator {
           content: item.persistedContent,
           agentMeta: {
             uuid: active.messageUuid,
+            ...(item.autoReviewUserText !== undefined ? { autoReviewUserText: item.autoReviewUserText } : {}),
             sdkSessionId,
             delivery: active.delivery,
             ...(transcriptParentUuid ? { transcriptParentUuid } : {}),

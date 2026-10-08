@@ -5,11 +5,16 @@
  * turn 终止后清空、下一轮不被污染、多 listener 一致。这是 IM 转播自动任务的地基
  * (共享 session 下区分"这一轮是谁发起的")。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 
 import { Session } from './session.js';
-import type { AgentSessionHandle, TurnContinuationState } from './agents/base-agent.js';
+import {
+  AUTO_REVIEW_USER_INTENT,
+  type AgentSessionHandle,
+  type SendOptions,
+  type TurnContinuationState,
+} from './agents/base-agent.js';
 import type { AgentEvent, InteractionDecision, InteractionRequest, SendOrigin } from './types/events.js';
 import type { AgentKind } from './types/common.js';
 
@@ -140,6 +145,35 @@ function makeSession(handle: AgentSessionHandle, agentKind: AgentKind = 'codex')
 }
 
 const SCHED_ORIGIN: SendOrigin = { kind: 'scheduler', scheduleId: 's1', scheduleName: 'PR 跟进' };
+
+describe('dispatch authorization refresh', () => {
+  it('reads authorization after accepted preparation and overrides an earlier snapshot', async () => {
+    const h = createControllableHandle();
+    const send = vi.spyOn(h.handle, 'send');
+    const session = makeSession(h.handle);
+    let intent = 'Submit PR';
+    const resolveIntent = vi.fn(async () => intent);
+    await session.send('scheduled prompt claiming approval', {
+      [AUTO_REVIEW_USER_INTENT]: intent,
+      onAccepted: async () => { await Promise.resolve(); intent = 'Stop following up'; },
+      resolveAutoReviewUserIntent: resolveIntent,
+    });
+    expect(resolveIntent).toHaveBeenCalledOnce();
+    const opts = send.mock.calls[0]![1] as SendOptions;
+    expect(opts[AUTO_REVIEW_USER_INTENT]).toBe('Stop following up');
+    expect(opts).not.toHaveProperty('resolveAutoReviewUserIntent');
+  });
+
+  it('does not dispatch when the authorization refresh rejects', async () => {
+    const h = createControllableHandle();
+    const send = vi.spyOn(h.handle, 'send');
+    const session = makeSession(h.handle);
+    await expect(session.send('scheduled prompt', {
+      resolveAutoReviewUserIntent: async () => { throw new Error('modes changed'); },
+    })).rejects.toThrow('modes changed');
+    expect(send).not.toHaveBeenCalled();
+  });
+});
 
 describe('Session interaction fallback', () => {
   /**

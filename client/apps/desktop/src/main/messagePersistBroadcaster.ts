@@ -1728,7 +1728,8 @@ export function onInteractionMessage(
   const createdAt = Date.now();
   const requestId = typeof req.requestId === 'string' ? req.requestId : '';
   if (!requestId) return undefined;
-  const meta = lastAgentMetaBySession.get(sessionId) ?? null;
+  const meta: AgentMeta = { ...lastAgentMetaBySession.get(sessionId) };
+  delete meta.autoReviewUserText;
 
   if (req.kind === 'ask_user_question') {
     const persistId = createId();
@@ -1801,6 +1802,7 @@ export function onInteractionResolved(
   // 刻意不动 lastBoundaryFlushedAssistantBySession:回答完成不等于 message_end 的
   // 全文快照已被消费(见该 map 的注释)。交互行本身不刷新 lastPersistedMsgBySession,
   // 复用窗口仍然成立;等 ask_user 的 tool_result 行落库后窗口自然关闭。
+  const acceptedAt = Date.now();
 
   if (kind === 'ask_user_question') {
     const answers = (decision.answers as Record<string, string> | undefined) ?? {};
@@ -1811,7 +1813,9 @@ export function onInteractionResolved(
         questions: request.questions ?? [],
         status: cancelled ? 'cancelled' : 'answered',
         answers,
-      }),
+      }, { acceptedAt, text: cancelled ? '' : 'Clarifications:\n' + Object.entries(answers)
+        .filter(([, answer]) => typeof answer === 'string' && answer.trim())
+        .map(([question, answer]) => `- ${question} → ${answer}`).join('\n') }),
     );
     return;
   }
@@ -1838,7 +1842,8 @@ export function onInteractionResolved(
       planFilePath,
       status,
       feedback,
-    }),
+    }, { acceptedAt, text: behavior === 'allow' ? `Approved plan:\n${plan}`
+      : dismissed ? '' : feedback ?? '' }),
   );
 }
 

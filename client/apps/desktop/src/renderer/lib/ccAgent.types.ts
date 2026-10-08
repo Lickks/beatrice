@@ -86,6 +86,14 @@ export interface CcMeta {
    * user bubble was sent as a normal next-turn message or as same-turn 插话.
    */
   delivery?: 'turn' | 'steer';
+  /**
+   * Host 落库的授权依据：用户行是作者原文，澄清 / 计划审阅卡是作答 { text, acceptedAt }，
+   * 定时跟进行是回执 { kind: 'scheduled-continuation' }（不算授权）。
+   * IPC 调用方不能写入或替换（local-db 的 messages IPC 会剥掉）。
+   */
+  autoReviewUserText?: string
+    | { text: string; acceptedAt: number }
+    | { kind: 'scheduled-continuation' };
 
   /**
    * Host-side origin marker（与 delivery 同类，非 SDK 字段）。

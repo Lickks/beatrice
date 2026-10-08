@@ -472,7 +472,7 @@ describe('Auto-review wiring: lightweight reviewer controls gray actions', () =>
       reviewVerdict: 'block',
     });
     const result = await canUseTool('Bash', { command: 'npm install left-pad' }, { toolUseID: 't5' });
-    expect(result).toMatchObject({ behavior: 'deny', message: 'reviewed' });
+    expect(result).toMatchObject({ behavior: 'deny', message: 'Beatrice Auto-review denied this tool call: reviewed' });
     expect(permissionRequests(seen)).toHaveLength(0);
     await handle.close();
   });
@@ -627,7 +627,7 @@ describe('Auto-review wiring: reviewer outages surface once per session', () => 
     const { notices } = startNoticeCollector(handle);
 
     const result = await canUseTool('Bash', { command: 'npm install left-pad' }, { toolUseID: 'n3' });
-    expect(result).toMatchObject({ behavior: 'deny', message: 'reviewed' });
+    expect(result).toMatchObject({ behavior: 'deny', message: 'Beatrice Auto-review denied this tool call: reviewed' });
     await settle();
 
     // 模型判定的 block 按 Auto 本意保持静默 —— 只把 reason 喂给模型,不打扰用户。

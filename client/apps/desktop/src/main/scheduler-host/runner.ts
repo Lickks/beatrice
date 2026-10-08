@@ -54,7 +54,13 @@ import type {
   Scheduler,
 } from '@cindy/maker-scheduler';
 
+import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
 import { createMessage } from '../localDb/ipc/messages.js';
+import {
+  restoreAutoReviewUserIntent,
+  SCHEDULED_CONTINUATION_RECEIPT,
+  type AutoReviewHistoryMessage,
+} from '../maker-ipc/autoReviewUserIntent.js';
 import { getSessionRowSnapshot, touchUserSendInDb } from '../localDb/ipc/sessions.js';
 import {
   captureDataOwnerBroadcastScope,
@@ -242,6 +248,8 @@ export interface MakerScheduleRunnerDeps {
   getDb: () => SchedulerDrizzleDb;
   notifier: Notifier;
   logger: Logger;
+  /** 绑定任务定时跟进的授权依据：原任务里用户写过的话（直发降级路径用）。 */
+  readAutoReviewHistory: (sessionId: string) => Promise<AutoReviewHistoryMessage[]>;
   beforeDispatchUserTurn?: (sessionId: string) => void | Promise<void>;
   onUndispatchedUserTurn?: (sessionId: string) => void;
   /**
@@ -324,6 +332,13 @@ class QueuedDispatchTimeoutError extends Error {}
  * dispatch 之前,按"这轮没轮到"顺延收口(与 QueuedRouteDisabledError 同款中断路径)。
  */
 class QueuedSlotUnavailableError extends Error {}
+
+/**
+ * 排队派发已 accept、但派发前会话被替换或权限 / 计划模式被改(send 事务按
+ * PRECONDITION_FAILED 拒绝、coordinator 回滚了这条跟进行)。不是「这轮失败」,
+ * 而是「这轮的授权前提变了」,按顺延收口,下次按新的模式重新排队。
+ */
+class QueuedDispatchInvalidatedError extends Error {}
 
 /** createTurnCompletionWaiter 的返回:turn 终态等待 + 文本缓冲 + 幂等摘除。 */
 interface TurnCompletionWaiter {
@@ -437,7 +452,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
       | 'session-running'
       | 'already-queued'
       | 'queue-restore-pending'
-      | 'queue-wait-timeout',
+      | 'queue-wait-timeout'
+      | 'dispatch-invalidated',
   ): FireResult {
     this.deps.logger.info?.(
       `[runner] defer fire (${reason}) schedule=${schedule.id} retryIn=${RETRY_DELAY_MS}ms`,
@@ -679,6 +695,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // Fire-local catalog snapshot. Keep the saved preferences untouched, but never
     // re-read their stale effort/Fast after the host has resolved the actual route.
     let resolvedSelection: ScheduledModelSelection | undefined;
+    // 绑定任务的定时跟进仍是用户的原任务：冷启动沿用用户为它选的权限与计划模式，
+    // 不因运行时被关过就升到独立任务的 bypass 默认。
+    let heartbeatPermissions: { permissionMode: PermissionMode; planMode: boolean } | undefined;
 
     // 2. heartbeat archived/missing 兜底
     if (isHeartbeat) {
@@ -808,6 +827,10 @@ export class MakerScheduleRunner implements ScheduleRunner {
         heartbeatAgentKind = meta?.agentKind;
         heartbeatFastMode = meta?.fastMode;
         heartbeatProviderId = row?.providerId ?? null;
+        heartbeatPermissions = {
+          permissionMode: permissionModeOrAsk(row?.permissionMode),
+          planMode: row?.planModeEnabled === true,
+        };
       }
     }
 
@@ -961,7 +984,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     const materializedDefaultProviderId = shouldMaterializeFreshClaudeProvider
       ? (dynamicDefaultRoute?.providerId ?? null)
       : awbProviderId;
-    const permissionMode = defaultPermissionModeForSchedule();
+    const permissionMode = heartbeatPermissions?.permissionMode ?? defaultPermissionModeForSchedule();
     // fastMode 对 Codex / Pi 生效（claude-code agent 忽略此字段）；Claude 恒不传，
     // 确保「不影响 Claude」。heartbeat 沿用 session meta 里的 fast 态，非 heartbeat 取 schedule。
     let fastMode =
@@ -1128,6 +1151,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
         effort: reconciledEffort,
         fastMode,
         permissionMode,
+        ...(heartbeatPermissions ? { planMode: heartbeatPermissions.planMode } : {}),
         title: isHeartbeat ? undefined : `[Schedule] ${schedule.name}`,
         resumeSessionId,
         // Pi distinguishes an explicit null (Beatrice default route) from undefined
@@ -1330,6 +1354,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
             : schedule.workspaceKind
           : undefined,
         source: !isHeartbeat ? 'scheduler' : undefined,
+        // 绑定任务的定时跟进不拥有权限选择,不覆盖用户(含并发修改)。
+        ...(isHeartbeat ? { permissionMode: null } : {}),
       },
       this.deps.logger,
     );
@@ -1518,7 +1544,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
       }
       const sendResult = await session.send(outgoingMessage as never, {
         origin,
-        planMode: false,
+        planMode: heartbeatPermissions?.planMode ?? false,
+        // 定时 prompt 是 Host / agent 写的,不是用户此刻的授权:绑定任务按原任务的用户
+        // 历史恢复授权,独立任务没有用户历史(bypass 下也不经审阅)。
+        resolveAutoReviewUserIntent: async () =>
+          restoreAutoReviewUserIntent(await this.deps.readAutoReviewHistory(session.id).catch(() => [])),
         onAccepted: async () => {
           // createSession 之后到真正 dispatch 之间仍会 await 模型切换、baseline
           // 等准备工作。复用 desktop session 时不能在这些准备阶段把用户正在跑的
@@ -1541,7 +1571,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
               role: 'user',
               // 自动运行保留完整聊天过程：静默只关完成通知，任务里照常展示用户指令。
               content: schedule.prompt,
-              agentMeta: { origin },
+              agentMeta: { origin, autoReviewUserText: SCHEDULED_CONTINUATION_RECEIPT },
             });
           } catch (err) {
             throw new SchedulerOnAcceptedError(err);
@@ -1880,6 +1910,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
       failAfterAccept = reject;
     });
     void postAcceptFailed.catch(() => undefined);
+    // accept 时刻的会话与模式快照:回滚时据此区分「授权前提变了 → 顺延」与真正的失败。
+    let acceptedSnapshot: { session: Session; permissionMode: string; planModeEnabled: boolean } | null = null;
 
     /**
      * onAccepted 里"本轮绝不能真的跑起来"的统一阻断出口。
@@ -1982,6 +2014,14 @@ export class MakerScheduleRunner implements ScheduleRunner {
           blockAcceptedDispatch(undefined, 'session unavailable for queued route sync');
           return;
         }
+        const acceptedRow = await getSessionRowSnapshot(sessionId);
+        if (acceptedRow) {
+          acceptedSnapshot = {
+            session: live,
+            permissionMode: acceptedRow.permissionMode,
+            planModeEnabled: acceptedRow.planModeEnabled,
+          };
+        }
         // Only bind at the accepted→vendor-dispatch boundary. Binding while
         // the item is merely queued would let an unrelated interactive turn
         // observe this scheduler run id.
@@ -2028,8 +2068,15 @@ export class MakerScheduleRunner implements ScheduleRunner {
         });
         settleDispatch();
       },
-      onAcceptedRollback: () => {
-        const err = new Error('queued heartbeat dispatch rolled back after accept');
+      onAcceptedRollback: async () => {
+        const snapshot = acceptedSnapshot;
+        const current = snapshot ? await getSessionRowSnapshot(sessionId) : null;
+        const err = snapshot && (!current
+          || this.deps.maker.getSession(sessionId) !== snapshot.session
+          || current.permissionMode !== snapshot.permissionMode
+          || current.planModeEnabled !== snapshot.planModeEnabled)
+          ? new QueuedDispatchInvalidatedError('queued scheduled turn: session or modes changed after accept')
+          : new Error('queued heartbeat dispatch rolled back after accept');
         failAfterAccept(err);
         failDispatch(err);
       },
@@ -2196,6 +2243,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 记账早已切回 'running';这里不再重复调用。
 
     let runError: string | undefined;
+    let dispatchInvalidated = false;
     let assistantText = '';
     const activeWaiter = waiterSlot.current;
     if (!activeWaiter) {
@@ -2206,6 +2254,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       try {
         await Promise.race([activeWaiter.turnFinished, postAcceptFailed]);
       } catch (err) {
+        dispatchInvalidated = err instanceof QueuedDispatchInvalidatedError;
         runError = err instanceof Error ? err.message : String(err);
       } finally {
         activeWaiter.stopListening();
@@ -2213,6 +2262,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
       assistantText = activeWaiter.getAssistantText();
     }
     ctx.signal.removeEventListener('abort', onAbort);
+    if (dispatchInvalidated && this.canDefer(schedule)) {
+      return this.deferFire(schedule, sessionId, 'dispatch-invalidated');
+    }
     return this.finalizeRun(
       schedule,
       ctx,
@@ -2436,6 +2488,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
           effort: effortChanged && effortApplied ? reconciledEffort : undefined,
           fastMode: resolvedSelection?.fastMode,
           providerId: applyProviderId ?? undefined,
+          // 排队派发时刻只同步路由,不碰权限:独立任务建会话时已落过,绑定任务归用户。
+          permissionMode: null,
         },
         this.deps.logger,
       );

@@ -136,6 +136,9 @@ export function attachMainOwnedInputBoundary(
  * `maker:send` 的 sendOpts 却来自 wire —— 不剥的话客户端自填一个就能让 agent 收到手机
  * 说明。直连路径的来源判据只能是 async context(invoke-context),不看 sendOpts。
  *
+ * `origin` 只能由宿主 coordinator / scheduler 构造,wire 不能自报 scheduler 来源
+ * 并借此按定时跟进恢复历史授权。
+ *
  * 非对象输入原样返回(事务自己会按 `?? {}` 兜底)。
  */
 export function stripMainOnlySendOpts(sendOpts: unknown): unknown {
@@ -149,7 +152,8 @@ export function stripMainOnlySendOpts(sendOpts: unknown): unknown {
     !('steerMode' in opts) &&
     !('inputAbortSignal' in opts) &&
     !('signal' in opts) &&
-    !('uiLanguage' in opts)
+    !('uiLanguage' in opts) &&
+    !('origin' in opts)
   ) {
     return sendOpts;
   }
@@ -162,6 +166,7 @@ export function stripMainOnlySendOpts(sendOpts: unknown): unknown {
     steerMode: _ignoredSteerMode,
     inputAbortSignal: _ignoredAbortSignal,
     signal: _ignoredSignal,
+    origin: _ignoredOrigin,
     ...rest
   } = opts;
   return rest;

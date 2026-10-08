@@ -30,7 +30,12 @@ import type {
 } from '@cindy/maker-core';
 // AWB 附件 staging 按引擎分叉:图片留本机路径(桌面端内联)还是改写成工作区路径
 // (Server 自己读)。判据在 maker-core,这里只消费,不自己拼引擎判断。
-import { AUTO_REVIEW_SOURCE_CONTENT, agentInlinesControllerImageBytes } from '@cindy/maker-core';
+import {
+  AUTO_REVIEW_SOURCE_CONTENT,
+  AUTO_REVIEW_USER_INTENT,
+  agentInlinesControllerImageBytes,
+  type AutoReviewUserIntent,
+} from '@cindy/maker-core';
 import { createId } from '@paralleldrive/cuid2';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
@@ -159,6 +164,7 @@ import {
   sessionQueueOriginForDispatcher,
 } from './sessionControlService.js';
 import { readCanonicalSessionActivity } from './sessionActivityProjection.js';
+import { restoreAutoReviewSteerIntent } from './autoReviewUserIntent.js';
 import {
   listAtBrowserTabs,
   parseAtContextCatalogRequest,
@@ -276,6 +282,7 @@ import {
   clearSessionContextInDb,
   createSessionAwbBackedReader,
   createSessionRemoteHostIdReader,
+  getSessionFsSnapshot,
   getSessionRowSnapshot,
   getSessionRowSnapshotStrict,
   persistSessionFields,
@@ -10137,8 +10144,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     onAccepted?: () => void | Promise<void>;
     onAcceptedRollback?: () => void | Promise<void>;
     origin?: AgentInputQueuedMessage['origin'];
+    /** 定时跟进沿用目标任务当前的计划模式(派发前 send 事务再核验一次)。 */
+    inheritTargetPlanMode?: true;
   }): Promise<void> {
     const queued = await buildSessionControlInputItem(params);
+    if (params.inheritTargetPlanMode) {
+      queued.createOpts = { ...queued.createOpts, planMode: params.dbRow.planModeEnabled };
+    }
     if (params.onAccepted) {
       orcaInterAgentDispatcher.registerQueuedOrcaInterAgentAcceptedCallback(
         params.clientId,
@@ -11333,7 +11345,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
   };
 
+  const readAutoReviewHistory = async (sessionId: string) => {
+    await drainPersistQueue();
+    return listMessagesForAgentHandoff(sessionId, 100, undefined, 'authorization');
+  };
   const { sendToAgentAccepted: sendToAgentAcceptedUnlocked } = createMakerSendTransaction({
+    readAutoReviewHistory,
+    readScheduledPermissions: getSessionFsSnapshot,
     getSession: (sessionId) => maker.getSession(sessionId),
     closeSession: (sessionId) => maker.closeSession(sessionId),
     getSessionMeta: (sessionId) => maker.getSessionMeta(sessionId),
@@ -11502,6 +11520,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     await assertReviewExternalInputAllowed(sessionId);
     const so = (sendOpts ?? {}) as {
       readonly [AUTO_REVIEW_SOURCE_CONTENT]?: string;
+      readonly [AUTO_REVIEW_USER_INTENT]?: AutoReviewUserIntent;
       messageUuid?: string;
       userName?: string;
       signal?: AbortSignal;
@@ -11572,6 +11591,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
     const meta = await maker.getSessionMeta(sessionId).catch(() => null);
     sess = readCurrentSteerSession();
+    const authorizationSession = sess;
+    const authorizationTurn = sess.getTurnGeneration();
+    const restoredSteerIntent = await restoreAutoReviewSteerIntent(
+      typeof normalized === 'string' ? normalized : normalized.content,
+      so,
+      () => readAutoReviewHistory(sessionId),
+    );
+    sess = readCurrentSteerSession();
+    if (sess !== authorizationSession || sess.getTurnGeneration() !== authorizationTurn) {
+      throw new Error(`[STALE_TURN] Session ${sessionId} changed turns while restoring authorization`);
+    }
     // 手机说明同样只进 wire payload(steer 路径不落库用户消息,天然不污染原话)。
     // 两个来源都要认:IPC 直连 steer 时 async context 在;coordinator 投递时靠透传。
     const steerNote =
@@ -11600,6 +11630,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const steerResult = await sess.steer(steerPayload as never, {
         ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
           ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
+          : {}),
+        ...(restoredSteerIntent !== undefined
+          ? { [AUTO_REVIEW_USER_INTENT]: restoredSteerIntent }
           : {}),
         logTitle: meta?.title,
         messageUuid: so.messageUuid,
@@ -12774,6 +12807,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           onAccepted: req.onAccepted,
           onAcceptedRollback: req.onAcceptedRollback,
           origin: req.origin,
+          inheritTargetPlanMode: true,
         });
       } catch (err) {
         schedulerQueuedPromptDiscardWatchers.delete(clientId);
@@ -13030,6 +13064,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const normalized: AgentInputQueuedMessage = { ...msg };
     // 界面语言只由 main 在入队时盖章,不采信 wire 传来的值(见 stampTurnUiLanguage)。
     delete normalized.uiLanguage;
+    // 授权依据只由 coordinator 派发时从落库正文取,不采信 wire 传来的值。
+    delete normalized.autoReviewUserText;
     const refs = requireSessionRefs(normalized.sessionRefs);
     if (!isDeviceLinkInvoke()) {
       // preload/renderer 不属于可信边界，不能直接注入历史正文。

@@ -123,6 +123,14 @@ describe('buildAutoPermissionReviewPrompt', () => {
     expect(prompt.length).toBeLessThan(12_000);
   });
 
+  it('asks for the factual reason before the verdict and keeps tool envelopes as JSON data', () => {
+    const prompt = buildAutoPermissionReviewPrompt(request({
+      action: { kind: 'other', description: JSON.stringify({ tool: 'gmail', args: { to: 'alex@example.com' } }) },
+    }));
+    expect(prompt).toContain('{"reason":"actual effect compared with user authorization","verdict":"allow|block|ask"}');
+    expect(prompt).toContain('"action":{"kind":"other","details":{"tool":"gmail","args":{"to":"alex@example.com"}}}');
+  });
+
   it('rejects oversized actions instead of hiding their middle from the reviewer', () => {
     expect(() => buildAutoPermissionReviewPrompt(request({
       action: { kind: 'exec', command: 'x'.repeat(4_097) },

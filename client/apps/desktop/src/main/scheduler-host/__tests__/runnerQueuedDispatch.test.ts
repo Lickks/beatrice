@@ -372,6 +372,7 @@ function createRunnerHarness(
   const runner = new MakerScheduleRunner({
     maker,
     getDb: () => ({}) as never,
+    readAutoReviewHistory: async () => [],
     notifier,
     logger,
     schedulerQueue,
@@ -1250,6 +1251,36 @@ describe('MakerScheduleRunner queued dispatch (busy bound session)', () => {
     expect(harness.listenerCount()).toBe(0);
     expect(isHeadlessGhostSetupTurn(SESSION_ID)).toBe(false);
   });
+
+  it.each(['plan', 'permission', 'session-replaced', 'session-missing'])(
+    'defers an accepted queue rollback after a late %s change',
+    async (change) => {
+      mocks.getSessionRowSnapshot.mockResolvedValue({
+        status: 'active', userSendAt: null, providerId: null, permissionMode: 'ask', planModeEnabled: false,
+      });
+      const harness = createSessionHarness(async () => ({ accepted: true }));
+      const queue = createQueueHarness({ busy: true });
+      const { runner, notifier, maker } = createRunnerHarness(harness.session, queue.deps);
+      const fire = runner.fire(heartbeatSchedule(), createFireContext());
+      await vi.waitFor(() => expect(queue.enqueueCalls).toHaveLength(1));
+      await queue.accept();
+      if (change === 'session-replaced') {
+        vi.mocked(maker.getSession).mockReturnValue(createSessionHarness(async () => ({ accepted: true })).session);
+      }
+      if (change === 'session-missing') vi.mocked(maker.getSession).mockReturnValue(undefined);
+      if (change === 'plan' || change === 'permission') {
+        mocks.getSessionRowSnapshot.mockResolvedValue({
+          status: 'active', userSendAt: null, providerId: null,
+          permissionMode: change === 'permission' ? 'auto' : 'ask',
+          planModeEnabled: change === 'plan',
+        });
+      }
+      await enqueueLast(queue).onAcceptedRollback?.();
+      expect(await fire).toMatchObject({ deferred: true });
+      expect(harness.listenerCount()).toBe(0);
+      expect(notifier.notify).not.toHaveBeenCalled();
+    },
+  );
 
   it('re-applies the schedule model when the live session model drifted while queued', async () => {
     // 排队等待期间用户在聊天里切了模型:路由比较必须以派发时刻的 live.model 为

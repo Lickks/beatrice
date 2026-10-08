@@ -149,6 +149,7 @@ function createRunnerHarness(
   const runner = new MakerScheduleRunner({
     maker,
     getDb: () => ({}) as never,
+    readAutoReviewHistory: async () => [],
     notifier,
     logger,
   });
@@ -208,7 +209,27 @@ describe('MakerScheduleRunner agentMeta automation origin', () => {
         scheduleName: 'pr follow-up',
         runId: 'run-1',
       },
+      // 定时跟进的回执:不是用户新给的授权,恢复授权历史时跳过。
+      autoReviewUserText: { kind: 'scheduled-continuation' },
     });
+  });
+
+  it('绑定任务的心跳冷启动沿用原任务的权限与计划模式,不改写用户的权限选择', async () => {
+    const h = createSessionHarness(acceptingSend());
+    const { runner, maker } = createRunnerHarness(h.session, {
+      sessionMeta: { sdkSessionId: 'sdk-1', workDir: '/repo/project' },
+    });
+    mocks.getSessionRowSnapshot.mockResolvedValue({
+      status: 'active', permissionMode: 'auto', planModeEnabled: true,
+    });
+    await fireToCompletion(runner, baseSchedule({ targetSessionId: 'scheduler-session' }), h);
+
+    expect(vi.mocked(maker.createSession).mock.calls[0]![0]).toMatchObject({
+      permissionMode: 'auto',
+      planMode: true,
+    });
+    expect(mocks.backfillSessionMeta.mock.calls[0]![2]).toMatchObject({ permissionMode: null });
+    expect(vi.mocked(h.session.send).mock.calls[0]![1]).toMatchObject({ planMode: true });
   });
 
   it('非 heartbeat 新建 session 路径同样带 scheduler origin 标记', async () => {
