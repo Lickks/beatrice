@@ -883,6 +883,13 @@ const config: ForgeConfig = {
           target: 'preload',
         },
         {
+          entry: 'src/main/localDb/dbSlimmingMaintenanceProcess.ts',
+          config: 'vite.db-slimming-worker.config.ts',
+          // DELETE / VACUUM can run for minutes on a large database. An OS-killable
+          // utility process keeps Main responsive and lets users cancel before swap.
+          target: 'preload',
+        },
+        {
           entry: 'src/main/im/wechat/silkWorker.ts',
           config: 'vite.silk-worker.config.ts',
           // SILK/WASM 解码隔离在线程中，避免阻塞 Electron main。
