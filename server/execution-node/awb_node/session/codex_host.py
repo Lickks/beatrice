@@ -822,7 +822,12 @@ class CodexHost:
                 str(control), uri="ws://localhost/", compression=None, ping_interval=None,
                 open_timeout=5.0, close_timeout=1.0,
             ) as ws:
-                self._ws_rpc(ws, 1, "initialize", {"clientInfo": {"name": "awb-node", "version": "1"}}, deadline)
+                # chatgptAuthTokens 属于实验接口，连接要在 initialize 时声明 experimentalApi。
+                self._ws_rpc(
+                    ws, 1, "initialize",
+                    {"clientInfo": {"name": "awb-node", "version": "1"}, "capabilities": {"experimentalApi": True}},
+                    deadline,
+                )
                 self._ws_rpc(
                     ws, 2, "account/login/start",
                     {"type": "chatgptAuthTokens", **codex_auth.hosted_tokens(login)}, deadline,
