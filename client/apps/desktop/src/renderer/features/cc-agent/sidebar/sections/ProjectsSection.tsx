@@ -517,8 +517,8 @@ export function ProjectsSection({
   const FoldIcon = foldState === 'expand-all' ? ChevronsUpDown : ChevronsDownUp;
   // 散排对话 hover 时右侧的来源标签(与时间排序视图同口径):全部标成「对话」。
   const dialogueSourceLabelMap = useMemo(
-    () => buildSessionSourceLabelMap(dialogues, allKnownProjects, t('ccAgent.sidebar.dialogues')),
-    [dialogues, allKnownProjects, t],
+    () => buildSessionSourceLabelMap(dialogues, allKnownProjects),
+    [dialogues, allKnownProjects],
   );
 
   // F-PJ-10：即使 projects 因 filter 收窄到空，也要保留段头供用户切回 Filter。
