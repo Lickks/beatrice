@@ -1563,7 +1563,10 @@ export function ChatInput({
     setRemoteSwitchInFlight(false);
   }, [sessionId]);
 
-  // initialModel/initialEffort 缺失的瞬态(会话快照未加载)兜底:读本地草稿 lastByVendor
+  // 只有新草稿继承应用默认值。已建任务的模型快照还没到(会话行未水合)时禁发送、不套默认模型:
+  // 否则首条会以默认模型发出,Codex 发送前对账会把它当成换模型而重建 thread。
+  const sessionModelLoading = Boolean(sessionId && !initialModel);
+  // 新草稿的缺省模型/档位:读本地草稿 lastByVendor
   // (localStorage,按 agent 分槽、sanitize 恒有种子值)。默认模型/档位偏好已全量本地化,
   // 不再依赖服务端 UserPreferences(登录态失效/离线时模型与档位选择必须照常工作)。
   const localVendorDefaults =
@@ -1781,8 +1784,9 @@ export function ChatInput({
       agentKind: runtimeAgentKind ?? vendorKeyToAgentKind(vendorKey),
       model:
         initialModel ??
-        (isAwbSession ? awbCatalog.startModel : null) ??
-        localVendorDefaults.model,
+        (sessionId
+          ? ''
+          : ((isAwbSession ? awbCatalog.startModel : null) ?? localVendorDefaults.model)),
       providerId: initialProviderId ?? null,
       effort: initialEffort ?? localVendorDefaults.effort,
       fastMode: fastMode === true,
@@ -4548,7 +4552,7 @@ export function ChatInput({
   const dispatchSend = useCallback(
     async (deliveryMode: MessageDeliveryMode = 'queue') => {
       if (!editor) return;
-      if (disabled) return;
+      if (disabled || sessionModelLoading) return;
       // React 的 disabled 状态可能尚未完成下一帧渲染；同步读协调器兜住点击、快捷键、
       // 语音发送等所有入口，确保 host 已登记切换意图后才允许 maker:send。
       if (sessionId && hasPendingAgentSendDispatch(sessionId)) return;
@@ -5251,6 +5255,7 @@ export function ChatInput({
     [
       editor,
       disabled,
+      sessionModelLoading,
       sessionId,
       onSend,
       activeModel,
@@ -7225,7 +7230,7 @@ export function ChatInput({
   // 可见推荐本身就是一次可发送输入:按钮点击时会先把它同步写入正文,再走现有发送链。
   const canSend = hasComposerPayload || showRecommendationOverlay;
   const sendButtonDisabled = Boolean(
-    disabled ||
+    disabled || sessionModelLoading ||
     // 空態:当前 agent 无已连接来源 → Send 禁用(设计 Q7NYAD「send 置灰」),引导用户先去连接来源。
     noConnectedSource ||
     // 会话显式选中的来源已断开 → Send 禁用(trigger 同步显示「已断开」错误态说明原因)。
@@ -7820,7 +7825,8 @@ export function ChatInput({
                     <>{middleToolbarSlot}</>
                   ))}
                 <div className={useNarrowToolbar ? 'min-w-0 shrink' : undefined}>
-                  <ModelSelector
+                  {/* 已建任务的模型快照未到时不挂选择器:没有可信的标签,不能拿默认模型冒充。 */}
+                  {!sessionModelLoading && <ModelSelector
                     // 选中态一律是会话 / 草稿持有的 **wire model id**(sessions.model 或
                     // lastByVendor.model)。面板行的归一化 id 只活在面板内部 —— 从这里递进去
                     // 会让"当前选中的那一行"在合并行上错位,也会把归一化 id 顺着
@@ -7962,7 +7968,7 @@ export function ChatInput({
                     // composer 工具条(含新建对话框 create-agent)统一走脱身上浮 morph;
                     // settings/CreateWorker 不传该 prop → Radix 回退,不 morph。
                     useMorphPopover
-                  />
+                  />}
                 </div>
                 <div
                   className={
