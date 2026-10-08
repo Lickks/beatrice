@@ -1,9 +1,9 @@
 {
   "source": "apps/desktop/src/renderer/themes/colors.ts",
   "generatedBy": "packages/design-tokens/src/classify.ts",
-  "snapshotCount": 527,
+  "snapshotCount": 529,
   "categories": {
-    "literal": 253,
+    "literal": 255,
     "alias": 237,
     "hsl-triplet": 6,
     "runtime-derived-or-protected": 31
@@ -1036,6 +1036,22 @@
     },
     {
       "id": "search-match-fg",
+      "category": "literal",
+      "destination": "reference-candidate",
+      "lightKind": "hsl-triplet",
+      "darkKind": "hsl-triplet",
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "search-match-active-bg",
+      "category": "literal",
+      "destination": "reference-candidate",
+      "lightKind": "hsl-triplet",
+      "darkKind": "hsl-triplet",
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "search-match-active-fg",
       "category": "literal",
       "destination": "reference-candidate",
       "lightKind": "hsl-triplet",

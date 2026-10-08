@@ -4686,7 +4686,7 @@
       },
       "search-match-fg": {
         "$type": "color",
-        "$value": "{reference.themes.solarized-light.palette-TEXT_PRIMARY_HSL}"
+        "$value": "{reference.themes.solarized-light.value-search-match-fg}"
       },
       "secondary": {
         "$type": "color",
@@ -4771,6 +4771,10 @@
       "update-btn-text": {
         "$type": "color",
         "$value": "{reference.themes.solarized-light.palette-GREEN_PRIMARY}"
+      },
+      "search-match-bg": {
+        "$type": "color",
+        "$value": "{reference.themes.solarized-light.value-search-match-bg}"
       }
     }
   }
