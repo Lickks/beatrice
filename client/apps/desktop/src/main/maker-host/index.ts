@@ -95,8 +95,8 @@ import { createCommandConcurrencyGate } from './command-concurrency-gate.js';
 import {
   deriveAvailableModels,
   refreshCatalogDerivedModels,
-  resolveVerifiedContextWindow,
 } from './catalog-to-descriptors.js';
+import { resolveVerifiedContextWindow } from '../../shared/sessionContextWindow.js';
 import { getAwbModelContextWindow } from '../awb/modelCatalogSnapshot.js';
 import { clearChatgptBridgeCredentialCache } from './anthropic-responses-bridge-host.js';
 import {

@@ -21,8 +21,8 @@ import {
   refreshCatalogDerivedModels,
   resolvePiGatewayDescriptorProviderId,
   resolvePiRuntimeModelDescriptor,
-  resolveVerifiedContextWindow,
 } from '../catalog-to-descriptors.js';
+import { resolveVerifiedContextWindow } from '../../../shared/sessionContextWindow.js';
 import { sanitizeModelCatalogOverrides } from '../model-plane/localCatalogOverrides.js';
 
 function model(id: string, extra: Partial<CatalogModel> = {}): CatalogModel {
