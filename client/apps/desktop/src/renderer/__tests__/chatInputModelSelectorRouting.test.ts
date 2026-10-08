@@ -198,7 +198,8 @@ describe('ChatInput model source switching wiring', () => {
     // 快照取事务后的目标值(targetAgent / modelId / providerId 都是这次切过去的那一份)。
     expect(block).toContain('uid: favoriteUid,');
     expect(block).toContain('wireModelId: modelId,');
-    expect(block).toContain('engine: agentKindToVendor(targetAgent),');
+    // 锚点引擎走统一面板同一套映射(只有可选引擎 cc / codex,见 favoriteAnchorMemory)。
+    expect(block).toContain('engine: engineOfAgentKind(targetAgent),');
     expect(block).toContain('providerId,');
     // 勾选只认 uid(Chris 2026-08-20):不拿正在跑的来源去对副本。
     expect(chatInputSource).toContain('sessionFavoriteAnchor?.uid ?? null');
@@ -257,13 +258,15 @@ describe('ChatInput model source switching wiring', () => {
     expect(selectorBlock).not.toContain('rowModelId');
   });
 
-  it('sends null atomic effort for models with no ranks and keeps row Fast', () => {
+  // SET_MODEL 的 selection.effort 线上契约是 string(main 入闸校验);上游放宽为 null 的 main
+  // 半边未接,原子快照只取 Fast,深度沿用会话解析出的值。
+  it('keeps a string effort on the SET_MODEL wire and takes Fast from the atomic snapshot', () => {
     const modelStart = chatInputSource.indexOf('const performModelChange = useCallback(');
     const providerStart = chatInputSource.indexOf('const performProviderChange = useCallback(');
     const modelChange = chatInputSource.slice(modelStart, providerStart);
     expect(modelChange).toContain('composeAtomicModelSelection({');
-    expect(modelChange).toContain('effort: atomicEffort');
-    expect(modelChange).toContain('fastMode: atomicFast');
+    expect(modelChange).toContain('{ effort: newEffort, fastMode: atomicFast }');
+    expect(modelChange).not.toContain('effort: string | null');
     expect(modelChange).toContain('resolveRequestedEffort({');
 
     const providerChange = chatInputSource.slice(
@@ -272,8 +275,9 @@ describe('ChatInput model source switching wiring', () => {
     );
     expect(providerChange).toContain('reconciledFast?: boolean');
     expect(providerChange).toContain('reconciledFast !== undefined');
-    expect(providerChange).toContain('effort: atomicEffort');
-    expect(providerChange).toContain('effort: remoteAtomicEffort');
+    expect(providerChange).toContain('{ effort: eff, fastMode: restoredFast }');
+    expect(providerChange).toContain('{ effort: targetEffort, fastMode: restoredFast }');
+    expect(providerChange).not.toContain('effort: string | null');
 
     expect(chatInputSource).toContain(
       'handleProviderChange(providerId, modelId, effort, undefined, fast)',

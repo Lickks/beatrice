@@ -72,6 +72,7 @@ import { resolveDeviceLinkSubmission } from './deviceLinkCreateArgs';
 import { commitRemoteSessionHandoff } from './remoteSessionHandoff';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import { AgentSelect } from '@/components/new-chat/AgentSelect';
+import { isSelectableVendor } from '@/lib/agentVendors';
 import {
   dbToMakerAgentKind,
   normalizeDbAgentKind,
@@ -2066,7 +2067,8 @@ export function NewMakerDraftRoute() {
       providerId: string | null,
     ): void => {
       const anchor = draftFavoriteAnchorRef.current;
-      if (!anchor || !providerId) return;
+      // 草稿锚点只存在于可选引擎的槽里(见 getDraftFavoriteAnchor),这里同口径收窄。
+      if (!anchor || !providerId || !isSelectableVendor(engine)) return;
       // (wire id, 来源) 都必须与**本次实际提交值**逐字相等(2026-08-19 review P1:来源也是
       // 锚点身份 —— 提交前的校准 / 重路由把来源换掉时,收藏副本描述的已不是提交出去的那份)。
       if (anchor.wireModelId !== model || anchor.providerId !== providerId) return;

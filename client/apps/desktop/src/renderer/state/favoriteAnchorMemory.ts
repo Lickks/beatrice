@@ -48,6 +48,8 @@ import { useSyncExternalStore } from 'react';
 
 import { isSelectableVendor } from '@/lib/agentVendors';
 
+import type { DbAgentKind } from '../../shared/agentKindConversion';
+
 import type { ModelEngine } from './modelEnginePrefs';
 
 const STORAGE_KEY = 'xdt:favoriteAnchorMemory:v1';
@@ -204,16 +206,21 @@ function subscribe(cb: () => void): () => void {
 
 // ── 草稿槽 ────────────────────────────────────────────────────────────────────
 
-/** 读某个引擎的草稿锚点;没有 = 该引擎当前选中的是模型行。 */
-export function getDraftFavoriteAnchor(engine: ModelEngine): DraftFavoriteAnchor | null {
+/**
+ * 读某个引擎的草稿锚点;没有 = 该引擎当前选中的是模型行。入参是草稿 / DB 的引擎口径
+ * (含 Pi),统一选择器不接 Pi,不可选引擎没有槽,恒为 null。
+ */
+export function getDraftFavoriteAnchor(engine: DbAgentKind): DraftFavoriteAnchor | null {
+  if (!isSelectableVendor(engine)) return null;
   return load().drafts[engine] ?? null;
 }
 
 /** 写 / 清某个引擎的草稿锚点(`null` = 清)。无实际变化时短路,不落盘不通知。 */
 export function setDraftFavoriteAnchor(
-  engine: ModelEngine,
+  engine: DbAgentKind,
   anchor: DraftFavoriteAnchor | null,
 ): void {
+  if (!isSelectableVendor(engine)) return;
   const state = load();
   const current = state.drafts[engine] ?? null;
   const same =
@@ -302,7 +309,7 @@ export function useSessionFavoriteAnchor(sessionId: string | null): SessionFavor
 }
 
 /** React hook —— 某个引擎的草稿锚点快照(引用稳定性同上)。 */
-export function useDraftFavoriteAnchor(engine: ModelEngine): DraftFavoriteAnchor | null {
+export function useDraftFavoriteAnchor(engine: DbAgentKind): DraftFavoriteAnchor | null {
   return useSyncExternalStore(
     subscribe,
     () => getDraftFavoriteAnchor(engine),

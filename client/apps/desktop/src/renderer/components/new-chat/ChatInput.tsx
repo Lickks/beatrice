@@ -103,6 +103,7 @@ import {
 } from '@/contexts/dataOwnerGeneration';
 import { subscribeSessionLinkInsert } from '@/lib/composerActionsBus';
 import { resolveComposerModelSelection } from './composerModelSelection';
+import { engineOfAgentKind } from './unifiedModelSelection';
 import {
   ModelSelector,
   resolveRemoteModelListStatus,
@@ -308,7 +309,7 @@ import {
 } from '@/../shared/awbProfile';
 import { isAwbProductModeEnabled } from '@/../shared/awbProductMode';
 import { AWB_PROVIDER_ID, catalogContainsModel } from '@/../shared/awbRemoteCatalog';
-import { isSelectableVendor } from '@/lib/agentVendors';
+import { isSelectableVendor, type SelectableVendor } from '@/lib/agentVendors';
 import { chatEligibleSourcesForModel, effectiveSourceIdForModel } from '@cindy/model-providers';
 import {
   deriveModelsFromProviders,
@@ -6106,7 +6107,7 @@ export function ChatInput({
               ? {
                   uid: favoriteUid,
                   wireModelId: modelId,
-                  engine: agentKindToVendor(targetAgent),
+                  engine: engineOfAgentKind(targetAgent),
                   providerId,
                 }
               : null,
@@ -6210,7 +6211,7 @@ export function ChatInput({
       /** 选中引擎的 **wire model id** —— 唯一可发送、可当记忆键的那个 id。 */
       modelId: string;
       effort?: Effort;
-      engine: 'cc' | 'codex' | 'pi';
+      engine: SelectableVendor;
       fast: boolean;
       favoriteUid: string | null;
       /** 行的归一化 id(面板行身份)。草稿层不消费,更不作为发送 id。 */
@@ -6303,7 +6304,7 @@ export function ChatInput({
         rememberedEffort: getRememberedEffort(newModelId),
       });
       const restoredFast = resolveFast(newModelId, effectiveSourceId);
-      const { effort: atomicEffort, fastMode: atomicFast } = composeAtomicModelSelection({
+      const { fastMode: atomicFast } = composeAtomicModelSelection({
         efforts,
         effort: newEffort,
         fastSupported: modelFastSupported(newModelId, effectiveSourceId),
@@ -6368,12 +6369,9 @@ export function ChatInput({
                 newModelId,
                 selectedProviderId,
                 expectedAgentSwitchRevision,
-                useAtomicSelection
-                  ? ({
-                      effort: atomicEffort,
-                      fastMode: atomicFast,
-                    } as { effort: string | null; fastMode: boolean })
-                  : undefined,
+                // SET_MODEL 的 selection.effort 线上契约是 string(main 侧入闸校验);上游放宽为
+                // null 的 main 半边未接,这里沿用会话解析出的深度,Fast 取原子快照。
+                useAtomicSelection ? { effort: newEffort, fastMode: atomicFast } : undefined,
               );
               if (remoteSetModelResult?.superseded) {
                 if (isSourceSessionCurrent()) setPendingRemoteSwitch(null);
@@ -6425,10 +6423,7 @@ export function ChatInput({
               newModelId,
               undefined,
               expectedAgentSwitchRevision,
-              { effort: atomicEffort, fastMode: atomicFast } as {
-                effort: string | null;
-                fastMode: boolean;
-              },
+              { effort: newEffort, fastMode: atomicFast },
             );
             if (setModelResult?.superseded) {
               rollbackModelAfterPersistFailure = null;
@@ -6821,7 +6816,7 @@ export function ChatInput({
         // session 状态保护,只有切到目标 (来源, 模型) 时才应用这个预设。
         // resolveSwitchEffort / resolveFast 内部已按目标模型支持的档位校验、不支持 fast 的模型恒 false。
         const targetEffort = resolveSwitchEffort(targetModel, newProviderId, reconciledEffort);
-        const { effort: remoteAtomicEffort, fastMode: restoredFast } = composeAtomicModelSelection({
+        const { fastMode: restoredFast } = composeAtomicModelSelection({
           efforts: resolveModelEfforts(targetModel, newProviderId).efforts,
           effort: targetEffort,
           fastSupported: modelFastSupported(targetModel, newProviderId),
@@ -6850,12 +6845,7 @@ export function ChatInput({
             targetModel,
             newProviderId,
             expectedAgentSwitchRevision,
-            useAtomicSelection
-              ? ({
-                  effort: remoteAtomicEffort,
-                  fastMode: restoredFast,
-                } as { effort: string | null; fastMode: boolean })
-              : undefined,
+            useAtomicSelection ? { effort: targetEffort, fastMode: restoredFast } : undefined,
           );
           if (remoteSetModelResult?.superseded) {
             if (isSourceSessionCurrent()) {
@@ -6919,7 +6909,7 @@ export function ChatInput({
             reconciledFast !== undefined
               ? reconciledFast
               : resolveFast(modelId, newProviderId);
-          const { effort: atomicEffort, fastMode: restoredFast } = composeAtomicModelSelection({
+          const { fastMode: restoredFast } = composeAtomicModelSelection({
             efforts: resolveModelEfforts(modelId, newProviderId).efforts,
             effort: eff,
             fastSupported: modelFastSupported(modelId, newProviderId),
@@ -6941,10 +6931,7 @@ export function ChatInput({
             modelId,
             newProviderId,
             expectedAgentSwitchRevision,
-            { effort: atomicEffort, fastMode: restoredFast } as {
-              effort: string | null;
-              fastMode: boolean;
-            },
+            { effort: eff, fastMode: restoredFast },
           );
           if (setModelResult?.superseded) {
             rollbackProviderAfterPersistFailure = null;

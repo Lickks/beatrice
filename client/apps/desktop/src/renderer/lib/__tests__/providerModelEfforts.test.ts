@@ -223,7 +223,7 @@ describe('resolveProviderModelEfforts', () => {
       /resolveModelEfforts\(\s*newModelId,\s*effectiveSourceId,?\s*\)/,
     );
     expect(source.slice(providerChangeStart, providerChangeEnd)).toContain(
-      '{ effort: atomicEffort, fastMode: restoredFast }',
+      '{ effort: eff, fastMode: restoredFast }',
     );
   });
 });

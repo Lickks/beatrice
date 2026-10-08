@@ -988,8 +988,9 @@ describe('ChatInput 的入口门控与调用路由', () => {
       'expectedAgentSwitchRevision !== undefined || remoteAtomicModelSelectionSupported',
     );
     // 696b692ce:点选档位 / Fast 按 composeAtomicModelSelection 的原子快照写入。
-    expect(source).toContain('effort: atomicEffort,');
-    expect(source).toContain('effort: remoteAtomicEffort,');
+    // selection.effort 线上契约是 string,深度沿用解析值,Fast 取原子快照。
+    expect(source).toContain('? { effort: newEffort, fastMode: atomicFast }');
+    expect(source).toContain('? { effort: targetEffort, fastMode: restoredFast }');
     expect(source).toContain('if (!useAtomicSelection) {');
     expect(source).toContain('if (remoteSetModelResult?.superseded) {');
     expect(source).toContain('if (setModelResult?.superseded) {');
