@@ -111,19 +111,23 @@
   "matches": [
    {
     "value": "#417CDD",
-    "before": "color:\\s*['\\\"]"
+    "before": "color:\\s*['\\\"]",
+    "object": "VARIANT_MAP.info"
    },
    {
     "value": "#2AAE5B",
-    "before": "color:\\s*['\\\"]"
+    "before": "color:\\s*['\\\"]",
+    "object": "VARIANT_MAP.success"
    },
    {
     "value": "#F3A115",
-    "before": "color:\\s*['\\\"]"
+    "before": "color:\\s*['\\\"]",
+    "object": "VARIANT_MAP.warning"
    },
    {
     "value": "#D91F37",
-    "before": "color:\\s*['\\\"]"
+    "before": "color:\\s*['\\\"]",
+    "object": "VARIANT_MAP.error"
    }
   ],
   "reviewDate": "2026-09-17",
