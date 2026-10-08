@@ -106,7 +106,6 @@ apps/desktop/src/renderer/components/settings/CollaborationSection.tsx
 apps/desktop/src/renderer/components/settings/AgentResourceSection.tsx
 apps/desktop/src/renderer/components/settings/GitSafetySection.tsx
 apps/desktop/src/renderer/components/settings/ExperimentalSection.tsx
-apps/desktop/src/renderer/components/settings/SubagentModelSection.tsx
 apps/desktop/src/renderer/components/settings/TerminalShellSection.tsx
 apps/desktop/src/renderer/components/settings/contacts/*
 # 读本机 ~/.ssh 的远程主机页,产品模式换成 AwbRemoteHostsSection

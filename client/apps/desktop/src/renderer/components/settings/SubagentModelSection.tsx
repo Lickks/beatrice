@@ -37,6 +37,8 @@ import { deriveModelsFromProviders } from '@/lib/providerModels';
 import { toast } from '@/lib/toast';
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import {
+  clearProviderModelEffort,
+  clearProviderModelFast,
   getProviderModelEffort,
   getProviderModelFast,
   setProviderModelEffort,
@@ -68,6 +70,9 @@ const CODEX_SUBAGENT_MODEL_MEMORY: ModelMemoryAccessors = {
   setEffort: setProviderModelEffort,
   getFast: getProviderModelFast,
   setFast: setProviderModelFast,
+  // 「恢复推荐」删记忆键(而不是把这一版目录默认快照写回),与标准模型面板同语义。
+  clearEffort: clearProviderModelEffort,
+  clearFast: clearProviderModelFast,
 };
 
 type SubagentAgentKind = 'claude-code' | 'codex';
@@ -601,6 +606,7 @@ export function SubagentModelSection() {
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 flex-col gap-1">
                   <p
+                    id="settings-search-settings-subagentModels-smartRouting-label"
                     className="text-13 font-medium text-[var(--settings-section-sublabel)]"
                     style={{ letterSpacing: '0.12px' }}
                   >
