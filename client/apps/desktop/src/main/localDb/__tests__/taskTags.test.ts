@@ -14,19 +14,19 @@ describe('task labels transactions', () => {
     );
     db.exec(
       readFileSync(
-        new URL('../../../../drizzle/0109_task_tags.sql', import.meta.url),
+        new URL('../../../../drizzle/0106_task_tags.sql', import.meta.url),
         'utf8',
       ),
     );
     db.exec(
       readFileSync(
-        new URL('../../../../drizzle/0110_task_tags_sort_order.sql', import.meta.url),
+        new URL('../../../../drizzle/0107_task_tags_sort_order.sql', import.meta.url),
         'utf8',
       ),
     );
     db.exec(
       readFileSync(
-        new URL('../../../../drizzle/0111_backfill_task_tag_order.sql', import.meta.url),
+        new URL('../../../../drizzle/0108_backfill_task_tag_order.sql', import.meta.url),
         'utf8',
       ),
     );
@@ -34,7 +34,7 @@ describe('task labels transactions', () => {
   beforeEach(() =>
     db.exec(
       readFileSync(
-        new URL('../../../../drizzle/0112_task_tags_name_customized.sql', import.meta.url),
+        new URL('../../../../drizzle/0109_task_tags_name_customized.sql', import.meta.url),
         'utf8',
       ),
     ),

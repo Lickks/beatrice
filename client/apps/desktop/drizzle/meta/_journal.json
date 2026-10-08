@@ -715,6 +715,62 @@
       "when": 1789641757409,
       "tag": "0101_slippery_jack_murdock",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1789641817409,
+      "tag": "0102_add_session_list_preview_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "6",
+      "when": 1789641877409,
+      "tag": "0103_schedule_session_latest_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "6",
+      "when": 1789641937409,
+      "tag": "0104_writable_dirs",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "6",
+      "when": 1789641997409,
+      "tag": "0105_schedule_model_harness",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "6",
+      "when": 1789642057409,
+      "tag": "0106_task_tags",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "6",
+      "when": 1789642117409,
+      "tag": "0107_task_tags_sort_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "6",
+      "when": 1789642177409,
+      "tag": "0108_backfill_task_tag_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "6",
+      "when": 1789642237409,
+      "tag": "0109_task_tags_name_customized",
+      "breakpoints": true
     }
   ]
 }
