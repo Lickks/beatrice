@@ -5760,7 +5760,9 @@ export class CodexAgent extends BaseAgent {
         // Install while the thread is created/resumed: a later switch to Auto
         // changes the turn reviewer without rebuilding this thread config.
         ...nativeContinuationConfig,
-        ...(readonlyReferenceDirsSupported ? readonlyReferencesConfig : {}),
+        // Only define the readonly-references profile when this thread selects it
+        // (review threads use their own profile; bypass / no extra dirs use sandbox).
+        ...(shouldUseReadonlyReferencesProfile() && !reviewMode ? readonlyReferencesConfig : {}),
         ...(reviewMode ? reviewPermissionsConfig : {}),
         ...(reviewMode
           ? {
