@@ -53,6 +53,7 @@ test("the Windows notice is Windows-scoped and discloses restricted components s
   assert.match(windows, /ripgrep \(bundled binary\) \d/);
   assert.doesNotMatch(windowsRestricted, /@codesandbox\/nodebox/);
   assert.doesNotMatch(windowsRestricted, /Sustainable Use License/);
+  assert.match(windowsRestricted, /Microsoft Visual C\+\+ Runtime/);
   assert.doesNotMatch(windows, /@codesandbox\/nodebox@0\.1\.8 —/);
 });
 

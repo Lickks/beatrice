@@ -529,6 +529,19 @@ function readToolVersion(tool) {
   }
 }
 
+function readWindowsUpdaterRuntimeVersion() {
+  return readJson(
+    path.join(
+      REPO_ROOT,
+      "apps",
+      "desktop",
+      "resources",
+      "cindy-updater-runtime",
+      "manifest.json",
+    ),
+  ).version;
+}
+
 function bundledComponent(component) {
   return { ecosystem: "bundled", ...component };
 }
@@ -1182,6 +1195,16 @@ const projectClosure = mergeClosures(projectNpm, desktopClosure);
 auditArtifact("project-aggregate", projectClosure, desktopManual);
 
 const restrictedManualEntries = [
+  {
+    ecosystem: "bundled",
+    name: "Microsoft Visual C++ Runtime (Windows updater app-local DLLs)",
+    version: readWindowsUpdaterRuntimeVersion(),
+    license: "LicenseRef-Microsoft-Visual-Studio-Distributable-Code",
+    category: "proprietary",
+    url: "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution",
+    note: "Bundled only with the Windows x64 updater; not covered by Cindy's Apache-2.0 license. Exact Microsoft source, hashes, sizes and signer identities are recorded in apps/desktop/resources/cindy-updater-runtime/manifest.json.",
+    artifacts: ["desktop-win"],
+  },
   {
     ecosystem: "bundled",
     name: "Claude Code CLI",

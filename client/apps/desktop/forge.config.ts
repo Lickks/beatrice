@@ -19,6 +19,10 @@ import {
 import { stagePackagedThirdPartyNotices } from './forge-third-party-notices';
 import { READ_SHEET_RUNTIME_PACKAGES } from '../../packages/lizi-mcps/src/cindy-docs/readSheetRuntimeDeps';
 import { reviewPdfRuntimePackages } from './src/main/reviewer/reviewPdfRuntimeDeps';
+import {
+  validateBundledWindowsUpdaterRuntime,
+  WINDOWS_UPDATER_RUNTIME_DIRECTORY,
+} from './src/main/windowsUpdaterPrerequisites';
 
 const _require = createRequire(__filename);
 
@@ -669,6 +673,9 @@ function extraResourcesForTarget(): string[] {
     // cindy-updater.exe:Rust + Tauri 产出,由 buildCindyUpdater 在 prePackage 阶段
     // 构建并写入 resources/。
     `resources/${UPDATER_EXE}`,
+    // 更新器的 app-local VC++ Runtime(vcruntime140*.dll + manifest/NOTICE),
+    // prePackage 先按 manifest 校验 sha256 再打包。
+    `resources/${WINDOWS_UPDATER_RUNTIME_DIRECTORY}`,
     'resources/icon.png',
     'resources/chibi',
     'resources/tools',
@@ -848,6 +855,12 @@ const config: ForgeConfig = {
     // the package — guarantees the shipped updater matches HEAD.
     prePackage: async (_forgeConfig, platform, arch) => {
       assertWindowsX64Target(platform, arch);
+      const runtimeManifest = validateBundledWindowsUpdaterRuntime(
+        path.join(__dirname, 'resources'),
+      );
+      console.log(
+        `[forge:prePackage] verified Windows updater app-local Runtime ${runtimeManifest.version} x64`,
+      );
       buildCindyUpdater();
       stageRipgrep();
     },
