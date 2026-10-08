@@ -2728,7 +2728,6 @@ function ExpandedView({
         railPanelStore.closeAll();
         await refreshKnownAwbProjects();
         await refreshSessions();
-        void refreshWorktrees();
         if (viewedSessionId && removed.has(viewedSessionId)) {
           const redirectRoute = await resolveSessionRemovalRedirect(
             removed,
@@ -2750,7 +2749,6 @@ function ExpandedView({
       handleClearSelection,
       navigate,
       refreshSessions,
-      refreshWorktrees,
       resolveSessionRemovalRedirect,
       t,
       viewedSessionId,
