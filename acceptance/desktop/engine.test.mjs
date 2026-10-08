@@ -1,4 +1,4 @@
-// 会话内换引擎：D-35 已建 Claude 会话在模型选择器里选 Codex 的模型 → 弹确认，确认后下一条由 Codex 回复 [A]。
+// 会话内换引擎：D-35 已建 Claude 会话在模型选择器里先选 Codex、再选模型 → 弹确认，确认后下一条由 Codex 回复 [A]。
 // 「由 Codex 回复」经节点接口独立核对：这一轮的回答出现在 operator 的 Codex 会话记录里。
 import assert from 'node:assert/strict';
 import {
@@ -63,21 +63,17 @@ test(acc.case('D-35', '已建 Claude 会话在模型选择器里选 Codex 模型
   await stream.getByText(q1.answer, { exact: true }).first().waitFor({ timeout: 120_000 });
   await waitSessionIdle(page, id);
 
-  // 会话内的模型选择器默认只列当前引擎；换到「全部」再选 Codex 的那一行。
+  // 会话内的模型选择器只列当前引擎：先在顶部分段点 Codex（弹确认），确认后再选 Codex 的模型。
   await closeMenus(page);
   await page.getByRole('button', { name: /^选择模型/ }).click();
   const list = page.getByRole('listbox', { name: '模型列表' });
   await list.waitFor();
-  const all = page.getByRole('button', { name: '全部', exact: true }).first();
-  if (await all.count()) await press(all);
-  const codexRow = list.getByRole('group', { name: /Codex/ }).getByRole('option').filter({ hasText: FAST_MODEL })
-    .or(list.getByRole('option').filter({ hasText: FAST_MODEL }).filter({ hasText: /Codex/ }))
-    .first();
-  await press(codexRow);
+  await press(page.getByRole('tab', { name: 'Codex', exact: true }).first());
   const confirm = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: /切换|引擎|Agent/ }).last();
   await confirm.waitFor({ timeout: 10_000 });
   await press(confirm.getByRole('button', { name: /^(切换 Agent|切换|确认)/ }).first());
   await confirm.waitFor({ state: 'hidden', timeout: 15_000 });
+  await press(list.getByRole('option').filter({ hasText: new RegExp(`^${FAST_MODEL}`) }).first());
 
   const q2 = question();
   await sendChatMessage(page, q2.text);
