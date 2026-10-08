@@ -1,10 +1,10 @@
 {
   "source": "apps/desktop/src/renderer/themes/colors.ts",
   "generatedBy": "packages/design-tokens/src/classify.ts",
-  "snapshotCount": 526,
+  "snapshotCount": 527,
   "categories": {
     "literal": 253,
-    "alias": 236,
+    "alias": 237,
     "hsl-triplet": 6,
     "runtime-derived-or-protected": 31
   },
@@ -574,6 +574,18 @@
       "aliasOf": {
         "light": "surface-on-card",
         "dark": "surface-on-card"
+      },
+      "modeledAsSemantic": false
+    },
+    {
+      "id": "switch-thumb-on",
+      "category": "alias",
+      "destination": "semantic-or-component-candidate",
+      "lightKind": "alias",
+      "darkKind": "alias",
+      "aliasOf": {
+        "light": "background",
+        "dark": "background"
       },
       "modeledAsSemantic": false
     },
