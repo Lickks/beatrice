@@ -10,7 +10,7 @@ Node 是执行节点，用户的 agent、工作区、会话都在这里跑。共
 | CP 已在线，加一台新 Node | 第 1 节走一遍，差异见第 2 节 |
 | 已有 Node，升级到新版本 | 第 3 节 |
 
-**生产的 Claude 引擎恒为 Claude 订阅模式**，第 1 节的 Claude 登录与同步是必经环节。Codex 的认证模式与凭据独立，Claude 同步不会配置 Codex；生产启用 Codex 时也必须完成下文的 ChatGPT 订阅凭据导入和 Codex 模式设置。
+**生产的 Claude 引擎恒为 Claude 订阅模式**，第 1 节的 Claude 登录与同步是必经环节。Codex 的认证模式与凭据独立，Claude 同步不会配置 Codex；生产启用 Codex 时还要完成物理机 Codex 登录（1.2 末尾）和 1.10 的同步、验证与模式设置。
 
 ## 1. 全新机器部署
 
@@ -42,6 +42,17 @@ sysctl kernel.apparmor_restrict_unprivileged_userns    # 应为 0
 把这份凭据灌进平台、并切到订阅模式，要等容器就绪之后做，见 [1.9](#19-启用订阅认证生产必经)。
 
 订阅模式的出网要求与代理配置见[附录 B](#附录-b-claude-订阅与出网)。
+
+#### 物理机 Codex 登录（启用 Codex 时必经）
+
+Codex 走 ChatGPT 订阅，凭据来源与 Claude 同一个做法：物理机登录一次，整目录挂进容器。
+
+1. **【人工】** 在 Node 物理机用运维账号执行 `codex login`。这是交互式浏览器登录，由 ChatGPT 订阅账号的持有人完成；物理机没有浏览器时用 `codex login --device-auth`，持有人在任意设备打开它显示的地址、输入一次性代码。拿不到账号授权就暂停 Codex 上线，不要自行改用网关。
+2. 记下该账号家目录下 `.codex` 的绝对路径（下文按 `/home/devops/.codex` 举例），起容器时整目录挂到 `/codex-login`。**不要挂单个 `auth.json`**，原因与 `.claude` 相同。
+3. 这份登录**专供平台使用**：登录后不要在这台物理机上日常使用 codex。节点续期时会写回同一份 `auth.json`，物理机上的 codex 同时续期可能让对方的 refresh token 作废。
+4. **每台 Node 各用一份登录**，不要让多个 Node 挂同一个目录（例如共享存储上的同一份 `.codex`），同样会互相作废。
+
+在平台里同步、验证这份登录并切到订阅模式，要等容器就绪之后做，见 [1.10](#110-codex-chatgpt-订阅认证启用-codex-时必经)。出网要求见[附录 C](#附录-c-codex-订阅与出网)。
 
 ### 1.3 节点身份（不用提前建）
 
@@ -128,6 +139,7 @@ docker run -d \
   -v /etc/beatrice/mysql-ca.pem:/run/secrets/mysql-ca.pem:ro \
   -v /etc/beatrice/node-token.pub:/keys/node-token.pub:ro \
   -v /home/devops/.claude:/root/.claude \
+  -v /home/devops/.codex:/codex-login \
   beatrice-execution-node:<版本>
 ```
 
@@ -142,6 +154,7 @@ docker run -d \
 | `-v .../mysql-ca.pem:ro` | 连不上 MySQL |
 | `-v .../node-token.pub:ro` | 永远不就绪（`token_verifier` 为 false） |
 | `-v /home/devops/.claude:/root/.claude` | **不要加 `:ro`**。节点刷新订阅时要写回同一份凭据并创建 `.oauth_refresh.lock`，只读会让续期失败 |
+| `-v /home/devops/.codex:/codex-login` | 启用 Codex 时必加，不启用可以省略。挂整个目录、**不要加 `:ro`**：节点续期时由 codex 把新凭据写回 `auth.json`，只读会让续期失败。多个 Node 不要挂同一份登录目录。容器内路径要换时用环境变量 `AWB_CODEX_LOGIN_DIR` 指定 |
 
 `--restart` 按现场规范可改。宿主 AppArmor 那两个开关见 1.1，容器内 `apparmor=unconfined` 不够。
 
@@ -213,88 +226,39 @@ curl -s -X POST http://127.0.0.1:8788/rpc \
 
 ### 1.10 Codex ChatGPT 订阅认证（启用 Codex 时必经）
 
-Claude 宿主登录同步只读取 `/root/.claude`，不导入 Codex。客户端的 Codex 登录写在用户 PC 本机，也不会写入 Node 的平台凭据。本版 Codex 不读取宿主 `~/.codex` 挂载；生产配置采用下面的**节点平台凭据人工导入**，不要把凭据放进 operator 工作区。
+Codex 的凭据就是 1.2 末尾在物理机登录、挂到容器 `/codex-login` 的那份 `~/.codex`。节点不另存副本，每次用时现读这份文件；access token 快到期或被拒时，节点以该目录属主的身份起一个临时 codex 进程续期，新凭据由 codex 写回同一份 `auth.json`。用户的 Codex 会话只拿到短期 access token，拿不到 refresh token，也看不到这个目录。客户端的 Codex 登录写在用户 PC 本机，与这里无关。
 
-凭据来源是现场批准使用的 ChatGPT 订阅账号，由账号持有人交互授权；拿不到账号授权就暂停 Codex 上线，不能自行改为网关。以下在 **Node 主机**执行，容器名、env 文件和镜像 tag 换成该 Node 的实际值。已有服务应先暂停该 Node 的用户访问和自动任务、等任务结束再停服；导入期间必须保持此 Node 停止，以免与后台刷新并发写入或继续使用内存里的旧凭据。
+和 1.9 一样，下面几步要等节点就绪后做，命令都在 **CP 主机使用 CP Admin token** 执行。
 
-```bash
-docker stop beatrice-node-01
-docker run --rm -it --user 0:0 \
-  --volumes-from beatrice-node-01 \
-  --env-file /etc/beatrice/node-01.env \
-  -e CODEX_HOME=/run/beatrice-codex-login \
-  --tmpfs /run/beatrice-codex-login:rw,mode=0700,uid=0,gid=0 \
-  --entrypoint /bin/bash beatrice-execution-node:1.2.0
-```
-
-上面打开的是一次性 root 运维容器，共用该 Node 的数据卷；Node 主服务仍停止。**【人工】** 在这个容器 shell 内用镜像自带的 CLI 登录，由账号持有人在浏览器完成设备授权（相关外网由现场放行）：
+1. 确认挂载：在 Node 主机执行 `docker exec beatrice-node-01 ls -l /codex-login/auth.json`，文件应存在。不存在就回查 `-v` 是否漏了、路径是否指向登录用的那个账号。
+2. 同步登录（`node_id` 同 1.9）：
 
 ```bash
-/opt/awb/codex/packages/standalone/current/codex login --device-auth
+curl -s -X POST http://127.0.0.1:8788/rpc \
+  -H "Authorization: Bearer $AWB_ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"method":"admin_node_codex_credential_sync","params":{"node_id":"<node_id>"}}'
 ```
 
-登录输出的验证地址和一次性代码由持有人当场使用；原生 `auth.json` 来自显式设置的 `CODEX_HOME=/run/beatrice-codex-login`，不是宿主或 operator 的 HOME。登录成功后，在**同一个容器 shell**执行下面的转换。原生文件把凭据放在 `tokens` 内，节点平台文件读取顶层字段，不能直接复制；到期时间取访问令牌 JWT 的 `exp`（秒），转换为 `expiresAt`（毫秒）。缺字段、缺有效到期时间或已过期就停止，重新登录，不猜到期时间、不打印令牌。
+返回 `result.synced.configured=true` 表示节点读到了这份登录，`result.synced.plan_type` 是订阅档位。`result.subscription.host_store.writable` 应为 `true`，为 `false` 时 `reason` 会说明原因，通常是误加了 `:ro`。同步只重新读一次挂载的登录，不切模式；如果 Codex 已经是订阅模式，它还会停掉正在运行的 Codex 进程，让下一次会话按新账号启动。
+
+3. 验证：
 
 ```bash
-python - <<'PY'
-import base64
-import json
-import os
-import tempfile
-import time
-from pathlib import Path
-
-assert os.geteuid() == 0, "必须由容器 root 导入"
-source = Path(os.environ["CODEX_HOME"]) / "auth.json"
-tokens = json.loads(source.read_text(encoding="utf-8"))["tokens"]
-fields = ("access_token", "refresh_token", "id_token", "account_id")
-if any(not isinstance(tokens.get(k), str) or not tokens[k].strip() for k in fields):
-    raise SystemExit("缺少 ChatGPT OAuth 必需字段，请重新登录")
-payload = {k: tokens[k].strip() for k in fields}
-try:
-    part = payload["access_token"].split(".")[1]
-    claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-    expiry = claims["exp"]
-    assert isinstance(expiry, (int, float)) and not isinstance(expiry, bool)
-    assert expiry > time.time()
-except (IndexError, KeyError, ValueError, AssertionError):
-    raise SystemExit("访问令牌缺有效 JWT exp 或已过期，请重新登录")
-payload["expiresAt"] = int(expiry * 1000)
-root = Path(os.environ["AWB_DATA_DIR"])
-assert root.is_absolute() and root.is_dir(), "核对原 Node 的持久化数据卷"
-directory = root / "codex-auth"
-directory.mkdir(mode=0o700, exist_ok=True)
-os.chown(directory, 0, 0)
-os.chmod(directory, 0o700)
-target = directory / "_platform_chatgpt_oauth.json"
-if target.exists():
-    backup = directory / ("_platform_chatgpt_oauth.before-import-" + time.strftime("%Y%m%dT%H%M%S") + ".json")
-    backup_fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(backup_fd, "wb") as handle:
-        os.fchown(handle.fileno(), 0, 0)
-        os.fchmod(handle.fileno(), 0o600)
-        handle.write(target.read_bytes())
-        handle.flush()
-        os.fsync(handle.fileno())
-fd, name = tempfile.mkstemp(prefix=".import-", dir=directory)
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        os.fchown(handle.fileno(), 0, 0)
-        os.fchmod(handle.fileno(), 0o600)
-        json.dump(payload, handle)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(name, target)
-finally:
-    Path(name).unlink(missing_ok=True)
-print("Codex 平台订阅凭据已导入；未输出令牌")
-PY
-stat -c '%u:%g %a %n' "$AWB_DATA_DIR/codex-auth" "$AWB_DATA_DIR/codex-auth/_platform_chatgpt_oauth.json"
+curl -s -X POST http://127.0.0.1:8788/rpc \
+  -H "Authorization: Bearer $AWB_ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"method":"admin_node_codex_credential_verify","params":{"node_id":"<node_id>"}}'
 ```
 
-`stat` 应显示目录 `0:0 700`、平台文件 `0:0 600`。覆盖已有凭据前，脚本在同一受限目录生成 `before-import` 备份（root:root、0600）；由运维按凭据备份规范保管，不再拿它启动其他 CLI 刷新。只有节点 root 读取平台完整凭据；operator 使用节点派生的凭据，不把 refresh token 给用户。失败时保持 Node 停服，核对后重试。成功后 `exit` 退出一次性容器；容器移除时临时登录目录随 tmpfs 清除，避免留下第二个可刷新的凭据副本。
+节点会真起一次 codex 向 OpenAI 查询账号与余量。`result.verify.ok=true` 才算通过，`result.verify.detail` 形如 `chatgpt account, plan=plus`；失败时 `detail` 给出原因，出网问题先过一遍[附录 C](#附录-c-codex-订阅与出网)。
 
-回到 **Node 主机 shell** 执行 `docker start beatrice-node-01`。这次重启清除节点进程的凭据缓存；直接在运行中覆盖文件不会可靠生效。随后在 CP 管理端「设置 → 模型与认证」将 **Codex** 模式单独设为 `claude_subscription` 并保存（本版两个引擎共用这个订阅模式值，Codex 对应 ChatGPT 订阅，并非 Claude 账号）。等待配置同步到该 Node，再核对 Codex 订阅状态为「已配置」、具有 refresh token 且到期时间合理。用分配到该 Node 的验收账号发送一次 Codex 请求，成功后才恢复该 Node 的访问和自动任务。每台启用 Codex 的 Node 都要分别完成授权导入与验收；`/ready` 就绪不等于 Codex 认证成功。
+4. 切 Codex 认证模式：在管理端「设置 → 模型与认证」把 **Codex** 的模式设为 `claude_subscription` 并保存。两个引擎共用这个模式值，对 Codex 来说就是 ChatGPT 订阅，并非 Claude 账号。切换会停掉正在运行的 Codex 进程。只同步不切模式，Codex 会话仍然走网关。
+5. 用分配到该 Node 的验收账号发一次 Codex 请求，能正常回复才算完成。管理端「节点详情 → 模型与认证」里能看到 Codex 卡片和「Codex 订阅余量」卡片，余量应显示已用百分比。
+
+上面第 2、3 步也可以在管理端「节点详情 → 模型与认证」的 Codex 卡片上点「从节点 Codex 登录同步」「验证凭据」完成。同一张卡片上的「清除凭据」会删掉挂载目录里的 `auth.json`，物理机那份登录随之失效，之后要在物理机重新 `codex login` 再同步；不是换账号就不要点。
+
+每台启用 Codex 的 Node 都要分别完成登录、同步、验证与验收；`/ready` 就绪不等于 Codex 认证成功。
+
+**曾按旧版手册手工导入过 Codex 凭据的 Node**：升级后不用重新导入。容器没挂 `/codex-login` 时，节点会自动把原来导入的凭据迁到 `/data/codex-login/auth.json` 继续使用，并删除旧的导入文件；旧凭据缺字段（如 refresh token、id token）时不迁移，节点日志里会有 `legacy codex credential is incomplete`，此时按本节从头配置。迁移后的凭据只在节点数据卷里，物理机上没有对应的登录，建议找机会改成挂载：按 1.2 末尾登录，起容器时加上 `/codex-login` 挂载，再做一次第 2、3 步。挂了 `/codex-login` 就以挂载为准，迁移过的那份不再使用。
 
 ### 1.11 端到端验证
 
@@ -336,7 +300,7 @@ stat -c '%u:%g %a %n' "$AWB_DATA_DIR/codex-auth" "$AWB_DATA_DIR/codex-auth/_plat
 
 注意事项:
 - 数据目录 `/data` 下是各 operator 的工作区、状态和已下载的引擎版本，换卷等于清空用户数据。
-- `/root/.claude` 的挂载必须保持读写且指向物理机同一目录，否则订阅凭证会在升级后失联。
+- `/root/.claude` 的挂载必须保持读写且指向物理机同一目录，否则订阅凭证会在升级后失联。启用了 Codex 的 Node，`/codex-login` 的挂载同理。
 - 宿主 AppArmor 开关是宿主级的，升级容器镜像不影响；但**宿主包升级可能重新启用 `bwrap-userns-restrict`**，升级宿主后回查一次 1.1 的验证命令。
 - 旧版 Node 不支持新版 schema。确需恢复时，保持访问关闭、停掉 CP 与全部 Node，按恢复方案同时恢复第 3 步的全部数据库、各角色 `/data`、外部凭据挂载和对应旧镜像；不要让旧镜像直接连接已升级的库。
 
@@ -434,3 +398,24 @@ curl -s -o /dev/null -w '%{http_code}\n' -m 15 -X POST \
 HTTPS_PROXY=http://<代理地址>:<端口>
 NO_PROXY=127.0.0.1,localhost,<CP 内网域名>,<MySQL 私网地址>
 ```
+
+## 附录 C Codex 订阅与出网
+
+### 刷新机制
+
+Codex 订阅凭据的续期由容器内的 codex 自己完成：节点以 `/codex-login` 目录属主的身份起一个临时 codex 进程，让它续期并写回 `auth.json`，节点只看 access token 有没有换代。所以现场要保证：
+
+- `/codex-login` 整目录读写挂载（见 1.6）。
+- 物理机上不同时使用这份登录，多个 Node 不共用同一个登录目录（见 1.2 末尾）。
+- 节点能直接访问 `chatgpt.com`（会话、余量、模型目录）和 `auth.openai.com`（续期）。
+
+### 判定链路是否通
+
+在 Node 宿主机或容器内执行。输出任何非 `000` 的状态码（含 401、403）都说明链路通，这里只判网络能不能到；输出 `000` 是连不上或超时，说明出口被拦：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -m 15 https://chatgpt.com/backend-api/codex
+curl -s -o /dev/null -w '%{http_code}\n' -m 15 https://auth.openai.com/
+```
+
+**Codex 不读 Node 容器的 `HTTPS_PROXY` / `NO_PROXY`**：附录 B 那组代理变量只对 Claude 生效，续期用的临时 codex 进程和用户的 Codex 会话都不会经过它。Codex 要求节点能直连上面两个域名，出口被拦时在网络层放行，不要指望加代理变量解决。

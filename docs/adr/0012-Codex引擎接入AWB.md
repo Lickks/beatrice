@@ -47,37 +47,37 @@ Claude Code 没有官方远端 daemon 协议，当年必须自造一层 `RemoteQ
 ADR-0003 的「token → personal_root → 独立 Unix 用户 → bwrap」**继续成立**，codex 沿用同一套，
 不需要推翻。codex 只是多一个跑在这个基座里的二进制。
 
-### 3. 凭证：平台共享一份，operator 拿不到也换不掉
+### 3. 凭证：平台持有主凭证，operator 只拿 access_token
 
-> **修订（后续实现推翻本条的「不按引擎分开存」）**：认证模式现在是**每个引擎各一份**
-> （Claude 存 `engine_auth.mode`，Codex 存 `engine_auth.mode.codex`），因为实际需要
-> 支持「Claude 走订阅、Codex 走网关」共存。下面这段「共用同一个全局开关」的原始决策
-> 只对网关凭证（网关 base/key 是平台一份、两个引擎共用）继续成立。
+认证模式按引擎各存一份（见「修订 2026-09-10」），网关地址与 Key 是平台一份、两个引擎共用。
 
 - **网关模式**：codex 只看到哨兵 `XDT_CODEX_API_KEY`，真 key 由 Server 侧出口 proxy 注入
-- **订阅模式**：平台维护一份 ChatGPT 主凭证，派生出只含 `access_token` + `account_id`
-  的最小副本投给 codex，不含 refresh token
+- **订阅模式**：平台持有主凭证，就是运维在节点宿主机 `codex login` 后整目录读写挂进
+  节点的那份 `~/.codex`（容器内 `/codex-login`）。节点不存副本，每次现读；续期交给
+  codex 自己，节点以登录目录属主身份起短命 `codex app-server` 调
+  `account/read {refreshToken: true}`，由 codex 写回 `auth.json`。operator 的 daemon
+  起来后，节点经 JSON-RPC `account/login/start {type: "chatgptAuthTokens"}` 把
+  access_token 交给它（托管模式）；daemon 遇 401 发 `account/chatgptAuthTokens/refresh`，
+  由节点应答。refresh token 只在挂载目录里，operator 的 `$CODEX_HOME` 里没有 auth.json，
+  token 也不进 env。
 
-网关地址与 Key 仍然是平台一份、两个引擎共用；变的是「每个引擎跑哪种模式」这个开关
-按引擎各存一份。
+### 4. 计量后门：出口钉在 session flag，daemon socket 只给 Server 连
 
-### 4. 计量后门堵在挂载层，不是文件权限层
+operator 能改的东西（自己的 `config.toml`、沙箱里能连上的 socket）都可能把平台凭证
+带走或拿去换账号，堵法分两处，网关、订阅两种模式走同一条路径：
 
-这是本 ADR 唯一一条**由实测推翻设计**的决策，单独记下来免得后人改回去。
-
-原方案主张「auth.json 属主 root、mode 0400 就能堵死 `codex login`」。**实测不成立**：
-unlink 只检查**目录**的写权限，与文件 mode 无关——operator 能直接 `rm` 掉那份 0400 文件再写自己的。
-
-正确手段是 **bwrap ro-bind 覆盖**：平台真凭证放在 operator 树外，spawn 时挂载覆盖到
-`$CODEX_HOME/auth.json`。实测 operator 覆写得到 `Read-only file system`、删除得到
-`Device or resource busy`。
-
-两条配套约束，都是实测出来的：
-
-- **mode 不能是 0400**。codex 以 operator 身份运行，0400 会让 codex 自己读不到凭证。
-- **`$CODEX_HOME` 不能整体只读**。codex 一轮就在顶层写 13 项（四个 sqlite、自带的
-  `skills/.system`、`sessions/` 等），顶层不可写会让 codex 起不来。目录必须归 operator，
-  隔离靠单文件挂载而非目录权限。
+- **出口钉死。** spawn 时用 `-c` 钉 provider：订阅模式钉
+  `chatgpt_base_url="https://chatgpt.com/backend-api/"` 与
+  `openai_base_url="https://chatgpt.com/backend-api/codex"`，网关模式钉平台的
+  `model_providers.awbgw`。session flag 压在 user 层之上，operator 改 `config.toml`
+  带不走请求；`config.toml` 本身不锁，插件启用和 hook 信任要写在里面（见隔离不变量第 16 条）。
+- **daemon socket 只有 Server 连得上。** codex app-server 会把托管 token 交给任何连上来
+  的连接（`getAuthStatus`），而 agent 与 daemon 同 uid 同沙箱。所以 socket 目录放在平台侧
+  `data_dir/daemon-sockets/<operator_id>/codex/`（上两级 root 0700），daemon 绑好后收归
+  `root:root 0700`；Server 经节点自己 `/tmp` 下的短别名直连这个目录里的真 socket（全路径会超过
+  unix socket 108 字节上限），不经 operator 树里 codex 建的符号链接。
+  `/codex-app-server` 桥上行 `account/` 前缀只放行 `account/rateLimits/read`，同时拦
+  `getAuthStatus` 等 v1 认证方法、丢弃非对象帧；token 续期请求由桥自己应答，不下发桌面。
 
 ### 5. 用量展示沿用上游限流口径，不并进 Claude 的账单窗口
 
@@ -99,23 +99,24 @@ codex 的余量事实是 OpenAI 的限流百分比窗口，不是 Claude 订阅�
 
 ## 后果
 
-### 订阅模式未经实测，补验前不得上线
+### 订阅模式的实测结论
 
-本轮全程走**网关模式**验证。订阅模式的代码按方案写全，但没有真实 ChatGPT 订阅账号，
-下列三项**没有任何实测支撑**：
+订阅模式已在真 ChatGPT Plus 账号上实测（2026-09-30 宿主机 codex-cli 0.159.2；
+2026-10-08 lab 节点 codex 0.158.0），逐条记录见
+[`Codex订阅模式接入待办.md`](../plans/Codex订阅模式接入待办.md) 的 E1–E13，要点：
 
-1. 只含 `access_token` + `account_id` 的派生 auth.json 能不能让 codex 真出字
-2. codex 拿不到 refresh_token、又写不回 auth.json 时的失败方式
-3. codex 自己那几个 sqlite（`memories_1` / `logs_2` / `state_5` / `goals_1`）里
-   会不会落凭证明文或请求体
+- 托管模式（`chatgptAuthTokens`）能出字，`$CODEX_HOME` 里不写 auth.json，一轮对话后
+  所有文件（含 `logs_2` / `state_5` / `memories_1` / `goals_1` / `sessions/`）扫不到
+  token 明文；token 失效时 codex 发 `account/chatgptAuthTokens/refresh`，应答后这一轮
+  照常完成（E1–E3）。
+- 不钉出口时 operator 一份恶意 `config.toml` 就能把 token 带到自己的监听；加上 `-c`
+  钉死后监听零命中（E5、E6）。
+- 托管 token 对任何连上 daemon 的连接都不设防（E10），而原先 agent 在沙箱里连得上
+  daemon socket（E11）；socket 目录就绪后收归 root，活 daemon 不受影响、agent 连不上，
+  daemon 重启照常（E12、E13）。
 
-**在补完这三项之前，订阅模式不得上线。** 实现里这三块的失败路径都做成了可观察的
-（有日志、有明确错误），不吞异常、不静默降级。
-
-凭证通道本身已就绪：派生凭证的落盘位置从镜像可写层挪进 `AWB_DATA_DIR` 卷
-（`codex_auth.STATE_DIR`，与 `engine_auth` 同口径），脱敏也纳入了 ChatGPT 的
-access / refresh / id 三个 token。这只是把上线前的准备工作补齐，**上面三项未实测
-的结论不受影响**。
+宿主 CLI 与节点同时续期会不会互相作废 refresh token、订阅模式下重跑网关模式的八种撬法、
+托管模式下 plugin / hook / MCP 是否照常，仍待实测（同文 V3–V5）。
 
 ### 与桌面本地 codex 的边界要说清楚
 
@@ -137,7 +138,7 @@ Server 侧代理 codex 是**完全不同的两条路径，命名极易混淆**�
 - **目录必须放平台侧。** 目录声明的是「这个 operator 能用哪些模型」，与
   `models.allowed_model_ids` 的模型分组白名单同源。放进 operator 可写区，operator 改一下
   文件就能把白名单外的模型塞给子代理。所以生成在 `codex_auth.STATE_DIR`（root-owned,
-  0440），再 ro-bind 进 `$CODEX_HOME` —— 与 auth.json / config.toml 同一手法。
+  0440），再 ro-bind 进 `$CODEX_HOME`。
 - **订阅模式的候选收窄到 OpenAI 自家模型。** 第三方模型 chatgpt.com 接不住，写进订阅
   模式的目录等于让子代理必然失败；网关模式没有这个约束（网关支持什么就能用什么）。
 
@@ -230,3 +231,20 @@ Claude 一条 live 会话约 90 MB 私有内存（RSS 会重复计入每个进�
 时背后 archive，桌面下次 `turn/start` 收 `thread not found` → 已有的「stale daemon」
 重试路径 `thread/resume` → 撞 `is archived` → unarchive 重试 → 发送成功。既有的
 「thread not found → resume 重试」正好接住，所以只做节点侧一层，不另写桌面回收器。
+
+## 修订 2026-10-08：Codex 订阅模式接入
+
+订阅模式从「平台自存一份 ChatGPT 凭证、给每个 operator 派生最小 auth.json 并 ro-bind
+进 `$CODEX_HOME`」改成上面第 3、4 条的做法，原因都是实测出来的：
+
+- 派生 auth.json 是落盘文件，codex 以 operator 身份要读得到它，operator 的 shell 也就
+  读得到；托管模式让 token 只在 daemon 内存里（E1、E2）。
+- 自写的 OAuth 刷新没有可靠来源；续期交给 codex 自己、凭证照抄 Claude 订阅的「宿主机
+  登录 + 整目录挂载」，运维只学一套做法。
+- operator 能改 `config.toml` 把 token 发到自己的地址（E5），能连 daemon socket 直接拿
+  token（E10、E11），所以加了出口钉死和 socket 收权。
+
+早先按手册手工导入到 `AWB_DATA_DIR/codex-auth/_platform_chatgpt_oauth.json` 的节点，
+没挂 `/codex-login` 时升级后自动迁成 `AWB_DATA_DIR/codex-login/auth.json` 继续用，并
+删掉旧文件和各 operator 的派生 auth.json。Codex 订阅模式下的辅助一次性调用（起标题等）
+尚未接入。
