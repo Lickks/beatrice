@@ -817,7 +817,7 @@ export function catalogSurfaces() {
       id: 'desktop.overlay.permission-prompt',
       platform: 'desktop',
       title: '权限询问',
-      productionEntry: 'PermissionPrompt（会话内权限卡；DS-11 迁移前置）',
+      productionEntry: 'PermissionPrompt（会话内权限卡；DS-9 迁移前置）',
       reachableComponents: ['PermissionPrompt', 'PermissionSelector', 'AskUserQuestionPrompt'],
       styleRoots: [
         'apps/desktop/src/renderer/components/new-chat/PermissionPrompt.tsx',
@@ -1171,7 +1171,7 @@ const PROTECTED_TAGS = {
   'desktop.chat.new-draft': ['DESIGN.md §15.15 创建页内容位'],
   'desktop.overlay.permission-prompt': [
     'DESIGN.md §5 裸文字按钮豁免（相关）',
-    'DS-11 Permission 迁移前置',
+    'DS-9 Permission 迁移前置',
   ],
   'desktop.settings': [
     'DESIGN.md §10 语义豁免色族消费者',

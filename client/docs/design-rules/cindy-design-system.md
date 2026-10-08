@@ -30,7 +30,8 @@ DS-10 的报告分类、历史回放、真实运行和未验收项见 [结果索
 1. 先读 [DESIGN.md](./DESIGN.md) 的适用视觉/组件规则，再读 [治理合同](./design-governance.md) §4 兼容、§6 证据、§7/8 风险与门禁；当前顺序及目标验收见 §12。
 2. 在 [inventory](./design-inventory.md) 找实际入口、保护合同与人工下一动作；没认领的 owner 仍是 unassigned，按实际工作认领，不能把共享组件已被引用当成整页迁移完成。
 3. 复用现有 [Button](../../apps/desktop/src/renderer/components/ui/button.tsx)、[Input / Textarea](../../apps/desktop/src/renderer/components/ui/input.tsx)；设置旧局部覆盖使用 [SettingsTextInput](../../apps/desktop/src/renderer/components/settings/SettingsTextInput.tsx)。表单字段的 label / hint / 错误组合用 [FormField](../../apps/desktop/src/renderer/components/ui/form-field.tsx)，保存期间的防重复反馈用 Button 的 loading 状态（均已随 DS-6 提供，用法见上方「DS-6 表单贡献入口」）。
-4. 需要改设计值时读 [Token README](../../packages/design-tokens/README.md)：Desktop 已接管族从 DTCG 生成到原生产入口；同源维护方法与保留清单在该处。Mobile 接口待新重构方案明确后共同确认，DS-10 再接管；新观感先查治理 §10 待决项，不因数值相同而删除局部主题覆盖。
+4. 聊天复用 [chatChrome](../../apps/desktop/src/renderer/components/chat/chatChrome.ts) 与 [activityRowChrome](../../apps/desktop/src/renderer/components/chat/activityRowChrome.ts)：共用正文/代码排版、图标动作与行反馈，原调用方保留状态、回调及局部主题 alias。完整场景与局限见 [DS-9 证据](../design-evidence/2026-09-11/ds9-desktop-core.md)。
+5. 需要改设计值时读 [Token README](../../packages/design-tokens/README.md)：Desktop 已接管族从 DTCG 生成到原生产入口；同源维护方法与保留清单在该处。Mobile 接口待新重构方案明确后共同确认，以后独立接管；新观感先查治理 §10 待决项，不因数值相同而删除局部主题覆盖。
 
 6. 对未提交候选运行 `pnpm check:design-colors --base-ref <实际基线> --worktree`；单用默认命令只检查提交范围。报告的文件/行号指向待核位置，`report` 不代表违规或批准，来源引用也须符合组件用途。间距优先使用既有 `p-4` / `gap-x-2` 等尺度；不要猜 `--spacing-*` 变量。分类与盲区见治理 §8/13。
 7. 新增/改名入口后运行 `pnpm design:inventory` 和 `pnpm check:design-inventory`；只手工更新对应 surface 的 owner、状态、下一动作，不编辑生成区，不因共用组件已经迁移就把整页标 migrated。
