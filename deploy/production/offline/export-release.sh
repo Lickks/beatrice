@@ -4,9 +4,17 @@ set -euo pipefail
 ALLOW_DIRTY=0
 CREATE_TARBALL=0
 OUTPUT_PARENT=""
+REUSE_MANIFEST=""
 
 usage() {
-  printf '%s\n' 'Usage: deploy/production/offline/export-release.sh [--allow-dirty] [--tar] [--output DIR] VERSION' '' 'Build a self-contained offline release. Run this command from the repository root.'
+  printf '%s\n' \
+    'Usage: deploy/production/offline/export-release.sh [--allow-dirty] [--tar] [--output DIR] [--reuse-images-from MANIFEST] VERSION' \
+    '' 'Run from the repository root. Default: build images and verify both engine versions.' \
+    'SQL: three init files plus ALTER files ending exactly in -to-VERSION.sql; zero ALTER files is allowed.' \
+    'Reuse: require a clean tree and a clean same-version manifest with the two expected tags and exact current Docker image IDs.' \
+    'Only packaging/docs/SQL/test changes since the image commit are allowed; no bun or image build runs.' \
+    'Reuse still verifies Claude/Codex versions and runs docker save; commit stays the image commit, packaging_commit is HEAD.' \
+    '--allow-dirty applies only to default builds. --tar also creates a .tar.gz archive.'
 }
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -20,6 +28,12 @@ while (($#)); do
       shift
       (($#)) || die "--output requires a directory"
       OUTPUT_PARENT=$1
+      ;;
+    --reuse-images-from)
+      shift
+      (($#)) || die "--reuse-images-from requires a manifest path"
+      [[ -n $1 ]] || die "--reuse-images-from requires a manifest path"
+      REUSE_MANIFEST=$1
       ;;
     -h|--help) usage; exit 0 ;;
     --*) die "unknown option: $1" ;;
@@ -35,7 +49,8 @@ done
 [[ $VERSION =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || die "version contains unsupported characters: $VERSION"
 
 require_command git
-require_command bun
+require_command node
+if [[ -z $REUSE_MANIFEST ]]; then require_command bun; fi
 require_command docker
 require_command sha256sum
 if ((CREATE_TARBALL)); then require_command tar; fi
@@ -44,9 +59,11 @@ REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git 
 [[ $(pwd -P) == "$(cd "$REPO_ROOT" && pwd -P)" ]] || die "run this script from the repository root"
 
 COMMIT=$(git rev-parse HEAD)
+PACKAGING_COMMIT=$COMMIT
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then
   DIRTY=true
-  ((ALLOW_DIRTY)) || die "git work tree is dirty; commit/stash changes or pass --allow-dirty"
+  [[ -z $REUSE_MANIFEST ]] || die "reuse requires a clean git work tree; dirty packaging is not allowed"
+  ((ALLOW_DIRTY)) || die "git work tree is dirty; commit changes or pass --allow-dirty"
 else
   DIRTY=false
 fi
@@ -63,26 +80,76 @@ RELEASE_DIR="$OUTPUT_PARENT/$RELEASE_NAME"
 CONTROL_TAG="beatrice-control-plane:$VERSION"
 NODE_TAG="beatrice-execution-node:$VERSION"
 
-printf 'Building Admin UI...\n'
-(cd "$REPO_ROOT/server/control-plane/frontend" && bun install --frozen-lockfile && bun run build)
-
-printf 'Building production images...\n'
-BUILD_ARGS=()
-if [[ -n ${AWB_BUILD_DEBIAN_MIRROR:-} ]]; then
-  [[ $AWB_BUILD_DEBIAN_MIRROR == https://* ]] || die "AWB_BUILD_DEBIAN_MIRROR must use HTTPS"
-  BUILD_ARGS+=(--build-arg "DEBIAN_MIRROR=$AWB_BUILD_DEBIAN_MIRROR")
-fi
-if [[ -n ${AWB_BUILD_PYTHON_INDEX:-} ]]; then
-  [[ $AWB_BUILD_PYTHON_INDEX == https://* ]] || die "AWB_BUILD_PYTHON_INDEX must use HTTPS"
-  BUILD_ARGS+=(--build-arg "PYTHON_PACKAGE_INDEX=$AWB_BUILD_PYTHON_INDEX")
-fi
-for proxy_arg in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
-  if [[ -n ${!proxy_arg:-} ]]; then
-    BUILD_ARGS+=(--build-arg "$proxy_arg")
+if [[ -n $REUSE_MANIFEST ]]; then
+  [[ -f $REUSE_MANIFEST ]] || die "reuse manifest not found: $REUSE_MANIFEST"
+  reuse_manifest_path=$REUSE_MANIFEST
+  if command -v cygpath >/dev/null 2>&1; then
+    reuse_manifest_path=$(cygpath -w "$reuse_manifest_path")
   fi
-done
-docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
-docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
+  reuse_metadata=$(node - "$reuse_manifest_path" "$VERSION" "$CONTROL_TAG" "$NODE_TAG" <<'JS'
+const fs = require('node:fs');
+const fail = (message) => { console.error(`error: ${message}`); process.exit(1); };
+let manifest;
+try { manifest = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')); }
+catch (error) { fail(`cannot read reuse manifest: ${error.message}`); }
+if (!manifest || manifest.version !== process.argv[3]) fail('reuse manifest version mismatch');
+if (manifest.dirty !== false) fail('reuse manifest dirty must be false');
+if (typeof manifest.commit !== 'string' || !/^[0-9a-f]{40}$/.test(manifest.commit)) fail('invalid reuse manifest commit');
+const tags = process.argv.slice(4);
+if (!Array.isArray(manifest.images) || manifest.images.length !== tags.length ||
+    tags.some(tag => manifest.images.filter(image => image && image.tag === tag).length !== 1)) {
+  fail('reuse manifest image tags must be exactly the two expected version tags');
+}
+const images = tags.map(tag => manifest.images.find(image => image.tag === tag));
+if (images.some(image => typeof image.id !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(image.id))) {
+  fail('invalid reuse manifest image ID');
+}
+console.log([manifest.commit, ...images.map(image => image.id)].join('\n'));
+JS
+  ) || die "reuse manifest validation failed"
+  mapfile -t REUSE_METADATA <<< "$reuse_metadata"
+  COMMIT=${REUSE_METADATA[0]}
+  git cat-file -e "$COMMIT^{commit}" 2>/dev/null || die "reuse image commit is not available in this repository: $COMMIT"
+  git merge-base --is-ancestor "$COMMIT" "$PACKAGING_COMMIT" \
+    || die "reuse image commit must be an ancestor of packaging HEAD: $COMMIT"
+  # Fail closed: only release packaging inputs may differ from the accepted image.
+  changed_paths=$(git diff --name-only --no-renames "$COMMIT" "$PACKAGING_COMMIT" --) \
+    || die "cannot compare reuse image commit with packaging commit"
+  while IFS= read -r changed_path; do
+    [[ -n $changed_path ]] || continue
+    case "$changed_path" in
+      docs/*|deploy/production/offline/*|deploy/production/sql/*|server/tests/*|acceptance/*|CHANGELOG.md) ;;
+      *) die "product/build inputs changed since reuse image commit: $changed_path" ;;
+    esac
+  done <<< "$changed_paths"
+  for i in 0 1; do
+    if ((i == 0)); then tag=$CONTROL_TAG; else tag=$NODE_TAG; fi
+    current_id=$(docker image inspect --format '{{.Id}}' "$tag")
+    [[ $current_id == "${REUSE_METADATA[$((i + 1))]}" ]] || die "reuse image ID mismatch for $tag"
+  done
+  printf 'Reusing verified images from %s (image commit %s).\n' "$REUSE_MANIFEST" "$COMMIT"
+else
+  printf 'Building Admin UI...\n'
+  (cd "$REPO_ROOT/server/control-plane/frontend" && bun install --frozen-lockfile && bun run build)
+
+  printf 'Building production images...\n'
+  BUILD_ARGS=()
+  if [[ -n ${AWB_BUILD_DEBIAN_MIRROR:-} ]]; then
+    [[ $AWB_BUILD_DEBIAN_MIRROR == https://* ]] || die "AWB_BUILD_DEBIAN_MIRROR must use HTTPS"
+    BUILD_ARGS+=(--build-arg "DEBIAN_MIRROR=$AWB_BUILD_DEBIAN_MIRROR")
+  fi
+  if [[ -n ${AWB_BUILD_PYTHON_INDEX:-} ]]; then
+    [[ $AWB_BUILD_PYTHON_INDEX == https://* ]] || die "AWB_BUILD_PYTHON_INDEX must use HTTPS"
+    BUILD_ARGS+=(--build-arg "PYTHON_PACKAGE_INDEX=$AWB_BUILD_PYTHON_INDEX")
+  fi
+  for proxy_arg in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
+    if [[ -n ${!proxy_arg:-} ]]; then
+      BUILD_ARGS+=(--build-arg "$proxy_arg")
+    fi
+  done
+  docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
+  docker build --provenance=false "${BUILD_ARGS[@]}" -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
+fi
 
 EXPECTED_CLAUDE_CODE_VERSION=$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' "$REPO_ROOT/deploy/docker/Dockerfile")
 [[ -n $EXPECTED_CLAUDE_CODE_VERSION ]] || die "CLAUDE_CODE_VERSION is not pinned in deploy/docker/Dockerfile"
@@ -108,15 +175,28 @@ mkdir -p "$STAGING_DIR/images" "$STAGING_DIR/docs" "$STAGING_DIR/sql"
 for doc in '部署手册-生产总览.md' '部署手册-生产-CP.md' '部署手册-生产-Node.md'; do
   cp "$REPO_ROOT/docs/ops/$doc" "$STAGING_DIR/docs/$doc"
 done
-cp "$REPO_ROOT/deploy/production/sql/"*.sql "$STAGING_DIR/sql/"
+for sql in init-databases.sql init-schema-control.sql init-schema-node.sql; do
+  [[ -f $REPO_ROOT/deploy/production/sql/$sql ]] || die "required init SQL missing: $sql"
+  cp "$REPO_ROOT/deploy/production/sql/$sql" "$STAGING_DIR/sql/"
+done
+shopt -s nullglob
+for sql in "$REPO_ROOT/deploy/production/sql/"alter-*-to-"$VERSION".sql; do
+  cp "$sql" "$STAGING_DIR/sql/"
+done
+shopt -u nullglob
 printf '%s\n' "$VERSION" > "$STAGING_DIR/VERSION"
 
 declare -a IMAGE_TAGS=("$CONTROL_TAG" "$NODE_TAG")
 declare -a IMAGE_ARCHIVES=("images/beatrice-control-plane-$VERSION.tar" "images/beatrice-execution-node-$VERSION.tar")
 declare -a IMAGE_IDS=()
 declare -a IMAGE_REPO_DIGESTS=()
-for tag in "${IMAGE_TAGS[@]}"; do
-  IMAGE_IDS+=("$(docker image inspect --format '{{.Id}}' "$tag")")
+for i in "${!IMAGE_TAGS[@]}"; do
+  tag=${IMAGE_TAGS[$i]}
+  image_id=$(docker image inspect --format '{{.Id}}' "$tag")
+  if [[ -n $REUSE_MANIFEST ]]; then
+    [[ $image_id == "${REUSE_METADATA[$((i + 1))]}" ]] || die "reuse image ID mismatch for $tag before export"
+  fi
+  IMAGE_IDS+=("$image_id")
   IMAGE_REPO_DIGESTS+=("$(docker image inspect --format '{{json .RepoDigests}}' "$tag")")
 done
 for i in "${!IMAGE_TAGS[@]}"; do
@@ -134,9 +214,13 @@ for i in "${!IMAGE_TAGS[@]}"; do
     sleep 2
   done
   ((saved)) || die "failed to export image after 3 attempts: $tag"
+  if [[ -n $REUSE_MANIFEST ]]; then
+    [[ $(docker image inspect --format '{{.Id}}' "$tag") == "${IMAGE_IDS[$i]}" ]] \
+      || die "reuse image ID mismatch for $tag after export"
+  fi
 done
 
-export RELEASE_VERSION="$VERSION" RELEASE_COMMIT="$COMMIT" RELEASE_DIRTY="$DIRTY" RELEASE_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+export RELEASE_VERSION="$VERSION" RELEASE_COMMIT="$COMMIT" RELEASE_PACKAGING_COMMIT="$PACKAGING_COMMIT" RELEASE_DIRTY="$DIRTY" RELEASE_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 export RELEASE_IMAGE_TAGS="$(printf '%s\n' "${IMAGE_TAGS[@]}")"
 export RELEASE_IMAGE_ARCHIVES="$(printf '%s\n' "${IMAGE_ARCHIVES[@]}")"
 export RELEASE_IMAGE_IDS="$(printf '%s\n' "${IMAGE_IDS[@]}")"
@@ -162,6 +246,7 @@ const images = tags.map((tag, index) => ({
 const manifest = {
   version: process.env.RELEASE_VERSION,
   commit: process.env.RELEASE_COMMIT,
+  packaging_commit: process.env.RELEASE_PACKAGING_COMMIT,
   dirty: process.env.RELEASE_DIRTY === 'true',
   created_at: process.env.RELEASE_CREATED_AT,
   images,

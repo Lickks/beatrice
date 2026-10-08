@@ -16,14 +16,14 @@
 
 ## 1.2.0
 
-### 服务端 — 2026-10-07
+### 服务端 — 2026-10-08（归档中）
 
-- 功能截止 commit：`6b862b60606`
-- 截止 commit：`6b862b60606`
+- 功能截止 commit：`6b862b60606`（沿用已验收镜像）
+- 截止 commit：本节归档前提交
 - 上一版：`b3adb06c38c`（1.1.1 实际打包，记录 tag `f41280eff9e`）
-- 产物：`release/1.2.0/server/beatrice-release-1.2.0.tar.gz`（724,604,197 字节）
-- SHA256：`d1efbc870b8e4fbfb9d6522322f1a4d39a10e9d1fae59f0438e53fad77d085ab`
-- 验收：Linux 定向五文件及缺失工作区 HTTP 回归共 131 通过、零失败、零跳过；root 写入后的 UID/GID、mode 与 operator 真实读写通过；完整 MVP（两角色 DDL、1.1.0 数据迁移、隔离与两引擎桥接）通过并打印 `SMOKE_MVP_ALL_OK`；离线包 17 个文件与 16 项校验和全部核对通过。使用离线包相同镜像的 lab 快档 51 通过、SSH T-09 两引擎 2 通过，收尾无遗留；T-01 / T-09 覆盖 Claude、Codex × AWB、SSH 四条真实写文件链路。节点 B 就绪，历史缺失工作区仍未被重建。
+- 产物：`release/1.2.0/server/final/beatrice-release-1.2.0.tar.gz`
+- SHA256：待归档后补
+- 验收：沿用 `6b862b60606` 的 CP / Node 镜像，Linux 回归 131 通过、完整 MVP 通过、正式镜像 lab 快档 51 通过、SSH T-09 两引擎 2 通过，收尾无遗留；T-01 / T-09 覆盖 Claude、Codex × AWB、SSH 四条真实写文件链路。节点 B 就绪，历史缺失工作区未被重建。本次仅更新随包手册及 SQL 收录，归档内容与校验和待核对。
 - 流水线：[GitLab #174](http://gitlab.bgintech.local/marcus/beatrice/-/pipelines/174) 的清单门禁、lab 部署与快档均成功；快档 51 通过、零失败、零跳过（C-13、I-02 通过）。
 
 相对上一版：

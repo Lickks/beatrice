@@ -10,7 +10,7 @@ Node 是执行节点，用户的 agent、工作区、会话都在这里跑。共
 | CP 已在线，加一台新 Node | 第 1 节走一遍，差异见第 2 节 |
 | 已有 Node，升级到新版本 | 第 3 节 |
 
-**生产恒为订阅模式**。第 1 节的 Claude 登录相关步骤不是可选项，是装完的必经环节。
+**生产的 Claude 引擎恒为 Claude 订阅模式**，第 1 节的 Claude 登录与同步是必经环节。Codex 的认证模式与凭据独立，Claude 同步不会配置 Codex；生产启用 Codex 时也必须完成下文的 ChatGPT 订阅凭据导入和 Codex 模式设置。
 
 ## 1. 全新机器部署
 
@@ -34,7 +34,7 @@ sysctl kernel.apparmor_restrict_unprivileged_userns    # 应为 0
 
 ### 1.2 物理机 Claude 登录
 
-**生产恒为订阅模式**，这一步是必经的：先让物理机有一个已登录的 `~/.claude`，再把它整目录挂进容器。
+**生产 Claude 使用 Claude 订阅模式**，这一步是必经的：先让物理机有一个已登录的 `~/.claude`，再把它整目录挂进容器。它不涉及 Codex 登录目录。
 
 1. **【人工】** 在 Node 物理机用运维账号执行 `claude auth login`。这是交互式浏览器登录，没法脚本化，必须人在机器上完成。
 2. 记下该账号家目录下 `.claude` 的绝对路径（下文按 `/home/devops/.claude` 举例），起容器时整目录挂进去。**不要挂单个 json 文件**——单文件 bind 会钉住 inode，物理机重新登录后容器仍读旧文件。
@@ -157,7 +157,7 @@ docker run -d \
 
 批准后节点会在下一个报到周期自动上线（最多等一个心跳间隔，默认 15 秒），不需要重启容器。
 
-也可以不用管理端，直接调 CP 的 `/rpc`：
+也可以不用管理端，直接调 CP 的 `/rpc`。**下面两条命令都在 CP 主机执行**：`127.0.0.1:8788` 指 CP，`AWB_ADMIN_TOKEN` 必须是 CP 的 Admin token，不是 Node 的 token；容器内环境变量不会自动出现在宿主 shell，请先把已保管的 CP token 设置到当前 shell。
 
 ```bash
 curl -s -X POST http://127.0.0.1:8788/rpc \
@@ -203,17 +203,102 @@ curl -s -X POST http://127.0.0.1:8788/rpc \
   -d '{"method":"admin_node_claude_credential_sync","params":{"node_id":"<node_id>"}}'
 ```
 
-返回 `configured: true` 即成功。它读的是容器内 `/root/.claude`，也就是 1.2 挂进去的物理机目录；如果这里报目录为空或不可写，回查那个挂载是不是漏了、或者被误加了 `:ro`。
+返回 `result.synced.configured=true` 表示本次宿主登录同步成功，`result.subscription.configured=true` 表示返回状态里已经有 Claude 订阅凭据；两者都不表示认证模式已切换，模式要看 `result.mode`。它读的是容器内 `/root/.claude`，也就是 1.2 挂进去的物理机目录；报目录为空或不可写时，回查挂载是否漏了、或误加了 `:ro`。此命令同样在 **CP 主机使用 CP Admin token** 执行。
 
-3. 切认证模式：在管理端「设置 → 模型与认证」把该引擎的模式改成 `claude_subscription`。改完同一页的模型表应只显示订阅目录。
+3. 切 Claude 认证模式：在管理端「设置 → 模型与认证」把 **Claude** 的模式设为 `claude_subscription` 并保存，确认节点已同步此模式且 Claude 凭据为「已配置」。它不会替 Codex 切模式；默认尚未设置的引擎模式是 `gateway`，仅同步凭据不会改变模式，不能据此把生产配置当成已完成。
 
 只同步不切模式，会话仍然走网关——所以第 3 步不能省。
 
 订阅模式的出网要求在这里才真正生效，先过一遍[附录 B](#附录-b-claude-订阅与出网)的判定命令。
 
-### 1.10 端到端验证
+### 1.10 Codex ChatGPT 订阅认证（启用 Codex 时必经）
 
-按[总览第 5 节](部署手册-生产总览.md)建测试账号并分配到这台节点，客户端登录后走通新建会话、模型请求、文件操作和终端操作。这一步过了才算这台 Node 能接用户。
+Claude 宿主登录同步只读取 `/root/.claude`，不导入 Codex。客户端的 Codex 登录写在用户 PC 本机，也不会写入 Node 的平台凭据。本版 Codex 不读取宿主 `~/.codex` 挂载；生产配置采用下面的**节点平台凭据人工导入**，不要把凭据放进 operator 工作区。
+
+凭据来源是现场批准使用的 ChatGPT 订阅账号，由账号持有人交互授权；拿不到账号授权就暂停 Codex 上线，不能自行改为网关。以下在 **Node 主机**执行，容器名、env 文件和镜像 tag 换成该 Node 的实际值。已有服务应先暂停该 Node 的用户访问和自动任务、等任务结束再停服；导入期间必须保持此 Node 停止，以免与后台刷新并发写入或继续使用内存里的旧凭据。
+
+```bash
+docker stop beatrice-node-01
+docker run --rm -it --user 0:0 \
+  --volumes-from beatrice-node-01 \
+  --env-file /etc/beatrice/node-01.env \
+  -e CODEX_HOME=/run/beatrice-codex-login \
+  --tmpfs /run/beatrice-codex-login:rw,mode=0700,uid=0,gid=0 \
+  --entrypoint /bin/bash beatrice-execution-node:1.2.0
+```
+
+上面打开的是一次性 root 运维容器，共用该 Node 的数据卷；Node 主服务仍停止。**【人工】** 在这个容器 shell 内用镜像自带的 CLI 登录，由账号持有人在浏览器完成设备授权（相关外网由现场放行）：
+
+```bash
+/opt/awb/codex/packages/standalone/current/codex login --device-auth
+```
+
+登录输出的验证地址和一次性代码由持有人当场使用；原生 `auth.json` 来自显式设置的 `CODEX_HOME=/run/beatrice-codex-login`，不是宿主或 operator 的 HOME。登录成功后，在**同一个容器 shell**执行下面的转换。原生文件把凭据放在 `tokens` 内，节点平台文件读取顶层字段，不能直接复制；到期时间取访问令牌 JWT 的 `exp`（秒），转换为 `expiresAt`（毫秒）。缺字段、缺有效到期时间或已过期就停止，重新登录，不猜到期时间、不打印令牌。
+
+```bash
+python - <<'PY'
+import base64
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+
+assert os.geteuid() == 0, "必须由容器 root 导入"
+source = Path(os.environ["CODEX_HOME"]) / "auth.json"
+tokens = json.loads(source.read_text(encoding="utf-8"))["tokens"]
+fields = ("access_token", "refresh_token", "id_token", "account_id")
+if any(not isinstance(tokens.get(k), str) or not tokens[k].strip() for k in fields):
+    raise SystemExit("缺少 ChatGPT OAuth 必需字段，请重新登录")
+payload = {k: tokens[k].strip() for k in fields}
+try:
+    part = payload["access_token"].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    expiry = claims["exp"]
+    assert isinstance(expiry, (int, float)) and not isinstance(expiry, bool)
+    assert expiry > time.time()
+except (IndexError, KeyError, ValueError, AssertionError):
+    raise SystemExit("访问令牌缺有效 JWT exp 或已过期，请重新登录")
+payload["expiresAt"] = int(expiry * 1000)
+root = Path(os.environ["AWB_DATA_DIR"])
+assert root.is_absolute() and root.is_dir(), "核对原 Node 的持久化数据卷"
+directory = root / "codex-auth"
+directory.mkdir(mode=0o700, exist_ok=True)
+os.chown(directory, 0, 0)
+os.chmod(directory, 0o700)
+target = directory / "_platform_chatgpt_oauth.json"
+if target.exists():
+    backup = directory / ("_platform_chatgpt_oauth.before-import-" + time.strftime("%Y%m%dT%H%M%S") + ".json")
+    backup_fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(backup_fd, "wb") as handle:
+        os.fchown(handle.fileno(), 0, 0)
+        os.fchmod(handle.fileno(), 0o600)
+        handle.write(target.read_bytes())
+        handle.flush()
+        os.fsync(handle.fileno())
+fd, name = tempfile.mkstemp(prefix=".import-", dir=directory)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchown(handle.fileno(), 0, 0)
+        os.fchmod(handle.fileno(), 0o600)
+        json.dump(payload, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(name, target)
+finally:
+    Path(name).unlink(missing_ok=True)
+print("Codex 平台订阅凭据已导入；未输出令牌")
+PY
+stat -c '%u:%g %a %n' "$AWB_DATA_DIR/codex-auth" "$AWB_DATA_DIR/codex-auth/_platform_chatgpt_oauth.json"
+```
+
+`stat` 应显示目录 `0:0 700`、平台文件 `0:0 600`。覆盖已有凭据前，脚本在同一受限目录生成 `before-import` 备份（root:root、0600）；由运维按凭据备份规范保管，不再拿它启动其他 CLI 刷新。只有节点 root 读取平台完整凭据；operator 使用节点派生的凭据，不把 refresh token 给用户。失败时保持 Node 停服，核对后重试。成功后 `exit` 退出一次性容器；容器移除时临时登录目录随 tmpfs 清除，避免留下第二个可刷新的凭据副本。
+
+回到 **Node 主机 shell** 执行 `docker start beatrice-node-01`。这次重启清除节点进程的凭据缓存；直接在运行中覆盖文件不会可靠生效。随后在 CP 管理端「设置 → 模型与认证」将 **Codex** 模式单独设为 `claude_subscription` 并保存（本版两个引擎共用这个订阅模式值，Codex 对应 ChatGPT 订阅，并非 Claude 账号）。等待配置同步到该 Node，再核对 Codex 订阅状态为「已配置」、具有 refresh token 且到期时间合理。用分配到该 Node 的验收账号发送一次 Codex 请求，成功后才恢复该 Node 的访问和自动任务。每台启用 Codex 的 Node 都要分别完成授权导入与验收；`/ready` 就绪不等于 Codex 认证成功。
+
+### 1.11 端到端验证
+
+按[总览第 5 节](部署手册-生产总览.md)建测试账号并分配到这台节点，客户端登录后分别用 Claude 和已启用的 Codex 走通新建会话、模型请求、文件操作和终端操作。这一步过了才算这台 Node 能接用户。
 
 ## 2. 加一台新 Node
 
@@ -226,16 +311,16 @@ curl -s -X POST http://127.0.0.1:8788/rpc \
 
 ## 3. 已有机器升级
 
-Node 升级是逐台换镜像重启。按顺序：
+本包仅支持 1.1.0 / 1.1.1 升到 1.2.0，使用[总览 3.2 的全平台升级顺序](部署手册-生产总览.md#32-每版改表结构)。每台 Node 主机按以下步骤参与同一个变更窗口：
 
-1. `docker load -i images/beatrice-execution-node-<版本>.tar`。
-2. 备份这台 Node 的数据库与 `/data`，记录备份对应的旧镜像 tag；没有可恢复的备份不要继续。
-3. 停旧容器，确认该 Node 不再写库。
-4. 按[总览 3.2](部署手册-生产总览.md)查该 Node 库当前的 schema 版本，把终点版本高于它的脚本按顺序跑完。没有这样的脚本就跳过这步。
-5. 用新 tag 起容器，**环境变量、挂载、端口保持不变**，`/data` 沿用同一个卷。
-6. 等 `/ready` 返回 `ready`，在 CP 管理端确认节点仍在线，再升级下一台。
+1. `docker load -i images/beatrice-execution-node-1.2.0.tar`，记录旧镜像 tag 和原环境、挂载配置。
+2. 暂停全平台用户访问和自动任务，停这台主机上的全部 Node 容器；等待 CP 与**所有其他 Node**停服，逐台确认容器及 agent 子进程退出，DBA 确认全部应用库停止写入。
+3. 在全平台持续停写期间，备份该主机每个 Node 的数据库与持久化 `/data`；与 CP 和其他 Node 的备份保持同一停写时间点，记录对应旧镜像 tag，保管宿主 Claude 登录目录等外部凭据挂载。没有可恢复的一致备份不要继续。
+4. DBA 对该主机**每个 Node 库**执行一次 `sql/alter-node-1.1.0-to-1.2.0.sql`，核对 schema 为 v6；CP 库由 CP 分册执行当前 CP ALTER，不能把 Node ALTER 跑到 CP 库。
+5. 全部 ALTER 完成、新版 CP 就绪后，用 `beatrice-execution-node:1.2.0` 起各 Node，**环境变量、挂载、端口保持不变**，`/data` 沿用同一个卷，仍保持用户访问关闭。
+6. 等全部 Node `/ready` 返回 `ready`，在 CP 管理端确认全部节点在线、认证配置沿用，验收账号走通会话、模型、文件和终端后统一恢复访问与自动任务。
 
-多台 Node 升级期间新旧版本会共存，CP 侧兼容，可以逐台滚动。
+本次升级不采用逐台滚动：不能一台已备份或已迁移，其他旧 CP / Node 仍在写入。
 
 ### 3.1 管理端一键更新 Claude Code / Codex
 
@@ -253,7 +338,7 @@ Node 升级是逐台换镜像重启。按顺序：
 - 数据目录 `/data` 下是各 operator 的工作区、状态和已下载的引擎版本，换卷等于清空用户数据。
 - `/root/.claude` 的挂载必须保持读写且指向物理机同一目录，否则订阅凭证会在升级后失联。
 - 宿主 AppArmor 开关是宿主级的，升级容器镜像不影响；但**宿主包升级可能重新启用 `bwrap-userns-restrict`**，升级宿主后回查一次 1.1 的验证命令。
-- 旧版 Node 不支持新版 schema。需要回退时，停掉新版 Node，同时恢复第 2 步的数据库与 `/data` 备份，再启动对应旧镜像；不要让旧镜像直接连接已经升级的库。
+- 旧版 Node 不支持新版 schema。确需恢复时，保持访问关闭、停掉 CP 与全部 Node，按恢复方案同时恢复第 3 步的全部数据库、各角色 `/data`、外部凭据挂载和对应旧镜像；不要让旧镜像直接连接已升级的库。
 
 ## 附录 A 宿主机 AppArmor 三件套
 
