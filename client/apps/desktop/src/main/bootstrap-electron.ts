@@ -1,3 +1,4 @@
+import { registerLoginItemIpc } from './login-item-ipc.js';
 import {
   app,
   BrowserWindow,
@@ -1688,6 +1689,7 @@ registerBrowserBackendIpc();
 // ipcMain.handle 在 app ready 前注册也有效。
 registerAppShortcutIpc();
 registerAppearanceSettingsIpc();
+registerLoginItemIpc();
 // AWB connection-pack IPC (import/test/clear) does not need Maker / agent binaries.
 // Register early so Settings can import profiles before splash finishes provisioning.
 // registerMakerIpcsAfterSplash() still calls registerAwbIpc() again — it is idempotent.
