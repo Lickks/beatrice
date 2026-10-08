@@ -62,11 +62,12 @@ test(acc.case('D-46', '前台命令不出后台命令卡，点后台命令卡打
   await openNewDraftForProject(page, WS);
   await chooseEngine(page, 'Claude');
   await chooseModel(page, FAST_MODEL);
+  // 只能一行：输入框里回车就是发送，换行会把指令拆成几条消息。
   await sendChatMessage(page, [
     '按顺序做两件事，不要做别的：',
     '1. 用 Bash 工具在前台执行 `sleep 70 && echo acc-fg-done`，参数 timeout 设为 300000，不要设置 run_in_background；',
     '2. 它结束后，用 Bash 工具、设置 run_in_background 为 true，执行 `sleep 300 && echo acc-bg-done`。启动后立刻只回复「完成」，不要等它结束。',
-  ].join('\n'));
+  ].join(' '));
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   created.push(id);
