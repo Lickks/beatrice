@@ -371,16 +371,6 @@ export function AgentTaskCard({
           <span className="min-w-0 flex-1 truncate text-14 font-medium leading-[1.428571] text-[var(--text-primary)]">
             {title}
           </span>
-          {/* 状态只留图标(转圈 / 对勾 / 停止);失败要用户停下来处理,保留红字。
-              文字对读屏和悬停仍在。 */}
-          <span
-            title={statusText}
-            data-agent-task-status={status}
-            className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-12 leading-[1.333333]', statusIconClassName)}
-          >
-            <Spinner icon={StatusIcon} size={12} spinning={status === 'running'} />
-            <span className={status === 'failed' ? undefined : 'sr-only'}>{statusText}</span>
-          </span>
         </span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12 leading-[1.333333] text-[var(--text-tertiary)]">
           {meta.map((part) => (
@@ -425,6 +415,16 @@ export function AgentTaskCard({
           </span>
         )}
       </span>
+      {/* 状态只留图标(转圈 / 对勾 / 停止);失败要用户停下来处理,保留红字。
+          文字对读屏和悬停仍在。 */}
+      <span
+        title={statusText}
+        data-agent-task-status={status}
+        className={cn('inline-flex shrink-0 self-center items-center gap-1.5 whitespace-nowrap text-12 leading-[1.333333]', statusIconClassName)}
+      >
+        <Spinner icon={StatusIcon} size={12} spinning={status === 'running'} />
+        <span className={status === 'failed' ? undefined : 'sr-only'}>{statusText}</span>
+      </span>
     </>
   );
 
@@ -438,8 +438,8 @@ export function AgentTaskCard({
     >
       <div className="w-full rounded-[12px] border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2">
         {/* 头部:可进面板时整块是按钮,否则是纯展示。button 不能嵌套,停止按钮以兄弟
-            节点挂在右侧;右侧元素都对齐标题行中线(20px 行高 → 中线 10px)。 */}
-        <div className="flex w-full items-start gap-2">
+            节点挂在右侧;右侧的状态图标与停止按钮都对齐卡片垂直中线。 */}
+        <div className="flex w-full items-center gap-2">
         {canOpenPanel ? (
           <button
             type="button"
@@ -463,8 +463,7 @@ export function AgentTaskCard({
             aria-label={t('chat.agentTask.stop')}
             data-agent-task-stop="true"
             className={cn(
-              // 32px 点击区,负外边距把中线提到标题行。
-              '-my-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full',
+              'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full',
               'text-[var(--text-secondary)] hover:bg-[var(--surface-chip)] hover:text-[var(--text-primary)]',
               'transition-colors disabled:cursor-not-allowed disabled:opacity-50',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
