@@ -5,6 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SidebarFilterPopover } from '../SidebarFilterPopover';
 import type { UseSidebarFilterReturn } from '../../hooks/useSidebarFilter';
 import translations from '@/i18n/locales/zh-CN/common.json';
+import {
+  getSelectedTaskTagFilter,
+  setSelectedTaskTagFilter,
+} from '@/features/task-tags/taskTagFilter';
+import { resetTaskTagCatalogCache } from '@/features/task-tags/taskTagEvents';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -75,8 +80,57 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe('sidebar tag filter', () => {
+  beforeEach(() => {
+    resetTaskTagCatalogCache();
+    setSelectedTaskTagFilter(null);
+    const tag = (id: string, name: string, sortOrder: number) => ({
+      id,
+      name,
+      nameCustomized: true,
+      color: 'blue',
+      favoriteOrder: null,
+      sortOrder,
+      revision: 1,
+    });
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        platform: 'win32',
+        localDb: {
+          taskTags: {
+            execute: vi.fn(async () => ({
+              tags: [tag('t1', 'acc-tag', 0), tag('t2', '其他', 1)],
+              sessions: [],
+            })),
+          },
+        },
+      },
+    });
+  });
+  afterEach(() => setSelectedTaskTagFilter(null));
+
+  it('lists every tag as a checkbox item plus 全部标签, and selecting one filters by it', async () => {
+    render(<Preview filter={makeFilter()} />);
+    const submenu = await openSubmenu(/^按标签筛选/);
+    await within(submenu).findByRole('menuitemcheckbox', { name: 'acc-tag' });
+    expect(
+      within(submenu)
+        .getAllByRole('menuitemcheckbox')
+        .map((row) => row.textContent),
+    ).toEqual(['全部标签', 'acc-tag', '其他']);
+    fireEvent.click(within(submenu).getByRole('menuitemcheckbox', { name: 'acc-tag' }));
+    expect(getSelectedTaskTagFilter()).toBe('t1');
+    expect(
+      within(submenu).getByRole('menuitemcheckbox', { name: 'acc-tag' }).getAttribute('aria-checked'),
+    ).toBe('true');
+    fireEvent.click(within(submenu).getByRole('menuitemcheckbox', { name: '全部标签' }));
+    expect(getSelectedTaskTagFilter()).toBeNull();
+  });
+});
+
 describe('sidebar display settings menu', () => {
-  it('presents seven summarized parent rows with icons, and three direct task sorting choices', async () => {
+  it('presents eight summarized parent rows with icons, and three direct task sorting choices', async () => {
     const filter = makeFilter();
     render(<Preview filter={filter} />);
     const root = screen.getByRole('menu');
@@ -86,6 +140,7 @@ describe('sidebar display settings menu', () => {
       '任务排序',
       '项目排序',
       '任务状态',
+      '按标签筛选',
       '筛选',
       '显示',
       '任务信息',

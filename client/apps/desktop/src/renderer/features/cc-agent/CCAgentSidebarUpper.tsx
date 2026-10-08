@@ -190,6 +190,7 @@ import { ProjectNode as ProjectNodeView } from './sidebar/sections/ProjectNode';
 import { compareDialogueSessions, type DialogueSortBy } from './sidebar/sections/DialogueSection';
 import { DialogueStatusMenu } from './sidebar/sections/DialogueStatusMenu';
 import type { FilterStatus } from './hooks/useSidebarFilter';
+import { useTaskTagFilter } from '@/features/task-tags/useTaskTagFilter';
 import { holdSidebarViewedPriority, ProjectsSection } from './sidebar/sections/ProjectsSection';
 import { isAutomationGeneratedSession } from './lib/scheduledSessionGrouping';
 import { sidebarPriorityContext } from './lib/sidebarPriorityContext';
@@ -1336,18 +1337,32 @@ function ExpandedView({
     [scopedSidebarSessions, hiddenProjectKeys, localPlatform],
   );
 
+  // 按标签筛选(本机偏好,跨项目):选中后只留打了该标签的任务,置顶区同样收窄。
+  const { selectedTagId } = useTaskTagFilter();
+  const hasSelectedTag = useCallback(
+    (session: Session) =>
+      selectedTagId === null || !!session.tags?.some((tag) => tag.id === selectedTagId),
+    [selectedTagId],
+  );
   const activityFilteredSessions = useMemo(() => {
     const cutoff = cutoffForLastActivity(filter.lastActivity);
-    if (cutoff === null) return sidebarSessions;
-    return sidebarSessions.filter((s) => sessionActivityMs(s) >= cutoff);
-  }, [sidebarSessions, filter.lastActivity]);
+    const tagged = selectedTagId === null ? sidebarSessions : sidebarSessions.filter(hasSelectedTag);
+    if (cutoff === null) return tagged;
+    return tagged.filter((s) => sessionActivityMs(s) >= cutoff);
+  }, [sidebarSessions, filter.lastActivity, selectedTagId, hasSelectedTag]);
 
   /* ---- Grouping & collapse ---- */
   const allGroups = useProjectGroups(sidebarSessions, projectAliases.aliases);
   // `true` at the end: a project stays in the sidebar even with no sessions.
   // Archiving or deleting the last conversation must not take away the only
   // place to start a new one; projects leave only when deleted explicitly.
-  const groups = useProjectGroups(activityFilteredSessions, projectAliases.aliases, false, true);
+  // 标签筛选生效时不保留空项目行:筛选结果里只该出现打了该标签的任务。
+  const groups = useProjectGroups(
+    activityFilteredSessions,
+    projectAliases.aliases,
+    false,
+    selectedTagId === null,
+  );
   // 普通项目目录也需要保留「所有会话都已单独置顶」的项目身份，供用户继续
   // 从 ProjectNode 菜单置顶整个项目；实际项目子行在渲染前仍会排除已置顶会话。
   const groupsWithPinnedProjects = useProjectGroups(
@@ -1584,17 +1599,23 @@ function ExpandedView({
 
   const visiblePinnedEntries = useMemo<PinnedSidebarEntry[]>(() => {
     const entries: PinnedSidebarEntry[] = [
-      ...visiblePinnedSessions.map((session) => ({
+      ...visiblePinnedSessions.filter(hasSelectedTag).map((session) => ({
         kind: 'session' as const,
         id: session.id,
         session,
       })),
-      ...visiblePinnedProjects.map(({ project, displaySessions }) => ({
-        kind: 'project' as const,
-        id: pinnedProjectEntryId(project.projectKey),
-        project,
-        displaySessions,
-      })),
+      ...visiblePinnedProjects.flatMap(({ project, displaySessions }) => {
+        const shown = selectedTagId === null ? displaySessions : displaySessions.filter(hasSelectedTag);
+        if (selectedTagId !== null && shown.length === 0) return [];
+        return [
+          {
+            kind: 'project' as const,
+            id: pinnedProjectEntryId(project.projectKey),
+            project,
+            displaySessions: shown,
+          },
+        ];
+      }),
     ];
 
     // Entries in the persisted order rank first. Legacy pinned conversations
@@ -1608,7 +1629,13 @@ function ExpandedView({
       const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
       return ra - rb;
     });
-  }, [visiblePinnedSessions, visiblePinnedProjects, filter.manualPinnedOrder]);
+  }, [
+    visiblePinnedSessions,
+    visiblePinnedProjects,
+    filter.manualPinnedOrder,
+    selectedTagId,
+    hasSelectedTag,
+  ]);
 
   const visibleUnclassified = useMemo(() => {
     const sessions = vendorPredicate

@@ -9911,6 +9911,8 @@
     "presetWork": "Work",
     "presetLife": "Life",
     "presetIdeas": "Ideas",
-    "presetReference": "Reference"
+    "presetReference": "Reference",
+    "filterHeading": "Filter by tag",
+    "filterAll": "All tags"
   }
 }

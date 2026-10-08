@@ -9841,6 +9841,8 @@
     "presetWork": "工作",
     "presetLife": "生活",
     "presetIdeas": "靈感",
-    "presetReference": "資料"
+    "presetReference": "資料",
+    "filterHeading": "依標籤篩選",
+    "filterAll": "全部標籤"
   }
 }

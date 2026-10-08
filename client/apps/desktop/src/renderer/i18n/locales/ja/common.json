@@ -9809,6 +9809,8 @@
     "presetWork": "仕事",
     "presetLife": "生活",
     "presetIdeas": "アイデア",
-    "presetReference": "資料"
+    "presetReference": "資料",
+    "filterHeading": "タグで絞り込み",
+    "filterAll": "すべてのタグ"
   }
 }

@@ -9809,6 +9809,8 @@
     "presetWork": "업무",
     "presetLife": "생활",
     "presetIdeas": "아이디어",
-    "presetReference": "자료"
+    "presetReference": "자료",
+    "filterHeading": "태그로 필터",
+    "filterAll": "모든 태그"
   }
 }
