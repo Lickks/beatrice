@@ -698,6 +698,9 @@ export function createSessionRemoteHostIdReader(): (sessionId: string) => Promis
 
 export interface SessionRowSnapshot {
   status: string;
+  /** 绑定任务的定时跟进冷启动时沿用用户为这个任务选的权限与计划模式。 */
+  permissionMode: string;
+  planModeEnabled: boolean;
   title: string | null;
   userSendAt: number | null;
   workingDir: string | null;
@@ -720,6 +723,8 @@ async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot 
   const [row] = await db
     .select({
       status: sessions.status,
+      permissionMode: sessions.permissionMode,
+      planModeEnabled: sessions.planModeEnabled,
       title: sessions.title,
       userSendAt: sessions.userSendAt,
       workingDir: sessions.workingDir,

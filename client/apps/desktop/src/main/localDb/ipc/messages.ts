@@ -2327,6 +2327,12 @@ export async function listMessagesForAgentHandoff(
       AND json_type(${messages.agentMeta}, '$.autoReviewUserText.text') = 'text'
       THEN json_extract(${messages.agentMeta}, '$.autoReviewUserText.acceptedAt')
       ELSE ${messages.createdAt} END ELSE ${messages.createdAt} END`;
+  // 定时跟进不是用户消息：在 LIMIT 之前排除，免得长期心跳把授权它的那条用户请求
+  // 挤出窗口。格式异常 / 未知的行保留，恢复时仍要按「授权不明」作废。
+  const notScheduledContinuation = sql`CASE WHEN ${messages.role} = 'user'
+    AND json_valid(${messages.agentMeta}) THEN CASE
+      WHEN json_extract(${messages.agentMeta}, '$.autoReviewUserText.kind') = 'scheduled-continuation'
+      THEN 0 ELSE 1 END ELSE 1 END`;
   const rows = await db
     .select({
       rowid: messageRowid,
@@ -2339,7 +2345,8 @@ export async function listMessagesForAgentHandoff(
     .from(messages)
     .where(
       and(eq(messages.sessionId, sessionId), isNull(messages.rewindAt), afterClear, afterWatermark,
-        role === 'authorization' ? inArray(messages.role, ['user', 'ask_user', 'plan_review'])
+        role === 'authorization'
+          ? and(inArray(messages.role, ['user', 'ask_user', 'plan_review']), notScheduledContinuation)
           : role ? eq(messages.role, role) : undefined),
     )
     .orderBy(desc(role === 'authorization' ? authorityTime : messages.createdAt), desc(messageRowid))

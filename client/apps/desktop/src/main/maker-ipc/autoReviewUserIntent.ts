@@ -123,18 +123,25 @@ export function autoReviewSourceContentForQueuedItem(item: AgentInputQueuedMessa
   );
 }
 
+/** 定时跟进排队以来会话或权限 / 计划模式被改：不派发，交给 coordinator 回滚、runner 顺延。 */
+export const SCHEDULED_MODES_CHANGED_MESSAGE = 'Scheduled task modes changed before vendor dispatch';
+
+/** 定时跟进落库时由 Host 写下的回执：它是执行上下文，不是用户新给的授权。 */
+export const SCHEDULED_CONTINUATION_RECEIPT = { kind: 'scheduled-continuation' } as const;
+
 /**
  * 从本地历史恢复用户本人的授权（会话重建 / 冷启动后 live 引擎没有累积意图时用）。
  * 只认 Host 落库时写下的 agentMeta.autoReviewUserText：助手交接、插件改写、自动续跑、
  * 合成触发与缺少该字段的旧行都不能续期授权，遇到即清空此前累积。
+ * 不传 current 用于定时跟进：只恢复原任务里用户写过的话，prompt 本身不算授权。
  */
 export function restoreAutoReviewUserIntent(
   history: readonly AutoReviewHistoryMessage[],
-  current: { clientId: string; content: unknown; authoredText?: string },
+  current?: { clientId: string; content: unknown; authoredText?: string },
 ): AutoReviewUserIntent {
   let intent: AutoReviewUserIntent = '';
   let replayed = false;
-  const latest = current.authoredText ?? readAutoReviewUserText(current.content);
+  const latest = current ? current.authoredText ?? readAutoReviewUserText(current.content) : null;
   // 卡片先于作答创建；按作答时间排定授权先后。
   const ordered = history.map((message, index) => ({ message, index,
     at: interactionAnswer(message)?.acceptedAt ?? message.createdAt ?? index,
@@ -150,8 +157,12 @@ export function restoreAutoReviewUserIntent(
       continue;
     }
     if (message.role !== 'user') continue;
+    // 定时跟进是 Host 发起的执行，不是用户的新授权；也不能让反复的心跳把中间
+    // 用户说过的限制冲掉。认的是受保护的回执，不是 renderer 可改的 origin。
+    const receipt = message.agentMeta?.autoReviewUserText as Record<string, unknown> | undefined;
+    if (receipt?.kind === SCHEDULED_CONTINUATION_RECEIPT.kind) continue;
     // 已落库的重试是同一条输入，不是第二次授权。
-    if (message.clientId === current.clientId) {
+    if (current && message.clientId === current.clientId) {
       if (message.agentMeta?.autoReviewUserText !== latest) return '';
       replayed = true;
     }
@@ -171,7 +182,7 @@ export function restoreAutoReviewUserIntent(
     if (readAutoReviewUserText(message.content) === null) intent = '';
     intent = appendAutoReviewUserIntent(intent, text);
   }
-  if (replayed) return intent;
+  if (replayed || !current) return intent;
   if (readAutoReviewUserText(current.content) === null) intent = '';
   return latest !== null
     ? appendAutoReviewUserIntent(intent, latest)

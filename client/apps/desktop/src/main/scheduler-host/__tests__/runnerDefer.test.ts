@@ -141,7 +141,9 @@ function createRunnerHarness(session: Session, options: RunnerHarnessOptions = {
     getSessionMeta: vi.fn(async () => ({ sdkSessionId: 'sdk-1', workDir: 'F:\\X', model: 'gpt-5.4' })),
     isSessionAlive: vi.fn(() => options.sessionAlive ?? true),
   } as unknown as Maker;
-  const runner = new MakerScheduleRunner({ maker, getDb: () => ({}) as never, notifier, logger });
+  const runner = new MakerScheduleRunner({
+    maker, getDb: () => ({}) as never, readAutoReviewHistory: async () => [], notifier, logger,
+  });
   return { runner, logger, notifier, maker };
 }
 

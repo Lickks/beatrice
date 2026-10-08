@@ -29,7 +29,11 @@ import { QUOTA_EXCEEDED_ERROR_CODE } from '@cindy/maker-cc-manager';
 import { isUnsupportedResponsesImageErrorPayload } from '@cindy/responses-chat-bridge';
 import { isPiImageInputUnsupportedError } from '../../shared/inputError.js';
 import { createLogger } from '../logger.js';
-import { autoReviewSourceContentForQueuedItem, readAutoReviewUserText } from './autoReviewUserIntent.js';
+import {
+  autoReviewSourceContentForQueuedItem,
+  readAutoReviewUserText,
+  SCHEDULED_MODES_CHANGED_MESSAGE,
+} from './autoReviewUserIntent.js';
 import { createMessage as createDbMessage } from '../localDb/ipc/messages.js';
 import { touchUserSendInDb } from '../localDb/ipc/sessions.js';
 import type { InterruptedTurnErrorSignals } from './interruptedTurnAutoResume.js';
@@ -3863,7 +3867,9 @@ export class AgentInputCoordinator {
       if (this.discardOnStaleActiveTurn(sessionId, active, isSendDispatched(result))) return;
       active.persisting = false;
       if (!isSendDispatched(result)) {
-        this.handleSendNotDispatched(sessionId, active, head, result);
+        const rewound = await this.rewindSchedulerPreparationFailure(sessionId, active, head, result);
+        if (this.discardOnStaleActiveTurn(sessionId, active)) return;
+        this.handleSendNotDispatched(sessionId, active, head, result, rewound);
         return;
       }
       active.dispatchLifecycle = 'dispatched';
@@ -3952,7 +3958,9 @@ export class AgentInputCoordinator {
         this.emit(sessionId);
         return;
       }
-      latest.error = errorMessage(err);
+      const rewound = await this.rewindSchedulerPreparationFailure(sessionId, active, head, err);
+      if (this.discardOnStaleActiveTurn(sessionId, active)) return;
+      latest.error = rewound ? null : errorMessage(err);
       latest.stickyError = null;
       // 同 handleSendNotDispatched:调度来源的 prompt 不留可被人手动 Retry 的 recovery
       // (review #944 第九轮 P1;判据内建在 setActiveTurnRecovery)。
@@ -3969,7 +3977,8 @@ export class AgentInputCoordinator {
       this.notifyUndispatchedUserTurn(sessionId, head, 'failed');
       // 已落库的派发失败:补一条 error 行。没有它,聊天里只剩用户气泡、没有红条 ——
       // 用户看到「消息发出去了但什么也没发生」,重试入口也不稳定(上游 v0.1.66 同款)。
-      this.persistTerminalSendError(sessionId, latest.error);
+      // 已回滚的定时跟进连那条跟进行都没了,不补。
+      if (latest.error !== null) this.persistTerminalSendError(sessionId, latest.error);
       this.emit(sessionId);
       // 派发边界刚刚放开,队里可能还压着别的消息 —— 用户那条路靠 clearError 顺带唤醒,
       // scheduler 这条没有人点,必须自己唤一次。
@@ -3981,11 +3990,46 @@ export class AgentInputCoordinator {
     }
   }
 
+  /**
+   * 只有确认在准备阶段就被拒的定时跟进,才能抹掉已落库的跟进行:派发前被取消,
+   * 或排队以来会话 / 权限 / 计划模式变了(send 事务 PRECONDITION_FAILED)。
+   * 结果不明的派发与用户自己的消息保留原样。
+   */
+  private async rewindSchedulerPreparationFailure(
+    sessionId: string,
+    active: ActiveTurn,
+    item: AgentInputQueuedMessage,
+    outcome: unknown,
+  ): Promise<boolean> {
+    if (!active.persisted || item.origin?.kind !== 'scheduler' || !this.deps.rewindPersistedUserMessageAfterClear) {
+      return false;
+    }
+    const failure = outcome as { kind?: string; reason?: string; code?: string; message?: string } | null;
+    const message = failure?.message ?? errorMessage(outcome);
+    const preparationRejected =
+      (failure?.kind === 'session-dispatch' && failure.reason === 'cancelled-before-dispatch') ||
+      message.startsWith('[SEND_CANCELLED_BEFORE_DISPATCH]') ||
+      (failure?.code === 'PRECONDITION_FAILED' && message.includes(SCHEDULED_MODES_CHANGED_MESSAGE));
+    if (!preparationRejected) return false;
+    try {
+      await this.deps.rewindPersistedUserMessageAfterClear(sessionId, item.clientId);
+      return true;
+    } catch (err) {
+      log.warn('scheduled preparation rollback failed; retaining failure presentation', {
+        sessionId,
+        clientId: item.clientId,
+        error: errorMessage(err),
+      });
+      return false;
+    }
+  }
+
   private handleSendNotDispatched(
     sessionId: string,
     active: ActiveTurn,
     item: AgentInputQueuedMessage,
     result: AgentInputSendFailure,
+    rewoundScheduler = false,
   ): void {
     if (!this.isActiveTurnCurrent(sessionId, active)) return;
     // 这条 turn 没派出去 → 暂存的 error 候选不会再有接管决策(settle 只挂在已派发那条路上),
@@ -4043,7 +4087,7 @@ export class AgentInputCoordinator {
     }
 
     latest.activeTurn = null;
-    latest.error = message;
+    latest.error = rewoundScheduler ? null : message;
     latest.stickyError = null;
     // 调度来源的 prompt **不留 active-turn recovery**。它的 Retry 走的是普通用户 turn:
     // 没有 scheduler 回调、没有 run 跟踪 —— 而这条 run 此刻已经顺延或落终态了,留着就等于
@@ -4073,8 +4117,8 @@ export class AgentInputCoordinator {
     );
     // 用户自己去按 Stop / 会话被关掉这两种「取消」不是失败 —— 正是用户要的结果,
     // 补一条错误行反而是在造噪音。真正要补的是派发失败那一种(与上面 notify* 同判据)。
-    if (!cancelledByUserBoundary && !cancelledBySessionClose) {
-      this.persistTerminalSendError(sessionId, latest.error);
+    if (!cancelledByUserBoundary && !cancelledBySessionClose && !rewoundScheduler) {
+      this.persistTerminalSendError(sessionId, message);
     }
     this.emit(sessionId);
     // activeTurn 上面已置空,但队里可能还压着别的消息 —— 用户那条路靠 clearError 顺带

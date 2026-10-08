@@ -4,6 +4,7 @@ import {
   CodexResumePreparationBlockedError,
   type AgentKind,
   type AutoReviewUserIntent,
+  type Session,
   type SessionSendOptions,
   type SessionSendResult,
   type UserMessage,
@@ -36,7 +37,12 @@ import {
 import { getResolvedMainLocale } from '../i18n.js';
 import { buildUiLanguageErrorNote, turnUiLanguageFromSendOpts } from './uiLanguageErrorNote.js';
 import type { MakerSessionCreateOpts } from './sessionRequest.js';
-import { restoreAutoReviewUserIntent, type AutoReviewHistoryMessage } from './autoReviewUserIntent.js';
+import {
+  restoreAutoReviewUserIntent,
+  SCHEDULED_CONTINUATION_RECEIPT,
+  SCHEDULED_MODES_CHANGED_MESSAGE,
+  type AutoReviewHistoryMessage,
+} from './autoReviewUserIntent.js';
 
 type CreateOpts = MakerSessionCreateOpts;
 
@@ -107,6 +113,8 @@ type MakerSendOptions = {
 };
 
 export interface MakerSendTransactionSession {
+  /** 权限切换在途 / 会话关闭中为 null：定时跟进按「模式不稳定」不派发。 */
+  readonly stablePermissionModeState: Session['stablePermissionModeState'];
   id: string;
   agentKind: AgentKind;
   workDir: string;
@@ -134,6 +142,10 @@ export interface MakerSendTransactionDeps {
   getSessionMeta(sessionId: string): Promise<{ title?: string } | null>;
   /** 授权历史：与原生上下文交接同一份按 clear / rewind 过滤的本地记录。 */
   readAutoReviewHistory(sessionId: string): Promise<AutoReviewHistoryMessage[]>;
+  /** 会话当前落库的权限与计划模式（定时跟进派发前核验）。 */
+  readScheduledPermissions(
+    sessionId: string,
+  ): Promise<{ permissionMode: string; planModeEnabled: boolean } | null>;
   ensureRemoteReadyForSessionStart(params: {
     session?: { agentKind: AgentKind; remoteHostId: string | null } | null;
     createOpts?: unknown;
@@ -958,6 +970,38 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           authoredText: trustedUserText,
         });
       }
+      // 定时跟进(scheduler 排队派发):prompt 是 Host / agent 写的,不是用户新给的授权。
+      // 在全部准备之后、vendor 派发之前按原任务的用户历史恢复授权(含之后的撤回),并
+      // 核验排队时的权限 / 计划模式没被改过、live 权限稳定且与库一致;不一致就不派发。
+      const scheduledContinuation = so.origin?.kind === 'scheduler';
+      const queuedModes = createOpts as { permissionMode?: unknown; planMode?: unknown } | undefined;
+      let latestScheduledModes: { permissionMode: string; planModeEnabled: boolean } | null = null;
+      const assertScheduledModes = (): void => {
+        const live = sess.stablePermissionModeState;
+        if (
+          !latestScheduledModes ||
+          deps.getSession(sessionId) !== sess ||
+          !live ||
+          live.mode !== latestScheduledModes.permissionMode ||
+          latestScheduledModes.permissionMode !== queuedModes?.permissionMode ||
+          latestScheduledModes.planModeEnabled !== queuedModes?.planMode
+        ) {
+          throwIpcError('PRECONDITION_FAILED', SCHEDULED_MODES_CHANGED_MESSAGE);
+        }
+      };
+      const resolveScheduledIntent = scheduledContinuation
+        ? async (): Promise<AutoReviewUserIntent> => {
+            let history: AutoReviewHistoryMessage[] = [];
+            try {
+              history = await deps.readAutoReviewHistory(sessionId);
+            } catch {
+              deps.log.warn('auto-review continuation history unavailable', { sessionId });
+            }
+            latestScheduledModes = await deps.readScheduledPermissions(sessionId);
+            assertScheduledModes();
+            return restoreAutoReviewUserIntent(history);
+          }
+        : undefined;
       const topLevelClearBoundary = normalizeExpectedClearBoundary(so.expectedClearBoundaryMs);
       const topLevelInputGeneration = normalizeExpectedInputGeneration(so.expectedInputGeneration);
       if (
@@ -1056,6 +1100,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ...(restoredAutoReviewIntent !== undefined
             ? { [AUTO_REVIEW_USER_INTENT]: restoredAutoReviewIntent }
             : {}),
+          ...(resolveScheduledIntent ? { resolveAutoReviewUserIntent: resolveScheduledIntent } : {}),
           logTitle: meta?.title,
           messageUuid: so.messageUuid,
           userName: so.userName,
@@ -1121,7 +1166,9 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                       content: persistUserMessage.content,
                       agentMeta: {
                         uuid: so.messageUuid,
-                        ...(trustedUserText !== undefined ? { autoReviewUserText: trustedUserText } : {}),
+                        ...(scheduledContinuation
+                          ? { autoReviewUserText: SCHEDULED_CONTINUATION_RECEIPT }
+                          : trustedUserText !== undefined ? { autoReviewUserText: trustedUserText } : {}),
                         sdkSessionId: persistUserMessage.sdkSessionId,
                         ...(persistUserMessage.delivery
                           ? { delivery: persistUserMessage.delivery }
@@ -1167,6 +1214,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
               }
             : undefined,
           onDispatching: () => {
+            if (resolveScheduledIntent) assertScheduledModes();
             if (persistUserMessage?.shouldBroadcast && !persistUserMessage.shouldBroadcast()) {
               throwIpcError(
                 'PRECONDITION_FAILED',

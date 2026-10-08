@@ -44,12 +44,13 @@ export interface BackfillSessionMetaPatch {
   /** 自动化会话来源标记。learn-host 复用本函数落 'learn'(蒸馏 session)。 */
   source?: 'scheduler' | 'learn';
   /**
-   * 落库的权限模式。缺省 'bypassPermissions'(scheduler unattended 语义不变);
+   * 落库的权限模式。缺省 'bypassPermissions'(独立 scheduler 任务 unattended 语义不变);
    * learn-host 传 'acceptEdits' —— 蒸馏会话建会话时已降权,若这里放任默认值
    * 写回 bypass,app 重启后 lazy-resume 会按 sessions 行重建 createOpts,修订
    * 回合就逃出了降权约束(Codex review)。
+   * null = 不写:绑定任务的定时跟进不拥有权限选择,不能覆盖用户(含并发修改)。
    */
-  permissionMode?: string;
+  permissionMode?: string | null;
 }
 
 export async function backfillSessionMeta(
@@ -59,10 +60,8 @@ export async function backfillSessionMeta(
   logger: Logger,
 ): Promise<void> {
   try {
-    const patch: Record<string, unknown> = {
-      permissionMode: meta.permissionMode ?? 'bypassPermissions',
-      updatedAt: Date.now(),
-    };
+    const patch: Record<string, unknown> = { updatedAt: Date.now() };
+    if (meta.permissionMode !== null) patch.permissionMode = meta.permissionMode ?? 'bypassPermissions';
     if (meta.effort) patch.effort = meta.effort;
     if (meta.model) patch.model = meta.model;
     if (meta.providerId) patch.providerId = meta.providerId;

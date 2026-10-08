@@ -47,6 +47,8 @@ import {
 import { DrizzleScheduleStorage, type SchedulerDrizzleDb } from './storage';
 import { ProjectAutomationLoader } from './project-automation-loader';
 import { MakerScheduleRunner } from './runner';
+import { listMessagesForAgentHandoff } from '../localDb/ipc/messages.js';
+import { drainPersistQueue } from '../messagePersistBroadcaster.js';
 import { buildForcedFailureRun } from './forcedFailureRun';
 import { ScriptScheduleRunner } from './script-runner';
 import { SchedulerScriptCapabilityBroker } from './script-capability-broker';
@@ -105,6 +107,10 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
     getDb: deps.getDb,
     notifier,
     logger: deps.logger,
+    readAutoReviewHistory: async (sessionId) => {
+      await drainPersistQueue();
+      return listMessagesForAgentHandoff(sessionId, 100, undefined, 'authorization');
+    },
     beforeDispatchUserTurn: deps.beforeDispatchUserTurn,
     onUndispatchedUserTurn: deps.onUndispatchedUserTurn,
     acquirePendingAgentSwitch: acquirePendingAgentSwitchForDirectSend,

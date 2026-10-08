@@ -277,6 +277,7 @@ import {
   clearSessionContextInDb,
   createSessionAwbBackedReader,
   createSessionRemoteHostIdReader,
+  getSessionFsSnapshot,
   getSessionRowSnapshot,
   getSessionRowSnapshotStrict,
   persistSessionFields,
@@ -10089,8 +10090,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     onAccepted?: () => void | Promise<void>;
     onAcceptedRollback?: () => void | Promise<void>;
     origin?: AgentInputQueuedMessage['origin'];
+    /** 定时跟进沿用目标任务当前的计划模式(派发前 send 事务再核验一次)。 */
+    inheritTargetPlanMode?: true;
   }): Promise<void> {
     const queued = await buildSessionControlInputItem(params);
+    if (params.inheritTargetPlanMode) {
+      queued.createOpts = { ...queued.createOpts, planMode: params.dbRow.planModeEnabled };
+    }
     if (params.onAccepted) {
       orcaInterAgentDispatcher.registerQueuedOrcaInterAgentAcceptedCallback(
         params.clientId,
@@ -11291,6 +11297,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
   const { sendToAgentAccepted: sendToAgentAcceptedUnlocked } = createMakerSendTransaction({
     readAutoReviewHistory,
+    readScheduledPermissions: getSessionFsSnapshot,
     getSession: (sessionId) => maker.getSession(sessionId),
     closeSession: (sessionId) => maker.closeSession(sessionId),
     getSessionMeta: (sessionId) => maker.getSessionMeta(sessionId),
@@ -12746,6 +12753,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           onAccepted: req.onAccepted,
           onAcceptedRollback: req.onAcceptedRollback,
           origin: req.origin,
+          inheritTargetPlanMode: true,
         });
       } catch (err) {
         schedulerQueuedPromptDiscardWatchers.delete(clientId);

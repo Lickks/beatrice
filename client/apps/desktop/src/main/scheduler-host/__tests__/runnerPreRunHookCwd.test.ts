@@ -101,6 +101,7 @@ function createRunner(getSessionMeta: Maker['getSessionMeta']) {
   const runner = new MakerScheduleRunner({
     maker,
     getDb: () => ({}) as never,
+    readAutoReviewHistory: async () => [],
     notifier,
     logger,
   });
