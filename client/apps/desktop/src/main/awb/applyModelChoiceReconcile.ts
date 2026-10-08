@@ -113,8 +113,10 @@ async function reconcileScheduleModels(agent: AgentKind, catalogIds: string[]): 
   try {
     const schedules = await storage.list();
     for (const schedule of schedules) {
-      // 只对账属于这个引擎、且存了具体模型的任务。没存模型的走默认路由,不在这里插手。
-      if (schedule.agentKind !== agent) continue;
+      // 只对账模型属于这个引擎、且存了具体模型的任务。显式选了 Harness 的任务,模型
+      // 归 modelAgentKind 的目录;没选的跟随绑定任务的 agentKind。没存模型的走默认路由,
+      // 不在这里插手。
+      if ((schedule.modelAgentKind ?? schedule.agentKind) !== agent) continue;
       if (!isModelChoiceStale({ model: schedule.model, catalogIds })) continue;
       const next = fallbackModelChoice({ model: schedule.model, catalogIds });
       if (!next || next === schedule.model) continue;

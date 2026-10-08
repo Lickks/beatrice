@@ -173,7 +173,10 @@ describe('sendToSession ordering', () => {
     expect(sendToSessionBlock).toContain('planMode: false,');
     expect(queuedCreateOptsBlock).toContain('planMode: false,');
     expect(orcaInterAgentDispatcherSource).toContain('planMode: false,');
-    expect(schedulerRunnerSource).toContain('planMode: false,');
+    // 独立定时任务不进计划模式;绑定任务的心跳沿用目标任务自己的计划模式。
+    expect(schedulerRunnerSource).toContain(
+      'planMode: heartbeatPermissions?.planMode ?? false,',
+    );
     expect(goalControllerSource).toContain("origin: { kind: 'goal', goalSessionId: sessionId },");
     expect(goalControllerSource).toContain('planMode: false,');
     expect(imTurnRunnerSource).toContain('planMode: false,');
@@ -444,7 +447,7 @@ describe('sendToSession ordering', () => {
     );
     const directSendSwitchBlock = extractBetween(
       source,
-      'pendingAgentSwitchApplyHolder = async (sessionId, signal) =>',
+      'pendingAgentSwitchApplyHolder = async (sessionId, signal, selection) =>',
       'ipcMain.handle(MAKER_INVOKE.MARK_ORCA_ROLE',
     );
 
@@ -510,7 +513,11 @@ describe('sendToSession ordering', () => {
       'const release = await acquireSendToSessionLock(sessionId);',
       'applyPendingAgentSwitchIfIdle(',
     );
-    expectOrder(directSendSwitchBlock, 'applyPendingAgentSwitchIfIdle(', 'return release;');
+    expectOrder(
+      directSendSwitchBlock,
+      'applyPendingAgentSwitchIfIdle(',
+      'return { release, selection: resolvedSelection };',
+    );
   });
 
   it('仅 Device Link 归一化 SET_MODEL 的 JSON null 可选占位,本地仍走严格校验', () => {

@@ -6,13 +6,14 @@
  *   1. 返回值语义与"整行回读 + messageToCamel"完全一致(JSON.parse 失败回退
  *      裸串、字符串 '123' 解析成数字、assistant 引文剥离);
  *   2. 写后的 SELECT 不再包含 content 列(updateMessageContent 窄回读),
- *      createMessage happy path 在 INSERT 之后没有任何 SELECT。
+ *      createMessage happy path 在 message.insert 事务之后没有任何 SELECT。
  */
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { messages, sessions } from '../../schema';
+import { tx as runDbTx } from '../../worker/opHandlers/tx';
 
 const h = vi.hoisted(() => ({
   db: null as ReturnType<typeof drizzle> | null,
@@ -76,7 +77,10 @@ function setupDb(): void {
     CREATE TABLE sessions (
       id TEXT PRIMARY KEY,
       cleared_at INTEGER,
-      status TEXT NOT NULL DEFAULT 'active'
+      status TEXT NOT NULL DEFAULT 'active',
+      list_preview TEXT,
+      list_preview_role TEXT,
+      list_message_count INTEGER
     );
     CREATE TABLE messages (
       id TEXT PRIMARY KEY,
@@ -107,6 +111,10 @@ function setupDb(): void {
     drizzle: db,
     exec: vi.fn(async (sql: string, params: unknown[] = []) => h.sqlite!.prepare(sql).run(...params)),
     query: vi.fn(async (sql: string, params: unknown[] = []) => h.sqlite!.prepare(sql).all(...params)),
+    tx: vi.fn(async (name: string, args: unknown) => {
+      h.queries.push(`tx:${name}`);
+      return runDbTx(h.sqlite!, { name, args });
+    }),
   };
 }
 
@@ -118,7 +126,7 @@ describe('message write paths avoid large-content readback', () => {
   });
 
   describe('createMessage happy path', () => {
-    it('issues no SELECT after the INSERT and returns the inserted row', async () => {
+    it('issues no SELECT after the insert transaction and returns the inserted row', async () => {
       const msg = await createMessage('s1', {
         clientId: 'c1',
         role: 'tool_result',
@@ -127,7 +135,7 @@ describe('message write paths avoid large-content readback', () => {
         createdAt: 1000,
       });
 
-      const insertIdx = h.queries.findIndex((q) => q.startsWith('insert into "messages"'));
+      const insertIdx = h.queries.indexOf('tx:message.insert');
       expect(insertIdx).toBeGreaterThanOrEqual(0);
       expect(
         h.queries.slice(insertIdx + 1).filter((q) => q.includes('from "messages"')),
