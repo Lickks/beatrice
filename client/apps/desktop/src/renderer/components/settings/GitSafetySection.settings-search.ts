@@ -6,7 +6,7 @@ export default {
   id: 'GitSafetySection',
   order: 30,
   entries: [
-    { id: 'settings.gitSafety.autoSnapshotTitle', isVisible: () => !isAwbProductModeEnabled(), fallbackTargetId: 'settings-search-target-general-git-safety', tab: 'general', targetId: 'settings-search-settings-gitSafety-autoSnapshotTitle', titleKey: 'settings.gitSafety.autoSnapshotTitle', sectionKey: 'settings.sections.gitSafety' },
+    { id: 'settings.gitSafety.autoSnapshotTitle', isVisible: () => !isAwbProductModeEnabled(), tab: 'general', targetId: 'settings-search-target-general-git-safety', titleKey: 'settings.gitSafety.autoSnapshotTitle', sectionKey: 'settings.sections.gitSafety' },
 
   ],
 } satisfies SettingsSearchModule;
