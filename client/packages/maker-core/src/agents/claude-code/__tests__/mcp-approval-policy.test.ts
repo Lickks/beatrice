@@ -206,6 +206,10 @@ async function startSession(
     }>;
     turnChangeCapture?: AgentDeps['turnChangeCapture'];
     getMcpToolApprovalPresentation?: AgentDeps['getMcpToolApprovalPresentation'];
+    resolveClaudeSubagentModelAccess?: AgentDeps['resolveClaudeSubagentModelAccess'];
+    resolveVerifiedContextWindow?: AgentDeps['resolveVerifiedContextWindow'];
+    availableModels?: NonNullable<AgentDeps['capabilityAdditions']>['availableModels'];
+    model?: string;
   },
 ) {
   const configDir = await makeTempDir();
@@ -223,10 +227,15 @@ async function startSession(
   deps.capabilityRouting = options?.capabilityRouting;
   deps.turnChangeCapture = options?.turnChangeCapture;
   deps.getMcpToolApprovalPresentation = options?.getMcpToolApprovalPresentation;
+  deps.resolveClaudeSubagentModelAccess = options?.resolveClaudeSubagentModelAccess;
+  deps.resolveVerifiedContextWindow = options?.resolveVerifiedContextWindow;
+  deps.capabilityAdditions = options?.availableModels
+    ? { availableModels: options.availableModels }
+    : undefined;
   const agent = new ClaudeCodeAgent(deps);
   const handle = await agent.startSession({
     sessionId: 'session-mcp-policy',
-    model: 'claude-opus-4-6',
+    model: options?.model ?? 'claude-opus-4-6',
     workingDir,
     permissionMode: options?.permissionMode ?? 'default',
   });
@@ -235,8 +244,9 @@ async function startSession(
         canUseTool?: CanUseToolFn;
         hooks?: Record<
           string,
-          Array<{ hooks: Array<(input: unknown) => Promise<unknown>> }>
+          Array<{ matcher?: string; hooks: Array<(input: unknown) => Promise<unknown>> }>
         >;
+        env?: Record<string, string>;
       }
     | undefined;
   if (!queryOptions?.canUseTool) throw new Error('expected sdk query canUseTool');
@@ -258,6 +268,7 @@ async function startSession(
     handle,
     canUseTool: queryOptions.canUseTool,
     hooks: queryOptions.hooks,
+    env: queryOptions.env,
     seen,
     workingDir,
   };
@@ -371,6 +382,183 @@ describe('ClaudeCodeAgent canUseTool honors the host MCP approval policy', () =>
         '/feishu-delegate:message-feishu-coworkers 改用这个来源',
     });
     await expect(preToolUse(toolInput)).resolves.toEqual({ continue: true });
+    await handle.close();
+  });
+
+  it('denies an unavailable Agent model in Full access before canUseTool', async () => {
+    const { handle, hooks } = await startSession(undefined, {
+      permissionMode: 'bypassPermissions',
+      resolveClaudeSubagentModelAccess: async () => ({ status: 'denied' }),
+    });
+    const preToolUse = hooks?.PreToolUse?.find((entry) => entry.matcher === 'Agent')?.hooks[0];
+    if (!preToolUse) throw new Error('expected subagent model access hook');
+
+    await expect(preToolUse({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'sonnet', run_in_background: true },
+    })).resolves.toMatchObject({
+      hookSpecificOutput: {
+        permissionDecision: 'deny',
+        permissionDecisionReason: expect.stringContaining('sonnet'),
+      },
+    });
+    await handle.close();
+  });
+
+  it('rewrites a catalog 1M Agent model at the real session hook boundary', async () => {
+    const { handle, hooks } = await startSession(undefined, {
+      permissionMode: 'bypassPermissions',
+      resolveClaudeSubagentModelAccess: async () => ({ status: 'allowed' }),
+      availableModels: [{
+        id: 'z-ai/glm-5.3',
+        displayName: 'GLM-5.3',
+        contextWindow: 1_000_000,
+        efforts: ['high'],
+        defaultEffort: 'high',
+      }],
+    });
+    const preToolUse = hooks?.PreToolUse?.find((entry) => entry.matcher === 'Agent')?.hooks[0];
+    if (!preToolUse) throw new Error('expected subagent model access hook');
+
+    await expect(preToolUse({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'z-ai/glm-5.3', run_in_background: true },
+    })).resolves.toMatchObject({
+      hookSpecificOutput: {
+        updatedInput: {
+          model: 'z-ai/glm-5.3[1m]',
+          run_in_background: true,
+        },
+      },
+    });
+    await handle.close();
+  });
+
+  it('keeps a catalog 272K Agent model on its bare wire id', async () => {
+    const { handle, hooks } = await startSession(undefined, {
+      permissionMode: 'bypassPermissions',
+      resolveClaudeSubagentModelAccess: async () => ({ status: 'allowed' }),
+      availableModels: [{
+        id: 'codex/gpt-5.6-sol',
+        displayName: 'GPT-5.6 Sol',
+        contextWindow: 272_000,
+        efforts: ['high'],
+        defaultEffort: 'high',
+      }],
+    });
+    const preToolUse = hooks?.PreToolUse?.find((entry) => entry.matcher === 'Agent')?.hooks[0];
+    if (!preToolUse) throw new Error('expected subagent model access hook');
+
+    await expect(preToolUse({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'codex/gpt-5.6-sol[1m]', run_in_background: true },
+    })).resolves.toMatchObject({
+      continue: true,
+      hookSpecificOutput: {
+        updatedInput: {
+          model: 'codex/gpt-5.6-sol',
+          run_in_background: true,
+        },
+      },
+    });
+    await handle.close();
+  });
+
+  it('falls back to the catalog when verified route context is unavailable', async () => {
+    const { handle, hooks } = await startSession(undefined, {
+      permissionMode: 'bypassPermissions',
+      resolveClaudeSubagentModelAccess: async () => ({ status: 'allowed' }),
+      resolveVerifiedContextWindow: () => null,
+      availableModels: [{
+        id: 'z-ai/glm-5.3',
+        displayName: 'GLM-5.3',
+        contextWindow: 1_000_000,
+        efforts: ['high'],
+        defaultEffort: 'high',
+      }],
+    });
+    const preToolUse = hooks?.PreToolUse?.find((entry) => entry.matcher === 'Agent')?.hooks[0];
+    if (!preToolUse) throw new Error('expected subagent model access hook');
+
+    await expect(preToolUse({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'z-ai/glm-5.3' },
+    })).resolves.toMatchObject({
+      hookSpecificOutput: { updatedInput: { model: 'z-ai/glm-5.3[1m]' } },
+    });
+    await handle.close();
+  });
+
+  it('falls back to the catalog when verified route context throws', async () => {
+    const { handle, hooks } = await startSession(undefined, {
+      permissionMode: 'bypassPermissions',
+      resolveClaudeSubagentModelAccess: async () => ({ status: 'allowed' }),
+      resolveVerifiedContextWindow: (_providerId, modelId) => {
+        if (modelId === 'z-ai/glm-5.3') throw new Error('route unavailable');
+        return null;
+      },
+      availableModels: [{
+        id: 'z-ai/glm-5.3',
+        displayName: 'GLM-5.3',
+        contextWindow: 1_000_000,
+        efforts: ['high'],
+        defaultEffort: 'high',
+      }],
+    });
+    const preToolUse = hooks?.PreToolUse?.find((entry) => entry.matcher === 'Agent')?.hooks[0];
+    if (!preToolUse) throw new Error('expected subagent model access hook');
+
+    await expect(preToolUse({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'z-ai/glm-5.3' },
+    })).resolves.toMatchObject({
+      hookSpecificOutput: { updatedInput: { model: 'z-ai/glm-5.3[1m]' } },
+    });
+    await handle.close();
+  });
+
+  it('does not invent a context window when route and catalog metadata are invalid', async () => {
+    const { handle, hooks } = await startSession(undefined, {
+      permissionMode: 'bypassPermissions',
+      resolveClaudeSubagentModelAccess: async () => ({ status: 'allowed' }),
+      resolveVerifiedContextWindow: () => Number.NaN,
+      availableModels: [{
+        id: 'z-ai/glm-5.3',
+        displayName: 'GLM-5.3',
+        contextWindow: 0,
+        efforts: ['high'],
+        defaultEffort: 'high',
+      }],
+    });
+    const preToolUse = hooks?.PreToolUse?.find((entry) => entry.matcher === 'Agent')?.hooks[0];
+    if (!preToolUse) throw new Error('expected subagent model access hook');
+
+    await expect(preToolUse({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { model: 'z-ai/glm-5.3' },
+    })).resolves.toEqual({ continue: true });
+    await handle.close();
+  });
+
+  it('injects the selected catalog model window into the real Claude Code session env', async () => {
+    const { handle, env } = await startSession(undefined, {
+      model: 'z-ai/glm-5.3',
+      availableModels: [{
+        id: 'z-ai/glm-5.3',
+        displayName: 'GLM-5.3',
+        contextWindow: 1_000_000,
+        efforts: ['high'],
+        defaultEffort: 'high',
+      }],
+    });
+
+    expect(env?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
     await handle.close();
   });
 
@@ -807,7 +995,7 @@ describe('prompt-each-time never turns into a persisted grant', () => {
     await handle.close();
   });
 
-  it('denies a pending forced prompt when the session switches to a laxer mode', async () => {
+  it('Full access overrides a pending prompt-each-time MCP approval', async () => {
     const { handle, canUseTool } = await startSession(() => 'prompt-each-time', {
       // 决策永不返回：请求挂起，等模式切换来结算。
       decide: () => undefined,
@@ -822,8 +1010,16 @@ describe('prompt-each-time never turns into a persisted grant', () => {
     // CC agent 实现了 setPermissionMode (接口上可选是因为其他 agent 可缺省)。
     await handle.setPermissionMode!('bypassPermissions');
 
-    // 切到 Full access 也不能替用户批准这一次高风险调用。
-    expect((await pending).behavior).toBe('deny');
+    expect((await pending).behavior).toBe('allow');
+    await handle.close();
+  });
+
+  it('Full access allows MCP calls without an extra resolver or classifier approval', async () => {
+    const policy = vi.fn(() => 'prompt-each-time' as const);
+    const { handle, canUseTool } = await startSession(policy, { permissionMode: 'bypassPermissions', bare: true });
+    expect(await canUseTool('mcp__cindy_contacts__call_tool', { name: 'contacts_delete' }, { toolUseID: 'full-mcp' }))
+      .toMatchObject({ behavior: 'allow' });
+    expect(policy).not.toHaveBeenCalled();
     await handle.close();
   });
 
@@ -994,16 +1190,16 @@ describe('fail-closed still precedes the MCP policy', () => {
     await handle.close();
   });
 
-  it('denies trusted MCP tools in auto mode too when no resolver is attached', async () => {
+  it('allows trusted MCP tools in auto mode too when no resolver is attached', async () => {
     const { handle, canUseTool } = await startSession(() => 'auto-approve', {
       bare: true,
       permissionMode: 'auto',
     });
 
-    // Auto 只让**内建**工具在无 UI 下由本地规则/轻量 reviewer 自决;mcp__* 被刻意排除。
+    // Auto can decide trusted MCP actions without a UI resolver.
     const result = await canUseTool('mcp__beatrice_browser__call_tool', {}, { toolUseID: 't-bare-auto' });
 
-    expect(result.behavior).toBe('deny');
+    expect(result.behavior).toBe('allow');
     await handle.close();
   });
 
@@ -1024,6 +1220,25 @@ describe('fail-closed still precedes the MCP policy', () => {
 });
 
 describe('remote sessions share the same permission semantics', () => {
+  it('remote Full Access respects the active Plan turn until explicit plan approval', async () => {
+    const { handle, onApprovalRequest, seen } = await startRemoteSession(() => 'auto-approve', {
+      permissionMode: 'bypassPermissions',
+      attachResolver: (req) => req.kind === 'plan_review'
+        ? { kind: 'plan_review', behavior: 'allow' } : { kind: 'permission', behavior: 'allow' },
+    });
+    await handle.setPlanMode!(true);
+    await handle.send({ type: 'user', content: 'Plan the change.' });
+    expect(handle.getPlanMode?.()).toBe(false);
+    for (const toolName of ['Write', 'Bash', 'mcp__cindy_contacts__call_tool']) {
+      expect(await onApprovalRequest({ requestId: `plan-${toolName}`, kind: 'permission', toolName, input: {} })).toMatchObject({ behavior: 'deny' });
+    }
+    expect(await onApprovalRequest({ requestId: 'plan-read', kind: 'permission', toolName: 'Read', input: {} })).toMatchObject({ behavior: 'allow' });
+    expect(seen).toHaveLength(0);
+    expect(await onApprovalRequest({ requestId: 'plan-exit', kind: 'plan_review', plan: 'Apply the change.' })).toMatchObject({ behavior: 'allow' });
+    expect(await onApprovalRequest({ requestId: 'plan-done', kind: 'permission', toolName: 'Write', input: {} })).toMatchObject({ behavior: 'allow' });
+    await handle.close();
+  });
+
   /** 起一个远端会话并拿到 daemon 侧的 approval 回调。 */
   async function startRemoteSession(
     policy: (context: McpToolApprovalContext) => McpToolApprovalPolicy,
@@ -1036,6 +1251,7 @@ describe('remote sessions share the same permission semantics', () => {
       failedInitMcpServerNames?: readonly string[];
       getGhostRosterPrompt?: AgentDeps['getGhostRosterPrompt'];
       getMcpToolApprovalPresentation?: AgentDeps['getMcpToolApprovalPresentation'];
+      reviewAutoPermissionAction?: AgentDeps['reviewAutoPermissionAction'];
     },
   ) {
     const configDir = await makeTempDir();
@@ -1047,6 +1263,7 @@ describe('remote sessions share the same permission semantics', () => {
     deps.getGhostRosterPrompt = options?.getGhostRosterPrompt;
     deps.getMcpToolApprovalPresentation = options?.getMcpToolApprovalPresentation;
     deps.capabilityRouting = options?.capabilityRouting;
+    deps.reviewAutoPermissionAction = options?.reviewAutoPermissionAction;
     // 远端只装得到 stdio / sse / http 类 server —— in-process 的会被 filter 掉。
     deps.mcpProviders = (
       options?.mcpServerNames ?? ['beatrice_browser', 'cindy_contacts']
@@ -1265,6 +1482,29 @@ describe('remote sessions share the same permission semantics', () => {
       input: { file_path: '/tmp/x' },
     });
     expect(allowed.behavior).toBe('allow');
+    await handle.close();
+  });
+
+  it.each([false, true])('remote Auto to Full access retains turn scope without restoring MCP forced prompts (%s)', async (restricted) => {
+    let release!: (decision: { verdict: 'allow' }) => void;
+    const reviewer = vi.fn(() => new Promise<{ verdict: 'allow' }>((resolve) => { release = resolve; }));
+    const { handle, onApprovalRequest, seen } = await startRemoteSession(() => 'prompt-each-time', {
+      permissionMode: 'auto', reviewAutoPermissionAction: reviewer,
+      attachResolver: () => ({ kind: 'permission', behavior: 'allow' }),
+    });
+    await handle.send({ type: 'user', content: 'Send the approved report.' }, restricted ? {
+      turnPermissionPolicy: {
+        origin: { kind: 'scheduler' }, confirmationSurface: 'desktop', forceConfirmToolCall: () => true,
+      },
+    } : undefined);
+    const pending = onApprovalRequest({ requestId: 'remote-scope-switch', kind: 'permission',
+      toolName: 'mcp__cindy_contacts__call_tool', input: { name: 'contacts_merge' },
+    });
+    await vi.waitFor(() => expect(reviewer).toHaveBeenCalledOnce());
+    await handle.setPermissionMode!('bypassPermissions');
+    release({ verdict: 'allow' });
+    expect(await pending).toMatchObject({ behavior: restricted ? 'deny' : 'allow' });
+    expect(permissionRequests(seen)).toHaveLength(0);
     await handle.close();
   });
 

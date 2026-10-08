@@ -43,7 +43,7 @@ import type {
   RewindFilesResult,
   SendOrigin,
 } from './types/events.js';
-import { isTerminalAgentErrorEvent } from './types/events.js';
+import { isTerminalAgentErrorEvent, isTurnWatchdogLivenessEvent } from './types/events.js';
 import type { ContextUsageData } from './types/context-usage.js';
 import type { PiRuntimeCapabilityManifest } from './types/pi-runtime-capabilities.js';
 import type {
@@ -72,13 +72,16 @@ export type SessionStatusListener = (status: SessionStatus) => void;
 export type InteractionRequestListener = (req: InteractionRequest) => Promise<InteractionDecision>;
 
 /**
- * turn 零事件看门狗阈值(ms)。turn 在跑、却连续这么久**一个事件都没有**,视为整条
+ * turn 零事件看门狗阈值(ms)。turn 在跑、却连续这么久**没有产品进展**,视为整条
  * 链路已死,中断本轮而不是永远转圈。env `XDT_SESSION_TURN_STALL_MS` 覆盖,0 关闭。
  *
  * 与 agent 层 watchdog 的分工:各 agent 内部的 upstream-idle watchdog 只盯"球在上游
  * 却不回话"(claude-code 30min / codex 30min),它们在**工具执行期间刻意不计时** ——
  * 因此工具自己 hang(MCP 卡住、SDK↔子进程 stdio 通道 wedge)时没有任何机制兜底,
- * turn 可以永久挂着。这一层就是兜那个洞:不区分球在谁手里,只看"还有没有动静"。
+ * turn 可以永久挂着。这一层就是兜那个洞:不区分球在谁手里,只看有没有产品进展。
+ * `account_usage` 是用量心跳,Codex 的 `status` 是传输层心跳,都不算进展(见
+ * isTurnWatchdogLivenessEvent);Claude 的 `status` 承载 tool_progress 等真实前台
+ * 进展,算。
  *
  * 45min 刻意大于 agent 层的 30min,保证正常情况下 agent 自己先自愈、不被抢跑;
  * 只有 agent 层也失灵才轮到这里。
@@ -479,30 +482,19 @@ export class Session {
 
     // 注入 InteractionResolver 到底层 handle, 转发到 host 维护的 listener。
     // 没接 listener 时按 kind 给出安全默认: 都视作 deny(host 必须接 listener 才能交互)。
-    this.handle.setInteractionResolver(async (req) => {
-      // 等用户回应期间挂起 stall 看门狗:用户可能离开电脑很久,没有事件是正常的,
-      // 中断这种 turn 等于把"等你决定"误判成"卡死"(见 DEFAULT_TURN_STALL_MS)。
-      this.pendingInteractions += 1;
-      const interactionRuntime = this.observeInteractionStarted(req);
-      this.armTurnStallWatchdog();
-      try {
-        if (!this.interactionListener) {
-          this.logger.warn('interaction request received but no listener attached, denying', { kind: req.kind, requestId: req.requestId });
-          if (req.kind === 'ask_user_question') {
-            return { kind: 'ask_user_question', answers: {} };
-          }
-          if (req.kind === 'plan_review') {
-            return { kind: 'plan_review', behavior: 'deny', reason: 'no_listener_attached', dismissed: true };
-          }
-          return { kind: req.kind, behavior: 'deny', reason: 'no_listener_attached' } as InteractionDecision;
+    this.handle.setInteractionResolver((req) => this.runHostInteraction(req, async () => {
+      if (!this.interactionListener) {
+        this.logger.warn('interaction request received but no listener attached, denying', { kind: req.kind, requestId: req.requestId });
+        if (req.kind === 'ask_user_question') {
+          return { kind: 'ask_user_question', answers: {} };
         }
-        return await this.interactionListener(req);
-      } finally {
-        this.pendingInteractions = Math.max(0, this.pendingInteractions - 1);
-        this.observeInteractionSettled(interactionRuntime);
-        this.armTurnStallWatchdog();
+        if (req.kind === 'plan_review') {
+          return { kind: 'plan_review', behavior: 'deny', reason: 'no_listener_attached', dismissed: true };
+        }
+        return { kind: req.kind, behavior: 'deny', reason: 'no_listener_attached' } as InteractionDecision;
       }
-    });
+      return await this.interactionListener(req);
+    }));
   }
 
   // ── 公开 API ─────────────────────────────────────────────────────────────
@@ -659,8 +651,8 @@ export class Session {
       // handle.send 返回即供应商受理边界。此后再来的 signal 可以请求中断,
       // 但不能改写历史、把这个 turn 报成没派发出去。
       turnDispatched = true;
-      // turn 真正开始跑 → 起 stall 看门狗。后续每个事件都会重置它，done / 终态
-      // error 会清掉它（见 armTurnStallWatchdog）。
+      // turn 真正开始跑 → 起 stall 看门狗。后续产品进展事件会重置它；status /
+      // account_usage 心跳不算。done / 终态 error 会清掉它（见 armTurnStallWatchdog）。
       this.armTurnStallWatchdog();
       return { accepted: true };
     } catch (e) {
@@ -1470,6 +1462,28 @@ export class Session {
     return () => this.statusListeners.delete(listener);
   }
 
+  /**
+   * Host-owned permission prompts(如媒体下载审批)与 provider 交互共享同一套
+   * "等用户回应期间挂起 stall 看门狗" 生命周期 —— 用户可能离开电脑很久,没有事件
+   * 是正常的,中断这种 turn 等于把"等你决定"误判成"卡死"(见 DEFAULT_TURN_STALL_MS)。
+   * 抽出来给 setInteractionResolver 以外的调用方复用,不各写一份计数/看门狗管理。
+   */
+  async runHostInteraction(
+    request: InteractionRequest,
+    resolve: () => Promise<InteractionDecision>,
+  ): Promise<InteractionDecision> {
+    this.pendingInteractions += 1;
+    const runtime = this.observeInteractionStarted(request);
+    this.armTurnStallWatchdog();
+    try {
+      return await resolve();
+    } finally {
+      this.pendingInteractions = Math.max(0, this.pendingInteractions - 1);
+      this.observeInteractionSettled(runtime);
+      this.armTurnStallWatchdog();
+    }
+  }
+
   setInteractionListener(listener: InteractionRequestListener | null): void {
     this.interactionListener = listener;
   }
@@ -1673,9 +1687,13 @@ export class Session {
    */
   private fanOutEvent(event: AgentEvent, observedGeneration = this.turnGeneration): void {
     const isBackgroundEvent = event.turnScope === 'background';
-    if (!isBackgroundEvent) this.lastEventAt = Date.now();
     this.lastEventType = event.type;
     const isCurrentGeneration = observedGeneration === this.turnGeneration;
+    // leftover / 旧 generation 的产品事件不能把当前 turn 的 stall 日志时钟往前拨。
+    // 心跳与非产品事件同样不算(见 isTurnWatchdogLivenessEvent)。
+    if (!isBackgroundEvent && isCurrentGeneration && isTurnWatchdogLivenessEvent(event)) {
+      this.lastEventAt = Date.now();
+    }
     this.observeTurnControl(event, observedGeneration);
     // fan-out 前打 turn origin(所有 listener 拿到同一份);事件对象由 translator
     // 每次新建、看门狗每次合成,不会串台。=== undefined 守卫:不覆盖 agent 自带的。
@@ -1780,7 +1798,7 @@ export class Session {
       this.currentTurnAttemptToken = null;
       // 终态之后不再计 stall 额度。
       this.clearTurnStallWatchdog();
-    } else if (isCurrentGeneration) {
+    } else if (isCurrentGeneration && isTurnWatchdogLivenessEvent(event)) {
       this.armTurnStallWatchdog();
     }
     // Deliver the completed tool result before the loop error; never discard
@@ -1992,7 +2010,7 @@ export class Session {
     if (this.hasRunningBackgroundTasks()) return;
     const now = Date.now();
     const msSinceLastEvent = this.lastEventAt > 0 ? now - this.lastEventAt : null;
-    this.logger.warn('turn stall watchdog tripped — no events at all, interrupting turn', {
+    this.logger.warn('turn stall watchdog tripped — no product activity, interrupting turn', {
       turnStallMs: this.turnStallMs,
       lastEventType: this.lastEventType,
       msSinceLastEvent,
@@ -2008,7 +2026,13 @@ export class Session {
           '(upstream, tools and the agent subprocess were all silent); ' +
           'it was interrupted automatically. You can send the next message to continue.',
         isTerminal: true,
-        reason: 'turn_no_event_timeout',
+        // agent 自己的准备型 turn(如 rewind/切模型注入的 bridge /compact)还没交棒给
+        // 已接受的用户输入 —— 不能用通用 reason 触发 host 的 CONTINUE 续跑,那会把
+        // "重建 bridge"误当成"继续用户任务"。同步读取,必须在 abort 清掉 provider
+        // 既有准备状态之前(见 AgentSessionHandle.isPreparingUserTurn)。
+        reason: this.handle.isPreparingUserTurn?.()
+          ? 'bridge_turn_no_event_timeout'
+          : 'turn_no_event_timeout',
         turnStallMs: this.turnStallMs,
         lastEventType: this.lastEventType,
         msSinceLastEvent,

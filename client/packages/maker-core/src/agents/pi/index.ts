@@ -2783,6 +2783,16 @@ export class PiAgent extends BaseAgent {
           });
           return;
         }
+        // 桥没给(或给错)规范路径证据:共享 Auto 裁决已改为「风险分类交审阅器」,但 Pi 的
+        // 这类请求连真实读目标都无法确认,审阅器没有可判的证据 —— 维持 Pi 原有的逐次确认。
+        if (resolvedCredentialPaths === null) {
+          proc.send({
+            type: 'extension_ui_response',
+            id,
+            confirmed: await requestUserConfirmation({ forcePrompt: true }),
+          });
+          return;
+        }
         try {
           const action = normalizePiToolForAutoReview({
             toolName,

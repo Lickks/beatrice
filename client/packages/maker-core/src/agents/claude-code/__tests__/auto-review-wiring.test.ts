@@ -5,7 +5,7 @@
  * 覆盖(靶心是接线,而非策略本身 —— 策略逐规则由 auto-review-policy.test.ts 覆盖):
  *   - auto + 安全内置(只读 / 区内写 / 只读 shell)→ 静默 allow,不惊动 resolver
  *   - auto + 灰区 → lightweight reviewer 的 allow/block 静默处理，只有 ask 才弹窗
- *   - auto + 确定危险命令 → 弹窗且 suggestion 被剥(不可持久化授权)
+ *   - auto + 高风险命令 → 送审阅器，只有 ask 才逐次确认
  *   - 送审阅器的 model 恒为目录 id(不是 [1m] wire 串),切模后仍然如此
  *   - 审阅器不可用(而非模型判定危险)时,会话里出现一条一次性提示
  *   - default 档 → 内置工具不走 auto-review 策略(照旧弹窗),证明只作用于 auto
@@ -143,6 +143,7 @@ async function startSession(
     blockMcpServerStatus?: boolean;
     rejectPermissionModeChange?: boolean;
     mcpToolApprovalPolicy?: (context: McpToolApprovalContext) => McpToolApprovalPolicy;
+    interactionResolver?: (request: InteractionRequest) => Promise<InteractionDecision>;
   } = {},
 ) {
   const configDir = await makeTempDir();
@@ -181,6 +182,7 @@ async function startSession(
   if (options.attachResolver !== false) {
     handle.setInteractionResolver(async (req): Promise<InteractionDecision> => {
       seen.push(req);
+      if (options.interactionResolver) return options.interactionResolver(req);
       return { kind: 'permission', behavior: 'allow' };
     });
   }
@@ -296,8 +298,8 @@ describe('Auto-review wiring: native first, Cindy fallback', () => {
     await handle.close();
   });
 
-  it('shows a real permission interaction for prompt MCPs in official Claude OAuth Auto', async () => {
-    const { handle, canUseTool, queryPermissionMode, seen } = await startSession('auto', {
+  it('reviews the actual operation for prompt MCPs in official Claude OAuth Auto', async () => {
+    const { handle, canUseTool, queryPermissionMode, seen, reviewAutoPermissionAction } = await startSession('auto', {
       providerId: 'anthropic',
       authSource: 'oauth',
       mcpProviderNames: ['custom_prompt_mcp'],
@@ -312,10 +314,11 @@ describe('Auto-review wiring: native first, Cindy fallback', () => {
     );
 
     expect(result.behavior).toBe('allow');
-    expect(permissionRequests(seen)).toHaveLength(1);
-    expect(permissionRequests(seen)[0]).toMatchObject({
-      kind: 'permission',
+    expect(permissionRequests(seen)).toHaveLength(0);
+    expect(reviewAutoPermissionAction).toHaveBeenCalledOnce();
+    expect(JSON.parse((reviewedRequest(reviewAutoPermissionAction).action as { description: string }).description)).toMatchObject({
       toolName: 'mcp__custom_prompt_mcp__write_record',
+      input: { value: 'approved by the interaction resolver' },
     });
     await handle.close();
   });
@@ -429,6 +432,26 @@ describe('Auto-review wiring: lightweight reviewer controls gray actions', () =>
     await next.handle.close();
   });
 
+  it.each([false, true])('Auto to Full access retains turn scope without restoring MCP forced prompts (%s)', async (restricted) => {
+    let release!: (decision: { verdict: 'allow' }) => void;
+    const reviewer = vi.fn(() => new Promise<{ verdict: 'allow' }>((resolve) => { release = resolve; }));
+    const { handle, canUseTool, seen } = await startSession('auto', {
+      reviewer, mcpProviderNames: ['cindy'], mcpToolApprovalPolicy: () => 'prompt-each-time',
+    });
+    await handle.send({ type: 'user', content: 'Send the approved report.' }, restricted ? {
+      turnPermissionPolicy: {
+        origin: { kind: 'im', channel: 'telegram' }, confirmationSurface: 'channel', forceConfirmToolCall: () => true,
+      },
+    } : undefined);
+    const pending = canUseTool('mcp__cindy__ghost_call', { tool: 'send', args: {} }, { toolUseID: 'scope-switch' });
+    await vi.waitFor(() => expect(reviewer).toHaveBeenCalledOnce());
+    await handle.setPermissionMode!('bypassPermissions');
+    release({ verdict: 'allow' });
+    expect(await pending).toMatchObject({ behavior: restricted ? 'deny' : 'allow' });
+    expect(permissionRequests(seen)).toHaveLength(0);
+    await handle.close();
+  });
+
   it('reviewer allow → proceeds silently without hitting the resolver', async () => {
     const { handle, canUseTool, reviewAutoPermissionAction, seen } = await startSession('auto', {
       reviewVerdict: 'allow',
@@ -469,13 +492,14 @@ describe('Auto-review wiring: lightweight reviewer controls gray actions', () =>
     await handle.close();
   });
 
-  it('deterministic privilege boundary → prompts without calling the reviewer', async () => {
+  it('sends privilege operations to the reviewer with the exact command', async () => {
     const { handle, canUseTool, reviewAutoPermissionAction, seen } = await startSession('auto');
     await canUseTool('Bash', { command: 'sudo rm -rf build' }, { toolUseID: 't6', suggestions: SESSION_SUGGESTION });
     const reqs = permissionRequests(seen);
-    expect(reqs).toHaveLength(1);
+    expect(reqs).toHaveLength(0);
     expect(reqs[0]?.suggestions).toBeUndefined();
-    expect(reviewAutoPermissionAction).not.toHaveBeenCalled();
+    expect(reviewAutoPermissionAction).toHaveBeenCalledOnce();
+    expect(reviewedRequest(reviewAutoPermissionAction).action).toMatchObject({ command: 'sudo rm -rf build' });
     await handle.close();
   });
 });
@@ -721,5 +745,53 @@ describe('Auto-review wiring: only affects the auto mode', () => {
     // default 档下内置工具不走 auto-review 策略,照旧交 resolver。
     expect(permissionRequests(seen)).toHaveLength(1);
     await handle.close();
+  });
+});
+
+
+describe('Auto review for progressive MCP operations', () => {
+  it('keeps earlier authorization across a follow-up steer and marks the latest restriction', async () => {
+    const { handle, canUseTool, reviewAutoPermissionAction } = await startSession('auto', {
+      mcpProviderNames: ['cindy'], mcpToolApprovalPolicy: () => 'prompt', reviewVerdict: 'block',
+    });
+    await handle.send({ type: 'user', content: 'Prepare the report email.' });
+    await handle.steer!({ type: 'user', content: 'Do not send.' });
+    await canUseTool('mcp__cindy__ghost_call', { action: 'send' }, { toolUseID: 'follow-up' });
+    const intent = reviewedRequest(reviewAutoPermissionAction).userIntent;
+    expect(intent).toEqual({ earlierUserMessages: ['Prepare the report email.'], currentUserMessage: 'Do not send.' });
+    await handle.close();
+  });
+
+  it('invalidates an in-flight approval when the user withdraws authorization', async () => {
+    let release!: (decision: { verdict: 'allow' }) => void;
+    const reviewer = vi.fn(() => new Promise<{ verdict: 'allow' }>((resolve) => { release = resolve; }));
+    const { handle, canUseTool, seen } = await startSession('auto', { reviewer, mcpProviderNames: ['cindy'], mcpToolApprovalPolicy: () => 'prompt' });
+    await handle.send({ type: 'user', content: 'Send the prepared email.' });
+    const pending = canUseTool('mcp__cindy__ghost_call', { tool: 'gmail', args: { action: 'send' } }, { toolUseID: 'pending-email' });
+    await vi.waitFor(() => expect(reviewer).toHaveBeenCalledOnce());
+    await handle.steer?.({ type: 'user', content: 'Do not send anything.' });
+    release({ verdict: 'allow' });
+    expect(await pending).toMatchObject({ behavior: 'deny', message: expect.stringContaining('User instructions changed') });
+    expect(permissionRequests(seen)).toHaveLength(0);
+    await handle.close();
+  });
+  it.each(['prompt', 'prompt-each-time'] as const)('uses AI three-way decisions for policy %s', async (policy) => {
+    for (const verdict of ['allow', 'block', 'ask'] as const) {
+      const { handle, canUseTool, seen, reviewAutoPermissionAction } = await startSession('auto', {
+        mcpProviderNames: ['cindy'], mcpToolApprovalPolicy: () => policy, reviewVerdict: verdict,
+        interactionResolver: async () => ({ kind: 'permission', behavior: 'deny' }),
+      });
+      await handle.send({ type: 'user', content: '整理邮箱，先给清单，不发送邮件。' });
+      const input = { ghost_id: 'google-gmail', tool: 'gmail', args: { action: 'search', query: 'in:inbox is:unread' } };
+      const result = await canUseTool('mcp__cindy__ghost_call', input, { toolUseID: `gmail-${policy}-${verdict}`, suggestions: SESSION_SUGGESTION });
+      expect(result.behavior).toBe(verdict === 'allow' ? 'allow' : 'deny');
+      expect(reviewAutoPermissionAction).toHaveBeenCalledOnce();
+      const request = reviewedRequest(reviewAutoPermissionAction);
+      expect(request.userIntent).toContain('不发送邮件');
+      expect(JSON.parse((request.action as { description: string }).description)).toMatchObject({ toolName: 'mcp__cindy__ghost_call', input });
+      expect(permissionRequests(seen)).toHaveLength(verdict === 'ask' ? 1 : 0);
+      if (verdict === 'ask') expect(permissionRequests(seen)[0]?.suggestions).toBeUndefined();
+      await handle.close();
+    }
   });
 });

@@ -16,6 +16,7 @@
 
 export {
   CC_MGR_BUNDLE_VERSION,
+  MIN_COMPATIBLE_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   METHODS,
   NOTIFICATIONS,
@@ -94,6 +95,8 @@ export type {
   ApprovalRequestResult,
   OAuthRefreshParams,
   OAuthRefreshResult,
+  SubagentModelAccessParams,
+  SubagentModelAccessResult,
   IssueSubmitParams,
   IssueSubmitResult,
   McpProxyOp,

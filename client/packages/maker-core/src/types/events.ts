@@ -228,6 +228,48 @@ export function isTerminalTurnEvent(event: AgentEvent): boolean {
   return isTerminalAgentErrorEvent(event);
 }
 
+/**
+ * 会刷新 Session 零事件看门狗 / Codex upstream-idle 计时的事件。
+ *
+ * **白名单**,不是「排除心跳」的黑名单。`account_usage` 是用量心跳;`turn_diff` /
+ * `compact_boundary` / `session_id` / `plan_mode_changed` / `interaction_dismissed`
+ * 是系统或诊断帧;`done` / `error`(含 `willRetry: true` 的非终态 error)由终态路径
+ * 自己清 watchdog,不能再当存活证据。把这些算进存活,会让卡死的 turn 永远像在跑。
+ * 后台事件同样不是当前 turn 的存活证据。
+ *
+ * `status` 单独处理:Codex 的 `status` 多是传输层 / 用量心跳,不算进展;但 Claude
+ * translator 把 `tool_progress`(以及 Compacting / Generating 等)都译成
+ * `status`(claude-code/translator.ts),这是前台工具真实在跑的证据 —— 全部剔除会让
+ * 单个长命令的前台工具被误判卡死。所以只有 `source === 'claude-code'` 且
+ * `isRunning !== false` 的 status 算存活;收尾的 `isRunning: false` 状态不算(它的
+ * 清理已经走终态路径)。
+ */
+const TURN_WATCHDOG_LIVENESS_TYPES = new Set<AgentEventType>([
+  'text',
+  'thinking',
+  'tool_use',
+  'tool_result',
+  'tool_result_full',
+  'agent_task_update',
+  'image',
+  'interaction_request',
+]);
+
+export function isTurnWatchdogLivenessEvent(event: AgentEvent): boolean {
+  if (event.turnScope === 'background') return false;
+  if (event.type === 'text' || event.type === 'thinking') {
+    const text = isRecord(event.data) ? event.data.text : undefined;
+    // Match Desktop's visible-text semantics: whitespace, format and control
+    // characters alone are not progress. Keep the original event untouched.
+    return typeof text === 'string' && /[^\s\p{Cf}\p{Cc}]/u.test(text);
+  }
+  if (event.type === 'status') {
+    const data = isRecord(event.data) ? event.data : undefined;
+    return event.source === 'claude-code' && data?.isRunning !== false;
+  }
+  return TURN_WATCHDOG_LIVENESS_TYPES.has(event.type);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }

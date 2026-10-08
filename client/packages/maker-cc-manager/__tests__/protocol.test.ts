@@ -5,6 +5,7 @@ import {
   BEATRICE_PROXY_BUNDLE_PATH,
   CALLBACK_MCP_SERVERS,
   CC_MGR_BUNDLE_VERSION,
+  MIN_COMPATIBLE_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   METHODS,
   NOTIFICATIONS,
@@ -25,10 +26,17 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBeGreaterThan(0);
   });
 
-  // 旧 daemon 忽略 captureFileChanges 就永远不回传 preimage,桌面画不出"已更改
-  // N 个文件"卡片,且没有任何报错 —— 只能靠协议版本把它挡在外面。
-  it('requires v5 so old daemons cannot silently skip file-change capture', () => {
-    expect(PROTOCOL_VERSION).toBe(5);
+  it('is at v6 with subagent/model-access as the newest capability', () => {
+    expect(PROTOCOL_VERSION).toBe(6);
+  });
+
+  // 旧 daemon(< 5)忽略 captureFileChanges 就永远不回传 preimage,桌面画不出
+  // "已更改 N 个文件"卡片,且没有任何报错 —— 只能靠协议版本把它挡在外面。v6 的
+  // subagent/model-access 是可降级的加法(UNKNOWN_METHOD → unknown,不拦截),
+  // 不需要跟着抬高这个下限,所以下限钉在 5,不是 PROTOCOL_VERSION。
+  it('requires MIN_COMPATIBLE_PROTOCOL_VERSION>=5 so old daemons cannot silently skip file-change capture', () => {
+    expect(MIN_COMPATIBLE_PROTOCOL_VERSION).toBe(5);
+    expect(MIN_COMPATIBLE_PROTOCOL_VERSION).toBeLessThanOrEqual(PROTOCOL_VERSION);
   });
 
   /**
@@ -42,7 +50,7 @@ describe('protocol constants', () => {
    * 改完记得把这里的期望值也跟上(0.0.23 那次就漏了,红了一段时间没人管)。
    */
   it('bumps the daemon bundle when the wire contract changes', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.29');
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.30');
   });
 
   /**

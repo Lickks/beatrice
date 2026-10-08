@@ -21,7 +21,17 @@ import { createDaemonLogger, ManagerServer } from '../server.js';
 import { SessionRegistry, type SdkQueryFactoryOptions, type SdkQueryLike } from '../session-registry.js';
 import { wireSdkHandlers } from '../sdk-handlers.js';
 import { ensureRemoteClaudeConfigDir } from '../remote-claude-env.js';
-import { CC_MGR_BUNDLE_VERSION, PROTOCOL_VERSION, SERVER_METHODS, type ApprovalRequestParams, type ApprovalRequestResult, type OAuthRefreshParams, type OAuthRefreshResult } from '../protocol.js';
+import {
+  CC_MGR_BUNDLE_VERSION,
+  PROTOCOL_VERSION,
+  SERVER_METHODS,
+  type ApprovalRequestParams,
+  type ApprovalRequestResult,
+  type OAuthRefreshParams,
+  type OAuthRefreshResult,
+  type SubagentModelAccessParams,
+  type SubagentModelAccessResult,
+} from '../protocol.js';
 
 const MANAGER_VERSION = CC_MGR_BUNDLE_VERSION;
 
@@ -116,6 +126,9 @@ const SENSITIVE_ANTHROPIC_ENV_KEYS = [
   'CLAUDE_CODE_OAUTH_SCOPES',
   'CLAUDE_CODE_SUBSCRIPTION_TYPE',
   'CLAUDE_CODE_RATE_LIMIT_TIER',
+  // Agent/Task 子代理模型强制覆写(见 env-builder.ts applySubagentModelEnv):远端
+  // shell 的残留值同样不该盖过 desktop 显式递来的(或显式不递的)决定。
+  'CLAUDE_CODE_SUBAGENT_MODEL',
   'ANTHROPIC_BASE_URL',
   'ANTHROPIC_UNIX_SOCKET',
   'ANTHROPIC_CUSTOM_HEADERS',
@@ -461,6 +474,22 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
         // Codex 的卡片寿命一致。桌面侧 agent 层刻意设成 29 分钟先收口,所以这个
         // 值只会作为"桌面没接住"时的最后一道网。
         { timeoutMs: 30 * 60_000 },
+      );
+    },
+    onSubagentModelAccessRequest: async (
+      sessionId: string,
+      params: SubagentModelAccessParams,
+    ): Promise<SubagentModelAccessResult> => {
+      const ctx = getAttachedClientCtx?.(sessionId);
+      // 与 onApprovalRequest 不同,不等 attach:账号准入是 best-effort 预检,不是
+      // 用户交互,没必要为它拖住 Agent/Task 派发。没接上的桌面 / 不认这个方法的
+      // 旧桌面(UNKNOWN_METHOD)都在 registry 的 catch 里落成 unknown = 不拦。
+      if (!ctx) return { status: 'unknown' };
+      return await server.sendRequest<SubagentModelAccessResult>(
+        ctx,
+        SERVER_METHODS.SUBAGENT_MODEL_ACCESS,
+        params,
+        { timeoutMs: 15_000 },
       );
     },
     onOAuthRefresh: noStripEnv

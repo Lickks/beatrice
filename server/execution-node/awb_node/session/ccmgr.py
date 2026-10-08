@@ -61,7 +61,7 @@ _STUCK_DAEMON_POLL_SEC = 0.3
 # 3→4 之后这里没跟,一旦重 build 镜像,daemon 是 4 而这里发 3,等值握手
 # (maker-cc-manager/src/server.ts 的 protocol/hello)直接 INVALID_PROTOCOL_VERSION,
 # 资源快照整条失败。test_ccmgr.py 里有一条守卫测试盯着这个等式。
-_PROTOCOL_VERSION = 5
+_PROTOCOL_VERSION = 6
 # 判活的开场白：任何请求 cc-mgr 都会回一行 response（版本不符也回 error），被
 # SIGKILL 还没退干净的只会让 connect 成功、随后 EOF（见 daemon_probe）。
 _PROBE_HELLO = (

@@ -19,6 +19,7 @@ import type {
   QueryContextUsageNotification,
   QueryEventNotification,
   QueryToolGuard,
+  SubagentModelAccessResult,
   SessionClosedNotification,
   SessionListEntry,
   ClientReplacedNotification,
@@ -315,6 +316,19 @@ export type OAuthRefreshForwarder = (
   params: import('./protocol.js').OAuthRefreshParams,
 ) => Promise<import('./protocol.js').OAuthRefreshResult>;
 
+/**
+ * Callback that the session registry invokes when a remote session's
+ * Agent/Task PreToolUse resolves an explicit subagent model — daemon asks the
+ * attached desktop whether the current account/route allows it. Missing
+ * implementation, no attached client, or an old desktop replying
+ * UNKNOWN_METHOD must all degrade to `{ status: 'unknown' }` (fail-open) —
+ * this is a preflight, not a security boundary the daemon can enforce alone.
+ */
+export type SubagentModelAccessForwarder = (
+  sessionId: string,
+  params: import('./protocol.js').SubagentModelAccessParams,
+) => Promise<import('./protocol.js').SubagentModelAccessResult>;
+
 export interface SessionRegistryOptions {
   sdkQueryFactory: SdkQueryFactory;
   /**
@@ -354,6 +368,12 @@ export interface SessionRegistryOptions {
    * If not provided, sessions get no refresh callback (pre-refresh behavior).
    */
   onOAuthRefresh?: OAuthRefreshForwarder;
+  /**
+   * Agent/Task 执行前向当前 desktop 查询实时账号模型准入(见
+   * {@link SubagentModelAccessForwarder})。未提供、没接上桌面、或桌面异常都
+   * 必须降级 unknown,不能因为这个可选预检把整个工具调用挂死。
+   */
+  onSubagentModelAccessRequest?: SubagentModelAccessForwarder;
   /**
    * AWB-hosted daemons refresh against the Node loopback and do not need a
    * desktop client attached. SSH/remote still requires an attached client.
@@ -398,6 +418,7 @@ export class SessionRegistry {
   private readonly bufferCapacity: number;
   private readonly onApprovalRequest?: ApprovalRequestForwarder;
   private readonly onOAuthRefresh?: OAuthRefreshForwarder;
+  private readonly onSubagentModelAccessRequest?: SubagentModelAccessForwarder;
   private readonly allowDetachedOAuthRefresh: boolean;
   private readonly ccMgrSocketPath?: string;
   private readonly killSettleWatchdogMs: number;
@@ -409,6 +430,7 @@ export class SessionRegistry {
     this.bufferCapacity = opts.bufferCapacity ?? DEFAULT_BUFFER_CAPACITY;
     this.onApprovalRequest = opts.onApprovalRequest;
     this.onOAuthRefresh = opts.onOAuthRefresh;
+    this.onSubagentModelAccessRequest = opts.onSubagentModelAccessRequest;
     this.allowDetachedOAuthRefresh = opts.allowDetachedOAuthRefresh === true;
     this.ccMgrSocketPath = opts.ccMgrSocketPath;
     this.killSettleWatchdogMs = opts.killSettleWatchdogMs ?? DEFAULT_KILL_SETTLE_WATCHDOG_MS;
@@ -661,8 +683,36 @@ export class SessionRegistry {
           }
         : undefined;
 
+    const resolveSubagentModelAccess = this.onSubagentModelAccessRequest
+      ? async (toolName: string, toolInput: unknown): Promise<SubagentModelAccessResult & { model?: string }> => {
+          const model = effectiveSubagentModel(
+            opts.env.CLAUDE_CODE_SUBAGENT_MODEL,
+            toolName,
+            toolInput,
+          );
+          if (!model) return { status: 'unknown' };
+          try {
+            const result = await this.onSubagentModelAccessRequest!(opts.sessionId, {
+              sessionId: opts.sessionId,
+              model,
+            });
+            return { ...result, model };
+          } catch (err) {
+            // 老桌面(UNKNOWN_METHOD)/ 没接上 / RPC 超时都落这里 —— 预检降级为
+            // unknown(放行),不能因为这个可选检查把 Agent/Task 派发挂死。
+            this.logger.warn('subagent model access preflight unavailable — allowing', {
+              sessionId: opts.sessionId,
+              model,
+              error: (err as Error).message,
+            });
+            return { status: 'unknown', model };
+          }
+        }
+      : undefined;
+
     const guardHooks = createToolGuardHooks(
       opts.toolGuards,
+      resolveSubagentModelAccess,
       () => sessionRef?.toolGuardSelectionText ?? '',
       () => sessionRef?.toolGuardMcpServerNames ?? EMPTY_MCP_SERVER_NAMES,
       (toolName, guard) => {
@@ -1602,13 +1652,44 @@ function mergeSdkHooks(...sets: Array<SdkHooks | undefined>): SdkHooks | undefin
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
+/** maker-core claude-code/subagent-model-access.ts 的远端同款(daemon 端没有 import 该包)。 */
+function normalizeSubagentModel(model: string): string {
+  const normalized = model.trim().toLowerCase();
+  return normalized.endsWith('[1m]')
+    ? normalized.slice(0, -'[1m]'.length)
+    : normalized;
+}
+
+/** 返回 Agent/Task 实际会用的显式模型;缺省 / inherit 都交给 Claude 自己解析。 */
+function effectiveSubagentModel(
+  forcedModel: string | undefined,
+  toolName: string,
+  toolInput: unknown,
+): string | undefined {
+  if (toolName !== 'Agent' && toolName !== 'Task') return undefined;
+  const input = typeof toolInput === 'object' && toolInput !== null
+    ? toolInput as Record<string, unknown>
+    : {};
+  const requested = typeof input.model === 'string' ? input.model : '';
+  const effectiveModel = normalizeSubagentModel(forcedModel ?? requested);
+  return !effectiveModel || effectiveModel === 'inherit' ? undefined : effectiveModel;
+}
+
+function subagentModelDenialReason(model: string): string {
+  return `Subagent model "${model}" is not available from the current account and provider. Choose an available model, or remove the unavailable override from the Agent call or Subagent Model setting.`;
+}
+
 function createToolGuardHooks(
   toolGuards: readonly QueryToolGuard[] | undefined,
+  resolveSubagentModelAccess: ((
+    toolName: string,
+    toolInput: unknown,
+  ) => Promise<SubagentModelAccessResult & { model?: string }>) | undefined,
   getSelectionText: () => string,
   getMcpServerNames: () => ReadonlySet<string>,
   onDeny: (toolName: string, guard: QueryToolGuard) => void,
 ): SdkHooks | undefined {
-  if (!toolGuards || toolGuards.length === 0) return undefined;
+  if ((!toolGuards || toolGuards.length === 0) && !resolveSubagentModelAccess) return undefined;
 
   const guardTool: SdkHookCallback = async (rawInput) => {
     if (typeof rawInput !== 'object' || rawInput === null) return { continue: true };
@@ -1617,6 +1698,19 @@ function createToolGuardHooks(
       return { continue: true };
     }
     const toolName = input.tool_name;
+    // 账号/模型准入是执行前提,不是用户工具权限,先于既有 toolGuards 判定。
+    const modelAccess = await resolveSubagentModelAccess?.(toolName, input.tool_input);
+    if (modelAccess?.status === 'denied' && modelAccess.model) {
+      return {
+        continue: true,
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: modelAccess.reason?.trim()
+            || subagentModelDenialReason(modelAccess.model),
+        },
+      };
+    }
     const guard = findDeniedToolGuard(
       toolGuards,
       toolName,

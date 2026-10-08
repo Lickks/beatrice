@@ -78,6 +78,7 @@ import type {
 import type { PiRuntimeCapabilityManifest } from '../types/pi-runtime-capabilities.js';
 import { scanWorkspaceFileResources } from './shared/palette-scanner.js';
 import type { AutoReviewDelegate } from './shared/auto-review-decision.js';
+import type { ClaudeSubagentModelAccessResult } from './claude-code/subagent-model-access.js';
 
 export interface AgentCapabilityAdditions {
   /** Extra models exposed by the host for this agent. Existing built-in ids are ignored. */
@@ -447,6 +448,18 @@ export interface AgentDeps {
   logger: Logger;
 
   /**
+   * Claude Code 专用：按本次会话的当前 provider、账号与父模型实时判定显式
+   * Agent/Task 模型是否可路由。只有 `denied` 会形成产品硬阻断；目录未就绪、
+   * 非权威快照或读取失败必须返回 `unknown`，不能把静态 catalog 当权限清单。
+   */
+  resolveClaudeSubagentModelAccess?: (context: {
+    providerId?: string | null;
+    parentModel: string;
+    credentialMode?: AgentCredentialMode;
+    model: string;
+  }) => ClaudeSubagentModelAccessResult | Promise<ClaudeSubagentModelAccessResult>;
+
+  /**
    * 解析某 session 的 cc-debug raw 文件落盘路径 (host 注入)。host 用 logger 的 logDir 拼
    * sessions/<sessionId>/cc-debug.raw.log 并 mkdir, 返回绝对路径; ClaudeCodeAgent 在开
    * debug 时把它作为 SDK debugFile 传给 cc 子进程, 让每个 session 的网络 debug 落到各自
@@ -454,6 +467,13 @@ export interface AgentDeps {
    * 缺省 / 返回 undefined → 回退到全局 process.env.XDT_CC_DEBUG_FILE。
    */
   resolveCcDebugFile?: (sessionId?: string) => string | undefined;
+  /**
+   * 登记一个正在被打开的本地 debug 文件 tailer/writer(host 注入)。返回的 disposer
+   * 在子进程 exit/error 时调用一次 —— 与 registerLocalAgentProcess 同款的"资源跟着
+   * 进程走"生命周期,防止 XDT_CC_DEBUG_NET=1 长会话下 debug 文件描述符 / 内存无界
+   * 累积(#4759)。缺省 → 不额外跟踪,现状零变化。
+   */
+  trackCcDebugFile?: (filePath: string, sessionId?: string) => () => void;
 
   /**
    * MCP server 提供者列表（host 注入）。agent 在 startSession 时按上下文挑选
@@ -795,28 +815,13 @@ export interface AgentDeps {
   getGhostRosterPrompt?: (ctx: { workingDir?: string }) => string;
 
   /**
-   * Host-side MCP approval policy, shared by **both** agents. `auto-approve`
-   * skips the permission prompt; `prompt` preserves the normal approval UI and
-   * its optional session grant; `prompt-each-time` always asks and never
-   * persists a server/tool grant.
-   *
-   * 背景:
-   *  - Codex CLI 对 raw `mcp_servers.*` 的 write 类 tool call 弹 user approval 是 known
-   *    limitation (openai/codex Issues #15437 / #19430 / #13476, 未修)。raw mcp_servers
-   *    没有像 `apps.*.default_tools_approval_mode=approve` 那样的 auto-approve 配置。
-   *  - host 自家可信的 MCP server (e.g. lizi_*) 每次写都弹严重影响 UX, 这里给一个
-   *    宿主策略短路。渐进式 server 还可利用 toolName/toolParams 区分 inner action,
-   *    让查询保持无打扰而删除/外部写入逐次确认。
-   *  - 同一个第一方 MCP 在两个 agent 下必须给出同一个答案。历史上 Claude 只有一份
-   *    静态 allowedTools 白名单、不查这个 hook, 结果 `beatrice_browser` 之类高频 server
-   *    的 `call_tool` 在 Codex 侧静默执行、在 Claude 侧每调用一次弹一次窗。
-   *
-   * 实现位置:
-   *  - codex/index.ts mcpServerElicitation handler 在 dispatchInteraction 之前查这里;
-   *  - claude-code/index.ts canUseTool 对 `mcp__<server>__<tool>` 形态的工具查这里。
-   * 两侧同义: auto-approve 直接放行, prompt-each-time 禁掉 session persistence。
-   *
-   * 缺省 / undefined → 走原 dispatchInteraction (弹 UI), 行为与改动前一致。
+   * Host MCP risk classification shared by Claude Code and Codex.
+   * `auto-approve` permits a trusted shortcut. In Auto, both other grades go
+   * through the AI reviewer with the actual tool identity and arguments;
+   * only its ask verdict (including unavailable fallback) opens a user card.
+   * Outside Auto, prompt retains normal UI/session grants and prompt-each-time
+   * requires a one-time decision without persisting a server/tool grant.
+   * Missing or failed classifiers cannot grant a trusted shortcut.
    */
   getMcpToolApprovalPolicy?: (context: McpToolApprovalContext) => McpToolApprovalPolicy;
 
@@ -1014,6 +1019,11 @@ export interface AgentDeps {
      * but typed as unknown here to avoid cross-package dependency.
      */
     onApprovalRequest?: (params: unknown) => Promise<unknown>;
+    /**
+     * 远端 daemon 的 PreToolUse 通过反向 RPC 调回同一个实时模型准入 resolver。
+     * Params/Result 采用 maker-cc-manager 的同名协议形状，但保持 unknown 以免耦包。
+     */
+    onSubagentModelAccessRequest?: (params: unknown) => Promise<unknown>;
     /**
      * 本 session 的 Maker Memory 注入开关 (startSession 时已按 per-session flag
      * + manager 就绪归一)。host 据此决定是否把 beatrice_memory 以 http 形态经
@@ -1309,10 +1319,18 @@ export interface StartSessionOptions {
 }
 
 /**
+ * 本次 send 的用户原始内容(Session 把图片替换成生成描述之前)。Symbol 键过不了
+ * Electron 结构化克隆边界,Renderer 伪造不出来;Auto 审阅只拿它作为用户授权依据,
+ * 生成的图片描述不能续期授权。
+ */
+export const AUTO_REVIEW_SOURCE_CONTENT = Symbol('cindy.auto-review-source-content');
+
+/**
  * Session.send / handle.send 的可选附加项。
  * 缺省 / 不识别字段必须安全忽略。
  */
 export interface SendOptions {
+  readonly [AUTO_REVIEW_SOURCE_CONTENT]?: UserMessage['content'];
   /**
    * 当前 session 的展示 title (renderer / IPC 层在调 send 前查到的最新值)。
    * 仅用于在 SDK ▷ token usage 等诊断日志里多一行可读上下文,
@@ -1681,6 +1699,13 @@ export interface AgentSessionHandle {
    * 默认实现为 false (capability 缺失时 host 不该问)。
    */
   isTurnRunning?(): boolean;
+
+  /**
+   * agent 自己发起的准备型 turn(如 rewind/切模型注入的 /compact bridge)仍先于已接受
+   * 的用户输入在跑。host 的超时兜底不能拿通用 CONTINUE 续跑它 —— 必须在 abort 清掉
+   * provider 既有准备状态**之前**同步读取。
+   */
+  isPreparingUserTurn?(): boolean;
 }
 
 export abstract class BaseAgent {
