@@ -43,9 +43,8 @@ describe('AuthContext auth-state races', () => {
     expect(source).toContain('cancelRemoteOptimisticSendsForDataOwnerBoundary();');
     expect(source).toContain('setDataOwnerGeneration(dataOwnerId, ownerGeneration);');
     expect(source).toContain('invalidateProvidersSnapshot();');
-    expect(source).toContain(
-      'publishDataOwnerGeneration(state.dataOwnerId, state.ownerGeneration);',
-    );
+    expect(source).toContain('publishDataOwnerGeneration(');
+    expect(source).toContain('{ finalizeSessions: ownerBoundaryCommitted && !initialOwnerHydration }');
     expect(source).toContain(
       '// Invalidate in-flight remote sends before the confirmation dialog resolves.',
     );
@@ -53,20 +52,14 @@ describe('AuthContext auth-state races', () => {
     expect(source.indexOf('cancelRemoteOptimisticSendsForDataOwnerBoundary();')).toBeLessThan(
       source.indexOf('setDataOwnerGeneration(dataOwnerId, ownerGeneration);'),
     );
-    const enterLocal = source.indexOf('const enterLocalMode = useCallback');
-    const exitLocal = source.indexOf('const exitLocalMode = useCallback');
-    expect(
-      source.indexOf(
-        'publishDataOwnerGeneration(state.dataOwnerId, state.ownerGeneration);',
-        enterLocal,
-      ),
-    ).toBeLessThan(exitLocal);
-    expect(
-      source.indexOf(
-        'publishDataOwnerGeneration(state.dataOwnerId, state.ownerGeneration);',
-        exitLocal,
-      ),
-    ).toBeGreaterThan(exitLocal);
+    // 本地模式进出同样是一次 dataOwnerId 切换，走 applyIncomingState 的完整 owner 收口，
+    // 已提交的边界由它统一 finalize（行为断言在 authContextSessionBoundary.test.tsx）。
+    for (const entry of ['const enterLocalMode = useCallback', 'const exitLocalMode = useCallback']) {
+      const start = source.indexOf(entry);
+      expect(start).toBeGreaterThan(-1);
+      const block = source.slice(start, source.indexOf('[applyIncomingState, runDataOwnerBoundary]', start));
+      expect(block).toContain('applyIncomingState(state);');
+    }
     expect(source).toContain('activeDataOwnerGenerationRef.current');
     expect(source).toContain('setDataOwnerRecoveryEpoch((epoch) => epoch + 1);');
     expect(appSource).toContain("`${dataOwnerId ?? 'signed-out'}:${dataOwnerRecoveryEpoch}`");
