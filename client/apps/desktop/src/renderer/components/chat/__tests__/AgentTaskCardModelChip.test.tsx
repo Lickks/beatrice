@@ -1,15 +1,10 @@
 // @vitest-environment jsdom
 
 import { render } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
-}));
-
-vi.mock('@/hooks/useExpandedBlockMemory', () => ({
-  useExpandedBlockMemory: () => ({ expanded: false, setExpanded: vi.fn() }),
 }));
 
 vi.mock('@/lib/makerTransport', () => ({
@@ -31,10 +26,6 @@ vi.mock('@/features/right-sidebar/plugins/background-tasks/WorkflowAgentStrip', 
 
 vi.mock('@/features/cc-agent/embeddedSessionNavigation', () => ({
   useSidebarPanelReachable: () => false,
-}));
-
-vi.mock('@/components/ui/collapse', () => ({
-  Collapse: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
 // chip 断言只关心 raw id 是否上屏,短名格式化规则由 modelShortLabel 自己的单测覆盖。

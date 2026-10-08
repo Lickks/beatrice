@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import stat
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -871,6 +872,14 @@ class RpcRouter:
             fsmod.assert_not_operator_state(root, personal)
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        try:
+            info = root.stat()
+        except FileNotFoundError as e:
+            raise RpcError("workspace unavailable: registered directory is missing", "workspace_missing", 404) from e
+        except OSError as e:
+            raise RpcError("workspace unavailable: directory cannot be accessed", "workspace_unavailable", 403) from e
+        if not stat.S_ISDIR(info.st_mode):
+            raise RpcError("workspace unavailable: registered path is not a directory", "workspace_missing", 404)
         return root
 
     def fs_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:

@@ -511,6 +511,13 @@ describe('collectGeneratedFiles', () => {
 });
 
 describe('extractCommandOutputPathCandidates', () => {
+  it('同一条命令重复提取直接复用上次结果', () => {
+    const command = 'node gen.js > C:/out/cached.json';
+    const first = extractCommandOutputPathCandidates(command);
+    expect(first).toContain('C:/out/cached.json');
+    expect(extractCommandOutputPathCandidates(command)).toBe(first);
+  });
+
   it('extracts paths from explicit save, redirection and copy destinations', () => {
     expect(
       extractCommandOutputPathCandidates("wb.save(r'C:\\Users\\A\\My Docs\\报表 v2.xlsx')"),

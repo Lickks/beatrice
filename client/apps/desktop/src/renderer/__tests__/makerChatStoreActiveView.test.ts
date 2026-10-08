@@ -1196,6 +1196,32 @@ describe('makerChatStore active view tracking', () => {
       expect(snapshot.messages).toHaveLength(51); // current + 去重后的 50 行
     });
 
+    it('does not count pages made only of hidden subagent rows toward the page cap', async () => {
+      const sessionId = sid('older-backfill-subagent-pages');
+      await seedSession(sessionId);
+
+      // 12 页整页子代理内部行(消息流里整体隐藏),之后才是带 user 行的可见页:
+      // 一次手势就要翻到那一页,而不是停在第 10 页让用户继续空翻。
+      const subagentPage = (newestIdx: number): Message[] =>
+        fullPage(sessionId, newestIdx).map((row) => ({
+          ...row,
+          agentMeta: { ...row.agentMeta, parentUuid: 'toolu_01SubagentParent' },
+        }));
+      for (let i = 0; i < 12; i++) {
+        vi.mocked(messageService.list).mockResolvedValueOnce(subagentPage(999 - i * 50));
+      }
+      vi.mocked(messageService.list).mockResolvedValueOnce(fullPage(sessionId, 399, { userAtIdx: 380 }));
+
+      makerChatStore.loadOlderMessages(sessionId);
+      await flushPagingLoop();
+
+      expect(vi.mocked(messageService.list)).toHaveBeenCalledTimes(13);
+      const snapshot = makerChatStore.getSnapshot(sessionId);
+      expect(snapshot.isLoadingMore).toBe(false);
+      expect(snapshot.oldestMessageId).toBe('row-350');
+      expect(snapshot.messages.some((m) => m.clientId === 'client-row-380' && m.role === 'user')).toBe(true);
+    });
+
     it('commits already-fetched pages when a later page fetch fails', async () => {
       const sessionId = sid('older-backfill-partial-failure');
       await seedSession(sessionId);

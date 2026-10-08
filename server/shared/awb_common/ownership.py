@@ -22,6 +22,7 @@ def chown_path_to_operator(
     uid: int | None,
     gid: int | None,
     mode: int | None = None,
+    strict: bool = False,
 ) -> None:
     """Best-effort chown/chmod so operator Claude (non-root) can write workspace files.
 
@@ -38,6 +39,8 @@ def chown_path_to_operator(
         if mode is not None:
             path.chmod(mode, follow_symlinks=False)
     except (AttributeError, NotImplementedError, OSError, TypeError, ValueError):
+        if strict:
+            raise
         # Windows / unprivileged hosts: skip without failing the write.
         return
 
@@ -94,6 +97,7 @@ def chown_tree_to_operator(
     *,
     uid: int | None,
     gid: int | None,
+    strict: bool = False,
 ) -> int:
     """Recursively chown a tree without following links outside it."""
     if uid is None or gid is None:
@@ -102,28 +106,40 @@ def chown_tree_to_operator(
     try:
         root_stat = root.lstat()
     except OSError:
+        if strict:
+            raise
         return 0
     if stat.S_ISLNK(root_stat.st_mode):
+        if strict:
+            raise OSError(f"repair root cannot be a symlink: {root}")
         return 0
+    def walk_error(error: OSError) -> None:
+        if strict:
+            raise error
+
     n = 0
     try:
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=walk_error):
             p = Path(dirpath)
-            chown_path_to_operator(p, uid=uid, gid=gid)
+            chown_path_to_operator(p, uid=uid, gid=gid, strict=strict)
             n += 1
             for name in list(dirnames):
                 child = p / name
                 try:
                     if child.is_symlink():
-                        chown_path_to_operator(child, uid=uid, gid=gid)
+                        chown_path_to_operator(child, uid=uid, gid=gid, strict=strict)
                         dirnames.remove(name)
                         n += 1
                 except OSError:
+                    if strict:
+                        raise
                     dirnames.remove(name)
             for name in filenames:
-                chown_path_to_operator(p / name, uid=uid, gid=gid)
+                chown_path_to_operator(p / name, uid=uid, gid=gid, strict=strict)
                 n += 1
     except OSError:
+        if strict:
+            raise
         return n
     return n
 
@@ -133,6 +149,7 @@ def repair_ssh_tree_to_operator(
     *,
     uid: int | None,
     gid: int | None,
+    strict: bool = False,
 ) -> int:
     """Repair legacy operator SSH ownership and modes during provision/Doctor.
 
@@ -143,14 +160,18 @@ def repair_ssh_tree_to_operator(
     ssh_dir = Path(ssh_dir)
     ssh_dir.mkdir(parents=True, exist_ok=True)
     (ssh_dir / SSH_KEYS_DIR).mkdir(parents=True, exist_ok=True)
-    repaired = chown_tree_to_operator(ssh_dir, uid=uid, gid=gid)
-    for dirpath, dirnames, filenames in os.walk(ssh_dir, followlinks=False):
+    repaired = chown_tree_to_operator(ssh_dir, uid=uid, gid=gid, strict=strict)
+    def walk_error(error: OSError) -> None:
+        if strict:
+            raise error
+
+    for dirpath, dirnames, filenames in os.walk(ssh_dir, followlinks=False, onerror=walk_error):
         directory = Path(dirpath)
         if not directory.is_symlink():
-            chown_path_to_operator(directory, uid=uid, gid=gid, mode=0o700)
+            chown_path_to_operator(directory, uid=uid, gid=gid, mode=0o700, strict=strict)
         for name in filenames:
             child = directory / name
             if not child.is_symlink():
-                chown_path_to_operator(child, uid=uid, gid=gid, mode=0o600)
+                chown_path_to_operator(child, uid=uid, gid=gid, mode=0o600, strict=strict)
         dirnames[:] = [name for name in dirnames if not (directory / name).is_symlink()]
     return repaired

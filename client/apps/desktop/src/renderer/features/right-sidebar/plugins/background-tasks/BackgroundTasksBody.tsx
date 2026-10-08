@@ -865,13 +865,17 @@ export function BackgroundTasksBody({
   useEffect(() => {
     if (!focusTaskId) return;
     // workflow 与 bash 两类详情都可被卡片定位;bash 的输出文件路径只能来自列表
-    // 行本身(合成兜底拿不到),命不中时不合成,回落列表。
+    // 行本身(合成兜底拿不到),命不中时不合成,回落列表 —— 合成行写死 workflow,
+    // 给 bash 合成会打开一页空的 Workflow 详情。
     const hasDetail = (it: SessionTaskItem) =>
       (it.kind === 'workflow' || it.kind === 'bash') && it.taskId === focusTaskId;
     const target = runningResolved.find(hasDetail) ?? completedResolved.find(hasDetail);
+    const isBashTask = [...inputs.taskUpdates.values()].some(
+      (u) => u.taskId === focusTaskId && u.taskType === 'local_bash',
+    );
     if (target) {
       setSelectedKey(target.key);
-    } else {
+    } else if (!isBashTask) {
       setSyntheticFocusItem({
         key: focusTaskId,
         taskId: focusTaskId,
@@ -886,7 +890,7 @@ export function BackgroundTasksBody({
       setSelectedKey(focusTaskId);
     }
     ctx.patchState({ focusTaskId: null });
-  }, [focusTaskId, runningResolved, completedResolved, ctx]);
+  }, [focusTaskId, runningResolved, completedResolved, inputs.taskUpdates, ctx]);
 
   const handleOpenWorkflow = useCallback((key: string) => {
     setSelectedKey(key);

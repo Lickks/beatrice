@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import aclosing, closing as _closing_watch
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +81,13 @@ def _event_type(change: Change) -> str | None:
 def _relative_event(root: Path, change: Change, raw_path: str) -> dict[str, str] | None:
     try:
         root_path = root.resolve()
+    except (ValueError, OSError):
+        return None
+    return _resolved_relative_event(root_path, change, raw_path)
+
+
+def _resolved_relative_event(root_path: Path, change: Change, raw_path: str) -> dict[str, str] | None:
+    try:
         path = Path(raw_path)
         if not path.is_absolute():
             path = (root_path / path).resolve()
@@ -98,38 +107,92 @@ def _relative_event(root: Path, change: Change, raw_path: str) -> dict[str, str]
 WatchFactory = Callable[..., AsyncIterator[set[tuple[Change, str]]]]
 
 
+def _event_frames(
+    root: Path, changes: set[tuple[Change, str]], stop: Any = None,
+) -> Iterator[list[dict[str, str]]]:
+    try:
+        root_path = root.resolve()
+    except (ValueError, OSError):
+        return
+    events: list[dict[str, str]] = []
+    for change, path in sorted(changes, key=lambda row: row[1]):
+        if stop is not None and stop.is_set():
+            return
+        event = _resolved_relative_event(root_path, change, path)
+        if event is not None:
+            events.append(event)
+            if len(events) == _MAX_EVENTS_PER_FRAME:
+                yield events
+                events = []
+    if events:
+        yield events
+
+
+_WATCH_QUEUE_FRAMES = 4
+
+
 async def threaded_awatch(
     *paths: Path | str,
     stop_event: asyncio.Event | None = None,
+    _event_root: Path | None = None,
     **kwargs: Any,
-) -> AsyncIterator[set[tuple[Change, str]]]:
-    """``watchfiles.awatch`` 的替身：阻塞的 ``watch`` 跑在这条监听自己的线程里。
+) -> AsyncIterator[Any]:
+    """Watch and prepare frames in one dedicated worker with bounded backpressure.
 
-    ``awatch`` 用 ``anyio.to_thread`` 跑，每条连接长期占 anyio 池（默认 40，
-    同步路由和每个请求的鉴权都要从这里拿名额）的一个名额，监听一多整个节点
-    都变慢。``stop_event`` 只被 Rust 侧读 ``is_set()``，跨线程读是安全的。
+    Raw batches remain available to direct callers. The bridge supplies
+    ``_event_root`` so sorting, symlink checks and 512-event framing happen
+    before crossing to the loop; no anyio shared worker is held by a watch.
     """
     loop = asyncio.get_running_loop()
-    queue: asyncio.Queue[Any] = asyncio.Queue()
+    queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=_WATCH_QUEUE_FRAMES)
     stop = stop_event if stop_event is not None else asyncio.Event()
+    # Unlike an asyncio.Event, this wakes the blocking watch safely across threads.
+    worker_stop = threading.Event()
     done = object()
 
-    def post(item: Any) -> None:
+    def post(item: Any) -> bool:
+        if stop.is_set() or worker_stop.is_set():
+            return False
+        put = queue.put(item)
         try:
-            loop.call_soon_threadsafe(queue.put_nowait, item)
-        except RuntimeError:  # 事件循环已关（节点退出）
-            pass
+            future = asyncio.run_coroutine_threadsafe(put, loop)
+        except RuntimeError:
+            put.close()
+            return False
+        while not stop.is_set() and not worker_stop.is_set():
+            try:
+                future.result(timeout=0.05)
+                return True
+            except concurrent.futures.TimeoutError:
+                continue
+            except concurrent.futures.CancelledError:
+                return False
+        future.cancel()
+        return False
 
     def run() -> None:
         try:
-            for changes in watch(*paths, stop_event=stop, raise_interrupt=False, **kwargs):
-                post(changes)
-        except BaseException as error:  # noqa: BLE001 — 交给协程侧抛
+            with _closing_watch(watch(*paths, stop_event=worker_stop, raise_interrupt=False, **kwargs)) as batches:
+                for changes in batches:
+                    if stop.is_set() or worker_stop.is_set():
+                        break
+                    frames = (changes,) if _event_root is None else _event_frames(_event_root, changes, worker_stop)
+                    for frame in frames:
+                        if not post(frame):
+                            return
+        except BaseException as error:  # noqa: BLE001 — propagate to the coroutine
             post(error)
         else:
             post(done)
 
-    threading.Thread(target=run, name="fs-watch", daemon=True).start()
+    async def relay_stop() -> None:
+        await stop.wait()
+        worker_stop.set()
+        await queue.put(done)
+
+    stop_task = asyncio.create_task(relay_stop())
+    thread = threading.Thread(target=run, name="fs-watch", daemon=True)
+    thread.start()
     try:
         while (item := await queue.get()) is not done:
             if isinstance(item, BaseException):
@@ -137,6 +200,17 @@ async def threaded_awatch(
             yield item
     finally:
         stop.set()
+        worker_stop.set()
+        stop_task.cancel()
+        # Shield the join from stop_all and the bridge finally cancelling twice.
+        joined = asyncio.create_task(asyncio.to_thread(thread.join))
+        while not joined.done():
+            try:
+                await asyncio.shield(joined)
+            except asyncio.CancelledError:
+                continue
+        await joined
+
 
 
 class WorkspaceWatchHost:
@@ -191,7 +265,9 @@ class WorkspaceWatchHost:
         consumer: asyncio.Task[None] | None = None
         try:
             async def produce() -> None:
-                async for changes in self._watch_factory(
+                prepared = self._watch_factory is threaded_awatch
+                extra = {"_event_root": root} if prepared else {}
+                source = self._watch_factory(
                     root,
                     watch_filter=WorkspaceWatchFilter(hide_meta_files=hide_meta_files),
                     debounce=100,
@@ -200,16 +276,18 @@ class WorkspaceWatchHost:
                     rust_timeout=500,
                     recursive=True,
                     ignore_permission_denied=True,
-                ):
-                    events = [
-                        event
-                        for change, path in sorted(changes, key=lambda row: row[1])
-                        if (event := _relative_event(root, change, path)) is not None
-                    ]
-                    for start in range(0, len(events), _MAX_EVENTS_PER_FRAME):
-                        await websocket.send_json(
-                            {"type": "events", "events": events[start : start + _MAX_EVENTS_PER_FRAME]}
-                        )
+                    **extra,
+                )
+                async with aclosing(source):
+                    async for changes in source:
+                        if prepared:
+                            frames = (changes,)
+                        else:
+                            # Custom factories keep their raw-batch contract. Default
+                            # production watches do this in their dedicated worker.
+                            frames = await asyncio.to_thread(lambda: list(_event_frames(root, changes, stop_event)))
+                        for events in frames:
+                            await websocket.send_json({"type": "events", "events": events})
 
             async def consume() -> None:
                 while True:
@@ -231,6 +309,8 @@ class WorkspaceWatchHost:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
             for task in done:
+                if task.cancelled():
+                    continue
                 error = task.exception()
                 if error is None or isinstance(error, WebSocketDisconnect):
                     continue

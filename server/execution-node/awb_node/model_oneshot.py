@@ -61,11 +61,13 @@ MAX_MODEL_ATTEMPTS = 3
 #: 换个模型有可能好的失败。auth_invalid(401/403)、bad_params 换谁都一样,不重试。
 RETRYABLE_CODES = frozenset({"upstream_failed", "upstream_unreachable"})
 
-#: 两条 wire:Claude 讲 Anthropic Messages,Codex 讲 Responses。
+#: 三条 wire:Claude 网关与 Claude 订阅(直连 Anthropic 官方)都讲 Messages,只差能不能
+#: 关思考;Codex 讲 Responses。
 WIRE_MESSAGES = "messages"
+WIRE_ANTHROPIC = "anthropic"
 WIRE_RESPONSES = "responses"
 
-#: Messages wire 上固定关掉思考。推理模型(网关里的 DeepSeek 档等)默认先写
+#: 网关的 Messages wire 上固定关掉思考。推理模型(网关里的 DeepSeek 档等)默认先写
 #: reasoning_content,预算被思考吃光后一个 text block 都不吐 —— 同一段标题素材实测过半
 #: 概率空响应,用户看到的是「AI 命名失败,请稍后重试」。关思考对非推理模型是无害的空操作,
 #: 所以按模型不按名单判断;网关认 OpenAI 兼容的 ``thinking.type=disabled``。
@@ -75,6 +77,9 @@ WIRE_RESPONSES = "responses"
 #:
 #: Responses wire 不需要对应处理:实测 256 预算下四个 codex 候选零空响应(推理项的产出与
 #: messages 侧不是一回事),不额外发非标准参数。
+#:
+#: 订阅直连官方的 WIRE_ANTHROPIC 不带:Claude 5.5 一代不允许关思考,``disabled`` 直接 400,
+#: 候选全部判死,所有 AI 命名一起失败。
 THINKING_DISABLED = {"type": "disabled"}
 
 class OneShotError(Exception):
@@ -208,7 +213,7 @@ def _oneshot_target(engine: str) -> tuple[str, dict[str, str], str]:
                 "anthropic-version": engine_auth.ANTHROPIC_VERSION,
                 "anthropic-beta": engine_auth.ANTHROPIC_OAUTH_BETA,
             },
-            WIRE_MESSAGES,
+            WIRE_ANTHROPIC,
         )
 
     base = platset.gateway_base()
@@ -276,9 +281,10 @@ def _dispatch(
         body = {
             "model": request_model,
             "max_tokens": _clamp_max_tokens(max_tokens),
-            "thinking": THINKING_DISABLED,
             "messages": [{"role": "user", "content": prompt}],
         }
+        if wire == WIRE_MESSAGES:
+            body["thinking"] = THINKING_DISABLED
     request = urllib.request.Request(
         url, data=json.dumps(body, separators=(",", ":")).encode("utf-8"), headers=headers, method="POST"
     )
@@ -287,6 +293,12 @@ def _dispatch(
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         status = int(exc.code)
+        try:
+            detail = exc.read(512).decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            detail = str(exc.reason or "")
+        # 上游原文只进节点日志,不回给客户端:不记它,线上只剩一个 upstream_failed 猜不出原因。
+        log.warning("oneshot model %s upstream status=%d detail=%s", request_model, status, detail)
         raise OneShotError(
             f"model request failed with status {status}",
             "auth_invalid" if status in (401, 403) else "upstream_failed",

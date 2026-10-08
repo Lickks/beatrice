@@ -45,7 +45,7 @@ run_migration_gate() {
   local role="$1"
   local test_name
   case "$role" in
-    control) test_name="test_control_v5_to_v11_preserves_existing_data" ;;
+    control) test_name="test_control_v5_to_v12_preserves_existing_data" ;;
     node) test_name="test_node_v3_to_v6_preserves_existing_data" ;;
     *) echo "DDL gate FAILED: unknown role: $role" >&2; return 1 ;;
   esac

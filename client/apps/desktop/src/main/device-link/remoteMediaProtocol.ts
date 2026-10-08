@@ -270,6 +270,10 @@ async function handleRemoteMedia(
     const { serveAwbRemoteMedia } = await import('../file-browser/awb-media');
     return serveAwbRemoteMedia(parsed.origin, parsed.origUrl, rangeHeader);
   }
+  if (parsed.origin.kind === 'ssh' && parsed.origin.workdir.startsWith('ssh://')) {
+    const { serveAwbSshProjectMedia } = await import('../file-browser/awb-media');
+    return serveAwbSshProjectMedia(parsed.origin, parsed.origUrl, rangeHeader);
+  }
   if (parsed.origin.kind === 'ssh') {
     // 惰性加载:ssh 管线拖着 file-service / SSH pool 的依赖链,device-only
     // 场景(绝大多数)不为它买单;首个 ssh 媒体请求后模块常驻缓存。

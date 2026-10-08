@@ -3,10 +3,8 @@ import {
   AlertCircle,
   Bot,
   CheckCircle2,
-  ChevronRight,
   CircleStop,
   LoaderCircle,
-  PanelRight,
   Square,
   SquareTerminal,
   Workflow,
@@ -18,8 +16,6 @@ import {
   type AgentTaskTerminalStatus,
 } from '@cindy/maker-shared/agent-task';
 
-import { useExpandedBlockMemory } from '@/hooks/useExpandedBlockMemory';
-import { Collapse } from '@/components/ui/collapse';
 import { Spinner } from '@/components/ui/spinner';
 import type { AgentTaskUpdate, ChatMessage } from '@/hooks/useCCAgentChat';
 import { getWorkflowProgressFor, isRemoteSessionSticky } from '@/lib/makerTransport';
@@ -95,14 +91,6 @@ function compactText(text: string | undefined, max = 260): string | undefined {
   return `${oneLine.slice(0, max - 1)}…`;
 }
 
-function detailText(...values: Array<string | undefined>): string | undefined {
-  for (const value of values) {
-    const trimmed = value?.trim();
-    if (trimmed) return trimmed;
-  }
-  return undefined;
-}
-
 function formatDuration(ms: number | undefined): string | undefined {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return undefined;
   if (ms < 1000) return `${ms}ms`;
@@ -112,6 +100,8 @@ function formatDuration(ms: number | undefined): string | undefined {
   const rest = seconds % 60;
   return rest > 0 ? `${minutes}m ${rest}s` : `${minutes}m`;
 }
+
+const HEADER_CLASS = 'flex min-w-0 flex-1 items-start gap-2 text-left';
 
 function statusIcon(status: AgentTaskUpdate['status']) {
   if (status === 'completed') return CheckCircle2;
@@ -155,47 +145,6 @@ function readHistoryFileStatus(
   return pending;
 }
 
-/**
- * Codex 子代理的**任务原文**(展开区正文)。
- *
- * Codex 的 Multi-Agent V2 协议面只有 agentPath / agentThreadId,任务说明不在里面 ——
- * 行内卡片自己拿不到。它落在 Server 上的子线程 rollout 里,而右栏详情页已经有一条读它
- * 的链路(子代理详情的 Codex 记录补读)。这里复用同一条:读不到就留空,不猜、不报错
- * (本地非 AWB 的 codex 会话本来就取不到,退化成本来就没有)。
- *
- * 模块级共享 + 只永久缓存正结果:历史会话可能同屏多张卡,各读一遍会把 main 侧跨目录
- * 扫描放大 N 倍;而取不到也可能是「任务刚起来、rollout 还没落盘」的窄窗口,永久缓存会把
- * 这张卡钉死在空正文 —— 与 readHistoryFileStatus 同一取舍。
- */
-const codexAssignmentCache = new Map<string, Promise<string | null>>();
-
-/** Test-only: 清掉模块级共享缓存,让每个用例从冷态开始。 */
-export function __resetCodexAssignmentCacheForTests(): void {
-  codexAssignmentCache.clear();
-}
-
-function readCodexAssignment(sessionId: string, taskId: string): Promise<string | null> {
-  const api = window.electronAPI?.localDb?.subagentRuns;
-  if (!api?.detail) return Promise.resolve(null);
-  const key = `${sessionId} ${taskId}`;
-  let pending = codexAssignmentCache.get(key);
-  if (!pending) {
-    pending = api
-      .detail({ sessionId, provider: 'codex', runIdOrAlias: taskId })
-      .then((response) => {
-        const value = response.supported ? response.run?.description ?? null : null;
-        if (!value) codexAssignmentCache.delete(key);
-        return value;
-      })
-      .catch(() => {
-        codexAssignmentCache.delete(key);
-        return null;
-      });
-    codexAssignmentCache.set(key, pending);
-  }
-  return pending;
-}
-
 export function AgentTaskCard({
   renderItemKey,
   toolCall,
@@ -207,7 +156,6 @@ export function AgentTaskCard({
   sessionId,
 }: AgentTaskCardProps) {
   const { t } = useTranslation();
-  const blockId = `task:${toolCall?.clientId ?? update?.taskId ?? 'unknown'}`;
   // subagent-model-chip: 子代理模型 —— 实时态优先 update.model(progress 事件
   // 带),历史重载(update 缺省)回退到从子消息反查的 subagentModel;两者皆无时
   // 再回退 spawn 参数里显式指定的 model(codex collab 卡,translator 透传
@@ -234,13 +182,10 @@ export function AgentTaskCard({
   const effortLabel =
     effortRaw && EFFORT_BADGE_LEVELS.has(effortRaw) ? t(`effortLevels.${effortRaw}`) : undefined;
   const chipLabel = [modelLabel, effortLabel].filter(Boolean).join(' · ');
-  const { expanded, setExpanded } = useExpandedBlockMemory(blockId);
-  const toggle = useCallback(() => setExpanded((v) => !v), [setExpanded]);
 
   // workflow-card: Workflow 工具在父会话事件流里是单个 local_workflow 任务(内部子 agent
   // 不发独立 task 事件,只有 workflow 级聚合进度)。按 taskType / toolName 识别:标题优先取
-  // workflowName、头像换 Workflow 图标、provider 标签显示 "Workflow"。workflow 卡不展开 ——
-  // 主视图在右栏「后台任务」面板,整卡是打开面板并定位详情的入口。
+  // workflowName、头像换 Workflow 图标、provider 标签显示 "Workflow"。
   const isWorkflow = update?.taskType === 'local_workflow' || toolCall?.toolName === 'Workflow';
   // 历史重载(update 清空)从 tool_result 文本恢复任务 id —— 与面板
   // listSessionTasks 同一提取实现,保证 focusTaskId 两边配得上。
@@ -280,6 +225,7 @@ export function AgentTaskCard({
           || backgroundBashResultIsLaunchReceipt(toolCall?.toolName, result),
       });
   const StatusIcon = statusIcon(status);
+  const statusText = t(`chat.agentTask.status.${status}`);
   const statusIconClassName = cn(
     'text-[var(--text-secondary)]',
     status === 'failed' && 'text-[var(--error-fg)]',
@@ -311,43 +257,7 @@ export function AgentTaskCard({
         }) ?? undefined,
     96,
   ) ?? t(isWorkflow ? 'chat.agentTask.provider.workflow' : 'chat.agentTask.emptyTitle');
-  const description = compactText(
-    update?.description ??
-      // 'command':后台命令卡的展开区要能就地读到跑的是哪条命令(Bash 的正文在
-      // toolInput.command 里,其它工具没有这个键,不受影响)。
-      readInputString(toolCall?.toolInput, ['prompt', 'description', 'task', 'command']),
-  );
-  // 回传结果(配对 tool_result,否则 task 更新的摘要)。workflow / 后台命令卡照旧就地
-  // 展示;子代理卡不再展示 —— 见下面的 subagentAssignment。
-  const summary = detailText(result, update?.summary);
-
-  // 子代理卡的展开区正文 = **任务原文**(= description:Claude / PI / Codex V1 都在
-  // spawn 参数里),三个引擎同一形态。
-  //
-  // 启动回执与回传结果都不再进展开区:
-  //  - Claude 的 `Async agent launched successfully…` 是 harness 的内部元数据(原文明确
-  //    要求不要外传),Codex 的「Subagent X 已启动」则与标题 + 状态重复;
-  //  - 回传结果各有去处(右栏子代理详情的「回传结果」),就地再铺一遍就是把同一段文字
-  //    说两次 —— 与列表行、活动记录这次收掉的是同一类冗余。
-  //
-  // Codex V2 的协议面只有 agentPath / agentThreadId,任务说明落在 Server 上的子线程
-  // rollout 里,与右栏详情页同一数据源,按需异步取回(见 readCodexAssignment)。
-  const assignmentToolId = update?.taskId ?? toolCall?.toolUseId;
-  const [fetchedAssignment, setFetchedAssignment] = useState<string | null>(null);
   const isSubagentCard = !isWorkflow && !isBash;
-  useEffect(() => {
-    if (!isSubagentCard || provider !== 'codex' || !sessionId || !assignmentToolId) return;
-    // 只有 codex 需要补读,而且只在卡片自己没拿到任务说明时。
-    if (description) return;
-    let disposed = false;
-    void readCodexAssignment(sessionId, assignmentToolId).then((value) => {
-      if (!disposed && value) setFetchedAssignment(value);
-    });
-    return () => {
-      disposed = true;
-    };
-  }, [assignmentToolId, description, isSubagentCard, provider, sessionId]);
-  const subagentAssignment = detailText(description, fetchedAssignment ?? undefined);
   const duration = formatDuration(update?.usage?.durationMs);
   const providerLabel = isWorkflow
     ? t('chat.agentTask.provider.workflow')
@@ -384,45 +294,28 @@ export function AgentTaskCard({
       .finally(() => setStopping(false));
   }, [sessionId, update?.taskId]);
 
-  // 整卡点击的分工:workflow 卡整卡 = 打开右栏后台任务面板(它的主视图是进度树,
-  // 就地展开区拿不到);子 Agent 卡与后台命令卡整卡 = 就地展开摘要,进面板走右上角
-  // 的独立图标按钮 —— 看一眼在干嘛是高频动作,不该每次都把右栏顶开。
+  // 整卡 = 右栏入口:workflow / 后台命令卡打开「后台任务」面板,子 Agent 卡打开子代理页,
+  // 都定位到本次运行。卡片本身不再就地展开 —— 详情只在右栏看。
   //
   // panelReachable:内嵌宿主(协同 worker 面板 / workdir-browse 窄 rail / Orca
   // split)里右栏显示的是别的会话(或压根没在场),往本会话 bucket 写 tab 用户看
-  // 不到 —— 那里不给面板入口,只留展开区,不做「点了没反应」的假入口。
+  // 不到 —— 那里卡片只展示、不可点,不做「点了没反应」的假入口。
   const bashTaskId = update?.taskId ?? (isBash ? extractBashTaskLaunch(result).taskId : undefined);
-  const panelReachable = useSidebarPanelReachable(sessionId);
-  const canOpenInPanel =
-    isWorkflow && Boolean(sessionId) && Boolean(workflowTaskId) && panelReachable;
-  const openInPanel = useCallback(() => {
-    if (!sessionId || !workflowTaskId) return;
-    void openBackgroundTasksTab(sessionId, { focusTaskId: workflowTaskId });
-  }, [sessionId, workflowTaskId]);
-
-  // 后台命令卡 → 后台任务面板(命令完整输出只在面板读得到)。
-  const canOpenBashInPanel = isBash && Boolean(sessionId) && Boolean(bashTaskId) && panelReachable;
-  const openBashInPanel = useCallback(() => {
-    if (!sessionId || !bashTaskId) return;
-    void openBackgroundTasksTab(sessionId, { focusTaskId: bashTaskId });
-  }, [sessionId, bashTaskId]);
-
-  // 子 Agent 卡 → 右栏子代理页并定位本次运行。focusRunId 接受任一稳定别名,
-  // 实时态用 taskId,历史重载回退 toolUseId(两者都在别名索引里)。
+  // 子 Agent 卡的 focusRunId 接受任一稳定别名:实时态用 taskId,历史重载回退
+  // toolUseId(两者都在别名索引里)。
   const subagentFocusId = update?.taskId ?? toolCall?.toolUseId;
-  const canOpenSubagentInPanel =
-    !isWorkflow &&
-    !isBash &&
-    Boolean(sessionId) &&
-    Boolean(subagentFocusId) &&
-    panelReachable;
-  const panelEntryLabel = canOpenBashInPanel
-    ? t('chat.agentTask.openInPanel')
-    : t('chat.agentTask.openInSubagentsPanel');
-  const openSubagentInPanel = useCallback(() => {
-    if (!sessionId || !subagentFocusId) return;
-    void openSubagentsTab(sessionId, { focusRunId: subagentFocusId, focusProvider: provider });
-  }, [provider, sessionId, subagentFocusId]);
+  const panelReachable = useSidebarPanelReachable(sessionId);
+  const backgroundTaskId = isWorkflow ? workflowTaskId : isBash ? bashTaskId : undefined;
+  const canOpenPanel =
+    panelReachable && Boolean(sessionId) && Boolean(isSubagentCard ? subagentFocusId : backgroundTaskId);
+  const openPanel = useCallback(() => {
+    if (!sessionId) return;
+    if (isSubagentCard) {
+      if (subagentFocusId) void openSubagentsTab(sessionId, { focusRunId: subagentFocusId, focusProvider: provider });
+    } else if (backgroundTaskId) {
+      void openBackgroundTasksTab(sessionId, { focusTaskId: backgroundTaskId });
+    }
+  }, [backgroundTaskId, isSubagentCard, provider, sessionId, subagentFocusId]);
 
   // workflow 摘要行:当前运行中 agent 的 phaseTitle + 已收口/总数。收口判定走
   // workflowAgentVisualState 归一(与方块条 / 面板同一词表源,done 与 failed 都算收口)。
@@ -474,6 +367,74 @@ export function AgentTaskCard({
     return parts;
   }, [duration, providerLabel, t, update?.usage?.totalTokens, update?.usage?.toolUses]);
 
+  const headerBody = (
+    <>
+      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]">
+        <AvatarIcon size={14} aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-2">
+          {isSubagentCard && <span className="shrink-0 text-11 text-[var(--text-secondary)]">{t('rightSidebar.tabs.kinds.subagents')}</span>}
+          <span className="min-w-0 flex-1 truncate text-14 font-medium leading-[1.428571] text-[var(--text-primary)]">
+            {title}
+          </span>
+        </span>
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12 leading-[1.333333] text-[var(--text-tertiary)]">
+          {meta.map((part) => (
+            <Fragment key={part.key}>
+              <span>{part.text}</span>
+              {/* subagent-model-chip: 模型(codex 卡可另含思考强度)chip 紧跟在
+                  provider 之后,与 meta 文本同处第二行。 */}
+              {part.key === 'provider' && chipLabel && (
+                <span
+                  data-agent-task-model-chip="true"
+                  // 字体不特殊处理:size / weight / color 全部继承 meta 行
+                  // (text-12 / normal / --text-tertiary),只保留 chip 的底色与圆角。
+                  className="inline-flex items-center rounded-full bg-[var(--surface-chip)] px-1.5 py-0.5"
+                >
+                  {chipLabel}
+                </span>
+              )}
+            </Fragment>
+          ))}
+        </span>
+        {workflowSummary && (
+          <span
+            data-workflow-progress-line="true"
+            className="mt-0.5 block truncate text-12 leading-4 text-[var(--text-tertiary)]"
+          >
+            {workflowSummary.phase
+              ? t('chat.agentTask.workflowProgressLine', {
+                  phase: workflowSummary.phase,
+                  done: workflowSummary.done,
+                  total: workflowSummary.total,
+                })
+              : t('chat.agentTask.workflowProgressCount', {
+                  done: workflowSummary.done,
+                  total: workflowSummary.total,
+                })}
+          </span>
+        )}
+        {workflowAgentCells.length > 0 && (
+          // 逐 agent 状态方块条:卡片紧凑场景截断到 40 格,总览细节进面板。
+          <span className="mt-1 block">
+            <WorkflowAgentStrip cells={workflowAgentCells} maxVisible={40} />
+          </span>
+        )}
+      </span>
+      {/* 状态只留图标(转圈 / 对勾 / 停止);失败要用户停下来处理,保留红字。
+          文字对读屏和悬停仍在。 */}
+      <span
+        title={statusText}
+        data-agent-task-status={status}
+        className={cn('inline-flex shrink-0 self-center items-center gap-1.5 whitespace-nowrap text-12 leading-[1.333333]', statusIconClassName)}
+      >
+        <Spinner icon={StatusIcon} size={12} spinning={status === 'running'} />
+        <span className={status === 'failed' ? undefined : 'sr-only'}>{statusText}</span>
+      </span>
+    </>
+  );
+
   return (
     // data-message-client-id:MessageStream 的消息级 focus(后台任务面板行点击 /
     // 搜索跳转)靠该锚点滚动定位 —— 普通消息行有,任务卡也必须有,否则面板点
@@ -484,106 +445,22 @@ export function AgentTaskCard({
       {...(toolCall?.clientId ? { 'data-message-client-id': toolCall.clientId } : {})}
     >
       <div className="w-full rounded-[12px] border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2">
-        {/* 头部按钮:子 Agent / 后台命令卡 = 展开 toggle;能进面板的 workflow 卡整卡打开
-            后台任务面板。button 不能嵌套,面板入口与停止按钮以兄弟节点挂在右侧。 */}
-        <div className="flex w-full items-start gap-2">
-        <button
-          type="button"
-          onClick={canOpenInPanel ? openInPanel : toggle}
-          className="flex min-w-0 flex-1 items-start gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-          {...(canOpenInPanel
-            ? { 'aria-label': t('chat.agentTask.openInPanel') }
-            : {
-                'aria-expanded': expanded,
-                'aria-label': expanded
-                  ? t('chat.agentTask.hideDetails')
-                  : t('chat.agentTask.showDetails'),
-              })}
-        >
-          <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]">
-            <AvatarIcon size={14} aria-hidden="true" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-2">
-              {isSubagentCard && <span className="shrink-0 text-11 text-[var(--text-secondary)]">{t('rightSidebar.tabs.kinds.subagents')}</span>}
-              <span className="min-w-0 flex-1 truncate text-14 font-medium leading-[1.428571] text-[var(--text-primary)]">
-                {title}
-              </span>
-              <span className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-12 leading-[1.333333]', statusIconClassName)}>
-                <Spinner icon={StatusIcon} size={12} spinning={status === 'running'} />
-                {t(`chat.agentTask.status.${status}`)}
-              </span>
-            </span>
-            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12 leading-[1.333333] text-[var(--text-tertiary)]">
-              {meta.map((part) => (
-                <Fragment key={part.key}>
-                  <span>{part.text}</span>
-                  {/* subagent-model-chip: 模型(codex 卡可另含思考强度)chip 紧跟在
-                      provider 之后,与 meta 文本同处第二行。 */}
-                  {part.key === 'provider' && chipLabel && (
-                    <span
-                      data-agent-task-model-chip="true"
-                      // 字体不特殊处理:size / weight / color 全部继承 meta 行
-                      // (text-12 / normal / --text-tertiary),只保留 chip 的底色与圆角。
-                      className="inline-flex items-center rounded-full bg-[var(--surface-chip)] px-1.5 py-0.5"
-                    >
-                      {chipLabel}
-                    </span>
-                  )}
-                </Fragment>
-              ))}
-            </span>
-            {workflowSummary && (
-              <span
-                data-workflow-progress-line="true"
-                className="mt-0.5 block truncate text-12 leading-4 text-[var(--text-tertiary)]"
-              >
-                {workflowSummary.phase
-                  ? t('chat.agentTask.workflowProgressLine', {
-                      phase: workflowSummary.phase,
-                      done: workflowSummary.done,
-                      total: workflowSummary.total,
-                    })
-                  : t('chat.agentTask.workflowProgressCount', {
-                      done: workflowSummary.done,
-                      total: workflowSummary.total,
-                    })}
-              </span>
-            )}
-            {workflowAgentCells.length > 0 && (
-              // 逐 agent 状态方块条:卡片紧凑场景截断到 40 格,总览细节进面板。
-              <span className="mt-1 block">
-                <WorkflowAgentStrip cells={workflowAgentCells} maxVisible={40} />
-              </span>
-            )}
-          </span>
-          {!canOpenInPanel && (
-            <ChevronRight
-              size={14}
-              className={cn(
-                'mt-1 shrink-0 text-[var(--text-tertiary)]',
-                'transition-transform duration-[var(--motion-fast,150ms)] motion-reduce:transition-none',
-                expanded && 'rotate-90',
-              )}
-              aria-hidden="true"
-            />
-          )}
-        </button>
-        {(canOpenSubagentInPanel || canOpenBashInPanel) && (
+        {/* 头部:可进面板时整块是按钮,否则是纯展示。button 不能嵌套,停止按钮以兄弟
+            节点挂在右侧;右侧的状态图标与停止按钮都对齐卡片垂直中线。 */}
+        <div className="flex w-full items-center gap-2">
+        {canOpenPanel ? (
           <button
             type="button"
-            onClick={canOpenBashInPanel ? openBashInPanel : openSubagentInPanel}
-            title={panelEntryLabel}
-            aria-label={panelEntryLabel}
+            onClick={openPanel}
+            // 用 title 而不是 aria-label:按钮的可读名要保留卡片内容(标题、状态)。
+            title={t(isSubagentCard ? 'chat.agentTask.openInSubagentsPanel' : 'chat.agentTask.openInPanel')}
             data-agent-task-open-panel="true"
-            className={cn(
-              'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full',
-              'text-[var(--text-secondary)] hover:bg-[var(--surface-chip)] hover:text-[var(--text-primary)]',
-              'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-            )}
+            className={cn(HEADER_CLASS, 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]')}
           >
-            <PanelRight size={12} aria-hidden="true" />
+            {headerBody}
           </button>
+        ) : (
+          <div className={HEADER_CLASS}>{headerBody}</div>
         )}
         {canStop && (
           <button
@@ -605,35 +482,6 @@ export function AgentTaskCard({
         )}
         </div>
 
-        {/* 能进面板的 workflow 卡不渲染展开区(主视图是面板里的进度树);进不去的
-            (拿不到 taskId、内嵌宿主右栏不可达)保留展开区兜底展示 description/summary。
-            子代理卡只展示任务原文 —— 回执与回传结果都有别处承载,见 subagentAssignment。 */}
-        {!canOpenInPanel && (
-          <Collapse open={expanded}>
-            <div className="mt-2 border-l-2 border-[var(--agent-actions-rail)] pl-3 text-13 leading-5 text-[var(--text-secondary)]">
-              {isSubagentCard ? (
-                subagentAssignment && (
-                  <p className="select-text whitespace-pre-wrap">{subagentAssignment}</p>
-                )
-              ) : (
-                <>
-                  {description && <p className="mb-1">{description}</p>}
-                  {summary && <p className="mb-1 whitespace-pre-wrap">{summary}</p>}
-                </>
-              )}
-              {update?.lastToolName && (
-                <p className="text-12 leading-4 text-[var(--text-tertiary)]">
-                  {t('chat.agentTask.lastTool', { tool: update.lastToolName })}
-                </p>
-              )}
-              {update?.outputFile && (
-                <p className="text-12 leading-4 text-[var(--text-tertiary)]">
-                  {t('chat.agentTask.outputFile', { path: update.outputFile })}
-                </p>
-              )}
-            </div>
-          </Collapse>
-        )}
       </div>
     </div>
   );

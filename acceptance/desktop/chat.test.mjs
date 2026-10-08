@@ -204,6 +204,40 @@ for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
   });
 }
 
+/** 1×1 的 PNG：只验能不能显示出来，不关心内容。 */
+const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
+  test(acc.case('D-44', `工作区外个人目录里的图片用 Markdown 贴进回复后能直接显示（${kind} 项目）`), gate, async () => {
+    const n = await (await import('./desktop.mjs')).node();
+    // 同 D-30：家目录下、不在任何工作区里，文件名固定、每次覆盖。
+    const { personal_root: root } = await n.must('whoami');
+    const absDir = `${root}/home/acc-outside`;
+    const name = 'acc-inline.png';
+    await n.writeOperatorFile(`${absDir}/${name}`, TINY_PNG);
+    const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
+    await openNewDraftForProject(page, project, kind === 'AWB' ? {} : { worktree: null });
+    await chooseEngine(page, 'Claude');
+    await chooseModel(page, FAST_MODEL);
+    // 目录和文件名分开给：Markdown 图片只会出现在 agent 的回复里。
+    await sendChatMessage(page, `目录 ${absDir} 下有张图片叫 ${name}。请只回复一行 Markdown 图片语法把它贴出来：替代文字写 acc-inline，路径写完整绝对路径。不要任何其他内容，也不要调用工具。`);
+    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+    const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+    created.push(id);
+    const stream = page.locator('.msg-stream-items');
+    // 取不到时 <img> 会被换成「图片已丢失」卡片，替代文字落到卡片上。
+    await stream.locator('img[alt="acc-inline"]').or(stream.getByText('图片已丢失')).first()
+      .waitFor({ timeout: 120_000 });
+    await waitSessionIdle(page, id);
+    await page.waitForFunction(() => {
+      const img = document.querySelector('.msg-stream-items img[alt="acc-inline"]');
+      return !img || (img.complete && img.naturalWidth > 0);
+    }, null, { timeout: 30_000 });
+    assert.equal(await stream.getByText('图片已丢失').count(), 0, '个人目录里的图片不应显示成「图片已丢失」');
+    assert.equal(await stream.locator('img[alt="acc-inline"]').count(), 1, '回复里应显示这张图');
+  });
+}
+
 /** 删掉消息里那一条用户消息：悬停气泡 → 更多消息操作 → 删除本条消息 → 确认。 */
 async function deleteUserMessage(text) {
   const bubble = page.getByText(text, { exact: true }).first();

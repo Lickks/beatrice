@@ -181,6 +181,13 @@ describe('commandIntentFromActions — codex commandActions 解析', () => {
 });
 
 describe('commandIntentFromCommand — 本地规则解析', () => {
+  it('同一条命令重复求意图直接复用上次结果(消息流每次重建都会对整轮命令求一遍)', () => {
+    const command = 'cat src/a.ts && sed -n 1,40p src/b.ts';
+    const first = commandIntentFromCommand(command);
+    expect(first).toBeDefined();
+    expect(commandIntentFromCommand(command)).toBe(first);
+  });
+
   it('parses file reads (cat/head/tail/nl/sed -n)', () => {
     expect(commandIntentFromCommand('cat /repo/src/app.ts')).toEqual({
       action: 'read',

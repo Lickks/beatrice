@@ -437,6 +437,35 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(tmp.status_code, 400, tmp.text)
         self.assertEqual(tmp.json()["code"], "fs_private_tmp")
 
+    def test_missing_registered_workspace_http_access_does_not_recreate_root(self) -> None:
+        alice = self.store.get_operator_by_name("alice")
+        for name in ("default", "proj", "acc-history", "ssh-scratch"):
+            with self.subTest(workspace=name):
+                workspace = self.store.get_workspace(alice, name)
+                if workspace is None:
+                    created = self._rpc(self.alice_token, "workspace_create", {"name": name})
+                    self.assertEqual(created.status_code, 200, created.text)
+                    workspace = self.store.get_workspace(alice, name)
+                root = Path(workspace.path)
+                root.rmdir()
+                requests = [
+                    lambda: self._rpc(self.alice_token, "fs_write", {"workspace": name, "path": "acc-new/text.txt", "content": "keep"}),
+                    lambda: self._rpc(self.alice_token, "fs_write_bytes", {"workspace": name, "path": "acc-new/bytes.bin", "content_base64": "a2VlcA=="}),
+                    lambda: self._rpc(self.alice_token, "fs_mkdir", {"workspace": name, "path": "acc-new/sub"}),
+                    lambda: self._rpc(self.alice_token, "fs_list", {"workspace": name, "path": ""}),
+                    lambda: self.client.post("/fs/upload", headers=self._headers(self.alice_token), data={"workspace": name, "path": "acc-new/upload.bin"}, files={"file": ("upload.bin", b"keep")}),
+                    lambda: self._op_put(self.alice_token, "acc-new/operator.bin", b"keep", workspace=name),
+                    lambda: self._op_get(self.alice_token, "acc-new/operator.bin", workspace=name),
+                    lambda: self.client.get("/fs/download", headers=self._headers(self.alice_token), params={"workspace": name, "path": "acc-new/upload.bin"}),
+                ]
+                for request in requests:
+                    response = request()
+                    self.assertEqual(response.status_code, 404, response.text)
+                    self.assertEqual(response.json()["code"], "workspace_missing", response.text)
+                    self.assertIn("unavailable", response.json()["error"])
+                    self.assertFalse(root.exists())
+                    self.assertEqual(self.store.get_workspace(alice, name), workspace)
+
     def test_fs_list_returns_entries(self) -> None:
         self.assertEqual(self._upload(self.alice_token, "listed.bin", b"listed").status_code, 200)
         response = self._rpc(

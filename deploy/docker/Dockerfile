@@ -59,6 +59,13 @@ RUN for p in maker-cc-manager maker-beatrice-ssh maker-beatrice-helper maker-bea
 
 FROM ${BASE_IMAGE} AS python-base
 
+ARG DEBIAN_MIRROR=
+RUN if [ -n "$DEBIAN_MIRROR" ]; then \
+      case "$DEBIAN_MIRROR" in https://*) ;; *) echo 'DEBIAN_MIRROR must use HTTPS' >&2; exit 1 ;; esac; \
+      sed -i "s|http://deb.debian.org/debian-security|${DEBIAN_MIRROR%/}/debian-security|g; s|http://deb.debian.org/debian|${DEBIAN_MIRROR%/}/debian|g" \
+        /etc/apt/sources.list.d/debian.sources; \
+    fi
+
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     AWB_DATA_DIR=/data \
@@ -73,7 +80,13 @@ RUN apt-get update \
 
 WORKDIR /opt/awb
 COPY server/requirements.txt /opt/awb/server/requirements.txt
-RUN pip install --no-cache-dir -r /opt/awb/server/requirements.txt
+ARG PYTHON_PACKAGE_INDEX=
+RUN if [ -n "$PYTHON_PACKAGE_INDEX" ]; then \
+      case "$PYTHON_PACKAGE_INDEX" in https://*) ;; *) echo 'PYTHON_PACKAGE_INDEX must use HTTPS' >&2; exit 1 ;; esac; \
+      pip install --no-cache-dir --index-url "$PYTHON_PACKAGE_INDEX" -r /opt/awb/server/requirements.txt; \
+    else \
+      pip install --no-cache-dir -r /opt/awb/server/requirements.txt; \
+    fi
 COPY server/shared/awb_common /opt/awb/server/shared/awb_common
 # 沙箱包装脚本的 shebang 容不下 CRLF（内核会去找 "sh\r"），
 # 无论构建机的 git 怎么配置都在这里兜一道。

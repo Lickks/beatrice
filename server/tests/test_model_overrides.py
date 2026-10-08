@@ -57,6 +57,198 @@ class _Response:
 
 
 
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("size", [1, 24])
+@pytest.mark.parametrize("path", ["fresh", "cached", "stale"])
+def test_list_models_normalizes_override_map_once(monkeypatch, engine, size, path) -> None:
+    """真实目录入口只规范化一次覆盖表；目录规模不增加全图扫描次数。"""
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(modelsmod, "_gateway_base", lambda: "https://gateway.example")
+    monkeypatch.setattr(modelsmod, "_gateway_key", lambda: "")
+    monkeypatch.setattr(modelsmod, "_codex_bundled_efforts", lambda: {})
+    rows = {
+        "gw-0": {"display_name": f" {engine} name ", "context_window": "64000",
+                 "efforts": ["ultra", "low", "high"]},
+        "manual-model": {"manual": True, "display_name": "Manual", "context_window": 32000,
+                         "efforts": ["low"]},
+        **{f"absent-{i}": {"display_name": f"Absent {i}"} for i in range(6)},
+    }
+    platset._write(platset.KEY_MODEL_OVERRIDES, {engine: rows}, actor="test")
+    items = ["gw-0", *[{"id": f"gw-{i}", "context_window": 128000} for i in range(1, size)]]
+    requests = []
+
+    def urlopen(*args, **kwargs):
+        requests.append(True)
+        if path == "stale":
+            raise OSError("offline")
+        return _Response({"data": items})
+
+    monkeypatch.setattr(modelsmod.urllib.request, "urlopen", urlopen)
+    if path != "fresh":
+        modelsmod._gateway_raw_cache = (time.monotonic(), items)
+    calls = []
+    normalized_rows = []
+    original = platset.model_overrides
+    original_efforts = platset._custom_efforts
+
+    def counted(engine="claude"):
+        calls.append(engine)
+        return original(engine)
+
+    def counted_efforts(raw, engine):
+        normalized_rows.append(engine)
+        return original_efforts(raw, engine)
+
+    monkeypatch.setattr(platset, "model_overrides", counted)
+    monkeypatch.setattr(platset, "_custom_efforts", counted_efforts)
+    catalog = modelsmod.list_models(engine=engine, force_refresh=path != "cached")
+    by_id = {entry["id"]: entry for entry in catalog["models"]}
+    assert len(by_id) == size + 1
+    assert by_id["gw-0"]["name"] == by_id["gw-0"]["display_name"] == f"{engine} name"
+    assert by_id["gw-0"]["context_window"] == 64000
+    assert by_id["gw-0"]["efforts"] == (["low", "high", "ultra"] if engine == "codex" else ["low", "high"])
+    assert by_id["gw-0"]["effort_source"] == {"source": "custom"}
+    assert by_id["manual-model"]["manual"] is True
+    assert by_id["manual-model"]["context_window"] == 32000
+    assert by_id["manual-model"]["efforts"] == ["low"]
+    assert catalog["source"] == ("gateway-stale" if path == "stale" else "gateway")
+    assert len(requests) == (0 if path == "cached" else 1)
+    assert calls == [engine], f"override scans grew with {size} models: {len(calls)}"
+    assert normalized_rows == [engine] * len(rows)
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_empty_override_map_is_shared_and_next_build_reads_updates(monkeypatch, engine) -> None:
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(modelsmod, "_codex_bundled_efforts", lambda: {})
+    modelsmod._gateway_raw_cache = (time.monotonic(), ["gw-0", {"id": "gw-1"}])
+    calls = []
+    original = platset.model_overrides
+
+    def counted(engine="claude"):
+        calls.append(engine)
+        return original(engine)
+
+    monkeypatch.setattr(platset, "model_overrides", counted)
+    before = modelsmod.list_models(engine=engine)
+    assert all(not m["override"] for m in before["models"])
+    assert calls == [engine]
+    platset.set_model_override("gw-0", engine=engine, display_name="Updated", actor="test")
+    calls.clear()
+    after = modelsmod.list_models(engine=engine)
+    assert after["models"][0]["display_name"] == "Updated"
+    assert before["models"][0]["display_name"] == "gw-0"
+    assert calls == [engine]
+    platset.delete_model_override("gw-0", engine=engine, actor="test")
+    calls.clear()
+    assert modelsmod.list_models(engine=engine)["models"][0]["display_name"] == "gw-0"
+    assert calls == [engine]
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("helper", ["entry", "manual", "apply", "fetch"])
+def test_standalone_model_helpers_read_overrides_once(monkeypatch, engine, helper) -> None:
+    monkeypatch.setattr(modelsmod, "_codex_bundled_efforts", lambda: {})
+    platset.set_model_override("manual-model", engine=engine, manual=True, display_name="Manual", actor="test")
+    calls = []
+    original = platset.model_overrides
+
+    def counted(engine="claude"):
+        calls.append(engine)
+        return original(engine)
+
+    monkeypatch.setattr(platset, "model_overrides", counted)
+    if helper == "entry":
+        assert modelsmod._normalize_model_entry("manual-model", engine)["name"] == "Manual"
+    elif helper == "manual":
+        assert modelsmod._manual_override_models(engine)[0]["name"] == "Manual"
+    elif helper == "apply":
+        assert modelsmod.apply_admin_overrides([], engine=engine, inject_missing=True)[0]["name"] == "Manual"
+    else:
+        modelsmod._gateway_raw_cache = (time.monotonic(), ["manual-model", {"id": "gw-1"}])
+        entries, error = modelsmod._fetch_gateway_models(engine=engine)
+        assert entries[0]["name"] == "Manual" and error is None
+    assert calls == [engine]
+
+
+@pytest.mark.parametrize("size", [1, 24])
+def test_subscription_list_models_normalizes_override_map_once(monkeypatch, size) -> None:
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "subscription_catalog_meta", lambda force_refresh=False: {
+        "models": [{"id": f"claude-model-{i}", "context_window": 500000} for i in range(size)],
+        "source": "anthropic", "error": None,
+    })
+    monkeypatch.setattr(engine_auth, "status", lambda: type("S", (), {"ready": True, "error": None})())
+    platset.set_model_override("claude-model-0", display_name="Custom", context_window=200000,
+                              efforts=["low"], actor="test")
+    platset.set_model_override("manual-model", manual=True, actor="test")
+    calls = []
+    original = platset.model_overrides
+
+    def counted(engine="claude"):
+        calls.append(engine)
+        return original(engine)
+
+    monkeypatch.setattr(platset, "model_overrides", counted)
+    catalog = modelsmod.list_models()
+    assert len(catalog["models"]) == size
+    assert catalog["models"][0]["display_name"] == "Custom"
+    assert catalog["models"][0]["efforts"] == ["low"]
+    assert all(m["context_window"] == 200000 for m in catalog["models"])
+    assert calls == ["claude"]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_real_gateway_cached_catalog_keeps_engine_overrides_fresh(monkeypatch, legacy) -> None:
+    monkeypatch.setattr(engine_auth, "get_mode", lambda engine="claude": engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(modelsmod, "_codex_bundled_efforts", lambda: {})
+    modelsmod._gateway_raw_cache = (time.monotonic(), [{"id": "shared", "context_window": 128000}])
+    claude = {"shared": {"display_name": "Claude", "context_window": 64000, "efforts": ["low"]},
+              "claude-manual": {"manual": True}}
+    codex = {"shared": {"display_name": "Codex", "context_window": 256000, "efforts": ["ultra"]},
+             "codex-manual": {"manual": True}}
+    platset._write(platset.KEY_MODEL_OVERRIDES,
+                  claude if legacy else {"claude": claude, "codex": codex}, actor="test")
+    first = {m["id"]: m for m in modelsmod.list_models(engine="claude")["models"]}
+    other = {m["id"]: m for m in modelsmod.list_models(engine="codex")["models"]}
+    assert first["shared"]["display_name"] == "Claude"
+    assert first["shared"]["context_window"] == 64000
+    assert first["shared"]["efforts"] == ["low"]
+    assert "claude-manual" in first and "codex-manual" not in first
+    assert "claude-manual" not in other
+    if legacy:
+        assert other["shared"]["display_name"] == "shared"
+        assert other["shared"]["context_window"] == 128000
+        assert not other["shared"]["override"]
+    else:
+        assert other["shared"]["display_name"] == "Codex"
+        assert other["shared"]["context_window"] == 256000
+        assert other["shared"]["efforts"] == ["ultra"]
+        assert "codex-manual" in other
+    platset.set_model_override("shared", display_name="New Claude", actor="test")
+    assert modelsmod.list_models(engine="claude")["models"][-1]["display_name"] == "New Claude"
+    assert first["shared"]["display_name"] == "Claude"
+    assert modelsmod._gateway_raw_cache[1] == [{"id": "shared", "context_window": 128000}]
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_explicit_empty_override_snapshot_does_not_read_settings(monkeypatch, engine) -> None:
+    monkeypatch.setattr(modelsmod, "_codex_bundled_efforts", lambda: {})
+    platset.set_model_override("shared", engine=engine, manual=True, display_name="Live", actor="test")
+
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("explicit empty catalog snapshot re-read platform settings")
+
+    monkeypatch.setattr(platset, "model_overrides", unexpected_read)
+    entry = modelsmod._normalize_model_entry("shared", engine, overrides={})
+    assert entry["display_name"] == "shared" and not entry["override"]
+    assert modelsmod._manual_override_models(engine, overrides={}) == []
+    assert modelsmod.apply_admin_overrides([entry], engine=engine, inject_missing=True, overrides={}) == [entry]
+    modelsmod._gateway_raw_cache = (time.monotonic(), ["shared"])
+    fetched, error = modelsmod._fetch_gateway_models(engine=engine, overrides={})
+    assert fetched == [entry] and error is None
+
+
 def test_gateway_force_refresh_bypasses_cache_and_keeps_last_known_good(monkeypatch) -> None:
     monkeypatch.setattr(modelsmod, "_gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(modelsmod, "_gateway_key", lambda: "key")
@@ -276,7 +468,7 @@ def test_unknown_model_defaults_to_one_million(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [{"id": "gpt-9-unlisted", "name": "GPT-9"}],
             None,
         ),
@@ -301,7 +493,7 @@ def test_list_models_merges_manual_overrides(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [{"id": "gw-model", "name": "GW", "context_window": 64_000}],
             None,
         ),
@@ -357,7 +549,7 @@ def test_gateway_catalog_injects_admin_overrides(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [{"id": "deepseek-v4-flash", "name": "DS", "context_window": 1_000_000}],
             None,
         ),
@@ -462,7 +654,7 @@ def test_custom_efforts_win_over_reported_and_probe(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [modelsmod._normalize_model_entry(
                 {"id": "gw-opus", "name": "GW Opus", "capabilities": {"efforts": ["low", "high", "max"]}}
             )],
@@ -555,7 +747,7 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [
                 modelsmod._normalize_model_entry(
                     {"id": "gw-flash", "name": "GW Flash", "capabilities": {"efforts": ["low", "medium"]}}
@@ -574,7 +766,7 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [
                 modelsmod._normalize_model_entry({"id": "gw-flash", "name": "GW Flash"}),
             ],
@@ -605,7 +797,7 @@ def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [
                 modelsmod._normalize_model_entry(
                     {"id": "gw-flash", "name": "GW Flash", "capabilities": {"effort_levels": ["low", "medium", "high", "max"]}}
@@ -624,7 +816,7 @@ def test_agent_capabilities_per_model_efforts(monkeypatch) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [
                 modelsmod._normalize_model_entry(
                     {"id": "gw-opus", "name": "GW Opus", "capabilities": {"efforts": ["low", "high", "max"]}}
@@ -652,7 +844,7 @@ def _stub_gateway(monkeypatch, ids=("gw-opus", "gw-flash")) -> None:
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
-        lambda timeout_sec=5.0, force_refresh=False, engine="claude": (
+        lambda timeout_sec=5.0, force_refresh=False, engine="claude", overrides=None: (
             [modelsmod._normalize_model_entry({"id": mid, "name": mid}, engine) for mid in ids],
             None,
         ),

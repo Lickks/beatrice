@@ -6154,8 +6154,6 @@
     },
     "agentTask": {
       "emptyTitle": "하위 에이전트 작업",
-      "showDetails": "하위 에이전트 세부 정보 보기",
-      "hideDetails": "하위 에이전트 세부 정보 숨기기",
       "provider": {
         "claude": "Claude Code",
         "codex": "Codex",
@@ -6176,9 +6174,7 @@
       "workflowProgressCount": "{{done}}/{{total}} Agent",
       "tokens": "{{count}} tokens",
       "toolUses_one": "도구 호출 {{count}}회",
-      "toolUses_other": "도구 호출 {{count}}회",
-      "lastTool": "최근 도구: {{tool}}",
-      "outputFile": "출력: {{path}}"
+      "toolUses_other": "도구 호출 {{count}}회"
     },
     "planPill": {
       "step": "{{current}} / {{total}}단계",

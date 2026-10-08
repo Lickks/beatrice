@@ -37,6 +37,7 @@
 | 藏 / 露出原版 Cindy 功能入口 | [`AWB-隐藏清单`](docs/guides/AWB-隐藏清单.md)，改完同步它 |
 | 隔离、供给、env 注入、resume、审批、凭证 | [`隔离不变量`](docs/guides/隔离不变量.md)，破坏任一条按 P0 |
 | 发版 | [`发版说明`](docs/release/发版说明.md)，打包前先写并提交 `CHANGELOG.md` |
+| 编写 / 补全 / 审查客户端公告 | 使用仓库 skill [`beatrice-release-notes`](.agents/skills/beatrice-release-notes/SKILL.md)，按实际发版边界审查全部提交后写中英文公告 |
 | 接入上游 Cindy | [`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) |
 | 桌面起停 | [`开发手册-本地启动`](docs/guides/开发手册-本地启动.md) |
 | lab / Server 起停 | [`开发手册-远程测试机`](docs/guides/开发手册-远程测试机.md) |
@@ -55,7 +56,7 @@
 [`acceptance/用例清单.md`](acceptance/用例清单.md) 是用户拍板的行为验收标准。push 后 GitLab 流水线：改到 Server 在远程测试机跑 lab 快档，每周日 22:00 重建 lab 跑全量；改到客户端只在用户本机拉代码并重启 `Beatrice-dev`。桌面用例不进流水线，按需在本机手动跑（`acceptance/ci/desktop_test.sh`）。写用例的要求见[测试规范第 3.1 节](docs/guides/测试规范.md#31-验收用例的三条要求)。
 
 - 收尾汇报附上本次 push 的流水线结果和本次新增 / 改动的用例编号，lab 快档不绿不算完成；桌面改动以相关单测通过、`Beatrice-dev` 重启成功为准，验收步骤交给用户
-- 新功能、修 bug：先在清单加行并经用户拍板，再写用例、再改代码；修 bug 的用例先在旧代码上跑红。能走端到端的都写成用例入库，走不了的在清单那一行写明原因
+- 新功能、修 bug：先在清单加行并经用户拍板，再写用例、再改代码。能走端到端的都写成用例入库，走不了的在清单那一行写明原因
 - 已入库用例的期望不改、不 skip、不放宽；认为用例错了就停下问用户
 - 流水线拦下「同一次 push 既改产品代码又改已有用例」时，确认只能由用户在 GitLab 上带 `ACC_CASES_APPROVED=1` 重跑，不要替用户触发
 - 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号

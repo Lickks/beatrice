@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -1627,11 +1629,18 @@ def _link_codex_home_customizations(root: Path, uid: int, gid: int) -> None:
         _ensure_relative_link(link, target_body, uid, gid)
 
 
+# Bump when historical ownership/mode repair policy changes.
+OS_TREE_REPAIR_VERSION = 1
+
+
 def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
     """Create and own the fixed per-operator sandbox directory tree."""
     ident = operator_identity(op, settings)
 
-    root = Path(op.personal_root).resolve()
+    raw_root = Path(op.personal_root)
+    if raw_root.is_symlink():
+        raise IsolationError("operator root cannot be a symlink", "isolation_path_symlink")
+    root = raw_root.resolve()
     managed_dirs = (
         root,
         root / "home",
@@ -1670,6 +1679,8 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
     try:
         pwd_entry = pwd.getpwnam(ident.unix_user)  # noqa: F821
         uid, gid = pwd_entry.pw_uid, pwd_entry.pw_gid
+        if (int(uid), int(gid)) != (ident.unix_uid, ident.unix_gid):
+            raise IsolationError("passwd identity differs from operator binding", "isolation_uid_mismatch")
     except KeyError:
         raise IsolationError(
             f"unix user {ident.unix_user!r} does not exist on host",
@@ -1680,8 +1691,11 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
         # The server runs as root (auto-provisioning), so chown to the operator
         # uid is a direct syscall. Non-root hosts fail closed.
         try:
-            os.chown(path, uid, gid)
-            path.chmod(mode)
+            current = path.lstat()
+            if (current.st_uid, current.st_gid) != (uid, gid):
+                os.chown(path, uid, gid, follow_symlinks=False)
+            if (current.st_mode & 0o777) != mode:
+                path.chmod(mode, follow_symlinks=False)
         except PermissionError:  # pragma: no cover - host dependent
             raise IsolationError(
                 f"cannot chown {path} to {ident.unix_user} (server not privileged?)",
@@ -1711,6 +1725,30 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
     return ident
 
 
+def registered_workspace_root_stat(op: Operator, path: Path) -> os.stat_result | None:
+    """Validate a registered root; missing historical data stays unavailable."""
+    path = Path(path)
+    workspaces_root = (Path(op.personal_root) / "workspaces").resolve()
+    candidate = path.resolve()
+    try:
+        candidate.relative_to(workspaces_root)
+    except ValueError as error:
+        raise IsolationError(
+            f"workspace outside operator root: {candidate}",
+            "isolation_workspace_escape",
+        ) from error
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        # Only absence of the root is tolerated, never repair/traversal failure.
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        raise IsolationError(f"workspace root cannot be a symlink: {path}", "isolation_path_symlink")
+    if not stat.S_ISDIR(info.st_mode):
+        raise IsolationError(f"workspace root is not a directory: {path}", "isolation_workspace_invalid")
+    return info
+
+
 def repair_os_tree(
     op: Operator,
     settings: Settings,
@@ -1730,23 +1768,22 @@ def repair_os_tree(
         root / "home" / ".xdt-server",
         root / "state",
     ):
-        chown_tree_to_operator(path, uid=ident.unix_uid, gid=ident.unix_gid)
+        chown_tree_to_operator(path, uid=ident.unix_uid, gid=ident.unix_gid, strict=True)
     repair_ssh_tree_to_operator(
         root / "home" / ".ssh",
         uid=ident.unix_uid,
         gid=ident.unix_gid,
+        strict=True,
     )
-    workspaces_root = (root / "workspaces").resolve()
     for path in workspace_paths or []:
-        candidate = Path(path).resolve()
-        try:
-            candidate.relative_to(workspaces_root)
-        except ValueError as error:
-            raise IsolationError(
-                f"workspace outside operator root: {candidate}",
-                "isolation_workspace_escape",
-            ) from error
-        chown_tree_to_operator(candidate, uid=ident.unix_uid, gid=ident.unix_gid)
+        if registered_workspace_root_stat(op, path) is None:
+            logging.getLogger("awb.isolation").warning(
+                "registered workspace unavailable during repair operator_id=%s workspace_name=%s",
+                op.id,
+                Path(path).name,
+            )
+            continue
+        chown_tree_to_operator(Path(path), uid=ident.unix_uid, gid=ident.unix_gid, strict=True)
     return ident
 
 

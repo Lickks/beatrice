@@ -7,7 +7,6 @@
 // 长得一样 —— 同样的 provider·状态·tokens·工具调用数·耗时,且 codex 不多出冗余文案。
 
 import { render } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
@@ -15,10 +14,6 @@ vi.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) =>
       vars && Object.keys(vars).length > 0 ? `${key}:${JSON.stringify(vars)}` : key,
   }),
-}));
-
-vi.mock('@/hooks/useExpandedBlockMemory', () => ({
-  useExpandedBlockMemory: () => ({ expanded: false, setExpanded: vi.fn() }),
 }));
 
 vi.mock('@/lib/makerTransport', () => ({
@@ -40,10 +35,6 @@ vi.mock('@/features/right-sidebar/plugins/background-tasks/WorkflowAgentStrip', 
 
 vi.mock('@/features/cc-agent/embeddedSessionNavigation', () => ({
   useSidebarPanelReachable: () => false,
-}));
-
-vi.mock('@/components/ui/collapse', () => ({
-  Collapse: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
 vi.mock('@/lib/modelShortLabel', () => ({
