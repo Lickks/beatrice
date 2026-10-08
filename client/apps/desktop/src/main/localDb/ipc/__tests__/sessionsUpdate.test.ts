@@ -95,6 +95,11 @@ vi.mock('../../../sessionIds', () => ({ resolveBusinessSessionId: (id: string) =
 vi.mock('../../../maker-host/claude-transcript-relocation.js', () => ({
   relocateClaudeTranscriptsForSessionMove: h.relocate,
 }));
+// 归档/删除后的 worktree 回收会动态 import 整个 maker-host;真模块加载要数秒，
+// 会被下一条用例的 dynamicImportSettled 等到超时。
+vi.mock('../../../maker-host/index.js', () => ({
+  getMakerIfReady: h.getMakerIfReady,
+}));
 // Loaded dynamically by the cleanup's launcher gate; the real module pulls in
 // the whole Host.
 vi.mock('../../../beatrice-brain/index.js', () => ({
