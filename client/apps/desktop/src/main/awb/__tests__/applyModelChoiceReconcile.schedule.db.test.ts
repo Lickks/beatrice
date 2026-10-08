@@ -135,4 +135,17 @@ describe('applyModelChoiceReconcile against real schedule storage', () => {
     // claude-code 那行没被 codex 的目录动过。
     expect(modelOf('cc')).toBe('gpt-4-gone');
   });
+
+  it('reconciles an explicit Harness choice against that Harness catalog, not the bound task engine', async () => {
+    seedSchedule('pick-cx', 'claude-code', 'gpt-4-gone');
+    sqlite.prepare("UPDATE schedules SET model_agent_kind = 'codex' WHERE id = 'pick-cx'").run();
+    recordAwbModelCatalog({ models: [{ id: 'claude-x' }] }, 'claude-code');
+    recordAwbModelCatalog(CATALOG, 'codex');
+
+    expect(await applyModelChoiceReconcile('claude-code')).toBe(0);
+    expect(modelOf('pick-cx')).toBe('gpt-4-gone');
+
+    expect(await applyModelChoiceReconcile('codex')).toBe(1);
+    expect(modelOf('pick-cx')).toBe('grok-4.6');
+  });
 });
