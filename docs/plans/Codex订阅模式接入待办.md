@@ -1,10 +1,10 @@
 # Codex 订阅模式接入 — 方案
 
-**状态：** 待拍板。真账号已具备：测试机 `10.0.9.217` 宿主机 devops 用户 `codex login` 了一个 ChatGPT Plus。
+**状态：** 已拍板（2026-10-08），按 S1–S8 动手。额度共享、账号条款两项风险已认下；出口必须直连 chatgpt.com，不在节点加转发层。真账号已具备：测试机 `10.0.9.217` 宿主机 devops 用户 `codex login` 了一个 ChatGPT Plus。
 **相关决策：** [`ADR-0012`](../adr/0012-Codex引擎接入AWB.md)（第 3、4 条与「订阅模式未经实测不得上线」会被本方案改写）。
 
-**现在：** 订阅模式的代码写了一版，但管理员没有入口放凭证；派生 auth.json 让 operator 能 `cat` 到平台 token；活 daemon 换不了 token；operator 改一行 `config.toml` 就能把 token 发到自己的地址。
-**改完：** 运维在宿主机 `codex login` 一次，挂进节点，管理端点「同步 / 验证」即可让所有 operator 的 Codex 会话走平台订阅。token 不落 operator 能碰的盘、不进 env，过期由 codex 回头找平台要，出口钉死在 chatgpt.com，用户能看到订阅余量。
+**现在：** 订阅模式的代码写了一版，但管理员没有入口放凭证；派生 auth.json 让 operator 能 `cat` 到平台 token；活 daemon 换不了 token；operator 改一行 `config.toml` 就能把 token 发到自己的地址；agent 在会话里就连得上 daemon socket，而 app-server 会把托管 token 交给任何连上来的连接。
+**改完：** 运维在宿主机 `codex login` 一次，挂进节点，管理端点「同步 / 验证」即可让所有 operator 的 Codex 会话走平台订阅。token 不落 operator 能碰的盘、不进 env，daemon socket 只有 Server 连得上，过期由 codex 回头找平台要，出口钉死在 chatgpt.com，用户能看到订阅余量。
 
 ## 已实测的事实（2026-09-30，宿主机 codex-cli 0.159.2，真 Plus 账号）
 
@@ -20,6 +20,16 @@
 | E8 | 平台 access_token 有效期约 10 天；id_token 1 小时 | 解 JWT `exp` |
 
 E1–E3 一并回答了 ADR-0012 的三项原始实测前置（派生凭证能否出字 / 无 refresh_token 的失败方式 / sqlite 是否落明文）：换成托管模式后，三项都有了实测答案。
+
+## 已实测的事实（2026-10-08，lab 节点 codex 0.158.0）
+
+| # | 结论 | 怎么测的 |
+|---|---|---|
+| E9 | 0.158.0 同样支持 `chatgptAuthTokens` 托管模式；登录是**进程级**的，同一 daemon 的后续连接不用再登录 | lab 节点起 app-server，换连接再发一轮 |
+| E10 | 托管 token 对**任何连接**都不设防：`getAuthStatus {includeToken: true}` 原样返回平台 access token；`account/chatgptAuthTokens/refresh` 广播给所有连接，谁都能回；任何连接都能 `account/logout` | 第二条连接直接调这几个方法 |
+| E11 | 现状下 agent 连得上 daemon socket：sandbox 内 `/tmp/codex-daemon-<uid>/` 可列目录，`connect()` 成功。叠加 E10，agent 写几行脚本就能拿走 token | 经 `/codex-app-server` 桥开一轮 Codex 会话，让 agent 跑 AF_UNIX connect 探针 |
+| E12 | daemon 就绪后把 socket 目录改成 `root:root 0700`：**同一个 daemon 进程不受影响**，Server（root）经桥照常开线程、对话、执行命令，空闲 4 分钟后再发仍正常；agent 列目录、`connect()` 均 `EACCES` | 对活 daemon 的目录 chown 后重复 E11 的会话 |
+| E13 | 目录为 root 时 daemon 退出，下一次桥连接由现有 `prepare_daemon_tmp_dir` 把目录交还 operator，新 daemon 覆盖旧 socket 文件重绑成功；`codex.log` 无新增报错 | pkill daemon 后再开一轮 |
 
 ## 参照了什么
 
@@ -89,15 +99,26 @@ openai_base_url  = "https://chatgpt.com/backend-api/codex"
 
 ### S7 · 文档
 
-- ADR-0012：第 3 条改为「平台持有主凭证，operator daemon 经 `chatgptAuthTokens` 托管模式拿 access_token」；第 4 条的 ro-bind 决策连同本方案删除的代码一起删掉；「未经实测」一节换成 E1–E6。
+- ADR-0012：第 3 条改为「平台持有主凭证，operator daemon 经 `chatgptAuthTokens` 托管模式拿 access_token」；第 4 条的 ro-bind 决策连同本方案删除的代码一起删掉；「未经实测」一节换成 E1–E13。
 - `codex_auth.py` 模块 docstring 第 2 点（「不挂宿主机 `~/.codex`」）按 S1 改写；`admin_service.engine_auth_set` 里「config.toml 的 ro-bind」旧注释删掉。
 - `docs/ops/部署手册-生产-Node.md`：在 Claude 那节旁边加「物理机 Codex 登录 / 挂载 / 启用订阅」，写明出网域名 `chatgpt.com`、`auth.openai.com`。
+- `docs/guides/隔离不变量.md` 第 13 条：派生 auth.json 的「固有暴露面」一段随 S3 删掉，改写成「Codex daemon socket 只有 Server 连得上」（S8）。
+
+### S8 · daemon socket 只给 Server 连
+
+E10 的接口在 codex 内部，改不了；只能让 Server 以外的人连不上它。网关、订阅两种模式走同一条路径，不按模式分叉——网关模式下 agent 直连 socket 同样能绕过桥上的额度闸和工作目录校验，一并堵上。
+
+1. **socket 目录搬出 operator 树。** `prepare_daemon_tmp_dir` 的 `host_dir` 从 `state/codex/daemon` 改到平台侧 `data_dir/codex-daemon/<operator_id>/`（父目录 root 0700）。沙箱内挂载点仍是 `/tmp/codex-daemon-<uid>`，codex 无感。原因：`/data/operators/<user>` 整棵 rw 绑进沙箱，目录留在原处 agent 能把它改名、换成自己的目录。
+2. **就绪后收归 root。** spawn 前目录交 operator 0700（现有逻辑），`_spawn_daemon` 等到 socket 可连后改成 `root:root 0700`（E12）。重新拉起照旧先交还、清旧 socket（E13）。
+3. **Server 直连真 socket。** 不再经 `state/codex/<op>.sock`（codex 建在 operator 树里的符号链接，agent 可改指向自己的监听），探活、控制请求、桥都连 `host_dir` 里那个 socket。
+4. **桥上行黑名单。** `send_text_upstream` 现有的拒绝分支里加一条：`getAuthStatus`、`account/login/*`、`account/logout`、`account/rateLimitResetCredit/consume`（花平台的 credits）回 JSON-RPC error，不转发；`account/rateLimits/read` 放行（余量显示要用）。解析不了的帧和非对象帧（如 JSON 数组批量）改为拒绝，现在是原样转发。
+5. **refresh 不下发桌面。** 下行遇到 `account/chatgptAuthTokens/refresh` 由桥按 S3 第 2 步自己应答，不转给桌面；桌面对它的应答丢弃（E10：谁都能回，桌面回了等于替平台换账号）。
 
 ## 改动范围
 
 | 层 | 内容 |
 |---|---|
-| 服务端（执行节点） | `codex_auth.py` 重写凭证来源与续期，删自写 OAuth 与派生文件；`codex_host.py` 登录握手 + refresh 回调 + undumpable；`node_ops` / `rpc` 新 RPC 与余量、目录取数 |
+| 服务端（执行节点） | `codex_auth.py` 重写凭证来源与续期，删自写 OAuth 与派生文件；`codex_host.py` 登录握手 + refresh 回调 + undumpable + S8（socket 目录挪位与收权、直连真 socket、桥上下行过滤）；`node_ops` / `rpc` 新 RPC 与余量、目录取数 |
 | 服务端（CP + Admin Web） | 四条转发 RPC；节点详情页 Codex 卡片 |
 | 部署 | lab compose 与生产手册给节点加 `~/.codex` 挂载 |
 | 客户端 | 无代码改动；用量面板已按 `codex_subscription_usage` 的目标形状写好，数据来了即显示 |
@@ -106,7 +127,9 @@ openai_base_url  = "https://chatgpt.com/backend-api/codex"
 ## 对现有功能的影响
 
 - **网关模式（当前产品路径）不受影响**：S3/S4 只在订阅模式分支生效；网关模式本来就不挂 auth.json，删掉的代码在网关模式下是空转。
-- Claude 订阅不动。
+- S8 两种模式都生效：用户无感；agent 再也连不上自己的 codex daemon，现有功能没有依赖这一点。以后要在沙箱里直接接 daemon 的功能会被它挡住，须走 Server。
+- 旧位置 `state/codex/daemon` 升级后不再使用，留着无害，daemon 下次拉起自动用新目录。
+- Claude 订阅不动：cc-mgr 协议没有交出 token 的接口，不需要 S8。agent 直连 cc-mgr socket 绕过额度闸是同类问题，另立一条，不在本方案。
 - 升级兼容：没开过 Codex 订阅的节点无感；开过的节点（只可能是 lab）升级后需要按 S1 挂载再点一次同步。
 
 ## 验收用例（先进 `acceptance/用例清单.md` 经拍板）
@@ -118,17 +141,18 @@ openai_base_url  = "https://chatgpt.com/backend-api/codex"
 3. operator 把恶意 `chatgpt_base_url` / `openai_base_url` 写进自己的 `config.toml` 后发一轮，自建监听收不到请求，会话照常。
 4. 平台换代 token 后，已开着的会话继续发，不断、不重建。
 5. 切回网关模式，daemon 重建，`$CODEX_HOME` 下没有 auth.json，走网关出字。
-6. SSH 项目会话同样覆盖 1–3。
+6. 会话里 agent 跑脚本连 daemon socket，被拒，拿不到 token（E11 的探针；网关模式同样成立）。
+7. 经桥发 `getAuthStatus {includeToken: true}`、`account/logout`、JSON 数组批量帧，都收到 error，返回里没有 token，daemon 仍登录着。
+8. agent 把 `state/codex/<op>.sock` 换成自己的监听，新开会话照常出字，它的监听收不到连接。
+9. SSH 项目会话同样覆盖 1–3、6。
 
 ## 待实测（动手时逐条做，有结论写回本文）
 
-- **V1** 节点用的 codex 版本（lab 当前 0.158.0）同样支持 `chatgptAuthTokens` 与 refresh 回调；E1–E6 在 0.159.2 上测的。
-- **V2** 一个 daemon 多个连接时，`account/login/start` 是进程级还是连接级（`codex_host` 每次请求会重新 connect）。
 - **V3** 宿主机 CLI 与节点同时续期会不会触发 `refresh_token_reused`；codex 自己写 auth.json 有没有锁。
 - **V4** `ADR-0012` 实测过的网关模式八种撬法，在订阅模式 + S4 下重跑一遍（`/tmp/cx_pin.py` 这类监听脚本可复用）。
 - **V5** 托管模式下 plugin / hook 信任 / MCP 是否照常（上次实测它们走 `chatgpt_base_url` 下的 `/backend-api/ps/*`）。
 
-## 风险，需要产品拍板
+## 已认下的风险（2026-10-08）
 
 - **额度共享**：一个 Plus 账号给全体 operator 共用，5 小时 / 7 天窗口很快会被吃完。生产建议换 Pro 或 Business，并让 `myQuota` 按人限流。
-- **账号条款**：ChatGPT 个人订阅多人共用可能不符合 OpenAI 条款。Claude 订阅已有同样的产品决定，这里只是提醒同一个决定是否也覆盖 Codex。
+- **账号条款**：ChatGPT 个人订阅多人共用可能不符合 OpenAI 条款，与 Claude 订阅同一个产品决定。
