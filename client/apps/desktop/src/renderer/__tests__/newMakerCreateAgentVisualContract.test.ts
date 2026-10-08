@@ -28,10 +28,13 @@ describe('NewMakerDraftRoute CREATE AGENT visual contract', () => {
     expect(source).toContain('data-testid="create-agent-quick-starts"');
     expect(source).toContain('createAgentQuickStarts.map');
     expect(source).toContain('<ChatInput');
-    expect(source).toContain('<AgentSelect');
-    // 引擎切换在工具条上已由分段器换成下拉(定宽触发器,引擎数量不影响布局)
+    // 本仓不采用上游「统一面板启用时撤掉工具条引擎下拉」的形态:草稿页的换引擎入口
+    // 固定是 AgentSelect,不随统一面板去留(已入库验收用例 D-13 依赖「选择引擎」按钮与按
+    // 引擎过滤的模型列表)。
     expect(source).not.toContain('<VendorSegmentedSwitcher');
-    expect(source).toContain('middleToolbarSlot={');
+    expect(source).not.toContain('unifiedModelPanelActive ? undefined : (');
+    expect(source).toMatch(/middleToolbarSlot=\{\s*\n\s*<AgentSelect/);
+    expect(source).toMatch(/compactMiddleToolbarSlot=\{\s*\n\s*<AgentSelect/);
     expect(source).not.toContain('<HomeUsageDashboard');
     expect(source).not.toContain('newChat.createAgent.more');
     expect(source).not.toContain('data-testid="create-agent-sidebar"');
@@ -123,6 +126,8 @@ describe('NewMakerDraftRoute CREATE AGENT visual contract', () => {
       'onRememberedEffortChange={',
       'isDeviceLinkDraft ? undefined : handleRememberedEffortChange',
       'placeholder="Hi Beatrice!"',
+      // 本仓保留 AgentSelect 作为草稿页的换引擎入口（D-13 依赖它按选定引擎过滤模型列表），
+      // 不采用上游「撤掉 AgentSelect、靠统一面板换引擎」的默认形态。
       'middleToolbarSlot={',
     ]) {
       expect(chatInputBlock).toContain(invariant);

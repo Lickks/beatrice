@@ -1259,7 +1259,8 @@ export function ModelEffortChip({
               : undefined
           }
           currentProviderId={providerId || null}
-          onProviderChange={(pid, reconciledModelId, reconciledEffort) => {
+          onProviderChange={(pid, reconciledModelId, reconciledEffort, reconciledFast) => {
+            if (reconciledFast !== undefined) onChangeFast?.(reconciledFast);
             onChangeProviderId(pid && pid !== nativeDefault ? pid : '');
             if (reconciledModelId) onChangeModel(reconciledModelId);
             if (reconciledEffort !== undefined) {
