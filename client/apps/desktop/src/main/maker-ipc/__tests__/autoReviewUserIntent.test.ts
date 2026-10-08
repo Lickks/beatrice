@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT } from '@cindy/maker-core';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentInputQueuedMessage } from '../../../shared/agentInputQueue.js';
 import {
   autoReviewSourceContentForQueuedItem,
   readAutoReviewUserText,
+  restoreAutoReviewSteerIntent,
   restoreAutoReviewUserIntent,
   type AutoReviewHistoryMessage,
 } from '../autoReviewUserIntent.js';
@@ -152,5 +154,52 @@ describe('restoreAutoReviewUserIntent', () => {
       current,
     );
     expect(intent).not.toContain('Send the report');
+  });
+});
+
+describe('restoreAutoReviewSteerIntent', () => {
+  it('restores prior restrictions for a steer that reaches a reattached engine', async () => {
+    const intent = await restoreAutoReviewSteerIntent('plugin rewrite: deploy', { [AUTO_REVIEW_SOURCE_CONTENT]: 'continue' }, async () => [
+      { ...user('Fix the bug. Do not deploy.'), createdAt: 1 },
+      { clientId: 'answer', role: 'ask_user', content: {}, createdAt: 2,
+        agentMeta: { autoReviewUserText: { text: 'Only edit src.', acceptedAt: 3 } } },
+    ]);
+    const text = JSON.stringify(intent);
+    expect(text).toContain('Do not deploy.');
+    expect(text).toContain('Only edit src.');
+    expect(text).toContain('continue');
+    expect(text).not.toContain('plugin rewrite');
+  });
+
+  it.each(['', 'Inspect the new image.'])('keeps an explicit resource replacement %j without reading history', async (intent) => {
+    const read = vi.fn(async () => [user('Deploy now.')]);
+    expect(await restoreAutoReviewSteerIntent('continue', { [AUTO_REVIEW_USER_INTENT]: intent }, read)).toBe(intent);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('does not restore history without Host-captured authored text', async () => {
+    const read = vi.fn(async () => [user('Deploy now.')]);
+    expect(await restoreAutoReviewSteerIntent('continue', {}, read)).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('discards prior targets for attachment input and survives unavailable history', async () => {
+    expect(await restoreAutoReviewSteerIntent([
+      { type: 'text', text: 'inspect' }, { type: 'image', path: '/new.png' },
+    ], { [AUTO_REVIEW_SOURCE_CONTENT]: 'inspect' }, async () => [user('Send the old image.')])).toBe('inspect');
+    const options = { [AUTO_REVIEW_SOURCE_CONTENT]: 'continue' };
+    expect(await restoreAutoReviewSteerIntent('continue', options, async () => [])).toBe('continue');
+    expect(await restoreAutoReviewSteerIntent('continue', options, async () => { throw new Error('read failed'); })).toBe('continue');
+  });
+
+  it('rejects cancelled input while history is loading', async () => {
+    const controller = new AbortController();
+    let release!: (history: AutoReviewHistoryMessage[]) => void;
+    const pending = restoreAutoReviewSteerIntent('continue', {
+      signal: controller.signal, [AUTO_REVIEW_SOURCE_CONTENT]: 'continue',
+    }, () => new Promise((resolve) => { release = resolve; }));
+    controller.abort();
+    release([user('Deploy now.')]);
+    await expect(pending).rejects.toThrow();
   });
 });

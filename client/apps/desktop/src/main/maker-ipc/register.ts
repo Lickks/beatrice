@@ -159,6 +159,7 @@ import {
   sessionQueueOriginForDispatcher,
 } from './sessionControlService.js';
 import { readCanonicalSessionActivity } from './sessionActivityProjection.js';
+import { restoreAutoReviewSteerIntent } from './autoReviewUserIntent.js';
 import {
   listAtBrowserTabs,
   parseAtContextCatalogRequest,
@@ -11284,11 +11285,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
   };
 
+  const readAutoReviewHistory = async (sessionId: string) => {
+    await drainPersistQueue();
+    return listMessagesForAgentHandoff(sessionId, 100, undefined, 'authorization');
+  };
   const { sendToAgentAccepted: sendToAgentAcceptedUnlocked } = createMakerSendTransaction({
-    readAutoReviewHistory: async (sessionId) => {
-      await drainPersistQueue();
-      return listMessagesForAgentHandoff(sessionId, 100, undefined, 'authorization');
-    },
+    readAutoReviewHistory,
     getSession: (sessionId) => maker.getSession(sessionId),
     closeSession: (sessionId) => maker.closeSession(sessionId),
     getSessionMeta: (sessionId) => maker.getSessionMeta(sessionId),
@@ -11528,6 +11530,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
     const meta = await maker.getSessionMeta(sessionId).catch(() => null);
     sess = readCurrentSteerSession();
+    const authorizationSession = sess;
+    const authorizationTurn = sess.getTurnGeneration();
+    const restoredSteerIntent = await restoreAutoReviewSteerIntent(
+      typeof normalized === 'string' ? normalized : normalized.content,
+      so,
+      () => readAutoReviewHistory(sessionId),
+    );
+    sess = readCurrentSteerSession();
+    if (sess !== authorizationSession || sess.getTurnGeneration() !== authorizationTurn) {
+      throw new Error(`[STALE_TURN] Session ${sessionId} changed turns while restoring authorization`);
+    }
     // 手机说明同样只进 wire payload(steer 路径不落库用户消息,天然不污染原话)。
     // 两个来源都要认:IPC 直连 steer 时 async context 在;coordinator 投递时靠透传。
     const steerNote =
@@ -11557,8 +11570,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
           ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
           : {}),
-        ...(so[AUTO_REVIEW_USER_INTENT] !== undefined
-          ? { [AUTO_REVIEW_USER_INTENT]: so[AUTO_REVIEW_USER_INTENT] }
+        ...(restoredSteerIntent !== undefined
+          ? { [AUTO_REVIEW_USER_INTENT]: restoredSteerIntent }
           : {}),
         logTitle: meta?.title,
         messageUuid: so.messageUuid,

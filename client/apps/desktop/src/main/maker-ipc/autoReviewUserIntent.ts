@@ -1,4 +1,9 @@
-import { appendAutoReviewUserIntent, extractAutoReviewUserIntent } from '@cindy/maker-core';
+import {
+  AUTO_REVIEW_SOURCE_CONTENT,
+  AUTO_REVIEW_USER_INTENT,
+  appendAutoReviewUserIntent,
+  extractAutoReviewUserIntent,
+} from '@cindy/maker-core';
 import type { AutoReviewUserIntent } from '@cindy/maker-core';
 import { joinChatQuoteTextSegments, parseChatQuoteSegments } from '@cindy/maker-shared/chat-quotes';
 import { projectPersistedAgentFacingUserText } from '@cindy/maker-shared/agent-input-projection';
@@ -23,6 +28,34 @@ function interactionAnswer(message: AutoReviewHistoryMessage): { text: string; a
   return typeof answer.text === 'string' && typeof answer.acceptedAt === 'number'
     && Number.isFinite(answer.acceptedAt)
     ? { text: answer.text, acceptedAt: answer.acceptedAt } : null;
+}
+
+/**
+ * 插话同样可能落到刚重连的引擎上（live 没有累积意图）：按本地授权历史恢复。
+ * 带资源的插话已显式给出替换意图（含空串），原样沿用；没有 Host 取的作者原文
+ * （直连 IPC 插话过不了 Symbol 键）就不恢复，交给引擎按 live 累积裁决。
+ */
+export async function restoreAutoReviewSteerIntent(
+  content: string | ReadonlyArray<{ type: string; [key: string]: unknown }>,
+  options: {
+    readonly [AUTO_REVIEW_SOURCE_CONTENT]?: unknown;
+    readonly [AUTO_REVIEW_USER_INTENT]?: AutoReviewUserIntent;
+    signal?: AbortSignal;
+  },
+  readHistory: () => Promise<AutoReviewHistoryMessage[]>,
+): Promise<AutoReviewUserIntent | undefined> {
+  options.signal?.throwIfAborted();
+  if (options[AUTO_REVIEW_USER_INTENT] !== undefined) return options[AUTO_REVIEW_USER_INTENT];
+  const text = options[AUTO_REVIEW_SOURCE_CONTENT];
+  if (typeof text !== 'string') return undefined;
+  const history = await readHistory().catch(() => []);
+  options.signal?.throwIfAborted();
+  return restoreAutoReviewUserIntent(history, {
+    clientId: '',
+    authoredText: text,
+    content: typeof content === 'string' || content.every((block) => block.type === 'text')
+      ? { text } : [],
+  });
 }
 
 function parseContent(content: unknown): Record<string, unknown> | string | null {
