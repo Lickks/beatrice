@@ -289,7 +289,11 @@ import {
 } from './composerRenderGate';
 import { shouldShowComposerPromptRecommendation } from './composerPromptRecommendation';
 import { createComposerFrameScheduler } from './composerFrameScheduler';
-import { serializeEditorContent, serializeEditorSlice } from './composerContentSerialization';
+import {
+  serializeEditorContent,
+  serializeEditorSlice,
+  type SerializedComposerContent,
+} from './composerContentSerialization';
 import {
   composerDocumentContainsList,
   normalizeComposerDocumentJSON,
@@ -527,8 +531,18 @@ interface ChatInputProps {
   onQueueExpandedChange?: (expanded: boolean) => void;
   /** F-QUEUE-DEFER: remove a single un-dispatched queued message. */
   onQueueRemove?: (clientId: string) => void;
-  /** F-QUEUE-DEFER: edit a single un-dispatched queued message's text. */
-  onQueueEdit?: (clientId: string, newText: string) => void;
+  /** Queue row currently loaded into this shared composer. */
+  queueEditingClientId?: string | null;
+  /** Load one queued row into the shared composer. */
+  onQueueEditBegin?: (entry: QueuedMessage) => void;
+  /** Save the shared composer's complete text/reference/attachment snapshot. */
+  onQueueEditSubmit?: (
+    clientId: string,
+    content: SerializedComposerContent,
+    files: AttachedFile[],
+  ) => Promise<boolean>;
+  /** Cancel queue editing and restore the normal composer draft. */
+  onQueueEditCancel?: () => void;
   /**
    * Same-turn 插话: a queued row can be delivered into the currently-running
    * turn without waiting for FIFO drain. This is a delivery choice only; the
@@ -1005,7 +1019,10 @@ export function ChatInput({
   queueExpanded = false,
   onQueueExpandedChange,
   onQueueRemove,
-  onQueueEdit,
+  queueEditingClientId = null,
+  onQueueEditBegin,
+  onQueueEditSubmit,
+  onQueueEditCancel,
   onQueueSteer,
   steeringQueueClientIds = [],
   queuePaused = false,
@@ -1313,6 +1330,11 @@ export function ChatInput({
   queueExpandedRef.current = queueExpanded;
   const onQueueExpandedChangeRef = useRef(onQueueExpandedChange);
   onQueueExpandedChangeRef.current = onQueueExpandedChange;
+  const queueEditingClientIdRef = useRef(queueEditingClientId);
+  queueEditingClientIdRef.current = queueEditingClientId;
+  const onQueueEditCancelRef = useRef(onQueueEditCancel);
+  onQueueEditCancelRef.current = onQueueEditCancel;
+  const queueEditCancelAllowedRef = useRef(true);
   // F-QUEUE-DEFER: outside-click collapses the queue tail. Boundary = the
   // palette anchor layer that holds the merged card (panel + input editor)
   // AND the palette host (slash / at-mention popovers) — clicking into the
@@ -2198,6 +2220,7 @@ export function ChatInput({
   // sendDispatchInFlight 锁到 onSend 结算，避免按钮亮着点了却被 in-flight guard 静默丢掉。
   const [sendDispatchInFlight, setSendDispatchInFlight] = useState(false);
   const [allowTypeDuringSend, setAllowTypeDuringSend] = useState(false);
+  queueEditCancelAllowedRef.current = !sendDispatchInFlight;
   const composerEditorLocked = disabled || sendDispatchInFlight;
   const composerTypingLocked = disabled || (sendDispatchInFlight && !allowTypeDuringSend);
   const composerMutationLockedRef = useRef(composerTypingLocked);
@@ -2617,6 +2640,15 @@ export function ChatInput({
 
         // ESC — back out of the topmost thing the user is interacting with.
         if (event.key === 'Escape') {
+          if (
+            queueEditingClientIdRef.current &&
+            queueEditCancelAllowedRef.current &&
+            onQueueEditCancelRef.current
+          ) {
+            event.preventDefault();
+            onQueueEditCancelRef.current();
+            return true;
+          }
           // F-QUEUE-DEFER: if the queue tail is expanded, Esc collapses that
           // visual tail before falling through to Stop.
           if (queueExpandedRef.current && onQueueExpandedChangeRef.current) {
@@ -5297,6 +5329,41 @@ export function ChatInput({
     [onQueueSteer],
   );
 
+  const queueEditActive = Boolean(queueEditingClientId && onQueueEditSubmit);
+  const submitQueueEdit = useCallback(async () => {
+    if (
+      !editor ||
+      editor.isDestroyed ||
+      !queueEditingClientId ||
+      !onQueueEditSubmit ||
+      disabled ||
+      sendDispatchInFlight
+    ) {
+      return;
+    }
+    const content = serializeEditorContent(editor);
+    if (content.text.trim().length === 0 && attachments.length === 0) return;
+
+    setSendDispatchInFlight(true);
+    try {
+      const saved = await onQueueEditSubmit(queueEditingClientId, content, [...attachments]);
+      if (!saved) toast.error(t('ipcError.INTERNAL'));
+    } catch (error) {
+      log.warn('queue edit rejected:', error instanceof Error ? error.message : String(error));
+      toast.error(t(mapIpcErrorToI18nKey(error, { fallback: 'ipcError.INTERNAL' })));
+    } finally {
+      setSendDispatchInFlight(false);
+    }
+  }, [
+    attachments,
+    disabled,
+    editor,
+    onQueueEditSubmit,
+    queueEditingClientId,
+    sendDispatchInFlight,
+    t,
+  ]);
+
   const acceptPromptRecommendation = useCallback((): boolean => {
     if (
       !editor ||
@@ -5324,9 +5391,13 @@ export function ChatInput({
 
   const handleClickSend = useCallback(
     async (deliveryMode: MessageDeliveryMode = 'queue') => {
+      if (queueEditActive) {
+        await submitQueueEdit();
+        return;
+      }
       await dispatchSend(deliveryMode);
     },
-    [dispatchSend],
+    [dispatchSend, queueEditActive, submitQueueEdit],
   );
 
   // ── Model / effort / permission / folder callbacks (unchanged) ─────
@@ -7229,7 +7300,9 @@ export function ChatInput({
   showRecommendationRef.current = showRecommendationOverlay;
   // 可见推荐本身就是一次可发送输入:按钮点击时会先把它同步写入正文,再走现有发送链。
   const canSend = hasComposerPayload || showRecommendationOverlay;
-  const sendButtonDisabled = Boolean(
+  const sendButtonDisabled = queueEditActive
+    ? Boolean(disabled || sendDispatchInFlight || (!hasMessage && !hasAttachments))
+    : Boolean(
     disabled || sessionModelLoading ||
     // 空態:当前 agent 无已连接来源 → Send 禁用(设计 Q7NYAD「send 置灰」),引导用户先去连接来源。
     noConnectedSource ||
@@ -7254,8 +7327,10 @@ export function ChatInput({
   // 到主槽, Stop 退到次槽. sendDispatchInFlight 锁次槽, 避免 send 瞬间主槽 Send→Stop 切换
   // 的同帧再多出一个 Stop 把模型选择推一下又复位的 bug.
   const mainSlotIsStop =
+    !queueEditActive &&
     showStopButton && (sendDispatchInFlight || !canSend);
   const showSecondaryStop =
+    !queueEditActive &&
     showStopButton && canSend && !sendDispatchInFlight;
   useEffect(() => {
     composerCanSubmitRef.current = !sendButtonDisabled;
@@ -7351,7 +7426,8 @@ export function ChatInput({
               expanded={queueExpanded}
               onToggle={() => queuePanelState.onExpandedChange(!queueExpanded)}
               onRemove={queuePanelState.onRemove}
-              onEdit={onQueueEdit}
+              editingClientId={queueEditingClientId}
+              onEditBegin={onQueueEditBegin}
               onSteer={onQueueSteer ? handleQueueSteer : undefined}
               steeringClientIds={steeringQueueClientIds}
               paused={queuePaused}
@@ -7987,6 +8063,25 @@ export function ChatInput({
                       visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                     />
                   )}
+                  {queueEditActive && (
+                    <Tip text={t('newChat.pendingQueue.editCancelAria')} side="top">
+                      <button
+                        type="button"
+                        onClick={onQueueEditCancel}
+                        disabled={sendDispatchInFlight}
+                        className={cn(
+                          'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full',
+                          'border border-[var(--border-default)] bg-[var(--composer-pill-bg)] text-[var(--composer-pill-icon)]',
+                          'transition-colors hover:bg-[var(--model-trigger-hover)] focus-visible:outline-none',
+                          'focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
+                          'disabled:cursor-wait disabled:opacity-40',
+                        )}
+                        aria-label={t('newChat.pendingQueue.editCancelAria')}
+                      >
+                        <X size={15} strokeWidth={2} aria-hidden />
+                      </button>
+                    </Tip>
+                  )}
                   <span ref={sendButtonRef} className="inline-flex rounded-full">
                     {mainSlotIsStop ? (
                       <SendButton
@@ -7998,19 +8093,21 @@ export function ChatInput({
                     ) : (
                       <Tip
                         text={
-                          showStopButton
-                            ? composerSendShortcutPreference === 'modifier-enter'
-                              ? t('newChat.sendButton.queueTooltipSendMode', {
-                                  shortcut: composerSendShortcutLabel,
-                                })
-                              : t('newChat.sendButton.queueTooltip', {
-                                  shortcut: steerShortcutLabel,
-                                })
-                            : !sendButtonDisabled
-                              ? `${t('newChat.sendButton.send')} · ${composerSendShortcutLabel}`
-                              : selectedSourceDisconnected
-                                ? t('newChat.sourceDisconnected.sendBlocked')
-                                : null
+                          queueEditActive
+                            ? t('newChat.pendingQueue.editSaveAria')
+                            : showStopButton
+                              ? composerSendShortcutPreference === 'modifier-enter'
+                                ? t('newChat.sendButton.queueTooltipSendMode', {
+                                    shortcut: composerSendShortcutLabel,
+                                  })
+                                : t('newChat.sendButton.queueTooltip', {
+                                    shortcut: steerShortcutLabel,
+                                  })
+                              : !sendButtonDisabled
+                                ? `${t('newChat.sendButton.send')} · ${composerSendShortcutLabel}`
+                                : selectedSourceDisconnected
+                                  ? t('newChat.sourceDisconnected.sendBlocked')
+                                  : null
                         }
                         side="top"
                       >
@@ -8020,11 +8117,14 @@ export function ChatInput({
                         <span className="inline-flex rounded-full">
                           <SendButton
                             disabled={sendButtonDisabled}
+                            action={queueEditActive ? 'save' : 'send'}
                             visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                             ariaLabel={
-                              showStopButton
-                                ? t('newChat.sendButton.queue')
-                                : t('newChat.sendButton.send')
+                              queueEditActive
+                                ? t('newChat.pendingQueue.editSaveAria')
+                                : showStopButton
+                                  ? t('newChat.sendButton.queue')
+                                  : t('newChat.sendButton.send')
                             }
                             onClick={() => {
                               void handleClickSend();

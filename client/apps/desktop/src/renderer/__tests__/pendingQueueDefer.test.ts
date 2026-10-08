@@ -12,12 +12,25 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  AgentInputProjection,
-  AgentInputQueuedMessage,
-} from '../../shared/agentInputQueue';
+import type { AgentInputProjection, AgentInputQueuedMessage } from '../../shared/agentInputQueue';
+import type { AttachedFile } from '@/lib/fileTypes';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
-import { __resetStickySessionOriginForTest, getStickySessionDeviceId } from '@/features/device-link/stickySessionOrigin';
+import {
+  __resetStickySessionOriginForTest,
+  getStickySessionDeviceId,
+} from '@/features/device-link/stickySessionOrigin';
+
+const annotationBurnInMocks = vi.hoisted(() => ({
+  materialize: vi.fn(
+    async (files: readonly AttachedFile[] | undefined): Promise<AttachedFile[] | undefined> =>
+      files ? [...files] : undefined,
+  ),
+}));
+
+vi.mock('@/lib/annotationBurnIn', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/annotationBurnIn')>()),
+  materializeAnnotatedAttachmentsForSend: annotationBurnInMocks.materialize,
+}));
 
 vi.mock('@/lib/messageService', () => ({
   list: vi.fn(async () => ({ items: [], hasMore: false, oldestId: null })),
@@ -67,7 +80,7 @@ vi.mock('@/lib/composerDraftStore', () => ({
   }),
 }));
 
-import { makerChatStore } from '@/lib/makerChatStore';
+import { makerChatStore, type QueuedMessage } from '@/lib/makerChatStore';
 
 const MODEL = 'claude-opus-4-7';
 const EFFORT = 'medium';
@@ -81,6 +94,15 @@ let remoteInvoke = vi.fn();
 const legacySend = vi.fn(async () => {});
 const legacySteer = vi.fn(async () => {});
 const generateTitle = vi.fn(async () => ({ title: 't' }));
+const cacheMediaForSession = vi.fn(async () => ({
+  url: 'xdt-image://session/copied.png',
+  name: 'copied.png',
+  ext: 'png',
+  mimeType: 'image/png',
+  size: 10,
+}));
+const cleanupCachedImages = vi.fn(async () => undefined);
+const cleanupStagedChatAttachments = vi.fn(async () => undefined);
 
 const input = {
   getProjection: vi.fn(async (sessionId: string) => projection(sessionId)),
@@ -104,6 +126,10 @@ const input = {
   clearError: vi.fn(async (sessionId: string) => projection(sessionId)),
   remove: vi.fn(async (sessionId: string) => projection(sessionId)),
   updateText: vi.fn(async (sessionId: string) => projection(sessionId)),
+  updateContent: vi.fn(
+    async (sessionId: string, _clientId: string, item: AgentInputQueuedMessage) =>
+      projection(sessionId, { pendingQueue: [item] }),
+  ),
   move: vi.fn(async (sessionId: string) => projection(sessionId)),
   setExpanded: vi.fn(async (sessionId: string, expanded: boolean) =>
     projection(sessionId, { queueExpanded: expanded }),
@@ -134,7 +160,7 @@ function projection(
   };
 }
 
-function queued(clientId: string, text: string): AgentInputQueuedMessage {
+function queued(clientId: string, text: string): QueuedMessage {
   return {
     clientId,
     text,
@@ -196,6 +222,9 @@ function installElectronBridge(): void {
       },
     },
     deviceLink: { invoke: remoteInvoke },
+    cacheMediaForSession,
+    cleanupCachedImages,
+    cleanupStagedChatAttachments,
   };
 }
 
@@ -207,6 +236,9 @@ const flushPromises = async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  annotationBurnInMocks.materialize.mockImplementation(async (files) =>
+    files ? [...files] : undefined,
+  );
   remoteProjectsStore.clear();
   __resetStickySessionOriginForTest();
   makerChatStore.__teardownGlobalListeners();
@@ -376,6 +408,328 @@ describe('renderer input queue facade', () => {
     expect(legacySteer).not.toHaveBeenCalled();
   });
 
+  it('replaces queued text and attachments through update-content', async () => {
+    const sid = `content-${Math.random().toString(36).slice(2, 8)}`;
+    const item = queued('q-content', 'keep metadata');
+    item.chatMessage.quotesEncoded = true;
+    item.chatMessage.slashCommandRanges = [{ start: 0, end: 4 }];
+
+    makerChatStore.initGlobalListeners();
+    projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+
+    const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content: {
+        text: item.text,
+        mentions: [],
+        hasQuotes: false,
+        agentReferences: [],
+        pastedTextRanges: [],
+        slashCommandRanges: [],
+      },
+      files: [
+        {
+          id: 'new-image',
+          name: 'new.png',
+          path: 'C:\\images\\new.png',
+          ext: 'png',
+          size: 123,
+          category: 'image',
+          mimeType: 'image/png',
+          url: 'xdt-image://session/new.png',
+        },
+      ],
+    });
+
+    expect(saved).toBe(true);
+    expect(input.updateContent).toHaveBeenCalledWith(
+      sid,
+      item.clientId,
+      expect.objectContaining({
+        clientId: item.clientId,
+        files: [expect.objectContaining({ id: 'new-image' })],
+        chatMessage: expect.objectContaining({
+          quotesEncoded: true,
+          slashCommandRanges: [{ start: 0, end: 4 }],
+        }),
+      }),
+    );
+  });
+
+  // 两个引擎的 AWB 会话:编辑后的替换项沿用会话自己的引擎与 remoteHostId,只换正文。
+  it.each(['claude-code', 'codex'] as const)(
+    'edits a queued %s message on an AWB session without changing its route',
+    async (agentKind) => {
+      const sid = `content-engine-${agentKind}-${Math.random().toString(36).slice(2, 8)}`;
+      const item = queued(`q-engine-${agentKind}`, 'before edit');
+      makerChatStore.setSessionRuntime(sid, { agentKind, remoteHostId: 'awb' });
+      makerChatStore.initGlobalListeners();
+      projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+
+      const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+        content: {
+          text: 'after edit',
+          mentions: [],
+          hasQuotes: false,
+          agentReferences: [],
+          pastedTextRanges: [],
+          slashCommandRanges: [],
+        },
+        files: [],
+      });
+
+      expect(saved).toBe(true);
+      expect(input.updateContent).toHaveBeenLastCalledWith(
+        sid,
+        item.clientId,
+        expect.objectContaining({
+          clientId: item.clientId,
+          text: 'after edit',
+          createOpts: expect.objectContaining({ agentKind, remoteHostId: 'awb' }),
+        }),
+      );
+    },
+  );
+
+  it('accepts queue attachment projections after transport materializes base64', async () => {
+    const sid = `transport-fields-${Math.random().toString(36).slice(2, 8)}`;
+    const item = queued('q-transport-fields', 'keep transport fields out of intent');
+    makerChatStore.initGlobalListeners();
+    projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+    input.updateContent.mockImplementationOnce(
+      async (sessionId: string, _clientId: string, replacement: AgentInputQueuedMessage) =>
+        projection(sessionId, {
+          pendingQueue: [
+            {
+              ...replacement,
+              files: (replacement.files ?? []).map((file) => ({
+                ...file,
+                path: 'C:\\remote-cache\\materialized.png',
+                url: 'xdt-image://remote/materialized.png',
+                size: 87,
+                sha256: 'a'.repeat(64),
+                base64: undefined,
+              })),
+            },
+          ],
+        }),
+    );
+
+    const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content: {
+        text: item.text,
+        mentions: [],
+        hasQuotes: false,
+        agentReferences: [],
+        pastedTextRanges: [],
+        slashCommandRanges: [],
+      },
+      files: [
+        {
+          id: 'transport-image',
+          name: 'transport.png',
+          path: 'C:\\images\\transport.png',
+          ext: 'png',
+          size: 123,
+          category: 'image',
+          mimeType: 'image/png',
+          base64: 'dHJhbnNwb3J0LWltYWdl',
+        },
+      ],
+    });
+
+    expect(saved).toBe(true);
+  });
+
+  it('cleans original queue attachment artifacts only after an accepted replacement', async () => {
+    const sid = `cleanup-content-${Math.random().toString(36).slice(2, 8)}`;
+    const item = queued('q-cleanup-content', 'keep text');
+    item.files = [
+      {
+        id: 'old-image',
+        name: 'old.png',
+        path: 'C:\\images\\old.png',
+        ext: 'png',
+        size: 1,
+        category: 'image',
+        mimeType: 'image/png',
+        url: 'xdt-image://session/old.png',
+        annotated: true,
+      },
+      {
+        id: 'old-staged-file',
+        name: 'old.exe',
+        path: 'C:\\cache\\old.bin',
+        ext: 'exe',
+        size: 1,
+        category: 'file',
+        mimeType: 'application/octet-stream',
+      },
+    ];
+    item.chatMessage.retryFiles = [
+      {
+        ...item.files[0],
+        annotationSourceUrl: 'xdt-image://session/old-source.png',
+        annotationStrokes: [{ points: [{ x: 0.25, y: 0.75 }] }],
+      },
+    ];
+
+    makerChatStore.initGlobalListeners();
+    projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+
+    const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content: {
+        text: item.text,
+        mentions: [],
+        hasQuotes: false,
+        agentReferences: [],
+        pastedTextRanges: [],
+        slashCommandRanges: [],
+      },
+      files: [],
+    });
+
+    expect(saved).toBe(true);
+    expect(cleanupCachedImages).toHaveBeenCalledWith([
+      'xdt-image://session/old.png',
+      'xdt-image://session/old-source.png',
+    ]);
+    expect(cleanupStagedChatAttachments).toHaveBeenCalledWith(['C:\\cache\\old.bin']);
+  });
+
+  it('uses the editor mentions when visible text is unchanged', async () => {
+    const sid = 'same-text-mentions-' + Math.random().toString(36).slice(2, 8);
+    const item = queued('q-same-text-mentions', 'keep @src/app.ts');
+    item.mentions = [{ type: 'file', name: 'app.ts', path: 'src/app.ts' }];
+
+    makerChatStore.initGlobalListeners();
+    projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+
+    const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content: {
+        text: item.text,
+        mentions: [],
+        hasQuotes: false,
+        agentReferences: [],
+        pastedTextRanges: [],
+        slashCommandRanges: [],
+      },
+      files: [],
+    });
+
+    expect(saved).toBe(true);
+    expect(input.updateContent).toHaveBeenCalledWith(
+      sid,
+      item.clientId,
+      expect.objectContaining({ mentions: [] }),
+    );
+  });
+
+  it('rejects a queue edit when the projection keeps stale mentions', async () => {
+    const sid = 'stale-mentions-' + Math.random().toString(36).slice(2, 8);
+    const item = queued('q-stale-mentions', 'keep @src/app.ts');
+    item.mentions = [{ type: 'file', name: 'app.ts', path: 'src/app.ts' }];
+
+    makerChatStore.initGlobalListeners();
+    projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+    input.updateContent.mockImplementationOnce(async () =>
+      projection(sid, { pendingQueue: [item] }),
+    );
+
+    const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content: {
+        text: item.text,
+        mentions: [],
+        hasQuotes: false,
+        agentReferences: [],
+        pastedTextRanges: [],
+        slashCommandRanges: [],
+      },
+      files: [],
+    });
+
+    expect(saved).toBe(false);
+  });
+
+  it('supports attachment-only queue edits and rejects a fully empty replacement', async () => {
+    const sid = `attachment-only-${Math.random().toString(36).slice(2, 8)}`;
+    const item = queued('q-attachment-only', '');
+    makerChatStore.initGlobalListeners();
+    projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+
+    const content = {
+      text: '',
+      mentions: [],
+      hasQuotes: false,
+      agentReferences: [],
+      pastedTextRanges: [],
+      slashCommandRanges: [],
+    };
+    const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content,
+      files: [
+        {
+          id: 'only-image',
+          name: 'only.png',
+          path: 'C:\\images\\only.png',
+          ext: 'png',
+          size: 1,
+          category: 'image',
+          mimeType: 'image/png',
+          url: 'xdt-image://session/only.png',
+        },
+      ],
+    });
+    expect(saved).toBe(true);
+
+    input.updateContent.mockClear();
+    const rejected = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content,
+      files: [],
+    });
+    expect(rejected).toBe(false);
+    expect(input.updateContent).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unchanged queued image in place instead of copying its shared draft view', async () => {
+    const sid = `existing-image-${Math.random().toString(36).slice(2, 8)}`;
+    const item = queued('q-existing-image', 'keep image');
+    const existingImage = {
+      id: 'existing-image',
+      name: 'existing.png',
+      path: 'C:\\images\\existing.png',
+      ext: 'png',
+      size: 10,
+      category: 'image' as const,
+      mimeType: 'image/png',
+      url: 'xdt-image://session/existing.png',
+    };
+    item.files = [{ ...existingImage, pathOrigin: 'desktop-host' }];
+    makerChatStore.initGlobalListeners();
+    projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+
+    const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content: {
+        text: item.text,
+        mentions: [],
+        hasQuotes: false,
+        agentReferences: [],
+        pastedTextRanges: [],
+        slashCommandRanges: [],
+      },
+      files: [{ ...existingImage, cacheUrlShared: true, stagedPathShared: true }],
+    });
+
+    expect(saved).toBe(true);
+    expect(cacheMediaForSession).not.toHaveBeenCalled();
+    expect(input.updateContent).toHaveBeenCalledWith(
+      sid,
+      item.clientId,
+      expect.objectContaining({
+        files: [expect.objectContaining({ url: existingImage.url })],
+      }),
+    );
+  });
+
   it('keeps queue controls on the sticky remote device while the live mirror is rebuilding', async () => {
     const sid = `sticky-row-${Math.random().toString(36).slice(2, 8)}`;
     const deviceId = 'dev-sticky';
@@ -408,6 +762,44 @@ describe('renderer input queue facade', () => {
       messageClientId: 'new-anchor',
       deviceId: 'source-device',
     }]);
+  });
+
+  it('preserves queued source device hints in composer queue edits', async () => {
+    const sid = `content-ref-${Math.random().toString(36).slice(2, 8)}`;
+    const item = queued('q-content-ref', 'compare cindy://session/source?message=old-anchor');
+    item.sessionRefs = [
+      { sessionId: 'source', messageClientId: 'old-anchor', deviceId: 'source-device' },
+    ];
+
+    makerChatStore.initGlobalListeners();
+    projectionHandler?.(projection(sid, { pendingQueue: [item] }));
+
+    const saved = await makerChatStore.updateQueueItemContent(sid, item.clientId, {
+      content: {
+        text: 'edited cindy://session/source?message=new-anchor',
+        mentions: [],
+        hasQuotes: false,
+        agentReferences: [],
+        pastedTextRanges: [],
+        slashCommandRanges: [],
+      },
+      files: [],
+    });
+
+    expect(saved).toBe(true);
+    expect(input.updateContent).toHaveBeenCalledWith(
+      sid,
+      item.clientId,
+      expect.objectContaining({
+        sessionRefs: [
+          {
+            sessionId: 'source',
+            messageClientId: 'new-anchor',
+            deviceId: 'source-device',
+          },
+        ],
+      }),
+    );
   });
 
   it('delegates composer steer, stop, resume and retry to main input intents', async () => {

@@ -1,13 +1,23 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import type { Editor } from '@tiptap/react';
 import { ChatInput } from '../ChatInput';
 
 const h = vi.hoisted(() => ({ t: (key: string) => key, confirm: vi.fn() }));
 vi.mock('react-i18next', async (original) => ({ ...await original<typeof import('react-i18next')>(), useTranslation: () => ({ t: h.t, i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' } }) }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@/components/sidebar/SortableList', () => ({
+  SortableList: ({ items, renderItem, role, ariaLabel, className }: {
+    items: readonly unknown[]; renderItem: (item: unknown, index: number) => ReactNode;
+    role?: string; ariaLabel?: string; className?: string;
+  }) => (
+    <div role={role} aria-label={ariaLabel} className={className}>
+      {items.map((item, index) => <div key={index}>{renderItem(item, index)}</div>)}
+    </div>
+  ),
+}));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: h.confirm }) }));
 vi.mock('../ModelSelector', async (original) => ({ ...await original<typeof import('../ModelSelector')>(), ModelSelector: ({ modelId }: { modelId: string }) => <span data-testid="model-selector">{modelId}</span> }));
 vi.mock('../ExtraDirsButton', () => ({ ExtraDirsButton: () => null }));
@@ -93,3 +103,73 @@ it.each(['button', 'Enter'] as const)(
   },
 );
 
+
+const queuedMessage = {
+  clientId: 'queue-edit-test',
+  text: 'Queued message',
+  persistedContent: 'Queued message',
+  model: 'gpt-6-astra',
+  effort: 'medium',
+  permissionMode: 'default',
+  workingDir: '/workspace',
+  chatMessage: { clientId: 'queue-edit-test', role: 'user' as const, content: 'Queued message' },
+  createOpts: { agentKind: 'codex' as const, model: 'gpt-6-astra', effort: 'medium', permissionMode: 'default', workingDir: '/workspace' },
+} as NonNullable<ComponentProps<typeof ChatInput>['pendingQueue']>[number];
+
+function QueueEditHarness({ onCancel, onRemove, onSend = () => undefined, onSubmit = async () => true }: {
+  onCancel: () => void;
+  onRemove: () => void;
+  onSend?: ComponentProps<typeof ChatInput>['onSend'];
+  onSubmit?: NonNullable<ComponentProps<typeof ChatInput>['onQueueEditSubmit']>;
+}) {
+  const [editingClientId, setEditingClientId] = useState<string | null>(queuedMessage.clientId);
+  return (
+    <ChatInput
+      {...props}
+      initialModel="gpt-6-astra"
+      onSend={onSend}
+      pendingQueue={[queuedMessage]}
+      queueExpanded={false}
+      onQueueExpandedChange={vi.fn()}
+      onQueueRemove={onRemove}
+      queueEditingClientId={editingClientId}
+      onQueueEditBegin={vi.fn()}
+      onQueueEditSubmit={onSubmit}
+      onQueueEditCancel={() => { onCancel(); setEditingClientId(null); }}
+    />
+  );
+}
+
+it('hides queue removal while editing and exits editing from the composer cancel button', async () => {
+  const onCancel = vi.fn();
+  const onRemove = vi.fn();
+  render(<QueueEditHarness onCancel={onCancel} onRemove={onRemove} />);
+  const cancel = await screen.findByRole('button', { name: 'newChat.pendingQueue.editCancelAria' });
+  expect(screen.getByRole('listitem')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'newChat.pendingQueue.removeAria' })).toBeNull();
+  fireEvent.click(cancel);
+  await waitFor(() => {
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'newChat.pendingQueue.editCancelAria' })).toBeNull();
+  });
+  fireEvent.mouseEnter(screen.getByRole('listitem'));
+  expect(screen.getByRole('button', { name: 'newChat.pendingQueue.removeAria' })).toBeTruthy();
+  expect(onRemove).not.toHaveBeenCalled();
+});
+
+// 编辑排队消息时主按钮是「保存」:内容交给队列编辑提交,不会当成新消息发出。
+it('saves the composer content into the queued row instead of sending a new message', async () => {
+  const onSend = vi.fn().mockResolvedValue(true);
+  const onSubmit = vi.fn().mockResolvedValue(true);
+  const view = render(<QueueEditHarness onCancel={vi.fn()} onRemove={vi.fn()} onSend={onSend} onSubmit={onSubmit} />);
+  await waitFor(() => expect(view.container.querySelector('[contenteditable]')).not.toBeNull());
+  const editor = view.container.querySelector('[contenteditable]') as HTMLElement & { editor: Editor };
+  await act(async () => { editor.editor.commands.setContent('<p>Edited queued message</p>'); });
+  const save = await screen.findByRole('button', { name: 'newChat.pendingQueue.editSaveAria' }) as HTMLButtonElement;
+  await waitFor(() => expect(save.disabled).toBe(false));
+  await act(async () => { fireEvent.click(save); });
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  expect(onSubmit.mock.calls[0][0]).toBe('queue-edit-test');
+  expect(onSubmit.mock.calls[0][1]).toEqual(expect.objectContaining({ text: 'Edited queued message' }));
+  expect(onSend).not.toHaveBeenCalled();
+});
