@@ -24,7 +24,10 @@ from awb_common.store.types import Operator  # noqa: E402
 
 
 def make_host(data_dir: Path) -> CodexHost:
-    return CodexHost(Settings(data_dir=data_dir))
+    host = CodexHost(Settings(data_dir=data_dir))
+    host._node_tmp = data_dir / "node-tmp"  # 别往开发机真 /tmp 里放别名
+    host._node_tmp.mkdir(parents=True, exist_ok=True)
+    return host
 
 
 def make_operator(**kwargs) -> Operator:
@@ -49,7 +52,7 @@ def make_operator(**kwargs) -> Operator:
 
 def plant_control_socket(host: CodexHost, operator_id: str) -> Path:
     """A real (bound, not listening) socket file where the daemon binds its control
-    socket — what ``control_socket`` looks for."""
+    socket; returns the path ``control_socket`` reaches it by."""
     import socket as _socket
 
     path = host.daemon_dir(operator_id) / "h"
@@ -57,7 +60,9 @@ def plant_control_socket(host: CodexHost, operator_id: str) -> Path:
     srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
     srv.bind(str(path))
     srv.close()
-    return path
+    control = host.control_socket(operator_id)
+    assert control is not None
+    return control
 
 
 def test_daemon_env_injects_operator_path(monkeypatch) -> None:
@@ -248,8 +253,8 @@ def _ensure_with_real_socket(root: Path, fake_daemon, reply: bytes | None) -> tu
             personal_root=str(root / "operators" / "alice"),
             home_dir=str(root / "operators" / "alice" / "home"),
         )
-        sock = host.daemon_dir(op.id) / "h"
-        received = fake_daemon(sock, reply)
+        received = fake_daemon(host.daemon_dir(op.id) / "h", reply)
+        sock = host._node_tmp / f"awb-codex-{op.id}" / "h"  # control_socket 经节点 /tmp 的短别名
         calls: list[str] = []
         host._daemon_process_alive = lambda operator_id, path: False  # type: ignore[method-assign]
         host.stop_daemon = lambda operator_id: calls.append("stop") or False  # type: ignore[method-assign]
@@ -1906,3 +1911,38 @@ def test_bridge_keeps_the_platform_token_between_node_and_daemon(monkeypatch) ->
                 assert "platform-at" not in "".join(ws.sent)
 
     asyncio.run(scenario())
+
+
+def test_control_socket_path_fits_sun_path_and_follows_the_daemon_dir(tmp_path: Path) -> None:
+    """codex 的 socket 名是 64 位 hash，平台侧目录再深一点就超过 unix socket 路径上限
+    （108 字节）。Server 经节点 /tmp 下按 operator id 命名的短别名去连。"""
+    import socket as _socket
+
+    host = make_host(tmp_path / "a-fairly-long-data-dir-name" / "nested")
+    op_id = "op_c10f192dbbc64eb3"
+    real = host.daemon_dir(op_id) / ("0f" * 32)
+    real.parent.mkdir(parents=True)
+    with pytest.raises(OSError):  # 这正是要绕开的情况：全路径超过 sun_path
+        _socket.socket(_socket.AF_UNIX).bind(str(real))
+    dir_fd = os.open(real.parent, os.O_RDONLY)
+    srv = _socket.socket(_socket.AF_UNIX)
+    try:
+        srv.bind(f"/proc/self/fd/{dir_fd}/{real.name}")  # 经目录 fd 造出这个 socket 文件
+    finally:
+        srv.close()
+        os.close(dir_fd)
+    host._node_tmp = Path("/tmp")
+    try:
+        control = host.control_socket(op_id)
+        assert control is not None and control.name == real.name
+        assert control.parent == Path("/tmp") / f"awb-codex-{op_id}"
+        assert len(str(Path("/tmp") / f"awb-codex-{op_id}" / ("0f" * 32))) < 108
+        # 别名被别人换成目录 / 文件，也会被改回指向平台侧目录
+        alias = control.parent
+        alias.unlink()
+        alias.mkdir()
+        assert host.control_socket(op_id) == control
+    finally:
+        alias = Path("/tmp") / f"awb-codex-{op_id}"
+        if alias.is_symlink():
+            alias.unlink()

@@ -137,8 +137,8 @@ _CODEX_HOME_REL = ("home", ".xdt-server", "v1", "codex-home")
 #   operator 树里（整棵 rw 绑进沙箱）的话，agent 能把它改名、换成自己的目录；
 # * daemon 绑好 socket 之后目录收归 ``root:root 0700``，沙箱里列不了也连不上，
 #   daemon 自己握着监听 fd 不受影响（实测 E12/E13）；重新拉起前再交还 operator；
-# * Server 直连这个目录里的真 socket，不经 operator 树里那条 codex 建的符号链接
-#   （agent 能把它指向自己的监听）。
+# * Server 直连这个目录里的真 socket（经节点自己 /tmp 下的短别名，见 control_socket），
+#   不经 operator 树里那条 codex 建的符号链接（agent 能把它指向自己的监听）。
 _CODEX_DAEMON_SANDBOX_DIR = "/tmp/codex-daemon-{uid}"
 
 
@@ -395,6 +395,7 @@ class CodexHost:
         # 订阅模式下最近一次交给各 operator daemon 的 access token：daemon 回头说它
         # 401 了，平台就知道「坏的是哪一张」，文件里已经换过就不必再续一次。
         self._issued_tokens: dict[str, str] = {}
+        self._node_tmp = Path("/tmp")
 
     # ------------------------------------------------------------------ #
     # Config / capability
@@ -426,7 +427,23 @@ class CodexHost:
         return platform_socket_root(self._settings.data_dir, operator_id) / "codex"
 
     def control_socket(self, operator_id: str) -> Path | None:
-        return daemon_socket(self.daemon_dir(operator_id))
+        """The daemon's real socket, addressed through a short node-side alias:
+        ``daemon_dir`` + codex's 64-char socket name overflows ``sun_path`` (108
+        bytes). The alias lives in the node's own ``/tmp`` (root's; sandboxes get a
+        private tmpfs there), so no operator can touch it."""
+        alias = self._node_tmp / f"awb-codex-{operator_id}"
+        target = self.daemon_dir(operator_id)
+        try:
+            if not (alias.is_symlink() and Path(os.readlink(alias)) == target):
+                if alias.is_symlink() or alias.is_file():
+                    alias.unlink()
+                elif alias.exists():
+                    shutil.rmtree(alias)
+                alias.symlink_to(target, target_is_directory=True)
+        except OSError:
+            return None
+        found = daemon_socket(alias)
+        return alias / found.name if found is not None else None
 
     def log_path(self, operator_id: str, op: Operator | None = None) -> Path:
         """Subsystem-named log (``codex.log``) — see ``CcMgrHost.log_path``.
@@ -769,7 +786,7 @@ class CodexHost:
                     f"codex daemon exited early (exit={proc.returncode}); log tail:\n{tail}",
                     "codex_exited",
                 )
-            control = daemon_socket(daemon_dir)
+            control = self.control_socket(operator_id)
             if control is not None and self._daemon_socket_alive(control):
                 try:
                     lock_daemon_dir(daemon_dir)
