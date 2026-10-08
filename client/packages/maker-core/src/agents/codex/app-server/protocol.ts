@@ -3,7 +3,7 @@
  *
  * 仅手写 maker-core 实际用到的子集 (Phase 1: initialize + thread/start + turn/start +
  * turn/interrupt + 7 类核心 Notification)。Phase 2/3 再补 ServerRequest (approval) /
- * ThreadResume / ThreadFork / ThreadRollback。
+ * ThreadResume / ThreadFork / ThreadTurnsList。
  *
  * 真值参考 (只读, 不要在这边猜):
  *   - E:\AIWork\codex\codex-rs\app-server-protocol\src\jsonrpc_lite.rs
@@ -381,7 +381,7 @@ export interface TurnInterruptParams {
 
 export type TurnInterruptResponse = Record<string, unknown>;
 
-// ── ThreadResume / ThreadFork / ThreadRollback (Phase 3) ─────────────────────
+// ── ThreadResume / ThreadFork / ThreadTurnsList (Phase 3) ─────────────────────
 
 export interface ThreadResumeParams {
   threadId: string;
@@ -456,7 +456,7 @@ export interface ThreadForkParams {
   lastTurnId?: string;
   /** 可选: 从特定 rollout path fork (绝大多数场景用 threadId)。 */
   path?: string;
-  /** Legacy fork + rollback path only; lastTurnId precision path omits it. */
+  /** Fork-latest path only (no tail trim); lastTurnId precision path omits it. */
   persistExtendedHistory?: boolean;
   model?: string;
   cwd?: string;
@@ -483,17 +483,6 @@ export interface ThreadForkResponse {
   thread: { id: string; [k: string]: unknown };
   model: string;
   modelProvider: string;
-  [k: string]: unknown;
-}
-
-export interface ThreadRollbackParams {
-  threadId: string;
-  /** 从 thread 尾部回滚多少个完整 turn。 */
-  numTurns: number;
-}
-
-export interface ThreadRollbackResponse {
-  thread: { id: string; [k: string]: unknown };
   [k: string]: unknown;
 }
 
@@ -1309,7 +1298,6 @@ export const Method = {
   ThreadStart: 'thread/start',
   ThreadResume: 'thread/resume',
   ThreadFork: 'thread/fork',
-  ThreadRollback: 'thread/rollback',
   ThreadTurnsList: 'thread/turns/list',
   ThreadUnsubscribe: 'thread/unsubscribe',
   ThreadArchive: 'thread/archive',

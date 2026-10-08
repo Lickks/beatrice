@@ -456,13 +456,12 @@ export interface RewindFilesResult {
 
 export interface RewindCommitOptions {
   /**
-   * Codex app-server 的 thread/rollback 只能按完整 turn 从尾部裁剪。
-   * Claude 路径不消费此字段。
+   * Codex 从尾部裁掉的完整 turn 数;只用来判断是否需要裁剪,边界由 lastTurnId /
+   * forkAtTimestampMs 决定。Claude 路径不消费此字段。
    */
   tailTurnsToDrop?: number;
   /**
-   * Codex thread/rollback 不可用(分页线程拒绝,或 0.156.0 起运行时已移除该方法)
-   * 时的原生边界:回退目标之前最后一个已完成 turn 的原生 turn id(持久化的
+   * Codex 回退的原生边界:回退目标之前最后一个已完成 turn 的原生 turn id(持久化的
    * nativeForkAnchor)。有它就直接 thread/fork(lastTurnId)。
    */
   lastTurnId?: string;
@@ -475,7 +474,7 @@ export interface RewindCommitOptions {
   /**
    * 宿主确认回退目标是当前原生线程的第一轮:目标之前没有属于该线程的 user 行
    * (首条消息,或 /clear、上下文重建、切换引擎新开线程后的第一轮)。此时没有可作
-   * fork 边界的 turn,rollback 不可用时 Codex 改为按当前配置新开一条空线程替换。
+   * fork 边界的 turn,Codex 按当前配置新开一条空线程替换。
    * 只在没有 lastTurnId / forkAtTimestampMs 时生效。
    */
   rewindsToNativeThreadStart?: boolean;
@@ -483,8 +482,8 @@ export interface RewindCommitOptions {
 
 export interface RewindCommitResult {
   /**
-   * Rewind 后当前应持久化的 SDK session/thread id。Codex thread/rollback
-   * 可能返回 replacement thread id，desktop 需同步写回以避免 resume 旧 thread。
+   * Rewind 后当前应持久化的 SDK session/thread id。Codex 的 fork / 换空线程
+   * 会返回 replacement thread id，desktop 需同步写回以避免 resume 旧 thread。
    */
   sdkSessionId?: string;
 }
@@ -507,7 +506,7 @@ export interface ForkSdkSessionOptions {
   upToMessageId: string | undefined;
   /**
    * Fork 后从新 session 尾部移除多少个完整 turn。
-   * Codex 旧 daemon 使用 thread/rollback；分页 daemon 先查询原生边界。
+   * Codex 只按原生 turn 边界(lastTurnId / forkAtTimestampMs)裁剪，拿不到边界就报错。
    * Claude 路径不消费此字段。
    */
   tailTurnsToDrop?: number;
@@ -528,7 +527,7 @@ export interface ForkSdkSessionOptions {
   /**
    * 源 session 的 remoteHostId（编排层从 DB 源 session 取，透传给 agent）。
    *
-   * Codex 用它决定 fork 走哪台 app-server：非空时把 thread/fork + thread/rollback
+   * Codex 用它决定 fork 走哪台 app-server：非空时把 thread/fork
    * 发到该远端 host（AWB 会话的 rollout 只存在于 Server，本机 host 找不到会失败），
    * 并跳过只在本机成立的 rollout 扫描 / resume 预处理。Claude/Pi 只把 SDK
    * sessionId 交给各自的 fork 实现，不走这条路由，忽略此字段。

@@ -5,7 +5,7 @@
  * commitRewindFiles。本文件只剩业务编排:
  *   - Claude: 反向找 prior assistant uuid (跳 subagent / 跳 rewinded)
  *   - Codex: 计算 target 之后要裁掉的完整 user turn 数与原生 turn 边界，交给
- *     maker-core(thread/rollback;不可用时按边界 fork,第一轮换空线程)
+ *     maker-core(按原生 turn 边界 fork,第一轮换空线程)
  *   - SQLite 事务 (messages.rewind_at + sessions reset tokens + bump userSendAt)
  *
  * Claude 三件套 (resume + resumeSessionAt + forkSession) 重启逻辑封装在
@@ -170,7 +170,7 @@ interface RewindContext {
   assistantUuid?: string;
   /** target user 消息的 SDK uuid——仅 preview 的 rewindFiles dryRun 用，老消息可能 NULL。 */
   userUuid?: string;
-  /** Codex thread/rollback 或 Pi fork(entryId) 从尾部裁剪的完整 turn 数。 */
+  /** Codex 原生 turn 边界 fork 或 Pi fork(entryId) 从尾部裁剪的完整 turn 数。 */
   tailTurnsToDrop?: number;
   codexUserMessages?: CodexRewindUserMessage[];
   /** DB 事务保留用 uuid；旧数据里可能是 synthetic block uuid，和 SDK anchor 不同。 */
@@ -237,7 +237,7 @@ async function loadRewindContext(
   // turn 的锚点(Claude 的 assistant uuid / Codex 的 tail turn 计数都会错配),
   // 强行执行要么报错要么错删。v1 每次切换重新交接,不保留切回指针,故直接拒绝。
   // Codex / Pi 还要拦 context_rebuild(原生会话重建):重建后的 live thread 里没有
-  // 重建前那些 turn,按 tail turn 数 rollback 或按边界 fork 都对不上目标。
+  // 重建前那些 turn,按原生边界 fork 对不上目标。
   // context_rebuild 的写入契约是 rewind_at 固定非 NULL(schema.ts),与 fork.ts 的
   // 边界查询一样对它豁免可见性过滤,否则守卫永远不命中。
   const boundaryRole =
@@ -737,9 +737,8 @@ function isAwbRewindPlan(
 }
 
 /**
- * Codex 回退的原生边界:thread/rollback 不可用(分页线程,或 0.156.0 起运行时已移除
- * 该方法)时 maker-core 按它 fork。target 之前的时间线里,最近一个已完成 turn 的持久化
- * nativeForkAnchor(lastTurnId);没有锚点(旧数据/上一轮失败)时退到最近一条真实模型/
+ * Codex 回退的原生边界,maker-core 按它 fork。target 之前的时间线里,最近一个已完成
+ * turn 的持久化 nativeForkAnchor(lastTurnId);没有锚点(旧数据/上一轮失败)时退到最近一条真实模型/
  * 工具输出的时间戳,由 maker-core 经 thread/turns/list 解析。两者都没有且 target 是
  * 当前原生线程的第一轮时标记 rewindsToNativeThreadStart,由 maker-core 换成空线程;
  * 否则什么都不传。判定逻辑与 fork 共用,原生 turn 计数含失败/重试轮次,不能拿可见
@@ -873,7 +872,7 @@ async function loadCodexRewindNativeBoundary(
  *
  * Stage 2 C2 后 agent 那一刀全部封装在 maker session.commitRewindFiles 里:
  *   - Claude: rewindFiles(userUuid, dryRun:false) + close + pendingRewindTo
- *   - Codex: thread/rollback(numTurns);不可用时按原生 turn 边界 fork,第一轮换空线程
+ *   - Codex: 按原生 turn 边界 fork,第一轮换空线程
  *
  * 本函数额外负责:
  *   ④ SQLite 事务: messages.rewind_at + sessions reset tokens + bump userSendAt
@@ -906,9 +905,8 @@ export async function commitRewindAtMessage(
   let nativeForkAnchorSessionMap: Array<[string, string]> | undefined;
   let expectedClearedAt: number | null = null;
   if (ctx.agentKind === 'codex' || ctx.agentKind === 'pi') {
-    // thread/rollback 不可用(分页线程、0.156.0 起已移除):把 target 之前的原生 turn
-    // 边界(持久化锚点、事件时间戳或线程第一轮标记)一并交给 maker-core,由它改走
-    // thread/fork 或换空线程。
+    // 把 target 之前的原生 turn 边界(持久化锚点、事件时间戳或线程第一轮标记)一并
+    // 交给 maker-core,由它按边界 thread/fork 或换空线程。
     const {
       sdkSessionId: previousSdkSessionId,
       expectedClearedAt: codexExpectedClearedAt,
@@ -963,7 +961,7 @@ export async function commitRewindAtMessage(
         rewindResult = result.threadRollback;
       }
     }
-    // thread/rollback 或分页 fork 换出新 thread id 时,保留消息里的 nativeForkAnchor
+    // 原生 turn 边界 fork 或换空线程换出新 thread id 时,保留消息里的 nativeForkAnchor
     // 仍指向旧 thread,下一次回退/fork 会把它们判为异线程锚点丢弃。与 fork.session
     // 一样在同一事务里把 sdkSessionId 重映射到新 thread。
     if (

@@ -1676,8 +1676,8 @@ export interface AgentSessionHandle {
   getEffort?(): Effort | null;
 
   // ── Rewind ────────────────────────────────────────────────────────────────
-  // Claude 走 SDK message uuid + file checkpoint；Codex 走 app-server thread/rollback
-  // 裁剪完整 turn，不做文件回滚。
+  // Claude 走 SDK message uuid + file checkpoint；Codex 按原生 turn 边界 thread/fork
+  // 裁剪对话，不做文件回滚。
 
   /**
    * dryRun: 问 SDK "如果回滚到这个 user 消息那一刻, 会动哪些文件"。

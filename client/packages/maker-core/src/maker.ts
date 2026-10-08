@@ -142,7 +142,7 @@ function capabilitiesForSession(
   remoteHostId?: string | null,
 ): Capabilities {
   if (agentKind !== 'codex' || !remoteHostId) return base;
-  // AWB Codex 的 rewind 已落地:对话走 app-server thread/rollback 透传,文件走节点侧
+  // AWB Codex 的 rewind:对话按原生 turn 边界 thread/fork,文件走节点侧
   // savepoint RPC(见 awb_node/git/savepoints.py)。剩下的远端 Codex(SSH scratch 项目、
   // device-link)仍然没有可达的文件回退,继续保持 platform-limited。
   // 只认 AWB 的 host id:SSH 项目的 remoteHostId 是真实 ssh host id,不会命中。
@@ -944,7 +944,7 @@ export class Maker {
 
   /**
    * Fork SDK session — 不依赖 live session, 不查 activeSessions。
-   * Claude 走 SDK jsonl 截断；Codex 走 thread/fork + 可选 thread/rollback。
+   * Claude 走 SDK jsonl 截断；Codex 按原生 turn 边界 thread/fork。
    *
    * 业务编排在 host 一侧: 计算 agent 截断信息 + SQLite 事务。
    */

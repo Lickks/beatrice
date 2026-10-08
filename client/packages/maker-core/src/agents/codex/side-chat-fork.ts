@@ -3,8 +3,8 @@
  *
  * 对标 Claude 的 `side-chat-fork.ts`，但两条引擎的分叉原语不同：
  *   - Claude：SDK forkSession + resumeSessionAt（按 message uuid 截断）；
- *   - Codex：协议无 message uuid，等价做法是 thread/fork 宿主线程后按
- *     「丢弃尾部 N 个完整 turn」rollback（tailTurnsToDrop）。
+ *   - Codex：协议无 message uuid，按原生 turn 边界 thread/fork 宿主线程；
+ *     tailTurnsToDrop 表示要丢弃的尾部完整 turn 数。
  *
  * 与 Claude 共享同一条不变量：**要么真分叉、要么不动**。侧边对话若 resume 了宿主
  * 线程却没成功 fork，它的消息会直接写进主任务转录 —— 不可逆。所以这里只产出
@@ -24,7 +24,7 @@ export interface CodexSideChatForkInput {
 export interface CodexSideChatForkDecision {
   /** 非空 = 本次要从这个宿主线程分叉出新的 thread。 */
   forkFrom?: string;
-  /** forkFrom 非空时有效：新 thread 要 rollback 掉的尾部 turn 数。 */
+  /** forkFrom 非空时有效：新 thread 要丢弃的尾部 turn 数。 */
   tailTurnsToDrop: number;
 }
 
