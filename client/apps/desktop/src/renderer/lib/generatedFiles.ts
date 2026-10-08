@@ -285,9 +285,8 @@ function canonicalizeWindowsShape(abs: string): string {
   return /^[a-zA-Z]:[\\/]/.test(abs) ? abs.replace(/\//g, '\\').replace(/\\{2,}/g, '\\') : abs;
 }
 
-/** 单条 tool_use 消息 → 它新建的文件原始路径列表(可能为空)。 */
-function createdPathsFromToolUse(toolName: string, input: unknown): string[] {
-  const descriptor = describeToolUse(toolName, input);
+/** 已解析的 tool_use 描述符 → 它新建的文件原始路径列表(可能为空)。 */
+function createdPathsFromDescriptor(descriptor: ReturnType<typeof describeToolUse>): string[] {
   if (descriptor.kind === 'file') {
     return descriptor.action === 'create' && descriptor.filePath ? [descriptor.filePath] : [];
   }
@@ -713,6 +712,17 @@ export function collectGeneratedFiles(
   messages: readonly ToolUseLike[],
   workingDir: string,
 ): GeneratedFileRef[] {
+  // 编辑/新建/命令/来源四遍都要解析同一批工具调用。冷历史挂载时命令文本解析
+  // 不便宜,按消息缓存一次,不重复 describeToolUse。
+  const descriptors = new Map<ToolUseLike, ReturnType<typeof describeToolUse>>();
+  const descriptorFor = (message: ToolUseLike): ReturnType<typeof describeToolUse> => {
+    let descriptor = descriptors.get(message);
+    if (!descriptor) {
+      descriptor = describeToolUse(message.toolName ?? '', message.toolInput);
+      descriptors.set(message, descriptor);
+    }
+    return descriptor;
+  };
   const resultByToolUseId = new Map<string, string>();
   for (const message of messages) {
     if (
@@ -733,7 +743,7 @@ export function collectGeneratedFiles(
     const resultContent = msg.toolUseId ? resultByToolUseId.get(msg.toolUseId) : undefined;
     if (msg.toolUseId && resultContent === undefined) continue;
     if (isExplicitFailedToolResult(resultContent)) continue;
-    const d = describeToolUse(msg.toolName, msg.toolInput);
+    const d = descriptorFor(msg);
     if (d.kind === 'file' && d.action === 'edit' && d.filePath) {
       editedKeys.add(dedupeKeyForPath(resolveToolFilePath(d.filePath, workingDir)));
     } else if (d.kind === 'fileChange') {
@@ -773,7 +783,7 @@ export function collectGeneratedFiles(
       });
     };
 
-    for (const rawPath of createdPathsFromToolUse(toolName, msg.toolInput)) {
+    for (const rawPath of createdPathsFromDescriptor(descriptorFor(msg))) {
       addPath(rawPath, 'tool');
     }
     const artifact = extractDocumentArtifactMetadata(toolName, msg.toolInput, resultContent);
@@ -808,7 +818,7 @@ export function collectGeneratedFiles(
         }
       }
     }
-    const descriptor = describeToolUse(toolName, msg.toolInput);
+    const descriptor = descriptorFor(msg);
     if (descriptor.kind === 'command' && descriptor.command) {
       for (const rawPath of extractCommandOutputPathCandidates(descriptor.command)) {
         addPath(rawPath, 'command');

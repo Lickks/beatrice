@@ -91,6 +91,7 @@ type ScheduleRunInsert = typeof scheduleRuns.$inferInsert;
 export type SessionRowWithCount = SessionRow & {
   messageCount: number;
   latestMessageContent?: string | null;
+  latestMessageExtract?: string | null;
   latestMessageRole?: string | null;
 };
 
@@ -106,6 +107,23 @@ const PREVIEW_CONTENT_BOUND_CHARS = 4096;
  *  - 解析失败 / 空文本 → null（渲染端隐藏预览行）
  * 换行折叠成空格——卡片预览是流式 3 行 clamp，不保留消息内排版。
  */
+export function finalizePlainPreview(
+  text: string | null | undefined,
+  role: string | null | undefined,
+): string | null {
+  if (!text) return null;
+  let next = text;
+  // 合成 UI 指令行(隐藏续跑 / 图片按钮)不进 sidebar 预览(review P2):它是
+  // role='user' 的正常落库行,但对用户不可见 —— 预览显示隐藏英文指令会暴露
+  // 实现细节。返回 null 与"无预览"同渲染语义。
+  if (isSyntheticTriggerText(next)) return null;
+  if (role === 'assistant') next = stripInternalWebCitations(next);
+  // Strip formatting before the display limit: URLs must not consume the preview budget.
+  const collapsed = markdownPreviewText(next);
+  if (!collapsed) return null;
+  return collapsed.length > PREVIEW_MAX_CHARS ? collapsed.slice(0, PREVIEW_MAX_CHARS) : collapsed;
+}
+
 export function extractMessagePreview(
   raw: string | null | undefined,
   role: string | null | undefined,
@@ -124,16 +142,7 @@ export function extractMessagePreview(
     // 极端情况 content 不是合法 JSON（旧手工写入）——按纯文本兜底
     text = raw;
   }
-  if (!text) return null;
-  // 合成 UI 指令行(隐藏续跑 / 图片按钮)不进 sidebar 预览(review P2):它是
-  // role='user' 的正常落库行,但对用户不可见 —— 预览显示隐藏英文指令会暴露
-  // 实现细节。返回 null 与"无预览"同渲染语义。
-  if (isSyntheticTriggerText(text)) return null;
-  if (role === 'assistant') text = stripInternalWebCitations(text);
-  // Strip formatting before the display limit: URLs must not consume the preview budget.
-  const collapsed = markdownPreviewText(text);
-  if (!collapsed) return null;
-  return collapsed.length > PREVIEW_MAX_CHARS ? collapsed.slice(0, PREVIEW_MAX_CHARS) : collapsed;
+  return finalizePlainPreview(text, role);
 }
 
 /**
@@ -233,10 +242,15 @@ export function sessionToCamel(row: SessionRowWithCount): Session {
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
     _count: { messages: row.messageCount },
-    preview: extractMessagePreview(
-      boundSerializedMessageContent(row.latestMessageContent),
-      row.latestMessageRole,
-    ),
+    preview:
+      row.listPreview != null
+        ? finalizePlainPreview(row.listPreview, row.listPreviewRole)
+        : row.latestMessageExtract != null
+          ? finalizePlainPreview(row.latestMessageExtract, row.latestMessageRole)
+          : extractMessagePreview(
+              boundSerializedMessageContent(row.latestMessageContent),
+              row.latestMessageRole,
+            ),
     summary: row.summary ?? null,
   };
 }

@@ -14,6 +14,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import {
   deriveAgentTaskStatus,
+  type AgentTaskStatus,
   type AgentTaskTerminalStatus,
 } from '@cindy/maker-shared/agent-task';
 
@@ -50,10 +51,13 @@ import {
 const EFFORT_BADGE_LEVELS = new Set<string>(['minimal', ...CODEX_SUBAGENT_EFFORTS]);
 
 interface AgentTaskCardProps {
+  renderItemKey?: string;
   toolCall?: ChatMessage;
   update?: AgentTaskUpdate;
   result?: string;
   persistedStatus?: AgentTaskTerminalStatus;
+  /** Host `subagent_runs` status for this call; see deriveAgentTaskStatus. */
+  durableStatus?: AgentTaskStatus;
   /**
    * subagent-model-chip: 子代理实际跑的模型 raw id,由 MessageStream 用
    * parentToolUseId→model 映射(从子消息 agentMeta 反查)解析后传入,作为
@@ -193,10 +197,12 @@ function readCodexAssignment(sessionId: string, taskId: string): Promise<string 
 }
 
 export function AgentTaskCard({
+  renderItemKey,
   toolCall,
   update,
   result,
   persistedStatus,
+  durableStatus,
   subagentModel,
   sessionId,
 }: AgentTaskCardProps) {
@@ -267,6 +273,7 @@ export function AgentTaskCard({
     ? (update?.status ?? historyFileStatus ?? (result ? 'completed' : 'running'))
     : deriveAgentTaskStatus(update?.status, result, {
         persistedStatus,
+        durableStatus,
         resultIsLaunchReceipt:
           subagentSpawnReceiptName(toolCall?.toolName, toolCall?.toolInput, result) !== undefined
           || subagentSpawnResultIndicatesRunning(toolCall?.toolName, result)
@@ -472,6 +479,7 @@ export function AgentTaskCard({
     // 搜索跳转)靠该锚点滚动定位 —— 普通消息行有,任务卡也必须有,否则面板点
     // Agent/Bash 行会静默无反应。
     <div
+      data-render-item-key={renderItemKey}
       className="flex w-full justify-start"
       {...(toolCall?.clientId ? { 'data-message-client-id': toolCall.clientId } : {})}
     >

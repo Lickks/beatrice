@@ -5,13 +5,13 @@
  * turn-change-set store,按 isAwbBackedSession 口径产出摘要)同一口径。此前这里判
  * isAwbRemoteHostId(窄口径,只认 remoteHostId==='awb'),SSH 项目的 remoteHostId
  * 是具体 host id,于是采集侧已经记下的改动摘要在这里被判成不允许展示 —— 卡片
- * "录了看不到"。直接 import MessageStream 导出的纯 helper(与
+ * "录了看不到"。直接 import useTurnChangeSets 导出的纯 helper(与
  * findLastUserMessageClientId.test.ts 同款模式)。
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { isTurnChangeSetsEnabledForSession } from '../components/chat/MessageStream';
+import { isTurnChangeSetsEnabledForSession } from '../components/chat/useTurnChangeSets';
 
 describe('isTurnChangeSetsEnabledForSession', () => {
   it('本机会话(remoteHostId=null)允许', () => {
