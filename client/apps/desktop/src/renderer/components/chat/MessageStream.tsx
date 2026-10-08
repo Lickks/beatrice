@@ -876,17 +876,6 @@ export function collectTurnFinalAssistantClientIds(messages: readonly ChatMessag
  *   `agent_plan` item in the chat timeline. The composer capsule observes the
  *   latest inline card and only takes over after that card leaves the viewport.
  */
-function deferredWorkContainsClientId(
-  item: Extract<RenderItem, { type: 'work_group' }>,
-  clientId: string,
-): boolean {
-  return (
-    item.deferred?.key
-      ?.split('|')
-      .some((key) => key === `work-${clientId}` || key === `work-summary-${clientId}`) ?? false
-  );
-}
-
 /**
  * 锚点丢失恢复:DB 加载更老历史 prepend 时,若新拉回的末尾是 tool_use 且当前
  * 首段 render item 是 tool_segment,segment 会向前合并吸收这些 toolCall —— 原
@@ -971,16 +960,12 @@ function recoverLostAnchorIdx(items: RenderItem[], lostKey: string): number {
     } else if (it.type === 'work_group') {
       // work_group 可能嵌套完成态时间线 — 老锚点(`seg-${cid}` /
       // `msg-${cid}` / `work-${cid}`)递归落到任一后代即由外组接住。
-      // Remote placeholders can merge and disappear from children; their original
-      // summary identities remain in deferred.key even when the visible key changes.
       if (
         it.key === lostKey ||
         it.key === `work-${lostCid}` ||
-        it.key === `work-summary-${lostCid}` ||
-        deferredWorkContainsClientId(it, lostCid)
+        it.key === `work-summary-${lostCid}`
       )
         return i;
-      // Remote deferred groups retain their key before their children are loaded.
       if (recoverLostAnchorIdx(it.children, lostKey) >= 0) return i;
     } else if (it.type !== 'fork_origin') {
       // tool_media / ghost_card:其 key 派生自 stable message clientId,精确后缀匹配
@@ -2235,12 +2220,7 @@ export function renderItemContainsClientId(item: RenderItem, clientId: string): 
   if (item.type === 'agent_task') return item.toolCall?.clientId === clientId;
   if (item.type === 'agent_plan') return item.sourceClientIds.includes(clientId);
   if (item.type === 'work_group') {
-    // Retained remote identities survive unloaded children; a group key alone
-    // does not prove that a previously rendered child still exists.
-    return (
-      deferredWorkContainsClientId(item, clientId) ||
-      item.children.some((child) => renderItemContainsClientId(child, clientId))
-    );
+    return item.children.some((child) => renderItemContainsClientId(child, clientId));
   }
   return item.key.endsWith(`-${clientId}`);
 }
@@ -2482,8 +2462,7 @@ export function MessageStream({
   const restoreMountedRef = useRef(false);
   const [restoreRevision, setRestoreRevision] = useState(0);
   const restoreCancelledRef = useRef(false);
-  const initialHistoryClearedRef = useRef(historyCleared);
-  if (historyCleared !== initialHistoryClearedRef.current || focusMessageClientId) {
+  if (focusMessageClientId) {
     restoreCancelledRef.current = true;
   }
   useLayoutEffect(() => {
@@ -2813,16 +2792,18 @@ export function MessageStream({
     const cTop = container.getBoundingClientRect().top;
     const children = items.children;
     for (let i = 0; i < children.length; i++) {
-      const rect = (children[i] as HTMLElement).getBoundingClientRect();
+      const itemElement = children[i] as HTMLElement;
+      const rect = itemElement.getBoundingClientRect();
       // 第一条「底边还在容器顶边下方」的 item = 正好跨过视口顶边的那条。
       if (rect.height > 0 && rect.bottom - cTop > 0) {
         const key = children[i].getAttribute('data-render-item-key');
         if (!key) return null;
         const snapshot: ViewportTopSnapshot = {
           viewportTopKey: key,
+          // Negative offsets retain top padding or a gap above the first visible
+          // row; clamping to zero pulls that row to the viewport edge on prepend.
           offset: cTop - rect.top,
         };
-        const itemElement = children[i] as HTMLElement;
         const childAnchor = pickIntersectingChildAnchor(
           Array.from(
             [itemElement, ...itemElement.querySelectorAll<HTMLElement>('[data-message-client-id]')],
@@ -2855,7 +2836,24 @@ export function MessageStream({
   }, []);
   // 量测并写入「删除前快照」，返回结果供同帧复用。用户滚动、非贴底程序化跳转与
   // focus 落定经它刷新；贴底态由 auto-follow 接管，无需快照。
-  const refreshViewportAnchor = useCallback((): ViewportTopSnapshot | null => {
+  const refreshViewportAnchor = useCallback((preserveAligned = false): ViewportTopSnapshot | null => {
+    const previous = lastViewportTopRef.current;
+    const container = scrollRef.current;
+    if (preserveAligned && previous && container) {
+      const target = previous.messageClientId
+        ? queryMessageElement(container, previous.messageClientId)
+        : findRenderItemElement(itemsRef.current, previous.viewportTopKey);
+      const rect = target?.getBoundingClientRect();
+      const viewport = container.getBoundingClientRect();
+      const offset = previous.messageClientId ? previous.messageOffset ?? 0 : previous.offset;
+      // Native anchoring also emits scroll events during prepend/size settling.
+      // An already aligned reading row must not be replaced by a new offscreen
+      // row whose content-visibility estimate temporarily crosses the top edge.
+      if (
+        rect && rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom
+        && viewportAnchorCorrection(viewport.top, rect.top, offset) === 0
+      ) return previous;
+    }
     const measured = measureViewportTop();
     if (measured) lastViewportTopRef.current = measured;
     return measured;
@@ -3549,7 +3547,6 @@ export function MessageStream({
     allRenderItems,
     visibleRenderItems,
     historyLoaded,
-    historyCleared,
     firstMountDeferred,
     sessionId,
     restoreRevision,
@@ -3562,7 +3559,7 @@ export function MessageStream({
     (includeHeights = false) => {
       // Do not overwrite the reading position with the temporary tail while loading it.
       if (restoringRef.current && restoreLoadRef.current !== 'settled') return;
-      const measured = refreshViewportAnchor();
+      const measured = refreshViewportAnchor(true);
       if (!sessionId || !measured) return;
       const items = itemsRef.current;
       let itemHeights: SessionScrollSnapshot['itemHeights'];
@@ -3988,7 +3985,7 @@ export function MessageStream({
       if (chipJumpGenerationRef.current !== null) return;
       if (!programmaticScrollRef.current) return;
       const generation = programmaticScrollGenerationRef.current;
-      if (finishProgrammaticScroll(generation) === false) refreshViewportAnchor();
+      if (finishProgrammaticScroll(generation) === false) refreshViewportAnchor(true);
     };
     root.addEventListener('scrollend', onScrollEnd);
     return () => root.removeEventListener('scrollend', onScrollEnd);
@@ -4688,7 +4685,9 @@ export function MessageStream({
         const rebased: ViewportTopSnapshot = {
           ...snapshot,
           viewportTopKey: recoveredKey,
-          offset: 0,
+          // A prepended page can rename a surviving work group. Preserve its
+          // measured offset instead of treating it as a newly selected row.
+          offset: snapshot.offset,
           ...(recoverableMessageExists
             ? {
                 messageClientId: recoverableMessageClientId,
@@ -4698,7 +4697,7 @@ export function MessageStream({
         };
         lastViewportTopRef.current = rebased;
         if (!windowAnchorLost && !programmaticScrollRef.current && !isLoadingMore) {
-          restoreViewportSnapshot(rebased, 0);
+          restoreViewportSnapshot(rebased);
         }
       }
       if (!windowAnchorLost && !programmaticScrollRef.current && !isLoadingMore) return;
@@ -5479,7 +5478,7 @@ export function MessageStream({
             >
               <div
                 ref={contentRef}
-                className="mx-auto w-full pt-7"
+                className="relative mx-auto w-full pt-7"
                 style={{
                   paddingBottom: resolvedBottomPadding,
                   // Match the input overlay's width so chat content + input box
@@ -5488,9 +5487,10 @@ export function MessageStream({
                   maxWidth: contentWidth ?? 880,
                 }}
               >
-                {/* F-SYNC-2: Loading spinner at top */}
+                {/* Keep pagination feedback inside the existing top padding so
+                    toggling it never changes message positions or scrollHeight. */}
                 {isLoadingMore && (
-                  <div className="flex items-center justify-center pb-4">
+                  <div className="pointer-events-none absolute inset-x-0 top-1 flex items-center justify-center">
                     <Spinner size={20} className="text-[var(--msg-tool-text)]" />
                   </div>
                 )}
