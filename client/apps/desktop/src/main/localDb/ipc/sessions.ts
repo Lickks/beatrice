@@ -64,6 +64,7 @@ import { removeTurnChangeSetsForSession } from '../../turn-change-set/store.js';
 import { quiesceSessionBeforeWorktreeRecycle } from './sessionRemovalOperations.js';
 import { withSessionRouteLock, withSessionRouteLocks } from '../sessionRouteLock.js';
 import { broadcastSubagentRunsInvalidated } from './subagentRuns.js';
+import { compactSessionToolResultsBestEffort } from '../toolResultCompaction.js';
 
 const log = createLogger('sessions');
 const REMOTE_EDITABLE_META = new Set(['status', 'title', 'pinnedAt']);
@@ -90,6 +91,17 @@ function readCurrentDbClientUserId(): string | null {
   }
 }
 
+function compactTerminalSessionToolResults(
+  client: DbClient,
+  sessionId: string,
+  status: unknown,
+): void {
+  if (status !== 'archived' && status !== 'deleted') return;
+  void compactSessionToolResultsBestEffort({
+    client,
+    sessionId,
+  });
+}
 type OwnerScope = ReturnType<typeof broadcastTap.captureDataOwnerBroadcastScope> | null;
 export interface SessionRecycleScope {
   ownerScope: OwnerScope;
@@ -1493,7 +1505,8 @@ export function registerSessionIpc(
     const sid = requireString(id, 'id');
     const ownerScope = captureOwnerScope();
     const p = requireObject(patch, 'patch');
-    const db = getDbClient().drizzle;
+    const dbClient = getDbClient();
+    const db = dbClient.drizzle;
     if (p.workspaceKind !== undefined) {
       const value = p.workspaceKind;
       if (value !== 'project' && value !== 'dialogue') {
@@ -1702,6 +1715,7 @@ export function registerSessionIpc(
     scheduleWorktreeRecycleForStatusChange(sid, p.status, { ownerScope, mediaDb: db });
     notifyGhostSessionStatusChange(sid, p.status, updated.workingDir);
     removeHookAttachmentDir(sid, p.status);
+    compactTerminalSessionToolResults(dbClient, sid, p.status);
     return updated;
   });
 
@@ -1833,7 +1847,8 @@ export async function patchSessionMetaInDb(
     throwIpcError('INVALID_PARAMS', 'title must be a string');
   }
 
-  const db = getDbClient().drizzle;
+  const dbClient = getDbClient();
+  const db = dbClient.drizzle;
   const setObj = sessionPatchToRow(patch, { bumpUpdatedAt: false });
   // 控制端远程改名走这条,与本机改名同口径(同样先记号后写库)。
   if (patch.title !== undefined) noteUserTitleWritten(sessionId);
@@ -1884,6 +1899,7 @@ export async function patchSessionMetaInDb(
       m.maybeGenerateSessionTaskSummary(sessionId, { force: true }),
     );
   }
+  compactTerminalSessionToolResults(dbClient, sessionId, patch.status);
   return updated;
 }
 
@@ -2007,6 +2023,9 @@ export async function setSessionsStatusInDb(
       throw err;
     }),
   );
+  for (const item of applied) {
+    compactTerminalSessionToolResults(dbClient, item.sessionId, item.status);
+  }
   if (!isOwnerScopeCurrent(ownerScope))
     return applied.map((item) => ({
       sessionId: item.sessionId,

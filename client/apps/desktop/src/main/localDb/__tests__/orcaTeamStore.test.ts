@@ -10,6 +10,7 @@ import * as schema from '../schema.js';
 const h = vi.hoisted(() => ({
   tapWindowBroadcast: vi.fn(),
   notifyAgentIslandSessionPatch: vi.fn(),
+  compactSessionToolResultsBestEffort: vi.fn(async () => undefined),
 }));
 
 vi.mock('electron', () => ({
@@ -23,6 +24,9 @@ vi.mock('../../device-link/broadcast-tap.js', () => ({
 }));
 vi.mock('../agentIslandSessionPatch.js', () => ({
   notifyAgentIslandSessionPatch: h.notifyAgentIslandSessionPatch,
+}));
+vi.mock('../toolResultCompaction.js', () => ({
+  compactSessionToolResultsBestEffort: h.compactSessionToolResultsBestEffort,
 }));
 
 describe('orcaTeamStore', () => {
@@ -104,6 +108,15 @@ describe('orcaTeamStore', () => {
     expect(h.notifyAgentIslandSessionPatch).toHaveBeenCalledWith('worker-session-2', {
       status: 'archived',
     });
+    expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledTimes(2);
+    expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledWith({
+      client,
+      sessionId: 'worker-session-1',
+    });
+    expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledWith({
+      client,
+      sessionId: 'worker-session-2',
+    });
   });
 
   it('never archives or broadcasts a worker task that is already deleted', async () => {
@@ -127,6 +140,7 @@ describe('orcaTeamStore', () => {
       sessionId: 'worker-session-2',
       patch: { status: 'archived' },
     });
+    expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledTimes(1);
   });
 
   it('reconciles only still-active workers from inactive teams', async () => {
@@ -153,6 +167,45 @@ describe('orcaTeamStore', () => {
       { id: 'worker-session-1', status: 'archived' },
       { id: 'worker-session-2', status: 'deleted' },
     ]);
+    expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledWith({
+      client,
+      sessionId: 'worker-session-1',
+    });
+  });
+
+  it('compacts a single archived worker session and skips deleted workers', async () => {
+    const { archiveSingleWorkerSession } = await import('../orcaTeamStore.js');
+    const client = createTestDbClient();
+    setCurrentDbClient(client, 'test-user');
+    await seedOrcaWorkers(client);
+
+    await archiveSingleWorkerSession('worker-session-1');
+    expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledWith({
+      client,
+      sessionId: 'worker-session-1',
+    });
+
+    h.compactSessionToolResultsBestEffort.mockClear();
+    await client.exec('UPDATE sessions SET status = ? WHERE id = ?', [
+      'deleted',
+      'worker-session-2',
+    ]);
+    await archiveSingleWorkerSession('worker-session-2');
+    expect(h.compactSessionToolResultsBestEffort).not.toHaveBeenCalled();
+  });
+
+  it('compacts a worker task after removeWorker archives it', async () => {
+    const { removeWorker } = await import('../orcaTeamStore.js');
+    const client = createTestDbClient();
+    setCurrentDbClient(client, 'test-user');
+    await seedOrcaWorkers(client);
+
+    await removeWorker('worker-1');
+
+    expect(h.compactSessionToolResultsBestEffort).toHaveBeenCalledWith({
+      client,
+      sessionId: 'worker-session-1',
+    });
   });
 
   it('preserves Pi worker identity in Orca projections', async () => {
@@ -268,6 +321,7 @@ describe('orcaTeamStore', () => {
         codex_history_has_product_prompt INTEGER,
         codex_plan_json TEXT,
         extra_dirs TEXT NOT NULL DEFAULT '[]',
+        writable_dirs TEXT NOT NULL DEFAULT '[]',
         remote_host_id TEXT,
         provider_id TEXT,
         active_turn_started_at INTEGER,

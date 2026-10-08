@@ -64,6 +64,7 @@ beforeEach(() => {
       orca_role TEXT,
       source TEXT,
       extra_dirs TEXT,
+      writable_dirs TEXT,
       codex_history_has_product_prompt INTEGER,
       cleared_at INTEGER,
       user_send_at INTEGER,

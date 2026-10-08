@@ -31,6 +31,7 @@ function createTables(db: Database.Database): void {
       orca_role TEXT,
       source TEXT NOT NULL DEFAULT 'desktop',
       extra_dirs TEXT NOT NULL DEFAULT '[]',
+      writable_dirs TEXT NOT NULL DEFAULT '[]',
       codex_history_has_product_prompt INTEGER,
       cleared_at INTEGER,
       user_send_at INTEGER,

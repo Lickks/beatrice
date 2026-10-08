@@ -42,6 +42,13 @@ export interface MakerSessionCreateOpts extends CreateSessionOptions {
    */
   extraDirs?: string[];
   /**
+   * 用户逐目录明确授予的附加可读写目录；不从 extraDirs 推导。两引擎的 spawn
+   * 配置与 setWritableDirs 运行时接线未接入前，本字段只落库、不生效
+   * （main/maker-ipc/{writableDirectoryPickerGrant,remoteDirectoryGrantUpdate}.ts
+   * 与 localDb schema/mapper 已就绪，spawn 侧对接见对应引擎 owner）。
+   */
+  writableDirs?: string[];
+  /**
    * 远端目标 host id。非空表示 session 跑在远端机器上，workingDir 必须是远端路径。
    * 目前仅 Codex 支持，Claude session 会忽略。
    */

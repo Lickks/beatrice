@@ -6323,6 +6323,7 @@
       "promptSend": "보내기",
       "promptCancel": "취소"
     },
+    "toolResultCompacted": "보관 후 전체 도구 출력이 해제되었습니다 (원래 크기 {{size}})",
     "agentActionRow": {
       "noContent": "표시할 내용이 없음",
       "fileChange": {

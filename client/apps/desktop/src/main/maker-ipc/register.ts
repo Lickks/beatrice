@@ -30,7 +30,7 @@ import type {
 } from '@cindy/maker-core';
 // AWB 附件 staging 按引擎分叉:图片留本机路径(桌面端内联)还是改写成工作区路径
 // (Server 自己读)。判据在 maker-core,这里只消费,不自己拼引擎判断。
-import { agentInlinesControllerImageBytes } from '@cindy/maker-core';
+import { AUTO_REVIEW_SOURCE_CONTENT, agentInlinesControllerImageBytes } from '@cindy/maker-core';
 import { createId } from '@paralleldrive/cuid2';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
@@ -443,6 +443,8 @@ import {
   sealAssistantBlockForLateFinal,
   markAutoResumeOutcome,
   onTurnErrorEvent,
+  releaseReservedTurnErrorPersistId,
+  reserveTurnErrorPersistId,
   prepareSyntheticToolEventForBroadcast,
   resetTurnPersistState,
   saveTurnStartedAtForDeferred,
@@ -4238,8 +4240,8 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       // F1-a Phase 2: assistant 文本持久化收口 main 单点(根除多窗各落一份的重复)。
       // 在 onEvent 同步路径只做 O(1):为在飞 assistant 分配 / 复用 persistId、累积全文,
       // 把 persistId 盖进广播 payload 让 renderer 在途气泡用同一 id;真正落库走模块内
-      // 异步队列、不在此同步执行(规则19 热路径)。其它消息类型的 persistId 暂为
-      // undefined,renderer 继续走原逻辑(后续 Phase 收口 tool_use / tool_result 等)。
+      // 异步队列、不在此同步执行(规则19 热路径)。终止型 error 同样在广播前预留 persistId
+      // (O(1) createId,不 flush、不写库),让 live 横幅与事后 error 行绑定同一 id。
       const eventAgentMeta = (event as { agentMeta?: AgentMeta | null }).agentMeta ?? null;
       // 跟踪会话最近一次非空 agentMeta(镜像 renderer state.lastAgentMeta),给 interaction
       // 边界 flush 当兜底锚点,保 agent_meta 不丢(rewind/fork)。
@@ -4275,7 +4277,12 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         }
         persistId = onAssistantTextEvent(
           session.id,
-          event.data as { text?: unknown; isFinal?: unknown },
+          event.data as {
+            text?: unknown;
+            isFinal?: unknown;
+            isFullText?: unknown;
+            agentMessageId?: unknown;
+          },
           eventAgentMeta,
         );
       } else if (event.type === 'tool_use') {
@@ -4371,6 +4378,30 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       // 先 broadcast 保 UI 实时性,再 flush(flush 只入队、不阻塞)。
       // Keep the raw event for main-side coordination/persistence, but only
       // cross renderer/device-link boundaries with the redacted copy.
+      // 与下方 autoResumeSuppressesPersist 同判据,但必须在广播前就算出来:
+      // 热路径测试以 `const autoResumeSuppressesPersist` 为 flush 边界,不能把那条
+      // const 提前。预留 persistId 只看这份,真正写库仍走广播后的那份。
+      const autoResumeWouldSuppressPersist =
+        event.type === 'error' &&
+        (agentInputCoordinatorHolder?.isAutoResumePending(session.id) === true ||
+          agentInputCoordinatorHolder?.isAutoResumeDeferred(session.id) === true);
+      if (
+        event.type === 'error' &&
+        isTerminalTurnErrorEvent(event) &&
+        !isPlannedUpgradeClose &&
+        !isRemoteAuthRetry &&
+        !autoResumeWouldSuppressPersist
+      ) {
+        persistId = reserveTurnErrorPersistId(
+          session.id,
+          attributedEvent.data as {
+            message?: unknown;
+            reason?: unknown;
+            sdkError?: unknown;
+          } | null,
+          eventAgentMeta,
+        );
+      }
       broadcastToAllWindows(MAKER_PUSH.EVENT, {
         sessionId: session.id,
         event: broadcastEvent,
@@ -4526,7 +4557,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               sdkError?: unknown;
             } | null,
             eventAgentMeta,
+            persistId,
           );
+        } else if (persistId) {
+          releaseReservedTurnErrorPersistId(session.id, persistId);
         }
         // 压住的错误详情必须在这里存一份:决策推迟场景下 onResumableTurnError 还没被调用过
         // (它自己那份 set 发生在接管成立时),不存就无从补落。同 clientId 内容,覆盖无害。
@@ -5230,13 +5264,18 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             completionTokens?: number;
             reasoningTokens?: number;
             cachedTokens?: number;
+            cacheCreationTokens?: number;
             durationMs?: number;
             turnDurationMs?: number;
           };
           const promptTokens = Number(u.promptTokens) || 0;
           const completionTokens = Number(u.completionTokens) || 0;
           const cachedTokens = Number(u.cachedTokens) || 0;
-          void recordSessionTurnTokens(session.id, promptTokens + completionTokens + cachedTokens);
+          const cacheCreationTokens = Number(u.cacheCreationTokens) || 0;
+          void recordSessionTurnTokens(
+            session.id,
+            promptTokens + completionTokens + cachedTokens + cacheCreationTokens,
+          );
           // 先落 daily_model_usage token 行, 再等价格表补 API cost。首页 usage push 会在
           // ~2s 后刷新, 不能让冷价格表 / 离线 fetch 把模型 token 行延后到刷新之后。
           // 后续 cost-only 增量不会重复累计 token。
@@ -5300,7 +5339,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               inputTokensDelta: promptTokens,
               outputTokensDelta: completionTokens,
               cacheReadTokensDelta: cachedTokens,
-              cacheCreateTokensDelta: 0,
+              cacheCreateTokensDelta: cacheCreationTokens,
             }).finally(() => rebroadcastCodexTodayUsage());
 
             // Codex SDK 不报 $, 用价格表折算。普通模型 + oauth(订阅)显示为 token 价值;api 模式和 codex/
@@ -5316,7 +5355,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               inputTokens: promptTokens,
               outputTokens: completionTokens,
               cacheReadTokens: cachedTokens,
-              cacheCreateTokens: 0,
+              cacheCreateTokens: cacheCreationTokens,
               model: turnModel,
               durationMs: u.durationMs,
               turnDurationMs: u.turnDurationMs,
@@ -11397,6 +11436,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
     await assertReviewExternalInputAllowed(sessionId);
     const so = (sendOpts ?? {}) as {
+      readonly [AUTO_REVIEW_SOURCE_CONTENT]?: string;
       messageUuid?: string;
       userName?: string;
       signal?: AbortSignal;
@@ -11493,6 +11533,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       assertCurrentInputGeneration(sessionId, readExpectedInputGeneration(sendOpts));
       sess = readCurrentSteerSession();
       const steerResult = await sess.steer(steerPayload as never, {
+        ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
+          ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
+          : {}),
         logTitle: meta?.title,
         messageUuid: so.messageUuid,
         userName: so.userName,
@@ -11551,6 +11594,28 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         message,
         attachMainOwnedInputBoundary(stripMainOnlySendOpts(sendOpts), boundaryStamp),
       );
+    },
+  );
+
+  // #4513: session 双时间戳「疑似中断」是纯 DB 启发式,对任何在飞 turn 都成立;
+  // renderer 的运行态抑制依赖 status(isRunning) 事件,而消息流与状态流是两条通道,
+  // 事件可能缺失/迟到(协同 worker 视图实测复现)。这里把 main 侧权威运行态暴露
+  // 给 renderer 做一次真值回填:tracker 由 status/done/终止型 error 事件维护,
+  // 再叠加 live runtime 的 isTurnRunning 兜底。进程内存态重启后自然清空,
+  // 不会把「真中断」误报成在飞。
+  ipcMain.handle(
+    MAKER_INVOKE.SESSION_TURN_ACTIVE,
+    (event, sessionId: unknown): { inTurn: boolean } => {
+      assertTrustedAppRendererEvent(event);
+      if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        throwIpcError('INVALID_PARAMS', 'sessionId required');
+      }
+      const live = getMakerIfReady()?.getSession(sessionId);
+      return {
+        inTurn:
+          sessionTurnActivityTracker.isSessionInTurn(sessionId) ||
+          live?.isTurnRunning() === true,
+      };
     },
   );
 
@@ -13670,8 +13735,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         agentMetaRaw != null && typeof agentMetaRaw === 'object'
           ? (agentMetaRaw as AgentMeta)
           : null;
-      onTurnErrorEvent(sid, errData, agentMeta);
+      const persistId = onTurnErrorEvent(sid, errData, agentMeta);
       getAgentIslandService()?.resolveDeferredRemoteAuthRetryError(sid);
+      return persistId;
     },
   );
 

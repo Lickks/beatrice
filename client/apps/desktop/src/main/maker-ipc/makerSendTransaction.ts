@@ -1,4 +1,5 @@
 import {
+  AUTO_REVIEW_SOURCE_CONTENT,
   CodexResumePreparationBlockedError,
   type AgentKind,
   type SessionSendOptions,
@@ -40,6 +41,8 @@ type IpcUserMessage =
   string | { type: 'user'; content: string | Array<{ type: string; [k: string]: unknown }> };
 
 type MakerSendOptions = {
+  /** coordinator 派发的用户原始消息内容，原样交给 Session 的 auto-review 意图来源。 */
+  readonly [AUTO_REVIEW_SOURCE_CONTENT]?: UserMessage['content'];
   messageUuid?: string;
   userName?: string;
   throwOnStartFailure?: boolean;
@@ -1022,6 +1025,9 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ? Math.max(0, Date.now() - 1)
           : null;
         const sendResult = await sess.send(outgoing as never, {
+          ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
+            ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
+            : {}),
           logTitle: meta?.title,
           messageUuid: so.messageUuid,
           userName: so.userName,

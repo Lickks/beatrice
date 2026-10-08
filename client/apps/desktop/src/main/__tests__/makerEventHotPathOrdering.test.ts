@@ -233,10 +233,16 @@ describe('maker:event hot path ordering', () => {
     expect(wireSessionSource).toContain('isRemoteAuthRetry = isRemoteAuthRetryErrorEvent(session, event);');
     expect(deferredHandler).toBeTruthy();
     expect(deferredHandler).toContain('getAgentIslandService()?.resolveDeferredRemoteAuthRetryError(sid);');
+    expect(deferredHandler).toContain('return persistId;');
     expectOrder(
       deferredHandler ?? '',
       'onTurnErrorEvent(sid, errData, agentMeta);',
       'getAgentIslandService()?.resolveDeferredRemoteAuthRetryError(sid);',
+    );
+    expectOrder(
+      deferredHandler ?? '',
+      'getAgentIslandService()?.resolveDeferredRemoteAuthRetryError(sid);',
+      'return persistId;',
     );
   });
 
@@ -410,6 +416,28 @@ describe('maker:event hot path ordering', () => {
       'isSuccessfulCodexDoneEventData(event.data)',
       'markAssistantTurnFailed(session.id, turnBoundaryAssistantPersistId)',
     );
+  });
+
+  it('reserves terminal error persistId before EVENT broadcast and writes after', () => {
+    const wireSessionSource = extractWireSessionSource();
+    expectOrder(
+      wireSessionSource,
+      'persistId = reserveTurnErrorPersistId(',
+      'broadcastToAllWindows(MAKER_PUSH.EVENT',
+    );
+    expectOrder(
+      wireSessionSource,
+      'broadcastToAllWindows(MAKER_PUSH.EVENT',
+      'onTurnErrorEvent(',
+    );
+    expect(wireSessionSource).toContain('const autoResumeWouldSuppressPersist');
+    const persistBoundaryStart = wireSessionSource.indexOf(
+      'let turnAssistantPersistId: string | undefined;',
+    );
+    expect(persistBoundaryStart).toBeGreaterThanOrEqual(0);
+    expect(
+      wireSessionSource.indexOf('const autoResumeSuppressesPersist', persistBoundaryStart),
+    ).toBeGreaterThan(persistBoundaryStart);
   });
 
   it('rejects stale Agent Island interactions before renderer delivery', () => {
@@ -848,7 +876,7 @@ describe('maker:event hot path ordering', () => {
     expect(codexDoneSource).toContain('void recordTurnSpend(money);');
     expect(codexDoneSource).toContain('void recordSessionTurnSpend(session.id, money);');
     expect(codexDoneSource).toMatch(
-      /await recordModelTurnUsage\(\{\s*agentKind: 'codex',\s*model: modelUsageKey,\s*inputTokensDelta: promptTokens,\s*outputTokensDelta: completionTokens,\s*cacheReadTokensDelta: cachedTokens,\s*cacheCreateTokensDelta: 0,\s*\}\)\.finally\(\(\) => rebroadcastCodexTodayUsage\(\)\);[\s\S]*?const pricing = isSubscriptionValue/,
+      /await recordModelTurnUsage\(\{\s*agentKind: 'codex',\s*model: modelUsageKey,\s*inputTokensDelta: promptTokens,\s*outputTokensDelta: completionTokens,\s*cacheReadTokensDelta: cachedTokens,\s*cacheCreateTokensDelta: cacheCreationTokens,\s*\}\)\.finally\(\(\) => rebroadcastCodexTodayUsage\(\)\);[\s\S]*?const pricing = isSubscriptionValue/,
     );
     expect(codexDoneSource).toMatch(
       /await recordModelTurnUsage\(\{\s*agentKind: 'codex',\s*model: modelUsageKey,\s*money,\s*inputTokensDelta: 0,\s*outputTokensDelta: 0,\s*cacheReadTokensDelta: 0,\s*cacheCreateTokensDelta: 0,\s*\}\);/,

@@ -1319,11 +1319,12 @@ export interface StartSessionOptions {
 }
 
 /**
- * 本次 send 的用户原始内容(Session 把图片替换成生成描述之前)。Symbol 键过不了
- * Electron 结构化克隆边界,Renderer 伪造不出来;Auto 审阅只拿它作为用户授权依据,
- * 生成的图片描述不能续期授权。
+ * 用户本人写下的原始消息内容：Host 在插件改写、引用投影、交接前缀、手机提示等装饰之前
+ * 捕获，Session 把图片替换成生成描述之前也保留这一份。只用作 auto-review 的用户授权
+ * 依据，不进 wire；生成的图片描述与装饰文本都不能续期授权。Symbol 键过不了 IPC 的
+ * structured clone，renderer / device-link 无法伪造；缺省时引擎回退到 message.content。
  */
-export const AUTO_REVIEW_SOURCE_CONTENT = Symbol('cindy.auto-review-source-content');
+export const AUTO_REVIEW_SOURCE_CONTENT = Symbol('beatrice.auto-review-source-content');
 
 /**
  * Session.send / handle.send 的可选附加项。
