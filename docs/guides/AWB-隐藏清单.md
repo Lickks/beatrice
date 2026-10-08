@@ -25,6 +25,7 @@
 | 远程控制 | 「我的设备」（device-link） | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
 | 远程控制 · SSH | 读本机 `~/.ssh` 的 RemoteSection | `isAwbProductModeEnabled()` 时 `RemoteControlSection` 渲染 `AwbRemoteHostsSection`（读写 Server 当前 operator 的 `$HOME/.ssh`），不读本机桌面 `~/.ssh` |
 | 连接 · 内置工具 | 飞书机器人 / Personal WeChat / Slack / 协同模式 / SSH Remote(`cindy_ssh`) | `builtin-plugins.ts` 的 `AWB_HIDDEN_PLUGIN_IDS`：产品模式下这五个既不进 registry（工具列表里没有），也不进 `BUILTIN_LIZI_MCP_IDS`（MCP provider 根本不构造）。SSH Remote 这个开关本来就不控制 AWB 会话——两个引擎的 AWB 接线都无条件注入 `beatrice_ssh`，不读这个开关，藏掉的是一个原本就没用的假开关 |
+| 设置搜索 | 上表产品模式不渲染的分区（协同、Agent 资源、Git 安全点、实验功能、保持唤醒、通讯录、终端 Shell、我的设备、读本机 `~/.ssh` 的 SSH）与「添加供应商」 | 各分区旁 `*.settings-search.ts` 的条目用 `isVisible: () => !isAwbProductModeEnabled()` 剔除；藏新分区时同步给它的搜索条目加这条门禁，否则能搜到、跳过去是空的 |
 
 ## 其它入口
 
@@ -37,6 +38,7 @@
 | 自动化任务 · 脚本模式 | 可调用能力（Jira / 飞书 / 派发）+ Cindy 协议说明 | `ScheduleFormDialog` 不渲染选择器；`buildScriptConfig` 强制 `capabilities=[]` |
 | 自动化任务 · 项目下拉 | 「选择其他项目文件夹」本机浏览/上传 | `ScheduleChips.ProjectChip` 产品模式传 `hideLocalWorkspaceActions`；新建工作区走侧栏上传 |
 | 模型下拉 | 「添加模型 / 连接来源」跳本机供应商页 | `ModelSelector` 在产品模式下丢掉 `onNavigateToProviders` |
+| 模型下拉 | 来源断开时的「重新连接来源」 | `ChatInput` 对 AWB / SSH 会话不传 `onReconnectSource`；模型来自 Server，没有本机来源可重连 |
 | 新建 / 添加远程 | device-link 对端设备目标 | AWB 编译 flavor 不装载 device-link runtime；本机空目录项目被 `requireRemoteWorkspace` 拦截 |
 | 新建对话首屏 / 会话顶部 | 「连接供应商」引导卡与引导条 | `useProviderOnboarding` 的 `visible` 判定含 `isAwbProductModeEnabled()`；模型来自 Server catalog，本机供应商目录恒为零连接，不加门禁则每个新用户首屏必现 |
 | 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |
