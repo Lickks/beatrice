@@ -1,7 +1,9 @@
 import {
   AUTO_REVIEW_SOURCE_CONTENT,
+  AUTO_REVIEW_USER_INTENT,
   CodexResumePreparationBlockedError,
   type AgentKind,
+  type AutoReviewUserIntent,
   type SessionSendOptions,
   type SessionSendResult,
   type UserMessage,
@@ -34,6 +36,7 @@ import {
 import { getResolvedMainLocale } from '../i18n.js';
 import { buildUiLanguageErrorNote, turnUiLanguageFromSendOpts } from './uiLanguageErrorNote.js';
 import type { MakerSessionCreateOpts } from './sessionRequest.js';
+import { restoreAutoReviewUserIntent, type AutoReviewHistoryMessage } from './autoReviewUserIntent.js';
 
 type CreateOpts = MakerSessionCreateOpts;
 
@@ -129,6 +132,8 @@ export interface MakerSendTransactionDeps {
   getSession(sessionId: string): MakerSendTransactionSession | undefined | null;
   closeSession(sessionId: string): Promise<void>;
   getSessionMeta(sessionId: string): Promise<{ title?: string } | null>;
+  /** 授权历史：与原生上下文交接同一份按 clear / rewind 过滤的本地记录。 */
+  readAutoReviewHistory(sessionId: string): Promise<AutoReviewHistoryMessage[]>;
   ensureRemoteReadyForSessionStart(params: {
     session?: { agentKind: AgentKind; remoteHostId: string | null } | null;
     createOpts?: unknown;
@@ -933,6 +938,26 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         : withMobileNote;
       const meta = await deps.getSessionMeta(sessionId).catch(() => null);
       let persistUserMessage = readPersistUserMessageOption(so);
+      // coordinator 派发时从落库正文取出的用户原文；只有它能证明是用户本人此刻写下的。
+      const trustedUserText = typeof so[AUTO_REVIEW_SOURCE_CONTENT] === 'string'
+        ? so[AUTO_REVIEW_SOURCE_CONTENT] as string
+        : undefined;
+      // 普通用户 turn 从本地历史恢复授权：会话重建 / 冷启动后引擎没有累积意图，
+      // 此前的限制与撤回必须跟着恢复，助手交接与装饰文本不算用户同意。
+      let restoredAutoReviewIntent: AutoReviewUserIntent | undefined;
+      if (isOrdinaryUserTurn && trustedUserText !== undefined) {
+        let history: AutoReviewHistoryMessage[] = [];
+        try {
+          history = await deps.readAutoReviewHistory(sessionId);
+        } catch {
+          deps.log.warn('auto-review user history unavailable', { sessionId });
+        }
+        restoredAutoReviewIntent = restoreAutoReviewUserIntent(history, {
+          clientId: persistUserMessage?.clientId ?? '',
+          content: persistUserMessage?.content ?? { text: trustedUserText },
+          authoredText: trustedUserText,
+        });
+      }
       const topLevelClearBoundary = normalizeExpectedClearBoundary(so.expectedClearBoundaryMs);
       const topLevelInputGeneration = normalizeExpectedInputGeneration(so.expectedInputGeneration);
       if (
@@ -1028,6 +1053,9 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
             ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
             : {}),
+          ...(restoredAutoReviewIntent !== undefined
+            ? { [AUTO_REVIEW_USER_INTENT]: restoredAutoReviewIntent }
+            : {}),
           logTitle: meta?.title,
           messageUuid: so.messageUuid,
           userName: so.userName,
@@ -1093,6 +1121,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                       content: persistUserMessage.content,
                       agentMeta: {
                         uuid: so.messageUuid,
+                        ...(trustedUserText !== undefined ? { autoReviewUserText: trustedUserText } : {}),
                         sdkSessionId: persistUserMessage.sdkSessionId,
                         ...(persistUserMessage.delivery
                           ? { delivery: persistUserMessage.delivery }

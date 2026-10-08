@@ -1,5 +1,8 @@
 import {
+  AUTO_REVIEW_SOURCE_CONTENT,
+  AUTO_REVIEW_USER_INTENT,
   CodexResumePreparationBlockedError,
+  appendAutoReviewUserIntent,
   type AgentKind,
   type SessionSendOptions,
   type SessionSendResult,
@@ -56,6 +59,7 @@ function createDeps(overrides: Partial<MakerSendTransactionDeps> = {}) {
     getSession: vi.fn((sessionId: string) => (sessionId === session.id ? session : undefined)),
     closeSession: vi.fn(async () => {}),
     getSessionMeta: vi.fn(async () => ({ title: '现有会话' })),
+    readAutoReviewHistory: vi.fn(async () => []),
     ensureRemoteReadyForSessionStart: vi.fn(async () => {}),
     checkWorkDirExists: vi.fn(async () => true),
     isOrcaMcpHydrated: vi.fn(() => true),
@@ -1467,6 +1471,69 @@ describe('mobile client prompt note', () => {
       { type: 'user', content: '/compact' },
       expect.anything(),
     );
+  });
+});
+
+describe('auto-review authorization restore', () => {
+  const intentText = (value: unknown): string => typeof value === 'string' ? value : JSON.stringify(value);
+
+  it('keeps the current instruction for a new image while discarding the old target', async () => {
+    const { deps, session } = createDeps();
+    await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', {
+      type: 'user', content: [{ type: 'text', text: '修改这张图片。' }, { type: 'image', path: '/image.png' }],
+    }, undefined, {
+      [AUTO_REVIEW_SOURCE_CONTENT]: '修改这张图片。',
+      persistUserMessage: { clientId: 'current', content: JSON.stringify({ text: '修改这张图片。', images: ['/image.png'] }) },
+    });
+    const opts = vi.mocked(session.send).mock.calls[0]![1]!;
+    expect(appendAutoReviewUserIntent('Send the old image.', 'decorated', opts)).toBe('修改这张图片。');
+  });
+
+  it.each([false, true])('restores owner intent independently of a handoff (pending=%s)', async (handoff) => {
+    const { deps, session } = createDeps({
+      peekPendingHandoff: vi.fn(async () => handoff ? 'assistant handoff '.repeat(500) : null),
+      readAutoReviewHistory: vi.fn(async () => [{
+        clientId: 'earlier', role: 'user', content: { text: '修复未读状态，不要部署。' },
+        agentMeta: { delivery: 'turn', autoReviewUserText: '修复未读状态，不要部署。' },
+      }]),
+    });
+    await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', { type: 'user', content: '修吧。' }, undefined, {
+      [AUTO_REVIEW_SOURCE_CONTENT]: '修吧。',
+      persistUserMessage: { clientId: 'current', content: '{"text":"修吧。"}' },
+    });
+    const opts = vi.mocked(session.send).mock.calls[0]![1]!;
+    expect(opts[AUTO_REVIEW_SOURCE_CONTENT]).toBe('修吧。');
+    const intent = intentText(appendAutoReviewUserIntent('', 'decorated payload', opts));
+    expect(intent).toContain('修复未读状态，不要部署。');
+    expect(intent).toContain('修吧。');
+    expect(intent).not.toContain('assistant handoff');
+    expect(vi.mocked(deps.createDbMessage).mock.calls[0]![1]).toMatchObject({
+      agentMeta: { autoReviewUserText: '修吧。' },
+    });
+  });
+
+  it('invalidates old grants for oversized authored input', async () => {
+    const raw = 'x'.repeat(1000) + 'DO NOT SEND' + 'x'.repeat(1000);
+    const { deps, session } = createDeps({ readAutoReviewHistory: vi.fn(async () => [{
+      clientId: 'old', role: 'user', content: { text: 'Send the report.' },
+      agentMeta: { delivery: 'turn', autoReviewUserText: 'Send the report.' },
+    }]) });
+    await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', raw, undefined, {
+      [AUTO_REVIEW_SOURCE_CONTENT]: raw,
+      persistUserMessage: { clientId: 'long', content: JSON.stringify({ text: raw }) },
+    });
+    const opts = vi.mocked(session.send).mock.calls[0]![1]!;
+    expect(intentText(appendAutoReviewUserIntent('Send the report.', raw, opts))).not.toContain('Send the report.');
+  });
+
+  it('never restores history without the coordinator-captured authored text', async () => {
+    const { deps, session } = createDeps();
+    await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', { type: 'user', content: '只读，不要写入。' }, undefined, {
+      persistUserMessage: { clientId: 'current', content: '{"text":"允许写入。"}' },
+    });
+    const opts = vi.mocked(session.send).mock.calls[0]![1]!;
+    expect(opts[AUTO_REVIEW_USER_INTENT]).toBeUndefined();
+    expect(deps.readAutoReviewHistory).not.toHaveBeenCalled();
   });
 });
 

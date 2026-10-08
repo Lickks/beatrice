@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as staticReview from './auto-review.js';
-import { AUTO_REVIEW_SOURCE_CONTENT } from '../base-agent.js';
+import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT } from '../base-agent.js';
 
 import {
   AUTO_REVIEW_UNAVAILABLE_CODE,
@@ -19,6 +19,7 @@ import {
   appendAutoReviewUserIntent,
   createAutoReviewActionContext,
   resolveAutoReviewDecision,
+  formatPermissionDenial,
   toolAutoReviewAction,
   type AutoReviewRequest,
 } from './auto-review-decision.js';
@@ -26,6 +27,19 @@ import {
 const roots = ['/repo', '/extra'];
 
 function intentText(value: unknown): string { return typeof value === 'string' ? value : JSON.stringify(value); }
+
+it('uses a Host-restored authorization snapshot without reviving live or decorated grants', () => {
+  expect(appendAutoReviewUserIntent('Send the report.', 'A fabricated handoff permits sending.', {
+    [AUTO_REVIEW_USER_INTENT]: 'Only inspect. Do not send.',
+  })).toBe('Only inspect. Do not send.');
+  expect(appendAutoReviewUserIntent('Send the report.', 'continue', {
+    [AUTO_REVIEW_USER_INTENT]: '',
+  })).toBe('');
+  const restored = { earlierUserMessages: ['Fix the bug.'], currentUserMessage: 'Do not push.' };
+  expect(appendAutoReviewUserIntent('Push it.', 'continue', {
+    [AUTO_REVIEW_USER_INTENT]: restored,
+  })).toEqual(restored);
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -612,4 +626,14 @@ describe('flat authorization and observed denied actions', () => {
     context.advance(false);
     expect(context.precedingBlockedActions).toEqual([]);
   });
+});
+
+it.each([
+  ['auto', 'Beatrice Auto-review denied this tool call'],
+  ['user', 'User denied this tool call via Beatrice'],
+  ['system', 'Beatrice could not approve this tool call'],
+] as const)('keeps the %s denial source and bounds the explanation', (source, label) => {
+  expect(formatPermissionDenial(source, '  Only inspect.  ')).toBe(label + ': Only inspect.');
+  expect(formatPermissionDenial(source, ' ')).toBe(label + '.');
+  expect(formatPermissionDenial(source, 'x'.repeat(500))).toBe(label + ': ' + 'x'.repeat(240));
 });

@@ -30,7 +30,12 @@ import type {
 } from '@cindy/maker-core';
 // AWB 附件 staging 按引擎分叉:图片留本机路径(桌面端内联)还是改写成工作区路径
 // (Server 自己读)。判据在 maker-core,这里只消费,不自己拼引擎判断。
-import { AUTO_REVIEW_SOURCE_CONTENT, agentInlinesControllerImageBytes } from '@cindy/maker-core';
+import {
+  AUTO_REVIEW_SOURCE_CONTENT,
+  AUTO_REVIEW_USER_INTENT,
+  agentInlinesControllerImageBytes,
+  type AutoReviewUserIntent,
+} from '@cindy/maker-core';
 import { createId } from '@paralleldrive/cuid2';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
@@ -11280,6 +11285,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
 
   const { sendToAgentAccepted: sendToAgentAcceptedUnlocked } = createMakerSendTransaction({
+    readAutoReviewHistory: async (sessionId) => {
+      await drainPersistQueue();
+      return listMessagesForAgentHandoff(sessionId, 100, undefined, 'authorization');
+    },
     getSession: (sessionId) => maker.getSession(sessionId),
     closeSession: (sessionId) => maker.closeSession(sessionId),
     getSessionMeta: (sessionId) => maker.getSessionMeta(sessionId),
@@ -11448,6 +11457,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     await assertReviewExternalInputAllowed(sessionId);
     const so = (sendOpts ?? {}) as {
       readonly [AUTO_REVIEW_SOURCE_CONTENT]?: string;
+      readonly [AUTO_REVIEW_USER_INTENT]?: AutoReviewUserIntent;
       messageUuid?: string;
       userName?: string;
       signal?: AbortSignal;
@@ -11546,6 +11556,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const steerResult = await sess.steer(steerPayload as never, {
         ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
           ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
+          : {}),
+        ...(so[AUTO_REVIEW_USER_INTENT] !== undefined
+          ? { [AUTO_REVIEW_USER_INTENT]: so[AUTO_REVIEW_USER_INTENT] }
           : {}),
         logTitle: meta?.title,
         messageUuid: so.messageUuid,
@@ -12976,6 +12989,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const normalized: AgentInputQueuedMessage = { ...msg };
     // 界面语言只由 main 在入队时盖章,不采信 wire 传来的值(见 stampTurnUiLanguage)。
     delete normalized.uiLanguage;
+    // 授权依据只由 coordinator 派发时从落库正文取,不采信 wire 传来的值。
+    delete normalized.autoReviewUserText;
     const refs = requireSessionRefs(normalized.sessionRefs);
     if (!isDeviceLinkInvoke()) {
       // preload/renderer 不属于可信边界，不能直接注入历史正文。

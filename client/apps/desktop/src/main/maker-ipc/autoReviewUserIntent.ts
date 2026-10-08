@@ -1,7 +1,29 @@
+import { appendAutoReviewUserIntent, extractAutoReviewUserIntent } from '@cindy/maker-core';
+import type { AutoReviewUserIntent } from '@cindy/maker-core';
 import { joinChatQuoteTextSegments, parseChatQuoteSegments } from '@cindy/maker-shared/chat-quotes';
 import { projectPersistedAgentFacingUserText } from '@cindy/maker-shared/agent-input-projection';
 
 import type { AgentInputQueuedMessage } from '../../shared/agentInputQueue.js';
+
+/** 授权历史行：本地库按 clear / rewind 边界过滤后的同一份投影（listMessagesForAgentHandoff）。 */
+export interface AutoReviewHistoryMessage {
+  clientId: string;
+  role: string;
+  content: unknown;
+  createdAt?: number;
+  agentMeta: Record<string, unknown> | null;
+}
+
+/** 澄清卡 / 计划审阅卡的作答：只认 Host 在作答时写入的 { text, acceptedAt }。 */
+function interactionAnswer(message: AutoReviewHistoryMessage): { text: string; acceptedAt: number } | null {
+  if (message.role !== 'ask_user' && message.role !== 'plan_review') return null;
+  const value = message.agentMeta?.autoReviewUserText;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const answer = value as Record<string, unknown>;
+  return typeof answer.text === 'string' && typeof answer.acceptedAt === 'number'
+    && Number.isFinite(answer.acceptedAt)
+    ? { text: answer.text, acceptedAt: answer.acceptedAt } : null;
+}
 
 function parseContent(content: unknown): Record<string, unknown> | string | null {
   if (typeof content === 'string') {
@@ -66,4 +88,59 @@ export function autoReviewSourceContentForQueuedItem(item: AgentInputQueuedMessa
     readAutoReviewUserText(item.persistedContent) ??
     currentAutoReviewResourceIntent(item.persistedContent, item.text)
   );
+}
+
+/**
+ * 从本地历史恢复用户本人的授权（会话重建 / 冷启动后 live 引擎没有累积意图时用）。
+ * 只认 Host 落库时写下的 agentMeta.autoReviewUserText：助手交接、插件改写、自动续跑、
+ * 合成触发与缺少该字段的旧行都不能续期授权，遇到即清空此前累积。
+ */
+export function restoreAutoReviewUserIntent(
+  history: readonly AutoReviewHistoryMessage[],
+  current: { clientId: string; content: unknown; authoredText?: string },
+): AutoReviewUserIntent {
+  let intent: AutoReviewUserIntent = '';
+  let replayed = false;
+  const latest = current.authoredText ?? readAutoReviewUserText(current.content);
+  // 卡片先于作答创建；按作答时间排定授权先后。
+  const ordered = history.map((message, index) => ({ message, index,
+    at: interactionAnswer(message)?.acceptedAt ?? message.createdAt ?? index,
+  })).sort((a, b) => a.at - b.at || a.index - b.index);
+  for (let index = 0; index < ordered.length; index++) {
+    const { message, at } = ordered[index]!;
+    if (message.role === 'ask_user' || message.role === 'plan_review') {
+      const answer = interactionAnswer(message);
+      if (!answer) { intent = ''; continue; }
+      // 毫秒级并列无法判断卡片作答是否覆盖了更晚的限制。
+      if (ordered.some((entry, other) => other !== index && entry.at === at)) return '';
+      if (answer.text) intent = appendAutoReviewUserIntent(intent, answer.text);
+      continue;
+    }
+    if (message.role !== 'user') continue;
+    // 已落库的重试是同一条输入，不是第二次授权。
+    if (message.clientId === current.clientId) {
+      if (message.agentMeta?.autoReviewUserText !== latest) return '';
+      replayed = true;
+    }
+    const meta = message.agentMeta;
+    const text = meta?.autoReviewUserText;
+    // delivery / wire 本身不能证明出自用户：插件改写也是同样的形状。
+    if (
+      typeof text !== 'string' ||
+      !['turn', 'steer'].includes(String(meta?.delivery)) ||
+      meta?.autoResume ||
+      meta?.contextRebuild ||
+      text.startsWith('[UI_ACTION_TRIGGER]')
+    ) {
+      intent = '';
+      continue;
+    }
+    if (readAutoReviewUserText(message.content) === null) intent = '';
+    intent = appendAutoReviewUserIntent(intent, text);
+  }
+  if (replayed) return intent;
+  if (readAutoReviewUserText(current.content) === null) intent = '';
+  return latest !== null
+    ? appendAutoReviewUserIntent(intent, latest)
+    : extractAutoReviewUserIntent('');
 }

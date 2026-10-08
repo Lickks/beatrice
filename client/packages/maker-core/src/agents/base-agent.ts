@@ -7,6 +7,7 @@
  * - 持有依赖注入的 deps，但具体使用由子类决定
  */
 
+import type { AutoReviewUserIntent } from './shared/auto-review-decision.js';
 import type {
   AgentEvent,
   InteractionDecision,
@@ -1327,11 +1328,18 @@ export interface StartSessionOptions {
 export const AUTO_REVIEW_SOURCE_CONTENT = Symbol('beatrice.auto-review-source-content');
 
 /**
+ * Host 从本地历史恢复的本轮用户授权快照（已含当前输入与此前的限制 / 撤回）。
+ * 引擎直接采用它，不再叠加 live 累积的意图；Symbol 键过不了 IPC，wire 无法伪造。
+ */
+export const AUTO_REVIEW_USER_INTENT = Symbol('beatrice.auto-review-user-intent');
+
+/**
  * Session.send / handle.send 的可选附加项。
  * 缺省 / 不识别字段必须安全忽略。
  */
 export interface SendOptions {
   readonly [AUTO_REVIEW_SOURCE_CONTENT]?: UserMessage['content'];
+  readonly [AUTO_REVIEW_USER_INTENT]?: AutoReviewUserIntent;
   /**
    * 当前 session 的展示 title (renderer / IPC 层在调 send 前查到的最新值)。
    * 仅用于在 SDK ▷ token usage 等诊断日志里多一行可读上下文,

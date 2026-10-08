@@ -187,6 +187,11 @@ export interface RecoveryCheckpoint {
 }
 
 export interface AgentInputQueuedMessage {
+  /**
+   * Host 派发时从落库正文取出的用户原文（插件改写、引用元数据附加之前），随本条落库作
+   * 授权依据。不进投影；renderer / device-link 传入的值在入队时剥掉。
+   */
+  autoReviewUserText?: string;
   clientId: string;
   text: string;
   /**

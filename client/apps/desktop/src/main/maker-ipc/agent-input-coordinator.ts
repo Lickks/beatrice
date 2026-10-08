@@ -24,12 +24,12 @@
  * 它只提交 intent payload；排序、投递模式、回滚和持久化由本模块决定。
  */
 
-import { AUTO_REVIEW_SOURCE_CONTENT } from '@cindy/maker-core';
+import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, type AutoReviewUserIntent } from '@cindy/maker-core';
 import { QUOTA_EXCEEDED_ERROR_CODE } from '@cindy/maker-cc-manager';
 import { isUnsupportedResponsesImageErrorPayload } from '@cindy/responses-chat-bridge';
 import { isPiImageInputUnsupportedError } from '../../shared/inputError.js';
 import { createLogger } from '../logger.js';
-import { autoReviewSourceContentForQueuedItem } from './autoReviewUserIntent.js';
+import { autoReviewSourceContentForQueuedItem, readAutoReviewUserText } from './autoReviewUserIntent.js';
 import { createMessage as createDbMessage } from '../localDb/ipc/messages.js';
 import { touchUserSendInDb } from '../localDb/ipc/sessions.js';
 import type { InterruptedTurnErrorSignals } from './interruptedTurnAutoResume.js';
@@ -187,6 +187,8 @@ function hasRetryableQueuedContent(item: AgentInputQueuedMessage): boolean {
 export interface AgentInputSendOpts {
   /** 用户本人原始消息内容，派发给 auto-review 做意图来源（见 maker-core AUTO_REVIEW_SOURCE_CONTENT）。 */
   readonly [AUTO_REVIEW_SOURCE_CONTENT]?: string;
+  /** 带资源的插话：只认本条作者正文，旧的指代授权作废（见 maker-core AUTO_REVIEW_USER_INTENT）。 */
+  readonly [AUTO_REVIEW_USER_INTENT]?: AutoReviewUserIntent;
   messageUuid?: string;
   userName?: string;
   throwOnStartFailure?: boolean;
@@ -1899,6 +1901,10 @@ export class AgentInputCoordinator {
     this.registerSteerAbortController(sessionId, item.clientId, steerAbort);
     this.emit(sessionId);
 
+    // 作者正文在插件改写、附加会话引用元数据之前取，并随本条落库供之后恢复授权；
+    // 带资源的插话只认本条正文，旧的指代授权作废。
+    item.autoReviewUserText = autoReviewSourceContentForQueuedItem(item);
+    const steerReplacesIntent = readAutoReviewUserText(item.persistedContent) === null;
     // 意识拦截钩(订阅槽①):同轮注入与普通派发同权——drain() 在派发前筛,
     // steer 直达 steerToAgent 不经 drain,这里必须补同一道筛查,否则被拦 /
     // 待改写的消息可经 ⌘+Enter 或队列行 ⬆️ 原样注入并落库(review #939 第四轮)。
@@ -1995,7 +2001,6 @@ export class AgentInputCoordinator {
         this.clearSteerAbortController(sessionId, item.clientId, steerAbort);
         return finishSteerRequest(false);
       }
-      const steerAutoReviewSourceContent = autoReviewSourceContentForQueuedItem(item);
       item.persistedContent = attachSessionReferenceMetadata(
         item.persistedContent,
         referenceContexts,
@@ -2004,7 +2009,8 @@ export class AgentInputCoordinator {
         sessionId,
         buildMakerUserMessage(item, referenceContexts),
         {
-          [AUTO_REVIEW_SOURCE_CONTENT]: steerAutoReviewSourceContent,
+          [AUTO_REVIEW_SOURCE_CONTENT]: item.autoReviewUserText,
+          ...(steerReplacesIntent ? { [AUTO_REVIEW_USER_INTENT]: item.autoReviewUserText } : {}),
           messageUuid,
           userName: item.userName,
           steerMode: 'interrupt-current',
@@ -3444,6 +3450,7 @@ export class AgentInputCoordinator {
   private toProjectedItem(item: AgentInputQueuedMessage): AgentInputQueuedMessage {
     const projected = { ...item };
     delete projected.hostAcceptedAtMs;
+    delete projected.autoReviewUserText;
     delete projected.trustedSessionReferenceContexts;
     delete projected.sessionReferencesRequireTrustedSnapshot;
     // Recovery hints are main-owned evidence for the next vendor turn, not
@@ -3713,6 +3720,8 @@ export class AgentInputCoordinator {
     this.emit(sessionId);
 
     try {
+      // 作者正文在插件改写、附加会话引用元数据之前取，经 send 事务随本条落库。
+      head.autoReviewUserText = autoReviewSourceContentForQueuedItem(head);
       // 意识拦截钩(订阅槽①):落库/派发之前问一遍——block 即丢弃本项
       // (不入库不起 turn),通知宿主降级气泡,继续放行后续排队消息;
       // rewrite 用新正文替换 head(送 agent / 落库 / 显示都用它),通知宿主
@@ -3768,7 +3777,6 @@ export class AgentInputCoordinator {
       // post-dispatch acknowledgements must remain older than that marker.
       const preVendorDispatchAt = Math.max(0, Date.now() - 1);
       const referenceContexts = await this.resolveReferenceContexts(head);
-      const autoReviewSourceContent = autoReviewSourceContentForQueuedItem(head);
       head.persistedContent = attachSessionReferenceMetadata(
         head.persistedContent,
         referenceContexts,
@@ -3778,7 +3786,7 @@ export class AgentInputCoordinator {
         buildMakerUserMessage(head, referenceContexts),
         head.createOpts,
         {
-          [AUTO_REVIEW_SOURCE_CONTENT]: autoReviewSourceContent,
+          [AUTO_REVIEW_SOURCE_CONTENT]: head.autoReviewUserText,
           messageUuid: active.messageUuid,
           userName: head.userName,
           throwOnStartFailure: true,
@@ -5245,6 +5253,7 @@ export class AgentInputCoordinator {
           content: item.persistedContent,
           agentMeta: {
             uuid: active.messageUuid,
+            ...(item.autoReviewUserText !== undefined ? { autoReviewUserText: item.autoReviewUserText } : {}),
             sdkSessionId,
             delivery: active.delivery,
             ...(transcriptParentUuid ? { transcriptParentUuid } : {}),
