@@ -14,6 +14,7 @@
 
 import { useEffect, useState } from 'react';
 import { isCodexResumeNotReadyProjectionError } from '@cindy/maker-shared/agent-input-projection';
+import { parseAgentErrorCode, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import {
   AlertCircle,
   Check,
@@ -41,10 +42,7 @@ import { cn } from '@/lib/utils';
 import { isInvalidEncryptedContentError } from '@/utils/encryptedContentError';
 import { isNetworkishErrorMessage, parseReconnectAttemptMessage } from '@/utils/networkError';
 import { isOverloadErrorMessage, parseOverloadRetryProgress } from '@/utils/overloadError';
-import {
-  isStreamInterruptedErrorMessage,
-  unwrapProviderErrorDisplay,
-} from '@/utils/streamInterruptError';
+import { isStreamInterruptedErrorMessage } from '@/utils/streamInterruptError';
 import { isQuotaExhaustedErrorMessage } from '@/utils/quotaError';
 import { parseTerminalRateLimitRetryProgress } from '@/utils/rateLimitRetry';
 import type { UsageLimitRecoveryHint } from '@/lib/usageLimitRecovery';
@@ -282,9 +280,13 @@ export function ErrorBanner({
   // (老 daemon / Anthropic 侧 / 历史持久化错误行 —— 后者只有文案可用)。
   const isOverloadError = isOverloadErrorMessage(error, undefined, errorReason);
   const isStreamInterrupted = isStreamInterruptedErrorMessage(error, errorReason);
-  const unwrappedDisplay = unwrapProviderErrorDisplay(error);
   const overloadRetryProgress = parseOverloadRetryProgress(error);
   const errorReasonI18nKey = errorReason ? ERROR_REASON_I18N_KEYS[errorReason] : undefined;
+  // 主进程/远端把已知失败场景包成 `[CODE] 原文` 的方括号信封(见 parseAgentErrorCode);
+  // 认得这个 code 才翻成本地化指引,认不出的 code 落回原文,不臆造指引。
+  const remoteErrorCode = parseAgentErrorCode(error)?.code;
+  const remoteErrorKey = remoteErrorCode ? `chat.remoteError.${remoteErrorCode}` : undefined;
+  const remoteGuidance = remoteErrorKey && i18n.exists(remoteErrorKey) ? t(remoteErrorKey) : undefined;
   const terminalRateLimitRetryProgress = parseTerminalRateLimitRetryProgress(error, errorReason);
   const isCodexUsageLimitError =
     agentKind === 'codex' && usageLimitRecovery?.isAccountUsageLimit === true;
@@ -339,7 +341,12 @@ export function ErrorBanner({
   // else 兜底里翻转的标志, 而不是另写一遍条件取反，保证原始错误只在通用回退时展开。
   let displayError: string;
   let hasSpecialGuidance = true;
-  if (isCodexResumeNotReadyProjectionError(error)) {
+  if (remoteGuidance) {
+    // 方括号错误码比下面各个具体条件更贴近实际失败原因(如传输失败可能带 HTTP 502
+    // 这类会被误判成网络错误的措辞),优先级放在最前。
+    displayError = remoteGuidance;
+    hasSpecialGuidance = false;
+  } else if (isCodexResumeNotReadyProjectionError(error)) {
     displayError = t('chat.errorBanner.codexResumeNotReady');
   } else if (isPiImageInputUnsupportedError(error)) {
     displayError = t('ipcError.PI_IMAGE_INPUT_UNSUPPORTED');
@@ -454,10 +461,12 @@ export function ErrorBanner({
     // the final fallback uses the stable reason map, so auth/network/overload
     // recovery behavior keeps its existing priority while generic maker-core
     // English fallbacks are localized in both the live and tail banner.
-    displayError = errorReasonI18nKey ? t(errorReasonI18nKey) : unwrappedDisplay;
+    // 兜底文案本身不带诊断信息(不再回退显示可能是英文的上游原话),
+    // 真正原因交给下面的"查看详情"展开原文。
+    displayError = errorReasonI18nKey ? t(errorReasonI18nKey) : t('chat.errorBanner.replyFailed');
     hasSpecialGuidance = false;
   }
-  const showUnwrappedRaw = !hasSpecialGuidance && !errorReasonI18nKey && unwrappedDisplay !== error;
+  const showUnwrappedRaw = !hasSpecialGuidance;
 
   const handleSwitchToClaudeSubscription = async (): Promise<void> => {
     if (!onSwitchToClaudeSubscription || switchingClaudeSubscription) return;
@@ -594,7 +603,7 @@ export function ErrorBanner({
             </button>
             {showRawNetworkError && (
               <span className="mt-0.5 block text-xs break-all opacity-70 text-[var(--error-fg)]">
-                {error}
+                {redactSensitiveText(error)}
               </span>
             )}
           </>

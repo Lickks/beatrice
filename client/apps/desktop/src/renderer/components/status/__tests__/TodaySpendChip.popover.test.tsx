@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ClaudeSubscriptionUsageSnapshot } from '../../../../shared/claudeSubscriptionUsage';
+import type { RateLimitSnapshot } from '@/hooks/useAccountUsage';
+import type { ClaudeAccountUsageSnapshot } from '@/hooks/useClaudeAccountUsage';
 import { DEFAULT_USAGE_CURRENCY } from '../../../../shared/regionalMoney';
 import type { RegionalMoney } from '../../../../shared/regionalMoney';
 import type { SessionUsageMoney } from '@/hooks/useSessionUsageMoney';
@@ -14,6 +16,12 @@ const AWB_CODEX_EMPTY_MONEY_SYMBOL = DEFAULT_USAGE_CURRENCY === 'CNY' ? '¥' : '
 
 const mocks = vi.hoisted(() => ({
   claudeSnapshot: null as ClaudeSubscriptionUsageSnapshot | null,
+  codexSnapshot: null as RateLimitSnapshot | null,
+  awbCodexAuthMode: 'gateway' as string | null,
+  xaiRateLimit: null as { remainingRequests?: number; limitRequests?: number; remainingTokens?: number; limitTokens?: number } | null,
+  gatewaySnapshot: null as ClaudeAccountUsageSnapshot | null,
+  sessionTokens: null as number | null,
+  codexAuthInjection: null as string | null,
   displaySnapshot: {
     messages: [] as Array<Record<string, unknown>>,
   },
@@ -24,8 +32,6 @@ const mocks = vi.hoisted(() => ({
   } as SessionUsageMoney,
   openExternal: vi.fn(() => Promise.resolve()),
   refreshCodexRateLimits: vi.fn(),
-  /** Server catalog 报的 codex 认证模式:'gateway' | 'claude_subscription'。 */
-  awbCodexAuthMode: 'gateway' as string | null,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -33,10 +39,20 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
     t: (key: string, options: Record<string, string | number> = {}) => {
       const templates: Record<string, string> = {
+        'quotaCard.usageTitle': '用量明细',
+        'todaySpend.openXaiUsage': '打开 Grok 用量页面',
+        'todaySpend.codex.sessionTokensLine': '本任务 Token {{tokens}}',
+        'quotaCard.speedLabel': '速度',
+        'quotaCard.rateValue': '{{rate}} tokens/秒',
         'todaySpend.openClaudeUsage': '打开 Claude 用量页面',
-        'todaySpend.openCodexUsage': '打开 Codex 用量限制页面',
+        'todaySpend.openCodexUsage': '打开 Codex 用量页面',
         'todaySpend.claude.weeklyLabel': '周限',
+        'todaySpend.claude.modelWeeklyLabel': '{{model}} 周限',
         'todaySpend.claude.windowSegment': '{{label}} 剩余 {{remaining}}',
+        'todaySpend.codex.weekWindow': '周限',
+        'todaySpend.codex.limitWindow': '限额',
+        'todaySpend.codex.daysWindow': '{{days}}天',
+        'todaySpend.codex.windowSegment': '{{label}} 剩余 {{remaining}}',
         'todaySpend.sessionCostLabel': '本任务 {{cost}}',
         'todaySpend.tooltip.sessionUsed': '本任务已用 {{cost}}',
         'todaySpend.codex.sessionValueLabel': '本任务价值 {{cost}}',
@@ -46,18 +62,19 @@ vi.mock('react-i18next', () => ({
         'todaySpend.unit.second': '秒',
         'quotaCard.fiveHourLabel': '5 小时',
         'quotaCard.weeklyLabel': '周限',
+        'quotaCard.includedLabel': '其中 {{name}}',
         'quotaCard.modelWeeklyLabel': '{{model}} 周限',
         'quotaCard.usedPercent': '已用 {{percent}}%',
+        'quotaCard.remainingPercent': '剩余 {{percent}}%',
         'quotaCard.resetAt': '{{at}} 重置',
         'quotaCard.turnCostUnavailable': '本轮费用暂无法估算',
         'quotaCard.tokenLabel': 'Token',
         'quotaCard.tokenBreakdown': '（输入 {{input}} · 输出 {{output}}）',
         'quotaCard.cacheLabel': '缓存',
         'quotaCard.timeLabel': '耗时',
-        'quotaCard.timeAndRateValue': '{{duration}} 速度：{{rate}} token/秒',
         'quotaCard.modelLabel': '模型',
         'quotaCard.waiting': '等待额度数据',
-        'quotaCard.latestMessageTitle': '最近一轮用户请求累计',
+        'quotaCard.latestMessageTitle': '最近一轮',
         'chat.messageActionBar.userTurnCostDetailsTitle': '本轮明细',
         'quotaCard.costLine': '本轮消耗：{{cost}}',
         'quotaCard.valueLine': '本轮 token 价值：{{cost}}',
@@ -90,16 +107,27 @@ vi.mock('@/hooks/useClaudeSessionRoute', () => ({
 vi.mock('@/hooks/useSessionUsageMoney', () => ({
   useSessionUsageMoney: () => mocks.sessionUsage,
 }));
-vi.mock('@/hooks/useSessionTokens', () => ({ useSessionTokens: () => null }));
+vi.mock('@/hooks/useSessionTokens', () => ({ useSessionTokens: () => mocks.sessionTokens }));
 vi.mock('@/hooks/useAccountUsage', () => ({
   requestCodexAccountRefresh: vi.fn(),
-  useAccountUsage: () => null,
+  useAccountUsage: (_: unknown, kind: unknown) => (kind ? mocks.codexSnapshot : null),
 }));
-vi.mock('@/hooks/useClaudeAccountUsage', () => ({ useClaudeAccountUsage: () => null }));
+vi.mock('@/hooks/useClaudeAccountUsage', () => ({
+  useClaudeAccountUsage: (enabled: boolean) => (enabled ? mocks.gatewaySnapshot : null),
+}));
 vi.mock('@/hooks/useModelAccessCreditUsage', () => ({ useModelAccessCreditUsage: () => null }));
 vi.mock('@/hooks/useClaudeSubscriptionUsage', () => ({
   requestClaudeSubscriptionRefresh: vi.fn(),
   useClaudeSubscriptionUsage: () => mocks.claudeSnapshot,
+}));
+vi.mock('@/hooks/useCodexRuntimeRoute', () => ({
+  useCodexRuntimeRoute: () => ({ authInjection: mocks.codexAuthInjection }),
+}));
+vi.mock('@/hooks/useCodexRateLimits', () => ({
+  useCodexRateLimits: () => ({
+    snapshot: null,
+    refresh: mocks.refreshCodexRateLimits,
+  }),
 }));
 vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
   useAwbClaudeSubscriptionUsage: () => ({
@@ -123,16 +151,10 @@ vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
     refetch: vi.fn(),
   }),
 }));
-vi.mock('@/hooks/useCodexRuntimeRoute', () => ({
-  useCodexRuntimeRoute: () => ({ authInjection: null }),
+vi.mock('@/hooks/useXaiRateLimit', () => ({ useXaiRateLimit: () => mocks.xaiRateLimit }));
+vi.mock('../QuotaResetConfetti', () => ({
+  QuotaResetConfetti: () => <span data-testid="quota-reset-confetti" />,
 }));
-vi.mock('@/hooks/useCodexRateLimits', () => ({
-  useCodexRateLimits: () => ({
-    snapshot: null,
-    refresh: mocks.refreshCodexRateLimits,
-  }),
-}));
-vi.mock('@/hooks/useXaiRateLimit', () => ({ useXaiRateLimit: () => null }));
 vi.mock('@/components/chat/ChatDisplaySnapshotContext', () => ({
   useChatDisplaySnapshot: () => mocks.displaySnapshot,
 }));
@@ -144,6 +166,7 @@ vi.mock('@/lib/makerChatStore', () => ({
 }));
 
 import { TodaySpendChip } from '../TodaySpendChip';
+import { QuotaFullCelebrations, quotaFullCelebrations } from '../quotaFullCelebrations';
 
 const CLAUDE_USAGE_URL = 'https://claude.ai/settings/usage';
 const TURN_USAGE_DETAILS = {
@@ -201,6 +224,10 @@ function openCardFromHover() {
 }
 
 beforeEach(() => {
+  // quotaFullCelebrations 是渲染进程内的模块级单例(跨任务共享去重历史);每个用例
+  // 换一份全新的历史,避免上一条用例的"已庆祝过"状态串到下一条。
+  const history = new QuotaFullCelebrations();
+  vi.spyOn(quotaFullCelebrations, 'observe').mockImplementation(history.observe.bind(history));
   vi.useFakeTimers();
   setLatestUsageMessage();
   mocks.sessionUsage = {
@@ -213,7 +240,12 @@ beforeEach(() => {
     subscriptionType: 'max',
     sevenDay: { utilization: 34, resetsAt: Date.now() / 1000 + 86_400 },
   };
+  mocks.codexSnapshot = null;
   mocks.awbCodexAuthMode = 'gateway';
+  mocks.xaiRateLimit = null;
+  mocks.gatewaySnapshot = null;
+  mocks.sessionTokens = null;
+  mocks.codexAuthInjection = null;
   Object.defineProperty(window, 'electronAPI', {
     configurable: true,
     value: { openExternal: mocks.openExternal },
@@ -228,6 +260,203 @@ afterEach(() => {
 });
 
 describe('TodaySpendChip Claude subscription popover', () => {
+  it.each(['accountId', 'source', 'limitId'] as const)(
+    'does not celebrate a Codex %s switch as a reset',
+    (field) => {
+      mocks.codexAuthInjection = 'oauth-bearer';
+      mocks.codexSnapshot = {
+        accountId: 'account-a',
+        source: 'codex-app-server',
+        limitId: 'codex',
+        primary: { usedPercent: 40, windowMinutes: 300, resetsAt: Date.now() / 1000 - 1 },
+      };
+      const chip = <TodaySpendChip vendorKey="codex" providerId="openai" sessionId="codex" />;
+      const view = render(chip);
+      mocks.codexSnapshot = {
+        ...mocks.codexSnapshot,
+        [field]: 'another-quota',
+        primary: { usedPercent: 2, windowMinutes: 300, resetsAt: Date.now() / 1000 + 18_000 },
+      };
+      view.rerender(<TodaySpendChip vendorKey="codex" providerId="openai" sessionId="codex" />);
+      expect(screen.getByRole('button', { name: '打开 Codex 用量页面' }).textContent).toContain(
+        '98%',
+      );
+      expect(screen.queryByTestId('quota-reset-confetti')).toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    'does not throw confetti for a partial Claude recovery (account changed: %s)',
+    (changed) => {
+      mocks.claudeSnapshot = {
+        accountFingerprint: 'account-a',
+        source: 'unified-headers',
+        fiveHour: { utilization: 40, resetsAt: Date.now() / 1000 - 1 },
+      };
+      const view = renderClaudeSubscriptionChip();
+      mocks.claudeSnapshot = {
+        accountFingerprint: changed ? 'account-b' : 'account-a',
+        source: 'oauth-endpoint',
+        fiveHour: { utilization: 2, resetsAt: Date.now() / 1000 + 18_000 },
+      };
+      view.rerender(
+        <TodaySpendChip
+          vendorKey="cc"
+          providerId="anthropic"
+          modelId="claude-opus-5[1m]"
+          sessionId="session-1"
+        />,
+      );
+      expect(screen.queryByTestId('quota-reset-confetti')).toBeNull();
+      if (changed) {
+        expect(screen.getByRole('button', { name: '打开 Claude 用量页面' }).textContent).toContain(
+          '98%',
+        );
+      }
+    },
+  );
+
+  it('celebrates first 100% once across task switches and remounts', () => {
+    mocks.claudeSnapshot = { source: 'oauth-endpoint', fiveHour: { utilization: 0 } };
+    const view = renderClaudeSubscriptionChip();
+    expect(screen.queryByTestId('quota-reset-confetti')).not.toBeNull();
+    view.unmount();
+    const next = render(
+      <TodaySpendChip vendorKey="cc" providerId="anthropic" sessionId="session-2" />,
+    );
+    expect(screen.queryByTestId('quota-reset-confetti')).toBeNull();
+    mocks.claudeSnapshot = { source: 'oauth-endpoint', fiveHour: { utilization: 30 } };
+    next.rerender(<TodaySpendChip vendorKey="cc" providerId="anthropic" sessionId="session-2" />);
+    mocks.claudeSnapshot = { source: 'oauth-endpoint', fiveHour: { utilization: 0 } };
+    next.rerender(<TodaySpendChip vendorKey="cc" providerId="anthropic" sessionId="session-2" />);
+    expect(screen.queryByTestId('quota-reset-confetti')).not.toBeNull();
+  });
+
+  it('celebrates an official extra reset without changing the deadline and ignores old task snapshots', () => {
+    const resetsAt = Date.now() / 1000 + 18_000;
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      updatedAt: 1000,
+      fiveHour: { utilization: 0, resetsAt },
+    };
+    const first = renderClaudeSubscriptionChip();
+    expect(screen.queryByTestId('quota-reset-confetti')).not.toBeNull();
+    first.unmount();
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      updatedAt: 2000,
+      fiveHour: { utilization: 40, resetsAt },
+    };
+    const next = renderClaudeSubscriptionChip();
+    expect(screen.queryByTestId('quota-reset-confetti')).toBeNull();
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      updatedAt: 3000,
+      fiveHour: { utilization: 0, resetsAt },
+    };
+    next.rerender(<TodaySpendChip vendorKey="cc" providerId="anthropic" sessionId="session-2" />);
+    expect(screen.queryByTestId('quota-reset-confetti')).not.toBeNull();
+    next.unmount();
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      updatedAt: 2000,
+      fiveHour: { utilization: 40, resetsAt },
+    };
+    const stale = renderClaudeSubscriptionChip();
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      updatedAt: 3000,
+      fiveHour: { utilization: 0, resetsAt },
+    };
+    stale.rerender(<TodaySpendChip vendorKey="cc" providerId="anthropic" sessionId="session-2" />);
+    expect(screen.queryByTestId('quota-reset-confetti')).toBeNull();
+  });
+
+  it('skips full-quota confetti under reduced motion', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    mocks.claudeSnapshot = { source: 'oauth-endpoint', fiveHour: { utilization: 0 } };
+    renderClaudeSubscriptionChip();
+    expect(screen.queryByTestId('quota-reset-confetti')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('完整渲染 Claude 的 5h 与当前模型周窗口', () => {
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      fiveHour: { utilization: 12 },
+      sevenDay: { utilization: 25 },
+      scoped: [{ modelDisplayName: 'Opus', utilization: 34 }],
+    };
+
+    renderClaudeSubscriptionChip();
+
+    const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
+    expect(trigger.textContent).toContain('5h 剩余 88%');
+    expect(trigger.textContent).toContain('Opus 周限 剩余 66%');
+  });
+
+  it('告警时只把达到条件的剩余百分比染红，其余段与任务价值保持常色', () => {
+    const estimatedValueMoney = usdMoney(7.82, 'value-estimate');
+    mocks.sessionUsage = {
+      actualMoney: null,
+      estimatedValueMoney,
+      totalMoney: estimatedValueMoney,
+    };
+    mocks.claudeSnapshot = {
+      source: 'oauth-endpoint',
+      fiveHour: { utilization: 88, severity: 'warning' },
+      sevenDay: { utilization: 20 },
+    };
+
+    renderClaudeSubscriptionChip();
+
+    const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
+    expect(trigger.className).not.toContain('error-fg');
+    const red = Array.from(trigger.querySelectorAll('[class*="error-fg"]'));
+    expect(red.map((el) => el.textContent)).toEqual(['12%']);
+    expect(trigger.textContent).toContain('5h 剩余 12%');
+    expect(trigger.textContent).toContain('周限 剩余 80%');
+    expect(trigger.textContent).toContain('本任务价值 $7.82');
+  });
+
+  it('受限但 chip 上没有达到条件的数字时整条变红兜底', () => {
+    mocks.claudeSnapshot = {
+      source: 'unified-headers',
+      rateLimitStatus: 'rejected',
+      fiveHour: { utilization: 30 },
+      sevenDay: { utilization: 20 },
+    };
+
+    renderClaudeSubscriptionChip();
+
+    const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
+    expect(trigger.className).toContain('error-fg');
+    expect(trigger.querySelector('[class*="error-fg"]')).toBeNull();
+  });
+
+  it('完整渲染 Codex app-server 的两个权威窗口', () => {
+    mocks.codexAuthInjection = 'oauth-bearer';
+    mocks.codexSnapshot = {
+      source: 'codex-app-server',
+      limitId: 'codex',
+      primary: { usedPercent: 12, windowMinutes: 300 },
+      secondary: { usedPercent: 34, windowMinutes: 10_080 },
+    };
+
+    render(
+      <TodaySpendChip
+        vendorKey="codex"
+        providerId="openai"
+        modelId="gpt-5.6-sol"
+        sessionId="session-codex"
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: '打开 Codex 用量页面' });
+    expect(trigger.textContent).toContain('5h 剩余 88%');
+    expect(trigger.textContent).toContain('7天 剩余 66%');
+  });
+
   it('悬停约 300ms 后显示额度卡片', () => {
     renderClaudeSubscriptionChip();
     const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
@@ -245,31 +474,12 @@ describe('TodaySpendChip Claude subscription popover', () => {
     expect(screen.getByText('读 0 · 写 74.0k · 命中 0%')).toBeTruthy();
     const performance = screen.getByTestId('quota-performance');
     expect(within(performance).getByText('耗时')).toBeTruthy();
-    expect(within(performance).getByText('12.3秒 速度：40 token/秒')).toBeTruthy();
+    expect(within(performance).getByText('12.3秒')).toBeTruthy();
+    expect(within(performance).getByText('速度')).toBeTruthy();
+    expect(within(performance).getByText('40 tokens/秒')).toBeTruthy();
     expect(screen.getByText('claude-opus-5[1m]')).toBeTruthy();
     expect(screen.getByText('缓存命中率偏低，本轮较多上下文重新计费')).toBeTruthy();
     expect(document.activeElement).toBe(document.body);
-  });
-
-  it('兄弟 hover 激活时立即关闭鼠标打开的本任务卡片', () => {
-    const onHoverActivate = vi.fn();
-    const props = {
-      vendorKey: 'cc' as const,
-      providerId: 'anthropic',
-      modelId: 'claude-opus-5[1m]',
-      sessionId: 'session-1',
-      onHoverActivate,
-    };
-    const { rerender } = render(<TodaySpendChip {...props} hoverActive />);
-    const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
-
-    fireEvent.mouseEnter(trigger);
-    act(() => vi.advanceTimersByTime(300));
-    expect(onHoverActivate).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('quota-hover-card')).toBeTruthy();
-
-    rerender(<TodaySpendChip {...props} hoverActive={false} />);
-    expect(screen.queryByTestId('quota-hover-card')).toBeNull();
   });
 
   it('把输入与输出 Token 分别压缩后再传入卡片', () => {
@@ -385,7 +595,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
     );
 
     expect(screen.queryByTestId('quota-hover-card')).toBeNull();
-    const gatewayChip = document.querySelector<HTMLElement>('[tabindex="-1"]');
+    const gatewayChip = screen.getByRole('button', { name: '用量明细' });
     expect(gatewayChip).toBeTruthy();
     expect(document.activeElement).toBe(gatewayChip);
 
@@ -509,7 +719,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
   it('把混合会话合计及实际费用和价值估算拆分传入卡片', () => {
     mocks.sessionUsage = {
       actualMoney: usdMoney(0.25),
-      estimatedValueMoney: usdMoney(0.50, 'value-estimate'),
+      estimatedValueMoney: usdMoney(0.5, 'value-estimate'),
       totalMoney: {
         ...usdMoney(0.75),
         approximate: true,
@@ -525,6 +735,24 @@ describe('TodaySpendChip Claude subscription popover', () => {
     expect(within(sessionSection).getByText('本任务已用 $0.25')).toBeTruthy();
     expect(within(sessionSection).getByText('本任务价值 $0.50')).toBeTruthy();
     expect(screen.getByText('本轮消耗：$0.46')).toBeTruthy();
+  });
+
+  it('异币种费用与订阅估值在状态栏和卡片分别显示，无 token 时也保留金额', () => {
+    mocks.sessionUsage = {
+      actualMoney: { ...usdMoney(1), currency: 'CNY' },
+      estimatedValueMoney: usdMoney(0.5, 'value-estimate'),
+      totalMoney: null,
+    };
+    mocks.sessionTokens = null;
+    renderClaudeSubscriptionChip();
+    const chip = screen.getByRole('button', { name: '打开 Claude 用量页面' });
+    expect(chip.textContent).toContain('本任务已用 ¥1.00');
+    expect(chip.textContent).toContain('本任务价值 $0.50');
+    const { card } = openCardFromHover();
+    const section = within(card).getByTestId('quota-session-usage');
+    expect(within(section).getByText('本任务已用 ¥1.00')).toBeTruthy();
+    expect(within(section).getByText('本任务价值 $0.50')).toBeTruthy();
+    expect(section.textContent).not.toContain('1.50');
   });
 
   it('第三方参考价的近似实际费用仍标为本任务已用', () => {
@@ -548,7 +776,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
   });
 
   it('纯订阅价值估算仍标为本任务价值', () => {
-    const estimatedValueMoney = usdMoney(0.50, 'value-estimate');
+    const estimatedValueMoney = usdMoney(0.5, 'value-estimate');
     mocks.sessionUsage = {
       actualMoney: null,
       estimatedValueMoney,
@@ -556,6 +784,9 @@ describe('TodaySpendChip Claude subscription popover', () => {
     };
 
     renderClaudeSubscriptionChip();
+    expect(screen.getByRole('button', { name: '打开 Claude 用量页面' }).textContent).toContain(
+      '本任务价值 $0.50',
+    );
     const { card } = openCardFromHover();
     const sessionSection = within(card).getByTestId('quota-session-usage');
 
@@ -572,21 +803,21 @@ describe('TodaySpendChip Claude subscription popover', () => {
     });
     const equalAmount = renderClaudeSubscriptionChip();
     openCardFromHover();
-    expect(screen.getByText('最近一轮用户请求累计')).toBeTruthy();
+    expect(screen.getByText('最近一轮')).toBeTruthy();
     expect(screen.queryByText('最后一个 SDK 分段')).toBeNull();
     expect(screen.getAllByText('本轮 token 价值：$0.46')).toHaveLength(1);
 
     equalAmount.unmount();
     vi.clearAllTimers();
     setLatestUsageMessage({
-      turnMoney: usdMoney(0.20),
-      userTurnMoney: usdMoney(0.70),
+      turnMoney: usdMoney(0.2),
+      userTurnMoney: usdMoney(0.7),
       turnCostIsEstimate: false,
       userTurnCostIsEstimate: false,
     });
     renderClaudeSubscriptionChip();
     openCardFromHover();
-    expect(screen.getByText('最近一轮用户请求累计')).toBeTruthy();
+    expect(screen.getByText('最近一轮')).toBeTruthy();
     expect(screen.getByText('本轮消耗：$0.70')).toBeTruthy();
     expect(screen.queryByText('最后一个 SDK 分段')).toBeNull();
     expect(screen.getByText(/^74\.0k/)).toBeTruthy();
@@ -645,7 +876,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
     renderClaudeSubscriptionChip();
     openCardFromHover();
 
-    expect(screen.getByText('最近一轮用户请求累计')).toBeTruthy();
+    expect(screen.getByText('最近一轮')).toBeTruthy();
     expect(screen.getByText('本轮消耗：$0.70')).toBeTruthy();
     expect(screen.getByText(/^197/)).toBeTruthy();
     expect(screen.getByText('按模型拆分：')).toBeTruthy();
@@ -685,20 +916,125 @@ describe('TodaySpendChip Claude subscription popover', () => {
     expect(screen.queryByText('claude-opus-5[1m]')).toBeNull();
   });
 
-  it('非 Claude 订阅形态继续使用旧 Tip，不挂载额度卡片', () => {
+  it.each([
+    ['codex', 'openai', 'gpt-5.6-sol', '打开 Codex 用量页面'],
+    ['cc', 'openai', 'chatgpt/gpt-5.6-sol', '打开 Codex 用量页面'],
+    ['pi', 'xai', 'grok-4.6', '打开 Grok 用量页面'],
+    ['cc', 'xd', 'claude-opus-5', '用量明细'],
+    ['codex', 'custom', 'custom-model', '用量明细'],
+  ] as const)('共用卡片和本轮明细：%s / %s', (vendorKey, providerId, modelId, label) => {
+    mocks.codexAuthInjection = 'oauth-bearer';
     render(
       <TodaySpendChip
-        vendorKey="cc"
-        providerId="xd"
+        vendorKey={vendorKey}
+        providerId={providerId}
+        modelId={modelId}
         sessionId="session-1"
       />,
     );
+    const trigger = screen.getByRole('button', { name: label });
+    fireEvent.mouseEnter(trigger);
+    act(() => vi.advanceTimersByTime(300));
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).getByText('本轮消耗：$0.46')).toBeTruthy();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.mouseLeave(trigger);
+    fireEvent.mouseEnter(card);
+    act(() => vi.advanceTimersByTime(250));
+    expect(screen.getByTestId('quota-hover-card')).toBeTruthy();
+  });
 
-    const legacyChip = document.querySelector('.inline-flex.h-5.shrink-0.items-center');
-    expect(legacyChip).toBeTruthy();
-    fireEvent.mouseEnter(legacyChip as HTMLElement);
-    act(() => vi.advanceTimersByTime(1_000));
+  it('ChatGPT 动态窗口和套餐渲染为与 Claude 相同的进度条', () => {
+    mocks.codexAuthInjection = 'oauth-bearer';
+    mocks.codexSnapshot = {
+      planType: 'plus',
+      primary: { usedPercent: 22, windowMinutes: 120 },
+      secondary: { usedPercent: 48, windowMinutes: 10080 },
+    };
+    render(<TodaySpendChip vendorKey="codex" providerId="openai" sessionId="session-1" />);
+    act(() => screen.getByRole('button', { name: '打开 Codex 用量页面' }).focus());
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).getByText('ChatGPT')).toBeTruthy();
+    expect(within(card).getByText('Plus')).toBeTruthy();
+    expect(within(card).getByText('2h')).toBeTruthy();
+    expect(
+      within(card)
+        .getAllByRole('progressbar')
+        .map((bar) => bar.getAttribute('aria-valuenow')),
+    ).toEqual(['22', '52']);
+    expect(within(card).getByText('剩余 52%')).toBeTruthy();
+  });
+
+  it('Grok 无订阅额度数据源时只尽力显示限流头明细，不臆造进度条', () => {
+    mocks.xaiRateLimit = {
+      remainingRequests: 3,
+      limitRequests: 10,
+      remainingTokens: 1000,
+      limitTokens: 5000,
+    };
+    render(
+      <TodaySpendChip vendorKey="pi" providerId="xai" modelId="grok-4.6" sessionId="session-1" />,
+    );
+    act(() => screen.getByRole('button', { name: '打开 Grok 用量页面' }).focus());
+    expect(screen.queryAllByRole('progressbar')).toHaveLength(0);
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).getByText('Grok')).toBeTruthy();
+  });
+
+  it('Grok 拿不到任何限流数据时诚实标注无额度明细', () => {
+    render(
+      <TodaySpendChip vendorKey="pi" providerId="xai" modelId="grok-4.6" sessionId="session-1" />,
+    );
+    act(() => screen.getByRole('button', { name: '打开 Grok 用量页面' }).focus());
+    expect(screen.getByText('todaySpend.xai.noQuotaDetail')).toBeTruthy();
+  });
+
+  it('没有看板按钮时键盘进入滚动区并在 Escape 后归还焦点', () => {
+    render(<TodaySpendChip vendorKey="cc" providerId="xd" sessionId="session-1" />);
+    const trigger = screen.getByRole('button', { name: '用量明细' });
+    act(() => trigger.focus());
+    const card = screen.getByTestId('quota-hover-card');
+    expect(document.activeElement).toBe(within(card).getByRole('region'));
+    expect(within(card).queryByRole('button')).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('quota-hover-card')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('远程任务只显示任务用量，不混入本机配额', () => {
+    mocks.codexAuthInjection = 'oauth-bearer';
+    mocks.codexSnapshot = { primary: { usedPercent: 99 } };
+    mocks.sessionTokens = 123_000;
+    render(
+      <TodaySpendChip
+        vendorKey="codex"
+        providerId="openai"
+        sessionId="session-1"
+        deviceLinkDeviceId="remote"
+      />,
+    );
+    act(() => screen.getByRole('button', { name: '用量明细' }).focus());
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).queryByRole('progressbar')).toBeNull();
+    expect(within(card).queryByRole('button')).toBeNull();
+    expect(within(card).getByText('本任务 Token 123.0k')).toBeTruthy();
+    expect(within(card).getByText('本轮消耗：$0.46')).toBeTruthy();
+  });
+
+  it('网关月预算与日软限额共用进度条，保留原生币种', () => {
+    mocks.gatewaySnapshot = {
+      spend: 40,
+      maxBudget: 100,
+      currency: 'CNY',
+      todaySpend: 3,
+      fetchedAt: Date.now(),
+    };
+    render(<TodaySpendChip vendorKey="cc" providerId="xd" sessionId="session-1" />);
+    act(() => screen.getByRole('button', { name: '用量明细' }).focus());
+    expect(
+      screen.getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-valuenow')),
+    ).toEqual(['20', '40']);
   });
 });
 
@@ -720,28 +1056,41 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     );
   }
 
-  // 下面两条此前都只断言「没有 chatgpt.com 看板按钮」——这件事在两种模式下本就应该
-  // 一样(订阅额度也是平台的，不是这个用户的，两种模式都不该跳外部看板)，awbCodexUsesSubscription
-  // 反转成另一种模式也不会让这条断言失败，等于没测出两种模式的差异。
   // 两种模式的真实差异在 chip label：useAccountUsage 在这两条用例里恒为 null（见
   // 顶部 mock），网关模式落到 isCodexApi 分支的空态兜底文案
   // t('todaySpend.codex.unavailableLabel')（测试的 i18n mock 对未登记 key 原样返回
-  // key 本身，见顶部 templates），订阅模式落到 usesCodexQuotaForm 分支、没有可展示的
-  // 窗口段/会话金额时只渲染裸货币符号占位符——两者互斥，可以互相区分。
+  // key 本身），订阅模式落到 usesCodexQuotaForm 分支、没有可展示的窗口段/会话金额时
+  // 只渲染裸货币符号占位符——两者互斥，可以互相区分。
   it('网关模式：不给 chatgpt.com 看板链接，chip 落回网关空态兜底文案', () => {
     mocks.awbCodexAuthMode = 'gateway';
     renderAwbCodexChip();
-    expect(screen.queryByRole('button', { name: '打开 Codex 用量限制页面' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '打开 Codex 用量页面' })).toBeNull();
     expect(screen.getByText('todaySpend.codex.unavailableLabel')).toBeTruthy();
   });
 
   it('订阅模式：也不跳外部看板（订阅是平台的，不是这个用户的），chip 不落回网关空态文案', () => {
     mocks.awbCodexAuthMode = 'claude_subscription';
     renderAwbCodexChip();
-    expect(screen.queryByRole('button', { name: '打开 Codex 用量限制页面' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '打开 Codex 用量页面' })).toBeNull();
     // 订阅形态走 windowSegments,没有额度快照(useAccountUsage 恒 null)也没有会话
     // 金额时只渲染货币符号占位符——与网关形态的空态文案不同,能抓到两种模式互换。
     expect(screen.queryByText('todaySpend.codex.unavailableLabel')).toBeNull();
     expect(screen.getByText(AWB_CODEX_EMPTY_MONEY_SYMBOL)).toBeTruthy();
+  });
+
+  it('AWB 节点共享 Claude 订阅额度到位时,卡片带上共享说明且不跳操作者自己的看板', () => {
+    render(
+      <TodaySpendChip
+        vendorKey="cc"
+        providerId={null}
+        modelId="claude-opus-5"
+        sessionId="session-cc"
+        remoteHostId="awb"
+        workingDir="awb://default"
+      />,
+    );
+    // 本机 OAuth / 网关判定对 AWB 会话不适用,useAwbClaudeSubscriptionUsage mock 恒
+    // available=false,因此这里退回网关/无额度空态,断言不误判成本机订阅弹看板链接。
+    expect(screen.queryByRole('button', { name: '打开 Claude 用量页面' })).toBeNull();
   });
 });

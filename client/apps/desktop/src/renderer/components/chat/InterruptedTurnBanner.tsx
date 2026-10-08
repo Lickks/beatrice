@@ -131,8 +131,8 @@ export function ErrorTailErrorBanner({
   className,
   style,
 }: {
-  /** 持久化 error 行的 **raw** 文案(只解码 bracket code,不 i18n 化)——
-   *  ErrorBanner 的不可重试门控靠对原文的正则命中。 */
+  /** 持久化 error 行的 **raw** 文案(可识别的 bracket code 原样保留,由 ErrorBanner
+   *  按当前语言翻译;不 i18n 化)—— ErrorBanner 的不可重试门控靠对原文的正则命中。 */
   errorText: string;
   onContinue: () => Promise<void> | void;
   onDismiss: () => void;

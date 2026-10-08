@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { decodeRemoteErrorMessage } from '@/lib/makerChatStore';
+import { decodeRemoteErrorMessage, remoteErrorMessageForBanner } from '@/lib/makerChatStore';
 import { i18n } from '@/i18n';
 
 describe('decodeRemoteErrorMessage', () => {
@@ -36,6 +36,14 @@ describe('decodeRemoteErrorMessage', () => {
   it('keeps an explicit fallback for missing keys that are not error copy', () => {
     expect(i18n.t('not.a.real.key', { defaultValue: 'keep me' })).toBe('keep me');
     expect(i18n.t('models.options.effortLevels.not-a-real-effort', { defaultValue: '' })).toBe('');
+  });
+
+  it('keeps known codes raw for live and tail banners while unknown codes decode as before', () => {
+    const raw = '[REMOTE_PROVIDER_UNSUPPORTED] use a different provider';
+    expect(remoteErrorMessageForBanner(raw)).toBe(raw);
+    expect(decodeRemoteErrorMessage(raw)).not.toBe(raw);
+    const unknown = '[REMOTE_UNKNOWN] fallback message';
+    expect(remoteErrorMessageForBanner(unknown)).toBe(decodeRemoteErrorMessage(unknown));
   });
 
   it('maps a missing auto-review confirmation to i18n text, not a user rejection', () => {

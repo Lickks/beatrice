@@ -8,9 +8,9 @@
  *    唯一交互是友好文案/协议拆封后的「查看原始错误」,与 live ErrorBanner 对齐。
  *
  * 文案:errorReason 是 maker-core 的稳定 key,优先走 i18n(规则 18;与 live
- * ErrorBanner 的 reason → i18n 映射同款);没有 reason 或 key 未知时,回退经
- * decodeRemoteErrorMessage 解码后的 message(与 ErrorBanner 对齐,避免将
- * [REMOTE_*] / [DEVICE_LINK_*] bracket code 以原始文本展示给用户)。
+ * ErrorBanner 的 reason → i18n 映射同款);可识别的 bracket code 走对应本地化指引,
+ * 其余未知错误使用本地化摘要,脱敏后的技术原文仅在用户展开详情后显示。
+ * 未发送的被拦输入由调用方显式标记(kind='blocked-input'),直接展示其面向用户的原因。
  *
  * 视觉:走 `--error-bg` / `--error-border` / `--error-fg` 主题 token(规则 16;
  * 错误红属跨主题语义豁免色,token 默认值即语义红,非默认主题可按需 override),
@@ -20,46 +20,57 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  isStreamInterruptedErrorMessage,
-  unwrapProviderErrorDisplay,
-} from '@/utils/streamInterruptError';
+import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { isStreamInterruptedErrorMessage } from '@/utils/streamInterruptError';
 import {
   MODEL_UNAVAILABLE_REASON,
   extractModelUnavailableModelId,
 } from '../../../shared/modelUnavailableError';
-import { decodeRemoteErrorMessage } from '../../lib/makerChatStore';
+import { decodeRemoteErrorMessage, remoteErrorI18nKey } from '../../lib/makerChatStore';
 import { ERROR_REASON_I18N_KEYS } from './errorReasonI18n';
 
-export function ErrorMessageCard({ message, reason }: { message: string; reason?: string }) {
-  const { t } = useTranslation();
+export function ErrorMessageCard({
+  message,
+  reason,
+  kind = 'reply-error',
+}: {
+  message: string;
+  reason?: string;
+  /** Blocked input has not reached the agent; its explanation is already user-facing. */
+  kind?: 'reply-error' | 'blocked-input';
+}) {
+  const { t, i18n } = useTranslation();
   const [showRaw, setShowRaw] = useState(false);
   const decoded = decodeRemoteErrorMessage(message);
+  const remoteKey = remoteErrorI18nKey(message);
+  const remoteGuidance = remoteKey && i18n.exists(remoteKey) ? t(remoteKey) : undefined;
   const i18nKey = reason ? ERROR_REASON_I18N_KEYS[reason] : undefined;
   const isStreamInterrupted = isStreamInterruptedErrorMessage(message, reason);
-  const unwrapped = unwrapProviderErrorDisplay(decoded);
   // 这条 reason 的文案要带模型名，但历史行只剩落库时那条原文 —— 从里面抠出
   // `… for model <id> under group …` 的 id；抠不到就走不带模型名的变体（live
   // ErrorBanner 有会话 model，不受此限）。
   const unavailableModel =
     reason === MODEL_UNAVAILABLE_REASON ? extractModelUnavailableModelId(decoded) : null;
-  const text = isStreamInterrupted
-    ? t('chat.errorBanner.streamInterruptedNoRetry')
-    : reason === MODEL_UNAVAILABLE_REASON
-      ? t(
-          unavailableModel
-            ? 'chat.errorBanner.modelUnavailable'
-            : 'chat.errorBanner.modelUnavailableNoModel',
-          unavailableModel ? { model: unavailableModel } : undefined,
-        )
-      : i18nKey
-        ? t(i18nKey)
-        : unwrapped;
-  const showRawToggle = isStreamInterrupted || (!i18nKey && unwrapped !== decoded);
+  const text =
+    kind === 'blocked-input'
+      ? redactSensitiveText(decoded)
+      : isStreamInterrupted
+        ? t('chat.errorBanner.streamInterruptedNoRetry')
+        : reason === MODEL_UNAVAILABLE_REASON
+          ? t(
+              unavailableModel
+                ? 'chat.errorBanner.modelUnavailable'
+                : 'chat.errorBanner.modelUnavailableNoModel',
+              unavailableModel ? { model: unavailableModel } : undefined,
+            )
+          : i18nKey
+            ? t(i18nKey)
+            : (remoteGuidance ?? t('chat.errorBanner.replyFailed'));
+  const showRawToggle = kind === 'reply-error' && Boolean(decoded);
 
   useEffect(() => {
     setShowRaw(false);
-  }, [message, reason]);
+  }, [message, reason, kind]);
 
   if (!text) return null;
   return (
@@ -83,7 +94,7 @@ export function ErrorMessageCard({ message, reason }: { message: string; reason?
             </button>
             {showRaw && (
               <span className="mt-0.5 block text-xs break-all opacity-70 text-[var(--error-fg)]">
-                {decoded}
+                {redactSensitiveText(message)}
               </span>
             )}
           </>
