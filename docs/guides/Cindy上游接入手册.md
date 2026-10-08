@@ -10,7 +10,7 @@
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 上游当前最新 | `da94e838e`（2026-09-28，tag `v0.1.94`），只读 worktree 在 `.cindy-upstream/latest` |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条、第二批 34 条、第三批 6 条、第四批 11 条、第五批 7 条、第六批 14 条、第七批 17 条（见接入历史 2026-09-29 / 09-30，待接见 `docs/plans/Cindy上游接入清单-2026-09-29.md`） |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条、第二批 34 条、第三批 6 条、第四批 11 条、第五批 7 条、第六批 14 条、第七批 17 条（见接入历史 2026-09-29 / 09-30），B / C 档全接 137 条（见接入历史 2026-10-08；待接与未接原因见 `docs/plans/Cindy上游接入清单-2026-09-29.md`） |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -20,6 +20,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-10-08 | v0.1.94 分档清单 B / C 档全接：范围 `351cf5bd4..v0.1.94` 的 B 档 99 条、C 档 111 条与 D 档重审改判 9 条，连同 D 档里的通用前置与审查找出的清单外前置，逐条审查定接法后分 11 条线各在 worktree 接入、再统一整合。B / C 档接入 137 条（含只摘部分、按本仓语义重写），每条提交说明写「接入 <sha>」与剔除项。主要内容：Codex 编辑重发 / 回到此处改走原生 `thread/fork`，执行节点镜像内置 Codex 升到 0.158.0；cc-mgr 协议升到 v6，节点接受 v5–v6 客户端；统一模型选择器（新建草稿页仍锁单引擎）；审批状态机、Auto 档统一裁决与授权历史恢复、Codex 0.158.0 原生复核策略；任务标签（只存本机，agent 经 `beatrice_helper` 自助打标签）；设计系统 DS-1～DS-12 与 `packages/design-tokens`；设置搜索、存储页、数据库清理、Windows 开机自启；消息流整条链；侧栏性能；自动化物化索引；用量卡片；电脑控制与浏览器按次代理；本地迁移统一编号 `0102`–`0109`。执行中改判不接：`96dcfad99`（缺上游 historyView 框架）、`635977dd9` / `b43ee771a`（产品模式不装本机 Codex）、`73af3756b`（经典 Remote SSH）、`bb99c5cc9`（Cindy Art Ghost）、`76759c3db` / `11a380099` / `87367262b` / `2128cd45e`（建在本仓没有的运行时投影、本机模型目录或 V4 注册表上）、`34c2bffdf`（缺会话运行时控制基座）、`6678fd383` 链、`cd0574251`；判已包含：`54bbf3abc` `47789a305` `0672520d7` `2fb198027`；`7d7703ae1`、`ab910c7fa` 推翻各自的空提交后接入。Codex 压缩换窗 Chain A（`ed816d1ed` 等）与 `4109c63de` 另立项。未接条目与原因见接入清单「B / C 档」节 | `v0.1.94` | `Beatrice`（整合分支 `task/cindy-bc`） |
 | 2026-09-30 | v0.1.94 分档清单第七批（A 档收尾，试算有冲突的小修复）22 条，分四组各在 worktree 先审再接，接入 17 条：`b03271d13` / `917e97655` 有任务在跑时延后弹出更新横幅、任务再跑时收回〔只管横幅何时显示，更新检查与下载逻辑不动；`6b3f7984b` 说明里「没有 cindy-updater」是错的，本仓有 `client/apps/desktop/cindy-updater/`〕；`e4d399869` 打开左上角菜单时收起按钮提示；`a4d4200db` 启动画面品牌区不再缩放跳动〔上游夹带的数据库瘦身清理进度 UI、SSO 候选层测试丢弃〕；`1ed7e9c96` 权限弹窗把 PowerShell 命令按 bash 格式显示〔Pi 部分丢弃〕；`6c0a12dd3` handoff 提示条文字色改走主题变量〔ContextCapacityRing 本仓已重构过，不用改〕；`951caf17f` 侧栏筛选弹层禁横向滚动〔UnifiedModelRail 本仓没有〕；`cdbfc4a68` 对话任务顶栏也显示分支与 PR 徽标〔AWB / SSH 经 `awbSessionGitContext` 转发 Server，不区分项目与对话〕；`aeb35f919` 消息操作栏相对时间跟随应用语言〔只接桌面 hook，移动端与 maker-shared 里桌面无调用的函数丢弃，保留第四批 `64a20d1ab` 的清残留行为〕；`09e4888f6` 右侧栏加页签失败按错误码弹提示〔保留本仓 terminal 分支〕；`cf261e399` 自动化空态文案去掉引擎名〔本仓文案与上游前后都不同，直接改成目标文案〕；`c6aecf8dc` 媒体落盘前核验已有副本哈希；`05a0d3188` 打开路径失败统一处理、IPC 生命周期噪声不弹错〔保留本仓远程文件分流〕；`24a7f9167` 截图复制改走主进程原生剪贴板，失焦不再失败；`2f169d6ae` 自动操作设置页异步探测电脑权限；`6a9e5be9b` / `7f9ff40b7` send_to_session 说明补齐、放宽非 UUID 会话 id。放弃 5 条：`2051f6ba6` / `77ccdc239` 改的是本仓没有的多账号切换菜单（转 D）；`683d63024` 实为查找框整体改写、`b9a115c9b` 依赖伙伴子系统的模型加载机制、`750ee60e6` 缺技能页一串前置（转 C 档「第七批缺前置」）。同时按用户拍板：项目知识注入不接，`c39f21e3d`（Ghost 沙箱）转 D |
 | 2026-09-30 | v0.1.94 分档清单第六批（2026-09-30 重审改判的通用修复）20 条，分四组各在 worktree 先审再接，接入 14 条：模型显示开关按账号分开保存、同步通道首窗前就绪、异常退出后开关点了不生效、子 agent 模型选择不再显示推理强度（`f81447c22` `ac87ff39e` `cbcbe6664` `7cd496e3a`）；Codex 计划对账读持久化快照〔Claude 的 TodoWrite 仍读近段历史，两个引擎都保留〕、Codex 账号用量上限提示、错误横幅剥多层供应商 JSON（`e6d887c5d` `620800b40` `316e06bee`）；侧栏可选 worktree 徽标〔放行 AWB，AWB 的 worktree 不提供本机打开〕、排队消息编辑不冲掉重试来源、回到此处预览承诺不改文件时确认也不改、弹窗点遮罩不再关闭（`1ab1828ec` `07a1acfd3` `3a7de7ce4` `c0ba10a19`，后三条只摘通用部分）；侧栏自动化索引查询缓存与 DB worker 读写让路、慢查询诊断、静默检查型自动化补发最终结论（`6befbed70` `8538a2273` `e56e3f885`，只摘通用部分）。未接 6 条转 C 档「第五、六批缺前置」：`96dcfad99` `bf24d6ffb` `63e8f2de5` `97799e675`（只留测试）`1fbcdeac5` `696b692ce` | `v0.1.94` | `Beatrice` |
 | 2026-09-30 | v0.1.94 分档清单第五批（token 速度浮窗线）7 条全部接入：`ea47184c0` Workflow 运行时状态栏显示等待进度〔AWB 会话放行，原先被远程门禁挡住〕；`2451b101e` 生成速度可展开历史浮窗并固定常驻，`fa8e08681` `c39f36387` `5aa0b9bd1` 三个小修〔保留本仓重连时隐藏速度，补接 `ade6f398c` 当时因缺浮窗未接的部分〕；`b7a70f302` 60 秒无新样本收起速度、Codex dispose 先发强制退役通知、卡死看门狗诊断日志、切账号期间不重配远端 MCP〔不引入 retiringHosts，摘掉依赖 `a183498a0` 的 hasUnsettledTurn，电脑控制的新测试缺前置不带〕；`37bbc8a5f` Claude 有子 agent 时父级速度改在请求边界判完整。新增验收用例 D-32 |  `v0.1.94` | `Beatrice` |
@@ -194,13 +195,19 @@ git push origin Beatrice
 6. **桌面重启**：合完必须按 AGENTS.md 清 Vite 缓存并完整重启，只热更新不够。
 7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <(git show HEAD:client/<路径>) <(git show <sha>^:<上游路径>) <(git show <sha>:<上游路径>)`，merge commit 用 `<sha>^1` 当 base。
 8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。**我们只发 `win32-x64`，上游的 `darwin` / `linux` 分支在客户端全部是死代码。**
-9. **drizzle 迁移编号**：本仓与上游的迁移号各自增长、同号不同内容（本仓 journal 当前到 `0101`）。直接接会让 `schema_version` 跳号，把我们自己的迁移永久跳过。**任何带 migration 的提交都要重编号。**
+9. **drizzle 迁移编号**：本仓与上游的迁移号各自增长、同号不同内容（本仓 journal 当前到 `0109`）。直接接会让 `schema_version` 跳号，把我们自己的迁移永久跳过。**任何带 migration 的提交都要重编号。**
 10. **上游测试会带进我们没有的能力**：解冲突时若「我们侧为空、上游侧有内容」就整块取 theirs，很容易把上游独有特性的用例一起带进来（实测带进 8 个依赖 `requestGracefulStop` 的用例、6 个依赖计数器型 `pendingTaskWake` 的用例）。合完先看这个提交**自己**改了哪些用例：`git show <sha> -- <测试文件> | grep '^+.*it('`。
 11. **`client/apps/mobile`**：本仓没有移动端。上游提交里的移动端文件一律丢弃，别让 cherry-pick 凭空造出这个目录。
 12. **git-lfs**：`client/.gitattributes` 用 LFS 跟踪 `native/sqlite-vec/**/*.dll` 和 `*.pen`。远端工作区的 git-lfs 装在 `~/.local/bin/git-lfs`；没装时 push 会被 pre-push hook 拦下。
 13. **远程门禁不等于死代码**：上游新代码里的 `remoteHostId` / `isRemoteSession` 判断多半是给 SSH 远程主机加的，AWB 会话恒带 remoteHostId 会被误挡。判「AWB 不可达」要指到本仓自己的短路点（如 `title-one-shot.ts` 的 `awbOneShotResult`、`remote-claude-route.ts`）；上游门禁改成 `isAwbBackedSession` 后接。
 14. **判可接前先核代码是否已在本仓**：2026-09-07 Codex 按文件追平带进了大量 8 月的 Codex 提交，提交记录里查不到。取非测试文件 `+` 行片段在本仓 `git grep -F`，已在的判「已包含」。按文件追平只换了引擎包里的文件，别处的接线没带，出现过「函数在、没人调用」。
 15. **本机代理与本机 Codex 配置够不到 Server 上的引擎进程**：AWB 的 Claude / Codex 进程由 Server 启动；本机 anthropic-compat / codex 代理、桌面给 Codex 的启动参数（远端路径下不生效，见 `codex/index.ts` 约 2930 行注释）、本机 `~/.codex` 配置都不在 AWB 链路上。
+16. **清单会漏列条目，提交说明会让没接的看起来已接**：上游 PR 里夹带的前置可能不在清单任何一行（本轮 `e1b742e7a` 按钮定型、`341139fe3` 分段控件、`972288971` DS-7 颜色审计都是接到一半才发现）。接一条前用 `git log -S '<关键符号>'` 找出它真正依赖的上游提交，逐个核在不在本仓、在不在清单。核对「已接」时只认提交标题或末行的「接入 <sha>」且有代码改动；正文里「随 X 一并接入」「接入 X 时误带」这类说明也会被 sha 检索命中（本轮 `96dcfad99` 因此被算成已接，实际没接）。
+17. **D 档里藏着通用前置**：判 D 的混合 PR 也会带着 B / C 条目要用的通用钩子（本轮 Codex 上下文预算的 `59bf3eaa8` / `e17d32d7f` / `2fd803a3f`、模型元数据的 `bed1e930e`、DS-2b 的 `c2caa869f`）。B / C 条目查出的前置要回头查 D 档，在的就按「只取通用部分」一起接。
+18. **上游改名路径**：上游 `cindy-brain/*` 在本仓是 `beatrice-brain/*`，上游 `renderer/plugins/background-tasks/` 在本仓是 `renderer/features/right-sidebar/plugins/background-tasks/`，`cindy_scheduler` 等 MCP 名在本仓是 `beatrice_*`。`-X subtree=client` 不认改名，会在旧路径造出新文件。接之前把映射写进子 agent 的 prompt，合完查残留：`git diff --name-only Beatrice.. | grep -E 'cindy-brain/|renderer/plugins/'`、`git grep -n "'cindy_" -- client/apps client/packages`。
+19. **git rerere 缓存跨 worktree 共享**：本仓开着 `rerere.enabled`，`rr-cache` 在公共 `.git` 里，所有 worktree 共用。以前某次「保留本仓」的解法会被静默套到同一冲突块上，表面零冲突，实际丢了上游改动。cherry-pick 上游时关掉它：`git -c rerere.enabled=false cherry-pick -x -X subtree=client <sha>`。
+20. **多线并行时本地迁移由整合统一编号**：各线只用占位编号（如 `0190`）写迁移、不动 `drizzle/meta`；整合时由一个人按上游提交时间统一编号，补 `_journal.json` 与对应的 `<号>_snapshot.json`，跑 `bun run --cwd client/apps/desktop db:check` 确认 schema 与迁移链无差异。上游迁移与本仓同号时 cherry-pick 会出 add/add 冲突（本轮 `0097` 撞号），别把本仓原有的快照删掉。每个迁移都带旧数据迁移（新列可空或带回填脚本）。
+21. **加载 sqlite-vec 的本地库用例只能在 Windows 验**：随包只有 `native/sqlite-vec/win32-x64/vec0.dll`，`migrationReplay.test.ts` 等加载它的用例在 Linux 开发工作区必失败（Beatrice 主干同样失败），不能拿来判改动好坏。动迁移或本地库后，在用户本机 Windows 检出上跑这些用例。
 
 ## 当前待接清单
 
@@ -224,12 +231,12 @@ B 档没接的 7 条及依据：
 | `3c784a9d3` | placeholder 改走 i18n，与已手工改的 `Hi Beatrice!` 正面冲突；真要改得另起一条本仓改造 |
 | `9bd7e637c` / `3422f38e4` | 缺上游底座：本仓 `pendingTaskWake` 是布尔（上游是计数器）、`session.ts` 没有 turnControl 子系统。同类症状已由 `WAKE_BRIDGE_RECONCILE_MS` 覆盖 |
 | `42c49df72` | 辅助模型单独配置要求会话外一次性推理，cc-mgr 协议只有 `query/start` / `query/send`。前置见清单 B7 那一行 |
-| `5e7efcec7` → `3f772bece` → `917a5fc56` | 右侧栏窗口这条线与上游结构性分叉。拆独立窗口本仓从 `6f5c12985` 起就有，这三条不是新增功能而是把上游重写覆盖上来：105 个已存在文件被改写 +5683/-2015，真实新增只有 189 行（两个 registry 的崩溃隔离、TabBodyErrorBoundary、ChromeIconButton）。代价是拆出去的窗口被换成上游的最小权限 preload（主 preload 815 个 IPC channel 只放行 133 个），本仓面板一调就 undefined，实机表现为「面板加载失败」。2026-08-29 接入后整批回滚（`d2ce9857f`）。图标按钮提示确有价值，已按本仓结构手工补齐真正缺失的两处，不吃这条重写 |
+| `5e7efcec7` → `3f772bece` → `917a5fc56` | 上游窗口重写不接：右侧栏窗口这条线与上游结构性分叉。拆独立窗口本仓从 `6f5c12985` 起就有，这三条不是新增功能而是把上游重写覆盖上来：105 个已存在文件被改写 +5683/-2015，真实新增只有 189 行（两个 registry 的崩溃隔离、TabBodyErrorBoundary、ChromeIconButton）。代价是拆出去的窗口被换成上游的最小权限 preload（主 preload 815 个 IPC channel 只放行 133 个），本仓面板一调就 undefined，实机表现为「面板加载失败」。2026-08-29 接入后整批回滚（`d2ce9857f`）。真实新增部分 2026-10-08 已摘入（崩溃隔离、面板错误边界、ChromeIconButton、合回时交接草稿页签），拆出的窗口继续用本仓主 preload；图标按钮提示已按本仓结构手工补齐真正缺失的两处 |
 
 另有 `69d417d21`（右侧栏浏览器钉会话）接入后又整条撤回：subtree cherry-pick 把
 `right-sidebar-window/controller.ts`、`MainLayout.tsx` 等五个文件合成了空文件，按三方
 合并重建时 controller 12 处真冲突，不值得为一个体验改进啃下来。同一条线上的
-`5e7efcec7` / `3f772bece` / `917a5fc56` 后来接过一次又整批回滚，理由见上表。
+`5e7efcec7` / `3f772bece` / `917a5fc56` 只摘真实新增部分，理由见上表。
 
 **subtree cherry-pick 会把大文件整份合空**（本轮踩到三次：`preload.ts`、
 `rehypeStreamWordFade.ts`、`right-sidebar-window/*`）。每接完一条都要 `git diff --stat`
