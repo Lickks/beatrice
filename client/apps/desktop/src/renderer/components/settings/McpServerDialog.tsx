@@ -111,7 +111,7 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
   const returnFocusRef = useRef(
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
-  const [errors, setErrors] = useState<{ name?: string; url?: string }>({});
+  const [errors, setErrors] = useState<{ name?: string; url?: string; command?: string }>({});
   const close = () => {
     if (!savingRef.current) onClose();
   };
