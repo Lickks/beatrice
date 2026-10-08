@@ -95,7 +95,7 @@
     },
     "dbStorage": {
       "title": "本機資料庫",
-      "description": "聊天記錄等本機資料儲存在這台電腦的資料庫中，Beatrice 不會自動刪除。",
+      "description": "對話記錄等本機資料儲存在這台電腦的資料庫中，Beatrice 不會自動刪除。",
       "usage": "佔用 {{size}}",
       "unknown": "未知",
       "refresh": "重新整理佔用",
