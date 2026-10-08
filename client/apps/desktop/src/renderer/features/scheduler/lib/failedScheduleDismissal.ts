@@ -2,6 +2,18 @@
 export interface FailedScheduleRunSnapshot {
   runId: string;
   firedAt: number;
+  /** 只决定提示文案（前置检查受阻 / 限流 / 执行失败），不参与先后比较。 */
+  failureKind?: 'precheck' | 'rate-limit' | 'execution';
+}
+
+export function scheduleFailureMessageKey(
+  run: Pick<FailedScheduleRunSnapshot, 'failureKind'>,
+): 'text' | 'precheck' | 'rateLimited' {
+  return run.failureKind === 'rate-limit'
+    ? 'rateLimited'
+    : run.failureKind === 'precheck'
+      ? 'precheck'
+      : 'text';
 }
 
 export function compareFailedScheduleRuns(

@@ -88,6 +88,13 @@ function columnNames(db: Database.Database, tableName: string): string[] {
     .map((row) => String((row as { name: unknown }).name));
 }
 
+function triggerExists(db: Database.Database, triggerName: string): boolean {
+  return (
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?").get(triggerName) !==
+    undefined
+  );
+}
+
 describeMigrationReplay('migration replay', () => {
   it('replays every drizzle migration into a fresh database', () => {
     const { db, cleanup } = createTempDb();
@@ -112,6 +119,14 @@ describeMigrationReplay('migration replay', () => {
         )
         .pluck()
         .all();
+      const unreadRunPlan = db
+        .prepare(
+          `EXPLAIN QUERY PLAN
+           SELECT count(*) FROM schedule_runs
+           WHERE read_at IS NULL
+             AND status IN ('success', 'failed', 'aborted', 'interrupted')`,
+        )
+        .all() as Array<{ detail: string }>;
 
       expect(result.applied.map((migration) => migration.seq)).toEqual(
         listMigrations(drizzleDir()).map((migration) => migration.seq),
@@ -128,6 +143,17 @@ describeMigrationReplay('migration replay', () => {
       expect(tableExists(db, 'wechat_inbox')).toBe(true);
       expect(tableExists(db, 'wechat_outbox')).toBe(true);
       expect(tableExists(db, 'wechat_file_attachments')).toBe(true);
+      expect(tableExists(db, 'schedule_session_latest_runs')).toBe(true);
+      expect(indexExists(db, 'idx_schedule_runs_running_schedule')).toBe(true);
+      expect(indexExists(db, 'idx_schedule_runs_running_heartbeat')).toBe(true);
+      expect(indexExists(db, 'idx_schedule_runs_running_legacy')).toBe(true);
+      expect(indexExists(db, 'idx_schedule_runs_unread_terminal')).toBe(true);
+      expect(indexExists(db, 'idx_schedule_runs_session_latest')).toBe(true);
+      expect(triggerExists(db, 'schedule_session_latest_run_insert')).toBe(true);
+      expect(triggerExists(db, 'schedule_session_latest_run_delete')).toBe(true);
+      expect(triggerExists(db, 'schedule_session_latest_run_update')).toBe(true);
+      expect(unreadRunPlan.some((row) => row.detail.includes('idx_schedule_runs_unread_terminal')))
+        .toBe(true);
     } finally {
       cleanup();
     }

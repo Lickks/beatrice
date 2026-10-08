@@ -535,7 +535,7 @@ describe('automation-generated sessions', () => {
     expect(sessionViewSource).toContain(
       'useReadFailedScheduleRuns(unreadFailedScheduleRunIds, viewVisible && historyLoaded)',
     );
-    expect(bannerSource).toContain("t('chat.unreadFailedScheduleBanner.text')");
+    expect(bannerSource).toContain('scheduleFailureMessageKey(latestFailedRun)');
     expect(zh.chat.unreadFailedScheduleBanner.text).toBe('此前有定时任务未完成，可查看运行记录。');
     expect(sessionViewSource).toContain('latestFailedRun={scheduleSessionInfo.latestFailedRun}');
   });

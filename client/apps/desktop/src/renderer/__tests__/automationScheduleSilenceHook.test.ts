@@ -529,6 +529,19 @@ describe('useAutomationScheduleSessionIndex marker reconciliation', () => {
     });
   });
 
+  it('drops recovered failure urgency and notice without marking the failure read', async () => {
+    stubApiWithRuns([
+      indexRun({ runId: 'failure', status: 'failed', readAt: undefined, firedAt: 10, failureRecovered: true }),
+      indexRun({ runId: 'success', status: 'success', readAt: undefined, firedAt: 20 }),
+    ]);
+    const { result } = renderHook(() => useAutomationScheduleSessionIndex());
+    await waitFor(() => expect(result.current.get('session-1')).toMatchObject({
+      hasUnreadFailedRun: false, hasFailedRun: false, hasUnreadRun: true,
+      unreadRunIds: ['success'], unreadFailedRunIds: [],
+    }));
+    expect(result.current.get('session-1')?.latestFailedRun).toBeUndefined();
+  });
+
   it('selects the latest failure independently of read state and snapshot row order', async () => {
     stubApiWithRuns([
       indexRun({ runId: 'read-z', status: 'interrupted', readAt: 30, firedAt: 20 }),

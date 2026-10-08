@@ -25,7 +25,7 @@ import {
 } from '@/lib/silencedSessionDoneStore';
 import type { AutomationScheduleSessionInfo } from '../lib/automationSidebarGrouping';
 import {
-  isFailedScheduleRun,
+  isActiveFailedScheduleRun,
   isUnreadFailedScheduleRun,
   isUnreadScheduleRun,
 } from '../../scheduler/lib/runUnread';
@@ -114,8 +114,8 @@ export function useAutomationScheduleSessionIndex(): ReadonlyMap<string, Automat
       const { runs, inflightRunIds } = await loadScheduleSidebarIndexSnapshot();
       if (refreshSeqRef.current !== seq || cancelledRef.current) return;
 
-      // 抑制标记的事件丢失自愈:这份列表是 scheduler 落库的权威 run 状态(且包含所有
-      // 带 sessionId 的 run,没有 history limit),据它清掉「已终态」和「已不存在」的
+      // 抑制标记的事件丢失自愈:这份列表包含所有 running run,以及每个 session 的最新
+      // 映射和未读终态 run,据它清掉「已终态」和「已不存在」的
       // 标记。RunStatus 里只有 'running' 不是终态。刻意不用定时器猜 run 还在不在飞行
       // —— 见 silencedSessionDoneStore 的文件头与 reconcileRunMarkers 注释。
       const dbRunStatus = new Map<string, RunLivenessStatus>();
@@ -142,17 +142,24 @@ export function useAutomationScheduleSessionIndex(): ReadonlyMap<string, Automat
           ? [...existing.unreadFailedRunIds]
           : [];
         // 只对未读 run 累加(与 isUnreadScheduleRun 对齐)。failed / interrupted
-        // 未读 run 拉高本 session 的 urgency 让侧栏涂红而不是涂绿。
-        const isRunUnread = isUnreadScheduleRun(run);
+        // 未读 run 拉高本 session 的 urgency 让侧栏涂红而不是涂绿。已被之后的运行
+        // 证实恢复的失败仍留在历史里,但不再亮红点(恢复后也不变成假的完成点)。
+        const activeFailure = isActiveFailedScheduleRun(run);
+        const isUnreadFailure = activeFailure && isUnreadFailedScheduleRun(run);
+        const isRunUnread = isUnreadScheduleRun(run) && (run.status === 'success' || isUnreadFailure);
         if (isRunUnread) unreadRunIds.push(run.runId);
         let latestFailedRun = existing?.latestFailedRun;
-        if (isFailedScheduleRun(run)) {
-          const candidate = { runId: run.runId, firedAt: run.firedAt ?? 0 };
+        if (activeFailure) {
+          const candidate = {
+            runId: run.runId,
+            firedAt: run.firedAt ?? 0,
+            failureKind: run.failureKind,
+          };
           if (!latestFailedRun || compareFailedScheduleRuns(candidate, latestFailedRun) > 0)
             latestFailedRun = candidate;
         }
         let latestUnreadFailedRunId = existing?.latestUnreadFailedRunId;
-        if (isUnreadFailedScheduleRun(run)) {
+        if (isUnreadFailure) {
           unreadFailedRunIds.push(run.runId);
           const firedAt = run.firedAt ?? 0;
           if (
@@ -174,7 +181,7 @@ export function useAutomationScheduleSessionIndex(): ReadonlyMap<string, Automat
           unreadFailedRunIds,
           latestUnreadFailedRunId,
           latestFailedRun,
-          hasFailedRun: Boolean(existing?.hasFailedRun || isFailedScheduleRun(run)),
+          hasFailedRun: Boolean(latestFailedRun),
           hasUnreadRun: unreadRunIds.length > 0,
           hasUnreadFailedRun: unreadFailedRunIds.length > 0,
         });

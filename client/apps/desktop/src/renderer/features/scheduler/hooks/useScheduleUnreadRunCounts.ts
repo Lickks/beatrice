@@ -3,7 +3,7 @@ import type { Schedule, SchedulerEvent } from '@cindy/maker-scheduler';
 
 import { isDataOwnerPushCurrent } from '@/contexts/dataOwnerGeneration';
 import { createLogger } from '@/lib/logger';
-import { isUnreadScheduleRun } from '../lib/runUnread';
+import { isActiveFailedScheduleRun, isUnreadScheduleRun } from '../lib/runUnread';
 import { loadScheduleSidebarIndexRuns } from '../lib/scheduleSidebarIndexRuns';
 import { subscribeScheduleRunReadSync } from '../lib/scheduleRunReadSync';
 
@@ -37,6 +37,8 @@ export function useScheduleUnreadRunCounts(
       for (const run of runs) {
         if (!visibleScheduleIds.has(run.scheduleId)) continue;
         if (!isUnreadScheduleRun(run)) continue;
+        // 已被之后的运行证实恢复的失败仍是历史里的未读,但不再点亮任务指示。
+        if (run.status !== 'success' && !isActiveFailedScheduleRun(run)) continue;
         next.set(run.scheduleId, (next.get(run.scheduleId) ?? 0) + 1);
       }
       setCounts(next);

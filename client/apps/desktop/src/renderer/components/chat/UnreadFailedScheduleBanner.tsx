@@ -8,6 +8,7 @@ import {
   dismissScheduleFailure,
   failedScheduleDismissalPrefix,
   readLatestDismissedScheduleFailure,
+  scheduleFailureMessageKey,
   type FailedScheduleRunSnapshot,
 } from '@/features/scheduler/lib/failedScheduleDismissal';
 
@@ -89,7 +90,7 @@ function FailedScheduleNotice({
     >
       <AlertCircle size={14} className="shrink-0 mt-[2px] text-[var(--error-fg)]" />
       <span className="flex-1 min-w-0 text-xs break-all text-[var(--error-fg)]">
-        {t('chat.unreadFailedScheduleBanner.text')}
+        {t(`chat.unreadFailedScheduleBanner.${scheduleFailureMessageKey(latestFailedRun)}`)}
       </span>
       <Tip text={t('chat.unreadFailedScheduleBanner.dismissTitle')}>
         <button
