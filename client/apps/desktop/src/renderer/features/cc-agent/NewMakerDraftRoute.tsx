@@ -4405,7 +4405,6 @@ export function NewMakerDraftRoute() {
                   ? { slashCommandRanges: opts.slashCommandRanges }
                   : {}),
               });
-              opts?.onAccepted?.();
               handOffDraftToSession();
               navigateToSession();
               return;
