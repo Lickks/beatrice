@@ -10640,6 +10640,12 @@ function finalizeStuckRemoteTurn(sessionId: string): void {
  * 从更老的位置继续,每次手势至少推进 MAX_LOAD_OLDER_PAGES × 50 行。
  */
 const MAX_LOAD_OLDER_PAGES = 10;
+/**
+ * 整页都是子代理内部行时不占上面的页数额度:这些行在消息流里整体隐藏,子代理密集的
+ * turn 能连着几千行都是它们,按页数收口会让用户连续十几次上滑都看不到新内容。
+ * 这里是单次手势的总页数硬上限(10_000 行),防止异常数据下无限追页。
+ */
+const MAX_LOAD_OLDER_TOTAL_PAGES = 200;
 
 /**
  * 加载并提交更早的历史。返回 true 仅表示当前缓存窗口确实向前推进;
@@ -10692,12 +10698,14 @@ function loadOlderMessages(
       let hasMore = true;
       let oldestId: string | null = state.oldestMessageId;
       try {
-        for (let page = 0; page < maxPages; page++) {
+        let countedPages = 0;
+        for (let page = 0; countedPages < maxPages && page < MAX_LOAD_OLDER_TOTAL_PAGES; page++) {
           const rows = await listMessagesFor(sessionId, pageOpts);
           if (rows.length === 0) {
             hasMore = false;
             break;
           }
+          if (!rows.every(isSubagentInternalHistoryRow)) countedPages += 1;
           for (const row of rows) {
             if (collectedClientIds.has(row.clientId)) continue;
             collectedClientIds.add(row.clientId);
