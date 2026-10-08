@@ -3,7 +3,6 @@ export type CodexForkStage =
   | "host-create"
   | "host-start"
   | "thread-fork"
-  | "thread-rollback"
   | "child-cleanup"
   | "host-retire"
   | "child-sanitize";

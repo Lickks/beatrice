@@ -6,8 +6,6 @@ import { applyPatch, formatPatch, parsePatch, reversePatch } from 'diff';
 
 import {
   CodexAgent,
-  isCodexRollbackMethodRemovedError,
-  isCodexRollbackUnavailableError,
   isExactNoRolloutThreadResumeError,
 } from './index.js';
 import { CodexForkError } from './fork-error.js';
@@ -127,15 +125,6 @@ const { MockCodexTransport, createdTransports, createdStdioOptions } = vi.hoiste
             thread: { id: `fork-thread-${MockCodexTransport.threadSeq++}` },
             model: 'gpt-5.4',
             modelProvider: 'openai',
-          },
-        });
-        return;
-      }
-      if (req.method === 'thread/rollback') {
-        this.emitLine({
-          id: req.id,
-          result: {
-            thread: { id: `rollback-thread-${MockCodexTransport.threadSeq++}` },
           },
         });
         return;
@@ -494,9 +483,6 @@ function installFakeHost(
         model: 'gpt-5.4',
         modelProvider: 'openai',
       };
-    }
-    if (method === Method.ThreadRollback) {
-      return { thread: { id: 'rollback-thread-id' } };
     }
     // 子代理代号走这条读回。默认不带昵称 —— 大多数用例不关心它,而没有这个分支会走到
     // 下面的 throw(被 fire-and-forget 的 catch 吞掉,但每次都往日志里写噪声)。
@@ -3466,7 +3452,7 @@ describe('CodexAgent reference directories', () => {
     await handle.close();
   });
 
-  it('refreshes the profile after thread/rollback replaces the active thread', async () => {
+  it('refreshes the profile after a rewind fork replaces the active thread', async () => {
     const agent = new CodexAgent(createDeps());
     let turnSeq = 0;
     const host = installFakeHost(
@@ -3478,10 +3464,10 @@ describe('CodexAgent reference directories', () => {
       { codexHome: '/tmp/mock-codex-home' },
     );
     const handle = await agent.startSession({
-      sessionId: 'session-reference-dirs-rollback',
+      sessionId: 'session-reference-dirs-rewind',
       model: 'gpt-5.4',
       workingDir: '/repo',
-      extraDirs: ['/shared-rollback'],
+      extraDirs: ['/shared-rewind'],
     });
     const handlers = host.getThreadHandlers();
     if (!handlers) throw new Error('expected thread handlers');
@@ -3493,24 +3479,24 @@ describe('CodexAgent reference directories', () => {
     });
     const commitRewindFiles = handle.commitRewindFiles;
     if (!commitRewindFiles) throw new Error('expected commitRewindFiles');
-    await commitRewindFiles('', '', { tailTurnsToDrop: 1 });
+    await commitRewindFiles('', '', { tailTurnsToDrop: 1, lastTurnId: 'turn-1' });
 
-    await handle.send({ type: 'user', content: 'continue after rollback' });
+    await handle.send({ type: 'user', content: 'continue after rewind' });
 
     const resumeCalls = host.request.mock.calls.filter(
       ([method]) => method === Method.ThreadResume,
     );
     expect(resumeCalls).toHaveLength(1);
     const [, resumeParams] = resumeCalls[0] as [string, Record<string, unknown>];
-    expect(resumeParams.threadId).toBe('rollback-thread-id');
+    expect(resumeParams.threadId).toBe('fork-thread-id');
     expect(resumeParams.permissions).toBe(profileName);
-    expect(resumeParams.runtimeWorkspaceRoots).toEqual(['/repo', '/shared-rollback']);
+    expect(resumeParams.runtimeWorkspaceRoots).toEqual(['/repo', '/shared-rewind']);
 
     const turnCalls = host.request.mock.calls.filter(
       ([method]) => method === Method.TurnStart,
     );
     const [, turnParams] = turnCalls[1] as [string, Record<string, unknown>];
-    expect(turnParams.threadId).toBe('rollback-thread-id');
+    expect(turnParams.threadId).toBe('fork-thread-id');
     expect('permissions' in turnParams).toBe(false);
     await handle.close();
   });
@@ -21740,7 +21726,7 @@ describe('CodexAgent native fork anchor events', () => {
 });
 
 describe('CodexAgent.forkSdkSession', () => {
-  it('forks failed paginated history without rollback when no UI anchor was saved', async () => {
+  it('forks failed paginated history at the native boundary when no UI anchor was saved', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, method => {
       if (method === Method.ThreadTurnsList) return {
@@ -21750,7 +21736,6 @@ describe('CodexAgent.forkSdkSession', () => {
           { id: 'failed-boundary', status: 'interrupted', startedAt: 100 },
         ], nextCursor: null,
       };
-      if (method === Method.ThreadRollback) throw new Error('paginated threads do not support thread/rollback');
     }, { userAgent: 'mock-codex/0.153.4' });
     await expect(agent.forkSdkSession({
       sourceSdkSessionId: 'source', upToMessageId: undefined, tailTurnsToDrop: 2, forkAtTimestampMs: 110_123,
@@ -21758,7 +21743,7 @@ describe('CodexAgent.forkSdkSession', () => {
     expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, {
       threadId: 'source', lastTurnId: 'failed-boundary', excludeTurns: true,
     });
-    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadRollback, expect.anything());
+    expect(host.request.mock.calls.map(([method]) => method)).toEqual([Method.ThreadTurnsList, Method.ThreadFork]);
     expect(host.unsubscribeThread).toHaveBeenCalledWith('fork-thread-id');
   });
 
@@ -21780,7 +21765,7 @@ describe('CodexAgent.forkSdkSession', () => {
     expect(host.unsubscribeThread).not.toHaveBeenCalled();
   });
 
-  it('does not allocate a child or fall back to rollback if native boundary lookup fails', async () => {
+  it('does not allocate a child if native boundary lookup fails', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, method => {
       if (method === Method.ThreadTurnsList) throw new Error('native read failed');
@@ -21840,7 +21825,7 @@ describe('CodexAgent.forkSdkSession', () => {
     expect(host.request).toHaveBeenCalledOnce();
   });
 
-  it('rejects the rollback-only tail trim with a clear error on Codex 0.156.0 (#4994)', async () => {
+  it('rejects a tail trim without a native turn anchor before allocating a child', async () => {
     const codexHome = await fs.mkdtemp(path.join(os.tmpdir(), 'xdt-codex-home-'));
     try {
       const agent = new CodexAgent(createDeps());
@@ -21849,46 +21834,32 @@ describe('CodexAgent.forkSdkSession', () => {
       await fs.mkdir(sessionsDir, { recursive: true });
       const sourceRollout = path.join(sessionsDir, 'rollout-2026-09-24-source-thread-id.jsonl');
       await fs.writeFile(sourceRollout, `${JSON.stringify({ payload: { type: 'message', role: 'user' } })}\n`, 'utf8');
-      const host = installFakeHost(agent, undefined, { userAgent: 'mock-codex/0.156.0' });
+      const host = installFakeHost(agent, undefined, { userAgent: 'mock-codex/0.158.0' });
       const retire = vi.spyOn(agent as any, 'retireHostKey').mockResolvedValue(undefined);
 
-      // 剥离加密 reasoning 的跨供应商 fork 没有原生锚点,以前靠 thread/rollback 裁尾;
-      // 0.156 起该方法已移除,必须在发请求前给出可定位错误,并照常清理已创建子线程。
+      // 剥离加密 reasoning 的跨供应商 fork 用不上原生锚点,裁尾只能按原生 turn 边界做,
+      // 所以在发 thread/fork 前就给出可定位错误,不建子线程。
       await expect(agent.forkSdkSession({
         sourceSdkSessionId: 'source-thread-id',
         upToMessageId: undefined,
         stripEncryptedReasoning: true,
         tailTurnsToDrop: 1,
       })).rejects.toMatchObject({
-        stage: 'thread-rollback',
-        cause: expect.objectContaining({ message: expect.stringMatching(/removed thread\/rollback \(0\.156\.0\+\)/) }),
+        stage: 'thread-fork',
+        cause: expect.objectContaining({ message: expect.stringMatching(/without a native turn anchor/) }),
       });
-      expect(host.request).not.toHaveBeenCalledWith(Method.ThreadRollback, expect.anything());
-      expect(host.unsubscribeThread).toHaveBeenCalledWith('fork-thread-id');
+      expect(host.request).not.toHaveBeenCalled();
+      expect(host.unsubscribeThread).not.toHaveBeenCalled();
       expect(retire).toHaveBeenCalledOnce();
     } finally {
       await fs.rm(codexHome, { recursive: true, force: true });
     }
   });
 
-  it('preserves the rollback failure when child cleanup also fails', async () => {
-    const cause = new Error('rollback rejected');
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, method => {
-      if (method === Method.ThreadRollback) throw cause;
-    });
-    host.unsubscribeThread.mockRejectedValue(new Error('cleanup EPIPE'));
-    const retire = vi.spyOn(agent as any, 'retireHostKey').mockResolvedValue(undefined);
-    await expect(agent.forkSdkSession({ sourceSdkSessionId: 'source', upToMessageId: undefined, tailTurnsToDrop: 1 }))
-      .rejects.toMatchObject({ stage: 'thread-rollback', cause, cleanupFailed: true });
-    expect(host.unsubscribeThread).toHaveBeenCalledOnce();
-    expect(retire).toHaveBeenCalledOnce();
-  });
-
   it('isolates a native-turn fork on its own one-shot host', async () => {
     // Codex 0.153 起 unsubscribeThread 只是排队卸载,不是立即释放 writer 的屏障;
-    // native-turn fork 不能像早期实现那样借共享 host 的 in-process 订阅状态,
-    // 必须和旧的 fork+rollback 路径一样用完就 retire 的一次性 host(c651c3765)。
+    // native-turn fork 不能借共享 host 的 in-process 订阅状态,必须用完就 retire 的
+    // 一次性 host(c651c3765)。
     const prepareCodexResumeSession = vi.fn(async () => {});
     const agent = new CodexAgent(createDeps({}, { prepareCodexResumeSession }));
     const host = installFakeHost(agent, undefined, {
@@ -21920,7 +21891,6 @@ describe('CodexAgent.forkSdkSession', () => {
       excludeTurns: true,
       cwd: '/repo',
     });
-    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadRollback, expect.anything());
     expect(host.unsubscribeThread).toHaveBeenCalledWith('fork-thread-id');
     expect(host.unsubscribeThread).not.toHaveBeenCalledWith('source-thread-id');
     expect(retireHostKey).toHaveBeenCalledExactlyOnceWith(
@@ -21958,26 +21928,20 @@ describe('CodexAgent.forkSdkSession', () => {
     });
   });
 
-  it('uses the isolated rollback fallback when bounded native-turn fork is unavailable', async () => {
+  it('refuses a tail trim when the daemon predates bounded native-turn fork', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, undefined, { userAgent: 'mock-codex/0.144.6' });
 
-    const result = await agent.forkSdkSession({
+    await expect(agent.forkSdkSession({
       sourceSdkSessionId: 'source-thread-id',
       upToMessageId: undefined,
       lastTurnId: 'turn-at-boundary',
       tailTurnsToDrop: 1,
+    })).rejects.toMatchObject({
+      stage: 'thread-fork',
+      cause: expect.objectContaining({ message: expect.stringMatching(/without a native turn anchor/) }),
     });
-
-    expect(host.request).toHaveBeenNthCalledWith(1, Method.ThreadFork, {
-      threadId: 'source-thread-id',
-      persistExtendedHistory: true,
-    });
-    expect(host.request).toHaveBeenNthCalledWith(2, Method.ThreadRollback, {
-      threadId: 'fork-thread-id',
-      numTurns: 1,
-    });
-    expect(result.usedNativeForkAnchor).toBeUndefined();
+    expect(host.request).not.toHaveBeenCalled();
   });
 
   it('retires the isolated native fork host even when child unsubscribe fails', async () => {
@@ -22082,37 +22046,7 @@ describe('CodexAgent.forkSdkSession', () => {
     expect(host.request).not.toHaveBeenCalled();
   });
 
-  it('forks the source thread, then rolls back the forked thread by tail turns', async () => {
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent);
-
-    const result = await agent.forkSdkSession({
-      sourceSdkSessionId: 'source-thread-id',
-      upToMessageId: undefined,
-      tailTurnsToDrop: 2,
-      workingDir: '/repo',
-      title: '[Fork] demo',
-    });
-
-    expect(host.ensureStarted).toHaveBeenCalledTimes(1);
-    expect(host.request).toHaveBeenCalledTimes(2);
-    expect(host.request).toHaveBeenNthCalledWith(1, Method.ThreadFork, {
-      threadId: 'source-thread-id',
-      persistExtendedHistory: true,
-      cwd: '/repo',
-    });
-    expect(host.request).toHaveBeenNthCalledWith(2, Method.ThreadRollback, {
-      threadId: 'fork-thread-id',
-      numTurns: 2,
-    });
-    expect(host.unsubscribeThread).toHaveBeenNthCalledWith(1, 'fork-thread-id');
-    expect(host.unsubscribeThread).toHaveBeenNthCalledWith(2, 'rollback-thread-id');
-    expect(host.unsubscribeThread).not.toHaveBeenCalledWith('source-thread-id');
-    expect(result.newSdkSessionId).toBe('rollback-thread-id');
-    expect(result.uuidMap.size).toBe(0);
-  });
-
-  it('skips rollback when no tail turns need to be removed', async () => {
+  it('forks latest when no tail turns need to be removed', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent);
 
@@ -22133,24 +22067,6 @@ describe('CodexAgent.forkSdkSession', () => {
     expect(host.unsubscribeThread).not.toHaveBeenCalledWith('source-thread-id');
     expect(result.newSdkSessionId).toBe('fork-thread-id');
     expect(result.uuidMap.size).toBe(0);
-  });
-
-  it('unloads the forked child when rollback fails', async () => {
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) throw new Error('rollback failed');
-      return undefined;
-    });
-
-    await expect(agent.forkSdkSession({
-      sourceSdkSessionId: 'source-thread-id',
-      upToMessageId: undefined,
-      tailTurnsToDrop: 1,
-    })).rejects.toThrow('rollback failed');
-
-    expect(host.unsubscribeThread).toHaveBeenCalledTimes(1);
-    expect(host.unsubscribeThread).toHaveBeenCalledWith('fork-thread-id');
-    expect(host.unsubscribeThread).not.toHaveBeenCalledWith('source-thread-id');
   });
 
   it('retires the ephemeral fork host and rejects when a forked child cannot be unloaded', async () => {
@@ -22358,12 +22274,13 @@ describe('CodexAgent.forkSdkSession', () => {
     // 必须把一次性 fork host 建在远端（remoteHostId + awbBacked）。
     const prepareCodexResumeSession = vi.fn(async () => '/remote/rollout.jsonl');
     const agent = new CodexAgent(createDeps({}, { prepareCodexResumeSession }));
-    const host = installFakeHost(agent);
+    const host = installFakeHost(agent, undefined, { userAgent: 'mock-codex/0.158.0' });
 
     const result = await agent.forkSdkSession({
       sourceSdkSessionId: 'remote-source-thread',
       upToMessageId: undefined,
       tailTurnsToDrop: 1,
+      lastTurnId: 'turn-at-boundary',
       workingDir: 'awb://default',
       remoteHostId: 'awb',
     });
@@ -22379,12 +22296,13 @@ describe('CodexAgent.forkSdkSession', () => {
     });
     // 远端没有本机 CODEX_HOME/rollout 可 prepare。
     expect(prepareCodexResumeSession).not.toHaveBeenCalled();
-    expect(host.request).toHaveBeenNthCalledWith(1, Method.ThreadFork, {
+    expect(host.request).toHaveBeenCalledExactlyOnceWith(Method.ThreadFork, {
       threadId: 'remote-source-thread',
-      persistExtendedHistory: true,
+      lastTurnId: 'turn-at-boundary',
+      excludeTurns: true,
       cwd: 'awb://default',
     });
-    expect(result.newSdkSessionId).toBe('rollback-thread-id');
+    expect(result.newSdkSessionId).toBe('fork-thread-id');
   });
 
   it('keeps using the local host when no remoteHostId is given', async () => {
@@ -22425,7 +22343,7 @@ describe('CodexAgent side-chat fork (from host thread)', () => {
   const FORK_THREAD = 'bbbbbbbb-1111-1111-1111-111111111111';
   const TRIMMED_THREAD = 'cccccccc-2222-2222-2222-222222222222';
 
-  it('forks the host thread, rolls back the tail, then resumes the new thread', async () => {
+  it('forks the host thread, then resumes the new thread', async () => {
     const order: string[] = [];
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, (method) => {
@@ -22433,14 +22351,10 @@ describe('CodexAgent side-chat fork (from host thread)', () => {
         order.push('fork');
         return { thread: { id: FORK_THREAD }, model: 'gpt-5.4', modelProvider: 'openai' };
       }
-      if (method === Method.ThreadRollback) {
-        order.push('rollback');
-        return { thread: { id: TRIMMED_THREAD } };
-      }
       if (method === Method.ThreadResume) {
         order.push('resume');
         return {
-          thread: { id: TRIMMED_THREAD },
+          thread: { id: FORK_THREAD },
           model: 'gpt-5.4',
           modelProvider: 'openai',
           cwd: '/repo',
@@ -22453,25 +22367,37 @@ describe('CodexAgent side-chat fork (from host thread)', () => {
       sessionId: 'side-chat-1',
       model: 'gpt-5.4',
       workingDir: '/repo',
+      vendorOptions: { forkFromSdkSessionId: HOST_THREAD },
+    });
+
+    // 顺序必须是 fork → 用新 thread resume；不能直接 resume 宿主。
+    expect(order).toEqual(['fork', 'resume']);
+    expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, expect.objectContaining({
+      threadId: HOST_THREAD,
+    }));
+    expect(host.request).toHaveBeenCalledWith(Method.ThreadResume, expect.objectContaining({
+      threadId: FORK_THREAD,
+    }), expect.anything());
+    await handle.close();
+    await agent.dispose();
+  });
+
+  it('fails closed when a tail trim has no native turn anchor (never resumes the host)', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+
+    await expect(agent.startSession({
+      sessionId: 'side-chat-no-anchor',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
       vendorOptions: {
         forkFromSdkSessionId: HOST_THREAD,
         forkTailTurnsToDrop: 2,
       },
-    });
+    })).rejects.toThrow(/without a native turn anchor/);
 
-    // 顺序必须是 fork → rollback → 用新 thread resume；不能直接 resume 宿主。
-    expect(order).toEqual(['fork', 'rollback', 'resume']);
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, expect.objectContaining({
-      threadId: HOST_THREAD,
-    }));
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadRollback, {
-      threadId: FORK_THREAD,
-      numTurns: 2,
-    });
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadResume, expect.objectContaining({
-      threadId: TRIMMED_THREAD,
-    }), expect.anything());
-    await handle.close();
+    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadFork, expect.anything());
+    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadResume, expect.anything());
     await agent.dispose();
   });
 
@@ -22521,10 +22447,7 @@ describe('CodexAgent side-chat fork (from host thread)', () => {
       sessionId: 'side-chat-fail',
       model: 'gpt-5.4',
       workingDir: '/repo',
-      vendorOptions: {
-        forkFromSdkSessionId: HOST_THREAD,
-        forkTailTurnsToDrop: 1,
-      },
+      vendorOptions: { forkFromSdkSessionId: HOST_THREAD },
     })).rejects.toThrow('thread/fork boom');
 
     expect(host.request).not.toHaveBeenCalledWith(Method.ThreadResume, expect.anything());
@@ -22533,7 +22456,7 @@ describe('CodexAgent side-chat fork (from host thread)', () => {
 });
 
 describe('CodexAgent rewind', () => {
-  it('previews as conversation-only and commits via thread/rollback', async () => {
+  it('previews as conversation-only and commits via a native turn fork', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent);
     const handle = await agent.startSession({
@@ -22553,37 +22476,33 @@ describe('CodexAgent rewind', () => {
       deletions: 0,
     });
 
-    const commitResult = await commitRewindFiles('', '', { tailTurnsToDrop: 2 });
+    const commitResult = await commitRewindFiles('', '', { tailTurnsToDrop: 2, lastTurnId: 'boundary-turn' });
 
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadRollback, {
+    expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, {
       threadId: 'start-thread-id',
-      numTurns: 2,
+      lastTurnId: 'boundary-turn',
+      excludeTurns: true,
+      cwd: '/repo',
     });
-    expect(commitResult).toEqual({ sdkSessionId: 'rollback-thread-id' });
+    expect(commitResult).toEqual({ sdkSessionId: 'fork-thread-id' });
     expect(host.subscribeThread).toHaveBeenCalledTimes(2);
     expect(host.subscribeThread).toHaveBeenLastCalledWith(
-      'rollback-thread-id',
+      'fork-thread-id',
       expect.any(Object),
     );
     expect(await nextEvent(iterator)).toMatchObject({
       type: 'session_id',
-      data: 'rollback-thread-id',
+      data: 'fork-thread-id',
       source: 'codex',
     });
     await handle.close();
   });
 
-  // #4421: 0.153+ 的分页线程拒绝 thread/rollback(-32600)。原地回退要改走与
-  // forkSdkSession 相同的原生边界 fork,并把活动线程切到 fork 结果。
-  it('falls back to a native turn fork when the paginated thread rejects thread/rollback', async () => {
+  // 没有持久化锚点时按事件时间戳经 thread/turns/list 查出原生边界,与 forkSdkSession
+  // 走同一套 fork,并把活动线程切到 fork 结果。
+  it('resolves the rewind boundary from the event timestamp via thread/turns/list', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) {
-        throw Object.assign(
-          new Error('codex app-server thread/rollback error -32600: paginated threads do not support thread/rollback'),
-          { code: -32600 },
-        );
-      }
       if (method === Method.ThreadTurnsList) return {
         data: [
           { id: 'dropped-turn', status: 'completed', startedAt: 200 },
@@ -22602,10 +22521,6 @@ describe('CodexAgent rewind', () => {
 
     const commitResult = await commitRewindFiles('', '', { tailTurnsToDrop: 1, forkAtTimestampMs: 150_500 });
 
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadRollback, {
-      threadId: 'start-thread-id',
-      numTurns: 1,
-    });
     expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, {
       threadId: 'start-thread-id',
       lastTurnId: 'boundary-turn',
@@ -22623,11 +22538,9 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('uses the persisted native anchor for the paginated rewind fork without listing turns', async () => {
+  it('uses the persisted native anchor for the rewind fork without listing turns', async () => {
     const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) throw new Error('paginated threads do not support thread/rollback');
-    }, { userAgent: 'mock-codex/0.153.4' });
+    const host = installFakeHost(agent, undefined, { userAgent: 'mock-codex/0.158.0' });
     const handle = await agent.startSession({
       sessionId: 'session-rewind-paginated-anchor',
       model: 'gpt-5.4',
@@ -22645,11 +22558,9 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('surfaces a clear error instead of forking when the paginated rewind has no native boundary', async () => {
+  it('surfaces a clear error instead of forking when the rewind has no native boundary', async () => {
     const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) throw new Error('paginated threads do not support thread/rollback');
-    }, { userAgent: 'mock-codex/0.153.4' });
+    const host = installFakeHost(agent, undefined, { userAgent: 'mock-codex/0.158.0' });
     const handle = await agent.startSession({
       sessionId: 'session-rewind-paginated-no-anchor',
       model: 'gpt-5.4',
@@ -22666,113 +22577,12 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('does not fork for non-paginated rollback failures', async () => {
+  it('forks with a persisted anchor when the daemon version string is unparseable', async () => {
     const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) throw new Error('codex app-server thread/rollback error -32000: thread not found');
-    }, { userAgent: 'mock-codex/0.153.4' });
+    // userAgent 无版本串:回退只有原生 turn 边界 fork 一条路,不按版本串否决。
+    const host = installFakeHost(agent, undefined, { userAgent: 'codex-remote' });
     const handle = await agent.startSession({
-      sessionId: 'session-rewind-other-failure',
-      model: 'gpt-5.4',
-      workingDir: '/repo',
-    });
-    const commitRewindFiles = handle.commitRewindFiles;
-    if (!commitRewindFiles) throw new Error('expected commitRewindFiles');
-
-    await expect(commitRewindFiles('', '', { tailTurnsToDrop: 1, forkAtTimestampMs: 150_500 }))
-      .rejects.toThrow(/thread not found/);
-    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadFork, expect.anything());
-    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadTurnsList, expect.anything());
-    await handle.close();
-  });
-
-  // #4994: Codex 0.156.0 移除了 thread/rollback(openai/codex#44915)。编辑重发 /
-  // 「回到此处」不能再白发一次注定 -32600 的请求,要按 userAgent 直接走原生边界 fork。
-  const ROLLBACK_REMOVED_ERROR_TEXT =
-    'codex app-server thread/rollback error -32600: Invalid request: unknown variant `thread/rollback`, expected one of `initialize`, `thread/start`, `thread/fork`, `thread/revert`, `thread/turns/list`';
-
-  it('skips thread/rollback and forks at the native turn boundary on Codex 0.156.0 (#4994)', async () => {
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) {
-        throw Object.assign(new Error(ROLLBACK_REMOVED_ERROR_TEXT), { code: -32600 });
-      }
-      if (method === Method.ThreadTurnsList) return {
-        data: [
-          { id: 'dropped-turn', status: 'completed', startedAt: 200 },
-          { id: 'boundary-turn', status: 'completed', startedAt: 100 },
-        ], nextCursor: null,
-      };
-    }, { userAgent: 'mock-codex/0.156.0' });
-    const handle = await agent.startSession({
-      sessionId: 'session-rewind-rollback-removed',
-      model: 'gpt-6-luna',
-      workingDir: '/repo',
-    });
-    const iterator = handle.events()[Symbol.asyncIterator]();
-    const commitRewindFiles = handle.commitRewindFiles;
-    if (!commitRewindFiles) throw new Error('expected commitRewindFiles');
-
-    const commitResult = await commitRewindFiles('', '', { tailTurnsToDrop: 1, forkAtTimestampMs: 150_500 });
-
-    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadRollback, expect.anything());
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, {
-      threadId: 'start-thread-id',
-      lastTurnId: 'boundary-turn',
-      excludeTurns: true,
-      cwd: '/repo',
-    });
-    expect(commitResult).toEqual({ sdkSessionId: 'fork-thread-id' });
-    expect(host.subscribeThread).toHaveBeenLastCalledWith('fork-thread-id', expect.any(Object));
-    expect(await nextEvent(iterator)).toMatchObject({
-      type: 'session_id',
-      data: 'fork-thread-id',
-      source: 'codex',
-    });
-    await handle.close();
-  });
-
-  it('forks when a daemon of unknown version rejects thread/rollback as an unknown method (#4994)', async () => {
-    const agent = new CodexAgent(createDeps());
-    // 远端 / 版本串不可解析的 daemon 仍先试 rollback;真实 0.156 拒绝文本必须被识别为
-    // 「不可用」而不是裸抛。
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) {
-        throw Object.assign(new Error(ROLLBACK_REMOVED_ERROR_TEXT), { code: -32600 });
-      }
-    }, { userAgent: 'mock-codex/0.153.4' });
-    const handle = await agent.startSession({
-      sessionId: 'session-rewind-rollback-unknown-variant',
-      model: 'gpt-5.4',
-      workingDir: '/repo',
-    });
-    const commitRewindFiles = handle.commitRewindFiles;
-    if (!commitRewindFiles) throw new Error('expected commitRewindFiles');
-
-    await expect(commitRewindFiles('', '', { tailTurnsToDrop: 2, lastTurnId: 'persisted-boundary' }))
-      .resolves.toEqual({ sdkSessionId: 'fork-thread-id' });
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadRollback, {
-      threadId: 'start-thread-id',
-      numTurns: 2,
-    });
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadFork, expect.objectContaining({
-      threadId: 'start-thread-id', lastTurnId: 'persisted-boundary',
-    }));
-    expect(host.subscribeThread).toHaveBeenLastCalledWith('fork-thread-id', expect.any(Object));
-    await handle.close();
-  });
-
-  it('forks with a persisted anchor when a daemon without a parseable version rejects thread/rollback as removed (#5002 P1)', async () => {
-    const agent = new CodexAgent(createDeps());
-    // userAgent 无版本串:版本门控无法判断 fork 能力,但 unknown variant 拒绝已证明
-    // daemon ≥ 0.156.0,有持久化锚点时必须走 fork 而不是报 rewind unavailable。
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) {
-        throw Object.assign(new Error(ROLLBACK_REMOVED_ERROR_TEXT), { code: -32600 });
-      }
-    }, { userAgent: 'codex-remote' });
-    const handle = await agent.startSession({
-      sessionId: 'session-rewind-rollback-removed-unknown-ua',
+      sessionId: 'session-rewind-unknown-ua',
       model: 'gpt-5.4',
       workingDir: '/repo',
     });
@@ -22790,18 +22600,15 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('resolves the boundary via thread/turns/list when an unversioned daemon has removed thread/rollback (#5002 P1)', async () => {
+  it('resolves the boundary via thread/turns/list when the daemon version string is unparseable', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) {
-        throw Object.assign(new Error(ROLLBACK_REMOVED_ERROR_TEXT), { code: -32600 });
-      }
       if (method === Method.ThreadTurnsList) return {
         data: [{ id: 'boundary-turn', status: 'completed', startedAt: 100 }], nextCursor: null,
       };
     }, { userAgent: 'codex-remote' });
     const handle = await agent.startSession({
-      sessionId: 'session-rewind-rollback-removed-unknown-ua-list',
+      sessionId: 'session-rewind-unknown-ua-list',
       model: 'gpt-5.4',
       workingDir: '/repo',
     });
@@ -22815,15 +22622,7 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('classifies the 0.156 unknown-variant rejection as rollback unavailable (#4994)', () => {
-    expect(isCodexRollbackMethodRemovedError(new Error(ROLLBACK_REMOVED_ERROR_TEXT))).toBe(true);
-    expect(isCodexRollbackUnavailableError(new Error(ROLLBACK_REMOVED_ERROR_TEXT))).toBe(true);
-    expect(isCodexRollbackUnavailableError(new Error('paginated threads do not support thread/rollback'))).toBe(true);
-    expect(isCodexRollbackMethodRemovedError(new Error('codex app-server thread/rollback error -32000: thread not found'))).toBe(false);
-    expect(isCodexRollbackUnavailableError(new Error('unknown variant `thread/fork`'))).toBe(false);
-  });
-
-  // #4994 follow-up:首条消息(或 /clear、重建、切换后的第一轮)之前没有 turn 可作 fork 边界。
+  // 首条消息(或 /clear、重建、切换后的第一轮)之前没有 turn 可作 fork 边界。
   // 宿主确认是线程第一轮时换一条按当前配置新开的空线程,而不是报「无可用边界」。
   const freshThreadStartImpl = () => {
     let threadStarts = 0;
@@ -22835,15 +22634,10 @@ describe('CodexAgent rewind', () => {
     };
   };
 
-  it('replaces the thread with a fresh one when rewinding to the native thread start on Codex 0.156.0 (#4994)', async () => {
+  it('replaces the thread with a fresh one when rewinding to the native thread start', async () => {
     const agent = new CodexAgent(createDeps());
     const startImpl = freshThreadStartImpl();
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) {
-        throw Object.assign(new Error(ROLLBACK_REMOVED_ERROR_TEXT), { code: -32600 });
-      }
-      return startImpl(method);
-    }, { userAgent: 'mock-codex/0.156.0' });
+    const host = installFakeHost(agent, startImpl, { userAgent: 'mock-codex/0.158.0' });
     const handle = await agent.startSession({
       sessionId: 'session-rewind-thread-start',
       model: 'gpt-5.4',
@@ -22857,7 +22651,6 @@ describe('CodexAgent rewind', () => {
       .resolves.toEqual({ sdkSessionId: 'fresh-thread-id' });
 
     const methods = host.request.mock.calls.map(([method]) => method);
-    expect(methods).not.toContain(Method.ThreadRollback);
     expect(methods).not.toContain(Method.ThreadFork);
     expect(methods).not.toContain(Method.ThreadTurnsList);
     expect(methods.filter((method) => method === Method.ThreadStart)).toHaveLength(2);
@@ -22871,7 +22664,7 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('does not reuse the previous thread rollout after a pathless first-turn replacement (#4994)', async () => {
+  it('does not reuse the previous thread rollout after a pathless first-turn replacement', async () => {
     const codexHome = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-rewind-rollout-'));
     tempRoots.push(codexHome);
     const sessionsDir = path.join(codexHome, 'sessions', '2026', '09', '24');
@@ -22890,11 +22683,8 @@ describe('CodexAgent rewind', () => {
         }
         return started;
       }
-      if (method === Method.ThreadRollback) {
-        throw Object.assign(new Error(ROLLBACK_REMOVED_ERROR_TEXT), { code: -32600 });
-      }
       return startImpl(method);
-    }, { userAgent: 'mock-codex/0.156.0', codexHome });
+    }, { userAgent: 'mock-codex/0.158.0', codexHome });
     const handle = await agent.startSession({
       sessionId: 'session-rewind-clear-rollout',
       model: 'gpt-5.4',
@@ -22912,53 +22702,10 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('replaces the thread when a paginated thread rejects rollback at the native thread start (#4421 / #4994)', async () => {
+  it('prefers a native boundary over the thread-start marker', async () => {
     const agent = new CodexAgent(createDeps());
     const startImpl = freshThreadStartImpl();
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.ThreadRollback) {
-        throw Object.assign(new Error('paginated threads do not support thread/rollback'), { code: -32600 });
-      }
-      return startImpl(method);
-    }, { userAgent: 'mock-codex/0.153.4' });
-    const handle = await agent.startSession({
-      sessionId: 'session-rewind-thread-start-paginated',
-      model: 'gpt-5.4',
-      workingDir: '/repo',
-    });
-    const commitRewindFiles = handle.commitRewindFiles;
-    if (!commitRewindFiles) throw new Error('expected commitRewindFiles');
-
-    await expect(commitRewindFiles('', '', { tailTurnsToDrop: 2, rewindsToNativeThreadStart: true }))
-      .resolves.toEqual({ sdkSessionId: 'fresh-thread-id' });
-    expect(host.request).toHaveBeenCalledWith(Method.ThreadRollback, { threadId: 'start-thread-id', numTurns: 2 });
-    expect(host.request).not.toHaveBeenCalledWith(Method.ThreadFork, expect.anything());
-    expect(host.subscribeThread).toHaveBeenLastCalledWith('fresh-thread-id', expect.any(Object));
-    await handle.close();
-  });
-
-  it('keeps thread/rollback for the native thread start while the daemon still supports it (#4994)', async () => {
-    const agent = new CodexAgent(createDeps());
-    const startImpl = freshThreadStartImpl();
-    const host = installFakeHost(agent, startImpl, { userAgent: 'mock-codex/0.153.4' });
-    const handle = await agent.startSession({
-      sessionId: 'session-rewind-thread-start-legacy',
-      model: 'gpt-5.4',
-      workingDir: '/repo',
-    });
-    const commitRewindFiles = handle.commitRewindFiles;
-    if (!commitRewindFiles) throw new Error('expected commitRewindFiles');
-
-    await expect(commitRewindFiles('', '', { tailTurnsToDrop: 1, rewindsToNativeThreadStart: true }))
-      .resolves.toEqual({ sdkSessionId: 'rollback-thread-id' });
-    expect(host.request.mock.calls.filter(([method]) => method === Method.ThreadStart)).toHaveLength(1);
-    await handle.close();
-  });
-
-  it('prefers a native boundary over the thread-start marker (#4994)', async () => {
-    const agent = new CodexAgent(createDeps());
-    const startImpl = freshThreadStartImpl();
-    const host = installFakeHost(agent, startImpl, { userAgent: 'mock-codex/0.156.0' });
+    const host = installFakeHost(agent, startImpl, { userAgent: 'mock-codex/0.158.0' });
     const handle = await agent.startSession({
       sessionId: 'session-rewind-thread-start-with-anchor',
       model: 'gpt-5.4',
@@ -22977,10 +22724,10 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('never drops history without the thread-start marker when no boundary is known (#4994)', async () => {
+  it('never drops history without the thread-start marker when no boundary is known', async () => {
     const agent = new CodexAgent(createDeps());
     const startImpl = freshThreadStartImpl();
-    const host = installFakeHost(agent, startImpl, { userAgent: 'mock-codex/0.156.0' });
+    const host = installFakeHost(agent, startImpl, { userAgent: 'mock-codex/0.158.0' });
     const handle = await agent.startSession({
       sessionId: 'session-rewind-no-boundary',
       model: 'gpt-5.4',
@@ -22996,7 +22743,7 @@ describe('CodexAgent rewind', () => {
     await handle.close();
   });
 
-  it('re-registers proxy developer instructions for the replacement rollback thread', async () => {
+  it('re-registers proxy developer instructions for the replacement rewind thread', async () => {
     const registerCodexSystemPromptForThread = vi.fn();
     const agent = new CodexAgent(createDeps(
       { systemPrompt: 'HOST PRODUCT PROMPT' },
@@ -23013,17 +22760,17 @@ describe('CodexAgent rewind', () => {
     const commitRewindFiles = handle.commitRewindFiles;
     if (!commitRewindFiles) throw new Error('expected commitRewindFiles');
 
-    await commitRewindFiles('', '', { tailTurnsToDrop: 1 });
+    await commitRewindFiles('', '', { tailTurnsToDrop: 1, lastTurnId: 'boundary-turn' });
 
     expect(registerCodexSystemPromptForThread).toHaveBeenLastCalledWith({
       sessionId: 'session-rewind-proxy',
-      threadId: 'rollback-thread-id',
+      threadId: 'fork-thread-id',
       text: registeredText,
     });
     await handle.close();
   });
 
-  it('retires the captured host and terminates the handle when rollback subscription release fails', async () => {
+  it('retires the captured host and terminates the handle when rewind fork subscription release fails', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent);
     const retireHostKey = vi
@@ -23045,12 +22792,12 @@ describe('CodexAgent rewind', () => {
     release.mockRejectedValueOnce(new Error('thread/unsubscribe failed'));
 
     await expect(
-      commitRewindFiles('', '', { tailTurnsToDrop: 1 }),
-    ).rejects.toThrow(/session expired|thread\/rollback subscription cleanup/i);
+      commitRewindFiles('', '', { tailTurnsToDrop: 1, lastTurnId: 'boundary-turn' }),
+    ).rejects.toThrow(/session expired|rewind fork subscription cleanup/i);
 
     expect(retireHostKey).toHaveBeenCalledWith(
       'local',
-      'thread/rollback subscription release',
+      'rewind fork subscription release',
       expect.objectContaining({ failIfActive: false }),
     );
     expect(host.subscribeThread).toHaveBeenCalledTimes(1);
@@ -23062,7 +22809,7 @@ describe('CodexAgent rewind', () => {
     ).rejects.toThrow(/closed/i);
   });
 
-  it('discards the replacement thread when close races with rollback cleanup', async () => {
+  it('discards the replacement thread when close races with rewind fork cleanup', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent);
     const handle = await agent.startSession({
@@ -23082,7 +22829,7 @@ describe('CodexAgent rewind', () => {
     if (!release) throw new Error('expected initial subscription');
     release.mockImplementation(() => releaseGate);
 
-    const rewindPromise = commitRewindFiles('', '', { tailTurnsToDrop: 1 });
+    const rewindPromise = commitRewindFiles('', '', { tailTurnsToDrop: 1, lastTurnId: 'boundary-turn' });
     await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
     const closePromise = handle.close();
     await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(2));
@@ -23091,7 +22838,7 @@ describe('CodexAgent rewind', () => {
     await expect(rewindPromise).resolves.toEqual({ sdkSessionId: 'start-thread-id' });
     await closePromise;
     expect(host.subscribeThread).toHaveBeenCalledTimes(1);
-    expect(host.unsubscribeThread).toHaveBeenCalledWith('rollback-thread-id');
+    expect(host.unsubscribeThread).toHaveBeenCalledWith('fork-thread-id');
   });
 });
 

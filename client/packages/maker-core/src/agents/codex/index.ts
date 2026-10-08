@@ -10,7 +10,7 @@
  *  - ✅ Approval:  setRequestHandler 接 commandExecution / fileChange RequestApproval
  *                  → dispatchInteraction (复用 Claude 那条 PermissionPrompt 通道)
  *  - ✅ 运行时切:  setModel / setEffort / setPermissionMode 都生效, 下一 turn 自动透传
- *  - ✅ Fork:      thread/fork(lastTurnId)；分页历史查询原生边界，旧 daemon 回退 rollback
+ *  - ✅ Fork:      thread/fork(lastTurnId)；无持久化锚点时经 thread/turns/list 查原生边界
  *  - ✅ oneShot:   走 host 临时 thread (起标题), Phase 4 删 SDK dep 后唯一通路
  *
  * 输出契约:
@@ -236,8 +236,6 @@ import {
   type SkillsListResponse,
   type ThreadForkParams,
   type ThreadForkResponse,
-  type ThreadRollbackParams,
-  type ThreadRollbackResponse,
   type ThreadTurnsListParams,
   type ThreadTurnsListResponse,
   type ThreadResumeParams,
@@ -395,42 +393,6 @@ function normalizeTailTurnsToDrop(value: number | undefined): number {
 function normalizeNativeForkTurnId(value: string | undefined): string | undefined {
   const normalized = value?.trim();
   return normalized ? normalized : undefined;
-}
-
-/**
- * Codex app-server 对分页线程(0.153+ 的 SQLite 索引历史)拒绝 thread/rollback:
- * JSON-RPC -32600 "paginated threads do not support thread/rollback"。原地回退
- * 遇到它要改走 thread/fork(lastTurnId) 绕行,其它错误照常上抛。
- */
-export function isCodexPaginatedRollbackUnsupportedError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
-  return /paginated threads? do(?:es)? not support thread\/rollback/i.test(message);
-}
-
-/**
- * Codex 0.156.0 起 app-server 移除了 deprecated 的 thread/rollback(openai/codex#44915,
- * 官方指引改用 thread/revert / thread/fork)。老客户端仍调它时 daemon 走通用未知方法
- * 拒绝:JSON-RPC -32600 "Invalid request: unknown variant `thread/rollback`, expected
- * one of ..."。这类错误与分页拒绝同样意味着「原地回退不可用」,要改走
- * thread/fork(lastTurnId) 而不是裸抛成「编辑重发失败,请重试」。
- */
-export function isCodexRollbackMethodRemovedError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
-  return /unknown variant [`'"]?thread\/rollback[`'"]?/i.test(message);
-}
-
-/** thread/rollback 因分页线程或运行时已移除而不可用,都应改走原生 turn 边界 fork。 */
-export function isCodexRollbackUnavailableError(error: unknown): boolean {
-  return isCodexPaginatedRollbackUnsupportedError(error) || isCodexRollbackMethodRemovedError(error);
-}
-
-/**
- * thread/rollback 在 Codex 0.156.0 被移除(openai/codex#44915)。按 initialize userAgent
- * 门控:≥ 0.156.0 的 daemon 不再尝试该方法,直接走 fork;版本未知或更老的远端 daemon
- * 仍先试 rollback,由 isCodexRollbackUnavailableError 兜住实际拒绝。
- */
-function supportsCodexThreadRollback(userAgent: string | undefined): boolean {
-  return !codexUserAgentAtLeast(userAgent, [0, 156, 0]);
 }
 
 function nativeForkAnchorAgentMeta(threadId: string, turnId: string): Record<string, unknown> {
@@ -1457,7 +1419,7 @@ const CAPABILITIES: Capabilities = {
   },
   // Phase 3: thread/fork 已实现 (uuidMap 空, Codex 没有 message uuid 概念但不影响 fork 本身)
   fork: { supported: true },
-  // Codex app-server 支持 thread/rollback 裁剪对话 turn；它不做文件回滚。
+  // Codex 按原生 turn 边界 thread/fork 裁剪对话；它不做文件回滚。
   // 产品的“代码 + 对话”回退由 Git rollback 负责代码部分，再调用此能力裁剪对话。
   rewind: { supported: true },
   abort: { supported: true },
@@ -6185,8 +6147,8 @@ export class CodexAgent extends BaseAgent {
     // 对等 Claude 的 resolveSideChatFork(见 claude-code/side-chat-fork.ts)。桌面在
     // AWB/SSH 的「从消息分叉」会开一条侧边对话,并给它的 createOpts 塞
     // vendorOptions.forkFromSdkSessionId(宿主 thread id)+ forkTailTurnsToDrop。
-    // Codex 协议没有 message uuid,所以分叉原语是 thread/fork 宿主线程 + rollback
-    // 尾部 N 个 turn;这儿把它跑成新 threadId,再把本会话的 resume 目标指向它。
+    // Codex 协议没有 message uuid,所以分叉原语是按原生 turn 边界 thread/fork 宿主线程;
+    // 这儿把它跑成新 threadId,再把本会话的 resume 目标指向它。
     //
     // 关键不变量(与 Claude 相同):**要么真分叉、要么不动**。分叉失败直接抛,绝不
     // 退回 resume 宿主 —— 一旦退回去,侧边对话的消息会写进主任务转录,不可逆。
@@ -13487,7 +13449,7 @@ export class CodexAgent extends BaseAgent {
       },
 
       async previewRewindFiles() {
-        // Codex 的 thread/rollback 只裁剪对话上下文，不提供文件 checkpoint dry-run。
+        // Codex 的原生 turn 边界 fork 只裁剪对话上下文，不提供文件 checkpoint dry-run。
         // 代码回退由产品层 Git rollback 负责；单独点 Rewind 时 UI 会显示“无文件改动”。
         return {
           canRewind: true,
@@ -13500,118 +13462,70 @@ export class CodexAgent extends BaseAgent {
       async commitRewindFiles(_userUuid, _priorAssistantUuid, rewindOpts) {
         const tailTurnsToDrop = normalizeTailTurnsToDrop(rewindOpts?.tailTurnsToDrop);
         if (tailTurnsToDrop <= 0) {
-          log.warn('commitRewindFiles called without tailTurnsToDrop; skipping thread/rollback', {
+          log.warn('commitRewindFiles called without tailTurnsToDrop; skipping native turn fork', {
             threadId,
           });
           return { sdkSessionId: threadId };
         }
         const previousThreadId = threadId;
-        let replacementThread: ThreadRollbackResponse['thread'] | undefined;
-        // 运行时 ≥ 0.156.0 已移除 thread/rollback(#4994):不再白发一次注定 -32600 的
-        // 请求,直接走原生边界 fork。版本未知/更老的 daemon 仍先试 rollback。
-        let rollbackUnavailableReason: string | undefined = supportsCodexThreadRollback(initResp.userAgent)
-          ? undefined
-          : `thread/rollback removed in Codex app-server ${initResp.userAgent ?? 'unknown'} (0.156.0+)`;
-        if (!rollbackUnavailableReason) {
-          log.info('commitRewindFiles ▶ thread/rollback', {
+        if (
+          rewindOpts?.rewindsToNativeThreadStart === true
+          && !normalizeNativeForkTurnId(rewindOpts.lastTurnId)
+          && rewindOpts.forkAtTimestampMs === undefined
+        ) {
+          // 目标是当前原生线程的第一轮(宿主按消息时间线确认):前面没有 turn 可作
+          // fork 边界,裁掉全部 turn 等价于一条空线程。按当前配置新开线程并切过去,
+          // 旧线程与 fork 路径一样保留不动。
+          log.info('commitRewindFiles ▶ rewinding to native thread start; replacing with a fresh thread', {
             threadId,
             tailTurnsToDrop,
           });
-          assertCurrentHost('thread/rollback');
-          try {
-            const rollbackResp = await host.request<ThreadRollbackResponse>(
-              Method.ThreadRollback,
-              { threadId, numTurns: tailTurnsToDrop } as ThreadRollbackParams,
-            );
-            replacementThread = rollbackResp.thread;
-          } catch (error) {
-            if (!isCodexRollbackUnavailableError(error)) throw error;
-            rollbackUnavailableReason = isCodexRollbackMethodRemovedError(error)
-              ? `thread/rollback rejected as unknown method by Codex app-server ${initResp.userAgent ?? 'unknown'}`
-              : 'paginated thread rejects thread/rollback';
-          }
-        }
-        if (!replacementThread) {
-          // 分页线程(#4421)或运行时已移除该方法(#4994):app-server 不支持按 turn 数
-          // 裁剪,改用与 forkSdkSession 相同的原生边界 fork —— 目标之前最后一个已完成
-          // turn 作 lastTurnId,thread/fork 出一条截断后的新线程并把活动线程切过去。
-          // native turn 计数含失败/重试轮次,与可见 user 消息数不一一对应,所以边界只认
-          // 宿主传来的持久化锚点或按事件时间戳经 thread/turns/list 解析,绝不按 numTurns 数。
-          //
-          // daemon 以 unknown variant 拒绝 thread/rollback 本身就证明它 ≥ 0.156.0(该方法
-          // 在此版本才被移除),原生 fork 与 thread/turns/list 必然可用;userAgent 缺失或
-          // 无法解析时不能再拿版本串否决 fork。
-          const unavailableReason = rollbackUnavailableReason ?? 'thread/rollback unavailable';
-          const rollbackMethodRemoved = unavailableReason.includes('unknown method')
-            || unavailableReason.includes('removed in Codex');
-          if (
-            rewindOpts?.rewindsToNativeThreadStart === true
-            && !normalizeNativeForkTurnId(rewindOpts.lastTurnId)
-            && rewindOpts.forkAtTimestampMs === undefined
-          ) {
-            // 目标是当前原生线程的第一轮(宿主按消息时间线确认):前面没有 turn 可作
-            // fork 边界,裁掉全部 turn 等价于一条空线程。按当前配置新开线程并切过去,
-            // 旧线程与 fork 路径一样保留不动。
-            log.info('commitRewindFiles ▶ rewinding to native thread start; replacing with a fresh thread', {
-              threadId,
-              tailTurnsToDrop,
-              reason: unavailableReason,
-            });
-            await replaceUnusedThreadWithCurrentProfile();
-            currentTurnId = null;
-            isTurnInFlight = false;
-            log.info('commitRewindFiles ◀ fresh thread replaced rewound thread', {
-              previousThreadId,
-              threadId,
-              tailTurnsToDrop,
-            });
-            return sdkSessionId ? { sdkSessionId } : {};
-          }
-          if (!rollbackMethodRemoved && !supportsCodexNativeTurnFork(initResp.userAgent)) {
-            throw new Error(
-              `Codex app-server ${initResp.userAgent ?? 'unknown'}: ${unavailableReason} and predates native turn fork (0.145.0); rewind is unavailable for this thread`,
-            );
-          }
-          let lastTurnId = normalizeNativeForkTurnId(rewindOpts?.lastTurnId);
-          if (!lastTurnId) {
-            if (!rollbackMethodRemoved && !codexUserAgentAtLeast(initResp.userAgent, [0, 153, 4])) {
-              throw new Error(
-                `Codex app-server ${initResp.userAgent ?? 'unknown'}: ${unavailableReason} and cannot list native turns (0.153.4); rewind is unavailable for this thread`,
-              );
-            }
-            lastTurnId = await resolveForkTurnAnchor(
-              (method, params) => host.request<ThreadTurnsListResponse>(method, params as ThreadTurnsListParams),
-              threadId,
-              rewindOpts?.forkAtTimestampMs,
-            );
-          }
-          log.info('commitRewindFiles ▶ thread/rollback unavailable; forking at native turn boundary', {
+          await replaceUnusedThreadWithCurrentProfile();
+          currentTurnId = null;
+          isTurnInFlight = false;
+          log.info('commitRewindFiles ◀ fresh thread replaced rewound thread', {
+            previousThreadId,
             threadId,
             tailTurnsToDrop,
-            lastTurnId,
-            reason: unavailableReason,
           });
-          assertCurrentHost('thread/fork (rewind)');
-          const forkParams: ThreadForkParams = {
-            threadId,
-            lastTurnId,
-            ...(rollbackMethodRemoved || supportsCodexForkExcludeTurns(initResp.userAgent) ? { excludeTurns: true } : {}),
-            ...(opts.workingDir ? { cwd: opts.workingDir } : {}),
-          };
-          const forkResp = await host.request<ThreadForkResponse>(Method.ThreadFork, forkParams);
-          replacementThread = forkResp.thread;
+          return sdkSessionId ? { sdkSessionId } : {};
         }
-        const nextThreadId = replacementThread.id || previousThreadId;
+        // 按原生 turn 边界 fork:目标之前最后一个已完成 turn 作 lastTurnId,thread/fork
+        // 出一条截断后的新线程并把活动线程切过去,旧线程保留不动。native turn 计数含
+        // 失败/重试轮次,与可见 user 消息数不一一对应,所以边界只认宿主传来的持久化锚点
+        // 或按事件时间戳经 thread/turns/list 解析,不按 tailTurnsToDrop 数。
+        let lastTurnId = normalizeNativeForkTurnId(rewindOpts?.lastTurnId);
+        if (!lastTurnId) {
+          lastTurnId = await resolveForkTurnAnchor(
+            (method, params) => host.request<ThreadTurnsListResponse>(method, params as ThreadTurnsListParams),
+            threadId,
+            rewindOpts?.forkAtTimestampMs,
+          );
+        }
+        log.info('commitRewindFiles ▶ forking at native turn boundary', {
+          threadId,
+          tailTurnsToDrop,
+          lastTurnId,
+        });
+        assertCurrentHost('thread/fork (rewind)');
+        const forkParams: ThreadForkParams = {
+          threadId,
+          lastTurnId,
+          excludeTurns: true,
+          ...(opts.workingDir ? { cwd: opts.workingDir } : {}),
+        };
+        const forkResp = await host.request<ThreadForkResponse>(Method.ThreadFork, forkParams);
+        const nextThreadId = forkResp.thread.id || previousThreadId;
         if (nextThreadId !== previousThreadId) {
-          const released = await releaseCurrentThreadSubscription('thread/rollback subscription release');
+          const released = await releaseCurrentThreadSubscription('rewind fork subscription release');
           if (!released) {
-            throw staleHostError('thread/rollback subscription cleanup');
+            throw staleHostError('rewind fork subscription cleanup');
           }
           unregisterCodexMcpContext(previousThreadId);
           if (closed) {
             await unsubscribeDetachedThread(
               nextThreadId,
-              'thread/rollback replacement cleanup after close',
+              'rewind fork replacement cleanup after close',
             );
             log.info('commitRewindFiles discarded replacement after concurrent close', {
               previousThreadId,
@@ -13634,7 +13548,7 @@ export class CodexAgent extends BaseAgent {
         }
         currentTurnId = null;
         isTurnInFlight = false;
-        log.info('commitRewindFiles ◀ thread/rollback done', {
+        log.info('commitRewindFiles ◀ native turn fork done', {
           threadId,
           tailTurnsToDrop,
         });
@@ -13691,7 +13605,7 @@ export class CodexAgent extends BaseAgent {
    * 与 Claude 不同:
    *  - Claude fork 可 truncate 到指定 message uuid (sdkForkSession upToMessageId)
    *  - Codex 新消息保存原生 turn id,直接用 lastTurnId 精确 fork
-   *  - 老消息没有原生锚点时,分页 daemon 查 turn 元数据；旧 daemon 才用 rollback
+   *  - 老消息没有原生锚点时,按事件时间戳经 thread/turns/list 查原生边界
    *
    * opts.upToMessageId 在 Codex 这里被忽略。uuidMap 返回空 — Codex 不使用
    * Claude message uuid；原生 turn 锚点由 usedNativeForkAnchor 单独声明可复用。
@@ -13770,16 +13684,16 @@ export class CodexAgent extends BaseAgent {
   /**
    * 在独立的一次性 app-server host 上把 `sourceSdkSessionId` fork 成新 thread。
    *
-   * 有 `lastTurnId`(且非 stripEncryptedReasoning、daemon 支持 native-turn)时走
-   * 精确单 turn fork:thread/fork 直接指定 lastTurnId 定位边界,不再需要
-   * thread/rollback 二次裁剪。否则落回旧路径:fork latest + rollback 尾部 N 个
-   * 完整 turn(Codex 协议没有 message uuid,靠数 turn 数等价定位)。
+   * 要裁尾(tailTurnsToDrop > 0)时只走原生 turn 边界 fork:thread/fork 直接指定
+   * lastTurnId 定位边界(宿主传来的持久化锚点,或按事件时间戳经 thread/turns/list
+   * 解析)。拿不到原生锚点(stripEncryptedReasoning、daemon 早于 native-turn fork)
+   * 就直接报错,不按 turn 数猜边界。不裁尾时 fork latest。
    *
    * 这条路径**不能**改在共享 host 上做:Codex 0.153 起 unsubscribeThread 只是
    * 排队卸载、不是立即生效的屏障,子 thread 的 writer 要等进程退出才真正释放,
    * 共享 host 不会为一次 fork 退出,新会话 resume 这个子 thread 时会一直卡住
    * (fork 后子任务发不出消息)。一次性 host 用完即 retire,进程退出即天然是
-   * 释放屏障,thread/rollback 组合就没有这个问题。
+   * 释放屏障,没有这个问题。
    *
    * 远端（AWB / SSH scratch 项目）与本地共用这条实现，差别只在三处：
    *   - host 用 `remoteHostId` 建（transport 由 host 的 getRemoteCodexTransport 指到
@@ -13788,7 +13702,7 @@ export class CodexAgent extends BaseAgent {
    *   - 跳过只在本机成立的 `prepareCodexResumeSession` 与本地 rollout 扫描 / 副本；
    *   - `stripEncryptedReasoning` 远端不支持（rollout 在远端，本地剥不到）。
    *
-   * 一次性 host（唯一 key、无 session 绑定）两边都必须保留：thread/fork / thread/rollback
+   * 一次性 host（唯一 key、无 session 绑定）两边都必须保留：thread/fork
    * 的响应体与源 thread 历史成正比、无上界，撞上客户端 16MiB 单行守卫会熔断整条连接，
    * 拖垮挂在同一 host 上的活跃会话 —— 远端 daemon 还是 per-operator 长命、被多个会话共用，
    * 隔离价值更大。
@@ -13814,7 +13728,7 @@ export class CodexAgent extends BaseAgent {
     const tailTurnsToDrop = input.tailTurnsToDrop;
     let lastTurnId = input.lastTurnId;
     let stripCopyPath: string | undefined;
-    // fork 跨 host-create / thread-fork / thread-rollback 好几步,裸抛的原始错误
+    // fork 跨 host-create / source-prepare / thread-fork 好几步,裸抛的原始错误
     // 到调用方只剩 "ECONNRESET" 这种没有阶段信息的噪声。用 stage 记下失败发生在
     // 哪一步,包进 CodexForkError 再抛,cleanup(finally 里的 unsubscribe/retire)
     // 失败时只置 cleanupFailed 标记,不覆盖真正的失败原因。
@@ -13854,7 +13768,7 @@ export class CodexAgent extends BaseAgent {
       stripEncryptedReasoning,
       remoteHostId: remoteHostId ?? null,
       forkHostKey,
-      note: 'Codex 精确 fork: 独立一次性 host 上 thread/fork 后按需 thread/rollback 新 thread 尾部 turn',
+      note: 'Codex 精确 fork: 独立一次性 host 上按原生 turn 边界 thread/fork',
     });
     try {
       // 真 SSH（remoteHostId 非空且非 AWB-backed）不做本机凭证解析；AWB 与本地一样
@@ -13902,9 +13816,9 @@ export class CodexAgent extends BaseAgent {
         !lastTurnId && (tailTurnsToDrop > 0 || input.forkAtTimestampMs !== undefined) && !stripEncryptedReasoning
         && codexUserAgentAtLeast(initResp.userAgent, [0, 153, 4])
       ) {
-        // 老消息 / 失败消息没有落地的原生锚点。分页线程不支持 rollback,先靠
-        // 时间戳在 thread/turns/list 的元数据里查出真正的边界,不去猜本地数的
-        // turn 数(隐藏的失败重试会让本地计数和 server 的原生 turn 数对不上)。
+        // 老消息 / 失败消息没有落地的原生锚点。先靠时间戳在 thread/turns/list 的
+        // 元数据里查出真正的边界,不去猜本地数的 turn 数(隐藏的失败重试会让本地
+        // 计数和 server 的原生 turn 数对不上)。
         stage = 'source-prepare';
         lastTurnId = await resolveForkTurnAnchor(
           (method, params) => host.request(method, params),
@@ -13912,12 +13826,17 @@ export class CodexAgent extends BaseAgent {
           input.forkAtTimestampMs,
         );
       }
-      // native-turn fork 直接把 lastTurnId 交给 thread/fork 定边界,不需要再回传
-      // 完整历史给后续 rollback 裁剪;剥离 reasoning 场景仍要旧的完整 fork+改写
-      // 流程,不能用这条近路。
+      // native-turn fork 直接把 lastTurnId 交给 thread/fork 定边界;剥离 reasoning
+      // 场景走完整 fork+改写流程,用不上原生锚点。
       const usedNativeForkAnchor = Boolean(
         lastTurnId && !stripEncryptedReasoning && supportsCodexNativeTurnFork(initResp.userAgent),
       );
+      stage = 'thread-fork';
+      if (!usedNativeForkAnchor && tailTurnsToDrop > 0) {
+        throw new Error(
+          `Codex app-server ${initResp.userAgent ?? 'unknown'}: cannot trim ${tailTurnsToDrop} tail turn(s) without a native turn anchor`,
+        );
+      }
       const params: ThreadForkParams = {
         threadId: input.sourceSdkSessionId,
         ...(usedNativeForkAnchor ? { lastTurnId } : { persistExtendedHistory: true }),
@@ -13930,39 +13849,14 @@ export class CodexAgent extends BaseAgent {
       };
       // 已发出去的请求即便响应丢了,child thread 也可能已经在 app-server 那侧建出来
       // 了;下面 catch 里按 stage 归因,不代表"没建成功"。
-      stage = 'thread-fork';
       const resp = await requestToleratingArchivedThread<ThreadForkResponse>(
         host,
         Method.ThreadFork,
         params,
         log,
       );
-      let newSdkSessionId = resp.thread.id;
+      const newSdkSessionId = resp.thread.id;
       createdThreadIds.add(newSdkSessionId);
-      if (!usedNativeForkAnchor && tailTurnsToDrop > 0) {
-        const rollbackParams: ThreadRollbackParams = {
-          threadId: newSdkSessionId,
-          numTurns: tailTurnsToDrop,
-        };
-        // thread/rollback 没有 excludeTurns 对应物,响应仍可能携带完整历史;
-        // 超限时熔断的只是这台一次性 host,活跃 session 不受影响。
-        stage = 'thread-rollback';
-        if (!supportsCodexThreadRollback(initResp.userAgent)) {
-          // 0.156.0+ 已移除 thread/rollback(#4994)。走到这里只剩没有原生锚点的
-          // 尾裁(例如剥离加密 reasoning 的跨供应商 fork),daemon 会以 -32600
-          // unknown variant 拒绝;直接给出可定位的错误,子线程仍由 finally 清理。
-          throw new Error(
-            `Codex app-server ${initResp.userAgent ?? 'unknown'} removed thread/rollback (0.156.0+); cannot trim ${tailTurnsToDrop} tail turn(s) without a native turn anchor`,
-          );
-        }
-        const rollbackResp = await host.request<ThreadRollbackResponse>(
-          Method.ThreadRollback,
-          rollbackParams,
-        );
-        const rollbackThreadId = rollbackResp.thread.id || newSdkSessionId;
-        createdThreadIds.add(rollbackThreadId);
-        newSdkSessionId = rollbackThreadId;
-      }
       log.info('forkThread ◀', {
         newSdkSessionId,
         tailTurnsToDrop,
@@ -14032,8 +13926,7 @@ export class CodexAgent extends BaseAgent {
   }
 
   async forkSdkSession(opts: ForkSdkSessionOptions): Promise<ForkSdkSessionResult> {
-    // native-turn fork(lastTurnId 直接定边界)与旧的 fork+rollback 路径共用同一个
-    // 一次性 host——两者都必须retire 该 host 进程才算真正把子 thread 的 writer
+    // fork 在一次性 host 上做——必须 retire 该 host 进程才算真正把子 thread 的 writer
     // 交出去,共享 host 不满足这一点(见 forkThreadFromSource 顶部注释)。
     const { newSdkSessionId, usedNativeForkAnchor } = await this.forkThreadFromSource({
       sourceSdkSessionId: opts.sourceSdkSessionId,

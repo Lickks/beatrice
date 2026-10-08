@@ -1404,7 +1404,7 @@ export class Session {
   }
 
   // ── Rewind (Stage 2 C2) ────────────────────────────────────────────────────
-  // Claude 走 SDK checkpoint；Codex 走 thread/rollback 裁剪对话。
+  // Claude 走 SDK checkpoint；Codex 按原生 turn 边界 thread/fork 裁剪对话。
   // 业务层 (desktop agentRewind.ts) 通过这个委托对外暴露。
 
   /**

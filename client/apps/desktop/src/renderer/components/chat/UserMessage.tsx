@@ -979,8 +979,8 @@ export function UserMessage({
   );
   const { capabilities } = useAgentCapabilities(makerKind, remoteDeviceId);
   // Rewind 的两个引擎都在 AWB 节点侧落地：Claude 走 cc-mgr 原生
-  // query/rewindFiles + checkpoint rebuild，Codex 走 app-server thread/rollback
-  // 透传（对话）+ 节点侧 savepoint RPC（文件，见 awb_node/git/savepoints.py）。
+  // query/rewindFiles + checkpoint rebuild，Codex 按原生 turn 边界 thread/fork
+  // （对话）+ 节点侧 savepoint RPC（文件，见 awb_node/git/savepoints.py）。
   // SSH scratch 项目与 device-link（另一台机器）仍藏。
   const isRemote = Boolean(remoteHostId);
   const awbBacked = isAwbBackedSession(workingDir, remoteHostId, remoteDeviceId);

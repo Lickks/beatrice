@@ -8,7 +8,7 @@
  *   - Claude:maker-core 的 claude-code agent 消费 forkFromSdkSessionId + resumeSessionAt
  *     (按 message uuid 截断,SDK forkSession 完成);
  *   - Codex:maker-core 的 codex agent 消费 forkFromSdkSessionId + forkTailTurnsToDrop
- *     (协议无 message uuid,等价于 thread/fork 宿主线程后 rollback 尾部 N 个 turn)。
+ *     (协议无 message uuid,agent 侧按原生 turn 边界 thread/fork 宿主线程)。
  *
  * 两边共享同一条不变量:**要么真分叉、要么不动**。一旦 resume 了宿主却没成功 fork,
  * 辅助对话的消息会写进主任务转录 —— 不可逆。
@@ -134,7 +134,7 @@ export async function applySideChatForkOrigin(
 
   if (row.agentKind === 'codex') {
     // Codex:分叉原语是 forkFrom(宿主 threadId) + 要裁掉的尾部 turn 数。桌面这边
-    // 只算 tail-turn;真正的 thread/fork + thread/rollback 在 agent.startSession 里做。
+    // 只算 tail-turn;真正的原生 turn 边界 thread/fork 在 agent.startSession 里做。
     co.vendorOptions = withSideChatForkOrigin(co.vendorOptions, hostResumeId);
     // 没指定分叉点(从最新处)时不传 turn 数 —— agent 侧默认裁 0 个,即 fork 到最新。
     if (!row.forkedAtMessageId || !deps.resolveCodexForkTailTurns) return;
