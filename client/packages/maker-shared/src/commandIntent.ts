@@ -507,8 +507,18 @@ function commandIntentFromCompositeCommand(command: string): CommandIntent | und
  * 通过后按首段 argv 的二进制名走规则表，握不准一律返回 undefined 回退原文。
  */
 export function commandIntentFromCommand(command: string): CommandIntent | undefined {
-  return commandIntentFromCompositeCommand(command) ?? commandIntentFromSingleCommand(command);
+  if (intentCache.has(command)) return intentCache.get(command);
+  const intent = commandIntentFromCompositeCommand(command) ?? commandIntentFromSingleCommand(command);
+  if (intentCache.size >= INTENT_CACHE_LIMIT) intentCache.clear();
+  intentCache.set(command, intent);
+  return intent;
 }
+
+// 消息流每次重建都会对整轮的每条命令求意图,子代理密集的长 turn 有几千条、单条可达
+// 几十 KB(heredoc),不缓存时一次重建要几秒。结果只取决于命令原文且调用方不改写。
+// ponytail: 满了整表清空,命中率不够再换 LRU。
+const INTENT_CACHE_LIMIT = 20_000;
+const intentCache = new Map<string, CommandIntent | undefined>();
 
 function commandIntentFromSingleCommand(command: string): CommandIntent | undefined {
   const argv = typeof command === 'string' ? analyzeCommandShape(command) : undefined;

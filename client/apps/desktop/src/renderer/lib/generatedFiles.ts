@@ -110,7 +110,8 @@ export function isExplicitFailedToolResult(content: string | undefined): boolean
 }
 
 function parseToolResult(content: string | undefined): Record<string, unknown> | null {
-  if (!content) return null;
+  // 绝大多数工具结果是纯文本:先看形态再 parse,免得每条都抛一次异常(重建热路径)。
+  if (!content || !/^\s*\{/.test(content)) return null;
   try {
     const parsed = JSON.parse(content) as unknown;
     return asRecord(parsed);
@@ -687,7 +688,21 @@ function transferDirectoryOutputs(
  * 同时命中时间窗)。因此普通参数、变量赋值、Get-Content / ReadAllLines 等读取位置一律不收;
  * 只认重定向、常见 save/write API、输出参数及复制/移动目标。后续仍由渲染方做时间窗复核。
  */
-export function extractCommandOutputPathCandidates(command: string): string[] {
+export function extractCommandOutputPathCandidates(command: string): readonly string[] {
+  const cached = outputPathCandidatesCache.get(command);
+  if (cached) return cached;
+  const out = computeCommandOutputPathCandidates(command);
+  if (outputPathCandidatesCache.size >= OUTPUT_PATH_CACHE_LIMIT) outputPathCandidatesCache.clear();
+  outputPathCandidatesCache.set(command, out);
+  return out;
+}
+
+// 与 commandIntentFromCommand 的缓存同理:消息流每次重建都对整轮命令重扫,结果只取决于原文。
+// ponytail: 满了整表清空,命中率不够再换 LRU。
+const OUTPUT_PATH_CACHE_LIMIT = 20_000;
+const outputPathCandidatesCache = new Map<string, readonly string[]>();
+
+function computeCommandOutputPathCandidates(command: string): string[] {
   const tokens = extractCommandPathTokens(command);
   const seen = new Set<string>();
   const out: string[] = [];
