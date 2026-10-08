@@ -154,3 +154,17 @@ export function __resetAvailableAgentsCacheForTest(): void {
   agentsCache.clear();
   inFlight.clear();
 }
+
+/**
+ * Model pickers keep the current Harness visible while excluding unregistered runtimes.
+ * Pi is not a registered runtime here; it only stays listed when a saved choice uses it.
+ */
+export function useModelPickerAgents(
+  current: RuntimeAgentKind | 'pi',
+): readonly (RuntimeAgentKind | 'pi')[] | undefined {
+  const { availableVendors, loaded } = useAvailableAgents();
+  if (!loaded) return undefined;
+  return (['claude-code', 'codex', 'pi'] as const).filter(
+    (agent) => agent === current || (agent !== 'pi' && availableVendors.has(toVendor(agent))),
+  );
+}

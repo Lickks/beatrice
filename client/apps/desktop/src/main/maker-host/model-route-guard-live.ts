@@ -26,6 +26,12 @@ import {
   type ProviderView,
 } from '@cindy/model-providers';
 
+import {
+  resolveAwbScheduledModelSelection,
+  resolveScheduledModelSelection,
+  type ScheduledModelSelection,
+} from '../maker-ipc/scheduledModelSelection.js';
+import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
 import { getDesktopProviderService } from './createDesktopProviderService.js';
 import { getActiveCatalog } from './active-catalog.js';
 import { readModelDisableOverrides } from './model-disable-store.js';
@@ -238,6 +244,24 @@ export async function resolveLenientSessionRoute(
     }
   }
   return route;
+}
+
+/**
+ * Resolve one provider-specific snapshot after route admission for fresh and bound sends.
+ * AWB-backed routes (`awb://` workspaces and `ssh://` projects) take models from the
+ * Server catalog, which the local provider rail does not contain.
+ */
+export async function resolveScheduledModelSelectionLive(
+  selection: ScheduledModelSelection,
+  awbBacked: boolean,
+): Promise<ScheduledModelSelection> {
+  if (awbBacked) {
+    return resolveAwbScheduledModelSelection(selection, getAwbModelIdsSnapshot(selection.agentKind));
+  }
+  const providers = await getDesktopProviderService().listProviders({
+    allowSideEffects: false, catalog: getActiveCatalog(),
+  });
+  return resolveScheduledModelSelection(selection, providers);
 }
 
 /**

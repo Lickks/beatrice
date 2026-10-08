@@ -18,9 +18,13 @@
 const bySession = new Map<string, string>();
 const fastBySession = new Set<string>();
 
-/** 记下某会话当前 effort(SET_EFFORT / hydrate 时调用)。 */
-export function setSessionEffort(sessionId: string, effort: string): void {
-  if (effort && effort.trim()) bySession.set(sessionId, effort.trim());
+/**
+ * 记下某会话当前 effort(SET_EFFORT / hydrate 时调用)。null = 落地模型没有可调档位
+ * (自动化按目录解析出的结果),清掉旧档,免得 bridge 继续注入上一个模型的档。
+ */
+export function setSessionEffort(sessionId: string, effort: string | null): void {
+  if (effort === null) bySession.delete(sessionId);
+  else if (effort.trim()) bySession.set(sessionId, effort.trim());
 }
 
 /** 读取某会话 effort;未记录返回 null(bridge 走默认档)。 */

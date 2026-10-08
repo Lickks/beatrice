@@ -2786,6 +2786,27 @@ describe('CodexAgent subagent nickname', () => {
 describe('CodexAgent reference directories', () => {
   const profileName = 'cindy-readonly-references';
 
+  it.each([
+    { permissionMode: 'auto' as const, extraDirs: [] as string[] },
+    { permissionMode: 'ask' as const, extraDirs: ['/reference'] },
+    { permissionMode: 'bypassPermissions' as const, extraDirs: ['/reference'] },
+  ])('defines the reference profile only when the thread selects it ($permissionMode, extraDirs=$extraDirs)', async ({ permissionMode, extraDirs }) => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+    const handle = await agent.startSession({
+      sessionId: `reference-profile-${permissionMode}`, model: 'gpt-5.4',
+      workingDir: '/repo', permissionMode, extraDirs,
+    });
+    const [, params] = host.request.mock.calls.find(([method]) => method === Method.ThreadStart) as [
+      string,
+      { permissions?: string; config?: Record<string, unknown> },
+    ];
+    const selected = extraDirs.length > 0 && permissionMode !== 'bypassPermissions';
+    expect(params.permissions === profileName).toBe(selected);
+    expect(Object.hasOwn(params.config ?? {}, `permissions.${profileName}`)).toBe(selected);
+    await handle.close();
+  });
+
   it('keeps the thread-level reference profile active without repeating it on turn/start', async () => {
     const agent = new CodexAgent(createDeps());
     let turnSeq = 0;

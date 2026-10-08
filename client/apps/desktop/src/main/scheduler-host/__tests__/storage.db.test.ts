@@ -138,6 +138,7 @@ const SCHEDULER_DDL = [
       manual INTEGER NOT NULL DEFAULT 0,
       interval_ms INTEGER,
       agent_kind TEXT NOT NULL,
+      model_agent_kind TEXT,
       model TEXT,
       provider_id TEXT,
       effort TEXT,

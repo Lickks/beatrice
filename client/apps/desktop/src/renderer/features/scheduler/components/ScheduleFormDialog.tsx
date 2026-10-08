@@ -27,7 +27,6 @@ import { applyTemplateParams } from '@cindy/maker-scheduler/template-engine';
 import { ScriptCapabilityMultiSelect } from './ScriptCapabilityMultiSelect';
 
 import {
-  getScheduleAgentPrefs,
   getScheduleDefaultModel,
   rememberScheduleFormPrefs,
   useScheduleForm,
@@ -45,6 +44,7 @@ import {
   resolveScheduleGenerationProviderId,
   resolveScheduleModelEfforts,
   resolveScheduleModelFallback,
+  sessionAgentKindToScheduleAgentKind,
   usesBoundSessionGenerationModel,
 } from '../lib/scheduleFormLogic';
 import type { RunMode, ScheduleFormState } from '../hooks/useScheduleForm';
@@ -56,7 +56,6 @@ import {
   generateProjectScheduleId,
 } from '../lib/projectAutomationConfig';
 import {
-  AgentTabs,
   ModelEffortChip,
   ProjectChip,
   ScheduleChip,
@@ -138,7 +137,7 @@ export function ScheduleFormDialog({
   const { t } = useTranslation();
   const awbProduct = isAwbProductModeEnabled();
   const formApi = useScheduleForm(initial);
-  const { form, setField, setDestination, setRunMode, selectBoundSession, applyTemplateAgentFields, reset, toInput, validate } = formApi;
+  const { form, setField, selectModelConfiguration, setDestination, setRunMode, selectBoundSession, applyTemplateAgentFields, reset, toInput, validate } = formApi;
   const caps = useAgentCapabilities(form.agentKind);
   const awbCatalog = useAwbRemoteCatalog(undefined, form.agentKind);
   // 下拉框（ScheduleChips 的 ModelEffortChip）在 AWB 会话下按 Server catalog 展示模型，
@@ -568,10 +567,10 @@ export function ScheduleFormDialog({
   }, [open, isEdit, initialId, initialModel, effectiveAvailableModels, t]);
 
   useEffect(() => {
-    if (!currentModelEfforts || !form.effort) return;
+    if (form.modelAgentKind || !currentModelEfforts || !form.effort) return;
     const allowed = currentModelEfforts as readonly string[];
     if (!allowed.includes(form.effort)) setField('effort', '');
-  }, [currentModelEfforts, form.effort, setField]);
+  }, [form.modelAgentKind, currentModelEfforts, form.effort, setField]);
 
   // Fast 模式门控：agent 级 hasFastMode × 该 (生效来源, 模型) 的 supportsFastMode（per-provider，
   // 唯一真相）。生效来源按 form.providerId 解析（空则该模型的默认来源）。Claude 当前 hasFastMode
@@ -584,9 +583,15 @@ export function ScheduleFormDialog({
 
   // 切到 Claude / 不支持 fast 的模型时，清掉表单里残留的 fast 态，
   // 杜绝脏值经 toInput 流向 createSession（与上面 effort 失配自动清除同思路）。
+  // 目录还没到位时不判:AWB 看 Server catalog,本机看 capabilities 与来源列表。
+  const fastCatalogReady = awbCatalog.active
+    ? Boolean(awbCatalog.capabilities)
+    : !caps.loading && providers.length > 0;
   useEffect(() => {
-    if (form.fastMode && !showFastModeToggle) setField('fastMode', false);
-  }, [form.fastMode, showFastModeToggle, setField]);
+    if (!form.modelAgentKind && fastCatalogReady && form.fastMode && !showFastModeToggle) {
+      setField('fastMode', false);
+    }
+  }, [form.modelAgentKind, fastCatalogReady, form.fastMode, showFastModeToggle, setField]);
 
   const handleSubmit = async () => {
     const err = validate();
@@ -1548,23 +1553,16 @@ export function ScheduleFormDialog({
                         </>
                       )}
                     <div className="min-w-0 flex-1" />
-                    {/* 有真实绑定时 agentKind 跟随绑定会话,切换只会造成 resume 错配 → 禁用 */}
-                    <AgentTabs
-                      value={form.agentKind}
-                      disabled={isBound}
-                      onChange={(v) => {
-                        const prefs = getScheduleAgentPrefs(v);
-                        setField('agentKind', v);
-                        // model 走三级回退（含 prefs.model）,保证切 agent 后也是显式值
-                        setField('model', getScheduleDefaultModel(v));
-                        // providerId 沿用该 agent 的任务记忆;新 agent 未连同一来源时
-                        // ModelSelectorContent 会回落到其原生默认(activeSourceId),不会错路由。
-                        setField('providerId', prefs.providerId);
-                        setField('effort', prefs.effort);
-                        setField('fastMode', prefs.fastMode);
-                      }}
-                    />
                     <ModelEffortChip
+                      onSelect={({ engine, modelId, providerId, effort, fast }) => selectModelConfiguration({
+                        agentKind: sessionAgentKindToScheduleAgentKind(engine),
+                        model: modelId, providerId, effort: (effort ?? '') as typeof form.effort,
+                        fastMode: fast,
+                      })}
+                      onFollowSession={() => selectModelConfiguration(null,
+                        boundSessionReference?.agentKind
+                          ? sessionAgentKindToScheduleAgentKind(boundSessionReference.agentKind)
+                          : undefined)}
                       agentKind={form.agentKind}
                       modelValue={form.model}
                       onChangeModel={(v) => setField('model', v)}
@@ -1575,7 +1573,11 @@ export function ScheduleFormDialog({
                       onChangeProviderId={(v) => setField('providerId', v)}
                       onNavigateToProviders={() => navigate('/settings?tab=providers')}
                       fastMode={form.fastMode}
-                      onChangeFast={hideWorkspaceFields ? undefined : (v) => setField('fastMode', v)}
+                      onChangeFast={(v) => {
+                        setField('fastMode', v);
+                        // Fast-only edits also make legacy model selections explicit.
+                        if (form.model.trim()) setField('modelAgentKind', form.agentKind);
+                      }}
                     />
                   </div>
                   <button
