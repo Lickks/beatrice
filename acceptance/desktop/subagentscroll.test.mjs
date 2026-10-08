@@ -48,6 +48,11 @@ test(acc.case('D-47', '子代理密集会话往上翻到顶一次，就能看到
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   created.push(id);
+  // 用户气泡里也有暗号，等到第二处（回复）出现才算这一轮答完，再发下一条，免得进排队区。
+  await page.waitForFunction((m) => {
+    const text = document.querySelector('.msg-stream-items')?.textContent ?? '';
+    return text.split(m).length > 2;
+  }, marker, { timeout: 120_000 });
   await waitSessionIdle(page, id);
 
   await sendChatMessage(page, [
