@@ -151,6 +151,18 @@ const OPENAI_PROVIDER: Provider = {
   // 不声明 imageDefaults(xd 默认地位不动)。
   imageModels: [
     {
+      id: 'openai/gpt-image-2.5-sunburst',
+      name: 'GPT Image 2.5 Sunburst',
+      modalities: { input: ['text', 'image'], output: ['image'] },
+      officialDocs: 'https://platform.openai.com/docs/guides/image-generation',
+    },
+    {
+      id: 'openai/gpt-image-2.5-flare',
+      name: 'GPT Image 2.5 Flare',
+      modalities: { input: ['text', 'image'], output: ['image'] },
+      officialDocs: 'https://platform.openai.com/docs/guides/image-generation',
+    },
+    {
       id: 'openai/gpt-image-2',
       name: 'GPT Image 2',
       modalities: { input: ['text', 'image'], output: ['image'] },

@@ -1,4 +1,9 @@
-import type { BrowserRuntimeConfig } from '@cindy/browser-control-runtime';
+import nodePath from 'node:path';
+
+import {
+  parseBrowserProxyServer,
+  type BrowserRuntimeConfig,
+} from '@cindy/browser-control-runtime';
 
 /**
  * Managed profile identity. The profile key doubles as (a) the Chrome profile
@@ -48,6 +53,29 @@ const MANAGED_DRIVER = 'openclaw' as const;
 const MANAGED_CDP_PORT = 18800;
 
 /**
+ * Loopback CDP URL + on-disk profile used by the request-gate coordinator.
+ * Without a runtime dir (non-Electron unit tests) only the CDP URL is known.
+ */
+export function managedBrowserGuardIdentity(runtimeDir: string | undefined): {
+  cdpHttpUrl: string;
+  managedUserDataDir?: string;
+} {
+  const cdpHttpUrl = `http://127.0.0.1:${MANAGED_CDP_PORT}`;
+  if (!runtimeDir) return { cdpHttpUrl };
+  return {
+    cdpHttpUrl,
+    managedUserDataDir: nodePath.join(runtimeDir, 'browser', MANAGED_PROFILE, 'user-data'),
+  };
+}
+
+export interface ManagedBrowserConfigOptions {
+  /** Credential-free launch proxy URL. Credentials stay in the host auth coordinator. */
+  proxyServer?: string;
+  /** Public DNS patterns allowed for page navigation through the explicit proxy. */
+  proxyAllowedHostnames?: readonly string[];
+}
+
+/**
  * Default ("managed") config: a single playwright-launched Chrome profile, headed,
  * with a STABLE persistent user-data-dir (logins survive across sessions). This is
  * the product default — a "dedicated persistent login automation browser".
@@ -66,16 +94,147 @@ const MANAGED_CDP_PORT = 18800;
  *    surface is accepted as inherent to browser automation (it's the same
  *    capability the `act:evaluate` tool already exposes), not a regression.
  */
-export function buildManagedConfig(): BrowserRuntimeConfig {
+/**
+ * Launch arguments for a proxied start.
+ *
+ * The CDP guard cannot attach until Chrome's DevTools endpoint is up, so a
+ * persistent profile restoring tabs (or starting a service worker) could emit
+ * requests through the proxy during that window. Chrome therefore enforces the
+ * allowlist itself from process start: a PAC script routes allowlisted hosts to
+ * the proxy and returns an unreachable directive for everything else, so
+ * pre-attach requests fail instead of egressing.
+ *
+ * PAC is the ONLY proxy flag. Chromium picks exactly one proxy mode from the
+ * command line, in fixed precedence (`--no-proxy-server`, then
+ * `--proxy-pac-url`, then `--proxy-auto-detect`, then `--proxy-server`;
+ * ChromeCommandLinePrefStore::ApplyProxyMode), so a `--proxy-server` next to
+ * the PAC would be dead configuration — and a reader who trusted it would
+ * expect fixed-proxy semantics the browser never applies. The proxy address
+ * lives inside the PAC directive instead, and the vendored mode detection
+ * treats `--proxy-pac-url` as an explicit proxy route on its own.
+ *
+ * PAC is a launch-time floor, not the ceiling: the CDP guard still applies the
+ * HTTPS-only rule, the same allowlist, and DNS-answer verification per request
+ * once attached. Because CDP Fetch never sees WebSocket handshakes, PAC is
+ * also the only layer that can refuse a private-address WSS target.
+ */
+function buildProxyLaunchArgs(
+  proxyServer: string,
+  allowedHostnames: readonly string[] | undefined,
+): string[] {
+  const patterns = allowedHostnames ?? [];
+  // JSON-encode every host pattern: PAC is JavaScript, so the allowlist must
+  // never be interpolated as raw source.
+  const allowlistLiteral = JSON.stringify(patterns);
+  const proxyLiteral = JSON.stringify(proxyServerToPacDirective(proxyServer));
+  const pac = [
+    'function FindProxyForURL(url, host){',
+    `var a=${allowlistLiteral};`,
+    // Encrypted-only, matching the CDP guard: a cleartext request must fail at
+    // the launch floor too, not just once the coordinator has attached.
+    // Chrome passes WebSocket URLs to PAC with their ws:/wss: scheme intact
+    // (verified against Chrome 151), so wss:// must be admitted explicitly or
+    // real-time apps on allowlisted hosts break — and CDP Fetch cannot rescue
+    // them, since it does not intercept WebSocket handshakes.
+    'var u=String(url||"").toLowerCase();',
+    'if(u.slice(0,8)!=="https://"&&u.slice(0,6)!=="wss://")return "PROXY 0.0.0.0:0";',
+    'host=(host||"").toLowerCase().replace(/\\.+$/,"");',
+    // PAC-side address check. CDP Fetch never sees this traffic during the
+    // pre-attach window, and never sees WebSocket handshakes at all, so the
+    // request-level DNS gate in proxy.ts cannot cover either path.
+    //
+    // dnsResolve / isInNet are Netscape PAC builtins that Chromium implements:
+    // https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md
+    // https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Proxy_servers_and_tunneling/Proxy_Auto-Configuration_PAC_file
+    // dnsResolve is IPv4-only and returns "" on failure. Empty / unresolvable
+    // answers fail closed (same as the CDP DNS gate). 198.18.0.0/15 is exempt
+    // to match allowRfc2544BenchmarkRange (Clash/Surge/sing-box fake-IP).
+    'function v4b(ip){',
+    'if(isInNet(ip,"198.18.0.0","255.254.0.0"))return false;',
+    'return isInNet(ip,"0.0.0.0","255.0.0.0")||isInNet(ip,"10.0.0.0","255.0.0.0")||isInNet(ip,"127.0.0.0","255.0.0.0")||isInNet(ip,"169.254.0.0","255.255.0.0")||isInNet(ip,"172.16.0.0","255.240.0.0")||isInNet(ip,"192.168.0.0","255.255.0.0")||isInNet(ip,"100.64.0.0","255.192.0.0")||isInNet(ip,"192.0.0.0","255.255.255.0")||isInNet(ip,"192.0.2.0","255.255.255.0")||isInNet(ip,"198.51.100.0","255.255.255.0")||isInNet(ip,"203.0.113.0","255.255.255.0")||isInNet(ip,"224.0.0.0","240.0.0.0")||isInNet(ip,"240.0.0.0","240.0.0.0");',
+    '}',
+    'function blocked(){',
+    'var h=host;if(h.charAt(0)==="[")h=h.slice(1,h.length-1);',
+    'if(h.indexOf(":")>=0){',
+    'if(h==="::1"||h==="0:0:0:0:0:0:0:1")return true;',
+    'if(h.slice(0,5)==="fe80:")return true;',
+    'if(h.indexOf("::ffff:")===0)return v4b(h.slice(7));',
+    'return false;',
+    '}',
+    'var ip=dnsResolve(host);',
+    'if(!ip)return true;',
+    'return v4b(ip);',
+    '}',
+    'for(var i=0;i<a.length;i++){',
+    'var p=a[i].toLowerCase();',
+    'if(p.indexOf("*.")===0){var s=p.slice(2);',
+    'if(s&&host!==s&&host.length>s.length&&host.slice(-(s.length+1))==="."+s){',
+    `if(blocked())return "PROXY 0.0.0.0:0";return ${proxyLiteral};}}`,
+    'else if(host===p){',
+    `if(blocked())return "PROXY 0.0.0.0:0";return ${proxyLiteral};}`,
+    '}',
+    // No DIRECT fallback: a blocked host must fail, never leak around the proxy.
+    'return "PROXY 0.0.0.0:0";',
+    '}',
+  ].join('');
+  return [
+    `--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(pac, 'utf8').toString('base64')}`,
+    // WebRTC negotiates over UDP outside the HTTP/SOCKS proxy, so neither the
+    // PAC nor the CDP request gate observes it: an allowlisted page could open
+    // an RTCPeerConnection and disclose the machine's real IP while the route
+    // reports "proxied". This policy suppresses host candidates that would not
+    // traverse the proxy (verified on Chrome 151: the LAN-IP host candidate is
+    // emitted without it and absent with it). Note the flag has NO `--force-`
+    // prefix — `--force-webrtc-ip-handling-policy` is silently ignored.
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+  ];
+}
+
+/** Render a canonical proxy URL as a PAC return directive. */
+function proxyServerToPacDirective(proxyServer: string): string {
+  const parsed = new URL(proxyServer);
+  // `host` keeps IPv6 brackets (`[::1]:1080`). `hostname` strips them, which
+  // produces an invalid PAC SOCKS/PROXY token.
+  const hostPort = parsed.host;
+  switch (parsed.protocol) {
+    case 'https:':
+      return `HTTPS ${hostPort}`;
+    case 'socks5:':
+    case 'socks:':
+      return `SOCKS5 ${hostPort}`;
+    case 'socks4:':
+      return `SOCKS ${hostPort}`;
+    default:
+      return `PROXY ${hostPort}`;
+  }
+}
+
+export function buildManagedConfig(options: ManagedBrowserConfigOptions = {}): BrowserRuntimeConfig {
+  const route = parseBrowserProxyServer(options.proxyServer, options.proxyAllowedHostnames);
+  const proxyServer = route.mode === 'proxied' ? route.server : undefined;
   return {
     browser: {
       enabled: true,
       defaultProfile: MANAGED_PROFILE,
       headless: false, // headed so the user can see + log into sites
-      ssrfPolicy: {
-        allowRfc2544BenchmarkRange: true,
-        allowIpv6UniqueLocalRange: true,
-      },
+      ...(proxyServer ? { extraArgs: buildProxyLaunchArgs(proxyServer, route.allowedHostnames) } : {}),
+      // DIRECT keeps the product SSRF posture above: only the proxy fake-IP
+      // ranges are exempt, private/loopback/metadata stay blocked.
+      // PROXIED is an explicit "only these public hosts, through this
+      // operator-chosen egress" contract. It keeps only RFC 2544's
+      // 198.18.0.0/15 (Clash/Surge/sing-box fake IPs, nothing real lives
+      // there); IPv6 ULA is NOT exempted because fc00::/7 is where real
+      // internal services live. Whatever is forwarded here must match the
+      // proxy request gate in proxy.ts, so both layers judge a hostname alike.
+      ssrfPolicy: route.mode === 'proxied'
+        ? {
+            allowRfc2544BenchmarkRange: true,
+            ...(route.allowedHostnames ? { hostnameAllowlist: [...route.allowedHostnames] } : {}),
+          }
+        : {
+            allowRfc2544BenchmarkRange: true,
+            allowIpv6UniqueLocalRange: true,
+          },
       profiles: {
         [MANAGED_PROFILE]: {
           driver: MANAGED_DRIVER,

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
+import { COMPUTER_TOOLS } from '@cindy/mcps/computer';
 
 const {
   existsSyncMock,
@@ -11,6 +12,7 @@ const {
   mcpCallToolMock,
   mcpCloseMock,
   mcpConnectMock,
+  mcpListToolsMock,
   transportCloseMock,
   transportCtorMock,
 } = vi.hoisted(() => ({
@@ -20,6 +22,7 @@ const {
   mcpCallToolMock: vi.fn(),
   mcpCloseMock: vi.fn(),
   mcpConnectMock: vi.fn(),
+  mcpListToolsMock: vi.fn(),
   transportCloseMock: vi.fn(),
   transportCtorMock: vi.fn(),
 }));
@@ -53,8 +56,11 @@ vi.mock('node:fs', async () => {
 vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
   Client: vi.fn().mockImplementation(() => ({
     callTool: mcpCallToolMock,
+    request: (request: { params: unknown }, _schema: unknown, options: unknown) =>
+      mcpCallToolMock(request.params, undefined, options),
     close: mcpCloseMock,
     connect: mcpConnectMock,
+    listTools: mcpListToolsMock,
   })),
 }));
 
@@ -308,6 +314,16 @@ describe('computer mcp integration', () => {
     mcpCallToolMock.mockReset();
     mcpCloseMock.mockReset().mockResolvedValue(undefined);
     mcpConnectMock.mockReset().mockResolvedValue(undefined);
+    mcpListToolsMock
+      .mockReset()
+      .mockResolvedValue({
+        tools: [
+          ...COMPUTER_TOOLS.map((tool) => tool.name),
+          'set_agent_cursor_motion',
+          'set_agent_cursor_style',
+          'end_session',
+        ].map((name) => ({ name, inputSchema: { type: 'object', additionalProperties: true } })),
+      });
     transportCloseMock.mockReset().mockResolvedValue(undefined);
     transportCtorMock.mockReset();
     for (const key of driverResolutionEnvKeys) {
@@ -1039,6 +1055,63 @@ describe('computer mcp integration', () => {
     expect(mcpConnectMock).toHaveBeenCalledTimes(1);
   });
 
+  it('names the run after its first goal and ignores later step descriptions', async () => {
+    mcpCallToolMock.mockResolvedValue({ content: [{ type: 'text', text: '{"ok":true}' }] });
+    await callComputerDriverTool('list_windows', { session_goal: '提交报销申请' }, { sessionId: 'goal-a' });
+    await callComputerDriverTool('type_text', { pid: 1, text: 'x'.repeat(850), session_goal: '输入文字' }, { sessionId: 'goal-a' });
+    const calls = mcpCallToolMock.mock.calls.map(([call]) => call)
+      .filter((call) => ['list_windows', 'type_text'].includes(call.name));
+    expect(calls).toHaveLength(4);
+    const driverSession = calls[0].arguments.session;
+    expect(driverSession).toMatch(/^提交报销申请 · \d+-cua-[a-f0-9]{12}-0$/);
+    expect(calls.every((call) => call.arguments.session === driverSession)).toBe(true);
+    expect(calls.every((call) => !('session_goal' in call.arguments))).toBe(true);
+    await cleanupComputerDriverSession('goal-a');
+    expect(mcpCallToolMock.mock.lastCall![0]).toEqual({ name: 'end_session', arguments: { session: driverSession } });
+    await callComputerDriverTool('list_windows', { session_goal: '调整通知设置' }, { sessionId: 'goal-a' });
+    expect(mcpCallToolMock.mock.lastCall![0].arguments.session).toMatch(/^调整通知设置 · \d+-cua-[a-f0-9]{12}-1$/);
+  });
+
+  it('claims the first goal before asynchronous startup and isolates identical goals', async () => {
+    const startup = createDeferred<void>();
+    mcpConnectMock.mockReturnValueOnce(startup.promise);
+    mcpCallToolMock.mockResolvedValue({ content: [{ type: 'text', text: '{"ok":true}' }] });
+    const first = callComputerDriverTool('list_windows', { session_goal: 'Configure notifications' }, { sessionId: 'goal-a' });
+    const second = callComputerDriverTool('list_windows', { session_goal: 'Click button' }, { sessionId: 'goal-a' });
+    startup.resolve();
+    await Promise.all([first, second]);
+    await callComputerDriverTool('list_windows', { session_goal: 'Configure notifications' }, { sessionId: 'goal-b' });
+    const ids = mcpCallToolMock.mock.calls.map(([call]) => call.arguments.session);
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[0]).toMatch(/^Configure notifications · /);
+    expect(ids[2]).toMatch(/^Configure notifications · /);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it('preserves the goal through transport recovery and only rotates the generation', async () => {
+    mcpCallToolMock.mockImplementation(async (call) => {
+      if (call.name === 'list_windows' && call.arguments.session.endsWith('-0')) {
+        return { content: [{ type: 'text', text: '"session ended; tool call ignored"' }] };
+      }
+      return { content: [{ type: 'text', text: '{"ok":true}' }] };
+    });
+    await callComputerDriverTool('list_windows', { session_goal: 'Submit report' }, { sessionId: 'goal-retry' });
+    const ids = mcpCallToolMock.mock.calls.map(([call]) => call)
+      .filter((call) => call.name === 'list_windows').map((call) => call.arguments.session);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toMatch(/^Submit report · /);
+    expect(ids[1]).toBe(ids[0].replace(/-0$/, '-1'));
+  });
+
+  it('keeps legacy identity when the first call omits a goal and strips host metadata on old drivers', async () => {
+    mcpCallToolMock.mockResolvedValue({ content: [{ type: 'text', text: '{"ok":true}' }] });
+    await callComputerDriverTool('list_windows', {}, { sessionId: 'legacy' });
+    await callComputerDriverTool('list_windows', { session_goal: 'Late name' }, { sessionId: 'legacy' });
+    const calls = mcpCallToolMock.mock.calls.map(([call]) => call.arguments);
+    expectDriverSessionGenerations(calls.map((args) => args.session), 'legacy', [0, 0]);
+    expect(calls.every((args) => !('session_goal' in args))).toBe(true);
+  });
+
   it('retries Beatrice cursor styling after a transient styling failure', async () => {
     mcpCallToolMock
       .mockRejectedValueOnce(new Error('motion unavailable'))
@@ -1122,7 +1195,7 @@ describe('computer mcp integration', () => {
       .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
       .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true,"clicked":true}' }] });
 
-    await expect(callComputerDriverTool('click', {
+    await expect(callComputerDriverTool('get_window_state', {
       pid: 123,
       window_id: 7,
       x: 10,
@@ -1132,16 +1205,16 @@ describe('computer mcp integration', () => {
     expect(mcpCallToolMock.mock.calls.map((call) => call[0]?.name)).toEqual([
       'set_agent_cursor_motion',
       'set_agent_cursor_style',
-      'click',
+      'get_window_state',
       'end_session',
       'set_agent_cursor_motion',
-      'click',
+      'get_window_state',
     ]);
     expect(mcpConnectMock).toHaveBeenCalledTimes(2);
     expect(mcpCloseMock).toHaveBeenCalledTimes(1);
     const clickSessions = mcpCallToolMock.mock.calls
       .map((call) => call[0])
-      .filter((call) => call?.name === 'click')
+      .filter((call) => call?.name === 'get_window_state')
       .map((call) => (call?.arguments as { session: string }).session);
     expectDriverSessionGenerations(clickSessions, 'session-style-stale-recovery', [0, 1]);
   });
@@ -1214,6 +1287,185 @@ describe('computer mcp integration', () => {
     expect(mcpCloseMock).toHaveBeenCalledTimes(1);
   });
 
+  it('preserves a structured driver error after discovering output schemas', async () => {
+    mcpListToolsMock.mockResolvedValue({
+      tools: [
+        {
+          name: 'list_windows',
+          inputSchema: { type: 'object' },
+          outputSchema: { type: 'object', required: ['windows'] },
+        },
+      ],
+    });
+    mcpCallToolMock.mockResolvedValue({
+      isError: true,
+      content: [],
+      structuredContent: {
+        code: 'ax_window_unresolved',
+        message: 'Cannot resolve the target AX window',
+      },
+    });
+    await expect(
+      callComputerDriverTool('list_windows', {}, { sessionId: 'structured-error' }),
+    ).rejects.toMatchObject({
+      code: 'ax_window_unresolved',
+      message: 'Cannot resolve the target AX window',
+    });
+    expect(mcpCallToolMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks partial error delivery as unknown and never sends the next input chunk', async () => {
+    mcpCallToolMock.mockResolvedValue({
+      isError: true,
+      content: [{ type: 'text', text: 'type_text incomplete: delivered 12 of 13 characters' }],
+      structuredContent: { code: 'type_text_incomplete', effect: 'partial', delivered_chars: 12, requested_chars: 13 },
+    });
+    await expect(callComputerDriverTool('type_text', { pid: 1, window_id: 2, text: 'a'.repeat(850) }, { sessionId: 'partial-input-error' })).rejects.toMatchObject({
+      code: 'type_text_incomplete',
+      outcomeUnknown: true,
+    });
+    expect(mcpCallToolMock.mock.calls.filter(([request]) => request.name === 'type_text')).toHaveLength(1);
+  });
+
+  it('stops long input on malformed successful output and never sends the next chunk', async () => {
+    mcpListToolsMock.mockResolvedValue({
+      tools: [
+        {
+          name: 'type_text',
+          inputSchema: { type: 'object' },
+          outputSchema: { type: 'object', required: ['effect'] },
+        },
+      ],
+    });
+    mcpCallToolMock.mockResolvedValue({ content: [], structuredContent: { unexpected: true } });
+    await expect(
+      callComputerDriverTool(
+        'type_text',
+        { pid: 1, window_id: 2, text: 'a'.repeat(850) },
+        { sessionId: 'malformed-input-result' },
+      ),
+    ).rejects.toMatchObject({
+      code: 'DRIVER_OUTPUT_SCHEMA_MISMATCH',
+      outcomeUnknown: true,
+    });
+    expect(mcpCallToolMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['darwin', undefined, 'foreground'],
+    ['darwin', 'background', 'background'],
+    ['darwin', 'foreground', 'foreground'],
+    ['win32', undefined, undefined],
+    ['linux', undefined, undefined],
+  ] as const)(
+    'uses the platform drag default without overriding explicit mode: %s/%s',
+    async (platform, mode, expected) => {
+      setPlatform(platform);
+      mcpListToolsMock.mockResolvedValue({
+        tools: [
+          {
+            name: 'drag',
+            inputSchema: {
+              type: 'object',
+              properties: { delivery_mode: {} },
+              additionalProperties: true,
+            },
+          },
+        ],
+      });
+      mcpCallToolMock.mockResolvedValue({
+        content: [],
+        structuredContent: { effect: 'confirmed' },
+      });
+      const args = {
+        pid: 1,
+        window_id: 2,
+        from_x: 1,
+        from_y: 1,
+        to_x: 5,
+        to_y: 5,
+        ...(mode ? { delivery_mode: mode } : {}),
+      };
+      await callComputerDriverTool('drag', args, { sessionId: 'drag-default' });
+      const calls = mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'drag');
+      expect(calls).toHaveLength(1);
+      expect(calls[0]![0].arguments.delivery_mode).toBe(expected);
+      expect(args).toEqual({
+        pid: 1,
+        window_id: 2,
+        from_x: 1,
+        from_y: 1,
+        to_x: 5,
+        to_y: 5,
+        ...(mode ? { delivery_mode: mode } : {}),
+      });
+    },
+  );
+
+  it('does not inject a delivery mode into a legacy driver that does not advertise it', async () => {
+    setPlatform('darwin');
+    const args = { pid: 1, window_id: 2, from_x: 1, from_y: 1, to_x: 5, to_y: 5 };
+    mcpListToolsMock.mockResolvedValue({
+      tools: [
+        {
+          name: 'drag',
+          inputSchema: {
+            type: 'object',
+            properties: Object.fromEntries(Object.keys(args).map((key) => [key, {}])),
+            additionalProperties: false,
+          },
+        },
+      ],
+    });
+    mcpCallToolMock.mockResolvedValue({ content: [], structuredContent: { effect: 'confirmed' } });
+    await callComputerDriverTool('drag', args, { sessionId: 'legacy-drag' });
+    expect(mcpCallToolMock).toHaveBeenCalledTimes(1);
+    expect(mcpCallToolMock.mock.calls[0]![0].arguments).toEqual(args);
+  });
+
+  it('preserves a named driver error stored in the error field', async () => {
+    mcpCallToolMock.mockResolvedValue({
+      isError: true,
+      content: [{ type: 'text', text: "No installed macOS app found for name 'Example'." }],
+      structuredContent: { error: 'APP_NOT_INSTALLED', name: 'Example' },
+    });
+    await expect(
+      callComputerDriverTool('launch_app', { name: 'Example' }, { sessionId: 'app-error-code' }),
+    ).rejects.toMatchObject({ code: 'APP_NOT_INSTALLED' });
+    expect(mcpCallToolMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not escalate or repeat an explicitly refused background drag', async () => {
+    setPlatform('darwin');
+    mcpCallToolMock.mockImplementation(async ({ name }) =>
+      name === 'drag'
+        ? {
+            isError: true,
+            content: [{ type: 'text', text: 'background unavailable' }],
+            structuredContent: { code: 'background_unavailable' },
+          }
+        : { content: [], structuredContent: { ok: true } },
+    );
+    await expect(
+      callComputerDriverTool(
+        'drag',
+        {
+          pid: 1,
+          window_id: 2,
+          from_x: 1,
+          from_y: 1,
+          to_x: 5,
+          to_y: 5,
+          delivery_mode: 'background',
+        },
+        { sessionId: 'explicit-background' },
+      ),
+    ).rejects.toMatchObject({ code: 'background_unavailable' });
+    const calls = mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'drag');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0].arguments.delivery_mode).toBe('background');
+  });
+
   it('chunks long type_text calls before sending them to cua-driver', async () => {
     const longText = 'a'.repeat(850);
     mcpCallToolMock
@@ -1277,80 +1529,116 @@ describe('computer mcp integration', () => {
     expect(typeCalls.map((call) => (call?.arguments as { text: string }).text.length)).toEqual([400, 400]);
   });
 
-  it('retries only the remaining type_text chunks after a stale driver session', async () => {
-    const longText = 'a'.repeat(850);
-    mcpCallToolMock
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true,"inserted":400}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '"session ended; tool call ignored"' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true,"inserted":400}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true,"inserted":50}' }] });
-
-    await expect(callComputerDriverTool('type_text', {
-      pid: 123,
-      window_id: 7,
-      text: longText,
-      session: 'caller-supplied',
-    }, { sessionId: 'session-type-retry' })).resolves.toEqual({
-      ok: true,
-      inserted: 850,
-      chunks: 3,
-      chars: 850,
-      lastResult: { ok: true, inserted: 50 },
+  it('does not replay remaining text after an interrupted action', async () => {
+    let typed = 0;
+    mcpCallToolMock.mockImplementation(({ name }) => {
+      if (name === 'type_text' && ++typed === 2) throw new Error('session ended; tool call ignored');
+      return { content: [{ type: 'text', text: '{"ok":true,"inserted":400}' }] };
     });
-
-    expect(mcpConnectMock).toHaveBeenCalledTimes(2);
-    expect(mcpCloseMock).toHaveBeenCalledTimes(1);
-    const typeCalls = mcpCallToolMock.mock.calls
-      .map((call) => call[0])
-      .filter((call) => call?.name === 'type_text');
-    expect(typeCalls.map((call) => (call?.arguments as { text: string }).text.length)).toEqual([400, 400, 400, 50]);
-    expectDriverSessionGenerations(
-      typeCalls.map((call) => (call?.arguments as { session: string }).session),
-      'session-type-retry',
-      [0, 0, 1, 1],
-    );
+    await expect(callComputerDriverTool('type_text', {
+      pid: 123, window_id: 7, text: 'a'.repeat(850),
+    }, { sessionId: 'text-interrupted' })).rejects.toMatchObject({
+      code: 'ACTION_OUTCOME_UNKNOWN', outcomeUnknown: true,
+      inputProgress: { completed_chars: 400, attempted_chars: 400, remaining_chars: 50 },
+    });
+    expect(typed).toBe(2);
+    expect(mcpConnectMock).toHaveBeenCalledTimes(1);
   });
 
-  it('does not count failed retry type_text chunks as inserted', async () => {
-    const longText = 'a'.repeat(850);
-    mcpCallToolMock
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true,"inserted":400}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '"session ended; tool call ignored"' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-      .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":false,"error":"focused element rejected input"}' }] });
+  it('stops chunked text on unknown effect and preserves the driver evidence', async () => {
+    mcpCallToolMock.mockImplementation(({ name }) => ({ structuredContent: name === 'type_text'
+      ? { effect: 'unverifiable', route: 'synthesized', event_count: 400 } : { ok: true } }));
+    const result = await callComputerDriverTool('type_text', { pid: 123, window_id: 7, text: 'a'.repeat(850) }, { sessionId: 'text-unknown' });
+    expect(result).toMatchObject({ effect: 'unverifiable', event_count: 400, completed_chars: 0, remaining_chars: 450 });
+    expect(mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'type_text')).toHaveLength(1);
+  });
 
-    await expect(callComputerDriverTool('type_text', {
-      pid: 123,
-      window_id: 7,
-      text: longText,
-      session: 'caller-supplied',
-    }, { sessionId: 'session-type-retry-failure' })).resolves.toEqual({
-      ok: false,
-      error: 'focused element rejected input',
-      inserted: 400,
-      chunks: 2,
-      chars: 400,
-      lastResult: { ok: false, error: 'focused element rejected input' },
+  it('propagates cancellation and never dispatches the next text chunk', async () => {
+    const controller = new AbortController();
+    mcpCallToolMock.mockImplementation(({ name }, _schema, options) => {
+      if (name === 'type_text') {
+        expect(options.signal).toBe(controller.signal);
+        controller.abort();
+      }
+      return { structuredContent: { ok: true, effect: 'confirmed' } };
     });
+    await expect(callComputerDriverTool('type_text', { pid: 123, window_id: 7, text: 'a'.repeat(850) }, {
+      sessionId: 'text-cancel', signal: controller.signal,
+    })).rejects.toMatchObject({ code: 'REQUEST_CANCELLED', outcomeUnknown: true });
+    expect(mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'type_text')).toHaveLength(1);
+  });
 
-    const typeCalls = mcpCallToolMock.mock.calls
-      .map((call) => call[0])
-      .filter((call) => call?.name === 'type_text');
-    expect(typeCalls.map((call) => (call?.arguments as { text: string }).text.length)).toEqual([400, 400, 400]);
-    expectDriverSessionGenerations(
-      typeCalls.map((call) => (call?.arguments as { session: string }).session),
-      'session-type-retry-failure',
-      [0, 0, 1],
-    );
+  it.each(['connect', 'tools/list'] as const)('cancels the caller during %s without interrupting shared startup', async (phase) => {
+    mcpCallToolMock.mockResolvedValue({ structuredContent: { width: 1920, height: 1080 } });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    if (phase === 'connect') mcpConnectMock.mockImplementationOnce(() => pending);
+    else mcpListToolsMock.mockImplementationOnce(async () => {
+      await pending;
+      return { tools: [{ name: 'get_screen_size', inputSchema: { type: 'object' } }] };
+    });
+    const controller = new AbortController();
+    const cancelled = callComputerDriverTool('click', { pid: 123, window_id: 7, x: 1, y: 1 }, {
+      sessionId: 'startup-cancel', signal: controller.signal,
+    });
+    const rejected = expect(cancelled).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
+    await vi.waitFor(() => expect(phase === 'connect' ? mcpConnectMock : mcpListToolsMock).toHaveBeenCalledTimes(1));
+    const otherCaller = callComputerDriverTool('get_screen_size', {}, { sessionId: 'startup-cancel' });
+    controller.abort();
+    await rejected; // Must settle before startup finishes, rather than after its timeout.
+    expect(mcpCallToolMock).not.toHaveBeenCalled();
+    expect(mcpCloseMock).not.toHaveBeenCalled();
+    finish();
+    await otherCaller;
+    expect(mcpConnectMock).toHaveBeenCalledTimes(1);
+    expect(mcpCallToolMock.mock.calls.map(([call]) => call.name)).toEqual(['get_screen_size']);
+  });
+
+  it('cancels a fresh-session retry while its connection is still pending', async () => {
+    let finish!: () => void;
+    mcpConnectMock.mockResolvedValueOnce(undefined).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    mcpCallToolMock.mockImplementation(({ name }) => {
+      if (name === 'get_window_state') throw new Error('Not connected');
+      return { structuredContent: { ok: true } };
+    });
+    const controller = new AbortController();
+    const call = callComputerDriverTool('get_window_state', { pid: 123, window_id: 7 }, {
+      sessionId: 'retry-startup-cancel', signal: controller.signal,
+    });
+    const rejected = expect(call).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
+    await vi.waitFor(() => expect(mcpConnectMock).toHaveBeenCalledTimes(2));
+    controller.abort();
+    await rejected;
+    finish();
+    await Promise.resolve();
+    expect(mcpCallToolMock.mock.calls.filter(([tool]) => tool.name === 'get_window_state')).toHaveLength(1);
+  });
+
+  it('stops optional cursor setup as soon as cancellation arrives', async () => {
+    const controller = new AbortController();
+    mcpCallToolMock.mockImplementation(({ name }) => {
+      if (name === 'set_agent_cursor_motion') controller.abort();
+      return { structuredContent: { ok: true } };
+    });
+    await expect(callComputerDriverTool('click', { pid: 123, window_id: 7, x: 10, y: 20 }, {
+      sessionId: 'setup-cancel', signal: controller.signal,
+    })).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
+    expect(mcpCallToolMock.mock.calls.map(([call]) => call.name)).toEqual(['set_agent_cursor_motion', 'end_session']);
+  });
+
+  it('negotiates paginated tools once per connection and fails unsupported actions locally', async () => {
+    mcpListToolsMock.mockReset();
+    mcpListToolsMock.mockResolvedValueOnce({ tools: [], nextCursor: 'next' }).mockResolvedValueOnce({ tools: [
+      { name: 'list_windows', inputSchema: { type: 'object', additionalProperties: true } },
+    ] });
+    mcpCallToolMock.mockResolvedValue({ structuredContent: { windows: [] } });
+    await callComputerDriverTool('list_windows', {}, { sessionId: 'pagination' });
+    await callComputerDriverTool('list_windows', {}, { sessionId: 'pagination' });
+    await expect(callComputerDriverTool('click', { pid: 123, window_id: 7, x: 1, y: 1 }, { sessionId: 'pagination' }))
+      .rejects.toMatchObject({ code: 'COMPUTER_DRIVER_INCOMPATIBLE' });
+    expect(mcpListToolsMock).toHaveBeenCalledTimes(2);
+    expect(mcpListToolsMock).toHaveBeenLastCalledWith({ cursor: 'next' });
+    expect(mcpCallToolMock.mock.calls.map(([call]) => call.name)).toEqual(['list_windows', 'list_windows']);
   });
 
   it('rotates the driver session and retries once when cua-driver reports session ended', async () => {
@@ -2162,51 +2450,16 @@ describe('computer mcp integration', () => {
     }
   });
 
-  it('retries move_cursor once after a cua-driver MCP timeout and reapplies cursor style', async () => {
+  it('does not replay an overlay mutation after timeout', async () => {
     vi.useFakeTimers();
     try {
-      const timedOutCall = createDeferred<unknown>();
-      mcpCallToolMock
-        .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-        .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-        .mockReturnValueOnce(timedOutCall.promise)
-        .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-        .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-        .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true}' }] })
-        .mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true,"moved":true}' }] });
-
-      const call = callComputerDriverTool('move_cursor', { x: 10, y: 20 }, { sessionId: 'session-move-timeout' });
-      const assertion = expect(call).resolves.toEqual({
-        ok: true,
-        moved: true,
-      });
+      mcpCallToolMock.mockImplementation(({ name }) => name === 'move_cursor'
+        ? new Promise(() => {}) : { content: [{ type: 'text', text: '{"ok":true}' }] });
+      const call = callComputerDriverTool('move_cursor', { x: 10, y: 20 }, { sessionId: 'move-timeout' });
+      const assertion = expect(call).rejects.toMatchObject({ code: 'ACTION_OUTCOME_UNKNOWN' });
       await vi.advanceTimersByTimeAsync(10_000);
       await assertion;
-
-      expect(mcpConnectMock).toHaveBeenCalledTimes(2);
-      expect(mcpCloseMock).toHaveBeenCalledTimes(1);
-      const motionCalls = mcpCallToolMock.mock.calls
-        .map((mockCall) => mockCall[0])
-        .filter((mockCall) => mockCall?.name === 'set_agent_cursor_motion');
-      const styleCalls = mcpCallToolMock.mock.calls
-        .map((mockCall) => mockCall[0])
-        .filter((mockCall) => mockCall?.name === 'set_agent_cursor_style');
-      const moveCalls = mcpCallToolMock.mock.calls
-        .map((mockCall) => mockCall[0])
-        .filter((mockCall) => mockCall?.name === 'move_cursor');
-      expect(motionCalls).toHaveLength(2);
-      expect(styleCalls).toHaveLength(2);
-      expect(moveCalls).toHaveLength(2);
-      expectDriverSessionGenerations(
-        moveCalls.map((mockCall) => (mockCall?.arguments as { cursor_id: string }).cursor_id),
-        'session-move-timeout',
-        [0, 1],
-      );
-      expectDriverSessionGenerations(
-        motionCalls.map((mockCall) => (mockCall?.arguments as { cursor_id: string }).cursor_id),
-        'session-move-timeout',
-        [0, 1],
-      );
+      expect(mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'move_cursor')).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
@@ -2390,7 +2643,7 @@ describe('computer mcp integration', () => {
     oldEndSession.resolve({ content: [{ type: 'text', text: '{"ok":true}' }] });
 
     await close;
-    await expect(click).rejects.toThrow('session ended; tool call ignored');
+    await expect(click).rejects.toMatchObject({ code: 'ACTION_OUTCOME_UNKNOWN' });
     expect(mcpConnectMock).toHaveBeenCalledTimes(1);
     expect(mcpCloseMock).toHaveBeenCalledTimes(1);
     const clickSessions = mcpCallToolMock.mock.calls
@@ -2415,7 +2668,7 @@ describe('computer mcp integration', () => {
     mcpCallToolMock.mockImplementation((call: { name: string; arguments: Record<string, unknown> }) => {
       const session = String(call.arguments.session ?? call.arguments.cursor_id);
       const generation = driverSessionGeneration(session, 'session-close-before-retry');
-      if (call.name === 'click' && generation === 0) {
+      if (call.name === 'get_window_state' && generation === 0) {
         return staleClick.promise;
       }
       if (call.name === 'end_session') {
@@ -2432,12 +2685,12 @@ describe('computer mcp integration', () => {
     });
 
     const click = callComputerDriverTool(
-      'click',
+      'get_window_state',
       { pid: 123, window_id: 7, x: 10, y: 20, session: 'caller-supplied' },
       { sessionId: 'session-close-before-retry' },
     );
 
-    await waitForCondition(() => mcpCallToolMock.mock.calls.some((call) => call[0]?.name === 'click'));
+    await waitForCondition(() => mcpCallToolMock.mock.calls.some((call) => call[0]?.name === 'get_window_state'));
     staleClick.resolve({ content: [{ type: 'text', text: '"session ended; tool call ignored"' }] });
     await waitForCondition(() => mcpCallToolMock.mock.calls.some((call) => call[0]?.name === 'end_session'));
     oldEndSession.resolve({ content: [{ type: 'text', text: '{"ok":true}' }] });
@@ -2447,12 +2700,12 @@ describe('computer mcp integration', () => {
     freshStyle.resolve({ content: [{ type: 'text', text: '{"ok":true}' }] });
 
     await close;
-    await expect(click).rejects.toThrow('session ended; tool call ignored');
+    await expect(click).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
     expect(mcpConnectMock).toHaveBeenCalledTimes(2);
     expect(mcpCloseMock).toHaveBeenCalledTimes(2);
     const clickSessions = mcpCallToolMock.mock.calls
       .map((call) => call[0])
-      .filter((call) => call?.name === 'click')
+      .filter((call) => call?.name === 'get_window_state')
       .map((call) => (call?.arguments as { session: string }).session);
     expectDriverSessionGenerations(clickSessions, 'session-close-before-retry', [0]);
   });

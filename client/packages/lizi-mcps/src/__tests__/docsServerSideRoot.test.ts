@@ -26,9 +26,10 @@ describe('docs 工作目录归属判定', () => {
 
   it('Server 侧工作区只接受相对路径, 且原样返回(不做本机解析)', async () => {
     for (const root of ['awb://default', 'ssh://web-1/srv/app']) {
-      await expect(prepareOutputPath(root, 'documents/report.pdf', false)).resolves.toBe(
-        'documents/report.pdf',
-      );
+      await expect(prepareOutputPath(root, 'documents/report.pdf', false)).resolves.toEqual({
+        abs: 'documents/report.pdf',
+        authorizedOutsideWorkdir: false,
+      });
       // 绝对路径与 `..` 穿越都要挡下 —— 真边界在 Server RPC, 这里是第一道。
       await expect(prepareOutputPath(root, '/etc/passwd', false)).rejects.toThrow();
       await expect(prepareOutputPath(root, '../outside.pdf', false)).rejects.toThrow();

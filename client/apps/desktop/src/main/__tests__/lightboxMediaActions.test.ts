@@ -77,6 +77,14 @@ describe('classifyLightboxMediaUrl', () => {
     });
   });
 
+  it('classifies a base64 image data URL longer than 2^22 chars without regex over the payload (#5081)', () => {
+    const encoded = Buffer.alloc(3.2 * 1024 * 1024, 7).toString('base64');
+    expect(encoded.length).toBeGreaterThan(2 ** 22);
+    const result = classifyLightboxMediaUrl(`data:image/png;base64,${encoded}`);
+    expect(result).toMatchObject({ kind: 'data', mimeType: 'image/png' });
+    expect(result.kind === 'data' && result.base64.length).toBe(encoded.length);
+  });
+
   it('rejects non-base64 data URLs, non-image data URLs and unknown schemes', () => {
     expect(classifyLightboxMediaUrl('data:text/plain;base64,AAAA').kind).toBe('unsupported');
     expect(classifyLightboxMediaUrl('data:image/png,rawtext').kind).toBe('unsupported');

@@ -190,6 +190,16 @@ describe('materializeGeneratedImage(codex 生成图物化,thin adapter 的逻辑
     expect(bufferCalls[0][0]).toMatchObject({ mimeType: 'image/png' });
   });
 
+  it('base64 超过 2^22 字符的 data: 图片不再依赖捕获组正则也能正确入仓(#5081)', async () => {
+    const bytes = Buffer.alloc(3.2 * 1024 * 1024, 7);
+    const encoded = bytes.toString('base64');
+    expect(encoded.length).toBeGreaterThan(2 ** 22);
+    await generatedMedia.materializeGeneratedImage({ url: `data:image/png;base64,${encoded}` }, deps);
+    const bufferCalls = deps.ingestBuffer.mock.calls as unknown as Array<[{ mimeType: string; buffer: Buffer }]>;
+    expect(bufferCalls[0][0]).toMatchObject({ mimeType: 'image/png' });
+    expect(bufferCalls[0][0].buffer.byteLength).toBe(bytes.byteLength);
+  });
+
   it('认不出的形状返回 null;ingest 抛错向上传播(调用方决定丢图)', async () => {
     await expect(generatedMedia.materializeGeneratedImage({}, deps)).resolves.toBeNull();
     await expect(
