@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { messages, sessions } from '../../schema';
+import { tx as runDbTx } from '../../worker/opHandlers/tx';
 
 const h = vi.hoisted(() => ({
   db: null as ReturnType<typeof drizzle> | null,
@@ -63,7 +64,10 @@ function createDb(): Database.Database {
     CREATE TABLE sessions (
       id TEXT PRIMARY KEY,
       cleared_at INTEGER,
-      status TEXT NOT NULL DEFAULT 'active'
+      status TEXT NOT NULL DEFAULT 'active',
+      list_preview TEXT,
+      list_preview_role TEXT,
+      list_message_count INTEGER
     );
     CREATE TABLE messages (
       id TEXT PRIMARY KEY,
@@ -85,13 +89,13 @@ function createDb(): Database.Database {
   h.db = db;
   h.client = {
     drizzle: db,
-    exec: vi.fn(async (sql: string, params: unknown[] = []) => {
+    tx: vi.fn(async (name: string, args: unknown) => {
       // Model /clear winning between the preflight SELECT and the guarded
-      // INSERT. The single SQL statement must then insert zero rows.
-      if (h.raceOnInsert && sql.startsWith('INSERT INTO messages')) {
+      // message.insert transaction. The guarded INSERT must then insert zero rows.
+      if (h.raceOnInsert && name === 'message.insert') {
         sqlite.prepare('UPDATE sessions SET cleared_at = ? WHERE id = ?').run(200, 's1');
       }
-      return sqlite.prepare(sql).run(...params);
+      return runDbTx(sqlite, { name, args });
     }),
   };
   return sqlite;
