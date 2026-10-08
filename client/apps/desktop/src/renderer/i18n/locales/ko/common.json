@@ -93,6 +93,13 @@
   },
   "settings": {
     "title": "설정",
+    "search": {
+      "ariaLabel": "설정 검색",
+      "placeholder": "설정 검색",
+      "resultsLabel": "설정 검색 결과",
+      "noResults": "일치하는 설정이 없습니다",
+      "clear": "검색 지우기"
+    },
     "back": "뒤로",
     "defaults": {
       "customizedBadge": "사용자 지정",
@@ -100,7 +107,17 @@
       "restored": "기본 설정으로 복원했습니다",
       "restoreFailed": "기본 설정으로 복원하지 못했습니다"
     },
+    "dbStorage": {
+      "title": "로컬 데이터베이스",
+      "description": "채팅 기록 등 로컬 데이터는 이 컴퓨터의 데이터베이스에 저장됩니다. Beatrice는 자동으로 삭제하지 않습니다.",
+      "usage": "사용 중 {{size}}",
+      "unknown": "알 수 없음",
+      "refresh": "사용량 새로고침",
+      "refreshFailed": "데이터베이스 사용량을 읽을 수 없습니다",
+      "mediaHint": "미디어 파일과 캐시는 정보 → 저장 공간에서 관리합니다."
+    },
     "tabs": {
+      "storage": "저장 공간",
       "general": "일반",
       "billing": "사용량 및 결제",
       "personalization": "개인화",
@@ -393,6 +410,9 @@
     },
     "awb": {
       "title": "Beatrice Server",
+      "catalog": {
+        "title": "모델 카탈로그"
+      },
       "testFailed": "연결 실패"
     },
     "appearance": {
@@ -539,6 +559,14 @@
       "wecomGroupClearFailed": "Webhook을 삭제하지 못했습니다"
     },
     "windowBehavior": {
+      "loginItem": {
+        "label": "로그인 시 {{appName}} 자동 시작",
+        "hint": "컴퓨터에 로그인하면 {{appName}}를 자동으로 엽니다. 기본값은 꺼짐입니다.",
+        "loading": "시스템 설정을 읽는 중…",
+        "loadFailed": "시작 설정을 읽지 못했습니다. 이 설정 페이지를 다시 열어 재시도하세요.",
+        "saveFailed": "시작 설정을 저장하지 못했습니다. 다시 시도하거나 시스템 시작 항목을 확인하세요.",
+        "notApplied": "시스템에 설정이 적용되지 않았습니다. 시스템 시작 항목을 확인한 후 다시 시도하세요."
+      },
       "title": "앱 동작",
       "closeBehavior": {
         "label": "기본 창을 닫을 때",
@@ -9947,5 +9975,10 @@
     "presetReference": "자료",
     "filterHeading": "태그로 필터",
     "filterAll": "모든 태그"
+  },
+  "awbUsage": {
+    "page": {
+      "title": "사용 통계"
+    }
   }
 }

@@ -194,10 +194,10 @@ describe('CustomProviderDialog accessibility', () => {
     await user.clear(baseUrl);
     await user.type(baseUrl, 'https://new.example.test/v1');
     await waitFor(() => expect((apiKey as HTMLInputElement).value).toBe(''));
-    await user.click(screen.getByRole('button', { name: 'settings.providers.custom.authMode.none' }));
+    await user.click(screen.getByRole('radio', { name: 'settings.providers.custom.authMode.none' }));
     await user.clear(baseUrl);
     await user.type(baseUrl, 'https://old.example.test/v1');
-    await user.click(screen.getByRole('button', { name: 'settings.providers.custom.authMode.apiKey' }));
+    await user.click(screen.getByRole('radio', { name: 'settings.providers.custom.authMode.apiKey' }));
 
     const restoredApiKey = await screen.findByPlaceholderText(
       'settings.providers.custom.fields.apiKeyEditPlaceholder',

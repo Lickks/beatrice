@@ -781,7 +781,10 @@ export function AwbUsageSection() {
     <div className="flex flex-col gap-5">
       <style>{BAR_IN_STYLE}</style>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h2 className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
+        <h2
+          id="settings-search-awb-usage"
+          className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]"
+        >
           {t('awbUsage.page.title')}
         </h2>
         <div className="inline-flex rounded-full border border-[var(--border-default)] p-0.5">

@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button';
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Building2, Copy, Pencil, UserRound } from 'lucide-react';
@@ -80,13 +81,15 @@ export function UserProfileCard() {
           </p>
         </div>
         <div className="flex shrink-0 items-center">
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
+            compact
             type="button"
             onClick={() => void handleLocalSignIn()}
-            className="rounded-full border border-[var(--border-default)] px-3 py-1.5 text-12 text-[var(--text-primary)] transition-colors hover:bg-[var(--settings-profile-avatar-bg)]"
           >
             {t('settings.userProfile.local.signIn')}
-          </button>
+          </Button>
         </div>
       </div>
     );

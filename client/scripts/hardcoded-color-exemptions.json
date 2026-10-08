@@ -62,7 +62,22 @@
  {
   "glob": "apps/desktop/src/renderer/styles/globals.css",
   "reason": "D hljs 整改段 [data-theme=cindy-dark] .hljs-section 提亮值 #2573ec + 注释引用 default/CINDY 色",
-  "owner": "D"
+  "owner": "D",
+  "matches": [
+   {
+    "value": "#2573ec",
+    "before": "color:\\s*",
+    "selector": "[data-theme=\"cindy-dark\"] .hljs-section"
+   },
+   {
+    "value": "#c9d1d9",
+    "before": "color:\\s*",
+    "selector": "[data-theme=\"cindy-dark\"] .hljs-punctuation,\n[data-theme=\"cindy-dark\"] .hljs-tag"
+   }
+  ],
+  "reviewDate": "2026-09-17",
+  "maintenanceOwner": "kirozeng / DS-7 executor",
+  "basis": "Existing approval above; DS-7 narrows it to the named colour role and exact approved values, no new palette approval."
  },
  {
   "glob": "apps/desktop/src/main/vibrancyConfig.ts",
@@ -92,7 +107,32 @@
  {
   "glob": "apps/desktop/src/renderer/components/ui/toast/Toast.tsx",
   "reason": "E5D Toast 四色定稿 hardcode(docs/design-rules/cindy-design-system.md §2 sanctioned,info #417CDD/success #2AAE5B/warning #F3A115/error #D91F37;VARIANT_MAP 已导出供 toastColors 守)",
-  "owner": "E5D"
+  "owner": "E5D",
+  "matches": [
+   {
+    "value": "#417CDD",
+    "before": "color:\\s*['\\\"]",
+    "object": "VARIANT_MAP.info"
+   },
+   {
+    "value": "#2AAE5B",
+    "before": "color:\\s*['\\\"]",
+    "object": "VARIANT_MAP.success"
+   },
+   {
+    "value": "#F3A115",
+    "before": "color:\\s*['\\\"]",
+    "object": "VARIANT_MAP.warning"
+   },
+   {
+    "value": "#D91F37",
+    "before": "color:\\s*['\\\"]",
+    "object": "VARIANT_MAP.error"
+   }
+  ],
+  "reviewDate": "2026-09-17",
+  "maintenanceOwner": "kirozeng / DS-7 executor",
+  "basis": "Existing approval above; DS-7 narrows it to the named colour role and exact approved values, no new palette approval."
  },
  {
   "glob": "apps/desktop/src/renderer/__tests__/toastColors.test.ts",
@@ -117,7 +157,28 @@
  {
   "glob": "apps/desktop/src/renderer/components/new-chat/*.tsx",
   "reason": "composer-pill fallback var(--composer-pill-*,hex)(lead 裁决 a+fallback,token 已注册 b5d7310,集成收口删)",
-  "owner": "E3-fix"
+  "owner": "E3-fix",
+  "matches": [
+   {
+    "value": "#3C3F43",
+    "before": "var\\(--composer-pill-icon,\\s*"
+   },
+   {
+    "value": "#D9D9D9",
+    "before": "var\\(--composer-pill-icon,\\s*"
+   },
+   {
+    "value": "#FCFCFC",
+    "before": "var\\(--composer-pill-bg,\\s*"
+   },
+   {
+    "value": "#393838",
+    "before": "var\\(--composer-pill-bg,\\s*"
+   }
+  ],
+  "reviewDate": "2026-09-17",
+  "maintenanceOwner": "kirozeng / DS-7 executor",
+  "basis": "Existing approval above; DS-7 narrows it to the named colour role and exact approved values, no new palette approval."
  },
  {
   "glob": "apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx",
@@ -165,9 +226,19 @@
   "owner": "login-dark"
  },
  {
-  "glob": "apps/desktop/src/renderer/components/settings/AgentIslandSection.tsx",
-  "reason": "灵动岛 mascot 预览的角色素材固有色(眼色/键盘条):与原生 SpriteMascotConfig 一一对应的素材参数,不是界面语义色;改用 token 会与原生渲染脱钩",
-  "owner": "agent-island"
+  "glob": "scripts/shared/design-inventory.mjs",
+  "reason": "台账生成器里说明 Token 计数口径的 `hsl(var(--token)` 字样,是匹配器自述不是组件色值",
+  "owner": "design-system"
+ },
+ {
+  "glob": "scripts/__tests__/design-inventory.test.mjs",
+  "reason": "钉死共享颜色匹配器行为的样例串(hex/rgb/rgba/hsl/hsla),同 tokenRegistry.test.ts 先例",
+  "owner": "design-system"
+ },
+ {
+  "glob": "docs/design-rules/design-inventory.md",
+  "reason": "台账 GENERATED 区块自述计数口径(`hsl(var(--token)`),同 DESIGN.md 文档示例先例",
+  "owner": "design-system"
  },
  {
   "glob": "apps/desktop/src/main/sessionChibiToastHtml.ts",

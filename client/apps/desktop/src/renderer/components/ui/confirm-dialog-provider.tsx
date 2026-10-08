@@ -3,6 +3,15 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 export interface ConfirmOptions {
+  presentation?: 'standard';
+  /** 要求逐字输入 expected 才能确认；见 ConfirmDialogProps.requireTypedConfirmation。 */
+  requireTypedConfirmation?: {
+    expected: string;
+    label: ReactNode;
+    placeholder?: string;
+  };
+  /** 允许正文和富内容被框选复制；见 ConfirmDialogProps.contentSelectable。 */
+  contentSelectable?: boolean;
   title: string;
   description?: string;
   /** 可选的标题与正文样式；仅调用方显式传入时生效。 */
@@ -265,6 +274,9 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
       {children}
       {currentItem && (
         <ConfirmDialog
+          presentation={currentItem.options.presentation}
+          requireTypedConfirmation={currentItem.options.requireTypedConfirmation}
+          contentSelectable={currentItem.options.contentSelectable}
           open={open}
           onOpenChange={handleOpenChange}
           title={currentItem.options.title}

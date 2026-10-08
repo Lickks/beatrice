@@ -26,6 +26,8 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, Plug, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 
+import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { Spinner } from '@/components/ui/spinner';
@@ -1583,29 +1585,20 @@ export function CustomProviderDialog({
           {/* 鉴权形态：API 密钥 / OAuth / 无鉴权。 */}
           <div className="flex flex-col gap-2">
             <FieldLabel>{t('settings.providers.custom.authMode.label')}</FieldLabel>
-            <div className="flex flex-wrap gap-1.5">
-              {(['apiKey', 'oauth', 'none'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    changeAuthMode(m);
-                    setTest({ 'claude-code': IDLE_TEST, codex: IDLE_TEST });
-                  }}
-                  className={cn(
-                    'rounded-full border px-3 py-1.5 text-12 font-medium transition-colors',
-                    authMode === m
-                      ? 'border-[var(--settings-input-border-focus)] text-[var(--settings-section-title)]'
-                      : 'border-[var(--settings-input-border)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-                  )}
-                  style={
-                    authMode === m ? { backgroundColor: 'var(--surface-elevated)' } : undefined
-                  }
-                >
-                  {t(`settings.providers.custom.authMode.${m}`)}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              aria-label={t('settings.providers.custom.authMode.label')}
+              value={authMode}
+              height={38}
+              optionHeight={32}
+              onValueChange={(mode) => {
+                changeAuthMode(mode);
+                setTest({ 'claude-code': IDLE_TEST, codex: IDLE_TEST });
+              }}
+              options={(['apiKey', 'oauth', 'none'] as const).map((mode) => ({
+                value: mode,
+                label: t(`settings.providers.custom.authMode.${mode}`),
+              }))}
+            />
             {authMode === 'oauth' && (
               <>
                 <span className="text-12 leading-snug text-[var(--text-tertiary)]">
@@ -1613,28 +1606,17 @@ export function CustomProviderDialog({
                 </span>
                 <div className="flex flex-col gap-[7px]">
                   <FieldLabel>{t('settings.providers.custom.authMode.flowLabel')}</FieldLabel>
-                  <div className="flex gap-1.5">
-                    {(['authorization-code', 'device-code'] as const).map((flow) => (
-                      <button
-                        key={flow}
-                        type="button"
-                        onClick={() => setOauthFlow(flow)}
-                        className={cn(
-                          'rounded-full border px-3 py-1.5 text-12 font-medium transition-colors',
-                          oauthFlow === flow
-                            ? 'border-[var(--settings-input-border-focus)] text-[var(--settings-section-title)]'
-                            : 'border-[var(--settings-input-border)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]',
-                        )}
-                        style={
-                          oauthFlow === flow
-                            ? { backgroundColor: 'var(--surface-elevated)' }
-                            : undefined
-                        }
-                      >
-                        {t(`settings.providers.custom.authMode.flow.${flow}`)}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl
+                    aria-label={t('settings.providers.custom.authMode.flowLabel')}
+                    value={oauthFlow}
+                    onValueChange={setOauthFlow}
+                    height={38}
+                    optionHeight={32}
+                    options={(['authorization-code', 'device-code'] as const).map((flow) => ({
+                      value: flow,
+                      label: t(`settings.providers.custom.authMode.flow.${flow}`),
+                    }))}
+                  />
                 </div>
                 {(
                   [
@@ -1673,49 +1655,32 @@ export function CustomProviderDialog({
           {/* Runtime 分段 Tab：Claude Code 与 Codex 各自维护端点、协议、模型与凭证。 */}
           <div className="flex flex-col gap-2">
             <FieldLabel>{t('settings.providers.custom.fields.protocols')}</FieldLabel>
-            <div
-              className="flex h-9 items-center gap-0.5 rounded-full p-[3px]"
-              style={{ backgroundColor: 'var(--surface-chip)' }}
+            <SegmentedControl
               role="tablist"
-            >
-              {VISIBLE_AGENTS.map((a) => {
-                const meta = TAB_META[a];
+              aria-label={t('settings.providers.custom.fields.protocols')}
+              value={activeTab}
+              onValueChange={setActiveTab}
+              fullWidth
+              height={36}
+              optionHeight={26}
+              optionClassName="text-13 px-2"
+              options={VISIBLE_AGENTS.map((agent) => {
+                const meta = TAB_META[agent];
                 const Mark = meta.Mark;
-                const active = activeTab === a;
-                const configured = rt[a].baseUrl.trim().length > 0;
-                return (
-                  <button
-                    key={a}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveTab(a)}
-                    className={cn(
-                      'flex h-[26px] flex-1 items-center justify-center gap-1.5 rounded-full px-2 text-13 leading-none transition-colors',
-                      active ? 'font-medium' : 'font-normal',
-                    )}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: 'var(--surface-elevated)',
-                            border: '1px solid var(--border-default)',
-                            color: 'var(--settings-section-title)',
-                          }
-                        : { color: 'var(--text-secondary)' }
-                    }
-                  >
-                    <Mark size={14} className="shrink-0" />
-                    <span className="whitespace-nowrap">{t(meta.labelKey)}</span>
-                    {configured && (
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: 'var(--remote-status-ready)' }}
-                      />
-                    )}
-                  </button>
-                );
+                return {
+                  value: agent,
+                  label: (
+                    <>
+                      <Mark size={14} className="shrink-0" />
+                      <span className="whitespace-nowrap">{t(meta.labelKey)}</span>
+                      {rt[agent].baseUrl.trim().length > 0 && (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--remote-status-ready)]" />
+                      )}
+                    </>
+                  ),
+                };
               })}
-            </div>
+            />
             <span className="text-12 leading-snug text-[var(--text-tertiary)]">
               {t(TAB_META[activeTab].helpKey)}
             </span>
@@ -2067,43 +2032,33 @@ export function CustomProviderDialog({
                 OAuth 形态隐藏——登录前无凭证可测，保存并授权后可在供应商行验证。 */}
             {authMode !== 'oauth' && (
               <div className="flex min-h-[32px] flex-wrap items-center gap-2.5">
-                <button
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  compact
+                  loading={test[activeTab].status === 'testing'}
                   type="button"
                   onClick={() => void handleTest()}
                   disabled={test[activeTab].status === 'testing'}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-12 font-medium transition-colors active:scale-[0.98]',
-                    'border-[var(--settings-input-border)] text-[var(--settings-section-title)] hover:bg-[var(--surface-hover)]',
-                    test[activeTab].status === 'testing' && 'cursor-not-allowed opacity-60',
-                  )}
                 >
-                  {test[activeTab].status === 'testing' ? (
-                    <Spinner size={13} />
-                  ) : (
-                    <Plug size={13} />
-                  )}
-                  {test[activeTab].status === 'testing'
-                    ? t('settings.providers.custom.test.testing')
-                    : t('settings.providers.custom.test.button')}
-                </button>
+                  <Plug size={13} />
+                  {t('settings.providers.custom.test.button')}
+                </Button>
                 {/* 获取模型列表：GET 该供应商的列模型端点，成功后开勾选弹层填进上方模型行。
                   disabled 用 anyFetching（单飞）：另一 Tab 在途时本 Tab 也不许发起。 */}
-                <button
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  compact
+                  loading={fetchingModels[activeTab]}
                   ref={modelPickerTriggerRef}
                   type="button"
                   onClick={() => void handleFetchModels()}
                   disabled={anyFetching}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-12 font-medium transition-colors active:scale-[0.98]',
-                    'border-[var(--settings-input-border)] text-[var(--settings-section-title)] hover:bg-[var(--surface-hover)]',
-                    anyFetching && 'cursor-not-allowed opacity-60',
-                  )}
                 >
-                  {fetchingModels[activeTab] ? <Spinner size={13} /> : <RefreshCw size={13} />}
-                  {fetchingModels[activeTab]
-                    ? t('settings.providers.custom.fetch.fetching')
-                    : t('settings.providers.custom.fetch.button')}
-                </button>
+                  <RefreshCw size={13} />
+                  {t('settings.providers.custom.fetch.button')}
+                </Button>
                 {test[activeTab].status === 'ok' && (
                   <span
                     className="flex items-center gap-1 text-12"
@@ -2368,31 +2323,20 @@ export function ModelPickerOverlay({
           </div>
           {/* Footer */}
           <div className="flex justify-end gap-2.5 px-5 py-3.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className={cn(
-                'inline-flex items-center justify-center rounded-full border bg-transparent px-5 py-2 text-13 font-medium transition-colors active:scale-[0.98]',
-                'border-[var(--confirm-btn-secondary-border)] text-[var(--confirm-btn-secondary-text)] hover:bg-[var(--confirm-btn-secondary-hover)]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-              )}
-            >
+            <Button variant="secondary" size="md" compact type="button" onClick={onClose}>
               {t('settings.providers.custom.cancel')}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="cta"
+              size="md"
+              compact
               ref={primaryButtonRef}
               type="button"
               onClick={onConfirm}
               disabled={picker.selected.size === 0}
-              className={cn(
-                'inline-flex items-center justify-center rounded-full px-5 py-2 text-13 font-medium transition-colors active:scale-[0.98]',
-                'bg-[var(--confirm-btn-primary-bg)] text-[var(--confirm-btn-primary-text)] hover:bg-[var(--confirm-btn-primary-hover)]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-                picker.selected.size === 0 && 'cursor-not-allowed opacity-50',
-              )}
             >
               {t('settings.providers.custom.fetch.confirm', { count: picker.selected.size })}
-            </button>
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

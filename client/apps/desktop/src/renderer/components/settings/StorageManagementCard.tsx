@@ -22,6 +22,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import * as Select from '@radix-ui/react-select';
 
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { mapIpcErrorToI18nKey } from '@/utils/ipcError';
@@ -279,7 +280,7 @@ export function StorageManagementCard() {
       <div className="flex flex-col gap-2 px-[18px] py-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-13 text-[var(--settings-section-sublabel)]">
+            <span id="settings-search-settings-about-storage-cleanupLabel" className="text-13 text-[var(--settings-section-sublabel)]">
               {t('settings.about.storage.cleanupLabel')}
             </span>
             <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
@@ -374,7 +375,7 @@ export function StorageManagementCard() {
       <div className="flex flex-col gap-1.5 px-[18px] py-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-13 text-[var(--settings-section-sublabel)]">
+            <span id="settings-search-settings-about-storage-reconcileLabel" className="text-13 text-[var(--settings-section-sublabel)]">
               {t('settings.about.storage.reconcileLabel')}
             </span>
             <p className="text-12 leading-[1.4] text-[var(--settings-section-sublabel)] opacity-70">
@@ -914,22 +915,17 @@ function CardButton({
   busy?: boolean;
 }) {
   return (
-    <button
+    <Button
+      variant={emphasis ? 'cta' : 'secondary'}
+      size="sm"
+      compact
       type="button"
       onClick={onClick}
       disabled={disabled}
       aria-busy={busy || undefined}
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-12 font-medium transition-colors',
-        'border border-[var(--settings-theme-card-border)]',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        emphasis
-          ? 'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] border-transparent hover:opacity-90'
-          : 'text-[var(--settings-section-title)] hover:bg-[var(--settings-theme-card-border)]/40',
-      )}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

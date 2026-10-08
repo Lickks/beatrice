@@ -93,6 +93,13 @@
   },
   "settings": {
     "title": "設定",
+    "search": {
+      "ariaLabel": "搜尋設定",
+      "placeholder": "搜尋設定",
+      "resultsLabel": "設定搜尋結果",
+      "noResults": "沒有符合的設定",
+      "clear": "清除搜尋"
+    },
     "back": "返回",
     "defaults": {
       "customizedBadge": "已自定義",
@@ -100,7 +107,17 @@
       "restored": "已恢復預設設定",
       "restoreFailed": "恢復預設設定失敗"
     },
+    "dbStorage": {
+      "title": "本機資料庫",
+      "description": "對話記錄等本機資料儲存在這台電腦的資料庫中，Beatrice 不會自動刪除。",
+      "usage": "佔用 {{size}}",
+      "unknown": "未知",
+      "refresh": "重新整理佔用",
+      "refreshFailed": "讀取資料庫佔用失敗",
+      "mediaHint": "媒體檔案與快取在「關於 → 儲存空間」中管理。"
+    },
     "tabs": {
+      "storage": "儲存",
       "general": "通用",
       "billing": "用量和計費",
       "personalization": "個性化",
@@ -393,6 +410,9 @@
     },
     "awb": {
       "title": "Beatrice Server",
+      "catalog": {
+        "title": "模型目錄"
+      },
       "testFailed": "連線失敗"
     },
     "appearance": {
@@ -539,6 +559,14 @@
       "wecomGroupClearFailed": "Webhook 移除失敗"
     },
     "windowBehavior": {
+      "loginItem": {
+        "label": "登入電腦後自動啟動 {{appName}}",
+        "hint": "登入系統後自動開啟 {{appName}}，預設關閉",
+        "loading": "正在讀取系統設定…",
+        "loadFailed": "無法讀取啟動設定，請重新開啟此設定頁重試",
+        "saveFailed": "無法儲存啟動設定，請重試或檢查系統啟動項目",
+        "notApplied": "系統未套用此設定，請檢查系統啟動項目後重試"
+      },
       "title": "應用行為",
       "closeBehavior": {
         "label": "關閉主視窗時",
@@ -9979,5 +10007,10 @@
     "presetReference": "資料",
     "filterHeading": "依標籤篩選",
     "filterAll": "全部標籤"
+  },
+  "awbUsage": {
+    "page": {
+      "title": "使用統計"
+    }
   }
 }

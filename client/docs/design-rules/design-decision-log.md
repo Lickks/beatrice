@@ -10,6 +10,124 @@
 > 2026-07-25 起 `§15` CINDY 皮肤族的决策史(红色体系重构、caret 改稿、vibrancy
 > 定稿等)已随 §15 保号重构迁入本文件,`DESIGN.md §15` 只保留现行规范。
 
+## 2026-09
+
+- **09-18 搜索命中层级（Issue #4650，用户授权实施）**：全局 Ctrl+F 普通与当前命中原本同色，且两模式底色与内容表面接近。增强普通命中，新增当前命中的独立金色背景与深色文字；全局保留下划线，文件预览与编辑器保留描边，统一消费搜索语义 token。旧 ID 与显式主题覆盖保留。方向授权不等于最终实机验收。落点：`DESIGN.md §10`、`themes/colors.ts`、颜色冻结快照与 `searchHighlightContrast.test.ts`。
+
+- **09-16（Switch 亮滑块与轻微形变）**：用户确认 HTML 并要求应用到当前 Cindy Switch。CINDY Dark 的开/关滑块统一为 `#FCFCFC`，开启轨道沿用蓝色 `#417CDD`；新增 `switch-thumb-on`，默认跟随旧 `background`，保留其他主题与用户覆盖。参考 Fluid Functionalism 后，用户认为压缩过大，将按压由 20×12 收敛到 18×14、悬停由 18×16 收敛到 17×16，静止仍为 16×16；沿用 Cindy 150ms 缓动和 80ms 轨道变色，无过冲、无阴影。共享 Desktop 组件支持拖动，保留 Radix 的 ref、checked/defaultChecked、键盘与表单回调；禁用与减少动态效果适配。规范见 `DESIGN.md §14.4 / §15.17`。本次为独立有意可见变化，DS-10 #4427 已合并，DS-11 #4455 的远端内容不在本次修改范围。
+
+- **09-15（CINDY 开关开启态改蓝）**：用户查看浅深模式 HTML 对比后明确要求「把开关打开状态改成蓝色 #417CDD 应用到 Cindy UI」。Desktop CINDY Light / Dark 的 `switch-track-on` 同为 `#417CDD`，取代 2026-08-05 的 Light `#4A4D51` / Dark `#EEEEEE`。关闭轨道、滑块、禁用透明度、尺寸与焦点处理沿用既有合同；普通主操作保持中性，其他主题与 Mobile 不扩展。蓝色与光标、焦点、自动批准同色但不互相绑定。现行规范见 `DESIGN.md §2 / §10 / §15.17`；DTCG 主题源生成生产值，`cindyDecisionData.ts` 与内置主题快照独立锁定新预期。此裁决独立于仍待合并的 DS-10 / DS-11，不将旧截图或其验收结论当作本次改色的实机证据。
+
+- **09-08 DS-6 表单五项裁决（用户已采纳）**：输入焦点环按 soft/50% 实施，实际亮暗/错误/旧主题可辨识度仍须验收；保留 elevated 默认及有明确白面板用途的 ivory。普通确认复用标准按钮但保留中性反相/轮廓主次、排列、默认取消焦点和显式/typed 分支，不整体改为 CTA、不迁授权。必填/格式错误移到字段并定位首错，服务失败仍 Toast；真正保存时防重复并禁止关闭，成功关闭、失败恢复，独立连接测试/模型获取不被锁住。取代治理 §10 对这三组视觉项的 pending，以及 §4 对 ivory 暂留/焦点偏差和普通确认焦点的旧描述。业务规则、payload、凭证和配置语义不变。落点：`DESIGN.md §4`、治理 §10、真实 provider/MCP 表单；工程/证据/G2 状态分别见 [证据索引](../design-evidence/2026-09-08/ds6-forms.md)，批准不等于验证通过。
+
+- **09-07** **设置分段选中态修复（用户要求修复）**：分段选项误借页面级 `chat-input-chip-bg`，CINDY Dark 下选中 `#1D1D1D` 与卡底 `#1F1F1F` 几乎同色；统一复用 `SettingsSegmentedControl`，补完整 radio 键盘语义。用户选定原「浏览器自动化目标」效果：无外描边的 `surface-chip` 轨道，选中使用 `surface-elevated` 与 `border-default` 胶囊边框；链接打开方式、浏览器自动化目标、外观分区的侧栏视图切换与窗口关闭行为均采用同一组件。本仓不接用量历史点击日期图形改动（本仓 `UsageHeatmap` 无点击筛选、`UsageTokenBars` 不存在）。
+
+- **09-06** **键盘快捷键外框统一使用 4px 圆角（用户裁决，PR #4001）**：所有可见快捷键外框，无论使用 `<kbd>` 还是承载快捷键的交互按钮，统一采用 `rounded-[4px]`；边框、填充、内边距和文字颜色按所在表面保留上下文差异。该规则是圆角体系的注册例外，覆盖 08-29「4px 不入档」对键盘键帽的适用范围；`DESIGN.md §5` 与 `design-governance.md §10` 已同步回写。
+- **09-03** **DS-4 Button / Input 规格缺口六项裁决（拍板人 = 用户/设计师）**——
+  背景：`DESIGN.md §4` 按钮 `height ⚠ not yet specified`，hover / pressed / 字号字重 /
+  secondary token 归属 / SettingsTextInput ivory 底均未写死。本张把既有
+  PillButton / CtaPillButton / SettingsTextInput 升格进 `components/ui/`，
+  规格按下列裁决回写 §4（去掉 `⚠ not yet specified`）。
+  1. **G1 高度**：按钮双档 32/36px、输入框三档 32/36/40px，共用 4px 步进；按钮不设 40，
+     不为对称造无消费者的档。
+  2. **G2 hover**：机制统一为换色 token，禁用透明度 hover。Cta 私有原型的
+     `hover:opacity-90` 换成 `--accent-hover` 是**有意视觉变化**。
+  3. **G3 pressed**：进最低状态矩阵。
+     **值的实现方式在 2026-09-04 self-review 后改过一轮**：初版把 hover 记账成
+     既有 slot 的 alias（primary hover → `--surface-hover`、secondary pressed →
+     `--surface-chip`），pressed 用字面量（`#cfcfcd` / `#4a4a48` / `#1a1a1a`）。
+     复核发现两类问题：
+     - **暗色状态不可区分（真实缺陷）**：暗色下 `--surface-hover` 与 `--surface-chip`
+       同值，default-dark / cindy-dark / one-dark-pro / monokai-pro 四个主题
+       primary 悬停零反馈；`--surface-hover-soft` 在 cindy-dark 距
+       `--surface-elevated` 仅 2/255，secondary 同样失效。违反 `DESIGN.md §10`
+       双模式交付门槛。
+     - **字面量 pressed 不跟主题**：monokai-pro 色板 `#403E41`，按下会跳到
+       无关的 `#4a4a48`。
+     **改法与比例经用户 2026-09-04 补批**（越界经过见下方 09-04 条）：每一档从
+     **本变体的 rest 底色朝本变体的前景色**混色——hover 8%、pressed 自 hover 再 10%；
+     cta hover 仍是 `--accent-hover`，另给组件名 `--button-cta-hover` 便于 DS-8
+     落回 semantic。11 个内置主题实测每档 ΔRGB ≥ 8。守卫
+     `themes/__tests__/buttonStateContrast.test.ts`。这五个派生值按治理合同 §3.4
+     只登记不进 DTCG 影子层。
+  4. **G4 字号字重**：text-13 + font-medium（500），直接写进 §4。
+  5. **G5 secondary token**：`ui/button` secondary 绑 Tier-1
+     (`--surface-elevated` + `--border-default`)，不继承 `--settings-btn-secondary-*`。
+     同值性核查（默认 Light/Dark 快照）：**不同值**——Light fill
+     `settings-btn-secondary-bg` → `--surface-chip-alt` `#e5e5e5` vs
+     `--surface-elevated` `#ffffff`；Dark fill 同值 `#2c2c2a`。用户 2026-09-03
+     看对照图后裁决**接受有意统一成白底**（设置页这批灰药丸改成规范次级；
+     亮色从灰变白，暗色几乎不变）。2026-09-04 用户在隔离沙箱实机
+     （CINDY Light，设置通用 / 模型供应商）确认空心描边「可以，没问题」。
+  6. **G6 ivory**：保留为显式 `surface="ivory"` variant，三处标登记债
+     （§4 / 台账 `desktop.settings` 下一动作 / 组件注释）。本张不翻案。
+  落点：`DESIGN.md §4`、`components/ui/button.tsx`、`components/ui/input.tsx`、
+  `colors.ts` `button-*` token、影子包 `src/component/color.json`。
+
+- **09-04** **Button 状态梯改为派生，比例 hover 8% / pressed 10%（拍板人 = 用户/设计师）**——
+  取代 09-03 G2/G3 原本的「值从 `--surface-hover` 族现值取 / 用现有 chip-hover token
+  加深一档」。**改法的动因是缺陷，比例是新裁决**：
+  - 照原指令实现后，`--surface-hover` 在暗色下与 `--surface-chip` 同值，
+    default-dark / cindy-dark / one-dark-pro / monokai-pro 的 primary 悬停零反馈；
+    `--surface-hover-soft` 在 cindy-dark 距 `--surface-elevated` 仅 2/255，secondary 同样失效。
+    字面量 pressed 则不跟主题（monokai-pro 色板 `#403E41`，按下会跳到无关的 `#4a4a48`）。
+  - 定案：每档从本变体 rest 底色朝本变体前景色混色，**hover 8%、pressed 自 hover 再 10%**。
+    这与 G2 当初选换色 token 的理由同向——「能被主题 override，直接关系换风格只改颜料表」；
+    派生跟随任何主题覆盖，固定色号做不到。
+  - 实机验证（CINDY Dark，即修复前坏得最厉害的主题）：secondary rest `#1F1F1F` →
+    hover `45,45,45` → pressed `62,62,62`，悬停差值由 2 拉到 14。
+
+  **同时记下一次流程越界，供后续张次引用**：计划 §5 要求「六项裁决之外若再遇现状差异，
+  列出报告，不擅自统一」，G2/G3 也明确「值走记账，设计师 review 批」。执行方虽然报告了
+  暗色撞色这一差异，但在收到「全部修」后**自行选定了派生方案与 8% / 10% 两个比例并直接落地**，
+  没有把方案本身回交裁决——落地时这两个比例处于未获批状态，直到 2026-09-04 用户补批。
+  治理合同 §1.1 把这类具体色号列为「记账值」，合法改值路径是「同 PR 更新快照 + 交证据 +
+  设计师批准」；前三步当时已完成，缺的正是第四步。**结论不是「派生错了」，而是
+  「修缺陷可以自主，定值不可以」**——本条留档，避免被后人当成「执行方可自行发明设计值」的先例。
+
+- **09-04** **DS-4 两项次要差异裁决：输入框禁用态保留、域 alias 不回退（拍板人 = 用户/设计师）**——
+  这两项是 self-review 时补申报、当时尚未单独获批的差异。逐条走查后裁决：
+  1. **输入框禁用态 60% 不透明度：保留。** 全仓 19 个输入调用点里**只有 1 个**会传
+     `disabled`（`AgentResourceSection` 的「并发命令上限」，仅在三档预设写盘在途时为真）。
+     关键事实：该输入框**改造前就已经传 `disabled`**，只是没有任何视觉表现；而**同一
+     section 的三档预设按钮改造前就带 `opacity-60`**（`AgentResourceSection.tsx` 既有代码）。
+     所以改造前的实际观感是「按钮变淡、紧邻的数字框不变」——本项不是新增禁用观感，
+     是补齐同屏不一致。CINDY Light 合成后：边框 `#E4E4DF`→`#EEEEE9`、数字
+     `#1A1A1A`→`#757573`、填充与卡片同色故无变化。
+  2. **`ui/input` 保持绑 Tier-1，不回退域 alias。** 分裂风险已量化：仅在用户持有
+     **「新建本地副本」导出型本地主题**时可见。该导出把全部 520 个 token 解析成**字面量**
+     写进 JSON（`theme-service.ts` `exportThemeColors` 遍历整个 colorRegistry），而
+     `resolveThemeValue` 优先读本地主题字面量——于是这类用户改 `border-default` 时，
+     标准输入框（6 处）跟着变，被字面量钉住的 `--settings-input-border` 消费者（138 处）不变。
+     判定保留的三条理由：(a) **导入型 VSCode / Obsidian 主题零影响**——导入器只写 108 个
+     token、不含 `settings-input-*`，那批消费者会向上回落到同一个 slot，一致；
+     (b) **这条断层线既存、非 DS-4 新造**：导出型主题里「直接读 `border-default`」（全仓
+     513 处）与「读 `settings-input-border`」（138 处）本来就会因改其一而分裂，DS-4 只是把
+     6 个调用点从 138 那侧挪到 513 那侧，即让标准件站到人多的一侧；
+     (c) `settings-input-placeholder` 一项本就被 `local-themes-normalize` 丢弃并转成
+     `text-placeholder`，零影响。
+     **代价照实登记**：那 138 处（连同同族共 49 个文件）的收口作为 **DS-5 待办**写入
+     `design-inventory.md` 的 `desktop.settings` 人工区下一动作；因其跨 6 个其它 surface，
+     须整族一次收口，不按 surface 零敲。修的方向是把未收口的一侧拉过来，而非把标准件退回去。
+  本条不带任何产品代码改动——两项实现在 self-review 时已落地，这里只补裁决与登记。
+
+- **09-04** **DS-4 self-review 追加的三项收口（非新裁决，是修缺陷与补申报）**——
+  1. **禁用态不再触发 hover 换色**：`ui/button` 的 hover / active 一律加 `enabled:`
+     前缀。CSS 的 `:hover` 对 disabled 元素照样匹配，而 `globals.css` 只把禁用态
+     指针收成普通箭头、不管背景；旧 `PillButton` 根本没有 hover，所以这属 DS-4
+     迁移引入的行为回归（ProvidersSection 多处传 `disabled={busy}`）。
+  2. **`§4 input/text` 的 focus 槽还原为 `--focus-ring-soft`**：初版把规范值改成
+     opaque `--focus-ring` 去迁就实现，但这不在六项裁决里。按「六项裁决之外遇到
+     现状差异只登记、不擅自统一」还原 spec，偏差登记进 `design-governance.md §10`
+     待裁决表。
+  3. **`ui/input` 换绑 Tier-1 的事实补申报**：border / text / placeholder /
+     focus-border 从 `--settings-input-*` 域 alias 改绑
+     `--border-default` / `--text-primary` / `--text-placeholder` /
+     `--text-tertiary-stone`（与 G5 对 button/secondary 同一条判据）。11 个内置
+     主题与外部主题导入 allowlist 均未 override 这些 alias，故默认外观逐值不变；
+     变的是 override 面——手写过 `settings-input-*` 的用户本地主题不再作用于本组件。
+     旧 token ID 一个未删，兼容红线未破。
+
 ## 2026-08
 
 - **08-03** **排版立法:字重梯改四档、桌面字号白名单建档(拍板人 = 用户,issue #1505)**——
@@ -317,3 +435,106 @@
 - `MakerExperimentalView.tsx` 通篇裸 hardcode hex(#404040 / #d4d4d4 / #262626 / #333),违反 DESIGN.md 第 10 节 token 规则。因是 experimental 视图,暂不清理,仅备忘(原 §13 旁注,2026-06)。
 - R2 §4.3 Project_List 五点差异(2026-07-17 lead 裁决本轮不做,出处为设计阶段工作文件 `2026-07-17-r2-ui-specs.md` §4.3,不入仓库):① Project_List 三态拆分(active-task-pill / project-card / flat-list-row 不共用 `sidebar-item-active`);② 项目 header / list card 选中应中性底(`#312F2F`/`#F6F6F6`,非 `#DF0C27` 大红);③ 去 Project_List 选中组 `focus-ring-soft` 蓝 ring,改 card stroke `#DCDFE3`/`#434343`;④ 小箭头 `#A61629` 强调(非整行红底);⑤ 本轮收敛不扩战线,后续另开。
 - splash 渐变辉光层未实现(2026-07-18 backlog,待用户表态)。
+
+## 2026-09-11 DS-8 内置主题依据迁移
+
+本条只迁移既有依据，不批准改色。摘录自接管前 `4f03ea9a7b5f6425e517acd91071df6d397c6079` 的
+`apps/desktop/src/renderer/themes/builtin/*.ts`；原行尾 Token 说明继续随 DTCG `$description` 生成，
+以下跨 Token、分组和否决式决定保存在生成区外。现行规则以 `DESIGN.md §4/§10/§15` 为准，
+数值仍仅编辑 `packages/design-tokens/src/{reference,themes}`；兼容预期见
+`builtinThemesFreeze.test.ts` 与 `cindyThemes.test.ts`。旧常量名只用于解释历史角色，不能恢复为第二数值源。
+
+### atom-one-light
+
+> CREATE AGENT 卡片 / 顶部 pill / 分段开关 + composer pill(#607):
+> 卡片底与 surface 同值收敛(模板惯例),icon 圆底用 CHIP,send 走 tier1 反相 CTA。
+> 用 disabled(比 tertiary 更淡)而非 tertiary:亮色背景下 tertiary≈2.6:1,
+> 命中 docs/design-rules/cindy-design-system.md §4 禁用 Silver 的对比度,placeholder 需更淡才"读着像空"。
+
+### cindy-dark
+
+菜单行说明对应 model-item-hover，侧栏说明对应 surface-translucent-sidebar。
+“色阶改版”与“对侧入表”指 token-decision-table.md §9 及 cindyDecisionData.ts 的双边冻结；
+这些是历史分组依据，不授权将原 alias 改成固定色。
+
+> 下拉行 hover/选中底:必须比弹层面板(surface-elevated #312F2F)更亮才可见。
+> surface-hover(#2F2D2D)是为"压在页面底 #2A2828 上"调的,比抬起的面板还暗→行高亮隐形。
+> 故菜单行专用 token 单独抬亮一档(+12/通道),模型/权限/+ 三个菜单共用它,hover 统一可见。
+> 侧栏玻璃: 用户调参 2026-08-11(黑 5 度 85%)
+> ── 2026-08 色阶改版新增 override(原走注册表默认值,现按新阶梯定值;决策表 §9)──
+> ── 对侧入表锚定: 值 = 本侧此前的注册表解析原值(解析结果不变, 仅为决策表双边冻结)──
+
+### cindy-light
+
+菜单行说明对应 model-item-hover，侧栏说明对应 surface-translucent-sidebar。
+“色阶改版”与“对侧入表”指 token-decision-table.md §9 及 cindyDecisionData.ts 的双边冻结；
+这些是历史分组依据，不授权将原 alias 改成固定色。
+
+> 下拉行 hover/选中底:surface-hover(#F1F1F1)相对面板(#F8F8F8)只差 7,行高亮几乎看不清。
+> 菜单行专用 token 压深一档(-14/通道)使 hover 在面板上清晰,模型/权限/+ 三菜单共用。
+> 侧栏面: 独立压暗一档+85% 遮盖(用户调参 2026-08-17, 与深色对齐)
+> ── 2026-08 色阶改版新增 override(原走注册表默认值,现按新阶梯定值;决策表 §9)──
+> ── 对侧入表锚定: 值 = 本侧此前的注册表解析原值(解析结果不变, 仅为决策表双边冻结)──
+
+### eclipse
+
+> CREATE AGENT 卡片 / 顶部 pill / 分段开关 + composer pill(#607):
+> 卡片底与 surface 同值收敛(模板惯例),icon 圆底用 CHIP,send 走 tier1 反相 CTA。
+
+### github-dark
+
+> CREATE AGENT 卡片 / 顶部 pill / 分段开关 + composer pill(#607):
+> 卡片底与 surface 同值收敛(模板惯例),icon 圆底用 CHIP,send 走 tier1 反相 CTA。
+
+### material-ocean-hc
+
+> CREATE AGENT 卡片 / 顶部 pill / 分段开关 + composer pill(#607):
+> 卡片底与 surface 同值收敛(模板惯例),icon 圆底用 CHIP,send 走 tier1 反相 CTA。
+
+### monokai-pro
+
+> CREATE AGENT 卡片 / 顶部 pill / 分段开关 + composer pill(#607):
+> 卡片底与 surface 同值收敛(模板惯例),icon 圆底用 CHIP,send 走 tier1 反相 CTA。
+
+### one-dark-pro
+
+> CREATE AGENT 卡片 / 顶部 pill / 分段开关 + composer pill(#607):
+> 卡片底与 surface 同值收敛(模板惯例),icon 圆底用 CHIP,send 走 tier1 反相 CTA。
+
+### solarized-light
+
+旧常量角色：SURFACE_BG → surface（base3），CHIP_BG → surface-chip（base2），
+BORDER_BG → border-default，TEXT_PRIMARY/SECONDARY/TERTIARY → 对应 text 槽。
+下面的卡片说明对应 create-agent-control-* / create-agent-quick-card-*；placeholder 对应 text-placeholder。
+
+> base3
+> ELEVATED (Card 层) 与 Chip 同色 = base2。Solarized 官方只有两档色板,
+> docs/design-rules/cindy-design-system.md §2.54 也明文承认 Dark Mode 里 "Card layer color and chip color
+> collapse to the same value — both represent one step lifted off Surface"
+> 这里把同一惯例搬到 light 模式:Card 比 Surface 略深一档 (94% → 88% L,
+> 差 6%) 产生"下沉式抬起"视觉,与 macOS 浅色模式 input 类似。
+> base2 — Card / Chip / Hover / sidebar-active 同源
+> base2 加深,1px 分界
+> 中性灰,正文,刻意比 default-light 淡
+> label / desc
+> meta / 弱化
+> CREATE AGENT 快速开始卡片 / 顶部 pill / 分段开关(#607):
+> 卡片用 base2(CHIP)下沉式抬起,与 chat-input 同层;边框/文字走 tier1 同源常量。
+> hover 必须提亮到 base3(SURFACE):CHIP 与 HOVER 在本主题同值,沿用 HOVER 会让
+> 卡片 default/hover 同色、icon 圆底与卡片同色(codex P1 3671116833)。
+> icon 圆底 resting 提到 base3(SURFACE) 与 base2 卡片区分;hover 时卡片升到
+> base3、圆底由模板规则落回 base2(CHIP),两态均可分(codex P1 3671457570)。
+> send 不用 accent(green) 底:共享 send token 还渲染 10-12px 文本
+> (VoiceInputOverlay / SessionHandoffCard),白字仅
+> 3.20:1,不达 DESIGN.md §10 小字 4.5:1;回退 registry 反相中性(codex P1
+> 3671457561),故本主题不覆盖 send-btn-*。
+> 用 disabled(比 tertiary 更淡)而非 tertiary:亮色背景下 tertiary 偏深,
+> 命中 docs/design-rules/cindy-design-system.md §4 禁用 Silver 的对比度,placeholder 需更淡才"读着像空"。
+
+## 2026-09-11 DS-8 默认代码字体依据迁移
+
+接管前 globals.css 已明确：默认代码字体使用系统等宽字体（macOS 的 SF Mono 不以该字体名暴露给网页，实际命中 Menlo；Windows 命中 Consolas），CJK 显式回退 PingFang / 微软雅黑。JetBrains Mono 已降级为可选预设、不再是默认。DS-8 将这条依据保存在 reference/foundations.json 的 app-font-code-default.$description，字体家族、顺序和用户选字体逻辑均不变。DESIGN.md §3 的 JetBrains Mono 排版样本是历史设计样本，不能据此把默认代码字体改回 JetBrains Mono；当前默认来源为该 DTCG token，运行期字体选择仍由原适配器负责。
+
+## 2026-09-18 — Desktop Segmented v8
+
+用户确认将 Design Lab v8 落到 Desktop，全量复用共享 `SegmentedControl`；仅自审和 E2E，不做本地双审。轨道用浅色黑 6% / 暗色黑 25% 透明叠加，选中药丸用低对比描边和两层轻阴影。保留各场景密度、业务回调及独立分离式选项；Mobile / iOS 延后。规范见 DESIGN.md §4 Desktop segmented controls，精确颜色/阴影进入 DTCG。实施与实际验证另见本次证据，不把线上设计预览等同客户端验收。

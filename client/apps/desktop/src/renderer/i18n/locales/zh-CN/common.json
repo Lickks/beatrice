@@ -93,6 +93,13 @@
   },
   "settings": {
     "title": "设置",
+    "search": {
+      "ariaLabel": "搜索设置",
+      "placeholder": "搜索设置",
+      "resultsLabel": "设置搜索结果",
+      "noResults": "没有匹配的设置",
+      "clear": "清除搜索"
+    },
     "back": "返回",
     "defaults": {
       "customizedBadge": "已自定义",
@@ -100,7 +107,17 @@
       "restored": "已恢复默认设置",
       "restoreFailed": "恢复默认设置失败"
     },
+    "dbStorage": {
+      "title": "本机数据库",
+      "description": "对话记录等本地数据保存在这台电脑的数据库里，Beatrice 不会自动删除。",
+      "usage": "占用 {{size}}",
+      "unknown": "未知",
+      "refresh": "刷新占用",
+      "refreshFailed": "读取数据库占用失败",
+      "mediaHint": "媒体文件与缓存在「关于 → 存储空间」中管理。"
+    },
     "tabs": {
+      "storage": "存储",
       "general": "通用",
       "billing": "用量和计费",
       "personalization": "个性化",
@@ -551,6 +568,14 @@
       "wecomGroupClearFailed": "Webhook 移除失败"
     },
     "windowBehavior": {
+      "loginItem": {
+        "label": "登录电脑后自动启动 {{appName}}",
+        "hint": "登录系统后自动打开 {{appName}}，默认关闭",
+        "loading": "正在读取系统设置…",
+        "loadFailed": "无法读取启动设置，请重新打开此设置页重试",
+        "saveFailed": "无法保存启动设置，请重试或检查系统启动项",
+        "notApplied": "系统未应用此设置，请检查系统启动项后重试"
+      },
       "title": "应用行为",
       "closeBehavior": {
         "label": "关闭主窗口时",

@@ -93,6 +93,13 @@
   },
   "settings": {
     "title": "Settings",
+    "search": {
+      "ariaLabel": "Search settings",
+      "placeholder": "Search settings",
+      "resultsLabel": "Settings search results",
+      "noResults": "No matching settings",
+      "clear": "Clear search"
+    },
     "back": "Back",
     "defaults": {
       "customizedBadge": "Custom",
@@ -100,7 +107,17 @@
       "restored": "Restored default settings",
       "restoreFailed": "Failed to restore default settings"
     },
+    "dbStorage": {
+      "title": "Local database",
+      "description": "Chat history and other local data are stored in a database on this computer. Beatrice never deletes it automatically.",
+      "usage": "Using {{size}}",
+      "unknown": "Unknown",
+      "refresh": "Refresh usage",
+      "refreshFailed": "Could not read database usage",
+      "mediaHint": "Media files and caches are managed under About → Storage."
+    },
     "tabs": {
+      "storage": "Storage",
       "general": "General",
       "billing": "Usage and billing",
       "personalization": "Personalization",
@@ -551,6 +568,14 @@
       "wecomGroupClearFailed": "Could not remove the Webhook"
     },
     "windowBehavior": {
+      "loginItem": {
+        "label": "Start {{appName}} at Login",
+        "hint": "Open {{appName}} automatically when you sign in to your computer. Off by default.",
+        "loading": "Reading system settings…",
+        "loadFailed": "Could not read startup settings. Reopen this settings page to retry.",
+        "saveFailed": "Could not save startup settings. Retry or check your system startup items.",
+        "notApplied": "The system did not apply this setting. Check your system startup items and retry."
+      },
       "title": "App Behavior",
       "closeBehavior": {
         "label": "When closing the main window",

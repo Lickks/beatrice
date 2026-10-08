@@ -1,0 +1,109 @@
+import type { SettingsSearchContext } from './settingsSearchTypes';
+import type { ComponentType } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { LucideProps } from 'lucide-react';
+import {
+  Boxes,
+  CircleDollarSign,
+  CircleHelp,
+  Database,
+  FileUp,
+  Info,
+  Keyboard,
+  KeyRound,
+  Link2,
+  MessageCircle,
+  Mic,
+  MonitorCog,
+  MonitorSmartphone,
+  Settings2,
+  Sparkles,
+  UserRound,
+  Wrench,
+} from 'lucide-react';
+
+import { cn } from '@/lib/utils';
+import { TAB_LABEL_KEY, type SettingsTab } from '@/lib/tabLabels';
+import { SettingsSearchBox } from './SettingsSearchBox';
+
+const NAV_ITEM_CLASS = 'flex h-9 items-center gap-2.5 rounded-full px-3 text-sm transition-colors';
+const NAV_ITEM_IDLE_CLASS =
+  'border border-transparent text-[var(--settings-menu-text)] hover:bg-sidebar-item-hover';
+const NAV_ITEM_ACTIVE_CLASS =
+  'border border-[var(--sidebar-item-active-border)] bg-sidebar-item-active font-medium text-[var(--sidebar-item-active-foreground)]';
+
+const TAB_ICON: Record<SettingsTab, ComponentType<LucideProps>> = {
+  general: Settings2,
+  billing: CircleDollarSign,
+  personalization: Sparkles,
+  providers: Boxes,
+  'api-keys': KeyRound,
+  'voice-input': Mic,
+  shortcuts: Keyboard,
+  import: FileUp,
+  connections: Link2,
+  'remote-control': MonitorSmartphone,
+  tina: UserRound,
+  'builtin-tools': Wrench,
+  'computer-use': MonitorCog,
+  'im-bot': MessageCircle,
+  help: CircleHelp,
+  about: Info,
+  storage: Database,
+};
+
+interface SettingsSidebarNavProps {
+  tabIds: readonly SettingsTab[];
+  searchContext?: SettingsSearchContext;
+  activeTab: SettingsTab;
+  onSelectTab: (tab: SettingsTab) => void;
+  onSelectSearchResult?: (result: { tab: SettingsTab; sectionId: string }) => void;
+}
+
+/** 设置页左侧导航：顶部是设置搜索框，下面每项是面板内 tab，带对应的 lucide 图标。 */
+export function SettingsSidebarNav({
+  tabIds,
+  searchContext,
+  activeTab,
+  onSelectTab,
+  onSelectSearchResult,
+}: SettingsSidebarNavProps) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <SettingsSearchBox visibleTabIds={tabIds} searchContext={searchContext} onSelect={onSelectSearchResult} />
+      <nav role="tablist" aria-label={t('settings.title')} className="flex flex-col gap-0.5">
+        {tabIds.map((tabId) => {
+          const selected = activeTab === tabId;
+          const Icon = TAB_ICON[tabId];
+          return (
+            <button
+              key={tabId}
+              id={`settings-tab-${tabId}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`settings-panel-${tabId}`}
+              onClick={() => onSelectTab(tabId)}
+              className={cn(NAV_ITEM_CLASS, selected ? NAV_ITEM_ACTIVE_CLASS : NAV_ITEM_IDLE_CLASS)}
+            >
+              <Icon
+                size={15}
+                strokeWidth={1.8}
+                aria-hidden="true"
+                className={cn(
+                  'shrink-0',
+                  selected
+                    ? 'text-sidebar-item-active-foreground'
+                    : 'text-[var(--settings-menu-text)]',
+                )}
+              />
+              <span className="leading-none">{t(TAB_LABEL_KEY[tabId])}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </>
+  );
+}
