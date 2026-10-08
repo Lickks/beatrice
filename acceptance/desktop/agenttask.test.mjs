@@ -1,4 +1,5 @@
-// 任务卡：D-45 聊天里的子 Agent 卡点击整卡打开右栏子代理页 [双]。
+// 任务卡：D-45 聊天里的子 Agent 卡点击整卡打开右栏子代理页 [双]；
+// D-46 前台命令不出「后台命令」卡，点后台命令卡打开命令详情（只验 Claude）。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
@@ -56,3 +57,34 @@ for (const engine of ['Claude', 'Codex']) {
     await detail.getByText(title, { exact: false }).first().waitFor({ timeout: 20_000 });
   });
 }
+
+test(acc.case('D-46', '前台命令不出后台命令卡，点后台命令卡打开命令详情（Claude · AWB 项目）'), weekly, async () => {
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Claude');
+  await chooseModel(page, FAST_MODEL);
+  await sendChatMessage(page, [
+    '按顺序做两件事，不要做别的：',
+    '1. 用 Bash 工具在前台执行 `sleep 40 && echo acc-fg-done`，不要设置 run_in_background；',
+    '2. 它结束后，用 Bash 工具、设置 run_in_background 为 true，执行 `sleep 300 && echo acc-bg-done`。启动后立刻只回复「完成」，不要等它结束。',
+  ].join('\n'));
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+
+  const stream = page.locator('.msg-stream-items');
+  const cards = stream.locator('button[data-agent-task-open-panel="true"]');
+  // 前台命令运行期间：聊天里只有它的工具行，没有任务卡。
+  await stream.getByText('acc-fg-done', { exact: false }).first().waitFor({ timeout: 120_000 });
+  await page.waitForTimeout(10_000);
+  assert.equal(await cards.count(), 0, '前台命令运行中不应出现「后台命令」卡');
+
+  // 后台命令：出卡，点击整卡 → 右栏是这条命令的详情。
+  await stream.getByText('acc-bg-done', { exact: false }).first().waitFor({ timeout: 120_000 });
+  const card = cards.first();
+  await card.waitFor({ timeout: 60_000 });
+  await card.click();
+  await page.waitForFunction(() => [...document.querySelectorAll('pre')].some((el) =>
+    !el.closest('.msg-stream-items') && el.offsetParent !== null && el.textContent.includes('acc-bg-done')),
+  null, { timeout: 20_000 });
+  assert.equal(await page.getByText('暂无进度详情').filter({ visible: true }).count(), 0, '不应打开空的 Workflow 页');
+});
