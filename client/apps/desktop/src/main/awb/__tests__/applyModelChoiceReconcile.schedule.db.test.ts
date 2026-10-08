@@ -22,7 +22,7 @@ const DDL = `
     legacy_session_fallback INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL DEFAULT 'cron', cron_expr TEXT NOT NULL, timezone TEXT NOT NULL,
     recurring INTEGER NOT NULL DEFAULT 1, manual INTEGER NOT NULL DEFAULT 0, interval_ms INTEGER,
-    agent_kind TEXT NOT NULL, model TEXT, provider_id TEXT, effort TEXT,
+    agent_kind TEXT NOT NULL, model_agent_kind TEXT, model TEXT, provider_id TEXT, effort TEXT,
     fast_mode INTEGER NOT NULL DEFAULT 0, working_dir TEXT,
     workspace_kind TEXT NOT NULL DEFAULT 'project', remote_host_id TEXT,
     use_worktree INTEGER NOT NULL DEFAULT 0, target_session_id TEXT,
