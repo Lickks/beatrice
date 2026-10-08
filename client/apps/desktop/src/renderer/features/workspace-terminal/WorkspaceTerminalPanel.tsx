@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import type { TabKindHostContext } from '../right-sidebar/types';
+import { TabBodyErrorBoundary } from '../right-sidebar/TabBodyErrorBoundary';
 import { TerminalTabBody } from './TerminalTabBody';
 import { hydrateTerminalState } from './terminalState';
 import { patchTerminalState } from './store';
@@ -119,6 +120,7 @@ function WorkspaceTerminalBody({
   remoteHostId: string | null;
   autoCloseOnSuccess: boolean;
 }) {
+  const { t } = useTranslation();
   const ctx = useMemo<TabKindHostContext>(
     () => ({
       tabId,
@@ -162,13 +164,15 @@ function WorkspaceTerminalBody({
   const hydrated = useMemo(() => hydrateTerminalState(state), [state]);
   return (
     <div className={active ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
-      <TerminalTabBody
-        state={hydrated}
-        ctx={ctx}
-        active={active}
-        shellVisible={shellVisible}
-        onExitedSuccessfully={handleExitedSuccessfully}
-      />
+      <TabBodyErrorBoundary tabId={tabId} tabKind="terminal" t={t}>
+        <TerminalTabBody
+          state={hydrated}
+          ctx={ctx}
+          active={active}
+          shellVisible={shellVisible}
+          onExitedSuccessfully={handleExitedSuccessfully}
+        />
+      </TabBodyErrorBoundary>
     </div>
   );
 }

@@ -186,6 +186,8 @@ describe('RSB store', () => {
       expect((store.getBucket('ghost-s1').tabs[0].state as { title: string }).title).toBe('Example');
     });
 
+
+
     it('sanitizes non-persistable favicons when hydrating web-browser tabs', async () => {
       ipc.list.mockResolvedValueOnce({
         tabs: [

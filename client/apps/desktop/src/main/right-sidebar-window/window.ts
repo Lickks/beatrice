@@ -20,6 +20,7 @@ import { readWindowBehaviorSettings } from '../window-behavior-settings-store.js
 import { installExternalLinkGuards } from '../secondary-windows.js';
 import { installSelectionContextMenu } from '../selection-context-menu.js';
 import { applyAppearanceToWindow } from '../appearance-settings-ipc.js';
+import { markRsbWindowWebContentsId } from './registry.js';
 import { lockWindowTitle } from '../windowTitle.js';
 
 const log = createLogger('right-sidebar-window');
@@ -78,6 +79,7 @@ export function createRightSidebarWindow(
       webviewTag: true,
     },
   });
+  markRsbWindowWebContentsId(win.webContents.id);
   markAppContentWindow(win);
   lockWindowTitle(win);
   applyAppearanceToWindow(win);

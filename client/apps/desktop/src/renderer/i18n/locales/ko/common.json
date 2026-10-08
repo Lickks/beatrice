@@ -4452,6 +4452,11 @@
   },
   "rightSidebar": {
     "ariaLabel": "오른쪽 사이드바",
+    "panelError": {
+      "title": "패널을 불러오지 못했습니다",
+      "description": "이 패널은 지금 표시할 수 없습니다. 다른 패널은 계속 사용할 수 있습니다.",
+      "reload": "패널 다시 불러오기"
+    },
     "window": {
       "title": "사이드바",
       "mergeBack": "메인 창으로 되돌리기",

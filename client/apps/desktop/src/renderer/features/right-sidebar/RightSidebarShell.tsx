@@ -51,6 +51,7 @@ import type { TabKindHostContext, TabKindId, TabState } from './types';
 import './plugins';
 import { initRsbBrowserBridge } from './lib/rsbBrowserBridge';
 import { initPopupRouter, setPopupFallbackSession } from './lib/popupRouter';
+import { TabBodyErrorBoundary } from './TabBodyErrorBoundary';
 import { WorkspaceTerminalPanel } from '@/features/workspace-terminal/WorkspaceTerminalPanel';
 import { WorkspaceTerminalTabs } from '@/features/workspace-terminal/WorkspaceTerminalTabs';
 import {
@@ -884,12 +885,14 @@ function PluginBodyHost({
       aria-hidden={!active || undefined}
     >
       {plugin ? (
-        <plugin.TabBody
-          state={hydratedState}
-          ctx={ctx}
-          active={active}
-          shellVisible={shellVisible}
-        />
+        <TabBodyErrorBoundary tabId={tab.id} tabKind={tab.kind} t={t}>
+          <plugin.TabBody
+            state={hydratedState}
+            ctx={ctx}
+            active={active}
+            shellVisible={shellVisible}
+          />
+        </TabBodyErrorBoundary>
       ) : (
         <PlaceholderBody tab={tab} t={t} />
       )}

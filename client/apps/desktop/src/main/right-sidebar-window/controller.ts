@@ -26,6 +26,7 @@ import type {
   RsbWindowCommandRouteResult,
   RsbWindowContext,
   RsbWindowState,
+  RsbWindowTabHandoff,
 } from '../../shared/rightSidebarWindow.js';
 import type { RsbWindowSettings } from './settings-store.js';
 
@@ -51,6 +52,8 @@ export interface RsbWindowControllerDeps {
   sendToWindow: (win: BrowserWindow, channel: string, payload: unknown) => void;
   contextChannel: string;
   commandChannel: string;
+  /** main → renderer host；用于内嵌 / 分离宿主之间交接内存态 tab。 */
+  tabHandoffChannel: string;
   isQuitting: () => boolean;
   /** Popup WindowProxy depends on the ordinary webview opener staying alive. */
   canCloseWindow?: () => boolean;
@@ -101,6 +104,8 @@ export class RsbWindowController {
     timeout: NodeJS.Timeout;
   }> = [];
   private lastContext: RsbWindowContext | null = null;
+  /** 分离窗尚未 READY 握手时暂存主窗交来的内存态 tab。 */
+  private pendingDetachedTabHandoff: RsbWindowTabHandoff | null = null;
   /**
    * allowOpen=false 时按宿主 session 保序排队的 deferred 命令。
    *
@@ -172,12 +177,15 @@ export class RsbWindowController {
   }
 
   /** 写偏好;true 附带开窗,false 附带关窗。返回新 state 供 invoke handler 直接回。 */
-  setDetached(next: boolean): RsbWindowState {
+  setDetached(next: boolean, handoff?: RsbWindowTabHandoff): RsbWindowState {
     this.deps.settings.writePatch({ detached: next });
     if (next) {
+      this.queueTabHandoffToDetachedHost(handoff);
       // 唯一入口是用户点「在新窗口中打开」按钮 —— 明确的用户手势,该带出并聚焦。
       this.open({ userInitiated: true });
     } else {
+      this.pendingDetachedTabHandoff = null;
+      this.sendTabHandoffToAttachedHost(handoff);
       // queued 调用方早已返回；attach 时必须把 ownership 显式交回主 renderer。
       this.flushDeferredCommandsToAttachedHost();
       this.close();
@@ -196,6 +204,9 @@ export class RsbWindowController {
       clearTimeout(w.timeout);
       w.resolve();
     }
+    // 主窗快照必须先进入子 renderer store，再下发 deferred 命令；否则不可持久化
+    // 会话会先以空 bucket 执行命令。
+    this.flushTabHandoffToDetachedHost();
     this.flushDeferredCommandsToDetachedHost();
   }
 
@@ -411,6 +422,48 @@ export class RsbWindowController {
       () => !main.isDestroyed(),
       (command) => this.deps.sendToWindow(main, this.deps.commandChannel, command),
     );
+  }
+
+  private sendTabHandoffToAttachedHost(handoff?: RsbWindowTabHandoff): void {
+    const main = this.deps.getMainWindow();
+    // 分离窗是这份合并快照的权威持有者，即使主窗已经切到别的会话也照样交回。
+    const filtered = this.filterTabHandoffForCurrentContext(handoff, true);
+    if (!main || main.isDestroyed() || !filtered) return;
+    this.deps.sendToWindow(main, this.deps.tabHandoffChannel, filtered);
+  }
+
+  private queueTabHandoffToDetachedHost(handoff?: RsbWindowTabHandoff): void {
+    this.pendingDetachedTabHandoff = this.filterTabHandoffForCurrentContext(handoff);
+    if (this.ready) this.flushTabHandoffToDetachedHost();
+  }
+
+  private flushTabHandoffToDetachedHost(): void {
+    const win = this.winRef;
+    const handoff = this.filterTabHandoffForCurrentContext(
+      this.pendingDetachedTabHandoff ?? undefined,
+    );
+    if (!win || win.isDestroyed() || this.closing || !this.ready || !handoff) return;
+    this.pendingDetachedTabHandoff = null;
+    this.deps.sendToWindow(win, this.deps.tabHandoffChannel, handoff);
+  }
+
+  /**
+   * sender 已在 IPC 边界校验过。合并时保留分离窗旧会话的快照（主窗可能已切走）；
+   * 分离时要求主窗快照与当前 context 会话一致。persistable 快照一律不交接——
+   * 那类会话的真相在 SQLite，不能拿 renderer 快照覆盖。
+   */
+  private filterTabHandoffForCurrentContext(
+    handoff?: RsbWindowTabHandoff,
+    allowStaleSession = false,
+  ): RsbWindowTabHandoff | null {
+    if (!handoff) return null;
+    const currentSessionId = this.lastContext?.available ? this.lastContext.sessionId : null;
+    const snapshots = handoff.snapshots.filter(
+      (snapshot) =>
+        !snapshot.persistable &&
+        (allowStaleSession || (currentSessionId !== null && snapshot.sessionId === currentSessionId)),
+    );
+    return snapshots.length > 0 ? { snapshots } : null;
   }
 
   private waitUntilClosed(): Promise<void> {

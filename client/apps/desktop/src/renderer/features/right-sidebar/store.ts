@@ -27,6 +27,7 @@ import { browserWebviewPool } from './lib/browserWebviewPool';
 import { unmarkPopupSpawnedTab } from './lib/popupTabs';
 import { closeNativePopupForTab } from './lib/nativePopupTabs';
 import type { TabKindId, TabState } from './types';
+import type { RsbWindowTabSnapshot } from '../../../shared/rightSidebarWindow';
 
 const log = createLogger('rightSidebar.store');
 
@@ -47,6 +48,11 @@ const inflight = new Map<string, Promise<void>>();
 const singletonInflight = new Map<string, Promise<TabState>>();
 const listeners = new Set<Listener>();
 const memoryOnlySessions = new Set<string>();
+/**
+ * 宿主切换（分离 ↔ 合并）交接来的快照。合并时主窗 renderer 会清空缓存，快照要撑过
+ * 这次清空；只在本 renderer 内存里，不落库，同一会话新的交接覆盖旧的。
+ */
+const pendingHandoffBuckets = new Map<string, TabBucket>();
 const closeInterceptors = new Map<string, TabCloseInterceptor>();
 const patchRevisions = new Map<string, number>();
 /**
@@ -476,6 +482,53 @@ export function getBucket(sessionId: string | null | undefined): TabBucket {
   return cache.get(sessionId) ?? EMPTY_BUCKET;
 }
 
+/** 导出本 renderer 持有的不可持久化 tab 桶，供分离 / 合并时交给另一个宿主。 */
+export function getTabSnapshot(sessionId: string | null | undefined): RsbWindowTabSnapshot | null {
+  if (!sessionId) return null;
+  const bucket = cache.get(sessionId);
+  if (!bucket?.hydrated || shouldPersist(sessionId)) return null;
+  return {
+    sessionId,
+    tabs: bucket.tabs.map(({ id, kind, state }) => ({ id, kind, state })),
+    activeTabId: bucket.activeTabId,
+    persistable: false,
+  };
+}
+
+/** 导入另一个宿主交来的不可持久化 tab 桶（在旧宿主销毁前收到）。 */
+export function importTabSnapshot(snapshot: RsbWindowTabSnapshot): void {
+  if (snapshot.persistable || !snapshot.sessionId) return;
+  const seen = new Set<string>();
+  const tabs: TabState[] = snapshot.tabs
+    .filter((tab) => {
+      if (!tab.id || !tab.kind || seen.has(tab.id)) return false;
+      seen.add(tab.id);
+      return true;
+    })
+    .map((tab) => ({ ...tab, kind: tab.kind as TabKindId }));
+  const activeTabId =
+    snapshot.activeTabId && seen.has(snapshot.activeTabId) ? snapshot.activeTabId : null;
+  const bucket: TabBucket = { hydrated: true, tabs, activeTabId };
+  memoryOnlySessions.add(snapshot.sessionId);
+  pendingHandoffBuckets.set(snapshot.sessionId, bucket);
+  setBucket(snapshot.sessionId, bucket);
+}
+
+/**
+ * 宿主切换时清掉旧 renderer 缓存，并在同一步里恢复 main 已转发来的快照。
+ *
+ * MainLayout 的父 effect 晚于 RightSidebarShell 的子 effect 执行；只清缓存再指望
+ * 子组件重新 ensureHydrated，已挂载的 Shell 不一定会再跑 hydration effect，
+ * 合并后会永久停在 EMPTY_BUCKET。
+ */
+export function resetCachesForHostTransition(): void {
+  invalidateSessionCaches();
+  for (const [sessionId, bucket] of pendingHandoffBuckets) {
+    pendingHandoffBuckets.delete(sessionId);
+    setBucket(sessionId, bucket);
+  }
+}
+
 /**
  * 按 tabId 反查所属 sessionId(只扫已水合进本 renderer 的 bucket)。
  * guest 自关(window.close)路径用:pool 的 close 事件只带 tabId,要落到
@@ -494,6 +547,11 @@ export async function ensureHydrated(sessionId: string): Promise<void> {
   if (!sessionId) return;
   const current = cache.get(sessionId);
   if (current?.hydrated) return;
+  const pending = pendingHandoffBuckets.get(sessionId);
+  if (pending) {
+    setBucket(sessionId, pending);
+    return;
+  }
   const existing = inflight.get(sessionId);
   if (existing) return existing;
   const ipc = ipcApi();
@@ -503,9 +561,13 @@ export async function ensureHydrated(sessionId: string): Promise<void> {
     setBucket(sessionId, { hydrated: true, tabs: [], activeTabId: null });
     return;
   }
+  const generation = cacheGeneration;
   const promise = (async () => {
     try {
       const result = (await ipc.list({ sessionId })) as RightSidebarTabsListResult;
+      // 宿主迁移或交接发生在 list IPC 期间时，本次结果属于旧宿主视图；
+      // persistable:false 返回的空列表尤其不能覆盖 main 转来的内存快照。
+      if (generation !== cacheGeneration || pendingHandoffBuckets.has(sessionId)) return;
       if (result.persistable === false) {
         markMemoryOnlySession(sessionId);
       } else {
@@ -1083,6 +1145,7 @@ export function _resetStore(): void {
   inflight.clear();
   singletonInflight.clear();
   memoryOnlySessions.clear();
+  pendingHandoffBuckets.clear();
   closeInterceptors.clear();
   pendingTabCreates.clear();
   closeMutationQueues.clear();
