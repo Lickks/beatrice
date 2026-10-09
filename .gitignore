@@ -75,3 +75,4 @@ core.*
 .zcodeignore
 /r2.txt
 /resp.txt
+/report.xml
