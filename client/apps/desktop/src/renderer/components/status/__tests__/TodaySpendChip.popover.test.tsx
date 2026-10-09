@@ -17,6 +17,7 @@ const AWB_CODEX_EMPTY_MONEY_SYMBOL = DEFAULT_USAGE_CURRENCY === 'CNY' ? '¥' : '
 const mocks = vi.hoisted(() => ({
   claudeSnapshot: null as ClaudeSubscriptionUsageSnapshot | null,
   codexSnapshot: null as RateLimitSnapshot | null,
+  codexQuotaSource: undefined as unknown,
   awbCodexAuthMode: 'gateway' as string | null,
   xaiRateLimit: null as { remainingRequests?: number; limitRequests?: number; remainingTokens?: number; limitTokens?: number } | null,
   gatewaySnapshot: null as ClaudeAccountUsageSnapshot | null,
@@ -110,7 +111,10 @@ vi.mock('@/hooks/useSessionUsageMoney', () => ({
 vi.mock('@/hooks/useSessionTokens', () => ({ useSessionTokens: () => mocks.sessionTokens }));
 vi.mock('@/hooks/useAccountUsage', () => ({
   requestCodexAccountRefresh: vi.fn(),
-  useAccountUsage: (_: unknown, kind: unknown) => (kind ? mocks.codexSnapshot : null),
+  useAccountUsage: (_: unknown, kind: unknown, source: unknown) => {
+    mocks.codexQuotaSource = source;
+    return kind ? mocks.codexSnapshot : null;
+  },
 }));
 vi.mock('@/hooks/useClaudeAccountUsage', () => ({
   useClaudeAccountUsage: (enabled: boolean) => (enabled ? mocks.gatewaySnapshot : null),
@@ -1076,6 +1080,25 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     // 金额时只渲染货币符号占位符——与网关形态的空态文案不同,能抓到两种模式互换。
     expect(screen.queryByText('todaySpend.codex.unavailableLabel')).toBeNull();
     expect(screen.getByText(AWB_CODEX_EMPTY_MONEY_SYMBOL)).toBeTruthy();
+  });
+
+  it('订阅模式：节点代查的额度（openai-web 槽）显示在 chip 和卡片上', () => {
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    mocks.codexSnapshot = {
+      planType: 'plus',
+      primary: { usedPercent: 22, windowMinutes: 300 },
+      secondary: { usedPercent: 48, windowMinutes: 10080 },
+    };
+    renderAwbCodexChip();
+    expect(mocks.codexQuotaSource).toBe('openai-web');
+    expect(screen.queryByText(AWB_CODEX_EMPTY_MONEY_SYMBOL)).toBeNull();
+    act(() => screen.getByRole('button', { name: '用量明细' }).focus());
+    const card = screen.getByTestId('quota-hover-card');
+    expect(
+      within(card)
+        .getAllByRole('progressbar')
+        .map((bar) => bar.getAttribute('aria-valuenow')),
+    ).toEqual(['22', '52']);
   });
 
   it('AWB 节点共享 Claude 订阅额度到位时,卡片带上共享说明且不跳操作者自己的看板', () => {

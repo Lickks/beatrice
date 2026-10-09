@@ -885,7 +885,9 @@ export function TodaySpendChip({
           isCodexGatewayBudgetModel ||
           (codexAuthInjection === 'provider-oauth' && hasGatewayKey))));
   const usesGatewayQuota = isClaudeGateway || isCodexGateway || isPiGateway;
-  const shouldReadLocalCodexAccountUsage = usesCodexQuotaForm && !isAnyRemoteSession;
+  // AWB Codex 订阅的额度由节点代查(codex_subscription_usage)回到本机账号快照, 远程一刀切不适用。
+  const shouldReadLocalCodexAccountUsage =
+    usesCodexQuotaForm && (!isAnyRemoteSession || isAwbCodexSession);
   // 会话金额只由已发生的 turn 决定，不由当前选中的 provider/模型决定。实际费用从
   // session ledger 读取，订阅价值从消息明细重建，再统一汇总成“本对话”投影。
   const sessionUsage = useSessionUsageMoney(sessionId, sessionInitialMoney, sessionInitialCostUsd);
@@ -902,10 +904,12 @@ export function TodaySpendChip({
   // 按会话形态选配额槽: chatgpt/ bridge 消耗 WHAM(openai-web)报告的配额,
   // Codex CLI 会话消耗 app-server 报告的配额 —— 不跨槽回退, 绝不显示不是这个
   // 会话在消耗的配额(账号多限额桶会互相污染, 见 useAccountUsage 头注释)。
+  // AWB Codex 会话的额度只有节点代查这一路, 它与 WHAM 同形、落 openai-web 槽。
+  const usesWebCodexQuota = isChatgptBridge || isAwbCodexSession;
   const accountUsage = useAccountUsage(
     sessionId,
     shouldReadLocalCodexAccountUsage ? 'codex' : undefined,
-    isChatgptBridge ? 'openai-web' : 'app-server',
+    usesWebCodexQuota ? 'openai-web' : 'app-server',
     // app-server 形态下据当前模型匹配限额桶(账号可能同时有主配额桶与模型专属
     // 促销桶, 见 useAccountUsage.matchCodexBucketForModel)。
     modelId,
@@ -1269,7 +1273,7 @@ export function TodaySpendChip({
   const hasPendingResetWindow = chipWindows.some((window) => window.resetPending);
   React.useEffect(() => {
     if (!hasPendingResetWindow) return;
-    if (isChatgptBridge) {
+    if (usesWebCodexQuota) {
       requestCodexAccountRefresh();
     } else if (isAwbClaudeSubscriptionForm && !usesCodexQuotaForm) {
       awbClaudeUsage.refresh(true);
@@ -1278,7 +1282,7 @@ export function TodaySpendChip({
     }
   }, [
     hasPendingResetWindow,
-    isChatgptBridge,
+    usesWebCodexQuota,
     isAwbClaudeSubscriptionForm,
     isLocalClaudeSubscription,
     usesCodexQuotaForm,
