@@ -2,6 +2,8 @@
 # 把用户本机那份检出更新到本次提交，按标准命令重启 Beatrice-dev。
 # 检出不在 Beatrice 或有未提交改动时直接失败，不动用户的东西。
 set -eu
+# 有会话正在 dev 上跑桌面用例时排队，等它跑完再重启。
+[ -n "${ACC_DEV_LOCK_HELD:-}" ] || exec sh "$(dirname "$0")/dev_lock.sh" sh "$0" "$@"
 APP="${ACC_APP_CHECKOUT:-/d/Document/项目管理系统/beatrice}"
 cd "$APP"
 

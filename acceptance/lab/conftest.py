@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import os
 import signal
 import sys
@@ -57,7 +58,42 @@ def _check_env() -> None:
         pytest.exit(f"环境不可用，停止本轮：{reason}", returncode=3)
 
 
+#: 整轮持有的 lab 锁；进程退出时系统自动释放。
+_lab_lock = None
+
+
+def _take_lab_lock() -> None:
+    """lab 只有一套：整轮用例期间持有 lab 锁。重建 lab 的 ci/lab_deploy.sh 抢的是同一把，会等这轮跑完。
+
+    等满 ACC_LOCK_WAIT 秒（默认 1800）仍拿不到就以 75 退出：这是「没跑」，不是失败。
+    """
+    global _lab_lock
+    locks = Path.home() / ".beatrice-locks"
+    locks.mkdir(exist_ok=True)
+    owner = locks / "lab.owner"
+    wait = int(os.environ.get("ACC_LOCK_WAIT", "1800"))
+    f = open(locks / "lab.lock", "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        who = owner.read_text(encoding="utf-8").strip() if owner.exists() else "未知"
+        print(f"\nlab 正被占用：{who}；排队等待，最多 {wait} 秒", flush=True)
+        deadline = time.monotonic() + wait
+        while True:
+            time.sleep(5)
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    pytest.exit(f"等了 {wait} 秒 lab 仍被占用，本轮没跑", returncode=75)
+    who = os.environ.get("ACC_LOCK_OWNER") or os.environ.get("CI_JOB_URL") or "未署名的手动运行"
+    owner.write_text(f"{who}（{time.strftime('%m-%d %H:%M')} 起，跑用例）\n", encoding="utf-8")
+    _lab_lock = f
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
+    _take_lab_lock()
     _check_env()
     if os.environ.get("ACC_SWEEP") == "1":
         cp = Cp()
