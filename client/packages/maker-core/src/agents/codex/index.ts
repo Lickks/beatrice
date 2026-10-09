@@ -3312,11 +3312,15 @@ export class CodexAgent extends BaseAgent {
     const eventQueue: AsyncQueue<AgentEvent> = createAsyncQueue<AgentEvent>();
     const usageTracker = new UsageTracker();
     const translatorRt: CodexRuntimeState = newCodexRuntimeState();
-    const liveUsageSnapshot = () => attachLiveGeneration(usageTracker.snapshot(), {
-      outputTokens: usageTracker.getTurnUsage().output,
-      durationMs: translatorRt.generationOutputDurationMs,
-      openStartedAt: translatorRt.generationStartedAt,
-      reliable: translatorRt.generationTimingReliable,
+    const liveUsageSnapshot = () => ({
+      ...attachLiveGeneration(usageTracker.snapshot(), {
+        outputTokens: usageTracker.getTurnUsage().output,
+        durationMs: translatorRt.generationOutputDurationMs,
+        openStartedAt: translatorRt.generationStartedAt,
+        reliable: translatorRt.generationTimingReliable,
+      }),
+      // 状态栏上下文圆环的「平均缓存命中率」读 status 事件里的 cacheStats(与 Claude 同口径)。
+      cacheStats: usageTracker.getCacheStats(),
     });
     /**
      * 本 turn 用于**目录查找**的模型 id, 在构造 turnParams 时快照(取 mutableCatalogModel,
@@ -10124,6 +10128,7 @@ export class CodexAgent extends BaseAgent {
               openStartedAt: null,
               reliable: translatorRt.generationTimingReliable,
             }),
+            cacheStats: usageTracker.getCacheStats(),
             isRunning: false,
           },
           source: 'codex',

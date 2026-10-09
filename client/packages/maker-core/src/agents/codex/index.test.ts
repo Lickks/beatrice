@@ -17101,6 +17101,39 @@ describe('CodexAgent MCP thread context hooks', () => {
     await handle.close();
   });
 
+  it('carries session cache stats on live and idle status events for the context ring', async () => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+    const handle = await agent.startSession({
+      sessionId: 'session-cache-stats',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+    });
+    const handlers = host.getThreadHandlers();
+    if (!handlers?.turnStarted || !handlers.tokenUsageUpdated || !handlers.turnCompleted) {
+      throw new Error('expected usage handlers');
+    }
+    const events: AgentEvent[] = [];
+    void (async () => {
+      for await (const event of handle.events()) events.push(event);
+    })();
+
+    handlers.turnStarted({ threadId: 'start-thread-id', turn: { id: 'turn-cache' } });
+    const usage = { totalTokens: 100_010, inputTokens: 100_000, cachedInputTokens: 40_000, outputTokens: 10, reasoningOutputTokens: 0 };
+    handlers.tokenUsageUpdated({
+      threadId: 'start-thread-id',
+      turnId: 'turn-cache',
+      tokenUsage: { total: usage, last: usage },
+    });
+    expect(handle.getUsageSnapshot()).toMatchObject({ cacheStats: { session: { hitRate: 0.4 } } });
+
+    handlers.turnCompleted({ threadId: 'start-thread-id', turn: { id: 'turn-cache', status: 'completed' } });
+    await waitForExpectation(() => expect(events.some((event) => event.type === 'done')).toBe(true));
+    const idle = events.filter((event) => event.type === 'status').at(-1);
+    expect(idle?.data).toMatchObject({ isRunning: false, cacheStats: { session: { hitRate: 0.4, read: 40_000 } } });
+    await handle.close();
+  });
+
   it('replays 108 audited usage notifications as 92 billable request segments', async () => {
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent);
