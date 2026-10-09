@@ -17,9 +17,11 @@ import { taskTagDisplayName } from './taskTagDisplay';
 import { toast } from '@/lib/toast';
 import { MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from '../cc-agent/sidebar/menuStyles';
 
-function TagSwatch({ tag, className }: { tag: TaskTag; className?: string }) {
+/** 标签色点(纯装饰,读屏只念旁边的标签名)。 */
+export function TagSwatch({ tag, className }: { tag: TaskTag; className?: string }) {
   return (
     <span
+      aria-hidden
       className={cn(
         'size-[10px] shrink-0 rounded-full',
         tag.color === 'white' && 'shadow-[inset_0_0_0_1px_var(--task-tag-white-check)]',

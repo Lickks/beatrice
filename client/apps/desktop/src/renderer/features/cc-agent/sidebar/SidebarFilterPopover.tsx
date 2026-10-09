@@ -69,6 +69,7 @@ import type { ProjectNode as ProjectNodeData } from '../lib/projectGrouping';
 import { useTaskTagCatalog } from '@/features/task-tags/useTaskTagCatalog';
 import { useTaskTagFilter } from '@/features/task-tags/useTaskTagFilter';
 import { taskTagDisplayName } from '@/features/task-tags/taskTagDisplay';
+import { TagSwatch } from '@/features/task-tags/TaskTagMenuSection';
 import { getRemoteProjectMachineIdentity } from '../lib/remoteProjectIdentity';
 import type {
   FilterGroupBy,
@@ -609,7 +610,8 @@ export function SidebarFilterPopover({
                   }}
                   className={cn(MENU_ITEM_CLASS, 'pl-8')}
                 >
-                  {taskTagDisplayName(tag, t)}
+                  <TagSwatch tag={tag} />
+                  <span className="truncate">{taskTagDisplayName(tag, t)}</span>
                 </DropdownMenuCheckboxItem>
               ))}
             </div>
