@@ -313,3 +313,19 @@ def test_迁移导入的封闭日合规汇总在新节点可见() -> None:
     assert op.id in rows, "导入的封闭日合规命中必须可见"
     assert rows[op.id]["total_hits"] == 7
     assert rows[op.id]["recent_hits"] == 7, "全部口径下窗口不设限"
+
+
+def test_命中明细的会话列给引擎原始会话ID() -> None:
+    """Claude 命中记的是桌面会话 ID（会话行 title），明细换成 resume_id；Codex 的 threadId 原样。"""
+    import tempfile
+
+    store = sqlite_node_store(Path(tempfile.mkdtemp(prefix="awb-chc-")) / "ops")
+    op = _op(store)
+    ws = store.create_workspace(op, "w1")
+    sess = store.create_session(op, ws, title="sess-1", engine="claude")
+    store.update_session(sess["id"], resume_id="claude-native-1")
+    _seed_hit_at(store, op, created_at=_shanghai_iso(1))
+    _seed_hit_at(store, op, created_at=_shanghai_iso(2), engine="codex")
+
+    hits = store.compliance_overview(days=7)["hits"]
+    assert [h["session_id"] for h in hits] == ["claude-native-1", "sess-1"]

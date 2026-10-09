@@ -117,7 +117,7 @@ def _recent_hits(
             "id": str(r["id"] or ""),
             "operator_id": str(r["operator_id"] or ""),
             "operator": names.get(str(r["operator_id"] or "")) or f"op#{r['operator_id']}",
-            "session_id": str(r["session_id"] or ""),
+            "session_id": str(r["native_session_id"] or r["session_id"] or ""),
             "engine": str(r["engine"] or ""),
             "category": str(r["category"] or ""),
             "explanation": str(r["explanation"] or ""),
@@ -128,7 +128,12 @@ def _recent_hits(
             text(
                 "SELECT c.id, c.operator_id, "
                 "c.session_id, c.engine, c.category, c.explanation, c.model, "
-                "c.created_at "
+                "c.created_at, "
+                # 管理端显示引擎原始会话 ID：Claude 命中记的是桌面会话 ID（= 会话行 title），
+                # 换成会话行上的 resume_id；Codex 记的 threadId 本来就是原始 ID，查不到照原样。
+                "(SELECT x.resume_id FROM sessions x WHERE x.operator_id = c.operator_id "
+                "AND x.engine = c.engine AND x.title = c.session_id AND x.resume_id IS NOT NULL "
+                "ORDER BY x.updated_at DESC LIMIT 1) AS native_session_id "
                 "FROM compliance_hits c "
                 "WHERE c.created_at >= :since ORDER BY c.created_at DESC LIMIT :limit"
             ),

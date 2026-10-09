@@ -445,12 +445,6 @@ export function testNodeModelConnection(token: string, nodeId: string, modelId?:
   ));
 }
 
-export function stopNodeSession(token: string, nodeId: string, sessionId: string) {
-  return rpc<AdminData>(token, "admin_node_session_stop", nodeParams(nodeId, {
-    session_id: sessionId,
-  }));
-}
-
 export function listNodeSessions(token: string, nodeId: string, limit: number, offset: number) {
   return rpc<AdminData>(token, "admin_node_session_list", nodeParams(nodeId, { limit, offset }));
 }

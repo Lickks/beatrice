@@ -178,7 +178,7 @@ export default function CompliancePage() {
                               <th>引擎</th>
                               <th>分类</th>
                               <th>模型</th>
-                              <th>会话</th>
+                              <th>会话 ID</th>
                               <th>节点</th>
                               <th>拒答说明</th>
                             </tr>
@@ -193,7 +193,7 @@ export default function CompliancePage() {
                                   {hit.model ||
                                     (hit.engine === "codex" ? "协议不提供" : "不可用")}
                                 </td>
-                                <td>{hit.session_id}</td>
+                                <td className="mono">{hit.session_id}</td>
                                 <td>{hit.node}</td>
                                 <td className="muted">{hit.explanation || "不可用"}</td>
                               </tr>

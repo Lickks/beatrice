@@ -602,3 +602,20 @@ def test_model_lists_for_both_engines_not_empty_and_not_mixed(me: Node) -> None:
     codex_perms = {p["id"] for p in codex["permissionModes"]}
     assert claude_perms, codex_perms
     assert claude_perms != codex_perms, "两个引擎的权限档不应完全混同"
+
+
+# ---------------------------------------------------------------------------
+# C-16 节点会话列表给出账号用户名
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.case("C-16")
+def test_node_session_list_names_operator(cp: Cp, me: Node) -> None:
+    node_id = me.login["node"]["id"]
+    users = {op["id"]: op["username"] for op in cp.must("admin_operator_list")["operators"]}
+    rows = cp.must("admin_node_session_list", {"node_id": node_id, "limit": 50})["sessions"]
+    assert rows, "节点上应该有 marcus 跑过的真实会话"
+    named = [row for row in rows if row["operator"] in users]
+    assert any(users[row["operator"]] == "marcus" for row in named), f"列表里应该有 marcus 的会话：{rows!r:.300}"
+    for row in named:
+        assert row.get("operator_name") == users[row["operator"]], row

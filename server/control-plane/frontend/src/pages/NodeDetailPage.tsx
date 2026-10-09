@@ -2,12 +2,13 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   clearNodeClaudeAuth, clearNodeCodexAuth, deleteNode, getNode, getNodeClaudeUsage, getNodeCodexUsage, getNodePlatformSettings, getNodeRuntimeSnapshot,
-  listNodeSessions, refreshNodeModelCatalog, stopNodeSession,
+  listNodeSessions, refreshNodeModelCatalog,
   syncNodeClaudeAuth, syncNodeCodexAuth, testNodeModelConnection, updateNode, verifyNodeClaudeAuth, verifyNodeCodexAuth,
   type AdminData, type CodexUsage, type ControlPlaneNode,
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
+import SessionTable, { fromNodeSession } from "../components/SessionTable";
 import { nodeStatus } from "../components/NodeSelect";
 import {
   ENGINES, OperatorResourceDetails, bytes, count, daemonTone, diskText, engineSplit, normalizeUser,
@@ -63,7 +64,6 @@ const CREDENTIALS = {
     verify: async (token: string, nodeId: string) => { const result = await verifyNodeCodexAuth(token, nodeId); if (!result.verify?.ok) throw new Error(`Codex 凭据验证失败：${result.verify?.detail || "未知原因"}`); return result; },
   },
 } as const;
-const SESSION_LABELS: Record<string, string> = { interrupted: "已中断", idle: "空闲" };
 /**
  * 配置同步异常时的告警文案，正常（已同步）返回 null 不占版面。
  *
@@ -77,7 +77,6 @@ function configSyncWarning(node: ControlPlaneNode): string | null {
   if (node.config_sync_status === "failed") return "平台配置未同步到该节点：最近一次应用失败。该节点上的账号暂时不能迁移。";
   return null;
 }
-function sessionEngineLabel(value: unknown) { return String(value || "claude") === "codex" ? "Codex" : "Claude"; }
 
 export default function NodeDetailPage() {
   const { nodeId = "" } = useParams(); const { token } = useAuth();
@@ -135,7 +134,7 @@ export default function NodeDetailPage() {
     if (open) accountRows.push({ cells: [<OperatorResourceDetails user={user} />], span: true });
   }
   const accountHeaders = ["账号", "daemon", "CPU", "内存（PSS）", "进程", "会话", "磁盘 / 配额", "最近活动", ""];
-  return <div><div className="page-head"><div><p className="page-crumb"><Link className="link" to="/resources"><IconBack /><span style={{ marginLeft: ".3rem" }}>资源</span></Link></p><div className="row"><h1 className="page-title">{node.name}</h1><span className={`badge ${status.tone}`}>{status.label}</span></div><p className="page-desc mono">{node.id} · {node.public_url || "未配置公开地址"} · 最后心跳 {time(node.last_heartbeat_at)} · {Number(node.users_count || operators.length)} 个账号</p></div><div className="row"><button className="secondary" onClick={() => void refresh()} disabled={busy}><IconRefresh />刷新</button><button className="danger" disabled={busy || !!deleteBlock} title={deleteBlock || undefined} onClick={() => setConfirmDelete(true)}>删除节点</button></div></div>
+  return <div><div className="page-head"><div><p className="page-crumb"><Link className="link" to="/resources"><IconBack /><span style={{ marginLeft: ".3rem" }}>资源</span></Link></p><div className="row"><h1 className="page-title">{node.name}</h1><span className={`badge ${status.tone}`}>{status.label}</span></div><p className="page-desc mono">{node.public_url || "未配置公开地址"} · 最后心跳 {time(node.last_heartbeat_at)} · {Number(node.users_count || operators.length)} 个账号</p></div><div className="row"><button className="secondary" onClick={() => void refresh()} disabled={busy}><IconRefresh />刷新</button><button className="danger" disabled={busy || !!deleteBlock} title={deleteBlock || undefined} onClick={() => setConfirmDelete(true)}>删除节点</button></div></div>
     {error && <p className="err">{error}</p>}{notice && <p className="ok">{notice}</p>}{status.warning && <p className="resource-warning">{status.warning}</p>}
     <nav className="tabs" role="tablist">{TABS.map((item) => <button key={item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
 
@@ -144,7 +143,7 @@ export default function NodeDetailPage() {
       <DataTable headers={accountHeaders} empty="快照中暂无账号资源数据" data={accountRows} /></>}
 
     {tab === "sessions" && <><FieldError value={runtimeError} /><div className="row" style={{ marginBottom: ".75rem" }}><label className="row" style={{ gap: ".4rem" }}><input type="checkbox" checked={liveOnly} onChange={(event) => setLiveOnly(event.target.checked)} />只看正在运行的</label></div>
-      <DataTable headers={["账号", "引擎", "标题 / 工作区", "状态", "最后更新", "操作"]} empty={liveOnly ? "当前没有正在运行的会话" : "该节点还没有真实会话"} data={visibleSessions.map((session) => { const id = String(session.id || session.session_id || session.sessionId || ""); const live = isLive(session); const raw = String(session.status || ""); const label = live ? "运行中" : SESSION_LABELS[raw] || raw || "空闲"; return { cells: [operatorLabel(session), <span className="badge neutral">{sessionEngineLabel(session.engine)}</span>, <span>{session.title || session.model || "-"}<br /><span className="muted mono">{session.workspace_name || session.cwd || "-"}</span></span>, <span className={`badge ${live ? "ok" : raw === "interrupted" ? "danger" : "neutral"}`}>{label}</span>, <span className="muted">{time(session.updated_at)}</span>, id ? <button className="danger sm" disabled={busy || !live} title={live ? undefined : "只有正在运行的会话可以停止"} onClick={() => void action(() => stopNodeSession(token!, nodeId, id), `会话 ${id} 已停止`, "runtime")}>停止</button> : "-"] }; })} />
+      <SessionTable showOperator rows={visibleSessions.map((session) => fromNodeSession(session, operatorLabel(session), isLive(session)))} empty={liveOnly ? "当前没有正在运行的会话" : "该节点还没有真实会话"} />
       <div className="row" style={{ justifyContent: "space-between", marginTop: ".5rem" }}>
         <span className="muted">共 {sessionTotal} 条，第 {Math.floor(sessionOffset / SESSION_PAGE_SIZE) + 1} 页{liveOnly ? `（本页 ${visibleSessions.length} 条在运行）` : ""}</span>
         <div className="row">
