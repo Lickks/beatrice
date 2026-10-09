@@ -76,6 +76,7 @@ test(acc.case('D-59', '勾选本机任务直接导入，项目目录上传成同
   const ws = (list.workspaces ?? list).map((w) => w.name).find((w) => w.startsWith(name));
   assert.ok(ws, `Server 上没有以 ${name} 开头的工作区`);
   cleanups.push(async () => {
+    await go(page, '#/cc-agent/new');
     await removeProject(page, ws).catch(() => {});
     await n.rpc('workspace_delete', { name: ws, confirm_name: ws });
   });
@@ -84,8 +85,8 @@ test(acc.case('D-59', '勾选本机任务直接导入，项目目录上传成同
 
   // 导入的会话出现在侧栏，打开后接着发消息，agent 在这个工作区里读得到文件。
   cleanups.push(() => deleteSession(page, sessionId).catch(() => {}));
-  await sessionRow(page, sessionId).waitFor({ timeout: 30_000 });
   await go(page, `#/cc-agent/${sessionId}`);
+  await sessionRow(page, sessionId).waitFor({ timeout: 30_000 });
   await sendChatMessage(page, '读一下当前目录的 hello.txt，只回复它的内容，不要其他文字。');
   await page.getByText(secret).first().waitFor({ timeout: 180_000 });
   await waitSessionIdle(page, sessionId);
