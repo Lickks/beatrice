@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   claudeSnapshot: null as ClaudeSubscriptionUsageSnapshot | null,
   codexSnapshot: null as RateLimitSnapshot | null,
   codexQuotaSource: undefined as unknown,
+  awbClaudeAvailable: false,
+  awbClaudeRefresh: vi.fn(),
   awbCodexAuthMode: 'gateway' as string | null,
   xaiRateLimit: null as { remainingRequests?: number; limitRequests?: number; remainingTokens?: number; limitTokens?: number } | null,
   gatewaySnapshot: null as ClaudeAccountUsageSnapshot | null,
@@ -136,11 +138,10 @@ vi.mock('@/hooks/useCodexRateLimits', () => ({
 vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
   useAwbClaudeSubscriptionUsage: () => ({
     snapshot: null,
-    available: false,
+    available: mocks.awbClaudeAvailable,
     reason: null,
     status: 'idle',
-    refreshAfterTurn: vi.fn(),
-    refresh: vi.fn(),
+    refresh: mocks.awbClaudeRefresh,
   }),
 }));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
@@ -247,6 +248,7 @@ beforeEach(() => {
   };
   mocks.codexSnapshot = null;
   mocks.awbCodexAuthMode = 'gateway';
+  mocks.awbClaudeAvailable = false;
   mocks.xaiRateLimit = null;
   mocks.gatewaySnapshot = null;
   mocks.sessionTokens = null;
@@ -966,7 +968,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
       within(card)
         .getAllByRole('progressbar')
         .map((bar) => bar.getAttribute('aria-valuenow')),
-    ).toEqual(['22', '52']);
+    ).toEqual(['78', '52']);
     expect(within(card).getByText('剩余 52%')).toBeTruthy();
   });
 
@@ -1039,7 +1041,7 @@ describe('TodaySpendChip Claude subscription popover', () => {
     act(() => screen.getByRole('button', { name: '用量明细' }).focus());
     expect(
       screen.getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-valuenow')),
-    ).toEqual(['20', '40']);
+    ).toEqual(['80', '60']);
   });
 });
 
@@ -1083,7 +1085,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     expect(screen.getByText(AWB_CODEX_EMPTY_MONEY_SYMBOL)).toBeTruthy();
   });
 
-  it('订阅模式：节点代查的额度（openai-web 槽）显示在 chip 和卡片上', () => {
+  it('订阅模式：daemon 每轮推的额度（app-server 槽）显示在 chip 和卡片上', () => {
     mocks.awbCodexAuthMode = 'claude_subscription';
     mocks.codexSnapshot = {
       planType: 'plus',
@@ -1091,7 +1093,7 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
       secondary: { usedPercent: 48, windowMinutes: 10080 },
     };
     renderAwbCodexChip();
-    expect(mocks.codexQuotaSource).toBe('openai-web');
+    expect(mocks.codexQuotaSource).toBe('app-server');
     expect(screen.queryByText(AWB_CODEX_EMPTY_MONEY_SYMBOL)).toBeNull();
     act(() => screen.getByRole('button', { name: '用量明细' }).focus());
     const card = screen.getByTestId('quota-hover-card');
@@ -1099,43 +1101,34 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
       within(card)
         .getAllByRole('progressbar')
         .map((bar) => bar.getAttribute('aria-valuenow')),
-    ).toEqual(['22', '52']);
+    ).toEqual(['78', '52']);
   });
 
-  it('订阅模式：每收尾一轮就催节点代查一次额度，同一轮重渲染不重复催', async () => {
-    const { requestCodexAccountRefresh } = await import('@/hooks/useAccountUsage');
-    mocks.awbCodexAuthMode = 'claude_subscription';
-    const view = renderAwbCodexChip();
-    expect(requestCodexAccountRefresh).not.toHaveBeenCalled();
+  it('AWB Claude 订阅：每收尾一轮向节点要一次额度，同一轮重渲染不重复要', () => {
+    mocks.awbClaudeAvailable = true;
+    const chip = () => (
+      <TodaySpendChip
+        vendorKey="cc"
+        providerId={null}
+        modelId="claude-opus-5"
+        sessionId="session-cc"
+        remoteHostId="awb"
+        workingDir="awb://default"
+      />
+    );
+    const view = render(chip());
+    expect(mocks.awbClaudeRefresh).not.toHaveBeenCalled();
     mocks.displaySnapshot = {
       messages: [
         ...mocks.displaySnapshot.messages,
         { clientId: 'assistant-2', role: 'assistant', turnUsageDetails: TURN_USAGE_DETAILS },
       ],
     };
-    view.rerender(
-      <TodaySpendChip
-        vendorKey="codex"
-        providerId={null}
-        modelId="deepseek-v4-flash-0731"
-        sessionId="session-codex"
-        remoteHostId="awb"
-        workingDir="awb://default"
-      />,
-    );
-    expect(requestCodexAccountRefresh).toHaveBeenCalledTimes(1);
+    view.rerender(chip());
+    expect(mocks.awbClaudeRefresh).toHaveBeenCalledTimes(1);
     mocks.displaySnapshot = { messages: [...mocks.displaySnapshot.messages] };
-    view.rerender(
-      <TodaySpendChip
-        vendorKey="codex"
-        providerId={null}
-        modelId="deepseek-v4-flash-0731"
-        sessionId="session-codex"
-        remoteHostId="awb"
-        workingDir="awb://default"
-      />,
-    );
-    expect(requestCodexAccountRefresh).toHaveBeenCalledTimes(1);
+    view.rerender(chip());
+    expect(mocks.awbClaudeRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('AWB 节点共享 Claude 订阅额度到位时,卡片带上共享说明且不跳操作者自己的看板', () => {

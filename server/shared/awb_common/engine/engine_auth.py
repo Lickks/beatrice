@@ -93,18 +93,6 @@ CLAUDE_OAUTH_USAGE_URL = f"{ANTHROPIC_API_BASE}/api/oauth/usage"
 CLAUDE_OAUTH_USAGE_TIMEOUT_SEC = 5.0
 # 未文档化端点；Cindy / 社区经验 ≥180s 才稳，高频会持续 429。
 USAGE_CACHE_TTL_SEC = 180.0
-#: 桌面在每轮结束时带 ``max_age`` 要新数据；缓存比它老才回源。下限 10 s：
-#: 订阅余量是全节点共用的一份，多人同时收尾也只打一次上游。
-USAGE_MIN_MAX_AGE_SEC = 10.0
-
-
-def usage_cache_ttl(max_age: Any = None) -> float:
-    """订阅余量缓存在这次读取里算新鲜的时长（两个引擎共用）。"""
-    try:
-        wanted = float(max_age)
-    except (TypeError, ValueError):
-        return USAGE_CACHE_TTL_SEC
-    return min(USAGE_CACHE_TTL_SEC, max(wanted, USAGE_MIN_MAX_AGE_SEC))
 USAGE_BACKOFF_INITIAL_SEC = 5 * 60.0
 USAGE_BACKOFF_MAX_SEC = 30 * 60.0
 # UA 缺版本会落进激进限流桶；拿不到 claude --version 时用 pin。
@@ -1947,7 +1935,7 @@ def cached_subscription_usage_snapshot() -> dict[str, Any] | None:
     return _public_usage_snapshot(cached, subscription_type=None)
 
 
-def subscription_usage_snapshot(*, force: bool = False, max_age: Any = None) -> dict[str, Any]:
+def subscription_usage_snapshot(*, force: bool = False) -> dict[str, Any]:
     """Node-shared Claude subscription windows. Never returns the OAuth token."""
     global _usage_cache, _usage_cache_at, _usage_cache_fingerprint
     global _usage_in_flight, _usage_backoff_until, _usage_backoff_sec
@@ -1973,7 +1961,7 @@ def subscription_usage_snapshot(*, force: bool = False, max_age: Any = None) -> 
         cached_at = _usage_cache_at
         backoff_until = _usage_backoff_until
         in_flight = _usage_in_flight
-        fresh = cached is not None and (now - cached_at) < usage_cache_ttl(max_age)
+        fresh = cached is not None and (now - cached_at) < USAGE_CACHE_TTL_SEC
         if cached and not force and (fresh or in_flight):
             return _public_usage_snapshot(cached, subscription_type=subscription_type)
         if not force and now < backoff_until:

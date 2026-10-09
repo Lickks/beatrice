@@ -206,20 +206,6 @@ class UsageAndCatalogTests(_LoginDirCase):
         self.assertEqual(usage["plan_type"], "plus")
         self.assertEqual(usage["credits"], {"balance": "0", "has_credits": False, "unlimited": False})
 
-    def test_max_age_reads_again_once_the_cache_is_older(self) -> None:
-        """每轮收尾带 max_age：缓存比它老才回源，且不低于 10 s 下限。"""
-        _write_auth(self.home, _access_token(exp=time.time() + 86400))
-        codex_auth.usage_snapshot()
-        real = codex_auth.run_login_app_server
-        with patch.object(codex_auth, "run_login_app_server", side_effect=real) as calls:
-            codex_auth.usage_snapshot(max_age=0)  # 下限 10 s，刚读过不回源
-            self.assertEqual(calls.call_count, 0)
-            with patch.object(codex_auth.time, "monotonic", return_value=time.monotonic() + 11):
-                codex_auth.usage_snapshot()  # 默认 180 s 仍新鲜
-                self.assertEqual(calls.call_count, 0)
-                codex_auth.usage_snapshot(max_age=10)
-                self.assertEqual(calls.call_count, 1)
-
     def test_usage_is_unavailable_without_a_login(self) -> None:
         self.assertIsNone(codex_auth.usage_snapshot())
 

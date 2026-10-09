@@ -340,10 +340,10 @@ describe('maker:event hot path ordering', () => {
     ).toBeGreaterThanOrEqual(0);
   });
 
-  it('does not persist remote Codex account snapshots into local account usage', () => {
-    const wireSessionSource = extractWireSessionSource();
+  it('does not persist remote Codex account snapshots into local account usage (AWB uses the platform account)', () => {
+    const wireSessionSource = extractWireSessionSource().replace(/\s+/g, ' ');
     expect(wireSessionSource).toContain(
-      "event.type === 'account_usage' && event.source === 'codex' && !session.remoteHostId",
+      "event.type === 'account_usage' && event.source === 'codex' && (!session.remoteHostId || isAwbBackedSession(session.workDir, session.remoteHostId))",
     );
   });
 

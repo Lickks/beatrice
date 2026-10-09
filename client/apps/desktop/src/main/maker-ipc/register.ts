@@ -4045,7 +4045,13 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           turnContinuationId: event.turnContinuationId,
         });
       }
-      if (event.type === 'account_usage' && event.source === 'codex' && !session.remoteHostId) {
+      // AWB 会话的 daemon 用的是平台账号(订阅模式)，它推的额度就是这个会话在烧的那份；
+      // 真远程(原生 SSH / device-link)烧的是对端账号，不落本机快照。
+      if (
+        event.type === 'account_usage' &&
+        event.source === 'codex' &&
+        (!session.remoteHostId || isAwbBackedSession(session.workDir, session.remoteHostId))
+      ) {
         pendingCodexAccountUsageSnapshot = event.data;
       }
       if (event.type === 'status') {

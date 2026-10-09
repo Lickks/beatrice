@@ -888,7 +888,7 @@ export function TodaySpendChip({
           isCodexGatewayBudgetModel ||
           (codexAuthInjection === 'provider-oauth' && hasGatewayKey))));
   const usesGatewayQuota = isClaudeGateway || isCodexGateway || isPiGateway;
-  // AWB Codex 订阅的额度由节点代查(codex_subscription_usage)回到本机账号快照, 远程一刀切不适用。
+  // AWB Codex 订阅的额度随每轮的 account/rateLimits/updated 推回本机账号快照, 远程一刀切不适用。
   const shouldReadLocalCodexAccountUsage =
     usesCodexQuotaForm && (!isAnyRemoteSession || isAwbCodexSession);
   // 会话金额只由已发生的 turn 决定，不由当前选中的 provider/模型决定。实际费用从
@@ -907,12 +907,10 @@ export function TodaySpendChip({
   // 按会话形态选配额槽: chatgpt/ bridge 消耗 WHAM(openai-web)报告的配额,
   // Codex CLI 会话消耗 app-server 报告的配额 —— 不跨槽回退, 绝不显示不是这个
   // 会话在消耗的配额(账号多限额桶会互相污染, 见 useAccountUsage 头注释)。
-  // AWB Codex 会话的额度只有节点代查这一路, 它与 WHAM 同形、落 openai-web 槽。
-  const usesWebCodexQuota = isChatgptBridge || isAwbCodexSession;
   const accountUsage = useAccountUsage(
     sessionId,
     shouldReadLocalCodexAccountUsage ? 'codex' : undefined,
-    usesWebCodexQuota ? 'openai-web' : 'app-server',
+    isChatgptBridge ? 'openai-web' : 'app-server',
     // app-server 形态下据当前模型匹配限额桶(账号可能同时有主配额桶与模型专属
     // 促销桶, 见 useAccountUsage.matchCodexBucketForModel)。
     modelId,
@@ -1274,29 +1272,19 @@ export function TodaySpendChip({
   //     且无空闲期 app-server 催刷通道, 靠下一个 turn 事件或悬念超时回落兜底;
   //   - Claude 订阅形态催订阅端点(AWB 节点共享订阅催节点代查,不催本机端点)。
   const hasPendingResetWindow = chipWindows.some((window) => window.resetPending);
-  // AWB 节点共享订阅的额度没有随轮推送的事件,每收尾一轮主动拉一次(节点按 max_age 决定回不回源)。
+  // AWB 节点共享的 Claude 订阅没有随轮推送的额度(Codex 有 account/rateLimits/updated),
+  // 每收尾一轮向节点要一次;节点缓存 3 分钟内直接复用,和上游本机订阅的节流一致。
   const latestTurnKey = latestTurnUsage?.turnKey ?? null;
   const seenTurnKeyRef = React.useRef(latestTurnKey);
-  const refreshAwbClaudeUsageAfterTurn = awbClaudeUsage.refreshAfterTurn;
+  const refreshAwbClaudeUsage = awbClaudeUsage.refresh;
   React.useEffect(() => {
     if (latestTurnKey === seenTurnKeyRef.current) return;
     seenTurnKeyRef.current = latestTurnKey;
-    if (latestTurnKey === null) return;
-    if (isAwbCodexSession && usesCodexQuotaForm) {
-      requestCodexAccountRefresh();
-    } else if (isAwbClaudeSubscriptionForm) {
-      refreshAwbClaudeUsageAfterTurn();
-    }
-  }, [
-    latestTurnKey,
-    isAwbCodexSession,
-    usesCodexQuotaForm,
-    isAwbClaudeSubscriptionForm,
-    refreshAwbClaudeUsageAfterTurn,
-  ]);
+    if (latestTurnKey !== null && isAwbClaudeSubscriptionForm) refreshAwbClaudeUsage();
+  }, [latestTurnKey, isAwbClaudeSubscriptionForm, refreshAwbClaudeUsage]);
   React.useEffect(() => {
     if (!hasPendingResetWindow) return;
-    if (usesWebCodexQuota) {
+    if (isChatgptBridge) {
       requestCodexAccountRefresh();
     } else if (isAwbClaudeSubscriptionForm && !usesCodexQuotaForm) {
       awbClaudeUsage.refresh(true);
@@ -1305,7 +1293,7 @@ export function TodaySpendChip({
     }
   }, [
     hasPendingResetWindow,
-    usesWebCodexQuota,
+    isChatgptBridge,
     isAwbClaudeSubscriptionForm,
     isLocalClaudeSubscription,
     usesCodexQuotaForm,

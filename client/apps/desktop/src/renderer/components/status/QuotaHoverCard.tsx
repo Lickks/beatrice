@@ -111,7 +111,6 @@ const DEFAULT_SEVERITY_ANNOUNCEMENTS = {
 function WindowBlock({
   title,
   window,
-  showRemaining = false,
   paceWindowMinutes,
   detail,
   breakdown,
@@ -123,7 +122,6 @@ function WindowBlock({
 }: {
   title: string;
   window: UsageCardWindow['window'];
-  showRemaining?: boolean;
   paceWindowMinutes?: number;
   detail?: string;
   breakdown?: UsageCardWindow['breakdown'];
@@ -135,9 +133,7 @@ function WindowBlock({
 }) {
   const titleId = React.useId();
   const usedPercent = clampPercent(window.utilization);
-  const percentText = t(showRemaining ? 'quotaCard.remainingPercent' : 'quotaCard.usedPercent', {
-    percent: Math.round(showRemaining ? 100 - usedPercent : usedPercent),
-  });
+  const percentText = t('quotaCard.remainingPercent', { percent: Math.round(100 - usedPercent) });
   const severity = effectiveQuotaSeverity(window);
   const severityAnnouncement =
     severity === 'crit'
@@ -180,7 +176,7 @@ function WindowBlock({
       </div>
       <QuotaBar
         usedPercent={window.utilization}
-        showRemaining={showRemaining}
+        showRemaining
         severity={severity}
         aria-labelledby={titleId}
         aria-valuetext={percentText}

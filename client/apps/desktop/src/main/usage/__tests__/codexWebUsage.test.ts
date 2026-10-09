@@ -137,7 +137,7 @@ describe('codexWebUsageResponseToSnapshot', () => {
 });
 
 describe('fetchAwbCodexSubscriptionUsageSnapshot', () => {
-  it('parses the node RPC result with the same wham/usage shape', async () => {
+  it('parses the node RPC result into the app-server slot the daemon pushes to', async () => {
     const rpc = vi.fn().mockResolvedValue({
       plan_type: 'pro',
       rate_limit: {
@@ -147,9 +147,10 @@ describe('fetchAwbCodexSubscriptionUsageSnapshot', () => {
 
     const snapshot = await fetchAwbCodexSubscriptionUsageSnapshot(rpc);
 
-    expect(rpc).toHaveBeenCalledWith('codex_subscription_usage', { max_age: 10 });
+    expect(rpc).toHaveBeenCalledWith('codex_subscription_usage', {});
     expect(snapshot).toMatchObject({
-      source: 'openai-web',
+      source: 'codex-app-server',
+      limitId: 'codex',
       planType: 'pro',
       primary: { usedPercent: 42, windowMinutes: 300 },
     });

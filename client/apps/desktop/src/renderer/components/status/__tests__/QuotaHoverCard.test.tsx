@@ -142,7 +142,7 @@ describe('QuotaHoverCard', () => {
     expect(screen.getByText('周限')).toBeTruthy();
     expect(screen.getByText('Fable 周限')).toBeTruthy();
     expect(screen.getByText('Opus 周限')).toBeTruthy();
-    expect(screen.getByText('已用 1%')).toBeTruthy();
+    expect(screen.getByText('剩余 99%')).toBeTruthy();
     expect(screen.getByText('剩余 96%')).toBeTruthy();
     expect(screen.getByText('剩余 100%')).toBeTruthy();
     expect(screen.getByText('剩余 24%')).toBeTruthy();
@@ -237,15 +237,15 @@ describe('QuotaHoverCard', () => {
     expect(screen.queryByText(/重置$/)).toBeNull();
   });
 
-  it('clamps dirty utilization for both the bar and used-percent text', () => {
+  it('clamps dirty utilization for both the bar and remaining-percent text', () => {
     render(
       <QuotaHoverCard nowMs={NOW_MS} snapshot={makeSnapshot({ fiveHour: { utilization: 250 } })} />,
     );
 
     const bar = screen.getByRole('progressbar');
-    expect(bar.getAttribute('aria-valuenow')).toBe('100');
-    expect((bar.firstElementChild as HTMLElement | null)?.style.width).toBe('100%');
-    expect(screen.getByText('已用 100%')).toBeTruthy();
+    expect(bar.getAttribute('aria-valuenow')).toBe('0');
+    expect((bar.firstElementChild as HTMLElement | null)?.style.width).toBe('0%');
+    expect(screen.getByText('剩余 0%')).toBeTruthy();
   });
 
   it.each([

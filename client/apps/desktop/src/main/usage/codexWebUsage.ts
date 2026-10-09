@@ -123,7 +123,7 @@ export function codexWebUsageResponseToSnapshot(
  * AWB 会话的 ChatGPT 订阅用量 —— 桌面不持票,改走节点 RPC `codex_subscription_usage`
  * 代查平台共享的那份订阅。RPC 返回形状与
  * chatgpt.com/backend-api/wham/usage 同形,复用同一份 codexWebUsageResponseToSnapshot
- * 解析 —— 渲染侧因此不用区分数据来源。
+ * 解析。这是冷启动补位;会话里的实时额度靠 daemon 每轮推的 account/rateLimits/updated。
  *
  * `rpc` 由调用方注入(main/maker-ipc/usage.ts 用 AwbHttpClient.rpc 绑定),本文件
  * 不直接依赖 AWB 会话/凭证基建,保持与 fetchCodexWebUsageSnapshot 同等的可测试性。
@@ -135,8 +135,7 @@ export async function fetchAwbCodexSubscriptionUsageSnapshot(
 ): Promise<RateLimitSnapshot | null> {
   let raw: unknown;
   try {
-    // 读的时机只有切进会话、一轮结束和窗口到点,都要新数据:节点缓存比 10 s 老就回源。
-    raw = await rpc('codex_subscription_usage', { max_age: 10 });
+    raw = await rpc('codex_subscription_usage', {});
   } catch (err) {
     log.warn('AWB codex subscription usage RPC failed', {
       error: err instanceof Error ? err.message : String(err),
@@ -144,7 +143,11 @@ export async function fetchAwbCodexSubscriptionUsageSnapshot(
     return null;
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  return codexWebUsageResponseToSnapshot(raw as CodexWebUsageResponse);
+  const snapshot = codexWebUsageResponseToSnapshot(raw as CodexWebUsageResponse);
+  // 节点读的是平台登录的 account/rateLimits/read,和 daemon 每轮推的
+  // account/rateLimits/updated 是同一个账号同一个桶:记进 app-server 槽,
+  // 让会话 chip 冷启动(还没收到推送)时就有数。
+  return snapshot ? { ...snapshot, source: 'codex-app-server', limitId: 'codex' } : null;
 }
 
 export async function fetchCodexWebUsageSnapshot(

@@ -51,6 +51,7 @@ OPENAI_BASE_URL = "https://chatgpt.com/backend-api/codex"
 #: A daemon is never handed a token that dies sooner than this.
 MIN_VALID_SEC = 3600
 CLI_TIMEOUT_SEC = 30.0
+USAGE_CACHE_TTL_SEC = 180.0
 USAGE_FAIL_BACKOFF_SEC = 300.0
 DEFAULT_CODEX_BIN = "/opt/awb/codex/packages/standalone/current/codex"
 
@@ -529,11 +530,11 @@ def _store_usage(raw: Any) -> None:
             _usage_cache = (time.monotonic(), usage)
 
 
-def usage_snapshot(*, max_age: Any = None) -> dict[str, Any] | None:
-    """Cached subscription usage (``engine_auth.usage_cache_ttl``); None while unavailable."""
+def usage_snapshot() -> dict[str, Any] | None:
+    """Cached subscription usage (180 s); None while unavailable."""
     global _usage_fail_until
     with _usage_lock:
-        if _usage_cache is not None and time.monotonic() - _usage_cache[0] < engine_auth.usage_cache_ttl(max_age):
+        if _usage_cache is not None and time.monotonic() - _usage_cache[0] < USAGE_CACHE_TTL_SEC:
             return _usage_cache[1]
         if time.monotonic() < _usage_fail_until:
             return _usage_cache[1] if _usage_cache else None
