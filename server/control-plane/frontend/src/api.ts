@@ -1025,7 +1025,7 @@ export type LogFileList = {
   scope: string;
   operator: string;
   files: LogFileEntry[];
-  errors: { node_id: string; error: string }[];
+  errors: { node_id: string; node_name?: string; error: string }[];
 };
 
 export function listLogFiles(

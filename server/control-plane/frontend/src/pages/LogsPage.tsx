@@ -103,7 +103,7 @@ export default function LogsPage() {
     try {
       const result = await listLogFiles(token, { date, scope: scope || undefined });
       setFiles(result.files || []);
-      setErrors((result.errors || []).map((e) => `${e.node_id}：${e.error}`));
+      setErrors((result.errors || []).map((e) => `${e.node_name || e.node_id}：${e.error}`));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {

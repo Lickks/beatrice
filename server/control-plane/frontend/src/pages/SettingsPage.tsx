@@ -6,6 +6,7 @@ import {
   deleteModelGroup,
   getGlobalControlSettings,
   listModelGroups,
+  listNodes,
   setDefaultModelGroup,
   listClientReleases,
   listOperators,
@@ -274,6 +275,8 @@ function testFailure(code?: string, status?: number | string, detail?: string): 
 export default function SettingsPage() {
   const { token } = useAuth();
   const [settings, setSettings] = useState<ControlSettings | null>(null);
+  const [nodeNames, setNodeNames] = useState<Record<string, string>>({});
+  useEffect(() => { if (token) void listNodes(token).then((nodes) => setNodeNames(Object.fromEntries(nodes.map((node) => [node.id, node.name])))).catch(() => undefined); }, [token]);
   const [form, setForm] = useState<FormState>(() => toForm({}));
   const [release, setRelease] = useState<ClientRelease | null>(null);
   const [tab, setTab] = useState<TabId>("overview");
@@ -997,7 +1000,7 @@ export default function SettingsPage() {
           ? (engineHasCatalog(settings, activeAuthMode, activeEngine) ? "当前展示上一次成功目录。" : "当前没有可用目录。")
           : "目录快照已就绪。"}
         {modelCatalogMeta.fetched_at ? ` 获取时间：${displayTime(modelCatalogMeta.fetched_at)}。` : ""}
-        {modelCatalogMeta.node_id ? ` 来源节点：${modelCatalogMeta.node_id}。` : ""}
+        {modelCatalogMeta.node_id ? ` 来源节点：${nodeNames[modelCatalogMeta.node_id] || modelCatalogMeta.node_id}。` : ""}
         {activeCatalog?.source ? ` 来源：${activeCatalog.source}。` : ""}
         {modelCatalogMeta.last_error ? ` 最近刷新失败：${modelCatalogMeta.last_error}` : ""}
       </p>}

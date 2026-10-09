@@ -696,6 +696,16 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             {key: value for key, value in params.items() if key != "node_id"},
         )
 
+    def _node_session_list(params: dict[str, Any]) -> Any:
+        """节点会话行的 ``operator`` 是 CP 的 user_id，给管理端补上用户名。"""
+        result = _node_proxy("session_list")(params)
+        if isinstance(result, dict) and isinstance(result.get("sessions"), list):
+            names = {str(u["id"]): str(u["username"]) for u in service.store.list_users()}
+            for row in result["sessions"]:
+                if isinstance(row, dict) and str(row.get("operator") or "") in names:
+                    row["operator_name"] = names[str(row["operator"])]
+        return result
+
     def _node_no_params_proxy(method: str):
         def call(params: dict[str, Any]) -> Any:
             extra = set(params) - {"node_id"}
@@ -924,15 +934,20 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             str(n.get("id") or ""): str(n.get("name") or n.get("id") or "")
             for n in service.list_nodes_with_user_counts()
         }
+        user_names = {str(u["id"]): str(u["username"]) for u in service.store.list_users()}
         for node_id, node_params in targets:
             body = {**node_params, "date": date}
             try:
                 result = _node_admin_call(node_id, "log_day_list", body, timeout=AGGREGATE_TIMEOUT)
             except ControlPlaneError as error:
-                errors.append({"node_id": node_id, "error": str(error)})
+                errors.append({"node_id": node_id, "node_name": node_names.get(node_id) or node_id, "error": str(error)})
                 continue
             name = node_names.get(node_id) or node_id
             for item in (result or {}).get("files") or []:
+                owner = str(item.get("owner") or "")
+                # 节点只认得投影到自己身上的账号，别的账号的客户端上报 owner 是 user_id，这里换成用户名。
+                if item.get("kind") == "client" and owner in user_names:
+                    item = {**item, "owner": user_names[owner], "name": str(item.get("name") or "").replace(owner, user_names[owner], 1)}
                 rows.append({**item, "node_id": node_id, "node_name": name})
         return {"date": date, "scope": scope, "operator": operator, "files": rows, "errors": errors}
 
@@ -1399,7 +1414,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_node_codex_credential_verify": _node_no_params_proxy("codex_credential_verify"),
         "admin_node_codex_credential_clear": _node_no_params_proxy("codex_credential_clear"),
         "admin_node_codex_usage": _node_no_params_proxy("codex_usage"),
-        "admin_node_session_list": _node_proxy("session_list"),
+        "admin_node_session_list": _node_session_list,
         "admin_node_session_stop": lambda p: _node_admin_call(
             str(p.get("node_id") or ""),
             "session_stop",

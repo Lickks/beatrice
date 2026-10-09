@@ -71,6 +71,7 @@ export default function OperatorDetailPage() {
   // 顶部状态条：把「这账号现在怎么了」要用的几项拼在一行，进页面零点击就能看到。
   // 只有异常才染色（warn/danger），正常保持中性，免得一屏绿字反而看不出问题。
   const toneClass = (tone: string) => tone === "warn" || tone === "danger" ? ` ${tone}` : "";
+  const nodeLabel = (id: string) => nodes.find((node) => node.id === id)?.name || id;
   const nodeName = operator.home_node_name || assignedNode?.name || (operator.home_node_id ? operator.home_node_id : "未分配节点");
   const nodeState = assignedNode ? nodeStatus(assignedNode) : { label: operator.home_node_id ? "状态未知" : "未分配", tone: operator.home_node_id ? "danger" : "neutral" };
   // 活跃会话数取心跳快照（session_count，两引擎求和），不是数当前页——分页后那只能是页内条数。
@@ -152,7 +153,7 @@ export default function OperatorDetailPage() {
             <dl className="node-facts">
               <div><dt>状态</dt><dd><span className={`badge ${migration.state === "succeeded" ? "ok" : migration.state === "failed" ? "danger" : "warn"}`}>{migration.state === "succeeded" ? "已完成" : migration.state === "failed" ? "失败" : "进行中"}</span></dd></div>
               <div><dt>阶段</dt><dd>{{ preflight: "预检", freeze: "停源运行时", export: "导出源数据", fetch: "传输到控制面", provision: "目标节点供给账号", import: "落盘到目标节点", verify: "校验", flip: "切换归属", evict: "驱逐源连接", done: "完成" }[migration.phase] || migration.phase}</dd></div>
-              <div><dt>源 → 目标</dt><dd className="mono">{migration.source_node_id} → {migration.target_node_id}</dd></div>
+              <div><dt>源 → 目标</dt><dd>{nodeLabel(migration.source_node_id)} → {nodeLabel(migration.target_node_id)}</dd></div>
               <div><dt>归档大小</dt><dd>{migration.payload_bytes ? bytes(migration.payload_bytes) : "-"}</dd></div>
               <div><dt>开始</dt><dd>{time(migration.created_at)}</dd></div>
             </dl>
