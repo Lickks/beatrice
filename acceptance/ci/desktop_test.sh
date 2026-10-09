@@ -1,15 +1,18 @@
 #!/bin/sh
 # 桌面用例：开跑前清一次上次的遗留 → 跑用例 → 跑完再清一次，还清出东西就判红。
+# 只跑本次改动的用例：参数给用例文件，ACC_CASE 给编号（按用例名前缀过滤）；不给参数跑全部文件。
 # ACC_FILE_TIMEOUT：单个用例文件的总时限（毫秒），超了整个文件判失败、进程被杀，接着跑下一个文件。
 set -u
 cd "$(dirname "$0")/../.."
+[ $# -gt 0 ] || set -- acceptance/desktop/*.test.mjs
 
 node acceptance/desktop/purge.mjs || { echo "开跑前清理失败（环境不可用？），本轮不跑" >&2; exit 1; }
 
 node --test --test-concurrency=1 --test-timeout="${ACC_FILE_TIMEOUT:-900000}" \
   --test-reporter=spec --test-reporter-destination=stdout \
   --test-reporter=junit --test-reporter-destination=report.xml \
-  acceptance/desktop/*.test.mjs
+  ${ACC_CASE:+--test-name-pattern="^$ACC_CASE "} \
+  "$@"
 rc=$?
 
 node acceptance/desktop/purge.mjs --after || rc=1
