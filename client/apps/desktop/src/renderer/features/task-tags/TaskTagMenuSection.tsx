@@ -158,6 +158,7 @@ export function TaskTagEditorPopover({
   anchor: { x: number; y: number } | null;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <Popover
       open={anchor !== null}
@@ -192,6 +193,9 @@ export function TaskTagEditorPopover({
         onKeyDown={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.stopPropagation()}
       >
+        <div className="px-1.5 pb-1 text-xs font-medium text-[var(--sidebar-list-muted)]">
+          {t('taskTags.settings')}
+        </div>
         <TaskTagEditor autoAttachSessionId={sessionId} onDone={onClose} />
       </PopoverContent>
     </Popover>

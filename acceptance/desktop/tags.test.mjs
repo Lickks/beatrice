@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   APP_CHECKOUT, CDP_URL, CP_URL, WEEKLY, acc, after, app, before, chooseEngine, chooseModel, closeMenus, deleteSession, detach,
   ensureFixtureProject, ensureFixtureSshProject, go, openNewDraftForProject, press, sendChatMessage, sessionRow,
+  sidebarProject,
   test, waitSessionIdle,
 } from './desktop.mjs';
 
@@ -44,6 +45,10 @@ async function newSession(project, draft = {}) {
   const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   created.push(id);
   await waitSessionIdle(page, id);
+  // 项目在侧栏的折叠状态会被记住，折叠着会话行就不渲染，右键不到。
+  const header = sidebarProject(page, project);
+  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
+  await sessionRow(page, id).waitFor({ timeout: 10_000 });
   return id;
 }
 
