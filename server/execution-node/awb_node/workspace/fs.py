@@ -750,7 +750,7 @@ FS_TREE_IGNORE_DIRS = frozenset(
 #: BFS 那条 fallback），这里漏了就是用户可见的功能缺失。
 FS_TREE_VISIBLE_DOT_DIRS = frozenset({".claude", ".codex", ".agents"})
 
-FS_TREE_MAX_ITEMS = 2000
+FS_TREE_MAX_ITEMS = 20000
 FS_TREE_MAX_DEPTH = 12
 
 
@@ -849,18 +849,26 @@ def fs_tree(
 
     base = start.resolve()
     start_rel = (rel or "").replace("\\", "/").strip("/")
+    base_prefix = str(base).rstrip("/") + "/"
+    # `fd` never follows symlinks (no --follow, and --type f/d skips links), so
+    # every path it prints sits physically under `base`: relPath and the state
+    # check are plain string prefixes. A per-entry realpath cost ~2.5s on a
+    # 9k-entry workspace while `fd` itself took 27ms.
+    state_prefix = (
+        str(operator_state_dir(personal_root)).rstrip("/") + "/" if personal_root is not None else None
+    )
 
     _TYPE_NAMES = {"d": "dir", "f": "file"}
 
     def _to_items(kind: str, paths: list[str]) -> list[dict[str, str]]:
         out: list[dict[str, str]] = []
         for p in paths:
-            try:
-                child_rel = Path(p).resolve().relative_to(base).as_posix()
-            except (OSError, ValueError):
+            p = p.rstrip("/")
+            if not p.startswith(base_prefix):
                 continue
-            if personal_root is not None and is_under_operator_state(Path(p), personal_root):
+            if state_prefix is not None and (p + "/").startswith(state_prefix):
                 continue
+            child_rel = p[len(base_prefix):]
             name = child_rel.rsplit("/", 1)[-1]
             full_rel = f"{start_rel}/{child_rel}" if start_rel else child_rel
             out.append({"type": _TYPE_NAMES[kind], "name": name, "relPath": full_rel})
@@ -877,11 +885,14 @@ def fs_tree(
         try:
             if not dot_dir.is_dir():
                 continue
+            # `fd` follows a symlinked search root, so its output would no
+            # longer sit under `base`: list the entry, don't walk the target.
+            linked = dot_dir.is_symlink()
         except OSError:
             continue
         items.append({"type": "dir", "name": dot_name, "relPath": f"{start_rel}/{dot_name}" if start_rel else dot_name})
         sub_depth = depth_limit - 1
-        if sub_depth <= 0:
+        if sub_depth <= 0 or linked:
             continue
         for kind in ("d", "f"):
             items += _to_items(

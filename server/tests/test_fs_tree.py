@@ -107,6 +107,42 @@ class FsTreeTests(unittest.TestCase):
             self.assertIn("generated", paths)
             self.assertIn("generated/out.js", paths)
 
+    @_needs_fd
+    def test_hides_operator_state_and_symlinked_escapes(self) -> None:
+        """Workspace == personal root: `state/` stays invisible. Symlinks
+        (also into state, or a linked `.claude`) are never walked."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "state" / "daemon").mkdir(parents=True)
+            (root / "state" / "daemon" / "secret.sock").write_text("x", encoding="utf-8")
+            (root / "statements").mkdir()
+            (root / "statements" / "q1.md").write_text("x", encoding="utf-8")
+            (root / "link-to-state").symlink_to(root / "state")
+            (root / "file-link").symlink_to(root / "state" / "daemon" / "secret.sock")
+            outside = root / "state" / "outside-claude"
+            outside.mkdir()
+            (outside / "leak.md").write_text("x", encoding="utf-8")
+            (root / ".claude").symlink_to(outside)
+
+            paths = {item["relPath"] for item in fsmod.fs_tree(root, personal_root=root)["items"]}
+            self.assertFalse(any(p == "state" or p.startswith("state/") for p in paths), paths)
+            self.assertIn("statements/q1.md", paths)
+            self.assertFalse(any("secret" in p or "leak" in p for p in paths), paths)
+            self.assertNotIn("link-to-state", paths)
+            self.assertNotIn("file-link", paths)
+
+    @_needs_fd
+    def test_relpaths_under_subpath(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pkg" / "src").mkdir(parents=True)
+            (root / "pkg" / "src" / "a.py").write_text("x", encoding="utf-8")
+            items = fsmod.fs_tree(root, rel="pkg")["items"]
+            self.assertEqual(
+                {(i["type"], i["name"], i["relPath"]) for i in items},
+                {("dir", "src", "pkg/src"), ("file", "a.py", "pkg/src/a.py")},
+            )
+
     def test_missing_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
