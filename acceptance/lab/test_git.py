@@ -1,4 +1,4 @@
-"""Git 与 worktree:G-01 ~ G-07。"""
+"""Git 与 worktree:G-01 ~ G-08。"""
 
 from __future__ import annotations
 
