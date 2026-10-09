@@ -123,8 +123,10 @@ test(acc.case('D-55', 'Codex 子 Agent 的用量也记到 Server（AWB 项目）
 test(acc.case('D-57', '后台子 Agent 还在跑时，已经收尾的那一段用量就记到 Server（Claude · AWB 项目）'), weekly, async () => {
   await openNewDraftForProject(page, WS);
   await chooseEngine(page, 'Claude');
-  await chooseModel(page, FAST_MODEL);
-  await sendChatMessage(page, '用 Agent 工具启动一个子 Agent，参数 run_in_background 设为 true，交给它的任务是：用 Bash 工具执行 `sleep 120`，结束后只回复 OK。启动后你立刻只回复「已启动」，不要等它结束，也不要做别的事。');
+  // glm-5.3-flash 不照做 run_in_background（实测把子 Agent 放前台跑完才回复）。
+  await chooseModel(page, 'gpt-6.1-sol');
+  // 单独的 `sleep` 会被 Claude Code 拦掉，要带上后续命令。
+  await sendChatMessage(page, '用 Agent 工具启动一个子 Agent，参数 run_in_background 设为 true，交给它的任务是：用 Bash 工具执行 `sleep 120 && echo acc-sub-done`，参数 timeout 设为 300000，结束后只回复 OK。启动后你立刻只回复「已启动」，不要等它结束，也不要做别的事。');
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   created.push(id);
@@ -144,11 +146,12 @@ test(acc.case('D-57', '后台子 Agent 还在跑时，已经收尾的那一段�
 /** 改平台「会话空闲回收」时长，等 node_a 拉到这次改动。 */
 async function setSessionsIdleMs(ms) {
   const { revision } = await admin('admin_platform_settings_set', { sessions_idle_ms: ms });
-  for (let i = 0; i < 20; i += 1) {
+  // 节点随心跳拉取，实测要 30~60 秒。
+  for (let i = 0; i < 60; i += 1) {
     const s = await admin('admin_platform_settings_get');
     const nodeA = s?.sync?.nodes?.find((n) => n.node_id === 'node_a');
     if (nodeA?.applied_revision >= revision) return;
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 2000));
   }
   throw new Error(`node_a 没拉到 sessions_idle_ms=${ms}`);
 }
@@ -156,6 +159,7 @@ async function setSessionsIdleMs(ms) {
 test(acc.case('D-58', '会话被 Server 空闲回收后再发一条，这一条的用量照常记上（Claude · AWB 项目）'), weekly, async () => {
   const before = await admin('admin_platform_settings_get');
   const originalIdleMs = before.session_policy.idle_ms;
+  let failure;
   try {
     await setSessionsIdleMs(60_000);
     await openNewDraftForProject(page, WS);
@@ -182,7 +186,14 @@ test(acc.case('D-58', '会话被 Server 空闲回收后再发一条，这一条�
       if (fresh.length === 0) await page.waitForTimeout(2_000);
     }
     assert.ok(fresh.length > 0, '回收后重起的那一轮没记上用量');
-  } finally {
-    await setSessionsIdleMs(originalIdleMs);
+  } catch (e) {
+    failure = e;
   }
+  // 平台级设置必须改回去；改不回去也要报，且不能盖掉正文的失败原因。
+  try {
+    await setSessionsIdleMs(originalIdleMs);
+  } catch (e) {
+    throw failure ? new AggregateError([failure, e], '用例失败，且回收时长没改回原值') : e;
+  }
+  if (failure) throw failure;
 });
