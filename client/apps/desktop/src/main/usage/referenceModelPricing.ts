@@ -7,6 +7,8 @@
 
 import { BrowserWindow } from 'electron';
 
+import { BUNDLED_CATALOG } from '@cindy/model-providers';
+
 import {
   getModelPriceQuote,
   providerReferencePriceQuote,
@@ -30,6 +32,28 @@ export const REFERENCE_MODEL_PRICING_CHANGED_CHANNEL = 'usage:reference-model-pr
 export function getReferenceModelPricing(): ModelPricingCatalog {
   const registry = getActiveCatalog().modelRegistry;
   return applyModelPriceOverrides(registryPricingCatalog(registry), registry);
+}
+
+/**
+ * 当前目录 registry 里的参考价，缺价时退回随包 registry。
+ *
+ * 远端公共目录的 registry 比随包新时会整份顶替随包那份（source.ts 的
+ * selectNewerModelRegistry），而它未必收录平台在用的模型 —— 实测远端 2026-09-22 那份
+ * 有 gpt-6-astra 却没有 gpt-6-luna，订阅价值因此估不出来。远端有价的照用远端（保住
+ * 上游的价格更正），只在远端缺价时才用随包补的那份。
+ */
+function referenceQuote(
+  providerId: string,
+  modelId: string,
+  opts: Parameters<typeof providerReferencePriceQuote>[3],
+): ModelPriceQuote | undefined {
+  const registry = getActiveCatalog().modelRegistry;
+  return (
+    providerReferencePriceQuote(providerId, modelId, registry, opts) ??
+    (registry === BUNDLED_CATALOG.modelRegistry
+      ? undefined
+      : providerReferencePriceQuote(providerId, modelId, BUNDLED_CATALOG.modelRegistry, opts))
+  );
 }
 
 export function broadcastReferenceModelPricing(): void {
@@ -56,22 +80,12 @@ export function getCodexProviderSubscriptionValuePrice(
     return (
       mergeStoredModelPriceOverride(
         { providerId, agent: 'codex', modelId: effective.modelId },
-        providerReferencePriceQuote(
-          providerId,
-          effective.modelId,
-          getActiveCatalog().modelRegistry,
-          { agent: 'codex', at },
-        ),
+        referenceQuote(providerId, effective.modelId, { agent: 'codex', at }),
         overrides,
       ) ?? effective
     );
   }
-  const reference = providerReferencePriceQuote(
-    providerId,
-    modelId,
-    getActiveCatalog().modelRegistry,
-    { agent: 'codex', at },
-  );
+  const reference = referenceQuote(providerId, modelId, { agent: 'codex', at });
   return reference ?? (at === undefined ? effective : undefined);
 }
 
@@ -96,22 +110,12 @@ export function getClaudeSubscriptionValuePrice(
     return (
       mergeStoredModelPriceOverride(
         { providerId: 'anthropic', agent: 'claude-code', modelId: effective.modelId },
-        providerReferencePriceQuote(
-          'anthropic',
-          effective.modelId,
-          getActiveCatalog().modelRegistry,
-          { agent: 'claude-code', at },
-        ),
+        referenceQuote('anthropic', effective.modelId, { agent: 'claude-code', at }),
         overrides,
       ) ?? effective
     );
   }
-  const reference = providerReferencePriceQuote(
-    'anthropic',
-    modelId,
-    getActiveCatalog().modelRegistry,
-    { agent: 'claude-code', at },
-  );
+  const reference = referenceQuote('anthropic', modelId, { agent: 'claude-code', at });
   return reference ?? (at === undefined ? effective : undefined);
 }
 

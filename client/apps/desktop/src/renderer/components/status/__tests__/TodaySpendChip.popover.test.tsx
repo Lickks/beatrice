@@ -175,6 +175,7 @@ vi.mock('@/lib/makerChatStore', () => ({
   },
 }));
 
+import { requestCodexAccountRefresh } from '@/hooks/useAccountUsage';
 import { TodaySpendChip } from '../TodaySpendChip';
 import { QuotaFullCelebrations, quotaFullCelebrations } from '../quotaFullCelebrations';
 
@@ -1121,6 +1122,17 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
         .getAllByRole('progressbar')
         .map((bar) => bar.getAttribute('aria-valuenow')),
     ).toEqual(['60', '78']);
+  });
+
+  it('订阅模式：窗口过了重置点就向节点催额度，不等下一轮', () => {
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    mocks.codexSnapshot = {
+      planType: 'plus',
+      primary: { usedPercent: 100, windowMinutes: 300, resetsAt: Math.floor(Date.now() / 1000) - 5 },
+    };
+    vi.mocked(requestCodexAccountRefresh).mockClear();
+    renderAwbCodexChip();
+    expect(requestCodexAccountRefresh).toHaveBeenCalled();
   });
 
   it('订阅模式：不展示平台账号的 credits（用户充不了也用不上）', () => {

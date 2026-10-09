@@ -55,7 +55,8 @@ vi.mock('../../secrets/providerSecretStore', () => ({
 
 import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion';
 import { providerReferencePriceQuote } from '../../../shared/modelPriceQuote';
-import { getActiveCatalog } from '../../maker-host/active-catalog';
+import { BUNDLED_CATALOG } from '@cindy/model-providers';
+import { commitModelPlaneFromCatalog, getActiveCatalog } from '../../maker-host/active-catalog';
 import {
   applyModelPriceOverrides,
   clearModelPriceOverride,
@@ -547,6 +548,41 @@ describe('reference pricing helpers', () => {
         inputPerMtok: expect.any(Number),
         outputPerMtok: expect.any(Number),
       });
+    }
+  });
+
+  it('falls back to the bundled registry only for models a newer remote registry lacks', () => {
+    // 远端公共目录的 registry 更新时会整份顶替随包那份,但它可能没收录平台在用的模型
+    // (实测远端那份有 gpt-6-astra、没有 gpt-6-luna)。
+    const bundled = BUNDLED_CATALOG.modelRegistry!;
+    const remote = {
+      ...bundled,
+      updatedAt: '2099-01-01T00:00:00.000Z',
+      models: bundled.models
+        .filter((model) => model.id !== 'openai/gpt-6-luna' && model.id !== 'anthropic/claude-opus-5-5')
+        .map((model) =>
+          model.id === 'openai/gpt-6-astra'
+            ? {
+                ...model,
+                routes: model.routes.map((route) => ({
+                  ...route,
+                  referencePrices: route.referencePrices?.map((price) => ({ ...price, inputPerMtok: 99 })),
+                })),
+              }
+            : model,
+        ),
+    };
+    try {
+      commitModelPlaneFromCatalog({ ...BUNDLED_CATALOG, modelRegistry: remote });
+      expect(getActiveCatalog().modelRegistry).toBe(remote);
+      expect(getCodexSubscriptionValuePrice('gpt-6-luna', null)).toMatchObject({ inputPerMtok: 0.1 });
+      expect(getClaudeSubscriptionValuePrice('claude-opus-5-5', null)).toMatchObject({
+        outputPerMtok: expect.any(Number),
+      });
+      // 远端有价的照用远端,上游的价格更正不被随包旧价盖住。
+      expect(getCodexSubscriptionValuePrice('gpt-6-astra', null)).toMatchObject({ inputPerMtok: 99 });
+    } finally {
+      commitModelPlaneFromCatalog(BUNDLED_CATALOG);
     }
   });
 

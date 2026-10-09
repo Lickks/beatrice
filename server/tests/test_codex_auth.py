@@ -206,6 +206,27 @@ class UsageAndCatalogTests(_LoginDirCase):
         self.assertEqual(usage["plan_type"], "plus")
         self.assertEqual(usage["credits"], {"balance": "0", "has_credits": False, "unlimited": False})
 
+    def test_cached_usage_is_refetched_once_a_window_has_reset(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 86400))
+        first = codex_auth.usage_snapshot()
+        assert first is not None
+        # fake codex 的 primary 窗口 reset_at=1791473077。没到点之前一直用缓存。
+        with patch.object(codex_auth.time, "time", return_value=1791473000), patch.object(
+            codex_auth, "run_login_app_server", side_effect=AssertionError("cached")
+        ):
+            self.assertIs(codex_auth.usage_snapshot(), first)
+        # 时间走过它,缓存里的就是上个周期的数。
+        fresh = {"rateLimits": {"primary": {"usedPercent": 0, "windowDurationMins": 300, "resetsAt": 1791491077}}}
+        with patch.object(codex_auth.time, "time", return_value=1791473078), patch.object(
+            codex_auth.time, "monotonic", return_value=time.monotonic() + codex_auth.USAGE_RESET_RECHECK_SEC
+        ), patch.object(
+            codex_auth, "run_login_app_server", return_value=[fresh]
+        ) as rerun:
+            usage = codex_auth.usage_snapshot()
+        rerun.assert_called_once()
+        assert usage is not None
+        self.assertEqual(usage["rate_limit"]["primary_window"]["used_percent"], 0)
+
     def test_usage_is_unavailable_without_a_login(self) -> None:
         self.assertIsNone(codex_auth.usage_snapshot())
 

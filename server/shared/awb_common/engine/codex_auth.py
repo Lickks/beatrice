@@ -53,6 +53,9 @@ MIN_VALID_SEC = 3600
 CLI_TIMEOUT_SEC = 30.0
 USAGE_CACHE_TTL_SEC = 180.0
 USAGE_FAIL_BACKOFF_SEC = 300.0
+#: 窗口已过重置点时缓存提前作废，但上游刚重置那会儿可能还回旧周期的数 —— 所有
+#: operator 共用这份缓存，重取至少隔这么久，免得每个桌面每分钟都起一个 codex 进程。
+USAGE_RESET_RECHECK_SEC = 30.0
 DEFAULT_CODEX_BIN = "/opt/awb/codex/packages/standalone/current/codex"
 
 
@@ -530,11 +533,26 @@ def _store_usage(raw: Any) -> None:
             _usage_cache = (time.monotonic(), usage)
 
 
+def _window_reset_passed(usage: dict[str, Any]) -> bool:
+    """Some window in the cached snapshot has already rolled over. Its numbers belong
+    to the previous period, so the desktop would keep showing 「重置中」 until the
+    TTL ran out."""
+    limits = usage.get("rate_limit") or {}
+    now = time.time()
+    return any(
+        isinstance(w, dict) and isinstance(w.get("reset_at"), (int, float)) and w["reset_at"] <= now
+        for w in (limits.get("primary_window"), limits.get("secondary_window"))
+    )
+
+
 def usage_snapshot() -> dict[str, Any] | None:
-    """Cached subscription usage (180 s); None while unavailable."""
+    """Cached subscription usage (180 s, or until a window resets); None while unavailable."""
     global _usage_fail_until
     with _usage_lock:
-        if _usage_cache is not None and time.monotonic() - _usage_cache[0] < USAGE_CACHE_TTL_SEC:
+        age = time.monotonic() - _usage_cache[0] if _usage_cache is not None else None
+        if age is not None and age < USAGE_CACHE_TTL_SEC and (
+            age < USAGE_RESET_RECHECK_SEC or not _window_reset_passed(_usage_cache[1])
+        ):
             return _usage_cache[1]
         if time.monotonic() < _usage_fail_until:
             return _usage_cache[1] if _usage_cache else None

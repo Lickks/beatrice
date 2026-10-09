@@ -124,3 +124,28 @@ for (const target of targets) {
     await assertNoLazyCreateError();
   });
 }
+
+test(acc.case('D-54', 'Codex 订阅模式下 gpt-6-luna 问一轮，用量卡片显示本轮 token 价值'), weekly, async () => {
+  originalMode ??= await codexMode();
+  if (await codexMode() !== 'claude_subscription') await setCodexMode('claude_subscription');
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Codex');
+  await chooseSubscriptionModel();
+  await closeMenus(page);
+  await page.getByRole('button', { name: /^选择模型/ }).click();
+  await press(page.getByRole('listbox', { name: '模型列表' }).getByRole('option').filter({ hasText: /gpt-6[- ]luna/i }).first());
+  await page.getByRole('button', { name: /^选择模型。当前：.*gpt-6[- ]luna/i }).waitFor();
+
+  const q = question();
+  await sendChatMessage(page, q.text);
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+  await page.locator('.msg-stream-items').getByText(q.answer, { exact: true }).first().waitFor({ timeout: 180_000 });
+  await waitSessionIdle(page, id);
+
+  await page.getByRole('button', { name: /^(打开 Codex 用量限制页面|用量明细)$/ }).hover();
+  const turn = page.getByTestId('quota-turn-usage');
+  await turn.getByText(/本轮 token 价值：/).waitFor({ timeout: 30_000 });
+  assert.equal(await turn.getByText('本轮费用暂无法估算').count(), 0, '订阅会话的本轮价值不应显示无法估算');
+});

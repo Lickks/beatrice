@@ -397,11 +397,12 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(compact(source)).toContain(compact('<span className="motion-safe:animate-pulse">…</span>'));
     expect(compact(source)).not.toContain(compact('"animate-pulse"'));
     // 悬念期催刷通道必须与 chip 显示的配额槽一致: bridge 形态催 WHAM; AWB 节点共享
-    // Claude 订阅催节点代查(awbClaudeUsage.refresh);本机订阅催订阅端点; Codex CLI
-    // 形态显示 app-server 槽, 无空闲期催刷通道, 靠 turn 事件 / 悬念超时兜底
+    // Claude 订阅催节点代查(awbClaudeUsage.refresh);本机订阅催订阅端点; AWB Codex 订阅
+    // 催节点代查(产品模式 getAccount 记进 app-server 槽); 本机 Codex CLI 形态显示
+    // app-server 槽, 无空闲期催刷通道, 靠 turn 事件 / 悬念超时兜底
     expect(compact(source)).toContain(
       compact(
-        'if (isChatgptBridge) {\n' +
+        'if (isChatgptBridge || (isAwbCodexSession && usesCodexQuotaForm)) {\n' +
           '      requestCodexAccountRefresh();\n' +
           '    } else if (isAwbClaudeSubscriptionForm && !usesCodexQuotaForm) {\n' +
           '      awbClaudeUsage.refresh(true);\n' +

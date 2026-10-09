@@ -1272,6 +1272,8 @@ export function TodaySpendChip({
   //   - chatgpt/ bridge 形态显示 WHAM(openai-web)槽 → 催 WHAM;
   //   - Codex CLI 形态显示 app-server 槽 —— WHAM 刷新只落 web 槽、帮不上它,
   //     且无空闲期 app-server 催刷通道, 靠下一个 turn 事件或悬念超时回落兜底;
+  //   - AWB Codex 订阅同样显示 app-server 槽, 但产品模式下 getAccount('codex') 走节点
+  //     代查并记进这个槽, 可以催(节点缓存遇已过重置点的窗口会重取);
   //   - Claude 订阅形态催订阅端点(AWB 节点共享订阅催节点代查,不催本机端点)。
   const hasPendingResetWindow = chipWindows.some((window) => window.resetPending);
   // AWB 节点共享的 Claude 订阅没有随轮推送的额度(Codex 有 account/rateLimits/updated),
@@ -1287,7 +1289,7 @@ export function TodaySpendChip({
   }, [latestTurnKey, isAwbClaudeSubscriptionForm, refreshAwbClaudeUsage]);
   React.useEffect(() => {
     if (!hasPendingResetWindow) return;
-    if (isChatgptBridge) {
+    if (isChatgptBridge || (isAwbCodexSession && usesCodexQuotaForm)) {
       requestCodexAccountRefresh();
     } else if (isAwbClaudeSubscriptionForm && !usesCodexQuotaForm) {
       awbClaudeUsage.refresh(true);
@@ -1297,6 +1299,7 @@ export function TodaySpendChip({
   }, [
     hasPendingResetWindow,
     isChatgptBridge,
+    isAwbCodexSession,
     isAwbClaudeSubscriptionForm,
     isLocalClaudeSubscription,
     usesCodexQuotaForm,
