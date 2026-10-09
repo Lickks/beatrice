@@ -50,6 +50,10 @@ export interface UsageHistoryModelDay {
   apiMoney: RegionalMoney;
   subscriptionEstimateMoney: RegionalMoney;
   tokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreateTokens?: number;
 }
 
 export interface UsageHistoryPayload {
@@ -72,6 +76,23 @@ export interface UsageHistoryPayload {
     last30DaysTokens: number;
   };
   anomaly: { isAnomalous: boolean; trailing7DayAvg: RegionalMoney | null };
+  /** 每日 × 任务 token(「最耗 token 的任务」按范围统计)。 */
+  taskDaily?: Array<{ day: string; taskKey: string; tokens: number }>;
+  /** taskDaily 涉及任务的元数据;deviceId 为 'local' 表示能在本机打开的任务。 */
+  tasks?: UsageHistoryTask[];
+}
+
+export interface UsageHistoryTask {
+  taskKey: string;
+  deviceId: string;
+  sessionId: string;
+  title: string;
+  model: string;
+  providerId: string | null;
+  contextTokens: number;
+  contextWindow: number;
+  /** unix ms */
+  lastActiveAt: number;
 }
 
 /** 热力图窗口: 20 周 = 140 天。 */

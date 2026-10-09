@@ -110,6 +110,7 @@
     "tabs": {
       "general": "一般",
       "billing": "使用量と請求",
+      "usage": "使用履歴",
       "personalization": "パーソナライズ",
       "apiKeys": "ツールキー",
       "voiceInput": "音声入力",
@@ -9993,9 +9994,89 @@
     "filterHeading": "タグで絞り込み",
     "filterAll": "すべてのタグ"
   },
-  "awbUsage": {
-    "page": {
-      "title": "使用状況"
+  "usageHistory": {
+    "description": "Beatrice で発生した token 使用量です。すべてのコンピューターを合算し、個人クォータと同じ記録を使います。「全期間」は最大で直近 280 日、「トークン消費の多いセッション」は直近 30 日が対象です。",
+    "empty": "まだ使用記録がありません。会話を実行すると蓄積が始まります。",
+    "loadFailed": "使用履歴を読み込めませんでした。設定を開き直して、もう一度お試しください。",
+    "range": {
+      "label": "期間",
+      "date": "日付",
+      "ariaLabel": "使用量の期間を絞り込む",
+      "all": "全期間",
+      "30d": "直近 30 日",
+      "7d": "直近 7 日",
+      "today": "今日"
+    },
+    "cacheHitTooltip": "キャッシュ読取 ÷（入力 + キャッシュ読取 + キャッシュ書込）。メッセージカードと同じ基準です。",
+    "summary": {
+      "title": "概要"
+    },
+    "stats": {
+      "todayTokens": "今日のトークン",
+      "todayTokensInRange": "{{range}}のトークン",
+      "totalTokens": "直近 30 日のトークン",
+      "totalTokensInRange": "{{range}}のトークン",
+      "streak": "連続稼働日数",
+      "cacheHitRate": "キャッシュヒット率(30 日)",
+      "cacheHitRateInRange": "キャッシュヒット率（{{range}}）",
+      "models": "使用モデル数"
+    },
+    "heatmap": {
+      "title": "アクティビティヒートマップ",
+      "subtitle": "直近 {{count}} 週",
+      "emptyCell": "この日は使用記録なし"
+    },
+    "daily": {
+      "title": "直近 30 日の日次トークン",
+      "subtitle": "モデル別の積み上げ",
+      "tooltip": {
+        "unit": "トークン",
+        "more_one": "ほか {{count}} モデル",
+        "more_other": "ほか {{count}} モデル"
+      }
+    },
+    "byAgent": {
+      "title": "Agent / harness 別",
+      "subtitle": "直近 30 日",
+      "col": {
+        "agent": "Agent / harness",
+        "total": "直近 30 日のトークン",
+        "totalInRange": "{{range}}のトークン",
+        "share": "割合",
+        "today": "今日",
+        "hitRate": "キャッシュヒット率",
+        "models": "モデル数"
+      }
+    },
+    "byModel": {
+      "title": "モデル別",
+      "subtitle": "直近 30 日",
+      "col": {
+        "model": "モデル",
+        "total": "合計トークン",
+        "totalInRange": "{{range}}のトークン",
+        "share": "割合",
+        "input": "入力",
+        "output": "出力",
+        "cacheRead": "キャッシュ読取",
+        "cacheCreate": "キャッシュ書込",
+        "hitRate": "キャッシュヒット率"
+      }
+    },
+    "tasks": {
+      "title": "トークン消費の多いセッション",
+      "subtitle": "{{range}}にトークンを最も消費したセッション",
+      "coverage": "日別集計は {{date}} から",
+      "col": {
+        "task": "セッション",
+        "model": "モデル",
+        "provider": "プロバイダー",
+        "tokens": "累計トークン",
+        "context": "コンテキスト使用率",
+        "lastActive": "最終アクティブ"
+      },
+      "providerTooltip": "セッションで現在選択されているプロバイダー。未指定の場合は空欄です。",
+      "tokensTooltip": "このセッションが{{range}}に使用したトークンのみを集計します。"
     }
   }
 }

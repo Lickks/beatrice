@@ -10,6 +10,7 @@
 export type SettingsTab =
   | 'general'
   | 'billing'
+  | 'usage'
   | 'personalization'
   | 'providers'
   | 'api-keys'
@@ -30,6 +31,7 @@ export const TAB_IDS: ReadonlyArray<SettingsTab> = [
   'personalization',
   'providers',
   'billing',
+  'usage',
   // 「工具密钥」(api-keys)已于 2026-07-13 下架:面板里最后一把 mivo key 随
   // XD Mivo 意识化改由意识设置页收单(官方别名映射同一存储键)。id 仍留在
   // SettingsTab 类型与 TAB_LABEL_KEY 保留,供旧深链重定向到插件页。
@@ -56,6 +58,7 @@ export const TAB_IDS: ReadonlyArray<SettingsTab> = [
 export const TAB_LABEL_KEY: Record<SettingsTab, string> = {
   general: 'settings.tabs.general',
   billing: 'settings.tabs.billing',
+  usage: 'settings.tabs.usage',
   personalization: 'settings.tabs.personalization',
   'api-keys': 'settings.tabs.apiKeys',
   'voice-input': 'settings.tabs.voiceInput',

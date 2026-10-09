@@ -110,6 +110,7 @@
     "tabs": {
       "general": "일반",
       "billing": "사용량 및 결제",
+      "usage": "사용 기록",
       "personalization": "개인화",
       "apiKeys": "도구 키",
       "voiceInput": "음성 입력",
@@ -9993,9 +9994,89 @@
     "filterHeading": "태그로 필터",
     "filterAll": "모든 태그"
   },
-  "awbUsage": {
-    "page": {
-      "title": "사용 통계"
+  "usageHistory": {
+    "description": "Beatrice에서 발생한 token 사용량입니다. 모든 컴퓨터를 합산하며 개인 할당량과 같은 기록을 사용합니다. \"전체 기간\"은 최근 최대 280일, \"토큰 사용이 많은 세션\"는 최근 30일을 대상으로 합니다.",
+    "empty": "아직 사용 기록이 없습니다. 대화를 실행하면 쌓이기 시작합니다.",
+    "loadFailed": "사용량 기록을 불러오지 못했습니다. 설정을 다시 열어 재시도해 주세요.",
+    "range": {
+      "label": "기간",
+      "date": "날짜",
+      "ariaLabel": "사용량 기간 필터",
+      "all": "전체 기간",
+      "30d": "최근 30일",
+      "7d": "최근 7일",
+      "today": "오늘"
+    },
+    "cacheHitTooltip": "캐시 읽기 ÷ (입력 + 캐시 읽기 + 캐시 쓰기) — 메시지 카드와 동일한 기준입니다.",
+    "summary": {
+      "title": "개요"
+    },
+    "stats": {
+      "todayTokens": "오늘 토큰",
+      "todayTokensInRange": "{{range}} 토큰",
+      "totalTokens": "최근 30일 토큰",
+      "totalTokensInRange": "{{range}} 토큰",
+      "streak": "연속 활동일",
+      "cacheHitRate": "캐시 적중률(30일)",
+      "cacheHitRateInRange": "캐시 적중률({{range}})",
+      "models": "사용한 모델"
+    },
+    "heatmap": {
+      "title": "활동 히트맵",
+      "subtitle": "최근 {{count}}주",
+      "emptyCell": "해당 날짜에 사용 기록 없음"
+    },
+    "daily": {
+      "title": "최근 30일 일별 토큰",
+      "subtitle": "모델별 누적",
+      "tooltip": {
+        "unit": "토큰",
+        "more_one": "외 {{count}}개 모델",
+        "more_other": "외 {{count}}개 모델"
+      }
+    },
+    "byAgent": {
+      "title": "Agent / harness별",
+      "subtitle": "최근 30일",
+      "col": {
+        "agent": "Agent / harness",
+        "total": "최근 30일 토큰",
+        "totalInRange": "{{range}} 토큰",
+        "share": "비중",
+        "today": "오늘",
+        "hitRate": "캐시 적중률",
+        "models": "모델 수"
+      }
+    },
+    "byModel": {
+      "title": "모델별",
+      "subtitle": "최근 30일",
+      "col": {
+        "model": "모델",
+        "total": "총 토큰",
+        "totalInRange": "{{range}} 토큰",
+        "share": "비중",
+        "input": "입력",
+        "output": "출력",
+        "cacheRead": "캐시 읽기",
+        "cacheCreate": "캐시 쓰기",
+        "hitRate": "캐시 적중률"
+      }
+    },
+    "tasks": {
+      "title": "토큰 사용이 많은 세션",
+      "subtitle": "{{range}} 동안 토큰을 가장 많이 사용한 세션",
+      "coverage": "일별 집계는 {{date}}부터",
+      "col": {
+        "task": "세션",
+        "model": "모델",
+        "provider": "제공자",
+        "tokens": "누적 토큰",
+        "context": "컨텍스트 사용률",
+        "lastActive": "마지막 활동"
+      },
+      "providerTooltip": "세션에 현재 선택된 제공자입니다. 지정하지 않은 경우 비워 둡니다.",
+      "tokensTooltip": "이 세션이 {{range}} 동안 사용한 토큰만 집계합니다."
     }
   }
 }

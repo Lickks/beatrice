@@ -49,7 +49,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { getLastWorkingDir, subscribeToLastWorkingDir } from '@/state/lastWorkingDir';
 import { BillingSettingsSection } from '@/features/billing/BillingPage';
 import { canAccessBillingSettings } from './billingVisibility';
-import { AwbUsageSection } from './AwbUsageSection';
+import { UsageHistorySection } from './usage/UsageHistorySection';
 import { awbHiddenSettingsTabs, isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion';
 
@@ -96,7 +96,11 @@ export function SettingsView() {
     }
     if (raw === 'im-bot' && productHiddenTabs.has('im-bot')) return 'remote-control';
     if (raw === 'import' && productHiddenTabs.has('import')) return 'general';
+    // AWB 产品模式没有云计费面，用量看「用量历史」；旧的 ?tab=billing 深链落到这里。
+    if (raw === 'billing' && isAwbProductModeEnabled()) return 'usage';
     if (raw === 'billing' && (!canAccessBilling || productHiddenTabs.has('billing'))) return 'general';
+    // 用量历史读 Server 用量，只在 AWB 产品模式下有数据源。
+    if (raw === 'usage' && !isAwbProductModeEnabled()) return 'general';
     return isSettingsTab(raw) ? raw : 'general';
   }, [canAccessBilling, productHiddenTabs, rawTab]);
 
@@ -183,6 +187,7 @@ export function SettingsView() {
       TAB_IDS.filter(
         (tabId) =>
           (canAccessBilling || tabId !== 'billing') &&
+          (isAwbProductModeEnabled() || tabId !== 'usage') &&
           !productHiddenTabs.has(tabId),
       ),
     [canAccessBilling, productHiddenTabs],
@@ -380,16 +385,18 @@ export function SettingsView() {
                 aria-labelledby="settings-tab-billing"
               >
                 <section aria-label={t('settings.sections.billing')}>
-                  {isAwbProductModeEnabled() ? (
-                    // AWB 产品模式：billing tab 展示登录 operator 的个人模型用量
-                    // （Server operator_usage），云计费面在 AWB 下无意义。
-                    <AwbUsageSection />
-                  ) : (
-                    <BillingSettingsSection
-                      key={`billing:${dataOwnerId ?? 'none'}`}
-                      accountId={dataOwnerId}
-                    />
-                  )}
+                  <BillingSettingsSection
+                    key={`billing:${dataOwnerId ?? 'none'}`}
+                    accountId={dataOwnerId}
+                  />
+                </section>
+              </div>
+            )}
+
+            {activeTab === 'usage' && (
+              <div role="tabpanel" id="settings-panel-usage" aria-labelledby="settings-tab-usage">
+                <section aria-label={t('settings.tabs.usage')}>
+                  <UsageHistorySection />
                 </section>
               </div>
             )}

@@ -110,6 +110,7 @@
     "tabs": {
       "general": "General",
       "billing": "Usage and billing",
+      "usage": "Usage history",
       "personalization": "Personalization",
       "apiKeys": "Tool Keys",
       "voiceInput": "Voice Input",
@@ -9992,42 +9993,89 @@
       }
     }
   },
-  "awbUsage": {
-    "refresh": "Refresh",
-    "unavailable": "Failed to load usage. Make sure you are connected to the AWB server.",
-    "notConfigured": "No AWB server configured, usage is unavailable.",
-    "empty": "No usage in the selected range.",
-    "page": {
-      "title": "Usage",
-      "today": "Today",
-      "last7": "Last 7 days",
-      "last30": "Last 30 days"
+  "usageHistory": {
+    "description": "Token usage you produced in Beatrice, combined across all your computers, from the same records as your personal quota. \"All time\" covers up to the last 280 days; \"Top sessions by tokens\" covers the last 30 days.",
+    "empty": "No usage recorded yet. This fills in once you start a chat.",
+    "loadFailed": "Unable to load usage history. Reopen Settings to try again.",
+    "range": {
+      "label": "Time range",
+      "date": "Date",
+      "ariaLabel": "Filter usage time range",
+      "all": "All time",
+      "30d": "Last 30 days",
+      "7d": "Last 7 days",
+      "today": "Today"
     },
-    "cards": {
-      "tokens": "Token usage",
-      "sessions": "Sessions",
-      "turns": "Messages",
-      "activeDays": "Active days",
-      "streak": "Current streak",
-      "topModel": "Top model",
-      "topShare": "{{pct}}% share"
+    "cacheHitTooltip": "Cache read / (input + cache read + cache write) — the same formula as the message card.",
+    "summary": {
+      "title": "Overview"
+    },
+    "stats": {
+      "todayTokens": "Tokens today",
+      "todayTokensInRange": "Tokens ({{range}})",
+      "totalTokens": "Tokens (30d)",
+      "totalTokensInRange": "Tokens ({{range}})",
+      "streak": "Active streak",
+      "cacheHitRate": "Cache hit rate (30d)",
+      "cacheHitRateInRange": "Cache hit rate ({{range}})",
+      "models": "Models used"
     },
     "heatmap": {
       "title": "Activity heatmap",
-      "less": "Less",
-      "more": "More",
-      "tip": "{{date}}: {{tokens}} tokens · {{turns}} turns"
+      "subtitle": "Last {{count}} weeks",
+      "emptyCell": "No usage recorded"
     },
-    "trend": {
-      "title": "Daily token trend",
-      "titleHourly": "Hourly token trend (today)",
-      "tipHead": "{{date}} · {{tokens}} tokens"
+    "daily": {
+      "title": "Daily tokens (30d)",
+      "subtitle": "Stacked by model",
+      "tooltip": {
+        "unit": "tokens",
+        "more_one": "{{count}} more model",
+        "more_other": "{{count}} more models"
+      }
     },
-    "models": {
-      "title": "Model usage",
-      "tip": "{{tokens}} tokens  {{pct}}%",
-      "other": "Other",
-      "otherMore": "{{count}} more models"
+    "byAgent": {
+      "title": "By Agent / harness",
+      "subtitle": "Last 30 days",
+      "col": {
+        "agent": "Agent / harness",
+        "total": "Tokens (30d)",
+        "totalInRange": "Tokens ({{range}})",
+        "share": "Share",
+        "today": "Today",
+        "hitRate": "Cache hit rate",
+        "models": "Models"
+      }
+    },
+    "byModel": {
+      "title": "By model",
+      "subtitle": "Last 30 days",
+      "col": {
+        "model": "Model",
+        "total": "Total tokens",
+        "totalInRange": "Tokens ({{range}})",
+        "share": "Share",
+        "input": "Input",
+        "output": "Output",
+        "cacheRead": "Cache read",
+        "cacheCreate": "Cache write",
+        "hitRate": "Cache hit rate"
+      }
+    },
+    "tasks": {
+      "title": "Top sessions by tokens",
+      "subtitle": "Sessions with the most tokens in {{range}}",
+      "coverage": "Daily tracking since {{date}}",
+      "col": {
+        "task": "Session",
+        "model": "Model",
+        "provider": "Provider",
+        "tokens": "Total tokens",
+        "context": "Context used",
+        "lastActive": "Last active"
+      },
+      "providerTooltip": "The provider currently selected for the session; blank when none is pinned.",
+      "tokensTooltip": "Counts only the tokens this session used in {{range}}."
     }
   },
   "awbOffline": {

@@ -110,6 +110,7 @@
     "tabs": {
       "general": "通用",
       "billing": "用量和计费",
+      "usage": "用量历史",
       "personalization": "个性化",
       "apiKeys": "工具密钥",
       "voiceInput": "语音输入",
@@ -9974,42 +9975,89 @@
       }
     }
   },
-  "awbUsage": {
-    "refresh": "刷新",
-    "unavailable": "用量读取失败，请确认已连接 AWB Server。",
-    "notConfigured": "尚未配置 AWB Server，无法读取用量。",
-    "empty": "所选时间范围内还没有用量记录。",
-    "page": {
-      "title": "使用统计",
-      "today": "当天",
-      "last7": "最近 7 天",
-      "last30": "最近 30 天"
+  "usageHistory": {
+    "description": "你在 Beatrice 里产生的 token 用量，所有电脑合并统计，与个人额度同一份数据。「所有时间」最多回看近 280 天；「最耗 token 的任务」只统计近 30 天。",
+    "empty": "还没有用量记录。跑过对话之后，这里会开始积累。",
+    "loadFailed": "无法加载用量历史。请重新打开设置后重试。",
+    "range": {
+      "label": "时间范围",
+      "date": "日期",
+      "ariaLabel": "筛选用量时间范围",
+      "all": "所有时间",
+      "30d": "最近 30 天",
+      "7d": "最近 7 天",
+      "today": "今天"
     },
-    "cards": {
-      "tokens": "tokens 用量",
-      "sessions": "会话数量",
-      "turns": "消息数量",
-      "activeDays": "活跃天数",
-      "streak": "当前连续天数",
-      "topModel": "最常用模型",
-      "topShare": "占比 {{pct}}%"
+    "cacheHitTooltip": "缓存读取 ÷（输入 + 缓存读取 + 缓存写入），与消息卡片同口径。",
+    "summary": {
+      "title": "概览"
+    },
+    "stats": {
+      "todayTokens": "今日 token",
+      "todayTokensInRange": "{{range}} token",
+      "totalTokens": "近 30 天 token",
+      "totalTokensInRange": "{{range}} token",
+      "streak": "连续活跃天数",
+      "cacheHitRate": "缓存命中率(近 30 天)",
+      "cacheHitRateInRange": "缓存命中率({{range}})",
+      "models": "用到的模型"
     },
     "heatmap": {
       "title": "活跃热力图",
-      "less": "较少",
-      "more": "较多",
-      "tip": "{{date}}：{{tokens}} Tokens · {{turns}} 轮"
+      "subtitle": "近 {{count}} 周",
+      "emptyCell": "当天没有用量记录"
     },
-    "trend": {
-      "title": "按天 Token 趋势",
-      "titleHourly": "当天分时 Token 趋势",
-      "tipHead": "{{date}} · {{tokens}} tokens"
+    "daily": {
+      "title": "近 30 天每日 token",
+      "subtitle": "按模型堆叠",
+      "tooltip": {
+        "unit": "token",
+        "more_one": "另有 {{count}} 个模型",
+        "more_other": "另有 {{count}} 个模型"
+      }
     },
-    "models": {
-      "title": "模型用量",
-      "tip": "{{tokens}} tokens　{{pct}}%",
-      "other": "其他",
-      "otherMore": "另有 {{count}} 个模型"
+    "byAgent": {
+      "title": "按 Agent / harness",
+      "subtitle": "近 30 天",
+      "col": {
+        "agent": "Agent / harness",
+        "total": "近 30 天 token",
+        "totalInRange": "{{range}} token",
+        "share": "占比",
+        "today": "今日",
+        "hitRate": "缓存命中率",
+        "models": "用到的模型"
+      }
+    },
+    "byModel": {
+      "title": "按模型",
+      "subtitle": "近 30 天",
+      "col": {
+        "model": "模型",
+        "total": "总 token",
+        "totalInRange": "{{range}} token",
+        "share": "占比",
+        "input": "输入",
+        "output": "输出",
+        "cacheRead": "缓存读取",
+        "cacheCreate": "缓存写入",
+        "hitRate": "缓存命中率"
+      }
+    },
+    "tasks": {
+      "title": "最耗 token 的任务",
+      "subtitle": "{{range}}内消耗 token 最多的任务",
+      "coverage": "按天统计从 {{date}} 起",
+      "col": {
+        "task": "任务",
+        "model": "模型",
+        "provider": "供应商",
+        "tokens": "累计 token",
+        "context": "上下文占用",
+        "lastActive": "最后活跃"
+      },
+      "providerTooltip": "取该任务当前选定的供应商；未指定时留空。",
+      "tokensTooltip": "只统计该任务在{{range}}内产生的 token。"
     }
   },
   "awbOffline": {

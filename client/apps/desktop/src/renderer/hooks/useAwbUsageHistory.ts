@@ -1,0 +1,214 @@
+/**
+ * useAwbUsageHistory — 设置 → 用量历史的数据 hook（AWB 产品模式）。
+ *
+ * 页面组件照搬上游，吃的是上游的 UsageHistoryPayload；数据源换成 Server 的
+ * `operator_usage`（history 口径）：所有电脑的用量本来就在 Server 合并，个人额度也按
+ * 这份算，所以不走上游的本机库 + 跨设备同步。这里只做形状转换：
+ *   - daily_by_engine_model → days / modelDaily / models（engine claude → claude-code）
+ *   - task_daily / tasks → taskDaily / tasks。Server 会话号按本机会话的 `awb:<sess>`
+ *     绑定或 resume 标识对回本机会话：对上了能点开，标题 / 上下文 / 供应商取本机当前值；
+ *     对不上（别的电脑建的、本机删了）只显示 Server 上的标题，不可点。
+ * 本页只统计 token，金额字段一律填零。
+ */
+
+import { useEffect, useState } from 'react';
+
+import type { Session } from '@/lib/ccAgent.types';
+import * as sessionService from '@/lib/sessionService';
+import { zeroUsageMoney } from '../../shared/regionalMoney';
+import type {
+  UsageHistoryModel,
+  UsageHistoryModelDay,
+  UsageHistoryPayload,
+  UsageHistoryTask,
+} from './useUsageHistory';
+
+/** Server 用量保留的最长窗口（`operator_usage` 的 days 上限）。 */
+const HISTORY_DAYS = 280;
+/** sessions:list 的上限；任务表只覆盖近 30 天，够用。 */
+const LOCAL_SESSION_SCAN = 1000;
+const LOCAL_TASK_DEVICE = 'local';
+const SERVER_TASK_DEVICE = 'server';
+
+type Raw = Record<string, unknown>;
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+
+function rows(v: unknown): Raw[] {
+  return Array.isArray(v) ? v.filter((r): r is Raw => !!r && typeof r === 'object') : [];
+}
+
+export function localDayKey(d: Date): string {
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+function agentKindOf(engine: string): UsageHistoryModelDay['agentKind'] {
+  return engine === 'codex' ? 'codex' : 'claude-code';
+}
+
+function findLocalSession(
+  sessions: readonly Session[],
+  serverSessionId: string,
+  resumeId: string,
+): Session | null {
+  const marker = `awb:${serverSessionId}`;
+  return (
+    sessions.find(
+      (s) => s.sdkSessionId === marker || (!!resumeId && s.sdkSessionId === resumeId),
+    ) ?? null
+  );
+}
+
+/** `operator_usage`（history 口径）+ 本机会话 → 上游 UsageHistoryPayload。null = 不是用量载荷。 */
+export function toUsageHistoryPayload(
+  raw: unknown,
+  sessions: readonly Session[],
+  todayKey: string,
+  now = Date.now(),
+): UsageHistoryPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Raw;
+  if (!Array.isArray(r.daily_by_engine_model)) return null;
+  const zero = zeroUsageMoney();
+
+  const modelDaily: UsageHistoryModelDay[] = [];
+  const dayTokens = new Map<string, number>();
+  const models = new Map<string, UsageHistoryModel>();
+  for (const row of rows(r.daily_by_engine_model)) {
+    const day = str(row.day);
+    if (!day) continue;
+    const agentKind = agentKindOf(str(row.engine));
+    const model = str(row.model) || 'unknown';
+    const inputTokens = num(row.input_tokens);
+    const outputTokens = num(row.output_tokens);
+    const cacheReadTokens = num(row.cache_read_tokens);
+    const cacheCreateTokens = num(row.cache_creation_tokens);
+    const tokens = inputTokens + outputTokens + cacheReadTokens + cacheCreateTokens;
+    modelDaily.push({
+      day,
+      agentKind,
+      model,
+      money: zero,
+      apiMoney: zero,
+      subscriptionEstimateMoney: zero,
+      tokens,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheCreateTokens,
+    });
+    dayTokens.set(day, (dayTokens.get(day) ?? 0) + tokens);
+    const key = `${agentKind}\u0000${model}`;
+    const acc = models.get(key) ?? {
+      agentKind,
+      model,
+      money: zero,
+      estimatedMoney: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreateTokens: 0,
+    };
+    acc.inputTokens += inputTokens;
+    acc.outputTokens += outputTokens;
+    acc.cacheReadTokens += cacheReadTokens;
+    acc.cacheCreateTokens += cacheCreateTokens;
+    models.set(key, acc);
+  }
+  modelDaily.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+  const days = [...dayTokens.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([day, tokens]) => ({ day, money: zero, tokens }));
+
+  const tasks: UsageHistoryTask[] = rows(r.tasks).flatMap((t) => {
+    const sid = str(t.session_id);
+    if (!sid) return [];
+    const local = findLocalSession(sessions, sid, str(t.resume_id));
+    const lastActiveAt = Date.parse(str(t.last_active_at));
+    return [
+      {
+        taskKey: sid,
+        deviceId: local ? LOCAL_TASK_DEVICE : SERVER_TASK_DEVICE,
+        sessionId: local?.id ?? sid,
+        title: local?.title || str(t.title),
+        model: local?.model || str(t.model),
+        providerId: local?.providerId ?? null,
+        contextTokens: local?.contextTokens ?? 0,
+        contextWindow: local?.contextWindow ?? 0,
+        lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : 0,
+      },
+    ];
+  });
+  const taskDaily = rows(r.task_daily).flatMap((t) => {
+    const day = str(t.day);
+    const taskKey = str(t.session_id);
+    return day && taskKey ? [{ day, taskKey, tokens: num(t.total_tokens) }] : [];
+  });
+
+  const todayTokens = dayTokens.get(todayKey) ?? 0;
+  return {
+    generatedAt: now,
+    todayKey,
+    days,
+    modelDaily,
+    models: [...models.values()],
+    streak: { current: 0, longest: 0 },
+    totals: {
+      today: zero,
+      last30Days: zero,
+      last30DaysWithEstimatedValue: zero,
+      last30DaysEstimatedValue: zero,
+      todayTokens,
+      last30DaysTokens: days.reduce((sum, d) => sum + d.tokens, 0),
+    },
+    anomaly: { isAnomalous: false, trailing7DayAvg: null },
+    taskDaily,
+    tasks,
+  };
+}
+
+/**
+ * 进页面拉一次。读不到（未配置 Server / 网络失败）时 history 保持 null、refreshing=false，
+ * 页面走上游的「加载失败」态。
+ */
+export function useAwbUsageHistory(): { history: UsageHistoryPayload | null; refreshing: boolean } {
+  const [state, setState] = useState<{ history: UsageHistoryPayload | null; refreshing: boolean }>({
+    history: null,
+    refreshing: true,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      let history: UsageHistoryPayload | null = null;
+      try {
+        const api = window.electronAPI?.awb;
+        const snap = await api?.get();
+        if (api?.rpc && snap?.configured) {
+          const [res, sessions] = await Promise.all([
+            api.rpc('operator_usage', { days: HISTORY_DAYS, slim: true, history: true }),
+            sessionService.list(LOCAL_SESSION_SCAN, 'all').catch(() => [] as Session[]),
+          ]);
+          const raw = (res as { result?: unknown })?.result ?? res;
+          history = toUsageHistoryPayload(raw, sessions, localDayKey(new Date()));
+        }
+      } catch {
+        history = null;
+      }
+      if (!cancelled) setState({ history, refreshing: false });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return state;
+}

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { LucideProps } from 'lucide-react';
 import {
   Boxes,
+  ChartColumn,
   CircleDollarSign,
   CircleHelp,
   FileUp,
@@ -34,6 +35,7 @@ const NAV_ITEM_ACTIVE_CLASS =
 const TAB_ICON: Record<SettingsTab, ComponentType<LucideProps>> = {
   general: Settings2,
   billing: CircleDollarSign,
+  usage: ChartColumn,
   personalization: Sparkles,
   providers: Boxes,
   'api-keys': KeyRound,

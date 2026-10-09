@@ -39,7 +39,7 @@ describe('awbProductMode', () => {
     expect(m.enabled).toBe(true);
     expect(m.preferLocalMode).toBe(true);
     expect(m.hiddenVendors).toEqual([]);
-    expect(m.hideSettingsTabs).toEqual(['im-bot', 'voice-input']);
+    expect(m.hideSettingsTabs).toEqual(['im-bot', 'voice-input', 'billing']);
     expect(m.defaultAgentKind).toBe('cc');
     expect(m.requireRemoteWorkspace).toBe(true);
     expect(m.hideDialogueEntry).toBe(false);
