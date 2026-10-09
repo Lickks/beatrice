@@ -5019,15 +5019,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
       scan: (request?: { force?: boolean }): Promise<unknown> =>
         ipcRenderer.invoke('local-db:session-import:scan', request),
       importSelected: (
-        items: Array<{ source: 'codex' | 'claude'; id: string; workingDir?: string }>,
-        defaults?: {
-          model?: string;
-          effort?: string;
-          permissionMode?: string;
-          fastMode?: boolean;
+        items: Array<{ source: 'codex' | 'claude'; id: string; projectDir?: string | null }>,
+        options?: {
+          toAwb: true;
+          defaults: {
+            model?: string;
+            effort?: string;
+            permissionMode?: string;
+            fastMode?: boolean;
+          };
         },
       ): Promise<unknown> =>
-        ipcRenderer.invoke('local-db:session-import:import', { items, defaults }),
+        ipcRenderer.invoke('local-db:session-import:import', { items, ...options }),
+      onProgress: (
+        callback: (payload: { name: string; index: number; total: number }) => void,
+      ): (() => void) => {
+        const listener = (
+          _event: Electron.IpcRendererEvent,
+          payload: { name: string; index: number; total: number },
+        ): void => {
+          callback(payload);
+        };
+        ipcRenderer.on('local-db:session-import:progress', listener);
+        return () => {
+          ipcRenderer.removeListener('local-db:session-import:progress', listener);
+        };
+      },
       linkCodexProject: (workingDir: string): Promise<unknown> =>
         ipcRenderer.invoke('local-db:session-import:link-codex-project', { workingDir }),
     },

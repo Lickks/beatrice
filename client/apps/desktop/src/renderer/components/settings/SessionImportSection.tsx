@@ -4,10 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, ChevronRight, Download, FileUp, RefreshCw } from 'lucide-react';
 
 import { basename, cn } from '@/lib/utils';
-import { FolderPickerPopover } from '@/components/new-chat/FolderPickerPopover';
-import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { getDraft, getFastModeForModel } from '@/state/newMakerDraft';
-import { AWB_DEFAULT_WORKDIR } from '../../../shared/awbProfile';
 import { awbRequireRemoteWorkspace } from '../../../shared/awbProductMode';
 import { toast } from '@/lib/toast';
 import { emitRefresh } from '@/lib/sessionsBus';
@@ -59,18 +56,9 @@ export function SessionImportSection() {
   const [placementFilter, setPlacementFilter] = useState<PlacementFilter>('all');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  /**
-   * 产品模式:项目组 → 目标 Server 工作区。
-   *
-   * 必填而不是给个默认值,因为**导入后改不了**:会话建成 AWB 会话之后,工作区就是
-   * 它跑在 Server 上的哪个目录,选错只能删了重导。对话类会话没有项目,直接落
-   * `default`,不占用户一次选择。
-   */
-  const [groupTargets, setGroupTargets] = useState<Record<string, string>>({});
-  const [openPickerGroup, setOpenPickerGroup] = useState<string | null>(null);
   const productMode = awbRequireRemoteWorkspace();
-  // 产品模式下 SSH 项目已并在这份共享源里(见 useProjectPickerOptions)。
-  const workspaceOptions = useProjectPickerOptions();
+  /** 产品模式导入时正在上传的项目目录(主进程逐组推送)。 */
+  const [uploadProgress, setUploadProgress] = useState<{ name: string; index: number; total: number } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [importing, setImporting] = useState(false);
   const [shareWizardOpen, setShareWizardOpen] = useState(false);
@@ -84,7 +72,6 @@ export function SessionImportSection() {
       setScan(result);
       setSelected(new Set());
       setExpanded(new Set());
-      setGroupTargets({});
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('settings.sessionImport.toast.scanFailed'));
     } finally {
@@ -109,53 +96,16 @@ export function SessionImportSection() {
 
   const listItems = useMemo(() => buildImportListItems(visibleCandidates), [visibleCandidates]);
 
-  // 名字对得上就替用户预选:Codex 项目目录末段 == Server 工作区名(`…/beatrice`
-  // → 工作区 `beatrice`)。对不上就留空等用户选,不猜第二次。
-  useEffect(() => {
-    if (!productMode || !scan || workspaceOptions.length === 0) return;
-    const byName = new Map(workspaceOptions.map((option) => [option.name.toLowerCase(), option.path]));
-    setGroupTargets((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      for (const item of scan.candidates) {
-        if (item.sidebarBucket !== 'project' || !item.projectDir) continue;
-        const key = groupKeyForProject(item);
-        if (next[key]) continue;
-        const guess = byName.get((basename(item.projectDir) || '').toLowerCase());
-        if (guess) {
-          next[key] = guess;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [productMode, scan, workspaceOptions]);
-
-  /** 该候选导入后应落到哪个 Server 工作区;null = 还没选。 */
-  const targetWorkingDirFor = useCallback((item: ImportCandidate): string | null => {
-    if (!productMode) return null;
-    if (item.sidebarBucket !== 'project' || !item.projectDir) return AWB_DEFAULT_WORKDIR;
-    return groupTargets[groupKeyForProject(item)] ?? null;
-  }, [groupTargets, productMode]);
-
-  const pendingWorkspaceCount = useMemo(() => {
-    if (!productMode || !scan) return 0;
-    return scan.candidates.filter(
-      (item) => selected.has(item.key) && targetWorkingDirFor(item) === null,
-    ).length;
-  }, [productMode, scan, selected, targetWorkingDirFor]);
-
   const selectedItems = useMemo(() => {
     if (!scan) return [];
     return scan.candidates
       .filter((item) => selected.has(item.key))
-      .map((item) => {
-        const workingDir = targetWorkingDirFor(item);
-        return workingDir
-          ? { source: item.source, id: item.id, workingDir }
-          : { source: item.source, id: item.id };
-      });
-  }, [scan, selected, targetWorkingDirFor]);
+      .map((item) => ({
+        source: item.source,
+        id: item.id,
+        projectDir: item.sidebarBucket === 'project' ? item.projectDir : null,
+      }));
+  }, [scan, selected]);
 
   const toggleItem = useCallback((key: string) => {
     setSelected((prev) => {
@@ -207,8 +157,11 @@ export function SessionImportSection() {
   }, [visibleCandidates]);
 
   const importSelected = useCallback(async () => {
-    if (selectedItems.length === 0 || pendingWorkspaceCount > 0) return;
+    if (selectedItems.length === 0) return;
     setImporting(true);
+    const stopProgress = productMode
+      ? window.electronAPI.localDb.sessionImport.onProgress(setUploadProgress)
+      : null;
     try {
       // 转换后的会话是一条普通 Beatrice 会话,模型 / 权限跟用户最近一次 Claude 草稿
       // 偏好走,与其它「代建会话」入口同口径。
@@ -217,13 +170,25 @@ export function SessionImportSection() {
         selectedItems,
         productMode
           ? {
-              model: prefs.model,
-              effort: prefs.effort,
-              permissionMode: prefs.permissionMode,
-              fastMode: getFastModeForModel(prefs.model),
+              toAwb: true,
+              defaults: {
+                model: prefs.model,
+                effort: prefs.effort,
+                permissionMode: prefs.permissionMode,
+                fastMode: getFastModeForModel(prefs.model),
+              },
             }
           : undefined,
       );
+      for (const failure of result.failures) {
+        toast.error(
+          t('settings.sessionImport.toast.uploadFailed', {
+            name: basename(failure.dir) || failure.dir,
+            count: failure.count,
+            reason: failure.message,
+          }),
+        );
+      }
       toast.success(
         t('settings.sessionImport.toast.imported', {
           inserted: result.inserted,
@@ -235,9 +200,11 @@ export function SessionImportSection() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('settings.sessionImport.toast.importFailed'));
     } finally {
+      stopProgress?.();
+      setUploadProgress(null);
       setImporting(false);
     }
-  }, [pendingWorkspaceCount, productMode, runScan, selectedItems, t]);
+  }, [productMode, runScan, selectedItems, t]);
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-4">
@@ -390,21 +357,6 @@ export function SessionImportSection() {
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
-                            {productMode && (
-                              <WorkspaceTargetChip
-                                groupKey={group.key}
-                                value={groupTargets[group.key] ?? null}
-                                options={workspaceOptions}
-                                open={openPickerGroup === group.key}
-                                onOpenChange={(next) =>
-                                  setOpenPickerGroup(next ? group.key : null)
-                                }
-                                onSelect={(workingDir) => {
-                                  setGroupTargets((prev) => ({ ...prev, [group.key]: workingDir }));
-                                  setOpenPickerGroup(null);
-                                }}
-                              />
-                            )}
                             {selectedCount > 0 && (
                               <span className="text-11 text-[var(--settings-section-desc)]">
                                 {selectedCount}/{group.items.length}
@@ -446,10 +398,10 @@ export function SessionImportSection() {
                   <span> {' '}
                     {t('settings.sessionImport.selectedOutsideFilter', { count: hiddenSelectedCount })}</span>
                 )}
-                {pendingWorkspaceCount > 0 && (
+                {uploadProgress && (
                   <span className="text-[var(--settings-section-title)]">
                     {' '}
-                    {t('settings.sessionImport.needWorkspace', { count: pendingWorkspaceCount })}
+                    {t('settings.sessionImport.uploading', uploadProgress)}
                   </span>
                 )}
               </p>
@@ -459,7 +411,7 @@ export function SessionImportSection() {
                 loading={importing}
                 type="button"
                 onClick={importSelected}
-                disabled={selectedItems.length === 0 || importing || pendingWorkspaceCount > 0}
+                disabled={selectedItems.length === 0 || importing}
               >
                 <Check size={15} />
                 { t('settings.sessionImport.importSelected')}
@@ -469,54 +421,6 @@ export function SessionImportSection() {
         )}
       </div>
     </div>
-  );
-}
-
-/** 项目组的「导入到 →」工作区选择器。未选时高亮,它是导入的前置条件。 */
-function WorkspaceTargetChip({
-  groupKey,
-  value,
-  options,
-  open,
-  onOpenChange,
-  onSelect,
-}: {
-  groupKey: string;
-  value: string | null;
-  options: readonly { path: string; name: string }[];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSelect: (workingDir: string) => void;
-}) {
-  const { t } = useTranslation();
-  const selectedName = options.find((option) => option.path === value)?.name ?? null;
-  return (
-    <FolderPickerPopover
-      open={open}
-      onOpenChange={onOpenChange}
-      onSelect={(folderPath) => onSelect(folderPath)}
-      projectOptions={options as never}
-      hideLocalWorkspaceActions
-      side="bottom"
-    >
-      <button
-        type="button"
-        aria-label={t('settings.sessionImport.chooseWorkspace')}
-        data-group={groupKey}
-        onClick={(event) => event.stopPropagation()}
-        className={cn(
-          'inline-flex h-7 max-w-[180px] shrink-0 items-center gap-1 rounded-full border px-2.5 text-11 active:scale-[0.98]',
-          selectedName
-            ? 'border-[var(--settings-input-border)] text-[var(--settings-section-sublabel)] hover:bg-[var(--settings-menu-bg-hover)]'
-            : 'border-[var(--settings-menu-border-selected)] bg-[var(--settings-menu-bg-selected)] text-[var(--settings-menu-text-selected)]',
-        )}
-      >
-        <span className="truncate">
-          {selectedName ?? t('settings.sessionImport.chooseWorkspace')}
-        </span>
-        <ChevronDown size={12} className="shrink-0" />
-      </button>
-    </FolderPickerPopover>
   );
 }
 

@@ -5,7 +5,10 @@
  * explicitly selects sessions and confirms import in Settings.
  */
 
-import { ipcMain } from 'electron';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ipcMain, type WebContents } from 'electron';
 import { createId } from '@paralleldrive/cuid2';
 
 import { getCurrentDbClientUserId, getDbClient } from '../client/current.js';
@@ -30,6 +33,8 @@ import {
   normalizeWorkingDirForStorage,
 } from '../../../shared/workingDir.js';
 import { resolveAwbWorkspaceTarget } from '../../../shared/awbWorkspaceTarget.js';
+import { AWB_DEFAULT_WORKDIR } from '../../../shared/awbProfile.js';
+import { importLocalFolderAsWorkspace } from '../../awb/importLocalFolder.js';
 
 const log = createLogger('session-import');
 
@@ -64,7 +69,9 @@ interface SessionImportScanResult {
 }
 
 interface SessionImportRequest {
-  items?: Array<{ source?: unknown; id?: unknown; workingDir?: unknown }>;
+  items?: Array<{ source?: unknown; id?: unknown; projectDir?: unknown }>;
+  /** 产品模式:导入时把项目目录上传成 Server 工作区,并把会话转成 Beatrice 会话。 */
+  toAwb?: unknown;
   /** 产品模式:导入即转成 Beatrice 会话时,新会话沿用的模型 / 权限偏好。 */
   defaults?: {
     model?: unknown;
@@ -81,9 +88,17 @@ interface SessionImportScanRequest {
 interface NormalizedImportItem {
   source: ImportSource;
   id: string;
-  /** 非空 = 导入后转成落在该 Server 工作区的 Beatrice 会话。 */
-  workingDir: string | null;
+  /** 本机项目目录;null = 对话类会话,没有项目。 */
+  projectDir: string | null;
 }
+
+interface ImportUploadFailure {
+  dir: string;
+  count: number;
+  message: string;
+}
+
+export const SESSION_IMPORT_PROGRESS_CHANNEL = 'local-db:session-import:progress';
 
 interface NormalizedImportDefaults {
   model: string | null;
@@ -150,19 +165,24 @@ export function registerSessionImportIpc(): void {
     return scanPromise;
   });
 
-  ipcMain.handle('local-db:session-import:import', async (_e, request: SessionImportRequest) => {
-    const selected = normalizeImportRequest(request);
+  ipcMain.handle('local-db:session-import:import', async (e, request: SessionImportRequest) => {
+    const items = normalizeImportRequest(request);
+    // 产品模式:先上传,再导入。上传失败的那组一条都不写,否则会留下一条转不成
+    // Beatrice 会话、本机 CLI 又不该拉起的半成品。
+    const upload = request?.toAwb === true
+      ? await uploadImportProjectDirs(items, (e as { sender?: WebContents } | undefined)?.sender)
+      : null;
+    const selected = upload ? items.filter((item) => upload.targets.has(item)) : items;
     const codexIds = selected.filter((item) => item.source === 'codex').map((item) => item.id);
     const claudeIds = selected.filter((item) => item.source === 'claude').map((item) => item.id);
     const [codex, claude] = await Promise.all([
       importExternalCodexSessions(codexIds),
       importExternalClaudeCodeSessions(claudeIds),
     ]);
-    // 产品模式:导入即转成 Beatrice 会话。带 workingDir 的条目才转——不带的是
-    // 非产品模式的原版导入路径(会话留在本机、由本机 CLI 续),不能动。
+    // 非产品模式是原版导入路径(会话留在本机、由本机 CLI 续),不转换。
     let converted = 0;
     for (const item of selected) {
-      const workingDir = item.workingDir;
+      const workingDir = upload?.targets.get(item);
       if (!workingDir) continue;
       try {
         await convertImportedSessionToAwb({ ...item, workingDir }, normalizeImportDefaults(request));
@@ -181,6 +201,7 @@ export function registerSessionImportIpc(): void {
       updated: codex.updated + claude.updated,
       scanned: codex.scanned + claude.scanned,
       converted,
+      failures: upload?.failures ?? [],
     };
   });
 
@@ -224,6 +245,63 @@ export function registerSessionImportIpc(): void {
 }
 
 /**
+ * 按本机项目目录分组,每组上传一次成为新的 Server 工作区(与「打开本机文件夹」
+ * 同一条 zip 链路),返回每条会话该落的工作区。
+ *
+ * 不上传、直接落 `default` 的:对话类会话、主目录或盘符根目录(整个打包会扫很久,
+ * 多半还超上限)、本机已不存在的目录(历史照样能续)。
+ */
+async function uploadImportProjectDirs(
+  items: NormalizedImportItem[],
+  sender: WebContents | undefined,
+): Promise<{ targets: Map<NormalizedImportItem, string>; failures: ImportUploadFailure[] }> {
+  const targets = new Map<NormalizedImportItem, string>();
+  const groups = new Map<string, { dir: string; items: NormalizedImportItem[] }>();
+  for (const item of items) {
+    const dir = await uploadableProjectDir(item.projectDir);
+    if (!dir) {
+      targets.set(item, AWB_DEFAULT_WORKDIR);
+      continue;
+    }
+    const key = workingDirCompareKey(dir);
+    const group = groups.get(key) ?? { dir, items: [] };
+    group.items.push(item);
+    groups.set(key, group);
+  }
+
+  const failures: ImportUploadFailure[] = [];
+  let index = 0;
+  for (const { dir, items: groupItems } of groups.values()) {
+    index += 1;
+    if (sender && !sender.isDestroyed()) {
+      sender.send(SESSION_IMPORT_PROGRESS_CHANNEL, {
+        name: path.basename(dir),
+        index,
+        total: groups.size,
+      });
+    }
+    try {
+      const { workingDir } = await importLocalFolderAsWorkspace({ localPath: dir });
+      for (const item of groupItems) targets.set(item, workingDir);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      log.warn('session import project upload failed', { dir, err: message });
+      failures.push({ dir, count: groupItems.length, message });
+    }
+  }
+  return { targets, failures };
+}
+
+async function uploadableProjectDir(raw: string | null): Promise<string | null> {
+  if (!raw) return null;
+  const dir = path.resolve(raw);
+  if (dir === path.parse(dir).root) return null;
+  if (workingDirCompareKey(dir) === workingDirCompareKey(os.homedir())) return null;
+  const st = await fs.stat(dir).catch(() => null);
+  return st?.isDirectory() ? dir : null;
+}
+
+/**
  * 把刚导入的本机 CLI 会话原地转成一条 Beatrice(AWB)会话,引擎保持不变:
  * 本机 Codex 会话转成 AWB Codex 会话,本机 Claude 会话转成 AWB Claude 会话。
  *
@@ -236,7 +314,7 @@ export function registerSessionImportIpc(): void {
  *     sdk_session_id,懒加载路径从此直接短路,过了这个村就没这个店;顺带让会话
  *     自包含,本机 rollout 以后被清理也不影响。
  *  2. 历史行标上产出它们的引擎,否则它们会回落成会话当前值,来源信息丢失。
- *  3. 会话行改成 AWB + 用户选定的工作区,并**清空 sdk_session_id**——那是一个
+ *  3. 会话行改成 AWB + 上传出来的工作区,并**清空 sdk_session_id**——那是一个
  *     Codex thread id / 本机 Claude session id,拿它去 Server 上 resume 只会解析到
  *     别的东西或直接失败。
  *  4. 交接文本写成开头的 agent_switch 边界行,首次发送时由 pending-handoff 通道注入
@@ -468,11 +546,9 @@ function normalizeImportRequest(request: SessionImportRequest): NormalizedImport
   for (const item of request.items) {
     const source = item.source === 'codex' || item.source === 'claude' ? item.source : null;
     const id = typeof item.id === 'string' ? item.id : '';
-    // workingDir 缺省 = 原版本机导入(不转换)。空串同样按缺省处理,不能拿它去覆盖
-    // 会话的 working_dir。
-    const workingDir =
-      typeof item.workingDir === 'string' && item.workingDir.trim() ? item.workingDir.trim() : null;
-    if (source && id) out.push({ source, id, workingDir });
+    const projectDir =
+      typeof item.projectDir === 'string' && item.projectDir.trim() ? item.projectDir.trim() : null;
+    if (source && id) out.push({ source, id, projectDir });
   }
   return out;
 }

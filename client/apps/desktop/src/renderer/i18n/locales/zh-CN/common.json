@@ -1153,8 +1153,7 @@
       }
     },
     "sessionImport": {
-      "chooseWorkspace": "选择工作区",
-      "needWorkspace": "（{{count}} 条还没选工作区）",
+      "uploading": "正在上传 {{name}}（{{index}}/{{total}}）",
       "title": "本地任务导入",
       "description": "只读扫描本机 Claude Code 与 Codex 历史。只有列表里勾选的任务会被导入；已跳过的内部 Agent 会话不会展示，也不会导入。",
       "scan": "扫描",
@@ -1192,6 +1191,7 @@
         "dialogue": "对话"
       },
       "toast": {
+        "uploadFailed": "{{name}} 的 {{count}} 条任务未导入：{{reason}}",
         "scanFailed": "扫描失败",
         "importFailed": "导入失败",
         "imported": "导入完成：新增 {{inserted}} 条，更新 {{updated}} 条"

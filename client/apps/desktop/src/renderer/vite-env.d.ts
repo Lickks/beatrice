@@ -4473,14 +4473,26 @@ interface ElectronAPI {
         currentProjectDirs: string[];
       }>;
       importSelected: (
-        items: Array<{ source: 'codex' | 'claude'; id: string; workingDir?: string }>,
-        defaults?: {
-          model?: string;
-          effort?: string;
-          permissionMode?: string;
-          fastMode?: boolean;
+        items: Array<{ source: 'codex' | 'claude'; id: string; projectDir?: string | null }>,
+        options?: {
+          toAwb: true;
+          defaults: {
+            model?: string;
+            effort?: string;
+            permissionMode?: string;
+            fastMode?: boolean;
+          };
         },
-      ) => Promise<{ inserted: number; updated: number; scanned: number; converted: number }>;
+      ) => Promise<{
+        inserted: number;
+        updated: number;
+        scanned: number;
+        converted: number;
+        failures: Array<{ dir: string; count: number; message: string }>;
+      }>;
+      onProgress: (
+        callback: (payload: { name: string; index: number; total: number }) => void,
+      ) => () => void;
       linkCodexProject: (
         workingDir: string,
       ) => Promise<{ matched: number; inserted: number; updated: number; scanned: number }>;

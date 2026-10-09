@@ -1144,8 +1144,7 @@
       }
     },
     "sessionImport": {
-      "chooseWorkspace": "選擇工作區",
-      "needWorkspace": "（{{count}} 條還沒選工作區）",
+      "uploading": "正在上傳 {{name}}（{{index}}/{{total}}）",
       "title": "本地任務匯入",
       "description": "只讀掃描本機 Claude Code 與 Codex 歷史。只有列表裡勾選的任務會被匯入；已跳過的內部 Agent 會話不會展示，也不會匯入。",
       "scan": "掃描",
@@ -1183,6 +1182,7 @@
         "dialogue": "對話"
       },
       "toast": {
+        "uploadFailed": "{{name}} 的 {{count}} 條任務未匯入：{{reason}}",
         "scanFailed": "掃描失敗",
         "importFailed": "匯入失敗",
         "imported": "匯入完成：新增 {{inserted}} 條，更新 {{updated}} 條"

@@ -1144,8 +1144,7 @@
       }
     },
     "sessionImport": {
-      "chooseWorkspace": "ワークスペースを選択",
-      "needWorkspace": "（{{count}} 件はワークスペース未選択）",
+      "uploading": "{{name}} をアップロード中（{{index}}/{{total}}）",
       "title": "ローカルセッションのインポート",
       "description": "ローカルの Claude Code / Codex 履歴を読み取り専用でスキャンします。リストでチェックしたセッションのみインポートされ、スキップされた内部セッションは表示されず、インポートもされません。",
       "scan": "スキャン",
@@ -1183,6 +1182,7 @@
         "dialogue": "新規フォルダー"
       },
       "toast": {
+        "uploadFailed": "{{name}} の {{count}} 件のタスクはインポートされませんでした：{{reason}}",
         "scanFailed": "スキャンに失敗しました",
         "importFailed": "インポートに失敗しました",
         "imported": "インポート完了:新規 {{inserted}} 件、更新 {{updated}} 件"

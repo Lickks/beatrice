@@ -1153,8 +1153,7 @@
       }
     },
     "sessionImport": {
-      "chooseWorkspace": "Choose workspace",
-      "needWorkspace": "({{count}} still need a workspace)",
+      "uploading": "Uploading {{name}} ({{index}}/{{total}})",
       "title": "Local Session Import",
       "description": "Read-only scan of local Claude Code and Codex history. Only checked sessions in the list will be imported; skipped internal sessions are hidden and cannot be imported.",
       "scan": "Scan",
@@ -1192,6 +1191,7 @@
         "dialogue": "Chat"
       },
       "toast": {
+        "uploadFailed": "{{count}} task(s) from {{name}} were not imported: {{reason}}",
         "scanFailed": "Scan failed",
         "importFailed": "Import failed",
         "imported": "Import complete: {{inserted}} inserted, {{updated}} updated"

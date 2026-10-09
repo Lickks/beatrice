@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 type IpcHandler = (...args: unknown[]) => unknown;
@@ -86,6 +88,10 @@ vi.mock('../maker-ipc/agentHandoffPendingSingleton.js', () => ({
   agentHandoffPending: { set: vi.fn() },
 }));
 
+vi.mock('../awb/importLocalFolder.js', () => ({
+  importLocalFolderAsWorkspace: vi.fn(async () => ({ workingDir: 'awb://demo' })),
+}));
+
 vi.mock('../maker-host/claude-local-sessions.js', () => ({
   importExternalClaudeCodeSessions: vi.fn(),
   scanExternalClaudeCodeSessions: vi.fn(),
@@ -100,6 +106,7 @@ import {
   scanExternalCodexSessions,
 } from '../maker-host/codex-local-sessions.js';
 import { createMessage } from '../localDb/ipc/messages.js';
+import { importLocalFolderAsWorkspace } from '../awb/importLocalFolder.js';
 import { agentHandoffPending } from '../maker-ipc/agentHandoffPendingSingleton.js';
 import {
   importExternalClaudeCodeSessions,
@@ -554,6 +561,14 @@ describe('session import IPC', () => {
   });
 
   describe('import converts the session to an AWB session', () => {
+    let projectDir = '';
+    beforeEach(() => {
+      projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-import-project-'));
+    });
+    afterEach(() => {
+      fs.rmSync(projectDir, { recursive: true, force: true });
+    });
+
     it('rewrites the row, marks history with its origin engine and arms the handoff', async () => {
       mocks.sessionRow = {
         agentKind: 'codex',
@@ -575,7 +590,8 @@ describe('session import IPC', () => {
 
       const doImport = mocks.handlers.get('local-db:session-import:import');
       const result = (await doImport?.(undefined, {
-        items: [{ source: 'codex', id: 'abc', workingDir: 'awb://demo' }],
+        toAwb: true,
+        items: [{ source: 'codex', id: 'abc', projectDir }],
         defaults: { model: 'claude-opus-5', effort: 'high', permissionMode: 'auto' },
       })) as { converted: number };
 
@@ -632,7 +648,8 @@ describe('session import IPC', () => {
 
       const doImport = mocks.handlers.get('local-db:session-import:import');
       await doImport?.(undefined, {
-        items: [{ source: 'claude', id: 'abc', workingDir: 'awb://demo' }],
+        toAwb: true,
+        items: [{ source: 'claude', id: 'abc', projectDir }],
         defaults: { model: 'claude-opus-5', effort: 'high', permissionMode: 'auto' },
       });
 
@@ -645,38 +662,7 @@ describe('session import IPC', () => {
       expect(body.content.toAgentKind).toBe('cc');
     });
 
-    it('binds an SSH project target to that box, not to the awb host', async () => {
-      mocks.sessionRow = {
-        agentKind: 'codex',
-        model: 'gpt-5.4-mini',
-        effort: 'high',
-        permissionMode: 'agent',
-        fastMode: 0,
-      };
-      mocks.handoffMessages = [
-        { role: 'user', content: { text: 'deploy 一下' }, createdAt: 1_779_200_000_000 },
-      ];
-      vi.mocked(importExternalCodexSessions).mockResolvedValue({
-        homes: 1, scanned: 1, inserted: 1, updated: 0,
-      });
-      vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({
-        roots: 0, scanned: 0, inserted: 0, updated: 0,
-      });
-
-      const doImport = mocks.handlers.get('local-db:session-import:import');
-      await doImport?.(undefined, {
-        items: [{ source: 'codex', id: 'abc', workingDir: 'ssh://build-box/srv/app' }],
-      });
-
-      const sessionUpdate = mocks.execCalls.find((call) => call.sql.includes('UPDATE sessions'));
-      expect(sessionUpdate?.params).toContain('build-box');
-      expect(sessionUpdate?.params).not.toContain('awb');
-      // `ssh://` 项目同样跑在 Server 上,引擎判定与 `awb://` 是同一条。
-      expect(sessionUpdate?.params).toContain('codex');
-      expect(sessionUpdate?.params).not.toContain('cc');
-    });
-
-    it('leaves the row alone when no workspace was chosen (non-product import path)', async () => {
+    it('leaves the row alone on the non-product import path', async () => {
       mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini', effort: 'high', permissionMode: 'agent', fastMode: 0 };
       vi.mocked(importExternalCodexSessions).mockResolvedValue({
         homes: 1, scanned: 1, inserted: 1, updated: 0,
@@ -707,12 +693,83 @@ describe('session import IPC', () => {
 
       const doImport = mocks.handlers.get('local-db:session-import:import');
       await doImport?.(undefined, {
-        items: [{ source: 'codex', id: 'abc', workingDir: 'awb://demo' }],
+        toAwb: true,
+        items: [{ source: 'codex', id: 'abc', projectDir }],
       });
 
       expect(mocks.execCalls.some((call) => call.sql.includes('UPDATE sessions'))).toBe(true);
       expect(createMessage).not.toHaveBeenCalled();
       expect(agentHandoffPending.set).not.toHaveBeenCalled();
+    });
+
+    it('uploads each project dir once and lands its sessions there', async () => {
+      mocks.sessionRow = { agentKind: 'cc', model: 'sonnet', effort: 'medium', permissionMode: 'auto', fastMode: 0 };
+      vi.mocked(importExternalCodexSessions).mockResolvedValue({ homes: 1, scanned: 1, inserted: 1, updated: 0 });
+      vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({ roots: 1, scanned: 1, inserted: 1, updated: 0 });
+
+      const doImport = mocks.handlers.get('local-db:session-import:import');
+      const result = (await doImport?.(undefined, {
+        toAwb: true,
+        items: [
+          { source: 'codex', id: 'a', projectDir },
+          { source: 'claude', id: 'b', projectDir },
+        ],
+      })) as { converted: number; failures: unknown[] };
+
+      expect(importLocalFolderAsWorkspace).toHaveBeenCalledTimes(1);
+      expect(importLocalFolderAsWorkspace).toHaveBeenCalledWith({ localPath: path.resolve(projectDir) });
+      expect(importExternalCodexSessions).toHaveBeenCalledWith(['a']);
+      expect(importExternalClaudeCodeSessions).toHaveBeenCalledWith(['b']);
+      expect(result.converted).toBe(2);
+      expect(result.failures).toEqual([]);
+      const targets = mocks.execCalls
+        .filter((call) => call.sql.includes('UPDATE sessions'))
+        .map((call) => call.params);
+      expect(targets.every((params) => params.includes('awb://demo'))).toBe(true);
+    });
+
+    it('does not import a group whose upload failed and reports why', async () => {
+      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini', effort: 'high', permissionMode: 'agent', fastMode: 0 };
+      vi.mocked(importLocalFolderAsWorkspace).mockRejectedValueOnce(new Error('文件夹整体超过上限 100 MB，已取消导入'));
+      vi.mocked(importExternalCodexSessions).mockResolvedValue({ homes: 1, scanned: 0, inserted: 0, updated: 0 });
+      vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({ roots: 0, scanned: 0, inserted: 0, updated: 0 });
+
+      const doImport = mocks.handlers.get('local-db:session-import:import');
+      const result = (await doImport?.(undefined, {
+        toAwb: true,
+        items: [{ source: 'codex', id: 'abc', projectDir }],
+      })) as { converted: number; failures: Array<{ dir: string; count: number; message: string }> };
+
+      expect(importExternalCodexSessions).toHaveBeenCalledWith([]);
+      expect(result.converted).toBe(0);
+      expect(mocks.execCalls).toHaveLength(0);
+      expect(result.failures).toEqual([
+        { dir: path.resolve(projectDir), count: 1, message: '文件夹整体超过上限 100 MB，已取消导入' },
+      ]);
+    });
+
+    it('lands dialogue, home-dir and vanished-dir sessions in default without uploading', async () => {
+      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini', effort: 'high', permissionMode: 'agent', fastMode: 0 };
+      vi.mocked(importExternalCodexSessions).mockResolvedValue({ homes: 1, scanned: 3, inserted: 3, updated: 0 });
+      vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({ roots: 0, scanned: 0, inserted: 0, updated: 0 });
+
+      const doImport = mocks.handlers.get('local-db:session-import:import');
+      const result = (await doImport?.(undefined, {
+        toAwb: true,
+        items: [
+          { source: 'codex', id: 'dialogue', projectDir: null },
+          { source: 'codex', id: 'home', projectDir: os.homedir() },
+          { source: 'codex', id: 'gone', projectDir: path.join(projectDir, 'deleted-long-ago') },
+        ],
+      })) as { converted: number };
+
+      expect(importLocalFolderAsWorkspace).not.toHaveBeenCalled();
+      expect(result.converted).toBe(3);
+      const targets = mocks.execCalls
+        .filter((call) => call.sql.includes('UPDATE sessions'))
+        .map((call) => call.params);
+      expect(targets).toHaveLength(3);
+      expect(targets.every((params) => params.includes('awb://default'))).toBe(true);
     });
   });
 });
