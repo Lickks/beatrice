@@ -653,11 +653,11 @@ const AWB_SCAN_IGNORE_DIRS = new Set([
  */
 const AWB_SCAN_VISIBLE_DOT_DIRS = new Set(['.claude', '.codex', '.agents']);
 
-const AWB_SCAN_MAX_ITEMS = 2_000;
+const AWB_SCAN_MAX_ITEMS = 20_000;
 const AWB_SCAN_MAX_DEPTH = 12;
 /** Parallel fs_list per BFS wave — sequential ~120ms/dir makes empty-@ feel multi-second. */
 const AWB_SCAN_LIST_CONCURRENCY = 8;
-/** Short TTL so reopen `@` / RSB doesn't re-walk the same tree every keystroke burst. */
+/** Snapshot age after which the next read triggers a background re-walk. */
 const AWB_SCAN_CACHE_TTL_MS = 30_000;
 
 type AwbScanCacheEntry = {
@@ -682,11 +682,15 @@ export function invalidateAwbScanResultCache(workdir: string): void {
   for (const key of awbScanResultCache.keys()) {
     if (key.startsWith(prefix)) awbScanResultCache.delete(key);
   }
+  for (const key of awbScanInflight.keys()) {
+    if (key.startsWith(prefix)) awbScanInflight.delete(key);
+  }
 }
 
 /** Test/ops: drop in-memory `@` scan cache (session switch, tests). */
 export function clearAwbScanResultCache(): void {
   awbScanResultCache.clear();
+  awbScanInflight.clear();
 }
 
 async function mapPool<T, R>(
@@ -911,7 +915,8 @@ async function awbScanWorkspaceResourcesViaTree(
 ): Promise<AwbWorkspaceScanResult | null> {
   try {
     const scope = awbWorkdirScope(workdir);
-    await awbEnsureWorkspaceNamed(scope.workspace, { createIfMissing: false });
+    // No workspace_list pre-check: a missing workspace already fails fs_tree
+    // with not_found, and the extra round trip sat in front of every walk.
     const client = getAwbClientOrThrow();
     const res = await client.rpc<{
       items?: Array<{ type?: string; name?: string; relPath?: string }>;
@@ -955,10 +960,54 @@ async function awbScanWorkspaceResourcesViaTree(
   }
 }
 
+/** In-flight full-tree fetches per cache key — keystrokes during the first walk share it. */
+const awbScanInflight = new Map<string, Promise<AwbWorkspaceScanResult>>();
+
+function fetchFullTreeShared(
+  fullKey: string,
+  max: number,
+  fetchFullTree: (max: number) => Promise<AwbWorkspaceScanResult>,
+): Promise<AwbWorkspaceScanResult> {
+  const pending = awbScanInflight.get(fullKey);
+  if (pending) return pending;
+  const started = fetchFullTree(max).then((tree) => {
+    // Invalidated mid-flight (forceRefresh / clear): the result predates it,
+    // hand it to its callers but keep it out of the cache.
+    if (awbScanInflight.get(fullKey) === started) {
+      awbScanResultCache.set(fullKey, {
+        expiresAt: Date.now() + AWB_SCAN_CACHE_TTL_MS,
+        value: { items: tree.items.slice(), truncated: tree.truncated },
+      });
+    }
+    return tree;
+  });
+  awbScanInflight.set(fullKey, started);
+  void started
+    .finally(() => {
+      if (awbScanInflight.get(fullKey) === started) awbScanInflight.delete(fullKey);
+    })
+    .catch(() => undefined);
+  return started;
+}
+
+function applyAwbScanQuery(
+  tree: AwbWorkspaceScanResult,
+  query: string | undefined,
+  max: number,
+): AwbWorkspaceScanResult {
+  if (!query?.trim()) {
+    return { items: tree.items.slice(0, max), truncated: tree.truncated || tree.items.length > max };
+  }
+  const filtered = filterAwbScanItems(tree.items, query, max);
+  return { items: filtered.items, truncated: tree.truncated || filtered.truncated };
+}
+
 /**
  * Cache + query-filter wrapper around a full-tree fetch, shared by the AWB and
- * SSH `@` scans: one unscoped tree per workdir fills the 30s cache, every
- * keystroke then filters that snapshot locally instead of hitting the network.
+ * SSH `@` scans: one unscoped tree per workdir fills the cache, every keystroke
+ * then filters that snapshot locally instead of hitting the network. Past the
+ * TTL the stale snapshot is still served and refreshed in the background, so
+ * coming back after a pause never blocks on a full walk.
  */
 export async function scanResourcesWithCache(
   workdir: string,
@@ -971,39 +1020,20 @@ export async function scanResourcesWithCache(
   if (max === 0) {
     return { items: [], truncated: false };
   }
-  const now = Date.now();
-  const fullKey = awbScanCacheKey(workdir, max, undefined);
-  const fullCached = awbScanResultCache.get(fullKey);
-  if (fullCached && fullCached.expiresAt > now) {
-    if (!opts?.query?.trim()) {
-      return {
-        items: fullCached.value.items.slice(),
-        truncated: fullCached.value.truncated,
-      };
+  // The tree is always walked at the full ceiling so `@` (small cap) and the
+  // file finder share one snapshot and deep files stay findable; `cap` only
+  // bounds what one call returns.
+  const fullKey = awbScanCacheKey(workdir, AWB_SCAN_MAX_ITEMS, undefined);
+  const cached = awbScanResultCache.get(fullKey);
+  if (cached) {
+    if (cached.expiresAt <= Date.now()) {
+      // Background refresh failures stay silent; the next call retries.
+      void fetchFullTreeShared(fullKey, AWB_SCAN_MAX_ITEMS, fetchFullTree).catch(() => undefined);
     }
-    const filtered = filterAwbScanItems(fullCached.value.items, opts.query, max);
-    return {
-      items: filtered.items,
-      truncated: fullCached.value.truncated || filtered.truncated,
-    };
+    return applyAwbScanQuery(cached.value, opts?.query, max);
   }
-
-  const fullTree = await fetchFullTree(max);
-  awbScanResultCache.set(fullKey, {
-    expiresAt: now + AWB_SCAN_CACHE_TTL_MS,
-    value: { items: fullTree.items.slice(), truncated: fullTree.truncated },
-  });
-  if (!opts?.query?.trim()) {
-    return {
-      items: fullTree.items.slice(),
-      truncated: fullTree.truncated,
-    };
-  }
-  const filtered = filterAwbScanItems(fullTree.items, opts.query, max);
-  return {
-    items: filtered.items,
-    truncated: fullTree.truncated || filtered.truncated,
-  };
+  const tree = await fetchFullTreeShared(fullKey, AWB_SCAN_MAX_ITEMS, fetchFullTree);
+  return applyAwbScanQuery(tree, opts?.query, max);
 }
 
 /**

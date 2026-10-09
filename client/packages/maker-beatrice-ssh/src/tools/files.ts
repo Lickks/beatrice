@@ -154,7 +154,7 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
         .number()
         .int()
         .positive()
-        .max(remotefs.TREE_MAX_ITEMS)
+        .max(remotefs.GLOB_MAX_ITEMS)
         .optional()
         .describe(`最多返回多少个文件，默认 ${remotefs.GLOB_DEFAULT_CAP}`),
       maxDepth: z

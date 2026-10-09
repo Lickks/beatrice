@@ -49,7 +49,9 @@ export const TREE_IGNORE_DIRS = [
   'coverage',
 ] as const;
 
-export const TREE_MAX_ITEMS = 2000;
+export const TREE_MAX_ITEMS = 20000;
+/** `ssh_glob` result ceiling — a tool result, so far below the file-finder tree. */
+export const GLOB_MAX_ITEMS = 2000;
 export const TREE_MAX_DEPTH = 12;
 /**
  * Conservative ceiling for one `fs_tree` walk. `find` over a large tree can
@@ -451,7 +453,7 @@ export async function glob(
   opts: { cap?: number; maxDepth?: number } = {},
 ): Promise<{ root: string; files: string[]; truncated: boolean }> {
   const root = requireAbsolute(path);
-  const cap = Math.min(Math.max(1, opts.cap ?? GLOB_DEFAULT_CAP), TREE_MAX_ITEMS);
+  const cap = Math.min(Math.max(1, opts.cap ?? GLOB_DEFAULT_CAP), GLOB_MAX_ITEMS);
   const maxDepth = Math.min(Math.max(1, opts.maxDepth ?? TREE_MAX_DEPTH), TREE_MAX_DEPTH);
   const run = await pool.runInternal(host, buildGlobCommand(root, maxDepth, pattern, cap), {
     maxOutputBytes: 4 * 1024 * 1024,
