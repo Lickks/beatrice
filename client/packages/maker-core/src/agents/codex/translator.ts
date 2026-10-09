@@ -2149,6 +2149,24 @@ function isUrlLike(s: string): boolean {
   return /^(https?:|data:)/i.test(s);
 }
 
+// app-server 的 result 常是不带 data: 头的裸 base64。只认图片魔数前缀, 避免把路径误判成图;
+// 不对整段 base64 跑正则 (几 MB)。
+const BASE64_IMAGE_MIME_BY_PREFIX: ReadonlyArray<readonly [string, string]> = [
+  ['iVBOR', 'image/png'],
+  ['/9j/', 'image/jpeg'],
+  ['UklGR', 'image/webp'],
+  ['R0lGOD', 'image/gif'],
+];
+
+function bareBase64ImageToDataUrl(s: string): string | null {
+  for (const [prefix, mime] of BASE64_IMAGE_MIME_BY_PREFIX) {
+    if (s.startsWith(prefix)) return `data:${mime};base64,${s}`;
+  }
+  return null;
+}
+
+// savedPath 是 codex 所在机器上的路径: AWB / SSH 会话里它在 Server, 桌面读不到, 所以 result 里的
+// 图片数据也要带上, 由桌面物化时在读路径失败后兜底。
 function handleImageGeneration(
   phase: ItemPhase,
   item: ImageGenerationItem,
@@ -2168,11 +2186,14 @@ function handleImageGeneration(
     status: item.status,
   };
   if (item.revisedPrompt) data.revisedPrompt = item.revisedPrompt;
-  if (item.savedPath) {
-    data.path = item.savedPath;
-  } else if (item.result) {
+  if (item.savedPath) data.path = item.savedPath;
+  if (item.result) {
     if (isUrlLike(item.result)) data.url = item.result;
-    else data.path = item.result;
+    else {
+      const dataUrl = bareBase64ImageToDataUrl(item.result);
+      if (dataUrl) data.url = dataUrl;
+      else if (!data.path) data.path = item.result;
+    }
   }
   queue.push({ type: 'image', data, source: 'codex' });
 }

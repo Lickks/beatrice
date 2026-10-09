@@ -208,10 +208,15 @@ export async function materializeGeneratedImage(
     return { url: data.url, filename: safeGeneratedImageFilename(data.url) };
   }
   if (data.path) {
-    return deps.ingestFromPath({
-      sourcePath: data.path,
-      originalName: safeGeneratedImageFilename(data.path),
-    });
+    try {
+      return await deps.ingestFromPath({
+        sourcePath: data.path,
+        originalName: safeGeneratedImageFilename(data.path),
+      });
+    } catch (err) {
+      // AWB / SSH 会话里 path 在 Server 上, 本机读不到; 有内联图片数据就用它兜底。
+      if (!data.url?.startsWith('data:')) throw err;
+    }
   }
   if (data.url?.startsWith('data:')) {
     const parsed = parseDataImageUrl(data.url);

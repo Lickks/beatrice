@@ -360,6 +360,39 @@ describe('translateAccountRateLimitsUpdated', () => {
   });
 });
 
+describe('imageGeneration → image event', () => {
+  it('savedPath 与裸 base64 result 同时带上, 供桌面在读不到服务端路径时兜底', async () => {
+    const rt = newCodexRuntimeState();
+    const q = createAsyncQueue<AgentEvent>();
+    translateItemNotification(
+      'completed',
+      {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        item: {
+          type: 'imageGeneration',
+          id: 'img-1',
+          status: 'completed',
+          revisedPrompt: 'a cat',
+          result: 'iVBORw0KGgo=',
+          savedPath: '/srv/codex-home/generated_images/t/img-1.png',
+        },
+      } as never,
+      q,
+      makeCtx(rt),
+    );
+    const image = (await collect(q)).find((event) => event.type === 'image');
+    expect(image?.data).toEqual({
+      kind: 'generation',
+      blockId: 'img-1',
+      status: 'completed',
+      revisedPrompt: 'a cat',
+      path: '/srv/codex-home/generated_images/t/img-1.png',
+      url: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+  });
+});
+
 describe('Codex generation timing', () => {
   it('includes TTFT and thinking while excluding a tool interval', async () => {
     let now = 4_000;

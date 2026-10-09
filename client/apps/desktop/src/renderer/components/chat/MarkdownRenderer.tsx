@@ -281,6 +281,10 @@ const INLINE_CODE_CLASS = 'font-mono text-14 rounded-[6px] px-[0.4em] py-[0.2em]
 
 const WINDOWS_ABSOLUTE_HREF_RE = /^[A-Za-z]:[\\/]/;
 
+// Codex 在生图后的回复里写 `![alt](attachment://generated-image)` 指向刚生成的图; 这张图已由
+// 生图工具结果的媒体卡展示, 正文里的占位引用不渲染, 否则是一个破图。
+const CODEX_GENERATED_IMAGE_PLACEHOLDER = 'attachment://generated-image';
+
 // react-markdown's defaultUrlTransform whitelists only http(s)/ircs/mailto/xmpp
 // and strips everything else to "" (broken <img>). We render local-cache images
 // via the privileged xdt-image:// and xdt-file:// schemes registered in main.
@@ -289,6 +293,7 @@ const WINDOWS_ABSOLUTE_HREF_RE = /^[A-Za-z]:[\\/]/;
 // through unsanitized so href reaches the click handler intact.
 const trustedUrlTransform: UrlTransform = (url, key) => {
   if (
+    (key === 'src' && url === CODEX_GENERATED_IMAGE_PLACEHOLDER) ||
     url.startsWith('xdt-image://') ||
     url.startsWith('cindy-media://') ||
     url.startsWith('xdt-file://') ||
@@ -306,6 +311,7 @@ const trustedUrlTransform: UrlTransform = (url, key) => {
 };
 
 const previewSafeUrlTransform: UrlTransform = (url, key) => {
+  if (key === 'src' && url === CODEX_GENERATED_IMAGE_PLACEHOLDER) return url;
   if (key === 'src') return /^https?:\/\//i.test(url) ? url : '';
   return defaultUrlTransform(url);
 };
@@ -1739,6 +1745,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       // → 默认 false → 整段是 falsy 短路, components 对象与之前完全一致。
       ...(emitSourceLines ? makeSourceLineWrappers() : {}),
       img: ({ src, alt, node, ...props }) => {
+        if (src === CODEX_GENERATED_IMAGE_PLACEHOLDER) return null;
         const rawLocalSrc = node?.properties?.[RAW_LOCAL_IMAGE_SRC_PROP];
         const normalized = normalizeMarkdownImageSrc(
           typeof rawLocalSrc === 'string' ? rawLocalSrc : src,

@@ -200,6 +200,22 @@ describe('materializeGeneratedImage(codex 生成图物化,thin adapter 的逻辑
     expect(bufferCalls[0][0].buffer.byteLength).toBe(bytes.byteLength);
   });
 
+  it('path 读不到(AWB 会话里在 Server 上)时用内联 data: 图片兜底;没有内联数据则仍抛错', async () => {
+    deps.ingestFromPath.mockRejectedValueOnce(new Error('ENOENT'));
+    const b64 = PNG_BYTES.toString('base64');
+    const out = await generatedMedia.materializeGeneratedImage(
+      { path: '/srv/codex-home/generated_images/t/a.png', url: `data:image/png;base64,${b64}` },
+      deps,
+    );
+    expect(out?.url).toContain('cindy-media://blobs/');
+    expect(deps.ingestBuffer).toHaveBeenCalledTimes(1);
+
+    deps.ingestFromPath.mockRejectedValueOnce(new Error('ENOENT'));
+    await expect(
+      generatedMedia.materializeGeneratedImage({ path: '/srv/x.png' }, deps),
+    ).rejects.toThrow(/ENOENT/);
+  });
+
   it('认不出的形状返回 null;ingest 抛错向上传播(调用方决定丢图)', async () => {
     await expect(generatedMedia.materializeGeneratedImage({}, deps)).resolves.toBeNull();
     await expect(
