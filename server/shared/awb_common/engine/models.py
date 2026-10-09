@@ -1215,7 +1215,8 @@ def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> 
         return {
             "models": models,
             "default_model": models[0]["id"] if models else None,
-            "source": "subscription" if models else "subscription-unavailable",
+            # chatgpt = 这次真读到官方目录；拿上一份顶上的标 -stale，管理端不当新目录存。
+            "source": ("chatgpt-stale" if err else "chatgpt") if models else "subscription-unavailable",
             "gateway_base": None,
             "error": err,
             "permission_modes": CODEX_PERMISSION_MODES,

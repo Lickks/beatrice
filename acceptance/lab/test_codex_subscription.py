@@ -302,3 +302,18 @@ def test_x05_back_to_gateway_after_subscription(cp: Cp, me: Node, workspace: str
         if before != "gateway":
             cp.must("admin_platform_settings_set", {"codex_auth_mode": before})
             _wait_settings_applied(cp)
+
+
+@pytest.mark.case("X-09")
+@pytest.mark.weekly
+def test_x09_subscription_codex_catalog_refresh(cp: Cp, codex_subscription: None) -> None:
+    cp.must("admin_global_codex_model_catalog_refresh", {})
+    deadline = time.time() + 120
+    settings = cp.must("admin_platform_settings_get")
+    while time.time() < deadline and settings["codex_catalog_meta"].get("loading"):
+        time.sleep(2)
+        settings = cp.must("admin_platform_settings_get")
+    meta = settings["codex_catalog_meta"]
+    assert not meta.get("loading"), f"120s 内没收敛: {meta}"
+    assert not meta.get("stale") and not meta.get("last_error"), meta
+    assert (settings.get("codex_catalog") or {}).get("models"), settings.get("codex_catalog")

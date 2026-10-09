@@ -48,7 +48,7 @@ def infer_catalog_mode(catalog: Any) -> str | None:
     if mode in VALID_MODES:
         return mode
     source = str(catalog.get("source") or "").strip().lower()
-    if source.startswith(("anthropic", "subscription", "static")):
+    if source.startswith(("anthropic", "chatgpt", "subscription", "static")):
         return MODE_SUBSCRIPTION
     if source.startswith(("gateway", "fallback")):
         return MODE_GATEWAY
@@ -61,11 +61,11 @@ def infer_catalog_mode(catalog: Any) -> str | None:
 #: - ``unavailable``：网关不可达，目录为空
 #: - ``gateway-stale`` / ``*-stale``：拿上一次缓存顶上来的
 #: - ``static`` / ``static:<err>``：订阅模式官方目录拉不到，回落到内置静态列表
-#: - ``subscription-unconfigured``：订阅模式还没有目录
+#: - ``subscription-unconfigured`` / ``subscription-unavailable``：订阅模式还没有目录
 #:
 #: 用白名单而不是「排除掉几个已知的坏 source」：以后新加一种降级说法，漏改这里
 #: 只是让那个新值不被当权威；写成黑名单则会把它默认当权威。
-_AUTHORITATIVE_CATALOG_SOURCES = frozenset({"gateway", "anthropic"})
+_AUTHORITATIVE_CATALOG_SOURCES = frozenset({"gateway", "anthropic", "chatgpt"})
 
 
 def catalog_read_is_authoritative(catalog: Any) -> bool:

@@ -408,6 +408,33 @@ class CatalogDegradedReadGuardTests(unittest.TestCase):
         resp = self._refresh(resp)
         self.assertTrue(resp["catalog_meta"]["stale"])
 
+    def test_codex_subscription_official_catalog_is_stored(self) -> None:
+        """Codex 订阅的官方目录（chatgpt）当新目录存；拿旧缓存顶上的（chatgpt-stale）不覆盖。"""
+        def manager(source: str, ids: list[str]) -> ModelCatalogSnapshotManager:
+            return ModelCatalogSnapshotManager(
+                self.store,
+                lambda: (
+                    {
+                        "source": source,
+                        "auth_mode": "claude_subscription",
+                        "engine": "codex",
+                        "models": [{"id": i} for i in ids],
+                    },
+                    "n",
+                ),
+                ttl_seconds=300,
+                now=lambda: self.now,
+                current_mode=lambda: "claude_subscription",
+                engine=ENGINE_CODEX,
+            )
+
+        resp = self._refresh(manager("chatgpt", ["gpt-a", "gpt-b"]))
+        self.assertEqual([m["id"] for m in resp["catalog"]["models"]], ["gpt-a", "gpt-b"])
+        self.assertFalse(resp["catalog_meta"]["stale"])
+        resp = self._refresh(manager("chatgpt-stale", ["gpt-a"]))
+        self.assertEqual([m["id"] for m in resp["catalog"]["models"]], ["gpt-a", "gpt-b"])
+        self.assertTrue(resp["catalog_meta"]["stale"])
+
     def test_authoritative_refresh_does_replace_catalog(self) -> None:
         """对照：真读到上游时照常替换（否则上面的测试只是「什么都不更新」的空转）。"""
         self._seed_good_catalog()
