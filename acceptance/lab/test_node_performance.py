@@ -170,3 +170,36 @@ def test_dense_filewatch_delivers_all_files_and_keeps_node_responsive(me: Node) 
                 "fs_list", {"workspace": workspace, "path": watched}, timeout=REQUEST_TIMEOUT
             )
             assert {entry["name"] for entry in listed["entries"]} == expected, "文件集与上传 zip 不一致"
+
+
+TREE_FILE_COUNT = 5000
+TREE_TIMEOUT = 2.0
+
+
+@pytest.mark.case("F-11")
+def test_large_workspace_file_list_is_complete_and_fast(me: Node) -> None:
+    """[引擎中立][A]：两引擎的文件浏览器筛选和 @ 共用节点 fs_tree。"""
+    with _owned_workspace(me) as workspace:
+        archive_path = f"{acc_name('tree')}.zip"
+        # 50 个顶层目录 × 每个下面 4 层，文件分散在各层，最深的在第 5 层。
+        names = [
+            "/".join(f"d{index % 50:02d}" if level == 0 else f"l{level}" for level in range(index % 5 + 1))
+            + f"/acc-file-{index:04d}.txt"
+            for index in range(TREE_FILE_COUNT)
+        ]
+        _upload_zip(me, workspace, archive_path, names)
+        me.must(
+            "fs_extract_archive",
+            {"workspace": workspace, "path": archive_path, "dest_prefix": "", "delete_archive": True},
+            timeout=WATCH_TIMEOUT,
+        )
+
+        begin = time.monotonic()
+        tree = me.must("fs_tree", {"workspace": workspace, "cap": 20000, "max_depth": 12}, timeout=15)
+        elapsed = time.monotonic() - begin
+
+        files = {item["relPath"] for item in tree["items"] if item["type"] == "file"}
+        assert set(names) <= files, f"清单缺了 {len(set(names) - files)} 个文件"
+        assert not tree["truncated"], "5000 个文件不应被截断"
+        assert "d04/l1/l2/l3/l4/acc-file-0004.txt" in files
+        assert elapsed < TREE_TIMEOUT, f"fs_tree 耗时 {elapsed:.2f}s"
