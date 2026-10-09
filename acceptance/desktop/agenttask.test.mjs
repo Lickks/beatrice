@@ -109,8 +109,8 @@ test(acc.case('D-55', 'Codex 子 Agent 的用量也记到 Server（AWB 项目）
   const n = await node();
   const before = await todayTokens(n);
   await openNewDraftForProject(page, WS);
+  // 不指定模型：lab 的 Codex 可能在网关或订阅模式，两边目录不同，用默认模型。
   await chooseEngine(page, 'Codex');
-  await chooseModel(page, FAST_MODEL);
   // 子 Agent 多跑几次模型调用、主线程只派活和收尾，修复前少记的那部分才看得出来。
   await sendChatMessage(page, '请启动一个子 Agent（subagent），交给它的任务是：依次执行 6 条 shell 命令 `echo 1` 到 `echo 6`，每条单独执行一次，全部执行完再回复 OK。等它结束后你只回复「完成」，不要做别的事。');
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
