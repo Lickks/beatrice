@@ -88,7 +88,9 @@ export function refresh(): Promise<SkillhubSkill[]> {
         return latestScan?.id === scanRequestId ? latestScan.promise : state.skills;
       }
       if (result.success) {
-        const skills = result.skills ?? [];
+        const scanned = result.skills ?? [];
+        // 内容没变就沿用旧引用：重扫很频繁，避免每次都触发下游 Hub sync 和重渲染。
+        const skills = JSON.stringify(scanned) === JSON.stringify(state.skills) ? state.skills : scanned;
         setState({
           skills,
           sources: result.sources ?? [],
@@ -151,6 +153,15 @@ let activeDataOwnerId: string | null | undefined;
 export function bootstrapSkillhub(): void {
   if (bootstrapped) return;
   bootstrapped = true;
+  void refresh();
+}
+
+/**
+ * 技能目录可能在应用外被改（agent 删装、命令行装 skill），进入技能页和窗口
+ * 重新获得焦点时重扫一次。首扫归 bootstrapSkillhub，这里只补后续的重扫。
+ */
+export function rescanSkillhub(): void {
+  if (!bootstrapped) return;
   void refresh();
 }
 

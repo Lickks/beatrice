@@ -7,7 +7,7 @@ vi.mock('../useSkillSync', () => ({
   invalidateSkillSyncRequests: vi.fn(),
 }));
 
-import { bootstrapSkillhub, refresh, reset, setSkillhubDataOwner } from '../useSkillhub';
+import { bootstrapSkillhub, refresh, rescanSkillhub, reset, setSkillhubDataOwner } from '../useSkillhub';
 
 describe('SkillHub data-owner bootstrap', () => {
   const scan = vi.fn();
@@ -53,5 +53,43 @@ describe('SkillHub data-owner bootstrap', () => {
     resolveSecond({ success: true, skills: [latestSkill], sources: [] });
     await expect(second).resolves.toEqual([latestSkill]);
     await expect(first).resolves.toEqual([latestSkill]);
+  });
+});
+
+describe('SkillHub rescan', () => {
+  const scan = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    reset();
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      skillhub: { scan },
+    };
+  });
+
+  it('only rescans after bootstrap and picks up out-of-app deletions', async () => {
+    const a = { id: 'skill:global:a', name: 'a' } as SkillhubSkill;
+    const b = { id: 'skill:global:b', name: 'b' } as SkillhubSkill;
+    scan.mockResolvedValue({ success: true, skills: [a, b], sources: [] });
+
+    rescanSkillhub();
+    expect(scan).not.toHaveBeenCalled();
+
+    setSkillhubDataOwner('owner');
+    bootstrapSkillhub();
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(1));
+
+    scan.mockResolvedValue({ success: true, skills: [a], sources: [] });
+    rescanSkillhub();
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+    await expect(refresh()).resolves.toEqual([a]);
+  });
+
+  it('keeps the previous skills reference when a rescan finds no change', async () => {
+    const a = { id: 'skill:global:a', name: 'a' } as SkillhubSkill;
+    scan.mockResolvedValue({ success: true, skills: [a], sources: [] });
+    const first = await refresh();
+    scan.mockResolvedValue({ success: true, skills: [{ ...a }], sources: [] });
+    expect(await refresh()).toBe(first);
   });
 });

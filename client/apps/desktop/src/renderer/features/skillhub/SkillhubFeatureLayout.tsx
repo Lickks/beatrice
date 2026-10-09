@@ -29,6 +29,7 @@ const log = createLogger('SkillhubFeatureLayout');
 import {
   bootstrapSkillhub,
   refresh as refreshSkillhub,
+  rescanSkillhub,
   setSkillhubDataOwner,
   syncProjects,
   useSkillhub,
@@ -50,6 +51,15 @@ export function SkillhubFeatureLayout() {
   // v0.2.1: trigger batch sync whenever the skill list changes
   const { skills, syncResults, bootstrapped } = useSkillhub();
   useSkillSync(skills, cloudSyncEnabled);
+
+  // 必须排在下面 bootstrap 的 effect 之前：首次挂载时 bootstrapped 仍为 false，
+  // 这里不重复扫；之后每次进技能页（FadeSwitcher 会 remount 本 Layout）和窗口
+  // 回到前台都重扫，拿到应用外对技能目录的增删。
+  useEffect(() => {
+    rescanSkillhub();
+    window.addEventListener('focus', rescanSkillhub);
+    return () => window.removeEventListener('focus', rescanSkillhub);
+  }, []);
 
   // 一次性回填:server 端 authorId 是权威结论,把本地 registry 跟它对齐。两类:
   //   1) 没 registry 记录(老 publish 没主动建)

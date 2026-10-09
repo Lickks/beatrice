@@ -1,4 +1,4 @@
-// 技能开关：D-50。技能中心详情页的开关 → 刷新后保持；新会话的斜杠菜单跟着开关走。
+// 技能中心：D-50 详情页开关 → 刷新后保持、新会话斜杠菜单跟着走；D-51 应用外增删技能 → 切回技能中心即同步。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, closeMenus, detach, ensureFixtureProject, go, node, openNewDraftForProject, test,
@@ -58,5 +58,32 @@ test(acc.case('D-50', '技能中心关掉技能 → 刷新后仍关闭、斜杠�
     assert.equal(await slashMenuHas(project, name), true, '重新打开后斜杠菜单里应又出现');
   } finally {
     await n.must('skill_uninstall', { name });
+  }
+});
+
+/** 先切走再回到技能中心，返回列表里有没有这个技能。 */
+async function homeListHas(name) {
+  await go(page, '#/cc-agent/new');
+  await go(page, '#/skillhub');
+  const card = page.getByText(name, { exact: true });
+  return card.waitFor({ timeout: 15_000 }).then(() => true, () => false);
+}
+
+test(acc.case('D-51', '应用外装上 / 删掉技能 → 切回技能中心，列表里出现 / 消失'), async () => {
+  const n = await node();
+  const name = `acc-d51-${Date.now().toString(36)}`;
+  await go(page, '#/skillhub');
+  await page.getByText('远程个人技能').waitFor({ timeout: 30_000 });
+  await n.must('skill_install', { skill_md: `---\nname: ${name}\ndescription: acc D-51 占位技能\n---\n\n# ${name}\n`, name });
+  let installed = true;
+  try {
+    assert.equal(await homeListHas(name), true, '应用外装上的技能，切回技能中心后应出现在列表里');
+    await n.must('skill_uninstall', { name });
+    installed = false;
+    await go(page, '#/cc-agent/new');
+    await go(page, '#/skillhub');
+    await page.getByText(name, { exact: true }).waitFor({ state: 'detached', timeout: 15_000 });
+  } finally {
+    if (installed) await n.must('skill_uninstall', { name });
   }
 });
