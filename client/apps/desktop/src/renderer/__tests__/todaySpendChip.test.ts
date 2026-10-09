@@ -524,7 +524,7 @@ describe('shared usage-card provider projections', () => {
       t,
     );
     expect(card.windows[0].key).toBe('my-quota');
-    expect(card.windows[0].title).toBe('quotaCard.myQuotaLabel:{"used":"4.0k","limit":"10.0k"}');
+    expect(card.windows[0].title).toBe('quotaCard.myQuotaLabel:{"remaining":"6.0k","limit":"10.0k"}');
     expect(card.windows[0].announcements).toEqual({
       crit: 'quotaCard.myQuotaRejected',
       warn: 'quotaCard.myQuotaWarning',

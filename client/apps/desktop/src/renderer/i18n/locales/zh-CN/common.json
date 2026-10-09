@@ -4444,7 +4444,7 @@
     "waiting": "等待配额数据更新。",
     "windowsRegionLabel": "用量明细",
     "fiveHourLabel": "5 小时",
-    "myQuotaLabel": "我的额度（{{used}} / {{limit}}）",
+    "myQuotaLabel": "我的额度（剩余 {{remaining}} / {{limit}}）",
     "myQuotaRejected": "账号额度已用完，发送会被拒绝",
     "myQuotaWarning": "接近账号额度上限",
     "weeklyLabel": "周限",

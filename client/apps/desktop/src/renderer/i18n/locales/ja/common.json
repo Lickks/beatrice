@@ -4421,7 +4421,7 @@
     "waiting": "クォータデータの更新を待っています。",
     "windowsRegionLabel": "使用量の詳細",
     "fiveHourLabel": "5 時間",
-    "myQuotaLabel": "自分の割り当て（{{used}} / {{limit}}）",
+    "myQuotaLabel": "自分の割り当て（残り {{remaining}} / {{limit}}）",
     "myQuotaRejected": "アカウントの割り当てを使い切りました。送信は拒否されます",
     "myQuotaWarning": "アカウントの割り当て上限に近づいています",
     "weeklyLabel": "週間",
