@@ -157,21 +157,21 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(compact(source)).toContain(compact("isChatgptBridge ? 'openai-web' : 'app-server',"));
   });
 
-  it('shows the shared mobile Codex reset-credit summary for local and AWB-hosted Desktop sessions', () => {
+  it('shows the shared mobile Codex reset-credit summary for local Desktop sessions only', () => {
     // 主进程已有 authoritative read;Desktop renderer 需补齐 preload + 类型链路。
     expect(compact(preloadSource)).toContain(
       compact('getCodexRateLimits: (): Promise<MobileCodexRateLimitsResult>'),
     );
     expect(compact(preloadSource)).toContain(compact("ipcRenderer.invoke('maker:usage:codex-rate-limits')"));
     expect(compact(rendererTypesSource)).toContain(compact('getCodexRateLimits: () => Promise<'));
-    // 本机与 Beatrice Server 托管(AWB awb:// / ssh:// 项目)的 Codex OAuth 会话
-    // 读取账号数据;真实 SSH remote host / device-link 远程会话仍不张冠李戴。
+    // 重置额度读的是本机 codex 登录的账号:只有本机会话读。AWB 会话烧的是平台订阅,
+    // 真实 SSH remote host / device-link 烧的是对端账号,都不张冠李戴。
     expect(compact(source)).toContain(compact('const isAwbCodexSession ='));
     expect(compact(source)).toContain(
       compact("vendorKey === 'codex' && isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId)"),
     );
     expect(compact(source)).toContain(
-      compact('useCodexRateLimits(isCodexOauth && (!isAnyRemoteSession || isAwbCodexSession)'),
+      compact('useCodexRateLimits(isCodexOauth && !isAnyRemoteSession,'),
     );
     // 复用 Mobile 的中性汇总字段；Desktop 按当前界面语言渲染 label / 次数 / 本地时间。
     expect(compact(source)).toContain(compact('summarizeCodexRateLimitReset'));

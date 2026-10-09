@@ -916,8 +916,9 @@ export function TodaySpendChip({
     // 促销桶, 见 useAccountUsage.matchCodexBucketForModel)。
     modelId,
   );
+  // 重置额度来自本机 codex 登录的账号:AWB 会话烧的是平台订阅,不读。
   const { snapshot: codexRateLimits, refresh: refreshCodexRateLimits } = useCodexRateLimits(
-    isCodexOauth && (!isAnyRemoteSession || isAwbCodexSession),
+    isCodexOauth && !isAnyRemoteSession,
   );
   // xAI 限流快照同为本机 main 抓的 —— 远程会话(SSH / device-link)同样抑制,回落价值估算。
   const xaiRateLimit = useXaiRateLimit(usesXaiQuotaForm && !isAnyRemoteSession);
@@ -1337,7 +1338,8 @@ export function TodaySpendChip({
     if (!isAnyRemoteSession || allowRemoteAccountCard) {
       account = usesCodexQuotaForm
         ? buildCodexUsageCard(
-            accountUsage,
+            // credits 是平台账号的加购点数,AWB 用户充不了也用不上,不展示。
+            isAwbCodexSession && accountUsage ? { ...accountUsage, credits: undefined } : accountUsage,
             codexResetSummary,
             t,
             windowLabelNowMs,

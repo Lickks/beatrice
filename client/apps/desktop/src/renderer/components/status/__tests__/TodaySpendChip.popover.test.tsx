@@ -1123,6 +1123,19 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     ).toEqual(['60', '78']);
   });
 
+  it('订阅模式：不展示平台账号的 credits（用户充不了也用不上）', () => {
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    mocks.codexSnapshot = {
+      planType: 'plus',
+      primary: { usedPercent: 22, windowMinutes: 300 },
+      credits: { hasCredits: false, unlimited: false, balance: '0' },
+    };
+    renderAwbCodexChip();
+    act(() => screen.getByRole('button', { name: '用量明细' }).focus());
+    const card = screen.getByTestId('quota-hover-card');
+    expect(within(card).queryByText(/todaySpend\.codex\.(creditsLine|balanceDepleted)/)).toBeNull();
+  });
+
   it('AWB Claude 订阅：每收尾一轮向节点要一次额度，同一轮重渲染不重复要', () => {
     mocks.awbClaudeAvailable = true;
     const chip = () => (
