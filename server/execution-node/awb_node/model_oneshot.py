@@ -25,7 +25,9 @@ views — desktop usage page, 5-hour token quota — leave it out entirely: it i
 product's own bookkeeping, not something the user asked for or should pay for.
 
 The auth branch mirrors ``model_connection_test`` — subscription OAuth or the
-platform gateway key, per engine.
+platform gateway key, per engine. Codex subscription posts straight to
+chatgpt.com with the platform's mounted ChatGPT login, the same endpoint and
+headers codex itself uses — no node-side forwarding layer.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ import urllib.request
 from typing import Any
 
 from awb_common.engine import DEFAULT_ENGINE, ENGINE_CODEX, VALID_ENGINES, engine_auth
+from awb_common.engine import codex_auth
 from awb_common.engine import models as modelsmod
 from awb_common.admin import platform_settings as platset
 from awb_common.store.base import Store
@@ -61,11 +64,18 @@ MAX_MODEL_ATTEMPTS = 3
 #: 换个模型有可能好的失败。auth_invalid(401/403)、bad_params 换谁都一样,不重试。
 RETRYABLE_CODES = frozenset({"upstream_failed", "upstream_unreachable"})
 
-#: 三条 wire:Claude 网关与 Claude 订阅(直连 Anthropic 官方)都讲 Messages,只差能不能
-#: 关思考;Codex 讲 Responses。
+#: 四条 wire:Claude 网关与 Claude 订阅(直连 Anthropic 官方)都讲 Messages,只差能不能
+#: 关思考;Codex 网关讲 Responses;Codex 订阅也讲 Responses,但 chatgpt.com 那个端点
+#: 只收流式(非流式实测 400「Stream must be set to true」),请求与响应都要另写。
 WIRE_MESSAGES = "messages"
 WIRE_ANTHROPIC = "anthropic"
 WIRE_RESPONSES = "responses"
+WIRE_CHATGPT = "chatgpt"
+_RESPONSES_WIRES = frozenset({WIRE_RESPONSES, WIRE_CHATGPT})
+
+#: Codex 订阅的辅助调用固定低推理:轻量档(luna)默认就会先想几十个 token,标题这类
+#: 碎活不需要,而这份订阅额度是全平台共用的。
+CHATGPT_REASONING = {"effort": "low"}
 
 #: 网关的 Messages wire 上固定关掉思考。推理模型(网关里的 DeepSeek 档等)默认先写
 #: reasoning_content,预算被思考吃光后一个 text block 都不吐 —— 同一段标题素材实测过半
@@ -129,7 +139,7 @@ def resolve_model_candidates(
     - 调用方**显式指定**模型(Auto 审阅用会话自己的模型)→ 只有它,不兜底:
       偷偷换一个模型去裁决会得出与会话不符的结论。
     - 否则:管理端指定的辅助模型排头,其后网关清单里的轻量档(flash / lite /
-      mini / haiku / nano),再其后其余模型。
+      mini / haiku / nano / luna),再其后其余模型。
 
     候选只从**该引擎**的目录里取,辅助模型标记也只读该引擎那一份 —— 两个引擎的
     标记在存储上各存一个(``model_overrides`` 主键含 engine),读错就会让 Codex
@@ -169,14 +179,15 @@ def _oneshot_target(engine: str) -> tuple[str, dict[str, str], str]:
 
     Claude:订阅模式直连 Anthropic 官方;网关模式走平台网关,两者都是 Messages 协议。
     Codex:网关模式走平台网关的 Responses 协议(与 Claude 同一个 base/key,只换路径与
-    协议);订阅模式**未落地**,如实报错而不是悄悄改用 Claude —— 那会让 Codex 会话
-    的碎活花掉平台的 Claude 凭证,正是本模块要修掉的那件事。
+    协议);订阅模式用节点挂载的平台 ChatGPT 登录直连 chatgpt.com。
     """
     if engine == ENGINE_CODEX:
         if engine_auth.get_mode(ENGINE_CODEX) == engine_auth.MODE_SUBSCRIPTION:
-            raise OneShotError(
-                "codex subscription oneshot is not implemented", "upstream_unreachable", 503
-            )
+            try:
+                login = codex_auth.current_login()
+            except Exception as exc:  # noqa: BLE001 —— 凭证读取失败一律当作不可用
+                raise OneShotError(f"codex subscription auth unavailable: {exc}", "auth_invalid", 503) from exc
+            return _chatgpt_target(login)
         base = platset.gateway_base()
         key = platset.gateway_api_key()
         if not base:
@@ -235,11 +246,54 @@ def _oneshot_target(engine: str) -> tuple[str, dict[str, str], str]:
     )
 
 
+def _chatgpt_target(login: dict[str, Any]) -> tuple[str, dict[str, str], str]:
+    """Codex 订阅端点。请求头照 codex 自己(与上游 Cindy 的订阅辅助通道同一组)。"""
+    return (
+        codex_auth.OPENAI_BASE_URL + "/responses",
+        {
+            "Accept": "text/event-stream",
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {login['accessToken']}",
+            "chatgpt-account-id": login["accountId"],
+            "OpenAI-Beta": "responses=experimental",
+            "originator": "codex_cli_rs",
+        },
+        WIRE_CHATGPT,
+    )
+
+
+def _parse_sse(raw: bytes) -> dict[str, Any]:
+    """chatgpt.com 的 SSE 流归一成 Responses 的非流式形状,后面取正文、记账共用一套。"""
+    text: list[str] = []
+    usage: Any = None
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if not line.startswith("data:"):
+            continue
+        try:
+            event = json.loads(line[5:])
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "response.output_text.delta":
+            text.append(str(event.get("delta") or ""))
+        elif kind == "response.completed":
+            usage = (event.get("response") or {}).get("usage")
+        elif kind in ("response.failed", "error"):
+            log.warning("oneshot chatgpt stream failed: %s", json.dumps(event)[:512])
+            raise OneShotError("model request failed", "upstream_failed", 502)
+    return {
+        "output": [{"type": "message", "content": [{"type": "output_text", "text": "".join(text)}]}],
+        "usage": usage,
+    }
+
+
 def _extract_text(payload: Any, wire: str = WIRE_MESSAGES) -> str:
     """从响应体取正文。两条 wire 的正文位置不同,取错就是空串。"""
     if not isinstance(payload, dict):
         return ""
-    if wire == WIRE_RESPONSES:
+    if wire in _RESPONSES_WIRES:
         parts: list[str] = []
         for item in payload.get("output") or []:
             if not isinstance(item, dict):
@@ -277,6 +331,20 @@ def _dispatch(
             "tools": [],
             "store": False,
         }
+    elif wire == WIRE_CHATGPT:
+        # 不带 max_output_tokens:上游 Cindy 记录过这个私有端点对它回 400;输出长度
+        # 由 MAX_OUTPUT_CHARS 截断兜底。
+        body = {
+            "model": request_model,
+            "instructions": "",
+            "input": [
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}
+            ],
+            "tools": [],
+            "reasoning": CHATGPT_REASONING,
+            "store": False,
+            "stream": True,
+        }
     else:
         body = {
             "model": request_model,
@@ -309,6 +377,8 @@ def _dispatch(
 
     if len(raw) > MAX_RESPONSE_BYTES:
         raise OneShotError("model response too large", "upstream_failed", 502)
+    if wire == WIRE_CHATGPT:
+        return _parse_sse(raw)
     try:
         return json.loads(raw.decode("utf-8", errors="replace"))
     except ValueError as exc:
@@ -340,7 +410,7 @@ def _record_usage(
         output_tokens = int(usage.get("output_tokens") or 0)
         cache_read_tokens = int(usage.get("cache_read_input_tokens") or 0)
         cache_creation_tokens = int(usage.get("cache_creation_input_tokens") or 0)
-        if wire == WIRE_RESPONSES:
+        if wire in _RESPONSES_WIRES:
             details = usage.get("input_tokens_details")
             if isinstance(details, dict):
                 cache_read_tokens = int(details.get("cached_tokens") or 0)
@@ -388,7 +458,20 @@ def run_oneshot(
     last_error: OneShotError | None = None
     for attempt, request_model in enumerate(candidates):
         try:
-            payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire)
+            try:
+                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire)
+            except OneShotError as exc:
+                if exc.code != "auth_invalid" or wire != WIRE_CHATGPT:
+                    raise
+                # 平台登录被宿主机 CLI 换代或吊销:让 codex 续期一次再试同一个模型,
+                # 与 daemon 遇 401 找 Server 要新 token 同口径。
+                renewed = codex_auth.refresh(
+                    stale_access_token=headers["Authorization"].removeprefix("Bearer ")
+                )
+                if renewed is None:
+                    raise
+                url, headers, wire = _chatgpt_target(renewed)
+                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire)
             text = _extract_text(payload, wire)
             if not text:
                 raise OneShotError("model returned an empty response", "upstream_failed", 502)

@@ -129,14 +129,14 @@ def effort_ids_for_engine(engine: str = DEFAULT_ENGINE) -> tuple[str, ...]:
 # 按模型 id 的启发式档位兜底（网关 capabilities 缺失时）。轻量模型(flash / lite /
 # mini / haiku / nano)给三段，其余按当代旗舰给五段 —— 与桌面端
 # model-discovery/anthropic 的 fallbackEffortBaseline 同策略。
-_LITE_MODEL_PATTERN = re.compile(r"(?:flash|lite|mini|haiku|nano)\b")
+_LITE_MODEL_PATTERN = re.compile(r"(?:flash|lite|mini|haiku|nano|luna)\b")
 HEURISTIC_FULL_EFFORTS: list[str] = ["low", "medium", "high", "xhigh", "max"]
 HEURISTIC_LITE_EFFORTS: list[str] = ["low", "medium", "high"]
 DEFAULT_EFFORT = "medium"
 
 
 def is_lite_model(model_id: str) -> bool:
-    """轻量档模型（flash / lite / mini / haiku / nano）。"""
+    """轻量档模型（flash / lite / mini / haiku / nano / luna）。"""
     return bool(_LITE_MODEL_PATTERN.search((model_id or "").lower()))
 
 

@@ -317,3 +317,16 @@ def test_x09_subscription_codex_catalog_refresh(cp: Cp, codex_subscription: None
     assert not meta.get("loading"), f"120s 内没收敛: {meta}"
     assert not meta.get("stale") and not meta.get("last_error"), meta
     assert (settings.get("codex_catalog") or {}).get("models"), settings.get("codex_catalog")
+
+
+@pytest.mark.case("X-10")
+@pytest.mark.weekly
+def test_x10_subscription_auxiliary_title(me: Node, codex_subscription: None) -> None:
+    result = me.must(
+        "model_oneshot",
+        {"agent": "codex", "prompt": "为这段对话起一个不超过 10 个字的标题，只输出标题：帮我修复登录页的空指针"},
+    )
+    assert str(result.get("text") or "").strip(), result
+    catalog = {m["id"] for m in me.must("agent_capabilities", {"agent": "codex"})["availableModels"]}
+    assert result["model"] in catalog, (result["model"], sorted(catalog))
+    assert "luna" in result["model"], f"没挑轻量档: {result['model']}"

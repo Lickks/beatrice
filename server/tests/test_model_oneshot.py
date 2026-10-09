@@ -451,30 +451,151 @@ def test_codex_speaks_the_responses_wire(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "input" in bodies[0]
 
 
-def test_codex_subscription_fails_closed_instead_of_using_claude(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Codex 订阅模式的目录/凭证未落地 —— 如实报错，不许悄悄改用 Claude 凭证。"""
+_SUB_LOGIN = {"accessToken": "tok-1", "accountId": "acct-1", "planType": "plus", "expiresAt": None}
+
+
+def _codex_subscription(monkeypatch: pytest.MonkeyPatch, logins: list[dict[str, Any]]) -> None:
+    """Codex 切订阅、Claude 仍是网关;平台登录依次给出 ``logins``。"""
     monkeypatch.setattr(
         model_oneshot.engine_auth,
         "get_mode",
         lambda engine="claude": "claude_subscription" if engine == "codex" else "gateway",
     )
-    monkeypatch.setattr(model_oneshot.platset, "gateway_base", lambda: "http://gw")
-    monkeypatch.setattr(model_oneshot.platset, "gateway_api_key", lambda: "k")
+    monkeypatch.setattr(model_oneshot.codex_auth, "current_login", lambda: logins[0])
     monkeypatch.setattr(
-        model_oneshot.modelsmod, "list_models", lambda **_: {"models": [{"id": "gpt-5.6-sol"}]}
+        model_oneshot.modelsmod,
+        "list_models",
+        lambda **_: {"models": [{"id": "gpt-6-astra"}, {"id": "gpt-6-sol"}, {"id": "gpt-6-luna"}]},
     )
-    monkeypatch.setattr(model_oneshot.modelsmod, "gateway_model_ids", lambda: ["gpt-5.6-sol"])
+
+
+def _sse(*events: dict[str, Any]) -> bytes:
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+class _Raw:
+    def __init__(self, raw: bytes) -> None:
+        self.raw = raw
+
+    def __enter__(self) -> "_Raw":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def read(self, _n: int) -> bytes:
+        return self.raw
+
+
+_TITLE_STREAM = _sse(
+    {"type": "response.created"},
+    {"type": "response.output_text.delta", "delta": "修复"},
+    {"type": "response.output_text.delta", "delta": "空指针"},
+    {
+        "type": "response.completed",
+        "response": {
+            "usage": {"input_tokens": 31, "input_tokens_details": {"cached_tokens": 1}, "output_tokens": 11}
+        },
+    },
+)
+
+
+def test_codex_subscription_streams_from_chatgpt_with_the_platform_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """订阅模式直连 chatgpt.com:必须流式、低推理、轻量档打头,正文与用量从 SSE 里取。"""
+    _codex_subscription(monkeypatch, [_SUB_LOGIN])
+    seen: list[Any] = []
+
+    def _urlopen(request: Any, **_k: Any) -> _Raw:
+        seen.append(request)
+        return _Raw(_TITLE_STREAM)
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+    store = _Store()
+
+    result = run_oneshot(store, _operator(), prompt="hi", engine="codex")
+
+    assert result["text"] == "修复空指针"
+    assert result["model"] == "gpt-6-luna"
+    (request,) = seen
+    assert request.full_url == "https://chatgpt.com/backend-api/codex/responses"
+    headers = {k.lower(): v for k, v in request.header_items()}
+    assert headers["authorization"] == "Bearer tok-1"
+    assert headers["chatgpt-account-id"] == "acct-1"
+    body = json.loads(request.data.decode())
+    assert body["stream"] is True
+    assert body["reasoning"] == {"effort": "low"}
+    assert "max_output_tokens" not in body
+    assert store.calls[0]["engine"] == "codex"
+    assert (store.calls[0]["input_tokens"], store.calls[0]["cache_read_tokens"]) == (30, 1)
+
+
+def test_codex_subscription_renews_the_login_once_on_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    """平台 token 被换代:续期一次后用新 token 重试同一个模型,而不是换模型或报错。"""
+    _codex_subscription(monkeypatch, [_SUB_LOGIN])
+    renewed = {**_SUB_LOGIN, "accessToken": "tok-2"}
+    stale: list[Any] = []
+    monkeypatch.setattr(
+        model_oneshot.codex_auth,
+        "refresh",
+        lambda *, stale_access_token: stale.append(stale_access_token) or renewed,
+    )
+    tokens: list[str] = []
+
+    def _urlopen(request: Any, **_k: Any) -> _Raw:
+        tokens.append(dict(request.header_items())["Authorization"])
+        if len(tokens) == 1:
+            raise model_oneshot.urllib.error.HTTPError(
+                request.full_url, 401, "unauthorized", {}, io.BytesIO(b"{}")
+            )
+        return _Raw(_TITLE_STREAM)
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+
+    result = run_oneshot(_Store(), _operator(), prompt="hi", engine="codex")
+
+    assert result["model"] == "gpt-6-luna"
+    assert stale == ["tok-1"]
+    assert tokens == ["Bearer tok-1", "Bearer tok-2"]
+
+
+def test_codex_subscription_stream_failure_falls_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    """流里报 response.failed 算上游失败:换下一个候选,而不是把空串当标题。"""
+    _codex_subscription(monkeypatch, [_SUB_LOGIN])
+    models: list[str] = []
+
+    def _urlopen(request: Any, **_k: Any) -> _Raw:
+        models.append(json.loads(request.data.decode())["model"])
+        if len(models) == 1:
+            return _Raw(_sse({"type": "response.failed", "response": {"error": {"code": "x"}}}))
+        return _Raw(_TITLE_STREAM)
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+
+    result = run_oneshot(_Store(), _operator(), prompt="hi", engine="codex")
+
+    assert models == ["gpt-6-luna", "gpt-6-astra"]
+    assert result["text"] == "修复空指针"
+
+
+def test_codex_subscription_without_a_login_never_uses_claude(monkeypatch: pytest.MonkeyPatch) -> None:
+    """节点没挂平台 ChatGPT 登录:如实报认证不可用,不许悄悄改用 Claude 或网关凭证。"""
+    _codex_subscription(monkeypatch, [_SUB_LOGIN])
+
+    def _no_login() -> Any:
+        raise model_oneshot.codex_auth.CodexAuthError("missing", "codex_subscription_not_configured")
+
+    monkeypatch.setattr(model_oneshot.codex_auth, "current_login", _no_login)
 
     def _urlopen(*_a: Any, **_k: Any) -> Any:  # pragma: no cover - 不该被调用
-        raise AssertionError("codex subscription must not dispatch a request")
+        raise AssertionError("must not dispatch without a platform login")
 
     monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
 
     with pytest.raises(OneShotError) as e:
         run_oneshot(_Store(), _operator(), prompt="hi", engine="codex")
-    assert e.value.code == "upstream_unreachable"
+    assert e.value.code == "auth_invalid"
 
 
 def test_unknown_engine_is_rejected() -> None:

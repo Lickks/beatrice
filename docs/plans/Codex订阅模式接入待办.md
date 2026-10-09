@@ -3,7 +3,7 @@
 **状态：** 已接入（2026-10-08），待 lab 验收。S1–S9 均已落地；额度共享、账号条款两项风险已认下；出口必须直连 chatgpt.com，不在节点加转发层。真账号：测试机 `10.0.9.217` 宿主机 devops 用户 `codex login` 的一个 ChatGPT Plus，lab 只挂给节点 A。
 **相关决策：** [`ADR-0012`](../adr/0012-Codex引擎接入AWB.md)（第 3、4 条与订阅模式实测结论已按本方案改写）。
 
-**现状：** 运维在宿主机 `codex login` 一次，挂进节点，管理端点「同步 / 验证」即可让所有 operator 的 Codex 会话走平台订阅。token 不落 operator 能碰的盘、不进 env，daemon socket 只有 Server 连得上，过期由 codex 回头找平台要，出口钉死在 chatgpt.com，用户能看到订阅余量。Codex 订阅模式下的辅助一次性调用（起标题等，`model_oneshot.py`）仍报未实现。
+**现状：** 运维在宿主机 `codex login` 一次，挂进节点，管理端点「同步 / 验证」即可让所有 operator 的 Codex 会话走平台订阅。token 不落 operator 能碰的盘、不进 env，daemon socket 只有 Server 连得上，过期由 codex 回头找平台要，出口钉死在 chatgpt.com，用户能看到订阅余量。起标题等辅助一次性调用（`model_oneshot.py`）用平台登录直连 chatgpt.com，默认取 luna 轻量档。
 
 ## 已实测的事实（2026-09-30，宿主机 codex-cli 0.159.2，真 Plus 账号）
 
@@ -29,6 +29,7 @@ E1–E3 一并回答了 ADR-0012 的三项原始实测前置（派生凭证能�
 | E11 | 现状下 agent 连得上 daemon socket：sandbox 内 `/tmp/codex-daemon-<uid>/` 可列目录，`connect()` 成功。叠加 E10，agent 写几行脚本就能拿走 token | 经 `/codex-app-server` 桥开一轮 Codex 会话，让 agent 跑 AF_UNIX connect 探针 |
 | E12 | daemon 就绪后把 socket 目录改成 `root:root 0700`：**同一个 daemon 进程不受影响**，Server（root）经桥照常开线程、对话、执行命令，空闲 4 分钟后再发仍正常；agent 列目录、`connect()` 均 `EACCES` | 对活 daemon 的目录 chown 后重复 E11 的会话 |
 | E13 | 目录为 root 时 daemon 退出，下一次桥连接由现有 `prepare_daemon_tmp_dir` 把目录交还 operator，新 daemon 覆盖旧 socket 文件重绑成功；`codex.log` 无新增报错 | pkill daemon 后再开一轮 |
+| E14 | 节点拿平台登录直接 POST `chatgpt.com/backend-api/codex/responses` 能出字，1.6–2.5 s；只收流式（非流式回 400「Stream must be set to true」），`instructions` 可空；gpt-5.6-luna 默认会先推理几十个 token，`reasoning.effort=low` 归零 | 2026-10-09 lab 节点 A，gpt-6-astra / gpt-6-luna / gpt-5.6-luna 实打 |
 
 ## 参照了什么
 
