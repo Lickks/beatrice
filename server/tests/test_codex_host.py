@@ -767,6 +767,92 @@ def test_scan_codex_refusal_ignores_other_failure_reasons() -> None:
     assert codex_host.scan_codex_refusal(frame) is None
 
 
+def _failed_turn_frame(error: dict) -> str:
+    return json.dumps(
+        {
+            "method": "turn/completed",
+            "params": {
+                "threadId": "thread-abc",
+                "turn": {"id": "turn-1", "status": "failed", "error": error},
+            },
+        }
+    )
+
+
+def test_scan_codex_refusal_detects_misalignment_policy_violation() -> None:
+    frame = _failed_turn_frame(
+        {
+            "message": "This request was blocked due to a misalignment policy violation.",
+            "codexErrorInfo": "misalignmentPolicyViolation",
+        }
+    )
+    assert codex_host.scan_codex_refusal(frame) == {
+        "session_id": "thread-abc",
+        "category": "misalignmentPolicyViolation",
+        "explanation": "This request was blocked due to a misalignment policy violation.",
+        "model": "",
+    }
+
+
+def test_scan_codex_refusal_detects_bio_policy_collapsed_to_other() -> None:
+    """codex v2 协议把 BioPolicy 压成了 codexErrorInfo=other,只能靠 codex-api
+    的兜底文案认。文案钉在这里:codex 改了措辞,这条会红。"""
+    frame = _failed_turn_frame(
+        {
+            "message": "This content was flagged for possible biological risk.",
+            "codexErrorInfo": "other",
+        }
+    )
+    hit = codex_host.scan_codex_refusal(frame)
+    assert hit is not None
+    assert hit["category"] == "bioPolicy"
+    assert hit["explanation"] == "This content was flagged for possible biological risk."
+
+
+def test_scan_codex_refusal_ignores_other_without_bio_message() -> None:
+    frame = _failed_turn_frame({"message": "something went wrong", "codexErrorInfo": "other"})
+    assert codex_host.scan_codex_refusal(frame) is None
+
+
+def test_scan_codex_refusal_ignores_object_error_info() -> None:
+    """带参数的变体在 wire 上是单键对象,不能炸、也不是拒答。"""
+    frame = _failed_turn_frame(
+        {"message": "boom", "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 502}}}
+    )
+    assert codex_host.scan_codex_refusal(frame) is None
+
+
+def test_scan_codex_refusal_detects_high_risk_cyber_reroute() -> None:
+    frame = json.dumps(
+        {
+            "method": "model/rerouted",
+            "params": {
+                "threadId": "thread-abc",
+                "turnId": "turn-1",
+                "fromModel": "gpt-5.3-codex",
+                "toModel": "gpt-5.2",
+                "reason": "highRiskCyberActivity",
+            },
+        }
+    )
+    assert codex_host.scan_codex_refusal(frame) == {
+        "session_id": "thread-abc",
+        "category": "highRiskCyberActivity",
+        "explanation": "rerouted gpt-5.3-codex -> gpt-5.2",
+        "model": "gpt-5.3-codex",
+    }
+
+
+def test_scan_codex_refusal_ignores_unknown_reroute_reason() -> None:
+    frame = json.dumps(
+        {
+            "method": "model/rerouted",
+            "params": {"threadId": "thread-abc", "fromModel": "a", "toModel": "b", "reason": "capacity"},
+        }
+    )
+    assert codex_host.scan_codex_refusal(frame) is None
+
+
 def test_scan_codex_refusal_ignores_non_turn_completed_and_malformed() -> None:
     assert codex_host.scan_codex_refusal('{"method":"turn/started","params":{}}') is None
     assert codex_host.scan_codex_refusal("not json") is None

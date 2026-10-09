@@ -298,30 +298,26 @@ _CODEX_QUOTA_MESSAGE_PREFIX = f"[{QUOTA_EXCEEDED_CODE}] "
 
 # ── 拒答检测:codex 协议里没有 Claude 那种独立分类器结构 ──────────────────
 #
-# Claude 的 ccmgr.scan_refusals() 认的是 Anthropic 自己classifier 产出的
-# ``message.stop_details == {"type": "refusal", "category": ..., ...}``——
-# 一段跟模型输出完全独立、协议保证的结构化字段。codex 没有这一层:
-# 2026-09 调研确认 codex-rs 的 ``ContentItem`` 枚举只有
-# InputText/InputImage/InputAudio/OutputText 四种,没有 Refusal 变体
-# (github.com/openai/codex 的 protocol/src/models.rs);上游 issue #4297
-# 也证实模型的拒答文本就是一条普通 agentMessage,harness 把它当成正常完成
-# 的 turn,不做特殊标记。本仓 client 侧已实测过的 item 类型枚举
-# (packages/maker-core/src/agents/codex/translator.ts)同样没有 refusal
-# case,印证协议里确实没有这个概念——所以这里**不**照抄 Claude 的字段名去
-# 匹配一个不存在的结构,也不做「文本关键词命中」这种会跟正常聊天内容
-# 混淆的猜测式匹配(ccmgr 自己的
-# test_chat_text_mentioning_refusal_is_not_detected 就是在防这类假阳性)。
+# Claude 的 ccmgr.scan_refusals() 认的是 Anthropic 分类器产出的
+# ``message.stop_details == {"type": "refusal", ...}``。codex 没有这一层:模型
+# 自己说的拒答就是一条普通 agentMessage,协议不做标记,这里也不做文本关键词
+# 匹配(会跟正常聊天内容混淆)。只认 OpenAI 安全策略在 app-server v2 协议里的
+# 结构化落点(对照 codex rust-v0.158.0):
 #
-# 协议里唯一 schema 承诺的稳定拒答信号,是 OpenAI Responses API 自己的
-# 安全策略分类在 codex-rs 里的结构化落点:``turn/completed`` 通知里
-# ``turn.status == "failed"`` + ``turn.error.codexErrorInfo == "cyberPolicy"``
-# ——``CodexErrorInfo`` 是 schema 正本
-# ``codex-rs/app-server-protocol/schema/json/v2/ErrorNotification.json``
-# 转录到 ``agents/codex/app-server/protocol.ts`` 的稳定契约,不是文案匹配
-# (那份文件本身的注释也解释了为什么不能用 ``error.message``:那是硬编码的
-# 用户可见文案,不是 API 契约)。其余拒答类别目前没有结构化信号,只能落在
-# agentMessage 纯文本里,协议层面无法可靠区分,不在本函数范围内。
-_CODEX_REFUSAL_ERROR_INFO = "cyberPolicy"
+# - ``turn/completed`` 且 ``turn.status == "failed"``,``turn.error.codexErrorInfo``
+#   是 ``cyberPolicy`` / ``misalignmentPolicyViolation``(``v2/shared.rs`` 的
+#   ``CodexErrorInfo``,schema 承诺的稳定契约)。
+# - 生物安全拒答:core 里是 ``BioPolicy``,但 v2 把它压成了 ``other``
+#   (``v2/shared.rs`` 的 From 实现),没有结构化信号可用,只能在 ``other`` 里
+#   再认 codex-api 的报错文案(``sse/responses.rs`` 对 ``bio_policy`` 的兜底文案,
+#   上游服务端给的 message 也是这句)。codex 改了措辞这里会漏,单测钉住了文案。
+# - ``model/rerouted`` 且 ``reason == "highRiskCyberActivity"``:账号被标记为
+#   高风险网络安全行为,这一轮被改发到备用模型、照常完成。订阅模式下全员共用
+#   一个 ChatGPT 账号,这条是账号级风险,同样记一笔。
+_CODEX_REFUSAL_ERROR_INFOS = frozenset({"cyberPolicy", "misalignmentPolicyViolation"})
+_CODEX_BIO_POLICY_CATEGORY = "bioPolicy"
+_CODEX_BIO_POLICY_MARK = "flagged for possible biological risk"
+_CODEX_REROUTE_REASONS = frozenset({"highRiskCyberActivity"})
 
 
 def inject_operator_path_policy(frame: dict[str, Any], path: str) -> bool:
@@ -356,21 +352,46 @@ def scan_codex_refusal(text: str) -> dict[str, str] | None:
         frame = json.loads(text)
     except (ValueError, TypeError):
         return None
-    if not isinstance(frame, dict) or frame.get("method") != "turn/completed":
+    if not isinstance(frame, dict):
         return None
     params = frame.get("params")
     if not isinstance(params, dict):
+        return None
+    method = frame.get("method")
+    if method == "model/rerouted":
+        reason = params.get("reason")
+        if not isinstance(reason, str) or reason not in _CODEX_REROUTE_REASONS:
+            return None
+        from_model = str(params.get("fromModel") or "")
+        return {
+            "session_id": str(params.get("threadId") or ""),
+            "category": reason,
+            "explanation": f"rerouted {from_model} -> {params.get('toModel') or ''}",
+            "model": from_model,
+        }
+    if method != "turn/completed":
         return None
     turn = params.get("turn")
     if not isinstance(turn, dict) or turn.get("status") != "failed":
         return None
     error = turn.get("error")
-    if not isinstance(error, dict) or error.get("codexErrorInfo") != _CODEX_REFUSAL_ERROR_INFO:
+    if not isinstance(error, dict):
+        return None
+    # 带参数的变体在 wire 上是单键对象(不可哈希),只有字符串变体才可能是拒答。
+    info = error.get("codexErrorInfo")
+    if not isinstance(info, str):
+        return None
+    message = str(error.get("message") or "")
+    if info in _CODEX_REFUSAL_ERROR_INFOS:
+        category = info
+    elif info == "other" and _CODEX_BIO_POLICY_MARK in message:
+        category = _CODEX_BIO_POLICY_CATEGORY
+    else:
         return None
     return {
         "session_id": str(params.get("threadId") or ""),
-        "category": _CODEX_REFUSAL_ERROR_INFO,
-        "explanation": str(error.get("additionalDetails") or error.get("message") or ""),
+        "category": category,
+        "explanation": str(error.get("additionalDetails") or message),
         # codex 的 turn/completed 通知不带 model 字段(usage 也是走单独的
         # thread/tokenUsage/updated 通知)——协议里确实没有,如实留空,不
         # 硬凑一个假值。
