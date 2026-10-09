@@ -73,9 +73,6 @@ WIRE_RESPONSES = "responses"
 WIRE_CHATGPT = "chatgpt"
 _RESPONSES_WIRES = frozenset({WIRE_RESPONSES, WIRE_CHATGPT})
 
-#: Codex 订阅的辅助调用固定低推理:轻量档(luna)默认就会先想几十个 token,标题这类
-#: 碎活不需要,而这份订阅额度是全平台共用的。
-CHATGPT_REASONING = {"effort": "low"}
 
 #: 网关的 Messages wire 上固定关掉思考。推理模型(网关里的 DeepSeek 档等)默认先写
 #: reasoning_content,预算被思考吃光后一个 text block 都不吐 —— 同一段标题素材实测过半
@@ -317,6 +314,7 @@ def _dispatch(
     prompt: str,
     max_tokens: Any,
     wire: str = WIRE_MESSAGES,
+    reasoning_effort: str | None = None,
 ) -> Any:
     """一次补全调用,返回已解析的 payload。失败一律抛 OneShotError。"""
     if wire == WIRE_RESPONSES:
@@ -341,10 +339,11 @@ def _dispatch(
                 {"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}
             ],
             "tools": [],
-            "reasoning": CHATGPT_REASONING,
             "store": False,
             "stream": True,
         }
+        if reasoning_effort:
+            body["reasoning"] = {"effort": reasoning_effort}
     else:
         body = {
             "model": request_model,
@@ -383,6 +382,25 @@ def _dispatch(
         return json.loads(raw.decode("utf-8", errors="replace"))
     except ValueError as exc:
         raise OneShotError("model returned invalid JSON", "upstream_failed", 502) from exc
+
+
+def _lowest_efforts(operator: Any, engine: str) -> dict[str, str]:
+    """每个模型自己声明的最低推理档。
+
+    Codex 订阅的辅助调用压到最低档:轻量档(luna)默认会先想几十个 token,标题这类碎活
+    不需要,而这份订阅额度全平台共用。Responses 没有「关闭思考」这个值(``none`` 实测
+    被收下,但目录里没有一个模型声明它),所以只发目录里声明过的档 —— 与会话发档位
+    同一份真值。写死某一档会在下一代模型不认它时让所有候选一起 400,Claude 订阅的
+    ``thinking: disabled`` 就是这么把 AI 命名整体打挂的。目录里没有档位的模型不带。
+    """
+    order = modelsmod.effort_ids_for_engine(engine)
+    lowest: dict[str, str] = {}
+    for m in _catalog(operator, engine)[0]:
+        declared = set(m.get("efforts") or [])
+        effort = next((e for e in order if e in declared), None)
+        if effort:
+            lowest[str(m.get("id") or "")] = effort
+    return lowest
 
 
 def _clamp_max_tokens(value: Any) -> int:
@@ -453,13 +471,15 @@ def run_oneshot(
         None if model is None else str(model), operator, engine
     )[:MAX_MODEL_ATTEMPTS]
     url, headers, wire = _oneshot_target(engine)
+    efforts = _lowest_efforts(operator, engine) if wire == WIRE_CHATGPT else {}
     started = time.monotonic()
 
     last_error: OneShotError | None = None
     for attempt, request_model in enumerate(candidates):
         try:
+            effort = efforts.get(request_model)
             try:
-                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire)
+                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire, effort)
             except OneShotError as exc:
                 if exc.code != "auth_invalid" or wire != WIRE_CHATGPT:
                     raise
@@ -471,7 +491,7 @@ def run_oneshot(
                 if renewed is None:
                     raise
                 url, headers, wire = _chatgpt_target(renewed)
-                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire)
+                payload = _dispatch(url, headers, request_model, prompt, max_tokens, wire, effort)
             text = _extract_text(payload, wire)
             if not text:
                 raise OneShotError("model returned an empty response", "upstream_failed", 502)

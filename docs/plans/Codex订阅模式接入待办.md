@@ -29,7 +29,7 @@ E1–E3 一并回答了 ADR-0012 的三项原始实测前置（派生凭证能�
 | E11 | 现状下 agent 连得上 daemon socket：sandbox 内 `/tmp/codex-daemon-<uid>/` 可列目录，`connect()` 成功。叠加 E10，agent 写几行脚本就能拿走 token | 经 `/codex-app-server` 桥开一轮 Codex 会话，让 agent 跑 AF_UNIX connect 探针 |
 | E12 | daemon 就绪后把 socket 目录改成 `root:root 0700`：**同一个 daemon 进程不受影响**，Server（root）经桥照常开线程、对话、执行命令，空闲 4 分钟后再发仍正常；agent 列目录、`connect()` 均 `EACCES` | 对活 daemon 的目录 chown 后重复 E11 的会话 |
 | E13 | 目录为 root 时 daemon 退出，下一次桥连接由现有 `prepare_daemon_tmp_dir` 把目录交还 operator，新 daemon 覆盖旧 socket 文件重绑成功；`codex.log` 无新增报错 | pkill daemon 后再开一轮 |
-| E14 | 节点拿平台登录直接 POST `chatgpt.com/backend-api/codex/responses` 能出字，1.6–2.5 s；只收流式（非流式回 400「Stream must be set to true」），`instructions` 可空；gpt-5.6-luna 默认会先推理几十个 token，`reasoning.effort=low` 归零 | 2026-10-09 lab 节点 A，gpt-6-astra / gpt-6-luna / gpt-5.6-luna 实打 |
+| E14 | 节点拿平台登录直接 POST `chatgpt.com/backend-api/codex/responses` 能出字，1.6–2.5 s；只收流式（非流式回 400「Stream must be set to true」），`instructions` 可空；gpt-5.6-luna 默认会先推理几十个 token，`reasoning.effort=low` 归零；`none` 也被收下，但六个订阅模型在 `model/list` 里声明的最低档都是 low | 2026-10-09 lab 节点 A，gpt-6-astra / gpt-6-luna / gpt-5.6-luna 实打 |
 
 ## 参照了什么
 

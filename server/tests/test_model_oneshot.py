@@ -465,7 +465,13 @@ def _codex_subscription(monkeypatch: pytest.MonkeyPatch, logins: list[dict[str, 
     monkeypatch.setattr(
         model_oneshot.modelsmod,
         "list_models",
-        lambda **_: {"models": [{"id": "gpt-6-astra"}, {"id": "gpt-6-sol"}, {"id": "gpt-6-luna"}]},
+        lambda **_: {
+            "models": [
+                {"id": "gpt-6-astra", "efforts": ["low", "medium", "high"]},
+                {"id": "gpt-6-sol", "efforts": ["low", "medium", "high"]},
+                {"id": "gpt-6-luna", "efforts": ["high", "medium", "low"]},
+            ]
+        },
     )
 
 
@@ -525,7 +531,7 @@ def test_codex_subscription_streams_from_chatgpt_with_the_platform_login(
     assert headers["chatgpt-account-id"] == "acct-1"
     body = json.loads(request.data.decode())
     assert body["stream"] is True
-    assert body["reasoning"] == {"effort": "low"}
+    assert body["reasoning"] == {"effort": "low"}  # 目录里声明的最低档,与声明顺序无关
     assert "max_output_tokens" not in body
     assert store.calls[0]["engine"] == "codex"
     assert (store.calls[0]["input_tokens"], store.calls[0]["cache_read_tokens"]) == (30, 1)
@@ -577,6 +583,38 @@ def test_codex_subscription_stream_failure_falls_through(monkeypatch: pytest.Mon
 
     assert models == ["gpt-6-luna", "gpt-6-astra"]
     assert result["text"] == "修复空指针"
+
+
+def test_codex_subscription_effort_follows_what_each_model_declares(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """推理档不写死:下一代模型最低档变了就跟着变,没声明档位的模型不带 reasoning。"""
+    _codex_subscription(monkeypatch, [_SUB_LOGIN])
+    monkeypatch.setattr(
+        model_oneshot.modelsmod,
+        "list_models",
+        lambda **_: {
+            "models": [
+                {"id": "gpt-7-luna", "efforts": ["medium", "high"]},
+                {"id": "gpt-7-mini", "efforts": []},
+            ]
+        },
+    )
+    bodies: list[dict[str, Any]] = []
+
+    def _urlopen(request: Any, **_k: Any) -> _Raw:
+        bodies.append(json.loads(request.data.decode()))
+        if len(bodies) == 1:
+            return _Raw(_sse({"type": "response.failed"}))
+        return _Raw(_TITLE_STREAM)
+
+    monkeypatch.setattr(model_oneshot.urllib.request, "urlopen", _urlopen)
+
+    run_oneshot(_Store(), _operator(), prompt="hi", engine="codex")
+
+    assert [b["model"] for b in bodies] == ["gpt-7-luna", "gpt-7-mini"]
+    assert bodies[0]["reasoning"] == {"effort": "medium"}
+    assert "reasoning" not in bodies[1]
 
 
 def test_codex_subscription_without_a_login_never_uses_claude(monkeypatch: pytest.MonkeyPatch) -> None:
