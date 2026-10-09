@@ -36,6 +36,8 @@ const tagName = () => `acc-tag-${Math.random().toString(36).slice(2, 8)}`;
 
 async function newSession(project, draft = {}) {
   await openNewDraftForProject(page, project, draft);
+  // 草稿记住上次用的引擎，FAST_MODEL 是 Claude 的模型，先切过去。
+  await chooseEngine(page, 'Claude');
   await chooseModel(page, FAST_MODEL);
   await sendChatMessage(page, '只回复 OK，不要调用工具。');
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
@@ -175,14 +177,7 @@ for (const [kind, gate] of [['AWB', weekly], ['SSH', weekly]]) {
 }
 
 test(acc.case('D-56', '标签多于 7 个时，右键菜单只显示 7 个色点和「更多标签」，宽度不被撑开'), async () => {
-  await openNewDraftForProject(page, WS, {});
-  await chooseEngine(page, 'Claude');
-  await chooseModel(page, FAST_MODEL);
-  await sendChatMessage(page, '只回复 OK，不要调用工具。');
-  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
-  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
-  created.push(id);
-  await waitSessionIdle(page, id);
+  const id = await newSession(WS);
   await closeMenus(page);
   await sessionRow(page, id).click({ button: 'right' });
   await press(page.getByRole('button', { name: '更多标签' }).first());
