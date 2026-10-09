@@ -320,7 +320,8 @@ class RpcRouter:
 
         admin_operator_usage 是管理员口径（可查任意 operator）；这里是
         登录 operator 只读自己的用量。``slim=true`` 走桌面用量页的瘦身口径，
-        只返回它真正渲染的日/小时序列，见 store.operator_usage。
+        只返回它真正渲染的日/小时序列；``history=true`` 再带「用量历史」页的按引擎
+        与按会话两组，见 store.operator_usage。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -329,7 +330,10 @@ class RpcRouter:
         except (TypeError, ValueError) as e:
             raise RpcError("invalid days", "bad_params") from e
         data = self.store.operator_usage(
-            ctx.operator.name, days=days, slim=bool(params.get("slim"))
+            ctx.operator.name,
+            days=days,
+            slim=bool(params.get("slim")),
+            history=bool(params.get("history")),
         )
         if not data:
             raise RpcError("operator not found", "not_found", 404)

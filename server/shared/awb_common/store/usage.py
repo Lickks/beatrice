@@ -197,6 +197,30 @@ _SQL_OP_BUCKET_MODEL = (
     " GROUP BY {bucket}, " + _MODEL + " ORDER BY day, model"
 )
 
+#: 设置 → 用量历史：一个账号按 (天, 引擎, 模型) 的 token，热力图、每日柱、按 Agent /
+#: 按模型几张表都从这一份里按范围重聚合。
+_SQL_OP_DAY_ENGINE_MODEL = (
+    "SELECT SUBSTR(created_at, 1, 10) AS day, engine, " + _MODEL + " AS model, " + _SUMS_BARE
+    + " FROM turns WHERE operator_id = :op AND created_at >= :since "
+    "AND SUBSTR(created_at, 1, 10) >= :hw" + _USER_TURNS_ONLY
+    + " GROUP BY SUBSTR(created_at, 1, 10), engine, " + _MODEL
+)
+
+#: 设置 → 用量历史「最耗 token 的任务」：(天, 会话, 模型) 的 token 与会话元数据。
+#: 只有 raw 有会话粒度的 token，封闭日的汇总表没有，所以任务表最多覆盖保留窗口。
+_SQL_OP_TASK_DAY = (
+    "SELECT SUBSTR(t.created_at, 1, 10) AS day, t.session_id AS session_id, "
+    "s.title AS title, s.engine AS engine, s.resume_id AS resume_id, "
+    + _model_expr("t.") + " AS model, MAX(t.created_at) AS last_at, "
+    "COALESCE(SUM(COALESCE(t.input_tokens,0) + COALESCE(t.output_tokens,0) + "
+    "COALESCE(t.cache_read_tokens,0) + COALESCE(t.cache_creation_tokens,0)),0) AS total_tokens "
+    "FROM turns t JOIN sessions s ON s.id = t.session_id "
+    "WHERE t.operator_id = :op AND t.created_at >= :since "
+    "AND SUBSTR(t.created_at, 1, 10) >= :hw AND t.note LIKE '" + USER_TURN_NOTE_LIKE + "'"
+    " GROUP BY SUBSTR(t.created_at, 1, 10), t.session_id, s.title, s.engine, s.resume_id, "
+    + _model_expr("t.")
+)
+
 #: 一个账号按 (engine, model) 的窗口聚合。管理端口径，不做来源过滤。
 _SQL_OP_MODELS = (
     "SELECT engine, " + _MODEL + " AS model, " + _SUMS + _TURNS
@@ -339,6 +363,49 @@ def _totals_block(totals: dict[str, Any]) -> dict[str, Any]:
         "sessions": _as_int(totals.get("sessions")),
     }
     return out
+
+
+def _history_block(
+    engine_model_rows: list[dict[str, Any]], task_rows: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """「设置 → 用量历史」的三组数据。两侧按日互斥，engine_model_rows 直接拼接即可。"""
+    task_daily: dict[tuple[str, str], int] = {}
+    tasks: dict[str, dict[str, Any]] = {}
+    for r in task_rows:
+        sid = str(r.get("session_id") or "")
+        day = str(r.get("day") or "")
+        if not sid or not day:
+            continue
+        task_daily[(day, sid)] = task_daily.get((day, sid), 0) + _as_int(r.get("total_tokens"))
+        last_at = str(r.get("last_at") or "")
+        meta = tasks.get(sid)
+        # 模型取该会话最后一次用到的那个
+        if meta is None or last_at > meta["last_active_at"]:
+            tasks[sid] = {
+                "session_id": sid,
+                "title": str(r.get("title") or ""),
+                "engine": str(r.get("engine") or ""),
+                "resume_id": r.get("resume_id") or None,
+                "model": str(r.get("model") or ""),
+                "last_active_at": last_at,
+            }
+    return {
+        "daily_by_engine_model": [
+            {
+                "day": str(r.get("day") or ""),
+                "engine": str(r.get("engine") or ""),
+                "model": str(r.get("model") or "unknown"),
+                **_bucket_tokens(r),
+            }
+            for r in engine_model_rows
+            if r.get("day")
+        ],
+        "task_daily": [
+            {"day": day, "session_id": sid, "total_tokens": tokens}
+            for (day, sid), tokens in sorted(task_daily.items())
+        ],
+        "tasks": list(tasks.values()),
+    }
 
 
 # --- 汇总侧（封闭日）读取与两侧合并 ---------------------------------------
@@ -878,6 +945,7 @@ class UsageMixin:
         days: int = 30,
         recent_limit: int = 20,
         slim: bool = False,
+        history: bool = False,
     ) -> dict[str, Any] | None:
         """Per-operator model token usage: totals + daily series + recent turns.
 
@@ -893,6 +961,11 @@ class UsageMixin:
 
         recent_turns 只出 raw：明细保留窗口（30 天）内的行；更早的明细按 A1 决策
         已清理，只余逐日汇总。
+
+        ``history`` 是桌面「设置 → 用量历史」的口径，在 slim 载荷上再带三组：
+        ``daily_by_engine_model``（整段窗口，按天 × 引擎 × 模型）、``task_daily`` 与
+        ``tasks``（按会话，只覆盖保留窗口——会话粒度只有 raw 有）。只算用户对话，
+        已知边界同 slim：封闭日的汇总行没有来源维度，内部辅助调用会一并出现。
         """
         op = self.get_operator_by_name(operator_name)
         if not op:
@@ -933,6 +1006,20 @@ class UsageMixin:
             hourly_model_rows = _rows(s, _SQL_OP_BUCKET_MODEL.format(**hour_fmt), hour_window)
             model_rows: list[dict[str, Any]] = []
             recent: list[dict[str, Any]] = []
+            engine_model_rows: list[dict[str, Any]] = []
+            task_rows: list[dict[str, Any]] = []
+            if history:
+                engine_model_rows = _rows(s, _SQL_OP_DAY_ENGINE_MODEL, day_window)
+                task_since = max(since, frontier)
+                task_rows = _rows(s, _SQL_OP_TASK_DAY, {**day_window, "since": task_since})
+                if since[:10] < frontier:
+                    engine_model_rows += _rows(
+                        s,
+                        "SELECT day, engine, model, " + _SUMS_BARE + " FROM usage_daily "
+                        "WHERE day >= :day_from AND day < :day_until AND operator_id = :op "
+                        "GROUP BY day, engine, model",
+                        {"day_from": since[:10], "day_until": frontier, "op": op.id},
+                    )
             if not slim:
                 model_rows = _rows(s, _SQL_OP_MODELS, day_window)
                 recent = _rows(s, _SQL_OP_RECENT, {"op": op.id, "limit": recent_limit})
@@ -1018,6 +1105,8 @@ class UsageMixin:
                 if r.get("day")
             ],
         }
+        if history:
+            payload.update(_history_block(engine_model_rows, task_rows))
         if slim:
             return payload
         payload.update(
