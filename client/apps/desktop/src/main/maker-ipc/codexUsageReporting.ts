@@ -15,8 +15,6 @@ import { codexUsageToTokens } from '../turnCostBroadcaster.js';
 import type { AwbUsageReportPayload } from '../awb/usageReport.js';
 
 export interface CodexAwbUsageReportContext {
-  /** 同一 SDK 回合内的续跑(如自动重连)不是产品意义上的新一轮,不重复计量。 */
-  isContinuationBoundary: boolean;
   /** codex done.data.usage;非对象 / 缺失都视为没有可上报的用量。 */
   usage: unknown;
   sessionId: string;
@@ -43,7 +41,6 @@ export interface CodexAwbUsageReportContext {
 export function buildAwbCodexUsageReport(
   ctx: CodexAwbUsageReportContext,
 ): Omit<AwbUsageReportPayload, 'model' | 'turnGroup'> | null {
-  if (ctx.isContinuationBoundary) return null;
   if (!ctx.usage || typeof ctx.usage !== 'object') return null;
   if (!ctx.remoteHostId) return null;
   if (!isAwbBackedSession(ctx.workDir, ctx.remoteHostId)) return null;
@@ -71,16 +68,16 @@ export function buildAwbCodexUsageReport(
  * done.data.descendantUsage(子代理用量,按子线程模型分组)→ 逐条上报入参。
  *
  * 子代理的 token 不在 done.data.usage 里(那份只算主线程),不单独报就既不扣个人额度、
- * 用量页也看不到。每条都是只交付一次的增量,所以不看续跑边界。模型未知时由调用方
+ * 用量页也看不到。每条都是只交付一次的增量。模型未知时由调用方
  * 回退到本轮主模型。
  */
 export function buildAwbCodexDescendantUsageReports(
-  ctx: Omit<CodexAwbUsageReportContext, 'usage' | 'isContinuationBoundary'>,
+  ctx: Omit<CodexAwbUsageReportContext, 'usage'>,
   descendantUsage: unknown,
 ): Array<Omit<AwbUsageReportPayload, 'turnGroup'>> {
   if (!Array.isArray(descendantUsage)) return [];
   return descendantUsage.flatMap((entry) => {
-    const report = buildAwbCodexUsageReport({ ...ctx, isContinuationBoundary: false, usage: entry });
+    const report = buildAwbCodexUsageReport({ ...ctx, usage: entry });
     if (!report) return [];
     const model = (entry as { model?: unknown }).model;
     return [{ ...report, model: typeof model === 'string' && model ? model : null }];

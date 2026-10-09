@@ -145,7 +145,8 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
       for (let attempt = 0; ; attempt += 1) {
         try {
           await createAwbNodeClient().rpc('usage_report', params);
-          log.debug('awb usage_report ok', {
+          // info 级: 用户反馈「用量没统计」时, 默认日志里就要能看出这一轮报没报。
+          log.info('awb usage_report ok', {
             sessionId: payload.desktopSessionId,
             sdkSessionId,
             awbSessionId,
@@ -153,6 +154,7 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
             output,
             cost,
             model: payload.model,
+            turnGroup: payload.turnGroup,
           });
           return;
         } catch (err) {

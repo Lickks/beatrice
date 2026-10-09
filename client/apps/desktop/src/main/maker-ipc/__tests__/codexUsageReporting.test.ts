@@ -19,7 +19,6 @@ const USAGE = {
 
 function ctx(overrides: Partial<Parameters<typeof buildAwbCodexUsageReport>[0]> = {}) {
   return {
-    isContinuationBoundary: false,
     usage: USAGE,
     sessionId: 'sess-1',
     workDir: 'awb://demo',
@@ -78,10 +77,6 @@ describe('buildAwbCodexUsageReport', () => {
     expect(buildAwbCodexUsageReport(ctx({ awbSessionId: undefined }))).toMatchObject({
       awbSessionId: null,
     });
-  });
-
-  it('does not report a continuation boundary (not a product-visible new turn)', () => {
-    expect(buildAwbCodexUsageReport(ctx({ isContinuationBoundary: true }))).toBeNull();
   });
 
   it('does not report when usage is missing or not an object', () => {

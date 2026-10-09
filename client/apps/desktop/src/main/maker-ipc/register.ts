@@ -659,6 +659,7 @@ import {
 import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
 import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
 import { publishSessionModelDowngraded } from '../awb/applyModelChoiceReconcile.js';
+import { clearAwbUsageTurnGroup, takeAwbUsageTurnGroup } from '../awb/usageTurnGroup.js';
 import { QueuedAttachmentOwnershipRegistry } from './queuedAttachmentOwnership.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from '../agent-island/displayConfig.js';
 import {
@@ -4810,11 +4811,11 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         // 一轮里每个模型各报一条 —— 子 agent 常跑主线之外的模型 (Task 子进程内累计也在
         // modelUsage 里), 压成一条会把它们的 token 记到主模型名下, Server 的按模型统计
         // 就永远看不到子 agent 模型。同轮各条共用 turnGroup, Server 按它去重数轮次。
-        if (
-          !isContinuationBoundary &&
-          session.remoteHostId &&
-          typeof session.remoteHostId === 'string'
-        ) {
+        //
+        // 续跑边界 (后台子 agent 还在跑) 的 done 也要报: 上面已经把这次的累计值写进
+        // 基线, 不报这一段用量就永远丢了。同一产品轮的各段共用一个 turnGroup。
+        if (session.remoteHostId && typeof session.remoteHostId === 'string') {
+          const turnGroupForAwb = takeAwbUsageTurnGroup(session.id, isContinuationBoundary);
           const deltasForAwb = modelUsageDeltas;
           const usageForAwb = doneData?.usage;
           const costForAwb =
@@ -4912,7 +4913,6 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                   /* best-effort */
                 }
               }
-              const turnGroup = randomUUID();
               rows.forEach((row, index) => {
                 reportAwbTurnUsage({
                   desktopSessionId: session.id,
@@ -4925,7 +4925,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                   // 费用是整轮的累计差, 拆不到模型上 —— 只挂第一条, 求和口径不变。
                   totalCostUsd: index === 0 ? turnCostForAwb : null,
                   model: row.model,
-                  turnGroup,
+                  turnGroup: turnGroupForAwb,
                 });
               });
             } catch {
@@ -5269,6 +5269,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         // 成本), 跟管理端用量是两条独立管道 —— 只有 usage_report 会进 Server 的
         // turns 表。少了它, codex 出字一切正常但管理端一条 codex 记录都没有。
         // Claude 侧的同一件事在上面 `event.source === 'claude-code'` 那个分支里。
+        // 续跑边界的 done 同样是一个真实结束的 codex turn, 照报, 与收尾共用 turnGroup。
+        const codexTurnGroupForAwb = session.remoteHostId
+          ? takeAwbUsageTurnGroup(session.id, isContinuationBoundary)
+          : null;
         void (async () => {
           try {
             const { buildAwbCodexUsageReport, buildAwbCodexDescendantUsageReports } = await import(
@@ -5281,7 +5285,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               sdkSessionId:
                 typeof session.sdkSessionId === 'string' ? session.sdkSessionId : null,
             };
-            const report = buildAwbCodexUsageReport({ ...reportCtx, isContinuationBoundary, usage });
+            const report = buildAwbCodexUsageReport({ ...reportCtx, usage });
             const descendantReports = buildAwbCodexDescendantUsageReports(
               reportCtx,
               (event.data as { descendantUsage?: unknown } | undefined)?.descendantUsage,
@@ -5289,7 +5293,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             if (!report && descendantReports.length === 0) return;
             const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
             const turnModel = await modelPromise.catch(() => null);
-            const turnGroup = randomUUID();
+            const turnGroup = codexTurnGroupForAwb;
             // 子代理与主线程同属这一轮:共用 turnGroup,Server 数轮次时只算一轮。
             for (const extra of descendantReports) {
               reportAwbTurnUsage({ ...extra, model: extra.model ?? turnModel, turnGroup });
@@ -5740,6 +5744,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           knownNonOrcaSessionIds.delete(session.id);
           lastReportedCostUsdBySession.delete(session.id);
           lastReportedModelUsageBySession.delete(session.id);
+          clearAwbUsageTurnGroup(session.id);
           turnModelPromiseBySession.delete(session.id);
           productTurnWallClockTracker.clear(session.id);
           productTurnUsageTargetTracker.clear(session.id);
