@@ -47,36 +47,114 @@ test(acc.case('D-22', '设置「远程连接」显示 Server 上登记的 SSH �
   }
 });
 
-/** 统计卡上的整数：从标签往上找到带数字的卡片。 */
-async function cardNumber(label) {
-  const text = await page.getByText(label, { exact: true }).first().evaluate((el) => {
-    let e = el;
-    for (let i = 0; i < 5 && e; i += 1, e = e.parentElement) {
-      const rest = e.innerText.replace(el.innerText, '');
-      if (/\d/.test(rest)) return rest;
-    }
-    return '';
-  });
-  return Number(text.replace(/[,，\s]/g, '').match(/\d+/)?.[0] ?? NaN);
+const USAGE = '#/settings?tab=usage';
+const ENGINE_LABEL = { claude: 'claude-code', codex: 'codex' };
+
+/** Server 上「用量历史」页的数据源（页面打开时读一次）。 */
+async function usageHistory() {
+  return (await node()).must('operator_usage', { days: 280, slim: true, history: true });
 }
 
-test(acc.case('D-27', '设置页用量与 Server 接口返回的一致'), async () => {
-  const n = await node();
-  const sum = async (key) => ((await n.must('operator_usage', { days: 30, slim: true })).daily ?? [])
-    .reduce((a, d) => a + (d[key] ?? 0), 0);
+function dayKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** 截至今天的近 30 天（含今天）。 */
+function inLast30(day) {
+  const now = new Date();
+  return day >= dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)) && day <= dayKey(now);
+}
+
+function sumBy(rows, keyOf, pick = (r) => r.total_tokens) {
+  const out = new Map();
+  for (const r of rows) out.set(keyOf(r), (out.get(keyOf(r)) ?? 0) + pick(r));
+  return out;
+}
+
+/** 紧凑 token 文本（512 / 43.8k / 7.1M）→ 它可能代表的整数区间。 */
+function compactRange(text) {
+  const m = text.trim().match(/^(\d+(?:\.\d)?)([kMB]?)$/);
+  assert.ok(m, `不是 token 数：${JSON.stringify(text)}`);
+  const unit = { '': 1, k: 1e3, M: 1e6, B: 1e9 }[m[2]];
+  return m[2] ? [(Number(m[1]) - 0.05) * unit, (Number(m[1]) + 0.05) * unit] : [Number(m[1]), Number(m[1])];
+}
+
+/** 界面上的紧凑数落在读界面前后两次 Server 值之间（其他用例可能同时产生用量）。 */
+function assertShows(text, before, after, what) {
+  const [lo, hi] = compactRange(text);
+  assert.ok(lo <= after && before <= hi, `${what}界面显示 ${text}，Server 为 ${before}~${after}`);
+}
+
+/** 用量历史页上标题为 title 的卡片。 */
+function usageCard(title) {
+  return page.locator('div.rounded-xl').filter({ has: page.getByText(title, { exact: true }) }).last();
+}
+
+/** 概览卡里标签为 label 的那一格的数值。 */
+async function statValue(label) {
+  const cell = usageCard('概览').locator('div').filter({ has: page.getByText(label, { exact: true }) }).last();
+  return (await cell.locator('span').first().innerText()).trim();
+}
+
+async function openUsage() {
+  await closeMenus(page);
+  await go(page, USAGE);
+  await usageCard('概览').waitFor();
+}
+
+test(acc.case('D-27', '设置页用量历史与 Server 接口返回的一致'), async () => {
+  const total = (h) => [...sumBy((h.daily_by_engine_model ?? []).filter((r) => inLast30(r.day)), () => 'all').values()][0] ?? 0;
+  const byEngine = (h) => sumBy((h.daily_by_engine_model ?? []).filter((r) => inLast30(r.day)), (r) => r.engine);
+  const before = await usageHistory();
+  // 旧链接 ?tab=billing 也落到用量历史。
   await closeMenus(page);
   await go(page, '#/settings?tab=billing');
-  await page.getByText('最近 30 天', { exact: true }).first().click();
-  for (const [label, key] of [['会话数量', 'sessions'], ['消息数量', 'turns']]) {
-    const before = await sum(key);
-    let shown = NaN;
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline && !(shown >= before)) {
-      shown = await cardNumber(label);
-      await page.waitForTimeout(300);
-    }
-    const after = await sum(key);
-    // 其他用例可能同时产生用量：界面上的数落在读界面前后两次 Server 值之间即可。
-    assert.ok(shown >= before && shown <= after, `「${label}」界面显示 ${shown}，Server 最近 30 天为 ${before}~${after}`);
+  await usageCard('概览').waitFor();
+  await openUsage();
+  const shownTotal = await statValue('最近 30 天 token');
+  const agentCard = usageCard('按 Agent / harness');
+  const shownByEngine = new Map();
+  for (const engine of byEngine(before).keys()) {
+    const row = agentCard.locator('tr').filter({ has: page.getByText(ENGINE_LABEL[engine], { exact: true }) });
+    shownByEngine.set(engine, (await row.locator('td').nth(1).innerText()).trim());
   }
+  const after = await usageHistory();
+  assertShows(shownTotal, total(before), total(after), '「最近 30 天 token」');
+  for (const [engine, text] of shownByEngine) {
+    assertShows(text, byEngine(before).get(engine) ?? 0, byEngine(after).get(engine) ?? 0, `「按 Agent」${ENGINE_LABEL[engine]} 行`);
+  }
+});
+
+test(acc.case('D-60', '用量历史选定某一天，概览显示那一天的 token'), async () => {
+  const today = dayKey(new Date());
+  const days = sumBy((await usageHistory()).daily_by_engine_model ?? [], (r) => r.day);
+  const day = [...days.keys()].filter((d) => d < today && days.get(d) > 0).sort().pop();
+  assert.ok(day, '准备失败：marcus 在 Server 上今天以前没有任何用量');
+  await openUsage();
+  await page.locator('input[type="date"]').fill(day);
+  const label = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
+    .format(new Date(`${day}T12:00:00`));
+  await page.getByText(`${label} token`, { exact: true }).first().waitFor();
+  // 过去的某一天不会再有新用量，前后两次读数相同。
+  assertShows(await statValue(`${label} token`), days.get(day), days.get(day), `${day} 的 token`);
+});
+
+test(acc.case('D-61', '用量历史「最耗 token 的任务」与 Server 按会话的用量一致，点标题进到该会话'), async () => {
+  const bySession = (h) => sumBy((h.task_daily ?? []).filter((r) => inLast30(r.day)), (r) => r.session_id);
+  const before = bySession(await usageHistory());
+  const [top] = [...before.entries()].sort((a, b) => b[1] - a[1]);
+  assert.ok(top, '准备失败：marcus 近 30 天在 Server 上没有任何会话用量');
+  await openUsage();
+  const card = usageCard('最耗 token 的任务');
+  const topRow = card.locator(`tr[data-task-key="${top[0]}"]`);
+  const shown = (await topRow.locator('td').nth(3).innerText()).trim();
+  const after = bySession(await usageHistory());
+  assertShows(shown, top[1], after.get(top[0]) ?? top[1], '第一名会话的 token ');
+  const rows = await card.locator('tbody tr').count();
+  assert.ok(rows >= Math.min(8, before.size) && rows <= Math.min(8, after.size), `表里有 ${rows} 个会话，Server 为 ${before.size}~${after.size} 个（最多显示 8 个）`);
+
+  const link = card.locator('tbody a').first();
+  await link.waitFor();
+  await link.click();
+  await page.waitForFunction(() => location.hash.startsWith('#/cc-agent/'));
 });
