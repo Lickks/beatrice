@@ -147,7 +147,7 @@ describe('fetchAwbCodexSubscriptionUsageSnapshot', () => {
 
     const snapshot = await fetchAwbCodexSubscriptionUsageSnapshot(rpc);
 
-    expect(rpc).toHaveBeenCalledWith('codex_subscription_usage', {});
+    expect(rpc).toHaveBeenCalledWith('codex_subscription_usage', { max_age: 10 });
     expect(snapshot).toMatchObject({
       source: 'openai-web',
       planType: 'pro',

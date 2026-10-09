@@ -347,7 +347,7 @@ class RpcRouter:
         from awb_common.quota import token as token_quota
 
         force = bool(params.get("force") or params.get("refresh"))
-        snapshot = engine_auth.subscription_usage_snapshot(force=force)
+        snapshot = engine_auth.subscription_usage_snapshot(force=force, max_age=params.get("max_age"))
         status = token_quota.status(ctx.operator, self.store, snapshot=snapshot)
         my_quota = (
             {
@@ -368,7 +368,8 @@ class RpcRouter:
         ``chatgpt.com/backend-api/wham/usage``:``rate_limit.primary_window`` /
         ``secondary_window`` + ``plan_type`` + ``credits``。桌面侧解析与渲染读这个形状。
 
-        数据来自节点挂载的平台 codex 登录(``codex_auth.usage_snapshot``,180 s 缓存),
+        数据来自节点挂载的平台 codex 登录(``codex_auth.usage_snapshot``,180 s 缓存;
+        带 ``max_age`` 时缓存比它老就回源,下限 10 s),
         不经 operator 的 daemon。网关模式下没有订阅对象,取不到时如实报不可用,不伪造 0 值。
 
         ``myQuota``(本账号在当前 5 小时档的 token 额度)是平台自己的额度闸,按
@@ -405,7 +406,7 @@ class RpcRouter:
             # 网关模式下取不到订阅快照是预期稳态，客户端会周期轮询，不留日志。
             unavailable["reason"] = "gateway_mode_no_subscription"
             return unavailable
-        usage = codex_auth.usage_snapshot()
+        usage = codex_auth.usage_snapshot(max_age=params.get("max_age"))
         if usage is None:
             unavailable["reason"] = "codex_usage_unavailable"
             return unavailable

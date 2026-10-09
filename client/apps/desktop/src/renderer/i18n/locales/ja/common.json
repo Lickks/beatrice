@@ -4426,6 +4426,7 @@
     "myQuotaWarning": "アカウントの割り当て上限に近づいています",
     "weeklyLabel": "週間",
     "modelWeeklyLabel": "{{model}} 週間",
+    "remainingPercent": "残り {{percent}}%",
     "usedPercent": "使用済み {{percent}}%",
     "resetAt": "{{at}} にリセット",
     "noWindows": "クォータ期間のデータはありません",

@@ -4449,6 +4449,7 @@
     "myQuotaWarning": "接近账号额度上限",
     "weeklyLabel": "周限",
     "modelWeeklyLabel": "{{model}} 周限",
+    "remainingPercent": "剩余 {{percent}}%",
     "usedPercent": "已用 {{percent}}%",
     "resetAt": "{{at}} 重置",
     "noWindows": "暂无配额窗口数据",

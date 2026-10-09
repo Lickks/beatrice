@@ -139,6 +139,7 @@ vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
     available: false,
     reason: null,
     status: 'idle',
+    refreshAfterTurn: vi.fn(),
     refresh: vi.fn(),
   }),
 }));
@@ -1099,6 +1100,42 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
         .getAllByRole('progressbar')
         .map((bar) => bar.getAttribute('aria-valuenow')),
     ).toEqual(['22', '52']);
+  });
+
+  it('订阅模式：每收尾一轮就催节点代查一次额度，同一轮重渲染不重复催', async () => {
+    const { requestCodexAccountRefresh } = await import('@/hooks/useAccountUsage');
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    const view = renderAwbCodexChip();
+    expect(requestCodexAccountRefresh).not.toHaveBeenCalled();
+    mocks.displaySnapshot = {
+      messages: [
+        ...mocks.displaySnapshot.messages,
+        { clientId: 'assistant-2', role: 'assistant', turnUsageDetails: TURN_USAGE_DETAILS },
+      ],
+    };
+    view.rerender(
+      <TodaySpendChip
+        vendorKey="codex"
+        providerId={null}
+        modelId="deepseek-v4-flash-0731"
+        sessionId="session-codex"
+        remoteHostId="awb"
+        workingDir="awb://default"
+      />,
+    );
+    expect(requestCodexAccountRefresh).toHaveBeenCalledTimes(1);
+    mocks.displaySnapshot = { messages: [...mocks.displaySnapshot.messages] };
+    view.rerender(
+      <TodaySpendChip
+        vendorKey="codex"
+        providerId={null}
+        modelId="deepseek-v4-flash-0731"
+        sessionId="session-codex"
+        remoteHostId="awb"
+        workingDir="awb://default"
+      />,
+    );
+    expect(requestCodexAccountRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('AWB 节点共享 Claude 订阅额度到位时,卡片带上共享说明且不跳操作者自己的看板', () => {

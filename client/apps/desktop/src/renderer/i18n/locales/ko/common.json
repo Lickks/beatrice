@@ -4426,6 +4426,7 @@
     "myQuotaWarning": "계정 할당량 한도에 근접했습니다",
     "weeklyLabel": "주간",
     "modelWeeklyLabel": "{{model}} 주간",
+    "remainingPercent": "남은 {{percent}}%",
     "usedPercent": "사용 {{percent}}%",
     "resetAt": "{{at}} 재설정",
     "noWindows": "할당량 구간 데이터가 없습니다",

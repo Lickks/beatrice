@@ -4451,6 +4451,7 @@
     "myQuotaWarning": "Approaching account quota limit",
     "weeklyLabel": "Weekly",
     "modelWeeklyLabel": "{{model}} weekly",
+    "remainingPercent": "Remaining {{percent}}%",
     "usedPercent": "Used {{percent}}%",
     "resetAt": "Resets {{at}}",
     "noWindows": "No quota window data available",

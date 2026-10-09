@@ -28,9 +28,12 @@ export type AwbClaudeSubscriptionUsageState = {
   reason: string | null;
   status: 'idle' | 'ready' | 'error';
   refresh: (force?: boolean) => void;
+  /** 一轮结束后要新数据:节点缓存比 max_age 老才回源(下限在节点上)。 */
+  refreshAfterTurn: () => void;
 };
 
 const POLL_MS = 180_000;
+const AFTER_TURN_MAX_AGE_SEC = 10;
 
 function finiteNumber(v: unknown): number | null {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -166,6 +169,8 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 let lastFetchedAt = 0;
 /** 强制下一轮带 {force:true}(用户主动 refresh)。 */
 let forceNext = false;
+/** 下一轮带 {max_age}(一轮刚结束)。 */
+let afterTurnNext = false;
 /** hidden 期间的补偿请求排到 visible 时执行。 */
 let pendingFetchOnVisible = false;
 
@@ -180,7 +185,9 @@ function isDocumentVisible(): boolean {
 async function fetchOnce(): Promise<void> {
   if (inflight) return inflight;
   const force = forceNext;
+  const afterTurn = afterTurnNext;
   forceNext = false;
+  afterTurnNext = false;
   const p = (async () => {
     try {
       const api = window.electronAPI?.awb;
@@ -196,7 +203,10 @@ async function fetchOnce(): Promise<void> {
         notify();
         return;
       }
-      const res = await api.rpc('claude_subscription_usage', force ? { force: true } : {});
+      const res = await api.rpc(
+        'claude_subscription_usage',
+        force ? { force: true } : afterTurn ? { max_age: AFTER_TURN_MAX_AGE_SEC } : {},
+      );
       const raw = (res as { result?: unknown })?.result ?? res;
       const parsed = parseAwbClaudeSubscriptionUsage(raw);
       shared.snapshot = parsed.snapshot;
@@ -303,5 +313,10 @@ export function useAwbClaudeSubscriptionUsage(
     void fetchOnce();
   }, []);
 
-  return { ...state, refresh };
+  const refreshAfterTurn = useCallback(() => {
+    afterTurnNext = true;
+    void fetchOnce();
+  }, []);
+
+  return { ...state, refresh, refreshAfterTurn };
 }

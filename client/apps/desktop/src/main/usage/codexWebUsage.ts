@@ -135,7 +135,8 @@ export async function fetchAwbCodexSubscriptionUsageSnapshot(
 ): Promise<RateLimitSnapshot | null> {
   let raw: unknown;
   try {
-    raw = await rpc('codex_subscription_usage', {});
+    // 读的时机只有切进会话、一轮结束和窗口到点,都要新数据:节点缓存比 10 s 老就回源。
+    raw = await rpc('codex_subscription_usage', { max_age: 10 });
   } catch (err) {
     log.warn('AWB codex subscription usage RPC failed', {
       error: err instanceof Error ? err.message : String(err),

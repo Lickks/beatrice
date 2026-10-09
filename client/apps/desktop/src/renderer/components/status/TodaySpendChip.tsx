@@ -496,6 +496,8 @@ function getClaudeChipWindows(
 
 /** 最近一轮 tooltip 使用的 assistant 消息明细。 */
 interface LatestTurnUsageSummary {
+  /** 这一轮的 assistant 消息 id;变了就是又收尾了一轮。 */
+  turnKey: string;
   money?: RegionalMoney;
   costUsd?: number;
   isEstimate?: boolean;
@@ -616,6 +618,7 @@ function findLatestTurnUsageSummary(messages: ChatMessage[]): LatestTurnUsageSum
         : undefined;
     const displayedMoney = userTurnMoney ?? message.turnMoney;
     return {
+      turnKey: message.clientId,
       ...(userTurnMoney
         ? { money: userTurnMoney }
         : userTurnCostUsd != null
@@ -1271,6 +1274,26 @@ export function TodaySpendChip({
   //     且无空闲期 app-server 催刷通道, 靠下一个 turn 事件或悬念超时回落兜底;
   //   - Claude 订阅形态催订阅端点(AWB 节点共享订阅催节点代查,不催本机端点)。
   const hasPendingResetWindow = chipWindows.some((window) => window.resetPending);
+  // AWB 节点共享订阅的额度没有随轮推送的事件,每收尾一轮主动拉一次(节点按 max_age 决定回不回源)。
+  const latestTurnKey = latestTurnUsage?.turnKey ?? null;
+  const seenTurnKeyRef = React.useRef(latestTurnKey);
+  const refreshAwbClaudeUsageAfterTurn = awbClaudeUsage.refreshAfterTurn;
+  React.useEffect(() => {
+    if (latestTurnKey === seenTurnKeyRef.current) return;
+    seenTurnKeyRef.current = latestTurnKey;
+    if (latestTurnKey === null) return;
+    if (isAwbCodexSession && usesCodexQuotaForm) {
+      requestCodexAccountRefresh();
+    } else if (isAwbClaudeSubscriptionForm) {
+      refreshAwbClaudeUsageAfterTurn();
+    }
+  }, [
+    latestTurnKey,
+    isAwbCodexSession,
+    usesCodexQuotaForm,
+    isAwbClaudeSubscriptionForm,
+    refreshAwbClaudeUsageAfterTurn,
+  ]);
   React.useEffect(() => {
     if (!hasPendingResetWindow) return;
     if (usesWebCodexQuota) {

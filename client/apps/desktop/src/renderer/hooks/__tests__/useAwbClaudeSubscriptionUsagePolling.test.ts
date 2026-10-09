@@ -180,4 +180,16 @@ describe('useAwbClaudeSubscriptionUsage polling discipline', () => {
     expect(rpc.mock.calls[1]).toEqual(['claude_subscription_usage', { force: true }]);
     hook.unmount();
   });
+
+  it('refreshAfterTurn 立刻重拉，带 max_age 让节点只在缓存过旧时回源', async () => {
+    const { useAwbClaudeSubscriptionUsage } = await import('../useAwbClaudeSubscriptionUsage');
+    const hook = renderHook(() => useAwbClaudeSubscriptionUsage(true));
+    await flush();
+    act(() => {
+      hook.result.current.refreshAfterTurn();
+    });
+    await flush();
+    expect(rpc.mock.calls[1]).toEqual(['claude_subscription_usage', { max_age: 10 }]);
+    hook.unmount();
+  });
 });
