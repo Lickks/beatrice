@@ -94,19 +94,19 @@ describe("model registry", () => {
         agent: "claude-code",
         inputTokens: 272_000,
       })?.price,
-    ).toMatchObject({ inputPerMtok: 5, outputPerMtok: 30 });
+    ).toMatchObject({ inputPerMtok: 4, outputPerMtok: 20 });
     expect(
       resolveModelReferencePrice(registry, "openai", "chatgpt/gpt-5.6-sol[1m]", {
         agent: "claude-code",
         inputTokens: 272_001,
       })?.price,
-    ).toMatchObject({ inputPerMtok: 10, outputPerMtok: 45 });
+    ).toMatchObject({ inputPerMtok: 8, outputPerMtok: 30 });
     expect(
       resolveModelReferencePrice(registry, "openai", "gpt-5.6-sol", {
         agent: "codex",
         inputTokens: 272_001,
       })?.price,
-    ).toMatchObject({ inputPerMtok: 10, outputPerMtok: 45 });
+    ).toMatchObject({ inputPerMtok: 8, outputPerMtok: 30 });
     expect(
       resolveModelReferencePrice(registry, "openai", "gpt-5.4-nano", {
         agent: "codex",
@@ -158,7 +158,7 @@ describe("model registry", () => {
       resolveModelReferencePrice(registry, "anthropic", "claude-sonnet-5", {
         at: "2026-09-01",
       })?.price,
-    ).toMatchObject({ inputPerMtok: 3, outputPerMtok: 15 });
+    ).toMatchObject({ inputPerMtok: 2, outputPerMtok: 10 });
   });
 
   it("resolves DeepSeek BYOK cache-hit pricing for both runtimes", () => {

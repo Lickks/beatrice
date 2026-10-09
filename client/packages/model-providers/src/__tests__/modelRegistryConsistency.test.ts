@@ -102,12 +102,27 @@ describe("model registry data consistency", () => {
   it("every tier boundary is reachable by at least one agent's declared window", () => {
     // band 起点 ≥ 该路由所有 agent 的声明窗口 = 这条价档永不可达,
     // 说明窗口或价档必有一边写错(#1429 的窗口下调修正会先撞到这里)。
+    // 这几条的公开 API 长上下文价档同时用来估历史 / 显式长窗口用量，不能反过来
+    // 把今天订阅的 272k 窗口撑大（与上游同一份豁免）。
+    const subscriptionApiReferences = new Set([
+      "openai/gpt-6.1-sol",
+      "openai/gpt-6-astra",
+      "openai/gpt-6-sol",
+      "openai/gpt-6-luna",
+    ]);
     for (const entry of registry.models) {
       for (const route of entry.routes) {
         for (const group of bandGroups(route)) {
           for (const band of group) {
             const lo = band.minInputTokens ?? 0;
             if (lo === 0) continue;
+            if (subscriptionApiReferences.has(entry.id) && route.providerId === "openai") {
+              expect(lo, entry.id).toBe(272_001);
+              for (const agent of route.agents) {
+                expect(effectiveWindow(entry, agent), `${entry.id}/${agent}`).toBe(272_000);
+              }
+              continue;
+            }
             const reachable = route.agents.some((agent) => {
               const window = effectiveWindow(entry, agent);
               return window === undefined || window > lo;
@@ -130,6 +145,13 @@ describe("model registry data consistency", () => {
         for (const group of bandGroups(route)) {
           const top = group[group.length - 1]!;
           if (top.maxInputTokens === undefined) continue;
+          // Cyber 的模型页与汇总价表对长输入的收费说法不一致，只留核实过的短档报价；
+          // 超出这个范围的请求算不出价，不把短档价悄悄外推（与上游同一份豁免）。
+          if (entry.id === "openai/gpt-5.6-cyber" && route.providerId === "openai") {
+            expect(group).toHaveLength(1);
+            expect(top.maxInputTokens).toBe(272_001);
+            continue;
+          }
           for (const agent of route.agents) {
             const window = effectiveWindow(entry, agent);
             if (window === undefined) continue;
