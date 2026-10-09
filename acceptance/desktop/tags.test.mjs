@@ -120,7 +120,8 @@ async function deleteTag(name) {
   }
   await press(edit);
   await press(dialog.getByRole('button', { name: '删除标签' }).first());
-  await press(dialog.getByRole('button', { name: '删除标签' }).last());
+  // 删除确认是单独弹出的确认框，不在编辑弹层里。
+  await press(page.getByRole('alertdialog').getByRole('button', { name: '删除标签' }).first());
   await edit.waitFor({ state: 'detached', timeout: 10_000 });
   await closeMenus(page);
 }
