@@ -119,6 +119,19 @@ def test_check_ignore_marks_gitignore_paths(git_repo: Path) -> None:
     assert out["truncated"] is False
 
 
+def test_check_ignore_skips_paths_beyond_symlink(git_repo: Path) -> None:
+    (git_repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (git_repo / "app.log").write_text("log", encoding="utf-8")
+    (git_repo / "real" / "sub").mkdir(parents=True)
+    (git_repo / "real" / "sub" / "x.log").write_text("x", encoding="utf-8")
+    (git_repo / "link").symlink_to("real")
+    out = collect_git_check_ignore(
+        git_repo,
+        ["app.log", "link", "link/sub", "link/sub/x.log", "real/sub/x.log"],
+    )
+    assert set(out["paths"]) == {"app.log", "real/sub/x.log"}
+
+
 def test_check_ignore_non_git_dir(tmp_path: Path) -> None:
     out = collect_git_check_ignore(tmp_path, ["foo.txt"])
     assert out["paths"] == []

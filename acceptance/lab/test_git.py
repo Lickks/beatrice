@@ -125,3 +125,19 @@ def test_legacy_worktree_dir_still_recognized(me: Node, git_workspace: str) -> N
 
     listed_after = me.must("fs_list", {"workspace": git_workspace, "path": ".cindy-worktrees"})
     assert name not in {e["name"] for e in listed_after["entries"]}
+
+
+@pytest.mark.case("G-08")
+def test_check_ignore_survives_paths_beyond_symlink(me: Node, git_workspace: str) -> None:
+    # 文件树会把已展开的符号链接目录（如 `.claude/skills/x -> .agents/skills/x`）下的
+    # 文件一起送来；git 对这种路径整批 fatal，不能连带其余路径的结果一起丢。
+    setup = "mkdir -p real/sub && echo x > real/sub/f.txt && ln -s real link && printf 'ignored.txt\\n' > .gitignore"
+    r = me.must("workspace_exec", {"workspace": git_workspace, "cmd": setup})
+    assert r["exitCode"] == 0, f"构造符号链接目录应成功: {r}"
+    me.must("fs_write", {"workspace": git_workspace, "path": "ignored.txt", "content": "x"})
+
+    ignore = me.must(
+        "git_check_ignore",
+        {"workspace": git_workspace, "paths": ["ignored.txt", "f1.txt", "link", "link/sub", "link/sub/f.txt"]},
+    )
+    assert ignore["paths"] == ["ignored.txt"]

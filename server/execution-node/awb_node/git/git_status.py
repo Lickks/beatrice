@@ -178,6 +178,19 @@ def _norm_ignore_path(raw: str) -> str:
     return "/".join(parts)
 
 
+def _beyond_symlink(root: Path, path: str, cache: dict[str, bool]) -> bool:
+    """Any parent of ``path`` is a symlink — git check-ignore dies (128) on such a pathspec."""
+    parent = ""
+    for part in path.split("/")[:-1]:
+        parent = f"{parent}/{part}" if parent else part
+        hit = cache.get(parent)
+        if hit is None:
+            hit = cache[parent] = (root / parent).is_symlink()
+        if hit:
+            return True
+    return False
+
+
 def _is_git_work_tree(root: Path, *, uid: int | None, gid: int | None) -> bool:
     try:
         probe = _run(root, ["rev-parse", "--is-inside-work-tree"], PROBE_TIMEOUT_SEC, uid=uid, gid=gid)
@@ -205,11 +218,13 @@ def collect_git_check_ignore(
     seen: set[str] = set()
     cleaned: list[str] = []
     truncated = False
+    symlinks: dict[str, bool] = {}
     for raw in paths:
         if not isinstance(raw, str):
             continue
         path = _norm_ignore_path(raw)
-        if not path or path in seen:
+        # 符号链接目录下的路径 git 不跟踪、也不判 ignore；混进 stdin 会让整批 fatal。
+        if not path or path in seen or _beyond_symlink(root, path, symlinks):
             continue
         if len(cleaned) >= MAX_CHECK_IGNORE_PATHS:
             truncated = True
