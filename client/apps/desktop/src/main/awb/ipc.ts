@@ -306,6 +306,7 @@ export function registerAwbIpc(): void {
       'model_list',
       'operator_usage',
       'claude_subscription_usage',
+      'codex_subscription_usage',
       'workspace_list',
       'ssh_host_list',
       'ssh_host_add',

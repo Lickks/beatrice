@@ -48,6 +48,7 @@ import {
   type ClaudeSubscriptionUsageSnapshot,
 } from '@/hooks/useClaudeSubscriptionUsage';
 import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionUsage';
+import { useAwbCodexMyQuota } from '@/hooks/useAwbCodexMyQuota';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import {
   isClaudeSubscriptionAlerting,
@@ -1275,6 +1276,7 @@ export function TodaySpendChip({
   // AWB 节点共享的 Claude 订阅没有随轮推送的额度(Codex 有 account/rateLimits/updated),
   // 每收尾一轮向节点要一次;节点缓存 3 分钟内直接复用,和上游本机订阅的节流一致。
   const latestTurnKey = latestTurnUsage?.turnKey ?? null;
+  const awbCodexMyQuota = useAwbCodexMyQuota(isAwbCodexSession && usesCodexQuotaForm, latestTurnKey);
   const seenTurnKeyRef = React.useRef(latestTurnKey);
   const refreshAwbClaudeUsage = awbClaudeUsage.refresh;
   React.useEffect(() => {
@@ -1334,7 +1336,14 @@ export function TodaySpendChip({
       isAwbClaudeSubscriptionForm || (isAwbCodexSession && usesCodexQuotaForm);
     if (!isAnyRemoteSession || allowRemoteAccountCard) {
       account = usesCodexQuotaForm
-        ? buildCodexUsageCard(accountUsage, codexResetSummary, t, windowLabelNowMs, formatterLocale)
+        ? buildCodexUsageCard(
+            accountUsage,
+            codexResetSummary,
+            t,
+            windowLabelNowMs,
+            formatterLocale,
+            awbCodexMyQuota,
+          )
         : usesXaiQuotaForm
           ? buildXaiUsageCard(xaiRateLimit, t)
           : buildClaudeUsageCard(

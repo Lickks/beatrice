@@ -72,7 +72,7 @@ function parseExtraUsage(v: unknown): ClaudeExtraUsageSnapshot | null {
 }
 
 /** 个人 token 额度：窗口形状 + used/limit；缺任一必需字段就当没配额度。 */
-function parseMyQuota(v: unknown): ClaudeMyQuotaWindow | null {
+export function parseMyQuota(v: unknown): ClaudeMyQuotaWindow | null {
   const window = parseWindow(v);
   if (!window || !v || typeof v !== 'object') return null;
   const rec = v as Record<string, unknown>;

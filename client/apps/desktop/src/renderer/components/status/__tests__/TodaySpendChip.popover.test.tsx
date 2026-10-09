@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   codexSnapshot: null as RateLimitSnapshot | null,
   codexQuotaSource: undefined as unknown,
   awbClaudeAvailable: false,
+  codexMyQuota: null as { utilization: number; resetsAt: number | null; used: number; limit: number } | null,
   awbClaudeRefresh: vi.fn(),
   awbCodexAuthMode: 'gateway' as string | null,
   xaiRateLimit: null as { remainingRequests?: number; limitRequests?: number; remainingTokens?: number; limitTokens?: number } | null,
@@ -144,6 +145,9 @@ vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
     refresh: mocks.awbClaudeRefresh,
   }),
 }));
+vi.mock('@/hooks/useAwbCodexMyQuota', () => ({
+  useAwbCodexMyQuota: (enabled: boolean) => (enabled ? mocks.codexMyQuota : null),
+}));
 vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
   useAwbRemoteCatalog: () => ({
     active: true,
@@ -249,6 +253,7 @@ beforeEach(() => {
   mocks.codexSnapshot = null;
   mocks.awbCodexAuthMode = 'gateway';
   mocks.awbClaudeAvailable = false;
+  mocks.codexMyQuota = null;
   mocks.xaiRateLimit = null;
   mocks.gatewaySnapshot = null;
   mocks.sessionTokens = null;
@@ -1102,6 +1107,20 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
         .getAllByRole('progressbar')
         .map((bar) => bar.getAttribute('aria-valuenow')),
     ).toEqual(['78', '52']);
+  });
+
+  it('订阅模式：个人额度排在卡片最前，和 Claude 卡片一致', () => {
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    mocks.codexSnapshot = { planType: 'plus', primary: { usedPercent: 22, windowMinutes: 300 } };
+    mocks.codexMyQuota = { utilization: 40, resetsAt: null, used: 4000, limit: 10000 };
+    renderAwbCodexChip();
+    act(() => screen.getByRole('button', { name: '用量明细' }).focus());
+    const card = screen.getByTestId('quota-hover-card');
+    expect(
+      within(card)
+        .getAllByRole('progressbar')
+        .map((bar) => bar.getAttribute('aria-valuenow')),
+    ).toEqual(['60', '78']);
   });
 
   it('AWB Claude 订阅：每收尾一轮向节点要一次额度，同一轮重渲染不重复要', () => {

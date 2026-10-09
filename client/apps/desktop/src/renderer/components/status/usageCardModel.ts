@@ -3,7 +3,10 @@ import type { TFunction } from 'i18next';
 import type { CodexRateLimitResetSummary } from '@cindy/maker-shared/session-controls';
 import type { RateLimitSnapshot } from '@/hooks/useAccountUsage';
 import type { XaiRateLimitSnapshot } from '@/hooks/useXaiRateLimit';
-import type { ClaudeSubscriptionUsageSnapshot } from '../../../shared/claudeSubscriptionUsage';
+import type {
+  ClaudeMyQuotaWindow,
+  ClaudeSubscriptionUsageSnapshot,
+} from '../../../shared/claudeSubscriptionUsage';
 import { formatCompactTokens } from '@/lib/usageFormat';
 
 export interface UsageCardWindow {
@@ -87,6 +90,23 @@ export function formatQuotaResetAt(
     : `${new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(date)} ${time}`;
 }
 
+/** AWB 个人额度(两个引擎共用的每人 5 小时 token 份额)的卡片窗口。 */
+function myQuotaWindow(
+  myQuota: ClaudeMyQuotaWindow | null | undefined,
+  t: TFunction,
+): UsageCardWindow | null {
+  if (!myQuota || !Number.isFinite(myQuota.utilization)) return null;
+  return {
+    key: 'my-quota',
+    title: t('quotaCard.myQuotaLabel', {
+      used: formatCompactTokens(Math.max(0, Math.floor(myQuota.used))),
+      limit: formatCompactTokens(Math.max(0, Math.floor(myQuota.limit))),
+    }),
+    window: myQuota,
+    announcements: { crit: 'quotaCard.myQuotaRejected', warn: 'quotaCard.myQuotaWarning' },
+  };
+}
+
 /**
  * Claude 订阅(本机或 AWB 节点代查)投影成卡片数据。个人额度(myQuota,仅 AWB 节点共享
  * 订阅下发)排在最前 —— 用户先关心「我还能发多少」，再关心节点整体订阅余量。
@@ -108,18 +128,8 @@ export function buildClaudeUsageCard(
     if (window && Number.isFinite(window.utilization))
       windows.push({ key, title, window, paceWindowMinutes, announcements });
   };
-  if (snapshot.myQuota && Number.isFinite(snapshot.myQuota.utilization)) {
-    add(
-      'my-quota',
-      t('quotaCard.myQuotaLabel', {
-        used: formatCompactTokens(Math.max(0, Math.floor(snapshot.myQuota.used))),
-        limit: formatCompactTokens(Math.max(0, Math.floor(snapshot.myQuota.limit))),
-      }),
-      snapshot.myQuota,
-      undefined,
-      { crit: 'quotaCard.myQuotaRejected', warn: 'quotaCard.myQuotaWarning' },
-    );
-  }
+  const mine = myQuotaWindow(snapshot.myQuota, t);
+  if (mine) windows.push(mine);
   add('five-hour', t('quotaCard.fiveHourLabel'), snapshot.fiveHour);
   add('seven-day', t('quotaCard.weeklyLabel'), snapshot.sevenDay, 10_080);
   for (const [index, scoped] of (Array.isArray(snapshot.scoped) ? snapshot.scoped : []).entries()) {
@@ -166,8 +176,12 @@ export function buildCodexUsageCard(
   t: TFunction,
   nowMs: number,
   locale?: string,
+  /** AWB 个人额度;和 Claude 卡片一样排在最前。 */
+  myQuota?: ClaudeMyQuotaWindow | null,
 ): UsageCardAccount {
   const windows: UsageCardWindow[] = [];
+  const mine = myQuotaWindow(myQuota, t);
+  if (mine) windows.push(mine);
   for (const key of ['primary', 'secondary'] as const) {
     const window = snapshot?.[key];
     if (!window || !Number.isFinite(window.usedPercent)) continue;
