@@ -59,6 +59,8 @@
 - 新功能、修 bug：先在清单加行并经用户拍板，再写用例、再改代码。能走端到端的都写成用例入库，走不了的在清单那一行写明原因
 - 已入库用例的期望不改、不 skip、不放宽；认为用例错了就停下问用户
 - 流水线拦下「同一次 push 既改产品代码又改已有用例」时，确认只能由用户在 GitLab 上带 `ACC_CASES_APPROVED=1` 重跑，不要替用户触发
+- `Beatrice-dev` 和 lab 各有一把锁，流水线和手动跑都抢它：`desktop_test.sh`、`desktop_deploy.sh`、lab 用例（`conftest.py`）、`lab_deploy.sh` 自带，手动重启 dev 按下文「改完主动重启」的命令套 `dev_lock.sh`。手动跑时带上 `ACC_LOCK_OWNER=<会话标题>`，排队的会话就能看到是谁占着。排队是正常状态；exit 75 表示「没跑」，不是失败，不要删别人的锁
+- 用例编号以 rebase 到最新 `Beatrice` 之后为准，撞号就顺延到下一个空号；`check_cases` 会拦清单里的重复编号
 - 用例只经对外 HTTP / WS / 界面驱动，不 import 产品代码；公用账号 `marcus`，标 [临时号] 的才临时建号
 - 用例建的东西带 `acc-` 前缀，收尾放 `finally` / fixture teardown，删不掉就报错，不吞异常
 
@@ -74,8 +76,7 @@ git worktree add -b task/<name> .task-worktrees/<name> Beatrice
 - 新 worktree 自己跑 `cd client && bun run install:deps`，不要软链主检出的 `node_modules`。依赖走内网源 `http://10.0.9.226:4873`（`~/.npmrc`），几秒装完；Linux 上装本机平台的包、跳过 node-pty 编译和 Electron 下载，只能跑类型检查和单测；会加载 `electron` 的单测借主检出的：`ELECTRON_OVERRIDE_DIST_PATH=<主检出>/client/node_modules/electron/dist`
 - 收尾：相关单测 + 涉及 package 的 `bun run --filter <包名> --if-present typecheck` → rebase 到最新 `Beatrice` → 验证 → `git merge --ff-only` 合回 → `git worktree remove` + `git branch -d task/<name>`
 - 不用 `merge --squash`；已推到远端的任务分支不 rebase，改用 `git merge`
-- 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 只有一套，多个任务排队用
-- 桌面 dev 只有一个 profile `Beatrice-dev`，多个任务排队用，被占用时等或找用户协调
+- 运行验证不在 worktree 里：推到 GitLab 后，本机 / 远程测试机那份检出 pull 再验；lab 和桌面 dev 都只有一套，靠上面「行为验收用例」里的锁排队
 - 交互式桌面 UI 走查用 Playwright `connectOverCDP` 附着 dev 实例，不用裸 CDP / `cdp-eval.mjs`（见 [ADR-0017](docs/adr/0017-桌面UI走查使用Playwright.md)）
 
 ## 在哪跑
@@ -105,8 +106,8 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 **客户端**（改了 `client/apps/desktop/**`、它引用的 `client/packages/**`、main/preload）：用 `host_exec`，`cwd` 为本机 `client` 目录，`shell: 'gitbash'`：
 
 ```bash
-AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8788 \
-bun run restart:desktop:remote --region=global --isolated=dev
+ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8788 \
+sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global --isolated=dev
 ```
 
 - 不要直接跑 `bun run --filter desktop dev`；不要杀 `Beatrice.exe`（用户在用的发行版，也是 `host_exec` 的通道）
@@ -114,7 +115,7 @@ bun run restart:desktop:remote --region=global --isolated=dev
 - 白屏 / chunk 404 类报错是 Vite 旧缓存，重跑上面的命令，见本地启动手册「常见问题」
 - 要复现生产链路时用 `devtest` 账号、只开新会话
 
-**Server / admin-ui**：镜像打包，restart 不生效。用 `beatrice_ssh` 在远程测试机 pull 后 `up --build -d control-plane execution-node-a`，步骤见远程测试机手册。
+**Server / admin-ui**：镜像打包，restart 不生效。push 改到 Server 时流水线的 `lab-deploy` 会自己重建；要手动重建，就用 `beatrice_ssh` 在远程测试机跑 `ACC_LOCK_OWNER="<会话标题>" sh ~/beatrice-lab/repo/acceptance/ci/lab_deploy.sh`。不要直接 `up --build`，它不抢 lab 锁，会把别人正在跑的用例打断。
 
 ## 查 Cindy 原版
 
