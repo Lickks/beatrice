@@ -66,3 +66,23 @@ export function buildAwbCodexUsageReport(
     totalCostUsd: null,
   };
 }
+
+/**
+ * done.data.descendantUsage(子代理用量,按子线程模型分组)→ 逐条上报入参。
+ *
+ * 子代理的 token 不在 done.data.usage 里(那份只算主线程),不单独报就既不扣个人额度、
+ * 用量页也看不到。每条都是只交付一次的增量,所以不看续跑边界。模型未知时由调用方
+ * 回退到本轮主模型。
+ */
+export function buildAwbCodexDescendantUsageReports(
+  ctx: Omit<CodexAwbUsageReportContext, 'usage' | 'isContinuationBoundary'>,
+  descendantUsage: unknown,
+): Array<Omit<AwbUsageReportPayload, 'turnGroup'>> {
+  if (!Array.isArray(descendantUsage)) return [];
+  return descendantUsage.flatMap((entry) => {
+    const report = buildAwbCodexUsageReport({ ...ctx, isContinuationBoundary: false, usage: entry });
+    if (!report) return [];
+    const model = (entry as { model?: unknown }).model;
+    return [{ ...report, model: typeof model === 'string' && model ? model : null }];
+  });
+}

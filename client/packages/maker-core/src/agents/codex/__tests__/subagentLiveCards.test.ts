@@ -1400,3 +1400,56 @@ describe('noteAgentName (Codex thread/read 代号)', () => {
     expect('agentName' in (update as object)).toBe(false);
   });
 });
+
+describe('subagent usage for platform metering', () => {
+  const usage = (input: number, cached: number, output: number) => ({
+    totalTokens: input + output,
+    inputTokens: input,
+    cachedInputTokens: cached,
+    outputTokens: output,
+    reasoningOutputTokens: 0,
+  });
+
+  it('drains only live child-turn deltas, split into uncached / cached / output, grouped by child model', () => {
+    const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+    // fork 恢复帧:父线程的历史,不能算到子代理头上。
+    tracker.handleDescendantNotification('t-child', 'thread/tokenUsage/updated', {
+      turnId: 'restored-parent-turn',
+      tokenUsage: { total: usage(9_000, 6_000, 1_000), last: usage(800, 500, 100) },
+    });
+    tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child', undefined, 'gpt-5.6-terra'));
+    tracker.handleDescendantNotification('t-child', 'turn/started', { turn: { id: 'child-turn-1' } });
+    tracker.handleDescendantNotification('t-child', 'thread/tokenUsage/updated', {
+      turnId: 'child-turn-1',
+      tokenUsage: { total: usage(9_300, 6_200, 1_050), last: usage(300, 200, 50) },
+    });
+    tracker.handleDescendantNotification('t-child', 'thread/tokenUsage/updated', {
+      turnId: 'child-turn-1',
+      tokenUsage: { total: usage(9_700, 6_500, 1_120), last: usage(400, 300, 70) },
+    });
+    // 乱序的旧帧不得重复记账。
+    tracker.handleDescendantNotification('t-child', 'thread/tokenUsage/updated', {
+      turnId: 'child-turn-1',
+      tokenUsage: { total: usage(9_300, 6_200, 1_050), last: usage(300, 200, 50) },
+    });
+
+    expect(tracker.drainUsage()).toEqual([
+      { model: 'gpt-5.6-terra', promptTokens: 200, cachedTokens: 500, cacheCreationTokens: 0, completionTokens: 120 },
+    ]);
+    expect(tracker.drainUsage()).toEqual([]);
+  });
+
+  it('keeps undrained usage across clear() so the closing turn can still report it', () => {
+    const tracker = createSubagentLiveCardTracker({ now: () => 0 });
+    tracker.noteSpawnItem(v2SpawnItem('card-1', 't-child'));
+    tracker.handleDescendantNotification('t-child', 'turn/started', { turn: { id: 'child-turn-1' } });
+    tracker.handleDescendantNotification('t-child', 'thread/tokenUsage/updated', {
+      turnId: 'child-turn-1',
+      tokenUsage: { total: usage(5_100, 0, 40), last: usage(100, 0, 40) },
+    });
+    tracker.clear();
+    expect(tracker.drainUsage()).toEqual([
+      { model: null, promptTokens: 100, cachedTokens: 0, cacheCreationTokens: 0, completionTokens: 40 },
+    ]);
+  });
+});

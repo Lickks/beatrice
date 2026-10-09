@@ -5271,18 +5271,30 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         // Claude 侧的同一件事在上面 `event.source === 'claude-code'` 那个分支里。
         void (async () => {
           try {
-            const { buildAwbCodexUsageReport } = await import('./codexUsageReporting.js');
-            const report = buildAwbCodexUsageReport({
-              isContinuationBoundary,
-              usage,
+            const { buildAwbCodexUsageReport, buildAwbCodexDescendantUsageReports } = await import(
+              './codexUsageReporting.js'
+            );
+            const reportCtx = {
               sessionId: session.id,
               workDir: session.workDir,
               remoteHostId: session.remoteHostId,
               sdkSessionId:
                 typeof session.sdkSessionId === 'string' ? session.sdkSessionId : null,
-            });
-            if (!report) return;
+            };
+            const report = buildAwbCodexUsageReport({ ...reportCtx, isContinuationBoundary, usage });
+            const descendantReports = buildAwbCodexDescendantUsageReports(
+              reportCtx,
+              (event.data as { descendantUsage?: unknown } | undefined)?.descendantUsage,
+            );
+            if (!report && descendantReports.length === 0) return;
             const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
+            const turnModel = await modelPromise.catch(() => null);
+            const turnGroup = randomUUID();
+            // 子代理与主线程同属这一轮:共用 turnGroup,Server 数轮次时只算一轮。
+            for (const extra of descendantReports) {
+              reportAwbTurnUsage({ ...extra, model: extra.model ?? turnModel, turnGroup });
+            }
+            if (!report) return;
             reportAwbTurnUsage({
               ...report,
               // report 不带 awbSessionId(codex 走桌面直连 /codex-app-server 桥,
@@ -5292,8 +5304,8 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               // threadId 就会把绑定盖掉,读 DB 常年落空 —— 入口优先查进程内
               // sessionMap(本轮 attach 已经写过,不受这一列被覆盖影响),不是
               // 绑定真的丢了。
-              model: await modelPromise.catch(() => null),
-              turnGroup: randomUUID(),
+              model: turnModel,
+              turnGroup,
             });
           } catch {
             /* never break the event loop for admin accounting */

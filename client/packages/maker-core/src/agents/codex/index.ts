@@ -10034,6 +10034,7 @@ export class CodexAgent extends BaseAgent {
             type: 'codex/event/task_complete',
             cancelled: turn.status === 'interrupted',
             usage: codexDoneUsage,
+            descendantUsage: subagentLiveCards.drainUsage(),
             raw: turn,
           },
           source: 'codex',
@@ -10139,6 +10140,9 @@ export class CodexAgent extends BaseAgent {
             type: 'codex/event/task_complete',
             result: finalAssistantText,
             usage: codexDoneUsage,
+            // 子代理用量不进主 usage(本地费用角标 / 上下文圆环按主线程算),
+            // 单列出来只给平台计量:桌面按模型逐条报给 Server,扣同一份个人额度。
+            descendantUsage: subagentLiveCards.drainUsage(),
             raw: turn,
             plan: latestPlanByTurn.get(turn.id) ?? null,
           },

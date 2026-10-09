@@ -140,8 +140,51 @@ export interface SubagentLiveCardTracker {
    * 返回 null = 该线程尚未归属任何卡(登记前就到了)、代号为空,或与已有值相同(无需重发)。
    */
   noteAgentName(childThreadId: string, agentName: string | null | undefined): SubagentLiveCardUpdate | null;
+  /**
+   * 取走自上次调用以来子线程 live 用量的增量,按子线程模型分组。
+   *
+   * 子线程的 tokenUsage 只走这条子代理通道,不进主线程 usage tracker(那份还驱动上下文
+   * 圆环),所以平台计量(Server 的个人额度、用量页)要靠调用方在主 turn 收口时取走这份
+   * 一并上报。恢复帧(fork / resume 重放的父线程历史)只立基线,不计入。`clear()` 不清它:
+   * 会话收口前最后一轮的子代理用量仍要能被那一轮的 done 带走。
+   */
+  drainUsage(): SubagentUsage[];
   /** 诊断/测试用:当前跟踪的子代理卡数。 */
   readonly size: number;
+}
+
+/** 一组子线程用量增量,字段口径与 codex done 事件的 usage 相同。 */
+export interface SubagentUsage {
+  model: string | null;
+  /** 未命中缓存的输入。 */
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  cacheCreationTokens: number;
+}
+
+/** 子线程 tokenUsage 的累计分桶,用于和上一次记账点相减。 */
+interface UsageBuckets {
+  input: number;
+  cached: number;
+  cacheWrite: number;
+  output: number;
+}
+
+function readUsageBuckets(v: unknown): UsageBuckets | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  const n = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : 0);
+  return { input: n(r.inputTokens), cached: n(r.cachedInputTokens), cacheWrite: n(r.cacheWriteInputTokens), output: n(r.outputTokens) };
+}
+
+function subUsageBuckets(a: UsageBuckets, b: UsageBuckets): UsageBuckets {
+  return {
+    input: Math.max(0, a.input - b.input),
+    cached: Math.max(0, a.cached - b.cached),
+    cacheWrite: Math.max(0, a.cacheWrite - b.cacheWrite),
+    output: Math.max(0, a.output - b.output),
+  };
 }
 
 /**
@@ -255,6 +298,8 @@ interface ThreadState {
   tokenUsageBaseline?: number;
   /** 基线建立前已确认的 live turn id；usage 可能晚于下一轮 turn/started 才到。 */
   observedLiveTurnIds: Set<string>;
+  /** 平台计量已记到的累计分桶水位(与 tokenUsageBaseline 同时建立)。 */
+  usageCursor?: UsageBuckets;
   /** Model observed from thread metadata, an explicit spawn, or frozen parent inheritance. */
   model?: string;
   /** Keep lower-confidence late spawn metadata from replacing a runtime observation. */
@@ -378,6 +423,8 @@ export function createSubagentLiveCardTracker(opts: {
   const lockSubagentModel = opts.lockSubagentModel === true && Boolean(subagentModelFallback);
   const cards = new Map<string, TrackedCard>();
   const taskIdByThread = new Map<string, string>();
+  /** 待取走的子线程用量,按模型('' = 未知)累加。 */
+  const pendingUsage = new Map<string, SubagentUsage>();
   const pending = new Map<string, PendingNotification[]>();
   /**
    * 尚未归属任何卡的血缘边:`父线程 id → 子线程 id 集合`。
@@ -617,6 +664,18 @@ export function createSubagentLiveCardTracker(opts: {
     pendingThreadModels.set(childThreadId, observation);
   };
 
+  const recordUsage = (model: string | undefined, d: UsageBuckets): void => {
+    const key = model ?? '';
+    const acc = pendingUsage.get(key)
+      ?? { model: model ?? null, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheCreationTokens: 0 };
+    // 与主线程记账同口径:inputTokens 含缓存读写,拆出未命中部分;outputTokens 已含推理。
+    acc.promptTokens += Math.max(0, d.input - d.cached - d.cacheWrite);
+    acc.cachedTokens += d.cached;
+    acc.cacheCreationTokens += d.cacheWrite;
+    acc.completionTokens += d.output;
+    pendingUsage.set(key, acc);
+  };
+
   /** 应用一条通知到卡上;返回是否产生了变化(无变化不必发帧)。 */
   const applyNotification = (
     card: TrackedCard,
@@ -665,6 +724,8 @@ export function createSubagentLiveCardTracker(opts: {
         if (typeof total !== 'number' || !Number.isFinite(total) || total < 0) return false;
         const usageTurnId = typeof usageParams?.turnId === 'string' ? usageParams.turnId : undefined;
         const last = usageParams?.tokenUsage?.last?.totalTokens;
+        const totalBuckets = readUsageBuckets(usageParams?.tokenUsage?.total);
+        const lastBuckets = readUsageBuckets(usageParams?.tokenUsage?.last);
 
         // 旧宿主只给 total（即使附带 turnId），没有 last 就无法从第一帧反推出 spawn 水位。
         // 这种载荷保持既有绝对快照语义；当前 app-server 的恢复帧与 live 帧都会带 last。
@@ -684,6 +745,7 @@ export function createSubagentLiveCardTracker(opts: {
           && thread.tokenUsageBaseline === undefined
         ) {
           thread.tokenUsageBaseline = total;
+          if (totalBuckets) thread.usageCursor = totalBuckets;
           thread.observedLiveTurnIds.clear();
           return false;
         }
@@ -702,12 +764,21 @@ export function createSubagentLiveCardTracker(opts: {
             && last <= total
             ? total - last
             : total;
+          if (totalBuckets) {
+            thread.usageCursor = typeof last === 'number' && last <= total && lastBuckets
+              ? subUsageBuckets(totalBuckets, lastBuckets)
+              : totalBuckets;
+          }
           thread.observedLiveTurnIds.clear();
         }
         const relativeTotal = Math.max(0, total - thread.tokenUsageBaseline);
         // total 是累计快照，乱序旧帧或重复恢复帧都不能让卡片数字回退。
         if (relativeTotal <= thread.totalTokens) return false;
         thread.totalTokens = relativeTotal;
+        if (totalBuckets && thread.usageCursor) {
+          recordUsage(thread.model, subUsageBuckets(totalBuckets, thread.usageCursor));
+          thread.usageCursor = totalBuckets;
+        }
         return true;
       }
       case 'turn/started': {
@@ -1087,6 +1158,12 @@ export function createSubagentLiveCardTracker(opts: {
       pendingThreadModels.clear();
       pendingFailedThreads.clear();
       firstSeenAt.clear();
+    },
+
+    drainUsage(): SubagentUsage[] {
+      const out = [...pendingUsage.values()];
+      pendingUsage.clear();
+      return out;
     },
 
     get size(): number {

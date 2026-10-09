@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { buildAwbCodexUsageReport } from '../codexUsageReporting.js';
+import { buildAwbCodexDescendantUsageReports, buildAwbCodexUsageReport } from '../codexUsageReporting.js';
 
 const USAGE = {
   promptTokens: 100,
@@ -100,5 +100,30 @@ describe('buildAwbCodexUsageReport', () => {
     expect(
       buildAwbCodexUsageReport(ctx({ workDir: 'relative/not-ssh', remoteHostId: 'device-1' })),
     ).toBeNull();
+  });
+});
+
+describe('buildAwbCodexDescendantUsageReports', () => {
+  const base = { sessionId: 'sess-1', workDir: 'ssh://host/dir', remoteHostId: 'awb', sdkSessionId: null };
+
+  it('reports each subagent model bucket, even on a continuation boundary of the main turn', () => {
+    expect(
+      buildAwbCodexDescendantUsageReports(base, [
+        { model: 'gpt-5.6-terra', promptTokens: 200, completionTokens: 120, cachedTokens: 500, cacheCreationTokens: 0 },
+        { model: null, promptTokens: 7, completionTokens: 3, cachedTokens: 0, cacheCreationTokens: 0 },
+      ]),
+    ).toEqual([
+      expect.objectContaining({ model: 'gpt-5.6-terra', inputTokens: 200, outputTokens: 120, cacheReadTokens: 500 }),
+      expect.objectContaining({ model: null, inputTokens: 7, outputTokens: 3, cacheReadTokens: 0 }),
+    ]);
+  });
+
+  it('reports nothing for missing payloads or local (non-AWB) sessions', () => {
+    expect(buildAwbCodexDescendantUsageReports(base, undefined)).toEqual([]);
+    expect(
+      buildAwbCodexDescendantUsageReports({ ...base, workDir: '/local', remoteHostId: null }, [
+        { model: 'm', promptTokens: 1, completionTokens: 1, cachedTokens: 0, cacheCreationTokens: 0 },
+      ]),
+    ).toEqual([]);
   });
 });
