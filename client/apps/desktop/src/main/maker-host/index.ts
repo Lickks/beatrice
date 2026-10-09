@@ -1465,6 +1465,7 @@ export function getMaker(): Maker {
             fromMode: ctx.fromMode,
             fromModeEffective: ctx.fromModeEffective,
             toMode: ctx.toMode,
+            remoteHostId: ctx.remoteHostId,
           });
         },
         prepareCodexExtraSpawnConfig: async (providers, ctx) => {

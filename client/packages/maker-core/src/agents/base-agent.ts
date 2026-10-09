@@ -311,6 +311,11 @@ export interface CodexLocalCredentialModeSwitchContext {
   fromModeEffective?: AgentCredentialMode;
   toMode?: AgentCredentialMode;
   activeSubscriptions: number;
+  /**
+   * 要重建的 host 对应的 remoteHostId(本地为 null;AWB 为 'awb';ssh:// 项目为其 SSH 主机 id)。
+   * 宿主据此只收挂在这个 host 上的会话 —— 别的 host 上的会话不受本次切换影响。
+   */
+  remoteHostId: string | null;
 }
 
 export interface RefreshLocalModelsOptions {

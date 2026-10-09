@@ -2157,8 +2157,13 @@ export class CodexAgent extends BaseAgent {
     host: AppServerHost,
     currentMode: AgentCredentialMode | undefined,
     requestedMode: AgentCredentialMode | undefined,
+    awbBacked: boolean,
   ): boolean {
     if (!this.canReuseHostCredentialMode(currentMode, requestedMode)) return false;
+    // 下面两条都是桌面 loopback proxy 的约束。AWB-backed host 的出口在 Server 上,
+    // 订阅模式下 Server 报 codex_proxy_active=false 是正常形态(直连 chatgpt.com),
+    // 按它拒绝复用会让每个新会话都去重建 host、把同 host 上的其他会话踢掉或直接失败。
+    if (awbBacked) return true;
     // provider-oauth(如 xAI)的真实鉴权和 model rewrite 都在 loopback proxy 内完成。
     // 如果当前 host 是 proxy 不可用时退化启动的直连 gateway host, family 虽然可复用,
     // 但请求会绕过 proxy 而误路由;必须重建或由 active-session gate fail closed。
@@ -2260,7 +2265,7 @@ export class CodexAgent extends BaseAgent {
     host: AppServerHost,
     fromMode: AgentCredentialMode | undefined,
     toMode: AgentCredentialMode | undefined,
-    opts: { ignoreBindingLeases?: number; forceRestart?: boolean } = {},
+    opts: { ignoreBindingLeases?: number; forceRestart?: boolean; remoteHostId?: string | null } = {},
   ): Promise<void> {
     while (true) {
       const previous = this.hostCredentialModeSwitches.get(key);
@@ -2371,7 +2376,7 @@ export class CodexAgent extends BaseAgent {
     host: AppServerHost,
     fromMode: AgentCredentialMode | undefined,
     toMode: AgentCredentialMode | undefined,
-    opts: { ignoreBindingLeases?: number; forceRestart?: boolean } = {},
+    opts: { ignoreBindingLeases?: number; forceRestart?: boolean; remoteHostId?: string | null } = {},
   ): Promise<void> {
     if (this.hosts.get(key) !== host) return;
     const currentMode = this.hostCredentialModes.get(key);
@@ -2379,7 +2384,7 @@ export class CodexAgent extends BaseAgent {
     const currentEffective = this.hostEffectiveCredentialModes.get(key) ?? currentMode;
     if (
       !opts.forceRestart
-      && this.canReuseHostForCredentialRequest(host, currentEffective, toMode)
+      && this.canReuseHostForCredentialRequest(host, currentEffective, toMode, this.awbBackedHostKeys.has(key))
     ) {
       return;
     }
@@ -2392,6 +2397,7 @@ export class CodexAgent extends BaseAgent {
         fromModeEffective: currentEffective,
         toMode,
         activeSubscriptions: activeUseCount,
+        remoteHostId: opts.remoteHostId ?? null,
       });
       if (this.hosts.get(key) !== host) return;
       activeUseCount = this.hostActiveUseCount(key, host, opts);
@@ -2484,11 +2490,11 @@ export class CodexAgent extends BaseAgent {
       registeredEffective: AgentCredentialMode | undefined,
     ): Promise<boolean> => {
       if (registeredRaw === spawnMode) {
-        return spawnMode !== 'provider-oauth' || host.isCodexProxyActive();
+        return spawnMode !== 'provider-oauth' || awbBacked || host.isCodexProxyActive();
       }
       const requested = await resolveRequestedEffective();
       const current = registeredEffective ?? registeredRaw;
-      if (!this.canReuseHostForCredentialRequest(host, current, requested)) return false;
+      if (!this.canReuseHostForCredentialRequest(host, current, requested, awbBacked)) return false;
       await this.assertSupersetRequestedCredentialAvailable(current, requested);
       return true;
     };
@@ -2515,6 +2521,7 @@ export class CodexAgent extends BaseAgent {
           await resolveRequestedEffective(),
           {
             ...opts,
+            remoteHostId: remoteHostId ?? null,
             forceRestart: !subagentRoutingProfileCompatible,
           },
         );
@@ -2582,6 +2589,7 @@ export class CodexAgent extends BaseAgent {
                 requestedEffective,
                 {
                   ...opts,
+                  remoteHostId: remoteHostId ?? null,
                   forceRestart: !subagentRoutingProfileCompatible,
                 },
               );

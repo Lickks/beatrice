@@ -7182,6 +7182,7 @@ describe('CodexAgent MCP thread context hooks', () => {
       fromModeEffective: 'oauth-bearer',
       toMode: 'oauth-bearer',
       activeSubscriptions: 1,
+      remoteHostId: null,
     });
     expect(createdTransports).toHaveLength(1);
     expect(createdTransports[0].closed).toBe(false);
@@ -7367,6 +7368,105 @@ describe('CodexAgent MCP thread context hooks', () => {
       fromModeEffective: 'gateway-key',
       toMode: 'oauth-bearer',
       activeSubscriptions: 1,
+      remoteHostId: null,
+    });
+    expect(createdTransports).toHaveLength(2);
+    expect(createdTransports[0].closed).toBe(true);
+
+    await oauthHandle.close();
+    await agent.dispose();
+  });
+
+  it.each([
+    { label: 'awb://', remoteHostId: 'awb', dirs: ['awb://ws-1', 'awb://ws-2'] },
+    { label: 'ssh://', remoteHostId: 'ssh-host-1', dirs: ['ssh://ssh-host-1/srv/a', 'ssh://ssh-host-1/srv/b'] },
+  ])('reuses the $label host for a second session when the Server reports no proxy (subscription mode)', async ({ remoteHostId, dirs }) => {
+    // 订阅模式下 Server 报 codex_proxy_active=false(直连 chatgpt.com)。AWB 会话的
+    // provider 恒为 awb-server → provider-oauth;proxy 是桌面 loopback 的约束,不能据此
+    // 判 AWB host 不可复用,否则第二个会话会去重建 host、撞上第一个会话。
+    const prepareCodexLocalCredentialModeSwitch = vi.fn(async () => {});
+    const getRemoteCodexTransport = vi.fn(() => {
+      const transport = new MockCodexTransport();
+      createdTransports.push(transport);
+      return transport;
+    });
+    const agent = new CodexAgent(createDeps({}, {
+      prepareCodexExtraSpawnConfig: vi.fn(async () => ({
+        extraArgs: [],
+        extraEnv: {},
+        codexProxyActive: false,
+      })),
+      prepareCodexLocalCredentialModeSwitch,
+      getRemoteCodexTransport,
+      prepareRemoteCodexSession: (async () => ({ config: {} })) as unknown as AgentDeps['prepareRemoteCodexSession'],
+    }));
+
+    const first = await agent.startSession({
+      sessionId: 'session-awb-sub-1',
+      providerId: 'awb-server',
+      model: 'gpt-5.5',
+      workingDir: dirs[0],
+      remoteHostId,
+    });
+    const second = await agent.startSession({
+      sessionId: 'session-awb-sub-2',
+      providerId: 'awb-server',
+      model: 'gpt-5.5',
+      workingDir: dirs[1],
+      remoteHostId,
+    });
+
+    expect(getRemoteCodexTransport).toHaveBeenCalledTimes(1);
+    expect(prepareCodexLocalCredentialModeSwitch).not.toHaveBeenCalled();
+    expect(createdTransports[0].closed).toBe(false);
+
+    await first.close();
+    await second.close();
+    await agent.dispose();
+  });
+
+  it('runs the credential mode switch coordinator with the ssh:// project host id before replacing its active host', async () => {
+    const prepareCodexExtraSpawnConfig = vi.fn(async () => ({
+      extraArgs: [],
+      extraEnv: {},
+    }));
+    let keyHandle: Awaited<ReturnType<CodexAgent['startSession']>> | null = null;
+    const prepareCodexLocalCredentialModeSwitch: NonNullable<AgentDeps['prepareCodexLocalCredentialModeSwitch']> = vi.fn(async () => {
+      if (!keyHandle) throw new Error('key handle missing');
+      await keyHandle.close();
+    });
+    const agent = new CodexAgent(createDeps({}, {
+      prepareCodexExtraSpawnConfig,
+      prepareCodexLocalCredentialModeSwitch,
+      getRemoteCodexTransport: vi.fn(() => {
+        const transport = new MockCodexTransport();
+        createdTransports.push(transport);
+        return transport;
+      }),
+      prepareRemoteCodexSession: (async () => ({ config: {} })) as unknown as AgentDeps['prepareRemoteCodexSession'],
+    }));
+
+    keyHandle = await agent.startSession({
+      sessionId: 'session-stale-key',
+      providerId: 'xd',
+      model: 'codex/gpt-5.5',
+      workingDir: 'ssh://ssh-host-1/srv/key',
+      remoteHostId: 'ssh-host-1',
+    });
+    const oauthHandle = await agent.startSession({
+      sessionId: 'session-stale-oauth',
+      providerId: 'openai',
+      model: 'gpt-5.4',
+      workingDir: 'ssh://ssh-host-1/srv/oauth',
+      remoteHostId: 'ssh-host-1',
+    });
+
+    expect(prepareCodexLocalCredentialModeSwitch).toHaveBeenCalledWith({
+      fromMode: 'gateway-key',
+      fromModeEffective: 'gateway-key',
+      toMode: 'oauth-bearer',
+      activeSubscriptions: 1,
+      remoteHostId: 'ssh-host-1',
     });
     expect(createdTransports).toHaveLength(2);
     expect(createdTransports[0].closed).toBe(true);
@@ -7410,6 +7510,7 @@ describe('CodexAgent MCP thread context hooks', () => {
       fromModeEffective: 'gateway-key',
       toMode: 'oauth-bearer',
       activeSubscriptions: 0,
+      remoteHostId: null,
     });
     expect(createdTransports).toHaveLength(2);
 
@@ -7493,6 +7594,7 @@ describe('CodexAgent MCP thread context hooks', () => {
       fromModeEffective: 'gateway-key',
       toMode: 'oauth-bearer',
       activeSubscriptions: 1,
+      remoteHostId: null,
     });
     expect(createdTransports).toHaveLength(1);
     expect(createdTransports[0].closed).toBe(false);

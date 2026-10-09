@@ -6,6 +6,7 @@ import {
   type AgentKind,
 } from '@cindy/maker-core';
 
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
 import { claudeToolSearchMode } from './claude-behavior-flags.js';
 import {
   CODEX_GATEWAY_PROVIDER_ID,
@@ -54,6 +55,7 @@ interface LocalAgentSession {
   id: string;
   agentKind: AgentKind;
   remoteHostId?: string | null;
+  workDir?: string;
   isTurnRunning?: () => boolean;
 }
 
@@ -66,6 +68,11 @@ export interface PrepareLocalCodexCredentialModeSwitchInput {
   maker: LocalCredentialModeSwitchMaker;
   isSessionInTurn?: (sessionId: string) => boolean;
   signal?: AbortSignal;
+  /**
+   * 要重建的 Codex host 对应的 remoteHostId(本地为 null)。给了就只收这个 host 上的会话;
+   * 不给(平台凭证整体轮换)就收本地 + 全部 AWB-backed 会话 —— 它们共用同一份平台凭证。
+   */
+  remoteHostId?: string | null;
   /** 仅用于错误信息可观测性:本次切换的方向(fromMode → toMode)。 */
   fromMode?: string;
   /** 当前 host 的归一化生效形态(fromMode 是原始登记值,隐式来源时为 undefined)。 */
@@ -184,8 +191,18 @@ function isLocalSession(session: LocalAgentSession): boolean {
   return !session.remoteHostId;
 }
 
-function isLocalCodexSession(session: LocalAgentSession): boolean {
-  return session.agentKind === 'codex' && !session.remoteHostId;
+/**
+ * 本次凭证切换要收的 Codex 会话。真 SSH 会话跑在那台机器自己的 daemon 上,从不纳入;
+ * AWB-backed(awb:// 与 ssh:// 项目)和本地一样挂在桌面登记的 host 上,必须纳入,
+ * 否则 host 上还挂着会话,maker-core 会拒绝重建、这次发送直接失败。
+ */
+function isCodexSessionOnSwitchingHost(
+  session: LocalAgentSession,
+  remoteHostId: string | null | undefined,
+): boolean {
+  if (session.agentKind !== 'codex') return false;
+  if (remoteHostId !== undefined) return (session.remoteHostId ?? null) === remoteHostId;
+  return !session.remoteHostId || isAwbBackedSession(session.workDir, session.remoteHostId);
 }
 
 /**
@@ -321,17 +338,17 @@ export async function prepareLocalSessionCredentialModeSwitch(
 /**
  * 准备切换本地 Codex shared app-server 的凭证形态。
  *
- * shared host 被替换前，所有本地 Codex live session 都必须先退出订阅；
+ * shared host 被替换前，挂在它上面的 Codex live session(本地与 AWB-backed)都必须先退出订阅；
  * 否则底层 host.retire 会杀进程但不会走 Session.close，UI 会留下 busy/stale 状态。
  */
 export async function prepareLocalCodexCredentialModeSwitch(
   input: PrepareLocalCodexCredentialModeSwitchInput,
 ): Promise<PrepareLocalCodexCredentialModeSwitchResult> {
   throwIfCredentialSwitchAborted(input.signal);
-  const localCodexSessions = input.maker
+  const codexSessions = input.maker
     .listActiveSessions()
-    .filter(isLocalCodexSession);
-  const busySessions = localCodexSessions.filter((session) => isSessionBusy(session, input.isSessionInTurn));
+    .filter((session) => isCodexSessionOnSwitchingHost(session, input.remoteHostId));
+  const busySessions = codexSessions.filter((session) => isSessionBusy(session, input.isSessionInTurn));
   if (busySessions.length > 0) {
     throw new CodexCredentialModeSwitchBusyError(
       busySessions.map((session) => session.id),
@@ -344,7 +361,7 @@ export async function prepareLocalCodexCredentialModeSwitch(
   }
 
   const closedSessionIds: string[] = [];
-  for (const session of localCodexSessions) {
+  for (const session of codexSessions) {
     throwIfCredentialSwitchAborted(input.signal);
     await withRehydrateCloseSuppressed(session.id, async () => {
       throwIfCredentialSwitchAborted(input.signal);

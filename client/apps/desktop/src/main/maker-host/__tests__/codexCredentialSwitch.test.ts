@@ -368,6 +368,59 @@ describe('prepareLocalCodexCredentialModeSwitch', () => {
     expect(sideEffect).not.toHaveBeenCalled();
   });
 
+  it('closes only Codex sessions on the switching host when remoteHostId is given (awb:// and ssh://)', async () => {
+    const sessions = [
+      { id: 'awb-codex', agentKind: 'codex' as const, remoteHostId: 'awb', workDir: 'awb://ws-1', isTurnRunning: () => false },
+      { id: 'ssh-codex', agentKind: 'codex' as const, remoteHostId: 'ssh-host-1', workDir: 'ssh://ssh-host-1/srv/app', isTurnRunning: () => false },
+      { id: 'local-codex', agentKind: 'codex' as const, remoteHostId: null, isTurnRunning: () => false },
+      { id: 'awb-claude', agentKind: 'claude-code' as const, remoteHostId: 'awb', workDir: 'awb://ws-1', isTurnRunning: () => false },
+    ];
+    const closeSession = vi.fn(async () => undefined);
+    const maker: PrepareLocalCodexCredentialModeSwitchInput['maker'] = {
+      listActiveSessions: () => sessions,
+      closeSession,
+    };
+
+    await expect(prepareLocalCodexCredentialModeSwitch({ maker, remoteHostId: 'awb' }))
+      .resolves.toEqual({ closedSessionIds: ['awb-codex'] });
+    await expect(prepareLocalCodexCredentialModeSwitch({ maker, remoteHostId: 'ssh-host-1' }))
+      .resolves.toEqual({ closedSessionIds: ['ssh-codex'] });
+    await expect(prepareLocalCodexCredentialModeSwitch({ maker, remoteHostId: null }))
+      .resolves.toEqual({ closedSessionIds: ['local-codex'] });
+  });
+
+  it('reports a busy AWB Codex session on the switching host instead of silently skipping it', async () => {
+    const closeSession = vi.fn(async () => undefined);
+    const maker: PrepareLocalCodexCredentialModeSwitchInput['maker'] = {
+      listActiveSessions: () => [
+        { id: 'busy-awb-codex', agentKind: 'codex', remoteHostId: 'awb', workDir: 'awb://ws-1', isTurnRunning: () => true },
+        { id: 'busy-ssh-codex', agentKind: 'codex', remoteHostId: 'ssh-host-1', workDir: 'ssh://ssh-host-1/srv/app', isTurnRunning: () => true },
+      ],
+      closeSession,
+    };
+
+    await expect(prepareLocalCodexCredentialModeSwitch({ maker, remoteHostId: 'awb' }))
+      .rejects.toThrow(/busy: busy-awb-codex$/);
+    await expect(prepareLocalCodexCredentialModeSwitch({ maker, remoteHostId: 'ssh-host-1' }))
+      .rejects.toThrow(/busy: busy-ssh-codex$/);
+    expect(closeSession).not.toHaveBeenCalled();
+  });
+
+  it('without remoteHostId closes local and AWB-backed (awb:// and ssh://) Codex sessions', async () => {
+    const closeSession = vi.fn(async () => undefined);
+    const maker: PrepareLocalCodexCredentialModeSwitchInput['maker'] = {
+      listActiveSessions: () => [
+        { id: 'local-codex', agentKind: 'codex', remoteHostId: null, isTurnRunning: () => false },
+        { id: 'awb-codex', agentKind: 'codex', remoteHostId: 'awb', workDir: 'awb://ws-1', isTurnRunning: () => false },
+        { id: 'ssh-project-codex', agentKind: 'codex', remoteHostId: 'ssh-host-1', workDir: 'ssh://ssh-host-1/srv/app', isTurnRunning: () => false },
+      ],
+      closeSession,
+    };
+
+    await expect(prepareLocalCodexCredentialModeSwitch({ maker }))
+      .resolves.toEqual({ closedSessionIds: ['local-codex', 'awb-codex', 'ssh-project-codex'] });
+  });
+
   it('fails closed instead of closing sessions when any local Codex session is busy', async () => {
     const closeSession = vi.fn(async () => undefined);
     const maker: PrepareLocalCodexCredentialModeSwitchInput['maker'] = {
