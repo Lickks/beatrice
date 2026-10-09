@@ -233,6 +233,10 @@ class ControlPlaneService:
         node = self.store.update_node(node_id, **changes)
         return {"node": node, "warnings": self._node_warnings(node)}
 
+    def delete_node(self, node_id: str) -> dict[str, Any]:
+        self.store.delete_node(node_id)
+        return {"deleted": True}
+
     def register_node(
         self,
         *,

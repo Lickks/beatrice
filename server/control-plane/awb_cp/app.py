@@ -1305,6 +1305,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             public_url=p.get("public_url"),
             status=p.get("status"),
         ),
+        "admin_node_delete": lambda p: service.delete_node(str(p.get("node_id") or "")),
         # 节点自注册的待审批队列。列表只回待办（pending）；refused 的留在库里做
         # 「这个人来过、被拒了」的凭证，不进待办列表。
         "admin_node_registration_list": lambda p: {

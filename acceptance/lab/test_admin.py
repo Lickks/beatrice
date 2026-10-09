@@ -1,4 +1,4 @@
-"""管理端：C-01 ~ C-14，以及模型目录 M-01。
+"""管理端：C-01 ~ C-15，以及模型目录 M-01。
 
 只经 CP 的对外 `/rpc`（管理员 token）与几个专用 HTTP 路由驱动，不 import 产品代码。
 """
@@ -165,10 +165,32 @@ def test_node_registration_approve_and_refuse(cp: Cp) -> None:
     acc_reg_ids = {nid for nid in all_ids if nid.startswith("acc-reg-node")}
     assert acc_reg_ids == {_APPROVE_NODE_ID}
 
-    # 没有 admin_node_delete RPC；approve 出来的节点用 disabled 状态代替下线清理，
-    # 且没有 status 改动也无所谓——下一轮还是走同一个 id，disabled 与否不影响
-    # 凭证不对就要走审批这条判定。
-    cp.admin("admin_node_update", {"node_id": _APPROVE_NODE_ID, "status": "disabled"})
+    _delete_node(cp, _APPROVE_NODE_ID)
+
+
+def _delete_node(cp: Cp, node_id: str) -> None:
+    """删节点要先停用；收尾用，删不掉直接报错。"""
+    cp.must("admin_node_update", {"node_id": node_id, "status": "disabled"})
+    cp.must("admin_node_delete", {"node_id": node_id})
+
+
+@pytest.mark.case("C-15")
+def test_node_delete_requires_disabled(cp: Cp) -> None:
+    name = acc_name("node-del")
+    created = cp.must("admin_node_create", {"name": name, "public_url": _PLACEHOLDER_URL})
+    node_id = created["node"]["id"]
+    try:
+        refused = cp.admin("admin_node_delete", {"node_id": node_id})
+        assert not refused.ok and refused.code == "conflict", refused.body
+        assert node_id in {n["id"] for n in cp.must("admin_node_list")["nodes"]}
+
+        _delete_node(cp, node_id)
+        assert node_id not in {n["id"] for n in cp.must("admin_node_list")["nodes"]}
+        gone = cp.admin("admin_node_delete", {"node_id": node_id})
+        assert not gone.ok and gone.code == "not_found", gone.body
+    finally:
+        if node_id in {n["id"] for n in cp.must("admin_node_list")["nodes"]}:
+            _delete_node(cp, node_id)
 
 
 # ---------------------------------------------------------------------------

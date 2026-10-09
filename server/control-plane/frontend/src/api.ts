@@ -58,7 +58,7 @@ export function rollbackEngineUpdates(token: string, engine: "claude" | "codex")
 }
 
 
-export type NodeStatus = "online" | "offline";
+export type NodeStatus = "online" | "offline" | "disabled";
 
 export type NodeResourceSnapshot = {
   cpu_percent?: number | null;
@@ -170,6 +170,10 @@ export function updateNode(token: string, nodeId: string, changes: Record<string
     node_id: nodeId,
     ...changes,
   });
+}
+
+export function deleteNode(token: string, nodeId: string) {
+  return rpc<{ deleted: boolean }>(token, "admin_node_delete", { node_id: nodeId });
 }
 
 export async function listNodeRegistrations(token: string): Promise<NodeRegistration[]> {

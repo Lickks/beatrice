@@ -588,6 +588,30 @@ class ControlStore:
             row = session.get(m.NodeRegistration, node_id)
             return row.credential_hash if row else None
 
+    def delete_node(self, node_id: str) -> None:
+        """删掉停用且无人归属的节点及其凭证。迁移历史按 id 留着，不阻挡删除。"""
+        with self._session() as session:
+            row = session.get(m.Node, node_id)
+            if row is None:
+                raise NotFoundError(f"node not found: {node_id}")
+            if row.status != "disabled":
+                raise ConflictError("节点要先停用才能删除")
+            if session.scalar(
+                select(func.count()).select_from(m.UserNodeAssignment)
+                .where(m.UserNodeAssignment.node_id == node_id)
+            ):
+                raise ConflictError("节点上还有归属账号，先把账号迁走")
+            if session.scalar(
+                select(func.count()).select_from(m.OperatorMigration).where(
+                    m.OperatorMigration.state == "running",
+                    (m.OperatorMigration.source_node_id == node_id)
+                    | (m.OperatorMigration.target_node_id == node_id),
+                )
+            ):
+                raise ConflictError("节点上有进行中的账号迁移")
+            session.execute(delete(m.NodeCredential).where(m.NodeCredential.node_id == node_id))
+            session.delete(row)
+
     def list_node_registrations(self) -> list[dict[str, Any]]:
         with self._session() as session:
             rows = session.scalars(

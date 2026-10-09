@@ -1,7 +1,7 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  clearNodeClaudeAuth, clearNodeCodexAuth, getNode, getNodeClaudeUsage, getNodeCodexUsage, getNodePlatformSettings, getNodeRuntimeSnapshot,
+  clearNodeClaudeAuth, clearNodeCodexAuth, deleteNode, getNode, getNodeClaudeUsage, getNodeCodexUsage, getNodePlatformSettings, getNodeRuntimeSnapshot,
   listNodeSessions, refreshNodeModelCatalog, stopNodeSession,
   syncNodeClaudeAuth, syncNodeCodexAuth, testNodeModelConnection, updateNode, verifyNodeClaudeAuth, verifyNodeCodexAuth,
   type AdminData, type CodexUsage, type ControlPlaneNode,
@@ -86,6 +86,8 @@ export default function NodeDetailPage() {
   const [usage, setUsage] = useState<AdminData | null>(null); const [usageError, setUsageError] = useState(""); const [usageLoading, setUsageLoading] = useState(false);
   const [codexUsage, setCodexUsage] = useState<CodexUsage | null>(null); const [codexUsageError, setCodexUsageError] = useState(""); const [codexUsageLoading, setCodexUsageLoading] = useState(false);
   const [confirmCodexClear, setConfirmCodexClear] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const navigate = useNavigate();
   const [name, setName] = useState(""); const [publicUrl, setPublicUrl] = useState("");
   const [sessionOffset, setSessionOffset] = useState(0); const [liveOnly, setLiveOnly] = useState(false); const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // 翻页只写这个 ref,不写 sessionOffset state 进 loadRuntime 的依赖 —— 否则每次翻页都会
@@ -114,7 +116,11 @@ export default function NodeDetailPage() {
   const operatorNames = useMemo(() => { const map = new Map<string, string>(); for (const user of users) map.set(user.id, user.name); for (const op of operators) { const display = pick(op, "display_name"); if (!display) continue; for (const key of [pick(op, "operator_id"), pick(op, "local_id"), pick(op, "name")]) if (key) map.set(String(key), String(display)); } return map; }, [users, operators]);
   const operatorLabel = useCallback((session: AdminData) => String(session.operator_name || operatorNames.get(String(session.operator || "")) || session.operator || "-"), [operatorNames]);
   if (!node) return <p className={error ? "err" : "muted"}>{error || "加载中…"}</p>;
-  const status = nodeStatus(node); const resource = obj(pick(runtime, "system", "server.system", "server.system.resource") || node.resource || {});
+  const status = nodeStatus(node);
+  const usersCount = Number(node.users_count || 0);
+  const deleteBlock = status.tone === "ok" ? "在线节点不能删除，先停掉节点服务" : usersCount > 0 ? `节点上还有 ${usersCount} 个账号，先迁走` : "";
+  const onDelete = () => { setConfirmDelete(false); void (async () => { setBusy(true); setError(""); try { if (node.status !== "disabled") await updateNode(token!, nodeId, { status: "disabled" }); await deleteNode(token!, nodeId); navigate("/resources"); } catch (reason) { setError(message(reason)); setBusy(false); } })(); };
+  const resource = obj(pick(runtime, "system", "server.system", "server.system.resource") || node.resource || {});
   const engines = obj(pick(settings, "engines") || {}); const engine = obj(pick(engines, "claude") || pick(settings, "engine") || {}); const subscription = obj(pick(engine, "subscription") || {});
   const memoryUsed = number(pick(resource, "memory.used_bytes", "memory_used_bytes")); const memoryTotal = number(pick(resource, "memory.total_bytes", "memory_total_bytes")); const memoryPercent = number(pick(resource, "memory.usage_percent", "memory_percent")) ?? (memoryUsed !== null && memoryTotal ? memoryUsed / memoryTotal * 100 : null);
   const sessionCount = sum(users.map((user) => user.sessionCount)); const processCount = sum(users.map((user) => user.processes));
@@ -129,7 +135,7 @@ export default function NodeDetailPage() {
     if (open) accountRows.push({ cells: [<OperatorResourceDetails user={user} />], span: true });
   }
   const accountHeaders = ["账号", "daemon", "CPU", "内存（PSS）", "进程", "会话", "磁盘 / 配额", "最近活动", ""];
-  return <div><div className="page-head"><div><p className="page-crumb"><Link className="link" to="/resources"><IconBack /><span style={{ marginLeft: ".3rem" }}>资源</span></Link></p><div className="row"><h1 className="page-title">{node.name}</h1><span className={`badge ${status.tone}`}>{status.label}</span></div><p className="page-desc mono">{node.id} · {node.public_url || "未配置公开地址"} · 最后心跳 {time(node.last_heartbeat_at)} · {Number(node.users_count || operators.length)} 个账号</p></div><button className="secondary" onClick={() => void refresh()} disabled={busy}><IconRefresh />刷新</button></div>
+  return <div><div className="page-head"><div><p className="page-crumb"><Link className="link" to="/resources"><IconBack /><span style={{ marginLeft: ".3rem" }}>资源</span></Link></p><div className="row"><h1 className="page-title">{node.name}</h1><span className={`badge ${status.tone}`}>{status.label}</span></div><p className="page-desc mono">{node.id} · {node.public_url || "未配置公开地址"} · 最后心跳 {time(node.last_heartbeat_at)} · {Number(node.users_count || operators.length)} 个账号</p></div><div className="row"><button className="secondary" onClick={() => void refresh()} disabled={busy}><IconRefresh />刷新</button><button className="danger" disabled={busy || !!deleteBlock} title={deleteBlock || undefined} onClick={() => setConfirmDelete(true)}>删除节点</button></div></div>
     {error && <p className="err">{error}</p>}{notice && <p className="ok">{notice}</p>}{status.warning && <p className="resource-warning">{status.warning}</p>}
     <nav className="tabs" role="tablist">{TABS.map((item) => <button key={item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
 
@@ -164,6 +170,7 @@ export default function NodeDetailPage() {
         {codexQuota.rate_limit?.limit_reached && <p className="resource-warning">已触达 Codex 订阅用量上限，等窗口重置后才能继续用。</p>}
         <dl className="node-facts"><div><dt>套餐</dt><dd>{codexQuota.plan_type || "不可用"}</dd></div><div><dt>额度（credits）</dt><dd>{codexCredits(codexQuota.credits)}</dd></div></dl>
         <div className="quota-rows"><UsageMeter label="5 小时窗口" window={codexQuota.rate_limit?.primary_window} usedKey="used_percent" resetKey="reset_at" /><UsageMeter label="7 天窗口" window={codexQuota.rate_limit?.secondary_window} usedKey="used_percent" resetKey="reset_at" /></div></>}</UsagePanel></>}
+    <ConfirmDialog open={confirmDelete} title={`删除节点 ${node.name}？`} body="节点记录和它的接入凭证一起删除，不可恢复。节点服务之后再报到，会重新进入待审批。" confirmLabel="永久删除" danger busy={busy} requiredInput={node.name} inputLabel={`输入节点名称 ${node.name} 以确认`} onConfirm={onDelete} onCancel={() => setConfirmDelete(false)} />
     <ConfirmDialog open={confirmCodexClear} title="清除节点 Codex 登录？" body={<p className="muted">会删除节点挂载目录里的 Codex 登录文件（auth.json），订阅模式下还会停掉正在跑的 Codex 进程。之后要在物理机重新执行 codex login，再点「从节点 Codex 登录同步」。</p>} confirmLabel="确认清除" danger busy={busy} onConfirm={() => { setConfirmCodexClear(false); void action(() => CREDENTIALS.codex.clear(token!, nodeId), "Codex 凭据已清除"); }} onCancel={() => setConfirmCodexClear(false)} />
 
     {tab === "access" && <>

@@ -57,6 +57,11 @@ def sweep(cp: Cp, me: Node) -> list[str]:
         if _acc(w["name"]):
             me.rpc("workspace_delete", {"name": w["name"], "confirm_name": w["name"]})
             removed.append(f"工作区 {w['name']}")
+    for node in cp.must("admin_node_list")["nodes"]:
+        if (_acc(node["id"]) or _acc(str(node.get("name") or ""))) and node.get("status") != "online" and not node.get("users_count"):
+            cp.must("admin_node_update", {"node_id": node["id"], "status": "disabled"})
+            cp.must("admin_node_delete", {"node_id": node["id"]})
+            removed.append(f"节点 {node['id']}")
     for container, dirs in CONTAINER_DIRS.items():
         removed += _container_leftovers(container, dirs)
     return removed
