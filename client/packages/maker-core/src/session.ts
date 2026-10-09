@@ -49,7 +49,6 @@ import type {
   AgentSessionHandle,
   BackgroundTaskSnapshot,
   SendOptions,
-  SteerResult,
   TurnContinuationState,
 } from './agents/base-agent.js';
 import {
@@ -738,7 +737,7 @@ export class Session {
     }
   }
 
-  async steer(message: UserMessage | string, opts?: SendOptions): Promise<void | SteerResult> {
+  async steer(message: UserMessage | string, opts?: SendOptions): Promise<void> {
     const msg: UserMessage = typeof message === 'string'
       ? { type: 'user', content: message }
       : message;

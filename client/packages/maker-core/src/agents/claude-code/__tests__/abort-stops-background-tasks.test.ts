@@ -1811,7 +1811,7 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
     await handle.close().catch(() => undefined);
   });
 
-  it('marks interrupt-current steer as immediate without stopping background tasks', async () => {
+  it('steer is appended without priority and leaves background tasks running', async () => {
     const { handle, stream, events, fakeQuery } = await startSessionWithStream(
       undefined,
       { capturePrompts: true },
@@ -1828,15 +1828,6 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
     await promptIter.next();
     stream.emit(taskStarted('task-agent', 'local_agent'));
     await waitFor(() => taskEvents(events).length >= 1, 'background task observed');
-
-    await handle.steer(
-      { type: 'user', content: 'interrupt now' },
-      { steerMode: 'interrupt-current' },
-    );
-    expect((await promptIter.next()).value).toMatchObject({
-      message: { content: 'interrupt now' },
-      priority: 'now',
-    });
 
     await handle.steer({ type: 'user', content: 'ordinary steer' });
     const ordinary = (await promptIter.next()).value;

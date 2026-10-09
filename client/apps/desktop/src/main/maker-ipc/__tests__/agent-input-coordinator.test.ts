@@ -5206,10 +5206,7 @@ describe('AgentInputCoordinator steer transaction', () => {
     expect(h.steerToAgent).toHaveBeenCalledWith(
       sid,
       { type: 'user', content: 'second' },
-      expect.objectContaining({
-        messageUuid: expect.any(String),
-        steerMode: 'interrupt-current',
-      }),
+      expect.objectContaining({ messageUuid: expect.any(String) }),
     );
     expect(h.sendToAgent).toHaveBeenCalledTimes(1);
     expect(latestProjection(h.projections).pendingQueue).toHaveLength(0);
@@ -5225,78 +5222,6 @@ describe('AgentInputCoordinator steer transaction', () => {
       expect.objectContaining({ shouldBroadcast: expect.any(Function) }),
     );
     expect(mocks.touchUserSendInDb).toHaveBeenCalledWith(sid, undefined);
-  });
-
-  it('soft-stops Codex, then dispatches the queued message as a normal new turn', async () => {
-    const h = createHarness();
-    h.setAgentKind('codex');
-    h.steerToAgent.mockResolvedValueOnce('restart-as-new-turn');
-    const sid = 'codex-steer-restart';
-    const first = makeItem('q-1', 'first');
-    const second = makeItem('q-2', 'second');
-
-    h.coordinator.enqueue(sid, first);
-    await flush();
-    h.coordinator.enqueue(sid, second);
-    await flush();
-
-    await expect(h.coordinator.steer(sid, second, {
-      removeFromQueue: true,
-      touchUserSend: true,
-    })).resolves.toBe(true);
-    await flush();
-
-    expect(h.abortSession).not.toHaveBeenCalled();
-    expect(h.steerToAgent).toHaveBeenCalledWith(
-      sid,
-      { type: 'user', content: 'second' },
-      expect.objectContaining({ steerMode: 'interrupt-current' }),
-    );
-    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
-    expect(latestProjection(h.projections).pendingQueue.map((item) => item.clientId)).toEqual(['q-2']);
-    expect(mocks.createMessage).toHaveBeenCalledTimes(1);
-
-    h.setRunning(false);
-    h.coordinator.onTurnEvent(sid, 'done');
-    await flush();
-
-    expect(h.sendToAgent).toHaveBeenCalledTimes(2);
-    expect(latestProjection(h.projections).pendingQueue).toHaveLength(0);
-    expect(mocks.createMessage).toHaveBeenNthCalledWith(
-      2,
-      sid,
-      expect.objectContaining({
-        clientId: second.clientId,
-        content: 'second',
-        agentMeta: expect.objectContaining({ delivery: 'turn' }),
-      }),
-      expect.objectContaining({ shouldBroadcast: expect.any(Function) }),
-    );
-  });
-
-  it('keeps a Codex immediate message retryable when foreground interrupt confirmation times out', async () => {
-    const h = createHarness();
-    h.setAgentKind('codex');
-    const sid = 'codex-steer-interrupt-timeout';
-    const first = makeItem('q-1', 'first');
-    const second = makeItem('q-2', 'second');
-    h.steerToAgent.mockRejectedValueOnce(
-      new Error('Codex foreground interrupt confirmation timed out after 10000ms'),
-    );
-
-    h.coordinator.enqueue(sid, first);
-    await flush();
-    h.coordinator.enqueue(sid, second);
-    await flush();
-
-    await expect(h.coordinator.steer(sid, second, { removeFromQueue: true })).resolves.toBe(false);
-    await flush();
-
-    const projection = latestProjection(h.projections);
-    expect(projection.pendingQueue.map((item) => item.clientId)).toEqual(['q-2']);
-    expect(projection.queuePaused).toBe(false);
-    expect(projection.error).toContain('foreground interrupt confirmation timed out');
-    expect(h.sendToAgent).toHaveBeenCalledTimes(1);
   });
 
   it('pauses the queue when the steer ack times out instead of auto-redispatching (outcome uncertain)', async () => {

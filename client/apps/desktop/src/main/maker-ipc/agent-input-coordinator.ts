@@ -196,7 +196,6 @@ export interface AgentInputSendOpts {
   messageUuid?: string;
   userName?: string;
   throwOnStartFailure?: boolean;
-  steerMode?: 'append' | 'interrupt-current';
   signal?: AbortSignal;
   /** 自动续跑的 runtime turn 归属；只进入 AgentEvent，不写入用户可见文本。 */
   turnAttemptToken?: number;
@@ -280,7 +279,7 @@ export interface AgentInputCoordinatorDeps {
     sessionId: string,
     message: AgentInputMakerMessage,
     sendOpts: AgentInputSendOpts,
-  ) => Promise<void | 'restart-as-new-turn'>;
+  ) => Promise<void>;
   abortSession: (sessionId: string) => Promise<void>;
   isTurnRunning: (sessionId: string) => boolean;
   /** Live Session only — must not OR the desktop tracker. undefined = probe unavailable. */
@@ -1873,8 +1872,8 @@ export class AgentInputCoordinator {
       return true;
     }
 
-    // 插话立即接管正在运行的前台 turn，但不停止后台任务或子代理。用户需要终止
-    // 全部工作时仍走独立的 Stop 操作。
+    // 插话注入当前 turn，不打断正在进行的工作；模型在下一个工具边界消化。
+    // 需要终止时走独立的 Stop 操作。
     const messageUuid = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const steerGeneration = state.generation;
@@ -2009,7 +2008,7 @@ export class AgentInputCoordinator {
         item.persistedContent,
         referenceContexts,
       );
-      const steerResult = await this.deps.steerToAgent(
+      await this.deps.steerToAgent(
         sessionId,
         buildMakerUserMessage(item, referenceContexts),
         {
@@ -2017,7 +2016,6 @@ export class AgentInputCoordinator {
           ...(steerReplacesIntent ? { [AUTO_REVIEW_USER_INTENT]: item.autoReviewUserText } : {}),
           messageUuid,
           userName: item.userName,
-          steerMode: 'interrupt-current',
           signal: AbortSignal.any([inputBoundarySignal, steerAbort.signal]),
           expectedClearBoundaryMs: steerClearBoundaryMs,
           expectedInputGeneration: steerGeneration,
@@ -2032,22 +2030,6 @@ export class AgentInputCoordinator {
           ...(item.uiLanguage ? { uiLanguage: item.uiLanguage } : {}),
         },
       );
-      if (steerResult === 'restart-as-new-turn') {
-        const latest = this.getState(sessionId);
-        if (!this.isCurrentSteerRequest(
-          latest,
-          item.clientId,
-          steerGeneration,
-          steerRequestToken,
-        )) {
-          this.clearSteerAbortController(sessionId, item.clientId, steerAbort);
-          return finishSteerRequest(false);
-        }
-        this.clearSteerAbortController(sessionId, item.clientId, steerAbort);
-        this.fallbackPreparedAsTurn(sessionId, item, opts?.removeFromQueue === true);
-        if (opts?.touchUserSend) this.touchUserSend(sessionId);
-        return finishSteerRequest(true);
-      }
     } catch (err) {
       const latest = this.getState(sessionId);
       if (latest.generation !== steerGeneration) {

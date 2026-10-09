@@ -11511,18 +11511,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     await assertReviewExternalInputAllowed(sessionId);
     return await withSendToSessionLock(sessionId, () => sendToAgentAcceptedUnlocked(...args));
   };
-  /**
-   * Steer contract: resolved STEER means either the provider accepted the
-   * message immediately, or it accepted a foreground-only interrupt and asked
-   * the coordinator to dispatch the same queue row as a normal new turn.
-   * Claude handles interrupt-current atomically; Codex returns
-   * restart-as-new-turn after turn/interrupt ACK. Background tasks keep running.
-   */
+  /** Steer contract: resolved means the provider accepted the message into the in-flight turn. */
   const steerToAgentAccepted = async (
     sessionId: unknown,
     message: unknown,
     sendOpts?: unknown,
-  ): Promise<void | 'restart-as-new-turn'> => {
+  ): Promise<void> => {
     if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
     await assertReviewExternalInputAllowed(sessionId);
     const so = (sendOpts ?? {}) as {
@@ -11538,7 +11532,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       expectedInputGeneration?: number;
       expectedTurnSession?: object;
       expectedTurnGeneration?: number;
-      steerMode?: 'append' | 'interrupt-current';
     };
     const readCurrentSteerSession = () => {
       const current = maker.getSession(sessionId);
@@ -11634,7 +11627,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       }
       assertCurrentInputGeneration(sessionId, readExpectedInputGeneration(sendOpts));
       sess = readCurrentSteerSession();
-      const steerResult = await sess.steer(steerPayload as never, {
+      await sess.steer(steerPayload as never, {
         ...(so[AUTO_REVIEW_SOURCE_CONTENT] !== undefined
           ? { [AUTO_REVIEW_SOURCE_CONTENT]: so[AUTO_REVIEW_SOURCE_CONTENT] }
           : {}),
@@ -11644,11 +11637,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         logTitle: meta?.title,
         messageUuid: so.messageUuid,
         userName: so.userName,
-        steerMode: so.steerMode,
         signal: so.signal,
       });
-      log.info('steer: delivered', { sessionId, agentKind: sess.agentKind, steerResult });
-      return steerResult;
+      log.info('steer: delivered', { sessionId, agentKind: sess.agentKind });
     } catch (err) {
       const messageText = err instanceof Error ? err.message : String(err);
       const isClosedDeliveryFailure =

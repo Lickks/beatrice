@@ -343,12 +343,6 @@ describe('stripMainOnlySendOpts(直连路径消毒)', () => {
     });
   });
 
-  it('剥掉客户端伪造的即时插话模式', () => {
-    expect(
-      stripMainOnlySendOpts({ messageUuid: 'u', steerMode: 'interrupt-current' }),
-    ).toEqual({ messageUuid: 'u' });
-  });
-
   it.each(['scheduler', 'im', 'desktop'])('剥掉 wire 自报的 %s origin,保留普通发送参数', (kind) => {
     const opts = { messageUuid: 'u', userName: 'n', origin: { kind, scheduleId: 'forged' } };
     expect(stripMainOnlySendOpts(opts)).toEqual({ messageUuid: 'u', userName: 'n' });

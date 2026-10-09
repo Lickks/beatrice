@@ -21296,68 +21296,8 @@ describe('CodexAgent steer', () => {
     await expect(handle.steer({ type: 'user', content: 'steer message' })).rejects.toThrow(/session is closed/i);
   });
 
-  it('soft-interrupts the active turn and leaves the message for a normal new turn', async () => {
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.TurnInterrupt) return {};
-      return undefined;
-    });
-    const handle = await agent.startSession({
-      sessionId: 'session-steer-immediate',
-      model: 'gpt-5.4',
-      workingDir: '/repo',
-      userPrompt: 'USER PROMPT',
-    });
-    const handlers = host.getThreadHandlers();
-    if (!handlers?.turnStarted) throw new Error('expected turn handlers');
-    handlers.turnStarted({
-      threadId: 'start-thread-id',
-      turn: { id: 'turn-to-interrupt' },
-    });
-
-    await expect(handle.steer(
-      { type: 'user', content: 'handle this next' },
-      { steerMode: 'interrupt-current' },
-    )).resolves.toBe('restart-as-new-turn');
-
-    expect(host.request.mock.calls.filter(([method]) => method === Method.TurnInterrupt))
-      .toEqual([[Method.TurnInterrupt, {
-        threadId: 'start-thread-id',
-        turnId: 'turn-to-interrupt',
-      }]]);
-    expect(host.request.mock.calls.filter(([method]) => method === Method.TurnSteer)).toHaveLength(0);
-    expect(host.request.mock.calls.filter(([method]) => method === Method.TurnStart)).toHaveLength(0);
-    expect(handle.isTurnRunning?.()).toBe(true);
-    await handle.close();
-  });
-
-  it('keeps the immediate message unsent when foreground interrupt is rejected', async () => {
-    const agent = new CodexAgent(createDeps());
-    const host = installFakeHost(agent, (method) => {
-      if (method === Method.TurnInterrupt) throw new Error('interrupt rejected');
-      return undefined;
-    });
-    const handle = await agent.startSession({
-      sessionId: 'session-steer-interrupt-rejected',
-      model: 'gpt-5.4',
-      workingDir: '/repo',
-    });
-    const handlers = host.getThreadHandlers();
-    if (!handlers?.turnStarted) throw new Error('expected turn handlers');
-    handlers.turnStarted({ threadId: 'start-thread-id', turn: { id: 'old-turn' } });
-
-    await expect(handle.steer(
-      { type: 'user', content: 'still queued' },
-      { steerMode: 'interrupt-current' },
-    )).rejects.toThrow(/interrupt rejected/i);
-    expect(host.request.mock.calls.filter(([method]) => method === Method.TurnSteer)).toHaveLength(0);
-    expect(host.request.mock.calls.filter(([method]) => method === Method.TurnStart)).toHaveLength(0);
-    expect(handle.isTurnRunning?.()).toBe(true);
-    await handle.close();
-  });
-
   it('injects the message into the active turn via turn/steer without interrupting', async () => {
-    // 同轮注入(2026-07-12 统一):steer 只发 turn/steer,不 interrupt、不另起
+    // 同轮注入:steer 只发 turn/steer,不 interrupt、不另起
     // follow-up turn,当前 turn 继续跑。
     const agent = new CodexAgent(createDeps());
     const host = installFakeHost(agent, (method) => {

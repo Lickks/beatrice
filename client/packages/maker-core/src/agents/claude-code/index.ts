@@ -1569,7 +1569,6 @@ export class ClaudeCodeAgent extends BaseAgent {
       message: { role: 'user'; content: string | ClaudeSdkContentBlock[] };
       parent_tool_use_id: null;
       uuid?: string;
-      priority?: 'now' | 'next' | 'later';
     };
     // mutable 引用 — rewind 重启时整个换一份新的:
     //   - 老 abortController 在 q.close() 时被 SDK 标记为 aborted (虽然我们没显式调
@@ -5950,7 +5949,6 @@ export class ClaudeCodeAgent extends BaseAgent {
           message: { role: 'user', content },
           parent_tool_use_id: null,
           ...(sendOpts?.messageUuid ? { uuid: sendOpts.messageUuid } : {}),
-          ...(sendOpts?.steerMode === 'interrupt-current' ? { priority: 'now' as const } : {}),
         });
         if (!accepted) {
           // close() ends the streaming input queue. Before push returned a
