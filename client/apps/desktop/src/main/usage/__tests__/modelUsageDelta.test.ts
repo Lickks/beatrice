@@ -189,7 +189,7 @@ describe('buildObservedTurnUsageByModel', () => {
   });
 
   it('按模型合并, 并去掉网关路由后缀', () => {
-    const m = buildObservedTurnUsageByModel([seg(), seg()], true);
+    const m = buildObservedTurnUsageByModel([seg(), seg()]);
     expect(m?.get('grok-4.6')).toEqual({
       inputTokens: 20,
       outputTokens: 4,
@@ -198,16 +198,16 @@ describe('buildObservedTurnUsageByModel', () => {
     });
   });
 
-  it('分段不完整时不给值 (退回累计差口径)', () => {
-    expect(buildObservedTurnUsageByModel([seg()], false)).toBeUndefined();
+  it('分段与 result.usage 对不上也照用 (强杀重起那一轮靠它记账)', () => {
+    expect(buildObservedTurnUsageByModel([seg()])?.get('grok-4.6')?.inputTokens).toBe(10);
   });
 
   it('任一分段说不清模型就整份作废', () => {
-    expect(buildObservedTurnUsageByModel([seg(), seg({ model: undefined })], true)).toBeUndefined();
+    expect(buildObservedTurnUsageByModel([seg(), seg({ model: undefined })])).toBeUndefined();
   });
 
   it('空分段不给值', () => {
-    expect(buildObservedTurnUsageByModel([], true)).toBeUndefined();
+    expect(buildObservedTurnUsageByModel([])).toBeUndefined();
   });
 });
 

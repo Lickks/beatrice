@@ -4773,7 +4773,6 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               };
               modelUsage?: Record<string, unknown>;
               usageSegments?: unknown;
-              usageSegmentsComplete?: unknown;
               modelUsageCumulativeStartsAtZero?: unknown;
               assistant_message_id?: unknown;
               is_error?: unknown;
@@ -4786,13 +4785,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           (typeof doneData?.duration_ms === 'number' ? doneData.duration_ms : undefined);
         let modelUsageDeltas: ModelUsageDeltaEntry[] | undefined;
         if (modelUsage && typeof modelUsage === 'object') {
-          // 本轮按请求实测的用量, 按模型归并 —— 只在 translator 确认分段覆盖了本轮
-          // 每个 token 桶时才用 (usageSegmentsComplete)。没有基线时它顶替累计差,
-          // 桌面重启后 attach 回活着的会话那一轮因此不会被整轮丢掉。
-          const observedByModel = buildObservedTurnUsageByModel(
-            doneData?.usageSegments,
-            doneData?.usageSegmentsComplete === true,
-          );
+          // 本轮按请求实测的用量, 按模型归并。没有基线时它顶替累计差: 桌面重启后
+          // attach 回活着的会话、Server 强杀回收后 resume 重起 (累计值从 0 重来),
+          // 这两种情况下的那一轮因此不会被整轮丢掉。
+          const observedByModel = buildObservedTurnUsageByModel(doneData?.usageSegments);
           const { next, deltas } = computeModelUsageDeltas(
             lastReportedModelUsageBySession.get(session.id),
             modelUsage,

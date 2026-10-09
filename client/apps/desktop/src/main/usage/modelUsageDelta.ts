@@ -6,8 +6,8 @@
  * daily_model_usage 表必须 cumulative - lastReported (与 register.ts 的
  * lastReportedCostUsdBySession 同款手法)。
  *
- * 钳制: 子进程重 spawn (resume / 崩溃重启) 后累计值归零, delta 会算出负数 —
- * 一律 Math.max(0, ...) 钳到 0 (接受少记一个 turn 的取舍, 与 total_cost_usd 一致)。
+ * 子进程重 spawn (强杀后 resume / 崩溃重启) 后累计值归零, 按没有基线处理 (见下文
+ * 「重连回来的会话没有基线」); 各字段差值另外钳到 >= 0。
  *
  * ## 已知上游行为: output 归属可能滞后一轮
  *
@@ -25,7 +25,10 @@
  *
  * cc-mgr daemon 是 setsid 持久化的, 桌面关掉它不死; 应用重启后 attach 回同一个还活着
  * 的 query。那个子进程的累计值一路涨着, 而基线只活在上一个主进程的内存里 —— 拿 0 当
- * 基线, 这条会话重启前的全部 token 会被当成"这一轮"再记一遍。两个来源解决它:
+ * 基线, 这条会话重启前的全部 token 会被当成"这一轮"再记一遍。
+ *
+ * 反过来, Server 强杀回收会话后 resume 重起, CLI 来不及存累计值, 新进程从 0 累计;
+ * 比上一轮的基线小, 同样算没有基线。两个来源解决它:
  *   - done 事件的 modelUsageCumulativeStartsAtZero: 这个 query 是不是全新起的;
  *   - done 事件的 usageSegments: 本轮各次请求的实测用量, 与累计值互相独立。
  * 判定逻辑见 computeModelUsageDeltas 里的三档注释。
@@ -84,8 +87,7 @@ function sanitize(raw: unknown): ModelUsageCumulative {
  *
  * @param prev    该 session 上次记录的累计快照 (首个 turn 传 undefined)
  * @param current SDK done 事件的 modelUsage (原始, 未清洗)
- * @param observedTurnUsage 本轮按请求实测的用量 (usageSegments 完整时才传); 没有基线
- *                时用它顶上, 避免整轮跳过
+ * @param observedTurnUsage 本轮按请求实测的用量; 没有基线时用它顶上, 避免整轮跳过
  * @param options cumulativeStartsAtZero = 这个 query 是全新起的, 累计值本身就只含本轮
  * @returns next  = 本次累计快照 (调用方存回 map, 供下个 turn 用)
  *          deltas = 有增量的模型列表 (全 0 的模型不出现)
@@ -116,7 +118,7 @@ export function computeModelUsageDeltas(
     // 没有可用基线 (首轮, 或子进程重 spawn 归零)。这时累计值可能只含本轮, 也可能
     // 含整条会话 —— 桌面重启后 attach 回还活着的 query 就是后者。分三档:
     //   1. cumulativeStartsAtZero: 全新起的 query, 累计值本身就是本轮, 直接认;
-    //   2. 有实测分段: 用实测值, 与累计值无关 —— 重连那一轮的量因此不会丢;
+    //   2. 有实测分段: 用实测值, 与累计值无关 —— 重连 / 强杀重起那一轮的量因此不会丢;
     //   3. 都没有: 基线取当前累计 (delta = 0), 少记这一轮, 也绝不把整条会话重记一遍。
     const unbaselined = reset || last === undefined;
     const cumulativeStartsAtZero = options.cumulativeStartsAtZero === true;
@@ -248,18 +250,20 @@ export class ClaudeOutputLagTimingGuard {
 /**
  * 把 done 事件里的 usageSegments 按模型归并成"本轮实测用量"。
  *
- * fail closed: 分段不完整 (translator 已判定合计对不上 result)、不是数组、为空、
- * 或有任何一段说不清自己跑的是哪个模型 —— 一律返回 undefined, 让调用方退回累计差
- * 的保守口径。宁可少记一轮, 不拿一份说不清归属的数去顶账。
+ * 不看 translator 的 usageSegmentsComplete: 它拿分段去对 result.usage 的跨轮差值,
+ * 而实测 result.usage 本身就是单轮量, 两边常对不上 —— 按它挡掉会让没有基线的那一轮
+ * 整轮记 0。分段都是本轮请求的实测值, 至多因某个网关只在终态里报 cache 而少记一些。
+ *
+ * 不是数组、为空、或有任何一段说不清自己跑的是哪个模型 —— 返回 undefined, 让调用方
+ * 退回累计差的保守口径。不拿一份说不清归属的数去顶账。
  *
  * key 去掉网关路由后缀 (如 `[1m]`): modelUsage 的 key 带后缀而流事件里的模型名
  * 通常不带, computeModelUsageDeltas 查表时会用去后缀的名字兜一次。
  */
 export function buildObservedTurnUsageByModel(
   segments: unknown,
-  complete: boolean,
 ): ReadonlyMap<string, ObservedModelTurnUsage> | undefined {
-  if (!complete || !Array.isArray(segments) || segments.length === 0) return undefined;
+  if (!Array.isArray(segments) || segments.length === 0) return undefined;
   const byModel = new Map<string, ObservedModelTurnUsage>();
   for (const raw of segments) {
     if (!raw || typeof raw !== 'object') return undefined;
