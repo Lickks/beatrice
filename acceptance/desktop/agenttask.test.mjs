@@ -1,10 +1,12 @@
 // 任务卡：D-45 聊天里的子 Agent 卡点击整卡打开右栏子代理页 [双]；
 // D-46 前台命令不出「后台命令」卡，点后台命令卡打开命令详情（只验 Claude）。
+// D-55 Codex 子 Agent 的用量也记到 Server（扣个人额度）。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
   ensureFixtureProject, openNewDraftForProject, sendChatMessage, test, waitSessionIdle,
 } from './desktop.mjs';
+import { node } from './desktop.mjs';
 
 const FAST_MODEL = 'glm-5.3-flash';
 const weekly = { skip: !WEEKLY && '每周档' };
@@ -86,4 +88,47 @@ test(acc.case('D-46', '前台命令不出后台命令卡，点后台命令卡打
     !el.closest('.msg-stream-items') && el.offsetParent !== null && el.textContent.includes('acc-bg-done')),
   null, { timeout: 20_000 });
   assert.equal(await page.getByText('暂无进度详情').filter({ visible: true }).count(), 0, '不应打开空的 Workflow 页');
+});
+
+/** Server 上本账号今天的 token 总量（额度与用量页同一口径）。 */
+async function todayTokens(n) {
+  const { daily = [] } = await n.must('operator_usage', { days: 1, slim: true });
+  return daily.reduce((a, d) => a + (d.input_tokens ?? 0) + (d.output_tokens ?? 0)
+    + (d.cache_read_tokens ?? 0) + (d.cache_creation_tokens ?? 0), 0);
+}
+
+/** 卡片上「12.3k tokens」这类紧凑写法的下界。 */
+function cardTokensLowerBound(text) {
+  const m = text.match(/([\d.]+)\s*([kKmM]?)\s*tokens/);
+  if (!m) return null;
+  const mult = { k: 1e3, K: 1e3, m: 1e6, M: 1e6 }[m[2]] ?? 1;
+  return mult === 1 ? Number(m[1]) : (Number(m[1]) - 0.05) * mult;
+}
+
+test(acc.case('D-55', 'Codex 子 Agent 的用量也记到 Server（AWB 项目）'), weekly, async () => {
+  const n = await node();
+  const before = await todayTokens(n);
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Codex');
+  await chooseModel(page, FAST_MODEL);
+  // 子 Agent 多跑几次模型调用、主线程只派活和收尾，修复前少记的那部分才看得出来。
+  await sendChatMessage(page, '请启动一个子 Agent（subagent），交给它的任务是：依次执行 6 条 shell 命令 `echo 1` 到 `echo 6`，每条单独执行一次，全部执行完再回复 OK。等它结束后你只回复「完成」，不要做别的事。');
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+
+  const card = page.locator('.msg-stream-items button[data-agent-task-open-panel="true"]').first();
+  await card.waitFor({ timeout: 120_000 });
+  await waitSessionIdle(page, id, 300_000);
+  const subagentTokens = cardTokensLowerBound(await card.innerText());
+  assert.ok(subagentTokens > 0, `子 Agent 卡上应显示 token 数：${await card.innerText()}`);
+
+  // 上报是这一轮收尾后异步发的，给它一点时间落库。
+  let grown = 0;
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline && grown < subagentTokens) {
+    grown = (await todayTokens(n)) - before;
+    if (grown < subagentTokens) await page.waitForTimeout(2_000);
+  }
+  assert.ok(grown >= subagentTokens, `Server 用量只增长了 ${grown}，少于子 Agent 卡上的 ${subagentTokens} tokens`);
 });
