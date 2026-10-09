@@ -54,6 +54,7 @@ import { buildSessionDeepLink } from '@/lib/deepLink';
 import { createLogger } from '@/lib/logger';
 import { buildSessionInfoPieces, SessionInfoMeta } from './SessionInfoMeta';
 import { TaskTagEditorPopover, TaskTagMenuSection } from '@/features/task-tags/TaskTagMenuSection';
+import { TaskTagDots } from '@/features/task-tags/TaskTagDots';
 import { useTaskInfoWorktree } from './sessionWorktreeInfo';
 import { useTaskInfoFields } from '../hooks/useTaskInfoFields';
 import { highlightSegments } from '../lib/highlightSegments';
@@ -942,6 +943,8 @@ export const SessionItem = memo(function SessionItem({
           >
             {titleContent}
           </SidebarTitleMarquee>
+          {/* 任务标签常显、紧跟标题，不属于任务信息复选；标题过长时标题截断让位。 */}
+          <TaskTagDots tags={session.tags} />
           {sourceLabel ? (
             <span
               title={sourceLabel}

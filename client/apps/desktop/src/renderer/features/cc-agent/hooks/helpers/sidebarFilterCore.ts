@@ -73,7 +73,7 @@ export type FilterProjectOrder = 'activity' | 'custom';
  * 任务行右侧信息项（复选）。存储数组的顺序 = 用户勾选先后(nextTaskInfoAfterToggle
  * 按序追加),列表行据此渲染(2026-08-12 用户裁决);菜单里选项的排列另有固定顺序。
  */
-export type TaskInfoField = 'time' | 'pr' | 'worktree' | 'tokens' | 'cost' | 'tags';
+export type TaskInfoField = 'time' | 'pr' | 'worktree' | 'tokens' | 'cost';
 export type ManualProjectDropPosition = 'before' | 'after';
 
 const STATUS_VALUES: ReadonlySet<string> = new Set<FilterStatus>(['active', 'archived', 'all']);
@@ -551,16 +551,14 @@ const TASK_INFO_VALUES: ReadonlySet<string> = new Set<TaskInfoField>([
   'worktree',
   'tokens',
   'cost',
-  'tags',
 ]);
-/** 默认显示标签和最近活动时间(标签只在打过标签的行上出现)。 */
-export const DEFAULT_TASK_INFO_FIELDS: readonly TaskInfoField[] = ['tags', 'time'];
+/** 默认仅显示最近活动时间。任务标签不属于可选信息项，始终跟在标题后显示。 */
+export const DEFAULT_TASK_INFO_FIELDS: readonly TaskInfoField[] = ['time'];
 
 /**
- * 读任务行右侧信息复选。非法值逐项剔除;空列表是合法状态(用户显式全不选)。
- * 旧格式 string[] 没有记录用户是否见过标签开关,升级时在前面补上默认开启的
- * 标签,保留其他字段及顺序。新格式 `{ version: 1, fields }` 记录显式选择(含关闭
- * 标签或全不选),后续启动不再覆盖。只有解析失败 / 未设置才回落默认。
+ * 读任务行右侧信息复选。兼容旧 string[] 与带版本号的字段列表，保留字段及顺序；
+ * 空列表是合法状态(用户显式全不选)。旧版本存下的 'tags' 已不是信息项，按未知值
+ * 静默丢弃。只有解析失败 / 未设置才回落默认。
  */
 export function loadTaskInfoFields(): TaskInfoField[] {
   const storage = safeStorage();
@@ -585,7 +583,7 @@ export function loadTaskInfoFields(): TaskInfoField[] {
       seen.add(value);
       cleaned.push(value as TaskInfoField);
     }
-    return legacy && !seen.has('tags') ? ['tags', ...cleaned] : cleaned;
+    return cleaned;
   } catch (err) {
     log.warn('[useSidebarFilter] failed to parse taskInfo JSON:', err);
     return [...DEFAULT_TASK_INFO_FIELDS];

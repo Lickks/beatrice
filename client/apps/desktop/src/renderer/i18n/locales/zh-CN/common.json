@@ -7294,8 +7294,7 @@
         "worktree": "worktree",
         "openWorktree": "打开 worktree 文件夹",
         "tokens": "Token",
-        "cost": "费用",
-        "tags": "标签"
+        "cost": "费用"
       },
       "taskInfoTip": {
         "tokens": "累计 Token",

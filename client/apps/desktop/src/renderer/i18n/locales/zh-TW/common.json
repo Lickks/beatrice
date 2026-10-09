@@ -7285,8 +7285,7 @@
         "worktree": "worktree",
         "openWorktree": "開啟 worktree 資料夾",
         "tokens": "Token",
-        "cost": "費用",
-        "tags": "標籤"
+        "cost": "費用"
       },
       "taskInfoTip": {
         "tokens": "累計 Token",

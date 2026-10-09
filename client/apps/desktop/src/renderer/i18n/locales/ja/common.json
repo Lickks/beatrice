@@ -7257,8 +7257,7 @@
         "worktree": "worktree",
         "openWorktree": "worktree フォルダーを開く",
         "tokens": "トークン",
-        "cost": "コスト",
-        "tags": "タグ"
+        "cost": "コスト"
       },
       "taskInfoTip": {
         "tokens": "累計トークン",
