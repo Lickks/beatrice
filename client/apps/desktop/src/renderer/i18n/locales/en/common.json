@@ -4446,7 +4446,7 @@
     "waiting": "Waiting for quota data.",
     "windowsRegionLabel": "Usage details",
     "fiveHourLabel": "5 hours",
-    "myQuotaLabel": "My quota ({{remaining}} / {{limit}} left)",
+    "myQuotaLabel": "My quota ({{used}} / {{limit}})",
     "myQuotaRejected": "Account quota used up; sending will be rejected",
     "myQuotaWarning": "Approaching account quota limit",
     "weeklyLabel": "Weekly",

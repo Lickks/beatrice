@@ -4421,7 +4421,7 @@
     "waiting": "할당량 데이터 업데이트를 기다리는 중입니다.",
     "windowsRegionLabel": "사용량 상세",
     "fiveHourLabel": "5시간",
-    "myQuotaLabel": "내 할당량 (남은 {{remaining}} / {{limit}})",
+    "myQuotaLabel": "내 할당량 ({{used}} / {{limit}})",
     "myQuotaRejected": "계정 할당량을 모두 사용했습니다. 전송이 거부됩니다",
     "myQuotaWarning": "계정 할당량 한도에 근접했습니다",
     "weeklyLabel": "주간",

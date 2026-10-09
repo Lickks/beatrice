@@ -99,7 +99,7 @@ function myQuotaWindow(
   return {
     key: 'my-quota',
     title: t('quotaCard.myQuotaLabel', {
-      remaining: formatCompactTokens(Math.max(0, Math.floor(myQuota.limit - myQuota.used))),
+      used: formatCompactTokens(Math.max(0, Math.floor(myQuota.used))),
       limit: formatCompactTokens(Math.max(0, Math.floor(myQuota.limit))),
     }),
     window: myQuota,
