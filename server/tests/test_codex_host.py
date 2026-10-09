@@ -629,6 +629,67 @@ def test_websocket_bridge_relays_and_redacts_over_real_unix_websocket() -> None:
         secret_filter_mod.collect_secret_values = original_collect
 
 
+@pytest.mark.skipif(os.name == "nt", reason='需要 AF_UNIX socket（Windows 无，codex 宿主被判定为不可用）')
+def test_websocket_bridge_relays_frame_larger_than_default_ws_limit() -> None:
+    """生图完成通知是几 MB 的单帧；websockets 默认只收 1 MiB，超了会 1009 断连。"""
+    import asyncio
+
+    from websockets.asyncio.server import unix_serve
+
+    big = "A" * (3 * 1024 * 1024)
+
+    async def daemon_handler(conn) -> None:
+        async for _ in conn:
+            await conn.send(json.dumps({"method": "item/completed", "params": {"result": big}}))
+
+    class _OuterWebSocket:
+        def __init__(self) -> None:
+            self.messages = [{"type": "websocket.receive", "text": '{"id":1,"method":"initialize"}'}]
+            self.sent: list[Any] = []
+
+        async def accept(self) -> None:
+            return None
+
+        async def receive(self) -> dict[str, Any]:
+            if self.messages:
+                return self.messages.pop(0)
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        async def send_text(self, data: str) -> None:
+            self.sent.append(data)
+
+        async def send_bytes(self, data: bytes) -> None:
+            self.sent.append(data)
+
+        async def close(self, code: int = 1000) -> None:
+            return None
+
+    async def scenario() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sock_path = Path(td) / "codex-control.sock"
+            async with unix_serve(daemon_handler, path=str(sock_path)):
+                host = CodexHost.__new__(CodexHost)
+                host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
+                ws = _OuterWebSocket()
+                task = asyncio.create_task(host.bridge_websocket(ws, make_operator()))
+                try:
+                    for _ in range(200):
+                        if ws.sent:
+                            break
+                        await asyncio.sleep(0.05)
+                finally:
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                assert len(ws.sent) == 1
+                assert len(ws.sent[0]) > 3 * 1024 * 1024
+
+    asyncio.run(scenario())
+
+
 # ── 拒答检测:scan_codex_refusal 只认结构化字段,不做文本匹配 ────────────────
 
 

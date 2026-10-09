@@ -280,6 +280,9 @@ _CODEX_QUOTA_ERROR_CODE = "codex_quota_exceeded"
 # 审批请求一直没人应答时，节点代答拒绝的时限。与 cc-mgr 的 30 分钟一致：桌面没接住
 # （断网、窗口关了、用户走开）时两个引擎的卡片寿命相同，这一轮按拒绝收口、会话还能继续。
 _CODEX_APPROVAL_TIMEOUT_SEC = 30 * 60
+# 节点连 codex 控制 socket 的单帧上限。websockets 默认 1 MiB，而生图完成通知、带图的
+# thread/read 动辄几 MB，超限会被 1009 断开；本机 unix socket 不需要这道闸。
+_CODEX_WS_MAX_SIZE = 64 * 1024 * 1024
 _CODEX_APPROVAL_DENY: dict[str, dict[str, Any]] = {
     "item/commandExecution/requestApproval": {"decision": "decline"},
     "item/fileChange/requestApproval": {"decision": "decline"},
@@ -820,6 +823,7 @@ class CodexHost:
         try:
             with unix_connect(
                 str(control), uri="ws://localhost/", compression=None, ping_interval=None,
+                max_size=_CODEX_WS_MAX_SIZE,
                 open_timeout=5.0, close_timeout=1.0,
             ) as ws:
                 # chatgptAuthTokens 属于实验接口，连接要在 initialize 时声明 experimentalApi。
@@ -1001,6 +1005,7 @@ class CodexHost:
             # socket 无需应用层心跳。
             with unix_connect(
                 str(sock), uri="ws://localhost/", compression=None, ping_interval=None,
+                max_size=_CODEX_WS_MAX_SIZE,
                 open_timeout=budget, close_timeout=1.0,
             ) as ws:
                 self._ws_rpc(
@@ -1230,6 +1235,7 @@ class CodexHost:
         try:
             with unix_connect(
                 str(sock), uri="ws://localhost/", compression=None, ping_interval=None,
+                max_size=_CODEX_WS_MAX_SIZE,
                 open_timeout=max(0.2, timeout), close_timeout=1.0,
             ) as ws:
                 self._ws_rpc(
@@ -1367,7 +1373,8 @@ class CodexHost:
             # "peer closed ws (code=1000)"——会话本身没有任何问题，纯属
             # 心跳空转触发的假故障。
             inner = await unix_connect(
-                str(sock), uri="ws://localhost/", compression=None, ping_interval=None
+                str(sock), uri="ws://localhost/", compression=None, ping_interval=None,
+                max_size=_CODEX_WS_MAX_SIZE
             )
         except Exception as e:  # noqa: BLE001 — surfaced as CodexError; caller (app.py) closes the WS
             raise CodexError(f"failed to connect to codex control socket: {e}", "codex_socket_unavailable") from e
@@ -1586,7 +1593,9 @@ class CodexHost:
                                 await on_refusal(hit)
                             except Exception:
                                 log.exception("codex refusal record failed")
-            except (asyncio.CancelledError, ConnectionError, OSError, ConnectionClosed):
+            except ConnectionClosed as e:
+                log.warning("codex control socket closed operator=%s: %s", operator.id, e)
+            except (asyncio.CancelledError, ConnectionError, OSError):
                 pass
             finally:
                 try:
