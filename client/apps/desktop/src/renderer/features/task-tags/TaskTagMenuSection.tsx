@@ -6,11 +6,10 @@
  * 任何来源(desktop / IM / 自动化)的会话都能打。
  */
 import { useState } from 'react';
-import { Check, Plus, Tags, Trash2 } from 'lucide-react';
+import { Check, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import type { TaskTag } from '@cindy/maker-shared/task-tags';
 import { useTaskTagCatalog } from './useTaskTagCatalog';
@@ -31,11 +30,16 @@ function TagSwatch({ tag, className }: { tag: TaskTag; className?: string }) {
   );
 }
 
+/** 菜单里直接显示的色点上限(与上游一致),其余标签走「更多标签」编辑器。 */
+const MENU_TAG_LIMIT = 7;
+
 /**
- * 一组打标签按钮,role=group 与可访问名「标签」;每个标签是 aria-pressed 的
- * toggle 按钮,点一下调 attach/detach(写库后主进程经 sessions:patched 广播,
- * sessionsStore 就地更新行上的标签,这里不另做乐观更新)。末尾「更多标签」
- * 关掉菜单并请调用方在原位打开编辑器(编辑器不能挂在菜单里:菜单一关它就跟着卸载)。
+ * 右键菜单里的标签区:顶部一行提示(悬停色点时变成「添加 / 移除 X」),下面一排
+ * 色点 toggle(aria-pressed),最多 MENU_TAG_LIMIT 个,末尾「…」打开编辑器。
+ * 色点和「…」都是普通按钮(与上游一致):点色点菜单不关,可连续打多个。
+ * 点色点调 attach/detach(写库后主进程经 sessions:patched 广播,sessionsStore 就地
+ * 更新行上的标签,这里不另做乐观更新)。「…」由调用方关掉菜单并在原位打开编辑器
+ * (编辑器不能挂在菜单里:菜单一关它就跟着卸载)。
  */
 export function TaskTagMenuSection({
   sessionId,
@@ -48,6 +52,7 @@ export function TaskTagMenuSection({
 }) {
   const { t } = useTranslation();
   const { tags: catalog } = useTaskTagCatalog();
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const attachedIds = new Set((sessionTags ?? []).map((tag) => tag.id));
 
   const toggle = async (tag: TaskTag) => {
@@ -64,41 +69,74 @@ export function TaskTagMenuSection({
     }
   };
 
+  const highlighted = catalog.find((tag) => tag.id === highlightedId);
+  const clearHighlight = (id: string) => setHighlightedId((current) => (current === id ? null : current));
+  const dotClass =
+    'group/tag flex h-7 w-6 shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]';
+  const dotInnerClass =
+    'flex size-4 items-center justify-center rounded-full border-[0.5px] border-[var(--cmd-palette-border)] transition-transform duration-100 motion-reduce:transition-none group-hover/tag:scale-150 group-focus-visible/tag:scale-150';
+
   return (
-    <>
-      {catalog.length > 0 && (
-        <div role="group" aria-label={t('taskTags.title')} className="flex flex-wrap items-center gap-1 px-2 py-1">
-          {catalog.map((tag) => {
-            const attached = attachedIds.has(tag.id);
-            return (
-              <button
-                key={tag.id}
-                type="button"
-                aria-label={taskTagDisplayName(tag, t)}
-                aria-pressed={attached}
-                title={taskTagDisplayName(tag, t)}
-                onClick={() => void toggle(tag)}
-                className={cn(
-                  'flex h-6 max-w-[120px] items-center gap-1 rounded-full border px-2 text-xs',
-                  'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-                  attached
-                    ? 'border-[var(--focus-ring)] bg-sidebar-item-hover'
-                    : 'border-transparent hover:bg-sidebar-item-hover',
-                )}
+    <div className="px-2 py-1">
+      <div className="mb-0.5 max-w-60 truncate text-xs text-[var(--sidebar-list-muted)]">
+        {highlighted
+          ? t(attachedIds.has(highlighted.id) ? 'taskTags.removeLabel' : 'taskTags.addLabel', {
+              name: taskTagDisplayName(highlighted, t),
+            })
+          : t('taskTags.title')}
+      </div>
+      <div role="group" aria-label={t('taskTags.title')} className="flex items-center">
+        {catalog.slice(0, MENU_TAG_LIMIT).map((tag) => {
+          const attached = attachedIds.has(tag.id);
+          const light = tag.color === 'white';
+          return (
+            <button
+              key={tag.id}
+              type="button"
+              aria-label={taskTagDisplayName(tag, t)}
+              aria-pressed={attached}
+              onClick={() => void toggle(tag)}
+              onPointerEnter={() => setHighlightedId(tag.id)}
+              onPointerLeave={() => clearHighlight(tag.id)}
+              onFocus={() => setHighlightedId(tag.id)}
+              onBlur={() => clearHighlight(tag.id)}
+              className={dotClass}
+            >
+              <span
+                className={cn(dotInnerClass, light ? 'text-[var(--task-tag-white-check)]' : 'text-white')}
+                style={{ backgroundColor: `var(--task-tag-${tag.color})` }}
               >
-                <TagSwatch tag={tag} />
-                <span className="truncate">{taskTagDisplayName(tag, t)}</span>
-                {attached && <Check size={12} className="shrink-0" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <DropdownMenuItem onSelect={onOpenEditor} className={MENU_ITEM_CLASS}>
-        <Tags size={14} className="shrink-0 text-[var(--sidebar-list-muted)]" />
-        <span className="truncate">{t('taskTags.more')}</span>
-      </DropdownMenuItem>
-    </>
+                {attached ? (
+                  highlightedId === tag.id ? (
+                    <X size={12} strokeWidth={2.5} aria-hidden />
+                  ) : (
+                    <Check size={12} strokeWidth={2.5} aria-hidden />
+                  )
+                ) : (
+                  <Plus
+                    size={12}
+                    strokeWidth={2.5}
+                    aria-hidden
+                    className="opacity-0 group-hover/tag:opacity-100 group-focus-visible/tag:opacity-100"
+                  />
+                )}
+              </span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          aria-label={t('taskTags.more')}
+          title={t('taskTags.more')}
+          onClick={onOpenEditor}
+          className={dotClass}
+        >
+          <span className={cn(dotInnerClass, 'text-[var(--sidebar-list-muted)]')}>
+            <MoreHorizontal size={12} aria-hidden />
+          </span>
+        </button>
+      </div>
+    </div>
   );
 }
 

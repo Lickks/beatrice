@@ -1,5 +1,6 @@
 // 任务标签：D-37 新建标签打到会话上 → 按标签筛选只剩它，重启桌面后标签仍在 [A/S]；
 // D-43 让 agent 自己给当前任务打标签 → 侧栏出现标签，按它筛选只剩这个会话 [A/S]。
+// D-56 标签多于 7 个时右键菜单宽度正常，只显示 7 个色点和「更多标签」[A]。
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -172,3 +173,35 @@ for (const [kind, gate] of [['AWB', weekly], ['SSH', weekly]]) {
     await assertOnlySessionWithTag(id, name);
   });
 }
+
+test(acc.case('D-56', '标签多于 7 个时，右键菜单只显示 7 个色点和「更多标签」，宽度不被撑开'), async () => {
+  const id = await newSession(WS);
+  await closeMenus(page);
+  await sessionRow(page, id).click({ button: 'right' });
+  await press(page.getByRole('button', { name: '更多标签' }).first());
+  const dialog = page.getByRole('dialog').filter({ hasText: '标签' }).last();
+  await dialog.getByRole('button', { name: '完成' }).first().waitFor();
+  let count = await dialog.getByRole('button', { name: /^编辑“/ }).count();
+  while (count < 8) {
+    const name = tagName();
+    await press(dialog.getByRole('button', { name: '添加标签' }).first());
+    await dialog.getByLabel('名称').fill(name);
+    await press(dialog.getByRole('button', { name: '创建' }).first());
+    tagsMade.add(name);
+    await dialog.getByRole('button', { name: `编辑“${name}”` }).first().waitFor();
+    count += 1;
+  }
+  await press(dialog.getByRole('button', { name: '完成' }).first());
+  await dialog.waitFor({ state: 'hidden' });
+
+  await closeMenus(page);
+  await sessionRow(page, id).click({ button: 'right' });
+  const menu = page.getByRole('menu').last();
+  const group = menu.getByRole('group', { name: '标签' });
+  await group.getByRole('button', { name: '更多标签' }).waitFor();
+  const dots = await group.getByRole('button').count();
+  assert.equal(dots, 8, `标签区应是 7 个色点 + 「更多标签」，实际 ${dots} 个按钮`);
+  const { width } = await menu.boundingBox();
+  assert.ok(width <= 260, `右键菜单宽度应不超过 260px，实际 ${Math.round(width)}px`);
+  await closeMenus(page);
+});

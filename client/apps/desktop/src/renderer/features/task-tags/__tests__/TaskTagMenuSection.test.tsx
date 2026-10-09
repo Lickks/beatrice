@@ -75,8 +75,26 @@ describe('TaskTagMenuSection', () => {
     await waitFor(() =>
       expect(execute).toHaveBeenCalledWith({ action: 'attach', tagIds: ['t1'], sessionIds: ['s1'] }),
     );
-    fireEvent.click(screen.getByRole('menuitem', { name: '更多标签' }));
+    fireEvent.click(within(group).getByRole('button', { name: '更多标签' }));
     expect(onOpenEditor).toHaveBeenCalled();
+  });
+
+  it('shows at most 7 tag dots, names the hovered one, and leaves the rest to 更多标签', async () => {
+    catalog = Array.from({ length: 12 }, (_, i) => tag(`t${i}`, `acc-tag-${i}`, i));
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger />
+        <DropdownMenuContent>
+          <TaskTagMenuSection sessionId="s1" sessionTags={[]} onOpenEditor={vi.fn()} />
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    const group = await screen.findByRole('group', { name: '标签' });
+    await waitFor(() => expect(within(group).getAllByRole('button')).toHaveLength(8));
+    expect(within(group).queryByRole('button', { name: 'acc-tag-7' })).toBeNull();
+    fireEvent.pointerEnter(within(group).getByRole('button', { name: 'acc-tag-0' }));
+    expect(screen.getByText('添加“acc-tag-0”')).not.toBeNull();
+    expect(within(group).getByRole('button', { name: '更多标签' })).not.toBeNull();
   });
 
   it('marks attached tags pressed and detaches on click', async () => {

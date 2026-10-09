@@ -1130,13 +1130,7 @@ export const SessionItem = memo(function SessionItem({
           >
             {isArchived ? (
               <>
-                {/* Archived 变体：Rename / Unarchive / [Copy Session ID submenu] / Delete */}
-                <TaskTagMenuSection
-                  sessionId={session.id}
-                  sessionTags={session.tags}
-                  onOpenEditor={() => setTagEditorPos(menuPos)}
-                />
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                {/* Archived 变体：Rename / Unarchive / 标签 / [Copy Session ID submenu] / Delete */}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handleRenameSelect}
@@ -1151,6 +1145,16 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.unarchive')}
                 </DropdownMenuItem>
+                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <TaskTagMenuSection
+                  sessionId={session.id}
+                  sessionTags={session.tags}
+                  onOpenEditor={() => {
+                    setTagEditorPos(menuPos);
+                    setMenuPos(null);
+                  }}
+                />
+                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 {exportShareMenuItem}
                 {copySessionIdSubmenu}
                 <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
@@ -1184,13 +1188,7 @@ export const SessionItem = memo(function SessionItem({
               </>
             ) : (
               <>
-                {/* 标准 / Pinned 变体：Pin↔Unpin / Rename / [Copy Session ID submenu] / Archived / Delete */}
-                <TaskTagMenuSection
-                  sessionId={session.id}
-                  sessionTags={session.tags}
-                  onOpenEditor={() => setTagEditorPos(menuPos)}
-                />
-                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                {/* 标准 / Pinned 变体：Pin↔Unpin / Rename / 标签 / [Copy Session ID submenu] / Archived / Delete */}
                 <DropdownMenuItem
                   disabled={remoteWritesBlocked}
                   onSelect={handlePinSelect}
@@ -1207,6 +1205,15 @@ export const SessionItem = memo(function SessionItem({
                 >
                   {t('ccAgent.sidebar.sessionMenu.rename')}
                 </DropdownMenuItem>
+                <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
+                <TaskTagMenuSection
+                  sessionId={session.id}
+                  sessionTags={session.tags}
+                  onOpenEditor={() => {
+                    setTagEditorPos(menuPos);
+                    setMenuPos(null);
+                  }}
+                />
                 <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />
                 {copySessionIdSubmenu}
                 <DropdownMenuItem
