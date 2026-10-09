@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import {
-  APP_CHECKOUT, CDP_URL, CP_URL, WEEKLY, acc, after, app, before, chooseModel, closeMenus, deleteSession, detach,
+  APP_CHECKOUT, CDP_URL, CP_URL, WEEKLY, acc, after, app, before, chooseEngine, chooseModel, closeMenus, deleteSession, detach,
   ensureFixtureProject, ensureFixtureSshProject, go, openNewDraftForProject, press, sendChatMessage, sessionRow,
   test, waitSessionIdle,
 } from './desktop.mjs';
@@ -175,7 +175,14 @@ for (const [kind, gate] of [['AWB', weekly], ['SSH', weekly]]) {
 }
 
 test(acc.case('D-56', '标签多于 7 个时，右键菜单只显示 7 个色点和「更多标签」，宽度不被撑开'), async () => {
-  const id = await newSession(WS);
+  await openNewDraftForProject(page, WS, {});
+  await chooseEngine(page, 'Claude');
+  await chooseModel(page, FAST_MODEL);
+  await sendChatMessage(page, '只回复 OK，不要调用工具。');
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+  await waitSessionIdle(page, id);
   await closeMenus(page);
   await sessionRow(page, id).click({ button: 'right' });
   await press(page.getByRole('button', { name: '更多标签' }).first());
