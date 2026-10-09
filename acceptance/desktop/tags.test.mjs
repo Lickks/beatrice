@@ -36,6 +36,8 @@ after(async () => {
 const tagName = () => `acc-tag-${Math.random().toString(36).slice(2, 8)}`;
 
 async function newSession(project, draft = {}) {
+  // 侧栏的标签筛选会被记住，开着时没打该标签的新会话不显示。
+  await filterByTag(null);
   await openNewDraftForProject(page, project, draft);
   // 草稿记住上次用的引擎，FAST_MODEL 是 Claude 的模型，先切过去。
   await chooseEngine(page, 'Claude');
