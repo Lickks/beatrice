@@ -412,7 +412,8 @@
         "modeColumn": "Mode",
         "modeChat": "Chat",
         "modeEdit": "Edit"
-      }
+      },
+      "loggedOut": "Signed out of Beatrice Server"
     },
     "appearance": {
       "title": "Appearance",
@@ -4288,7 +4289,8 @@
       "passwordPlaceholder": "Password",
       "invalidCredentials": "Incorrect account or password",
       "rateLimited": "Too many attempts. Try again later.",
-      "bridgeUnavailable": "AWB bridge unavailable"
+      "bridgeUnavailable": "AWB bridge unavailable",
+      "serverUrlPlaceholder": "Server address"
     }
   },
   "legacyMigration": {
@@ -5396,7 +5398,8 @@
     }
   },
   "common": {
-    "dismiss": "Dismiss"
+    "dismiss": "Dismiss",
+    "close": "Close"
   },
   "commonUi": {
     "crossAgentConvert": {
@@ -6015,7 +6018,8 @@
       "alwaysAllowScopedHint": "Applies to the whole session, and only to what is listed here.",
       "alwaysAllowSessionHint": "Applies to the whole session, not just this one request.",
       "autoReviewUnavailable": "Automatic review could not finish. Confirm whether to allow this action.",
-      "ruleSeparator": ", "
+      "ruleSeparator": ", ",
+      "submissionFailed": "No confirmation was received. Check your connection and try again if the prompt is still open."
     },
     "deviceSwitcher": {
       "label": "Device",
@@ -7159,7 +7163,9 @@
       "remoteProjectBanner": "New session in {{project}} on {{device}}",
       "remoteDialogueBanner": "New chat on {{device}} (no project)",
       "localWorkspaceDisabled": "Local projects are disabled. Use New project to upload to AWB, or add an SSH remote project.",
-      "dialogueDisabled": "Dialogue without a workspace is disabled. Use New project (AWB upload) or add an SSH remote project."
+      "dialogueDisabled": "Dialogue without a workspace is disabled. Use New project (AWB upload) or add an SSH remote project.",
+      "noSshHostsYet": "No SSH hosts yet. Add one under \"Remote connections\" first.",
+      "sshHostListFailed": "Failed to load SSH hosts. Please try again later."
     },
     "jumpSession": {
       "emptyId": "Enter a sessionId to jump to",
@@ -7351,7 +7357,9 @@
           "pause": "Pause",
           "resume": "Resume",
           "delete": "Delete Automation"
-        }
+        },
+        "expand": "Expand {{title}} runs",
+        "collapse": "Collapse {{title}} runs"
       },
       "projectAlias": {
         "inputLabel": "Project name",
@@ -7567,7 +7575,12 @@
         "priority": "Priority",
         "activity": "Recent Activity",
         "created": "Creation Time"
-      }
+      },
+      "addProjectLocal": "Open folder",
+      "addProjectRemote": "Remote connection",
+      "awbImportPacking": "Packing folder locally…",
+      "awbImportUploading": "Uploading archive…",
+      "awbImportExtracting": "Extracting on server…"
     },
     "rename": {
       "aiRename": "Rename with AI",
@@ -8443,7 +8456,10 @@
       "fetchFailedPartialHint": "Couldn't load the latest status, so some issues may show incomplete status.",
       "enhancementFailedHint": "Couldn't read the issues filed from your GitHub account. The Beatrice GitHub plugin's access token may not have enough permissions — check it on the plugin page.",
       "enhancementFailedGenericHint": "Couldn't read the issues filed from your GitHub account — likely a network hiccup or GitHub rate limit. Try refreshing in a moment.",
-      "truncatedHint": "There are more issues than shown here — open GitHub for the full list."
+      "truncatedHint": "There are more issues than shown here — open GitHub for the full list.",
+      "sourceCindy": "Submitted from {{appName}}",
+      "openDetail": "View details",
+      "openOnGitlab": "Open on GitLab"
     },
     "redirect": {
       "title": "Select an issue from the left",
@@ -9517,7 +9533,12 @@
     "parentConfirmTitle": "Add a parent directory?",
     "parentConfirmDescription": "The selected directory is a parent or ancestor of the current working directory. This expands the Agent's visible scope beyond the working directory.\n\nAdd it anyway?\n\n{{path}}",
     "parentConfirmAccept": "Add anyway",
-    "parentConfirmCancel": "Cancel"
+    "parentConfirmCancel": "Cancel",
+    "awbUploadEmpty": "No files to upload",
+    "awbUploadFailed": "Remote upload failed: {{message}}",
+    "awbUploadNeedWorkspace": "Bind a remote workspace before adding files",
+    "awbUploadOk": "Uploaded {{count}} file(s) to the remote workspace",
+    "awbUploadPartial": "{{count}} file(s) failed to upload"
   },
   "commands": {
     "toast": {

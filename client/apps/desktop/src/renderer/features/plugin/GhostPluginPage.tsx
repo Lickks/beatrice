@@ -1864,7 +1864,7 @@ function GhostPluginActions({
             className="text-[var(--text-secondary)]"
             aria-hidden="true"
           />
-          {t('settings.ghosts.page.createWithCindy')}
+          {t('settings.ghosts.page.createWithBeatrice')}
         </DropdownMenuItem>
         <DropdownMenuSeparator className="mx-2 my-1 h-px bg-[var(--border-default)]" />
         <DropdownMenuItem

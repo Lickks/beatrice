@@ -403,7 +403,8 @@
       "catalog": {
         "title": "模型目錄"
       },
-      "testFailed": "連線失敗"
+      "testFailed": "連線失敗",
+      "loggedOut": "已登出 Beatrice Server"
     },
     "appearance": {
       "title": "外觀",
@@ -4289,6 +4290,9 @@
       "INVALID_LOGIN_TICKET": "登入會話已過期，請重新登入",
       "INVALID_BIND_TICKET": "繫結會話已過期，請重新登入",
       "REGION_MISMATCH": "登入服務區域與當前客戶端不匹配"
+    },
+    "awb": {
+      "serverUrlPlaceholder": "伺服器位址"
     }
   },
   "legacyMigration": {
@@ -5396,7 +5400,8 @@
     }
   },
   "common": {
-    "dismiss": "關閉"
+    "dismiss": "關閉",
+    "close": "關閉"
   },
   "commonUi": {
     "crossAgentConvert": {
@@ -6014,7 +6019,8 @@
       "alwaysAllowScopedHint": "作用於整個任務，且只限這裡列出的範圍。",
       "alwaysAllowSessionHint": "作用於整個任務，不只是這一次請求。",
       "autoReviewUnavailable": "自動審批沒完成，請確認要不要允許這次操作。",
-      "ruleSeparator": "、"
+      "ruleSeparator": "、",
+      "submissionFailed": "未收到確認結果。請檢查連線，若確認框仍在，可重新點擊。"
     },
     "deviceSwitcher": {
       "label": "裝置",
@@ -7143,7 +7149,9 @@
       "worktreeRepoHint": "可嘗試重新選一次工作目錄，等右下角資料夾標識重新整理後再試",
       "sessionInactive": "任務已不再處於活躍狀態",
       "remoteProjectBanner": "在 {{device}} 的 {{project}} 中新建任務",
-      "remoteDialogueBanner": "在 {{device}} 上新建對話（不繫結專案）"
+      "remoteDialogueBanner": "在 {{device}} 上新建對話（不繫結專案）",
+      "noSshHostsYet": "還沒有 SSH 主機。請先在「遠端連線」裡新增主機。",
+      "sshHostListFailed": "讀取 SSH 主機失敗，請稍後重試。"
     },
     "jumpSession": {
       "emptyId": "請輸入要跳轉的任務 ID",
@@ -7328,7 +7336,9 @@
           "pause": "暫停",
           "resume": "恢復",
           "delete": "刪除自動化"
-        }
+        },
+        "expand": "展開 {{title}} 的執行記錄",
+        "collapse": "收起 {{title}} 的執行記錄"
       },
       "projectAlias": {
         "inputLabel": "專案名稱",
@@ -7544,7 +7554,12 @@
         "priority": "優先級",
         "activity": "最近活動",
         "created": "建立時間"
-      }
+      },
+      "addProjectLocal": "開啟資料夾",
+      "addProjectRemote": "遠端連線",
+      "awbImportPacking": "正在本機打包資料夾…",
+      "awbImportUploading": "正在上傳壓縮檔…",
+      "awbImportExtracting": "伺服器解壓縮中…"
     },
     "rename": {
       "aiRename": "用 AI 重新命名",
@@ -8419,7 +8434,10 @@
       "fetchFailedPartialHint": "暫時取不到最新狀態，部分 Issue 的狀態可能顯示不全。",
       "enhancementFailedHint": "暫時沒能讀取你 GitHub 帳號名下的 Issue。可能是 Beatrice GitHub 插件的訪問令牌權限不足，可到插件頁檢查。",
       "enhancementFailedGenericHint": "暫時沒能讀取你 GitHub 帳號名下的 Issue，可能是網路問題或 GitHub 介面限流，稍後可以點右上角重試。",
-      "truncatedHint": "Issue 較多，這裡只列出了一部分，完整列表請在 GitHub 上檢視。"
+      "truncatedHint": "Issue 較多，這裡只列出了一部分，完整列表請在 GitHub 上檢視。",
+      "sourceCindy": "由 {{appName}} 提交",
+      "openDetail": "查看詳情",
+      "openOnGitlab": "在 GitLab 上開啟"
     },
     "redirect": {
       "title": "從左側選擇一個 Issue",
@@ -9492,7 +9510,12 @@
     "parentConfirmTitle": "新增父目錄？",
     "parentConfirmDescription": "選中的目錄是當前工作目錄的父級或祖先。這會擴大 Agent 的可見範圍，使其能看到工作目錄之外的內容。\n\n仍要新增嗎？\n\n{{path}}",
     "parentConfirmAccept": "仍然新增",
-    "parentConfirmCancel": "取消"
+    "parentConfirmCancel": "取消",
+    "awbUploadEmpty": "沒有可上傳的檔案",
+    "awbUploadFailed": "遠端上傳失敗：{{message}}",
+    "awbUploadNeedWorkspace": "請先連結遠端工作區再新增檔案",
+    "awbUploadOk": "已上傳 {{count}} 個檔案到遠端工作區",
+    "awbUploadPartial": "{{count}} 個檔案上傳失敗"
   },
   "commands": {
     "toast": {

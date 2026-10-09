@@ -403,7 +403,8 @@
       "catalog": {
         "title": "モデルカタログ"
       },
-      "testFailed": "接続失敗"
+      "testFailed": "接続失敗",
+      "loggedOut": "Beatrice Server からログアウトしました"
     },
     "appearance": {
       "title": "外観",
@@ -4264,6 +4265,9 @@
       "INVALID_LOGIN_TICKET": "ログインセッションの期限が切れました。",
       "INVALID_BIND_TICKET": "確認セッションの期限が切れました。",
       "REGION_MISMATCH": "ログインサービスの地域がこのアプリと一致しません。"
+    },
+    "awb": {
+      "serverUrlPlaceholder": "サーバーアドレス"
     }
   },
   "legacyMigration": {
@@ -5371,7 +5375,8 @@
     }
   },
   "common": {
-    "dismiss": "閉じる"
+    "dismiss": "閉じる",
+    "close": "閉じる"
   },
   "commonUi": {
     "crossAgentConvert": {
@@ -5988,7 +5993,8 @@
       "alwaysAllowScoped": "このセッションでは {{scope}} を常に許可",
       "alwaysAllowScopedHint": "このセッション全体に適用され、ここに挙げた範囲にのみ及びます。",
       "alwaysAllowSessionHint": "この 1 回のリクエストだけでなく、このセッション全体に適用されます。",
-      "ruleSeparator": "、"
+      "ruleSeparator": "、",
+      "submissionFailed": "確認結果を受信できませんでした。接続を確認し、確認ダイアログが残っている場合はもう一度クリックしてください。"
     },
     "deviceSwitcher": {
       "label": "デバイス",
@@ -7115,7 +7121,9 @@
       "worktreeRepoHint": "作業ディレクトリを選び直し、右下のフォルダー表示が更新されてから再試行してください",
       "sessionInactive": "セッションはすでにアクティブではありません",
       "remoteProjectBanner": "{{device}} の {{project}} で新しいセッションを作成",
-      "remoteDialogueBanner": "{{device}} で新しい対話（プロジェクトなし）"
+      "remoteDialogueBanner": "{{device}} で新しい対話（プロジェクトなし）",
+      "noSshHostsYet": "SSH ホストがまだありません。先に「リモート接続」でホストを追加してください。",
+      "sshHostListFailed": "SSH ホストの読み込みに失敗しました。しばらくしてから再試行してください。"
     },
     "jumpSession": {
       "emptyId": "移動先の sessionId を入力してください",
@@ -7300,7 +7308,9 @@
           "pause": "一時停止",
           "resume": "再開",
           "delete": "自動化を削除"
-        }
+        },
+        "expand": "{{title}} の実行履歴を展開",
+        "collapse": "{{title}} の実行履歴を折りたたむ"
       },
       "projectAlias": {
         "inputLabel": "プロジェクト名",
@@ -7516,7 +7526,12 @@
         "priority": "優先度",
         "activity": "最近のアクティビティ",
         "created": "作成日時"
-      }
+      },
+      "addProjectLocal": "フォルダを開く",
+      "addProjectRemote": "リモート接続",
+      "awbImportPacking": "フォルダをローカルで圧縮中…",
+      "awbImportUploading": "アーカイブをアップロード中…",
+      "awbImportExtracting": "サーバーで展開中…"
     },
     "rename": {
       "aiRename": "AIで名前を再生成",
@@ -8391,7 +8406,10 @@
       "fetchFailedPartialHint": "最新ステータスを取得できませんでした。一部の Issue はステータスが不完全な場合があります。",
       "enhancementFailedHint": "あなたの GitHub アカウントで作成した Issue を読み取れませんでした。Beatrice GitHub プラグインのアクセストークンの権限が不足している可能性があります。プラグインページで確認してください。",
       "enhancementFailedGenericHint": "あなたの GitHub アカウントで作成した Issue を読み取れませんでした。ネットワークまたは GitHub のレート制限が原因の可能性があります。しばらくしてから再読み込みしてください。",
-      "truncatedHint": "Issue が多いため一部のみ表示しています。全件は GitHub で確認してください。"
+      "truncatedHint": "Issue が多いため一部のみ表示しています。全件は GitHub で確認してください。",
+      "sourceCindy": "{{appName}} から送信",
+      "openDetail": "詳細を表示",
+      "openOnGitlab": "GitLab で開く"
     },
     "redirect": {
       "title": "左から Issue を選択してください",
@@ -9460,7 +9478,12 @@
     "parentConfirmTitle": "親ディレクトリを追加しますか？",
     "parentConfirmDescription": "選択したディレクトリは、現在の作業ディレクトリの親または祖先です。Agent が作業ディレクトリ外の内容も参照できるようになり、表示範囲が広がります。\n\nそれでも追加しますか？\n\n{{path}}",
     "parentConfirmAccept": "追加する",
-    "parentConfirmCancel": "キャンセル"
+    "parentConfirmCancel": "キャンセル",
+    "awbUploadEmpty": "アップロードできるファイルがありません",
+    "awbUploadFailed": "リモートへのアップロードに失敗しました：{{message}}",
+    "awbUploadNeedWorkspace": "ファイルを追加する前にリモートワークスペースを紐付けてください",
+    "awbUploadOk": "{{count}} 件のファイルをリモートワークスペースにアップロードしました",
+    "awbUploadPartial": "{{count}} 件のファイルのアップロードに失敗しました"
   },
   "commands": {
     "toast": {

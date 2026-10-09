@@ -412,7 +412,8 @@
         "modeColumn": "模式",
         "modeChat": "对话",
         "modeEdit": "编辑"
-      }
+      },
+      "loggedOut": "已登出 Beatrice Server"
     },
     "appearance": {
       "title": "外观",
@@ -4286,7 +4287,8 @@
       "passwordPlaceholder": "密码",
       "invalidCredentials": "账号或密码错误",
       "rateLimited": "尝试次数过多，请稍后再试",
-      "bridgeUnavailable": "AWB 桥接不可用"
+      "bridgeUnavailable": "AWB 桥接不可用",
+      "serverUrlPlaceholder": "服务器地址"
     }
   },
   "legacyMigration": {
@@ -5394,7 +5396,8 @@
     }
   },
   "common": {
-    "dismiss": "关闭"
+    "dismiss": "关闭",
+    "close": "关闭"
   },
   "commonUi": {
     "crossAgentConvert": {
@@ -6012,7 +6015,8 @@
       "alwaysAllowScopedHint": "作用于整个任务，且只限这里列出的范围。",
       "alwaysAllowSessionHint": "作用于整个任务，不只是这一次请求。",
       "autoReviewUnavailable": "自动审批没完成，请确认要不要允许这次操作。",
-      "ruleSeparator": "、"
+      "ruleSeparator": "、",
+      "submissionFailed": "未收到确认结果。请检查连接，若确认框仍在，可重新点击。"
     },
     "deviceSwitcher": {
       "label": "设备",
@@ -7337,7 +7341,9 @@
           "pause": "暂停",
           "resume": "恢复",
           "delete": "删除自动化"
-        }
+        },
+        "expand": "展开 {{title}} 的运行记录",
+        "collapse": "收起 {{title}} 的运行记录"
       },
       "projectAlias": {
         "inputLabel": "项目名称",
@@ -7553,7 +7559,12 @@
         "priority": "优先级",
         "activity": "最近活动",
         "created": "创建时间"
-      }
+      },
+      "addProjectLocal": "打开文件夹",
+      "addProjectRemote": "远程连接",
+      "awbImportPacking": "正在本地打包文件夹…",
+      "awbImportUploading": "正在上传压缩包…",
+      "awbImportExtracting": "服务端解压中…"
     },
     "rename": {
       "aiRename": "用 AI 重新命名",
@@ -8430,7 +8441,8 @@
       "fetchFailedPartialHint": "暂时取不到最新状态，部分 Issue 的状态可能显示不全。",
       "enhancementFailedHint": "暂时没能读取你 GitHub 账号名下的 Issue。可能是 Beatrice GitHub 插件的访问令牌权限不足，可到插件页检查。",
       "enhancementFailedGenericHint": "暂时没能读取你 GitHub 账号名下的 Issue，可能是网络问题或 GitHub 接口限流，稍后可以点右上角重试。",
-      "truncatedHint": "Issue 较多，这里只列出了一部分，完整列表请在 GitHub 上查看。"
+      "truncatedHint": "Issue 较多，这里只列出了一部分，完整列表请在 GitHub 上查看。",
+      "sourceCindy": "由 {{appName}} 提交"
     },
     "redirect": {
       "title": "从左侧选择一个 Issue",
@@ -9503,7 +9515,12 @@
     "parentConfirmTitle": "添加父目录？",
     "parentConfirmDescription": "选中的目录是当前工作目录的父级或祖先。这会扩大 Agent 的可见范围，使其能看到工作目录之外的内容。\n\n仍要添加吗？\n\n{{path}}",
     "parentConfirmAccept": "仍然添加",
-    "parentConfirmCancel": "取消"
+    "parentConfirmCancel": "取消",
+    "awbUploadEmpty": "没有可上传的文件",
+    "awbUploadFailed": "远程上传失败：{{message}}",
+    "awbUploadNeedWorkspace": "请先绑定远程工作区后再添加文件",
+    "awbUploadOk": "已上传 {{count}} 个文件到远程工作区",
+    "awbUploadPartial": "{{count}} 个文件上传失败"
   },
   "commands": {
     "toast": {
