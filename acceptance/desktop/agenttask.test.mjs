@@ -1,6 +1,7 @@
 // 任务卡：D-45 聊天里的子 Agent 卡点击整卡打开右栏子代理页 [双]；
 // D-46 前台命令不出「后台命令」卡，点后台命令卡打开命令详情（只验 Claude）。
 // D-55 Codex 子 Agent 的用量也记到 Server（扣个人额度）。
+// D-57 后台子 Agent 没跑完时先收尾那一段的用量照记；D-58 会话被 Server 回收重起后用量照记（只验 Claude）。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
@@ -117,4 +118,71 @@ test(acc.case('D-55', 'Codex 子 Agent 的用量也记到 Server（AWB 项目）
     if (rows.length < 2) await page.waitForTimeout(2_000);
   }
   assert.ok(rows.length >= 2, `Server 上这一轮只有 ${rows.length} 笔用量，子 Agent 的那笔没记上：${JSON.stringify(rows)}`);
+});
+
+test(acc.case('D-57', '后台子 Agent 还在跑时，已经收尾的那一段用量就记到 Server（Claude · AWB 项目）'), weekly, async () => {
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Claude');
+  await chooseModel(page, FAST_MODEL);
+  await sendChatMessage(page, '用 Agent 工具启动一个子 Agent，参数 run_in_background 设为 true，交给它的任务是：用 Bash 工具执行 `sleep 120`，结束后只回复 OK。启动后你立刻只回复「已启动」，不要等它结束，也不要做别的事。');
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+  await page.locator('.msg-stream-items').getByText('已启动', { exact: true }).first().waitFor({ timeout: 120_000 });
+
+  // 子 Agent 要睡 120 秒：这 60 秒里能查到的用量，只可能来自先收尾的那一段。
+  let rows = [];
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline && rows.length === 0) {
+    rows = await serverUsageRows(id);
+    if (rows.length === 0) await page.waitForTimeout(2_000);
+  }
+  assert.ok(rows.length > 0, '后台子 Agent 还在跑，先收尾的那一段用量应已记到 Server');
+  await waitSessionIdle(page, id, 300_000);
+});
+
+/** 改平台「会话空闲回收」时长，等 node_a 拉到这次改动。 */
+async function setSessionsIdleMs(ms) {
+  const { revision } = await admin('admin_platform_settings_set', { sessions_idle_ms: ms });
+  for (let i = 0; i < 20; i += 1) {
+    const s = await admin('admin_platform_settings_get');
+    const nodeA = s?.sync?.nodes?.find((n) => n.node_id === 'node_a');
+    if (nodeA?.applied_revision >= revision) return;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  throw new Error(`node_a 没拉到 sessions_idle_ms=${ms}`);
+}
+
+test(acc.case('D-58', '会话被 Server 空闲回收后再发一条，这一条的用量照常记上（Claude · AWB 项目）'), weekly, async () => {
+  const before = await admin('admin_platform_settings_get');
+  const originalIdleMs = before.session_policy.idle_ms;
+  try {
+    await setSessionsIdleMs(60_000);
+    await openNewDraftForProject(page, WS);
+    await chooseEngine(page, 'Claude');
+    await chooseModel(page, FAST_MODEL);
+    await sendChatMessage(page, 'acc：请只回复 OK');
+    await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+    const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+    created.push(id);
+    await waitSessionIdle(page, id);
+
+    // 闲置 60 秒 + 节点扫描间隔 20 秒，留足余量等它被强杀回收。
+    await page.waitForTimeout(150_000);
+    // 第一轮早在 150 秒前；放宽 60 秒容忍本机与 Server 的时钟差。
+    const since = Date.now() - 60_000;
+    await sendChatMessage(page, 'acc：请只回复 OK2');
+    await page.locator('.msg-stream-items').getByText('OK2', { exact: true }).first().waitFor({ timeout: 120_000 });
+    await waitSessionIdle(page, id);
+
+    let fresh = [];
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline && fresh.length === 0) {
+      fresh = (await serverUsageRows(id)).filter((t) => Date.parse(t.created_at) >= since);
+      if (fresh.length === 0) await page.waitForTimeout(2_000);
+    }
+    assert.ok(fresh.length > 0, '回收后重起的那一轮没记上用量');
+  } finally {
+    await setSessionsIdleMs(originalIdleMs);
+  }
 });
