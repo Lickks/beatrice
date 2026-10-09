@@ -59,7 +59,10 @@ test(acc.case('D-59', '勾选本机任务直接导入，项目目录上传成同
 
   await closeMenus(page);
   await go(page, '#/settings?tab=import');
-  await page.getByRole('button', { name: '扫描', exact: true }).click();
+  const scan = page.getByRole('button', { name: '扫描', exact: true });
+  await scan.click();
+  // 重扫完成会清空勾选，等它结束再勾。
+  await page.waitForFunction((el) => !el.disabled, await scan.elementHandle(), { timeout: 60_000 });
   const group = page.locator('div.grid').filter({ has: page.getByText(name, { exact: true }) }).first();
   await group.waitFor({ timeout: 60_000 });
   // 不再要求逐组选工作区。
