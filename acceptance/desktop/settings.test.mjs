@@ -185,7 +185,7 @@ test(acc.case('D-67', '模型目录按引擎分开，来源只写 Beatrice / Ant
   await closeMenus(page);
   await go(page, '#/settings?tab=providers');
   await page.getByText('模型目录', { exact: true }).first().waitFor();
-  for (const [agent, label, official] of [['claude-code', 'Claude Code', 'Anthropic'], ['codex', 'Codex', 'ChatGPT']]) {
+  for (const [agent, label, official] of [['claude-code', 'Claude', 'Anthropic'], ['codex', 'Codex', 'ChatGPT']]) {
     const caps = await n.must('agent_capabilities', { agent });
     const models = caps.availableModels ?? [];
     assert.ok(models.length > 0, `准备失败：Server 上 ${label} 的模型目录是空的`);
