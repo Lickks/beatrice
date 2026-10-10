@@ -3,7 +3,7 @@
  *
  * AWB 下模型全部由 Beatrice Server 下发（合成 ProviderView，remoteHostId='awb'），
  * 本机供应商配置（OAuth / API key / 自定义供应商）对 AWB 会话没有作用，原版
- * ProvidersSection 整块在 AWB 下无意义。本组件按引擎（Claude Code / Codex）各拉一份
+ * ProvidersSection 整块在 AWB 下无意义。本组件按引擎（Claude / Codex）各拉一份
  * Server 的 agent_capabilities，用分段切换只读展示对应引擎的模型目录。
  */
 
@@ -17,7 +17,7 @@ import { useAwbRemoteCatalog, type UseAwbRemoteCatalogResult } from '@/hooks/use
 import type { AwbCatalogAgent } from '../../../shared/awbRemoteCatalog';
 
 const ENGINES: ReadonlyArray<{ id: AwbCatalogAgent; label: string; officialSource: string }> = [
-  { id: 'claude-code', label: 'Claude Code', officialSource: 'Anthropic' },
+  { id: 'claude-code', label: 'Claude', officialSource: 'Anthropic' },
   { id: 'codex', label: 'Codex', officialSource: 'ChatGPT' },
 ];
 
@@ -31,6 +31,12 @@ function formatContextWindow(tokens: number): string {
     return `${Number.isInteger(k) ? k : Number(k.toFixed(0))}K`;
   }
   return String(tokens);
+}
+
+/** 上下文短条的填充宽度：相对当前引擎里上下文最大的模型，留一点底让小窗口也看得见。 */
+export function contextBarWidth(tokens: number, max: number): string {
+  if (max <= 0 || tokens <= 0) return '0%';
+  return `${Math.max(8, Math.round((tokens / max) * 100))}%`;
 }
 
 /** 模型从谁那来：网关模式是 Beatrice，官方订阅按引擎是 Anthropic / ChatGPT；认不出返回 null。 */
@@ -76,6 +82,7 @@ export function AwbModelCatalogSection() {
   const effortNames = new Map(
     (catalog.capabilities?.effortLevels ?? []).map((e) => [e.id, e.displayName]),
   );
+  const maxContext = Math.max(0, ...models.map((m) => m.contextWindow));
   const health = catalogHealth(catalog);
   const sourceLabel = catalogSourceLabel(catalog.source, catalog.authMode, engine.officialSource);
 
@@ -116,35 +123,31 @@ export function AwbModelCatalogSection() {
       <div className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
         {/* 目录状态与来源；不正常时给重新读取入口 */}
         {health !== 'loading' ? (
-          <div className="flex items-center gap-2.5 border-b border-[var(--settings-theme-card-border)] px-[18px] py-3 text-12 text-[var(--settings-section-sublabel)]">
+          <div className="flex items-center gap-3 border-b border-[var(--settings-theme-card-border)] px-[18px] py-2.5 text-12 text-[var(--settings-section-sublabel)]">
             <span
-              aria-hidden="true"
-              className="size-2 shrink-0 rounded-full"
-              style={{ backgroundColor: HEALTH_DOT[health] }}
-            />
-            <span className="min-w-0 flex-1 truncate">
-              <span className="font-medium text-[var(--settings-section-title)]">
-                {health === 'ok'
-                  ? t('settings.awb.catalog.connected')
-                  : health === 'stale'
-                    ? t('settings.awb.catalog.stale')
-                    : t('settings.awb.catalog.loadFailed')}
-              </span>
-              {sourceLabel && health !== 'unavailable' ? (
-                <>
-                  <span className="mx-1.5 opacity-50">·</span>
-                  <span>
-                    {t('settings.awb.catalog.source')}: {sourceLabel}
-                  </span>
-                </>
-              ) : null}
-              {health === 'unavailable' && catalog.error ? (
-                <>
-                  <span className="mx-1.5 opacity-50">·</span>
-                  <span className="opacity-70">{catalog.error}</span>
-                </>
-              ) : null}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-11 font-medium text-[var(--settings-section-title)]"
+              style={{ backgroundColor: `color-mix(in srgb, ${HEALTH_DOT[health]} 14%, transparent)` }}
+            >
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: HEALTH_DOT[health] }}
+              />
+              {health === 'ok'
+                ? t('settings.awb.catalog.connected')
+                : health === 'stale'
+                  ? t('settings.awb.catalog.stale')
+                  : t('settings.awb.catalog.loadFailed')}
             </span>
+            <span className="min-w-0 flex-1 truncate opacity-70">
+              {health === 'unavailable' ? catalog.error : null}
+            </span>
+            {sourceLabel && health !== 'unavailable' ? (
+              <span className="shrink-0">
+                {t('settings.awb.catalog.source')}:{' '}
+                <span className="font-medium text-[var(--settings-section-title)]">{sourceLabel}</span>
+              </span>
+            ) : null}
             {health !== 'ok' ? (
               <button
                 type="button"
@@ -175,7 +178,7 @@ export function AwbModelCatalogSection() {
                 <th className="px-[18px] py-2.5 text-left font-normal">
                   {t('settings.awb.catalog.modelColumn')}
                 </th>
-                <th className="px-3 py-2.5 text-right font-normal">
+                <th className="px-3 py-2.5 text-left font-normal">
                   {t('settings.awb.catalog.contextColumn')}
                 </th>
                 <th className="px-[18px] py-2.5 text-left font-normal">
@@ -193,14 +196,22 @@ export function AwbModelCatalogSection() {
                     <div className="truncate font-medium text-[var(--settings-section-title)]">
                       {m.displayName}
                     </div>
-                    {m.displayName !== m.id ? (
-                      <div className="mt-0.5 truncate font-mono text-11 text-[var(--settings-section-sublabel)] opacity-70">
-                        {m.id}
-                      </div>
-                    ) : null}
                   </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums text-[var(--settings-section-sublabel)]">
-                    {formatContextWindow(m.contextWindow)}
+                  <td className="px-3 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="h-1 w-12 shrink-0 overflow-hidden rounded-full bg-[var(--surface-chip)]"
+                      >
+                        <span
+                          className="block h-full rounded-full bg-[var(--settings-section-sublabel)]"
+                          style={{ width: contextBarWidth(m.contextWindow, maxContext) }}
+                        />
+                      </span>
+                      <span className="tabular-nums text-12 text-[var(--settings-section-sublabel)]">
+                        {formatContextWindow(m.contextWindow)}
+                      </span>
+                    </div>
                   </td>
                   <td className="px-[18px] py-2.5">
                     <div className="flex flex-wrap gap-1">

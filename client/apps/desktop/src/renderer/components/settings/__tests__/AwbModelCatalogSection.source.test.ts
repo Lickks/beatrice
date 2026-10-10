@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { catalogHealth, catalogSourceLabel } from '../AwbModelCatalogSection';
+import { catalogHealth, catalogSourceLabel, contextBarWidth } from '../AwbModelCatalogSection';
 
 const withModels = (n: number) =>
   ({ availableModels: Array.from({ length: n }, (_, i) => ({ id: `m${i}` })) }) as never;
@@ -37,5 +37,14 @@ describe('catalogHealth', () => {
   it('没有模型：在读 → loading，读完 → unavailable', () => {
     expect(catalogHealth({ loading: true, source: null, capabilities: null })).toBe('loading');
     expect(catalogHealth({ loading: false, source: 'unavailable', capabilities: withModels(0) })).toBe('unavailable');
+  });
+});
+
+describe('contextBarWidth', () => {
+  it('按当前引擎最大上下文折算，小窗口保底可见', () => {
+    expect(contextBarWidth(1_000_000, 1_000_000)).toBe('100%');
+    expect(contextBarWidth(272_000, 1_000_000)).toBe('27%');
+    expect(contextBarWidth(8_000, 1_000_000)).toBe('8%');
+    expect(contextBarWidth(0, 0)).toBe('0%');
   });
 });
