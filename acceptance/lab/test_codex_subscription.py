@@ -330,3 +330,27 @@ def test_x10_subscription_auxiliary_title(me: Node, codex_subscription: None) ->
     catalog = {m["id"] for m in me.must("agent_capabilities", {"agent": "codex"})["availableModels"]}
     assert result["model"] in catalog, (result["model"], sorted(catalog))
     assert "luna" in result["model"], f"没挑轻量档: {result['model']}"
+
+
+@pytest.mark.case("X-11")
+@pytest.mark.weekly
+def test_x11_personal_quota_window_follows_codex_subscription(cp: Cp, tmp_account, codex_subscription: None) -> None:
+    settings = cp.must("admin_platform_settings_get")
+    claude_mode = ((settings.get("auth") or {}).get("engines") or {}).get("claude") or "gateway"
+    assert claude_mode == "gateway", f"这条要在 Claude 走网关时验，当前是 {claude_mode}"
+    acct = tmp_account()
+    node = acct.login()
+    cp.must("admin_operator_node_quota_set", {"user_id": acct.user_id, "token_quota_5h": 1_000_000})
+
+    # 第一次查把 Codex 订阅余量拉进节点缓存，第二次的个人额度才能借到它的窗口。
+    node.must("codex_subscription_usage")
+    usage = node.must("codex_subscription_usage")
+    assert usage["available"] is True, usage
+    windows = [w for w in (usage["rate_limit"].get("primary_window"), usage["rate_limit"].get("secondary_window")) if w]
+    five_hour = next((w for w in windows if w.get("limit_window_seconds") == 18000), None)
+    assert five_hour and five_hour.get("reset_at"), f"Codex 订阅余量里没有 5 小时档: {usage!r}"
+    expected = int(five_hour["reset_at"])
+
+    for method in ("codex_subscription_usage", "claude_subscription_usage"):
+        my = node.must(method).get("myQuota") or {}
+        assert my.get("resetsAt") == expected, f"{method} 的个人额度重置时间应跟 Codex 订阅 5 小时档一致: {my!r} vs {expected}"
