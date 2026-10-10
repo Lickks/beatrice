@@ -194,6 +194,8 @@ export function SessionImportSection() {
           inserted: result.inserted,
           updated: result.updated,
         }),
+        // 导入要先上传工作区，等得久；默认 1.2s 一闪就过，用户以为没导成。
+        { duration: 5000 },
       );
       emitRefresh();
       await runScan({ force: true });
