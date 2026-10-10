@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import tempfile
 from pathlib import Path
 
@@ -46,3 +47,29 @@ def test_history_按引擎与按会话出数_不含内部辅助调用() -> None:
     # 不带 history 时载荷保持原样，旧客户端口径不变。
     plain = store.operator_usage("usagehistory", days=30, slim=True)
     assert not {"daily_by_engine_model", "task_daily", "tasks"} & set(plain)
+
+
+def test_每一轮记下当时的认证模式_任务取最后一轮的() -> None:
+    """供应商列靠它：Claude / Codex 各自的认证模式是平台设置，管理员随时能切，
+    所以必须在记账那一刻按引擎落进 turns，事后再查当前模式会把切换前的轮次标错。"""
+    from awb_common.engine.engine_auth import mode_key
+
+    store = store_for_test(Path(tempfile.mkdtemp(prefix="awb-usage-auth-")) / "ops")
+    op = store.create_operator("usageauth", "UsageAuth")
+    ws = store.create_workspace(op, "default")
+    cc = store.create_session(operator=op, workspace=ws, title="cc", engine="claude")
+    cx = store.create_session(operator=op, workspace=ws, title="cx", engine="codex")
+
+    # 没设置时两个引擎都是网关。
+    store.record_usage(op, input_tokens=1, model="claude-x", session_id=cc["id"])
+    store.record_usage(op, input_tokens=1, model="gpt-y", session_id=cx["id"])
+    time.sleep(1.1)  # created_at 精确到秒，隔开才分得出哪一轮在后
+    # 只把 Codex 切到订阅：Claude 不受影响。
+    store.set_platform_setting(mode_key("codex"), {"mode": "claude_subscription"}, updated_by="t")
+    store.record_usage(op, input_tokens=1, model="gpt-y", session_id=cx["id"])
+    store.record_usage(op, input_tokens=1, model="claude-x", session_id=cc["id"])
+
+    data = store.operator_usage("usageauth", days=30, slim=True, history=True)
+    tasks = {t["session_id"]: t for t in data["tasks"]}
+    assert tasks[cc["id"]]["auth_mode"] == "gateway"
+    assert tasks[cx["id"]]["auth_mode"] == "claude_subscription"

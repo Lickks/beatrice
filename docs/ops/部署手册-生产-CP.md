@@ -81,7 +81,7 @@ CP 主机的操作：
 1. `docker load -i images/beatrice-control-plane-1.2.0.tar`，记录旧镜像 tag 和当前环境、挂载配置。
 2. 暂停全平台用户访问和自动任务，停旧 CP；等待**全部 Node 同时停服**，逐台确认容器及 agent 子进程退出，DBA 确认所有应用库停止写入。
 3. 在全平台持续停写期间，与全部 Node 一起备份：CP 的 `beatrice_control` 与持久化 `/data` 必须来自同一停写时间点，并记录对应旧镜像 tag。没有可恢复的一致备份不要继续。
-4. DBA 对 `beatrice_control` 执行 `sql/alter-control-1.1.0-to-1.2.0.sql`，核对 CP schema 为 v12；等待全部 Node 库执行当前 Node ALTER 并核对为 v6。
+4. DBA 对 `beatrice_control` 执行 `sql/alter-control-1.1.0-to-1.2.0.sql`，核对 CP schema 为 v12；等待全部 Node 库执行当前 Node ALTER 并核对为 v7。
 5. 用 `beatrice-control-plane:1.2.0` 起容器，**环境变量、挂载、端口保持不变**，仍保持用户访问关闭。
 6. 等 `/ready` 返回 `ready`，强刷管理端确认界面更新；核对模型分组、模型显示名、上下文窗口、辅助模型与手工模型仍在。全部新版 Node 启动、全平台验收通过后再恢复访问和自动任务。
 

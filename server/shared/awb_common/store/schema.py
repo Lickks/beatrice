@@ -10,7 +10,7 @@ from awb_common.store.models import NODE_INDEXES, NodeBase, OperatorRow, SchemaM
 from awb_common.store.types import _now
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 class SchemaMixin:
@@ -201,6 +201,8 @@ class SchemaMixin:
             # 这一轮烧在哪个引擎上。没有这列的话管理端拆不出 token 归属，只能 join
             # sessions 或去解析 note 文本。老行没有引擎信息，按 claude 记。
             "engine": "VARCHAR(64) NOT NULL DEFAULT 'claude'",
+            # 记账时这个引擎走订阅还是网关（v6 → v7）。老行不知道当时的通道，留 NULL。
+            "auth_mode": "VARCHAR(32) NULL",
         }
         existing = self._columns("turns")
         with self._session() as s:

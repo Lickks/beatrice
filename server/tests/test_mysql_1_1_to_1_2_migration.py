@@ -515,7 +515,12 @@ def test_node_v3_to_v6_preserves_existing_data(tmp_path: Path) -> None:
             assert _fetch_one(
                 config,
                 "SELECT version FROM schema_meta WHERE component='execution-node'",
-            )["version"] == NODE_SCHEMA_VERSION == 6
+            )["version"] == NODE_SCHEMA_VERSION  # ALTER 落到 v6，打开 Store 后启动迁移续到当前版本
+            assert _fetch_one(
+                config,
+                "SELECT COUNT(*) AS n FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'turns' AND COLUMN_NAME = 'auth_mode'",
+            )["n"] == 1
             assert _table_names(config) == {
                 "schema_meta",
                 "operators",
@@ -646,3 +651,22 @@ def test_node_v3_to_v6_preserves_existing_data(tmp_path: Path) -> None:
             }
         finally:
             store.engine.dispose()
+
+
+def test_node_v6_to_v7_alter_adds_auth_mode_and_is_rerunnable() -> None:
+    """1.2.0 → 1.3.0：turns 加 auth_mode，老行留 NULL，脚本可重复跑。"""
+    with _temporary_database("beatrice_migration_node_v7") as config:
+        _run_sql_file(config, _FIXTURES / "init-schema-node.sql")
+        _seed_node_v3(config)
+        _run_sql_file(config, _SQL_DIR / "alter-node-1.1.0-to-1.2.0.sql")
+        turns_before = _fetch_one(config, "SELECT COUNT(*) AS n FROM turns")["n"]
+        alter = _SQL_DIR / "alter-node-1.2.0-to-1.3.0.sql"
+        _run_sql_file(config, alter)
+        _run_sql_file(config, alter)
+        assert _fetch_one(
+            config, "SELECT version FROM schema_meta WHERE component='execution-node'"
+        )["version"] == 7
+        assert _fetch_one(config, "SELECT COUNT(*) AS n FROM turns")["n"] == turns_before
+        assert _fetch_one(
+            config, "SELECT COUNT(*) AS n FROM turns WHERE auth_mode IS NOT NULL"
+        )["n"] == 0

@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS turns (
     model VARCHAR(128) NULL COMMENT '实际使用的模型名',
     turn_group VARCHAR(64) NULL COMMENT '同一轮拆出的多条模型行共用；轮次统计按它去重，NULL 的老行按行本身算一轮',
     engine VARCHAR(64) NOT NULL DEFAULT 'claude' COMMENT '这一轮烧在哪个引擎上：claude / codex；服务端按绑定会话派生，不听客户端',
+    auth_mode VARCHAR(32) NULL COMMENT '记账时该引擎的认证模式：gateway / claude_subscription；服务端按平台设置派生，老行为 NULL',
     KEY idx_turn_sess (session_id),
     KEY idx_turn_op (operator_id),
     KEY idx_turn_op_created (operator_id, created_at),
@@ -159,5 +160,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('execution-node', 6, UTC_TIMESTAMP())
+VALUES ('execution-node', 7, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

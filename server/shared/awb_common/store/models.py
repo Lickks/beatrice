@@ -223,6 +223,9 @@ class TurnRow(NodeBase):
     # 一轮里每个模型一行，同轮共用这个值；NULL 的老行按行本身算一轮。
     turn_group: Mapped[str | None] = mapped_column(String(64), nullable=True)
     engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="claude")
+    # 这一轮记账时该引擎的认证模式（gateway / claude_subscription）。服务端按平台设置
+    # 派生，不听客户端；加列之前的老行为 NULL（不知道当时走的哪条通道）。
+    auth_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class ComplianceHitRow(NodeBase):

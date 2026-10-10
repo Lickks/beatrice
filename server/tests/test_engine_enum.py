@@ -184,8 +184,8 @@ def test_turns_engine_column_declared_migrated_and_written() -> None:
     record = inspect.getsource(Store.record_usage)
     assert "engine=engine," in record, "INSERT 要带 engine"
 
-    # schema 版本跟着表结构走，DBA 靠它判断某个库到第几版。
-    assert SCHEMA_VERSION == 6
+    # schema 版本跟着表结构走，DBA 靠它判断某个库到第几版。engine 列在 v4 落地。
+    assert SCHEMA_VERSION >= 6
 
 
 def test_production_sql_matches_python_schema() -> None:
@@ -208,7 +208,7 @@ def test_production_sql_matches_python_schema() -> None:
     assert "UPDATE compliance_hits SET engine = 'claude' WHERE engine = ''" in alter_text
     assert "MODIFY COLUMN engine VARCHAR(64) NOT NULL DEFAULT 'claude'" in alter_text
     assert "DEFAULT ''''" not in alter_text, "1.1.0 compliance_hits 历史行必须迁为 claude"
-    assert f"'execution-node', {SCHEMA_VERSION}," in alter_text, "脚本末尾要落到本版 schema 版本"
+    assert "'execution-node', 6," in alter_text, "1.1.0 → 1.2.0 脚本末尾落到 1.2.0 的 schema 版本 v6"
 
     # v5 的索引：Python 里声明了，建库脚本和 ALTER 脚本就都得有。少任何一处的
     # 失败方式都不是报错 —— 新库有索引老库没有，报表在老库上悄悄慢十几倍。

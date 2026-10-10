@@ -422,17 +422,19 @@ def sync_from_host_login(*, actor: str = "admin") -> dict[str, Any]:
     return meta
 
 
-def get_mode(engine: str = ENGINE_CLAUDE) -> str:
+def get_mode(engine: str = ENGINE_CLAUDE, *, store: Any = None) -> str:
     """这个引擎当前的认证模式。
 
     ``engine`` 缺省 claude：现有调用方大多就是 Claude 语义（Claude 目录、Claude
-    单次补全、Claude 子进程 env），不传参数时行为与改动前一致。
+    单次补全、Claude 子进程 env），不传参数时行为与改动前一致。``store`` 给已经
+    手握 Store 的调用方（记账），缺省用 :func:`configure` 注入的那个。
     """
     key = mode_key(engine)
     raw = None
-    if _store is not None:
+    st = store if store is not None else _store
+    if st is not None:
         try:
-            raw = _store.get_platform_setting(key)
+            raw = st.get_platform_setting(key)
         except Exception as e:  # noqa: BLE001
             log.warning("read %s failed: %s", key, e)
     if isinstance(raw, dict):

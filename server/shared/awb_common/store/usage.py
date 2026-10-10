@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as SASession
 
 from awb_common.engine import VALID_ENGINES
+from awb_common.engine.engine_auth import get_mode
 from awb_common.store.models import TurnRow
 from awb_common.store.types import Operator, _TZ, _as_int, _days_ago_iso, _now, new_id
 from awb_common.store.usage_compaction import USAGE_RETENTION_DAYS, usage_high_water_day
@@ -206,19 +207,19 @@ _SQL_OP_DAY_ENGINE_MODEL = (
     + " GROUP BY SUBSTR(created_at, 1, 10), engine, " + _MODEL
 )
 
-#: 设置 → 用量历史「最耗 token 的任务」：(天, 会话, 模型) 的 token 与会话元数据。
+#: 设置 → 用量历史「最耗 token 的任务」：(天, 会话, 模型, 认证模式) 的 token 与会话元数据。
 #: 只有 raw 有会话粒度的 token，封闭日的汇总表没有，所以任务表最多覆盖保留窗口。
 _SQL_OP_TASK_DAY = (
     "SELECT SUBSTR(t.created_at, 1, 10) AS day, t.session_id AS session_id, "
     "s.title AS title, s.engine AS engine, s.resume_id AS resume_id, "
-    + _model_expr("t.") + " AS model, MAX(t.created_at) AS last_at, "
+    + _model_expr("t.") + " AS model, t.auth_mode AS auth_mode, MAX(t.created_at) AS last_at, "
     "COALESCE(SUM(COALESCE(t.input_tokens,0) + COALESCE(t.output_tokens,0) + "
     "COALESCE(t.cache_read_tokens,0) + COALESCE(t.cache_creation_tokens,0)),0) AS total_tokens "
     "FROM turns t JOIN sessions s ON s.id = t.session_id "
     "WHERE t.operator_id = :op AND t.created_at >= :since "
     "AND SUBSTR(t.created_at, 1, 10) >= :hw AND t.note LIKE '" + USER_TURN_NOTE_LIKE + "'"
     " GROUP BY SUBSTR(t.created_at, 1, 10), t.session_id, s.title, s.engine, s.resume_id, "
-    + _model_expr("t.")
+    + _model_expr("t.") + ", t.auth_mode"
 )
 
 #: 一个账号按 (engine, model) 的窗口聚合。管理端口径，不做来源过滤。
@@ -379,7 +380,7 @@ def _history_block(
         task_daily[(day, sid)] = task_daily.get((day, sid), 0) + _as_int(r.get("total_tokens"))
         last_at = str(r.get("last_at") or "")
         meta = tasks.get(sid)
-        # 模型取该会话最后一次用到的那个
+        # 模型、认证模式取该会话最后一轮的
         if meta is None or last_at > meta["last_active_at"]:
             tasks[sid] = {
                 "session_id": sid,
@@ -387,6 +388,7 @@ def _history_block(
                 "engine": str(r.get("engine") or ""),
                 "resume_id": r.get("resume_id") or None,
                 "model": str(r.get("model") or ""),
+                "auth_mode": r.get("auth_mode") or None,
                 "last_active_at": last_at,
             }
     return {
@@ -825,6 +827,7 @@ class UsageMixin:
             if prev != session_resume:
                 self.update_session(sess_id, resume_id=session_resume)
 
+        auth_mode = get_mode(engine, store=self)
         tid = new_id("turn_")
         now = _now()
         note = usage_note(source, None, session_resume, engine)
@@ -846,6 +849,7 @@ class UsageMixin:
                     model=(model or None),
                     turn_group=(turn_group or None),
                     engine=engine,
+                    auth_mode=auth_mode,
                 )
             )
         return {
