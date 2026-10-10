@@ -186,8 +186,10 @@ export async function importExternalClaudeCodeMessagesForSession(sessionId: stri
     agentKind: string;
     sdkSessionId: string | null;
     model: string;
+    remoteHostId: string | null;
   }>(`
-    SELECT id, agent_kind AS agentKind, sdk_session_id AS sdkSessionId, model
+    SELECT id, agent_kind AS agentKind, sdk_session_id AS sdkSessionId, model,
+           remote_host_id AS remoteHostId
     FROM sessions
     WHERE id = ?
     LIMIT 1
@@ -195,6 +197,8 @@ export async function importExternalClaudeCodeMessagesForSession(sessionId: stri
   if (session?.agentKind !== 'cc') return;
   if (!session.sdkSessionId) return;
   if (!session.id.startsWith(LOCAL_SESSION_ID_PREFIX)) return;
+  // 产品模式导入后会话已转到 Server(原生记录也放过去了),消息早已读进库,不再回本机读。
+  if (session.remoteHostId) return;
 
   const importClientIdPrefix = `claude-import:${session.sdkSessionId}:`;
   // 「已有本地新消息就不再刷新外部历史」守卫。app-exit-interrupted 中断标记行
@@ -372,7 +376,7 @@ async function collectClaudeSessionFiles(root: string): Promise<string[]> {
   return files.sort((a, b) => b.mtime - a.mtime).map((x) => x.file);
 }
 
-async function findClaudeSessionFileById(sdkSessionId: string): Promise<string | null> {
+export async function findClaudeSessionFileById(sdkSessionId: string): Promise<string | null> {
   const roots = await discoverClaudeProjectsRoots();
   const filename = `${sdkSessionId}.jsonl`;
   for (const root of roots) {

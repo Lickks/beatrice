@@ -68,6 +68,7 @@ function createLocalDb(): Database.Database {
       permission_mode TEXT NOT NULL DEFAULT 'ask',
       status TEXT NOT NULL DEFAULT 'active',
       sdk_session_id TEXT,
+      remote_host_id TEXT,
       total_token_usage INTEGER NOT NULL DEFAULT 0,
       total_cost_usd REAL NOT NULL DEFAULT 0,
       total_cost_amount REAL NOT NULL DEFAULT 0,
@@ -614,6 +615,37 @@ describe('parseClaudeCodeMessageLine', () => {
       expect(tx).toHaveBeenCalledTimes(1);
       const count = db.prepare('SELECT COUNT(*) AS count FROM messages').get() as { count: number };
       expect(count.count).toBe(1);
+    } finally {
+      homedir.mockRestore();
+      resetLocalDb();
+      db.close();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('does not read the local transcript once the session has been moved to the Server', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-local-home-'));
+    const projectsDir = path.join(home, '.claude', 'projects', '-tmp-project');
+    fs.mkdirSync(projectsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(projectsDir, `${sdkSessionId}.jsonl`),
+      `${line({ type: 'user', uuid: 'user-1', cwd: '/tmp/project', message: { role: 'user', content: 'hello' } })}\n`,
+    );
+
+    const db = createLocalDb();
+    insertImportedClaudeSession(db, `claude-${sdkSessionId}`, sdkSessionId);
+    db.prepare("UPDATE sessions SET remote_host_id = 'awb' WHERE id = ?").run(`claude-${sdkSessionId}`);
+
+    const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    const tx = vi.fn(
+      async (name: string, args: unknown) => runInprocTx(db, { name, args }) as never,
+    );
+    vi.mocked(getRawDb).mockReturnValue(db);
+    setCurrentDbClient({ ...makeTestDbClient(db), tx }, 'test-user');
+
+    try {
+      await importExternalClaudeCodeMessagesForSession(`claude-${sdkSessionId}`);
+      expect(tx).not.toHaveBeenCalled();
     } finally {
       homedir.mockRestore();
       resetLocalDb();

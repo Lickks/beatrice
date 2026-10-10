@@ -9,7 +9,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ipcMain, type WebContents } from 'electron';
-import { createId } from '@paralleldrive/cuid2';
 
 import { getCurrentDbClientUserId, getDbClient } from '../client/current.js';
 import { createLogger } from '../../logger.js';
@@ -17,14 +16,13 @@ import { throwIpcError } from '../../utils/ipcValidate.js';
 import {
   importExternalCodexMessagesForSession,
   importExternalCodexSessions,
+  resolveRolloutPath,
   scanExternalCodexSessions,
 } from '../../maker-host/codex-local-sessions.js';
-import { buildHandoffText } from '../../maker-ipc/agentHandoff.js';
-import { agentHandoffPending } from '../../maker-ipc/agentHandoffPendingSingleton.js';
-import { createMessage, listMessagesForAgentHandoff } from './messages.js';
 import {
   importExternalClaudeCodeMessagesForSession,
   importExternalClaudeCodeSessions,
+  findClaudeSessionFileById,
   scanExternalClaudeCodeSessions,
 } from '../../maker-host/claude-local-sessions.js';
 import { dialogueWorkspaceRootDir } from '../dialogueWorkspace.js';
@@ -35,6 +33,7 @@ import {
 import { resolveAwbWorkspaceTarget } from '../../../shared/awbWorkspaceTarget.js';
 import { AWB_DEFAULT_WORKDIR } from '../../../shared/awbProfile.js';
 import { importLocalFolderAsWorkspace } from '../../awb/importLocalFolder.js';
+import { placeImportedSessionOnServer } from '../../awb/importedSessionResume.js';
 
 const log = createLogger('session-import');
 
@@ -181,6 +180,7 @@ export function registerSessionImportIpc(): void {
     ]);
     // 非产品模式是原版导入路径(会话留在本机、由本机 CLI 续),不转换。
     let converted = 0;
+    const failures = [...(upload?.failures ?? [])];
     for (const item of selected) {
       const workingDir = upload?.targets.get(item);
       if (!workingDir) continue;
@@ -188,11 +188,9 @@ export function registerSessionImportIpc(): void {
         await convertImportedSessionToAwb({ ...item, workingDir }, normalizeImportDefaults(request));
         converted += 1;
       } catch (err) {
-        log.warn('imported session conversion failed', {
-          source: item.source,
-          id: item.id,
-          err: err instanceof Error ? err.message : String(err),
-        });
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn('imported session conversion failed', { source: item.source, id: item.id, err: message });
+        failures.push({ dir: item.projectDir ?? item.id, count: 1, message });
       }
     }
     invalidateSessionImportScanCache();
@@ -201,7 +199,7 @@ export function registerSessionImportIpc(): void {
       updated: codex.updated + claude.updated,
       scanned: codex.scanned + claude.scanned,
       converted,
-      failures: upload?.failures ?? [],
+      failures,
     };
   });
 
@@ -309,16 +307,15 @@ async function uploadableProjectDir(raw: string | null): Promise<string | null> 
  * 第二种归宿——本机 Codex / Claude CLI 在这里都不该被拉起。与其留一条谁都不能用的
  * 壳子再让用户手动交接,不如导入这一步就把它变成能用的。
  *
- * 四件事必须在同一次里做完,少一件用户就会看到半成品:
- *  1. 消息当场读进库(原版是打开会话时才从本机 rollout 懒加载的)。下面会清空
- *     sdk_session_id,懒加载路径从此直接短路,过了这个村就没这个店;顺带让会话
- *     自包含,本机 rollout 以后被清理也不影响。
+ * 几件事必须在同一次里做完,少一件用户就会看到半成品:
+ *  1. 消息当场读进库(原版是打开会话时才从本机 rollout 懒加载的),会话自包含,
+ *     本机记录以后被清理也不影响显示。
  *  2. 历史行标上产出它们的引擎,否则它们会回落成会话当前值,来源信息丢失。
- *  3. 会话行改成 AWB + 上传出来的工作区,并**清空 sdk_session_id**——那是一个
- *     Codex thread id / 本机 Claude session id,拿它去 Server 上 resume 只会解析到
- *     别的东西或直接失败。
- *  4. 交接文本写成开头的 agent_switch 边界行,首次发送时由 pending-handoff 通道注入
- *     ——Server 上那条会话没有任何原生历史可 resume,全靠这段文本续上。
+ *  3. 本机那份原生会话记录放进 Server 上同一引擎的目录,Server 会话的 resume_id
+ *     指向原生编号:首次发送就是引擎原生续接,不经过文字交接。
+ *  4. 会话行改成 AWB + 上传出来的工作区。
+ *
+ * 任何一步失败就整条不转,会话留在导入前的样子,由调用方报给用户。
  *
  * 模型 / 权限偏好(defaults)只对 Claude 会话生效:它取自 renderer 的 Claude 草稿,
  * 套到 Codex 会话上会写进一个 Claude 模型 id 和 Claude 的权限档位。Codex 会话沿用
@@ -343,41 +340,42 @@ async function convertImportedSessionToAwb(
   );
   if (!row) return;
 
+  const fromDbKind = row.agentKind === 'codex' ? 'codex' : 'cc';
+  const localPath = fromDbKind === 'codex'
+    ? resolveRolloutPath(item.id)
+    : await findClaudeSessionFileById(item.id);
+  if (!localPath) throw new Error(`local ${item.source} session file not found: ${item.id}`);
+
   if (item.source === 'codex') {
     await importExternalCodexMessagesForSession(sessionId);
   } else {
     await importExternalClaudeCodeMessagesForSession(sessionId);
   }
-
-  const fromDbKind = row.agentKind === 'codex' ? 'codex' : 'cc';
   await getDbClient().exec(
     'UPDATE messages SET agent_kind = ? WHERE session_id = ? AND agent_kind IS NULL',
     [fromDbKind, sessionId],
   );
 
-  const engineLabel = fromDbKind === 'codex' ? 'Codex' : 'Claude Code';
+  // 先放记录、绑 Server 会话,最后才改会话行:中间任何一步失败,会话都还是导入前
+  // 的样子,不会变成「看着转好了、首发却没有上下文」。绑定把 sdk_session_id 写成
+  // `awb:<id>`,原生编号改由 Server 的 resume_id 持有。
+  await placeImportedSessionOnServer({
+    desktopSessionId: sessionId,
+    engine: fromDbKind === 'codex' ? 'codex' : 'claude',
+    nativeId: item.id,
+    localPath,
+    workingDir: item.workingDir,
+  });
+
   const target = resolveAwbWorkspaceTarget(item.workingDir);
-  const messages = await listMessagesForAgentHandoff(sessionId, 400);
-  const handoff = messages.length
-    ? buildHandoffText(messages, {
-        // 引擎不变,换的是机器:本机那条原生会话留在用户电脑上,Server 上这条是
-        // 全新的,只能靠这段文本把上下文续过去。
-        fromLabel: engineLabel,
-        toLabel: engineLabel,
-        // 刻意不传 sessionId:检索指引指向的是本机会话历史,而转换后的会话跑在
-        // Server 上,给它一个够不到的检索入口只会诱导无效工具调用。
-      })
-    : null;
   // defaults 来自 renderer 的 Claude 草稿偏好,只能套给 Claude 会话。
   const applyDefaults = fromDbKind === 'cc';
-
   await getDbClient().exec(
     `UPDATE sessions
      SET agent_kind = ?,
          remote_host_id = ?,
          working_dir = ?,
          workspace_kind = ?,
-         sdk_session_id = NULL,
          model = ?,
          effort = ?,
          permission_mode = ?,
@@ -398,39 +396,10 @@ async function convertImportedSessionToAwb(
     ],
   );
 
-  if (handoff) {
-    // 边界行是交接的持久真源(findPendingAgentHandoff 从这里重建),内存 set 只是
-    // 免掉首发那一次 DB 回查。落库失败按 agent-switch 同口径降级,不挡转换。
-    try {
-      await createMessage(sessionId, {
-        clientId: `agent-switch:${createId()}`,
-        role: 'agent_switch',
-        content: {
-          fromAgentKind: fromDbKind,
-          toAgentKind: fromDbKind,
-          fromModel: row.model,
-          toModel: applyDefaults ? (defaults.model ?? row.model) : row.model,
-          fromSdkSessionId: null,
-          handoff,
-          resumed: false,
-          consumed: false,
-        },
-      });
-    } catch (err) {
-      log.warn('imported session boundary insert failed (degraded)', {
-        sessionId,
-        err: err instanceof Error ? err.message : String(err),
-      });
-    }
-    agentHandoffPending.set(sessionId, handoff);
-  }
-
   log.info('imported session converted to AWB', {
     sessionId,
     fromDbKind,
     workingDir: item.workingDir,
-    messages: messages.length,
-    handoffChars: handoff?.length ?? 0,
   });
 }
 

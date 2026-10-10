@@ -25,8 +25,6 @@ const mocks = vi.hoisted(() => ({
   } | null,
   /** 转换写库时收到的 exec 调用。 */
   execCalls: [] as Array<{ sql: string; params: unknown[] }>,
-  /** listMessagesForAgentHandoff 的返回。 */
-  handoffMessages: [] as Array<{ role: string; content: unknown; createdAt: number }>,
 }));
 
 vi.mock('electron', () => ({
@@ -77,15 +75,11 @@ vi.mock('../maker-host/codex-local-sessions.js', () => ({
   importExternalCodexSessions: vi.fn(),
   scanExternalCodexSessions: vi.fn(),
   importExternalCodexMessagesForSession: vi.fn(async () => {}),
+  resolveRolloutPath: vi.fn(() => '/local/rollout-abc.jsonl'),
 }));
 
-vi.mock('../localDb/ipc/messages.js', () => ({
-  createMessage: vi.fn(async () => 'row-id'),
-  listMessagesForAgentHandoff: vi.fn(async () => mocks.handoffMessages),
-}));
-
-vi.mock('../maker-ipc/agentHandoffPendingSingleton.js', () => ({
-  agentHandoffPending: { set: vi.fn() },
+vi.mock('../awb/importedSessionResume.js', () => ({
+  placeImportedSessionOnServer: vi.fn(async () => {}),
 }));
 
 vi.mock('../awb/importLocalFolder.js', () => ({
@@ -96,6 +90,7 @@ vi.mock('../maker-host/claude-local-sessions.js', () => ({
   importExternalClaudeCodeSessions: vi.fn(),
   scanExternalClaudeCodeSessions: vi.fn(),
   importExternalClaudeCodeMessagesForSession: vi.fn(async () => {}),
+  findClaudeSessionFileById: vi.fn(async () => '/local/abc.jsonl'),
 }));
 
 import { registerSessionImportIpc } from '../localDb/ipc/session-import';
@@ -105,9 +100,8 @@ import {
   importExternalCodexSessions,
   scanExternalCodexSessions,
 } from '../maker-host/codex-local-sessions.js';
-import { createMessage } from '../localDb/ipc/messages.js';
 import { importLocalFolderAsWorkspace } from '../awb/importLocalFolder.js';
-import { agentHandoffPending } from '../maker-ipc/agentHandoffPendingSingleton.js';
+import { placeImportedSessionOnServer } from '../awb/importedSessionResume.js';
 import {
   importExternalClaudeCodeSessions,
   scanExternalClaudeCodeSessions,
@@ -145,7 +139,6 @@ describe('session import IPC', () => {
     mocks.currentUserId = 'test-user';
     mocks.sdkSessionRows = [];
     mocks.sessionRow = null;
-    mocks.handoffMessages = [];
     mocks.execCalls = [];
     stubDb();
     registerSessionImportIpc();
@@ -569,7 +562,7 @@ describe('session import IPC', () => {
       fs.rmSync(projectDir, { recursive: true, force: true });
     });
 
-    it('rewrites the row, marks history with its origin engine and arms the handoff', async () => {
+    it('places the native transcript on the Server, then rewrites the row', async () => {
       mocks.sessionRow = {
         agentKind: 'codex',
         model: 'gpt-5.4-mini',
@@ -577,15 +570,16 @@ describe('session import IPC', () => {
         permissionMode: 'agent',
         fastMode: 0,
       };
-      mocks.handoffMessages = [
-        { role: 'user', content: { text: '把登录接口改成 JWT' }, createdAt: 1_779_200_000_000 },
-        { role: 'assistant', content: { text: '改完了 auth.ts' }, createdAt: 1_779_200_001_000 },
-      ];
       vi.mocked(importExternalCodexSessions).mockResolvedValue({
         homes: 1, scanned: 1, inserted: 1, updated: 0,
       });
       vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({
         roots: 0, scanned: 0, inserted: 0, updated: 0,
+      });
+      // 记录放上 Server、绑好 resume 之前,会话行不能先被改成 AWB 会话。
+      let rowRewrittenBeforePlacement = false;
+      vi.mocked(placeImportedSessionOnServer).mockImplementationOnce(async () => {
+        rowRewrittenBeforePlacement = mocks.execCalls.some((call) => call.sql.includes('UPDATE sessions'));
       });
 
       const doImport = mocks.handlers.get('local-db:session-import:import');
@@ -596,16 +590,22 @@ describe('session import IPC', () => {
       })) as { converted: number };
 
       expect(result.converted).toBe(1);
-      // 消息必须在转换前读进库:转换会清空 sdk_session_id,懒加载路径从此直接短路。
       expect(importExternalCodexMessagesForSession).toHaveBeenCalledWith('codex-abc');
+      expect(placeImportedSessionOnServer).toHaveBeenCalledWith({
+        desktopSessionId: 'codex-abc',
+        engine: 'codex',
+        nativeId: 'abc',
+        localPath: '/local/rollout-abc.jsonl',
+        workingDir: 'awb://demo',
+      });
+      expect(rowRewrittenBeforePlacement).toBe(false);
 
       const updates = mocks.execCalls.map((call) => call.sql);
       expect(updates.some((sql) => sql.includes('UPDATE messages SET agent_kind'))).toBe(true);
       const sessionUpdate = mocks.execCalls.find((call) => call.sql.includes('UPDATE sessions'));
       expect(sessionUpdate).toBeDefined();
-      // sdk_session_id 必须清空:它是 Codex 的 thread id,拿去 Server 上 resume
-      // 只会解析到别的东西。
-      expect(sessionUpdate?.sql).toContain('sdk_session_id = NULL');
+      // sdk_session_id 归绑定那一步写(`awb:<id>`),这里再动就把绑定冲掉了。
+      expect(sessionUpdate?.sql).not.toContain('sdk_session_id');
       expect(sessionUpdate?.params).toContain('awb');
       expect(sessionUpdate?.params).toContain('awb://demo');
       expect(sessionUpdate?.params).toContain('project');
@@ -616,16 +616,6 @@ describe('session import IPC', () => {
       // 模型 id + Claude 的权限档位。
       expect(sessionUpdate?.params).toContain('gpt-5.4-mini');
       expect(sessionUpdate?.params).not.toContain('claude-opus-5');
-
-      const [boundarySessionId, rawBody] = vi.mocked(createMessage).mock.calls[0];
-      const body = rawBody as unknown as { role: string; content: Record<string, unknown> };
-      expect(boundarySessionId).toBe('codex-abc');
-      expect(body.role).toBe('agent_switch');
-      expect(body.content.consumed).toBe(false);
-      expect(body.content.toAgentKind).toBe('codex');
-      expect(body.content.toModel).toBe('gpt-5.4-mini');
-      expect(String(body.content.handoff)).toContain('把登录接口改成 JWT');
-      expect(agentHandoffPending.set).toHaveBeenCalledWith('codex-abc', body.content.handoff);
     });
 
     it('keeps a Claude import on cc and applies the draft defaults', async () => {
@@ -636,9 +626,6 @@ describe('session import IPC', () => {
         permissionMode: 'auto',
         fastMode: 0,
       };
-      mocks.handoffMessages = [
-        { role: 'user', content: { text: '继续查那个 bug' }, createdAt: 1_779_200_000_000 },
-      ];
       vi.mocked(importExternalCodexSessions).mockResolvedValue({
         homes: 0, scanned: 0, inserted: 0, updated: 0,
       });
@@ -656,10 +643,12 @@ describe('session import IPC', () => {
       const sessionUpdate = mocks.execCalls.find((call) => call.sql.includes('UPDATE sessions'));
       expect(sessionUpdate?.params).toContain('cc');
       expect(sessionUpdate?.params).toContain('claude-opus-5');
-      const [, rawBody] = vi.mocked(createMessage).mock.calls[0];
-      const body = rawBody as unknown as { content: Record<string, unknown> };
-      expect(body.content.fromAgentKind).toBe('cc');
-      expect(body.content.toAgentKind).toBe('cc');
+      expect(placeImportedSessionOnServer).toHaveBeenCalledWith(expect.objectContaining({
+        desktopSessionId: 'claude-abc',
+        engine: 'claude',
+        nativeId: 'abc',
+        localPath: '/local/abc.jsonl',
+      }));
     });
 
     it('leaves the row alone on the non-product import path', async () => {
@@ -678,12 +667,12 @@ describe('session import IPC', () => {
 
       expect(result.converted).toBe(0);
       expect(mocks.execCalls).toHaveLength(0);
-      expect(createMessage).not.toHaveBeenCalled();
+      expect(placeImportedSessionOnServer).not.toHaveBeenCalled();
     });
 
-    it('converts a history-less session without arming a handoff', async () => {
+    it('leaves the session unconverted and reports when the transcript cannot be placed', async () => {
       mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini', effort: 'high', permissionMode: 'agent', fastMode: 0 };
-      mocks.handoffMessages = [];
+      vi.mocked(placeImportedSessionOnServer).mockRejectedValueOnce(new Error('upload failed'));
       vi.mocked(importExternalCodexSessions).mockResolvedValue({
         homes: 1, scanned: 1, inserted: 1, updated: 0,
       });
@@ -692,14 +681,14 @@ describe('session import IPC', () => {
       });
 
       const doImport = mocks.handlers.get('local-db:session-import:import');
-      await doImport?.(undefined, {
+      const result = (await doImport?.(undefined, {
         toAwb: true,
         items: [{ source: 'codex', id: 'abc', projectDir }],
-      });
+      })) as { converted: number; failures: Array<{ count: number; message: string }> };
 
-      expect(mocks.execCalls.some((call) => call.sql.includes('UPDATE sessions'))).toBe(true);
-      expect(createMessage).not.toHaveBeenCalled();
-      expect(agentHandoffPending.set).not.toHaveBeenCalled();
+      expect(result.converted).toBe(0);
+      expect(mocks.execCalls.some((call) => call.sql.includes('UPDATE sessions'))).toBe(false);
+      expect(result.failures).toEqual([expect.objectContaining({ count: 1, message: 'upload failed' })]);
     });
 
     it('uploads each project dir once and lands its sessions there', async () => {

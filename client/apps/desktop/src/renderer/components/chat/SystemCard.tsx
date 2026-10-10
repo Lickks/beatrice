@@ -1218,6 +1218,9 @@ export function SystemCard({
     case 'auto-resume-pending':
       return <AutoResumeActionRow state="live" info={readAutoResumeInfo(data)} />;
     case 'agent-switch':
+      // 引擎没变的边界行是旧版产品模式导入写的交接载体,不是切换,不显示(原版导入
+      // 也没有这条分隔)。真正的切换在 sessionAgentSwitchHandler 里同引擎直接 no-op。
+      if (data?.fromAgentKind === data?.toAgentKind) return null;
       return <AgentSwitchCard data={data} />;
     case 'learn':
       return <LearnStatusCard data={data} contextSessionId={sessionId} />;

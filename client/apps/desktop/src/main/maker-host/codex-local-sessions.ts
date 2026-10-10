@@ -3553,8 +3553,10 @@ export async function importExternalCodexMessagesForSession(sessionId: string): 
     agentKind: string;
     sdkSessionId: string | null;
     model: string;
+    remoteHostId: string | null;
   }>(`
-    SELECT id, agent_kind AS agentKind, sdk_session_id AS sdkSessionId, model
+    SELECT id, agent_kind AS agentKind, sdk_session_id AS sdkSessionId, model,
+           remote_host_id AS remoteHostId
     FROM sessions
     WHERE id = ?
     LIMIT 1
@@ -3562,6 +3564,8 @@ export async function importExternalCodexMessagesForSession(sessionId: string): 
   if (session?.agentKind !== 'codex') return;
   if (!session.sdkSessionId) return;
   if (!session.id.startsWith(LOCAL_SESSION_ID_PREFIX)) return;
+  // 产品模式导入后会话已转到 Server(原生记录也放过去了),消息早已读进库,不再回本机读。
+  if (session.remoteHostId) return;
 
   const importClientIdPrefix = `codex-import:${session.sdkSessionId}:`;
   const cacheScope = getCurrentDbClientUserId();
@@ -4948,7 +4952,7 @@ function readThreadRolloutPath(dbPath: string, threadId: string): string | null 
   }
 }
 
-function resolveRolloutPath(threadId: string): string | null {
+export function resolveRolloutPath(threadId: string): string | null {
   const targetDb = findLatestStateDb(getDesktopCodexHome());
   if (targetDb) {
     const targetPath = readThreadRolloutPath(targetDb, threadId);

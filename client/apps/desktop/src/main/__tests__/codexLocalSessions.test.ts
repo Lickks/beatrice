@@ -66,6 +66,7 @@ function createLocalDb(): Database.Database {
       permission_mode TEXT NOT NULL DEFAULT 'ask',
       status TEXT NOT NULL DEFAULT 'active',
       sdk_session_id TEXT,
+      remote_host_id TEXT,
       total_token_usage INTEGER NOT NULL DEFAULT 0,
       total_cost_usd REAL NOT NULL DEFAULT 0,
       total_cost_amount REAL NOT NULL DEFAULT 0,
@@ -926,6 +927,30 @@ describe('importExternalCodexMessagesForSession', () => {
     expect(tx).toHaveBeenCalledTimes(1);
     const count = db.prepare('SELECT COUNT(*) AS count FROM messages').get() as { count: number };
     expect(count.count).toBe(1);
+  });
+
+  it('does not read the local rollout once the session has been moved to the Server', async () => {
+    const dbPath = createStateDb(externalHome);
+    const rolloutPath = path.join(externalHome, 'sessions', `rollout-2026-05-13-${threadId}.jsonl`);
+    fs.mkdirSync(path.dirname(rolloutPath), { recursive: true });
+    fs.writeFileSync(
+      rolloutPath,
+      `${rolloutLine('m1', 'user', 'hello', '2026-05-13T00:00:01.000Z')}\n`,
+    );
+    insertThread(dbPath, threadId, rolloutPath, { updatedAt: 1_000 });
+
+    const db = currentTestDb();
+    insertImportedCodexSession(db, `codex-${threadId}`, threadId);
+    db.prepare("UPDATE sessions SET remote_host_id = 'awb' WHERE id = ?").run(`codex-${threadId}`);
+
+    const tx = vi.fn(
+      async (name: string, args: unknown) => runInprocTx(db, { name, args }) as never,
+    );
+    setCurrentDbClient({ ...makeTestDbClient(db), tx }, 'test-user');
+
+    await importExternalCodexMessagesForSession(`codex-${threadId}`);
+
+    expect(tx).not.toHaveBeenCalled();
   });
 
   it('does not reuse unchanged rollout cache across current DB users', async () => {
