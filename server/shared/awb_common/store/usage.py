@@ -966,7 +966,7 @@ class UsageMixin:
         recent_turns 只出 raw：明细保留窗口（30 天）内的行；更早的明细按 A1 决策
         已清理，只余逐日汇总。
 
-        ``history`` 是桌面「设置 → 用量历史」的口径，在 slim 载荷上再带三组：
+        ``history`` 是桌面「设置 → 用量历史」的口径，只出这三组、不带 slim 的日/小时序列：
         ``daily_by_engine_model``（整段窗口，按天 × 引擎 × 模型）、``task_daily`` 与
         ``tasks``（按会话，只覆盖保留窗口——会话粒度只有 raw 有）。只算用户对话，
         已知边界同 slim：封闭日的汇总行没有来源维度，内部辅助调用会一并出现。
@@ -1002,20 +1002,11 @@ class UsageMixin:
         day_window = {"op": op.id, "since": since, "hw": hw}
         model_window = {"op": op.id, "since": by_model_since, "hw": hw}
         hour_window = {"op": op.id, "since": today_iso, "until": tomorrow_iso, "hw": hw}
-        with self._session() as s:
-            totals: dict[str, Any] = {} if slim else _row1(s, _SQL_OP_TOTALS, day_window)
-            daily_rows = _rows(s, _SQL_OP_BUCKET.format(**day_fmt), day_window)
-            daily_model_rows = _rows(s, _SQL_OP_BUCKET_MODEL.format(**day_fmt), model_window)
-            hourly_rows = _rows(s, _SQL_OP_BUCKET.format(**hour_fmt), hour_window)
-            hourly_model_rows = _rows(s, _SQL_OP_BUCKET_MODEL.format(**hour_fmt), hour_window)
-            model_rows: list[dict[str, Any]] = []
-            recent: list[dict[str, Any]] = []
-            engine_model_rows: list[dict[str, Any]] = []
-            task_rows: list[dict[str, Any]] = []
-            if history:
+        if history:
+            # 用量历史页只读这三组，slim 的日/小时序列一组都不用，不跑。
+            with self._session() as s:
                 engine_model_rows = _rows(s, _SQL_OP_DAY_ENGINE_MODEL, day_window)
-                task_since = max(since, frontier)
-                task_rows = _rows(s, _SQL_OP_TASK_DAY, {**day_window, "since": task_since})
+                task_rows = _rows(s, _SQL_OP_TASK_DAY, {**day_window, "since": max(since, frontier)})
                 if since[:10] < frontier:
                     engine_model_rows += _rows(
                         s,
@@ -1024,6 +1015,20 @@ class UsageMixin:
                         "GROUP BY day, engine, model",
                         {"day_from": since[:10], "day_until": frontier, "op": op.id},
                     )
+            return {
+                "operator": op.name,
+                "days": days,
+                "since": since,
+                **_history_block(engine_model_rows, task_rows),
+            }
+        with self._session() as s:
+            totals: dict[str, Any] = {} if slim else _row1(s, _SQL_OP_TOTALS, day_window)
+            daily_rows = _rows(s, _SQL_OP_BUCKET.format(**day_fmt), day_window)
+            daily_model_rows = _rows(s, _SQL_OP_BUCKET_MODEL.format(**day_fmt), model_window)
+            hourly_rows = _rows(s, _SQL_OP_BUCKET.format(**hour_fmt), hour_window)
+            hourly_model_rows = _rows(s, _SQL_OP_BUCKET_MODEL.format(**hour_fmt), hour_window)
+            model_rows: list[dict[str, Any]] = []
+            recent: list[dict[str, Any]] = []
             if not slim:
                 model_rows = _rows(s, _SQL_OP_MODELS, day_window)
                 recent = _rows(s, _SQL_OP_RECENT, {"op": op.id, "limit": recent_limit})
@@ -1109,8 +1114,6 @@ class UsageMixin:
                 if r.get("day")
             ],
         }
-        if history:
-            payload.update(_history_block(engine_model_rows, task_rows))
         if slim:
             return payload
         payload.update(

@@ -29,6 +29,8 @@ def test_history_按引擎与按会话出数_不含内部辅助调用() -> None:
 
     data = store.operator_usage("usagehistory", days=280, slim=True, history=True)
     assert data is not None
+    # 页面只读这三组，日/小时序列不查也不发。
+    assert not {"daily", "daily_by_model", "hourly", "hourly_by_model"} & set(data)
 
     by_engine = {(r["engine"], r["model"]): r["total_tokens"] for r in data["daily_by_engine_model"]}
     assert by_engine == {("claude", "claude-x"): 115, ("codex", "gpt-y"): 40}
