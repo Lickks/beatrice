@@ -5924,7 +5924,7 @@
       "schedulerRowAria": "自动化「{{sender}}」的排队消息",
       "dragAria": "拖动第 {{index}} 条待发送消息排序",
       "steerAction": "插话",
-      "steerRunningTip": "打断当前思考，立即处理这条消息；后台任务和子代理继续运行",
+      "steerRunningTip": "把这条消息追加进当前这一轮，在下一个工具步骤之间处理，不打断当前工作",
       "steerPausedTip": "继续任务，并优先处理这条消息",
       "steeringAction": "插话中…",
       "steerAria": "插话到当前任务，优先处理第 {{index}} 条待发送消息",
