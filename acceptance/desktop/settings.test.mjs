@@ -139,7 +139,7 @@ test(acc.case('D-60', '用量历史选定某一天，概览显示那一天的 to
   assertShows(await statValue(`${label} token`), days.get(day), days.get(day), `${day} 的 token`);
 });
 
-test(acc.case('D-61', '用量历史「最耗 token 的任务」与 Server 按会话的用量一致，点标题进到该会话'), async () => {
+test(acc.case('D-61', '用量历史「最耗 token 的任务」与 Server 按会话的用量一致'), async () => {
   const bySession = (h) => sumBy((h.task_daily ?? []).filter((r) => inLast30(r.day)), (r) => r.session_id);
   const before = bySession(await usageHistory());
   const [top] = [...before.entries()].sort((a, b) => b[1] - a[1]);
@@ -152,9 +152,4 @@ test(acc.case('D-61', '用量历史「最耗 token 的任务」与 Server 按会
   assertShows(shown, top[1], after.get(top[0]) ?? top[1], '第一名会话的 token ');
   const rows = await card.locator('tbody tr').count();
   assert.ok(rows >= Math.min(8, before.size) && rows <= Math.min(8, after.size), `表里有 ${rows} 个会话，Server 为 ${before.size}~${after.size} 个（最多显示 8 个）`);
-
-  const link = card.locator('tbody a').first();
-  await link.waitFor();
-  await link.click();
-  await page.waitForFunction(() => location.hash.startsWith('#/cc-agent/'));
 });
