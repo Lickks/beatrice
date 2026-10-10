@@ -285,3 +285,23 @@ test(acc.case('D-71', '设置各页标题文字顶部与标题下间距一致'),
     assert.ok(m.gap !== null && Math.abs(m.gap - base.gap) <= 1, `${name} 标题下间距 ${m.gap}，键盘快捷键 ${base.gap}`);
   }
 });
+
+test(acc.case('D-73', '模型目录的引擎切换单独一行，整块可见不被裁切'), async () => {
+  await closeMenus(page);
+  await go(page, '#/settings?tab=providers');
+  const title = page.locator('[role="tabpanel"] h2').filter({ hasText: '模型目录' }).first();
+  const tabs = page.getByRole('tablist', { name: '引擎' }).first();
+  await tabs.waitFor();
+  await page.waitForTimeout(400); // 等分区淡入跑完
+  const r = await tabs.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    // 往上找第一层会裁切的祖先（设置页滚动区），切换器不能伸出它的可视区
+    let clip = el.parentElement;
+    while (clip && getComputedStyle(clip).overflowY === 'visible') clip = clip.parentElement;
+    const c = clip.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, clipTop: c.top, clipBottom: c.bottom };
+  });
+  const t = await title.boundingBox();
+  assert.ok(r.top >= t.y + t.height, `引擎切换（top=${r.top}）没有单独在标题（bottom=${t.y + t.height}）下一行`);
+  assert.ok(r.top >= r.clipTop && r.bottom <= r.clipBottom, `引擎切换被滚动区裁掉：${JSON.stringify(r)}`);
+});

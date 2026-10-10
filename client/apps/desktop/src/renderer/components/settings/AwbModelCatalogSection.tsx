@@ -88,37 +88,31 @@ export function AwbModelCatalogSection() {
 
   return (
     <div className="flex flex-col gap-[14px]">
-      {/* 标题行高度只按标题算：引擎切换用负边距垂直居中在标题上，不把标题带低，
-          也不撑大标题到卡片的 14px 间距（与其他设置页一致）。 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2
-            id="settings-search-awb-model-catalog"
-            className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]"
-          >
-            {t('settings.awb.catalog.title')}
-          </h2>
-        </div>
-        <SegmentedControl
-          className="-my-1.5"
-          role="tablist"
-          aria-label={t('settings.awb.catalog.engineLabel')}
-          value={engine.id}
-          onValueChange={setEngineId}
-          options={ENGINES.map((e) => {
-            const count = catalogs[e.id].capabilities?.availableModels.length ?? 0;
-            return {
-              value: e.id,
-              label: (
-                <>
-                  {e.label}
-                  {count > 0 ? <span className="tabular-nums opacity-60">{count}</span> : null}
-                </>
-              ),
-            };
-          })}
-        />
-      </div>
+      <h2
+        id="settings-search-awb-model-catalog"
+        className="text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]"
+      >
+        {t('settings.awb.catalog.title')}
+      </h2>
+      {/* 引擎切换单独一行：放在标题行里会比标题高，贴着滚动区顶部时上沿被裁掉。 */}
+      <SegmentedControl
+        role="tablist"
+        aria-label={t('settings.awb.catalog.engineLabel')}
+        value={engine.id}
+        onValueChange={setEngineId}
+        options={ENGINES.map((e) => {
+          const count = catalogs[e.id].capabilities?.availableModels.length ?? 0;
+          return {
+            value: e.id,
+            label: (
+              <>
+                {e.label}
+                {count > 0 ? <span className="tabular-nums opacity-60">{count}</span> : null}
+              </>
+            ),
+          };
+        })}
+      />
 
       <div className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
         {/* 目录状态与来源；不正常时给重新读取入口 */}
