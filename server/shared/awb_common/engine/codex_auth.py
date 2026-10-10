@@ -50,6 +50,9 @@ CHATGPT_BASE_URL = "https://chatgpt.com/backend-api/"
 OPENAI_BASE_URL = "https://chatgpt.com/backend-api/codex"
 #: A daemon is never handed a token that dies sooner than this.
 MIN_VALID_SEC = 3600
+#: How often the node checks the login on its own (``renew_if_expiring``). Must stay
+#: well inside ``MIN_VALID_SEC`` minus codex CLI's own 5-minute renewal window.
+RENEW_CHECK_SEC = 300.0
 CLI_TIMEOUT_SEC = 30.0
 USAGE_CACHE_TTL_SEC = 180.0
 USAGE_FAIL_BACKOFF_SEC = 300.0
@@ -310,8 +313,8 @@ def refresh(*, stale_access_token: str | None) -> dict[str, Any] | None:
         try:
             run_login_app_server([("account/read", {"refreshToken": True})])
         except CodexAuthError as e:
+            # Lost the rotation to the host CLI? Its new login is in the file anyway.
             log.error("codex login refresh failed: %s", e)
-            return None
         after = read_login()
         if after is None or after["accessToken"] == before["accessToken"]:
             log.error("codex login refresh did not rotate the access token")
@@ -323,6 +326,21 @@ def refresh(*, stale_access_token: str | None) -> dict[str, Any] | None:
         )
         clear_usage_cache()
         return after
+
+
+def renew_if_expiring() -> None:
+    """Renew the login once it drops under ``MIN_VALID_SEC``, without waiting for
+    a session to ask. Called every ``RENEW_CHECK_SEC`` while Codex is in
+    subscription mode.
+
+    Codex CLI on the physical host renews only in the last 5 minutes and re-reads
+    ``auth.json`` first; with the node always rotating ~an hour earlier, the host
+    CLI finds a fresh token and never spends the refresh token itself, so the two
+    never race one rotation (codex honors no cross-process lock to make them take
+    turns, unlike Claude's ``.oauth_refresh.lock``)."""
+    login = read_login()
+    if login is not None and _expiring(login, MIN_VALID_SEC):
+        refresh(stale_access_token=login["accessToken"])
 
 
 def _codex_bin() -> str:

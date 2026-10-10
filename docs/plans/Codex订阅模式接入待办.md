@@ -59,7 +59,7 @@ E1–E3 一并回答了 ADR-0012 的三项原始实测前置（派生凭证能�
 ### S2 · 续期交给 codex 自己
 
 - 平台需要新 token 时（E3 的 refresh 请求来了、或剩余有效期不足 1 小时），以登录目录属主的身份（`setpriv`）起一个短命 `codex app-server`，`CODEX_HOME=/codex-login`，调 `account/read {refreshToken: true}`，让 codex 按它自己的逻辑续期并写回文件，平台再现读。判定成功只看 access_token 换没换代，不解析输出——与 `_refresh_via_cli` 同口径。
-- 并发：平台侧一把进程内锁 + 「stale token 已被别人换掉就直接用新的」。宿主机 CLI 与节点同时续期会不会互相作废，待 V3 实测；实测前运维手册写明「这份登录专供平台，宿主机上不要日常使用 codex」。
+- 并发：平台侧一把进程内锁 + 「stale token 已被别人换掉就直接用新的」；续期失败后再读一次文件，宿主机 CLI 抢先换了就用它的。codex CLI 不认任何跨进程锁，但续期前会重读 `auth.json`、文件变了就不刷，且只在过期前 5 分钟续期（0.158 `login/src/auth/manager.rs` 的 `refresh_token`）。节点每 5 分钟检查一次、剩不到 1 小时就主动续期，宿主机 CLI 到点时总能读到新 token，不会自己再刷，所以宿主机上照常可以用 codex。
 
 ### S3 · 下发给 operator daemon：托管 token 模式
 
@@ -149,7 +149,7 @@ E10 的接口在 codex 内部，改不了；只能让 Server 以外的人连不�
 
 ## 待实测（有结论写回本文）
 
-- **V3** 宿主机 CLI 与节点同时续期会不会触发 `refresh_token_reused`；codex 自己写 auth.json 有没有锁。
+- **V3** 节点提前续期后，宿主机上同时用 codex 跨过一次续期点，两边都不掉线（源码结论见 S2「并发」，真机待实测）。
 - **V4** `ADR-0012` 实测过的网关模式八种撬法，在订阅模式 + S4 下重跑一遍（`/tmp/cx_pin.py` 这类监听脚本可复用）。
 - **V5** 托管模式下 plugin / hook 信任 / MCP 是否照常（上次实测它们走 `chatgpt_base_url` 下的 `/backend-api/ps/*`）。
 

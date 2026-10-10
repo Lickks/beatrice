@@ -628,6 +628,21 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
                     log.exception("session reclaim pass failed")
 
         asyncio.create_task(session_reclaim_loop())
+
+        async def codex_login_renew_loop() -> None:
+            """Codex 订阅登录提前续期，赶在物理机 codex 之前（见 ``codex_auth.renew_if_expiring``）。"""
+            from awb_common.engine import ENGINE_CODEX, codex_auth, engine_auth
+
+            log = logging.getLogger("awb.codex_auth")
+            while True:
+                try:
+                    if await asyncio.to_thread(engine_auth.get_mode, ENGINE_CODEX) == engine_auth.MODE_SUBSCRIPTION:
+                        await asyncio.to_thread(codex_auth.renew_if_expiring)
+                except Exception:  # noqa: BLE001 — 一轮失败不该拖垮节点
+                    log.exception("codex login renewal pass failed")
+                await asyncio.sleep(codex_auth.RENEW_CHECK_SEC)
+
+        asyncio.create_task(codex_login_renew_loop())
         if str(getattr(settings, "control_plane_url", "") or ""):
             await node_agent.start()
 

@@ -115,8 +115,8 @@ codex 的余量事实是 OpenAI 的限流百分比窗口，不是 Claude 订阅�
   daemon socket（E11）；socket 目录就绪后收归 root，活 daemon 不受影响、agent 连不上，
   daemon 重启照常（E12、E13）。
 
-宿主 CLI 与节点同时续期会不会互相作废 refresh token、订阅模式下重跑网关模式的八种撬法、
-托管模式下 plugin / hook / MCP 是否照常，仍待实测（同文 V3–V5）。
+宿主 CLI 与节点同用一份登录时，节点提前一小时主动续期，宿主 CLI 续期前重读文件直接用新的；
+这一点、订阅模式下重跑网关模式的八种撬法、托管模式下 plugin / hook / MCP 是否照常，仍待真机实测（同文 V3–V5）。
 
 ### 与桌面本地 codex 的边界要说清楚
 

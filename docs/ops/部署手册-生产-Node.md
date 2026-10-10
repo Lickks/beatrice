@@ -49,8 +49,8 @@ Codex 走 ChatGPT 订阅，凭据来源与 Claude 同一个做法：物理机登
 
 1. **【人工】** 在 Node 物理机用运维账号执行 `codex login`。这是交互式浏览器登录，由 ChatGPT 订阅账号的持有人完成；物理机没有浏览器时用 `codex login --device-auth`，持有人在任意设备打开它显示的地址、输入一次性代码。拿不到账号授权就暂停 Codex 上线，不要自行改用网关。
 2. 记下该账号家目录下 `.codex` 的绝对路径（下文按 `/home/devops/.codex` 举例），起容器时整目录挂到 `/codex-login`。**不要挂单个 `auth.json`**，原因与 `.claude` 相同。
-3. 这份登录**专供平台使用**：登录后不要在这台物理机上日常使用 codex。节点续期时会写回同一份 `auth.json`，物理机上的 codex 同时续期可能让对方的 refresh token 作废。
-4. **每台 Node 各用一份登录**，不要让多个 Node 挂同一个目录（例如共享存储上的同一份 `.codex`），同样会互相作废。
+3. 登录后物理机上照常可以用 codex。节点会在登录剩不到一小时时提前续期并写回这份 `auth.json`，物理机上的 codex 要到最后几分钟才续期，续期前会先重读文件，看到节点换过就直接用，两边不会抢同一次续期。
+4. **每台 Node 各用一份登录**，不要让多个 Node 挂同一个目录（例如共享存储上的同一份 `.codex`）：几个节点会在同一时刻抢着续期，refresh token 会互相作废，只能重新 `codex login`。
 
 在平台里同步、验证这份登录并切到订阅模式，要等容器就绪之后做，见 [1.10](#110-codex-chatgpt-订阅认证启用-codex-时必经)。出网要求见[附录 C](#附录-c-codex-订阅与出网)。
 
@@ -226,7 +226,7 @@ curl -s -X POST http://127.0.0.1:8788/rpc \
 
 ### 1.10 Codex ChatGPT 订阅认证（启用 Codex 时必经）
 
-Codex 的凭据就是 1.2 末尾在物理机登录、挂到容器 `/codex-login` 的那份 `~/.codex`。节点不另存副本，每次用时现读这份文件；access token 快到期或被拒时，节点以该目录属主的身份起一个临时 codex 进程续期，新凭据由 codex 写回同一份 `auth.json`。用户的 Codex 会话只拿到短期 access token，拿不到 refresh token，也看不到这个目录。客户端的 Codex 登录写在用户 PC 本机，与这里无关。
+Codex 的凭据就是 1.2 末尾在物理机登录、挂到容器 `/codex-login` 的那份 `~/.codex`。节点不另存副本，每次用时现读这份文件；节点每 5 分钟看一次，access token 剩不到一小时或被拒时，以该目录属主的身份起一个临时 codex 进程续期，新凭据由 codex 写回同一份 `auth.json`。用户的 Codex 会话只拿到短期 access token，拿不到 refresh token，也看不到这个目录。客户端的 Codex 登录写在用户 PC 本机，与这里无关。
 
 和 1.9 一样，下面几步要等节点就绪后做，命令都在 **CP 主机使用 CP Admin token** 执行。
 

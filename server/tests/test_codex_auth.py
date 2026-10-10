@@ -184,6 +184,31 @@ class RefreshTests(_LoginDirCase):
         (self.home / ".fake_mode").write_text("norotate")
         self.assertIsNone(codex_auth.refresh(stale_access_token=None))
 
+    def test_failed_refresh_uses_the_login_the_host_cli_wrote_meanwhile(self) -> None:
+        old = _access_token(exp=time.time() + 60)
+        host = _access_token(exp=time.time() + 86400, nonce="host")
+        _write_auth(self.home, old)
+
+        def host_cli_won(*_args, **_kwargs):
+            _write_auth(self.home, host, refresh="rt-secret-value-2")
+            raise codex_auth.CodexAuthError("refresh_token_reused", "codex_cli_failed")
+
+        with patch.object(codex_auth, "run_login_app_server", side_effect=host_cli_won):
+            login = codex_auth.refresh(stale_access_token=old)
+        assert login is not None
+        self.assertEqual(login["accessToken"], host)
+
+    def test_background_renewal_rotates_a_login_with_under_an_hour_left(self) -> None:
+        old = _access_token(exp=time.time() + 1800)
+        _write_auth(self.home, old)
+        codex_auth.renew_if_expiring()
+        self.assertNotEqual(codex_auth.read_login()["accessToken"], old)
+
+    def test_background_renewal_leaves_a_fresh_login_alone(self) -> None:
+        _write_auth(self.home, _access_token(exp=time.time() + 7200))
+        with patch.object(codex_auth, "run_login_app_server", side_effect=AssertionError("no codex")):
+            codex_auth.renew_if_expiring()
+
     def test_codex_error_frame_and_early_exit_surface_as_errors(self) -> None:
         _write_auth(self.home, _access_token(exp=time.time() + 86400))
         for mode in ("error", "exit"):
