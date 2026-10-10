@@ -174,3 +174,31 @@ test(acc.case('D-66', '用量历史任务表的供应商与 Server 记下的认�
     assert.equal(shown, label(meta.get(sid)), `会话 ${sid} 的供应商`);
   }
 });
+
+/** 模型目录里某个引擎的分段按钮（标签后面跟着模型数）。 */
+function engineTab(label) {
+  return page.getByRole('tab', { name: new RegExp(`^${label}`) }).first();
+}
+
+test(acc.case('D-67', '模型目录按引擎分开，来源只写 Beatrice / Anthropic / ChatGPT'), async () => {
+  const n = await node();
+  await closeMenus(page);
+  await go(page, '#/settings?tab=providers');
+  await page.getByText('模型目录', { exact: true }).first().waitFor();
+  for (const [agent, label, official] of [['claude-code', 'Claude Code', 'Anthropic'], ['codex', 'Codex', 'ChatGPT']]) {
+    const caps = await n.must('agent_capabilities', { agent });
+    const models = caps.availableModels ?? [];
+    assert.ok(models.length > 0, `准备失败：Server 上 ${label} 的模型目录是空的`);
+    await engineTab(label).click();
+    const table = page.locator('table').filter({ has: page.getByText('推理强度', { exact: true }) }).first();
+    await table.waitFor();
+    for (const m of models) {
+      await table.locator('td').getByText(m.displayName ?? m.id, { exact: true }).first().waitFor({ timeout: 10_000 });
+    }
+    assert.equal(await table.locator('tr').count(), models.length + 1, `${label} 列出的模型数与 Server 不一致`);
+    const source = caps.auth_mode === 'gateway' || String(caps.source).startsWith('gateway') ? 'Beatrice' : official;
+    await page.getByText(`来源: ${source}`, { exact: true }).first().waitFor();
+    assert.equal(await page.getByText(/来源: (gateway|anthropic|chatgpt|static|subscription)/).count(), 0, `${label} 来源显示了原始字段`);
+    assert.equal(await table.getByText('模式', { exact: true }).count(), 0, `${label} 仍有「模式」列`);
+  }
+});
