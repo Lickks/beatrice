@@ -14,11 +14,16 @@ const raw = {
     { day: '2026-10-09', session_id: 'sess_cc', total_tokens: 2 },
     { day: '2026-10-09', session_id: 'sess_cx', total_tokens: 40 },
     { day: '2026-10-09', session_id: 'sess_far', total_tokens: 7 },
+    { day: '2026-10-09', session_id: 'sess_byid', total_tokens: 3 },
+    { day: '2026-10-09', session_id: 'sess_gone', total_tokens: 1 },
   ],
   tasks: [
     { session_id: 'sess_cc', title: 'server cc', engine: 'claude', resume_id: 'uuid-cc', model: 'claude-x', last_active_at: '2026-10-09T10:00:00+08:00' },
     { session_id: 'sess_cx', title: 'server cx', engine: 'codex', resume_id: 'thread-cx', model: 'gpt-y', last_active_at: '2026-10-09T11:00:00+08:00' },
     { session_id: 'sess_far', title: '别的电脑', engine: 'claude', resume_id: null, model: 'claude-x', last_active_at: '2026-10-09T09:00:00+08:00' },
+    // 桌面建的 Server 会话 title 就是桌面会话 id。
+    { session_id: 'sess_byid', title: '11111111-2222-3333-4444-555555555555', engine: 'codex', resume_id: 'thread-new', model: 'gpt-y', last_active_at: '2026-10-09T08:00:00+08:00' },
+    { session_id: 'sess_gone', title: '99999999-2222-3333-4444-555555555555', engine: 'claude', resume_id: null, model: 'claude-x', last_active_at: '2026-10-09T08:00:00+08:00' },
   ],
 };
 
@@ -31,6 +36,7 @@ describe('toUsageHistoryPayload', () => {
     // Claude 会话本地落的是 awb:<sess> 绑定；Codex 会话这一列被 threadId 覆盖。
     session({ id: 'local-cc', sdkSessionId: 'awb:sess_cc', title: '本机 cc', contextTokens: 50, contextWindow: 200 }),
     session({ id: 'local-cx', sdkSessionId: 'thread-cx', title: '本机 cx' }),
+    session({ id: '11111111-2222-3333-4444-555555555555', sdkSessionId: null, title: '按 id 对上' }),
   ];
   const payload = toUsageHistoryPayload(raw, sessions, '2026-10-09')!;
 
@@ -54,6 +60,9 @@ describe('toUsageHistoryPayload', () => {
     expect(byKey.get('sess_cc')).toMatchObject({ deviceId: 'local', sessionId: 'local-cc', title: '本机 cc', contextTokens: 50, contextWindow: 200 });
     expect(byKey.get('sess_cx')).toMatchObject({ deviceId: 'local', sessionId: 'local-cx', title: '本机 cx' });
     expect(byKey.get('sess_far')).toMatchObject({ deviceId: 'server', sessionId: 'sess_far', title: '别的电脑', providerId: null });
+    expect(byKey.get('sess_byid')).toMatchObject({ deviceId: 'local', sessionId: '11111111-2222-3333-4444-555555555555', title: '按 id 对上' });
+    // 本机没有的桌面会话：Server title 只是会话 id，不显示。
+    expect(byKey.get('sess_gone')).toMatchObject({ deviceId: 'server', title: '' });
     expect(byKey.get('sess_cx')!.lastActiveAt).toBe(Date.parse('2026-10-09T11:00:00+08:00'));
     expect(payload.taskDaily).toContainEqual({ day: '2026-10-09', taskKey: 'sess_cx', tokens: 40 });
   });

@@ -5,9 +5,10 @@
  * `operator_usage`（history 口径）：所有电脑的用量本来就在 Server 合并，个人额度也按
  * 这份算，所以不走上游的本机库 + 跨设备同步。这里只做形状转换：
  *   - daily_by_engine_model → days / modelDaily / models（engine claude → claude-code）
- *   - task_daily / tasks → taskDaily / tasks。Server 会话号按本机会话的 `awb:<sess>`
- *     绑定或 resume 标识对回本机会话：对上了能点开，标题 / 上下文 / 供应商取本机当前值；
- *     对不上（别的电脑建的、本机删了）只显示 Server 上的标题，不可点。
+ *   - task_daily / tasks → taskDaily / tasks。Server 会话对回本机会话：桌面建 Server 会话时
+ *     title 填的就是桌面会话 id（chatTransport 的 session_create），再加上本机的 `awb:<sess>`
+ *     绑定与 resume 标识兜底。对上了能点开，标题 / 上下文 / 供应商取本机当前值；对不上
+ *     （别的电脑建的、本机删了）不可点，Server 的 title 是会话 id 时不显示（标题列为「—」）。
  * 本页只统计 token，金额字段一律填零。
  */
 
@@ -54,15 +55,21 @@ function agentKindOf(engine: string): UsageHistoryModelDay['agentKind'] {
   return engine === 'codex' ? 'codex' : 'claude-code';
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function findLocalSession(
   sessions: readonly Session[],
   serverSessionId: string,
+  serverTitle: string,
   resumeId: string,
 ): Session | null {
   const marker = `awb:${serverSessionId}`;
   return (
     sessions.find(
-      (s) => s.sdkSessionId === marker || (!!resumeId && s.sdkSessionId === resumeId),
+      (s) =>
+        s.id === serverTitle ||
+        s.sdkSessionId === marker ||
+        (!!resumeId && s.sdkSessionId === resumeId),
     ) ?? null
   );
 }
@@ -131,14 +138,15 @@ export function toUsageHistoryPayload(
   const tasks: UsageHistoryTask[] = rows(r.tasks).flatMap((t) => {
     const sid = str(t.session_id);
     if (!sid) return [];
-    const local = findLocalSession(sessions, sid, str(t.resume_id));
+    const serverTitle = str(t.title);
+    const local = findLocalSession(sessions, sid, serverTitle, str(t.resume_id));
     const lastActiveAt = Date.parse(str(t.last_active_at));
     return [
       {
         taskKey: sid,
         deviceId: local ? LOCAL_TASK_DEVICE : SERVER_TASK_DEVICE,
         sessionId: local?.id ?? sid,
-        title: local?.title || str(t.title),
+        title: local?.title || (UUID_RE.test(serverTitle) ? '' : serverTitle),
         model: local?.model || str(t.model),
         providerId: local?.providerId ?? null,
         contextTokens: local?.contextTokens ?? 0,
