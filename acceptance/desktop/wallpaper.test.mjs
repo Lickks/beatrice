@@ -66,7 +66,9 @@ test(acc.case('D-62', '选内置壁纸后整个应用背后出现，恢复默认
   await openSettings();
   assert.equal(await option(SCENE).getAttribute('aria-checked'), 'true', '回到设置后蔷薇庭园不是选中态');
 
-  await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+  // 字体等设置项也有「恢复默认」，只点壁纸区里的那个。
+  await page.locator('#settings-search-settings-appearance-wallpaper')
+    .getByRole('button', { name: '恢复默认', exact: true }).click();
   await waitFor(() => option('无').getAttribute('aria-checked'), 'true', '恢复默认后没有回到「无」');
   await waitFor(() => htmlData('wallpaperActive'), null, '恢复默认后背景仍是壁纸');
 });
