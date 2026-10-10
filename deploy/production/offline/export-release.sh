@@ -142,6 +142,10 @@ else
     [[ $AWB_BUILD_PYTHON_INDEX == https://* ]] || die "AWB_BUILD_PYTHON_INDEX must use HTTPS"
     BUILD_ARGS+=(--build-arg "PYTHON_PACKAGE_INDEX=$AWB_BUILD_PYTHON_INDEX")
   fi
+  if [[ -n ${AWB_BUILD_NPM_REGISTRY:-} ]]; then
+    [[ $AWB_BUILD_NPM_REGISTRY == http://* || $AWB_BUILD_NPM_REGISTRY == https://* ]] || die "AWB_BUILD_NPM_REGISTRY must be an http(s) URL"
+    BUILD_ARGS+=(--build-arg "NPM_REGISTRY=${AWB_BUILD_NPM_REGISTRY%/}")
+  fi
   for proxy_arg in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
     if [[ -n ${!proxy_arg:-} ]]; then
       BUILD_ARGS+=(--build-arg "$proxy_arg")
