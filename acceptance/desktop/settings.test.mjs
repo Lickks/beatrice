@@ -230,3 +230,14 @@ test(acc.case('D-68', '设置页右侧贴标题栏起排，返回箭头是带提
   await back.click();
   await page.waitForFunction(() => !location.hash.startsWith('#/settings'));
 });
+
+test(acc.case('D-69', '模型供应商、用量历史的标题下不再有说明小字'), async () => {
+  await closeMenus(page);
+  await go(page, '#/settings?tab=providers');
+  await page.getByText('模型目录', { exact: true }).first().waitFor();
+  await page.getByRole('tablist', { name: '引擎' }).first().waitFor();
+  assert.equal(await page.getByText(/由 Beatrice Server 统一提供/).count(), 0, '模型目录仍有说明小字');
+  await go(page, '#/settings?tab=usage');
+  await page.getByText('时间范围', { exact: false }).first().waitFor();
+  assert.equal(await page.getByText(/你在 Beatrice 里产生的 token 用量/).count(), 0, '用量历史仍有说明小字');
+});
