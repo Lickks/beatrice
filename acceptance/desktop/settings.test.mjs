@@ -153,3 +153,24 @@ test(acc.case('D-61', '用量历史「最耗 token 的任务」与 Server 按会
   const rows = await card.locator('tbody tr').count();
   assert.ok(rows >= Math.min(8, before.size) && rows <= Math.min(8, after.size), `表里有 ${rows} 个会话，Server 为 ${before.size}~${after.size} 个（最多显示 8 个）`);
 });
+
+test(acc.case('D-66', '用量历史任务表的供应商与 Server 记下的认证模式对应'), async () => {
+  const label = (t) => {
+    if (t.auth_mode === 'claude_subscription') return t.engine === 'codex' ? 'ChatGPT' : 'Anthropic';
+    if (t.auth_mode === 'gateway') return 'Beatrice';
+    return '—';
+  };
+  const h = await usageHistory();
+  const tokens = sumBy((h.task_daily ?? []).filter((r) => inLast30(r.day)), (r) => r.session_id);
+  const top = [...tokens.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([sid]) => sid);
+  assert.ok(top.length > 0, '准备失败：marcus 近 30 天在 Server 上没有任何会话用量');
+  const meta = new Map((h.tasks ?? []).map((t) => [t.session_id, t]));
+  await openUsage();
+  const card = usageCard('最耗 token 的任务');
+  for (const sid of top) {
+    const row = card.locator(`tr[data-task-key="${sid}"]`);
+    if (!(await row.count())) continue; // 读数之间别的用例产生了用量，排名变了
+    const shown = (await row.locator('td').nth(2).innerText()).trim();
+    assert.equal(shown, label(meta.get(sid)), `会话 ${sid} 的供应商`);
+  }
+});
