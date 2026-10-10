@@ -257,3 +257,31 @@ test(acc.case('D-70', '模型供应商、用量历史的标题和其他设置页
     assert.ok(Math.abs(y - base) <= 1, `${name} 标题 y=${y}，键盘快捷键标题 y=${base}`);
   }
 });
+
+test(acc.case('D-71', '设置各页标题文字顶部与标题下间距一致'), async () => {
+  const measure = async (tab, name) => {
+    await go(page, `#/settings?tab=${tab}`);
+    const h = page.locator('[role="tabpanel"] h2').filter({ hasText: name }).first();
+    await h.waitFor();
+    await page.waitForTimeout(400); // 等分区淡入跑完
+    return h.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const glyphTop = range.getBoundingClientRect().top;
+      // 标题下面第一块可见内容（与标题同一行、垂直居中在标题上的控件不算）
+      const next = [...el.closest('[role="tabpanel"]').querySelectorAll('*')].find((n) => {
+        const b = n.getBoundingClientRect();
+        return b.height > 0 && b.top >= box.bottom - 0.5 && !el.contains(n);
+      });
+      return { glyphTop, gap: next ? next.getBoundingClientRect().top - box.bottom : null };
+    });
+  };
+  await closeMenus(page);
+  const base = await measure('shortcuts', '键盘快捷键');
+  for (const [tab, name] of [['personalization', '个性化'], ['providers', '模型目录'], ['usage', '用量历史']]) {
+    const m = await measure(tab, name);
+    assert.ok(Math.abs(m.glyphTop - base.glyphTop) <= 1, `${name} 标题文字顶部 ${m.glyphTop}，键盘快捷键 ${base.glyphTop}`);
+    assert.ok(m.gap !== null && Math.abs(m.gap - base.gap) <= 1, `${name} 标题下间距 ${m.gap}，键盘快捷键 ${base.gap}`);
+  }
+});
