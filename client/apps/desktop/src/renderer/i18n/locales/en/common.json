@@ -411,7 +411,6 @@
         "modelColumn": "Model",
         "contextColumn": "Context",
         "engineLabel": "Engine",
-        "connected": "Connected",
         "stale": "Showing the last catalog read; the list may be out of date",
         "effortColumn": "Effort"
       },

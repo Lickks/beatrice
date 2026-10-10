@@ -63,8 +63,7 @@ export function catalogHealth(
   return s.endsWith('-stale') || s.startsWith('static') ? 'stale' : 'ok';
 }
 
-const HEALTH_DOT: Record<Exclude<CatalogHealth, 'loading'>, string> = {
-  ok: 'var(--remote-status-ready)',
+const HEALTH_DOT: Record<'stale' | 'unavailable', string> = {
   stale: 'var(--remote-status-progress)',
   unavailable: 'var(--remote-status-disconnected)',
 };
@@ -94,66 +93,62 @@ export function AwbModelCatalogSection() {
       >
         {t('settings.awb.catalog.title')}
       </h2>
-      {/* 引擎切换单独一行靠右：放在标题行里会比标题高，贴着滚动区顶部时上沿被裁掉。 */}
-      <SegmentedControl
-        className="self-end"
-        role="tablist"
-        aria-label={t('settings.awb.catalog.engineLabel')}
-        value={engine.id}
-        onValueChange={setEngineId}
-        options={ENGINES.map((e) => {
-          const count = catalogs[e.id].capabilities?.availableModels.length ?? 0;
-          return {
-            value: e.id,
-            label: (
-              <>
-                {e.label}
-                {count > 0 ? <span className="tabular-nums opacity-60">{count}</span> : null}
-              </>
-            ),
-          };
-        })}
-      />
+      {/* 来源与引擎切换单独一行：放在标题行里会比标题高，贴着滚动区顶部时上沿被裁掉。 */}
+      <div className="flex items-center justify-between gap-3">
+        <span className="min-w-0 truncate text-12 text-[var(--settings-section-sublabel)]">
+          {sourceLabel && health !== 'unavailable' ? (
+            <>
+              {t('settings.awb.catalog.source')}:{' '}
+              <span className="font-medium text-[var(--settings-section-title)]">{sourceLabel}</span>
+            </>
+          ) : null}
+        </span>
+        <SegmentedControl
+          role="tablist"
+          aria-label={t('settings.awb.catalog.engineLabel')}
+          value={engine.id}
+          onValueChange={setEngineId}
+          options={ENGINES.map((e) => {
+            const count = catalogs[e.id].capabilities?.availableModels.length ?? 0;
+            return {
+              value: e.id,
+              label: (
+                <>
+                  {e.label}
+                  {count > 0 ? <span className="tabular-nums opacity-60">{count}</span> : null}
+                </>
+              ),
+            };
+          })}
+        />
+      </div>
 
       <div className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
-        {/* 目录状态与来源；不正常时给重新读取入口 */}
-        {health !== 'loading' ? (
-          <div className="flex items-center gap-3 border-b border-[var(--settings-theme-card-border)] px-[18px] py-2.5 text-12 text-[var(--settings-section-sublabel)]">
+        {/* 目录正常不提示；过期或读不到时说明情况，并给重新读取入口 */}
+        {health === 'stale' || health === 'unavailable' ? (
+          <div className="flex items-center gap-2 border-b border-[var(--settings-theme-card-border)] px-[18px] py-2.5 text-12 text-[var(--settings-section-sublabel)]">
             <span
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-11 font-medium text-[var(--settings-section-title)]"
-              style={{ backgroundColor: `color-mix(in srgb, ${HEALTH_DOT[health]} 14%, transparent)` }}
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: HEALTH_DOT[health] }}
+            />
+            <span className="min-w-0 flex-1 truncate">
+              {health === 'stale'
+                ? t('settings.awb.catalog.stale')
+                : t('settings.awb.catalog.loadFailed')}
+              {health === 'unavailable' && catalog.error ? (
+                <span className="ml-2 opacity-70">{catalog.error}</span>
+              ) : null}
+            </span>
+            <button
+              type="button"
+              onClick={() => catalog.refetch()}
+              disabled={catalog.loading}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--settings-theme-card-border)] px-3 text-11 font-medium text-[var(--settings-section-sublabel)] transition-colors hover:bg-[var(--surface-hover-soft)] disabled:opacity-50"
             >
-              <span
-                aria-hidden="true"
-                className="size-1.5 rounded-full"
-                style={{ backgroundColor: HEALTH_DOT[health] }}
-              />
-              {health === 'ok'
-                ? t('settings.awb.catalog.connected')
-                : health === 'stale'
-                  ? t('settings.awb.catalog.stale')
-                  : t('settings.awb.catalog.loadFailed')}
-            </span>
-            <span className="min-w-0 flex-1 truncate opacity-70">
-              {health === 'unavailable' ? catalog.error : null}
-            </span>
-            {sourceLabel && health !== 'unavailable' ? (
-              <span className="shrink-0">
-                {t('settings.awb.catalog.source')}:{' '}
-                <span className="font-medium text-[var(--settings-section-title)]">{sourceLabel}</span>
-              </span>
-            ) : null}
-            {health !== 'ok' ? (
-              <button
-                type="button"
-                onClick={() => catalog.refetch()}
-                disabled={catalog.loading}
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--settings-theme-card-border)] px-3 text-11 font-medium text-[var(--settings-section-sublabel)] transition-colors hover:bg-[var(--surface-hover-soft)] disabled:opacity-50"
-              >
-                <RefreshCcw size={12} />
-                {t('settings.remote.detail.button.refresh')}
-              </button>
-            ) : null}
+              <RefreshCcw size={12} />
+              {t('settings.remote.detail.button.refresh')}
+            </button>
           </div>
         ) : null}
 

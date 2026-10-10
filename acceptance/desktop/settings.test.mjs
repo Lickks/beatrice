@@ -305,3 +305,18 @@ test(acc.case('D-73', '模型目录的引擎切换单独一行，整块可见不
   assert.ok(r.top >= t.y + t.height, `引擎切换（top=${r.top}）没有单独在标题（bottom=${t.y + t.height}）下一行`);
   assert.ok(r.top >= r.clipTop && r.bottom <= r.clipBottom, `引擎切换被滚动区裁掉：${JSON.stringify(r)}`);
 });
+
+test(acc.case('D-74', '模型目录正常时不显示「已连接」，来源和引擎切换同一行'), async () => {
+  await closeMenus(page);
+  await go(page, '#/settings?tab=providers');
+  const tabs = page.getByRole('tablist', { name: '引擎' }).first();
+  await page.locator('table').filter({ has: page.getByText('推理强度', { exact: true }) }).first().waitFor();
+  const source = page.getByText(/^来源: (Beatrice|Anthropic|ChatGPT)$/).first();
+  await source.waitFor();
+  await page.waitForTimeout(400); // 等分区淡入跑完
+  assert.equal(await page.locator('[role="tabpanel"]').getByText('已连接', { exact: true }).count(), 0, '模型目录仍显示「已连接」');
+  const [s, t] = await Promise.all([source.boundingBox(), tabs.boundingBox()]);
+  const mid = (b) => b.y + b.height / 2;
+  assert.ok(Math.abs(mid(s) - mid(t)) <= 2, `来源（y=${mid(s)}）和引擎切换（y=${mid(t)}）不在同一行`);
+  assert.ok(s.x + s.width <= t.x, '来源没有在引擎切换左边');
+});

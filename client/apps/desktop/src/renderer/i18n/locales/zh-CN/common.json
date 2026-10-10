@@ -411,7 +411,6 @@
         "modelColumn": "模型",
         "contextColumn": "上下文",
         "engineLabel": "引擎",
-        "connected": "已连接",
         "stale": "暂用上次读到的目录，列表可能不是最新的",
         "effortColumn": "推理强度"
       },
