@@ -252,7 +252,7 @@ curl -s -X POST http://127.0.0.1:8788/rpc \
 节点会真起一次 codex 向 OpenAI 查询账号与余量。`result.verify.ok=true` 才算通过，`result.verify.detail` 形如 `chatgpt account, plan=plus`；失败时 `detail` 给出原因，出网问题先过一遍[附录 C](#附录-c-codex-订阅与出网)。
 
 4. 切 Codex 认证模式：在管理端「设置 → 模型与认证」把 **Codex** 的模式设为 `claude_subscription` 并保存。两个引擎共用这个模式值，对 Codex 来说就是 ChatGPT 订阅，并非 Claude 账号。切换会停掉正在运行的 Codex 进程。只同步不切模式，Codex 会话仍然走网关。
-5. 用分配到该 Node 的验收账号发一次 Codex 请求，能正常回复才算完成。管理端「节点详情 → 模型与认证」里能看到 Codex 卡片和「Codex 订阅余量」卡片，余量应显示已用百分比。
+5. 用分配到该 Node 的验收账号新建一个 Codex 会话发一次请求，能正常回复、会话标题自动生成才算完成。标题走的是另一条链路（见[附录 C](#附录-c-codex-订阅与出网)），回复正常而标题一直不出来，多半是那条链路被代理拦了。管理端「节点详情 → 模型与认证」里能看到 Codex 卡片和「Codex 订阅余量」卡片，余量应显示已用百分比。
 
 上面第 2、3 步也可以在管理端「节点详情 → 模型与认证」的 Codex 卡片上点「从节点 Codex 登录同步」「验证凭据」完成。同一张卡片上的「清除凭据」会删掉挂载目录里的 `auth.json`，物理机那份登录随之失效，之后要在物理机重新 `codex login` 再同步；不是换账号就不要点。
 
@@ -392,7 +392,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -m 15 -X POST \
   -d '{}' https://platform.claude.com/v1/oauth/token
 ```
 
-带正确 UA 仍 403（例如出口 IP 被拦）时，给 Node 容器加代理环境变量，与宿主机 CLI 同一出口。刷新用的 CLI 子进程、目录/用量接口和 Claude 会话子进程都吃这组变量：
+带正确 UA 仍 403（例如出口 IP 被拦）时，给 Node 容器加代理环境变量，与宿主机 CLI 同一出口。刷新用的 CLI 子进程、目录/用量接口、Claude 会话子进程和起标题等辅助调用都吃这组变量（Codex 订阅的辅助调用也会吃，见附录 C）：
 
 ```dotenv
 HTTPS_PROXY=http://<代理地址>:<端口>
@@ -407,7 +407,7 @@ Codex 订阅凭据的续期由容器内的 codex 自己完成：节点以 `/code
 
 - `/codex-login` 整目录读写挂载（见 1.6）。
 - 物理机上不同时使用这份登录，多个 Node 不共用同一个登录目录（见 1.2 末尾）。
-- 节点能直接访问 `chatgpt.com`（会话、余量、模型目录）和 `auth.openai.com`（续期）。
+- 节点能直接访问 `chatgpt.com`（会话、余量、模型目录、起标题等辅助调用）和 `auth.openai.com`（续期）。
 
 ### 判定链路是否通
 
@@ -418,4 +418,6 @@ curl -s -o /dev/null -w '%{http_code}\n' -m 15 https://chatgpt.com/backend-api/c
 curl -s -o /dev/null -w '%{http_code}\n' -m 15 https://auth.openai.com/
 ```
 
-**Codex 不读 Node 容器的 `HTTPS_PROXY` / `NO_PROXY`**：附录 B 那组代理变量只对 Claude 生效，续期用的临时 codex 进程和用户的 Codex 会话都不会经过它。Codex 要求节点能直连上面两个域名，出口被拦时在网络层放行，不要指望加代理变量解决。
+**Codex 会话和续期不读 Node 容器的 `HTTPS_PROXY` / `NO_PROXY`**：续期用的临时 codex 进程和用户的 Codex 会话都不经过附录 B 那组代理变量，要求节点能直连上面两个域名，出口被拦时在网络层放行，不要指望加代理变量解决。
+
+例外是起标题、AI 命名这类辅助调用：它们由节点进程自己发到 `chatgpt.com`，**会**跟随容器的 `HTTPS_PROXY`。按附录 B 配了代理、而那个代理到不了 `chatgpt.com` 时，Codex 会话能正常回复但标题生成不出来。这时把 `chatgpt.com` 加进 `NO_PROXY`，让它和 Codex 会话一样直连。
