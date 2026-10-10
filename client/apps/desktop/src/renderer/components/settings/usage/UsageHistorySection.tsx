@@ -133,7 +133,7 @@ export function UsageHistorySection(): React.JSX.Element {
 
   return (
     <div className="usage-history-charts pb-2">
-      <h2 className="mb-4 text-16 font-medium text-[var(--text-primary)]">
+      <h2 className="mb-[14px] text-16 font-medium leading-[1.2] text-[var(--settings-section-title)]">
         {t('settings.tabs.usage')}
       </h2>
 

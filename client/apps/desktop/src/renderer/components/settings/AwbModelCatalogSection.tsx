@@ -87,9 +87,10 @@ export function AwbModelCatalogSection() {
   const sourceLabel = catalogSourceLabel(catalog.source, catalog.authMode, engine.officialSource);
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* 顶对齐：标题要和其他设置页的标题落在同一高度，不被右侧引擎切换带下去。 */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="flex flex-col gap-[14px]">
+      {/* 标题行高度只按标题算：引擎切换用负边距垂直居中在标题上，不把标题带低，
+          也不撑大标题到卡片的 14px 间距（与其他设置页一致）。 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2
             id="settings-search-awb-model-catalog"
@@ -99,6 +100,7 @@ export function AwbModelCatalogSection() {
           </h2>
         </div>
         <SegmentedControl
+          className="-my-1.5"
           role="tablist"
           aria-label={t('settings.awb.catalog.engineLabel')}
           value={engine.id}
