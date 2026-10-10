@@ -22,6 +22,18 @@ What makes this system distinctive is the combination of a single geometric sans
 - No mascots or decorative artwork in the working UI — brand imagery appears only on sanctioned brand surfaces (see §15.7 / §16)
 - Extreme content restraint — each surface presents one clear idea
 
+### 1.1 New-task home content
+
+With a usable model, the composer is followed by suggestion rows (icon + one line,
+4 rows, 2 when narrow, one row per category); the zero-model action replaces them when
+no model can be used. Hovering a row previews its full prompt inside the composer
+without writing the draft; clicking fills the composer and never sends. "Show more" draws
+another batch and "Don't show again" hides the rows on this computer.
+
+Topics must be doable in the Server workspace of the selected project: no local-computer
+chores (disk cleanup, network, installed apps, photo libraries) and no plugin
+recommendations. The catalog lives in `features/cc-agent/homeSuggestions.ts`.
+
 ## 2. Color Palette & Roles
 
 > **Multi-theme note**: the values in this section are the concrete **Default Light / Default Dark** (base theme) palette, given as the visual-spec reference sample. At runtime **every color is consumed through a token** (see §10 Theme System & Token Reference), so the same component automatically renders each theme's own colors under other themes (Eclipse / One Dark Pro / Monokai Pro, …). **When implementing components, always write tokens, never hex** — rules in §10.

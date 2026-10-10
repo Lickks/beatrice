@@ -97,3 +97,34 @@ test(acc.case('D-63', '壁纸可见度与模糊调完切页回来仍保持'), as
   await waitFor(() => valueNow('壁纸模糊'), 3, '切页回来模糊没保持 3');
   await waitFor(() => htmlData('wallpaperBlur'), 'true', '切页回来壁纸不再模糊');
 });
+
+/** 从页面内容区往上到 body，列出盖着不透明底色或底图的层（壁纸画在 body 底下，这些层会把它挡住）。 */
+const opaqueLayers = (selector) => page.evaluate((sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const out = [];
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    const cs = getComputedStyle(n);
+    const bg = cs.backgroundColor;
+    const clear = bg === 'transparent' || /(,|\/)\s*0\)$/.test(bg);
+    if (!clear || cs.backgroundImage !== 'none') {
+      out.push(`${n.tagName.toLowerCase()}[${n.getAttribute('data-testid') ?? n.className}] ${bg}`);
+    }
+  }
+  return out;
+}, selector);
+
+test(acc.case('D-64', '新建任务页、插件页的内容区背后透出壁纸'), async () => {
+  await openSettings();
+  await option(SCENE).click();
+  await waitFor(() => htmlData('wallpaperActive'), 'true', '选了壁纸，应用背景没有切到壁纸');
+
+  for (const [hash, selector, label] of [
+    ['#/cc-agent/new', '[data-testid="create-agent-main"]', '新建任务页'],
+    ['#/plugins', '.plugin-management-layout-root main', '插件页'],
+  ]) {
+    await go(page, hash);
+    await page.locator(selector).first().waitFor();
+    assert.deepEqual(await opaqueLayers(selector), [], `${label}内容区背后有不透明的层挡住了壁纸`);
+  }
+});

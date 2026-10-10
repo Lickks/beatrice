@@ -5483,6 +5483,78 @@
     }
   },
   "newChat": {
+    "homeSuggestions": {
+      "shuffle": "换一批",
+      "dismiss": "不再显示",
+      "exploreRepo": {
+        "label": "带我了解这个项目",
+        "prompt": "带我了解这个项目，讲清它是做什么的、怎么运行，以及值得深入看的地方。"
+      },
+      "explainFlow": {
+        "label": "讲清一个功能是怎么跑起来的",
+        "prompt": "我告诉你一个功能，你从入口一路追到底，讲清它是怎么跑起来的、关键代码在哪。"
+      },
+      "uncommittedChanges": {
+        "label": "审查我未提交的改动",
+        "prompt": "帮我审查项目里还没提交的改动，找出问题和遗漏，先给建议，不修改文件。"
+      },
+      "reviewRecentCommits": {
+        "label": "看看最近的提交有没有问题",
+        "prompt": "帮我审查这个项目最近几次提交，找出可能的 bug 和遗漏，先给建议，不修改文件。"
+      },
+      "fixFailingTests": {
+        "label": "跑一遍测试，修掉失败的",
+        "prompt": "帮我跑一遍项目的测试，找出失败的用例和原因，改之前先告诉我打算怎么修。"
+      },
+      "fixBug": {
+        "label": "帮我定位并修一个 bug",
+        "prompt": "我来描述一个 bug 的现象，你帮我定位原因并修好，改之前先告诉我打算怎么改。"
+      },
+      "buildFeature": {
+        "label": "给项目加个新功能",
+        "prompt": "我想给这个项目加个新功能。先和我把需求聊清楚，给出实现方案，确认后再动手。"
+      },
+      "expenseTracker": {
+        "label": "做个记账小工具",
+        "prompt": "帮我做个适合自己的记账小工具，功能和用法可以一起聊聊，做好后给我试用。"
+      },
+      "kidsGame": {
+        "label": "我要做一个游戏",
+        "prompt": "我想做一个游戏。帮我完善已有的想法，或者推荐几个有趣的创意，选好方向后一起做出来。"
+      },
+      "initAgentDoc": {
+        "label": "生成 AGENTS.md",
+        "prompt": "帮我为项目生成合适的 AGENTS.md。如果已经有指导文件，先给补充建议，不直接覆盖。"
+      },
+      "writeReadme": {
+        "label": "补一份 README",
+        "prompt": "帮我为这个项目写一份 README，讲清它是做什么的、怎么安装和运行。已有 README 时先给补充建议，不直接覆盖。"
+      },
+      "recentDocs": {
+        "label": "把这些材料汇总成一页",
+        "prompt": "把我提供的材料整理成一页，让我快速抓住重点。"
+      },
+      "morningBrief": {
+        "label": "定制我的每日晨报",
+        "prompt": "帮我设置每日晨报，和我确定关注的内容和接收时间。"
+      },
+      "watchWebpage": {
+        "label": "替我盯住一个网页",
+        "prompt": "帮我盯住一个网页，有我关心的变化时提醒我。和我确定网址、关注点和检查频率。"
+      },
+      "stockDigest": {
+        "label": "每天送我一份股票简报",
+        "prompt": "帮我设置每日股票简报，先问问我关注哪些股票、想什么时候收到。"
+      },
+      "sendFeedback": {
+        "label": "给 {{appName}} 的开发者提个意见",
+        "prompt": "帮我把对 {{appName}} 的意见整理成清楚的反馈，给我看过后再提交。"
+      },
+      "whatCindyCanDo": {
+        "label": "找出几件你能帮我的事",
+        "prompt": "结合我最近的任务和你现在的能力，推荐几件能帮我省事的具体事情，让我选一个开始。"
+      }
+    },
     "noProvider": {
       "title": "当前模型没有可用来源",
       "description": "当前模型还没有已连接的来源，请先在设置里连接一个再发送。",

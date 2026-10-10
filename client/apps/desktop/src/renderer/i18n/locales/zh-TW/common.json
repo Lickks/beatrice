@@ -5487,6 +5487,78 @@
     }
   },
   "newChat": {
+    "homeSuggestions": {
+      "shuffle": "換一批",
+      "dismiss": "不再顯示",
+      "exploreRepo": {
+        "label": "帶我了解這個專案",
+        "prompt": "帶我了解這個專案，講清它是做什麼的、怎麼執行，以及值得深入看的地方。"
+      },
+      "explainFlow": {
+        "label": "講清一個功能是怎麼跑起來的",
+        "prompt": "我告訴你一個功能，你從入口一路追到底，講清它是怎麼跑起來的、關鍵程式碼在哪。"
+      },
+      "uncommittedChanges": {
+        "label": "審查我未提交的改動",
+        "prompt": "幫我審查專案裡還沒提交的變更，找出問題和遺漏，先給建議，不修改檔案。"
+      },
+      "reviewRecentCommits": {
+        "label": "看看最近的提交有沒有問題",
+        "prompt": "幫我審查這個專案最近幾次提交，找出可能的 bug 和遺漏，先給建議，不修改檔案。"
+      },
+      "fixFailingTests": {
+        "label": "跑一遍測試，修掉失敗的",
+        "prompt": "幫我跑一遍專案的測試，找出失敗的用例和原因，改之前先告訴我打算怎麼修。"
+      },
+      "fixBug": {
+        "label": "幫我定位並修一個 bug",
+        "prompt": "我來描述一個 bug 的現象，你幫我定位原因並修好，改之前先告訴我打算怎麼改。"
+      },
+      "buildFeature": {
+        "label": "給專案加個新功能",
+        "prompt": "我想給這個專案加個新功能。先和我把需求聊清楚，給出實作方案，確認後再動手。"
+      },
+      "expenseTracker": {
+        "label": "做個記帳小工具",
+        "prompt": "幫我做個適合自己的記帳小工具，功能和用法可以一起聊聊，做好後給我試用。"
+      },
+      "kidsGame": {
+        "label": "我要做一個遊戲",
+        "prompt": "我想做一個遊戲。幫我完善已有的想法，或者推薦幾個有趣的創意，選好方向後一起做出來。"
+      },
+      "initAgentDoc": {
+        "label": "產生 AGENTS.md",
+        "prompt": "幫我為專案產生合適的 AGENTS.md。如果已經有指導檔案，先給補充建議，不直接覆寫。"
+      },
+      "writeReadme": {
+        "label": "補一份 README",
+        "prompt": "幫我為這個專案寫一份 README，講清它是做什麼的、怎麼安裝和執行。已有 README 時先給補充建議，不直接覆寫。"
+      },
+      "recentDocs": {
+        "label": "把這些資料彙整成一頁",
+        "prompt": "把我提供的資料整理成一頁，讓我快速掌握重點。"
+      },
+      "morningBrief": {
+        "label": "訂製我的每日晨報",
+        "prompt": "幫我設定每日晨報，和我確定關注的內容和接收時間。"
+      },
+      "watchWebpage": {
+        "label": "替我盯住一個網頁",
+        "prompt": "幫我盯住一個網頁，有我關心的變化時提醒我。和我確定網址、關注點和檢查頻率。"
+      },
+      "stockDigest": {
+        "label": "每天送我一份股票簡報",
+        "prompt": "幫我設定每日股票簡報，先問問我關注哪些股票、想什麼時候收到。"
+      },
+      "sendFeedback": {
+        "label": "給 {{appName}} 的開發者提個意見",
+        "prompt": "幫我把對 {{appName}} 的意見整理成清楚的回饋，給我看過後再提交。"
+      },
+      "whatCindyCanDo": {
+        "label": "找出幾件你能幫我的事",
+        "prompt": "結合我最近的任務和你現在的能力，推薦幾件能幫我省事的具體事情，讓我選一個開始。"
+      }
+    },
     "noProvider": {
       "title": "當前模型沒有可用來源",
       "description": "當前模型還沒有已連線的來源，請先在設定裡連線一個再傳送。",

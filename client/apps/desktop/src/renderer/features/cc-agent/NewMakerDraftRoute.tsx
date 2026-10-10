@@ -41,6 +41,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';
 import { createWorkerLabel } from './workerLabel';
 import { createAwbDraftWarmupSlot } from './awbDraftWarmup';
+import { HomeSuggestionList } from './HomeSuggestionList';
+import { type HomeSuggestionId, homeSuggestionPromptKey } from './homeSuggestions';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -148,7 +150,6 @@ import {
   clearDraftAndNotify as clearComposerDraftAndNotify,
   getDraft as getComposerDraft,
   plainTextToTiptapDoc,
-  quickStartTextToTiptapDoc,
   restoreRemoteOptimisticDraft,
   saveDraft as saveComposerDraft,
 } from '@/lib/composerDraftStore';
@@ -179,15 +180,7 @@ import { resolveCollabEntryPolicy } from './collabEntryPolicy';
 import { useCollabProjectPolicy } from './hooks/useCollabProjectPolicy';
 import { CrossAgentConvertDialog } from '@/components/ui/cross-agent-convert-dialog';
 import type { MakerVendor } from '@/lib/ccAgent.types';
-import {
-  ChevronDown,
-  Code2,
-  Hammer,
-  MessageSquare,
-  MessageSquareCode,
-  MonitorSmartphone,
-  SearchCode,
-} from 'lucide-react';
+import { ChevronDown, MessageSquare, MonitorSmartphone } from 'lucide-react';
 import type { Effort, PermissionMode } from '@/lib/userPreferences.types';
 import {
   categorizeByFilename,
@@ -490,29 +483,6 @@ function draftEnableOrcaOptions(
   };
 }
 
-const createAgentQuickStarts = [
-  {
-    key: 'explore',
-    labelKey: 'newChat.createAgent.quickStarts.explore',
-    icon: SearchCode,
-  },
-  {
-    key: 'build',
-    labelKey: 'newChat.createAgent.quickStarts.build',
-    icon: Code2,
-  },
-  {
-    key: 'review',
-    labelKey: 'newChat.createAgent.quickStarts.review',
-    icon: MessageSquareCode,
-  },
-  {
-    key: 'fix',
-    labelKey: 'newChat.createAgent.quickStarts.fix',
-    icon: Hammer,
-  },
-] as const;
-
 /**
  * 草稿态没有 sessionId,附件有两种"寄居"形态,lazy-create 出 sessionId 之后
  * 都要迁回真实会话:
@@ -678,7 +648,6 @@ export function NewMakerDraftRoute() {
   // actual content width rather than relying on viewport breakpoints.
   const draftContentWidth = inputWidth ?? 800;
   const isDraftNarrow = draftContentWidth < 560;
-  const isDraftMedium = draftContentWidth < 700;
   // Keep the full vendor switcher while the composer still has room for it.
   // Icon-only mode is reserved for the tighter toolbar state, not merely a
   // moderately narrow content rail (for example, when attachments are present).
@@ -5149,12 +5118,15 @@ export function NewMakerDraftRoute() {
     ],
   );
 
-  const handleQuickStart = useCallback(
-    (labelKey: (typeof createAgentQuickStarts)[number]['labelKey']) => {
-      const text = t(labelKey);
+  // 草稿页任务建议:悬停只在输入框里预览 prompt,点击把完整 prompt 填进输入框交给用户
+  // 改写后自己发送。填入走草稿存储的外部写入通道,ChatInput 订阅后替换正文;附件等其余
+  // 草稿内容原样保留。
+  const [suggestionPreview, setSuggestionPreview] = useState<string | null>(null);
+  const handleHomeSuggestion = useCallback(
+    (id: HomeSuggestionId) => {
       const currentDraft = getComposerDraft(NEW_MAKER_DRAFT_KEY);
       saveComposerDraft(NEW_MAKER_DRAFT_KEY, {
-        text: quickStartTextToTiptapDoc(text),
+        text: plainTextToTiptapDoc(t(homeSuggestionPromptKey(id))),
         attachments: currentDraft?.attachments ?? attachmentState.attachments,
         quotes: currentDraft?.quotes,
         browserComments: currentDraft?.browserComments,
@@ -5231,7 +5203,7 @@ export function NewMakerDraftRoute() {
       <div
         data-testid="create-agent-shell"
         className={cn(
-          'relative flex h-full w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[var(--surface)] px-3 py-8', // px-3:外壳12+main32=44,与技能页(32+12滚动条槽)对齐(实测定稿 2026-07-19)
+          'app-wallpaper-surface relative flex h-full w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[var(--surface)] px-3 py-8', // px-3:外壳12+main32=44,与技能页(32+12滚动条槽)对齐(实测定稿 2026-07-19)
         )}
       >
         {/* 整页拖入遮罩(与 CCAgentSessionView 聊天区同款 token):提示文案由
@@ -5252,7 +5224,7 @@ export function NewMakerDraftRoute() {
         <main
           data-testid="create-agent-main"
           className={cn(
-            'app-wallpaper-surface relative flex h-full min-w-0 w-full flex-col items-center justify-start',
+            'relative flex h-full min-w-0 w-full flex-col items-center justify-start',
             // 引导卡比快速开始高一截:收紧顶部留白并允许纵向滚动,否则外壳
             // overflow-hidden 会把卡片下半截裁在视口外(2026-07-24 用户实测)。
             showProviderOnboardingCard && 'overflow-y-auto pb-8',
@@ -5386,6 +5358,7 @@ export function NewMakerDraftRoute() {
                   visualVariant="create-agent"
                   compactToolbar
                   placeholder="Hi Beatrice!"
+                  previewPrompt={suggestionPreview}
                   sessionId={undefined}
                   initialWorkingDir={effectiveWorkingDir}
                   remoteHostId={effectiveRemoteHostId ?? null}
@@ -5523,60 +5496,12 @@ export function NewMakerDraftRoute() {
                 enabled={!isDeviceLinkDraft}
                 className="mt-6 self-stretch"
               />
-              {/* 快捷入口与输入框同宽:左右两缘都与上方 ChatInput 对齐(父列已封顶
-                  inputWidth)。此前封顶 800px 会在宽窗口下右缘短一截,视觉上没对齐
-                  (2026-07-24 用户反馈)。 */}
               {!showProviderOnboardingCard && (
-                <div data-testid="create-agent-quick-starts" className="mt-[42px] w-full">
-                  {/* 标题字号 12→14px(DESIGN §3 Caption),与卡片间距 16→10px 收近
-                      (DESIGN §5 间距档)——用户改稿 2026-07-22。 */}
-                  <div className="mb-2.5 px-0.5">
-                    <div className="text-14 font-medium leading-[1.286] text-[var(--text-secondary)]">
-                      {t('newChat.createAgent.quickStart')}
-                    </div>
-                  </div>
-                  <div
-                    className={cn(
-                      'grid w-full gap-3',
-                      isDraftNarrow
-                        ? 'grid-cols-1'
-                        : isDraftMedium
-                          ? 'grid-cols-2'
-                          : 'grid-cols-4',
-                    )}
-                  >
-                    {createAgentQuickStarts.map(({ key, labelKey, icon: Icon }) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => handleQuickStart(labelKey)}
-                        // 圆角与输入框统一为 12px(DESIGN §5 容器档,rounded-xl)。
-                        // 用户改稿 2026-07-25:两档统一竖排——icon 固定卡片左上(距顶/
-                        // 距左均等于 p-3/p-4 内边距),文字挪到卡片中下方、与 icon 左对齐
-                        // (flex-col + justify-between,icon 顶、文字底;gap-1 兜底竖向
-                        // 最小间距),取代原窄态横排 / 常态竖排自适应(#562)。
-                        // 卡片高度不变(narrow 84 / 常态 112)。
-                        className={cn(
-                          'group flex flex-col items-start justify-between gap-1 rounded-xl border border-[var(--create-agent-quick-card-border)] bg-[var(--create-agent-quick-card-bg)] text-left text-[var(--create-agent-quick-card-text)] transition-colors hover:bg-[var(--create-agent-quick-card-bg-hover)]',
-                          isDraftNarrow ? 'min-h-[84px] p-3' : 'min-h-[112px] p-4',
-                        )}
-                      >
-                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--create-agent-quick-card-icon-bg)]">
-                          <Icon
-                            size={16}
-                            strokeWidth={2}
-                            className="text-[var(--create-agent-quick-card-icon)]"
-                          />
-                        </span>
-                        {/* 字号 13px 与左侧会话列表(text-13)一致——用户改稿 2026-07-22。
-                            竖排下占满卡片宽度、左对齐 icon,靠父列 justify-between 贴底。 */}
-                        <span className="w-full min-w-0 text-13 font-semibold leading-[1.231]">
-                          {t(labelKey)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <HomeSuggestionList
+                  narrow={isDraftNarrow}
+                  onSelect={handleHomeSuggestion}
+                  onPreviewChange={setSuggestionPreview}
+                />
               )}
               {/* 首页「新建目标」弹窗:无 sessionId → onCreate 建会话并 setGoal(见 handleCreateGoal)。
               initialObjective = 点「新建目标」时输入框里已有的文字。 */}

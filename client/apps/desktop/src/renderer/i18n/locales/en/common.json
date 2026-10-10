@@ -5485,6 +5485,78 @@
     }
   },
   "newChat": {
+    "homeSuggestions": {
+      "shuffle": "Show more",
+      "dismiss": "Don't show again",
+      "exploreRepo": {
+        "label": "Show me around this project",
+        "prompt": "Show me around this project: what it does, how to run it, and which parts are worth exploring further."
+      },
+      "explainFlow": {
+        "label": "Explain how a feature works end to end",
+        "prompt": "I will name a feature. Trace it from its entry point all the way down and explain how it works and where the key code lives."
+      },
+      "uncommittedChanges": {
+        "label": "Review my uncommitted changes",
+        "prompt": "Review the uncommitted changes in my project for problems and omissions. Give me suggestions without modifying files."
+      },
+      "reviewRecentCommits": {
+        "label": "Check my recent commits for problems",
+        "prompt": "Review the most recent commits in this project for likely bugs and omissions. Give me suggestions without modifying files."
+      },
+      "fixFailingTests": {
+        "label": "Run the tests and fix what fails",
+        "prompt": "Run this project's tests, find the failing ones and why they fail, and tell me how you plan to fix them before changing anything."
+      },
+      "fixBug": {
+        "label": "Help me track down and fix a bug",
+        "prompt": "I will describe what a bug looks like. Find the cause and fix it, and tell me how you plan to change things first."
+      },
+      "buildFeature": {
+        "label": "Add a new feature to this project",
+        "prompt": "I want to add a new feature to this project. Work out the requirements with me, propose an approach, and start building once I confirm."
+      },
+      "expenseTracker": {
+        "label": "Make a simple expense tracker",
+        "prompt": "Help me build a personal expense tracker. We can talk through the features and how I'll use it, then let me try it out."
+      },
+      "kidsGame": {
+        "label": "I want to make a game",
+        "prompt": "I want to make a game. Help me develop my idea or suggest some fun concepts, then let's choose a direction and build it together."
+      },
+      "initAgentDoc": {
+        "label": "Generate an AGENTS.md",
+        "prompt": "Help me create a suitable AGENTS.md for my project. If guidance files already exist, suggest additions without overwriting them."
+      },
+      "writeReadme": {
+        "label": "Write a README",
+        "prompt": "Write a README for this project that explains what it does and how to install and run it. If one already exists, suggest additions without overwriting it."
+      },
+      "recentDocs": {
+        "label": "Summarize these materials in one page",
+        "prompt": "Turn the materials I provide into a one-page summary so I can quickly grasp the key points."
+      },
+      "morningBrief": {
+        "label": "Create my daily morning briefing",
+        "prompt": "Set up a daily morning briefing for me. Work with me to choose the topics and delivery time."
+      },
+      "watchWebpage": {
+        "label": "Keep an eye on a webpage for me",
+        "prompt": "Watch a webpage for me and let me know when something I care about changes. Work with me to choose the URL, what to watch for, and how often to check."
+      },
+      "stockDigest": {
+        "label": "Send me a daily stock briefing",
+        "prompt": "Set up a daily stock briefing for me. Ask which stocks I follow and when I would like to receive it."
+      },
+      "sendFeedback": {
+        "label": "Send feedback to {{appName}}'s developers",
+        "prompt": "Help me turn my thoughts about {{appName}} into clear feedback. Let me review it before submitting."
+      },
+      "whatCindyCanDo": {
+        "label": "Find a few things you can help me with",
+        "prompt": "Based on my recent tasks and your current capabilities, suggest concrete things you could do to save me effort. Let me choose one to start."
+      }
+    },
     "noProvider": {
       "title": "No connected source for this model",
       "description": "The current model has no connected source. Connect one in Settings to start sending.",

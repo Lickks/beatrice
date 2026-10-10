@@ -1300,7 +1300,7 @@ export function GhostPluginPage() {
       }
     >
       <div className="flex min-h-0 flex-1">
-        <main className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto bg-[var(--surface)] [scrollbar-gutter:stable_both-edges]">
+        <main className="app-wallpaper-surface min-h-0 w-full min-w-0 flex-1 overflow-y-auto bg-[var(--surface)] [scrollbar-gutter:stable_both-edges]">
           <PluginManagementPage>
             <header className="plugin-motion-page-header pb-2">
               <div className="min-w-0">

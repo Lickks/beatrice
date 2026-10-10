@@ -301,7 +301,7 @@ export function AwbClaudePluginPage() {
       searchPlaceholder="搜索插件"
       clearSearchLabel="清除搜索"
     >
-      <main className="relative h-full w-full overflow-x-hidden overflow-y-auto bg-[var(--surface)] [scrollbar-gutter:stable_both-edges]">
+      <main className="app-wallpaper-surface relative h-full w-full overflow-x-hidden overflow-y-auto bg-[var(--surface)] [scrollbar-gutter:stable_both-edges]">
         <PluginManagementPage className="gap-10">
           <header className="plugin-motion-page-header flex items-start justify-between gap-4">
             <div className="min-w-0 pt-1">

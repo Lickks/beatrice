@@ -335,6 +335,10 @@ html:lang(ko) {
 [data-recommendation-active='true'] .ProseMirror > p.is-empty:first-child:only-child::before {
   content: none;
 }
+/* 草稿页建议预览生效时,预览由 ChatInput 的 overlay 承载,隐去编辑器正文。 */
+[data-prompt-preview-active='true'] .ProseMirror {
+  opacity: 0;
+}
 .ProseMirror {
   caret-color: var(--caret-accent);
 }
