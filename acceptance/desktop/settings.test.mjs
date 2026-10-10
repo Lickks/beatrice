@@ -202,3 +202,31 @@ test(acc.case('D-67', '模型目录按引擎分开，来源只写 Beatrice / Ant
     assert.equal(await table.getByText('模式', { exact: true }).count(), 0, `${label} 仍有「模式」列`);
   }
 });
+
+test(acc.case('D-68', '设置页右侧贴标题栏起排，返回箭头是带提示的圆形按钮'), async () => {
+  await closeMenus(page);
+  await go(page, '#/settings?tab=general');
+  const main = page.getByRole('main', { name: '设置' });
+  const title = main.getByRole('heading', { name: '设置', exact: true });
+  const nav = page.locator('#settings-tab-general');
+  const firstSection = page.locator('#settings-panel-general > section').first();
+  await firstSection.waitFor();
+  const [t, n, s, m] = await Promise.all([title, nav, firstSection, main].map((l) => l.boundingBox()));
+  assert.ok(t.y + t.height <= n.y, '左侧「设置」大标题不在导航上方');
+  assert.ok(s.y < n.y - 30, `右侧第一个分区（y=${s.y}）没有贴顶，仍和「通用」（y=${n.y}）对齐`);
+  assert.ok(s.y >= m.y, '右侧内容钻到了设置页顶部之外');
+
+  const back = main.getByRole('button', { name: '返回', exact: true });
+  await back.hover();
+  await page.getByRole('tooltip', { name: '返回' }).first().waitFor();
+  await page.waitForTimeout(200); // 等底色过渡跑完
+  const style = await back.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { bg: cs.backgroundColor, radius: parseFloat(cs.borderTopLeftRadius), w: el.offsetWidth, h: el.offsetHeight };
+  });
+  assert.notEqual(style.bg, 'rgba(0, 0, 0, 0)', '悬停时返回箭头背后没有底色');
+  assert.ok(style.w === style.h && style.radius >= style.w / 2, `返回按钮不是圆形：${JSON.stringify(style)}`);
+
+  await back.click();
+  await page.waitForFunction(() => !location.hash.startsWith('#/settings'));
+});
