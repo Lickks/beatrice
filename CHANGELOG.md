@@ -18,11 +18,12 @@
 
 ### 服务端 — 2026-10-10
 
-- 截止 commit：待打包时补
+- 截止 commit：`2871c9aecbd`（记录与手册 `8a798463d`，之后补了打包用的 npm 源开关）
 - 上一版：`5faf8abf1f0`（1.2.0 实际打包，功能截止 `6b862b60606`）
-- 产物：`release/1.3.0/server/beatrice-release-1.3.0.tar.gz`（测试机 217 打包目录下）
-- SHA256：待打包后补
-- 镜像 pin：Claude Code `2.1.280`、Codex `0.158.0`
+- 产物：测试机 217 `~/beatrice-lab/release-1.3.0/release/1.3.0/server/beatrice-release-1.3.0.tar.gz`（735,235,814 字节）
+- SHA256：`5cfdaeec8b0fd5af261c0357b3954cb260629055e9f9d98d94062be357647c08`
+- 镜像 pin：Claude Code `2.1.280`、Codex `0.158.0`；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建，镜像内 `claude --version` / `codex --version` 与 pin 一致
+- 验收：包内 12 个文件，`SHA256SUMS` 全部通过，只带三份 init 与 `alter-node-1.2.0-to-1.3.0.sql`，无 `.sh`、`.env`、CHANGELOG；manifest 只有 CP / Node 两个镜像且非 dirty。两个正式镜像按 ID 换入 lab 后，快档 62 通过、零失败零跳过（含 T-01 Claude / Codex × AWB 真实写文件），SSH T-09 两引擎 2 通过
 
 相对上一版：
 
@@ -71,12 +72,13 @@
 
 ### 客户端 — 2026-10-10
 
-- 截止 commit：待打包时补
+- 截止 commit：`fdd05788e16`（记录与公告 `8a798463d`，之后修了 NSIS 找不到写权限检查脚本）
 - 上一版：`b763a91c220`（1.2.0 实际打包）
-- 产物：`release/1.3.0/client/win32-x64/`
-  - `beatrice-1.3.0-Setup.exe`（首次安装）SHA256：待打包后补
-  - `beatrice-1.3.0-hotfix.zip`（热更新，管理端上传；SHA256 由管理端计算）
-  - `build-info.json`
+- 产物：`release/1.3.0/client/win32-x64/`（本机检出）
+  - `beatrice-1.3.0-Setup.exe`（首次安装，249,680,294 字节，未签名）SHA256：`0ce797332a411a17ed40c98a71477880e24e35b63e5fee5bc65fc42cffcfe1f4`
+  - `beatrice-1.3.0-hotfix.zip`（热更新，管理端上传；332,396,441 字节；SHA256 由管理端计算）
+  - `build-info.json`（打包提交 `fdd05788e16`、本机库迁移到 0109）、`发版公告-1.3.0.json`
+- 验收：`check-windows-installer` 通过（正式安装器 / 卸载器编译、写权限检查原生用例）；包内有提示音、`ws`、`vec0.dll`，renderer 用相对 `./assets`、不加载 `localhost:5173`。未在本机实装 Setup.exe（会覆盖在用的正式版）
 - 公告：`docs/release/发版公告-1.3.0.json`（随客户端产物归档）
 
 相对上一版：
@@ -121,6 +123,7 @@
 
 **问题修复**：
 
+- Windows 安装包能正常制作（写权限检查脚本的引用路径与上游对齐）
 - Codex：「编辑重发」「回到此处」在节点 Codex 0.156 及以上恢复可用，编辑第一条消息不再报「无可用边界」；新线程还没记录时恢复不再整轮失败；按 Server 目录的上下文窗口运行，不再「才用两成就压缩」；缓存写入 token 计入用量与费用；同一轮里的说明和最终回答不再拼成一条；生图后不再断连、图片正常显示；缓存命中率能显示；旧任务恢复后缺定时任务工具会自动补上
 - 用量补漏：Codex 子 Agent、后台子 Agent 未跑完时的用量都计入；会话被 Server 回收后重起的那一轮不再记成 0；新模型能估算订阅价值；订阅任务的累计价值恢复显示
 - Claude 订阅模式下自动起标题恢复
