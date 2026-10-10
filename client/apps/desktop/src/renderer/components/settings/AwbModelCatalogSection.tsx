@@ -96,9 +96,6 @@ export function AwbModelCatalogSection() {
           >
             {t('settings.awb.catalog.title')}
           </h2>
-          <p className="mt-1 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-            {t('settings.awb.catalog.description')}
-          </p>
         </div>
         <SegmentedControl
           role="tablist"

@@ -133,12 +133,9 @@ export function UsageHistorySection(): React.JSX.Element {
 
   return (
     <div className="usage-history-charts pb-2">
-      <h2 className="mb-1.5 text-16 font-medium text-[var(--text-primary)]">
+      <h2 className="mb-4 text-16 font-medium text-[var(--text-primary)]">
         {t('settings.tabs.usage')}
       </h2>
-      <p className="mb-4 max-w-[640px] text-13 leading-[1.5] text-[var(--settings-section-desc)]">
-        {t('usageHistory.description')}
-      </p>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="text-13 font-medium text-[var(--text-secondary)]">

@@ -410,7 +410,6 @@
         "empty": "The Server returned no usable models.",
         "modelColumn": "Model",
         "contextColumn": "Context",
-        "description": "Provided by Beatrice Server. Each engine has its own catalog; models are not shared between them.",
         "engineLabel": "Engine",
         "connected": "Connected",
         "stale": "Showing the last catalog read; the list may be out of date",
@@ -10098,7 +10097,6 @@
     }
   },
   "usageHistory": {
-    "description": "Token usage you produced in Beatrice, combined across all your computers, from the same records as your personal quota. \"All time\" covers up to the last 280 days; \"Top sessions by tokens\" covers the last 30 days.",
     "empty": "No usage recorded yet. This fills in once you start a chat.",
     "loadFailed": "Unable to load usage history. Reopen Settings to try again.",
     "range": {

@@ -410,7 +410,6 @@
         "empty": "Server 未返回可用模型。",
         "modelColumn": "模型",
         "contextColumn": "上下文",
-        "description": "由 Beatrice Server 统一提供，两个引擎各有一份，互不通用。",
         "engineLabel": "引擎",
         "connected": "已连接",
         "stale": "暂用上次读到的目录，列表可能不是最新的",
@@ -10080,7 +10079,6 @@
     }
   },
   "usageHistory": {
-    "description": "你在 Beatrice 里产生的 token 用量，所有电脑合并统计，与个人额度同一份数据。「所有时间」最多回看近 280 天；「最耗 token 的任务」只统计近 30 天。",
     "empty": "还没有用量记录。跑过对话之后，这里会开始积累。",
     "loadFailed": "无法加载用量历史。请重新打开设置后重试。",
     "range": {
