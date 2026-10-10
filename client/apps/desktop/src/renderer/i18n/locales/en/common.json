@@ -410,9 +410,11 @@
         "empty": "The Server returned no usable models.",
         "modelColumn": "Model",
         "contextColumn": "Context",
-        "modeColumn": "Mode",
-        "modeChat": "Chat",
-        "modeEdit": "Edit"
+        "description": "Provided by Beatrice Server. Each engine has its own catalog; models are not shared between them.",
+        "engineLabel": "Engine",
+        "connected": "Connected",
+        "stale": "Showing the last catalog read; the list may be out of date",
+        "effortColumn": "Effort"
       },
       "loggedOut": "Signed out of Beatrice Server"
     },
