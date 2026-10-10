@@ -94,8 +94,9 @@ export function AwbModelCatalogSection() {
       >
         {t('settings.awb.catalog.title')}
       </h2>
-      {/* 引擎切换单独一行：放在标题行里会比标题高，贴着滚动区顶部时上沿被裁掉。 */}
+      {/* 引擎切换单独一行靠右：放在标题行里会比标题高，贴着滚动区顶部时上沿被裁掉。 */}
       <SegmentedControl
+        className="self-end"
         role="tablist"
         aria-label={t('settings.awb.catalog.engineLabel')}
         value={engine.id}
