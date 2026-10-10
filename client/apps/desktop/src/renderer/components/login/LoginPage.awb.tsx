@@ -50,15 +50,22 @@ export function LoginPage() {
     return () => endLoginFirstLaunchLightGate();
   }, []);
 
-  const { reportLoginPanelMounted, reportLoginPanelUnmounted, reportPanelBottomReserve } = handoff;
+  const {
+    reportLoginPanelMounted,
+    reportLoginPanelUnmounted,
+    reportPanelBottomReserve,
+    reportPanelSnapsToWordmark,
+  } = handoff;
   useEffect(() => {
     reportLoginPanelMounted();
     reportPanelBottomReserve(0);
+    reportPanelSnapsToWordmark(true);
     return () => {
       reportLoginPanelUnmounted();
       reportPanelBottomReserve(null);
+      reportPanelSnapsToWordmark(false);
     };
-  }, [reportLoginPanelMounted, reportLoginPanelUnmounted, reportPanelBottomReserve]);
+  }, [reportLoginPanelMounted, reportLoginPanelUnmounted, reportPanelBottomReserve, reportPanelSnapsToWordmark]);
 
   const enterClient = async () => {
     if (!window.electronAPI?.authEnterLocal) throw new Error('Beatrice login bridge unavailable');
@@ -175,7 +182,7 @@ export function LoginPage() {
 
   return (
     <div className="relative z-[9990] min-h-screen">
-      <LoginStage groupStyle={groupStyle}>
+      <LoginStage groupStyle={groupStyle} snapToWordmark>
         {restoring ? (
           <LoginPanel testId="login-panel-awb-restoring">
             <LoginTitleBlock title={t('login.title')} subtitle={t('login.awb.restoring', { defaultValue: '正在恢复上次登录…' })} />

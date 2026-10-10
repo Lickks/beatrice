@@ -82,6 +82,8 @@ export interface LoginHandoffContextValue {
    * 品牌层应使用常态本地模式 footer 的预留值。
    */
   panelBottomReserve: number | null;
+  /** 登录面板顶边贴字标底边(AWB 登录页上报);品牌层按同一口径让位。 */
+  panelSnapsToWordmark: boolean;
   /** 播放中(boot 之后、done 之前)——面板/Slogan 的入场 transition 只在此期挂。 */
   isPlaying: boolean;
   /** 品牌 overlay 是否应挂载(startup 期恒挂;done 后跟随 login 面板存在;authenticated 淡出后卸载)。 */
@@ -100,6 +102,7 @@ export interface LoginHandoffContextValue {
   reportLoginPanelMounted: () => void;
   reportLoginPanelUnmounted: () => void;
   reportPanelBottomReserve: (reserve: number | null) => void;
+  reportPanelSnapsToWordmark: (snap: boolean) => void;
 }
 
 const LoginHandoffContext = createContext<LoginHandoffContextValue | null>(null);
@@ -113,6 +116,7 @@ const FALLBACK_VALUE: LoginHandoffContextValue = Object.freeze({
   branch: null,
   brandLayout: 'login',
   panelBottomReserve: null,
+  panelSnapsToWordmark: false,
   isPlaying: false,
   brandStageMounted: true,
   brandExiting: false,
@@ -124,6 +128,7 @@ const FALLBACK_VALUE: LoginHandoffContextValue = Object.freeze({
   reportLoginPanelMounted: () => {},
   reportLoginPanelUnmounted: () => {},
   reportPanelBottomReserve: () => {},
+  reportPanelSnapsToWordmark: () => {},
 });
 
 function prefersReducedMotion(): boolean {
@@ -155,6 +160,7 @@ export function LoginHandoffProvider({
   const [splashExitCompleted, setSplashExitCompleted] = useState(false);
   const [panelMounted, setPanelMounted] = useState(false);
   const [panelBottomReserve, setPanelBottomReserve] = useState<number | null>(null);
+  const [panelSnapsToWordmark, setPanelSnapsToWordmark] = useState(false);
 
   // 冷启动只播一次:进程生命周期内 resize/reset/登出重回 /login 均不重播。
   const playedRef = useRef(false);
@@ -193,6 +199,10 @@ export function LoginHandoffProvider({
   }, []);
   const reportPanelBottomReserve = useCallback(
     (reserve: number | null) => setPanelBottomReserve(reserve),
+    [],
+  );
+  const reportPanelSnapsToWordmark = useCallback(
+    (snap: boolean) => setPanelSnapsToWordmark(snap),
     [],
   );
 
@@ -287,6 +297,7 @@ export function LoginHandoffProvider({
           ? 'login'
           : 'splash',
       panelBottomReserve,
+      panelSnapsToWordmark,
       isPlaying,
       // startup 期(含 boot/播放中/brand-exit)恒挂以维持不透明白底全盖;done 后
       // 跟随登录面板或 AppShellCover:登录页要品牌底;已登录但 LocalDbGate 还在
@@ -304,6 +315,7 @@ export function LoginHandoffProvider({
       reportLoginPanelMounted,
       reportLoginPanelUnmounted,
       reportPanelBottomReserve,
+      reportPanelSnapsToWordmark,
     };
   }, [
     phase,
@@ -313,12 +325,14 @@ export function LoginHandoffProvider({
     splashExited,
     splashExitCompleted,
     panelBottomReserve,
+    panelSnapsToWordmark,
     reportBrandAssetsReady,
     reportSplashExited,
     reportSplashExitCompleted,
     reportLoginPanelMounted,
     reportLoginPanelUnmounted,
     reportPanelBottomReserve,
+    reportPanelSnapsToWordmark,
   ]);
 
   return <LoginHandoffContext.Provider value={value}>{children}</LoginHandoffContext.Provider>;

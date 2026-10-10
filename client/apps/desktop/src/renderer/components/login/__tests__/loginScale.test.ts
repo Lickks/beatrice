@@ -181,3 +181,30 @@ describe('splashBrandPlacement(Splash 使用 desktopScale 的品牌块布局)', 
     expect(brandBottom).toBeLessThanOrEqual(splashPanelTop - 12 + 1e-9);
   });
 });
+
+describe('snapToWordmark(面板顶贴字标底,AWB 登录页)', () => {
+  const wordmarkBottomDesign = WORDMARK.inner.y + WORDMARK.inner.height;
+  for (const [width, height] of [
+    [1280, 800],
+    [1920, 1080],
+    [1300, 1400],
+    [800, 600],
+    [1280, 500],
+  ] as const) {
+    it(`(${width}, ${height}) 字标底边恰好落在面板顶边`, () => {
+      const panelTop = panelPlacement(width, height, 1229, 0, true).topY;
+      const brand = brandPlacement(width, height, 0, true);
+      const wordmarkBottom =
+        height / 2 + (wordmarkBottomDesign - 2098 / 2) * brand.scale + brand.translateY;
+      expect(wordmarkBottom).toBeCloseTo(panelTop, 6);
+      expect(panelTop + LOGIN_GROUP.height * PANEL_FIXED_SCALE).toBeLessThanOrEqual(height - 24 + 1e-9);
+    });
+  }
+
+  it('不开 snap 时保持原避让(1280,800 字标与面板之间留缝)', () => {
+    const panelTop = panelPlacement(1280, 800, 1229).topY;
+    const brand = brandPlacement(1280, 800);
+    const wordmarkBottom = 400 + (wordmarkBottomDesign - 1049) * brand.scale + brand.translateY;
+    expect(panelTop - wordmarkBottom).toBeGreaterThan(10);
+  });
+});

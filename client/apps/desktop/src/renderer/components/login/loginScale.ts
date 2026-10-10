@@ -60,6 +60,8 @@ export interface PanelPlacement {
  *     ② 功能优先——面板底 ≤ 视口底-24(压过品牌避让,小窗允许叠上立绘渐隐区,
  *     面板层 z-[9990] 本就盖品牌层 z-[9980]);额外底部内容通过 bottomReserve
  *     参与此 clamp;③ 顶部保底 24。
+ *   - snapToWordmark:面板顶直接取字标底边,替代上面的锚点与品牌避让,
+ *     ②③ 照常;品牌层同口径以字标底为碰撞边界、间距 0。
  *   - 水平:组中心 x=910 与画布中线 909.5 的 0.5 设计px 偏移按恒定缩放折算。
  */
 export function panelPlacement(
@@ -67,6 +69,7 @@ export function panelPlacement(
   h: number,
   groupY: number,
   bottomReserve = 0,
+  snapToWordmark = false,
 ): PanelPlacement {
   const { scale: brandScale } = desktopScale(w, h);
   // 登录整体组高(figma §5.1;面板 500 + gap 40 + 圆钮 80 = 620,面板增高后同步跟随)
@@ -74,8 +77,12 @@ export function panelPlacement(
   const anchorCenterY =
     h / 2 + (groupY + LOGIN_GROUP.height / 2 - LOGIN_STAGE_HEIGHT / 2) * brandScale;
   const brandBottomY = h / 2 + (1209 - LOGIN_STAGE_HEIGHT / 2) * brandScale;
-  let topY = anchorCenterY - panelHeight / 2;
-  topY = Math.max(topY, brandBottomY + 24);
+  const wordmarkBottomY =
+    h / 2 + (WORDMARK.inner.y + WORDMARK.inner.height - LOGIN_STAGE_HEIGHT / 2) * brandScale;
+  // snapToWordmark:面板顶直接贴字标底,任何窗口都不留缝(AWB 登录页)。
+  let topY = snapToWordmark
+    ? wordmarkBottomY
+    : Math.max(anchorCenterY - panelHeight / 2, brandBottomY + 24);
   // 额外底部内容(例如本地模式入口)属于登录组的一部分，必须在这里预留空间；
   // 否则视口底 clamp 会把它和 social row 压到同一条垂直区域。
   topY = Math.min(topY, h - 24 - panelHeight - bottomReserve);
@@ -132,10 +139,15 @@ function brandPlacementForPanelTop(
  *      [12, 面板顶-当前安全间距]。
  * 面板锚点取 yDefault(sso 态差 2 设计px,由 12px gap 吸收)。
  */
-export function brandPlacement(w: number, h: number, bottomReserve = 0): BrandPlacement {
+export function brandPlacement(
+  w: number,
+  h: number,
+  bottomReserve = 0,
+  snapToWordmark = false,
+): BrandPlacement {
   const { scale: base } = desktopScale(w, h);
-  const { topY: panelTop } = panelPlacement(w, h, 1229, bottomReserve);
-  const protectsWordmark = bottomReserve > 0;
+  const { topY: panelTop } = panelPlacement(w, h, 1229, bottomReserve, snapToWordmark);
+  const protectsWordmark = bottomReserve > 0 || snapToWordmark;
   return brandPlacementForPanelTop(
     h,
     base,

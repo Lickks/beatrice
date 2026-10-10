@@ -36,6 +36,7 @@ export function LoginStage({
   groupStyle,
   footer,
   bottomReserve = 0,
+  snapToWordmark = false,
 }: {
   children: ReactNode;
   /** sso-org 族状态登录组 y=1227,其余 1229(figma §5.1 / demo loginY)。 */
@@ -46,10 +47,12 @@ export function LoginStage({
   footer?: ReactNode;
   /** 登录组下方内容需要预留的屏幕高度，由 LoginPage 与品牌层共享同一值。 */
   bottomReserve?: number;
+  /** 面板顶边贴字标底边;品牌层经 LoginHandoffContext 拿同一个值。 */
+  snapToWordmark?: boolean;
 }) {
   const { width, height } = useViewportSize();
   const groupY = ssoOrgGroupY ? LOGIN_GROUP.ySsoOrg : LOGIN_GROUP.yDefault;
-  const placement = panelPlacement(width, height, groupY, bottomReserve);
+  const placement = panelPlacement(width, height, groupY, bottomReserve, snapToWordmark);
 
   return (
     <div
