@@ -10209,7 +10209,7 @@
         "context": "上下文佔用",
         "lastActive": "最後活躍"
       },
-      "providerTooltip": "取該任務目前選定的供應商；未指定時留空。",
+      "providerTooltip": "該任務最後一輪走的通道：Anthropic、ChatGPT 是平台訂閱，Beatrice 是平台閘道。更早的用量沒有記錄，顯示為 —。",
       "tokensTooltip": "只統計該任務在{{range}}內產生的 token。"
     }
   }

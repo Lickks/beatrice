@@ -18,9 +18,9 @@ const raw = {
     { day: '2026-10-09', session_id: 'sess_gone', total_tokens: 1 },
   ],
   tasks: [
-    { session_id: 'sess_cc', title: 'server cc', engine: 'claude', resume_id: 'uuid-cc', model: 'claude-x', last_active_at: '2026-10-09T10:00:00+08:00' },
-    { session_id: 'sess_cx', title: 'server cx', engine: 'codex', resume_id: 'thread-cx', model: 'gpt-y', last_active_at: '2026-10-09T11:00:00+08:00' },
-    { session_id: 'sess_far', title: '别的电脑', engine: 'claude', resume_id: null, model: 'claude-x', last_active_at: '2026-10-09T09:00:00+08:00' },
+    { session_id: 'sess_cc', title: 'server cc', engine: 'claude', auth_mode: 'claude_subscription', resume_id: 'uuid-cc', model: 'claude-x', last_active_at: '2026-10-09T10:00:00+08:00' },
+    { session_id: 'sess_cx', title: 'server cx', engine: 'codex', auth_mode: 'claude_subscription', resume_id: 'thread-cx', model: 'gpt-y', last_active_at: '2026-10-09T11:00:00+08:00' },
+    { session_id: 'sess_far', title: '别的电脑', engine: 'claude', auth_mode: 'gateway', resume_id: null, model: 'claude-x', last_active_at: '2026-10-09T09:00:00+08:00' },
     // 桌面建的 Server 会话 title 就是桌面会话 id。
     { session_id: 'sess_byid', title: '11111111-2222-3333-4444-555555555555', engine: 'codex', resume_id: 'thread-new', model: 'gpt-y', last_active_at: '2026-10-09T08:00:00+08:00' },
     { session_id: 'sess_gone', title: '99999999-2222-3333-4444-555555555555', engine: 'claude', resume_id: null, model: 'claude-x', last_active_at: '2026-10-09T08:00:00+08:00' },
@@ -28,7 +28,7 @@ const raw = {
 };
 
 function session(over: Partial<Session>): Session {
-  return { title: '', model: '', providerId: 'awb-server', contextTokens: 0, contextWindow: 0, ...over } as Session;
+  return { title: '', model: '', contextTokens: 0, contextWindow: 0, ...over } as Session;
 }
 
 describe('toUsageHistoryPayload', () => {
@@ -59,12 +59,21 @@ describe('toUsageHistoryPayload', () => {
     const byKey = new Map(payload.tasks!.map((t) => [t.taskKey, t]));
     expect(byKey.get('sess_cc')).toMatchObject({ deviceId: 'local', sessionId: 'local-cc', title: '本机 cc', contextTokens: 50, contextWindow: 200 });
     expect(byKey.get('sess_cx')).toMatchObject({ deviceId: 'local', sessionId: 'local-cx', title: '本机 cx' });
-    expect(byKey.get('sess_far')).toMatchObject({ deviceId: 'server', sessionId: 'sess_far', title: '别的电脑', providerId: null });
+    expect(byKey.get('sess_far')).toMatchObject({ deviceId: 'server', sessionId: 'sess_far', title: '别的电脑' });
     expect(byKey.get('sess_byid')).toMatchObject({ deviceId: 'local', sessionId: '11111111-2222-3333-4444-555555555555', title: '按 id 对上' });
     // 本机没有的桌面会话：Server title 只是会话 id，不显示。
     expect(byKey.get('sess_gone')).toMatchObject({ deviceId: 'server', title: '' });
     expect(byKey.get('sess_cx')!.lastActiveAt).toBe(Date.parse('2026-10-09T11:00:00+08:00'));
     expect(payload.taskDaily).toContainEqual({ day: '2026-10-09', taskKey: 'sess_cx', tokens: 40 });
+  });
+
+  it('labels the provider by the auth mode recorded with the last turn', () => {
+    const provider = new Map(payload.tasks!.map((t) => [t.taskKey, t.provider]));
+    expect(provider.get('sess_cc')).toBe('Anthropic');
+    expect(provider.get('sess_cx')).toBe('ChatGPT');
+    expect(provider.get('sess_far')).toBe('Beatrice');
+    // 记认证模式之前的老用量：不知道当时走的哪条通道。
+    expect(provider.get('sess_gone')).toBeNull();
   });
 
   it('rejects payloads without the history fields (old Server)', () => {

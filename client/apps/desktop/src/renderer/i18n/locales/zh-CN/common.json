@@ -10158,7 +10158,7 @@
         "context": "上下文占用",
         "lastActive": "最后活跃"
       },
-      "providerTooltip": "取该任务当前选定的供应商；未指定时留空。",
+      "providerTooltip": "该任务最后一轮走的通道：Anthropic、ChatGPT 是平台订阅，Beatrice 是平台网关。更早的用量没有记录，显示为 —。",
       "tokensTooltip": "只统计该任务在{{range}}内产生的 token。"
     }
   },

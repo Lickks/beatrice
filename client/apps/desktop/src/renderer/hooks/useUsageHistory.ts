@@ -88,7 +88,8 @@ export interface UsageHistoryTask {
   sessionId: string;
   title: string;
   model: string;
-  providerId: string | null;
+  /** 最后一轮记账时的通道:Anthropic / ChatGPT 订阅或 Beatrice 网关;不知道时为 null。 */
+  provider: string | null;
   contextTokens: number;
   contextWindow: number;
   /** unix ms */

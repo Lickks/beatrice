@@ -16,7 +16,6 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
   useNavigate: () => state.navigate,
 }));
-vi.mock('@/hooks/useProviders', () => ({ useProviders: () => ({ providers: [] }) }));
 vi.mock('@/lib/orcaSessionIdentity', () => ({
   resolveSessionRoute: async (id: string) => `/cc-agent/${id}`,
 }));
@@ -32,7 +31,7 @@ function task(deviceId: string, sessionId: string, title = sessionId): UsageHist
     sessionId,
     title,
     model: 'gpt-5.5',
-    providerId: null,
+    provider: null,
     contextTokens: 0,
     contextWindow: 0,
     lastActiveAt: 1,

@@ -9,6 +9,8 @@
  *     title 填的就是桌面会话 id（chatTransport 的 session_create），再加上本机的 `awb:<sess>`
  *     绑定与 resume 标识兜底。对上了能点开，标题 / 上下文 / 供应商取本机当前值；对不上
  *     （别的电脑建的、本机删了）不可点，Server 的 title 是会话 id 时不显示（标题列为「—」）。
+ *     供应商取 Server 记下的该会话最后一轮的认证模式：订阅按引擎显示 Anthropic / ChatGPT，
+ *     网关显示 Beatrice；记这一项之前的老用量没有，显示「—」。
  * 本页只统计 token，金额字段一律填零。
  */
 
@@ -29,6 +31,9 @@ const HISTORY_DAYS = 280;
 /** sessions:list 的上限；任务表只覆盖近 30 天，够用。 */
 const LOCAL_SESSION_SCAN = 1000;
 const LOCAL_TASK_DEVICE = 'local';
+/** Server 认证模式的取值（awb_common.engine.engine_auth）。Codex 订阅复用同一个值。 */
+const SUBSCRIPTION_AUTH_MODE = 'claude_subscription';
+const GATEWAY_AUTH_MODE = 'gateway';
 const SERVER_TASK_DEVICE = 'server';
 
 type Raw = Record<string, unknown>;
@@ -56,6 +61,12 @@ function agentKindOf(engine: string): UsageHistoryModelDay['agentKind'] {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function usageTaskProvider(engine: string, authMode: string): string | null {
+  if (authMode === SUBSCRIPTION_AUTH_MODE) return engine === 'codex' ? 'ChatGPT' : 'Anthropic';
+  if (authMode === GATEWAY_AUTH_MODE) return 'Beatrice';
+  return null;
+}
 
 function findLocalSession(
   sessions: readonly Session[],
@@ -148,7 +159,7 @@ export function toUsageHistoryPayload(
         sessionId: local?.id ?? sid,
         title: local?.title || (UUID_RE.test(serverTitle) ? '' : serverTitle),
         model: local?.model || str(t.model),
-        providerId: local?.providerId ?? null,
+        provider: usageTaskProvider(str(t.engine), str(t.auth_mode)),
         contextTokens: local?.contextTokens ?? 0,
         contextWindow: local?.contextWindow ?? 0,
         lastActiveAt: Number.isFinite(lastActiveAt) ? lastActiveAt : 0,

@@ -10176,7 +10176,7 @@
         "context": "Context used",
         "lastActive": "Last active"
       },
-      "providerTooltip": "The provider currently selected for the session; blank when none is pinned.",
+      "providerTooltip": "The route the last turn of this session used: Anthropic and ChatGPT are platform subscriptions, Beatrice is the platform gateway. Older usage has no record and shows —.",
       "tokensTooltip": "Counts only the tokens this session used in {{range}}."
     }
   },

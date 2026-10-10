@@ -10177,7 +10177,7 @@
         "context": "컨텍스트 사용률",
         "lastActive": "마지막 활동"
       },
-      "providerTooltip": "세션에 현재 선택된 제공자입니다. 지정하지 않은 경우 비워 둡니다.",
+      "providerTooltip": "이 작업의 마지막 턴이 사용한 경로입니다. Anthropic과 ChatGPT는 플랫폼 구독, Beatrice는 플랫폼 게이트웨이입니다. 이전 사용량은 기록이 없어 —로 표시됩니다.",
       "tokensTooltip": "이 세션이 {{range}} 동안 사용한 토큰만 집계합니다."
     }
   }

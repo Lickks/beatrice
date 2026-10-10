@@ -8,7 +8,8 @@
  * 任务标题是跳转到该任务的链接;整行是鼠标的放大命中区(键盘仍只落在链接上)。本机找不到
  * 对应会话的任务(别的电脑建的、本机已删)不可点击。
  *
- * 标题 / 模型 / 供应商 / 上下文取任务当前值,不是每轮事实;providerId 为 null 留空。
+ * 标题 / 模型 / 上下文取任务当前值;供应商是该任务最后一轮记账时的通道(Server 记的认证模式),
+ * 记这一项之前的老用量为 null,留空。
  */
 
 import React from 'react';
@@ -18,10 +19,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { formatCompactTokens, formatModelShort } from '@/lib/usageFormat';
 import { formatSidebarTime } from '@/features/cc-agent/lib/formatSidebarTime';
-import { useProviders } from '@/hooks/useProviders';
 import type { UsageHistoryPayload } from '@/hooks/useUsageHistory';
 import { usageRankColor } from '@/components/new-chat/usagePalette';
-import { providerDisplayNameById } from '@/lib/providerDisplayName';
 import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { formatUsagePercent } from './formatUsagePercent';
 import { isUsageDayInRange, type UsageHistoryRange } from './usageHistoryStats';
@@ -48,7 +47,7 @@ export interface UsageTaskRow {
   sessionId: string;
   title: string;
   model: string;
-  providerId: string | null;
+  provider: string | null;
   contextTokens: number;
   contextWindow: number;
   lastActiveAt: number;
@@ -103,7 +102,6 @@ export function UsageTaskTable({
   rangeLabel: string;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const { providers } = useProviders();
   const navigate = useNavigate();
 
   const openRow = (row: UsageTaskRow): void => {
@@ -135,9 +133,6 @@ export function UsageTaskTable({
       <tbody>
         {rows.map((row, index) => {
           const openable = row.deviceId === LOCAL_TASK_DEVICE;
-          const providerName = row.providerId
-            ? providerDisplayNameById(row.providerId, providers, t)
-            : null;
           const contextRatio = row.contextWindow > 0 ? row.contextTokens / row.contextWindow : null;
           const title = row.title || UNKNOWN_VALUE;
           return (
@@ -182,7 +177,7 @@ export function UsageTaskTable({
                 {row.model ? formatModelShort(row.model) : UNKNOWN_VALUE}
               </td>
               <td className={cn(TD_CLASS, 'text-[var(--text-tertiary)]')}>
-                {providerName ?? UNKNOWN_VALUE}
+                {row.provider ?? UNKNOWN_VALUE}
               </td>
               <td className={TD_CLASS}>{formatCompactTokens(row.tokens)}</td>
               <td className={cn(TD_CLASS, 'text-[var(--text-tertiary)]')}>
