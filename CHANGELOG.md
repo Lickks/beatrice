@@ -18,10 +18,11 @@
 
 ### 服务端 — 2026-10-10
 
-- 截止 commit：`2871c9aecbd`（记录与手册 `8a798463d`，之后补了打包用的 npm 源开关）
+- 截止 commit：本节记录提交（重打包，功能截止 `3687543c9` Codex 订阅登录提前续期）
 - 上一版：`5faf8abf1f0`（1.2.0 实际打包，功能截止 `6b862b60606`）
-- 产物：测试机 217 `~/beatrice-lab/release-1.3.0/release/1.3.0/server/beatrice-release-1.3.0.tar.gz`（735,235,814 字节）
-- SHA256：`5cfdaeec8b0fd5af261c0357b3954cb260629055e9f9d98d94062be357647c08`
+- 产物：测试机 217 `~/beatrice-lab/release-1.3.0/release/1.3.0/server/beatrice-release-1.3.0.tar.gz`
+- SHA256：
+- 作废的首包：`2871c9aecbd` 打的同名包（SHA256 `5cfdaeec8b0fd5af261c0357b3954cb260629055e9f9d98d94062be357647c08`），已改名为同目录 `beatrice-release-1.3.0-superseded-2871c9ae.tar.gz`，不要交付
 - 镜像 pin：Claude Code `2.1.280`、Codex `0.158.0`；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建，镜像内 `claude --version` / `codex --version` 与 pin 一致
 - 验收：包内 12 个文件，`SHA256SUMS` 全部通过，只带三份 init 与 `alter-node-1.2.0-to-1.3.0.sql`，无 `.sh`、`.env`、CHANGELOG；manifest 只有 CP / Node 两个镜像且非 dirty。两个正式镜像按 ID 换入 lab 后，快档 62 通过、零失败零跳过（含 T-01 Claude / Codex × AWB 真实写文件），SSH T-09 两引擎 2 通过
 
@@ -34,6 +35,7 @@
 - 平台 token 只经 JSON-RPC 进 Codex 进程内存，不落用户能读的盘、不进环境变量；Codex 出口钉死在 chatgpt.com，用户改自己的 `config.toml` 带不走；agent 连不上 Codex daemon，桥上的账号类方法只放行读余量（网关模式同样生效）
 - 订阅模式下起标题等辅助调用可用，推理档取目录声明的最低档；辅助调用跟随节点代理变量，代理到不了 `chatgpt.com` 时要在 `NO_PROXY` 里放行
 - 节点要能直连 `chatgpt.com`、`auth.openai.com`
+- 节点每 5 分钟检查一次挂载的登录，剩不到 1 小时就主动续期，物理机上照常可以用 codex，不会和节点抢同一次续期；多个节点仍不要共用一份登录
 - 按 1.2.0 手册手工导入过 Codex 凭证的节点不用重导：没挂 `/codex-login` 时自动迁移继续用，建议之后改成挂载
 
 **执行节点与引擎**：
