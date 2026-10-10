@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { ArrowLeft } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { Tip } from '@/components/ui/tooltip';
 import { TAB_IDS, isSettingsTab } from '@/lib/tabLabels';
 import type { SettingsTab } from '@/lib/tabLabels';
 import { SettingsSidebarNav } from './SettingsSidebarNav';
@@ -225,24 +226,27 @@ export function SettingsView() {
       role="main"
       aria-label={t('settings.title')}
     >
-      {/* Outer container — page itself does not scroll; columns own their scroll behavior. */}
-      <div className="flex h-full min-h-0 w-full justify-start pt-7 pb-5">
+      {/* Outer container — page itself does not scroll; columns own their scroll behavior.
+          左侧保留原来的页头位置；右侧不再为页头预留 56px，贴着 46px 标题栏起排。 */}
+      <div className="flex h-full min-h-0 w-full justify-start pb-5">
         {/* Inner sidebar mirrors the main sidebar width for a stable route transition. */}
         <aside
-          className="flex h-full min-h-0 shrink-0 flex-col gap-2 overflow-y-auto pl-6 pr-4"
+          className="flex h-full min-h-0 shrink-0 flex-col gap-2 overflow-y-auto pl-6 pr-4 pt-7"
           style={{ width: menuWidth }}
           aria-label={t('settings.title')}
         >
           {/* Back navigation — gap 10, pb 18, aligned with menu items via px-3 */}
           <div className="flex items-center gap-2.5 px-3 pb-[18px]">
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              aria-label={t('settings.back')}
-              className="flex items-center justify-center text-[var(--settings-back-icon)] transition-colors hover:text-[var(--settings-back-text)]"
-            >
-              <ArrowLeft size={20} />
-            </button>
+            <Tip text={t('settings.back')} side="bottom">
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                aria-label={t('settings.back')}
+                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--settings-back-icon)] transition-[color,background-color,transform] duration-150 hover:bg-titlebar-button-hover hover:text-[var(--settings-back-text)] active:scale-[0.98]"
+              >
+                <ArrowLeft size={20} />
+              </button>
+            </Tip>
             <h1 className="text-24 font-medium leading-[1.1] text-[var(--settings-back-text)]">
               {t('settings.title')}
             </h1>
@@ -262,14 +266,13 @@ export function SettingsView() {
             Most tabs scroll as a page; Session Import uses a fixed-height workspace
             so only its candidate list scrolls and the import action stays visible.
             right padding mirrors sidebar's 24px left inset.
-            pt-[56px] pushes content top to align with the first nav tab (General),
-            skipping the "Settings" header height (h1 24/1.1 + pb-18 + gap-2 ≈ 52px).
+            右侧贴 46px 标题栏起排，不跟随左侧页头高度下移。
             scrollbar-gutter:stable —— 所有分区都预留同一滚动条槽位；即使
             Session Import 自身不滚动，也要保持与普通滚动页相同的内容宽度。 */}
         <div
           ref={contentScrollRef}
           className={cn(
-            'flex h-full min-h-0 min-w-0 flex-1 flex-col pl-4 pr-6 pt-[56px] [scrollbar-gutter:stable]',
+            'flex h-full min-h-0 min-w-0 flex-1 flex-col pl-4 pr-6 [scrollbar-gutter:stable]',
             activeTab === 'import' ? 'overflow-hidden' : 'overflow-y-auto',
           )}
         >
