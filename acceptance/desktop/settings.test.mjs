@@ -241,3 +241,19 @@ test(acc.case('D-69', '模型供应商、用量历史的标题下不再有说明
   await page.getByText('时间范围', { exact: false }).first().waitFor();
   assert.equal(await page.getByText(/你在 Beatrice 里产生的 token 用量/).count(), 0, '用量历史仍有说明小字');
 });
+
+test(acc.case('D-70', '模型供应商、用量历史的标题和其他设置页落在同一高度'), async () => {
+  const titleY = async (tab, name) => {
+    await go(page, `#/settings?tab=${tab}`);
+    const h = page.locator('[role="tabpanel"] h2').filter({ hasText: name }).first();
+    await h.waitFor();
+    await page.waitForTimeout(300); // 等分区淡入跑完
+    return (await h.boundingBox()).y;
+  };
+  await closeMenus(page);
+  const base = await titleY('shortcuts', '键盘快捷键');
+  for (const [tab, name] of [['providers', '模型目录'], ['usage', '用量历史']]) {
+    const y = await titleY(tab, name);
+    assert.ok(Math.abs(y - base) <= 1, `${name} 标题 y=${y}，键盘快捷键标题 y=${base}`);
+  }
+});
