@@ -110,7 +110,7 @@ class _LoginDirCase(unittest.TestCase):
             {codex_auth.LOGIN_DIR_ENV: str(self.home), "AWB_CODEX_BIN": str(fake)},
         )
         self._env.start()
-        codex_auth._clear_usage_cache()
+        codex_auth.clear_usage_cache()
 
     def tearDown(self) -> None:
         self._env.stop()

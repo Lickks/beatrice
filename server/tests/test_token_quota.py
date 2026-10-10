@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from awb_common.admin import platform_settings as platset
+from awb_common.engine import codex_auth
 from awb_common.quota import token as token_quota
 from awb_node.session.ccmgr import _TOKEN_GATED_METHODS
 from awb_common.store.types import Operator
@@ -23,8 +24,10 @@ def _clean_settings_state():
     env_bak = os.environ.get("AWB_TOKEN_QUOTA_5H")
     os.environ.pop("AWB_TOKEN_QUOTA_5H", None)
     platset.configure(store=None, settings=None)
+    codex_auth.clear_usage_cache()
     yield
     platset.configure(store=None, settings=None)
+    codex_auth.clear_usage_cache()
     if env_bak is None:
         os.environ.pop("AWB_TOKEN_QUOTA_5H", None)
     else:
@@ -145,6 +148,63 @@ def test_window_ignores_reset_time_outside_the_window() -> None:
     assert datetime.fromisoformat(start_iso) < datetime.now(
         datetime.fromisoformat(start_iso).tzinfo
     )
+
+
+def _cache_codex_usage(resets_in_sec: float, *, window_sec: int = 18000) -> int:
+    """往 Codex 订阅余量缓存里塞一份 rateLimits，返回主窗口的重置时刻。"""
+    resets_at = int(time.time() + resets_in_sec)
+    codex_auth._store_usage(
+        {
+            "rateLimits": {
+                "primary": {"usedPercent": 12, "windowDurationMins": window_sec // 60, "resetsAt": resets_at},
+                "secondary": {"usedPercent": 3, "windowDurationMins": 10080, "resetsAt": resets_at + 86400},
+            }
+        }
+    )
+    return resets_at
+
+
+def test_window_aligns_to_codex_subscription_when_claude_has_none() -> None:
+    resets_at = _cache_codex_usage(3600)
+    start_iso, got = token_quota.current_window({"available": False})
+    assert got == resets_at
+    elapsed = datetime.now(datetime.fromisoformat(start_iso).tzinfo) - datetime.fromisoformat(start_iso)
+    assert timedelta(hours=3, minutes=50) < elapsed < timedelta(hours=4, minutes=10)
+
+
+def test_window_prefers_claude_subscription_over_codex() -> None:
+    _cache_codex_usage(3600)
+    snap = _snapshot(7200)
+    assert token_quota.current_window(snap)[1] == snap["fiveHour"]["resetsAt"]
+
+
+def test_window_skips_stale_claude_reset_and_uses_codex() -> None:
+    resets_at = _cache_codex_usage(3600)
+    assert token_quota.current_window(_snapshot(3 * 86400))[1] == resets_at
+
+
+def test_window_ignores_codex_window_that_is_not_5h() -> None:
+    _cache_codex_usage(3600, window_sec=7 * 86400)
+    assert token_quota.current_window({"available": False})[1] is None
+
+
+def test_codex_mode_switch_drops_cached_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_common.engine import ENGINE_CODEX, engine_auth
+
+    class _ModeStore:
+        def __init__(self) -> None:
+            self.rows: dict[str, Any] = {}
+
+        def get_platform_setting(self, key: str) -> Any:
+            return self.rows.get(key)
+
+        def set_platform_setting(self, key: str, value: Any, *, updated_by: str | None = None) -> None:
+            self.rows[key] = value
+
+    _cache_codex_usage(3600)
+    monkeypatch.setattr(engine_auth, "_store", _ModeStore())
+    engine_auth.set_mode("gateway", engine=ENGINE_CODEX)
+    assert token_quota.current_window({"available": False})[1] is None
 
 
 # --- 拦截 ----------------------------------------------------------------- #

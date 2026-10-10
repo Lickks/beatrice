@@ -321,7 +321,7 @@ def refresh(*, stale_access_token: str | None) -> dict[str, Any] | None:
             _fingerprint(before["accessToken"]),
             _fingerprint(after["accessToken"]),
         )
-        _clear_usage_cache()
+        clear_usage_cache()
         return after
 
 
@@ -474,7 +474,7 @@ def clear() -> None:
         auth_json_path().unlink()
     except FileNotFoundError:
         pass
-    _clear_usage_cache()
+    clear_usage_cache()
 
 
 # ── Subscription usage (rate limits) ─────────────────────────────────────
@@ -484,7 +484,7 @@ _usage_cache: tuple[float, dict[str, Any]] | None = None
 _usage_fail_until = 0.0
 
 
-def _clear_usage_cache() -> None:
+def clear_usage_cache() -> None:
     global _usage_cache, _usage_fail_until
     with _usage_lock:
         _usage_cache = None
@@ -543,6 +543,16 @@ def _window_reset_passed(usage: dict[str, Any]) -> bool:
         isinstance(w, dict) and isinstance(w.get("reset_at"), (int, float)) and w["reset_at"] <= now
         for w in (limits.get("primary_window"), limits.get("secondary_window"))
     )
+
+
+def cached_usage_snapshot() -> dict[str, Any] | None:
+    """Cached subscription usage only — never spawns codex; None when nothing is cached.
+
+    The token quota gate sits on the send hot path and only rides on the cache the
+    desktop's periodic ``codex_subscription_usage`` poll fills.
+    """
+    with _usage_lock:
+        return _usage_cache[1] if _usage_cache is not None else None
 
 
 def usage_snapshot() -> dict[str, Any] | None:

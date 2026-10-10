@@ -482,6 +482,11 @@ def set_mode(mode: str, *, engine: str = ENGINE_CLAUDE, actor: str = "admin") ->
     from awb_common.engine import models as modelsmod
 
     modelsmod.invalidate_model_catalogs()
+    if engine == ENGINE_CODEX:
+        from awb_common.engine import codex_auth
+
+        # 个人额度的 5 小时窗口会借这份缓存对齐；切走订阅后不能再拿旧窗口顶上。
+        codex_auth.clear_usage_cache()
     return mode
 
 
