@@ -505,6 +505,36 @@
         "hint": "侧边栏主列表（置顶以外）的显示形态：文字为紧凑单行，列表为带预览的两行。",
         "aria": "切换任务列表显示方式"
       },
+      "wallpaper": {
+        "title": "壁纸",
+        "description": "为整个应用选择 {{appName}} 场景、自己的图片或视频，主题保持独立。",
+        "reset": "恢复默认",
+        "aria": "壁纸选择",
+        "nonePreview": "无",
+        "options": {
+          "none": "无",
+          "cindy-window": "{{appName}} · 蔷薇庭园",
+          "cindy-studio": "{{appName}} · 肖像大厅",
+          "cindy-dream": "{{appName}} · 黄金乡",
+          "custom": "自定义壁纸"
+        },
+        "visibilityLabel": "壁纸可见度",
+        "visibilityHint": "0% 隐藏壁纸，100% 完全显示壁纸。",
+        "blurLabel": "壁纸模糊",
+        "blurHint": "仅模糊壁纸，0 为关闭。动态壁纸开启模糊后会增加显卡负载。",
+        "motionLabel": "展示方式",
+        "motionHint": "默认静态；动态在窗口隐藏时暂停，并遵循系统减少动效设置。",
+        "motionStatic": "静态",
+        "motionDynamic": "动态",
+        "customChoose": "选择壁纸",
+        "customReplace": "替换壁纸",
+        "customRemove": "移除壁纸",
+        "customBusy": "处理中…",
+        "customPlaybackFailed": "无法播放此视频，请选择使用 H.264 编码的 MP4 视频。",
+        "customHint": "PNG、JPEG、WebP 图片最大 20 MB，MP4 视频最大 100 MB。仅保存在此设备，视频在动态模式下静音循环播放。",
+        "customInvalid": "请选择有效的 PNG、JPEG 或 WebP 图片(不超过 20 MB、4000 万像素)，或不超过 100 MB 的 MP4 视频。",
+        "customFailed": "未能保存壁纸，请重试。"
+      },
       "layout": {
         "label": "面板布局",
         "hint": "面板位置和宽度会保留到下次启动。如果布局变得难以使用，可以恢复默认排列。",

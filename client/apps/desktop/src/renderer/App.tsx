@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { useCloseWindowFallbackShortcut } from '@/hooks/useCloseWindowShortcut';
 import { useDisableContextMenu } from '@/hooks/useDisableContextMenu';
 import { ThemeProvider } from '@/hooks/useTheme';
+import { WallpaperSettingsProvider } from '@/hooks/useWallpaperSettings';
 import { FontSettingsProvider } from '@/hooks/useFontSettings';
 import { LocaleProvider } from '@/hooks/useLocale';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
@@ -339,6 +340,7 @@ export function App() {
   return (
     <ThemeProvider>
       <FontSettingsProvider>
+        <WallpaperSettingsProvider>
         <LocaleProvider>
           <ConfirmDialogProvider>
             <EnvCheckProvider>
@@ -387,6 +389,7 @@ export function App() {
             </EnvCheckProvider>
           </ConfirmDialogProvider>
         </LocaleProvider>
+        </WallpaperSettingsProvider>
       </FontSettingsProvider>
     </ThemeProvider>
   );

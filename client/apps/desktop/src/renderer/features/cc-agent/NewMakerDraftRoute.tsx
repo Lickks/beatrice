@@ -5252,7 +5252,7 @@ export function NewMakerDraftRoute() {
         <main
           data-testid="create-agent-main"
           className={cn(
-            'relative flex h-full min-w-0 w-full flex-col items-center justify-start',
+            'app-wallpaper-surface relative flex h-full min-w-0 w-full flex-col items-center justify-start',
             // 引导卡比快速开始高一截:收紧顶部留白并允许纵向滚动,否则外壳
             // overflow-hidden 会把卡片下半截裁在视口外(2026-07-24 用户实测)。
             showProviderOnboardingCard && 'overflow-y-auto pb-8',

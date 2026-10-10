@@ -91,6 +91,42 @@
       "note": "Anthropic Messages API / wire protocol 的用户可见名称。四语统一保留官方英文名称，避免与普通的“消息”概念混译；先登记为 proposed，待产品术语评审后固化。"
     },
     {
+      "id": "wallpaper",
+      "status": "proposed",
+      "en": "Wallpaper",
+      "translations": {
+        "zh-CN": "壁纸",
+        "zh-TW": "桌布",
+        "ja": "壁紙",
+        "ko": "배경화면"
+      },
+      "note": "Desktop appearance setting for an in-app visual background layer."
+    },
+    {
+      "id": "wallpaper-visibility",
+      "status": "proposed",
+      "en": "Wallpaper Visibility",
+      "translations": {
+        "zh-CN": "壁纸可见度",
+        "zh-TW": "桌布可見度",
+        "ja": "壁紙の表示濃度",
+        "ko": "배경화면 표시 강도"
+      },
+      "note": "壁纸背景层的实际可见程度，0% 隐藏，100% 原样显示；不改变文字或控件的不透明度。"
+    },
+    {
+      "id": "wallpaper-blur",
+      "status": "proposed",
+      "en": "Wallpaper Blur",
+      "translations": {
+        "zh-CN": "壁纸模糊",
+        "zh-TW": "桌布模糊",
+        "ja": "壁紙のぼかし",
+        "ko": "배경화면 흐림"
+      },
+      "note": "仅使应用壁纸柔化，不模糊文字或控件；0 为关闭，按用户选择应用于静态图片和视频。"
+    },
+    {
       "id": "wechat",
       "status": "proposed",
       "en": "WeChat",

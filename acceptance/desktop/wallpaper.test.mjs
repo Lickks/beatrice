@@ -1,0 +1,97 @@
+// 壁纸：D-62 选内置壁纸后整个应用背后出现，恢复默认回到「无」；D-63 可见度与模糊调完切页回来仍保持。
+import assert from 'node:assert/strict';
+import { acc, after, app, before, closeMenus, go, detach, test } from './desktop.mjs';
+
+let page;
+let original;
+before(async () => {
+  ({ page } = await app());
+  // 壁纸是本机全局外观设置：开跑前记下原值，收尾按原值放回。
+  original = await page.evaluate(() => window.electronAPI.appearanceSettings.getSync());
+  assert.ok(original, '准备失败：读不到本机外观设置');
+});
+after(async () => {
+  try {
+    if (page && original) {
+      await page.evaluate((o) => window.electronAPI.appearanceSettings.setPatch({
+        wallpaperId: o.wallpaperId,
+        wallpaperMotion: o.wallpaperMotion,
+        wallpaperOverlay: o.wallpaperOverlay,
+        wallpaperVisibility: o.wallpaperVisibility ?? null,
+        wallpaperBlur: o.wallpaperBlur ?? null,
+      }), original);
+    }
+  } finally {
+    await detach();
+  }
+});
+
+const SETTINGS = '#/settings?tab=general';
+const SCENE = 'Beatrice · 蔷薇庭园';
+
+const option = (name) => page.getByRole('radio', { name, exact: true });
+const slider = (name) => page.getByRole('slider', { name, exact: true });
+const htmlData = (key) => page.evaluate((k) => document.documentElement.dataset[k] ?? null, key);
+const valueNow = async (name) => Number(await slider(name).getAttribute('aria-valuenow'));
+
+async function openSettings() {
+  await closeMenus(page);
+  await go(page, SETTINGS);
+  await option('无').waitFor();
+}
+
+async function waitFor(fn, expected, label) {
+  const deadline = Date.now() + 10_000;
+  let last;
+  while (Date.now() < deadline) {
+    last = await fn();
+    if (last === expected) return;
+    await page.waitForTimeout(200);
+  }
+  assert.equal(last, expected, label);
+}
+
+test(acc.case('D-62', '选内置壁纸后整个应用背后出现，恢复默认回到「无」'), async () => {
+  await openSettings();
+  await option(SCENE).click();
+  await waitFor(() => option(SCENE).getAttribute('aria-checked'), 'true', '点了蔷薇庭园却没有选中');
+  await waitFor(() => htmlData('wallpaperActive'), 'true', '选了壁纸，应用背景没有切到壁纸');
+  const image = await page.evaluate(() =>
+    document.documentElement.style.getPropertyValue('--app-wallpaper-image'));
+  assert.match(image, /cindy-window/, `壁纸图片不是蔷薇庭园：${image}`);
+
+  // 切到别的页面，壁纸是整个应用的背景，不只在设置页。
+  await go(page, '#/cc-agent/new');
+  await waitFor(() => htmlData('wallpaperActive'), 'true', '离开设置页后壁纸消失了');
+  await openSettings();
+  assert.equal(await option(SCENE).getAttribute('aria-checked'), 'true', '回到设置后蔷薇庭园不是选中态');
+
+  await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await waitFor(() => option('无').getAttribute('aria-checked'), 'true', '恢复默认后没有回到「无」');
+  await waitFor(() => htmlData('wallpaperActive'), null, '恢复默认后背景仍是壁纸');
+});
+
+test(acc.case('D-63', '壁纸可见度与模糊调完切页回来仍保持'), async () => {
+  await openSettings();
+  await option('无').click();
+  await waitFor(async () => (await slider('壁纸模糊').getAttribute('data-disabled')) !== null, true,
+    '选「无」时模糊滑杆仍可用');
+
+  await option(SCENE).click();
+  await waitFor(() => htmlData('wallpaperActive'), 'true', '选了壁纸，应用背景没有切到壁纸');
+  await slider('壁纸可见度').focus();
+  await page.keyboard.press('End');
+  await slider('壁纸模糊').focus();
+  await page.keyboard.press('Home');
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
+  await waitFor(() => valueNow('壁纸可见度'), 1, '可见度没有拉到 100%');
+  await waitFor(() => valueNow('壁纸模糊'), 3, '模糊没有调到 3');
+  await page.getByText('100%', { exact: true }).first().waitFor();
+  await waitFor(() => htmlData('wallpaperBlur'), 'true', '模糊调到 3 后壁纸没有被模糊');
+
+  await go(page, '#/cc-agent/new');
+  await openSettings();
+  await waitFor(() => valueNow('壁纸可见度'), 1, '切页回来可见度没保持 100%');
+  await waitFor(() => valueNow('壁纸模糊'), 3, '切页回来模糊没保持 3');
+  await waitFor(() => htmlData('wallpaperBlur'), 'true', '切页回来壁纸不再模糊');
+});
