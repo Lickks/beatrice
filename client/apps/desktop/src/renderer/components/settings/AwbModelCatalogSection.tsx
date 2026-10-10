@@ -88,7 +88,8 @@ export function AwbModelCatalogSection() {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      {/* 顶对齐：标题要和其他设置页的标题落在同一高度，不被右侧引擎切换带下去。 */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2
             id="settings-search-awb-model-catalog"
