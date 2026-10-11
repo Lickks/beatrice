@@ -122,6 +122,7 @@ import {
 import { buildClaudeFlagSettings, resolveClaudeMemoryOverride } from './flag-settings.js';
 import {
   buildClaudeAskUserQuestionCallerProvenanceHooks,
+  buildClaudeDisallowedTools,
   buildClaudeOrcaCallerProvenanceHooks,
   buildClaudeLocalToolGuardHooks,
   buildClaudeRemoteOrcaCallerGuards,
@@ -1431,6 +1432,11 @@ export class ClaudeCodeAgent extends BaseAgent {
       : this.deps.claudeMcpAskModeTools?.length
         ? [...this.deps.claudeMcpAskModeTools]
         : undefined;
+    // 与 Beatrice 重复且结果在 Beatrice 里看不到的 Claude 自带工具(host 路由表决定)。
+    // 启动时快照, 整条会话不变。
+    const claudeDisallowedTools = buildClaudeDisallowedTools(
+      reviewMode ? undefined : this.deps.capabilityRouting,
+    );
     /**
      * 本 session 实际注册进 SDK 的 MCP server 名, 由 buildMcpServers 写入。
      * canUseTool 用它把 `mcp__<server>__<tool>` 归属到唯一 server; 空集合时
@@ -3089,6 +3095,9 @@ export class ClaudeCodeAgent extends BaseAgent {
           ...(claudeMcpAskModeTools
             ? { mcpAskModeTools: [...claudeMcpAskModeTools] }
             : {}),
+          ...(claudeDisallowedTools.length > 0
+            ? { disallowedTools: [...claudeDisallowedTools] }
+            : {}),
           ...(remoteToolGuards.length > 0
             ? { toolGuards: remoteToolGuards }
             : {}),
@@ -3686,6 +3695,10 @@ export class ClaudeCodeAgent extends BaseAgent {
           // permissionMode=auto 时再调用远程安全分类器。动态聚合入口不在列表中。
           ...(claudeAllowedTools ? { allowedTools: [...claudeAllowedTools] } : {}),
           canUseTool,
+          // host 路由表关闭的 Claude 自带工具(见 claudeDisallowedTools)。
+          ...(claudeDisallowedTools.length > 0
+            ? { disallowedTools: [...claudeDisallowedTools] }
+            : {}),
           settingSources: reviewMode ? [] : ['user', 'project', 'local'],
           // Settings (SDK "flag settings" 层, 优先级最高 — 覆盖 user/project/local 文件层):
           //  - showThinkingSummaries        : reasoning summary 展示开关
