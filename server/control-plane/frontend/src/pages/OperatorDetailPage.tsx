@@ -137,7 +137,7 @@ export default function OperatorDetailPage() {
     {tab === "node" && <>
         <section className="panel">
           <h3>迁移到其它节点</h3>
-          <p className="resource-warning">迁移期间该账号不可用，请先让用户停掉正在跑的会话。源节点数据会保留，确认无误后再清理。</p>
+          <p className="resource-warning">迁移一开始该账号就会断开，正在跑的任务会被停掉，请先通知用户；迁完客户端自动连到新节点。源节点数据会保留，确认无误后再清理。</p>
           <div className="node-assignment-form">
             <NodeSelect nodes={nodes} value={currentTarget} onChange={setHomeNodeId} required disabled={migrationBusy} />
             <button className="secondary" disabled={migrationBusy || !currentTarget || currentTarget === operator.home_node_id} onClick={() => void runMigrationPlan(currentTarget)}>预检</button>
@@ -145,13 +145,14 @@ export default function OperatorDetailPage() {
           </div>
           {plan && <div style={{ marginTop: ".6rem" }}>
             {blockers.length > 0
-              ? <p className="err">预检未通过：{blockers.map((b) => ({ already_on_target_node: "目标节点与当前节点相同", source_node_offline: "源节点离线", target_node_offline: "目标节点离线", source_config_not_applied: "源节点配置未同步完成", target_config_not_applied: "目标节点配置未同步完成", source_node_missing: "源节点不存在", target_node_missing: "目标节点不存在", operators_root_mismatch: "两节点账号目录根不一致（会导致会话无法续聊）", target_node_required: "请选择目标节点" } as Record<string, string>)[b] || b).join("；")}</p>
-              : <p className="ok">预检通过，可以开始迁移。</p>}
+              ? <p className="err">预检未通过：{blockers.map((b) => ({ already_on_target_node: "目标节点与当前节点相同", source_node_offline: "源节点离线", target_node_offline: "目标节点离线", source_config_not_applied: "源节点配置未同步完成", target_config_not_applied: "目标节点配置未同步完成", source_node_missing: "源节点不存在", target_node_missing: "目标节点不存在", operators_root_mismatch: "两节点账号目录根不一致（会导致会话无法续聊）", target_node_required: "请选择目标节点", source_disk_insufficient: "源节点磁盘不够放导出归档", control_plane_disk_insufficient: "控制面磁盘不够中转归档", target_disk_insufficient: "目标节点磁盘不够（要放归档与解包，约两倍账号体积）" } as Record<string, string>)[b] || b).join("；")}</p>
+              : <p className="ok">预检通过，可以开始迁移。{typeof plan.user_bytes === "number" ? `账号数据约 ${bytes(plan.user_bytes)}。` : ""}</p>}
+            {plan.warnings.includes("disk_check_unavailable") && <p className="muted">节点版本较旧，没能检查磁盘空间，请自行确认目标节点空间充足。</p>}
           </div>}
           {migration && <div style={{ marginTop: ".75rem" }}>
             <dl className="node-facts">
               <div><dt>状态</dt><dd><span className={`badge ${migration.state === "succeeded" ? "ok" : migration.state === "failed" ? "danger" : "warn"}`}>{migration.state === "succeeded" ? "已完成" : migration.state === "failed" ? "失败" : "进行中"}</span></dd></div>
-              <div><dt>阶段</dt><dd>{{ preflight: "预检", freeze: "停源运行时", export: "导出源数据", fetch: "传输到控制面", provision: "目标节点供给账号", import: "落盘到目标节点", verify: "校验", flip: "切换归属", evict: "驱逐源连接", done: "完成" }[migration.phase] || migration.phase}</dd></div>
+              <div><dt>阶段</dt><dd>{{ preflight: "预检", freeze: "冻结账号（断开连接）", export: "导出源数据", fetch: "传输到控制面", provision: "目标节点供给账号", import: "落盘到目标节点", verify: "校验", flip: "切换归属", evict: "驱逐源连接", done: "完成" }[migration.phase] || migration.phase}</dd></div>
               <div><dt>源 → 目标</dt><dd>{nodeLabel(migration.source_node_id)} → {nodeLabel(migration.target_node_id)}</dd></div>
               <div><dt>归档大小</dt><dd>{migration.payload_bytes ? bytes(migration.payload_bytes) : "-"}</dd></div>
               <div><dt>开始</dt><dd>{time(migration.created_at)}</dd></div>
