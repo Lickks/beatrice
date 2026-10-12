@@ -8,11 +8,12 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const logWarn = vi.hoisted(() => vi.fn());
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: logWarn,
     error: vi.fn(),
   }),
 }));
@@ -105,6 +106,17 @@ describe('handleDesktopMcpStream', () => {
     const pushResult = await handleDesktopMcpStream({ sessionId: 's1', server: 'echo-server', op: 'push', line: 'x' });
     expect(pushResult).toEqual({ ok: false, errorCode: 'STREAM_CLOSED', message: expect.any(String) });
     disposeCustomMcpStreamSession('s1');
+  });
+
+  it('a command that cannot start is reported as STREAM_CLOSED and logged, not silently dropped', async () => {
+    setCustomStdioMcpResolver((name) => (name === 'ghost-cmd' ? { command: 'acc-no-such-command-xyz' } : undefined));
+    const result = await handleDesktopMcpStream({ sessionId: 's-missing', server: 'ghost-cmd', op: 'pull' });
+    expect(result).toEqual({ ok: false, errorCode: 'STREAM_CLOSED', message: expect.stringContaining('本机进程启动失败') });
+    expect(logWarn).toHaveBeenCalledWith(
+      'custom stdio mcp failed to start',
+      expect.objectContaining({ server: 'ghost-cmd', command: 'acc-no-such-command-xyz' }),
+    );
+    disposeCustomMcpStreamSession('s-missing');
   });
 
   it('disposeCustomMcpStreamSession kills the process and a later call spawns a fresh one', async () => {

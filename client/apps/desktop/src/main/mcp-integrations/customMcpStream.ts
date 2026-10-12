@@ -14,8 +14,13 @@
  * 保真度等于本机直连。
  */
 
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
+
+// 和官方 MCP SDK 的 StdioClientTransport 一样用 cross-spawn:Windows 上用户照文档
+// 写的 `npx` / `pnpm` 其实是 .cmd 包装,裸 spawn 找不到(ENOENT)、写成 npx.cmd 又被
+// Node 拒绝(EINVAL),cross-spawn 按 PATHEXT 解析并经 cmd.exe 转义参数去起。
+import spawn from 'cross-spawn';
 
 import { MCP_STREAM_PULL_TIMEOUT_MS, type McpStreamParams, type McpStreamResult } from '@cindy/maker-cc-manager';
 
@@ -84,7 +89,7 @@ function spawnEntry(sessionId: string, server: string, config: CustomStdioMcpCon
   const child = spawn(config.command, config.args ?? [], {
     env: { ...process.env, ...(config.env ?? {}) },
     stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  }) as ChildProcessWithoutNullStreams;
   const entry: StreamEntry = { child, pending: [], waiter: null, closed: false, closeReason: '' };
 
   const rl = readline.createInterface({ input: child.stdout });
@@ -107,9 +112,11 @@ function spawnEntry(sessionId: string, server: string, config: CustomStdioMcpCon
   });
 
   child.on('exit', (code, signal) => {
+    if (!entry.closed) log.info('custom stdio mcp exited', { sessionId, server, code, signal });
     closeEntry(entry, `本机进程已退出(code=${code ?? 'null'}, signal=${signal ?? 'null'})`);
   });
   child.on('error', (err) => {
+    log.warn('custom stdio mcp failed to start', { sessionId, server, command: config.command, error: err.message });
     closeEntry(entry, `本机进程启动失败: ${err.message}`);
   });
 
