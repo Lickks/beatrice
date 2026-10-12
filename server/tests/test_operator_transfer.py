@@ -7,6 +7,8 @@ L1 层。行导入导出走的是真 :class:`Store` 的 mixin 代码，只把底
 
 from __future__ import annotations
 
+import os
+import stat
 import tarfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -763,3 +765,128 @@ def test_orphan_cleanup_only_removes_inactive_operators_unknown_to_control_plane
     assert {op.name for op in store.list_operators()} == {live.name, moved.name, suspended.name}
     with pytest.raises(Exception):
         ops.orphan_cleanup({"known": []})
+
+
+def _round_trip(tmp_path: Path, seed) -> tuple[dict, dict, Path]:
+    """源节点按 ``seed`` 造树 → 导出 → 目标节点导入，返回 (export, import, 目标根)。"""
+    store_src = sqlite_node_store(tmp_path / "src" / "operators")
+    source = _make_operator(store_src, "mia", uid=30020)
+    seed(Path(source.personal_root))
+    export = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock()).export(source)
+
+    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+    target = _make_operator(store_dst, "mia", uid=30021)
+    imported = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), MagicMock()).import_archive(
+        target, archive_path=export["archive_path"], sha256=export["sha256"]
+    )
+    return export, imported, Path(target.personal_root)
+
+
+def test_import_keeps_venv_symlinks_exec_bits_and_mtimes(tmp_path: Path) -> None:
+    """venv 的绝对路径软链、可执行位、修改时间都要原样落到目标节点。
+
+    丢了软链整单迁移失败；丢了可执行位，脚本跑不起来、git 仓库因 filemode 整片变脏。"""
+
+    def seed(root: Path) -> None:
+        _seed_tree(root)
+        ws = root / "workspaces" / "default"
+        (ws / ".venv" / "bin").mkdir(parents=True)
+        os.symlink("/usr/bin/python3", ws / ".venv" / "bin" / "python")
+        os.symlink("../../../../../../usr/lib", ws / ".venv" / "lib-escape")
+        os.symlink(str(ws / "README.md"), root / "home" / "abs-into-workspace")
+        script = ws / "gradlew"
+        script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+        script.chmod(0o755)
+        os.utime(script, (1_600_000_000, 1_600_000_000))
+        frozen = ws / "modcache"
+        frozen.mkdir()
+        (frozen / "pinned.go").write_text("package x", encoding="utf-8")
+        (frozen / "pinned.go").chmod(0o444)
+        frozen.chmod(0o555)
+        os.mkfifo(ws / "agent.fifo")
+
+    export, imported, troot = _round_trip(tmp_path, seed)
+    ws = troot / "workspaces" / "default"
+    try:
+        assert os.readlink(ws / ".venv" / "bin" / "python") == "/usr/bin/python3"
+        assert os.readlink(ws / ".venv" / "lib-escape") == "../../../../../../usr/lib"
+        assert os.readlink(troot / "home" / "abs-into-workspace").endswith("workspaces/default/README.md")
+        script = ws / "gradlew"
+        assert stat.S_IMODE(script.stat().st_mode) == 0o755
+        assert int(script.stat().st_mtime) == 1_600_000_000
+        assert stat.S_IMODE((ws / "modcache").stat().st_mode) == 0o555
+        assert stat.S_IMODE((ws / "modcache" / "pinned.go").stat().st_mode) == 0o444
+        # 管道是运行态：导出时跳过，而不是让导入侧整单拒收
+        assert not (ws / "agent.fifo").exists()
+        assert imported["files_total"] == export["files"]
+    finally:
+        (ws / "modcache").chmod(0o755)
+
+
+def test_import_carries_state_user_settings_and_drops_stale_state(tmp_path: Path) -> None:
+    """``state`` 里的用户设置（Codex 智能子代理开关）跟着搬；目标节点上次留下的旧绑定被替换掉。"""
+
+    def seed(root: Path) -> None:
+        _seed_tree(root)
+        (root / "state" / "codex").mkdir(parents=True, exist_ok=True)
+        (root / "state" / "codex" / "smart-subagent.json").write_text('{"enabled": true}', encoding="utf-8")
+        (root / "state" / "codex" / "op.sock").write_text("runtime", encoding="utf-8")
+
+    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+    stale = store_dst.operators_root / "mia" / "state" / "ssh" / "targets"
+    stale.mkdir(parents=True)
+    (stale / "old-sess.json").write_text('{"host":"stale"}', encoding="utf-8")
+
+    _export, _imported, troot = _round_trip(tmp_path, seed)
+    assert (troot / "state" / "codex" / "smart-subagent.json").read_text(encoding="utf-8") == '{"enabled": true}'
+    assert not (troot / "state" / "codex" / "op.sock").exists()
+    assert (troot / "state" / "ssh" / "targets" / "sess-1.json").is_file()
+    assert not (troot / "state" / "ssh" / "targets" / "old-sess.json").exists()
+
+
+def _evil_archive(path: Path, build) -> Path:
+    import io
+    import json as _json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(path, "w:gz") as tar:
+        payload = _json.dumps({"version": 1, "personal_root": "/data/operators/eve", "rows": {}}).encode()
+        info = tarfile.TarInfo(MANIFEST_NAME)
+        info.size = len(payload)
+        tar.addfile(info, io.BytesIO(payload))
+
+        def link(name: str, target: str, kind: bytes = tarfile.SYMTYPE) -> None:
+            member = tarfile.TarInfo(name)
+            member.type = kind
+            member.linkname = target
+            tar.addfile(member)
+
+        def file(name: str, content: bytes = b"pwned") -> None:
+            member = tarfile.TarInfo(name)
+            member.size = len(content)
+            tar.addfile(member, io.BytesIO(content))
+
+        build(link, file)
+    return path
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        # 先放一条指向系统目录的软链，再借它把文件写到 staging 外面
+        lambda link, file: (link("home/etc", "/etc"), file("home/etc/cron.d/x")),
+        # 硬链指向软链：tarfile 建硬链会跟随软链，等于把系统文件拉进来再 chown 给用户
+        lambda link, file: (link("home/shadow", "/etc/shadow"), link("home/grab", "home/shadow", tarfile.LNKTYPE)),
+        # 硬链指向归档里不存在 / 还没出现的文件
+        lambda link, file: link("home/grab", "etc/passwd", tarfile.LNKTYPE),
+    ],
+    ids=["through-symlink", "hardlink-to-symlink", "hardlink-outside"],
+)
+def test_import_rejects_archives_that_write_through_links(tmp_path: Path, build) -> None:
+    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+    target = _make_operator(store_dst, "eve")
+    data = tmp_path / "dst" / "data"
+    evil = _evil_archive(data / "transfer" / "evil.tar.gz", build)
+    with pytest.raises(TransferError) as exc:
+        OperatorTransfer(store_dst, _settings(data), MagicMock()).import_archive(target, archive_path=str(evil))
+    assert exc.value.code == "transfer_unsafe_member"

@@ -3,9 +3,9 @@
 这一层负责文件树，账本行交给 ``store/transfer.py``。两件事必须同时做对，少一半
 会静默坏掉：只搬文件不搬行 → 侧栏空空；只搬行不搬文件 → 会话点进去没内容。
 
-搬什么：``personal_root`` 下的 ``home/``、``workspaces/``，以及 ``state/ssh/targets/``
-（会话到 SSH 主机的绑定）。**不搬**运行态（``state/{ccmgr,codex,tmux-logs}``、
-``home/tmp/``）和派生凭据（``codex-home/auth.json``）——后者由目标节点按平台订阅
+搬什么：``personal_root`` 下的 ``home/``、``workspaces/``，以及 ``state/`` 里的用户数据
+（``_STATE_KEEP`` 列的那几项）。**不搬**运行态（``state/{ccmgr,tmux-logs}``、codex 的
+socket、``home/tmp/``）、套接字/管道这类特殊文件，和派生凭据（``codex-home/auth.json``）——后者由目标节点按平台订阅
 重新派生；搬过去等于复制认证目录，违反隔离不变量第 13 条。
 
 注意 ``home/.xdt-server/v1/claude-home/projects``（Claude transcript）与
@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import tarfile
 import uuid
 from pathlib import Path
@@ -50,11 +51,15 @@ _HOME_EXCLUDES = frozenset(
     }
 )
 
-#: ``state`` 下唯一要搬的子路径。cc-mgr / codex / tmux 的运行态 socket、日志
-#: 都不搬——目标节点重建即可。
-_STATE_KEEP_PREFIX = "state/ssh/targets"
+#: ``state`` 下要搬的用户数据：会话到 SSH 主机的绑定、Codex 智能子代理开关。cc-mgr /
+#: codex / tmux 的运行态 socket、日志都不搬——目标节点重建即可。落盘时逐项整体替换，
+#: 迁回曾经待过的节点也不会残留上次的旧绑定。
+_STATE_KEEP = (
+    "state/ssh/targets",
+    "state/codex/smart-subagent.json",
+)
 
-#: 归档总体积上限（解压后的文件字节数）。预检在控制面侧估过磁盘，这里是兜底，
+#: 归档总体积上限（解压后的文件字节数）。预检在控制面侧按账号体积查过磁盘，这里是兜底，
 #: 防止一个损坏/伪造的归档把目标节点磁盘撑爆。
 DEFAULT_MAX_BYTES = 64 * 1024 * 1024 * 1024
 
@@ -73,6 +78,16 @@ def _excluded(rel_posix: str) -> bool:
     return any(rel_posix.startswith(item + "/") for item in _HOME_EXCLUDES)
 
 
+def _archivable(path: Path) -> bool:
+    """只收目录、普通文件、软链。套接字、管道、设备是运行态，搬过去也用不了，
+    而且导入侧会拒收——收进来只会让整单迁移失败。"""
+    try:
+        mode = path.lstat().st_mode
+    except OSError:
+        return False
+    return stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)
+
+
 def _collect_members(personal_root: Path) -> list[tuple[Path, str]]:
     """列出要进归档的成员：``(绝对路径, 归档内相对 posix 名)``。
 
@@ -80,6 +95,10 @@ def _collect_members(personal_root: Path) -> list[tuple[Path, str]]:
     成员顺序，便于比对）。
     """
     members: list[tuple[Path, str]] = []
+
+    def add(path: Path, rel: str) -> None:
+        if _archivable(path):
+            members.append((path, rel))
 
     def walk(base_rel: str) -> None:
         base = personal_root / base_rel
@@ -91,7 +110,7 @@ def _collect_members(personal_root: Path) -> list[tuple[Path, str]]:
             if _excluded(rel):
                 dirnames[:] = []
                 continue
-            members.append((directory, rel))
+            add(directory, rel)
             kept: list[str] = []
             for name in sorted(dirnames):
                 child = directory / name
@@ -100,7 +119,7 @@ def _collect_members(personal_root: Path) -> list[tuple[Path, str]]:
                     continue
                 if child.is_symlink():
                     # 软链本身要进归档（skills/MCP 配置就是链过去的），但不跟进去。
-                    members.append((child, child_rel))
+                    add(child, child_rel)
                     continue
                 kept.append(name)
             dirnames[:] = kept
@@ -109,19 +128,17 @@ def _collect_members(personal_root: Path) -> list[tuple[Path, str]]:
                 child_rel = f"{rel}/{name}"
                 if _excluded(child_rel):
                     continue
-                members.append((child, child_rel))
+                add(child, child_rel)
 
     walk("home")
     walk("workspaces")
 
-    state_targets = personal_root / "state" / "ssh" / "targets"
-    if state_targets.is_dir():
-        for dirpath, _dirnames, filenames in os.walk(state_targets, followlinks=False):
-            directory = Path(dirpath)
-            members.append((directory, directory.relative_to(personal_root).as_posix()))
-            for name in sorted(filenames):
-                child = directory / name
-                members.append((child, child.relative_to(personal_root).as_posix()))
+    for rel in _STATE_KEEP:
+        path = personal_root / rel
+        if path.is_symlink() or path.is_file():
+            add(path, rel)
+        elif path.is_dir():
+            walk(rel)
 
     return members
 
@@ -258,7 +275,7 @@ class OperatorTransfer:
         staging = self._transfer_root() / f"import-{uuid.uuid4().hex[:12]}"
         staging.mkdir(parents=True, exist_ok=True)
         try:
-            manifest = self._extract(path, staging)
+            manifest, extracted_files = self._extract(path, staging)
             rows = manifest.get("rows") or {}
             src_root = str(source_root or manifest.get("personal_root") or "").strip()
             if not src_root:
@@ -278,22 +295,26 @@ class OperatorTransfer:
             "personal_root": str(target_root),
             "rows": replaced,
             "files": placed,
+            # 与导出侧的 ``files`` 同口径（普通文件数），控制面校验阶段拿来对账。
+            "files_total": extracted_files,
         }
 
-    def _extract(self, archive_path: Path, staging: Path) -> dict[str, Any]:
+    def _extract(self, archive_path: Path, staging: Path) -> tuple[dict[str, Any], int]:
+        """解包到 staging，返回 ``(manifest, 普通文件数)``。
+
+        权限位与修改时间按归档恢复（去掉 setuid/setgid/sticky）：不恢复的话可执行
+        脚本全变 644，git 仓库因 filemode 变化整片显示改动，hook 静默失效。属主不在
+        这里设，落位后统一交给目标 operator。
+        """
         dest = staging.resolve()
         with tarfile.open(archive_path, "r:gz") as tar:
             members = tar.getmembers()
             manifest_member = next((m for m in members if m.name == MANIFEST_NAME), None)
             if manifest_member is None:
                 raise TransferError("archive has no manifest", "transfer_bad_manifest")
-            total = 0
-            for member in members:
-                if member.name == MANIFEST_NAME:
-                    continue
-                self._validate_member(member, dest)
-                if member.isfile():
-                    total += member.size
+            content = [m for m in members if m.name != MANIFEST_NAME]
+            _validate_members(content, dest)
+            total = sum(m.size for m in content if m.isfile())
             max_bytes = int(getattr(self.settings, "transfer_max_bytes", 0) or 0) or DEFAULT_MAX_BYTES
             if total > max_bytes:
                 raise TransferError(
@@ -308,47 +329,19 @@ class OperatorTransfer:
                 raise TransferError(
                     f"archive manifest invalid: {error}", "transfer_bad_manifest"
                 ) from error
-            # 逐个成员解，不用 extractall：已经把成员名与链接目标逐一验过。
-            for member in members:
-                if member.name == MANIFEST_NAME:
-                    continue
-                tar.extract(member, dest, set_attrs=False)
-        return manifest
-
-    @staticmethod
-    def _validate_member(member: tarfile.TarInfo, dest: Path) -> None:
-        """挡住路径穿越、绝对路径、越界软链、以及设备/管道这类特殊成员。"""
-        name = member.name
-        if not name or name.startswith("/") or name.startswith("\\"):
-            raise TransferError(f"unsafe archive member: {name}", "transfer_unsafe_member")
-        parts = Path(name.replace("\\", "/")).parts
-        if any(part == ".." for part in parts):
-            raise TransferError(f"unsafe archive member: {name}", "transfer_unsafe_member")
-        if member.isdev() or member.isfifo():
-            raise TransferError(
-                f"unsupported archive member type: {name}", "transfer_unsafe_member"
-            )
-        joined = (dest / name)
-        try:
-            joined.resolve().relative_to(dest)
-        except (OSError, ValueError) as error:
-            raise TransferError(
-                f"archive member escapes destination: {name}", "transfer_unsafe_member"
-            ) from error
-        if member.issym() or member.islnk():
-            link = member.linkname
-            if link.startswith("/") or link.startswith("\\"):
-                raise TransferError(
-                    f"absolute link target: {name} -> {link}", "transfer_unsafe_member"
-                )
-            base = joined.parent if member.issym() else dest
-            try:
-                (base / link).resolve().relative_to(dest)
-            except (OSError, ValueError) as error:
-                raise TransferError(
-                    f"link target escapes destination: {name} -> {link}",
-                    "transfer_unsafe_member",
-                ) from error
+            # 逐个成员解，不用 extractall：成员名与链接已经整体验过。校验由
+            # _validate_members 负责，所以不交给 tarfile 的过滤器再挡一遍（它会拒掉
+            # venv 那种指向系统路径的软链）。
+            for member in content:
+                tar.extract(member, dest, set_attrs=False, filter="fully_trusted")
+        # 子先于父恢复：目录的只读权限最后才落，不挡住往里解文件。
+        for member in reversed(content):
+            if member.issym():
+                continue
+            path = dest / member.name
+            os.chmod(path, member.mode & 0o777)
+            os.utime(path, (member.mtime, member.mtime))
+        return manifest, sum(1 for m in content if m.isfile() or m.islnk())
 
     def _place_files(
         self, staging: Path, target_root: Path, operator: Any
@@ -363,15 +356,19 @@ class OperatorTransfer:
             destination = target_root / top
             _replace_tree(source, destination)
             placed[top] = _count_entries(destination)
-        # state 下只带来了 state/ssh/targets，合并进去即可。
-        staged_state = staging / "state"
-        if staged_state.is_dir():
-            destination = target_root / "state"
-            destination.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(
-                staged_state, destination, dirs_exist_ok=True, symlinks=True
-            )
-            placed["state"] = _count_entries(destination)
+        # state 下逐项整体替换：归档里没有的那项也要删掉目标上的旧副本，否则迁回
+        # 曾经待过的节点会捡回上次留下的旧绑定 / 旧开关。
+        for rel in _STATE_KEEP:
+            destination = target_root / rel
+            _remove_path(destination)
+            source = staging / rel
+            if source.exists() or source.is_symlink():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(source), str(destination))
+        placed["state"] = sum(
+            _count_entries(target_root / rel) if (target_root / rel).is_dir() else int((target_root / rel).exists())
+            for rel in _STATE_KEEP
+        )
 
         uid, gid = operator.unix_uid, operator.unix_gid
         for top in ("home", "workspaces", "state"):
@@ -382,6 +379,57 @@ class OperatorTransfer:
         # 的软链桥。这步是幂等的，也是不变量第 16 条「失败即回滚」的落点。
         self.admin._repair_operator_tree(operator)
         return placed
+
+
+def _validate_members(members: list[tarfile.TarInfo], dest: Path) -> None:
+    """挡住路径穿越、绝对路径、穿过软链写出去、指向别处的硬链，以及设备/管道。
+
+    软链的**目标**不限制：venv 的 ``bin/python -> /usr/bin/python3``、agent 自建的绝对
+    路径链都是正常用户数据，用户在自己工作区里本来就建得出来，搬过去不多给任何权限。
+    真正的危险是解包时**经过**软链把文件写到 staging 外面，所以挡的是「成员路径的
+    任何一级父目录是软链成员」。硬链则必须指向本归档里先出现的普通文件——tarfile
+    建硬链会跟随软链，指向软链的硬链等于把链接目标（可能是系统文件）拉进来再 chown
+    给用户。
+    """
+    symlinks: set[str] = set()
+    regular: set[str] = set()
+    for member in members:
+        name = member.name
+        if not name or name.startswith("/") or name.startswith("\\"):
+            raise TransferError(f"unsafe archive member: {name}", "transfer_unsafe_member")
+        parts = Path(name.replace("\\", "/")).parts
+        if any(part == ".." for part in parts):
+            raise TransferError(f"unsafe archive member: {name}", "transfer_unsafe_member")
+        if not (member.isdir() or member.isfile() or member.issym() or member.islnk()):
+            raise TransferError(
+                f"unsupported archive member type: {name}", "transfer_unsafe_member"
+            )
+        try:
+            (dest / name).resolve().relative_to(dest)
+        except (OSError, ValueError) as error:
+            raise TransferError(
+                f"archive member escapes destination: {name}", "transfer_unsafe_member"
+            ) from error
+        normalized = "/".join(parts)
+        for depth in range(1, len(parts)):
+            if "/".join(parts[:depth]) in symlinks:
+                raise TransferError(
+                    f"archive member passes through a symlink: {name}",
+                    "transfer_unsafe_member",
+                )
+        if member.islnk():
+            link = "/".join(Path(member.linkname.replace("\\", "/")).parts)
+            if link not in regular:
+                raise TransferError(
+                    f"hard link target not an earlier regular file: {name} -> {member.linkname}",
+                    "transfer_unsafe_member",
+                )
+        symlinks.discard(normalized)
+        regular.discard(normalized)
+        if member.issym():
+            symlinks.add(normalized)
+        elif member.isfile():
+            regular.add(normalized)
 
 
 class _BytesReader:
@@ -409,6 +457,13 @@ def _replace_tree(source: Path, destination: Path) -> None:
         else:
             shutil.rmtree(destination)
     shutil.move(str(source), str(destination))
+
+
+def _remove_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
 
 
 def _count_entries(root: Path) -> int:
