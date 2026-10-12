@@ -173,7 +173,7 @@
         "autoprefixer": "^10.4.20",
         "cross-env": "^7.0.3",
         "drizzle-kit": "^0.31.10",
-        "electron": "41.10.3",
+        "electron": "42.11.12",
         "eslint": "^9.0.0",
         "eslint-config-prettier": "^9.1.0",
         "jsdom": "^29.1.1",
@@ -2280,7 +2280,7 @@
 
     "ejs": ["ejs@3.1.10", "http://10.0.9.226:4873/ejs/-/ejs-3.1.10.tgz", { "dependencies": { "jake": "^10.8.5" }, "bin": { "ejs": "bin/cli.js" } }, "sha512-UeJmFfOrAQS8OJWPZ4qtgHyWExa088/MtK5UEyoJGFH67cDEXkZSviOiKRCZ4Xij0zxI3JECgYs3oKx+AizQBA=="],
 
-    "electron": ["electron@41.10.3", "http://10.0.9.226:4873/electron/-/electron-41.10.3.tgz", { "dependencies": { "@electron-internal/extract-zip": "^1.0.1", "@electron/get": "^5.0.0", "@types/node": "^24.9.0" }, "bin": { "electron": "cli.js" } }, "sha512-MJuSODPw8siv/I8JjhctW/cS/XNldwI4gLRyyWZx6QkoZJUDgbEvitp7IVOnGrHENTQb6Udo+zMpKhFnhlIhdg=="],
+    "electron": ["electron@42.11.12", "http://10.0.9.226:4873/electron/-/electron-42.11.12.tgz", { "dependencies": { "@electron-internal/extract-zip": "^1.0.1", "@electron/get": "^5.0.0", "@types/node": "^24.9.0" }, "bin": { "electron": "cli.js", "install-electron": "install.js" } }, "sha512-fHlCHh1uqfvWykQUq8eoSoB5q1gej7z/KKd3m7rqEEhHhihm7qz/EvBIkDat7vQoIq3kGTJcrskLbJ6UFkYGyg=="],
 
     "electron-builder-squirrel-windows": ["electron-builder-squirrel-windows@24.13.3", "http://10.0.9.226:4873/electron-builder-squirrel-windows/-/electron-builder-squirrel-windows-24.13.3.tgz", { "dependencies": { "app-builder-lib": "24.13.3", "archiver": "^5.3.1", "builder-util": "24.13.1", "fs-extra": "^10.1.0" } }, "sha512-oHkV0iogWfyK+ah9ZIvMDpei1m9ZRpdXcvde1wTpra2U8AFDNNpqJdnin5z+PM1GbQ5BoaKCWas2HSjtR0HwMg=="],
 

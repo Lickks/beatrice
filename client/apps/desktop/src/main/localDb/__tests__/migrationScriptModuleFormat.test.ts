@@ -22,7 +22,7 @@ const realScriptsDir = path.resolve(__dirname, '../../../../drizzle/scripts');
  * 子进程 require 原始 `.ts` 依赖 Node type stripping：22.18+ 默认开启
  * （`process.features.typescript` 为 'strip'），22.6–22.17 需显式
  * `--experimental-strip-types`，更早的 22.x 完全不支持（跳过本用例——生产
- * 运行时是 Electron 41 / Node 24，钉子本身不受影响）。
+ * 运行时是 Electron 42 / Node 24，钉子本身不受影响）。
  */
 const typeStripArgs = process.features.typescript ? [] : ['--experimental-strip-types'];
 const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split('.').map(Number);

@@ -39,7 +39,7 @@ if (!env.XDT_ENDPOINT_MANIFEST_FILE?.trim()) {
   console.log(`[dev-local-env] endpoint manifest → ${env.XDT_ENDPOINT_MANIFEST_FILE}`);
 }
 
-// Force Electron ABI for better-sqlite3 (NODE_MODULE_VERSION 145 vs host Node 137).
+// Force Electron ABI for better-sqlite3 (Electron 42 NODE_MODULE_VERSION 146 vs host Node 137).
 // ensure-deps.mjs keeps the Electron build under node_modules/.xdt-electron-native/.
 if (!env.XDT_BETTER_SQLITE3_NATIVE_BINDING?.trim()) {
   try {

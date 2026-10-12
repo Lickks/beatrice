@@ -249,7 +249,7 @@ Apache License
 Copyright (c) OpenAI
 
 ------------------------------------------------------------------------------
-Electron (bundled runtime) 41.10.3
+Electron (bundled runtime) 42.11.12
 License: MIT
 Source: https://github.com/electron/electron
 ------------------------------------------------------------------------------

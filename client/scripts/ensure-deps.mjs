@@ -13,12 +13,13 @@
  * 残留（例如 apps/desktop/node_modules/electron 只剩 dist/ 而缺 package.json），
  * install 会认为目录存在而跳过——必须先物理删除再重装才能重建。
  *
- * 关于 Electron binary 完整性：`node_modules/electron/package.json` 存在不代表
- * Electron 安装完整。已观察到 Node 24.16.0 + extract-zip@2.0.1 / yauzl@2.10.0
- * 解 Electron 41 win32 zip 时在 Windows 上静默半解压：electron postinstall 没
- * 报错，安装也报成功，但 node_modules/electron/dist 里缺 electron.exe。因
- * 此这里必须按 Electron install.js 语义同时校验 dist/version、path.txt 和实际
- * 平台 binary，不能只看 package.json。
+ * 关于 Electron binary 完整性：Electron 42 起 npm 包没有 postinstall，bun install
+ * 只装 JS 壳，不下载二进制；`node_modules/electron/package.json` 存在不代表
+ * Electron 安装完整，二进制由这里的检查补装。曾观察到 Node 24.16.0 +
+ * extract-zip@2.0.1 / yauzl@2.10.0 解 Electron win32 zip 时在 Windows 上静默半解压：
+ * 不报错，但 node_modules/electron/dist 里缺 electron.exe。因此这里必须按
+ * Electron install.js 语义同时校验 dist/version、path.txt 和实际平台 binary，
+ * 不能只看 package.json。
  *
  * 关于 native ABI：root better-sqlite3 必须保持纯 Node/Vitest 可加载；Electron
  * 需要单独 ABI。这里把 Electron 产物保留到 node_modules/.xdt-electron-native；

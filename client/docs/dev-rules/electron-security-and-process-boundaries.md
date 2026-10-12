@@ -5,7 +5,7 @@
 > 导航、外链、文件／数据库／凭证访问或 Electron 特权能力之前
 
 本规则以 [Electron 官方安全指南](https://www.electronjs.org/docs/latest/tutorial/security)
-为基线，并结合 Cindy 当前 Electron 41 的实际架构补充项目约束。安全优先级高于为了
+为基线，并结合 Cindy 当前 Electron 42 的实际架构补充项目约束。安全优先级高于为了
 调用方便而缩短代码路径。
 
 > **增量适用原则**：本规则约束新代码和新能力，不要求为了统一形式而专项改造存量代码。
