@@ -17,6 +17,7 @@ import {
 
 import { createLogger } from '../logger.js';
 import { extractBrowserAvailability, type BrowserAvailability } from './browser-availability.js';
+import { raiseAgentBrowserWindow } from './raise-agent-browser-window.js';
 import { loadUserBrowserRecipes, type UserRecipesResult } from '../browser-recipes/loader.js';
 import { writeUserRecipe, type WriteUserRecipeResult } from '../browser-recipes/writer.js';
 import {
@@ -407,9 +408,8 @@ export function registerBrowserBackendIpc(): void {
  */
 export async function openBrowserForLogin(): Promise<void> {
   // `start` launches the headed managed Chrome (idempotent: no-op if already running).
-  // It already provides a window + new-tab page, so we NEVER open another tab here:
-  // doing so raced with Chrome's own initial tab on a cold start and produced a
-  // duplicate tab on the first open.
+  // Headed Chrome starts with `--no-startup-window` so agent-only reads never steal
+  // focus — this user-initiated path is the one place that brings a window up.
   //
   // **Always** goes to the external managed-browser backend, NOT the active controller — "打开 Agent 专用浏
   // 览器" is the external Chrome workflow: user clicks it to log into sites in
@@ -438,17 +438,9 @@ export async function openBrowserForLogin(): Promise<void> {
       throw new Error(started.message ?? `browser start failed (HTTP ${started.status ?? '?'})`);
     }
   }
-  // Best-effort raise: if the browser was already open, `start` is a no-op and its
-  // window stays behind ours — focus an existing tab to bring the OS window to front
-  // (no-op-safe on a fresh launch, which is already frontmost). Never opens a tab.
-  const tabsRes = await externalBackend.call({ action: 'tabs' });
-  const tabs = (tabsRes.data as { tabs?: Array<{ targetId?: string; suggestedTargetId?: string }> } | undefined)
-    ?.tabs;
-  const first = Array.isArray(tabs) ? tabs[0] : undefined;
-  const targetId = first?.suggestedTargetId ?? first?.targetId;
-  if (tabsRes.ok && targetId) {
-    await externalBackend.call({ action: 'focus', targetId });
-  }
+  // 已有 tab 就 focus；running 且没有 tab(冷启动没有 startup window)才前台开一个
+  // about:blank 再 focus。CDP 没就绪(running:false)时只等不开，避免冷启动竞态。
+  await raiseAgentBrowserWindow(externalBackend);
 }
 
 /**

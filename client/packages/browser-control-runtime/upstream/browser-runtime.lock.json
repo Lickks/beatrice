@@ -15,6 +15,14 @@
   ],
   "patches": [
     {
+      "file": "extension/src/browser/cdp.ts",
+      "desc": "let callers create automation-only tabs without activating the headed browser window"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "start headed automation Chrome without an empty foreground window"
+    },
+    {
       "file": "extension/src/browser/chrome.ts",
       "desc": "expose managed-profile PID lookup so the host can confirm process exit from the OS, not from CDP endpoint silence (a stalled Chrome stops answering while still alive)"
     },
@@ -59,12 +67,28 @@
       "desc": "carry the effective browser proxy mode through interaction navigation guards"
     },
     {
+      "file": "extension/src/browser/routes/tabs.ts",
+      "desc": "carry the background-open intent from the neutral runtime into tab creation"
+    },
+    {
+      "file": "extension/src/browser/server-context.selection.ts",
+      "desc": "keep the implicit first tab used by agent navigation in the background"
+    },
+    {
+      "file": "extension/src/browser/server-context.tab-ops.ts",
+      "desc": "propagate background tab creation to the managed Chrome CDP target"
+    },
+    {
+      "file": "extension/src/browser/server-context.types.ts",
+      "desc": "type the host-only background option on profile tab operations"
+    },
+    {
       "file": "extension/src/browser/ssrf-policy-helpers.ts",
       "desc": "one-off hostname grants must also pass a strict hostnameAllowlist (else the loopback CDP endpoint is blocked by proxyAllowedHostnames and every proxied navigation fails)"
     }
   ],
   "fileCount": 335,
-  "contentHash": "1bc2c6ddddf76824846b6e14ce5bf27e3b222b3283c9fbf2beda1d4283d3040a",
+  "contentHash": "fcbbed422bd2470f9c866f2c667008b282582a22e103e3e03119e6036a8837de",
   "fsSafe": {
     "package": "@openclaw/fs-safe",
     "version": "0.4.0"
