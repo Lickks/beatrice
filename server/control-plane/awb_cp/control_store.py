@@ -778,6 +778,10 @@ class ControlStore:
             ]
 
     def list_user_projections(self, node_id: str) -> list[dict[str, Any]]:
+        # 正从这个节点迁走、还没翻归属的账号不下发：迁移冻结阶段已把它从源节点
+        # 摘掉，心跳对账若再下发回去，客户端会重连回源节点接着写，导出之后写的
+        # 东西翻完归属就丢了。
+        migrating = self.users_migrating_off(node_id)
         return [
             {
                 "user_id": user["id"],
@@ -790,7 +794,7 @@ class ControlStore:
                 "session_epoch": int(user.get("session_epoch") or 1),
             }
             for user in self.list_users()
-            if user.get("home_node_id") == node_id
+            if user.get("home_node_id") == node_id and user["id"] not in migrating
         ]
 
     def delete_user(self, user_id: str) -> bool:
@@ -1500,6 +1504,39 @@ class ControlStore:
                 .order_by(m.OperatorMigration.created_at.desc())
             ).first()
             return self._public_migration(row) if row else None
+
+    def users_migrating_off(self, node_id: str) -> set[str]:
+        """以 ``node_id`` 为源、还在跑且没翻归属的迁移涉及的用户。"""
+        with self._session() as session:
+            return set(
+                session.scalars(
+                    select(m.OperatorMigration.user_id).where(
+                        m.OperatorMigration.source_node_id == node_id,
+                        m.OperatorMigration.state == "running",
+                        m.OperatorMigration.flipped.is_(False),
+                    )
+                ).all()
+            )
+
+    def recover_interrupted_migrations(self) -> int:
+        """控制面重启时收尾上次没跑完的迁移（编排线程随进程一起没了）。
+
+        没翻归属的记为失败：源数据没动过，账号重新下发回源节点即可用。已翻归属的
+        记为成功：翻归属前数据已全部落地并校验过，只差驱逐源节点，那步由心跳对账
+        补上。不收尾的话账号永远停在「迁移中」，既回不到源节点也不能再迁。
+        """
+        now = iso_utc()
+        with self._session() as session:
+            rows = session.scalars(
+                select(m.OperatorMigration).where(m.OperatorMigration.state == "running")
+            ).all()
+            for row in rows:
+                row.state = "succeeded" if row.flipped else "failed"
+                if not row.flipped:
+                    row.error_text = "控制面重启，迁移中断（源节点数据未改动）"
+                row.finished_at = now
+                row.updated_at = now
+            return len(rows)
 
     def latest_migration_for_user(self, user_id: str) -> dict[str, Any] | None:
         with self._session() as session:

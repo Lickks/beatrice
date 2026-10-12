@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock, RLock, local
@@ -20,6 +21,14 @@ except ImportError:  # shared package is also imported by the control plane
     EngineRuntimeManager = Any  # type: ignore[misc,assignment]
 
 log = logging.getLogger("awb.node-ops")
+
+
+def _free_bytes(path: str | Path) -> int | None:
+    """``path`` 所在文件系统的可用字节；路径不存在或查不到给 None（预检据此跳过该项）。"""
+    try:
+        return int(shutil.disk_usage(str(path)).free) if str(path) else None
+    except OSError:
+        return None
 
 
 class NodeOpsError(ValueError):
@@ -444,6 +453,7 @@ class NodeOperations:
             "user_data_cleanup": self.user_data_cleanup,
             "user_delete": self.user_delete,
             "orphan_cleanup": self.orphan_cleanup,
+            "user_data_size": self.user_data_size,
             "user_data_export": self.user_data_export,
             "user_data_import": self.user_data_import,
             "user_data_export_cleanup": self.user_data_export_cleanup,
@@ -625,6 +635,9 @@ class NodeOperations:
             # 续聊静默断掉。只给管理端看，不是敏感信息。
             "operators_root": str(self.store.operators_root),
             "data_dir": str(getattr(self.settings, "data_dir", "") or ""),
+            # 迁移预检查磁盘用：归档与解包暂存落在 data_dir，最终落盘在 operators_root。
+            "data_dir_free_bytes": _free_bytes(getattr(self.settings, "data_dir", "") or ""),
+            "operators_root_free_bytes": _free_bytes(self.store.operators_root),
         }
 
     def claude_status(self, params: dict[str, Any]) -> Any:
@@ -1210,6 +1223,13 @@ class NodeOperations:
         from awb_common.admin.operator_transfer import OperatorTransfer
 
         return OperatorTransfer(self.store, self.settings, self.admin)
+
+    def user_data_size(self, params: dict[str, Any]) -> dict[str, Any]:
+        """该账号个人目录的总字节数，迁移预检据此估三处磁盘够不够。"""
+        from awb_common.quota.disk import usage_bytes
+
+        operator = self._operator(params)
+        return {"ok": True, "bytes": usage_bytes(operator.personal_root)}
 
     def user_data_export(self, params: dict[str, Any]) -> dict[str, Any]:
         """把一个 operator 的落盘数据 + 账本行打成本机归档，供控制面取走。

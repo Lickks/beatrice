@@ -9,15 +9,17 @@
 本模块只负责「先做什么后做什么、失败怎么回滚」。测试用假 transport 就能把阶段机、
 翻归属时序、回滚方向全部覆盖，不必真起节点。
 
-**关键时序**：全部数据落地（阶段 import/verify）必须发生在翻归属（flip）**之前**；
-flip 之后再停一次源节点，踢掉第 2–7 步期间又重连上源的旧连接。顺序倒了，用户会
-「连回空源站」。失败回滚方向也由 ``flipped`` 决定：翻之前失败清目标即可，翻之后
-失败要反向 flip 回源（源数据没动过，秒级恢复）。
+**关键时序**：冻结阶段就把账号从源节点摘掉（停运行时 + 撤投影，旧票当场失效），
+迁移期间心跳也不再把它下发回源节点——否则客户端会重连回源节点接着写，导出之后
+写的东西翻完归属就丢了。全部数据落地（阶段 import/verify）必须发生在翻归属（flip）
+**之前**，顺序倒了用户会「连回空源站」。失败回滚方向由 ``flipped`` 决定：翻之前
+失败清目标、把投影推回源节点；翻之后失败反向 flip 回源（源数据没动过，秒级恢复）。
 """
 
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -32,6 +34,11 @@ IMPORT_TIMEOUT = 900.0
 PROVISION_TIMEOUT = 120.0
 STOP_TIMEOUT = 60.0
 STATUS_TIMEOUT = 20.0
+#: 预检算账号体积要遍历整个个人目录，GB 级工作区比普通状态查询慢得多。
+SIZE_TIMEOUT = 120.0
+
+#: 迁移跑完后每块盘至少还要剩这么多：节点盘是所有账号共用的，迁移不能把它吃满。
+DISK_HEADROOM_BYTES = 1024 * 1024 * 1024
 
 PHASES = (
     "preflight",
@@ -57,6 +64,8 @@ class MigrationTransport(Protocol):
     """编排需要节点侧提供的能力。实现方负责鉴权、寻址、流式收发。"""
 
     def node_status(self, node_id: str) -> dict[str, Any]: ...
+
+    def user_data_size(self, node_id: str, user_id: str) -> dict[str, Any]: ...
 
     def stop_runtime(self, node_id: str, user_id: str) -> Any: ...
 
@@ -142,10 +151,53 @@ def build_plan(service: Any, params: dict[str, Any]) -> dict[str, Any]:
     src_root = str(source_status.get("operators_root") or "")
     dst_root = str(target_status.get("operators_root") or "")
     if src_root and dst_root and src_root != dst_root:
-        plan["blockers"] = blockers + ["operators_root_mismatch"]
+        blockers.append("operators_root_mismatch")
     plan["source_operators_root"] = src_root
     plan["target_operators_root"] = dst_root
+    _check_disk(service, plan, current["id"], source_status, target_status)
     return plan
+
+
+def _check_disk(
+    service: Any,
+    plan: dict[str, Any],
+    user_id: str,
+    source_status: dict[str, Any],
+    target_status: dict[str, Any],
+) -> None:
+    """按账号体积查三处磁盘够不够，迁完每块盘至少还剩 ``DISK_HEADROOM_BYTES``。
+
+    - 源节点 data_dir：放导出归档（≤ 账号体积）。
+    - 控制面本地：中转同一份归档。
+    - 目标节点 data_dir：收到的归档 + 解包暂存，峰值约两倍；最终落到
+      operators_root（同一块盘时是改名，不另占；不同盘时那边要再放一份）。
+
+    老节点没报可用空间、或算不出账号体积时只给警告，不拦。
+    """
+    try:
+        size = int(service.migration_transport.user_data_size(plan["source_node_id"], user_id).get("bytes") or 0)
+    except Exception:  # noqa: BLE001 — 老节点没有这个 RPC
+        plan["warnings"].append("disk_check_unavailable")
+        return
+    plan["user_bytes"] = size
+    try:
+        # 中转归档放在 data_dir/migrations 下，查 data_dir 所在盘即可（预检不建目录）。
+        control_free: int | None = shutil.disk_usage(service.settings.data_dir).free
+    except OSError:
+        control_free = None
+    checks = (
+        ("source_disk_insufficient", source_status.get("data_dir_free_bytes"), size),
+        ("control_plane_disk_insufficient", control_free, size),
+        ("target_disk_insufficient", target_status.get("data_dir_free_bytes"), 2 * size),
+        ("target_disk_insufficient", target_status.get("operators_root_free_bytes"), size),
+    )
+    for code, free, need in checks:
+        if free is None:
+            if "disk_check_unavailable" not in plan["warnings"]:
+                plan["warnings"].append("disk_check_unavailable")
+            continue
+        if int(free) - need < DISK_HEADROOM_BYTES and code not in plan["blockers"]:
+            plan["blockers"].append(code)
 
 
 def run_migration(
@@ -174,9 +226,10 @@ def run_migration(
         if user is None:
             raise MigrationError("user disappeared before migration", "user_missing")
 
-        # 1) 停源节点运行时，冻结快照。
+        # 1) 冻结：停源节点运行时并撤掉投影，旧票当场失效，客户端连不回源节点
+        #    接着写（心跳对账在迁移期间也不会把它下发回去）。快照因此一致。
         phase("freeze")
-        transport.stop_runtime(source_node_id, user_id)
+        transport.evict_source(source_node_id, user_id)
 
         # 2) 源节点打包（含账本行）。
         phase("export")
@@ -214,6 +267,7 @@ def run_migration(
                 str(imported.get("error") or "target import failed"), "import_failed"
             )
         _verify_counts(export.get("rows") or {}, imported.get("rows") or {})
+        _verify_files(export, imported)
 
         # 6) 全部数据落地后才翻归属。``assign_user`` 一成功就立刻落 flipped=True：
         #    那一刻是真正的不可逆点，之后任何失败（哪怕只是推投影失败）都该走
@@ -224,8 +278,8 @@ def run_migration(
         refreshed = store.get_user(user_id) or user
         transport.push_projection(target_node_id, refreshed)
 
-        # 7) 翻完立即驱逐源节点：摘投影 + 停运行时，旧节点票当场失效（不等心跳
-        #    对账）。这一步失败只告警——token 过期后会自然切，只是慢一点。
+        # 7) 翻完再驱逐一次源节点：冻结之后到翻归属之间若有推送把投影挂回去过，
+        #    这里兜底摘掉。失败只告警——心跳对账也会摘，只是慢一点。
         phase("evict")
         try:
             transport.evict_source(source_node_id, user_id)
@@ -241,13 +295,15 @@ def run_migration(
         log.info("migration %s succeeded: user=%s %s -> %s",
                  migration_id, user_id, source_node_id, target_node_id)
     except Exception as error:  # noqa: BLE001 — 任何失败都要回收 + 记账
-        _rollback(service, store, migration_id, user_id, source_node_id, target_node_id)
+        # 先落 failed：账号不再算「迁移中」，回滚推回源节点的投影才不会被挡掉，
+        # 心跳对账也会照常下发。
         store.update_migration(
             migration_id,
             state="failed",
             error_text=str(error)[:2000],
             finished_at=_now(store),
         )
+        _rollback(service, store, migration_id, user_id, source_node_id, target_node_id)
         log.exception("migration %s failed", migration_id)
     finally:
         if source_archive_path:
@@ -284,6 +340,17 @@ def _verify_counts(expected: dict[str, Any], actual: dict[str, Any]) -> None:
             )
 
 
+def _verify_files(export: dict[str, Any], imported: dict[str, Any]) -> None:
+    """目标落下的普通文件数要和源导出的一致。老节点不报这两个数时跳过。"""
+    want, got = export.get("files"), imported.get("files_total")
+    if want is None or got is None:
+        return
+    if int(got) != int(want):
+        raise MigrationError(
+            f"file count mismatch: source={want} target={got}", "verify_mismatch"
+        )
+
+
 def _rollback(
     service: Any,
     store: Any,
@@ -292,7 +359,7 @@ def _rollback(
     source_node_id: str,
     target_node_id: str,
 ) -> None:
-    """失败回收：翻归属之前清目标；翻之后反向 flip 回源（源数据没动过）。"""
+    """失败回收：翻归属之前清目标、把投影推回源；翻之后反向 flip 回源（源数据没动过）。"""
     transport = service.migration_transport
     current = store.get_migration(migration_id) or {}
     flipped = bool(current.get("flipped"))
@@ -310,6 +377,13 @@ def _rollback(
         transport.clear_user_data(target_node_id, user_id)
     except Exception:  # noqa: BLE001
         log.warning("migration %s: rollback cleanup on target failed", migration_id)
+    # 冻结时把账号从源节点摘掉了，推回去让用户立刻能用；推不到也有心跳兜底。
+    try:
+        user = store.get_user(user_id)
+        if user is not None:
+            transport.push_projection(source_node_id, user)
+    except Exception:  # noqa: BLE001
+        log.warning("migration %s: rollback re-projection on source failed", migration_id)
 
 
 def _now(store: Any) -> str:

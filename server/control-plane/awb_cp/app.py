@@ -163,6 +163,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         migration_transport=None,  # 下面 _HttpMigrationTransport 建好后回填
     )
     service.runtime_config()
+    interrupted = store.recover_interrupted_migrations()
+    if interrupted:
+        logging.getLogger("awb.cp.migration").warning(
+            "closed %d migration(s) interrupted by control-plane restart", interrupted
+        )
     bootstrap_raw = os.environ.get("AWB_BOOTSTRAP_NODES_JSON", "").strip()
     if bootstrap_raw:
         try:
@@ -315,6 +320,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _push_user_projection(
         node_id: str, user: dict[str, Any], *, timeout: float = 45
     ) -> dict[str, Any] | None:
+        # 账号正从这个节点迁走：登出、改密之类顺带的推送不能把它重新挂回源节点，
+        # 否则客户端会重连回去接着写，那些写入翻完归属就丢了。
+        if user.get("id") in store.users_migrating_off(node_id):
+            return {"ok": True, "skipped": "user_migrating"}
         try:
             return _node_admin_call(
                 node_id,
@@ -377,6 +386,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     STOP_TIMEOUT = 60.0
     EXPORT_TIMEOUT = 600.0
     IMPORT_TIMEOUT = 900.0
+    from awb_cp.operator_migration import SIZE_TIMEOUT
 
 
     def _node_admin_call(
@@ -445,6 +455,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
         def node_status(self, node_id: str) -> dict[str, Any]:
             return _node_admin_call(node_id, "node_status", {}, timeout=STATUS_TIMEOUT)
+
+        def user_data_size(self, node_id: str, user_id: str) -> dict[str, Any]:
+            return _node_admin_call(
+                node_id, "user_data_size", {"user_id": user_id}, timeout=SIZE_TIMEOUT
+            )
 
         def stop_runtime(self, node_id: str, user_id: str) -> Any:
             return _node_admin_call(
@@ -784,6 +799,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         反过来先删控制面，节点上的残留就再也对不上号了。
         """
         current = service.operator_view(operator_identifier(params))
+        service.refuse_while_migrating(current["id"])
         node_id = str(current.get("home_node_id") or "")
         if node_id:
             _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=EXPORT_TIMEOUT)

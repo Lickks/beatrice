@@ -441,6 +441,9 @@ class ControlPlaneService:
         active: bool | None = None,
         node_id: str | None = None,
     ) -> dict[str, Any]:
+        if node_id is not None:
+            # 先挡再改：别让同一请求里的改名、改密先落库，归属却被拒。
+            self.refuse_while_migrating(user_id)
         changes: dict[str, Any] = {}
         if username is not None:
             current = self.store.get_user(user_id)
@@ -478,9 +481,15 @@ class ControlPlaneService:
             "sessions_revoked": epoch_bumped,
         }
 
+    def refuse_while_migrating(self, user_id: str) -> None:
+        """账号迁移进行中，改归属 / 删号会和迁移的翻归属、回滚互相打架，一律拒绝。"""
+        if self.store.active_migration_for_user(user_id):
+            raise ConflictError("账号正在迁移，等迁移结束再操作")
+
     def assign_user(self, user_id: str, node_id: str) -> dict[str, Any]:
         if self.store.get_user(user_id) is None:
             raise NotFoundError(f"user not found: {user_id}")
+        self.refuse_while_migrating(user_id)
         node = self.store.get_node(node_id)
         if node is None:
             raise NotFoundError(f"node not found: {node_id}")
@@ -1181,6 +1190,7 @@ class ControlPlaneService:
 
     def delete_operator(self, identifier: str) -> dict[str, Any]:
         current = self.operator_view(identifier)
+        self.refuse_while_migrating(current["id"])
         return {"deleted": self.store.delete_user(current["id"]), "name": current["username"]}
 
     def set_operator_model_group(
