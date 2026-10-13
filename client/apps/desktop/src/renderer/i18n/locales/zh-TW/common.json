@@ -1,4 +1,12 @@
 {
+  "logSupport": {
+    "title": "日誌與回饋",
+    "localFiles": "選擇問題當天的日誌。檔案未經去識別化處理，請先檢查。",
+    "uploaded": "日誌已上傳，上傳編號：{{code}}。回報時請附上編號。",
+    "close": "關閉",
+    "uploadDescription": "上傳後，請在回報中附上上傳編號。",
+    "uploadDetails": "查看上傳內容"
+  },
   "ipcError": {
     "INVALID_PARAMS": "引數無效，請檢查後重試。",
     "PRECONDITION_FAILED": "目前狀態下無法執行此操作，請稍後再試。",
@@ -4202,7 +4210,8 @@
       "stepMacKeychain": "退出 Beatrice，開啟「鑰匙串訪問」，搜尋「Cindy Safe Storage」並檢查其訪問控制；必要時刪除該條目（已儲存的整合憑證會失效，需要重新連線）",
       "stepRestart": "重新啟動 Beatrice",
       "stepRelogin": "如果仍未恢復，退出登入後重新登入",
-      "confirm": "知道了"
+      "confirm": "知道了",
+      "openLogs": "開啟記錄資料夾"
     }
   },
   "localDbGate": {

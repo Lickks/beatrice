@@ -1,4 +1,12 @@
 {
+  "logSupport": {
+    "title": "日志与反馈",
+    "localFiles": "选择问题当天的日志。文件未脱敏，请先检查。",
+    "uploaded": "日志已上传，上传编号：{{code}}。反馈时请附上编号。",
+    "close": "关闭",
+    "uploadDescription": "上传后，请在反馈中附上上传编号。",
+    "uploadDetails": "查看上传内容"
+  },
   "ipcError": {
     "INVALID_PARAMS": "参数无效，请检查后重试。",
     "PRECONDITION_FAILED": "当前状态下无法执行此操作，请稍后重试。",
@@ -4186,7 +4194,8 @@
       "stepMacKeychain": "退出 Beatrice，打开「钥匙串访问」，搜索「Cindy Safe Storage」并检查其访问控制；必要时删除该条目（已保存的集成凭证会失效，需要重新连接）",
       "stepRestart": "重新启动 Beatrice",
       "stepRelogin": "如果仍未恢复，退出登录后重新登录",
-      "confirm": "知道了"
+      "confirm": "知道了",
+      "openLogs": "打开日志文件夹"
     }
   },
   "localDbGate": {

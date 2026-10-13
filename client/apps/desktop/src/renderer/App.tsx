@@ -17,6 +17,7 @@ import { PrRefsProvider } from '@/contexts/PrRefsContext';
 import { SplashScreen } from '@/components/splash/SplashScreen';
 import { LoginFirstLaunchLightGateBridge } from '@/components/login/LoginFirstLaunchLightGateBridge';
 import { LoginBrandStage } from '@/components/login/LoginBrandStage';
+import { StartupLogSupport } from '@/components/log-support/StartupLogSupport';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { isSidebarWindow } from '@/lib/sidebarWindow';
 import { isGhostPanelWindow } from '@/lib/ghostPanelWindow';
@@ -374,6 +375,9 @@ export function App() {
                           <PluginMarketPermissionReviewHost />
                           <OwnerScopedRouter />
                         </EnvCheckGuard>
+                        {!isSecondaryWindow() && !isSidebarWindow() && !isGhostPanelWindow() && (
+                          <StartupLogSupport />
+                        )}
                       </LoginHandoffHost>
                       <FindInPageBar />
                       <ToastContainer />
