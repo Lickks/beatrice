@@ -175,7 +175,7 @@ test(acc.case('D-29', '会话里切换模型后发消息，这条用的是新模
 });
 
 for (const kind of ['AWB', 'SSH']) {
-  test(acc.case('D-76', `会话里先切到另一个模型再切回，每次切完发的消息都由刚选的模型回复（Claude · ${kind} 项目）`), weekly, async () => {
+  test(acc.case('D-76', `会话里先切到另一个模型再切回，每次切完发的消息都由刚选的模型回复（Claude · ${kind} 项目）`), async () => {
     const n = await (await import('./desktop.mjs')).node();
     const turnsOf = async (model) => ((await n.must('operator_usage', { days: 1, slim: true })).daily_by_model ?? [])
       .filter((p) => p.model === model).reduce((a, p) => a + (p.turns ?? 0), 0);
