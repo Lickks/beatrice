@@ -47,6 +47,7 @@ import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { recordAwbModelCatalog } from '../awb/modelCatalogSnapshot.js';
 import { resolveDaemonModelWindow } from './awb-model-window.js';
+import { readAwbCcAppliedModel, writeAwbCcAppliedModel } from './awb-cc-applied-model.js';
 import {
   parseSshProjectWorkingDir,
   reconstructSshProjectWorkingDir,
@@ -589,11 +590,22 @@ export async function openAwbCcQueryFactory(opts: {
     );
   }
 
+  // daemon 上还活着的 query 是按启动时的模型跑的,attach 回去不会换模型。
+  const appliedModel = modelForDaemon ? readAwbCcAppliedModel(sessionId) : null;
+  const modelDrifted = appliedModel !== null && appliedModel !== modelForDaemon;
+  if (modelDrifted) {
+    log.info('awb cc-mgr: model changed since query start, forcing fresh query', {
+      sessionId,
+      from: appliedModel,
+      to: modelForDaemon,
+    });
+  }
+
   const { remoteQuery, dispose } = await openAwbCcManagerSession({
     sessionId,
     startParams: startParamsForDaemon,
     claudeBinaryPath: claudeBin,
-    ...(opts.forceFreshQuery === true ? { forceFreshQuery: true } : {}),
+    ...(opts.forceFreshQuery === true || modelDrifted ? { forceFreshQuery: true } : {}),
     onApprovalRequest: onApprovalRequest as
       ((params: ApprovalRequestParams) => Promise<ApprovalRequestResult>) | undefined,
     onOAuthRefresh: onOAuthRefresh as
@@ -630,6 +642,8 @@ export async function openAwbCcQueryFactory(opts: {
     // 等)——真正 spawn 哪条本机命令只看 server 这个自定义 MCP id 本身。
     onMcpStream: handleDesktopMcpStream,
   });
+
+  if (modelForDaemon) writeAwbCcAppliedModel(sessionId, modelForDaemon);
 
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.
   return Object.assign(remoteQuery, {

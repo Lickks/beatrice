@@ -7094,7 +7094,7 @@
       "viewGhostCard": "View plugin card"
     },
     "modelMismatch": {
-      "notice": "This turn was answered by {{actual}} instead of the selected {{selected}} (temporarily downgraded by the provider)"
+      "notice": "This turn was answered by {{actual}} instead of the selected {{selected}}"
     },
     "ghostNotify": {
       "secretSaved": "Credential \"{{name}}\" saved",

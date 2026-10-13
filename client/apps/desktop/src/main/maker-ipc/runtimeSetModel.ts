@@ -1,5 +1,7 @@
 import type { AgentKind, Effort } from '@cindy/maker-core';
 
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
+
 import {
   getSessionProvider,
   normalizeSessionProviderId,
@@ -18,6 +20,7 @@ import {
 interface RuntimeSetModelSession {
   agentKind: AgentKind;
   remoteHostId?: string | null;
+  workDir?: string;
   codexProxyActive?: boolean | null;
   model: string;
   setModel: (model: string, opts?: { providerId?: string | null; effort?: Effort }) => Promise<void>;
@@ -27,6 +30,7 @@ interface RuntimeSetModelActiveSession {
   id: string;
   agentKind: AgentKind;
   remoteHostId?: string | null;
+  workDir?: string;
   isTurnRunning?: () => boolean;
 }
 
@@ -129,8 +133,16 @@ export async function applyRuntimeSetModelChange(
       : pendingTarget !== undefined
         ? pendingTarget.providerId
         : currentProviderId;
+  // AWB / ssh:// 的 Claude 会话进程常驻在 Server,模型是启动时定的:热切在实测里
+  // 连续多轮没有生效。换模型一律关掉本会话,下次发送按新模型 fresh 重起并 resume。
+  const awbClaudeModelChanged =
+    !!sess &&
+    sess.agentKind === 'claude-code' &&
+    isAwbBackedSession(sess.workDir, sess.remoteHostId) &&
+    (sess.model ?? '').trim() !== model.trim();
   const shouldCloseSession = sess
-    ? shouldCloseSessionForCredentialSwitch({
+    ? awbClaudeModelChanged ||
+      shouldCloseSessionForCredentialSwitch({
         agentKind: sess.agentKind,
         remoteHostId: sess.remoteHostId,
         currentProviderId,

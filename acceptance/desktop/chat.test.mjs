@@ -174,6 +174,31 @@ test(acc.case('D-29', '会话里切换模型后发消息，这条用的是新模
   assert.ok(after > before, `切到 ${other} 后发的这条应记在 ${other} 名下（Server 用量 ${before} → ${after}）`);
 });
 
+for (const kind of ['AWB', 'SSH']) {
+  test(acc.case('D-76', `会话里先切到另一个模型再切回，每次切完发的消息都由刚选的模型回复（Claude · ${kind} 项目）`), weekly, async () => {
+    const n = await (await import('./desktop.mjs')).node();
+    const turnsOf = async (model) => ((await n.must('operator_usage', { days: 1, slim: true })).daily_by_model ?? [])
+      .filter((p) => p.model === model).reduce((a, p) => a + (p.turns ?? 0), 0);
+    const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
+    const { id, q } = await askInNewSession('Claude', project, kind === 'AWB' ? {} : { worktree: null });
+    await waitReply(q.answer);
+    await waitSessionIdle(page, id);
+    const other = 'gpt-5.6-terra';
+    for (const model of [other, FAST_MODEL]) {
+      const before = await turnsOf(model);
+      await chooseModel(page, model);
+      const next = question();
+      await sendChatMessage(page, next.text);
+      await waitReply(next.answer);
+      await waitSessionIdle(page, id);
+      const deadline = Date.now() + 20_000;
+      let after = before;
+      while (Date.now() < deadline && (after = await turnsOf(model)) <= before) await page.waitForTimeout(1000);
+      assert.ok(after > before, `切到 ${model} 后发的这条应记在 ${model} 名下（Server 用量 ${before} → ${after}）`);
+    }
+  });
+}
+
 for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
   test(acc.case('D-30', `工作区外的新文件右键在侧边栏文件浏览器中打开（${kind} 项目）`), gate, async () => {
     const n = await (await import('./desktop.mjs')).node();

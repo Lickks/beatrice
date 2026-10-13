@@ -7082,7 +7082,7 @@
       "viewGhostCard": "檢視插件卡片"
     },
     "modelMismatch": {
-      "notice": "本輪由 {{actual}} 響應，而非所選的 {{selected}}(服務端臨時降級)"
+      "notice": "本輪由 {{actual}} 響應，而非所選的 {{selected}}"
     },
     "ghostNotify": {
       "secretSaved": "憑證「{{name}}」已儲存",

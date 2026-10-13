@@ -187,8 +187,11 @@ export function isCodexThreadModelProviderIdentityMismatch(
   );
 }
 
+// AWB / ssh:// 的 Claude 会话进程在 Server 上,换模型要关掉它由下次发送重起,桌面这边
+// 照样能收(maker 里登记的就是桌面侧句柄)。真 SSH 会话跑在对端自己的 daemon 上,不收。
 function isLocalSession(session: LocalAgentSession): boolean {
-  return !session.remoteHostId;
+  if (!session.remoteHostId) return true;
+  return session.agentKind === 'claude-code' && isAwbBackedSession(session.workDir, session.remoteHostId);
 }
 
 /**

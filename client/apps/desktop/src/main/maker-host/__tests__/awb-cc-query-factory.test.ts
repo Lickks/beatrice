@@ -52,6 +52,11 @@ vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
   handleDesktopMcpProxy: vi.fn(),
   isDesktopMcpProxyEnabled: vi.fn(() => false),
 }));
+const appliedModels = new Map<string, string>();
+vi.mock('../awb-cc-applied-model.js', () => ({
+  readAwbCcAppliedModel: (id: string) => appliedModels.get(id) ?? null,
+  writeAwbCcAppliedModel: (id: string, model: string) => appliedModels.set(id, model),
+}));
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
@@ -79,6 +84,7 @@ async function openSession(
   // 裸会话 remoteHostId:AWB 项目 'awb',ssh:// 项目是真实 host id。它一路进桌面
   // 能力 MCP 的 ctx,压错值会让记忆 scope key 与提示词侧分叉。
   remoteHostId: string | undefined = 'awb',
+  model = 'claude-opus-4-6',
 ): Promise<StartParams> {
   rpc.mockImplementation(rpcRouter(workspacePath));
   openAwbCcManagerSession.mockResolvedValue({
@@ -91,7 +97,7 @@ async function openSession(
     remoteHostId,
     startParams: {
       cwd,
-      model: 'claude-opus-4-6',
+      model,
       env: {
         // 桌面鉴权:一个都不能过去
         ANTHROPIC_API_KEY: 'sk-desktop',
@@ -110,6 +116,7 @@ async function openSession(
 beforeEach(() => {
   rpc.mockReset();
   openAwbCcManagerSession.mockReset();
+  appliedModels.clear();
 });
 
 describe('openAwbCcQueryFactory', () => {
@@ -240,5 +247,31 @@ describe('openAwbCcQueryFactory', () => {
     expect(openAwbCcManagerSession.mock.calls.at(-1)?.[0]).not.toHaveProperty(
       'forceFreshQuery',
     );
+  });
+
+  describe.each([
+    ['awb://', 'awb://myws', '/data/operators/marcus/workspaces/myws', 'awb'],
+    ['ssh://', 'ssh://web-1/srv/app', '/data/operators/marcus/workspaces/ssh-web-1-srv-app', 'web-1'],
+  ])('换模型后接回还活着的 daemon query(%s)', (_label, cwd, path, host) => {
+    const lastCall = () => openAwbCcManagerSession.mock.calls.at(-1)?.[0] as { forceFreshQuery?: boolean };
+
+    it('记录的启动模型与这次的不同 → 强制 fresh,并把记录更新成新模型', async () => {
+      appliedModels.set('sess-1', 'claude-opus-4-6');
+      await openSession(cwd, path, host, 'claude-sonnet-5-5');
+      expect(lastCall().forceFreshQuery).toBe(true);
+      expect(appliedModels.get('sess-1')).toBe('claude-sonnet-5-5');
+    });
+
+    it('记录的启动模型与这次相同 → 照旧 attach,不强制 fresh', async () => {
+      appliedModels.set('sess-1', 'claude-opus-4-6');
+      await openSession(cwd, path, host, 'claude-opus-4-6');
+      expect(lastCall().forceFreshQuery).toBeUndefined();
+    });
+
+    it('没有记录(升级前起的会话)→ 不强制 fresh,并补记录', async () => {
+      await openSession(cwd, path, host, 'claude-opus-4-6');
+      expect(lastCall().forceFreshQuery).toBeUndefined();
+      expect(appliedModels.get('sess-1')).toBe('claude-opus-4-6');
+    });
   });
 });

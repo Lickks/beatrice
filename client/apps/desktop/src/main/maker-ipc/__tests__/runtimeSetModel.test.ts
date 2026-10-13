@@ -739,4 +739,85 @@ describe('applyRuntimeSetModelChange', () => {
     ).rejects.toThrow(/busy/);
     expect(getSessionProvider(sessionId)).toBe('openai');
   });
+  describe.each([
+    ['awb://', 'awb://acc-ws', 'awb'],
+    ['ssh://', 'ssh://devbox/home/u/proj', 'devbox'],
+  ])('AWB-backed Claude session (%s)', (_label, workDir, remoteHostId) => {
+    const claude = (id: string, model: string, busy: boolean, setModel = vi.fn(async () => {})) => ({
+      setModel,
+      closeSession: vi.fn(async () => {}),
+      maker: {
+        getSession: () => ({ agentKind: 'claude-code' as const, remoteHostId, workDir, model, setModel }),
+        listActiveSessions: () => [
+          { id, agentKind: 'claude-code' as const, remoteHostId, workDir, isTurnRunning: () => busy },
+        ],
+      },
+    });
+
+    it('closes an idle session on a model change so the next send restarts on the new model', async () => {
+      const sessionId = rememberSession(`runtime-set-model-awb-claude-idle-${remoteHostId}`);
+      const c = claude(sessionId, 'claude-opus-5-5', false);
+      const maker: RuntimeSetModelMaker = { ...c.maker, closeSession: c.closeSession };
+
+      const result = await applyRuntimeSetModelChange({ maker, sessionId, model: 'claude-sonnet-5-5' });
+
+      expect(result).toEqual({ status: 'applied' });
+      expect(c.closeSession).toHaveBeenCalledWith(sessionId);
+      expect(c.setModel).not.toHaveBeenCalled();
+    });
+
+    it('defers a model change to the turn boundary while the session is running', async () => {
+      const sessionId = rememberSession(`runtime-set-model-awb-claude-busy-${remoteHostId}`);
+      const c = claude(sessionId, 'claude-opus-5-5', true);
+      const maker: RuntimeSetModelMaker = { ...c.maker, closeSession: c.closeSession };
+      const registerPendingCredentialSwitch = vi.fn();
+
+      const result = await applyRuntimeSetModelChange({
+        maker,
+        sessionId,
+        model: 'claude-sonnet-5-5',
+        registerPendingCredentialSwitch,
+      });
+
+      expect(result).toEqual({ status: 'deferred' });
+      expect(registerPendingCredentialSwitch).toHaveBeenCalledWith(sessionId, {
+        model: 'claude-sonnet-5-5',
+        providerId: null,
+      });
+      expect(c.closeSession).not.toHaveBeenCalled();
+      expect(c.setModel).not.toHaveBeenCalled();
+    });
+
+    it('keeps the session when the same model is picked again', async () => {
+      const sessionId = rememberSession(`runtime-set-model-awb-claude-same-${remoteHostId}`);
+      const c = claude(sessionId, 'claude-opus-5-5', false);
+      const maker: RuntimeSetModelMaker = { ...c.maker, closeSession: c.closeSession };
+
+      await applyRuntimeSetModelChange({ maker, sessionId, model: 'claude-opus-5-5' });
+
+      expect(c.closeSession).not.toHaveBeenCalled();
+    });
+  });
+
+  it('still hot-switches the model of a local Claude session', async () => {
+    const sessionId = rememberSession('runtime-set-model-local-claude');
+    const setModel = vi.fn(async () => {});
+    const closeSession = vi.fn(async () => {});
+    const maker: RuntimeSetModelMaker = {
+      getSession: () => ({
+        agentKind: 'claude-code',
+        remoteHostId: null,
+        workDir: 'D:/proj',
+        model: 'claude-opus-5-5',
+        setModel,
+      }),
+      listActiveSessions: () => [],
+      closeSession,
+    };
+
+    await applyRuntimeSetModelChange({ maker, sessionId, model: 'claude-sonnet-5-5' });
+
+    expect(setModel).toHaveBeenCalled();
+    expect(closeSession).not.toHaveBeenCalled();
+  });
 });

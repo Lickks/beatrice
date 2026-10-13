@@ -7078,7 +7078,7 @@
       "viewGhostCard": "查看插件卡片"
     },
     "modelMismatch": {
-      "notice": "本轮由 {{actual}} 响应，而非所选的 {{selected}}(服务端临时降级)"
+      "notice": "本轮由 {{actual}} 响应，而非所选的 {{selected}}"
     },
     "ghostNotify": {
       "secretSaved": "凭证「{{name}}」已保存",

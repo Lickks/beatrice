@@ -7055,7 +7055,7 @@
       "viewGhostCard": "プラグインカードを表示"
     },
     "modelMismatch": {
-      "notice": "このターンは選択中の {{selected}} ではなく {{actual}} が応答しました(プロバイダー側で一時的にダウングレード)"
+      "notice": "このターンは選択中の {{selected}} ではなく {{actual}} が応答しました"
     },
     "ghostNotify": {
       "secretSaved": "認証情報「{{name}}」を保存しました",

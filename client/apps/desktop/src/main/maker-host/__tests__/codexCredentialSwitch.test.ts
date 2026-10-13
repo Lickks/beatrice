@@ -286,6 +286,26 @@ describe('prepareLocalSessionCredentialModeSwitch', () => {
     expect(sideEffect).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['awb://', 'awb://acc-ws', 'awb'],
+    ['ssh://', 'ssh://devbox/home/u/proj', 'devbox'],
+  ])('closes an AWB-backed Claude session (%s) but not an AWB-backed Codex one', async (_label, workDir, remoteHostId) => {
+    const closeSession = vi.fn(async () => undefined);
+    const maker: PrepareLocalCodexCredentialModeSwitchInput['maker'] = {
+      listActiveSessions: () => [
+        { id: 'awb-claude', agentKind: 'claude-code', remoteHostId, workDir, isTurnRunning: () => false },
+        { id: 'awb-codex', agentKind: 'codex', remoteHostId, workDir, isTurnRunning: () => false },
+      ],
+      closeSession,
+    };
+
+    expect(await prepareLocalSessionCredentialModeSwitch({ maker, sessionId: 'awb-claude' }))
+      .toEqual({ closedSessionIds: ['awb-claude'] });
+    expect(await prepareLocalSessionCredentialModeSwitch({ maker, sessionId: 'awb-codex' }))
+      .toEqual({ closedSessionIds: [] });
+    expect(closeSession).toHaveBeenCalledTimes(1);
+  });
+
   it('fails closed instead of closing the target session when it is busy', async () => {
     const closeSession = vi.fn(async () => undefined);
     const maker: PrepareLocalCodexCredentialModeSwitchInput['maker'] = {

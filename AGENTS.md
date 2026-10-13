@@ -134,7 +134,7 @@ sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global -
 - 产品模式只有 AWB / SSH 两种项目。`file-browser` 里本机磁盘 + 打包 `rg` 那一路是上游死代码；选本机文件夹只是 zip 上传成 AWB 工作区
 - 本机文件先上传到工作区 `uploads/`，之后按 Server 本地文件对待
 - 模型来自 Server catalog，按引擎分桶；不要用本机供应商空目录挡发送 / 选模型
-- 切模型只落本地 sessions 表，不调 `maker.setModel`。Codex 的 thread 不回收，发送前要对账模型，不一致就软关重建（`main/awb/codexThreadModelStale.ts`）
+- 切模型落 sessions 表。Claude：进程常驻在 Server、模型启动时定，不热切；空闲就关掉本会话，在跑就等 turn 结束再关（`runtimeSetModel.ts`），下次发送 fresh 重起；桌面重启后接回旧进程前，`awb-cc.ts` 拿启动模型记录对比，不一致就强制 fresh。Codex：thread 不回收，发送前要对账模型，不一致就软关重建（`main/awb/codexThreadModelStale.ts`）
 - 切权限：有 live Session 走 `maker.setPermissionMode`，否则只落库。两个引擎的权限档不同
 - lab 里决定引擎认证的是 `AWB_ENGINE_AUTH_MODE`，`AWB_ENGINE` 已废弃
 
