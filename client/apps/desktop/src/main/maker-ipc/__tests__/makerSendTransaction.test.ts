@@ -2054,6 +2054,25 @@ describe('session-agent-switch handoff injection', () => {
     expect(bootstrapOpts.resumeSessionId).toBeUndefined();
   });
 
+  it('lazy-create uses the current DB permission after reconcile, not the queued snapshot', async () => {
+    const reconcile = vi.fn(async (_sessionId: string, co: MakerSessionCreateOpts) => {
+      co.permissionMode = 'ask';
+    });
+    const { deps } = createDeps({
+      getSession: vi.fn(() => undefined),
+      reconcileCreateOptsWithDb: reconcile,
+    });
+
+    await createMakerSendTransaction(deps).sendToAgentAccepted(
+      'session-1',
+      'CI failed; repair and push the PR',
+      { agentKind: 'claude-code', workingDir: '/tmp/w', permissionMode: 'bypassPermissions' },
+      {},
+    );
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deps.bootstrapSession).mock.calls[0][0].permissionMode).toBe('ask');
+  });
+
   it('排队 drain 端到端:切换在派发时刻落实(关旧引擎)→ createOpts 按 DB 对齐新引擎 → 交接注入新引擎首条 + scheduler origin 透传', async () => {
     // 复刻 coordinator drain 一条排队 scheduler 心跳时对 sendToAgentAccepted 的调用:
     // 入队的是裸 prompt(不含交接)+ 旧引擎(claude-code)createOpts。drain 时会话已

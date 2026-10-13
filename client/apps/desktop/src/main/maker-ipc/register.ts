@@ -8783,6 +8783,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   // 残留在 renderer store / 排队项里的旧 agentKind/resumeSessionId 若原样 spawn,
   // 会把会话劫持回旧引擎且丢交接注入(规则 9:代码兜底)。send 事务与
   // GET_CONTEXT_USAGE 的 lazy 分支共用(后者无校正曾是审计实锤缺口)。
+  // 权限档同样是会话级设置:排队项入队时的快照不能锁死排队期间的切档,冷启动必须
+  // 再读一次当前落库值,否则降档后仍免确认、升档后仍重复询问。AWB 会话没有 live
+  // 进程时切档只落库,这里读到的就是用户最新选的档位。
   async function reconcileCreateOptsAgainstDb(sessionId: string, co: CreateOpts): Promise<void> {
     try {
       const db = getDbClient().drizzle;
@@ -8794,6 +8797,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           providerId: sessions.providerId,
           effort: sessions.effort,
           fastMode: sessions.fastMode,
+          permissionMode: sessions.permissionMode,
           remoteHostId: sessions.remoteHostId,
           // AWB-backed 判据要用它:createOpts 里的 workingDir 是调用方快照,
           // 可能为空;为空时按 host id 判会把 ssh:// 项目漏成本机会话。
@@ -8831,6 +8835,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       co.providerId = row.providerId;
       co.effort = (row.effort ?? undefined) as CreateOpts['effort'];
       co.fastMode = !!row.fastMode;
+      co.permissionMode = permissionModeOrAsk(row.permissionMode);
       // AWB durable identity is remoteHostId='awb'. Older rows / renderer snapshots
       // may omit providerId='awb-server'; without both, resolveRemoteClaudeRoute used
       // to fall through to the desktop XD-gateway path and throw
@@ -9469,6 +9474,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     /**
      * 目标会话不在运行、需要 lazy-resume 时,按会话落库的权限档启动,而不是 main 侧
      * 通路的缺省 bypass。只由宿主自己的回投入口(/review 结论回流)显式要求。
+     * 目标忙而入队的消息不走这条 lazy-resume:排队项真正冷启动前由
+     * reconcileCreateOptsAgainstDb 读当前落库档位,不用入队时的快照。
      */
     resumeWithStoredPermissionMode?: boolean;
   }): Promise<SendToSessionInternalResult> {
