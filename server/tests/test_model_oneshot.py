@@ -168,6 +168,7 @@ def test_subscription_request_leaves_thinking_alone(
     )
     bodies: list[dict[str, Any]] = []
     urls: list[str] = []
+    uas: list[str] = []
 
     class _Response:
         def __enter__(self) -> "_Response":
@@ -183,6 +184,7 @@ def test_subscription_request_leaves_thinking_alone(
         body = json.loads(request.data.decode())
         urls.append(request.full_url)
         bodies.append(body)
+        uas.append(request.get_header("User-agent"))
         if "thinking" in body:
             raise model_oneshot.urllib.error.HTTPError(  # type: ignore[arg-type]
                 request.full_url, 400, "bad", {},
@@ -197,6 +199,7 @@ def test_subscription_request_leaves_thinking_alone(
     assert result["text"] == "标题"
     assert urls[0].startswith(model_oneshot.engine_auth.ANTHROPIC_API_BASE)
     assert "thinking" not in bodies[0]
+    assert uas == [f"claude-code/{model_oneshot.engine_auth._claude_code_version_for_ua()}"]
 
     # 上游拒绝时节点日志里要有状态码和原文。
     def _reject(request: Any, **_k: Any) -> Any:

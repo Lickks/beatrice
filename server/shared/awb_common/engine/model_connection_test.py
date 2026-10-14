@@ -198,6 +198,7 @@ def test_model_connection(model_id: str) -> dict[str, Any]:
             "Authorization": f"Bearer {token}",
             "anthropic-version": engine_auth.ANTHROPIC_VERSION,
             "anthropic-beta": engine_auth.ANTHROPIC_OAUTH_BETA,
+            "User-Agent": engine_auth.claude_code_user_agent(),
         }
     else:
         base = platset.gateway_base()
@@ -243,6 +244,8 @@ def test_model_connection(model_id: str) -> dict[str, Any]:
         separators=(",", ":"),
     ).encode("utf-8")
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    if "User-Agent" in headers:
+        request.add_unredirected_header("User-Agent", headers["User-Agent"])
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
             status = int(response.getcode())

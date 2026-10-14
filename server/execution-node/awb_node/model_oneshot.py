@@ -221,6 +221,7 @@ def _oneshot_target(engine: str) -> tuple[str, dict[str, str], str]:
                 "Authorization": f"Bearer {token}",
                 "anthropic-version": engine_auth.ANTHROPIC_VERSION,
                 "anthropic-beta": engine_auth.ANTHROPIC_OAUTH_BETA,
+                "User-Agent": engine_auth.claude_code_user_agent(),
             },
             WIRE_ANTHROPIC,
         )
@@ -356,6 +357,8 @@ def _dispatch(
     request = urllib.request.Request(
         url, data=json.dumps(body, separators=(",", ":")).encode("utf-8"), headers=headers, method="POST"
     )
+    if "User-Agent" in headers:
+        request.add_unredirected_header("User-Agent", headers["User-Agent"])
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)

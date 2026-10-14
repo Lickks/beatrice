@@ -1849,6 +1849,11 @@ def _claude_code_version_for_ua() -> str:
     return detect_claude_code_version() or FALLBACK_CLAUDE_CODE_VERSION
 
 
+def claude_code_user_agent() -> str:
+    """订阅令牌直连官方接口时的 User-Agent。urllib 默认的 Python-urllib/x 会被上游按来源限流。"""
+    return f"claude-code/{_claude_code_version_for_ua()}"
+
+
 def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
     payload = {
         "available": False,
