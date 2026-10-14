@@ -97,8 +97,10 @@ class OneShotError(Exception):
         self.http_status = http_status
 
 
-def _catalog(operator: Any = None, engine: str = DEFAULT_ENGINE) -> tuple[list[dict[str, Any]], str]:
-    payload = modelsmod.list_models(operator=operator, engine=engine)
+def _catalog(engine: str = DEFAULT_ENGINE) -> tuple[list[dict[str, Any]], str]:
+    # 不传 operator:辅助调用是后台的碎活,不受账号模型分组限制。分组只决定用户在选择器里
+    # 看到哪些模型;按它过滤会让没勾轻量档的账号退到试大模型,直连订阅时大模型会被上游拒绝。
+    payload = modelsmod.list_models(engine=engine)
     models = payload.get("models") or []
     # 订阅模式仍有一个默认模型(那边没有网关清单可取第一个);网关模式是 None。
     default_id = str(payload.get("default_model") or "").strip()
@@ -128,7 +130,6 @@ def _serveable_ids(catalog_ids: list[str], engine: str = DEFAULT_ENGINE) -> list
 
 def resolve_model_candidates(
     requested: str | None,
-    operator: Any = None,
     engine: str = DEFAULT_ENGINE,
 ) -> list[str]:
     """按优先级排出辅助模型候选。
@@ -142,7 +143,7 @@ def resolve_model_candidates(
     标记在存储上各存一个(``model_overrides`` 主键含 engine),读错就会让 Codex
     会话用 Claude 的辅助模型。
     """
-    models, default_id = _catalog(operator, engine)
+    models, default_id = _catalog(engine)
     ids = [str(m.get("id") or "").strip() for m in models]
     ids = [i for i in ids if i]
     wanted = (requested or "").strip()
@@ -384,7 +385,7 @@ def _dispatch(
         raise OneShotError("model returned invalid JSON", "upstream_failed", 502) from exc
 
 
-def _lowest_efforts(operator: Any, engine: str) -> dict[str, str]:
+def _lowest_efforts(engine: str) -> dict[str, str]:
     """每个模型自己声明的最低推理档。
 
     Codex 订阅的辅助调用压到最低档:轻量档(luna)默认会先想几十个 token,标题这类碎活
@@ -395,7 +396,7 @@ def _lowest_efforts(operator: Any, engine: str) -> dict[str, str]:
     """
     order = modelsmod.effort_ids_for_engine(engine)
     lowest: dict[str, str] = {}
-    for m in _catalog(operator, engine)[0]:
+    for m in _catalog(engine)[0]:
         declared = set(m.get("efforts") or [])
         effort = next((e for e in order if e in declared), None)
         if effort:
@@ -468,10 +469,10 @@ def run_oneshot(
         raise OneShotError(f"prompt exceeds {MAX_PROMPT_CHARS} characters", "bad_params")
 
     candidates = resolve_model_candidates(
-        None if model is None else str(model), operator, engine
+        None if model is None else str(model), engine
     )[:MAX_MODEL_ATTEMPTS]
     url, headers, wire = _oneshot_target(engine)
-    efforts = _lowest_efforts(operator, engine) if wire == WIRE_CHATGPT else {}
+    efforts = _lowest_efforts(engine) if wire == WIRE_CHATGPT else {}
     started = time.monotonic()
 
     last_error: OneShotError | None = None

@@ -386,7 +386,7 @@ def test_each_engine_reads_its_own_auxiliary_mark(
         return "claude-opus-5" if name == engine else ""
 
     monkeypatch.setattr(model_oneshot.platset, "oneshot_model", _oneshot_model)
-    assert resolve_model_candidates(None, None, engine)[0] == "claude-opus-5"
+    assert resolve_model_candidates(None, engine)[0] == "claude-opus-5"
     assert asked == [engine]
 
 
@@ -403,7 +403,7 @@ def test_each_engine_lists_its_own_catalog(
 
     monkeypatch.setattr(model_oneshot.modelsmod, "list_models", _list_models)
     monkeypatch.setattr(model_oneshot.modelsmod, "gateway_model_ids", lambda: ["claude-haiku-4-5"])
-    assert resolve_model_candidates(None, None, engine) == ["claude-haiku-4-5"]
+    assert resolve_model_candidates(None, engine) == ["claude-haiku-4-5"]
     assert seen == [engine]
 
 
@@ -679,3 +679,16 @@ def test_responses_usage_does_not_double_count_cached_tokens(
     assert store.calls[0]["engine"] == "codex"
     assert store.calls[0]["input_tokens"] == 100  # 1000 - 900,不重复计
     assert store.calls[0]["cache_read_tokens"] == 900
+
+
+def test_candidates_ignore_the_operator_model_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    """辅助调用不受账号模型分组限制:分组里没有轻量档,候选照样先是轻量档。"""
+    asked: list[Any] = []
+
+    def _list_models(**kwargs: Any) -> dict[str, Any]:
+        asked.append(kwargs.get("operator"))
+        return CATALOG
+
+    monkeypatch.setattr(model_oneshot.modelsmod, "list_models", _list_models)
+    assert resolve_model_candidates(None)[0] == "claude-haiku-4-5"
+    assert asked == [None]
