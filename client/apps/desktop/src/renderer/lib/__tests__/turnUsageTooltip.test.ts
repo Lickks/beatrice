@@ -38,6 +38,8 @@ describe('formatModelShort', () => {
     expect(formatModelShort('claude-opus-4-8[1m]')).toBe('Opus 4.8');
     expect(formatModelShort('claude-haiku-4-5-20251001')).toBe('Haiku 4.5');
     expect(formatModelShort('claude-sonnet-4-6')).toBe('Sonnet 4.6');
+    expect(formatModelShort('claude-sonnet-5')).toBe('Sonnet 5');
+    expect(formatModelShort('claude-opus-5[1m]')).toBe('Opus 5');
   });
 
   it('gpt / codex 预算前缀', () => {
