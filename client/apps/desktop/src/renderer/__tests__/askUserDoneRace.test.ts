@@ -195,6 +195,48 @@ describe('ask_user 与 done 的时序', () => {
     expect(pendingAskStatuses()).toEqual(['pending']);
   });
 
+  it('codex:done 的 Host 快照仍持有提问和计划时，减法对账不清卡也不标过期', async () => {
+    makerChatStore.setSessionRuntime(SESSION_ID, { agentKind: 'codex' });
+    emitAskUserRequest('ask-alive');
+    onInteractionRequest?.({ sessionId: SESSION_ID, request: {
+      kind: 'plan_review', requestId: 'plan-alive', plan: '# Plan', planFilePath: '',
+    }, persistId: 'persist-plan-alive' });
+    const before = makerChatStore.getSnapshot(SESSION_ID);
+    getPendingInteractions.mockResolvedValue([
+      { request: { kind: 'ask_user_question', ...before.pendingAskUser }, persistId: 'persist-ask-alive' },
+      { request: { kind: 'plan_review', ...before.pendingPlanReview }, persistId: 'persist-plan-alive' },
+    ]);
+
+    emitDone('codex');
+    await vi.waitFor(() => expect(getPendingInteractions).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 0));
+
+    const after = makerChatStore.getSnapshot(SESSION_ID);
+    expect(after.pendingAskUser?.requestId).toBe('ask-alive');
+    expect(after.pendingPlanReview?.requestId).toBe('plan-alive');
+    expect(pendingAskStatuses()).toEqual(['pending']);
+    expect(after.messages.find((m) => m.planReviewRequestId === 'plan-alive')?.planReviewStatus)
+      .toBe('pending');
+  });
+
+  it('codex:done 的 Host 快照读取失败时保留提问和计划卡', async () => {
+    makerChatStore.setSessionRuntime(SESSION_ID, { agentKind: 'codex' });
+    emitAskUserRequest('ask-offline');
+    onInteractionRequest?.({ sessionId: SESSION_ID, request: {
+      kind: 'plan_review', requestId: 'plan-offline', plan: '# Plan', planFilePath: '',
+    }, persistId: 'persist-plan-offline' });
+    getPendingInteractions.mockRejectedValue(new Error('host unreachable'));
+
+    emitDone('codex');
+    await vi.waitFor(() => expect(getPendingInteractions).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 0));
+
+    const after = makerChatStore.getSnapshot(SESSION_ID);
+    expect(after.pendingAskUser?.requestId).toBe('ask-offline');
+    expect(after.pendingPlanReview?.requestId).toBe('plan-offline');
+    expect(pendingAskStatuses()).toEqual(['pending']);
+  });
+
   it('Codex SDK completion does not finish the product while confirmation remains', async () => {
     makerChatStore.setSessionRuntime(SESSION_ID, { agentKind: 'codex' });
     onEvent?.({ sessionId: SESSION_ID, event: { type: 'status', source: 'codex', data: { isRunning: true } } });
@@ -362,6 +404,10 @@ describe('ask_user 与 done 的时序', () => {
     emitDone('codex');
     const original = action === 'ask' ? makerChatStore.getSnapshot(SESSION_ID).pendingAskUser
       : makerChatStore.getSnapshot(SESSION_ID).pendingPlanReview;
+    // Rejection can mean execution is paused: the Host still owns this request.
+    getPendingInteractions.mockResolvedValue([{ request: {
+      kind: action === 'ask' ? 'ask_user_question' : 'plan_review', ...original,
+    }, persistId: action === 'ask' ? 'persist-receipt' : 'receipt-message' }]);
     const resolveInteraction = vi.mocked(window.electronAPI.maker.resolveInteraction);
     let resolve!: (receipt: { accepted: boolean }) => void;
     resolveInteraction.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
@@ -377,7 +423,7 @@ describe('ask_user 与 done 的时序', () => {
     expect(pending()).toBe(original);
     resolve({ accepted: false });
     await new Promise((done) => setTimeout(done, 0));
-    expect(pending()).toBe(original);
+    expect(pending()).toEqual(original);
     expect(updateMessageContent).not.toHaveBeenCalled();
     submit();
     await vi.waitFor(() => expect(pending()).toBeNull());
@@ -388,6 +434,9 @@ describe('ask_user 与 done 的时序', () => {
   it.each(['reject', 'missing', 'timeout'] as const)('retains an unanswered card after a %s receipt and can retry', async (failure) => {
     makerChatStore.setSessionRuntime(SESSION_ID, { agentKind: 'codex' });
     emitAskUserRequest('failed-receipt');
+    getPendingInteractions.mockResolvedValue([{ request: {
+      kind: 'ask_user_question', ...makerChatStore.getSnapshot(SESSION_ID).pendingAskUser,
+    }, persistId: 'persist-failed-receipt' }]);
     const resolveInteraction = vi.mocked(window.electronAPI.maker.resolveInteraction);
     if (failure === 'reject') resolveInteraction.mockRejectedValueOnce(new Error('offline'));
     if (failure === 'missing') resolveInteraction.mockResolvedValueOnce(undefined as never);
