@@ -5734,6 +5734,10 @@ export class CodexAgent extends BaseAgent {
         // Install while the thread is created/resumed: a later switch to Auto
         // changes the turn reviewer without rebuilding this thread config.
         ...nativeContinuationConfig,
+        // goal-host owns goal dispatch, budgets and pause/resume. A native goal
+        // starts a second continuation loop whose turns bypass Session.send
+        // and lose the Host origin after the first terminal event.
+        'features.goals': false,
         // Only define the readonly-references profile when this thread selects it
         // (review threads use their own profile; bypass / no extra dirs use sandbox).
         ...(shouldUseReadonlyReferencesProfile() && !reviewMode ? readonlyReferencesConfig : {}),
@@ -5742,7 +5746,6 @@ export class CodexAgent extends BaseAgent {
           ? {
               web_search: 'disabled',
               'features.apps': false,
-              'features.goals': false,
               'features.hooks': false,
               'features.multi_agent': false,
               'features.remote_plugin': false,
