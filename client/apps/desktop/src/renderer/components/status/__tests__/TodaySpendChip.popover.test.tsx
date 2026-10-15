@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TFunction } from 'i18next';
 
 import type { ClaudeSubscriptionUsageSnapshot } from '../../../../shared/claudeSubscriptionUsage';
 import type { RateLimitSnapshot } from '@/hooks/useAccountUsage';
@@ -176,7 +177,7 @@ vi.mock('@/lib/makerChatStore', () => ({
 }));
 
 import { requestCodexAccountRefresh } from '@/hooks/useAccountUsage';
-import { TodaySpendChip } from '../TodaySpendChip';
+import { formatCompactTimeUntilReset, TodaySpendChip } from '../TodaySpendChip';
 import { QuotaFullCelebrations, quotaFullCelebrations } from '../quotaFullCelebrations';
 
 const CLAUDE_USAGE_URL = 'https://claude.ai/settings/usage';
@@ -1189,5 +1190,22 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     // 本机 OAuth / 网关判定对 AWB 会话不适用,useAwbClaudeSubscriptionUsage mock 恒
     // available=false,因此这里退回网关/无额度空态,断言不误判成本机订阅弹看板链接。
     expect(screen.queryByRole('button', { name: '打开 Claude 用量页面' })).toBeNull();
+  });
+});
+
+describe('formatCompactTimeUntilReset 窗口封顶', () => {
+  const units = ((key: string) =>
+    key === 'todaySpend.unit.day' ? '天' : key === 'todaySpend.unit.hour' ? '小时' : key) as TFunction;
+
+  it('窗口刚重置时倒计时以窗口长度封顶,不显示「8天」', () => {
+    const week = 7 * 24 * 60;
+    // resetsAt 比 now + 7 天晚 30 秒 (服务端取整 / 时钟偏差): 不得向上取整成「8天」
+    expect(formatCompactTimeUntilReset(week * 60 + 30, 0, units, week)).toBe('7天');
+    expect(formatCompactTimeUntilReset(5 * 3600 + 30, 0, units, 5 * 60)).toBe('5小时');
+    // 未越界时封顶不改变向上取整口径
+    expect(formatCompactTimeUntilReset(6 * 86400 + 60, 0, units, week)).toBe('7天');
+    expect(formatCompactTimeUntilReset(5 * 86400 + 60, 0, units, week)).toBe('6天');
+    // 窗口长度未知时不封顶
+    expect(formatCompactTimeUntilReset(25 * 86400, 0, units)).toBe('25天');
   });
 });
