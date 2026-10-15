@@ -67,8 +67,8 @@ for (const engine of ['Claude', 'Codex']) {
     const progress = rows.filter({ hasText: '进展' }).filter({ hasText: '最近工具' }).last();
     await progress.waitFor({ timeout: 20_000 });
 
-    const startedAt = minuteOf(await started.locator('span.shrink-0').first().innerText());
-    const lastProgressAt = minuteOf(await progress.locator('span.shrink-0').first().innerText());
+    const startedAt = minuteOf(await started.locator('span.text-10').first().innerText());
+    const lastProgressAt = minuteOf(await progress.locator('span.text-10').first().innerText());
     assert.ok(
       lastProgressAt > startedAt,
       `最后一行「进展」的时间（${lastProgressAt}）应晚于「已启动」（${startedAt}），中间隔着 75 秒的命令`,
