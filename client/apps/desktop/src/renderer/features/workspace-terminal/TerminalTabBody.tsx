@@ -19,9 +19,9 @@
  * 账号终端数到顶），文案要区别于「进程已退出」—— 后者读起来像崩溃。
  *
  * resize：ResizeObserver 监听 slot 尺寸 → fitAddon.fit() → 拿 cols/rows → IPC.terminal.resize；
- * `shellVisible`（右栏折叠 ↔ 展开）从 false 变 true 时额外补一次同样的 fit + resize——折叠期间
- * 容器宽度是 0，那期间 fit 出来的 cols/rows 不能信，不能只指望 ResizeObserver 在展开动画里
- * 正好也踩中一帧。
+ * `shellVisible`（右栏折叠 ↔ 展开）为 false 时所有 fit 都跳过（含已排队的那一帧）——折叠期间
+ * 容器宽度是 0，fit 出来的极窄 cols 推给 PTY 会让输出跟着回绕；从 false 变 true 时补一次
+ * fit + resize，不只指望 ResizeObserver 在展开动画里正好踩中一帧。
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -46,8 +46,8 @@ interface Props {
    * 「面板本身收起到 0 尺寸但内容仍挂载」的中间态（收起就整体 unmount），只有右栏
    * 宿主会把 RightSidebar 的 `!displayCollapsed` 传下来。
    *
-   * 折叠期间容器尺寸是 0，此时算出的 fit 结果（cols/rows）不能信；`false → true`
-   * 这一跳专门用来在容器重新有了真实尺寸后补一次 fit + 推 resize，见下方 effect。
+   * 折叠期间容器尺寸是 0，此时算出的 fit 结果（cols/rows）不能信，PTY 保持最后一次
+   * 可用尺寸；`false → true` 这一跳在容器重新有了真实尺寸后补一次 fit + 推 resize。
    */
   shellVisible?: boolean;
   /**
@@ -88,6 +88,9 @@ export function TerminalTabBody({
   const onDataDisposerRef = useRef<{ dispose(): void } | null>(null);
   /** 标记本组件实例是否还活着,异步 callback 里检查。 */
   const aliveRef = useRef(true);
+  /** 异步回调（ResizeObserver / 排队的 rAF）里读最新可见性，折叠后已排队的 fit 也作废。 */
+  const shellVisibleRef = useRef(shellVisible);
+  shellVisibleRef.current = shellVisible;
 
   const [runtimeError, setRuntimeError] = useState<RuntimeError | null>(null);
   const [restarting, setRestarting] = useState(false);
@@ -134,8 +137,9 @@ export function TerminalTabBody({
       if (isCleanSuccess(ex.exit)) onExitedRef.current?.();
     });
 
-    // 首次 fit + 拿到尺寸
-    fitNow(entry);
+    // 首次 fit + 拿到尺寸。折叠时 FitAddon 会把 0 宽折成极窄尺寸，不写进 lastSize、
+    // 不下发给 PTY，恢复可见后由 4.1 再同步。
+    if (shellVisibleRef.current) fitNow(entry);
 
     return () => {
       aliveRef.current = false;
@@ -227,7 +231,7 @@ export function TerminalTabBody({
     if (!slot) return;
     const ro = new ResizeObserver(() => {
       const entry = entryRef.current;
-      if (!entry || !aliveRef.current) return;
+      if (!entry || !aliveRef.current || !shellVisibleRef.current) return;
       fitAndPushSize(entry, tabId);
     });
     ro.observe(slot);
@@ -236,22 +240,21 @@ export function TerminalTabBody({
 
   // ─── 4. active 切换时 fit + focus(避免后台 layout 抖动)───
   useEffect(() => {
-    if (!active) return;
+    if (!active || !shellVisibleRef.current) return;
     const entry = entryRef.current;
     if (!entry) return;
     // 切到本 tab 时 fit 一下,因为后台 tab 的 layout 可能没跟上侧栏宽度变化
     requestAnimationFrame(() => {
-      if (!aliveRef.current || !entryRef.current) return;
+      if (!aliveRef.current || !entryRef.current || !shellVisibleRef.current) return;
       fitAndPushSize(entryRef.current, tabId);
       entryRef.current.terminal.focus();
     });
   }, [active, tabId]);
 
   // ─── 4.1 shellVisible 从收起变展开时补一次 fit(不 focus)───
-  // 右栏折叠时宽度是 0，容器仍挂着（不 unmount），ResizeObserver 在折叠期间也会按 0
-  // 宽 fit 一次；展开动画走 CSS width transition，理论上 ResizeObserver 该跟着多次
-  // 触发，但终端创建于折叠期间时曾观察到没有自动纠正、要手动拖一下面板才恢复
-  // （用户实测）。这里补一次显式触发，不依赖 ResizeObserver 是否踩中最终帧。不带
+  // 右栏折叠时宽度是 0，容器仍挂着（不 unmount），折叠期间的 fit 全部跳过；展开动画
+  // 走 CSS width transition，理论上 ResizeObserver 该跟着多次触发，但终端创建于折叠
+  // 期间时曾观察到没有自动纠正、要手动拖一下面板才恢复（用户实测）。这里补一次显式触发，不依赖 ResizeObserver 是否踩中最终帧。不带
   // focus：单纯展开侧栏不该把键盘焦点从聊天输入框抢走，只有用户主动切到本 tab
   // （上面的 active 分支）才该抢。
   useEffect(() => {
@@ -259,7 +262,7 @@ export function TerminalTabBody({
     const entry = entryRef.current;
     if (!entry) return;
     requestAnimationFrame(() => {
-      if (!aliveRef.current || !entryRef.current) return;
+      if (!aliveRef.current || !entryRef.current || !shellVisibleRef.current) return;
       fitAndPushSize(entryRef.current, tabId);
     });
   }, [shellVisible, active, tabId]);
