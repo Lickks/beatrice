@@ -506,6 +506,33 @@ describe('durable Subagent runs', () => {
       ['progress', 'dynamic:list_agents'],
       ['completed', 'collab:spawnAgent'],
     ]);
+    // 并掉的那一帧把时间带过来:这行显示的是最后一次用 exec 的时间,不是第一次。
+    expect(detail?.activity[1]?.occurredAt).toBe(3_000);
+  });
+
+  /** 全程只用 Bash 的子代理:一行「进展」跟着刷新时间;结束后的对账帧不把结束时间往后推。 */
+  it('refreshes a same-tool progress row and leaves the terminal row time alone', async () => {
+    const base = { provider: 'claude-code', taskId: 'cc-bash-only', status: 'running' };
+    for (const second of [1, 2, 3, 4]) {
+      await persistSubagentTaskUpdate('session-1', observed({
+        ...base,
+        ...(second > 1 ? { lastToolName: 'Bash' } : {}),
+        updatedAt: `1970-01-01T00:00:0${second}.000Z`,
+      }, second > 1 ? { kind: 'progress' } : undefined));
+    }
+    for (const second of [5, 6]) {
+      await persistSubagentTaskUpdate('session-1', observed(
+        { ...base, status: 'completed', updatedAt: `1970-01-01T00:00:0${second}.000Z` },
+        { kind: 'terminal' },
+      ));
+    }
+
+    const detail = await getSubagentRunDetail('session-1', 'claude-code', 'cc-bash-only');
+    expect(detail?.activity.map((entry) => [entry.kind, entry.occurredAt])).toEqual([
+      ['started', 1_000],
+      ['progress', 4_000],
+      ['completed', 5_000],
+    ]);
   });
 
   it('keeps equal native aliases from different harnesses as separate Beatrice runs', async () => {

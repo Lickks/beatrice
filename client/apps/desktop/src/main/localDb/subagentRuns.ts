@@ -415,7 +415,10 @@ function appendActivity(
     previous.summary === summary &&
     previous.lastToolName === lastToolName
   ) {
-    return current;
+    // 连着用同一个工具（如全程 Bash）时帧帧相同：并进上一条但刷新时间，
+    // 否则这行永远停在第一次的时间，看着像子代理卡住了。终态行不刷，免得对账把结束时间往后推。
+    if (status !== 'running') return current;
+    return [...current.slice(0, -1), { ...previous, occurredAt }];
   }
   const next: SubagentActivityEntry = {
     sequence: (previous?.sequence ?? 0) + 1,
