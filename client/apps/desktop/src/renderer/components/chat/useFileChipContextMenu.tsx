@@ -16,9 +16,11 @@ import { shouldShowOpenPathError } from '../../../shared/openPathResult';
  *                          列表在子菜单展开时懒加载。不提供「选择其他应用…」
  *                          (系统 OpenAs 对话框实测起不来,且与 Codex 形态不符)。
  *   3. 复制              → copy the file itself as a clipboard file reference
- *                          (pasteable into Explorer / Finder / chat apps)
+ *                          (pasteable into Explorer / Finder / chat apps);
+ *                          远程会话的文件夹 chip 不显示
  *   4. 复制文件路径      → copy the absolute path string
- *   5. 打开文件所在目录  → reveal in the OS file manager
+ *   5. 打开文件所在目录  → reveal in the OS file manager;远程会话文件取回缓存副本
+ *                          后定位,文件夹改为「下载」(打包成 zip 另存)
  *   6. 在浏览器中查看    →(可选,canOpenInBrowser)file:// 交给系统浏览器
  *   7. 查看源文件        →(可选,onViewSource 提供时;html chip 左键改为按
  *                          偏好直开后,TextLightbox 从这里进)
@@ -37,6 +39,7 @@ import {
   AppWindow,
   ClipboardCopy,
   Copy,
+  Download,
   FileCode,
   FolderOpen,
   FolderTree,
@@ -70,6 +73,7 @@ import {
 import { isRemoteFileOrigin } from '@/lib/sessionFileOrigin';
 import {
   copyRemoteChatFile,
+  downloadRemoteChatFolder,
   fetchChatFileWithToasts,
   revealRemoteChatFile,
 } from '@/lib/remoteFileOpen';
@@ -130,6 +134,7 @@ export function useFileChipContextMenu({
   // file://)隐藏。聊天流外 context 是 local 默认值 → 行为与引入前逐字节一致。
   const sessionFileCtx = useChatSessionFile();
   const remoteOrigin = isRemoteFileOrigin(sessionFileCtx.origin) ? sessionFileCtx.origin : null;
+  const remoteDirectory = remoteOrigin !== null && sidebarFileBrowserKind === 'directory';
   const sidebarFileTargetSessionId = useSidebarTargetSessionId(sessionFileCtx.sessionId);
   const sidebarBrowserTargetSessionId = useSidebarTargetSessionId(sidebarOpenSessionId);
   const copyLocation = location && sidebarFileBrowserKind === 'file'
@@ -174,8 +179,9 @@ export function useFileChipContextMenu({
     setMenuPos(null);
     const abs = await getAbsPath();
     if (remoteOrigin) {
-      // 远端路径本机不存在:下载缓存副本后在文件管理器中定位副本。
-      await revealRemoteChatFile(remoteOrigin, sessionFileCtx.workingDir, abs);
+      // 远端路径本机不存在:文件夹打包下载(另存为 zip);文件下载缓存副本后在文件管理器中定位副本。
+      if (remoteDirectory) await downloadRemoteChatFolder(remoteOrigin, sessionFileCtx.workingDir, abs);
+      else await revealRemoteChatFile(remoteOrigin, sessionFileCtx.workingDir, abs);
       return;
     }
     const res = await window.electronAPI.showItemInFolder({ filePath: abs });
@@ -413,10 +419,12 @@ export function useFileChipContextMenu({
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         ) : null}
-        <DropdownMenuItem onClick={handleCopyFile}>
-          <Copy className="mr-2 h-4 w-4" />
-          {t('chat.markdownRenderer.copyFile')}
-        </DropdownMenuItem>
+        {remoteDirectory ? null : (
+          <DropdownMenuItem onClick={handleCopyFile}>
+            <Copy className="mr-2 h-4 w-4" />
+            {t('chat.markdownRenderer.copyFile')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={handleCopyPath}>
           <ClipboardCopy className="mr-2 h-4 w-4" />
           {t('chat.markdownRenderer.copyFilePath')}
@@ -428,10 +436,16 @@ export function useFileChipContextMenu({
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuItem onClick={handleReveal}>
-          <FolderOpen className="mr-2 h-4 w-4" />
-          {remoteOrigin
-            ? t('chat.remoteFile.revealLocalCopy')
-            : t('chat.markdownRenderer.revealFile')}
+          {remoteDirectory ? (
+            <Download className="mr-2 h-4 w-4" />
+          ) : (
+            <FolderOpen className="mr-2 h-4 w-4" />
+          )}
+          {remoteDirectory
+            ? t('ccAgent.workdirBrowse.treeMenu.download')
+            : remoteOrigin
+              ? t('chat.remoteFile.revealLocalCopy')
+              : t('chat.markdownRenderer.revealFile')}
         </DropdownMenuItem>
         {canOpenInBrowser && !remoteOrigin ? (
           <DropdownMenuItem onClick={handleOpenInBrowser}>

@@ -17,6 +17,7 @@ import { shouldShowOpenPathError } from '../../shared/openPathResult';
  */
 
 import { i18n } from '@/i18n';
+import { toWorkdirRel } from '../../shared/workdirPath';
 import { toast } from './toast';
 import type { SessionFileOrigin } from './sessionFileOrigin';
 
@@ -101,6 +102,40 @@ export async function revealRemoteChatFile(
   if (!cachePath) return;
   const res = await window.electronAPI.showItemInFolder({ filePath: cachePath });
   if (!res.success) toast.error(res.error ?? i18n.t('chat.media.openFolderFailed'));
+}
+
+/**
+ * 远程会话文件夹「下载」:chatFetch 只取单个文件，文件夹走文件浏览器同一条打包下载
+ * (`maker:file-browser:download`,另存为 zip)。awb:// 与 ssh:// 工作区都由 main 侧按
+ * workdir 前缀分流。
+ */
+export async function downloadRemoteChatFolder(
+  origin: RemoteFileOrigin,
+  workdir: string,
+  absPath: string,
+): Promise<void> {
+  const relPath = toWorkdirRel(workdir, absPath);
+  if (!relPath) {
+    toast.error(i18n.t('chat.remoteFile.outsideWorkdir'));
+    return;
+  }
+  const failed = (message: string) =>
+    toast.error(i18n.t('ccAgent.workdirBrowse.downloadFailed', { message }));
+  try {
+    const res = await window.electronAPI.fileBrowser.download({
+      downloadId: crypto.randomUUID(),
+      workdir,
+      relPath,
+      remoteHostId: origin.kind === 'awb' ? 'awb' : origin.kind === 'ssh' ? origin.remoteHostId : null,
+      deviceId: origin.kind === 'device' ? origin.deviceId : null,
+    });
+    if (!res.ok) failed(res.message);
+    else if (!res.canceled) {
+      toast.success(i18n.t('ccAgent.workdirBrowse.downloadOk', { count: res.files ?? 0 }));
+    }
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err));
+  }
 }
 
 // ── chip 点亮预检(远端精确 stat)──────────────────────────────────────────
