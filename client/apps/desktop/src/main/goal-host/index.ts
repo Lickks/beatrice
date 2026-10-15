@@ -14,6 +14,8 @@ import { createLogger } from '../logger.js';
 import {
   acquirePendingAgentSwitchForDirectSend,
   isSessionInTurn,
+  ensureGoalInputReady,
+  isGoalInputBlocked,
   stopActiveGoalTurnForClear,
 } from '../maker-ipc/register.js';
 import { createMessage } from '../localDb/ipc/messages.js';
@@ -61,6 +63,8 @@ export function startGoalController(deps: StartGoalControllerDeps): GoalControll
       }),
     acquirePendingAgentSwitch: acquirePendingAgentSwitchForDirectSend,
     isSessionInTurn,
+    ensureInputReady: ensureGoalInputReady,
+    isInputBlocked: isGoalInputBlocked,
     stopActiveGoalTurn: stopActiveGoalTurnForClear,
     beforeDispatchUserTurn: deps.beforeDispatchUserTurn,
     onUndispatchedUserTurn: deps.onUndispatchedUserTurn,
