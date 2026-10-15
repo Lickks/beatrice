@@ -30,7 +30,7 @@ export interface PluginEnableState {
   projectOverride?: { enabled: boolean; workingDir: string } | null;
   userOverride?: { enabled: boolean } | null;
   globalOverride?: { enabled: boolean } | null;
-  /** collab 查询对 workspaceKind 的显式确认；旧被控端缺省，控制端据此关闭 dialogue 入口。 */
+  /** 兼容旧控制端的握手回显:collab 查询里被 Main 接受的 workspaceKind，新控制端不再读取。 */
   collabWorkspaceKind?: 'project' | 'dialogue';
 }
 
