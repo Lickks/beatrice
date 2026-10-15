@@ -188,3 +188,23 @@ export function parseAgentErrorCode(message: string): { code: string; fallback: 
   }
   return { code: match[1], fallback: match[2] || message };
 }
+
+/**
+ * AWB Server 额度闸拒发的信封标记，与 Server `awb_common/quota/token.py` 的
+ * `QUOTA_EXCEEDED_CODE`、`maker-cc-manager` 的 `QUOTA_EXCEEDED_ERROR_CODE` 逐字相同。
+ * 标记后面是 Server 给用户看的完整中文提示（含重置时间）。
+ */
+const QUOTA_REJECTION_ENVELOPE = '[QUOTA_EXCEEDED] ';
+
+/** 额度拒发 → Server 给用户看的提示（外层不管包了几层内部码都剥掉）；不是 → null。 */
+export function parseQuotaRejection(message: string): string | null {
+  const index = message.indexOf(QUOTA_REJECTION_ENVELOPE);
+  if (index < 0) return null;
+  return message.slice(index + QUOTA_REJECTION_ENVELOPE.length).trim() || null;
+}
+
+/** 额度拒发统一成 `[QUOTA_EXCEEDED] 提示` 的信封往界面传，界面据此直接显示提示；不是 → null。 */
+export function normalizeQuotaRejection(message: string): string | null {
+  const hint = parseQuotaRejection(message);
+  return hint ? QUOTA_REJECTION_ENVELOPE + hint : null;
+}

@@ -150,14 +150,18 @@ async function startRemoteSession(sendError: Error) {
 }
 
 describe('Claude remote send rejected by token quota', () => {
-  it('额度拒发 → 终态错误只带给用户看的提示,不是静默的 remote_daemon_closed', async () => {
+  it('额度拒发 → 终态错误带额度信封和 Server 的提示,不是静默的 remote_daemon_closed', async () => {
     const hint = '本档 token 额度已用完（403 / 400），19:39 重置，请等待额度重置或联系管理员调整上限';
-    const { events, collected } = await startRemoteSession(new Error(`[QUOTA_EXCEEDED] ${hint}`));
+    const { events, collected } = await startRemoteSession(new Error(`RpcClientError: [QUOTA_EXCEEDED] ${hint}`));
     await collected;
 
     const errors = events.filter((event) => event.type === 'error');
     expect(errors).toHaveLength(1);
-    expect(errors[0]?.data).toMatchObject({ message: hint, reason: 'quota_exceeded', isTerminal: true });
+    expect(errors[0]?.data).toMatchObject({
+      message: `[QUOTA_EXCEEDED] ${hint}`,
+      reason: 'quota_exceeded',
+      isTerminal: true,
+    });
     const done = events.filter((event) => event.type === 'done');
     expect(done).toHaveLength(1);
     expect(done[0]?.data).toMatchObject({ reason: 'quota_exceeded' });

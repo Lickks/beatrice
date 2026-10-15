@@ -51,6 +51,14 @@ describe('ErrorMessageCard', () => {
     expect(screen.getByText(STREAM_RAW)).toBeTruthy();
   });
 
+  it('额度拒发直接显示 Server 的提示,不落成「回复失败」也不露内部码', () => {
+    const hint = '本档 token 额度已用完（403 / 400），19:39 重置，请等待额度重置或联系管理员调整上限';
+    render(createElement(ErrorMessageCard, { message: `[QUOTA_EXCEEDED] ${hint}`, reason: 'quota_exceeded' }));
+    expect(screen.getByText(hint)).toBeTruthy();
+    expect(screen.queryByText('chat.errorBanner.replyFailed')).toBeNull();
+    expect(screen.queryByText('chat.errorBanner.networkShowRaw')).toBeNull();
+  });
+
   it('keeps unknown provider errors in details behind a localized summary', () => {
     const raw = 'OpenAI API error (400): invalid_prompt';
     render(createElement(ErrorMessageCard, { message: raw }));

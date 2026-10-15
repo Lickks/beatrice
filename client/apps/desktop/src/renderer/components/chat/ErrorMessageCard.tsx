@@ -20,7 +20,7 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { parseQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { isStreamInterruptedErrorMessage } from '@/utils/streamInterruptError';
 import {
   MODEL_UNAVAILABLE_REASON,
@@ -42,6 +42,8 @@ export function ErrorMessageCard({
   const { t, i18n } = useTranslation();
   const [showRaw, setShowRaw] = useState(false);
   const decoded = decodeRemoteErrorMessage(message);
+  // AWB Server 额度闸拒发:Server 给的提示(含几点重置)原样显示,不再落成「回复失败」。
+  const quotaHint = parseQuotaRejection(message);
   const remoteKey = remoteErrorI18nKey(message);
   const remoteGuidance = remoteKey && i18n.exists(remoteKey) ? t(remoteKey) : undefined;
   const i18nKey = reason ? ERROR_REASON_I18N_KEYS[reason] : undefined;
@@ -54,7 +56,9 @@ export function ErrorMessageCard({
   const text =
     kind === 'blocked-input'
       ? redactSensitiveText(decoded)
-      : isStreamInterrupted
+      : quotaHint
+        ? quotaHint
+        : isStreamInterrupted
         ? t('chat.errorBanner.streamInterruptedNoRetry')
         : reason === MODEL_UNAVAILABLE_REASON
           ? t(
@@ -66,7 +70,7 @@ export function ErrorMessageCard({
           : i18nKey
             ? t(i18nKey)
             : (remoteGuidance ?? t('chat.errorBanner.replyFailed'));
-  const showRawToggle = kind === 'reply-error' && Boolean(decoded);
+  const showRawToggle = kind === 'reply-error' && Boolean(decoded) && !quotaHint;
 
   useEffect(() => {
     setShowRaw(false);

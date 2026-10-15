@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   extractNonSecretErrorSignals,
   matchesDeterministicUsageExhaustionText,
+  normalizeQuotaRejection,
   parseAgentErrorCode,
+  parseQuotaRejection,
   redactSensitiveText,
 } from './errorRedaction.js';
 
@@ -237,5 +239,25 @@ describe('agent error envelopes shared by desktop and mobile', () => {
     });
     expect(parseAgentErrorCode('[CUSTOM_ERROR] diagnostic')).toBeNull();
     expect(parseAgentErrorCode('prose containing [REMOTE_FUTURE] diagnostic')).toBeNull();
+  });
+});
+
+describe('quota rejection envelope', () => {
+  const hint = '本档 token 额度已用完（403 / 400），19:39 重置，请等待额度重置或联系管理员调整上限';
+
+  it('剥掉两个引擎、发送链路各自包在外面的内部码，只留 Server 的提示', () => {
+    for (const wrapped of [
+      `RpcClientError: [QUOTA_EXCEEDED] ${hint}`,
+      `turn/start failed: Error: [QUOTA_EXCEEDED] ${hint}`,
+      `LAZY_CREATE_FAILED: [QUOTA_EXCEEDED] ${hint}`,
+    ]) {
+      expect(parseQuotaRejection(wrapped)).toBe(hint);
+      expect(normalizeQuotaRejection(wrapped)).toBe(`[QUOTA_EXCEEDED] ${hint}`);
+    }
+  });
+
+  it('不是额度拒发返回 null', () => {
+    expect(parseQuotaRejection('RemoteQuery is closed')).toBeNull();
+    expect(normalizeQuotaRejection('[QUOTA_EXCEEDED] ')).toBeNull();
   });
 });

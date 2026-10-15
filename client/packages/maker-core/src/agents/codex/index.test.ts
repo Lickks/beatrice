@@ -31734,7 +31734,7 @@ describe('Codex native model context overrides', () => {
 });
 
 describe('turn/start rejected by AWB token quota', () => {
-  it('终态错误只显示 Server 给的额度提示,不套 turn/start failed 与内部码', async () => {
+  it('终态错误只留额度信封和 Server 的提示,不套 turn/start failed', async () => {
     const hint = '本档 token 额度已用完（403 / 400），19:39 重置，请等待额度重置或联系管理员调整上限';
     const agent = new CodexAgent(createDeps());
     installFakeHost(agent, (method) => {
@@ -31748,7 +31748,7 @@ describe('turn/start rejected by AWB token quota', () => {
     })();
     await handle.send({ type: 'user', content: 'hello' });
     await waitForExpectation(() => {
-      expect(events.find((event) => event.type === 'error')?.data).toMatchObject({ message: hint, isTerminal: true });
+      expect(events.find((event) => event.type === 'error')?.data).toMatchObject({ message: `[QUOTA_EXCEEDED] ${hint}`, isTerminal: true });
     });
     expect(handle.isTurnRunning?.()).toBe(false);
     await handle.close();

@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from 'react';
 import { isCodexResumeNotReadyProjectionError } from '@cindy/maker-shared/agent-input-projection';
-import { parseAgentErrorCode, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
+import { parseAgentErrorCode, parseQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import {
   AlertCircle,
   Check,
@@ -287,6 +287,8 @@ export function ErrorBanner({
   const remoteErrorCode = parseAgentErrorCode(error)?.code;
   const remoteErrorKey = remoteErrorCode ? `chat.remoteError.${remoteErrorCode}` : undefined;
   const remoteGuidance = remoteErrorKey && i18n.exists(remoteErrorKey) ? t(remoteErrorKey) : undefined;
+  // AWB Server 额度闸拒发:Server 给的就是给用户看的提示(含几点重置),原样显示。
+  const quotaRejectionHint = parseQuotaRejection(error);
   const terminalRateLimitRetryProgress = parseTerminalRateLimitRetryProgress(error, errorReason);
   const isCodexUsageLimitError =
     agentKind === 'codex' && usageLimitRecovery?.isAccountUsageLimit === true;
@@ -341,7 +343,9 @@ export function ErrorBanner({
   // else 兜底里翻转的标志, 而不是另写一遍条件取反，保证原始错误只在通用回退时展开。
   let displayError: string;
   let hasSpecialGuidance = true;
-  if (remoteGuidance) {
+  if (quotaRejectionHint) {
+    displayError = quotaRejectionHint;
+  } else if (remoteGuidance) {
     // 方括号错误码比下面各个具体条件更贴近实际失败原因(如传输失败可能带 HTTP 502
     // 这类会被误判成网络错误的措辞),优先级放在最前。
     displayError = remoteGuidance;

@@ -24,12 +24,8 @@
  * 它只提交 intent payload；排序、投递模式、回滚和持久化由本模块决定。
  */
 
-import {
-  AUTO_REVIEW_SOURCE_CONTENT,
-  AUTO_REVIEW_USER_INTENT,
-  quotaRejectionMessage,
-  type AutoReviewUserIntent,
-} from '@cindy/maker-core';
+import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, type AutoReviewUserIntent } from '@cindy/maker-core';
+import { normalizeQuotaRejection } from '@cindy/maker-shared/error-redaction';
 import { isUnsupportedResponsesImageErrorPayload } from '@cindy/responses-chat-bridge';
 import { isPiImageInputUnsupportedError } from '../../shared/inputError.js';
 import { createLogger } from '../logger.js';
@@ -944,8 +940,8 @@ function isSendDispatched(
 }
 
 function sendFailureMessage(result: AgentInputSendFailure): string {
-  // AWB Server 额度闸拒发:message 已是给用户看的完整中文,不再套两层内部码。
-  const quota = quotaRejectionMessage(result.message);
+  // AWB Server 额度闸拒发:不再套两层内部码,只留信封给界面识别。
+  const quota = normalizeQuotaRejection(result.message);
   if (quota) return quota;
   if (result.kind === 'host-send') return `${result.code}: ${result.message}`;
   return `${result.reason}: ${result.message}`;

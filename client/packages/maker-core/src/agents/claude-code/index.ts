@@ -111,7 +111,6 @@ import { UsageTracker } from '../shared/usage-tracker.js';
 import { getDefaultImageResizer } from '../shared/image-resizer.js';
 import { formatManagedImageReferences } from '../shared/managed-image-reference.js';
 import { pickTurnStartStatus, type OneShotState } from '../shared/turn-start-phrases.js';
-import { quotaRejectionMessage } from '../shared/quota-rejection.js';
 import {
   applyExploreInheritCapEnv,
   applyOAuthSpawnEntrypointGate,
@@ -159,6 +158,7 @@ import { ensureClaudeTranscriptInWorkingDir } from './transcript-relocation.js';
 import { findClaudeSessionJsonl } from './claude-projects-fs.js';
 import { normalizeClaudeSessionJsonlToolIds } from './jsonl-tool-id-normalize.js';
 import { isReadOnlyBashCommand } from '@cindy/maker-shared/read-only-bash';
+import { normalizeQuotaRejection } from '@cindy/maker-shared/error-redaction';
 import { isClaudeResumeSessionNotFound } from './invalid-resume.js';
 import { translateSdkMessage, newRuntimeState, type TurnState, type RuntimeState } from './translator.js';
 import { resetClaudeGenerationTiming } from './generation-timing.js';
@@ -2536,7 +2536,7 @@ export class ClaudeCodeAgent extends BaseAgent {
     // session 继续跑(空耗 token), reattach 时还能撞到 alive 状态。本地 SDK
     // 分支不需要 — sdkQuery 是子进程, abortController.abort() 已经够。
     let activeRemoteQuery: { close: () => Promise<void>; detach?: () => Promise<void> } | null = null;
-    // 远端 cc:Server 额度闸拒了 query/send 时记下给用户看的提示。转发循环随后关掉
+    // 远端 cc:Server 额度闸拒了 query/send 时记下 `[QUOTA_EXCEEDED] 提示` 信封。转发循环随后关掉
     // RemoteQuery,事件循环收尾时用它替换默认的「远端断开」——那条在界面上是静默的,
     // 不换的话用户只看到消息发出去没反应。
     let remoteSendRejection: string | null = null;
@@ -3497,7 +3497,7 @@ export class ClaudeCodeAgent extends BaseAgent {
               log.warn('cc remote: forwarding inputQueue → remoteQuery.send failed; closing remote query to surface aborted-turn', {
                 error,
               });
-              remoteSendRejection = quotaRejectionMessage(error);
+              remoteSendRejection = normalizeQuotaRejection(error);
               if (activeRemoteQuery) {
                 void activeRemoteQuery.close().catch((err) => {
                   log.warn('cc remote: remoteQuery.close after send failure threw (best-effort)', {
