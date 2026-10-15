@@ -10,7 +10,7 @@
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 上游当前最新 | `c950b5046`（2026-10-14，tag `v0.1.108-beta`，与 `v0.1.108` 同一提交），只读 worktree 在 `.cindy-upstream/latest` |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条、第二批 34 条、第三批 6 条、第四批 11 条、第五批 7 条、第六批 14 条、第七批 17 条（见接入历史 2026-09-29 / 09-30），B / C 档全接 137 条（见接入历史 2026-10-08；待接与未接原因见 `docs/plans/Cindy上游接入清单-2026-09-29.md`） |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07）；v0.1.94 分档清单第一批 18 条、第二批 34 条、第三批 6 条、第四批 11 条、第五批 7 条、第六批 14 条、第七批 17 条（见接入历史 2026-09-29 / 09-30），B / C 档全接 137 条（见接入历史 2026-10-08；待接与未接原因见 `docs/plans/Cindy上游接入清单-2026-09-29.md`）；v0.1.108-beta 分档清单 A 档 41 条（见接入历史 2026-10-15；其余见 `docs/plans/Cindy上游接入清单-2026-10-15.md`） |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -20,6 +20,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-10-15 | v0.1.108-beta 分档清单 A 档 42 条，分 6 条线各在 worktree 接入后整合，接入 41 条（多数只摘桌面共享部分，每条提交末行「接入 <sha>」并写明剔除项）。主要内容：消息流（中断续跑后工作过程折叠、消息图片加载占位、计划卡重复扫描、切到运行中任务不跳、引用 chip 不露内部 ID、系统卡多语言、Mermaid 复制为图片与聊天图片菜单、分享图表格不出滚动条）；会话卡与状态（子代理启动失败显示失败、Host 已不持有的问答 / 计划卡清理、交互卡处理后清待处理角标、长耗时换算小时与天、Claude 子代理消息不干扰 silent-stop、新建页发送中禁用输入框）；定时任务与目标（空终稿判据、重启后误判忙碌顺延、Codex 空 final_answer 不重复落库、Claude 订阅限额重置后续跑目标、目标不在运行时提醒模型、Codex 普通线程关原生 goals、自动跟进图标显示单次 / 间隔）；输入框与交互卡（空列表项退格、问答卡「输入其他回答」、卡片快捷键不替用户误批、跨引擎有损提示、弹窗点外部不关闭并顺带修 6 个漏网弹窗、查找栏 no-drag）；主进程与杂项（Markdown 预览不卡主进程、迁移缺失单独报错、CDN 响应释放、停帧看门狗、删死代码、`gh auth token` 限定 github.com、AI 命名上限 40 字、导入会话认 Claude 5.5、右栏收起时终端不缩、额度倒计时封顶、登录页叠层与背景色）；协同（删 orca bridge 死状态、Worker 欠回报时 Lead 不提前完成）。放弃 `435434f97`：触发条件是新一轮开始时上一段非后台文本仍未落库，AWB 下 Codex 按 `agentMessageId` 换段先落库、Claude 每轮 done 都落库，本仓没有宿主生成的提示文本和 `runtimeRecovery`，触发不了 | `v0.1.108-beta` | `Beatrice` |
 | 2026-10-10 | 设置页布局：接入 `612cdb7a0`。左侧「← 设置」大标题不动，右侧内容不再预留 56px、贴 46px 标题栏起排；返回箭头换 28px 圆形按钮，带「返回」提示与按压反馈。`32df3909c` 的 `SettingsContentHeader` 仍不接（用户 2026-08-27 否决两侧一起贴顶）。上游设置内嵌插件目录（`ghosts` 页）、共享任务、存储、Cindy Make、灵动岛不接 | `v0.1.101-beta` | `Beatrice` |
 | 2026-10-10 | 草稿页任务建议：接入 `HomeSuggestionList` / `homeSuggestions` 与 ChatInput 的 `previewPrompt` 悬停预览，取代「快速开始」四张卡片。内置建议改写为 17 条 Server 工作区里做得到的事（不接上游本机电脑类、照片类、Cindy 插件 / 源码类条目），id 与上游重合的沿用上游文案。不接：插件推荐（`pluginHomeSuggestions` / `pendingPluginSuggestion`、`ghosts.recommendationsSync`，本仓没有本机 Ghost 插件推荐）、`onMutationLockChange`（本仓草稿页填入沿用原快速开始的写草稿方式）、硬件动作闸门（本仓没有 WorkLouder）。同时补齐草稿页外壳、插件页与插件详情（含本仓 `AwbClaudePluginPage` / `AwbClaudePluginDetailView`）、技能首页 / 市场列表的 `app-wallpaper-surface`，草稿页标记从内层 `<main>` 挪到外壳 | `v0.1.101-beta` | `Beatrice` |
 | 2026-10-09 | 壁纸：接入 PR #5330（`c34187fa67`）、#5514（`2f8ed15f1c`）、#5530（`642e5be675`），按 v0.1.101-beta 终态逐文件三方合并，不逐条 cherry-pick（中间版本带约 8MB 废弃素材与大量无关上下文）。设置 → 外观加壁纸区：无 / 三张内置场景 / 自定义 PNG·JPEG·WebP（20 MB）或 MP4（100 MB），静态 / 动态、可见度、模糊；设置存 `appearance-settings.json` + `custom-wallpaper.json`，媒体进 `cindy-media/client-wallpaper` 作用域。内置三张场景不用上游 Cindy 素材，改为《海猫鸣泣之时》风格的蔷薇庭园 / 肖像大厅 / 黄金乡（用户拍板），id 与文件名沿用 `cindy-window` / `cindy-studio` / `cindy-dream`，文案用 `{{appName}}`。不接：CDN 高清视频一支（`wallpaper-video.ts`、`ensure-wallpaper-video` IPC、`useWallpaperVideoTier`、清单与发布脚本；依赖本仓剔除的 `guardedOutboundFetch`，官方场景本就随包）；上游独立侧栏 / ghost-panel / bots / cindy-make / iOS 模拟器窗口里的壁纸接线（本仓没有这些子系统）；资源用量窗口的类名（本仓没有）；blobStore 只加 `scope`，不带上游流式 `writeBlob`。`extractIpcError` 随上游挪到 `shared/ipcError.ts` | `v0.1.101-beta` | `Beatrice` |
@@ -203,7 +204,7 @@ git push origin Beatrice
 4. **GitHub 链路不稳**：拉取失败就重试（`git fetch upstream main --filter=blob:none` 可重复执行）；不要改成本地硬编码。
 5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `bun run install:deps`（需先杀掉 electron 进程再装，否则 EPERM）。
 6. **桌面重启**：合完必须按 AGENTS.md 清 Vite 缓存并完整重启，只热更新不够。
-7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <(git show HEAD:client/<路径>) <(git show <sha>^:<上游路径>) <(git show <sha>:<上游路径>)`，merge commit 用 `<sha>^1` 当 base。
+7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <本仓版本> <上游 base 版本> <上游新版本>`，三份都先用 `git show` 写成临时文件，merge commit 用 `<sha>^1` 当 base。不要用 `<(git show …)` 进程替换：在开发工作区的 shell 里它会静默什么都不合、退出码仍是 0，合出来的文件和原来一样。
 8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。**我们只发 `win32-x64`，上游的 `darwin` / `linux` 分支在客户端全部是死代码。**
 9. **drizzle 迁移编号**：本仓与上游的迁移号各自增长、同号不同内容（本仓 journal 当前到 `0109`）。直接接会让 `schema_version` 跳号，把我们自己的迁移永久跳过。**任何带 migration 的提交都要重编号。**
 10. **上游测试会带进我们没有的能力**：解冲突时若「我们侧为空、上游侧有内容」就整块取 theirs，很容易把上游独有特性的用例一起带进来（实测带进 8 个依赖 `requestGracefulStop` 的用例、6 个依赖计数器型 `pendingTaskWake` 的用例）。合完先看这个提交**自己**改了哪些用例：`git show <sha> -- <测试文件> | grep '^+.*it('`。
