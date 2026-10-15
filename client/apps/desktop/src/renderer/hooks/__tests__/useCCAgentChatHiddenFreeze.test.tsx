@@ -267,8 +267,8 @@ describe('useCCAgentChat hidden chat snapshot freeze', () => {
     );
     expect(panelSource).toContain('viewVisible={viewVisible}');
     expect(panelSource).toContain('chatRealtime={chatRealtime}');
-    expect(sessionViewSource).toContain(
-      'useCCAgentChat(sessionId, handleTitleUpdate, { chatRealtime })',
+    expect(sessionViewSource).toMatch(
+      /useCCAgentChat\(sessionId, handleTitleUpdate, \{\s*chatRealtime,/,
     );
     expect(sessionViewSource).toContain('key={sessionId}');
     expect(messageStreamSource).toContain('if (isNearBottomRef.current) {');
@@ -605,5 +605,42 @@ describe('useCCAgentChat hidden chat snapshot freeze', () => {
     });
 
     await waitFor(() => expect(screen.getByTestId('estimated-value').textContent).toBe('3.21'));
+  });
+});
+
+describe('useCCAgentChat plan edit autosave', () => {
+  const sessionIds: string[] = [];
+
+  afterEach(() => {
+    cleanup();
+    for (const sessionId of sessionIds) makerChatStore.purgeSession(sessionId);
+    sessionIds.length = 0;
+    vi.useRealTimers();
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+  });
+
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])('serverBacked=%s writes the edited plan to local disk %i time(s)', async (serverBacked, calls) => {
+    const sessionId = sid('plan-edit');
+    sessionIds.push(sessionId);
+    const writePlanFile = vi.fn(async () => ({ success: true }));
+    (window as unknown as { electronAPI: unknown }).electronAPI = { maker: { writePlanFile } };
+    const onWriteError = vi.fn();
+    const { result } = renderHook(() =>
+      useCCAgentChat(sessionId, undefined, { serverBacked }),
+    );
+    vi.useFakeTimers();
+    result.current.updatePlanContent('req-1', '/data/operators/u/.claude/plans/p.md', 'edited', onWriteError);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(writePlanFile).toHaveBeenCalledTimes(calls);
+    expect(onWriteError).not.toHaveBeenCalled();
+  });
+
+  it('CCAgentSessionView marks AWB / SSH sessions as server-backed', () => {
+    expect(rendererSource('features/cc-agent/CCAgentSessionView.tsx')).toContain(
+      'serverBacked: isAwbBackedSession(session?.workingDir, session?.remoteHostId)',
+    );
   });
 });

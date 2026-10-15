@@ -306,6 +306,11 @@ interface UseCCAgentChatOptions {
    * keep advancing in makerChatStore without forcing MessageStream work.
    */
   chatRealtime?: boolean;
+  /**
+   * AWB / SSH 会话(`isAwbBackedSession`):计划文件在 Server 上，本机写不了。
+   * 编辑只更新内存里的计划，批准时随 editedPlan 发给 agent。
+   */
+  serverBacked?: boolean;
 }
 
 interface FrozenSnapshotRef {
@@ -360,6 +365,7 @@ export function useCCAgentChat(
   options: UseCCAgentChatOptions = {},
 ): UseCCAgentChatReturn {
   const chatRealtime = options.chatRealtime ?? true;
+  const serverBacked = options.serverBacked ?? false;
   const heavyState = useHeavyChatSnapshot(sessionId, chatRealtime);
   const lightState = useLiveChatLightState(sessionId);
   const chatDisplaySnapshot = useMemo<ChatDisplaySnapshot>(
@@ -699,7 +705,8 @@ export function useCCAgentChat(
       if (planWriteTimerRef.current) clearTimeout(planWriteTimerRef.current);
       // Skip the IPC entirely when there's no path (defensive — shouldn't
       // happen in practice; ExitPlanMode always carries planFilePath).
-      if (!planFilePath) return;
+      // Server-backed sessions: the path lives on the Server, not this disk.
+      if (!planFilePath || serverBacked) return;
       planWriteTimerRef.current = setTimeout(() => {
         planWriteTimerRef.current = null;
         window.electronAPI.maker
@@ -718,7 +725,7 @@ export function useCCAgentChat(
           });
       }, 500);
     },
-    [sessionId],
+    [serverBacked, sessionId],
   );
 
   const setFastMode = useCallback(

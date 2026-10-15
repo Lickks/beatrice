@@ -1564,7 +1564,10 @@ export function CCAgentSessionView({
     removeFromQueue,
     updateQueueItemContent,
     chatDisplaySnapshot,
-  } = useCCAgentChat(sessionId, handleTitleUpdate, { chatRealtime });
+  } = useCCAgentChat(sessionId, handleTitleUpdate, {
+    chatRealtime,
+    serverBacked: isAwbBackedSession(session?.workingDir, session?.remoteHostId),
+  });
   const clearQueueComposerEditDraft = useCallback(
     (edit: NonNullable<typeof queueComposerEdit>, files: readonly AttachedFile[]) => {
       const originalIds = new Set(edit.originalAttachmentIds);
