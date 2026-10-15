@@ -110,6 +110,7 @@ import { UsageTracker } from '../shared/usage-tracker.js';
 import { getDefaultImageResizer } from '../shared/image-resizer.js';
 import { formatManagedImageReferences } from '../shared/managed-image-reference.js';
 import { pickTurnStartStatus, type OneShotState } from '../shared/turn-start-phrases.js';
+import { quotaRejectionMessage } from '../shared/quota-rejection.js';
 import {
   applyExploreInheritCapEnv,
   applyOAuthSpawnEntrypointGate,
@@ -2534,6 +2535,10 @@ export class ClaudeCodeAgent extends BaseAgent {
     // session 继续跑(空耗 token), reattach 时还能撞到 alive 状态。本地 SDK
     // 分支不需要 — sdkQuery 是子进程, abortController.abort() 已经够。
     let activeRemoteQuery: { close: () => Promise<void>; detach?: () => Promise<void> } | null = null;
+    // 远端 cc:Server 额度闸拒了 query/send 时记下给用户看的提示。转发循环随后关掉
+    // RemoteQuery,事件循环收尾时用它替换默认的「远端断开」——那条在界面上是静默的,
+    // 不换的话用户只看到消息发出去没反应。
+    let remoteSendRejection: string | null = null;
     // 跨消息累积:一个 turn 内 SDK 会发多个 assistant message,这里把 text 拼起来,
     // 在 result 缺少正文时作为 finalText 兜底。
     const turnState: TurnState = {
@@ -3487,9 +3492,11 @@ export class ClaudeCodeAgent extends BaseAgent {
                 send: (m: unknown) => Promise<void>;
               }).send(msg);
             } catch (e) {
+              const error = String((e as Error)?.message ?? e);
               log.warn('cc remote: forwarding inputQueue → remoteQuery.send failed; closing remote query to surface aborted-turn', {
-                error: String((e as Error)?.message ?? e),
+                error,
               });
+              remoteSendRejection = quotaRejectionMessage(error);
               if (activeRemoteQuery) {
                 void activeRemoteQuery.close().catch((err) => {
                   log.warn('cc remote: remoteQuery.close after send failure threw (best-effort)', {
@@ -4901,8 +4908,8 @@ export class ClaudeCodeAgent extends BaseAgent {
             eventQueue.push({
               type: 'error',
               data: {
-                message: 'Claude Code stream ended during bridge turn. Turn ended — please resend.',
-                reason: 'bridge_stream_closed',
+                message: remoteSendRejection ?? 'Claude Code stream ended during bridge turn. Turn ended — please resend.',
+                reason: remoteSendRejection ? 'quota_exceeded' : 'bridge_stream_closed',
                 isTerminal: true,
               },
               source: 'claude-code',
@@ -4933,18 +4940,32 @@ export class ClaudeCodeAgent extends BaseAgent {
             // 本地 SDK Query 路径不会跑到这里 (本地 SDK iterator 正常结束必有 result
             // event, closed 才会主动 set; 本地无远端 SESSION_CLOSED 概念), 所以只
             // 影响远端 cc 场景, 不影响缓存率 / 性能 (规则 19)。
-            log.warn('event loop ended unexpectedly (likely remote daemon shutdown)');
-            eventQueue.push({
-              type: 'error',
-              data: {
-                message: '[REMOTE_DAEMON_CLOSED] Remote connection interrupted (daemon may be upgrading/restarting). Turn ended — please resend.',
-                reason: 'remote_daemon_closed',
-              },
-              source: 'claude-code',
-            });
-            eventQueue.push({ type: 'done', data: { reason: 'remote_daemon_closed' }, source: 'claude-code' });
-            // 完整 close 副作用 — 跟 handle.close() 保持一致 (见 teardownDeadHandle 文档)。
-            teardownDeadHandle('U2 fallback');
+            if (remoteSendRejection) {
+              // 不是 daemon 断开,是 Server 额度闸拒发:照实报给用户,不走下面那条静默的断开。
+              log.warn('event loop ended after send rejected by token quota');
+              eventQueue.push({
+                type: 'error',
+                data: { message: remoteSendRejection, reason: 'quota_exceeded', isTerminal: true },
+                source: 'claude-code',
+              });
+              if (turnInFlight) {
+                emitTurnBoundary('quota_exceeded');
+              }
+              teardownDeadHandle('quota rejection');
+            } else {
+              log.warn('event loop ended unexpectedly (likely remote daemon shutdown)');
+              eventQueue.push({
+                type: 'error',
+                data: {
+                  message: '[REMOTE_DAEMON_CLOSED] Remote connection interrupted (daemon may be upgrading/restarting). Turn ended — please resend.',
+                  reason: 'remote_daemon_closed',
+                },
+                source: 'claude-code',
+              });
+              eventQueue.push({ type: 'done', data: { reason: 'remote_daemon_closed' }, source: 'claude-code' });
+              // 完整 close 副作用 — 跟 handle.close() 保持一致 (见 teardownDeadHandle 文档)。
+              teardownDeadHandle('U2 fallback');
+            }
           }
         } catch (e) {
           // 三种 abort 路径都会让 for-await 抛 "Claude Code process aborted by user":

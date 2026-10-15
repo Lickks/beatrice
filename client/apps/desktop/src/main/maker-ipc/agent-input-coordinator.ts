@@ -24,8 +24,12 @@
  * 它只提交 intent payload；排序、投递模式、回滚和持久化由本模块决定。
  */
 
-import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT, type AutoReviewUserIntent } from '@cindy/maker-core';
-import { QUOTA_EXCEEDED_ERROR_CODE } from '@cindy/maker-cc-manager';
+import {
+  AUTO_REVIEW_SOURCE_CONTENT,
+  AUTO_REVIEW_USER_INTENT,
+  quotaRejectionMessage,
+  type AutoReviewUserIntent,
+} from '@cindy/maker-core';
 import { isUnsupportedResponsesImageErrorPayload } from '@cindy/responses-chat-bridge';
 import { isPiImageInputUnsupportedError } from '../../shared/inputError.js';
 import { createLogger } from '../logger.js';
@@ -939,16 +943,10 @@ function isSendDispatched(
   return result.kind === 'session-dispatch' && result.dispatched;
 }
 
-/**
- * AWB Server 在 cc-mgr 桥上拦下超额发送时回的错误码(protocol.ts 的
- * RpcErrorCode)。它的 message 已经是给用户看的完整中文,前面再套两层
- * 内部码只会让人看不懂,所以单独剥出来直接展示。
- */
-const QUOTA_EXCEEDED_MARKER = `[${QUOTA_EXCEEDED_ERROR_CODE}] `;
-
 function sendFailureMessage(result: AgentInputSendFailure): string {
-  const index = result.message.indexOf(QUOTA_EXCEEDED_MARKER);
-  if (index >= 0) return result.message.slice(index + QUOTA_EXCEEDED_MARKER.length);
+  // AWB Server 额度闸拒发:message 已是给用户看的完整中文,不再套两层内部码。
+  const quota = quotaRejectionMessage(result.message);
+  if (quota) return quota;
   if (result.kind === 'host-send') return `${result.code}: ${result.message}`;
   return `${result.reason}: ${result.message}`;
 }

@@ -31711,3 +31711,25 @@ describe('Codex native model context overrides', () => {
     await handle.close();
   });
 });
+
+describe('turn/start rejected by AWB token quota', () => {
+  it('终态错误只显示 Server 给的额度提示,不套 turn/start failed 与内部码', async () => {
+    const hint = '本档 token 额度已用完（403 / 400），19:39 重置，请等待额度重置或联系管理员调整上限';
+    const agent = new CodexAgent(createDeps());
+    installFakeHost(agent, (method) => {
+      if (method === Method.TurnStart) throw new Error(`[QUOTA_EXCEEDED] ${hint}`);
+      return undefined;
+    });
+    const handle = await agent.startSession({ sessionId: 'session-quota-rejected', model: 'gpt-5.4', workingDir: '/repo' });
+    const events: AgentEvent[] = [];
+    void (async () => {
+      for await (const event of handle.events()) events.push(event);
+    })();
+    await handle.send({ type: 'user', content: 'hello' });
+    await waitForExpectation(() => {
+      expect(events.find((event) => event.type === 'error')?.data).toMatchObject({ message: hint, isTerminal: true });
+    });
+    expect(handle.isTurnRunning?.()).toBe(false);
+    await handle.close();
+  });
+});

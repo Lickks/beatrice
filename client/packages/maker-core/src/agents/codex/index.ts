@@ -174,6 +174,7 @@ import {
   buildCompactionStormTerminalError,
 } from './compaction-storm.js';
 import { parseReconnectAttemptMessage } from '../shared/network-error.js';
+import { quotaRejectionMessage } from '../shared/quota-rejection.js';
 import { extractNonSecretErrorSignals } from '@cindy/maker-shared/error-redaction';
 import { AppServerHost, type ThreadEventHandlers, type ThreadSubscription } from './app-server/host.js';
 import { AppServerRequestTimeoutError } from './app-server/client.js';
@@ -12823,9 +12824,11 @@ export class CodexAgent extends BaseAgent {
               threadId,
             });
           } else if (yieldAttempt == null && !internalOpts?.[CODEX_INTERACTION_CONTINUATION]) {
-            const failedMessage = isRecoverableAppServerTransportError(finalErr)
-              ? userFacingAppServerTransportErrorMessage(String(finalErr))
-              : `turn/start failed: ${String(finalErr)}`;
+            // Server 额度闸拒发:message 本身就是给用户看的中文提示,不再套内部码。
+            const failedMessage = quotaRejectionMessage(String(finalErr))
+              ?? (isRecoverableAppServerTransportError(finalErr)
+                ? userFacingAppServerTransportErrorMessage(String(finalErr))
+                : `turn/start failed: ${String(finalErr)}`);
             eventQueue.push({
               type: 'error',
               data: { message: failedMessage, isTerminal: true },
