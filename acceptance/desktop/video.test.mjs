@@ -89,7 +89,7 @@ async function closeLightbox() {
   await lightboxVideo().waitFor({ state: 'detached' });
 }
 
-/** agent 原样回出给定的两行：一行 Markdown 图片语法、一行裸路径。两条用例共用这一个会话。 */
+/** agent 原样回出一段话：Markdown 图片语法引用视频，后面跟裸路径。两条用例共用这一个会话。 */
 let replied;
 async function replyWithVideo() {
   if (replied) return replied;
@@ -97,7 +97,8 @@ async function replyWithVideo() {
     await openNewDraftForProject(page, WS);
     await chooseEngine(page, 'Claude');
     await chooseModel(page, FAST_MODEL);
-    await sendChatMessage(page, `请原样回复下面两行，不要改动、不要加任何其他内容，也不要调用工具：\n![acc-clip](${REL})\n视频文件：${REL}`);
+    // 输入框里换行等于回车发送，提示词只能是一行。
+    await sendChatMessage(page, `请把冒号后面这段原样作为你的完整回复，不要改动、不要加任何其他内容，也不要调用工具：![acc-clip](${REL}) 视频文件：${REL}`);
     await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
     const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
     created.push(id);
