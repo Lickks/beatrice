@@ -316,6 +316,23 @@ export function resolveScheduleTimingPresentation(
 
 export const DEFAULT_SCHEDULE_INTERVAL_MS = 5 * 60_000;
 
+/** 相对间隔按最大整除单位本地化（「90 秒」「3 小时」），不经 Cron 近似。 */
+export function formatIntervalDuration(intervalMs: number, locale: string): string {
+  const units: ReadonlyArray<{ factor: number; unit: string }> = [
+    { factor: 24 * 60 * 60_000, unit: 'day' },
+    { factor: 60 * 60_000, unit: 'hour' },
+    { factor: 60_000, unit: 'minute' },
+    { factor: 1_000, unit: 'second' },
+    { factor: 1, unit: 'millisecond' },
+  ];
+  const selected = units.find(({ factor }) => intervalMs % factor === 0) ?? units[units.length - 1];
+  return new Intl.NumberFormat(locale, {
+    style: 'unit',
+    unit: selected.unit,
+    unitDisplay: 'long',
+  }).format(intervalMs / selected.factor);
+}
+
 /** Cron / 相对间隔显式切换的单一确定性入口。 */
 export function switchScheduleTimingMode(
   cronExpr: string,

@@ -18,6 +18,8 @@ import { cn } from '@/lib/utils';
 import { Tooltip } from '@/components/ui/tooltip';
 import {
   cronToConfig,
+  formatIntervalDuration,
+  resolveScheduleTimingPresentation,
   summarizeConfig,
 } from '@/features/scheduler/lib/cronCodexPreset';
 import { scheduleFocusPath } from '@/features/scheduler/lib/scheduleSessionBinding';
@@ -33,14 +35,22 @@ export interface ScheduleBindingBadgeProps {
   activeForeground?: boolean;
 }
 
-/** 单条 schedule 的触发频率文案(与 RunHistoryPane 同源逻辑)。 */
+/**
+ * 单条 schedule 的触发频率文案。手动、单次、相对间隔优先于兼容用的 Cron 占位值；
+ * 不能由预设精确表达的间隔按时长直接显示，不伪造成 Cron。
+ */
 function frequencyText(
   schedule: Schedule,
   t: ReturnType<typeof useTranslation>['t'],
+  locale: string,
 ): string {
-  return schedule.manual
-    ? t('scheduler.detail.manualTrigger')
-    : summarizeConfig(cronToConfig(schedule.cronExpr));
+  if (schedule.manual) return t('scheduler.detail.manualTrigger');
+  if (schedule.recurring === false) return t('scheduler.cell.subtitleOnce');
+  const timing = resolveScheduleTimingPresentation(schedule.cronExpr, schedule.intervalMs);
+  if (timing.kind === 'intervalExact') {
+    return formatIntervalDuration(schedule.intervalMs!, locale);
+  }
+  return summarizeConfig(cronToConfig(timing.displayCronExpr), t);
 }
 
 export function ScheduleBindingBadge({
@@ -49,7 +59,7 @@ export function ScheduleBindingBadge({
   className,
   activeForeground = false,
 }: ScheduleBindingBadgeProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   if (schedules.length === 0) return null;
 
@@ -94,7 +104,7 @@ export function ScheduleBindingBadge({
               </span>
               <span>
                 {t('ccAgent.sidebar.scheduleBinding.tooltipFrequency', {
-                  frequency: frequencyText(s, t),
+                  frequency: frequencyText(s, t, i18n.resolvedLanguage ?? i18n.language),
                 })}
               </span>
             </div>
