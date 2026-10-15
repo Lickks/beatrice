@@ -480,7 +480,7 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
 
 
 
-  it('wake contract reconciliation cancels an awaiting claim whose tasks are all terminal without continuation activity', async () => {
+  it('wake contract grace quietly closes the product turn without a user-visible error', async () => {
     vi.useFakeTimers();
     try {
       const { handle, stream, events, fakeQuery } = await startSessionWithStream();
@@ -500,32 +500,64 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
       expect(handle.beginTurnContinuationWait?.(continuationId)).toBe('awaiting');
       expect(events.filter(isProductTerminal)).toHaveLength(0);
 
-      // 快进越过宽限窗口且无任何续跑活动:契约失守 → 取消 claim 并补合成终态。
+      // 宽限内无续跑活动:只合成一个终态 done 收口产品 turn。真实日志里这种情况全是
+      // 通知已被 mid-turn 消费或续跑段首字慢,不是故障,不给用户报错。
       await vi.advanceTimersByTimeAsync(WAKE_CONTRACT_GRACE_MS + 1_000);
       await vi.advanceTimersByTimeAsync(0);
-      // isProductTerminal 把 { type: 'error', data: { isTerminal: true } } 与终态 done
-      // 都算一次"产品终态"(upstream_response_idle_timeout 等既有同款 error+done 配对
-      // 就是这么算的)——契约失守新增的 error 提示事件让这里从 1 变成 2。
-      expect(events.filter(isProductTerminal).length).toBe(2);
+      expect(events.filter(isProductTerminal)).toHaveLength(1);
       expect(
         events.find(
           (event) => event.type === 'done' && event.turnContinuationId === undefined,
         )?.data,
-      ).toMatchObject({ reason: 'turn_continuation_cancelled' });
-      // 契约失守必须给用户留一条可见提示(否则对话就那么静默停在那——2026-09 事故形态),
-      // 走标准 error 事件管线(与 upstream_response_idle_timeout 等同款,见 register.ts 的
-      // onTurnErrorEvent 持久化路径)。
-      const wakeContractErrorEvents = events.filter((event) => event.type === 'error');
-      expect(wakeContractErrorEvents).toHaveLength(1);
-      expect(wakeContractErrorEvents[0]?.data).toMatchObject({
-        reason: 'wake_contract_unfulfilled',
-        isTerminal: true,
-      });
+      ).toMatchObject({ reason: 'wake_contract_unfulfilled' });
+      expect(events.filter((event) => event.type === 'error')).toHaveLength(0);
       expect(handle.beginTurnContinuationWait?.(continuationId)).toBeNull();
       expect(handle.isTurnRunning?.()).toBe(false);
-      // 对账不是用户 Stop:不得触碰 stopTask / interrupt。
+      // 对账不是用户 Stop:不得触碰 stopTask / interrupt / close。
       expect(fakeQuery.stopTask).not.toHaveBeenCalled();
       expect(fakeQuery.interrupt).not.toHaveBeenCalled();
+      expect(fakeQuery.close).not.toHaveBeenCalled();
+
+      stream.end();
+      await handle.close().catch(() => undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a continuation arriving after the wake contract grace is forwarded as a new automatic turn', async () => {
+    vi.useFakeTimers();
+    try {
+      const { handle, stream, events, fakeQuery } = await startSessionWithStream();
+
+      await handle.send({ type: 'user', content: 'spawn background work' });
+      stream.emit(taskStarted('task-agent', 'local_agent'));
+      await vi.advanceTimersByTimeAsync(0);
+      stream.emit(turnResult('waiting'));
+      await vi.advanceTimersByTimeAsync(0);
+      stream.emit(taskNotification('task-agent', 'completed'));
+      await vi.advanceTimersByTimeAsync(WAKE_CONTRACT_GRACE_MS + 1_000);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.filter(isProductTerminal)).toHaveLength(1);
+      const releasedAt = events.length;
+
+      // CLI 早已 dequeue 通知开跑,只是首字超过宽限(2026-10-15 真实日志形态):
+      // 迟到的续跑段不得被当作取消残尾吞掉。
+      stream.emit(assistantText('late automatic continuation'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handle.isTurnRunning?.()).toBe(true);
+      stream.emit(turnResult('late done'));
+      await vi.advanceTimersByTimeAsync(0);
+
+      const lateEvents = events.slice(releasedAt);
+      expect(
+        lateEvents.some((event) => JSON.stringify(event.data ?? null).includes('late automatic continuation')),
+      ).toBe(true);
+      const lateDone = lateEvents.filter((event) => event.type === 'done');
+      expect(lateDone).toHaveLength(1);
+      expect(lateDone[0]?.turnContinuationId).toBeUndefined();
+      expect(handle.isTurnRunning?.()).toBe(false);
+      expect(fakeQuery.close).not.toHaveBeenCalled();
 
       stream.end();
       await handle.close().catch(() => undefined);

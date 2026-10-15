@@ -687,9 +687,10 @@ function isInvalidCompactPreservedSegmentForkError(err: unknown): boolean {
 const WAKE_BACKGROUND_TASK_TYPES: ReadonlySet<string> = new Set(['local_agent', 'local_workflow']);
 /**
  * Wake 契约对账宽限:claim 内全部 wake 任务到终态(completed/failed)后,留给 SDK
- * 启动自动续跑段的窗口。健康路径里 dequeue → 顶层活动只需数秒;宽限内没有任何
- * 激活即判定契约失守(CLI 在「子代理于主 turn 运行中完成」时会把通知当 mid-turn
- * 附件消费,续跑段永远不会来),取消 claim 收口产品 turn。只影响终态低频路径。
+ * 启动自动续跑段的窗口。宽限内没有顶层活动时静默收口产品 turn,但不屏蔽 provider:
+ * - CLI 在续跑段进行中把后到的通知当 mid-turn 附件消费,续跑段根本不会再来;
+ * - CLI 已经 dequeue 开跑,只是长上下文冷缓存下首字超过宽限,续跑段迟到。
+ * 两种都不是故障,迟到的续跑段按「无 send 的自动续跑」作为新一轮正常显示。
  */
 export const WAKE_CONTRACT_GRACE_MS = 60_000;
 
@@ -4077,7 +4078,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       // only an all-stopped group proves that a second `done` cannot arrive.
       // (All-terminal-but-not-stopped groups fall through here and rely on the
       // timed WAKE_CONTRACT_GRACE_MS reconciliation above: no continuation
-      // activity within the grace window means the contract is broken.)
+      // activity within the grace window quietly closes the product turn.)
       // Authority model: q.interrupt ACK is required when user Stop has no
       // provider confirmation and must revoke a completed/failed continuation
       // contract itself. An all-stopped snapshot is already provider-confirmed
@@ -4212,11 +4213,10 @@ export class ClaudeCodeAgent extends BaseAgent {
       return true;
     };
     /**
-     * Wake 契约对账:awaiting claim 的全部任务都到终态后,按 task_notification 续跑
-     * 契约顶层 continuation 段应随即开始。起表等待 WAKE_CONTRACT_GRACE_MS,期间
-     * claim 激活/结算/取消/换代都会清表;超时仍未激活即判定契约失守,走与用户 Stop
-     * 相同的取消路径(合成 turn_continuation_cancelled 终态 + cancelled-tail fence),
-     * 让宿主侧收口产品 turn,不再无限等待。
+     * Wake 契约对账:awaiting claim 的全部任务都到终态后起表等待 WAKE_CONTRACT_GRACE_MS,
+     * 期间 claim 激活/结算/取消/换代都会清表。超时只收口产品 turn(释放 claim + 合成
+     * 终态 done),不走用户 Stop 的 cancelled-tail fence,也不要求重建 Query:续跑段
+     * 迟到时照常转发,由「无 send 的自动续跑」路径开新一轮。
      */
     const armWakeContractReconciliation = (claim: ContinuationClaim): void => {
       if (claim.state !== 'awaiting' || !claimTasksAllTerminal(claim)) return;
@@ -4232,24 +4232,12 @@ export class ClaudeCodeAgent extends BaseAgent {
         ) {
           return;
         }
-        log.info('wake contract unfulfilled: all wake tasks terminal without continuation activity', {
+        log.info('wake contract grace elapsed: closing product turn without continuation activity', {
           continuationId: current.id,
           tasks: [...current.tasks.entries()],
         });
-        // 契约失守是唯一需要用户可见提示的取消原因 —— 其余走 emitCancelledContinuationBoundary
-        // 的取消(user_stop / user_stop_task / graceful_stop / task_notification_stopped)都是
-        // 用户或系统主动发起的停止,各自已有 UX,必须继续保持静默。
-        eventQueue.push({
-          type: 'error',
-          data: {
-            message: '后台子任务已完成,但没有在预期时间内自动继续这一轮对话,已收尾。可以直接发消息继续。',
-            isTerminal: true,
-            reason: 'wake_contract_unfulfilled',
-          },
-          source: 'claude-code',
-        });
         cancelActiveContinuation('wake_contract_unfulfilled');
-        emitCancelledContinuationBoundary(current, 'wake_contract_unfulfilled');
+        emitTurnBoundary('wake_contract_unfulfilled', undefined, true);
       }, WAKE_CONTRACT_GRACE_MS);
       (wakeContractReconcileTimer as unknown as { unref?: () => void }).unref?.();
     };
