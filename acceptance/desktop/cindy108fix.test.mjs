@@ -265,7 +265,8 @@ for (const engine of ['Claude', 'Codex']) {
     const a = 1000 + Math.floor(Math.random() * 8000);
     const b = 1000 + Math.floor(Math.random() * 8000);
     const goal = accName('goal');
-    const id = await startSession(WS, engine, `请用 shell 执行命令 sleep 30，执行完后只回复 ${a} 加 ${b} 的结果数字`);
+    // 单独的 `sleep` 会被 Claude Code 拦掉，要带上后续命令。
+    const id = await startSession(WS, engine, `请用 shell 执行命令 \`sleep 30 && echo slept\`，执行完后只回复 ${a} 加 ${b} 的结果数字`);
     await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
     await page.waitForTimeout(5000);
     // 跑完的一轮底部显示「已工作 …」；思考里可能先算出答案，不能拿答案判断这一轮结束没有。
