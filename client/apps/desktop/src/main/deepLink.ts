@@ -40,6 +40,7 @@
 import { app, BrowserWindow } from 'electron';
 import path from 'node:path';
 import { createLogger } from './logger';
+import { registerWindowsDeepLinkName } from './deepLinkWindowsRegistration';
 import {
   DEEP_LINK_PRIMARY_SCHEME,
   DEEP_LINK_SCHEMES,
@@ -467,18 +468,21 @@ function isWindowsSlashSwitch(value: string): boolean {
  */
 export function registerDeepLinkProtocol(): void {
   for (const scheme of DEEP_LINK_SCHEMES) {
+    let registered: boolean;
     if (process.defaultApp) {
       // dev:用 Electron 解释器跑 main 入口
       if (process.argv.length >= 2) {
-        app.setAsDefaultProtocolClient(scheme, process.execPath, [
+        registered = app.setAsDefaultProtocolClient(scheme, process.execPath, [
           path.resolve(process.argv[1]),
         ]);
       } else {
-        app.setAsDefaultProtocolClient(scheme);
+        registered = app.setAsDefaultProtocolClient(scheme);
       }
     } else {
       // packaged:直接调,OS 用 app bundle 路径
-      app.setAsDefaultProtocolClient(scheme);
+      registered = app.setAsDefaultProtocolClient(scheme);
     }
+    // 浏览器「打开 xx？」弹窗显示品牌名而不是 Electron(只写本协议的显示名,不动启动命令)。
+    if (registered) void registerWindowsDeepLinkName(scheme);
   }
 }

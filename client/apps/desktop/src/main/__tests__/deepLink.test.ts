@@ -26,8 +26,14 @@ vi.mock('../logger', () => ({
   }),
 }));
 
+const nameRegistration = vi.hoisted(() => ({ register: vi.fn(async () => undefined) }));
+vi.mock('../deepLinkWindowsRegistration', () => ({
+  registerWindowsDeepLinkName: nameRegistration.register,
+}));
+
 import { vi } from 'vitest';
 import {
+  registerDeepLinkProtocol,
   parseDeepLink,
   buildFocusDeepLink,
   buildProjectDeepLink,
@@ -43,6 +49,21 @@ import {
   openMainWindowVoiceSettings,
   setDeepLinkMainWindow,
 } from '../deepLink';
+
+describe('registerDeepLinkProtocol', () => {
+  it('writes the Windows display name only for schemes the OS accepted', () => {
+    const setAsDefault = vi.spyOn(app, 'setAsDefaultProtocolClient');
+    setAsDefault.mockReturnValueOnce(true).mockReturnValue(false);
+    nameRegistration.register.mockClear();
+    try {
+      registerDeepLinkProtocol();
+      expect(nameRegistration.register).toHaveBeenCalledTimes(1);
+      expect(nameRegistration.register).toHaveBeenCalledWith(setAsDefault.mock.calls[0][0]);
+    } finally {
+      setAsDefault.mockRestore();
+    }
+  });
+});
 
 describe('user-initiated main-window focus', () => {
   it('activates and raises the target window before focusing on Windows', () => {
