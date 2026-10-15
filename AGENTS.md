@@ -38,7 +38,7 @@
 | 隔离、供给、env 注入、resume、审批、凭证 | [`隔离不变量`](docs/guides/隔离不变量.md)，破坏任一条按 P0 |
 | 发版 | [`发版说明`](docs/release/发版说明.md)，打包前先写并提交 `CHANGELOG.md` |
 | 编写 / 补全 / 审查客户端公告 | 使用仓库 skill [`beatrice-release-notes`](.agents/skills/beatrice-release-notes/SKILL.md)，按实际发版边界审查全部提交后写中英文公告 |
-| 接入上游 Cindy | [`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md) |
+| 接入上游 Cindy | [`Cindy上游接入手册`](docs/guides/Cindy上游接入手册.md)。分完档先交用户逐档拍板（含 A 档），拍板前不开接入分支、不 cherry-pick |
 | 桌面起停 | [`开发手册-本地启动`](docs/guides/开发手册-本地启动.md) |
 | lab / Server 起停 | [`开发手册-远程测试机`](docs/guides/开发手册-远程测试机.md) |
 | 测试账号 | [`测试环境数据`](docs/guides/测试环境数据.md)，不要去管理端重置密码 |
