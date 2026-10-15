@@ -11,7 +11,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
-CP_URL = os.environ.get("ACC_CP_URL", "http://10.0.9.217:8788").rstrip("/")
+CP_URL = os.environ.get("ACC_CP_URL", "http://10.0.9.217:8787").rstrip("/")
 ADMIN_TOKEN = os.environ.get("ACC_ADMIN_TOKEN", "admin-docker-token")
 USER = os.environ.get("ACC_USER", "marcus")
 PASSWORD = os.environ.get("ACC_PASSWORD", "Z8fzqZy5GYxNN5GY")

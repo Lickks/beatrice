@@ -24,7 +24,7 @@ git merge --ff-only -q "${CI_COMMIT_SHA:-FETCH_HEAD}"
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab \
   up --build -d control-plane execution-node-a execution-node-b
 
-for port in 8788 8789 8790; do
+for port in 8787 8789 8790; do
   i=0
   until curl -fsS -m 3 "http://127.0.0.1:$port/ready" >/dev/null 2>&1; do
     i=$((i + 1))
