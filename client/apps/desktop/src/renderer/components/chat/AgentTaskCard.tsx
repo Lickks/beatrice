@@ -38,6 +38,8 @@ import { CODEX_SUBAGENT_EFFORTS } from '../../../shared/subagentModelSettings';
 import {
   agentTaskProvider,
   backgroundBashResultIsLaunchReceipt,
+  isClaudeSubagentToolName,
+  isSubagentResultError,
   subagentCardTitle,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
@@ -214,6 +216,25 @@ export function AgentTaskCard({
     };
   }, [isWorkflow, update?.status, sessionId, workflowTaskId]);
 
+  // bash-task-card: 后台 Bash(run_in_background)与子 Agent 共用本卡,但视觉上
+  // 是「后台命令」—— 终端图标 + shell provider 标签,避免用户把跑测试的 bash
+  // 误读成一个子 Agent。
+  const isBash = update?.taskType === 'local_bash';
+  const AvatarIcon = isWorkflow ? Workflow : isBash ? SquareTerminal : Bot;
+  // provider 推断与 maker-shared 的 buildAgentTaskCardModel 共用同一实现(裸 `subagent`
+  // 是 pi 扩展注册的工具名);历史回放没有 live update 时也不会把 pi 卡标成 Claude。
+  // 先于状态和标题算:失败判定和 Codex 的标题短名归一化都要先知道 provider。
+  const provider = agentTaskProvider(toolCall?.toolName, update?.provider);
+  // `<tool_use_error>` 是 Claude SDK 协议级标记,只对 Claude 子任务(Agent/Task)的
+  // 结果有意义。后台 Bash、PI subagent 与 Codex `collab:*` 的成功产物可能合法地以
+  // 该前缀开头,无条件判定会把成功任务误标成 failed。工具名已知时按工具名收窄,
+  // 只有历史回放(update 卡无 toolCall)才退回 provider 判定。
+  const claudeProtocolResult =
+    !isWorkflow
+    && !isBash
+    && (toolCall?.toolName !== undefined
+      ? isClaudeSubagentToolName(toolCall.toolName)
+      : provider === 'claude-code');
   const status = isWorkflow
     ? (update?.status ?? historyFileStatus ?? (result ? 'completed' : 'running'))
     : deriveAgentTaskStatus(update?.status, result, {
@@ -223,6 +244,7 @@ export function AgentTaskCard({
           subagentSpawnReceiptName(toolCall?.toolName, toolCall?.toolInput, result) !== undefined
           || subagentSpawnResultIndicatesRunning(toolCall?.toolName, result)
           || backgroundBashResultIsLaunchReceipt(toolCall?.toolName, result),
+        resultIsError: claudeProtocolResult && isSubagentResultError(result),
       });
   const StatusIcon = statusIcon(status);
   const statusText = t(`chat.agentTask.status.${status}`);
@@ -230,15 +252,6 @@ export function AgentTaskCard({
     'text-[var(--text-secondary)]',
     status === 'failed' && 'text-[var(--error-fg)]',
   );
-  // bash-task-card: 后台 Bash(run_in_background)与子 Agent 共用本卡,但视觉上
-  // 是「后台命令」—— 终端图标 + shell provider 标签,避免用户把跑测试的 bash
-  // 误读成一个子 Agent。
-  const isBash = update?.taskType === 'local_bash';
-  const AvatarIcon = isWorkflow ? Workflow : isBash ? SquareTerminal : Bot;
-  // provider 推断与 maker-shared 的 buildAgentTaskCardModel 共用同一实现(裸 `subagent`
-  // 是 pi 扩展注册的工具名);历史回放没有 live update 时也不会把 pi 卡标成 Claude。
-  // 先于标题算:Codex 的标题要走短名归一化,得先知道是不是 Codex。
-  const provider = agentTaskProvider(toolCall?.toolName, update?.provider);
   // 标题链与 maker-shared 的 buildAgentTaskCardModel 共用一份(subagentCardTitle):
   // Codex 优先用它的代号(agentName),取不到才退到 agentPath 的展示形;V1 的工具名
   // 读不出名字时继续退到 prompt。命名规则散在三处会漂移,所以判据收在 shared。
