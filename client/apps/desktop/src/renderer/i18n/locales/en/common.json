@@ -6309,7 +6309,8 @@
       "label": "Created from another session"
     },
     "imageMissing": {
-      "title": "Image missing"
+      "title": "Image missing",
+      "loading": "Loading image…"
     },
     "newMessageIndicator": {
       "aria": "Back to bottom, view {{count}} new messages",

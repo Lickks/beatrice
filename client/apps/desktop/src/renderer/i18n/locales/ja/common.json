@@ -6284,7 +6284,8 @@
       "label": "元のセッションから作成"
     },
     "imageMissing": {
-      "title": "画像が失われました"
+      "title": "画像が失われました",
+      "loading": "画像を読み込み中…"
     },
     "newMessageIndicator": {
       "aria": "下部に戻り、{{count}} 件の新着メッセージを表示",

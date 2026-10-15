@@ -6306,7 +6306,8 @@
       "label": "基于原任务创建"
     },
     "imageMissing": {
-      "title": "图片已丢失"
+      "title": "图片已丢失",
+      "loading": "正在加载图片…"
     },
     "newMessageIndicator": {
       "aria": "回到底部，查看 {{count}} 条新消息",

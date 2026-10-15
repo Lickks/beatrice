@@ -6284,7 +6284,8 @@
       "label": "원래 세션에서 생성됨"
     },
     "imageMissing": {
-      "title": "이미지가 손실되었습니다"
+      "title": "이미지가 손실되었습니다",
+      "loading": "이미지 불러오는 중…"
     },
     "newMessageIndicator": {
       "aria": "맨 아래로 이동, {{count}}개의 새 메시지 보기",

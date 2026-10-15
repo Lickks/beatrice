@@ -6310,7 +6310,8 @@
       "label": "基於原任務建立"
     },
     "imageMissing": {
-      "title": "圖片已丟失"
+      "title": "圖片已丟失",
+      "loading": "正在載入圖片…"
     },
     "newMessageIndicator": {
       "aria": "回到底部，檢視 {{count}} 條新訊息",

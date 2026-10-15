@@ -3,8 +3,8 @@
  * ChatImageView.test.tsx — 聊天图片错误态恢复契约。
  */
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
@@ -30,7 +30,70 @@ vi.mock('../components/chat/ImageMissingPlaceholder', () => ({
 
 import { ChatImageView } from '../components/chat/ChatImageView';
 
+afterEach(() => {
+  cleanup();
+});
+
 describe('ChatImageView', () => {
+  it('keeps a loading frame until decode and resets it for a different source', async () => {
+    const props = { filename: 'a.png', variant: 'tool-output' as const };
+    const { rerender } = render(React.createElement(ChatImageView, {
+      ...props, src: 'cindy-remote-media://m/device/a',
+    }));
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe('chat.imageMissing.loading');
+    const image = screen.getByAltText('a.png') as HTMLImageElement;
+    expect(image.style.display).toBe('none');
+    let finishDecode!: () => void;
+    image.decode = vi.fn(() => new Promise<void>((resolve) => { finishDecode = resolve; }));
+    fireEvent.load(image);
+    expect(image.decode).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(image.style.display).toBe('none');
+    await act(async () => { finishDecode(); });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('button', { name: 'a.png' }).style.display).toBe('');
+    rerender(React.createElement(ChatImageView, {
+      ...props, src: 'cindy-remote-media://m/device/b',
+    }));
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.getByAltText('a.png').style.display).toBe('none');
+    fireEvent.load(screen.getByAltText('a.png'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it.each(['resolve', 'reject'] as const)('ignores a late decode %s after changing source', async (outcome) => {
+    const props = { filename: 'a.png', variant: 'tool-output' as const };
+    const { rerender } = render(React.createElement(ChatImageView, {
+      ...props, src: 'xdt-image://images/a.png',
+    }));
+    const oldImage = screen.getByAltText('a.png') as HTMLImageElement;
+    let finishDecode!: () => void;
+    oldImage.decode = vi.fn(() => new Promise<void>((resolve, reject) => {
+      finishDecode = outcome === 'resolve' ? resolve : () => reject(new Error('Stale decode'));
+    }));
+    fireEvent.load(oldImage);
+    rerender(React.createElement(ChatImageView, {
+      ...props, src: 'xdt-image://images/b.png',
+    }));
+    await act(async () => { finishDecode(); });
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.getByAltText('a.png').getAttribute('src')).toBe('xdt-image://images/b.png');
+    fireEvent.load(screen.getByAltText('a.png'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('routes decode failure through the existing image error path', async () => {
+    render(React.createElement(ChatImageView, {
+      src: 'xdt-image://images/a.png', filename: 'a.png', variant: 'tool-output',
+    }));
+    const image = screen.getByAltText('a.png') as HTMLImageElement;
+    image.decode = vi.fn().mockRejectedValue(new Error('Decode failed'));
+    await act(async () => { fireEvent.load(image); });
+    expect(screen.queryByAltText('a.png')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByText('a.png')).toBeTruthy();
+  });
+
   it('displaySrc 变化后清掉上一张图的错误占位', () => {
     const { rerender } = render(
       React.createElement(ChatImageView, {
@@ -41,7 +104,7 @@ describe('ChatImageView', () => {
       }),
     );
 
-    fireEvent.error(screen.getByRole('button', { name: 'shot.png' }));
+    fireEvent.error(screen.getByAltText('shot.png'));
     expect(screen.queryByRole('button', { name: 'shot.png' })).toBeNull();
     expect(screen.getByText('shot.png')).toBeTruthy();
 
@@ -54,7 +117,7 @@ describe('ChatImageView', () => {
       }),
     );
 
-    const image = screen.getByRole('button', { name: 'shot.png' });
+    const image = screen.getByAltText('shot.png');
     expect(image.getAttribute('src')).toBe('cindy-remote-media://m/device/shot');
   });
 
@@ -75,6 +138,7 @@ describe('ChatImageView', () => {
         modelFile: { provider: 'cindy', url: 'cindy-media://blobs/' + 'a'.repeat(64) + '.glb', format },
       }),
     );
+    fireEvent.load(screen.getByAltText('preview.png'));
     fireEvent.click(screen.getByRole('button', { name: 'preview.png' }));
     expect(screen.queryByTestId('model-lightbox') !== null).toBe(opensModel);
   });
@@ -94,6 +158,7 @@ describe('ChatImageView', () => {
         },
       }),
     );
+    fireEvent.load(screen.getByAltText('preview.png'));
     fireEvent.click(screen.getByRole('button', { name: 'preview.png' }));
     expect(screen.queryByTestId('model-lightbox')).not.toBeNull();
   });
@@ -101,6 +166,7 @@ describe('ChatImageView', () => {
     render(React.createElement(ChatImageView, {
       src: 'xdt-image://control/keyboard.png', filename: 'keyboard.png', variant: 'tool-output',
     }));
+    fireEvent.load(screen.getByAltText('keyboard.png'));
     const trigger = screen.getByRole('button', { name: 'keyboard.png' });
     trigger.focus();
     fireEvent.keyDown(trigger, { key });

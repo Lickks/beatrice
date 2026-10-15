@@ -40,6 +40,7 @@ import { extractIpcError } from '@/utils/ipcError';
 import { ImageLightbox } from './ImageLightbox';
 import { ModelLightbox } from './ModelLightbox';
 import { ImageMissingPlaceholder } from './ImageMissingPlaceholder';
+import { ChatLoadingImage } from './ChatLoadingImage';
 import { useRemoteMediaUrl } from '@/hooks/useRemoteMediaUrl';
 import { useRemoteMediaErrorRetry } from '@/hooks/useRemoteMediaErrorRetry';
 import type { ToolMediaModelFile } from './AgentActionRow';
@@ -196,7 +197,7 @@ export function ChatImageView({
 
   return (
     <>
-      <img
+      <ChatLoadingImage
         ref={previewTriggerRef}
         src={displaySrc}
         alt={filename}
