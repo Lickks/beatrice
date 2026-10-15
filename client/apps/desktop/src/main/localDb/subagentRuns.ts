@@ -142,7 +142,7 @@ function parseActivity(raw: string): SubagentActivityEntry[] {
   try {
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value)) return [];
-    return value.filter((item): item is SubagentActivityEntry => {
+    const entries = value.filter((item): item is SubagentActivityEntry => {
       if (!item || typeof item !== 'object') return false;
       const entry = item as Partial<SubagentActivityEntry>;
       return (
@@ -162,6 +162,16 @@ function parseActivity(raw: string): SubagentActivityEntry[] {
           entry.kind === 'completed' ||
           entry.kind === 'failed' ||
           entry.kind === 'stopped')
+      );
+    });
+    // 旧版本把同一个终态记过两行，读出来时折成一行。
+    return entries.filter((entry, index) => {
+      const previous = entries[index - 1];
+      return !(
+        previous
+        && entry.status !== 'running'
+        && previous.kind === entry.kind
+        && previous.status === entry.status
       );
     });
   } catch {
@@ -408,6 +418,14 @@ function appendActivity(
     };
     return [...current.slice(0, -1), replacement];
   }
+  if (previous && previous.kind === kind && previous.status === status && status !== 'running') {
+    // 同一个终态会报两次（Claude 先给 Agent 工具结果、再给 task_notification，摘要不同）：
+    // 并进上一条只算一次结束。时间不刷，免得对账把结束时间往后推。
+    return [
+      ...current.slice(0, -1),
+      { ...previous, ...(summary ? { summary } : {}), ...(lastToolName ? { lastToolName } : {}) },
+    ];
+  }
   if (
     previous &&
     previous.kind === kind &&
@@ -416,8 +434,7 @@ function appendActivity(
     previous.lastToolName === lastToolName
   ) {
     // 连着用同一个工具（如全程 Bash）时帧帧相同：并进上一条但刷新时间，
-    // 否则这行永远停在第一次的时间，看着像子代理卡住了。终态行不刷，免得对账把结束时间往后推。
-    if (status !== 'running') return current;
+    // 否则这行永远停在第一次的时间，看着像子代理卡住了。
     return [...current.slice(0, -1), { ...previous, occurredAt }];
   }
   const next: SubagentActivityEntry = {

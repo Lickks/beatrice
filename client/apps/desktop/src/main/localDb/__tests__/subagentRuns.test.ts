@@ -535,6 +535,48 @@ describe('durable Subagent runs', () => {
     ]);
   });
 
+  /** 同一个终态报两次且摘要不同(Claude:Agent 工具结果 + task_notification):只留一行「已完成」。 */
+  it.each(['claude-code', 'codex'] as const)(
+    'records one completed row when %s reports the same terminal state twice',
+    async (provider) => {
+      const base = { provider, taskId: `${provider}-double-done`, status: 'running' };
+      await persistSubagentTaskUpdate('session-1', observed(
+        { ...base, updatedAt: '1970-01-01T00:00:01.000Z' },
+      ), provider);
+      await persistSubagentTaskUpdate('session-1', observed(
+        { ...base, status: 'completed', summary: 'Tool result', updatedAt: '1970-01-01T00:00:02.000Z' },
+        { kind: 'terminal' },
+      ), provider);
+      await persistSubagentTaskUpdate('session-1', observed(
+        { ...base, status: 'completed', summary: 'Notification summary', updatedAt: '1970-01-01T00:00:03.000Z' },
+        { kind: 'terminal' },
+      ), provider);
+
+      const detail = await getSubagentRunDetail('session-1', provider, `${provider}-double-done`);
+      expect(detail?.activity.map((entry) => [entry.kind, entry.occurredAt, entry.summary])).toEqual([
+        ['started', 1_000, undefined],
+        ['completed', 2_000, 'Notification summary'],
+      ]);
+    },
+  );
+
+  it('folds duplicate terminal rows stored by older versions', async () => {
+    const created = await persistSubagentTaskUpdate('session-1', observed({
+      provider: 'claude-code',
+      taskId: 'cc-legacy-double-done',
+      status: 'completed',
+      updatedAt: '1970-01-01T00:00:01.000Z',
+    }));
+    rawDb.prepare('UPDATE subagent_runs SET activity = ? WHERE id = ?').run(JSON.stringify([
+      { sequence: 1, kind: 'started', status: 'running', occurredAt: 1_000 },
+      { sequence: 2, kind: 'completed', status: 'completed', summary: 'a', occurredAt: 2_000 },
+      { sequence: 3, kind: 'completed', status: 'completed', summary: 'b', occurredAt: 2_000 },
+    ]), created!.runId);
+
+    const detail = await getSubagentRunDetail('session-1', 'claude-code', created!.runId);
+    expect(detail?.activity.map((entry) => entry.sequence)).toEqual([1, 2]);
+  });
+
   it('keeps equal native aliases from different harnesses as separate Beatrice runs', async () => {
     const claude = await persistSubagentTaskUpdate('session-1', observed({
       provider: 'claude-code',
