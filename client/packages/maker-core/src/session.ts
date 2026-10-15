@@ -2332,8 +2332,9 @@ export class Session {
           // clear that fence. The fence itself prevents any later generation entering.
           observedGeneration = this.turnGeneration;
         }
+        if (this.terminationStarted) continue;
         // origin 打标与终态清理都收在 fanOutEvent 里（看门狗合成的事件共用同一语义，
-        // 见那里的注释）。
+        // 见那里的注释）。关闭门一旦占住，旧 handle 的迟到事件不得再改写业务状态。
         this.fanOutEvent(event, observedGeneration, awaitingGeneration);
       }
     } catch (e) {
