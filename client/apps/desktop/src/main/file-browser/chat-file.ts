@@ -47,6 +47,8 @@ export interface ChatFileFetchArgs {
   workdir: string;
   /** 目标文件在远端机器上的绝对路径。 */
   absPath: string;
+  /** 本机 IPC 进度关联 id,只回带在进度事件里,不发往远端。 */
+  requestId?: string;
 }
 
 /**

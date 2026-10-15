@@ -31,6 +31,7 @@ import { toast } from '@/lib/toast';
 import { Tooltip } from '@/components/ui/tooltip';
 import { detectRenderable } from '@/lib/textPreview';
 import { isRemoteFileOrigin } from '@/lib/sessionFileOrigin';
+import { observeFileTransferProgress } from '@/lib/fileTransferProgress';
 import { chatFileErrorText, fetchChatFileToCache } from '@/lib/remoteFileOpen';
 import { useChatSessionFile } from './ChatSessionFileContext';
 import { toWorkdirRel } from '../../../shared/workdirPath';
@@ -222,11 +223,23 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
   // response so we don't have to re-statically encode the MB number in two places.
   useEffect(() => {
     let cancelled = false;
+    setFetchProgress(null);
+    // 远程取回进度:大文件首拉可能秒级到分钟级,spinner 区显示百分比。按请求 id 关联,
+    // 侧栏同时在拉同一个文件时两边各看各的。
+    const progress = remoteOrigin
+      ? observeFileTransferProgress((e) => setFetchProgress({ received: e.received, total: e.total }))
+      : null;
     (async () => {
       try {
         // 远程:先取回缓存副本(同 identity 与侧边栏共享,命中秒回),再读副本。
         if (remoteOrigin) {
-          const fetched = await fetchChatFileToCache(remoteOrigin, sessionFileCtx.workingDir, filePath);
+          const fetched = await fetchChatFileToCache(
+            remoteOrigin,
+            sessionFileCtx.workingDir,
+            filePath,
+            progress?.requestId,
+          );
+          progress?.dispose();
           if (cancelled) return;
           if (!fetched.ok) {
             setLoadState({ phase: 'error', message: chatFileErrorText(fetched.code) });
@@ -275,21 +288,15 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
           phase: 'error',
           message: err instanceof Error ? err.message : String(err),
         });
+      } finally {
+        progress?.dispose();
       }
     })();
     return () => {
       cancelled = true;
+      progress?.dispose();
     };
   }, [filePath, remoteOrigin, sessionFileCtx.workingDir, t]);
-
-  // 远程取回进度:大文件首拉可能秒级到分钟级,spinner 区显示百分比。
-  useEffect(() => {
-    if (!remoteOrigin || contentReady) return;
-    const off = window.electronAPI.fileBrowser.onTransferProgress((e) => {
-      if (e.relPath === filePath) setFetchProgress({ received: e.received, total: e.total });
-    });
-    return off;
-  }, [remoteOrigin, contentReady, filePath]);
 
 
   useEffect(() => {

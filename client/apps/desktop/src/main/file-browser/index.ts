@@ -52,6 +52,7 @@ import {
   putCachedContent,
   sweepCacheOnStartup,
 } from './remote-file-cache.js';
+import { createFileTransferProgressReporter } from './transfer-progress.js';
 import {
   fetchChatFile,
   statChatFile,
@@ -204,7 +205,7 @@ export const FILE_BROWSER_INVOKE = {
 
 export const FILE_BROWSER_PUSH = {
   EVENT: 'maker:file-browser:event',
-  /** 大文件取回进度(仅发给发起窗口):{ workdir, relPath, received, total }。 */
+  /** 文件取回进度(仅发给发起窗口),订阅按 requestId 区分并发请求。 */
   TRANSFER: 'maker:file-browser:transfer',
   /** 上传规划/文件边界进度；仅发给发起上传的 renderer。 */
   UPLOAD_PROGRESS: 'maker:file-browser:upload-progress',
@@ -591,24 +592,13 @@ export function registerFileBrowserIpc(): void {
         mtimeMs: number;
         remoteHostId?: string | null;
         deviceId?: string | null;
+        requestId?: string;
       },
     ) => {
       const wc = event.sender;
-      let lastPush = 0;
-      const onProgress = (received: number, total: number, phase?: 'upload' | 'download') => {
-        const now = Date.now();
-        if (now - lastPush < 100 && received < total) return;
-        lastPush = now;
-        if (!wc.isDestroyed()) {
-          wc.send(FILE_BROWSER_PUSH.TRANSFER, {
-            workdir: args.workdir,
-            relPath: args.relPath,
-            received,
-            total,
-            phase: phase ?? 'download',
-          });
-        }
-      };
+      const onProgress = createFileTransferProgressReporter(args, (progress) => {
+        if (!wc.isDestroyed()) wc.send(FILE_BROWSER_PUSH.TRANSFER, progress);
+      });
       try {
         const cachePath = await fetchRemoteBigFile(args, onProgress);
         return { ok: true as const, cachePath, stale: false };
@@ -639,8 +629,8 @@ export function registerFileBrowserIpc(): void {
   );
 
   // ── 聊天流文件取回:远端绝对路径 → 本地缓存副本(chat-file.ts 编排)────
-  // 进度沿用 FILE_BROWSER_PUSH.TRANSFER,relPath 键固定用原始 absPath(renderer
-  // 不做 abs→rel,单一实现点在 main;订阅方按 absPath 过滤)。
+  // 进度沿用 FILE_BROWSER_PUSH.TRANSFER,relPath 保留原始 absPath;
+  // 订阅以 requestId 关联,同路径的并发取回不串线。
   const chatFileDeps: ChatFileDeps = {
     // AWB reuses the ssh origin kind with remoteHostId='awb'. Route those
     // stats/downloads through Token+HTTP fs_* instead of SSH file-service.
@@ -689,21 +679,12 @@ export function registerFileBrowserIpc(): void {
   };
   ipcMain.handle(FILE_BROWSER_INVOKE.CHAT_FILE_FETCH, async (event, args: ChatFileFetchArgs) => {
     const wc = event.sender;
-    let lastPush = 0;
-    const onProgress = (received: number, total: number, phase?: 'upload' | 'download') => {
-      const now = Date.now();
-      if (now - lastPush < 100 && received < total) return;
-      lastPush = now;
-      if (!wc.isDestroyed()) {
-        wc.send(FILE_BROWSER_PUSH.TRANSFER, {
-          workdir: args?.workdir ?? '',
-          relPath: args?.absPath ?? '',
-          received,
-          total,
-          phase: phase ?? 'download',
-        });
-      }
-    };
+    const onProgress = createFileTransferProgressReporter(
+      { workdir: args?.workdir ?? '', relPath: args?.absPath ?? '', requestId: args?.requestId },
+      (progress) => {
+        if (!wc.isDestroyed()) wc.send(FILE_BROWSER_PUSH.TRANSFER, progress);
+      },
+    );
     const result = await fetchChatFile(args, onProgress, chatFileDeps);
     if (!result.ok) {
       log.warn('chat-file fetch failed', {

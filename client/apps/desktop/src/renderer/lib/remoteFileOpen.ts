@@ -40,13 +40,19 @@ export async function fetchChatFileToCache(
   origin: RemoteFileOrigin,
   workdir: string,
   absPath: string,
+  requestId?: string,
 ): Promise<ChatFileFetchOutcome> {
   const wireOrigin =
     origin.kind === 'device'
       ? ({ kind: 'device', deviceId: origin.deviceId } as const)
       : ({ kind: 'ssh', remoteHostId: origin.kind === 'awb' ? 'awb' : origin.remoteHostId } as const);
   try {
-    return await window.electronAPI.fileBrowser.chatFetch({ origin: wireOrigin, workdir, absPath });
+    return await window.electronAPI.fileBrowser.chatFetch({
+      origin: wireOrigin,
+      workdir,
+      absPath,
+      ...(requestId ? { requestId } : {}),
+    });
   } catch (err) {
     return { ok: false, code: 'FETCH_FAILED', message: String(err) };
   }

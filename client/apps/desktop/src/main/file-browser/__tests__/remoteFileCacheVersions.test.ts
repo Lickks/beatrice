@@ -125,3 +125,64 @@ describe('remote file cache versions', () => {
     await expect(fs.readFile(currentPath, 'utf8')).resolves.toBe('new');
   });
 });
+
+describe('remote file cache shared progress', () => {
+  it('replays the latest progress to a joined reader and feeds both until done', async () => {
+    const id = { ...baseId, relPath: 'shared.txt' };
+    const started = barrier();
+    const release = barrier();
+    const firstProgress = vi.fn();
+    const joinedProgress = vi.fn();
+    let report!: import('../remote-file-cache').FetchProgressFn;
+    const executor = vi.fn(async (dest: string, progress: typeof report) => {
+      report = progress;
+      report(1, 3, 'upload');
+      started.resolve();
+      await release.promise;
+      await fs.writeFile(dest, 'new');
+      report(3, 3, 'download');
+    });
+    const first = fetchRemoteFileToCache(id, executor, firstProgress);
+    await started.promise;
+    const joined = fetchRemoteFileToCache(id, executor, joinedProgress);
+    expect(joinedProgress).toHaveBeenCalledWith(1, 3, 'upload');
+    report(2, 3, 'download');
+    expect(firstProgress).toHaveBeenLastCalledWith(2, 3, 'download');
+    expect(joinedProgress).toHaveBeenLastCalledWith(2, 3, 'download');
+    release.resolve();
+    await expect(Promise.all([first, joined])).resolves.toEqual([
+      __cacheTesting.cachePathFor(id),
+      __cacheTesting.cachePathFor(id),
+    ]);
+    expect(executor).toHaveBeenCalledOnce();
+    expect(firstProgress).toHaveBeenLastCalledWith(3, 3, 'download');
+    expect(joinedProgress).toHaveBeenLastCalledWith(3, 3, 'download');
+  });
+
+  it('does not let a failing progress observer break another reader or the transfer', async () => {
+    const id = { ...baseId, relPath: 'observer.txt' };
+    const started = barrier();
+    const release = barrier();
+    const observer = vi.fn(() => {
+      throw new Error('window closed');
+    });
+    const executor = vi.fn(
+      async (dest: string, report: import('../remote-file-cache').FetchProgressFn) => {
+        report(1, 3);
+        started.resolve();
+        await release.promise;
+        await fs.writeFile(dest, 'new');
+        report(3, 3);
+      },
+    );
+    const first = fetchRemoteFileToCache(id, executor, observer);
+    await started.promise;
+    const progress = vi.fn();
+    const joined = fetchRemoteFileToCache(id, executor, progress);
+    release.resolve();
+    const [a, b] = await Promise.all([first, joined]);
+    expect(a).toBe(b);
+    expect(executor).toHaveBeenCalledOnce();
+    expect(progress).toHaveBeenLastCalledWith(3, 3);
+  });
+});

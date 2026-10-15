@@ -15,8 +15,8 @@
  * 内部标识只出现在目录名上:副本会被「定位 / 复制 / 用默认程序打开」直接端到
  * 用户面前,文件名必须就是远端那个名字。
  *
- * 并发:同 identity 的取回去重(inflight map);进度回调节流到 ~10Hz 由
- * caller 侧完成(这里每片/每 chunk 都回调)。
+ * 并发:同 identity 的取回去重(inflight map),进度分发给所有等待者(后到的先补上
+ * 最近一次);节流到 ~10Hz 由 caller 侧完成(这里每片/每 chunk 都回调)。
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -246,7 +246,24 @@ export async function putCachedContent(id: RemoteFileIdentity, content: string):
   }
 }
 
-const inflight = new Map<string, Promise<string>>();
+type InflightRead = {
+  promise: Promise<string>;
+  /** 每个等待者各自的进度回调：同一份取回的进度分发给所有等待者，而不只是发起方。 */
+  consumers: Set<FetchProgressFn>;
+  lastProgress?: Parameters<FetchProgressFn>;
+};
+const inflight = new Map<string, InflightRead>();
+
+/** 一个已关掉的界面不能让共享取回对其他等待者失败。 */
+function safeProgress(onProgress: FetchProgressFn): FetchProgressFn {
+  return (...args) => {
+    try {
+      onProgress(...args);
+    } catch {
+      log.debug('cache progress consumer unavailable');
+    }
+  };
+}
 
 /**
  * 取回远程文件到本地缓存,返回缓存绝对路径。命中(size 一致)直接复用并
@@ -258,9 +275,24 @@ export async function fetchRemoteFileToCache(
   onProgress: FetchProgressFn,
 ): Promise<string> {
   const dest = cachePathFor(id);
+  const consumer = safeProgress(onProgress);
   const existing = inflight.get(dest);
-  if (existing) return existing;
+  if (existing) {
+    // 后到的等待者先补上最近一次进度，之后随发起方一起收到后续进度。
+    existing.consumers.add(consumer);
+    if (existing.lastProgress) consumer(...existing.lastProgress);
+    try {
+      return await existing.promise;
+    } finally {
+      existing.consumers.delete(consumer);
+    }
+  }
 
+  const owner: Omit<InflightRead, 'promise'> = { consumers: new Set([consumer]) };
+  const report: FetchProgressFn = (...args) => {
+    owner.lastProgress = args;
+    for (const progress of owner.consumers) progress(...args);
+  };
   const run = (async () => {
     try {
       const st = await fs.stat(dest);
@@ -268,7 +300,7 @@ export async function fetchRemoteFileToCache(
         // 命中:touch 更新 LRU 位次,秒回。
         const now = new Date();
         await fs.utimes(dest, now, now).catch(() => undefined);
-        onProgress(id.size, id.size);
+        report(id.size, id.size);
         return dest;
       }
       await fs.rm(dest, { force: true });
@@ -278,7 +310,7 @@ export async function fetchRemoteFileToCache(
     await fs.mkdir(path.dirname(dest), { recursive: true });
     const tmp = `${dest}.part`;
     try {
-      await executor(tmp, onProgress);
+      await executor(tmp, report);
       const got = await fs.stat(tmp);
       if (got.size !== id.size) {
         // 远端文件在取回途中变化(size 对不上)——废弃,让 caller 报错重试。
@@ -297,7 +329,7 @@ export async function fetchRemoteFileToCache(
     return dest;
   })();
 
-  inflight.set(dest, run);
+  inflight.set(dest, Object.assign(owner, { promise: run }));
   try {
     return await run;
   } finally {
