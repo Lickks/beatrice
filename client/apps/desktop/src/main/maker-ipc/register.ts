@@ -163,6 +163,11 @@ import {
   createSessionControlService,
   sessionQueueOriginForDispatcher,
 } from './sessionControlService.js';
+import {
+  createQueueReorderAdapter,
+  type SessionQueueMoveResult,
+  type SessionQueueSteerResult,
+} from './sessionQueueControl.js';
 import { readCanonicalSessionActivity } from './sessionActivityProjection.js';
 import { restoreAutoReviewSteerIntent } from './autoReviewUserIntent.js';
 import {
@@ -676,8 +681,11 @@ import {
   createOrcaTeamService,
   findFocusTargetWorker,
   type ListWorkerQueuedMessagesResult,
+  type MoveWorkerQueuedMessageResult,
   type OrcaTeamService,
   type OrcaWorkerEffort,
+  type SendToWorkerResult,
+  type SteerWorkerQueuedMessageResult,
   type WorkerQueuedMessageControlResult,
 } from './orcaTeamService.js';
 import {
@@ -1602,6 +1610,21 @@ interface OrcaCollabService {
         message: string;
       }
   >;
+  steerSessionQueuedMessage: (params: {
+    callerSessionId: string;
+    targetSessionId: string;
+    queuedMessageId: string;
+  }) => Promise<
+    SessionQueueSteerResult | { ok: false; errorCode: 'NOT_FOUND' | 'HOST_NOT_READY' | 'INTERNAL'; message: string }
+  >;
+  moveSessionQueuedMessage: (params: {
+    callerSessionId: string;
+    targetSessionId: string;
+    queuedMessageId: string;
+    position: number;
+  }) => Promise<
+    SessionQueueMoveResult | { ok: false; errorCode: 'NOT_FOUND' | 'HOST_NOT_READY' | 'INTERNAL'; message: string }
+  >;
   steerSession: (params: {
     callerSessionId: string;
     targetSessionId: string;
@@ -1801,22 +1824,24 @@ interface OrcaCollabService {
     callerLeadSessionId: string;
     targetSessionId: string;
     message: string;
-  }) => Promise<
-    | {
-        ok: true;
-        agentKind: AgentKind;
-        wakeKind: 'resumed' | 'already-active' | 'queued';
-        targetTitle: string | null;
-        targetLastUserSendAt: string | null;
-        queuedMessageId?: string;
-      }
-    | { ok: false; errorCode: string; message: string }
-  >;
+    delivery?: 'queue' | 'steer';
+  }) => Promise<SendToWorkerResult>;
   // 排队消息控制:只作用于 lead 自己发出的 orca 排队条目,归属校验与 send/idle/archive 同一套 resolveWorkerRef。
   listWorkerQueuedMessages: (params: {
     callerLeadSessionId: string;
-    workerRef: string;
+    workerRef?: string;
   }) => Promise<ListWorkerQueuedMessagesResult>;
+  steerWorkerQueuedMessage: (params: {
+    callerLeadSessionId: string;
+    workerRef?: string;
+    queuedMessageId: string;
+  }) => Promise<SteerWorkerQueuedMessageResult>;
+  moveWorkerQueuedMessage: (params: {
+    callerLeadSessionId: string;
+    workerRef?: string;
+    queuedMessageId: string;
+    position: number;
+  }) => Promise<MoveWorkerQueuedMessageResult>;
   updateWorkerQueuedMessage: (params: {
     callerLeadSessionId: string;
     workerRef: string;
@@ -10298,6 +10323,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     getSessionRowSnapshot,
     getLiveSession: (sessionId) => maker.getSession(sessionId),
     shouldQueueNewTurn: (sessionId): boolean => inputCoordinator.shouldQueueNewTurn(sessionId),
+    steerControlInput: (sessionId, item, expectedTurn) =>
+      inputCoordinator.steerControlInput(sessionId, { item }, expectedTurn),
     hasSendToSessionLock: (sessionId) => sendToSessionLocks.has(sessionId),
     buildCreateOptsForQueuedSession,
     enqueueQueuedMessage: (sessionId, item) => {
@@ -10347,6 +10374,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       return orcaInterAgentDispatcher.dispatchOrEnqueueOrcaInterAgentMessage(params);
     };
   dispatchInterAgentMessageHolder = dispatchOrEnqueueOrcaInterAgentMessage;
+
+  // Agent 选择的排队行插话 / 排序(cindy_orca 与 beatrice_helper 共用)。
+  const { steerStoredControlMessage, moveStoredControlMessage } = createQueueReorderAdapter({
+    getLiveSession: (sessionId) => maker.getSession(sessionId),
+    hasSendToSessionLock: (sessionId) => sendToSessionLocks.has(sessionId),
+    // inputCoordinator 在本函数更后面才声明,只能在调用时取用。
+    getCoordinator: () => inputCoordinator,
+  });
 
   ipcMain.handle(
     MAKER_INVOKE.SESSION_ENABLE_ORCA,
@@ -10722,6 +10757,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       targetSessionId,
       message,
       workerId,
+      delivery,
       dispatchMeta,
       onAccepted,
       onAcceptedRollback,
@@ -10732,6 +10768,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         source: 'lead',
         senderLabel: 'Lead',
         workerId,
+        ...(delivery ? { delivery } : {}),
         meta: dispatchMeta,
         onAccepted: async () => {
           clearManualInterrupt(targetSessionId);
@@ -10752,6 +10789,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         dispatchOutcome: result.dispatchOutcome,
         targetTitle: result.targetTitle ?? null,
         targetLastUserSendAt: result.targetLastUserSendAt ?? null,
+        ...(result.steerFallbackReason ? { steerFallbackReason: result.steerFallbackReason } : {}),
       };
     },
     getSessionQueueSnapshot: async (sessionId) => {
@@ -10777,6 +10815,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     replaceQueuedMessage: (sessionId, clientId, next) =>
       inputCoordinator.replaceQueuedMessage(sessionId, clientId, next),
+    steerStoredQueuedMessage: steerStoredControlMessage,
+    moveQueuedMessage: moveStoredControlMessage,
     sendAutoBridgeToLead: async (leadSessionId, message, workerId) => {
       const result = await dispatchInterAgentMessage({
         targetSessionId: leadSessionId,
@@ -11081,6 +11121,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       inputCoordinator.remove(sessionId, clientId);
       return !inputCoordinator.hasQueuedItemWhere(sessionId, (item) => item.clientId === clientId);
     },
+    steerStoredQueuedMessage: steerStoredControlMessage,
+    moveQueuedMessage: moveStoredControlMessage,
     createId,
   });
 
@@ -11131,6 +11173,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     updateSessionQueuedMessage: (params) => sessionControlService.updateQueuedMessage(params),
     cancelSessionQueuedMessage: (params) => sessionControlService.cancelQueuedMessage(params),
+    steerSessionQueuedMessage: (params) => sessionControlService.steerQueuedMessage(params),
+    moveSessionQueuedMessage: (params) => sessionControlService.moveQueuedMessage(params),
     steerSession: (params) => sessionControlService.steerSession(params),
     stopSessionTurn: (params) => sessionControlService.stopSessionTurn(params),
     getSessionRuntime: (params) => sessionControlService.getSessionRuntime(params),
@@ -11139,17 +11183,20 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     disableOrca: disableOrcaInternal,
     // MCP worker 派活必须经 OrcaTeamService，确保 running、resume idle、广播和
     // 公开错误码映射都与 IPC handler WORKER_SEND_TO 保持同一套状态机。
-    sendToWorker: ({ callerLeadSessionId, targetSessionId, message }) =>
+    sendToWorker: ({ callerLeadSessionId, targetSessionId, message, delivery }) =>
       orcaTeamService.sendToWorker({
         callerLeadSessionId,
         targetSessionId,
         message,
+        ...(delivery ? { delivery } : {}),
       }),
     // 排队消息控制统一走 OrcaTeamService,复用 resolveWorkerRef 归属校验与
     // coordinator 的 remove/replace 原语(cancel 经 remove 触发 discard settle)。
     listWorkerQueuedMessages: (params) => orcaTeamService.listWorkerQueuedMessages(params),
     updateWorkerQueuedMessage: (params) => orcaTeamService.updateWorkerQueuedMessage(params),
     cancelWorkerQueuedMessage: (params) => orcaTeamService.cancelWorkerQueuedMessage(params),
+    steerWorkerQueuedMessage: (params) => orcaTeamService.steerWorkerQueuedMessage(params),
+    moveWorkerQueuedMessage: (params) => orcaTeamService.moveWorkerQueuedMessage(params),
     startTeam: async ({ leadSessionId, workerPermissionMode }) => {
       try {
         await assertLeadCollabProjectEnabled(leadSessionId);
@@ -12650,6 +12697,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // 可见行),理由与踩过的坑记在 helper 的注释里。
     supersedeRetriedUserTurn,
     getLastAssistantTranscriptUuid,
+    // 插话并入正在运行的 turn,不开启新 turn:排队时登记的「新 turn 接管」回调不再适用,
+    // 只释放登记(不运行),否则会给已在跑的 worker 另建一份 running/auto-bridge 身份。
+    onSteerAccepted: (_sessionId, item) => {
+      orcaInterAgentDispatcher.discardQueuedOrcaInterAgentAcceptedCallback(item.clientId);
+    },
     onAcceptedQueuedMessage: (sessionId, item): Promise<void> | undefined => {
       // 已派发 → 该项不会再走 discard,释放 scheduler 的 discard 监听防泄漏。
       schedulerQueuedPromptDiscardWatchers.delete(item.clientId);

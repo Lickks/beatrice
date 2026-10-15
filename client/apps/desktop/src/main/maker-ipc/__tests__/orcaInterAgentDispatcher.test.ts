@@ -110,6 +110,127 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe('sender-chosen steering into an active turn', () => {
+  const report = {
+    targetSessionId: 'target-session', rawContent: 'Completed work', source: 'worker' as const,
+    senderLabel: 'Worker', workerId: 'worker-1', meta: { source: 'orca', context: 'report-test' },
+  };
+  const steerReport = { ...report, delivery: 'steer' as const };
+  function setup(outcome: 'steered' | 'queued' | 'not-attempted' | 'rejected' = 'steered') {
+    const live = { ...createLiveSession(async () => ({ accepted: true })),
+      isTurnRunning: vi.fn(() => true), getTurnGeneration: vi.fn(() => 7),
+      capabilities: { sameTurnSteer: { supported: true } }, remoteHostId: 'awb' as string | null };
+    const steer = vi.fn<NonNullable<OrcaInterAgentDispatcherDeps<TestSessionMeta>['steerControlInput']>>(async () => outcome);
+    const h = createHarness({ getLiveSession: () => live, steerControlInput: steer,
+      shouldQueueNewTurn: () => true,
+      resolveWorkerSenderLabel: async () => 'reviewer',
+    });
+    return { ...h, live, steer };
+  }
+  it('uses same-turn delivery with Orca identity and never runs turn-start callbacks', async () => {
+    const h = setup();
+    const accepted = vi.fn();
+    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, onAccepted: accepted });
+    expect(result).toMatchObject({ ok: true, mode: 'steered', clientId: 'client-1' });
+    expect(result).not.toHaveProperty('steerFallbackReason');
+    expect(h.steer).toHaveBeenCalledWith('target-session', expect.objectContaining({
+      clientId: 'client-1',
+      persistedContent: '{"orcaSource":"worker","content":"Completed work"}',
+      origin: { kind: 'orca', senderLabel: 'reviewer', displayText: 'Completed work' },
+    }), { session: h.live, turnGeneration: 7 });
+    // The message joined the running turn; accepted would claim a new turn's identity.
+    expect(accepted).not.toHaveBeenCalled();
+    const item = h.steer.mock.calls[0]?.[1];
+    if (!item) throw new Error('expected steered item');
+    expect(h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', item)).toBeUndefined();
+    expect(h.deps.enqueueQueuedMessage).not.toHaveBeenCalled();
+    expect(h.live.send).not.toHaveBeenCalled();
+    expect(h.deps.createDbMessage).not.toHaveBeenCalled();
+    expect(h.deps.beginDirectTurnChangeSet).not.toHaveBeenCalled();
+  });
+  it.each(['worker', 'lead'] as const)('keeps %s messages queued unless the sender asks to steer', async (source) => {
+    const h = setup();
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...report, source }))
+      .toMatchObject({ ok: true, mode: 'queued' });
+    expect(h.deps.enqueueQueuedMessage).toHaveBeenCalledOnce();
+    expect(h.steer).not.toHaveBeenCalled();
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...report, source }))
+      .not.toHaveProperty('steerFallbackReason');
+  });
+  it('steers Lead messages into a worker turn on an AWB session when chosen', async () => {
+    const h = setup();
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({
+      ...steerReport, source: 'lead', senderLabel: 'Lead',
+    })).toMatchObject({ ok: true, mode: 'steered' });
+    expect(h.steer).toHaveBeenCalledOnce();
+  });
+  it('dispatches directly to an idle target without a fallback reason', async () => {
+    const h = setup();
+    h.live.isTurnRunning.mockReturnValue(false);
+    h.deps.shouldQueueNewTurn = () => false;
+    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage(steerReport);
+    expect(result).toMatchObject({ ok: true, mode: 'dispatched' });
+    expect(result).not.toHaveProperty('steerFallbackReason');
+    expect(h.steer).not.toHaveBeenCalled();
+  });
+  it('acknowledges retained queue ownership without enqueueing a duplicate', async () => {
+    const h = setup('queued');
+    const accepted = vi.fn();
+    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, onAccepted: accepted });
+    expect(result).toMatchObject({ ok: true, mode: 'queued', clientId: 'client-1', steerFallbackReason: 'STEER_UNCERTAIN' });
+    expect(accepted).not.toHaveBeenCalled();
+    expect(h.deps.enqueueQueuedMessage).not.toHaveBeenCalled();
+    const item = h.steer.mock.calls[0]?.[1];
+    if (!item) throw new Error('expected retained report');
+    await h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', item);
+    expect(accepted).toHaveBeenCalledOnce();
+  });
+  it('fails a screening rejection instead of retrying it through the queue', async () => {
+    const h = setup('rejected');
+    const accepted = vi.fn();
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, onAccepted: accepted }))
+      .toMatchObject({ ok: false, dispatchOutcome: { code: 'SEND_FAILED' } });
+    expect(h.deps.enqueueQueuedMessage).not.toHaveBeenCalled();
+    expect(h.live.send).not.toHaveBeenCalled();
+    expect(accepted).not.toHaveBeenCalled();
+  });
+  it('falls back to the ordinary path after an undelivered attempt', async () => {
+    const h = setup('not-attempted');
+    const accepted = vi.fn();
+    const result = await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage({ ...steerReport, onAccepted: accepted });
+    expect(result).toMatchObject({ ok: true, mode: 'queued', steerFallbackReason: 'INPUT_BOUNDARY_BUSY' });
+    expect(h.deps.enqueueQueuedMessage).toHaveBeenCalledOnce();
+    expect(accepted).not.toHaveBeenCalled();
+    const [, queued] = vi.mocked(h.deps.enqueueQueuedMessage).mock.calls[0] ?? [];
+    if (!queued) throw new Error('expected queued report');
+    await h.dispatcher.runQueuedOrcaInterAgentAcceptedCallback('target-session', queued);
+    expect(accepted).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ['unsupported', 'STEER_UNSUPPORTED', 0],
+    ['send-lock', 'INPUT_BOUNDARY_BUSY', 0],
+    ['guarded', 'INPUT_BOUNDARY_BUSY', 1],
+    ['generation', 'INPUT_BOUNDARY_BUSY', 0],
+    ['replacement', 'INPUT_BOUNDARY_BUSY', 0],
+  ] as const)('queues with a reason for %s', async (reason, steerFallbackReason, steerCalls) => {
+    const h = setup(reason === 'guarded' ? 'not-attempted' : 'steered');
+    if (reason === 'unsupported') h.live.capabilities.sameTurnSteer.supported = false;
+    if (reason === 'send-lock') h.deps.hasSendToSessionLock = () => true;
+    if (reason === 'generation') h.deps.buildCreateOptsForQueuedSession = async () => {
+      h.live.getTurnGeneration.mockReturnValue(8);
+      return { agentKind: 'codex', model: 'gpt-5.4', workingDir: 'C:\\repo' };
+    };
+    if (reason === 'replacement') h.deps.buildCreateOptsForQueuedSession = async () => {
+      h.deps.getLiveSession = () => ({ ...h.live });
+      return { agentKind: 'codex', model: 'gpt-5.4', workingDir: 'C:\\repo' };
+    };
+    expect(await h.dispatcher.dispatchOrEnqueueOrcaInterAgentMessage(steerReport))
+      .toMatchObject({ ok: true, mode: 'queued', steerFallbackReason });
+    expect(h.deps.enqueueQueuedMessage).toHaveBeenCalledOnce();
+    expect(h.steer).toHaveBeenCalledTimes(steerCalls);
+  });
+});
+
 describe('Orca lead/worker dispatcher', () => {
   it('runs direct accepted side effects after DB persistence and before vendor turn release', async () => {
     const h = createHarness();

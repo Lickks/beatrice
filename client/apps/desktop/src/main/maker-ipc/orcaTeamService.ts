@@ -8,7 +8,12 @@ import type {
   CollabDispatchSuccessOutcome,
 } from './collabSendOutcome.js';
 import { rebuildQueuedOrcaLeadMessage } from './orcaInterAgentDispatcher.js';
-import { createSessionQueueControlService } from './sessionQueueControl.js';
+import {
+  createSessionQueueControlService,
+  type QueuedSteerFallbackReason,
+  type QueuedSteerOutcome,
+} from './sessionQueueControl.js';
+import type { OrcaSteerFallbackReason } from './orcaInterAgentDispatcher.js';
 
 /**
  * OrcaTeamService 只接管已存在 worker 的派活、释放、归档与 auto-bridge。
@@ -62,11 +67,13 @@ export type SendToWorkerResult =
   | {
       ok: true;
       agentKind: AgentKind;
-      wakeKind: 'resumed' | 'already-active' | 'queued';
+      wakeKind: 'resumed' | 'already-active' | 'queued' | 'steered';
       targetTitle: string | null;
       targetLastUserSendAt: string | null;
       /** wakeKind='queued' 时回传:排队消息的可寻址句柄,供 lead 后续查看/修改/撤回。 */
       queuedMessageId?: string;
+      /** 请求插话却进了队列时的原因。 */
+      steerFallbackReason?: OrcaSteerFallbackReason;
     }
   | {
       ok: false;
@@ -78,12 +85,13 @@ export type SendToWorkerResult =
 export type DispatchWorkerMessageResult =
   | {
       ok: true;
-      mode: 'dispatched' | 'queued';
+      mode: 'dispatched' | 'queued' | 'steered';
       /** 底层 dispatcher 为该消息生成的 clientId;queued 模式下即队列内寻址句柄。 */
       clientId: string;
       dispatchOutcome: CollabDispatchSuccessOutcome | CollabDispatchQueuedOutcome;
       targetTitle: string | null;
       targetLastUserSendAt: string | null;
+      steerFallbackReason?: OrcaSteerFallbackReason;
     }
   | {
       ok: false;
@@ -94,6 +102,8 @@ export type DispatchWorkerMessageResult =
 export interface DispatchWorkerTaskParams {
   targetSessionId: string;
   message: string;
+  /** 发送方显式选择插话时传入;缺省普通直发/排队。 */
+  delivery?: 'queue' | 'steer';
   dispatchMeta: {
     source: string;
     context: string;
@@ -107,7 +117,7 @@ export type DispatchWorkerTaskResult =
       queued?: false;
       dispatchOutcome: CollabDispatchSuccessOutcome;
       agentKind: AgentKind;
-      wakeKind: 'resumed' | 'already-active';
+      wakeKind: 'resumed' | 'already-active' | 'steered';
       targetTitle: string | null;
       targetLastUserSendAt: string | null;
     }
@@ -121,6 +131,7 @@ export type DispatchWorkerTaskResult =
       targetLastUserSendAt: string | null;
       /** 排队消息的可寻址句柄(coordinator 队列内的 clientId)。 */
       queuedMessageId: string;
+      steerFallbackReason?: OrcaSteerFallbackReason;
     }
   | {
       dispatched: false;
@@ -136,6 +147,7 @@ export type WorkerQueuedMessageFailureCode =
   | 'WORKER_NOT_FOUND'
   | 'QUEUED_MESSAGE_NOT_FOUND'
   | 'NOT_LEAD_MESSAGE'
+  | 'NOT_ORCA_MESSAGE'
   | 'MESSAGE_CONSUMING'
   | 'INVALID_ARGS'
   | 'INTERNAL';
@@ -149,7 +161,8 @@ export type WorkerQueuedMessageFailureCode =
 export interface WorkerQueuedMessageSnapshot {
   queuedMessageId: string;
   position: number;
-  source: 'lead' | 'user' | 'scheduler';
+  /** worker = Lead 自己队列里的 Worker 回报;lead = worker 队列里 Lead 发的消息。 */
+  source: 'lead' | 'worker' | 'user' | 'scheduler';
   content: string;
   /** true = 该条正在 steering 投递中,不可修改 / 撤回。 */
   consuming: boolean;
@@ -160,8 +173,26 @@ export type WorkerQueuedMessageControlResult =
   | { ok: true; workerId: string; queuedMessageId: string }
   | { ok: false; errorCode: WorkerQueuedMessageFailureCode; message: string };
 
+type WorkerQueuedMessageFailure = { ok: false; errorCode: WorkerQueuedMessageFailureCode; message: string };
+
+/** workerId=null 表示操作的是 Lead 自己的输入队列。 */
+export type SteerWorkerQueuedMessageResult =
+  | {
+      ok: true;
+      workerId: string | null;
+      queuedMessageId: string;
+      delivery: 'steered' | 'queued';
+      reason?: QueuedSteerFallbackReason;
+    }
+  | WorkerQueuedMessageFailure;
+
+export type MoveWorkerQueuedMessageResult =
+  | { ok: true; workerId: string | null; queuedMessageId: string; position: number }
+  | WorkerQueuedMessageFailure;
+
 export type ListWorkerQueuedMessagesResult =
-  | { ok: true; workerId: string; workerSessionId: string; messages: WorkerQueuedMessageSnapshot[] }
+  /** workerId=null = Lead 自己的输入队列。 */
+  | { ok: true; workerId: string | null; workerSessionId: string; messages: WorkerQueuedMessageSnapshot[] }
   | { ok: false; errorCode: 'WORKER_NOT_FOUND' | 'INTERNAL'; message: string };
 
 /** worker turn 终止后由 register.ts 的事件 adapter 回调 service。 */
@@ -206,6 +237,7 @@ export interface OrcaTeamServiceDeps {
     targetSessionId: string;
     message: string;
     workerId: string;
+    delivery?: 'queue' | 'steer';
     dispatchMeta: {
       source: string;
       context: string;
@@ -227,6 +259,8 @@ export interface OrcaTeamServiceDeps {
   removeQueuedMessage(sessionId: string, clientId: string): boolean;
   /** 整条替换一条排队消息(同 clientId 原位替换);steering / 已派发返回 false。 */
   replaceQueuedMessage(sessionId: string, clientId: string, next: AgentInputQueuedMessage): boolean;
+  steerStoredQueuedMessage(sessionId: string, clientId: string): Promise<QueuedSteerOutcome>;
+  moveQueuedMessage(sessionId: string, clientId: string, position: number): number | null | 'locked';
   log: {
     info(message: string, fields?: Record<string, unknown>): void;
     warn(message: string, fields?: Record<string, unknown>): void;
@@ -238,16 +272,36 @@ export interface OrcaTeamService {
   /** 可信内部路径：只供 lifecycle / host 对已解析 worker 派活，不做外部 caller 校验。 */
   dispatchWorkerTask(params: DispatchWorkerTaskParams): Promise<DispatchWorkerTaskResult>;
   /** 外部调用边界：按 caller lead 校验 worker 可见性。内部可信派活请用 dispatchWorkerTask。 */
-  sendToWorker(params: { callerLeadSessionId: string; targetSessionId: string; message: string }): Promise<SendToWorkerResult>;
+  sendToWorker(params: {
+    callerLeadSessionId: string;
+    targetSessionId: string;
+    message: string;
+    delivery?: 'queue' | 'steer';
+  }): Promise<SendToWorkerResult>;
   /** 外部调用边界：按 caller lead 校验 worker 可见性。 */
   idleWorker(params: { callerLeadSessionId: string; workerId: string; expectedStatus?: 'done' }): Promise<OrcaOkResult>;
   /** 外部调用边界：按 caller lead 校验 worker 可见性。 */
   archiveWorker(params: { callerLeadSessionId: string; workerId: string }): Promise<OrcaOkResult>;
-  /** 外部调用边界：列出目标 worker 输入队列中的排队消息(lead 自己的条目含正文)。 */
+  /**
+   * 外部调用边界：列出目标 worker 输入队列中的排队消息(lead 自己的条目含正文)。
+   * workerRef 省略时读取调用方自己的输入队列(调用方忙时收到的协同消息排在这里)。
+   */
   listWorkerQueuedMessages(params: {
     callerLeadSessionId: string;
-    workerRef: string;
+    workerRef?: string;
   }): Promise<ListWorkerQueuedMessagesResult>;
+  /** 把一条 Orca 排队消息插进目标当前 turn;workerRef 省略时作用于调用方自己的队列。 */
+  steerWorkerQueuedMessage(params: {
+    callerLeadSessionId: string;
+    workerRef?: string;
+    queuedMessageId: string;
+  }): Promise<SteerWorkerQueuedMessageResult>;
+  moveWorkerQueuedMessage(params: {
+    callerLeadSessionId: string;
+    workerRef?: string;
+    queuedMessageId: string;
+    position: number;
+  }): Promise<MoveWorkerQueuedMessageResult>;
   /** 外部调用边界：修改一条尚未派发的 lead 排队消息(整条正文替换,按原派发格式重建)。 */
   updateWorkerQueuedMessage(params: {
     callerLeadSessionId: string;
@@ -315,6 +369,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     },
     replaceQueuedMessage: deps.replaceQueuedMessage,
     removeQueuedMessage: deps.removeQueuedMessage,
+    steerQueuedMessage: deps.steerStoredQueuedMessage,
+    moveQueuedMessage: deps.moveQueuedMessage,
   });
   /** Per-worker transition tails serialize dispatch reservations against implicit done acknowledgement. */
   const workerTransitionTails = new Map<string, Promise<void>>();
@@ -640,6 +696,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           targetSessionId: params.targetSessionId,
           message: params.message,
           workerId: link.workerId,
+          ...(params.delivery ? { delivery: params.delivery } : {}),
           dispatchMeta: params.dispatchMeta,
           onAccepted: async () => {
             const currentWorkers = await deps.listWorkersByLead(link.leadSessionId);
@@ -685,6 +742,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
           targetTitle: result.targetTitle ?? target.session.title,
           targetLastUserSendAt: result.targetLastUserSendAt,
           queuedMessageId: result.clientId,
+          ...(result.steerFallbackReason ? { steerFallbackReason: result.steerFallbackReason } : {}),
         };
       }
 
@@ -692,7 +750,10 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
         dispatched: true,
         dispatchOutcome: result.dispatchOutcome as CollabDispatchSuccessOutcome,
         agentKind: target.session.agentKind,
-        wakeKind: wasLiveBeforeDispatch ? 'already-active' : 'resumed',
+        wakeKind:
+          result.mode === 'steered'
+            ? 'steered'
+            : wasLiveBeforeDispatch ? 'already-active' : 'resumed',
         targetTitle: result.targetTitle ?? target.session.title,
         targetLastUserSendAt: result.targetLastUserSendAt,
       };
@@ -705,6 +766,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     callerLeadSessionId: string;
     targetSessionId: string;
     message: string;
+    delivery?: 'queue' | 'steer';
   }): Promise<SendToWorkerResult> {
     const resolved = await resolveWorkerRef(params.callerLeadSessionId, params.targetSessionId);
     if (!resolved.ok) {
@@ -721,6 +783,7 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     const dispatchResult = await dispatchWorkerTask({
       targetSessionId: callerWorker.sessionId,
       message: params.message,
+      ...(params.delivery ? { delivery: params.delivery } : {}),
       dispatchMeta: {
         source: 'maker-ipc/collab',
         context: `send_to_worker/${callerWorker.sessionId}/dispatch-worker-message`,
@@ -737,7 +800,14 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       wakeKind: dispatchResult.wakeKind,
       targetTitle: dispatchResult.targetTitle,
       targetLastUserSendAt: dispatchResult.targetLastUserSendAt,
-      ...(dispatchResult.queued === true ? { queuedMessageId: dispatchResult.queuedMessageId } : {}),
+      ...(dispatchResult.queued === true
+        ? {
+            queuedMessageId: dispatchResult.queuedMessageId,
+            ...(dispatchResult.steerFallbackReason
+              ? { steerFallbackReason: dispatchResult.steerFallbackReason }
+              : {}),
+          }
+        : {}),
     };
   }
 
@@ -861,17 +931,46 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     return 'user';
   }
 
+  /**
+   * 队列目标:给了 workerRef 就是该 worker 的队列;省略时是调用方自己的队列
+   * (调用方忙时对端的协同消息排在这里)。自身队列只开放协同(orca)条目。
+   */
+  async function resolveQueueTarget(
+    callerLeadSessionId: string,
+    workerRef: string | undefined,
+  ): Promise<
+    | { ok: true; sessionId: string; worker: OrcaWorkerRecordSnapshot | null }
+    | { ok: false; errorCode: 'WORKER_NOT_FOUND' | 'INTERNAL'; message: string }
+  > {
+    if (workerRef === undefined) return { ok: true, sessionId: callerLeadSessionId, worker: null };
+    const found = await resolveWorkerRef(callerLeadSessionId, workerRef);
+    if (found.ok) return { ok: true, sessionId: found.worker.sessionId, worker: found.worker };
+    return found.errorCode === 'NOT_FOUND'
+      ? { ok: false, errorCode: 'WORKER_NOT_FOUND', message: `worker ${workerRef} not found` }
+      : { ok: false, errorCode: 'INTERNAL', message: found.message };
+  }
+
+  function authorizeOrcaQueueItem(
+    entry: AgentInputQueuedMessage,
+    queuedMessageId: string,
+    ownQueue: boolean,
+  ): { ok: true } | { ok: false; message: string } {
+    if (entry.origin?.kind === 'orca') return { ok: true };
+    return {
+      ok: false,
+      message: ownQueue
+        ? `queued message ${queuedMessageId} is not a collaboration message; user/scheduler queued messages cannot be changed`
+        : `queued message ${queuedMessageId} was not sent by the lead; user/scheduler queued messages cannot be modified`,
+    };
+  }
+
   async function listWorkerQueuedMessages(params: {
     callerLeadSessionId: string;
-    workerRef: string;
+    workerRef?: string;
   }): Promise<ListWorkerQueuedMessagesResult> {
-    const found = await resolveWorkerRef(params.callerLeadSessionId, params.workerRef);
-    if (!found.ok) {
-      return found.errorCode === 'NOT_FOUND'
-        ? { ok: false, errorCode: 'WORKER_NOT_FOUND', message: `worker ${params.workerRef} not found` }
-        : { ok: false, errorCode: 'INTERNAL', message: found.message };
-    }
-    const snapshot = await deps.getSessionQueueSnapshot(found.worker.sessionId);
+    const target = await resolveQueueTarget(params.callerLeadSessionId, params.workerRef);
+    if (!target.ok) return target;
+    const snapshot = await deps.getSessionQueueSnapshot(target.sessionId);
     const messages = snapshot.pendingQueue.map((item, index): WorkerQueuedMessageSnapshot => {
       const source = queuedMessageSource(item);
       // lead 条目回原始正文(displayText 缺失时回退带派发头的 text,可读性够诊断用);
@@ -882,16 +981,70 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
       return {
         queuedMessageId: item.clientId,
         position: index,
-        source,
+        // 自身队列里的协同条目来自对端(Lead 收到的是 Worker 回报),不是自己发的。
+        source: target.worker === null && source === 'lead' ? 'worker' : source,
         content,
         consuming: snapshot.consumingClientIds.includes(item.clientId),
       };
     });
     return {
       ok: true,
-      workerId: found.worker.id,
-      workerSessionId: found.worker.sessionId,
+      workerId: target.worker?.id ?? null,
+      workerSessionId: target.sessionId,
       messages,
+    };
+  }
+
+  async function steerWorkerQueuedMessage(params: {
+    callerLeadSessionId: string;
+    workerRef?: string;
+    queuedMessageId: string;
+  }): Promise<SteerWorkerQueuedMessageResult> {
+    const target = await resolveQueueTarget(params.callerLeadSessionId, params.workerRef);
+    if (!target.ok) return target;
+    const ownQueue = target.worker === null;
+    const controlled = await queueControl.steer({
+      sessionId: target.sessionId,
+      queuedMessageId: params.queuedMessageId,
+      authorize: (entry) => authorizeOrcaQueueItem(entry, params.queuedMessageId, ownQueue),
+    });
+    if (!controlled.ok) return mapWorkerQueueControlFailure(controlled, ownQueue);
+    deps.log.info('orca queued message steer requested', {
+      targetSessionId: target.sessionId,
+      ownQueue,
+      queuedMessageId: params.queuedMessageId,
+      delivery: controlled.delivery,
+    });
+    return {
+      ok: true,
+      workerId: target.worker?.id ?? null,
+      queuedMessageId: params.queuedMessageId,
+      delivery: controlled.delivery,
+      ...(controlled.delivery === 'queued' ? { reason: controlled.reason } : {}),
+    };
+  }
+
+  async function moveWorkerQueuedMessage(params: {
+    callerLeadSessionId: string;
+    workerRef?: string;
+    queuedMessageId: string;
+    position: number;
+  }): Promise<MoveWorkerQueuedMessageResult> {
+    const target = await resolveQueueTarget(params.callerLeadSessionId, params.workerRef);
+    if (!target.ok) return target;
+    const ownQueue = target.worker === null;
+    const controlled = await queueControl.move({
+      sessionId: target.sessionId,
+      queuedMessageId: params.queuedMessageId,
+      position: params.position,
+      authorize: (entry) => authorizeOrcaQueueItem(entry, params.queuedMessageId, ownQueue),
+    });
+    if (!controlled.ok) return mapWorkerQueueControlFailure(controlled, ownQueue);
+    return {
+      ok: true,
+      workerId: target.worker?.id ?? null,
+      queuedMessageId: params.queuedMessageId,
+      position: controlled.position,
     };
   }
 
@@ -969,16 +1122,19 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     return { ok: true, workerId: found.worker.id, queuedMessageId: params.queuedMessageId };
   }
 
-  function mapWorkerQueueControlFailure(failure: {
-    ok: false;
-    errorCode: string;
-    message: string;
-  }): WorkerQueuedMessageControlResult {
+  function mapWorkerQueueControlFailure(
+    failure: {
+      ok: false;
+      errorCode: string;
+      message: string;
+    },
+    ownQueue = false,
+  ): WorkerQueuedMessageFailure {
     return {
       ok: false,
       errorCode:
         failure.errorCode === 'NOT_AUTHORIZED'
-          ? 'NOT_LEAD_MESSAGE'
+          ? ownQueue ? 'NOT_ORCA_MESSAGE' : 'NOT_LEAD_MESSAGE'
           : (failure.errorCode as WorkerQueuedMessageFailureCode),
       message: failure.message,
     };
@@ -1015,6 +1171,8 @@ export function createOrcaTeamService(deps: OrcaTeamServiceDeps): OrcaTeamServic
     listWorkerQueuedMessages,
     updateWorkerQueuedMessage,
     cancelWorkerQueuedMessage,
+    steerWorkerQueuedMessage,
+    moveWorkerQueuedMessage,
     captureWorkerText(sessionId, text, opts) {
       const state = autoBridge.get(sessionId);
       if (!state || text.length === 0) return;

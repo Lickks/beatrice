@@ -59,7 +59,9 @@ export {
 } from './switch_focus.js';
 export {
   registerSendToWorkerTool,
+  type OrcaMessageDelivery,
   type SendToWorkerDeps,
+  type SteerFallbackReason,
 } from './send_to_worker.js';
 export {
   registerListWorkerQueueTool,
@@ -75,6 +77,15 @@ export {
   registerCancelQueuedMessageTool,
   type CancelQueuedMessageDeps,
 } from './cancel_queued_message.js';
+export {
+  registerSteerQueuedMessageTool,
+  type QueuedMessageSteerReason,
+  type SteerQueuedMessageDeps,
+} from './steer_queued_message.js';
+export {
+  registerMoveQueuedMessageTool,
+  type MoveQueuedMessageDeps,
+} from './move_queued_message.js';
 export {
   registerIdleWorkerTool,
   type IdleWorkerDeps,
@@ -109,10 +120,13 @@ export {
   registerUpdateSessionQueuedMessageTool,
   registerCancelSessionQueuedMessageTool,
   registerSteerSessionTool,
+  registerSteerSessionQueuedMessageTool,
+  registerMoveSessionQueuedMessageTool,
   registerStopSessionTurnTool,
   registerGetSessionRuntimeTool,
   type SessionControlDeps,
   type SessionQueueControlErrorCode,
+  type SessionQueueSteerReason,
   type SessionRuntimeSnapshot,
   type SessionSteerErrorCode,
   type SessionStopErrorCode,
