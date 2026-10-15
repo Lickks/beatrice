@@ -77,6 +77,21 @@ describe('SystemCard Review', () => {
     expect(screen.getByTestId('location').textContent).toBe('/cc-agent/review-task');
   });
 
+  it('keeps an unverified conclusion visible without privileged links', () => {
+    renderCard({
+      status: 'failed',
+      failureCode: 'artifact-unavailable',
+      reviewerSessionId: 'review-task',
+      result: 'P1: src/auth.ts:42 needs attention',
+    });
+
+    expect(screen.getByText('chat.systemCard.review.failed')).toBeTruthy();
+    expect(screen.getByText('chat.systemCard.review.unverifiedResult')).toBeTruthy();
+    const markdown = screen.getByTestId('review-markdown');
+    expect(markdown.textContent).toContain('src/auth.ts:42');
+    expect(markdown.getAttribute('data-allow-privileged-links')).toBe('false');
+  });
+
   it('renders a completed stale result with its rerun reason', () => {
     renderCard({
       status: 'failed',

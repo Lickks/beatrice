@@ -110,3 +110,18 @@ def test_branch_evidence_when_clean(git_repo: Path) -> None:
     assert ev["branch"] is not None
     assert ev["branch"]["base_ref"] == "main"
     assert ev["branch"]["diffs"][0]["path"] == "topic.txt"
+
+
+def test_branch_evidence_with_uncommitted_changes(git_repo: Path) -> None:
+    """分支提交和未提交修改一起返回：未提交修改不能把已提交的部分藏掉。"""
+    _git(git_repo, "checkout", "-b", "topic")
+    (git_repo / "topic.txt").write_text("topic\n", encoding="utf-8")
+    _git(git_repo, "add", ".")
+    _git(git_repo, "commit", "-m", "topic")
+    (git_repo / "wip.txt").write_text("wip\n", encoding="utf-8")
+    ev = collect_git_evidence(git_repo)
+    assert ev["dirty"] is True
+    assert ev["diffs"]["unstaged"][0]["path"] == "wip.txt"
+    assert ev["branch"] is not None
+    assert ev["branch"]["base_ref"] == "main"
+    assert [d["path"] for d in ev["branch"]["diffs"]] == ["topic.txt"]

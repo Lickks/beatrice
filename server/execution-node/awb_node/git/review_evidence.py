@@ -325,10 +325,10 @@ def _read_untracked_diffs(
 
 
 def _read_branch_evidence(git: _GitRunner) -> dict[str, Any] | None:
-    """树干净时的分支 diff：取 upstream，退化为 origin/<default> / 本地 main。
+    """本分支相对基线的已提交 diff：取 upstream，退化为 origin/<default> / 本地 main。
 
-    与桌面 loadReviewBranchEvidence 一致：只在工作区无未提交变更时读分支，
-    避免用「最近一轮」冒充整条分支。
+    与桌面 loadReviewBranchEvidence 一致：不论工作区有没有未提交变更都读分支，
+    审查覆盖「分支提交 + 未提交修改」，避免未提交修改把已提交的部分藏掉。
     """
     head = git.optional("rev-parse", "HEAD").strip()
     branch = git.optional("symbolic-ref", "--quiet", "--short", "HEAD").strip()
@@ -494,6 +494,5 @@ def collect_git_evidence(
     out["capped"]["unstaged"] = unstaged["capped"]
     out["sensitive_files_omitted"] = omitted_sensitive
 
-    if not out["dirty"]:
-        out["branch"] = _read_branch_evidence(git)
+    out["branch"] = _read_branch_evidence(git)
     return out

@@ -6851,7 +6851,8 @@
           "artifactChanged": "A review artifact changed. Run /review again for the current result.",
           "artifactUnavailable": "Beatrice couldn't safely read the review artifacts. Check the workspace or attachments, then run /review again.",
           "providerFailed": "The review task failed"
-        }
+        },
+        "unverifiedResult": "The reviewer produced these findings, but their validity could not be verified."
       }
     },
     "markdownRenderer": {

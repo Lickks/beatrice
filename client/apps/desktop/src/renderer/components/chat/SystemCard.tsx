@@ -1167,12 +1167,17 @@ function ReviewCard({ data, workingDir }: { data?: Record<string, unknown>; work
           {failureMessage}
         </p>
       )}
-      {(status === 'completed' || status === 'stale') && result && (
+      {result && status !== 'running' && (
         <div className="mt-3 border-t border-border pt-3">
+          {status === 'failed' && (
+            <p className="mb-2 text-xs text-muted-foreground">
+              {t('chat.systemCard.review.unverifiedResult')}
+            </p>
+          )}
           <MarkdownRenderer
             content={result}
             workingDir={workingDir ?? ''}
-            allowPrivilegedLinks={status !== 'stale'}
+            allowPrivilegedLinks={status === 'completed'}
           />
         </div>
       )}

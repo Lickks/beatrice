@@ -10,7 +10,6 @@ import { isTurnContinuationBoundaryEvent } from '@cindy/maker-shared/turn-contin
 
 import type { ReviewAttachmentInput } from '../reviewer/reviewEvidence.js';
 import {
-  isStaleReviewFailureCode,
   type ReviewFailureCode,
   type ReviewRunMeta,
   type ReviewRunOwner,
@@ -277,6 +276,7 @@ export function registerReviewStartHandler(
     let settled = false;
     let settlementCause: 'provider-terminal' | 'reviewer-closed' | null = null;
     let reviewerClosed = false;
+    let completedResult = '';
     let preparedRunCleaned = false;
     let preparedRunCleanup: (() => Promise<void>) | null = null;
     let terminalFinalization: Promise<void> | null = null;
@@ -528,16 +528,12 @@ export function registerReviewStartHandler(
             await closeReviewer();
             return;
           }
+          completedResult = result;
           const staleReason = await launch.verifyBeforePublish();
           if (staleReason) {
-            if (isStaleReviewFailureCode(staleReason.code)) {
-              // Keep the persisted status readable by older clients. The stable
-              // reason code distinguishes an out-of-date completed result from
-              // a Reviewer execution failure in current clients.
-              await updateSourceCard('failed', result, staleReason.message, staleReason.code);
-            } else {
-              await updateSourceCard('failed', '', staleReason.message, staleReason.code);
-            }
+            // Keep the completed conclusion visible, with its failed freshness
+            // check. Clients cannot treat it as a verified current result.
+            await updateSourceCard('failed', result, staleReason.message, staleReason.code);
             await closeReviewer();
             return;
           }
@@ -551,7 +547,7 @@ export function registerReviewStartHandler(
           });
           await updateSourceCard(
             'failed',
-            '',
+            completedResult,
             error instanceof Error ? error.message : String(error),
           ).catch((cardError) => {
             deps.warn('review failure card retry setup failed', {

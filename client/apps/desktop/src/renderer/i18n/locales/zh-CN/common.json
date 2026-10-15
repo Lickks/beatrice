@@ -6844,7 +6844,8 @@
           "artifactChanged": "审查成果已变化，请针对当前成果重新运行 /review。",
           "artifactUnavailable": "Beatrice 无法安全读取审查成果，请检查工作区或附件后重新运行 /review。",
           "providerFailed": "审查任务执行失败"
-        }
+        },
+        "unverifiedResult": "以下结论已生成，但未能验证是否仍然有效。"
       }
     },
     "markdownRenderer": {
