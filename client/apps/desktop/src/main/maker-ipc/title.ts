@@ -15,6 +15,7 @@
  */
 
 import { ipcMain } from 'electron';
+import { activeOwnerScopeKey } from '../appSessionState.js';
 import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
 import { eq } from 'drizzle-orm';
 
@@ -50,7 +51,11 @@ import {
   type SessionAutoTitleResult,
 } from './sessionAutoTitle.js';
 import { generatePromptPrediction } from './promptPrediction.js';
-import { wasPromptPredictionSessionStopped } from './promptPredictionStopLedger.js';
+import {
+  notePromptPredictionSessionCancelled,
+  wasPromptPredictionSessionCancelled,
+  wasPromptPredictionSessionStopped,
+} from './promptPredictionStopLedger.js';
 import { isAwbBackedSession } from '../../shared/awbProfile.js';
 
 const log = createLogger('maker-ipc/title');
@@ -322,7 +327,10 @@ interface PredictPromptRequest {
   agentKind: AgentKind;
   turnGen: number;
   completionRevision: number;
+  cancel?: false;
 }
+/** 关掉推荐时取消在途预测：只带会话与完成轮，旧主机见到它会拒绝而不是再生成一次。 */
+type CancelPromptRequest = { sessionId: string; completionRevision: number; cancel: true };
 
 interface PromptPredictionCacheEntry {
   revision: number;
@@ -333,13 +341,22 @@ interface PromptPredictionCacheEntry {
 /** 每个 session 只保留最新完成轮的一笔 Promise/结果，进程重启自然清空。 */
 const _promptPredictionCache = new Map<string, PromptPredictionCacheEntry>();
 
-function parsePredictPromptRequest(raw: unknown): PredictPromptRequest {
+function parsePredictPromptRequest(raw: unknown): PredictPromptRequest | CancelPromptRequest {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throwIpcError('INVALID_PARAMS', 'predict-prompt request must be a non-null object');
   }
-  const { sessionId, agentKind, turnGen, completionRevision } = raw as Record<string, unknown>;
+  const { sessionId, agentKind, turnGen, completionRevision, cancel } = raw as Record<string, unknown>;
+  if (cancel !== undefined && typeof cancel !== 'boolean') {
+    throwIpcError('INVALID_PARAMS', 'cancel must be a boolean');
+  }
   if (typeof sessionId !== 'string' || !sessionId || sessionId.length > SESSION_ID_MAX) {
     throwIpcError('INVALID_PARAMS', 'invalid or missing sessionId for predict-prompt');
+  }
+  if (cancel === true) {
+    if (typeof completionRevision !== 'number' || !Number.isSafeInteger(completionRevision) || completionRevision <= 0) {
+      throwIpcError('INVALID_PARAMS', 'invalid completionRevision for cancellation');
+    }
+    return { sessionId, completionRevision, cancel: true };
   }
   if (!TITLE_AGENT_KINDS.includes(agentKind as AgentKind)) {
     throwIpcError('INVALID_PARAMS', `invalid agentKind for predict-prompt: ${String(agentKind)}`);
@@ -366,6 +383,7 @@ function parsePredictPromptRequest(raw: unknown): PredictPromptRequest {
     agentKind: agentKind as AgentKind,
     turnGen,
     completionRevision,
+    cancel: false,
   };
 }
 
@@ -396,6 +414,7 @@ async function predictPromptForCompletedRevision(
   options: RegisterMakerTitleIpcOptions,
 ): Promise<string | null> {
   const { sessionId, agentKind, completionRevision } = request;
+  if (wasPromptPredictionSessionCancelled(sessionId, completionRevision, activeOwnerScopeKey())) return null;
   // 防御纵深：身份、来源、完成轮次都以 DB 为准。activeTurnStartedAt 不早于完成
   // revision 表示下一轮已经启动（含同毫秒），即使命中缓存也不能返回上一轮推荐。
   const [sessionRow] = await getDbClient()
@@ -436,6 +455,7 @@ async function predictPromptForCompletedRevision(
   }
 
   const cached = _promptPredictionCache.get(sessionId);
+  if (wasPromptPredictionSessionCancelled(sessionId, completionRevision, activeOwnerScopeKey())) return null;
   if (cached?.revision === completionRevision) {
     // workingDir 会进入模型 prompt；同轮改过目录后不能复用旧目录上下文的结果。
     if (cached.workingDir !== (sessionRow.workingDir ?? null)) return null;
@@ -616,6 +636,10 @@ export function registerMakerTitleIpc(options: RegisterMakerTitleIpcOptions = {}
       assertTrustedAppRendererEvent(event);
       const parsed = parsePredictPromptRequest(request);
       try {
+        if (parsed.cancel) {
+          notePromptPredictionSessionCancelled(parsed.sessionId, parsed.completionRevision, activeOwnerScopeKey());
+          return { prompt: null };
+        }
         return {
           prompt: await predictPromptForCompletedRevision(parsed, options),
         };

@@ -274,10 +274,10 @@ import {
   useComposerSendShortcutPreference,
 } from '@/hooks/useComposerSendShortcutPreference';
 import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendationPreference';
+import { usePromptRecommendationPrediction } from '@/hooks/usePromptRecommendationPrediction';
+import { predictPromptUntilDisabled } from '@/lib/predictPromptUntilDisabled';
 import {
-  beginPromptRecommendationPrediction,
   dismissPromptRecommendation,
-  resolvePromptRecommendationPrediction,
   usePromptRecommendation,
 } from '@/lib/promptRecommendationStore';
 import { createLogger } from '@/lib/logger';
@@ -287,7 +287,10 @@ import {
   shouldRefreshComposerRender,
   type ComposerRenderSnapshot,
 } from './composerRenderGate';
-import { shouldShowComposerPromptRecommendation } from './composerPromptRecommendation';
+import {
+  isComposerReadyForPromptRecommendation,
+  shouldShowComposerPromptRecommendation,
+} from './composerPromptRecommendation';
 import { createComposerFrameScheduler } from './composerFrameScheduler';
 import {
   serializeEditorContent,
@@ -1095,9 +1098,9 @@ export function ChatInput({
   const promptPreviewInputGuardRef = useRef<() => boolean>(() => false);
   const acceptPromptRecommendationRef = useRef<() => boolean>(() => false);
   // session 切换时 ChatInput/Editor 会复用；推荐资格必须等目标草稿完成水合后再判断。
-  const [composerHydrationGeneration, setComposerHydrationGeneration] = useState(0);
+  const [, setComposerHydrationGeneration] = useState(0);
   // 完整输入框空判断:不仅检查 ProseMirror 文档是否为空,还检查附件、浏览器评论和语音稿。
-  // 避免在用户放好了附件/评论/语音稿但正文为空时,仍发起付费的 predictNextPrompt 调用。
+  // Tab 接受推荐前用它复核,避免把推荐填进已有附件/评论的输入框。
   const voiceDraftTextRef = useRef('');
   const composerFullyEmptyRef = useRef<() => boolean>(() => true);
   composerFullyEmptyRef.current = () => {
@@ -1213,121 +1216,6 @@ export function ChatInput({
       dismissPromptRecommendation(sessionId);
     }
   }, [recommendationEnabled, sessionId]);
-
-  // messages 是可选 prop。只把「是否已有历史」放进 deps，避免流式 delta 让预测 effect
-  // 每个 token 都重跑；真正素材仍由 main 从 DB 读取，renderer payload 不作为信任来源。
-  const messagesRef = useRef(messages ?? []);
-  messagesRef.current = messages ?? [];
-  const hasPredictionMessages = (messages?.length ?? 0) > 0;
-  useEffect(() => {
-    if (!sessionId || recommendation?.phase !== 'candidate') return;
-    if (!recommendationEnabled) {
-      dismissPromptRecommendation(sessionId, recommendation.revision);
-      return;
-    }
-    // remote / review/read-only 保持原有 fail-closed 语义。deviceLinkDeviceId=undefined
-    // 是归属尚未解析的暂态，先保留 candidate；解析为本地 null 后再继续。
-    if (deviceLinkDeviceId === undefined || runtimeAgentKind == null || !hasPredictionMessages) {
-      return;
-    }
-    // ssh:// 项目靠 workingDir 才认得出是 Server 承载(AWB host id 不需要)。会话数据
-    // 异步填 workingDir,未解析时按暂态保留 candidate —— dismiss 对本轮 revision
-    // 不可逆,判早了这个 ssh 会话这一轮就再也不弹了。
-    if (remoteHostId && !isAwbRemoteHostId(remoteHostId) && workingDirRef.current == null) {
-      return;
-    }
-    // 上游按字面 remoteHostId 禁远程预测;Beatrice 的会话都由 Server 承载
-    // (remoteHostId==='awb' 或 ssh:// 项目),照字面判会把推荐整条挡死。
-    if (
-      deviceLinkDeviceId !== null ||
-      disabled ||
-      (remoteHostId &&
-        !isAwbBackedSession(workingDirRef.current, remoteHostId, deviceLinkDeviceId))
-    ) {
-      dismissPromptRecommendation(sessionId, recommendation.revision);
-      return;
-    }
-    const ed = editorRef.current;
-    if (!ed || ed.isDestroyed) return;
-    // ChatInput/Editor 在 session 间复用。目标 storageKey 的草稿尚未水合时，editor 里仍是
-    // 上一 session 的正文；此时判非空会误删目标 session candidate。等水合代次推进后重试。
-    if (
-      !hasHydratedRef.current ||
-      storageKeyForDraftRef.current !== storageKey ||
-      isRestoringRef.current
-    ) {
-      return;
-    }
-    // candidate 首次进入前台时已有草稿/附件/评论/语音稿，沿用旧逻辑：不发付费调用。
-    if (!composerFullyEmptyRef.current()) {
-      dismissPromptRecommendation(sessionId, recommendation.revision);
-      return;
-    }
-
-    // 终态资格由 store 一次性给出(non-creating read):用户 Stop、终端错误、后台
-    // 子任务空窗、side-task 结束、队列还在自动续跑 —— 任一成立都不值得付这次调用。
-    const completion = makerChatStore.getPromptRecommendationCompletionStatus(sessionId);
-    if (
-      !completion ||
-      completion.turnStoppedByUser ||
-      completion.hasTerminalError ||
-      completion.sideTask ||
-      completion.hasBackgroundAgentWork ||
-      completion.hasAutoDrainingQueue
-    ) {
-      dismissPromptRecommendation(sessionId, recommendation.revision);
-      return;
-    }
-
-    // 同一 session 多窗口(openSessionInNewWindow)打开时的预测去重靠两道防线:
-    // promptRecommendationStore(renderer 端 requestSeq)+ main 侧 title.ts 用
-    // DB session.updatedAt 做跨窗口一致的去重键,后者才是真正防重复付费调用的关口。
-    const requestSeq = beginPromptRecommendationPrediction(sessionId, recommendation.revision);
-    if (requestSeq == null) return;
-    const requestSessionId = sessionId;
-    const requestRevision = recommendation.revision;
-    const requestTurnGen = turnGenRef.current;
-    const contextMsgs = messagesRef.current.slice(-20).map((message) => ({
-      role: message.role,
-      content: message.content,
-    }));
-
-    window.electronAPI.maker
-      .predictNextPrompt({
-        sessionId: requestSessionId,
-        agentKind: runtimeAgentKind,
-        messages: contextMsgs,
-        workingDir: workingDirRef.current ?? undefined,
-        turnGen: requestTurnGen,
-        completionRevision: requestRevision,
-      })
-      .then((result) => {
-        // 结果按原 session + completion revision 落入 Store；即使用户已切到其它
-        // session，也只更新原 session，切回时再展示，不污染当前输入框。
-        resolvePromptRecommendationPrediction(
-          requestSessionId,
-          requestRevision,
-          requestSeq,
-          result?.prompt ?? null,
-        );
-      })
-      .catch(() => {
-        resolvePromptRecommendationPrediction(requestSessionId, requestRevision, requestSeq, null);
-        // 预测失败静默处理:不显示推荐,也不回落任何默认文案。
-      });
-  }, [
-    composerHydrationGeneration,
-    deviceLinkDeviceId,
-    disabled,
-    hasPredictionMessages,
-    recommendation?.phase,
-    recommendation?.revision,
-    recommendationEnabled,
-    remoteHostId,
-    runtimeAgentKind,
-    sessionId,
-    storageKey,
-  ]);
 
   // F-QUEUE-DEFER: when the queue panel is expanded, esc collapses it
   // BEFORE falling through to the existing stop / history shortcuts. That
@@ -3260,20 +3148,6 @@ export function ChatInput({
       );
     };
   }, [editor]);
-
-  // 附件 / 浏览器评论 / 输入框锁定保持「失效」语义(不同于普通文字输入的暂时隐藏)。
-  // 同步清 ref,避免稳定闭包里的 Tab 在 React 重渲染前填入已隐藏的推荐。
-  useEffect(() => {
-    const activeRecommendation = recommendationRef.current;
-    if (
-      sessionId &&
-      activeRecommendation &&
-      (attachments.length > 0 || browserComments.length > 0 || composerEditorLocked)
-    ) {
-      showRecommendationRef.current = false;
-      dismissPromptRecommendation(sessionId, activeRecommendation.revision);
-    }
-  }, [attachments.length, browserComments.length, composerEditorLocked, sessionId]);
 
   // ── composer-draft-per-session: restore on storageKey change ────────
   // Whenever the parent switches `storageKey` (= `draftKey ?? sessionId`),
@@ -7293,19 +7167,84 @@ export function ChatInput({
   const hasMessage = !isEditorEmpty(editor);
   renderSnapshotRef.current = composerRenderSnapshot(trigger, hasMessage);
   const hasComposerPayload = hasMessage || hasAttachments || browserComments.length > 0;
-  // 推荐 overlay 的可见判据 —— overlay 与 Tab 接受共用同一函数。
-  // 本仓 composer 无语音输入,hasVoiceDraftText 判据整条去掉(不是传 false)。
-  const showRecommendationOverlay = shouldShowComposerPromptRecommendation({
+  // 生成、overlay 与 Tab 接受共用同一份输入框资格。草稿、附件、浏览器评论、未水合、
+  // 输入框锁定都只暂停候选，清空 / 解锁后照常生成；本仓 composer 无语音输入,
+  // hasVoiceDraftText 判据整条去掉(不是传 false)。
+  const recommendationComposerState = {
     enabled: recommendationEnabled,
+    // ChatInput/Editor 在 session 间复用：目标 storageKey 的草稿没水合完时，editor 里仍是
+    // 上一 session 的正文，不能拿它判空。
     hydrated:
       hasHydratedRef.current &&
       storageKeyForDraftRef.current === storageKey &&
       !isRestoringRef.current,
-    prompt: recommendedPrompt,
     hasMessage,
     hasAttachments,
     hasBrowserComments: browserComments.length > 0,
     mutationLocked: composerEditorLocked,
+  };
+  const recommendationComposerReady = isComposerReadyForPromptRecommendation(recommendationComposerState);
+  const hasPredictionMessages = (messages?.length ?? 0) > 0;
+  // deviceLinkDeviceId=undefined 是归属尚未解析的暂态；ssh:// 项目靠 workingDir 才认得出是
+  // Server 承载(AWB host id 不需要)，会话数据异步填 workingDir，没填上也按暂态等。
+  const predictionRouteResolved =
+    deviceLinkDeviceId !== undefined &&
+    !(remoteHostId && !isAwbRemoteHostId(remoteHostId) && workingDir == null);
+  // 上游按字面 remoteHostId 禁远程预测;Beatrice 的会话都由 Server 承载
+  // (remoteHostId==='awb' 或 ssh:// 项目),照字面判会把推荐整条挡死。
+  const predictionRouteAllowed =
+    deviceLinkDeviceId === null &&
+    (!remoteHostId || isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId));
+  // 够不到的远程，或本轮终态不值得付这次调用(用户 Stop、终端错误、后台子任务空窗、
+  // side-task 结束、队列还在自动续跑)：作废本轮候选，不可逆。
+  useEffect(() => {
+    if (!sessionId || recommendation?.phase !== 'candidate' || !predictionRouteResolved) return;
+    const completion = makerChatStore.getPromptRecommendationCompletionStatus(sessionId);
+    if (
+      !predictionRouteAllowed ||
+      !completion ||
+      completion.turnStoppedByUser ||
+      completion.hasTerminalError ||
+      completion.sideTask ||
+      completion.hasBackgroundAgentWork ||
+      completion.hasAutoDrainingQueue
+    ) {
+      dismissPromptRecommendation(sessionId, recommendation.revision);
+    }
+  }, [
+    predictionRouteAllowed,
+    predictionRouteResolved,
+    recommendation?.phase,
+    recommendation?.revision,
+    sessionId,
+  ]);
+  // 同一 session 多窗口打开时的预测去重靠两道防线：promptRecommendationStore(renderer 端
+  // requestSeq)+ main 侧 title.ts 按完成轮缓存同一笔 Promise，后者才是防重复付费调用的关口。
+  usePromptRecommendationPrediction({
+    sessionId,
+    recommendation,
+    canPredict:
+      recommendationComposerReady && !!editor && !editor.isDestroyed &&
+      predictionRouteResolved && predictionRouteAllowed && runtimeAgentKind != null &&
+      hasPredictionMessages,
+    predict: async (revision) => {
+      if (!sessionId || runtimeAgentKind == null) return null;
+      // 素材仍由 Main 从 DB 读取，renderer payload 不作为信任来源。
+      const result = await predictPromptUntilDisabled(window.electronAPI.maker, {
+        sessionId,
+        agentKind: runtimeAgentKind,
+        messages: (messages ?? []).slice(-20).map(({ role, content }) => ({ role, content })),
+        workingDir: workingDirRef.current ?? undefined,
+        turnGen: turnGenRef.current,
+        completionRevision: revision,
+      });
+      return result?.prompt ?? null;
+    },
+  });
+  // 推荐 overlay 的可见判据 —— overlay 与 Tab 接受共用同一函数。
+  const showRecommendationOverlay = shouldShowComposerPromptRecommendation({
+    ...recommendationComposerState,
+    prompt: recommendedPrompt,
   });
   // handleKeyDown 的稳定闭包只按真实可见性接受 Tab,避免隐藏推荐被误填入。
   showRecommendationRef.current = showRecommendationOverlay;

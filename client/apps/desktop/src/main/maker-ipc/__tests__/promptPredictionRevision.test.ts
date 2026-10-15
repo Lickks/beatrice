@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   rows: [] as Array<{
@@ -17,6 +17,16 @@ const h = vi.hoisted(() => ({
   providers: [{ id: 'provider-1' }],
   resolvedProviderId: 'provider-1',
   afterDispatch: null as null | (() => void),
+  owner: 'owner-a:1',
+  boundaryPending: false,
+  /** 非空时模拟 AWB 链路：不走 beforeDispatch，按队列依次返回 one-shot 结果。 */
+  awbResults: [] as Array<{ status: string; title?: string; transient?: true }>,
+  awbCalls: 0,
+}));
+
+vi.mock('../../appSessionState.js', () => ({
+  activeOwnerScopeKey: () => h.owner,
+  isAppSessionBoundaryPending: () => h.boundaryPending,
 }));
 
 vi.mock('../../logger.js', () => ({
@@ -69,6 +79,12 @@ vi.mock('../../maker-host/title-one-shot.js', () => ({
       }) => Promise<boolean>;
     },
   ) => {
+    if (h.awbResults.length > 0) {
+      h.awbCalls += 1;
+      const result = h.awbResults.shift()!;
+      h.afterDispatch?.();
+      return result;
+    }
     h.beforeDispatchCalls += 1;
     const allowed = await deps.beforeDispatch?.({
       sessionId: request.sessionId,
@@ -82,6 +98,7 @@ vi.mock('../../maker-host/title-one-shot.js', () => ({
 
 import { generatePromptPrediction } from '../promptPrediction.js';
 import {
+  notePromptPredictionSessionCancelled,
   notePromptPredictionSessionStopped,
   resetPromptPredictionStopLedgerForTests,
 } from '../promptPredictionStopLedger.js';
@@ -120,7 +137,89 @@ beforeEach(() => {
   h.resolvedProviderId = 'provider-1';
   h.afterDispatch = null;
   h.rows = [{ ...VALID_ROW }, { ...VALID_ROW }];
+  h.owner = 'owner-a:1';
+  h.boundaryPending = false;
+  h.awbResults = [];
+  h.awbCalls = 0;
   resetPromptPredictionStopLedgerForTests();
+});
+
+describe('AWB 链路临时失败补试一次', () => {
+  const transient = { status: 'failed', transient: true as const };
+  const ok = { status: 'ok', title: '继续补测试' };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('临时失败后在同一请求中补试一次并返回推荐', async () => {
+    h.awbResults = [transient, ok];
+    const pending = predict();
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(h.awbCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toBe('继续补测试');
+    expect(h.awbCalls).toBe(2);
+  });
+
+  it('连续临时失败最多补试一次，不无限重试', async () => {
+    h.awbResults = [transient, transient, ok];
+    const pending = predict();
+    await vi.runAllTimersAsync();
+    await expect(pending).resolves.toBeNull();
+    expect(h.awbCalls).toBe(2);
+  });
+
+  it('明确失败(鉴权、无模型、输出不合格)不触发重复付费', async () => {
+    h.awbResults = [{ status: 'failed' }, ok];
+    const pending = predict();
+    await vi.runAllTimersAsync();
+    await expect(pending).resolves.toBeNull();
+    expect(h.awbCalls).toBe(1);
+  });
+
+  it.each(['stop', 'new-turn', 'deleted', 'owner', 'boundary', 'disabled'])(
+    '重试等待期间发生 %s 时不会派发旧请求',
+    async (change) => {
+      h.awbResults = [transient, ok];
+      h.rows = [{ ...VALID_ROW }];
+      const pending = predict();
+      await vi.advanceTimersByTimeAsync(1);
+      if (change === 'stop') notePromptPredictionSessionStopped('session-1');
+      if (change === 'new-turn') h.rows = [{ ...VALID_ROW, activeTurnStartedAt: 300 }];
+      if (change === 'deleted') h.rows = [{ ...VALID_ROW, status: 'deleted' }];
+      if (change === 'owner') h.owner = 'owner-b:2';
+      if (change === 'boundary') h.boundaryPending = true;
+      if (change === 'disabled') notePromptPredictionSessionCancelled('session-1', 200, h.owner);
+      await vi.runAllTimersAsync();
+      await expect(pending).resolves.toBeNull();
+      expect(h.awbCalls).toBe(1);
+    },
+  );
+
+  it('请求发出后关闭推荐或切换账号时丢弃迟到结果', async () => {
+    h.awbResults = [ok];
+    h.afterDispatch = () => notePromptPredictionSessionCancelled('session-1', 200, h.owner);
+    await expect(predict()).resolves.toBeNull();
+    h.awbResults = [ok];
+    h.afterDispatch = () => { h.owner = 'owner-b:2'; };
+    await expect(predict()).resolves.toBeNull();
+  });
+
+  it('请求准备期间关闭推荐时拦截首次付费派发', async () => {
+    h.awbResults = [ok];
+    notePromptPredictionSessionCancelled('session-1', 200, h.owner);
+    await expect(predict()).resolves.toBeNull();
+    expect(h.awbCalls).toBe(0);
+  });
+
+  it('旧完成轮和旧账号的取消不影响当前推荐', async () => {
+    notePromptPredictionSessionCancelled('session-1', 199, h.owner);
+    h.awbResults = [ok];
+    await expect(predict()).resolves.toBe('继续补测试');
+    notePromptPredictionSessionCancelled('session-1', 200, 'owner-other');
+    h.awbResults = [ok];
+    await expect(predict()).resolves.toBe('继续补测试');
+  });
 });
 
 describe('prompt prediction completion revision guard', () => {

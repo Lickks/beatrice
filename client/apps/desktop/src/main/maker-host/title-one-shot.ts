@@ -103,7 +103,8 @@ export type TitleOneShotResult =
   /** `output: 'text'` 时 title 承载的是自由文本正文(提交信息生成)。 */
   | { status: 'ok'; title: string }
   | { status: 'unsupported-provider' }
-  | { status: 'failed' };
+  /** transient: 只由 AWB 链路标出的临时失败（超时、断网、上游 5xx / 空响应），调用方可以补试一次。 */
+  | { status: 'failed'; transient?: true };
 
 /** 当前实现具备完整凭证与 wire 契约的供应商；目标暂不可用不等于供应商不受支持。 */
 const TITLE_ONE_SHOT_PROVIDER_IDS = new Set(['anthropic', 'openai', 'xd']);
@@ -550,7 +551,8 @@ async function awbOneShotResult(
     );
     if (!body) {
       log.warn('awb oneShot returned unusable output', { output: outputMode });
-      return { status: 'failed' };
+      // 空响应算临时失败；有输出但不合格(多行 / 续写)重试也一样，不补试。
+      return raw?.trim() ? { status: 'failed' } : { status: 'failed', transient: true };
     }
     log.info('awb oneShot done', {
       output: outputMode,
@@ -564,8 +566,22 @@ async function awbOneShotResult(
       elapsedMs: Date.now() - startedAt,
       error: err instanceof Error ? err.message : String(err),
     });
-    return { status: 'failed' };
+    return isTransientAwbOneShotError(err) ? { status: 'failed', transient: true } : { status: 'failed' };
   }
+}
+
+/** Server `model_oneshot` 的临时失败码：RPC 超时、上游不可达、上游出错 / 空响应 / 坏 JSON。 */
+const AWB_ONESHOT_TRANSIENT_CODES = new Set(['rpc_timeout', 'upstream_unreachable', 'upstream_failed']);
+
+/**
+ * 只认临时失败：鉴权失效、没有可用模型、参数错、未登录这类明确失败重试也一样，不能再花一次钱。
+ * 不是 AwbHttpError 的异常是传输层错误(断网、连接重置)，按临时算。按 name 认类型是为了不在
+ * 本模块里静态引入 AWB client(同 awbModelOneShot 的动态 import)。
+ */
+function isTransientAwbOneShotError(err: unknown): boolean {
+  const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
+  if (name === 'AwbHttpError') return typeof code === 'string' && AWB_ONESHOT_TRANSIENT_CODES.has(code);
+  return code !== 'AWB_NOT_CONFIGURED';
 }
 
 export async function generateTitleViaProviderResult(

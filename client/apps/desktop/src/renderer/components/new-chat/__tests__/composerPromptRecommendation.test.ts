@@ -110,7 +110,7 @@ describe('shouldShowComposerPromptRecommendation', () => {
   });
 
   it('等待目标 session 草稿水合后才判断 candidate 是否为空输入', () => {
-    expect(CHAT_INPUT_SOURCE).toContain('storageKeyForDraftRef.current !== storageKey');
+    expect(CHAT_INPUT_SOURCE).toContain('storageKeyForDraftRef.current === storageKey');
     expect(CHAT_INPUT_SOURCE).toContain(
       'setComposerHydrationGeneration((generation) => generation + 1);',
     );

@@ -30,7 +30,11 @@ import { eq } from 'drizzle-orm';
 import { getDbClient } from '../localDb/client/current.js';
 import { sessions } from '../localDb/schema.js';
 import { createLogger } from '../logger.js';
-import { wasPromptPredictionSessionStopped } from './promptPredictionStopLedger.js';
+import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
+import {
+  wasPromptPredictionSessionCancelled,
+  wasPromptPredictionSessionStopped,
+} from './promptPredictionStopLedger.js';
 
 const log = createLogger('maker-ipc/prompt-prediction');
 
@@ -41,6 +45,7 @@ const PREDICTION_USER_MSG_MAX = 400;
 const PREDICTION_ASSISTANT_MSG_MAX = 600;
 /** 最近 N 轮 user↔assistant 配对数。 */
 const PREDICTION_RECENT_PAIRS = 3;
+const PREDICTION_RETRY_DELAY_MS = 1_500;
 
 type SlimMessage = { role: string; content: string };
 
@@ -179,6 +184,16 @@ export interface PromptPredictionParams {
 export async function generatePromptPrediction(
   params: PromptPredictionParams,
 ): Promise<string | null> {
+  const requestOwnerScopeKey = activeOwnerScopeKey();
+  // 关掉推荐、切账号或账号边界进行中：不再派发，迟到的结果也丢弃。
+  const isCancelled = () =>
+    wasPromptPredictionSessionCancelled(
+      params.sessionId, params.completionRevision, requestOwnerScopeKey,
+    ) ||
+    isAppSessionBoundaryPending() ||
+    activeOwnerScopeKey() !== requestOwnerScopeKey;
+  // 再加上用户显式 Stop(Stop 由 title.ts 在调用前和 beforeDispatch 内复核)。
+  const isObsolete = () => wasPromptPredictionSessionStopped(params.sessionId) || isCancelled();
   const context = buildConversationContext(params.messages, PREDICTION_RECENT_PAIRS);
   if (!context) {
     log.debug('prompt prediction skipped: no conversational context');
@@ -231,7 +246,8 @@ export async function generatePromptPrediction(
       beforeDispatchDrainUpdatedAt = undefined;
     }
   }
-  const result = await generateTitleViaProviderResult(
+  if (isCancelled()) return null;
+  const requestPrediction = () => generateTitleViaProviderResult(
     {
       sessionId: params.sessionId,
       agentKind: params.agentKind,
@@ -282,7 +298,7 @@ export async function generatePromptPrediction(
             row.activeTurnStartedAt >= params.completionRevision
           )
             return false;
-          if (wasPromptPredictionSessionStopped(sessionId)) return false;
+          if (isObsolete()) return false;
           // 重新按 one-shot 同一口径解析当前有效来源。显式/默认来源若没有 title wire，
           // generateTitleViaProviderResult 会回落已连接的官方 xd；这里必须比较「解析后的
           // 实际来源」，不能拿 DB 原始 custom providerId 直接拒绝合法回落。
@@ -337,7 +353,7 @@ export async function generatePromptPrediction(
             finalRow.activeTurnStartedAt >= params.completionRevision
           )
             return false;
-          if (wasPromptPredictionSessionStopped(sessionId)) return false;
+          if (isObsolete()) return false;
           // provider/凭证 rail 已在上方按 fallback 口径复核；最后一个 await 后只需确认
           // DB 原始选择没有再变化（含 explicit ↔ default），避免重开异步解析窗口。
           if (finalRow.providerId !== row.providerId) return false;
@@ -362,8 +378,47 @@ export async function generatePromptPrediction(
       maxVisualChars: 140,
     },
   );
+  // 重试包含在 Main 已去重的同一笔 Promise 内：多个窗口不会各自重试。只补试一次临时失败
+  // (超时、断网、上游 5xx / 空响应)；没有可用模型、鉴权失败、输出不合格不重试。
+  let result = await requestPrediction();
+  if (result.status === 'failed' && result.transient) {
+    await new Promise<void>((resolve) => setTimeout(resolve, PREDICTION_RETRY_DELAY_MS));
+    // AWB 链路不走 beforeDispatch，补试前自己复核：等待期间可能 Stop / 关推荐 / 开了下一轮。
+    if (!isObsolete() && (await isStillAtCompletion(params, beforeDispatchDrainUpdatedAt))) {
+      result = await requestPrediction();
+    }
+  }
+
   // HTTP 已经发出后仍可能收到其它窗口 / Device Link 的 Stop。费用无法撤回，但返回值
   // 必须丢弃，不能在用户明确停止后把推荐重新显示到输入框。
-  if (wasPromptPredictionSessionStopped(params.sessionId)) return null;
+  if (isObsolete()) return null;
   return result.status === 'ok' ? result.title : null;
+}
+
+/** 会话仍停在这次完成轮：没删、没开下一轮、drain 之后没有新消息落盘。读库失败按否。 */
+async function isStillAtCompletion(
+  params: PromptPredictionParams,
+  drainUpdatedAt: number | undefined,
+): Promise<boolean> {
+  try {
+    const [row] = await getDbClient()
+      .drizzle.select({
+        status: sessions.status,
+        updatedAt: sessions.updatedAt,
+        activeTurnStartedAt: sessions.activeTurnStartedAt,
+        lastTurnEndedAt: sessions.lastTurnEndedAt,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, params.sessionId))
+      .limit(1);
+    return (
+      !!row &&
+      row.status !== 'deleted' &&
+      row.lastTurnEndedAt === params.completionRevision &&
+      (row.activeTurnStartedAt == null || row.activeTurnStartedAt < params.completionRevision) &&
+      (!drainUpdatedAt || row.updatedAt === drainUpdatedAt)
+    );
+  } catch {
+    return false;
+  }
 }

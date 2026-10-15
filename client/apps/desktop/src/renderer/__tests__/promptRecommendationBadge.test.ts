@@ -31,11 +31,11 @@ describe('prompt recommendation shortcut badge', () => {
     // AWB 会话 remoteHostId==='awb'、ssh 项目是 ssh host id，两者都由 Server 承载。
     // 退回上游的 `remoteHostId ||` 会让推荐对每一个 Beatrice 会话都不触发。
     expect(chatInputSource).toContain(
-      '!isAwbBackedSession(workingDirRef.current, remoteHostId, deviceLinkDeviceId)',
+      '(!remoteHostId || isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId))',
     );
     // ssh 项目的 workingDir 异步到位；未解析时必须 hold 而不是 dismiss。
     expect(chatInputSource).toContain(
-      "if (remoteHostId && !isAwbRemoteHostId(remoteHostId) && workingDirRef.current == null) {",
+      '!(remoteHostId && !isAwbRemoteHostId(remoteHostId) && workingDir == null)',
     );
   });
 

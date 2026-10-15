@@ -113,9 +113,38 @@ describe('awb title one-shot', () => {
 
   it('falls back instead of persisting an empty or failed answer', async () => {
     h.oneShot.mockResolvedValue('   ');
-    await expect(generateTitleViaProviderResult(args, deps)).resolves.toEqual({ status: 'failed' });
+    await expect(generateTitleViaProviderResult(args, deps)).resolves.toEqual({
+      status: 'failed',
+      transient: true,
+    });
 
     h.oneShot.mockRejectedValue(new Error('rpc down'));
+    await expect(generateTitleViaProviderResult(args, deps)).resolves.toEqual({
+      status: 'failed',
+      transient: true,
+    });
+  });
+
+  it('marks only temporary Server failures as transient', async () => {
+    const awbError = (code: string) =>
+      Object.assign(new Error(code), { name: 'AwbHttpError', code, status: 502 });
+    for (const code of ['rpc_timeout', 'upstream_unreachable', 'upstream_failed']) {
+      h.oneShot.mockRejectedValueOnce(awbError(code));
+      await expect(generateTitleViaProviderResult(args, deps)).resolves.toEqual({
+        status: 'failed',
+        transient: true,
+      });
+    }
+    for (const code of ['auth_invalid', 'model_not_found', 'bad_params']) {
+      h.oneShot.mockRejectedValueOnce(awbError(code));
+      await expect(generateTitleViaProviderResult(args, deps)).resolves.toEqual({ status: 'failed' });
+    }
+    h.oneShot.mockRejectedValueOnce(
+      Object.assign(new Error('AWB session not configured'), { code: 'AWB_NOT_CONFIGURED' }),
+    );
+    await expect(generateTitleViaProviderResult(args, deps)).resolves.toEqual({ status: 'failed' });
+    // 输出不合格：重试也一样，不标临时。
+    h.oneShot.mockResolvedValueOnce('**标题**\n续写');
     await expect(generateTitleViaProviderResult(args, deps)).resolves.toEqual({ status: 'failed' });
   });
 });
