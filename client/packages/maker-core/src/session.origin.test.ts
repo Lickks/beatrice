@@ -1411,3 +1411,41 @@ describe('Session per-turn origin 打标', () => {
     expect(JSON.stringify(seen[0])).not.toContain('upstream-secret');
   });
 });
+
+describe('Session provider-initiated turns (harness wake-ups)', () => {
+  // Claude 后台任务完成后 CLI 自己开新一轮(没有 Session.send),复用上一代 generation。
+  // 这一轮自己的终止 error 必须照常到达终态观察者和监听者,不能因为同一代已经记过
+  // done 而被当成上一轮的迟到 error 吞掉。
+  it('delivers the terminal error of a turn the provider started without a send', async () => {
+    const h = createControllableHandle({ agentKind: 'claude-code' });
+    const session = makeSession(h.handle, 'claude-code');
+    const terminals: Array<{ type: string; generation: number; current: boolean }> = [];
+    session.setTurnLifecycleObserver({
+      beforeProviderStart: () => undefined,
+      onUndispatched: () => undefined,
+      onTerminal: ({ event, turnGeneration, isCurrentGeneration }) => {
+        terminals.push({ type: event.type, generation: turnGeneration, current: isCurrentGeneration });
+      },
+    });
+    const seen: AgentEvent[] = [];
+    session.onEvent((event) => seen.push({ ...event }));
+
+    await session.send('launch background agents', { origin: SCHED_ORIGIN });
+    await h.emit({ type: 'text', data: { text: 'launched', isFinal: true } });
+    await h.emit({ type: 'done', data: {} });
+    expect(terminals).toEqual([{ type: 'done', generation: 1, current: true }]);
+
+    h.setTurnRunning(true);
+    await h.emit({ type: 'text', data: { text: 'task finished' } }, { keepRunning: true });
+    await h.emit({ type: 'error', data: { message: 'wake failed', isTerminal: true } });
+
+    expect(terminals).toEqual([
+      { type: 'done', generation: 1, current: true },
+      { type: 'error', generation: 1, current: true },
+    ]);
+    const wakeError = seen.find((event) => event.type === 'error');
+    expect(wakeError).toMatchObject({ sessionTurnGeneration: 1 });
+    expect(wakeError?.turnOrigin).toBeUndefined();
+    await session.close();
+  });
+});
