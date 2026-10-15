@@ -26,7 +26,14 @@ function parse(result: { content: Array<{ type: string; text?: string }> }) {
 function tools(server: unknown) {
   return (
     server as {
-      _registeredTools: Record<string, { handler: (args: unknown) => Promise<unknown> }>;
+      _registeredTools: Record<
+        string,
+        {
+          handler: (args: unknown) => Promise<unknown>;
+          description?: string;
+          inputSchema?: { shape: Record<string, unknown> };
+        }
+      >;
     }
   )._registeredTools;
 }
