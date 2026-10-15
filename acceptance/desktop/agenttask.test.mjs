@@ -2,6 +2,7 @@
 // D-46 前台命令不出「后台命令」卡，点后台命令卡打开命令详情（只验 Claude）。
 // D-55 Codex 子 Agent 的用量也记到 Server（扣个人额度）。
 // D-57 后台子 Agent 没跑完时先收尾那一段的用量照记；D-58 会话被 Server 回收重起后用量照记（只验 Claude）。
+// D-94 后台子 Agent 跑着时点停止，被停前那一段用量也记到 Server（只验 Claude）。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
@@ -196,4 +197,41 @@ test(acc.case('D-58', '会话被 Server 空闲回收后再发一条，这一条�
     throw failure ? new AggregateError([failure, e], '用例失败，且回收时长没改回原值') : e;
   }
   if (failure) throw failure;
+});
+
+test(acc.case('D-94', '后台子 Agent 跑着时点停止，被停前那一段用量也记到 Server（Claude · AWB 项目）'), weekly, async () => {
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Claude');
+  // glm-5.3-flash 不照做 run_in_background（见 D-57）。
+  await chooseModel(page, 'gpt-6.1-sol');
+  // 每条命令单独执行 = 子 Agent 各调一次模型；最后长睡，保证点停止时它还在跑。
+  await sendChatMessage(page, '用 Agent 工具启动一个子 Agent，参数 run_in_background 设为 true，交给它的任务是：用 Bash 工具依次单独执行 `echo acc-1`、`echo acc-2`、`echo acc-3`、`echo acc-4`，每条执行完用一句话说结果，最后用 Bash 工具执行 `sleep 600 && echo acc-sub-done`，参数 timeout 设为 900000。启动后你立刻只回复「已启动」，不要等它结束，也不要做别的事。');
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+  await page.locator('.msg-stream-items').getByText('已启动', { exact: true }).first().waitFor({ timeout: 120_000 });
+
+  // 主线那一段在回复后异步上报，先等它落库，再让子 Agent 跑完那几条命令进入长睡。
+  let rows = [];
+  for (const deadline = Date.now() + 60_000; Date.now() < deadline && rows.length === 0;) {
+    rows = await serverUsageRows(id);
+    if (rows.length === 0) await page.waitForTimeout(2_000);
+  }
+  assert.ok(rows.length > 0, '主线回复「已启动」的那一段用量没记上');
+  await page.waitForTimeout(60_000);
+  const seen = new Set((await serverUsageRows(id)).map((t) => t.id));
+
+  const stop = page.getByRole('button', { name: '停止生成' });
+  await stop.click();
+  await stop.waitFor({ state: 'detached', timeout: 30_000 });
+
+  // 停止前子 Agent 的那些调用没有任何收尾结果覆盖：只能靠停止后的补报记上。
+  let fresh = [];
+  for (const deadline = Date.now() + 60_000; Date.now() < deadline && fresh.length === 0;) {
+    fresh = (await serverUsageRows(id)).filter((t) => !seen.has(t.id));
+    if (fresh.length === 0) await page.waitForTimeout(2_000);
+  }
+  assert.ok(fresh.length > 0, '点停止后，子 Agent 被停前那一段用量没补记到 Server');
+  const output = fresh.reduce((sum, t) => sum + (Number(t.output_tokens) || 0), 0);
+  assert.ok(output > 0, `补记的用量里没有输出 token：${JSON.stringify(fresh)}`);
 });

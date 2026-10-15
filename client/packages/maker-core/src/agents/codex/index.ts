@@ -57,6 +57,7 @@ import type {
   InteractionDecision,
   InteractionRequest,
   InteractionResolver,
+  UnreportedModelUsage,
   UsageSnapshot,
 } from '../../types/events.js';
 import type { AuthState, Effort, PermissionMode, UserMessage } from '../../types/common.js';
@@ -5234,6 +5235,47 @@ export class CodexAgent extends BaseAgent {
       lockSubagentModel: Boolean(configuredSubagentRoute),
     });
 
+    /**
+     * 记账只认 turn/completed 收口的 done。一轮没走到那里(终态 error / 看门狗后 completed
+     * 被压制、completed 根本没来、handle 关闭或被强制退役)时,主线程 turn 桶与子代理用量池
+     * 里那段就再也进不了 done —— 在它们被清掉之前发 unreported_usage 补报。
+     */
+    const emitUnreportedUsage = (
+      reason: string,
+      turnUsage: { input: number; output: number; cacheRead: number; cacheCreate: number } | null,
+      includeSubagents: boolean,
+    ): void => {
+      const rows: UnreportedModelUsage[] = [];
+      if (turnUsage && turnUsage.input + turnUsage.output + turnUsage.cacheRead + turnUsage.cacheCreate > 0) {
+        rows.push({
+          model: mutableModel || null,
+          inputTokens: turnUsage.input,
+          outputTokens: turnUsage.output,
+          cacheReadTokens: turnUsage.cacheRead,
+          cacheCreateTokens: turnUsage.cacheCreate,
+        });
+      }
+      if (includeSubagents) {
+        for (const usage of subagentLiveCards.drainUsage()) {
+          rows.push({
+            model: usage.model,
+            inputTokens: usage.promptTokens,
+            outputTokens: usage.completionTokens,
+            cacheReadTokens: usage.cachedTokens,
+            cacheCreateTokens: usage.cacheCreationTokens,
+          });
+        }
+      }
+      if (rows.length === 0) return;
+      log.info('codex usage no done covered', { reason, rows: rows.length });
+      eventQueue.push({
+        type: 'unreported_usage',
+        data: { reason, rows },
+        source: 'codex',
+        turnScope: 'background',
+      });
+    };
+
     const emitSubagentCardUpdate = (
       update: SubagentLiveCardUpdate,
       lifecycle: Pick<AgentEvent, 'turnScope' | 'backgroundTurnStartedAt'> = {},
@@ -5598,6 +5640,7 @@ export class CodexAgent extends BaseAgent {
       try { stopActiveRolloutPlanFallback(); } catch (e) { log.warn('stop rollout plan fallback threw', { error: String(e) }); }
       try { discardOverloadRetry(reason); } catch (e) { log.warn('cancel overload retry threw', { error: String(e) }); }
       subscription = null;
+      emitUnreportedUsage('codex_handle_terminated', usageTracker.getTurnUsage(), true);
       try { eventQueue.end(); } catch (e) { log.warn('eventQueue.end threw', { error: String(e) }); }
     };
     const retireCapturedHostAfterThreadCleanupFailure = async (
@@ -9956,6 +9999,8 @@ export class CodexAgent extends BaseAgent {
       });
 
       if (suppressTerminalUi) {
+        // 这一轮的终态早已按 error 交付、不会再有 done:turn 桶刚被 endTurn 清掉,用量在此补报。
+        emitUnreportedUsage('codex_turn_completed_after_terminal', realTurnUsage, false);
         latestPlanByTurn.delete(turn.id);
         flushDeferredTerminalTurnCompletionsIfIdle();
         return;
@@ -10963,6 +11008,7 @@ export class CodexAgent extends BaseAgent {
         });
         if (!hadPendingWork) {
           log.info('idle Codex session invalidated by forced host retirement', { threadId });
+          emitUnreportedUsage('codex_host_retired', usageTracker.getTurnUsage(), true);
           eventQueue.end();
           return;
         }
@@ -11015,6 +11061,7 @@ export class CodexAgent extends BaseAgent {
         // 该 host 已被永久替换，handle 不可能原地恢复。结束内部事件流，让已启动的
         // Session 走既有 auto-close → Maker lazy create；尚未启动 event loop 的
         // Session 会在下一次 send 明确失败后 drain 到这里并重建。
+        emitUnreportedUsage('codex_host_retired', usageTracker.getTurnUsage(), true);
         eventQueue.end();
       },
       threadStarted: (params) => {
@@ -12052,6 +12099,7 @@ export class CodexAgent extends BaseAgent {
       await releaseCurrentThreadSubscription('session close subscription release', {
         retireHostOnFailure: opts.retireHostOnCleanupFailure ?? true,
       });
+      emitUnreportedUsage('codex_session_closed', usageTracker.getTurnUsage(), true);
       try { eventQueue.end(); } catch (e) { log.warn('eventQueue.end threw', { error: String(e) }); }
     }
     const retireReviewHost = async (): Promise<void> => {
@@ -12126,6 +12174,8 @@ export class CodexAgent extends BaseAgent {
         // 不再影响判定, 也不会再被别的 turn(含被 Stop 的旧 send 的孤儿)污染。
         const mySendGen = ++sendGeneration;
         isTurnStartPending = true;
+        // 上一轮没走到 turn/completed(终态 error 后 completed 一直没来):桶里那段只能在清掉前补报。
+        emitUnreportedUsage('codex_turn_abandoned', usageTracker.getTurnUsage(), false);
         usageTracker.beginTurn();
         log.debug('send ▶ user message', {
           model: mutableModel,

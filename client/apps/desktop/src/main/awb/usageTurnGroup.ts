@@ -10,16 +10,27 @@
 import { randomUUID } from 'node:crypto';
 
 const openGroupBySession = new Map<string, string>();
+const lastGroupBySession = new Map<string, string>();
 
 /** 取本次 `done` 的分组号:续跑边界沿用并保留,产品轮收尾沿用后释放。 */
 export function takeAwbUsageTurnGroup(sessionId: string, isContinuationBoundary: boolean): string {
   const group = openGroupBySession.get(sessionId) ?? randomUUID();
   if (isContinuationBoundary) openGroupBySession.set(sessionId, group);
   else openGroupBySession.delete(sessionId);
+  lastGroupBySession.set(sessionId, group);
   return group;
+}
+
+/**
+ * 补报那段没进任何 done 的用量时用:它属于最近那个产品轮(还开着就是它,刚收尾也是它
+ * —— 用户 Stop 时合成终态先到、进程关掉后补报才到),不另算一轮,也不改分组状态。
+ */
+export function peekAwbUsageTurnGroup(sessionId: string): string {
+  return openGroupBySession.get(sessionId) ?? lastGroupBySession.get(sessionId) ?? randomUUID();
 }
 
 /** 会话关闭时丢掉没等到收尾的分组号。 */
 export function clearAwbUsageTurnGroup(sessionId: string): void {
   openGroupBySession.delete(sessionId);
+  lastGroupBySession.delete(sessionId);
 }

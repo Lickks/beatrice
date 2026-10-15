@@ -33,6 +33,7 @@ export type AgentEventType =
   | 'compact_boundary'      // auto-compact 边界
   | 'session_id'            // SDK session id 回填
   | 'done'                  // 一轮 turn 完成
+  | 'unreported_usage'      // 没进任何 done 的那段模型用量(进程/轮次被提前结束),只供记账补报
   | 'error';                // 错误（是否结束 turn 由 error data 的 isTerminal 显式表达）
 
 export interface ContextUsageEventData {
@@ -41,6 +42,25 @@ export interface ContextUsageEventData {
   /** Observation time used to order snapshots across daemon/runtime restarts. */
   updatedAt: string;
   usage: ContextUsageData;
+}
+
+/** 一次模型调用(或一个模型名下的若干次调用)的 token 量,按 Anthropic 口径:input 不含缓存。 */
+export interface UnreportedModelUsage {
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreateTokens: number;
+}
+
+/**
+ * 记账只认 done 上的用量。provider 进程被关掉、或一轮没走到正常收尾就被提前终止时,
+ * 上一个带用量的 done 之后已经烧掉的 token 不会再出现在任何 done 里;producer 在
+ * 确认这段用量再也报不出去时发一次本事件,消费方按同一产品轮补报,不参与 turn 状态。
+ */
+export interface UnreportedUsageEventData {
+  reason: string;
+  rows: UnreportedModelUsage[];
 }
 
 export interface TurnDiffEventData {

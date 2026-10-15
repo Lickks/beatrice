@@ -668,6 +668,7 @@ import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
 import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
 import { publishSessionModelDowngraded } from '../awb/applyModelChoiceReconcile.js';
 import { clearAwbUsageTurnGroup, takeAwbUsageTurnGroup } from '../awb/usageTurnGroup.js';
+import { reportUnreportedUsage } from '../awb/unreportedUsageReport.js';
 import { QueuedAttachmentOwnershipRegistry } from './queuedAttachmentOwnership.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from '../agent-island/displayConfig.js';
 import {
@@ -3994,6 +3995,11 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       // on-demand detail IPC; forwarding the raw diff through maker:event would duplicate a
       // potentially multi-megabyte payload to every renderer and device-link controller.
       if (event.type === 'turn_diff') return;
+      // 只供平台记账补报,不是聊天内容,不转给 renderer / 对端设备。
+      if (event.type === 'unreported_usage') {
+        reportUnreportedUsage(session, event);
+        return;
+      }
       if (
         event.turnScope === 'background' &&
         Object.prototype.hasOwnProperty.call(event, 'backgroundTurnStartedAt') &&
