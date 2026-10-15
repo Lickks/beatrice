@@ -106,7 +106,7 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 **客户端**（改了 `client/apps/desktop/**`、它引用的 `client/packages/**`、main/preload）：用 `host_exec`，`cwd` 为本机 `client` 目录，`shell: 'gitbash'`：
 
 ```bash
-ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8788 \
+ACC_LOCK_OWNER="<会话标题>" AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://10.0.9.217:8787 \
 sh ../acceptance/ci/dev_lock.sh bun run restart:desktop:remote --region=global --isolated=dev
 ```
 

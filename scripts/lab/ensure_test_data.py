@@ -10,7 +10,7 @@
 
 默认 dry-run，只打印将要做的动作；加 ``--apply`` 才真的写。
 
-    python scripts/lab/ensure_test_data.py --cp-url http://10.0.9.217:8788 \
+    python scripts/lab/ensure_test_data.py --cp-url http://10.0.9.217:8787 \
         --admin-token admin-docker-token --apply
 
 只依赖标准库，不需要 Server 的 Python 依赖，也不占用 lab 的 MySQL 端口。
@@ -278,7 +278,7 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Ensure lab test accounts and related data (idempotent)")
-    parser.add_argument("--cp-url", required=True, help="Control Plane base URL, e.g. http://10.0.9.217:8788")
+    parser.add_argument("--cp-url", required=True, help="Control Plane base URL, e.g. http://10.0.9.217:8787")
     parser.add_argument("--admin-token", required=True, help="CP admin token (AWB_ADMIN_TOKEN)")
     parser.add_argument("--apply", action="store_true", help="actually write; default is dry-run")
     parser.add_argument("--timeout", type=float, default=30.0)
