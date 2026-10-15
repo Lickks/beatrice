@@ -63,7 +63,7 @@ async function exhaustedSendShowsHint(engine) {
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   created.push(id);
-  await page.locator('.msg-stream-items').getByText('OK').first().waitFor({ timeout: 180_000 });
+  await page.locator('.msg-stream-items').getByText('OK', { exact: true }).first().waitFor({ timeout: 180_000 });
   await waitSessionIdle(page, id);
 
   await withQuotaExhausted(async () => {
