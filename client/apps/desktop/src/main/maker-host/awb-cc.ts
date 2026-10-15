@@ -368,6 +368,8 @@ async function resolveAwbSdkPlugins(): Promise<Array<{ type: 'local'; path: stri
 
 export async function openAwbCcQueryFactory(opts: {
   sessionId: string;
+  /** 当前 Maker Session 实例代号;透传回桌面的 MCP 调用据此认准是哪个活跃实例。 */
+  sessionInstanceId?: string;
   /**
    * maker-core 传下来的裸会话 remoteHostId(AWB 项目 'awb',SSH 项目是 ssh host
    * id,缺省时 undefined)。桌面能力 MCP 的 ctx 必须拿它原样构造 —— 它与提示词侧
@@ -637,6 +639,10 @@ export async function openAwbCcQueryFactory(opts: {
         workingDir: cwd ?? '',
         agentKind: 'claude-code',
         remoteHostId: opts.remoteHostId,
+        ...(opts.sessionInstanceId ? { sessionInstanceId: opts.sessionInstanceId } : {}),
+        // 子代理调用只限根代理的工具(ask_user_question_async 等)时,daemon 按 startParams
+        // 里的 root-only toolGuards 在派发前就拒掉;能透传到这里的调用来自根代理。
+        rootCallerAttested: true,
       }),
     // 用户自定义本机 MCP 的原样字节隧道。不需要会话身份(workingDir / agentKind
     // 等)——真正 spawn 哪条本机命令只看 server 这个自定义 MCP id 本身。

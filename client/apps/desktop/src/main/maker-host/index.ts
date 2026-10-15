@@ -840,6 +840,18 @@ export function getMaker(): Maker {
       lspPool: getLspPool(),
       pluginRegistry,
       invokeRemote: remoteInvoke,
+      // 异步提问只挂到发起调用的那个活跃 Session 实例上；AWB / SSH 会话的 Claude 跑在
+      // Server，工具调用经 cc-mgr 透传回桌面后同样落到这里。
+      askUserQuestionAsync: (
+        context: import('@cindy/mcps').LiziMcpSessionContext,
+        questions: Parameters<import('@cindy/maker-core').Session['askUserQuestionAsync']>[0],
+      ) => {
+        const session = context.sessionId ? _maker?.getSession(context.sessionId) : undefined;
+        if (!session || session.instanceId !== context.sessionInstanceId || isAppSessionBoundaryPending()) {
+          throw new Error('Question caller is no longer active');
+        }
+        return session.askUserQuestionAsync(questions);
+      },
       // 只读活跃 Session 的运行时真相。权限切换是 runtime-first、DB-second，
       // 因此插件过户自动放行不得回退 sessions.permission_mode；会话不再 active
       // 时同样 fail closed。闭包在 MCP tool-call 时执行，此时 _maker 已装配完成。
@@ -1146,6 +1158,7 @@ export function getMaker(): Maker {
           const { openAwbCcQueryFactory } = await import('./awb-cc.js');
           return (await openAwbCcQueryFactory({
             sessionId,
+            ...(sessionInstanceId ? { sessionInstanceId } : {}),
             // 裸值原样递下去:桌面能力 MCP 的 ctx 要用它算记忆 scope key,与
             // maker-core 提示词侧同源。补 'awb' 会让 SSH 项目两边分叉。
             remoteHostId,

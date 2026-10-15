@@ -1326,6 +1326,8 @@ export interface StartSessionOptions {
  * structured clone，renderer / device-link 无法伪造；缺省时引擎回退到 message.content。
  */
 export const AUTO_REVIEW_SOURCE_CONTENT = Symbol('beatrice.auto-review-source-content');
+/** Optional question replies must never be queued for a later execution. */
+export const ASYNC_QUESTION_ANSWER = Symbol('beatrice.async-question-answer');
 
 /**
  * Host 从本地历史恢复的本轮用户授权快照（已含当前输入与此前的限制 / 撤回）。
@@ -1338,6 +1340,7 @@ export const AUTO_REVIEW_USER_INTENT = Symbol('beatrice.auto-review-user-intent'
  * 缺省 / 不识别字段必须安全忽略。
  */
 export interface SendOptions {
+  readonly [ASYNC_QUESTION_ANSWER]?: true;
   readonly [AUTO_REVIEW_SOURCE_CONTENT]?: UserMessage['content'];
   readonly [AUTO_REVIEW_USER_INTENT]?: AutoReviewUserIntent;
   /**

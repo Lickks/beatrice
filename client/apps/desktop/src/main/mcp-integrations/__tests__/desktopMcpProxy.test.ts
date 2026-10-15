@@ -26,6 +26,7 @@ import {
   CALLBACK_MCP_SERVERS,
 } from '@cindy/maker-cc-manager';
 import { buildMemoryScopeKey } from '@cindy/maker-core';
+import { createXdtHelperMcpServer, type LiziMcpSessionContext } from '@cindy/mcps';
 
 import {
   disposeDesktopMcpProxySession,
@@ -298,6 +299,91 @@ describe('handleDesktopMcpProxy', () => {
     await call();
     expect(instances).toHaveLength(2);
     disposeDesktopMcpProxySession('s-6');
+  });
+});
+
+describe('AWB / SSH 会话的异步提问经透传落回桌面', () => {
+  it.each([
+    ['awb://demo', 'awb'],
+    ['ssh://dev-box/srv/app', 'dev-box'],
+  ])('%s 的根代理调用带上会话实例与根代理身份,桌面登记提问', async (workingDir, remoteHostId) => {
+    const ask = vi.fn((_ctx: LiziMcpSessionContext, _questions: unknown) => 'async-question:1');
+    const provider = {
+      name: 'beatrice_helper',
+      toClaudeSdkConfig: (ctx: LiziMcpSessionContext) => ({
+        type: 'sdk',
+        name: 'beatrice_helper',
+        instance: createXdtHelperMcpServer({ askUserQuestionAsync: ask }, {
+          agentKind: 'claude-code',
+          workingDir: ctx.workingDir,
+          ...(ctx.getSessionContext ? { getSessionContext: ctx.getSessionContext } : {}),
+          sessionId: ctx.sessionId,
+        }),
+      }),
+    };
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    const identity = {
+      workingDir, agentKind: 'claude-code', remoteHostId,
+      sessionInstanceId: 'instance-9', rootCallerAttested: true,
+    };
+    const listed = await handleDesktopMcpProxy(
+      { sessionId: 's-async', server: 'beatrice_helper', op: 'listTools' },
+      identity,
+    );
+    if (!listed.ok) throw new Error('listTools failed');
+    expect((listed.payload as { tools: Array<{ name: string }> }).tools.map((t) => t.name))
+      .toContain('ask_user_question_async');
+    const result = await handleDesktopMcpProxy(
+      {
+        sessionId: 's-async',
+        server: 'beatrice_helper',
+        op: 'callTool',
+        params: { name: 'ask_user_question_async', arguments: { questions: [{ question: 'Which scope?' }] } },
+      },
+      identity,
+    );
+    if (!result.ok) throw new Error('callTool failed');
+    const text = (result.payload as { content: Array<{ text: string }> }).content[0]?.text ?? '';
+    expect(JSON.parse(text)).toEqual({ ok: true, request_id: 'async-question:1', status: 'pending' });
+    expect(ask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 's-async', sessionInstanceId: 'instance-9', remoteHostId,
+        mcpCallerKind: 'root', mcpCallerAttested: true,
+      }),
+      [{ question: 'Which scope?' }],
+    );
+    disposeDesktopMcpProxySession('s-async');
+  });
+
+  it('没有根代理保证的调用方拿不到提问卡', async () => {
+    const ask = vi.fn(() => 'never');
+    const provider = {
+      name: 'beatrice_helper',
+      toClaudeSdkConfig: (ctx: LiziMcpSessionContext) => ({
+        type: 'sdk',
+        name: 'beatrice_helper',
+        instance: createXdtHelperMcpServer({ askUserQuestionAsync: ask }, {
+          agentKind: 'claude-code',
+          workingDir: ctx.workingDir,
+          ...(ctx.getSessionContext ? { getSessionContext: ctx.getSessionContext } : {}),
+        }),
+      }),
+    };
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    const result = await handleDesktopMcpProxy(
+      {
+        sessionId: 's-noroot',
+        server: 'beatrice_helper',
+        op: 'callTool',
+        params: { name: 'ask_user_question_async', arguments: { questions: [{ question: 'Q?' }] } },
+      },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb', sessionInstanceId: 'i' },
+    );
+    if (!result.ok) throw new Error('callTool failed');
+    const text = (result.payload as { content: Array<{ text: string }> }).content[0]?.text ?? '';
+    expect(JSON.parse(text).errorCode).toBe('ROOT_REQUIRED');
+    expect(ask).not.toHaveBeenCalled();
+    disposeDesktopMcpProxySession('s-noroot');
   });
 });
 

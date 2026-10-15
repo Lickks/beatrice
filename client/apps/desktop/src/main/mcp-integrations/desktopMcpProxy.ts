@@ -165,6 +165,13 @@ export interface DesktopMcpSessionIdentity {
   agentKind: string;
   /** AWB 项目是 'awb';SSH 项目是 ssh host id;引擎未带时是 undefined。 */
   remoteHostId: string | undefined;
+  /** 引擎侧当前 Maker Session 实例代号;按实例认人的工具(异步提问)要用它。 */
+  sessionInstanceId?: string;
+  /**
+   * 调用方已在派发前把只限根代理的工具挡在子代理之外(Claude 由 cc-mgr 的
+   * root-only toolGuards 执行)。只有能给出这个保证的引擎才置位。
+   */
+  rootCallerAttested?: boolean;
 }
 
 function buildSessionContext(
@@ -176,6 +183,8 @@ function buildSessionContext(
     workingDir: identity.workingDir,
     sessionId,
     remoteHostId: identity.remoteHostId,
+    ...(identity.sessionInstanceId ? { sessionInstanceId: identity.sessionInstanceId } : {}),
+    ...(identity.rootCallerAttested ? { mcpCallerKind: 'root' as const, mcpCallerAttested: true } : {}),
   };
   // 本机 in-process 路径的语义:accessor 返回的就是闭包绑定的这一个 ctx。
   ctx.getSessionContext = () => ctx;

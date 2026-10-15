@@ -5,7 +5,8 @@
  *
  * 设计:
  *  - server name = `beatrice_helper`,essential(常开,不可被用户关闭)
- *  - 所有工具走 `list_tools` / `call_tool` 两个入口,渐进式发现,分四类:
+ *  - 通用工具走 `list_tools` / `call_tool` 两个入口,渐进式发现,分四类;
+ *    异步提问 ask_user_question_async 单独直接注册,以便 harness 按工具全名限定只许根代理调用:
  *    - 'beatrice': 只读自省 (get_capabilities / get_current_session_id)
  *    - 'history' : 只读查询本地数据库聊天历史与输入队列 (list_workdirs /
  *                  list_sessions / list_session_queue / get_chat_history /
@@ -31,6 +32,12 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { jsonObjectArg } from './json-object-arg.js';
+import {
+  ASYNC_QUESTION_TOOL_NAME,
+  registerAsyncQuestionTool,
+  supportsAsyncQuestionTool,
+  type AskUserQuestionAsyncCallback,
+} from './xdt-helper/ask_user_question_async.js';
 
 import { XdtHelperToolRegistry } from './lizi_xdtHelperToolRegistry.js';
 import {
@@ -255,6 +262,11 @@ export interface XdtHelperMcpDeps {
    */
   setCurrentSessionTitle?: SetCurrentSessionTitleDeps['setCurrentSessionTitle'];
   /**
+   * 异步提问回调。host 注入后, Claude Code 会话会看到直接注册的
+   * ask_user_question_async(不走 call_tool, 以便按工具全名做根代理限定)。
+   */
+  askUserQuestionAsync?: AskUserQuestionAsyncCallback;
+  /**
    * 批量 session 标题更新回调。host 注入后, control 类工具 rename_sessions 会被注册。
    * 工具层负责 dry-run token 护栏; host 负责读取当前标题、校验前置条件和写库。
    */
@@ -363,5 +375,18 @@ export function createXdtHelperMcpServer(
     getSessionId: () => resolveLiziMcpSessionContext(sessionCtx).sessionId,
   });
 
+  // A dedicated tool identity lets Claude enforce root-only provenance before
+  // MCP dispatch. Do not expose an alias through the generic call_tool. Only
+  // Claude Code gets it; Codex questions are not wired to this card.
+  if (deps.askUserQuestionAsync && supportsAsyncQuestionTool(sessionCtx)) {
+    const questions = new XdtHelperToolRegistry();
+    registerAsyncQuestionTool(questions, () => resolveLiziMcpSessionContext(sessionCtx), deps.askUserQuestionAsync);
+    const definition = questions.get(ASYNC_QUESTION_TOOL_NAME)!;
+    server.registerTool(
+      definition.name,
+      { description: definition.description, inputSchema: z.strictObject(definition.inputShape) },
+      async (args) => questions.call(definition.name, args),
+    );
+  }
   return server;
 }
