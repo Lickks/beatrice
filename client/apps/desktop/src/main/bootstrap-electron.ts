@@ -4772,7 +4772,7 @@ const registerIpcHandlers = () => {
         ? AbortSignal.timeout(LINUX_AGENT_INSTALL_STARTUP_DEADLINE_MS)
         : undefined;
 
-    // AWB 产品模式只连远程 Claude Code，启动不下载本机 claude / codex。
+    // AWB 产品模式的 agent 都跑在 Server，启动不下载本机 claude / codex。
     if (isAwbProductModeEnabled()) {
       const claudePath = (await binaryPrepare('claude-code')).path;
       await registerMakerIpcsAfterSplash();

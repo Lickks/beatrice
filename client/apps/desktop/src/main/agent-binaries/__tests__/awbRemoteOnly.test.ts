@@ -62,3 +62,32 @@ describe('AWB remote-only agent binaries', () => {
     expect(getReadyBinaryPath('claude-code')).toBe(result.path);
   });
 });
+
+describe('resolveCodexBinaryPathForMaker', () => {
+  const prev = process.env.AWB_PRODUCT_MODE;
+
+  beforeEach(() => {
+    appMocks.isPackaged = true;
+    appMocks.userData = path.join(process.cwd(), 'tmp-awb-agent-binaries-codex');
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    if (prev === undefined) delete process.env.AWB_PRODUCT_MODE;
+    else process.env.AWB_PRODUCT_MODE = prev;
+  });
+
+  it('gives Codex a remote-only placeholder in product mode when no local binary exists', async () => {
+    process.env.AWB_PRODUCT_MODE = '1';
+    const { resolveCodexBinaryPathForMaker } = await import('../index.js');
+    expect(resolveCodexBinaryPathForMaker()).toBe(
+      path.join(appMocks.userData, 'awb-remote-only', process.platform === 'win32' ? 'codex.exe' : 'codex'),
+    );
+  });
+
+  it('leaves Codex unregistered outside product mode when no local binary exists', async () => {
+    process.env.AWB_PRODUCT_MODE = '0';
+    const { resolveCodexBinaryPathForMaker } = await import('../index.js');
+    expect(resolveCodexBinaryPathForMaker()).toBeUndefined();
+  });
+});

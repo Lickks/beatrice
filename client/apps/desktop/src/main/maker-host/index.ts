@@ -57,7 +57,7 @@ import { remoteInvoke } from '../device-link/index.js';
 import { WorktreePool } from '../worktree/index.js';
 import {
   getReadyBinaryPath,
-  getCachedBinaryStatus,
+  resolveCodexBinaryPathForMaker,
   markAwbRemoteOnlyBinaryReady,
 } from '../agent-binaries/index.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
@@ -800,9 +800,9 @@ export function getMaker(): Maker {
         'getMaker: Claude binary not provisioned (bootstrap must run agent-binaries.prepare("claude-code") before getMaker)',
       );
     }
-    // Codex 可选:AWB/产品主路径只硬依赖 Claude。缺 Codex 时构造 Claude-only Maker,
-    // 保证 maker:input:enqueue 等 channel 仍能注册(bootstrap 已把 codex prepare 改成 non-fatal)。
-    const codexPath = getCachedBinaryStatus('codex').binaryPath;
+    // 产品模式下 Codex 跑在 Server，用占位路径照常注册。非产品模式缺 Codex 时构造
+    // Claude-only Maker,保证 maker:input:enqueue 等 channel 仍能注册。
+    const codexPath = resolveCodexBinaryPathForMaker();
     if (!codexPath) {
       desktopMakerLogger.warn(
         'getMaker: Codex binary not provisioned; starting Claude-only Maker for this launch',

@@ -113,7 +113,7 @@ export function getReadyBinaryPath(kind: AgentBinaryKind): string | undefined {
 }
 
 /**
- * AWB 产品模式只连远程 Claude Code，不安装本机 claude / codex。
+ * AWB 产品模式的 agent 都跑在 Server，不安装本机 claude / codex。
  * Maker 构造仍要求一个 binaryPath，给一个不会被 spawn 的占位路径。
  */
 export function markAwbRemoteOnlyBinaryReady(kind: AgentBinaryKind): string {
@@ -124,6 +124,16 @@ export function markAwbRemoteOnlyBinaryReady(kind: AgentBinaryKind): string {
   );
   lastReadyPath.set(kind, placeholder);
   return placeholder;
+}
+
+/**
+ * Maker 装配 CodexAgent 用的路径：有真实二进制就用；产品模式下没有时给占位路径，
+ * 否则 Codex 不注册，引擎下拉藏掉 Codex、发送报 `Agent 'codex' is not registered`。
+ */
+export function resolveCodexBinaryPathForMaker(): string | undefined {
+  const real = getCachedBinaryStatus('codex').binaryPath;
+  if (real) return real;
+  return isAwbProductModeEnabled() ? markAwbRemoteOnlyBinaryReady('codex') : undefined;
 }
 
 /**
