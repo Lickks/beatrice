@@ -16,7 +16,13 @@ import {
   brandExecutableName,
   resolveCindyRegion,
 } from '@cindy/maker-shared/brand-identity';
-import { stagePackagedThirdPartyNotices } from './forge-third-party-notices';
+import {
+  pruneNodePtyPrebuilds,
+  prunePackagedMigrationSnapshots,
+  prunePackagedRuntime,
+} from './forge-prune-runtime';
+import { copyRuntimeDependencyTrees as copyRuntimeTrees } from './forge-runtime-deps';
+import { packagedResourcesPath, stagePackagedThirdPartyNotices } from './forge-third-party-notices';
 import { READ_SHEET_RUNTIME_PACKAGES } from '../../packages/lizi-mcps/src/cindy-docs/readSheetRuntimeDeps';
 import { reviewPdfRuntimePackages } from './src/main/reviewer/reviewPdfRuntimeDeps';
 import {
@@ -296,40 +302,7 @@ function copyDiscordRuntimeDeps(destModules: string): void {
 }
 
 function copyRuntimeDependencyTrees(deps: readonly string[], destModules: string): void {
-  const seen = new Set<string>();
-  for (const dep of deps) {
-    copyDependencyTree(dep, destModules, undefined, seen);
-  }
-}
-
-function copyDependencyTree(
-  dep: string,
-  destModules: string,
-  fromDirs?: string[],
-  seen = new Set<string>(),
-): void {
-  const src = resolvePackageDir(dep, fromDirs);
-  const dst = path.join(destModules, dep);
-  const seenKey = `${dst}\0${src}`;
-  if (seen.has(seenKey)) return;
-  seen.add(seenKey);
-
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.rmSync(dst, { recursive: true, force: true });
-  fs.cpSync(src, dst, {
-    recursive: true,
-    dereference: true,
-    filter: (srcPath) => path.basename(srcPath) !== 'node_modules',
-  });
-  console.log(`[forge:afterCopy] bundled runtime dep tree: ${dep} <- ${src}`);
-
-  const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8')) as {
-    dependencies?: Record<string, string>;
-  };
-  const childDestModules = path.join(dst, 'node_modules');
-  for (const childDep of Object.keys(pkg.dependencies ?? {}).sort()) {
-    copyDependencyTree(childDep, childDestModules, [src], seen);
-  }
+  copyRuntimeTrees(deps, destModules, resolvePackageDir);
 }
 
 function resolveCachedElectronZipDir(version: string, arch: string): string | undefined {
@@ -459,6 +432,10 @@ async function rebuildNativeDepsInPackage(
   }
 
   console.log(`[forge:afterCopy] rebuild ok: ${sqliteNative}, ${ptyNative}`);
+  // Rebuild is done: drop build-only sources and other platforms' node-pty prebuilds.
+  // The target's own prebuild dir stays as a fallback behind build/Release.
+  prunePackagedRuntime(buildPath);
+  pruneNodePtyPrebuilds(buildPath, `win32-${arch}`);
 }
 
 const isDev = process.env.NODE_ENV !== 'production' && !process.argv.includes('make') && !process.argv.includes('package');
@@ -880,6 +857,17 @@ const config: ForgeConfig = {
     // 避免发版都回写 package.json 引发 git 冲突。
     // 未设置时由 electron-packager 回落到 package.json 里的占位版本(仅 dev 用)。
     ...(process.env.APP_VERSION ? { appVersion: process.env.APP_VERSION } : {}),
+    afterCopyExtraResources: [
+      (buildPath, _electronVersion, platform, arch, callback) => {
+        try {
+          assertWindowsX64Target(platform, arch);
+          prunePackagedMigrationSnapshots(packagedResourcesPath(buildPath));
+          callback();
+        } catch (err) {
+          callback(err as Error);
+        }
+      },
+    ],
     afterCopy: [
       (buildPath, electronVersion, platform, arch, callback) => {
         (async () => {
