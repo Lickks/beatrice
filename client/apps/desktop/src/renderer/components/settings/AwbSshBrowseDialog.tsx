@@ -203,7 +203,7 @@ export function AwbSshBrowseDialog({
             maxHeight: '88vh',
           }}
           onEscapeKeyDown={busy ? (e) => e.preventDefault() : undefined}
-          onInteractOutside={busy ? (e) => e.preventDefault() : undefined}
+          onInteractOutside={(e) => e.preventDefault()}
           onOpenAutoFocus={(e) => {
             if (hostSelectRef.current) {
               e.preventDefault();

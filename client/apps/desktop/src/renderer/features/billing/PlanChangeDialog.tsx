@@ -175,6 +175,7 @@ export function PlanChangeTargetDialog({
             'overflow-hidden rounded-xl border border-[var(--border-default)]',
             'bg-[var(--surface-elevated)] text-[var(--text-primary)] focus:outline-none',
           )}
+          onPointerDownOutside={(event) => event.preventDefault()}
         >
           <div className="flex items-center justify-between gap-4 px-6 pb-4 pt-5">
             <div className="flex min-w-0 items-center gap-2">
@@ -511,6 +512,7 @@ export function PlanChangeStatusDialog({
             'text-[var(--text-primary)] focus:outline-none',
           )}
           aria-describedby={undefined}
+          onPointerDownOutside={(event) => event.preventDefault()}
         >
           <div className="flex items-start justify-between gap-4 border-b border-[var(--border-default)] px-6 py-5">
             <div>

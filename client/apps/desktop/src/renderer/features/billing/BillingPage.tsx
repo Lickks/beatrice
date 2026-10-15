@@ -1852,6 +1852,7 @@ function BillingOfferDialog({
             'overflow-hidden rounded-xl border border-[var(--border-default)]',
             'bg-[var(--surface-elevated)] text-[var(--text-primary)] focus:outline-none',
           )}
+          onPointerDownOutside={(event) => event.preventDefault()}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             (primaryFocusRef.current ?? closeButtonRef.current)?.focus();

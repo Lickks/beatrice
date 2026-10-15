@@ -14,7 +14,7 @@
  *   4. a version that is merely queued (idle) does not claim to be loading.
  */
 
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
@@ -246,5 +246,33 @@ describe('UpdateNoticeDialog 单栏版式', () => {
     expect(screen.queryByText(i18n.t('update.notice.newFeatures'))).toBeNull();
     expect(screen.queryByText(i18n.t('update.notice.improvements'))).toBeNull();
     expect(screen.getByText(i18n.t('update.notice.bugFixes'))).toBeTruthy();
+  });
+});
+
+describe('UpdateNoticeDialog 关闭方式', () => {
+  it('点遮罩不关闭,只能用「知道了」或 Esc 关闭', () => {
+    const onDismiss = vi.fn();
+    render(
+      <UpdateNoticeDialog
+        open
+        mode="auto"
+        releaseNotes={[topicNotes('0.1.21', ['Dash'])]}
+        allVersions={null}
+        loadVersion={vi.fn().mockResolvedValue(null)}
+        onDismiss={onDismiss}
+      />,
+    );
+    const dialog = screen.getByRole('alertdialog');
+    const overlay = dialog.previousElementSibling;
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!, { button: 0, pointerType: 'mouse' });
+    fireEvent.pointerUp(overlay!, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(overlay!);
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: i18n.t('update.notice.gotIt') }));
+    expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 });

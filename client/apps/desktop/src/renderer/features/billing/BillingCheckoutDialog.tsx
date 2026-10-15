@@ -135,6 +135,7 @@ export function BillingCheckoutDialog({
             'text-[var(--text-primary)] focus:outline-none',
           )}
           aria-describedby={undefined}
+          onPointerDownOutside={(event) => event.preventDefault()}
         >
           <div className="flex items-start justify-between gap-4 border-b border-[var(--border-default)] px-6 py-5">
             <div>

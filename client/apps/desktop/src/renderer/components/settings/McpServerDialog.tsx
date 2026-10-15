@@ -249,6 +249,7 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
             'border border-[var(--border-default)] bg-[var(--surface-elevated)] shadow-[var(--shadow-menu)]',
             '[&_button:focus-visible]:outline-none [&_button:focus-visible]:ring-2 [&_button:focus-visible]:ring-[var(--focus-ring)]',
           )}
+          onPointerDownOutside={(event) => event.preventDefault()}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             nameRef.current?.focus();
