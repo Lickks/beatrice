@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { resolveBunInstallInvocation } from '../ensure-deps.mjs';
+import { resolveBunInstallInvocation, resolveSystemTar } from '../ensure-deps.mjs';
 
 test('on Windows installs the win32-x64 release target with frozen lockfile', () => {
   // bun 无 supportedArchitectures 配置项，发行目标只能靠 --os / --cpu 旗标。
@@ -67,4 +67,11 @@ test('does not derive platform from environment variables', () => {
     }).command,
     'bun',
   );
+});
+
+test('Windows 解压 Electron zip 用系统自带的 tar，不用 Git Bash 排在前面的 GNU tar', () => {
+  const systemTar = 'C:\\Windows\\System32\\tar.exe';
+  assert.equal(resolveSystemTar({ SystemRoot: 'C:\\Windows' }, (p) => p === systemTar), systemTar);
+  assert.equal(resolveSystemTar({ SystemRoot: 'C:\\Windows' }, () => false), 'tar');
+  assert.equal(resolveSystemTar({}, () => true), 'tar');
 });

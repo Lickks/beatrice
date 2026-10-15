@@ -360,13 +360,27 @@ downloadArtifact({
   return zipPath;
 }
 
+/**
+ * Windows 自带的 tar（bsdtar，认 zip 和 `C:\` 盘符路径）。Git Bash 下 PATH 里排在前面的是
+ * GNU tar，它把 `C:` 当成远程主机名，解压直接失败，所以按绝对路径取系统那份。
+ */
+export function resolveSystemTar(env = process.env, exists = fs.existsSync) {
+  const systemRoot = env.SystemRoot || env.SYSTEMROOT || env.windir;
+  if (systemRoot) {
+    const tar = path.win32.join(systemRoot, 'System32', 'tar.exe');
+    if (exists(tar)) return tar;
+  }
+  return 'tar';
+}
+
 function extractElectronZipWithSystemTar(zipPath, root = ROOT) {
   const electronDir = getElectronDir(root);
   const distDir = path.join(electronDir, 'dist');
   fs.mkdirSync(distDir, { recursive: true });
 
-  log(`使用系统 tar 解压 Electron zip：${zipPath}`);
-  const result = spawnSync('tar', ['-xf', zipPath, '-C', distDir], {
+  const tar = resolveSystemTar();
+  log(`使用系统 tar（${tar}）解压 Electron zip：${zipPath}`);
+  const result = spawnSync(tar, ['-xf', zipPath, '-C', distDir], {
     cwd: root,
     stdio: 'inherit',
   });
