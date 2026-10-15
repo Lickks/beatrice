@@ -151,6 +151,7 @@ function createRunnerHarness(
     notifier,
     logger,
     resolveDefaultModelRoute: opts.resolveDefaultModelRoute,
+    resolveAwbStartModel: async () => 'server-start-model',
   });
   // 回退分支会把存量 project 形态任务的分类自愈写回 dialogue —— 用 fake
   // scheduler 捕获 update 调用

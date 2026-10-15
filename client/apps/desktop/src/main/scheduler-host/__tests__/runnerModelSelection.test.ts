@@ -10,7 +10,8 @@
  * 防回归点：
  *   - 非 heartbeat：schedule.model 透传；空时兜底 claude-sonnet-4-6 / gpt-5.5
  *     （成本保守,故意不跟对话的 Opus 默认;必须与 renderer useScheduleForm.ts
- *     schedulerFallbackModel 同步）。
+ *     schedulerFallbackModel 同步）；跑在 Server 上的任务（awb:// / ssh://）空时取
+ *     Server catalog 该引擎的起点模型，读不到目录就判失败。
  *   - heartbeat：schedule.model 显式设置时优先于 meta.model，并通过 session.setModel
  *     同步给运行时（覆盖 maker.createSession 复用 active session 忽略 opts.model 的路径）
  *     + backfillSessionMeta 落库；schedule.model 留空才沿用 meta.model，且不触发 setModel。
@@ -215,6 +216,7 @@ function createRunnerHarness(
     resolveDefaultModelRoute?: ConstructorParameters<
       typeof MakerScheduleRunner
     >[0]['resolveDefaultModelRoute'];
+    resolveAwbStartModel?: MakerScheduleRunnerDeps['resolveAwbStartModel'];
   } = {},
 ): RunnerHarness {
   const createSession = vi.fn(async () => h.session);
@@ -243,6 +245,7 @@ function createRunnerHarness(
     resolveModelSelection: opts.resolveModelSelection,
     resolveRouteCopyCapabilities: opts.resolveRouteCopyCapabilities,
     resolveDefaultModelRoute: opts.resolveDefaultModelRoute,
+    resolveAwbStartModel: opts.resolveAwbStartModel,
   });
   return { runner, createSession, closeSession };
 }
@@ -514,6 +517,58 @@ describe('MakerScheduleRunner model selection', () => {
       );
 
       expect(opts.model).toBe('gpt-5.5');
+    });
+
+    // 跑在 Server 上的任务留空模型:取 Server catalog 该引擎的起点模型,不用本机写死的兜底。
+    it.each([
+      ['awb:// 工作区', 'awb://default', 'claude-code', 'glm-5.3-flash'],
+      ['ssh:// 项目', 'ssh://box/home/me/repo', 'claude-code', 'glm-5.3-flash'],
+      ['awb:// 工作区', 'awb://default', 'codex', 'gpt-5.6-terra'],
+      ['ssh:// 项目', 'ssh://box/home/me/repo', 'codex', 'gpt-5.6-terra'],
+    ] as const)('schedule.model 留空 + %s(%s) → 用 Server catalog 的起点模型', async (_label, workingDir, agentKind, startModel) => {
+      const h = createSessionHarness();
+      const resolveAwbStartModel = vi.fn(async () => startModel);
+      const harness = createRunnerHarness(h, null, { resolveAwbStartModel });
+
+      const opts = await fireToCompletion(
+        harness,
+        h,
+        baseSchedule({ model: undefined, agentKind, workingDir }),
+      );
+
+      expect(resolveAwbStartModel).toHaveBeenCalledWith(agentKind);
+      expect(opts.model).toBe(startModel);
+    });
+
+    it('schedule.model 留空 + Server 目录读不到 → 本次运行失败,不拿写死的模型顶上', async () => {
+      const h = createSessionHarness();
+      const resolveAwbStartModel = vi.fn(async () => {
+        throw new Error('读取 Server 上 codex 引擎的模型目录失败');
+      });
+      const harness = createRunnerHarness(h, null, { resolveAwbStartModel });
+
+      await expect(
+        harness.runner.fire(
+          baseSchedule({ model: undefined, agentKind: 'codex', workingDir: 'awb://default' }),
+          createFireContext(),
+        ),
+      ).rejects.toThrow('模型目录失败');
+      expect(harness.createSession).not.toHaveBeenCalled();
+    });
+
+    it('schedule.model 显式设置 + awb:// 工作区 → 不读 Server 起点模型', async () => {
+      const h = createSessionHarness();
+      const resolveAwbStartModel = vi.fn(async () => 'glm-5.3-flash');
+      const harness = createRunnerHarness(h, null, { resolveAwbStartModel });
+
+      const opts = await fireToCompletion(
+        harness,
+        h,
+        baseSchedule({ model: 'claude-opus-5', workingDir: 'awb://default' }),
+      );
+
+      expect(resolveAwbStartModel).not.toHaveBeenCalled();
+      expect(opts.model).toBe('claude-opus-5');
     });
 
     it('Pi 空模型按同一已连接来源解析 model + providerId，不能落到 Beatrice 的 Sonnet 路由', async () => {

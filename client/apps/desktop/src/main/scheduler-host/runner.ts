@@ -314,6 +314,12 @@ export interface MakerScheduleRunnerDeps {
     preferredProviderId?: string | null,
     modelId?: string,
   ) => Promise<{ model: string; providerId: string | null; catalogKnown?: boolean } | null>;
+  /**
+   * AWB-backed 任务(`awb://` 工作区与 `ssh://` 项目)留空模型时的模型:Server catalog 里
+   * 该引擎的起点模型(生产 = awb/scheduleModelCheck 的 resolveAwbScheduleStartModel)。
+   * 读不到目录时抛错,本次运行判失败。
+   */
+  resolveAwbStartModel?: (agent: AgentKind) => Promise<string>;
 }
 
 /**
@@ -926,7 +932,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // model: schedule.model 显式设置时永远优先（任务编辑器里选的模型必须生效，
     // 含 heartbeat —— 否则用户在任务里改模型被静默忽略，只能去会话里改）；
     // heartbeat 且 schedule.model 留空才沿用绑定 session 的 meta.model；
-    // 都空时按 agentKind 兜底 (与 renderer schedulerFallbackModel 同源)，
+    // 都空时：跑在 Server 上的任务取 Server catalog 该引擎的起点模型（与新建会话同一
+    // 口径），其余按 agentKind 兜底 (与 renderer schedulerFallbackModel 同源)，
     // 不留空字符串 — UI picker 显示 placeholder。
     // permissionMode: schedule 没字段，runner 强制 'bypassPermissions'（headless 唯一可行）。
     const effectiveAgentKind = resolvedSelection?.agentKind ?? (isHeartbeat
@@ -953,7 +960,20 @@ export class MakerScheduleRunner implements ScheduleRunner {
         );
     const explicitProviderId = schedule.providerId?.trim() ? schedule.providerId.trim() : null;
     const defaultRouteProviderId = explicitProviderId ?? (isHeartbeat ? heartbeatProviderId : null);
-    const modelHint = rawModel?.trim() ? rawModel : defaultModelFor(effectiveAgentKind);
+    let awbStartModel: string | null = null;
+    if (
+      !rawModel?.trim() &&
+      isAwbBackedWorkdir(typeof workingDir === 'string' ? workingDir : undefined) &&
+      toAwbCatalogAgent(effectiveAgentKind)
+    ) {
+      if (!this.deps.resolveAwbStartModel) {
+        throw new Error('schedule route unavailable: Beatrice Server model catalog is not available');
+      }
+      awbStartModel = await this.deps.resolveAwbStartModel(effectiveAgentKind);
+    }
+    const modelHint = rawModel?.trim()
+      ? rawModel
+      : (awbStartModel ?? defaultModelFor(effectiveAgentKind));
     // AWB-backed 任务(`awb://` 工作区与 `ssh://` 项目)跑在 Server 上,模型来自 Server
     // catalog,本机供应商目录里没有 awb-server 这份合成来源 —— 拿本机 rail 去物化只会
     // 把每个模型都判成「无可用来源」。这类任务的来源恒为 awb-server。
@@ -998,7 +1018,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     }
     const model = rawModel?.trim()
       ? rawModel
-      : (dynamicDefaultRoute?.model ?? defaultModelFor(effectiveAgentKind));
+      : (awbStartModel ?? dynamicDefaultRoute?.model ?? defaultModelFor(effectiveAgentKind));
     if (!model) {
       throw new Error('schedule route unavailable: Pi has no connected model source');
     }

@@ -5,7 +5,7 @@ vi.mock('../controlPlane.js', () => ({
   createAwbNodeClient: () => ({ rpc }),
 }));
 
-import { checkAwbScheduleModel } from '../scheduleModelCheck.js';
+import { checkAwbScheduleModel, resolveAwbScheduleStartModel } from '../scheduleModelCheck.js';
 import { recordAwbModelCatalog, resetAwbModelCatalogSnapshot } from '../modelCatalogSnapshot.js';
 
 describe('checkAwbScheduleModel', () => {
@@ -32,6 +32,36 @@ describe('checkAwbScheduleModel', () => {
 
   it('pi 引擎不走 Server 目录，不校验', async () => {
     expect(await checkAwbScheduleModel('pi', 'x')).toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveAwbScheduleStartModel', () => {
+  beforeEach(() => {
+    rpc.mockReset();
+    resetAwbModelCatalogSnapshot();
+  });
+
+  it.each(['claude-code', 'codex'] as const)('%s:按引擎读 Server 目录，取起点模型', async (agent) => {
+    rpc.mockResolvedValue({ availableModels: [{ id: `${agent}-first` }, { id: 'other' }] });
+    expect(await resolveAwbScheduleStartModel(agent)).toBe(`${agent}-first`);
+    expect(rpc).toHaveBeenCalledWith('agent_capabilities', { agent });
+  });
+
+  it('Server 指定了起点模型就用它', async () => {
+    rpc.mockResolvedValue({ availableModels: [{ id: 'a' }, { id: 'b' }], defaultModel: 'b' });
+    expect(await resolveAwbScheduleStartModel('codex')).toBe('b');
+  });
+
+  it('目录读不到或为空时报错，不给写死的模型', async () => {
+    rpc.mockRejectedValue(new Error('offline'));
+    await expect(resolveAwbScheduleStartModel('claude-code')).rejects.toThrow('offline');
+    rpc.mockResolvedValue({ availableModels: [] });
+    await expect(resolveAwbScheduleStartModel('codex')).rejects.toThrow('模型目录');
+  });
+
+  it('pi 不在 Server 上跑，直接报错', async () => {
+    await expect(resolveAwbScheduleStartModel('pi')).rejects.toThrow('pi');
     expect(rpc).not.toHaveBeenCalled();
   });
 });
