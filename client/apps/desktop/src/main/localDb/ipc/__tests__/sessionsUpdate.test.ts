@@ -161,7 +161,6 @@ function createDb(): void {
       extra_dirs TEXT NOT NULL DEFAULT '[]',
       writable_dirs TEXT NOT NULL DEFAULT '[]',
       one_m INTEGER NOT NULL DEFAULT 0,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       orca_role TEXT,
       remote_host_id TEXT,
       codex_history_has_product_prompt INTEGER,
@@ -191,25 +190,25 @@ function createDb(): void {
     );
   `);
   const insert = sqlite.prepare(`
-    INSERT INTO sessions (id, working_dir, agent_kind, remote_host_id, workspace_kind, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 1, 1)
+    INSERT INTO sessions (id, working_dir, agent_kind, remote_host_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 1, 1)
   `);
-  insert.run('cc-local', '/old/dir', 'cc', null, 'dialogue');
-  insert.run('codex-local', '/old/dir', 'codex', null, 'dialogue');
+  insert.run('cc-local', '/old/dir', 'cc', null);
+  insert.run('codex-local', '/old/dir', 'codex', null);
   // effort 持久化对 agent_kind 无感知;沿用上游 fixture 的 'pi' 只是取一个第三种
   // agent_kind 值,不代表本仓支持 Pi 会话(本仓 sessions.agent_kind 实际只有
   // 'cc' / 'codex' 两种)。
-  insert.run('pi-local', '/old/dir', 'pi', null, 'dialogue');
-  insert.run('cc-remote', '/remote/dir', 'cc', 'host-1', 'project');
+  insert.run('pi-local', '/old/dir', 'pi', null);
+  insert.run('cc-remote', '/remote/dir', 'cc', 'host-1');
   sqlite
     .prepare(
       `
     INSERT INTO sessions (
-      id, working_dir, agent_kind, remote_host_id, workspace_kind, source, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, 'review', 1, 1)
+      id, working_dir, agent_kind, remote_host_id, source, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, 'review', 1, 1)
   `,
     )
-    .run('review-local', '/review/dir', 'codex', null, 'dialogue');
+    .run('review-local', '/review/dir', 'codex', null);
   h.sqlite = sqlite;
   h.db = drizzle(sqlite, { schema: { messages, sessions } });
 }
@@ -406,7 +405,7 @@ describe('local-db:sessions:update handler wiring', () => {
       h.sqlite!.prepare("UPDATE sessions SET status = 'deleted' WHERE id = ?").run('cc-local');
     });
 
-    await invokeUpdate('cc-local', { status: 'archived', workspaceKind: 'project' });
+    await invokeUpdate('cc-local', { status: 'archived', workingDir: '/old/dir' });
     await vi.dynamicImportSettled();
 
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
@@ -470,7 +469,7 @@ describe('local-db:sessions:update handler wiring', () => {
   });
 
   it('relocates transcripts when workingDir actually changes on a local cc session', async () => {
-    await invokeUpdate('cc-local', { workingDir: '/new/dir', workspaceKind: 'project' });
+    await invokeUpdate('cc-local', { workingDir: '/new/dir' });
 
     expect(h.relocate).toHaveBeenCalledTimes(1);
     expect(h.relocate).toHaveBeenCalledWith('cc-local', '/old/dir', '/new/dir');
@@ -490,7 +489,6 @@ describe('local-db:sessions:update handler wiring', () => {
 
     const updated = (await invokeUpdate('cc-local', {
       workingDir: '/new/dir',
-      workspaceKind: 'project',
     })) as { sdkSessionId: string | null };
 
     expect(updated.sdkSessionId).toBe(liveId);
@@ -519,8 +517,8 @@ describe('local-db:sessions:update handler wiring', () => {
     expect(h.relocate).not.toHaveBeenCalled();
   });
 
-  it('does nothing when the patch has no workingDir (move back to dialogue)', async () => {
-    await invokeUpdate('cc-local', { workspaceKind: 'dialogue' });
+  it('does nothing when the patch has no workingDir', async () => {
+    await invokeUpdate('cc-local', { title: 'renamed' });
     expect(h.relocate).not.toHaveBeenCalled();
   });
 

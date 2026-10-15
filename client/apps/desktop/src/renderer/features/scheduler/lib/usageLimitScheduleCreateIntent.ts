@@ -125,7 +125,6 @@ export function buildUsageLimitScheduleFormOverrides(
     providerId: '',
     effort: '',
     fastMode: false,
-    workspaceKind: 'dialogue',
     workingDir: '',
     useWorktree: false,
     targetSessionId: intent.sessionId,

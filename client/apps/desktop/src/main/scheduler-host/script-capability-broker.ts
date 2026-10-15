@@ -384,7 +384,6 @@ export class SchedulerScriptCapabilityBroker implements ScriptCapabilityBroker {
             effort: schedule.effort as DispatchEffort | undefined,
             fastMode: !!schedule.fastMode,
             workingDir: schedule.workingDir ?? '',
-            workspaceKind: 'project',
             permissionMode: 'bypassPermissions',
           },
         });

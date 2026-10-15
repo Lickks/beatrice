@@ -75,7 +75,6 @@ describe('backfillSessionMeta', () => {
       'sess-1',
       {
         effort: 'high',
-        workspaceKind: 'dialogue',
         source: 'scheduler',
       },
       logger,
@@ -90,7 +89,6 @@ describe('backfillSessionMeta', () => {
       expect.objectContaining({
         permissionMode: 'bypassPermissions',
         effort: 'high',
-        workspaceKind: 'dialogue',
         source: 'scheduler',
       }),
     );
@@ -105,7 +103,6 @@ describe('backfillSessionMeta', () => {
       db,
       'sess-learn',
       {
-        workspaceKind: 'dialogue',
         source: 'learn',
         permissionMode: 'acceptEdits',
         providerId: 'provider-x',
@@ -131,7 +128,6 @@ describe('backfillSessionMeta', () => {
       updatedAt: expect.any(Number),
     });
     expect('source' in patch).toBe(false);
-    expect('workspaceKind' in patch).toBe(false);
     expect('effort' in patch).toBe(false);
   });
 

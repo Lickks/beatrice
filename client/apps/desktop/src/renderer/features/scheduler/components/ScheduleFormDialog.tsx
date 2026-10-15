@@ -1,3 +1,4 @@
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -279,7 +280,6 @@ export function ScheduleFormDialog({
     setHookGenFailure(null);
     const prefill = projectWorkingDir ?? initialWorkingDir;
     if (prefill) {
-      setField('workspaceKind', 'project');
       setField('workingDir', prefill);
     }
   }, [
@@ -410,11 +410,10 @@ export function ScheduleFormDialog({
     applyTemplateAgentFields(template);
     if (template.useWorktree !== undefined) setField('useWorktree', template.useWorktree);
     // useWorktree 只在 project workspace 且无会话绑定时会被 buildScheduleInput 保留；
-    // 模板要求 worktree 时把表单切到 project 模式并清掉绑定会话（绑定与 worktree
-    // 互斥，语义同 setDestination('worktree')），否则保存会被静默打回 false，与
-    // 卡片上的「隔离工作区」承诺不符（workingDir 为空时 validate 会要求选目录）。
+    // 模板要求 worktree 时清掉绑定会话（绑定与 worktree 互斥，语义同
+    // setDestination('worktree')），否则保存会被静默打回 false，与卡片上的「隔离工作区」
+    // 承诺不符（workingDir 为空时 validate 会要求选目录）。
     if (template.useWorktree) {
-      setField('workspaceKind', 'project');
       setField('targetSessionId', '');
     }
     if (template.persistentSession !== undefined) setField('persistentSession', template.persistentSession);
@@ -503,10 +502,9 @@ export function ScheduleFormDialog({
     [projectOptions],
   );
   // 脚本模式的"对话"选项绑的是 Server 默认工作区(awb://default),不是空目录 ——
-  // 那是真实可执行的位置,脚本能跑。按钮显示态直接从 workingDir 反推(而不是复用
-  // form.workspaceKind 的"未选择 = dialogue"默认语义),否则表单刚打开、还没选任何
-  // 项目时会误显示"对话"已选中。
-  const scriptWorkspaceKind = isAwbDefaultWorkdir(form.workingDir) ? 'dialogue' : 'project';
+  // 那是真实可执行的位置,脚本能跑。按钮显示态只认 awb://default(而不是 agent 模式
+  // "空目录 = 对话"的口径),否则表单刚打开、还没选任何项目时会误显示"对话"已选中。
+  const scriptDialogue = isAwbDefaultWorkdir(form.workingDir);
 
   const currentModel = useMemo(() => {
     return form.model ? effectiveAvailableModels?.find((m) => m.id === form.model) : undefined;
@@ -870,9 +868,8 @@ export function ScheduleFormDialog({
                   </span>
                   <ProjectChip
                     value={form.workingDir}
-                    workspaceKind={scriptWorkspaceKind}
+                    isDialogue={scriptDialogue}
                     onChange={(value) => setField('workingDir', value)}
-                    onChangeWorkspaceKind={() => undefined}
                     projectOptions={scriptModeProjectOptions}
                     disabled={isProjectAutomationMode}
                     onChangeDestination={() => undefined}
@@ -1519,9 +1516,11 @@ export function ScheduleFormDialog({
                     {!hideWorkspaceFields && (
                       <ProjectChip
                         value={form.workingDir}
-                        workspaceKind={form.workspaceKind}
+                        isDialogue={isDialogueWorkdir(form.workingDir)}
                         onChange={(v) => {
                           setField('workingDir', v);
+                          // 切到「对话」不能带工作副本。
+                          if (isDialogueWorkdir(v)) setField('useWorktree', false);
                           // 切到 ssh:// 项目时把这三项复位, 否则表单藏起来了、值还留着,
                           // 到点执行才被 runner 拦下。
                           if (parseSshProjectWorkingDir(v)) {
@@ -1532,17 +1531,13 @@ export function ScheduleFormDialog({
                           // awb:// 工作区不支持工作副本(见 workdir-resolver), 同样复位。
                           if (v.trim().startsWith('awb://')) setField('useWorktree', false);
                         }}
-                        onChangeWorkspaceKind={(v) => {
-                          setField('workspaceKind', v);
-                          if (v === 'dialogue') setField('useWorktree', false);
-                        }}
                         projectOptions={projectOptions}
                         disabled={isProjectAutomationMode}
                         onChangeDestination={setDestination}
                       />
                     )}
                     {!hideWorkspaceFields &&
-                      form.workspaceKind === 'project' &&
+                      !isDialogueWorkdir(form.workingDir) &&
                       !isSshProject &&
                       !isAwbWorkspace && (
                         <>

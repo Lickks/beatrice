@@ -67,6 +67,7 @@ import { withSessionRouteLocks } from '../localDb/sessionRouteLock.js';
 import { openPayload } from './xdtshareCrypto.js';
 import {
   XdtshareError,
+  isDialogueManifest,
   validateManifest,
   type XdtshareFidelity,
   type XdtshareManifest,
@@ -103,7 +104,8 @@ function sweepExpiredDrafts(): void {
 export interface SharePreview {
   title: string;
   agentKind: 'cc' | 'codex' | 'pi';
-  workspaceKind: 'project' | 'dialogue';
+  /** 导入后是对话(无需选工作目录)。 */
+  isDialogue: boolean;
   originalWorkingDir: string | null;
   exportedAt: string;
   appVersion: string;
@@ -126,7 +128,7 @@ function toPreview(manifest: XdtshareManifest): SharePreview {
   return {
     title: manifest.title,
     agentKind: manifest.agentKind,
-    workspaceKind: manifest.workspaceKind,
+    isDialogue: isDialogueManifest(manifest),
     originalWorkingDir: manifest.originalWorkingDir,
     exportedAt: manifest.exportedAt,
     appVersion: manifest.appVersion,
@@ -381,7 +383,8 @@ export async function commitShareImport(
   const now = Date.now();
   const newId = randomUUID();
   let workingDir: string;
-  if (manifest.workspaceKind === 'project') {
+  const isDialogue = isDialogueManifest(manifest);
+  if (!isDialogue) {
     const dir = typeof opts.workingDir === 'string' ? opts.workingDir.trim() : '';
     if (!dir) throw codedError('INVALID_PARAMS', 'workingDir is required for project sessions');
     const stat = await guarded(() => fsp.stat(dir).catch(() => null));
@@ -592,7 +595,7 @@ export async function commitShareImport(
     //     目录 / codex cwd / session 行)一律指向 worktree 路径——与 New Maker
     //     草稿开 worktree 创建同语义。失败即中止导入;成功登记 journal,后续
     //     任一步失败逆序回滚时移除 worktree,不留孤儿。
-    if (opts.useWorktree && manifest.workspaceKind === 'project') {
+    if (opts.useWorktree && !isDialogue) {
       const detect = await guarded(() => detectCwd(workingDir).catch(() => null));
       if (!detect?.isGitRepo || !detect.repoRoot) {
         throw codedError(
@@ -874,7 +877,6 @@ export async function commitShareImport(
                   (typeof plan.snapshot.title === 'string' && plan.snapshot.title) ||
                   plan.manifest.title ||
                   'Worker',
-                workspaceKind: manifest.workspaceKind,
                 orcaRole: 'worker' as const,
                 snapshot: plan.snapshot,
                 draftPrefs,
@@ -902,7 +904,6 @@ export async function commitShareImport(
             newId,
             agentKind: manifest.agentKind,
             title: manifest.title || 'Shared session',
-            workspaceKind: manifest.workspaceKind,
             orcaRole: manifest.orca ? ('lead' as const) : null,
             snapshot: sessionSnapshot,
             draftPrefs,
@@ -1302,7 +1303,6 @@ function buildSessionRow(params: {
   newId: string;
   agentKind: 'cc' | 'codex' | 'pi';
   title: string;
-  workspaceKind: string;
   orcaRole: 'lead' | 'worker' | null;
   snapshot: Record<string, unknown>;
   draftPrefs: ShareImportDraftPrefs | null;
@@ -1317,7 +1317,6 @@ function buildSessionRow(params: {
     newId,
     agentKind,
     title,
-    workspaceKind,
     orcaRole,
     snapshot,
     workingDir,
@@ -1335,7 +1334,6 @@ function buildSessionRow(params: {
     id: newId,
     title,
     workingDir,
-    workspaceKind,
     worktreePath,
     model: str(draftPrefs?.model, FALLBACK_MODEL_BY_AGENT[agentKind]),
     effort: EFFORTS.has(effort) ? effort : 'high',

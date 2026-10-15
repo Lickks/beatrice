@@ -839,14 +839,10 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // allocating a dialogue directory or creating an ephemeral worktree.
     throwIfFireAborted(ctx.signal, 'workspace allocation');
     let workingDir = isHeartbeat ? heartbeatWorkingDir : schedule.workingDir;
-    // 未指定目录且不要 worktree → 回退 dialogue 语义(分配 app 管理的工作区)。
-    // MCP/对话路径创建的任务经常不带 workingDir,而引擎 create() 默认
-    // workspaceKind='project',此前这里会每轮抛 "workingDir is required" 永久
-    // 失败且无法自愈 —— "没选目录"应当意味着"用对话工作区",不是"永远报错"。
+    // 未指定目录且不要 worktree → 对话语义(分配 app 管理的工作区)。MCP/对话路径创建的
+    // 任务经常不带 workingDir,"没选目录"应当意味着"用对话工作区",不是"永远报错"。
     const isDialogueTarget =
-      !isHeartbeat &&
-      (schedule.workspaceKind === 'dialogue' ||
-        (!schedule.useWorktree && !(schedule.workingDir ?? '').trim()));
+      !isHeartbeat && !schedule.useWorktree && !(schedule.workingDir ?? '').trim();
     if (isDialogueTarget) {
       const productDialogueDir = resolveProductDialogueWorkingDir(null);
       workingDir = productDialogueDir ?? ensureDialogueWorkspaceDir(sessionId, Date.now());
@@ -855,16 +851,6 @@ export class MakerScheduleRunner implements ScheduleRunner {
         sessionId,
         workingDir,
       });
-      // 存量坏数据自愈:本修复前(或旧 MCP 客户端)创建的 project 形态无目录
-      // 任务,把分类落库改成 dialogue —— 否则任务列表永远归在"其他"分组,且
-      // 每轮 fire 都重复走回退判断。失败只 warn,不阻塞本轮。
-      if (schedule.workspaceKind !== 'dialogue' && this.scheduler) {
-        try {
-          await this.scheduler.update(schedule.id, { workspaceKind: 'dialogue' });
-        } catch (err) {
-          this.deps.logger.warn?.('[runner] persist dialogue workspaceKind failed', err);
-        }
-      }
       // Server 上跑的项目(`awb://` 工作区与 `ssh://host/dir`)都不支持工作副本
       // (表单已不给这两类显示开关、切过去时也会复位;回收接不上,详见 workdir-resolver
       // 头注释)。存量任务勾了这个开关的照旧在工作区根目录跑 —— 不因为一个从未生效
@@ -1318,7 +1304,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // wireSessionToIpc 内部按 Session 实例幂等；同 id 换实例时会先解绑旧实例。
     wireSessionToIpc(session);
 
-    // 4.5.1 修正 sessions 行的 permission_mode + effort/source/workspace_kind 列。
+    // 4.5.1 修正 sessions 行的 permission_mode + effort/source 列。
     // 这一步必须早于 session-bound 广播：renderer 收到 session-bound 会立刻刷新
     // sidebar，如果此时 source 仍是 DesktopSessionStorage.create() 写入的 'desktop'，
     // 新自动化会话会在 message count 落库前被误判成普通草稿，短暂或持续显示在项目外。
@@ -1346,13 +1332,6 @@ export class MakerScheduleRunner implements ScheduleRunner {
         // 聊天 picker、下次 heartbeat / 冷 resume 与本轮真实凭证/endpoint 才不会漂移。
         // heartbeat 留空时仍不写,保留绑定会话自己的 provider_id。
         providerId: explicitProviderId ?? materializedDefaultProviderId ?? undefined,
-        // 回退分配了对话工作区的会话按 'dialogue' 落库 —— 侧边栏才会归入
-        // "对话"分组(覆盖存量 workspaceKind='project' 但无目录的旧任务)。
-        workspaceKind: !isHeartbeat
-          ? isDialogueTarget
-            ? 'dialogue'
-            : schedule.workspaceKind
-          : undefined,
         source: !isHeartbeat ? 'scheduler' : undefined,
         // 绑定任务的定时跟进不拥有权限选择,不覆盖用户(含并发修改)。
         ...(isHeartbeat ? { permissionMode: null } : {}),

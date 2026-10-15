@@ -61,7 +61,6 @@ export function buildDingTalkAdapter(
           ? `钉钉群聊 · ${userId.slice(-6)}`
           : `钉钉 · ${userId.slice(-6)}`,
       generatedTitlePrefix: '钉钉 · ',
-      workspaceKind: 'dialogue',
       ensureWorkingDir,
       extraInsertColumns: (appKey, userId) => ({
         imBotContextId: appKey,

@@ -42,7 +42,6 @@ function baseRow(overrides: Partial<ScheduleRowLike> = {}): ScheduleRowLike {
     agentKind: 'claude-code',
     model: null,
     effort: null,
-    workspaceKind: 'project',
     workingDir: null,
     useWorktree: false,
     targetSessionId: null,
@@ -78,7 +77,6 @@ function baseSchedule(overrides: Partial<Schedule> = {}): Schedule {
     scriptConfig: undefined,
     // 布尔列默认值要显式写入 fixture，避免 round-trip 断言混入默认值差异。
     fastMode: false,
-    workspaceKind: 'project',
     useWorktree: false,
     persistentSession: false,
     silentWhenIdle: false,
@@ -116,7 +114,6 @@ describe('scheduleToCamel', () => {
     );
     expect(s.model).toBeUndefined();
     expect(s.effort).toBeUndefined();
-    expect(s.workspaceKind).toBe('project');
     expect(s.workingDir).toBeUndefined();
     expect(s.targetSessionId).toBeUndefined();
     expect(s.lastFiredAt).toBeUndefined();
@@ -136,12 +133,6 @@ describe('scheduleToCamel', () => {
     expect(s.recurring).toBe(true);
     expect(s.useWorktree).toBe(false);
     expect(s.notify).toEqual({ desktop: true, feishu: false });
-  });
-
-  it('workspace_kind=dialogue maps to schedule.workspaceKind', () => {
-    const s = scheduleToCamel(baseRow({ workspaceKind: 'dialogue', workingDir: null }));
-    expect(s.workspaceKind).toBe('dialogue');
-    expect(s.workingDir).toBeUndefined();
   });
 });
 
@@ -177,7 +168,6 @@ describe('scheduleCreateToRow', () => {
     const row = scheduleCreateToRow(baseSchedule());
     expect(row.model).toBeNull();
     expect(row.effort).toBeNull();
-    expect(row.workspaceKind).toBe('project');
     expect(row.workingDir).toBeNull();
     expect(row.targetSessionId).toBeNull();
     expect(row.lastFiredAt).toBeNull();
@@ -189,7 +179,6 @@ describe('scheduleCreateToRow', () => {
     const original = baseSchedule({
       model: 'claude-sonnet-4-6',
       effort: 'high',
-      workspaceKind: 'dialogue',
       workingDir: '/repo',
       targetSessionId: 'sess-x',
       notify: { desktop: true, feishu: true },
@@ -240,11 +229,6 @@ describe('schedulePatchToRow — patch 清空语义', () => {
     expect(out.notifyDesktop).toBe(false);
     expect(out.notifyFeishu).toBe(false);
     expect(out.notifyWecomGroup).toBe(false);
-  });
-
-  it('workspaceKind patch 写 workspace_kind 列', () => {
-    const out = schedulePatchToRow({ workspaceKind: 'dialogue' });
-    expect(out.workspaceKind).toBe('dialogue');
   });
 
   it('多字段 patch 只输出列出的字段', () => {

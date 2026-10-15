@@ -18,6 +18,7 @@
 import {
   AWB_DEFAULT_WORKDIR,
   isAwbDefaultWorkdir,
+  isDialogueWorkdir,
   isAwbRemoteHostId,
 } from './awbProfile';
 
@@ -34,7 +35,7 @@ export type AwbProductMode = {
   hideSettingsTabs: ReadonlyArray<'im-bot' | 'billing' | 'voice-input' | 'import'>;
   /**
    * Product workspace policy: forbid creating/sending local project sessions
-   * (`workspaceKind=project` + empty `remoteHostId`). Existing local rows stay readable.
+   * (non-dialogue working dir + empty `remoteHostId`). Existing local rows stay readable.
    */
   requireRemoteWorkspace: boolean;
   /**
@@ -145,12 +146,13 @@ export function awbHiddenLocales(): ReadonlyArray<'ja' | 'ko'> {
  * Local empty-folder dialogue is also rejected; AWB `default` dialogue is allowed.
  */
 export function isLocalProjectWorkspaceBlocked(input: {
-  workspaceKind?: string | null;
+  workingDir?: string | null;
+  /** 会话 id:判断本机老对话的管理目录 `…/YYYY-MM-DD/<sessionId>` 时需要。 */
+  sessionId?: string | null;
   remoteHostId?: string | null;
 }): boolean {
   if (!awbRequireRemoteWorkspace()) return false;
-  const kind = input.workspaceKind ?? 'project';
-  if (kind !== 'project') return false;
+  if (isDialogueWorkdir(input.workingDir, input.sessionId)) return false;
   const host = typeof input.remoteHostId === 'string' ? input.remoteHostId.trim() : '';
   return !host;
 }
@@ -172,11 +174,11 @@ export function resolveProductDialogueWorkingDir(deviceId?: string | null): stri
 }
 
 export function isDialogueWorkspaceBlocked(input: {
-  workspaceKind?: string | null;
   workingDir?: string | null;
+  sessionId?: string | null;
   remoteHostId?: string | null;
 }): boolean {
-  if ((input.workspaceKind ?? 'project') !== 'dialogue') return false;
+  if (!isDialogueWorkdir(input.workingDir, input.sessionId)) return false;
   if (!awbRequireRemoteWorkspace()) return false;
   return !isAwbDefaultDialogueWorkspace({
     workingDir: input.workingDir,

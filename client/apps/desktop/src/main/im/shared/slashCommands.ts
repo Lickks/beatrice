@@ -22,6 +22,7 @@ import {
 } from '@cindy/model-providers';
 import { createLogger } from '../../logger';
 
+import { isImDialogueWorkdir } from './imDialogueWorkdir';
 import { resetSessionToDefaults } from './sessionRepo';
 import type { ImSessionRepo } from './sessionRepo';
 import type { ImCardBuilders } from './cardBuilders';
@@ -102,15 +103,14 @@ export function createSlashHandlers(
     workingDir: string | null | undefined,
     botContextId: string,
     /**
-     * 该会话的归属分组(只读路径带得出来时传)。schema 里它与路径是**解耦**的:
-     * 接管一条 desktop 的对话会话时, 目录既不是项目、也不等于本渠道的托管目录
-     * (末段常是内部 UUID), 只比对路径判不出来, 会把 UUID 当项目名报出去。
+     * 会话 id。接管一条 desktop 的对话会话时, 目录既不是项目、也不等于本渠道的托管
+     * 目录(末段常是内部 UUID), 要凭 id 识别本机对话的管理目录, 否则会把 UUID 当项目名报出去。
      */
-    workspaceKind?: 'project' | 'dialogue' | null,
+    sessionId?: string | null,
   ): string {
     // 没有 project 卡文案的渠道(它是可选契约)退回一个中性词, 不硬造。
     const dialogueName = ui.cards.project?.dialogueName ?? '—';
-    if (workspaceKind === 'dialogue') return dialogueName;
+    if (isImDialogueWorkdir(workingDir, sessionId)) return dialogueName;
     if (!workingDir) return dialogueName;
     if (workingDir === adapter.sessions.ensureWorkingDir(botContextId)) return dialogueName;
     // 取不到末段就保留目录本身。两种根目录都会走到这:
@@ -421,7 +421,7 @@ export function createSlashHandlers(
         const currentName = workspaceDisplayName(
           current?.workingDir,
           ctx.botContextId,
-          current?.workspaceKind,
+          current?.id,
         );
         const spec = cards.buildProjectPickerCard({
           botAppId: ctx.botContextId,
@@ -475,7 +475,7 @@ export function createSlashHandlers(
         const workspace = workspaceDisplayName(
           effective.workingDir,
           ctx.botContextId,
-          effective.workspaceKind,
+          effective.id,
         );
         await safeSendText(
           ctx.userId,

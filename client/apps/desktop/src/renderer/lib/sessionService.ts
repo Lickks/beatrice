@@ -6,7 +6,7 @@
  * 与现有 httpClient 错误对齐。
  */
 
-import type { OrcaRole, Session, SessionStatus, WorkspaceKind } from '@/lib/ccAgent.types';
+import type { OrcaRole, Session, SessionStatus } from '@/lib/ccAgent.types';
 import { ApiError } from '@/lib/httpClient';
 import { extractIpcError } from '@/utils/ipcError';
 // device-link 透明对等:fork / rewind 按 sessionId 来源路由(本机 → 本地 maker,
@@ -65,7 +65,6 @@ export async function list(
 export async function create(body?: {
   id?: string;
   workingDir?: string;
-  workspaceKind?: WorkspaceKind;
   model?: string;
   effort?: string;
   permissionMode?: string;
@@ -128,12 +127,11 @@ export async function resolveReferences(sessionIds: readonly string[]): Promise<
  */
 export async function restoreIfArchived(
   id: string,
-  expected: Pick<Session, 'workingDir' | 'workspaceKind' | 'remoteHostId'>,
+  expected: Pick<Session, 'workingDir' | 'remoteHostId'>,
 ): Promise<Session | null> {
   return wrap(
     window.electronAPI.localDb.sessions.restoreIfArchived(id, {
       workingDir: expected.workingDir,
-      workspaceKind: expected.workspaceKind,
       remoteHostId: expected.remoteHostId ?? null,
     }),
   );
@@ -144,8 +142,7 @@ export async function update(
   patch: {
     title?: string;
     workingDir?: string;
-    workspaceKind?: WorkspaceKind;
-    /**
+      /**
      * 换工作区时必须跟着改:`awb://` 归 `awb`,`ssh://<host>/dir` 归那台 host。
      * 只改 workingDir 不改它,会得到 remoteHostId=awb + ssh:// 路径这种自相矛盾的行。
      */

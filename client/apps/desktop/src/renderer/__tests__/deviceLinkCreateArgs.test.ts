@@ -2,11 +2,11 @@
  * deviceLinkCreateArgs.test.ts —— device-link 远程建会话参数组装(「归属一致」行为断言)。
  *
  * 锁住历史上真实出过的 bug:控制端在远程项目下建会话,被控端却把它建成项目外的独立会话。
- * 根因是 create 参数 workspaceKind 没传 'project'。这里直接对组装函数做行为断言(而非 grep
- * 源码接线),确保带项目目录时 workspaceKind 必为 'project' → 两端归属一致。
+ * 根因是 create 参数漏带项目目录。这里直接对组装函数做行为断言(而非 grep
+ * 源码接线),确保带项目目录时 workingDir 原样送到被控端 → 两端归属一致。
  *
  * 2026-07(#807)起 workingDir 可缺省:「在对端设备上开不绑项目的对话」是合法意图。
- * 归属一致的断言因此变成**双向**的 —— 有目录必 'project',无目录必 'dialogue',
+ * 归属一致的断言因此变成**双向**的 —— 有目录就带目录,无目录就是对话,
  * 且无目录时不能把 workingDir 塞进 payload(否则被控端会拿空串去校验路径)。
  */
 import { describe, it, expect } from 'vitest';
@@ -50,7 +50,7 @@ function deviceProvider(id: string, connected: boolean, modelIds: string[]): Pro
 }
 
 describe('buildDeviceLinkCreateArgs', () => {
-  it('归属一致核心:workspaceKind 恒为 project(被控端据此挂到项目下,不独立)', () => {
+  it('归属一致核心:项目目录原样送到被控端(被控端据此挂到项目下,不独立)', () => {
     const args = buildDeviceLinkCreateArgs({
       agentKind: 'cc',
       workingDir: '/host/proj',
@@ -59,7 +59,6 @@ describe('buildDeviceLinkCreateArgs', () => {
       permissionMode: 'acceptEdits',
       fastMode: false,
     });
-    expect(args.workspaceKind).toBe('project');
     expect(args.workingDir).toBe('/host/proj');
   });
 
@@ -81,7 +80,6 @@ describe('buildDeviceLinkCreateArgs', () => {
     expect(args).toEqual({
       agentKind: 'codex',
       workingDir: '/host/repo',
-      workspaceKind: 'project',
       model: 'gpt-5.5',
       effort: 'high',
       permissionMode: 'auto',
@@ -148,7 +146,6 @@ describe('buildDeviceLinkCreateArgs', () => {
     });
     expect(args.id).toBe('session-preset-1');
     expect(args.workingDir).toBe('/host/repo/.xdt-worktrees/auto-x1');
-    expect(args.workspaceKind).toBe('project');
   });
 
   it('缺省 id 不出现在 args(非 worktree 流程由被控端自行生成)', () => {
@@ -165,23 +162,21 @@ describe('buildDeviceLinkCreateArgs', () => {
       fastMode: false,
     };
 
-    it('缺省 workingDir → workspaceKind 为 dialogue,且不带 workingDir 字段', () => {
+    it('缺省 workingDir → 按对话建,且不带 workingDir 字段', () => {
       const args = buildDeviceLinkCreateArgs(noDir);
-      expect(args.workspaceKind).toBe('dialogue');
       expect('workingDir' in args).toBe(false);
     });
 
     it('空串 / 纯空白 workingDir 同样落到 dialogue(不把脏值当真实路径送去被控端校验)', () => {
       for (const dir of ['', '   ', '\t']) {
         const args = buildDeviceLinkCreateArgs({ ...noDir, workingDir: dir });
-        expect(args.workspaceKind).toBe('dialogue');
         expect('workingDir' in args).toBe(false);
       }
     });
 
-    it('归属一致是双向的:两个字段同源派生,不可能出现「带目录却标 dialogue」', () => {
-      expect(buildDeviceLinkCreateArgs({ ...noDir, workingDir: '/host/proj' }).workspaceKind).toBe('project');
-      expect(buildDeviceLinkCreateArgs(noDir).workspaceKind).toBe('dialogue');
+    it('归属一致是双向的:有目录就带 workingDir,无目录就不带', () => {
+      expect(buildDeviceLinkCreateArgs({ ...noDir, workingDir: '/host/proj' }).workingDir).toBe('/host/proj');
+      expect('workingDir' in buildDeviceLinkCreateArgs(noDir)).toBe(false);
     });
 
     it('workingDir 两端去空白后透传(避免被控端 guard 因首尾空格判成不同目录)', () => {
@@ -194,7 +189,6 @@ describe('buildDeviceLinkCreateArgs', () => {
         extraDirs: ['/host/refs'],
         providerId: 'anthropic',
       });
-      expect(args.workspaceKind).toBe('dialogue');
       expect(args.extraDirs).toEqual(['/host/refs']);
       expect(args.providerId).toBe('anthropic');
     });
@@ -231,7 +225,6 @@ describe('buildProvisionalRemoteSession', () => {
       nowIso: NOW,
     });
     expect(row.workingDir).toBe('/peer/.cindy/dialogues/s-1');
-    expect(row.workspaceKind).toBe('dialogue');
   });
 
   it('运行配置照抄刚提交的 args,不另推一遍(否则临时行会和对端实际建的不一致)', () => {
@@ -247,7 +240,6 @@ describe('buildProvisionalRemoteSession', () => {
     expect(row.fastMode).toBe(true);
     expect(row.providerId).toBe('openai');
     expect(row.extraDirs).toEqual(['/peer/refs']);
-    expect(row.workspaceKind).toBe('project');
   });
 
   it('agentKind 转回本机形态(args 里是 maker-core 形态)', () => {
@@ -335,7 +327,6 @@ describe('resolveDeviceLinkSubmission', () => {
     });
     expect(args.providerId).toBe('anthropic');
     // 转调底层组装:归属一致的派生不受影响。
-    expect(args.workspaceKind).toBe('project');
     expect(args.workingDir).toBe('/peer/proj');
   });
 
@@ -393,7 +384,6 @@ describe('resolveDeviceLinkSubmission', () => {
       extraDirs: ['/peer/ref'],
       id: 'preset-id',
     });
-    expect(args.workspaceKind).toBe('dialogue');
     expect('workingDir' in args).toBe(false);
     expect(args.agentKind).toBe('codex');
     expect(args.extraDirs).toEqual(['/peer/ref']);

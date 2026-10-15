@@ -559,19 +559,18 @@ async function upsertLocalSession(summary: ClaudeCodeSessionSummary): Promise<'i
       total_token_usage, total_cost_usd, context_tokens, context_window, fast_mode,
       cleared_at, pinned_at, user_send_at, agent_kind, parent_session_id,
       forked_at_message_id, worktree_path, source, feishu_open_id, feishu_bot_app_id,
-      used_project_context, extra_dirs, workspace_kind, created_at, updated_at
+      used_project_context, extra_dirs, created_at, updated_at
     )
     VALUES (
       ?, ?, ?, ?, 'high', ?, ?, ?,
       ?, 0, 0, 0, 0,
       NULL, NULL, ?, 'cc', NULL,
       NULL, NULL, 'desktop', NULL, NULL,
-      0, '[]', 'project', ?, ?
+      0, '[]', ?, ?
     )
     ON CONFLICT(id) DO UPDATE SET
       title = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.title ELSE sessions.title END,
       working_dir = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.working_dir ELSE sessions.working_dir END,
-      workspace_kind = excluded.workspace_kind,
       model = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.model ELSE sessions.model END,
       permission_mode = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.permission_mode ELSE sessions.permission_mode END,
       sdk_session_id = excluded.sdk_session_id,

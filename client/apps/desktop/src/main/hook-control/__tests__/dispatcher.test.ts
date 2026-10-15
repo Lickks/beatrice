@@ -1543,7 +1543,6 @@ describe('dispatcher 核心语义', () => {
     expect(fr.calls[0]).toMatchObject({
       sessionId: ack.sessionId,
       isNew: true,
-      workspaceKind: 'dialogue',
       workspaceAlias: 'chat',
     });
     expect(dd.allocated).toEqual([fr.calls[0].workingDir]);
@@ -1607,7 +1606,6 @@ describe('dispatcher 核心语义', () => {
     expect(c.last('task.ack')?.payload.result).toBe('accepted');
     expect(fr.calls[0]).toMatchObject({
       isNew: true,
-      workspaceKind: 'dialogue',
       workspaceAlias: 'chat',
     });
     expect(fr.calls[0].workingDir).not.toBe(staleDir);
@@ -1642,7 +1640,6 @@ describe('dispatcher 核心语义', () => {
     expect(c.last('task.ack')?.payload.result).toBe('accepted');
     expect(fr.calls[0]).toMatchObject({
       isNew: true,
-      workspaceKind: 'dialogue',
       workspaceAlias: 'chat',
     });
     expect(isPathWithin(DIALOGUE_ROOT, fr.calls[0].workingDir)).toBe(true);
@@ -1670,7 +1667,6 @@ describe('dispatcher 核心语义', () => {
     expect(c.last('task.ack')?.payload.result).toBe('accepted');
     expect(fr.calls[0]).toMatchObject({
       isNew: true,
-      workspaceKind: 'dialogue',
       workspaceAlias: 'chat',
     });
     expect(fr.calls[0].workingDir).not.toBe(staleDir);
@@ -3432,7 +3428,7 @@ describe('interaction.decision 路由', () => {
 });
 
 describe('内置「对话」伪目录(chat 保留别名)', () => {
-  it('chat 新建: 分配对话目录、不做 worktree、workspaceKind=dialogue、ack accepted', async () => {
+  it('chat 新建: 分配对话目录、不做 worktree、ack accepted', async () => {
     const dd = dialogueDep();
     const prepareWorktree = vi.fn();
     const { d, fr } = makeDispatcher({ dialogue: dd.dep, prepareWorktree });
@@ -3443,7 +3439,6 @@ describe('内置「对话」伪目录(chat 保留别名)', () => {
     expect(fr.calls).toHaveLength(1);
     const req = fr.calls[0];
     expect(req.isNew).toBe(true);
-    expect(req.workspaceKind).toBe('dialogue');
     expect(dd.allocated).toEqual([req.workingDir]);
     expect(isPathWithin(DIALOGUE_ROOT, req.workingDir)).toBe(true);
     expect(prepareWorktree).not.toHaveBeenCalled();

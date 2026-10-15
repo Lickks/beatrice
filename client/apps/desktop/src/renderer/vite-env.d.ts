@@ -132,7 +132,7 @@ interface DeviceLinkPresenceSnapshot {
 interface SessionSharePreview {
   title: string;
   agentKind: 'cc' | 'codex' | 'pi';
-  workspaceKind: 'project' | 'dialogue';
+  isDialogue: boolean;
   originalWorkingDir: string | null;
   exportedAt: string;
   appVersion: string;
@@ -941,7 +941,6 @@ interface PluginEnableState {
   projectOverride?: { enabled: boolean; workingDir: string } | null;
   userOverride?: { enabled: boolean } | null;
   globalOverride?: { enabled: boolean } | null;
-  collabWorkspaceKind?: 'project' | 'dialogue';
 }
 
 interface PluginEnableUpdateResult {
@@ -4236,7 +4235,6 @@ interface ElectronAPI {
       create: (body?: {
         id?: string;
         workingDir?: string;
-        workspaceKind?: import('@/lib/ccAgent.types').WorkspaceKind;
         model?: string;
         effort?: string;
         permissionMode?: string;
@@ -4267,7 +4265,6 @@ interface ElectronAPI {
         id: string,
         expected: {
           workingDir: string | null;
-          workspaceKind: import('@/lib/ccAgent.types').WorkspaceKind;
           remoteHostId: string | null;
         },
       ) => Promise<import('@/lib/ccAgent.types').Session | null>;
@@ -4276,7 +4273,6 @@ interface ElectronAPI {
         patch: {
           title?: string;
           workingDir?: string;
-          workspaceKind?: import('@/lib/ccAgent.types').WorkspaceKind;
           model?: string;
           effort?: string;
           permissionMode?: string;
@@ -4463,7 +4459,6 @@ interface ElectronAPI {
           cwd: string;
           updatedAt: string;
           archived: boolean;
-          workspaceKind: import('@/lib/ccAgent.types').WorkspaceKind;
           sidebarBucket: 'project' | 'dialogue';
           projectDir: string | null;
         }>;
@@ -6185,7 +6180,6 @@ interface ElectronAPI {
       getState: (
         id: string,
         workingDir?: string,
-        workspaceKind?: string | null,
       ) => Promise<PluginEnableState>;
       setEnabled: (id: string, enabled: boolean) => Promise<PluginEnableUpdateResult>;
       clearEnabled: (id: string) => Promise<PluginEnableUpdateResult>;

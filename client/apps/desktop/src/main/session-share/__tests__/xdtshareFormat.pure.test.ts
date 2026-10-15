@@ -7,6 +7,7 @@ import {
   decodeXdtshareHeader,
   encodeEncryptedHeader,
   encodePlainHeader,
+  isDialogueManifest,
   looksLikeZip,
   validateManifest,
 } from '../xdtshareFormat.pure.js';
@@ -20,7 +21,6 @@ function validManifest(): Record<string, unknown> {
     exportedAt: '2026-07-04T00:00:00.000Z',
     agentKind: 'cc',
     title: 'test session',
-    workspaceKind: 'project',
     originalWorkingDir: '/Users/a/proj',
     sdkSessionIds: ['sid-1', 'sid-2'],
     activeSdkSessionId: 'sid-2',
@@ -114,6 +114,28 @@ describe('validateManifest', () => {
     expect(manifest.transcripts[1].path).toBeNull();
     expect(manifest.counts).toEqual({ messages: 3, media: 1 });
     expect('futureField' in manifest).toBe(false);
+  });
+
+  it('accepts manifests with or without the legacy workspaceKind field', () => {
+    const withLegacy = validateManifest({ ...validManifest(), workspaceKind: 'dialogue' });
+    expect('workspaceKind' in withLegacy).toBe(false);
+    expect(() => validateManifest({ ...validManifest(), workspaceKind: 'scratch' })).not.toThrow();
+    expect(() => validateManifest(validManifest())).not.toThrow();
+  });
+
+  it('derives dialogue from originalWorkingDir, not from the legacy field', () => {
+    const dialogueDirs = [
+      null,
+      'awb://default',
+      '/Users/a/Library/Application Support/x/dialogues/2026-06-16/14ad7035-b7aa',
+      'C:\\Users\\a\\dialogues\\2026-06-16\\abc',
+    ];
+    for (const originalWorkingDir of dialogueDirs) {
+      expect(isDialogueManifest({ originalWorkingDir })).toBe(true);
+    }
+    for (const originalWorkingDir of ['/Users/a/proj', 'awb://myws', '/data/2026-06-16/proj']) {
+      expect(isDialogueManifest({ originalWorkingDir })).toBe(false);
+    }
   });
 
   it('accepts Pi manifests without relabeling the agent', () => {

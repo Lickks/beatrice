@@ -142,7 +142,7 @@ export interface ProjectsSectionProps {
   /** 已经按 filter.projects 过滤后、仅会被渲染的 Project 子集。 */
   projects: ProjectNodeData[];
   /**
-   * 无项目归属(workspaceKind dialogue)的可见会话(D 期混排)。
+   * 无项目归属(对话)的可见会话(D 期混排)。
    * 与项目行按同一口径混排;「对话归为一组」开启时收进对话组行。
    */
   dialogues: Session[];

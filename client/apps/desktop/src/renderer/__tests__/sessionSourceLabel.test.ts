@@ -24,7 +24,6 @@ function s(partial: Partial<Session>): Session {
     userId: 'u',
     title: partial.title ?? `t${seq}`,
     workingDir: partial.workingDir ?? null,
-    workspaceKind: partial.workspaceKind ?? 'project',
     model: 'm',
     effort: 'medium' as Session['effort'],
     permissionMode: 'default' as Session['permissionMode'],
@@ -73,42 +72,42 @@ function projectNodeFor(session: Session, displayName: string): ProjectNode {
 
 describe('buildSessionSourceLabelMap', () => {
   it('does not label standalone dialogue sessions', () => {
-    const d = s({ id: 'd1', workspaceKind: 'dialogue' });
+    const d = s({ id: 'd1' });
     const map = buildSessionSourceLabelMap([d], []);
     expect(map.has('d1')).toBe(false);
   });
 
   it('uses the matching ProjectNode displayName for a project session', () => {
-    const p = s({ id: 'p1', workspaceKind: 'project', workingDir: '/home/me/repo-a' });
+    const p = s({ id: 'p1', workingDir: '/home/me/repo-a' });
     const node = projectNodeFor(p, 'parent/repo-a');
     const map = buildSessionSourceLabelMap([p], [node]);
     expect(map.get('p1')).toBe('parent/repo-a');
   });
 
   it('falls back to POSIX workingDir basename when no ProjectNode matches', () => {
-    const p = s({ id: 'p2', workspaceKind: 'project', workingDir: '/home/me/my-proj' });
+    const p = s({ id: 'p2', workingDir: '/home/me/my-proj' });
     const map = buildSessionSourceLabelMap([p], []);
     expect(map.get('p2')).toBe('my-proj');
   });
 
   it('falls back to Windows workingDir basename (backslash separator)', () => {
-    const p = s({ id: 'p3', workspaceKind: 'project', workingDir: 'D:\\code\\win-proj' });
+    const p = s({ id: 'p3', workingDir: 'D:\\code\\win-proj' });
     const map = buildSessionSourceLabelMap([p], []);
     expect(map.get('p3')).toBe('win-proj');
   });
 
-  it('does not inject a label when a project session has no workingDir', () => {
-    const p = s({ id: 'p4', workspaceKind: 'project', workingDir: null });
+  it('does not inject a label when a session has no workingDir', () => {
+    const p = s({ id: 'p4', workingDir: null });
     const map = buildSessionSourceLabelMap([p], []);
     expect(map.has('p4')).toBe(false);
   });
 
   it('handles a mixed batch, only injecting resolvable project sources', () => {
-    const d = s({ id: 'm-d', workspaceKind: 'dialogue' });
-    const named = s({ id: 'm-named', workspaceKind: 'project', workingDir: '/x/named-proj' });
+    const d = s({ id: 'm-d' });
+    const named = s({ id: 'm-named', workingDir: '/x/named-proj' });
     const node = projectNodeFor(named, 'named-proj');
-    const fallback = s({ id: 'm-fb', workspaceKind: 'project', workingDir: '/x/fallback-proj' });
-    const empty = s({ id: 'm-empty', workspaceKind: 'project', workingDir: null });
+    const fallback = s({ id: 'm-fb', workingDir: '/x/fallback-proj' });
+    const empty = s({ id: 'm-empty', workingDir: null });
 
     const map = buildSessionSourceLabelMap([d, named, fallback, empty], [node]);
 

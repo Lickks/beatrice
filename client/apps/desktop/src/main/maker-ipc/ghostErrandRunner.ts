@@ -30,6 +30,7 @@ import type {
 } from '../beatrice-brain/errandSlot.js';
 import type { GhostErrandConfig } from '../beatrice-brain/errandPrefsStore.js';
 import { observeHookTurn, type ObservableSession } from '../hook-control/turnObserver.js';
+import { isDialogueWorkdir } from '../../shared/awbProfile.js';
 
 /** turn 收口的兜底超时(25 分钟:低于管子 30 分钟天花板,给交卷留余量)。 */
 const DEFAULT_TURN_TIMEOUT_MS = 25 * 60_000;
@@ -45,7 +46,6 @@ export interface GhostErrandSessionRow {
   model: string;
   permissionMode: string;
   workingDir: string | null;
-  workspaceKind: string;
 }
 
 export interface GhostErrandRunnerDeps {
@@ -128,6 +128,7 @@ export function createGhostErrandRunner(deps: GhostErrandRunnerDeps): GhostErran
 
   /** 既有会话还能不能当这单的干活间:关键配置(agent/权限档/目录)变了就换新间。 */
   const sessionMatchesConfig = (
+    sessionId: string,
     row: GhostErrandSessionRow,
     cfg: GhostErrandConfig,
     permissionMode: GhostErrandPermissionMode,
@@ -140,8 +141,8 @@ export function createGhostErrandRunner(deps: GhostErrandRunnerDeps): GhostErran
     // dialogue)就换新间;这单不要目录:旧的 project 间不再复用,回到
     // 专属 dialogue 间。
     if (effectiveDir) {
-      if (row.workspaceKind !== 'project' || row.workingDir !== effectiveDir) return false;
-    } else if (row.workspaceKind !== 'dialogue') {
+      if (row.workingDir !== effectiveDir) return false;
+    } else if (!isDialogueWorkdir(row.workingDir, sessionId)) {
       return false;
     }
     return true;
@@ -175,7 +176,7 @@ export function createGhostErrandRunner(deps: GhostErrandRunnerDeps): GhostErran
     let sessionId = deps.readSessionId(request.ghostId, sessionKey);
     if (sessionId) {
       const row = await deps.getSessionRow(sessionId);
-      if (!row || !sessionMatchesConfig(row, cfg, permissionMode, effectiveDir)) {
+      if (!row || !sessionMatchesConfig(sessionId, row, cfg, permissionMode, effectiveDir)) {
         // 旧间不可用/配置已变:解除映射换新间(旧会话留在侧边栏,历史可查)。
         deps.writeSessionId(request.ghostId, null, sessionKey);
         sessionId = null;

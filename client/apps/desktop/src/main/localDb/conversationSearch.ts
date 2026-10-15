@@ -364,7 +364,6 @@ function sessionSummaryFromRow(
     id: row.id,
     title: row.title,
     workingDir: row.workingDir,
-    workspaceKind: row.workspaceKind,
     agentKind: normalizeDbAgentKind(row.agentKind),
     status: row.status,
     source: row.source,

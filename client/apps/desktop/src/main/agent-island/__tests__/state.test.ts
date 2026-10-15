@@ -815,7 +815,6 @@ describe('Agent Island display state', () => {
         sessionId: 's1',
         agentKind: 'codex',
         workingDir: '/Users/alice/Library/Application Support/xdt-maker/dialogues/2026-06-16/14ad7035-b7aa-4f5d-bc9f-6e39cffdd9ea',
-        workspaceKind: 'dialogue',
       },
       '/goal 测试一下是不是支持目标模式',
       1_000,
@@ -824,7 +823,6 @@ describe('Agent Island display state', () => {
       sessionId: 's1',
       title: '目标模式测试',
       workingDir: '/Users/alice/Library/Application Support/xdt-maker/dialogues/2026-06-16/14ad7035-b7aa-4f5d-bc9f-6e39cffdd9ea',
-      workspaceKind: 'dialogue',
     }, 1_100);
 
     const display = buildAgentIslandDisplayState(state, 1_150);

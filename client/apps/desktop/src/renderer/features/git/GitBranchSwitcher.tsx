@@ -32,7 +32,7 @@ import { GitGraphDialog } from './GitGraphDialog';
 interface GitBranchSwitcherProps {
   sessionId: string | null;
   label: string;
-  workspaceKind?: string | null;
+  isDialogue?: boolean;
   remoteHostId?: string | null;
   deviceLinkDeviceId?: string | null;
   canWrite?: boolean;
@@ -48,7 +48,7 @@ interface GitBranchSwitcherProps {
 export function GitBranchSwitcher({
   sessionId,
   label,
-  workspaceKind,
+  isDialogue,
   remoteHostId,
   deviceLinkDeviceId,
   canWrite = true,
@@ -70,7 +70,7 @@ export function GitBranchSwitcher({
   const agentRunning = sessionId ? runningSnapshot.get(sessionId)?.isRunning === true : false;
   const offerSwitch = canOfferGitBranchSwitch({
     sessionId,
-    workspaceKind,
+    isDialogue,
     remoteHostId,
     deviceLinkDeviceId,
     awbRemote: isAwbRemoteHostId(remoteHostId),

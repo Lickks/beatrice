@@ -105,7 +105,6 @@ function sessionRow(id: string, patch: Record<string, unknown> = {}) {
     id,
     title: id,
     workingDir: '/repo',
-    workspaceKind: 'project',
     model: 'sonnet',
     effort: null,
     permissionMode: null,

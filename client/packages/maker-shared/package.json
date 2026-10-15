@@ -18,6 +18,7 @@
     "./client-endpoints": "./src/clientEndpoints.ts",
     "./composer-palette": "./src/composerPalette.ts",
     "./device-list": "./src/deviceList.ts",
+    "./dialogue-workdir": "./src/dialogueWorkdir.ts",
     "./device-link-contract": "./src/deviceLinkContract.ts",
     "./device-responsiveness": "./src/deviceResponsiveness.ts",
     "./error-redaction": "./src/errorRedaction.ts",

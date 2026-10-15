@@ -454,7 +454,6 @@ describe('ConversationSearchBox live search', () => {
             // main 返回的 summary 仍是**原始存储值**(投影只发生在渲染这一刻)。
             title: 'New Maker',
             workingDir: '/repo-a',
-            workspaceKind: 'project',
             agentKind: 'cc',
             status: 'active',
             userSendAt: null,

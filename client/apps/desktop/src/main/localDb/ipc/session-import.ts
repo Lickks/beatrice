@@ -31,7 +31,7 @@ import {
   normalizeWorkingDirForStorage,
 } from '../../../shared/workingDir.js';
 import { resolveAwbWorkspaceTarget } from '../../../shared/awbWorkspaceTarget.js';
-import { AWB_DEFAULT_WORKDIR } from '../../../shared/awbProfile.js';
+import { AWB_DEFAULT_WORKDIR, isDialogueWorkdir } from '../../../shared/awbProfile.js';
 import { importLocalFolderAsWorkspace } from '../../awb/importLocalFolder.js';
 import { placeImportedSessionOnServer } from '../../awb/importedSessionResume.js';
 
@@ -48,7 +48,6 @@ interface ImportCandidate {
   cwd: string;
   updatedAt: string;
   archived: boolean;
-  workspaceKind: 'project' | 'dialogue';
   sidebarBucket: SidebarBucket;
   projectDir: string | null;
 }
@@ -220,7 +219,7 @@ export function registerSessionImportIpc(): void {
     const scan = await scanExternalCodexSessions();
     const ids = scan.candidates
       .filter((item) => (
-        item.workspaceKind === 'project' &&
+        !item.projectless &&
         !isManagedDialogueWorkingDir(item.cwd) &&
         isSameOrChildWorkingDir(item.cwd, projectDir)
       ))
@@ -375,7 +374,6 @@ async function convertImportedSessionToAwb(
      SET agent_kind = ?,
          remote_host_id = ?,
          working_dir = ?,
-         workspace_kind = ?,
          model = ?,
          effort = ?,
          permission_mode = ?,
@@ -386,7 +384,6 @@ async function convertImportedSessionToAwb(
       fromDbKind,
       target.remoteHostId,
       item.workingDir,
-      target.workspaceKind,
       applyDefaults ? (defaults.model ?? row.model) : row.model,
       applyDefaults ? defaults.effort : row.effort,
       applyDefaults ? defaults.permissionMode : row.permissionMode,
@@ -409,14 +406,13 @@ async function runSessionImportScan(): Promise<SessionImportScanResult> {
     scanExternalCodexSessions(),
     scanExternalClaudeCodeSessions(),
   ]);
-  const existingSdkSessionKinds = await readExistingSdkSessionKinds();
+  const existingSdkSessionKeys = await readExistingSdkSessionKeys();
   let existingCount = 0;
   let managedDialogueCount = 0;
 
   const candidates: ImportCandidate[] = [
     ...codex.candidates.flatMap((item): ImportCandidate[] => {
-      const existingKind = existingSdkSessionKinds.get(`codex:${item.id}`);
-      if (existingKind === item.workspaceKind) {
+      if (existingSdkSessionKeys.has(`codex:${item.id}`)) {
         existingCount += 1;
         return [];
       }
@@ -437,18 +433,16 @@ async function runSessionImportScan(): Promise<SessionImportScanResult> {
         cwd,
         updatedAt: new Date(item.updatedAt).toISOString(),
         archived: item.archived,
-        workspaceKind: item.workspaceKind,
-        sidebarBucket: item.workspaceKind,
-        projectDir: item.workspaceKind === 'project' ? projectDir : null,
+        sidebarBucket: item.projectless ? 'dialogue' : 'project',
+        projectDir: item.projectless ? null : projectDir,
       }];
     }),
     ...claude.candidates.flatMap((item): ImportCandidate[] => {
-      const existingKind = existingSdkSessionKinds.get(`claude:${item.id}`);
-      // 同 sdk id 已有任何存活会话行(project 或 dialogue)都不再出候选:分享导入
+      // 同 sdk id 已有任何存活会话行(项目或对话)都不再出候选:分享导入
       // 的 dialogue 会话转录也落在 ~/.claude/projects 下且其内嵌 cwd 是 A 机路径,
       // 只拦 project 会让它变成「点了导入也没反应」的幽灵候选(写侧 upsert 会
       // 因非 claude- 前缀行直接 skip)。
-      if (existingKind) {
+      if (existingSdkSessionKeys.has(`claude:${item.id}`)) {
         existingCount += 1;
         return [];
       }
@@ -467,7 +461,6 @@ async function runSessionImportScan(): Promise<SessionImportScanResult> {
         cwd,
         updatedAt: new Date(item.updatedAt).toISOString(),
         archived: item.archived,
-        workspaceKind: 'project',
         sidebarBucket: 'project',
         projectDir,
       }];
@@ -533,26 +526,21 @@ function normalizeImportDefaults(request: SessionImportRequest): NormalizedImpor
   };
 }
 
-async function readExistingSdkSessionKinds(): Promise<Map<string, 'project' | 'dialogue'>> {
+async function readExistingSdkSessionKeys(): Promise<Set<string>> {
   const rows = await getDbClient().query<{
     agentKind: string;
     sdkSessionId: string | null;
-    workspaceKind?: string | null;
   }>(`
-    SELECT
-      agent_kind AS agentKind,
-      sdk_session_id AS sdkSessionId,
-      workspace_kind AS workspaceKind
+    SELECT agent_kind AS agentKind, sdk_session_id AS sdkSessionId
     FROM sessions
     WHERE status != 'deleted'
       AND sdk_session_id IS NOT NULL
   `);
-  const out = new Map<string, 'project' | 'dialogue'>();
+  const out = new Set<string>();
   for (const row of rows) {
     if (!row.sdkSessionId) continue;
-    const workspaceKind = row.workspaceKind === 'dialogue' ? 'dialogue' : 'project';
-    if (row.agentKind === 'codex') out.set(`codex:${row.sdkSessionId}`, workspaceKind);
-    if (row.agentKind === 'cc') out.set(`claude:${row.sdkSessionId}`, workspaceKind);
+    if (row.agentKind === 'codex') out.add(`codex:${row.sdkSessionId}`);
+    if (row.agentKind === 'cc') out.add(`claude:${row.sdkSessionId}`);
   }
   return out;
 }
@@ -566,11 +554,10 @@ async function readCurrentProjectDirs(): Promise<Set<string>> {
     SELECT id, working_dir AS workingDir, user_send_at AS userSendAt
     FROM sessions
     WHERE source = 'desktop' AND status != 'deleted'
-      AND workspace_kind = 'project'
   `);
   const out = new Set<string>();
   for (const row of rows) {
-    if (row.userSendAt == null) continue;
+    if (row.userSendAt == null || isDialogueWorkdir(row.workingDir, row.id)) continue;
     const dir = normalizeWorkingDir(row.workingDir);
     if (dir) out.add(dir);
   }

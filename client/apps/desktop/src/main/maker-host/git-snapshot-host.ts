@@ -99,7 +99,6 @@ export function createGitSnapshotCoordinator(
       ((sessionId, context, opts) =>
         ensureProjectGitInitialized({
           workingDir: context.workingDir,
-          workspaceKind: context.workspaceKind,
           remoteHostId: context.remoteHostId,
           sessionId,
           autoSnapshotEnabled: opts.autoSnapshotEnabled,
@@ -111,7 +110,6 @@ export function createGitSnapshotCoordinator(
       return {
         workingDir: meta.workDir,
         agentKind: meta.agentKind as AgentKind,
-        workspaceKind: meta.workspaceKind,
         remoteHostId: meta.remoteHostId,
       };
     },

@@ -116,7 +116,6 @@ describe('GitSnapshotCoordinator', () => {
       getSessionContext: vi.fn().mockResolvedValue({
         workingDir: '/new-project',
         agentKind: 'codex',
-        workspaceKind: 'project',
         remoteHostId: null,
       }),
       detectRepoRoot: vi.fn()
@@ -135,7 +134,6 @@ describe('GitSnapshotCoordinator', () => {
       's1',
       expect.objectContaining({
         workingDir: '/new-project',
-        workspaceKind: 'project',
         remoteHostId: null,
       }),
       { autoSnapshotEnabled: true },

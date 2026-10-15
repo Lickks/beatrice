@@ -1,4 +1,5 @@
 import type { Session } from '@/lib/ccAgent.types';
+import { isDialogueSession } from '@/lib/sessionKind';
 
 import {
   projectIdentityKeyForSession,
@@ -8,7 +9,7 @@ import {
 
 type SidebarProjectSession = Pick<
   Session,
-  'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId' | 'workspaceKind'
+  'id' | 'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId' | 'sidebarAsDialogue'
 >;
 
 /**
@@ -37,7 +38,7 @@ export function isSessionInHiddenProject(
 ): boolean {
   // Dialogue tasks own a working directory too, but that directory is not a
   // user-added project and must never be hidden by a project tombstone.
-  if (session.workspaceKind === 'dialogue') return false;
+  if (isDialogueSession(session)) return false;
   const projectKey = projectIdentityKeyForSession(session);
   return projectKey != null && isProjectHidden(projectKey, hiddenProjectKeys, localPlatform);
 }
@@ -68,7 +69,7 @@ function isSessionInHiddenProjectComparisonSet(
   hiddenProjectComparisonKeys: ReadonlySet<string>,
   localPlatform: string,
 ): boolean {
-  if (session.workspaceKind === 'dialogue') return false;
+  if (isDialogueSession(session)) return false;
   return projectKeyComparisonSetHas(
     hiddenProjectComparisonKeys,
     projectIdentityKeyForSession(session),
@@ -141,7 +142,7 @@ export function sidebarSessionsWithHiddenProjectsAsDialogues(
       hiddenProjectComparisonKeys,
       localPlatform,
     )
-      ? { ...session, workspaceKind: 'dialogue' }
+      ? { ...session, sidebarAsDialogue: true }
       : session,
   );
 }

@@ -29,7 +29,7 @@ export function isReviewSessionSource(source: unknown): source is 'review' {
 // x: 共享 Beatrice X (Twitter) bot 派发并在本机执行的会话。
 // discord: IM 渠道自动建的会话——用户在 Discord 发消息后 desktop 同步可见。
 // dingtalk: 钉钉机器人私聊与群 lane 自动建的会话。
-// feishu: IM 渠道自动建的会话——落侧边栏「对话」分组(workspaceKind='dialogue')。
+// feishu: IM 渠道自动建的会话——落侧边栏「对话」分组(工作目录为对话目录)。
 // (2026-07-06 曾加入后按 Lizi 要求回退;2026-07-16 按 Lizi 要求重新加入,
 //  这次带 dialogue 归组,不再以 im-working-dir 聚成假项目组。)
 // scheduler / learn: 本机自动化会话,可见可点开看过程。

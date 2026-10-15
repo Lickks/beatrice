@@ -32,7 +32,6 @@ const CREATE_TABLES = [
       summary TEXT,
       provider_id TEXT,
       working_dir TEXT,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
       effort TEXT NOT NULL DEFAULT 'high',
       permission_mode TEXT NOT NULL DEFAULT 'ask',
@@ -256,8 +255,8 @@ async function setupSqlite(db: Database.Database): Promise<void> {
       id, title, working_dir, model, effort, permission_mode, status,
       sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
       context_window, fast_mode, cleared_at, pinned_at, user_send_at,
-      agent_kind, workspace_kind, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      agent_kind, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertMessageStmt = db.prepare(`
     INSERT INTO messages (id, client_id, session_id, role, content, created_at)
@@ -283,7 +282,6 @@ async function setupSqlite(db: Database.Database): Promise<void> {
         null,
         1_000 + i,
         'cc',
-        'project',
         1_000 + i,
         1_000 + i,
       );
@@ -314,8 +312,8 @@ async function setupViaExec(client: DbClient): Promise<void> {
         id, title, working_dir, model, effort, permission_mode, status,
         sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
         context_window, fast_mode, cleared_at, pinned_at, user_send_at,
-        agent_kind, workspace_kind, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        agent_kind, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         `s-${i}`,
         `Session ${i}`,
@@ -334,7 +332,6 @@ async function setupViaExec(client: DbClient): Promise<void> {
         null,
         1_000 + i,
         'cc',
-        'project',
         1_000 + i,
         1_000 + i,
       ],
@@ -378,7 +375,6 @@ function insertSession(db: DrizzleDb, prefix: string) {
       pinnedAt: null,
       userSendAt: null,
       agentKind: 'cc',
-      workspaceKind: 'project',
       createdAt: Date.now(),
       updatedAt: Date.now(),
     })

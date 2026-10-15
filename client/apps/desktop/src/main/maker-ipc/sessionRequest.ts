@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import type { AgentKind, CreateSessionOptions, WorkspaceKind } from '@cindy/maker-core';
+import type { AgentKind, CreateSessionOptions } from '@cindy/maker-core';
 
 import { requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
 
@@ -86,12 +86,6 @@ function readExplicitWorkingDir(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null;
 }
 
-function readWorkspaceKind(value: unknown): WorkspaceKind | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (value === 'project' || value === 'dialogue') return value;
-  throwIpcError('INVALID_PARAMS', `invalid workspaceKind: ${String(value)}`);
-}
-
 function readDialogueSessionId(value: unknown, createSessionId: (() => string) | undefined): string {
   if (value === undefined || value === null) {
     const id = createSessionId?.();
@@ -117,10 +111,8 @@ export function readCreateSessionOpts(
   const body = requireObject(input, 'createSession opts');
   const agentKind = readAgentKind(body.agentKind);
   const model = requireString(body.model, 'model');
-  const workspaceKind = readWorkspaceKind(body.workspaceKind);
   const explicitWorkingDir = readExplicitWorkingDir(body.workingDir);
-  const needsDialogueWorkspace =
-    workspaceKind === 'dialogue' && !explicitWorkingDir && !!deps.allocateDialogueWorkspace;
+  const needsDialogueWorkspace = !explicitWorkingDir && !!deps.allocateDialogueWorkspace;
   const id = needsDialogueWorkspace
     ? readDialogueSessionId(body.id, deps.createSessionId)
     : body.id;
@@ -140,7 +132,6 @@ export function readCreateSessionOpts(
     ...body,
     id,
     agentKind,
-    workspaceKind,
     workingDir,
     model,
   } as MakerSessionCreateOpts;

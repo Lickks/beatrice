@@ -7,7 +7,6 @@ import type { ReviewRunMeta } from '../../shared/reviewRun';
 import type { AgentTaskTerminalStatus } from '@cindy/maker-shared/agent-task';
 
 export type SessionStatus = 'active' | 'archived' | 'deleted';
-export type WorkspaceKind = 'project' | 'dialogue';
 export type DeviceLinkConnectionStatus = 'connected' | 'disconnected';
 
 /**
@@ -223,12 +222,8 @@ export interface Session {
   userId: string;
   title: string;
   workingDir: string | null;
-  /**
-   * 侧边栏/产品归属语义。
-   * - project: workingDir 是项目目录, 参与 Projects 分组。
-   * - dialogue: workingDir 只是对话运行/文件目录, 不参与 Projects 分组。
-   */
-  workspaceKind: WorkspaceKind;
+  /** 仅侧边栏展示用、不落库:该会话所属项目已被隐藏,按「对话」呈现(见 `isDialogueSession`)。 */
+  sidebarAsDialogue?: true;
   model: string;
   effort: Effort;
   permissionMode: PermissionMode;

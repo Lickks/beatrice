@@ -1127,11 +1127,9 @@ export function createCardActionHandler(
 
     let workingDir: string;
     let displayName: string;
-    let workspaceKind: 'project' | 'dialogue';
     if (kind === 'project') {
       workingDir = String(event.payload.workingDir ?? '');
       displayName = String(event.payload.displayName ?? workingDir);
-      workspaceKind = 'project';
       if (!workingDir) {
         log.warn('project:pick missing workingDir — ignoring');
         return;
@@ -1151,7 +1149,6 @@ export function createCardActionHandler(
     } else {
       workingDir = adapter.sessions.ensureWorkingDir(botContextId);
       displayName = projectUi.dialogueName;
-      workspaceKind = 'dialogue';
     }
 
     const target = await turnRunner.resolveRouteTarget(botContextId, event.senderId);
@@ -1160,9 +1157,9 @@ export function createCardActionHandler(
       return;
     }
     log.info(
-      `project switch session=...${target.row.id.slice(-8)} kind=${workspaceKind} sender=...${event.senderId.slice(-8)}`,
+      `project switch session=...${target.row.id.slice(-8)} kind=${kind} sender=...${event.senderId.slice(-8)}`,
     );
-    await switchSessionWorkingDir(target.row.id, workingDir, workspaceKind);
+    await switchSessionWorkingDir(target.row.id, workingDir);
     // 旧目录的 live session(含进行中 turn)必须丢弃 — 下一条消息在新目录重建。
     await turnRunner.disposeOneSession(target.row.id);
     await patchProjectCard(

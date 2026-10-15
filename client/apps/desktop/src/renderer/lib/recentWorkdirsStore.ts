@@ -4,7 +4,7 @@
  * 跟 sessionsStore 的设计同源(remount 命中 cache,避免空白帧),但只有单一
  * 数据视图(不分桶),所以实现简化:一个 cache 数组 + subscribe + ensure + refresh。
  *
- * 写入语义在 main 侧:每次成功创建一个 source='desktop' 且 workspaceKind='project'
+ * 写入语义在 main 侧:每次成功创建一个 source='desktop' 且工作目录是项目目录(非对话)
  * 的 session 都会 upsert 一条。renderer 侧唯一的写操作是 remove(用户在项目
  * 选择器里手动移除条目),删除后本地 patch cache,不整表重拉。
  *
@@ -119,7 +119,7 @@ export const recentWorkdirsStore = {
 
 if (typeof window !== 'undefined') {
   // session 新建 = 可能新增一条 recent_workdirs(只在 source='desktop' &&
-  // workspaceKind='project' 且 workingDir 非空时 main 端真的写),无脑重拉一次
+  // 工作目录是项目目录(非对话)时 main 端真的写),无脑重拉一次
   // 最便宜可靠 —— 表只有几行,IPC 开销可忽略。
   const sessionsPush = window.electronAPI?.localDb?.sessionsPush;
   if (sessionsPush) {

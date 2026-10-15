@@ -5,6 +5,7 @@ import type {
   RemoteScheduleStatus,
   RemoteTimestamp,
 } from './scheduleTypes';
+import { isDialogueWorkdir } from './dialogueWorkdir.js';
 import {
   presentationDate,
   presentationText,
@@ -366,14 +367,15 @@ function describeDestination(
   schedule: RemoteSchedule,
   localizer?: PresentationLocalizer,
 ): string {
-  if (schedule.workspaceKind === 'dialogue') {
-    return presentationText(localizer, 'devices.automations.presentation.schedule.dialogueWorkspace', '对话工作区');
-  }
-  if (!schedule.workingDir) {
+  const dir = schedule.workingDir?.trim() ?? '';
+  if (!dir && (schedule.targetSessionId || schedule.useWorktree)) {
     return presentationText(localizer, 'devices.automations.presentation.schedule.noDirectory', '未设置目录');
   }
-  const parts = schedule.workingDir.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? schedule.workingDir;
+  if (isDialogueWorkdir(dir)) {
+    return presentationText(localizer, 'devices.automations.presentation.schedule.dialogueWorkspace', '对话工作区');
+  }
+  const parts = dir.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? dir;
 }
 
 function describeRunSessionLabel(

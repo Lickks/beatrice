@@ -119,17 +119,16 @@ function stopWheel(e: React.WheelEvent) {
 
 export function ProjectChip({
   value,
-  workspaceKind,
+  isDialogue,
   onChange,
-  onChangeWorkspaceKind,
   projectOptions,
   disabled,
   onChangeDestination,
 }: {
   value: string;
-  workspaceKind: 'project' | 'dialogue';
+  /** 当前选的是「对话」而不是某个项目(由调用方按工作目录判定)。 */
+  isDialogue: boolean;
   onChange: (v: string) => void;
-  onChangeWorkspaceKind: (v: 'project' | 'dialogue') => void;
   projectOptions: readonly FolderPickerOption[];
   disabled?: boolean;
   onChangeDestination?: (v: Destination) => void;
@@ -137,21 +136,19 @@ export function ProjectChip({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const display = useMemo(() => {
-    if (workspaceKind === 'dialogue') return t(getProjectPickerEmptyLabelKey('dialogue'));
+    if (isDialogue) return t(getProjectPickerEmptyLabelKey('dialogue'));
     return getProjectPickerDisplayName(value, projectOptions) ?? t('newChat.folderPicker.selectProject');
-  }, [projectOptions, t, value, workspaceKind]);
+  }, [projectOptions, t, value, isDialogue]);
 
   const handleSelect = (path: string, source: 'project' | 'recent' | 'browse' | 'dialogue') => {
     if (source === 'dialogue') {
       // 产品模式:对话 = 绑 Server `default` 工作区;非产品保持空目录对话。
       const productDir = resolveProductDialogueWorkingDir(null);
-      onChangeWorkspaceKind('dialogue');
       onChange(productDir ?? '');
       onChangeDestination?.('local');
       return;
     }
     if (source !== 'project') addRecentFolder(path);
-    onChangeWorkspaceKind('project');
     onChange(path);
     onChangeDestination?.('local');
   };
@@ -168,7 +165,7 @@ export function ProjectChip({
       collisionPadding={16}
     >
       <ChipButton
-        icon={workspaceKind === 'dialogue' ? <MessageCircle size={14} /> : <Folder size={14} />}
+        icon={isDialogue ? <MessageCircle size={14} /> : <Folder size={14} />}
         label={display}
         active={open}
         disabled={disabled}

@@ -576,8 +576,8 @@ describe('Shared create project picker', () => {
     expect(addRemoteProjectDialogSource).toContain('sourceGroupDevice');
     expect(addRemoteProjectDialogSource).not.toContain('res.hosts.filter((h) => h.autoConnect)');
     // 归属一致:device-link 建会话参数只经 resolveDeviceLinkSubmission 组装(它内部转调
-    // buildDeviceLinkCreateArgs 派生 workspaceKind),行为由 deviceLinkCreateArgs.test.ts 断言;
-    // 此处锁「route 确实经那个唯一入口」,防有人再内联错 workspaceKind 或绕过来源校准。
+    // buildDeviceLinkCreateArgs 组装),行为由 deviceLinkCreateArgs.test.ts 断言;
+    // 此处锁「route 确实经那个唯一入口」,防有人再内联错 workingDir 或绕过来源校准。
     expect(newMakerDraftRouteSource).toContain('resolveDeviceLinkSubmission({');
     // 组件不得直接调底层组装函数 —— 那样就绕开了来源校准这一步(第 25 轮缺陷的形状)。
     expect(newMakerDraftRouteSource).not.toContain('buildDeviceLinkCreateArgs({');
@@ -1247,7 +1247,7 @@ describe('Shared create project picker', () => {
     expect(newMakerDraftRouteSource).not.toContain('mergeDeviceSessions(');
     expect(newMakerDraftRouteSource).not.toContain('buildProvisionalRemoteSession(');
     // 两处都得把实际提交的 args 交给 handoff:临时行按它组装,不各自再推一遍
-    // model / permission / workspaceKind。
+    // model / permission。
     for (const marker of ["logTag: 'draft send'", "logTag: 'draft goal'"]) {
       const callStart = newMakerDraftRouteSource.lastIndexOf(
         'commitRemoteSessionHandoff({',
@@ -1506,7 +1506,7 @@ describe('Shared create project picker', () => {
     // 用 merge 而非 set:不能把该设备已缓存的其它会话冲掉。
     expect(remoteSessionHandoffSource).toContain('remoteProjectsStore.mergeDeviceSessions(');
     expect(remoteSessionHandoffSource).not.toContain('setDeviceSessions(');
-    // 临时行按**实际提交的** args 组装,不再推一遍 model / permission / workspaceKind。
+    // 临时行按**实际提交的** args 组装,不再推一遍 model / permission。
     expect(remoteSessionHandoffSource).toContain('args: p.createArgs,');
   });
 

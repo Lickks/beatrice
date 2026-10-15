@@ -7,6 +7,7 @@ export * from './commandIntent.js';
 export * from './commandDisplay.js';
 export * from './composerPalette.js';
 export * from './deviceList.js';
+export * from './dialogueWorkdir.js';
 export * from './fileBrowser.js';
 export * from './fileBrowserGrid.js';
 export * from './filePreview.js';

@@ -56,7 +56,7 @@ function normalizeScriptConfig(
 }
 
 function validateScheduleExecutionShape(
-  schedule: Pick<Schedule, 'executionMode' | 'scriptConfig' | 'workspaceKind' | 'workingDir' | 'useWorktree' | 'targetSessionId' | 'persistentSession' | 'prompt' | 'silentWhenIdle' | 'modelAgentKind' | 'model'>,
+  schedule: Pick<Schedule, 'executionMode' | 'scriptConfig' | 'workingDir' | 'useWorktree' | 'targetSessionId' | 'persistentSession' | 'prompt' | 'silentWhenIdle' | 'modelAgentKind' | 'model'>,
   opts: { checkAgentPrompt: boolean } = { checkAgentPrompt: true },
 ): void {
   if (schedule.modelAgentKind != null) {
@@ -77,7 +77,7 @@ function validateScheduleExecutionShape(
   if (!schedule.scriptConfig?.command.trim()) {
     throw new Error('script execution requires a non-empty command');
   }
-  if (schedule.workspaceKind !== 'project' || !schedule.workingDir?.trim()) {
+  if (!schedule.workingDir?.trim() || /^(awb:\/\/)?default(\/|$)/.test(schedule.workingDir.trim())) {
     throw new Error('script execution requires a local project workspace');
   }
   // ssh:// 项目代码在远程机器上,Server 侧只有一个空 scratch 工作区,两边都不是
@@ -109,7 +109,7 @@ export interface SchedulerOptions {
   /**
    * 判定一个 workingDir 是否是宿主 app 管理的对话工作区目录(实现细节路径,
    * 不应被当成用户项目)。由 host 注入 —— 引擎不感知 userData 等平台路径。
-   * 命中时 create/update 会把任务归一成对话任务(清 workingDir + workspaceKind='dialogue')。
+   * 命中时 create/update 会把任务归一成对话任务(清 workingDir)。
    */
   isManagedWorkspaceDir?: (dir: string) => boolean;
   /**
@@ -422,15 +422,15 @@ export class Scheduler extends EventEmitter {
    * workingDir 指向 app 管理的对话工作区时归一成对话任务。
    * agent 在对话里建/改任务时常把自己的 cwd(对话的随机管理目录)当 workingDir
    * 传进来 —— 这个目录是实现细节,按 project 对待会让任务与生成的会话错误地
-   * 归入项目分组。命中时清掉 workingDir(runner 每次 fire 另行分配)并强制
-   * workspaceKind='dialogue'。create 与 update 共用。
+   * 归入项目分组。命中时清掉 workingDir(runner 每次 fire 另行分配)。
+   * create 与 update 共用。
    */
   private normalizeManagedWorkingDir<
-    T extends { workingDir?: string; workspaceKind?: Schedule['workspaceKind'] },
+    T extends { workingDir?: string },
   >(input: T): T {
     const dir = (input.workingDir ?? '').trim();
     if (!dir || !this.isManagedWorkspaceDir?.(dir)) return input;
-    return { ...input, workingDir: undefined, workspaceKind: 'dialogue' };
+    return { ...input, workingDir: undefined };
   }
 
   async start(): Promise<void> {
@@ -1301,19 +1301,9 @@ export class Scheduler extends EventEmitter {
           ? now + input.intervalMs
           : nextCronOrMonthlyFire(input.cronExpr, now, input.timezone);
     }
-    // 未显式传 workspaceKind 时按目标推断:非 heartbeat、不开 worktree、也没给
-    // workingDir → 视为对话任务(runner 分配 app 管理的工作区,会话归入"对话"分组)。
-    // MCP / 对话路径创建的任务通常不带 workspaceKind,此前一律落成 'project'
-    // 却没有目录,UI 归组与 fire 行为都不自洽。
-    const inferredWorkspaceKind: Schedule['workspaceKind'] =
-      input.workspaceKind ??
-      (!input.targetSessionId && !input.useWorktree && !(input.workingDir ?? '').trim()
-        ? 'dialogue'
-        : 'project');
     const schedule: Schedule = {
       id,
       ...input,
-      workspaceKind: inferredWorkspaceKind,
       // null(JSON 边界的"清空"表达)归一成 undefined,Schedule 内存形态只有两态
       preRunHook: input.preRunHook ?? undefined,
       executionMode: input.executionMode ?? 'agent',
@@ -1357,17 +1347,6 @@ export class Scheduler extends EventEmitter {
 
   private async updateUnlocked(id: string, patch: UpdateScheduleInput): Promise<Schedule> {
     patch = this.normalizeManagedWorkingDir(patch);
-    // patch 显式给了真实 workingDir 而未指明 workspaceKind 时,同步翻成 project
-    // (与 create 的推断对称)—— 否则 dialogue 任务被改了目录后仍是 dialogue,
-    // 下次 fire 会忽略新目录、照走管理工作区分配,显式设置被静默丢弃。
-    // (managed 目录已在上面被归一清掉,走不到这里。)
-    if (
-      patch.workspaceKind === undefined &&
-      typeof patch.workingDir === 'string' &&
-      patch.workingDir.trim() !== ''
-    ) {
-      patch = { ...patch, workspaceKind: 'project' };
-    }
     const now = this.clock.now();
     const updates = { ...patch, updatedAt: now } as Partial<Schedule>;
     if (Object.prototype.hasOwnProperty.call(patch, 'scriptConfig')) {

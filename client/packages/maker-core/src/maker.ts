@@ -509,7 +509,6 @@ export class Maker {
           workDir: opts.workingDir,
           title: opts.title ?? DEFAULT_DRAFT_SESSION_TITLE,
           model: opts.model,
-          workspaceKind: opts.workspaceKind,
           effort: opts.effort,
           permissionMode: opts.permissionMode,
           fastMode: opts.fastMode,

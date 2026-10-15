@@ -695,7 +695,6 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
   sessionId: string;
   title: string | null;
   workingDir: string | null;
-  workspaceKind: string | null;
   status: 'active' | 'archived';
 }> {
   const payload = asRecord(args, 'sessions.setStatus args');
@@ -707,17 +706,16 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
     throw invalidArgs(`invalid status: ${status}`);
   }
   const selectSession = db.prepare(
-    'SELECT id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, status FROM sessions WHERE id = ? LIMIT 1',
+    'SELECT id, title, working_dir AS workingDir, status FROM sessions WHERE id = ? LIMIT 1',
   );
   const updateSession = db.prepare(
-    'UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind',
+    'UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir',
   );
   const transaction = db.transaction(() => {
     const applied: Array<{
       sessionId: string;
       title: string | null;
       workingDir: string | null;
-      workspaceKind: string | null;
       status: 'active' | 'archived';
     }> = [];
     const now = Date.now();
@@ -732,7 +730,7 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
         });
       }
       const updated = updateSession.get(status, now, sessionId) as
-        | { id: string; title: string | null; workingDir: string | null; workspaceKind: string | null }
+        | { id: string; title: string | null; workingDir: string | null }
         | undefined;
       if (!updated) {
         throw Object.assign(new Error(`Session 不存在: ${sessionId}`), { code: 'NOT_FOUND' });
@@ -741,7 +739,6 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
         sessionId: updated.id,
         title: updated.title,
         workingDir: updated.workingDir,
-        workspaceKind: updated.workspaceKind,
         status,
       });
     }
@@ -751,7 +748,6 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
     sessionId: string;
     title: string | null;
     workingDir: string | null;
-    workspaceKind: string | null;
     status: 'active' | 'archived';
   }>;
 }
@@ -1486,10 +1482,10 @@ function forkSession(db: Database.Database, args: unknown): { messageCount: numb
         id, title, working_dir, model, provider_id, effort, permission_mode, status,
         sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
         context_window, fast_mode, cleared_at, pinned_at, user_send_at,
-        agent_kind, workspace_kind, codex_history_has_product_prompt,
+        agent_kind, codex_history_has_product_prompt,
         parent_session_id, forked_at_message_id, remote_host_id, extra_dirs,
         created_at, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       expectString(newSession.id, 'newSession.id'),
       expectString(newSession.title, 'newSession.title'),
@@ -1509,7 +1505,6 @@ function forkSession(db: Database.Database, args: unknown): { messageCount: numb
       nullableNumber(newSession.pinnedAt),
       nullableNumber(newSession.userSendAt),
       expectString(newSession.agentKind, 'newSession.agentKind'),
-      expectString(newSession.workspaceKind, 'newSession.workspaceKind'),
       newSession.codexHistoryHasProductPrompt == null
         ? null
         : newSession.codexHistoryHasProductPrompt
@@ -1601,11 +1596,11 @@ function sessionImportShare(db: Database.Database, args: unknown): { messageCoun
   const orca = payload.orca == null ? null : asRecord(payload.orca, 'orca');
   const insertSession = db.prepare(
     `INSERT INTO sessions (
-      id, title, working_dir, workspace_kind, worktree_path, model, effort, permission_mode, provider_id, status,
+      id, title, working_dir, worktree_path, model, effort, permission_mode, provider_id, status,
       sdk_session_id, total_token_usage, total_cost_usd, context_tokens, context_window,
       fast_mode, plan_mode_enabled, agent_kind, orca_role, source, extra_dirs,
       codex_history_has_product_prompt, cleared_at, user_send_at, created_at, updated_at
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   );
   const insertMessage = db.prepare(
     `INSERT INTO messages
@@ -1627,7 +1622,6 @@ function sessionImportShare(db: Database.Database, args: unknown): { messageCoun
       sessionId,
       expectString(rawSession.title, 'session.title'),
       nullableString(rawSession.workingDir),
-      expectString(rawSession.workspaceKind, 'session.workspaceKind'),
       nullableString(rawSession.worktreePath),
       expectString(rawSession.model, 'session.model'),
       expectString(rawSession.effort, 'session.effort'),

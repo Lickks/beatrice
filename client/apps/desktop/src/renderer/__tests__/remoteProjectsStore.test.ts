@@ -28,7 +28,6 @@ function mk(id: string, partial: Partial<Session> = {}): Session {
     userId: 'u',
     title: partial.title ?? id,
     workingDir: partial.workingDir ?? `/proj/${id}`,
-    workspaceKind: 'project',
     model: partial.model ?? 'gpt-5.4',
     effort: (partial.effort ?? 'medium') as Session['effort'],
     permissionMode: (partial.permissionMode ?? 'default') as Session['permissionMode'],

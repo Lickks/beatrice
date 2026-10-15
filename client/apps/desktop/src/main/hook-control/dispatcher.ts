@@ -166,11 +166,6 @@ export interface HookRunRequest {
    */
   permissionMode: string | null;
   /**
-   * 'dialogue' = 内置「对话」伪目录(chat)的新会话 —— runner 建会话时透传,
-   * 落侧边栏「对话」分组而非按目录聚成项目。仅 isNew 时有意义。
-   */
-  workspaceKind?: 'dialogue';
-  /**
    * 本次派发的目录别名(内置「对话」= chat)—— runner 据此查本地的目录模型
    * 来源偏好(workspaceProviderSourceStore)。缺省 = 老 server 未带 workspace。
    */
@@ -2085,7 +2080,6 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
         model,
         effort,
         permissionMode,
-        ...(isChat ? { workspaceKind: 'dialogue' as const } : {}),
         ...(effectiveWorkspace ? { workspaceAlias: effectiveWorkspace } : {}),
         title: buildHookSessionTitle(
           providerName,

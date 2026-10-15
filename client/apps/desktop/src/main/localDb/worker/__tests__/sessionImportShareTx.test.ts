@@ -10,7 +10,6 @@ function createTables(db: Database.Database): void {
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL DEFAULT 'New Maker',
       working_dir TEXT,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       worktree_path TEXT,
       model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
       effort TEXT NOT NULL DEFAULT 'high',
@@ -85,7 +84,6 @@ function validArgs() {
         id: 'new-session-1',
         title: '分享来的会话',
         workingDir: '/Users/b/proj',
-        workspaceKind: 'project',
         worktreePath: '/Users/b/proj/.xdt-worktrees/imp-1',
         model: 'claude-sonnet-4-6',
         effort: 'high',
@@ -316,16 +314,15 @@ describe('tx session.importShare', () => {
     const existing = validArgs().args.session;
     db.prepare(
       `INSERT INTO sessions (
-        id, title, working_dir, workspace_kind, worktree_path, model, effort, permission_mode,
+        id, title, working_dir, worktree_path, model, effort, permission_mode,
         provider_id, status, sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
         context_window, fast_mode, plan_mode_enabled, agent_kind, orca_role, source, extra_dirs,
         codex_history_has_product_prompt, cleared_at, user_send_at, created_at, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       'existing-session',
       '旧会话',
       existing.workingDir,
-      existing.workspaceKind,
       null,
       existing.model,
       existing.effort,
@@ -366,16 +363,15 @@ describe('tx session.importShare', () => {
     const existing = validArgs().args.session;
     db.prepare(
       `INSERT INTO sessions (
-        id, title, working_dir, workspace_kind, worktree_path, model, effort, permission_mode,
+        id, title, working_dir, worktree_path, model, effort, permission_mode,
         provider_id, status, sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
         context_window, fast_mode, plan_mode_enabled, agent_kind, orca_role, source, extra_dirs,
         codex_history_has_product_prompt, cleared_at, user_send_at, created_at, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       'existing-session',
       '旧会话',
       existing.workingDir,
-      existing.workspaceKind,
       null,
       existing.model,
       existing.effort,

@@ -151,7 +151,6 @@ export interface ForkSessionArgs {
     pinnedAt: number | null;
     userSendAt: number | null;
     agentKind: string;
-    workspaceKind: string;
     codexHistoryHasProductPrompt: boolean | null;
     parentSessionId: string | null;
     forkedAtMessageId: string | null;
@@ -431,7 +430,6 @@ export interface SessionsSetStatusResultItem {
   sessionId: string;
   title: string | null;
   workingDir: string | null;
-  workspaceKind: string | null;
   status: 'active' | 'archived';
 }
 
@@ -450,7 +448,6 @@ export interface SessionImportShareSessionRow {
   id: string;
   title: string;
   workingDir: string | null;
-  workspaceKind: string;
   /** 导入时勾选"在 worktree 中创建"产出的 worktree 路径快照;null = 未用 worktree。 */
   worktreePath: string | null;
   model: string;

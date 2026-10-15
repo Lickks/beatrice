@@ -185,15 +185,7 @@ export function claudeResumeSessionId(value: unknown): string | undefined {
   return s;
 }
 
-export function isAwbDefaultWorkdir(workdir: string | null | undefined): boolean {
-  const raw = (workdir ?? '').trim();
-  if (!raw) return false;
-  if (raw.startsWith('awb://')) {
-    const rest = raw.slice('awb://'.length).replace(/^\/+/, '');
-    return (rest.split(/[/\\]/)[0] || '') === 'default';
-  }
-  return raw === 'default';
-}
+export { isAwbDefaultWorkdir, isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 
 export function parseAwbWorkdir(workdir: string | null | undefined): string {
   const raw = (workdir ?? '').trim();

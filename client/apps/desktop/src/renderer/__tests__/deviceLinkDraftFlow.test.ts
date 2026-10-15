@@ -42,16 +42,15 @@ describe('#807 端到端状态迁移', () => {
     const d = getDraft();
     expect(d.deviceLinkDeviceId != null).toBe(true);
 
-    // 3) 建会话参数:无 workingDir → dialogue,且不带 workingDir
+    // 3) 建会话参数:无 workingDir → 按对话建,且不带 workingDir
     const args = buildDeviceLinkCreateArgs({
       agentKind: 'cc', workingDir: d.workingDir ?? undefined,
       model: 'm', effort: 'medium', permissionMode: 'auto', fastMode: false,
     });
-    expect(args.workspaceKind).toBe('dialogue');
     expect('workingDir' in args).toBe(false);
   });
 
-  it('选对端设备 → 再选它的项目 → 建出 project 参数,设备不丢', async () => {
+  it('选对端设备 → 再选它的项目 → 建出带项目目录的参数,设备不丢', async () => {
     const { getDraft, patchDraft } = await import('@/state/newMakerDraft');
     const { buildDeviceLinkCreateArgs } = await import('@/features/cc-agent/deviceLinkCreateArgs');
 
@@ -70,7 +69,6 @@ describe('#807 端到端状态迁移', () => {
       agentKind: 'cc', workingDir: d.workingDir ?? undefined,
       model: 'm', effort: 'medium', permissionMode: 'auto', fastMode: false,
     });
-    expect(args.workspaceKind).toBe('project');
     expect(args.workingDir).toBe('/host/proj');
   });
 

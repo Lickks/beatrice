@@ -11,7 +11,7 @@
  * 只附加 SDK handle。
  */
 
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { AgentKind, Effort, PermissionMode } from '@cindy/maker-core';
 import type { ProviderView } from '@cindy/model-providers';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
@@ -57,15 +57,6 @@ export interface ImSessionRow {
    * IM turn 启动前 hydrate 进 session-provider-store,保证按选中供应商路由。
    */
   providerId: string | null;
-  /**
-   * 该会话的归属分组。`dialogue` = 托管目录里的临时对话, 它的目录末段是内部
-   * 名字(UUID / `telegram-<botId>`), **不是项目名**。
-   *
-   * schema 里 workspaceKind 与路径是解耦的 —— 只比对目录等于不等于渠道托管目录
-   * 判不出来(接管一条 desktop 的 dialogue 会话时路径根本不是渠道自己那条)。
-   * 只读路径按需带出, 建会话路径不填(那时归属由 ns.workspaceKind 决定)。
-   */
-  workspaceKind?: 'project' | 'dialogue' | null;
 }
 
 export interface SessionModelRouteSnapshot {
@@ -125,75 +116,9 @@ export interface ImSessionRepo {
 export function createImSessionRepo(
   config: ImOrchestratorConfig,
   ns: ImSessionNamespace,
-  /**
-   * 该渠道是否开着 `/project`(见 ImChannelAdapter.projectSwitching)。
-   *
-   * 只有开着它的渠道, 「会话目录不等于渠道托管目录」才等价于「用户把它切进了项目」。
-   * 没开的渠道(微信等)只有一个托管目录, 而那个目录**可以被用户在设置页改掉** ——
-   * 已有会话按产品契约保留旧目录直到 `/new`, 于是新旧目录不等, 按路径推断会把一条
-   * 合法的对话会话误判成项目。这些渠道一律相信列里存的归属。
-   */
-  options: { projectSwitching?: boolean } = {},
 ): ImSessionRepo {
-  const pathImpliesProject = options.projectSwitching === true;
   function defaultEffortFor(modelId: string, agentKind: AgentKind = config.agentKind): Effort {
     return getImDefaultEffortFor(agentKind, modelId, config.effortOverrides);
-  }
-
-  /**
-   * 复活 / upsert 冲突分支里给 `workspaceKind` 用的 SET 片段。
-   *
-   * 渠道声明的归属分组只能校正**还留在渠道托管目录里**的行 —— 那种行的
-   * 'project' 是老版本留下的默认值, 刷成渠道真实归属是对的。但 `/project`
-   * 已经把行切到项目目录时, 'project' 是用户的显式选择: 归档后被新消息复活
-   * 就一并刷回 'dialogue' 的话, 会话会跳出 sidebar 的项目分组, 而 workingDir
-   * 仍指着那个项目 —— 两个 bot 的 `/project`、`/settings` 从此把真项目报成
-   * 「对话」, sidebar 的归组也跟着说谎。
-   *
-   * 判据写进同一条 UPDATE 的 CASE 里, 不做「先读再改写」: 并发下读到的旧值
-   * 会盖掉另一路刚写的新值。
-   */
-  function correctedWorkspaceKind(botContextId: string): Record<string, unknown> {
-    if (!ns.workspaceKind) return {};
-    // 不开 `/project` 的渠道: 会话只可能待在渠道自己的托管目录里, 归属就是渠道声明
-    // 的那个, 与路径无关。**不能**按路径判 —— 微信的托管目录是用户可改的, 改完之后
-    // 已有会话仍保留旧目录, 新旧不等会把合法的对话会话判成项目。
-    if (!pathImpliesProject) return { workspaceKind: ns.workspaceKind };
-    const managedDir = ns.ensureWorkingDir(botContextId);
-    // else 分支写死 'project' 而不是"保留现值": 库里躺着一批老版本刷坏的行
-    // (dialogue + 项目目录), 保留现值救不了它们, 那些会话会永远留在错的分组里。
-    // 目录不等于托管目录 ⟺ 它是项目 —— 见 readWorkspaceKind 的说明。
-    return {
-      workspaceKind: sql`case when ${sessions.workingDir} is null or ${sessions.workingDir} = ${managedDir} then ${ns.workspaceKind} else 'project' end`,
-    };
-  }
-
-  /**
-   * 只读路径上的归属判据 —— 不看列里存着什么, 按目录现算。
-   *
-   * 存量脏行的自愈: 老版本的复活 / upsert 会把 `/project` 选中的 'project' 无条件
-   * 刷回渠道默认的 'dialogue', 而 workingDir 还留在项目里。库里因此躺着一批
-   * 「dialogue + 项目目录」的行 —— 只保护未来的复活救不了它们, 用户看到的仍是
-   * 「对话」, 而且只要不再归档一次就永远不自愈。
-   *
-   * 这条通道的行只有两种去处: 渠道托管目录, 或用户经 `/project` 选中的项目目录
-   * (cardActionHandler 的非 project 分支写的正是 ensureWorkingDir)。所以「目录不等于
-   * 托管目录」⟺「它是项目」。
-   *
-   * 只能用在 peekSession / findActiveSession —— 它们查的是本渠道按 sessionIdFor 推出
-   * 的自有行。peekSessionById 不行: `/ctr` 接管的是一条 desktop 会话, 它的目录既不是
-   * 项目、也不是本渠道的托管目录(末段常是内部 UUID), 按这条判会把 UUID 当项目名。
-   */
-  function readWorkspaceKind(
-    workingDir: string | null,
-    storedKind: 'project' | 'dialogue' | null,
-    botContextId: string,
-  ): 'project' | 'dialogue' | null {
-    // 不开 `/project` 的渠道没有"切出去"这回事, 相信列里存的 —— 它们的托管目录
-    // 用户可以在设置页改, 已有会话保留旧目录, 按路径判必然误判(见构造参数说明)。
-    if (!pathImpliesProject) return storedKind;
-    if (ns.workspaceKind !== 'dialogue' || !workingDir) return storedKind;
-    return workingDir === ns.ensureWorkingDir(botContextId) ? 'dialogue' : 'project';
   }
 
   return {
@@ -226,7 +151,6 @@ export function createImSessionRepo(
         fastMode: row.fastMode,
         sdkSessionId: row.sdkSessionId,
         providerId: row.providerId ?? null,
-        workspaceKind: readWorkspaceKind(row.workingDir, row.workspaceKind ?? null, botContextId),
       };
     },
 
@@ -237,13 +161,7 @@ export function createImSessionRepo(
         const rows = await db.select().from(sessions).where(eq(sessions.id, id)).limit(1);
         const row = rows[0];
         if (!row) return null;
-        const workspaceKind = readWorkspaceKind(
-          row.workingDir,
-          row.workspaceKind ?? null,
-          botContextId,
-        );
         let revivedFrom: string | null = null;
-        let workspaceKindCorrected = false;
         if (row.status !== 'active') {
           // 复活由用户 IM 消息触发,一并 bump userSendAt:广播 created 后 renderer
           // 立即重拉,而稍后 turnRunner 的 touchUserSent 不再广播 patched,不在这里
@@ -255,38 +173,20 @@ export function createImSessionRepo(
               status: 'active',
               userSendAt: now,
               updatedAt: now,
-              // 渠道声明了归属分组时顺手校正老行, 但不碰用户 `/project` 切出去的行
-              ...correctedWorkspaceKind(botContextId),
             })
             .where(eq(sessions.id, id));
           revivedFrom = row.status;
-        } else if (workspaceKind !== null && workspaceKind !== row.workspaceKind) {
-          // 存量脏行**就地回写**, 不等下一次归档。sidebar 的分组直接投影 DB 那一列
-          // (localDb/mapper.ts), 只在返回值上现算的话, 会话会一直待在错的分组里 ——
-          // 而它现在是 active, 可能永远等不到那次归档。
-          //
-          // 判据仍走 correctedWorkspaceKind 的 CASE(SQL 里现算), 不把 JS 算出来的值
-          // 写回去: 读和写之间行可能已被 `/project` 改过。
-          await db
-            .update(sessions)
-            .set({ ...correctedWorkspaceKind(botContextId), updatedAt: Date.now() })
-            .where(eq(sessions.id, id));
-          workspaceKindCorrected = true;
         }
-        return { row, workspaceKind, revivedFrom, workspaceKindCorrected };
+        return { row, revivedFrom };
       });
       if (!result) return null;
-      const { row, workspaceKind } = result;
+      const { row } = result;
       if (result.revivedFrom) {
         log.info(
           `revived soft-deleted ${ns.source} session id=${row.id} (was ${result.revivedFrom})`,
         );
         // 软删行已从 sidebar 消失,patched 增量对不存在的行无效;
         // created 触发 renderer 重拉列表,让会话重新出现。
-        broadcastSessionCreated(row.id);
-      } else if (result.workspaceKindCorrected) {
-        log.info(`corrected ${ns.source} session workspaceKind id=${row.id} -> ${workspaceKind}`);
-        // 行会跨分组移动, patched 增量覆盖不了归组变化 —— 与 switchSessionWorkingDir 同理。
         broadcastSessionCreated(row.id);
       }
       return {
@@ -299,9 +199,6 @@ export function createImSessionRepo(
         fastMode: row.fastMode,
         sdkSessionId: row.sdkSessionId,
         providerId: row.providerId ?? null,
-        // update 前读到的旧值不能直接回 —— 与 correctedWorkspaceKind 用同一判据现算,
-        // caller 拿到的和库里落定的才是同一个答案。
-        workspaceKind,
       };
     },
 
@@ -320,7 +217,6 @@ export function createImSessionRepo(
         fastMode: row.fastMode,
         sdkSessionId: row.sdkSessionId,
         providerId: row.providerId ?? null,
-        workspaceKind: row.workspaceKind ?? null,
       };
     },
 
@@ -357,7 +253,6 @@ export function createImSessionRepo(
           .values({
             id: row.id,
             title: ns.defaultTitle(userId),
-            ...(ns.workspaceKind ? { workspaceKind: ns.workspaceKind } : {}),
             workingDir: row.workingDir,
             model: row.model,
             effort: row.effort,
@@ -379,9 +274,6 @@ export function createImSessionRepo(
             set: {
               status: 'active',
               source: ns.source,
-              // 冲突分支撞的是残留行 —— 同 findActiveSession, 用户 `/project`
-              // 切出去的归属不能被渠道默认值刷掉。
-              ...correctedWorkspaceKind(botContextId),
               ...ns.extraInsertColumns(botContextId, userId),
               updatedAt: now,
               userSendAt: now,
@@ -516,22 +408,18 @@ export async function resetSessionToDefaults(
 
 /**
  * `/project` 语义: 把该 IM 会话行切到指定工作目录并重开上下文(sdkSessionId
- * 归零)。模型/权限/供应商等设置保留 — 换目录不该顺手改路由。workspaceKind
- * 随目录性质切换: 项目目录落 'project'(sidebar 按项目归组), 托管对话目录落
- * 'dialogue'。广播 created 让 sidebar 重拉 — 行会跨分组移动, patched 增量
- * 覆盖不了归组变化。
+ * 归零)。模型/权限/供应商等设置保留 — 换目录不该顺手改路由。
+ * 广播 created 让 sidebar 重拉 — 行会跨分组移动, patched 增量覆盖不了归组变化。
  */
 export async function switchSessionWorkingDir(
   sessionId: string,
   workingDir: string,
-  workspaceKind: 'project' | 'dialogue',
 ): Promise<void> {
   const db = getDbClient().drizzle;
   await db
     .update(sessions)
     .set({
       workingDir,
-      workspaceKind,
       sdkSessionId: null,
       clearedAt: Date.now(),
       updatedAt: Date.now(),

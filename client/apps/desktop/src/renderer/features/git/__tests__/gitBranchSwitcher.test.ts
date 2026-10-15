@@ -28,7 +28,7 @@ describe('gitBranchSwitcher helpers', () => {
     expect(canOfferGitBranchSwitch({ sessionId: 's1', awbRemote: true, remoteHostId: 'awb' })).toBe(true);
     expect(canOfferGitBranchSwitch({ sessionId: 's1', remoteHostId: 'web-1' })).toBe(false);
     expect(canOfferGitBranchSwitch({ sessionId: 's1', deviceLinkDeviceId: 'dev-1' })).toBe(false);
-    expect(canOfferGitBranchSwitch({ sessionId: 's1', workspaceKind: 'dialogue' })).toBe(false);
+    expect(canOfferGitBranchSwitch({ sessionId: 's1', isDialogue: true })).toBe(false);
     expect(canOfferGitBranchSwitch({ sessionId: null })).toBe(false);
   });
 

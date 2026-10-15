@@ -19,7 +19,6 @@ const DRIZZLE_PROXY_SCHEMA = [
       summary TEXT,
       provider_id TEXT,
       working_dir TEXT,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       model TEXT NOT NULL DEFAULT 'claude-sonnet-4-6',
       effort TEXT NOT NULL DEFAULT 'high',
       permission_mode TEXT NOT NULL DEFAULT 'ask',

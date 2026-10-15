@@ -22,7 +22,6 @@ const schedule: Schedule = {
   recurring: true,
   manual: false,
   agentKind: 'claude-code',
-  workspaceKind: 'dialogue',
   useWorktree: false,
   notify: { desktop: false, feishu: false },
   status: 'active',

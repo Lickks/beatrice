@@ -383,7 +383,6 @@ function makeForm(overrides: Partial<ScheduleFormState> = {}): ScheduleFormState
     providerId: '',
     effort: '',
     fastMode: false,
-    workspaceKind: 'project',
     workingDir: '/repo/project',
     useWorktree: true,
     targetSessionId: '',
@@ -408,18 +407,18 @@ describe('schedule session identity', () => {
    */
   it('derives the host id from an ssh:// project workdir', () => {
     const input = buildScheduleInput(
-      makeForm({ workspaceKind: 'project', workingDir: 'ssh://web-1/srv/app' }),
+      makeForm({ workingDir: 'ssh://web-1/srv/app' }),
     );
     expect(input.remoteHostId).toBe('web-1');
   });
 
   it('keeps awb workspaces on the awb identity and local projects with none', () => {
     expect(
-      buildScheduleInput(makeForm({ workspaceKind: 'project', workingDir: 'awb://demo' }))
+      buildScheduleInput(makeForm({ workingDir: 'awb://demo' }))
         .remoteHostId,
     ).toBe('awb');
     expect(
-      buildScheduleInput(makeForm({ workspaceKind: 'project', workingDir: '/home/dev/app' }))
+      buildScheduleInput(makeForm({ workingDir: '/home/dev/app' }))
         .remoteHostId,
     ).toBeUndefined();
   });
@@ -434,7 +433,7 @@ describe('schedule session identity', () => {
     (workingDir) => {
       expect(
         buildScheduleInput(
-          makeForm({ workspaceKind: 'project', workingDir, useWorktree: true }),
+          makeForm({ workingDir, useWorktree: true }),
         ).useWorktree,
       ).toBe(false);
     },
@@ -443,7 +442,7 @@ describe('schedule session identity', () => {
   it('keeps useWorktree for local projects', () => {
     expect(
       buildScheduleInput(
-        makeForm({ workspaceKind: 'project', workingDir: '/home/dev/app', useWorktree: true }),
+        makeForm({ workingDir: '/home/dev/app', useWorktree: true }),
       ).useWorktree,
     ).toBe(true);
   });
@@ -457,7 +456,6 @@ describe('schedule session identity', () => {
    */
   it('re-derives the remoteHostId when an edited ssh:// task switches host', () => {
     const edited = makeForm({
-      workspaceKind: 'project',
       workingDir: 'ssh://web-2/srv/other',
       remoteHostId: 'web-1', // 回填自 makeFormFromSchedule 的旧值(原任务在 web-1 上)
     });
@@ -466,7 +464,6 @@ describe('schedule session identity', () => {
 
   it('re-derives the remoteHostId when an edited ssh:// task switches to an awb workspace', () => {
     const edited = makeForm({
-      workspaceKind: 'project',
       workingDir: 'awb://ws2',
       remoteHostId: 'web-1',
     });
@@ -479,7 +476,6 @@ describe('schedule session identity', () => {
     // 同样的做法(见 buildScriptConfig 用例)。
     process.env.AWB_PRODUCT_MODE = '1';
     const edited = makeForm({
-      workspaceKind: 'dialogue',
       workingDir: '',
       remoteHostId: 'web-1',
     });
@@ -488,7 +484,6 @@ describe('schedule session identity', () => {
 
   it('still trusts the stored remoteHostId for legacy scheme-less ssh rows', () => {
     const legacy = makeForm({
-      workspaceKind: 'project',
       workingDir: '/srv/legacy-no-scheme',
       remoteHostId: 'web-1',
     });

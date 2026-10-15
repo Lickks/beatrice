@@ -411,7 +411,6 @@ function StartRemoteSessionPanel({ hostId }: StartRemoteSessionPanelProps) {
       const session = await sessionService.create({
         agentKind: 'codex',
         workingDir: resolvedPath,
-        workspaceKind: 'project',
         permissionMode: 'auto',
         model: 'gpt-5.5-codex',
         remoteHostId: hostId,

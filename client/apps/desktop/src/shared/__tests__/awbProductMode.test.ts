@@ -75,30 +75,28 @@ describe('awbProductMode', () => {
   it('blocks local project and empty dialogue under product mode', () => {
     process.env.AWB_PRODUCT_MODE = '1';
     expect(
-      isLocalProjectWorkspaceBlocked({ workspaceKind: 'project', remoteHostId: null }),
+      isLocalProjectWorkspaceBlocked({ workingDir: '/repo', remoteHostId: null }),
     ).toBe(true);
     expect(
-      isLocalProjectWorkspaceBlocked({ workspaceKind: 'project', remoteHostId: 'awb' }),
+      isLocalProjectWorkspaceBlocked({ workingDir: 'awb://repo', remoteHostId: 'awb' }),
     ).toBe(false);
     expect(
-      isLocalProjectWorkspaceBlocked({ workspaceKind: 'project', remoteHostId: 'my-ssh' }),
+      isLocalProjectWorkspaceBlocked({ workingDir: 'ssh://my-ssh/repo', remoteHostId: 'my-ssh' }),
     ).toBe(false);
-    expect(isDialogueWorkspaceBlocked({ workspaceKind: 'dialogue' })).toBe(true);
+    expect(isDialogueWorkspaceBlocked({})).toBe(true);
     expect(
       isDialogueWorkspaceBlocked({
-        workspaceKind: 'dialogue',
         workingDir: null,
         remoteHostId: null,
       }),
     ).toBe(true);
     expect(
       isDialogueWorkspaceBlocked({
-        workspaceKind: 'dialogue',
         workingDir: 'awb://default',
         remoteHostId: 'awb',
       }),
     ).toBe(false);
-    expect(isDialogueWorkspaceBlocked({ workspaceKind: 'project' })).toBe(false);
+    expect(isDialogueWorkspaceBlocked({ workingDir: '/repo' })).toBe(false);
     expect(
       isAwbDefaultDialogueWorkspace({
         workingDir: 'awb://default',

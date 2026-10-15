@@ -40,7 +40,6 @@ function projectSchedule(notify: Schedule['notify']): Schedule {
     recurring: true,
     manual: false,
     agentKind: 'claude-code',
-    workspaceKind: 'project',
     workingDir,
     useWorktree: false,
     persistentSession: false,

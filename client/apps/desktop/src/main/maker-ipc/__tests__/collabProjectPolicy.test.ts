@@ -13,7 +13,6 @@ describe('resolveLocalCollabPolicyWorkingDir', () => {
     expect(
       resolveLocalCollabPolicyWorkingDir(
         '  /app-managed/dialogues/2026-08-02/session-1  ',
-        'dialogue',
         isManagedDialogueWorkspace,
       ),
     ).toBeUndefined();
@@ -23,20 +22,9 @@ describe('resolveLocalCollabPolicyWorkingDir', () => {
     expect(
       resolveLocalCollabPolicyWorkingDir(
         '  /projects/cindy  ',
-        'dialogue',
         isManagedDialogueWorkspace,
       ),
     ).toBe('/projects/cindy');
-  });
-
-  it('keeps a project path even when it has the same shape as a managed dialogue cwd', () => {
-    expect(
-      resolveLocalCollabPolicyWorkingDir(
-        '/app-managed/dialogues/2026-08-02/session-1',
-        'project',
-        isManagedDialogueWorkspace,
-      ),
-    ).toBe('/app-managed/dialogues/2026-08-02/session-1');
   });
 });
 
@@ -44,7 +32,6 @@ describe('assertCollabProjectEnabled', () => {
   const neverManagedDialogue = () => false;
   const project = {
     workingDir: 'C:\\projects\\cindy',
-    workspaceKind: 'project',
     remoteHostId: null,
   } as const;
 
@@ -82,7 +69,6 @@ describe('assertCollabProjectEnabled', () => {
         assertCollabProjectEnabled(
           {
             workingDir: '/app-managed/dialogues/2026-08-02/session-1',
-            workspaceKind: 'dialogue',
             remoteHostId,
           },
           (_pluginId, workingDir) => {
@@ -101,7 +87,6 @@ describe('assertCollabProjectEnabled', () => {
       assertCollabProjectEnabled(
         {
           workingDir: '/app-managed/dialogues/2026-08-02/session-1',
-          workspaceKind: 'dialogue',
           remoteHostId: null,
         },
         () => false,
@@ -117,7 +102,6 @@ describe('assertCollabProjectEnabled', () => {
       assertCollabProjectEnabled(
         {
           workingDir: explicitWorkingDir,
-          workspaceKind: 'dialogue',
           remoteHostId: null,
         },
         (_pluginId, workingDir) => {
@@ -130,46 +114,20 @@ describe('assertCollabProjectEnabled', () => {
     expect(calls).toEqual([explicitWorkingDir]);
   });
 
-  it('does not let a project session skip its override just because the path resembles a managed cwd', () => {
-    const calls: Array<string | undefined> = [];
-    expect(() =>
-      assertCollabProjectEnabled(
-        {
-          workingDir: '/app-managed/dialogues/2026-08-02/session-1',
-          workspaceKind: 'project',
-          remoteHostId: null,
-        },
-        (_pluginId, workingDir) => {
-          calls.push(workingDir);
-          return true;
-        },
-        (workingDir) => workingDir.startsWith('/app-managed/dialogues/'),
-      ),
-    ).not.toThrow();
-    expect(calls).toEqual(['/app-managed/dialogues/2026-08-02/session-1']);
-  });
-
-  it('rejects unsupported workspace kinds and missing runtime directories', () => {
+  it('rejects missing runtime directories', () => {
     const mustNotQuery = () => {
       throw new Error('must not query policy for an invalid session');
     };
     expect(() =>
       assertCollabProjectEnabled(
-        { workingDir: '/tmp/session', workspaceKind: 'unknown', remoteHostId: null },
-        mustNotQuery,
-        neverManagedDialogue,
-      ),
-    ).toThrow('[PRECONDITION_FAILED] collaboration requires a supported lead session');
-    expect(() =>
-      assertCollabProjectEnabled(
-        { workingDir: null, workspaceKind: 'dialogue', remoteHostId: null },
+        { workingDir: null, remoteHostId: null },
         mustNotQuery,
         neverManagedDialogue,
       ),
     ).toThrow('[PRECONDITION_FAILED] collaboration requires a session working directory');
     expect(() =>
       assertCollabProjectEnabled(
-        { workingDir: '   ', workspaceKind: 'project', remoteHostId: null },
+        { workingDir: '   ', remoteHostId: null },
         mustNotQuery,
         neverManagedDialogue,
       ),

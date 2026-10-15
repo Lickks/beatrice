@@ -16,7 +16,6 @@ function sessionRow(
     id: 's-1',
     title: 'New Maker',
     workingDir: null,
-    workspaceKind: 'project',
     model: 'claude-sonnet-5',
     effort: 'high',
     permissionMode: 'ask',

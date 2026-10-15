@@ -29,6 +29,8 @@
  *   破坏性变更同时 bump 两者,导入端按 minReaderVersion 门禁拒读。
  */
 
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
+
 /**
  * 对外文件扩展名。2026-07 起导出用 .cshare;旧 .xdtshare 文件内容格式完全相同,
  * 导入侧永久兼容。⚠️ 二进制魔数仍是 "XDTSHARE"(内容层格式标识,与扩展名无关),
@@ -244,7 +246,8 @@ export interface XdtshareManifest {
   exportedAt: string;
   agentKind: 'cc' | 'codex' | 'pi';
   title: string;
-  workspaceKind: 'project' | 'dialogue';
+  /** 兼容旧客户端的分享文件字段;读取时忽略,是否对话由 originalWorkingDir 推导。 */
+  workspaceKind?: 'project' | 'dialogue';
   originalWorkingDir: string | null;
   /** fork/rewind 链上的全部 sdk session id(cc);codex 为 [threadId]。 */
   sdkSessionIds: string[];
@@ -260,7 +263,6 @@ export interface XdtshareManifest {
 
 const FIDELITIES: ReadonlySet<string> = new Set(['full', 'partial', 'db-only']);
 const AGENT_KINDS: ReadonlySet<string> = new Set(['cc', 'codex', 'pi']);
-const WORKSPACE_KINDS: ReadonlySet<string> = new Set(['project', 'dialogue']);
 const ORCA_TEAM_STATUSES: ReadonlySet<string> = new Set([
   'active',
   'completed',
@@ -286,8 +288,6 @@ export function validateManifest(value: unknown): XdtshareManifest {
   }
   const agentKind = expectString(value.agentKind, 'agentKind');
   if (!AGENT_KINDS.has(agentKind)) throw invalid(`unknown agentKind: ${agentKind}`);
-  const workspaceKind = expectString(value.workspaceKind, 'workspaceKind');
-  if (!WORKSPACE_KINDS.has(workspaceKind)) throw invalid(`unknown workspaceKind: ${workspaceKind}`);
   const exportFidelity = expectString(value.exportFidelity, 'exportFidelity');
   if (!FIDELITIES.has(exportFidelity)) throw invalid(`unknown exportFidelity: ${exportFidelity}`);
 
@@ -311,7 +311,6 @@ export function validateManifest(value: unknown): XdtshareManifest {
     exportedAt: expectString(value.exportedAt, 'exportedAt'),
     agentKind: agentKind as 'cc' | 'codex' | 'pi',
     title: expectString(value.title, 'title'),
-    workspaceKind: workspaceKind as 'project' | 'dialogue',
     originalWorkingDir:
       value.originalWorkingDir == null
         ? null
@@ -414,3 +413,16 @@ function expectNonNegativeInt(value: unknown, label: string): number {
   }
   return value;
 }
+
+/**
+ * 分享文件的会话是否「对话」。文件不带源会话 id,本机老对话的管理目录
+ * `…/dialogues/YYYY-MM-DD/<sessionId>` 以末段当 id 判定。
+ */
+export function isDialogueManifest(manifest: Pick<XdtshareManifest, 'originalWorkingDir'>): boolean {
+  const dir = manifest.originalWorkingDir;
+  if (isDialogueWorkdir(dir)) return true;
+  if (!dir || !MANAGED_DIALOGUE_DIR_IN_SHARE.test(dir)) return false;
+  return isDialogueWorkdir(dir, dir.split(/[\\/]/).filter(Boolean).at(-1));
+}
+
+const MANAGED_DIALOGUE_DIR_IN_SHARE = /[\\/]dialogues[\\/]\d{4}-\d{2}-\d{2}[\\/][^\\/]+[\\/]?$/;

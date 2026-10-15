@@ -19,7 +19,6 @@ function session(
     id,
     title,
     workingDir: null,
-    workspaceKind: 'project',
     agentKind: 'cc',
     status: 'active',
     source: 'desktop',

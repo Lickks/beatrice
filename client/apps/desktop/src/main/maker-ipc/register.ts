@@ -649,6 +649,7 @@ import {
   awbServerWorkdir,
   isAwbBackedSession,
   isAwbRemoteHostId,
+  isDialogueWorkdir,
   reconstructSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
 import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
@@ -1499,7 +1500,6 @@ type SendToSessionCreateDefaults = {
   effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
   fastMode?: boolean;
   workingDir: string;
-  workspaceKind?: 'project' | 'dialogue';
   permissionMode?: 'ask' | 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
   /**
    * 必须与 workingDir 一起继承:workingDir 是 `awb://…` / `ssh://host/dir` 这类逻辑
@@ -3161,18 +3161,15 @@ function sessionMetaForIsland(session: {
   id: string;
   agentKind?: unknown;
   workDir?: unknown;
-  workspaceKind?: unknown;
 }): {
   sessionId: string;
   agentKind?: string;
   workingDir?: string | null;
-  workspaceKind?: string | null;
 } {
   return {
     sessionId: session.id,
     agentKind: typeof session.agentKind === 'string' ? session.agentKind : undefined,
     workingDir: typeof session.workDir === 'string' ? session.workDir : null,
-    workspaceKind: typeof session.workspaceKind === 'string' ? session.workspaceKind : null,
   };
 }
 
@@ -3181,7 +3178,6 @@ function handleAgentIslandEventAfterBroadcast(
     id: string;
     agentKind?: unknown;
     workDir?: unknown;
-    workspaceKind?: unknown;
     remoteHostId?: unknown;
   },
   event: AgentEvent,
@@ -3269,7 +3265,7 @@ function isRemoteAuthRetryErrorEvent(
 }
 
 function handleAgentIslandInteractionAfterBroadcast(
-  session: { id: string; agentKind?: unknown; workDir?: unknown; workspaceKind?: unknown },
+  session: { id: string; agentKind?: unknown; workDir?: unknown },
   request: InteractionRequest,
   interactionEpoch: number | null,
 ): void {
@@ -3359,7 +3355,7 @@ function clearSuppressedOrcaWorkerAgentIslandSession(sessionId: string): void {
 }
 
 function notifyAgentIslandUserPrompt(
-  session: { id: string; agentKind?: unknown; workDir?: unknown; workspaceKind?: unknown },
+  session: { id: string; agentKind?: unknown; workDir?: unknown },
   content: unknown,
   options: { source: string; clientId?: string; replacesCurrentTurn?: boolean } = {
     source: 'unknown',
@@ -3597,7 +3593,7 @@ export function installDesktopInteractionListener(session: {
         persistId: interactionPersistId,
       });
       handleAgentIslandInteractionAfterBroadcast(
-        session as { id: string; agentKind?: unknown; workDir?: unknown; workspaceKind?: unknown },
+        session as { id: string; agentKind?: unknown; workDir?: unknown },
         boundaryRequest,
         agentIslandInteractionEpoch,
       );
@@ -7920,7 +7916,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // 项目根，而不是 auto-* 运行目录。worktreeStore 以同一预生成 sessionId
       // 保存了权威 baseRepo。先完成 best-effort upsert 再让 handler 广播 created，
       // 这样 renderer 收到广播重拉 recent 表时不会撞到写入竞态。
-      if (co.workspaceKind !== 'dialogue' && !co.remoteHostId) {
+      if (!isDialogueWorkdir(co.workingDir, result.session.id) && !co.remoteHostId) {
         const recentProjectDir =
           worktreeStore.get(result.session.id)?.baseRepo ??
           getManagedWorktreeBasePath(co.workingDir) ??
@@ -8084,7 +8080,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           id: sessions.id,
           title: sessions.title,
           workingDir: sessions.workingDir,
-          workspaceKind: sessions.workspaceKind,
           model: sessions.model,
           effort: sessions.effort,
           fastMode: sessions.fastMode,
@@ -8344,7 +8339,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             const [currentSource] = await db
               .select({
                 workingDir: sessions.workingDir,
-                workspaceKind: sessions.workspaceKind,
                 status: sessions.status,
               })
               .from(sessions)
@@ -8359,7 +8353,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               id: reviewerSessionId,
               agentKind: dbToMakerAgentKind(source.agentKind),
               workingDir: sourceWorkingDir,
-              workspaceKind: source.workspaceKind,
               model: source.model,
               effort: source.effort as CreateOpts['effort'],
               fastMode: !!source.fastMode,
@@ -9111,15 +9104,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       typeof rawWorkingDir === 'string'
         ? (normalizeWorkingDirForProjectSettings(rawWorkingDir) ?? rawWorkingDir)
         : rawWorkingDir;
-    const liveWorkspaceKind = (lead as { workspaceKind?: unknown } | undefined)?.workspaceKind;
-    const workspaceKind =
-      liveWorkspaceKind === 'project' || liveWorkspaceKind === 'dialogue'
-        ? liveWorkspaceKind
-        : leadRow?.workspaceKind;
     assertCollabProjectEnabled(
       {
         workingDir: normalizedWorkingDir,
-        workspaceKind,
         remoteHostId: lead?.remoteHostId ?? leadRow?.remoteHostId,
         agentKind: lead?.agentKind ?? leadRow?.agentKind ?? null,
       },
@@ -9296,9 +9283,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             workingDir: resolvedWorkDir,
             // workingDir 的同行者,不能只继承其中一个 —— 见类型定义处说明。
             ...(meta.remoteHostId ? { remoteHostId: meta.remoteHostId } : {}),
-            // 覆盖目录必有真实项目目录 → 归 project 工作区(标题/侧栏分组按项目
-            // 语义走);未覆盖时保持缺省继承,行为不变。
-            ...(workingDirOverride !== undefined ? { workspaceKind: 'project' as const } : {}),
             model: meta.model,
             effort: (row?.effort ?? undefined) as SendToSessionCreateDefaults['effort'],
             fastMode: !!row?.fastMode,
@@ -9392,7 +9376,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const createOpts = buildCreateOptsWithStderr({
           ...(handoffWorktree ? { id: handoffWorktree.sessionId } : {}),
           agentKind: inherited.agentKind,
-          workspaceKind: inherited.workspaceKind,
           workingDir: handoffWorktree ? handoffWorktree.meta.path : inherited.workingDir,
           ...(inherited.remoteHostId ? { remoteHostId: inherited.remoteHostId } : {}),
           model: inherited.model,
@@ -9986,7 +9969,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             model: sessions.model,
             permissionMode: sessions.permissionMode,
             workingDir: sessions.workingDir,
-            workspaceKind: sessions.workspaceKind,
           })
           .from(sessions)
           .where(eq(sessions.id, sessionId))
@@ -10730,7 +10712,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         // 走转换正本:pi lead 不能被压成 claude-code,否则 input.agent===lead.agentKind
         // 判等失效,pi-lead 建 pi-worker 会走错默认分支(见 orcaWorkerCreationService)。
         agentKind: dbToMakerAgentKind(leadRow.agentKind),
-        workspaceKind: leadRow.workspaceKind,
         workingDir: leadRow.workingDir,
         model: leadRow.model,
         effort: leadRow.effort,
@@ -15050,18 +15031,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   ipcMain.handle(
     MAKER_INVOKE.PLUGINS_GET_STATE,
     async (_e, id: unknown, workingDir: unknown, workspaceKind: unknown) => {
+      // workspaceKind 是兼容旧客户端的线上字段:只用于回显握手,不参与策略作用域判定。
       if (typeof id !== 'string') {
         throwIpcError('INVALID_PARAMS', 'id (string) required');
       }
       const wd = typeof workingDir === 'string' ? workingDir : undefined;
       // collab 的 app 托管 dialogue cwd 只读取用户/全局级；显式真实目录仍读取项目覆盖。
-      // 这里与 mutation 最终授权共用「dialogue kind + Main 可信路径」判据，device-link
-      // 隧道到被控端后也由被控端自己的 dialogue root 解析，Renderer 无需知道或猜 userData。
+      // 这里与 mutation 最终授权共用 Main 可信路径判据，device-link 隧道到被控端后也由
+      // 被控端自己的 dialogue root 解析，Renderer 无需知道或猜 userData。
       const policyWorkingDir =
         id === 'collab' && wd !== undefined
           ? resolveLocalCollabPolicyWorkingDir(
               wd,
-              typeof workspaceKind === 'string' ? workspaceKind : null,
               (candidate) =>
                 matchDialogueWorkspacePath(candidate, dialogueWorkspaceRootDir()) !== null,
             )

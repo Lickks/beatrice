@@ -767,10 +767,10 @@ function sessionsSetStatus(readyDb, args) {  const payload = asRecord(args, 'ses
     throw Object.assign(new Error('invalid status: ' + status), { code: 'INVALID_ARGS' });
   }
   const selectSession = readyDb.prepare(
-    'SELECT id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, status FROM sessions WHERE id = ? LIMIT 1',
+    'SELECT id, title, working_dir AS workingDir, status FROM sessions WHERE id = ? LIMIT 1',
   );
   const updateSession = readyDb.prepare(
-    'UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind',
+    'UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir',
   );
   return readyDb.transaction(() => {
     const applied = [];
@@ -789,7 +789,6 @@ function sessionsSetStatus(readyDb, args) {  const payload = asRecord(args, 'ses
         sessionId: updated.id,
         title: updated.title,
         workingDir: updated.workingDir,
-        workspaceKind: updated.workspaceKind,
         status,
       });
     }
@@ -898,7 +897,7 @@ function sessionImportShare(readyDb, args) {
       });
   const orca = payload.orca == null ? null : asRecord(payload.orca, 'orca');
   const insertSession = readyDb.prepare(
-    'INSERT INTO sessions (id, title, working_dir, workspace_kind, worktree_path, model, effort, permission_mode, provider_id, status, sdk_session_id, total_token_usage, total_cost_usd, context_tokens, context_window, fast_mode, plan_mode_enabled, agent_kind, orca_role, source, extra_dirs, codex_history_has_product_prompt, cleared_at, user_send_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO sessions (id, title, working_dir, worktree_path, model, effort, permission_mode, provider_id, status, sdk_session_id, total_token_usage, total_cost_usd, context_tokens, context_window, fast_mode, plan_mode_enabled, agent_kind, orca_role, source, extra_dirs, codex_history_has_product_prompt, cleared_at, user_send_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
   );
   const insertMessage = readyDb.prepare(
     'INSERT INTO messages (id, client_id, session_id, role, content, tool_use_id, agent_meta, agent_kind, created_at, rewind_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -913,7 +912,6 @@ function sessionImportShare(readyDb, args) {
       sessionId,
       expectString(rawSession.title, 'session.title'),
       nullableString(rawSession.workingDir),
-      expectString(rawSession.workspaceKind, 'session.workspaceKind'),
       nullableString(rawSession.worktreePath),
       expectString(rawSession.model, 'session.model'),
       expectString(rawSession.effort, 'session.effort'),
@@ -1653,7 +1651,7 @@ function forkSession(readyDb, args) {
   );
   readyDb.transaction(() => {
     readyDb.prepare(
-      'INSERT INTO sessions (id, title, working_dir, model, provider_id, effort, permission_mode, status, sdk_session_id, total_token_usage, total_cost_usd, context_tokens, context_window, fast_mode, cleared_at, pinned_at, user_send_at, agent_kind, workspace_kind, codex_history_has_product_prompt, parent_session_id, forked_at_message_id, remote_host_id, extra_dirs, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO sessions (id, title, working_dir, model, provider_id, effort, permission_mode, status, sdk_session_id, total_token_usage, total_cost_usd, context_tokens, context_window, fast_mode, cleared_at, pinned_at, user_send_at, agent_kind, codex_history_has_product_prompt, parent_session_id, forked_at_message_id, remote_host_id, extra_dirs, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ).run(
       expectString(newSession.id, 'newSession.id'),
       expectString(newSession.title, 'newSession.title'),
@@ -1673,7 +1671,6 @@ function forkSession(readyDb, args) {
       nullableNumber(newSession.pinnedAt),
       nullableNumber(newSession.userSendAt),
       expectString(newSession.agentKind, 'newSession.agentKind'),
-      expectString(newSession.workspaceKind, 'newSession.workspaceKind'),
       newSession.codexHistoryHasProductPrompt == null ? null : (newSession.codexHistoryHasProductPrompt ? 1 : 0),
       nullableString(newSession.parentSessionId),
       nullableString(newSession.forkedAtMessageId),

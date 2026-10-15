@@ -1,7 +1,6 @@
 export type ScheduleKind = 'cron';
 export type AgentKind = 'claude-code' | 'codex' | 'pi';
 export type ScheduleStatus = 'active' | 'paused' | 'expired';
-export type ScheduleWorkspaceKind = 'project' | 'dialogue';
 export type ScheduleExecutionMode = 'agent' | 'script';
 export type ScriptCapability = 'jira.read' | 'jira.comment' | 'sessions.dispatch' | 'feishu.read';
 
@@ -232,13 +231,11 @@ export interface Schedule {
    */
   fastMode?: boolean;
   /**
-   * New-session workspace semantics.
-   * - project: workingDir is a user-selected project directory.
-   * - dialogue: runner allocates an app-managed dialogue cwd per fire.
+   * New-session working directory. Empty (or AWB `default`) means a dialogue
+   * schedule: the runner allocates an app-managed dialogue cwd per fire.
    *
    * Heartbeat schedules ignore this and use the target session's existing cwd.
    */
-  workspaceKind: ScheduleWorkspaceKind;
   workingDir?: string;
   /**
    * 远端会话身份。`awb://…` 工作区的任务恒为 'awb'（AWB product mode 下
@@ -367,8 +364,6 @@ export interface CreateScheduleInput {
   effort?: string;
   /** Codex Fast 模式开关，仅 Codex 有意义。详见 Schedule.fastMode。 */
   fastMode?: boolean;
-  /** Defaults to 'project' for backwards compatibility. */
-  workspaceKind?: ScheduleWorkspaceKind;
   workingDir?: string;
   /**
    * 远端会话身份（'awb' = AWB Server 工作区）。undefined/空 = 本地会话。

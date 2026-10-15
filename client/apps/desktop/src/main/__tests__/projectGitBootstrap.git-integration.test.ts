@@ -76,15 +76,13 @@ describe('projectGitBootstrap', () => {
     expect(
       shouldBootstrapProjectGit({
         workingDir,
-        workspaceKind: 'local',
         autoSnapshotEnabled: true,
       }),
     ).toBe(true);
-    expect(shouldBootstrapProjectGit({ workingDir, workspaceKind: 'local' })).toBe(false);
+    expect(shouldBootstrapProjectGit({ workingDir })).toBe(false);
     expect(
       shouldBootstrapProjectGit({
-        workingDir,
-        workspaceKind: 'dialogue',
+        workingDir: 'awb://default',
         autoSnapshotEnabled: true,
       }),
     ).toBe(false);
@@ -108,7 +106,6 @@ describe('projectGitBootstrap', () => {
 
     const result = await ensureProjectGitInitialized({
       workingDir: dir,
-      workspaceKind: 'local',
       autoSnapshotEnabled: false,
     });
 
@@ -121,7 +118,6 @@ describe('projectGitBootstrap', () => {
 
     const result = await ensureProjectGitInitialized({
       workingDir: dir,
-      workspaceKind: 'local',
       sessionId: 'session-1',
       autoSnapshotEnabled: true,
       source: 'test',
@@ -145,7 +141,6 @@ describe('projectGitBootstrap', () => {
 
     const result = await ensureProjectGitInitialized({
       workingDir: dir,
-      workspaceKind: 'local',
       autoSnapshotEnabled: true,
     });
 
@@ -164,7 +159,6 @@ describe('projectGitBootstrap', () => {
 
     const result = await ensureProjectGitInitialized({
       workingDir: dir,
-      workspaceKind: 'local',
       autoSnapshotEnabled: true,
     });
 
@@ -180,7 +174,6 @@ describe('projectGitBootstrap', () => {
 
     const result = await ensureProjectGitInitialized({
       workingDir: dir,
-      workspaceKind: 'local',
       autoSnapshotEnabled: true,
     });
 
@@ -194,7 +187,6 @@ describe('projectGitBootstrap', () => {
 
     const result = await ensureProjectGitInitialized({
       workingDir: dir,
-      workspaceKind: 'local',
       autoSnapshotEnabled: true,
     });
 
@@ -208,7 +200,6 @@ describe('projectGitBootstrap', () => {
 
     const result = await ensureProjectGitInitialized({
       workingDir: dir,
-      workspaceKind: 'local',
       autoSnapshotEnabled: true,
     });
 

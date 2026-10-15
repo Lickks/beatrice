@@ -21,7 +21,6 @@ function makeSession(overrides: Partial<Session> & Pick<Session, 'id' | 'title'>
     userId: 'visual-user',
     title,
     workingDir: '/Users/dave/Documents/xdt-maker',
-    workspaceKind: 'project',
     model: 'claude-opus-4-8',
     effort: 'medium',
     permissionMode: 'default',

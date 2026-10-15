@@ -26,7 +26,6 @@ export function buildWechatAdapter(
       sessionIdFor,
       defaultTitle: (peerId) => `微信 · ${peerId.slice(-6)}`,
       generatedTitlePrefix: '微信 · ',
-      workspaceKind: 'dialogue',
       ensureWorkingDir,
       extraInsertColumns: (botId, peerId) => ({
         imBotContextId: botId,

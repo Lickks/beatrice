@@ -21,7 +21,7 @@ import type { SchedulerDrizzleDb } from '../storage';
  * 不读 createSession 入参（SessionMeta 接口本身不含这两字段）。
  * Runner 是 unattended 场景，必须强制 'bypassPermissions' + 用户填的 effort，
  * 否则 UI 上 model picker / permission picker 显示与 SDK 实际行为不符，反向欺诈。
- * workspaceKind/source 只在新建 schedule session 时传入；heartbeat 继续尊重既有
+ * source 只在新建 schedule session 时传入；heartbeat 继续尊重既有
  * session，避免把用户手动创建的持续会话误标成自动化来源。
  *
  * 失败仅 warn，不中断 fire 流程。
@@ -41,7 +41,6 @@ export interface BackfillSessionMetaPatch {
    * 留空(undefined)时不写,保留会话自己的 provider_id（heartbeat 沿用 / fresh 默认 null）。
    */
   providerId?: string;
-  workspaceKind?: 'project' | 'dialogue';
   /** 自动化会话来源标记。learn-host 复用本函数落 'learn'(蒸馏 session)。 */
   source?: 'scheduler' | 'learn';
   /**
@@ -67,7 +66,6 @@ export async function backfillSessionMeta(
     if (meta.fastMode !== undefined) patch.fastMode = meta.fastMode;
     if (meta.model) patch.model = meta.model;
     if (meta.providerId) patch.providerId = meta.providerId;
-    if (meta.workspaceKind) patch.workspaceKind = meta.workspaceKind;
     if (meta.source) patch.source = meta.source;
     await db.update(sessionsTable).set(patch).where(eq(sessionsTable.id, sessionId));
   } catch (err) {

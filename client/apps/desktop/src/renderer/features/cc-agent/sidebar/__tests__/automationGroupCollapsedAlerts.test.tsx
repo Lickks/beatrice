@@ -96,7 +96,6 @@ function makeRun(index: number): Session {
     sdkSessionId: null,
     remoteHostId: null,
     deviceLinkDeviceId: null,
-    workspaceKind: 'project',
     workingDir: '/repo',
     _count: { messages: 5 },
   } as unknown as Session;

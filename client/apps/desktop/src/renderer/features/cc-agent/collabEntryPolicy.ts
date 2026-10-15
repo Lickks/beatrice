@@ -13,12 +13,9 @@
 
 export interface CollabEntryTarget {
   /**
-   * 会话/草稿的 workspace 形态。**必须由调用方显式给出,这里不从 workingDir 反推** ——
-   * dialogue 会话也有 workingDir(main 按 workspaceKind='dialogue' 自动分配
-   * `<userData>/dialogues/<date>/<sid>/` 作运行目录),反推会把纯对话误判成项目。
-   * 草稿侧传 `workingDir ? 'project' : 'dialogue'`,与它提交给 createSession 的值同源。
+   * 会话/草稿的运行目录。空 = 尚未分配运行目录的对话草稿;非空时(项目目录、对话的
+   * 托管运行目录都算)交给 Main 的可信判据区分。
    */
-  workspaceKind?: string | null;
   workingDir?: string | null;
   /** sessions.orca_role。'worker' = Orca Worker 子会话,自己不能再开协同。草稿恒为空。 */
   orcaRole?: string | null;
@@ -47,7 +44,8 @@ export interface CollabEntryPolicyScope {
   skipProjectQuery: boolean;
 }
 
-const NOT_ELIGIBLE: CollabEntryPolicyScope = { eligible: false, skipProjectQuery: false };
+/** 会话行尚未加载、无从判定时用。 */
+export const COLLAB_NOT_ELIGIBLE: CollabEntryPolicyScope = { eligible: false, skipProjectQuery: false };
 
 function nonEmpty(value: string | null | undefined): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null;
@@ -69,21 +67,13 @@ function nonEmpty(value: string | null | undefined): string | null {
  * 又要在被控端跳过项目级 —— 两个字段互相独立,不是二选一。
  */
 export function resolveCollabEntryPolicy(target: CollabEntryTarget): CollabEntryPolicyScope {
-  if (target.orcaRole === 'worker') return NOT_ELIGIBLE;
-  if (target.workspaceKind !== 'project' && target.workspaceKind !== 'dialogue') {
-    return NOT_ELIGIBLE;
-  }
+  if (target.orcaRole === 'worker') return COLLAB_NOT_ELIGIBLE;
   const workingDir = nonEmpty(target.workingDir);
-  if (target.workspaceKind === 'project' && workingDir === null) {
-    return NOT_ELIGIBLE;
-  }
 
   const deviceId = nonEmpty(target.deviceLinkDeviceId);
   return {
     eligible: true,
     ...(deviceId ? { policyDeviceId: deviceId } : {}),
-    skipProjectQuery:
-      nonEmpty(target.remoteHostId) !== null ||
-      (target.workspaceKind === 'dialogue' && workingDir === null),
+    skipProjectQuery: nonEmpty(target.remoteHostId) !== null || workingDir === null,
   };
 }

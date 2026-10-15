@@ -33,7 +33,6 @@ function page(id?: string): ConversationSearchResponse {
               agentKind: 'cc',
               status: 'active',
               workingDir: '/repo',
-              workspaceKind: 'project',
               userSendAt: null,
               createdAt: '2026-09-01',
               updatedAt: '2026-09-01',

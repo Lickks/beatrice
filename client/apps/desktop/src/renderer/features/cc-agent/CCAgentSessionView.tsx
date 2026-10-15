@@ -1,3 +1,4 @@
+import { isDialogueSession } from '@/lib/sessionKind';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
 /**
  * CCAgentSessionView
@@ -267,7 +268,7 @@ import {
 } from '@/lib/fileDrop';
 import { getCollaborationStartErrorMessage } from './collaborationErrors';
 import { useCollabProjectPolicy } from './hooks/useCollabProjectPolicy';
-import { resolveCollabEntryPolicy } from './collabEntryPolicy';
+import { COLLAB_NOT_ELIGIBLE, resolveCollabEntryPolicy } from './collabEntryPolicy';
 import { consumePendingRemoteCollab } from './remoteCollabHandoff';
 import { shouldDeferPendingFirstMessage } from './pendingFirstMessageGate';
 import { shouldFallbackVendorModel } from './lib/vendorModelFallback';
@@ -1491,17 +1492,15 @@ export function CCAgentSessionView({
   // directory too, but it is not a stable project preference scope; caching it
   // here was the root cause of every new dialogue getting a fresh setting.
   // Remote workingDir is also not a local project path.
+  const projectScopeDir =
+    session && !isDialogueSession(session) && !isRemoteSession ? session.workingDir : null;
   useEffect(() => {
     // Embedded rails and Orca panes share this component but do not own the
     // active route. They must not overwrite the process-wide project scope
     // selected by the route-owned conversation.
     if (!ownsRoute) return;
-    if (session?.workspaceKind === 'project' && session.workingDir && !isRemoteSession) {
-      setLastWorkingDir(session.workingDir);
-      return;
-    }
-    setLastWorkingDir(null);
-  }, [ownsRoute, session?.workingDir, session?.workspaceKind, isRemoteSession]);
+    setLastWorkingDir(projectScopeDir || null);
+  }, [ownsRoute, projectScopeDir]);
 
   // (订阅 desktop-command-triggered 的 useEffect 在下方 useCCAgentChat 解构出
   //  insertSystemCard / clearSession 之后才能挂, 见下面 "Desktop slash dispatch
@@ -2570,21 +2569,21 @@ export function CCAgentSessionView({
   // 注意:doc rail (isCompactRail) 也允许显示协同菜单项 —— WorkdirBrowseRoute 已经
   // 针对 Lead session 接入了 OrcaSplitView toggle 布局,普通 session 必须能从
   // ChatInput「+」菜单启用协同变成 Lead,否则 doc 模式下首次开启入口完全没有。
-  const collabWorkspaceKind = session?.workspaceKind;
-  const collabEntry = resolveCollabEntryPolicy({
-    workspaceKind: collabWorkspaceKind,
-    workingDir: session?.workingDir,
-    orcaRole: session?.orcaRole,
-    remoteHostId: session?.remoteHostId,
-    // 粘滞归属:relay 瞬时重连清空注册表的窗口内不把远程会话误判成本机 —— 误判会让
-    // 协同策略退回查控制端本机,读到的是另一台机器的开关。
-    deviceLinkDeviceId: remoteDeviceId,
-  });
+  // 会话行未加载时无从判定,不挂入口。
+  const collabEntry = session
+    ? resolveCollabEntryPolicy({
+        workingDir: session.workingDir,
+        orcaRole: session.orcaRole,
+        remoteHostId: session.remoteHostId,
+        // 粘滞归属:relay 瞬时重连清空注册表的窗口内不把远程会话误判成本机 —— 误判会让
+        // 协同策略退回查控制端本机,读到的是另一台机器的开关。
+        deviceLinkDeviceId: remoteDeviceId,
+      })
+    : COLLAB_NOT_ELIGIBLE;
   const collabPolicyEligible = !orcaMode && collabEntry.eligible;
   // 菜单入口隐藏后仍查询策略：与草稿入口共用 resolveCollabEntryPolicy 口径
   // (issue #1170)，供后续 MCP/工具链与恢复 UI 使用。
   useCollabProjectPolicy(session?.workingDir, collabPolicyEligible, {
-    workspaceKind: collabWorkspaceKind,
     // SSH 远端会话的 workingDir 是远端主机路径, 跳过项目级查询; 用户级/全局级 collab
     // 开关仍生效 (与 main 侧 remote 分支同口径)。
     skipQuery: collabEntry.skipProjectQuery,
@@ -4132,7 +4131,7 @@ export function CCAgentSessionView({
   });
   const workingDirLabel = !session?.workingDir
     ? '\u00A0'
-    : session.workspaceKind === 'dialogue'
+    : isDialogueSession(session)
       ? `${t('ccAgent.layout.dialogueLabel')} ${basename(session.workingDir).slice(0, 8)}`
       : liveWorktree
         ? formatWorktreeChipText(liveWorktree)

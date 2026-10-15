@@ -70,7 +70,6 @@ function baseSchedule(overrides: Partial<Schedule> = {}): Schedule {
     executionMode: 'agent',
     scriptConfig: undefined,
     fastMode: false,
-    workspaceKind: 'project',
     useWorktree: false,
     persistentSession: false,
     silentWhenIdle: false,
@@ -95,7 +94,6 @@ const SCHEDULER_DDL = [
       title TEXT NOT NULL,
       source TEXT NOT NULL DEFAULT 'desktop',
       status TEXT NOT NULL DEFAULT 'active',
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       working_dir TEXT,
       user_send_at INTEGER,
       created_at INTEGER NOT NULL DEFAULT 0,
@@ -144,7 +142,6 @@ const SCHEDULER_DDL = [
       effort TEXT,
       fast_mode INTEGER NOT NULL DEFAULT 0,
       working_dir TEXT,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       remote_host_id TEXT,
       use_worktree INTEGER NOT NULL DEFAULT 0,
       target_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
@@ -415,8 +412,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-sidebar-index' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at)
-        VALUES ('sess-sidebar-index', 'Persistent schedule session', 'desktop', 'dialogue', 1, 1)
+        INSERT INTO sessions (id, title, source, created_at, updated_at)
+        VALUES ('sess-sidebar-index', 'Persistent schedule session', 'desktop', 1, 1)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -490,8 +487,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-failure-history' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at)
-        VALUES ('sess-failure-history', 'Failure history', 'desktop', 'dialogue', 1, 1)
+        INSERT INTO sessions (id, title, source, created_at, updated_at)
+        VALUES ('sess-failure-history', 'Failure history', 'desktop', 1, 1)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insert(baseSchedule({ id: 'sch-latest-owner' }));
@@ -544,8 +541,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
   it('recovers warnings per automation without erasing unread history; healthy skips only recover checks', async () => {
     const harness = createStorageHarness();
     try {
-      harness.db.run(sql`INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at)
-        VALUES ('recovery-session', 'Recovery', 'desktop', 'dialogue', 1, 1)`);
+      harness.db.run(sql`INSERT INTO sessions (id, title, source, created_at, updated_at)
+        VALUES ('recovery-session', 'Recovery', 'desktop', 1, 1)`);
       await harness.storage.insert(baseSchedule({ id: 'recovery-a' }));
       await harness.storage.insert(baseSchedule({ id: 'recovery-b' }));
       const hook = { status: 'failed', decision: 'block', exitCode: 1, durationMs: 1,
@@ -576,8 +573,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
   it.each([null, '{broken', '{}', '{"decision":"skip"}'])('classifies and recovers legacy precheck errors when hook metadata is %s', async (hookJson) => {
     const harness = createStorageHarness();
     try {
-      harness.db.run(sql`INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at)
-        VALUES ('legacy-check-session', 'Check', 'desktop', 'dialogue', 1, 1)`);
+      harness.db.run(sql`INSERT INTO sessions (id, title, source, created_at, updated_at)
+        VALUES ('legacy-check-session', 'Check', 'desktop', 1, 1)`);
       await harness.storage.insert(baseSchedule());
       await harness.storage.insertRun({ id: 'legacy-check', scheduleId: 'sch-1', firedAt: 1,
         status: 'failed', sessionId: 'legacy-check-session', errorMsg: 'pre-run hook blocked: unavailable' });
@@ -615,15 +612,13 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     try {
       harness.db.run(sql`
         INSERT INTO sessions (
-          id, title, source, workspace_kind, working_dir, created_at, updated_at
+          id, title, source, working_dir, created_at, updated_at
         ) VALUES
           (
-            'sess-renamed-anchor', '[Schedule] old automation name', 'scheduler',
-            'project', '/repo', 1, 1
+            'sess-renamed-anchor', '[Schedule] old automation name', 'scheduler', '/repo', 1, 1
           ),
           (
-            'sess-renamed-orphan', '[Schedule] old automation name', 'scheduler',
-            'project', '/repo', 2, 2
+            'sess-renamed-orphan', '[Schedule] old automation name', 'scheduler', '/repo', 2, 2
           )
       `);
       await harness.storage.insert(schedule);
@@ -665,8 +660,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-run-cost' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-run-cost', 'Persistent schedule session', 'desktop', 'dialogue', 1, 1, 0)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-run-cost', 'Persistent schedule session', 'desktop', 1, 1, 0)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -707,8 +702,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const scheduleB = baseSchedule({ id: 'sch-b', targetSessionId: 'sess-shared' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-shared', 'Shared persistent session', 'desktop', 'dialogue', 1, 1, 1.1)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-shared', 'Shared persistent session', 'desktop', 1, 1, 1.1)
       `);
       await harness.storage.insert(scheduleA);
       await harness.storage.insert(scheduleB);
@@ -1030,8 +1025,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-no-provider' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-subscription', 'Subscription session', 'desktop', 'dialogue', 1, 1, 0)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-subscription', 'Subscription session', 'desktop', 1, 1, 0)
       `);
       await harness.storage.insert(schedule);
       const got = await harness.storage.get(schedule.id);
@@ -1051,8 +1046,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
 
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, working_dir, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-bound', 'Existing PR session', 'desktop', 'project', '/repo', 1, 1, 303.26)
+        INSERT INTO sessions (id, title, source, working_dir, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-bound', 'Existing PR session', 'desktop', '/repo', 1, 1, 303.26)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -1107,8 +1102,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-subscription', targetSessionId: 'sess-subscription' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-subscription', 'Subscription session', 'desktop', 'dialogue', 1, 1, 0)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-subscription', 'Subscription session', 'desktop', 1, 1, 0)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -1157,8 +1152,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-api', targetSessionId: 'sess-api' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-api', 'API session', 'desktop', 'dialogue', 1, 1, 0)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-api', 'API session', 'desktop', 1, 1, 0)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -1207,8 +1202,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-direct', targetSessionId: 'sess-direct' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-direct', 'Direct cost session', 'desktop', 'dialogue', 1, 1, 0.42)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-direct', 'Direct cost session', 'desktop', 1, 1, 0.42)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -1298,8 +1293,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-mixed-ledger', targetSessionId: 'sess-mixed-ledger' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-mixed-ledger', 'Mixed ledger session', 'desktop', 'dialogue', 1, 1, 0)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-mixed-ledger', 'Mixed ledger session', 'desktop', 1, 1, 0)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -1351,8 +1346,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const dbClient = { drizzle: harness.db } as unknown as DbClient;
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-direct-only', 'Direct-only snapshot session', 'desktop', 'dialogue', 1, 1, 0)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-direct-only', 'Direct-only snapshot session', 'desktop', 1, 1, 0)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -1420,8 +1415,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({ id: 'sch-unavailable', targetSessionId: 'sess-unavailable' });
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-unavailable', 'Unavailable cost session', 'desktop', 'dialogue', 1, 1, 0)
+        INSERT INTO sessions (id, title, source, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-unavailable', 'Unavailable cost session', 'desktop', 1, 1, 0)
       `);
       await harness.storage.insert(schedule);
       await harness.storage.insertRun({
@@ -1494,7 +1489,6 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({
       id: 'sch-mixed',
       name: 'legacy task',
-      workspaceKind: 'project',
       workingDir: '/repo',
       persistentSession: true,
       targetSessionId: 'sess-legacy',
@@ -1502,8 +1496,8 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
 
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, working_dir, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-legacy', '[Schedule] legacy task', 'scheduler', 'project', '/repo', 1, 60, 4.25)
+        INSERT INTO sessions (id, title, source, working_dir, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-legacy', '[Schedule] legacy task', 'scheduler', '/repo', 1, 60, 4.25)
       `);
       await harness.storage.insert(schedule);
       enableLegacySessionFallback(harness, schedule.id);
@@ -1552,15 +1546,14 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
     const schedule = baseSchedule({
       id: 'sch-unlinked',
       name: 'unlinked legacy',
-      workspaceKind: 'project',
       workingDir: '/repo',
       persistentSession: true,
     });
 
     try {
       harness.db.run(sql`
-        INSERT INTO sessions (id, title, source, workspace_kind, working_dir, created_at, updated_at, total_cost_usd)
-        VALUES ('sess-unlinked', '[Schedule] unlinked legacy', 'scheduler', 'project', '/repo', 1, 60, 3.5)
+        INSERT INTO sessions (id, title, source, working_dir, created_at, updated_at, total_cost_usd)
+        VALUES ('sess-unlinked', '[Schedule] unlinked legacy', 'scheduler', '/repo', 1, 60, 3.5)
       `);
       await harness.storage.insert(schedule);
       enableLegacySessionFallback(harness, schedule.id);
@@ -1617,18 +1610,18 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
       enableLegacySessionFallback(harness, oldSchedule.id);
       harness.db.run(sql`
         INSERT INTO sessions (
-          id, title, source, workspace_kind, working_dir, created_at, updated_at, total_cost_usd
+          id, title, source, working_dir, created_at, updated_at, total_cost_usd
         ) VALUES
           (
-            'sess-old-retained', '[Schedule] weekly summary', 'scheduler', 'project', '/repo',
+            'sess-old-retained', '[Schedule] weekly summary', 'scheduler', '/repo',
             ${oldSchedule.createdAt + 1}, ${oldSchedule.createdAt + 2}, 4.25
           ),
           (
-            'sess-old-archived', '[Schedule] weekly summary', 'scheduler', 'project', '/repo',
+            'sess-old-archived', '[Schedule] weekly summary', 'scheduler', '/repo',
             ${oldSchedule.createdAt + 3}, ${oldSchedule.createdAt + 4}, 2.5
           ),
           (
-            'sess-old-deleted', '[Schedule] weekly summary', 'scheduler', 'project', '/repo',
+            'sess-old-deleted', '[Schedule] weekly summary', 'scheduler', '/repo',
             ${oldSchedule.createdAt + 5}, ${oldSchedule.createdAt + 6}, 1.25
           )
       `);
@@ -1671,9 +1664,9 @@ describe('DrizzleScheduleStorage (in-memory)', () => {
       enableLegacySessionFallback(harness, legacySchedule.id);
       harness.db.run(sql`
         INSERT INTO sessions (
-          id, title, source, workspace_kind, working_dir, created_at, updated_at, total_cost_usd
+          id, title, source, working_dir, created_at, updated_at, total_cost_usd
         ) VALUES (
-          'sess-legacy-owner', '[Schedule] weekly summary', 'scheduler', 'project', '/repo',
+          'sess-legacy-owner', '[Schedule] weekly summary', 'scheduler', '/repo',
           ${legacySchedule.createdAt + 1}, ${legacySchedule.createdAt + 2}, 4.25
         )
       `);

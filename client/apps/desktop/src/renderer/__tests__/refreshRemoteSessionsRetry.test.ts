@@ -50,7 +50,6 @@ function session(id: string, partial: Partial<Session> = {}): Session {
     userId: 'user-1',
     title: id,
     workingDir: null,
-    workspaceKind: 'dialogue',
     model: 'model-1',
     effort: 'medium',
     permissionMode: 'default',

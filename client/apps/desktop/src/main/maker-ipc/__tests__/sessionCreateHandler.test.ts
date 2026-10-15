@@ -43,7 +43,6 @@ describe('maker session CREATE_SESSION IPC handler', () => {
         agentKind: 'codex',
         workingDir: 'C:\\repo',
         model: 'gpt-5.4',
-        workspaceKind: 'dialogue',
       }),
     ).resolves.toEqual({
       sessionId: 'session-1',
@@ -58,7 +57,6 @@ describe('maker session CREATE_SESSION IPC handler', () => {
         agentKind: 'codex',
         workingDir: 'C:\\repo',
         model: 'gpt-5.4',
-        workspaceKind: 'dialogue',
         vendorOptions: expect.objectContaining({ onStderrLine: expect.any(Function) }),
       }),
     );
@@ -95,7 +93,6 @@ describe('maker session CREATE_SESSION IPC handler', () => {
     await expect(
       harness.invoke(MAKER_INVOKE.CREATE_SESSION, {
         agentKind: 'codex',
-        workspaceKind: 'dialogue',
         model: 'gpt-5.4',
       }),
     ).resolves.toEqual({
@@ -110,7 +107,6 @@ describe('maker session CREATE_SESSION IPC handler', () => {
     expect(bootstrapSession).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'dialogue-session-1',
-        workspaceKind: 'dialogue',
         workingDir: '/userData/dialogues/1710000000000/dialogue-session-1',
       }),
     );

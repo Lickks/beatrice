@@ -2,23 +2,19 @@
  * deviceLinkCreateArgs —— 组装 device-link 远程建会话(maker:create-session 隧道)的参数。
  * ---------------------------------------------------------------------------
  * 抽成纯函数是为了把「归属一致」这条行为锁进单测,而不是只靠 grep 接线:
- *   控制端在远程项目目录下建会话时,必须把 workspaceKind 传成 **'project'** —— 被控端据此
- *   把会话挂到该项目目录下;若误传 'dialogue' / standalone,控制端在项目里、被控端却独立
- *   在项目外(历史上真实出过的「两端归属不一致」bug)。
+ *   控制端在远程项目目录下建会话时必须带上 workingDir —— 被控端据此把会话挂到该项目目录下;
+ *   漏传则控制端在项目里、被控端却独立在项目外(历史上真实出过的「两端归属不一致」bug)。
  *
- *   2026-07(#807):远程草稿**不再必带项目目录** —— 「在对端设备上开一个不绑项目的对话」是
- *   合法意图(每台设备都有自己的一批对话)。此时 workingDir 缺省、workspaceKind 传 'dialogue',
- *   由被控端按 standalone dialogue 自行分配运行目录,与本机侧
- *   `workspaceKind: workingDir ? 'project' : 'dialogue'` 完全同口径。
- *   归属一致的约束反而更硬了:两个字段现在由同一个 workingDir 派生 —— 有目录必是 'project',
- *   无目录必是 'dialogue',不可能再错配。
+ *   远程草稿**不必带项目目录** —— 「在对端设备上开一个不绑项目的对话」是合法意图(每台设备
+ *   都有自己的一批对话)。此时 workingDir 缺省,由被控端按 standalone dialogue 自行分配运行
+ *   目录,与本机侧「无目录 = 对话」完全同口径。对话还是项目只由 workingDir 有无决定,不可能错配。
  *
  * agentKind 归一到 maker-core 形态('cc' → 'claude-code');其余字段原样透传。
  */
 
 import { effectiveSourceIdForModel, type ProviderView } from '@cindy/model-providers';
 
-import type { Session, WorkspaceKind } from '@/lib/ccAgent.types';
+import type { Session } from '@/lib/ccAgent.types';
 import type { AgentKind } from '@/hooks/useAgentCapabilities';
 import type { Effort, PermissionMode } from '@/lib/userPreferences.types';
 
@@ -27,7 +23,7 @@ export interface DeviceLinkCreateParams {
   agentKind: 'cc' | 'codex' | 'pi';
   /**
    * 被控端上的项目目录。缺省 / 空白 = 在该设备上建**不绑项目的 standalone dialogue**,
-   * workspaceKind 随之派生为 'dialogue',运行目录由被控端分配。
+   * 按对话处理,运行目录由被控端分配。
    */
   workingDir?: string;
   /**
@@ -61,8 +57,6 @@ export interface DeviceLinkCreateArgs {
   id?: string;
   /** 仅项目会话出现;dialogue 不带此字段(被控端自行分配运行目录)。 */
   workingDir?: string;
-  /** 由 workingDir 派生 —— 有目录 'project',无目录 'dialogue'。归属一致的关键。 */
-  workspaceKind: WorkspaceKind;
   model: string;
   effort: Effort;
   permissionMode: PermissionMode;
@@ -83,7 +77,6 @@ export function buildDeviceLinkCreateArgs(p: DeviceLinkCreateParams): DeviceLink
     ...(p.id ? { id: p.id } : {}),
     // 有目录 → 项目会话;无目录 → standalone dialogue,不带 workingDir,由被控端分配运行目录。
     ...(dir ? { workingDir: dir } : {}),
-    workspaceKind: dir ? 'project' : 'dialogue',
     model: p.model,
     effort: p.effort,
     permissionMode: p.permissionMode,
@@ -170,7 +163,7 @@ export interface ProvisionalRemoteSessionParams {
    * 所以只能取响应值 —— 而 SessionView 的 delayed-create 交接又硬要求 workingDir 非空。
    */
   workDir: string;
-  /** 刚提交给被控端的那份 args:model / effort / permission / workspaceKind 等都以它为准。 */
+  /** 刚提交给被控端的那份 args:model / effort / permission 等都以它为准。 */
   args: DeviceLinkCreateArgs;
   /** 当前时刻 ISO 串。由调用方注入,便于单测固定时间。 */
   nowIso: string;
@@ -186,7 +179,7 @@ export interface ProvisionalRemoteSessionParams {
  * REMOTE_DISABLED)意味着这一轮**永远**不会有快照,首条消息就永久躺着不发,草稿又已经清掉。
  *
  * 为什么不算编造:workDir 取 create 响应(对端真正分配的);model / effort / permissionMode /
- * workspaceKind / extraDirs / providerId 就是我们刚提交给它的值;title / 计数 / 时间戳是新会话的
+ * extraDirs / providerId 就是我们刚提交给它的值;title / 计数 / 时间戳是新会话的
  * 确定初值(被控端 create 出来的标题也正是 'New Maker')。权威快照到达后 setDeviceSessions 整片
  * 替换该设备分片,一切以对端为准。
  *
@@ -200,7 +193,6 @@ export function buildProvisionalRemoteSession(p: ProvisionalRemoteSessionParams)
     // 被控端 create 的默认标题就是这个;auto-title 随后会按需覆盖(两端同一判据)。
     title: 'New Maker',
     workingDir: p.workDir,
-    workspaceKind: p.args.workspaceKind,
     model: p.args.model,
     effort: p.args.effort,
     permissionMode: p.args.permissionMode,

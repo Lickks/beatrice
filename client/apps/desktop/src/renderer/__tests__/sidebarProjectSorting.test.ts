@@ -16,7 +16,6 @@ function session(partial: Partial<Session>): Session {
     userId: 'u',
     title: partial.title ?? 'session',
     workingDir: partial.workingDir ?? '/repo',
-    workspaceKind: partial.workspaceKind ?? 'project',
     model: 'm',
     effort: 'medium' as Session['effort'],
     permissionMode: 'default' as Session['permissionMode'],

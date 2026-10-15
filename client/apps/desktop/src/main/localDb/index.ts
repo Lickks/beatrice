@@ -44,8 +44,6 @@ import { reconcileKnownEquivalentMigrationHashes } from './schemaDriftCompatibil
 import { cleanupStaleOrcaLeadIndex, hasStaleOrcaLeadIndex } from './orcaStaleIndexCleanup';
 import { reconcileStrandedOrcaLeads } from './orcaStrandedLeadReconcile';
 import { initializeCodexHistoryPromptState } from './codexHistoryPromptInit';
-import { dialogueWorkspaceRootDir } from './dialogueWorkspace';
-import { repairManagedDialogueWorkspaceSessions } from './managedDialogueWorkspaceRepair';
 import * as schema from './schema';
 import { loadSqliteVec, resetSqliteVecState } from './sqliteVecLoader';
 import {
@@ -406,30 +404,6 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
   } finally {
     startupWriterLease?.release();
     startupWriterLease = null;
-  }
-
-  try {
-    const repaired = repairManagedDialogueWorkspaceSessions(db, dialogueWorkspaceRootDir());
-    if (repaired > 0) {
-      log.info(
-        JSON.stringify({
-          event: 'localDb.ensureReady.managedDialogueWorkspaceRepair',
-          userId,
-          dbPath: filePath,
-          repaired,
-        }),
-      );
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    log.warn(
-      JSON.stringify({
-        event: 'localDb.ensureReady.managedDialogueWorkspaceRepairFailed',
-        userId,
-        dbPath: filePath,
-        message,
-      }),
-    );
   }
 
   try {

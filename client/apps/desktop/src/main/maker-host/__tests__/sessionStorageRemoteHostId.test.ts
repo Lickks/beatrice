@@ -179,41 +179,6 @@ describe('DesktopSessionStorage.create remoteHostId 规范化', () => {
   });
 });
 
-describe('DesktopSessionStorage.create workspaceKind', () => {
-  beforeEach(() => {
-    h.captured = null;
-    h.rows.clear();
-  });
-
-  const base = {
-    id: 'dialogue-session',
-    title: 'New Maker',
-    workDir: '/userData/dialogues/2026-06-29/dialogue-session',
-    model: 'gpt-5.4',
-    agentKind: 'codex' as const,
-  };
-
-  it('保留显式 dialogue 分类,即使会话有真实 workingDir', async () => {
-    const storage = new DesktopSessionStorage();
-    await storage.create({ ...base, workspaceKind: 'dialogue' });
-    expect(h.captured?.workspaceKind).toBe('dialogue');
-    expect(h.captured?.workingDir).toBe('/userData/dialogues/2026-06-29/dialogue-session');
-  });
-
-  it('未传 workspaceKind 仍按历史默认 project 落库', async () => {
-    const storage = new DesktopSessionStorage();
-    await storage.create(base);
-    expect(h.captured?.workspaceKind).toBe('project');
-  });
-
-  it('非法 workspaceKind 不会原样落库', async () => {
-    const storage = new DesktopSessionStorage();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await storage.create({ ...base, workspaceKind: 'scratch' } as any);
-    expect(h.captured?.workspaceKind).toBe('project');
-  });
-});
-
 describe('DesktopSessionStorage.create Review purpose', () => {
   beforeEach(() => {
     h.captured = null;
@@ -267,7 +232,6 @@ describe('DesktopSessionStorage.update sdkSessionId', () => {
     id: 's1',
     title: 't',
     workingDir: 'awb://myws',
-    workspaceKind: 'project',
     model: 'claude',
     effort: 'high',
     permissionMode: 'ask',

@@ -25,7 +25,6 @@ interface CoordinatorLogger {
 export interface GitSnapshotSessionContext {
   workingDir: string;
   agentKind: AgentKind;
-  workspaceKind?: string | null;
   remoteHostId?: string | null;
 }
 

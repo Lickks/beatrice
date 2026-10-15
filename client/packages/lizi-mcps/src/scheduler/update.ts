@@ -143,11 +143,6 @@ export function registerScheduleUpdateTool(
           }
         }
         const clearsWorkingDir = (patch as { workingDir?: string | null }).workingDir === null;
-        if (clearsWorkingDir) {
-          // 清目录 = 回到对话工作区语义(与 create 缺省目录时的推断、引擎「给了真实
-          // 目录翻成 project」对称),否则 workspaceKind 仍是 project 却无目录。
-          input = { ...input, workspaceKind: 'dialogue' };
-        }
         // 无条件校验本次 patch 显式带的 cronExpr / timezone(函数对缺省字段是
         // no-op)。不能只在 patch 带 intervalMs 数值时校验:任务已有 intervalMs、
         // patch 只改 cronExpr 时,真 partial 语义保留原 interval,引擎按

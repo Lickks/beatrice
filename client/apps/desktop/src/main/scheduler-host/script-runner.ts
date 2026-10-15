@@ -255,7 +255,7 @@ export class ScriptScheduleRunner {
     if (parseSshProjectWorkingDir(schedule.workingDir)) {
       throw new Error('script execution is not supported for SSH projects yet');
     }
-    if (schedule.workspaceKind !== 'project' || !schedule.workingDir?.trim()) {
+    if (!schedule.workingDir?.trim()) {
       throw new Error('script execution requires a local project workspace');
     }
 

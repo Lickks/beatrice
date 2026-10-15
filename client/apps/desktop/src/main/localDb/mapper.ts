@@ -27,7 +27,6 @@ import type {
   AgentKind,
   AgentMeta,
   OrcaRole,
-  WorkspaceKind,
 } from '../../renderer/lib/ccAgent.types';
 import type { Effort, PermissionMode } from '../../renderer/lib/userPreferences.types';
 // scheduler 模块的纯类型/接口契约——零运行时依赖（package main 是 src/index.ts，
@@ -210,7 +209,6 @@ export function sessionToCamel(row: SessionRowWithCount): Session {
     userId: '', // 本地 db 已按 user 隔离，无需冗余存储
     title: row.title,
     workingDir: row.workingDir,
-    workspaceKind: normalizeWorkspaceKind(row.workspaceKind),
     model: row.model,
     effort: row.effort as Effort,
     permissionMode: row.permissionMode as PermissionMode,
@@ -313,7 +311,6 @@ export function sessionCreateToRow(
     | {
         id?: string;
         workingDir?: string;
-        workspaceKind?: WorkspaceKind;
         model?: string;
         effort?: string;
         permissionMode?: string;
@@ -346,7 +343,6 @@ export function sessionCreateToRow(
     id,
     title: DEFAULT_DRAFT_SESSION_TITLE,
     workingDir: normalizeWorkingDirForStorage(body?.workingDir),
-    workspaceKind: body?.workspaceKind ?? 'project',
     model: body?.model ?? 'claude-sonnet-4-6',
     effort: (body?.effort as SessionInsert['effort']) ?? 'high',
     permissionMode: (body?.permissionMode as SessionInsert['permissionMode']) ?? 'ask',
@@ -393,7 +389,6 @@ export function sessionPatchToRow(
   patch: {
     title?: string;
     workingDir?: string;
-    workspaceKind?: WorkspaceKind;
     model?: string;
     effort?: string | null;
     permissionMode?: string;
@@ -418,7 +413,6 @@ export function sessionPatchToRow(
   if (patch.title !== undefined) out.title = patch.title;
   if (patch.workingDir !== undefined)
     out.workingDir = normalizeWorkingDirForStorage(patch.workingDir);
-  if (patch.workspaceKind !== undefined) out.workspaceKind = patch.workspaceKind;
   if (patch.model !== undefined) out.model = patch.model;
   const persistableEffort = persistableSessionEffort(patch.effort);
   if (persistableEffort !== undefined) out.effort = persistableEffort;
@@ -508,10 +502,6 @@ export function safeParseStringArray(raw: string | null | undefined): string[] {
   } catch {
     return [];
   }
-}
-
-function normalizeWorkspaceKind(raw: unknown): WorkspaceKind {
-  return raw === 'dialogue' ? 'dialogue' : 'project';
 }
 
 // =============================================================================
@@ -619,7 +609,6 @@ export function scheduleToCamel(row: ScheduleRow): Schedule {
     providerId: row.providerId ?? undefined,
     effort: row.effort ?? undefined,
     fastMode: !!row.fastMode,
-    workspaceKind: normalizeWorkspaceKind(row.workspaceKind),
     workingDir: row.workingDir ?? undefined,
     remoteHostId: row.remoteHostId ?? undefined,
     useWorktree: !!row.useWorktree,
@@ -672,7 +661,6 @@ export function scheduleCreateToRow(s: Schedule): ScheduleInsert {
     providerId: s.providerId ?? null,
     effort: (s.effort as ScheduleInsert['effort']) ?? null,
     fastMode: !!s.fastMode,
-    workspaceKind: s.workspaceKind ?? 'project',
     workingDir: s.workingDir ?? null,
     remoteHostId: s.remoteHostId ?? null,
     useWorktree: s.useWorktree,
@@ -728,7 +716,6 @@ export function schedulePatchToRow(patch: Partial<Schedule>): Partial<ScheduleIn
   if (hasKey(patch, 'providerId')) out.providerId = patch.providerId ?? null;
   if (hasKey(patch, 'effort')) out.effort = (patch.effort as ScheduleInsert['effort']) ?? null;
   if (hasKey(patch, 'fastMode')) out.fastMode = !!patch.fastMode;
-  if (hasKey(patch, 'workspaceKind')) out.workspaceKind = patch.workspaceKind ?? 'project';
   if (hasKey(patch, 'workingDir')) out.workingDir = patch.workingDir ?? null;
   if (hasKey(patch, 'remoteHostId')) out.remoteHostId = patch.remoteHostId ?? null;
   if (hasKey(patch, 'useWorktree')) out.useWorktree = patch.useWorktree as boolean;

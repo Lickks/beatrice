@@ -19,7 +19,6 @@ function session(id: string, patch: Partial<MobileHomeSessionLike> = {}): Mobile
     updatedAt: '2026-01-01T00:00:00.000Z',
     userId: 'user-1',
     userSendAt: null,
-    workspaceKind: 'project',
     workingDir: '/repo/app',
     ...patch,
   };
@@ -327,7 +326,6 @@ describe('mobileHome', () => {
         }),
         session('chat', {
           deviceLinkDeviceId: 'mac-a',
-          workspaceKind: 'dialogue',
           workingDir: null,
         }),
         session('project', { deviceLinkDeviceId: 'mac-a' }),
@@ -387,7 +385,6 @@ describe('mobileHome', () => {
       sessions: [
         session('chat-1', {
           deviceLinkDeviceId: 'mac-a',
-          workspaceKind: 'dialogue',
           workingDir: null,
           title: '打招呼',
           preview: '你好，帮我看下登录失败',
@@ -406,7 +403,6 @@ describe('mobileHome', () => {
       sessions: [
         session('chat-1', {
           deviceLinkDeviceId: 'mac-a',
-          workspaceKind: 'dialogue',
           workingDir: null,
           preview: '设备端旧预览',
         }),
@@ -421,14 +417,12 @@ describe('mobileHome', () => {
     const sessions = [
       session('chat-1', {
         deviceLinkDeviceId: 'mac-a',
-        workspaceKind: 'dialogue',
         workingDir: null,
         title: '打招呼',
         preview: '帮我看下登录失败的报错',
       }),
       session('chat-2', {
         deviceLinkDeviceId: 'mac-a',
-        workspaceKind: 'dialogue',
         workingDir: null,
         title: '另一个任务',
         preview: '部署文档已更新',
@@ -443,8 +437,8 @@ describe('mobileHome', () => {
   // 都会留下「搜得到的 ≠ 看得到的」(PR #1031 review P1)。
   it('搜索按行上显示的标题匹配,内部哨兵不进 haystack', () => {
     const sessions = [
-      session('s-sentinel', { title: 'New Maker', workspaceKind: 'dialogue', workingDir: null }),
-      session('s-named', { title: 'Fix New Maker draft route', workspaceKind: 'dialogue', workingDir: null }),
+      session('s-sentinel', { title: 'New Maker', workingDir: null }),
+      session('s-named', { title: 'Fix New Maker draft route', workingDir: null }),
     ];
 
     expect(buildMobileHomePresentation({

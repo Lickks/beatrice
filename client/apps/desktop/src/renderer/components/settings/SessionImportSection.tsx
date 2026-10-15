@@ -24,7 +24,6 @@ interface ImportCandidate {
   cwd: string;
   updatedAt: string;
   archived: boolean;
-  workspaceKind: 'project' | 'dialogue';
   sidebarBucket: 'project' | 'dialogue';
   projectDir: string | null;
 }
@@ -603,7 +602,7 @@ function SessionImportRow({
               {t('settings.sessionImport.archived')}
             </span>
           )}
-          {item.workspaceKind === 'dialogue' && (
+          {item.sidebarBucket === 'dialogue' && (
             <span className="shrink-0 whitespace-nowrap rounded-full border border-[var(--settings-input-border)] px-1.5 py-0.5 text-10 text-[var(--settings-section-desc)]">
               {t('settings.sessionImport.filters.dialogue')}
             </span>

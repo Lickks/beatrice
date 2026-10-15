@@ -63,7 +63,6 @@ function session(partial: Partial<Session>): Session {
     userId: 'u',
     title: partial.title ?? `session ${sessionSeq}`,
     workingDir: partial.workingDir !== undefined ? partial.workingDir : '/repo/app',
-    workspaceKind: partial.workspaceKind ?? 'project',
     model: 'm',
     effort: 'medium' as Session['effort'],
     permissionMode: 'default' as Session['permissionMode'],
@@ -129,8 +128,7 @@ describe('workdir browse remote safety', () => {
       session({ id: 'empty-workdir', workingDir: null }),
       session({
         id: 'active-dialogue',
-        workingDir: '/repo/dialogue-scratch',
-        workspaceKind: 'dialogue',
+        workingDir: 'awb://default',
       }),
     ]);
 

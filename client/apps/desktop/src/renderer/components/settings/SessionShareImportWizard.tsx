@@ -197,7 +197,7 @@ export function SessionShareImportWizard({
         const prefs = getDraft().lastByVendor[vendor];
         const res = await window.electronAPI.localDb.sessionShare.commit({
           draftId,
-          ...(preview?.workspaceKind === 'project' ? { workingDir } : {}),
+          ...(preview && !preview.isDialogue ? { workingDir } : {}),
           draftPrefs: {
             model: prefs.model,
             effort: prefs.effort,
@@ -206,7 +206,7 @@ export function SessionShareImportWizard({
             fastMode: getFastModeForModel(prefs.model),
             providerId: prefs.providerId ?? null,
           },
-          ...(preview?.workspaceKind === 'project' && useWorktree ? { useWorktree: true } : {}),
+          ...(preview && !preview.isDialogue && useWorktree ? { useWorktree: true } : {}),
           ...(overwrite ? { overwrite: true } : {}),
         });
         setResult(res);
@@ -232,7 +232,7 @@ export function SessionShareImportWizard({
     if (sessionId) navigate(`/cc-agent/${sessionId}`);
   }, [result, closeAndReset, navigate]);
 
-  const needWorkdir = preview?.workspaceKind === 'project';
+  const needWorkdir = !!preview && !preview.isDialogue;
   const canCommit = step === 'preview' && (!needWorkdir || workingDir.trim().length > 0);
   const busy = step === 'committing' || unlocking;
 

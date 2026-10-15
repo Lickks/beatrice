@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 
 import { DESKTOP_VISIBLE_SESSION_SOURCES } from '../../shared/sessionSource.js';
 import { normalizeWorkingDirForGrouping } from '../../shared/workingDir.js';
@@ -21,17 +22,18 @@ export function deriveAllowedSkillhubProjectRoots(
  */
 export async function listAllowedSkillhubProjectRoots(): Promise<string[]> {
   const rows = await getDbClient().drizzle
-    .select({ workingDir: sessions.workingDir })
+    .select({ id: sessions.id, workingDir: sessions.workingDir })
     .from(sessions)
     .where(
       and(
         inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES),
         eq(sessions.status, 'active'),
-        eq(sessions.workspaceKind, 'project'),
         isNotNull(sessions.workingDir),
         isNull(sessions.remoteHostId),
       ),
     );
 
-  return deriveAllowedSkillhubProjectRoots(rows.map((row) => row.workingDir));
+  return deriveAllowedSkillhubProjectRoots(
+    rows.map((row) => (isDialogueWorkdir(row.workingDir, row.id) ? null : row.workingDir)),
+  );
 }

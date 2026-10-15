@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { QuerySessionEntry } from '@cindy/slack-hook-protocol';
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 
 import { getDbClient } from '../localDb/client/current.js';
 import { sessions } from '../localDb/schema.js';
@@ -18,7 +19,6 @@ interface RecentSessionRow {
   id: string;
   title: string;
   workingDir: string | null;
-  workspaceKind: 'project' | 'dialogue';
   /** Kept as string so legacy/internal database values fail the allowlist closed. */
   source: string;
   userSendAt: number | null;
@@ -35,7 +35,7 @@ export function minimiseRecentSessions(
   for (const row of rows) {
     if (!VISIBLE_SESSION_SOURCES.has(row.source)) continue;
     let workspace: string | null = null;
-    if (row.workspaceKind === 'dialogue') {
+    if (isDialogueWorkdir(row.workingDir, row.id)) {
       workspace = HOOK_CHAT_WORKSPACE_ALIAS;
     } else if (row.workingDir) {
       workspace =
@@ -65,7 +65,6 @@ export async function listRecentHookSessions(
       id: sessions.id,
       title: sessions.title,
       workingDir: sessions.workingDir,
-      workspaceKind: sessions.workspaceKind,
       source: sessions.source,
       userSendAt: sessions.userSendAt,
       updatedAt: sessions.updatedAt,

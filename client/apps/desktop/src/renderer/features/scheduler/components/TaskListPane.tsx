@@ -10,6 +10,7 @@
  * 排序、过滤、selectedId 都在 SchedulerPage 处理；本组件只负责渲染。
  */
 
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { useCallback, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw, SquarePen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -111,10 +112,9 @@ export function TaskListPane({
   const groups = useMemo(() => {
     const grouped = new Map<string, Schedule[]>();
     for (const schedule of schedules) {
-      const key =
-        schedule.workspaceKind === 'dialogue'
-          ? DIALOGUE_GROUP_KEY
-          : normalizeScheduleWorkingDir(schedule.workingDir);
+      const key = isDialogueWorkdir(schedule.workingDir)
+        ? DIALOGUE_GROUP_KEY
+        : normalizeScheduleWorkingDir(schedule.workingDir);
       const bucket = grouped.get(key);
       if (bucket) bucket.push(schedule);
       else grouped.set(key, [schedule]);

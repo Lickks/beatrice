@@ -61,7 +61,6 @@ export interface HistorySession {
   title: string;
   workingDir: string | null;
   agentKind: string;
-  workspaceKind: string;
   model: string;
   status: string;
   source: string;

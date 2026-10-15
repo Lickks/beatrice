@@ -135,7 +135,6 @@ interface AgentIslandSessionMeta {
   sessionId: string;
   agentKind?: string;
   workingDir?: string | null;
-  workspaceKind?: string | null;
 }
 
 interface AgentIslandPermissionAction {
@@ -279,7 +278,6 @@ export class AgentIslandService {
   private readonly metadataCache = new Map<string, {
     title: string | null;
     workingDir: string | null;
-    workspaceKind: string | null;
   }>();
   private readonly metadataLoading = new Set<string>();
   private readonly layoutPreferencesByDisplayId: Map<number, AgentIslandLayoutPreference>;
@@ -1207,17 +1205,15 @@ export class AgentIslandService {
 
   handleSessionMetadataPatch(
     sessionId: string,
-    patch: { title?: string | null; workingDir?: string | null; workspaceKind?: string | null },
+    patch: { title?: string | null; workingDir?: string | null },
   ): void {
     const current = this.metadataCache.get(sessionId) ?? {
       title: null,
       workingDir: null,
-      workspaceKind: null,
     };
     const next = {
       title: patch.title !== undefined ? patch.title : current.title,
       workingDir: patch.workingDir !== undefined ? patch.workingDir : current.workingDir,
-      workspaceKind: patch.workspaceKind !== undefined ? patch.workspaceKind : current.workspaceKind,
     };
     this.commitMetadata(sessionId, next);
   }
@@ -1246,7 +1242,7 @@ export class AgentIslandService {
    */
   private commitMetadata(
     sessionId: string,
-    meta: { title: string | null; workingDir: string | null; workspaceKind: string | null },
+    meta: { title: string | null; workingDir: string | null },
   ): void {
     this.metadataCache.set(sessionId, meta);
     if (!patchAgentIslandMetadata(this.state, { sessionId, ...meta })) return;
@@ -1260,7 +1256,6 @@ export class AgentIslandService {
       // 原始标题:投影只在 publish 构建 payload 时做(见 commitMetadata 的说明)。
       title: cached?.title ?? null,
       workingDir: cached?.workingDir ?? meta.workingDir,
-      workspaceKind: cached?.workspaceKind ?? meta.workspaceKind,
     };
   }
 
@@ -1273,7 +1268,6 @@ export class AgentIslandService {
         this.commitMetadata(sessionId, {
           title: row?.title ?? null,
           workingDir: row?.workingDir ?? null,
-          workspaceKind: row?.workspaceKind ?? null,
         });
       })
       .catch((err) => {

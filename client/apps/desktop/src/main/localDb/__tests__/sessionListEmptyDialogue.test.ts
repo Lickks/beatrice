@@ -1,7 +1,7 @@
 /**
  * sessions:list 不得把「空壳对话」返回给侧栏。
  *
- * 空壳 = workspace_kind='dialogue' + source='desktop' + 一条消息都没有。这是建了会话但
+ * 空壳 = 对话（无工作目录 / AWB default / 本机对话管理目录）+ source='desktop' + 一条消息都没有。这是建了会话但
  * 首条消息没送达留下的残骸（草稿页预热漏回收、发送中途切走、sendMessage 失败），标题
  * 永远停在哨兵值，在侧栏表现为凭空冒出来的「未命名任务」。按下过发送、user_send_at
  * 落了库、消息却一条没进去的同样是空壳；user_send_at 只给「发送瞬间到消息落库」这段
@@ -19,9 +19,11 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 
+import { dialogueWorkdirSql } from '../dialogueWorkdirSql';
+
 /** 生产谓词（sessions.ts 的 NOT_EMPTY_DIALOGUE_SQL）的等价文本。 */
 const NOT_EMPTY_DIALOGUE = `(
-  s.workspace_kind != 'dialogue'
+  NOT ${dialogueWorkdirSql('s.working_dir', 's.id')}
   OR s.source != 'desktop'
   OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
   OR s.user_send_at > (CAST(strftime('%s','now') AS INTEGER) * 1000 - 60000)
@@ -29,7 +31,8 @@ const NOT_EMPTY_DIALOGUE = `(
 
 interface Row {
   id: string;
-  kind?: string;
+  /** 缺省 = 无工作目录（对话）。 */
+  workingDir?: string | null;
   source?: string;
   userSendAt?: number | null;
   messages?: number;
@@ -40,7 +43,7 @@ function createDb(rows: Row[]): Database.Database {
   db.exec(`
     CREATE TABLE sessions (
       id TEXT PRIMARY KEY,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
+      working_dir TEXT,
       source TEXT NOT NULL DEFAULT 'desktop',
       user_send_at INTEGER,
       status TEXT NOT NULL DEFAULT 'active'
@@ -49,8 +52,8 @@ function createDb(rows: Row[]): Database.Database {
   `);
   for (const r of rows) {
     db.prepare(
-      `INSERT INTO sessions (id, workspace_kind, source, user_send_at) VALUES (?, ?, ?, ?)`,
-    ).run(r.id, r.kind ?? 'dialogue', r.source ?? 'desktop', r.userSendAt ?? null);
+      `INSERT INTO sessions (id, working_dir, source, user_send_at) VALUES (?, ?, ?, ?)`,
+    ).run(r.id, r.workingDir ?? null, r.source ?? 'desktop', r.userSendAt ?? null);
     for (let i = 0; i < (r.messages ?? 0); i += 1) {
       db.prepare(`INSERT INTO messages (id, session_id) VALUES (?, ?)`).run(`${r.id}-m${i}`, r.id);
     }
@@ -88,7 +91,22 @@ describe('sessions:list 空壳对话过滤', () => {
   });
 
   it('project 空会话不受影响 —— 新建 AWB / SSH 项目的工作区锚点', () => {
-    expect(listIds([{ id: 'anchor', kind: 'project' }])).toEqual(['anchor']);
+    expect(listIds([{ id: 'anchor', workingDir: 'awb://myws' }])).toEqual(['anchor']);
+  });
+
+  it('AWB default 与本机对话管理目录同样算对话；大小写不同的 default 和别人 id 的目录不算', () => {
+    expect(
+      listIds([
+        { id: 'awb', workingDir: 'awb://default' },
+        { id: 'awb-sub', workingDir: 'awb://default/sub' },
+        { id: 'bare', workingDir: 'default' },
+        { id: 'managed', workingDir: '/u/dialogues/2026-06-16/managed' },
+        { id: 'managed-win', workingDir: 'C:\\u\\dialogues\\2026-06-16\\managed-win\\' },
+        { id: 'upper', workingDir: 'AWB://Default' },
+        { id: 'other', workingDir: '/u/dialogues/2026-06-16/someone-else' },
+        { id: 'sibling', workingDir: 'awb://default-other' },
+      ]),
+    ).toEqual(['other', 'sibling', 'upper']);
   });
 
   it('IM / scheduler 等来源的零消息对话不受影响', () => {

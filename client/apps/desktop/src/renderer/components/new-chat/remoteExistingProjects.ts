@@ -13,6 +13,7 @@
  * 同款),保证与侧边栏/本地项目下拉的命名风格一致。
  */
 
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { extractDisplayName } from '@/features/cc-agent/lib/projectGrouping';
 import type { Session } from '@/lib/ccAgent.types';
 
@@ -76,7 +77,7 @@ export function sshExistingProjects(
   const dirs: string[] = [];
   for (const s of sessions) {
     if (s.remoteHostId !== hostId) continue;
-    if (s.workspaceKind !== 'project') continue;
+    if (isDialogueWorkdir(s.workingDir, s.id)) continue;
     const dir = s.workingDir?.trim();
     if (!dir || seen.has(dir)) continue;
     seen.add(dir);

@@ -27,7 +27,6 @@ function session(overrides: Partial<Session> & { updatedAt: string }): Session {
     userId: 'u',
     title: `session ${seq}`,
     workingDir: null,
-    workspaceKind: 'dialogue',
     model: 'm',
     effort: 'high',
     permissionMode: 'ask',
@@ -132,20 +131,17 @@ describe('buildMainListEntries — 混排(recency)', () => {
       updatedAt: '2026-08-10T10:00:00Z',
       title: 'automation run 1',
       source: 'scheduler',
-      workspaceKind: 'project',
       workingDir: '/repo',
     });
     const newerRun = session({
       updatedAt: '2026-08-12T10:00:00Z',
       title: 'automation run 2',
       source: 'scheduler',
-      workspaceKind: 'project',
       workingDir: '/repo',
     });
     const manual = session({
       updatedAt: '2026-08-11T10:00:00Z',
       title: 'manual',
-      workspaceKind: 'project',
       workingDir: '/repo',
     });
     const scheduleInfo = {
@@ -186,14 +182,12 @@ describe('buildMainListEntries — 混排(recency)', () => {
       updatedAt: '2026-08-10T10:00:00Z',
       title: 'automation run 1',
       source: 'scheduler',
-      workspaceKind: 'project',
       workingDir: '/old-repo',
     });
     const newerRun = session({
       updatedAt: '2026-08-12T10:00:00Z',
       title: 'automation run 2',
       source: 'scheduler',
-      workspaceKind: 'project',
       workingDir: '/new-repo',
     });
     const scheduleInfo = {
@@ -236,14 +230,12 @@ describe('buildMainListEntries — 混排(recency)', () => {
       updatedAt: '2026-08-10T10:00:00Z',
       title: 'project run',
       source: 'scheduler',
-      workspaceKind: 'project',
       workingDir: '/repo',
     });
     const newerDialogueRun = session({
       updatedAt: '2026-08-12T10:00:00Z',
       title: 'dialogue run',
       source: 'scheduler',
-      workspaceKind: 'dialogue',
       workingDir: null,
     });
     const manualDialogue = session({
@@ -723,14 +715,12 @@ describe('buildMainListEntries — 混排(recency)', () => {
       title: 'archived-new',
       status: 'archived',
       workingDir: '/alpha',
-      workspaceKind: 'project',
     });
     const activeOld = session({
       updatedAt: '2026-08-01T00:00:00Z',
       title: 'active-old',
       status: 'active',
       workingDir: '/alpha',
-      workspaceKind: 'project',
     });
     const dlgArchivedNew = session({
       updatedAt: '2026-08-13T00:00:00Z',
@@ -766,14 +756,12 @@ describe('buildMainListEntries — 混排(recency)', () => {
       title: 'archived-new',
       status: 'archived',
       workingDir: '/alpha',
-      workspaceKind: 'project',
     });
     const activeOld = session({
       updatedAt: '2026-08-01T00:00:00Z',
       title: 'active-old',
       status: 'active',
       workingDir: '/alpha',
-      workspaceKind: 'project',
     });
     const dlgArchivedNew = session({
       updatedAt: '2026-08-13T00:00:00Z',

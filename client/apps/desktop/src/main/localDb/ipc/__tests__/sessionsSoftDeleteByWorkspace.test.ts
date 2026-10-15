@@ -26,8 +26,8 @@ function insertSession(row: {
   status?: string;
 }): void {
   db.prepare(
-    `INSERT INTO sessions (id, title, working_dir, workspace_kind, model, effort, permission_mode, status, agent_kind, source, created_at, updated_at, remote_host_id)
-     VALUES (?, 't', ?, 'project', 'm', 'e', 'ask', ?, 'cc', 'desktop', 1, 1, ?)`,
+    `INSERT INTO sessions (id, title, working_dir, model, effort, permission_mode, status, agent_kind, source, created_at, updated_at, remote_host_id)
+     VALUES (?, 't', ?, 'm', 'e', 'ask', ?, 'cc', 'desktop', 1, 1, ?)`,
   ).run(row.id, row.workingDir, row.status ?? 'active', row.remoteHostId);
 }
 
@@ -46,7 +46,6 @@ beforeEach(() => {
       id TEXT PRIMARY KEY,
       title TEXT,
       working_dir TEXT,
-      workspace_kind TEXT,
       worktree_path TEXT,
       model TEXT,
       effort TEXT,

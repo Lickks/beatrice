@@ -9,6 +9,7 @@
  * `now` 参数显式传入，便于单元测试时注入固定值，不依赖 Date.now()。
  */
 
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import type { AgentKind } from '@cindy/maker-scheduler';
 import type { TFunction } from 'i18next';
 
@@ -248,14 +249,12 @@ export function humanizeAgentKind(k: AgentKind): string {
  * Pane header 副行的 destination 描述。返回结构化 parts，让调用方把 workingDir
  * 单独渲染成可点击 chip（点击直接在系统文件管理器打开目录）。
  *   - 绑定到现有会话 → { prefix: "Heartbeat to session abcdef12" }
- *   - 新会话 + 对话目标 → { prefix: "New dialogue" }
+ *   - 新会话 + 对话目标(无目录或 AWB default) → { prefix: "New dialogue" }
  *   - 新会话 + worktree + workingDir → { prefix: "New worktree session in ", workingDir }
  *   - 新会话 + 普通 dir → { prefix: "New session in ", workingDir }
- *   - 新会话 + 无 dir → { prefix: "New session" }
  */
 export function describeDestination(s: {
   targetSessionId?: string;
-  workspaceKind?: 'project' | 'dialogue';
   workingDir?: string;
   useWorktree: boolean;
 }, translate?: TFunction): { prefix: string; workingDir?: string } {
@@ -268,7 +267,7 @@ export function describeDestination(s: {
       }) ?? `Heartbeat to session ${id}`,
     };
   }
-  if (s.workspaceKind === 'dialogue') {
+  if (isDialogueWorkdir(s.workingDir)) {
     return {
       prefix: translate?.('scheduler.presentation.destination.newDialogue', {
         defaultValue: 'New dialogue',

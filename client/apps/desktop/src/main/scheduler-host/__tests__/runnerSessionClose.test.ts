@@ -139,7 +139,6 @@ function baseSchedule(overrides: Partial<Schedule> = {}): Schedule {
     recurring: true,
     manual: false,
     agentKind: 'codex',
-    workspaceKind: 'dialogue',
     useWorktree: false,
     notify: { desktop: true, feishu: false },
     status: 'active',
@@ -245,7 +244,7 @@ describe('MakerScheduleRunner ephemeral 会话收尾(run 终态后 closeSession)
 
     await fireToCompletion(
       runner,
-      baseSchedule({ targetSessionId: 'scheduler-session', workspaceKind: 'project' }),
+      baseSchedule({ targetSessionId: 'scheduler-session' }),
       h,
     );
 

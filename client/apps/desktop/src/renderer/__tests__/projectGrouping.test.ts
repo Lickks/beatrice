@@ -31,7 +31,7 @@ function s(partial: Partial<Session>): Session {
     userId: 'u',
     title: partial.title ?? `t${id}`,
     workingDir: partial.workingDir ?? null,
-    workspaceKind: partial.workspaceKind ?? 'project',
+    sidebarAsDialogue: partial.sidebarAsDialogue,
     model: 'm',
     effort: 'medium' as Session['effort'],
     permissionMode: 'default' as Session['permissionMode'],
@@ -258,11 +258,12 @@ describe('groupSessions', () => {
     expect(r.projects).toEqual([]);
   });
 
-  it('puts sessions without workingDir in `unclassified`, sorted by updatedAt desc', () => {
+  it('puts sessions without workingDir in `dialogues`, sorted by updatedAt desc', () => {
     const a = s({ title: 'a', workingDir: null, updatedAt: '2026-04-19T00:00:00.000Z' });
     const b = s({ title: 'b', workingDir: '   ', updatedAt: '2026-04-20T00:00:00.000Z' });
     const r = groupSessions([a, b]);
-    expect(r.unclassified.map((x) => x.title)).toEqual(['b', 'a']);
+    expect(r.dialogues.map((x) => x.title)).toEqual(['b', 'a']);
+    expect(r.unclassified).toEqual([]);
   });
 
   it('groups Windows slash variants under the same project identity', () => {
@@ -458,8 +459,8 @@ describe('groupSessions', () => {
   it('keeps dialogue sessions out of project groups even when workingDir is set', () => {
     const dialogue = s({
       title: 'imported dialogue',
+      id: 'new-chat',
       workingDir: '/Users/me/Documents/Codex/2026-05-12/new-chat',
-      workspaceKind: 'dialogue',
       _count: { messages: 3 },
     });
     const project = s({
@@ -475,11 +476,11 @@ describe('groupSessions', () => {
     expect(r.projects[0].sessions).toEqual([project]);
   });
 
-  it('treats a project session moved to dialogue as dialogue while preserving workingDir', () => {
+  it('treats a project session presented as dialogue as dialogue while preserving workingDir', () => {
     const moved = s({
       title: 'moved session',
       workingDir: '/Users/me/work/app',
-      workspaceKind: 'dialogue',
+      sidebarAsDialogue: true,
       _count: { messages: 4 },
     });
 
@@ -495,7 +496,6 @@ describe('groupSessions', () => {
     const dialogue = s({
       title: 'local dialogue',
       workingDir: null,
-      workspaceKind: 'dialogue',
       userSendAt: '2026-04-20T00:00:00.000Z',
       _count: { messages: 1 },
     });
@@ -549,7 +549,7 @@ describe('groupSessions', () => {
   // 不能按本地草稿规则掉进未分类（否则侧边栏只见任务、不见 📁 default + awb）。
   it('keeps zero-message AWB/SSH remote sessions in project group (remoteHost exemption)', () => {
     const awb = s({
-      workingDir: 'awb://default',
+      workingDir: 'awb://demo',
       remoteHostId: 'awb',
       userSendAt: null,
       _count: { messages: 0 },
@@ -564,9 +564,9 @@ describe('groupSessions', () => {
     expect(r.unclassified).toHaveLength(0);
     expect(r.projects).toHaveLength(2);
     const names = r.projects.map((p) => p.displayName).sort();
-    expect(names).toEqual(['default', 'proj']);
+    expect(names).toEqual(['demo', 'proj']);
     const awbProject = r.projects.find((p) => p.remoteHostId === 'awb');
-    expect(awbProject?.workingDir).toBe('awb://default');
+    expect(awbProject?.workingDir).toBe('awb://demo');
     expect(awbProject?.sessions[0]).toBe(awb);
   });
 
@@ -705,13 +705,17 @@ describe('groupSessions', () => {
     it('unclassified: active above archived', () => {
       const a1 = s({
         title: 'arch',
-        workingDir: null,
+        workingDir: '/draft/a',
+        userSendAt: null,
+        _count: { messages: 0 },
         status: 'archived',
         updatedAt: '2026-04-21T00:00:00.000Z',
       });
       const a2 = s({
         title: 'active',
-        workingDir: null,
+        workingDir: '/draft/b',
+        userSendAt: null,
+        _count: { messages: 0 },
         status: 'active',
         updatedAt: '2026-04-15T00:00:00.000Z',
       });

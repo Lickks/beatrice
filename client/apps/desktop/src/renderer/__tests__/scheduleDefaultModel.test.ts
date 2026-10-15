@@ -52,7 +52,6 @@ function seedSchedulePrefs(model: string): void {
     SCHEDULE_PREFS_KEY,
     JSON.stringify({
       agentKind: 'claude-code',
-      workspaceKind: 'dialogue',
       workingDir: '',
       useWorktree: false,
       lastByAgent: {

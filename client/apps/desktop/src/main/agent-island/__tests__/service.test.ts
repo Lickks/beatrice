@@ -45,7 +45,6 @@ const mocks = vi.hoisted(() => ({
     title: string | null;
     userSendAt: number | null;
     workingDir: string | null;
-    workspaceKind: string | null;
   } | null>>(() => Promise.resolve(null)),
   primaryDisplay: {
     id: 1,
@@ -773,7 +772,6 @@ describe('AgentIslandService native publishing', () => {
       title: 'stale',
       userSendAt: null,
       workingDir: '/tmp/x',
-      workspaceKind: null,
     });
     service.handleSessionAttentionCleared('stale-session', 'explicit');
 
@@ -807,7 +805,6 @@ describe('AgentIslandService native publishing', () => {
       title: 'stale-2',
       userSendAt: null,
       workingDir: '/tmp/x',
-      workspaceKind: null,
     });
     service.handleSessionAttentionCleared('stale-session-2', 'passive');
     await vi.waitFor(() => {
@@ -1386,7 +1383,6 @@ describe('AgentIslandService native publishing', () => {
       title: 'New Maker',
       userSendAt: null,
       workingDir: '/Users/alice/Library/Application Support/xdt-maker/dialogues/2026-06-16/14ad7035-b7aa-4f5d-bc9f-6e39cffdd9ea',
-      workspaceKind: 'dialogue',
     });
     const service = new AgentIslandService({
       getMainWindow: () => null,
@@ -1399,7 +1395,6 @@ describe('AgentIslandService native publishing', () => {
         sessionId: 's1',
         agentKind: 'codex',
         workingDir: '/Users/alice/Library/Application Support/xdt-maker/dialogues/2026-06-16/14ad7035-b7aa-4f5d-bc9f-6e39cffdd9ea',
-        workspaceKind: 'dialogue',
       },
       '/goal 测试一下是不是支持目标模式',
     );
@@ -1447,7 +1442,6 @@ describe('AgentIslandService native publishing', () => {
     service.handleSessionMetadataPatch('s1', {
       title: '目标模式测试',
       workingDir: '/Users/alice/Library/Application Support/xdt-maker/dialogues/2026-06-16/14ad7035-b7aa-4f5d-bc9f-6e39cffdd9ea',
-      workspaceKind: 'dialogue',
     });
 
     await vi.waitFor(() => expect(publish.mock.calls.at(-1)?.[0].sessions[0]).toMatchObject({
@@ -1495,7 +1489,6 @@ describe('AgentIslandService native publishing', () => {
       title: 'Late metadata',
       userSendAt: null,
       workingDir: '/repo',
-      workspaceKind: 'project',
     });
     await vi.waitFor(() => expect(snapshotResolved).toBe(true));
     await Promise.resolve();

@@ -57,7 +57,6 @@ function schedule(overrides: Partial<Schedule> = {}): Schedule {
     providerId: 'provider-1',
     effort: 'high',
     fastMode: true,
-    workspaceKind: 'project',
     workingDir: 'C:\\project',
     useWorktree: false,
     persistentSession: false,
@@ -435,7 +434,6 @@ describe('SchedulerScriptCapabilityBroker', () => {
         effort: 'high',
         fastMode: true,
         workingDir: 'C:\\project',
-        workspaceKind: 'project',
         permissionMode: 'bypassPermissions',
       },
     });

@@ -16,7 +16,6 @@ export interface RemoteControlSessionFixture {
   id: string;
   title: string;
   workingDir: string | null;
-  workspaceKind: 'project' | 'dialogue';
   status: 'active' | 'archived' | 'deleted';
   agentKind: 'cc' | 'codex' | 'pi';
   model: string;
@@ -101,7 +100,6 @@ export const SHARED_REMOTE_CONTROL_FIXTURE: SharedRemoteControlFixture = {
       id: 'session-primary',
       title: 'Mobile shared-core fixture',
       workingDir: '/repo/xdt-maker',
-      workspaceKind: 'project',
       status: 'active',
       agentKind: 'cc',
       model: 'claude-sonnet-4-6',
@@ -113,7 +111,6 @@ export const SHARED_REMOTE_CONTROL_FIXTURE: SharedRemoteControlFixture = {
       id: 'session-orca-lead',
       title: 'Orca lead fixture',
       workingDir: '/repo/xdt-maker',
-      workspaceKind: 'project',
       status: 'active',
       agentKind: 'cc',
       model: 'claude-sonnet-4-6',
@@ -126,7 +123,6 @@ export const SHARED_REMOTE_CONTROL_FIXTURE: SharedRemoteControlFixture = {
       id: 'session-orca-worker',
       title: 'Orca worker fixture',
       workingDir: '/repo/xdt-maker',
-      workspaceKind: 'project',
       status: 'active',
       agentKind: 'codex',
       model: 'gpt-5.5',
@@ -234,7 +230,6 @@ export const SHARED_REMOTE_CONTROL_FIXTURE: SharedRemoteControlFixture = {
       recurring: true,
       manual: false,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       workingDir: '/repo/xdt-maker',
       useWorktree: false,
       notify: { desktop: true, feishu: false },
@@ -435,7 +430,6 @@ export const SHARED_REMOTE_CONTROL_FIXTURE: SharedRemoteControlFixture = {
         model: '',
         effort: '',
         fastMode: true,
-        workspaceKind: 'project',
         workingDir: '/repo/xdt-maker',
         useWorktree: true,
         targetSessionId: 'session-primary',
@@ -458,7 +452,6 @@ export const SHARED_REMOTE_CONTROL_FIXTURE: SharedRemoteControlFixture = {
         recurring: true,
         manual: false,
         agentKind: 'claude-code',
-        workspaceKind: 'project',
         workingDir: '/repo/xdt-maker',
         useWorktree: false,
         notify: { desktop: false, feishu: true },
@@ -521,7 +514,6 @@ export const SHARED_REMOTE_CONTROL_FIXTURE: SharedRemoteControlFixture = {
       model: '',
       effort: '',
       fastMode: true,
-      workspaceKind: 'project',
       workingDir: '/repo/xdt-maker',
       useWorktree: true,
       targetSessionId: 'session-primary',

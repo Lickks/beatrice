@@ -31,7 +31,6 @@ function schedule(patch: Partial<RemoteSchedule> = {}): RemoteSchedule {
     recurring: true,
     manual: false,
     agentKind: 'claude-code',
-    workspaceKind: 'project',
     workingDir: '/repo/xdt-maker',
     useWorktree: false,
     persistentSession: false,
@@ -62,12 +61,18 @@ describe('mobile schedule form model', () => {
       manual: false,
       intervalMs: 900_000,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       workingDir: '/repo/xdt-maker',
       useWorktree: false,
       effort: 'medium',
       notify: { desktop: true, feishu: false },
     });
+  });
+
+  it('serializes an empty workingDir as a dialogue schedule (explicit empty string clears the old dir)', () => {
+    const draft = createMobileScheduleDraft(null);
+    expect(validateMobileScheduleDraft({ ...draft, name: 'chat', prompt: 'hi' })).toBeNull();
+    expect(buildMobileScheduleInput({ ...draft, name: 'chat', prompt: 'hi' }))
+      .toMatchObject({ workspaceKind: 'dialogue', workingDir: '', useWorktree: false });
   });
 
   it('preserves hidden desktop-only schedule semantics when editing', () => {
@@ -202,7 +207,6 @@ describe('mobile schedule form model', () => {
       ...createMobileScheduleDraft(null),
       name: 'Bound',
       prompt: 'run',
-      workspaceKind: 'project' as const,
       workingDir: '/repo/xdt-maker',
       useWorktree: true,
     };
@@ -341,11 +345,10 @@ describe('mobile schedule form model', () => {
 
   it('pins agent-only fields back to script-safe values when serializing a script draft (codex review 966 second pass)', () => {
     // 表单残留或误操作把 draft 拨到 script 非法组合(worktree/持续会话/
-    // dialogue 工作区/静默)时,序列化层必须钉回合法值——否则引擎合并态校验
+    // 静默)时,序列化层必须钉回合法值——否则引擎合并态校验
     // 直接拒绝整个 patch,一个可见控件就能让保存失败。
     const draft = {
       ...createMobileScheduleDraft(schedule({ prompt: undefined, executionMode: 'script' })),
-      workspaceKind: 'dialogue' as const,
       useWorktree: true,
       persistentSession: true,
       targetSessionId: 'sess-oops',
@@ -428,11 +431,8 @@ describe('mobile schedule form model', () => {
       useWorktree: true,
       notify: { desktop: true, feishu: false },
     };
-    // 默认空 draft 是 dialogue workspace；不切 project 的话 useWorktree 会在
-    // buildMobileScheduleInput 里被静默打回 false（review #316 P1）。
     const draft = applyTemplateToMobileScheduleDraft(createMobileScheduleDraft(null), template);
 
-    expect(draft.workspaceKind).toBe('project');
     expect(draft.useWorktree).toBe(true);
     expect(validateMobileScheduleDraft(draft)).toMatchObject({ field: 'workingDir' });
     expect(buildMobileScheduleInput({ ...draft, workingDir: '/repo' }).useWorktree).toBe(true);

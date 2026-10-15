@@ -21,7 +21,6 @@ function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
     recurring: true,
     manual: false,
     agentKind: 'claude-code',
-    workspaceKind: 'dialogue',
     useWorktree: false,
     persistentSession: false,
     silentWhenIdle: false,

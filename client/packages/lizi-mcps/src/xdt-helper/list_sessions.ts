@@ -11,6 +11,7 @@
  */
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { z } from 'zod';
 
 import type { XdtHelperToolRegistry } from '../lizi_xdtHelperToolRegistry.js';
@@ -138,7 +139,8 @@ export function registerListSessionsTool(
             title: s.title,
             workingDir: s.workingDir,
             agentKind: s.agentKind,
-            workspaceKind: s.workspaceKind,
+            // 兼容旧客户端的线上字段:由 workingDir 推导。
+            workspaceKind: isDialogueWorkdir(s.workingDir, s.id) ? 'dialogue' : 'project',
             model: s.model,
             status: s.status,
             source: s.source,

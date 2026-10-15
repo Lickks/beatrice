@@ -8,7 +8,6 @@ describe('session IPC request parsing', () => {
       agentKind: 'codex',
       workingDir: 'C:\\repo',
       model: 'gpt-5.4',
-      workspaceKind: 'dialogue',
       extraDirs: ['D:\\refs'],
       vendorOptions: { source: 'draft' },
     });
@@ -17,7 +16,6 @@ describe('session IPC request parsing', () => {
       agentKind: 'codex',
       workingDir: 'C:\\repo',
       model: 'gpt-5.4',
-      workspaceKind: 'dialogue',
       extraDirs: ['D:\\refs'],
       vendorOptions: { source: 'draft' },
     });
@@ -46,14 +44,6 @@ describe('session IPC request parsing', () => {
         model: '',
       }),
     ).toThrow('[INVALID_PARAMS]');
-    expect(() =>
-      readCreateSessionOpts({
-        agentKind: 'codex',
-        workingDir: 'C:\\repo',
-        model: 'gpt-5.4',
-        workspaceKind: 'scratch',
-      }),
-    ).toThrow('[INVALID_PARAMS]');
   });
 
   it('allocates a controlled-side cwd for folderless dialogue sessions when wired by the host', () => {
@@ -63,7 +53,6 @@ describe('session IPC request parsing', () => {
 
     const opts = readCreateSessionOpts({
       agentKind: 'codex',
-      workspaceKind: 'dialogue',
       model: 'gpt-5.4',
     }, {
       allocateDialogueWorkspace,
@@ -78,7 +67,6 @@ describe('session IPC request parsing', () => {
     expect(opts).toMatchObject({
       id: 'generated-session-id',
       agentKind: 'codex',
-      workspaceKind: 'dialogue',
       workingDir: '/userData/dialogues/1710000000000/generated-session-id',
       model: 'gpt-5.4',
     });
@@ -88,7 +76,6 @@ describe('session IPC request parsing', () => {
     const allocateDialogueWorkspace = vi.fn((sessionId: string) => `/userData/dialogues/d/${sessionId}`);
     const opts = readCreateSessionOpts({
       agentKind: 'codex',
-      workspaceKind: 'dialogue',
       model: 'gpt-5.4',
       id: 'caller-supplied-id',
     }, { allocateDialogueWorkspace, createSessionId: () => 'unused', now: () => 1710000000000 });
@@ -102,7 +89,6 @@ describe('session IPC request parsing', () => {
       expect(() =>
         readCreateSessionOpts({
           agentKind: 'codex',
-          workspaceKind: 'dialogue',
           model: 'gpt-5.4',
           id,
         }, { allocateDialogueWorkspace, createSessionId: () => 'unused' }),
@@ -118,7 +104,6 @@ describe('session IPC request parsing', () => {
       expect(() =>
         readCreateSessionOpts({
           agentKind: 'pi',
-          workspaceKind: 'project',
           model: 'claude-sonnet-4-6',
           workingDir: '/repo',
           id,
@@ -130,7 +115,6 @@ describe('session IPC request parsing', () => {
   it('accepts a safe cuid-style id for a project session', () => {
     const opts = readCreateSessionOpts({
       agentKind: 'pi',
-      workspaceKind: 'project',
       model: 'claude-sonnet-4-6',
       workingDir: '/repo',
       id: 'clh1a2b3c0000abcd1234wxyz',
@@ -138,15 +122,11 @@ describe('session IPC request parsing', () => {
     expect(opts.id).toBe('clh1a2b3c0000abcd1234wxyz');
   });
 
-  it('still rejects project sessions without an explicit workingDir', () => {
+  it('rejects a missing workingDir when the host cannot allocate a dialogue workspace', () => {
     expect(() =>
       readCreateSessionOpts({
         agentKind: 'codex',
-        workspaceKind: 'project',
         model: 'gpt-5.4',
-      }, {
-        allocateDialogueWorkspace: () => '/dialogue',
-        createSessionId: () => 'generated-session-id',
       }),
     ).toThrow('[INVALID_PARAMS]');
   });
@@ -157,7 +137,6 @@ describe('session IPC request parsing', () => {
     expect(() =>
       readCreateSessionOpts({
         agentKind: 'codex',
-        workspaceKind: 'dialogue',
         model: '',
       }, {
         allocateDialogueWorkspace,

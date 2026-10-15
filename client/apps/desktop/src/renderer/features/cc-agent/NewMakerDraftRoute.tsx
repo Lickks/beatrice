@@ -899,7 +899,7 @@ export function NewMakerDraftRoute() {
    * 永远判不成 device-link 草稿,必然掉到本机分支创建;更糟的是下面的能力 / provider 只看
    * effectiveDeviceLinkDeviceId(不看本旗标),所以那种状态下**模型列表来自对端、会话却建在本机**。
    * 现在三处口径统一到同一个字段:选了设备就整套走对端(能力、provider、创建),
-   * 有没有项目只决定 workspaceKind 是 'project' 还是 'dialogue'。
+   * 有没有项目只决定它建的是项目会话还是对话。
    */
   const isDeviceLinkDraft = effectiveDeviceLinkDeviceId != null;
   const wtBranchTarget: DraftWorktreeBranchTarget = {
@@ -1068,21 +1068,14 @@ export function NewMakerDraftRoute() {
   const effectiveExtraDirs = draft.extraDirs;
   const effectiveCollab = collab;
   // 协同入口判定与会话视图共用同一个 helper(issue #1170:两处各写一份判据,于是同一个
-  // device-link 项目在草稿里没入口、进会话页又有)。草稿的 workspaceKind 显式按
-  // "有没有选项目目录" 给出 —— 与它提交给 createSession 的值同源,不让 helper 反推。
-  // AWB `default` 是产品对话工作区:即便 workingDir 非空,语义仍是 dialogue。
-  const resolveDraftWorkspaceKind = (dir: string | null | undefined): 'project' | 'dialogue' =>
-    !dir || isAwbDefaultWorkdir(dir) ? 'dialogue' : 'project';
-  const collabWorkspaceKind = resolveDraftWorkspaceKind(effectiveWorkingDir);
+  // device-link 项目在草稿里没入口、进会话页又有)。
   const collabEntry = resolveCollabEntryPolicy({
-    workspaceKind: collabWorkspaceKind,
     workingDir: effectiveWorkingDir,
     remoteHostId: effectiveRemoteHostId,
     deviceLinkDeviceId: effectiveDeviceLinkDeviceId,
   });
   const collabPolicyEligible = collabEntry.eligible;
   const collabPolicy = useCollabProjectPolicy(effectiveWorkingDir, collabPolicyEligible, {
-    workspaceKind: collabWorkspaceKind,
     // dialogue 没有用户项目,SSH 远端 draft 的 workingDir 又是远端主机路径;两者都跳过
     // 本机项目级查询,但用户级/全局级 collab 开关仍生效。
     skipQuery: collabEntry.skipProjectQuery,
@@ -2360,7 +2353,7 @@ export function NewMakerDraftRoute() {
         return;
       }
 
-      // SSH:lazy-create(workspaceKind='project',第一条消息发出时 agent 进程才真正起),
+      // SSH:lazy-create(项目会话,第一条消息发出时 agent 进程才真正起),
       // 立即建会话记录并 navigate 过去。建会话约定与本文件其它 createSession 路径一致
       // (createSession + makerChatStore.setSessionRuntime + navigate)。
       //
@@ -2432,7 +2425,6 @@ export function NewMakerDraftRoute() {
         const newSession = await createSession({
           agentKind: draftVendor,
           workingDir: target.path,
-          workspaceKind: 'project',
           permissionMode: chatInitialPermissionMode,
           model: sshModel,
           effort: sshEffort,
@@ -3342,7 +3334,6 @@ export function NewMakerDraftRoute() {
           userPrompt: getUserPrompt(),
           makerMemoryEnabled: getMakerMemoryEnabled(),
           displayReasoning: 'summarized',
-          workspaceKind: resolveDraftWorkspaceKind(workingDir),
           extraDirs: effectiveExtraDirs,
           providerId: chatInitialProviderId,
           // 用户还没按发送 —— 这一行对侧栏 / 搜索不可见,发送时才 promoteWarmup 转正。
@@ -3424,13 +3415,12 @@ export function NewMakerDraftRoute() {
       if (sendInFlightRef.current) return false;
       // Product mode: only AWB/SSH project sessions may be created from draft send.
       if (awbRequireRemoteWorkspace() || awbHideDialogueEntry()) {
-        const plannedKind = resolveDraftWorkspaceKind(effectiveWorkingDir);
         const plannedHost = effectiveWorkingDir
           ? (effectiveRemoteHostId ?? null)
           : null;
         if (
           isLocalProjectWorkspaceBlocked({
-            workspaceKind: plannedKind,
+            workingDir: effectiveWorkingDir,
             remoteHostId: plannedHost,
           })
         ) {
@@ -3444,7 +3434,6 @@ export function NewMakerDraftRoute() {
         }
         if (
           isDialogueWorkspaceBlocked({
-            workspaceKind: plannedKind,
             workingDir: effectiveWorkingDir,
             remoteHostId: plannedHost,
           })
@@ -3541,7 +3530,7 @@ export function NewMakerDraftRoute() {
         return false;
       }
 
-      // workingDir 为空就是 standalone dialogue;main 端按 workspaceKind='dialogue'
+      // workingDir 为空就是 standalone dialogue;main 端按对话
       // 自动分配运行目录。项目不是必填项,只是同一创建页里的可切换上下文。
       const selectedWorkingDir = effectiveWorkingDir?.trim() || undefined;
       // 发送语义以用户按下 Send 的那一帧为准。鉴权检查期间项目/分支仍可能被 UI
@@ -3633,7 +3622,7 @@ export function NewMakerDraftRoute() {
           // sessionId 建会话;sessionId 两步共用,被控端 close-session 时才能按
           // worktreeStore 绑定回收 worktree。
           // #807:不再要求 effectiveWorkingDir —— 选了设备就走对端建会话。没有项目目录时
-          // resolveDeviceLinkSubmission 会把 workspaceKind 派生成 'dialogue',被控端自行分配
+          // 按对话建会话,被控端自行分配
           // 运行目录(隧道侧 path guard 对「缺 workingDir」本来就是放行的,不放宽任何边界)。
           if (isDeviceLinkDraft && effectiveDeviceLinkDeviceId) {
             const deviceId = effectiveDeviceLinkDeviceId;
@@ -3784,7 +3773,7 @@ export function NewMakerDraftRoute() {
                 setWtCreating(false);
               }
             }
-            // 提出来存一份:交接收尾要按**实际提交的** model / effort / permission / workspaceKind
+            // 提出来存一份:交接收尾要按**实际提交的** model / effort / permission
             // 组装临时会话行(见 commitRemoteSessionHandoff),不能再各自推一遍。
             const createArgs = resolveDeviceLinkSubmission({
               agentKind: persistedAgentKind,
@@ -4007,7 +3996,6 @@ export function NewMakerDraftRoute() {
               fastMode: effectiveFastMode,
               planModeEnabled: effectivePlanMode,
               workingDir: baseRepo,
-              workspaceKind: 'project',
               extraDirs: effectiveExtraDirs,
               remoteHostId: effectiveRemoteHostId ?? undefined,
               providerId,
@@ -4241,9 +4229,8 @@ export function NewMakerDraftRoute() {
             planModeEnabled: effectivePlanMode,
             workingDir: workingDir ?? undefined,
             // 没选项目目录 = 创建 standalone dialogue;产品模式的对话绑 AWB `default`
-            // 工作区(workingDir 非空但 workspaceKind 仍是 dialogue),main 端不再为它
+            // 工作区(workingDir 非空但仍是对话),main 端不再为它
             // 分配本地 <userData>/dialogues/<date>/<sid>/ 目录。
-            workspaceKind: resolveDraftWorkspaceKind(workingDir),
             remoteHostId: workingDir ? (effectiveRemoteHostId ?? undefined) : undefined,
             // extraDirs 是 vendor 无关字段；Claude 与 Codex 都按只读引用目录透传。
             extraDirs: effectiveExtraDirs,
@@ -4524,11 +4511,10 @@ export function NewMakerDraftRoute() {
       // Product mode: Goal create uses the same workspace policy as Send.
       if (awbRequireRemoteWorkspace() || awbHideDialogueEntry()) {
         const plannedDir = effectiveWorkingDir?.trim() || undefined;
-        const plannedKind = resolveDraftWorkspaceKind(plannedDir);
         const plannedHost = plannedDir ? (effectiveRemoteHostId ?? null) : null;
         if (
           isLocalProjectWorkspaceBlocked({
-            workspaceKind: plannedKind,
+            workingDir: plannedDir,
             remoteHostId: plannedHost,
           })
         ) {
@@ -4541,7 +4527,6 @@ export function NewMakerDraftRoute() {
         }
         if (
           isDialogueWorkspaceBlocked({
-            workspaceKind: plannedKind,
             workingDir: plannedDir,
             remoteHostId: plannedHost,
           })
@@ -4754,7 +4739,7 @@ export function NewMakerDraftRoute() {
           // 与 handleSend 同口径先存一份 args:临时行要按实际提交的值组装(见 commitRemoteSessionHandoff)。
           const createArgs = resolveDeviceLinkSubmission({
             agentKind: persistedAgentKind,
-            // 无项目 → 不传,由 workingDir 派生 workspaceKind:'dialogue'。
+            // 无项目 → 不传 workingDir,按对话建。
             id: presetSessionId,
             workingDir: remoteWorkingDir,
             extraDirs: effectiveExtraDirs,
@@ -4963,7 +4948,6 @@ export function NewMakerDraftRoute() {
           permissionMode: chatInitialPermissionMode,
           fastMode: effectiveFastMode,
           workingDir: goalWorkingDir,
-          workspaceKind: resolveDraftWorkspaceKind(goalWorkingDir),
           remoteHostId: goalWorkingDir ? (effectiveRemoteHostId ?? undefined) : undefined,
           extraDirs: effectiveExtraDirs,
           providerId: chatInitialProviderId ?? null,

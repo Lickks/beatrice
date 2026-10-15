@@ -100,7 +100,6 @@ function baseSession(): Record<string, unknown> {
     id: 'xdt-session-1',
     title: '测试会话',
     workingDir,
-    workspaceKind: 'project',
     model: 'claude-sonnet-4-6',
     effort: 'high',
     permissionMode: 'ask',
@@ -192,7 +191,10 @@ describe('exportSessionShare', () => {
     expect(outcome.missingTranscripts).toEqual([]);
 
     const zip = await unzipOf(target, 'pw-测试');
-    const manifest = validateManifest(JSON.parse(await zip.file('manifest.json')!.async('string')));
+    const rawManifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
+    // 旧客户端导入时按 manifest.workspaceKind 判断是否要选工作目录。
+    expect(rawManifest.workspaceKind).toBe('project');
+    const manifest = validateManifest(rawManifest);
     expect(manifest.agentKind).toBe('cc');
     expect(manifest.sdkSessionIds.sort()).toEqual(['sid-a', 'sid-b']);
     expect(manifest.activeSdkSessionId).toBe('sid-b');

@@ -76,8 +76,7 @@ describe('feishu ImChannelAdapter characterization', () => {
     expect(adapter.processingEmoji).toBe('SMUG');
   });
 
-  it('会话落「对话」分组(workspaceKind=dialogue) + oneshot 起名前缀 [飞书·DM]', () => {
-    expect(adapter.sessions.workspaceKind).toBe('dialogue');
+  it('oneshot 起名前缀 [飞书·DM]', () => {
     expect(adapter.sessions.generatedTitlePrefix).toBeTypeOf('function');
     expect((adapter.sessions.generatedTitlePrefix as () => string)()).toBe('[飞书·DM] ');
   });

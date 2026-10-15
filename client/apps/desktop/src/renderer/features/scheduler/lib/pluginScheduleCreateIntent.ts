@@ -103,7 +103,7 @@ function systemTimeZone(): string {
  * - `cronExpr` 保留表单默认值:intervalMs 有值时引擎按 interval 语义走,cronExpr
  *   只是占位(见 Schedule.intervalMs 注释);没给建议频率时就用面板默认。
  *
- * `workspaceKind: 'dialogue'` —— 这类任务是"去查点东西再更新插件",不属于任何
+ * `workingDir: ''` —— 这类任务是"去查点东西再更新插件",不属于任何
  * 项目目录,落 app 管理的对话工作区(与 usageLimit 那条同口径)。
  */
 export function buildPluginScheduleFormOverrides(
@@ -121,7 +121,6 @@ export function buildPluginScheduleFormOverrides(
     providerId: '',
     effort: '',
     fastMode: false,
-    workspaceKind: 'dialogue',
     workingDir: '',
     useWorktree: false,
     targetSessionId: '',

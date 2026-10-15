@@ -20,6 +20,7 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { broadcastSessionPatched } from '../localDb/ipc/sessions.js';
 
 import type { Schedule, ScheduleRun, ScheduleStorage, ListFilter } from '@cindy/maker-scheduler';
+import { isDialogueWorkdir } from '../../shared/awbProfile.js';
 
 import * as schema from '../localDb/schema';
 import {
@@ -194,15 +195,15 @@ interface LegacyScheduleLookupEntry {
   status: Schedule['status'];
   source?: Schedule['source'];
   nextFireAt?: number;
-  workspaceKind: Schedule['workspaceKind'];
   workingDir?: string;
   projectConfigId?: string;
 }
 
 interface LegacyScheduleSessionAlias {
   name: string;
-  workspaceKind: Schedule['workspaceKind'];
   workingDir?: string | null;
+  /** 会话行传 id,才能认出本机老对话的管理目录;定时任务行不传。 */
+  sessionId?: string;
 }
 
 const LEGACY_SCHEDULE_TITLE_PREFIX = '[Schedule] ';
@@ -233,16 +234,11 @@ function legacyScheduleNameFromSessionTitle(title: string): string | null {
   return name.length > 0 ? name : null;
 }
 
-function legacyScheduleKey(input: {
-  name: string;
-  workspaceKind: Schedule['workspaceKind'];
-  workingDir?: string | null;
-}): string {
-  const dir =
-    input.workspaceKind === 'dialogue'
-      ? '__dialogue__'
-      : (input.workingDir ?? '__no_working_dir__');
-  return `${input.workspaceKind}\u0000${dir}\u0000${input.name}`;
+function legacyScheduleKey(input: LegacyScheduleSessionAlias): string {
+  const dir = isDialogueWorkdir(input.workingDir, input.sessionId)
+    ? '__dialogue__'
+    : (input.workingDir ?? '__no_working_dir__');
+  return `${dir}\u0000${input.name}`;
 }
 
 interface PersistedSchedulerOrigin {
@@ -787,7 +783,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
               .select({
                 id: sessions.id,
                 title: sessions.title,
-                workspaceKind: sessions.workspaceKind,
                 workingDir: sessions.workingDir,
                 updatedAt: sessions.updatedAt,
               })
@@ -802,7 +797,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         const schedule = scheduleByLegacyKey.get(
           legacyScheduleKey({
             name,
-            workspaceKind: session.workspaceKind,
+            sessionId: session.id,
             workingDir: session.workingDir,
           }),
         );
@@ -856,7 +851,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       .select({
         id: sessions.id,
         title: sessions.title,
-        workspaceKind: sessions.workspaceKind,
         workingDir: sessions.workingDir,
         totalCostUsd: sessions.totalCostUsd,
       })
@@ -871,7 +865,7 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       const schedule = scheduleByLegacyKey.get(
         legacyScheduleKey({
           name,
-          workspaceKind: session.workspaceKind,
+          sessionId: session.id,
           workingDir: session.workingDir,
         }),
       );
@@ -1404,7 +1398,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       .select({
         id: sessions.id,
         title: sessions.title,
-        workspaceKind: sessions.workspaceKind,
         workingDir: sessions.workingDir,
         userSendAt: sessions.userSendAt,
         createdAt: sessions.createdAt,
@@ -1421,8 +1414,8 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         return legacyAliases.has(
           legacyScheduleKey({
             name,
-            workspaceKind: row.workspaceKind,
             workingDir: row.workingDir,
+            sessionId: row.id,
           }),
         );
       })
@@ -1450,14 +1443,13 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     };
     addAlias({
       name: schedule.name,
-      workspaceKind: schedule.workspaceKind,
       workingDir: schedule.workingDir,
     });
 
     const linkedRows = await db
       .select({
+        sessionId: sessions.id,
         title: sessions.title,
-        workspaceKind: sessions.workspaceKind,
         workingDir: sessions.workingDir,
       })
       .from(scheduleRuns)
@@ -1469,8 +1461,8 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       if (!name) continue;
       addAlias({
         name,
-        workspaceKind: row.workspaceKind,
         workingDir: row.workingDir,
+        sessionId: row.sessionId,
       });
     }
     return aliases;
@@ -1488,7 +1480,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         status: schedules.status,
         source: schedules.source,
         nextFireAt: schedules.nextFireAt,
-        workspaceKind: schedules.workspaceKind,
         workingDir: schedules.workingDir,
         projectConfigId: schedules.projectConfigId,
         updatedAt: schedules.updatedAt,
@@ -1500,7 +1491,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     for (const schedule of scheduleRows) {
       const key = legacyScheduleKey({
         name: schedule.name,
-        workspaceKind: schedule.workspaceKind,
         workingDir: schedule.workingDir,
       });
       // 只有 migration 显式标记的存量任务允许按名称/目录认领无 runId 的旧会话。
@@ -1514,7 +1504,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         status: schedule.status,
         source: toScheduleSource(schedule.source),
         nextFireAt: schedule.nextFireAt ?? undefined,
-        workspaceKind: schedule.workspaceKind,
         workingDir: schedule.workingDir ?? undefined,
         projectConfigId: schedule.projectConfigId ?? undefined,
       });
@@ -1531,11 +1520,10 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         status: schedules.status,
         source: schedules.source,
         nextFireAt: schedules.nextFireAt,
-        workspaceKind: schedules.workspaceKind,
         workingDir: schedules.workingDir,
         projectConfigId: schedules.projectConfigId,
+        sessionId: sessions.id,
         sessionTitle: sessions.title,
-        sessionWorkspaceKind: sessions.workspaceKind,
         sessionWorkingDir: sessions.workingDir,
         firedAt: scheduleSessionLatestRuns.firedAt,
         updatedAt: schedules.updatedAt,
@@ -1554,8 +1542,8 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       if (!legacyName) continue;
       const key = legacyScheduleKey({
         name: legacyName,
-        workspaceKind: row.sessionWorkspaceKind,
         workingDir: row.sessionWorkingDir,
+        sessionId: row.sessionId,
       });
       if (linkedKeys.has(key)) continue;
       const directScheduleId = directScheduleIdByLegacyKey.get(key);
@@ -1569,7 +1557,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         status: row.status,
         source: toScheduleSource(row.source),
         nextFireAt: row.nextFireAt ?? undefined,
-        workspaceKind: row.workspaceKind,
         workingDir: row.workingDir ?? undefined,
         projectConfigId: row.projectConfigId ?? undefined,
       });
@@ -1586,7 +1573,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
         id: schedules.id,
         name: schedules.name,
         legacySessionFallback: schedules.legacySessionFallback,
-        workspaceKind: schedules.workspaceKind,
         workingDir: schedules.workingDir,
         updatedAt: schedules.updatedAt,
       })
@@ -1599,7 +1585,6 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
       if (!schedule.legacySessionFallback) continue;
       const key = legacyScheduleKey({
         name: schedule.name,
-        workspaceKind: schedule.workspaceKind,
         workingDir: schedule.workingDir,
       });
       if (!directScheduleIdByLegacyKey.has(key)) {

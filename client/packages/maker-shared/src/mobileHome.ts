@@ -9,6 +9,7 @@ import {
   type RemoteSessionScheduleInfo,
   type RemoteSessionStatusFilter,
 } from './sessionList.js';
+import { isDialogueWorkdir } from './dialogueWorkdir.js';
 import { stripTrailingPathSeparators } from './pathText.js';
 import { normalizeProjectOrderPath } from './projectOrderSync.js';
 import { collapseWorktreeDirForGrouping } from './worktreePaths.js';
@@ -526,7 +527,6 @@ function matchesSearchQuery(
     session.model,
     session.agentKind,
     session.status,
-    session.workspaceKind,
     session.worktreePath,
     session.deviceLinkDeviceName,
     scheduleInfo?.scheduleName,
@@ -552,7 +552,7 @@ function sessionStatusRank(status: string): number {
 }
 
 function isDialogueSession(session: RemoteSessionListSessionLike): boolean {
-  return session.workspaceKind === 'dialogue' || !session.workingDir;
+  return isDialogueWorkdir(session.workingDir, session.id);
 }
 
 function isAutomationSession(

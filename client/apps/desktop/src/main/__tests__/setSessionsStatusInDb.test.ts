@@ -107,14 +107,12 @@ describe('setSessionsStatusInDb', () => {
         sessionId: 's1',
         title: 'T1',
         workingDir: '/repo',
-        workspaceKind: 'project',
         status: 'active',
       },
       {
         sessionId: 's2',
         title: 'T2',
         workingDir: null,
-        workspaceKind: 'dialogue',
         status: 'active',
       },
     ]);
@@ -132,7 +130,7 @@ describe('setSessionsStatusInDb', () => {
       patch: { status: 'active' },
     });
     expect(h.webContentsSend).toHaveBeenCalledTimes(2);
-    // 返回值是精简后的行(不含 workspaceKind)
+    // 返回值是精简后的行
     expect(result).toEqual([
       { sessionId: 's1', title: 'T1', workingDir: '/repo', status: 'active' },
       { sessionId: 's2', title: 'T2', workingDir: null, status: 'active' },
@@ -162,7 +160,6 @@ describe('setSessionsStatusInDb', () => {
         sessionId: 's1',
         title: 'T1',
         workingDir: '/repo',
-        workspaceKind: 'project',
         status: 'active',
       },
     ]);
@@ -194,7 +191,6 @@ describe('setSessionsStatusInDb', () => {
         sessionId: 's1',
         title: 'T1',
         workingDir: '/repo',
-        workspaceKind: 'project',
         status: 'archived',
       },
     ]);
@@ -219,7 +215,6 @@ describe('setSessionsStatusInDb', () => {
         sessionId: 's1',
         title: 'T1',
         workingDir: '/repo',
-        workspaceKind: 'project',
         status: 'archived',
       },
     ]);
@@ -250,7 +245,6 @@ describe('setSessionsStatusInDb', () => {
         sessionId: 's1',
         title: 'T1',
         workingDir: '/repo',
-        workspaceKind: 'project',
         status: 'archived',
       },
     ]);
@@ -291,7 +285,6 @@ describe('setSessionsStatusInDb', () => {
         sessionId: 's1',
         title: 'T1',
         workingDir: '/repo',
-        workspaceKind: 'project',
         status: 'archived',
       },
     ]);
@@ -324,7 +317,6 @@ describe('setSessionsStatusInDb', () => {
         sessionId: 's1',
         title: 'T1',
         workingDir: '/repo',
-        workspaceKind: 'project',
         status: 'active',
       },
     ]);

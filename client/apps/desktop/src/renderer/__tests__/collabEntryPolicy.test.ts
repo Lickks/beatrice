@@ -19,13 +19,12 @@ const read = (rel: string) => readFileSync(resolve(R, rel), 'utf8').replace(/\r\
 describe('resolveCollabEntryPolicy 五类场景', () => {
   it('本地项目:可挂入口,查本机项目级', () => {
     expect(
-      resolveCollabEntryPolicy({ workspaceKind: 'project', workingDir: '/Users/me/proj' }),
+      resolveCollabEntryPolicy({ workingDir: '/Users/me/proj' }),
     ).toEqual({ eligible: true, skipProjectQuery: false });
   });
 
   it('SSH 远端项目:可挂入口,但跳过项目级(远端路径在本机查无意义)', () => {
     const scope = resolveCollabEntryPolicy({
-      workspaceKind: 'project',
       workingDir: '/home/me/proj',
       remoteHostId: 'host-1',
     });
@@ -36,7 +35,6 @@ describe('resolveCollabEntryPolicy 五类场景', () => {
 
   it('device-link 项目:可挂入口,项目级查询隧道到被控设备', () => {
     const scope = resolveCollabEntryPolicy({
-      workspaceKind: 'project',
       workingDir: '/Users/other/proj',
       deviceLinkDeviceId: 'dev-1',
     });
@@ -53,29 +51,29 @@ describe('resolveCollabEntryPolicy 五类场景', () => {
     // 回落全局,后者必须尊重项目覆盖,避免入口放行后才撞授权拒绝。
     expect(
       resolveCollabEntryPolicy({
-        workspaceKind: 'dialogue',
         workingDir: '/Users/me/Library/.../dialogues/2026-07-31/s1',
       }),
     ).toEqual({ eligible: true, skipProjectQuery: false });
     // 草稿还没创建 session,自然没有 main 分配的运行目录,入口同样应出现。
     expect(
-      resolveCollabEntryPolicy({ workspaceKind: 'dialogue', workingDir: null }),
+      resolveCollabEntryPolicy({ workingDir: null }),
     ).toEqual({ eligible: true, skipProjectQuery: true });
   });
 
-  it('项目模式仍要求有效目录', () => {
-    expect(
-      resolveCollabEntryPolicy({ workspaceKind: 'project', workingDir: null }).eligible,
-    ).toBe(false);
-    expect(
-      resolveCollabEntryPolicy({ workspaceKind: 'project', workingDir: '   ' }).eligible,
-    ).toBe(false);
+  it('目录为空或全空白 = 尚无运行目录的对话:可挂入口,跳过项目级', () => {
+    expect(resolveCollabEntryPolicy({ workingDir: null })).toEqual({
+      eligible: true,
+      skipProjectQuery: true,
+    });
+    expect(resolveCollabEntryPolicy({ workingDir: '   ' })).toEqual({
+      eligible: true,
+      skipProjectQuery: true,
+    });
   });
 
   it('device-link 对话草稿:隧道到被控设备,并只查它的用户/全局级', () => {
     expect(
       resolveCollabEntryPolicy({
-        workspaceKind: 'dialogue',
         workingDir: null,
         deviceLinkDeviceId: 'dev-1',
       }),
@@ -85,7 +83,6 @@ describe('resolveCollabEntryPolicy 五类场景', () => {
   it('device-link 已创建对话:把目录隧道到被控端查询', () => {
     expect(
       resolveCollabEntryPolicy({
-        workspaceKind: 'dialogue',
         workingDir: '/Users/other/dialogues/2026-08-02/session-1',
         deviceLinkDeviceId: 'dev-1',
       }),
@@ -95,14 +92,12 @@ describe('resolveCollabEntryPolicy 五类场景', () => {
   it('Orca Worker 子会话:不挂入口(worker 自己不能再开协同)', () => {
     expect(
       resolveCollabEntryPolicy({
-        workspaceKind: 'project',
         workingDir: '/Users/me/proj',
         orcaRole: 'worker',
       }).eligible,
     ).toBe(false);
     expect(
       resolveCollabEntryPolicy({
-        workspaceKind: 'dialogue',
         workingDir: '/app-managed/dialogues/2026-08-02/worker-1',
         orcaRole: 'worker',
       }).eligible,
@@ -112,7 +107,6 @@ describe('resolveCollabEntryPolicy 五类场景', () => {
   it('Orca Lead 会话本身仍 eligible(ON 态的 pill 要能渲染成关闭按钮)', () => {
     expect(
       resolveCollabEntryPolicy({
-        workspaceKind: 'project',
         workingDir: '/Users/me/proj',
         orcaRole: 'lead',
       }).eligible,
@@ -121,7 +115,6 @@ describe('resolveCollabEntryPolicy 五类场景', () => {
 
   it('被控设备上的 SSH 远端项目:两个维度同时成立,不是二选一', () => {
     const scope = resolveCollabEntryPolicy({
-      workspaceKind: 'project',
       workingDir: '/home/me/proj',
       remoteHostId: 'host-1',
       deviceLinkDeviceId: 'dev-1',
@@ -133,7 +126,6 @@ describe('resolveCollabEntryPolicy 五类场景', () => {
   it('空串 deviceId / remoteHostId 当作没有(不产生 policyDeviceId 与 skip)', () => {
     expect(
       resolveCollabEntryPolicy({
-        workspaceKind: 'project',
         workingDir: '/Users/me/proj',
         deviceLinkDeviceId: '',
         remoteHostId: '',
@@ -151,7 +143,6 @@ describe('drift 守卫:两个入口共用同一份判定', () => {
       const src = read(f);
       expect(src, f).toContain('resolveCollabEntryPolicy({');
       expect(src, f).toContain('collabEntry.eligible');
-      expect(src, f).toContain('workspaceKind: collabWorkspaceKind');
       // 内联判据的两个历史形态:草稿的 `effectiveDeviceLinkDeviceId == null`(把
       // device-link 整个排除掉)与会话页的 `orcaRole !== 'worker'` 链。
       expect(src, f).not.toContain('effectiveDeviceLinkDeviceId == null');

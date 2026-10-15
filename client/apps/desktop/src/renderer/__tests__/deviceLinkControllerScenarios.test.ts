@@ -279,7 +279,7 @@ describe('device-link controller mirror — end-to-end scenarios', () => {
   });
 
   it('经隧道 maker:create-session 建会话 → 拿回 sessionId、出现在该设备会话列表', async () => {
-    const opts = { agentKind: 'claude-code', workingDir: '/host/proj', workspaceKind: 'project', model: 'claude-sonnet-4-6' };
+    const opts = { agentKind: 'claude-code', workingDir: '/host/proj', model: 'claude-sonnet-4-6' };
     const res = (await host.invoke(DEVICE_ID, 'maker:create-session', [opts])) as { sessionId?: string };
     expect(res.sessionId).toBeTruthy();
     const list = (await host.invoke(DEVICE_ID, 'local-db:sessions:list', [])) as Session[];

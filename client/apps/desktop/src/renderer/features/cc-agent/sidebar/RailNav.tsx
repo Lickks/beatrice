@@ -14,6 +14,7 @@
  * 6px right-1.5 top-1.5 与 SidebarIconButton showDot 同位)。
  */
 
+import { isDialogueSession } from '@/lib/sessionKind';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Folder, MessageCircle } from 'lucide-react';
@@ -212,7 +213,7 @@ export function RailNav({
     () =>
       sessions.filter(
         (s) =>
-          s.workspaceKind === 'dialogue' && s.status !== 'archived' && !isOrcaWorkerSession(s),
+          isDialogueSession(s) && s.status !== 'archived' && !isOrcaWorkerSession(s),
       ),
     [sessions],
   );
@@ -253,7 +254,7 @@ export function RailNav({
     () =>
       sessions.filter(
         (s) =>
-          s.workspaceKind === 'project' &&
+          !isDialogueSession(s) &&
           s.status !== 'archived' &&
           !isOrcaWorkerSession(s) &&
           projectIdentityKeyForSession(s) != null,

@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------------------
  * 给定 Session 列表，输出 Sidebar 三段渲染所需结构：
  *   - pinned        ：所有 pinnedAt != null，先按 status (active 优先) 再按 pinnedAt desc
- *   - dialogues     ：workspaceKind === 'dialogue' 的非置顶会话，按 status 再按 sortTime desc
+ *   - dialogues     ：对话(`isDialogueSession`)的非置顶会话，按 status 再按 sortTime desc
  *   - unclassified  ：草稿（workingDir 缺失，或非 scheduler / 非 Orca lead 且
  *                    userSendAt 与 _count.messages 都空）的会话，先按 status 再按 sortTime desc
  *   - projects      ：按 normalize 后的 workingDir 分组、同名消歧后排序
@@ -37,6 +37,7 @@
  * 全部纯函数；输入为空 / 异常 → 静默返回合理默认。
  */
 
+import { isDialogueSession } from '@/lib/sessionKind';
 import type { DeviceLinkConnectionStatus, Session } from '@/lib/ccAgent.types';
 import { isOrcaLeadSession, isOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
 import {
@@ -474,7 +475,7 @@ export function groupSessions(
   const groups = new Map<string, Session[]>();
   const identityByKey = new Map<string, ProjectIdentity>();
   for (const s of remaining) {
-    if (s.workspaceKind === 'dialogue') {
+    if (isDialogueSession(s)) {
       dialogues.push(s);
       continue;
     }

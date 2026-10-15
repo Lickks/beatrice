@@ -3,7 +3,6 @@ export interface AgentIslandSessionPatch {
   status?: unknown;
   title?: unknown;
   workingDir?: unknown;
-  workspaceKind?: unknown;
 }
 
 /** 把本地 session 归档/删除和 metadata 更新同步给 Agent Island。 */
@@ -21,13 +20,11 @@ export function notifyAgentIslandSessionPatch(
       }
       const hasMetadataPatch =
         Object.prototype.hasOwnProperty.call(patch, 'title') ||
-        Object.prototype.hasOwnProperty.call(patch, 'workingDir') ||
-        Object.prototype.hasOwnProperty.call(patch, 'workspaceKind');
+        Object.prototype.hasOwnProperty.call(patch, 'workingDir');
       if (!hasMetadataPatch) return;
       service.handleSessionMetadataPatch(sessionId, {
         title: toNullableString(patch.title),
         workingDir: toNullableString(patch.workingDir),
-        workspaceKind: toNullableString(patch.workspaceKind),
       });
     })
     .catch(() => undefined);

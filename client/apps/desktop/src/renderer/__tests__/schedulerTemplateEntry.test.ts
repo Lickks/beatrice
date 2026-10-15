@@ -447,7 +447,6 @@ describe('Scheduler template entry', () => {
       'xdt:scheduleFormPrefs:v1',
       JSON.stringify({
         agentKind: 'claude-code',
-        workspaceKind: 'dialogue',
         workingDir: '',
         useWorktree: false,
         lastByAgent: {
@@ -491,7 +490,7 @@ describe('editing legacy bound automations', () => {
       id: 'legacy-bound', name: 'Legacy automation', prompt: 'Continue the task',
       kind: 'cron', cronExpr: '0 * * * *', timezone: 'UTC', recurring: true, manual: false,
       agentKind: 'codex', model: 'gpt-5.5', providerId: 'custom-fast', effort: 'high',
-      fastMode: !fastMode, targetSessionId: 'bound-task', workspaceKind: 'dialogue', useWorktree: false,
+      fastMode: !fastMode, targetSessionId: 'bound-task', useWorktree: false,
       notify: { desktop: true, feishu: false }, status: 'active', createdAt: 1, updatedAt: 1,
     };
     expect(initial.modelAgentKind).toBeUndefined();
@@ -530,7 +529,7 @@ describe('automation Harness picker', () => {
       id: 'fresh-claude', name: 'Fresh automation', prompt: 'Summarize the repo',
       kind: 'cron', cronExpr: '0 * * * *', timezone: 'UTC', recurring: true, manual: false,
       agentKind: 'claude-code', model: 'claude-sonnet-4-6', effort: 'high',
-      workspaceKind: 'dialogue', useWorktree: false,
+      useWorktree: false,
       notify: { desktop: true, feishu: false }, status: 'active', createdAt: 1, updatedAt: 1,
     };
     const onSubmit = vi.fn(async () => undefined);

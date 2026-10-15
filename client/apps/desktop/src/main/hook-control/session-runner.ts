@@ -573,11 +573,6 @@ export function createMakerHookSessionRunner(deps: {
         ...(providerId !== null ? { providerId } : {}),
         ...(effort !== undefined ? { effort } : {}),
         permissionMode,
-        // chat 伪目录新会话: 标记 dialogue, 落侧边栏「对话」分组而非按
-        // dialogues/<日期>/<id> 目录名聚成项目节点
-        ...(req.isNew && req.workspaceKind !== undefined
-          ? { workspaceKind: req.workspaceKind }
-          : {}),
         title: req.isNew ? (req.title ?? undefined) : undefined,
         // 渠道标记(仅 hook 亲生新会话): cindy_feishu_bot 据此在构建期给
         // 工具描述注入渠道路由提示。两个刻意限定:

@@ -172,7 +172,6 @@ export interface SessionSummary {
   title: string;
   workingDir: string | null;
   agentKind: string;
-  workspaceKind: string;
   model: string;
   status: string;
   source: string;
@@ -230,7 +229,6 @@ export async function listSessionsForHistory(
       title: sessions.title,
       workingDir: sessions.workingDir,
       agentKind: sessions.agentKind,
-      workspaceKind: sessions.workspaceKind,
       model: sessions.model,
       status: sessions.status,
       source: sessions.source,
@@ -268,7 +266,6 @@ export async function listSessionsForHistory(
     title: r.title,
     workingDir: r.workingDir,
     agentKind: r.agentKind,
-    workspaceKind: r.workspaceKind,
     model: r.model,
     status: r.status,
     source: r.source,

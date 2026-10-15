@@ -44,7 +44,7 @@ export interface RemoteSessionHandoffParams {
    * 一个可信的运行目录,而 delayed-create 的门槛正是它非空;此时只能依赖权威快照。
    */
   workDir?: string;
-  /** 刚提交给被控端的那份 args:临时行的 model / effort / permission / workspaceKind 都以它为准。 */
+  /** 刚提交给被控端的那份 args:临时行的 model / effort / permission 都以它为准。 */
   createArgs: DeviceLinkCreateArgs;
   /** 当前时刻 ISO 串;由调用方注入便于单测固定时间。 */
   nowIso: string;

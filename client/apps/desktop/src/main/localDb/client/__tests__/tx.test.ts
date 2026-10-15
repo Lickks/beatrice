@@ -44,7 +44,6 @@ CREATE TABLE sessions (
   source TEXT NOT NULL DEFAULT 'desktop',
   active_turn_started_at INTEGER,
   last_turn_ended_at INTEGER,
-  workspace_kind TEXT NOT NULL DEFAULT 'project',
   codex_history_has_product_prompt INTEGER,
   codex_plan_json TEXT,
   parent_session_id TEXT,
@@ -169,7 +168,6 @@ interface TestSessionRow {
   userSendAt: number | null;
   agentKind: string;
   orcaRole: string | null;
-  workspaceKind: string;
   codexHistoryHasProductPrompt: boolean | null;
   parentSessionId: string | null;
   forkedAtMessageId: string | null;
@@ -2999,9 +2997,9 @@ async function seedSession(
       id, title, working_dir, model, effort, permission_mode, status,
       sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
       context_window, fast_mode, cleared_at, pinned_at, user_send_at,
-      agent_kind, orca_role, workspace_kind, parent_session_id, forked_at_message_id,
+      agent_kind, orca_role, parent_session_id, forked_at_message_id,
       created_at, updated_at
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       s.id,
       s.title,
@@ -3021,7 +3019,6 @@ async function seedSession(
       s.userSendAt,
       s.agentKind,
       s.orcaRole,
-      s.workspaceKind,
       s.parentSessionId,
       s.forkedAtMessageId,
       s.createdAt,
@@ -3051,7 +3048,6 @@ function sessionRow(id: string, overrides: Partial<TestSessionRow> = {}): TestSe
     userSendAt: 1,
     agentKind: 'cc',
     orcaRole: null,
-    workspaceKind: 'project',
     codexHistoryHasProductPrompt: null,
     parentSessionId: null,
     forkedAtMessageId: null,

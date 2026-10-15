@@ -38,7 +38,7 @@ describe('NewMakerDraftRoute local first-message send', () => {
   it('seeds remoteHostId into chat store before the draft-route first send', () => {
     const seed = source.indexOf(
       'makerChatStore.setSessionRuntime(newSession.id, {',
-      source.lastIndexOf('workspaceKind: resolveDraftWorkspaceKind(workingDir),', localFence),
+      source.lastIndexOf('workingDir: workingDir ?? undefined,', localFence),
     );
     const seedBlock = source.slice(seed, source.indexOf('});', seed) + 3);
 

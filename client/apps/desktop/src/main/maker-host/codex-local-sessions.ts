@@ -302,7 +302,8 @@ interface CodexThreadSummary {
   rolloutPath: string;
   title: string;
   cwd: string;
-  workspaceKind: 'project' | 'dialogue';
+  /** Codex 全局状态把它标成「无项目」会话(cwd 仍是真实执行目录)。 */
+  projectless: boolean;
   model: string;
   effort: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
   permissionMode: 'ask' | 'auto' | 'bypassPermissions';
@@ -338,7 +339,8 @@ export interface CodexExternalSessionCandidate {
   id: string;
   title: string;
   cwd: string;
-  workspaceKind: 'project' | 'dialogue';
+  /** Codex 全局状态把它标成「无项目」会话(cwd 仍是真实执行目录)。 */
+  projectless: boolean;
   updatedAt: number;
   archived: boolean;
   sourceHome: string;
@@ -397,7 +399,7 @@ export async function scanExternalCodexSessions(): Promise<CodexExternalScanResu
           id: thread.threadId,
           title: thread.title,
           cwd: thread.cwd,
-          workspaceKind: thread.workspaceKind,
+          projectless: thread.projectless,
           updatedAt: thread.updatedAt,
           archived: thread.archived,
           sourceHome: thread.sourceHome,
@@ -3786,6 +3788,27 @@ async function readThreadsFromRollouts(
   return { threads: out, rejectedThreadIds: [...rejectedThreadIds] };
 }
 
+function readProjectlessThreadIds(home: string): Set<string> {
+  // Codex Desktop does not model projectless threads as `cwd = null`.
+  // Every thread still has an execution cwd, while the product-level
+  // "not a project" decision lives in this global state list.
+  const statePath = path.join(home, '.codex-global-state.json');
+  try {
+    if (!fs.existsSync(statePath)) return new Set();
+    const raw = JSON.parse(fs.readFileSync(statePath, 'utf-8')) as unknown;
+    if (!isRecord(raw)) return new Set();
+    const ids = raw['projectless-thread-ids'];
+    if (!Array.isArray(ids)) return new Set();
+    return new Set(ids.filter((id): id is string => typeof id === 'string' && isLikelyThreadId(id)));
+  } catch (err) {
+    log.debug('failed to read Codex projectless thread ids', {
+      home,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return new Set();
+  }
+}
+
 function readSessionIndex(home: string): Map<string, CodexSessionIndexEntry> {
   const indexPath = path.join(home, 'session_index.jsonl');
   const out = new Map<string, CodexSessionIndexEntry>();
@@ -3815,27 +3838,6 @@ function readSessionIndex(home: string): Map<string, CodexSessionIndexEntry> {
     });
   }
   return out;
-}
-
-function readProjectlessThreadIds(home: string): Set<string> {
-  // Codex Desktop does not model projectless threads as `cwd = null`.
-  // Every thread still has an execution cwd, while the product-level
-  // "not a project" decision lives in this global state list.
-  const statePath = path.join(home, '.codex-global-state.json');
-  try {
-    if (!fs.existsSync(statePath)) return new Set();
-    const raw = JSON.parse(fs.readFileSync(statePath, 'utf-8')) as unknown;
-    if (!isRecord(raw)) return new Set();
-    const ids = raw['projectless-thread-ids'];
-    if (!Array.isArray(ids)) return new Set();
-    return new Set(ids.filter((id): id is string => typeof id === 'string' && isLikelyThreadId(id)));
-  } catch (err) {
-    log.debug('failed to read Codex projectless thread ids', {
-      home,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return new Set();
-  }
 }
 
 async function appendSessionIndexEntry(home: string, thread: CodexThreadSummary): Promise<void> {
@@ -4724,7 +4726,7 @@ function normalizeThreadRow(
     rolloutPath,
     title,
     cwd,
-    workspaceKind: projectlessThreadIds.has(threadId) ? 'dialogue' : 'project',
+    projectless: projectlessThreadIds.has(threadId),
     model: stringValue(row.model) || 'gpt-5.4-mini',
     effort: normalizeEffort(stringValue(row.reasoning_effort)),
     permissionMode: normalizeApprovalMode(stringValue(row.approval_mode)),
@@ -4760,22 +4762,18 @@ async function upsertLocalSession(thread: CodexThreadSummary): Promise<'inserted
       total_token_usage, total_cost_usd, context_tokens, context_window, fast_mode,
       cleared_at, pinned_at, user_send_at, agent_kind, parent_session_id,
       forked_at_message_id, worktree_path, source, feishu_open_id, feishu_bot_app_id,
-      used_project_context, extra_dirs, workspace_kind, created_at, updated_at
+      used_project_context, extra_dirs, created_at, updated_at
     )
     VALUES (
       ?, ?, ?, ?, ?, ?, ?, ?,
       ?, 0, 0, 0, 0,
       NULL, NULL, ?, 'codex', NULL,
       NULL, NULL, 'desktop', NULL, NULL,
-      0, '[]', ?, ?, ?
+      0, '[]', ?, ?
     )
     ON CONFLICT(id) DO UPDATE SET
       title = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.title ELSE sessions.title END,
       working_dir = CASE WHEN sessions.updated_at <= excluded.updated_at THEN excluded.working_dir ELSE sessions.working_dir END,
-      -- Classification follows Codex global state, not local edit recency.
-      -- This lets a re-import fix rows previously misclassified as projects
-      -- while preserving newer local title/metadata via the CASE clauses.
-      workspace_kind = excluded.workspace_kind,
       -- codex-<threadId> 行永远是 Codex 会话。旧版产品模式导入会把它改成 cc 并套上
       -- Claude 的模型 / 权限档;重新导入时引擎和这三项一并以 rollout 为准纠正回来。
       agent_kind = 'codex',
@@ -4800,7 +4798,6 @@ async function upsertLocalSession(thread: CodexThreadSummary): Promise<'inserted
     thread.threadId,
     thread.tokensUsed,
     thread.updatedAt,
-    thread.workspaceKind,
     thread.createdAt,
     thread.updatedAt,
   ]);

@@ -54,8 +54,7 @@ const ACTIVE_ROW: GhostErrandSessionRow = {
   agentKind: 'cc',
   model: 'claude-x',
   permissionMode: 'plan',
-  workingDir: '/dialogues/x',
-  workspaceKind: 'dialogue',
+  workingDir: 'awb://default',
 };
 
 function makeDeps(overrides: Partial<GhostErrandRunnerDeps> = {}): {
@@ -188,7 +187,6 @@ describe('专属会话建/复用', () => {
       readSessionId: () => 'sess-proj',
       getSessionRow: async () => ({
         ...ACTIVE_ROW,
-        workspaceKind: 'project',
         workingDir: '/proj/demo',
       }),
       createSession,
@@ -226,7 +224,6 @@ describe('插件转述目录(request.workingDir)', () => {
       readSessionId: () => 'sess-repo',
       getSessionRow: async () => ({
         ...ACTIVE_ROW,
-        workspaceKind: 'project',
         workingDir: '/proj/repo',
       }),
     });

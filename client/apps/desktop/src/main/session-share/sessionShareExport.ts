@@ -28,6 +28,7 @@ import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import JSZip from 'jszip';
 import { findClaudeSessionJsonl } from '@cindy/maker-core';
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 
 import { getDbClient } from '../localDb/client/current.js';
 import { getActiveTeamByLead } from '../localDb/orcaTeamStore.js';
@@ -113,7 +114,6 @@ interface SessionRow {
   id: string;
   title: string;
   workingDir: string | null;
-  workspaceKind: string;
   model: string;
   effort: string;
   permissionMode: string;
@@ -681,7 +681,8 @@ export async function exportSessionShare(
     exportedAt: new Date().toISOString(),
     agentKind: session.agentKind as 'cc' | 'codex' | 'pi',
     title: session.title,
-    workspaceKind: session.workspaceKind === 'dialogue' ? 'dialogue' : 'project',
+    // 兼容旧客户端的分享文件字段
+    workspaceKind: isDialogueWorkdir(session.workingDir, session.id) ? 'dialogue' : 'project',
     originalWorkingDir: session.workingDir,
     sdkSessionIds: leadB.sdkSessionIds,
     activeSdkSessionId: leadB.activeSdkSessionId,
@@ -751,7 +752,6 @@ function buildSessionSnapshot(
 ): Record<string, unknown> {
   return {
     title: session.title,
-    workspaceKind: session.workspaceKind,
     model: session.model,
     effort: session.effort,
     permissionMode: session.permissionMode,
@@ -851,7 +851,6 @@ async function readSessionRow(sessionId: string): Promise<SessionRow | null> {
       `SELECT
         id, title,
         working_dir AS workingDir,
-        workspace_kind AS workspaceKind,
         model, effort,
         permission_mode AS permissionMode,
         status,

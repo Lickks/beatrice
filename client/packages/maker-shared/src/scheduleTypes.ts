@@ -1,6 +1,5 @@
 export type RemoteScheduleStatus = 'active' | 'paused' | 'expired';
 export type RemoteScheduleAgentKind = 'claude-code' | 'codex' | 'pi';
-export type RemoteScheduleWorkspaceKind = 'project' | 'dialogue';
 export type RemoteScheduleRunStatus = 'running' | 'success' | 'failed' | 'aborted' | 'interrupted' | 'skipped';
 export type RemoteScheduleExecutionMode = 'agent' | 'script';
 
@@ -34,7 +33,8 @@ export interface RemoteScheduleWriteInput {
   providerId?: string;
   effort?: string;
   fastMode?: boolean;
-  workspaceKind?: RemoteScheduleWorkspaceKind;
+  // 兼容旧客户端的线上字段:由 workingDir 推导,新代码不读取。
+  workspaceKind?: 'project' | 'dialogue';
   workingDir?: string;
   useWorktree: boolean;
   targetSessionId?: string;
@@ -104,7 +104,8 @@ export interface RemoteSchedule {
   providerId?: string;
   effort?: string;
   fastMode?: boolean;
-  workspaceKind?: RemoteScheduleWorkspaceKind;
+  // 兼容旧客户端的线上字段:由 workingDir 推导,新代码不读取。
+  workspaceKind?: 'project' | 'dialogue';
   workingDir?: string;
   useWorktree?: boolean;
   targetSessionId?: string;

@@ -28,14 +28,6 @@ export const sessions = sqliteTable(
     id: text('id').primaryKey(),
     title: text('title').notNull().default('New Maker'),
     workingDir: text('working_dir'),
-    /**
-     * 产品归属语义, 与 working_dir 解耦:
-     * - project: working_dir 是项目目录, 参与侧边栏 Projects 分组。
-     * - dialogue: working_dir 是对话自己的运行/文件目录, 不作为项目展示。
-     */
-    workspaceKind: text('workspace_kind', { enum: ['project', 'dialogue'] })
-      .notNull()
-      .default('project'),
     model: text('model').notNull().default('claude-sonnet-4-6'),
     effort: text('effort', {
       enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
@@ -234,7 +226,6 @@ export const sessions = sqliteTable(
     idxWorkdirCreated: index('idx_sessions_workdir_created').on(t.workingDir, t.createdAt, t.id),
     // 服务 listSessions 仅按时间段过滤的路径, 以及游标分页 (createdAt, id) 复合比较。
     idxCreatedAtId: index('idx_sessions_created_at').on(t.createdAt, t.id),
-    idxWorkspaceKind: index('idx_sessions_workspace_kind').on(t.workspaceKind),
     idxParentSessionId: index('idx_sessions_parent_session_id').on(t.parentSessionId),
     idxOrcaRole: index('idx_sessions_orca_role').on(t.orcaRole),
     idxWorktreePath: index('idx_sessions_worktree_path').on(t.worktreePath),
@@ -890,9 +881,6 @@ export const schedules = sqliteTable(
      * 0090 migration 加列；runner fire 建会话时透传给 createSession。
      */
     remoteHostId: text('remote_host_id'),
-    workspaceKind: text('workspace_kind', { enum: ['project', 'dialogue'] })
-      .notNull()
-      .default('project'),
     useWorktree: integer('use_worktree', { mode: 'boolean' }).notNull().default(false),
     targetSessionId: text('target_session_id').references((): AnySQLiteColumn => sessions.id, {
       onDelete: 'set null',

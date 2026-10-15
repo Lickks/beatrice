@@ -55,7 +55,6 @@ function schedule(command: string): Schedule {
     manual: false,
     agentKind: 'codex',
     model: 'gpt-5.5',
-    workspaceKind: 'project',
     workingDir: tmp,
     useWorktree: false,
     persistentSession: false,

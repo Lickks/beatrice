@@ -154,7 +154,6 @@ function baseSchedule(overrides: Partial<Schedule> = {}): Schedule {
     recurring: true,
     manual: false,
     agentKind: 'claude-code',
-    workspaceKind: 'project',
     workingDir: '/repo/project',
     useWorktree: false,
     notify: { desktop: true, feishu: false },

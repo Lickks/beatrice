@@ -461,7 +461,6 @@ function scheduleConfigToCreateInput(
     providerId: config.providerId,
     effort: config.effort,
     fastMode: config.fastMode,
-    workspaceKind: 'project',
     workingDir,
     useWorktree: config.useWorktree ?? false,
     persistentSession: config.persistentSession ?? false,
@@ -502,7 +501,6 @@ export function schedulesDiffer(
     (schedule.providerId ?? undefined) !== (expected.providerId ?? undefined) ||
     schedule.effort !== expected.effort ||
     !!schedule.fastMode !== !!expected.fastMode ||
-    schedule.workspaceKind !== expected.workspaceKind ||
     !sameWorkingDir(schedule.workingDir, workingDir) ||
     schedule.useWorktree !== expected.useWorktree ||
     schedule.persistentSession !== expected.persistentSession ||

@@ -24,7 +24,6 @@ function s(partial: Partial<Session> & { id: string; title: string }): Session {
     userId: 'u',
     title: partial.title,
     workingDir: partial.workingDir ?? null,
-    workspaceKind: partial.workspaceKind ?? 'project',
     agentKind: partial.agentKind ?? 'cc',
     status: partial.status ?? 'active',
     pinnedAt: partial.pinnedAt ?? null,

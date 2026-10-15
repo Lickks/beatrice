@@ -29,7 +29,6 @@ import { GitContextBadge } from '../GitContextBadge';
 
 const dialogueSession = {
   id: 'session-1',
-  workspaceKind: 'dialogue',
   workingDir: '/Users/me/Beatrice/dialogues/abc',
   remoteHostId: null,
 } as Session;

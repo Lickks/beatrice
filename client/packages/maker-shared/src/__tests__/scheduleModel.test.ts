@@ -24,7 +24,6 @@ function schedule(patch: Partial<RemoteSchedule>): RemoteSchedule {
     manual: false,
     cronExpr: '0 9 * * *',
     agentKind: 'claude-code',
-    workspaceKind: 'project',
     workingDir: '/repo/xdt-maker',
     updatedAt: NOW,
     ...patch,

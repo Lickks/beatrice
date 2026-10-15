@@ -121,7 +121,6 @@ function makeSession(id: string, status: Session['status'] | 'idle' = 'idle'): S
     sdkSessionId: null,
     remoteHostId: null,
     deviceLinkDeviceId: null,
-    workspaceKind: 'project',
     workingDir: 'E:/repo',
     _count: { messages: 3 },
   } as unknown as Session;

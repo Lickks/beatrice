@@ -102,7 +102,6 @@ function createDb(initialTitle: string): void {
       extra_dirs TEXT NOT NULL DEFAULT '[]',
       writable_dirs TEXT NOT NULL DEFAULT '[]',
       one_m INTEGER NOT NULL DEFAULT 0,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       orca_role TEXT,
       remote_host_id TEXT,
       codex_history_has_product_prompt INTEGER,
@@ -133,8 +132,8 @@ function createDb(initialTitle: string): void {
   `);
   sqlite
     .prepare(
-      `INSERT INTO sessions (id, title, working_dir, workspace_kind, created_at, updated_at)
-       VALUES (?, ?, '/proj', 'project', 1, 1)`,
+      `INSERT INTO sessions (id, title, working_dir, created_at, updated_at)
+       VALUES (?, ?, '/proj', 1, 1)`,
     )
     .run(SESSION_ID, initialTitle);
   h.sqlite = sqlite;

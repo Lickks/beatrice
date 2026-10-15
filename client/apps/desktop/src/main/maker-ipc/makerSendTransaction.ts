@@ -226,7 +226,7 @@ export interface MakerSendTransactionDeps {
   onUndispatchedDirectUserTurn?: (sessionId: string) => void;
   ackInterruptedTurnDispatched?: (sessionId: string, endedAt: number) => void | Promise<void>;
   previewUserPrompt?(
-    session: { id: string; agentKind?: unknown; workDir?: unknown; workspaceKind?: unknown },
+    session: { id: string; agentKind?: unknown; workDir?: unknown },
     content: unknown,
     options: { source: string; clientId?: string },
   ): void;

@@ -58,7 +58,7 @@ export type FolderPickerMode = 'folder' | 'project';
 export interface WorktreeChipsRowProps {
   cwd: string | null;
   // 接受 null:当 picker 选了"对话(不在项目中)"时,上游需要清掉 workingDir
-  // 让 send 流程按 workspaceKind='dialogue' 走。
+  // 让 send 流程按对话(无工作目录)走。
   onSelectFolder?: (folderPath: string | null) => void;
   folderPickerOpen?: boolean;
   onFolderPickerOpenChange?: (open: boolean) => void;
@@ -307,7 +307,7 @@ export function WorktreeChipsRow({
         onAddRemoteProject={onAddRemoteProject}
         cwd={cwd}
         onSelect={(path, source) => {
-          // "对话(不在项目中)" 入口:把 cwd 清掉,上游按 workspaceKind='dialogue'
+          // "对话(不在项目中)" 入口:把 cwd 清掉,上游按对话(无工作目录)
           // 走 send 流程;不写 recent(它不是个真目录)。
           if (source === 'dialogue') {
             onSelectFolder?.(null);

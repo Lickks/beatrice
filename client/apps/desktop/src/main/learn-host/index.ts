@@ -391,7 +391,6 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
         sessionId,
         {
           source: 'learn',
-          workspaceKind: 'dialogue',
           permissionMode: 'acceptEdits',
           ...(inheritedProviderId ? { providerId: inheritedProviderId } : {}),
         },

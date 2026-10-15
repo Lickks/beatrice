@@ -26,7 +26,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { AgentKind, Session, WorkspaceKind } from '@/lib/ccAgent.types';
+import type { AgentKind, Session } from '@/lib/ccAgent.types';
 import * as sessionService from '@/lib/sessionService';
 import type { ListStatusFilter } from '@/lib/sessionService';
 import { sessionsStore } from '@/lib/sessionsStore';
@@ -51,7 +51,6 @@ interface UseCCSessionsReturn {
     model?: string;
     effort?: string;
     workingDir?: string;
-    workspaceKind?: WorkspaceKind;
     permissionMode?: string;
     fastMode?: boolean;
     /** 计划模式一级开关(与 permissionMode 正交); 草稿开着时随建会话落库。 */
@@ -148,8 +147,7 @@ export function useCCSessions(options?: UseCCSessionsOptions): UseCCSessionsRetu
       model?: string;
       effort?: string;
       workingDir?: string;
-      workspaceKind?: WorkspaceKind;
-      permissionMode?: string;
+        permissionMode?: string;
       fastMode?: boolean;
       planModeEnabled?: boolean;
       agentKind?: AgentKind;

@@ -771,6 +771,13 @@
       "when": 1789642237409,
       "tag": "0109_task_tags_name_customized",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "6",
+      "when": 1792036270426,
+      "tag": "0110_drop_workspace_kind",
+      "breakpoints": true
     }
   ]
 }

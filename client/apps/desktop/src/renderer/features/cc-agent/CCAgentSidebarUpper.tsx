@@ -2859,7 +2859,6 @@ function ExpandedView({
 
       const oldPatch = {
         workingDir: session.workingDir,
-        workspaceKind: session.workspaceKind,
         remoteHostId: session.remoteHostId ?? null,
       };
       if (target.kind !== 'dialogue' && !targetWorkingDir) return;

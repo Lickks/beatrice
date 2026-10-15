@@ -109,7 +109,6 @@ function baseSchedule(overrides: Partial<Schedule> = {}): Schedule {
     recurring: true,
     manual: false,
     agentKind: 'codex',
-    workspaceKind: 'project',
     useWorktree: false,
     notify: { desktop: true, feishu: false },
     status: 'active',
@@ -187,27 +186,15 @@ describe('MakerScheduleRunner workingDir fallback(未指定目录回退 dialogue
     mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'active' });
   });
 
-  it('project 形态但 workingDir 缺失 → 分配 dialogue 工作区而非报错(MCP 建任务常见形态)', async () => {
+  it('workingDir 缺失 → 分配 dialogue 工作区而非报错(MCP 建任务常见形态)', async () => {
     const h = createSessionHarness();
-    const { runner, createSession, schedulerUpdate } = createRunnerHarness(h.session);
+    const { runner, createSession } = createRunnerHarness(h.session);
 
     await fireToCompletion(runner, baseSchedule({ workingDir: undefined }), h);
-
-    // 存量坏数据自愈:project 形态走了回退 → 分类落库改成 dialogue
-    expect(schedulerUpdate).toHaveBeenCalledWith('schedule-1', {
-      workspaceKind: 'dialogue',
-    });
 
     expect(mocks.ensureDialogueWorkspaceDir).toHaveBeenCalledTimes(1);
     expect(createSession).toHaveBeenCalledWith(
       expect.objectContaining({ workingDir: '/managed/dialogue/dir' }),
-    );
-    // 回退的会话按 dialogue 落库 → 侧边栏归入"对话"分组
-    expect(mocks.backfillSessionMeta).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.any(String),
-      expect.objectContaining({ workspaceKind: 'dialogue' }),
-      expect.anything(),
     );
   });
 
@@ -233,13 +220,6 @@ describe('MakerScheduleRunner workingDir fallback(未指定目录回退 dialogue
     expect(createSession).toHaveBeenCalledWith(
       expect.objectContaining({ workingDir: '/repo/project' }),
     );
-    // 显式项目目录的会话保持 project 归组
-    expect(mocks.backfillSessionMeta).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.any(String),
-      expect.objectContaining({ workspaceKind: 'project' }),
-      expect.anything(),
-    );
   });
 
   it('creates unattended Pi schedules with a connected model/provider pair and non-blocking permission mode', async () => {
@@ -264,20 +244,6 @@ describe('MakerScheduleRunner workingDir fallback(未指定目录回退 dialogue
       workingDir: '/repo/pi-project',
     }));
     expect(resolveDefaultModelRoute).toHaveBeenCalledWith('pi', null);
-  });
-
-  it('workspaceKind 已是 dialogue → 不重复落库自愈', async () => {
-    const h = createSessionHarness();
-    const { runner, schedulerUpdate } = createRunnerHarness(h.session);
-
-    await fireToCompletion(
-      runner,
-      baseSchedule({ workspaceKind: 'dialogue', workingDir: undefined }),
-      h,
-    );
-
-    expect(mocks.ensureDialogueWorkspaceDir).toHaveBeenCalledTimes(1);
-    expect(schedulerUpdate).not.toHaveBeenCalled();
   });
 
   it('useWorktree=true 且无 workingDir → 仍走 worktree 解析(不被 dialogue 回退劫持)', async () => {

@@ -81,7 +81,6 @@ function schedule() {
     recurring: true,
     manual: false,
     agentKind: 'codex' as const,
-    workspaceKind: 'project' as const,
     workingDir: 'C:\\project',
     useWorktree: false,
     persistentSession: false,
@@ -1041,7 +1040,7 @@ describe('ScriptScheduleRunner', () => {
   it('rejects script schedules without a local project workspace', async () => {
     const runner = new ScriptScheduleRunner({ broker: { call: vi.fn() }, logger: {} });
     await expect(
-      runner.fire({ ...schedule(), workspaceKind: 'dialogue', workingDir: undefined }, {
+      runner.fire({ ...schedule(), workingDir: undefined }, {
         runId: 'run-1',
         firedAt: 1,
         signal: new AbortController().signal,

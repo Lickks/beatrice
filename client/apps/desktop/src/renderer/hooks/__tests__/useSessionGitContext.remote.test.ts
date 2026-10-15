@@ -30,7 +30,6 @@ const sessionBase: Session = {
   userId: 'user-1',
   title: 'Remote task',
   workingDir: '/remote/project',
-  workspaceKind: 'project',
   model: 'model',
   effort: 'medium',
   permissionMode: 'default',
@@ -284,7 +283,7 @@ describe('useSessionGitContext remote routing', () => {
       deviceLink: { invoke: vi.fn() },
     } as never;
 
-    const session = { ...sessionBase, workspaceKind: 'dialogue' as const };
+    const session = { ...sessionBase, workingDir: 'awb://default' };
     const { result, unmount } = renderHook(() => useSessionGitContext(session), { wrapper });
 
     await waitFor(() => {

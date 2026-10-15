@@ -33,6 +33,7 @@ import { upsertRecentWorkdir } from './recentWorkdirs';
 import { createLogger } from '../../logger';
 import { pickSessionForWorkdir } from '../pluginWorkspaceDedupe';
 import { normalizeWorkingDirForStorage } from '../../../shared/workingDir.js';
+import { isDialogueWorkdir } from '../../../shared/awbProfile.js';
 
 const log = createLogger('plugin-workspace-sessions');
 
@@ -49,7 +50,6 @@ export async function findActiveSessionByWorkdir(dirAbs: string): Promise<string
     .where(
       and(
         eq(sessions.status, 'active'),
-        eq(sessions.workspaceKind, 'project'),
         isNotNull(sessions.workingDir),
         isNull(sessions.remoteHostId),
         // Orca worker 不进侧边栏,复用它等于把用户带进隐藏会话;NULL != 'worker'
@@ -57,7 +57,10 @@ export async function findActiveSessionByWorkdir(dirAbs: string): Promise<string
         or(isNull(sessions.orcaRole), ne(sessions.orcaRole, 'worker')),
       ),
     );
-  return pickSessionForWorkdir(rows, dirAbs);
+  return pickSessionForWorkdir(
+    rows.filter((row) => !isDialogueWorkdir(row.workingDir, row.id)),
+    dirAbs,
+  );
 }
 
 /**
@@ -95,7 +98,6 @@ export async function createPluginDraftSession(params: {
       id,
       {
         workingDir,
-        workspaceKind: 'project',
         ...(params.defaults?.agentKind ? { agentKind: params.defaults.agentKind } : {}),
         ...(params.defaults?.model ? { model: params.defaults.model } : {}),
         ...(params.defaults?.effort ? { effort: params.defaults.effort } : {}),
@@ -115,7 +117,6 @@ export async function createPluginDraftSession(params: {
   // 非空目录/未开快照原样跳过(projectGitBootstrap 自带守卫)。
   await ensureProjectGitInitialized({
     workingDir: insertRow.workingDir,
-    workspaceKind: insertRow.workspaceKind,
     remoteHostId: insertRow.remoteHostId,
     sessionId: id,
     autoSnapshotEnabled: readGitSafetySettings().autoSnapshotEnabled,
@@ -177,14 +178,12 @@ export async function createGhostErrandSession(params: {
   const projectDir = params.workingDir
     ? (normalizeWorkingDirForStorage(params.workingDir) ?? undefined)
     : undefined;
-  const workspaceKind = projectDir ? ('project' as const) : ('dialogue' as const);
   const workingDir = projectDir ?? ensureDialogueWorkspaceDir(id, now);
   const insertRow = {
     ...sessionCreateToRow(
       id,
       {
         workingDir,
-        workspaceKind,
         permissionMode: params.permissionMode,
         ...(params.agentKind ? { agentKind: params.agentKind } : {}),
         ...(params.model ? { model: params.model } : {}),
@@ -200,7 +199,6 @@ export async function createGhostErrandSession(params: {
   // 与既有 create 同流程;dialogue 目录由 projectGitBootstrap 自带守卫跳过。
   await ensureProjectGitInitialized({
     workingDir: insertRow.workingDir,
-    workspaceKind: insertRow.workspaceKind,
     remoteHostId: insertRow.remoteHostId,
     sessionId: id,
     autoSnapshotEnabled: readGitSafetySettings().autoSnapshotEnabled,
@@ -226,7 +224,6 @@ export async function createGhostErrandSession(params: {
   log.info('[plugin-errand] errand session created', {
     sessionId: id,
     ghostId: params.ghostId,
-    workspaceKind,
     workingDir: insertRow.workingDir,
   });
   return id;

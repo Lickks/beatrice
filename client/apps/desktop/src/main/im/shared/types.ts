@@ -70,12 +70,6 @@ export interface ImSessionNamespace {
   sessionIdFor(botContextId: string, userId: string, scopeKey?: string): string;
   /** 新建 session 行的初始 title。 */
   defaultTitle(userId: string): string;
-  /**
-   * 该渠道会话在侧边栏的归属语义(sessions.workspaceKind 列)。缺省 'project'
-   * (按 workingDir 聚成项目组);'dialogue' 落「对话」分组 —— IM 私聊会话的
-   * workingDir 是 app 托管目录(im-working-dir),不该以它聚成假项目组。
-   */
-  workspaceKind?: 'project' | 'dialogue';
   /** 该渠道 session 的工作目录(必须已创建好)。 */
   ensureWorkingDir(botContextId: string): string;
   /** 渠道专属列(feishu: feishuBotAppId/feishuOpenId;slack: imBotContextId/imUserId)。 */

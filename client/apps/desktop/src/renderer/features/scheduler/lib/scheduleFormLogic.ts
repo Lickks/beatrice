@@ -14,7 +14,8 @@
  *   - buildScheduleInput:表单 → CreateScheduleInput(原 toInput 迁入)
  */
 
-import type { Schedule, CreateScheduleInput, ScheduleTemplate, ScheduleWorkspaceKind, ScriptCapability } from '@cindy/maker-scheduler';
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
+import type { Schedule, CreateScheduleInput, ScheduleTemplate, ScriptCapability } from '@cindy/maker-scheduler';
 import {
   effectiveSourceIdForModel,
   getModel,
@@ -185,7 +186,7 @@ export interface ScheduleFormState {
   effort: EffortValue | '';
   /** Codex Fast 模式开关。仅 Codex 有意义;切到 Claude / 不支持 fast 的模型时自动清为 false。 */
   fastMode: boolean;
-  workspaceKind: ScheduleWorkspaceKind;
+  /** 空 / AWB `default` = 对话;其余是项目目录。 */
   workingDir: string;
   /**
    * AWB 远端会话身份。'' = 本地会话。表单里工作区选到 `awb://…` 时由
@@ -602,7 +603,6 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     intervalMs: form.intervalMs,
     agentKind: scheduleAgentKindForForm(form),
     modelAgentKind: !isScript && form.model.trim() ? form.modelAgentKind : undefined,
-    workspaceKind: form.workspaceKind,
     // AWB 工作区（awb://…）→ 远端会话身份 'awb'；ssh:// 项目 → 该 host。表单不
     // 单独展示该字段，恒按当前 workingDir 推导，换项目/换主机时旧值自动让位
     // (旧值优先会让编辑后保存的 remoteHostId 与新 workingDir 不匹配)。
@@ -613,7 +613,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     // 这个从未生效过的值清掉。
     useWorktree:
       !isScript &&
-      form.workspaceKind === 'project' &&
+      !isDialogueWorkdir(form.workingDir) &&
       !isAwbBackedWorkdir(form.workingDir) &&
       form.useWorktree,
     persistentSession: !isScript && form.persistentSession,
@@ -631,7 +631,6 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     if (!form.workingDir.trim()) {
       throw new Error('script execution requires a project workspace');
     }
-    base.workspaceKind = 'project';
     base.workingDir = form.workingDir.trim();
     base.useWorktree = false;
     // 编辑保存时保留已装的前置检查脚本;隐藏的区块不该悄悄清掉用户已配置的 hook。
@@ -647,7 +646,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     base.effort = form.effort && isEffortValue(form.effort) ? form.effort : undefined;
     return base;
   }
-  if (form.workspaceKind === 'project') {
+  if (!isDialogueWorkdir(form.workingDir)) {
     base.workingDir = form.workingDir.trim();
   } else {
     if (awbRequireRemoteWorkspace()) {
@@ -688,7 +687,6 @@ export function scheduleToUserCreateInput(
     providerId: schedule.providerId,
     fastMode: schedule.fastMode,
     effort: schedule.effort,
-    workspaceKind: schedule.workspaceKind,
     workingDir: schedule.workingDir,
     useWorktree: schedule.useWorktree,
     persistentSession: schedule.persistentSession,

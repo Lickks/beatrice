@@ -84,7 +84,6 @@ function createDeps(overrides: Partial<OrcaWorkerCreationDeps> = {}) {
     getLeadSessionRow: vi.fn(async () => ({
       id: 'lead-1',
       agentKind: 'codex' as const,
-      workspaceKind: 'project' as const,
       workingDir: 'C:\\repo',
       model: 'gpt-5.5',
       effort: 'medium',
@@ -302,7 +301,6 @@ describe('OrcaWorkerCreationService', () => {
     const remoteLeadRow = {
       id: 'lead-1',
       agentKind: 'codex' as const,
-      workspaceKind: 'project' as const,
       workingDir: '/srv/repo',
       model: 'gpt-5.5',
       effort: 'medium',
@@ -479,7 +477,6 @@ describe('OrcaWorkerCreationService', () => {
     const leadWithLegacyModel = (providerId: string | null) => ({
       id: 'lead-1',
       agentKind: 'codex' as const,
-      workspaceKind: 'project' as const,
       workingDir: 'C:\\repo',
       model: shortId,
       effort: 'high',
@@ -993,7 +990,6 @@ describe('OrcaWorkerCreationService', () => {
       getLeadSessionRow: vi.fn(async () => ({
         id: 'lead-1',
         agentKind: 'codex' as const,
-        workspaceKind: 'project' as const,
         workingDir: '/srv/repo',
         model: 'gpt-5.5',
         effort: 'medium',
@@ -1042,7 +1038,6 @@ describe('OrcaWorkerCreationService', () => {
       getLeadSessionRow: vi.fn(async () => ({
         id: 'lead-1',
         agentKind: 'codex' as const,
-        workspaceKind: 'dialogue' as const,
         workingDir: dialogueWorkingDir,
         model: 'gpt-5.5',
         effort: 'medium',
@@ -1063,7 +1058,6 @@ describe('OrcaWorkerCreationService', () => {
     ).resolves.toMatchObject({ ok: true });
 
     expect(deps.buildCreateOptsWithStderr).toHaveBeenCalledWith(expect.objectContaining({
-      workspaceKind: 'dialogue',
       workingDir: dialogueWorkingDir,
     }));
   });
@@ -1073,7 +1067,6 @@ describe('OrcaWorkerCreationService', () => {
       getLeadSessionRow: vi.fn(async () => ({
         id: 'lead-1',
         agentKind: 'codex' as const,
-        workspaceKind: 'project' as const,
         workingDir: 'C:\\repo',
         model: 'gpt-5.4-mini',
         effort: 'minimal',
@@ -2209,7 +2202,6 @@ describe('SSH remote worker model/provider compatibility gate (R23 P2)', () => {
   const remoteLeadRow = {
     id: 'lead-1',
     agentKind: 'codex' as const,
-    workspaceKind: 'project' as const,
     workingDir: '/srv/repo',
     model: 'gpt-5.5',
     effort: 'medium',
@@ -2323,7 +2315,6 @@ describe('SSH remote worker model/provider compatibility gate (R23 P2)', () => {
       getLeadSessionRow: vi.fn(async () => ({
         id: 'lead-1',
         agentKind: 'codex' as const,
-        workspaceKind: 'project' as const,
         workingDir: '/srv/repo',
         model: 'gpt-5.5',
         effort: 'medium',
@@ -2365,7 +2356,6 @@ describe('SSH remote worker model/provider compatibility gate (R23 P2)', () => {
       getLeadSessionRow: vi.fn(async () => ({
         id: 'lead-1',
         agentKind: 'codex' as const,
-        workspaceKind: 'project' as const,
         workingDir: '/srv/repo',
         model: 'deepseek-v4',
         effort: 'medium',

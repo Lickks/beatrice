@@ -37,7 +37,8 @@ import {
   finalizePlainPreview,
   type SessionRowWithCount,
 } from '../mapper';
-import { isAwbBackedSession } from '../../../shared/awbProfile';
+import { isAwbBackedSession, isDialogueWorkdir } from '../../../shared/awbProfile';
+import { dialogueWorkdirSql } from '../dialogueWorkdirSql';
 import { ensureDialogueWorkspaceDir } from '../dialogueWorkspace';
 import { recomputePrRefsForSession } from '../../git-context/prRefsStore';
 import { ensureProjectGitInitialized } from '../../git-snapshot/projectGitBootstrap';
@@ -576,7 +577,7 @@ const SESSION_MESSAGE_COUNT_SQL = sql<number>`(
  */
 const EMPTY_DIALOGUE_GRACE_MS = 60_000;
 const NOT_EMPTY_DIALOGUE_SQL = sql`(
-  ${sessions.workspaceKind} != 'dialogue'
+  NOT ${sql.raw(dialogueWorkdirSql('sessions.working_dir', 'sessions.id'))}
   OR ${sessions.source} != 'desktop'
   OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = ${sessions.id})
   OR ${sessions.userSendAt} > (CAST(strftime('%s','now') AS INTEGER) * 1000 - ${EMPTY_DIALOGUE_GRACE_MS})
@@ -704,7 +705,6 @@ export interface SessionRowSnapshot {
   title: string | null;
   userSendAt: number | null;
   workingDir: string | null;
-  workspaceKind: string | null;
   providerId: string | null;
   /** Hook exact-takeover must reject SSH-owned sessions. */
   remoteHostId?: string | null;
@@ -728,7 +728,6 @@ async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot 
       title: sessions.title,
       userSendAt: sessions.userSendAt,
       workingDir: sessions.workingDir,
-      workspaceKind: sessions.workspaceKind,
       // heartbeat 任务 providerId 留空时,沿用绑定会话在聊天里选的来源(与 model
       // 留空沿用 meta.model 对称)。零新增查询,复用 runner 已并行取的这行快照。
       providerId: sessions.providerId,
@@ -1026,7 +1025,6 @@ export async function persistSessionTitleIfStillDraft(
     status: updated.status,
     title: updated.title,
     workingDir: updated.workingDir,
-    workspaceKind: updated.workspaceKind,
   });
   if (isOwnerScopeCurrent(ownerScope)) {
     broadcastSessionPatched(sessionId, { title: cleanTitle }, ownerScope);
@@ -1140,7 +1138,7 @@ export function registerSessionIpc(
       const loadRows = async () => {
         // 按 DESKTOP_VISIBLE_SESSION_SOURCES 白名单过滤 — 包含 IM 渠道
         // (feishu/slack/discord)与本机自动化(scheduler/learn/shared);
-        // feishu 会话以「对话」分组展示(workspaceKind='dialogue')。
+        // feishu 会话以「对话」分组展示(无工作目录)。
         const sourceFilter = inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES);
         const statusWhere = () =>
           statusFilter ? eq(sessions.status, statusFilter) : ne(sessions.status, 'deleted');
@@ -1222,13 +1220,6 @@ export function registerSessionIpc(
     if (bodyObj.agentKind !== undefined && !ALLOWED_AGENT_KINDS.has(bodyObj.agentKind as string)) {
       throwIpcError('INVALID_PARAMS', `invalid agentKind: ${String(bodyObj.agentKind)}`);
     }
-    const ALLOWED_WORKSPACE_KINDS = new Set<string>(['project', 'dialogue']);
-    if (
-      bodyObj.workspaceKind !== undefined &&
-      !ALLOWED_WORKSPACE_KINDS.has(bodyObj.workspaceKind as string)
-    ) {
-      throwIpcError('INVALID_PARAMS', `invalid workspaceKind: ${String(bodyObj.workspaceKind)}`);
-    }
     // renderer 只被允许显式指定 'side-chat'(右侧栏辅助对话)。其余 source 各有自己的
     // 建会话路径,放开这里等于让渲染端随便把会话标成 scheduler / review,fail-closed。
     const ALLOWED_CREATE_SOURCES = new Set<string>(['side-chat']);
@@ -1243,8 +1234,6 @@ export function registerSessionIpc(
     ) {
       throwIpcError('INVALID_PARAMS', `invalid orcaRole: ${String(bodyObj.orcaRole)}`);
     }
-    const workspaceKind =
-      (createBody?.workspaceKind as 'project' | 'dialogue' | undefined) ?? 'project';
     const pendingRemoteHostId = normalizeRemoteHostId(createBody?.remoteHostId);
     const explicitWorkingDir =
       normalizeWorkingDirForStorage(
@@ -1255,7 +1244,8 @@ export function registerSessionIpc(
     // is the product dialogue and stays allowed.
     if (
       isLocalProjectWorkspaceBlocked({
-        workspaceKind,
+        workingDir: explicitWorkingDir,
+        sessionId: id,
         remoteHostId: pendingRemoteHostId,
       })
     ) {
@@ -1266,8 +1256,8 @@ export function registerSessionIpc(
     }
     if (
       isDialogueWorkspaceBlocked({
-        workspaceKind,
         workingDir: explicitWorkingDir,
+        sessionId: id,
         remoteHostId: pendingRemoteHostId,
       })
     ) {
@@ -1276,18 +1266,14 @@ export function registerSessionIpc(
         'DIALOGUE_WORKSPACE_DISABLED: 产品模式对话仅支持 AWB default 工作区，请新建 AWB / SSH 项目',
       );
     }
-    const workingDir =
-      workspaceKind === 'dialogue' && !explicitWorkingDir
-        ? ensureDialogueWorkspaceDir(id, now)
-        : explicitWorkingDir;
-    if (workspaceKind === 'dialogue' && !explicitWorkingDir) {
+    const workingDir = explicitWorkingDir ?? ensureDialogueWorkspaceDir(id, now);
+    if (!explicitWorkingDir) {
       log.info('[localDb] allocated dialogue workspace', { sessionId: id, workingDir });
     }
     // body 透传 agentKind / orcaRole 给 mapper；非法值已由上方校验拦截，默认值由 mapper 兜底。
-    const insertRow = sessionCreateToRow(id, { ...createBody, workspaceKind, workingDir }, now);
+    const insertRow = sessionCreateToRow(id, { ...createBody, workingDir }, now);
     await ensureProjectGitInitialized({
       workingDir: insertRow.workingDir,
-      workspaceKind: insertRow.workspaceKind,
       remoteHostId: insertRow.remoteHostId,
       sessionId: id,
       autoSnapshotEnabled: readGitSafetySettings().autoSnapshotEnabled,
@@ -1304,7 +1290,7 @@ export function registerSessionIpc(
     // 路径写进去,后续 New Maker 项目下拉选中它时会丢失 host、按本机路径创建出一个
     // 错误的本地会话(指向本机不存在的同名目录)。在 host-aware 最近项目(给该表加
     // remote_host_id 列 + picker 区分 local/remote)落地前,remote 项目一律不进最近列表。
-    if (insertRow.workspaceKind === 'project' && insertRow.workingDir && !insertRow.remoteHostId) {
+    if (!isDialogueWorkdir(insertRow.workingDir, id) && !insertRow.remoteHostId) {
       void upsertRecentWorkdir(insertRow.workingDir, now);
     }
     // 订阅槽①旁路通知(fire-and-forget,动态 import 防环):意识旁听会话创建。
@@ -1481,14 +1467,10 @@ export function registerSessionIpc(
       const ownerScope = captureOwnerScope();
       const identity = requireObject(expected, 'expected');
       const expectedWorkingDir = identity.workingDir;
-      const expectedWorkspaceKind = identity.workspaceKind;
       const expectedRemoteHostId = identity.remoteHostId;
 
       if (expectedWorkingDir !== null && typeof expectedWorkingDir !== 'string') {
         throwIpcError('INVALID_PARAMS', 'expected.workingDir must be a string or null');
-      }
-      if (expectedWorkspaceKind !== 'project' && expectedWorkspaceKind !== 'dialogue') {
-        throwIpcError('INVALID_PARAMS', 'expected.workspaceKind must be project or dialogue');
       }
       if (expectedRemoteHostId !== null && typeof expectedRemoteHostId !== 'string') {
         throwIpcError('INVALID_PARAMS', 'expected.remoteHostId must be a string or null');
@@ -1509,7 +1491,6 @@ export function registerSessionIpc(
               expectedWorkingDir === null
                 ? isNull(sessions.workingDir)
                 : eq(sessions.workingDir, expectedWorkingDir),
-              eq(sessions.workspaceKind, expectedWorkspaceKind),
               expectedRemoteHostId === null
                 ? isNull(sessions.remoteHostId)
                 : eq(sessions.remoteHostId, expectedRemoteHostId),
@@ -1535,7 +1516,6 @@ export function registerSessionIpc(
         status: updated.status,
         title: updated.title,
         workingDir: updated.workingDir,
-        workspaceKind: updated.workspaceKind,
       });
       if (isOwnerScopeCurrent(ownerScope)) {
         broadcastSessionPatched(sid, { status: 'active' }, ownerScope);
@@ -1552,12 +1532,6 @@ export function registerSessionIpc(
     const p = requireObject(patch, 'patch');
     const dbClient = getDbClient();
     const db = dbClient.drizzle;
-    if (p.workspaceKind !== undefined) {
-      const value = p.workspaceKind;
-      if (value !== 'project' && value !== 'dialogue') {
-        throwIpcError('INVALID_PARAMS', `invalid workspaceKind: ${String(value)}`);
-      }
-    }
     const ALLOWED_UPDATE_ORCA_ROLES = new Set<string>(['lead', 'worker']);
     if (
       p.orcaRole !== undefined &&
@@ -1571,7 +1545,6 @@ export function registerSessionIpc(
     }
     const REVIEW_IMMUTABLE_FIELDS = new Set([
       'workingDir',
-      'workspaceKind',
       'model',
       'providerId',
       'effort',
@@ -1624,7 +1597,6 @@ export function registerSessionIpc(
       'extraDirs',
       'pinnedAt',
       'workingDir',
-      'workspaceKind',
       'title',
     ]);
     const isSettingsOnly = Object.keys(p).every((k) => SETTINGS_ONLY_FIELDS.has(k));
@@ -1688,7 +1660,7 @@ export function registerSessionIpc(
       row.summary = null;
     }
     const updated = sessionToCamel(row);
-    const projectTargetChanged = p.workspaceKind !== undefined || p.workingDir !== undefined;
+    const projectTargetChanged = p.workingDir !== undefined;
     const settingsChanged = Object.keys(p).some((key) => REMOTE_PERSIST_FIELDS.has(key));
     const titleChanged = p.title !== undefined;
     // 归档/删除这类纯 status 变化也要广播:本机多窗口收敛靠 sessions:patched,
@@ -1696,8 +1668,7 @@ export function registerSessionIpc(
     const statusChanged = p.status !== undefined;
     if (
       projectTargetChanged &&
-      row.workspaceKind === 'project' &&
-      row.workingDir &&
+      !isDialogueWorkdir(row.workingDir, sid) &&
       !row.remoteHostId
     ) {
       await upsertRecentWorkdir(row.workingDir, Date.now());
@@ -1756,7 +1727,6 @@ export function registerSessionIpc(
       status: updated.status,
       title: updated.title,
       workingDir: updated.workingDir,
-      workspaceKind: updated.workspaceKind,
     });
     scheduleWorktreeRecycleForStatusChange(sid, p.status, { ownerScope, mediaDb: db });
     notifyGhostSessionStatusChange(sid, p.status, updated.workingDir);
@@ -1912,7 +1882,6 @@ export async function patchSessionMetaInDb(
     status: updated.status,
     title: updated.title,
     workingDir: updated.workingDir,
-    workspaceKind: updated.workspaceKind,
   });
   if (patch.status === 'deleted') {
     void imageCacheStore.removeSession(sessionId).catch((err) => {
@@ -2084,7 +2053,6 @@ export async function setSessionsStatusInDb(
       status: item.status,
       title: item.title,
       workingDir: item.workingDir,
-      workspaceKind: item.workspaceKind,
     });
     broadcastSessionPatched(item.sessionId, { status: item.status }, ownerScope);
     scheduleWorktreeRecycleForStatusChange(item.sessionId, item.status, {

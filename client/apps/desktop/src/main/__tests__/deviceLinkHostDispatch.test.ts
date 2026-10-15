@@ -109,7 +109,7 @@ describe('device-link host dispatch (runInvoke) — real gate + async fs guard +
     const handler = registerHandler('maker:create-session', () => ({ sessionId: 's-new' }));
     const res = (await runInvoke(SRC, {
       channel: 'maker:create-session',
-      args: [{ workingDir: TMP_DIR, workspaceKind: 'project' }],
+      args: [{ workingDir: TMP_DIR }],
     })) as Extract<InvokeResultPayload, { ok: true }>;
     expect(res.ok).toBe(true);
     expect(res.result).toEqual({ sessionId: 's-new' });
@@ -120,7 +120,7 @@ describe('device-link host dispatch (runInvoke) — real gate + async fs guard +
     const handler = registerHandler('maker:create-session', () => ({ sessionId: 's-worktree' }));
     const res = (await runInvoke(SRC, {
       channel: 'maker:create-session',
-      args: [{ id: 's-worktree', workingDir: managedWorktreeDir, workspaceKind: 'project' }],
+      args: [{ id: 's-worktree', workingDir: managedWorktreeDir }],
     })) as Extract<InvokeResultPayload, { ok: true }>;
     expect(res.ok).toBe(true);
     expect(res.result).toEqual({ sessionId: 's-worktree' });

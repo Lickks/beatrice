@@ -408,7 +408,6 @@ async function buildBundle(overrides: BundleOverrides = {}): Promise<Buffer> {
     exportedAt: '2026-07-04T00:00:00.000Z',
     agentKind,
     title: '分享会话',
-    workspaceKind: 'project',
     originalWorkingDir: '/old/machine/proj',
     sdkSessionIds: [sdkSessionId],
     activeSdkSessionId: sdkSessionId,
@@ -1002,7 +1001,7 @@ describe('sessionShareImport', () => {
     zip.file('media-map.json', JSON.stringify({ entries: [] }));
     zip.file('manifest.json', JSON.stringify({
       formatVersion: 1, minReaderVersion: 1, appVersion: '9', platform: 'darwin',
-      exportedAt: '2026-07-04T00:00:00.000Z', agentKind: 'cc', title: 't', workspaceKind: 'project',
+      exportedAt: '2026-07-04T00:00:00.000Z', agentKind: 'cc', title: 't', workspaceKind: 'project', // 旧客户端写的字段
       originalWorkingDir: '/x', sdkSessionIds: [evilId], activeSdkSessionId: null,
       exportFidelity: 'full', counts: { messages: 1, media: 0 }, entries: [],
       transcripts: [{ sdkSessionId: evilId, path: 'transcripts/claude/evil.jsonl' }],

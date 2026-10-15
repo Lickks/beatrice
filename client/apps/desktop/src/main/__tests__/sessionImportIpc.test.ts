@@ -9,11 +9,10 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, IpcHandler>(),
   userDataDir: '',
   currentUserId: 'test-user',
-  /** readExistingSdkSessionKinds 的返回行(sessions 表里已存在的 sdk id)。 */
+  /** readExistingSdkSessionKeys 的返回行(sessions 表里已存在的 sdk id)。 */
   sdkSessionRows: [] as Array<{
     agentKind: string;
     sdkSessionId: string;
-    workspaceKind: string | null;
   }>,
   /** queryOne 的返回(转换时读源会话行)。 */
   sessionRow: null as {
@@ -161,7 +160,7 @@ describe('session import IPC', () => {
           id: 'codex-managed-dialogue',
           title: 'Managed Codex Dialogue',
           cwd: managedCwd,
-          workspaceKind: 'dialogue',
+          projectless: true,
           updatedAt: 1_779_200_000_000,
           archived: false,
           sourceHome: path.join('/tmp', 'external-codex-home'),
@@ -171,7 +170,7 @@ describe('session import IPC', () => {
           id: 'codex-real-project',
           title: 'Real Codex Project',
           cwd: projectCwd,
-          workspaceKind: 'project',
+          projectless: false,
           updatedAt: 1_779_200_001_000,
           archived: false,
           sourceHome: path.join('/tmp', 'external-codex-home'),
@@ -224,7 +223,7 @@ describe('session import IPC', () => {
     // 路径(managed-dialogue 过滤拦不住),扫描必须凭 DB 里同 sdk id 的存活行剔除。
     const sharedDialogueId = 'shared-dialogue-sdk-id';
     mocks.sdkSessionRows = [
-      { agentKind: 'cc', sdkSessionId: sharedDialogueId, workspaceKind: 'dialogue' },
+      { agentKind: 'cc', sdkSessionId: sharedDialogueId },
     ];
     vi.mocked(scanExternalCodexSessions).mockResolvedValue({
       homes: [],
@@ -273,7 +272,7 @@ describe('session import IPC', () => {
           id: 'codex-dialogue',
           title: 'Codex Dialogue',
           cwd: '\\\\?\\C:\\Users\\a\\dialogue',
-          workspaceKind: 'dialogue',
+          projectless: true,
           updatedAt: 1_779_200_001_000,
           archived: false,
           sourceHome: path.join('/tmp', 'external-codex-home'),
@@ -283,7 +282,7 @@ describe('session import IPC', () => {
           id: 'codex-worktree',
           title: 'Codex Worktree',
           cwd: '\\\\?\\D:\\projects\\demo\\.worktrees\\fix-51',
-          workspaceKind: 'project',
+          projectless: false,
           updatedAt: 1_779_200_002_000,
           archived: false,
           sourceHome: path.join('/tmp', 'external-codex-home'),
@@ -293,7 +292,7 @@ describe('session import IPC', () => {
           id: 'codex-windows',
           title: 'Codex Windows',
           cwd: 'E:\\projects\\plain',
-          workspaceKind: 'project',
+          projectless: false,
           updatedAt: 1_779_200_003_000,
           archived: false,
           sourceHome: path.join('/tmp', 'external-codex-home'),
@@ -303,7 +302,7 @@ describe('session import IPC', () => {
           id: 'codex-posix',
           title: 'Codex POSIX',
           cwd: '/Users/a/projects/plain',
-          workspaceKind: 'project',
+          projectless: false,
           updatedAt: 1_779_200_004_000,
           archived: false,
           sourceHome: path.join('/tmp', 'external-codex-home'),
@@ -525,7 +524,7 @@ describe('session import IPC', () => {
           id: 'codex-worktree-session',
           title: 'Imported Worktree Session',
           cwd: '\\\\?\\D:\\AI\\tl_web_agent\\.worktrees\\cx-20260526-104440',
-          workspaceKind: 'project',
+          projectless: false,
           updatedAt: 1_779_200_001_000,
           archived: false,
           sourceHome: path.join('/tmp', 'external-codex-home'),
@@ -608,7 +607,6 @@ describe('session import IPC', () => {
       expect(sessionUpdate?.sql).not.toContain('sdk_session_id');
       expect(sessionUpdate?.params).toContain('awb');
       expect(sessionUpdate?.params).toContain('awb://demo');
-      expect(sessionUpdate?.params).toContain('project');
       // 引擎不变:AWB codex 是一等引擎,转成 cc 会把这条会话交给另一个引擎接着聊。
       expect(sessionUpdate?.params).toContain('codex');
       expect(sessionUpdate?.params).not.toContain('cc');

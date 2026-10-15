@@ -2,7 +2,6 @@ import { throwIpcError } from '../utils/ipcValidate.js';
 
 export interface CollabProjectPolicyContext {
   workingDir?: string | null;
-  workspaceKind?: string | null;
   remoteHostId?: string | null;
   agentKind?: string | null;
 }
@@ -11,21 +10,16 @@ export interface CollabProjectPolicyContext {
  * Main 侧唯一的本地 collab 策略作用域判据。
  *
  * app 托管的 dialogue cwd 属于运行时目录,其中即使出现 `.cindy/plugins.json` 也不能把它
- * 当成用户项目覆盖；显式绑定的真实目录则继续尊重项目策略。只有 workspaceKind 明确为
- * dialogue 且 Main 自己验证路径归属时才跳过项目级，不能靠自报 kind 单独越权；项目会话
- * 即使选中同形路径也保留项目语义。查询入口与最终授权必须共用这个函数,否则 UI 会与
- * mutation 的 PRECONDITION 判定漂移。
+ * 当成用户项目覆盖；显式绑定的真实目录则继续尊重项目策略。只有 Main 自己验证路径
+ * 归属于 app 托管的对话目录时才跳过项目级。查询入口与最终授权必须共用这个函数,否则
+ * UI 会与 mutation 的 PRECONDITION 判定漂移。
  */
 export function resolveLocalCollabPolicyWorkingDir(
   workingDir: string,
-  workspaceKind: string | null | undefined,
   isManagedDialogueWorkspace: (workingDir: string) => boolean,
 ): string | undefined {
   const normalizedWorkingDir = workingDir.trim();
-  if (
-    normalizedWorkingDir === '' ||
-    (workspaceKind === 'dialogue' && isManagedDialogueWorkspace(normalizedWorkingDir))
-  ) {
+  if (normalizedWorkingDir === '' || isManagedDialogueWorkspace(normalizedWorkingDir)) {
     return undefined;
   }
   return normalizedWorkingDir;
@@ -53,12 +47,6 @@ export function assertCollabProjectEnabled(
   isManagedDialogueWorkspace: (workingDir: string) => boolean,
 ): void {
   const workingDir = typeof context.workingDir === 'string' ? context.workingDir.trim() : null;
-  if (context.workspaceKind !== 'project' && context.workspaceKind !== 'dialogue') {
-    throwIpcError(
-      'PRECONDITION_FAILED',
-      'collaboration requires a supported lead session',
-    );
-  }
   // 正常 dialogue 在 createSession 时已经拿到 app 托管的运行目录。这里仍要求非空,
   // 防止损坏/legacy 行把空 cwd 带进 Worker bootstrap;区别只在它不参与项目级策略查询。
   if (workingDir === null || workingDir === '') {
@@ -80,11 +68,10 @@ export function assertCollabProjectEnabled(
     return;
   }
 
-  // Main 按 dialogue kind + 路径归属解析策略作用域,不信任 workspaceKind 单独裁决。这个判据也被
-  // PLUGINS_GET_STATE 查询复用,保证入口置灰与最终授权读取同一层 override。
+  // Main 按路径归属解析策略作用域。这个判据也被 PLUGINS_GET_STATE 查询复用,保证入口
+  // 置灰与最终授权读取同一层 override。
   const policyWorkingDir = resolveLocalCollabPolicyWorkingDir(
     workingDir,
-    context.workspaceKind,
     isManagedDialogueWorkspace,
   );
   if (!isPluginEnabled('collab', policyWorkingDir)) {

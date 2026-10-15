@@ -26,7 +26,6 @@ function session(id: string, patch: Partial<RemoteSession> = {}): RemoteSession 
     userId: 'user-1',
     title: id,
     workingDir: '/repo/app',
-    workspaceKind: 'project',
     model: 'claude-sonnet-4-6',
     effort: 'medium',
     permissionMode: 'ask',
@@ -79,7 +78,7 @@ describe('sessionList', () => {
   it('groups pinned, dialogue, and project sessions without duplicating pinned rows', () => {
     const sections = buildRemoteSessionSections([
       session('project-old', { updatedAt: '2026-01-01T00:01:00.000Z' }),
-      session('dialogue', { workspaceKind: 'dialogue', workingDir: null }),
+      session('dialogue', { workingDir: null }),
       session('pinned', { pinnedAt: '2026-01-01T00:03:00.000Z', workingDir: '/repo/other' }),
       session('project-new', { updatedAt: '2026-01-01T00:02:00.000Z' }),
     ], new Date('2026-01-01T00:10:00.000Z').getTime());
@@ -88,6 +87,19 @@ describe('sessionList', () => {
       ['pinned', '置顶', ['pinned']],
       ['dialogue', '对话', ['dialogue']],
       ['project:/repo/app', 'app', ['project-new', 'project-old']],
+    ]);
+  });
+
+  it('treats AWB default and managed legacy dialogue dirs as dialogue sessions', () => {
+    const sections = buildRemoteSessionSections([
+      session('awb', { workingDir: 'awb://default' }),
+      session('legacy', { workingDir: '/userData/dialogues/2026-06-29/legacy' }),
+      session('project', { workingDir: '/repo/app' }),
+    ], new Date('2026-01-01T00:10:00.000Z').getTime());
+
+    expect(sections.map((section) => [section.key, section.data.map((item) => item.session.id)])).toEqual([
+      ['dialogue', ['awb', 'legacy']],
+      ['project:/repo/app', ['project']],
     ]);
   });
 
@@ -193,7 +205,6 @@ describe('sessionList', () => {
     const item = toRemoteSessionListItem(session('s1', {
       title: '',
       workingDir: null,
-      workspaceKind: 'dialogue',
       agentKind: 'codex',
       model: 'gpt-5.4',
       userSendAt: '2026-01-01T00:05:00.000Z',
@@ -213,7 +224,6 @@ describe('sessionList', () => {
     const item = toRemoteSessionListItem(session('s-big', {
       title: '大库',
       workingDir: null,
-      workspaceKind: 'dialogue',
       agentKind: 'codex',
       model: 'gpt-5.4',
       userSendAt: '2026-01-01T00:05:00.000Z',
@@ -232,7 +242,6 @@ describe('sessionList', () => {
     const item = toRemoteSessionListItem(session('s-pi', {
       title: '',
       workingDir: null,
-      workspaceKind: 'dialogue',
       agentKind: 'pi',
       model: 'claude-sonnet-4-6',
       userSendAt: '2026-01-01T00:05:00.000Z',
@@ -1064,7 +1073,6 @@ function createLargeSessionFixture(count: number): RemoteSession[] {
     const project = `feature-${index % 100}`;
     return session(`large-${index}`, {
       title: isAutomation ? `[Schedule] ${index % 80 === 0 ? '每日巡检' : '每周复盘'}` : `Session ${project} #${index}`,
-      workspaceKind: isDialogue ? 'dialogue' : 'project',
       workingDir: isDialogue ? null : `/repo/${project}`,
       source: isAutomation ? 'scheduler' : undefined,
       pinnedAt: index % 125 === 0 ? new Date(base - index * 1000).toISOString() : null,

@@ -27,7 +27,7 @@ import {
   hasSessionPermissionUpdates,
   type SessionPermissionUpdate,
 } from '../types/permissions.js';
-import type { AgentKind, Effort, PermissionMode, ReasoningDisplay, UserMessage, WorkspaceKind } from '../types/common.js';
+import type { AgentKind, Effort, PermissionMode, ReasoningDisplay, UserMessage } from '../types/common.js';
 import type {
   Capabilities,
   EffortDescriptor,
@@ -1222,11 +1222,6 @@ export interface StartSessionOptions {
    */
   sessionInstanceId?: string;
   workingDir: string;
-  /**
-   * Product workspace classification. `dialogue` sessions may still receive an
-   * app-managed cwd, but must stay out of project grouping when persisted.
-   */
-  workspaceKind?: WorkspaceKind;
   /**
    * 远端目标 host id (`@cindy/maker-remote-ssh` ConnectionPool 里的 host alias)。
    * 设置后, agent 不在本机 spawn 进程, 改成通过 deps.getRemoteCodexTransport(id) 拿到

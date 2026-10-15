@@ -89,7 +89,6 @@ describe('buildPluginScheduleFormOverrides', () => {
     const overrides = buildPluginScheduleFormOverrides(intent);
     expect(overrides.targetSessionId).toBe('');
     expect(overrides.persistentSession).toBe(false);
-    expect(overrides.workspaceKind).toBe('dialogue');
     expect(overrides.workingDir).toBe('');
     expect(overrides.useWorktree).toBe(false);
   });

@@ -193,7 +193,7 @@ export function registerScheduleCreateTool(
               'invalid request: script 模式不支持 useWorktree / persistentSession',
             );
           }
-          input = { ...input, prompt: input.prompt ?? '', workspaceKind: 'project' };
+          input = { ...input, prompt: input.prompt ?? '' };
         } else if (!input.prompt?.trim()) {
           throw new Error('invalid request: prompt 不能为空(agent 模式必填)');
         }

@@ -58,13 +58,11 @@ import { setSessionRouteLockImplementation } from '../../sessionRouteLock';
 
 type ExpectedIdentity = {
   workingDir: string | null;
-  workspaceKind: 'project' | 'dialogue';
   remoteHostId: string | null;
 };
 
 const ORIGINAL_IDENTITY: ExpectedIdentity = {
   workingDir: '/repo/project',
-  workspaceKind: 'project',
   remoteHostId: null,
 };
 
@@ -107,7 +105,6 @@ function createDb(): void {
       extra_dirs TEXT NOT NULL DEFAULT '[]',
       writable_dirs TEXT NOT NULL DEFAULT '[]',
       one_m INTEGER NOT NULL DEFAULT 0,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       orca_role TEXT,
       remote_host_id TEXT,
       codex_history_has_product_prompt INTEGER,
@@ -136,8 +133,8 @@ function createDb(): void {
       rewind_at INTEGER
     );
     INSERT INTO sessions (
-      id, working_dir, workspace_kind, remote_host_id, status, created_at, updated_at
-    ) VALUES ('target', '/repo/project', 'project', NULL, 'archived', 1, 1);
+      id, working_dir, remote_host_id, status, created_at, updated_at
+    ) VALUES ('target', '/repo/project', NULL, 'archived', 1, 1);
   `);
   h.sqlite = sqlite;
   h.db = drizzle(sqlite, { schema: { messages, sessions } });
@@ -219,7 +216,7 @@ describe('local-db:sessions:restore-if-archived', () => {
 
   it.each([
     ['workingDir', "UPDATE sessions SET working_dir = '/repo/other' WHERE id = 'target'"],
-    ['workspaceKind', "UPDATE sessions SET workspace_kind = 'dialogue' WHERE id = 'target'"],
+    ['workingDir (moved into dialogue)', "UPDATE sessions SET working_dir = NULL WHERE id = 'target'"],
     ['remoteHostId', "UPDATE sessions SET remote_host_id = 'host-2' WHERE id = 'target'"],
   ])('does not restore after %s changes during confirmation', async (_field, sql) => {
     h.sqlite!.exec(sql);

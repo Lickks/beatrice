@@ -41,7 +41,7 @@ describe('project grouping structural reuse', () => {
   it.each<Partial<Session>>([
     { userSendAt: '2026-09-20T00:00:00.000Z' },
     { workingDir: '/different/project' },
-    { workspaceKind: 'dialogue' },
+    { workingDir: null },
     { status: 'archived' },
     { pinnedAt: '2026-09-20T00:00:00.000Z' },
     { deviceLinkDeviceId: 'remote', deviceLinkDeviceName: 'Machine' },
@@ -92,7 +92,7 @@ describe('project grouping structural reuse', () => {
   it('reuses the pinned-inclusive catalogue while retaining fresh pinned and dialogue rows', () => {
     const select = createProjectGroupsSelector();
     const sessions = fixtures();
-    sessions[1] = { ...sessions[1], workspaceKind: 'dialogue' };
+    sessions[1] = { ...sessions[1], workingDir: null };
     const options: GroupSessionsOptions = { includePinnedInProjects: true };
     const before = select(sessions, options);
     const next = sessions.map((s, i) => (i < 3 ? { ...s, title: 'fresh' } : s));

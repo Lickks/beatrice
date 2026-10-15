@@ -16,7 +16,6 @@ import {
 const sess = (partial: Partial<Session>): Session =>
   ({
     id: 's',
-    workspaceKind: 'project',
     workingDir: null,
     remoteHostId: null,
     ...partial,
@@ -73,7 +72,7 @@ describe('sshExistingProjects', () => {
       sess({ remoteHostId: 'h1', workingDir: '/srv/api' }),
       sess({ remoteHostId: 'h2', workingDir: '/srv/other' }), // 他 host → 排除
       sess({ remoteHostId: null, workingDir: '/local/x' }), // 本地 → 排除
-      sess({ remoteHostId: 'h1', workspaceKind: 'dialogue', workingDir: '/srv/chat' }), // 非 project → 排除
+      sess({ remoteHostId: 'h1', workingDir: 'awb://default' }), // 对话 → 排除
       sess({ remoteHostId: 'h1', workingDir: null }), // 空目录 → 排除
       sess({ remoteHostId: 'h1', workingDir: '   ' }), // 空白目录 → 排除
     ];

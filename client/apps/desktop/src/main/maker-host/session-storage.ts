@@ -19,7 +19,6 @@ import type {
   AgentKind,
   SessionMeta,
   SessionStorage,
-  WorkspaceKind,
 } from '@cindy/maker-core';
 
 import { getDbClient } from '../localDb/client/current.js';
@@ -39,10 +38,6 @@ function fromDbKind(k: string): AgentKind {
   return dbToMakerAgentKind(k);
 }
 
-function normalizeWorkspaceKind(value: unknown): WorkspaceKind {
-  return value === 'dialogue' ? 'dialogue' : 'project';
-}
-
 type SessionRow = typeof sessions.$inferSelect;
 
 function rowToMeta(row: SessionRow): SessionMeta {
@@ -54,7 +49,6 @@ function rowToMeta(row: SessionRow): SessionMeta {
     workDir: row.workingDir ?? '',
     title: row.title,
     model: row.model,
-    workspaceKind: row.workspaceKind,
     effort: row.effort,
     permissionMode: row.permissionMode,
     fastMode: row.fastMode,
@@ -76,7 +70,6 @@ export class DesktopSessionStorage implements SessionStorage {
       id: meta.id,
       title: meta.title,
       workingDir,
-      workspaceKind: normalizeWorkspaceKind(meta.workspaceKind),
       model: meta.model,
       effort: meta.effort ?? 'high',
       permissionMode: meta.permissionMode ?? 'ask',

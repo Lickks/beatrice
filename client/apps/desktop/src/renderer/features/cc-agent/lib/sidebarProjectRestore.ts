@@ -1,3 +1,4 @@
+import { isDialogueSession } from '@/lib/sessionKind';
 import type { Session } from '@/lib/ccAgent.types';
 
 import { projectKeyComparisonKey } from '../../../../shared/projectKeys';
@@ -82,7 +83,7 @@ export function collectRestorableProjectKeys({
     if (pinnedProjectKeys.has(project.projectKey)) projectKeys.add(project.projectKey);
   }
   for (const session of allGroups.pinned) {
-    if (session.workspaceKind === 'dialogue') continue;
+    if (isDialogueSession(session)) continue;
     const projectKey = projectIdentityKeyForSession(session);
     if (projectKey != null) projectKeys.add(projectKey);
   }

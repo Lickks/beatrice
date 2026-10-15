@@ -5,7 +5,7 @@
  * CLI host：可以写 ~/.config/lizi-maker/sessions.json 或纯内存。
  */
 
-import type { AgentKind, Effort, PermissionMode, WorkspaceKind } from '../types/common.js';
+import type { AgentKind, Effort, PermissionMode } from '../types/common.js';
 
 export interface SessionMeta {
   id: string;
@@ -13,7 +13,6 @@ export interface SessionMeta {
   workDir: string;
   title: string;
   model: string;
-  workspaceKind?: WorkspaceKind;
   effort?: Effort;
   permissionMode?: PermissionMode;
   fastMode?: boolean;

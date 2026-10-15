@@ -250,7 +250,7 @@ export function sortSessionsForMainList(
 export interface BuildMainListEntriesInput {
   /** 已过滤 / vendor 收窄后的可见项目(含各自 sessions)。 */
   projects: readonly ProjectNode[];
-  /** 无项目归属(workspaceKind dialogue)的可见会话。 */
+  /** 无项目归属(对话)的可见会话。 */
   dialogues: readonly Session[];
   /** 'project' = 项目行;'flat' = 项目内会话平铺为顶层条目。 */
   groupBy: 'project' | 'flat';

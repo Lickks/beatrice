@@ -16,13 +16,14 @@ export function isTrustedGitHeadSource(source: string | null | undefined): boole
 
 export function canOfferGitBranchSwitch(opts: {
   sessionId: string | null | undefined;
-  workspaceKind?: string | null;
+  /** 对话会话没有可切分支的项目仓库。 */
+  isDialogue?: boolean;
   remoteHostId?: string | null;
   deviceLinkDeviceId?: string | null;
   awbRemote?: boolean;
 }): boolean {
   if (!opts.sessionId) return false;
-  if (opts.workspaceKind && opts.workspaceKind !== 'project') return false;
+  if (opts.isDialogue) return false;
   if (opts.deviceLinkDeviceId) return false;
   if (opts.remoteHostId && !opts.awbRemote) return false;
   return true;

@@ -354,7 +354,6 @@ describe('notifyAgentIslandSessionPatch(归档/删除同步 Agent Island)', () =
       status: 'archived',
       title: 'Archived session',
       workingDir: '/repo',
-      workspaceKind: 'project',
     });
 
     await vi.waitFor(() => {
@@ -373,14 +372,12 @@ describe('notifyAgentIslandSessionPatch(归档/删除同步 Agent Island)', () =
       status: 'active',
       title: 'Active session',
       workingDir: '/repo',
-      workspaceKind: 'project',
     });
 
     await vi.waitFor(() => {
       expect(h.agentIslandService.handleSessionMetadataPatch).toHaveBeenCalledWith('sess-active', {
         title: 'Active session',
         workingDir: '/repo',
-        workspaceKind: 'project',
       });
     });
     expect(h.agentIslandService.handleSessionClosed).not.toHaveBeenCalled();

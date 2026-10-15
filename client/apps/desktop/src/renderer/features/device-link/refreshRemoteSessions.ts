@@ -140,7 +140,6 @@ function isRemoteSessionListSession(
     typeof session.createdAt === 'string' &&
     typeof session.updatedAt === 'string' &&
     (session.userId === undefined || typeof session.userId === 'string') &&
-    hasOptionalNullableString(session, 'workspaceKind') &&
     hasOptionalNullableString(session, 'effort') &&
     hasOptionalNullableString(session, 'permissionMode') &&
     hasOptionalNullableString(session, 'sdkSessionId') &&

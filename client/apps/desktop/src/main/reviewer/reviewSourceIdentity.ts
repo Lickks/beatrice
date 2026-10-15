@@ -1,6 +1,5 @@
 export interface ReviewSourceIdentity {
   workingDir: string | null;
-  workspaceKind: string | null;
   status: string;
 }
 
@@ -12,7 +11,6 @@ export function reviewSourceIdentityMatches(
   return (
     current !== null &&
     current.status === 'active' &&
-    current.workingDir === launched.workingDir &&
-    current.workspaceKind === launched.workspaceKind
+    current.workingDir === launched.workingDir
   );
 }

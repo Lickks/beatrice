@@ -81,7 +81,6 @@ describe('useProjectGroups — SSH sessions keep ssh:// workingDir', () => {
       userId: 'u',
       title: 'ssh chat',
       workingDir: '/srv/app',
-      workspaceKind: 'project',
       remoteHostId: 'web-1',
       userSendAt: '2026-04-20T00:00:00.000Z',
       updatedAt: '2026-04-20T00:00:00.000Z',

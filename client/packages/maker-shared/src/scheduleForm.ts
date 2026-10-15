@@ -3,10 +3,10 @@ import type {
   RemoteScheduleAgentKind,
   RemoteScheduleExecutionMode,
   RemoteScheduleTemplate,
-  RemoteScheduleWorkspaceKind,
   RemoteScheduleWriteInput,
   RemoteTemplateParameter,
 } from './scheduleTypes';
+import { isDialogueWorkdir } from './dialogueWorkdir.js';
 import {
   presentationText,
   type PresentationInterpolationValue,
@@ -60,7 +60,6 @@ export interface MobileScheduleDraft {
   providerId: string;
   effort: string;
   fastMode: boolean;
-  workspaceKind: RemoteScheduleWorkspaceKind;
   workingDir: string;
   useWorktree: boolean;
   notifyDesktop: boolean;
@@ -150,7 +149,6 @@ export function createMobileScheduleDraft(
       providerId: '',
       effort: '',
       fastMode: false,
-      workspaceKind: workingDir ? 'project' : 'dialogue',
       workingDir,
       useWorktree: false,
       notifyDesktop: true,
@@ -161,7 +159,6 @@ export function createMobileScheduleDraft(
     };
   }
 
-  const workspaceKind = schedule.workspaceKind ?? (schedule.workingDir ? 'project' : 'dialogue');
   return {
     name: schedule.name ?? '',
     prompt: schedule.prompt ?? '',
@@ -176,9 +173,8 @@ export function createMobileScheduleDraft(
     providerId: schedule.providerId ?? '',
     effort: schedule.effort ?? '',
     fastMode: !!schedule.fastMode,
-    workspaceKind,
     workingDir: schedule.workingDir ?? '',
-    useWorktree: workspaceKind === 'project' && !!schedule.useWorktree,
+    useWorktree: !!schedule.useWorktree,
     notifyDesktop: schedule.notify?.desktop !== false,
     notifyFeishu: schedule.notify?.feishu === true,
     ...(schedule.notify?.wecomGroup === true ? { notifyWecomGroup: true } : {}),
@@ -222,11 +218,9 @@ export function applyTemplateToMobileScheduleDraft(
     effort: template.effort ?? '',
     fastMode: template.fastMode === true,
     useWorktree: template.useWorktree ?? draft.useWorktree,
-    // useWorktree 只在 project workspace 且无会话绑定时会被 buildMobileScheduleInput
-    // 保留；模板要求 worktree 时把 draft 一并切到 project 模式并清掉绑定会话
-    // （绑定与 worktree 互斥），否则保存会被静默打回 false，与模板承诺的隔离
-    // 工作区不符（workingDir 为空由 draft 校验兜底）。
-    workspaceKind: template.useWorktree ? 'project' : draft.workspaceKind,
+    // useWorktree 只在无会话绑定时会被 buildMobileScheduleInput 保留；
+    // 模板要求 worktree 时清掉绑定会话（绑定与 worktree 互斥），否则保存会被
+    // 静默打回 false，与模板承诺的隔离工作区不符（workingDir 为空由 draft 校验兜底）。
     targetSessionId: template.useWorktree ? '' : draft.targetSessionId,
     persistentSession: template.persistentSession ?? draft.persistentSession,
     notifyDesktop: template.notify?.desktop ?? draft.notifyDesktop,
@@ -338,7 +332,7 @@ export function validateMobileScheduleDraft(
     if (intervalValidation) return intervalValidation;
   }
   if (
-    draft.workspaceKind === 'project' &&
+    (draft.useWorktree || draft.executionMode === 'script') &&
     !draft.targetSessionId.trim() &&
     !draft.workingDir.trim()
   ) {
@@ -364,6 +358,13 @@ export function validateMobileScheduleDraft(
 }
 
 export function buildMobileScheduleInput(draft: MobileScheduleDraft): RemoteScheduleWriteInput {
+  const input = buildMobileScheduleInputBase(draft);
+  // 兼容旧客户端的线上字段:由 workingDir 推导,新代码不读取。
+  const dialogue = !input.targetSessionId && !input.useWorktree && isDialogueWorkdir(input.workingDir);
+  return { ...input, workspaceKind: dialogue ? 'dialogue' : 'project' };
+}
+
+function buildMobileScheduleInputBase(draft: MobileScheduleDraft): RemoteScheduleWriteInput {
   const intervalMinutes = parseSupportedIntervalMinutes(draft.intervalMinutes);
   const recurring = draft.runMode === 'recurring';
   const intervalCronExpr = intervalMinutes ? intervalMinutesToCronExpr(intervalMinutes) : null;
@@ -395,8 +396,7 @@ export function buildMobileScheduleInput(draft: MobileScheduleDraft): RemoteSche
         ? draft.sourceIntervalMs
         : null,
     agentKind: draft.agentKind,
-    workspaceKind: draft.workspaceKind,
-    useWorktree: draft.workspaceKind === 'project' && draft.useWorktree,
+    useWorktree: draft.useWorktree,
     persistentSession: draft.persistentSession,
     targetSessionId: targetSessionId || undefined,
     silentWhenIdle: draft.silentWhenIdle,
@@ -411,7 +411,6 @@ export function buildMobileScheduleInput(draft: MobileScheduleDraft): RemoteSche
     // cwd 下运行、不启动 agent turn。
     return {
       ...input,
-      workspaceKind: 'project',
       workingDir: draft.workingDir.trim(),
       useWorktree: false,
       persistentSession: false,
@@ -431,9 +430,8 @@ export function buildMobileScheduleInput(draft: MobileScheduleDraft): RemoteSche
   const providerId = draft.providerId.trim();
   if (providerId) input.providerId = providerId;
 
-  if (draft.workspaceKind === 'project' && !input.targetSessionId) {
-    input.workingDir = draft.workingDir.trim();
-  }
+  // 空串 = 对话任务;update 时需要显式传空串才能清掉旧目录。
+  input.workingDir = draft.workingDir.trim();
   const model = draft.model.trim();
   if (model) input.model = model;
   const effort = draft.effort.trim();
@@ -522,18 +520,6 @@ export function updateDraftRunMode(
     // 切 manual 是对 cadence 的显式操作:之后切回 recurring 也不该复活旧间隔
     // (2026-08-03 codex review:manual 切回 recurring 仍按旧间隔跑就是事故形态)。
     ...(runMode === 'manual' ? { intervalMinutesTouched: true } : {}),
-  };
-}
-
-export function updateDraftWorkspaceKind(
-  draft: MobileScheduleDraft,
-  workspaceKind: RemoteScheduleWorkspaceKind,
-): MobileScheduleDraft {
-  if (draft.workspaceKind === workspaceKind) return draft;
-  return {
-    ...draft,
-    workspaceKind,
-    useWorktree: workspaceKind === 'project' && draft.useWorktree,
   };
 }
 

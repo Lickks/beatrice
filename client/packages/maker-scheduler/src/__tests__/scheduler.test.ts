@@ -230,8 +230,8 @@ describe('Scheduler', () => {
     // From 00:00:30, next minute boundary = 00:01:00
     expect(sch.nextFireAt).toBe(Date.UTC(2026, 0, 1, 0, 1, 0));
     expect(sch.status).toBe('active');
-    // baseInput 无 workingDir / worktree / targetSessionId → 推断为对话任务
-    expect(sch.workspaceKind).toBe('dialogue');
+    // baseInput 无 workingDir → 对话任务
+    expect(sch.workingDir).toBeUndefined();
     const list = await h.scheduler.list({ status: 'active' });
     expect(list).toHaveLength(1);
   });
@@ -253,27 +253,11 @@ describe('Scheduler', () => {
     expect(skippedRun?.costAttribution).toBe('zero');
   });
 
-  it('create() preserves dialogue workspace target', async () => {
-    const sch = await h.scheduler.create({ ...baseInput, workspaceKind: 'dialogue' });
-    expect(sch.workspaceKind).toBe('dialogue');
-  });
-
-  it('create() 未传 workspaceKind 时按目标推断 dialogue/project', async () => {
-    // 给了 workingDir → project
+  it('create() 保留 workingDir 与 useWorktree', async () => {
     const withDir = await h.scheduler.create({ ...baseInput, workingDir: '/repo' });
-    expect(withDir.workspaceKind).toBe('project');
-    // 开 worktree(目录由 runner 解析)→ project
+    expect(withDir.workingDir).toBe('/repo');
     const withWorktree = await h.scheduler.create({ ...baseInput, useWorktree: true });
-    expect(withWorktree.workspaceKind).toBe('project');
-    // heartbeat(绑已有会话)→ project,不归对话组
-    const heartbeat = await h.scheduler.create({ ...baseInput, targetSessionId: 's-1' });
-    expect(heartbeat.workspaceKind).toBe('project');
-    // 显式 workspaceKind 不被推断覆盖
-    const explicit = await h.scheduler.create({ ...baseInput, workspaceKind: 'project' });
-    expect(explicit.workspaceKind).toBe('project');
-    // 空白串 workingDir 等同未传 → dialogue
-    const blankDir = await h.scheduler.create({ ...baseInput, workingDir: '  ' });
-    expect(blankDir.workspaceKind).toBe('dialogue');
+    expect(withWorktree.useWorktree).toBe(true);
   });
 
   it('passes the complete candidate Harness to host validation before saving and firing', async () => {
@@ -386,29 +370,26 @@ describe('Scheduler', () => {
     const h2 = makeHarness({
       isManagedWorkspaceDir: (dir) => dir.startsWith('/managed/'),
     });
-    // agent 把对话自己的 cwd 当 workingDir 传入 → 归一:清目录 + dialogue
+    // agent 把对话自己的 cwd 当 workingDir 传入 → 归一:清目录
     const sch = await h2.scheduler.create({
       ...baseInput,
       workingDir: '/managed/2026-06-12/sess-1',
     });
-    expect(sch.workspaceKind).toBe('dialogue');
     expect(sch.workingDir).toBeUndefined();
     // 真实项目目录不受影响
     const proj = await h2.scheduler.create({ ...baseInput, workingDir: '/repo' });
-    expect(proj.workspaceKind).toBe('project');
     expect(proj.workingDir).toBe('/repo');
     // update 改成管理目录同样归一
     const updated = await h2.scheduler.update(proj.id, {
       workingDir: '/managed/2026-06-12/sess-2',
     });
-    expect(updated.workspaceKind).toBe('dialogue');
     expect(updated.workingDir).toBeUndefined();
     // 未注入谓词的实例不归一(默认 harness)
     const plain = await h.scheduler.create({
       ...baseInput,
       workingDir: '/managed/2026-06-12/sess-3',
     });
-    expect(plain.workspaceKind).toBe('project');
+    expect(plain.workingDir).toBe('/managed/2026-06-12/sess-3');
   });
 
   it('update() 换 agentKind 时丢弃上一引擎的 model / providerId / effort(回到默认路由)', async () => {
@@ -468,20 +449,10 @@ describe('Scheduler', () => {
     expect(keepFast.fastMode).toBe(true);
   });
 
-  it('update() 给了真实 workingDir 时翻成 project(与 create 推断对称)', async () => {
-    // 对话任务后来被显式改了项目目录 → 不能仍留 dialogue,否则 fire 时
-    // 新目录会被管理工作区分配覆盖,显式设置被静默丢弃
-    const sch = await h.scheduler.create({ ...baseInput }); // 推断 dialogue
+  it('update() 给了 workingDir 时直接落库', async () => {
+    const sch = await h.scheduler.create({ ...baseInput });
     const updated = await h.scheduler.update(sch.id, { workingDir: '/real/project' });
-    expect(updated.workspaceKind).toBe('project');
     expect(updated.workingDir).toBe('/real/project');
-    // patch 显式指明 workspaceKind 时不被推断覆盖
-    const sch2 = await h.scheduler.create({ ...baseInput });
-    const updated2 = await h.scheduler.update(sch2.id, {
-      workingDir: '/x',
-      workspaceKind: 'dialogue',
-    });
-    expect(updated2.workspaceKind).toBe('dialogue');
   });
 
   it('validates script-only schedule shape before insert/update', async () => {
@@ -490,7 +461,6 @@ describe('Scheduler', () => {
         ...baseInput,
         executionMode: 'script',
         scriptConfig: { command: '  ', capabilities: [] },
-        workspaceKind: 'project',
         workingDir: '/repo',
         prompt: '',
       }),
@@ -504,7 +474,6 @@ describe('Scheduler', () => {
         timeoutMs: 1234.8,
         capabilities: ['jira.read', 'jira.read', 'sessions.dispatch'],
       },
-      workspaceKind: 'project',
       workingDir: '/repo',
       prompt: '',
     });
@@ -560,7 +529,6 @@ describe('Scheduler', () => {
       ...baseInput,
       executionMode: 'script',
       scriptConfig: { command: 'node task.mjs', capabilities: [] },
-      workspaceKind: 'project',
       workingDir: '/repo',
       prompt: '',
     });
@@ -573,7 +541,6 @@ describe('Scheduler', () => {
 
     const agentOnSsh = await h.scheduler.create({
       ...baseInput,
-      workspaceKind: 'project',
       workingDir: 'ssh://box/srv/app',
     });
     // (b) SSH 项目里的 agent 任务只切 executionMode,不带 workingDir
@@ -672,7 +639,6 @@ describe('Scheduler', () => {
       ...baseInput,
       executionMode: 'script',
       scriptConfig: { command: 'python auto.py', capabilities: [] },
-      workspaceKind: 'project',
       workingDir: '/repo',
       prompt: '',
     });
@@ -906,7 +872,6 @@ describe('Scheduler', () => {
       recurring: true,
       manual: false,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
       status: 'active',
@@ -935,7 +900,6 @@ describe('Scheduler', () => {
       manual: false,
       intervalMs: 5 * 60_000,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
       status: 'active',
@@ -953,7 +917,6 @@ describe('Scheduler', () => {
       recurring: true,
       manual: false,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
       status: 'active',
@@ -989,7 +952,6 @@ describe('Scheduler', () => {
       recurring: true,
       manual: false,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
       status: 'active',
@@ -1024,7 +986,6 @@ describe('Scheduler', () => {
       manual: false,
       intervalMs: 5 * 60_000,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
       status: 'active',
@@ -1158,7 +1119,6 @@ describe('Scheduler', () => {
       recurring: true,
       manual: false,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
       status: 'active',
@@ -1191,7 +1151,6 @@ describe('Scheduler', () => {
       recurring: true,
       manual: false,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
       status: 'active',
@@ -1237,7 +1196,6 @@ describe('Scheduler', () => {
       recurring: true,
       manual: false,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
       status: 'paused',
@@ -1378,7 +1336,6 @@ describe('Scheduler', () => {
       manual: false,
       intervalMs: 5 * 60_000,
       agentKind: 'claude-code',
-      workspaceKind: 'project',
       useWorktree: false,
       notify: { desktop: false, feishu: false },
     });
@@ -1890,7 +1847,6 @@ describe('Scheduler', () => {
         await h.scheduler.create({
           ...baseInput,
           executionMode: 'script',
-          workspaceKind: 'project',
           workingDir: '/repo',
           scriptConfig: { command: 'node check.mjs', capabilities: [] },
         })
@@ -1898,7 +1854,6 @@ describe('Scheduler', () => {
     ).toBe(false);
     const scriptPatch = {
       executionMode: 'script' as const,
-      workspaceKind: 'project' as const,
       workingDir: '/repo',
       scriptConfig: { command: 'node check.mjs', capabilities: [] },
     };
@@ -2267,7 +2222,6 @@ describe('Scheduler cross-instance dedupe', () => {
       // CreateScheduleInput.preRunHook / scriptConfig 允许 null(JSON 边界),Schedule 只有两态
       preRunHook: undefined,
       scriptConfig: undefined,
-      workspaceKind: 'dialogue',
       status: 'active',
       createdAt: now,
       updatedAt: now,
@@ -2897,7 +2851,6 @@ describe('Scheduler concurrency gate(并发闸门)', () => {
       ...baseInput,
       name: 'B',
       executionMode: 'script',
-      workspaceKind: 'project',
       workingDir: '/repo',
       scriptConfig: { command: 'node task.mjs', capabilities: [] },
     });
@@ -3464,7 +3417,6 @@ describe('Scheduler: 排队不占槽与卡死守卫', () => {
         manual: true,
         prompt: '',
         executionMode: 'script',
-        workspaceKind: 'project',
         workingDir: '/repo',
         scriptConfig: { command: 'node long-sync.mjs', capabilities: [] },
       });

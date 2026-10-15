@@ -3,7 +3,6 @@ import { projectDraftSessionTitle } from '@cindy/maker-shared/session-title';
 import type { SessionSource } from './sessionSource';
 
 export type ConversationSearchAgentKind = 'cc' | 'codex' | 'pi';
-export type ConversationSearchWorkspaceKind = 'project' | 'dialogue';
 export type ConversationSearchSessionStatus = 'active' | 'archived' | 'deleted';
 export type ConversationSearchOrcaRole = 'lead' | 'worker';
 export type ConversationSearchMessageRole =
@@ -62,7 +61,6 @@ export interface ConversationSearchSessionSummary {
   id: string;
   title: string;
   workingDir: string | null;
-  workspaceKind: ConversationSearchWorkspaceKind;
   agentKind: ConversationSearchAgentKind;
   status: ConversationSearchSessionStatus;
   source?: SessionSource;

@@ -210,7 +210,6 @@ function heartbeatSchedule(overrides: Partial<Schedule> = {}): Schedule {
     recurring: true,
     manual: false,
     agentKind: 'claude-code',
-    workspaceKind: 'project',
     workingDir: '',
     useWorktree: false,
     notify: { desktop: true, feishu: false },

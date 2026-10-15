@@ -17,7 +17,6 @@ function session(id: string, patch: Partial<RemoteSession> = {}): RemoteSession 
     userId: 'user-1',
     title: id,
     workingDir: '/repo/app',
-    workspaceKind: 'project',
     model: 'claude-sonnet-4-6',
     effort: 'medium',
     permissionMode: 'ask',

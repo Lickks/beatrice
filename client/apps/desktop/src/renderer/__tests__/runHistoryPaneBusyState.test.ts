@@ -80,7 +80,6 @@ function makeSchedule(id: string): Schedule {
     agentKind: 'codex',
     model: 'gpt-5',
     effort: 'medium',
-    workspaceKind: 'project',
     workingDir: '/repo',
     useWorktree: false,
     persistentSession: false,

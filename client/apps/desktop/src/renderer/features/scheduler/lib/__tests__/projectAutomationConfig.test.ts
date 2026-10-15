@@ -32,7 +32,6 @@ function makeForm(overrides: Partial<ScheduleFormState> = {}): ScheduleFormState
     providerId: '',
     effort: '',
     fastMode: false,
-    workspaceKind: 'project',
     workingDir: '/repo/project',
     useWorktree: true,
     targetSessionId: '',

@@ -16,6 +16,7 @@
  *   未知(no-token / 查询失败)    GitPullRequest + --text-tertiary,tooltip 给提示
  */
 
+import { isDialogueSession } from '@/lib/sessionKind';
 import { GitBranch, GitPullRequest, MessageSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -63,7 +64,7 @@ export function GitContextBadge({ session }: { session: Session }) {
           <GitBranchSwitcher
             sessionId={session.id}
             label={branchLabel}
-            workspaceKind={session.workspaceKind}
+            isDialogue={isDialogueSession(session)}
             remoteHostId={session.remoteHostId}
             deviceLinkDeviceId={session.deviceLinkDeviceId}
             compact

@@ -52,7 +52,6 @@ function makeSession(index: number): Session {
     sdkSessionId: null,
     remoteHostId: null,
     deviceLinkDeviceId: null,
-    workspaceKind: 'project',
     workingDir: '/repo',
     _count: { messages: 1 },
   } as unknown as Session;

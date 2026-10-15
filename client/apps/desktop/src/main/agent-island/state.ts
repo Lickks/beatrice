@@ -7,6 +7,7 @@ import { DEFAULT_TOOL_ROW_WORDING, type ToolRowWording } from '@cindy/maker-shar
 import { isTurnContinuationBoundaryEvent } from '@cindy/maker-shared/turn-continuation';
 
 import { LIVE_TASK_PRIORITY, liveTaskPriorityRank } from '@cindy/maker-shared/live-task-priority';
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { stripTrailingPathSeparators } from '../../shared/pathText';
 
 import { formatIslandToolDetail } from './toolDetail.js';
@@ -101,7 +102,6 @@ interface AgentIslandSessionMeta {
   agentKind?: string;
   workingDir?: string | null;
   title?: string | null;
-  workspaceKind?: string | null;
 }
 
 interface ApplyAgentIslandEventOptions {
@@ -2130,7 +2130,7 @@ function getOrCreateSession(
   session = {
     sessionId: meta.sessionId,
     title: meta.title?.trim() || null,
-    projectName: projectNameFromWorkingDir(meta.workingDir, meta.workspaceKind),
+    projectName: projectNameFromWorkingDir(meta.workingDir, meta.sessionId),
     detail: '',
     detailSource: null,
     reconnectStatus: null,
@@ -2228,8 +2228,8 @@ function applyMeta(session: AgentIslandSessionState, meta: AgentIslandSessionMet
   if (meta.agentKind) session.agentKind = meta.agentKind;
   const title = meta.title?.trim();
   if (title) session.title = title;
-  if (meta.workingDir !== undefined || meta.workspaceKind !== undefined) {
-    session.projectName = projectNameFromWorkingDir(meta.workingDir, meta.workspaceKind);
+  if (meta.workingDir !== undefined) {
+    session.projectName = projectNameFromWorkingDir(meta.workingDir, session.sessionId);
   }
 }
 
@@ -2545,8 +2545,8 @@ function truncateInlineText(text: string, maxLength: number): string {
   return `${chars.slice(0, Math.max(0, maxLength - 3)).join('')}...`;
 }
 
-function projectNameFromWorkingDir(workingDir: string | null | undefined, workspaceKind?: string | null): string | null {
-  if (workspaceKind === 'dialogue') return null;
+function projectNameFromWorkingDir(workingDir: string | null | undefined, sessionId: string): string | null {
+  if (isDialogueWorkdir(workingDir, sessionId)) return null;
   const trimmed = workingDir?.trim();
   if (!trimmed) return null;
   const normalized = stripTrailingPathSeparators(trimmed);

@@ -1547,7 +1547,6 @@ export function SkillhubDetailView() {
       const newSession = await createSession({
         agentKind,
         workingDir: awbMode ? AWB_DEFAULT_WORKDIR : entry.absolutePath,
-        workspaceKind: awbMode ? 'dialogue' : 'project',
         ...(awbMode ? { remoteHostId: AWB_REMOTE_HOST_ID } : {}),
         model: prefs.model,
         effort: prefs.effort,

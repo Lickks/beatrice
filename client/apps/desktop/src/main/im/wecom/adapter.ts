@@ -43,7 +43,6 @@ export function buildWecomAdapter(
           ? `企微群 · ${userId.slice(-6)}`
           : `企业微信 · ${userId.slice(-6)}`,
       generatedTitlePrefix: '企业微信 · ',
-      workspaceKind: 'dialogue',
       ensureWorkingDir,
       extraInsertColumns: (botId, userId) => ({
         imBotContextId: botId,

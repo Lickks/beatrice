@@ -864,29 +864,6 @@ describe('Maker codex prompt lifecycle hooks', () => {
 });
 
 describe('Maker session capabilities', () => {
-  it('persists dialogue workspace kind separately from the allocated working directory', async () => {
-    const storage = createStorage();
-    const maker = new Maker({
-      agents: { codex: createAgent(async () => createHandle({ id: 'dialogue-thread' }), 'codex') },
-      storage,
-      logger: createLogger(),
-    });
-
-    await maker.createSession({
-      id: 'dialogue-session',
-      agentKind: 'codex',
-      workingDir: '/userData/dialogues/2026-06-29/dialogue-session',
-      workspaceKind: 'dialogue',
-      model: 'gpt-5.4',
-    });
-
-    await expect(maker.getSessionMeta('dialogue-session')).resolves.toMatchObject({
-      id: 'dialogue-session',
-      workDir: '/userData/dialogues/2026-06-29/dialogue-session',
-      workspaceKind: 'dialogue',
-    });
-  });
-
   it('marks remote Codex session rewind as platform-limited without mutating agent capabilities', async () => {
     const agent = createAgent(async () => createHandle({ id: 'remote-thread' }), 'codex');
     agent.capabilities.rewind = { supported: true };

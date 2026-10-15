@@ -21,7 +21,6 @@ function makeHost(overrides: Partial<Session> = {}): Session {
     userId: 'u1',
     title: '主任务',
     workingDir: 'awb://demo-workspace',
-    workspaceKind: 'project',
     model: 'claude-opus-5',
     effort: 'medium',
     permissionMode: 'bypassPermissions',
@@ -61,7 +60,6 @@ describe('sideChatCreateBodyFrom', () => {
 
     expect(body.workingDir).toBe('awb://demo-workspace');
     expect(body.remoteHostId).toBe('awb');
-    expect(body.workspaceKind).toBe('project');
     expect(body.model).toBe('claude-opus-5');
     expect(body.permissionMode).toBe('bypassPermissions');
     expect(body.providerId).toBe('awb');
@@ -87,12 +85,11 @@ describe('sideChatCreateBodyFrom', () => {
 
   it('宿主没有工作目录（纯对话任务）时不编一个出来', () => {
     const body = sideChatCreateBodyFrom(
-      makeHost({ workingDir: null, workspaceKind: 'dialogue', remoteHostId: null }),
+      makeHost({ workingDir: null, remoteHostId: null }),
     );
 
     expect('workingDir' in body).toBe(false);
     expect('remoteHostId' in body).toBe(false);
-    expect(body.workspaceKind).toBe('dialogue');
   });
 
   it('计划模式跟随宿主，不擅自打开或关掉', () => {

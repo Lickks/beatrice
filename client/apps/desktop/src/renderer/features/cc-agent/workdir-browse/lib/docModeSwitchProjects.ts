@@ -1,3 +1,4 @@
+import { isDialogueSession } from '@/lib/sessionKind';
 import type { Session } from '@/lib/ccAgent.types';
 import {
   compareSessionsBySortTimeDesc,
@@ -26,7 +27,7 @@ export function buildDocModeSwitchProjects(
 
   for (const session of sessions) {
     if (session.status !== 'active') continue;
-    if (session.workspaceKind !== 'project') continue;
+    if (isDialogueSession(session)) continue;
     if (session.remoteHostId) continue;
     const workingDir = normalizeWorkingDir(session.workingDir);
     if (!workingDir) continue;

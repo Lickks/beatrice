@@ -1,3 +1,4 @@
+import { isDialogueWorkdir } from './dialogueWorkdir.js';
 import { messageContentToPreview } from './messageNormalize.js';
 import { stripTrailingPathSeparators } from './pathText.js';
 import { presentationText, type PresentationLocalizer } from './presentationLocalization.js';
@@ -26,7 +27,6 @@ export interface RemoteSessionListSessionLike {
   updatedAt: string;
   userId?: string;
   userSendAt?: string | null;
-  workspaceKind?: 'project' | 'dialogue' | string | null;
   workingDir: string | null;
   worktreePath?: string | null;
   // device-link 会话列表(local-db:sessions:list)带的最近一条 user/assistant 消息纯文本预览,
@@ -736,7 +736,7 @@ function normalizeSearchQuery(value: string | undefined): string {
 }
 
 function isDialogueSession(session: RemoteSession): boolean {
-  return session.workspaceKind === 'dialogue' || !session.workingDir;
+  return isDialogueWorkdir(session.workingDir, session.id);
 }
 
 function lastActivity(session: RemoteSession): string {
@@ -834,9 +834,8 @@ export function automationGroupKey(item: RemoteSessionListItem): string | null {
   if (!isAutomationGeneratedSession(item.session)) return null;
   const scheduleInfo = item.scheduleInfo;
   if (scheduleInfo?.scheduleId) return `schedule:${scheduleInfo.scheduleId}`;
-  const workspace = item.session.workspaceKind ?? 'project';
   const dir = item.session.workingDir ?? '__no_working_dir__';
-  return `fallback:${workspace}:${dir}:${item.title}`;
+  return `fallback:${dir}:${item.title}`;
 }
 
 function toAutomationGroupListItem(

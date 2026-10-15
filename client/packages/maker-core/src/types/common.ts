@@ -6,7 +6,6 @@
  */
 
 export type AgentKind = 'claude-code' | 'codex' | 'pi';
-export type WorkspaceKind = 'project' | 'dialogue';
 
 /**
  * Effort —— 全集 union，含历史持久化值和当前 runtime 支持值。

@@ -105,7 +105,7 @@ describe('sendToSession ordering', () => {
     expect(lifecycleDispatchBlock).not.toContain('.send({');
   });
 
-  it('uses the persisted current project path and live workspace kind for the collaboration gate', () => {
+  it('uses the persisted current project path for the collaboration gate', () => {
     const policyGuardBlock = extractBetween(
       source,
       'async function assertLeadCollabProjectEnabled',
@@ -113,17 +113,10 @@ describe('sendToSession ordering', () => {
     );
 
     expect(policyGuardBlock).toContain(
-      "const liveWorkspaceKind = (lead as { workspaceKind?: unknown } | undefined)?.workspaceKind;",
-    );
-    expect(policyGuardBlock).toContain(
       "typeof leadRow?.workingDir === 'string' ? leadRow.workingDir : lead?.workDir;",
     );
-    expect(policyGuardBlock).toContain(
-      "liveWorkspaceKind === 'project' || liveWorkspaceKind === 'dialogue'",
-    );
     expectOrder(policyGuardBlock, 'leadRow?.workingDir', 'lead?.workDir');
-    expect(policyGuardBlock).toContain(' : leadRow?.workspaceKind;');
-    expectOrder(policyGuardBlock, 'const liveWorkspaceKind =', 'assertCollabProjectEnabled(');
+    expectOrder(policyGuardBlock, 'leadRow?.workingDir', 'assertCollabProjectEnabled(');
     expect(policyGuardBlock).toContain(
       'matchDialogueWorkspacePath(workingDir, dialogueWorkspaceRootDir()) !== null',
     );
@@ -137,7 +130,6 @@ describe('sendToSession ordering', () => {
     );
 
     expect(pluginStateBlock).toContain('resolveLocalCollabPolicyWorkingDir(');
-    expect(pluginStateBlock).toContain("typeof workspaceKind === 'string' ? workspaceKind : null");
     expect(pluginStateBlock).toContain(
       'matchDialogueWorkspacePath(candidate, dialogueWorkspaceRootDir()) !== null',
     );

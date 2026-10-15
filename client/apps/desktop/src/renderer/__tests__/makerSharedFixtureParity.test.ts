@@ -72,7 +72,6 @@ function toDesktopScheduleFormState(schedule: RemoteSchedule): ScheduleFormState
     providerId: '',
     effort: asDesktopEffort(schedule.effort),
     fastMode: !!schedule.fastMode,
-    workspaceKind: schedule.workspaceKind ?? (schedule.workingDir ? 'project' : 'dialogue'),
     workingDir: schedule.workingDir ?? '',
     useWorktree: !!schedule.useWorktree,
     targetSessionId: schedule.targetSessionId ?? '',

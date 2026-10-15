@@ -14,15 +14,16 @@ import type { Session } from '@/lib/ccAgent.types';
 
 type VisibilitySession = Pick<
   Session,
-  'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId' | 'workspaceKind'
+  'id' | 'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId' | 'sidebarAsDialogue'
 >;
 
 function session(partial: Partial<VisibilitySession>): VisibilitySession {
   return {
+    id: partial.id ?? 's1',
     workingDir: partial.workingDir ?? '/repo',
     remoteHostId: partial.remoteHostId ?? null,
     deviceLinkDeviceId: partial.deviceLinkDeviceId,
-    workspaceKind: partial.workspaceKind ?? 'project',
+    sidebarAsDialogue: partial.sidebarAsDialogue,
   };
 }
 
@@ -54,7 +55,7 @@ describe('sidebar project visibility', () => {
   it('never hides dialogue tasks even when their working directory matches', () => {
     expect(
       isSessionInHiddenProject(
-        session({ workingDir: '/repo', workspaceKind: 'dialogue' }),
+        session({ workingDir: '/repo', sidebarAsDialogue: true }),
         new Set(['local:/repo']),
         'linux',
       ),
@@ -65,7 +66,7 @@ describe('sidebar project visibility', () => {
     const projectTask = session({ workingDir: '/repo' }) as Session;
     const dialogueTask = session({
       workingDir: '/repo',
-      workspaceKind: 'dialogue',
+      sidebarAsDialogue: true,
     }) as Session;
 
     const presented = sidebarSessionsWithHiddenProjectsAsDialogues(
@@ -75,12 +76,12 @@ describe('sidebar project visibility', () => {
     );
 
     expect(presented).toEqual([
-      expect.objectContaining({ workingDir: '/repo', workspaceKind: 'dialogue' }),
+      expect.objectContaining({ workingDir: '/repo', sidebarAsDialogue: true }),
       dialogueTask,
     ]);
     expect(presented[0]).not.toBe(projectTask);
     expect(presented[1]).toBe(dialogueTask);
-    expect(projectTask.workspaceKind).toBe('project');
+    expect(projectTask.sidebarAsDialogue).toBeUndefined();
   });
 
   it('keeps a projected hidden-project task in the Pinned section', () => {
@@ -100,7 +101,7 @@ describe('sidebar project visibility', () => {
     );
 
     expect(presented).toEqual(
-      expect.objectContaining({ workspaceKind: 'dialogue', pinnedAt: pinnedTask.pinnedAt }),
+      expect.objectContaining({ sidebarAsDialogue: true, pinnedAt: pinnedTask.pinnedAt }),
     );
     expect(groupSessions([presented]).pinned).toEqual([presented]);
   });
@@ -190,7 +191,7 @@ describe('sidebar project visibility', () => {
       'win32',
     );
     expect(presented[0]).toEqual(
-      expect.objectContaining({ workspaceKind: 'dialogue' }),
+      expect.objectContaining({ sidebarAsDialogue: true }),
     );
     expect(presented[1]).toBe(remoteSession);
     expect(presented[2]).toBe(deviceSession);

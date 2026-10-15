@@ -10,6 +10,8 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
+
 import { detectCwd } from '../worktree/WorktreeManager';
 import { gitExec } from '../worktree/gitExec';
 import { createLogger } from '../logger';
@@ -23,7 +25,6 @@ export type ProjectGitBootstrapStatus = 'initialized' | 'already-git' | 'skipped
 
 export interface ProjectGitBootstrapRequest {
   workingDir?: string | null;
-  workspaceKind?: string | null;
   remoteHostId?: string | null;
   sessionId?: string | null;
   autoSnapshotEnabled?: boolean | null;
@@ -50,7 +51,7 @@ function getProjectGitBootstrapSkipReason(request: ProjectGitBootstrapRequest): 
   const workingDir = request.workingDir?.trim();
   const remoteHostId = request.remoteHostId?.trim();
   if (!workingDir) return 'not-local-project';
-  if (request.workspaceKind === 'dialogue') return 'not-local-project';
+  if (isDialogueWorkdir(workingDir, request.sessionId)) return 'not-local-project';
   if (remoteHostId) return 'not-local-project';
   if (request.autoSnapshotEnabled !== true) return 'git-safety-disabled';
   return null;

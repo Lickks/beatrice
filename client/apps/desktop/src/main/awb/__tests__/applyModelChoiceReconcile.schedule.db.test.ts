@@ -13,7 +13,7 @@ import * as schema from '../../localDb/schema';
 import type { SchedulerDrizzleDb } from '../../scheduler-host/storage';
 
 const DDL = `
-  CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'desktop', status TEXT NOT NULL DEFAULT 'active', workspace_kind TEXT NOT NULL DEFAULT 'project', working_dir TEXT, user_send_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, total_cost_usd REAL, total_cost_amount REAL NOT NULL DEFAULT 0, total_cost_currency TEXT, total_cost_is_approximate INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'desktop', status TEXT NOT NULL DEFAULT 'active', working_dir TEXT, user_send_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, total_cost_usd REAL, total_cost_amount REAL NOT NULL DEFAULT 0, total_cost_currency TEXT, total_cost_is_approximate INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE schedules (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL,
     job_type TEXT NOT NULL DEFAULT 'prompt', job_config TEXT,
@@ -24,7 +24,7 @@ const DDL = `
     recurring INTEGER NOT NULL DEFAULT 1, manual INTEGER NOT NULL DEFAULT 0, interval_ms INTEGER,
     agent_kind TEXT NOT NULL, model_agent_kind TEXT, model TEXT, provider_id TEXT, effort TEXT,
     fast_mode INTEGER NOT NULL DEFAULT 0, working_dir TEXT,
-    workspace_kind TEXT NOT NULL DEFAULT 'project', remote_host_id TEXT,
+    remote_host_id TEXT,
     use_worktree INTEGER NOT NULL DEFAULT 0, target_session_id TEXT,
     persistent_session INTEGER NOT NULL DEFAULT 0, silent_when_idle INTEGER NOT NULL DEFAULT 0,
     pre_run_hook_command TEXT, pre_run_hook_timeout_ms INTEGER, skip_log_session_id TEXT,

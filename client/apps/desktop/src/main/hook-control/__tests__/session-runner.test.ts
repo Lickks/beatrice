@@ -407,7 +407,6 @@ describe('hook session 精确接管边界', () => {
         title: 'Remote',
         userSendAt: 1,
         workingDir: '/repo',
-        workspaceKind: 'project',
         providerId: null,
         remoteHostId: 'host-1',
         orcaRole: null,
@@ -417,7 +416,6 @@ describe('hook session 精确接管边界', () => {
         title: 'Worker',
         userSendAt: 1,
         workingDir: '/repo',
-        workspaceKind: 'project',
         providerId: null,
         remoteHostId: null,
         orcaRole: 'worker',
@@ -2506,20 +2504,6 @@ describe('permissionMode 落 createSession', () => {
     );
   });
 
-  it('chat 伪目录新建: workspaceKind=dialogue 透传给 createSession', async () => {
-    const runner = createMakerHookSessionRunner({ log });
-    const outcome = await runner.run(baseReq({ workspaceKind: 'dialogue' as const }));
-    expect(outcome.status).toBe('ok');
-    expect(fakeMaker.createSession).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceKind: 'dialogue' }),
-    );
-    // 普通目录新建不带该字段
-    const outcome2 = await runner.run(baseReq({ sessionId: 'sess-new-2' }));
-    expect(outcome2.status).toBe('ok');
-    const lastCall = fakeMaker.createSession.mock.calls.at(-1)?.[0] as Record<string, unknown>;
-    expect('workspaceKind' in lastCall).toBe(false);
-  });
-
   it('复用/接管: meta 未记录权限档时按历史默认 bypass', async () => {
     const runner = createMakerHookSessionRunner({ log });
     const outcome = await runner.run(baseReq({ sessionId: 'sess-old', isNew: false }));
@@ -2628,7 +2612,6 @@ describe('providerId(来源/供应商)贯通 —— issue #854 回归', () => {
       title: null,
       userSendAt: 1,
       workingDir: 'D:/repo',
-      workspaceKind: 'project',
       providerId: 'xd',
     });
     const runner = createMakerHookSessionRunner({ log });
@@ -2655,7 +2638,6 @@ describe('providerId(来源/供应商)贯通 —— issue #854 回归', () => {
       title: null,
       userSendAt: 1,
       workingDir: 'D:/repo',
-      workspaceKind: 'project',
       providerId: null,
     });
     const runner = createMakerHookSessionRunner({ log });

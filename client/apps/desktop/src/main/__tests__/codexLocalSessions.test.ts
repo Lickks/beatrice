@@ -60,7 +60,6 @@ function createLocalDb(): Database.Database {
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL DEFAULT 'New Maker',
       working_dir TEXT,
-      workspace_kind TEXT NOT NULL DEFAULT 'project',
       model TEXT NOT NULL DEFAULT 'gpt-5.4-mini',
       effort TEXT NOT NULL DEFAULT 'high',
       permission_mode TEXT NOT NULL DEFAULT 'ask',
@@ -520,7 +519,7 @@ describe('Codex local session import', () => {
     expect(row).toEqual({ id: `codex-${threadId}`, workingDir: '/tmp/project' });
   });
 
-  it('marks Codex projectless threads as dialogue workspaces while preserving cwd', async () => {
+  it('marks Codex projectless threads on the scan candidate while preserving cwd', async () => {
     const dbPath = createStateDb(externalHome);
     const rolloutPath = path.join(externalHome, 'sessions', `rollout-2026-05-13-${threadId}.jsonl`);
     fs.mkdirSync(path.dirname(rolloutPath), { recursive: true });
@@ -536,77 +535,14 @@ describe('Codex local session import', () => {
     const scan = await scanExternalCodexSessions();
 
     expect(scan.candidates).toMatchObject([
-      { id: threadId, workspaceKind: 'dialogue', cwd: '/tmp/project' },
+      { id: threadId, projectless: true, cwd: '/tmp/project' },
     ]);
     const result = await importExternalCodexSessions([threadId]);
     expect(result).toMatchObject({ scanned: 1, inserted: 1, updated: 0 });
     const row = currentTestDb()
-      .prepare(
-        `
-      SELECT id, working_dir AS workingDir, workspace_kind AS workspaceKind
-      FROM sessions
-      LIMIT 1
-    `,
-      )
-      .get() as { id: string; workingDir: string; workspaceKind: string } | undefined;
-    expect(row).toEqual({
-      id: `codex-${threadId}`,
-      workingDir: '/tmp/project',
-      workspaceKind: 'dialogue',
-    });
-  });
-
-  it('reclassifies an older imported Codex row when Codex marks it projectless', async () => {
-    const dbPath = createStateDb(externalHome);
-    const rolloutPath = path.join(externalHome, 'sessions', `rollout-2026-05-13-${threadId}.jsonl`);
-    fs.mkdirSync(path.dirname(rolloutPath), { recursive: true });
-    fs.writeFileSync(rolloutPath, '');
-    fs.writeFileSync(
-      path.join(externalHome, '.codex-global-state.json'),
-      JSON.stringify({
-        'projectless-thread-ids': [threadId],
-      }),
-    );
-    insertThread(dbPath, threadId, rolloutPath, { updatedAt: 1_000, title: 'External Dialogue' });
-
-    currentTestDb()
-      .prepare(
-        `
-      INSERT INTO sessions (
-        id, title, working_dir, workspace_kind, model, effort, permission_mode, status,
-        sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
-        context_window, fast_mode, cleared_at, pinned_at, user_send_at,
-        agent_kind, parent_session_id, forked_at_message_id, worktree_path,
-        source, feishu_open_id, feishu_bot_app_id, used_project_context,
-        extra_dirs, created_at, updated_at
-      )
-      VALUES (
-        ?, 'Local Rename', '/tmp/project', 'project', 'gpt-5.5', 'high', 'ask', 'active',
-        ?, 0, 0, 0, 0, 0, NULL, NULL, 2000000,
-        'codex', NULL, NULL, NULL, 'desktop', NULL, NULL, 0, '[]', 2000000, 2000000
-      )
-    `,
-      )
-      .run(`codex-${threadId}`, threadId);
-
-    const result = await importExternalCodexSessions([threadId]);
-
-    expect(result).toMatchObject({ scanned: 1, inserted: 0, updated: 1 });
-    const row = currentTestDb()
-      .prepare(
-        `
-      SELECT title, workspace_kind AS workspaceKind, updated_at AS updatedAt
-      FROM sessions
-      WHERE id = ?
-    `,
-      )
-      .get(`codex-${threadId}`) as
-      { title: string; workspaceKind: string; updatedAt: number } | undefined;
-    expect(row).toEqual({
-      title: 'Local Rename',
-      workspaceKind: 'dialogue',
-      updatedAt: 2000000,
-    });
+      .prepare('SELECT id, working_dir AS workingDir FROM sessions LIMIT 1')
+      .get() as { id: string; workingDir: string } | undefined;
+    expect(row).toEqual({ id: `codex-${threadId}`, workingDir: '/tmp/project' });
   });
 
   it('restores a Codex row that an older import turned into a Claude session', async () => {
@@ -620,7 +556,7 @@ describe('Codex local session import', () => {
       .prepare(
         `
       INSERT INTO sessions (
-        id, title, working_dir, workspace_kind, model, effort, permission_mode, status,
+        id, title, working_dir, model, effort, permission_mode, status,
         sdk_session_id, total_token_usage, total_cost_usd, context_tokens,
         context_window, fast_mode, cleared_at, pinned_at, user_send_at,
         agent_kind, parent_session_id, forked_at_message_id, worktree_path,
@@ -628,7 +564,7 @@ describe('Codex local session import', () => {
         extra_dirs, created_at, updated_at
       )
       VALUES (
-        ?, 'Converted', 'awb://proj', 'project', 'grok-4.6', 'medium', 'auto', 'active',
+        ?, 'Converted', 'awb://proj', 'grok-4.6', 'medium', 'auto', 'active',
         NULL, 0, 0, 0, 0, 0, NULL, NULL, 2000000,
         'cc', NULL, NULL, NULL, 'desktop', NULL, NULL, 0, '[]', 2000000, 2000000
       )

@@ -1,3 +1,4 @@
+import { isDialogueSession } from '@/lib/sessionKind';
 import type { Session } from '@/lib/ccAgent.types';
 import type { Schedule } from '@cindy/maker-scheduler';
 import type { FailedScheduleRunSnapshot } from '../../scheduler/lib/failedScheduleDismissal';
@@ -75,7 +76,7 @@ interface ScopedAutomationGroupKey {
 }
 
 function fallbackAutomationGroupKey(session: Session): ScopedAutomationGroupKey {
-  const workspace = session.workspaceKind ?? 'project';
+  const workspace = isDialogueSession(session) ? 'dialogue' : 'project';
   const dir = normalizeWorkingDir(session.workingDir) ?? '__no_working_dir__';
   const title = getAutomationSessionDisplayTitle(session).trim() || session.id;
   return scopeAutomationGroupKey(`fallback:${workspace}:${dir}:${title}`, session);

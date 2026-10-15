@@ -8,8 +8,9 @@
  * runner 在 heartbeat fire 时 schedule.model 优先于 session meta（用户改了要生效）。
  */
 
+import { isDialogueWorkdir } from '@cindy/maker-shared/dialogue-workdir';
 import { useCallback, useRef, useState } from 'react';
-import type { CreateScheduleInput, Schedule, ScheduleTemplate, ScheduleWorkspaceKind } from '@cindy/maker-scheduler';
+import type { CreateScheduleInput, Schedule, ScheduleTemplate } from '@cindy/maker-scheduler';
 import { awbHiddenVendors } from '../../../../shared/awbProductMode';
 import { getPersistedVendorModel } from '@/state/newMakerDraft';
 import type { Session } from '@/lib/ccAgent.types';
@@ -49,7 +50,6 @@ const DEFAULT_FORM: ScheduleFormState = {
   providerId: '',
   effort: '',
   fastMode: false,
-  workspaceKind: 'dialogue',
   workingDir: '',
   remoteHostId: undefined,
   useWorktree: false,
@@ -70,7 +70,6 @@ type ScheduleAgentPrefs = Pick<ScheduleFormState, 'model' | 'providerId' | 'effo
 
 interface ScheduleFormPrefs {
   agentKind: ScheduleFormState['agentKind'];
-  workspaceKind: ScheduleWorkspaceKind;
   workingDir: string;
   useWorktree: boolean;
   lastByAgent: Record<ScheduleFormState['agentKind'], ScheduleAgentPrefs>;
@@ -81,7 +80,6 @@ const EMPTY_AGENT_PREFS: ScheduleAgentPrefs = { model: '', providerId: '', effor
 function defaultScheduleFormPrefs(): ScheduleFormPrefs {
   return {
     agentKind: DEFAULT_FORM.agentKind,
-    workspaceKind: DEFAULT_FORM.workspaceKind,
     workingDir: '',
     useWorktree: false,
     lastByAgent: {
@@ -103,13 +101,12 @@ function loadScheduleFormPrefs(): ScheduleFormPrefs {
       parsedAgentKind !== 'claude-code' && hidden.has(parsedAgentKind)
         ? 'claude-code'
         : parsedAgentKind;
-    const workingDir = typeof parsed.workingDir === 'string' ? parsed.workingDir : '';
-    const workspaceKind = normalizePrefsWorkspaceKind(parsed.workspaceKind, workingDir);
+    const savedWorkingDir = typeof parsed.workingDir === 'string' ? parsed.workingDir : '';
+    const workingDir = isDialogueWorkdir(savedWorkingDir) ? '' : savedWorkingDir;
     return {
       agentKind,
-      workspaceKind,
-      workingDir: workspaceKind === 'project' ? workingDir : '',
-      useWorktree: workspaceKind === 'project' && parsed.useWorktree === true,
+      workingDir,
+      useWorktree: workingDir !== '' && parsed.useWorktree === true,
       lastByAgent: {
         'claude-code': sanitizeAgentPrefs(parsed.lastByAgent?.['claude-code']),
         codex: sanitizeAgentPrefs(parsed.lastByAgent?.codex),
@@ -118,15 +115,6 @@ function loadScheduleFormPrefs(): ScheduleFormPrefs {
   } catch {
     return defaultScheduleFormPrefs();
   }
-}
-
-function normalizePrefsWorkspaceKind(
-  raw: unknown,
-  workingDir: string,
-): ScheduleWorkspaceKind {
-  if (raw === 'dialogue') return 'dialogue';
-  if (raw === 'project' || workingDir.trim()) return 'project';
-  return DEFAULT_FORM.workspaceKind;
 }
 
 function sanitizeAgentPrefs(raw: Partial<ScheduleAgentPrefs> | undefined): ScheduleAgentPrefs {
@@ -180,12 +168,11 @@ export function getScheduleDefaultModel(agentKind: ScheduleFormState['agentKind'
 
 export function rememberScheduleFormPrefs(form: ScheduleFormState): void {
   const current = loadScheduleFormPrefs();
-  const workspaceKind = form.workspaceKind;
+  const isProject = !isDialogueWorkdir(form.workingDir);
   saveScheduleFormPrefs({
     agentKind: form.agentKind,
-    workspaceKind,
-    workingDir: workspaceKind === 'project' ? form.workingDir : '',
-    useWorktree: workspaceKind === 'project' && form.useWorktree,
+    workingDir: isProject ? form.workingDir : '',
+    useWorktree: isProject && form.useWorktree,
     lastByAgent: {
       ...current.lastByAgent,
       [form.agentKind]: {
@@ -212,7 +199,6 @@ function makeDefaultForm(): ScheduleFormState {
     providerId: agentPrefs.providerId,
     effort: agentPrefs.effort,
     fastMode: agentPrefs.fastMode,
-    workspaceKind: prefs.workspaceKind,
     workingDir: prefs.workingDir,
     useWorktree: prefs.useWorktree,
   };
@@ -220,7 +206,6 @@ function makeDefaultForm(): ScheduleFormState {
 
 export function makeFormFromSchedule(s: Schedule | null): ScheduleFormState {
   if (!s) return makeDefaultForm();
-  const workspaceKind = s.workspaceKind ?? (s.workingDir ? 'project' : 'dialogue');
   return {
     name: s.name,
     prompt: s.prompt,
@@ -243,10 +228,9 @@ export function makeFormFromSchedule(s: Schedule | null): ScheduleFormState {
     providerId: s.providerId ?? '',
     effort: s.effort && isEffortValue(s.effort) ? s.effort : '',
     fastMode: !!s.fastMode,
-    workspaceKind,
     workingDir: s.workingDir ?? '',
     remoteHostId: s.remoteHostId ?? undefined,
-    useWorktree: workspaceKind === 'project' && s.useWorktree,
+    useWorktree: !isDialogueWorkdir(s.workingDir) && s.useWorktree,
     targetSessionId: s.targetSessionId ?? '',
     persistentSession: !!s.persistentSession,
     silentWhenIdle: !!s.silentWhenIdle,
@@ -430,7 +414,8 @@ export function useScheduleForm(initial: Schedule | null = null): UseScheduleFor
     } else if (isHeartbeat) {
       if (tgt === '__pending__') return { key: 'scheduler.editor.validation.selectThread' };
     } else {
-      if (form.workspaceKind === 'project' && !form.workingDir.trim()) {
+      // 开了工作副本(例如模板要求)却还没选项目目录:对话没有目录可建副本。
+      if (form.useWorktree && isDialogueWorkdir(form.workingDir)) {
         return { key: 'scheduler.editor.validation.selectProject' };
       }
       if (form.effort && !isEffortValue(form.effort)) {

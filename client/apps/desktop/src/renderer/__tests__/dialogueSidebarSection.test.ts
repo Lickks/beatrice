@@ -196,8 +196,6 @@ describe('Mixed main list (sidebar-redesign D 期)', () => {
     // workingDir。workingDir 为空(或 AWB default)时创建 dialogue,不再强制弹项目 picker。
     expect(newMakerDraftRouteSource).not.toContain('selectProjectRequired');
     expect(newMakerDraftRouteSource).not.toContain('!selectedWorkingDir');
-    expect(newMakerDraftRouteSource).toContain(
-      'workspaceKind: resolveDraftWorkspaceKind(workingDir)',
-    );
+    expect(newMakerDraftRouteSource).toContain('workingDir: workingDir ?? undefined,');
   });
 });

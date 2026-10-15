@@ -310,8 +310,8 @@ export const HOOK_WORKSPACE_ALIAS_RE = /^[A-Za-z0-9_-]{1,32}$/;
  * 保留别名「对话」: 内置的伪工作目录, 与真实目录同级 —— 桌面端把它恒定加进
  * 上报给 server 的目录清单(排第一), Slack 侧所有目录选择卡自然多一个 chat
  * 选项; 派发到 chat 的任务不落任何仓库, 每个会话分配独立的 app 托管对话
- * 目录(userData/dialogues/..., workspaceKind='dialogue', 落侧边栏「对话」
- * 分组)。server 对别名透传不校验, 解析完全在桌面端; 用户不能用它命名真实
+ * 目录(userData/dialogues/..., 落侧边栏「对话」分组)。server 对别名透传不校验,
+ * 解析完全在桌面端; 用户不能用它命名真实
  * 目录(store 校验拦截)。偏好按 (用户, 'chat') 存, 与真实目录同一套体系。
  */
 export const HOOK_CHAT_WORKSPACE_ALIAS = 'chat';

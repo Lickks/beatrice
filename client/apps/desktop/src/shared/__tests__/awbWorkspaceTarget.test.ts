@@ -6,7 +6,6 @@ describe('resolveAwbWorkspaceTarget', () => {
   it('binds an AWB workspace path to the awb host', () => {
     expect(resolveAwbWorkspaceTarget('awb://epm-platform')).toEqual({
       remoteHostId: 'awb',
-      workspaceKind: 'project',
     });
   });
 
@@ -15,14 +14,12 @@ describe('resolveAwbWorkspaceTarget', () => {
     // 而 isAwbBackedSession 又按 ssh:// 前缀认它是 Server 会话。
     expect(resolveAwbWorkspaceTarget('ssh://build-box/srv/app')).toEqual({
       remoteHostId: 'build-box',
-      workspaceKind: 'project',
     });
   });
 
-  it('treats the AWB default workspace as a dialogue', () => {
+  it('binds the AWB default workspace to the awb host', () => {
     expect(resolveAwbWorkspaceTarget('awb://default')).toEqual({
       remoteHostId: 'awb',
-      workspaceKind: 'dialogue',
     });
   });
 });

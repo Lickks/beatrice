@@ -36,7 +36,6 @@ export function sideChatCreateBodyFrom(
     parentSessionId: host.id,
     agentKind: host.agentKind as SideChatCreateBody['agentKind'],
     ...(host.workingDir ? { workingDir: host.workingDir } : {}),
-    workspaceKind: host.workspaceKind,
     ...(host.remoteHostId ? { remoteHostId: host.remoteHostId } : {}),
     ...(host.model ? { model: host.model } : {}),
     ...(host.effort ? { effort: host.effort } : {}),
