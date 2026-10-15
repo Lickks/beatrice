@@ -572,6 +572,11 @@ export function presetOpenDialog(filePaths) {
   writeFileSync(`${USER_DATA}/acc-dialog-response.json`, JSON.stringify({ filePaths }));
 }
 
+/** 预设下一次原生「另存为」框选中的保存路径（同上，一次性）。 */
+export function presetSaveDialog(filePath) {
+  writeFileSync(`${USER_DATA}/acc-dialog-response.json`, JSON.stringify({ filePath }));
+}
+
 // ── lab 对外接口：准备数据、独立核对 ─────────────────────────────────────────
 
 async function http(method, url, { body, token } = {}) {
