@@ -60,6 +60,16 @@ function pickHeader(headers: Record<string, string | string[]>, key: string): st
   return Array.isArray(v) ? (v[0] ?? null) : v;
 }
 
+/** Resume validators come from the server; cap them before persisting or echoing back. */
+export function boundedHeader(
+  headers: Record<string, string | string[]>,
+  key: string,
+  max: number,
+): string | null {
+  const value = pickHeader(headers, key);
+  return value !== null && value.length <= max ? value : null;
+}
+
 function parseContentLength(
   headers: Record<string, string | string[]>,
   status: number,
@@ -211,8 +221,8 @@ export async function executeOnce(ctx: TransportContext): Promise<TransportResul
       }
 
       const totalBytes = parseContentLength(responseHeaders, status, resumeOffset);
-      const etag = pickHeader(responseHeaders, 'etag');
-      const lastModified = pickHeader(responseHeaders, 'last-modified');
+      const etag = boundedHeader(responseHeaders, 'etag', 1024);
+      const lastModified = boundedHeader(responseHeaders, 'last-modified', 256);
 
       // For fresh downloads, Content-Length must match expectedSize when both known.
       if (

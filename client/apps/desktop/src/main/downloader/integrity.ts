@@ -84,6 +84,9 @@ export function createStreamingHasher(existingPartPath: string | null): Streamin
     });
   }
 
+  // Observe early prime rejection even if opening the destination fails first.
+  void primed.catch(() => {});
+
   return {
     /**
      * Feed a chunk into the streaming hash.
