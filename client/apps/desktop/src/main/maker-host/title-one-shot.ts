@@ -40,6 +40,7 @@ import {
   nativeDefaultSourceId,
 } from '@cindy/model-providers';
 import { toSdkModelString } from '@cindy/maker-core';
+import { AUTO_TITLE_MAX_CHARS } from '@cindy/maker-shared/session-title';
 
 import { createLogger } from '../logger.js';
 import { getAppCapabilities } from '../appCapabilities.js';
@@ -58,15 +59,15 @@ const log = createLogger('maker-host:title-one-shot');
 
 /** 标题 oneShot 单次请求超时(对齐 renderer scheduleAutoName 的等待窗口语义,留余量)。 */
 const TITLE_TIMEOUT_MS = 12_000;
-/** 标题 ≤ 20 字,32 token 足够;codex Responses 协议层不暴露 max_tokens,仅对 messages/chat 生效。 */
-const TITLE_MAX_TOKENS = 32;
-/** 异常响应保护:完整模型输出超过此 Unicode 长度就拒绝,再按历史契约截到 40 字。 */
+/** 为多字节中文 / emoji 留出每字符 4 token；字符上限仍单独校验。 */
+const TITLE_MAX_TOKENS = AUTO_TITLE_MAX_CHARS * 4;
 /**
- * 标题只要短正文;不关思考时 32 token 会全部烧掉,content 仍是空串。
+ * XD 网关思考模型(Hy3 / DeepSeek 等)默认会先写 reasoning_content。
+ * 标题只要短正文;不关思考时短标题的 token 预算会全部烧掉,content 仍是空串。
  * 网关认 OpenAI 兼容的 thinking.type=disabled;官方 no_think / enable_thinking=false 无效。
  */
 const TITLE_GATEWAY_THINKING = { type: 'disabled' } as const;
-/** 异常响应保护:完整模型输出超过此 Unicode 长度就拒绝,再按历史契约截到 40 字。 */
+/** 异常响应保护:完整模型输出超过此 Unicode 长度就拒绝,再截到 AUTO_TITLE_MAX_CHARS。 */
 const TITLE_OUTPUT_MAX_CHARS = 256;
 /** Free-form one-shot answers (提交信息) keep their own shape but stay bounded. */
 const ONESHOT_TEXT_MAX_CHARS = 2_000;
@@ -434,7 +435,7 @@ export function parseResponsesSse(raw: string): string {
  * 用于 prompt prediction 等复用同一条 provider 通路但需要不同 token/校验的场景。
  */
 export interface OneShotOpts {
-  /** 覆盖 max_tokens(标题默认 32)。 */
+  /** 覆盖 max_tokens(标题默认 160)。 */
   maxTokens?: number;
   /** 覆盖 Codex instructions(标题默认 CODEX_TITLE_INSTRUCTIONS)。 */
   codexInstructions?: string;
@@ -487,7 +488,7 @@ export function generateOneShotText(
  * 模型原文 → 可落库的成品。
  * The prompt is advisory; never persist a transcript continuation, role-labelled
  * response, Markdown wrapper, or multiline answer. Validate the complete response
- * before applying the historical 40-character auto-title truncation, so a bad suffix
+ * before applying the AUTO_TITLE_MAX_CHARS truncation, so a bad suffix
  * cannot hide beyond the slice boundary.
  */
 /**
@@ -501,7 +502,7 @@ function shapeOneShotOutput(
   text: string,
   outputMode: 'title' | 'text',
   maxOutputChars: number = TITLE_OUTPUT_MAX_CHARS,
-  maxVisualChars: number = 40,
+  maxVisualChars: number = AUTO_TITLE_MAX_CHARS,
 ): string | null {
   if (outputMode === 'text') return text.trim().slice(0, ONESHOT_TEXT_MAX_CHARS) || null;
   const normalized =
@@ -530,8 +531,8 @@ async function awbOneShotResult(
     const prompt = opts?.systemPrompt
       ? `${opts.systemPrompt.trim()}\n\n${args.prompt}`
       : args.prompt;
-    // 不套 TITLE_MAX_TOKENS(32):那是给 haiku / gpt-mini 这类非推理模型定的,而
-    // Server 挑的轻量档常常是推理模型 —— 32 token 全花在思考上,返回一个空的 text
+    // 不套 TITLE_MAX_TOKENS:那是给 haiku / gpt-mini 这类非推理模型定的,而
+    // Server 挑的轻量档常常是推理模型 —— 这点预算全花在思考上,返回一个空的 text
     // block,整条链退化成「模型返回空响应」。缺省交给 Server(256),标题实际就十几
     // 个 token,上限不是计费量。显式给了预算的调用方(提交信息 / 推荐提示词)照传。
     const maxTokens = args.maxTokens ?? opts?.maxTokens;
@@ -706,7 +707,7 @@ export async function generateTitleViaProviderResult(
   const maxTokens = args.maxTokens ?? opts?.maxTokens ?? TITLE_MAX_TOKENS;
   const codexInstructions = opts?.codexInstructions ?? CODEX_TITLE_INSTRUCTIONS;
   const maxOutputChars = opts?.maxOutputChars ?? TITLE_OUTPUT_MAX_CHARS;
-  const maxVisualChars = opts?.maxVisualChars ?? 40;
+  const maxVisualChars = opts?.maxVisualChars ?? AUTO_TITLE_MAX_CHARS;
   try {
     let text = '';
     switch (target.wire) {

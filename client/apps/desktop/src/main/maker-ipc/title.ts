@@ -1,7 +1,7 @@
 /**
  * registerMakerTitleIpc — maker:generate-title / maker:regenerate-title
  *
- * 给会话起一个 ≤ 20 字标题。标题 oneShot 已统一为「单次 HTTP 请求」:按本会话所属 provider
+ * 给会话起一个 ≤ 40 字符标题。标题 oneShot 已统一为「单次 HTTP 请求」:按本会话所属 provider
  * (WYSIWYG,与模型选择器高亮同口径:DB 显式选中优先,无则取已连接供应商的原生默认)
  * 取 catalog 配的 `titleModel`(最经济模型),用该 provider 自家凭证直起
  * (见 maker-host/title-one-shot)。起不出来(零已连接 / 凭证缺失 / HTTP 失败 / 超时)
@@ -19,6 +19,7 @@ import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
 import { eq } from 'drizzle-orm';
 
 import type { AgentKind } from '@cindy/maker-core';
+import { AUTO_TITLE_MAX_CHARS } from '@cindy/maker-shared/session-title';
 
 import { getResolvedMainLocale } from '../i18n.js';
 import { getDbClient } from '../localDb/client/current.js';
@@ -198,10 +199,9 @@ export async function regenerateMakerSessionTitle(
       log.warn('regenerate session title generation failed', context);
       throwIpcError('INTERNAL', 'AI title generation failed');
     }
-    // Regenerate has a stricter product contract than the shared auto-title path:
-    // one line, ≤20 Unicode characters, and no transcript/meta wrapper. The model is
-    // not trusted to enforce this by prompt alone.
-    const title = validateTitleOutput(generated.title, 20);
+    // Match the shared auto-title limit: one line, ≤40 Unicode code points,
+    // and no transcript/meta wrapper. The prompt alone cannot enforce this.
+    const title = validateTitleOutput(generated.title, AUTO_TITLE_MAX_CHARS);
     if (!title) {
       log.warn('regenerate session title rejected model output', {
         sessionId,
