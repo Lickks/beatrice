@@ -3314,6 +3314,7 @@ export class CodexAgent extends BaseAgent {
     const translatorRt: CodexRuntimeState = newCodexRuntimeState();
     const liveUsageSnapshot = () => ({
       ...attachLiveGeneration(usageTracker.snapshot(), {
+        tokenSpeed: translatorRt.tokenSpeed.snapshot(),
         outputTokens: usageTracker.getTurnUsage().output,
         durationMs: translatorRt.generationOutputDurationMs,
         openStartedAt: translatorRt.generationStartedAt,
@@ -9893,6 +9894,7 @@ export class CodexAgent extends BaseAgent {
       const realTurnUsage = usageTracker.getTurnUsage();
       const realTurnUsageSegments = usageTracker.getTurnUsageSegments();
       finalizeCodexGenerationTurn(translatorRt, turn.id);
+      translatorRt.tokenSpeed.stop(realTurnUsage.output);
       const generationDurationMs = codexGenerationDurationMs(translatorRt);
       const codexDoneUsage = {
         promptTokens: realTurnUsage.input,
@@ -10127,6 +10129,7 @@ export class CodexAgent extends BaseAgent {
           data: {
             status: 'Done',
             ...attachLiveGeneration(endSnap, {
+              tokenSpeed: translatorRt.tokenSpeed.snapshot(),
               outputTokens: realTurnUsage.output,
               durationMs: translatorRt.generationOutputDurationMs,
               openStartedAt: null,
@@ -11575,6 +11578,7 @@ export class CodexAgent extends BaseAgent {
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
         translateAgentMessageDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       turnPlanUpdated: (params) => {
         if (enqueueIfBufferedTurn(params.turnId, () => handlers.turnPlanUpdated?.(params))) return;
@@ -11590,6 +11594,7 @@ export class CodexAgent extends BaseAgent {
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
         translateReasoningSummaryTextDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       reasoningSummaryPartAdded: (params) => {
         // thinking 流同样算产出(与非缓冲路径一致)。
@@ -11606,6 +11611,7 @@ export class CodexAgent extends BaseAgent {
         clearApprovalPolicyDenialOnProgress(params.turnId, params.itemId);
         producedOutputTurnIds.add(params.turnId);
         translateReasoningTextDelta(params, eventQueue, { rt: translatorRt, log });
+        maybePushUsageRefresh();
       },
       accountRateLimitsUpdated: (params) =>
         translateAccountRateLimitsUpdated(params, eventQueue, { rt: translatorRt, log }),
