@@ -51,11 +51,11 @@ for (const engine of ['Claude', 'Codex']) {
 
     const card = page.locator('.msg-stream-items button[data-agent-task-open-panel="true"]').first();
     await card.waitFor({ timeout: 120_000 });
-    await waitSessionIdle(page, id, 300_000);
-
+    // 趁还在跑时点开：这一轮结束后子 Agent 卡会收进「已工作」折叠里。
     await card.click();
     const detail = page.locator('[data-subagent-detail-mode]').filter({ visible: true }).first();
     await detail.waitFor({ timeout: 20_000 });
+    await waitSessionIdle(page, id, 300_000);
     // 有的布局把活动记录收在「技术详情」里。
     const technical = detail.getByRole('button', { name: '技术详情' });
     if (await technical.count() && (await technical.first().getAttribute('aria-expanded')) === 'false') {
