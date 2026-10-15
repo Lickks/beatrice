@@ -41,11 +41,13 @@ for (const engine of ['Claude', 'Codex']) {
   test(acc.case('D-77', `子 Agent 连着用同一个工具，活动记录「进展」的时间跟着往后走（${engine} · AWB 项目）`), slow, async () => {
     await openNewDraftForProject(page, WS);
     await chooseEngine(page, engine);
-    await chooseModel(page, FAST_MODEL);
+    // Codex 的模型列表里没有 glm-5.3-flash，用默认模型。
+    if (engine === 'Claude') await chooseModel(page, FAST_MODEL);
     await sendChatMessage(page, [
       '请启动一个子 Agent（subagent），交给它的任务是：严格按顺序执行下面三条命令，每条单独一次调用，只用执行命令的那个工具，不要用其他工具：',
       '1. `echo acc-start`',
-      '2. `sleep 75`',
+      // 单独的 `sleep` 会被 Claude Code 拦掉，要带上后续命令。
+      '2. `sleep 75 && echo acc-mid`',
       '3. `echo acc-end`',
       '等它结束后你只回复「完成」，不要做别的事。',
     ].join('\n'));

@@ -221,7 +221,8 @@ export async function sendChatMessage(page, text) {
   await page.keyboard.press('Control+A');
   await page.keyboard.press('Delete');
   await editor.type(text);
-  await page.getByRole('button', { name: '发送消息' }).click();
+  // exact：待发送队列的拖动把手叫「拖动第 N 条待发送消息排序」，模糊匹配会撞上。
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
 }
 
 /** 在项目下发一条消息开出一个真实会话，返回会话 id（取自地址栏）。
