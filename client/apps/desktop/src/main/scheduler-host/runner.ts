@@ -2623,6 +2623,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
     const sessionId = initialSession.id;
     let assistantText = '';
     let finalTextMatchesStream = false;
+    // A non-empty full-text snapshot (`isFullText`, e.g. a completed Codex
+    // item) is already a sealed transcript row; deltas that follow it start a
+    // new message. A block final without `isFullText` (claude-code) may still
+    // be extended by the same message's fallback tail, so it stays unsealed.
+    let assistantTextSealed = false;
     let stopped = false;
     let stopListeningTurn: (() => void) | undefined;
     const turnFinished = new Promise<void>((resolve, reject) => {
@@ -2725,11 +2730,26 @@ export class MakerScheduleRunner implements ScheduleRunner {
           return;
         }
         if (ev.type === 'text') {
-          const data = ev.data as { text?: string; isFinal?: boolean } | null;
+          const data = ev.data as { text?: string; isFinal?: boolean; isFullText?: boolean } | null;
           if (data && typeof data.text === 'string') {
+            if (data.isFinal && !data.text.trim()) {
+              // An empty authoritative final only retracts a partial that is
+              // still streaming, matching the transcript. A sealed full text
+              // (Codex commentary before its empty answer item, an empty item
+              // without phase, or a repeated empty item) is never replayed,
+              // regardless of the event shape that carried it.
+              if (!assistantTextSealed) assistantText = '';
+              return;
+            }
             if (data.text.trim()) finalTextMatchesStream = true;
-            if (data.isFinal) assistantText = data.text;
-            else assistantText += data.text;
+            if (data.isFinal) {
+              assistantText = data.text;
+              assistantTextSealed = data.isFullText === true;
+            } else {
+              if (assistantTextSealed) assistantText = '';
+              assistantTextSealed = false;
+              assistantText += data.text;
+            }
           }
           return;
         }
