@@ -1826,7 +1826,7 @@ export class AgentInputCoordinator {
   }
 
   /**
-   * Agent-chosen steer (Orca / cindy_helper tools) of either a host-built message or a
+   * Agent-chosen steer (Orca / beatrice_helper tools) of either a host-built message or a
    * queued row. The agent picked "steer", so it may pass earlier queued rows, but it must
    * not reopen Stop/pause/recovery/interaction boundaries. The same guard is re-checked
    * just before provider dispatch. A failed ACK can leave the item in a paused queue:
