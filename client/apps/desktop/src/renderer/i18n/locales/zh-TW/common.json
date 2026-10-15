@@ -6727,6 +6727,23 @@
       }
     },
     "systemCard": {
+      "cost": {
+        "title": "任務用量",
+        "tokensUsed": "本輪 Token 用量"
+      },
+      "pwd": {
+        "title": "工作目錄",
+        "notSet": "（未設定）"
+      },
+      "status": {
+        "title": "任務狀態",
+        "agent": "Agent",
+        "model": "模型",
+        "effort": "推理強度",
+        "permissionMode": "權限模式",
+        "running": "執行中",
+        "idle": "閒置"
+      },
       "context": {
         "title": "上下文用量",
         "loading": "正在載入…",

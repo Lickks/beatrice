@@ -6723,6 +6723,23 @@
       }
     },
     "systemCard": {
+      "cost": {
+        "title": "任务用量",
+        "tokensUsed": "本轮 Token 用量"
+      },
+      "pwd": {
+        "title": "工作目录",
+        "notSet": "（未设置）"
+      },
+      "status": {
+        "title": "任务状态",
+        "agent": "Agent",
+        "model": "模型",
+        "effort": "推理强度",
+        "permissionMode": "权限模式",
+        "running": "运行中",
+        "idle": "空闲"
+      },
       "context": {
         "title": "上下文用量",
         "loading": "正在加载…",

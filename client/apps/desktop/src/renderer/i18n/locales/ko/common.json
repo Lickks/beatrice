@@ -6701,6 +6701,23 @@
       }
     },
     "systemCard": {
+      "cost": {
+        "title": "세션 사용량",
+        "tokensUsed": "이번 턴의 사용 토큰 수"
+      },
+      "pwd": {
+        "title": "작업 디렉터리",
+        "notSet": "(설정되지 않음)"
+      },
+      "status": {
+        "title": "세션 상태",
+        "agent": "Agent",
+        "model": "모델",
+        "effort": "추론 강도",
+        "permissionMode": "권한 모드",
+        "running": "실행 중",
+        "idle": "대기 중"
+      },
       "context": {
         "title": "컨텍스트 사용량",
         "loading": "불러오는 중…",
