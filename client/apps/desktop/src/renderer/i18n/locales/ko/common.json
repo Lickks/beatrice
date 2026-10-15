@@ -4487,6 +4487,8 @@
   "usageDetails": {
     "durationSeconds": "{{value}}초",
     "durationMinutesSeconds": "{{minutes}}분 {{seconds}}초",
+    "durationHoursMinutes": "{{hours}}시간 {{minutes}}분",
+    "durationDaysHoursMinutes": "{{days}}일 {{hours}}시간 {{minutes}}분",
     "performanceLine": "속도 {{rate}} 토큰/초 · 시간 {{duration}}",
     "performanceRateLine": "속도 {{rate}} 토큰/초",
     "timeLine": "시간 {{duration}}",
@@ -6238,6 +6240,10 @@
       "feedbackLabel": "피드백:",
       "noFeedback": "(피드백 없음)",
       "cancelled": "취소됨"
+    },
+    "thinking": {
+      "completed": "생각 {{duration}}",
+      "aborted": "생각 {{duration}} (중단됨)"
     },
     "workGroup": {
       "working": "작업 중…",

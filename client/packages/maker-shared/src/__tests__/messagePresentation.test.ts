@@ -609,6 +609,19 @@ describe('messagePresentation', () => {
       header: { title: '正在工作…' },
     });
 
+    expect(summarizeWorkGroupPresentation({ ...workGroup, durationMs: 77_516_000 })).toMatchObject({
+      title: '已工作 21h 31m',
+      header: { title: '已工作 21h 31m' },
+    });
+    expect(summarizeWorkGroupPresentation({ ...workGroup, durationMs: 183_845_000 }).title)
+      .toBe('已工作 2d 3h 4m');
+
+    expect(summarizeWorkGroupPresentation({
+      ...workGroup,
+      durationMs: undefined,
+      isStreaming: false,
+    }).title).toBe('工作过程');
+
     expect(countMessageRenderItemDiffs([
       { type: 'tool_group', key: 'plain-tools', tools: [editTool] },
       workGroup,

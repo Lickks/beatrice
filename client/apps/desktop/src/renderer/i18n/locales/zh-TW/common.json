@@ -4512,6 +4512,8 @@
   "usageDetails": {
     "durationSeconds": "{{value}}秒",
     "durationMinutesSeconds": "{{minutes}}分 {{seconds}}秒",
+    "durationHoursMinutes": "{{hours}} 小時 {{minutes}} 分",
+    "durationDaysHoursMinutes": "{{days}} 天 {{hours}} 小時 {{minutes}} 分",
     "performanceLine": "速度 {{rate}} tokens/秒 · 耗時 {{duration}}",
     "performanceRateLine": "速度 {{rate}} tokens/秒",
     "timeLine": "耗時 {{duration}}",
@@ -6264,6 +6266,10 @@
       "feedbackLabel": "反饋：",
       "noFeedback": "(未提供反饋)",
       "cancelled": "已取消"
+    },
+    "thinking": {
+      "completed": "思考 {{duration}}",
+      "aborted": "思考 {{duration}}（已終止）"
     },
     "workGroup": {
       "working": "正在工作…",

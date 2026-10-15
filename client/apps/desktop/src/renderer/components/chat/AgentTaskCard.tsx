@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { Fragment, useEffect, useMemo, useCallback, useState } from 'react';
 import {
   AlertCircle,
@@ -93,14 +95,10 @@ function compactText(text: string | undefined, max = 260): string | undefined {
   return `${oneLine.slice(0, max - 1)}…`;
 }
 
-function formatDuration(ms: number | undefined): string | undefined {
+function formatDuration(ms: number | undefined, t?: TFunction): string | undefined {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return undefined;
   if (ms < 1000) return `${ms}ms`;
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return rest > 0 ? `${minutes}m ${rest}s` : `${minutes}m`;
+  return formatSessionDuration(ms, t);
 }
 
 const HEADER_CLASS = 'flex min-w-0 flex-1 items-start gap-2 text-left';
@@ -271,7 +269,7 @@ export function AgentTaskCard({
     96,
   ) ?? t(isWorkflow ? 'chat.agentTask.provider.workflow' : 'chat.agentTask.emptyTitle');
   const isSubagentCard = !isWorkflow && !isBash;
-  const duration = formatDuration(update?.usage?.durationMs);
+  const duration = formatDuration(update?.usage?.durationMs, t);
   const providerLabel = isWorkflow
     ? t('chat.agentTask.provider.workflow')
     : isBash
