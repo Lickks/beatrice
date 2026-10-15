@@ -43,14 +43,8 @@ for (const engine of ['Claude', 'Codex']) {
     await chooseEngine(page, engine);
     // Codex 的模型列表里没有 glm-5.3-flash，用默认模型。
     if (engine === 'Claude') await chooseModel(page, FAST_MODEL);
-    await sendChatMessage(page, [
-      '请启动一个子 Agent（subagent），交给它的任务是：严格按顺序执行下面三条命令，每条单独一次调用，只用执行命令的那个工具，不要用其他工具：',
-      '1. `echo acc-start`',
-      // 单独的 `sleep` 会被 Claude Code 拦掉，要带上后续命令。
-      '2. `sleep 75 && echo acc-mid`',
-      '3. `echo acc-end`',
-      '等它结束后你只回复「完成」，不要做别的事。',
-    ].join('\n'));
+    // 写成一行：编辑器里输入换行会按回车，把一条消息拆成好几条发出去。单独的 `sleep` 会被 Claude Code 拦掉，要带上后续命令。
+    await sendChatMessage(page, '请启动一个子 Agent（subagent），交给它的任务是：严格按顺序执行三条命令，每条单独一次调用，只用执行命令的那个工具，不要用其他工具。第一条 `echo acc-start`，第二条 `sleep 75 && echo acc-mid`，第三条 `echo acc-end`。等它结束后你只回复「完成」，不要做别的事。');
     await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
     const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
     created.push(id);
