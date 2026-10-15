@@ -153,6 +153,28 @@ describe('E2b fsDownload consumes the network stream', () => {
     expect(total).toBe(16 * 64 * 1024);
   });
 
+  it('forwards Range and hands back the 206 with its range headers', async () => {
+    let seenRange: string | undefined;
+    const started = await listen((req, res) => {
+      seenRange = req.headers.range;
+      res.writeHead(206, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Range': 'bytes 2-3/10',
+        'Content-Length': '2',
+        'Accept-Ranges': 'bytes',
+      });
+      res.end('23');
+    });
+    server = started.server;
+    const client = new AwbHttpClient(started.baseUrl, 'token');
+    const res = await client.fsDownload('proj', 'clip.mp4', 'bytes=2-3');
+    expect(seenRange).toBe('bytes=2-3');
+    expect(res.status).toBe(206);
+    expect(res.headers.get('content-range')).toBe('bytes 2-3/10');
+    expect(res.headers.get('content-length')).toBe('2');
+    expect(await res.text()).toBe('23');
+  });
+
   it('parses JSON error bodies on non-2xx without slurping 2xx bodies into memory', async () => {
     const started = await listen((_req, res) => {
       res.writeHead(404, { 'Content-Type': 'application/json' });

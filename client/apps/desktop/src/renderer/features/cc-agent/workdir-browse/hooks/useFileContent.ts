@@ -24,6 +24,8 @@ import {
   invalidateWorkdirCache,
   setCachedFileContent,
 } from '../lib/fileContentCache';
+import { isPlayableVideoPath } from '../lib/videoExt';
+import { isAwbRemoteHostId } from '../../../../../shared/awbProfile';
 
 const log = createLogger('useFileContent');
 
@@ -205,6 +207,12 @@ export function useFileContent(
           }
         };
 
+        if (isAwbRemoteHostId(remoteHostId) && isPlayableVideoPath(relPath)) {
+          // AWB 视频不整读、不落缓存:只取 stat,FileBodyView 按播放进度向 Server 要 Range。
+          const stat = await fileBrowserApiFor(deviceId).stat({ workdir, relPath, remoteHostId });
+          if (!cancelled) setState({ workdir, relPath, content: { kind: 'binary', stat } });
+          return;
+        }
         const result = await fileBrowserApiFor(deviceId).readFile({ workdir, relPath, remoteHostId });
         if (cancelled) return;
         if (result.ok) {

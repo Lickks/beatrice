@@ -43,6 +43,13 @@ function makeDeps(overrides: Partial<AwbMediaDeps> = {}): AwbMediaDeps {
     sshDownload: vi.fn(async (_workdir, _absPath, onChunk) => {
       await onChunk(new Uint8Array([1, 2, 3, 4]));
     }),
+    openRange: vi.fn(
+      async () =>
+        new Response(new Uint8Array([2, 3]), {
+          status: 206,
+          headers: { 'content-range': 'bytes 2-3/10', 'content-length': '2' },
+        }),
+    ),
     cacheEndpointId: vi.fn(() => 'awb:profile-a'),
     isContextCurrent: vi.fn(() => true),
     ...overrides,
@@ -117,6 +124,37 @@ describe('serveAwbRemoteMedia', () => {
     expect(response.status).toBe(403);
     expect(deps.personalDownload).not.toHaveBeenCalled();
     expect(deps.fetchToCache).not.toHaveBeenCalled();
+  });
+
+  it('streams a workspace video by range without caching the whole file', async () => {
+    const deps = makeDeps();
+    const video = 'xdt-file://local/?path=%2Fdata%2Foperators%2Falice%2Fworkspaces%2Fdefault%2Fvideo%2Fa.mp4';
+    const response = await serveAwbRemoteMedia(origin, video, 'bytes=2-3', deps);
+
+    expect(deps.openRange).toHaveBeenCalledWith('awb://default', 'video/a.mp4', 'bytes=2-3');
+    expect(deps.fetchToCache).not.toHaveBeenCalled();
+    expect(deps.downloadFile).not.toHaveBeenCalled();
+    expect(response.status).toBe(206);
+    expect(response.headers.get('content-type')).toBe('video/mp4');
+    expect(response.headers.get('content-range')).toBe('bytes 2-3/10');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([2, 3]));
+  });
+
+  it('streams audio outside the workspace through the personal-root channel', async () => {
+    const deps = makeDeps();
+    const scratch = '/data/operators/alice/home/tmp/s/a.mp3';
+    await serveAwbRemoteMedia(origin, `xdt-file://local/?path=${encodeURIComponent(scratch)}`, null, deps);
+    expect(deps.openRange).toHaveBeenCalledWith(null, scratch, null);
+    expect(deps.personalDownload).not.toHaveBeenCalled();
+  });
+
+  it('maps a missing streamed video to 404', async () => {
+    const deps = makeDeps({
+      openRange: vi.fn().mockRejectedValue(Object.assign(new Error('nope'), { code: 'FS_NOT_FOUND' })),
+    });
+    const video = 'xdt-file://local/?path=%2Fdata%2Foperators%2Falice%2Fworkspaces%2Fdefault%2Fgone.mp4';
+    const response = await serveAwbRemoteMedia(origin, video, null, deps);
+    expect(response.status).toBe(404);
   });
 
   it('rejects a Windows path, which is never on the Server', async () => {

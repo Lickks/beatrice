@@ -665,8 +665,9 @@ export class AwbHttpClient {
    * inside the operator's own personal root (chat-file fetch); the Server decides
    * whether it is in scope and answers `fs_path_escape` when it is not.
    */
-  fsDownload(workspace: string | null, path: string): Promise<Response> {
-    return this.downloadFrom('/fs/download', workspace, path);
+  /** `range` 原样转给节点(`bytes=a-b`),节点回 206 + Content-Range:播放视频按需分段取。 */
+  fsDownload(workspace: string | null, path: string, range?: string | null): Promise<Response> {
+    return this.downloadFrom('/fs/download', workspace, path, undefined, range);
   }
 
   /**
@@ -683,11 +684,12 @@ export class AwbHttpClient {
     workspace: string | null,
     path: string,
     signal?: AbortSignal,
+    range?: string | null,
   ): Promise<Response> {
     return this.withNodeRefresh(async () => {
       const query = new URLSearchParams(workspace ? { workspace, path } : { path });
       const res = await nodeRequestRaw(`${joinUrl(this.serverUrl, endpoint)}?${query}`, {
-        headers: this.authHeaders(),
+        headers: range ? { ...this.authHeaders(), Range: range } : this.authHeaders(),
         signal,
       });
       if (res.status < 200 || res.status >= 300) {
@@ -707,8 +709,7 @@ export class AwbHttpClient {
         res.raw.destroy();
         throw new AwbHttpError(message, code, res.status);
       }
-      const contentType = String(res.headers['content-type'] || 'application/octet-stream');
-      return responseFromIncoming(res.raw, res.status, contentType);
+      return responseFromIncoming(res.raw, res.status, res.headers);
     });
   }
 }
@@ -721,14 +722,19 @@ export class AwbHttpClient {
 function responseFromIncoming(
   incoming: http.IncomingMessage,
   status: number,
-  contentType: string,
+  incomingHeaders: http.IncomingHttpHeaders,
 ): Response {
   const nodeStream = incoming as unknown as import('node:stream').Readable;
   const webStream = nodeStreamToWeb(nodeStream);
-  return new Response(webStream, {
-    status,
-    headers: { 'Content-Type': contentType },
-  });
+  const headers: Record<string, string> = {
+    'Content-Type': String(incomingHeaders['content-type'] || 'application/octet-stream'),
+  };
+  // 分段下载靠这三个头把总长和本段位置带给 <video>。
+  for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+    const value = incomingHeaders[name];
+    if (typeof value === 'string') headers[name] = value;
+  }
+  return new Response(webStream, { status, headers });
 }
 
 function nodeStreamToWeb(stream: import('node:stream').Readable): ReadableStream<Uint8Array> {

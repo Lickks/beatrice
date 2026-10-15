@@ -234,6 +234,22 @@ export async function awbPersonalStatWithContext(
   };
 }
 
+/**
+ * 按 Range 打开 Server 上的文件,直接把节点响应(200/206 + 网络流)交回调用方。
+ * `workdir` 为 null 时 `path` 是工作区外、个人根内的绝对路径。
+ */
+export async function awbOpenRangeWithContext(
+  context: BoundAwbFsContext,
+  workdir: string | null,
+  path: string,
+  range: string | null,
+): Promise<Response> {
+  assertBoundAwbFsContextCurrent(context);
+  if (workdir === null) return context.client.fsDownload(null, path, range);
+  const scope = awbWorkdirScope(workdir);
+  return context.client.fsDownload(scope.workspace, awbRpcPath(scope, path), range);
+}
+
 export async function awbPersonalDownloadWithContext(
   context: BoundAwbFsContext,
   absPath: string,

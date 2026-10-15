@@ -113,6 +113,9 @@ import { MarkdownDiffBlock } from './MarkdownDiffBlock';
 import { MarkdownMermaidBlock } from './MarkdownMermaidBlock';
 import { TextLightbox } from './TextLightbox';
 import { ModelLightbox } from './ModelLightbox';
+import { VideoLightbox } from './VideoLightbox';
+import { ChatVideoView } from './ChatVideoView';
+import { isManagedMarkdownVideoUrl, isVideoMediaUrl, markdownMediaFilename } from './markdownMedia';
 import { useFileChipContextMenu } from './useFileChipContextMenu';
 import {
   isHtmlFilePath,
@@ -286,8 +289,8 @@ const WINDOWS_ABSOLUTE_HREF_RE = /^[A-Za-z]:[\\/]/;
 const CODEX_GENERATED_IMAGE_PLACEHOLDER = 'attachment://generated-image';
 
 // react-markdown's defaultUrlTransform whitelists only http(s)/ircs/mailto/xmpp
-// and strips everything else to "" (broken <img>). We render local-cache images
-// via the privileged xdt-image:// and xdt-file:// schemes registered in main.
+// and strips everything else to "" (broken <img>). We render local-cache media
+// via the privileged xdt-image:// / xdt-video:// and xdt-file:// schemes registered in main.
 // beatrice:// (+ 历史 cindy:// / xdt-maker://) is our internal deep-link protocol (session /
 // project navigation), handled in-renderer by the <a> onClick below — must pass
 // through unsanitized so href reaches the click handler intact.
@@ -295,6 +298,7 @@ const trustedUrlTransform: UrlTransform = (url, key) => {
   if (
     (key === 'src' && url === CODEX_GENERATED_IMAGE_PLACEHOLDER) ||
     url.startsWith('xdt-image://') ||
+    url.startsWith('xdt-video://') ||
     url.startsWith('cindy-media://') ||
     url.startsWith('xdt-file://') ||
     url.startsWith('xdt-audio://') ||
@@ -1368,8 +1372,10 @@ async function activateResolvedLocalTarget(
     toast.error(i18n.t('chat.remoteFile.outsideWorkdir'));
     return;
   }
-  if (target.localKind === 'image') {
-    const localUrl = toLocalFileUrl(target.absPath);
+  // 图片和视频同一条路:本地直接开大图 / 大屏,远程改写成按需取字节的地址(视频按
+  // Range 边播边取),由 lightbox 宿主按扩展名选 ImageLightbox / VideoLightbox。
+  const localUrl = toLocalFileUrl(target.absPath);
+  if (target.localKind === 'image' || isVideoMediaUrl(localUrl)) {
     if (!remoteOrigin) {
       setLightboxSrc(localUrl);
       return;
@@ -1752,6 +1758,18 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           workingDir,
           allowPrivilegedLinks,
         );
+        if (isManagedMarkdownVideoUrl(normalized)) {
+          // 远程会话里视频地址指向 Server / 远端机器,先按来源改写到 cindy-remote-media://
+          // 再交给 ChatVideoView(与下面的图片分支同一条改写路径)。
+          return (
+            <ChatVideoView
+              src={rewriteToRemoteMediaOrigin(normalized, remoteMediaOrigin)}
+              filename={markdownMediaFilename(normalized, alt)}
+              variant="tool-output"
+              sessionId={currentSessionId}
+            />
+          );
+        }
         const imageProps = { ...props };
         delete (imageProps as Record<string, unknown>)[RAW_LOCAL_IMAGE_SRC_PROP];
         return (
@@ -1930,9 +1948,12 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           {renderedContent}
         </ReactMarkdown>
       )}
-      {lightboxSrc && (
-        <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
-      )}
+      {lightboxSrc &&
+        (isVideoMediaUrl(lightboxSrc) ? (
+          <VideoLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+        ) : (
+          <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+        ))}
       {/* ADR-4: triggerRef intentionally omitted — markdown links rendered by
           react-markdown have no stable button ref; TextLightbox falls back
           to document.body focus on close, which matches F1 spec (focus

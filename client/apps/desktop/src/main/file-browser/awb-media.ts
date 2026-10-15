@@ -5,6 +5,7 @@ import { extractMediaPathQuery } from '../../shared/remoteMediaUrl.js';
 import { toWorkdirRel } from '../../shared/workdirPath.js';
 import {
   awbDownloadFileWithContext,
+  awbOpenRangeWithContext,
   awbPersonalDownloadWithContext,
   awbPersonalStatWithContext,
   awbStatWithContext,
@@ -30,6 +31,8 @@ export interface AwbMediaDeps {
   /** 工作区外、个人根内的绝对路径;个人根之外由 Server 拒绝。 */
   personalStat: (absPath: string) => Promise<MediaStat>;
   personalDownload: (absPath: string, onChunk: OnChunk) => Promise<void>;
+  /** 按 Range 直取节点字节;workdir 为 null 时 path 是个人根内的绝对路径。 */
+  openRange: (workdir: string | null, path: string, range: string | null) => Promise<Response>;
   /** SSH 项目那台机器上的绝对路径(经 Server 的 ssh_fs_* 转发)。 */
   sshStat: (workdir: string, absPath: string) => Promise<MediaStat>;
   sshDownload: (workdir: string, absPath: string, onChunk: OnChunk) => Promise<void>;
@@ -46,6 +49,7 @@ function defaultDeps(): AwbMediaDeps {
       awbDownloadFileWithContext(context, workdir, relPath, onChunk),
     personalStat: (absPath) => awbPersonalStatWithContext(context, absPath),
     personalDownload: (absPath, onChunk) => awbPersonalDownloadWithContext(context, absPath, onChunk),
+    openRange: (workdir, p, range) => awbOpenRangeWithContext(context, workdir, p, range),
     sshStat: (workdir, absPath) => sshStatAbs(workdir, absPath),
     sshDownload: async (workdir, absPath, onChunk) => {
       await sshDownloadFileAbs(workdir, absPath, onChunk);
@@ -63,6 +67,23 @@ interface MediaSource {
   relPath: string;
   stat: () => Promise<MediaStat>;
   download: (onChunk: OnChunk) => Promise<void>;
+  /** 有它的来源,音视频按播放器的 Range 直取,不整段落缓存。 */
+  openRange?: (range: string | null) => Promise<Response>;
+}
+
+/** 节点的 200/206 原样转给播放器,只把 Content-Type 换成真实媒体类型。 */
+async function streamFromSource(
+  openRange: NonNullable<MediaSource['openRange']>,
+  mime: string,
+  rangeHeader: string | null,
+): Promise<Response> {
+  const upstream = await openRange(rangeHeader);
+  const headers: Record<string, string> = { 'Content-Type': mime, 'Accept-Ranges': 'bytes' };
+  for (const name of ['content-length', 'content-range']) {
+    const value = upstream.headers.get(name);
+    if (value) headers[name] = value;
+  }
+  return new Response(upstream.body, { status: upstream.status, headers });
 }
 
 /** stat 失败直接抛给调用方,由它决定换下一个来源还是报错。 */
@@ -72,6 +93,9 @@ async function serveFromSource(
   rangeHeader: string | null,
   deps: AwbMediaDeps,
 ): Promise<Response> {
+  if (source.openRange && /^(video|audio)\//.test(mime)) {
+    return streamFromSource(source.openRange, mime, rangeHeader);
+  }
   const stat = await source.stat();
   if (stat.type !== 'file') return new Response(null, { status: 404 });
   const cachePath = await deps.fetchToCache(
@@ -125,6 +149,7 @@ function personalSource(absPath: string, deps: AwbMediaDeps): MediaSource {
     relPath: absPath,
     stat: () => deps.personalStat(absPath),
     download: (onChunk) => deps.personalDownload(absPath, onChunk),
+    openRange: (range) => deps.openRange(null, absPath, range),
   };
 }
 
@@ -151,6 +176,7 @@ export async function serveAwbRemoteMedia(
         relPath,
         stat: () => deps.stat(origin.workdir, relPath),
         download: (onChunk) => deps.downloadFile(origin.workdir, relPath, onChunk),
+        openRange: (range) => deps.openRange(origin.workdir, relPath, range),
       }
     : personalSource(absPath, deps);
   try {

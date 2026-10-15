@@ -13,6 +13,7 @@
  *   - text + plain          → preview: bare <pre> (no highlighting)
  *                             edit:    PlaintextEditor (CodeMirror plain 主题)
  *   - binary image          → ImagePreview
+ *   - binary video (AWB)    → VideoPreview,按 Range 从 Server 边播边取
  *   - binary other          → UnrenderablePlaceholder
  *   - error                 → simple error card
  *
@@ -46,6 +47,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Save, Table2 } from 'lucide-react';
@@ -83,6 +85,8 @@ import { OpenInSystemActions } from './OpenInSystemActions';
 import { isDrawioPath } from './lib/drawioExt';
 import { isImagePath } from './lib/imageExt';
 import { isPdfPath } from './lib/pdfExt';
+import { isPlayableVideoPath } from './lib/videoExt';
+import { rewriteToRemoteMediaOrigin } from '../../../../shared/remoteMediaUrl';
 import { shouldConsumeStaleSearchJump } from './lib/fileSelectionParams';
 import {
   createMarkdownAutosave,
@@ -830,6 +834,19 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   }
 
   if (content.kind === 'binary') {
+    if (imageRemoteOrigin?.kind === 'awb' && isPlayableVideoPath(content.stat.relPath)) {
+      // AWB 视频不整读也不落缓存:按播放进度向 Server 要 Range(见 useFileContent)。
+      return (
+        <VideoPreview
+          src={rewriteToRemoteMediaOrigin(
+            toLocalFileUrl(resolveLocalPath(content.stat.relPath, workdir)),
+            imageRemoteOrigin,
+          )}
+          workdir={workdir}
+          stat={content.stat}
+        />
+      );
+    }
     if (remoteHostId || deviceId) {
       // remote:ImagePreview / PdfPreview 靠 xdt-file:// 读本机路径,远端文件读
       // 不到;统一走占位卡(P4 计划经 file-service 拉字节落本地缓存后解禁)。
@@ -1269,6 +1286,66 @@ function CachedFileView({
   );
 }
 
+/**
+ * 视频预览:播放器 flex-1 自适应,文件信息 + 操作 shrink-0 固定(min-h-0 + overflow-hidden
+ * 防大视频撑破 flex 边界)。src 是本机缓存副本(xdt-file://)或远程按 Range 取的
+ * cindy-remote-media://,两者都能拖进度条。容器放行但编码 Chromium 不支持(典型:HEVC
+ * .mov)→ onError 回落占位卡走系统播放器。
+ */
+function VideoPreview({
+  src,
+  workdir,
+  stat,
+  localCopyPath,
+  actions,
+}: {
+  src: string;
+  workdir: string;
+  stat: { relPath: string; size: number; mtimeMs: number };
+  localCopyPath?: string;
+  actions?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (failed) {
+    return (
+      <UnrenderablePlaceholder
+        workdir={workdir}
+        relPath={stat.relPath}
+        size={stat.size}
+        mtimeMs={stat.mtimeMs}
+        remote
+        localCopyPath={localCopyPath}
+      />
+    );
+  }
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-8 py-6">
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
+        <video
+          controls
+          className="min-h-0 min-w-0 max-h-full max-w-full rounded-lg bg-black"
+          src={src}
+          onError={() => setFailed(true)}
+        />
+      </div>
+      <div className="shrink-0 text-xs text-[var(--cmd-palette-item-meta)]">
+        {basename(stat.relPath)}
+        {stat.size > 0 && (
+          <>
+            {' · '}
+            {formatBytes(stat.size)}
+            {' · '}
+            {t('ccAgent.workdirBrowse.unrenderable.modifiedAt', { time: formatMtime(stat.mtimeMs) })}
+          </>
+        )}
+      </div>
+      {actions}
+    </div>
+  );
+}
+
 /** CachedFileView 的正文体:按类型分派预览(文本/图片/PDF/视频/占位卡)。 */
 function CachedFileBody({
   workdir,
@@ -1287,13 +1364,9 @@ function CachedFileBody({
   /** 缓存副本超 READ_CACHED 32MB 显示上限被截断:顶部提示,别让局部当全量。 */
   const [textTruncated, setTextTruncated] = useState(false);
   const [probed, setProbed] = useState(false);
-  // 容器被协议放行但轨道编码 Chromium 不支持(典型:HEVC .mov)→ <video>
-  // onError,回落占位卡走系统播放器。
-  const [videoFailed, setVideoFailed] = useState(false);
   const isImg = isImagePath(stat.relPath);
   const isPdf = isPdfPath(stat.relPath);
-  // Chromium 可原生播放的视频容器;其余视频格式落占位卡走系统播放器。
-  const isVideo = /\.(mp4|m4v|mov|webm)$/i.test(stat.relPath);
+  const isVideo = isPlayableVideoPath(stat.relPath);
   // 载入缓存副本(读盘 + IPC + 首次渲染)对 30MB 级文本是秒级的,同样走
   // 延迟门控 loading:小文件保持空白零跳变,大文件超阈值后浮现 spinner。
   const showLoading = useDelayedFlag(!probed && !isImg && !isPdf);
@@ -1302,7 +1375,6 @@ function CachedFileBody({
     setText(null);
     setTextTruncated(false);
     setProbed(false);
-    setVideoFailed(false);
     if (isImg || isPdf || isVideo) return;
     let cancelled = false;
     void window.electronAPI.fileBrowser.readCached({ cachePath }).then((res) => {
@@ -1325,44 +1397,14 @@ function CachedFileBody({
     return <PdfPreview workdir={cacheDir} relPath={cacheBase} size={stat.size} mtimeMs={stat.mtimeMs} />;
   }
   if (isVideo) {
-    if (videoFailed) {
-      return (
-        <UnrenderablePlaceholder
-          workdir={workdir}
-          relPath={stat.relPath}
-          size={stat.size}
-          mtimeMs={stat.mtimeMs}
-          remote
-          localCopyPath={cachePath}
-        />
-      );
-    }
-    // 布局对齐 ImagePreview:播放器 flex-1 自适应,元信息 + 系统打开按钮
-    // shrink-0 固定(min-h-0 + overflow-hidden 防大视频撑破 flex 边界)。
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-8 py-6">
-        <div className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
-          {/* 缓存副本是本地文件,xdt-file:// range 流式,2GB 也可拖进度条 */}
-          <video
-            controls
-            className="min-h-0 min-w-0 max-h-full max-w-full rounded-lg bg-black"
-            src={toLocalFileUrl(cachePath)}
-            onError={() => setVideoFailed(true)}
-          />
-        </div>
-        <div className="shrink-0 text-xs text-[var(--cmd-palette-item-meta)]">
-          {basename(stat.relPath)}
-          {stat.size > 0 && (
-            <>
-              {' · '}
-              {formatBytes(stat.size)}
-              {' · '}
-              {t('ccAgent.workdirBrowse.unrenderable.modifiedAt', { time: formatMtime(stat.mtimeMs) })}
-            </>
-          )}
-        </div>
-        <OpenInSystemActions absPath={cachePath} folderPath={cacheDir} className="shrink-0" />
-      </div>
+      <VideoPreview
+        src={toLocalFileUrl(cachePath)}
+        workdir={workdir}
+        stat={stat}
+        localCopyPath={cachePath}
+        actions={<OpenInSystemActions absPath={cachePath} folderPath={cacheDir} className="shrink-0" />}
+      />
     );
   }
   if (text !== null) {

@@ -378,6 +378,18 @@ class DownloadTests(unittest.TestCase):
         other = self._download(self.bob_token, "private/secret.bin")
         self.assertEqual(other.status_code, 404, other.text)
 
+    def test_download_honors_range_for_streamed_media(self) -> None:
+        # 桌面播放工作区视频时按 Range 分段取，拖进度条不用整段下完。
+        self.assertEqual(self._upload(self.alice_token, "clip.mp4", b"0123456789").status_code, 200)
+        response = self.client.get(
+            "/fs/download",
+            headers={**self._headers(self.alice_token), "Range": "bytes=2-5"},
+            params={"workspace": "proj", "path": "clip.mp4"},
+        )
+        self.assertEqual(response.status_code, 206, response.text)
+        self.assertEqual(response.content, b"2345")
+        self.assertEqual(response.headers["content-range"], "bytes 2-5/10")
+
     def _op_put(self, token: str, path: str, content: bytes, *, workspace: str | None = None, overwrite: bool = False):
         data = {"path": path, "overwrite": "true" if overwrite else "false"}
         if workspace:

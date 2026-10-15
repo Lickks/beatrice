@@ -8,7 +8,7 @@ import { FileTypeIcon } from '@/components/ui/file-type-icon';
  *
  * 交互:
  *   - 左键 → 与正文文件链接同策(对齐 MarkdownRenderer activateResolvedLocalTarget):
- *     可识别文件直接在 Cindy 内打开——文本/代码 → TextLightbox,图片 → ImageLightbox,
+ *     可识别文件直接在 Cindy 内打开——文本/代码 → TextLightbox,图片 → ImageLightbox,视频 → VideoLightbox,
  *     glb/gltf → ModelLightbox;其余(xlsx / pdf 等)交系统默认应用(远程会话取回
  *     缓存副本再打开)。
  *   - 右键 → 共享文件 chip 菜单(复制 / 路径 / 定位 / 打开方式…),与聊天里其它
@@ -52,6 +52,8 @@ import { useFileChipContextMenu } from './useFileChipContextMenu';
 import { ImageLightbox } from './ImageLightbox';
 import { TextLightbox } from './TextLightbox';
 import { ModelLightbox } from './ModelLightbox';
+import { VideoLightbox } from './VideoLightbox';
+import { isVideoMediaUrl } from './markdownMedia';
 
 function formatArtifactSummaryValue(summary: DocumentArtifactMetadata['summary']): number | string {
   if (!summary || summary.kind !== 'bytes') return summary?.value ?? '';
@@ -248,8 +250,8 @@ function GeneratedFileChip({ file }: { file: GeneratedFileRef }) {
   // shouldOpenTextLightboxForOrigin:本地 openPath、远程取回缓存副本,均含失败 toast。
   const open = async (): Promise<void> => {
     const kind = classifyMarkdownHref(file.path);
-    if (kind === 'image-local') {
-      const localUrl = toLocalFileUrl(file.path);
+    const localUrl = toLocalFileUrl(file.path);
+    if (kind === 'image-local' || isVideoMediaUrl(localUrl)) {
       if (!remoteOrigin) {
         setLightboxSrc(localUrl);
         return;
@@ -343,7 +345,12 @@ function GeneratedFileChip({ file }: { file: GeneratedFileRef }) {
         )}
       </button>
       {ctxMenu.menu}
-      {lightboxSrc && <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />}
+      {lightboxSrc &&
+        (isVideoMediaUrl(lightboxSrc) ? (
+          <VideoLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+        ) : (
+          <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+        ))}
       {textLightboxOpen && (
         <TextLightbox
           filePath={file.path}
