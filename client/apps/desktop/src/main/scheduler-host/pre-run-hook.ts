@@ -8,6 +8,9 @@
  *     脚本可读可不读。
  *   - exit 0 → 放行本轮;exit 2 → 跳过本轮;其它退出码 / 超时 / spawn 失败 →
  *     fail-closed 阻止本轮并记录失败，避免前置检查异常时绕过闸门。
+ *   - `awb://` 工作区执行前先经 Server 做 shell 语法检查(`-n`,只解析不执行):
+ *     shell 的语法错误退出码恰好也是 2,不预检会把"引号没配平"之类的命令错误当成
+ *     正常跳过，任务悄悄停摆。保存任务时同样检查(assertPreRunHookCommandSyntax)。
  *   - 超时**仅在显式配置 timeoutMs 时生效**,未配置 = 不限时(产品决策:
  *     不设默认超时;代价是 hook 卡死会阻塞该轮 fire,由配置方自担)。
  *
@@ -19,7 +22,7 @@
 
 import { spawn } from 'node:child_process';
 import type { PreRunHookRunResult } from '@cindy/maker-scheduler';
-import { parseSshProjectWorkingDir } from '../../shared/awbProfile';
+import { parseAwbWorkdirParts, parseSshProjectWorkingDir } from '../../shared/awbProfile';
 import { capAppend as capAppendBase, killProcessTree } from './proc-util';
 import os from 'node:os';
 
@@ -96,6 +99,51 @@ export function buildSkipResultText(hook: PreRunHookResult): string {
 function firstLine(text: string): string {
   const line = text.split(/\r?\n/, 1)[0] ?? '';
   return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+}
+
+/**
+ * `awb://` 工作区里前置检查命令的 shell 语法错误(Server `workspace_exec_syntax`,
+ * 与执行同一个 shell 的 `-n`,只解析不执行)。返回 shell 的报错文本;语法正确或没法
+ * 检查(未登录 AWB / 连不上 / 旧 Server 没有这个方法 / 检查本身超时)返回 undefined,
+ * 交给真实执行按原协议处理。
+ */
+export async function findAwbShellSyntaxError(
+  command: string,
+  cwd: string,
+): Promise<string | undefined> {
+  const { getAwbHttpClientOrNull } = await import('../awb/ipc.js');
+  const client = getAwbHttpClientOrNull();
+  if (!client) return undefined;
+  const { workspace, rel } = parseAwbWorkdirParts(cwd);
+  try {
+    const result = await client.rpc<{
+      exitCode?: number;
+      stderr?: string;
+      timedOut?: boolean;
+      spawnError?: string;
+    }>('workspace_exec_syntax', { workspace, cmd: command, cwd: rel || undefined });
+    const code = result?.exitCode;
+    if (typeof code !== 'number' || code <= 0 || result.timedOut || result.spawnError) {
+      return undefined;
+    }
+    return result.stderr?.trim() || `shell -n exited with code ${code}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 保存任务前校验前置检查命令;`awb://` 工作区里语法错误直接拒绝保存。 */
+export async function assertPreRunHookCommandSyntax(
+  command: string,
+  workingDir: string | undefined,
+): Promise<void> {
+  if (!(workingDir ?? '').trim().startsWith('awb://')) return;
+  const syntaxError = await findAwbShellSyntaxError(command, workingDir ?? '');
+  if (syntaxError) {
+    throw new Error(
+      `invalid pre-run hook configuration: shell syntax error in command: ${firstLine(syntaxError)}`,
+    );
+  }
 }
 
 /** 显式配置的正数才启用超时;未传 / 非法 / ≤0 → undefined(不限时)。 */
@@ -284,7 +332,6 @@ async function executeAwbPreRunHook(
   startedAt: number,
 ): Promise<PreRunHookResult> {
   const { getAwbHttpClientOrNull } = await import('../awb/ipc.js');
-  const { parseAwbWorkdirParts } = await import('../../shared/awbProfile.js');
   const client = getAwbHttpClientOrNull();
   if (!client) {
     return {
@@ -299,6 +346,22 @@ async function executeAwbPreRunHook(
       timedOut: false,
       aborted: false,
       spawnError: 'AWB session not configured',
+    };
+  }
+  const syntaxError = await findAwbShellSyntaxError(input.command, input.cwd ?? '');
+  if (syntaxError) {
+    return {
+      status: 'failed',
+      decision: 'block',
+      exitCode: null,
+      durationMs: Date.now() - startedAt,
+      stdout: '',
+      stderr: capAppendBase('', syntaxError, OUTPUT_CAP),
+      stdoutTruncated: false,
+      stderrTruncated: syntaxError.length > OUTPUT_CAP,
+      timedOut: false,
+      aborted: false,
+      error: `shell syntax error in command: ${firstLine(syntaxError)}`,
     };
   }
   const { workspace, rel } = parseAwbWorkdirParts(input.cwd ?? '');

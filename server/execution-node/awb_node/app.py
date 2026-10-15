@@ -84,6 +84,7 @@ SLOW_RPC_METHODS = frozenset({
     "worktree_create",
     "worktree_remove",
     "workspace_exec",
+    "workspace_exec_syntax",
     "workspace_delete",
     "fs_tree",
     "fs_grep",

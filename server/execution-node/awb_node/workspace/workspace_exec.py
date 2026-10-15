@@ -61,7 +61,10 @@ def resolve_exec_cwd(workspace_root: Path, rel: str, personal_root: Path) -> Pat
     return target
 
 
-def _shell_argv(cmd_line: str) -> list[str]:
+def _shell_argv(cmd_line: str, *, syntax_only: bool = False) -> list[str]:
+    if syntax_only:
+        # 与真实执行同一个 shell，`-n` 只解析不执行。
+        return [pick_shell(), "-n", "-c", cmd_line]
     if sys.platform == "win32":
         return ["cmd.exe", "/d", "/s", "/c", f"chcp 65001 >nul && {cmd_line}"]
     return [pick_shell(), "-c", cmd_line]
@@ -99,8 +102,14 @@ def run_workspace_command(
     cmd_line: str,
     *,
     rel_cwd: str = "",
+    syntax_only: bool = False,
 ) -> dict[str, Any]:
-    """Run one shell command in the operator workspace. Never raises for spawn/timeout."""
+    """Run one shell command in the operator workspace. Never raises for spawn/timeout.
+
+    ``syntax_only``: 只让 shell 解析命令（``-n``），不执行；语法错误时退出码非 0、
+    报错在 stderr。定时任务前置检查保存前和运行前用它把写错的命令拦下，否则 shell
+    语法错误的退出码 2 会被当成「跳过本轮」。
+    """
     started = time.monotonic()
     line = (cmd_line or "").strip()
     if not line:
@@ -137,7 +146,7 @@ def run_workspace_command(
         home_dir=ident.home_dir,
     )
     env["PATH"] = resolve_operator_path(settings, operator, engine="claude")
-    argv = _shell_argv(line)
+    argv = _shell_argv(line, syntax_only=syntax_only)
     cwd_s = str(cwd)
 
     try:

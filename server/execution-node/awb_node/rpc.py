@@ -118,6 +118,7 @@ class RpcRouter:
             "workspace_delete": self.workspace_delete,
             "workspace_get": self.workspace_get,
             "workspace_exec": self.workspace_exec,
+            "workspace_exec_syntax": self.workspace_exec_syntax,
             "review_evidence": self.review_evidence,
             "git_status": self.git_status,
             "git_check_ignore": self.git_check_ignore,
@@ -548,6 +549,28 @@ class RpcRouter:
             root,
             cmd,
             rel_cwd=rel,
+        )
+
+    def workspace_exec_syntax(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """只做语法检查的 workspace_exec：同一个 shell 以 ``-n`` 解析命令，不执行。
+
+        单开方法而不是给 workspace_exec 加开关：旧 Server 不认开关会把命令真跑一遍，
+        不认方法只会报错，桌面据此按「没法检查」处理。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node.workspace.workspace_exec import run_workspace_command
+
+        cmd = str(params.get("cmd") or "")
+        rel = str(params.get("cwd") or "")
+        root = self._workspace_root(ctx, params)
+        return run_workspace_command(
+            self.settings,
+            ctx.operator,
+            root,
+            cmd,
+            rel_cwd=rel,
+            syntax_only=True,
         )
 
     def review_evidence(self, ctx: AuthContext, params: dict[str, Any]) -> Any:

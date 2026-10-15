@@ -85,6 +85,7 @@ CP `admin_*` RPC 分组：
 | `workspace_get` | `name` 或 `id` | 工作区详情 |
 | `workspace_delete` | `name` 或 `id`, `confirm_name` | 永久删除自己的工作区（账本行 + 磁盘目录）。`confirm_name` 必须与工作区名全等；`default` 拒绝删除 |
 | `workspace_exec` | `workspace`, `cmd`, `cwd?` | 工作区内一次性命令 |
+| `workspace_exec_syntax` | `workspace`, `cmd`, `cwd?` | 同 `workspace_exec` 的 shell 只解析不执行（`-n`），退出码非 0 即语法错误 |
 | `git_status` | `workspace`, `cwd?` / `path?` | 文件树 git 装饰：`{is_git_repo, files:[{path,kind}], truncated}`。kind 为 untracked/added/modified/deleted/renamed。不含 diff |
 | `git_check_ignore` | `workspace`, `paths`，`cwd?` / `path?` | 文件树 gitignore 置灰：对已列出的相对路径跑 `git check-ignore`，返回 `{paths, truncated}`。失败空列表 |
 | `review_evidence` | `workspace`, `cwd?` / `path?` | 桌面「审查」第一眼的 git 证据（status + 带上限 diff，已脱敏）；工作树会话传 `.beatrice-worktrees/<name>` |

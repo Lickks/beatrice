@@ -164,6 +164,60 @@ class WorkspaceExecPureTests(unittest.TestCase):
         self.assertLess(len(result["stdout"]), 70 * 1024)
         self.assertIn("truncated", result["stdout"])
 
+    def _run_syntax_only(self, cmd: str) -> tuple[dict, list[str]]:
+        """syntax_only 走真实 shell（spawn 换成直接 Popen 传入的 argv）。"""
+        op = type(
+            "Op",
+            (),
+            {
+                "isolation_mode": "os_user_sandbox",
+                "personal_root": str(self.personal),
+                "home_dir": str(self.personal / "home"),
+                "unix_user": "awb_test",
+                "unix_uid": 30001,
+                "unix_gid": 30001,
+            },
+        )()
+        from unittest import mock
+
+        identity = type(
+            "Identity",
+            (),
+            {"unix_user": "awb_test", "unix_uid": 30001, "unix_gid": 30001, "home_dir": self.personal / "home"},
+        )()
+        seen: list[str] = []
+
+        def _spawn(_settings, _op, argv, **kwargs):
+            seen.extend(argv)
+            return subprocess.Popen(
+                argv,
+                cwd=kwargs["cwd"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+        with (
+            mock.patch("awb_node.workspace.workspace_exec.operator_identity", return_value=identity),
+            mock.patch("awb_node.workspace.workspace_exec.resolve_operator_path", return_value="/usr/bin:/bin"),
+            mock.patch("awb_node.workspace.workspace_exec.spawn_as_operator", side_effect=_spawn),
+        ):
+            result = run_workspace_command(Settings(), op, self.root, cmd, syntax_only=True)
+        return result, seen
+
+    def test_syntax_only_parses_without_running(self) -> None:
+        result, argv = self._run_syntax_only("touch ran-marker")
+        self.assertEqual(argv[1:3], ["-n", "-c"])
+        self.assertEqual(result["exitCode"], 0)
+        self.assertFalse((self.root / "ran-marker").exists())
+
+    def test_syntax_only_reports_syntax_error(self) -> None:
+        result, _ = self._run_syntax_only('echo "unterminated; exit 0')
+        self.assertNotEqual(result["exitCode"], 0)
+        self.assertFalse(result["timedOut"])
+        self.assertNotIn("spawnError", result)
+        self.assertTrue(result["stderr"].strip())
+
     def test_timeout_kills_command(self) -> None:
         from unittest import mock
 
@@ -199,6 +253,53 @@ class WorkspaceExecRpcTests(unittest.TestCase):
         )
         self.assertEqual(result["exitCode"], -1)
         self.assertEqual(result["spawnError"], "empty command")
+
+    def test_rpc_syntax_check_does_not_run_command(self) -> None:
+        from unittest import mock
+
+        seen: list[list[str]] = []
+
+        def _spawn(_settings, _op, argv, **kwargs):
+            seen.append(list(argv))
+            return subprocess.Popen(
+                argv,
+                cwd=kwargs["cwd"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+        with (
+            mock.patch(
+                "awb_node.workspace.workspace_exec.operator_identity",
+                return_value=type(
+                    "Identity",
+                    (),
+                    {
+                        "unix_user": "awb_alice",
+                        "unix_uid": 30001,
+                        "unix_gid": 30001,
+                        "home_dir": Path(self.operator.personal_root) / "home",
+                    },
+                )(),
+            ),
+            mock.patch("awb_node.workspace.workspace_exec.spawn_as_operator", side_effect=_spawn),
+        ):
+            ok = self.router.dispatch(
+                self.ctx,
+                "workspace_exec_syntax",
+                {"workspace": "project", "cmd": "touch acc-ran"},
+            )
+            bad = self.router.dispatch(
+                self.ctx,
+                "workspace_exec_syntax",
+                {"workspace": "project", "cmd": "if true; then echo x"},
+            )
+        self.assertEqual(ok["exitCode"], 0)
+        self.assertFalse((Path(self.workspace.path) / "acc-ran").exists())
+        self.assertNotEqual(bad["exitCode"], 0)
+        self.assertTrue(bad["stderr"].strip())
+        self.assertTrue(all(argv[1:3] == ["-n", "-c"] for argv in seen))
 
     def test_rpc_echo(self) -> None:
         from unittest import mock
