@@ -14,8 +14,9 @@ import {
   withSshUploadEnabled,
 } from './desktop.mjs';
 
-/** 两个引擎的模型目录里都有、出字快的模型。 */
+/** Claude 模型目录里出字快的模型；Codex 的目录里没有它，用默认模型。 */
 const FAST_MODEL = 'glm-5.3-flash';
+const slow = { timeout: 360_000 };
 let page;
 let n;
 let WS;
@@ -66,7 +67,7 @@ const draftOf = (kind) => (kind === 'AWB' ? {} : { worktree: null });
 async function startSession(project, engine, text, { draft = {}, permission = '完全访问' } = {}) {
   await openNewDraftForProject(page, project, draft);
   await chooseEngine(page, engine);
-  await chooseModel(page, FAST_MODEL);
+  if (engine === 'Claude') await chooseModel(page, FAST_MODEL);
   await choosePermission(page, permission);
   await sendChatMessage(page, text);
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
@@ -84,14 +85,18 @@ async function typeInComposer(text) {
   await editor.type(text);
 }
 
-/** 等会话这一轮跑完；期间出现审批卡就点「允许一次」（计划批准后的权限档不归本用例管）。 */
+/** 等会话这一轮跑完；期间出现审批卡就点「允许一次」（计划批准后的权限档不归本用例管）。
+ * 批准计划、允许工具后到接着跑之间「运行中」会短暂消失，连续 10 秒不在跑才算跑完。 */
 async function waitIdleAllowing(id, timeoutMs = 240_000) {
-  const idle = sessionRow(page, id).getByRole('img', { name: '运行中' });
+  const running = sessionRow(page, id).getByRole('img', { name: '运行中' });
   const deadline = Date.now() + timeoutMs;
+  let idleSince = null;
   while (Date.now() < deadline) {
     const allow = page.getByRole('button', { name: '允许一次' });
     if (await allow.count()) await press(allow.first()).catch(() => {});
-    if (!(await idle.count())) return;
+    if (await running.count()) idleSince = null;
+    else if (idleSince === null) idleSince = Date.now();
+    else if (Date.now() - idleSince >= 10_000) return;
     await page.waitForTimeout(1000);
   }
   throw new Error(`${timeoutMs / 1000} 秒内会话 ${id} 没跑完`);
@@ -106,7 +111,7 @@ async function readProjectFile(kind, project, rel) {
 }
 
 for (const kind of ['AWB', 'SSH']) {
-  test(acc.case('D-81', `计划卡里改过计划再批准，不弹「保存失败」，agent 按改过的计划执行（${kind} 项目）`), async () => {
+  test(acc.case('D-81', `计划卡里改过计划再批准，不弹「保存失败」，agent 按改过的计划执行（${kind} 项目）`), slow, async () => {
     const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
     const name = `${accName('plan')}.txt`;
     const token = accName('beta');
@@ -116,8 +121,9 @@ for (const kind of ['AWB', 'SSH']) {
 
     const id = await startSession(project, 'Claude', 'acc：请只回复 OK', { draft: draftOf(kind) });
     await waitSessionIdle(page, id);
+    // 输入框里单独一个 /plan 回车 = 开关计划模式（不发消息）。
     await typeInComposer('/plan');
-    await page.getByText('计划模式', { exact: true }).first().click();
+    await page.keyboard.press('Enter');
     await page.getByRole('button', { name: '退出计划模式' }).first().waitFor({ timeout: 10_000 });
     await sendChatMessage(page, `请为这件事出一个计划提交给我审阅，批准前不要动手：在${where}创建文件 ${name}，内容只有一行 alpha。`);
 
@@ -130,8 +136,14 @@ for (const kind of ['AWB', 'SSH']) {
     assert.equal(await page.getByText(/^保存失败/).count(), 0, '编辑计划后不应弹「保存失败」');
 
     await press(page.getByRole('button', { name: '批准计划并开始编码' }).first());
-    await waitIdleAllowing(id);
-    const content = await readProjectFile(kind, project, name);
+    // 等文件第一次写出来就核对内容（先写 alpha 再改也会在这里被抓到）。
+    let content = null;
+    for (const deadline = Date.now() + 240_000; content === null && Date.now() < deadline;) {
+      const allow = page.getByRole('button', { name: '允许一次' });
+      if (await allow.count()) await press(allow.first()).catch(() => {});
+      await page.waitForTimeout(1000);
+      content = await readProjectFile(kind, project, name);
+    }
     assert.ok(content?.includes(token), `应按改过的计划写出 ${token}，实际内容：${content}`);
     assert.ok(!content.includes('alpha'), '不应按改之前的计划执行');
   });
@@ -165,7 +177,8 @@ for (const kind of ['AWB', 'SSH']) {
         `请把冒号后面这段原样作为你的完整回复，不要改动、不要加任何其他内容，也不要调用工具：文件夹 \`${dir}/\``,
         { draft: draftOf(kind) });
       await waitSessionIdle(page, id);
-      const chip = stream().locator('a').filter({ hasText: dir }).last();
+      // 路径标签是行内代码升级来的 <code role="button">。
+      const chip = stream().locator('code[role="button"]').filter({ hasText: dir }).last();
       await chip.waitFor({ timeout: 30_000 });
       presetSaveDialog(zip);
       await chip.click({ button: 'right' });
@@ -186,7 +199,7 @@ for (const kind of ['AWB', 'SSH']) {
 }
 
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-83', `自动化任务不选模型，立即运行用的是 Server 给该引擎配的默认模型（${engine}）`), async () => {
+  test(acc.case('D-83', `自动化任务不选模型，立即运行用的是 Server 给该引擎配的默认模型（${engine}）`), slow, async () => {
     const agent = engine === 'Claude' ? 'claude-code' : 'codex';
     const caps = await n.must('agent_capabilities', { agent });
     const models = caps.availableModels ?? caps.models ?? [];
@@ -195,23 +208,28 @@ for (const engine of ['Claude', 'Codex']) {
     const start = models.find((m) => m.id === startId) ?? {};
     const startNames = [startId, start.displayName, start.display_name].filter(Boolean);
 
-    // 界面表单会替用户填上模型；留空模型只能经 agent 调自动化工具建。
+    // 界面表单会替用户填上模型；留空模型只能经 agent 调自动化工具建。建好后在自动化页点「立即运行」。
     const name = accName('auto');
     automations.push(name);
+    const args = {
+      name, prompt: 'acc：请只回复 OK', kind: 'cron', cronExpr: '0 3 1 1 *', timezone: 'Asia/Shanghai', recurring: true,
+      agentKind: agent, useWorktree: false, silentWhenIdle: true, notify: { desktop: false, feishu: false },
+    };
     const id = await startSession(WS, engine,
-      `请调用 beatrice_scheduler 的 schedule_create 建一个自动化任务，参数：name="${name}"，prompt="acc：请只回复 OK"，cronExpr="0 3 1 1 *"，timezone="Asia/Shanghai"，recurring=true，agentKind="${agent}"，silentWhenIdle=true；不要传 model、providerId、effort、workingDir。建好后用 schedule_run_now 立即运行它一次，然后只回复 DONE。`);
+      `请调用 beatrice_scheduler 的 schedule_create 工具建一个自动化任务，参数原样用这个 JSON：${JSON.stringify(args)}。不要加 model、providerId、effort、workingDir。建好后只回复 DONE，不要做别的。`);
     await waitIdleAllowing(id);
 
     await closeMenus(page);
     await go(page, '#/cc-agent/scheduled');
     const cell = automationCell(page, name);
     await cell.waitFor({ timeout: 30_000 });
-    await cell.click();
-    await page.getByLabel('状态：成功').first().waitFor({ timeout: 180_000 });
-    // 它这次运行开出的任务以同名出现在侧栏里。
-    const run = page.locator('[data-sidebar-session-row="true"]').filter({ hasText: name }).first();
-    await run.waitFor({ timeout: 30_000 });
-    await run.click();
+    await press(cell.getByRole('button', { name: '立即运行' }));
+    // 打开这次运行开出的任务核对模型。lab 网关的 Claude 通道上起点模型 deepseek-flash 不出字，
+    // 运行会一直停在「运行中」，所以不等运行成功，开出任务就核对。
+    const open = page.getByText('打开任务', { exact: true }).first();
+    await open.waitFor({ timeout: 60_000 });
+    await press(open);
+    await stream().getByText(`由自动化「${name}」发送`).first().waitFor({ timeout: 30_000 });
     const label = await page.getByRole('button', { name: /^选择模型。当前：/ }).first().getAttribute('aria-label');
     assert.ok(startNames.some((m) => label.includes(m)), `这次运行应使用 ${startNames.join(' / ')}，实际：${label}`);
   });
@@ -243,29 +261,30 @@ test(acc.case('D-84', '自动化任务的前置检查填一条有语法错误的
 });
 
 for (const engine of ['Claude', 'Codex']) {
-  test(acc.case('D-85', `agent 正在回复时输入 /goal 开启目标 → 这一轮结束后目标仍在进行，没有变成已暂停（${engine}）`), async () => {
-    const marker = accName('slept');
+  test(acc.case('D-85', `agent 正在回复时输入 /goal 开启目标 → 这一轮结束后目标仍在进行，没有变成已暂停（${engine}）`), slow, async () => {
+    const a = 1000 + Math.floor(Math.random() * 8000);
+    const b = 1000 + Math.floor(Math.random() * 8000);
     const goal = accName('goal');
-    const id = await startSession(WS, engine, `请用 shell 执行命令 sleep 30，执行完后只回复 ${marker}`);
+    const id = await startSession(WS, engine, `请用 shell 执行命令 sleep 30，执行完后只回复 ${a} 加 ${b} 的结果数字`);
     await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
     await page.waitForTimeout(5000);
-    assert.equal(await stream().getByText(marker).count(), 0, '设目标时上一轮应还在跑');
+    // 跑完的一轮底部显示「已工作 …」；思考里可能先算出答案，不能拿答案判断这一轮结束没有。
+    const finishedTurns = () => stream().getByText(/^已工作/);
+    assert.equal(await finishedTurns().count(), 0, '设目标时上一轮应还在跑');
 
     await typeInComposer(`/goal 只回复一行 ${goal}，回复后目标即达成`);
     await page.keyboard.press('Enter');
     const clear = page.getByRole('button', { name: '清除目标' }).first();
     await clear.waitFor({ timeout: 30_000 });
     try {
-      await stream().getByText(marker).first().waitFor({ timeout: 180_000 });
-      // 上一轮结束后：目标不能被当成用户接管暂停，要接着发出目标首轮（消息流里出现带目标文字的那条）。
-      const deadline = Date.now() + 90_000;
-      let started = false;
-      while (Date.now() < deadline) {
+      // 上一轮结束后目标不能被当成用户接管暂停，要接着跑到达成（出现「目标已达成」记录）。
+      const done = stream().getByText(/^目标已达成/);
+      const deadline = Date.now() + 240_000;
+      while (Date.now() < deadline && !(await done.count())) {
         assert.equal(await page.getByRole('button', { name: '继续目标' }).count(), 0, '上一轮结束后目标不应变成已暂停');
-        if (await stream().getByText(goal).count()) { started = true; break; }
         await page.waitForTimeout(500);
       }
-      assert.ok(started, '上一轮结束后应接着发出目标首轮');
+      assert.ok(await done.count(), '目标应在上一轮结束后接着跑到达成');
     } finally {
       if (await clear.count()) await press(clear).catch(() => {});
       await waitSessionIdle(page, id).catch(() => {});
