@@ -19,7 +19,7 @@
  * watcherManager;远程 watch 桥接见 remote-watch.ts。
  */
 
-import { ipcMain, BrowserWindow, dialog } from 'electron';
+import { ipcMain, BrowserWindow } from 'electron';
 import {
   createFile,
   createFolder,
@@ -41,6 +41,7 @@ import path from 'node:path';
 import { DL_MEDIA_FETCH_CHANNEL, FILE_BROWSER_REMOTE_OP_CHANNEL } from '@cindy/device-link';
 
 import { createLogger } from '../logger.js';
+import { showSaveDialog } from '../openDialog.js';
 import { getRipgrepBinaryPath } from '../maker-host/runtime-configs.js';
 import { remoteInvoke } from '../device-link/index.js';
 import { downloadToFile, removeRemote } from '../device-link/mediaTransfer.js';
@@ -1211,9 +1212,7 @@ export function registerFileBrowserIpc(): void {
           : args.workdir.split(/[/\\]/).filter(Boolean).pop() || 'workspace';
         const basename = path.posix.basename(normalizedRel) || workdirName;
         const defaultPath = rootStat.type === 'directory' ? `${basename}.zip` : basename;
-        const picked = owner
-          ? await dialog.showSaveDialog(owner, { defaultPath })
-          : await dialog.showSaveDialog({ defaultPath });
+        const picked = await showSaveDialog(owner, { defaultPath });
         if (picked.canceled || !picked.filePath) {
           return { ok: true as const, canceled: true as const };
         }

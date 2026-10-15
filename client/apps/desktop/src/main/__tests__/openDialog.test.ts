@@ -6,14 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   app: { isPackaged: false, getPath: (_name: string): string => '' },
   showOpenDialog: vi.fn(),
+  showSaveDialog: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
   app: mocks.app,
-  dialog: { showOpenDialog: mocks.showOpenDialog },
+  dialog: { showOpenDialog: mocks.showOpenDialog, showSaveDialog: mocks.showSaveDialog },
 }));
 
-import { DIALOG_RESPONSE_FILE, showOpenDialog } from '../openDialog';
+import { DIALOG_RESPONSE_FILE, showOpenDialog, showSaveDialog } from '../openDialog';
 
 describe('showOpenDialog 验收注入', () => {
   let userData: string;
@@ -63,5 +64,40 @@ describe('showOpenDialog 验收注入', () => {
     await expect(showOpenDialog(null, opts)).resolves.toBe(nativeResult);
     expect(mocks.showOpenDialog).toHaveBeenCalledWith(opts);
     expect(fs.existsSync(responseFile)).toBe(true);
+  });
+});
+
+describe('showSaveDialog 验收注入', () => {
+  let userData: string;
+  let responseFile: string;
+  const nativeResult = { canceled: true, filePath: undefined };
+
+  beforeEach(() => {
+    userData = fs.mkdtempSync(path.join(os.tmpdir(), 'save-dialog-'));
+    responseFile = path.join(userData, DIALOG_RESPONSE_FILE);
+    mocks.app.getPath = () => userData;
+    mocks.app.isPackaged = false;
+    mocks.showSaveDialog.mockReset().mockResolvedValue(nativeResult);
+  });
+
+  afterEach(() => {
+    fs.rmSync(userData, { recursive: true, force: true });
+  });
+
+  it('非打包版读取预设的保存路径，一次性', async () => {
+    fs.writeFileSync(responseFile, JSON.stringify({ filePath: 'C:\\Temp\\acc.zip' }));
+    await expect(showSaveDialog(null, { defaultPath: 'x.zip' })).resolves.toEqual({
+      canceled: false,
+      filePath: 'C:\\Temp\\acc.zip',
+    });
+    expect(fs.existsSync(responseFile)).toBe(false);
+    const win = {} as Electron.BaseWindow;
+    await expect(showSaveDialog(win, { defaultPath: 'x.zip' })).resolves.toBe(nativeResult);
+    expect(mocks.showSaveDialog).toHaveBeenCalledWith(win, { defaultPath: 'x.zip' });
+  });
+
+  it('预设的是打开框结果时报错，不当成保存路径', async () => {
+    fs.writeFileSync(responseFile, JSON.stringify({ filePaths: ['C:\\x'] }));
+    await expect(showSaveDialog(null, {})).rejects.toThrow('filePath must be a string');
   });
 });
