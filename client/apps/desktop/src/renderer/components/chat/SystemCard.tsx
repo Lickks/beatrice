@@ -1144,7 +1144,15 @@ function ReviewCard({ data, workingDir }: { data?: Record<string, unknown>; work
         {reviewerSessionId && (
           <button
             type="button"
-            onClick={() => navigate(`/cc-agent/${reviewerSessionId}`)}
+            onClick={() =>
+              navigate(`/cc-agent/${reviewerSessionId}`, {
+                state: {
+                  from: 'review-source',
+                  sourceSessionId:
+                    typeof data?.sourceSessionId === 'string' ? data.sourceSessionId : undefined,
+                },
+              })
+            }
             className="flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/50"
           >
             {t('chat.systemCard.review.openTask')}

@@ -66,6 +66,23 @@ describe('buildReviewPrompt', () => {
     expect(result.prompt).toContain('只读');
   });
 
+  it('labels development text as an unverified claim and asks for a findings count', () => {
+    const { prompt } = buildReviewPrompt({
+      context: [
+        { role: 'user', text: '修复登录问题' },
+        { role: 'assistant', text: '已修复，测试通过' },
+      ],
+      workspace: null,
+      changeSet: changeSet(),
+      artifacts: [],
+    });
+
+    expect(prompt).toContain('开发方交付说明（未经核实的自述）: 已修复，测试通过');
+    expect(prompt).not.toContain('执行结果:');
+    expect(prompt.trimEnd().endsWith('这一行只供程序读取，不要在其它地方提及。')).toBe(true);
+    expect(prompt).toContain('<review-findings count="N"/>');
+  });
+
   it('keeps non-Git artifact review available', () => {
     const result = buildReviewPrompt({
       focus: '检查合同是否遗漏条款',

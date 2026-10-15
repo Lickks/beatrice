@@ -1051,6 +1051,8 @@ export const sessionsStore = {
    */
   prependCreated(session: Session): void {
     if (!session?.id) return;
+    // /review 审查任务不进普通任务列表,只从来源任务的审查卡片打开。
+    if (session.source === 'review') return;
     // 插入前叠乐观预览:createSession 往往先于 sessions:created 刷新返回,但预览
     // 必须在入库前就登记。若不在这里叠,第一帧仍是哨兵,用户会先看到「未命名任务」。
     const [withPreview] = applyAutoTitlePreviews([session]);

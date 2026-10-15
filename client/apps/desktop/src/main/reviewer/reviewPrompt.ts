@@ -9,6 +9,12 @@ import type {
 } from '../../shared/gitReviewWire.js';
 import type { ReviewTargetKind } from '../../shared/reviewRun.js';
 import type { ReviewArtifactExcerpt, ReviewArtifactWarning } from './reviewArtifactContent.js';
+import { REVIEW_FINDINGS_MARKER_INSTRUCTION } from './reviewFindingsMarker.js';
+import {
+  detectReviewReplyLanguage,
+  reviewerReplyLanguageInstruction,
+  type ReviewReplyLanguage,
+} from './reviewReplyLanguage.js';
 
 export interface ReviewContextMessage {
   role: 'user' | 'assistant';
@@ -74,6 +80,8 @@ export interface BuildReviewPromptInput {
 export interface BuiltReviewPrompt {
   prompt: string;
   targetKind: ReviewTargetKind;
+  /** Detected from the user's own messages; also pins the source follow-up turn. */
+  replyLanguage: ReviewReplyLanguage | null;
 }
 
 const MAX_CONTEXT_CHARS = 28_000;
@@ -121,7 +129,8 @@ function contextSection(messages: ReviewContextMessage[]): string {
   const selected: string[] = [];
   for (const message of [...messages].reverse()) {
     if (remaining <= 0) break;
-    const prefix = message.role === 'user' ? '用户' : '执行结果';
+    // Development agent text is a claim to verify, never evidence on its own.
+    const prefix = message.role === 'user' ? '用户' : '开发方交付说明（未经核实的自述）';
     const entry = `${prefix}: ${message.text.trim()}`;
     if (!entry.trim()) continue;
     const clipped = clip(entry, remaining);
@@ -287,8 +296,8 @@ function changeEvidenceSection(input: BuildReviewPromptInput): string {
     const half = Math.floor(MAX_DIFF_CHARS / 2);
     return clip(
       [
-        ...(input.branch ? ['## 已提交分支改动\n\n' + branchDiffSection(input.branch, half)] : []),
-        '## 当前未提交修改\n\n' +
+        ...(input.branch ? ['### 已提交分支改动\n\n' + branchDiffSection(input.branch, half)] : []),
+        '### 当前未提交修改\n\n' +
           workspaceDiffSection(input.workspace, input.branch ? half : MAX_DIFF_CHARS),
       ].join('\n\n'),
       MAX_DIFF_CHARS,
@@ -342,6 +351,10 @@ function artifactContentSection(input: BuildReviewPromptInput): string {
 
 export function buildReviewPrompt(input: BuildReviewPromptInput): BuiltReviewPrompt {
   const targetKind = resolveTargetKind(input);
+  const replyLanguage = detectReviewReplyLanguage([
+    ...input.context.filter((message) => message.role === 'user').map((message) => message.text),
+    ...(input.focus ? [input.focus] : []),
+  ]);
   const context = contextSection(input.context);
   const focus = input.focus?.trim();
   const focusSection = focus
@@ -407,7 +420,9 @@ ${changeEvidenceSection(input)}
 
 先列 findings，按严重度排序：P0（会造成灾难性后果）、P1（提交/交付前必须修）、P2（明确且值得修）。每条必须包含具体证据（文件与行号、图片区域或原文）、影响和最小修复方向。不要写表扬、泛泛总结或纯风格 nit。
 
-如果没有发现需要修改的问题，明确写“未发现需要修改的问题”，随后只列仍未覆盖的风险或未执行的验证。使用任务主要语言作答。`;
+如果没有发现需要修改的问题，明确写“未发现需要修改的问题”，随后只列仍未覆盖的风险或未执行的验证。${reviewerReplyLanguageInstruction(replyLanguage)}
 
-  return { prompt, targetKind };
+${REVIEW_FINDINGS_MARKER_INSTRUCTION}`;
+
+  return { prompt, targetKind, replyLanguage };
 }

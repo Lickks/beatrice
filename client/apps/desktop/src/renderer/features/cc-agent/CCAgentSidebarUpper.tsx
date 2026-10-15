@@ -118,7 +118,11 @@ import { useActiveMainView } from '@/hooks/useActiveMainView';
 import { useAnyGhostUnread } from '@/beatrice-brain/ghostUnreadStore';
 import { shouldDispatchDesktopSessionEvent } from '@/hooks/useNotificationSettings';
 import { getFeishuNotificationsEnabled } from '@/hooks/useFeishuNotificationSettings';
-import { findSessionNotificationSession } from '@/lib/sessionEventNotification';
+import {
+  findSessionNotificationSession,
+  isReviewSessionNotificationTarget,
+} from '@/lib/sessionEventNotification';
+import { isReviewSessionSource } from '../../../shared/sessionSource';
 import type { Session } from '@/lib/ccAgent.types';
 import {
   clearSessionAttentionMany,
@@ -1015,23 +1019,35 @@ function ExpandedView({
       // 再以 lead 名义统一推一条，避免同一事件双重打扰。语义上用户应回到 lead 主对话
       // 查看，而非跳到 worker 实现细节；与 effectiveRunningSessionIds 的角色聚合口径一致。
       if (session && isOrcaWorkerSession(session)) return;
-      void window.electronAPI.notificationMarkSessionAttention(sessionId);
-      // 哨兵过投影:toast / 飞书 / 手机推送里都不能出现内部哨兵 "New Maker"。
-      // (手机推送用的是**桌面侧**语言 —— 标题在 wire payload 里是字面量,让手机按自己
-      //  locale 投影要改协议,超出本 PR 范围;但无论如何都比露出哨兵好。)
-      const title = projectDraftSessionTitle(session?.title, unnamedLabelRef.current);
-      // mobile 通道恒开:桌面侧不设第二个开关,是否收到由手机端注册/注销推送 token
-      // 决定;发送侧防打扰(远程正在看该会话 / 去重 / relay 能力)在 main 收口。
-      // 因此桌面/飞书都关时也要 invoke(不再提前 return)。
-      void window.electronAPI.notificationShowSessionEvent({
-        sessionId,
-        title,
-        kind,
-        channels: {
-          desktop: desktopEnabled,
-          feishu: feishuEnabled,
-          mobile: true,
-        },
+      // /review 审查任务不单独通知:结果回到来源任务,由来源任务的轮次收尾通知。
+      if (session && isReviewSessionSource(session.source)) return;
+      const notify = () => {
+        void window.electronAPI.notificationMarkSessionAttention(sessionId);
+        // 哨兵过投影:toast / 飞书 / 手机推送里都不能出现内部哨兵 "New Maker"。
+        // (手机推送用的是**桌面侧**语言 —— 标题在 wire payload 里是字面量,让手机按自己
+        //  locale 投影要改协议,超出本 PR 范围;但无论如何都比露出哨兵好。)
+        const title = projectDraftSessionTitle(session?.title, unnamedLabelRef.current);
+        // mobile 通道恒开:桌面侧不设第二个开关,是否收到由手机端注册/注销推送 token
+        // 决定;发送侧防打扰(远程正在看该会话 / 去重 / relay 能力)在 main 收口。
+        // 因此桌面/飞书都关时也要 invoke(不再提前 return)。
+        void window.electronAPI.notificationShowSessionEvent({
+          sessionId,
+          title,
+          kind,
+          channels: {
+            desktop: desktopEnabled,
+            feishu: feishuEnabled,
+            mobile: true,
+          },
+        });
+      };
+      if (session) {
+        notify();
+        return;
+      }
+      // 审查任务不在普通任务列表的快照里,查不到时回库确认一次来源。
+      void isReviewSessionNotificationTarget(sessionId).then((isReview) => {
+        if (!isReview) notify();
       });
     },
     [],

@@ -13,7 +13,7 @@ import type {
   ConversationSearchStatusFilter,
 } from '../../shared/conversationSearch.js';
 import { conversationSearchTitle } from '../../shared/conversationSearch.js';
-import { DESKTOP_VISIBLE_SESSION_SOURCES } from '../../shared/sessionSource.js';
+import { DESKTOP_TASK_LIST_SESSION_SOURCES } from '../../shared/sessionSource.js';
 import { normalizeWorkingDirForGrouping } from '../../shared/workingDir.js';
 import { getDbClient } from './client/current.js';
 import { messages, sessions } from './schema.js';
@@ -190,7 +190,7 @@ async function searchContentUntilUniqueSessions({
       contextRadius: 0,
       limit: pageLimit,
       offset,
-      sessionSources: DESKTOP_VISIBLE_SESSION_SOURCES,
+      sessionSources: DESKTOP_TASK_LIST_SESSION_SOURCES,
       sessionStatuses: sessionStatusesForFilter(filters.status),
       excludeCleared: true,
       sessionActivityFromMs: activityCutoff,
@@ -305,7 +305,7 @@ async function listSearchableSessions(filters: NormalizedConversationSearchFilte
     .select()
     .from(sessions)
     .where(and(
-      inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES),
+      inArray(sessions.source, DESKTOP_TASK_LIST_SESSION_SOURCES),
       statusCond,
       agentCond,
       sessionIdsCond,

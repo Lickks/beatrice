@@ -1,4 +1,19 @@
 import { isDefaultDraftSessionTitle } from '@cindy/maker-shared/session-title';
+import { isReviewSessionSource } from '../../shared/sessionSource';
+
+/**
+ * /review Reviewer tasks are omitted from the ordinary task list and never notify
+ * on their own: the result is published to the source task, which is where the
+ * user (and the source agent) continues.
+ */
+export async function isReviewSessionNotificationTarget(sessionId: string): Promise<boolean> {
+  const row = await window.electronAPI.localDb.sessions.get(sessionId).catch(() => null);
+  return (
+    !!row
+    && typeof row === 'object'
+    && isReviewSessionSource((row as { source?: unknown }).source)
+  );
+}
 
 /**
  * 从多份会话快照里找出通知要用的会话。

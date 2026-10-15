@@ -462,6 +462,18 @@ function hasReviewRunMeta(raw: unknown): boolean {
   return readReviewRunFromAgentMeta(raw) !== null;
 }
 
+/**
+ * Progress narration between tool calls is the development agent talking to
+ * itself; it is neither the user's requirement nor the delivered result. Only
+ * each turn's final answer stays (as an unverified claim), so narration cannot
+ * crowd the bounded context or read as evidence. Claude Code and Codex both
+ * stamp that row with `turnCompleted`. An unfinished turn has no final answer
+ * and contributes no claim.
+ */
+function isAssistantFinalAnswer(row: Pick<ReviewVisibleRow, 'agentMeta'>): boolean {
+  return parseJsonRecord(row.agentMeta)?.turnCompleted === true;
+}
+
 export type ReviewVisibleRow = {
   role: 'user' | 'assistant';
   content: string;
@@ -514,6 +526,15 @@ export async function readReviewVisibleRows(sourceSessionId: string): Promise<Re
       const hasVisibleText =
         visibleMessageTextForConversationSearch(visibleRow.role, visibleRow.content).length > 0;
       const hasHistoricalArtifact = historicalAttachmentsFromRows([visibleRow]).length > 0;
+      // Narration is dropped; a narration row that carries a produced artifact
+      // stays so the artifact remains reviewable.
+      if (
+        visibleRow.role === 'assistant' &&
+        !isAssistantFinalAnswer(visibleRow) &&
+        !hasHistoricalArtifact
+      ) {
+        continue;
+      }
       if (!hasVisibleText && !hasHistoricalArtifact) continue;
       rows.push(visibleRow);
       if (rows.length === MAX_CONTEXT_ROWS) break;
