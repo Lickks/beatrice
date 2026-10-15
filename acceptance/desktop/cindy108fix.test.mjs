@@ -1,6 +1,6 @@
 // 上游 v0.1.108 第二批的本仓修复：D-81 计划卡编辑后批准不弹「保存失败」[A/S]、D-82 文件夹标签下载成 zip [A/S]、
 // D-83 自动化任务不选模型用 Server 默认模型 [双][A]、D-84 前置检查语法错误存不进去 [A]、
-// D-85 agent 回复中开启目标不被这一轮结束误暂停 [双][A]。
+// D-85 agent 回复中开启目标不被这一轮结束误暂停 [双][A]、D-90 目标进行中插话补充要求，目标不暂停并用上补充 [双][A]。
 // 结果核对：文件经 Server 对外接口读，模型目录经 agent_capabilities 读，其余看界面。
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -286,6 +286,45 @@ for (const engine of ['Claude', 'Codex']) {
         await page.waitForTimeout(500);
       }
       assert.ok(await done.count(), '目标应在上一轮结束后接着跑到达成');
+    } finally {
+      if (await clear.count()) await press(clear).catch(() => {});
+      await waitSessionIdle(page, id).catch(() => {});
+    }
+  });
+}
+
+for (const engine of ['Claude', 'Codex']) {
+  test(acc.case('D-90', `目标进行中发一条普通消息补充要求 → 目标没有暂停，不出现「继续目标」；agent 接着推进并用上了这条补充（${engine}）`), slow, async () => {
+    const file = `${accName('goal')}.txt`;
+    const supp = accName('supp');
+    awbPaths.push(file);
+    const id = await startSession(WS, engine, 'acc：请只回复 OK');
+    await waitSessionIdle(page, id);
+
+    // 单独的 `sleep` 会被 Claude Code 拦掉，要带上后续命令。
+    await typeInComposer(`/goal 先用 shell 执行命令 \`sleep 40 && echo slept\`，然后在工作区根目录创建文件 ${file}，`
+      + '内容只有一行 alpha。对话里如果有补充要求也要照做。文件写好后目标即达成');
+    await page.keyboard.press('Enter');
+    const clear = page.getByRole('button', { name: '清除目标' }).first();
+    await clear.waitFor({ timeout: 30_000 });
+    try {
+      await sessionRow(page, id).getByRole('img', { name: '运行中' }).waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(8000);
+      // 目标轮还在跑时插话（Ctrl+Enter）补充要求；这条是普通消息，不是 /goal 命令。
+      await typeInComposer(`补充要求：${file} 的内容改成只有一行 ${supp}`);
+      await page.keyboard.press('Control+Enter');
+      await stream().getByText(supp).first().waitFor({ timeout: 30_000 });
+
+      // 插话所在的这一轮结束后目标不能被当成用户接管暂停，要接着推进到达成。
+      const done = stream().getByText(/^目标已达成/);
+      const deadline = Date.now() + 240_000;
+      while (Date.now() < deadline && !(await done.count())) {
+        assert.equal(await page.getByRole('button', { name: '继续目标' }).count(), 0, '发了补充消息后目标不应变成已暂停');
+        await page.waitForTimeout(500);
+      }
+      assert.ok(await done.count(), '目标应在补充消息之后接着推进到达成');
+      const content = await readProjectFile('AWB', WS, file);
+      assert.ok(content?.includes(supp), `agent 应用上补充要求写出 ${supp}，实际内容：${content}`);
     } finally {
       if (await clear.count()) await press(clear).catch(() => {});
       await waitSessionIdle(page, id).catch(() => {});
