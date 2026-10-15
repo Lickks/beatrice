@@ -1,3 +1,4 @@
+import { registerAccessibilitySupportIpc } from './accessibility-support-ipc.js';
 import { registerLoginItemIpc } from './login-item-ipc.js';
 import {
   app,
@@ -1691,6 +1692,7 @@ registerBrowserBackendIpc();
 // ipcMain.handle 在 app ready 前注册也有效。
 registerAppShortcutIpc();
 registerAppearanceSettingsIpc();
+registerAccessibilitySupportIpc();
 registerLoginItemIpc();
 // AWB connection-pack IPC (import/test/clear) does not need Maker / agent binaries.
 // Register early so Settings can import profiles before splash finishes provisioning.

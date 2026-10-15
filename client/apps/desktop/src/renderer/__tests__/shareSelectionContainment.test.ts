@@ -26,11 +26,19 @@ describe('分享选择模式的消息布局隔离', () => {
     );
   });
 
-  it('常态消息仍保留 content-visibility 性能优化', () => {
+  it('#5406: 常态消息也保持真实布局，避免 Blink AX 遍历跳过布局的文本', () => {
     const rule = cssRuleBody('.msg-stream-items > *');
 
-    expect(rule).toContain('content-visibility: auto;');
-    expect(rule).toContain('contain-intrinsic-size: auto 240px;');
+    expect(rule).toContain('content-visibility: visible;');
+    expect(rule).toContain('contain-intrinsic-size: none;');
+    // Any later, more specific message-row rule must not restore the unsafe
+    // optimization (including ordinary assistant and nested Bot message rows).
+    for (const [, selector, body] of globalsSource.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!selector.includes('.msg-stream-items')) continue;
+      for (const [, value] of body.matchAll(/content-visibility:\s*([^;]+);/g)) {
+        expect(value.trim()).toBe('visible');
+      }
+    }
   });
 
   it('分享模式下仅让可分享消息使用真实布局盒', () => {
