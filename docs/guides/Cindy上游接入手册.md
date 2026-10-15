@@ -66,6 +66,12 @@ git fetch upstream main --tags --filter=blob:none
 
 - `--filter=blob:none` 必须加：全量 pack 太大，网络不稳会传一半断掉（报 `invalid index-pack output`）。过滤后只拉 commit/tree，blob 按需小包取，断断续续也能拉完。
 - 拉完 `git rev-parse upstream/main` 即为上游最新。
+- 分档前把本轮范围的 blob 一次批量拉下来。不拉的话，闸门的 content-warn 和 `git log -S` 会按需逐个向 GitHub 取 blob，几百个 PR 跑到超时：
+
+```bash
+git rev-list --objects --missing=print <上轮 tag>..<本轮 tag> -- apps/desktop packages | grep '^?' | cut -c2- > missing.txt
+split -l 800 missing.txt chunk_ && for f in chunk_*; do git -c fetch.negotiationAlgorithm=noop fetch -q --no-tags --no-write-fetch-head --filter=blob:none --stdin upstream < $f; done
+```
 - **必须先 unshallow**：本仓原本是 shallow clone，`.git/shallow` 的边界提交处 git 看不到父提交，`git show` 会把整棵上游树当新增，范围计算也会把 fork 点之前的老提交算进来（实测虚高到 2727 提交 / 905 PR，实际是 1570 / 381）。
 
 ```bash
