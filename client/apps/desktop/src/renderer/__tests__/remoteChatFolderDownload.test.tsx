@@ -61,9 +61,9 @@ const CASES = [
   {
     label: 'ssh://',
     workingDir: 'ssh://web-1/srv/app',
-    origin: { kind: 'awb' },
+    origin: { kind: 'ssh', remoteHostId: 'web-1' },
     abs: '/srv/app/docs/assets',
-    remoteHostId: 'awb',
+    remoteHostId: 'web-1',
   },
   {
     label: 'ssh host session',
