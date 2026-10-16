@@ -1,4 +1,4 @@
-"""账号跨节点迁移：归档打包/解包的安全性与账本行搬迁的正确性。
+"""账号跨节点迁移：按清单增量同步的正确性与安全性，以及账本行搬迁的正确性。
 
 L1 层。行导入导出走的是真 :class:`Store` 的 mixin 代码，只把底层库换成 SQLite 内存库
 （节点 ``Store._init_schema`` 全是 MySQL 专用 DDL，跑不了 SQLite；这里直接
@@ -7,9 +7,10 @@ L1 层。行导入导出走的是真 :class:`Store` 的 mixin 代码，只把底
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import stat
-import tarfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -19,10 +20,7 @@ import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.pool import StaticPool
 
-from awb_common.admin.operator_transfer import (
-    MANIFEST_NAME,
-    OperatorTransfer,
-)
+from awb_common.admin.operator_transfer import OperatorTransfer, frame_header
 from awb_common.node_ops import UserProjectionStore
 from awb_common.store.base import Store
 from awb_common.store.models import NodeBase, TurnRow, WorkspaceRow
@@ -58,9 +56,6 @@ def sqlite_node_store(operators_root: Path) -> Store:
 def _settings(data_dir: Path) -> MagicMock:
     settings = MagicMock()
     settings.data_dir = str(data_dir)
-    # 真 Settings 没有这个字段（getattr 落到 0 → 用模块默认上限）；MagicMock 的
-    # 属性会凭空回一个 int()==1 的假值，显式设 0 才等价于生产。
-    settings.transfer_max_bytes = 0
     return settings
 
 
@@ -110,22 +105,51 @@ def _seed_tree(root: Path) -> None:
     (targets / "sess-1.json").write_text('{"host":"1.2.3.4"}', encoding="utf-8")
 
 
-def _archive_names(archive_path: Path) -> set[str]:
-    with tarfile.open(archive_path, "r:gz") as tar:
-        return {m.name for m in tar.getmembers()}
+def _pair(tmp_path: Path, username: str = "mia", seed=None):
+    """源 / 目标两个节点上的同名账号，返回 (src, source, dst, target)。"""
+    store_src = sqlite_node_store(tmp_path / "src" / "operators")
+    source = _make_operator(store_src, username, uid=30020)
+    (seed or _seed_tree)(Path(source.personal_root))
+    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+    target = _make_operator(store_dst, username, uid=30021)
+    src = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock())
+    dst = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), MagicMock())
+    return src, source, dst, target
 
 
-def test_export_includes_data_and_excludes_runtime_and_credentials(tmp_path: Path) -> None:
-    store = sqlite_node_store(tmp_path / "operators")
-    operator = _make_operator(store, "alice")
-    _seed_tree(Path(operator.personal_root))
-    store.create_workspace(operator, "default")
+def _manifest(src: OperatorTransfer, source: Operator) -> bytes:
+    return b"".join(src.manifest_chunks(source))
 
-    transfer = OperatorTransfer(store, _settings(tmp_path / "data"), MagicMock())
-    result = transfer.export(operator)
 
-    names = _archive_names(Path(result["archive_path"]))
-    assert MANIFEST_NAME in names
+def _sync(src, source, dst, target, *, rows: bool = False, tamper=None):
+    """一轮同步，与控制面转发的四步一一对应。返回 (plan, stage)。"""
+    plan = dst.plan(target, io.BytesIO(_manifest(src, source)))
+    need = dst.need_path(target).read_bytes().splitlines(keepends=True)
+    stream = b"".join(src.export_chunks(source, need, rows=rows))
+    if tamper:
+        stream = tamper(stream)
+    return plan, dst.stage(target, io.BytesIO(stream))
+
+
+def _migrate(src, source, dst, target) -> dict:
+    _sync(src, source, dst, target)
+    _sync(src, source, dst, target, rows=True)
+    return dst.commit(target)
+
+
+def _manifest_names(data: bytes) -> set[str]:
+    names = set()
+    for line in data.splitlines():
+        item = json.loads(line)
+        if isinstance(item, list):
+            names.add(item[0])
+    return names
+
+
+def test_manifest_includes_data_and_excludes_runtime_and_credentials(tmp_path: Path) -> None:
+    src, source, dst, target = _pair(tmp_path)
+
+    names = _manifest_names(_manifest(src, source))
     # 必须搬：transcript / rollout / ssh 主机与密钥 / 工作区 / uploads
     assert "home/.xdt-server/v1/claude-home/projects/-work/sess-1.jsonl" in names
     assert "home/.xdt-server/v1/codex-home/sessions/2026/09/15/rollout-abc.jsonl" in names
@@ -135,158 +159,289 @@ def test_export_includes_data_and_excludes_runtime_and_credentials(tmp_path: Pat
     assert "workspaces/default/uploads/attach.png" in names
     assert "state/ssh/targets/sess-1.json" in names
     # 必须排除：运行态 tmp / cc-mgr socket / codex 派生凭据
-    assert "home/tmp/scratch" not in names
+    assert "home/tmp/scratch" not in names and "home/tmp" not in names
     assert "home/.xdt-server/v1/codex-home/auth.json" not in names
     # codex 插件配置是用户数据，必须搬。
     assert "home/.xdt-server/v1/codex-home/config.toml" in names
     assert not any(n.startswith("state/ccmgr") for n in names)
-    # 凭据内容绝不能以任何形式出现
-    with tarfile.open(Path(result["archive_path"]), "r:gz") as tar:
-        blob = b"".join(
-            (tar.extractfile(m).read() if m.isfile() else b"")
-            for m in tar.getmembers()
-            if m.name != MANIFEST_NAME and m.isfile()
-        )
-    assert b"SECRET-TOKEN" not in blob
+
+    # 凭据内容绝不能以任何形式出现在传输流里
+    _sync(src, source, dst, target)
+    need = dst.need_path(target).read_bytes().splitlines(keepends=True)
+    assert need, "第一轮应当要全部文件"
+    assert b"SECRET-TOKEN" not in b"".join(src.export_chunks(source, need, rows=True))
 
 
-def test_export_carries_codex_plugin_config_to_the_target_node(tmp_path: Path) -> None:
-    """Codex 插件启用记在 ``codex-home/config.toml`` 里，它必须跟着人走。
+def test_migration_restores_files_rows_and_rewrites_paths(tmp_path: Path) -> None:
+    src, source, dst, target = _pair(tmp_path, "bob")
+    ws = src.store.create_workspace(source, "default")
+    sess = src.store.create_session(source, ws, title="desktop-sess", engine="claude")
+    src.store.update_session(str(sess["id"]), resume_id="uuid-1", status="running")
+    dst.store.create_workspace(target, "default")
 
-    不搬的表现是静默的：插件内容（``home/.codex/plugins/cache``）搬过去了、文件也在，
-    但 ``[plugins.*]`` 启用条目没了，codex 因此一个插件都不加载 —— 用户看到的是
-    「迁移完插件全没了」，且没有任何报错。"""
-    store = sqlite_node_store(tmp_path / "operators")
-    operator = _make_operator(store, "alice")
-    _seed_tree(Path(operator.personal_root))
-
-    transfer = OperatorTransfer(store, _settings(tmp_path / "data"), MagicMock())
-    result = transfer.export(operator)
-    with tarfile.open(Path(result["archive_path"]), "r:gz") as tar:
-        entry = tar.extractfile("home/.xdt-server/v1/codex-home/config.toml")
-        assert entry is not None
-        assert '[plugins."p@m"]' in entry.read().decode("utf-8")
-
-
-def test_import_restores_files_rows_and_rewrites_paths(tmp_path: Path) -> None:
-    # 源节点
-    store_src = sqlite_node_store(tmp_path / "src" / "operators")
-    source = _make_operator(store_src, "bob", uid=30010)
-    _seed_tree(Path(source.personal_root))
-    ws = store_src.create_workspace(source, "default")
-    sess = store_src.create_session(source, ws, title="desktop-sess", engine="claude")
-    store_src.update_session(str(sess["id"]), resume_id="uuid-1", status="running")
-
-    transfer_src = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock())
-    export = transfer_src.export(source)
-
-    # 目标节点：同名账号，但 uid 不同（模拟 useradd 分配了别的号）
-    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
-    target = _make_operator(store_dst, "bob", uid=30999)
-    store_dst.create_workspace(target, "default")
-    admin = MagicMock()
-    transfer_dst = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), admin)
-
-    result = transfer_dst.import_archive(
-        target, archive_path=export["archive_path"], sha256=export["sha256"]
-    )
+    result = _migrate(src, source, dst, target)
 
     assert result["rows"]["workspaces"] == 1
     assert result["rows"]["sessions"] == 1
-    # 文件到位
     troot = Path(target.personal_root)
     assert (troot / "workspaces" / "default" / "uploads" / "attach.png").read_bytes() == b"\x89PNG"
     assert (troot / "home" / ".ssh" / "keys" / "id-abc").read_text(encoding="utf-8") == "PRIVATE KEY"
-    assert (
-        troot / "home" / ".xdt-server" / "v1" / "claude-home" / "projects" / "-work" / "sess-1.jsonl"
-    ).is_file()
+    assert (troot / "home" / ".xdt-server" / "v1" / "claude-home" / "projects" / "-work" / "sess-1.jsonl").is_file()
     assert (troot / "state" / "ssh" / "targets" / "sess-1.json").is_file()
-    # 派生凭据不被带过来
-    assert not (troot / "home" / ".xdt-server" / "v1" / "codex-home" / "auth.json").exists()
+    # Codex 插件启用条目跟着人走；派生凭据不被带过来
+    codex_home = troot / "home" / ".xdt-server" / "v1" / "codex-home"
+    assert '[plugins."p@m"]' in (codex_home / "config.toml").read_text(encoding="utf-8")
+    assert not (codex_home / "auth.json").exists()
+    assert result["files_total"] == sum(
+        1 for item in map(json.loads, _manifest(src, source).splitlines()) if isinstance(item, list) and item[1] == "f"
+    )
 
     # 行：workspace 路径重写到目标前缀、session resume 保留、running 降为 idle
-    with store_dst._session() as s:
+    with dst.store._session() as s:
         row = s.scalars(select(WorkspaceRow).where(WorkspaceRow.operator_id == target.id)).one()
         assert row.path == str((troot / "workspaces" / "default").resolve())
         assert str(tmp_path / "src") not in row.path
-    sessions = store_dst.list_sessions(target)
+    sessions = dst.store.list_sessions(target)
     assert len(sessions) == 1
     assert sessions[0]["resume_id"] == "uuid-1"
     assert sessions[0]["status"] == "idle"
-    # 替换语义：目标原有 workspace 行被清掉（只剩导入的那条）
-    assert [w["name"] for w in store_dst.list_workspaces_all("bob")] == ["default"]
-    # 归位后跑了一次隔离供给修复
-    admin._repair_operator_tree.assert_called_once()
+    assert [w["name"] for w in dst.store.list_workspaces_all("bob")] == ["default"]
+    # 归位后跑了一次隔离供给修复；暂存随落位删掉
+    dst.admin._repair_operator_tree.assert_called_once_with(target)
+    assert not (dst.store.operators_root / ".awb-migrate" / target.name).exists()
+    # 暂存根只有 root 能进：operator 进程摸不到别人的、也摸不到自己的半成品
+    assert stat.S_IMODE((dst.store.operators_root / ".awb-migrate").stat().st_mode) == 0o700
 
 
-def test_import_rejects_checksum_mismatch(tmp_path: Path) -> None:
-    store_src = sqlite_node_store(tmp_path / "src" / "operators")
-    source = _make_operator(store_src, "carol")
-    _seed_tree(Path(source.personal_root))
-    transfer_src = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock())
-    export = transfer_src.export(source)
+def test_second_round_only_sends_what_changed_and_drops_what_was_deleted(tmp_path: Path) -> None:
+    src, source, dst, target = _pair(tmp_path)
+    first, _ = _sync(src, source, dst, target)
+    assert first["need_files"] == first["total_files"] > 0
 
-    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
-    target = _make_operator(store_dst, "carol")
-    transfer_dst = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), MagicMock())
+    ws = Path(source.personal_root) / "workspaces" / "default"
+    (ws / "README.md").write_text("hello again", encoding="utf-8")
+    (ws / "new.txt").write_text("new", encoding="utf-8")
+    (ws / "uploads" / "attach.png").unlink()
+    (ws / "uploads").rmdir()
+    (ws / "run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    os.chmod(ws / "run.sh", 0o644)
+    _sync(src, source, dst, target)
+    os.chmod(ws / "run.sh", 0o755)  # 只改权限：不重传，原地 chmod
+
+    second, staged = _sync(src, source, dst, target)
+    assert second["need_files"] == 0 and staged["files"] == 0
+    tree = dst.store.operators_root / ".awb-migrate" / target.name / "tree"
+    assert (tree / "workspaces/default/README.md").read_text(encoding="utf-8") == "hello again"
+    assert (tree / "workspaces/default/new.txt").read_text(encoding="utf-8") == "new"
+    assert not (tree / "workspaces/default/uploads").exists()
+    assert stat.S_IMODE((tree / "workspaces/default/run.sh").stat().st_mode) == 0o755
+
+
+def test_file_changed_after_manifest_is_resent_next_round(tmp_path: Path) -> None:
+    """预拷贝中途被改的文件：本轮落的是新内容 + 清单里的旧时间，下一轮必然重传。"""
+    src, source, dst, target = _pair(tmp_path)
+    readme = Path(source.personal_root) / "workspaces" / "default" / "README.md"
+    os.utime(readme, ns=(1_000_000_000, 1_000_000_000))
+    dst.plan(target, io.BytesIO(_manifest(src, source)))
+    readme.write_text("HELLO", encoding="utf-8")  # 同样长度，时间变了
+    need = dst.need_path(target).read_bytes().splitlines(keepends=True)
+    dst.stage(target, io.BytesIO(b"".join(src.export_chunks(source, need, rows=False))))
+
+    plan, _ = _sync(src, source, dst, target)
+    assert plan["need_files"] == 1
+    tree = dst.store.operators_root / ".awb-migrate" / target.name / "tree"
+    assert (tree / "workspaces/default/README.md").stat().st_mtime_ns == readme.stat().st_mtime_ns
+
+
+def test_interrupted_round_keeps_finished_files(tmp_path: Path) -> None:
+    """传到一半断掉：已写完的文件留着，重试只补剩下的；半截文件不会以正式名出现。"""
+    src, source, dst, target = _pair(tmp_path)
+    dst.plan(target, io.BytesIO(_manifest(src, source)))
+    need = dst.need_path(target).read_bytes().splitlines(keepends=True)
+    stream = b"".join(src.export_chunks(source, need, rows=False))
+    cut = stream.index(b"PRIVATE KEY") + 3  # 断在某个文件中间
     with pytest.raises(TransferError) as exc:
-        transfer_dst.import_archive(
-            target, archive_path=export["archive_path"], sha256="0" * 64
-        )
+        dst.stage(target, io.BytesIO(stream[:cut]))
+    assert exc.value.code == "transfer_truncated"
+
+    retry, staged = _sync(src, source, dst, target)
+    assert 0 < retry["need_files"] < len(need)
+    assert staged["files"] == retry["need_files"]
+    tree = dst.store.operators_root / ".awb-migrate" / target.name / "tree"
+    assert not [p for p in tree.rglob(".awb-tmp-*")]
+
+
+def test_stage_rejects_corrupted_content_and_drops_staging(tmp_path: Path) -> None:
+    src, source, dst, target = _pair(tmp_path)
+    with pytest.raises(TransferError) as exc:
+        _sync(src, source, dst, target, tamper=lambda b: b.replace(b"PRIVATE KEY", b"PRIVATE KEX"))
     assert exc.value.code == "transfer_checksum_mismatch"
+    assert not (dst.store.operators_root / ".awb-migrate" / target.name).exists()
 
 
-def test_import_requires_target_unix_identity(tmp_path: Path) -> None:
-    store_src = sqlite_node_store(tmp_path / "src" / "operators")
-    source = _make_operator(store_src, "dave")
-    _seed_tree(Path(source.personal_root))
-    transfer_src = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock())
-    export = transfer_src.export(source)
-
-    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
+def test_plan_requires_target_unix_identity(tmp_path: Path) -> None:
+    src, source, dst, _ = _pair(tmp_path, "dave")
     target = Operator(
         id="op_nouid",
         name="dave",
         display_name="Dave",
-        personal_root=str(store_dst.operators_root / "dave"),
+        personal_root=str(dst.store.operators_root / "dave"),
         created_at="2026-01-01T00:00:00+08:00",
         unix_user=None,
         unix_uid=None,
         unix_gid=None,
     )
-    (Path(target.personal_root) / "workspaces").mkdir(parents=True, exist_ok=True)
-    transfer_dst = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), MagicMock())
     with pytest.raises(TransferError) as exc:
-        transfer_dst.import_archive(target, archive_path=export["archive_path"])
+        dst.plan(target, io.BytesIO(_manifest(src, source)))
     assert exc.value.code == "transfer_target_unprovisioned"
 
 
-def test_import_rejects_path_traversal_archive(tmp_path: Path) -> None:
+def _evil_manifest(*entries: list) -> io.BytesIO:
+    body = frame_header({"v": 2, "root": "/data/operators/eve"})
+    for entry in entries:
+        body += json.dumps(entry).encode() + b"\n"
+    return io.BytesIO(body + frame_header({"end": True, "count": len(entries)}))
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [["home", "d", 0, 0, 0o755, ""], ["home/../../etc/passwd", "f", 5, 0, 0o644, ""]],
+        [["etc", "d", 0, 0, 0o755, ""]],
+        [["/etc/passwd", "f", 5, 0, 0o644, ""]],
+        # 先放一条指向系统目录的软链，再借它把条目建到暂存树外面
+        [["home", "d", 0, 0, 0o755, ""], ["home/etc", "l", 0, 0, 0o777, "/etc"], ["home/etc/cron.d", "d", 0, 0, 0o755, ""]],
+    ],
+    ids=["dotdot", "outside-tops", "absolute", "through-symlink"],
+)
+def test_plan_rejects_unsafe_manifest(tmp_path: Path, entries) -> None:
     store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
     target = _make_operator(store_dst, "eve")
-    data = tmp_path / "dst" / "data"
-    transfer = OperatorTransfer(store_dst, _settings(data), MagicMock())
-
-    evil = data / "transfer" / "evil.tar.gz"
-    evil.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(evil, "w:gz") as tar:
-        import io
-        import json as _json
-
-        manifest = {"version": 1, "username": "eve", "personal_root": "/data/operators/eve", "rows": {}}
-        payload = _json.dumps(manifest).encode("utf-8")
-        info = tarfile.TarInfo(MANIFEST_NAME)
-        info.size = len(payload)
-        tar.addfile(info, io.BytesIO(payload))
-        content = b"pwned"
-        bad = tarfile.TarInfo("home/../../etc/passwd")
-        bad.size = len(content)
-        tar.addfile(bad, io.BytesIO(content))
-
+    dst = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), MagicMock())
     with pytest.raises(TransferError) as exc:
-        transfer.import_archive(target, archive_path=str(evil))
+        dst.plan(target, _evil_manifest(*entries))
     assert exc.value.code == "transfer_unsafe_member"
 
+
+def test_stage_rejects_files_outside_the_plan(tmp_path: Path) -> None:
+    src, source, dst, target = _pair(tmp_path)
+    dst.plan(target, io.BytesIO(_manifest(src, source)))
+    stream = frame_header({"f": "home/.bashrc-not-planned", "n": 1}) + b"x"
+    with pytest.raises(TransferError) as exc:
+        dst.stage(target, io.BytesIO(stream))
+    assert exc.value.code == "transfer_bad_stream"
+
+
+def test_truncated_manifest_does_not_prune_staging(tmp_path: Path) -> None:
+    """清单半截：没收到结尾就不能拿「没见过」当「源上已删」，否则会把暂存删光。"""
+    src, source, dst, target = _pair(tmp_path)
+    _sync(src, source, dst, target)
+    data = _manifest(src, source)
+    with pytest.raises(TransferError) as exc:
+        dst.plan(target, io.BytesIO(data[: data.index(b"\n") + 1]))
+    assert exc.value.code == "transfer_truncated"
+    tree = dst.store.operators_root / ".awb-migrate" / target.name / "tree"
+    assert (tree / "workspaces/default/README.md").is_file()
+
+
+def test_source_never_reads_through_symlinks(tmp_path: Path) -> None:
+    """预拷贝时用户在线：把目录换成指向系统路径的软链，源节点也不能跟进去读。"""
+    secret_dir = tmp_path / "rootonly"
+    secret_dir.mkdir()
+    (secret_dir / "shadow").write_text("ROOT-SECRET", encoding="utf-8")
+    src, source, dst, target = _pair(tmp_path)
+    ws = Path(source.personal_root) / "workspaces" / "default"
+    os.symlink(secret_dir, ws / "linked")
+
+    names = _manifest_names(_manifest(src, source))
+    assert "workspaces/default/linked" in names
+    assert "workspaces/default/linked/shadow" not in names
+
+    # 清单列的时候还是目录、导出时被换成了软链：逐级 O_NOFOLLOW 打不开，跳过
+    need = [json.dumps(["workspaces/default/linked/shadow", 11, 0, 0o644]).encode() + b"\n"]
+    stream = b"".join(src.export_chunks(source, need, rows=False))
+    assert b"ROOT-SECRET" not in stream
+    assert json.loads(stream.splitlines()[-1])["files"] == 0
+
+
+def _round_trip(tmp_path: Path, seed) -> tuple[dict, Path]:
+    src, source, dst, target = _pair(tmp_path, seed=seed)
+    return _migrate(src, source, dst, target), Path(target.personal_root)
+
+
+def test_migration_keeps_venv_symlinks_exec_bits_and_mtimes(tmp_path: Path) -> None:
+    """venv 的绝对路径软链、可执行位、修改时间、只读目录都要原样落到目标节点。
+
+    丢了软链整单迁移失败；丢了可执行位，脚本跑不起来、git 仓库因 filemode 整片变脏。"""
+
+    def seed(root: Path) -> None:
+        _seed_tree(root)
+        ws = root / "workspaces" / "default"
+        (ws / ".venv" / "bin").mkdir(parents=True)
+        os.symlink("/usr/bin/python3", ws / ".venv" / "bin" / "python")
+        os.symlink("../../../../../../usr/lib", ws / ".venv" / "lib-escape")
+        os.symlink(str(ws / "README.md"), root / "home" / "abs-into-workspace")
+        script = ws / "gradlew"
+        script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+        script.chmod(0o755)
+        os.utime(script, (1_600_000_000, 1_600_000_000))
+        frozen = ws / "modcache"
+        frozen.mkdir()
+        (frozen / "pinned.go").write_text("package x", encoding="utf-8")
+        (frozen / "pinned.go").chmod(0o444)
+        frozen.chmod(0o555)
+        os.mkfifo(ws / "agent.fifo")
+        (ws / "hard-a").write_text("same inode", encoding="utf-8")
+        os.link(ws / "hard-a", ws / "hard-b")
+
+    committed, troot = _round_trip(tmp_path, seed)
+    ws = troot / "workspaces" / "default"
+    try:
+        assert os.readlink(ws / ".venv" / "bin" / "python") == "/usr/bin/python3"
+        assert os.readlink(ws / ".venv" / "lib-escape") == "../../../../../../usr/lib"
+        assert os.readlink(troot / "home" / "abs-into-workspace").endswith("workspaces/default/README.md")
+        script = ws / "gradlew"
+        assert stat.S_IMODE(script.stat().st_mode) == 0o755
+        assert int(script.stat().st_mtime) == 1_600_000_000
+        assert stat.S_IMODE((ws / "modcache").stat().st_mode) == 0o555
+        assert stat.S_IMODE((ws / "modcache" / "pinned.go").stat().st_mode) == 0o444
+        # 管道是运行态：清单里就跳过
+        assert not (ws / "agent.fifo").exists()
+        # 硬链各传一份，内容都在
+        assert (ws / "hard-b").read_text(encoding="utf-8") == "same inode"
+    finally:
+        (ws / "modcache").chmod(0o755)
+
+
+def test_migration_carries_state_user_settings_and_drops_stale_state(tmp_path: Path) -> None:
+    """``state`` 里的用户设置（Codex 智能子代理开关）跟着搬；目标节点上次留下的旧绑定被替换掉。"""
+
+    def seed(root: Path) -> None:
+        _seed_tree(root)
+        (root / "state" / "codex").mkdir(parents=True, exist_ok=True)
+        (root / "state" / "codex" / "smart-subagent.json").write_text('{"enabled": true}', encoding="utf-8")
+        (root / "state" / "codex" / "op.sock").write_text("runtime", encoding="utf-8")
+
+    src, source, dst, target = _pair(tmp_path, seed=seed)
+    stale = Path(target.personal_root) / "state" / "ssh" / "targets"
+    stale.mkdir(parents=True)
+    (stale / "old-sess.json").write_text('{"host":"stale"}', encoding="utf-8")
+
+    _migrate(src, source, dst, target)
+    troot = Path(target.personal_root)
+    assert (troot / "state" / "codex" / "smart-subagent.json").read_text(encoding="utf-8") == '{"enabled": true}'
+    assert not (troot / "state" / "codex" / "op.sock").exists()
+    assert (troot / "state" / "ssh" / "targets" / "sess-1.json").is_file()
+    assert not (troot / "state" / "ssh" / "targets" / "old-sess.json").exists()
+
+
+def test_commit_refuses_without_a_final_round(tmp_path: Path) -> None:
+    """只预拷贝过、没跑冻结后带账本行的那一轮，不许落位。"""
+    src, source, dst, target = _pair(tmp_path)
+    _sync(src, source, dst, target)
+    with pytest.raises(TransferError) as exc:
+        dst.commit(target)
+    assert exc.value.code == "transfer_no_plan"
 
 def test_replace_rows_rejects_orphan_session(tmp_path: Path) -> None:
     store = sqlite_node_store(tmp_path / "operators")
@@ -767,126 +922,41 @@ def test_orphan_cleanup_only_removes_inactive_operators_unknown_to_control_plane
         ops.orphan_cleanup({"known": []})
 
 
-def _round_trip(tmp_path: Path, seed) -> tuple[dict, dict, Path]:
-    """源节点按 ``seed`` 造树 → 导出 → 目标节点导入，返回 (export, import, 目标根)。"""
-    store_src = sqlite_node_store(tmp_path / "src" / "operators")
-    source = _make_operator(store_src, "mia", uid=30020)
-    seed(Path(source.personal_root))
-    export = OperatorTransfer(store_src, _settings(tmp_path / "src" / "data"), MagicMock()).export(source)
 
-    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
-    target = _make_operator(store_dst, "mia", uid=30021)
-    imported = OperatorTransfer(store_dst, _settings(tmp_path / "dst" / "data"), MagicMock()).import_archive(
-        target, archive_path=export["archive_path"], sha256=export["sha256"]
-    )
-    return export, imported, Path(target.personal_root)
+def test_every_staged_entry_is_handed_to_the_target_operator(tmp_path: Path, monkeypatch) -> None:
+    """root 写进暂存树的目录、文件、软链，全部交给目标节点的 uid/gid（不是源节点的）。"""
+    import awb_common.admin.operator_transfer as mod
 
+    owned: dict[str, tuple] = {}
+    monkeypatch.setattr(mod, "chown_path_to_operator", lambda path, *, uid, gid: owned.__setitem__(str(path), (uid, gid)))
 
-def test_import_keeps_venv_symlinks_exec_bits_and_mtimes(tmp_path: Path) -> None:
-    """venv 的绝对路径软链、可执行位、修改时间都要原样落到目标节点。
+    def fd_chown(fd: int, *, uid, gid) -> None:
+        owned[f"inode:{os.fstat(fd).st_ino}"] = (uid, gid)  # 临时名改名后 inode 不变
 
-    丢了软链整单迁移失败；丢了可执行位，脚本跑不起来、git 仓库因 filemode 整片变脏。"""
+    monkeypatch.setattr(mod, "chown_fd_to_operator", fd_chown)
 
     def seed(root: Path) -> None:
         _seed_tree(root)
-        ws = root / "workspaces" / "default"
-        (ws / ".venv" / "bin").mkdir(parents=True)
-        os.symlink("/usr/bin/python3", ws / ".venv" / "bin" / "python")
-        os.symlink("../../../../../../usr/lib", ws / ".venv" / "lib-escape")
-        os.symlink(str(ws / "README.md"), root / "home" / "abs-into-workspace")
-        script = ws / "gradlew"
-        script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
-        script.chmod(0o755)
-        os.utime(script, (1_600_000_000, 1_600_000_000))
-        frozen = ws / "modcache"
-        frozen.mkdir()
-        (frozen / "pinned.go").write_text("package x", encoding="utf-8")
-        (frozen / "pinned.go").chmod(0o444)
-        frozen.chmod(0o555)
-        os.mkfifo(ws / "agent.fifo")
+        os.symlink("/usr/bin/python3", root / "workspaces" / "default" / "py")
 
-    export, imported, troot = _round_trip(tmp_path, seed)
-    ws = troot / "workspaces" / "default"
-    try:
-        assert os.readlink(ws / ".venv" / "bin" / "python") == "/usr/bin/python3"
-        assert os.readlink(ws / ".venv" / "lib-escape") == "../../../../../../usr/lib"
-        assert os.readlink(troot / "home" / "abs-into-workspace").endswith("workspaces/default/README.md")
-        script = ws / "gradlew"
-        assert stat.S_IMODE(script.stat().st_mode) == 0o755
-        assert int(script.stat().st_mtime) == 1_600_000_000
-        assert stat.S_IMODE((ws / "modcache").stat().st_mode) == 0o555
-        assert stat.S_IMODE((ws / "modcache" / "pinned.go").stat().st_mode) == 0o444
-        # 管道是运行态：导出时跳过，而不是让导入侧整单拒收
-        assert not (ws / "agent.fifo").exists()
-        assert imported["files_total"] == export["files"]
-    finally:
-        (ws / "modcache").chmod(0o755)
+    src, source, dst, target = _pair(tmp_path, seed=seed)
+    _sync(src, source, dst, target)
+    tree = dst.store.operators_root / ".awb-migrate" / target.name / "tree"
+    missing = [
+        p
+        for p in tree.rglob("*")
+        if (f"inode:{p.lstat().st_ino}" if p.is_file() and not p.is_symlink() else str(p)) not in owned
+    ]
+    assert not missing, missing[:5]
+    assert set(owned.values()) == {(30021, 30021)}
 
 
-def test_import_carries_state_user_settings_and_drops_stale_state(tmp_path: Path) -> None:
-    """``state`` 里的用户设置（Codex 智能子代理开关）跟着搬；目标节点上次留下的旧绑定被替换掉。"""
-
-    def seed(root: Path) -> None:
-        _seed_tree(root)
-        (root / "state" / "codex").mkdir(parents=True, exist_ok=True)
-        (root / "state" / "codex" / "smart-subagent.json").write_text('{"enabled": true}', encoding="utf-8")
-        (root / "state" / "codex" / "op.sock").write_text("runtime", encoding="utf-8")
-
-    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
-    stale = store_dst.operators_root / "mia" / "state" / "ssh" / "targets"
-    stale.mkdir(parents=True)
-    (stale / "old-sess.json").write_text('{"host":"stale"}', encoding="utf-8")
-
-    _export, _imported, troot = _round_trip(tmp_path, seed)
-    assert (troot / "state" / "codex" / "smart-subagent.json").read_text(encoding="utf-8") == '{"enabled": true}'
-    assert not (troot / "state" / "codex" / "op.sock").exists()
-    assert (troot / "state" / "ssh" / "targets" / "sess-1.json").is_file()
-    assert not (troot / "state" / "ssh" / "targets" / "old-sess.json").exists()
-
-
-def _evil_archive(path: Path, build) -> Path:
-    import io
-    import json as _json
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(path, "w:gz") as tar:
-        payload = _json.dumps({"version": 1, "personal_root": "/data/operators/eve", "rows": {}}).encode()
-        info = tarfile.TarInfo(MANIFEST_NAME)
-        info.size = len(payload)
-        tar.addfile(info, io.BytesIO(payload))
-
-        def link(name: str, target: str, kind: bytes = tarfile.SYMTYPE) -> None:
-            member = tarfile.TarInfo(name)
-            member.type = kind
-            member.linkname = target
-            tar.addfile(member)
-
-        def file(name: str, content: bytes = b"pwned") -> None:
-            member = tarfile.TarInfo(name)
-            member.size = len(content)
-            tar.addfile(member, io.BytesIO(content))
-
-        build(link, file)
-    return path
-
-
-@pytest.mark.parametrize(
-    "build",
-    [
-        # 先放一条指向系统目录的软链，再借它把文件写到 staging 外面
-        lambda link, file: (link("home/etc", "/etc"), file("home/etc/cron.d/x")),
-        # 硬链指向软链：tarfile 建硬链会跟随软链，等于把系统文件拉进来再 chown 给用户
-        lambda link, file: (link("home/shadow", "/etc/shadow"), link("home/grab", "home/shadow", tarfile.LNKTYPE)),
-        # 硬链指向归档里不存在 / 还没出现的文件
-        lambda link, file: link("home/grab", "etc/passwd", tarfile.LNKTYPE),
-    ],
-    ids=["through-symlink", "hardlink-to-symlink", "hardlink-outside"],
-)
-def test_import_rejects_archives_that_write_through_links(tmp_path: Path, build) -> None:
-    store_dst = sqlite_node_store(tmp_path / "dst" / "operators")
-    target = _make_operator(store_dst, "eve")
-    data = tmp_path / "dst" / "data"
-    evil = _evil_archive(data / "transfer" / "evil.tar.gz", build)
+def test_final_round_cut_before_its_end_cannot_be_committed(tmp_path: Path) -> None:
+    """最后一轮账本行收到了、结尾没收到：不能拿这份不完整的暂存落位。"""
+    src, source, dst, target = _pair(tmp_path)
+    _sync(src, source, dst, target)
+    with pytest.raises(TransferError):
+        _sync(src, source, dst, target, rows=True, tamper=lambda b: b[: b.rindex(b'{"end"')])
     with pytest.raises(TransferError) as exc:
-        OperatorTransfer(store_dst, _settings(data), MagicMock()).import_archive(target, archive_path=str(evil))
-    assert exc.value.code == "transfer_unsafe_member"
+        dst.commit(target)
+    assert exc.value.code == "transfer_no_plan"

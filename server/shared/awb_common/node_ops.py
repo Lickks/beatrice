@@ -10,6 +10,7 @@ from threading import Lock, RLock, local
 from typing import Any
 
 from awb_common.admin.admin_service import AdminService
+from awb_common.admin.operator_transfer import PROTOCOL_VERSION as MIGRATION_PROTOCOL
 from awb_common.engine import ENGINE_CLAUDE, ENGINE_CODEX
 from awb_common.isolation import derive_unix_user
 from awb_common.store.base import Store
@@ -454,9 +455,8 @@ class NodeOperations:
             "user_delete": self.user_delete,
             "orphan_cleanup": self.orphan_cleanup,
             "user_data_size": self.user_data_size,
-            "user_data_export": self.user_data_export,
-            "user_data_import": self.user_data_import,
-            "user_data_export_cleanup": self.user_data_export_cleanup,
+            "user_data_commit": self.user_data_commit,
+            "user_data_staging_clear": self.user_data_staging_clear,
         }
         handler = handlers.get(method)
         if handler is None:
@@ -635,9 +635,10 @@ class NodeOperations:
             # 续聊静默断掉。只给管理端看，不是敏感信息。
             "operators_root": str(self.store.operators_root),
             "data_dir": str(getattr(self.settings, "data_dir", "") or ""),
-            # 迁移预检查磁盘用：归档与解包暂存落在 data_dir，最终落盘在 operators_root。
-            "data_dir_free_bytes": _free_bytes(getattr(self.settings, "data_dir", "") or ""),
+            # 迁移预检查磁盘用：暂存树与最终落盘都在 operators_root 那块盘上。
             "operators_root_free_bytes": _free_bytes(self.store.operators_root),
+            # 迁移协议版本：控制面据此拦下还不会按清单增量同步的老节点。
+            "migration_protocol": MIGRATION_PROTOCOL,
         }
 
     def claude_status(self, params: dict[str, Any]) -> Any:
@@ -1225,54 +1226,34 @@ class NodeOperations:
         return OperatorTransfer(self.store, self.settings, self.admin)
 
     def user_data_size(self, params: dict[str, Any]) -> dict[str, Any]:
-        """该账号个人目录的总字节数，迁移预检据此估三处磁盘够不够。"""
+        """该账号个人目录的总字节数，迁移预检据此估目标盘够不够。"""
         from awb_common.quota.disk import usage_bytes
 
         operator = self._operator(params)
         return {"ok": True, "bytes": usage_bytes(operator.personal_root)}
 
-    def user_data_export(self, params: dict[str, Any]) -> dict[str, Any]:
-        """把一个 operator 的落盘数据 + 账本行打成本机归档，供控制面取走。
+    def user_data_commit(self, params: dict[str, Any]) -> dict[str, Any]:
+        """迁移收尾：把暂存树落位到本节点上的这个 operator，导入账本行。
 
-        调用方（控制面编排）负责先停该用户的运行时再调它，快照才是一致的。
+        目标 operator 由控制面投影先建好（拿到本节点的 uid/gid）；暂存树由
+        ``/internal/admin/transfer/{plan,stage}`` 逐轮同步好，最后一轮在冻结之后。
         """
         operator = self._operator(params)
-        archive_name = params.get("archive_name")
-        return self._transfer().export(
-            operator,
-            archive_name=str(archive_name) if archive_name else None,
-        )
+        return self._transfer_call(lambda transfer: transfer.commit(operator))
 
-    def user_data_export_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
-        archive_path = str(params.get("archive_path") or "").strip()
-        if not archive_path:
-            raise NodeOpsError("archive_path required", "bad_params")
-        return self._transfer().cleanup_export(archive_path)
-
-    def user_data_import(self, params: dict[str, Any]) -> dict[str, Any]:
-        """把归档落回本节点上的这个 operator：账本行 + 文件树 + 属主 + 一致性修复。
-
-        目标 operator 由控制面投影先建好（拿到本节点的 uid/gid），这里只落数据。
-        """
+    def user_data_staging_clear(self, params: dict[str, Any]) -> dict[str, Any]:
+        """删掉本节点上这个用户的迁移暂存（取消迁移、放弃续传时用）。"""
         operator = self._operator(params)
-        archive_path = str(params.get("archive_path") or "").strip()
-        if not archive_path:
-            raise NodeOpsError("archive_path required", "bad_params")
-        sha256 = params.get("sha256")
-        source_root = params.get("source_root")
+        return self._transfer().clear_staging(operator)
+
+    def _transfer_call(self, call: Any) -> Any:
+        """迁移原语的 TransferError 统一成 NodeOpsError，控制面才看得到 code。"""
+        from awb_common.store.transfer import TransferError
+
         try:
-            return self._transfer().import_archive(
-                operator,
-                archive_path=archive_path,
-                sha256=str(sha256) if sha256 else None,
-                source_root=str(source_root) if source_root else None,
-            )
-        except Exception as error:  # noqa: BLE001 — 统一成 NodeOpsError 让控制面看到 code
-            from awb_common.store.transfer import TransferError
-
-            if isinstance(error, TransferError):
-                raise NodeOpsError(str(error), error.code) from error
-            raise
+            return call(self._transfer())
+        except TransferError as error:
+            raise NodeOpsError(str(error), error.code) from error
 
     def user_projection_remove(self, params: dict[str, Any]) -> dict[str, Any]:
         """立即把一个用户从本节点摘除：停运行时 + 撤投影，旧节点票随即失效。

@@ -358,20 +358,24 @@ def test_frozen_1_1_0_schema_fixtures_match_release_commit() -> None:
         assert actual == expected, f"{name} no longer matches commit 853ac95a9"
 
 
-def test_control_v5_to_v12_preserves_existing_data(tmp_path: Path) -> None:
+def test_control_v5_to_current_preserves_existing_data(tmp_path: Path) -> None:
     with _temporary_database("beatrice_migration_cp") as config:
         _run_sql_file(config, _FIXTURES / "init-schema-control.sql")
         _seed_control_v5(config)
 
-        alter = _SQL_DIR / "alter-control-1.1.0-to-1.2.0.sql"
-        _run_sql_file(config, alter)
-        _run_sql_file(config, alter)
+        # 1.2.0 ~ 1.3.0 的 CP 表结构没变，接着跑 1.3.0 → 1.4.0；每份都跑两遍验可重入。
+        for alter in (
+            _SQL_DIR / "alter-control-1.1.0-to-1.2.0.sql",
+            _SQL_DIR / "alter-control-1.3.0-to-1.4.0.sql",
+        ):
+            _run_sql_file(config, alter)
+            _run_sql_file(config, alter)
         store = ControlStore(config)
         try:
             assert _fetch_one(
                 config,
                 "SELECT version FROM schema_meta WHERE component='control-plane'",
-            )["version"] == CONTROL_SCHEMA_VERSION == 12
+            )["version"] == CONTROL_SCHEMA_VERSION
             assert _table_names(config) == {
                 "schema_meta",
                 "nodes",

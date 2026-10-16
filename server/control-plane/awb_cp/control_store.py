@@ -27,7 +27,10 @@ from awb_cp import models as m
 
 log = logging.getLogger("awb.control.store")
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
+
+#: 迁移还没冻结账号的阶段：这时用户照常在源节点上用。
+MIGRATION_UNFROZEN_PHASES = ("preflight", "provision", "precopy")
 
 #: 批量 UPDATE / DELETE 不需要把结果同步回 Session —— 本模块的方法要么直接返回
 #: rowcount，要么另开一个 Session 重新读，没有任何在途 ORM 实例需要保持一致。
@@ -282,6 +285,10 @@ class ControlStore:
             needs_drop_effort_columns = True
         # v12：管理员自定义档位列。按实际结构判断，老库和半迁移库都能补上。
         needs_custom_efforts_column = "custom_efforts" not in override_columns
+        # v13：迁移进度列（按轮的字节进度 + 取消标记），去掉整包归档时代的 payload_bytes / sha256。
+        migration_columns = {
+            col["name"] for col in inspect(self.engine).get_columns("operator_migrations")
+        }
         user_columns = {col["name"] for col in inspect(self.engine).get_columns("users")}
         if "control_sessions" in tables or not {"session_epoch", "last_login_at"} <= user_columns:
             needs_drop_control_sessions = True
@@ -300,6 +307,7 @@ class ControlStore:
             self._drop_model_registry()
         if needs_drop_control_sessions:
             self._drop_control_sessions()
+        self._upgrade_migration_progress(migration_columns)
         with self._session() as session:
             upsert(
                 session,
@@ -307,6 +315,28 @@ class ControlStore:
                 [{"component": "control-plane", "version": SCHEMA_VERSION, "updated_at": iso_utc()}],
                 ("version", "updated_at"),
             )
+
+    def _upgrade_migration_progress(self, columns: set[str]) -> None:
+        """v12→v13：迁移作业表换成按轮进度。只按实际列判断，可重入。
+
+        老作业行的新列留空、取消标记为 0；整包归档的大小与摘要不再有意义，直接删列。
+        """
+        mysql = self.engine.dialect.name == "mysql"
+        added = (
+            ("bytes_total", "BIGINT NULL", " AFTER error_text"),
+            ("bytes_done", "BIGINT NULL", " AFTER bytes_total"),
+            ("files_total", "BIGINT NULL", " AFTER bytes_done"),
+            ("cancel_requested", "BOOLEAN NOT NULL DEFAULT 0", " AFTER files_total"),
+        )
+        with self._session() as session:
+            for name, ddl, after in added:
+                if name not in columns:
+                    session.execute(
+                        text(f"ALTER TABLE operator_migrations ADD COLUMN {name} {ddl}" + (after if mysql else ""))
+                    )
+            for name in ("payload_bytes", "sha256"):
+                if name in columns:
+                    session.execute(text(f"ALTER TABLE operator_migrations DROP COLUMN {name}"))
 
     def _drop_control_sessions(self) -> None:
         """v9→v10：回填最近登录时间，再删掉 ``control_sessions``。"""
@@ -1442,8 +1472,10 @@ class ControlStore:
             "phase": str(row.phase or "preflight"),
             "flipped": bool(row.flipped),
             "error": row.error_text,
-            "payload_bytes": int(row.payload_bytes) if row.payload_bytes is not None else None,
-            "sha256": row.sha256,
+            "bytes_total": int(row.bytes_total) if row.bytes_total is not None else None,
+            "bytes_done": int(row.bytes_done) if row.bytes_done is not None else None,
+            "files_total": int(row.files_total) if row.files_total is not None else None,
+            "cancel_requested": bool(row.cancel_requested),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
             "finished_at": row.finished_at,
@@ -1478,7 +1510,17 @@ class ControlStore:
             return self._public_migration(row) if row else None
 
     def update_migration(self, migration_id: str, **changes: Any) -> dict[str, Any] | None:
-        allowed = {"state", "phase", "flipped", "error_text", "payload_bytes", "sha256", "finished_at"}
+        allowed = {
+            "state",
+            "phase",
+            "flipped",
+            "error_text",
+            "bytes_total",
+            "bytes_done",
+            "files_total",
+            "cancel_requested",
+            "finished_at",
+        }
         values = {key: value for key, value in changes.items() if key in allowed}
         values["updated_at"] = iso_utc()
         with self._session() as session:
@@ -1506,7 +1548,10 @@ class ControlStore:
             return self._public_migration(row) if row else None
 
     def users_migrating_off(self, node_id: str) -> set[str]:
-        """以 ``node_id`` 为源、还在跑且没翻归属的迁移涉及的用户。"""
+        """以 ``node_id`` 为源、已冻结且还没翻归属的迁移涉及的用户。
+
+        预拷贝阶段用户照常在源节点上用，不算在内。
+        """
         with self._session() as session:
             return set(
                 session.scalars(
@@ -1514,6 +1559,7 @@ class ControlStore:
                         m.OperatorMigration.source_node_id == node_id,
                         m.OperatorMigration.state == "running",
                         m.OperatorMigration.flipped.is_(False),
+                        m.OperatorMigration.phase.notin_(MIGRATION_UNFROZEN_PHASES),
                     )
                 ).all()
             )

@@ -52,7 +52,7 @@ CP `admin_*` RPC 分组：
 |---|---|
 | `admin_node_*` | 节点创建 / 查询 / 更新 / 自注册审批（`admin_node_registration_list` 待审批列表、`admin_node_registration_approve` 批准、`admin_node_registration_refuse` 拒绝）；以及经 node admin token 代理到节点的运行时快照、资源、设置、模型目录与连通性、Claude 凭据（status / sync / verify / clear）、用量、会话列表、停会话 |
 | `admin_operator_*` | 用户增删改查、指派节点、重置密码、生命周期（suspend / resume / archive / set_active）；以及代理到归属节点的用户详情、工作区、配额、doctor、provision、runtime stop、用量、数据清理、会话与进程列表 |
-| `admin_operator_migration_*` | 用户跨节点迁移：`admin_operator_migration_plan`（预检）、`admin_operator_migrate`（启动后台作业）、`admin_operator_migration_status`（按 migration_id 或 user_id 查进度）、`admin_operator_migrate_cleanup_source`（成功后清源节点数据） |
+| `admin_operator_migration_*` | 用户跨节点迁移：`admin_operator_migration_plan`（预检）、`admin_operator_migrate`（启动后台作业）、`admin_operator_migration_status`（按 migration_id 或 user_id 查进度）、`admin_operator_migrate_cleanup_source`（成功后清源节点数据）、`admin_operator_migrate_cancel`（冻结前取消，删目标暂存）、`admin_operator_migrate_discard`（失败后放弃续传，删目标暂存） |
 | `admin_usage_overview` | 跨节点用量汇总 |
 | `admin_platform_settings_*` | 全局平台设置 |
 | `admin_global_model_*` | 全局模型目录刷新、连通性测试、override 增删 |
@@ -196,7 +196,10 @@ CP `admin_*` RPC 分组：
 | `POST /internal/claude/oauth/refresh` | 仅 loopback + 内部 secret | cc-mgr 撞 401 时的换票回调，只返回 access token，永不返回 refresh token |
 | `POST /internal/admin/sessions/{id}/stop` | Node credential 或 Node admin token | 停会话 |
 | `POST /internal/admin` | Node credential 或 Node admin token | 节点管理 RPC 总入口（CP 代理走这里；节点容器内的本机脚本用本机凭证） |
-| `GET /internal/admin/transfer/archive` | Node admin token | 取走一个账号迁移归档（GB 级，流式，不走一次性 JSON） |
-| `POST /internal/admin/transfer/import` | Node admin token | 收下归档并落盘到目标账号（流式请求体，服务端边收边写临时文件） |
+| `GET /internal/admin/transfer/manifest` | Node admin token | 账号迁移（源）：流式吐出账号文件清单（路径、类型、大小、修改时间、权限、软链目标） |
+| `POST /internal/admin/transfer/plan` | Node admin token | 账号迁移（目标）：请求体是源清单，比对暂存树、建好目录与软链、删掉多余条目，回本轮要传的量 |
+| `GET /internal/admin/transfer/need` | Node admin token | 账号迁移（目标）：本轮要传的普通文件清单 |
+| `POST /internal/admin/transfer/export` | Node admin token | 账号迁移（源）：请求体是 need 清单，流式吐出文件内容帧；`rows=true` 时末尾带账本行 |
+| `POST /internal/admin/transfer/stage` | Node admin token | 账号迁移（目标）：请求体是内容帧，边收边写进暂存树并落好属主、权限、修改时间 |
 
 Execution Node 不提供 `/admin/`、`/auth/login`、`/client-updates/*` 或全局管理 RPC。

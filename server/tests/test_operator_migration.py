@@ -50,7 +50,10 @@ def _service(transport: Any, *, data_dir: Path) -> ControlPlaneService:
 
 
 class FakeTransport:
-    """记录调用顺序的假传输；可注入各阶段失败。"""
+    """记录调用顺序的假传输；可注入各阶段失败。
+
+    ``need_bytes`` 是每一轮比对出要传的字节数，按轮次取；不够长就当 0。
+    """
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -66,11 +69,13 @@ class FakeTransport:
             "usage_session_days": 7,
             "compliance_daily": 8,
         }
-        self.stopped: list[tuple[str, str]] = []
         self.free_bytes: int | None = 100 * 1024**3
         self.user_bytes = 1024**3
+        self.protocol = 2
         self.files = 9
-        self.imported_files = 9
+        self.committed_files = 9
+        self.need_bytes: list[int] = []
+        self.during_round: Any = None
 
     def _maybe_fail(self, name: str) -> None:
         if self.fail_on == name:
@@ -79,59 +84,42 @@ class FakeTransport:
     def node_status(self, node_id: str) -> dict[str, Any]:
         return {
             "operators_root": self.operators_root,
-            "data_dir": "/data",
-            "data_dir_free_bytes": self.free_bytes,
             "operators_root_free_bytes": self.free_bytes,
+            "migration_protocol": self.protocol,
         }
 
     def user_data_size(self, node_id: str, user_id: str) -> dict[str, Any]:
         return {"ok": True, "bytes": self.user_bytes}
-
-    def stop_runtime(self, node_id: str, user_id: str) -> Any:
-        self.calls.append(f"stop:{node_id}")
-        self.stopped.append((node_id, user_id))
-        self._maybe_fail("stop_runtime")
-        return {"ok": True}
 
     def evict_source(self, node_id: str, user_id: str) -> Any:
         self.calls.append(f"evict:{node_id}")
         self._maybe_fail("evict_source")
         return {"ok": True}
 
-    def export_user(self, node_id: str, user_id: str) -> dict[str, Any]:
-        self.calls.append("export")
-        self._maybe_fail("export_user")
-        return {
-            "ok": True,
-            "archive_path": f"/data/transfer/{user_id}.tar.gz",
-            "personal_root": "/data/operators/alice",
-            "operators_root": self.operators_root,
-            "sha256": "a" * 64,
-            "archive_bytes": 123,
-            "files": self.files,
-            "rows": dict(self.rows),
-        }
+    def sync_round(self, source_node_id, target_node_id, user_id, *, with_rows, on_plan, on_progress):
+        kind = "final" if with_rows else "precopy"
+        index = sum(1 for c in self.calls if c in ("precopy", "final"))
+        self.calls.append(kind)
+        need = self.need_bytes[index] if index < len(self.need_bytes) else 0
+        plan = {"total_files": self.files, "need_files": 1, "need_bytes": need, "stream_bytes": need + 100}
+        on_plan(plan)
+        if self.during_round:
+            self.during_round(kind, on_progress)
+        self._maybe_fail(kind)
+        return {"plan": plan, "stage": {"ok": True, "files": 1, "rows": dict(self.rows) if with_rows else None}}
 
-    def download_archive(self, node_id: str, archive_path: str, dest: Path) -> None:
-        self.calls.append("download")
-        self._maybe_fail("download_archive")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"archive")
-
-    def cleanup_archive(self, node_id: str, archive_path: str) -> Any:
-        self.calls.append("cleanup_archive")
-        return {"ok": True}
+    def commit(self, node_id: str, user_id: str) -> dict[str, Any]:
+        self.calls.append(f"commit:{node_id}")
+        self._maybe_fail("commit")
+        return {"ok": True, "rows": dict(self.rows), "files_total": self.committed_files}
 
     def push_projection(self, node_id: str, user: dict[str, Any]) -> Any:
         self.calls.append(f"projection:{node_id}")
         return {"ok": True}
 
-    def upload_archive(
-        self, node_id: str, local_path: Path, *, user_id: str, sha256: str | None, source_root: str | None
-    ) -> dict[str, Any]:
-        self.calls.append("upload")
-        self._maybe_fail("upload_archive")
-        return {"ok": True, "rows": dict(self.rows), "files_total": self.imported_files}
+    def clear_staging(self, node_id: str, user_id: str) -> Any:
+        self.calls.append(f"clear_staging:{node_id}")
+        return {"ok": True}
 
     def clear_user_data(self, node_id: str, user_id: str) -> Any:
         self.calls.append(f"clear:{node_id}")
@@ -213,7 +201,7 @@ def test_run_migration_happy_path_flips_last(tmp_path: Path) -> None:
     user_id = ctx["user"]["id"]
     migration = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
 
-    run_migration(service, service.store, migration, local_dir=tmp_path / "migrations")
+    run_migration(service, service.store, migration)
 
     row = service.store.get_migration(migration["id"])
     assert row is not None
@@ -223,26 +211,49 @@ def test_run_migration_happy_path_flips_last(tmp_path: Path) -> None:
     assignment = service.store.get_user_assignment(user_id)
     assert assignment is not None and assignment["node_id"] == ctx["nodes"]["b"]
     assert assignment["revision"] == 2
-    # 数据落地（upload）必须早于翻归属：翻归属后才有第二个 projection:b
-    upload_idx = transport.calls.index("upload")
-    flip_push_idx = max(i for i, c in enumerate(transport.calls) if c == f"projection:{ctx['nodes']['b']}")
-    assert upload_idx < flip_push_idx
-    # 冻结就把源节点摘掉（导出之前），翻完归属再兜底摘一次
+    # 先供给目标，再预拷贝；数据落位（commit）必须早于翻归属：翻归属后才有第二个 projection:b
+    node_b = ctx["nodes"]["b"]
+    assert transport.calls.index(f"projection:{node_b}") < transport.calls.index("precopy")
+    commit_idx = transport.calls.index(f"commit:{node_b}")
+    flip_push_idx = max(i for i, c in enumerate(transport.calls) if c == f"projection:{node_b}")
+    assert commit_idx < flip_push_idx
+    # 预拷贝时不碰源节点；冻结才摘掉（最后一轮之前），翻完归属再兜底摘一次
     evicts = [i for i, c in enumerate(transport.calls) if c == f"evict:{ctx['nodes']['a']}"]
     assert len(evicts) == 2
-    assert evicts[0] < transport.calls.index("export")
+    assert transport.calls.index("precopy") < evicts[0] < transport.calls.index("final")
     assert evicts[1] > flip_push_idx
+    # 成功后暂存随落位消失，不再另清
+    assert not [c for c in transport.calls if c.startswith("clear")]
 
 
-def test_run_migration_failure_before_flip_clears_target_not_source(tmp_path: Path) -> None:
+def test_run_migration_failure_before_commit_keeps_staging_for_resume(tmp_path: Path) -> None:
+    """落位前失败：目标账号没被动过，不清；暂存留着，下次迁移接着传。"""
     transport = FakeTransport()
-    transport.fail_on = "upload_archive"
+    transport.fail_on = "final"
     service = _service(transport, data_dir=tmp_path)
     ctx = _seed(service)
     user_id = ctx["user"]["id"]
     migration = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
 
-    run_migration(service, service.store, migration, local_dir=tmp_path / "migrations")
+    run_migration(service, service.store, migration)
+
+    row = service.store.get_migration(migration["id"])
+    assert row["state"] == "failed" and row["flipped"] is False and "boom at final" in row["error"]
+    assert service.store.get_user_assignment(user_id)["node_id"] == ctx["nodes"]["a"]
+    assert not [c for c in transport.calls if c.startswith("clear")]
+    # 冻结时摘掉的投影推回源节点
+    assert transport.calls[-1] == f"projection:{ctx['nodes']['a']}"
+
+
+def test_run_migration_failure_after_commit_clears_target_not_source(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    transport.committed_files = transport.files - 1  # 落位后校验不过
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    migration = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
+
+    run_migration(service, service.store, migration)
 
     row = service.store.get_migration(migration["id"])
     assert row is not None and row["state"] == "failed"
@@ -252,6 +263,7 @@ def test_run_migration_failure_before_flip_clears_target_not_source(tmp_path: Pa
     assert assignment is not None and assignment["node_id"] == ctx["nodes"]["a"]
     # 回收的是目标节点，源节点一次都没清
     assert f"clear:{ctx['nodes']['b']}" in transport.calls
+    assert f"clear_staging:{ctx['nodes']['b']}" in transport.calls
     assert f"clear:{ctx['nodes']['a']}" not in transport.calls
 
 
@@ -262,7 +274,7 @@ def test_run_migration_failure_after_flip_flips_back_to_source(tmp_path: Path) -
     user_id = ctx["user"]["id"]
     migration = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
 
-    # 在 flip 之后（翻归属成功后的推投影）注入失败。provision 阶段对目标也推过一次
+    # 在 flip 之后（翻归属成功后的推投影）注入失败。供给阶段对目标也推过一次
     # 投影，所以要让第二次（flip 后）才炸。
     original_push = transport.push_projection
     target_pushes = {"n": 0}
@@ -276,7 +288,7 @@ def test_run_migration_failure_after_flip_flips_back_to_source(tmp_path: Path) -
 
     transport.push_projection = push  # type: ignore[assignment]
 
-    run_migration(service, service.store, migration, local_dir=tmp_path / "migrations")
+    run_migration(service, service.store, migration)
 
     row = service.store.get_migration(migration["id"])
     assert row is not None and row["state"] == "failed"
@@ -337,7 +349,7 @@ def test_v8_database_gains_migration_table_and_restamps() -> None:
             text("SELECT version FROM schema_meta WHERE component='control-plane'")
         )
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
-    assert version == SCHEMA_VERSION == 12
+    assert version == SCHEMA_VERSION == 13
     assert "operator_migrations" in tables
     assert "node_registrations" in tables
 
@@ -408,10 +420,53 @@ def test_v9_database_drops_control_sessions_and_gains_epoch(tmp_path: Path) -> N
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
         user_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(users)"))}
         last_login_at = conn.scalar(text("SELECT last_login_at FROM users WHERE id='u1'"))
-    assert version == SCHEMA_VERSION == 12
+    assert version == SCHEMA_VERSION == 13
     assert "control_sessions" not in tables, "v10 必须把会话表删掉"
     assert {"session_epoch", "last_login_at"} <= user_cols
     assert last_login_at == "2026-01-04T00:00:00+00:00"
+
+
+def test_v12_database_gains_migration_progress_columns() -> None:
+    """1.4.0 的库（v12，迁移表带 payload_bytes / sha256）启动后换成按轮进度列，老作业行保留。"""
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    ControlStore(engine=engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE operator_migrations"))
+        conn.execute(
+            text(
+                "CREATE TABLE operator_migrations (id VARCHAR(64) PRIMARY KEY, user_id VARCHAR(64) NOT NULL, "
+                "source_node_id VARCHAR(64) NOT NULL, target_node_id VARCHAR(64) NOT NULL, "
+                "state VARCHAR(32) NOT NULL DEFAULT 'running', phase VARCHAR(32) NOT NULL DEFAULT 'preflight', "
+                "flipped BOOLEAN NOT NULL DEFAULT 0, error_text TEXT NULL, payload_bytes BIGINT NULL, "
+                "sha256 VARCHAR(64) NULL, created_at VARCHAR(40) NOT NULL, updated_at VARCHAR(40) NOT NULL, "
+                "finished_at VARCHAR(40) NULL)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO operator_migrations (id, user_id, source_node_id, target_node_id, state, phase, "
+                "flipped, error_text, payload_bytes, sha256, created_at, updated_at) VALUES "
+                "('mig_old', 'u1', 'n1', 'n2', 'failed', 'export', 0, 'timed out', 1, 'x', 't', 't')"
+            )
+        )
+        conn.execute(text("UPDATE schema_meta SET version = 12 WHERE component = 'control-plane'"))
+
+    store = ControlStore(engine=engine)
+    old = store.get_migration("mig_old")
+    assert old["state"] == "failed" and old["error"] == "timed out"
+    assert old["bytes_total"] is None and old["cancel_requested"] is False
+    with engine.connect() as conn:
+        cols = {r[1] for r in conn.execute(text("PRAGMA table_info(operator_migrations)"))}
+        version = conn.scalar(text("SELECT version FROM schema_meta WHERE component='control-plane'"))
+    assert {"bytes_total", "bytes_done", "files_total", "cancel_requested"} <= cols
+    assert not {"payload_bytes", "sha256"} & cols
+    assert version == SCHEMA_VERSION
+    ControlStore(engine=engine)  # 再起一次：可重入
 
 
 def test_production_sql_matches_python_migration_schema() -> None:
@@ -436,104 +491,103 @@ def test_production_sql_matches_python_migration_schema() -> None:
         "DROP TABLE IF EXISTS control_sessions"
     )
     assert "DROP TABLE IF EXISTS control_sessions" in alter_text
-    assert f"'control-plane', {SCHEMA_VERSION}," in alter_text
+    assert "'control-plane', 12," in alter_text
+
+    progress = (sql_dir / "alter-control-1.3.0-to-1.4.0.sql").read_text(encoding="utf-8")
+    for column in ("bytes_total", "bytes_done", "files_total", "cancel_requested"):
+        assert column in init_sql and f"ADD COLUMN {column}" in progress
+    assert "payload_bytes" not in init_sql and "sha256" not in init_sql.split("operator_migrations")[1].split(";")[0]
+    assert "DROP COLUMN payload_bytes" in progress and "DROP COLUMN sha256" in progress
+    assert f"'control-plane', {SCHEMA_VERSION}," in progress
 
 
 
-def test_http_transport_end_to_end_through_real_app(tmp_path: Path) -> None:
-    """真 CP app + patch urlopen：走完 plan → migrate → status，覆盖 HTTP 传输实现。
+def test_http_transport_relays_a_real_sync_through_real_app(tmp_path: Path) -> None:
+    """真 CP app + 真节点迁移原语，只把 HTTP 换成进程内路由。
 
-    这一段专门验真 transport 的 URL 拼接、admin token 头、以及归档的流式取/收
-    （download 复制 body、upload 发文件体），这些是本改动里唯一的新 I/O。
+    验真 transport 的四段转发（清单 → 比对 → need → 内容 → 落暂存）怎么串、请求体是
+    上一段的响应流（不整块读进内存）、admin token 带对 audience、进度按转发字节回写，
+    最后整个账号真的落到目标节点。
     """
     import base64
+    import io
     import json
-    from unittest.mock import patch
+    from unittest.mock import MagicMock, patch
 
     from fastapi.testclient import TestClient
 
+    import awb_cp.operator_migration as mod
+    from awb_common.admin.operator_transfer import OperatorTransfer
     from awb_cp.app import create_control_plane_app
+    from test_operator_transfer import _make_operator, _seed_tree, sqlite_node_store
 
     store = _store()
-    tmp = tmp_path
+    node_stores = {"a": sqlite_node_store(tmp_path / "a" / "operators"), "b": sqlite_node_store(tmp_path / "b" / "operators")}
+    transfers = {k: OperatorTransfer(v, MagicMock(), MagicMock()) for k, v in node_stores.items()}
+    operators: dict[str, Any] = {}
 
-    class NodeResponse:
-        def __init__(self, payload: Any = None, body: bytes = b"") -> None:
-            self.payload = payload
-            self._body = body
-            self._offset = 0
-
+    class Response(io.BytesIO):
         def __enter__(self):
             return self
 
         def __exit__(self, *_):
-            return None
+            self.close()
 
-        def read(self, size: int = -1) -> bytes:
-            data = (
-                json.dumps(self.payload).encode("utf-8")
-                if self.payload is not None
-                else self._body
-            )
-            if size is None or size < 0:
-                chunk = data[self._offset :]
-                self._offset = len(data)
-                return chunk
-            chunk = data[self._offset : self._offset + size]
-            self._offset += len(chunk)
-            return chunk
+    def result(payload: Any) -> Response:
+        return Response(json.dumps({"result": payload}).encode())
 
     seen: list[dict] = []
+    body_types: list[str] = []
+
+    def drain(data: Any) -> bytes:
+        body_types.append(type(data).__name__)
+        chunks = []
+        while True:
+            chunk = data.read(7)  # 小块读：确认转发是边读边发，不依赖一次读完
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
 
     def urlopen(request, timeout=0):
         url = request.full_url
-        auth = request.get_header("Authorization") or ""
-        token = auth.split(" ", 1)[1] if " " in auth else ""
-        claims = {}
-        if token:
-            part = token.split(".")[1]
-            claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-        method = ""
-        body: bytes = b""
-        if request.data:
-            body = request.data
-            try:
-                method = json.loads(body).get("method", "")
-            except (ValueError, TypeError):
-                method = ""  # 文件体（归档上传）
-        seen.append({"url": url, "method": method, "claims": claims, "auth": auth})
-
-        if "/transfer/archive" in url:
-            return NodeResponse(body=b"ARCHIVE-BYTES")
-        if "/transfer/import" in url:
-            return NodeResponse(payload={"result": {"ok": True, "rows": {"workspaces": 1, "sessions": 2, "turns": 3}}})
+        token = (request.get_header("Authorization") or " ").split(" ", 1)[1]
+        part = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        node = "a" if "node-a" in url else "b"
+        seen.append({"url": url, "aud": claims.get("aud"), "timeout": timeout})
+        transfer = transfers[node]
+        operator = operators.get(node)
+        if "/transfer/manifest" in url:
+            return Response(b"".join(transfer.manifest_chunks(operator)))
+        if "/transfer/plan" in url:
+            return result(transfer.plan(operator, io.BytesIO(drain(request.data))))
+        if "/transfer/need" in url:
+            return Response(transfer.need_path(operator).read_bytes())
+        if "/transfer/export" in url:
+            need = drain(request.data).splitlines(keepends=True)
+            return Response(b"".join(transfer.export_chunks(operator, need, rows="rows=true" in url)))
+        if "/transfer/stage" in url:
+            return result(transfer.stage(operator, io.BytesIO(drain(request.data))))
+        method = json.loads(request.data)["method"]
         if method == "node_status":
-            return NodeResponse(payload={"result": {"operators_root": "/data", "data_dir": "/data"}})
-        if method == "user_data_export":
-            return NodeResponse(
-                payload={
-                    "result": {
-                        "ok": True,
-                        "archive_path": "/data/transfer/alice.tar.gz",
-                        "personal_root": "/data/operators/alice",
-                        "operators_root": "/data",
-                        "sha256": "a" * 64,
-                        "archive_bytes": 13,
-                        "rows": {"workspaces": 1, "sessions": 2, "turns": 3},
-                    }
-                }
-            )
-        return NodeResponse(payload={"result": {"ok": True}})
+            return result({"operators_root": "/data", "operators_root_free_bytes": 10**12, "migration_protocol": 2})
+        if method == "user_data_size":
+            return result({"bytes": 10})
+        if method == "user_data_commit":
+            return result(transfer.commit(operator))
+        return result({"ok": True})
 
     with (
         patch("awb_cp.control_store.ControlStore", return_value=store),
         patch("awb_cp.app._NODE_DIRECT_OPENER.open", side_effect=urlopen),
+        patch("awb_cp.app._NODE_TRANSFER_OPENER.open", side_effect=urlopen),
+        patch.object(mod, "PROGRESS_INTERVAL_SEC", 0.0),
     ):
         settings = Settings(
             role="control-plane",
-            data_dir=tmp,
+            data_dir=tmp_path,
             admin_token="admin-test",
-            control_signing_key_path=tmp / "signing.key",
+            control_signing_key_path=tmp_path / "signing.key",
             node_admin_token_ttl_sec=3600,
         )
         client = TestClient(create_control_plane_app(settings))
@@ -543,9 +597,10 @@ def test_http_transport_end_to_end_through_real_app(tmp_path: Path) -> None:
             nodes[name] = service.create_node(name=name, public_url=f"https://{name}.example")["node"]["id"]
         for node_id in nodes.values():
             store.update_node(node_id, status="online", config_sync_status="applied")
-        user = service.create_user(
-            username="alice", password="password-123", node_id=nodes["node-a"]
-        )["user"]
+        user = service.create_user(username="alice", password="password-123", node_id=nodes["node-a"])["user"]
+        for key, uid in (("a", 30001), ("b", 30002)):
+            operators[key] = _make_operator(node_stores[key], user["id"], uid=uid)
+        _seed_tree(Path(operators["a"].personal_root))
         headers = {"Authorization": "Bearer admin-test"}
 
         plan = client.post(
@@ -556,29 +611,34 @@ def test_http_transport_end_to_end_through_real_app(tmp_path: Path) -> None:
         assert plan.status_code == 200, plan.text
         assert plan.json()["result"]["blockers"] == []
 
-        # 同步跑真 transport（不启后台线程）：SQLite 静态池是单连接，主线程轮询与
+        # 同步跑编排（不启后台线程）：SQLite 静态池是单连接，主线程轮询与
         # 后台线程会抢同一条连接。编排本身的线程语义由假 transport 的用例覆盖。
         from awb_cp.operator_migration import run_migration
 
         migration = store.create_migration(user["id"], nodes["node-a"], nodes["node-b"])
-        run_migration(service, store, migration, local_dir=tmp / "migrations")
+        run_migration(service, store, migration)
 
-        resp = client.post(
+        status = client.post(
             "/rpc",
             headers=headers,
             json={"method": "admin_operator_migration_status", "params": {"migration_id": migration["id"]}},
-        )
-        status = resp.json()["result"]["migration"]
-        assert status is not None and status["state"] == "succeeded", status
+        ).json()["result"]["migration"]
+        assert status["state"] == "succeeded", status
+        assert status["files_total"] == 8  # _seed_tree 里除去运行态与凭据的普通文件
         assert store.get_user_assignment(user["id"])["node_id"] == nodes["node-b"]
+        moved = Path(operators["b"].personal_root)
+        assert (moved / "workspaces/default/uploads/attach.png").read_bytes() == b"\x89PNG"
+        assert (moved / "state/ssh/targets/sess-1.json").is_file()
 
-        urls = [s["url"] for s in seen]
-        assert any("/internal/admin/transfer/archive?archive_path=" in u for u in urls)
-        assert any("/internal/admin/transfer/import?user_id=" in u for u in urls)
-        # 节点 admin token 都带对了 audience
-        node_admin = [s for s in seen if "/transfer/" in s["url"]]
-        assert all(s["claims"].get("aud") == "node-admin" for s in node_admin)
-
+    transfer_calls = [s for s in seen if "/transfer/" in s["url"]]
+    # 预拷贝一轮 + 冻结后一轮，每轮五段
+    assert [s["url"].split("/transfer/")[1].split("?")[0] for s in transfer_calls] == (
+        ["manifest", "plan", "need", "export", "stage"] * 2
+    )
+    assert all(s["aud"] == "node-admin" for s in transfer_calls)
+    assert all(s["timeout"] == mod.STALL_TIMEOUT for s in transfer_calls)
+    # 请求体是上一段的响应对象 / 带进度的包装，而不是读好的 bytes
+    assert set(body_types) <= {"Response", "_ProgressReader"} and "_ProgressReader" in body_types
 
 
 def test_migrating_user_is_withheld_from_source_until_migration_ends(tmp_path: Path) -> None:
@@ -594,24 +654,31 @@ def test_migrating_user_is_withheld_from_source_until_migration_ends(tmp_path: P
 
     assert user_id in projected(node_a)
     migration = service.store.create_migration(user_id, node_a, node_b)
-    assert user_id not in projected(node_a)
+    # 预拷贝期间用户照常用源节点
+    for phase in ("preflight", "provision", "precopy"):
+        service.store.update_migration(migration["id"], phase=phase)
+        assert user_id in projected(node_a), phase
+    seen_during_final: list[bool] = []
+    transport.during_round = lambda kind, _progress: kind == "final" and seen_during_final.append(
+        user_id in projected(node_a)
+    )
 
-    transport.fail_on = "upload_archive"
-    run_migration(service, service.store, migration, local_dir=tmp_path / "migrations")
+    transport.fail_on = "final"
+    run_migration(service, service.store, migration)
 
+    assert seen_during_final == [False], "冻结后最后一轮期间不能再下发回源节点"
     assert service.store.get_migration(migration["id"])["state"] == "failed"
     assert user_id in projected(node_a)
-    assert transport.calls.index(f"projection:{node_a}") > transport.calls.index(f"clear:{node_b}")
 
 
 def test_migration_fails_when_target_file_count_differs(tmp_path: Path) -> None:
     transport = FakeTransport()
-    transport.imported_files = transport.files - 1
+    transport.committed_files = transport.files - 1
     service = _service(transport, data_dir=tmp_path)
     ctx = _seed(service)
     migration = service.store.create_migration(ctx["user"]["id"], ctx["nodes"]["a"], ctx["nodes"]["b"])
 
-    run_migration(service, service.store, migration, local_dir=tmp_path / "migrations")
+    run_migration(service, service.store, migration)
 
     row = service.store.get_migration(migration["id"])
     assert row["state"] == "failed" and row["flipped"] is False
@@ -654,7 +721,8 @@ def test_reassign_and_delete_refused_while_migrating(tmp_path: Path) -> None:
     assert service.store.get_user_assignment(user_id)["node_id"] == ctx["nodes"]["a"]
 
 
-def test_build_plan_blocks_when_disk_too_small(tmp_path: Path) -> None:
+def test_build_plan_blocks_when_target_disk_too_small(tmp_path: Path) -> None:
+    """只查目标盘：源节点与控制面只做流式转发，不占盘。"""
     transport = FakeTransport()
     service = _service(transport, data_dir=tmp_path)
     ctx = _seed(service)
@@ -663,24 +731,14 @@ def test_build_plan_blocks_when_disk_too_small(tmp_path: Path) -> None:
     plan = build_plan(service, params)
     assert plan["blockers"] == [] and plan["user_bytes"] == transport.user_bytes
 
-    # 目标节点要放归档 + 解包暂存，约两倍账号体积，再留 1 GiB 余量
     gib = 1024**3
-    transport.node_status = lambda node_id: {
-        "operators_root": "/data",
-        "data_dir_free_bytes": 100 * gib if node_id == ctx["nodes"]["a"] else 2 * transport.user_bytes + gib - 1,
-        "operators_root_free_bytes": 100 * gib,
-    }
+    transport.free_bytes = transport.user_bytes + gib - 1  # 放一份账号数据后剩不到 1 GiB
     assert build_plan(service, params)["blockers"] == ["target_disk_insufficient"]
-
-    transport.node_status = lambda node_id: {
-        "operators_root": "/data",
-        "data_dir_free_bytes": transport.user_bytes if node_id == ctx["nodes"]["a"] else 100 * gib,
-        "operators_root_free_bytes": 100 * gib,
-    }
-    assert build_plan(service, params)["blockers"] == ["source_disk_insufficient"]
+    transport.free_bytes = transport.user_bytes + gib
+    assert build_plan(service, params)["blockers"] == []
 
 
-def test_build_plan_only_warns_when_node_cannot_report_disk(tmp_path: Path) -> None:
+def test_build_plan_only_warns_when_disk_cannot_be_checked(tmp_path: Path) -> None:
     transport = FakeTransport()
     transport.free_bytes = None
     service = _service(transport, data_dir=tmp_path)
@@ -689,12 +747,129 @@ def test_build_plan_only_warns_when_node_cannot_report_disk(tmp_path: Path) -> N
     plan = build_plan(service, params)
     assert plan["blockers"] == [] and "disk_check_unavailable" in plan["warnings"]
 
-    def old_node(node_id: str, user_id: str) -> dict[str, Any]:
-        raise ControlPlaneError("unknown method: user_data_size")
+    def slow(node_id: str, user_id: str) -> dict[str, Any]:
+        raise ControlPlaneError("execution node unavailable: timed out")
 
-    transport.user_data_size = old_node  # type: ignore[assignment]
+    transport.user_data_size = slow  # type: ignore[assignment]
     plan = build_plan(service, params)
     assert plan["blockers"] == [] and plan["warnings"] == ["disk_check_unavailable"]
+
+
+def test_build_plan_blocks_nodes_without_incremental_sync(tmp_path: Path) -> None:
+    """老节点只会整包导出（大账号必然超时），两边都得先升级。"""
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    transport.node_status = lambda node_id: {  # type: ignore[assignment]
+        "operators_root": "/data",
+        "operators_root_free_bytes": 100 * 1024**3,
+        **({"migration_protocol": 2} if node_id == ctx["nodes"]["a"] else {}),
+    }
+    plan = build_plan(service, {"user_id": ctx["user"]["id"], "node_id": ctx["nodes"]["b"]})
+    assert plan["blockers"] == ["target_node_outdated"]
+
+
+def test_precopy_repeats_until_little_is_left_then_freezes(tmp_path: Path) -> None:
+    from awb_cp.operator_migration import PRECOPY_MAX_ROUNDS, PRECOPY_SETTLE_BYTES
+
+    gib = 1024**3
+    for need, rounds in (
+        ([30 * gib, 2 * gib, PRECOPY_SETTLE_BYTES], 3),  # 第三轮就剩一点：冻结
+        ([30 * gib, 1], 2),
+        ([30 * gib] * 10, PRECOPY_MAX_ROUNDS),  # 一直在大量改动：轮数封顶，交给冻结后那一轮
+    ):
+        transport = FakeTransport()
+        transport.need_bytes = need
+        service = _service(transport, data_dir=tmp_path)
+        ctx = _seed(service)
+        migration = service.store.create_migration(ctx["user"]["id"], ctx["nodes"]["a"], ctx["nodes"]["b"])
+        run_migration(service, service.store, migration)
+        assert service.store.get_migration(migration["id"])["state"] == "succeeded"
+        assert transport.calls.count("precopy") == rounds
+        assert transport.calls.count("final") == 1
+
+
+def test_progress_is_written_per_round(tmp_path: Path, monkeypatch) -> None:
+    import awb_cp.operator_migration as mod
+
+    monkeypatch.setattr(mod, "PROGRESS_INTERVAL_SEC", 0.0)
+    transport = FakeTransport()
+    transport.need_bytes = [10_000]
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    migration = service.store.create_migration(ctx["user"]["id"], ctx["nodes"]["a"], ctx["nodes"]["b"])
+    seen: list[tuple] = []
+
+    def during(kind: str, progress: Any) -> None:
+        if kind != "precopy":
+            return
+        for done in (2_500, 7_000):
+            progress(done)
+            row = service.store.get_migration(migration["id"])
+            seen.append((row["phase"], row["bytes_done"], row["bytes_total"], row["files_total"]))
+
+    transport.during_round = during
+    run_migration(service, service.store, migration)
+    assert seen == [("precopy", 2_500, 10_100, 9), ("precopy", 7_000, 10_100, 9)]
+
+
+def test_cancel_during_precopy_drops_staging_and_never_freezes(tmp_path: Path, monkeypatch) -> None:
+    import awb_cp.operator_migration as mod
+
+    monkeypatch.setattr(mod, "PROGRESS_INTERVAL_SEC", 0.0)
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    user_id = ctx["user"]["id"]
+    migration = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
+
+    def during(kind: str, progress: Any) -> None:
+        service.cancel_operator_migration({"migration_id": migration["id"]})
+        progress(1)
+
+    transport.during_round = during
+    run_migration(service, service.store, migration)
+
+    row = service.store.get_migration(migration["id"])
+    assert row["state"] == "cancelled" and row["error"] is None
+    assert not [c for c in transport.calls if c.startswith("evict")], "取消发生在冻结之前，源节点不该被摘"
+    assert f"clear_staging:{ctx['nodes']['b']}" in transport.calls
+    assert f"clear:{ctx['nodes']['b']}" not in transport.calls
+    assert service.store.get_user_assignment(user_id)["node_id"] == ctx["nodes"]["a"]
+
+
+def test_cancel_is_refused_once_frozen(tmp_path: Path) -> None:
+    service = _service(FakeTransport(), data_dir=tmp_path)
+    ctx = _seed(service)
+    migration = service.store.create_migration(ctx["user"]["id"], ctx["nodes"]["a"], ctx["nodes"]["b"])
+    service.store.update_migration(migration["id"], phase="final")
+    with pytest.raises(ControlPlaneError) as exc:
+        service.cancel_operator_migration({"migration_id": migration["id"]})
+    assert "冻结" in str(exc.value)
+
+
+def test_retry_elsewhere_clears_old_staging_and_discard_clears_on_request(tmp_path: Path) -> None:
+    transport = FakeTransport()
+    service = _service(transport, data_dir=tmp_path)
+    ctx = _seed(service)
+    service.store.create_node(name="c", public_url="http://c:1")
+    node_c = next(n["id"] for n in service.store.list_nodes() if n["name"] == "c")
+    service.store.update_node(node_c, status="online", config_sync_status="applied")
+    user_id = ctx["user"]["id"]
+    failed = service.store.create_migration(user_id, ctx["nodes"]["a"], ctx["nodes"]["b"])
+    service.store.update_migration(failed["id"], state="failed")
+
+    # 放弃续传：清掉失败那次在目标节点上的暂存
+    service.discard_migration_staging({"migration_id": failed["id"]})
+    assert transport.calls == [f"clear_staging:{ctx['nodes']['b']}"]
+
+    # 改迁到别的节点：上次目标的暂存顺手清掉
+    transport.calls.clear()
+    from unittest.mock import patch
+
+    with patch("threading.Thread"):
+        service.start_operator_migration({"user_id": user_id, "node_id": node_c})
+    assert transport.calls == [f"clear_staging:{ctx['nodes']['b']}"]
 
 
 def test_side_pushes_do_not_reattach_migrating_user_to_source(tmp_path: Path) -> None:
@@ -736,7 +911,8 @@ def test_side_pushes_do_not_reattach_migrating_user_to_source(tmp_path: Path) ->
         node_a = service.create_node(name="node-a", public_url="https://a.example")["node"]["id"]
         node_b = service.create_node(name="node-b", public_url="https://b.example")["node"]["id"]
         user = service.create_user(username="alice", password="password-123", node_id=node_a)["user"]
-        store.create_migration(user["id"], node_a, node_b)
+        migration = store.create_migration(user["id"], node_a, node_b)
+        store.update_migration(migration["id"], phase="final")
         pushed.clear()
 
         assert service.push_projection(node_a, user) == {"ok": True, "skipped": "user_migrating"}

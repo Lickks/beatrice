@@ -5,7 +5,7 @@ import {
   doctorOperatorNode, getOperator, getOperatorMigrationStatus, getOperatorNodeDetail, getOperatorNodeUsage,
   listNodes, planOperatorMigration, provisionOperatorNode, resetOperatorPassword, rpc,
   setOperatorNodeWorkspaceQuota, setOperatorNodeTokenQuota, listOperatorNodeSessions, startOperatorMigration,
-  stopOperatorNodeRuntime, cleanupMigratedSource,
+  stopOperatorNodeRuntime, cleanupMigratedSource, cancelOperatorMigration, discardMigrationStaging,
   listModelGroups, setOperatorModelGroup, type AdminData, type ControlPlaneNode,
   type ControlPlaneOperator, type MigrationPlan, type ModelGroup, type OperatorMigration,
 } from "../api";
@@ -34,6 +34,21 @@ function controlError(error: unknown, userId: string): string { const text = mes
 function lifecycleOf(operator: ControlPlaneOperator): string { return String((operator as AdminData).lifecycle || (operator.active ? "active" : "suspended")); }
 function metric(root: AdminData, ...paths: string[]): string { const value = pick(root, ...paths); return value === undefined || value === null ? "-" : String(value); }
 const SESSION_PAGE_SIZE = 50;
+const MIGRATION_PHASES: Record<string, string> = { preflight: "预检", provision: "目标节点准备账号", precopy: "预拷贝（用户照常可用）", freeze: "冻结账号（断开连接）", final: "补传冻结前的改动", commit: "落位到目标节点", verify: "校验", flip: "切换归属", evict: "驱逐源连接", done: "完成" };
+const MIGRATION_CANCELLABLE = new Set(["preflight", "provision", "precopy"]);
+const MIGRATION_BLOCKERS: Record<string, string> = { already_on_target_node: "目标节点与当前节点相同", source_node_offline: "源节点离线", target_node_offline: "目标节点离线", source_config_not_applied: "源节点配置未同步完成", target_config_not_applied: "目标节点配置未同步完成", source_node_missing: "源节点不存在", target_node_missing: "目标节点不存在", source_node_outdated: "源节点版本过旧，请先在「节点升级」里升级", target_node_outdated: "目标节点版本过旧，请先在「节点升级」里升级", operators_root_mismatch: "两节点账号目录根不一致（会导致会话无法续聊）", target_node_required: "请选择目标节点", target_disk_insufficient: "目标节点磁盘不够（要放一份账号数据，迁完还得剩 1 GB）" };
+function duration(seconds: number): string { if (seconds < 60) return `${Math.max(1, Math.round(seconds))} 秒`; if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟`; return `${Math.floor(seconds / 3600)} 小时 ${Math.round(seconds % 3600 / 60)} 分`; }
+// 本轮同步的进度条。速率按本页看到的第一个样本算平均，换阶段 / 换轮重新起算。
+function MigrationProgress({ migration }: { migration: OperatorMigration }) {
+  const first = useRef<{ key: string; done: number; at: number } | null>(null);
+  const total = Number(migration.bytes_total || 0); const done = Math.min(Number(migration.bytes_done || 0), total);
+  const key = `${migration.id}:${migration.phase}:${total}`;
+  if (!first.current || first.current.key !== key) first.current = { key, done, at: Date.now() };
+  if (migration.state !== "running" || total <= 0) return null;
+  const elapsed = (Date.now() - first.current.at) / 1000; const rate = elapsed >= 2 ? (done - first.current.done) / elapsed : 0;
+  const percent = Math.floor(done / total * 100);
+  return <div className="quota-row" style={{ marginTop: ".5rem" }}><div className="row" style={{ justifyContent: "space-between" }}><span>{bytes(done)} / {bytes(total)}{rate > 0 ? ` · ${bytes(rate)}/s · 约剩 ${duration((total - done) / rate)}` : ""}</span><strong>{percent}%</strong></div><progress max={100} value={percent} /></div>;
+}
 // 会话行记的 engine：cc-mgr 是 Claude 的历史引擎名（现在统一叫 claude），旧版用量记账行
 // 记为 oneshot。映射到管理员认得的引擎名，原始值留在 title 里备查。
 
@@ -137,7 +152,7 @@ export default function OperatorDetailPage() {
     {tab === "node" && <>
         <section className="panel">
           <h3>迁移到其它节点</h3>
-          <p className="resource-warning">迁移一开始该账号就会断开，正在跑的任务会被停掉，请先通知用户；迁完客户端自动连到新节点。源节点数据会保留，确认无误后再清理。</p>
+          <p className="resource-warning">先在后台预拷贝，这段时间用户照常可用；最后切换时账号会断开一两分钟，正在跑的任务会被停掉，请先通知用户。迁完客户端自动连到新节点。源节点数据会保留，确认无误后再清理。</p>
           <div className="node-assignment-form">
             <NodeSelect nodes={nodes} value={currentTarget} onChange={setHomeNodeId} required disabled={migrationBusy} />
             <button className="secondary" disabled={migrationBusy || !currentTarget || currentTarget === operator.home_node_id} onClick={() => void runMigrationPlan(currentTarget)}>预检</button>
@@ -145,21 +160,24 @@ export default function OperatorDetailPage() {
           </div>
           {plan && <div style={{ marginTop: ".6rem" }}>
             {blockers.length > 0
-              ? <p className="err">预检未通过：{blockers.map((b) => ({ already_on_target_node: "目标节点与当前节点相同", source_node_offline: "源节点离线", target_node_offline: "目标节点离线", source_config_not_applied: "源节点配置未同步完成", target_config_not_applied: "目标节点配置未同步完成", source_node_missing: "源节点不存在", target_node_missing: "目标节点不存在", operators_root_mismatch: "两节点账号目录根不一致（会导致会话无法续聊）", target_node_required: "请选择目标节点", source_disk_insufficient: "源节点磁盘不够放导出归档", control_plane_disk_insufficient: "控制面磁盘不够中转归档", target_disk_insufficient: "目标节点磁盘不够（要放归档与解包，约两倍账号体积）" } as Record<string, string>)[b] || b).join("；")}</p>
+              ? <p className="err">预检未通过：{blockers.map((b) => MIGRATION_BLOCKERS[b] || b).join("；")}</p>
               : <p className="ok">预检通过，可以开始迁移。{typeof plan.user_bytes === "number" ? `账号数据约 ${bytes(plan.user_bytes)}。` : ""}</p>}
-            {plan.warnings.includes("disk_check_unavailable") && <p className="muted">节点版本较旧，没能检查磁盘空间，请自行确认目标节点空间充足。</p>}
+            {plan.warnings.includes("disk_check_unavailable") && <p className="muted">没能检查磁盘空间，请自行确认目标节点空间充足。</p>}
           </div>}
           {migration && <div style={{ marginTop: ".75rem" }}>
             <dl className="node-facts">
-              <div><dt>状态</dt><dd><span className={`badge ${migration.state === "succeeded" ? "ok" : migration.state === "failed" ? "danger" : "warn"}`}>{migration.state === "succeeded" ? "已完成" : migration.state === "failed" ? "失败" : "进行中"}</span></dd></div>
-              <div><dt>阶段</dt><dd>{{ preflight: "预检", freeze: "冻结账号（断开连接）", export: "导出源数据", fetch: "传输到控制面", provision: "目标节点供给账号", import: "落盘到目标节点", verify: "校验", flip: "切换归属", evict: "驱逐源连接", done: "完成" }[migration.phase] || migration.phase}</dd></div>
+              <div><dt>状态</dt><dd><span className={`badge ${migration.state === "succeeded" ? "ok" : migration.state === "failed" ? "danger" : migration.state === "cancelled" ? "neutral" : "warn"}`}>{migration.state === "succeeded" ? "已完成" : migration.state === "failed" ? "失败" : migration.state === "cancelled" ? "已取消" : migration.cancel_requested ? "正在取消…" : "进行中"}</span></dd></div>
+              <div><dt>阶段</dt><dd>{MIGRATION_PHASES[migration.phase] || migration.phase}</dd></div>
               <div><dt>源 → 目标</dt><dd>{nodeLabel(migration.source_node_id)} → {nodeLabel(migration.target_node_id)}</dd></div>
-              <div><dt>归档大小</dt><dd>{migration.payload_bytes ? bytes(migration.payload_bytes) : "-"}</dd></div>
+              <div><dt>文件数</dt><dd>{migration.files_total != null ? migration.files_total.toLocaleString("zh-CN") : "-"}</dd></div>
               <div><dt>开始</dt><dd>{time(migration.created_at)}</dd></div>
             </dl>
+            <MigrationProgress migration={migration} />
             {migration.error && <p className="err">失败原因：{migration.error}</p>}
+            {migration.state === "failed" && !migration.flipped && <p className="muted">已传到目标节点的部分保留着，再点「迁移到该节点」会接着传；不打算再迁就放弃续传，释放目标节点磁盘。</p>}
             <div className="row" style={{ marginTop: ".5rem" }}>
-              <button className="secondary" disabled={migrationBusy} onClick={() => void refreshMigration()}>刷新进度</button>
+              {migration.state === "running" && MIGRATION_CANCELLABLE.has(migration.phase) && !migration.cancel_requested && <button className="secondary" disabled={migrationBusy} onClick={() => void action(async () => { setMigration((await cancelOperatorMigration(token!, migration.id)).migration); }, "已请求取消，目标节点上已传的部分会删掉", "control")}>取消迁移</button>}
+              {migration.state === "failed" && !migration.flipped && <button className="secondary" disabled={migrationBusy || busy} onClick={() => void action(async () => { await discardMigrationStaging(token!, migration.id); }, "已清理目标节点上的暂存", "control")}>放弃续传</button>}
               {migration.state === "succeeded" && <button className="danger" disabled={migrationBusy} onClick={() => void action(async () => { await cleanupMigratedSource(token!, { migrationId: migration.id }); }, "源节点数据已清理", "control")}>清理源节点数据</button>}
             </div>
           </div>}

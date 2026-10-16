@@ -1283,6 +1283,6 @@ def test_cp_schema_upgrade_adds_custom_efforts_column() -> None:
     columns = {col["name"] for col in inspect(engine).get_columns("model_overrides")}
     assert "custom_efforts" in columns
     with engine.connect() as conn:
-        assert conn.scalar(text("SELECT version FROM schema_meta")) == SCHEMA_VERSION == 12
+        assert conn.scalar(text("SELECT version FROM schema_meta")) == SCHEMA_VERSION == 13
     store.set_model_attributes("m", custom_efforts=["low"])
     assert store.model_override_map() == {"m": {"efforts": ["low"]}}

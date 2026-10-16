@@ -239,12 +239,15 @@ export type OperatorMigration = {
   user_id: string;
   source_node_id: string;
   target_node_id: string;
-  state: "running" | "succeeded" | "failed" | string;
+  state: "running" | "succeeded" | "failed" | "cancelled" | string;
   phase: string;
   flipped: boolean;
   error?: string | null;
-  payload_bytes?: number | null;
-  sha256?: string | null;
+  /** 当前这一轮同步要传 / 已传的字节（含帧头），每轮从 0 开始。 */
+  bytes_total?: number | null;
+  bytes_done?: number | null;
+  files_total?: number | null;
+  cancel_requested?: boolean;
   created_at?: string | null;
   updated_at?: string | null;
   finished_at?: string | null;
@@ -287,6 +290,16 @@ export function getOperatorMigrationStatus(
     "admin_operator_migration_status",
     params.migrationId ? { migration_id: params.migrationId } : { user_id: params.userId }
   );
+}
+
+/** 取消一个还没冻结账号的迁移；目标节点上已传的暂存一并删掉。 */
+export function cancelOperatorMigration(token: string, migrationId: string) {
+  return rpc<{ migration: OperatorMigration }>(token, "admin_operator_migrate_cancel", { migration_id: migrationId });
+}
+
+/** 放弃续传：删掉失败迁移留在目标节点上的暂存。 */
+export function discardMigrationStaging(token: string, migrationId: string) {
+  return rpc<AdminData>(token, "admin_operator_migrate_discard", { migration_id: migrationId });
 }
 
 /** 迁移成功后清源节点数据（给回滚窗口留够再手动收尾）。 */

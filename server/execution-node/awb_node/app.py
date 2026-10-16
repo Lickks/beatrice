@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import os
 import re
 import shutil
+import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,6 +40,7 @@ from awb_node.resources import ResourceSnapshotService
 from awb_node.rpc import RpcError, RpcRouter
 from awb_node.secret_filter import redact_text
 from awb_common.store.base import Store
+from awb_common.store.transfer import TransferError
 from awb_node.session.term import TermError, TermHost
 
 
@@ -108,7 +111,15 @@ DEFAULT_EXECUTOR_WORKERS = 64
 #: JSON 请求体上限：最大的正文是 20MB 技能 / 插件包的 base64（约 27MB）。
 MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 #: 按块流式落盘、自己控量的上传端点，不受上面的上限约束。
-_STREAMING_UPLOAD_PATHS = frozenset({"/fs/upload", "/fs/operator/put", "/internal/admin/transfer/import"})
+_STREAMING_UPLOAD_PATHS = frozenset(
+    {
+        "/fs/upload",
+        "/fs/operator/put",
+        "/internal/admin/transfer/plan",
+        "/internal/admin/transfer/export",
+        "/internal/admin/transfer/stage",
+    }
+)
 
 
 class _BodySizeLimit:
@@ -202,73 +213,11 @@ def _node_token_verifier(settings: Settings) -> NodeTokenVerifier | None:
 
 
 class _StagedUploadTooLarge(Exception):
-    """transfer/upload staging 超 max_bytes：路由转 413，报文与旧实现逐字一致。"""
+    """/fs/upload 落盘超 max_bytes：路由转 413。"""
 
     def __init__(self, max_bytes: int) -> None:
         super().__init__(f"uploaded archive too large (max {max_bytes} bytes)")
         self.max_bytes = max_bytes
-
-
-# 跨线程搬运上传流的单块大小：写盘侧一收到就落盘，内存峰值被钉在单块。
-_TRANSFER_STREAM_CHUNK_BYTES = 256 * 1024
-
-
-def _transfer_import_worker(
-    request: Any,
-    staged_dir: Path,
-    *,
-    max_bytes: int,
-    dispatch: Any,
-    user_id: str,
-    sha256: str | None,
-    source_root: str | None,
-    upload_loop: asyncio.AbstractEventLoop,
-    chunk_bytes: int = _TRANSFER_STREAM_CHUNK_BYTES,
-) -> Any:
-    """把归档 staging 落盘 + 触发导入，整体跑在有界 worker 线程里（B1b-Node）。
-
-    旧实现在 async 路由里逐 chunk 同步 ``handle.write``，随后同步调
-    ``ops("user_data_import")``——导入是解包 + 落整棵 operator 树的重活，事件
-    循环在传包/迁入那几秒被完全卡住。现在写盘与导入都搬进 ``asyncio.to_thread``
-    的默认线程池（迁移导入同一时刻至多一个 admin 触发，天然有界）；事件循环
-    在此期间空闲，ticker 照常推进。
-
-    ``upload_loop`` 是调用方（async 路由）的事件循环：``request.stream()`` 只能
-    在事件循环里 await，worker 每写完一块就通过 ``run_coroutine_threadsafe`` 向
-    它要下一块——backpressure 节奏与旧实现一致。staged 写完 ``flush + os.fsync``
-    再交给导入，崩溃时导入拿到的不会是半截归档。超限抛
-    :class:`_StagedUploadTooLarge`（路由转 413，报文逐字保持），staged 清理由
-    本函数 ``finally`` 负责（调用方不必再包一层）。
-    """
-    staged = staged_dir / f"upload-{uuid.uuid4().hex[:12]}.tar.gz"
-    try:
-        total = 0
-        stream = request.stream()  # async 生成器只在事件循环线程上推进
-        with staged.open("wb") as handle:
-            while True:
-                chunk = _read_request_chunk(stream, upload_loop)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    raise _StagedUploadTooLarge(max_bytes)
-                handle.write(chunk)
-            handle.flush()
-            os.fsync(handle.fileno())
-        return dispatch(
-            "user_data_import",
-            {
-                "user_id": user_id,
-                "archive_path": str(staged),
-                "sha256": sha256,
-                "source_root": source_root,
-            },
-        )
-    finally:
-        try:
-            staged.unlink()
-        except OSError:
-            pass
 
 
 def _read_request_chunk(stream: Any, upload_loop: asyncio.AbstractEventLoop) -> bytes:
@@ -286,6 +235,36 @@ def _read_request_chunk(stream: Any, upload_loop: asyncio.AbstractEventLoop) -> 
 
     read_future = asyncio.run_coroutine_threadsafe(_next_nonempty(), upload_loop)
     return read_future.result()
+
+
+class _RequestBody(io.RawIOBase):
+    """把 async 的 ``request.stream()`` 包成同步可读流，给 worker 线程里的迁移代码读。
+
+    每次缺数据才向事件循环要下一块（见 :func:`_read_request_chunk`），backpressure
+    保持：worker 处理完才要下一块，内存峰值是单块。
+    """
+
+    def __init__(self, request: Any, loop: asyncio.AbstractEventLoop) -> None:
+        self._stream = request.stream()
+        self._loop = loop
+        self._pending = memoryview(b"")
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        if not self._pending:
+            self._pending = memoryview(_read_request_chunk(self._stream, self._loop))
+            if not self._pending:
+                return 0
+        n = min(len(buffer), len(self._pending))
+        buffer[:n] = self._pending[:n]
+        self._pending = self._pending[n:]
+        return n
+
+
+def _request_reader(request: Any, loop: asyncio.AbstractEventLoop) -> io.BufferedReader:
+    return io.BufferedReader(_RequestBody(request, loop), buffer_size=1024 * 1024)
 
 
 # /fs/upload 的单块大小：按固定块读入 + 流式落盘，内存峰值被钉在单块（B2）。
@@ -1167,74 +1146,115 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         result = ops(payload.method, payload.params)
         return result if isinstance(result, JSONResponse) else {"result": result}
 
-    # ── 账号跨节点迁移的大文件通道 ────────────────────────────────────────
-    # 上面那条 /internal/admin 走 urllib + 一次性 JSON，塞不下 GB 级的账号归档。
-    # 这里给归档的「取」与「收」各开一条流式路由，鉴权仍是节点 admin token。
-    # 导出本身（user_data_export）和清理（user_data_export_cleanup）只回 JSON，
-    # 继续走 /internal/admin。
-    transfer_dir = Path(settings.data_dir) / "transfer"
+    # ── 账号跨节点迁移的同步通道 ──────────────────────────────────────────
+    # 清单、need、文件内容都是流，塞不进 /internal/admin 的一次性 JSON；这里各开一条
+    # 流式路由，鉴权仍是节点 admin token。协议见 awb_common/admin/operator_transfer.py。
+    # 落位（user_data_commit）与清暂存（user_data_staging_clear）只回 JSON，走 /internal/admin。
 
-    def _transfer_root() -> Path:
-        transfer_dir.mkdir(parents=True, exist_ok=True)
-        return transfer_dir.resolve()
+    def _transfer_error(error: Exception) -> JSONResponse:
+        code = getattr(error, "code", "transfer_failed")
+        status = 404 if code == "not_found" else 400
+        return JSONResponse(status_code=status, content={"error": str(error), "code": code})
 
-    @app.get("/internal/admin/transfer/archive")
-    def transfer_archive(
-        request: Request,
-        archive_path: str = Query(...),
-        authorization: str | None = Header(default=None),
-    ) -> Any:
-        _admin_auth(request, authorization)
-        root = _transfer_root()
-        try:
-            target = Path(archive_path).resolve()
-            target.relative_to(root)
-        except (OSError, ValueError):
-            return JSONResponse(
-                status_code=400,
-                content={"error": "archive outside transfer root", "code": "bad_params"},
-            )
-        if not target.is_file():
-            return JSONResponse(
-                status_code=404, content={"error": "archive not found", "code": "not_found"}
-            )
-        return FileResponse(target, media_type="application/gzip", filename=target.name)
+    def _transfer_target(user_id: str) -> tuple[Any, Any]:
+        return node_ops._transfer(), node_ops._operator({"user_id": user_id})
 
-    @app.post("/internal/admin/transfer/import")
-    async def transfer_import(
+    @app.get("/internal/admin/transfer/manifest")
+    def transfer_manifest(
         request: Request,
         user_id: str = Query(...),
-        sha256: str | None = Query(default=None),
-        source_root: str | None = Query(default=None),
         authorization: str | None = Header(default=None),
     ) -> Any:
         _admin_auth(request, authorization)
-        from awb_common.admin.operator_transfer import DEFAULT_MAX_BYTES
-
-        root = _transfer_root()
-        max_bytes = int(getattr(settings, "transfer_max_bytes", 0) or 0) or DEFAULT_MAX_BYTES
         try:
-            # 写盘 + 导入整体跑在有界 worker 线程（B1b-Node）：staging 写完
-            # flush + fsync 才交给导入，事件循环不再被传包/解包卡住。staged
-            # 命名、超限 413 报文、SHA 对账参数与失败清理语义全部保持。
-            return await asyncio.to_thread(
-                _transfer_import_worker,
-                request,
-                root,
-                max_bytes=max_bytes,
-                dispatch=ops,
-                user_id=user_id,
-                sha256=sha256,
-                source_root=source_root,
-                upload_loop=asyncio.get_running_loop(),
-            )
-        except _StagedUploadTooLarge as error:
-            return JSONResponse(
-                status_code=413,
-                content={
-                    "error": str(error),
-                    "code": "transfer_too_large",
-                },
-            )
+            transfer, operator = _transfer_target(user_id)
+            chunks = transfer.manifest_chunks(operator)
+        except (NodeOpsError, TransferError) as error:
+            return _transfer_error(error)
+        return StreamingResponse(chunks, media_type="application/x-ndjson")
+
+    @app.post("/internal/admin/transfer/plan")
+    async def transfer_plan(
+        request: Request,
+        user_id: str = Query(...),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        _admin_auth(request, authorization)
+        loop = asyncio.get_running_loop()
+
+        def work() -> Any:
+            transfer, operator = _transfer_target(user_id)
+            return {"result": transfer.plan(operator, _request_reader(request, loop))}
+
+        try:
+            return await asyncio.to_thread(work)
+        except (NodeOpsError, TransferError) as error:
+            return _transfer_error(error)
+
+    @app.get("/internal/admin/transfer/need")
+    def transfer_need(
+        request: Request,
+        user_id: str = Query(...),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        _admin_auth(request, authorization)
+        try:
+            transfer, operator = _transfer_target(user_id)
+        except NodeOpsError as error:
+            return _transfer_error(error)
+        path = transfer.need_path(operator)
+        if not path.is_file():
+            return JSONResponse(status_code=404, content={"error": "no transfer plan", "code": "transfer_no_plan"})
+        return FileResponse(path, media_type="application/x-ndjson")
+
+    @app.post("/internal/admin/transfer/export")
+    async def transfer_export(
+        request: Request,
+        user_id: str = Query(...),
+        rows: bool = Query(default=False),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        _admin_auth(request, authorization)
+        loop = asyncio.get_running_loop()
+
+        def spool() -> Any:
+            # 先把 need 清单整份收完再开始回包：边收边回，控制面那头还在发请求体、
+            # 不读响应，双方缓冲区一满就互相卡死。
+            spooled = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+            shutil.copyfileobj(_request_reader(request, loop), spooled, 1024 * 1024)
+            spooled.seek(0)
+            return spooled
+
+        try:
+            transfer, operator = _transfer_target(user_id)
+        except NodeOpsError as error:
+            return _transfer_error(error)
+        need = await asyncio.to_thread(spool)
+
+        def chunks() -> Any:
+            try:
+                yield from transfer.export_chunks(operator, need, rows=rows)
+            finally:
+                need.close()
+
+        return StreamingResponse(chunks(), media_type="application/octet-stream")
+
+    @app.post("/internal/admin/transfer/stage")
+    async def transfer_stage(
+        request: Request,
+        user_id: str = Query(...),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        _admin_auth(request, authorization)
+        loop = asyncio.get_running_loop()
+
+        def work() -> Any:
+            transfer, operator = _transfer_target(user_id)
+            return {"result": transfer.stage(operator, _request_reader(request, loop))}
+
+        try:
+            return await asyncio.to_thread(work)
+        except (NodeOpsError, TransferError) as error:
+            return _transfer_error(error)
 
     return app

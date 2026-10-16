@@ -205,9 +205,10 @@ class UserNodeAssignment(ControlBase):
 class OperatorMigration(ControlBase):
     """一次用户跨节点迁移的作业记录。
 
-    迁移是个长过程（导出 → 传输 → 落盘 → 翻归属），走后台线程 + 这张表记进度，
-    管理端按 id 轮询。``state`` 里 ``running`` / ``succeeded`` / ``failed`` 是终态，
-    只有 ``failed``（且尚未翻归属）才允许重试。``source_node_id`` / ``target_node_id``
+    迁移是个长过程（预拷贝 → 冻结补增量 → 落位 → 翻归属），走后台线程 + 这张表记进度，
+    管理端按 id 轮询。``state`` 里 ``running`` 之外的 ``succeeded`` / ``failed`` /
+    ``cancelled`` 是终态；``failed`` 后目标节点的暂存保留，再发起一次迁移就接着传。
+    ``source_node_id`` / ``target_node_id``
     是「这次要往哪搬」，不必等于作业创建那一刻的归属——编排自己会在 finalize 阶段
     用目标节点覆盖归属。
 
@@ -226,15 +227,19 @@ class OperatorMigration(ControlBase):
     user_id: Mapped[str] = mapped_column(String(64), nullable=False)
     source_node_id: Mapped[str] = mapped_column(String(64), nullable=False)
     target_node_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    # running | succeeded | failed
+    # running | succeeded | failed | cancelled
     state: Mapped[str] = mapped_column(String(32), nullable=False, server_default="running")
-    # 阶段机当前步：preflight/freeze/export/fetch/provision/import/verify/flip/evict/done
+    # 阶段机当前步：preflight/provision/precopy/freeze/final/commit/verify/flip/evict/done
     phase: Mapped[str] = mapped_column(String(32), nullable=False, server_default="preflight")
     # 已翻归属（flip 那步过了）——决定失败时是「清目标」还是「反向 flip 回源」。
     flipped: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
-    payload_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 当前这一轮同步的进度：要传的字节（含帧头）、已传字节、账号总文件数。每轮重置。
+    bytes_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    bytes_done: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    files_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # 管理员点了取消；编排在冻结之前看到就停，冻结之后不再理会。
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
     finished_at: Mapped[str | None] = mapped_column(String(40), nullable=True)

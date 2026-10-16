@@ -1082,10 +1082,14 @@ class ControlPlaneService:
         return build_plan(self, params)
 
     def start_operator_migration(self, params: dict[str, Any]) -> dict[str, Any]:
-        """启动一次迁移（后台线程跑）。返回作业行，管理端按 id 轮询进度。"""
+        """启动一次迁移（后台线程跑）。返回作业行，管理端按 id 轮询进度。
+
+        上次迁到同一目标失败留下的暂存会被接着用（只补缺的）；上次迁到别的节点失败的，
+        那边的暂存顺手清掉，免得没人记得、白占一份账号体积。
+        """
         import threading
 
-        from awb_cp.operator_migration import MIGRATIONS_DIR, build_plan, run_migration
+        from awb_cp.operator_migration import build_plan, run_migration
 
         if self.migration_transport is None:
             raise ControlPlaneError("migration transport is not configured")
@@ -1100,17 +1104,27 @@ class ControlPlaneService:
             raise ControlPlaneError(
                 f"a migration is already running for this user: {existing['id']}"
             )
+        previous = self.store.latest_migration_for_user(user_id)
+        if (
+            previous is not None
+            and previous["state"] == "failed"
+            and not previous["flipped"]
+            and previous["target_node_id"] != plan["target_node_id"]
+        ):
+            try:
+                self.migration_transport.clear_staging(previous["target_node_id"], user_id)
+            except Exception:  # noqa: BLE001 — 清不掉不挡新迁移
+                logging.getLogger("awb.cp.migration").warning(
+                    "clearing stale staging on %s failed", previous["target_node_id"]
+                )
         migration = self.store.create_migration(
             user_id, plan["source_node_id"], plan["target_node_id"]
         )
-        local_dir = Path(self.settings.data_dir) / MIGRATIONS_DIR
 
         def _run() -> None:
             try:
-                run_migration(self, self.store, migration, local_dir=local_dir)
+                run_migration(self, self.store, migration)
             except Exception:  # noqa: BLE001 — 线程里绝不能让异常逃逸
-                import logging
-
                 logging.getLogger("awb.cp.migration").exception(
                     "migration thread crashed: %s", migration["id"]
                 )
@@ -1124,6 +1138,38 @@ class ControlPlaneService:
             target=_run, name=f"migration-{migration['id']}", daemon=True
         ).start()
         return {"migration": migration, "plan": plan}
+
+    def cancel_operator_migration(self, params: dict[str, Any]) -> dict[str, Any]:
+        """请求取消一个还没冻结的迁移；编排在一秒内看到并收手、删掉目标暂存。"""
+        from awb_cp.control_store import MIGRATION_UNFROZEN_PHASES
+
+        migration = self._migration_param(params)
+        if migration["state"] != "running":
+            raise ControlPlaneError("only a running migration can be cancelled")
+        if migration["phase"] not in MIGRATION_UNFROZEN_PHASES:
+            raise ControlPlaneError("账号已冻结，正在切换节点，不能再取消")
+        return {"migration": self.store.update_migration(migration["id"], cancel_requested=True)}
+
+    def discard_migration_staging(self, params: dict[str, Any]) -> dict[str, Any]:
+        """放弃续传：删掉一次失败迁移留在目标节点上的暂存。"""
+        if self.migration_transport is None:
+            raise ControlPlaneError("migration transport is not configured")
+        migration = self._migration_param(params)
+        if migration["state"] != "failed" or migration["flipped"]:
+            raise ControlPlaneError("only a failed migration leaves staging to discard")
+        if self.store.active_migration_for_user(migration["user_id"]) is not None:
+            raise ControlPlaneError("a migration is running for this user")
+        result = self.migration_transport.clear_staging(migration["target_node_id"], migration["user_id"])
+        return {"migration": migration, "cleanup": result}
+
+    def _migration_param(self, params: dict[str, Any]) -> dict[str, Any]:
+        migration_id = str(params.get("migration_id") or params.get("id") or "").strip()
+        if not migration_id:
+            raise ControlPlaneError("migration_id is required")
+        migration = self.store.get_migration(migration_id)
+        if migration is None:
+            raise NotFoundError(f"migration not found: {migration_id}")
+        return migration
 
     def operator_migration_status(self, params: dict[str, Any]) -> dict[str, Any]:
         migration_id = str(

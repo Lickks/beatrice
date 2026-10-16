@@ -82,7 +82,7 @@ CP 主机的操作：
 1. `docker load -i images/beatrice-control-plane-1.4.0.tar`，记录旧镜像 tag 和当前环境、挂载配置。
 2. 暂停全平台用户访问和自动任务，停旧 CP；等待**全部 Node 同时停服**，逐台确认容器及 agent 子进程退出，DBA 确认所有应用库停止写入。
 3. 在全平台持续停写期间，与全部 Node 一起备份：CP 的 `beatrice_control` 与持久化 `/data` 必须来自同一停写时间点，并记录对应旧镜像 tag。没有可恢复的一致备份不要继续。
-4. 本版 CP 没有 ALTER，DBA 核对 `beatrice_control` 的 schema 仍为 v12；并核对全部 Node 库仍为 v7。
+4. DBA 核对 `beatrice_control` 的 schema 为 v12、全部 Node 库为 v7，然后对 `beatrice_control` 执行 `sql/alter-control-1.3.0-to-1.4.0.sql`，确认落到 v13（只改账号迁移作业表，见[总览 3.2](部署手册-生产总览.md#32-每版改表结构)）。
 5. 用 `beatrice-control-plane:1.4.0` 起容器，**环境变量、挂载、端口保持不变**，仍保持用户访问关闭。这次要改用管理端一键升级 Node 的，环境变量里按第 3 节加上 `AWB_UPGRADER_TOKEN`，CP 就绪后再起执行器。
 6. 等 `/ready` 返回 `ready`，强刷管理端确认界面更新；核对模型分组、模型显示名、上下文窗口、辅助模型与手工模型仍在。全部新版 Node 启动、全平台验收通过后再恢复访问和自动任务。
 

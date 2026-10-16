@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import functools
+import http.client
 import json
 import logging
 import mimetypes
@@ -48,9 +50,6 @@ MODEL_CATALOG_APPLY_POLL_SEC = 0.5
 #: 实测 24.5s，所以地板给 30s；心跳间隔调大了这里跟着放宽。
 MODEL_CATALOG_APPLY_WAIT_FLOOR_SEC = 30.0
 MODEL_CATALOG_APPLY_BUDGET_SEC = 15.0
-#: 迁移归档上传的响应体上限。节点侧成功/失败回执都是小 JSON，正常远小于 1MB；
-#: 设上限保证响应读取也有界（B1 判据：I/O 两端都不做无界缓冲）。
-_TRANSFER_RESPONSE_MAX_BYTES = 1024 * 1024
 
 
 def _model_catalog_apply_wait_sec(settings: Any) -> float:
@@ -109,6 +108,43 @@ def _control_plane_readiness(
 #: 尤其 Windows 注册表代理对 127.0.0.1 字面量默认不豁免，会把节点调用整个拦掉。
 #: 一个空 ProxyHandler 的 opener 就是「绝不过代理」。CP→Node 的全部出站都走它。
 _NODE_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+#: 迁移转发的发送块大小。http.client 默认 8KB 一块，几十 GB 就是几百万次小写。
+_TRANSFER_BLOCK = 1024 * 1024
+
+
+class _TransferHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: Any) -> Any:
+        return self.do_open(functools.partial(http.client.HTTPConnection, blocksize=_TRANSFER_BLOCK), req)
+
+
+class _TransferHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: Any) -> Any:
+        return self.do_open(
+            functools.partial(http.client.HTTPSConnection, blocksize=_TRANSFER_BLOCK),
+            req,
+            context=self._context,
+        )
+
+
+_NODE_TRANSFER_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _TransferHTTPHandler(), _TransferHTTPSHandler()
+)
+
+
+class _ProgressReader:
+    """包住源节点的响应边读边数字节，转发给目标节点时顺带报进度。"""
+
+    def __init__(self, raw: Any, on_progress: Any) -> None:
+        self._raw = raw
+        self._on_progress = on_progress
+        self.done = 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._raw.read(size if size and size > 0 else _TRANSFER_BLOCK)
+        self.done += len(data)
+        self._on_progress(self.done)
+        return data
 
 
 def create_control_plane_app(settings: Settings) -> FastAPI:
@@ -383,12 +419,15 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     AGGREGATE_TIMEOUT = 45.0
     #: 档位探测要逐模型逐档真打上游，远慢于普通模型操作；给足时间等节点跑完。
     EFFORT_PROBE_TIMEOUT = 300.0
-    #: 迁移阶段超时：导出/导入要把整棵账号树打进/打出 tar 并逐文件 chown。
-    STATUS_TIMEOUT = 20.0
-    STOP_TIMEOUT = 60.0
-    EXPORT_TIMEOUT = 600.0
-    IMPORT_TIMEOUT = 900.0
-    from awb_cp.operator_migration import SIZE_TIMEOUT
+    #: 删号 / 清孤儿账号要在节点上删掉整棵账号目录，GB 级工作区要几分钟。
+    TREE_DELETE_TIMEOUT = 600.0
+    from awb_cp.operator_migration import (
+        COMMIT_TIMEOUT,
+        SIZE_TIMEOUT,
+        STALL_TIMEOUT,
+        STATUS_TIMEOUT,
+        STOP_TIMEOUT,
+    )
 
 
     def _node_admin_call(
@@ -434,25 +473,57 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError(str(payload["error"]))
         return payload.get("result", payload)
 
-    def _node_transfer_url(node_id: str, path: str) -> str:
+    def _node_transfer_url(node_id: str, path: str, **query: Any) -> str:
         node = service.get_node(node_id)
         if node is None:
             raise ControlPlaneError(f"node not found: {node_id}")
         metadata = node.get("metadata") or {}
         management_url = str(metadata.get("management_url") or node["public_url"]).rstrip("/")
-        return f"{management_url}{path}"
+        return f"{management_url}{path}?{urlencode(query)}"
 
-    def _node_transfer_token(node_id: str) -> str:
+    def _node_transfer_open(node_id: str, path: str, *, body: Any = None, **query: Any) -> Any:
+        """开一条到节点迁移通道的流式请求，返回响应对象（调用方负责关）。
+
+        ``body`` 是可读对象时按 chunked 边读边发，控制面不落盘也不整块进内存。
+        超时是单次读写的空闲上限，不是整体上限：几十 GB 照样能跑完。
+        """
         token, _ = signer.issue_admin_token(
             node_id=node_id, ttl_seconds=int(service.node_admin_ttl_seconds)
         )
-        return token
+        request = urllib.request.Request(
+            _node_transfer_url(node_id, path, **query),
+            data=body,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/octet-stream",
+            },
+            method="POST" if body is not None else "GET",
+        )
+        try:
+            return _NODE_TRANSFER_OPENER.open(request, timeout=STALL_TIMEOUT)
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = str(json.loads(exc.read(64 * 1024) or b"{}").get("error") or "")
+            except Exception:  # noqa: BLE001
+                detail = ""
+            raise ControlPlaneError(
+                f"{path} on node HTTP {exc.code}" + (f": {detail}" if detail else "")
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise ControlPlaneError(f"{path} on node failed: {exc.reason}") from exc
+
+    def _node_transfer_json(node_id: str, path: str, *, body: Any = None, **query: Any) -> dict[str, Any]:
+        with _node_transfer_open(node_id, path, body=body, **query) as response:
+            payload = json.loads(response.read(1024 * 1024) or b"{}")
+        if not isinstance(payload, dict) or payload.get("error"):
+            raise ControlPlaneError(str((payload or {}).get("error") or "invalid node response"))
+        return payload.get("result", payload)
 
     class _HttpMigrationTransport:
         """编排（operator_migration）需要的节点通信，走 HTTP + admin token。
 
-        普通 RPC 复用 ``_node_admin_call``；归档的取/收走节点侧那条流式路由
-        （``/internal/admin/transfer/*``），因为归档是 GB 级的，塞不进一次性 JSON。
+        普通 RPC 复用 ``_node_admin_call``；一轮同步走节点侧的流式路由
+        （``/internal/admin/transfer/*``），控制面在两个节点之间边收边转。
         """
 
         def node_status(self, node_id: str) -> dict[str, Any]:
@@ -463,115 +534,62 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 node_id, "user_data_size", {"user_id": user_id}, timeout=SIZE_TIMEOUT
             )
 
-        def stop_runtime(self, node_id: str, user_id: str) -> Any:
-            return _node_admin_call(
-                node_id, "user_runtime_stop", {"user_id": user_id}, timeout=STOP_TIMEOUT
-            )
-
         def evict_source(self, node_id: str, user_id: str) -> Any:
             return _node_admin_call(
                 node_id, "user_projection_remove", {"user_id": user_id}, timeout=STOP_TIMEOUT
             )
 
-        def export_user(self, node_id: str, user_id: str) -> dict[str, Any]:
-            return _node_admin_call(
-                node_id, "user_data_export", {"user_id": user_id}, timeout=EXPORT_TIMEOUT
-            )
-
-        def cleanup_archive(self, node_id: str, archive_path: str) -> Any:
-            return _node_admin_call(
-                node_id,
-                "user_data_export_cleanup",
-                {"archive_path": archive_path},
-                timeout=STATUS_TIMEOUT,
-            )
-
         def push_projection(self, node_id: str, user: dict[str, Any]) -> Any:
             return _push_user_projection(node_id, user)
 
-        def download_archive(self, node_id: str, archive_path: str, dest: Path) -> None:
-            url = _node_transfer_url(
-                node_id, f"/internal/admin/transfer/archive?{urlencode({'archive_path': archive_path})}"
-            )
-            token = _node_transfer_token(node_id)
-            request = urllib.request.Request(
-                url,
-                headers={"Authorization": f"Bearer {token}"},
-                method="GET",
-            )
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                with _NODE_DIRECT_OPENER.open(request, timeout=IMPORT_TIMEOUT) as response:
-                    with dest.open("wb") as handle:
-                        shutil.copyfileobj(response, handle, length=1024 * 1024)
-            except urllib.error.HTTPError as exc:
-                raise ControlPlaneError(f"archive download HTTP {exc.code}") from exc
-            except urllib.error.URLError as exc:
-                raise ControlPlaneError(f"archive download failed: {exc.reason}") from exc
-
-        def upload_archive(
+        def sync_round(
             self,
-            node_id: str,
-            local_path: Path,
-            *,
+            source_node_id: str,
+            target_node_id: str,
             user_id: str,
-            sha256: str | None,
-            source_root: str | None,
+            *,
+            with_rows: bool,
+            on_plan: Any,
+            on_progress: Any,
         ) -> dict[str, Any]:
-            query: dict[str, str] = {"user_id": user_id}
-            if sha256:
-                query["sha256"] = sha256
-            if source_root:
-                query["source_root"] = source_root
-            url = _node_transfer_url(
-                node_id, f"/internal/admin/transfer/import?{urlencode(query)}"
-            )
-            token = _node_transfer_token(node_id)
-            # B1：GB 级归档不再整读进内存。urllib 的 data 传文件对象时，底层
-            # http.client 按 blocksize 逐块读发（_read_readable），CP 峰值缓冲是
-            # 单块而非整个文件；显式 Content-Length 让节点收到定长请求而不是
-            # chunked，外部传输契约（方法、路径、头、错误分类）保持不变。
-            content_length = local_path.stat().st_size
-            with local_path.open("rb") as archive:
-                request = urllib.request.Request(
-                    url,
-                    data=archive,
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Content-Type": "application/gzip",
-                        "Content-Length": str(content_length),
-                    },
-                    method="POST",
+            # 源清单直接当目标 plan 的请求体；目标收完整份清单才回包，不会互相卡住。
+            with _node_transfer_open(source_node_id, "/internal/admin/transfer/manifest", user_id=user_id) as manifest:
+                plan = _node_transfer_json(
+                    target_node_id, "/internal/admin/transfer/plan", body=manifest, user_id=user_id
                 )
-                try:
-                    with _NODE_DIRECT_OPENER.open(request, timeout=IMPORT_TIMEOUT) as response:
-                        payload = json.loads(
-                            response.read(_TRANSFER_RESPONSE_MAX_BYTES) or b"{}"
-                        )
-                except urllib.error.HTTPError as exc:
-                    detail = ""
-                    try:
-                        body = json.loads(exc.read() or b"{}")
-                        detail = str(body.get("error") or "")
-                    except Exception:  # noqa: BLE001
-                        pass
-                    raise ControlPlaneError(
-                        f"archive import HTTP {exc.code}{': ' + detail if detail else ''}"
-                    ) from exc
-                except urllib.error.URLError as exc:
-                    raise ControlPlaneError(f"archive import failed: {exc.reason}") from exc
-            if not isinstance(payload, dict):
-                raise ControlPlaneError("archive import returned invalid JSON")
-            if payload.get("error"):
-                raise ControlPlaneError(str(payload["error"]))
-            return payload.get("result", payload)
+            on_plan(plan)
+            with _node_transfer_open(target_node_id, "/internal/admin/transfer/need", user_id=user_id) as need:
+                with _node_transfer_open(
+                    source_node_id,
+                    "/internal/admin/transfer/export",
+                    body=need,
+                    user_id=user_id,
+                    rows="true" if with_rows else "false",
+                ) as content:
+                    stage = _node_transfer_json(
+                        target_node_id,
+                        "/internal/admin/transfer/stage",
+                        body=_ProgressReader(content, on_progress),
+                        user_id=user_id,
+                    )
+            return {"plan": plan, "stage": stage}
+
+        def commit(self, node_id: str, user_id: str) -> dict[str, Any]:
+            return _node_admin_call(
+                node_id, "user_data_commit", {"user_id": user_id}, timeout=COMMIT_TIMEOUT
+            )
+
+        def clear_staging(self, node_id: str, user_id: str) -> Any:
+            return _node_admin_call(
+                node_id, "user_data_staging_clear", {"user_id": user_id}, timeout=STOP_TIMEOUT
+            )
 
         def clear_user_data(self, node_id: str, user_id: str) -> Any:
             return _node_admin_call(
                 node_id,
                 "user_data_cleanup",
                 {"user_id": user_id, "scopes": ["runtime", "sessions", "workspaces"]},
-                timeout=IMPORT_TIMEOUT,
+                timeout=COMMIT_TIMEOUT,
             )
 
     # 迁移编排只认 MigrationTransport 协议；HTTP 实现建好即回填，测试可换成假的。
@@ -804,7 +822,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         service.refuse_while_migrating(current["id"])
         node_id = str(current.get("home_node_id") or "")
         if node_id:
-            _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=EXPORT_TIMEOUT)
+            _node_admin_call(node_id, "user_delete", {"user_id": current["id"]}, timeout=TREE_DELETE_TIMEOUT)
         return service.delete_operator(current["id"])
 
     def _node_orphan_cleanup(params: dict[str, Any]) -> dict[str, Any]:
@@ -815,7 +833,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ]
         return {
             "nodes": {
-                node_id: _node_admin_call(node_id, "orphan_cleanup", {"known": known}, timeout=EXPORT_TIMEOUT)
+                node_id: _node_admin_call(node_id, "orphan_cleanup", {"known": known}, timeout=TREE_DELETE_TIMEOUT)
                 for node_id in node_ids
             }
         }
@@ -1377,6 +1395,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_migrate": lambda p: service.start_operator_migration(p),
         "admin_operator_migration_status": lambda p: service.operator_migration_status(p),
         "admin_operator_migrate_cleanup_source": lambda p: service.cleanup_migrated_source(p),
+        "admin_operator_migrate_cancel": lambda p: service.cancel_operator_migration(p),
+        "admin_operator_migrate_discard": lambda p: service.discard_migration_staging(p),
         "admin_operator_delete": _delete_operator,
         "admin_node_orphan_cleanup": _node_orphan_cleanup,
         "admin_model_group_list": lambda p: service.model_group_overview(),
