@@ -14,6 +14,7 @@ node_b ansible_host=node-upgrade-target node_container=beatrice-node-b node_run_
 [nodes:vars]
 ansible_user=deploy
 ansible_become=true
+ansible_python_interpreter=/usr/local/bin/python3
 node_ready_retries=2
 node_ready_delay=1
 INV
