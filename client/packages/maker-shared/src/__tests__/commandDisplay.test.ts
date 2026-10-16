@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { normalizeDisplayCommand } from '../commandDisplay';
+import { normalizeDisplayCommand, summarizeShellCommand } from '../commandDisplay';
 
 describe('normalizeDisplayCommand', () => {
   it.each([
@@ -27,5 +27,22 @@ describe('normalizeDisplayCommand', () => {
     'cmd.exe /k git status',
   ])('keeps non-wrapper or ambiguous input untouched by returning null: %s', (raw) => {
     expect(normalizeDisplayCommand(raw)).toBeNull();
+  });
+});
+
+describe('summarizeShellCommand', () => {
+  it.each([
+    [
+      'cd /data/x/server && env -u BASH_ENV timeout 1800 python -m pytest -q -p no:cacheprovider 2>&1 | tail -25',
+      'python -m pytest -q -p no:cacheprovider',
+    ],
+    ["/bin/bash -lc 'cd /a/b && bun run build 2>&1 | head -n 40'", 'bun run build'],
+    ['cd "/a b" && cd c; FOO=1 nohup make test', 'make test'],
+    ['npm test 2>&1', 'npm test'],
+    ['git status --short', 'git status --short'],
+    ['跑 Server 全量测试', '跑 Server 全量测试'],
+    ['cd /only/cd', 'cd /only/cd'],
+  ])('%s', (raw, expected) => {
+    expect(summarizeShellCommand(raw)).toBe(expected);
   });
 });

@@ -17,6 +17,7 @@ import {
   type AgentTaskStatus,
   type AgentTaskTerminalStatus,
 } from '@cindy/maker-shared/agent-task';
+import { summarizeShellCommand } from '@cindy/maker-shared/command-display';
 
 import { Spinner } from '@/components/ui/spinner';
 import type { AgentTaskUpdate, ChatMessage } from '@/hooks/useCCAgentChat';
@@ -259,7 +260,10 @@ export function AgentTaskCard({
         ?? update?.title
         ?? readInputString(toolCall?.toolInput, ['description', 'task', 'name'])
         ?? readInputString(toolCall?.toolInput, ['prompt']))
-      : subagentCardTitle({
+      : isBash
+        ? (readInputString(toolCall?.toolInput, ['description'])
+          ?? summarizeShellCommand(update?.title ?? readInputString(toolCall?.toolInput, ['command']) ?? ''))
+        : subagentCardTitle({
           provider,
           agentName: update?.agentName,
           updateTitle: update?.title,
