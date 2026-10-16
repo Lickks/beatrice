@@ -12,7 +12,7 @@
  *   (auth 缺失场景 Retry 立刻重发等于撞同一个 401,所以同步前先把 Retry 隐藏。)
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isCodexResumeNotReadyProjectionError } from '@cindy/maker-shared/agent-input-projection';
 import { parseAgentErrorCode, parseQuotaRejection, redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import {
@@ -39,6 +39,7 @@ import {
   useCodexSessionExpiredPrompt,
 } from '@/hooks/useCodexSessionExpiredPrompt';
 import { cn } from '@/lib/utils';
+import { isAppInteractionLocked } from '@/lib/appInteractionLock';
 import { isInvalidEncryptedContentError } from '@/utils/encryptedContentError';
 import { isNetworkishErrorMessage, parseReconnectAttemptMessage } from '@/utils/networkError';
 import { isOverloadErrorMessage, parseOverloadRetryProgress } from '@/utils/overloadError';
@@ -62,6 +63,8 @@ interface ErrorBannerProps {
   retryText?: string | null;
   onRetry: (text: string) => void;
   onCancel?: () => void;
+  /** 仅当前可见且拥有键盘操作权的任务启用。 */
+  dismissOnEscape?: boolean;
   /** silent-stop 耗尽横幅「继续」:清横幅 + 发隐藏续跑指令(见 makerChatStore)。 */
   onSilentStopContinue?: () => void;
   /** 账号用量限制：打开预填好的一次性 Automation，由用户确认后创建。 */
@@ -123,6 +126,7 @@ export function ErrorBanner({
   retryText,
   onRetry,
   onCancel,
+  dismissOnEscape = false,
   onSilentStopContinue,
   onContinueAfterUsageReset,
   usageLimitRecovery,
@@ -143,6 +147,43 @@ export function ErrorBanner({
   className,
 }: ErrorBannerProps) {
   const { t, i18n } = useTranslation();
+  const bannerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!dismissOnEscape || !onCancel) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        isAppInteractionLocked() ||
+        document.body.dataset.appShortcutRecording === '1'
+      ) {
+        return;
+      }
+      // 右栏最大化等布局会用 CSS 隐藏仍挂载的聊天区；隐藏的报错不认领 Esc。
+      if (!bannerRef.current?.checkVisibility({ checkVisibilityCSS: true })) return;
+      // 弹层优先；MorphPopover 关闭时不 preventDefault，但会保留到收合动画结束。
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], ' +
+            '[data-radix-popper-content-wrapper], [data-morph-side]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      onCancel();
+    };
+    // 冒泡阶段让输入框的候选列表等先消费按键。
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dismissOnEscape, onCancel]);
   const { confirm } = useConfirmDialog();
   const promptCodexSessionExpired = useCodexSessionExpiredPrompt({
     // 横幅已说明影响范围；用户点击“重新连接 ChatGPT”后直接进入浏览器连接流程，
@@ -551,6 +592,7 @@ export function ErrorBanner({
   // **API mode 不在 hide 列表里** — gateway key 自动 refresh, retry 大概率成功。
   return (
     <div
+      ref={bannerRef}
       className={cn(
         'mx-auto flex items-start gap-2 border px-3 py-2',
         isOpenAiConnectionExpired

@@ -4574,6 +4574,7 @@ export function CCAgentSessionView({
               ) : (
                 <ErrorTailErrorBanner
                   errorText={errorTailText}
+                  dismissOnEscape={viewVisible && ownsHardwareTaskActions}
                   errorReason={errorTailMsg?.errorReason}
                   onContinue={handleErrorTailContinue}
                   onDismiss={handleErrorTailDismiss}
@@ -4645,6 +4646,7 @@ export function CCAgentSessionView({
             }) && (
               <ErrorBanner
                 error={error}
+                dismissOnEscape={viewVisible && ownsHardwareTaskActions}
                 errorReason={errorReason}
                 isRecoverable={errorIsRecoverable}
                 retryText={errorRetryText}
