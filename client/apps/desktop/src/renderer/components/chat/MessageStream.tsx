@@ -3942,6 +3942,7 @@ export function MessageStream({
       windowAtTop,
       hasMoreMessages: hasMoreMessages ?? false,
       isLoadingMore: isLoadingMore ?? false,
+      historyLoaded,
       attemptCount: autoLoadAttemptCountRef.current,
     });
 
@@ -3980,6 +3981,7 @@ export function MessageStream({
     bottomPadding,
     hasMoreMessages,
     isLoadingMore,
+    historyLoaded,
     onLoadMore,
     runAutomaticLoad,
     sessionId,

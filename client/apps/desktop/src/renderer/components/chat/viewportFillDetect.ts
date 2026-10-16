@@ -183,13 +183,15 @@ export interface AutoFillDecisionArgs {
   windowAtTop: boolean;
   hasMoreMessages: boolean;
   isLoadingMore: boolean;
+  /** 首次历史还没拉回来时 hasMoreMessages 只是初始假设,不能据此自动补页 */
+  historyLoaded: boolean;
   attemptCount: number;
   maxAttempts?: number;
 }
 
 export type UserIntentFillDecisionArgs = Omit<
   AutoFillDecisionArgs,
-  'attemptCount' | 'maxAttempts'
+  'attemptCount' | 'maxAttempts' | 'historyLoaded'
 > & {
   /** scroll 容器当前的 scrollTop(判定"停在顶部"用) */
   scrollTop: number;
@@ -225,6 +227,7 @@ export function decideAutoFillAction({
   windowAtTop,
   hasMoreMessages,
   isLoadingMore,
+  historyLoaded,
   attemptCount,
   maxAttempts,
 }: AutoFillDecisionArgs): AutoFillAction {
@@ -232,6 +235,7 @@ export function decideAutoFillAction({
     return 'expand-window';
   }
   if (
+    historyLoaded &&
     shouldAutoLoadMoreHistory({
       scrollHeight,
       clientHeight,
