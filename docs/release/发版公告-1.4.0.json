@@ -95,6 +95,11 @@
           "title": "带超长命令的任务不再卡住界面几十秒"
         },
         {
+          "id": "bg-command-title",
+          "title": "后台命令卡片的标题只留真正在跑的命令，不再被 cd、环境变量、tail 等包装挤满；Claude 启动后台命令时会附一句说明当标题",
+          "category": "improvement"
+        },
+        {
           "id": "image-placeholder",
           "category": "improvement",
           "title": "聊天里的图片加载完成前显示占位和转圈"
@@ -388,6 +393,11 @@
           "id": "long-command-smooth",
           "category": "improvement",
           "title": "Tasks with extremely long commands no longer freeze the interface for tens of seconds"
+        },
+        {
+          "id": "bg-command-title",
+          "title": "Background command cards now show only the command that is actually running, without cd, environment variables or tail wrappers crowding the title; Claude also adds a one-line description as the title when it starts a background command",
+          "category": "improvement"
         },
         {
           "id": "image-placeholder",

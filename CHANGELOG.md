@@ -53,13 +53,13 @@
 
 ### 客户端 — 2026-10-16
 
-- 截止 commit：`50ca6984d`（记录与公告；功能截止 `45012aeed`）
+- 截止 commit：（重打包后补）
 - 上一版：`fdd05788e16`（1.3.0 实际打包）
+- 重打包：首次打包（截止 `50ca6984d`，Setup.exe SHA256 `3603bf87f52c9acfd812a4bedfda52821eb60ed6403c4c461bfeb450788a164a`）未发版，带上后台命令卡标题修复 `4b7b9f109` 后重打；旧产物改名留在同目录
 - 产物：`release/1.4.0/client/win32-x64/`（本机检出）
-  - `beatrice-1.4.0-Setup.exe`（首次安装，257,503,056 字节，未签名）SHA256：`3603bf87f52c9acfd812a4bedfda52821eb60ed6403c4c461bfeb450788a164a`
-  - `beatrice-1.4.0-hotfix.zip`（热更新，管理端上传；342,044,179 字节；SHA256 由管理端计算）
-  - `build-info.json`（打包提交 `50ca6984d`、Electron 42.11.12、本机库迁移到 0110）、`发版公告-1.4.0.json`
-- 验收：打包冒烟通过（`schema_version=110`）；`check-windows-installer` 通过；`resources/app.asar` 内有提示音、渲染页 `.vite/renderer/main_window/index.html`，`vec0.dll` 在 `app.asar.unpacked`。未在本机实装 Setup.exe（会覆盖在用的正式版）
+  - `beatrice-1.4.0-Setup.exe`（首次安装，未签名）SHA256：（重打包后补）
+  - `beatrice-1.4.0-hotfix.zip`（热更新，管理端上传；SHA256 由管理端计算）
+  - `build-info.json`、`发版公告-1.4.0.json`
 - 打包注意：本机内存紧时 Rust 更新器编译会 OOM，打包前先停掉 Beatrice-dev，并加 `CARGO_BUILD_JOBS=2 NODE_OPTIONS=--max-old-space-size=7168`
 - 本机库迁移：新增 0110（去掉 `workspaceKind`，会话与定时任务的对话 / 项目改由工作目录判断），旧数据自带迁移
 - 公告：`docs/release/发版公告-1.4.0.json`（随客户端产物归档）；需配合服务端 1.4.0 使用
@@ -74,6 +74,7 @@
 
 **改进**：
 
+- 后台命令卡标题只留真正在跑的命令，去掉 `cd` / `env` / `tail` 包装；Claude 启动后台命令时写一句说明当标题
 - 目标进行中发普通消息不再暂停目标；回复期间输入 `/goal` 不再被这一轮结束误暂停；Claude 订阅撞限额后按重置时刻自动续跑；目标派发失败转「受阻」
 - `/review` 结论回到来源任务、审查任务不占侧栏；同时覆盖分支提交和未提交修改
 - 工作区视频应用内内嵌播放、AWB 边播边取
