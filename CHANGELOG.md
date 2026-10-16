@@ -18,13 +18,14 @@
 
 ### 服务端 — 2026-10-16
 
-- 截止 commit：`50ca6984d`（记录与公告；功能截止 `45012aeed`）
+- 截止 commit：（重打包后补）
 - 上一版：`15aa9466f`（1.3.0 重打包，功能截止 `3687543c9`）
-- 产物：测试机 217 `~/beatrice-lab/release-1.4.0/release/1.4.0/server/beatrice-release-1.4.0.tar.gz`（735,349,708 字节）
-- SHA256：`13d52e758f01eb8e10de2a66eb54f387969dac54f58394839b0e3cf378e8d7a7`
+- 重打包：首次打包（截止 `50ca6984d`，SHA256 `13d52e758f01eb8e10de2a66eb54f387969dac54f58394839b0e3cf378e8d7a7`）未发版，并入节点一键升级后重打；旧包改名留在同目录
+- 产物：测试机 217 `~/beatrice-lab/release-1.4.0/release/1.4.0/server/beatrice-release-1.4.0.tar.gz`
+- SHA256：（重打包后补）
 - 表结构：CP 库 v12、Node 库 v7 都不变，包内只带三份 init，没有 ALTER；升级仅支持 1.3.0 → 1.4.0，三篇手册已改成这个口径
-- 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建，镜像内 `claude --version` / `codex --version` 与 pin 一致
-- 验收：包内 11 个文件，`SHA256SUMS` 全部通过，只带三份 init，无 `.sh`、`.env`、CHANGELOG；manifest 只有 CP / Node 两个镜像（CP `0238e453f3b4`、Node `cfb1fbc27c7c`），commit `50ca6984d` 且非 dirty。两个正式镜像按 ID 换入 lab 后，快档 62 通过、零失败零跳过
+- 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建
+- 发布包新增 `images/beatrice-execution-node-1.4.0.tar.sig`，由 217 devops 账号 `~/.config/beatrice/release-signing.key` 签名
 
 相对上一版：
 
@@ -40,7 +41,14 @@
 - `/review` 取证同时读分支提交和未提交修改
 - AWB 定时任务的前置检查命令写错（退出码 2）时判失败，不再被当成跳过
 
-**部署（仅 lab）**：lab 控制面对外端口改为 8787，让出 8788 给同机生产 Node 02
+**节点一键升级（管理端）**：
+
+- 管理端新增「节点升级」页：上传发布包里签过名的 Node 镜像，勾选节点一键升级，实时看执行日志；签名不对的包上传即拒
+- 升级由 CP 主机上单独部署的执行器（CP 同一镜像，`AWB_ROLE=node-upgrader`）经 SSH 跑 Ansible：先分发、核对、导入，任一台出错整批中止谁都不停；再全部停服、可选备份 `/data`、全部起新版等 `/ready`，起不来的自动换回原镜像。SSH 私钥只在执行器里，执行器执行前独立再验一次签名
+- 节点上报真实镜像版本号（1.3.0 及更早固定报 `0.1.0`）
+- 不部署执行器时 Node 照旧手工升级；带 Node 库 ALTER 的版本不走一键升级。部署步骤见 CP 手册第 3 节、Node 手册 3.2
+
+**部署（仅 lab）**：lab 控制面对外端口改为 8787，让出 8788 给同机生产 Node 02；lab 新增执行器与升级靶机（靶机上是只记账的假 docker），验收用例 U-01 ~ U-05
 
 ### 客户端 — 2026-10-16
 
