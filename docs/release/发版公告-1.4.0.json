@@ -298,6 +298,11 @@
           "id": "login-page-polish",
           "category": "fix",
           "title": "登录页背景色与登录后的主界面一致，输入框悬停效果生效，返回钮和方式行悬停时不再盖住内容"
+        },
+        {
+          "id": "first-send-spinner",
+          "category": "fix",
+          "title": "新会话发第一条消息时，聊天区顶部不再闪出加载转圈"
         }
       ]
     },
@@ -598,6 +603,11 @@
           "id": "login-page-polish",
           "category": "fix",
           "title": "The login page background matches the main window, input hover effects work, and hovering the back button and method row no longer covers content"
+        },
+        {
+          "id": "first-send-spinner",
+          "category": "fix",
+          "title": "The loading spinner no longer flashes at the top of the chat when sending the first message in a new session"
         }
       ]
     }
