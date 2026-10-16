@@ -18,12 +18,13 @@
 
 ### 服务端 — 2026-10-16
 
-- 截止 commit：待打包时回填（功能截止 `45012aeed`）
+- 截止 commit：`50ca6984d`（记录与公告；功能截止 `45012aeed`）
 - 上一版：`15aa9466f`（1.3.0 重打包，功能截止 `3687543c9`）
-- 产物：测试机 217 `~/beatrice-lab/release-1.4.0/release/1.4.0/server/beatrice-release-1.4.0.tar.gz`
-- SHA256：
+- 产物：测试机 217 `~/beatrice-lab/release-1.4.0/release/1.4.0/server/beatrice-release-1.4.0.tar.gz`（735,349,708 字节）
+- SHA256：`13d52e758f01eb8e10de2a66eb54f387969dac54f58394839b0e3cf378e8d7a7`
 - 表结构：CP 库 v12、Node 库 v7 都不变，包内只带三份 init，没有 ALTER；升级仅支持 1.3.0 → 1.4.0，三篇手册已改成这个口径
-- 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`
+- 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建，镜像内 `claude --version` / `codex --version` 与 pin 一致
+- 验收：包内 11 个文件，`SHA256SUMS` 全部通过，只带三份 init，无 `.sh`、`.env`、CHANGELOG；manifest 只有 CP / Node 两个镜像（CP `0238e453f3b4`、Node `cfb1fbc27c7c`），commit `50ca6984d` 且非 dirty。两个正式镜像按 ID 换入 lab 后，快档 62 通过、零失败零跳过
 
 相对上一版：
 
@@ -43,9 +44,14 @@
 
 ### 客户端 — 2026-10-16
 
-- 截止 commit：待打包时回填（功能截止 `45012aeed`）
+- 截止 commit：`50ca6984d`（记录与公告；功能截止 `45012aeed`）
 - 上一版：`fdd05788e16`（1.3.0 实际打包）
 - 产物：`release/1.4.0/client/win32-x64/`（本机检出）
+  - `beatrice-1.4.0-Setup.exe`（首次安装，257,503,056 字节，未签名）SHA256：`3603bf87f52c9acfd812a4bedfda52821eb60ed6403c4c461bfeb450788a164a`
+  - `beatrice-1.4.0-hotfix.zip`（热更新，管理端上传；342,044,179 字节；SHA256 由管理端计算）
+  - `build-info.json`（打包提交 `50ca6984d`、Electron 42.11.12、本机库迁移到 0110）、`发版公告-1.4.0.json`
+- 验收：打包冒烟通过（`schema_version=110`）；`check-windows-installer` 通过；`resources/app.asar` 内有提示音、渲染页 `.vite/renderer/main_window/index.html`，`vec0.dll` 在 `app.asar.unpacked`。未在本机实装 Setup.exe（会覆盖在用的正式版）
+- 打包注意：本机内存紧时 Rust 更新器编译会 OOM，打包前先停掉 Beatrice-dev，并加 `CARGO_BUILD_JOBS=2 NODE_OPTIONS=--max-old-space-size=7168`
 - 本机库迁移：新增 0110（去掉 `workspaceKind`，会话与定时任务的对话 / 项目改由工作目录判断），旧数据自带迁移
 - 公告：`docs/release/发版公告-1.4.0.json`（随客户端产物归档）；需配合服务端 1.4.0 使用
 
