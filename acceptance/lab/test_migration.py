@@ -121,3 +121,83 @@ def test_writes_during_migration_are_rejected_or_kept(cp: Cp, tmp_account, migra
     for name in accepted:
         content = moved.must("fs_read", {"workspace": ws, "path": name})
         assert name in (content.get("content") or content.get("text") or str(content)), f"迁移中被接受的写入丢了：{name}"
+
+
+# C-21 / C-22：大账号的增量同步与进度、预拷贝阶段取消。
+
+
+@pytest.mark.case("C-21")
+@pytest.mark.weekly
+def test_large_account_migrates_with_visible_progress(cp: Cp, tmp_account, migrated_cleanup) -> None:
+    acct = tmp_account("node_a")
+    node = acct.login()
+    ws = acc_name("ws")
+    node.must("workspace_create", {"name": ws})
+    # 512 MB 随机内容（压不小）+ 一堆小文件，迁完逐个对哈希
+    setup = (
+        "head -c 536870912 /dev/urandom > acc-big.bin && mkdir -p many && "
+        "for i in $(seq 1 2000); do echo acc-$i > many/f$i.txt; done && "
+        "sha256sum acc-big.bin many/f1.txt many/f2000.txt"
+    )
+    before = node.must("workspace_exec", {"workspace": ws, "cmd": setup}, timeout=300)
+    assert before["exitCode"] == 0, before
+
+    migration_id = _start(cp, acct.username)
+    samples: list[dict] = []
+    while True:
+        migration = cp.must("admin_operator_migration_status", {"migration_id": migration_id})["migration"]
+        if migration["state"] != "running":
+            break
+        if migration["phase"] == "precopy" and migration.get("bytes_total"):
+            samples.append(migration)
+        time.sleep(0.2)
+    assert migration["state"] == "succeeded", migration
+    migrated_cleanup.append((acct.username, migration_id))
+
+    assert samples, "预拷贝期间一次进度都没看到"
+    total = samples[-1]["bytes_total"]
+    assert total >= 536870912, samples[-1]
+    done = [s["bytes_done"] for s in samples if s["bytes_total"] == total]
+    assert done == sorted(done) and all(0 <= d <= total for d in done), done
+    assert samples[-1]["files_total"] >= 2001
+
+    moved = acct.login()
+    assert moved.login["node"]["id"] == _TARGET
+    after = moved.must("workspace_exec", {"workspace": ws, "cmd": "sha256sum acc-big.bin many/f1.txt many/f2000.txt && ls many | wc -l"})
+    assert after["exitCode"] == 0, after
+    assert after["stdout"].splitlines()[:3] == before["stdout"].splitlines(), after
+    assert after["stdout"].splitlines()[3].strip() == "2000"
+
+
+@pytest.mark.case("C-22")
+@pytest.mark.weekly
+def test_cancel_during_precopy_leaves_account_untouched(cp: Cp, tmp_account, migrated_cleanup) -> None:
+    acct = tmp_account("node_a")
+    node = acct.login()
+    ws = acc_name("ws")
+    node.must("workspace_create", {"name": ws})
+    r = node.must("workspace_exec", {"workspace": ws, "cmd": "head -c 536870912 /dev/urandom > acc-big.bin"}, timeout=300)
+    assert r["exitCode"] == 0, r
+
+    migration_id = _start(cp, acct.username)
+    cancelled = False
+    while not cancelled:
+        migration = cp.must("admin_operator_migration_status", {"migration_id": migration_id})["migration"]
+        assert migration["state"] == "running", f"还没来得及取消就结束了：{migration}"
+        if migration["phase"] == "precopy":
+            cp.must("admin_operator_migrate_cancel", {"migration_id": migration_id})
+            cancelled = True
+        time.sleep(0.05)
+    migration = _wait(cp, migration_id)
+    assert migration["state"] == "cancelled", migration
+
+    # 账号还在原节点，取消前后都能读写
+    same = acct.login()
+    assert same.login["node"]["id"] == "node_a"
+    same.must("fs_write", {"workspace": ws, "path": "acc-after-cancel.txt", "content": "acc-still-here"})
+    r = same.must("workspace_exec", {"workspace": ws, "cmd": "ls -l acc-big.bin | cut -d' ' -f5 && cat acc-after-cancel.txt"})
+    assert r["stdout"].split() == ["536870912", "acc-still-here"], r
+
+    # 取消干净：再迁一次照常成功
+    _migrate(cp, acct.username, migrated_cleanup)
+    assert acct.login().login["node"]["id"] == _TARGET
