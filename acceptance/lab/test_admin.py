@@ -16,6 +16,7 @@ import zipfile
 
 import pytest
 
+from bridge import ClaudeBridge
 from lab import CP_URL, ADMIN_TOKEN, Cp, Node, acc_name, http
 
 
@@ -373,6 +374,70 @@ def test_log_export_zip_shape_and_bad_params_404(cp: Cp) -> None:
         token=ADMIN_TOKEN,
     )
     assert bad.status == 404, bad.body
+
+
+# ---------------------------------------------------------------------------
+# C-20 日志清单：每个账号的 daemon 日志都在，日期按北京时间
+# ---------------------------------------------------------------------------
+
+
+def _beijing_today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600))
+
+
+def _raw(resp) -> bytes:
+    assert resp.status == 200, f"{resp.status} {resp.body!r:.300}"
+    return resp.body if isinstance(resp.body, bytes) else json.dumps(resp.body).encode()
+
+
+@pytest.mark.case("C-20")
+def test_log_list_keeps_every_account_daemon_log(cp: Cp, tmp_account) -> None:
+    accts = [tmp_account("node_a"), tmp_account("node_a")]
+    for acct in accts:
+        node = acct.login()
+        # 连上 /cc-mgr 就会拉起这个账号的 cc-mgr，它启动时往自己的日志写一行带账号目录的 ready。
+        bridge = ClaudeBridge(node.url, node.token)
+        try:
+            bridge.hello()
+        finally:
+            bridge.close()
+
+    today = _beijing_today()
+    names = {a.username: f"{a.username}-ccmgr-{today}.log" for a in accts}
+    deadline = time.time() + 60
+    while True:
+        rows = cp.must("admin_log_day_list", {"date": today, "scope": ""})["files"]
+        found = {u: next((r for r in rows if r["name"] == n), None) for u, n in names.items()}
+        if all(found.values()) or time.time() > deadline:
+            break
+        time.sleep(3)
+    assert all(found.values()), f"「全部归属」里缺账号的 cc-mgr 日志：{[u for u, r in found.items() if not r]}"
+
+    for username, row in found.items():
+        other = next(u for u in names if u != username)
+        query = f"date={today}&rel={row['rel']}&node_id={row['node_id']}&scope="
+        body = _raw(http("GET", f"{CP_URL}/admin/logs/file?{query}", token=ADMIN_TOKEN, timeout=120))
+        assert f"/operators/{username}/".encode() in body, f"{row['name']} 下载内容不是 {username} 的"
+        assert f"/operators/{other}/".encode() not in body, f"{row['name']} 里混进了 {other} 的内容"
+
+    archive = zipfile.ZipFile(
+        io.BytesIO(_raw(http("GET", f"{CP_URL}/admin/logs/export?date={today}&scope=", token=ADMIN_TOKEN, timeout=300)))
+    )
+    for username, name in names.items():
+        entry = next((n for n in archive.namelist() if n.endswith(f"/{username}/{name}")), None)
+        assert entry, f"「下载这一天」的 zip 里没有 {name}"
+        assert f"/operators/{username}/".encode() in archive.read(entry)
+
+    # 故意打一个 404：失败请求一定进控制面日志，保证今天的文件里有新写的行。
+    http("GET", f"{CP_URL}/admin/logs/file?date={today}&rel=nope.log&node_id=acc-not-a-node", token=ADMIN_TOKEN)
+    rows = cp.must("admin_log_day_list", {"date": today, "scope": "service"})["files"]
+    cp_row = next((r for r in rows if r["name"] == f"control-plane-{today}.log"), None)
+    assert cp_row, f"没有控制面今天（北京时间 {today}）的日志：{[r['name'] for r in rows]}"
+    query = f"date={today}&rel={cp_row['rel']}&node_id=control-plane&scope=service"
+    text = _raw(http("GET", f"{CP_URL}/admin/logs/file?{query}", token=ADMIN_TOKEN, timeout=120)).decode("utf-8", "replace")
+    stamps = re.findall(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\S*) ", text, re.M)
+    assert stamps and stamps[-1].endswith("+08:00"), f"控制面最新一行的时间不是北京时间：{stamps[-1:]}"
+    assert stamps[-1].startswith(today), f"最新一行 {stamps[-1]} 不在北京时间 {today} 这一天"
 
 
 # ---------------------------------------------------------------------------

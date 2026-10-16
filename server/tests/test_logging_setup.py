@@ -96,17 +96,25 @@ class ParseLogLineTests(unittest.TestCase):
         self.assertEqual(row["session"], "")
         self.assertEqual(row["msg"], "startup banner")
 
+    def test_parses_beijing_offset(self) -> None:
+        row = parse_log_line("2026-09-14T20:34:56.789+08:00 INFO awb.rpc op=alice hello")
+        assert row is not None
+        self.assertEqual(row["ts"], "2026-09-14T20:34:56.789+08:00")
+        self.assertEqual(row["operator"], "alice")
+        self.assertEqual(row["msg"], "hello")
+
     def test_rejects_continuation_line(self) -> None:
         # Traceback 续行不该被当成一条新记录。
         self.assertIsNone(parse_log_line("  File \"x.py\", line 3, in <module>"))
 
 
 class FormatterTests(unittest.TestCase):
-    def test_utc_millisecond_timestamp(self) -> None:
+    def test_beijing_millisecond_timestamp(self) -> None:
         formatter = AwbFormatter("%(asctime)s %(levelname)s %(name)s %(context_prefix)s%(message)s")
         record = logging.LogRecord("awb.rpc", logging.INFO, __file__, 1, "hi", None, None)
+        record.created, record.msecs = 1_700_000_000.25, 250.0  # 2023-11-14 22:13:20.250 UTC
         line = formatter.format(record)
-        self.assertRegex(line, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z INFO awb\.rpc hi$")
+        self.assertEqual(line, "2023-11-15T06:13:20.250+08:00 INFO awb.rpc hi")
 
 
 class LogContextTests(unittest.TestCase):
@@ -199,13 +207,20 @@ class DailyRotationTests(unittest.TestCase):
         record.created = created
         handler.emit(record)
 
-    def test_splits_by_utc_day(self) -> None:
+    def test_splits_by_beijing_day(self) -> None:
         handler = self._handler()
-        self._emit(handler, "day1", 1_700_000_000.0)   # 2023-11-14 UTC
-        self._emit(handler, "day2", 1_700_086_400.0)   # +1 天
+        self._emit(handler, "bj-1114-2359", 1_699_977_599.0)  # 2023-11-14 15:59:59 UTC = 北京 11-14 23:59:59
+        self._emit(handler, "bj-1115-0000", 1_699_977_601.0)  # 2023-11-14 16:00:01 UTC = 北京 11-15 00:00:01
+        self._emit(handler, "bj-1115-0759", 1_700_006_340.0)  # 2023-11-14 23:59 UTC = 北京 11-15 07:59
+        self._emit(handler, "bj-1115-0801", 1_700_006_460.0)  # 2023-11-15 00:01 UTC = 北京 11-15 08:01
         handler.close()
         names = sorted(p.name for p in self.dir.glob("*.log*"))
         self.assertEqual(names, ["node-2023-11-14.log", "node-2023-11-15.log"])
+        self.assertEqual((self.dir / "node-2023-11-14.log").read_text(encoding="utf-8"), "bj-1114-2359\n")
+        self.assertEqual(
+            (self.dir / "node-2023-11-15.log").read_text(encoding="utf-8"),
+            "bj-1115-0000\nbj-1115-0759\nbj-1115-0801\n",
+        )
 
     def test_rolls_within_day_past_size_cap(self) -> None:
         handler = self._handler(max_bytes_per_day=12, max_daily_backups=3)
@@ -268,10 +283,10 @@ class DailyRotationTests(unittest.TestCase):
 
         legacy = self.dir / "node.log"
         legacy.write_text("old\n", encoding="utf-8")
-        os.utime(legacy, (1_700_000_000.0, 1_700_000_000.0))  # 2023-11-14 UTC
+        os.utime(legacy, (1_700_000_000.0, 1_700_000_000.0))  # 2023-11-14 22:13 UTC = 北京 11-15
         target = migrate_legacy_log_file(self.dir, "node")
         assert target is not None
-        self.assertEqual(target.name, "node-2023-11-14.log")
+        self.assertEqual(target.name, "node-2023-11-15.log")
         self.assertEqual(target.read_text(encoding="utf-8"), "old\n")
         self.assertFalse(legacy.exists())
 
@@ -281,7 +296,7 @@ class DailyRotationTests(unittest.TestCase):
         legacy = self.dir / "node.log"
         legacy.write_text("second\n", encoding="utf-8")
         os.utime(legacy, (1_700_000_000.0, 1_700_000_000.0))
-        existing = self.dir / "node-2023-11-14.log"
+        existing = self.dir / "node-2023-11-15.log"
         existing.write_text("first\n", encoding="utf-8")
         migrate_legacy_log_file(self.dir, "node")
         self.assertIn("first", existing.read_text(encoding="utf-8"))

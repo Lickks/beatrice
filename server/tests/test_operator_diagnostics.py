@@ -8,16 +8,18 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
 from awb_common.admin import operator_diagnostics as diag
+from awb_common.logging_setup import log_date
 
 
 def _today() -> str:
-    return time.strftime("%Y-%m-%d", time.gmtime())
+    return log_date()
 
 
 class HousekeepMigratesNamesTests(unittest.TestCase):
@@ -127,6 +129,51 @@ class ExportDayTests(unittest.TestCase):
         files = diag.collect_day_files(self.data, date=_today(), operator_rows=[op])
         names = [f["name"] for f in files]
         self.assertEqual(names, ["alice-ccmgr-%s.log" % _today()])
+
+    def test_every_account_listed_with_its_own_content(self) -> None:
+        """各账号的 daemon 文件同名（``ccmgr/ccmgr.log``）：全部列出，下载各归各，不互相顶掉。"""
+        ops = []
+        for name in ("alice", "bob"):
+            root = self.data / "operators" / name
+            (root / "state" / "ccmgr").mkdir(parents=True)
+            (root / "state" / "ccmgr" / "ccmgr.log").write_text(f"{name} cc\n", encoding="utf-8")
+            ops.append(_FakeOperator(f"op-{name}", name, home_dir=str(root / "home")))
+
+        rows = diag.list_day_files(self.data, date=_today(), operator_rows=ops)
+        self.assertEqual(
+            sorted(r["name"] for r in rows),
+            ["alice-ccmgr-%s.log" % _today(), "bob-ccmgr-%s.log" % _today()],
+        )
+        for row in rows:
+            blob = diag.read_day_file_bytes(self.data, date=_today(), rel=row["rel"], operator_rows=ops)
+            assert blob is not None
+            self.assertEqual(self._decoded(blob).decode(), f"{row['owner']} cc\n")
+        exported = diag.collect_day_files(self.data, date=_today(), operator_rows=ops)
+        self.assertEqual(sorted(self._decoded(f).decode() for f in exported), ["alice cc\n", "bob cc\n"])
+
+    def test_current_file_belongs_to_its_last_write_day(self) -> None:
+        """当前文件归最后一次写入那天（北京时间）：好几天没写过的不算今天的。"""
+        root = self.data / "operators" / "alice"
+        (root / "state" / "ccmgr").mkdir(parents=True)
+        current = root / "state" / "ccmgr" / "ccmgr.log"
+        current.write_text("stale\n", encoding="utf-8")
+        written = time.time() - 3 * 86400
+        os.utime(current, (written, written))
+        op = _FakeOperator("op-1", "alice", home_dir=str(root / "home"))
+
+        self.assertEqual(diag.list_day_files(self.data, date=_today(), operator_rows=[op]), [])
+        rows = diag.list_day_files(self.data, date=log_date(written), operator_rows=[op])
+        self.assertEqual([r["name"] for r in rows], ["alice-ccmgr-%s.log" % log_date(written)])
+
+    def test_empty_files_not_listed(self) -> None:
+        root = self.data / "operators" / "alice"
+        (root / "state" / "codex").mkdir(parents=True)
+        (root / "state" / "codex" / "codex.log").write_bytes(b"")
+        (self.data / "logs").mkdir()
+        (self.data / "logs" / f"node_a-{_today()}.log").write_bytes(b"")
+        op = _FakeOperator("op-1", "alice", home_dir=str(root / "home"))
+
+        self.assertEqual(diag.list_day_files(self.data, date=_today(), service=True, operator_rows=[op]), [])
 
     def test_skips_oversize_files(self) -> None:
         from awb_common.admin import operator_diagnostics as d

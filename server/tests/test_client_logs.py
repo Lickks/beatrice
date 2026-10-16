@@ -3,12 +3,12 @@
 import json
 import os
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 import pytest
 from awb_common.admin import client_logs
+from awb_common.logging_setup import log_date
 
 
 def _meta(code="AB23-CD45", **extra):
@@ -39,7 +39,7 @@ class StoreBatchTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def _dir(self, code="AB23-CD45", day=None):
-        day = day or time.strftime("%Y-%m-%d", time.gmtime())
+        day = day or log_date()
         return self.data / "client-logs" / day / code
 
     def test_writes_meta_and_logs(self):
@@ -101,7 +101,7 @@ class StoreBatchTest(unittest.TestCase):
         old = root / "2020-01-01" / "AB23-CD45"
         old.mkdir(parents=True)
         (old / "logs.jsonl").write_text("{}\n")
-        keep = root / time.strftime("%Y-%m-%d", time.gmtime())
+        keep = root / log_date()
         keep.mkdir(parents=True, exist_ok=True)
         self.assertEqual(client_logs.prune(self.data), 1)
         self.assertFalse((root / "2020-01-01").exists())
@@ -141,7 +141,7 @@ class RpcIntegrationTest(unittest.TestCase):
         )
         self.assertEqual(result["uploadCode"], "AB23-CD45")
         self.assertEqual(result["records"], 2)
-        day = time.strftime("%Y-%m-%d", time.gmtime())
+        day = log_date()
         target = Path(self.tmp.name) / "client-logs" / day / "AB23-CD45"
         self.assertTrue((target / "logs.jsonl").exists())
 
@@ -262,7 +262,7 @@ class NodeOpsDispatchTest(unittest.TestCase):
         ``scope=client`` 要能在**账号不在本节点注册**时也找到上报——用户在别的机器登录过，
         上报落在收到它的那台，那台未必持有该账号的 operator 行。
         """
-        day = time.strftime("%Y-%m-%d", time.gmtime())
+        day = log_date()
         listed = self.ops.dispatch(
             "log_day_list", {"date": day, "scope": "client", "user_id": "marcus"}
         )
@@ -295,7 +295,7 @@ class NodeOpsDispatchTest(unittest.TestCase):
         self.ops.store.get_operator.return_value = op
         self.ops.store.get_operator_by_name.return_value = op
 
-        day = time.strftime("%Y-%m-%d", time.gmtime())
+        day = log_date()
         listed = self.ops.dispatch(
             "log_day_list", {"date": day, "scope": "operator", "user_id": "marcus"}
         )
@@ -307,7 +307,7 @@ class NodeOpsDispatchTest(unittest.TestCase):
     def test_download_missing_becomes_node_ops_error(self):
         from awb_common.node_ops import NodeOpsError
 
-        day = time.strftime("%Y-%m-%d", time.gmtime())
+        day = log_date()
         with self.assertRaises(NodeOpsError):
             self.ops.dispatch(
                 "log_file_download",

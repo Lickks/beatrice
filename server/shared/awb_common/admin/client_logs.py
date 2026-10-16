@@ -1,7 +1,7 @@
 """客户端日志上报的落盘端。
 
 桌面端把**已脱敏**的日志按上传编号分批送上来，落到
-``<data_dir>/client-logs/<YYYY-MM-DD>/<编号>/``：一份 ``meta.json`` 记环境信息，
+``<data_dir>/client-logs/<YYYY-MM-DD>/<编号>/``（日期按北京时间）：一份 ``meta.json`` 记环境信息，
 一份 ``logs.jsonl`` 按到达顺序追加。用户报障时口述编号，管理员在服务器上按编号直接取。
 
 不进 MySQL：这是排障物料——体量大、只按编号取一次、过期即删。塞进数据库只会让备份
@@ -22,6 +22,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from awb_common.logging_setup import log_date
 
 
 # 与客户端 `shared/logUpload.ts` 的 UPLOAD_CODE_ALPHABET 逐字对应（去掉了 0/1/I/L/O/U）。
@@ -148,7 +150,7 @@ def prune(data_dir: Path, *, now: float | None = None, retention_days: int = RET
     root = _root(data_dir)
     if not root.is_dir():
         return 0
-    cutoff = time.strftime("%Y-%m-%d", time.gmtime((now or time.time()) - retention_days * 86400))
+    cutoff = log_date((now or time.time()) - retention_days * 86400)
     removed = 0
     for child in root.iterdir():
         if not child.is_dir() or not re.match(r"^\d{4}-\d{2}-\d{2}$", child.name):
@@ -180,7 +182,7 @@ def store_batch(
         raise ClientLogError(f"batch exceeds {MAX_BATCH_BYTES} bytes", "client_log_too_large")
 
     stamp = now or time.time()
-    day = time.strftime("%Y-%m-%d", time.gmtime(stamp))
+    day = log_date(stamp)
     target = _root(data_dir) / day / upload_code
     is_new = not target.exists()
     # 0o700：这是排障物料，只有跑 Server 的身份该读得到。operator 进程不需要访问。

@@ -33,8 +33,12 @@ const KIND_LABELS: Record<string, string> = {
   client: "客户端上报",
 };
 
-function todayUtc(): string {
-  return new Date().toISOString().slice(0, 10);
+/** 服务端日志按北京时间分天，页面上的日期和时间都按它显示，跟浏览器所在时区无关。 */
+const LOG_TIME_ZONE = "Asia/Shanghai";
+
+function todayBeijing(): string {
+  // sv-SE 的日期格式恰好是 YYYY-MM-DD。
+  return new Date().toLocaleDateString("sv-SE", { timeZone: LOG_TIME_ZONE });
 }
 
 function bytes(value: unknown): string {
@@ -53,7 +57,7 @@ function bytes(value: unknown): string {
 function time(ms: unknown): string {
   const parsed = Number(ms);
   if (!Number.isFinite(parsed) || parsed <= 0) return "-";
-  return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
+  return new Date(parsed).toLocaleString("zh-CN", { hour12: false, timeZone: LOG_TIME_ZONE });
 }
 
 /** 下载一个 blob：日志与整包都走这里，省得两处各写一遍 a.click。 */
@@ -71,7 +75,7 @@ export default function LogsPage() {
   // 账号详情的「查看日志」用 ?operator=<用户名> 预选归属；URL 是唯一入口，页面无 props。
   const [params, setParams] = useSearchParams();
   const [scope, setScope] = useState(params.get("operator") ? `operator:${params.get("operator")}` : "");
-  const [date, setDate] = useState(todayUtc());
+  const [date, setDate] = useState(todayBeijing());
   const [options, setOptions] = useState<LogOptions>({ date: "", nodes: [], operators: [] });
 
   const [files, setFiles] = useState<LogFileEntry[]>([]);
@@ -227,8 +231,8 @@ export default function LogsPage() {
             ))}
           </select>
         </label>
-        <label style={{ flex: "0 1 180px" }}>日期（UTC）
-          <input type="date" value={date} max={todayUtc()} onChange={(e) => setDate(e.target.value)} />
+        <label style={{ flex: "0 1 180px" }}>日期（北京时间）
+          <input type="date" value={date} max={todayBeijing()} onChange={(e) => setDate(e.target.value)} />
         </label>
         <label style={{ flex: "1 1 240px" }}>上传编号
           <input

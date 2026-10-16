@@ -7,7 +7,7 @@
 
 **文件名 = ``<归属>-YYYY-MM-DD.<扩展名>``：日期紧跟扩展名，前面是「这份日志归谁」**，
 可能是服务角色（``control-plane`` / ``execution-node``），也可能是「账号-子系统」
-（``marcus-ccmgr`` / ``marcus-ssh-helper``）。按**UTC 日期**命名（与行内时间戳同一基准，
+（``marcus-ccmgr`` / ``marcus-ssh-helper``）。按**北京时间日期**命名（与行内时间戳同一基准，
 ``grep 2026-09-14`` 拿到的就是那天的行）::
 
     <data_dir>/logs/<role>-YYYY-MM-DD.log          # 进程日志（control-plane / execution-node）
@@ -25,9 +25,10 @@ daemon 日志（cc-mgr / codex / ssh-helper）由子进程自己 ``open(..., "a"
 
 ## 行格式（改动要同步 ``parse_log_line``）::
 
-    2026-09-14T12:34:56.789Z INFO  awb.rpc op=alice sess=s_9f2 message
+    2026-09-14T20:34:56.789+08:00 INFO  awb.rpc op=alice sess=s_9f2 message
 
-- 时间戳固定 UTC + ``Z``：节点、控制面、客户端可能不在同一时区，对时间线必须同基准。
+- 时间戳固定北京时间、带 ``+08:00``：运维按北京时间找日志；偏移写在行里，跟别的时区的
+  时间线也对得上。升级前的旧行是 UTC + ``Z``，:func:`parse_log_line` 两种都认。
 - ``op=`` / ``sess=`` 只在上下文里有时出现，由 :mod:`awb_common.log_context` 决定。
 - 人类可读是为了 ``docker logs`` 直接看；固定前缀是为了 ``grep 'op=alice'`` 和诊断页能
   程序化过滤，不必上 JSON。
@@ -62,6 +63,11 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from awb_common import log_context
+
+#: 日志的时区：北京时间（UTC+8，没有夏令时，固定偏移即可）。按天切文件、文件名里的日期、
+#: 行内时间戳、保留期截止日都按它算。
+LOG_UTC_OFFSET_SECONDS = 8 * 3600
+LOG_UTC_OFFSET = "+08:00"
 
 #: 保留天数。客户端本机日志与客户端上报也是 30 天，这里对齐。
 RETENTION_DAYS = 30
@@ -113,7 +119,7 @@ FILLER_MESSAGES = frozenset(
 
 #: 解析一行日志用的正则，与 AwbFormatter 的格式一一对应。
 _LOG_LINE_RE = re.compile(
-    r"^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) "
+    r"^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})) "
     r"(?P<level>[A-Z]+) +"
     r"(?P<logger>\S+) "
     r"(?:op=(?P<operator>\S+) )?"
@@ -159,14 +165,13 @@ def redact_secrets(text: str) -> str:
 
 
 class AwbFormatter(logging.Formatter):
-    """UTC 毫秒时间戳 + 固定前缀 + operator/session 关联键。"""
+    """北京时间毫秒时间戳 + 固定前缀 + operator/session 关联键。"""
 
     default_time_format = "%Y-%m-%dT%H:%M:%S"
 
     def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:  # noqa: N802
-        stamp = time.gmtime(record.created)
-        base = time.strftime(self.default_time_format, stamp)
-        return f"{base}.{int(record.msecs):03d}Z"
+        base = time.strftime(self.default_time_format, _log_struct(record.created))
+        return f"{base}.{int(record.msecs):03d}{LOG_UTC_OFFSET}"
 
     def format(self, record: logging.LogRecord) -> str:
         ctx = ""
@@ -270,8 +275,13 @@ class AccessLogFilter(logging.Filter):
         return status >= ACCESS_LOG_MIN_STATUS
 
 
-def _date_key(stamp: float | None = None) -> str:
-    return time.strftime("%Y-%m-%d", time.gmtime(stamp if stamp is not None else time.time()))
+def _log_struct(stamp: float) -> time.struct_time:
+    return time.gmtime(stamp + LOG_UTC_OFFSET_SECONDS)
+
+
+def log_date(stamp: float | None = None) -> str:
+    """某个时刻（缺省为现在）在北京时间是哪一天，``YYYY-MM-DD``。日志按天的唯一口径。"""
+    return time.strftime("%Y-%m-%d", _log_struct(stamp if stamp is not None else time.time()))
 
 
 def log_dir(source: Any) -> Path:
@@ -280,12 +290,12 @@ def log_dir(source: Any) -> Path:
 
 
 def log_file_path(source: Any, owner: str, *, date: str | None = None) -> Path:
-    """某天的进程日志路径；``date`` 缺省为**今天**（UTC）。
+    """某天的进程日志路径；``date`` 缺省为**今天**（北京时间）。
 
     ``owner`` 是 :func:`log_owner` 给出的归属段（控制面是角色名，节点是 node_id）。
     只给测试与工具用——运行时写哪一份由 :class:`DailyFileHandler` 自己按天决定。
     """
-    return log_dir(source) / f"{owner}-{date or _date_key()}.log"
+    return log_dir(source) / f"{owner}-{date or log_date()}.log"
 
 
 def daemon_state_dir(state_root: Any, subsystem: str) -> Path:
@@ -459,7 +469,7 @@ class DailyFileHandler(logging.Handler):
         同一天：超过单份上限就滚下一卷；连最后一卷也写满，封顶——不再落盘，一天的
         总量因此有上界，只留一行提示，后续记录改走 stderr。
         """
-        date = _date_key(stamp)
+        date = log_date(stamp)
         if self._date != date:
             self._open(date, 0)
             self._capped = False
@@ -478,7 +488,7 @@ class DailyFileHandler(logging.Handler):
             return True
         self._capped = True
         if self._stream is not None:
-            marker = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(stamp))
+            marker = time.strftime("%Y-%m-%dT%H:%M:%S", _log_struct(stamp)) + f".000{LOG_UTC_OFFSET}"
             try:
                 self._stream.write(f"{marker} WARN  awb.logging_setup {date} 日志已达单日上限，后续记录只进 stderr\n")
                 self._stream.flush()
@@ -531,7 +541,7 @@ def migrate_legacy_log_file(directory: Path, role: str) -> Path | None:
     if not source.is_file():
         return None
     try:
-        content_date = _date_key(source.stat().st_mtime)
+        content_date = log_date(source.stat().st_mtime)
     except OSError:
         return None
     return _adopt_file(source, Path(directory) / f"{role}-{content_date}.log")
@@ -575,10 +585,10 @@ def migrate_daemon_log_layout(
         if not entry.is_file() or entry == current or parse_daily_name(entry.name) is not None:
             continue
         try:
-            content_date = _date_key(entry.stat().st_mtime)
+            content_date = log_date(entry.stat().st_mtime)
         except OSError:
             continue
-        if content_date == _date_key():
+        if content_date == log_date():
             target = current
         else:
             target = directory / f"{subsystem}-{content_date}.log"
@@ -616,7 +626,7 @@ def prune_daily_logs(directory: Path, owner: str, *, retention_days: int = RETEN
     stamp = now if now is not None else time.time()
     if callable(stamp):
         stamp = stamp()
-    cutoff = _date_key(float(stamp) - retention_days * 86400)
+    cutoff = log_date(float(stamp) - retention_days * 86400)
     removed = 0
     try:
         entries = list(Path(directory).iterdir())
@@ -734,7 +744,7 @@ def rotate_daemon_log(
     inode），所以用 copytruncate。append 模式下清空后新写入自动落到文件末尾，不需要
     daemon 配合。复制与清空之间理论上有极小窗口丢行 —— 与 logrotate 同一代价。
 
-    当天（UTC）仍在写的文件不动，返回 None；归档了则返回归档路径。同日已有归档
+    当天（北京时间）仍在写的文件不动，返回 None；归档了则返回归档路径。同日已有归档
     （daemon 跨天重启过）时不再覆盖，只清空当前文件续写。
     """
     path = Path(path)
@@ -747,8 +757,8 @@ def rotate_daemon_log(
     stamp = now if now is not None else time.time()
     if callable(stamp):
         stamp = stamp()
-    content_date = _date_key(stat.st_mtime)
-    if content_date >= _date_key(float(stamp)):
+    content_date = log_date(stat.st_mtime)
+    if content_date >= log_date(float(stamp)):
         return None  # 还是今天写的，留着
     archive = path.with_name(f"{path.stem}-{content_date}{path.suffix}")
     if not archive.exists():
@@ -779,7 +789,7 @@ def prune_daemon_logs(directory: Path, *, retention_days: int = RETENTION_DAYS, 
     stamp = now if now is not None else time.time()
     if callable(stamp):
         stamp = stamp()
-    cutoff = _date_key(float(stamp) - retention_days * 86400)
+    cutoff = log_date(float(stamp) - retention_days * 86400)
     removed = 0
     for entry in directory.glob("*.log"):
         if not entry.is_file():

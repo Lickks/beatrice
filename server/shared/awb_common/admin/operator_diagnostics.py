@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import re
-import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ from typing import Any
 from awb_common.logging_setup import (
     DAEMON_SUBSYSTEMS,
     daemon_current_log,
+    log_date,
     log_file_name,
     parse_daily_name,
 )
@@ -53,6 +53,22 @@ def _blob(path: Path) -> dict[str, Any] | None:
     except OSError:
         return None
     return {"name": path.name, "bytes": len(data), "b64": base64.b64encode(data).decode("ascii")}
+
+
+def _nonempty(path: Path) -> bool:
+    """空文件不进清单：没内容可看，下载也取不出东西（:func:`_blob` 对空文件返回 None）。"""
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _written_on(path: Path) -> str | None:
+    """文件最后一次写入是北京时间哪天。"""
+    try:
+        return log_date(path.stat().st_mtime)
+    except OSError:
+        return None
 
 
 def _safe_name(name: str) -> bool:
@@ -108,10 +124,6 @@ def _client_upload_files(
     return out
 
 
-def _today() -> str:
-    return time.strftime("%Y-%m-%d", time.gmtime())
-
-
 def day_file_map(
     source: Any,
     *,
@@ -143,7 +155,7 @@ def day_file_map(
     if service:
         logs = data / "logs"
         for path in sorted(logs.glob("*.log*")) if logs.is_dir() else []:
-            if not path.is_file() or not _safe_name(path.name):
+            if not _nonempty(path) or not _safe_name(path.name):
                 continue
             if parse_daily_name(path.name) != date:
                 continue
@@ -165,7 +177,6 @@ def day_file_map(
         for key in (str(getattr(row, "id", "") or ""), str(getattr(row, "name", "") or "")):
             if key:
                 known[key] = username
-    today = _today()
     for operator_row in operator_rows:
         owner = _username(operator_row)
         for label, _subdir in DAEMON_SUBSYSTEMS:
@@ -175,26 +186,27 @@ def day_file_map(
             archives: list[Path] = []
             current: list[Path] = []
             for path in sorted(directory.glob("*.log")):
-                if not path.is_file() or not _safe_name(path.name):
+                if not _nonempty(path) or not _safe_name(path.name):
                     continue
                 dated = parse_daily_name(path.name)
                 if dated is None:
                     current.append(path)
                 elif dated == date:
                     archives.append(path)
-            # 当前文件只承载**今天**的内容；查过去某天只该给归档。（daemon 跨天重启前，
-            # 当前文件里也可能还躺着昨天的行，但那是同一份文件，按天切不开。）
-            if date == today:
-                # 现行名字是 ``<子系统>.log``；升级前进来的 ``<operator_id>.log`` 还没被
-                # 迁移合并时，只取一份（否则同一份内容会以同一个规范名出现两次，下载时
-                # 互相覆盖）。优先现行名，没有才退回那份遗留的。
-                chosen = next((p for p in current if p.name == f"{label}.log"), None)
-                if chosen is None and current:
-                    chosen = current[0]
-                if chosen is not None:
-                    archives = archives + [chosen]
+            # 现行名字是 ``<子系统>.log``；升级前进来的 ``<operator_id>.log`` 还没被迁移合并
+            # 时，只取一份（否则同一份内容会以同一个规范名出现两次，下载时互相覆盖）。
+            # 优先现行名，没有才退回那份遗留的。
+            chosen = next((p for p in current if p.name == f"{label}.log"), None)
+            if chosen is None and current:
+                chosen = current[0]
+            # 当前文件归它**最后一次写入**的那天：今天没写过的不算今天的；跨天后还没被
+            # 归档（治理每小时一轮）的，仍算昨天的。
+            if chosen is not None and _written_on(chosen) == date:
+                archives = archives + [chosen]
             for path in archives:
-                out[f"state/{path.parent.name}/{path.name}"] = {
+                # 键里必须带账号目录：各账号的 daemon 文件同名（``ccmgr/ccmgr.log``），
+                # 只用子系统目录 + 文件名做键，后一个账号会把前一个顶掉。
+                out[f"operators/{directory.parent.parent.name}/{path.parent.name}/{path.name}"] = {
                     "group": label,
                     "path": path,
                     "name": log_file_name(owner, date, subsystem=label),
