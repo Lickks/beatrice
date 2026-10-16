@@ -75,7 +75,7 @@ export default function OperatorDetailPage() {
   useEffect(() => { void refresh(); }, [refresh]); useEffect(() => { if (tab === "usage") void loadUsage(); }, [tab, loadUsage]); useEffect(() => { if (tab === "node") void refreshMigration(); }, [tab, refreshMigration]);
   useEffect(() => {
     if (tab !== "node" || migration?.state !== "running") return;
-    const timer = window.setInterval(() => { void refreshMigration(); }, 2000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshMigration(); }, 2000);
     return () => window.clearInterval(timer);
   }, [tab, migration?.state, refreshMigration]);
   useEffect(() => { if (tab !== "account" || !token) return; void listModelGroups(token).then((result) => setGroups(result.groups || [])).catch((e) => setError(message(e))); }, [tab, token]);
