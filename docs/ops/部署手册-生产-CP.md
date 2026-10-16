@@ -74,15 +74,15 @@ openssl rand -hex 32
 
 ## 2. 已有机器升级
 
-本包仅支持 1.2.0 升到 1.3.0。升级必须遵守[总览 3.2 的全平台顺序](部署手册-生产总览.md#32-每版改表结构)，由 CP、全部 Node 主机与 DBA 共同确认停写及一致备份。
+本包仅支持 1.3.0 升到 1.4.0。升级必须遵守[总览 3.2 的全平台顺序](部署手册-生产总览.md#32-每版改表结构)，由 CP、全部 Node 主机与 DBA 共同确认停写及一致备份。
 
 CP 主机的操作：
 
-1. `docker load -i images/beatrice-control-plane-1.3.0.tar`，记录旧镜像 tag 和当前环境、挂载配置。
+1. `docker load -i images/beatrice-control-plane-1.4.0.tar`，记录旧镜像 tag 和当前环境、挂载配置。
 2. 暂停全平台用户访问和自动任务，停旧 CP；等待**全部 Node 同时停服**，逐台确认容器及 agent 子进程退出，DBA 确认所有应用库停止写入。
 3. 在全平台持续停写期间，与全部 Node 一起备份：CP 的 `beatrice_control` 与持久化 `/data` 必须来自同一停写时间点，并记录对应旧镜像 tag。没有可恢复的一致备份不要继续。
-4. 本版 CP 没有 ALTER，DBA 核对 `beatrice_control` 的 schema 仍为 v12；等待全部 Node 库执行当前 Node ALTER 并核对为 v7。
-5. 用 `beatrice-control-plane:1.3.0` 起容器，**环境变量、挂载、端口保持不变**，仍保持用户访问关闭。
+4. 本版 CP 没有 ALTER，DBA 核对 `beatrice_control` 的 schema 仍为 v12；并核对全部 Node 库仍为 v7。
+5. 用 `beatrice-control-plane:1.4.0` 起容器，**环境变量、挂载、端口保持不变**，仍保持用户访问关闭。
 6. 等 `/ready` 返回 `ready`，强刷管理端确认界面更新；核对模型分组、模型显示名、上下文窗口、辅助模型与手工模型仍在。全部新版 Node 启动、全平台验收通过后再恢复访问和自动任务。
 
 注意事项：
