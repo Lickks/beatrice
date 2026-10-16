@@ -53,13 +53,15 @@
 
 ### 客户端 — 2026-10-16
 
-- 截止 commit：（重打包后补）
+- 截止 commit：`b7470ce19`（记录与公告；功能截止 `4b7b9f109`）
 - 上一版：`fdd05788e16`（1.3.0 实际打包）
 - 重打包：首次打包（截止 `50ca6984d`，Setup.exe SHA256 `3603bf87f52c9acfd812a4bedfda52821eb60ed6403c4c461bfeb450788a164a`）未发版，带上后台命令卡标题修复 `4b7b9f109` 后重打；旧产物改名留在同目录
 - 产物：`release/1.4.0/client/win32-x64/`（本机检出）
-  - `beatrice-1.4.0-Setup.exe`（首次安装，未签名）SHA256：（重打包后补）
-  - `beatrice-1.4.0-hotfix.zip`（热更新，管理端上传；SHA256 由管理端计算）
-  - `build-info.json`、`发版公告-1.4.0.json`
+  - `beatrice-1.4.0-Setup.exe`（首次安装，257,509,884 字节，未签名）SHA256：`8433955180fe96344830afa2eebd1544dcc00ed6e9d8e54c5913bc48968a8cb8`
+  - `beatrice-1.4.0-hotfix.zip`（热更新，管理端上传；342,052,330 字节；SHA256 由管理端计算）
+  - `build-info.json`（打包提交 `b7470ce19`、Electron 42.11.12、本机库迁移到 0110）、`发版公告-1.4.0.json`
+- 验收：打包冒烟通过（`schema_version=110`），包内 drizzle 111 份迁移齐全。按要求未另跑 `check-windows-installer`
+- 打包脚本把产物落在 `client/release/`，已挪到仓库根 `release/1.4.0/client/win32-x64/`
 - 打包注意：本机内存紧时 Rust 更新器编译会 OOM，打包前先停掉 Beatrice-dev，并加 `CARGO_BUILD_JOBS=2 NODE_OPTIONS=--max-old-space-size=7168`
 - 本机库迁移：新增 0110（去掉 `workspaceKind`，会话与定时任务的对话 / 项目改由工作目录判断），旧数据自带迁移
 - 公告：`docs/release/发版公告-1.4.0.json`（随客户端产物归档）；需配合服务端 1.4.0 使用
