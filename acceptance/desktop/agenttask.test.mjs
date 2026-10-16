@@ -242,7 +242,7 @@ test(acc.case('D-96', '后台命令卡标题不带 cd / 2>&1 / | tail 这类包�
   await chooseEngine(page, 'Claude');
   await chooseModel(page, FAST_MODEL);
   await sendChatMessage(page, [
-    '用 Bash 工具、设置 run_in_background 为 true，执行 `cd /tmp && echo acc-bg-title && sleep 300 2>&1 | tail -5`，',
+    '用 Bash 工具、设置 run_in_background 为 true，执行 `cd /tmp && sleep 300 && echo acc-bg-title 2>&1 | tail -5`，',
     '命令原样照抄，不要改动、不要拆开。启动后立刻只回复「完成」，不要等它结束。',
   ].join(''));
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
