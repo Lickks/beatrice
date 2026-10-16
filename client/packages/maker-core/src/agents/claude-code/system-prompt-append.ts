@@ -3,7 +3,7 @@
 //
 // 真正的内容写在同目录的 system-prompt-append.md，vite 编译时通过 ?raw 内联为字符串。
 //
-// 当前 .md 是空的 —— 原有的产品级规则已于 2026-07-16 经 Lizi 确认清空（内部系统 MCP
+// 当前 .md 只有 Bash description 一条（Claude Code 工具参数，Codex 无此字段）。原有的产品级规则已于 2026-07-16 经 Lizi 确认清空（内部系统 MCP
 // 路由随飞书等迁入意识(Ghost)体系、免责声明随产品对外化、mermaid 渲染规范与实时信息
 // 查询一并移除）。host 层注入口保留：
 //   apps/desktop/src/main/maker-host/host-prompt.ts（vendor-neutral 身份 + Access policy）

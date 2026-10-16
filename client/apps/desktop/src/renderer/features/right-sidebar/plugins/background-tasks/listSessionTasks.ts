@@ -30,6 +30,7 @@ import {
   subagentSpawnResultIndicatesRunning,
   type SubagentRunStatusIndex,
 } from '@cindy/maker-shared/agent-task';
+import { summarizeShellCommand } from '@cindy/maker-shared/command-display';
 
 import type { Message } from '@/lib/ccAgent.types';
 import type { AgentTaskStatus, AgentTaskUpdate } from '@/lib/makerChatStore';
@@ -150,7 +151,7 @@ function deriveKind(toolName: string | undefined, update: AgentTaskUpdate | unde
 /**
  * 标题链(口径 = AgentTaskCard):
  * - workflow:update.workflowName 优先;
- * - bash:update.title ?? description ?? command;
+ * - bash:description ?? summarizeShellCommand(update.title ?? command);
  * - 其余:update.title ?? description/task/name ?? prompt。
  *
  * Codex 的 `update.title` 是 agent path(`/root/<task_name>`)或 V1 的协作工具名,
@@ -177,9 +178,8 @@ function deriveTitle(
   if (kind === 'bash') {
     return (
       compactText(
-        update?.title ??
-          readInputString(toolInput, ['description']) ??
-          readInputString(toolInput, ['command']),
+        readInputString(toolInput, ['description']) ??
+          summarizeShellCommand(update?.title ?? readInputString(toolInput, ['command']) ?? ''),
         TITLE_MAX,
       ) ?? ''
     );

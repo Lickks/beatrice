@@ -567,6 +567,16 @@ describe('listSessionTasks 后台 Bash', () => {
     expect(running[1]).toMatchObject({ kind: 'bash', title: 'Run unit tests' });
   });
 
+  it('没有 description 时标题去掉 cd / env / timeout 前缀和 | tail 尾巴,命令原文仍保留', () => {
+    const command = 'cd /data/x/server && env -u BASH_ENV timeout 1800 python -m pytest -q 2>&1 | tail -25';
+    const { running } = listSessionTasks({
+      messages: [toolUse('c1', 'toolu-1', 'Bash', { run_in_background: true, command })],
+      taskUpdates: undefined,
+      isSessionStreaming: true,
+    });
+    expect(running[0]).toMatchObject({ kind: 'bash', title: 'python -m pytest -q', command });
+  });
+
   it('前台 Bash 与其他普通工具不进列表', () => {
     const { running, completed } = listSessionTasks({
       messages: [

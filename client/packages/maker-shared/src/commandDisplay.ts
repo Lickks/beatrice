@@ -212,3 +212,31 @@ export function normalizeDisplayCommand(command: string): string | null {
     ?? displayCommandFromPowerShellWrapper(command)
     ?? displayCommandFromCmdWrapper(command);
 }
+
+const LEADING_NOISE: readonly RegExp[] = [
+  /^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/,
+  /^env\s+(?:(?:-u\s+\S+|-i|\w+=\S*)\s+)+/,
+  /^(?:\w+=\S*\s+)+/,
+  /^timeout\s+(?:-\S+\s+)*\d+[smhd]?\s+/,
+  /^(?:nohup|time)\s+/,
+];
+const TRAILING_NOISE = /\s*(?:2>&1\s*)?\|\s*(?:tail|head)(?:\s+-n\s*\d+|\s+-\d+)?\s*$|\s+2>&1\s*$/;
+
+/**
+ * 没有 description 的 Bash 卡片只能拿命令当标题。去掉前面的 `cd X &&` / `env` /
+ * `timeout N` 与尾部的 `2>&1 | tail -N`，留下真正在跑的那一段。纯展示，原命令另行保留；
+ * 自然语言输入不命中任何规则，原样返回。
+ */
+export function summarizeShellCommand(command: string): string {
+  let text = command.replace(/\s+/g, ' ').trim();
+  text = normalizeDisplayCommand(text) ?? text;
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const noise of LEADING_NOISE) {
+      const next = text.replace(noise, '');
+      if (next !== text && next) { text = next; changed = true; }
+    }
+  }
+  const trimmed = text.replace(TRAILING_NOISE, '');
+  return trimmed || text;
+}

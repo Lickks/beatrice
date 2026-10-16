@@ -3,6 +3,7 @@
 // D-55 Codex 子 Agent 的用量也记到 Server（扣个人额度）。
 // D-57 后台子 Agent 没跑完时先收尾那一段的用量照记；D-58 会话被 Server 回收重起后用量照记（只验 Claude）。
 // D-94 后台子 Agent 跑着时点停止，被停前那一段用量也记到 Server（只验 Claude）。
+// D-96 后台命令卡标题不带 cd / 2>&1 / | tail 这类包装（只验 Claude）。
 import assert from 'node:assert/strict';
 import {
   WEEKLY, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
@@ -234,4 +235,25 @@ test(acc.case('D-94', '后台子 Agent 跑着时点停止，被停前那一段�
   assert.ok(fresh.length > 0, '点停止后，子 Agent 被停前那一段用量没补记到 Server');
   const output = fresh.reduce((sum, t) => sum + (Number(t.output_tokens) || 0), 0);
   assert.ok(output > 0, `补记的用量里没有输出 token：${JSON.stringify(fresh)}`);
+});
+
+test(acc.case('D-96', '后台命令卡标题不带 cd / 2>&1 / | tail 这类包装（Claude · AWB 项目）'), { timeout: 300_000 }, async () => {
+  await openNewDraftForProject(page, WS);
+  await chooseEngine(page, 'Claude');
+  await chooseModel(page, FAST_MODEL);
+  await sendChatMessage(page, [
+    '用 Bash 工具、设置 run_in_background 为 true，执行 `cd /tmp && sleep 300 && echo acc-bg-title 2>&1 | tail -5`，',
+    '命令原样照抄，不要改动、不要拆开。启动后立刻只回复「完成」，不要等它结束。',
+  ].join(''));
+  await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
+  const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
+  created.push(id);
+
+  const card = page.locator('.msg-stream-items').locator('button[data-agent-task-open-panel="true"]').first();
+  await card.waitFor({ timeout: 180_000 });
+  const title = (await card.locator('span.text-14').first().innerText()).trim();
+  assert.ok(title, '后台命令卡标题为空');
+  for (const noise of ['cd /tmp', '2>&1', 'tail -5']) {
+    assert.ok(!title.includes(noise), `卡片标题不该带「${noise}」：${title}`);
+  }
 });
