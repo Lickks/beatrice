@@ -18,14 +18,15 @@
 
 ### 服务端 — 2026-10-16
 
-- 截止 commit：（重打包后补）
+- 截止 commit：`7a58a9512`（并入节点一键升级）
 - 上一版：`15aa9466f`（1.3.0 重打包，功能截止 `3687543c9`）
 - 重打包：首次打包（截止 `50ca6984d`，SHA256 `13d52e758f01eb8e10de2a66eb54f387969dac54f58394839b0e3cf378e8d7a7`）未发版，并入节点一键升级后重打；旧包改名留在同目录
-- 产物：测试机 217 `~/beatrice-lab/release-1.4.0/release/1.4.0/server/beatrice-release-1.4.0.tar.gz`
-- SHA256：（重打包后补）
+- 产物：测试机 217 `~/beatrice-lab/release-1.4.0/release/1.4.0/server/beatrice-release-1.4.0.tar.gz`（743,132,387 字节）
+- SHA256：`007b581d68aa093a9aa06dbbe5d6de0f2adbcf487cbf44b1f6c5ae892cef2eb4`
 - 表结构：CP 库 v12、Node 库 v7 都不变，包内只带三份 init，没有 ALTER；升级仅支持 1.3.0 → 1.4.0，三篇手册已改成这个口径
 - 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建
 - 发布包新增 `images/beatrice-execution-node-1.4.0.tar.sig`，由 217 devops 账号 `~/.config/beatrice/release-signing.key` 签名
+- 核对：包内 12 个文件，`SHA256SUMS` 全部通过，只带三份 init；manifest commit `7a58a9512` 非 dirty（CP `d62dabe61017`、Node `689e83304baa`）；`.sig` 用 `deploy/release-signing.pub` 验签通过；CP 镜像内 ansible-core 2.17.7、`AWB_SERVER_VERSION=1.4.0`。按要求未重跑镜像换入 lab 的快档
 
 相对上一版：
 
