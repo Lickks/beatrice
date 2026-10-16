@@ -38,6 +38,8 @@ const MIGRATION_PHASES: Record<string, string> = { preflight: "预检", provisio
 const MIGRATION_CANCELLABLE = new Set(["preflight", "provision", "precopy"]);
 const MIGRATION_BLOCKERS: Record<string, string> = { already_on_target_node: "目标节点与当前节点相同", source_node_offline: "源节点离线", target_node_offline: "目标节点离线", source_config_not_applied: "源节点配置未同步完成", target_config_not_applied: "目标节点配置未同步完成", source_node_missing: "源节点不存在", target_node_missing: "目标节点不存在", source_node_outdated: "源节点版本过旧，请先在「节点升级」里升级", target_node_outdated: "目标节点版本过旧，请先在「节点升级」里升级", operators_root_mismatch: "两节点账号目录根不一致（会导致会话无法续聊）", target_node_required: "请选择目标节点", target_disk_insufficient: "目标节点磁盘不够（要放一份账号数据，迁完还得剩 1 GB）" };
 function duration(seconds: number): string { if (seconds < 60) return `${Math.max(1, Math.round(seconds))} 秒`; if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟`; return `${Math.floor(seconds / 3600)} 小时 ${Math.round(seconds % 3600 / 60)} 分`; }
+// 没结束的按到现在算，跟着进度轮询每 2 秒走一次。
+function migrationElapsed(start?: string | null, end?: string | null): string { const ms = (end ? Date.parse(end) : Date.now()) - Date.parse(start || ""); return Number.isFinite(ms) ? duration(Math.max(0, ms) / 1000) : "-"; }
 // 本轮同步的进度条。速率按本页看到的第一个样本算平均，换阶段 / 换轮重新起算。
 function MigrationProgress({ migration }: { migration: OperatorMigration }) {
   const first = useRef<{ key: string; done: number; at: number } | null>(null);
@@ -171,6 +173,8 @@ export default function OperatorDetailPage() {
               <div><dt>源 → 目标</dt><dd>{nodeLabel(migration.source_node_id)} → {nodeLabel(migration.target_node_id)}</dd></div>
               <div><dt>文件数</dt><dd>{migration.files_total != null ? migration.files_total.toLocaleString("zh-CN") : "-"}</dd></div>
               <div><dt>开始</dt><dd>{time(migration.created_at)}</dd></div>
+              <div><dt>结束</dt><dd>{migration.finished_at ? time(migration.finished_at) : migration.state === "running" ? "进行中" : "-"}</dd></div>
+              <div><dt>用时</dt><dd>{migrationElapsed(migration.created_at, migration.finished_at)}</dd></div>
             </dl>
             <MigrationProgress migration={migration} />
             {migration.error && <p className="err">失败原因：{migration.error}</p>}

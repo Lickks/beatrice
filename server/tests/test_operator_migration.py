@@ -207,6 +207,7 @@ def test_run_migration_happy_path_flips_last(tmp_path: Path) -> None:
     assert row is not None
     assert row["state"] == "succeeded"
     assert row["phase"] == "done"
+    assert row["finished_at"] and row["finished_at"] >= row["created_at"]
     # 归属切到目标节点，revision +1
     assignment = service.store.get_user_assignment(user_id)
     assert assignment is not None and assignment["node_id"] == ctx["nodes"]["b"]
@@ -239,6 +240,7 @@ def test_run_migration_failure_before_commit_keeps_staging_for_resume(tmp_path: 
 
     row = service.store.get_migration(migration["id"])
     assert row["state"] == "failed" and row["flipped"] is False and "boom at final" in row["error"]
+    assert row["finished_at"] and row["finished_at"] >= row["created_at"]
     assert service.store.get_user_assignment(user_id)["node_id"] == ctx["nodes"]["a"]
     assert not [c for c in transport.calls if c.startswith("clear")]
     # 冻结时摘掉的投影推回源节点
@@ -698,6 +700,7 @@ def test_restart_closes_interrupted_migrations(tmp_path: Path) -> None:
 
     assert service.store.get_migration(pending["id"])["state"] == "failed"
     assert service.store.get_migration(flipped["id"])["state"] == "succeeded"
+    assert service.store.get_migration(pending["id"])["finished_at"]
     assert ctx["user"]["id"] in {p["user_id"] for p in service.store.list_user_projections(ctx["nodes"]["a"])}
     assert service.store.recover_interrupted_migrations() == 0
 
@@ -832,6 +835,7 @@ def test_cancel_during_precopy_drops_staging_and_never_freezes(tmp_path: Path, m
 
     row = service.store.get_migration(migration["id"])
     assert row["state"] == "cancelled" and row["error"] is None
+    assert row["finished_at"] and row["finished_at"] >= row["created_at"]
     assert not [c for c in transport.calls if c.startswith("evict")], "取消发生在冻结之前，源节点不该被摘"
     assert f"clear_staging:{ctx['nodes']['b']}" in transport.calls
     assert f"clear:{ctx['nodes']['b']}" not in transport.calls
