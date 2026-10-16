@@ -159,6 +159,11 @@ export interface RuntimeState {
   /** task_id 到启动它的 Agent tool_use.id 的别名映射。 */
   subagentParentToolUseIdByTaskId: Map<string, string>;
   /**
+   * parent tool_use.id → 子 agent 每次请求(message.id)的 token 数。SDK 的
+   * total_tokens 只是最后一次请求的上下文大小，卡片要显示的是这些请求之和。
+   */
+  subagentCallTokensByParentToolUseId: Map<string, Map<string, number>>;
+  /**
    * 已被 SDK 明确标记为 local_agent / remote_agent 的 task_id。
    * Claude 后续进度与终态帧可能省略 task_type / tool_use_id；一旦确认，
    * 该身份在本 RuntimeState 生命周期内保持单向锁存，避免持久记录停在 running。
@@ -219,6 +224,7 @@ export function newRuntimeState(): RuntimeState {
     publishedSubagentModelByParentToolUseId: new Map(),
     subagentStatusByParentToolUseId: new Map(),
     subagentParentToolUseIdByTaskId: new Map(),
+    subagentCallTokensByParentToolUseId: new Map(),
     confirmedSubagentTaskIds: new Set(),
     excludedSubagentTaskIds: new Set(),
     lastAssistantMeta: null,
@@ -806,7 +812,8 @@ export function translateSdkMessage(
       }
       const subagentResult = extractSubagentToolResult(msg);
       if (subagentResult) {
-        const { taskId, parentToolUseId, model, prompt, status, usage } = subagentResult;
+        const { taskId, parentToolUseId, model, prompt, status } = subagentResult;
+        const usage = withSubagentCumulativeTokens(ctx.rt, parentToolUseId, subagentResult.usage);
         const actualModel = model
           ?? ctx.rt.resolvedSubagentModelByParentToolUseId.get(parentToolUseId)
           ?? ctx.rt.streamModelByParentToolUseId.get(parentToolUseId);
@@ -1175,6 +1182,48 @@ function handleSystem(
   }
 }
 
+function tokenCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** 记一条子 agent assistant 消息的用量；同一次请求拆成多条、共用 message.id，取最大的那条。 */
+function noteSubagentCallTokens(
+  rt: RuntimeState,
+  parentToolUseId: string,
+  requestId: unknown,
+  usage: unknown,
+): void {
+  if (typeof requestId !== 'string' || !requestId || !usage || typeof usage !== 'object') return;
+  const u = usage as Record<string, unknown>;
+  const tokens = tokenCount(u.inputTokens)
+    + tokenCount(u.outputTokens)
+    + tokenCount(u.cacheReadInputTokens)
+    + tokenCount(u.cacheCreationInputTokens);
+  if (tokens === 0) return;
+  let calls = rt.subagentCallTokensByParentToolUseId.get(parentToolUseId);
+  if (!calls) {
+    calls = new Map();
+    rt.subagentCallTokensByParentToolUseId.set(parentToolUseId, calls);
+  }
+  calls.set(requestId, Math.max(calls.get(requestId) ?? 0, tokens));
+}
+
+/**
+ * 卡片 token 数取子 agent 各次请求的累计值。没观测到子消息(老 CLI 不转发后台子 agent)
+ * 时沿用 SDK 给的值，不让数字变小。
+ */
+function withSubagentCumulativeTokens(
+  rt: RuntimeState,
+  parentToolUseId: string | undefined,
+  usage: AgentTaskUsage | undefined,
+): AgentTaskUsage | undefined {
+  const calls = parentToolUseId ? rt.subagentCallTokensByParentToolUseId.get(parentToolUseId) : undefined;
+  if (!calls) return usage;
+  let total = 0;
+  for (const tokens of calls.values()) total += tokens;
+  return total > (usage?.totalTokens ?? 0) ? { ...usage, totalTokens: total } : usage;
+}
+
 function toClaudeTaskUsage(
   usage: Record<string, number | undefined> | undefined,
 ): AgentTaskUsage | undefined {
@@ -1229,9 +1278,13 @@ function toClaudeTaskUpdate(msg: {
     ? getSubagentTaskUsage?.(msg.task_id)
     : undefined;
   // SDK 有非零统计时继续信任 SDK；只有明确为 0 / 缺失时才用 host 观测值修正。
-  const usage = hostUsage && (sdkUsage?.totalTokens ?? 0) === 0
-    ? { ...sdkUsage, totalTokens: hostUsage.totalTokens }
-    : sdkUsage;
+  const usage = withSubagentCumulativeTokens(
+    rt,
+    parentToolUseId,
+    hostUsage && (sdkUsage?.totalTokens ?? 0) === 0
+      ? { ...sdkUsage, totalTokens: hostUsage.totalTokens }
+      : sdkUsage,
+  );
   const model = parentToolUseId
     ? rt.resolvedSubagentModelByParentToolUseId.get(parentToolUseId)
       ?? rt.streamModelByParentToolUseId.get(parentToolUseId)
@@ -1472,8 +1525,12 @@ function handleAssistant(
   // 子代理完整 assistant 没有 message_delta 时，result.usage 仍含其子输出，
   // 而父级 Agent 工具区间已从分母排除。记 sawSubagent，live tok/s 只用父级
   // streamed output，不再把整轮计时打成不可靠。
-  if (parentToolUseId) observeClaudeSubagentStream(ctx, parentToolUseId);
-  else observeMainAssistant(ctx, assistantRequestId);
+  if (parentToolUseId) {
+    observeClaudeSubagentStream(ctx, parentToolUseId);
+    noteSubagentCallTokens(ctx.rt, parentToolUseId, assistantMeta.requestId, assistantMeta.usage);
+  } else {
+    observeMainAssistant(ctx, assistantRequestId);
+  }
   // 完整 child assistant 是实际执行模型的正式观测来源。SDK 不保证 child 的
   // partial message_start 一定向外暴露，所以不能只靠 handleStreamEvent 填模型；
   // resolvedModel 若已由启动回执给出仍保持更高优先级；这里把观测提升成 parent-linked

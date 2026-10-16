@@ -552,4 +552,65 @@ describe('Claude Code translator subagent model attribution', () => {
       usage: { totalTokens: 42 },
     });
   });
+
+  it('shows cumulative subagent tokens instead of the final context size', async () => {
+    const queue = createAsyncQueue<AgentEvent>();
+    const ctx = createCtx();
+    const child = (id: string, usage: Record<string, number>) => translateSdkMessage(
+      {
+        type: 'assistant',
+        parent_tool_use_id: 'toolu_agent_a',
+        message: { id, model: 'claude-opus-4-6', content: [{ type: 'text', text: 'x' }], usage },
+      },
+      queue,
+      ctx,
+    );
+
+    // m1 按内容块拆成两条、共用 message.id，只算一次且取较大的那条。
+    child('msg_1', { input_tokens: 10, cache_read_input_tokens: 1000, output_tokens: 5 });
+    child('msg_1', { input_tokens: 10, cache_read_input_tokens: 1000, output_tokens: 50 });
+    child('msg_2', { input_tokens: 10, cache_read_input_tokens: 1500, cache_creation_input_tokens: 40, output_tokens: 30 });
+    translateSdkMessage(
+      {
+        type: 'system',
+        subtype: 'task_progress',
+        task_id: 'agent-a',
+        tool_use_id: 'toolu_agent_a',
+        description: 'Reading',
+        usage: { total_tokens: 1580, tool_uses: 1, duration_ms: 500 },
+      },
+      queue,
+      ctx,
+    );
+    // 前台 Agent 的工具回执带的也是最后一次请求的上下文大小。
+    translateSdkMessage(
+      {
+        type: 'user',
+        message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_agent_a', content: 'done' }] },
+        toolUseResult: { status: 'completed', agentId: 'agent-a', totalTokens: 1580, totalToolUseCount: 1 },
+      },
+      queue,
+      ctx,
+    );
+    // 没观测到子消息的任务沿用 SDK 的值。
+    translateSdkMessage(
+      {
+        type: 'system',
+        subtype: 'task_notification',
+        task_id: 'agent-b',
+        tool_use_id: 'toolu_agent_b',
+        status: 'completed',
+        usage: { total_tokens: 77, tool_uses: 0, duration_ms: 1 },
+      },
+      queue,
+      ctx,
+    );
+
+    const usages = (await collect(queue))
+      .filter((event) => event.type === 'agent_task_update')
+      .map((event) => (event.data as { usage?: { totalTokens?: number } }).usage?.totalTokens)
+      .filter((tokens) => tokens !== undefined);
+    // 1060 + 1580 = 2640
+    expect(usages).toEqual([2640, 2640, 77]);
+  });
 });
