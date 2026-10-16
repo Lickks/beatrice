@@ -55,13 +55,13 @@
 
 ### 客户端 — 2026-10-16
 
-- 截止 commit：`b7470ce19`（记录与公告；功能截止 `4b7b9f109`）
+- 截止 commit：`b1a6f7ccd`（记录与公告；功能截止 `8594deee9`）
 - 上一版：`fdd05788e16`（1.3.0 实际打包）
-- 重打包：首次打包（截止 `50ca6984d`，Setup.exe SHA256 `3603bf87f52c9acfd812a4bedfda52821eb60ed6403c4c461bfeb450788a164a`）未发版，带上后台命令卡标题修复 `4b7b9f109` 后重打；旧产物改名留在同目录
+- 重打包：首次打包（截止 `50ca6984d`，Setup.exe SHA256 `3603bf87f52c9acfd812a4bedfda52821eb60ed6403c4c461bfeb450788a164a`）未发版，带上后台命令卡标题修复 `4b7b9f109` 后重打；第二次打包（截止 `b7470ce19`，Setup.exe SHA256 `8433955180fe96344830afa2eebd1544dcc00ed6e9d8e54c5913bc48968a8cb8`）同样未发版，带上新会话首发转圈修复 `8594deee9` 后第三次打包；旧产物加 `.b7470ce19.old` 后缀留在同目录
 - 产物：`release/1.4.0/client/win32-x64/`（本机检出）
-  - `beatrice-1.4.0-Setup.exe`（首次安装，257,509,884 字节，未签名）SHA256：`8433955180fe96344830afa2eebd1544dcc00ed6e9d8e54c5913bc48968a8cb8`
-  - `beatrice-1.4.0-hotfix.zip`（热更新，管理端上传；342,052,330 字节；SHA256 由管理端计算）
-  - `build-info.json`（打包提交 `b7470ce19`、Electron 42.11.12、本机库迁移到 0110）、`发版公告-1.4.0.json`
+  - `beatrice-1.4.0-Setup.exe`（首次安装，257,509,293 字节，未签名）SHA256：`38d610fad6b9f8b4a750923a6f40e3eb26607858569645e4b1e6e420d3779daf`
+  - `beatrice-1.4.0-hotfix.zip`（热更新，管理端上传；342,024,756 字节；SHA256 由管理端计算）
+  - `build-info.json`（打包提交 `b1a6f7ccd`、Electron 42.11.12、本机库迁移到 0110）、`发版公告-1.4.0.json`
 - 验收：打包冒烟通过（`schema_version=110`），包内 drizzle 111 份迁移齐全。按要求未另跑 `check-windows-installer`
 - 打包脚本把产物落在 `client/release/`，已挪到仓库根 `release/1.4.0/client/win32-x64/`
 - 打包注意：本机内存紧时 Rust 更新器编译会 OOM，打包前先停掉 Beatrice-dev，并加 `CARGO_BUILD_JOBS=2 NODE_OPTIONS=--max-old-space-size=7168`
