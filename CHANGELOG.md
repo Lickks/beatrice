@@ -18,15 +18,15 @@
 
 ### 服务端 — 2026-10-16
 
-- 截止 commit：待补（账号迁移改为增量同步）
+- 截止 commit：`967ae3287`（账号迁移改为增量同步，管理端产物按 `bun.lock` 重建）
 - 上一版：`15aa9466f`（1.3.0 重打包，功能截止 `3687543c9`）
 - 重打包：前两次打包都未发版，旧包改名留在同目录——首次截止 `50ca6984d`（SHA256 `13d52e758f01eb8e10de2a66eb54f387969dac54f58394839b0e3cf378e8d7a7`）；第二次截止 `7a58a9512`，并入节点一键升级（SHA256 `007b581d68aa093a9aa06dbbe5d6de0f2adbcf487cbf44b1f6c5ae892cef2eb4`）。本次并入账号迁移增量同步后重打
-- 产物：测试机 217 `~/beatrice-lab/release-1.4.0/release/1.4.0/server/beatrice-release-1.4.0.tar.gz`
-- SHA256：待补
+- 产物：测试机 217 `~/beatrice-lab/release-1.4.0/release/1.4.0/server/beatrice-release-1.4.0.tar.gz`（743,072,535 字节）
+- SHA256：`da9ebd89cd64959d32b9bfe25c2afbdc4d18bdc1646ca73327782c059104a5ef`
 - 表结构：CP 库 v12 → v13（只改账号迁移作业表），包内带三份 init 和 `alter-control-1.3.0-to-1.4.0.sql`；Node 库 v7 不变；升级仅支持 1.3.0 → 1.4.0，三篇手册已改成这个口径
 - 镜像 pin 不变：Claude Code `2.1.280`、Codex `0.158.0`；用 `AWB_BUILD_NPM_REGISTRY=http://10.0.9.226:4873` 构建
 - 发布包新增 `images/beatrice-execution-node-1.4.0.tar.sig`，由 217 devops 账号 `~/.config/beatrice/release-signing.key` 签名
-- 核对：待补
+- 核对：包内 13 个文件，`SHA256SUMS` 全部通过，带三份 init 和 `alter-control-1.3.0-to-1.4.0.sql`；manifest commit `967ae3287` 非 dirty；镜像内 Claude Code 2.1.280、Codex 0.158.0 由打包脚本核对。按要求快速打包，未重跑 lab 快档和四路真实回复
 
 相对上一版：
 
