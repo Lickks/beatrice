@@ -110,8 +110,8 @@ CP 主机的操作：
    ssh-keygen -t ed25519 -N '' -C beatrice-node-upgrader -f /etc/beatrice/ansible/id_ed25519
    ```
 
-   把 `id_ed25519.pub` 加到每台 Node 宿主上执行器登录账号的 `~/.ssh/authorized_keys`。这个账号要能免密 `sudo` 执行 `docker`；宿主要有 `python3`（Ubuntu / Debian 自带）。
-3. **宿主指纹**：对每台 Node 宿主执行 `ssh-keyscan -t ed25519 <宿主地址> >> /etc/beatrice/ansible/known_hosts`，并和宿主上 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 的指纹逐台核对。执行器只连 `known_hosts` 里认得的宿主。
+   把 `id_ed25519.pub` 加到每台 Node 宿主上执行器登录账号的 `~/.ssh/authorized_keys`。这个账号要能免密 `sudo` 执行 `docker`；只在 docker 组、不能免密 sudo 的账号也行，inventory 里改写 `ansible_become=false`，并加 `node_image_dir=<该账号家目录下的一个目录>`。宿主要有 `python3`（Ubuntu / Debian / Rocky 自带）。
+3. **宿主指纹**：对每台 Node 宿主执行 `ssh-keyscan -t ed25519 <宿主地址> >> /etc/beatrice/ansible/known_hosts`，并和宿主上 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 的指纹逐台核对。执行器只连 `known_hosts` 里认得的宿主。SSH 不在 22 端口时，`ssh-keyscan` 加 `-p <端口>`，inventory 里这台加 `ansible_port=<端口>`。
 4. **inventory**：从镜像里取模板，按注释给每台 Node 写一行：
 
    ```bash
@@ -140,7 +140,7 @@ docker run -d \
 
 `--network host` 让它能访问只绑在宿主回环上的 CP，也能直连各 Node 宿主的 SSH。数据卷只用来临时存放升级中的镜像包，要留出一个 Node 镜像（约 2.3 GB）的空间。
 
-验收：打开管理端「节点升级」页，顶部不再提示「执行器还没连上控制面」。
+验收：在 CP 主机上对每台 Node 执行 `ssh -i /etc/beatrice/ansible/id_ed25519 <账号>@<宿主> docker ps`（需要 sudo 的加 `sudo`），不用输密码就能列出容器；再打开管理端「节点升级」页，顶部不再提示「执行器还没连上控制面」。
 
 ### 3.3 升级执行器
 
