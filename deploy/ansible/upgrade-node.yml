@@ -41,7 +41,7 @@
       changed_when: true
 
     - ansible.builtin.assert:
-        that: ("Loaded image: " ~ image) in loaded.stdout
+        that: '("Loaded image: " ~ image) in loaded.stdout'
         fail_msg: 镜像包里不是 {{ image }}
 
     - name: 记下当前镜像（回滚用）
