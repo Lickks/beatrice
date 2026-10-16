@@ -81,6 +81,7 @@ export type ControlPlaneNode = {
   status: NodeStatus;
   enabled?: boolean;
   version?: string | null;
+  server_version?: string | null;
   last_heartbeat_at?: string | null;
   users_count?: number;
   resource?: NodeResourceSnapshot | null;
@@ -1041,4 +1042,38 @@ export function logFileDownloadUrl(params: {
   if (params.scope) query.set("scope", params.scope);
   if (params.operator) query.set("operator", params.operator);
   return `/admin/logs/file?${query}`;
+}
+
+export type NodeImage = { version: string; sha256: string; size: number; uploaded_at: string };
+export type NodeUpgradeJob = {
+  id: string;
+  version: string;
+  node_ids: string[];
+  status: "queued" | "running" | "succeeded" | "failed";
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  error?: string | null;
+  results: Record<string, string>;
+};
+export type NodeUpgradeOverview = {
+  images: NodeImage[];
+  jobs: NodeUpgradeJob[];
+  upgrader: { configured: boolean; last_seen_at?: string | null };
+};
+
+export function getNodeUpgradeOverview(token: string) {
+  return rpc<NodeUpgradeOverview>(token, "admin_node_upgrade_overview");
+}
+
+export function deleteNodeImage(token: string, version: string) {
+  return rpc<NodeUpgradeOverview>(token, "admin_node_image_delete", { version });
+}
+
+export function startNodeUpgrade(token: string, version: string, nodeIds: string[]) {
+  return rpc<NodeUpgradeJob>(token, "admin_node_upgrade_start", { version, node_ids: nodeIds });
+}
+
+export function getNodeUpgradeLog(token: string, jobId: string, offset: number) {
+  return rpc<{ job: NodeUpgradeJob; text: string; offset: number }>(token, "admin_node_upgrade_log", { job_id: jobId, offset });
 }

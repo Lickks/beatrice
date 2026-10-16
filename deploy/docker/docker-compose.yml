@@ -69,6 +69,7 @@ services:
       args:
         DEBIAN_MIRROR: ${AWB_BUILD_DEBIAN_MIRROR:-https://mirrors.ustc.edu.cn}
         PYTHON_PACKAGE_INDEX: ${AWB_BUILD_PYTHON_INDEX:-https://mirrors.aliyun.com/pypi/simple/}
+        AWB_SERVER_VERSION: lab
     image: beatrice-control-plane:lab
     logging: *default-logging
     container_name: beatrice-control-plane
@@ -85,11 +86,15 @@ services:
       AWB_PUBLIC_BASE_URL: http://${AWB_LAB_HOST:-127.0.0.1}:8787
       AWB_TOKEN_SIGNING_PRIVATE_KEY: /data/signing/node-token.key
       AWB_TOKEN_SIGNING_PUBLIC_KEY: /data/signing/node-token.pub
+      # 节点升级：lab 用自己的一对测试签名密钥（私钥在 acceptance/lab/，只给验收用例签假镜像）。
+      AWB_UPGRADER_TOKEN: ${AWB_UPGRADER_TOKEN:-upgrader-lab-token}
+      AWB_RELEASE_SIGNING_PUBLIC_KEY: /lab-upgrader/release-signing-lab.pub
       AWB_BOOTSTRAP_NODES_JSON: >-
         [{"node_id":"node_a","name":"节点 A","public_url":"http://${AWB_LAB_HOST:-127.0.0.1}:8789","credential":"${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}"},{"node_id":"node_b","name":"节点 B","public_url":"http://${AWB_LAB_HOST:-127.0.0.1}:8790","credential":"${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}"}]
     volumes:
       - beatrice-control-data:/data
       - beatrice-signing-keys:/data/signing
+      - ./lab-upgrader/release-signing-lab.pub:/lab-upgrader/release-signing-lab.pub:ro
     ports:
       - "8787:8788"
     healthcheck:
@@ -108,6 +113,7 @@ services:
       args:
         DEBIAN_MIRROR: ${AWB_BUILD_DEBIAN_MIRROR:-https://mirrors.ustc.edu.cn}
         PYTHON_PACKAGE_INDEX: ${AWB_BUILD_PYTHON_INDEX:-https://mirrors.aliyun.com/pypi/simple/}
+        AWB_SERVER_VERSION: lab
         NPM_REGISTRY: ${AWB_ENGINE_NPM_REGISTRY:-https://registry.npmmirror.com}
     image: beatrice-execution-node:lab
     container_name: beatrice-node-a
@@ -183,7 +189,47 @@ services:
       retries: 18
       start_period: 40s
 
+  # Node 升级执行器，和 CP 同一个镜像。lab 里它只连下面的假靶机，不碰真节点容器。
+  node-upgrader:
+    image: beatrice-control-plane:lab
+    container_name: beatrice-node-upgrader
+    logging: *default-logging
+    depends_on:
+      control-plane:
+        condition: service_healthy
+      node-upgrade-target:
+        condition: service_healthy
+    environment:
+      AWB_ROLE: node-upgrader
+      AWB_CONTROL_PLANE_URL: http://control-plane:8788
+      AWB_UPGRADER_TOKEN: ${AWB_UPGRADER_TOKEN:-upgrader-lab-token}
+      AWB_RELEASE_SIGNING_PUBLIC_KEY: /lab-upgrader/release-signing-lab.pub
+      AWB_UPGRADER_DIR: /upgrader
+    volumes:
+      - beatrice-upgrader-ssh:/upgrader:ro
+      - ./lab-upgrader/release-signing-lab.pub:/lab-upgrader/release-signing-lab.pub:ro
+
+  # 执行器的 SSH 靶机：inventory 里的 node_a / node_b 都指向它，docker 是只记账的假命令。
+  node-upgrade-target:
+    build:
+      context: .
+      dockerfile: Dockerfile.upgrade-target-lab
+      args:
+        DEBIAN_MIRROR: ${AWB_BUILD_DEBIAN_MIRROR:-https://mirrors.ustc.edu.cn}
+    image: beatrice-node-upgrade-target:lab
+    container_name: beatrice-node-upgrade-target
+    logging: *default-logging
+    volumes:
+      - beatrice-upgrader-ssh:/upgrader
+    healthcheck:
+      test: ["CMD", "bash", "-c", "test -f /upgrader/inventory.ini && echo > /dev/tcp/127.0.0.1/22"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
 volumes:
+  beatrice-upgrader-ssh:
   beatrice-control-data:
   beatrice-node-a-data:
   beatrice-node-b-data:

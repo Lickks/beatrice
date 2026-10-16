@@ -1,0 +1,88 @@
+# 把选中的 Execution Node 升级到指定版本。由执行器（AWB_ROLE=node-upgrader）调用，
+# 不手工跑；inventory 写法见 inventory.example.ini。
+#
+# 顺序与生产升级规程一致：所有目标先装好镜像，再全部停服（可选备份），再全部起新版。
+# 任一台在停服前出错，整批中止、谁都不停；起新版失败的那台自动换回旧镜像。
+#
+# 执行器传入：version、image_tar（执行器本地、已验签的镜像包）、image_sha256。
+- name: 升级 Execution Node
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    image: "beatrice-execution-node:{{ version }}"
+    remote_tar: "/var/lib/beatrice/node-images/beatrice-execution-node-{{ version }}.tar"
+  tasks:
+    - name: 准备镜像包目录
+      ansible.builtin.file:
+        path: /var/lib/beatrice/node-images
+        state: directory
+        mode: "0700"
+
+    - name: 分发镜像包
+      ansible.builtin.copy:
+        src: "{{ image_tar }}"
+        dest: "{{ remote_tar }}"
+        mode: "0600"
+
+    - name: 核对镜像包哈希
+      ansible.builtin.stat:
+        path: "{{ remote_tar }}"
+        checksum_algorithm: sha256
+      register: tar_stat
+
+    - ansible.builtin.assert:
+        that: tar_stat.stat.checksum == image_sha256
+        fail_msg: 节点上的镜像包与签名哈希不一致
+
+    - name: 导入镜像
+      ansible.builtin.command: docker load -i {{ remote_tar }}
+      register: loaded
+      changed_when: true
+
+    - ansible.builtin.assert:
+        that: ("Loaded image: " ~ image) in loaded.stdout
+        fail_msg: 镜像包里不是 {{ image }}
+
+    - name: 记下当前镜像（回滚用）
+      ansible.builtin.command: docker inspect --format {% raw %}'{{.Config.Image}}'{% endraw %} {{ node_container }}
+      register: old_image
+      changed_when: false
+
+    - name: 停服、换镜像
+      block:
+        - name: 停止节点容器
+          ansible.builtin.command: docker stop -t 60 {{ node_container }}
+
+        - name: 备份 /data
+          when: node_backup_dir is defined
+          ansible.builtin.command: >-
+            docker run --rm --entrypoint tar --volumes-from {{ node_container }}
+            -v {{ node_backup_dir }}:/backup {{ old_image.stdout }}
+            -czf /backup/{{ node_container }}-{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}.tar.gz -C /data .
+
+        - name: 删除旧容器
+          ansible.builtin.command: docker rm {{ node_container }}
+
+        - name: 用新镜像起容器
+          ansible.builtin.shell: docker run -d --name {{ node_container }} {{ node_run_args }} {{ image }}
+
+        - name: 等节点就绪
+          ansible.builtin.command: docker exec {{ node_container }} curl -fsS http://127.0.0.1:8788/ready
+          register: ready
+          until: ready.rc == 0
+          retries: "{{ node_ready_retries | default(60) }}"
+          delay: "{{ node_ready_delay | default(5) }}"
+          changed_when: false
+      rescue:
+        - name: 回滚到旧镜像
+          ansible.builtin.shell: >-
+            docker rm -f {{ node_container }};
+            docker run -d --name {{ node_container }} {{ node_run_args }} {{ old_image.stdout }}
+
+        - ansible.builtin.fail:
+            msg: "{{ node_container }} 升级到 {{ version }} 失败，已回滚到 {{ old_image.stdout }}"
+
+    - name: 清理其他版本的镜像包
+      ansible.builtin.shell: find /var/lib/beatrice/node-images -name '*.tar' ! -name 'beatrice-execution-node-{{ version }}.tar' -delete
+      changed_when: false

@@ -6,6 +6,7 @@ CP 是控制面，管账号、节点归属、模型目录和客户端发版。�
 |---|---|
 | 全新机器第一次装 CP | 第 1 节 |
 | 已有 CP，升级到新版本 | 第 2 节 |
+| 想在管理端一键升级 Node | 第 3 节，部署一次 Node 升级执行器 |
 
 ## 1. 全新机器部署
 
@@ -91,3 +92,56 @@ CP 主机的操作：
 - 客户端发版产物也在 `/data` 下，同样不能丢。
 
 卸载或回退旧版本不在交付范围。旧版 CP 会拒绝新版 schema，**不能只把容器换回旧镜像**。确需恢复时，保持用户访问关闭、停掉 CP 与全部 Node，由运维按恢复方案同时恢复第 3 步的全部数据库、各角色 `/data` 和对应旧镜像；这些必须来自同一个升级前停写时间点。
+
+## 3. Node 升级执行器
+
+部署后，Node 升级可以在管理端「节点升级」页完成：上传发布包里的 Node 镜像，勾选节点，点「升级到此版本」，执行器自动到各 Node 宿主上分发镜像、停服、换镜像、等就绪，起不来的自动换回原镜像。不部署它，Node 照旧按 [Node 篇第 3 节](部署手册-生产-Node.md#3-已有机器升级)手工升级。
+
+执行器和 CP 用同一个镜像，在 CP 主机上单独起一个容器。它用 SSH 登录各 Node 宿主执行 `docker` 命令，所以能登录 Node 宿主的私钥**只放在执行器里**，不挂进 CP 容器。执行器只升级发版私钥签过名的镜像；每台 Node 用什么参数起容器写在本机的 inventory 里，管理端改不了。
+
+### 3.1 准备（CP 主机，一次性）
+
+以下文件都放在 `/etc/beatrice/ansible/`，属主 root，目录 `chmod 700`。
+
+1. **执行器令牌**：`openssl rand -hex 32` 生成一个，CP 的环境变量文件加一行 `AWB_UPGRADER_TOKEN=<令牌>` 并重启 CP。执行器起容器时填同一个值。
+2. **SSH 密钥**：
+
+   ```bash
+   ssh-keygen -t ed25519 -N '' -C beatrice-node-upgrader -f /etc/beatrice/ansible/id_ed25519
+   ```
+
+   把 `id_ed25519.pub` 加到每台 Node 宿主上执行器登录账号的 `~/.ssh/authorized_keys`。这个账号要能免密 `sudo` 执行 `docker`；宿主要有 `python3`（Ubuntu / Debian 自带）。
+3. **宿主指纹**：对每台 Node 宿主执行 `ssh-keyscan -t ed25519 <宿主地址> >> /etc/beatrice/ansible/known_hosts`，并和宿主上 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 的指纹逐台核对。执行器只连 `known_hosts` 里认得的宿主。
+4. **inventory**：从镜像里取模板，按注释给每台 Node 写一行：
+
+   ```bash
+   docker run --rm --entrypoint cat beatrice-control-plane:<版本> /opt/awb/ansible/inventory.example.ini \
+     > /etc/beatrice/ansible/inventory.ini
+   ```
+
+   行首名字必须等于这台节点的 `AWB_NODE_ID`；`node_run_args` 照抄这台 Node 现在 `docker run` 的参数（去掉 `-d --name` 和镜像名）。新增 Node、改了 Node 的启动参数，都要同步改这里。
+5. `chmod 600 /etc/beatrice/ansible/*`
+
+### 3.2 起容器
+
+```bash
+docker run -d \
+  --name beatrice-node-upgrader \
+  --restart unless-stopped \
+  --network host \
+  --log-opt max-size=32m --log-opt max-file=5 \
+  -e AWB_ROLE=node-upgrader \
+  -e AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 \
+  -e AWB_UPGRADER_TOKEN=<与 CP 相同> \
+  -v /etc/beatrice/ansible:/etc/beatrice/ansible:ro \
+  -v beatrice-node-upgrader-data:/data \
+  beatrice-control-plane:<版本>
+```
+
+`--network host` 让它能访问只绑在宿主回环上的 CP，也能直连各 Node 宿主的 SSH。数据卷只用来临时存放升级中的镜像包，要留出一个 Node 镜像（约 2.3 GB）的空间。
+
+验收：打开管理端「节点升级」页，顶部不再提示「执行器还没连上控制面」。
+
+### 3.3 升级执行器
+
+随 CP 一起换：CP 换成新版本镜像时，执行器也删掉旧容器、用同一个新版本 tag 按 3.2 重新起。`/etc/beatrice/ansible/` 不用动。

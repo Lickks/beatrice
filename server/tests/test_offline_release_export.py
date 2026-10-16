@@ -10,6 +10,8 @@ import tarfile
 
 import pytest
 
+from awb_cp.node_upgrade import load_public_key, verify_signature
+
 
 EXPORTER = Path(__file__).resolve().parents[2] / "deploy/production/offline/export-release.sh"
 INIT_SQL = {"init-databases.sql", "init-schema-control.sql", "init-schema-node.sql"}
@@ -50,6 +52,11 @@ class ReleaseFixture:
         write(self.repo / "deploy/production/offline/export-release.sh", EXPORTER.read_text(encoding="utf-8"))
         write(self.repo / "deploy/docker/Dockerfile", "ARG CLAUDE_CODE_VERSION=2.1.280\nARG CODEX_VERSION=0.145.0\n")
         write(self.repo / "server/control-plane/frontend/package.json", "{}\n")
+        self.signing_key = root / "release-signing.key"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(self.signing_key)], check=True, capture_output=True)
+        public_pem = subprocess.run(["openssl", "pkey", "-in", str(self.signing_key), "-pubout"], check=True, capture_output=True, text=True).stdout
+        write(self.repo / "deploy/release-signing.pub", public_pem)
+        self.env["AWB_RELEASE_SIGNING_KEY"] = shell_path(self.signing_key)
         for name in ("部署手册-生产总览.md", "部署手册-生产-CP.md", "部署手册-生产-Node.md"):
             write(self.repo / "docs/ops" / name, "Offline deployment\n")
         for name in INIT_SQL | TARGET_SQL | {
@@ -160,6 +167,21 @@ def test_default_exports_only_init_and_exact_target_sql(release):
         assert hashlib.sha256((folder / filename).read_bytes()).hexdigest() == digest
     with tarfile.open(str(folder) + ".tar.gz") as archive:
         assert f"{folder.name}/manifest.json" in archive.getnames()
+    node_tar = folder / "images/beatrice-execution-node-1.2.0.tar"
+    signature = (folder / "images/beatrice-execution-node-1.2.0.tar.sig").read_text()
+    public_key = load_public_key(release.repo / "deploy/release-signing.pub")
+    verify_signature(public_key, "1.2.0", hashlib.sha256(node_tar.read_bytes()).hexdigest(), signature)
+    builds = [cmd for cmd in commands if cmd[1] == "build"]
+    assert all("AWB_SERVER_VERSION=1.2.0" in cmd for cmd in builds)
+
+
+def test_missing_or_foreign_signing_key_is_rejected_before_build(release, tmp_path):
+    release.env["AWB_RELEASE_SIGNING_KEY"] = shell_path(tmp_path / "missing.key")
+    assert_rejected(release, release.run(), "release signing key not found")
+    foreign = tmp_path / "foreign.key"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(foreign)], check=True, capture_output=True)
+    release.env["AWB_RELEASE_SIGNING_KEY"] = shell_path(foreign)
+    assert_rejected(release, release.run(), "does not match deploy/release-signing.pub")
 
 
 def test_version_with_no_target_alter_exports_three_init(release):

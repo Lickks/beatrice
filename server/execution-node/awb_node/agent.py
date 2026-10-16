@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import urllib.error
 import urllib.request
 from typing import Any, Callable
@@ -93,7 +94,8 @@ class NodeAgent:
             "name": str(getattr(self.settings, "node_name", "") or ""),
             "public_url": str(getattr(self.settings, "node_public_url", "") or ""),
             "management_url": str(getattr(self.settings, "node_management_url", "") or ""),
-            "server_version": "0.1.0",
+            # 镜像构建时写入（export-release.sh 传发行版号，lab 为 lab）；源码直跑没有就报 dev。
+            "server_version": os.environ.get("AWB_SERVER_VERSION") or "dev",
         }
 
     def _url(self, path: str) -> str:

@@ -9,9 +9,10 @@ import UsagePage from "./pages/UsagePage";
 import NodeDetailPage from "./pages/NodeDetailPage";
 import ResourcesPage from "./pages/ResourcesPage";
 import ClientReleasesPage from "./pages/ClientReleasesPage";
+import NodeUpgradePage from "./pages/NodeUpgradePage";
 import LogsPage from "./pages/LogsPage";
 import CompliancePage from "./pages/CompliancePage";
-import { IconBrand, IconBox, IconDownload, IconLogout, IconServer, IconSettings, IconStop, IconUsage, IconUsers } from "./icons";
+import { IconBrand, IconBox, IconDownload, IconLogout, IconServer, IconSettings, IconStop, IconUpload, IconUsage, IconUsers } from "./icons";
 
 function Shell({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
@@ -48,6 +49,10 @@ function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/client-releases">
             <IconBox />
             发版
+          </NavLink>
+          <NavLink to="/node-upgrades">
+            <IconUpload />
+            节点升级
           </NavLink>
           <NavLink to="/logs">
             <IconDownload />
@@ -135,6 +140,14 @@ export default function App() {
         element={
           <Private>
             <ClientReleasesPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/node-upgrades"
+        element={
+          <Private>
+            <NodeUpgradePage />
           </Private>
         }
       />

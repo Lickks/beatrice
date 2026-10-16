@@ -53,10 +53,18 @@ require_command node
 if [[ -z $REUSE_MANIFEST ]]; then require_command bun; fi
 require_command docker
 require_command sha256sum
+require_command openssl
+require_command base64
 if ((CREATE_TARBALL)); then require_command tar; fi
 
 REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
 [[ $(pwd -P) == "$(cd "$REPO_ROOT" && pwd -P)" ]] || die "run this script from the repository root"
+
+# Node 镜像包要用发版私钥签名，管理端「节点升级」和执行器都只认签过名的包。私钥只在打包机上。
+SIGNING_KEY=${AWB_RELEASE_SIGNING_KEY:-$HOME/.config/beatrice/release-signing.key}
+[[ -f $SIGNING_KEY ]] || die "release signing key not found: $SIGNING_KEY (set AWB_RELEASE_SIGNING_KEY)"
+[[ $(openssl pkey -in "$SIGNING_KEY" -pubout) == "$(cat "$REPO_ROOT/deploy/release-signing.pub")" ]] \
+  || die "release signing key does not match deploy/release-signing.pub"
 
 COMMIT=$(git rev-parse HEAD)
 PACKAGING_COMMIT=$COMMIT
@@ -146,6 +154,7 @@ else
     [[ $AWB_BUILD_NPM_REGISTRY == http://* || $AWB_BUILD_NPM_REGISTRY == https://* ]] || die "AWB_BUILD_NPM_REGISTRY must be an http(s) URL"
     BUILD_ARGS+=(--build-arg "NPM_REGISTRY=${AWB_BUILD_NPM_REGISTRY%/}")
   fi
+  BUILD_ARGS+=(--build-arg "AWB_SERVER_VERSION=$VERSION")
   for proxy_arg in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
     if [[ -n ${!proxy_arg:-} ]]; then
       BUILD_ARGS+=(--build-arg "$proxy_arg")
@@ -223,6 +232,13 @@ for i in "${!IMAGE_TAGS[@]}"; do
       || die "reuse image ID mismatch for $tag after export"
   fi
 done
+
+node_archive="$STAGING_DIR/images/beatrice-execution-node-$VERSION.tar"
+node_sha256=$(sha256sum "$node_archive" | cut -d' ' -f1)
+printf 'beatrice-execution-node:%s\n%s\n' "$VERSION" "$node_sha256" > "$STAGING_DIR/.signed-message"
+openssl pkeyutl -sign -rawin -inkey "$SIGNING_KEY" -in "$STAGING_DIR/.signed-message" | base64 -w0 > "$node_archive.sig"
+rm -f "$STAGING_DIR/.signed-message"
+[[ -s $node_archive.sig ]] || die "failed to sign $node_archive"
 
 export RELEASE_VERSION="$VERSION" RELEASE_COMMIT="$COMMIT" RELEASE_PACKAGING_COMMIT="$PACKAGING_COMMIT" RELEASE_DIRTY="$DIRTY" RELEASE_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 export RELEASE_IMAGE_TAGS="$(printf '%s\n' "${IMAGE_TAGS[@]}")"

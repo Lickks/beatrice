@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export AWB_ROLE="${AWB_ROLE:?AWB_ROLE must be control-plane or execution-node}"
+export AWB_ROLE="${AWB_ROLE:?AWB_ROLE must be control-plane, execution-node or node-upgrader}"
+
+# Node 升级执行器：复用 CP 镜像，不连数据库，只和 CP 通信、跑 Ansible。
+if [[ "$AWB_ROLE" == "node-upgrader" ]]; then
+  exec python -m awb_cp.node_upgrader
+fi
 export AWB_DATA_DIR="${AWB_DATA_DIR:-/data}"
 export AWB_MYSQL_HOST="${AWB_MYSQL_HOST:-mysql}"
 export AWB_MYSQL_PORT="${AWB_MYSQL_PORT:-3306}"

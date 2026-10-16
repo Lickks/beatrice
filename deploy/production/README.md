@@ -8,7 +8,8 @@
 beatrice-release-0.1.0/
 ├── images/
 │   ├── beatrice-control-plane-0.1.0.tar
-│   └── beatrice-execution-node-0.1.0.tar
+│   ├── beatrice-execution-node-0.1.0.tar
+│   └── beatrice-execution-node-0.1.0.tar.sig   # 发版私钥签名，管理端「节点升级」只认签过名的包
 ├── sql/
 │   ├── init-databases.sql
 │   ├── init-schema-control.sql

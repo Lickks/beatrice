@@ -139,6 +139,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         json_etag,
         parse_single_range,
     )
+    from awb_cp.node_upgrade import NodeUpgradeError, NodeUpgradeService
 
     key_path = getattr(settings, "control_signing_key_path", None)
     if key_path is None:
@@ -190,6 +191,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         settings.data_dir,
         max_upload_bytes=500 * 1024 * 1024,
     )
+    node_upgrades = NodeUpgradeService(store, settings.data_dir)
     app = FastAPI(title="Beatrice Control Plane", version="0.1.0")
     app.state.role = "control-plane"
     app.state.settings = settings
@@ -208,7 +210,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=404, content={"error": str(e), "code": e.code})
         except ConflictError as e:
             return JSONResponse(status_code=409, content={"error": str(e), "code": e.code})
-        except ClientReleaseError as e:
+        except (ClientReleaseError, NodeUpgradeError) as e:
             return JSONResponse(status_code=e.status, content={"error": e.message, "code": e.code})
         except ControlStoreError as e:
             return JSONResponse(status_code=400, content={"error": str(e), "code": e.code})
@@ -1455,6 +1457,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_client_release_save": lambda p: client_releases.save(p),
         "admin_client_release_publish": lambda p: client_releases.publish(p.get("version")),
         "admin_client_release_withdraw": lambda p: client_releases.withdraw(p.get("version")),
+        "admin_node_upgrade_overview": lambda p: node_upgrades.overview(),
+        "admin_node_image_delete": lambda p: node_upgrades.delete_image(p.get("version")),
+        "admin_node_upgrade_start": lambda p: node_upgrades.start(p.get("version"), p.get("node_ids")),
+        "admin_node_upgrade_log": lambda p: node_upgrades.log(p.get("job_id"), p.get("offset")),
     }
 
     @app.post("/rpc")
@@ -1498,6 +1504,56 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
         finally:
             await file.close()
+
+    @app.put("/admin/node-images/{version}")
+    async def upload_node_image(
+        version: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_release_signature: str = Header(default=""),
+    ) -> Any:
+        _require_admin(authorization)
+        try:
+            return {"result": await node_upgrades.upload(version, x_release_signature, request.stream())}
+        except NodeUpgradeError as exc:
+            return JSONResponse(status_code=exc.status, content={"error": exc.message, "code": exc.code})
+
+    # 执行器（AWB_ROLE=node-upgrader）专用：它主动来领任务、取镜像、回传日志。
+    # CP 没有任何往执行器推命令的通道。
+    def _require_upgrader(authorization: str | None) -> None:
+        from awb_common.auth import secrets_equal
+
+        expected = os.environ.get("AWB_UPGRADER_TOKEN", "")
+        if not expected or not secrets_equal(_bearer(authorization), expected):
+            raise HTTPException(status_code=401, detail={"error": "upgrader token required", "code": "auth_upgrader_required"})
+
+    @app.post("/upgrader/claim")
+    def upgrader_claim(authorization: str | None = Header(default=None)) -> Any:
+        _require_upgrader(authorization)
+        return _result(node_upgrades.claim)
+
+    @app.get("/upgrader/node-images/{version}")
+    def upgrader_image(version: str, authorization: str | None = Header(default=None)) -> Any:
+        _require_upgrader(authorization)
+        try:
+            path = node_upgrades.image_path(version)
+        except NodeUpgradeError as exc:
+            return JSONResponse(status_code=exc.status, content={"error": exc.message, "code": exc.code})
+        if not path.is_file():
+            return JSONResponse(status_code=404, content={"error": "image not found", "code": "not_found"})
+        return FileResponse(path, media_type="application/x-tar")
+
+    @app.post("/upgrader/jobs/{job_id}/log")
+    def upgrader_log(job_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
+        _require_upgrader(authorization)
+        return _result(lambda: node_upgrades.append_log(job_id, str(payload.get("text") or "")))
+
+    @app.post("/upgrader/jobs/{job_id}/finish")
+    def upgrader_finish(job_id: str, payload: dict[str, Any], authorization: str | None = Header(default=None)) -> Any:
+        _require_upgrader(authorization)
+        return _result(
+            lambda: node_upgrades.finish(job_id, payload.get("status"), payload.get("results"), payload.get("error"))
+        )
 
     def _release_json(request: Request, loader: Any) -> Any:
         try:

@@ -103,10 +103,26 @@ RUN sed -i 's/\r$//' /entrypoint.sh \
 
 FROM python-base AS control-plane
 ENV AWB_ROLE=control-plane
+# 同一镜像也跑 Node 升级执行器（AWB_ROLE=node-upgrader），它要 ssh 和 Ansible。
+ARG ANSIBLE_CORE_VERSION=2.17.7
+ARG PYTHON_PACKAGE_INDEX=
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && if [ -n "$PYTHON_PACKAGE_INDEX" ]; then \
+         pip install --no-cache-dir --index-url "$PYTHON_PACKAGE_INDEX" "ansible-core==${ANSIBLE_CORE_VERSION}"; \
+       else \
+         pip install --no-cache-dir "ansible-core==${ANSIBLE_CORE_VERSION}"; \
+       fi \
+    && ansible-playbook --version
+COPY deploy/ansible /opt/awb/ansible
+COPY deploy/release-signing.pub /opt/awb/release-signing.pub
 COPY server/control-plane/awb_cp /opt/awb/server/control-plane/awb_cp
 COPY --from=admin-ui-build /opt/awb/admin-ui/dist /opt/awb/server/control-plane/awb_cp/static/admin
 RUN test -f /opt/awb/server/control-plane/awb_cp/static/admin/index.html \
     && chown -R awb:awb /opt/awb/server
+ARG AWB_SERVER_VERSION=dev
+ENV AWB_SERVER_VERSION=$AWB_SERVER_VERSION
 EXPOSE 8788
 USER root
 ENTRYPOINT ["/entrypoint.sh"]
@@ -181,6 +197,8 @@ RUN chmod 0755 /opt/awb/cc-mgr \
     && node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs --version \
     && chown -R awb:awb /opt/awb
 
+ARG AWB_SERVER_VERSION=dev
+ENV AWB_SERVER_VERSION=$AWB_SERVER_VERSION
 EXPOSE 8788
 USER root
 ENTRYPOINT ["/entrypoint.sh"]

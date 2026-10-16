@@ -22,7 +22,7 @@ git fetch -q origin Beatrice
 git merge --ff-only -q "${CI_COMMIT_SHA:-FETCH_HEAD}"
 
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab \
-  up --build -d control-plane execution-node-a execution-node-b
+  up --build -d control-plane execution-node-a execution-node-b node-upgrade-target node-upgrader
 
 for port in 8787 8789 8790; do
   i=0
