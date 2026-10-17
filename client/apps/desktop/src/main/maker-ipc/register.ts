@@ -659,7 +659,8 @@ import {
   isDialogueWorkdir,
   reconstructSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
-import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
+import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
+import { fetchAwbAgentModels } from '../awb/serverAgentModels.js';
 import {
   MODEL_UNAVAILABLE_REASON,
   resolveModelUnavailableReason,
@@ -9441,6 +9442,26 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               executionOverrides.fastMode !== undefined);
           if (hasExecutionOverrides) {
             const targetAgent = executionOverrides.agentKind ?? inheritedBase.agentKind;
+            // AWB / SSH 项目的模型只认 Server 目录：本机目录里是本机订阅直连的 id
+            // （如 `chatgpt/…`），Server 不认，建出来会被对账成目录第一个。
+            const serverRouted = isAwbBackedSession(meta.workDir, meta.remoteHostId);
+            const serverAgent = serverRouted ? toAwbCatalogAgent(targetAgent) : null;
+            let availableModels: Parameters<
+              typeof resolveSendToSessionExecutionConfig
+            >[0]['availableModels'] = maker.getCapabilities(targetAgent).availableModels;
+            if (serverAgent) {
+              try {
+                availableModels = await fetchAwbAgentModels(serverAgent);
+              } catch (err) {
+                return {
+                  ok: false,
+                  errorCode: 'AGENT_NOT_READY',
+                  message: `读取 Server 上 ${serverAgent} 引擎的模型目录失败，暂时无法新建会话：${
+                    err instanceof Error ? err.message : String(err)
+                  }`,
+                };
+              }
+            }
             const resolvedExecution = resolveSendToSessionExecutionConfig({
               source: {
                 agentKind: inheritedBase.agentKind,
@@ -9450,10 +9471,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 providerId: inheritedBase.providerId,
               },
               overrides: executionOverrides,
-              availableModels: maker.getCapabilities(targetAgent).availableModels,
+              availableModels,
               providerRouting: await getProviderRoutingContext(),
               hasCindyAiApiKey: readClaudeApiKey() != null,
-              serverRouted: isAwbBackedSession(meta.workDir, meta.remoteHostId),
+              serverRouted: serverRouted && serverAgent !== null,
             });
             if (!resolvedExecution.ok) {
               return {

@@ -237,7 +237,7 @@ for (const kind of ['AWB', 'SSH']) {
     await waitSessionIdle(page, id);
     const before = await turnsOf('gpt-5.6-terra');
     const title = `acc-route-${Math.random().toString(36).slice(2, 8)}`;
-    await sendChatMessage(page, `请调用 beatrice_helper 的 send_to_session 工具新建一个会话：不要填 target_session_id，title 填 ${title}，model 填 chatgpt/gpt-5.6-terra，message 填「请只回复 OK」。调用完成后原样回复工具返回的完整 JSON。`);
+    await sendChatMessage(page, `请调用 beatrice_helper 的 send_to_session 工具新建一个会话：不要填 target_session_id，title 填 ${title}，model 填 gpt-5.6-terra，message 填「请只回复 OK」。调用完成后原样回复工具返回的完整 JSON。`);
     // 回复里带着新会话的 id；SSH 项目的会话行折在项目组里，侧栏上找不到，所以从回复里取。
     const reply = page.getByText(new RegExp(`"target_session_id":"[0-9a-f-]{36}"`)).first();
     await reply.waitFor({ timeout: 120_000 });

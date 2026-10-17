@@ -388,7 +388,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
         serverRouted: true,
       })).toMatchObject({
         ok: true,
-        config: { agentKind: agent, model: target.model, providerId: null },
+        config: { agentKind: agent, model: target.model, providerId: 'awb-server' },
       });
     },
   );
