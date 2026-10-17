@@ -226,6 +226,34 @@ test(acc.case('D-97', '会话的 Server 进程闲置被回收后再换模型发�
   assert.ok(after > before, `进程被收走后切到 ${other} 发的这条应记在 ${other} 名下（Server 用量 ${before} → ${after}）`);
 });
 
+for (const kind of ['AWB', 'SSH']) {
+  test(acc.case('D-98', `agent 调 send_to_session 新建会话并指定另一个模型 → 建成功，新会话由该模型回复（Claude · ${kind} 项目）`), async () => {
+    const n = await (await import('./desktop.mjs')).node();
+    const turnsOf = async (model) => ((await n.must('operator_usage', { days: 1, slim: true })).daily_by_model ?? [])
+      .filter((p) => p.model === model).reduce((a, p) => a + (p.turns ?? 0), 0);
+    const project = kind === 'AWB' ? WS : await ensureFixtureSshProject(page);
+    const { id, q } = await askInNewSession('Claude', project, kind === 'AWB' ? {} : { worktree: null });
+    await waitReply(q.answer);
+    await waitSessionIdle(page, id);
+    const other = 'gpt-5.6-terra';
+    const title = `acc-route-${Math.random().toString(36).slice(2, 8)}`;
+    const before = await turnsOf(other);
+    await sendChatMessage(page, `请调用 beatrice_helper 的 send_to_session 工具新建一个会话：不要填 target_session_id，title 填 ${title}，model 填 ${other}，message 填「请只回复 OK」。调用完成后只回复工具返回结果里 ok 字段的值。`);
+    const row = page.locator('[data-sidebar-session-row="true"]').filter({ hasText: title }).first();
+    try {
+      await row.waitFor({ timeout: 120_000 });
+      const newId = await row.getAttribute('data-session-id');
+      created.push(newId);
+      const deadline = Date.now() + 90_000;
+      let after = before;
+      while (Date.now() < deadline && (after = await turnsOf(other)) <= before) await page.waitForTimeout(1000);
+      assert.ok(after > before, `新会话应记在 ${other} 名下（Server 用量 ${before} → ${after}）`);
+    } finally {
+      await waitSessionIdle(page, id).catch(() => {});
+    }
+  });
+}
+
 for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
   test(acc.case('D-30', `工作区外的新文件右键在侧边栏文件浏览器中打开（${kind} 项目）`), gate, async () => {
     const n = await (await import('./desktop.mjs')).node();

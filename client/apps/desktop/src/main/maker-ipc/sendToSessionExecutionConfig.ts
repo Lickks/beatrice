@@ -145,6 +145,9 @@ function routeProviderFor(params: {
  * effort/Fast 能力来自和 Orca worker 共用的已连接 provider 快照；不猜默认模型、
  * 不静默换模型。跨 Agent/model 时不携带来源会话的 provider，按现有默认路由落点
  * 重新解析；唯一且必须显式写入来源的 provider 会保留其 id 供凭证注入。
+ *
+ * `serverRouted`：会话跑在 Server 上（AWB / SSH 项目），模型路由与凭证由 Server 决定，
+ * 本机供应商列表为空且无关，只按能力目录校验模型，不查本机供应商、不查本机 API key。
  */
 export function resolveSendToSessionExecutionConfig(params: {
   source: SendToSessionExecutionConfig;
@@ -152,6 +155,7 @@ export function resolveSendToSessionExecutionConfig(params: {
   availableModels: readonly ModelCapabilities[];
   providerRouting: OrcaWorkerProviderRoutingContext;
   hasCindyAiApiKey: boolean;
+  serverRouted: boolean;
 }): SendToSessionExecutionConfigResult {
   const { source, overrides } = params;
   const agentKind = overrides.agentKind ?? source.agentKind;
@@ -172,7 +176,8 @@ export function resolveSendToSessionExecutionConfig(params: {
     ? source.providerId
     : params.providerRouting.resolveDefaultProviderIdForModel(agentKind, model);
   if (
-    budgetModelRequiresApiKey(agentKind, model, params.hasCindyAiApiKey)
+    !params.serverRouted
+    && budgetModelRequiresApiKey(agentKind, model, params.hasCindyAiApiKey)
     && (budgetRouteProviderId === null || budgetRouteProviderId === 'xd')
   ) {
     return {
@@ -182,14 +187,16 @@ export function resolveSendToSessionExecutionConfig(params: {
     };
   }
 
-  const route = routeProviderFor({
-    agentKind,
-    model,
-    sourceProviderId: source.providerId,
-    routeChanged,
-    providerRouting: params.providerRouting,
-  });
-  if (!route.ok) {
+  const route = params.serverRouted
+    ? null
+    : routeProviderFor({
+        agentKind,
+        model,
+        sourceProviderId: source.providerId,
+        routeChanged,
+        providerRouting: params.providerRouting,
+      });
+  if (route && !route.ok) {
     return {
       ok: false,
       errorCode: 'PROVIDER_ROUTE_UNAVAILABLE',
@@ -197,7 +204,7 @@ export function resolveSendToSessionExecutionConfig(params: {
     };
   }
 
-  const routeEffortMeta = route.provider.effortMetaByModel?.[model];
+  const routeEffortMeta = route?.ok ? route.provider.effortMetaByModel?.[model] : undefined;
   const effortCapabilities = routeEffortMeta
     ? {
         id: model,
@@ -218,7 +225,7 @@ export function resolveSendToSessionExecutionConfig(params: {
     };
   }
 
-  const supportsFast = route.provider.fastModels
+  const supportsFast = route?.ok && route.provider.fastModels
     ? route.provider.fastModels.includes(model)
     : modelCapabilities.supportsFastMode === true;
   if (overrides.fastMode === true && !supportsFast) {
@@ -241,7 +248,7 @@ export function resolveSendToSessionExecutionConfig(params: {
       model,
       effort,
       fastMode,
-      providerId: route.providerId,
+      providerId: route?.ok ? route.providerId : null,
     },
   };
 }

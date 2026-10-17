@@ -151,6 +151,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
         availableModels: available(targetAgent),
         providerRouting: providerRouting(),
         hasCindyAiApiKey: true,
+        serverRouted: false,
       })).toEqual({
         ok: true,
         config: {
@@ -172,6 +173,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
       availableModels: available('codex'),
       providerRouting: providerRouting(),
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toEqual({
       ok: true,
       config: {
@@ -196,6 +198,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
       availableModels: available('pi'),
       providerRouting: providerRouting(),
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toEqual({
       ok: true,
       config: {
@@ -232,6 +235,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
       availableModels: available('pi'),
       providerRouting: routing,
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toEqual({
       ok: true,
       config: {
@@ -251,6 +255,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
       availableModels: available('codex'),
       providerRouting: providerRouting(),
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toMatchObject({
       ok: false,
       errorCode: 'INVALID_ARGS',
@@ -265,6 +270,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
       availableModels: available('claude-code'),
       providerRouting: providerRouting(),
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
 
     expect(resolveSendToSessionExecutionConfig({
@@ -273,6 +279,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
       availableModels: available('claude-code'),
       providerRouting: providerRouting(),
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
   });
 
@@ -283,6 +290,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
       availableModels: available('claude-code'),
       providerRouting: providerRouting(),
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toMatchObject({
       ok: true,
       config: { providerId: 'anthropic', agentKind: 'claude-code' },
@@ -315,6 +323,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
         resolveDefaultProviderIdForModel: () => 'xd',
       },
       hasCindyAiApiKey: false,
+      serverRouted: false,
     })).toMatchObject({
       ok: false,
       errorCode: 'BUDGET_MODEL_REQUIRES_API_MODE',
@@ -339,6 +348,7 @@ describe('resolveSendToSessionExecutionConfig', () => {
       }],
       providerRouting: providerRouting(),
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toMatchObject({
       ok: true,
       config: { effort: 'xhigh', fastMode: true },
@@ -354,9 +364,43 @@ describe('resolveSendToSessionExecutionConfig', () => {
       availableModels: available('codex'),
       providerRouting: routing,
       hasCindyAiApiKey: true,
+      serverRouted: false,
     })).toMatchObject({
       ok: false,
       errorCode: 'PROVIDER_ROUTE_UNAVAILABLE',
     });
+  });
+
+  it.each(['claude-code', 'codex'] as const)(
+    'serverRouted: %s routes by the capability catalog even when no local provider is connected',
+    (agent) => {
+      const empty: OrcaWorkerProviderRoutingContext = {
+        availability: { 'claude-code': [], codex: [], pi: [] },
+        resolveDefaultProviderIdForModel: () => null,
+      };
+      const target = targetFor(agent);
+      expect(resolveSendToSessionExecutionConfig({
+        source: { ...fableSource(), providerId: null },
+        overrides: { agentKind: agent, model: target.model, effort: target.effort },
+        availableModels: available(agent),
+        providerRouting: empty,
+        hasCindyAiApiKey: false,
+        serverRouted: true,
+      })).toMatchObject({
+        ok: true,
+        config: { agentKind: agent, model: target.model, providerId: null },
+      });
+    },
+  );
+
+  it('serverRouted: a model missing from the capability catalog is still rejected', () => {
+    expect(resolveSendToSessionExecutionConfig({
+      source: { ...fableSource(), providerId: null },
+      overrides: { model: 'claude-nonexistent' },
+      availableModels: available('claude-code'),
+      providerRouting: providerRouting(),
+      hasCindyAiApiKey: true,
+      serverRouted: true,
+    })).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
   });
 });

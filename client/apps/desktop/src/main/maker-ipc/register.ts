@@ -9453,6 +9453,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               availableModels: maker.getCapabilities(targetAgent).availableModels,
               providerRouting: await getProviderRoutingContext(),
               hasCindyAiApiKey: readClaudeApiKey() != null,
+              serverRouted: isAwbBackedSession(meta.workDir, meta.remoteHostId),
             });
             if (!resolvedExecution.ok) {
               return {
