@@ -107,35 +107,68 @@ function modelContextWindow(m: AwbModelWire): number {
   return Number.isFinite(n) && n > 0 ? n : 128_000;
 }
 
-const DEFAULT_PERMISSION_MODES: AwbNamedDescriptor[] = [
-  {
-    id: 'ask',
-    displayName: 'Ask permissions',
-    description: 'Always ask before making changes',
-  },
-  {
-    id: 'acceptEdits',
-    displayName: 'Auto accept edits',
-    description: 'Automatically accept all file edits',
-  },
-  {
-    id: 'auto',
-    displayName: 'Auto',
-    description:
-      'Auto-approve safe in-workspace actions; ask before out-of-workspace or risky ones',
-  },
-  {
-    id: 'bypassPermissions',
-    displayName: 'Bypass permissions',
-    description: 'Accepts all permissions',
-  },
-];
+/**
+ * Server 没下发档位(或目录拉取失败)时的兜底,按引擎各一份,与 Server 的
+ * CLAUDE_/CODEX_PERMISSION_MODES、CLAUDE_/CODEX_EFFORTS 对齐。
+ */
+const DEFAULT_PERMISSION_MODES: Record<AwbCatalogAgent, AwbNamedDescriptor[]> = {
+  'claude-code': [
+    {
+      id: 'ask',
+      displayName: 'Ask permissions',
+      description: 'Always ask before making changes',
+    },
+    {
+      id: 'acceptEdits',
+      displayName: 'Auto accept edits',
+      description: 'Automatically accept all file edits',
+    },
+    {
+      id: 'auto',
+      displayName: 'Auto',
+      description:
+        'Auto-approve safe in-workspace actions; ask before out-of-workspace or risky ones',
+    },
+    {
+      id: 'bypassPermissions',
+      displayName: 'Bypass permissions',
+      description: 'Accepts all permissions',
+    },
+  ],
+  codex: [
+    {
+      id: 'ask',
+      displayName: 'Default permissions',
+      description: '工作区内可读写,需要更多权限时询问',
+    },
+    {
+      id: 'auto',
+      displayName: 'Auto',
+      description: '工作区沙箱内自动执行,越界操作交给自动审查器;高风险操作可能拒绝或询问',
+    },
+    {
+      id: 'bypassPermissions',
+      displayName: 'Full access',
+      description: '可改任意文件、跑联网命令,免询问;风险高',
+    },
+  ],
+};
 
 const DEFAULT_EFFORTS: AwbNamedDescriptor[] = [
   { id: 'low', displayName: 'Low' },
   { id: 'medium', displayName: 'Medium' },
   { id: 'high', displayName: 'High' },
 ];
+
+const DEFAULT_EFFORT_LEVELS: Record<AwbCatalogAgent, AwbNamedDescriptor[]> = {
+  'claude-code': DEFAULT_EFFORTS,
+  codex: [
+    ...DEFAULT_EFFORTS,
+    { id: 'xhigh', displayName: 'Extra High' },
+    { id: 'max', displayName: 'Max' },
+    { id: 'ultra', displayName: 'Ultra' },
+  ],
+};
 
 function wireModelsToDescriptors(models: AwbModelWire[]): AwbModelDescriptor[] {
   const out: AwbModelDescriptor[] = [];
@@ -144,10 +177,13 @@ function wireModelsToDescriptors(models: AwbModelWire[]): AwbModelDescriptor[] {
     const id = String(m.id || '').trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const efforts = Array.isArray(m.efforts) && m.efforts.length > 0 ? [...m.efforts] : DEFAULT_EFFORTS.map((e) => e.id);
+    const efforts =
+      Array.isArray(m.efforts) && m.efforts.length > 0
+        ? [...m.efforts]
+        : DEFAULT_EFFORTS.map((e) => e.id);
     const defaultEffort =
       (m.default_effort || m.defaultEffort || '').trim() ||
-      (efforts.includes('high') ? 'high' : efforts[efforts.length - 1] ?? null);
+      (efforts.includes('high') ? 'high' : (efforts[efforts.length - 1] ?? null));
     out.push({
       id,
       displayName: modelDisplayName(m),
@@ -216,21 +252,19 @@ export function buildAwbProviderView(
 
 export function buildAwbCapabilitiesFromModels(
   models: AwbModelWire[],
+  agent: AwbCatalogAgent,
   extras?: {
     permissionModes?: AwbNamedDescriptor[];
     effortLevels?: AwbNamedDescriptor[];
   },
 ): AwbAgentCapabilities {
-  // 注意:这里的 DEFAULT_PERMISSION_MODES 是 Claude 那套四档,只在 Server 没给
-  // permission_modes 时才顶上。Codex 的档位一律由 Server 的 agent_capabilities
-  // 带回来(§10.2 第 3 步验的就是这个),不走这个兜底。
   return {
     availableModels: wireModelsToDescriptors(models),
     hasFastMode: false,
-    effortLevels: extras?.effortLevels?.length ? extras.effortLevels : DEFAULT_EFFORTS,
+    effortLevels: extras?.effortLevels?.length ? extras.effortLevels : DEFAULT_EFFORT_LEVELS[agent],
     permissionModes: extras?.permissionModes?.length
       ? extras.permissionModes
-      : DEFAULT_PERMISSION_MODES,
+      : DEFAULT_PERMISSION_MODES[agent],
     supportsSessionAgentSwitch: false,
     supportsSessionAgentSwitchCas: false,
     planMode: { supported: false, reason: 'not-implemented' },
@@ -284,10 +318,10 @@ export function parseAwbRemoteCatalog(raw: unknown, agent: AwbCatalogAgent): Awb
       capabilities: {
         availableModels: normalizedModels,
         hasFastMode: !!caps.hasFastMode,
-        effortLevels: caps.effortLevels?.length ? caps.effortLevels : DEFAULT_EFFORTS,
+        effortLevels: caps.effortLevels?.length ? caps.effortLevels : DEFAULT_EFFORT_LEVELS[agent],
         permissionModes: caps.permissionModes?.length
           ? caps.permissionModes
-          : DEFAULT_PERMISSION_MODES,
+          : DEFAULT_PERMISSION_MODES[agent],
         supportsSessionAgentSwitch: false,
         supportsSessionAgentSwitchCas: false,
         planMode: caps.planMode ?? { supported: false, reason: 'not-implemented' },
@@ -322,7 +356,7 @@ export function parseAwbRemoteCatalog(raw: unknown, agent: AwbCatalogAgent): Awb
   const startModel = String(list.default_model || models[0]?.id || '') || null;
   return {
     providers: [buildAwbProviderView(models, agent)],
-    capabilities: buildAwbCapabilitiesFromModels(models, {
+    capabilities: buildAwbCapabilitiesFromModels(models, agent, {
       permissionModes: permissionModes.length ? permissionModes : undefined,
       effortLevels: effortLevels.length ? effortLevels : undefined,
     }),
@@ -367,7 +401,7 @@ export function fallbackAwbRemoteCatalog(agent: AwbCatalogAgent): AwbRemoteCatal
   const models: AwbModelWire[] = [];
   return {
     providers: [buildAwbProviderView(models, agent)],
-    capabilities: buildAwbCapabilitiesFromModels(models),
+    capabilities: buildAwbCapabilitiesFromModels(models, agent),
     startModel: null,
     source: 'unavailable',
     authMode: null,

@@ -162,6 +162,18 @@ describe('awbRemoteCatalog', () => {
     expect(cat.capabilities.fork).toEqual({ supported: false, reason: 'not-implemented' });
   });
 
+  // Server 给 Codex 空目录时走兜底,权限档 / 推理档必须是 Codex 自己的,不能借 Claude 四档
+  // (界面上会多出一行没有中文文案的「Auto accept edits」)。
+  it('fallback catalog uses the engine own permission modes and efforts', () => {
+    const ids = (xs: Array<{ id: string }>) => xs.map((x) => x.id);
+    const codex = fallbackAwbRemoteCatalog('codex').capabilities;
+    expect(ids(codex.permissionModes)).toEqual(['ask', 'auto', 'bypassPermissions']);
+    expect(ids(codex.effortLevels)).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+    const cc = fallbackAwbRemoteCatalog('claude-code').capabilities;
+    expect(ids(cc.permissionModes)).toEqual(['ask', 'acceptEdits', 'auto', 'bypassPermissions']);
+    expect(ids(cc.effortLevels)).toEqual(['low', 'medium', 'high']);
+  });
+
   // 目录是按引擎向 Server 取的,合成来源必须挂回同一个引擎名下。挂错了模型选择器
   // 按当前引擎找来源会一个都找不到 —— 界面上就是「暂无可用来源」空态。
   it('files the catalog under the engine it was fetched for', () => {
