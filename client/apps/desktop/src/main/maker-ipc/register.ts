@@ -39,6 +39,7 @@ import {
 import { createId } from '@paralleldrive/cuid2';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
+import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import {
   isProductTurnCompletionTailEvent,
   isTurnContinuationBoundaryEvent,
@@ -9297,7 +9298,27 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
   }
 
-  async function sendToSessionInternal(params: {
+  /**
+   * agent / 宿主经这条通路发进会话的消息,与用户亲发一样触发自动起名:create 分支
+   * 未指定标题时以草稿标题建会话,目标是从没发过消息的草稿时也一样。是否还需要
+   * 起名(已起过名 / 用户改过名)由 runSessionAutoTitle 判定。排队的消息可能被撤回,
+   * 不拿它起名。
+   */
+  async function sendToSessionInternal(
+    params: Parameters<typeof sendToSessionWithoutAutoTitle>[0],
+  ): Promise<SendToSessionInternalResult> {
+    const result = await sendToSessionWithoutAutoTitle(params);
+    if (result.ok && result.wakeKind !== 'queued') {
+      scheduleSessionAutoTitle({
+        sessionId: result.targetSessionId,
+        text: params.message,
+        agentKind: result.agentKind,
+      });
+    }
+    return result;
+  }
+
+  async function sendToSessionWithoutAutoTitle(params: {
     targetSessionId?: string;
     message: string;
     persistedContent?: string;
@@ -9532,7 +9553,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           }
           inherited = createDefaults!;
         }
-        const newTitle = title?.trim() || message.split('\n')[0].slice(0, 60);
+        // 调用方没给标题时以草稿标题落库,由外层 sendToSessionInternal 的自动起名
+        // 先写原话占位、再换成智能标题;回给调用方的仍是消息首行。
+        const explicitTitle = title?.trim();
+        const newTitle = explicitTitle || message.split('\n')[0].slice(0, 60);
         const createOpts = buildCreateOptsWithStderr({
           ...(handoffWorktree ? { id: handoffWorktree.sessionId } : {}),
           agentKind: inherited.agentKind,
@@ -9542,7 +9566,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           effort: inherited.effort as CreateOpts['effort'],
           fastMode: !!inherited.fastMode,
           providerId: inherited.providerId,
-          title: newTitle,
+          title: explicitTitle || DEFAULT_DRAFT_SESSION_TITLE,
           permissionMode: inherited.permissionMode ?? 'bypassPermissions',
         });
         const { session } = await bootstrapSession(createOpts);
