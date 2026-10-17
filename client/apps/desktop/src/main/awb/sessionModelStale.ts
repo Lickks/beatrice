@@ -1,18 +1,20 @@
 /**
- * 「活的 Codex thread 与表里模型不一致」判定 —— 决定派发前要不要重建会话。
+ * 「活的会话与表里模型不一致」判定 —— 决定派发前要不要重建会话(Claude / Codex 共用)。
  *
  * 背景:AWB / SSH 项目切模型只写 sessions 表(renderer 的 AWB 分支不调
- * `maker.setModel`),靠「下次 spawn 的 createOpts 带上」这条约定生效。该约定对
- * Claude 成立 —— cc-mgr 的会话有空闲回收,下次 send 必然重新 spawn;但 Codex 的
- * app-server 是 per-operator 长命 daemon,thread 没有空闲回收,于是切完模型后线程
- * 一直拿旧模型跑,表现为「chip 显示新模型、实际发旧模型」,直到 app / daemon 重启
- * (2026-09-11 实报:会话表已切到 deepseek-v4.1-flash,实际仍发已下架的
- * deepseek-v4-flash-vision-exp → 网关 `No available channel` 503)。
+ * `maker.setModel`),靠「下次 spawn 的 createOpts 带上」这条约定生效。但会话进程在
+ * Server 上常驻,模型是启动时定的,只要桌面这头的会话对象还活着,下次 send 就直接复用,
+ * 不会重新 spawn:
+ *   - Claude:cc-mgr 空闲回收(默认 30 分钟)杀掉进程后,下次发送由 Server 按启动参数
+ *     resume,用的仍是旧模型(2026-10-17 实报:闲置 48 分钟后切到 Haiku 5.5,回复仍由
+ *     Sonnet 5.5 给出,界面提示「本轮由 Sonnet 5.5 响应,而非所选的 Haiku 5.5」);
+ *   - Codex:app-server 是 per-operator 长命 daemon,thread 没有空闲回收(2026-09-11
+ *     实报:会话表已切到 deepseek-v4.1-flash,实际仍发已下架的 deepseek-v4-flash-vision-exp
+ *     → 网关 `No available channel` 503)。
  *
- * 修法不是把新模型热推给 thread(那要动 wire 契约、且有 turn 中途跨计费的隐患),
- * 而是在**派发那一刻**对一次账:线程模型与表里不一致就软关该会话,让它落到 SEND 的
- * lazy-create 分支按新模型重建 thread(`thread/start` 用新模型,或 `thread/resume`
- * 从磁盘 rollout 恢复历史,上下文不丢)。
+ * 修法不是把新模型热推给进程(热切实测不生效,且有 turn 中途跨计费的隐患),而是在
+ * **派发那一刻**对一次账:会话模型与表里不一致就软关该会话,让它落到 SEND 的
+ * lazy-create 分支按新模型重建(resume 从磁盘恢复历史,上下文不丢)。
  *
  * 只判「明确不一致」,判不了就维持现状 —— 重建是有代价的动作,不能凭一次读失败或
  * 口径不明的两个字符串就去关用户的会话。
@@ -33,7 +35,7 @@ const SERVER_DEFAULT_MODEL_SENTINEL = 'gpt-5';
  * 两个不同的模型,任何「点横等价」的归一化都会把它们误判成同一个 —— 而本判定一旦
  * 误判为「一致」,再也不会重建线程,用户切了模型却一直不生效。
  */
-export function normalizeCodexModelId(raw: string | null | undefined): string {
+export function normalizeSessionModelId(raw: string | null | undefined): string {
   if (typeof raw !== 'string') return '';
   let id = raw.trim().toLowerCase();
   if (!id) return '';
@@ -44,17 +46,17 @@ export function normalizeCodexModelId(raw: string | null | undefined): string {
 }
 
 /**
- * 活的 Codex thread 是否需要用「表里模型」重建。
+ * 活的会话是否需要用「表里模型」重建。
  *
  * 返回 `true` 才算明确不一致(且两边都是可比较的真实模型 id);任一为空、读不到、
  * 或任一侧是 `gpt-5` 哨兵 → `false`,调用方保持现状。
  */
-export function isCodexThreadModelStale(
+export function isSessionModelStale(
   liveModel: string | null | undefined,
   desiredModel: string | null | undefined,
 ): boolean {
-  const live = normalizeCodexModelId(liveModel);
-  const desired = normalizeCodexModelId(desiredModel);
+  const live = normalizeSessionModelId(liveModel);
+  const desired = normalizeSessionModelId(desiredModel);
   if (!live || !desired) return false;
   if (live === SERVER_DEFAULT_MODEL_SENTINEL || desired === SERVER_DEFAULT_MODEL_SENTINEL) {
     return false;

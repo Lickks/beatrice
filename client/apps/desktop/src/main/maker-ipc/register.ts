@@ -11542,7 +11542,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     readSessionExtraDirsFromDb,
     readSessionWorkingDirFromDb,
     readSessionModelFromDb,
-    // Codex 的「模型已切、线程还活着」对账(见 awb/codexThreadModelStale.ts);
+    // Codex 的「模型已切、线程还活着」对账(见 awb/sessionModelStale.ts);
     // 软关走与鉴权模式切换同一套抑制窗口,保住 worktree / 临时附件。
     closeSessionForModelReconcile: (sessionId) =>
       withRehydrateCloseSuppressed(sessionId, () => maker.closeSession(sessionId)),

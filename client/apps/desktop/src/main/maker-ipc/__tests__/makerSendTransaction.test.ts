@@ -2127,7 +2127,7 @@ describe('session-agent-switch handoff injection', () => {
     expect(bootstrapOpts.model).toBe('deepseek-v4-flash-vision-exp');
   });
 
-  describe('AWB/SSH Codex 会话「模型已切、线程还活着」对账', () => {
+  describe('AWB/SSH 会话「模型已切、会话还活着」对账(Claude / Codex)', () => {
     function awbLiveDeps(overrides: Partial<MakerSendTransactionDeps> = {}) {
       const live = createSession({
         workDir: 'awb://default',
@@ -2208,23 +2208,81 @@ describe('session-agent-switch handoff injection', () => {
       expect(live.send).toHaveBeenCalledTimes(1);
     });
 
-    it('Claude 的 AWB 会话不受影响(只有 Codex 走这条对账)', async () => {
+    it.each([
+      ['awb://default', 'awb'],
+      ['ssh://dev-box/home/me/proj', null],
+    ])('Claude 会话(%s)表里模型已换而进程还是旧的 → 软关重建,不再复用旧进程', async (workDir, remoteHostId) => {
       const live = createSession({
         agentKind: 'claude-code',
-        workDir: 'awb://default',
-        remoteHostId: 'awb',
-        model: 'deepseek-v4-flash-vision-exp',
+        workDir,
+        remoteHostId,
+        model: 'claude-sonnet-5-5',
       });
-      const { deps } = awbLiveDeps({ getSession: vi.fn(() => live) });
+      const { deps } = awbLiveDeps({
+        getSession: vi.fn(() => live),
+        readSessionModelFromDb: vi.fn(async () => 'claude-haiku-5-5'),
+      });
       const transaction = createMakerSendTransaction(deps);
 
       await transaction.sendToAgentAccepted(
         'session-1',
         'hi',
-        { agentKind: 'claude-code', workingDir: 'awb://default', model: 'deepseek-v4.1-flash' },
+        { agentKind: 'claude-code', workingDir: workDir, model: 'claude-haiku-5-5' },
         {},
       );
 
+      expect(deps.closeSessionForModelReconcile).toHaveBeenCalledWith('session-1');
+      expect(live.send).not.toHaveBeenCalled();
+      expect(deps.bootstrapSession).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(deps.bootstrapSession).mock.calls[0][0].model).toBe('claude-haiku-5-5');
+    });
+
+    it('Claude 会话模型一致(只差 [1m] 窗口标记) → 不重建,直接发给活会话', async () => {
+      const live = createSession({
+        agentKind: 'claude-code',
+        workDir: 'awb://default',
+        remoteHostId: 'awb',
+        model: 'claude-sonnet-5-5[1m]',
+      });
+      const { deps } = awbLiveDeps({
+        getSession: vi.fn(() => live),
+        readSessionModelFromDb: vi.fn(async () => 'claude-sonnet-5-5'),
+      });
+      const transaction = createMakerSendTransaction(deps);
+
+      await transaction.sendToAgentAccepted(
+        'session-1',
+        'hi',
+        { agentKind: 'claude-code', workingDir: 'awb://default', model: 'claude-sonnet-5-5' },
+        {},
+      );
+
+      expect(deps.closeSessionForModelReconcile).not.toHaveBeenCalled();
+      expect(deps.bootstrapSession).not.toHaveBeenCalled();
+      expect(live.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('本机 Claude 会话不做这层对账(local 切模型直接热切)', async () => {
+      const live = createSession({
+        agentKind: 'claude-code',
+        workDir: 'C:\\repo',
+        remoteHostId: null,
+        model: 'claude-sonnet-5-5',
+      });
+      const { deps } = awbLiveDeps({
+        getSession: vi.fn(() => live),
+        readSessionModelFromDb: vi.fn(async () => 'claude-haiku-5-5'),
+      });
+      const transaction = createMakerSendTransaction(deps);
+
+      await transaction.sendToAgentAccepted(
+        'session-1',
+        'hi',
+        { agentKind: 'claude-code', workingDir: 'C:\\repo', model: 'claude-haiku-5-5' },
+        {},
+      );
+
+      expect(deps.readSessionModelFromDb).not.toHaveBeenCalled();
       expect(deps.closeSessionForModelReconcile).not.toHaveBeenCalled();
       expect(live.send).toHaveBeenCalledTimes(1);
     });
