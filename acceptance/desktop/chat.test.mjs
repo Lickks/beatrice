@@ -227,7 +227,7 @@ test(acc.case('D-97', '会话的 Server 进程闲置被回收后再换模型发�
 });
 
 for (const kind of ['AWB', 'SSH']) {
-  test(acc.case('D-98', `agent 调 send_to_session 新建会话并指定另一个模型 → 建成功，新会话由该模型回复（Claude · ${kind} 项目）`), async () => {
+  test(acc.case('D-98', `agent 调 send_to_session 新建会话并指定另一个模型 → 建成功，新会话由该模型回复（Claude · ${kind} 项目）`), { timeout: 300_000 }, async () => {
     const n = await (await import('./desktop.mjs')).node();
     const turnsOf = async (model) => ((await n.must('operator_usage', { days: 1, slim: true })).daily_by_model ?? [])
       .filter((p) => p.model === model).reduce((a, p) => a + (p.turns ?? 0), 0);
@@ -235,22 +235,19 @@ for (const kind of ['AWB', 'SSH']) {
     const { id, q } = await askInNewSession('Claude', project, kind === 'AWB' ? {} : { worktree: null });
     await waitReply(q.answer);
     await waitSessionIdle(page, id);
-    const other = 'gpt-5.6-terra';
+    const before = await turnsOf('gpt-5.6-terra');
     const title = `acc-route-${Math.random().toString(36).slice(2, 8)}`;
-    const before = await turnsOf(other);
-    await sendChatMessage(page, `请调用 beatrice_helper 的 send_to_session 工具新建一个会话：不要填 target_session_id，title 填 ${title}，model 填 ${other}，message 填「请只回复 OK」。调用完成后只回复工具返回结果里 ok 字段的值。`);
-    const row = page.locator('[data-sidebar-session-row="true"]').filter({ hasText: title }).first();
-    try {
-      await row.waitFor({ timeout: 120_000 });
-      const newId = await row.getAttribute('data-session-id');
-      created.push(newId);
-      const deadline = Date.now() + 90_000;
-      let after = before;
-      while (Date.now() < deadline && (after = await turnsOf(other)) <= before) await page.waitForTimeout(1000);
-      assert.ok(after > before, `新会话应记在 ${other} 名下（Server 用量 ${before} → ${after}）`);
-    } finally {
-      await waitSessionIdle(page, id).catch(() => {});
-    }
+    await sendChatMessage(page, `请调用 beatrice_helper 的 send_to_session 工具新建一个会话：不要填 target_session_id，title 填 ${title}，model 填 chatgpt/gpt-5.6-terra，message 填「请只回复 OK」。调用完成后原样回复工具返回的完整 JSON。`);
+    // 回复里带着新会话的 id；SSH 项目的会话行折在项目组里，侧栏上找不到，所以从回复里取。
+    const reply = page.getByText(new RegExp(`"target_session_id":"[0-9a-f-]{36}"`)).first();
+    await reply.waitFor({ timeout: 120_000 });
+    const text = await reply.innerText();
+    assert.match(text, /"ok":true/, `新建会话应成功：${text.slice(0, 300)}`);
+    created.push(text.match(/"target_session_id":"([0-9a-f-]{36})"/)[1]);
+    const deadline = Date.now() + 90_000;
+    let after = before;
+    while (Date.now() < deadline && (after = await turnsOf('gpt-5.6-terra')) <= before) await page.waitForTimeout(2000);
+    assert.ok(after > before, `新会话应记在 gpt-5.6-terra 名下（Server 用量 ${before} → ${after}）`);
   });
 }
 
