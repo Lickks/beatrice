@@ -120,6 +120,7 @@
     },
     "tabs": {
       "general": "General",
+      "appearance": "Appearance",
       "billing": "Usage and billing",
       "usage": "Usage history",
       "personalization": "Personalization",
@@ -430,6 +431,7 @@
     "appearance": {
       "title": "Appearance",
       "modeLabel": "Appearance Mode",
+      "sidebarAndPanels": "Sidebar & panels",
       "themeLabel": "Theme",
       "themeAriaLabel": "Theme selection",
       "localBadge": "(Local)",
@@ -456,6 +458,7 @@
       },
       "font": {
         "reset": "Reset to default",
+        "title": "Fonts",
         "defaultPreset": "Default",
         "presets": "Presets",
         "custom": "Custom",
@@ -508,8 +511,12 @@
           "terminal": "$ echo \"Terminal font preview\"\nTerminal font preview\n0123456789 0O 1lI"
         }
       },
-      "missingLightNotice": "{{name}} has no light variant; showing its dark variant instead.",
-      "missingDarkNotice": "{{name}} has no dark variant; showing its light variant instead.",
+      "singleVariant": {
+        "lightOnly": "Light only",
+        "darkOnly": "Dark only",
+        "lightNotice": "{{name}} only has a light variant, so the appearance mode stays light. Your choice comes back when you switch themes.",
+        "darkNotice": "{{name}} only has a dark variant, so the appearance mode stays dark. Your choice comes back when you switch themes."
+      },
       "theme": {
         "light": "Light",
         "dark": "Dark",

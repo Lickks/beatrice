@@ -9,7 +9,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { TAB_IDS, isSettingsTab } from '@/lib/tabLabels';
 import type { SettingsTab } from '@/lib/tabLabels';
 import { SettingsSidebarNav } from './SettingsSidebarNav';
-import { resolveSettingsSearchEntry } from './settingsSearchCatalog';
+import { isLegacyAppearanceDeepLink, resolveSettingsSearchEntry } from './settingsSearchCatalog';
 import { SettingsSearchNavigationContext } from './SettingsSearchNavigation';
 import type { SettingsSearchContext } from './settingsSearchTypes';
 import { useSettingsSectionTarget } from './useSettingsSectionTarget';
@@ -76,6 +76,7 @@ export function SettingsView() {
     getLastWorkingDir,
   );
   const rawTab = searchParams.get('tab');
+  const rawSection = searchParams.get('section');
   const canAccessBilling = canAccessBillingSettings({
     mode,
     membershipKind: user?.membershipKind ?? null,
@@ -103,8 +104,10 @@ export function SettingsView() {
     if (raw === 'billing' && (!canAccessBilling || productHiddenTabs.has('billing'))) return 'general';
     // 用量历史读 Server 用量，只在 AWB 产品模式下有数据源。
     if (raw === 'usage' && !isAwbProductModeEnabled()) return 'general';
+    // legacy 深链:外观设置原在「通用」、回复动效原在「个性化」,旧 section 深链落到「外观」。
+    if (isLegacyAppearanceDeepLink(raw, rawSection)) return 'appearance';
     return isSettingsTab(raw) ? raw : 'general';
-  }, [canAccessBilling, productHiddenTabs, rawTab]);
+  }, [canAccessBilling, productHiddenTabs, rawSection, rawTab]);
 
   useEffect(() => {
     if (rawTab !== 'billing' || canAccessBilling) return;
@@ -305,11 +308,6 @@ export function SettingsView() {
                   <UserProfileCard />
                 </section>
 
-                {/* Section — Appearance (py 18) */}
-                <section id="settings-search-target-general-appearance" className="py-[18px]" aria-label={t('settings.sections.appearance')}>
-                  <AppearanceSection />
-                </section>
-
                 {/* Section — Language (py 18) */}
                 <section id="settings-search-target-general-language" className="py-[18px]" aria-label={t('settings.sections.language')}>
                   <LanguageSection />
@@ -413,6 +411,22 @@ export function SettingsView() {
               </div>
             )}
 
+            {activeTab === 'appearance' && (
+              <div
+                role="tabpanel"
+                id="settings-panel-appearance"
+                aria-labelledby="settings-tab-appearance"
+              >
+                <section className="pb-[18px]" aria-label={t('settings.sections.appearance')}>
+                  <AppearanceSection />
+                </section>
+                {/* 流式输出淡入动效开关(默认开;reduced-motion 时无条件关);与外观各节同为 36px 节距 */}
+                <section id="settings-search-target-appearance-stream-fade" className="pt-[18px] pb-[18px]" aria-label={t('settings.sections.streamFade')}>
+                  <StreamFadeSection />
+                </section>
+              </div>
+            )}
+
             {activeTab === 'personalization' && (
               <div
                 role="tabpanel"
@@ -448,10 +462,6 @@ export function SettingsView() {
                 {/* 消息流链接/HTML 文件左键的默认打开位置(内置侧边栏 / 系统浏览器) */}
                 <section id="settings-search-target-personalization-link-open" className="pb-[18px]" aria-label={t('settings.sections.linkOpen')}>
                   <LinkOpenSection />
-                </section>
-                {/* 流式输出淡入动效开关(默认开;reduced-motion 时无条件关) */}
-                <section id="settings-search-target-personalization-stream-fade" className="pb-[18px]" aria-label={t('settings.sections.streamFade')}>
-                  <StreamFadeSection />
                 </section>
                 {/* "小技巧" section —— TipsSection 内部把多个功能性 cell
                     (SilentEncryptedRetryCell / ChatEmbeddingCell) 装在一个共享灰底 container,

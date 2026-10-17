@@ -120,6 +120,7 @@
     },
     "tabs": {
       "general": "일반",
+      "appearance": "외관",
       "billing": "사용량 및 결제",
       "usage": "사용 기록",
       "personalization": "개인화",
@@ -421,6 +422,7 @@
     "appearance": {
       "title": "외관",
       "modeLabel": "표시 모드",
+      "sidebarAndPanels": "사이드바 및 패널",
       "themeLabel": "테마",
       "themeAriaLabel": "테마 선택",
       "localBadge": "(로컬)",
@@ -447,6 +449,7 @@
       },
       "font": {
         "reset": "기본값으로 재설정",
+        "title": "글꼴",
         "defaultPreset": "기본값",
         "presets": "프리셋",
         "custom": "사용자 지정",
@@ -499,8 +502,12 @@
           "terminal": "$ echo \"터미널 글꼴 미리보기\"\n터미널 글꼴 미리보기\n0123456789 0O 1lI"
         }
       },
-      "missingLightNotice": "{{name}} 테마는 라이트 변형을 제공하지 않아 다크 변형을 표시했습니다.",
-      "missingDarkNotice": "{{name}} 테마는 다크 변형을 제공하지 않아 라이트 변형을 표시했습니다.",
+      "singleVariant": {
+        "lightOnly": "라이트 전용",
+        "darkOnly": "다크 전용",
+        "lightNotice": "{{name}} 테마는 라이트 변형만 있어 표시 모드가 라이트로 고정됩니다. 다른 테마로 바꾸면 선택한 설정으로 돌아갑니다.",
+        "darkNotice": "{{name}} 테마는 다크 변형만 있어 표시 모드가 다크로 고정됩니다. 다른 테마로 바꾸면 선택한 설정으로 돌아갑니다."
+      },
       "theme": {
         "light": "라이트",
         "dark": "다크",

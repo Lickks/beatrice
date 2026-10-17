@@ -16,6 +16,7 @@ import {
   Mic,
   MonitorCog,
   MonitorSmartphone,
+  Palette,
   Settings2,
   Sparkles,
   UserRound,
@@ -34,6 +35,7 @@ const NAV_ITEM_ACTIVE_CLASS =
 
 const TAB_ICON: Record<SettingsTab, ComponentType<LucideProps>> = {
   general: Settings2,
+  appearance: Palette,
   billing: CircleDollarSign,
   usage: ChartColumn,
   personalization: Sparkles,

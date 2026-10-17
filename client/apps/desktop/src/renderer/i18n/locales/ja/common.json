@@ -120,6 +120,7 @@
     },
     "tabs": {
       "general": "一般",
+      "appearance": "外観",
       "billing": "使用量と請求",
       "usage": "使用履歴",
       "personalization": "パーソナライズ",
@@ -421,6 +422,7 @@
     "appearance": {
       "title": "外観",
       "modeLabel": "表示モード",
+      "sidebarAndPanels": "サイドバーとパネル",
       "themeLabel": "テーマ",
       "themeAriaLabel": "テーマの選択",
       "localBadge": "(ローカル)",
@@ -447,6 +449,7 @@
       },
       "font": {
         "reset": "デフォルトに戻す",
+        "title": "フォント",
         "defaultPreset": "デフォルト",
         "presets": "プリセット",
         "custom": "カスタム",
@@ -499,8 +502,12 @@
           "terminal": "$ echo \"ターミナルのフォントプレビュー\"\nターミナルのフォントプレビュー\n0123456789 0O 1lI"
         }
       },
-      "missingLightNotice": "{{name}} はライトバリアントを提供していないため、ダークバリアントを表示しています。",
-      "missingDarkNotice": "{{name}} はダークバリアントを提供していないため、ライトバリアントを表示しています。",
+      "singleVariant": {
+        "lightOnly": "ライトのみ",
+        "darkOnly": "ダークのみ",
+        "lightNotice": "{{name}} はライトバリアントのみのため、表示モードはライトに固定されます。ほかのテーマに切り替えると、選んだ設定に戻ります。",
+        "darkNotice": "{{name}} はダークバリアントのみのため、表示モードはダークに固定されます。ほかのテーマに切り替えると、選んだ設定に戻ります。"
+      },
       "theme": {
         "light": "ライト",
         "dark": "ダーク",
@@ -577,7 +584,7 @@
         "reset": "初期レイアウトに戻す",
         "resetSuccess": "パネルレイアウトを初期状態に戻しました",
         "resetFailed": "パネルレイアウトを初期状態に戻せませんでした",
-        "saved": "パネル位置を保存しました。設定 → 外観から初期レイアウトに戻せます。",
+        "saved": "パネル位置を保存しました。［設定 → 外観］で初期レイアウトに戻せます。",
         "saveFailed": "パネル位置を保存できませんでした"
       }
     },

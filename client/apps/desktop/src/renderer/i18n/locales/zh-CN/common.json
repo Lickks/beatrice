@@ -120,6 +120,7 @@
     },
     "tabs": {
       "general": "通用",
+      "appearance": "外观",
       "billing": "用量和计费",
       "usage": "用量历史",
       "personalization": "个性化",
@@ -430,6 +431,7 @@
     "appearance": {
       "title": "外观",
       "modeLabel": "显示模式",
+      "sidebarAndPanels": "侧边栏与面板",
       "themeLabel": "主题",
       "themeAriaLabel": "主题选择",
       "localBadge": "(本地)",
@@ -456,6 +458,7 @@
       },
       "font": {
         "reset": "恢复默认",
+        "title": "字体",
         "defaultPreset": "默认",
         "presets": "预设",
         "custom": "自定义",
@@ -508,8 +511,12 @@
           "terminal": "$ echo \"终端字体预览\"\n终端字体预览\n0123456789 0O 1lI"
         }
       },
-      "missingLightNotice": "{{name}} 主题没有提供浅色方案，已显示其深色方案。",
-      "missingDarkNotice": "{{name}} 主题没有提供深色方案，已显示其浅色方案。",
+      "singleVariant": {
+        "lightOnly": "仅浅色",
+        "darkOnly": "仅深色",
+        "lightNotice": "{{name}} 只有浅色方案，显示模式固定为浅色；换成其他主题后恢复你的选择。",
+        "darkNotice": "{{name}} 只有深色方案，显示模式固定为深色；换成其他主题后恢复你的选择。"
+      },
       "theme": {
         "light": "浅色",
         "dark": "深色",
@@ -586,7 +593,7 @@
         "reset": "恢复默认布局",
         "resetSuccess": "已恢复默认面板布局",
         "resetFailed": "无法恢复默认面板布局",
-        "saved": "面板位置已保存；可在“设置 → 外观”中恢复默认布局",
+        "saved": "面板位置已保存；可在“设置 → 外观”恢复默认布局",
         "saveFailed": "无法保存面板位置"
       }
     },
