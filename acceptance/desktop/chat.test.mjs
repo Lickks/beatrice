@@ -199,6 +199,33 @@ for (const kind of ['AWB', 'SSH']) {
   });
 }
 
+test(acc.case('D-97', '会话的 Server 进程闲置被回收后再换模型发消息，回复由刚选的模型给出（Claude · AWB 项目）'), async () => {
+  const { node, admin } = await import('./desktop.mjs');
+  const n = await node();
+  const turnsOf = async (model) => ((await n.must('operator_usage', { days: 1, slim: true })).daily_by_model ?? [])
+    .filter((p) => p.model === model).reduce((a, p) => a + (p.turns ?? 0), 0);
+  const { id, q } = await askInNewSession('Claude');
+  await waitReply(q.answer);
+  await waitSessionIdle(page, id);
+  // 模拟 Server 闲置回收：只杀这个会话在节点上的 Claude 进程，桌面这头的会话对象还在。
+  const { sessions = [] } = await admin('admin_operator_node_session_list', { name: 'marcus' });
+  const serverSession = sessions.find((s) => s.title === id);
+  assert.ok(serverSession, `Server 上找不到标题为 ${id} 的会话`);
+  const { nodes = [] } = await admin('admin_node_list');
+  await admin('admin_node_session_stop', { node_id: nodes[0].id, session_id: serverSession.id });
+  const other = 'gpt-5.6-terra';
+  const before = await turnsOf(other);
+  await chooseModel(page, other);
+  const next = question();
+  await sendChatMessage(page, next.text);
+  await waitReply(next.answer);
+  await waitSessionIdle(page, id);
+  const deadline = Date.now() + 20_000;
+  let after = before;
+  while (Date.now() < deadline && (after = await turnsOf(other)) <= before) await page.waitForTimeout(1000);
+  assert.ok(after > before, `进程被收走后切到 ${other} 发的这条应记在 ${other} 名下（Server 用量 ${before} → ${after}）`);
+});
+
 for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
   test(acc.case('D-30', `工作区外的新文件右键在侧边栏文件浏览器中打开（${kind} 项目）`), gate, async () => {
     const n = await (await import('./desktop.mjs')).node();
