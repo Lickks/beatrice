@@ -250,6 +250,32 @@ for (const kind of ['AWB', 'SSH']) {
   });
 }
 
+test(acc.case('D-99', 'agent 调 send_to_session 新建会话不填 title → 侧栏标题换成辅助模型起的标题（Claude · AWB 项目）'), { timeout: 300_000 }, async () => {
+  const { id, q } = await askInNewSession('Claude');
+  await waitReply(q.answer);
+  await waitSessionIdle(page, id);
+  const opening = '请你接手下面这件事';
+  const handoff = `${opening}：只回复一个词 OK，不要调用任何工具，也不要解释。`;
+  await sendChatMessage(page, `请调用 beatrice_helper 的 send_to_session 工具新建一个会话：不要填 target_session_id，不要填 title，message 一字不改地填「${handoff}」。调用完成后原样回复工具返回的完整 JSON。`);
+  const reply = page.getByText(new RegExp(`"target_session_id":"[0-9a-f-]{36}"`)).first();
+  await reply.waitFor({ timeout: 120_000 });
+  const text = await reply.innerText();
+  assert.match(text, /"ok":true/, `新建会话应成功：${text.slice(0, 300)}`);
+  const newId = text.match(/"target_session_id":"([0-9a-f-]{36})"/)[1];
+  created.push(newId);
+  // 先是交接说明第一行做占位，辅助模型返回后换成它起的标题。
+  const row = sessionRow(page, newId);
+  await row.waitFor({ timeout: 30_000 });
+  const deadline = Date.now() + 90_000;
+  let shown = '';
+  while (Date.now() < deadline) {
+    shown = (await row.innerText().catch(() => '')).trim();
+    if (shown && !shown.includes(opening) && !shown.includes('New Maker')) break;
+    await page.waitForTimeout(1000);
+  }
+  assert.ok(shown && !shown.includes(opening) && !shown.includes('New Maker'), `侧栏标题应换成辅助模型起的标题，实际：${shown}`);
+});
+
 for (const [kind, gate] of [['AWB', {}], ['SSH', weekly]]) {
   test(acc.case('D-30', `工作区外的新文件右键在侧边栏文件浏览器中打开（${kind} 项目）`), gate, async () => {
     const n = await (await import('./desktop.mjs')).node();
