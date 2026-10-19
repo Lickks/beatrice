@@ -2,7 +2,7 @@
  * sqlite-vec 扩展加载器。
  *
  * 职责：
- *   - 拼出 win32-x64/vec0.dll 路径（桌面端只发 win32-x64）
+ *   - 拼出 <platform>-<arch>/vec0.{dll,so} 路径
  *   - dev:  __dirname 上跳两级找 native/sqlite-vec/（和 drizzle 路径约定一致）
  *   - prod: process.resourcesPath/app.asar.unpacked/native/sqlite-vec/
  *   - 成功加载后跑 vec_version() 拿版本号并缓存结果
@@ -31,9 +31,9 @@ export interface SqliteVecLoadResult {
 /** module-level state: 最近一次加载结果 */
 let _lastResult: SqliteVecLoadResult | null = null;
 
-/** 随包分发的 sqlite-vec 扩展只有 win32-x64 一份。 */
-const SQLITE_VEC_PLATFORM_DIR = 'win32-x64';
-const SQLITE_VEC_LIB_FILENAME = 'vec0.dll';
+/** 随包分发的 sqlite-vec 扩展:win32-x64/vec0.dll 或 linux-x64/vec0.so。 */
+const SQLITE_VEC_PLATFORM_DIR = `${process.platform}-${process.arch}`;
+const SQLITE_VEC_LIB_FILENAME = process.platform === 'linux' ? 'vec0.so' : 'vec0.dll';
 
 /**
  * 解析 vec0 扩展库绝对路径。

@@ -32,20 +32,19 @@ import {
 
 const _require = createRequire(__filename);
 
-// ── 目标平台:Windows x64 ────────────────────────────────────────────────────
-// 桌面端只发 Windows x64(macOS / Linux 的打包链路已退役)。这里写成常量而不是从
-// --platform/--arch 或宿主 process.platform 推断:forge.config 在 start / package /
-// make 三种命令下都会被加载,任何一处漂到别的平台都要当场炸,而不是打出一个在
-// 目标机上起不来的包。assertWindowsX64Target 是这道闸门。
-const targetPlatform = 'win32';
+// ── 目标平台:Windows x64 / Linux x64 ────────────────────────────────────────
+// 正式发版只发 Windows x64;Linux x64 是 1.4.0 的一次性打包(task/linux-1.4.0 分支)。
+// 目标平台跟随宿主:Windows 上打 win32-x64,Linux 上打 linux-x64,不交叉打包。
+const targetPlatform = process.platform === 'linux' ? 'linux' : 'win32';
+const isLinuxTarget = targetPlatform === 'linux';
 const targetArch = 'x64';
 const TARGET_KEY = `${targetPlatform}-${targetArch}`;
 
-function assertWindowsX64Target(platform: string, arch: string): void {
+function assertPackageTarget(platform: string, arch: string): void {
   if (platform !== targetPlatform || arch !== targetArch) {
     throw new Error(
       `[forge] 本仓桌面端只支持 ${TARGET_KEY} 打包,收到 ${platform}-${arch}。` +
-        'macOS / Linux 与其它架构的打包链路已从 forge.config.ts 移除。',
+        '打包目标跟随宿主平台,不支持交叉打包。',
     );
   }
 }
@@ -232,7 +231,9 @@ const NATIVE_RUNTIME_DEPS = [
  * @parcel/watcher 的 prebuilt 二进制按 platform-arch 拆进独立子包, 主包运行时按
  * process.platform/arch 动态 require。桌面端只打 Windows x64, 所以只带这一个子包。
  */
-const PARCEL_WATCHER_PLATFORM_PKG = '@parcel/watcher-win32-x64';
+const PARCEL_WATCHER_PLATFORM_PKG = isLinuxTarget
+  ? '@parcel/watcher-linux-x64-glibc'
+  : '@parcel/watcher-win32-x64';
 
 /**
  * sharp 的 prebuilt 二进制按 platform-arch 拆进 @img/sharp-{platform}-{arch}。
@@ -241,7 +242,9 @@ const PARCEL_WATCHER_PLATFORM_PKG = '@parcel/watcher-win32-x64';
  * 一起塞在 @img/sharp-win32-x64/lib/ 里, 所以只带主包这一个就够了。
  * (asar.unpack 规则需要单独覆盖这个 dir, 见 packagerConfig.asar 注释。)
  */
-const SHARP_PLATFORM_PKGS = ['@img/sharp-win32-x64'];
+const SHARP_PLATFORM_PKGS = isLinuxTarget
+  ? ['@img/sharp-linux-x64', '@img/sharp-libvips-linux-x64']
+  : ['@img/sharp-win32-x64'];
 
 // Locate a package's directory on disk. Some packages ship a strict `exports`
 // map that hides the obvious resolve targets:
@@ -309,6 +312,8 @@ function copyRuntimeDependencyTrees(deps: readonly string[], destModules: string
 }
 
 function resolveCachedElectronZipDir(version: string, arch: string): string | undefined {
+  // Linux 由 @electron/get 自己读写 ~/.cache/electron。
+  if (isLinuxTarget) return undefined;
   // 只在 Windows 上查 electron 的 zip 缓存(路径是 Windows 的 AppData 布局,
   // 目标平台就是 win32,没有别的分支)。
   const fileName = `electron-v${version}-win32-${arch}.zip`;
@@ -345,14 +350,15 @@ function copyAgentIslandSounds(buildPath: string): void {
  * 展開後パス:    app.asar.unpacked/native/sqlite-vec/win32-x64/vec0.dll
  */
 function copySqliteVecBinary(buildPath: string): void {
-  const src = path.join(__dirname, 'native', 'sqlite-vec', TARGET_KEY, 'vec0.dll');
+  const file = isLinuxTarget ? 'vec0.so' : 'vec0.dll';
+  const src = path.join(__dirname, 'native', 'sqlite-vec', TARGET_KEY, file);
   if (!fs.existsSync(src)) {
     throw new Error(`[forge:afterCopy] sqlite-vec binary not found at ${src}`);
   }
   const dst = path.join(buildPath, 'native', 'sqlite-vec', TARGET_KEY);
   fs.mkdirSync(dst, { recursive: true });
-  fs.copyFileSync(src, path.join(dst, 'vec0.dll'));
-  console.log(`[forge:afterCopy] sqlite-vec ${TARGET_KEY}/vec0.dll -> ${dst}`);
+  fs.copyFileSync(src, path.join(dst, file));
+  console.log(`[forge:afterCopy] sqlite-vec ${TARGET_KEY}/${file} -> ${dst}`);
 }
 
 function bundleNativeDeps(buildPath: string): void {
@@ -398,13 +404,25 @@ async function rebuildNativeDepsInPackage(
   console.log(
     `[forge:afterCopy] rebuilding native modules (better-sqlite3, node-pty) for Electron ${electronVersion} (${arch})...`,
   );
-  await electronRebuild({
-    buildPath,
-    electronVersion,
-    arch,
-    force: true,
-    onlyModules: ['better-sqlite3', 'node-pty'],
-  });
+  // Linux 打包机没有 C/C++ 工具链,改用随分支入库的预编译件:
+  //   - better_sqlite3.node:官方 better-sqlite3-v12.11.1-electron-v146-linux-x64
+  //   - pty.node:N-API 模块(与 Electron ABI 无关),Debian 12 容器里编译
+  // 两者 glibc 要求均 <= 2.34。换 Electron 大版本或这两个包的版本要重新取。
+  if (isLinuxTarget) {
+    for (const [mod, file] of [['better-sqlite3', 'better_sqlite3.node'], ['node-pty', 'pty.node']]) {
+      const releaseDir = path.join(buildPath, 'node_modules', mod, 'build', 'Release');
+      fs.mkdirSync(releaseDir, { recursive: true });
+      fs.copyFileSync(path.join(__dirname, 'native', 'linux-x64', mod, file), path.join(releaseDir, file));
+    }
+  } else {
+    await electronRebuild({
+      buildPath,
+      electronVersion,
+      arch,
+      force: true,
+      onlyModules: ['better-sqlite3', 'node-pty'],
+    });
+  }
   const sqliteNative = path.join(
     buildPath,
     'node_modules',
@@ -444,9 +462,9 @@ async function rebuildNativeDepsInPackage(
 const isDev = process.env.NODE_ENV !== 'production' && !process.argv.includes('make') && !process.argv.includes('package');
 // 桌面端是 Windows 应用:NSIS 安装器、AUMID、cindy-updater.exe、node-pty 的
 // winpty/conpty 都只有在 Windows 宿主上才成立。别在别的系统上加载这份配置。
-if (process.platform !== 'win32') {
+if (process.platform !== 'win32' && process.platform !== 'linux') {
   throw new Error(
-    `[forge] 桌面端只在 Windows 上打包(当前宿主 ${process.platform});macOS / Linux 的打包链路已移除。`,
+    `[forge] 桌面端只在 Windows / Linux 上打包(当前宿主 ${process.platform})。`,
   );
 }
 
@@ -664,7 +682,7 @@ function signPackagedExes(buildPath: string): void {
  * 过一遍 ensure:标记命中则快速跳过,缺失/不匹配/仍是旧二进制或 LFS pointer 则刷新。
  */
 function stageRipgrep(): void {
-  const file = 'rg.exe';
+  const file = isLinuxTarget ? 'rg' : 'rg.exe';
   const src = path.join(__dirname, '..', 'ripgrep-bin', TARGET_KEY, file);
   const destDir = path.join(__dirname, 'resources', 'tools', 'ripgrep');
   const dest = path.join(destDir, file);
@@ -692,11 +710,11 @@ function stageRipgrep(): void {
 function extraResourcesForTarget(): string[] {
   return [
     // cindy-updater.exe:Rust + Tauri 产出,由 buildCindyUpdater 在 prePackage 阶段
-    // 构建并写入 resources/。
-    `resources/${UPDATER_EXE}`,
-    // 更新器的 app-local VC++ Runtime(vcruntime140*.dll + manifest/NOTICE),
-    // prePackage 先按 manifest 校验 sha256 再打包。
-    `resources/${WINDOWS_UPDATER_RUNTIME_DIRECTORY}`,
+    // 构建并写入 resources/。更新器的 app-local VC++ Runtime(vcruntime140*.dll +
+    // manifest/NOTICE),prePackage 先按 manifest 校验 sha256 再打包。Linux 包没有热更新。
+    ...(isLinuxTarget
+      ? []
+      : [`resources/${UPDATER_EXE}`, `resources/${WINDOWS_UPDATER_RUNTIME_DIRECTORY}`]),
     'resources/icon.png',
     'resources/chibi',
     'resources/cindy-source.json',
@@ -808,7 +826,7 @@ const config: ForgeConfig = {
     // 到 asar 外才能被 spawn / 动态加载。AutoUnpackNativesPlugin 只 unpack .node,
     // 所以这里显式覆盖 sharp / loudness / node-pty 整个目录。
     // AutoUnpackNativesPlugin 的 .node 规则会以 ',' 拼接到这条后面。
-    asar: { unpack: '**/{@img/sharp-win32-x64,loudness,native/sqlite-vec,node-pty}/**' },
+    asar: { unpack: '**/{@img/sharp-win32-x64,@img/sharp-linux-x64,@img/sharp-libvips-linux-x64,loudness,native/sqlite-vec,node-pty}/**' },
     // 打包名(out 目录 / exe / 安装目录名 / 显示名基名)按区域派生:cn/global
     // 'Cindy'(2026-07-26 显示名统一)/ dev 'CindyDev'(显式设值防 packager 回落
     // package.json productName 让 dev 与正式包撞名)。
@@ -875,7 +893,7 @@ const config: ForgeConfig = {
       (buildPath, electronVersion, platform, arch, callback) => {
         (async () => {
           try {
-            assertWindowsX64Target(platform, arch);
+            assertPackageTarget(platform, arch);
             bundleNativeDeps(buildPath);
             await rebuildNativeDepsInPackage(buildPath, electronVersion, arch);
             copySqliteVecBinary(buildPath);
@@ -893,15 +911,17 @@ const config: ForgeConfig = {
     // Builds cindy-updater.exe before electron-packager copies resources/ into
     // the package — guarantees the shipped updater matches HEAD.
     prePackage: async (_forgeConfig, platform, arch) => {
-      assertWindowsX64Target(platform, arch);
+      assertPackageTarget(platform, arch);
       stageCindySourceMetadata();
-      const runtimeManifest = validateBundledWindowsUpdaterRuntime(
-        path.join(__dirname, 'resources'),
-      );
-      console.log(
-        `[forge:prePackage] verified Windows updater app-local Runtime ${runtimeManifest.version} x64`,
-      );
-      buildCindyUpdater();
+      if (!isLinuxTarget) {
+        const runtimeManifest = validateBundledWindowsUpdaterRuntime(
+          path.join(__dirname, 'resources'),
+        );
+        console.log(
+          `[forge:prePackage] verified Windows updater app-local Runtime ${runtimeManifest.version} x64`,
+        );
+        buildCindyUpdater();
+      }
       stageRipgrep();
     },
     // packaged dir 产出后、makers 跑之前签内部 .exe。这样 NSIS 包出来的
@@ -910,7 +930,7 @@ const config: ForgeConfig = {
     postPackage: async (_forgeConfig, opts) => {
       try {
         for (const buildPath of opts.outputPaths) {
-          assertWindowsX64Target(opts.platform, opts.arch);
+          assertPackageTarget(opts.platform, opts.arch);
           const noticeName = stagePackagedThirdPartyNotices(buildPath);
           console.log(`[forge:postPackage] staged ${noticeName} + restricted component disclosure`);
           signPackagedExes(buildPath);

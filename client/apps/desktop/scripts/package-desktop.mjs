@@ -7,8 +7,8 @@
 // 全程不写 OSS/CDN;发布(上传、update manifest、canary/stable)由后续的
 // publish 侧脚本读 build-info.json 接手。
 //
-// 目标平台固定为 Windows x64:macOS / Linux 的打包链路已退役,--platform /
-// --arch 只为「显式确认目标」而留,传别的值一律报错退出。
+// 目标平台跟随宿主:Windows 上打 win32-x64(正式发版);Linux 上打 linux-x64
+// (1.4.0 一次性打包,产出 tar.gz + deb,无热更新)。不支持交叉打包。
 //
 // 用法:
 //   node scripts/package-desktop.mjs [options]
@@ -245,7 +245,8 @@ function runForgeMake({ region, version, noSign }) {
   // resolveBunInvocation(Windows 上 bun 可能只有 .cmd/.ps1 垫片,不走 shell 时
   // Node 不认 PATHEXT);helper 用环境变量传参,路径里的元字符同样不会被展开。
   const bunMake = resolveBunInvocation(
-    ['run', '--cwd', DESKTOP_ROOT, 'electron-forge', 'make', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
+    // Linux 只要应用目录,tar.gz / deb 由 finishLinux 自己出,不走 forge makers。
+    ['run', '--cwd', DESKTOP_ROOT, 'electron-forge', TARGET_PLATFORM === 'linux' ? 'package' : 'make', '--platform', TARGET_PLATFORM, '--arch', TARGET_ARCH],
     { bunExecPath: usableBunExecPath(process.env.npm_execpath, (target) => fs.existsSync(target)) },
   );
   execFileSync(bunMake.command, bunMake.args, {
@@ -397,6 +398,87 @@ async function finishWindows({ artifactDir, baseName, versionless, allowUnsigned
   return { files, signing: { installerSigned, internalExesSigned: Boolean(winSignCmd) } };
 }
 
+// Electron 在 Debian 系上的运行时依赖(与 electron-installer-debian 的默认清单一致)。
+const LINUX_DEB_DEPENDS = [
+  'libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils',
+  'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'libgbm1', 'libasound2', 'libdrm2',
+];
+
+function finishLinux({ artifactDir, baseName, version, region }) {
+  const appName = packagedAppName(region);
+  const packagedDir = path.join(DESKTOP_ROOT, 'out', `${appName}-${TARGET_PLATFORM_KEY}`);
+  const files = [];
+
+  console.log('==> Creating tar.gz from packaged app...');
+  const tarPath = path.join(artifactDir, `${baseName}-${TARGET_PLATFORM_KEY}.tar.gz`);
+  execFileSync('tar', [
+    'czf', tarPath, '--owner=0', '--group=0',
+    '-C', path.dirname(packagedDir), path.basename(packagedDir),
+  ], { stdio: 'inherit' });
+  files.push(fileEntry('archive', tarPath));
+
+  console.log('==> Creating deb...');
+  const pkgName = appName.toLowerCase();
+  const installDir = `/opt/${appName}`;
+  const stage = path.join(DESKTOP_ROOT, 'out', 'deb-stage');
+  fs.rmSync(stage, { recursive: true, force: true });
+  fs.mkdirSync(path.join(stage, 'DEBIAN'), { recursive: true });
+  fs.cpSync(packagedDir, path.join(stage, installDir.slice(1)), { recursive: true, verbatimSymlinks: true });
+  fs.mkdirSync(path.join(stage, 'usr', 'bin'), { recursive: true });
+  fs.symlinkSync(`${installDir}/${appName}`, path.join(stage, 'usr', 'bin', pkgName));
+  const iconDir = path.join(stage, 'usr', 'share', 'icons', 'hicolor', '512x512', 'apps');
+  fs.mkdirSync(iconDir, { recursive: true });
+  fs.copyFileSync(path.join(DESKTOP_ROOT, 'resources', 'icon.png'), path.join(iconDir, `${pkgName}.png`));
+  const appsDir = path.join(stage, 'usr', 'share', 'applications');
+  fs.mkdirSync(appsDir, { recursive: true });
+  fs.writeFileSync(path.join(appsDir, `${pkgName}.desktop`), [
+    '[Desktop Entry]',
+    `Name=${appName}`,
+    `Exec=${installDir}/${appName} %U`,
+    `Icon=${pkgName}`,
+    'Type=Application',
+    'Terminal=false',
+    'Categories=Development;',
+    `StartupWMClass=${appName}`,
+    'MimeType=x-scheme-handler/beatrice;x-scheme-handler/cindy;x-scheme-handler/xdt-maker;',
+    '',
+  ].join('\n'));
+  const installedKb = Number(execFileSync('du', ['-sk', stage], { encoding: 'utf8' }).split('\t')[0]);
+  fs.writeFileSync(path.join(stage, 'DEBIAN', 'control'), [
+    `Package: ${pkgName}`,
+    `Version: ${version}`,
+    'Architecture: amd64',
+    'Maintainer: XD Inc.',
+    `Installed-Size: ${installedKb}`,
+    `Depends: ${LINUX_DEB_DEPENDS.join(', ')}`,
+    'Section: devel',
+    'Priority: optional',
+    `Description: ${appName} desktop client`,
+    '',
+  ].join('\n'));
+  // chrome-sandbox 必须 root 拥有 + setuid,否则内核禁用非特权 userns 时 Electron 起不来。
+  fs.writeFileSync(path.join(stage, 'DEBIAN', 'postinst'), [
+    '#!/bin/sh',
+    'set -e',
+    `chown root:root '${installDir}/chrome-sandbox'`,
+    `chmod 4755 '${installDir}/chrome-sandbox'`,
+    'command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true',
+    'command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q /usr/share/icons/hicolor || true',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  fs.writeFileSync(path.join(stage, 'DEBIAN', 'postrm'), [
+    '#!/bin/sh',
+    'command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const debPath = path.join(artifactDir, `${baseName}-amd64.deb`);
+  execFileSync('dpkg-deb', ['--root-owner-group', '-Zxz', '--build', stage, debPath], { stdio: 'inherit' });
+  fs.rmSync(stage, { recursive: true, force: true });
+  files.push(fileEntry('installer', debPath));
+
+  return { files, signing: { installerSigned: false, internalExesSigned: false } };
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -480,14 +562,16 @@ async function main() {
   // 而 build-info.json 未写的半成品目录看起来像可发布结果,不能留。
   let files, signing, buildInfoPath;
   try {
-    ({ files, signing } = await finishWindows({
-      artifactDir,
-      baseName,
-      versionless,
-      allowUnsigned,
-      noSign,
-      region,
-    }));
+    ({ files, signing } = TARGET_PLATFORM === 'linux'
+      ? finishLinux({ artifactDir, baseName, version, region })
+      : await finishWindows({
+        artifactDir,
+        baseName,
+        versionless,
+        allowUnsigned,
+        noSign,
+        region,
+      }));
 
     const buildInfo = buildBuildInfo({
       version,

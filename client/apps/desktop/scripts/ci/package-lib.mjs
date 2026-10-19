@@ -13,8 +13,8 @@
  *  manifest 拉去自更。 */
 export const VERSIONLESS_VERSION = '0.0.0';
 
-/** 桌面端唯一目标:Windows x64。 */
-export const TARGET_PLATFORM = 'win32';
+/** 打包目标跟随宿主:Windows 上 win32-x64,Linux 上 linux-x64(1.4.0 一次性打包)。 */
+export const TARGET_PLATFORM = process.platform === 'linux' ? 'linux' : 'win32';
 export const TARGET_ARCH = 'x64';
 export const TARGET_PLATFORM_KEY = `${TARGET_PLATFORM}-${TARGET_ARCH}`;
 
