@@ -62,6 +62,11 @@
   - `beatrice-1.4.0-Setup.exe`（首次安装，257,509,293 字节，未签名）SHA256：`38d610fad6b9f8b4a750923a6f40e3eb26607858569645e4b1e6e420d3779daf`
   - `beatrice-1.4.0-hotfix.zip`（热更新，管理端上传；342,024,756 字节；SHA256 由管理端计算）
   - `build-info.json`（打包提交 `b1a6f7ccd`、Electron 42.11.12、本机库迁移到 0110）、`发版公告-1.4.0.json`
+- Linux x64 补打（2026-10-19，给 Debian 12 机器用）：`release/1.4.0/client/linux-x64/`（开发工作区检出），代码同 `b1a6f7ccd`，打包改动在分支 `task/linux-1.4.0`（`9c039304f`，不合回主线，主线仍只发 Windows）
+  - `beatrice-1.4.0-amd64.deb`（`sudo apt install ./beatrice-1.4.0-amd64.deb`，203,011,968 字节）SHA256：`17f399777dd9649665c94ab718cabcf45cbe73223e68b4c2d402334608884171`
+  - `beatrice-1.4.0-linux-x64.tar.gz`（解压即用，270,940,255 字节）SHA256：`25352e58db5f3c50cbb72526fa6f5b865eae8793e0d0b8e6284dfd586a526132`
+  - 无热更新，升级要手动换包；Windows 专属的右键菜单、文件关联、录音时静音系统声音不可用
+  - 验收：Debian 12 容器内 `apt install` deb 依赖齐全，冒烟通过（`schema_version=110`），`vec0.so` 可加载；界面未在真机走查
 - 验收：打包冒烟通过（`schema_version=110`），包内 drizzle 111 份迁移齐全。按要求未另跑 `check-windows-installer`
 - 打包脚本把产物落在 `client/release/`，已挪到仓库根 `release/1.4.0/client/win32-x64/`
 - 打包注意：本机内存紧时 Rust 更新器编译会 OOM，打包前先停掉 Beatrice-dev，并加 `CARGO_BUILD_JOBS=2 NODE_OPTIONS=--max-old-space-size=7168`
