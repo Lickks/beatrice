@@ -492,7 +492,7 @@ function markAssistantTurnBoundary(
     });
     if (!patched) return false;
     return broadcastMessageAgentMetaUpdate(sessionId, clientId, ownerScope);
-  });
+  }, { sessionId });
 }
 
 /**
@@ -555,7 +555,7 @@ export function markAutoResumeOutcome(
     });
     if (!patched) return false;
     return broadcastMessageAgentMetaUpdate(sessionId, clientId, ownerScope);
-  });
+  }, { sessionId });
 }
 
 /**
@@ -563,6 +563,24 @@ export function markAutoResumeOutcome(
  * 序列化(sqlite 本就单写者)。每个 link 单独 catch,失败只 warn、不打断后续写。
  */
 let writeChain: Promise<unknown> = Promise.resolve();
+/**
+ * 每个会话在 writeChain 上最后一个写入 link;未声明会话的写入记在 unscopedWriteTail。
+ * 只读本会话行的读取据此等「本会话 + 未声明会话」的写入落完,不必排在其它会话的
+ * 流式落库后面(见 drainPersistQueueForSession)。link 落完且仍是尾巴时摘除,不随会话数增长。
+ */
+const sessionWriteTail = new Map<string, Promise<unknown>>();
+let unscopedWriteTail: Promise<unknown> = Promise.resolve();
+
+function noteWriteTail(sessionId: string | undefined, link: Promise<unknown>): void {
+  if (!sessionId) {
+    unscopedWriteTail = link;
+    return;
+  }
+  sessionWriteTail.set(sessionId, link);
+  void link.finally(() => {
+    if (sessionWriteTail.get(sessionId) === link) sessionWriteTail.delete(sessionId);
+  });
+}
 const OWNER_SCOPE_SUPERSEDED = 'OWNER_SCOPE_SUPERSEDED';
 
 function captureOwnerScope(): ReturnType<typeof broadcastTap.captureDataOwnerBroadcastScope> | null {
@@ -589,7 +607,11 @@ function isOwnerScopeSupersededError(error: unknown): boolean {
   );
 }
 
-function enqueueWrite(label: string, fn: (ownerScope: OwnerScope) => Promise<unknown>): void {
+function enqueueWrite(
+  sessionId: string,
+  label: string,
+  fn: (ownerScope: OwnerScope) => Promise<unknown>,
+): void {
   const ownerScope = captureOwnerScope();
   writeChain = writeChain
     .then(() => {
@@ -605,6 +627,7 @@ function enqueueWrite(label: string, fn: (ownerScope: OwnerScope) => Promise<unk
         error: err instanceof Error ? err.message : String(err),
       });
     });
+  noteWriteTail(sessionId, writeChain);
 }
 
 /**
@@ -636,6 +659,7 @@ function enqueueTurnErrorWrite(
         error: err instanceof Error ? err.message : String(err),
       });
     });
+  noteWriteTail(sessionId, writeChain);
 }
 
 /** 在事件入队时冻结 agent_kind，避免 writeChain 延迟执行时读到切换后的可变 Map。 */
@@ -645,7 +669,9 @@ function enqueueVisibleDbMessage(
   body: CreateDbMessageBody,
 ): void {
   const stamped = withAgentKindStamp(sessionId, body);
-  enqueueWrite(label, (ownerScope) => createVisibleDbMessage(sessionId, stamped, ownerScope));
+  enqueueWrite(sessionId, label, (ownerScope) =>
+    createVisibleDbMessage(sessionId, stamped, ownerScope),
+  );
 }
 
 /**
@@ -661,6 +687,8 @@ function enqueueVisibleDbMessage(
 export function enqueueDurableWrite<T>(
   label: string,
   fn: (ownerScope: OwnerScope) => Promise<T> | T,
+  /** 只写这个会话的行时填上;不填按「可能影响任何会话」处理,所有会话级 drain 都会等它。 */
+  opts?: { sessionId?: string },
 ): Promise<T> {
   const ownerScope = captureOwnerScope();
   return new Promise<T>((resolve, reject) => {
@@ -691,6 +719,7 @@ export function enqueueDurableWrite<T>(
       // 防止单个 reject 把 writeChain 整条 promise 弄 rejected (后续 .then 不跑),
       // 跟内部 enqueueWrite 同款防御。
       .catch(() => undefined);
+    noteWriteTail(opts?.sessionId, writeChain);
   });
 }
 
@@ -701,6 +730,19 @@ export function enqueueDurableWrite<T>(
  * 只 await 调用瞬间的 chain snapshot — 之后新 enqueue 的写不算 (那些是后续 seq,
  * 下一次 flush 时再 drain)。
  */
+/**
+ * 等「这个会话 + 未声明会话」已入队的写入落完。只读本会话行的读取(授权历史、计划
+ * 对账、目标状态)用它代替 drainPersistQueue:FIFO 下本会话的尾巴之前的写入自然已落,
+ * 之后入队的其它会话流式落库与本会话的行无关,不必等。
+ */
+export async function drainPersistQueueForSession(sessionId: string): Promise<void> {
+  try {
+    await Promise.all([sessionWriteTail.get(sessionId), unscopedWriteTail]);
+  } catch {
+    // 每个 link 自己 catch 过了, 这里不会抛; 兜底防御。
+  }
+}
+
 export async function drainPersistQueue(): Promise<void> {
   // capture snapshot — 后面 enqueueWrite 重新赋值 writeChain 不影响这次 await
   const snapshot = writeChain;
@@ -918,7 +960,7 @@ export function onAgentTaskUpdateEvent(sessionId: string, data: unknown): boolea
     const isRecoveryCurrent = () =>
       agentTaskPersistScopeBySession.get(sessionId) === persistScope
       && isTerminalStillPending();
-    enqueueWrite(`agent_task_terminal_rehydrate:${sessionId}:${aliases.join(':')}`, async (ownerScope) => {
+    enqueueWrite(sessionId,`agent_task_terminal_rehydrate:${sessionId}:${aliases.join(':')}`, async (ownerScope) => {
       if (!isRecoveryCurrent()) return;
 
       link = findAgentTaskPersistLink(sessionId, aliases);
@@ -957,7 +999,7 @@ export function onAgentTaskUpdateEvent(sessionId: string, data: unknown): boolea
   }
 
   const linkedTask = link;
-  enqueueWrite(`agent_task_terminal:${sessionId}:${linkedTask.persistId}`, async (ownerScope) => {
+  enqueueWrite(sessionId,`agent_task_terminal:${sessionId}:${linkedTask.persistId}`, async (ownerScope) => {
     await patchAgentTaskTerminalStatus(sessionId, linkedTask, status, ownerScope);
   });
   return true;
@@ -1169,7 +1211,7 @@ export function onToolUseEvent(
         : _turnStartedAtBySession.get(sessionId);
     if (planUpdate && !backgroundTurnPredatesSessionClear(sessionId, turnStartedAt)) {
       const clearBoundaryAtEnqueue = clearBoundaryBySession.get(sessionId);
-      enqueueWrite(`codex_plan_state_update:${sessionId}:${planUpdate.turnId}`, () => {
+      enqueueWrite(sessionId,`codex_plan_state_update:${sessionId}:${planUpdate.turnId}`, () => {
         if (
           clearBoundaryBySession.get(sessionId) !== clearBoundaryAtEnqueue ||
           backgroundTurnPredatesSessionClear(sessionId, turnStartedAt)
@@ -1228,7 +1270,7 @@ export function onToolUseEvent(
     : undefined;
   if (existingPersistId) {
     const content = { toolUseId, toolName, input: persistedInput };
-    enqueueWrite(`tool_use_update:${sessionId}:${existingPersistId}`, () =>
+    enqueueWrite(sessionId,`tool_use_update:${sessionId}:${existingPersistId}`, () =>
       updateDbMessageContent(sessionId, existingPersistId, content),
     );
     // 同一 turn 的第二次 update_plan 走这条复用分支,按-turn 缓存必须跟着刷新:
@@ -1282,7 +1324,7 @@ export function persistCodexPlanOnDone(
 ): boolean {
   const planTerminal = parseCodexPlanTerminal(data);
   if (planTerminal) {
-    enqueueWrite(`codex_plan_state_terminal:${sessionId}:${planTerminal.turnId}`, () =>
+    enqueueWrite(sessionId,`codex_plan_state_terminal:${sessionId}:${planTerminal.turnId}`, () =>
       writeCodexPlanTerminal(sessionId, planTerminal),
     );
   }
@@ -1321,7 +1363,7 @@ export function persistCodexPlanOnDone(
   // 终态已定,这份计划行不再需要跨段引用;同时保留最新 input 供同 turn 的
   // 重复 done(罕见)幂等复用。
   planRowMap?.set(toolUseId, { persistId, input: nextInput });
-  enqueueWrite(`codex_plan_done:${sessionId}:${persistId}`, async (ownerScope) => {
+  enqueueWrite(sessionId,`codex_plan_done:${sessionId}:${persistId}`, async (ownerScope) => {
     const updated = await updateDbMessageContent(sessionId, persistId, {
       toolUseId,
       toolName: 'update_plan',
@@ -1367,11 +1409,11 @@ export function persistCodexPlanOnTerminalError(sessionId: string, turnId?: stri
     if (!input || !Array.isArray(input.plan)) continue;
     const ownedTurnId = toolUseId.startsWith('plan:') ? toolUseId.slice('plan:'.length) : '';
     if (ownedTurnId) {
-      enqueueWrite(`codex_plan_state_error:${sessionId}:${ownedTurnId}`, () =>
+      enqueueWrite(sessionId,`codex_plan_state_error:${sessionId}:${ownedTurnId}`, () =>
         markCodexPlanInterrupted(sessionId, ownedTurnId),
       );
     }
-    enqueueWrite(`codex_plan_terminal_error:${sessionId}:${persistId}`, async (ownerScope) => {
+    enqueueWrite(sessionId,`codex_plan_terminal_error:${sessionId}:${persistId}`, async (ownerScope) => {
       const updated = await updateDbMessageContent(sessionId, persistId, {
         toolUseId,
         toolName: 'update_plan',
@@ -1598,7 +1640,7 @@ export function onToolResultEvent(
     contentMap.set(existing, content);
     const capped = persistableToolResultContent(sessionId, content);
     if (capped !== cappedPrev) {
-      enqueueWrite(`tool_result_update:${sessionId}:${existing}`, () =>
+      enqueueWrite(sessionId,`tool_result_update:${sessionId}:${existing}`, () =>
         updateDbMessageContent(sessionId, existing!, capped),
       );
     }
@@ -1702,7 +1744,7 @@ export function onToolResultFullEvent(
   contentMap.set(target, fullText);
   const capped = persistableToolResultContent(sessionId, fullText);
   if (capped !== cappedPrev) {
-    enqueueWrite(`tool_result_full:${sessionId}:${target}`, () =>
+    enqueueWrite(sessionId,`tool_result_full:${sessionId}:${target}`, () =>
       updateDbMessageContent(sessionId, target, capped),
     );
   }
@@ -1807,7 +1849,7 @@ export function onInteractionResolved(
   if (kind === 'ask_user_question') {
     const answers = (decision.answers as Record<string, string> | undefined) ?? {};
     const cancelled = decision.dismissed === true;
-    enqueueWrite(`ask_user_resolved:${sessionId}:${persistId}`, () =>
+    enqueueWrite(sessionId,`ask_user_resolved:${sessionId}:${persistId}`, () =>
       updateDbMessageContent(sessionId, persistId, {
         requestId,
         questions: request.questions ?? [],
@@ -1835,7 +1877,7 @@ export function onInteractionResolved(
   const planFilePath = typeof request.planFilePath === 'string' ? request.planFilePath : '';
   const feedback =
     behavior === 'deny' && !dismissed ? ((decision.reason as string | undefined) ?? null) : null;
-  enqueueWrite(`plan_review_resolved:${sessionId}:${persistId}`, () =>
+  enqueueWrite(sessionId,`plan_review_resolved:${sessionId}:${persistId}`, () =>
     updateDbMessageContent(sessionId, persistId, {
       requestId,
       plan,
@@ -1990,7 +2032,7 @@ export function onAssistantTextEvent(
       if (contentChanged) {
         const isCandidateCurrent = () =>
           sealedAssistantLateFinalBySession.get(sessionId) === lateFinalCandidate;
-        enqueueWrite(
+        enqueueWrite(sessionId,
           `assistant_late_final:${sessionId}:${lateFinalCandidate.persistId}`,
           async (ownerScope) => {
             if (!isCandidateCurrent()) return;
@@ -2060,7 +2102,7 @@ export function onAssistantTextEvent(
       // delta 未消费 / 流式纠错),此时用全文更新既有行,而不是要求逐字相等后另起
       // 一行(否则仍是"部分文本 + 提问卡 + 完整文本"两行)。
       if (isFullText && boundaryFlushed.text !== visible) {
-        enqueueWrite(
+        enqueueWrite(sessionId,
           `boundary_flushed_content:${sessionId}:${boundaryFlushed.persistId}`,
           async (ownerScope) => {
             const updated = await updateDbMessageContent(
@@ -2080,7 +2122,7 @@ export function onAssistantTextEvent(
       // 全文快照才是权威终态 meta;复用旧行时必须把这些字段合并回去,否则 reload 与
       // 费用统计会读到不完整记录。
       if (agentMeta) {
-        enqueueWrite(
+        enqueueWrite(sessionId,
           `boundary_flushed_meta:${sessionId}:${boundaryFlushed.persistId}`,
           async (ownerScope) => {
             const patched = await patchMessageAgentMetaWithResult(

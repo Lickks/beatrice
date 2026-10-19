@@ -436,6 +436,7 @@ import {
   consumeLastAssistantPersistId,
   consumeLastTopLevelAssistantPersistId,
   drainPersistQueue,
+  drainPersistQueueForSession,
   enqueueDurableWrite,
   flushAssistantBlock,
   flushOrphanToolResults,
@@ -4509,7 +4510,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 broadcastSubagentRunsChanged({ sessionId: session.id, ...persisted }, ownerScope);
               }
               return persisted;
-            }),
+            }, { sessionId: session.id }),
         }).catch((error) => {
           log.warn('Subagent workspace persistence failed', {
             sessionId: session.id,
@@ -11561,7 +11562,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           agentKind ? { ...enrichedMessage, agentKind } : enrichedMessage,
           scopedOpts,
         );
-      });
+      }, { sessionId });
     } catch (err) {
       releasePendingOutcomeOnFailure();
       throw err;
@@ -11569,7 +11570,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
 
   const readAutoReviewHistory = async (sessionId: string) => {
-    await drainPersistQueue();
+    await drainPersistQueueForSession(sessionId);
     return listMessagesForAgentHandoff(sessionId, 100, undefined, 'authorization');
   };
   const { sendToAgentAccepted: sendToAgentAcceptedUnlocked } = createMakerSendTransaction({
@@ -11601,8 +11602,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     materializeDirectSendOssAttachments,
     createDbMessage: createUserMessageDurably,
     rewindPersistedUserMessageAfterClear: (sessionId, clientId) =>
-      enqueueDurableWrite(`user-rewind:${sessionId}:${clientId}`, () =>
-        rewindPersistedUserMessageAfterClear(sessionId, clientId),
+      enqueueDurableWrite(
+        `user-rewind:${sessionId}:${clientId}`,
+        () => rewindPersistedUserMessageAfterClear(sessionId, clientId),
+        { sessionId },
       ),
     isClearBoundaryCurrent: (sessionId, expected, expectedGeneration) => {
       const coordinator = agentInputCoordinatorHolder;
@@ -11616,8 +11619,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       return coordinator.getClearBoundaryMs(sessionId) === expected;
     },
     linkPiUserEntry: (sessionId, clientId, piEntryId) =>
-      enqueueDurableWrite(`pi-entry-link:${sessionId}:${clientId}`, () =>
-        patchMessageAgentMeta(sessionId, clientId, { piEntryId }),
+      enqueueDurableWrite(
+        `pi-entry-link:${sessionId}:${clientId}`,
+        () => patchMessageAgentMeta(sessionId, clientId, { piEntryId }),
+        { sessionId },
       ),
     beforeDispatchDirectUserTurn: (sessionId) => gitSnapshotCoordinator?.onTurnStart(sessionId),
     assertBeforeVendorDispatch: (sessionId, sendOpts) => {
@@ -11673,7 +11678,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // 计划对账：未收口的旧计划让 agent 在下一轮顺手交代。Codex 的 update_plan
     // 读持久化快照；Claude 的 TodoWrite 没有快照，仍读近段历史现算（窗口 1000 行，
     // 计划行被挤出窗口时本轮不注入，降级方向是少提醒）。
-    // 读排在同一条持久化 FIFO 之后：终态章与失败印记只是入队，不等落库就查会读到旧状态。
+    // 读之前等本会话已入队的写入落完：终态章与失败印记只是入队，不等落库就查会读到旧状态。
+    // 只等本会话(drainPersistQueueForSession)，不排在其它会话的流式落库后面。
     peekPlanReconcileNote: async (sessionId) => {
       const [sessionRow] = await getDbClient()
         .drizzle.select({ agentKind: sessions.agentKind })
@@ -11684,15 +11690,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         sessionRow?.agentKind ?? getSessionDbAgentKind(sessionId),
       );
       if (agentKind !== 'codex') {
-        const rows = await enqueueDurableWrite(`plan-reconcile-read:${sessionId}`, () =>
-          listMessagesForAgentHandoff(sessionId, 1000),
-        );
+        await drainPersistQueueForSession(sessionId);
+        const rows = await listMessagesForAgentHandoff(sessionId, 1000);
         const summary = summarizeOpenPlan(rows);
         return summary ? { note: buildPlanReconcileNote(summary) } : null;
       }
-      const snapshot = await enqueueDurableWrite(`plan-reconcile-read:${sessionId}`, () =>
-        readCodexPlanState(sessionId),
-      );
+      await drainPersistQueueForSession(sessionId);
+      const snapshot = await readCodexPlanState(sessionId);
       if (!snapshot) return null;
       if (snapshot.state === 'sealed') {
         return {
@@ -11709,12 +11713,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       };
     },
     consumeSealedPlanReconcileNote: (sessionId, turnId) =>
-      enqueueDurableWrite(`plan-seal-consume:${sessionId}:${turnId}`, () =>
-        clearSealedCodexPlanState(sessionId, turnId),
+      enqueueDurableWrite(
+        `plan-seal-consume:${sessionId}:${turnId}`,
+        () => clearSealedCodexPlanState(sessionId, turnId),
+        { sessionId },
       ),
-    // 读排在持久化 FIFO 之后,与计划对账同口径,避免读到上一条回复尚未落库的旧快照。
-    peekGoalInactiveNote: (sessionId) =>
-      enqueueDurableWrite(`goal-inactive-read:${sessionId}`, () => peekGoalInactiveNote(sessionId)),
+    // 先等本会话已入队的写入落完,与计划对账同口径,避免读到上一条回复尚未落库的旧快照。
+    peekGoalInactiveNote: async (sessionId) => {
+      await drainPersistQueueForSession(sessionId);
+      return peekGoalInactiveNote(sessionId);
+    },
     // 手机客户端说明的开关:被控端盖章的来源判据(本机 renderer / 桌面控制端 / 平台
     // 未知一律 false)。必须在这里现取,不能提前求值缓存——同一个装配好的事务会服务
     // 后续所有 send,来源是逐次调用的属性。
@@ -12742,8 +12750,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // preserves message ordering when a clear-race rewind follows the insert.
     createUserMessage: createUserMessageDurably,
     rewindPersistedUserMessageAfterClear: (sessionId, clientId) =>
-      enqueueDurableWrite(`user-rewind:${sessionId}:${clientId}`, () =>
-        rewindPersistedUserMessageAfterClear(sessionId, clientId),
+      enqueueDurableWrite(
+        `user-rewind:${sessionId}:${clientId}`,
+        () => rewindPersistedUserMessageAfterClear(sessionId, clientId),
+        { sessionId },
       ),
     resolveSessionReferences,
     // interrupted-turn-resume:retry 续跑判定走 DB 持久化行(见 dep 注释)。

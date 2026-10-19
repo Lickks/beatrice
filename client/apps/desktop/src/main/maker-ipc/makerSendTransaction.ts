@@ -923,19 +923,31 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         (reconcilePersistText.length > 0 || reconcileHasAttachments) &&
         !startsWithSlashCommand &&
         !reconcilePersistText.startsWith('[UI_ACTION_TRIGGER]');
-      const planReconcile = isOrdinaryUserTurn
-        ? ((await deps.peekPlanReconcileNote?.(sessionId).catch(() => null)) ?? null)
-        : null;
+      // 计划对账、目标状态、会话元信息、授权历史四次读互不依赖,一起发出,不在发送
+      // 路径上逐个排队等本地库。
+      const planReconcileRead = isOrdinaryUserTurn
+        ? deps.peekPlanReconcileNote?.(sessionId).catch(() => null)
+        : undefined;
+      const goalInactiveRead =
+        (isOrdinaryUserTurn || soForReconcile.origin?.kind === 'scheduler') &&
+        shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+          ? deps.peekGoalInactiveNote?.(sessionId).catch(() => null)
+          : undefined;
+      const metaRead = deps.getSessionMeta(sessionId).catch(() => null);
+      const autoReviewHistoryRead =
+        isOrdinaryUserTurn && typeof soForReconcile[AUTO_REVIEW_SOURCE_CONTENT] === 'string'
+          ? deps.readAutoReviewHistory(sessionId).catch((): AutoReviewHistoryMessage[] => {
+              deps.log.warn('auto-review user history unavailable', { sessionId });
+              return [];
+            })
+          : undefined;
+      const planReconcile = (await planReconcileRead) ?? null;
       const withPlanReconcile = planReconcile
         ? prependNoteToWireUserMessage(withHandoff as HandoffWireMessage, planReconcile.note)
         : withHandoff;
       // 目标状态说明:用户的普通新轮次与自动任务轮次都要带上,模型才不会照着历史继续
       // 吐裁决块、承诺自动续跑。原生命令必须留在消息开头,同手机说明的占位规则。
-      const goalInactiveNote =
-        (isOrdinaryUserTurn || soForReconcile.origin?.kind === 'scheduler') &&
-        shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
-          ? ((await deps.peekGoalInactiveNote?.(sessionId).catch(() => null)) ?? null)
-          : null;
+      const goalInactiveNote = (await goalInactiveRead) ?? null;
       const withGoalInactiveNote = goalInactiveNote
         ? prependNoteToWireUserMessage(withPlanReconcile as HandoffWireMessage, goalInactiveNote)
         : withPlanReconcile;
@@ -962,7 +974,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       const outgoing = uiLanguageNote
         ? prependNoteToWireUserMessage(withMobileNote as HandoffWireMessage, uiLanguageNote)
         : withMobileNote;
-      const meta = await deps.getSessionMeta(sessionId).catch(() => null);
+      const meta = await metaRead;
       let persistUserMessage = readPersistUserMessageOption(so);
       // coordinator 派发时从落库正文取出的用户原文；只有它能证明是用户本人此刻写下的。
       const trustedUserText = typeof so[AUTO_REVIEW_SOURCE_CONTENT] === 'string'
@@ -972,12 +984,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // 此前的限制与撤回必须跟着恢复，助手交接与装饰文本不算用户同意。
       let restoredAutoReviewIntent: AutoReviewUserIntent | undefined;
       if (isOrdinaryUserTurn && trustedUserText !== undefined) {
-        let history: AutoReviewHistoryMessage[] = [];
-        try {
-          history = await deps.readAutoReviewHistory(sessionId);
-        } catch {
-          deps.log.warn('auto-review user history unavailable', { sessionId });
-        }
+        const history = (await autoReviewHistoryRead) ?? [];
         restoredAutoReviewIntent = restoreAutoReviewUserIntent(history, {
           clientId: persistUserMessage?.clientId ?? '',
           content: persistUserMessage?.content ?? { text: trustedUserText },

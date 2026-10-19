@@ -1481,6 +1481,28 @@ describe('mobile client prompt note', () => {
 describe('auto-review authorization restore', () => {
   const intentText = (value: unknown): string => typeof value === 'string' ? value : JSON.stringify(value);
 
+  it('issues the plan, session meta and authorization history reads together', async () => {
+    let releasePlan!: (value: null) => void;
+    const peekPlanReconcileNote = vi.fn(() => new Promise<null>((resolve) => { releasePlan = resolve; }));
+    const { deps, session } = createDeps({ peekPlanReconcileNote });
+    const sending = createMakerSendTransaction(deps).sendToAgentAccepted('session-1', {
+      type: 'user', content: '新消息',
+    }, undefined, {
+      [AUTO_REVIEW_SOURCE_CONTENT]: '新消息',
+      persistUserMessage: { clientId: 'current', content: '{"text":"新消息"}' },
+    });
+
+    await vi.waitFor(() => expect(peekPlanReconcileNote).toHaveBeenCalled());
+    // 计划对账还没返回,另外两次读已经发出,不再逐个排队。
+    expect(deps.readAutoReviewHistory).toHaveBeenCalledWith('session-1');
+    expect(deps.getSessionMeta).toHaveBeenCalledWith('session-1');
+    expect(session.send).not.toHaveBeenCalled();
+
+    releasePlan(null);
+    await sending;
+    expect(session.send).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the current instruction for a new image while discarding the old target', async () => {
     const { deps, session } = createDeps();
     await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', {

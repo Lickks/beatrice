@@ -104,6 +104,7 @@ import {
   noteSessionAgentKind,
   noteAgentMeta,
   enqueueDurableWrite,
+  drainPersistQueueForSession,
   noteTurnStarted,
   saveTurnStartedAtForDeferred,
   preserveTurnPersistStateForBackground,
@@ -3448,5 +3449,46 @@ describe('ask_user persist first-write-wins', () => {
       }),
       { text: 'Clarifications:\n- Pick one → Keep going', acceptedAt: expect.any(Number) },
     );
+  });
+});
+
+describe('drainPersistQueueForSession', () => {
+  const settled = async (p: Promise<unknown>) => {
+    let done = false;
+    void p.then(() => { done = true; });
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    return done;
+  };
+
+  it('waits for its own session writes but not for later writes of other sessions', async () => {
+    let releaseOwn!: () => void;
+    let releaseOther!: () => void;
+    const own = enqueueDurableWrite('own', () => new Promise<void>((r) => { releaseOwn = r; }), {
+      sessionId: 'drain-a',
+    });
+    const other = enqueueDurableWrite('other', () => new Promise<void>((r) => { releaseOther = r; }), {
+      sessionId: 'drain-b',
+    });
+
+    const drainOwn = drainPersistQueueForSession('drain-a');
+    expect(await settled(drainOwn)).toBe(false);
+    releaseOwn();
+    await own;
+    expect(await settled(drainOwn)).toBe(true);
+    expect(await settled(drainPersistQueueForSession('drain-b'))).toBe(false);
+
+    releaseOther();
+    await other;
+  });
+
+  it('treats a write without a session as a barrier for every session', async () => {
+    let release!: () => void;
+    const unscoped = enqueueDurableWrite('unscoped', () => new Promise<void>((r) => { release = r; }));
+
+    const drain = drainPersistQueueForSession('drain-c');
+    expect(await settled(drain)).toBe(false);
+    release();
+    await unscoped;
+    expect(await settled(drain)).toBe(true);
   });
 });
