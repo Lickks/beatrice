@@ -2622,12 +2622,14 @@ export class WorkerThreadTransport implements DbTransport {
       const receivedAt = performance.timeOrigin + performance.now();
       const totalMs = receivedAt - pending.enqueuedAt;
       if (totalMs >= 250) {
-        // Local debug only: operation class and durations, never query/args/results.
+        // Operation class and durations only, never query/args/results.
         // Delivery includes result transfer and main event-loop scheduling; execution
         // includes a whole worker operation (possibly a transaction), not only SQL.
+        // >=500ms goes to info so a user's default log shows whether the time was
+        // spent queueing, executing or delivering.
         const ms = (value: number) => Math.round(Math.max(0, value));
         try {
-          this.emitClientLog('debug', {
+          this.emitClientLog(totalMs >= 500 ? 'info' : 'debug', {
             event: 'rpc.slow', id: msg.id, totalMs: ms(totalMs),
             op: ['rawAll', 'rawGet', 'query', 'queryOne', 'run', 'exec', 'tx', 'closeDb', 'worktreeReferences'].includes(pending.op) ? pending.op : 'other',
             queueMs: ms(pending.dispatchedAt - pending.enqueuedAt),

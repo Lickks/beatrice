@@ -1478,6 +1478,31 @@ describe('mobile client prompt note', () => {
   });
 });
 
+describe('pre-dispatch phase timing', () => {
+  it('logs per-phase durations only when dispatch took noticeably long', async () => {
+    const fast = createDeps();
+    await createMakerSendTransaction(fast.deps).sendToAgentAccepted('session-1', {
+      type: 'user', content: '快',
+    }, undefined, { persistUserMessage: { clientId: 'fast', content: '{"text":"快"}' } });
+    expect(fast.deps.log.info).not.toHaveBeenCalledWith('send: slow pre-dispatch phases', expect.anything());
+
+    const slow = createDeps({
+      ensureRemoteReadyForSessionStart: vi.fn(() => new Promise<void>((r) => setTimeout(r, 300))),
+    });
+    await createMakerSendTransaction(slow.deps).sendToAgentAccepted('session-1', {
+      type: 'user', content: '慢',
+    }, undefined, { persistUserMessage: { clientId: 'slow', content: '{"text":"慢"}' } });
+    expect(slow.deps.log.info).toHaveBeenCalledWith('send: slow pre-dispatch phases', expect.objectContaining({
+      sessionId: 'session-1',
+      remoteReady: expect.any(Number),
+      persistUserMessage: expect.any(Number),
+    }));
+    const fields = vi.mocked(slow.deps.log.info).mock.calls
+      .find(([message]) => message === 'send: slow pre-dispatch phases')![1] as Record<string, number>;
+    expect(fields.remoteReady).toBeGreaterThanOrEqual(250);
+  });
+});
+
 describe('auto-review authorization restore', () => {
   const intentText = (value: unknown): string => typeof value === 'string' ? value : JSON.stringify(value);
 

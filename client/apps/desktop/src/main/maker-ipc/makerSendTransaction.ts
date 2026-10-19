@@ -422,6 +422,31 @@ function containsManagedAttachment(value: unknown): boolean {
  * accepted=false，让调用方按未派发状态回滚。不要新增“先 emit error 再静默
  * return”的路径，除非同步更新 queue / bubble / DB / dispatch 状态协议。
  */
+/** 派发前总耗时超过它才记分段日志,正常发送不刷屏。 */
+const SLOW_PRE_DISPATCH_MS = 250;
+
+/**
+ * 发送事务的分段计时:从进入事务到 vendor 派发前每一段花了多久。界面上「正在处理」
+ * 要等这些全部走完,慢在哪一段只有这里看得到。
+ */
+function createSendPhaseTimer() {
+  const startedAt = performance.now();
+  let last = startedAt;
+  const phases: Record<string, number> = {};
+  return {
+    mark(name: string): void {
+      const now = performance.now();
+      phases[name] = (phases[name] ?? 0) + Math.round(now - last);
+      last = now;
+    },
+    report(log: MakerSendTransactionLog, sessionId: string): void {
+      const totalMs = Math.round(performance.now() - startedAt);
+      if (totalMs < SLOW_PRE_DISPATCH_MS) return;
+      log.info('send: slow pre-dispatch phases', { sessionId, totalMs, ...phases });
+    },
+  };
+}
+
 export function createMakerSendTransaction(deps: MakerSendTransactionDeps): MakerSendTransaction {
   async function loadExtraDirsIfNeeded(
     sessionId: string,
@@ -654,6 +679,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       sendOpts,
     ): Promise<DesktopMakerSendResult> {
       if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
+      const phases = createSendPhaseTimer();
       // session-agent-switch:pending 切换在发送时刻生效(用户语义:「消息真正发出
       // 去时才切」)。必须在 getSession 之前——apply 会 close 旧引擎的 live session,
       // 让下方走 lazy-create 按 DB 新值 spawn 新引擎。
@@ -676,6 +702,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // sessionId 必须显式带上:live 快照与 createOpts 都不保证有 id,而 AWB 的
       // 会话绑定只认它。
       await deps.ensureRemoteReadyForSessionStart({ session: sess, createOpts, sessionId });
+      phases.mark('remoteReady');
 
       // 「模型已切、会话还活着」对账(Claude / Codex 共用)。AWB/SSH 切模型只写
       // sessions 表、靠「下次 spawn 的 createOpts 带上」生效,但会话进程在 Server 上
@@ -709,6 +736,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           sess = undefined;
         }
       }
+      phases.mark('modelReconcile');
 
       if (sess) {
         const ok = await deps.checkWorkDirExists(
@@ -759,10 +787,13 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         const seeded = { ...(createOpts as CreateOpts), id: sessionId };
         await deps.reconcileCreateOptsWithDb?.(sessionId, seeded);
         const co = deps.buildCreateOptsWithStderr(seeded);
+        phases.mark('liveChecks');
         const lazy = await lazyCreateSession(sessionId, co);
         if (lazy.kind === 'failure') return lazy.result;
         sess = lazy.session;
+        phases.mark('lazyCreate');
       }
+      phases.mark('liveChecks');
 
       if (sess.isTurnRunning()) {
         throwIpcError('SESSION_RUNNING', `Session ${sessionId} is already running a turn`);
@@ -852,6 +883,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // session-agent-switch:切换后的首条消息把交接前缀拼进 wire payload。
       // 落库/显示内容(persistUserMessage.content)不含交接段——display 与 sent 分离。
       const pendingHandoff = (await deps.peekPendingHandoff?.(sessionId)) ?? null;
+      phases.mark('prepareMessage');
       const withHandoff = pendingHandoff
         ? prependHandoffToUserMessage(normalized as HandoffWireMessage, pendingHandoff)
         : normalized;
@@ -991,6 +1023,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           authoredText: trustedUserText,
         });
       }
+      phases.mark('historyReads');
       // 定时跟进(scheduler 排队派发):prompt 是 Host / agent 写的,不是用户新给的授权。
       // 在全部准备之后、vendor 派发之前按原任务的用户历史恢复授权(含之后的撤回),并
       // 核验排队时的权限 / 计划模式没被改过、live 权限稳定且与库一致;不一致就不派发。
@@ -1107,6 +1140,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         if (directPreDispatchHook) {
           await directPreDispatchHook(sessionId);
           directPreDispatchHookStarted = true;
+          phases.mark('beforeDispatchHooks');
         }
         // Capture on the executor immediately before vendor code. sess.send may
         // synchronously publish the continuation's new started marker before it
@@ -1171,6 +1205,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
             : {}),
           onAccepted: persistUserMessage
             ? async () => {
+                phases.mark('sessionReserve');
                 persistUserMessage.onPersisting?.();
                 deps.previewUserPrompt?.(sess, persistUserMessage.content, {
                   source: 'maker_send:onPersisting',
@@ -1228,13 +1263,17 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                   throw err;
                 }
                 userMessagePersisted = true;
+                phases.mark('persistUserMessage');
                 await rewindPersistedUserMessageAfterClearIfStale();
                 // onPersisted 里可能挂着排队 orca 消息的 accepted 副作用(置 running /
                 // autoBridgePending), 必须 await 完再放行 turn(同直发路径语义)。
                 await persistUserMessage.onPersisted?.();
+                phases.mark('beforeDispatchHooks');
               }
             : undefined,
           onDispatching: () => {
+            phases.mark(persistUserMessage ? 'vendorStart' : 'sessionReserve');
+            phases.report(deps.log, sessionId);
             if (resolveScheduledIntent) assertScheduledModes();
             if (persistUserMessage?.shouldBroadcast && !persistUserMessage.shouldBroadcast()) {
               throwIpcError(
