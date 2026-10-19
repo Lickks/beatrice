@@ -1,16 +1,19 @@
-// 发送后的状态行：D-100 用户气泡一出现，输入框上方的「正在处理，<用户名>」就跟着出现，
-// 不再等 agent 真正起跑才亮 [双][A/S]。新会话首条、会话内第二条各量一次。
+// 发送后的状态行：D-100 不再等 agent 真正起跑才亮「正在处理，<用户名>」[双][A/S]。
+// 新会话首条：新会话页输入框一出现，状态行就在；会话内第二条：和用户气泡同时出现。
 import assert from 'node:assert/strict';
 import {
-  USER, acc, after, app, before, chooseEngine, chooseModel, currentEngine, deleteSession, detach,
-  ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, sendChatMessage, test,
+  acc, after, app, before, chooseEngine, chooseModel, closeMenus, currentEngine, deleteSession, detach,
+  ensureFixtureProject, ensureFixtureSshProject, openNewDraftForProject, press, sendChatMessage, test,
   waitSessionIdle,
 } from './desktop.mjs';
 
+/** Claude 用出字快的模型；lab 上 Codex 目录只有订阅的 gpt-6-luna（显示名 GPT-6-Luna）。 */
 const FAST_MODEL = 'glm-5.3-flash';
-/** 状态行与气泡出现的最大间隔。之前要等 main 侧派发前准备走完，隔一两秒。 */
+/** 状态行比参照物（输入框 / 用户气泡）晚出现的上限。之前要等派发前准备走完，隔一两秒。 */
 const MAX_GAP_MS = 100;
-const STATUS_TEXT = `正在处理，${USER}`;
+/** 用户名按账号显示名，大小写不定，只认前缀。 */
+const STATUS_PREFIX = '正在处理，';
+const STATUS_RE = /正在处理，/;
 let page;
 let WS;
 let originalEngine;
@@ -40,43 +43,57 @@ function question() {
 }
 
 /**
- * 在页面里逐帧记录：输入框以外第一次出现这条用户消息的时刻，以及状态行文字第一次出现的时刻。
- * 页面是单页应用，新会话首条发出后的跳转不会打断这个循环。
+ * 在页面里逐帧记录三个时刻：会话页输入框区域出现、输入框以外出现这条用户消息、输入框上方
+ * 出现「正在处理，」。页面是单页应用，新会话首条发出后的跳转不会打断这个循环。
  */
 async function watchSend(bubbleText) {
   await page.evaluate(({ bubble, status }) => {
-    const seen = { bubbleAt: null, statusAt: null };
+    const seen = { composerAt: null, bubbleAt: null, statusAt: null };
     window.__accSendStatus = seen;
     const xpath = `//*[not(ancestor-or-self::*[@contenteditable="true"])][normalize-space(text())=${JSON.stringify(bubble)}]`;
     const tick = () => {
       const now = performance.now();
+      const zone = /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash)
+        ? document.querySelector('.wallpaper-composer-zone')
+        : null;
+      if (seen.composerAt === null && zone) seen.composerAt = now;
       if (seen.bubbleAt === null
         && document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue) {
         seen.bubbleAt = now;
       }
-      if (seen.statusAt === null && document.body.innerText.includes(status)) seen.statusAt = now;
-      if (seen.bubbleAt === null || seen.statusAt === null) requestAnimationFrame(tick);
+      if (seen.statusAt === null && zone && zone.innerText.includes(status)) seen.statusAt = now;
+      if (seen.composerAt === null || seen.bubbleAt === null || seen.statusAt === null) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }, { bubble: bubbleText, status: STATUS_TEXT });
+  }, { bubble: bubbleText, status: STATUS_PREFIX });
 }
 
-async function assertStatusFollowsBubble(label) {
+/** reference：'composerAt'（新会话首条，以输入框出现为准）或 'bubbleAt'（会话内，以气泡出现为准）。 */
+async function assertStatusFollows(reference, label) {
   await page.waitForFunction(() => {
     const seen = window.__accSendStatus;
-    return seen && seen.bubbleAt !== null && seen.statusAt !== null;
+    return seen && seen.composerAt !== null && seen.bubbleAt !== null && seen.statusAt !== null;
   }, null, { timeout: 60_000 });
-  const { bubbleAt, statusAt } = await page.evaluate(() => window.__accSendStatus);
-  const gap = Math.round(statusAt - bubbleAt);
-  assert.ok(gap <= MAX_GAP_MS, `${label}：状态行比用户气泡晚了 ${gap}ms（应不超过 ${MAX_GAP_MS}ms）`);
+  const seen = await page.evaluate(() => window.__accSendStatus);
+  const gap = Math.round(seen.statusAt - seen[reference]);
+  const what = reference === 'composerAt' ? '输入框' : '用户气泡';
+  assert.ok(gap <= MAX_GAP_MS, `${label}：状态行比${what}晚了 ${gap}ms（应不超过 ${MAX_GAP_MS}ms）`);
+}
+
+async function chooseFastModel(engine) {
+  if (engine === 'Claude') return chooseModel(page, FAST_MODEL);
+  await closeMenus(page);
+  await page.getByRole('button', { name: /^选择模型/ }).click();
+  await press(page.getByRole('listbox', { name: '模型列表' }).getByRole('option').filter({ hasText: /gpt-6[- ]luna/i }).first());
+  await page.getByRole('button', { name: /^选择模型。当前：.*gpt-6[- ]luna/i }).waitFor();
 }
 
 async function runCase(engine, project, draft) {
   await openNewDraftForProject(page, project, draft);
   await chooseEngine(page, engine);
-  await chooseModel(page, FAST_MODEL);
+  await chooseFastModel(engine);
   // 上一个用例的状态行要先退场，否则会被当成这次的。
-  await page.getByText(STATUS_TEXT).first().waitFor({ state: 'detached', timeout: 15_000 });
+  await page.getByText(STATUS_RE).first().waitFor({ state: 'detached', timeout: 15_000 });
 
   const first = question();
   await watchSend(first.text);
@@ -84,15 +101,15 @@ async function runCase(engine, project, draft) {
   await page.waitForFunction(() => /#\/cc-agent\/[0-9a-f-]{36}/.test(location.hash), null, { timeout: 30_000 });
   const id = page.url().match(/cc-agent\/([0-9a-f-]{36})/)[1];
   created.push(id);
-  await assertStatusFollowsBubble('新会话首条');
+  await assertStatusFollows('composerAt', '新会话首条');
   await page.getByText(first.answer).first().waitFor({ timeout: 120_000 });
   await waitSessionIdle(page, id);
-  await page.getByText(STATUS_TEXT).first().waitFor({ state: 'detached', timeout: 15_000 });
+  await page.getByText(STATUS_RE).first().waitFor({ state: 'detached', timeout: 15_000 });
 
   const second = question();
   await watchSend(second.text);
   await sendChatMessage(page, second.text);
-  await assertStatusFollowsBubble('会话内第二条');
+  await assertStatusFollows('bubbleAt', '会话内第二条');
   await page.getByText(second.answer).first().waitFor({ timeout: 120_000 });
   await waitSessionIdle(page, id);
 }
