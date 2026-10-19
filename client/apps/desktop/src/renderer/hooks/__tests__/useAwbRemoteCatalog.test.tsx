@@ -137,6 +137,26 @@ describe('useAwbRemoteCatalog cache', () => {
     codex.unmount();
   });
 
+  it('引擎没配模型时是正常的空目录：不报错，按 60 秒周期刷新，不每 5 秒重拉', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-18T00:00:00Z'));
+    const rpc = vi.fn().mockResolvedValue({
+      result: { availableModels: [], source: 'chatgpt', error: null, effortLevels: [], permissionModes: [] },
+    });
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+    const codex = renderHook(() => useAwbRemoteCatalog('awb', 'codex'));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(codex.result.current.error).toBeNull();
+    expect(codex.result.current.capabilities?.availableModels).toEqual([]);
+
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(rpc).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(rpc).toHaveBeenCalledTimes(2);
+    codex.unmount();
+  });
+
   it('TTL 内 remount 零 RPC, 过期后 singleflight 恰好一轮', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-08-18T00:00:00Z'));

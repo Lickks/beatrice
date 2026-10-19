@@ -340,10 +340,8 @@ export function parseAwbRemoteCatalog(raw: unknown, agent: AwbCatalogAgent): Awb
   }
 
   const list = o as unknown as AwbModelListResult;
+  // 空列表是 Server 的真实状态(该引擎没配模型),照常返回空目录,不当成读取失败。
   const models = Array.isArray(list.models) ? list.models : [];
-  if (models.length === 0) {
-    throw new Error('AWB catalog has no models');
-  }
   const permissionModes: AwbNamedDescriptor[] = (list.permission_modes ?? []).map((p) => ({
     id: p.id,
     displayName: p.display_name || p.displayName || p.id,

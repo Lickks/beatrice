@@ -38,6 +38,10 @@ describe('catalogHealth', () => {
     expect(catalogHealth({ loading: true, source: null, capabilities: null })).toBe('loading');
     expect(catalogHealth({ loading: false, source: 'unavailable', capabilities: withModels(0) })).toBe('unavailable');
   });
+
+  it('读到了但 Server 没给这个引擎配模型 → empty，不算读取失败', () => {
+    expect(catalogHealth({ loading: false, source: 'chatgpt', capabilities: withModels(0) })).toBe('empty');
+  });
 });
 
 describe('contextBarWidth', () => {

@@ -223,4 +223,16 @@ describe('awbRemoteCatalog', () => {
     expect(toAwbCatalogAgent('pi')).toBeNull();
     expect(toAwbCatalogAgent(null)).toBeNull();
   });
+
+  it('treats an engine with no configured models as an empty catalog, not a read failure', () => {
+    for (const raw of [
+      { availableModels: [], source: 'chatgpt', error: null },
+      { models: [], source: 'server' },
+    ]) {
+      const cat = parseAwbRemoteCatalog(raw, 'codex');
+      expect(cat.capabilities.availableModels).toEqual([]);
+      expect(cat.startModel).toBeNull();
+      expect(cat.source).not.toBe('unavailable');
+    }
+  });
 });

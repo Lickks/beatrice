@@ -51,13 +51,17 @@ export function catalogSourceLabel(
   return null;
 }
 
-type CatalogHealth = 'loading' | 'ok' | 'stale' | 'unavailable';
+type CatalogHealth = 'loading' | 'ok' | 'stale' | 'empty' | 'unavailable';
 
 export function catalogHealth(
   catalog: Pick<UseAwbRemoteCatalogResult, 'loading' | 'source' | 'capabilities'>,
 ): CatalogHealth {
   const count = catalog.capabilities?.availableModels.length ?? 0;
-  if (count === 0) return catalog.loading ? 'loading' : 'unavailable';
+  if (count === 0) {
+    if (catalog.loading) return 'loading';
+    // 读不到时 hook 给的兜底目录来源是 'unavailable';读到了但 Server 没配模型是 empty。
+    return (catalog.source ?? '').toLowerCase() === 'unavailable' ? 'unavailable' : 'empty';
+  }
   const s = (catalog.source ?? '').toLowerCase();
   // -stale：拿上一次缓存顶上；static：订阅官方目录拉不到，回落内置列表。
   return s.endsWith('-stale') || s.startsWith('static') ? 'stale' : 'ok';
