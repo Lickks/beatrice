@@ -2635,6 +2635,14 @@ export interface SessionChatState {
    * 每收到带 agentMeta 的 stream event 时刷新；done/error 时清掉。
    */
   lastAgentMeta: import('@/lib/ccAgent.types').AgentMeta | null;
+  /**
+   * 本端刚发出、agent 还没推回首个 status 的这一段(main 侧派发前要做 lazy create、
+   * 读库、落库、git 快照等,可达数秒)。只驱动输入框上方状态栏提前点亮、计时从按下
+   * 发送算起,不参与 isRunning 语义(排队、停止键、通知都不看它)。
+   * 置位:sendMessageCore 空闲分支乐观插入用户消息时。
+   * 清除:真实 turn 的任意 status update / 发送被回滚或报错 / 消息只入队未派发。
+   */
+  dispatchPending?: { since: number; status: string } | null;
 }
 
 export type SessionChatLightState = Pick<
@@ -2674,6 +2682,7 @@ export type SessionChatLightState = Pick<
   | 'fastMode'
   | 'planModeEnabled'
   | 'agentSwitchIntent'
+  | 'dispatchPending'
 > & {
   /** 窗口是否掺进过孤岛(由 historyWindowIslands 派生,给 UI / 判定用)。 */
   historyWindowHasIsland: boolean;
@@ -4357,6 +4366,9 @@ function applyInputProjection(
       queueEditLocks: projection.queueEditLocks,
       queueAbortPending: projection.queueAbortPending,
       error: projection.error,
+      // 派发失败 / 凭证切换等待都不会再有 status 事件替它收口。
+      dispatchPending:
+        projection.error || projection.credentialSwitchWait ? null : s.dispatchPending,
       usageLimitRecovery,
       // projection 覆盖 error(dispatch 失败等,无 reason 语义)。**同一条错误**的投影必须
       // 保留 reason：终态 error 先在 maker:event 上带 reason 到达，紧接着 coordinator 的
@@ -5794,6 +5806,7 @@ export function handleStreamEvent(
           isRunning: false,
           startedAt: null,
         },
+        dispatchPending: null,
       };
     }
 
@@ -6412,7 +6425,9 @@ function handleStatusUpdate(
     // product turn running until its unclaimed terminal tail arrives.
     return state;
   }
-  const startedAt = update.isRunning ? (state.agentStatus.startedAt ?? Date.now()) : null;
+  const startedAt = update.isRunning
+    ? (state.agentStatus.startedAt ?? state.dispatchPending?.since ?? Date.now())
+    : null;
 
   // skipTurnReset: side-channel running 信号 (mivo MJ 按钮等不走 LLM 的后台任务)。
   // 只翻 isRunning + 接收新的 status 文案("Mivo …"), 不当 turn 起止处理 —
@@ -6480,6 +6495,7 @@ function handleStatusUpdate(
 
   return {
     ...state,
+    dispatchPending: null,
     // 真实 turn 的起/止都把 side-task 标记复位(它只描述「最近一次 stop」)。
     lastStopWasSideTask: false,
     // 真实 turn 的任意 status 都终结唤醒桥接:wake turn 启动(message_start 发
@@ -8615,6 +8631,7 @@ function selectLightState(state: SessionChatState): SessionChatLightState {
     queueExpanded: state.queueExpanded,
     fastMode: state.fastMode,
     planModeEnabled: state.planModeEnabled,
+    dispatchPending: state.dispatchPending,
   };
 }
 
@@ -8655,7 +8672,8 @@ function lightStateEquals(a: SessionChatLightState, b: SessionChatLightState): b
     a.queuePaused === b.queuePaused &&
     a.queueExpanded === b.queueExpanded &&
     a.fastMode === b.fastMode &&
-    a.planModeEnabled === b.planModeEnabled
+    a.planModeEnabled === b.planModeEnabled &&
+    a.dispatchPending === b.dispatchPending
   );
 }
 
@@ -13029,7 +13047,15 @@ async function sendMessageCore(
     setState(sessionId, (s) =>
       s.messages.some((m) => m.clientId === queued.clientId)
         ? s
-        : { ...s, messages: [...s.messages, { ...queued.chatMessage, isPendingPersist: true }] },
+        : {
+            ...s,
+            messages: [...s.messages, { ...queued.chatMessage, isPendingPersist: true }],
+            // 文案与 maker-core 回合开始的问候同属 turnStart 口径,真实 status 到达时无缝接上。
+            dispatchPending: {
+              since: Date.now(),
+              status: currentUserName ? `Working on it, ${currentUserName}` : 'Just Wait ...',
+            },
+          },
     );
   }
 
@@ -13043,6 +13069,7 @@ async function sendMessageCore(
           messages: s.messages.filter(
             (message) => !(message.clientId === queued.clientId && message.isPendingPersist),
           ),
+          dispatchPending: null,
         }));
         return false;
       }
@@ -13054,6 +13081,7 @@ async function sendMessageCore(
         messages: s.messages.filter(
           (message) => !(message.clientId === queued.clientId && message.isPendingPersist),
         ),
+        dispatchPending: null,
       }));
       throw err;
     }
@@ -13139,6 +13167,7 @@ async function sendMessageCore(
           || projection.queueInteractionLocks.length > 0)
       ) {
         clearSessionStarting(sessionId);
+        setState(sessionId, (s) => (s.dispatchPending ? { ...s, dispatchPending: null } : s));
       }
       return true;
     })
@@ -13148,6 +13177,7 @@ async function sendMessageCore(
       const message = decodeRemoteErrorMessage(err instanceof Error ? err.message : String(err));
       setState(sessionId, (s) => ({
         ...s,
+        dispatchPending: null,
         error: message,
         pendingQueue: s.pendingQueue.filter(
           (item) => !(item.clientId === queued.clientId && item.isPendingEnqueue === true),

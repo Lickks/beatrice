@@ -1558,6 +1558,7 @@ export function CCAgentSessionView({
     resetFastMode,
     planModeEnabled,
     setPlanMode,
+    dispatchPending,
     // F-QUEUE-DEFER
     pendingQueue,
     steeringQueueClientIds,
@@ -1844,11 +1845,16 @@ export function CCAgentSessionView({
         })
       : t('chat.systemCard.autoResumePending.label')
     : null;
+  // 按下发送到 agent 推回首个 status 之间,main 侧还在做派发前准备;状态栏先点亮、
+  // 计时从按下算起,真实 status 到达后由 handleStatusUpdate 接上同一个起点。
+  const showDispatchPending = dispatchPending !== null && !agentStatus.isRunning;
   const composerStatus = runningWorkflow
     ? runningWorkflow.total > 0
       ? t('ccAgent.agentStatus.waitingWorkflowProgress', runningWorkflow)
       : t('ccAgent.agentStatus.waitingWorkflow')
-    : agentStatus.status;
+    : showDispatchPending
+      ? dispatchPending.status
+      : agentStatus.status;
 
   // error-tail-banner:会话尾部停在未忽略的 role='error' 行 → 输入框上方显示
   // 可操作红条(与 live ErrorBanner 同风格;2026-07-05 产品决策统一——所有尾部
@@ -4444,10 +4450,13 @@ export function CCAgentSessionView({
                   generationDurationMs={agentStatus.generationDurationMs ?? 0}
                   generationReliable={agentStatus.generationReliable ?? true}
                   tokenSpeed={agentStatus.tokenSpeed}
-                  startedAt={agentStatus.startedAt}
+                  startedAt={
+                    agentStatus.startedAt ?? (showDispatchPending ? dispatchPending.since : null)
+                  }
                   visible={
                     !pendingPlanReview &&
                     (agentStatus.isRunning ||
+                      showDispatchPending ||
                       backgroundTasksActive ||
                       activeReconnect !== null ||
                       runningWorkflow !== null)

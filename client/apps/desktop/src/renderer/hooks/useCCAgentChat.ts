@@ -291,6 +291,8 @@ interface UseCCAgentChatReturn {
   resetFastMode: () => Promise<void>;
   /** 计划模式一级开关状态(与 permissionMode 正交); 计划批准后经 plan_mode_changed 回流自动变 false。 */
   planModeEnabled: boolean;
+  /** 本端已发出、agent 尚未推回首个 status;状态栏据此提前点亮(见 SessionChatState.dispatchPending)。 */
+  dispatchPending: { since: number; status: string } | null;
   /** 切换计划模式(server-first: 落库 → store → maker runtime)。 */
   setPlanMode: (enabled: boolean) => Promise<void>;
   /** Hidden-pane-safe heavy snapshot shared by MessageStream descendants. */
@@ -902,6 +904,7 @@ export function useCCAgentChat(
     setFastMode,
     resetFastMode,
     planModeEnabled: lightState.planModeEnabled,
+    dispatchPending: lightState.dispatchPending ?? null,
     setPlanMode,
     chatDisplaySnapshot,
   };

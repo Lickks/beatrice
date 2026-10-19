@@ -6556,4 +6556,54 @@ describe('makerChatStore text delta batching', () => {
       expect.any(Object),
     );
   });
+
+  it('lights the composer status as soon as an idle send is appended, before any agent status', async () => {
+    vi.setSystemTime(new Date('2026-10-19T10:00:00.000Z'));
+    makerChatStore.sendMessage(SESSION_ID, 'hello', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR);
+    await flushPromises();
+
+    const pending = makerChatStore.getSnapshot(SESSION_ID);
+    expect(pending.agentStatus.isRunning).toBe(false);
+    expect(pending.dispatchPending).toEqual({
+      since: Date.parse('2026-10-19T10:00:00.000Z'),
+      status: expect.any(String),
+    });
+
+    vi.setSystemTime(new Date('2026-10-19T10:00:03.000Z'));
+    emitStatus({ status: 'Working on it, marcus', isRunning: true });
+
+    const running = makerChatStore.getSnapshot(SESSION_ID);
+    expect(running.dispatchPending).toBeNull();
+    // 计时从按下发送算起,不因 main 侧派发前准备而归零。
+    expect(running.agentStatus.startedAt).toBe(Date.parse('2026-10-19T10:00:00.000Z'));
+  });
+
+  it('drops the pending composer status when the send is rejected', async () => {
+    input.enqueue.mockRejectedValueOnce(new Error('dispatch failed'));
+    makerChatStore.sendMessage(SESSION_ID, 'hello', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR);
+    await flushPromises();
+
+    expect(makerChatStore.getSnapshot(SESSION_ID).dispatchPending).toBeNull();
+  });
+
+  it('drops the pending composer status when the message is only queued behind a pause', async () => {
+    input.enqueue.mockImplementationOnce(async (sessionId: string, item: AgentInputQueuedMessage) =>
+      projection(sessionId, { pendingQueue: [item], queuePaused: true }),
+    );
+    makerChatStore.sendMessage(SESSION_ID, 'hello', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR);
+    await flushPromises();
+
+    expect(makerChatStore.getSnapshot(SESSION_ID).dispatchPending).toBeNull();
+  });
+
+  it('drops the pending composer status when a terminal error arrives before the turn starts', async () => {
+    makerChatStore.sendMessage(SESSION_ID, 'hello', MODEL, EFFORT, PERMISSION_MODE, WORKING_DIR);
+    await flushPromises();
+    onEvent?.({
+      sessionId: SESSION_ID,
+      event: { type: 'error', source: 'codex', data: { message: 'quota exhausted' } },
+    });
+
+    expect(makerChatStore.getSnapshot(SESSION_ID).dispatchPending).toBeNull();
+  });
 });
