@@ -25,6 +25,19 @@ function isInNet(host: string, pattern: string, mask: string): boolean {
 }
 
 describe('managed browser runtime config', () => {
+  // Chromium's launch protocol controls session-cookie restoration after a
+  // clean exit. Previously no route/profile enabled it, even with a persistent
+  // user-data-dir. Unit tier covers config composition; a real Chrome restart
+  // with a local HttpOnly session cookie verifies the browser behavior.
+  it.each([
+    { useRealProfile: false },
+    { useRealProfile: true },
+    { useRealProfile: false, proxyServer: 'http://proxy.example.test:8080' },
+    { useRealProfile: true, proxyServer: 'http://proxy.example.test:8080' },
+  ])('restores session cookies across restarts for %j', (options) => {
+    expect(buildManagedConfig(options).browser?.extraArgs).toContain('--restore-last-session');
+  });
+
   it('allows only proxy fake-IP ranges without disabling private-network protection', () => {
     expect(buildManagedConfig().browser?.ssrfPolicy).toEqual({
       allowRfc2544BenchmarkRange: true,
@@ -206,7 +219,8 @@ describe('managed browser runtime config', () => {
     });
 
     it('does not emit PAC args for a direct launch', () => {
-      expect(buildManagedConfig().browser?.extraArgs).toBeUndefined();
+      expect(buildManagedConfig().browser?.extraArgs?.some((arg) => arg.startsWith('--proxy-')))
+        .toBe(false);
     });
 
     it('keeps hostile hostname patterns as data, not PAC source', () => {
@@ -261,7 +275,8 @@ describe('managed browser runtime config', () => {
     expect(proxied.join(' ')).not.toContain('--force-webrtc-ip-handling-policy');
 
     // A direct launch has no proxy to bypass, so it keeps default behavior.
-    expect(buildManagedConfig().browser?.extraArgs).toBeUndefined();
+    expect(buildManagedConfig().browser?.extraArgs)
+      .not.toContain('--webrtc-ip-handling-policy=disable_non_proxied_udp');
   });
 
   it('rejects a credentialed proxy URL before building any launch args', () => {

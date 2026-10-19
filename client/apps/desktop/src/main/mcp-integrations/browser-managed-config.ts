@@ -239,7 +239,13 @@ export function buildManagedConfig(options: ManagedBrowserConfigOptions = {}): B
       defaultProfile,
       headless: false, // headed so the user can see + log into sites
       ...(executablePath ? { executablePath } : {}),
-      ...(proxyServer ? { extraArgs: buildProxyLaunchArgs(proxyServer, route.allowedHostnames) } : {}),
+      // A persistent directory alone does not restore session cookies after a
+      // clean exit. Apply Chrome's native session restore to both profiles and
+      // routes; --no-startup-window still keeps automation launches unobtrusive.
+      extraArgs: [
+        '--restore-last-session',
+        ...(proxyServer ? buildProxyLaunchArgs(proxyServer, route.allowedHostnames) : []),
+      ],
       // DIRECT keeps the product SSRF posture above: only the proxy fake-IP
       // ranges are exempt, private/loopback/metadata stay blocked.
       // PROXIED is an explicit "only these public hosts, through this

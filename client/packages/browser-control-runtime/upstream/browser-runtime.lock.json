@@ -20,6 +20,14 @@
     },
     {
       "file": "extension/src/browser/chrome.ts",
+      "desc": "reuse the bounded CDP command helper for graceful Windows Chrome shutdown"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "close Windows Chrome via CDP and wait for actual process exit before force-stop"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
       "desc": "start headed automation Chrome without an empty foreground window"
     },
     {
@@ -96,7 +104,7 @@
     }
   ],
   "fileCount": 335,
-  "contentHash": "70a473a6306ca057e937354dec378b4a6dd85e1aea540d1dc8236045bdd38cd8",
+  "contentHash": "68b793a84d4a20285616dcd87f591dbd110931ee596606c228da887e77429dd5",
   "fsSafe": {
     "package": "@openclaw/fs-safe",
     "version": "0.4.0"
