@@ -7,6 +7,9 @@
 
 ## Agent 启动入口
 
+只为检查界面改动（样式、布局、文案、深浅色、多语言）时不必启动 Desktop，先用下文
+「单页 UI 快速验证」；需要真实 IPC、登录、数据库或 AWB 会话行为时再按本节启动。
+
 Agent 启动 Desktop 只使用仓库根的安全包装命令，并显式选择目标区域：
 
 ```bash
@@ -153,6 +156,30 @@ bun run test:unit
 - 数据库 migration、协议、更新器、权限与用户数据另有高风险专项规则；命中时先读取
   对应规则，不以本页命令替代专项验证。
 - 记录实际执行和结果；未执行的高相关检查必须说明原因。
+
+## 单页 UI 快速验证
+
+`bun run ui:check` 只编译被改的真实 renderer 组件，在一个隔离的 Electron 窗口（与 Beatrice
+同一 Chromium）里按「场景 × 主题 × 语言 × 窗口尺寸」逐个截图、做通用检查后退出，不加载 main、
+登录、数据库或 Agent。它要开 Electron 窗口，只在本机 Windows 检出上跑（开发工作区没有显示器）。
+
+```bash
+bun run ui:check --entry tmp/<名>.tsx --theme all
+bun run ui:check --changed --theme all
+bun run ui:check --list
+bun run ui:preview --entry tmp/<名>.tsx
+bun run ui:check:selftest
+```
+
+- 本仓 `scripts/fixtures/` 下还没有注册页面，先用 `--entry` 临时挂载被改组件；会反复回归的组件
+  在 `scripts/fixtures/<名>/ui-page.mjs` 注册页面。
+- `--changed` 按本分支改动选出加载了这些文件的页面；输出里 `UNCOVERED` 的文件**没有被验证**。
+- 报告首行 `UI_CHECK passed|failed`，`overview.png` 是截图总览，失败原因、宿主缺失接口和被替换的
+  模块写在 `summary.json`。读 overview 判断视觉效果，不靠“命令通过”下结论。
+- 场景数据、宿主模拟、多语言和对比模式的写法见
+  [单页验证说明](../../apps/desktop/scripts/ui-page/README.md)。
+- `ui:check` 只说明列出的场景在真实组件上渲染正确；main、preload、IPC、登录、发送、AWB 会话、
+  窗口生命周期不在覆盖范围，交互走查仍按 ADR-0017 用 Playwright `connectOverCDP` 附着 dev 实例。
 
 ## Windows 安装目录与授权
 

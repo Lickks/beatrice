@@ -162,3 +162,7 @@ apps/desktop/scripts/release-regions.json
 
 # 内置插件种子已废弃(改走 plugin-store 安装);历史克隆含私有插件与凭证,永不入仓。
 apps/desktop/resources/builtin-ghosts/
+
+# 单页 UI 验证（ui:check）的临时入口与截图产物，只在本地保存，不入仓。
+/tmp/
+/artifacts/
