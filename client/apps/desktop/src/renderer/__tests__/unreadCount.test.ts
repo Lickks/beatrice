@@ -14,8 +14,8 @@ describe('countUnreadAdded', () => {
   it('assistant / ask_user / plan_review 在离底时计数', () => {
     expect(
       countUnreadAdded({
-        prevIds: new Set(),
-        messages: [msg('a1', 'assistant'), msg('a2', 'ask_user'), msg('a3', 'plan_review')],
+        prevIds: new Set(['seen']),
+        messages: [msg('seen', 'user'), msg('a1', 'assistant'), msg('a2', 'ask_user'), msg('a3', 'plan_review')],
         nearBottom: false,
       }),
     ).toBe(3);
@@ -45,8 +45,8 @@ describe('countUnreadAdded', () => {
   it('tool_use / tool_result 不计数', () => {
     expect(
       countUnreadAdded({
-        prevIds: new Set(),
-        messages: [msg('t1', 'tool_use'), msg('t2', 'tool_result')],
+        prevIds: new Set(['seen']),
+        messages: [msg('seen', 'user'), msg('t1', 'tool_use'), msg('t2', 'tool_result')],
         nearBottom: false,
       }),
     ).toBe(0);
@@ -65,24 +65,23 @@ describe('countUnreadAdded', () => {
     ).toBe(1);
   });
 
-  // Codex P2（第六轮）：会话重开 / 还原离底时首轮 diff 的 prevIds 为空，
-  // 内存态登记对整批历史 user 行一律返回 false——计入会把历史误报成新消息。
-  it('prevIds 为空（首渲染基线未建立）时 user 行不计数，assistant 行保持既有行为', () => {
+  // 停在中间离开的会话再打开：还原到离底位置，首批加载的历史不是新消息。
+  it('prevIds 为空（本次挂载还没有基线）时整批都是历史，一律不计数', () => {
     expect(
       countUnreadAdded({
         prevIds: new Set(),
-        messages: [msg('u1', 'user'), msg('u2', 'user'), msg('a1', 'assistant')],
+        messages: [msg('u1', 'user'), msg('a1', 'assistant'), msg('a2', 'ask_user'), msg('a3', 'plan_review')],
         nearBottom: false,
         isLocalUserSend: () => false,
       }),
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it('isLocalUserSend 缺省时 user 不计数（既有行为）', () => {
     expect(
       countUnreadAdded({
-        prevIds: new Set(),
-        messages: [msg('u1', 'user')],
+        prevIds: new Set(['seen']),
+        messages: [msg('seen', 'assistant'), msg('u1', 'user')],
         nearBottom: false,
       }),
     ).toBe(0);
