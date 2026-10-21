@@ -400,6 +400,17 @@ def _execution_node_readiness(
     return all(bool(dependencies[name]) for name in required), dependencies
 
 
+def warn_if_init_missing(pid: int) -> bool:
+    """节点自己当 PID 1 时报 ERROR：没人收割孤儿，bwrap / git 僵尸会占满 pid 把节点打挂。"""
+    if pid != 1:
+        return False
+    logging.getLogger("awb.node").error(
+        "execution node is running as PID 1: start the container with `docker run --init`, "
+        "otherwise orphaned sandbox processes become zombies until the node can no longer spawn"
+    )
+    return True
+
+
 def create_execution_node_app(settings: Settings) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     harden_data_dir(settings)
@@ -555,6 +566,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     @app.on_event("startup")
     async def startup() -> None:
         import os
+
+        warn_if_init_missing(os.getpid())
 
         asyncio.get_running_loop().set_default_executor(
             ThreadPoolExecutor(max_workers=DEFAULT_EXECUTOR_WORKERS, thread_name_prefix="rpc")

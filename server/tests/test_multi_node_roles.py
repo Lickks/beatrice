@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 
 from awb_common.auth import authenticate
-from awb_node.app import _engine_probes, _execution_node_readiness
+from awb_node.app import _engine_probes, _execution_node_readiness, warn_if_init_missing
 from awb_cp.app import _control_plane_readiness, normalize_role, route_available
 from awb_node.agent import NodeAgent
 from awb_common.node_tokens import NodeTokenSigner, NodeTokenVerifier
@@ -114,6 +114,16 @@ class ReadinessTests(unittest.TestCase):
                 probes = _engine_probes(settings)
             self.assertFalse(probes["claude_binary"])
             self.assertFalse(probes["codex_binary"])
+
+
+class InitCheckTests(unittest.TestCase):
+    def test_pid_1_logs_error(self) -> None:
+        with self.assertLogs("awb.node", level="ERROR") as logs:
+            self.assertTrue(warn_if_init_missing(1))
+        self.assertIn("--init", logs.output[0])
+
+    def test_other_pid_is_quiet(self) -> None:
+        self.assertFalse(warn_if_init_missing(7))
 
 
 class RoleRoutingTests(unittest.TestCase):

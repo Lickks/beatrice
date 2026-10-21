@@ -526,6 +526,16 @@ class EngineAuthTests(unittest.TestCase):
             engine_auth._request_refresh = orig  # type: ignore[assignment]
         self.assertEqual(calls["n"], 1)
 
+    def test_refresh_backoff_stays_capped_after_thousands_of_failures(self) -> None:
+        # 生产 Node 02 失败到第 1024 次左右时 2**n 转 float 溢出，冷却失效后每几秒砸一次 token 端点。
+        engine_auth._refresh_fail_token = "rt-dead"  # type: ignore[attr-defined]
+        engine_auth._refresh_fail_count = 5000  # type: ignore[attr-defined]
+        engine_auth._note_refresh_result("rt-dead", ok=False)
+        self.assertTrue(engine_auth._refresh_backoff_active("rt-dead"))
+        remaining = engine_auth._refresh_fail_until - time.monotonic()  # type: ignore[attr-defined]
+        self.assertLessEqual(remaining, engine_auth.REFRESH_FAIL_BACKOFF_MAX_SEC)
+        self.assertGreater(remaining, engine_auth.REFRESH_FAIL_BACKOFF_MAX_SEC - 5)
+
     def test_refresh_backoff_resets_when_token_rotates(self) -> None:
         engine_auth.save_oauth({"accessToken": "at-1", "refreshToken": "rt-dead"})
         calls = {"n": 0}

@@ -119,7 +119,7 @@ CP 主机的操作：
      > /etc/beatrice/ansible/inventory.ini
    ```
 
-   行首名字必须等于这台节点的 `AWB_NODE_ID`；`node_run_args` 照抄这台 Node 现在 `docker run` 的参数（去掉 `-d --name` 和镜像名）。新增 Node、改了 Node 的启动参数，都要同步改这里。
+   行首名字必须等于这台节点的 `AWB_NODE_ID`；`node_run_args` 照抄这台 Node 现在 `docker run` 的参数（去掉 `-d --name` 和镜像名）。新增 Node、改了 Node 的启动参数，都要同步改这里。升级会按这行参数重建容器，进容器手改的东西（比如往 `/etc/hosts` 加域名）会丢，要写成 `--add-host <域名>:<IP>` 放进参数里。`--init` 由升级剧本自己加，这里写不写都行。
 5. `chmod 600 /etc/beatrice/ansible/*`
 
 ### 3.2 起容器

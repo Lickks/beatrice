@@ -170,3 +170,18 @@ def test_second_upgrade_is_refused_while_one_is_active(cp, uploaded):
 def test_nodes_report_their_image_version(cp):
     versions = {node["id"]: node.get("server_version") for node in cp.must("admin_node_list")["nodes"]}
     assert versions.get("node_a") == "lab" and versions.get("node_b") == "lab", versions
+
+
+@pytest.mark.case("U-06")
+def test_upgrade_adds_init_even_when_inventory_omits_it(cp, uploaded):
+    # lab 靶机 inventory 里 node_b 故意没写 --init（生产漏写过，节点当 PID 1 积满僵尸进程挂掉）。
+    version = uploaded(acc_version("-broken"))["version"]
+    before = container_image("node_b")
+    mark = calls_mark()
+    job = cp.must("admin_node_upgrade_start", {"version": version, "node_ids": ["node_b"]})
+    finished = wait_job(cp, job["id"])
+    assert finished["results"] == {"node_b": "failed"}, finished
+    runs = [call for call in calls_since(mark) if call.startswith("run -d")]
+    assert [run.rsplit(" ", 1)[-1] for run in runs] == [f"beatrice-execution-node:{version}", before], runs
+    for run in runs:
+        assert "--init" in run.split(), f"docker run 没带 --init: {run}"

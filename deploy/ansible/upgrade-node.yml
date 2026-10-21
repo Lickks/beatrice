@@ -66,7 +66,7 @@
           ansible.builtin.command: docker rm {{ node_container }}
 
         - name: 用新镜像起容器
-          ansible.builtin.shell: docker run -d --name {{ node_container }} {{ node_run_args }} {{ image }}
+          ansible.builtin.shell: docker run -d --name {{ node_container }} --init {{ node_run_args }} {{ image }}
 
         - name: 等节点就绪
           ansible.builtin.command: docker exec {{ node_container }} curl -fsS http://127.0.0.1:8788/ready
@@ -79,7 +79,7 @@
         - name: 回滚到旧镜像
           ansible.builtin.shell: >-
             docker rm -f {{ node_container }};
-            docker run -d --name {{ node_container }} {{ node_run_args }} {{ old_image.stdout }}
+            docker run -d --name {{ node_container }} --init {{ node_run_args }} {{ old_image.stdout }}
 
         - ansible.builtin.fail:
             msg: "{{ node_container }} 升级到 {{ version }} 失败，已回滚到 {{ old_image.stdout }}"

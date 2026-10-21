@@ -956,8 +956,9 @@ def _note_refresh_result(refresh_token: Any, *, ok: bool) -> None:
             _refresh_fail_token = refresh_token
             _refresh_fail_count = 0
         _refresh_fail_count += 1
+        # 指数封顶：失败上千次后 2**n 转 float 会溢出，冷却就再也设不上。
         delay = min(
-            REFRESH_FAIL_BACKOFF_BASE_SEC * (2 ** (_refresh_fail_count - 1)),
+            REFRESH_FAIL_BACKOFF_BASE_SEC * (2 ** min(_refresh_fail_count - 1, 16)),
             REFRESH_FAIL_BACKOFF_MAX_SEC,
         )
         _refresh_fail_until = time.monotonic() + delay

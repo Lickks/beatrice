@@ -6,10 +6,11 @@ dir=/upgrader
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 install -m 600 -o deploy -g deploy "$dir/id_ed25519.pub" /home/deploy/.ssh/authorized_keys
 echo "node-upgrade-target $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" > "$dir/known_hosts"
+# node_b 故意不写 --init：生产 inventory 漏写过，playbook 必须自己补上（U-06）。
 cat > "$dir/inventory.ini" <<'INV'
 [nodes]
 node_a ansible_host=node-upgrade-target node_container=beatrice-node-a node_run_args="--init -p 8789:8788"
-node_b ansible_host=node-upgrade-target node_container=beatrice-node-b node_run_args="--init -p 8790:8788"
+node_b ansible_host=node-upgrade-target node_container=beatrice-node-b node_run_args="-p 8790:8788"
 
 [nodes:vars]
 ansible_user=deploy
