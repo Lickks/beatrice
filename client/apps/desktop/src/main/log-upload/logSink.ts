@@ -15,6 +15,7 @@
 
 import { BATCH_TIMEOUT_MS, MAX_BATCH_BYTES, MAX_LOGS_PER_BATCH } from './limits';
 import type { LogUploadMeta, LogUploadTarget, UploadRecord } from './types';
+import { requestErrorMessage } from '../requestErrorMessage';
 
 /** 一批日志在 wire 上的形状，与 Server `client_log_upload` 的入参一致。 */
 export interface LogUploadBatch {
@@ -33,7 +34,7 @@ export interface LogSinkDeps {
 export type LogSinkResult =
   | { ok: true; batches: number; records: number }
   /** status 0 = 网络层失败（离线 / DNS / 超时）。 */
-  | { ok: false; batches: number; sentRecords: number; status: number };
+  | { ok: false; batches: number; sentRecords: number; status: number; error?: string };
 
 /** 单条上报记录在 wire 上的形状。值全部是字符串——web tracking 只接受字符串字段。 */
 function toWireLog(record: UploadRecord, uploadCode: string): Record<string, string> {
@@ -162,10 +163,10 @@ export async function sendLogs(
   for (let i = 0; i < batches.length; i += 1) {
     try {
       await withTimeout(deps.sendBatch({ meta: tags, logs: batches[i] }));
-    } catch {
+    } catch (error) {
       // 网络层失败与服务端拒收都收敛成 status 0:调用方只据此「保留待补传标记」,
-      // 不做分状态处理,再细分没有消费者。
-      return { ok: false, batches: i, sentRecords, status: 0 };
+      // 不做分状态处理,再细分没有消费者。原始原因经脱敏随结果带回，只写本机日志。
+      return { ok: false, batches: i, sentRecords, status: 0, error: requestErrorMessage(error) };
     }
     sentRecords += batches[i].length;
   }

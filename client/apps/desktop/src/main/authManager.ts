@@ -72,6 +72,7 @@ import { createDesktopPollCredentials, runHostedCallbackPolling } from './authHo
 import { resolveLoginScenarioFetch } from '@cindy/auth-client/fixtures';
 
 import { createLogger } from './logger';
+import { requestErrorMessage } from './requestErrorMessage';
 import { buildFocusDeepLink } from './deepLink';
 import { getResolvedMainLocale, t } from './i18n';
 import {
@@ -307,6 +308,9 @@ function createAuthClient(
     clientType: 'desktop',
     locale: getResolvedMainLocale(),
     fetch: scenarioFetch ?? (async (input, init) => net.fetch(input, init as RequestInit)),
+    onRequestError: (apiPath, status, error) => {
+      log.warn('auth request failed', apiPath, { realm, status }, requestErrorMessage(error));
+    },
   });
 }
 
@@ -746,7 +750,8 @@ async function apiFetch<T>(
       void invalidateSession('account-unavailable');
     }
     return { ok: response.ok, status: response.status, data };
-  } catch {
+  } catch (error) {
+    log.warn('auth request failed', apiPath, requestErrorMessage(error));
     return { ok: false, status: 0, data: null as T };
   } finally {
     if (timer !== undefined) clearTimeout(timer);

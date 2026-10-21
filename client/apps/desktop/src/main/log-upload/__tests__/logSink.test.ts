@@ -176,6 +176,7 @@ describe('sendLogs', () => {
       batches: 1,
       sentRecords: MAX_LOGS_PER_BATCH,
       status: 0,
+      error: '403 forbidden',
     });
     // 第三批不该被发出去。
     expect(sendBatch).toHaveBeenCalledTimes(2);
@@ -188,7 +189,8 @@ describe('sendLogs', () => {
 
     const result = await sendLogs({ sendBatch }, TARGET, META, [record(1)]);
 
-    expect(result).toEqual({ ok: false, batches: 0, sentRecords: 0, status: 0 });
+    expect(result).toEqual({ ok: false, batches: 0, sentRecords: 0, status: 0,
+      error: 'getaddrinfo ENOTFOUND' });
   });
 
   /**
@@ -202,6 +204,7 @@ describe('sendLogs', () => {
     const pending = sendLogs({ sendBatch }, TARGET, META, [record(1)]);
     await vi.advanceTimersByTimeAsync(BATCH_TIMEOUT_MS + 1);
 
-    expect(await pending).toEqual({ ok: false, batches: 0, sentRecords: 0, status: 0 });
+    expect(await pending).toEqual({ ok: false, batches: 0, sentRecords: 0, status: 0,
+      error: 'log upload batch timed out' });
   });
 });
