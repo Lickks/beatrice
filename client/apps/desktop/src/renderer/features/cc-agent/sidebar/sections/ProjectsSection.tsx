@@ -45,6 +45,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { MENU_ITEM_CLASS } from '../menuStyles';
+import { DialogueGroupMenu } from '../DialogueGroupMenu';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useSidebarMainViewMode } from '@/hooks/useSidebarCardMode';
@@ -145,6 +146,8 @@ export interface ProjectsSectionProps {
    * 与项目行按同一口径混排;「对话归为一组」开启时收进对话组行。
    */
   dialogues: Session[];
+  /** Full dialogue membership, including pinned rows, for group menu actions. */
+  dialogueActionSessions?: readonly Session[];
   /**
    * 未经过用户筛选、但已排除“从侧栏移除”项目的候选集。
    * 用于 SidebarFilterPopover 与来源标签；隐藏项目不能从这些入口泄漏。
@@ -211,6 +214,9 @@ export interface ProjectsSectionProps {
   onBrowseFiles: (project: ProjectNodeData) => void;
   /** 右键菜单 → 归档该 project 下所有非执行中的 session（带二次确认）。 */
   onArchiveAll: (project: ProjectNodeData) => void;
+  /** 专属对话菜单使用完整组成员，不受组内折叠条数影响。 */
+  onSearchDialogues: (sessions: readonly Session[]) => void;
+  onArchiveAllDialogues: (sessions: readonly Session[]) => void;
   /** 「对话」组行右侧的新建入口(与项目行 SquarePen 等位):新建不绑项目的对话任务。 */
   onCreateDialogue: () => void;
   /** 对话设备解析在途时禁用新建(与旧对话段 createDisabled 同语义)。 */
@@ -221,6 +227,7 @@ export function ProjectsSection({
   unclassified,
   projects,
   dialogues,
+  dialogueActionSessions = dialogues,
   allKnownProjects,
   allProjectKeysForOrder,
   filter,
@@ -258,6 +265,8 @@ export function ProjectsSection({
   linkingCodexProject,
   onBrowseFiles,
   onArchiveAll,
+  onSearchDialogues,
+  onArchiveAllDialogues,
   onCreateDialogue,
   isCreateDialogueDisabled = false,
 }: ProjectsSectionProps) {
@@ -644,6 +653,13 @@ export function ProjectsSection({
           sessions={entry.sessions}
           collapsed={dialogueGroupCollapsed}
           onToggle={() => setDialogueCollapsed(!dialogueGroupCollapsed)}
+          headerMenu={
+            <DialogueGroupMenu
+              statusFilter={filter.status}
+              onSearch={() => onSearchDialogues(dialogueActionSessions)}
+              onArchiveAll={() => onArchiveAllDialogues(dialogueActionSessions)}
+            />
+          }
           onCreateDialogue={onCreateDialogue}
           isCreateDisabled={isCreateDialogueDisabled}
           dialogueStatus={filter.status}
@@ -889,6 +905,7 @@ function DialogueGroupNode({
   sessions,
   collapsed,
   onToggle,
+  headerMenu,
   onCreateDialogue,
   isCreateDisabled,
   dialogueStatus,
@@ -913,6 +930,8 @@ function DialogueGroupNode({
   sessions: Session[];
   collapsed: boolean;
   onToggle: () => void;
+  /** 组头右键菜单内容。 */
+  headerMenu?: ReactNode;
   /** 组头右侧的新建入口(与项目行 SquarePen 等位):新建不绑项目的对话任务。 */
   onCreateDialogue: () => void;
   isCreateDisabled: boolean;
@@ -937,20 +956,36 @@ function DialogueGroupNode({
   sessionVariant: 'text' | 'list';
 }) {
   const { t } = useTranslation();
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const restoreHeaderFocusOnClose = useRef(false);
   // 与 ProjectNode 同款:标题右侧 hover 渐显的展开/收起指示箭头。
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   return (
     <div className="relative flex w-full select-none flex-col" data-no-drag>
       {/* 段头:与 ProjectNode Header 同款规格(h-8 药丸 hover / pl-3 pr-1 /
           gap-2.5 / 15px 图标 / meta 灰 font-normal),仅图标换 MessagesSquare、
-          无重命名与右键菜单(「对话」是固定分类名,没有项目那套操作)。 */}
+          菜单内容由调用方提供，固定分类不继承项目专属操作。 */}
       <div
+        ref={headerRef}
         role="button"
         tabIndex={0}
         aria-expanded={!collapsed}
         onClick={onToggle}
+        onContextMenu={
+          headerMenu ? (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setMenuPos({ x: event.clientX, y: event.clientY });
+          } : undefined
+        }
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (headerMenu && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            setMenuPos({ x: rect.left, y: rect.bottom });
+          } else if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onToggle();
           }
@@ -1054,6 +1089,41 @@ function DialogueGroupNode({
           />
         </div>
       </SectionCollapse>
+      {headerMenu && (
+        <DropdownMenu
+          open={menuPos !== null}
+          onOpenChange={(open) => { if (!open) setMenuPos(null); }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden
+              style={{
+                position: 'fixed', left: menuPos?.x ?? 0, top: menuPos?.y ?? 0,
+                width: 0, height: 0, pointerEvents: 'none',
+              }}
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            sideOffset={2}
+            className="min-w-[160px]"
+            onEscapeKeyDown={() => { restoreHeaderFocusOnClose.current = true; }}
+            onCloseAutoFocus={(event) => {
+              // The Radix trigger only anchors the right-click coordinates.
+              // Return to the header if an action only showed a toast. Preserve
+              // focus already claimed by search, a dialog or an outside target.
+              event.preventDefault();
+              if (restoreHeaderFocusOnClose.current || document.activeElement === document.body) {
+                headerRef.current?.focus();
+              }
+              restoreHeaderFocusOnClose.current = false;
+            }}
+            onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
+          >
+            {headerMenu}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

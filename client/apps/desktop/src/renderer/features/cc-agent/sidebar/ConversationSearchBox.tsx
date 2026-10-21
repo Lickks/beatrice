@@ -21,7 +21,10 @@ import type { NavigateFunction } from 'react-router-dom';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { Tip } from '@/components/ui/tooltip';
-import { consumeConversationSearchRequest } from '@/state/conversationSearchRequest';
+import {
+  consumeConversationSearchRequest,
+  type ConversationSearchScopeRequest,
+} from '@/state/conversationSearchRequest';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -142,12 +145,7 @@ export interface UseConversationSearchParams {
   allKnownProjects: ProjectNodeData[];
   /** Bounds explicit project-scoped searches; global search remains unbounded. */
   allowedSessionIds?: readonly string[];
-  projectFilterRequest?: {
-    projectKey: string;
-    projectName: string;
-    sessionIds: string[];
-    requestId: number;
-  } | null;
+  projectFilterRequest?: ConversationSearchScopeRequest | null;
   /** 收到「在此项目内搜索」请求(锁定项目)时回调:popover 用它打开面板,内联用它聚焦输入。 */
   onProgrammaticOpen?: () => void;
   /** 选中某条结果后回调(navigate 之前):popover 用它关闭面板并上报托盘。 */
@@ -187,12 +185,19 @@ export function useConversationSearch({
   const [lockedProjectKey, setLockedProjectKey] = useState<string | null>(null);
   const [lockedProjectName, setLockedProjectName] = useState<string | null>(null);
   const [lockedProjectSessionIds, setLockedProjectSessionIds] = useState<string[]>([]);
+  const [lockedSessionGroup, setLockedSessionGroup] = useState<{
+    name: string;
+    sessionIds: string[];
+  } | null>(null);
   const [status, setStatus] = useState<'idle' | 'searching' | 'done' | 'error'>('idle');
   const [response, setResponse] = useState<ConversationSearchResponse | null>(null);
   const requestSeqRef = useRef(0);
-  const requestProjectKey = projectFilterRequest?.projectKey ?? null;
-  const requestProjectName = projectFilterRequest?.projectName ?? null;
+  const projectRequest = projectFilterRequest?.kind === 'session-group' ? null : projectFilterRequest;
+  const groupRequest = projectFilterRequest?.kind === 'session-group' ? projectFilterRequest : null;
+  const requestProjectKey = projectRequest?.projectKey ?? null;
+  const requestProjectName = projectRequest?.projectName ?? null;
   const requestProjectSessionIds = projectFilterRequest?.sessionIds ?? EMPTY_SESSION_IDS;
+  const requestGroupName = groupRequest?.groupName ?? null;
   const requestId = projectFilterRequest?.requestId ?? 0;
 
   const trimmed = query.trim();
@@ -201,6 +206,7 @@ export function useConversationSearch({
     [allowedSessionIds],
   );
   const selectedProjectSessionIds = useMemo(() => {
+    if (lockedSessionGroup) return lockedSessionGroup.sessionIds;
     if (projectSelection === 'all') return null;
     const selected = buildProjectKeyComparisonSet(projectSelection, localPlatform);
     let indexedSessionIds = allKnownProjects
@@ -230,6 +236,7 @@ export function useConversationSearch({
     lockedProjectSessionIds,
     localPlatform,
     projectSelection,
+    lockedSessionGroup,
   ]);
   // 侧栏 store 刷新会重建 allKnownProjects,搜索范围没变也会换数组引用、调整会话顺序;
   // 搜索 effect 按去重排序后的内容触发,否则每次刷新都重发搜索、结果反复闪现。
@@ -240,16 +247,22 @@ export function useConversationSearch({
     if (statusFilter !== 'all') count += 1;
     if (agentFilter !== 'all') count += 1;
     if (lastActivityFilter !== 'all') count += 1;
-    if (projectSelection !== 'all') count += 1;
+    if (projectSelection !== 'all' || lockedSessionGroup) count += 1;
     return count;
-  }, [agentFilter, lastActivityFilter, projectSelection, statusFilter]);
+  }, [agentFilter, lastActivityFilter, projectSelection, statusFilter, lockedSessionGroup]);
 
   useEffect(() => {
-    if (!requestProjectKey) return;
+    if (!requestProjectKey && requestGroupName === null) return;
+    setLockedSessionGroup(
+      requestGroupName === null ? null : {
+        name: requestGroupName,
+        sessionIds: [...new Set(requestProjectSessionIds)].sort(),
+      },
+    );
     setLockedProjectKey(requestProjectKey);
     setLockedProjectName(requestProjectName);
     setLockedProjectSessionIds([...new Set(requestProjectSessionIds)]);
-    setProjectSelection([requestProjectKey]);
+    setProjectSelection(requestProjectKey ? [requestProjectKey] : 'all');
     onProgrammaticOpen?.(); // popover:打开面板并上报托盘;内联:聚焦输入框
     setQuery('');
     setResponse(null);
@@ -257,7 +270,14 @@ export function useConversationSearch({
     // 处理完即清零跨层请求:否则切到 rail(本组件卸载)再切回(重挂)时,本 effect 会在挂载
     // 阶段读到 stale current,把搜索框误弹出来(PR #246 review,镜像 pendingProjectFocus 的 consume)。
     consumeConversationSearchRequest();
-  }, [requestId, requestProjectKey, requestProjectName, requestProjectSessionIds, onProgrammaticOpen]);
+  }, [
+    requestId,
+    requestProjectKey,
+    requestProjectName,
+    requestProjectSessionIds,
+    requestGroupName,
+    onProgrammaticOpen,
+  ]);
 
   useEffect(() => {
     requestSeqRef.current += 1;
@@ -358,14 +378,15 @@ export function useConversationSearch({
     setStatus('idle');
   }, []);
 
-  /** 清除项目锁定,回到全局搜索(popover 触发钮点击时调用)。 */
+  /** 清除项目或任务组锁定，回到全局搜索。 */
   const clearLock = useCallback(() => {
-    if (!lockedProjectKey) return;
+    if (!lockedProjectKey && !lockedSessionGroup) return;
+    setLockedSessionGroup(null);
     setLockedProjectKey(null);
     setLockedProjectName(null);
     setLockedProjectSessionIds([]);
     setProjectSelection('all');
-  }, [lockedProjectKey]);
+  }, [lockedProjectKey, lockedSessionGroup]);
 
   /** 筛选面板「重置」:清空各筛选;有项目锁定时回落到锁定项目。 */
   const resetFilters = useCallback(() => {
@@ -424,6 +445,7 @@ export function useConversationSearch({
     setProjectSelection,
     lockedProjectKey,
     lockedProjectName,
+    lockedSessionGroupName: lockedSessionGroup?.name ?? null,
     activeFilterCount,
     status,
     results,
@@ -496,12 +518,7 @@ export interface ConversationSearchBoxProps {
   allKnownProjects: ProjectNodeData[];
   allowedSessionIds: readonly string[];
   hiddenProjectKeys: ReadonlySet<string>;
-  projectFilterRequest?: {
-    projectKey: string;
-    projectName: string;
-    sessionIds: string[];
-    requestId: number;
-  } | null;
+  projectFilterRequest?: ConversationSearchScopeRequest | null;
   /** icon variant 触发钮 className 覆盖——rail 用 SIDEBAR_RAIL_ICON_BUTTON_CLASS。 */
   triggerClassName?: string;
   /** Popover open 态变化上报(供 SidebarActionBar 的 openChildCount 守卫;含程序化打开)。 */
@@ -664,6 +681,7 @@ export function ConversationSearchBox({
               activeCount={search.activeFilterCount}
               lockedProjectKey={search.lockedProjectKey}
               lockedProjectName={search.lockedProjectName}
+              lockedSessionGroupName={search.lockedSessionGroupName}
               onStatusChange={search.setStatusFilter}
               onAgentKindChange={search.setAgentFilter}
               onLastActivityChange={search.setLastActivityFilter}
@@ -702,6 +720,7 @@ export function SearchFilterMenu({
   activeCount,
   lockedProjectKey,
   lockedProjectName,
+  lockedSessionGroupName,
   onStatusChange,
   onAgentKindChange,
   onLastActivityChange,
@@ -720,6 +739,7 @@ export function SearchFilterMenu({
   activeCount: number;
   lockedProjectKey: string | null;
   lockedProjectName: string | null;
+  lockedSessionGroupName?: string | null;
   onStatusChange: (value: ConversationSearchStatusFilter) => void;
   onAgentKindChange: (value: ConversationSearchAgentFilter) => void;
   onLastActivityChange: (value: ConversationSearchLastActivityFilter) => void;
@@ -750,14 +770,16 @@ export function SearchFilterMenu({
     ? projectDisplayLabelWithMachine(lockedProject)
     : lockedProjectName;
   const projectValue =
-    lockedProjectKey && lockedProjectLabel
-      ? lockedProjectLabel
-      : projects === 'all'
-      ? t('ccAgent.search.filter.allProjects')
-      : t('ccAgent.sidebar.filterSelectedProjects', { count: projects.length });
+    lockedSessionGroupName ?? (
+      lockedProjectKey && lockedProjectLabel
+        ? lockedProjectLabel
+        : projects === 'all'
+          ? t('ccAgent.search.filter.allProjects')
+          : t('ccAgent.sidebar.filterSelectedProjects', { count: projects.length })
+    );
   const selectedProjects =
     projects === 'all' ? null : buildProjectKeyComparisonSet(projects, localPlatform);
-  const projectsLocked = lockedProjectKey !== null;
+  const projectsLocked = lockedProjectKey !== null || lockedSessionGroupName != null;
 
   return (
     <DropdownMenu onOpenChange={onOpenChange}>

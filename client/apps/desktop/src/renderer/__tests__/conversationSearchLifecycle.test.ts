@@ -5,6 +5,11 @@ import { useConversationSearch } from '@/features/cc-agent/sidebar/ConversationS
 import { searchConversations } from '@/lib/conversationSearchService';
 import type { ConversationSearchResponse } from '../../shared/conversationSearch';
 import type { ProjectNode } from '@/features/cc-agent/lib/projectGrouping';
+import {
+  consumeConversationSearchRequest,
+  requestConversationSearch,
+  useConversationSearchRequest,
+} from '@/state/conversationSearchRequest';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/lib/conversationSearchService', () => ({ searchConversations: vi.fn() }));
@@ -75,8 +80,48 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  consumeConversationSearchRequest();
   vi.useRealTimers();
   Reflect.deleteProperty(window, 'electronAPI');
+});
+
+// 「对话」组菜单：真实请求 store + 搜索 hook 要把组内任务 id 作为显式范围发出去，
+// 重置筛选不解锁、空组不退化成全局搜索。已有用例只覆盖全局 / 项目搜索。
+describe('dialogue group search scope', () => {
+  it('keeps group searches scoped through filter reset, then unlocks back to global search', async () => {
+    vi.mocked(searchConversations).mockResolvedValue(page());
+    const view = renderHook(() => useConversationSearch({
+      enabled: true, navigate: vi.fn(), allKnownProjects: [],
+      projectFilterRequest: useConversationSearchRequest(),
+    }));
+    act(() => requestConversationSearch({
+      kind: 'session-group', groupName: 'Chat',
+      sessionIds: ['remote-dialogue', 'local-dialogue', 'local-dialogue'],
+    }));
+    expect(view.result.current.lockedProjectKey).toBeNull();
+    expect(view.result.current.lockedSessionGroupName).toBe('Chat');
+    act(() => view.result.current.resetFilters());
+    act(() => view.result.current.setQuery('needle'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    const [request] = vi.mocked(searchConversations).mock.calls[0];
+    expect(request.filters?.sessionIds).toEqual(['local-dialogue', 'remote-dialogue']);
+    act(() => view.result.current.clearLock());
+    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    expect(vi.mocked(searchConversations).mock.lastCall?.[0].filters?.sessionIds).toBeNull();
+    expect(view.result.current.lockedSessionGroupName).toBeNull();
+  });
+
+  it('does not expand an empty group into a global search', async () => {
+    vi.mocked(searchConversations).mockResolvedValue(page());
+    const view = renderHook(() => useConversationSearch({
+      enabled: true, navigate: vi.fn(), allKnownProjects: [],
+      projectFilterRequest: useConversationSearchRequest(),
+    }));
+    act(() => requestConversationSearch({ kind: 'session-group', groupName: 'Chat', sessionIds: [] }));
+    act(() => view.result.current.setQuery('needle'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    expect(vi.mocked(searchConversations).mock.lastCall?.[0].filters?.sessionIds).toEqual([]);
+  });
 });
 
 describe('conversation search request lifecycle', () => {
